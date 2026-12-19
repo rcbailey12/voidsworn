@@ -1407,6 +1407,7 @@ static func _worker_ray(w: ScrapWork, from: Vector3, dir: Vector3) -> Dictionary
 	return {"p": h["position"], "n": n.normalized()}
 
 
+# Drift guard: pure-CPU worker mirror of fx_hull.gd:contact_surface(); keep fallback surface search in sync.
 static func _worker_contact_surface(w: ScrapWork, point: Vector3, outward: Vector3) -> Dictionary:
 	if is_same(w.tm, null) or not point.is_finite():
 		return {}
@@ -1443,6 +1444,8 @@ static func _worker_contact_surface(w: ScrapWork, point: Vector3, outward: Vecto
 		return hit
 	var nearest := INF
 	for i in w.hull_sp.size():
+		if (i & 127) == 0 and w.is_cancelled():
+			return {}
 		var d := point.distance_squared_to(w.hull_sp[i])
 		if d < nearest:
 			nearest = d
@@ -1450,6 +1453,7 @@ static func _worker_contact_surface(w: ScrapWork, point: Vector3, outward: Vecto
 	return hit
 
 
+# Drift guard: pure-CPU worker mirror of fx_fragments.gd:paint_patch(); keep face/barycentric sampling in sync.
 static func _worker_paint_patch(w: ScrapWork, p: Vector3, out: Vector3) -> Dictionary:
 	if is_same(w.tm, null):
 		return {}
@@ -1489,6 +1493,7 @@ static func _worker_paint_patch(w: ScrapWork, p: Vector3, out: Vector3) -> Dicti
 	}
 
 
+# Drift guard: pure-CPU worker mirror of pilot.gd:_chart_tangents(); keep tangent basis math in sync.
 static func _worker_tangents(tri: PackedVector3Array, uv: PackedVector2Array, normals: PackedVector3Array,
 		to_card: Basis, w: ScrapWork) -> PackedFloat32Array:
 	var u1 := uv[1] - uv[0]

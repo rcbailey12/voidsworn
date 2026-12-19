@@ -349,6 +349,7 @@ class Pictures:
 	var quad: QuadMesh
 	var free_by_key := {}   # key -> Array of hidden MeshInstance3D
 	var uniforms := {}      # Shader -> PackedStringArray of its non-texture uniform names
+	var _live_gens := {}    # instance_id -> pic_gen for every currently checked-out picture
 	var made := 0           # pictures built (new nodes and materials)
 	var reused := 0         # pictures taken back out of the pool
 	var live := 0
@@ -356,6 +357,32 @@ class Pictures:
 	func _init() -> void:
 		quad = QuadMesh.new()
 		quad.size = Vector2.ONE
+
+	func clear_live() -> void:
+		_live_gens.clear()
+		live = 0
+
+	func drop_live(mi: MeshInstance3D, gen := -1) -> void:
+		if not is_instance_valid(mi):
+			prune_dead()
+			return
+		var iid := mi.get_instance_id()
+		if not _live_gens.has(iid):
+			return
+		if gen >= 0 and int(_live_gens[iid]) != gen:
+			return
+		_live_gens.erase(iid)
+		mi.set_meta("pic_live", false)
+		live = _live_gens.size()
+
+	func prune_dead() -> void:
+		if _live_gens.is_empty():
+			live = 0
+			return
+		for iid in _live_gens.keys():
+			if not is_instance_id_valid(iid):
+				_live_gens.erase(iid)
+		live = _live_gens.size()
 
 	static func _is_self_reset(key: String) -> bool:
 		if SELF_RESET_KEYS.has(key):
@@ -401,7 +428,6 @@ class Pictures:
 			var c = free.pop_back()
 			if is_instance_valid(c) and not c.is_queued_for_deletion():
 				mi = c
-		live += 1
 		if mi != null:
 			reused += 1
 			if mi.get_parent() != parent and is_instance_valid(parent):
@@ -414,6 +440,8 @@ class Pictures:
 			var next_gen := (int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0) + 1
 			mi.set_meta("pic_gen", next_gen)
 			mi.set_meta("pic_live", true)
+			_live_gens[mi.get_instance_id()] = next_gen
+			live = _live_gens.size()
 			return mi
 		made += 1
 		mi = MeshInstance3D.new()
@@ -426,18 +454,26 @@ class Pictures:
 		mi.set_meta("pic_gen", 1)
 		mi.set_meta("pic_live", true)
 		parent.add_child(mi)
+		_live_gens[mi.get_instance_id()] = 1
+		live = _live_gens.size()
 		return mi
 
 	# Back to the pool. `gen` is the use the caller's timer belongs to: a stale timer from an earlier use does nothing.
 	func give(mi: MeshInstance3D, gen := -1, home_parent: Node = null) -> void:
-		if not is_instance_valid(mi) or mi.is_queued_for_deletion():
+		if not is_instance_valid(mi):
+			prune_dead()
+			return
+		if mi.is_queued_for_deletion():
+			drop_live(mi, gen)
 			return
 		if not mi.has_meta("pic_live") or not bool(mi.get_meta("pic_live")):
 			return
 		var cur_gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if gen >= 0 and cur_gen != gen:
 			return
-		live = maxi(live - 1, 0)
+		_live_gens.erase(mi.get_instance_id())
+		live = _live_gens.size()
+		mi.set_meta("pic_live", false)
 		var base_key: String = str(mi.get_meta("pic_key")) if mi.has_meta("pic_key") else ""
 		var key: String = str(mi.get_meta("pic_bank")) if mi.has_meta("pic_bank") else base_key
 		var free: Array = free_by_key.get(key, [])
@@ -457,7 +493,6 @@ class Pictures:
 		for m in mi.get_meta_list():
 			if not KEEP_METAS.has(m):
 				mi.remove_meta(m)
-		mi.set_meta("pic_live", false)
 		mi.transform = Transform3D.IDENTITY
 		if not _is_self_reset(base_key):
 			var mat := mi.material_override as ShaderMaterial

@@ -47,6 +47,13 @@ func _check(ok: bool, msg: String) -> void:
 		failures += 1
 
 
+func _shader_f(mat: ShaderMaterial, param: String, fallback := 0.0) -> float:
+	if mat == null:
+		return fallback
+	var v: Variant = mat.get_shader_parameter(param)
+	return fallback if v == null else float(v)
+
+
 func _make_textured_mat(color: Color) -> StandardMaterial3D:
 	var img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	img.fill(color)
@@ -153,7 +160,106 @@ func _test_batching_burst_and_prewarm(world: Node3D, cam: Camera3D) -> void:
 	_check(cb_after >= cb_before + 2,
 		"multi-volley unattached heavy_muzzle batches into CombatBatch MultiMesh (%d -> %d)" % [cb_before, cb_after])
 
-	# 3. _burst() uses dedicated wburst pool with zero shader swap and exact node naming/uniforms.
+	# 2b. Multi-volley _burst() routes eligible bursts onto MultiMesh FLIPS batches with exact material parity.
+	var burst_specs := [
+		["wburst|flash|flash", "flash", 4.5, 16.0, 1.0],
+		["wburst|flash", "flash", 2.0, 0.0, 1.0],
+		["wburst|vent", "vent", 1.0, 0.0, 2.5],
+		["wburst|cool", "cool", 0.6, 0.0, 1.0],
+	]
+	var b_before := {}
+	for row in burst_specs:
+		var bk := String(row[0])
+		_check(fx.flip_batches.has(bk) and fx.flip_batches[bk].ok and fx.flip_batches[bk].cap == 256,
+			"warmup prebuilds burst MultiMesh batch %s (cap 256)" % bk)
+		b_before[bk] = int(fx.flip_batches[bk].emitted) if fx.flip_batches.has(bk) else -1
+	var vis_burst_pics_before := 0
+	for c in fx.get_children():
+		if c is MeshInstance3D and c.visible and String(c.name).begins_with("fx_weapon_"):
+			vis_burst_pics_before += 1
+	for row in burst_specs:
+		WEAP._burst(fx, Vector3(-30.0, 0.0, 0.0), Vector3.RIGHT, fx.now, 1.4, String(row[1]), 0.22,
+			Color(1.0, 0.7, 0.3), float(row[2]), float(row[3]), Vector3.ZERO, 0.9, float(row[4]), true, false)
+	var vis_burst_pics_after := 0
+	for c in fx.get_children():
+		if c is MeshInstance3D and c.visible and String(c.name).begins_with("fx_weapon_"):
+			vis_burst_pics_after += 1
+	var all_bursts_batched := vis_burst_pics_after == vis_burst_pics_before
+	for row in burst_specs:
+		var bk := String(row[0])
+		var bb = fx.flip_batches.get(bk)
+		if bb == null or int(bb.emitted) != int(b_before[bk]) + 1 or not bb.node.visible or bb.live(fx.now) < 1:
+			all_bursts_batched = false
+	_check(all_bursts_batched,
+		"multi-volley _burst() routes flash/low-flash/vent/cool onto MultiMesh FLIPS batches without standalone pictures")
+	var bf_mat := (fx.flip_batches["wburst|flash|flash"].node.material_override as ShaderMaterial)
+	var bv_mat := (fx.flip_batches["wburst|vent"].node.material_override as ShaderMaterial)
+	var bc_mat := (fx.flip_batches["wburst|cool"].node.material_override as ShaderMaterial)
+	_check(is_equal_approx(_shader_f(bf_mat, "plasma"), 1.0)
+		and is_equal_approx(_shader_f(bf_mat, "hot"), 0.0)
+		and is_equal_approx(_shader_f(bf_mat, "calm_intensity"), WEAP.SOFT_FLASH_POWER)
+		and is_equal_approx(_shader_f(bv_mat, "plasma"), 0.0)
+		and is_equal_approx(_shader_f(bv_mat, "vent"), 1.0)
+		and is_equal_approx(_shader_f(bv_mat, "hot"), 0.0)
+		and is_equal_approx(_shader_f(bc_mat, "plasma"), 0.0)
+		and is_equal_approx(_shader_f(bc_mat, "vent"), 0.0)
+		and is_equal_approx(_shader_f(bc_mat, "hot"), 0.0),
+		"burst MultiMesh batches preserve exact plasma, vent, hot, and calm_intensity parameters")
+
+	# 2c. Shared non-batched template material immutability across FLIPS (gas + burst), ROUTE_BAKED, and CombatBatch.
+	var wgas_tpl := WEAP._weapon_gas_material(fx, "muzzle")
+	var wgas_orig_sh := wgas_tpl.shader
+	var probe_wgas := FLIPS.new(fx, "probe_wgas", 8, WEAP._weapon_shader_code(fx), wgas_tpl)
+	_check(probe_wgas.ok and wgas_tpl.shader == wgas_orig_sh
+		and probe_wgas.node.material_override != wgas_tpl
+		and (probe_wgas.node.material_override as ShaderMaterial).shader != wgas_orig_sh,
+		"FLIPS.new duplicates wgas template material and leaves original .shader untouched")
+	if is_instance_valid(probe_wgas.node):
+		probe_wgas.node.free()
+
+	var wburst_tpl := WEAP._weapon_burst_material(fx, "flash")
+	var wburst_orig_sh := wburst_tpl.shader
+	var probe_wburst := FLIPS.new(fx, "probe_wburst", 8, WEAP._weapon_shader_code(fx), wburst_tpl, false)
+	_check(probe_wburst.ok and wburst_tpl.shader == wburst_orig_sh
+		and probe_wburst.node.material_override != wburst_tpl
+		and (probe_wburst.node.material_override as ShaderMaterial).shader != wburst_orig_sh
+		and is_equal_approx(_shader_f(probe_wburst.node.material_override as ShaderMaterial, "hot"), 0.0),
+		"FLIPS.new duplicates wburst template material, preserves .shader, and keeps hot=0.0")
+	if is_instance_valid(probe_wburst.node):
+		probe_wburst.node.free()
+
+	var routed_tpl := WEAP._weapon_burst_material(fx, "flash")
+	routed_tpl.set_meta("route", true)
+	var probe_routed := FLIPS.new(fx, "probe_routed", 8, WEAP._weapon_shader_code(fx), routed_tpl, false)
+	_check(not probe_routed.ok and routed_tpl.shader == wburst_orig_sh,
+		"FLIPS.new checks has_meta('route') before duplicating and leaves routed template untouched")
+
+	var cv_tpl := COMBAT_VFX.material(fx, "wpn_muzzle_flash_heavy")
+	var cv_orig_sh := cv_tpl.shader
+	var probe_cv := FLIPS.CombatBatch.new(fx, "probe_cv", 8, COMBAT_VFX.SHADER_VOLUMETRIC, "mix", cv_tpl)
+	_check(probe_cv.ok and cv_tpl.shader == cv_orig_sh
+		and probe_cv.node.material_override != cv_tpl
+		and (probe_cv.node.material_override as ShaderMaterial).shader != cv_orig_sh,
+		"CombatBatch.new duplicates template material and leaves original .shader untouched")
+	if is_instance_valid(probe_cv.node):
+		probe_cv.node.free()
+
+	# Flush expired multi-volley batches and verify O(1) idle hide before testing solo picture banks.
+	fx.now += 2.0
+	fx.step(DT)
+	_check(not fb_muzzle.node.visible and fb_muzzle.live(fx.now) == 0,
+		"expired FLIPS batch slots park and hide idle MultiMesh node")
+	_check(not fx.flip_batches[cb_key].node.visible and fx.flip_batches[cb_key].live(fx.now) == 0,
+		"expired CombatBatch slots park and hide idle MultiMesh node")
+	var all_bursts_hidden := true
+	for row in burst_specs:
+		var bb = fx.flip_batches[String(row[0])]
+		if bb.node.visible or bb.live(fx.now) != 0:
+			all_bursts_hidden = false
+	_check(all_bursts_hidden, "expired burst MultiMesh batch slots park and hide idle MultiMesh nodes")
+
+	# 3. Solo / non-batched _burst() uses dedicated wburst pool with zero shader swap and exact node naming/uniforms.
+	fx.director.reset()
 	var want_sh := WEAP._weapon_shader(fx)
 	fx.reduce_flashing = true
 	WEAP._burst(fx, Vector3(-28.0, 0.0, 0.0), Vector3.RIGHT, fx.now, 1.5, "flash", 0.16, Color(1.0, 0.7, 0.3), 4.5, 16.0)
@@ -167,7 +273,7 @@ func _test_batching_burst_and_prewarm(world: Node3D, cam: Camera3D) -> void:
 			elif String(c.name).begins_with("fx_weapon_vent"):
 				found_vent = c
 	_check(found_flash != null and found_vent != null,
-		"_burst preserves exact fx_weapon_flash and fx_weapon_vent node names")
+		"solo _burst preserves exact fx_weapon_flash and fx_weapon_vent node names")
 	if found_flash != null and found_vent != null:
 		var fm := found_flash.material_override as ShaderMaterial
 		var vm := found_vent.material_override as ShaderMaterial
@@ -176,11 +282,11 @@ func _test_batching_burst_and_prewarm(world: Node3D, cam: Camera3D) -> void:
 			and str(found_vent.get_meta("pic_key")) == "wburst|vent"
 			and is_equal_approx(float(fm.get_shader_parameter("soft_flash")), 1.0)
 			and is_equal_approx(float(vm.get_shader_parameter("vent_cone")), 1.0),
-			"_burst uses dedicated wburst pool with pre-bound weapon shader, soft_flash, and vent_cone")
+			"solo _burst uses dedicated wburst pool with pre-bound weapon shader, soft_flash, and vent_cone")
 	fx.reduce_flashing = false
 
-	# 4. Prewarmed picture reuse microbenchmark (steady-state bursts allocate 0 new pictures).
-	# Drain residual warmup timers (t=0.04..0.90) so the bench measures only the 480 bursts.
+	# 4. Prewarmed picture reuse microbenchmark (steady-state solo bursts allocate 0 new pictures).
+	# Drain prior burst timers so the bench measures only the 480 bursts.
 	fx.now += 1.0
 	fx.step(DT)
 	var bench_made0 := pics.made
@@ -219,14 +325,6 @@ func _test_batching_burst_and_prewarm(world: Node3D, cam: Camera3D) -> void:
 			delta_made, delta_reused, pool_us / 1000.0, unpooled_us / 1000.0])
 	_check(HULL.late_shader_count() == 0,
 		"all batched and pooled combat VFX paths incur 0 late shaders (late=%d)" % HULL.late_shader_count())
-
-	# Flush expired batches and verify O(1) idle hide.
-	fx.now += 2.0
-	fx.step(DT)
-	_check(not fb_muzzle.node.visible and fb_muzzle.live(fx.now) == 0,
-		"expired FLIPS batch slots park and hide idle MultiMesh node")
-	_check(not fx.flip_batches[cb_key].node.visible and fx.flip_batches[cb_key].live(fx.now) == 0,
-		"expired CombatBatch slots park and hide idle MultiMesh node")
 
 	fx.release(false)
 	ships_holder.free()
@@ -271,8 +369,24 @@ func _test_pooled_attached_vfx_and_core(world: Node3D, cam: Camera3D) -> void:
 	fx.now += 2.0
 	fx.step(DT)
 	var followers_after: Array = fx.dstate.get("combat_attached_followers", [])
-	_check(followers_after.is_empty() and not kin_mi.visible and not bool(kin_mi.get_meta("pic_live")),
+	_check(followers_after.is_empty() and not kin_mi.visible and not bool(kin_mi.get_meta("pic_live")) and pics.live == 0,
 		"retired attached combat VFX returns to pool with 0 leaked followers")
+
+	# 1b. Hiding anchor (simulating hide_live_hull setting _dmg_root.visible = false) immediately reclaims attached combat VFX.
+	COMBAT_VFX.kinetic_impact(fx, target, hit_p, Vector3.LEFT, Vector3.LEFT, fx.now, 1.0, 1.2, "shell", Color.ORANGE, true)
+	var hide_followers: Array = fx.dstate.get("combat_attached_followers", [])
+	_check(hide_followers.size() == 1 and pics.live == 1,
+		"attached combat VFX registers live follower before anchor hide (followers=%d, live=%d)" % [hide_followers.size(), pics.live])
+	var hide_mi := hide_followers[0]["mi"] as MeshInstance3D if not hide_followers.is_empty() else null
+	target._dmg_root.visible = false
+	COMBAT_VFX.update_surface_followers(fx)
+	_check(hide_mi != null and not hide_mi.visible and not bool(hide_mi.get_meta("pic_live"))
+		and pics.live == 0 and (fx.dstate.get("combat_attached_followers", []) as Array).is_empty(),
+		"hiding anchor immediately reclaims attached combat VFX follower card in update_surface_followers()")
+	target._dmg_root.visible = true
+	fx.now += 1.0
+	fx.step(DT)
+	_check(pics.live == 0, "expired timer after early hide-reclaim keeps pics.live at 0 (live=%d)" % pics.live)
 
 	# 2. Attached CORE.hit_body reuses prewarmed core_body pool, stays under anchor while live, and returns to fx on retire.
 	var made_c := pics.made
@@ -290,8 +404,56 @@ func _test_pooled_attached_vfx_and_core(world: Node3D, cam: Camera3D) -> void:
 	fx.now += 0.50
 	fx.step(DT)
 	_check(anchored_body != null and is_instance_valid(anchored_body) and anchored_body.get_parent() == fx
-		and not anchored_body.visible and not bool(anchored_body.get_meta("pic_live")),
-		"retired attached core burst reparents cleanly back under fx and returns to pool")
+		and not anchored_body.visible and not bool(anchored_body.get_meta("pic_live"))
+		and pics.live == 0 and (fx.dstate.get("core_attached_pics", []) as Array).is_empty(),
+		"retired attached core burst reparents cleanly back under fx, returns to pool, and prunes core_attached_pics")
+
+	# 2b. Freeing an anchor (both free() and queue_free()) while core_body is active leaves pics.live == 0 and prunes core_attached_pics.
+	var anc_free := Node3D.new()
+	holder.add_child(anc_free)
+	anc_free.global_position = core_p
+	CORE.hit_body(fx, target, core_p, Vector3.UP, fx.now, 0.40, 110.0, false, 3.5, Color.ORANGE, false, 0.0,
+		target.xf(), "tight", 0.0, Vector3.ZERO, "sunward", "", 0.0, anc_free)
+	var body_free := anc_free.get_node_or_null("fx_staged_body") as MeshInstance3D
+	_check(body_free != null and pics.live == 1 and (fx.dstate.get("core_attached_pics", []) as Array).size() == 1,
+		"active attached core_body tracked before anchor.free() (live=%d)" % pics.live)
+	anc_free.free()
+	_check(pics.live == 0 and (fx.dstate.get("core_attached_pics", []) as Array).is_empty()
+		and is_instance_valid(body_free) and body_free.get_parent() == fx and not body_free.visible
+		and not bool(body_free.get_meta("pic_live")),
+		"anchor.free() immediately reclaims active core_body to fx with pics.live == 0 and 0 stale core_attached_pics")
+	fx.now += 0.60
+	fx.step(DT)
+	_check(pics.live == 0 and (fx.dstate.get("core_attached_pics", []) as Array).is_empty(),
+		"post-expiry after anchor.free() keeps pics.live == 0 with 0 stale core_attached_pics")
+
+	var anc_q := Node3D.new()
+	holder.add_child(anc_q)
+	anc_q.global_position = core_p
+	CORE.hit_body(fx, target, core_p, Vector3.UP, fx.now, 0.40, 110.0, false, 3.5, Color.ORANGE, false, 0.0,
+		target.xf(), "tight", 0.0, Vector3.ZERO, "sunward", "", 0.0, anc_q)
+	var body_q := anc_q.get_node_or_null("fx_staged_body") as MeshInstance3D
+	_check(body_q != null and pics.live == 1, "active attached core_body tracked before anchor.queue_free() (live=%d)" % pics.live)
+	anc_q.queue_free()
+	await process_frame
+	_check(pics.live == 0 and (fx.dstate.get("core_attached_pics", []) as Array).is_empty()
+		and is_instance_valid(body_q) and body_q.get_parent() == fx and not body_q.visible
+		and not bool(body_q.get_meta("pic_live")),
+		"anchor.queue_free() reclaims active core_body to fx with pics.live == 0 and 0 stale core_attached_pics")
+	fx.now += 0.60
+	fx.step(DT)
+	_check(pics.live == 0 and (fx.dstate.get("core_attached_pics", []) as Array).is_empty(),
+		"post-expiry after anchor.queue_free() keeps pics.live == 0 with 0 stale core_attached_pics")
+
+	# 2c. Direct external free() on a tracked pooled picture still decrements pics.live cleanly via free_picture().
+	var doomed := fx.picture("core_body", func() -> ShaderMaterial: return CORE._material(fx, "sunward_hit"), "fx_doomed_probe")
+	var doomed_gen := int(doomed.get_meta("pic_gen", 0))
+	fx.later(fx.now + 0.05, fx.free_picture.bind(weakref(doomed), doomed_gen))
+	_check(pics.live == 1, "direct pooled picture increments pics.live before external free()")
+	doomed.free()
+	fx.now += 0.10
+	fx.step(DT)
+	_check(pics.live == 0, "external free() of a tracked pooled picture cleans pics.live back to 0 on expiry")
 
 	# 3. Park encounter reclaims still-live attached core bursts before encounter ship nodes are freed.
 	CORE.hit_body(fx, target, core_p, Vector3.UP, fx.now, 0.40, 110.0, false, 3.5, Color.ORANGE, false, 0.0,

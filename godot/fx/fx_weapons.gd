@@ -1292,6 +1292,9 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 		strength := 3.0, px := 0.0, velocity := Vector3.ZERO, opacity := 1.0, aspect := 1.0, gun := true,
 		book := true, seed_override := -1.0) -> void:
 	var seed: float = seed_override if seed_override >= 0.0 else fx.rng.randf()
+	var director = fx.get("director")
+	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
+	var can_batch_pos: bool = director != null and (director.batch_gas(p) or batch_fg)
 	fx.later(T, func l_burst() -> void:
 		var power := strength
 		var duration := life
@@ -1309,10 +1312,21 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 			power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 			duration = maxf(life, 1.2 if fx.flash_lift else 0.4)
 		var eff_size: float = size * fx.unit
+		var pos := p + (axis * eff_size * 0.42 if kind == "vent" else Vector3.ZERO)
+		var directional := 1.0 if kind == "vent" else 0.0
+		var aspect_ok := aspect >= 1.0 if directional >= 1.0 else is_equal_approx(aspect, 1.0)
+		var look_ok := kind != "vent" or String(fx.vent_look) != "today"
+		if can_batch_pos and aspect_ok and look_ok:
+			var soft_flash := (1.0 if fx.reduce_flashing else 0.0) if is_flash else 0.0
+			var calm_i := SOFT_FLASH_POWER if is_flash else 0.0
+			var batch = _burst_batch(fx, kind, calm_i, soft_flash)
+			if batch != null:
+				batch.emit(pos, T, duration, eff_size, px, power, directional, axis, velocity, col, opacity, seed * TAU, aspect)
+				return
 		var node: MeshInstance3D = fx.picture("wburst|" + kind, func() -> ShaderMaterial: return _weapon_burst_material(fx, kind), "fx_weapon_" + kind)
 		node.set_meta("fx_picture_kind", kind)
 		node.extra_cull_margin = eff_size * 3.0 + velocity.length() * duration
-		node.global_position = p + (axis * eff_size * 0.42 if kind == "vent" else Vector3.ZERO)
+		node.global_position = pos
 		node.set_meta("gas_root", node.global_position)
 		# Dedicated wburst pool already binds _weapon_shader(fx), avoiding per-burst shader swaps.
 		var mat := node.material_override as ShaderMaterial
@@ -1425,6 +1439,51 @@ static func _flip_batch(fx, kind: String):
 		batches[kind] = FLIPS.new(fx, kind, 256, code, null if routed else m)
 	var b = batches[kind]
 	return b if b.ok else null
+
+
+static func _burst_batch_key(kind: String, calm_i: float, soft_flash: float) -> String:
+	if calm_i > 0.0:
+		return "wburst|" + kind + ("|soft" if soft_flash > 0.5 else "|flash")
+	return "wburst|" + kind
+
+
+# Issue 4109 (Wave 6A R2): MultiMesh FLIPS batch for eligible multi-volley _burst() calls, sharing the
+# batched weapon flipbook shader while preserving per-kind burst atlas/plasma/vent/calm uniforms and ROUTE_BAKED fallback.
+static func _burst_batch(fx, kind: String, calm_i := 0.0, soft_flash := 0.0):
+	var batches = fx.get("flip_batches")
+	if batches == null:
+		return null
+	var key := _burst_batch_key(kind, calm_i, soft_flash)
+	if not batches.has(key):
+		var m := _weapon_burst_material(fx, kind)
+		var routed := m.has_meta("route")
+		var batch_src: ShaderMaterial = null
+		if not routed:
+			batch_src = m.duplicate() as ShaderMaterial
+			if batch_src != null:
+				batch_src.set_shader_parameter("calm_intensity", calm_i)
+				batch_src.set_shader_parameter("soft_flash", soft_flash)
+				batch_src.set_shader_parameter("vent_cone", 1.0)
+		var code := _weapon_shader_code(fx)
+		batches[key] = FLIPS.new(fx, key, 256, code, batch_src, false)
+	var b = batches[key]
+	return b if b.ok else null
+
+
+static func warm_burst_batches(fx, at: Vector3, T: float) -> void:
+	if fx == null:
+		return
+	var director = fx.get("director")
+	if director == null or not director.enabled:
+		return
+	var specs: Array = [["flash", SOFT_FLASH_POWER, 0.0], ["flash", 0.0, 0.0], ["vent", 0.0, 0.0], ["cool", 0.0, 0.0]]
+	if bool(fx.reduce_flashing):
+		specs.append(["flash", SOFT_FLASH_POWER, 1.0])
+	for bspec in specs:
+		var kind := String(bspec[0])
+		var bb = _burst_batch(fx, kind, float(bspec[1]), float(bspec[2]))
+		if bb != null:
+			bb.emit(at, T, 0.5, 0.02 * fx.unit, 0.0, 0.01, 1.0 if kind == "vent" else 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
 
 
 # The review capture draws the pre-Cone-B look ("today") for its before stills. The game never sets this.

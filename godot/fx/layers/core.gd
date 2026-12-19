@@ -592,8 +592,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 			if cur_parent != null:
 				cur_parent.remove_child(mi)
 			anchor.add_child(mi)
-		var attached_list: Array = fx.dstate.get_or_add("core_attached_pics", [])
-		attached_list.append({"mi": weakref(mi), "gen": gen})
+		fx.track_attached_pic(mi, gen, anchor)
 	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	mi.set_meta("fx_picture_kind", "core")
 	mi.set_meta("core_atlas_kind", atlas_kind)

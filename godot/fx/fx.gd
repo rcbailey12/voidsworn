@@ -625,7 +625,7 @@ func reset_encounter() -> void:
 		for c in get_children():
 			if c.has_meta("pic_key") and c.has_meta("pic_live") and bool(c.get_meta("pic_live")):
 				pics.give(c, -1, self)
-		pics.live = 0
+		pics.clear_live()
 	# the debris plates stay as stock, but none of the last battle's: hidden and parked off the board, the neutral plate
 	# material back, no hold on the last battle's hull pieces or their textures (combat proof on the kept stage: plates
 	# from battle 1 still floated in battle 2). One parking for every caller: fx_death.gd park_debris (PR 3083).
@@ -662,25 +662,127 @@ func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
 		_retire([tid], [kept] if kept != null else [])
 
 
+func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:
+	if not is_instance_valid(mi) or not is_instance_valid(anchor):
+		return
+	var aid := anchor.get_instance_id()
+	var list: Array = dstate.get_or_add("core_attached_pics", [])
+	list.append({"mi": weakref(mi), "gen": gen, "anchor": weakref(anchor), "anchor_id": aid})
+	var cb := _on_attached_anchor_exiting.bind(aid)
+	if not anchor.tree_exiting.is_connected(cb):
+		anchor.tree_exiting.connect(cb)
+
+
+func _disconnect_attached_anchor(anc: Node, aid: int) -> void:
+	if not is_instance_valid(anc):
+		return
+	var cb := _on_attached_anchor_exiting.bind(aid)
+	if anc.tree_exiting.is_connected(cb):
+		anc.tree_exiting.disconnect(cb)
+
+
+func _on_attached_anchor_exiting(anchor_id: int) -> void:
+	var list: Array = dstate.get("core_attached_pics", [])
+	if list.is_empty():
+		return
+	var pics = dstate.get("pics")
+	var can_home := not closed and not is_queued_for_deletion() and is_inside_tree()
+	var keep: Array = []
+	var exiting_anc: Node = null
+	for entry in list:
+		if not (entry is Dictionary):
+			continue
+		var wr: Variant = entry.get("mi")
+		var mi = (wr as WeakRef).get_ref() if wr is WeakRef else null
+		var gen := int(entry.get("gen", -1))
+		var aid := int(entry.get("anchor_id", 0))
+		var awr: Variant = entry.get("anchor")
+		var anc = (awr as WeakRef).get_ref() if awr is WeakRef else null
+		if aid == anchor_id:
+			if exiting_anc == null and is_instance_valid(anc) and anc is Node:
+				exiting_anc = anc as Node
+			if is_instance_valid(mi) and mi is MeshInstance3D:
+				if pics != null and can_home:
+					pics.give(mi as MeshInstance3D, gen, self)
+				else:
+					if pics != null:
+						pics.drop_live(mi as MeshInstance3D, gen)
+					(mi as MeshInstance3D).visible = false
+			elif pics != null:
+				pics.prune_dead()
+			continue
+		if is_instance_valid(mi) and mi is MeshInstance3D and mi.has_meta("pic_live") and bool(mi.get_meta("pic_live")) \
+				and int(mi.get_meta("pic_gen", -1)) == gen and is_instance_valid(anc) and mi.get_parent() == anc:
+			keep.append(entry)
+	if exiting_anc != null:
+		_disconnect_attached_anchor(exiting_anc, anchor_id)
+	dstate["core_attached_pics"] = keep
+
+
+func _prune_attached_pics() -> void:
+	if not dstate.has("core_attached_pics"):
+		return
+	var list: Array = dstate["core_attached_pics"]
+	if list.is_empty():
+		return
+	var keep: Array = []
+	var live_anchors := {}
+	var dropped_anchors := {}
+	for entry in list:
+		if not (entry is Dictionary):
+			continue
+		var wr: Variant = entry.get("mi")
+		var mi = (wr as WeakRef).get_ref() if wr is WeakRef else null
+		var gen := int(entry.get("gen", -1))
+		var aid := int(entry.get("anchor_id", 0))
+		var awr: Variant = entry.get("anchor")
+		var anc = (awr as WeakRef).get_ref() if awr is WeakRef else null
+		var still_attached: bool = is_instance_valid(mi) and mi is MeshInstance3D \
+			and mi.has_meta("pic_live") and bool(mi.get_meta("pic_live")) \
+			and int(mi.get_meta("pic_gen", -1)) == gen \
+			and is_instance_valid(anc) and mi.get_parent() == anc
+		if still_attached:
+			keep.append(entry)
+			live_anchors[aid] = true
+		elif is_instance_valid(anc) and anc is Node:
+			dropped_anchors[aid] = anc
+	for aid in dropped_anchors:
+		if not live_anchors.has(aid):
+			_disconnect_attached_anchor(dropped_anchors[aid] as Node, int(aid))
+	dstate["core_attached_pics"] = keep
+
+
 func _reclaim_attached_pics() -> void:
 	var list: Array = dstate.get("core_attached_pics", [])
 	if list.is_empty():
 		return
 	var pics = dstate.get("pics")
+	var can_home := not is_queued_for_deletion()
+	var seen_anchors := {}
 	for entry in list:
 		if not (entry is Dictionary):
 			continue
+		var aid := int(entry.get("anchor_id", 0))
+		var awr: Variant = entry.get("anchor")
+		var anc = (awr as WeakRef).get_ref() if awr is WeakRef else null
+		if is_instance_valid(anc) and anc is Node and not seen_anchors.has(aid):
+			seen_anchors[aid] = true
+			_disconnect_attached_anchor(anc as Node, aid)
 		var wr: Variant = entry.get("mi")
 		if not (wr is WeakRef):
 			continue
 		var mi = (wr as WeakRef).get_ref()
 		if is_instance_valid(mi) and mi is MeshInstance3D:
-			if pics != null:
+			if pics != null and can_home:
 				pics.give(mi as MeshInstance3D, int(entry.get("gen", -1)), self)
+			elif pics != null:
+				pics.drop_live(mi as MeshInstance3D, int(entry.get("gen", -1)))
 			elif mi.get_parent() != null and mi.get_parent() != self:
 				mi.get_parent().remove_child(mi)
 				add_child(mi)
 				(mi as MeshInstance3D).visible = false
+		elif pics != null:
+			pics.prune_dead()
 	dstate.erase("core_attached_pics")
 
 
@@ -1311,11 +1413,16 @@ func pictures() -> POOLS.Pictures:
 
 func free_picture(ref: WeakRef, gen: int) -> void:
 	var node = ref.get_ref()
-	if not is_instance_valid(node): return
+	if not is_instance_valid(node):
+		if dstate.has("pics"):
+			(dstate["pics"] as POOLS.Pictures).prune_dead()
+		_prune_attached_pics()
+		return
 	if dstate.has("pics") and node.has_meta("pic_key"):
 		(dstate["pics"] as POOLS.Pictures).give(node, gen, self)
 	else:
 		node.queue_free()
+	_prune_attached_pics()
 
 
 func _run_later() -> void:
@@ -3577,6 +3684,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			var fb = WEAP._flip_batch(self, wk)
 			if fb != null:
 				fb.emit(at, T, 0.5, 0.02 * unit, 0.0, 0.01, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
+		WEAP.warm_burst_batches(self, at, T)
 		if gas_batch != null and gas_batch.ok:
 			gas_batch.emit("sunward", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
 	rng.state = rng_keep   # issue 3977: the warm draws above leave fx.rng as they found it
@@ -4046,6 +4154,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 				tmp.queue_free()
 			return 0
 	var delta_mats: Array = []
+	if director.enabled and not flip_batches.has("wburst|flash|flash"):
+		WEAP.warm_burst_batches(self, at, now)
 	if not only.is_empty():
 		var shared_core = load("res://fx/layers/core.gd")
 		var shared_debris = load("res://fx/layers/debris.gd")

@@ -609,7 +609,8 @@ static func _combat_batch(fx, asset_id: String):
 		var blend_mode := String(spec["blend"])
 		var src := SHADER_EMISSIVE if blend_mode == "add" else SHADER_VOLUMETRIC
 		var m := material(fx, asset_id)
-		batches[key] = FLIPS.CombatBatch.new(fx, asset_id, 128, src, blend_mode, m)
+		var routed := m.has_meta("route")
+		batches[key] = FLIPS.CombatBatch.new(fx, asset_id, 128, src, blend_mode, null if routed else m)
 	var b = batches[key]
 	return b if b.ok else null
 
@@ -687,7 +688,7 @@ static func update_surface_followers(fx) -> void:
 			if cur_gen != want_gen or now >= float(entry["t1"]):
 				continue
 			var anc = (entry["anchor"] as WeakRef).get_ref()
-			if anc == null or not is_instance_valid(anc) or not (anc as Node3D).is_inside_tree():
+			if anc == null or not is_instance_valid(anc) or not (anc as Node3D).is_inside_tree() or not (anc as Node3D).is_visible_in_tree():
 				if pics != null:
 					pics.give(mi as MeshInstance3D, want_gen, fx)
 				continue
@@ -735,7 +736,9 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 				cb.emit(p, at, life, size * fx.unit, px, power, dir_n, velocity, col, opacity, spin,
 					1.0 if fx.reduce_flashing else 0.0)
 				return
-		var attached := attach_ok and is_instance_valid(anchor) and anchor.is_inside_tree()
+		var attached := attach_ok and is_instance_valid(anchor) and anchor.is_inside_tree() and anchor.is_visible_in_tree()
+		if attach_ok and not attached:
+			return
 		var live_axis := (anchor.global_transform.basis * local_axis).normalized() if attached else dir_n
 		var mi: MeshInstance3D = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
 		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0

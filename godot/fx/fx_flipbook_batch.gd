@@ -21,7 +21,7 @@ const BIG := AABB(Vector3(-4000, -4000, -4000), Vector3(8000, 8000, 8000))
 const DECLS := ["uniform float born = 0.0;", "uniform float lifetime = 0.4;", "uniform float extent = 1.0;",
 	"uniform float intensity = 1.0;", "uniform vec3 velocity = vec3(0.0);", "uniform vec3 tear_normal = vec3(0.0, 1.0, 0.0);",
 	"uniform float directional = 0.0;", "uniform float min_pixels = 0.0;", "uniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);",
-	"uniform float opacity = 1.0;", "uniform float spin = 0.0;"]
+	"uniform float opacity = 1.0;", "uniform float aspect = 1.0;", "uniform float spin = 0.0;"]
 const ANCHOR := "varying float elapsed;"
 
 var ok := false
@@ -36,13 +36,17 @@ var _held := 0                      # slots not parked; the node hides at 0, so 
 var _next_expire := INF             # earliest end time across held slots for O(1) idle flush
 
 
-# material: the kind's picture material (fx_weapons._weapon_gas_material), whose textures the batch keeps.
-func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMaterial) -> void:
+# material: the kind's picture material (fx_weapons._weapon_gas_material or _weapon_burst_material),
+# duplicated before shader assignment so the caller's template material is never mutated.
+func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMaterial, set_gas_defaults := true) -> void:
 	kind = flip_kind
-	if material == null:
+	if material == null or material.has_meta("route"):
 		return
 	var shader: Shader = _cached_shader(fx, src)
 	if shader == null:
+		return
+	var batch_mat := material.duplicate() as ShaderMaterial
+	if batch_mat == null:
 		return
 	cap = capacity
 	mm = MultiMesh.new()
@@ -57,13 +61,14 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 	_ends.resize(cap)
 	_ends.fill(-1.0)
 	_next_expire = INF
-	material.shader = shader
-	material.set_shader_parameter("plasma", 1.0)
-	material.set_shader_parameter("hot", 1.0)
+	batch_mat.shader = shader
+	if set_gas_defaults:
+		batch_mat.set_shader_parameter("plasma", 1.0)
+		batch_mat.set_shader_parameter("hot", 1.0)
 	node = MultiMeshInstance3D.new()
-	node.name = "fx_flipbook_batch_" + kind
+	node.name = "fx_flipbook_batch_" + kind.replace("|", "_")
 	node.multimesh = mm
-	node.material_override = material
+	node.material_override = batch_mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.extra_cull_margin = 16384.0
@@ -75,14 +80,16 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 
 
 static func _cached_shader(fx, src: String) -> Shader:
+	if fx == null:
+		return null
 	var key := "weapon_flipbook_batch_shader"
-	if fx != null and "dstate" in fx and fx.dstate.has(key) and fx.dstate.get("weapon_flipbook_batch_src", "") == src:
+	if "dstate" in fx and fx.dstate.has(key) and fx.dstate.get("weapon_flipbook_batch_src", "") == src:
 		return fx.dstate[key] as Shader
 	var code := batched_code(src)
 	if code.is_empty():
 		return null
 	var sh: Shader = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "", "weapon flipbook batch").shader
-	if fx != null and "dstate" in fx:
+	if "dstate" in fx:
 		fx.dstate[key] = sh
 		fx.dstate["weapon_flipbook_batch_src"] = src
 	return sh
@@ -101,7 +108,8 @@ varying flat vec3 f_tint;
 #define extent f_clock.z
 #define min_pixels f_clock.w
 #define intensity f_look.x
-#define directional f_look.y
+#define directional min(f_look.y, 1.0)
+#define aspect max(f_look.y, 1.0)
 #define opacity f_look.z
 #define spin f_look.w
 #define velocity f_vel
@@ -124,9 +132,9 @@ func _park(i: int) -> void:
 	mm.set_instance_custom_data(i, Color(1e9, 0.0, 0.0, 0.0))
 
 
-# One plain weapon gas flipbook, with the values _weapon_gas sets on its picture. at: the centre (world).
+# One plain weapon gas or burst flipbook, with the values _weapon_gas / _burst sets on its picture. at: the centre (world).
 func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, intensity: float, directional: float,
-		axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float) -> void:
+		axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float, aspect := 1.0) -> void:
 	if not is_instance_valid(node):
 		return
 	var i := head
@@ -135,8 +143,9 @@ func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, i
 	if _ends[i] < 0.0:
 		_held += 1
 	node.visible = true
+	var dir_aspect := maxf(aspect, 1.0) if directional >= 1.0 and aspect > 1.0 else directional
 	mm.set_instance_transform(i, Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at))
-	mm.set_instance_color(i, Color(intensity, directional, opacity, spin))
+	mm.set_instance_color(i, Color(intensity, dir_aspect, opacity, spin))
 	mm.set_instance_custom_data(i, Color(born, life, extent, min_px))
 	var end_t := born + life
 	_ends[i] = end_t
@@ -247,23 +256,28 @@ varying flat vec3 f_tint;
 		return INST.make(src, "combat vfx " + blend_mode, COMBAT_DECLS, COMBAT_ANCHOR, block, prologue, loud)
 
 	static func _cached_shader(fx, src: String, blend_mode: String) -> Shader:
+		if fx == null:
+			return null
 		var key := "combat_vfx_batch_shader_" + blend_mode
-		if fx != null and "dstate" in fx and fx.dstate.has(key):
+		if "dstate" in fx and fx.dstate.has(key):
 			return fx.dstate[key] as Shader
 		var code := batched_code(src, blend_mode)
 		if code.is_empty():
 			return null
 		var sh: Shader = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "", "combat vfx batch " + blend_mode).shader
-		if fx != null and "dstate" in fx:
+		if "dstate" in fx:
 			fx.dstate[key] = sh
 		return sh
 
 	func _init(fx, asset_id: String, capacity: int, src: String, blend_mode: String, material: ShaderMaterial) -> void:
 		kind = asset_id
-		if material == null:
+		if material == null or material.has_meta("route"):
 			return
 		var shader := _cached_shader(fx, src, blend_mode)
 		if shader == null:
+			return
+		var batch_mat := material.duplicate() as ShaderMaterial
+		if batch_mat == null:
 			return
 		cap = capacity
 		mm = MultiMesh.new()
@@ -278,14 +292,14 @@ varying flat vec3 f_tint;
 		_ends.resize(cap)
 		_ends.fill(-1.0)
 		_next_expire = INF
-		material.shader = shader
-		material.set_shader_parameter("surface_mode", 0.0)
-		material.set_shader_parameter("dome_curve", Vector2.ZERO)
-		material.set_shader_parameter("max_extent", 0.0)
+		batch_mat.shader = shader
+		batch_mat.set_shader_parameter("surface_mode", 0.0)
+		batch_mat.set_shader_parameter("dome_curve", Vector2.ZERO)
+		batch_mat.set_shader_parameter("max_extent", 0.0)
 		node = MultiMeshInstance3D.new()
 		node.name = "fx_combat_batch_" + asset_id
 		node.multimesh = mm
-		node.material_override = material
+		node.material_override = batch_mat
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		node.extra_cull_margin = 16384.0
