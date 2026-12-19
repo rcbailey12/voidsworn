@@ -154,19 +154,33 @@ func _board_wiring() -> void:
 	var b3 := _board(field, [], {}, 7)
 	var got := _count(b3, "hulk_faction")
 	_report(got.size() == 6, "the live _hulk() draws all six factions over %d hulk hexes: %s" % [field.size(), str(got)])
-	var bits: Array = b3.props.get_children().filter(func(n): return n.has_meta("wreck_bit"))
+	var bits: Array = []
+	# The headless dummy RenderingServer does not retain MultiMesh instance transforms.
+	# Read submitted transforms from b3._wreck_bit_batches[*]["xfs"] (like world/test_blockers.gd).
+	for batch in b3._wreck_bit_batches.values():
+		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+		if not is_instance_valid(mmi) or not mmi.has_meta("wreck_bit"):
+			continue
+		var fac := String(mmi.get_meta("wreck_faction", ""))
+		for xf: Transform3D in batch.get("xfs", []):
+			bits.append({"pos": xf.origin, "scale": xf.basis.get_scale().x, "faction": fac})
+	for n in b3.props.get_children():
+		if not n.has_meta("wreck_bit") or n is MultiMeshInstance3D:
+			continue
+		if n is Node3D:
+			bits.append({"pos": (n as Node3D).position, "scale": (n as Node3D).scale.x, "faction": String(n.get_meta("wreck_faction", ""))})
 	var matched := 0
 	for hulk: Node3D in b3.props.get_children():
 		if not hulk.has_meta("hulk_faction"):
 			continue
 		var cell: Vector2i = b3.world_hex(hulk.position)
 		var centre: Vector3 = b3.hex_world(cell.x, cell.y)
-		var pair := bits.filter(func(n): return b3.world_hex(n.position) == cell)
-		if pair.size() == 2 and pair.all(func(n):
-			var delta: Vector3 = n.position - centre
+		var pair := bits.filter(func(b: Dictionary): return b3.world_hex(b["pos"]) == cell)
+		if pair.size() == 2 and pair.all(func(b: Dictionary):
+			var delta: Vector3 = (b["pos"] as Vector3) - centre
 			var distance := Vector2(delta.x, delta.z).length()
-			return n.get_meta("wreck_faction", "") == hulk.get_meta("hulk_faction") \
-				and distance >= 6.0 and distance + n.scale.x <= BOARD.HT.hulk_fit_radius() + 0.001):
+			return String(b["faction"]) == String(hulk.get_meta("hulk_faction")) \
+				and distance >= 6.0 and distance + float(b["scale"]) <= BOARD.HT.hulk_fit_radius() + 0.001):
 			matched += 1
 	_report(matched == field.size() and bits.size() == 2 * matched,
 		"%d/%d graveyard hulks have two matching scraps clear of the centre and inside their hex" % [matched, field.size()])

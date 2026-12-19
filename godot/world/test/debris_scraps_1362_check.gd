@@ -828,26 +828,54 @@ func _check_faction_matching_and_resolver() -> void:
 	root.add_child(board_w)
 	board_w.build(rules_w)
 
-	var before_explicit: int = board_w.props.get_child_count()
+	var snap_bits := func(bd: Node3D) -> Dictionary:
+		var out := {}
+		for n in bd.props.get_children():
+			if not n.has_meta("wreck_bit"):
+				continue
+			if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
+				var mmi := n as MultiMeshInstance3D
+				out[mmi.get_instance_id()] = {
+					"count": mmi.multimesh.instance_count,
+					"faction": String(mmi.get_meta("wreck_faction", "")),
+					"mat_override": mmi.material_override,
+				}
+			elif n is MeshInstance3D:
+				out[n.get_instance_id()] = {
+					"count": 1,
+					"faction": String(n.get_meta("wreck_faction", "")),
+					"mat_override": (n as MeshInstance3D).material_override,
+				}
+		return out
+	var diff_bits := func(before_s: Dictionary, after_s: Dictionary) -> Array:
+		var added: Array = []
+		for id in after_s:
+			var a_row: Dictionary = after_s[id]
+			var prev_n: int = int((before_s.get(id, {}) as Dictionary).get("count", 0))
+			for _k in maxi(0, int(a_row["count"]) - prev_n):
+				added.append(a_row)
+		return added
+
+	var before_explicit: Dictionary = snap_bits.call(board_w)
 	board_w.add_wreck("kill_explicit", 1, 0, false, "chorus")
-	var added_explicit: Array = board_w.props.get_children().slice(before_explicit).filter(func(n): return n.has_meta("wreck_bit"))
-	_check(added_explicit.size() == 2 and added_explicit.all(func(n: MeshInstance3D):
-		return String(n.get_meta("wreck_faction", "")) == "chorus" and n.material_override == null),
+	var added_explicit: Array = diff_bits.call(before_explicit, snap_bits.call(board_w))
+	_check(added_explicit.size() == 2 and added_explicit.all(func(r: Dictionary):
+		return String(r["faction"]) == "chorus" and r["mat_override"] == null),
 		"real board.add_wreck(explicit='chorus') spawns authored chorus scraps (%d bits)" % added_explicit.size())
 
-	var before_unit: int = board_w.props.get_child_count()
+	var before_unit: Dictionary = snap_bits.call(board_w)
 	board_w.add_wreck("u_ithar", -1, 1)
-	var added_unit: Array = board_w.props.get_children().slice(before_unit).filter(func(n): return n.has_meta("wreck_bit"))
-	_check(added_unit.size() == 2 and added_unit.all(func(n: MeshInstance3D):
-		return String(n.get_meta("wreck_faction", "")) == "glasswrights" and n.material_override == null),
+	var added_unit: Array = diff_bits.call(before_unit, snap_bits.call(board_w))
+	_check(added_unit.size() == 2 and added_unit.all(func(r: Dictionary):
+		return String(r["faction"]) == "glasswrights" and r["mat_override"] == null),
 		"real board.add_wreck(unit_id='u_ithar') spawns authored ithar scraps (%d bits)" % added_unit.size())
 
-	var before_battle: int = board_w.props.get_child_count()
+	var before_battle: Dictionary = snap_bits.call(board_w)
 	board_w.add_wreck("unknown_ship", 0, 1)
-	var added_battle: Array = board_w.props.get_children().slice(before_battle).filter(func(n): return n.has_meta("wreck_bit"))
-	_check(added_battle.size() == 2 and added_battle.all(func(n: MeshInstance3D):
-		var wf := String(n.get_meta("wreck_faction", ""))
-		return (wf == "glasswrights" or wf == "meridian") and n.material_override == null),
+	var added_battle: Array = diff_bits.call(before_battle, snap_bits.call(board_w))
+	_check(added_battle.size() == 2 and added_battle.all(func(r: Dictionary):
+		var wf := String(r["faction"])
+		return (wf == "glasswrights" or wf == "meridian") and r["mat_override"] == null),
 		"real board.add_wreck(unknown id) spawns battle-matched ithar/hegemony scraps (%d bits)" % added_battle.size())
 	board_w.free()
 
@@ -858,12 +886,12 @@ func _check_faction_matching_and_resolver() -> void:
 	var board_empty_w: Node3D = BOARD.new()
 	root.add_child(board_empty_w)
 	board_empty_w.build(rules_empty_w)
-	var before_fb: int = board_empty_w.props.get_child_count()
+	var before_fb: Dictionary = snap_bits.call(board_empty_w)
 	board_empty_w.add_wreck("kill_fb", 1, 0)
-	var added_fb: Array = board_empty_w.props.get_children().slice(before_fb).filter(func(n): return n.has_meta("wreck_bit"))
-	_check(added_fb.size() == 2 and added_fb.all(func(n: MeshInstance3D):
-		var wf := String(n.get_meta("wreck_faction", ""))
-		return (wf == "sunward" or wf == "hullbreakers") and n.material_override == null),
+	var added_fb: Array = diff_bits.call(before_fb, snap_bits.call(board_empty_w))
+	_check(added_fb.size() == 2 and added_fb.all(func(r: Dictionary):
+		var wf := String(r["faction"])
+		return (wf == "sunward" or wf == "hullbreakers") and r["mat_override"] == null),
 		"real board.add_wreck() on empty roster uses unified voidsworn/corsair authored scraps (%d bits)" % added_fb.size())
 	board_empty_w.free()
 

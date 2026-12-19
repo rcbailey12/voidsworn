@@ -84,7 +84,9 @@ func _run() -> void:
 	for i in 3:
 		await process_frame
 	var busy_after: Dictionary = svc2.busy_status()
-	_expect(int(busy_after["unsaved"]) == 0 and int(busy_after["queued"]) == 0 and not FileAccess.file_exists(scratch.path_join(unsaved_key + ".png")),
+	_expect(int(busy_after["unsaved"]) == 0 and int(busy_after["queued"]) == 0
+		and not FileAccess.file_exists(scratch.path_join(unsaved_key + BAKE.BOARD_SUFFIX))
+		and not FileAccess.file_exists(scratch.path_join(unsaved_key + ".png")),
 		"begin_shutdown cleared unsaved writes and kept _process from writing during quit frames")
 	BAKE.clear_static()
 	svc2.queue_free()
