@@ -45,6 +45,23 @@ var fails := 0
 var scratch := ""
 
 
+class LateSiblingStage extends STAGE_IN:
+	var release_gate: Semaphore = null
+	var release_tid := -1
+	var released := false
+
+	func take_completed_paint_sigs() -> Array[String]:
+		var out := super.take_completed_paint_sigs()
+		if not released and release_gate != null:
+			released = true
+			release_gate.post()
+			var t0 := Time.get_ticks_msec()
+			while release_tid >= 0 and not WorkerThreadPool.is_task_completed(release_tid) \
+					and Time.get_ticks_msec() - t0 < 2000:
+				OS.delay_usec(100)
+		return out
+
+
 class BattlePaintProbe extends BATTLE_SCRIPT:
 	var ship: SHIP_VIEW
 	var prime_calls := 0
@@ -53,6 +70,7 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 	var primed_before_join := false
 	var cancel_on_prime := false
 	var post_prime_forced_yields := 0
+	var on_forced_yield := Callable()
 	var _cancelled_once := false
 	var _in_prime := false
 
@@ -64,8 +82,11 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 			_cancelled_once = true
 			stop_build()
 			return false
-		if force and prime_calls > 0 and not _in_prime:
+		var waiting_paint := not stage._pending_paint_queue.is_empty() or not stage._active_paint_tasks.is_empty()
+		if force and prime_calls > 0 and not _in_prime and not waiting_paint:
 			post_prime_forced_yields += 1
+		if force and on_forced_yield.is_valid():
+			on_forced_yield.call()
 		return await super._ls_yield(gen, force)
 
 	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
@@ -1146,6 +1167,171 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	_check(all_sigs_seen and seen.size() >= 4 and battle.post_prime_forced_yields == 0,
 		"worker-primed sibling shaders recorded into look_shader_sigs (%d sigs, %d extra forced frames)" % [seen.size(), battle.post_prime_forced_yields])
 
+	# 5b2. Multi-round parallel priming (conc + 2 distinct cold surfaces -> guaranteed 2 rounds on every CPU count)
+	var multi_count := conc + 2
+	var sv_multi := SHIP_VIEW.new()
+	sv_multi.fac = "glasswrights"
+	for idx in multi_count:
+		var mi := MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = (idx % 2 == 1)
+		m.ao_enabled = (((idx >> 1) & 1) == 1)
+		m.roughness = 0.2 + 0.08 * idx
+		var tri := STAGE_IN._triangle(int(fmts[idx % fmts.size()]))
+		tri.surface_set_material(0, m)
+		mi.mesh = tri
+		sv_multi.add_child(mi)
+		sv_multi.meshes.append(mi)
+	sv_multi._end_pending = true
+	var battle_multi := BattlePaintProbe.new()
+	battle_multi.ship = sv_multi
+	battle_multi.stage.parallel_paint_override = 1
+	if is_headless:
+		battle_multi.stage.paint_prime_worker = make_stub_worker.call(1500)
+	battle_multi._ls = {"frames": 0, "worst_stretch": 0}
+	battle_multi._ls_t = Time.get_ticks_usec()
+	get_root().add_child(battle_multi)
+	var seen_multi := {}
+	var ok_multi := await battle_multi._setup_ship_paint(sv_multi, battle_multi._build_gen, seen_multi, true)
+	var all_multi_bound := true
+	for mi: MeshInstance3D in sv_multi.meshes:
+		var ov := mi.get_surface_override_material(0)
+		if ov == null or not seen_multi.has(STAGE_IN._warm_material_key(ov)):
+			all_multi_bound = false
+	_check(ok_multi and all_multi_bound and battle_multi.prime_calls == 2
+		and battle_multi.post_prime_forced_yields == 0 and battle_multi.stage.paint_prime_pending_count() == 0,
+		"multi-round parallel paint (%d surfaces, %d rounds) finished with 0 extra forced frames" % [multi_count, battle_multi.prime_calls])
+
+	# 5b3. Deterministic slow-sibling timing:
+	#   (a) mi1 finishes after round 1 and before round 2 setup_look; mi2 finishes after the pre-setup_look drain
+	#       and before paint_surface_ready checks it inside round 2 setup_look (mi3 follows so any sig miss yields).
+	var sv_late := SHIP_VIEW.new()
+	sv_late.fac = "glasswrights"
+	var late_mats: Array = []
+	for idx in 4:
+		var mi := MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = (idx % 2 == 1)
+		m.ao_enabled = (idx >= 2)
+		m.roughness = 0.25 + 0.1 * idx
+		var tri := STAGE_IN._triangle(int(fmts[idx]))
+		tri.surface_set_material(0, m)
+		mi.mesh = tri
+		sv_late.add_child(mi)
+		sv_late.meshes.append(mi)
+		late_mats.append(LOOK.hull(m, sv_late.fac, true))
+	sv_late._end_pending = true
+	var late_stage := LateSiblingStage.new()
+	late_stage.parallel_paint_override = 1
+	var key0 := "%s:%d" % [STAGE_IN._warm_material_key(late_mats[0]), sv_late.meshes[0].mesh.surface_get_format(0)]
+	var key1 := "%s:%d" % [STAGE_IN._warm_material_key(late_mats[1]), sv_late.meshes[1].mesh.surface_get_format(0)]
+	var key2 := "%s:%d" % [STAGE_IN._warm_material_key(late_mats[2]), sv_late.meshes[2].mesh.surface_get_format(0)]
+	var key3 := "%s:%d" % [STAGE_IN._warm_material_key(late_mats[3]), sv_late.meshes[3].mesh.surface_get_format(0)]
+	var sig0 := STAGE_IN._warm_material_key(late_mats[0])
+	var sig1 := STAGE_IN._warm_material_key(late_mats[1])
+	var sig2 := STAGE_IN._warm_material_key(late_mats[2])
+	var sig3 := STAGE_IN._warm_material_key(late_mats[3])
+	var gate_late := Semaphore.new()
+	late_stage.paint_prime_worker = func(work: Dictionary) -> void:
+		if str(work["key"]) == key2:
+			gate_late.wait()
+	late_stage.finish_paint_prime(key0)
+	late_stage.finish_paint_prime(key3)
+	late_stage.queue_paint_prime(sv_late.meshes[1], 0, late_mats[1])
+	late_stage.queue_paint_prime(sv_late.meshes[2], 0, late_mats[2])
+	late_stage.pump_paint_primes(2)
+	var tid1 := int(late_stage._active_paint_tasks[key1]["tid"])
+	var tid2 := int(late_stage._active_paint_tasks[key2]["tid"])
+	var wait_late_t0 := Time.get_ticks_msec()
+	while not WorkerThreadPool.is_task_completed(tid1) and Time.get_ticks_msec() - wait_late_t0 < 2000:
+		OS.delay_usec(100)
+	late_stage.release_gate = gate_late
+	late_stage.release_tid = tid2
+	var battle_late := BattlePaintProbe.new()
+	battle_late.stage = late_stage
+	battle_late.ship = sv_late
+	battle_late.prime_calls = 1
+	battle_late._ls = {"frames": 0, "worst_stretch": 0}
+	battle_late._ls_t = Time.get_ticks_usec()
+	get_root().add_child(battle_late)
+	var seen_late := {sig0: true, sig3: true}
+	var ok_late := await battle_late._setup_ship_paint(sv_late, battle_late._build_gen, seen_late, true)
+	if not late_stage.released:
+		gate_late.post()
+		late_stage.drain_paint_primes()
+	var late_all_bound := true
+	for mi: MeshInstance3D in sv_late.meshes:
+		if mi.get_surface_override_material(0) == null:
+			late_all_bound = false
+	_check(ok_late and late_all_bound and late_stage.released
+		and seen_late.has(sig1) and seen_late.has(sig2)
+		and battle_late.prime_calls == 1 and battle_late.post_prime_forced_yields == 0
+		and late_stage.paint_prime_pending_count() == 0 and late_stage.take_completed_paint_sigs().is_empty(),
+		"slow siblings finishing before and during round 2 setup_look record sigs with 0 extra forced frames")
+
+	#   (b) Sibling still in flight when setup_look reaches its surface waits cleanly without premature bind or sig-miss yield.
+	var sv_flight := SHIP_VIEW.new()
+	sv_flight.fac = "glasswrights"
+	var flight_mats: Array = []
+	for idx in 3:
+		var mi := MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = (idx == 1)
+		m.ao_enabled = (idx == 2)
+		m.roughness = 0.3 + 0.1 * idx
+		var tri := STAGE_IN._triangle(int(fmts[idx]))
+		tri.surface_set_material(0, m)
+		mi.mesh = tri
+		sv_flight.add_child(mi)
+		sv_flight.meshes.append(mi)
+		flight_mats.append(LOOK.hull(m, sv_flight.fac, true))
+	sv_flight._end_pending = true
+	var battle_flight := BattlePaintProbe.new()
+	battle_flight.ship = sv_flight
+	battle_flight.stage.parallel_paint_override = 1
+	var gate_flight := Semaphore.new()
+	var f_key0 := "%s:%d" % [STAGE_IN._warm_material_key(flight_mats[0]), sv_flight.meshes[0].mesh.surface_get_format(0)]
+	var f_key1 := "%s:%d" % [STAGE_IN._warm_material_key(flight_mats[1]), sv_flight.meshes[1].mesh.surface_get_format(0)]
+	var f_key2 := "%s:%d" % [STAGE_IN._warm_material_key(flight_mats[2]), sv_flight.meshes[2].mesh.surface_get_format(0)]
+	var f_sig0 := STAGE_IN._warm_material_key(flight_mats[0])
+	var f_sig1 := STAGE_IN._warm_material_key(flight_mats[1])
+	var f_sig2 := STAGE_IN._warm_material_key(flight_mats[2])
+	battle_flight.stage.paint_prime_worker = func(work: Dictionary) -> void:
+		if str(work["key"]) == f_key1:
+			gate_flight.wait()
+	battle_flight.stage.finish_paint_prime(f_key0)
+	battle_flight.stage.finish_paint_prime(f_key2)
+	battle_flight.stage.queue_paint_prime(sv_flight.meshes[1], 0, flight_mats[1])
+	battle_flight.stage.pump_paint_primes(1)
+	var f_tid1 := int(battle_flight.stage._active_paint_tasks[f_key1]["tid"])
+	var flight_state := {"released": false, "unbound_while_in_flight": false}
+	battle_flight.on_forced_yield = func() -> void:
+		if not bool(flight_state["released"]):
+			flight_state["released"] = true
+			flight_state["unbound_while_in_flight"] = (sv_flight.meshes[1].get_surface_override_material(0) == null)
+			gate_flight.post()
+			var t0 := Time.get_ticks_msec()
+			while not WorkerThreadPool.is_task_completed(f_tid1) and Time.get_ticks_msec() - t0 < 2000:
+				OS.delay_usec(100)
+	battle_flight.prime_calls = 1
+	battle_flight._ls = {"frames": 0, "worst_stretch": 0}
+	battle_flight._ls_t = Time.get_ticks_usec()
+	get_root().add_child(battle_flight)
+	var seen_flight := {f_sig0: true, f_sig2: true}
+	var ok_flight := await battle_flight._setup_ship_paint(sv_flight, battle_flight._build_gen, seen_flight, true)
+	if not bool(flight_state["released"]):
+		gate_flight.post()
+		battle_flight.stage.drain_paint_primes()
+	var flight_all_bound := true
+	for mi: MeshInstance3D in sv_flight.meshes:
+		if mi.get_surface_override_material(0) == null:
+			flight_all_bound = false
+	_check(ok_flight and flight_all_bound and bool(flight_state["released"])
+		and bool(flight_state["unbound_while_in_flight"]) and seen_flight.has(f_sig1)
+		and battle_flight.post_prime_forced_yields == 0
+		and battle_flight.stage.paint_prime_pending_count() == 0,
+		"in-flight sibling waits safely until join and binds remaining surfaces with 0 extra forced frames")
+
 	# 5c. Actual battle.gd mid-flight cancellation (stop_build during _prime_ship_paint)
 	var sv_cancel := SHIP_VIEW.new()
 	sv_cancel.fac = "meridian"
@@ -1181,10 +1367,16 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	_check(SHIP_VIEW.retired_build_count() == 0, "zero dangling retired tasks after battle mid-prime cancel + drain")
 
 	battle.free()
+	battle_multi.free()
+	battle_late.free()
+	battle_flight.free()
 	battle_c.free()
 	for mi in test_meshes:
 		(mi as Node).free()
 	sv.free()
+	sv_multi.free()
+	sv_late.free()
+	sv_flight.free()
 	sv_cancel.free()
 
 	# 5d. Threaded ship scene prefetch + collection + retirement + single-ownership race regression (Astra R2)

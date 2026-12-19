@@ -139,19 +139,24 @@ func queue_paint_prime(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
 # queue Forward+'s whole Surface pipeline batch in the next draw (cold run 6, I15_11 skin 0).
 # Hold that bind until a tiny material-bearing mesh has run the engine's Mesh precompile on a
 # worker. Shader alone is not a budget key: I15_11's turret reuses the gem shader in a new layout.
-func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
+func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material, seen_shader_sigs = null) -> bool:
+	var ready := true
 	_reap_completed_paint_tasks()
 	var mesh := mi.mesh as ArrayMesh
-	if mesh == null or mi.skin != null or mesh.get_blend_shape_count() > 0 \
-			or not mat is BaseMaterial3D or mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-		return true
-	var fmt := mesh.surface_get_format(surface)
-	var key := "%s:%d" % [_warm_material_key(mat), fmt]
-	if _primed_paint.has(key):
-		return true
-	if not parallel_paint_prime_enabled(self) and not _pending_paint_queue.is_empty():
-		return false
-	return queue_paint_prime(mi, surface, mat)
+	if mesh != null and mi.skin == null and mesh.get_blend_shape_count() == 0 \
+			and mat is BaseMaterial3D and mesh.surface_get_primitive_type(surface) == Mesh.PRIMITIVE_TRIANGLES:
+		var fmt := mesh.surface_get_format(surface)
+		var key := "%s:%d" % [_warm_material_key(mat), fmt]
+		if not _primed_paint.has(key):
+			if not parallel_paint_prime_enabled(self) and not _pending_paint_queue.is_empty():
+				ready = false
+			else:
+				ready = queue_paint_prime(mi, surface, mat)
+	if seen_shader_sigs is Dictionary and not _completed_paint_sigs.is_empty():
+		for sig in _completed_paint_sigs:
+			seen_shader_sigs[sig] = true
+		_completed_paint_sigs.clear()
+	return ready
 
 
 func take_paint_prime() -> Dictionary:

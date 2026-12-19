@@ -1992,10 +1992,15 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 
 
 func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, prime: bool) -> bool:
-	var paint_ready := stage.paint_surface_ready if prime else Callable()
 	var known: bool = sv.stage_paint != null and bool(sv.stage_paint["warm"])
+	# Keep stage as the Callable receiver (via bind) so ShipView can still inspect the stager for parallel priming,
+	# while draining any sibling shader sigs reaped inside paint_surface_ready directly into look_shader_sigs.
+	var paint_ready := stage.paint_surface_ready.bind(null if known else look_shader_sigs) if prime else Callable()
 	while true:
 		_ls_mark("paint surfaces", Time.get_ticks_usec())
+		if prime and not known:
+			for sig in stage.take_completed_paint_sigs():
+				look_shader_sigs[sig] = true
 		# The stager still primes any new material/layout. A remembered model need not stop just for a shader's first visit this load.
 		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), null if known else look_shader_sigs, paint_ready)
 		# Flush new material shaders before the worker asks the renderer for their pipelines.
