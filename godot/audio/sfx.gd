@@ -28,7 +28,7 @@ const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long
 const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
 const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (a full swing takes 2 s)
 const IMPACT_VOLLEY_WINDOW := 0.45   # seconds: rapid same-target salvo hits stay synced to visual contact
-const IMPACT_VOLLEY_RADIUS := 30.0   # world units: covers hit scatter across a capital hull
+const IMPACT_VOLLEY_RADIUS := 12.0   # world units: stays strictly under one hex (17.33) so adjacent ships never cross-thin
 # Issue 3549 (#013) + RULEBOOK 8.2: weapons and impacts stay dry (0% inline hall reverb) for immediate transient punch.
 const SENDS := {"explosions": 0.3, "ui": 0.06}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
@@ -576,7 +576,7 @@ func _near_factor(pos: Vector3) -> float:
 		return 1.0
 	var dist := maxf(1.0, cam.global_position.distance_to(pos))
 	if dist <= DIST_REF:
-		var t := clampf((DIST_REF - dist) / (DIST_REF - DIST_CLOSE), 0.0, 1.0)
+		var t := clampf((DIST_REF - dist) / maxf(DIST_REF - DIST_CLOSE, 1e-4), 0.0, 1.0)
 		return lerpf(1.0, DIST_CLOSE_MAX, t)
 	return maxf(DIST_FLOOR, sqrt(DIST_REF / dist))
 
@@ -669,26 +669,39 @@ func play(name: String, o := {}) -> void:
 	var now := _now()
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
-	var lt := float(last.get(name, -99.0))
-	# A prior shot or contact in this volley keeps its authored timing. A different volley, including a pending
-	# reservation, still gets the normal per-cue gap.
 	var volley: RefCounted = o.get("muzzle_volley")
 	var imp_volley: RefCounted = o.get("impact_volley")
-	var same_muzzle: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
-	var same_impact: bool = imp_volley != null and _played_impact.get(name) == imp_volley and lt == float(_played.get(name, -INF))
-	var same_volley: bool = same_muzzle or same_impact
-	if not same_volley and gap > 0.0 and t < lt + gap:
-		var nt := lt + gap * (1.0 + randf() * 0.6)
-		if nt - now > float(cue["defer"]):
-			return
-		t = nt
-	last[name] = t
-	# Issue 2034 (Artoo, PR 2071): this is only a reservation. If the sound is then refused (a distant one with no voice to
-	# take), _start hands the slot back, so it cannot block a louder sound for the same cue. Every open reservation is kept
-	# by identity, so refusals in any order leave the cooldown at the newest sound that played or is still waiting.
-	if not _pend.has(name):
-		_pend[name] = []
-	_pend[name].append(t)
+	if imp_volley != null:
+		# Per-target-bucket reservation state: interleaved multi-target impacts never clobber another target's
+		# same-volley sync or drop contacts while voices are available.
+		var lt := float(_impact_last.get(imp_volley, -99.0))
+		var same_impact: bool = _impact_played.has(imp_volley) and lt == float(_impact_played.get(imp_volley, -INF))
+		if not same_impact and gap > 0.0 and t < lt + gap:
+			var nt := lt + gap * (1.0 + randf() * 0.6)
+			if nt - now > float(cue["defer"]):
+				return
+			t = nt
+		_impact_last[imp_volley] = t
+		if not _impact_pend.has(imp_volley):
+			_impact_pend[imp_volley] = []
+		_impact_pend[imp_volley].append(t)
+	else:
+		var lt := float(last.get(name, -99.0))
+		# A prior shot in this volley keeps its authored timing. A different volley, including a pending
+		# reservation, still gets the normal per-cue gap.
+		var same_muzzle: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
+		if not same_muzzle and gap > 0.0 and t < lt + gap:
+			var nt := lt + gap * (1.0 + randf() * 0.6)
+			if nt - now > float(cue["defer"]):
+				return
+			t = nt
+		last[name] = t
+		# Issue 2034 (Artoo, PR 2071): this is only a reservation. If the sound is then refused (a distant one with no voice to
+		# take), _start hands the slot back, so it cannot block a louder sound for the same cue. Every open reservation is kept
+		# by identity, so refusals in any order leave the cooldown at the newest sound that played or is still waiting.
+		if not _pend.has(name):
+			_pend[name] = []
+		_pend[name].append(t)
 	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
@@ -723,14 +736,36 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 var _pend := {}
 var _played := {}
 var _played_muzzle := {}  # cue -> volley of the newest start, if it was on the FX clock
-var _played_impact := {}  # cue -> impact volley token of the newest start (issue 3549 / #013)
-var _impact_volleys := {} # cue -> Array of {token, pos, t, n} for active same-target impact clusters
+var _impact_last := {}    # impact volley token -> time of last reservation (per-target bucket)
+var _impact_pend := {}    # impact volley token -> Array of pending reservation times
+var _impact_played := {}  # impact volley token -> newest start time that actually played
+var _impact_volleys := {} # cue -> Array of {token, pos, t, last_start, n, max_band} for active same-target impact clusters
 
 
 # A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
 # what really played and what is still waiting; it is only ever lowered, never raised, so a newer reservation stays in force.
 func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
 	if slot.is_empty():
+		return
+	var imp_volley: RefCounted = slot.get("impact_volley")
+	if imp_volley != null:
+		var imp_pend: Array = _impact_pend.get(imp_volley, [])
+		imp_pend.erase(float(slot.t))
+		if imp_pend.is_empty():
+			_impact_pend.erase(imp_volley)
+		if started:
+			if float(slot.t) >= float(_impact_played.get(imp_volley, -INF)):
+				_impact_played[imp_volley] = float(slot.t)
+			return
+		if not _impact_last.has(imp_volley):
+			return
+		var imp_keep := float(_impact_played.get(imp_volley, -INF))
+		for x in imp_pend:
+			imp_keep = maxf(imp_keep, float(x))
+		if imp_keep == -INF:
+			_impact_last.erase(imp_volley)
+		elif imp_keep < float(_impact_last[imp_volley]):
+			_impact_last[imp_volley] = imp_keep
 		return
 	var pend: Array = _pend.get(name, [])
 	pend.erase(float(slot.t))
@@ -743,10 +778,6 @@ func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
 				_played_muzzle.erase(name)
 			else:
 				_played_muzzle[name] = slot.muzzle_volley
-			if slot.get("impact_volley") == null:
-				_played_impact.erase(name)
-			else:
-				_played_impact[name] = slot.impact_volley
 		return
 	if not last.has(name):
 		return
@@ -829,8 +860,9 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			tail_t = now
 			play("salvo_tail", {"gain": sv.tail_gain, "delay": 0.06, "pos": pos, "weight": sv.tail_force})
 	if imp_volley != null:
-		var iv_n := _count_impact_volley(name, imp_volley, pos, now)
-		gain *= impact_volley_scale(iv_n)
+		var band := _mix_band(name, str(o.get("variant", "")), float(o.get("weight", 0.0)))
+		var is_kill := bool(o.get("impact_kill", false))
+		gain *= _impact_volley_gain(name, imp_volley, pos, now, float(cue["gap"]), band, is_kill)
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
@@ -1033,7 +1065,9 @@ func stop_all(parking := false) -> void:
 	_pend.clear()
 	_played.clear()
 	_played_muzzle.clear()
-	_played_impact.clear()
+	_impact_last.clear()
+	_impact_pend.clear()
+	_impact_played.clear()
 	_impact_volleys.clear()
 	_gun_volleys.clear()
 	_duck_db = 0.0
@@ -1232,6 +1266,10 @@ func _impact_volley(cue_name: String, pos) -> RefCounted:
 	var matched: Dictionary = {}
 	for e in entries:
 		if now - float(e["t"]) > IMPACT_VOLLEY_WINDOW:
+			var old_tok = e.get("token")
+			if old_tok != null and not _impact_pend.has(old_tok):
+				_impact_last.erase(old_tok)
+				_impact_played.erase(old_tok)
 			continue
 		keep.append(e)
 		if matched.is_empty():
@@ -1243,11 +1281,10 @@ func _impact_volley(cue_name: String, pos) -> RefCounted:
 				matched = e
 	if not matched.is_empty():
 		matched["t"] = now
-		matched["pos"] = pos
 		_impact_volleys[cue_name] = keep
 		return matched["token"]
 	var token := RefCounted.new()
-	keep.append({"token": token, "pos": pos, "t": now, "n": 0})
+	keep.append({"token": token, "pos": pos, "t": now, "last_start": -INF, "n": 0, "max_band": -1})
 	_impact_volleys[cue_name] = keep
 	return token
 
@@ -1256,16 +1293,33 @@ static func impact_volley_scale(n: int) -> float:
 	return maxf(0.60, 1.0 / sqrt(1.0 + 0.2 * maxf(0.0, float(n - 1))))
 
 
-func _count_impact_volley(cue_name: String, token: RefCounted, pos, now: float) -> int:
+func _impact_volley_gain(cue_name: String, token: RefCounted, pos, now: float, gap: float, band: int, is_kill: bool) -> float:
 	var entries: Array = _impact_volleys.get(cue_name, [])
+	var entry: Dictionary = {}
 	for e in entries:
 		if e.get("token") == token:
-			e["n"] = int(e.get("n", 0)) + 1
-			e["t"] = now
-			return int(e["n"])
-	entries.append({"token": token, "pos": pos, "t": now, "n": 1})
-	_impact_volleys[cue_name] = entries
-	return 1
+			entry = e
+			break
+	if entry.is_empty():
+		entry = {"token": token, "pos": pos, "t": now, "last_start": -INF, "n": 0, "max_band": -1}
+		entries.append(entry)
+		_impact_volleys[cue_name] = entries
+	var prev_start := float(entry.get("last_start", -INF))
+	var inside_gap := gap > 0.0 and prev_start > -INF and (now - prev_start) < gap
+	entry["t"] = now
+	entry["last_start"] = now
+	if not inside_gap:
+		entry["n"] = 1
+		entry["max_band"] = band
+		return 1.0
+	entry["n"] = int(entry.get("n", 0)) + 1
+	var prev_max_band := int(entry.get("max_band", -1))
+	var higher_band := prev_max_band >= 0 and band > prev_max_band
+	if band > prev_max_band:
+		entry["max_band"] = band
+	if is_kill or higher_band:
+		return 1.0
+	return impact_volley_scale(int(entry["n"]))
 
 
 func hit(pos = null, heavy := false) -> void:
@@ -1319,13 +1373,14 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	var bite := weapon_variant("hit_acid", shooter, wid)
 	# Acid Thorns replace the generic acid hit. On shields, other materials and criticals, keep that response
 	# and tuck the thorn bite underneath it.
+	var is_kill := tier == Weight.Severity.KILL
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
-		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos)})
+		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos), "impact_kill": is_kill})
 	if not bite.is_empty():
 		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force, "body_fac": target_fac,
-			"impact_volley": _impact_volley("hit_acid", pos)})
+			"impact_volley": _impact_volley("hit_acid", pos), "impact_kill": is_kill})
 	if shield_only:
 		return
 	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(target_fac):

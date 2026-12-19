@@ -566,8 +566,10 @@ func _check_dsp_punch_invariants(s: Sfx) -> void:
 	_check(_bus_max_reverb_wet("impacts") <= 0.03 and AudioServer.get_bus_effect_count(AudioServer.get_bus_index("impacts")) == 0,
 		"impacts bus stays dry (max reverb wet %.3f <= 0.03)" % _bus_max_reverb_wet("impacts"))
 
-	_check(WeaponMix.BODY_DELAY <= 0.012,
-		"WeaponMix BODY_DELAY stays inside Haas fusion (%.3f s <= 0.012 s)" % WeaponMix.BODY_DELAY)
+	_check(is_zero_approx(WeaponMix.BODY_DELAY),
+		"WeaponMix BODY_DELAY is 0.0 s to match _start_voice() immediate execution (got %.4f s)" % WeaponMix.BODY_DELAY)
+	_check(Sfx.IMPACT_VOLLEY_RADIUS <= 12.0,
+		"IMPACT_VOLLEY_RADIUS stays strictly under one hex (%.1f <= 12.0)" % Sfx.IMPACT_VOLLEY_RADIUS)
 	_check(float(WeaponMix.BODY_GAIN[0]) > 0.0 and float(WeaponMix.BODY_GAIN[1]) > float(WeaponMix.BODY_GAIN[0])
 		and float(WeaponMix.BODY_GAIN[2]) > float(WeaponMix.BODY_GAIN[1]),
 		"Bands 0 to 2 carry graduated low-end body weight (%s)" % str(WeaponMix.BODY_GAIN.slice(0, 3)))
@@ -659,7 +661,77 @@ func _check_dsp_punch_invariants(s: Sfx) -> void:
 	_check(s.by_cue.get("hit", []) == held_near,
 		"a distant ship's separate impact volley cannot steal slots from a near ship's full hit cue")
 	s.cue_started.disconnect(on_base)
+
+	# Blocker 1 regressions: killing blows, higher-band hits, spaced hits (>= gap), and adjacent-hex ships
+	# (20 units apart, > 17.33 hex pitch) must play at full 1.0 gain (0.0 dB cut) across all material families.
+	var ship_a_pos := Vector3(10.0, 0.0, 0.0)
+	var adj_pos := Vector3(-10.0, 0.0, 0.0)
+	for fac in ["chorus", "glasswrights", "eclipse", "meridian"]:
+		var kill_cue := s.impact_cue("shell", fac, Weight.Severity.KILL, "sunward")
+		var solid_cue := s.impact_cue("shell", fac, Weight.Severity.SOLID, "sunward")
+		s.stop_all()
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.KILL, noop, "sunward", "autocannon")
+		var kill_ref := float((s.by_cue.get(kill_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 7:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.KILL, noop, "sunward", "autocannon")
+		var kill_after := float((s.by_cue.get(kill_cue, []) as Array).back()["base"][0])
+		_check(is_equal_approx(kill_after, kill_ref),
+			"%s killing blow ending an 8-hit volley plays at full 1.0 gain (got %.4f vs %.4f)" % [fac, kill_after, kill_ref])
+
+		s.stop_all()
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "lance")
+		var heavy_ref := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 5:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "flak")
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "lance")
+		var heavy_after := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		_check(is_equal_approx(heavy_after, heavy_ref),
+			"%s higher-band hit after light hits plays at full 1.0 gain (got %.4f vs %.4f)" % [fac, heavy_after, heavy_ref])
+
+		s.stop_all()
+		s.impact("shell", fac, adj_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		var adj_ref := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 5:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		s.impact("shell", fac, adj_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		var adj_voice: Dictionary = (s.by_cue.get(solid_cue, []) as Array).back()
+		var adj_after := float(adj_voice["base"][0])
+		_check(adj_voice["pos"] == adj_pos and is_equal_approx(adj_after, adj_ref),
+			"%s adjacent ship at 20 units (next hex) is not thinned by neighbor volley (got %.4f vs %.4f)" % [fac, adj_after, adj_ref])
+
+	# Hits spaced >= cue gap do not accumulate overlap thinning.
+	s.stop_all()
+	s.impact("shell", "meridian", target_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	var spaced_first := float((s.by_cue.get("hit", []) as Array).back()["base"][0])
+	var hit_entries: Array = s._impact_volleys.get("hit", [])
+	if not hit_entries.is_empty():
+		hit_entries[0]["last_start"] = float(hit_entries[0]["last_start"]) - float(s.cues["hit"]["gap"]) - 0.01
+	s.impact("shell", "meridian", target_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	var spaced_second := float((s.by_cue.get("hit", []) as Array).back()["base"][0])
+	_check(is_equal_approx(spaced_second, spaced_first),
+		"hits spaced >= cue gap are not thinned (got %.4f vs %.4f)" % [spaced_second, spaced_first])
+
 	s.legacy = false
+
+	# Blocker 3 regression: interleaved multi-target impacts and shields (positions 0, 80, 1, 2, 3)
+	# preserve Target A's same-volley sync without dropping or delaying contacts.
+	s.stop_all()
+	heard_impacts.clear()
+	for x in [0.0, 80.0, 1.0, 2.0, 3.0]:
+		s.impact("shell", "meridian", Vector3(x, 0.0, 0.0), Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	_check(heard_impacts.count("hit") == 5 and s._pend.get("hit", []).is_empty() and s._impact_pend.is_empty(),
+		"interleaved multi-target impacts (0, 80, 1, 2, 3) drop/delay zero contacts (got %d)" % heard_impacts.count("hit"))
+
+	s.stop_all()
+	heard_impacts.clear()
+	for x in [0.0, 80.0, 1.0, 2.0, 3.0]:
+		s.shield(Vector3(x, 0.0, 0.0), false, "sunward", Weight.fire("autocannon"))
+	_check(heard_impacts.count("shield") == 5 and s._pend.get("shield", []).is_empty() and s._impact_pend.is_empty(),
+		"interleaved multi-target shields (0, 80, 1, 2, 3) drop/delay zero contacts (got %d)" % heard_impacts.count("shield"))
 
 	# Direct play("hit") without an impact_volley token still respects the normal cue gap.
 	s.stop_all()

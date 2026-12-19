@@ -12,8 +12,8 @@ const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapo
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
 	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50
-# Issue 3549 (#013): 8 ms delay stays inside the Haas fusion window so low-end body fuses into the transient.
-const BODY_DELAY := 0.008
+# Issue 3549 (#013): 0 ms delay gives true zero-latency transient fusion matching _start_voice().
+const BODY_DELAY := 0.0
 const BODY_FADE := 0.08
 # Issue 3549 (#013): lifted combat ladder with clean +1.2 dB steps and preserved weight escalation (RYANS_BAR line 13).
 const FIRE_RMS_DB := [-28.5, -27.3, -26.1, -24.9, -23.7, -19.7]
