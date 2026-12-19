@@ -646,80 +646,48 @@ static func _ray_from_angles(forward: Vector3, side: Vector3, up: Vector3, yaw: 
 	return (forward * (cp * cos(yaw)) + side * (cp * sin(yaw)) + up * sin(pitch)).normalized()
 
 
-static func _miss_in_arc(dir: Vector3, forward: Vector3, arc_axis: Vector3, arc_half: float) -> bool:
+static func _miss_in_arc(dir: Vector3, arc_axis: Vector3, arc_half: float) -> bool:
 	if arc_axis.is_zero_approx() or arc_half >= PI - 0.01:
 		return true
-	var nom_ang := acos(clampf(forward.dot(arc_axis), -1.0, 1.0))
-	var cap := maxf(arc_half, nom_ang + deg_to_rad(1.0))
-	return acos(clampf(dir.dot(arc_axis), -1.0, 1.0)) <= cap
+	return acos(clampf(dir.normalized().dot(arc_axis), -1.0, 1.0)) <= maxf(arc_half - 1e-4, 0.0)
 
 
-static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Dictionary) -> Dictionary:
-	var frame: Transform3D = Tg.xf()
-	var inv := frame.affine_inverse()
-	var bounds: AABB = Tg.hull.box
-	var local_from := inv * from
-	var mount_dir: Vector3 = aim_hint.get("mount_dir", Vector3.ZERO)
-	var delta := to_c - from
-	var range_to_plane := delta.length()
+static func _clamp_to_arc(dir: Vector3, arc_axis: Vector3, arc_half: float) -> Vector3:
+	if arc_axis.is_zero_approx() or arc_half >= PI - 0.01:
+		return dir.normalized()
+	var d := dir.normalized()
+	var c := clampf(d.dot(arc_axis), -1.0, 1.0)
+	var limit := maxf(arc_half - 2e-4, 0.0)
+	if acos(c) <= limit:
+		return d
+	var perp := d - arc_axis * c
+	if perp.length_squared() < 1e-8:
+		return arc_axis
+	return (arc_axis * cos(limit) + perp.normalized() * sin(limit)).normalized()
 
-	# Degenerate point-blank case where the muzzle sits inside the target's bounding box:
-	# exit cleanly past the closest supporting face without reversing into the hull.
-	if bounds.has_point(local_from) or range_to_plane < 1e-4:
-		var edge := local_from.clamp(bounds.position, bounds.end)
-		var away := (local_from - edge).normalized()
-		if away.is_zero_approx():
-			var low := local_from - bounds.position
-			var high := bounds.end - local_from
-			var low_axis := low.min_axis_index()
-			var high_axis := high.min_axis_index()
-			if low[low_axis] <= high[high_axis]:
-				edge[low_axis] = bounds.position[low_axis]
-				away[low_axis] = -1.0
-			else:
-				edge[high_axis] = bounds.end[high_axis]
-				away[high_axis] = 1.0
-		var local_pass := edge + away * maxf(0.6, away.dot(local_from - edge) + 0.5)
-		var pass_point := frame * local_pass
-		var path := (pass_point - from).normalized()
-		if path.is_zero_approx():
-			path = mount_dir.normalized() if not mount_dir.is_zero_approx() else Vector3.RIGHT
-		var exit_pt: Vector3 = pass_point + path * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
-		return {"p": exit_pt, "n": -path, "dir": path, "shield": false, "miss": true, "pass": pass_point}
 
-	var forward := delta / range_to_plane
-	var side := forward.cross(Vector3.UP)
-	if side.length_squared() < 1e-6:
-		side = forward.cross(Vector3.FORWARD)
-	side = side.normalized()
-	var up := side.cross(forward).normalized()
+static func _miss_clears_box(inv: Transform3D, bounds: AABB, local_from: Vector3, ray_dir: Vector3, ray_len: float) -> bool:
+	var local_d := (inv.basis * ray_dir).normalized()
+	return bounds.intersects_segment(local_from, local_from + local_d * ray_len) == null
 
-	var cone := _miss_cone(aim_hint)
-	var max_yaw: float = float(cone["max_yaw"])
-	var max_pitch: float = float(cone["max_pitch"])
-	var skim_pitch: float = float(cone["skim_pitch"])
-	var max_angle: float = float(cone["max_angle"])
-	var hard_max: float = float(cone["hard_max"])
-	var lk := str(aim_hint.get("lk", ""))
-	var arc := str(aim_hint.get("arc", "T"))
-	var arc_axis: Vector3 = aim_hint.get("arc_axis", Vector3.ZERO)
-	var arc_half: float = float(aim_hint.get("arc_half", PI))
-	if arc in ["P", "S"] and not arc_axis.is_zero_approx() and arc_axis.dot(forward) < 0.0:
-		arc_axis = -arc_axis
 
-	# Project the target AABB (clipped to z >= 0.05 ahead of muzzle) into exact angular clearance bounds.
-	var pad := minf(0.32, minf(bounds.size.y, minf(bounds.size.x, bounds.size.z)) * 0.12)
-	var padded := bounds.grow(pad)
+static func _miss_clears_mesh(inv: Transform3D, hull, local_from: Vector3, ray_dir: Vector3) -> bool:
+	if hull == null or hull.tm == null:
+		return true
+	var local_d := (inv.basis * ray_dir).normalized()
+	return hull.ray(local_from, local_d).is_empty()
+
+
+static func _aabb_angular_bounds(frame: Transform3D, box: AABB, from: Vector3, forward: Vector3, side: Vector3, up: Vector3) -> Vector4:
 	var corners: Array[Vector3] = []
 	corners.resize(8)
 	for ci in 8:
 		var lp := Vector3(
-			padded.position.x if (ci & 1) == 0 else padded.end.x,
-			padded.position.y if (ci & 2) == 0 else padded.end.y,
-			padded.position.z if (ci & 4) == 0 else padded.end.z
+			box.position.x if (ci & 1) == 0 else box.end.x,
+			box.position.y if (ci & 2) == 0 else box.end.y,
+			box.position.z if (ci & 4) == 0 else box.end.z
 		)
 		corners[ci] = frame * lp
-
 	var ang_pos_side := 0.0
 	var ang_neg_side := 0.0
 	var ang_over := 0.0
@@ -746,94 +714,349 @@ static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Diction
 			ang_neg_side = maxf(ang_neg_side, atan2(-x, z))
 			ang_over = maxf(ang_over, atan2(y, z))
 			ang_under = maxf(ang_under, atan2(-y, z))
+	return Vector4(ang_pos_side, ang_neg_side, ang_over, ang_under)
 
-	var can_pos_side := ang_pos_side <= max_yaw and _miss_in_arc(_ray_from_angles(forward, side, up, ang_pos_side, 0.0), forward, arc_axis, arc_half)
-	var can_neg_side := ang_neg_side <= max_yaw and _miss_in_arc(_ray_from_angles(forward, side, up, -ang_neg_side, 0.0), forward, arc_axis, arc_half)
-	var can_over := ang_over <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, ang_over), forward, arc_axis, arc_half)
-	# RULEBOOK 7.10: strike craft misses fly beside/over the hull, never under the board.
+
+static func _box_forward_exit_dist(bounds: AABB, local_from: Vector3, local_d: Vector3) -> float:
+	var t_exit := INF
+	for axis in 3:
+		var d: float = local_d[axis]
+		if absf(d) > 1e-6:
+			var bound_v: float = bounds.end[axis] if d > 0.0 else bounds.position[axis]
+			var t_axis := (bound_v - local_from[axis]) / d
+			if t_axis > 0.0:
+				t_exit = minf(t_exit, t_axis)
+	return t_exit if is_finite(t_exit) else 1.5
+
+
+static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Dictionary, exact := false) -> Dictionary:
+	var frame: Transform3D = Tg.xf()
+	var inv := frame.affine_inverse()
+	var bounds: AABB = Tg.hull.box
+	var local_from := inv * from
+	var mount_dir: Vector3 = aim_hint.get("mount_dir", Vector3.ZERO)
+	var lk := str(aim_hint.get("lk", ""))
+	var arc := str(aim_hint.get("arc", "T"))
+	var arc_axis: Vector3 = aim_hint.get("arc_axis", Vector3.ZERO)
+	var arc_half: float = float(aim_hint.get("arc_half", PI))
 	var allow_under := lk not in _CRAFT_LOOKS
-	var can_under := allow_under and ang_under <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, -ang_under), forward, arc_axis, arc_half)
+	var cone := _miss_cone(aim_hint)
+	var max_yaw: float = float(cone["max_yaw"])
+	var max_pitch: float = float(cone["max_pitch"])
+	var skim_pitch: float = float(cone["skim_pitch"])
+	var max_angle: float = float(cone["max_angle"])
+	var hard_max: float = float(cone["hard_max"])
 
-	var ray_dir := forward
-	var chosen_yaw := 0.0
-	var chosen_pitch := 0.0
-	var ray_len: float = range_to_plane + bounds.size.length() * 1.5
+	var delta := to_c - from
+	var range_to_plane := delta.length()
+	var forward := Vector3.ZERO
+	if range_to_plane >= 1e-4:
+		forward = delta / range_to_plane
+	elif not mount_dir.is_zero_approx():
+		forward = mount_dir.normalized()
+	elif not arc_axis.is_zero_approx():
+		forward = arc_axis.normalized()
+	else:
+		forward = Vector3.RIGHT
+	if arc in ["P", "S"] and not arc_axis.is_zero_approx() and arc_axis.dot(forward) < 0.0:
+		arc_axis = -arc_axis
+
+	var inside_box := bounds.has_point(local_from) or range_to_plane < 1e-4
+	if inside_box:
+		# If muzzle poked past target center so delta points backward relative to the weapon mount/arc,
+		# steer along the weapon's own forward axis instead of reversing toward the shooter.
+		if not mount_dir.is_zero_approx() and forward.dot(mount_dir.normalized()) < 0.0:
+			forward = mount_dir.normalized()
+		elif not arc_axis.is_zero_approx() and arc_half < PI - 0.01 and forward.dot(arc_axis) < 0.0:
+			forward = arc_axis.normalized()
+
+	var side := forward.cross(Vector3.UP)
+	if side.length_squared() < 1e-6:
+		side = forward.cross(Vector3.FORWARD)
+	side = side.normalized()
+	var up := side.cross(forward).normalized()
+	var inward_sgn := 0.0
+	if not arc_axis.is_zero_approx() and arc_half < PI - 0.01:
+		inward_sgn = 1.0 if arc_axis.dot(side) >= 0.0 else -1.0
+
+	# Point-blank case where muzzle sits inside (or touching) target AABB:
+	# never escape backward along the nearest face; steer strictly forward (dot > 0.7) over +Y or diagonally forward
+	# while honoring the firing arc and preferring mesh-clearing trajectories when exact rays are enabled (R466).
+	if inside_box:
+		var chosen_in := Vector3.ZERO
+		if exact and Tg.hull.tm != null:
+			var pitch_steps := [deg_to_rad(20.0), deg_to_rad(26.0), deg_to_rad(32.0), deg_to_rad(38.0), deg_to_rad(42.0)]
+			var yaw_order: Array[float] = [0.0]
+			if inward_sgn != 0.0:
+				yaw_order.append(inward_sgn * deg_to_rad(8.0))
+				yaw_order.append(inward_sgn * deg_to_rad(14.0))
+				yaw_order.append(-inward_sgn * deg_to_rad(8.0))
+			else:
+				yaw_order.append(deg_to_rad(8.0))
+				yaw_order.append(-deg_to_rad(8.0))
+				yaw_order.append(deg_to_rad(14.0))
+				yaw_order.append(-deg_to_rad(14.0))
+			var v_signs: Array = [1.0, -1.0] if allow_under else [1.0]
+			for p_try: float in pitch_steps:
+				for y_try: float in yaw_order:
+					for vs: float in v_signs:
+						var cand := _clamp_to_arc(_ray_from_angles(forward, side, up, y_try, vs * p_try), arc_axis, arc_half)
+						if cand.dot(forward) <= 0.707 or not _miss_in_arc(cand, arc_axis, arc_half):
+							continue
+						if _miss_clears_mesh(inv, Tg.hull, local_from, cand):
+							chosen_in = cand
+							break
+					if not chosen_in.is_zero_approx():
+						break
+				if not chosen_in.is_zero_approx():
+					break
+		if chosen_in.is_zero_approx():
+			var base_pitch: float = deg_to_rad(28.0) + float(fx.rng.randf_range(-0.03, 0.03))
+			chosen_in = _clamp_to_arc(_ray_from_angles(forward, side, up, 0.0, base_pitch), arc_axis, arc_half)
+			if chosen_in.dot(forward) <= 0.707:
+				chosen_in = _clamp_to_arc(_ray_from_angles(forward, side, up, inward_sgn * deg_to_rad(10.0), deg_to_rad(22.0)), arc_axis, arc_half)
+			if chosen_in.dot(forward) <= 0.0:
+				chosen_in = _clamp_to_arc(forward, arc_axis, arc_half)
+		var local_d_in := (inv.basis * chosen_in).normalized()
+		var t_exit := _box_forward_exit_dist(bounds, local_from, local_d_in)
+		var pass_dist_in := maxf(t_exit + 0.5, 1.5)
+		var pass_point_in := from + chosen_in * pass_dist_in
+		var exit_in: Vector3 = pass_point_in + chosen_in * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
+		return {"p": exit_in, "n": -chosen_in, "dir": chosen_in, "shield": false, "miss": true, "pass": pass_point_in}
+
+	# Project the target AABB (clipped to z >= 0.05 ahead of muzzle) into exact angular clearance bounds.
+	var pad := minf(0.32, minf(bounds.size.y, minf(bounds.size.x, bounds.size.z)) * 0.12)
+	var padded_ang := _aabb_angular_bounds(frame, bounds.grow(pad), from, forward, side, up)
+	var tight_ang := _aabb_angular_bounds(frame, bounds.grow(0.04), from, forward, side, up)
+	var ang_pos_side: float = padded_ang.x
+	var ang_neg_side: float = padded_ang.y
+	var ang_over: float = padded_ang.z
+	var ang_under: float = padded_ang.w
+	var raw_pos_side: float = tight_ang.x
+	var raw_neg_side: float = tight_ang.y
+	var raw_over: float = tight_ang.z
+	var raw_under: float = tight_ang.w
+
+	var ray_len: float = range_to_plane + bounds.size.length() * 2.0
+	var ray_dir := Vector3.ZERO
+
+	# Tier 1: tight cone (<= hard_max, 22-24 deg), testing both AABB and hull mesh clearance plus firing arc.
+	var pos_need := ang_pos_side if ang_pos_side <= max_yaw else (raw_pos_side if raw_pos_side <= max_yaw else INF)
+	var neg_need := ang_neg_side if ang_neg_side <= max_yaw else (raw_neg_side if raw_neg_side <= max_yaw else INF)
+	var over_need := ang_over if ang_over <= hard_max else (raw_over if raw_over <= hard_max else INF)
+	var under_need := (ang_under if ang_under <= hard_max else (raw_under if raw_under <= hard_max else INF)) if allow_under else INF
+
+	var can_pos_side := is_finite(pos_need) and _miss_in_arc(_ray_from_angles(forward, side, up, pos_need, 0.0), arc_axis, arc_half)
+	var can_neg_side := is_finite(neg_need) and _miss_in_arc(_ray_from_angles(forward, side, up, -neg_need, 0.0), arc_axis, arc_half)
+	var can_over := is_finite(over_need) and over_need <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, over_need), arc_axis, arc_half)
+	var can_under := is_finite(under_need) and under_need <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, -under_need), arc_axis, arc_half)
+
 	var prefer_lateral := can_pos_side or can_neg_side
 	# At normal range, ordnance stays flat on the battle plane (RULEBOOK 7.10) while guns/beams mix in occasional vertical skims.
 	var do_vertical_variety: bool = prefer_lateral and (lk not in _ORDNANCE_LOOKS) and (lk not in _CRAFT_LOOKS) \
-		and (can_over and ang_over <= max_pitch * 0.85) and fx.rng.randf() < 0.16
+		and (can_over and over_need <= max_pitch * 0.85) and fx.rng.randf() < 0.16
 
+	# Tier 1a: lateral left/right clearance within max_yaw.
 	if prefer_lateral and not do_vertical_variety:
-		var use_pos: bool = can_pos_side if not can_neg_side else (false if not can_pos_side else fx.rng.randf() < 0.5)
-		var sgn := 1.0 if use_pos else -1.0
-		var need := ang_pos_side if use_pos else ang_neg_side
-		var extra: float = fx.rng.randf_range(0.014, 0.055)
-		var yaw_mag := clampf(need + extra, need + 0.004, max_yaw)
-		var test_lat := _ray_from_angles(forward, side, up, sgn * yaw_mag, 0.0)
-		if not _miss_in_arc(test_lat, forward, arc_axis, arc_half):
-			yaw_mag = minf(need, max_yaw)
-		chosen_yaw = sgn * yaw_mag
-		var pitch_hi := minf(ang_over * 0.85, max_pitch * 0.55)
-		var pitch_lo := 0.0 if not allow_under else -minf(ang_under * 0.55, max_pitch * 0.45)
-		if lk in _ORDNANCE_LOOKS:
-			pitch_hi *= 0.35
-			pitch_lo *= 0.35
-		chosen_pitch = fx.rng.randf_range(pitch_lo, pitch_hi)
-		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
-		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > max_angle or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
-			chosen_pitch = 0.0
-			ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, 0.0)
-		var local_d := (inv.basis * ray_dir).normalized()
-		if bounds.intersects_segment(local_from, local_from + local_d * ray_len) != null:
-			chosen_pitch = 0.0
-			ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, 0.0)
-	elif can_over or can_under:
-		# Close range where the target fills the horizontal arc: clean vertical skim over dorsal spine or under keel.
-		var use_over: bool = can_over if not can_under else (false if not can_over else fx.rng.randf() < 0.65)
-		var vsgn := 1.0 if use_over else -1.0
-		var vneed := ang_over if use_over else ang_under
-		var pitch_cap := max_pitch if vneed <= max_pitch else skim_pitch
-		var pitch_mag: float = clampf(vneed + fx.rng.randf_range(0.012, 0.042), vneed + 0.004, pitch_cap)
-		var jitter_lim := minf(deg_to_rad(5.0), max_yaw * 0.35)
-		chosen_yaw = fx.rng.randf_range(-jitter_lim, jitter_lim)
-		chosen_pitch = vsgn * pitch_mag
-		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
-		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > hard_max or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
-			chosen_yaw = 0.0
-			ray_dir = _ray_from_angles(forward, side, up, 0.0, chosen_pitch)
-		var local_d := (inv.basis * ray_dir).normalized()
-		if bounds.intersects_segment(local_from, local_from + local_d * ray_len) != null:
-			chosen_yaw = 0.0
-			ray_dir = _ray_from_angles(forward, side, up, 0.0, chosen_pitch)
-	else:
-		# Extreme nose-to-nose overlap where the target box subtends wider than the cone in every direction:
-		# stay strictly inside the weapon's cone with a dorsal/keel skim rather than ever bending sideways or backward.
-		var use_over: bool = true if not allow_under else (ang_over <= ang_under or fx.rng.randf() < 0.65)
-		var vsgn := 1.0 if use_over else -1.0
-		chosen_pitch = vsgn * minf(skim_pitch, hard_max)
-		var jitter_lim := minf(deg_to_rad(4.0), max_yaw * 0.30)
-		chosen_yaw = fx.rng.randf_range(-jitter_lim, jitter_lim)
-		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
-		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > hard_max or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
-			chosen_yaw = 0.0
-			ray_dir = _ray_from_angles(forward, side, up, 0.0, vsgn * minf(skim_pitch, hard_max))
-
-	# Final hard angular guard: never reverse toward the shooter and never exceed hard_max.
-	var total_ang := acos(clampf(ray_dir.dot(forward), -1.0, 1.0))
-	if total_ang > hard_max:
-		var perp := (ray_dir - forward * ray_dir.dot(forward))
-		if perp.length_squared() > 1e-6:
-			ray_dir = (forward * cos(hard_max) + perp.normalized() * sin(hard_max)).normalized()
+		var side_order: Array = []
+		if can_pos_side and can_neg_side:
+			side_order = [1.0, -1.0] if fx.rng.randf() < 0.5 else [-1.0, 1.0]
+		elif can_pos_side:
+			side_order = [1.0]
 		else:
-			ray_dir = forward
+			side_order = [-1.0]
+		for sgn: float in side_order:
+			var need := pos_need if sgn > 0.0 else neg_need
+			var extra: float = fx.rng.randf_range(0.014, 0.055)
+			var yaw_lo := minf(need + 0.004, max_yaw)
+			var yaw_mag := clampf(need + extra, yaw_lo, max_yaw)
+			var pitch_hi := minf(ang_over * 0.85, max_pitch * 0.55)
+			var pitch_lo := 0.0 if not allow_under else -minf(ang_under * 0.55, max_pitch * 0.45)
+			if lk in _ORDNANCE_LOOKS:
+				pitch_hi *= 0.35
+				pitch_lo *= 0.35
+			if pitch_lo > pitch_hi:
+				pitch_lo = pitch_hi
+			var pitch_try: float = fx.rng.randf_range(pitch_lo, pitch_hi)
+			for cand in [
+				_ray_from_angles(forward, side, up, sgn * yaw_mag, pitch_try),
+				_ray_from_angles(forward, side, up, sgn * yaw_mag, 0.0),
+				_ray_from_angles(forward, side, up, sgn * yaw_lo, 0.0),
+			]:
+				if acos(clampf(cand.dot(forward), -1.0, 1.0)) <= hard_max \
+						and _miss_in_arc(cand, arc_axis, arc_half) \
+						and _miss_clears_box(inv, bounds, local_from, cand, ray_len):
+					ray_dir = cand
+					break
+			if not ray_dir.is_zero_approx():
+				break
 
-	var forward_cos := maxf(ray_dir.dot(forward), 0.5)
-	var pass_dist := maxf(range_to_plane / forward_cos, 1.0)
+	# Tier 1b: dorsal over-skim (+Y) or ventral under-skim (-Y) within tight cone (<= hard_max).
+	if ray_dir.is_zero_approx() and (is_finite(over_need) or is_finite(under_need)):
+		var over_ok := is_finite(over_need)
+		var under_ok := is_finite(under_need)
+		var v_order: Array = []
+		if over_ok and under_ok:
+			v_order = [1.0, -1.0] if fx.rng.randf() < 0.65 else [-1.0, 1.0]
+		elif over_ok:
+			v_order = [1.0]
+		else:
+			v_order = [-1.0]
+		for vsgn: float in v_order:
+			var vneed := over_need if vsgn > 0.0 else under_need
+			var pitch_cap := max_pitch if vneed <= max_pitch else (skim_pitch if vneed <= skim_pitch else hard_max)
+			var pitch_lo := minf(vneed + 0.004, pitch_cap)
+			var pitch_mag := clampf(vneed + fx.rng.randf_range(0.012, 0.042), pitch_lo, pitch_cap)
+			var jitter_lim := minf(deg_to_rad(5.0), max_yaw * 0.35)
+			var yaw_jit: float = fx.rng.randf_range(-jitter_lim, jitter_lim)
+			var cands: Array[Vector3] = [
+				_ray_from_angles(forward, side, up, yaw_jit, vsgn * pitch_mag),
+				_ray_from_angles(forward, side, up, 0.0, vsgn * pitch_mag),
+				_ray_from_angles(forward, side, up, 0.0, vsgn * pitch_lo),
+			]
+			if inward_sgn != 0.0:
+				for in_deg in [4.0, 8.0, 12.0]:
+					cands.append(_ray_from_angles(forward, side, up, inward_sgn * deg_to_rad(in_deg), vsgn * pitch_lo))
+			for cand in cands:
+				if acos(clampf(cand.dot(forward), -1.0, 1.0)) <= hard_max \
+						and _miss_in_arc(cand, arc_axis, arc_half) \
+						and _miss_clears_box(inv, bounds, local_from, cand, ray_len):
+					ray_dir = cand
+					break
+			if not ray_dir.is_zero_approx():
+				break
+
+	# Tier 1c: upper/lower diagonal corners (+/-X, +/-Y) within tight cone (<= hard_max).
+	if ray_dir.is_zero_approx():
+		var best_diag := Vector3.ZERO
+		var best_ang := INF
+		var diag_vs: Array = [1.0, -1.0] if allow_under else [1.0]
+		var diag_xs: Array = [inward_sgn, -inward_sgn] if inward_sgn != 0.0 else [1.0, -1.0]
+		for frac_pair in [
+			[0.55, 0.72], [0.70, 0.65], [0.80, 0.58], [0.45, 0.86], [0.65, 0.75], [0.85, 0.52],
+		]:
+			var y_mag := minf(max_yaw, hard_max * float(frac_pair[0]))
+			var p_mag := minf(hard_max, hard_max * float(frac_pair[1]))
+			for sx: float in diag_xs:
+				for sv: float in diag_vs:
+					var cand := _ray_from_angles(forward, side, up, sx * y_mag, sv * p_mag)
+					var ang := acos(clampf(cand.dot(forward), -1.0, 1.0))
+					if ang <= hard_max + 1e-4 and ang < best_ang \
+							and _miss_in_arc(cand, arc_axis, arc_half) \
+							and _miss_clears_box(inv, bounds, local_from, cand, ray_len):
+						best_diag = cand
+						best_ang = ang
+		if not best_diag.is_zero_approx():
+			ray_dir = best_diag
+
+	# Tier 2: point-blank capital filling the 22-24 deg cone. Never shoot through the hull:
+	# take a clean in-plane vertical over/under skim (0 deg horizontal drift, or minimal inward yaw <= 14 deg
+	# only if needed to stay strictly inside the firing arc), first capped at <= 42 deg, then up to arc_half
+	# when an extreme nose-to-nose face requires steeper dorsal clearance.
+	if ray_dir.is_zero_approx():
+		var vert_soft_cap := deg_to_rad(42.0)
+		var vert_hard_cap := minf(arc_half - deg_to_rad(0.15), deg_to_rad(60.2)) if arc_half < PI - 0.01 else deg_to_rad(60.2)
+		var v_order2: Array = [1.0]
+		if allow_under:
+			v_order2 = [1.0, -1.0] if raw_over <= raw_under + deg_to_rad(3.0) else [-1.0, 1.0]
+		for cap_lim: float in [vert_soft_cap, vert_hard_cap]:
+			for vsgn: float in v_order2:
+				var raw_v := raw_over if vsgn > 0.0 else raw_under
+				var pad_v := ang_over if vsgn > 0.0 else ang_under
+				if raw_v <= cap_lim:
+					var p_lo: float = minf(raw_v + 0.008, cap_lim)
+					var p_hi: float = cap_lim
+					var p_pref: float = clampf(pad_v + 0.012, p_lo, p_hi)
+					var pitch_tries: Array[float] = [p_pref, p_lo, cap_lim]
+					var yaw_tries: Array[float] = [0.0]
+					if inward_sgn != 0.0:
+						for in_deg in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0]:
+							yaw_tries.append(inward_sgn * deg_to_rad(in_deg))
+					for p_try in pitch_tries:
+						for y_try in yaw_tries:
+							var cand := _ray_from_angles(forward, side, up, y_try, vsgn * p_try)
+							if cand.dot(forward) > 0.0 \
+									and _miss_in_arc(cand, arc_axis, arc_half) \
+									and _miss_clears_box(inv, bounds, local_from, cand, ray_len):
+								ray_dir = cand
+								break
+						if not ray_dir.is_zero_approx():
+							break
+				if not ray_dir.is_zero_approx():
+					break
+			if not ray_dir.is_zero_approx():
+				break
+
+		# Also scan clean in-plane vertical pitches directly against the AABB: an obliquely angled long hull can
+		# clip the z = 0.05 plane far off to one side and inflate raw_over even when 24-42 deg clears cleanly ahead.
+		if ray_dir.is_zero_approx():
+			var box_pitches := [
+				deg_to_rad(22.0), deg_to_rad(26.0), deg_to_rad(30.0), deg_to_rad(34.0),
+				deg_to_rad(38.0), vert_soft_cap, deg_to_rad(48.0), deg_to_rad(54.0), vert_hard_cap,
+			]
+			var yaw_scan: Array[float] = [0.0]
+			if inward_sgn != 0.0:
+				for in_deg in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0]:
+					yaw_scan.append(inward_sgn * deg_to_rad(in_deg))
+			for p_try: float in box_pitches:
+				if p_try > vert_hard_cap + 1e-4:
+					continue
+				for vsgn: float in v_order2:
+					for y_try: float in yaw_scan:
+						var cand := _ray_from_angles(forward, side, up, y_try, vsgn * p_try)
+						if cand.dot(forward) > 0.0 \
+								and _miss_in_arc(cand, arc_axis, arc_half) \
+								and _miss_clears_box(inv, bounds, local_from, cand, ray_len):
+							ray_dir = cand
+							break
+					if not ray_dir.is_zero_approx():
+						break
+				if not ray_dir.is_zero_approx():
+					break
+
+		# If exact AABB box was taller than vert_hard_cap (e.g. tapered real hull at ultra-close range),
+		# check if an in-plane vertical skim clears the actual hull triangle mesh cleanly (exact rays only, R466).
+		if ray_dir.is_zero_approx() and exact and Tg.hull.tm != null:
+			var scan_pitches := [deg_to_rad(24.0), deg_to_rad(30.0), deg_to_rad(36.0), deg_to_rad(42.0), deg_to_rad(50.0), vert_hard_cap]
+			for p_try in scan_pitches:
+				for vsgn in v_order2:
+					var yaw_tries2: Array[float] = [0.0]
+					if inward_sgn != 0.0:
+						for in_deg in [4.0, 8.0, 12.0, 14.0]:
+							yaw_tries2.append(inward_sgn * deg_to_rad(in_deg))
+					for y_try in yaw_tries2:
+						var cand := _ray_from_angles(forward, side, up, y_try, vsgn * p_try)
+						if cand.dot(forward) > 0.0 \
+								and _miss_in_arc(cand, arc_axis, arc_half) \
+								and _miss_clears_mesh(inv, Tg.hull, local_from, cand):
+							ray_dir = cand
+							break
+					if not ray_dir.is_zero_approx():
+						break
+				if not ray_dir.is_zero_approx():
+					break
+
+		# Ultimate mathematical fallback (wall fills entire 60.5 deg arc): clean dorsal skim strictly inside arc_half.
+		if ray_dir.is_zero_approx():
+			var vsgn_fb := 1.0 if (not allow_under or raw_over <= raw_under) else -1.0
+			var fb_pitch := minf(skim_pitch, vert_soft_cap)
+			ray_dir = _clamp_to_arc(_ray_from_angles(forward, side, up, 0.0, vsgn_fb * fb_pitch), arc_axis, arc_half)
+
+	# Final hard arc & forward hemisphere guard: every ray strictly honors arc_half (<= 60.5 deg) and never reverses.
+	if not _miss_in_arc(ray_dir, arc_axis, arc_half):
+		ray_dir = _clamp_to_arc(ray_dir, arc_axis, arc_half)
+	if ray_dir.dot(forward) <= 0.0:
+		ray_dir = _clamp_to_arc(forward, arc_axis, arc_half)
+
+	# Place pass_point along ray_dir at closest approach to the target center (grazing/shooter-facing side).
+	# Never push pass_point through the hull to the far side.
+	var pass_dist := maxf((to_c - from).dot(ray_dir), 1.0)
 	var pass_point := from + ray_dir * pass_dist
-	# Never push pass_point backward toward the shooter; if still inside the box at extreme point-blank, advance forward.
-	if bounds.has_point(inv * pass_point):
-		var depth_ahead := (inv.basis * ray_dir).abs().dot(bounds.size * 0.5)
-		pass_point = from + ray_dir * maxf(pass_dist + depth_ahead + 0.5, range_to_plane + 0.5)
+	var hit_box: Variant = bounds.intersects_segment(local_from, inv * pass_point)
+	if hit_box != null:
+		var entry_dist := local_from.distance_to(hit_box as Vector3)
+		pass_dist = maxf(entry_dist - 0.35, 0.4)
+		pass_point = from + ray_dir * pass_dist
 	var exit: Vector3 = pass_point + ray_dir * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
 	return {"p": exit, "n": -ray_dir, "dir": ray_dir, "shield": false, "miss": true, "pass": pass_point}
 
@@ -849,7 +1072,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "dir": d, "shield": false, "miss": not hit}
 	if not hit:
-		return _miss_target(fx, Tg, to_c, from, aim_hint)
+		return _miss_target(fx, Tg, to_c, from, aim_hint, exact)
 	var on_shield: bool = force_shield or (Tg.shielded and Tg._shield_mat != null
 		and float(hd.get("shield", 0)) > 0.0 and float(hd.get("hull", 0)) <= 0.0
 		and not bool(hd.get("killed", false)) and not armor_glance(hd))
@@ -4078,14 +4301,31 @@ static func _norm_aoe_kind(raw: String) -> String:
 			return ""
 
 
+static func _truthy(v: Variant) -> bool:
+	return v != null and bool(v)
+
+
+static func _str_field(d: Dictionary, key: String, fallback := "") -> String:
+	var v: Variant = d.get(key)
+	if v == null:
+		return fallback
+	return str(v)
+
+
 static func _standalone_spec(fx, target, hit: Dictionary) -> Dictionary:
-	var ion := bool(hit.get("regenLock", false)) or bool(hit.get("shield_short", false))
-	var wid := str(hit.get("weapon", ""))
-	var explicit_look := str(hit.get("fx_look", hit.get("look", "")))
-	var kind := str(hit.get("kind", ""))
+	var ion := _truthy(hit.get("regenLock", false)) or _truthy(hit.get("shield_short", false))
+	var wid := _str_field(hit, "weapon")
+	var explicit_look := _str_field(hit, "fx_look")
+	if explicit_look.is_empty():
+		explicit_look = _str_field(hit, "look")
+	var kind := _str_field(hit, "kind")
 	var aoe_raw: Variant = hit.get("aoe", "")
-	var aoe_str := str(aoe_raw) if aoe_raw is String else ("aoe" if bool(aoe_raw) else "")
-	var src_fac := str(hit.get("faction", target.faction if target != null else "sunward"))
+	var aoe_str := ""
+	if aoe_raw is String:
+		aoe_str = aoe_raw
+	elif _truthy(aoe_raw):
+		aoe_str = "aoe"
+	var src_fac := _str_field(hit, "faction", target.faction if target != null else "sunward")
 	var has_meta := not explicit_look.is_empty() or not wid.is_empty() or not kind.is_empty() or not aoe_str.is_empty()
 
 	var look := "auto"
@@ -4151,12 +4391,21 @@ static func _standalone_spec(fx, target, hit: Dictionary) -> Dictionary:
 
 
 static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
-	var hull_damage := float(hit.get("hull", 0.0)) > 0.0 or bool(hit.get("killed", false))
+	var hull_val: Variant = hit.get("hull", 0.0)
+	var shield_val: Variant = hit.get("shield", 0.0)
+	var hull_damage := (float(hull_val) if hull_val != null else 0.0) > 0.0 or _truthy(hit.get("killed", false))
 	var glance := armor_glance(hit)
-	var absorbed := bool(hit.get("absorbed", false))
-	var force_fx := bool(hit.get("force_fx", false))
-	var shield_contact: bool = not hull_damage and not glance and (float(hit.get("shield", 0.0)) > 0.0 or breaking
-		or (absorbed and bool(target.shielded) and target._shield_mat != null))
+	var absorbed := _truthy(hit.get("absorbed", false))
+	var force_fx := _truthy(hit.get("force_fx", false))
+	var shield_frac_raw: Variant = hit.get("shield_frac")
+	var has_active_shield: bool = (target != null
+		and not (str(target.faction) in ["eclipse", "chorus"])
+		and bool(target.shielded)
+		and target._shield_mat != null
+		and float(target._shield_fraction) != 0.0
+		and (shield_frac_raw == null or float(shield_frac_raw) > 0.0))
+	var shield_contact: bool = not hull_damage and not glance and ((float(shield_val) if shield_val != null else 0.0) > 0.0 or breaking
+		or (absorbed and has_active_shield))
 	# Issue 3001 (GFX-05): the electrical short (rules.gd arcShort, sent as a hull hit with shield_short) is electrical
 	# damage, so it takes the ion look (crawling arcs, electrical burn), never the plain shell bite.
 	var spec := _standalone_spec(fx, target, hit)
@@ -4175,8 +4424,8 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	contact["breaking"] = breaking
 	contact["tk"] = TARGET_K[target.hull.fx_band()]
 	if not hull_damage and not shield_contact and not glance:
-		# Zero-damage ion lock, unshielded absorbed hit (overfeed/tempHp), or forced visual contact:
-		# show crisp feedback on the hull without adding permanent scars or hull damage.
+		# Zero-damage ion lock, unshielded/broken-shield absorbed hit (overfeed/tempHp soak), or forced visual contact:
+		# show crisp hull/armor graze feedback without permanent scars and never draw a shield ripple.
 		_refresh_surface_contact(target, contact)
 		var response := _impact_response(target)
 		var tint := _impact_color(response, target, col)
@@ -4188,9 +4437,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 			tint, px * BURST_PX_K, response, 0.3 * size, 4.2, contact)
 		if absorbed or force_fx:
 			var calm := 0.65 if fx.reduce_flashing else 1.0
-			if absorbed:
-				COMBAT_VFX.shield_ripple(fx, p, n, fx.now, size, 10.0 * size, 0.45, tint, look in _ORDNANCE_LOOKS, w <= 1, target)
-			elif family_of(look) in ["lance", "energy"]:
+			if family_of(look) in ["lance", "energy"]:
 				COMBAT_VFX.energy_impact(fx, target, p, n, fx.now, size, w, tint, look, true)
 			else:
 				COMBAT_VFX.kinetic_impact(fx, target, p, n, n, fx.now, size, float(w) * 0.55, family_of(look), tint, true)
@@ -4206,12 +4453,21 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 
 
 static func _resolve_aoe_point(item: Variant) -> Vector3:
-	if item is Vector3:
+	if typeof(item) == TYPE_VECTOR3:
 		return item
-	if item is Dictionary and item.has("p") and item["p"] is Vector3:
-		return item["p"]
-	if item is Object and is_instance_valid(item) and item.has_method("to_world") and item.get("hull") != null:
-		return item.to_world(item.hull.core)
+	if typeof(item) == TYPE_DICTIONARY:
+		var p: Variant = (item as Dictionary).get("p")
+		return p if typeof(p) == TYPE_VECTOR3 else Vector3.INF
+	if is_instance_valid(item) and item is Object:
+		if bool(item.get("gone")):
+			return Vector3.INF
+		var ship_root: Variant = item.get("root")
+		if not is_instance_valid(ship_root):
+			return Vector3.INF
+		if ship_root is Node3D and not (ship_root as Node3D).is_inside_tree():
+			return Vector3.INF
+		if item.has_method("to_world") and item.get("hull") != null:
+			return item.to_world(item.hull.core)
 	return Vector3.INF
 
 
