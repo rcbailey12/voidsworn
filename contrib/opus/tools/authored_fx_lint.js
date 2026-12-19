@@ -43,6 +43,8 @@ function excluded({ file, function: scope, shape, shader }) {
       ['_hex_mesh', '_terrain_edges', '_edge_mesh', '_mm'].includes(scope) ||
       (scope === 'build' && shape === 'ShaderMaterial');
   }
+  if (/^godot\/render\/shaders\/board_(?:fill|ring|outline)\.gdshader$/.test(file) && shader === '<shader>') return true;
+  if (/^godot\/render\/shaders\/board_(?:fill|ring|outline)\.tres$/.test(file) && shape === 'ShaderMaterial') return true;
   if (file === 'godot/ui/campaign/map3d_system.gd' && ['arc_mesh', 'orbit', 'orbit_arc', 'route_ribbon'].includes(scope)) return true;
   if (file === 'godot/ui/campaign/map3d.gd' && scope === '_torus' && shape === 'TorusMesh') return true;
   // Offscreen 2D GPU lookup field for nebula wake displacement/thinning (issue 3063); never shown as a visible shape.
@@ -540,7 +542,9 @@ function scanFiles(sources) {
   }
   const provenShaders = new Set(), texturedFactories = new Set();
   for (const [file, source] of sources) {
-    if (isEffect(file) && /\.(?:tscn|tres)$/i.test(file)) result.set(file, scanScene(file, source, shaders, provenShaders));
+    if (isEffect(file) && /\.(?:tscn|tres)$/i.test(file)) {
+      result.set(file, scanScene(file, source, shaders, provenShaders).filter(entry => !excluded(entry)));
+    }
   }
   for (const materials of proof.values()) for (const shader of materials.keys()) if (shader) provenShaders.add(shader);
   for (const picture of pictures) {

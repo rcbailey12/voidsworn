@@ -127,7 +127,9 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if not m.get("ships") is Dictionary or m["ships"].is_empty():
 		fails.append("missing or empty ships: " + gen_manifest)
 		return {"fails": fails, "notes": notes}
-	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "rocks": 0, "gen": 0}
+	var root := gen_dir if gen_dir != "" else gen_manifest.get_base_dir()
+	var hulls_prefix := root.path_join("hulls/")
+	var n := {"ships": 0, "damage": 0, "wreck": 0, "hi": 0, "hulls": 0, "hulls_shadowed": 0, "rocks": 0, "gen": 0}
 	var checked := {}   # gen files the manifest rows already checked
 	var ships: Dictionary = m["ships"]
 	for code in ships:
@@ -155,6 +157,14 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 			continue
 		for code in t:
 			var p := str(t[code].get("res", "")) if t[code] is Dictionary else ""
+			# Issue 4101: gen/hulls/* is excluded from Voidsworn.pck whenever 100%-shadowed by gen/ships/*.
+			# Reject any shadowed gen/hulls mesh that leaks back into the package; still require unshadowed hulls.
+			if sec[0] == "hulls" and ships.has(code) and (p.begins_with(hulls_prefix) or p.begins_with("res://gen/hulls/")):
+				if ResourceLoader.exists(p) or FileAccess.file_exists(p):
+					fails.append("shadowed hull mesh shipped: " + p)
+				else:
+					n["hulls_shadowed"] += 1
+				continue
 			checked[p] = true
 			var why := _load_one(p, sec[1])
 			if why != "":
@@ -168,8 +178,10 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
 	# Validate every generated resource, including damage and wrecks not listed in the manifest.
-	var root := gen_dir if gen_dir != "" else gen_manifest.get_base_dir()
 	var gen_roots := GRAPH.resource_roots(root)
+	for p in gen_roots:
+		if str(p).begins_with(hulls_prefix) and ships.has(str(p).get_file().get_basename()):
+			fails.append("shadowed hull mesh shipped: " + str(p))
 	var graph := {}
 	GRAPH.collect_dependencies(gen_roots + checked.keys(), graph)
 	for p in gen_roots:
@@ -248,7 +260,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 			else:
 				wings += 1
 		notes.append("wing models loaded: %d" % wings)
-	notes.append("loaded: ships %d (each painted), damage %d, wreck %d, hi %d, hulls %d, rocks %d" % [n["ships"], n["damage"],
-		n["wreck"], n["hi"], n["hulls"], n["rocks"]])
+	notes.append("loaded: ships %d (each painted), damage %d, wreck %d, hi %d, hulls %d (shadowed excluded %d), rocks %d" % [
+		n["ships"], n["damage"], n["wreck"], n["hi"], n["hulls"], n["hulls_shadowed"], n["rocks"]])
 	notes.append("other gen resources with every dependency packed: %d" % n["gen"])
 	return {"fails": fails, "notes": notes}

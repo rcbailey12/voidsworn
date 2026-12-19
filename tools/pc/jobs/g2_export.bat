@@ -48,7 +48,19 @@ if not exist "%PROJ%\gen\manifest.json" goto failed
 call :generation_ready
 if not "%ERRORLEVEL%"=="0" goto failed
 :skip_rebuild
+rem Issue 3398 / 4101: seed eligible cold export checkouts read-only from slots\shared_godot before --import,
+rem falling back cleanly to cold --import if the shared seed is missing, stale or corrupt.
+if "%G2_SHARED_IMPORT%"=="0" goto skip_shared_seed
+set "G2_SHARED_HELPER=%~dp0..\shared_godot_import.ps1"
+if not exist "%G2_SHARED_HELPER%" goto skip_shared_seed
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop'; . $env:G2_SHARED_HELPER;" ^
+  "$rootDir = if ($env:ROOT) { $env:ROOT.TrimEnd('\','/') } else { '' };" ^
+  "$pcRoot = if ($env:G2_SHARED_ROOT) { $env:G2_SHARED_ROOT } elseif ($rootDir) { [IO.Path]::GetDirectoryName($rootDir) } else { '' };" ^
+  "if ($pcRoot -and (Test-Path -LiteralPath $pcRoot -PathType Container)) { $r = Invoke-SharedExportImportSeed $pcRoot $env:PROJ $env:G '--headless --import'; foreach ($l in @($r.Lines)) { Write-Output $l } }" >> "%LOG%" 2>&1
+:skip_shared_seed
 echo importing >> "%LOG%"
+set "TMO_SHARED_IMPORT="
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed
 set "BUILD_ID="
@@ -64,8 +76,22 @@ rem removes it while that issue is open. The redirect comes first so a final dig
 if defined G2_KEEP_ISSUE (>"%CANDIDATE_EXPORT%\KEEP_%G2_KEEP_ISSUE%.txt" echo held as evidence for issue #%G2_KEEP_ISSUE%)
 echo exporting >> "%LOG%"
 set "PC_GODOT_EXPORT_TEMPLATES=%TPL%"
+rem Issue 3081 / 4101: real exports use Vulkan so ShaderBakerExportPlugin bakes .vulkan.cache blobs.
+rem Set G2_EXPORT_HEADLESS=1 only for headless fixtures that cannot open a Vulkan device.
+if "%G2_EXPORT_HEADLESS%"=="1" goto export_headless
+set "PC_GPU_MODE=shared"
+set "PC_GPU_SHARED_WHY=Vulkan shader baker export"
+if not defined PC_GPU_ISSUE if not defined JOB_DIR set "PC_GPU_ISSUE=3081"
+call "%TMO%" 1800 "%G%" --rendering-driver vulkan --path "%PROJ%" --export-release "Windows Desktop" "%CANDIDATE_EXPORT%\Voidsworn.exe" >> "%LOG%" 2>&1
+set "G2_EXPORT_RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+set "PC_GPU_SHARED_WHY="
+goto export_done
+:export_headless
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --export-release "Windows Desktop" "%CANDIDATE_EXPORT%\Voidsworn.exe" >> "%LOG%" 2>&1
-if not "%ERRORLEVEL%"=="0" goto failed
+set "G2_EXPORT_RC=%ERRORLEVEL%"
+:export_done
+if not "%G2_EXPORT_RC%"=="0" goto failed
 for %%F in (Voidsworn.exe Voidsworn.console.exe Voidsworn.pck) do if not exist "%CANDIDATE_EXPORT%\%%F" goto failed
 copy /y "%~dp0..\Play_Voidsworn.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn.bat" >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed

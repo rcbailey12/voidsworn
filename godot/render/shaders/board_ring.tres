@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://render/shaders/board_ring.gdshader" id="1"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1")
+shader_parameter/mode = 0
+shader_parameter/focus = Vector3(0, 0, 0)
+shader_parameter/cursor = Vector3(100000, 100000, 100000)
+shader_parameter/cut_overlay_alpha = 1.0
+shader_parameter/near_r = 70.0
+shader_parameter/far_r = 190.0
+shader_parameter/well = Vector4(0, 0, 0, 0)

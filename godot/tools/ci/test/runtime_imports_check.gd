@@ -78,6 +78,28 @@ const MUST_INCLUDE := [
 	"res://audio/clips/boomBig_0.ogg",
 	"res://world/gas_hash_lattice.res",
 	"res://world/nebula_noise.res",
+	"res://render/shaders/board_fill.gdshader",
+	"res://render/shaders/board_fill.tres",
+	"res://render/shaders/board_ring.gdshader",
+	"res://render/shaders/board_ring.tres",
+	"res://render/shaders/board_outline.gdshader",
+	"res://render/shaders/board_outline.tres",
+	"res://render/shaders/line_strip.gdshader",
+	"res://render/shaders/line_strip.tres",
+	"res://render/shaders/line_quad.gdshader",
+	"res://render/shaders/line_quad.tres",
+	"res://render/shaders/line_mark.gdshader",
+	"res://render/shaders/line_mark.tres",
+	"res://render/shaders/line_dot.gdshader",
+	"res://render/shaders/line_dot.tres",
+	"res://render/shaders/plan_ghost_depth.gdshader",
+	"res://render/shaders/plan_ghost_depth.tres",
+	"res://render/shaders/plan_ghost_look.gdshader",
+	"res://render/shaders/plan_ghost_look.tres",
+	"res://render/shaders/squadron_craft_skin.gdshader",
+	"res://render/shaders/squadron_craft_skin.tres",
+	"res://render/shaders/craft_trail.gdshader",
+	"res://render/shaders/craft_trail.tres",
 ]
 
 # Representative dev/bench/sim/probe/sheet files that must remain unreachable and excluded.
@@ -505,6 +527,17 @@ func _check_export_reachability() -> int:
 			errors += 1
 		if not GRAPH.excluded(p, patterns):
 			printerr("FAIL: unreachable dev/bench/sim sentinel not excluded by export_presets.cfg: ", p)
+			errors += 1
+
+	# 4b. Issue 4101: 100%-shadowed gen/hulls/* stays excluded while gen/ships/*, gen/tex/*, gen/rocks/*, gen/damage/*, gen/wreck/* stay packed.
+	for excluded_gen in ["res://gen/hulls/V14_23.res", "res://gen/hulls/O1_37.res"]:
+		if not GRAPH.excluded(excluded_gen, patterns):
+			printerr("FAIL: shadowed gen/hulls path not excluded by export_presets.cfg: ", excluded_gen)
+			errors += 1
+	for kept_gen in ["res://gen/manifest.json", "res://gen/ships/V14_23.scn", "res://gen/tex/V14_23_base.res",
+			"res://gen/rocks/RST_01.res", "res://gen/damage/V14_23_damage.scn", "res://gen/wreck/V14_23_wreck.scn"]:
+		if GRAPH.excluded(kept_gen, patterns):
+			printerr("FAIL: required gen path excluded by export_presets.cfg: ", kept_gen)
 			errors += 1
 
 	# 5. Negative self-tests: excluding reachable runtime, pack-job, or manifest-derived assets must fail loudly.

@@ -62,6 +62,25 @@ call "%OJ_REPO%\tools\pc\jobs\g2_playtest_capture.bat" prepare %PT_PIN% %PT_DATE
 set "PT_RC=%ERRORLEVEL%"
 popd
 if not "%PT_RC%"=="0" (call "%JW%" fail "build_info.json stamp, see %O%\prepare.txt" & exit /b 1)
+rem Issue 3398 / 4101: seed the cold checkout strictly read-only from slots\shared_godot before --import,
+rem falling back cleanly to cold --import when the shared seed is missing, stale or corrupt, without ever
+rem creating, writing or updating timestamps in slots\shared_godot.
+if "%PT_SHARED_IMPORT%"=="0" goto pt_skip_shared_seed
+set "PT_SHARED_HELPER=%PT_HERE%..\shared_godot_import.ps1"
+if not exist "%PT_SHARED_HELPER%" goto pt_skip_shared_seed
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop'; . $env:PT_SHARED_HELPER;" ^
+  "$pcRoot = if ($env:PT_SHARED_ROOT) { $env:PT_SHARED_ROOT } else { $env:VT };" ^
+  "if ($pcRoot -and (Test-Path -LiteralPath $pcRoot -PathType Container)) { $r = Invoke-SharedExportImportSeed $pcRoot (Join-Path $env:OJ_REPO 'godot') $env:JW_GODOT '--headless --import'; foreach ($l in @($r.Lines)) { Write-Output $l } }" > "%O%\shared_seed_log.txt" 2>&1
+if exist "%O%\shared_seed_log.txt" type "%O%\shared_seed_log.txt" >> "%OJ_ST%"
+:pt_skip_shared_seed
+set "PT_SHARED_HELPER="
+set "PC_GPU_MODE=none"
+set "TMO_SHARED_IMPORT="
+set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
+set "PT_IMP_RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+if not "%PT_IMP_RC%"=="0" (call "%JW%" fail "cold import before export, see %O%\cold_import_log.txt" & exit /b 1)
 set "G2_PROMOTE_ONLY_IDLE=1"
 set "G2_PROMOTE_CHECK="
 set "G2_NO_PROMOTE="

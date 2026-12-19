@@ -32,31 +32,43 @@ fs.mkdirSync(path.dirname(log));
 for (const f of files) put(path.join(build, 'export', f), 'last good\r\n');
 put(path.join(build, 'tools/pc/tmo.bat'), [
   '@echo off',
-  'if "%~6"=="--export-release" goto export',
+  'if "%~3"=="--rendering-driver" if "%~4"=="vulkan" if "%~7"=="--export-release" goto export_vulkan',
+  'if "%~3"=="--headless" if "%~6"=="--export-release" goto export_headless',
   'if "%~6"=="--script" goto assets',
   'if "%~5"=="--check-export" goto package',
   'if "%~5"=="--bot-runs" goto smoke',
-  'if "%~6"=="--import" exit /b 0',
+  'if "%~6"=="--import" goto import_step',
   'exit /b 99',
+  ':import_step',
+  'echo fixture import project="%~5"',
+  'if exist "%~5\\.godot\\imported\\*.ctex" (echo fixture import saw seeded ctex) else (echo fixture import cold)',
+  'exit /b 0',
   ':assets',
   'echo fixture asset build',
   'if "%FIXTURE_FAILURE%"=="assets-crash" exit /b -1073741819',
   'if "%FIXTURE_FAILURE%"=="assets-incomplete" exit /b 2',
   'exit /b 0',
-  ':export',
+  ':export_vulkan',
+  'echo fixture export driver=vulkan gpu_mode=%PC_GPU_MODE% gpu_why=%PC_GPU_SHARED_WHY%',
+  'for %%F in (Voidsworn.exe Voidsworn.console.exe Voidsworn.pck assets.dll) do echo candidate>"%~dp9%%F"',
+  'if "%FIXTURE_FAILURE%"=="export" exit /b 51',
+  'if "%FIXTURE_FAILURE%"=="export-crash" exit /b -1073741819',
+  'exit /b 0',
+  ':export_headless',
+  'echo fixture export driver=headless gpu_mode=%PC_GPU_MODE%',
   'for %%F in (Voidsworn.exe Voidsworn.console.exe Voidsworn.pck assets.dll) do echo candidate>"%~dp8%%F"',
   'if "%FIXTURE_FAILURE%"=="export" exit /b 51',
   'if "%FIXTURE_FAILURE%"=="export-crash" exit /b -1073741819',
   'exit /b 0',
   ':package',
-  'echo fixture package check',
+  'echo fixture package check gpu_mode=%PC_GPU_MODE%',
   'call :check "%~f2"',
   'if errorlevel 1 exit /b 54',
   'if "%FIXTURE_FAILURE%"=="package" exit /b 52',
   'if "%FIXTURE_FAILURE%"=="package-crash" exit /b -1073741819',
   'exit /b 0',
   ':smoke',
-  'echo fixture smoke check',
+  'echo fixture smoke check gpu_mode=%PC_GPU_MODE%',
   'call :check "%~f2"',
   'if errorlevel 1 exit /b 55',
   'if "%FIXTURE_FAILURE%"=="smoke" exit /b 53',
@@ -95,7 +107,8 @@ fs.utimesSync(staleReport, new Date('2026-11-19T00:00:00Z'), new Date('2026-11-1
 
 const cleanEnv = (extra = {}) => {
   const env = { ...process.env, APPDATA: app, FIXTURE_FAILURE: '', FIXTURE_STALE: staleReport, ...extra };
-  for (const key of ['G2_EXPORT_TO', 'G2_NO_PROMOTE', 'G2_LOG', 'G2_PROMOTE_ONLY_IDLE', 'G2_PROMOTE_CHECK']) {
+  for (const key of ['G2_EXPORT_TO', 'G2_NO_PROMOTE', 'G2_LOG', 'G2_PROMOTE_ONLY_IDLE', 'G2_PROMOTE_CHECK',
+      'G2_EXPORT_HEADLESS', 'G2_SHARED_IMPORT', 'G2_SHARED_ROOT', 'PC_GPU_MODE', 'PC_GPU_SHARED_WHY']) {
     if (!(key in extra)) delete env[key];
   }
   return env;
@@ -131,8 +144,26 @@ const oldText = read(oldCallerLog);
 assert.equal(rOld.status, 0, `G2_EXPORT_TO old caller failed: ${rOld.error || ''}\n${oldText}\n${rOld.stdout}\n${rOld.stderr}`);
 assert.ok(rOld.stdout.split(/\r?\n/).includes(`G2_CANDIDATE=${namedDest}`), `G2_EXPORT_TO must print G2_CANDIDATE=: ${rOld.stdout}`);
 assert.ok(oldText.includes(`OK, not promoted: ${namedDest}\\Voidsworn.exe`), `missing OK, not promoted line: ${oldText}`);
+assert.match(oldText, /fixture export driver=vulkan gpu_mode=shared gpu_why=Vulkan shader baker export/,
+  `default g2_export must use --rendering-driver vulkan with shared GPU mode: ${oldText}`);
+assert.match(oldText, /fixture package check gpu_mode=\r?\n/, `PC_GPU_MODE must clear before --check-export: ${oldText}`);
+assert.match(oldText, /fixture smoke check gpu_mode=\r?\n/, `PC_GPU_MODE must clear before --bot-runs: ${oldText}`);
 assertCandidateFolder(namedDest, 'G2_EXPORT_TO');
 assertLiveUntouched('G2_EXPORT_TO');
+
+// Issue 3081 / 4101: G2_EXPORT_HEADLESS=1 opts out to --headless --export-release for headless fixtures.
+const headlessLog = path.join(root, 'shots/g2_export_headless.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rHeadless = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_EXPORT_HEADLESS: '1', G2_LOG: headlessLog }),
+});
+const headlessText = read(headlessLog);
+assert.equal(rHeadless.status, 0, `G2_EXPORT_HEADLESS=1 failed:\n${headlessText}\n${rHeadless.stdout}\n${rHeadless.stderr}`);
+assert.match(headlessText, /fixture export driver=headless gpu_mode=\r?\n/,
+  `G2_EXPORT_HEADLESS=1 must pass --headless with no GPU mode: ${headlessText}`);
+assertLiveUntouched('G2_EXPORT_HEADLESS=1');
+console.log('PASS: g2_export defaults to Vulkan shader-baker export (shared GPU mode cleared afterward) and supports G2_EXPORT_HEADLESS=1');
 
 // Existing G2_EXPORT_TO destination must fail closed without touching the existing target or live build\export.
 const existingMarker = path.join(namedDest, 'existing.txt');
@@ -311,6 +342,237 @@ const deadline = Date.now() + 5000;
 while (!fs.existsSync(marker) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 assert.equal(read(marker).toLowerCase(), live.toLowerCase());
 console.log('PASS: Play launches the promoted export in a path with spaces');
+
+// Issue 3398 / 4101: g2_export.bat warm shared Godot import seed reuse, stale/corrupt fallback, and zero seed mutation.
+const crypto = require('crypto');
+const sha256File = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').toUpperCase();
+const sha256Text = s => crypto.createHash('sha256').update(s, 'utf8').digest('hex').toLowerCase();
+const snapshotTree = dir => {
+  const out = {};
+  const rootSt = fs.lstatSync(dir, { bigint: true });
+  out['./'] = { mtimeNs: rootSt.mtimeNs.toString() };
+  const walk = cur => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, entry.name);
+      const rel = path.relative(dir, full).replace(/\\/g, '/');
+      const st = fs.lstatSync(full, { bigint: true });
+      if (entry.isDirectory()) {
+        out[rel + '/'] = { mtimeNs: st.mtimeNs.toString() };
+        walk(full);
+      } else {
+        out[rel] = { size: Number(st.size), mtimeNs: st.mtimeNs.toString(), hash: sha256File(full) };
+      }
+    }
+  };
+  walk(dir);
+  return out;
+};
+const backdateTree = (dir, when) => {
+  const dirs = [];
+  const walk = cur => {
+    dirs.push(cur);
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else fs.utimesSync(full, when, when);
+    }
+  };
+  walk(dir);
+  for (let i = dirs.length - 1; i >= 0; i--) fs.utimesSync(dirs[i], when, when);
+};
+const gitExec = (dir, args) => {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+  return r.stdout.trim();
+};
+const makePlaytestAttempt = (pcRoot, attemptName, projectCfgText) => {
+  const attempt = path.join(pcRoot, 'playtest_export', attemptName);
+  const repo = path.join(attempt, 'new');
+  const proj = path.join(repo, 'godot');
+  fs.mkdirSync(proj, { recursive: true });
+  put(path.join(proj, 'project.godot'), projectCfgText);
+  put(path.join(proj, 'hit.png'), 'pixels');
+  put(path.join(proj, 'hit.png.import'), 'settings');
+  put(path.join(proj, 'gen/v3.txt'), 'no asset build');
+  put(path.join(proj, 'gen/manifest.json'), JSON.stringify({ version: 3, complete: true, ships: { V14_23: { v: 3 } } }));
+  gitExec(repo, ['init', '-q', '-b', 'main']);
+  gitExec(repo, ['add', 'godot/project.godot', 'godot/hit.png', 'godot/hit.png.import']);
+  gitExec(repo, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'init']);
+  const pin = gitExec(repo, ['rev-parse', 'HEAD']);
+  put(path.join(attempt, 'status.txt'), 'start\r\n');
+  put(path.join(attempt, 'checkouts.txt'), `new ${pin}\r\n`);
+  return { attempt, repo, proj, pin };
+};
+
+const fakeGodot = path.join(root, 'fake_godot_console.exe');
+put(fakeGodot, 'fake godot engine bytes');
+put(path.join(root, 'godot_path.txt'), fakeGodot + '\r\n');
+const pcWarm = path.join(root, 'pc_warm');
+const ptWarm = makePlaytestAttempt(pcWarm, 'out_20261218_120000_1', 'config_version=5\n');
+const stemPs = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+  `. "${path.join(__dirname, 'shared_godot_import.ps1')}"; Get-SlotImportBasename 'godot/hit.png'`], {
+  encoding: 'utf8', windowsHide: true, timeout: 15000,
+});
+assert.equal(stemPs.status, 0, stemPs.stderr);
+const hitStem = stemPs.stdout.trim();
+const compatHash = sha256Text(sha256File(fakeGodot) + sha256File(path.join(ptWarm.proj, 'project.godot')) + '--headless --import');
+const poolDir = path.join(pcWarm, 'slots/shared_godot');
+const donorDir = path.join(poolDir, `import-${ptWarm.pin}-${compatHash}`);
+const donorCtex = path.join(donorDir, 'imported', `${hitStem}.ctex`);
+put(donorCtex, 'shared ctex bytes');
+const goodCtexHash = sha256File(donorCtex).toLowerCase();
+put(path.join(donorDir, 'ready.json'), JSON.stringify({
+  assets: [{
+    path: 'hit.png.import',
+    source: sha256File(path.join(ptWarm.proj, 'hit.png')),
+    options: sha256File(path.join(ptWarm.proj, 'hit.png.import')),
+    files: [`${hitStem}.ctex`],
+    file_hashes: { [`${hitStem}.ctex`]: goodCtexHash },
+    stamp: Buffer.from('stamp-ok').toString('base64'),
+  }],
+}));
+put(path.join(poolDir, '.lock'), '');
+// Backdate every file and folder in the pool so any unintended touch on the seed is detected tick-for-tick.
+const oldTime = new Date('2026-11-01T00:00:00Z');
+backdateTree(poolDir, oldTime);
+const poolBeforeWarm = snapshotTree(poolDir);
+
+// Restore live export fixtures for g2_export's smoke check (previous test replaced Voidsworn.exe with node.exe).
+fs.rmSync(live, { force: true });
+fs.renameSync(live + '.fixture', live);
+for (const f of files) put(path.join(build, 'export', f), 'last good\r\n');
+fs.rmSync(path.join(build, 'export/assets.dll'), { force: true });
+fs.rmSync(path.join(build, 'export', safeName), { force: true });
+fs.rmSync(path.join(build, 'export', playName), { force: true });
+
+// Case 1: warm shared seed reuse + zero mutation of shared seed (tick-for-tick across every file and folder).
+const warmLog = path.join(root, 'shots/g2_export_warm_seed.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rWarm = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptWarm.proj}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: warmLog, G2_SHARED_ROOT: pcWarm }),
+});
+const warmText = read(warmLog);
+assert.equal(rWarm.status, 0, `warm shared seed export failed:\n${warmText}\n${rWarm.stdout}\n${rWarm.stderr}`);
+assert.match(warmText, /shared Godot seed: warm reuse .*1 assets, 17 linked bytes \(read-only seed\)/, warmText);
+assert.match(warmText, /fixture import saw seeded ctex/, warmText);
+assert.ok(fs.existsSync(path.join(ptWarm.proj, '.godot/imported', `${hitStem}.ctex`)), 'seeded ctex must exist in checkout');
+assert.ok(fs.existsSync(path.join(ptWarm.proj, '.godot/imported', `${hitStem}.md5`)), 'private md5 stamp must exist in checkout');
+assert.deepEqual(snapshotTree(poolDir), poolBeforeWarm, 'warm seed reuse must never mutate slots/shared_godot');
+
+// Case 2: stale seed (changed project.godot) falls back cleanly to cold --import with zero seed mutation.
+const ptStale = makePlaytestAttempt(pcWarm, 'out_20261218_120001_2', 'config_version=5\n[application]\nconfig/name="Changed"\n');
+const staleSeedLog = path.join(root, 'shots/g2_export_stale_seed.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rStale = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptStale.proj}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: staleSeedLog, G2_SHARED_ROOT: pcWarm }),
+});
+const staleSeedText = read(staleSeedLog);
+assert.equal(rStale.status, 0, `stale seed fallback export failed:\n${staleSeedText}\n${rStale.stdout}\n${rStale.stderr}`);
+assert.match(staleSeedText, /shared Godot seed: fallback to cold --import .*incompatible=1/, staleSeedText);
+assert.match(staleSeedText, /fixture import cold/, staleSeedText);
+assert.deepEqual(snapshotTree(poolDir), poolBeforeWarm, 'stale seed fallback must never mutate slots/shared_godot');
+
+// Case 3: corrupt seeds (bad JSON, missing ctex, traversal path ../hit.png.import, truncated 3-byte ctex, and
+// same-size in-place byte-corrupted ctex) all fall back cleanly to cold --import with exit 0 and zero seed mutation.
+const pcCorrupt = path.join(root, 'pc_corrupt');
+const ptCorrupt = makePlaytestAttempt(pcCorrupt, 'out_20261218_120002_3', 'config_version=5\n');
+const corruptCompat = sha256Text(sha256File(fakeGodot) + sha256File(path.join(ptCorrupt.proj, 'project.godot')) + '--headless --import');
+const corruptPool = path.join(pcCorrupt, 'slots/shared_godot');
+const corruptSrcHash = sha256File(path.join(ptCorrupt.proj, 'hit.png'));
+const corruptOptHash = sha256File(path.join(ptCorrupt.proj, 'hit.png.import'));
+const badJsonDonor = path.join(corruptPool, `import-${ptCorrupt.pin}-${corruptCompat}`);
+put(path.join(badJsonDonor, 'ready.json'), '{not valid json');
+fs.mkdirSync(path.join(badJsonDonor, 'imported'), { recursive: true });
+const missingFileDonor = path.join(corruptPool, `import-${'b'.repeat(40)}-${corruptCompat}`);
+put(path.join(missingFileDonor, 'ready.json'), JSON.stringify({
+  assets: [{
+    path: 'hit.png.import',
+    source: corruptSrcHash,
+    options: corruptOptHash,
+    files: [`${hitStem}.ctex`],
+    file_hashes: { [`${hitStem}.ctex`]: goodCtexHash },
+    stamp: Buffer.from('stamp-ok').toString('base64'),
+  }],
+}));
+fs.mkdirSync(path.join(missingFileDonor, 'imported'), { recursive: true });
+const traversalDonor = path.join(corruptPool, `import-${'c'.repeat(40)}-${corruptCompat}`);
+put(path.join(traversalDonor, 'imported', `${hitStem}.ctex`), 'shared ctex bytes');
+put(path.join(traversalDonor, 'ready.json'), JSON.stringify({
+  assets: [{
+    path: '../hit.png.import',
+    source: corruptSrcHash,
+    options: corruptOptHash,
+    files: [`${hitStem}.ctex`],
+    file_hashes: { [`${hitStem}.ctex`]: goodCtexHash },
+    stamp: Buffer.from('stamp-ok').toString('base64'),
+  }],
+}));
+const truncDonor = path.join(corruptPool, `import-${'d'.repeat(40)}-${corruptCompat}`);
+put(path.join(truncDonor, 'imported', `${hitStem}.ctex`), 'bad');
+put(path.join(truncDonor, 'ready.json'), JSON.stringify({
+  assets: [{
+    path: 'hit.png.import',
+    source: corruptSrcHash,
+    options: corruptOptHash,
+    files: [`${hitStem}.ctex`],
+    file_hashes: { [`${hitStem}.ctex`]: goodCtexHash },
+    stamp: Buffer.from('stamp-ok').toString('base64'),
+  }],
+}));
+const sameSizeFlipDonor = path.join(corruptPool, `import-${'e'.repeat(40)}-${corruptCompat}`);
+put(path.join(sameSizeFlipDonor, 'imported', `${hitStem}.ctex`), 'Xhared ctex bytes');
+put(path.join(sameSizeFlipDonor, 'ready.json'), JSON.stringify({
+  assets: [{
+    path: 'hit.png.import',
+    source: corruptSrcHash,
+    options: corruptOptHash,
+    files: [`${hitStem}.ctex`],
+    file_hashes: { [`${hitStem}.ctex`]: goodCtexHash },
+    stamp: Buffer.from('stamp-ok').toString('base64'),
+  }],
+}));
+backdateTree(corruptPool, oldTime);
+const corruptBefore = snapshotTree(corruptPool);
+const corruptLog = path.join(root, 'shots/g2_export_corrupt_seed.txt');
+put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+const rCorrupt = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptCorrupt.proj}"`], {
+  cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+  env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: corruptLog, G2_SHARED_ROOT: pcCorrupt }),
+});
+const corruptText = read(corruptLog);
+assert.equal(rCorrupt.status, 0, `corrupt seed fallback export failed:\n${corruptText}\n${rCorrupt.stdout}\n${rCorrupt.stderr}`);
+assert.match(corruptText, /shared Godot seed: fallback to cold --import .*invalidDonor=[1-9]/, corruptText);
+assert.match(corruptText, /fixture import cold/, corruptText);
+assert.equal(fs.existsSync(path.join(ptCorrupt.proj, '.godot/imported', `${hitStem}.ctex`)), false, 'corrupt seed must not leave ctex in checkout');
+assert.equal(fs.existsSync(path.join(ptCorrupt.proj, '.godot/imported', `${hitStem}.md5`)), false, 'corrupt seed must not leave md5 stamp in checkout');
+assert.deepEqual(snapshotTree(corruptPool), corruptBefore, 'corrupt seed fallback must never mutate slots/shared_godot');
+
+// Case 4: already-warm checkout with truncated 3-byte ctex OR same-size byte-corrupted ctex must be rejected
+// (NOT reported as already_warm / warm reuse), unlinked cleanly, and fall back to cold --import with zero donor edits.
+for (const [label, payload] of [['warm_trunc', 'bad'], ['warm_same_size_flip', 'Xhared ctex bytes']]) {
+  const ptDamaged = makePlaytestAttempt(pcCorrupt, `out_20261218_${label}`, 'config_version=5\n');
+  put(path.join(ptDamaged.proj, '.godot/global_script_class_cache.cfg'), 'list=[]\n');
+  put(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.ctex`), payload);
+  put(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.md5`), 'source_md5="0123456789abcdef0123456789abcdef"\n');
+  put(path.join(ptDamaged.proj, '.godot/shared_import_links.txt'), `${hitStem}.ctex\t${goodCtexHash}\r\n`);
+  const dmgLog = path.join(root, `shots/g2_export_${label}.txt`);
+  put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
+  const rDmg = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}" "${ptDamaged.proj}"`], {
+    cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8',
+    env: cleanEnv({ G2_NO_PROMOTE: '1', G2_LOG: dmgLog, G2_SHARED_ROOT: pcCorrupt }),
+  });
+  const dmgText = read(dmgLog);
+  assert.equal(rDmg.status, 0, `${label} fallback export failed:\n${dmgText}\n${rDmg.stdout}\n${rDmg.stderr}`);
+  assert.doesNotMatch(dmgText, /checkout already warm|warm reuse/, `${label} must not be reported as warm reuse:\n${dmgText}`);
+  assert.match(dmgText, /shared Godot seed: fallback to cold --import/, dmgText);
+  assert.match(dmgText, /fixture import cold/, `${label} must unlink damaged ctex before --import:\n${dmgText}`);
+  assert.equal(fs.existsSync(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.ctex`)), false, `${label}: damaged ctex must be unlinked`);
+  assert.equal(fs.existsSync(path.join(ptDamaged.proj, '.godot/imported', `${hitStem}.md5`)), false, `${label}: damaged md5 must be unlinked`);
+  assert.deepEqual(snapshotTree(corruptPool), corruptBefore, `${label}: fallback must never mutate slots/shared_godot`);
+}
+console.log('PASS: g2_export warm shared import seed reuse, malformed/digest/corrupt cold fallback, and zero seed mutation');
 } finally {
   try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
 }

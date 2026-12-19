@@ -236,7 +236,194 @@ try {
   [IO.File]::WriteAllText((Join-Path $badPin.Attempt 'checkouts.txt'), ("new " + ('0' * 40) + "`r`n"))
   Assert-Throws { Assert-SharedImportScratch $badPin.Project $plainTemp $fixture } 'mismatched checkouts.txt pin must be refused'
 
-  Write-Output "PASS: OPUS3055_EXE shares immutable Godot import seeds with look_bench and across pins, satisfies TMO_EXPECT and follow-up g2_export import, unlinks cleanly, and refuses unapproved paths."
+  # 7. Real playtest_export read-only warm seed: zero pool mutation (tick-for-tick and byte-for-byte) + zero reimports.
+  function Get-TestPoolSnapshot($poolDir) {
+    $rootInfo = Get-Item -LiteralPath $poolDir -Force
+    $rows = @("ROOT|" + $rootInfo.FullName + "|" + $rootInfo.LastWriteTimeUtc.Ticks)
+    foreach ($it in @(Get-ChildItem -LiteralPath $poolDir -Recurse -Force | Sort-Object FullName)) {
+      if ($it -is [IO.DirectoryInfo]) {
+        $rows += ("D|" + $it.FullName + "|" + $it.LastWriteTimeUtc.Ticks)
+      } else {
+        $h = (Get-FileHash -LiteralPath $it.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $rows += ("F|" + $it.FullName + "|" + $it.Length + "|" + $it.LastWriteTimeUtc.Ticks + "|" + $h)
+      }
+    }
+    return ($rows -join "`n")
+  }
+  function Set-TestTreeBackdate($dir, $utc) {
+    $dirs = New-Object 'Collections.Generic.List[string]'
+    $dirs.Add($dir)
+    foreach ($it in @(Get-ChildItem -LiteralPath $dir -Recurse -Force)) {
+      if ($it -is [IO.DirectoryInfo]) { $dirs.Add($it.FullName) }
+      else { try { [IO.File]::SetLastWriteTimeUtc($it.FullName, $utc) } catch [UnauthorizedAccessException] {} }
+    }
+    for ($i = $dirs.Count - 1; $i -ge 0; $i--) { [IO.Directory]::SetLastWriteTimeUtc($dirs[$i], $utc) }
+  }
+  function Invoke-TextureLoadProbe($projectDir, $profileDir) {
+    $probePath = Join-Path $projectDir 'probe_load_4101.gd'
+    [IO.File]::WriteAllLines($probePath, [string[]]@(
+      'extends SceneTree',
+      'func _init() -> void:',
+      '	var tex := ResourceLoader.load("res://first.svg") as Texture2D',
+      '	if tex == null or tex.get_width() != 16 or tex.get_height() != 16:',
+      '		printerr("PROBE_FAIL bad texture")',
+      '		quit(1)',
+      '		return',
+      '	print("PROBE_OK %dx%d" % [tex.get_width(), tex.get_height()])',
+      '	quit(0)'
+    ))
+    $oldApp = $env:APPDATA; $oldLocal = $env:LOCALAPPDATA
+    try {
+      $null = [IO.Directory]::CreateDirectory($profileDir)
+      $env:APPDATA = $profileDir; $env:LOCALAPPDATA = $profileDir
+      $ea = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        $out = (& $Godot --headless --path $projectDir --script res://probe_load_4101.gd 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
+        $rc = $LASTEXITCODE
+      } finally { $ErrorActionPreference = $ea }
+      if ($rc -ne 0 -or $out -notmatch 'PROBE_OK 16x16' -or $out -match 'Bad header|corrupt|ERROR:') {
+        throw "texture load probe failed (exit $rc):`n$out"
+      }
+    } finally {
+      $env:APPDATA = $oldApp; $env:LOCALAPPDATA = $oldLocal
+      if ([IO.File]::Exists($probePath)) { [IO.File]::Delete($probePath) }
+      if ([IO.File]::Exists("$probePath.uid")) { [IO.File]::Delete("$probePath.uid") }
+    }
+  }
+
+  $realPool = Get-SharedImportRoot $fixture
+  $oldUtc = [DateTime]::SpecifyKind([DateTime]'2026-11-01T00:00:00', [DateTimeKind]::Utc)
+  Set-TestTreeBackdate $realPool $oldUtc
+  $poolSnapBefore = Get-TestPoolSnapshot $realPool
+
+  $ptWarm = New-ExeCheckoutJob $lb.Repo 'out_20261218_120000_1' 'new' 'playtest_export'
+  $ptSeed = Invoke-SharedExportImportSeed $fixture $ptWarm.Project $Godot '--headless --import'
+  if ($ptSeed.Status -cne 'seeded' -or $ptSeed.Assets -ne 2) {
+    throw ("expected playtest_export read-only warm seed of 2 assets, got: " + ($ptSeed | ConvertTo-Json -Compress))
+  }
+  $ptClassCache = Join-Path $ptWarm.Project '.godot\global_script_class_cache.cfg'
+  $ptImp = Invoke-WatchdogImport $ptWarm.Project $plainTemp $ptWarm.Log $false $ptClassCache $true
+  if ($ptImp.Log -match 'reimported=[1-9]') { throw "playtest_export warm seed unexpectedly reimported:`n$($ptImp.Log)" }
+  $ptSecond = Invoke-SharedExportImportSeed $fixture $ptWarm.Project $Godot '--headless --import'
+  if ($ptSecond.Status -cne 'already_warm') { throw "expected already_warm on follow-up g2_export seed, got $($ptSecond.Status)" }
+  $poolSnapAfter = Get-TestPoolSnapshot $realPool
+  if ($poolSnapBefore -cne $poolSnapAfter) {
+    throw "playtest_export warm seed mutated shared pool:`nBEFORE:`n$poolSnapBefore`nAFTER:`n$poolSnapAfter"
+  }
+  $probeProfile = Join-Path $fixture 'probe-profile'
+  Invoke-TextureLoadProbe $ptWarm.Project $probeProfile
+
+  # 8. Real isolated Godot --import + load probe on corrupt donors (same-size flipped bytes, malformed ../ path)
+  #    and an already-warm checkout with truncated 3-byte ctex: rejected, unlinked, cold-imported cleanly, loads
+  #    without Bad header, and leaves the shared donor untouched tick-for-tick.
+  $corruptRoot = Join-Path $fixture 'corrupt-pc'
+  $corruptPool = Join-Path $corruptRoot 'slots\shared_godot'
+  $null = [IO.Directory]::CreateDirectory($corruptPool)
+  $donorSrc = @(Get-ChildItem -LiteralPath $realPool -Directory -Filter ("import-" + $ptWarm.Pin + "-*")) | Select-Object -First 1
+  if (-not $donorSrc) { throw 'missing published donor snapshot for corruption probe' }
+  $corruptDonor = Join-Path $corruptPool $donorSrc.Name
+  $null = [IO.Directory]::CreateDirectory((Join-Path $corruptDonor 'imported'))
+  [IO.File]::Copy((Join-Path $donorSrc.FullName 'ready.json'), (Join-Path $corruptDonor 'ready.json'))
+  foreach ($f in [IO.DirectoryInfo]::new((Join-Path $donorSrc.FullName 'imported')).EnumerateFiles()) {
+    [IO.File]::Copy($f.FullName, (Join-Path (Join-Path $corruptDonor 'imported') $f.Name))
+  }
+  # Corrupt first.svg's ctex in place with exact same byte size (flip header bytes so Godot would fail with Bad header).
+  $corruptCtex = Join-Path $corruptDonor "imported\$stem.ctex"
+  $origBytes = [IO.File]::ReadAllBytes($corruptCtex)
+  $badBytes = [byte[]]$origBytes.Clone()
+  for ($i = 0; $i -lt [Math]::Min(8, $badBytes.Length); $i++) { $badBytes[$i] = ($badBytes[$i] -bxor 0xFF) }
+  [IO.File]::WriteAllBytes($corruptCtex, $badBytes)
+  if (([IO.FileInfo]::new($corruptCtex)).Length -ne $origBytes.Length) { throw 'same-size corruption changed byte length' }
+  Set-TestTreeBackdate $corruptPool $oldUtc
+  $corruptSnapBefore = Get-TestPoolSnapshot $corruptPool
+
+  $ptBadDonor = New-ExeCheckoutJob $lb.Repo 'out_20261218_120001_2' 'new' 'playtest_export'
+  # Point playtest checkout under corruptRoot so Assert-SharedImportScratch accepts it under corruptRoot.
+  $corruptAttempt = Join-Path $corruptRoot 'playtest_export\out_20261218_120001_2'
+  $corruptRepo = Join-Path $corruptAttempt 'new'
+  $corruptProj = Join-Path $corruptRepo 'godot'
+  $null = [IO.Directory]::CreateDirectory($corruptAttempt)
+  Copy-Item -LiteralPath $ptBadDonor.Repo -Destination $corruptRepo -Recurse -Force
+  [IO.File]::Copy((Join-Path $ptBadDonor.Attempt 'status.txt'), (Join-Path $corruptAttempt 'status.txt'))
+  [IO.File]::Copy((Join-Path $ptBadDonor.Attempt 'checkouts.txt'), (Join-Path $corruptAttempt 'checkouts.txt'))
+
+  $badDonorSeed = Invoke-SharedExportImportSeed $corruptRoot $corruptProj $Godot '--headless --import'
+  if ($badDonorSeed.Status -cne 'fallback' -or $badDonorSeed.Assets -ne 0) {
+    throw ("same-size corrupted donor must fall back, got: " + ($badDonorSeed | ConvertTo-Json -Compress))
+  }
+  if ([IO.File]::Exists((Join-Path $corruptProj ".godot\imported\$stem.ctex")) -or
+      [IO.File]::Exists((Join-Path $corruptProj ".godot\imported\$stem.md5"))) {
+    throw 'same-size corrupted donor left ctex or md5 in checkout'
+  }
+  $coldProbeRun = Invoke-WatchdogImport $corruptProj $plainTemp (Join-Path $corruptAttempt 'cold_import.log') $false (Join-Path $corruptProj '.godot\global_script_class_cache.cfg') $true
+  Invoke-TextureLoadProbe $corruptProj $probeProfile
+  if ($corruptSnapBefore -cne (Get-TestPoolSnapshot $corruptPool)) {
+    throw 'same-size corrupted donor fallback mutated shared pool'
+  }
+
+  # Now truncate the already-warm checkout's linked ctex to 3 bytes (matching Astra's repro) and verify recovery.
+  $warmDamageAttempt = Join-Path $corruptRoot 'playtest_export\out_20261218_120002_3'
+  $warmDamageRepo = Join-Path $warmDamageAttempt 'new'
+  $warmDamageProj = Join-Path $warmDamageRepo 'godot'
+  $null = [IO.Directory]::CreateDirectory($warmDamageAttempt)
+  Copy-Item -LiteralPath $ptWarm.Repo -Destination $warmDamageRepo -Recurse -Force
+  [IO.File]::Copy((Join-Path $ptWarm.Attempt 'status.txt'), (Join-Path $warmDamageAttempt 'status.txt'))
+  [IO.File]::Copy((Join-Path $ptWarm.Attempt 'checkouts.txt'), (Join-Path $warmDamageAttempt 'checkouts.txt'))
+  $warmBadCtex = Join-Path $warmDamageProj ".godot\imported\$stem.ctex"
+  [IO.File]::Delete($warmBadCtex)
+  [IO.File]::WriteAllBytes($warmBadCtex, [byte[]]@(0x42, 0x41, 0x44))
+  $warmBadSeed = Invoke-SharedExportImportSeed $corruptRoot $warmDamageProj $Godot '--headless --import'
+  if ($warmBadSeed.Status -cne 'fallback' -or $warmBadSeed.Assets -ne 0) {
+    throw ("truncated already-warm checkout must fall back, got: " + ($warmBadSeed | ConvertTo-Json -Compress))
+  }
+  if ([IO.File]::Exists($warmBadCtex) -or [IO.File]::Exists((Join-Path $warmDamageProj ".godot\imported\$stem.md5"))) {
+    throw 'truncated already-warm checkout did not unlink bad ctex/md5'
+  }
+  $warmRecoveryRun = Invoke-WatchdogImport $warmDamageProj $plainTemp (Join-Path $warmDamageAttempt 'cold_import.log') $false '' $true
+  if (($warmRecoveryRun.Log -replace '\x1b\[[0-9;]*m', '') -notmatch 'reimport\s+\|\s+first\.svg') {
+    throw "truncated already-warm checkout did not trigger real Godot reimport:`n$($warmRecoveryRun.Log)"
+  }
+  if (-not [IO.File]::Exists($warmBadCtex) -or ([IO.FileInfo]::new($warmBadCtex)).Length -le 3) {
+    throw 'cold reimport did not rebuild valid ctex after truncated warm payload removal'
+  }
+  Invoke-TextureLoadProbe $warmDamageProj $probeProfile
+  if ($corruptSnapBefore -cne (Get-TestPoolSnapshot $corruptPool)) {
+    throw 'truncated already-warm recovery mutated shared pool'
+  }
+
+  # Also verify a malformed traversal path (../first.svg.import) in ready.json falls back without throwing,
+  # then cold-imports cleanly and passes the real Godot texture load probe with zero donor mutation.
+  $travRoot = Join-Path $fixture 'traversal-pc'
+  $travPool = Join-Path $travRoot 'slots\shared_godot'
+  $travDonor = Join-Path $travPool $donorSrc.Name
+  $null = [IO.Directory]::CreateDirectory((Join-Path $travDonor 'imported'))
+  $travManifest = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $donorSrc.FullName 'ready.json')))
+  $travManifest.assets[0].path = '../first.svg.import'
+  [IO.File]::WriteAllText((Join-Path $travDonor 'ready.json'), ($travManifest | ConvertTo-Json -Depth 6 -Compress))
+  foreach ($f in [IO.DirectoryInfo]::new((Join-Path $donorSrc.FullName 'imported')).EnumerateFiles()) {
+    [IO.File]::Copy($f.FullName, (Join-Path (Join-Path $travDonor 'imported') $f.Name))
+  }
+  Set-TestTreeBackdate $travPool $oldUtc
+  $travSnapBefore = Get-TestPoolSnapshot $travPool
+  $travAttempt = Join-Path $travRoot 'playtest_export\out_20261218_120003_4'
+  $travRepo = Join-Path $travAttempt 'new'
+  $travProj = Join-Path $travRepo 'godot'
+  $null = [IO.Directory]::CreateDirectory($travAttempt)
+  Copy-Item -LiteralPath $ptBadDonor.Repo -Destination $travRepo -Recurse -Force
+  [IO.File]::Copy((Join-Path $ptBadDonor.Attempt 'status.txt'), (Join-Path $travAttempt 'status.txt'))
+  [IO.File]::Copy((Join-Path $ptBadDonor.Attempt 'checkouts.txt'), (Join-Path $travAttempt 'checkouts.txt'))
+  $travSeed = Invoke-SharedExportImportSeed $travRoot $travProj $Godot '--headless --import'
+  if ($travSeed.Status -cne 'fallback' -or $travSeed.Assets -ne 0) {
+    throw ("malformed traversal manifest must fall back cleanly, got: " + ($travSeed | ConvertTo-Json -Compress))
+  }
+  $null = Invoke-WatchdogImport $travProj $plainTemp (Join-Path $travAttempt 'cold_import.log') $false (Join-Path $travProj '.godot\global_script_class_cache.cfg') $true
+  Invoke-TextureLoadProbe $travProj $probeProfile
+  if ($travSnapBefore -cne (Get-TestPoolSnapshot $travPool)) {
+    throw 'malformed traversal manifest fallback mutated shared pool'
+  }
+
+  Write-Output "PASS: OPUS3055_EXE and playtest_export share immutable Godot import seeds, read-only export hits keep donor timestamps tick-for-tick unchanged, corrupt/truncated payloads are rejected and cold-imported cleanly with verified Godot texture loads, and unapproved paths are refused."
 } finally {
   foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name]) }
   Remove-FixtureTree $fixture

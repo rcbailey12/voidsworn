@@ -14,48 +14,27 @@
 
 const LINE_STYLE := preload("res://render/line_style.gd")   # issue 2464 (RC9): the ghost's colour is the "ghost" role
 
-const DEPTH_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_always, cull_back, shadows_disabled, fog_disabled;
-void fragment() {
-	ALBEDO = vec3(0.0);
-	ALPHA = 0.0;
-}
-"""
-
-const LOOK_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-uniform vec3 tint = vec3(1.0);
-uniform float body = 0.05;   // strength where the hull faces the camera
-uniform float rim = 1.0;     // strength at the silhouette (the role's strength)
-uniform float fade = 1.0;
-void fragment() {
-	// abs: the view mirrors most hulls in z, which can turn their normals inward; either side reads the same
-	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
-	float edge = pow(1.0 - facing, 3.0);
-	// a fixed key light in view space, from above and to the left, so plates and decks keep their form
-	vec3 key = normalize(vec3(-0.45, 0.75, 0.5));
-	vec3 n = dot(NORMAL, VIEW) < 0.0 ? -NORMAL : NORMAL;
-	float lit = 0.55 + 0.45 * clamp(dot(normalize(n), key), 0.0, 1.0);
-	ALBEDO = tint * mix(lit, 1.25, edge);
-	ALPHA = clamp(mix(body, rim, edge) * fade, 0.0, 1.0);
-}
-"""
+# Issue 3081 / 4101: pre-authored .gdshader + .tres ShaderMaterial wrappers so Vulkan export bakes .vulkan.cache blobs.
+const DEPTH_MAT := preload("res://render/shaders/plan_ghost_depth.tres")
+const LOOK_MAT := preload("res://render/shaders/plan_ghost_look.tres")
+static var DEPTH_SHADER: String:
+	get:
+		return DEPTH_MAT.shader.code
+static var LOOK_SHADER: String:
+	get:
+		return LOOK_MAT.shader.code
 
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1780: one compiled shader each per session
 
 
 static func material() -> ShaderMaterial:
-	var depth := ShaderMaterial.new()
-	depth.shader = SKEEP.of(DEPTH_SHADER)
+	var depth := DEPTH_MAT.duplicate() as ShaderMaterial
 	# Artoo on PR 2473: the depth pass writes scene depth, so it must come after every other see-through draw, or a shield,
 	# marker or hex fill behind the ghost would be cut out of its silhouette. The two passes draw last of all transparent
 	# things (126 then 127, the top of the range): what is already drawn stays whole, and only the ghost's own look tests
 	# against the depth it wrote. Opaque hulls still hide it as before.
 	depth.render_priority = 126
-	var look := ShaderMaterial.new()
-	look.shader = SKEEP.of(LOOK_SHADER)
+	var look := LOOK_MAT.duplicate() as ShaderMaterial
 	look.render_priority = 127
 	var c := LINE_STYLE.col("ghost")
 	look.set_shader_parameter("tint", Vector3(c.r, c.g, c.b))

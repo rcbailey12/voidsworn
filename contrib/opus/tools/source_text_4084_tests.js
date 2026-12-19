@@ -46,7 +46,7 @@ const BASELINE = {
   'godot/render/test/hex_grid_3317_check.gd': ['scenes/battle/battle.gd'],
   'godot/render/test/landmark_light_probe.gd': ['ui/campaign/flagship_podium.gd'],
   'godot/render/test/line_style_check.gd': ['scenes/battle/battle.gd'],
-  'godot/render/test/plan_ghost_2464_check.gd': ['render/board.gd', 'render/plan_ghost.gd', 'render/ship_view.gd', 'rules/battle_api.gd', 'rules/rules.gd', 'scenes/battle/battle.gd'],
+  'godot/render/test/plan_ghost_2464_check.gd': ['render/plan_ghost.gd', 'render/ship_view.gd', 'rules/battle_api.gd', 'rules/rules.gd', 'scenes/battle/battle.gd'],
   'godot/render/test/ship_look_v2_check.gd': ['render/build_assets.gd'],
   'godot/rules/test/rules_1651_test.gd': ['rules/rules.gd'],
   'godot/scenes/battle/test/battle_feedback_1481_check.gd': ['scenes/battle/battle.gd'],

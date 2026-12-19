@@ -191,56 +191,17 @@ const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
 	ROLE["bolt_skirt"].r, ROLE["bolt_skirt"].g, ROLE["bolt_skirt"].b,
 	ROLE["bolt_corona"].r, ROLE["bolt_corona"].g, ROLE["bolt_corona"].b]
 
-# the shared line material for strips built by strip_into(): COLOR is the role's colour and strength, UV.x the distance
-# into the line, UV.y 1 for a glow band (plus 2 for one half of a centred line, which starts at the line's middle); gain is how strong the whole mesh shows (the board look's edge gains), breath 1
-# for the slow shimmer of terrain and hazard edges
-const SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform float gain = 1.0;
-uniform float cut_overlay_alpha = 1.0;
-uniform float breath = 0.0;
-""" + GLSL + """
-varying vec4 vcol;
-varying vec3 wp;
-varying float vg;
-varying float vc;
-void vertex() { vcol = COLOR; vc = step(1.5, UV.y); vg = UV.y - 2.0 * vc; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
-	float fw = max(fwidth(UV.x), 0.0001);
-	float px = ls_px(UV.x);
-	float d = UV.x + vc * 0.5 * ls_core_w(px);
-	float l = ls_line2(d, px, fw, vg);
-	float sh = mix(1.0, ls_breath(wp, TIME), breath);
-	ALBEDO = vcol.rgb * vcol.a * gain * sh * l * cut_overlay_alpha;
-}
-"""
-
-# issue 1582: a straight line drawn on its own quad (the drop-line under an off-plane hull). UV.x runs across the quad,
-# qw world units wide; the line sits in the middle at the shared core width with its pixel floor and widen-dim, so it
-# never breaks up when zoomed out. col is the role's colour and strength, wide a hover widening (1 = normal). max_px caps
-# the core's width on screen (issue 2464: zoomed in on a raised Chorus hull the drop-line read as a tall violet pillar).
-const QUAD_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform vec4 col = vec4(1.0);
-uniform float qw = 3.0;
-uniform float wide = 1.0;
-uniform float max_px = 0.0;   // issue 2464: a screen-width ceiling in pixels (0 = none), after the hover widening
-""" + GLSL + """
-void fragment() {
-	float x = abs(UV.x - 0.5) * qw;
-	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
-	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
-	float w0 = ls_core_w(px);
-	float w = w0 * wide;
-	if (max_px > 0.0) { w = min(w, max(max_px, LS_CORE_PX) * px); w0 = min(w0, w); }
-	float aa = min(fw, LS_AA_K * px);
-	float l = (1.0 - smoothstep(0.5 * w - 0.5 * aa, 0.5 * w + 0.5 * aa, x)) * ls_dim(max(w0, LS_CORE_W));
-	ALBEDO = col.rgb * col.a * l;
-}
-"""
-
+# Issue 3081 / 4101: pre-authored .gdshader + .tres ShaderMaterial wrappers so Vulkan export bakes .vulkan.cache blobs.
+const STRIP_MAT := preload("res://render/shaders/line_strip.tres")
+const QUAD_MAT := preload("res://render/shaders/line_quad.tres")
+const MARK_MAT := preload("res://render/shaders/line_mark.tres")
+const DOT_MAT := preload("res://render/shaders/line_dot.tres")
+static var SHADER: String:
+	get:
+		return STRIP_MAT.shader.code
+static var QUAD_SHADER: String:
+	get:
+		return QUAD_MAT.shader.code
 
 # issue 2464 (RC9): the flat band markers on the board (the footprint ring or broken hex under a ship, its selection ring,
 # the ring under the plan ghost). One law with the lines: MARK_W world units wide up close, never thinner than CORE_PX
@@ -248,25 +209,9 @@ void fragment() {
 # The band's mesh carries UV.x 0 to 1 across a band qw wide (mark_band_into); col is the colour and strength (alpha
 # blended, as the markers always were), fade the board-mark and cut-overlay fades.
 const MARK_W := 0.5
-const MARK_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform vec4 col = vec4(1.0);
-uniform float qw = 1.0;
-uniform float fade = 1.0;
-""" + GLSL + """
-const float MARK_W = %s;
-void fragment() {
-	float x = abs(UV.x - 0.5) * qw;
-	float fw = max(fwidth(UV.x) * qw, 0.0001);   // issue 2464: before the abs, so the middle of the line has no kink (dark dots)
-	float px = ls_px(UV.x) * qw;   // Codex sol round 3: the width takes the true screen gradient; fwidth only softens the edge
-	float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);
-	float aa = min(fw, LS_AA_K * px);
-	float l = 1.0 - smoothstep(0.5 * w - 0.5 * aa, 0.5 * w + 0.5 * aa, x);
-	ALBEDO = col.rgb;
-	ALPHA = col.a * fade * l * mix(1.0, MARK_W / max(w, MARK_W), LS_WIDEN_DIM);
-}
-""" % [MARK_W]
+static var MARK_SHADER: String:
+	get:
+		return MARK_MAT.shader.code
 
 # the room a band mesh gives its line: MARK_W plus the anti-aliased edge and the pixel floor at the battle camera (kept
 # narrow: a band mesh counts in the bounds the campaign map measures fleets by)
@@ -274,8 +219,7 @@ const MARK_QW := 1.2
 
 
 static func mark_material(c: Color) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = SKEEP.of(MARK_SHADER)
+	var m := MARK_MAT.duplicate() as ShaderMaterial
 	m.set_shader_parameter("qw", MARK_QW)
 	m.set_shader_parameter("col", c)
 	return m
@@ -285,37 +229,13 @@ static func mark_material(c: Color) -> ShaderMaterial:
 # the disc is DOT_R times grow (the hover growth) in world units, then held to DOT_MAX_PX across on screen and to the pixel floor,
 # so the ceiling holds when hovered too. Additive, as the drop-line it ends.
 const DOT_QW := 2.0
-const DOT_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-uniform vec4 col = vec4(1.0);
-uniform float grow = 1.0;
-""" + GLSL + """
-const float DOT_R = %s;
-const float DOT_MAX_PX = %s;
-const float DOT_QW = %s;
-void fragment() {
-	vec2 p = (UV - vec2(0.5)) * DOT_QW;
-	// Codex sol round 2: the cap holds on the whole projected disc, at any orbit tilt. J maps a screen pixel to world
-	// units on the plane; its smallest stretch (smin) is the most a world unit can grow on screen, along the least
-	// foreshortened axis, so a radius of 0.5 * DOT_MAX_PX * smin never spans more than DOT_MAX_PX pixels across in any direction.
-	vec2 jx = dFdx(p);
-	vec2 jy = dFdy(p);
-	float aa = dot(jx, jx), bb = dot(jy, jy), ab = dot(jx, jy);
-	float tr = aa + bb;
-	float smin = sqrt(max(0.5 * (tr - sqrt(max(tr * tr - 4.0 * (aa * bb - ab * ab), 0.0))), 1e-10));
-	float fw = max(fwidth(length(p)), 0.0001);
-	// Codex sol round 3: DOT_MAX_PX is the whole disc's width on screen (soft edge included), so the radius is half of it
-	float r = max(min(DOT_R * grow, 0.5 * DOT_MAX_PX * smin), 0.5 * LS_CORE_PX * smin);
-	float l = 1.0 - smoothstep(r - fw, r, length(p));   // the soft edge sits inside r, so the cap includes it
-	ALBEDO = col.rgb * col.a * l;
-}
-""" % [DOT_R, DOT_MAX_PX, DOT_QW]
+static var DOT_SHADER: String:
+	get:
+		return DOT_MAT.shader.code
 
 
 static func dot_material(c: Color) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = SKEEP.of(DOT_SHADER)
+	var m := DOT_MAT.duplicate() as ShaderMaterial
 	m.set_shader_parameter("col", c)
 	return m
 
@@ -404,9 +324,7 @@ static func mark_broken_hex(r: float) -> ArrayMesh:
 
 
 static func quad_material() -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = SKEEP.of(QUAD_SHADER)   # issue 1780: one compiled quad shader per session
-	return m
+	return QUAD_MAT.duplicate() as ShaderMaterial
 
 
 # how far past the outer edge a strip starts (room for the anti-aliased edge) and how deep it runs (the widest core the
@@ -416,8 +334,7 @@ const STRIP_IN := 4.4
 
 
 static func material(breath := false) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = SHADER_CACHE.for_code(SHADER)
+	var m := STRIP_MAT.duplicate() as ShaderMaterial
 	m.set_shader_parameter("breath", 1.0 if breath else 0.0)
 	return m
 

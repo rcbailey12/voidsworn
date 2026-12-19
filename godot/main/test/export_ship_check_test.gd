@@ -151,6 +151,25 @@ func _run() -> void:
 	check(_has(r["notes"], "ships 1 (each painted), damage 0, wreck 1") and _has(r["notes"], "hulls 1"),
 		"the counts note names what loaded: " + str(r["notes"]))
 	check(_has(r["notes"], "other gen resources with every dependency packed: 1"), "the station scene in gen is checked: " + str(r["notes"]))
+	# 1b. issue 4101: gen/hulls/* shadowed by gen/ships/* must stay excluded; unshadowed hulls still require packing.
+	var shadowed := good.duplicate(true)
+	shadowed["hulls"] = {"ZZA": {"res": gen + "/hulls/ZZA.res"}}
+	_write(dir + "/shadowed.json", JSON.stringify(shadowed))
+	r = CHECK.check(dir + "/shadowed.json", dir + "/ships", gen)
+	check(r["fails"].is_empty() and _has(r["notes"], "shadowed excluded 1"),
+		"a shadowed gen/hulls mesh excluded from the package passes: " + str(r))
+	DirAccess.make_dir_recursive_absolute(gen + "/hulls")
+	check(ResourceSaver.save(BoxMesh.new(), gen + "/hulls/ZZA.res") == OK, "leaked shadowed hull fixture written")
+	r = CHECK.check(dir + "/shadowed.json", dir + "/ships", gen)
+	check(_has(r["fails"], "shadowed hull mesh shipped: " + gen + "/hulls/ZZA.res"),
+		"a shadowed gen/hulls mesh leaked into the package fails: " + str(r["fails"]))
+	DirAccess.remove_absolute(gen + "/hulls/ZZA.res")
+	var unshadowed := shadowed.duplicate(true)
+	unshadowed["hulls"]["ZZU"] = {"res": gen + "/hulls/ZZU.res"}
+	_write(dir + "/unshadowed.json", JSON.stringify(unshadowed))
+	r = CHECK.check(dir + "/unshadowed.json", dir + "/ships", gen)
+	check(_has(r["fails"], "hulls/ZZU") and _has(r["fails"], "not in the package"),
+		"an unshadowed missing gen/hulls mesh still fails: " + str(r["fails"]))
 	_check_stations(dir, good, tex)
 
 	for key in ["ships", "complete", "next_ship", "empty"]:
