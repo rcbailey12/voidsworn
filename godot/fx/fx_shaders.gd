@@ -3300,7 +3300,20 @@ varying vec4 vB;
 varying vec4 vD;
 varying vec4 vE;
 varying float vH;
-void vertex() { vL = VERTEX; vA = CUSTOM0; vB = CUSTOM1; vD = CUSTOM2; vE = CUSTOM3; vH = CUSTOM2.x; }
+void vertex() {
+	vL = VERTEX; vA = CUSTOM0; vB = CUSTOM1; vD = CUSTOM2; vE = CUSTOM3; vH = CUSTOM2.x;
+	// Issue 3221: pull copied full-detail wound overlays toward the camera in view space before projection
+	// so they stay ahead of coarser automatic hull LODs in both Forward+ Reverse-Z and Compatibility.
+	vec3 vp = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float dist = length(vp);
+	float bias = clamp(dist * 0.0022, 0.004, 0.55);
+	if (PROJECTION_MATRIX[3][3] > 0.5) {
+		vp.z += bias;
+	} else if (dist > 1e-4) {
+		vp += (-vp / dist) * min(bias, dist * 0.20);
+	}
+	POSITION = PROJECTION_MATRIX * vec4(vp, 1.0);
+}
 void fragment() {
 	vec3 centre = vA.xyz;
 	float R = max(vA.w, 1e-3);

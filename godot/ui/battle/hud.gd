@@ -116,6 +116,13 @@ var ask_key := ""
 
 var _panel_info := {}               # the last ship info (set_panel)
 var _round := 1
+var _blockers_buf: Array[Rect2] = []
+var _blockers_rev := 0
+var _lb_simple := false
+var _lb_k := -1.0
+var _lb_ledger_on := false
+var _lb_ledger_rev := -1
+var _lb_ledger_ref: Variant = null
 
 
 func _ready() -> void:
@@ -185,6 +192,9 @@ func reset_encounter() -> void:
 	set_edge_guides([])
 	set_wave_marks({})
 	comms.clear()
+	_lb_simple = false
+	_lb_ledger_rev = -1
+	_lb_ledger_ref = null
 	plates_root.reset_encounter()
 	for f in floats_root.get_children():
 		f.hide()
@@ -327,6 +337,9 @@ func _rebuild() -> void:
 	load_cover = null
 	ask_panel = null
 	k = nk
+	_lb_simple = false
+	_lb_ledger_rev = -1
+	_lb_ledger_ref = null
 	_scaled_fonts()
 	_build_all()
 	move_child(root, root_index)
@@ -774,16 +787,35 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
 
 
-func _target_card_blockers() -> Array:
-	var out: Array = []
+func _append_target_card_blockers(out: Array) -> void:
 	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
 		ledger.ensure_layout()
 		out.append_array(ledger.blockers)
-	for p in [log_panel, tipcard, legend] + bars:
+	if log_panel != null and is_instance_valid(log_panel) and log_panel.is_visible_in_tree():
+		out.append(log_panel.get_global_rect())
+	if tipcard != null and is_instance_valid(tipcard) and tipcard.is_visible_in_tree():
+		out.append(tipcard.get_global_rect())
+	if legend != null and is_instance_valid(legend) and legend.is_visible_in_tree():
+		out.append(legend.get_global_rect())
+	for p in bars:
 		if p != null and is_instance_valid(p) and (p as Control).is_visible_in_tree():
 			out.append((p as Control).get_global_rect())
 	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
 		out.append(comms.get_global_rect())
+
+
+func _append_hud_blockers(out: Array) -> void:
+	_append_target_card_blockers(out)
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5:
+		if target_card.pinned_card != null and target_card.pinned_card.visible:
+			out.append(target_card.pinned_card.get_global_rect())
+		if target_card.hover_pill != null and target_card.hover_pill.visible:
+			out.append(target_card.hover_pill.get_global_rect())
+
+
+func _target_card_blockers() -> Array:
+	var out: Array = []
+	_append_target_card_blockers(out)
 	return out
 
 
@@ -1447,26 +1479,87 @@ func _draw_legend() -> void:
 
 # screen rects of the HUD panels a ship name must not sit under
 func hud_blockers() -> Array:
-	var out: Array = _target_card_blockers()
-	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5:
-		out.append_array(target_card.visible_rects())
+	var out: Array = []
+	_append_hud_blockers(out)
 	return out
 
 
 # Issue 3540: hud_blockers() plus label-only pads, so ship plates and pip markers stay out of the dark top-corner
 # veils (above Menu / Round 1, under Objective) and the seam beside the comms banner. Labels only: camera framing
 # (battle_frame) and the sky clearance check keep the real panel rects from hud_blockers().
+# Reuses _blockers_buf in place to avoid per-frame allocations in battle._ship_plates(); callers must not retain it.
 func label_blockers() -> Array:
-	var out := hud_blockers()
-	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
+	if root == null or not root.visible or not root.is_visible_in_tree():
+		if _lb_simple and not _lb_ledger_on and _blockers_buf.is_empty():
+			return _blockers_buf
+		_blockers_buf.clear()
+		_lb_simple = true
+		_lb_ledger_on = false
+		_lb_ledger_rev = -1
+		_lb_ledger_ref = null
+		_lb_k = k
+		_blockers_rev += 1
+		return _blockers_buf
+	var ledger_on: bool = ledger != null and ledger.visible and ledger.modulate.a > 0.5 and ledger.is_visible_in_tree()
+	if ledger_on:
+		ledger.ensure_layout()
+	var log_on := log_panel != null and is_instance_valid(log_panel) and log_panel.visible and log_panel.is_visible_in_tree()
+	var tip_on := tipcard != null and is_instance_valid(tipcard) and tipcard.visible and tipcard.is_visible_in_tree()
+	var legend_on := legend != null and is_instance_valid(legend) and legend.visible and legend.is_visible_in_tree()
+	var comms_on := comms != null and is_instance_valid(comms) and comms.visible and comms.modulate.a > 0.5 and comms.is_visible_in_tree()
+	var tc_on := target_card != null and is_instance_valid(target_card) and target_card.visible and target_card.modulate.a > 0.5 and target_card.is_visible_in_tree()
+	var tc_pin_on := tc_on and target_card.pinned_card != null and target_card.pinned_card.visible
+	var tc_hov_on := tc_on and target_card.hover_pill != null and target_card.hover_pill.visible
+	var bars_on := false
+	for p in bars:
+		if p != null and is_instance_valid(p) and (p as Control).visible and (p as Control).is_visible_in_tree():
+			bars_on = true
+			break
+	var simple := not (log_on or tip_on or legend_on or comms_on or tc_pin_on or tc_hov_on or bars_on)
+	var lrev: int = ledger.blockers_rev if ledger_on else -1
+	if simple and _lb_simple and ledger_on == _lb_ledger_on and lrev == _lb_ledger_rev \
+			and is_same(ledger, _lb_ledger_ref) and k == _lb_k:
+		return _blockers_buf
+	_blockers_buf.clear()
+	if ledger_on:
+		_blockers_buf.append_array(ledger.blockers)
+	if log_on:
+		_blockers_buf.append(log_panel.get_global_rect())
+	if tip_on:
+		_blockers_buf.append(tipcard.get_global_rect())
+	if legend_on:
+		_blockers_buf.append(legend.get_global_rect())
+	if bars_on:
+		for p in bars:
+			if p != null and is_instance_valid(p) and (p as Control).visible and (p as Control).is_visible_in_tree():
+				_blockers_buf.append((p as Control).get_global_rect())
+	var cr := Rect2()
+	if comms_on:
+		cr = comms.get_global_rect()
+		_blockers_buf.append(cr)
+	if tc_pin_on:
+		_blockers_buf.append(target_card.pinned_card.get_global_rect())
+	if tc_hov_on:
+		_blockers_buf.append(target_card.hover_pill.get_global_rect())
+	if ledger_on:
 		var corner_pad := float(s(14))
+		var y_lim := float(s(90))
 		for r: Rect2 in ledger.blockers:
-			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < float(s(90)):
-				out.append(Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad))
-	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
-		var cr := comms.get_global_rect()
-		out.append(Rect2(0.0, 0.0, cr.end.x + float(s(8)), cr.end.y + float(s(6))))
-	return out
+			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < y_lim:
+				_blockers_buf.append(Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad))
+	if comms_on:
+		_blockers_buf.append(Rect2(0.0, 0.0, cr.end.x + float(s(8)), cr.end.y + float(s(6))))
+	_lb_simple = simple
+	_lb_ledger_on = ledger_on
+	_lb_ledger_rev = lrev
+	_lb_ledger_ref = ledger
+	_lb_k = k
+	_blockers_rev += 1
+	return _blockers_buf
+
+
+func label_blockers_rev() -> int:
+	return _blockers_rev
 
 
 # A camera can use the space beside a Log or corner panel as well as the space above it. The shelf
