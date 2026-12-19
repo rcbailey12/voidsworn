@@ -15,6 +15,7 @@ extends Control
 const Intel := preload("res://ui/campaign/map_intel.gd")
 const System := preload("res://ui/campaign/map3d_system.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
+const DEAD := preload("res://render/dead_wreck.gd")   # issue 4136: the one cold wreck rule
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the sector seed hashes the old faction id (stem)
 const Props := preload("res://ui/campaign/map3d_props.gd")
 const World := preload("res://world/world.gd")
@@ -358,46 +359,6 @@ func _hull(fac: String, cls: String, length: float, code: String = "", asset: Re
 	if sv.ring != null: sv.ring.visible = false
 	var k = length / max(0.1, float(sv.L)); wrap.scale = Vector3.ONE * k
 	return wrap
-# A wreck from A4's real death pieces (gen/wreck/<CODE>_wreck.scn, G2's asset build): the chunks of the ship drifted
-# asymmetrically apart and tumbled with scorched paint and subtle torn-edge embers. null when the build has no wreck pieces.
-func _wreck(fac: String, cls: String, length: float) -> Node3D:
-	var code = _code_for(fac, cls)
-	if code == "": return null
-	var path = "res://gen/wreck/%s_wreck.scn" % code
-	if not ResourceLoader.exists(path): return null
-	var ps = load(path)
-	if not (ps is PackedScene): return null
-	var inst: Node3D = ps.instantiate()
-	var root = Node3D.new(); root.add_child(inst); root.scale = Vector3.ONE * length
-	var scorch := _wreck_scorch_tint(fac)
-	var blast := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-0.3, 0.3), _rng.randf_range(-1.0, 1.0)).normalized()
-	var chunks = inst.find_children("*", "MeshInstance3D", true, false)
-	for idx in chunks.size():
-		var c: MeshInstance3D = chunks[idx]
-		var ctr = c.get_aabb().get_center()
-		var out = Vector3(ctr.x, ctr.y * 0.5, ctr.z).normalized() if ctr.length() > 0.001 else Vector3(_rng.randf_range(-1, 1), 0, _rng.randf_range(-1, 1)).normalized()
-		var asym := (out + blast * _rng.randf_range(-0.4, 0.7)).normalized()
-		c.position += asym * _rng.randf_range(0.08, 0.26) + Vector3(0, _rng.randf_range(-0.06, 0.07), 0)
-		var axis := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
-		if axis.length_squared() < 1e-4: axis = Vector3.UP
-		c.rotate_object_local(axis.normalized(), _rng.randf_range(0.2, 0.72))
-		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if c.mesh != null:
-			for s in c.mesh.get_surface_count():
-				var src := c.get_active_material(s)
-				if src is BaseMaterial3D:
-					var dm := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
-					dm.albedo_color = dm.albedo_color.darkened(0.48).lerp(scorch, 0.26)
-					dm.roughness = maxf(dm.roughness, 0.78)
-					dm.metallic *= 0.58
-					dm.emission_enabled = false
-					dm.emission_energy_multiplier = 0.0
-					c.set_surface_override_material(s, dm)
-		if idx % 2 == 0:
-			var gp = c.position + ctr * 0.55
-			var g = sys.glow(inst, Color(0.95, 0.36, 0.09, 1.0), 0.18, gp, 2.4, 0.65, 0.6); g.scale = Vector3.ONE * 0.22
-	var lt = OmniLight3D.new(); lt.light_color = Color(0.95, 0.36, 0.12); lt.light_energy = 0.7; lt.omni_range = 0.75; inst.add_child(lt)
-	return root
 # a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
 	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 2.4; l.omni_range = rng; l.omni_attenuation = 1.2
@@ -521,6 +482,25 @@ func _dead_hull_shader(split: bool) -> Shader:
 		var code := System.SH.dead_hull(split).replace("METALLIC = 0.08;", "METALLIC = min(metal, 0.08);")
 		_dead_hull_shaders[split] = ShaderKeep.of(code)
 	return _dead_hull_shaders[split]
+
+# Issue 4136: a wreck scrap in the map's rock shader (map3d_shaders.gd ROCK), made cold with the shader's own settings, so the
+# prebuilt shader bank still serves it. At this little metal ROCK never writes roughness under 0.80 or specular over 0.16,
+# and with no ember and no sun edge it gives no light. Its noise lifts the tint by ROCK_PEAK at most.
+const COLD_ROCK_METAL := 0.09
+const ROCK_PEAK := 1.42
+func _cold_rock(m: ShaderMaterial, fac: String) -> void:
+	m.set_shader_parameter("metal", minf(float(m.get_shader_parameter("metal")), minf(COLD_ROCK_METAL, DEAD.metallic_cap(fac))))
+	m.set_shader_parameter("ember", 0.0)
+	m.set_shader_parameter("rim_strength", 0.0)
+	m.set_shader_parameter("tint", DEAD.into_band(m.get_shader_parameter("tint"), Color.WHITE, DEAD.SCRAP_BAND / ROCK_PEAK))
+	DEAD.settle(m)
+# The sector's wreck scraps arrive with a warm glowing edge (map3d_system.gd wreck_scraps, which makes fresh materials on
+# every call). They take the same cold finish as the hull they came from.
+func _cool_scraps(parent: Node3D, fac: String) -> void:
+	for batch in parent.get_children():
+		if batch is MultiMeshInstance3D and batch.material_override is ShaderMaterial:
+			_cold_rock(batch.material_override, fac)
+			DEAD.tag(batch)
 
 const WRECK_TIER_CLASSES := [
 	["Battleship", "Carrier", "Battle-barge", "Tomb-ark", "Ark", "Bio-titan", "Dreadnought", "Super-dreadnought", "Cruiser", "Destroyer", "Frigate"],
@@ -705,17 +685,14 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 	var accent := scorch.lerp(System.look(fac)["main"], 0.25) if graveyard else Color(0.24, 0.25, 0.27)
 	var arch: String = str(opts.get("archetype", "sheared_drift" if split else "hulk"))
 	var usable_wreck := System.wreck_meshes(fac, opts.get("wreck_kit"))
-	var rim_col := Color(1.0, 0.70, 0.34)
-	var rim_k := 0.85 if graveyard else 0.28
+	DEAD.tag(body)
 	var mat_tpl: ShaderMaterial = sys.mat(_dead_hull_shader(split))
 	mat_tpl.set_shader_parameter("base", base)
 	mat_tpl.set_shader_parameter("accent", accent)
 	mat_tpl.set_shader_parameter("windows", 0.0)
 	mat_tpl.set_shader_parameter("gain", 0.22 if graveyard else 0.14)
 	mat_tpl.set_shader_parameter("metal", System.wreck_metal(fac, 0.30 if graveyard else 0.45))
-	mat_tpl.set_shader_parameter("sun_pos", sys.sun_pos)
-	mat_tpl.set_shader_parameter("rim_col", rim_col)
-	mat_tpl.set_shader_parameter("rim_strength", rim_k)
+	DEAD.chill(mat_tpl, fac, DEAD.hulk_band(fac))
 
 	var piece_offsets: Array = []
 	var piece_rotations: Array = []
@@ -761,8 +738,8 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		if graveyard and not usable_wreck.is_empty():
 			var scar_mat: ShaderMaterial = sys.mat("ROCK", {
 				"tint": scorch.darkened(0.12), "metal": System.wreck_metal(fac, 0.72), "ember": 0.0,
-				"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65,
 			})
+			_cold_rock(scar_mat, fac)
 			var flank_z := -1.0 if _rng.randf() < 0.5 else 1.0
 			var scar_x := _rng.randf_range(-0.22, 0.22) * length
 			for k in (3 if quality != "low" else 2):
@@ -873,8 +850,8 @@ func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String 
 		var chunk_count := 8 if arch == "shattered_end" else 7
 		var chunk_mat: ShaderMaterial = sys.mat("ROCK", {
 			"tint": scorch.darkened(0.14), "metal": System.wreck_metal(fac, 0.74), "ember": 0.0,
-			"sun_pos": sys.sun_pos, "rim_col": rim_col, "rim_strength": 0.65 if graveyard else 0.22,
 		})
+		_cold_rock(chunk_mat, fac)
 		for k in chunk_count:
 			var lip_piece := k < 3
 			var t_plume := float(k - 2) / float(maxi(1, chunk_count - 2)) if not lip_piece else float(k) / 3.0
@@ -940,10 +917,13 @@ func _build_region() -> void:
 					continue
 				placed.append({"pos": at, "radius": float(spec["radius"])})
 				sys.wreck_scraps(field, 8 if quality != "low" else 4, clampf(length_v * 0.40, 2.0, 3.6), _wreck_scorch_tint(wfac), null, wfac)
+				_cool_scraps(field, wfac)
 			if not placed.is_empty():
 				var sun_rim_light := DirectionalLight3D.new()
 				sun_rim_light.name = "BoneyardSunRim"
-				sun_rim_light.light_color = Color(1.0, 0.74, 0.40)
+				# Issue 4136: the light that keeps a dark wreck off the sky. Almost white, so it shows each faction's own paint
+				# in a blue sector instead of turning all six orange.
+				sun_rim_light.light_color = Color(1.0, 0.94, 0.86)
 				sun_rim_light.light_energy = 2.8
 				sun_rim_light.shadow_enabled = false
 				sun_rim_light.light_cull_mask = LAYER_SCENERY
@@ -1106,6 +1086,7 @@ func _build_region() -> void:
 				var dbody := _dead_hull(derelict_anchor, 5.4, true, fr_fac, fr_cls, {"archetype": "shattered_end", "major_sign": 1.0})
 				if dbody != null:
 					sys.wreck_scraps(derelict_anchor, 5 if quality != "low" else 3, 2.4, _wreck_scorch_tint(fr_fac), null, fr_fac)
+					_cool_scraps(derelict_anchor, fr_fac)
 				else:
 					region_scenery.remove_child(derelict_anchor)
 					derelict_anchor.queue_free()
@@ -1123,7 +1104,7 @@ func _build_region() -> void:
 	for visual in parts["vis"]: visual.layers = LAYER_SCENERY
 	for light in parts["lights"]: light[0].light_energy *= 0.4; light[0].light_cull_mask = LAYER_SCENERY
 	for gain in parts["gains"]: gain[0].set_shader_parameter(gain[1], gain[2] * 0.4); gain[0].set_meta("dimk", 0.4)
-	for material in parts["std"]: material[0].emission_energy_multiplier *= 0.4
+	for material in parts["std"]: material[0].emission_energy_multiplier = material[1] * 0.4
 
 func _frontier_pos_clear(pos: Vector3, radius: float, placed: Array, sun_r: float) -> bool:
 	for prev in placed:
@@ -1238,6 +1219,7 @@ func _map_ship_rim(hull: Node3D) -> void:
 			var source = mesh.get_active_material(surface)
 			if source is BaseMaterial3D:
 				var material = source.duplicate(); material.rim_enabled = true; material.rim = maxf(material.rim, 0.28); material.rim_tint = 0.15
+				material.set_meta(MAP_OWN, true)
 				mesh.set_surface_override_material(surface, material)
 
 var _base_sig := ""
@@ -1570,7 +1552,7 @@ func _set_tier(d: Dictionary, tier: int) -> void:
 		d["sc"] = TIER_SCALE[tier]; d["obj"].scale = Vector3.ONE * float(d["sc"])
 func _parts(root: Node) -> Dictionary:
 	var out = {"vis": [], "lights": [], "gains": [], "sprites": [], "std": [], "aabb": AABB()}
-	var stack = [root]; var seen = {}; var inv = root.global_transform.affine_inverse() if root.is_inside_tree() else Transform3D.IDENTITY
+	var stack = [root]; var seen = {}; var own = {}; var inv = root.global_transform.affine_inverse() if root.is_inside_tree() else Transform3D.IDENTITY
 	while not stack.is_empty():
 		var nd = stack.pop_back()
 		for ch in nd.get_children(): stack.append(ch)
@@ -1589,15 +1571,37 @@ func _parts(root: Node) -> Dictionary:
 		if nd is MeshInstance3D and nd.mesh != null and root.is_inside_tree() and not (m is ShaderMaterial and m.shader != null and m.shader.code.contains("blend_add")):
 			var bb: AABB = inv * nd.global_transform * nd.get_aabb()
 			if bb.size.length() < 16.0: out["aabb"] = bb if out["aabb"].size == Vector3.ZERO else out["aabb"].merge(bb)
-		if m == null or seen.has(m): continue
-		seen[m] = true
-		if m is ShaderMaterial and m.has_meta("map_mat") and m.shader != null:   # the map's own shaders: their brightness is "gain", "light" or "ember"
-			for u in m.shader.get_shader_uniform_list():
-				if not (str(u["name"]) in ["gain", "light", "ember"]): continue
-				var b = m.get_shader_parameter(u["name"])
-				if b == null: b = RenderingServer.shader_get_parameter_default(m.shader.get_rid(), u["name"])
-				if b is float or b is int: out["gains"].append([m, str(u["name"]), float(b)])
-		elif m is StandardMaterial3D and m.emission_enabled: out["std"].append([m, m.emission_energy_multiplier])
+		for mt in ([m] if m != null else _surface_mats(nd, own)):
+			if seen.has(mt) or DEAD.is_dead_material(mt): continue   # a wreck has no light of its own to dim
+			seen[mt] = true
+			if mt is ShaderMaterial and mt.has_meta("map_mat") and mt.shader != null:   # the map's own shaders: their brightness is "gain", "light", "ember" or "rim_strength"
+				for u in mt.shader.get_shader_uniform_list():
+					if not (str(u["name"]) in ["gain", "light", "ember", "rim_strength"]): continue
+					var b = mt.get_shader_parameter(u["name"])
+					if b == null: b = RenderingServer.shader_get_parameter_default(mt.shader.get_rid(), u["name"])
+					if b is float or b is int: out["gains"].append([mt, str(u["name"]), float(b)])
+			elif mt is StandardMaterial3D and mt.emission_enabled: out["std"].append([mt, float(mt.get_meta(MAP_BASE, mt.emission_energy_multiplier))])
+	return out
+const MAP_OWN := &"map_own"            # a ship material this map copied for itself, so it may dim it
+const MAP_BASE := &"map_emission_base" # that copy's full glow, so gathering it again after a dim never dims it twice
+# The materials a model wears surface by surface (issue 4136: ships have no material_override, so their windows and engines
+# never dimmed with their stop). A ship's paint can be shared with every other ship in that hull, battle ships too, so a
+# glowing surface gets one copy for this stop first. `own` maps each source to its copy.
+func _surface_mats(nd: Node, own: Dictionary) -> Array:
+	var out := []
+	var mi := nd as MeshInstance3D
+	if mi == null or mi.mesh == null: return out
+	for s in mi.mesh.get_surface_count():
+		var mt: Material = mi.get_surface_override_material(s)
+		if mt is StandardMaterial3D and mt.emission_enabled and not DEAD.is_dead_material(mt):
+			if not mt.has_meta(MAP_OWN):
+				if not own.has(mt):
+					own[mt] = Props.Podium.Look.hull_copy(mt)
+					own[mt].set_meta(MAP_OWN, true)
+				mt = own[mt]
+				mi.set_surface_override_material(s, mt)
+			if not mt.has_meta(MAP_BASE): mt.set_meta(MAP_BASE, mt.emission_energy_multiplier)
+		if mt != null: out.append(mt)
 	return out
 var _token_sig := ""
 func _fleet_sig() -> String: return str(_C().RUN["fleet"].map(func(x): return str(x["uid"]) + str(x["tpl"]))) + str(_C().RUN.get("flagUid"))

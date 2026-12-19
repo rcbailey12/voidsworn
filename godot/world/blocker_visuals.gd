@@ -7,6 +7,8 @@ const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const HD := preload("res://world/hull_debris.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 # issue 2459 (Neon on PR 2462): a hole's one derelict is never longer than the longest drawn capital
 static var HULK_HOLE_MAX_LEN: float = HT.hulk_hole_max_len()   # issue 2471: the size table owns it (a capital at most)
 static var _wreck_mat: ShaderMaterial
@@ -192,7 +194,7 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 			piece = station_fallback(self, c)
 	else:
 		var code := A4P.pick_hulk(rng.randi(), battle_factions(board))
-		var hulk := A4P.hulk(code)
+		var hulk := broken_hulk(code, rng)
 		if hulk == null:
 			hulk = hulk_fallback(self, c, rng, A4P.hulk_faction(code))
 		else:
@@ -212,8 +214,100 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 			continue
 		var cell_rng := RandomNumberGenerator.new()
 		cell_rng.seed = hash("%s|%s|%s" % [str(info.get("seed", 1763)), kind, key])
-		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng, battle_factions(board))
+		visuals[key] = debris_scatter(self, hw.call(int(cell[0]), int(cell[1])), cell_rng, battle_factions(board), kind == "hulk")
 	return piece
+
+
+# Issue 4136 (note 005): a hole's one derelict is a hull blown into 3 to 5 pieces, not one whole ship scaled up. Where each
+# piece starts, as shares of the hull's box (x runs along the hull). Uneven along it and off its centre line, so no two
+# pieces match and no tear crosses square (RULEBOOK 6.5).
+const HULK_SEEDS := [Vector3(0.10, 0.45, 0.40), Vector3(0.33, 0.60, 0.72), Vector3(0.46, 0.40, 0.22), Vector3(0.66, 0.52, 0.58),
+	Vector3(0.91, 0.50, 0.44)]
+const HULK_PIECES_MIN := 3
+const HULK_TEAR := 0.035     # how far a torn edge waves, as a share of the hull's length
+const HULK_SPREAD := 0.28    # how far each piece has moved out from the middle, as a share of where it started
+const HULK_DRIFT := 0.045    # how far a piece has slid sideways, as a share of the length (half that up or down)
+const HULK_TILT := 0.30      # the most a piece has turned from the ship's own line, in radians
+
+
+# The broken derelict of one hull code at battle size, its pieces still in the ship's own order, or null when the hull is
+# not built (the caller keeps its kit pile). Cut from the hull's own mesh by the board debris cutter, never from the
+# exported gen/wreck pieces. The cut is the same every time for a hull, so the cutter's cache serves every later hole
+# and battle; only the drift comes from `rng`.
+static func broken_hulk(code: String, rng: RandomNumberGenerator) -> Node3D:
+	var whole := A4P.hulk(code)
+	if whole == null:
+		return null
+	var fac := A4P.hulk_faction(code)
+	var length := HULK_HOLE_MAX_LEN
+	var source := {"faction": fac, "surfs": _hull_surfaces(whole, length), "placeholder": false,
+		"seeds": PackedVector3Array(HULK_SEEDS), "warp": _tear_waves(code)}
+	whole.free()
+	var root := Node3D.new()
+	root.set_meta("hulk_faction", fac)
+	DEAD.tag(root)
+	for chunk: Dictionary in _cut_hulk(source):
+		var mesh := HD.build_mesh(chunk, DEAD.hulk_band(fac), 1.0)
+		if mesh.get_surface_count() == 0:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.name = "HulkChunk%d" % root.get_child_count()
+		mi.mesh = mesh
+		DEAD.tag(mi)
+		# turned about its own middle, then moved straight out, so the pieces keep the ship's order and still read as one hull
+		var mid := mesh.get_aabb().get_center()
+		var turn := Basis.from_euler(Vector3(rng.randf_range(-HULK_TILT, HULK_TILT), rng.randf_range(-HULK_TILT, HULK_TILT),
+			rng.randf_range(-HULK_TILT, HULK_TILT) * 0.7))
+		var slide := Vector3(0.0, rng.randf_range(-0.5, 0.5), rng.randf_range(-1.0, 1.0)) * HULK_DRIFT * length
+		mi.transform = Transform3D(turn, mid + Vector3(mid.x, 0.0, mid.z) * HULK_SPREAD + slide - turn * mid)
+		root.add_child(mi)
+	if root.get_child_count() < HULK_PIECES_MIN:
+		push_warning("%s cut into %d pieces, so the hole keeps its wreck pile." % [code, root.get_child_count()])
+		root.free()
+		return null
+	return root
+
+
+# The cut itself. A dense hull's first cut takes a second or two on one thread, so it runs as a pool task: only there does
+# the cutter share its surfaces out over its helper lanes. The board waits for it; later holes of the same hull come from
+# the cutter's cache.
+static func _cut_hulk(source: Dictionary) -> Array:
+	if not Thread.is_main_thread():
+		return HD.cut_source(source)
+	load("res://fx/fx.gd")._watch_retired()   # the cut's owner arms the helper reaper first, as world_living.gd does
+	var out: Array = []
+	var task := WorkerThreadPool.add_task(func() -> void: out.append_array(HD.cut_source(source, null, true)), true, "hole hulk cut")
+	WorkerThreadPool.wait_for_task_completion(task)
+	return out
+
+
+# The waved tear for one hull, always the same for that hull (the cut cache keys on it).
+static func _tear_waves(code: String) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("hole_hulk|" + code)
+	return HD.DEATH._waves(rng, HULK_HOLE_MAX_LEN, HULK_HOLE_MAX_LEN * HULK_TEAR, 3)
+
+
+# Every triangle surface under an unplaced hull, its pose measured from the hull's root and scaled from unit length.
+static func _hull_surfaces(whole: Node3D, length: float) -> Array:
+	var out: Array = []
+	for mi: MeshInstance3D in whole.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		var xf := mi.transform
+		var p := mi.get_parent()
+		while p != whole:
+			if p is Node3D:
+				xf = (p as Node3D).transform * xf
+			p = p.get_parent()
+		xf = Transform3D(Basis.from_scale(Vector3.ONE * length), Vector3.ZERO) * xf
+		var built := mi.mesh as ArrayMesh   # a check's stand-in hull can be a plain box, always triangles
+		for i in mi.mesh.get_surface_count():
+			if built != null and built.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			out.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": xf, "mat": mi.get_active_material(i),
+				"fmt": built.surface_get_format(i) if built != null else 0})
+	return out
 
 
 # The radius of the largest circle inside a core hexagon of `depth` rings (depth 1 is one hex): one hex's inner radius,
@@ -269,8 +363,9 @@ static func _bounds(node: Node3D) -> AABB:
 
 # issue 2459 + 1362: the loose wreck scatter round a hole's one station or hulk: five torn pieces matched to the
 # battle's participating factions through the shared resolver (LIVING.resolve_debris_factions), using deterministic
-# authored kit scraps for both populated and empty/unknown rosters.
-static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, factions: Array = []) -> Node3D:
+# authored kit scraps for both populated and empty/unknown rosters. `solid` (issue 4136: a hulk hole's outer hexes) packs a
+# dark overlapping heap into the middle instead, so a hex that blocks a ship looks like it does.
+static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, factions: Array = [], solid := false) -> Node3D:
 	var resolved := LIVING.resolve_debris_factions(factions)
 	var faction_entries: Array = LIVING.faction_wreck_entries(resolved)
 	var wreck_meshes := LIVING.wreck_pieces() if faction_entries.is_empty() else []
@@ -280,17 +375,30 @@ static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerato
 	parent.add_child(n)
 	n.position = p
 	var phase := rng.randf() * TAU
+	if solid:
+		for i in 3:
+			var angle := phase + i * TAU / 3.0
+			var off := Vector3(cos(angle) * 1.9, rng.randf_range(0.2, 1.8), sin(angle) * 1.9)
+			_scatter_piece(n, faction_entries, wreck_meshes, off, rng.randf_range(4.2, 4.8), rng)
 	for i in 5:
 		var angle := phase + i * TAU / 4.0 + rng.randf_range(-0.4, 0.4)
 		var off := Vector3(rng.randf_range(-1.2, 1.2), rng.randf_range(0.0, 2.0), rng.randf_range(-1.2, 1.2)) if i == 0 else Vector3(cos(angle) * rng.randf_range(3.6, 5.2), rng.randf_range(-0.5, 2.0), sin(angle) * rng.randf_range(3.6, 5.2))
 		var radius := rng.randf_range(3.0, 3.6) if i == 0 else rng.randf_range(1.6, 2.6)
-		if not faction_entries.is_empty():
-			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
-			var mi := cluster_piece(n, entry["mesh"] as Mesh, null, off, radius, rng)
-			mi.set_meta("wreck_faction", String(entry["faction"]))
-		else:
-			cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], wreck_material(), off, radius, rng)
+		_scatter_piece(n, faction_entries, wreck_meshes, off, radius, rng, not solid)
 	return n
+
+
+# One kit piece of a scatter in its own faction's paint, made cold (issue 4136): a small loose scrap may be a little
+# lighter than a hulk, a piece of a solid heap may not.
+static func _scatter_piece(n: Node3D, entries: Array, meshes: Array, off: Vector3, radius: float, rng: RandomNumberGenerator, loose := false) -> void:
+	if entries.is_empty():
+		cluster_piece(n, meshes[rng.randi() % meshes.size()], _cold_plain(), off, radius, rng)
+		return
+	var entry: Dictionary = entries[rng.randi() % entries.size()]
+	var fac := String(entry["faction"])
+	var mi := cluster_piece(n, entry["mesh"] as Mesh, null, off, radius, rng)
+	mi.set_meta("wreck_faction", fac)
+	DEAD.apply_to(mi, fac, DEAD.SCRAP_BAND if loose else DEAD.hulk_band(fac))
 
 
 static func wreck_material() -> ShaderMaterial:
@@ -300,6 +408,11 @@ static func wreck_material() -> ShaderMaterial:
 		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE))
 		_wreck_mat.set_shader_parameter("tumble_clock", 0.0)
 	return _wreck_mat
+
+
+# What a plain wreck piece here wears (issue 4136): a cold copy. wreck_material() itself stays the field's exact shared shader.
+static func _cold_plain() -> Material:
+	return DEAD.cold_shared(wreck_material())
 
 
 static func solid_at(node: Node3D, p: Vector3) -> bool:
@@ -325,7 +438,7 @@ static func station_fallback(parent: Node3D, p: Vector3) -> Node3D:
 	for i in 4:
 		var angle := phase + i * TAU / 3.0
 		var off := Vector3(0, 1.6, 0) if i == 0 else Vector3(cos(angle) * 3.8, rng.randf_range(0.6, 2.2), sin(angle) * 3.8)
-		cluster_piece(node, pieces[rng.randi() % pieces.size()], wreck_material(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
+		cluster_piece(node, pieces[rng.randi() % pieces.size()], _cold_plain(), off, 4.2 if i == 0 else rng.randf_range(2.4, 3.0), rng)
 	return node
 
 static func outline(parent: Node3D, p: Vector3, col: Color, width: float, _on_top := true, priority := 0) -> Node3D:
@@ -403,19 +516,20 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 
 static func _generic_wreck_material(faction: String) -> ShaderMaterial:
 	if faction.is_empty():
-		return wreck_material()
+		return _cold_plain()
 	if not _faction_wreck_mats.has(faction):
 		var painted := wreck_material().duplicate() as ShaderMaterial
 		painted.set_shader_parameter("use_faction_paint", true)
 		painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
 		if faction in ["chorus", "glasswrights"]:
 			painted.set_shader_parameter("fallback_metallic", 0.0)
+		DEAD.chill(painted, faction, DEAD.hulk_band(faction))
 		_faction_wreck_mats[faction] = painted
 	return _faction_wreck_mats[faction]
 
 
 static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, faction := "") -> Node3D:
-	# Keep the kit's own surfaces. Only repaint generic pieces if no kit is available.
+	# Keep the kit's own paint, made cold (issue 4136). Only repaint generic pieces if no kit is available.
 	var entries := LIVING.faction_wreck_entries([faction])
 	var wreck_meshes := LIVING.wreck_pieces() if entries.is_empty() else entries.map(func(e): return e.mesh)
 	var mat := _generic_wreck_material(faction) if entries.is_empty() else null
@@ -433,6 +547,7 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 		var part := cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
 		if not entries.is_empty():
 			part.set_meta("wreck_faction", entries[0].faction)
+	DEAD.apply(n, faction, DEAD.hulk_band(faction))
 	return n
 
 

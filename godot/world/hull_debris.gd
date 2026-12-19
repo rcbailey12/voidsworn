@@ -4,6 +4,7 @@ extends RefCounted
 const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
 const FactionIds := preload("res://rules/faction_ids.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 # The shared cache fingerprints both this script and the death cutter.
 const ROUTE := "hull_debris_v4"
 const LIMIT := 6
@@ -194,7 +195,10 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 			var row := DEATH._key_surf(sd)
 			row["mat"] = inputs.size()
 			inputs.append(row)
-		key = CACHE.key_for({"route": ROUTE, "faction": FactionIds.stem(faction), "surfs": inputs})   # R590: stem key
+		var key_in := {"route": ROUTE, "faction": FactionIds.stem(faction), "surfs": inputs}   # R590: stem key
+		for field: String in ["seeds", "warp"]:   # only when the source sets them, so every older key still hits
+			if source.has(field): key_in[field] = source[field]
+		key = CACHE.key_for(key_in)
 	var pieces := []
 	if not key.is_empty():
 		_lock.lock()
@@ -223,10 +227,16 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 			var row: Dictionary = sd.duplicate() if reuse else sd
 			if reuse: row["mat"] = cut_surfs.size()
 			cut_surfs.append(row)
+		# Issue 4136: a source may place its own pieces ("seeds", as shares of the hull's box) and tear them along waved
+		# lines ("warp", DEATH._waves), so a big hulk breaks into uneven chunks (RULEBOOK 6.5).
+		var shares: PackedVector3Array = source.get("seeds", PackedVector3Array())
+		if shares.is_empty():
+			for j in 4:
+				shares.append(Vector3((float(j) + 0.5) / 4.0, 0.5, 0.5))
 		var seeds := PackedVector3Array()
-		for j in 4:
-			seeds.append(box.position + box.size * Vector3((float(j) + 0.5) / 4.0, 0.5, 0.5))
-		for pc: Dictionary in DEATH._cut({"surfs": cut_surfs, "seeds": seeds}, abort, share_lanes):
+		for share: Vector3 in shares:
+			seeds.append(box.position + box.size * share)
+		for pc: Dictionary in DEATH._cut({"surfs": cut_surfs, "seeds": seeds, "warp": source.get("warp", [])}, abort, share_lanes):
 			if int(pc["n"]) > 0:
 				pc["faction"] = faction
 				pieces.append(pc)
@@ -258,7 +268,9 @@ static func _remember(key: String, pieces: Array) -> void:
 	_lock.unlock()
 
 
-static func build_mesh(chunk: Dictionary) -> ArrayMesh:
+# `band` is the paint's luminance band (DEAD.SCRAP_BAND for the field's small chunks). A chunk cut from a hulk that is
+# already dimmed passes `dim` 1.
+static func build_mesh(chunk: Dictionary, band := DEAD.SCRAP_BAND, dim := DEAD.DEAD_DIM) -> ArrayMesh:
 	# Old field wrecks share the combat cut geometry. Only change the new
 	# materials on these chunks, never the source ship or a live death effect.
 	var faction := String(chunk.get("faction", ""))
@@ -266,15 +278,20 @@ static func build_mesh(chunk: Dictionary) -> ArrayMesh:
 	chunk["cap_kind"] = DEATH.CAP_FLESH if faction == "chorus" else (DEATH.CAP_GLASS if faction == "glasswrights" else DEATH.CAP_METAL)
 	var mesh := DEATH._piece_mesh(chunk, true)
 	for si in mesh.get_surface_count():
-		var mat := mesh.surface_get_material(si) as ShaderMaterial
-		if mat == null:
-			continue
-		if mat == chunk.get("cap_mat"):
+		var mat := mesh.surface_get_material(si)
+		if mat != null and mat == chunk.get("cap_mat"):   # the torn face, made just now for this chunk alone
 			mat.set_shader_parameter("heat", 0.0)
-		elif mat.has_meta("fx_hull_source"):
-			mat.set_shader_parameter("fx_power", 0.0)
-		else:
+			mat.set_shader_parameter("interior_light", Vector3.ZERO)
+			DEAD.chill(mat, faction, band)
 			continue
-		mat.set_shader_parameter("interior_light", Vector3.ZERO)
-		mat.set_shader_parameter("cold_debris", true)
+		# Issue 4136: an inside surface still wears the live ship's own material here, lamps and all. Every surface gets
+		# a cold copy, so none of that light reaches the debris and the ship keeps its own.
+		var src: Material = mat.get_meta("fx_hull_source") if mat != null and mat.has_meta("fx_hull_source") else mat
+		var dead := DEAD.cold_shared(mat, faction, band, 1.0 if DEAD.is_dead_material(src) else dim)
+		if dead is ShaderMaterial:
+			dead.set_shader_parameter("fx_power", 0.0)
+			dead.set_shader_parameter("interior_light", Vector3.ZERO)
+		if dead.has_meta("fx_hull_source"):
+			dead.set_meta("fx_hull_source", DEAD.cold_shared(src, faction, band, dim))
+		mesh.surface_set_material(si, dead)
 	return mesh

@@ -430,9 +430,13 @@ func _check_missing_hulks() -> void:
 			matched = matched and part.material_override == null and part.get_meta("wreck_faction", "") == fac \
 				and kit.any(func(entry): return entry.mesh == part.mesh)
 			for si in part.mesh.get_surface_count():
+				# Issue 4136: the kit's own paint and relief on a cold copy, the shared kit material left as it was
+				var kit_mat := part.mesh.surface_get_material(si) as StandardMaterial3D
 				var mat := part.get_active_material(si) as StandardMaterial3D
-				matched = matched and mat != null and mat == part.mesh.surface_get_material(si) \
-					and mat.albedo_texture != null and mat.normal_texture != null and mat.roughness_texture != null
+				matched = matched and mat != null and mat != kit_mat and mat.has_meta("dead_wreck") \
+					and mat.albedo_texture != null and mat.albedo_texture == kit_mat.albedo_texture \
+					and mat.normal_texture != null and mat.normal_texture == kit_mat.normal_texture \
+					and mat.roughness_texture == null and kit_mat.roughness_texture != null and not kit_mat.has_meta("dead_wreck")
 		_check(matched, "missing %s hulk uses nine pieces with its own kit geometry and PBR maps" % fac)
 	# Simulate an unavailable kit without changing any files.
 	var saved: Array = LIVING._faction_wreck_cache["chorus"]

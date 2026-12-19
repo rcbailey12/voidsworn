@@ -10,6 +10,7 @@ extends RefCounted
 # with const A4P := preload("res://assets/ships/a4_props.gd"). A4 files are true chirality (+Z starboard): no mirrored scale.
 
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: visual seeds hash the old faction ids (stems)
+const DEAD := preload("res://render/dead_wreck.gd")   # issue 4136: the one cold wreck rule
 const LARGE_STATION_SIZE := 46.0
 const BEACON_CODE := "O3_11"
 
@@ -667,7 +668,8 @@ static func pick_hulk(v: int, local: Array = [], own := "") -> String:
 # a derelict: the A4 hull in its own paint, burnt (darker, rougher, its windows and engines dead), unit length: scale it as the
 # board scales its hulks. The burn suits the material (R416, R420 Law 3): the paint is dimmed and pulled toward the
 # faction's own scorch colour by its wreck_soot, so Chorus chitin and Glasswright glass (wreck_soot 0) keep their own
-# hue and gloss and Eclipse keeps its violet-black (never the old shared warm soot), then held in the dull band.
+# hue and Eclipse keeps its violet-black (never the old shared warm soot), then held in the dull band. The finish is the one
+# cold, matte rule of render/dead_wreck.gd for all six (issue 4136).
 static func hulk(code: String, stock := {}) -> Node3D:
 	var n: Node3D
 	if stock.is_empty():
@@ -685,7 +687,7 @@ static func hulk(code: String, stock := {}) -> Node3D:
 		for i in m.mesh.get_surface_count():
 			var src := m.get_active_material(i) as BaseMaterial3D
 			if src == null:
-				continue
+				continue   # DEAD.apply below still cools a shader surface or one with no material
 			var paint: Material
 			if stock.is_empty():
 				paint = derelict_shared(src, fac)
@@ -695,6 +697,8 @@ static func hulk(code: String, stock := {}) -> Node3D:
 					mats[src] = derelict_shared(src, fac)
 				paint = mats[src]
 			m.set_surface_override_material(i, paint)
+	if not old_path():
+		DEAD.apply(n, fac, DEAD.hulk_band(fac))   # issue 4136: every surface is cold, and the rim lights skip the hulk
 	return n
 
 
@@ -735,9 +739,9 @@ static func derelict_shared(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 # R425 (Ryan, Nov 23 2026): a wreck is never lighter than its dimmed live paint; the floor only stops pure black. The
 # 0.04 floor (and R423's 0.025 for Chorus) had lifted dark paint back up: the Chorus body (about 0.021 live) rendered
 # undimmed and the Hullbreaker hull went from 0.027 live to 0.040 dead (CHORUSMAT probe, PR 1772).
-const HULK_BAND := Vector2(0.005, 0.045)
+const HULK_BAND := DEAD.HULK_BAND
 # R423 (Ryan, Nov 23 2026): Chorus hulks sit lower still, the tan chitin wrecks under a 0.03 ceiling (PROPS_I).
-const CHORUS_HULK_BAND := Vector2(0.005, 0.03)
+const CHORUS_HULK_BAND := DEAD.CHORUS_HULK_BAND
 # Eclipse obsidian keeps the floor it was approved on (R421, unchanged by R425): about 0.04
 const OBSIDIAN_BAND := Vector2(0.04, 0.045)
 # Issue 3062 run 5: burnt metal hulks (soot > 0) keep headroom above HULK_BAND.x (capped by R425's 60% live paint) so
@@ -751,14 +755,10 @@ const SCORCH_MAX_MUL := 0.35
 const BURN_EDGE := Vector2(0.4, 0.35)  # ramp edge = x + y * wreck_soot: the burnt share of the noise (heavier after PROPS_G)
 const BURN_FREQ := 0.012               # about three patches across the hull's UV square
 static var _burn_cache := {}
-const DEAD_DIM := 0.6   # a dead hull with no lights: its paint dimmed before any soot
+const DEAD_DIM := DEAD.DEAD_DIM   # a dead hull with no lights: its paint dimmed before any soot
 const OBSIDIAN := Color(0.22, 0.19, 0.28)   # an Eclipse hulk's effective albedo: violet-black obsidian (R420 Law 3)
-const OBSIDIAN_ROUGH := 0.3                 # obsidian keeps a glassy sheen
-const CHITIN_DRY_ROUGH := 0.85
 const DEAD_METAL_DIM := 0.4    # dead metal (wreck_soot above 0) keeps at most this share of its paint before the band
-const DEAD_METAL_KEEP := 0.5   # and this share of its metalness
-const DEAD_SPECULAR := 0.2     # and at most this dielectric sheen (Godot's default is 0.5)
-const DEAD_GLASS_SPEC := 0.6   # Glasswright dead glass: its sheen times this, gloss kept              # a dead Chorus hull is dry, matte chitin
+const DEAD_METAL_KEEP := 0.5   # and this share of its metalness (DEAD.METALLIC_MAX at most)
 # The burn comes from the faction's own wound profile (fx/faction_looks.json "wound": scorch_col, wreck_soot; PR 1755,
 # issue 1741), the one home for how a faction's hull scorches. Until that block is on main these are its values.
 const WOUND_FALLBACK := {
@@ -769,7 +769,6 @@ const WOUND_FALLBACK := {
 	"glasswrights": {"scorch_col": [0.8, 0.86, 0.95], "wreck_soot": 0.0},
 	"eclipse": {"scorch_col": [0.1, 0.07, 0.14], "wreck_soot": 0.15},
 }
-static var _tex_mean := {}   # not GPU: albedo texture resource path or id -> its mean colour
 
 
 static func wound_of(fac: String) -> Dictionary:
@@ -779,92 +778,30 @@ static func wound_of(fac: String) -> Dictionary:
 	return w
 
 
-# the mean colour of a material's albedo texture (white when it has none), cached per texture. Artoo on PR 1772: only a
-# small mip is decompressed and averaged (a 4 x 4 to 8 x 8 level, 16 to 64 pixels), never the whole map; a texture
-# without mips is averaged from a nearest-sampled 16 x 16 copy.
+# The albedo measures moved to render/dead_wreck.gd with the rule they serve (issue 4136). These keep the old names.
 static func texture_mean(m: BaseMaterial3D) -> Color:
-	var t := m.albedo_texture
-	if t == null:
-		return Color.WHITE
-	# Issue 1542: use offline-stamped albedo_mean metadata first to avoid GPU readback stalls (t.get_image()).
-	if m.has_meta("albedo_mean"):
-		var stamped = m.get_meta("albedo_mean")
-		if stamped is Color:
-			return stamped
-	if t.has_meta("albedo_mean"):
-		var stamped_t = t.get_meta("albedo_mean")
-		if stamped_t is Color:
-			return stamped_t
-	var key: String = t.resource_path if t.resource_path != "" else str(t.get_instance_id())
-	if _tex_mean.has(key):
-		return _tex_mean[key]
-	var out := Color.WHITE
-	var img := t.get_image()
-	if img != null and not img.is_empty():
-		out = image_mean(img)
-	_tex_mean[key] = out
-	return out
+	return DEAD.texture_mean(m)
 
 
 static func image_mean(img: Image) -> Color:
-	var small: Image = null
-	if img.has_mipmaps():
-		var w := img.get_width()
-		var h := img.get_height()
-		var count := img.get_mipmap_count()
-		var level := 0
-		for l in range(count + 1):
-			if maxi(1, w >> l) >= 4 and maxi(1, h >> l) >= 4:
-				level = l
-		var data := img.get_data()
-		var start := img.get_mipmap_offset(level) if level > 0 else 0
-		var end := img.get_mipmap_offset(level + 1) if level < count else data.size()
-		small = Image.create_from_data(maxi(1, w >> level), maxi(1, h >> level), false, img.get_format(), data.slice(start, end))
-	else:
-		small = img.duplicate() as Image
-		if small.is_compressed():
-			small.decompress()
-		small.resize(16, 16, Image.INTERPOLATE_NEAREST)
-	if small.is_compressed():
-		small.decompress()
-	small.convert(Image.FORMAT_RGBAF)
-	var acc := Color(0, 0, 0, 0)
-	for y in small.get_height():
-		for x in small.get_width():
-			acc += small.get_pixel(x, y)
-	var n := float(small.get_width() * small.get_height())
-	return Color(acc.r / n, acc.g / n, acc.b / n, acc.a / n)
+	return DEAD.image_mean(img)
 
 
 static func linear_luma(c: Color) -> float:
-	var l := c.srgb_to_linear()
-	return 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+	return DEAD.linear_luma(c)
 
 
-# the luminance the shader actually lights: texture and tint each decoded to linear, then multiplied (Artoo on PR 1772 at
-# deddb79b: multiplying the encoded values first measured one space and corrected in another)
 static func effective_luma(mean: Color, tint: Color) -> float:
-	var m := mean.srgb_to_linear()
-	var t := tint.srgb_to_linear()
-	return 0.2126 * m.r * t.r + 0.7152 * m.g * t.g + 0.0722 * m.b * t.b
+	return DEAD.effective_luma(mean, tint)
 
 
-# scale a tint (same hue and alpha) so the effective albedo, linear texture times linear tint, lies inside the band
 static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color:
-	var y := effective_luma(mean, c)
-	if y <= 1e-5:
-		return c
-	var want := clampf(y, band.x, band.y)
-	if is_equal_approx(want, y):
-		return c
-	var l := c.srgb_to_linear()
-	var k := want / y
-	var out := Color(minf(l.r * k, 1.0), minf(l.g * k, 1.0), minf(l.b * k, 1.0), 1.0).linear_to_srgb()
-	out.a = c.a
-	return out
+	return DEAD.into_band(c, mean, band)
 
 
-# the burnt copy of one hull material for a faction's derelict
+# The burnt copy of one hull material for a faction's derelict. The burn is the faction's own (dim, scorch, obsidian tint)
+# and DEAD.chill() then lays the one cold finish over it (issue 4136, Ryan's pick 2 = A: matte for all six factions, so
+# Glasswright glass and Eclipse obsidian lose the gloss R421 and PR 1772 had kept).
 static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 	var b: BaseMaterial3D = load("res://render/look.gd").hull_copy(src)   # issue 3020 r4: keeps a hull's AO floor
 	b.emission_enabled = false
@@ -879,8 +816,9 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 	var sc: Array = w.get("scorch_col", [0.1, 0.1, 0.1])
 	var c := src.albedo_color
 	var mean := texture_mean(src)
+	var band := DEAD.hulk_band(fac)
 	if fac == "eclipse":
-		# Ryan, Nov 22 2026 (Astra's cleanup, item 4): an Eclipse hulk is dark obsidian, violet-black and glossy, never a
+		# Ryan, Nov 22 2026 (Astra's cleanup, item 4): an Eclipse hulk is dark obsidian, violet-black, never a
 		# dimmed paint that reads brown; the tint is solved so paint times tint lands on OBSIDIAN, then held in the band
 		var t := Color(minf(1.0, OBSIDIAN.r / maxf(mean.r, 0.02)), minf(1.0, OBSIDIAN.g / maxf(mean.g, 0.02)),
 			minf(1.0, OBSIDIAN.b / maxf(mean.b, 0.02)), c.a)
@@ -894,8 +832,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 			t = Color(minf(lt.r * ke, 1.0), minf(lt.g * ke, 1.0), minf(lt.b * ke, 1.0), 1.0).linear_to_srgb()
 			t.a = c.a
 		b.albedo_color = t
-		b.roughness = minf(src.roughness, OBSIDIAN_ROUGH)
-		return b
+		return DEAD.chill(b, fac, band)
 	var burn := Color(DEAD_DIM, DEAD_DIM, DEAD_DIM).lerp(Color(float(sc[0]), float(sc[1]), float(sc[2])), soot)
 	if soot > 0.0:
 		# dead metal keeps at most DEAD_METAL_DIM of its paint's light (Wave 0 on Sheet M, Nov 23: Fable, Astra and Neon saw
@@ -903,7 +840,6 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		# about half their paint). Darker only, so it stays inside R425 (never lighter than 60% of live paint; the floor
 		# only stops pure black); Hullbreakers and Sunward already sit under it.
 		burn = Color(minf(burn.r, DEAD_METAL_DIM), minf(burn.g, DEAD_METAL_DIM), minf(burn.b, DEAD_METAL_DIM))
-	var band := CHORUS_HULK_BAND if fac == "chorus" else HULK_BAND
 	var use_band := band
 	if soot > 0.0:
 		# issue 3062 run 5: give burnt metal hulks headroom above HULK_BAND.x (never lighter than R425's 60% live paint)
@@ -911,20 +847,9 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		var live_y := effective_luma(mean, c)
 		use_band = Vector2(minf(maxf(live_y * DEAD_DIM, band.x), BURNT_BASE_FLOOR), band.y)
 	b.albedo_color = into_band(Color(c.r * burn.r, c.g * burn.g, c.b * burn.b, c.a), mean, use_band)
-	b.roughness = minf(1.0, src.roughness * (1.0 + 0.35 * soot))   # soot dulls metal; glass and chitin keep their gloss
-	if fac == "chorus":
-		# dead chitin dries out (Board on PROPS_H, Nov 23: the Chorus wrecks still pop in the field); with R425 it is darkened
-		# too (CHORUS_HULK_BAND), and the wet sheen goes as well.
-		b.roughness = maxf(b.roughness, CHITIN_DRY_ROUGH)
 	if soot > 0.0:
-		# a dead metal hull loses its polish: half its metal and a dull dielectric sheen, so the sky no longer paints a
-		# silver gleam on it at the battle camera (the same Wave 0 finding; its roughness map is kept)
+		# a dead metal hull loses its polish, so the sky no longer paints a silver gleam on it at the battle camera
 		b.metallic = src.metallic * DEAD_METAL_KEEP
-		b.metallic_specular = minf(src.metallic_specular, DEAD_SPECULAR)
-	elif fac == "glasswrights":
-		# dead glass keeps its clarity and gloss (roughness untouched) but its lights are out, so its glints soften
-		b.metallic_specular = src.metallic_specular * DEAD_GLASS_SPEC
-	if soot > 0.0:
 		b.detail_enabled = true
 		b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 		b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
@@ -936,7 +861,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		# (Fable on PR 1772, item 5): it gets the hull's own normal map on the same UVs, so the relief is unchanged
 		if src.normal_enabled and src.normal_texture != null:
 			b.detail_normal = src.normal_texture
-	return b
+	return DEAD.chill(b, fac, band)
 
 
 # Issue 1204: drop the burn textures before the engine shuts down (render/static_caches.gd calls it at quit; Artoo on
