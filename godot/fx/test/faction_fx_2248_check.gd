@@ -40,6 +40,7 @@ func _setup() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "death_story": "on", "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 
 
 func _end() -> void:
@@ -220,7 +221,7 @@ func _check_cap(faction: String) -> void:
 		fx.step(1.0 / 60.0)
 		await process_frame
 		OS.delay_msec(1)
-	for i in 9 * 60:
+	for i in 18 * 60:   # a big hull's seam glows for up to 14 s from its release (issue 4135)
 		fx.step(1.0 / 60.0)
 		await process_frame
 	for wreck in fx.dstate.wrecks:

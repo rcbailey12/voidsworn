@@ -464,6 +464,7 @@ func _label_battle(soft: bool) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low" if soft else "high", "camera": null, "shake": 0.0, "reduce_flashing": soft})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	# Exercise both moving vents on a faction that actually vents. The other label
 	# ship stays Eclipse, whose shared smoke amount is zero.
 	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser", "hullbreakers")

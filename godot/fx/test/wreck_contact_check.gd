@@ -7,14 +7,20 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   2. a wreck's main pieces in a blocked hex (issue 1236, Ryan Nov 22): kept at real size, never pulled together or
 #      removed, braked to rest close to where they parted;
 #   3. the kill slow motion: plates thrown during it launch at the effect clock's speed, and plates in flight slow and
-#      speed back up with the clock by the same ratio as a released wreck section.
+#      speed back up with the clock by the same ratio as a released wreck section;
+#   4. issue 4135, Ryan's pick 2A: a wreck the battle did not anchor dissolves and is gone 2.5 s after its split, at real
+#      size and dark by then, while an anchored cruiser wreck stays, cools for good and rests inside its hex;
+#   5. every death has its own number, so what an old wreck leaves behind cannot touch a ship with the same id that rose
+#      or died again;
+#   6. an Eclipse hull that will rise leaves one violet "Rises next round" marker, gone the moment it is back.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const BREAKUP := preload("res://fx/breakup_profile.gd")
 var failures := 0
 
 
 func _init() -> void:
-	GUARD.arm(self, "wreck_contact_check", 120.0)
+	GUARD.arm(self, "wreck_contact_check", 240.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
@@ -234,12 +240,259 @@ func _slowmo(world: Node3D) -> void:
 	await process_frame
 
 
+# Effect-clock steps for the wreck lives below: headless frames, not the 60 a second the physics frames are paced at.
+func _steps(fx, n: int) -> void:
+	for i in n:
+		fx.step(1.0 / 60.0)
+		await process_frame
+
+
+# A box hull with authored seams, as breakup_check.gd builds it.
+func _seamed(fx, world: Node3D, id: String, faction: String, cls: String, at := Vector3.ZERO, length := 8.0, joints := [0.6]):
+	var holder := Node3D.new()
+	world.add_child(holder)
+	holder.position = at
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(length, length * 0.15, length * 0.25)
+	box.subdivide_width = 23
+	box.subdivide_height = 2
+	box.subdivide_depth = 5
+	mi.mesh = box
+	mi.set_surface_override_material(0, StandardMaterial3D.new())
+	holder.add_child(mi)
+	var seams: Array = []
+	for x: float in joints: seams.append({"p": [x, 0.0, 0.0], "n": [1.0, 0.0, 0.0]})
+	holder.set_meta("voidsworn_destruct", {"version": 1, "seams": seams, "interior_materials": [], "machines": []})
+	fx.add_ship(id, holder, {"faction": faction, "cls": cls, "size": 1.0})
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 30000:
+		await _steps(fx, 1)
+		if (fx.ship(id).get_meta("cut_job", {}) as Dictionary).get("built", false): break
+	return fx.ship(id)
+
+
+func _wreck(fx, id: String) -> Dictionary:
+	for w: Dictionary in fx.dstate.get("wrecks", []):
+		if w["id"] == id: return w
+	return {}
+
+
+# Steps until the ship has split and hands back its wreck.
+func _split(fx, id: String) -> Dictionary:
+	for i in 60 * 8:
+		await _steps(fx, 1)
+		var w := _wreck(fx, id)
+		if not w.is_empty(): return w
+	return {}
+
+
+func _skins(w: Dictionary) -> Array:
+	var out: Array = []
+	for nd in w["nodes"] + w["frags"]:
+		if is_instance_valid(nd): DEATH._collect_skins(nd, out)
+	return out
+
+
+# 4. the wreck that goes
+func _clear_wreck(world: Node3D) -> void:
+	for spec in [["hullbreakers", "Frigate"], ["glasswrights", "Destroyer"], ["chorus", "Frigate"], ["meridian", "Cruiser"]]:
+		var tag := "%s %s" % spec
+		var fx = _fx(world)
+		var s = await _seamed(fx, world, "gone", spec[0], spec[1])
+		var live = await _seamed(fx, world, "live", spec[0], spec[1], Vector3(0.0, 0.0, 40.0))
+		fx.death(s.id, "blast")
+		var w := await _split(fx, "gone")
+		check(not w.is_empty() and w["fate"] == "clear", "%s: a wreck nobody anchored is one that goes" % tag)
+		if w.is_empty(): continue
+		var t0 := float(w["t0"])
+		var parts: Array = w["nodes"] + w["frags"]
+		var sizes := {}
+		for nd: Node3D in parts: sizes[nd] = nd.global_basis.get_scale()
+		var skins := _skins(w)
+		var whole := true
+		var solid := true
+		var fading := true
+		var shown := 0.0
+		var hottest := 0.0
+		var held := false
+		while fx.now < t0 + BREAKUP.CLEAR_LIFE_S - 0.02 and not _wreck(fx, "gone").is_empty():
+			for nd in parts:
+				if is_instance_valid(nd): whole = whole and (nd.global_basis.get_scale() as Vector3).is_equal_approx(sizes[nd])
+			var age: float = fx.now - t0
+			for mi in skins:
+				if not is_instance_valid(mi): continue
+				if age < BREAKUP.CLEAR_FADE_S - 0.02: solid = solid and mi.transparency == 0.0
+				else: fading = fading and mi.transparency >= shown - 0.001
+			for mi in skins:
+				if is_instance_valid(mi) and age >= BREAKUP.CLEAR_FADE_S: shown = maxf(shown, mi.transparency)
+			hottest = 0.0
+			for m: ShaderMaterial in w["mats"]: hottest = maxf(hottest, float(m.get_shader_parameter("heat")))
+			if age > 0.5 and age < 1.4: held = held or hottest == 1.0
+			await _steps(fx, 1)
+		check(whole and parts.size() >= 2, "%s: no piece or chip changes size on its way out (%d parts)" % [tag, parts.size()])
+		check(solid and fading and shown > 0.95 and not skins.is_empty(),
+			"%s: solid until %.1f s, then dissolves in one direction to nothing (%.2f at the end, %d skins)" % [
+				tag, BREAKUP.CLEAR_FADE_S, shown, skins.size()])
+		if not (w["mats"] as Array).is_empty() and not w["organic"]:
+			check(held and hottest < 0.12, "%s: its torn faces hold full heat, then are dark as it goes (%.2f)" % [tag, hottest])
+		await _steps(fx, 6)
+		var left := 0
+		for nd in parts:
+			if is_instance_valid(nd): left += 1
+		check(_wreck(fx, "gone").is_empty() and left == 0 and w["retired"], "%s: gone %.1f s after the split (%d parts left)" % [tag, BREAKUP.CLEAR_LIFE_S, left])
+		check(DEATH._plates_of(fx, int(w["gen"])).is_empty(), "%s: its thrown plates go with it" % tag)
+		var live_solid: bool = not live.dead and not live.meshes.is_empty()
+		for mi: MeshInstance3D in live.meshes: live_solid = live_solid and mi.transparency == 0.0 and mi.visible
+		check(live_solid, "%s: a live sister ship never dissolves" % tag)
+		# nothing it scheduled may spawn on the empty hex later (a SCRIPT ERROR here stops the check)
+		var before: int = fx.stats["deaths"]
+		await _steps(fx, 60)
+		check(_wreck(fx, "gone").is_empty() and fx.stats["deaths"] == before, "%s: nothing comes back on its hex" % tag)
+		fx.queue_free()
+		await process_frame
+
+
+# 4. the wreck that stays
+func _hulk(world: Node3D) -> void:
+	# the second died well off its hex's middle, so its two halves have to come in
+	for spec in [["sunward", 13.0, [-2.6, 2.6], 1.5], ["chorus", 13.0, [0.8], 6.5]]:
+		var fx = _fx(world)
+		fx.dstate["physics_on"] = false   # its sections move on the effect clock
+		var s = await _seamed(fx, world, "hulk", spec[0], "Cruiser", Vector3(spec[3], 0.0, 0.5), spec[1], spec[2])
+		var r := 8.0   # battle.gd's rest radius of a hex 10 to its corner
+		fx.anchor_wreck(s.id, Vector3.ZERO, r)
+		fx.death(s.id, "blast")
+		var w := await _split(fx, "hulk")
+		var t0 := float(w["t0"])
+		for i in 60 * 20:
+			if fx.now >= t0 + 17.0: break
+			await _steps(fx, 1)
+		var solid := true
+		for mi: MeshInstance3D in _skins(w): solid = solid and mi.transparency == 0.0 and mi.is_visible_in_tree()
+		check(w["fate"] == "hulk" and is_same(_wreck(fx, "hulk"), w) and solid, "%s cruiser in a blocked hex: its wreck stays whole" % spec[0])
+		check(bool(w.get("cold", false)), "%s cruiser wreck: cold for good by 17 s" % spec[0])
+		var over := 0.0
+		for nd: Node3D in w["nodes"]:
+			var at: Vector3 = DEATH.leash_centre(nd)
+			over = maxf(over, Vector2(at.x, at.z).length() + DEATH.leash_half(nd) - 10.0)
+		print("WRECK_CONTACT %s hulk: farthest tip %.2f past its hex" % [spec[0], over])
+		check(over <= 10.0 * DEATH.HULK_OVERHANG + 0.35, "%s cruiser wreck rests within %.0f%% of its hex's edge (%.2f of 10)" % [
+			spec[0], DEATH.HULK_OVERHANG * 100.0, over])
+		fx.queue_free()
+		await process_frame
+
+
+# 5. one id, three lives: killed, back, killed again while the first wreck's clock would still have been running
+func _generations(world: Node3D) -> void:
+	var fx = _fx(world)
+	var s = await _seamed(fx, world, "g", "eclipse", "Frigate")
+	fx.death("g", "blast")
+	var first := await _split(fx, "g")
+	var t1 := float(first["t0"])
+	await _steps(fx, 24)
+	fx.clear_wreck("g")
+	fx.remove_ship("g")
+	s = await _seamed(fx, world, "g", "eclipse", "Frigate")
+	check(first["retired"] and _wreck(fx, "g").is_empty(), "a ship that comes back takes its old wreck off the board at once")
+	var root_id: int = s.root.get_instance_id()
+	for i in 60 * 6:
+		if fx.now > t1 + BREAKUP.CLEAR_LIFE_S + 0.4: break
+		await _steps(fx, 1)
+	var up: bool = is_instance_id_valid(root_id) and is_same(fx.ship("g"), s) and not s.dead
+	for mi: MeshInstance3D in s.meshes: up = up and is_instance_valid(mi) and mi.is_visible_in_tree() and mi.transparency == 0.0
+	check(up, "the old wreck's end never touches the ship that rose")
+	fx.death("g", "blast")
+	var second := await _split(fx, "g")
+	check(int(second["gen"]) > int(first["gen"]), "each death has its own number (%d, then %d)" % [int(first["gen"]), int(second["gen"])])
+	# an old wreck still on the board beside the new one: each goes on its own clock, and takes only its own pieces
+	var stale := {"id": "g", "t0": fx.now - BREAKUP.CLEAR_LIFE_S + 0.1, "nodes": [], "frags": [], "mats": [], "lights": [],
+		"fires": [], "speed": 1.0, "fate": "clear", "gen": int(first["gen"]), "heat_births": {}, "cut_events": []}
+	(fx.dstate["wrecks"] as Array).push_front(stale)
+	var t2 := float(second["t0"])
+	while fx.now < t2 + BREAKUP.CLEAR_LIFE_S - 0.1: await _steps(fx, 1)
+	var kept := 0
+	for nd in second["nodes"]:
+		if is_instance_valid(nd) and not nd.is_queued_for_deletion(): kept += 1
+	check(stale.get("retired", false) and kept == (second["nodes"] as Array).size() and kept >= 2 and not second.get("retired", false),
+		"an older wreck's end leaves the newer wreck its full time (%d pieces)" % kept)
+	await _steps(fx, 12)
+	check(second["retired"], "the newer wreck goes on its own clock")
+	fx.queue_free()
+	await process_frame
+
+
+# 6. the marker
+func _marks(fx) -> Array:
+	return fx.phys_root.get_children().filter(func(n): return (n as Node).name.begins_with("fx_riser_mark") and not n.is_queued_for_deletion())
+
+
+func _riser(world: Node3D) -> void:
+	# the caller's word decides: an Eclipse hull that rises is marked; one that will not, or another faction's, never is
+	for spec in [["eclipse", true, 1], ["eclipse", false, 0], ["hullbreakers", true, 0]]:
+		var fx = _fx(world)
+		var at := Vector3(4.0, 0.0, -3.0)
+		var s = await _seamed(fx, world, "r", spec[0], "Frigate", at)
+		fx.death("r", "blast", {"rises": spec[1]})
+		await _split(fx, "r")
+		await _steps(fx, 40)
+		var marks := _marks(fx)
+		check(marks.size() == int(spec[2]), "%s, rises %s: %d marker(s)" % [spec[0], spec[1], marks.size()])
+		if int(spec[2]) == 1 and marks.size() == 1:
+			var mark: Node3D = marks[0]
+			var words := mark.get_node("words") as Label3D
+			check(words.text == "Rises next round" and words.modulate.b > words.modulate.g and words.modulate.r > words.modulate.g,
+				"the marker says it in violet (%s)" % str(words.modulate))
+			check(Vector2(mark.global_position.x - at.x, mark.global_position.z - at.z).length() < 0.5, "it sits where the hull died")
+			await _steps(fx, 180)
+			check(_wreck(fx, "r").is_empty() and is_instance_valid(mark) and _marks(fx).size() == 1, "it outlives the wreck, still one")
+			fx.clear_wreck("r")
+			fx.remove_ship("r")
+			s = await _seamed(fx, world, "r", spec[0], "Frigate", at)
+			check(_marks(fx).is_empty(), "the marker goes the moment the hull reassembles")
+			fx.death("r", "blast", {"rises": true})
+			await _split(fx, "r")
+			await _steps(fx, 10)
+			check(_marks(fx).size() == 1, "a second rise is marked again")
+			fx.reset_encounter()
+			await _steps(fx, 2)
+			check(_marks(fx).is_empty() and (fx.dstate.get("riser_marks", {}) as Dictionary).is_empty(), "leaving the battle takes it away")
+		fx.queue_free()
+		await process_frame
+	# with no word from the caller the battle's own unit row answers, and a rise the rules call off takes the marker with it
+	var script := GDScript.new()
+	script.source_code = "extends Node3D\nvar VU := {}\n"
+	script.reload()
+	var host := Node3D.new()
+	host.set_script(script)
+	world.add_child(host)
+	var fx = _fx(host)
+	await _seamed(fx, world, "v", "eclipse", "Destroyer")
+	host.get("VU")["v"] = {"dead": false}
+	fx.death("v", "blast")
+	await _split(fx, "v")
+	await _steps(fx, 30)
+	check(_marks(fx).is_empty(), "no marker before the battle has the hull down as dead")
+	host.get("VU")["v"] = {"dead": true, "rising": 3}
+	await _steps(fx, 30)
+	check(_marks(fx).size() == 1, "marked once the battle says which round it rises")
+	host.get("VU")["v"] = {"dead": true, "rising": null}
+	await _steps(fx, 30)
+	check(_marks(fx).is_empty(), "a rise the rules call off takes the marker with it")
+	host.queue_free()
+	await process_frame
+
+
 func _run() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	await _contact(world)
 	await _brake(world)
 	await _slowmo(world)
+	await _clear_wreck(world)
+	await _hulk(world)
+	await _generations(world)
+	await _riser(world)
 	world.queue_free()
 	await process_frame
 	print("WRECK_CONTACT %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])

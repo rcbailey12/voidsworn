@@ -38,6 +38,10 @@ approach." This page is the upgrade. Every fire and flash below is route B with 
   sparks, scorch), then a combined pass, each layer keeping the faction rules on this page; layer-split becomes the
   default effect path once a PC frame-time check with every layer on passes. docs/playbooks/effects.md section 1.
 
+- **Every opened seam goes off, torn edges stay hot, escorts clear their hex (Ryan's picks, Dec 2026, issue 4135).** The
+  section "Seams, heat and what stays" below holds the three rules: a blast on each seam that opens, a 1.5 s hold of full
+  heat and then a long ember tail, and a wreck that either stays for good or is gone 2.5 s after the split.
+
 The rest of this page is the Nov 11 morning design; where it disagrees with the lines above, the lines above win.
 
 ## What was wrong before the Nov 11 builds (from the sheets)
@@ -58,7 +62,7 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    longer lives, and scorch stays (see "The hits, upgraded"). Ryan's reason (R187): the old guidance made battles "more
    restricted and less realistic and cinematic than it should be".
 3. **A bigger ship dies longer, not just larger.** A frigate is gone in under a second. A cruiser takes about three and a
-   half. A capital takes about four and a half. Its outer scorch and coals can linger after the seams cool.
+   half. A capital takes about four and a half. A big wreck's torn edges then glow on as embers for 12 to 14 s.
 4. **It starts on the ship.** Every jet, tear, flash and blast sits on a hard point, a breach anchor or the surface the shot
    hit. Nothing floats beside the hull.
 5. **Read it at the battle camera.** Each beat must be told apart at camera 170 without zooming. Detail for camera 26 is a
@@ -92,14 +96,14 @@ velocity), while tumbling freely, so physics cannot push the readable wreck unde
 small fragments; `death_plane_check.gd` protects the existing behavior.
 
 **Wreck breaks (issue 2022, Ryan Nov 24).** The four metal factions share a bent lip, a thin seam in their own death
-colour and a cold cap sooted from their own hull pigment. The seam cools in about three effect seconds from release,
-independent of the outer scorch. A tear exposes the ship's kit interiors and fills unmodeled space with a hull-fitted
+colour and a cold cap sooted from their own hull pigment. The seam holds full heat for 1.5 effect seconds from release and
+then cools over a long ember tail (issue 4135, "Seams, heat and what stays"), independent of the outer scorch. A tear exposes the ship's kit interiors and fills unmodeled space with a hull-fitted
 bulkhead, decks and frame ribs. Glasswrights keep their shatter dust and stored-light edges with frosted pearl glass
 instead of metal kit fill. Chorus keeps torn crimson-umber flesh and a cold membrane backing. Compare the six labeled
 `godot/bench/look_moments_wreck_2022.json` rows at the opening, exposed interior and cold wreck. Use camera 170 first.
 Once checks and review pass, run `tools/pc/jobs/look_bench_2022.bat` for the matched bench. Its six strict rows fail on
 missing frames. The faction FX check guards against a hot cap face, and `faction_death_style_check.gd` checks the cold
-pigments and seam cooling on the actual wreck pieces.
+pigments and the seam's whole cooling curve on the actual wreck pieces.
 
 ### Flagship death staging (R466, issue 2337)
 
@@ -109,8 +113,8 @@ pigments and seam cooling on the actual wreck pieces.
   (issue 2375). The hull still sags, and each chain blast can send a brief, damped lurch at 19 to 24 rad/s.
   There is no steady buzz. Reduce Motion takes out the capital's added movement. Cook-off blasts follow the drawn hull.
   The wreck starts in that same pose and still settles where it broke.
-- **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and drops faster
-  within the same three-second cooling window. Wider, more widely spaced deck and bulkhead bands target four to six deck
+- **Cut faces.** Exposed metal keeps its faction pigment. The hot seam peaks at 0.55 times effect gain and follows
+  the hold, drop and ember tail of issue 4135. Wider, more widely spaced deck and bulkhead bands target four to six deck
   levels at camera 170. The shader exposes peak heat and cooling power so future face masks can tune them separately.
   Pearl glass, torn flesh and each faction's existing death and acid beats keep their own treatment.
 - **Reactor.** Capital core cards are 42 percent of their old size at intensity 1.8. A cruiser flagship keeps its cruiser
@@ -153,7 +157,7 @@ have no flash, mist or soot (R506). The switch-off path keeps the old look.
 | | 1.66 | The core flash: 302 px for 0.20 s, at the lip of the torn face, and it lights every hull within about two hexes. No grey death front ring at any size or faction (R518, issue 2669). |
 | | From about 1.66 | Layered gas vents from the torn faces and follows them as they move. Each wisp lasts up to 1.85 s. Chips and plates give the breakup weight without straight-line sparks. |
 | 3. The wreck | 2.1 to 4.9 | Five secondaries on each half, each at least 75 px, staggered, each lighting its own half. |
-| | after release | The thin torn seam cools in about 3 s. Sooted decks stay visible, and the outer scorch and gas fade separately. The halves stay on the board as wreckage. |
+| | after release | The thin torn seam holds full heat for 1.5 s, drops to an ember by 2 s and goes dark at 12 s. Sooted decks stay visible, and the outer scorch and gas fade separately. The halves stay on the board as wreckage. |
 
 ### Capital, carrier, barge (and the biggest flagships)
 
@@ -167,7 +171,7 @@ The cruiser's death, longer and heavier:
   smaller cards. Eclipse gas stays violet. There is no ship-wide smoke ring.
 - It breaks into three pieces along its authored lines: two halves and one more (a spire line, a module, a shade band: the
   faction's sheet says which).
-- Ten secondaries. Coals cool for about 14 s. The pieces part and settle where they broke.
+- Ten secondaries. Torn edges and coals cool for about 14 s. The pieces part and settle where they broke.
 - No scene dim for a capital in general: the dim straight after the core flash is Eclipse's own (R367, see "How each
   faction dies"); the general option was removed (R389, issue 1509). Off under reduce flashing.
 
@@ -200,13 +204,68 @@ Fast, because they die often and must not clutter the board:
   1.4 step taken half way). No grey death front ring (R518, issue 2669). Pieces vent narrow torn-face wisps like capitals.
   If no vent can be placed, the fallback keeps a short
   body (180 px frigate, 218 px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
-- Two to four chunks part; one surviving chunk keeps coals for about six seconds. With the strained
+- Two to four chunks part, and they are gone 2.5 s after the split so the open hex looks open (issue 4135; it was coals for
+  about six seconds and chunks that stayed). With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
+- A small hull with a real inside breaks open like a big one (issue 4122, first built for Meridian's H7_23 and H8_23 in
+  4103). The hull decides, not the faction: a built skin thickness and a crosswise seam give it a jagged tear, a blast
+  bite with thrown fragments, a lip at least 0.011 of its length and thick torn rims (flat shards on glass). Cruisers and
+  up, flagships, wings, the Chorus, labelled hulls and hulls with lengthwise seams keep their own break, except a Sunward
+  escort, whose lengthwise deck peels open with the rest. A seam whose path already wanders more than 0.025 of the length
+  is followed as authored; a straighter one is torn out of its collar. A lance kill is still two clean halves. Code:
+  fx_death.gd `_small_open_bay`, `_straight_seam`. Check: fx/test/meridian_death_4103_check.gd.
 
 ### Small craft (wings)
 
 A single-frame spark and a puff, under 40 px, no wreck. Twenty of them dying must never hide a cruiser.
+
+### Seams, heat and what stays (issue 4135; Ryan's picks 2A, 3A and 4A)
+
+`godot/fx/breakup_profile.gd` is the one table for this: per faction, the baked picture an opened seam plays, how the seams
+ripple, the torn edge's last colour and which small-hull parts it takes. It moves no piece and changes no split time. Its
+`REVISION` is part of the death cut's disk key; bump it when a field that shapes the cut changes.
+
+**Every opened seam goes off (pick 3A).** The lead blast stays the death's one counted flash, on its old cue. Each other
+seam that opens gets one soft blast of the faction's own baked core on its torn lip, riding the piece, about 0.1 s after the
+one before. It books no flash slot and no area. A Glasswright seam goes off as its pane lets go, about 0.22 s apart. A joint
+that holds through the split goes off when it snaps. The Chorus has no chain: each torn face gets its own wet rupture and
+ichor vent (one of each on Low). An acid kill has none of this (R398).
+
+| Faction | Seam blast | Torn edge (pick 4A) |
+|---|---|---|
+| Sunward Crusade | gold core | molten gold, then dull red |
+| Ashfall Hullbreakers | dirty orange core | sooty orange, then dark red |
+| Meridian Directorate | blue-white arc blast | a short white-blue flash of heat, then mostly dull red ember |
+| The Glasswrights | pane shatter | cold stored light that fades, never molten |
+| Eclipse | violet void | violet fissure glow that fades, never red |
+| The Chorus | wet rupture and ichor | none: torn flesh, no heat |
+
+**Torn edges stay hot (Phase 2A).** `BREAKUP.seam_heat(age, profile, life)` holds full heat 1.5 s from that section's own
+release, drops smoothly to an ember by 2.0 s, then falls to dark at the end of its tail: 8 s for frigates, destroyers and
+thrown chips, 12 s for a cruiser, 14 s for a capital. This replaces the old 3 s cooling. Metal chips now leave at full heat.
+A face is written to its material only when its heat has moved by 1/64, so the long tail costs no more writes than the short
+one did.
+
+**What stays and what goes (pick 2A).** The rules decide, through the anchor the battle lays before the death
+(`fx.anchor_wreck`):
+- **Stays:** a cruiser or bigger that blocks its hex. It never shrinks, fades or leaves. Its rest spots are drawn in so no
+  piece ends more than about 15 percent of the hex radius outside its hex, though the gap between its pieces wins where the
+  two disagree (BREAKUP_MIN_PART). Once its faces are dark it goes cold and costs nothing.
+- **Goes:** frigates, destroyers, an Eclipse hull that will rise, and any death on a hex that cannot hold a wreck. It drifts,
+  starts to dissolve at 1.5 s and is gone at 2.5 s with its chips and plates. Its ember tail is fitted into that life. No late
+  blast, snap, ember or twitch starts after 1.85 s. It never shrinks: the dissolve is the engine's own per-part
+  transparency, on the parts that are going, so live hulls keep their solid shader.
+- Every death has its own number (`death_gen`). A wreck retires by its own record, never by ship id, so an old one ending
+  cannot touch a hull that rose or died again under the same id.
+- **"Rises next round".** Where an Eclipse hull will reassemble, its hex shows two thin violet rings and those words, pulsing
+  slowly (steady with Reduce motion or Reduce flashing). It goes the moment the hull is back, if the rules call the rise off,
+  and when the battle ends.
+
+A check or a bench that kills a cruiser with no battle round it must call `fx.anchor_wreck`, or set
+`fx.dstate["wreck_fate_force"] = "hulk"`, to look at its late wreck. Checks: death_vfx_3562_wiring_check.gd (one blast for
+every opened seam), faction_death_style_check.gd (the heat curve and the colours), wreck_contact_check.gd (what stays, what
+goes, the numbers and the marker).
 
 ### What killed it changes the tell and the break (the game already names the cause)
 
@@ -256,7 +315,8 @@ check. Board picks where section 11 left a choice open:
 
 ### A wreck that blocks its hex (issue 1236; Ryan, Nov 22)
 
-A dead cruiser or capital leaves a rules wreck that blocks its hex. Nothing ever shrinks and nothing vanishes: Ryan saw
+A dead cruiser or capital leaves a rules wreck that blocks its hex. That wreck never shrinks and never vanishes (smaller
+wrecks and rising Eclipse hulls dissolve instead since issue 4135, "Seams, heat and what stays"): Ryan saw
 the old fit (the whole wreck scaled down 1.5 s after the break) and called it bad, then saw the next try (the biggest
 piece drawn to the centre over the other half, which then crumbled away) and called it "cheesy and broken". On Nov 23 he
 saw the halves stay where they broke and asked for more: up close the broken section melded into the hull piece, every
@@ -282,10 +342,11 @@ ship broke at the same spot, and "we want variety". Since Nov 23:
   each; a capital breaks in three or late more often.
 - Where the pieces rest: each piece eases out to a planned spot, the end pieces out along the hull's line and to one
   side, a middle piece sideways, each turned to its own angle so some lie diagonal, all at real size. The wreck fills its
-  hex and pokes into the neighbours on a cruiser or dreadnought; the rules wreck still blocks only its own hex. The gaps
+  hex and pokes a little into the neighbours on a cruiser or dreadnought (at most about 15 percent of the hex radius where
+  its pieces allow, issue 4135); the rules wreck still blocks only its own hex. The gaps
   open before the turns, so no piece passes through another.
 - Small fragments and loose plates still settle inside the hex or where they were born, whichever is farther out.
-- Code: fx_death.gd `_pick_breakup`, `_breakup_layout`, `_glue`, `_snap`, `_steer` (in `_leash`). Checks:
+- Code: fx_death.gd `_pick_breakup`, `_breakup_layout`, `_rest_reach`, `_pull_in`, `_glue`, `_snap`, `_steer` (in `_leash`). Checks:
   breakup_check.gd, wreck_hex_check.gd and wreck_contact_check.gd ("brake"). A "cooks off before it breaks" variant is
   not built (its own job).
 

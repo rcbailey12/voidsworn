@@ -16,6 +16,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   corsair (patch, round 2): red fire, patch plates tear loose before the split.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const BREAKUP := preload("res://fx/breakup_profile.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
@@ -55,6 +56,7 @@ func _run() -> void:
 	var plain_look: Dictionary = (LOOK.of("hullbreakers") as Dictionary).duplicate()
 	plain_look.erase("death")
 	LOOK.table()["test_plain"] = plain_look
+	_heat_curve()
 	var today := await _kill("test_plain")
 	var glass := await _kill("glasswrights")
 	var ecl := await _kill("eclipse")
@@ -221,6 +223,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.spr_kinds = {}
 	var old_rng = fx.pools.get("rng")
 	if old_rng != null and old_rng.mi != null: old_rng.mi.queue_free()
@@ -263,7 +266,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	var res := {"fac": fac, "cls": cls, "arch": int(s.get_meta("death_arch", -1)), "arch_forced": s.has_meta("death_arch_force"),
 		"pics": 0, "styled": 0, "prism": false, "smoke": 0, "body_smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
 		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0, "pilot_pops": 0,
-		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
+		"seam_hot": false, "seam_ember": false, "seam_off_curve": 0.0,
 		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true,
 		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0}
 	var split_seen := false
@@ -483,19 +486,62 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	return res
 
 
+# Issue 4135, Phase 2A: the cooling curve itself, at every tail length, the write guard, and the cut cache's key.
+func _heat_curve() -> void:
+	for tier: String in BREAKUP.TAIL_S:
+		var life := BREAKUP.tail(tier)
+		check(life >= 8.0 and life <= 14.0, "%s: a torn face's tail is 8 to 14 s (%.0f)" % [tier, life])
+	check(BREAKUP.tail("cruiser") == 12.0 and BREAKUP.tail("capital") == 14.0 and BREAKUP.CHIP_TAIL_S == 8.0, "12 s cruiser, 14 s capital, 8 s chips")
+	for fac: String in BREAKUP.TABLE:
+		var profile := BREAKUP.of(fac)
+		for life: float in [8.0, 12.0, 14.0, BREAKUP.CLEAR_LIFE_S, 1.2, 0.2]:
+			var falls := true
+			var last := 1.0
+			var steps := 400
+			for i in steps + 1:
+				var v := BREAKUP.seam_heat(life * float(i) / float(steps), profile, life)
+				falls = falls and v <= last + 1e-6 and v >= 0.0
+				last = v
+			check(falls and last == 0.0 and BREAKUP.seam_heat(0.0, profile, life) == 1.0 and BREAKUP.seam_heat(-0.1, profile, life) == 0.0,
+				"%s: heat only ever falls, from full to dark inside %.1f s" % [fac, life])
+		var held := BREAKUP.seam_heat(1.49, profile, 12.0) == 1.0 and BREAKUP.seam_heat(1.49, profile, BREAKUP.CLEAR_LIFE_S) == 1.0
+		check(held and is_equal_approx(BREAKUP.seam_heat(2.0, profile, 12.0), float(profile["ember_level"])) and BREAKUP.seam_heat(7.0, profile, 12.0) > 0.15,
+			"%s: full heat for 1.5 s, an ember from 2 s, still alight at 7 s on a cruiser" % fac)
+	var m := ShaderMaterial.new()
+	m.shader = Shader.new()
+	m.shader.code = "shader_type spatial;\nuniform float heat = -1.0;\n"
+	var sent := {}
+	var writes := 0
+	var off := 0.0
+	var was: Variant = null
+	for i in 14 * 15 + 2:
+		var v := BREAKUP.seam_heat(float(i) / 15.0, BREAKUP.of("sunward"), 14.0)
+		DEATH._send_heat(sent, m, &"heat", v)
+		var now: Variant = m.get_shader_parameter("heat")
+		if now != was: writes += 1
+		was = now
+		off = maxf(off, absf(float(now) - v))
+	check(DEATH.HEAT_STEP == 1.0 / 64.0 and writes <= 64 and off < DEATH.HEAT_STEP and float(was) == 0.0,
+		"a 14 s tail costs %d writes out of 212 looks, never %.4f off, and ends at exactly 0" % [writes, off])
+	check(DEATH.disk_inputs({}).get("breakup") == BREAKUP.REVISION and DEATH.CUT_CACHE.CODE.has("res://fx/breakup_profile.gd"),
+		"a hull cut under another breakup profile is never served from the disk cache")
+
+
+# Issue 4135: full heat through the hold, an ember after the drop, and never off the profile's curve by more than one
+# unsent step plus one 15 Hz look.
 func _read_seam_clock(res: Dictionary, wreck: Dictionary, now: float) -> void:
+	var profile := BREAKUP.of(str(wreck["faction"]))
 	for m: ShaderMaterial in wreck["mats"]:
 		var birth := float(wreck["heat_births"].get(m, INF))
 		var heat := float(m.get_shader_parameter("heat"))
 		var age := now - birth
-		if age > 0.08 and age < 0.25 and heat > 0.8: res["seam_hot"] = true
-		if age >= 3.2:
-			if is_zero_approx(heat):
-				res["seam_cold"] = true
-				for hm: ShaderMaterial in wreck.get("scorch_mats", []):
-					if float(hm.get_shader_parameter("fx_scorch_heat")) > 0.0: res["scorch_after_seam"] = true
-			else:
-				res["seam_overrun"] = true
+		if age < 0.08: continue
+		if age < BREAKUP.HOLD_S and is_equal_approx(heat, 1.0): res["seam_hot"] = true
+		if age > BREAKUP.DROP_S + 0.1 and heat > 0.0 and heat <= float(profile["ember_level"]): res["seam_ember"] = true
+		var life := float(wreck["heat_life"].get(m, wreck["seam_life"]))
+		var low := BREAKUP.seam_heat(age, profile, life)
+		var high := BREAKUP.seam_heat(maxf(age - 1.0 / 15.0 - 0.03, 0.0), profile, life)
+		res["seam_off_curve"] = maxf(res["seam_off_curve"], maxf(low - heat, heat - high) - DEATH.HEAT_STEP)
 
 
 func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
@@ -503,7 +549,7 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	var slag: String = DEATH.SLAG
 	check(slag.contains("ALBEDO = section_colour") and slag.contains("heat_peak * pow(temperature, cool_pow) * seam * structure")
 		and slag.contains("1.0 - finish.w * 0.6") and not slag.contains("grain(") and not slag.contains("face_glow"),
-		"R466: the metal seam dims fast and deck and bulkhead bands break up the glow without filling the face")
+		"R466: the metal seam dims with its heat and deck and bulkhead bands break up the glow without filling the face")
 	# Headless can check the emission bound, not the rendered deck contrast. Read the shader's actual tuning defaults.
 	var settings := {}
 	var uniforms := RegEx.create_from_string("uniform float (heat_peak|cool_pow) = ([0-9.]+);")
@@ -513,10 +559,10 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	var cooling := float(settings.get("cool_pow", 0.0))
 	var env := Environment.new()
 	RENDER_LOOK.apply(env, null, null)
-	check(is_equal_approx(peak, 0.55) and is_equal_approx(cooling, 3.0)
+	check(is_equal_approx(peak, 0.55) and is_equal_approx(cooling, BREAKUP.COOL_POW)
 		and peak * float(RENDER_LOOK.FX_GAIN.values().max()) < env.glow_hdr_threshold
 		and slag.contains("min(hot * glow, vec3(heat_peak)) * fx_gain"),
-		"R466: metal seam emission stays below the battle glow threshold and falls to one eighth at half heat")
+		"R466: metal seam emission stays below the battle glow threshold and falls to a third at half heat (issue 4135)")
 	var paints := {}
 	for r in metal:
 		var fac: String = r["fac"]
@@ -527,12 +573,17 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 		var palette := LOOK.of(fac)
 		var pigment: Array = palette.interior.roles.scorched
 		check(r.get("cap_kind") == DEATH.CAP_METAL and paint.is_equal_approx(_rgb(pigment)), fac + ": cap uses its own interior pigment")
-		check(hot.is_equal_approx(_rgb(LOOK.of(fac).death.rim)) and cool.length() < hot.length() * 0.2
-			and cool.normalized().is_equal_approx(hot.normalized()), fac + ": the seam keeps its faction heat hue and dims as it cools")
-		check(r["seam_hot"] and r["seam_cold"] and not r["seam_overrun"] and r["scorch_after_seam"],
-			fac + ": seam is hot on release and cold by 3.2 s while the outer plating is still cooling")
+		# Issue 4135 (Ryan's pick 4A): hot in the faction's own light. Plain metal then ends in dull red; Eclipse stays violet.
+		var ember: Variant = BREAKUP.of(fac)["ember"]
+		var dull_red: bool = cool.x > cool.y * 5.0 and cool.x > cool.z * 5.0
+		check(hot.is_equal_approx(_rgb(LOOK.of(fac).death.rim)) and (cool.is_equal_approx(_rgb(ember)) and dull_red if ember is Color
+			else cool.length() < hot.length() * 0.2 and cool.normalized().is_equal_approx(hot.normalized())),
+			fac + ": the seam glows in its faction's light and cools to its own ember (%s)" % str(cool))
+		check(r["seam_hot"] and r["seam_ember"] and float(r["seam_off_curve"]) <= 0.001,
+			fac + ": the seam holds full heat %.1f s, then cools as an ember on the profile's curve (%.3f off)" % [BREAKUP.HOLD_S, float(r["seam_off_curve"])])
 	check(paints.size() == metal.size(), "2022: all four metal caps have distinct pigments")
-	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_cold"] and not glass["seam_overrun"],
+	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_ember"] and BREAKUP.of("glasswrights")["ember"] == null
+		and float(glass["seam_off_curve"]) <= 0.001,
 		"ithar: stored light fades without a metal rim. No free glint sprites.")
 	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
 	var glass_inside: Dictionary = LOOK.of("glasswrights")["interior"]
@@ -543,7 +594,7 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] > 0.0
 		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO *= backing ? 0.36 : 1.0"),
 		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
-	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],
+	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_ember"],
 		"chorus: ruptured caps keep flesh and no hot seam")
 	var organ: Vector3 = flesh.get("cap_albedo", Vector3.ZERO)
 	check(organ.is_equal_approx(_rgb(LOOK.of("chorus")["interior"]["roles"]["organ"])) and organ.x > organ.y and organ.y > organ.z

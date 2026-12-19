@@ -53,6 +53,7 @@ func _beat_streaks() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0, "death_story": "strain"})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.rng.seed = 2698
 	var sun = _ship(world, fx, "drum", "sunward", "Cruiser", 23.0)
 	var ash = _ship(world, fx, "patch", "hullbreakers", "Cruiser", 23.0)
@@ -87,6 +88,7 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": quality, "shake": 0.0, "death_story": story, "reduce_flashing": calm})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.kill_slowmo = false
 	var s = _ship(world, fx, "split", faction, cls, length)
 	if no_lip: s.set_meta("death_arch_force", arch)
@@ -247,6 +249,7 @@ func _run() -> void:
 	world_m.add_child(fx_m)
 	fx_m.manual = true
 	fx_m.setup({"quality": "high", "shake": 0.0})
+	fx_m.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var sm = _ship(world_m, fx_m, "melt_fr", "sunward", "Frigate")
 	DEATH.precompute(fx_m, sm)
 	await _advance(fx_m, 0.35)

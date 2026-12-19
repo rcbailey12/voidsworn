@@ -147,6 +147,7 @@ func _world(calm: bool, quality := "max") -> Array:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": quality, "reduce_flashing": calm, "shake": 0.0, "unit": 1.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.flash_area_logging = true
 	return [world, fx]
 

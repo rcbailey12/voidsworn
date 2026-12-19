@@ -165,6 +165,7 @@ func _world() -> Array:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.dstate["physics_on"] = true
 	return [world, fx]
 
@@ -517,6 +518,7 @@ func _real_tether(path: String, length: float, labelled: bool) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.dstate["physics_on"] = true
 	var scene := _glb(path)
 	check(scene != null, "%s: %s loads" % [tag, path.get_file()])

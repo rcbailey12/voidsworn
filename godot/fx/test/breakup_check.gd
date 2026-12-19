@@ -87,6 +87,7 @@ func _fx(world: Node3D, quality: String):
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": quality, "camera": cam, "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: these read a wreck that stays; _clear_fate covers the rest
 	return fx
 
 

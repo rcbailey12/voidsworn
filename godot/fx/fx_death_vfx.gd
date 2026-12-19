@@ -351,43 +351,61 @@ static func meridian_footprint(src, extent: float, floor_px: float, beat := 1.0,
 	return Vector3(size, floor_px * (0.84 if low else 1.0), cap)
 
 
-static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
-		beat: float, soft: bool, frame = null, anchor: Node3D = null, role := "seam_blast",
-		seam_index := 0, duration := 0.62, floor_px := 0.0, cooling := 1.0) -> MeshInstance3D:
-	var core_mod = load("res://fx/layers/core.gd")
-	var low: bool = String(fx.quality) == "low"
-	var b := clampf(beat, 0.22, 1.15)
-	var fp := sunward_seam_footprint(src, tier, b, low)
-	var world := fp.x
-	var px := fp.y
-	var cap := fp.z
-
-	var vel := Vector3.ZERO
+# One seam's blast card, sized and lit the same way for every faction (issue 4135): what it draws is the caller's asset,
+# card mode and tint. `fp` is seam_footprint's size in world units, its pixel floor and its hull cap.
+static func _seam_card_motion(src, anchor: Node3D) -> Vector3:
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
 		if dv is Vector3:
-			vel = dv * 0.5
-	var effective_soft := soft or bool(fx.reduce_flashing)
-	var power := 0.95 if effective_soft else 3.8
-	var mi := _spawn_card(fx, src, "death_sunward_core", p, at, minf(duration, 0.68), world, px,
-		"fx_death_sunward_seam_%d" % maxi(seam_index, 0), effective_soft, power, frame, vel, anchor,
-		"core", role, false, n, maxi(seam_index, 0), cap)
-	if mi != null:
-		mi.set_meta("death_core_tier", tier)
-		mi.set_meta("death_core_beat", beat)
-		var m := mi.material_override as ShaderMaterial
-		if m != null:
-			var tint: Color = load("res://fx/faction_look.gd").core("sunward")
-			m.set_shader_parameter("mode", float(core_mod.FLAME))
-			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
-			m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
-			# Issue 3887 (R3): a wreck secondary's card never draws under its own size (75 to 100 px, so never under the
-			# playbook's 75 px floor) at any view depth: the shader lifts it after the hull cap (floor_after_cap); the
-			# secondary's own cap (100 px) keeps it off the open rooms (issue 2966 r9)
-			m.set_shader_parameter("floor_after_cap", floor_px)
-		if is_instance_valid(src) and src.has_meta("death_secondary_cards") and floor_px > 0.0:
-			(src.get_meta("death_secondary_cards") as Array).append([at, px, world, cap, cooling, floor_px])
+			return dv * 0.5
+	return Vector3.ZERO
+
+
+static func _dress_seam_card(mi: MeshInstance3D, src, tier: String, beat: float, at: float, fp: Vector3,
+		floor_px: float, cooling: float, mode: float, tint: Color) -> MeshInstance3D:
+	if mi == null:
+		return null
+	mi.set_meta("death_core_tier", tier)
+	mi.set_meta("death_core_beat", beat)
+	var m := mi.material_override as ShaderMaterial
+	if m != null:
+		m.set_shader_parameter("mode", mode)
+		m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
+		m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
+		# Issue 3887 (R3): a wreck secondary's card never draws under its own size (75 to 100 px, so never under the
+		# playbook's 75 px floor) at any view depth: the shader lifts it after the hull cap (floor_after_cap); the
+		# secondary's own cap (100 px) keeps it off the open rooms (issue 2966 r9)
+		m.set_shader_parameter("floor_after_cap", floor_px)
+	if is_instance_valid(src) and src.has_meta("death_secondary_cards") and floor_px > 0.0:
+		(src.get_meta("death_secondary_cards") as Array).append([at, fp.y, fp.x, fp.z, cooling, floor_px])
 	return mi
+
+
+# Issue 4135: a blast on one opened seam, for any faction. `asset`, `mode` and `tint` come from breakup_profile.gd and
+# faction_look.gd. The card node is named after the asset's faction (fx_death_meridian_seam_1).
+static func emit_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String, beat: float, soft: bool,
+		frame, anchor: Node3D, role: String, seam_index: int, duration: float, floor_px: float, cooling: float,
+		asset: String, mode: float, tint: Color) -> MeshInstance3D:
+	var fp := sunward_seam_footprint(src, tier, beat, String(fx.quality) == "low")
+	var calm := soft or bool(fx.reduce_flashing)
+	var slot := maxi(seam_index, 0)
+	var mi := _spawn_card(fx, src, asset, p, at, minf(duration, 0.68), fp.x, fp.y,
+		"fx_death_%s_seam_%d" % [str(spec(asset).get("faction", "ship")), slot], calm, 0.95 if calm else 3.8, frame,
+		_seam_card_motion(src, anchor), anchor, "core", role, false, n, slot, fp.z)
+	return _dress_seam_card(mi, src, tier, beat, at, fp, floor_px, cooling, mode, tint)
+
+
+static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
+		beat: float, soft: bool, frame = null, anchor: Node3D = null, role := "seam_blast",
+		seam_index := 0, duration := 0.62, floor_px := 0.0, cooling := 1.0) -> MeshInstance3D:
+	var fp := sunward_seam_footprint(src, tier, beat, String(fx.quality) == "low")
+	var calm := soft or bool(fx.reduce_flashing)
+	var slot := maxi(seam_index, 0)
+	var mi := _spawn_card(fx, src, "death_sunward_core", p, at, minf(duration, 0.68), fp.x, fp.y,
+		"fx_death_sunward_seam_%d" % slot, calm, 0.95 if calm else 3.8, frame,
+		_seam_card_motion(src, anchor), anchor, "core", role, false, n, slot, fp.z)
+	return _dress_seam_card(mi, src, tier, beat, at, fp, floor_px, cooling, float(load("res://fx/layers/core.gd").FLAME),
+		load("res://fx/faction_look.gd").core("sunward"))
 
 
 static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, extent: float,

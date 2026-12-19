@@ -23,6 +23,7 @@ func _run() -> void:
 		world.add_child(fx)
 		fx.manual = true
 		fx.setup({"death_story": "off", "quality": quality, "shake": 0.0})
+		fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 		var probe_mat := preload("res://fx/fx_death.gd").flipbook_material(fx, "flash")
 		check(probe_mat.get_shader_parameter("atlas") is Texture2D, "baked atlas is imported")
 		var r := Node3D.new()

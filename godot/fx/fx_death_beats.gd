@@ -673,7 +673,7 @@ static func _roll_vent(fx, s) -> void:
 # A scuttled hull vents through its airlocks along the mid hull, one after another.
 static func _airlock(fx, s, ref: WeakRef, j: int) -> void:
 	var node := ref.get_ref() as Node3D
-	if not is_instance_valid(node):
+	if not _death().piece_open(fx, node):
 		return
 	var h = s.hull
 	var x: float = h.box.position.x + h.L * (0.35 + 0.1 * j)
@@ -716,7 +716,7 @@ static func _corridors(fx, s, ref: WeakRef) -> void:
 			var fade := 1.0 - 0.5 * t / last   # each stutter dims as the light dies (rule 2)
 			fx.later(fx.now + t, func l_corridor() -> void:
 				var nd := ref.get_ref() as Node3D
-				if is_instance_valid(nd):
+				if _death().piece_open(fx, nd):
 					piece(fx, null, "corridor_blink", POP_KIND, nd.global_transform * lp, nd.global_basis * ln, fx.now,
 						h.L * 0.016, on, col, 0.9 * fade, Vector3.ZERO, 0.0)
 					burn(fx, 1))
@@ -726,7 +726,7 @@ static func _corridors(fx, s, ref: WeakRef) -> void:
 
 static func _beacon(fx, s, ref: WeakRef) -> void:
 	var node := ref.get_ref() as Node3D
-	if not is_instance_valid(node):
+	if not _death().piece_open(fx, node):
 		return
 	var h = s.hull
 	var top: Dictionary = h.ray(h.c + Vector3.UP * (h.H + h.L * 0.2), Vector3.DOWN)
@@ -770,6 +770,8 @@ static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
 # ---------------------------------------------------------------- the break
 
 # Called by fx_death._break_up_inner once the wreck exists. center: where the hull broke (world).
+# Issue 4135: every beat below that rides a wreck piece asks piece_open first, so none starts on a piece that is gone, or
+# on a frigate, destroyer or riser wreck that is already dissolving (fx_death.gd, "wrecks that stay and wrecks that go").
 static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, xf: Transform3D) -> void:
 	if _death().melting(s):
 		return   # R398, as on_death
@@ -856,7 +858,7 @@ static func _embers(fx, s, nodes: Array, T: float) -> void:
 		var slot := j
 		fx.later(T + float(times[j]), func l_ember() -> void:
 			var nd := ref.get_ref() as Node3D
-			if not is_instance_valid(nd): return
+			if not _death().piece_open(fx, nd): return
 			var sites := face_sites(nd)
 			if sites.is_empty(): return
 			var dt := since_split(fx, s)
@@ -912,7 +914,7 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 		fx.later(T + t, func l_cookoff() -> void:
 			if nodes.is_empty(): return
 			var nd = nodes[posmod(int(t * 10.0), nodes.size())]
-			if not is_instance_valid(nd): return
+			if not _death().piece_open(fx, nd): return
 			var core = load("res://fx/layers/core.gd")
 			var anchor: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			# The smoke guard measures this detached burst against the moving piece, not the old ship.
@@ -1102,7 +1104,7 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 		var axis: Vector3 = fx.rdir()
 		fx.later(T + 1.2 + j * 1.3 + fx.rng.randf() * 0.4, func l_twitch() -> void:
 			var nd := ref.get_ref() as Node3D
-			if not is_instance_valid(nd): return
+			if not _death().piece_open(fx, nd): return
 			# issue 3887 (rule 2): each later twitch is weaker, its jerk and its wet jet stepping down as the body dies
 			var kk := 0.5 + 0.5 * late(since_split(fx, s))
 			# eased over about 0.25 s (Neon on PR 1666): a slow organic spasm, never a one-frame snap
@@ -1143,7 +1145,7 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 		var at := T + lerpf(AFTER_FROM, AFTER_TO, (float(j) + fx.rng.randf() * 0.8) / float(n))
 		fx.later(at, func l_after() -> void:
 			var nd := ref.get_ref() as Node3D
-			if not is_instance_valid(nd): return
+			if not _death().piece_open(fx, nd): return
 			var sites := face_sites(nd)
 			var p: Vector3 = sites[j % sites.size()] if not sites.is_empty() else nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			var L: float = s.hull.L
