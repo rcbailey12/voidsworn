@@ -27,9 +27,10 @@ extends Control
 
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
+signal weapon_toggled(wi: int) # issue 4128: clicking a weapon row toggles that gun in/out of the aimed volley
 signal hover_tip(bb: String, at: Vector2)
 signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is pinned
-signal confirm_requested()     # issue 4073: the Fire button commits the plan (hud.gd sends the battle's "confirm")
+signal confirm_requested()     # legacy signal kept for API stability; primary Fire lives in bottom-right Orders deck
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
@@ -95,6 +96,7 @@ var meters: Array[Dictionary] = []
 var warns: Array[Vector2] = []
 var forecast := {}
 
+const CARD_W := 468.0        # design px: fits cleanly beside bottom-right Orders deck at 1.0x and 1.3x
 const ROW_H := 26.0          # design px: a weapon row, the volley row and the returns row
 const FIG := 20.0            # design px: a decision figure in the right-hand column (post-volley, hit chance, volley)
 const WELL_SH_BAND := 46.0   # design px: issue 4030 R3, the frame's top band for the shield curve and its SH pill
@@ -108,6 +110,9 @@ const SURE_HIT := 100        # a hit chance that makes an outcome certain; the r
 # hover readout keep off it with the target ship's priority, so the plan you are making and the ship you are reading both
 # stay in view; when nothing clears everything at a large UI scale, a HUD panel gives way first.
 var keep_spot := Rect2()
+# Issue 4128 (#007): bottom-deck anchor rects supplied by hud.gd so the target card docks cleanly beside Orders.
+var dock_orders_rect := Rect2()
+var dock_ship_rect := Rect2()
 
 
 func _init() -> void:
@@ -273,6 +278,13 @@ func is_pinned() -> bool:
 	return pinned_id != "" and not pinned_data.is_empty()
 
 
+func has_fire_plan() -> bool:
+	if not is_pinned() or str(pinned_data.get("side", "")) != "enemy":
+		return false
+	var fire: Variant = pinned_data.get("fire", {})
+	return fire is Dictionary and str((fire as Dictionary).get("verb", "")) != ""
+
+
 func is_pointer_over_card() -> bool:
 	return _pointer_over_card and pinned_card != null and pinned_card.visible
 
@@ -329,7 +341,9 @@ func place(blockers: Array, viewport_size: Vector2) -> void:
 	var area := Rect2(Vector2(margin, margin), viewport_size - Vector2(margin * 2.0, margin * 2.0))
 	var taken: Array = blockers.duplicate()
 	if pinned_card != null and pinned_card.visible:
-		var pr := _place_rect(pinned_card.size, pinned_anchor, pinned_ship_rect, area, taken, gap, true)
+		var pr := _docked_pinned_rect(pinned_card.size, area, taken, gap)
+		if not pr.has_area():
+			pr = _place_rect(pinned_card.size, pinned_anchor, pinned_ship_rect, area, taken, gap, true)
 		pinned_card.position = pr.position.round()
 		taken.append(Rect2(pinned_card.position, pinned_card.size))
 		_update_leader_endpoints(Rect2(pinned_card.position, pinned_card.size), pinned_anchor, pinned_ship_rect)
@@ -340,6 +354,38 @@ func place(blockers: Array, viewport_size: Vector2) -> void:
 		var hr := _place_rect(hover_pill.size, hover_anchor, hovered_ship_rect, area, taken, gap, false)
 		hover_pill.position = hr.position.round()
 	queue_redraw()
+
+
+# Issue 4128 (#007): dock the pinned target breakdown cleanly beside the bottom-right Orders deck (aligned to the
+# bottom baseline) so the target info and the single Fire CTA sit side-by-side without dodging across the center board.
+# Falls back to Rect2() (smart _place_rect) only when obstructed by the target ship, planned spot, or tight viewport.
+func _docked_pinned_rect(sz: Vector2, area: Rect2, taken: Array, _gap: float) -> Rect2:
+	if not dock_orders_rect.has_area():
+		return Rect2()
+	var dgap := px(10)
+	var by := floorf(dock_orders_rect.end.y - sz.y)
+	var cands: Array[Vector2] = [
+		Vector2(floorf(dock_orders_rect.position.x - dgap - sz.x), by),
+	]
+	if dock_ship_rect.has_area():
+		var mid_x := floorf((dock_ship_rect.end.x + dock_orders_rect.position.x - sz.x) * 0.5)
+		cands.append(Vector2(mid_x, by))
+	for raw_p: Vector2 in cands:
+		var r := Rect2(raw_p, sz)
+		if not area.encloses(r):
+			continue
+		if pinned_ship_rect.has_area() and r.intersects(pinned_ship_rect):
+			continue
+		if keep_spot.has_area() and r.intersects(keep_spot):
+			continue
+		var blocked := false
+		for b: Rect2 in taken:
+			if r.intersects(b.grow(-2.0)):
+				blocked = true
+				break
+		if not blocked:
+			return r
+	return Rect2()
 
 
 func _effective_ship_keepout(anchor: Vector2, ship_box: Rect2, prefer_right: bool) -> Rect2:
@@ -1040,27 +1086,35 @@ func _layout_pinned_card() -> void:
 	if pinned_data.is_empty():
 		return
 	var pad := px(12)
-	var w := px(520)
+	var w := px(CARD_W)
 	var inner_w := w - pad * 2.0
 	var y := pad
 
 	# --- Header Row: Name (left) | Close button (far right)
 	var close_sz := px(32)
 	close_rect = Rect2(w - pad - close_sz, y + px(2), close_sz, close_sz)
-	hits.append({"r": close_rect, "act": "close", "arg": pinned_id,
-		"tip": "Close the card (X, Esc or a click on empty space). Any aim stays in the plan."})
+	var close_tip := "Close the card and clear its aim (X, Esc or quick right-click)." if has_fire_plan() \
+		else "Close the card (X, Esc or quick right-click)."
+	hits.append({"r": close_rect, "act": "close", "arg": pinned_id, "tip": close_tip})
 
-	var stats_right := close_rect.position.x - px(26)
 	var hp := float(pinned_data.get("hp", 0))
 	var mx := maxf(1.0, float(pinned_data.get("maxHp", 1)))
 	var sh_max := float(pinned_data.get("shMax", 0))
-	var name_w := maxf(px(120), stats_right - pad - px(10))
-	var nm := str(pinned_data.get("name", "")).to_upper()
-	var name_fs := 30.0
-	while name_fs > 26.0 and _width(nm, f_name, name_fs) > name_w:
-		name_fs -= 1.0
+	var name_w := maxf(px(120), close_rect.position.x - pad - px(10))
+	var raw_nm := str(pinned_data.get("name", ""))
+	var nm := raw_nm.to_upper()
 	var name_col := HUNTER if bool(pinned_data.get("hunter", false)) else TEXT
-	_add_item(pad, y, _trim(nm, f_name, name_fs, name_w), f_name, name_fs, name_col, "name")
+	var name_fs := 30.0
+	while name_fs > 28.0 and _width(nm, f_name, name_fs) > name_w:
+		name_fs -= 1.0
+	if _width(nm, f_name, name_fs) <= name_w:
+		_add_item(pad, y, nm, f_name, name_fs, name_col, "name")
+	else:
+		var med_fs := 21.0
+		while med_fs > 17.0 and _width(raw_nm, f_med, med_fs) > name_w:
+			med_fs -= 1.0
+		var ny_med := y + roundf((px(36) - _text_h(f_med, med_fs)) * 0.5)
+		_add_item(pad, ny_med, _trim(raw_nm, f_med, med_fs, name_w), f_med, med_fs, name_col, "name")
 	hits.append({"r": Rect2(pad, y, name_w, px(38)), "act": "", "arg": null, "tip": _header_tip()})
 
 	y += px(46)
@@ -1229,25 +1283,44 @@ func _layout_pinned_card() -> void:
 		_add_item(pad, y + px(2), _trim(burn_line, f_med, 17.0, inner_w), f_med, 17.0, TEXT2)
 		y += ceilf(_text_h(f_med, 17.0)) + px(4)
 
-	# --- Weapon rows: only the guns that can fire (issue 4030 R3: no "+N out of arc" line; each idle gun's reason is in the
-	# volley tip). A gun that beats a defence this ship has shows its trait icon by its name; the words are the icon's tip.
+	# --- Weapon rows: bearing guns plus any bearing gun toggled out of the current volley (issue 4128).
+	# Clicking a bearing or excluded weapon row toggles it in or out of the aimed volley.
 	var wodds: Array = pinned_data.get("weapon_odds", [])
 	var row_h := px(ROW_H)
 	var pct_right := pad + inner_w
 	var idle := PackedStringArray()
+	var can_toggle := is_enemy and has_fire_plan() and burn_line == ""
 	var ready_rows := 0
+	var shown_rows := 0
 	for wo: Dictionary in wodds:
-		if bool(wo.get("ready_fire", int(wo.get("hit", -1)) >= 0)):
+		var is_ready := bool(wo.get("ready_fire", int(wo.get("hit", -1)) >= 0))
+		var is_excl := can_toggle and bool(wo.get("excluded", false))
+		if is_ready:
 			ready_rows += 1
-	if ready_rows > 0:
+		if is_ready or is_excl:
+			shown_rows += 1
+	if shown_rows > 0:
 		y = _add_rule(y)
 	var icon_sz := px(T3.MARK_SIZE)
 	for wo: Dictionary in wodds:
 		var wlabel := str(wo.get("name", ""))
 		var arc := str(wo.get("arc", ""))
 		var arc_tip := ("\nArc: %s." % arc) if arc != "" else ""
-		if not bool(wo.get("ready_fire", int(wo.get("hit", -1)) >= 0)):
+		var wi := int(wo.get("i", -1))
+		var is_ready := bool(wo.get("ready_fire", int(wo.get("hit", -1)) >= 0))
+		var is_excl := can_toggle and bool(wo.get("excluded", false))
+		if not is_ready and not is_excl:
 			idle.append("%s: %s.%s" % [wlabel, str(wo.get("reason", "Cannot fire")), arc_tip])
+			continue
+		if is_excl:
+			var ny_off := y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5)
+			var off_w := _width("OFF", f_med, 17.0)
+			var name_room_off := maxf(px(120), inner_w - off_w - px(20))
+			_add_item(pad, ny_off, _trim(wlabel, f_med, 17.0, name_room_off), f_med, 17.0, TEXT2, "weapon_off")
+			_add_right(pct_right, ny_off, "OFF", f_med, 17.0, TEXT2, "weapon_off")
+			hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "toggle_weapon", "arg": wi,
+				"tip": "%s: removed from this volley.\nClick to add back to volley.%s" % [wlabel, arc_tip]})
+			y += row_h
 			continue
 		var hit_v := int(wo.get("hit", 0))
 		var pct_str := "%d%%" % hit_v
@@ -1271,7 +1344,9 @@ func _layout_pinned_card() -> void:
 		var why_txt := str(wo.get("why", ""))
 		if why_txt != "":
 			tip_w += "\n" + why_txt
-		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": tip_w + arc_tip})
+		if can_toggle and wi >= 0:
+			tip_w += "\nClick to remove from volley."
+		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "toggle_weapon" if (can_toggle and wi >= 0) else "", "arg": wi, "tip": tip_w + arc_tip})
 		var ix := pad + nw + px(10)
 		for tr: Dictionary in traits:
 			var ir := Rect2(roundf(ix), roundf(y + (row_h - icon_sz) * 0.5), icon_sz, icon_sz)
@@ -1334,49 +1409,9 @@ func _layout_pinned_card() -> void:
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg + ("\n" + "\n".join(idle) if not idle.is_empty() else "")})
 		y = _los_bar_rect.end.y + px(4)
 
-	# --- Issue 4073: the Fire button, only while this ship is aimed in your plan on your turn (battle.gd _fire_cta). The
-	# deck's filled ember go button and Enter keycap, so the card and the deck commit the same way.
-	var fire: Dictionary = pinned_data.get("fire", {})
-	if is_enemy and str(fire.get("verb", "")) != "":
-		y += px(10)
-		fire_rect = Rect2(pad, y, inner_w, px(Ledger.ACTION_H))
-		_layout_fire(str(fire.verb), str(fire.get("tip", "")))
-		y = fire_rect.end.y
-
-	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): no close-how-to footer. The X
-	# button shows how to close; its tip names Esc and empty space.
+	# Issue 4128 (#007): one primary Fire Confirm CTA per screen lives in the bottom-right Orders deck (ledger.gd).
+	# The target card stays a clean, docked target breakdown + called-shot + weapon-toggle panel with zero duplicate Fire button.
 	pinned_card.size = Vector2(w, ceilf(y + pad))
-
-
-# Issue 4073: match the deck's optical centring and keep Enter clear of the action.
-func _layout_fire(verb_raw: String, tip: String) -> void:
-	var r := fire_rect
-	var confirm_key := KeyBindings.keycap_for(&"vs_confirm")
-	var key_txt: String = T3.KEYCAP_TEXT.get(confirm_key, confirm_key)
-	var key_tw := _width(key_txt, f_num, 17.0)
-	var cap_w := maxf(px(Ledger.KEYCAP_H), key_tw + px(Ledger.KEYCAP_PAD) * 2.0)
-	var left := r.position.x + px(Ledger.BTN_PAD)
-	var right := r.end.x - px(Ledger.BTN_PAD)
-	# Issue 4077: the room ends a gap short of the keycap's drawn (rounded) left edge, as on the deck
-	var room := roundf(right - cap_w) - px(Ledger.ICON_GAP) - left
-	var fit := Ledger.fit_action(verb_raw.to_upper(), room, f_name, k)
-	var fs := float(fit.fs)
-	var verb := _trim(fit.t, f_name, fs, room)
-	var lw := _width(verb, f_name, fs)
-	var cy := r.position.y + (r.size.y - px(Ledger.SHADOW)) * 0.5
-	var asc := f_name.get_ascent(_fpx(fs))
-	var ly := roundf(cy + px(fs) * Ledger.CAP_NAME * 0.5 - asc)
-	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(left + room - lw)))
-	_add_item(lx, ly, verb, f_name, fs, GS.ON_EMBER, "fire", EMBER)
-	# the keycap: its face centres on the key's capitals, the key's baseline on the verb's optical line
-	var baseline := roundf(cy + px(17) * 0.38)
-	var cap_h := px(Ledger.KEYCAP_H)
-	var face_h := cap_h - px(3)
-	var cap_mid := baseline - px(17) * 0.38
-	fire_key_rect = Rect2(roundf(right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
-	var k_asc := f_num.get_ascent(_fpx(17))
-	_add_item(roundf(fire_key_rect.get_center().x - key_tw * 0.5), baseline - k_asc, key_txt, f_num, 17.0, TEXT2, "fire_key")
-	hits.append({"r": r, "act": "fire", "arg": null, "tip": tip if tip != "" else "%s (%s)" % [verb_raw, confirm_key]})
 
 
 # Issue 4030 R2: a thin rule between the card's blocks (state, guns, outcome), with even room above and below.
@@ -1444,11 +1479,9 @@ func _draw_pinned_card() -> void:
 			var ws := px(18)
 			pinned_card.draw_texture_rect(warn_ic, Rect2(_los_bar_rect.position.x + px(8), _los_bar_rect.position.y + roundf((_los_bar_rect.size.y - ws) * 0.5), ws, ws), false, TEXT)
 
-	# Issue 4073: the Fire button, the deck's filled ember go button, with its Enter keycap.
-	if fire_rect.has_area():
-		var state := "pressed" if _pressed_act == "fire" else ("hover" if hovered == "fire" else "normal")
-		pinned_card.draw_style_box(T3.cmd_box("ember", state, k), fire_rect)
-		pinned_card.draw_style_box(T3.keycap_box(k), fire_key_rect)
+	# Subtle row hover cue on clickable weapon toggle rows.
+	if _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "toggle_weapon":
+		pinned_card.draw_rect(Rect2(hits[_hover_hit].r), Color(TEXT, 0.08), true)
 
 	# Section label and HP inset plates (strictly inside hull outline when needed) + all text items.
 	for it in items:
@@ -1616,8 +1649,8 @@ func _on_pinned_gui_input(ev: InputEvent) -> void:
 					close_requested.emit(closed_id)
 				elif act == "called":
 					called_selected.emit(str(h.get("arg", "")))
-				elif act == "fire":
-					confirm_requested.emit()   # issue 4073: the battle commits the plan, as Enter does
+				elif act == "toggle_weapon":
+					weapon_toggled.emit(int(h.get("arg", -1)))
 		else:
 			_pressed_act = ""
 			pinned_card.queue_redraw()

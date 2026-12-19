@@ -136,20 +136,15 @@ func _fire(verb: String) -> Dictionary:
 func _check_card(h) -> void:
 	var tc = h.target_card
 	var acts: Array = []
-	h.action.connect(func(n: String, _a: Variant) -> void: acts.append(n))
+	h.action.connect(func(n: String, a: Variant) -> void: acts.append([n, a]))
 	for kk in [0.9, 1.0, 1.15, 1.3]:
 		tc.set_scale_k(kk)
-		for verb in ["Fire", "Fire the Oath Lance", "Fire 2 guns", "Fire 6 guns", "Move and fire", "Turn and fire", "Burn and fire"]:
+		# Issue 4128 (#007): target_card never renders a duplicate floating Fire button (one primary Fire lives in Orders deck).
+		for verb in ["Fire", "Fire Oath Lance", "Fire 2 guns", "Fire 6 guns", "Move and fire", "Turn and fire", "Burn and fire"]:
 			var tag := "card k=%.2f %s" % [kk, verb]
 			tc.set_pinned_ship(_card(_fire(verb)), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 			await _frames(1)
-			_card_layout_ok(tc, tag, verb.to_upper())
-		var long_verb := "Fire the Heavy Plasma Siege Lance Mark Two Extended Battery"
-		tc.set_pinned_ship(_card(_fire(long_verb)), Vector2(1100, 400))
-		await _frames(1)
-		_card_layout_ok(tc, "card k=%.2f long weapon" % kk, "FIRE 1 GUN")
-		check(tc.hits.any(func(hit): return hit.act == "fire" and long_verb in hit.tip),
-			"card k=%.2f: the full weapon name remains in the Fire tip" % kk)
+			_card_layout_ok(tc, tag, true)
 		# the called-shot cue: with no section called a quiet line in the frame says the hull is already the aim
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns")), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
@@ -165,65 +160,52 @@ func _check_card(h) -> void:
 			"card k=%.2f: no section called, one quiet cue in the frame (%s) says the whole hull is the aim and calling is optional" % [
 				kk, str(cue[0].t) if not cue.is_empty() else "none"])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
-		check(called_hits.size() == 3 and called_hits.all(func(x): return not Rect2(x.r).intersects(tc.fire_rect)),
-			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette, clear of the Fire button" % kk)
+		check(called_hits.size() == 3, "card k=%.2f: PROW, MID and ENG stay clickable on the silhouette" % kk)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
 		check(not tc.items.any(func(it): return str(it.role) == "call_cue") and not tc.call_cue_rect.has_area()
-			and tc.crit_badge.has_area() and tc.fire_rect.has_area(),
-			"card k=%.2f: a called section drops the cue for its crit badge; Fire stays" % kk)
-		# hidden: an enemy not aimed, a friendly ship, an aimed card with no fire data
+			and tc.crit_badge.has_area() and tc.has_fire_plan() and not tc.fire_rect.has_area(),
+			"card k=%.2f: a called section drops the cue for its crit badge; plan stays active with no duplicate card Fire" % kk)
+		# hidden: an enemy not aimed, a friendly ship, an out-of-range enemy have has_fire_plan() == false and no fire_rect
 		for hid in [[_card({}), "an enemy not aimed"], [_card(_fire("Fire"), false, "", "player"), "a friendly ship"],
 				[_card({}, false), "an out-of-range enemy"]]:
 			tc.set_pinned_ship(hid[0], Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 			await _frames(1)
-			check(not tc.fire_rect.has_area() and not tc.fire_key_rect.has_area()
+			check(not tc.has_fire_plan() and not tc.fire_rect.has_area() and not tc.fire_key_rect.has_area()
 				and not tc.items.any(func(it): return str(it.role) in ["fire", "fire_key"])
 				and not tc.hits.any(func(x): return str(x.act) == "fire"),
-				"card k=%.2f: no Fire button on %s" % [kk, hid[1]])
-	# a press on Fire sends the battle's confirm, once; a section click still sends its called shot
+				"card k=%.2f: no Fire plan on %s" % [kk, hid[1]])
+	# Clicking a bearing weapon row emits toggle_weapon; clicking PROW emits called shot.
 	tc.set_scale_k(1.0)
 	tc.set_pinned_ship(_card(_fire("Fire 2 guns")), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	acts.clear()
-	var c: Vector2 = tc.fire_rect.get_center()
-	tc._on_pinned_gui_input(_click(c, true))
-	tc._on_pinned_gui_input(_click(c, false))
+	var whits: Array = tc.hits.filter(func(x): return str(x.act) == "toggle_weapon")
+	check(whits.size() == 2, "card: bearing weapon rows expose toggle_weapon hit regions")
+	if not whits.is_empty():
+		var wc: Vector2 = Rect2(whits[0].r).get_center()
+		tc._on_pinned_gui_input(_click(wc, true))
+		tc._on_pinned_gui_input(_click(wc, false))
+		var mm := InputEventMouseMotion.new()
+		mm.position = wc
+		tc._on_pinned_gui_input(mm)
+		check(tc.pinned_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND,
+			"card: clickable weapon toggle row shows pointing hand on hover")
 	var sec_r: Rect2 = tc.section_rects.get("prow", Rect2())
 	tc._on_pinned_gui_input(_click(sec_r.get_center(), true))
 	tc._on_pinned_gui_input(_click(sec_r.get_center(), false))
-	check(acts == ["confirm", "called"], "card: a Fire press sends the battle's confirm once, a PROW click its called shot (%s)" % str(acts))
-	var mm := InputEventMouseMotion.new()
-	mm.position = c
-	tc._on_pinned_gui_input(mm)
-	check(tc.pinned_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND,
-		"card: the Fire button shows the pointing hand on hover")
+	check(acts == [["toggle_weapon", 0], ["called", "prow"]],
+		"card: weapon click sends toggle_weapon 0 and PROW click sends called prow (%s)" % str(acts))
 	check(not str(tc.hits.filter(func(x): return str(x.act) == "close")[0].tip).contains("click ship again"),
 		"card: the X's tip no longer promises a second click closes (it fires an aimed ship)")
 	tc.unpin()
 
 
-func _card_layout_ok(tc, tag: String, want: String) -> void:
-	var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
-	var lab: Array = tc.items.filter(func(it): return str(it.role) == "fire")
-	var key: Array = tc.items.filter(func(it): return str(it.role) == "fire_key")
-	var others: Array = tc.items.filter(func(it): return not str(it.role) in ["fire", "fire_key"])
-	var lowest := 0.0
-	for it in others:
-		lowest = maxf(lowest, _rect(it).end.y)
-	check(tc.fire_rect.has_area() and card_r.encloses(tc.fire_rect) and tc.fire_rect.position.y >= lowest
-		and tc.fire_rect.end.y <= card_r.end.y - tc.px(8),
-		"%s: the Fire button sits inside the card, under every other row" % tag)
-	check(lab.size() == 1 and str(lab[0].t) == want and not str(lab[0].t).ends_with("...") and float(lab[0].size) >= HUD.Ledger.ACTION_FS_MIN
-		and str(lab[0].face) == "BigShoulders" and lab[0].col == GS.ON_EMBER and tc.fire_rect.encloses(_rect(lab[0])),
-		"%s: the button says %s whole on the ember face (%s at %.0f px)" % [tag, want, str(lab[0].t) if not lab.is_empty() else "none",
-			float(lab[0].size) if not lab.is_empty() else 0.0])
-	check(key.size() == 1 and str(key[0].t) == "Enter" and tc.fire_key_rect.has_area() and tc.fire_rect.encloses(tc.fire_key_rect)
-		and tc.fire_key_rect.grow(1.0).encloses(_rect(key[0])) and (lab.is_empty() or not _rect(lab[0]).intersects(tc.fire_key_rect)),
-		"%s: its Enter keycap sits on the button, clear of the verb" % tag)
-	var fire_hits: Array = tc.hits.filter(func(x): return str(x.act) == "fire")
-	check(fire_hits.size() == 1 and Rect2(fire_hits[0].r) == tc.fire_rect and str(fire_hits[0].tip).contains("Enter"),
-		"%s: one Fire hit covers the button, its tip names Enter and the second click" % tag)
+func _card_layout_ok(tc, tag: String, aimed: bool) -> void:
+	check(tc.has_fire_plan() == aimed and not tc.fire_rect.has_area() and not tc.fire_key_rect.has_area()
+		and not tc.items.any(func(it): return str(it.role) in ["fire", "fire_key"])
+		and not tc.hits.any(func(x): return str(x.act) == "fire"),
+		"%s: target_card stays clean with zero duplicate floating Fire button (has_fire_plan=%s)" % [tag, str(tc.has_fire_plan())])
 	var min_fs := 999.0
 	var min_c := 99.0
 	for it in tc.items:
@@ -309,8 +291,8 @@ func _check_deck_verbs(h) -> void:
 	var cases := [
 		["Move here (Enter)", true, {}, ["MOVE HERE"]],
 		["Turn here (Enter)", true, {}, ["TURN HERE"]],
-		["Fire the Oath lance (Enter)", true, one_gun, ["FIRE THE OATH LANCE"]],
-		["Fire the Heavy Plasma Siege Lance Mark Two (Enter)", true, long_gun, ["FIRE THE HEAVY PLASMA SIEGE LANCE MARK TWO", "FIRE 1 GUN"]],
+		["Fire Oath lance (Enter)", true, one_gun, ["FIRE OATH LANCE"]],
+		["Fire Heavy Plasma Siege Lance Mark Two (Enter)", true, long_gun, ["FIRE HEAVY PLASMA SIEGE LANCE MARK TWO", "FIRE 1 GUN"]],
 		["Fire 2 guns (Enter)", true, {}, ["FIRE 2 GUNS"]],
 		["Move and fire (Enter)", true, {}, ["MOVE AND FIRE"]],
 		["Turn and fire (Enter)", true, {}, ["TURN AND FIRE"]],
@@ -335,7 +317,7 @@ func _check_deck_verbs(h) -> void:
 				var key: Array = items.filter(func(it): return str(it.role) == "key" and str(it.t) == "Enter" and ar.grow(1.0).encloses(_rect(it)))
 				var planned: bool = bool(cs[1])
 				check(lab.size() == 1 and str(lab[0].t) in cs[3] and not str(lab[0].t).ends_with("...")
-					and lab[0].col == (GS.ON_EMBER if planned else GS.MAP_EMBER) and ar.encloses(_rect(lab[0])) and float(lab[0].size) >= 22.0,
+					and lab[0].col == (GS.ON_EMBER if planned else GS.MAP_EMBER) and ar.encloses(_rect(lab[0])) and float(lab[0].size) >= HUD.Ledger.ACTION_FS_MIN,
 					"%s: the commit says its own verb whole (%s, %.0f px)" % [tag, str(lab[0].t) if not lab.is_empty() else "none",
 						float(lab[0].size) if not lab.is_empty() else 0.0])
 				check(key.size() == 1 and (lab.is_empty() or not _rect(lab[0]).intersects(_rect(key[0]))),
@@ -477,11 +459,10 @@ func _check_split_verb(b, shooter: Dictionary, first: Dictionary, second: Dictio
 		var tc = b.hud.target_card
 		b.hud.ledger.ensure_layout()
 		check(tc.pinned_id == foe.id and tc.pinned_data.bearing == 1
-			and tc.items.any(func(it): return it.role == "fire" and it.t == "FIRE 2 GUNS")
+			and not tc.fire_rect.has_area() and tc.has_fire_plan()
 			and b.hud.ledger.items.any(func(it): return it.role == "action" and it.t == "FIRE 2 GUNS")
 			and b.aims == picks and JSON.stringify(b.api.view()) == before,
-			"live split: pinning either target keeps both picks and both buttons say FIRE 2 GUNS (%s)" % foe.id)
-	b._on_key(KEY_ESCAPE)
+			"live split: pinning either target keeps both picks and consolidated Orders CTA says FIRE 2 GUNS (%s)" % foe.id)
 	b._on_key(KEY_ESCAPE)
 	await _wait_idle(b, 5000)
 
@@ -578,13 +559,12 @@ func _check_live() -> void:
 		var bcta: Dictionary = b._fire_cta(burn_id)
 		b.hud.ledger.ensure_layout()
 		check(b.atk != null and b.target == burn_id and str(bcta.get("verb", "")) == "Burn and fire"
-			and b.hud.target_card.items.any(func(it): return str(it.role) == "fire" and str(it.t) == "BURN AND FIRE")
+			and not b.hud.target_card.fire_rect.has_area() and b.hud.target_card.has_fire_plan()
 			and str(b.hud.ledger._action().get("label", "")) == "Burn and fire" and b._hover_ship_info(burn_id).get("verb", "") == "Fire",
-			"live burn: the Burn and fire target's card says BURN AND FIRE, the deck BURN AND FIRE, and its click verb Fire")
-		b._on_key(KEY_ESCAPE)
+			"live burn: the Burn and fire target docks cleanly with consolidated deck BURN AND FIRE and click verb Fire")
 		b._on_key(KEY_ESCAPE)
 		await _wait_idle(b, 5000)
-		check(b.atk == null and b.target == "" and b.aims.is_empty() and not b.hud.is_target_pinned(), "live burn: Esc twice clears it")
+		check(b.atk == null and b.target == "" and b.aims.is_empty() and not b.hud.is_target_pinned(), "live burn: single Esc cleanly clears it")
 
 	# c. The armed-gun prompt over a planned move, without Teaching tips: arm a gun after planning, see the prompt; Esc drops
 	# the plan and keeps the gun armed (the prompt stays), the next Esc disarms it (the prompt goes).
@@ -656,23 +636,24 @@ func _check_live() -> void:
 	var guns := 0
 	for a in b.aims:
 		guns += (a["guns"] as Array).size()
-	var want := "Fire the " + str(b.VU[sid].weapons[b.aims[0].guns[0]].name) if guns == 1 else "Fire %d guns" % guns
+	var want := "Fire " + str(b.VU[sid].weapons[b.aims[0].guns[0]].name) if guns == 1 else "Fire %d guns" % guns
 	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.is_target_pinned() and str(cta.get("verb", "")) == want
 		and str((b._target_info(foe_id).get("fire", {}) as Dictionary).get("verb", "")) == want,
-		"live fire: the first click aims and pins, and the card's Fire button reads %s (%s)" % [want, str(cta.get("verb", ""))])
-	check(b.hud.target_card.fire_rect.has_area() and b.hud.target_card.items.any(func(it): return str(it.role) == "fire" and str(it.t) == want.to_upper()),
-		"live fire: the pinned card draws the Fire button")
+		"live fire: the first click aims and pins, and the plan verb reads %s (%s)" % [want, str(cta.get("verb", ""))])
+	check(not b.hud.target_card.fire_rect.has_area() and b.hud.target_card.has_fire_plan(),
+		"live fire: target card never duplicates the Fire button (single primary CTA in Orders deck)")
 	b.hud.ledger.ensure_layout()
 	var deck_label := str(b.hud.ledger._action().get("label", ""))
 	check(deck_label == want and deck_label != "Confirm plan", "live fire: the deck's commit says %s, never Confirm plan" % deck_label)
 	check(b._hover_ship_info(foe_id).get("verb", "") == "Fire" and TargetCard.click_phrase("Fire") == "Click again to fire",
 		"live fire: once aimed and pinned the click verb is Fire (Click again to fire)")
 	check(JSON.stringify(b.api.view()) == rules_before and b.batches.is_empty(), "live fire: aiming changed no rules state (RULEBOOK 9.17a)")
+	# Empty off-board click closes pin only (Reopen verb); Esc cleanly clears aim too.
 	b._hover_uid = foe_id
-	b._on_key(KEY_ESCAPE)
+	_click_hex(b, 99999, 99999)
 	await _wait_idle(b, 5000)
 	check(TargetCard.click_phrase(b.hud.target_card.hover_data.get("verb", "")) == "Click to reopen",
-		"live fire: Esc offers to reopen the aimed card without moving the pointer")
+		"live fire: empty click closes pin and offers to reopen the aimed card without moving the pointer")
 	b._confirm(foe_id)
 	_click_hex(b, fq, fr)
 	await _wait_idle(b, 5000)
@@ -690,7 +671,7 @@ func _check_live() -> void:
 	b.mode = ""
 	offers.clear()
 	offers.merge(saved)
-	# Exercise the actual click path with a wing in the published view.
+	# Exercise the actual click path with a wing in the published view (issue 4128: entering wing_sel clears underlying aim).
 	var wing: Dictionary = b.VU[str(rules.caps("player")[1].id)]
 	var was_wing: bool = wing.squadron
 	wing.squadron = true
@@ -698,15 +679,23 @@ func _check_live() -> void:
 	await _frames(2)
 	b.hud.ledger.ensure_layout()
 	check(b.wing_sel == wing.id and b._click_verb(foe_id) == "Strike" and b._click_verb(sid) == "Guard"
-		and not b.hud.target_card.fire_rect.has_area() and b.hud.ledger._action().get("label") == "Cancel wing",
-		"wing selection retires both Fire controls and labels the wing orders")
+		and b.aims.is_empty() and not b.hud.target_card.fire_rect.has_area() and b.hud.ledger._action().get("label") == "Cancel wing",
+		"wing selection clears underlying aim cleanly and labels the wing orders")
 	b.hud.target_card.confirm_requested.emit()
 	b._on_key(KEY_ENTER)
 	wing.squadron = was_wing
 	b._on_key(KEY_ESCAPE)
 	await _wait_idle(b, 5000)
-	check(b._fire_ready(foe_id) and b.hud.target_card.fire_rect.has_area() and JSON.stringify(b.api.view()) == rules_before,
-		"wing orders cannot commit a stale shot and Esc restores the aim")
+	check(b.wing_sel == "" and b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+		"wing orders cannot commit a stale shot and Esc returns cleanly to IDLE")
+
+	# e. Track 1C (Issue 4128) regression suite: Space-guard, hover ghost freeze, RMB cancel, FSM leak guards,
+	# weapon toggling while aimed, suppressed selected ShipPlate, and nova/e_spread float dedup.
+	await _check_track_1c_regressions(b, shooter, foe, enemies)
+
+	# Re-aim and verify second click on the aimed ship fires the plan.
+	_click_hex(b, fq, fr)
+	await _wait_idle(b, 5000)
 	b._hover_uid = ""
 	var aimed_guns: Array = []
 	for a in b.aims:
@@ -728,3 +717,165 @@ func _check_live() -> void:
 		"live fire: the commit clears the plan and the card")
 	b.free()
 	await _frames(2)
+
+
+func _rmb(p: Vector2, pressed: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_RIGHT
+	e.position = p
+	e.global_position = p
+	e.pressed = pressed
+	return e
+
+
+func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemies: Array) -> void:
+	var sid := str(shooter["id"])
+	var foe_id := str(foe["id"])
+	var fq := int(foe["q"])
+	var fr := int(foe["r"])
+	var rules_before := JSON.stringify(b.api.view())
+	b.handed_t = -9.0
+
+	# 1. Suppressed redundant 352 px full floating ShipPlate over selected ship (#003)
+	b._ship_plates(Vector2(root.size), Vector2(-10, -10), true)
+	var sel_plate = b.hud.plates.get(sid)
+	check(sel_plate != null and not bool(sel_plate.full),
+		"4128 #003: redundant full floating ShipPlate is suppressed on selected ship while bottom-left card shows it")
+
+	# 2. Space-guard during MOVE_PLANNED, AIM_CONFIRMED, and MODE_TARGETING (#009)
+	var open_hex := Vector2i(99999, 99999)
+	var own := Vector2i(int(b.VU[sid]["q"]), int(b.VU[sid]["r"]))
+	for c in b.board.cells:
+		var cq := int(c.q)
+		var cr := int(c.r)
+		if Vector2i(cq, cr) != own and b.reach_map.has(b.board.key(cq, cr)) and b._unit_at(cq, cr).is_empty():
+			open_hex = Vector2i(cq, cr)
+			break
+	check(open_hex.x != 99999, "4128 #009: found reachable move hex %s" % str(open_hex))
+	if open_hex.x != 99999:
+		_click_hex(b, open_hex.x, open_hex.y)
+		await _wait_idle(b, 5000)
+		b._on_key(KEY_SPACE)
+		await _frames(2)
+		check(b.sel == sid and b.plan != null and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before
+			and b.hud.toast_lbl.text.contains("Confirm") and b.hud.toast_lbl.text.contains("Cancel"),
+			"4128 #009: Space is blocked during MOVE_PLANNED and displays a clear confirm/cancel hint")
+
+		# 3. Hover move-ghost lock during AIM_CONFIRMED & over HUD UI (#011)
+		b._on_key(KEY_ESCAPE)
+		await _wait_idle(b, 5000)
+		var open_sp: Vector2 = b.cam.unproject_position(b.board.hex_world(open_hex.x, open_hex.y, 0.0))
+		b._on_hover(open_sp)
+		check(b.arrow.visible, "4128 #011: hovering a reachable hex while IDLE shows the move arrow")
+		b._on_hover(b.hud.ledger.orders_r.get_center())
+		check(not b.arrow.visible and b._ghost_threat.is_empty(),
+			"4128 #011: entering HUD UI clears stale board hover arrow and ghost threat immediately")
+		_click_hex(b, fq, fr)
+		await _wait_idle(b, 5000)
+		var card_rect_before: Rect2 = b.hud.target_card.pinned_rect()
+		b._on_hover(open_sp)
+		await _frames(2)
+		var card_rect_after: Rect2 = b.hud.target_card.pinned_rect()
+		check(not b.arrow.visible and not b.path_line.visible and b._ghost_threat.is_empty()
+			and card_rect_before == card_rect_after,
+			"4128 #011: hovering reachable board hexes during AIM_CONFIRMED freezes move-ghost and stops target card dodging")
+
+		# Space blocked during AIM_CONFIRMED
+		b._on_key(KEY_SPACE)
+		await _frames(2)
+		check(b.sel == sid and b._aimed(foe_id) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"4128 #009: Space is blocked during AIM_CONFIRMED and never skips ship turn")
+
+		# 4. Weapon toggling while target is aimed (and Backspace syncs toggle & _pinned_uid)
+		var init_guns: Array = (b.aims[0]["guns"] as Array).duplicate()
+		if init_guns.size() >= 2:
+			var drop_wi: int = int(init_guns[0])
+			b._on_action("toggle_weapon", drop_wi)
+			await _frames(2)
+			var after_drop: Array = b.aims[0]["guns"]
+			var tc_off: Array = b.hud.target_card.items.filter(func(it): return str(it.role) == "weapon_off" and str(it.t) == "OFF")
+			check(after_drop.size() == init_guns.size() - 1 and not (drop_wi in after_drop) and not tc_off.is_empty(),
+				"4128: toggling a weapon row removes that gun from the aimed volley and shows OFF row")
+			b._on_action("toggle_weapon", drop_wi)
+			await _frames(2)
+			check((b.aims[0]["guns"] as Array).size() == init_guns.size() and (drop_wi in b.aims[0]["guns"]),
+				"4128: clicking the OFF weapon row adds that gun back into the volley")
+			b._on_key(KEY_BACKSPACE)
+			b._on_key(KEY_BACKSPACE)
+			await _frames(2)
+			check((b.aims[0]["guns"] as Array) == init_guns, "4128: Backspace steps back weapon toggles cleanly")
+
+		# Backspace from aim syncs _pinned_uid (unpins target card when aim is undone)
+		b._on_key(KEY_BACKSPACE)
+		await _frames(2)
+		check(b.aims.is_empty() and b.target == "" and b._pinned_uid == "" and not b.hud.is_target_pinned(),
+			"4128 FSM: Backspace undo of aim syncs _pinned_uid and unpins target card")
+
+		# 5. Quick right-click (<= 6 px) cancels cleanly vs orbit drag (> 6 px) does NOT cancel
+		_click_hex(b, fq, fr)
+		await _wait_idle(b, 5000)
+		var rstart := Vector2(640, 420)
+		b._input(_rmb(rstart, true))
+		var rdrag := InputEventMouseMotion.new()
+		rdrag.position = rstart + Vector2(24, 0)
+		rdrag.relative = Vector2(24, 0)
+		b._input(rdrag)
+		b._input(_rmb(rstart + Vector2(24, 0), false))
+		await _frames(2)
+		check(b._aimed(foe_id) and b.hud.is_target_pinned(),
+			"4128 RMB: orbit right-drag (> 6 px) does not cancel open aim")
+		b._input(_rmb(rstart, true))
+		b._input(_rmb(rstart + Vector2(2, 1), false))
+		await _frames(2)
+		check(b.aims.is_empty() and b.target == "" and b._pinned_uid == "" and not b.hud.is_target_pinned(),
+			"4128 RMB: quick right-click (<= 6 px) cleanly cancels aim and closes card")
+
+		# 6. FSM mode isolation: Q/E, B, 1-6, Backspace, Space gated during MODE_TARGETING; ram off-target returns; cmd_armed_t reset
+		b.cmd_armed_t = Time.get_ticks_msec() / 1000.0
+		_click_hex(b, open_hex.x, open_hex.y)
+		await _wait_idle(b, 5000)
+		var offers: Dictionary = b._ui(sid)
+		var old_ram = offers.get("ram")
+		offers.ram = {"target": foe_id, "path": [], "dmg": 5, "soak": 1, "recoil": 3, "section": "prow"}
+		b._ram_press()
+		await _frames(2)
+		check(b.mode == "ram" and b.plan == null and b.aims.is_empty() and b.cmd_armed_t < 0.0,
+			"4128 FSM: entering targeting mode clears underlying plan and resets cmd_armed_t")
+		b._on_key(KEY_Q)
+		b._on_key(KEY_E)
+		b._on_key(KEY_B)
+		b._on_key(KEY_1)
+		b._on_key(KEY_BACKSPACE)
+		b._on_key(KEY_SPACE)
+		await _frames(2)
+		check(b.mode == "ram" and b.plan == null and b.armed == -1 and b.sel == sid and b.batches.is_empty(),
+			"4128 FSM: Q/E, B, 1-6, Backspace and Space are gated during MODE_TARGETING")
+		# Off-target click during ram cancels ram AND returns (does NOT fall through to plan a move on open_hex!)
+		_click_hex(b, open_hex.x, open_hex.y)
+		await _frames(2)
+		check(b.mode == "" and b.plan == null and b.aims.is_empty() and b.batches.is_empty(),
+			"4128 FSM: off-target click during mode == 'ram' cancels ram and returns without fallthrough")
+		offers.ram = old_ram
+
+	# 7. Nova & e_spread float dedup + zero "-0" float suppression (#003)
+	var nova_evs := [
+		{"t": "hit", "target": foe_id, "shield": 12.0, "hull": 8.0, "float": true},
+		{"t": "float", "unit": foe_id, "text": "−12", "color": "#7fd6c8", "dy": -18.0},
+		{"t": "float", "unit": foe_id, "text": "−8", "color": "#ff7a6e", "dy": 0.0},
+	]
+	check(Battle.hit_echoes(nova_evs, 0) == [1, 2],
+		"4128 #003: hit_echoes deduplicates nova shield and hull floats (%s)" % str(Battle.hit_echoes(nova_evs, 0)))
+	var spread_zero_evs := [
+		{"t": "hit", "target": foe_id, "shield": 10.0, "hull": 0.0, "float": true},
+		{"t": "float", "unit": foe_id, "text": "Spread Pattern: −0", "color": "#ff9f3a", "dy": -20.0},
+	]
+	check(Battle.hit_echoes(spread_zero_evs, 0) == [1]
+		and Battle._is_zero_damage_float("−0") and Battle._is_zero_damage_float("-0")
+		and Battle._is_zero_damage_float("Spread Pattern: −0") and not Battle._is_zero_damage_float("−12 hull"),
+		"4128 #003: e_spread echo dedup and zero-damage float suppression prevent -0 / −0 callouts")
+	var floats_before: int = b.floats.size()
+	b._rules_float(foe_id, "−0", "#ff7a6e", 0.0)
+	b._rules_float(foe_id, "Spread Pattern: −0", "#ff9f3a", -20.0)
+	b._float_hit(foe_id, 0.4, 0.2, false)
+	check(b.floats.size() == floats_before,
+		"4128 #003: _rules_float and _float_hit never emit -0 / −0 floats when shields absorb splash")
