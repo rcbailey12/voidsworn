@@ -399,6 +399,62 @@ func _check_storm_setup(living) -> void:
 			_check(valid, "S2: cards and fog use only the strongest active flashes (%d of %d)" % [count, amount])
 
 
+# The filaments that show anything. The headless renderer keeps no MultiMesh data, so this reads the slots it is fed from.
+func _lit_filaments(living) -> Array:
+	var lit := []
+	for fp in living._filament_patches:
+		for s in fp.slots:
+			if float(s.amp) != 0.0:
+				lit.append(s.amp)
+	return lit
+
+
+# Issue 4137 (Ryan's playtest #012): every strike is a new bolt. Its seed picks another row of the braid atlas with its own
+# mirroring and crop, its place moves inside the same storm hex, the gaps vary, and it goes fully dark again.
+func _check_strikes(living, gfx) -> void:
+	var fp: Dictionary = living._filament_patches[0]
+	var layout: int = living.rng.state
+	var seeds := {}
+	var places := {}
+	var rows := {}
+	var gaps := []
+	var last := {}
+	var inside := true
+	var moved := true
+	var dark := true
+	var struck := 0
+	for _c in 24:
+		fp.next = gfx.now
+		living._process(0.0)
+		gaps.append(float(fp.next) - gfx.now)
+		fp.next = INF
+		for i in fp.slots.size():
+			var s: Dictionary = fp.slots[i]
+			if float(s.start) < gfx.now:
+				continue
+			struck += 1
+			var at: Vector3 = s.pos
+			var row := int(float(s.seed) * 4.0)
+			seeds[s.seed] = true
+			places[at.snapped(Vector3.ONE * 0.01)] = true
+			rows[row] = true
+			inside = inside and Vector2(at.x - s.home.x, at.z - s.home.z).length() < 8.66 and s.min_y >= -1.1 and s.max_y <= 11.1
+			if last.has(i):
+				moved = moved and row != last[i].row and at.distance_to(last[i].at) > 0.1
+			last[i] = {"row": row, "at": at}
+		gfx.now += 1.2
+		living._process(0.0)
+		dark = dark and _lit_filaments(living).is_empty()
+	_check(struck >= 48 and seeds.size() == struck and places.size() == struck and rows.size() == 4,
+		"S2 strikes: %d strikes drew %d seeds, %d places and %d atlas rows" % [struck, seeds.size(), places.size(), rows.size()])
+	_check(moved, "S2 strikes: a slot never repeats its last braid row or its last place")
+	_check(inside, "S2 strikes: every strike stays inside its own storm hex and the storm height band")
+	_check(dark, "S2 strikes: a spent strike goes back to fully dark")
+	_check(gaps.min() >= 1.35 - 1e-3 and gaps.max() <= 4.8 + 1e-3 and gaps.max() - gaps.min() > 1.0,
+		"S2 strikes: gaps between cascades vary (%.2f to %.2f s)" % [gaps.min(), gaps.max()])
+	_check(living.rng.state == layout, "S2 strikes: the layout random stream is never drawn from")
+
+
 func _check_capture_weather(living, gfx) -> void:
 	var fp: Dictionary = living._filament_patches[0]
 	var center: Vector3 = fp.center
@@ -582,15 +638,14 @@ func _check_battle_states() -> void:
 		_check(fmat.get_shader_parameter("flow_tex") == load(LIVING.ION_ARC_PATH),
 			"S2: IonFilaments retains the separate lightning braid map")
 
-	# 3. Idle state: ambient shimmer active, zero storm flash spikes, hull corona hidden
+	# 3. Idle state: dark filaments (issue 4137), zero storm flash spikes, hull corona hidden
 	var gfx = battle.gfx
 	for fp in living._filament_patches:
 		fp.next = INF
 	gfx.now += STEP
 	living._process(STEP)
-	var idle_amp := float((living._filament_patches[0].slots[0] as Dictionary).amp)
-	_check(idle_amp > 0.05 and idle_amp < 0.20,
-		"S2 idle: filaments keep subtle ambient magnetic shimmer (%.3f)" % idle_amp)
+	_check(_lit_filaments(living).is_empty(), "S2 idle: every filament is fully dark (0.0) between strikes")
+	_check_strikes(living, gfx)
 	_check(living._corona_mmi == null or not living._corona_mmi.visible,
 		"S2 idle: StormHullCorona hidden until storm_drained fires")
 	_check_capture_weather(living, gfx)

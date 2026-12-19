@@ -39,6 +39,14 @@ const ION_ARC_PATH := "res://world/gas/ion_arc_braids.png"
 const STORM_CORONA_LIFE := 0.35
 const STORM_CORONA_POOL := 24
 const FILAMENT_SUBDIV := 95
+# Issue 4137 (Ryan's playtest #012): a storm bolt shows nothing between strikes. Each strike is a new bolt: a fresh
+# branch seed and a fresh place over its home hex, drawn from _strike_rng.
+const FILAMENT_IDLE := 0.0
+const STRIKE_JITTER := 4.5      # how far off its hex's middle a strike may sit, each way (the hex's inner radius is 8.66)
+const STRIKE_APART := 24.0      # clear board distance wanted between bolts that show at once
+const STRIKE_MOVE := 4.0        # and between a bolt and the last one from the same slot
+const STRIKE_TRIES := 16
+const STRIKE_GAP := [1.35, 4.8] # seconds from one cascade to the next: mostly short, with a longer dark lull now and then
 const CORONA_SUBDIV := 47
 var _chunk_task := -1
 var _chunk_job := {}
@@ -69,6 +77,7 @@ var bolts: Array = []        # legacy baked/ribbon only: {mi, light, pos, next, 
 var _storm_bursts: Array = []
 var _filament_patches: Array = []   # issue 3129 S2: {mmi, mm, mat, slots, lights, next, center}
 var _filament_mats: Array[ShaderMaterial] = []
+var _strike_rng := RandomNumberGenerator.new()   # issue 4137: strikes only, never the layout stream (rng) or the rules
 var _mote_mats: Array[ShaderMaterial] = []
 var _corona_mmi: MultiMeshInstance3D = null
 var _corona_mm: MultiMesh = null
@@ -1558,6 +1567,7 @@ static func _instance_shader_ready(mi: MeshInstance3D) -> bool:
 # Issue 3129 (Direction S2): build 1 batched MultiMeshInstance3D of 6 to 10 curved horizontal/oblique braided
 # plasma ribbons embedded inside each storm patch's cloud strata (y = -1..+11), backed by authored ion_arc_braids.png.
 func _build_ion_filaments(ps: Array) -> void:
+	_strike_rng.seed = hash("ion strikes|%d" % rng.seed)
 	var lit := 0
 	var now := _bolt_now()
 	var low: bool = W.quality == "low"
@@ -1596,44 +1606,19 @@ func _build_ion_filaments(ps: Array) -> void:
 		for idx in count:
 			var i0: int = int(floor(float(idx) * float(patch.size()) / float(count))) % patch.size()
 			var p0: Vector3 = patch[i0]
-			var p1 := p0
 			# Give every nearby hex an equal chance, regardless of patch traversal order.
 			var neighbors: Array[Vector3] = []
 			for candidate: Vector3 in patch:
 				var distance := Vector2(candidate.x - p0.x, candidate.z - p0.z).length()
 				if distance >= 10.0 and distance <= 34.0:
 					neighbors.append(candidate)
-			if not neighbors.is_empty():
-				p1 = neighbors[rng.randi_range(0, neighbors.size() - 1)]
-			var ang := float(idx) * TAU / float(count) + rng.randf_range(-0.35, 0.35)
-			var dir_xz := Vector3(cos(ang), 0.0, sin(ang))
-			if patch.size() > 1 and p0.distance_to(p1) > 4.0:
-				var delta_xz := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
-				dir_xz = (delta_xz + dir_xz * 0.35).normalized()
-			var span := rng.randf_range(11.0, 24.0)
-			var mid_xz := p0.lerp(p1, 0.25) + Vector3(rng.randf_range(-4.5, 4.5), 0.0, rng.randf_range(-4.5, 4.5))
-			var ay := rng.randf_range(0.0, 7.2)
-			var by := clampf(ay + rng.randf_range(-2.8, 2.8), -0.4, 7.8)
-			var a := Vector3(mid_xz.x, ay, mid_xz.z) - dir_xz * (span * 0.5)
-			var b := Vector3(mid_xz.x, by, mid_xz.z) + dir_xz * (span * 0.5)
-			var mid := (a + b) * 0.5
-			var chord := (b - a) * 0.5
-			var perp := Vector3(-dir_xz.z, 0.0, dir_xz.x)
-			var arch_y := rng.randf_range(1.1, minf(2.8, 10.6 - maxf(ay, by)))
-			var arch_v := Vector3(perp.x * rng.randf_range(-1.6, 1.6), arch_y, perp.z * rng.randf_range(-1.6, 1.6))
-			var curl_v := perp * rng.randf_range(1.1, 2.4) * (1.0 if idx % 2 == 0 else -1.0)
-			var seed_v := rng.randf()
-			var base_amp := rng.randf_range(0.09, 0.16)
-			var half_w := rng.randf_range(1.35, 2.25)
-			mm.set_instance_transform(idx, Transform3D(Basis(chord, arch_v, curl_v), mid))
-			mm.set_instance_custom_data(idx, Color(base_amp, seed_v, seed_v, half_w))
-			slots.append({
-				"a": a, "b": b, "pos": mid + arch_v * 0.5,
-				"min_y": minf(a.y, b.y) - 0.5, "max_y": maxf(a.y, b.y) + maxf(arch_y, 0.0),
-				"start": -1e9, "dur": 0.60, "soft": false,
-				"base_amp": base_amp, "seed": seed_v, "half_w": half_w,
-				"amp": base_amp, "travel": seed_v,
-			})
+			var turn := float(idx) * TAU / float(count)
+			var slot := _filament_shape(rng, p0, neighbors, turn, 1.0 if idx % 2 == 0 else -1.0, 0.25)
+			slot.merge({"home": p0, "near": neighbors, "strikes": 0, "start": -1e9, "dur": 0.60, "soft": false,
+				"base_amp": FILAMENT_IDLE, "amp": FILAMENT_IDLE, "travel": 0.0})
+			mm.set_instance_transform(idx, slot.xf)
+			mm.set_instance_custom_data(idx, Color(FILAMENT_IDLE, 0.0, float(slot.seed), float(slot.half_w)))
+			slots.append(slot)
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "IonFilaments"
 		mmi.multimesh = mm
@@ -1658,6 +1643,62 @@ func _build_ion_filaments(ps: Array) -> void:
 			"mmi": mmi, "mm": mm, "mat": mat, "slots": slots, "lights": patch_lights,
 			"center": center, "next": now + rng.randf_range(0.35, 1.6), "cursor": 0,
 		})
+
+
+# One filament's place and shape over the hex at home, drawn from r: the layout stream at build, _strike_rng for a
+# strike. near are the storm hexes it may run toward, turn its spread-out heading, side its curl, and lean how far its
+# middle shifts toward the hex it runs to (0 keeps it over home). The draws keep their count and order, so the debris
+# and everything else laid out after a storm stays exactly where it was.
+static func _filament_shape(r: RandomNumberGenerator, home: Vector3, near: Array[Vector3], turn: float, side: float, lean: float) -> Dictionary:
+	var to := home
+	if not near.is_empty():
+		to = near[r.randi_range(0, near.size() - 1)]
+	var ang := turn + r.randf_range(-0.35, 0.35)
+	var dir_xz := Vector3(cos(ang), 0.0, sin(ang))
+	if not near.is_empty():
+		var delta_xz := Vector3(to.x - home.x, 0.0, to.z - home.z).normalized()
+		dir_xz = (delta_xz + dir_xz * 0.35).normalized()
+	var span := r.randf_range(11.0, 24.0)
+	var mid_xz := home.lerp(to, lean) + Vector3(r.randf_range(-STRIKE_JITTER, STRIKE_JITTER), 0.0, r.randf_range(-STRIKE_JITTER, STRIKE_JITTER))
+	var ay := r.randf_range(0.0, 7.2)
+	var by := clampf(ay + r.randf_range(-2.8, 2.8), -0.4, 7.8)
+	var a := Vector3(mid_xz.x, ay, mid_xz.z) - dir_xz * (span * 0.5)
+	var b := Vector3(mid_xz.x, by, mid_xz.z) + dir_xz * (span * 0.5)
+	var mid := (a + b) * 0.5
+	var perp := Vector3(-dir_xz.z, 0.0, dir_xz.x)
+	var arch_y := r.randf_range(1.1, minf(2.8, 10.6 - maxf(ay, by)))
+	var arch_v := Vector3(perp.x * r.randf_range(-1.6, 1.6), arch_y, perp.z * r.randf_range(-1.6, 1.6))
+	var curl_v := perp * r.randf_range(1.1, 2.4) * side
+	var seed_v := r.randf()
+	r.randf_range(0.09, 0.16)   # issue 4137: the retired idle glow's draw, kept so later layouts do not move
+	return {"a": a, "b": b, "pos": mid + arch_v * 0.5, "xf": Transform3D(Basis((b - a) * 0.5, arch_v, curl_v), mid),
+		"min_y": minf(a.y, b.y) - 0.5, "max_y": maxf(a.y, b.y) + maxf(arch_y, 0.0),
+		"seed": seed_v, "half_w": r.randf_range(1.35, 2.25)}
+
+
+# Issue 4137: lay the slot's next bolt: a new seed (another row of the braid atlas, with its own mirroring and crop,
+# never the last one's row) and a new place inside the slot's home hex, clear of the bolts already in this cascade.
+func _roll_strike(slot: Dictionary, taken: Array[Vector3]) -> void:
+	var best := {}
+	var best_room := -1.0
+	for _try in STRIKE_TRIES:
+		var side := 1.0 if _strike_rng.randf() < 0.5 else -1.0
+		var shape := _filament_shape(_strike_rng, slot.home, slot.near, _strike_rng.randf() * TAU, side, 0.0)
+		var at: Vector3 = shape.pos
+		var last: Vector3 = slot.pos
+		var room := STRIKE_APART
+		for other in taken:
+			room = minf(room, Vector2(at.x - other.x, at.z - other.z).length())
+		room += minf(Vector2(at.x - last.x, at.z - last.z).length(), STRIKE_MOVE)
+		if room > best_room:
+			best = shape
+			best_room = room
+		if best_room >= STRIKE_APART + STRIKE_MOVE:
+			break
+	var row := (int(float(slot.seed) * 4.0) + _strike_rng.randi_range(1, 3)) % 4
+	best.seed = (float(row) + minf(fposmod(float(best.seed) * 4.0, 1.0), 0.999)) * 0.25
+	slot.merge(best, true)
+	slot.strikes = int(slot.strikes) + 1
 
 
 # Issue 3129 (Direction S2): batched MultiMeshInstance3D of drifting ion dust inside storm hexes.
@@ -1742,25 +1783,30 @@ func _start_filament_cascade(fp: Dictionary) -> void:
 	if slots.is_empty():
 		fp.next = now + 3.0
 		return
-	var chain := mini(slots.size(), rng.randi_range(2, 3))
+	var chain := mini(slots.size(), _strike_rng.randi_range(2, 3))
 	var first_idx := int(fp.cursor) % slots.size()
 	var picked := pick_spread_slots(slots, first_idx, chain)
 	var stride := 3 if slots.size() > 3 and slots.size() % 3 != 0 else 1
 	fp.cursor = (first_idx + stride) % slots.size()
 	# Overlap the travel peaks within a single cascade. Leave over a second
 	# from the last onset to the next chain and book every branch separately.
-	var spacing := rng.randf_range(0.08, 0.11)
+	var spacing := _strike_rng.randf_range(0.08, 0.11)
+	var taken: Array[Vector3] = []
 	for k in chain:
 		var slot: Dictionary = slots[picked[k]]
 		var delay := float(k) * spacing
-		var dur := rng.randf_range(0.60, 0.75)
+		var dur := _strike_rng.randf_range(0.60, 0.75)
+		# Move the bolt first: the flash is booked, and the gas lit, where it will really strike.
+		_roll_strike(slot, taken)
+		taken.append(slot.pos)
+		(fp.mm as MultiMesh).set_instance_transform(picked[k], slot.xf)
 		slot.start = now + delay
 		slot.dur = dur
 		slot.soft = false
 		if is_instance_valid(effects):
 			# Book on the shared WCAG 2.3.1 flash-area counter (< 3 flashes/s across weapons and storms).
 			slot.soft = not effects.flash_at(slot.pos, now + delay, 48.0, 0.0, dur)
-	fp.next = now + rng.randf_range(1.35, 2.15)
+	fp.next = now + lerpf(STRIKE_GAP[0], STRIKE_GAP[1], pow(_strike_rng.randf(), 2.0))
 
 
 func _ensure_storm_corona() -> void:
@@ -2179,12 +2225,12 @@ func _process(dt: float) -> void:
 				var dur := float(slot.dur)
 				var soft := bool(slot.soft) or reduced
 				var surge_v := _filament_envelope(age, dur, soft)
-				var base_a := float(slot.base_amp) * (0.65 if reduced else 1.0)
-				var amp := maxf(base_a, surge_v)
-				var travel := clampf(age / maxf(dur, 0.001), 0.0, 1.0) if surge_v > 0.001 else fposmod(clock * 0.14 + float(slot.seed), 1.0)
+				var amp := maxf(float(slot.base_amp), surge_v)
+				if amp <= 0.0 and float(slot.amp) <= 0.0:
+					continue   # issue 4137: dark between strikes, and nothing to upload
 				slot.amp = amp
-				slot.travel = travel
-				mm.set_instance_custom_data(idx, Color(amp, travel, float(slot.seed), float(slot.half_w)))
+				slot.travel = clampf(age / maxf(dur, 0.001), 0.0, 1.0)
+				mm.set_instance_custom_data(idx, Color(amp, slot.travel, float(slot.seed), float(slot.half_w)))
 				if surge_v > 0.001:
 					var sp: Vector3 = slot.pos
 					var flare := surge_v * (1.0 if soft else 1.12)
@@ -2505,12 +2551,39 @@ func _sync_legacy_debris() -> void:
 		mat.set_shader_parameter("living_terrain", is_visible_in_tree())
 
 
+# Issue 4137 (Ryan's playtest #004): a drifting kit scrap is dead, cold metal. Whatever its faction's paint, it stays matte,
+# barely metallic and dark (linear albedo), so a small piece never flares white under the battle's strong key light.
+const SCRAP_METALLIC_MAX := 0.25
+const SCRAP_ROUGHNESS_MIN := 0.80
+const SCRAP_SPECULAR := 0.20
+const SCRAP_ALBEDO_MAX := 0.10
+const SCRAP_ALBEDO_KNEE := 0.35   # how fast pale paint is pulled down: plates and grime stay apart under the ceiling
+const SCRAP_COLD := """
+vec3 cold_albedo(vec3 paint) {
+	float peak = max(max(paint.r, max(paint.g, paint.b)), 0.0001);
+	return paint * min(1.0, %s * pow(min(peak, 1.0), %s) / peak);
+}
+""" % [SCRAP_ALBEDO_MAX, SCRAP_ALBEDO_KNEE]
+const SCRAP_FINISH := """
+	ALBEDO = cold_albedo(ALBEDO);
+	METALLIC = min(METALLIC, %s);
+	ROUGHNESS = max(ROUGHNESS, %s);
+	SPECULAR = %s;
+""" % [SCRAP_METALLIC_MAX, SCRAP_ROUGHNESS_MIN, SCRAP_SPECULAR]
+
+
+# cold_albedo on the CPU, for the checks (the shader runs on the GPU only).
+static func cold_scrap_albedo(paint: Vector3) -> Vector3:
+	var peak := maxf(maxf(paint.x, maxf(paint.y, paint.z)), 0.0001)
+	return paint * minf(1.0, SCRAP_ALBEDO_MAX * pow(minf(peak, 1.0), SCRAP_ALBEDO_KNEE) / peak)
+
+
 # Six Blender ship-kit pieces and Issue #1362 multi-material PBR faction scraps.
 # GPU vertex tumble rotates VERTEX/NORMAL/TANGENT/BINORMAL continuously from t=0 with zero per-frame CPU updates.
 const WRECK_SHADER := """
 shader_type spatial;
 render_mode cull_disabled;
-""" + "%NOISE%" + """
+""" + "%NOISE%" + SCRAP_COLD + """
 uniform bool use_faction_paint = false;
 uniform float fallback_metallic = 0.6;
 uniform vec4 faction_paint : source_color = vec4(1.0);
@@ -2598,7 +2671,7 @@ void fragment() {
 		float worn = smoothstep(0.52, 0.78, dirt);
 		ROUGHNESS = mix(0.68, 0.24, worn);
 	}
-}
+""" + SCRAP_FINISH + """}
 """
 
 const WRECK_NAMES := ["hull_fragment", "broken_frame", "truss", "hull_section", "engine_bell", "weapon_sponson"]

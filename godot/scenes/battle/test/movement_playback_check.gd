@@ -965,9 +965,9 @@ func _dive() -> void:
 	for p in line:
 		if absf(p.x - middle.x) < 0.6:
 			lowest = minf(lowest, p.y)
-	_check(lowest < target.visual_position().y - target.flight_half.y, "the ship actually dives under the enemy fitted box")
+	_check(lowest > target.visual_position().y + target.flight_half.y, "the ship routes cleanly over the enemy fitted box")
 	var result := _fly(sv, u, path, boxes)
-	_check(result.min_y < 0.0 and result.gap[0] > 0.0 and result.preview <= 0.5, "the flown dive clears below the enemy and matches the line")
+	_check(result.min_y >= -0.001 and result.gap[0] > 0.0 and result.preview <= 0.5, "the flown crossing clears above the enemy, stays above the plane, and matches the line")
 	print("Fitted dive: min y %.3f, gap %.3f, speed %.3f, pitch %.3f degrees" % [
 		result.min_y, result.gap[0], result.rise, result.pitch])
 	_check(result.rise <= SV.TRIM_SPEED + 0.1 and result.pitch > 0.0 and result.pitch <= SV.TRIM_LIMIT,

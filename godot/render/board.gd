@@ -285,6 +285,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
 		t = Time.get_ticks_usec()
 	_terrain_edges()
+	_solid_hatch()
 	t = _step("edges", t)
 	if slice:
 		await get_tree().process_frame
@@ -709,7 +710,7 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if alpha == cut_overlay_alpha:
 		return
 	cut_overlay_alpha = alpha
-	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, _hover_shown, arrival_edge, reach_edge, outline]:
+	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, solid_hatch, solid_hatch_rim, _hover_shown, arrival_edge, reach_edge, outline]:
 		if is_instance_valid(mesh):
 			(mesh.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", alpha)
 	if is_instance_valid(blocker_highlights):
@@ -884,6 +885,135 @@ func _terrain_edges() -> void:
 			for k in patch: _hover_patch[k] = mi
 
 
+# ---------------------------------------------------------------- issue 4137: blocked hexes that look empty
+# Ryan's playtest (#005, #017): the hexes round a planet, over a dead star and in the bare part of a big hole are solid
+# in the rules, but nothing stands on them, so they read as open space. Those hexes, and only those, carry a quiet dark
+# plate with diagonal hatching and an amber rim (the solid ground colour) in every board look. A rock, a wreck or a
+# station that stands on its hex already says it.
+const HATCH_FILL := Color(0.008, 0.011, 0.017, 0.5)
+const HATCH_FILL_STAR := 0.2        # the plate over the dead star stays thin: the star is the landmark
+const HATCH_LINE := 0.2             # the hatch lines' strength, in SOLID_EDGE_C
+const HATCH_RIM := 0.5              # the rim's strength, as the hovered solid rim (hover_solid)
+const HATCH_STAR_R := 46.0          # the dead star's disc round its middle, 10 under the plane (world.gd)
+var solid_hatch: MeshInstance3D
+var solid_hatch_rim: MeshInstance3D
+var hatch_keys := {}                # "q,r" -> true, the hatched hexes
+
+
+# The board's own fill shader (render/shaders/board_fill.gdshader) with the hatch drawn in it. Ships stay crisp as with
+# every fill. The planet and the dead star are opaque too, but they lie under the plane, so the plate draws over them.
+static func hatch_code() -> String:
+	return FILL_SHADER.replace("void under_hulls(", """uniform vec4 hatch : source_color = vec4(0.0);
+uniform vec4 planet_ball = vec4(0.0);
+uniform vec4 star_ball = vec4(0.0);
+bool landmark(vec3 p) {
+	return distance(p, planet_ball.xyz) < planet_ball.w || distance(p, star_ball.xyz) < star_ball.w;
+}
+void under_hulls(""").replace("if (world.y > -20.0) { discard; }", "if (world.y > -20.0 && !landmark(world)) { discard; }") \
+		.replace("	ALBEDO = c;", """	// board space, the other way from the reach hatching, so it runs on across hexes and is never mistaken for it
+	float hv = (wpos.x - wpos.y) * 0.70710678;
+	float hpx = ls_px(hv);
+	float hw = ls_core_w(hpx);
+	float hd = abs(fract(hv / 3.4) - 0.5) * 3.4;
+	float hl = (1.0 - smoothstep(0.5 * hw, 0.5 * hw + hpx, hd)) * ls_dim(hw) * hatch.a;
+	float ha = hl + a * (1.0 - hl);
+	c = (hatch.rgb * hl + c * a * (1.0 - hl)) / max(ha, 0.0001);
+	a = ha;
+	ALBEDO = c;""")
+
+
+func _solid_hatch() -> void:
+	var holes := {}    # "q,r" -> the map hole the hex belongs to
+	var meta = VW.get("map")
+	if meta is Dictionary:
+		for hole in meta.get("holes", []):
+			for cell in hole.get("cells", []):
+				holes[key(int(cell[0]), int(cell[1]))] = hole
+	# the rules' own list of what blocks (tables.json BLOCKING), so the board keeps none of its own
+	var rules = api.get("R") if api != null else null
+	var blocking = rules.get("BLOCKING") if rules != null else null
+	hatch_keys = {}
+	solid_hatch = null
+	solid_hatch_rim = null
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for cell: Vector2i in BV.solid_cells(VW, blocking if blocking is Dictionary else {}):
+		var k := key(cell.x, cell.y)
+		var hole: Dictionary = holes.get(k, {})
+		if _reads_solid(k, hole):
+			continue
+		hatch_keys[k] = true
+		st.set_color(Color(HATCH_FILL, HATCH_FILL_STAR) if hole.get("kind") == "deadstar" else HATCH_FILL)
+		var c := hex_world(cell.x, cell.y, -0.38)
+		for i in 6:
+			for v in [Vector3.ZERO, _corner(i), _corner(i + 1)]:
+				st.add_vertex(c + v * HS * 0.985)
+	if hatch_keys.is_empty():
+		return
+	solid_hatch = MeshInstance3D.new()
+	solid_hatch.name = "SolidHatch"
+	solid_hatch.mesh = st.commit()
+	var m := FILL_MAT.duplicate() as ShaderMaterial
+	m.shader = SHADER_CACHE.for_code(hatch_code())
+	m.set_shader_parameter("hatch", Color(SOLID_EDGE_C, HATCH_LINE))
+	m.set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
+	if is_instance_valid(planet_node):
+		var at := planet_node.position
+		m.set_shader_parameter("planet_ball", Vector4(at.x, at.y, at.z, (planet_node.mesh as SphereMesh).radius + 0.5))
+	if well_c != Vector3.INF:
+		m.set_shader_parameter("star_ball", Vector4(well_c.x, well_c.y - 10.0, well_c.z, HATCH_STAR_R))
+	solid_hatch.material_override = m
+	solid_hatch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(solid_hatch)
+	solid_hatch_rim = _edge_mesh(self, "SolidHatchRim", LS.material(), hatch_keys, SOLID_EDGE_C)
+	(solid_hatch_rim.material_override as ShaderMaterial).set_shader_parameter("gain", HATCH_RIM)
+
+
+static func _corner(i: int) -> Vector3:
+	var an := deg_to_rad(60.0 * i + 30.0)
+	return Vector3(cos(an), 0.0, sin(an))
+
+
+# does something the player can see stand on this blocked hex, above the plane?
+func _reads_solid(k: String, hole: Dictionary) -> bool:
+	var qr := k.split(",")
+	var c := hex_world(int(qr[0]), int(qr[1]))
+	var kind := str(hole.get("kind", (VW.get("terrain", {}) as Dictionary).get(k, "")))
+	if kind == "deadstar":
+		return false
+	if kind == "planet":
+		# only the planet's cap rises through the plane; the hexes round it are bare
+		if not is_instance_valid(planet_node):
+			return false
+		var rad := (planet_node.mesh as SphereMesh).radius
+		var at := planet_node.position
+		var cap := sqrt(maxf(rad * rad - at.y * at.y, 0.0))
+		return Vector2(c.x - at.x, c.z - at.z).length() + HS <= cap
+	if kind in ["station", "hulk"] and (hole.get("cells", []) as Array).size() > 1:
+		# one piece for the whole hole (issue 2459): its other hexes hold loose scraps, as passable debris does
+		var piece = blocker_visuals.visuals.get(k) if is_instance_valid(blocker_visuals) else null
+		return is_instance_valid(piece) and (piece as Node3D).has_meta("hole_piece") and _stands_over(piece, c)
+	return true
+
+
+# whether a set piece covers most of the hex at c: its meshes' own boxes, tried at the middle and six points round it
+func _stands_over(piece: Node3D, c: Vector3) -> bool:
+	var meshes: Array = piece.find_children("*", "MeshInstance3D", true, false)
+	if piece is MeshInstance3D:
+		meshes.append(piece)
+	var hits := 0
+	for i in 7:
+		var p := c if i == 0 else c + _corner(i) * HS * 0.5
+		for node: MeshInstance3D in meshes:
+			if node.mesh == null:
+				continue
+			var inv := _rel_to(node, self).affine_inverse()
+			if node.mesh.get_aabb().intersects_segment(inv * (p + Vector3.UP * 0.5), inv * (p + Vector3.UP * 40.0)) != null:
+				hits += 1
+				break
+	return hits >= 4
+
+
 # connected groups of hex keys (six neighbours)
 func _patches_of(keys: Dictionary) -> Array:
 	var out: Array = []
@@ -918,7 +1048,8 @@ func _show_hover_edge(raw: String) -> void:
 		mi.visible = fills == null or fills.visible
 
 
-func _edge_mesh(parent: Node, nm: String, em: ShaderMaterial, keys: Dictionary, col: Color) -> MeshInstance3D:
+# inward: also mark each hex with chevrons pointing that way over the board (issue 4137; ZERO for none)
+func _edge_mesh(parent: Node, nm: String, em: ShaderMaterial, keys: Dictionary, col: Color, inward := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = nm
 	mi.set_meta("edge_kind", nm)
@@ -928,8 +1059,52 @@ func _edge_mesh(parent: Node, nm: String, em: ShaderMaterial, keys: Dictionary, 
 	parent.add_child(mi)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	mi.mesh = st.commit() if _edge_into(st, keys, col) > 0 else null
+	var n := _edge_into(st, keys, col)
+	if inward != Vector3.ZERO:
+		_chevrons_into(st, keys, col, inward)
+	mi.mesh = st.commit() if n > 0 else null
 	return mi
+
+
+# Issue 4137 (#017): two chevrons on each hex, one ahead of the other, pointing along dir in the shared line style.
+# Each arm is a centred line; its halves meet at the tip on the chevron's own axis, so the point is sharp.
+func _chevrons_into(st: SurfaceTool, keys: Dictionary, col: Color, dir: Vector3, y := -0.36) -> void:
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	for k in keys:
+		var qr: PackedStringArray = str(k).split(",")
+		var c := hex_world(int(qr[0]), int(qr[1]), y)
+		for ahead: float in [CHEVRON_AHEAD, -CHEVRON_AHEAD]:
+			var tip := c + dir * (ahead + CHEVRON.x * 0.5)
+			for s: float in [1.0, -1.0]:
+				var tail := tip - dir * CHEVRON.x + side * s * CHEVRON.y
+				var n := (dir * CHEVRON.y + side * s * CHEVRON.x).normalized()
+				var m := dir / n.dot(dir)
+				LS.strip_into(st, tail, tip, n, m, "edge", col, true)
+				LS.strip_into(st, tail, tip, -n, -m, "edge", col, true)
+
+
+# The way into the board from a strip of hexes at its edge: away from the open space beside it. A map hole is off the
+# board as well, so its hexes do not count; a strip with no open side points at the board's middle.
+func _inward_of(keys: Dictionary) -> Vector3:
+	var hole := {}
+	var meta = VW.get("map")
+	if meta is Dictionary:
+		for h in meta.get("holes", []):
+			for cell in h.get("cells", []):
+				hole[key(int(cell[0]), int(cell[1]))] = true
+	var off := Vector3.ZERO
+	var mid := Vector3.ZERO
+	for k in keys:
+		var qr: PackedStringArray = str(k).split(",")
+		var q := int(qr[0])
+		var r := int(qr[1])
+		mid -= hex_world(q, r)
+		for d in [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]]:
+			if not on_board(q + d[0], r + d[1]) and not hole.has(key(q + d[0], r + d[1])):
+				off += hex_world(q, r) - hex_world(q + d[0], r + d[1])
+	if off.length() < HS or off.dot(mid) < 0.0:
+		off = mid
+	return off.normalized() if off.length() > 0.01 else Vector3.RIGHT
 
 
 # the outer edges of a set of hexes into a SurfaceTool, drawn with the shared line style (render/line_style.gd, issue
@@ -1063,6 +1238,9 @@ func _process(dt: float) -> void:
 			solid_edges.visible = fills.visible and _solid_edge_gain > 0.0
 		if cover_edges != null:
 			cover_edges.visible = fills.visible and _cover_edge_gain > 0.0
+		if is_instance_valid(solid_hatch):
+			solid_hatch.visible = fills.visible
+			solid_hatch_rim.visible = fills.visible
 		if is_instance_valid(_hover_shown):
 			_hover_shown.visible = fills.visible
 		if _look_layer != null:
@@ -1829,6 +2007,10 @@ func _rebuild_edges() -> void:
 # Issue 1446: the strip at the board edge where the next reinforcements come in, shown from the warning round until
 # they land (battle_api arrival_strip). keys: "q,r" -> true; side "enemy" or "player"; an empty dictionary clears it.
 # Its own mesh in the shared line style, with the slow shimmer of the other zone edges, shown in every board look.
+# Issue 4137: its hexes also carry chevrons pointing into the board, so the strip reads as a way in and never as the
+# amber rim of something solid.
+const CHEVRON := Vector2(2.6, 3.6)   # a chevron's length along its point and the reach of each arm to the side
+const CHEVRON_AHEAD := 1.9           # each of the two sits this far ahead of or behind the hex's middle
 var arrival_edge: MeshInstance3D
 var arrival_key := ""
 
@@ -1845,7 +2027,8 @@ func set_arrival(keys: Dictionary, side := "enemy") -> void:
 	arrival_edge = null
 	if keys.is_empty():
 		return
-	arrival_edge = _edge_mesh(self, "ArrivalEdge", LS.material(true), keys, LS.ROLE["edge_arrive_enemy" if side == "enemy" else "edge_arrive_ally"])
+	arrival_edge = _edge_mesh(self, "ArrivalEdge", LS.material(true), keys,
+		LS.ROLE["edge_arrive_enemy" if side == "enemy" else "edge_arrive_ally"], _inward_of(keys))
 
 
 # issue 1446: the outline of every hex an inspected enemy can reach next turn (one edge around the area, never a fill,
