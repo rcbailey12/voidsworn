@@ -21,6 +21,8 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
+const STAGE_IN := preload("res://render/stage_in.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -191,7 +193,7 @@ void fragment() {
 		ROUGHNESS = rough;
 		SPECULAR = mix(skin_finish.z, 0.5, max(back, wall));
 		float hot = exp(-age / 0.22);
-		float warm = exp(-age / 1.25);
+		float warm = exp(-age / 3.0);
 		float reach = mix(0.9, 0.55, hot);
 		float edge = smoothstep(reach, 1.0, rim) * smoothstep(0.35 - 0.3 * hot, 0.65, edge_n) * (0.6 + 0.4 * g);
 		// r4: the white-hot edge whitens the faction's own rim colour, never a fixed gold (Directorate stays blue-white)
@@ -659,6 +661,15 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	var skin: Dictionary = piece.get("surface_finish", {})
 	var maps: Array = skin.get("maps", [null, null, null])
 	mesh.material_override = plate_for(fx, maps, faction, skin.get("detail", []), skin.get("inner", {}))
+	# Issue 4125: torn plates receive the battle front fill and their source hull's rim layer (never Glasswrights),
+	# resetting cleanly on pool reuse.
+	var rim_mask := RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER
+	STAGE_IN.clear_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER | rim_mask)
+	STAGE_IN.add_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER)
+	if faction != "glasswrights":
+		var src_rim := int(piece.get("rim_layer", 0)) & rim_mask
+		if src_rim != 0:
+			STAGE_IN.add_visible_layer(mesh, src_rim)
 	# What the plate wears, for the probes: the hull's texture, its solid material, or (no hull to read) the faction paint.
 	mesh.set_meta("debris_finish", "hull_texture" if maps[0] != null else ("hull_solid" if not skin.is_empty() else "faction_fallback"))
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy": return

@@ -30,6 +30,8 @@ const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")   # issue 3990: pristine cover cuts kept on disk between launches
 const BREAKUP := preload("res://fx/breakup_profile.gd")   # issue 4135: how each faction's hull comes apart, as data
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cut keys hash the faction stem
+const STAGE_IN := preload("res://render/stage_in.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -768,10 +770,33 @@ static func _glass_tell_origin(fx, s) -> Vector3:
 	return _death_contact(fx, s, s.hull.c, view + Vector3.RIGHT * 0.30).get("p", Vector3.INF)
 
 
+static func _source_rim_layer(s) -> int:
+	if s == null or str(s.faction) == "glasswrights":
+		return 0
+	var rim_soft := false
+	for m in s.meshes:
+		if not is_instance_valid(m) or not (m is GeometryInstance3D):
+			continue
+		var ly := STAGE_IN.visible_layers(m as GeometryInstance3D)
+		if ly & RENDER_LOOK.RIM_SOFT_LAYER:
+			return RENDER_LOOK.RIM_SOFT_LAYER
+		if ly & RENDER_LOOK.RIM_LAYER:
+			return RENDER_LOOK.RIM_LAYER
+		var mi := m as MeshInstance3D
+		if mi != null and mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(si)
+				if mat != null and mat.has_meta("look_rim_none"):
+					return 0
+				if mat != null and mat.has_meta("look_rim_soft"):
+					rim_soft = true
+	return RENDER_LOOK.RIM_SOFT_LAYER if rim_soft else RENDER_LOOK.RIM_LAYER
+
+
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
-		# Issue 3064: every faction's plates, the pilot ships' too, wear the hull finish found at the throw (dress_plate).
-		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction}
+		# Issue 3064 / 4125: every faction's plates wear the hull finish found at the throw (dress_plate) and its rim layer.
+		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction, "rim_layer": _source_rim_layer(s)}
 		s.set_meta("death_debris", piece)
 	return s.get_meta("death_debris")
 
@@ -898,6 +923,7 @@ static func _park_plate(fx, rb: RigidBody3D) -> void:
 		mesh.transparency = 0.0
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mesh.remove_meta("debris_finish")
+		STAGE_IN.clear_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER | RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER)
 
 
 # Issue 4135: the plates one death threw that are still out, by its generation (never by ship id: a ship that rose and

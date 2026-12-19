@@ -5,6 +5,8 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 ## Each control point is (x, bend height, z, half thickness), ordered around the cap centre.
 
 const LOOK := preload("res://fx/faction_look.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
+const STAGE_IN := preload("res://render/stage_in.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const PLATE := 0
@@ -564,6 +566,7 @@ class Pool:
 		mi.material_override = material
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		STAGE_IN.add_visible_layer(mi, RENDER_LOOK.FRONT_LAYER)
 		parent.add_child(mi)
 
 	# A binding stays pinned until every piece that uses it has expired. Reusing it

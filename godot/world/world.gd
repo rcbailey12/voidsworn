@@ -34,6 +34,7 @@ const FINALE_STAGES := 6
 const DAWN_COL := Color(1.0, 0.76, 0.46)
 
 var quality := "max"
+var cinema := false
 var notes: PackedStringArray = []
 var comet_spots: Array = []   # each comet's nucleus moved a third of the way down its tail (the bench aims its wide comet frame here)
 var setting := {}
@@ -279,9 +280,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_disc_mats.clear()
 	_disc_light = null
 	quality = String(opts.get("quality", "max"))
+	cinema = bool(opts.get("cinema", false)) and quality == "max"
 	nebula_wake = bool(opts.get("nebula_wake", false))
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		quality = "low"
+		cinema = false
 	var biome: Dictionary = opts.get("biome", {}) if opts.get("biome") is Dictionary else {}
 	var fac := String(opts.get("fac", "sunward"))
 	_battle_factions = _collect_battle_factions(view, opts)
@@ -768,7 +771,7 @@ func _make_sky(env: Environment, bake := true) -> void:
 			m.set_shader_parameter("neb_gain", 0.55)
 	var s := Sky.new()
 	s.sky_material = m
-	s.radiance_size = Sky.RADIANCE_SIZE_256
+	s.radiance_size = Sky.RADIANCE_SIZE_512 if (cinema and quality == "max") else Sky.RADIANCE_SIZE_256
 	# issue 1434 (LOAD33c): the same importance-sampled radiance as QUALITY, spread over a few frames (the roughness
 	# layers) instead of all in the one frame the sky or its nebula map changes; the finished reflections are the same
 	s.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -918,7 +921,7 @@ func _sync_sky_viewport_scale(override_height := 0.0) -> void:
 
 
 const SKY_BASE_PARAMS := [
-	"neb_tex", "has_neb", "neb_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
+	"neb_tex", "has_neb", "neb_gain", "space_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
 	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir",
@@ -1075,6 +1078,8 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var gas_det := bool(cfg.get("gas_detail", true)) and not low
 	_sky_mat.set_shader_parameter("gas_detail_k", (0.20 if q == "max" else 0.14) if gas_det else 0.0)
 	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
+	var is_map_sky := float(cfg.get("map_cohesion", 0.0)) > 0.001 or float(cfg.get("map_sun_glow", 0.0)) > 0.001
+	_sky_mat.set_shader_parameter("space_gain", float(cfg.get("space_gain", 1.0 if is_map_sky else 0.65)))
 	_sky_mat.set_shader_parameter("map_cohesion", float(cfg.get("map_cohesion", 0.0)))
 	_sky_mat.set_shader_parameter("map_sun_glow", float(cfg.get("map_sun_glow", 0.0)))
 	_sky_mat.set_shader_parameter("map_gal_soft", float(cfg.get("map_gal_soft", 0.0)))

@@ -685,6 +685,13 @@ static func add_visible_layer(g: GeometryInstance3D, mask: int) -> void:
 		g.layers |= mask
 
 
+static func clear_visible_layer(g: GeometryInstance3D, mask: int) -> void:
+	if g.has_meta(META) and g.layers == BIT:
+		g.set_meta(META, visible_layers(g) & ~mask)
+	else:
+		g.layers &= ~mask
+
+
 # stop watching new meshes and give every waiting one back now (a load that ends or is stopped)
 func stop() -> void:
 	_drop_warm_viewport()

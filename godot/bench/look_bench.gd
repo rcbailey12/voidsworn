@@ -158,8 +158,15 @@ func _ready() -> void:
 	Engine.max_fps = 0
 	OS.low_processor_usage_mode = false
 	AudioServer.set_bus_mute(0, not args.has("sound"))
+	if args.has("pilot-arm"):
+		LOOK.pilot_arm_override = str(args["pilot-arm"])
 	BL.set_look("cine", false)   # Ryan's board look (Nov 1), whatever user://board_look.cfg says; not saved
 	_run.call_deferred()
+
+
+func _bench_cinema() -> bool:
+	return str(args.get("env-quality", "max")) == "max" \
+		and (args.has("cinema") or OS.get_environment("VS_BATTLE_CINEMA") == "1")
 
 
 func _log(s: String) -> void:
@@ -227,6 +234,8 @@ func _run() -> void:
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
 	report["battle_grade"] = args.has("battle-grade")
+	report["pilot_arm"] = LOOK.pilot_arm()
+	report["cinema"] = _bench_cinema()
 	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
 	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
 	var look: Variant = LOOK
@@ -394,12 +403,17 @@ func _setup_view() -> void:
 	world.add_child(fill)
 	# issue 2419: --env-quality high for a cloud run on lavapipe (its JIT crashes on the max-only screen-space passes);
 	# effects keep quality max. The PC never passes it.
-	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
+	var env_q := str(args.get("env-quality", "max"))
+	var cinema_on := _bench_cinema()
+	LOOK.apply(env, key, fill, {"quality": env_q, "cinema": cinema_on})
+	LOOK.apply_roughness_limiter(env_q == "max")
 	key.directional_shadow_max_distance = 600.0
 	moment_key = key
 	moment_key_bias = Vector2(key.shadow_bias, key.shadow_normal_bias)
 	key_light = key
 	cam = CAMRIG.new()
+	cam.front_fill_distance = true
+	cam.cinema_zoom_dof = cinema_on and LOOK.post_fx_enabled("DOF")
 	world.add_child(cam)
 	cam.input_enabled = false
 	cam.keyboard_enabled = false
@@ -482,7 +496,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
+			{"biome": biome, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env,
+			"quality": str(args.get("env-quality", "max")), "cinema": _bench_cinema(), "seed": 7,
 			"key_light": _bench_key()})   # issue 3062: the board's landmark aims the key, fill and rim, as in the battle
 		if args.has("battle-grade"):
 			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))

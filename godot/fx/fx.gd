@@ -15,6 +15,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
@@ -1235,6 +1236,13 @@ func step(delta: float) -> void:
 	if manual:
 		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func has_hot_fracture() -> bool:
+	for w in dstate.get("wrecks", []):
+		if w is Dictionary and not bool(w.get("cold", false)) and not (w.get("mats", []) as Array).is_empty():
+			return true
+	return false
 
 
 func _remember_displayed_contacts() -> void:
@@ -3938,6 +3946,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var db = MeshInstance3D.new()
 		db.mesh = dstate["debris_meshes"][0][0]
 		db.material_override = dstate["debris_mat"]
+		STAGE_IN.add_visible_layer(db, RENDER_LOOK.FRONT_LAYER)
 		tmp.add_child(db)
 	# F3 perf (first-use stalls): an omni light over all of the above, so every material here also draws once lit by a
 	# point light (on the Compatibility renderer each lit material compiles its omni-light pass the first time a light

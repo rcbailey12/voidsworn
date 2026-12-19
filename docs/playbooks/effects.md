@@ -66,6 +66,14 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   `fog_disabled`, like the hulls (nebula_hulls.gd, R82), so a nebula never dulls a blast; pixel floors and caps are in
   1080-line pixels (px_world, or the raw size times VIEWPORT_SIZE.y / 1080), so a streak keeps its shape at 4K. A hit's
   sound, HP drop, number and shield break land on that hit's own shot arrival, on the effect clock (battle.gd _land_hit).
+- **Cinema Wave A lighting, post-FX, temper band and lit debris (issue 4125, Refs #3978):** battle skies darken the visible
+  backdrop (`space_gain = 0.65`, galaxy `0.80`, pre-star black toe) while leaving stars, Hollow Sun, planet, campaign map and
+  cubemap IBL untouched. Front fill eases down with camera zoom (`0.080` at cam 170 to `0.035` at cam 26) without touching the
+  Eclipse #362 rim or ambient floor. `key_spec = 0.70` pairs with halved `fr_lobe`, asteroid specular compensation and
+  screen-space roughness limiter AA. `POST_FX_ON` enables `LUT`, `DOF`, `SSR` and `SHOCKWAVE` in Forward+, half-res SSIL runs
+  with `180/420` fade during hot fractures on `max` (always on under the separate `cinema` boolean alongside 512 sky radiance,
+  far-only zoom DOF and 60/68 Meridian SSR), hull wounds carry a thin metallic-weighted temper ring (`fx_hull.gd`), and torn
+  debris plates join `FRONT_LAYER` plus their source hull's rim layer (skipping Glasswrights; warm rim tail `3.0 s`).
 - Directions researched for the remaining options sheets (contrib/muse/design/look_references_2026_11/synthesis.md): sky
   Regional Colour Calmed, True Dark One Band, Planet Limb. Trails and beams are being built (issues 367, 800, 815).
 
