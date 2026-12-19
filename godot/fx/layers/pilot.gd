@@ -1739,7 +1739,7 @@ static func cancel_scrap(fx, source) -> void:
 			work.cancelled = true
 	if prep.has("worker_tid"):
 		var tid := int(prep["worker_tid"])
-		if fx != null and fx.has_method("retire_scrap_task"):
+		if fx != null:
 			fx.retire_scrap_task(tid, prep.get("worker"))
 		prep.erase("worker_tid")
 	for k in ["worker", "worker_mats", "worker_entries", "worker_cold", "worker_back", "worker_inner_density", "worker_idx", "load_idx"]:
@@ -1773,7 +1773,7 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
-		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work))
+		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work), true)
 		fx.register_scrap_task(tid, work)
 		prep["worker"] = work
 		prep["worker_tid"] = tid
@@ -1781,10 +1781,15 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int, join_wor
 		return false
 	if prep.has("worker_tid"):
 		var tid := int(prep["worker_tid"])
-		if not join_worker and not WorkerThreadPool.is_task_completed(tid):
+		if WorkerThreadPool.is_task_completed(tid):
+			fx.finish_scrap_task(tid)
+			prep.erase("worker_tid")
+		elif not join_worker:
 			return false
-		fx.finish_scrap_task(tid)
-		prep.erase("worker_tid")
+		elif fx.join_scrap_task(tid, Time.get_ticks_msec() + 500):
+			prep.erase("worker_tid")
+		else:
+			return false
 	if Time.get_ticks_usec() >= deadline:
 		return false
 	if not _finalize_scrap_results(fx, source, prep, deadline):
@@ -1870,12 +1875,16 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 			cancel_scrap(fx, source)
 	elif prep.has("worker_tid"):
 		var tid := int(prep["worker_tid"])
-		if fx != null and fx.has_method("finish_scrap_task"):
-			fx.finish_scrap_task(tid)
+		var joined := false
+		if fx != null:
+			joined = fx.join_scrap_task(tid, Time.get_ticks_msec() + (500 if fx.manual else 150))
+		elif WorkerThreadPool.is_task_completed(tid):
+			joined = WorkerThreadPool.wait_for_task_completion(tid) == OK
+		if joined:
+			prep.erase("worker_tid")
+			_finalize_scrap_results(fx, source, prep, -1)
 		else:
-			WorkerThreadPool.wait_for_task_completion(tid)
-		prep.erase("worker_tid")
-		_finalize_scrap_results(fx, source, prep, -1)
+			cancel_scrap(fx, source)
 	elif prep.has("worker"):
 		_finalize_scrap_results(fx, source, prep, -1)
 	elif prep.has("load_idx") and not key.is_empty() and (prep["rows"] as Dictionary).size() < specs.size():
@@ -1884,6 +1893,10 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 		prep["worker"] = work
 		prep["worker_idx"] = 0
 		_finalize_scrap_results(fx, source, prep, -1)
+	if not prep.has("rows"):
+		prep["rows"] = {}
+	if not prep.has("first"):
+		prep["first"] = {}
 	if source.has_meta("pilot_scrap_paint"): source.remove_meta("pilot_scrap_paint")
 	var rows: Dictionary = prep["rows"]
 	var failed := 0
@@ -1893,7 +1906,8 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 	if pending > 0 or failed > 0:
 		var fallback := "shared physical debris" if prep["first"].is_empty() else "prepared scrap from this hull"
 		var detail := "Pilot scrap %s: %d pending, %d without paint, using %s" % [source.id, pending, failed, fallback]
-		fx.notes.append(detail)
+		if fx != null:
+			fx.notes.append(detail)
 		push_warning(detail)
 	return prep
 

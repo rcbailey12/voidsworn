@@ -655,10 +655,21 @@ func finish_scrap_task(tid: int) -> void:
 	WorkerThreadPool.wait_for_task_completion(tid)
 
 
+func join_scrap_task(tid: int, deadline_ms := -1) -> bool:
+	if not _scrap_tasks.has(tid):
+		return true
+	if deadline_ms < 0:
+		deadline_ms = Time.get_ticks_msec() + WORKER_DRAIN_MS
+	if worker_ready_before(tid, deadline_ms) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
+		_scrap_tasks.erase(tid)
+		return true
+	return false
+
+
 func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
 	if not _scrap_tasks.has(tid):
 		return
-	var kept = _scrap_tasks.get(tid, work)
+	var kept = _scrap_tasks[tid] if _scrap_tasks[tid] != null else work
 	_scrap_tasks.erase(tid)
 	if kept != null and "cancelled" in kept:
 		kept.cancelled = true

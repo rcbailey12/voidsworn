@@ -878,6 +878,46 @@ func _test_portrait_snapshot_caches() -> void:
 		_check(mod._reuse_cached_or_pending("dead|" + mname, "V15_37").is_empty(),
 			"%s refused to deduplicate onto a queued-for-deletion SubViewport" % mname)
 
+		# Verify pending viewport whose parent page is queue_free()'d is ignored and dropped on post-draw.
+		mod.clear_static()
+		var page_host := Control.new()
+		var vp_orphan := SubViewport.new()
+		vp_orphan.size = Vector2i(16, 16)
+		page_host.add_child(vp_orphan)
+		root.add_child(page_host)
+		var orphan_art := {"code": "V15_37", "installed": true, "texture": vp_orphan.get_texture(), "viewport": vp_orphan, "cached": false}
+		var orphan_key := "orphan|" + mname
+		mod._schedule_snapshot(orphan_key, vp_orphan, orphan_art)
+		page_host.queue_free()
+		_check(mod._find_pending(orphan_key).is_empty(),
+			"%s _find_pending ignored pending viewport whose parent is queued for deletion" % mname)
+		_check(mod._reuse_cached_or_pending(orphan_key, "V15_37").is_empty(),
+			"%s _reuse_cached_or_pending ignored pending viewport whose parent is queued for deletion" % mname)
+		mod._on_frame_post_draw()
+		_check(mod.pending_count() == 0 and not mod._frame_hooked
+			and not RenderingServer.frame_post_draw.is_connected(mod._on_frame_post_draw),
+			"%s dropped pending viewport under queued-for-deletion parent and unhooked frame_post_draw" % mname)
+
+		# Verify unmounted viewport job drops cleanly after 8 _on_frame_post_draw ticks without leaking _frame_hooked.
+		mod.clear_static()
+		var vp_unmounted := SubViewport.new()
+		vp_unmounted.size = Vector2i(16, 16)
+		var unmounted_art := {"code": "V15_37", "installed": true, "texture": vp_unmounted.get_texture(), "viewport": vp_unmounted, "cached": false}
+		mod._schedule_snapshot("unmounted|" + mname, vp_unmounted, unmounted_art)
+		_check(mod._frame_hooked and mod.pending_count() == 1,
+			"%s hooked frame_post_draw for unmounted viewport job" % mname)
+		for _tick in 7:
+			mod._on_frame_post_draw()
+		_check(mod.pending_count() == 1 and mod._frame_hooked,
+			"%s kept unmounted viewport job pending through tick 7" % mname)
+		mod._on_frame_post_draw()
+		_check(mod.pending_count() == 0 and not mod._frame_hooked
+			and not RenderingServer.frame_post_draw.is_connected(mod._on_frame_post_draw),
+			"%s dropped unmounted viewport job on tick 8 and disconnected frame_post_draw" % mname)
+		_check(is_instance_valid(vp_unmounted) and not vp_unmounted.is_queued_for_deletion(),
+			"%s kept unmounted SubViewport alive (not queue_free'd) when dropping job" % mname)
+		vp_unmounted.free()
+
 	# Verify StaticCaches.clear_all() releases both caches completely.
 	STATIC_CACHES.clear_all()
 	_check(YARD_PORTRAIT.cache_size() == 0 and YARD_PORTRAIT.pending_count() == 0,

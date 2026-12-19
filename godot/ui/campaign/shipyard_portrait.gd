@@ -74,6 +74,17 @@ static func _apply_snapshot_targets(targets: Array, old_tex: Texture2D, new_tex:
 			(obj as ShipyardDiagram).replace_ship_texture(old_tex, new_tex)
 
 
+static func _node_surviving(n: Node) -> bool:
+	if n == null or not is_instance_valid(n):
+		return false
+	var cur: Node = n
+	while cur != null:
+		if not is_instance_valid(cur) or cur.is_queued_for_deletion():
+			return false
+		cur = cur.get_parent()
+	return true
+
+
 static func _find_pending(key: String) -> Dictionary:
 	if key.is_empty():
 		return {}
@@ -81,7 +92,7 @@ static func _find_pending(key: String) -> Dictionary:
 		if str(job.get("key", "")) != key:
 			continue
 		var vp_v = (job["vp_ref"] as WeakRef).get_ref() if job.get("vp_ref") is WeakRef else null
-		if vp_v == null or not is_instance_valid(vp_v) or (vp_v as Node).is_queued_for_deletion():
+		if not (vp_v is SubViewport) or not _node_surviving(vp_v as Node):
 			continue
 		return job
 	return {}
@@ -95,7 +106,7 @@ static func _reuse_cached_or_pending(key: String, code: String, target: Object =
 	if job.is_empty():
 		return {}
 	var vp_v = (job["vp_ref"] as WeakRef).get_ref()
-	if vp_v == null or not is_instance_valid(vp_v) or (vp_v as Node).is_queued_for_deletion():
+	if not (vp_v is SubViewport) or not _node_surviving(vp_v as Node):
 		return {}
 	var vp: SubViewport = vp_v as SubViewport
 	var targets: Array = job["targets"]
@@ -125,6 +136,7 @@ static func _schedule_snapshot(key: String, vp: SubViewport, art: Dictionary, ta
 		"arts": [art],
 		"targets": targets,
 		"tries": 0,
+		"tree_waits": 0,
 	})
 	if not _frame_hooked:
 		_frame_hooked = true
@@ -149,10 +161,13 @@ static func _on_frame_post_draw() -> void:
 	var still_pending: Array = []
 	for job in jobs:
 		var vp = (job["vp_ref"] as WeakRef).get_ref()
-		if vp == null or not is_instance_valid(vp) or (vp as Node).is_queued_for_deletion():
+		if not (vp is SubViewport) or not _node_surviving(vp as Node):
 			continue
 		if not (vp as Node).is_inside_tree():
-			still_pending.append(job)
+			var waits := int(job.get("tree_waits", 0)) + 1
+			if waits < 8:
+				job["tree_waits"] = waits
+				still_pending.append(job)
 			continue
 		var vtex: Texture2D = (vp as SubViewport).get_texture()
 		var img: Image = null
