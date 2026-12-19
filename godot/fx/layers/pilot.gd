@@ -1354,6 +1354,17 @@ static func _interior_source(source) -> Material:
 		for i in mi.mesh.get_surface_count():
 			var inside := mi.mesh.surface_get_material(i)
 			if HULL.interior_material(inside) and HULL.interior_role(inside)[0] in [0, 3]:
+				# Issue 4108: restore raw pre-bake properties on a private copy so rib scrap matches V3
+				# without mutating the shared V4 baked scene material.
+				if inside is BaseMaterial3D and inside.has_meta("look_raw"):
+					var raw_copy := inside.duplicate() as BaseMaterial3D
+					raw_copy.resource_name = inside.resource_name
+					for meta in inside.get_meta_list():
+						raw_copy.set_meta(meta, inside.get_meta(meta))
+					load("res://render/look.gd").restore_raw(raw_copy)
+					if raw_copy.has_meta("look_raw"):
+						raw_copy.remove_meta("look_raw")
+					return raw_copy
 				return inside
 	return null
 

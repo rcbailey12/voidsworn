@@ -386,8 +386,18 @@ static func inner_finish(ship) -> Dictionary:
 			var b := m as BaseMaterial3D
 			var density := _uv_density((mi as MeshInstance3D).global_basis, ship.arrays_of(am, i))
 			if density <= 0.0: continue
-			out = {"maps": finish_maps(b), "tint": b.albedo_color.srgb_to_linear(), "trusted": bool(role[1]),
-				"finish": Vector2(b.roughness, b.metallic), "normal_scale": b.normal_scale if b.normal_enabled else 0.0,
+			# Issue 4108: read pre-bake raw scalars from look_raw when present so V4 baked interiors match V3.
+			var raw_meta: Variant = b.get_meta("look_raw") if b.has_meta("look_raw") else {}
+			var raw: Dictionary = raw_meta if raw_meta is Dictionary else {}
+			var normal_on := bool(raw.get("ne", b.normal_enabled))
+			var maps := finish_maps(b)
+			if not normal_on:
+				maps[2] = null
+			var tint_col: Color = raw.get("ac", b.albedo_color)
+			var metal := float(raw.get("me", b.metallic))
+			var nscale := float(raw.get("ns", b.normal_scale)) if normal_on else 0.0
+			out = {"maps": maps, "tint": tint_col.srgb_to_linear(), "trusted": bool(role[1]),
+				"finish": Vector2(b.roughness, metal), "normal_scale": nscale,
 				"density": density}
 			break
 	ship.set_meta("plate_inner", out)

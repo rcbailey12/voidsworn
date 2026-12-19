@@ -114,6 +114,7 @@ static func hull_asset_key(code: String, drawn_path := "") -> String:
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
+	retire_prefetched_scenes()
 	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
 		drain_build()
 	_manifest = null
@@ -135,12 +136,97 @@ static func clear_static() -> void:
 # instance is freed). Quit gives the remaining work a bounded drain before the rendering server goes.
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
+static var _prefetched_loads := {}      # not GPU: res path -> true, ship scenes requested via prefetch_ship_scenes
 static var _reaping := false
 static var _exit_hooked := false
 
 
+static func _hook_exit() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and not _exit_hooked and tree.root != null:
+		_exit_hooked = true
+		tree.root.tree_exiting.connect(_exit_build)
+
+
+# Issue 4108: issue parallel ResourceLoader.load_threaded_request() for distinct ship scene/mesh paths queued for staging,
+# using sub-threads when non-headless so Godot streams uncompressed BC7/BC5 gen/tex/*.res subresources in parallel.
+# Enforces strict single ownership between _prefetched_loads and _retired_loads so a re-requested path is never stolen by reap_build().
+static func prefetch_ship_scenes(paths: Array) -> Array[String]:
+	var started: Array[String] = []
+	var use_sub := DisplayServer.get_name() != "headless"
+	var seen := {}
+	for raw in paths:
+		var p := str(raw)
+		if p.is_empty() or seen.has(p):
+			continue
+		if _prefetched_loads.has(p):
+			_retired_loads.erase(p)
+			continue
+		seen[p] = true
+		_retired_loads.erase(p)
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+			_prefetched_loads[p] = true
+			started.append(p)
+			continue
+		if ResourceLoader.has_cached(p):
+			continue
+		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
+			continue
+		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
+			_prefetched_loads[p] = true
+			started.append(p)
+	if not started.is_empty():
+		_hook_exit()
+	return started
+
+
+static func has_prefetched_scene(path: String) -> bool:
+	return _prefetched_loads.has(path)
+
+
+static func has_retired_load(path: String) -> bool:
+	return _retired_loads.has(path)
+
+
+static func collect_prefetched(path: String) -> Resource:
+	if path.is_empty():
+		return null
+	var owned := _prefetched_loads.has(path) or _retired_loads.has(path)
+	_prefetched_loads.erase(path)
+	_retired_loads.erase(path)
+	if owned and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		var loaded := ResourceLoader.load_threaded_get(path)
+		if loaded != null:
+			return loaded
+	return load(path)
+
+
+static func collect_prefetched_scene(path: String) -> PackedScene:
+	return collect_prefetched(path) as PackedScene
+
+
+static func retire_prefetched_scenes(paths: Array = []) -> void:
+	var targets: Array = paths if not paths.is_empty() else _prefetched_loads.keys()
+	var still_loading: Array = []
+	for p_var in targets:
+		var p := str(p_var)
+		if not _prefetched_loads.has(p):
+			continue
+		_prefetched_loads.erase(p)
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			still_loading.append(p)
+		elif st != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_get(p)
+	if not still_loading.is_empty():
+		retire_build(still_loading, [])
+
+
 static func retire_build(paths: Array, insts: Array) -> void:
-	_retired_loads.append_array(paths)
+	for p in paths:
+		if not _prefetched_loads.has(p) and not _retired_loads.has(p):
+			_retired_loads.append(p)
 	_retired_insts.append_array(insts)
 	if _retired_loads.is_empty() and _retired_insts.is_empty():
 		return
@@ -151,22 +237,28 @@ static func retire_build(paths: Array, insts: Array) -> void:
 	if not _reaping:
 		_reaping = true
 		tree.process_frame.connect(reap_build)
-	if not _exit_hooked and tree.root != null:
-		_exit_hooked = true
-		tree.root.tree_exiting.connect(_exit_build)
+	_hook_exit()
 
 
 static func _free_inst(e: Dictionary) -> void:
-	var n = e["out"][0] if e.has("out") else null   # a retired debris cut holds data, not a node
-	if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
+	var out_val: Variant = e.get("out")
+	var out_arr: Array = out_val if out_val is Array else []
+	var n: Variant = out_arr[0] if not out_arr.is_empty() else null   # a retired debris cut holds data, not a node
+	if n is Node and is_instance_valid(n) and (n as Node).get_parent() == null:
 		(n as Node).free()
 
 
 static func reap_build() -> void:
 	for p in _retired_loads.duplicate():
-		if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			ResourceLoader.load_threaded_get(p)
+		if _prefetched_loads.has(p):
 			_retired_loads.erase(p)
+			continue
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		if st != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_get(p)
+		_retired_loads.erase(p)
 	for e in _retired_insts.duplicate():
 		if WorkerThreadPool.is_task_completed(int(e["tid"])):
 			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
@@ -180,6 +272,8 @@ static func reap_build() -> void:
 
 
 static func drain_build() -> void:
+	if not _prefetched_loads.is_empty():
+		retire_prefetched_scenes()
 	var n := retired_build_count()
 	if n == 0:
 		return
@@ -202,6 +296,7 @@ static func retired_build_count() -> int:
 
 static func _exit_build() -> void:
 	drain_build()
+	_prefetched_loads.clear()
 	_retired_loads.clear()
 	_retired_insts.clear()
 
@@ -399,7 +494,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 			made = true
 			a4 = true
 		else:
-			var ps0 = load(man["ships"][code]["res"])
+			var ps0 = collect_prefetched_scene(str(man["ships"][code]["res"]))
 			if ps0 is PackedScene:
 				_map_scene = ps0
 				var inst0: Node3D = (ps0 as PackedScene).instantiate()
@@ -413,7 +508,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 		pre_inst.free()   # not this unit's kit ship after all
 	pre_inst = null
 	if not made and use_hi and man.has("hi") and man["hi"].has(code):
-		var ps = load(man["hi"][code]["res"])
+		var ps = collect_prefetched_scene(str(man["hi"][code]["res"]))
 		if ps is PackedScene:
 			_map_scene = ps
 			var inst: Node3D = (ps as PackedScene).instantiate()
@@ -445,7 +540,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 		hull.add_child(mi)
 	_rooms_pending = false
 	if defer_rooms:
-		_rooms_pending = made and hull_source != "hulls"
+		_rooms_pending = made and hull_source != "hulls" and not ATTACH.rooms_already_separated(hull)
 		if not _rooms_pending:
 			_collect(hull)
 	else:
@@ -547,6 +642,35 @@ func _look() -> void:
 var _look_at := 0   # surfaces done so far, in the order meshes and surfaces are walked
 
 
+# Issue 4108: when StageIn parallel paint priming is active on an unbaked hull, look ahead across
+# upcoming surfaces so the single flush frame publishes up to PAINT_PRIME_CONCURRENCY cold materials
+# together and primes them in parallel across worker threads. Never binds surface overrides here.
+func _queue_parallel_paint_primes(stager: STAGE_IN, LOOK, after_idx: int, cache: Dictionary) -> void:
+	var limit := STAGE_IN.paint_prime_concurrency() - 1
+	var queued := 0
+	var scan_idx := 0
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			scan_idx += 1
+			if scan_idx <= after_idx:
+				continue
+			if queued >= limit:
+				return
+			var src: Material = mi.get_active_material(i)
+			if src == null or LOOK.is_hull_baked(src, fac):
+				continue
+			var k := "%d|%s" % [src.get_instance_id(), fac]
+			if not cache.has(k):
+				cache[k] = LOOK.hull(src, fac, true)
+			var mat: Material = cache[k]
+			var before := stager.paint_prime_pending_count()
+			if not stager.queue_paint_prime(mi, i, mat) and stager.paint_prime_pending_count() > before:
+				queued += 1
+
+
 func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return true
@@ -571,6 +695,15 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 			if src == null:
 				_look_at = idx
 				continue
+			# Issue 4108 (Ship Pipeline V4): offline-baked hull material matches current LOOK defaults.
+			# Skip duplication, mutation, override binding, and cold paint priming completely.
+			if LOOK.is_hull_baked(src, fac):
+				LOOK.ensure_ao_floor(src)
+				_look_at = idx
+				if seen_shader_sigs is Dictionary:
+					seen_shader_sigs[STAGE_IN._warm_material_key(src)] = true
+				stage_us["look_baked_hits"] = int(stage_us.get("look_baked_hits", 0)) + 1
+				continue
 			var k := "%d|%s" % [src.get_instance_id(), fac]
 			var t0 := Time.get_ticks_usec()
 			var cache: Dictionary = _look_cache if stage_paint == null else stage_paint["base"]
@@ -583,6 +716,9 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 			if made:
 				stage_us["look_counts"] = int(stage_us.get("look_counts", 0)) + 1000
 			if paint_ready.is_valid() and not paint_ready.call(mi, i, mat):
+				var stager := paint_ready.get_object() as STAGE_IN
+				if stager != null and STAGE_IN.parallel_paint_prime_enabled(stager):
+					_queue_parallel_paint_primes(stager, LOOK, idx, cache)
 				return false   # retry this surface after the pending shader/layout is primed
 			_look_at = idx
 			var assign_at := Time.get_ticks_usec()
@@ -610,7 +746,8 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 	return true
 
 
-# Issue 1777: the V2 micro-detail grain keeps one size in game units on every hull (look.gd detail_fit). Off: nothing to do.
+# Issue 1777 / 4108: the V2 micro-detail grain keeps one size in game units on every hull (look.gd detail_fit).
+# Offline-baked hulls at canonical scale skip material duplication and override binding; non-canonical scales still fit.
 func _detail_fit(k: float) -> void:
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return
@@ -621,10 +758,16 @@ func _detail_fit(k: float) -> void:
 		var mi := m as MeshInstance3D
 		if mi.mesh == null:
 			continue
-		for i in mi.get_surface_override_material_count():
-			var mat := mi.get_surface_override_material(i)
-			if mat != null:
-				mi.set_surface_override_material(i, LOOK.fitted(mat, k, null if stage_paint == null else stage_paint["fitted"]))
+		for i in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(i)
+			if mat == null:
+				continue
+			if LOOK.is_detail_fitted(mat, k):
+				LOOK.ensure_ao_floor(mat)
+				continue
+			var fitted_mat: Material = LOOK.fitted(mat, k, null if stage_paint == null else stage_paint["fitted"])
+			if fitted_mat != mat or mi.get_surface_override_material(i) != null:
+				mi.set_surface_override_material(i, fitted_mat)
 
 
 func _collect(n: Node) -> void:

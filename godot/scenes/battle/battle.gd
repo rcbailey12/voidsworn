@@ -1663,6 +1663,7 @@ var _preload := {}   # hull resource path -> the loaded resource (null while its
 
 func _preload_hulls(v: Dictionary) -> void:
 	_drop_preload()
+	var to_prefetch: Array[String] = []
 	for u in v.get("units", []):
 		var p := ShipView.hull_path(u)
 		if p == "":
@@ -1679,8 +1680,15 @@ func _preload_hulls(v: Dictionary) -> void:
 		# individually in _make_views_sliced so a whole fleet of 4K atlases never lands at once.
 		if title_backdrop and ShipView.is_kit_res(p) and not ResourceLoader.has_cached(p):
 			continue
-		if ResourceLoader.load_threaded_request(p) == OK:
-			_preload[p] = null
+		if ResourceLoader.has_cached(p):
+			var cached := ResourceLoader.get_cached_ref(p)
+			if cached != null:
+				_preload[p] = cached
+				continue
+		if not to_prefetch.has(p):
+			to_prefetch.append(p)
+	for p in stage.prefetch_ship_scenes(to_prefetch):
+		_preload[p] = null
 
 
 # The menu camera stays at radius 120 to 210. Keep each map's authored mip chain from
@@ -1775,13 +1783,23 @@ func hull_reads_done() -> int:
 # Collect finished work once, including on a successful load. Hand anything still running to the frame reaper.
 func _drop_preload() -> void:
 	var loads: Array = []
+	var prefetched: Array = []
 	for p in _preload:
 		if _preload[p] == null:
-			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				ResourceLoader.load_threaded_get(p)
+			if ShipView.has_prefetched_scene(p):
+				prefetched.append(p)
+			elif ShipView.has_retired_load(p):
+				continue
 			else:
-				loads.append(p)
+				var st := ResourceLoader.load_threaded_get_status(p)
+				if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					loads.append(p)
+				elif st != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+					ResourceLoader.load_threaded_get(p)
 	_preload.clear()
+	if not prefetched.is_empty():
+		ShipView.retire_prefetched_scenes(prefetched)
+		stage.forget_prefetched_scenes(prefetched)
 	var insts: Array = []
 	for k in _inst_tasks:
 		var e: Dictionary = _inst_tasks[k]
@@ -1834,13 +1852,18 @@ func _retire_room_task() -> void:
 		return
 	var tid := _room_tid
 	_room_tid = -1
-	ShipView.retire_build([], [{"tid": tid}])
+	ShipView.retire_build([], [{"tid": tid, "out": []}])
 
 
 func _retire_paint_prime() -> void:
 	if _paint_tid >= 0:
-		ShipView.retire_build([], [{"tid": _paint_tid}])
+		var tid := _paint_tid
 		_paint_tid = -1
+		if WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+		else:
+			ShipView.retire_build([], [{"tid": tid, "out": []}])
+	stage.cancel_paint_primes()
 
 
 const FX_HULL := preload("res://fx/fx_hull.gd")
@@ -1894,7 +1917,7 @@ func _start_inst(units: Array, from: int) -> void:
 		if _preload[p] == null:
 			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_LOADED:
 				continue
-			_preload[p] = ResourceLoader.load_threaded_get(p)
+			_preload[p] = ShipView.collect_prefetched(p)
 		var ps = _preload[p]
 		if not (ps is PackedScene):
 			continue
@@ -1941,15 +1964,29 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 	SKEEP.event("ship %s prime paint (%s fmt %x)" % [load_ship_code,
 		StageIn._warm_shader_name(work["mat"]), int(work["surface"]["format"])])
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work), true, "ship paint prime")
-	# Yield at least once even for a cache hit. No second cold request or proxy draw shares this frame.
+	var parallel := StageIn.parallel_paint_prime_enabled(stage)
+	var cap := StageIn.paint_prime_concurrency()
+	var task_fn: Callable = stage.paint_prime_callable(work) if stage != null else StageIn.bake_paint_prime.bind(work)
+	_paint_tid = WorkerThreadPool.add_task(task_fn, true, "ship paint prime")
+	if parallel:
+		# Issue 4108: dispatch bounded sibling paint-prime workers from the main thread only (never nested inside a worker).
+		stage.pump_paint_primes(maxi(cap - 1, 1))
+	# Yield at least once even for a cache hit. No proxy draw shares this frame; in serial mode only one
+	# cold paint-prime runs per frame, while parallel mode runs bounded sibling workers (up to cap) while
+	# setup_look still gates unseen override binds one per frame.
 	while true:
 		if not await _ls_yield(gen, true):
 			return false
-		if WorkerThreadPool.is_task_completed(_paint_tid):
-			WorkerThreadPool.wait_for_task_completion(_paint_tid)
+		if _paint_tid >= 0 and WorkerThreadPool.is_task_completed(_paint_tid):
+			var err := WorkerThreadPool.wait_for_task_completion(_paint_tid)
 			_paint_tid = -1
-			stage.finish_paint_prime(work["key"])
+			if err == OK:
+				stage.finish_paint_prime(work["key"])
+			else:
+				_retire_paint_prime()
+				return false
+		var pending := stage.pump_paint_primes(maxi(cap - (1 if _paint_tid >= 0 else 0), 1)) if parallel else 0
+		if _paint_tid < 0 and pending == 0:
 			return true
 		if Time.get_ticks_msec() >= deadline:
 			_load_worker_timeout("ship paint " + load_ship_code)
@@ -1958,10 +1995,15 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 
 
 func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, prime: bool) -> bool:
-	var paint_ready := stage.paint_surface_ready if prime else Callable()
 	var known: bool = sv.stage_paint != null and bool(sv.stage_paint["warm"])
+	# Keep stage as the Callable receiver (via bind) so ShipView can still inspect the stager for parallel priming,
+	# while draining any sibling shader sigs reaped inside paint_surface_ready directly into look_shader_sigs.
+	var paint_ready := stage.paint_surface_ready.bind(null if known else look_shader_sigs) if prime else Callable()
 	while true:
 		_ls_mark("paint surfaces", Time.get_ticks_usec())
+		if prime and not known:
+			for sig in stage.take_completed_paint_sigs():
+				look_shader_sigs[sig] = true
 		# The stager still primes any new material/layout. A remembered model need not stop just for a shader's first visit this load.
 		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), null if known else look_shader_sigs, paint_ready)
 		# Flush new material shaders before the worker asks the renderer for their pipelines.
@@ -1972,9 +2014,11 @@ func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, pri
 			_ls_mark("prime ship paint", Time.get_ticks_usec())
 			if not await _prime_ship_paint(gen, work):
 				return false
-			# This layout has already crossed both the shader flush and the
-			# worker fence. Binding it need not burn another frame.
+			# This layout and any worker-primed sibling layouts have already crossed both
+			# the shader flush and the worker fence. Binding them need not burn extra frames.
 			look_shader_sigs[StageIn._warm_material_key(work.mat)] = true
+			for sig in stage.take_completed_paint_sigs():
+				look_shader_sigs[sig] = true
 		if looked:
 			return true
 	return false
@@ -2081,7 +2125,7 @@ func _make_views_sliced(gen: int) -> bool:
 				return false
 			_start_inst(units, i)
 		if _preload.has(p) and _preload[p] == null:
-			_preload[p] = ResourceLoader.load_threaded_get(p)   # held until the views are built, so setup's load() is a cache hit
+			_preload[p] = ShipView.collect_prefetched(p)   # held until the views are built, so setup's load() is a cache hit
 		var inst: Node3D = null
 		if _inst_tasks.has(i):
 			WorkerThreadPool.wait_for_task_completion(int(_inst_tasks[i]["tid"]))
@@ -2895,9 +2939,10 @@ func _exit_tree() -> void:
 		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
+	var had_stage_paint := stage.paint_prime_active_count() > 0
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
-	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analyses.is_empty() or _room_tid >= 0 or _paint_tid >= 0
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analyses.is_empty() or _room_tid >= 0 or _paint_tid >= 0 or had_stage_paint
 	_retire_room_task()
 	_retire_paint_prime()
 	_retire_hull_analysis()
