@@ -205,18 +205,60 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
       throw "refused: shared repository config has core.bare=true ($commonCfg); refusing to modify bare or mirror fetch refspecs"
     }
   }
-  $urlRes = Invoke-SparseGit $top @('config', '--local', '--get', "remote.$RemoteName.url") -AllowNonZero
-  $remoteUrl = ($urlRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1)
-  if ($urlRes.Code -ne 0 -or -not $remoteUrl -or -not $remoteUrl.Trim()) {
+  $allUrls = [Collections.Generic.List[string]]::new()
+  $hasFetchUrl = $false
+  foreach ($key in @("remote.$RemoteName.url", "remote.$RemoteName.pushurl")) {
+    $resLocal = Invoke-SparseGit $top @('config', '--local', '--get-all', $key) -AllowNonZero
+    if ($resLocal.Code -eq 0) {
+      foreach ($u in @($resLocal.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+        if ($key.EndsWith('.url')) { $hasFetchUrl = $true }
+        $allUrls.Add($u)
+      }
+    }
+    if ([IO.File]::Exists($commonCfg)) {
+      $resCommon = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', $key) -AllowNonZero
+      if ($resCommon.Code -eq 0) {
+        foreach ($u in @($resCommon.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+          if ($key.EndsWith('.url')) { $hasFetchUrl = $true }
+          $allUrls.Add($u)
+        }
+      }
+    }
+  }
+  if (-not $hasFetchUrl) {
     throw "refused: remote '$RemoteName' is not configured in $top"
   }
-  $remoteUrl = $remoteUrl.Trim()
   $mirrorRes = Invoke-SparseGit $top @('config', '--local', '--bool', "remote.$RemoteName.mirror") -AllowNonZero
   if ($mirrorRes.Code -eq 0 -and (($mirrorRes.Lines -join '').Trim() -eq 'true')) {
     throw "refused: remote '$RemoteName' is configured as a mirror in $top"
   }
-  if ($remoteUrl -match '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|relay[0-9]*-mirror\.git|repo-mirror(?:-[a-z0-9_-]+)?\.git)(?:[/\\]|\z)') {
-    throw "refused: remote '$RemoteName' targets a relay or PC mirror repository ($remoteUrl)"
+  if ([IO.File]::Exists($commonCfg)) {
+    $commonMirrorRes = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--bool', "remote.$RemoteName.mirror") -AllowNonZero
+    if ($commonMirrorRes.Code -eq 0 -and (($commonMirrorRes.Lines -join '').Trim() -eq 'true')) {
+      throw "refused: remote '$RemoteName' is configured as a mirror in $commonCfg"
+    }
+  }
+  $allFetchSpecs = [Collections.Generic.List[string]]::new()
+  foreach ($spec in @(Get-FetchRefspecs $top $RemoteName)) { $allFetchSpecs.Add($spec) }
+  if ([IO.File]::Exists($commonCfg)) {
+    $commonFetchRes = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', "remote.$RemoteName.fetch") -AllowNonZero
+    if ($commonFetchRes.Code -eq 0) {
+      foreach ($spec in @($commonFetchRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+        $allFetchSpecs.Add($spec)
+      }
+    }
+  }
+  foreach ($spec in ($allFetchSpecs | Select-Object -Unique)) {
+    if ($spec -match '(?i)^\+?refs/\*:refs/\*$' -or
+        $spec -match '(?i)^\+?refs/heads/\*:refs/heads/\*$' -or
+        $spec -match '(?i):refs/(?:\*|heads(?:/|\z)|tags(?:/|\z))') {
+      throw "refused: remote '$RemoteName' uses a mirror fetch refspec ($spec)"
+    }
+  }
+  foreach ($u in ($allUrls | Select-Object -Unique)) {
+    if ($u -match '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|relay[0-9]*-mirror\.git|repo-mirror(?:-[a-z0-9_-]+)?\.git)(?:[/\\]|\z)') {
+      throw "refused: remote '$RemoteName' targets a relay or PC mirror repository ($u)"
+    }
   }
   if ($ForExclude) {
     $headSym = Invoke-SparseGit $top @('symbolic-ref', '-q', 'HEAD') -AllowNonZero
@@ -240,7 +282,15 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
     } else {
       [IO.Path]::GetFullPath((Join-Path $top $gitDirRaw)).TrimEnd('\', '/')
     }
-    foreach ($searchRoot in @($top, $gitDir)) {
+    $searchRoots = [Collections.Generic.List[string]]::new()
+    foreach ($cand in @($top, $gitDir, $commonDir)) {
+      if ($cand -and -not ($searchRoots -contains $cand)) { $searchRoots.Add($cand) }
+    }
+    if ($commonLeaf -ieq '.git') {
+      $commonParent = Split-Path -Parent $commonDir
+      if ($commonParent -and -not ($searchRoots -contains $commonParent)) { $searchRoots.Add($commonParent) }
+    }
+    foreach ($searchRoot in $searchRoots) {
       foreach ($marker in @('relay_receipt.txt', 'relay_found.txt', 'relay_branch.txt')) {
         $mp = Join-Path $searchRoot $marker
         $item = Get-Item -LiteralPath $mp -Force -ErrorAction SilentlyContinue

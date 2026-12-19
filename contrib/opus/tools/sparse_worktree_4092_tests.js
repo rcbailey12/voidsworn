@@ -201,7 +201,44 @@ try {
   r = ps(['-RepoPath', mirrorFlagRepo, '-ExcludeBoardRelay']);
   assert.notEqual(r.status, 0, 'must refuse remote.origin.mirror=true');
 
-  // 4. STRICT REFUSALS: repos with board/pc-out-* refs, relay proof markers, or board/* HEAD.
+  // Non-bare repo configured via git remote add --mirror=fetch (+refs/*:refs/*) must be refused on BOTH switches!
+  const mirrorFetchRepo = path.join(tmp, 'mirror-fetch-repo');
+  fs.mkdirSync(mirrorFetchRepo, { recursive: true });
+  git(mirrorFetchRepo, 'init', '-q', '-b', 'main');
+  git(mirrorFetchRepo, 'remote', 'add', '--mirror=fetch', 'origin', origin);
+  r = ps(['-RepoPath', mirrorFetchRepo, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay on --mirror=fetch remote');
+  assert.match(r.stdout + r.stderr, /mirror fetch refspec/);
+  r = ps(['-RepoPath', mirrorFetchRepo, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch on --mirror=fetch remote');
+  assert.match(r.stdout + r.stderr, /mirror fetch refspec/);
+
+  // Secondary relay URL (multi-valued remote.origin.url) and relay pushurl must be refused on BOTH switches!
+  const multiUrlRepo = path.join(tmp, 'multi-url-relay');
+  fs.mkdirSync(multiUrlRepo, { recursive: true });
+  git(multiUrlRepo, 'init', '-q', '-b', 'main');
+  git(multiUrlRepo, 'remote', 'add', 'origin', origin);
+  git(multiUrlRepo, 'remote', 'set-url', '--add', 'origin', 'https://github.com/rcbailey12/voidsworn-relay-2.git');
+  r = ps(['-RepoPath', multiUrlRepo, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay when secondary remote URL targets relay');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+  r = ps(['-RepoPath', multiUrlRepo, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch when secondary remote URL targets relay');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+
+  const pushUrlRepo = path.join(tmp, 'pushurl-relay');
+  fs.mkdirSync(pushUrlRepo, { recursive: true });
+  git(pushUrlRepo, 'init', '-q', '-b', 'main');
+  git(pushUrlRepo, 'remote', 'add', 'origin', origin);
+  git(pushUrlRepo, 'config', '--local', 'remote.origin.pushurl', 'https://github.com/rcbailey12/voidsworn-relay.git');
+  r = ps(['-RepoPath', pushUrlRepo, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay when remote pushurl targets relay');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+  r = ps(['-RepoPath', pushUrlRepo, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch when remote pushurl targets relay');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+
+  // 4. STRICT REFUSALS: repos with board/pc-out-* refs, relay proof markers (including common dir of linked worktree), or board/* HEAD.
   // 4a. Local ref refs/heads/board/pc-out-*
   const withLocalBoardRef = path.join(tmp, 'with-local-board-ref');
   const c1 = spawnSync('git', ['clone', '-q', '--branch', 'main', '--single-branch', origin, withLocalBoardRef], { env, encoding: 'utf8', windowsHide: true });
@@ -225,6 +262,17 @@ try {
   assert.notEqual(r.status, 0, 'must refuse repo with board/pc-out-* relay_receipt.txt marker');
   assert.match(r.stdout + r.stderr, /relay proof marker/);
 
+  // 4c-ii. Linked worktree whose shared Git common dir holds a relay proof marker must be refused!
+  const wtBase = path.join(tmp, 'wt-common-base');
+  const cWt = spawnSync('git', ['clone', '-q', '--branch', 'main', '--single-branch', origin, wtBase], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(cWt.status, 0, cWt.stdout + cWt.stderr);
+  const linkedWt = path.join(tmp, 'wt-common-linked');
+  git(wtBase, 'worktree', 'add', '-q', '-b', 'dev-wt', linkedWt, 'main');
+  put(path.join(wtBase, '.git'), 'relay_receipt.txt', 'board/pc-out-8888 out_leaf\n');
+  r = ps(['-RepoPath', linkedWt, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse linked worktree when shared git common dir holds relay proof marker');
+  assert.match(r.stdout + r.stderr, /relay proof marker/);
+
   // 4d. Checked-out branch under board/*
   const onBoardHead = path.join(tmp, 'on-board-head');
   const c3 = spawnSync('git', ['clone', '-q', '--branch', 'main', '--single-branch', origin, onBoardHead], { env, encoding: 'utf8', windowsHide: true });
@@ -240,7 +288,7 @@ try {
   r = ps(['-RepoPath', devSingle, '-ExcludeBoardRelay', '-Remote', '-bad']);
   assert.notEqual(r.status, 0, 'must refuse invalid remote name');
 
-  console.log('PASS sparse_worktree_4092_tests: -ExcludeBoardRelay, -RestoreFullFetch, -DryRun, -Status, object-level board/* skip, and all bare/mirror/relay/pc-out-* refusals verified');
+  console.log('PASS sparse_worktree_4092_tests: -ExcludeBoardRelay, -RestoreFullFetch, -DryRun, -Status, object-level board/* skip, and all bare/mirror/mirror=fetch/multi-URL/pushurl/commonDir/relay/pc-out-* refusals verified');
 } finally {
   removeTestDir(tmp);
 }

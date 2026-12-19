@@ -91,6 +91,26 @@ function runSync(exe, args, env, cwd = fixture) {
   return r.stdout;
 }
 
+function runAsync(exe, args, env, cwd = fixture) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, args, { env, cwd, windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      reject(new Error(`${exe} ${args.join(' ')} timed out`));
+    }, 120000);
+    child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+    child.on('error', err => { clearTimeout(timer); reject(err); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new Error(`${exe} ${args.join(' ')} failed (${code}):\n${stdout}\n${stderr}`));
+      else resolve(stdout);
+    });
+  });
+}
+
 function makeFakeGh(apiDir) {
   fs.mkdirSync(apiDir, { recursive: true });
   put(path.join(apiDir, 'issues.json'), '{}');
@@ -103,6 +123,13 @@ function makeFakeGh(apiDir) {
     '$route = [string]$args[3]',
     'if ($route -cmatch "^repos/rcbailey12/voidsworn/issues/([1-9][0-9]*)$") {',
     '  $num = $Matches[1]',
+    '  if ($env:FAKE_GH_TOCTOU_FILE -and $env:FAKE_GH_TOCTOU_COUNT) {',
+    '    $c = 0',
+    '    if ([IO.File]::Exists($env:FAKE_GH_TOCTOU_COUNT)) { $c = [int]([IO.File]::ReadAllText($env:FAKE_GH_TOCTOU_COUNT).Trim()) }',
+    '    $c++',
+    '    [IO.File]::WriteAllText($env:FAKE_GH_TOCTOU_COUNT, [string]$c)',
+    '    if ($c -eq 2) { [IO.File]::AppendAllText($env:FAKE_GH_TOCTOU_FILE, "late edit during final github lookup`n") }',
+    '  }',
     '  $doc = Get-Content -LiteralPath (Join-Path $PSScriptRoot "issues.json") -Raw | ConvertFrom-Json',
     '  $prop = $doc.PSObject.Properties[$num]',
     '  if (-not $prop -or $null -eq $prop.Value) { return }',
@@ -191,8 +218,9 @@ function makeQuarantineFixture(name) {
 
   runSync('git', ['init', '-q', '-b', 'main', work], gEnv);
   put(path.join(work, '.gitignore'), 'godot/.godot\n');
-  put(path.join(work, 'godot/.gitignore'), '.godot/\ngen/\n*.import\n*.uid\nassets/ships/*/\n');
+  put(path.join(work, 'godot/.gitignore'), '.godot/\ngen/\n*.import\n!assets/luts/*.png.import\n*.uid\nassets/ships/*/\n');
   put(path.join(work, 'godot/rules/tiny_edit.gd'), 'extends RefCounted\nconst V := 1\n');
+  put(path.join(work, 'godot/assets/luts/newlut.png'), Buffer.from('FAKE_LUT_PNG_BYTES'));
   put(path.join(work, 'godot/assets/ships/tracked_ship.glb'), Buffer.alloc(1024, 0x41));
   runSync('git', ['-C', work, 'add', '.'], gEnv);
   runSync('git', ['-C', work, 'commit', '-qm', 'base main'], gEnv);
@@ -225,11 +253,15 @@ function seedQuarantineArchive(fx, {
   id,
   checkoutSha,
   issueNum = null,
+  attemptPathOverride = null,
+  ownerAttemptOverride = null,
+  holdAttemptOverride = null,
   attemptLeaf = 'out_20261215_100000_1',
   ageDate,
   writeSha256 = true,
+  sha256Override = null,
   tamperLastUse = false,
-  conflictingOwnerIssue = null,
+  ownerOnlyIssue = null,
   arbitraryTextOnly = false,
   publicationRef = null,
   setupRepo = null,
@@ -252,18 +284,28 @@ function seedQuarantineArchive(fx, {
   if (arbitraryTextOnly) {
     const relHold = put(path.join(archive, 'released_hold.txt'), 'Released note mentioning issue #40921 in free text only\n');
     hashes['released_hold.txt'] = sha256File(relHold);
-  } else if (issueNum !== null) {
-    const attemptDir = path.join(fx.pc, `job${issueNum}_look`, attemptLeaf);
+  } else if (ownerOnlyIssue !== null) {
+    const ownerAttempt = path.join(fx.pc, `opus${ownerOnlyIssue}x`, attemptLeaf);
+    fs.mkdirSync(ownerAttempt, { recursive: true });
+    const ownerPath = put(path.join(archive, 'owner.txt'),
+      `attempt ${ownerAttempt}\ntoken ${'a'.repeat(32)}\nreleased 2026-12-15T11:00:00Z\n`);
+    const holdPath = put(path.join(archive, 'hold.txt'), 'released fixture without last use\n');
+    put(path.join(archive, 'released_hold.txt'), fs.readFileSync(holdPath));
+    hashes['hold.txt'] = sha256File(holdPath);
+    hashes['owner.txt'] = sha256File(ownerPath);
+    if (writeSha256) put(path.join(archive, 'sha256.json'), JSON.stringify(sha256Override || hashes));
+  } else if (issueNum !== null || attemptPathOverride !== null) {
+    const attemptDir = attemptPathOverride || path.join(fx.pc, `job${issueNum}_look`, attemptLeaf);
     fs.mkdirSync(attemptDir, { recursive: true });
     const lastUsePath = put(path.join(archive, 'last_use.txt'),
       `attempt ${attemptDir}\nname new\npin ${checkoutSha}\nat 2026-12-15T10:00:00Z\n`);
-    const ownerAttempt = conflictingOwnerIssue !== null
-      ? path.join(fx.pc, `job${conflictingOwnerIssue}_other`, attemptLeaf)
-      : attemptDir;
+    const ownerAttempt = ownerAttemptOverride || attemptDir;
+    fs.mkdirSync(ownerAttempt, { recursive: true });
     const ownerPath = put(path.join(archive, 'owner.txt'),
       `attempt ${ownerAttempt}\ntoken ${'a'.repeat(32)}\nreleased 2026-12-15T11:00:00Z\n`);
+    const holdAttempt = holdAttemptOverride || attemptDir;
     const holdPath = put(path.join(archive, 'hold.txt'),
-      `the last job's leftovers could not be saved\nlast use: ${attemptDir} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
+      `the last job's leftovers could not be saved\nlast use: ${holdAttempt} new\nWrite ledger hold.\nThe Board removes this file once it has looked.\n`);
     put(path.join(archive, 'released_hold.txt'), fs.readFileSync(holdPath));
     hashes['hold.txt'] = sha256File(holdPath);
     hashes['owner.txt'] = sha256File(ownerPath);
@@ -276,7 +318,7 @@ function seedQuarantineArchive(fx, {
       hashes['write_ledger.json'] = sha256File(ledgerPath);
     }
     if (writeSha256) {
-      put(path.join(archive, 'sha256.json'), JSON.stringify(hashes));
+      put(path.join(archive, 'sha256.json'), JSON.stringify(sha256Override !== null ? sha256Override : hashes));
     }
     if (tamperLastUse) {
       put(lastUsePath, `attempt ${attemptDir}\nname new\npin ${checkoutSha}\nat 2026-12-15T10:00:01Z\n`);
@@ -290,17 +332,23 @@ function seedQuarantineArchive(fx, {
   return { slotDir, archive, qRepo };
 }
 
+(async () => {
 try {
   const nowIso = '2026-12-18T12:00:00Z';
   const nowMs = Date.parse(nowIso);
   const old60h = new Date(nowMs - 60 * 3600e3);
+  const exact48h = new Date(nowMs - 48 * 3600e3);
   const recent36h = new Date(nowMs - 36 * 3600e3);
   const testCap = String(64 * 1024); // 64 KiB cap in fixture to prove >cap exclusion without 200 MiB temp files.
 
   // =========================================================================
   // 1. POSITIVE: >cap rebuildable .godot/ + SHA-256 verified build/godot copies
   //    inside a >48h closed-issue squash-merged quarantine release cleanly via
-  //    janitor.ps1 while saving tiny real patch & untracked leftover fail-closed!
+  //    janitor.ps1 while saving:
+  //      - verified git bundle of ALL unconfirmed commits (including a separate
+  //        local-wip branch commit, proven recoverable after quarantine deletion!),
+  //      - tiny real tracked edit + untracked note + non-ignored (??) custom .import,
+  //      - verified squash_merge_proof.json and delete_receipt.json.
   // =========================================================================
   {
     const fx = makeQuarantineFixture('pos-squash');
@@ -309,25 +357,34 @@ try {
     const bigGen = Buffer.alloc(96 * 1024, 0x33);
 
     // Seed live build/godot with exact copies of bigShip and bigGen.
-    const liveShip = put(path.join(fx.pc, 'build/godot/assets/ships/V16_37/big_ship.glb'), bigShip);
+    put(path.join(fx.pc, 'build/godot/assets/ships/V16_37/big_ship.glb'), bigShip);
     put(path.join(fx.pc, 'build/godot/gen/ships/big_gen.scn'), bigGen);
-    const shipSha = sha256File(liveShip);
 
+    let localWipSha = '';
     const id = 'a'.repeat(32);
     const seeded = seedQuarantineArchive(fx, {
       id,
       checkoutSha: fx.unconfirmedPrSha,
       issueNum: 40921,
       ageDate: old60h,
-      setupRepo: (qRepo, archive) => {
+      setupRepo: qRepo => {
+        // Add a separate local unconfirmed branch with unique work (must be recoverable from saved bundle!).
+        runSync('git', ['-C', qRepo, 'checkout', '-qb', 'local-wip', fx.baseSha], fx.gEnv);
+        put(path.join(qRepo, 'local_secret/work.txt'), 'unique branch work preserved in bundle\n');
+        runSync('git', ['-C', qRepo, 'add', 'local_secret/work.txt'], fx.gEnv);
+        runSync('git', ['-C', qRepo, 'commit', '-qm', 'separate unconfirmed local commit'], fx.gEnv);
+        localWipSha = runSync('git', ['-C', qRepo, 'rev-parse', 'HEAD'], fx.gEnv).trim();
+        runSync('git', ['-C', qRepo, 'checkout', '-q', '--detach', fx.unconfirmedPrSha], fx.gEnv);
+
         // >cap rebuildable .godot/ import cache
         put(path.join(qRepo, 'godot/.godot/imported/big_hull-1234.ctex'), bigCtex);
         put(path.join(qRepo, 'godot/.godot/uid_cache.bin'), Buffer.alloc(1024, 0x12));
-        // >cap byte-verified copies of live build/godot ship & gen files + sidecar + verified *_ships_copied.txt
+        // >cap byte-verified copies of live build/godot ship & gen files + git-ignored (!!) sidecar
         put(path.join(qRepo, 'godot/assets/ships/V16_37/big_ship.glb'), bigShip);
         put(path.join(qRepo, 'godot/assets/ships/V16_37/big_ship.glb.import'), '[remap]\nimporter="scene"\n');
         put(path.join(qRepo, 'godot/gen/ships/big_gen.scn'), bigGen);
-        put(path.join(archive, 'new_ships_copied.txt'), `${shipSha} ${bigShip.length} godot/assets/ships/V16_37/big_ship.glb\n`);
+        // Untracked non-ignored (??) custom LUT .import file (un-ignored by !assets/luts/*.png.import) -> MUST BE SAVED!
+        put(path.join(qRepo, 'godot/assets/luts/newlut.png.import'), '[remap]\nimporter="texture"\ncustom_lut=true\n');
         // Tiny real tracked edit + tiny real untracked leftover + small SHA-256-mismatched ship file (ALL MUST BE SAVED!)
         put(path.join(qRepo, 'godot/rules/tiny_edit.gd'), 'extends RefCounted\nconst V := 3 # tiny real edit\n');
         put(path.join(qRepo, 'notes/real_leftover.txt'), 'must preserve this real note\n');
@@ -355,7 +412,9 @@ try {
     });
 
     const jEnv = baseEnv(fx.prof, {
-      PC_TEST_NOW: nowIso,
+      PC_TEST_HELPER: '1',
+      PC_TEST_HELPER_VT: fx.pc,
+      PC_TEST_JANITOR_NOW: nowIso,
       PC_TEST_SOURCE: fx.origin,
       PC_TEST_MIRROR: fx.mirror,
       PC_TEST_RELAY_SOURCE: fx.origin,
@@ -370,7 +429,7 @@ try {
     assert(fs.existsSync(seeded.archive), 'dry run must keep quarantine');
     assert(!fs.existsSync(path.join(fx.pc, 'board/saved_slot_leftovers')), 'dry run must not write salvage');
 
-    // Live run saves tiny real patch + untracked file, writes squash_merge_proof.json, and removes quarantine atomically.
+    // Live run saves tiny real patch + untracked files + verified unconfirmed_commits.bundle, and removes quarantine atomically.
     const liveLog = runSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', JANITOR, '--low-space'], jEnv);
     assert.match(liveLog, /removed .*confirmed via closed issue #40921 merged PR #40999/, liveLog);
     assert(!fs.existsSync(seeded.archive), 'live run must remove verified >48h closed-issue squash-merged quarantine');
@@ -383,17 +442,71 @@ try {
     const saved = path.join(savesRoot, savedDirs[0]);
     assert.equal(fs.readFileSync(path.join(saved, 'files/notes/real_leftover.txt'), 'utf8'), 'must preserve this real note\n');
     assert.equal(fs.readFileSync(path.join(saved, 'files/godot/assets/ships/V16_37/small_diff.glb'), 'utf8'), 'LOCAL_EDIT_BYTES');
+    assert.equal(fs.readFileSync(path.join(saved, 'files/godot/assets/luts/newlut.png.import'), 'utf8'), '[remap]\nimporter="texture"\ncustom_lut=true\n',
+      'non-ignored (??) custom .import file MUST be saved, never excluded');
     assert.match(fs.readFileSync(path.join(saved, 'changes.patch'), 'utf8'), /const V := 3 # tiny real edit/);
     assert(!fs.existsSync(path.join(saved, 'files/godot/.godot/imported/big_hull-1234.ctex')), 'rebuildable .godot file excluded from salvage');
     assert(!fs.existsSync(path.join(saved, 'files/godot/assets/ships/V16_37/big_ship.glb')), 'live build/godot ship copy excluded from salvage');
-    assert(!fs.existsSync(path.join(saved, 'files/godot/assets/ships/V16_37/big_ship.glb.import')), 'proven ship .import sidecar excluded from salvage');
+    assert(!fs.existsSync(path.join(saved, 'files/godot/assets/ships/V16_37/big_ship.glb.import')), 'git-ignored (!!) proven ship .import sidecar excluded from salvage');
     assert(!fs.existsSync(path.join(saved, 'files/godot/gen/ships/big_gen.scn')), 'live build/godot gen copy excluded from salvage');
+
     const proofDoc = JSON.parse(fs.readFileSync(path.join(saved, 'quarantine/squash_merge_proof.json'), 'utf8'));
     assert.equal(proofDoc.issue, 40921);
     assert.equal(proofDoc.merged_pr, 40999);
     assert.equal(proofDoc.head, fx.unconfirmedPrSha);
     assert(proofDoc.unconfirmed_commits.includes(fx.unconfirmedPrSha));
-    console.log('PASS #4092 positive: >cap rebuildable .godot/ + verified build/godot copies excluded, closed-issue squash-merge proof verified, tiny real patch saved, quarantine removed atomically');
+    assert(proofDoc.unconfirmed_commits.includes(localWipSha), 'separate unconfirmed local branch commit recorded in proof');
+    assert.equal(proofDoc.bundle_file, 'unconfirmed_commits.bundle');
+    const bundlePath = path.join(saved, 'quarantine', proofDoc.bundle_file);
+    assert(fs.existsSync(bundlePath), 'unconfirmed_commits.bundle saved outside quarantine');
+    assert.equal(sha256File(bundlePath), proofDoc.bundle_sha256, 'bundle SHA-256 matches proof record');
+    assert.equal(fs.statSync(bundlePath).size, proofDoc.bundle_bytes, 'bundle byte size matches proof record');
+
+    // Recover BOTH unconfirmed commits from saved bundle + mirror alone (original_repo is already deleted!).
+    const recoverGit = path.join(fixture, 'pos-recover.git');
+    runSync('git', ['init', '-q', '--bare', recoverGit], fx.gEnv);
+    put(path.join(recoverGit, 'objects/info/alternates'), path.join(fx.mirror, 'objects').replace(/\\/g, '/') + '\n');
+    runSync('git', ['-C', recoverGit, 'bundle', 'verify', bundlePath], fx.gEnv);
+    runSync('git', ['-C', recoverGit, 'bundle', 'unbundle', bundlePath], fx.gEnv);
+    runSync('git', ['-C', recoverGit, 'update-ref', `refs/recovered/${localWipSha}`, localWipSha], fx.gEnv);
+    runSync('git', ['-C', recoverGit, 'update-ref', `refs/recovered/${fx.unconfirmedPrSha}`, fx.unconfirmedPrSha], fx.gEnv);
+    runSync('git', ['-C', recoverGit, 'fsck', '--connectivity-only', '--no-reflogs'], fx.gEnv);
+    assert.equal(
+      runSync('git', ['-C', recoverGit, 'show', `${localWipSha}:local_secret/work.txt`], fx.gEnv),
+      'unique branch work preserved in bundle\n',
+      'exact commit tree of separate unconfirmed local branch must be 100% recoverable from saved bundle'
+    );
+    assert.match(
+      runSync('git', ['-C', recoverGit, 'show', `${fx.unconfirmedPrSha}:godot/rules/tiny_edit.gd`], fx.gEnv),
+      /const V := 2/
+    );
+
+    const delReceipt = JSON.parse(fs.readFileSync(path.join(saved, 'quarantine/delete_receipt.json'), 'utf8'));
+    assert.equal(delReceipt.schema, 'voidsworn-quarantine-delete-receipt-v1');
+    assert.equal(delReceipt.issue, 40921);
+    assert.equal(delReceipt.issue_state, 'closed');
+    assert.equal(delReceipt.bundle_sha256, proofDoc.bundle_sha256);
+
+    // 1b. Valid Board attempt path regex preserves $Matches (board/issue-40921 AND board_b/issue-40921/out_* -> #40921, NOT #0!).
+    for (const [hex, relAttempt] of [
+      ['1', path.join(fx.pc, 'board', 'issue-40921')],
+      ['2', path.join(fx.pc, 'board_b', 'issue-40921', 'out_20261215_100000_1')],
+    ]) {
+      const boardId = hex.repeat(32);
+      const qBoard = seedQuarantineArchive(fx, {
+        id: boardId,
+        checkoutSha: fx.unconfirmedPrSha,
+        attemptPathOverride: relAttempt,
+        ageDate: old60h,
+      });
+      const boardOut = runSync(shell, [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotquarantinetrim', 'slot_gpu_1', boardId, 'live', nowIso,
+      ], jEnv);
+      assert.match(boardOut, /removed .*confirmed via closed issue #40921 merged PR #40999/, boardOut);
+      assert(!fs.existsSync(qBoard.archive), 'valid board path regex must resolve #40921 without $Matches clobber');
+    }
+
+    console.log('PASS #4092 positive: >cap rebuildable exclusions, non-ignored (??) .import saved, verified unconfirmed_commits.bundle recovers separate local branch tree, Board path regex preserves $Matches');
   }
 
   // =========================================================================
@@ -449,16 +562,28 @@ try {
       PC_TEST_LEFTOVER_CAP: testCap,
       ...extra,
     });
-    const runTrim = (id, mode = 'live', extra = {}) => runSync(shell, [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotquarantinetrim', 'slot_gpu_1', id, mode, nowIso,
+    const runTrim = (id, mode = 'live', extra = {}, slot = 'slot_gpu_1') => runSync(shell, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotquarantinetrim', slot, id, mode, nowIso,
+    ], trimEnv(extra));
+    const runTrimAsync = (slot, id, mode = 'live', extra = {}) => runAsync(shell, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotquarantinetrim', slot, id, mode, nowIso,
     ], trimEnv(extra));
 
+    // Seed independent negative cases across 4 warm slots (1 worker per slot -> zero lock contention, fast on Windows & Linux CI).
+    const slotNames = ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3', 'slot_gpu_4'];
+    const slotQueues = new Map(slotNames.map(s => [s, []]));
+    let rr = 0;
+    const queueNeg = (label, seedOpts, runs) => {
+      const slot = slotNames[rr++ % slotNames.length];
+      const q = seedQuarantineArchive(fx, { slot, ...seedOpts });
+      slotQueues.get(slot).push({ label, slot, id: seedOpts.id, archive: q.archive, runs });
+      return q;
+    };
+
     // 2a. Open issue quarantine (#3068) -> MUST KEEP!
-    const idOpen = '1'.repeat(32);
-    const qOpen = seedQuarantineArchive(fx, { id: idOpen, checkoutSha: fx.unconfirmedPrSha, issueNum: 3068, ageDate: old60h });
-    let out = runTrim(idOpen);
-    assert.match(out, /kept quarantined slot.*issue #3068 is open/, out);
-    assert(fs.existsSync(qOpen.archive), 'open issue quarantine must stay');
+    queueNeg('open-issue', { id: '1'.repeat(32), checkoutSha: fx.unconfirmedPrSha, issueNum: 3068, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*issue #3068 is open/ },
+    ]);
 
     // 2b. Closed issue with NO merged PR (#40922), unmerged PR (#40923), fork PR (#40924), running label (#40925) -> MUST KEEP!
     for (const [label, hex, num, rx] of [
@@ -467,96 +592,93 @@ try {
       ['closed-fork-pr', '4', 40924, /no merged PR referencing #40924/],
       ['closed-running-label', '5', 40925, /issue #40925 is running/],
     ]) {
-      const id = hex.repeat(32);
-      const q = seedQuarantineArchive(fx, { id, checkoutSha: fx.unconfirmedPrSha, issueNum: num, ageDate: old60h });
-      out = runTrim(id);
-      assert.match(out, rx, `${label}: ${out}`);
-      assert(fs.existsSync(q.archive), `${label} must stay`);
+      queueNeg(label, { id: hex.repeat(32), checkoutSha: fx.unconfirmedPrSha, issueNum: num, ageDate: old60h }, [
+        { mode: 'live', rx },
+      ]);
     }
 
     // 2c. Failed GitHub lookup (API error AND missing PC_TEST_GH) -> MUST KEEP!
-    const idGhFail = '6'.repeat(32);
-    const qGhFail = seedQuarantineArchive(fx, { id: idGhFail, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: old60h });
-    out = runTrim(idGhFail, 'live', { FAKE_GH_FAIL: '1' });
-    assert.match(out, /kept quarantined slot.*GitHub API GET issues\/40921 failed/, out);
-    assert(fs.existsSync(qGhFail.archive), 'failed GitHub lookup must keep quarantine');
-    out = runTrim(idGhFail, 'live', { PC_TEST_GH: '' });
-    assert.match(out, /kept quarantined slot.*PC_TEST_GH not set/, out);
-    assert(fs.existsSync(qGhFail.archive), 'unset PC_TEST_GH must keep quarantine');
+    queueNeg('gh-fail', { id: '6'.repeat(32), checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: old60h }, [
+      { mode: 'live', extra: { FAKE_GH_FAIL: '1' }, rx: /kept quarantined slot.*GitHub API GET issues\/40921 failed/ },
+      { mode: 'live', extra: { PC_TEST_GH: '' }, rx: /kept quarantined slot.*PC_TEST_GH not set/ },
+    ]);
 
     // 2d. Genuine >cap non-rebuildable art file -> MUST KEEP (in both dry and live)!
-    const idBigArt = '7'.repeat(32);
-    const qBigArt = seedQuarantineArchive(fx, {
-      id: idBigArt,
+    queueNeg('big-art', {
+      id: '7'.repeat(32),
       checkoutSha: fx.unconfirmedPrSha,
       issueNum: 40921,
       ageDate: old60h,
       setupRepo: qRepo => {
         put(path.join(qRepo, 'art/unique_hero.png'), Buffer.alloc(96 * 1024, 0x77));
       },
-    });
-    out = runTrim(idBigArt, 'dry');
-    assert.match(out, /kept quarantined slot.*more than the 65536 bytes the save may take/, out);
-    out = runTrim(idBigArt, 'live');
-    assert.match(out, /kept quarantined slot.*more than the 65536 bytes the save may take/, out);
-    assert(fs.existsSync(qBigArt.archive), 'genuine >cap art file must keep quarantine');
+    }, [
+      { mode: 'dry', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+      { mode: 'live', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+    ]);
 
     // 2e. Modified/untracked ship file differing from live build/godot (SHA-256 mismatch!) -> MUST KEEP when >cap!
-    const idMismatch = '8'.repeat(32);
-    const qMismatch = seedQuarantineArchive(fx, {
-      id: idMismatch,
+    queueNeg('ship-mismatch', {
+      id: '8'.repeat(32),
       checkoutSha: fx.unconfirmedPrSha,
       issueNum: 40921,
       ageDate: old60h,
       setupRepo: qRepo => {
         put(path.join(qRepo, 'godot/assets/ships/V16_37/mismatch_ship.glb'), bigMismatchBytes);
       },
-    });
-    out = runTrim(idMismatch, 'live');
-    assert.match(out, /kept quarantined slot.*more than the 65536 bytes the save may take/, out);
-    assert(fs.existsSync(qMismatch.archive), 'SHA-256 mismatch vs live build/godot must keep quarantine when >cap');
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+    ]);
 
-    // 2f. Modified tracked ship file differing from live build/godot (>cap diff) -> MUST KEEP!
-    const idTrackedDiff = '9'.repeat(32);
-    const qTrackedDiff = seedQuarantineArchive(fx, {
-      id: idTrackedDiff,
+    // 2f. Modified tracked ship file differing from live build/godot (>cap diff) -> MUST KEEP in BOTH dry and live!
+    queueNeg('tracked-diff-cap', {
+      id: '9'.repeat(32),
       checkoutSha: fx.mainSha,
       issueNum: 40921,
       ageDate: old60h,
       setupRepo: qRepo => {
-        // Non-compressible pseudo-random bytes differing from live build/godot so binary diff exceeds 64 KiB cap!
-        const rand = crypto.createHash('sha512');
         const chunks = [];
         for (let i = 0; i < 1600; i++) chunks.push(crypto.createHash('sha512').update('block-' + i).digest());
         put(path.join(qRepo, 'godot/assets/ships/tracked_ship.glb'), Buffer.concat(chunks));
       },
-    });
-    out = runTrim(idTrackedDiff, 'live');
-    assert.match(out, /kept quarantined slot.*exceed the save limit/, out);
-    assert(fs.existsSync(qTrackedDiff.archive), 'tracked >cap binary diff mismatching live build/godot must keep quarantine');
+    }, [
+      { mode: 'dry', rx: /kept quarantined slot.*exceed the save limit/ },
+      { mode: 'live', rx: /kept quarantined slot.*exceed the save limit/ },
+    ]);
 
-    // 2g. Quarantine <48h old (36h old) on unconfirmed squash-merged commit -> MUST KEEP!
-    const idYoung = 'b'.repeat(32);
-    const qYoung = seedQuarantineArchive(fx, { id: idYoung, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: recent36h });
-    out = runTrim(idYoung, 'live');
-    assert.match(out, /kept quarantined slot.*younger than 48 hours/, out);
-    assert(fs.existsSync(qYoung.archive), '<48h quarantine must stay');
+    // 2f-ii. Huge >cap unconfirmed commit bundle -> MUST KEEP in BOTH dry and live!
+    queueNeg('big-bundle-cap', {
+      id: '0'.repeat(30) + '10',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: qRepo => {
+        const chunks = [];
+        for (let i = 0; i < 1600; i++) chunks.push(crypto.createHash('sha512').update('bundle-block-' + i).digest());
+        runSync('git', ['-C', qRepo, 'checkout', '-qb', 'huge-local', fx.baseSha], fx.gEnv);
+        put(path.join(qRepo, 'huge_local.bin'), Buffer.concat(chunks));
+        runSync('git', ['-C', qRepo, 'add', 'huge_local.bin'], fx.gEnv);
+        runSync('git', ['-C', qRepo, 'commit', '-qm', 'huge unconfirmed commit'], fx.gEnv);
+        runSync('git', ['-C', qRepo, 'checkout', '-q', '--detach', fx.unconfirmedPrSha], fx.gEnv);
+      },
+    }, [
+      { mode: 'dry', rx: /kept quarantined slot.*exceed the save limit/ },
+      { mode: 'live', rx: /kept quarantined slot.*exceed the save limit/ },
+    ]);
 
-    // 2h. Active .slot-lease held on slot -> MUST KEEP!
-    const idLease = 'c'.repeat(32);
-    const qLease = seedQuarantineArchive(fx, { id: idLease, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: old60h });
-    withHeldLock(path.join(qLease.slotDir, '.slot-lease'), () => {
-      const leaseOut = runTrim(idLease, 'live');
-      assert.match(leaseOut, /kept quarantined slot/, leaseOut);
-      assert(fs.existsSync(qLease.archive), 'active .slot-lease must keep quarantine');
-    });
+    // 2g. Quarantine <48h old (36h old) AND exact 48h boundary (age == 48h) -> MUST KEEP (strictly > 48h required)!
+    queueNeg('young-36h', { id: 'b'.repeat(32), checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: recent36h }, [
+      { mode: 'live', rx: /kept quarantined slot.*strictly older than 48 hours/ },
+    ]);
+    queueNeg('exact-48h', { id: '0'.repeat(30) + '48', checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: exact48h }, [
+      { mode: 'live', rx: /kept quarantined slot.*strictly older than 48 hours/ },
+    ]);
 
     // 2i. Reparse point / junction inside quarantine -> MUST KEEP and never touch target!
-    const idLink = 'd'.repeat(32);
     const outsideTarget = path.join(fixture, 'outside-junction-target');
     const sentinel = put(path.join(outsideTarget, 'precious.txt'), 'never delete me\n');
-    const qLink = seedQuarantineArchive(fx, {
-      id: idLink,
+    queueNeg('junction', {
+      id: 'd'.repeat(32),
       checkoutSha: fx.unconfirmedPrSha,
       issueNum: 40921,
       ageDate: old60h,
@@ -568,34 +690,86 @@ try {
           fs.symlinkSync(outsideTarget, linkPath, 'dir');
         }
       },
-    });
-    out = runTrim(idLink, 'live');
-    assert.match(out, /kept quarantined slot.*linked quarantine entry/, out);
-    assert(fs.existsSync(qLink.archive), 'quarantine with reparse point/junction must stay');
-    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'never delete me\n', 'junction target must remain untouched');
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*linked quarantine entry/ },
+    ]);
 
-    // 2j. Arbitrary text mentioning #40921, conflicting metadata, tampered sha256.json, and local stash -> MUST KEEP!
-    const idArb = 'e'.repeat(32);
-    const qArb = seedQuarantineArchive(fx, { id: idArb, checkoutSha: fx.unconfirmedPrSha, arbitraryTextOnly: true, ageDate: old60h });
-    out = runTrim(idArb, 'live');
-    assert.match(out, /kept quarantined slot.*not confirmed on GitHub/, out);
-    assert(fs.existsSync(qArb.archive), 'arbitrary text must never authorize closed-issue proof');
-
-    const idConflict = 'f'.repeat(32);
-    const qConflict = seedQuarantineArchive(fx, { id: idConflict, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, conflictingOwnerIssue: 40922, ageDate: old60h });
-    out = runTrim(idConflict, 'live');
-    assert.match(out, /kept quarantined slot.*conflicting issues/, out);
-    assert(fs.existsSync(qConflict.archive), 'conflicting metadata must stay');
-
-    const idTamper = '0'.repeat(31) + '1';
-    const qTamper = seedQuarantineArchive(fx, { id: idTamper, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, tamperLastUse: true, ageDate: old60h });
-    out = runTrim(idTamper, 'live');
-    assert.match(out, /kept quarantined slot.*hash mismatch/, out);
-    assert(fs.existsSync(qTamper.archive), 'tampered sha256.json metadata must stay');
-
-    const idStash = '0'.repeat(31) + '2';
-    const qStash = seedQuarantineArchive(fx, {
-      id: idStash,
+    // 2j. Arbitrary text, owner.txt vs unparseable last_use.txt, conflicting leftovers metadata,
+    //     empty/null/missing/bad sha256.json, published-commit open/running/unavailable issue checks, and local stash -> ALL MUST KEEP!
+    queueNeg('arbitrary-text', { id: 'e'.repeat(32), checkoutSha: fx.unconfirmedPrSha, arbitraryTextOnly: true, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*not confirmed on GitHub/ },
+    ]);
+    queueNeg('owner-poison', {
+      id: '0'.repeat(30) + '11',
+      checkoutSha: fx.unconfirmedPrSha,
+      attemptPathOverride: path.join(fx.pc, 'neon3562death', 'out_1'),
+      ownerAttemptOverride: path.join(fx.pc, 'opus40921x', 'out_1'),
+      ageDate: old60h,
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*unparseable quarantine job metadata in last_use\.txt/ },
+    ]);
+    queueNeg('owner-only', { id: '0'.repeat(30) + '12', checkoutSha: fx.unconfirmedPrSha, ownerOnlyIssue: 40921, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*not confirmed on GitHub/ },
+    ]);
+    queueNeg('conflict-leftovers', {
+      id: 'f'.repeat(32),
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      publicationRef: 'refs/heads/codex/issue-40922',
+      ageDate: old60h,
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*conflicting issues/ },
+    ]);
+    queueNeg('tamper-sha256', { id: '0'.repeat(31) + '1', checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, tamperLastUse: true, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*hash mismatch/ },
+    ]);
+    queueNeg('sha256-empty', { id: '0'.repeat(30) + '13', checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, sha256Override: {}, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*sha256\.json is empty/ },
+    ]);
+    queueNeg('sha256-null', {
+      id: '0'.repeat(30) + '14',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      sha256Override: { 'last_use.txt': null, 'hold.txt': 'a'.repeat(64) },
+      ageDate: old60h,
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*invalid null sha256\.json digest/ },
+    ]);
+    queueNeg('sha256-bad-hex', {
+      id: '0'.repeat(30) + '15',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      sha256Override: { 'last_use.txt': 'not-a-valid-hex-hash' },
+      ageDate: old60h,
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*invalid sha256\.json hash/ },
+    ]);
+    // sha256.json with valid hold.txt + owner.txt hashes but MISSING entry for existing last_use.txt -> MUST KEEP!
+    queueNeg('sha256-missing-entry', {
+      id: '0'.repeat(30) + '21',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: (_qRepo, archive) => {
+        const cur = JSON.parse(fs.readFileSync(path.join(archive, 'sha256.json'), 'utf8'));
+        delete cur['last_use.txt'];
+        put(path.join(archive, 'sha256.json'), JSON.stringify(cur));
+      },
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*missing entry for last_use\.txt/ },
+    ]);
+    // Published-commit quarantines carrying verified issue metadata MUST enforce open/running/unavailable checks!
+    queueNeg('pub-open', { id: '0'.repeat(30) + '16', checkoutSha: fx.mainSha, issueNum: 3068, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*issue #3068 is open/ },
+    ]);
+    queueNeg('pub-running', { id: '0'.repeat(30) + '17', checkoutSha: fx.mainSha, issueNum: 40925, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*issue #40925 is running/ },
+    ]);
+    queueNeg('pub-gh-fail', { id: '0'.repeat(30) + '18', checkoutSha: fx.mainSha, issueNum: 40921, ageDate: old60h }, [
+      { mode: 'live', extra: { FAKE_GH_FAIL: '1' }, rx: /kept quarantined slot.*GitHub API GET issues\/40921 failed/ },
+    ]);
+    queueNeg('local-stash', {
+      id: '0'.repeat(31) + '2',
       checkoutSha: fx.unconfirmedPrSha,
       issueNum: 40921,
       ageDate: old60h,
@@ -603,21 +777,166 @@ try {
         put(path.join(qRepo, 'godot/rules/tiny_edit.gd'), 'extends RefCounted\nconst V := 99\n');
         runSync('git', ['-C', qRepo, 'stash', 'push', '-q', '-m', 'local stash'], fx.gEnv);
       },
-    });
-    out = runTrim(idStash, 'live');
-    assert.match(out, /kept quarantined slot.*local stash present/, out);
-    assert(fs.existsSync(qStash.archive), 'local stash must block squash-merge fallback');
+    }, [
+      { mode: 'live', rx: /kept quarantined slot.*local stash present/ },
+    ]);
 
-    // 2k. Interrupted .deleting-<32hex> inside saved-leftovers is swept cleanly by slotleftovertrim!
-    const orphanDel = path.join(fx.pc, 'slots/slot_gpu_1/saved-leftovers/.deleting-' + 'e'.repeat(32));
-    put(path.join(orphanDel, 'partial.bin'), 'stale partial');
-    const trimLeftOut = runSync(shell, [
+    await Promise.all(slotNames.map(async slot => {
+      for (const item of slotQueues.get(slot)) {
+        for (const r of item.runs) {
+          const out = await runTrimAsync(slot, item.id, r.mode, r.extra || {});
+          assert.match(out, r.rx, `${item.label} (${r.mode}): ${out}`);
+          assert(fs.existsSync(item.archive), `${item.label} (${r.mode}) must stay`);
+        }
+      }
+    }));
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'never delete me\n', 'junction target must remain untouched');
+
+    // 2h. Active .slot-lease held on slot -> MUST KEEP!
+    const idLease = 'c'.repeat(32);
+    const qLease = seedQuarantineArchive(fx, { id: idLease, checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, ageDate: old60h });
+    withHeldLock(path.join(qLease.slotDir, '.slot-lease'), () => {
+      const leaseOut = runTrim(idLease, 'live');
+      assert.match(leaseOut, /kept quarantined slot/, leaseOut);
+      assert(fs.existsSync(qLease.archive), 'active .slot-lease must keep quarantine');
+    });
+
+    // Locked/unreadable live build/godot copy must fail closed (never swallow error) and KEEP quarantine!
+    const idLockedLive = '0'.repeat(30) + '19';
+    const liveLockedBytes = Buffer.alloc(1024, 0x44);
+    const liveLockedPath = put(path.join(fx.pc, 'build/godot/assets/ships/V16_37/locked_ship.glb'), liveLockedBytes);
+    const qLockedLive = seedQuarantineArchive(fx, {
+      id: idLockedLive,
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: qRepo => {
+        put(path.join(qRepo, 'godot/assets/ships/V16_37/locked_ship.glb'), liveLockedBytes);
+      },
+    });
+    if (process.platform === 'win32') {
+      withHeldLock(liveLockedPath, () => {
+        const lockOut = runTrim(idLockedLive, 'live');
+        assert.match(lockOut, /kept quarantined slot/, lockOut);
+        assert(fs.existsSync(qLockedLive.archive), 'locked live build/godot file must fail closed and keep quarantine');
+      });
+    } else if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+      fs.chmodSync(liveLockedPath, 0o000);
+      try {
+        const lockOut = runTrim(idLockedLive, 'live');
+        assert.match(lockOut, /kept quarantined slot/, lockOut);
+        assert(fs.existsSync(qLockedLive.archive), 'unreadable live build/godot file must fail closed and keep quarantine');
+      } finally {
+        fs.chmodSync(liveLockedPath, 0o644);
+      }
+    }
+
+    // TOCTOU: late edit to original_repo during the final GitHub REST lookup MUST be caught and keep quarantine!
+    const idToctou = '0'.repeat(30) + '20';
+    const qToctou = seedQuarantineArchive(fx, {
+      id: idToctou,
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: qRepo => {
+        put(path.join(qRepo, 'notes/toctou_note.txt'), 'initial note\n');
+      },
+    });
+    const toctouCountFile = path.join(temp, 'toctou-gh-count.txt');
+    const toctouOut = runTrim(idToctou, 'live', {
+      FAKE_GH_TOCTOU_FILE: path.join(qToctou.qRepo, 'notes/toctou_note.txt'),
+      FAKE_GH_TOCTOU_COUNT: toctouCountFile,
+    });
+    assert.match(toctouOut, /kept quarantined slot.*(?:saved file does not match|checkout changed during save)/, toctouOut);
+    assert(fs.existsSync(qToctou.archive), 'TOCTOU late edit during final GitHub lookup must keep quarantine');
+    assert.match(fs.readFileSync(path.join(qToctou.qRepo, 'notes/toctou_note.txt'), 'utf8'), /late edit during final github lookup/);
+
+    // 2k. Interrupted .deleting-<32hex> sweep safety in slotleftovertrim:
+    //     - Unverified .deleting-* (no matching delete_receipt.json) -> MUST KEEP!
+    //     - .deleting-* with open-issue receipt (#3068) -> MUST KEEP!
+    //     - Receipt-verified .deleting-* (matching intact salvage + bundle + closed #40921) -> SWEPT CLEANLY!
+    const unverifiedDel = path.join(fx.pc, 'slots/slot_gpu_1/saved-leftovers/.deleting-' + 'e'.repeat(32));
+    put(path.join(unverifiedDel, 'unsaved.bin'), 'unsaved work');
+    let trimLeftOut = runSync(shell, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotleftovertrim', 'slot_gpu_1',
+    ], trimEnv());
+    assert.match(trimLeftOut, /kept interrupted saved-leftovers delete.*no verified quarantine delete receipt/, trimLeftOut);
+    assert(fs.existsSync(unverifiedDel), 'unverified .deleting-* without salvage receipt MUST be kept');
+
+    const openDelName = '.deleting-' + 'c'.repeat(32);
+    const openDel = path.join(fx.pc, 'slots/slot_gpu_1/saved-leftovers', openDelName);
+    put(path.join(openDel, 'partial.bin'), 'partial open');
+    const openSaveDir = path.join(fx.pc, 'board/saved_slot_leftovers', 'd'.repeat(32));
+    const openLeftPath = put(path.join(openSaveDir, 'leftovers.txt'), 'checkout x\nHEAD ' + fx.mainSha + '\n');
+    put(path.join(openSaveDir, 'quarantine/released_hold.txt'), 'hold\n');
+    put(path.join(openSaveDir, 'quarantine/delete_receipt.json'), JSON.stringify({
+      schema: 'voidsworn-quarantine-delete-receipt-v1',
+      slot: 'slot_gpu_1',
+      archive_id: 'c'.repeat(32),
+      deleting_name: openDelName,
+      head: fx.mainSha,
+      proof: 'github',
+      issue: 3068,
+      issue_state: 'closed',
+      leftovers_sha256: sha256File(openLeftPath),
+      index_patch_sha256: null,
+      changes_patch_sha256: null,
+      bundle_file: null,
+      bundle_sha256: null,
+      verified_at_utc: nowIso,
+    }));
+    trimLeftOut = runSync(shell, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotleftovertrim', 'slot_gpu_1',
+    ], trimEnv());
+    assert.match(trimLeftOut, /kept interrupted saved-leftovers delete.*issue #3068 is open/, trimLeftOut);
+    assert(fs.existsSync(openDel), '.deleting-* for open issue MUST be kept even with receipt');
+
+    const verifiedDelName = '.deleting-' + 'a'.repeat(32);
+    const verifiedDel = path.join(fx.pc, 'slots/slot_gpu_1/saved-leftovers', verifiedDelName);
+    put(path.join(verifiedDel, 'partial.bin'), 'verified partial');
+    const verSaveDir = path.join(fx.pc, 'board/saved_slot_leftovers', 'b'.repeat(32));
+    const verCopyPath = put(path.join(verSaveDir, 'files/notes/ok.txt'), 'saved copy\n');
+    const verLeftPath = put(path.join(verSaveDir, 'leftovers.txt'),
+      `checkout x\nHEAD ${fx.unconfirmedPrSha}\ncopied ${sha256File(verCopyPath)} ${fs.statSync(verCopyPath).size} notes/ok.txt\n`);
+    put(path.join(verSaveDir, 'quarantine/released_hold.txt'), 'hold\n');
+    const verBundlePath = put(path.join(verSaveDir, 'quarantine/unconfirmed_commits.bundle'), 'verified bundle bytes');
+    const verBundleSha = sha256File(verBundlePath);
+    put(path.join(verSaveDir, 'quarantine/squash_merge_proof.json'), JSON.stringify({
+      schema: 'voidsworn-quarantine-squash-proof-v1',
+      issue: 40921,
+      merged_pr: 40999,
+      merged_at: '2026-12-15T12:00:00Z',
+      head: fx.unconfirmedPrSha,
+      unconfirmed_commits: [fx.unconfirmedPrSha],
+      bundle_file: 'unconfirmed_commits.bundle',
+      bundle_bytes: fs.statSync(verBundlePath).size,
+      bundle_sha256: verBundleSha,
+      verified_at_utc: nowIso,
+    }));
+    put(path.join(verSaveDir, 'quarantine/delete_receipt.json'), JSON.stringify({
+      schema: 'voidsworn-quarantine-delete-receipt-v1',
+      slot: 'slot_gpu_1',
+      archive_id: 'a'.repeat(32),
+      deleting_name: verifiedDelName,
+      head: fx.unconfirmedPrSha,
+      proof: 'closed_issue_squash_merge',
+      issue: 40921,
+      issue_state: 'closed',
+      leftovers_sha256: sha256File(verLeftPath),
+      index_patch_sha256: null,
+      changes_patch_sha256: null,
+      bundle_file: 'unconfirmed_commits.bundle',
+      bundle_sha256: verBundleSha,
+      verified_at_utc: nowIso,
+    }));
+    trimLeftOut = runSync(shell, [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotleftovertrim', 'slot_gpu_1',
     ], trimEnv());
     assert.match(trimLeftOut, /removed interrupted saved-leftovers delete/, trimLeftOut);
-    assert(!fs.existsSync(orphanDel), 'interrupted .deleting-* folder must be cleaned by slotleftovertrim');
+    assert(!fs.existsSync(verifiedDel), 'receipt-verified .deleting-* folder must be cleaned by slotleftovertrim');
+    assert(fs.existsSync(unverifiedDel), 'unverified .deleting-* must remain untouched alongside verified sweep');
 
-    console.log('PASS #4092 negative safety suite: open issue, unmerged/missing/fork PR, running label, GitHub failure, >cap art, SHA-256 mismatch, <48h age, active .slot-lease, junction, arbitrary text, metadata conflict, tampered hash, and local stash ALL KEPT');
+    console.log('PASS #4092 negative safety suite: open/running/unavailable issue (both paths), owner.txt poison, empty/null/bad sha256.json, locked live build copy, TOCTOU late edit, >cap patch & bundle (dry+live), exact 48h, unverified .deleting-*, active .slot-lease, junction, and local stash ALL KEPT');
   }
 
   // =========================================================================
@@ -642,7 +961,9 @@ try {
     });
 
     const jEnv = baseEnv(fx.prof, {
-      PC_TEST_NOW: nowIso,
+      PC_TEST_HELPER: '1',
+      PC_TEST_HELPER_VT: fx.pc,
+      PC_TEST_JANITOR_NOW: nowIso,
       PC_TEST_SOURCE: fx.origin,
       PC_TEST_MIRROR: fx.mirror,
       PC_TEST_RELAY_SOURCE: fx.origin,
@@ -670,3 +991,7 @@ try {
 } finally {
   removeTestDir(fixture);
 }
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
