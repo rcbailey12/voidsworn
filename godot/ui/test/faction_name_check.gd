@@ -103,12 +103,13 @@ func _run() -> void:
 	_check(says_retired("the Deathless fleet") and says_retired("an Ithar lens") and says_retired("Corsair raiders") and not says_retired("eclipse") and not says_retired("res://story/data/arcs/ithar.json"), "the retired set: every retired name hits the same way")
 	var lit := literals("var a = \"keep\" # \"Hegemony in a comment\"\nvar b = 'Hegemony Navy'\nvar c = \"\"\"\nHegemony in a block\n\"\"\"\n")
 	_check(lit == ["keep", "Hegemony Navy"], "the literal reader skips comments and blocks (%s)" % str(lit))
-	# the tables' display names, as the rename map says, in both copies
-	for root in ["res://campaign/data/campaign_tables.json", "res://rules/data/tables.json"]:
-		var tb = JSON.parse_string(FileAccess.get_file_as_string(root))
-		for fac in DISPLAY:
-			var got := str(tb["tables"]["FACTIONS"][fac]["n"])
-			_check(got == DISPLAY[fac], "%s FACTIONS.%s.n is %s (%s)" % [root.get_file(), fac, DISPLAY[fac], got])
+	# the tables' display names, as the rename map says, in canonical tables.json (and absent from campaign overlay)
+	var rtb = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	for fac in DISPLAY:
+		var got := str(rtb["tables"]["FACTIONS"][fac]["n"])
+		_check(got == DISPLAY[fac], "tables.json FACTIONS.%s.n is %s (%s)" % [fac, DISPLAY[fac], got])
+	var ctb = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	_check(not ctb["tables"].has("FACTIONS"), "campaign_tables.json keeps no duplicate FACTIONS copy")
 	# GDScript text
 	var gd: Array = []
 	_files("res://", ["gd"], gd)

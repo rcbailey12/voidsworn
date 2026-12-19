@@ -29,7 +29,7 @@ const BASELINE = {
   'godot/assets/ships/test/station_look_3986_check.gd': ['bench/look_bench.gd'],
   'godot/bench/test/slice_vigil_prism_check.gd': ['render/board.gd', 'world/sky/hollow_sun_shader.gd', 'world/world.gd'],
   'godot/campaign/test/capstone_mastery_iii_test.gd': ['rules/rules.gd'],
-  'godot/campaign/test/hunter_read_test.gd': ['scenes/battle/battle.gd', 'story/story.gd'],
+  'godot/campaign/test/hunter_read_test.gd': ['scenes/battle/battle.gd', 'story/story.gd', 'ui/battle/hud_model.gd'],
   'godot/fx/test/damage_worker_flicker_2199_check.gd': ['fx/%s.gd'],
   'godot/fx/test/death_cut_disk_3990_check.gd': ['fx/fx.gd', 'fx/fx_death.gd', 'scenes/battle/battle.gd'],
   'godot/fx/test/death_cut_worker_race_3499_check.gd': ['fx/faction_look.gd', 'fx/fx_death.gd', 'fx/fx_destruct_labels.gd'],

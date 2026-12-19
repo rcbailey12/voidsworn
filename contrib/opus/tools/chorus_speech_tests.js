@@ -37,7 +37,8 @@ function pool(id, value) {
   for (const [key, item] of Object.entries(value)) pool(id + '.' + key, item);
 }
 
-const t = read('campaign/data/campaign_tables.json').tables;
+const { loadMergedTables } = require('../../../godot/rules/tools/table_layout');
+const t = loadMergedTables(root);
 const voices = story('voices');
 const admirals = Object.keys(t.ADMIRALS).filter(id => t.ADMIRALS[id].fac === 'chorus');
 assert(admirals.length, 'Missing Chorus admirals');

@@ -45,38 +45,9 @@ const RANDOM_CASES := 3000
 # aspect:<id> (on the flagship), aspect_off:<id>, relic:<id>, adm:<id>:m<0 to 3>, boon:<id>:<rarity>, core:<id>;
 # a helper row's input is its label, helper:<name>:<argument>. Fields are derive()'s keys (maxHp, shMax, fx, weapons, ...).
 const ALLOWED := {}
-# Reviewed int against float: rules.gd boon_fx() writes these protocol effects as GDScript int literals; campaign.gd reads
-# the same protocols from campaign_tables.json BOON_FX (JSON numbers are floats) and its sumFx casts to float. A key some
-# float source also feeds (a module, another protocol) sums to a float in both, so the gap shows only where these protocols
-# are its sole source. Here, and only here, an int in rules.gd against a float of the same value in campaign.gd passes;
-# the other direction, another value or any other path fails. Paths are "fx.<key>", in derive()'s fx and in every helper
-# that returns effects. An entry no case needs fails as stale.
-const INT_FLOAT_ALLOWED := {
-	"fx.bastion": "d_bastion writes bastion 1 as an int literal in rules.gd boon_fx()",
-	"fx.broodTithe": "h_brood writes broodTithe 1 as an int literal in rules.gd boon_fx()",
-	"fx.chainBoom": "L_ember writes chainBoom 40 as an int literal in rules.gd boon_fx() (e_chain's jsround is a float)",
-	"fx.chainFire": "e_chain writes chainFire 1 or 0 as an int literal in rules.gd boon_fx()",
-	"fx.critSys": "a_crit writes critSys 1 as an int literal in rules.gd boon_fx()",
-	"fx.endless": "L_hunger writes endless 1 as an int literal in rules.gd boon_fx()",
-	"fx.ev": "r_burn writes ev 10, 6 or 0 as an int literal in rules.gd boon_fx() (s_ev's jsround is a float)",
-	"fx.fireDmg": "d_inferno writes fireDmg 4 as an int literal in rules.gd boon_fx() (e_kindle's jsround is a float)",
-	"fx.fireLong": "d_inferno writes fireLong 1 as an int literal in rules.gd boon_fx()",
-	"fx.hangar": "h_hatch and L_hunger write hangar 1 and 2 as int literals in rules.gd boon_fx()",
-	"fx.ionLance": "d_ionlance writes ionLance 1 as an int literal in rules.gd boon_fx()",
-	"fx.lanceRange": "a_long writes lanceRange 1 or 0 as an int literal in rules.gd boon_fx()",
-	"fx.lanceSure": "L_star writes lanceSure 1 as an int literal in rules.gd boon_fx()",
-	"fx.lastStand": "L_iron writes lastStand 1 as an int literal in rules.gd boon_fx()",
-	"fx.lineEv": "i_line writes lineEv 5 or 0 as an int literal in rules.gd boon_fx()",
-	"fx.momCrit": "d_hunter writes momCrit 25 as an int literal in rules.gd boon_fx()",
-	"fx.pyre": "e_hunt writes pyre 1 as an int literal in rules.gd boon_fx()",
-	"fx.ramGuard": "d_jugg and L_rook write ramGuard 1 as an int literal in rules.gd boon_fx() (r_prow's 0.5 is a float)",
-	"fx.spareWings": "h_hatch writes spareWings 2, 1 or 0 as an int literal in rules.gd boon_fx()",
-	"fx.speed": "r_burn writes speed 2 or 1 as an int literal in rules.gd boon_fx()",
-	"fx.stormRegen": "L_storm writes stormRegen 1 as an int literal in rules.gd boon_fx() (s_regen's is a float)",
-	"fx.torpCd": "e_reload writes torpCd 1 as an int literal in rules.gd boon_fx()",
-	"fx.torpPct": "e_reload writes torpPct 0 as an int literal below rarity 1.5 in rules.gd boon_fx() (e_war's is a float)",
-	"fx.wallBrace": "i_wall writes wallBrace 1 as an int literal in rules.gd boon_fx()",
-}
+# Reviewed int against float: empty since issue 4099 (Wave 3B) unified boon_fx() and sumFx() in godot/rules/derive.gd
+# with float literals matching JSON BOON_FX and JS doubles, leaving zero int-vs-float exceptions.
+const INT_FLOAT_ALLOWED := {}
 # Section R (review round 3, issue 4084): mid-campaign ships whose effect sums stay under every FX_CAPS cap, so a small
 # delta in a sum cannot hide behind a cap as it can in section C. The first is the review's own: penitent with auspex,
 # the broad perk, the admiral Aspect on the flagship and i_broad at rarity 0. Before it, only section C's everything-at-once
@@ -496,7 +467,9 @@ func _helper(label: String, field: String, a, b, root := "") -> void:
 func _section_e() -> void:
 	for b in L.boons:
 		for r in 4:
-			_helper("helper:boon_fx:%s:%d" % [b, r], "fx", R.boon_fx(b, float(R.RARITY[r]["m"])), C.BOON_FX[b][r], "fx")
+			var m := float(R.RARITY[r]["m"])
+			_helper("helper:boon_fx:%s:%d" % [b, r], "fx", R.boon_fx(b, m), C.BOON_FX[b][r], "fx")
+			_helper("helper:boon_fx_ports:%s:%d" % [b, r], "fx", R.boon_fx(b, m), C.boon_fx(b, m), "fx")
 	var runs := [_spec(L.hulls[0])]
 	for rl in L.relics:
 		var sp := _spec(L.hulls[0]); sp["relics"] = [rl]; runs.append(sp)
@@ -555,15 +528,16 @@ func _self_test() -> Array:
 		bad.append("self-test: a planted null-valued field on one side only was not reported")
 	if not _compare({"maxHp": 100}, {"maxHp": 100.0}).has("maxHp"):
 		bad.append("self-test: an int against an equal float outside INT_FLOAT_ALLOWED was not reported")
-	if not _compare({"fx": {"bastion": 1}}, {"fx": {"bastion": 1.0}}).is_empty():
-		bad.append("self-test: a reviewed INT_FLOAT_ALLOWED path (rules.gd int, campaign.gd float) was reported")
+	if not _compare({"fx": {"bastion": 1}}, {"fx": {"bastion": 1.0}}).has("fx"):
+		bad.append("self-test: an int against an equal float on fx.bastion was not reported with INT_FLOAT_ALLOWED empty")
 	if not _compare({"fx": {"bastion": 1.0}}, {"fx": {"bastion": 1}}).has("fx"):
-		bad.append("self-test: an INT_FLOAT_ALLOWED path in the other direction (rules.gd float, campaign.gd int) passed")
+		bad.append("self-test: a float against an equal int on fx.bastion passed")
 	if not _compare({"fx": {"bastion": 2}}, {"fx": {"bastion": 1.0}}).has("fx"):
 		bad.append("self-test: an int against a float of another value passed")
 	if not _compare({"weapons": [{"dmg": 4.0}]}, {"weapons": [{"dmg": 4.0}, {"dmg": 4.0}]}).has("weapons"):
 		bad.append("self-test: lists of different length passed")
 	var saved_fx = C.BOON_FX
+	var saved_rarity = C.RARITY
 	var saved_mods = C.MODULES
 	var saved_rmods = R.MODULES
 	var h: String = L.hulls[0]
@@ -585,13 +559,19 @@ func _self_test() -> Array:
 		if not got.any(func(x): return str(x).contains("fx." + int_key + ": int ")):
 			bad.append("self-test: a planted int for module %s %s in rules.gd was not reported (%s)" % [mod, int_key, str(got)])
 		R.MODULES = saved_rmods
-	var planted: Dictionary = saved_fx.duplicate(true)
-	planted[boon][1] = {"spread": 0.0123}   # a one-copy table edit, like TREE_FX["khepra:A:0:0"]
-	C.BOON_FX = planted
+	# a planted BOON_FX table difference is caught directly by comparing boon_fx() against BOON_FX
+	var planted_fx: Dictionary = saved_fx.duplicate(true)
+	planted_fx[boon][1] = {"spread": 0.0123}
+	if not _compare({"fx": R.boon_fx(boon, float(R.RARITY[1]["m"]))}, {"fx": planted_fx[boon][1]}).has("fx"):
+		bad.append("self-test: a planted BOON_FX table difference was not reported")
+	# a planted rarity-1 divergence in C.derive() is caught while rarity 0 stays clean
+	var planted_rarity: Array = saved_rarity.duplicate(true)
+	planted_rarity[1]["m"] = float(saved_rarity[1]["m"]) + 0.1
+	C.RARITY = planted_rarity
 	var sp := _spec(h); sp["boons"] = [[boon, 1]]
 	var caught := _judge("self-test", sp)
 	if caught.is_empty() or not str(caught[0]).contains("fx differs"):
-		bad.append("self-test: a planted BOON_FX difference was not reported (%s)" % str(caught))
+		bad.append("self-test: a planted rarity-1 boon difference was not reported (%s)" % str(caught))
 	sp["boons"] = [[boon, 0]]
 	if not _judge("self-test", sp).is_empty(): bad.append("self-test: an untouched rarity was reported")
 	# an ALLOWED entry covers its own input and field only...
@@ -617,6 +597,7 @@ func _self_test() -> Array:
 	allowed.erase("boon:%s:1|fx" % boon)
 	used.erase("boon:%s:1|fx" % boon)
 	# a hull:<id> entry cannot cover a difference the bare hull does not make (here the planted module effect)
+	C.RARITY = saved_rarity
 	C.BOON_FX = saved_fx
 	allowed["hull:%s|fx" % h] = "self-test"
 	var hsp := _spec(h); hsp["mods"] = [mod]

@@ -236,8 +236,8 @@ func _check_rout() -> void:
 	check(b._end_cause_line() == "Their fleet broke and fled.", "3: a plain rout fight keeps its one line")
 	_free(b)
 	check(Battle.RELAY_RULE.contains("or break their fleet") and Battle.RELAY_RULE.count(".") == 1, "3: the relay rule says 'or break their fleet' in one sentence")
-	var ct = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
-	var enc: Dictionary = ct["tables"]["ENCOUNTERS"]
+	var rt = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	var enc: Dictionary = rt["tables"]["ENCOUNTERS"]
 	check(str(enc["hold"]["d"]).contains("break their fleet") and str(enc["break"]["d"]).contains("break their fleet"), "3: the Relay and Breakthrough briefings mention breaking their fleet")
 	var lsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
 	check(lsrc.contains("Or break their fleet to win."), "3: the map key adds 'Or break their fleet to win.' for Relay and Breakthrough")

@@ -176,18 +176,20 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 		var match_term := retired.search(raw)
 		ok(not raw.is_empty() and match_term == null,
 			"lore: %s has no retired terms%s" % [path.get_file(), " (%s)" % match_term.get_string() if match_term else ""])
-	for path in files.slice(-2):
-		var tables: Dictionary = JSON.parse_string(_read(path))["tables"]
-		var hulls: String = tables["FACTIONS"]["glasswrights"]["blurb"].to_lower()
-		ok(hulls.contains("pearl") and hulls.contains("glass") and not hulls.contains("faceted crystal"),
-			"lore: %s describes Glasswright hulls as pearl and glass" % path.get_file())
-		var names: Dictionary = tables["HUNTER_FAC"]["meridian"]
-		var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
-		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Hunter pool" % path.get_file())
-		for part in ["pre", "post"]:
-			var pool: Array = tables["HUNTER_FAC"]["chorus"][part]
-			ok(pool.size() == 10 and pool.all(func(word): return pool.count(word) == 1),
-				"lore: %s has ten unique Chorus hunter names in %s" % [path.get_file(), part])
+	var rtables: Dictionary = JSON.parse_string(_read("res://rules/data/tables.json"))["tables"]
+	var ctables: Dictionary = JSON.parse_string(_read("res://campaign/data/campaign_tables.json"))["tables"]
+	ok(not ctables.has("FACTIONS") and not ctables.has("HUNTER_FAC"),
+		"lore: campaign_tables.json keeps no duplicate FACTIONS or HUNTER_FAC")
+	var hulls: String = rtables["FACTIONS"]["glasswrights"]["blurb"].to_lower()
+	ok(hulls.contains("pearl") and hulls.contains("glass") and not hulls.contains("faceted crystal"),
+		"lore: tables.json describes Glasswright hulls as pearl and glass")
+	var names: Dictionary = rtables["HUNTER_FAC"]["meridian"]
+	var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
+	ok(not retired_name, "lore: tables.json leaves Maren out of the Directorate Hunter pool")
+	for part in ["pre", "post"]:
+		var pool: Array = rtables["HUNTER_FAC"]["chorus"][part]
+		ok(pool.size() == 10 and pool.all(func(word): return pool.count(word) == 1),
+			"lore: tables.json has ten unique Chorus hunter names in %s" % part)
 
 
 # ---------------------------------------------------------------- 2. titles

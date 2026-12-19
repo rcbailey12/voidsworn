@@ -1330,7 +1330,7 @@ static func snapshot_fingerprint() -> String:
 	if _fp_cache != "": return _fp_cache
 	var parts := ["snap%d" % SNAP_V]
 	for f in ["res://rules/data/tables.json", "res://rules/rules.gd", "res://rules/battle_api.gd", "res://rules/battle_snapshot.gd",
-			"res://rules/jsm.gd", "res://rules/combat_records.gd", "res://rules/captain_data.gd"]:
+			"res://rules/jsm.gd", "res://rules/combat_records.gd", "res://rules/captain_data.gd", "res://rules/derive.gd", "res://rules/tables_loader.gd"]:
 		if FileAccess.file_exists(f): parts.append(FileAccess.get_file_as_string(f).md5_text().left(12))
 	if FileAccess.file_exists("res://build_info.json"):
 		var bi = JSON.parse_string(FileAccess.get_file_as_string("res://build_info.json"))

@@ -6,6 +6,8 @@ const CaptainData = preload("res://rules/captain_data.gd")
 const SaveRename = preload("res://campaign/save_rename.gd")   # R589, R590: the Wave 3 Hunter key and faction id renames for old saves
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: game ids here; portrait and arc ids keep the old stems
 const HullAvailability = preload("res://rules/hull_availability.gd")
+const TablesLoader = preload("res://rules/tables_loader.gd")
+const Derive = preload("res://rules/derive.gd")
 const Words = preload("res://rules/words.gd")   # issue 4093: hull_text and ship_with_article live there; the forwards below keep every caller
 # Voidsworn campaign (G3): the rules of a run and its screen flow, a GDScript port of the browser game's core.js (run parts),
 # campaign_run.js, campaign_meta.js and campaign3d.js (the root game files). Same names, same order, same maths as the JS.
@@ -95,23 +97,11 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
 const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "HUNTER_ADAPT", "HUNTER_ADAPT_FAC", "HUNTER_BEAT_WORD", "HUNTER_CLOCK", "HUNTER_FAC", "HUNTER_LINES", "HUNTER_PERSONA", "HUNTER_TRAITS", "HUNTER_VOICE", "HUNTER_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
-func load_tables(path: String = TABLES_PATH) -> String:
+func load_tables(path: String = TABLES_PATH, rules_path: String = TablesLoader.RULES_TABLES_PATH) -> String:
 	flush_async_saves()
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null: return "cannot read " + path
-	var json := JSON.new()
-	if json.parse(file.get_as_text()) != OK: return "invalid JSON in " + path
-	var j = json.data
-	if not j is Dictionary or not j.get("tables") is Dictionary or not j.get("sha256") is String:
-		return "invalid campaign table envelope in " + path
-	var missing := []
-	for n in REQUIRED_TABLES:
-		if not j["tables"].has(n): missing.append(n)
-	if not missing.is_empty(): return "campaign tables missing (re-run godot/campaign/test/node/export_campaign.js): " + ", ".join(missing)
-	var tables: Dictionary = _dec(j["tables"])
-	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
-	if sum != j["sha256"]: return "campaign table checksum differs: " + sum + " vs " + str(j["sha256"])
-	TB = tables
+	var res := TablesLoader.load_campaign_merged(path, rules_path, REQUIRED_TABLES)
+	if not bool(res["ok"]): return str(res["error"])
+	TB = res["tables"]
 	W_ = TB.W; HULLS = TB.HULLS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
 	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
@@ -132,16 +122,7 @@ func load_tables(path: String = TABLES_PATH) -> String:
 	META = defaultMeta(); META["backfilled"] = 1; META["wonFix41"] = 1   # a fresh Godot profile has no browser history to back-fill
 	return ""
 static func _dec(v):
-	if v is Dictionary:
-		var o = {}
-		for k in v.keys(): o[k] = _dec(v[k])
-		return o
-	if v is Array:
-		var a = []
-		for x in v: a.append(_dec(x))
-		return a
-	if v is String and v.begins_with("#d:"): return JSM.from_hex64(v.substr(3))
-	return v
+	return TablesLoader.decode(v)
 
 # ======================= JS helpers =======================
 static func jt(x) -> bool: # JS truthiness
@@ -225,10 +206,7 @@ func A(list: Array, act: String, arg = "", on: bool = true) -> void: list.append
 
 # ======================= data.js helpers =======================
 func wName(fac, id) -> Variant:
-	var fw = FAC_WNAMES.get(fac) if fac != null else null
-	if fw != null and jt(fw.get(id)): return fw[id]
-	if W_.has(id) and jt(W_[id].get("n")): return W_[id]["n"]
-	return id
+	return Derive.w_name(fac, id, FAC_WNAMES, W_)
 # B3 roster gates: what a faction cannot field (Corsairs and lance weapons, Chorus and steel hulls). Returns the reason, or null.
 func factionGate(fac, tpl) -> Variant:
 	var h = HULLS.get(tpl) if tpl != null else null
@@ -263,18 +241,10 @@ func cinderPool() -> Array:
 		if cl == "Dreadnought" and not legacyHullOn("u_dread"): continue
 		out.append(h)
 	return out
-var _trait_rules = null   # a rules object with no battle loaded, used only for its weapon trait effects (one source: godot/rules/rules.gd)
-func trait_fx(tk: String, w: Dictionary) -> void: # the weapon trait effects, from the rules through the battle API (no copy kept here)
-	if _trait_rules == null: _trait_rules = BattleAPI.RulesScript.new()
-	_trait_rules.trait_fx(tk, w)
+func trait_fx(tk: String, w: Dictionary) -> void: # canonical weapon trait effects in godot/rules/derive.gd (issue 4099)
+	Derive.trait_fx(tk, w)
 func nameWeapons(fac, list: Array) -> Array:
-	for w in list:
-		w["n"] = wName(fac, w["id"])
-		var ft = FAC_WTRAIT.get(fac) if fac != null else null
-		var tk = ft.get(w["id"]) if ft != null else null
-		if jt(tk) and WTRAITS.has(tk) and not jt(w.get("trait")):
-			w["trait"] = tk; trait_fx(tk, w)
-	return list
+	return Derive.name_weapons(fac, list, FAC_WNAMES, FAC_WTRAIT, W_, WTRAITS)
 
 # ======================= core.js: persistence =======================
 const SAVE_VERSION := 2
@@ -945,12 +915,7 @@ func rankName(c) -> String:
 	var rk = int(z0(c.get("rank"))) if c is Dictionary else 0
 	return R[max(0, min(R.size() - 1, rk))]
 func factionOfTpl(tpl) -> String:
-	var h = HULLS.get(tpl)
-	if h != null and jt(h.get("fac")): return h["fac"]
-	for f in FACTIONS.keys():
-		var F2 = FACTIONS[f]
-		if or_(F2.get("roster"), []).has(tpl) or F2.get("boss") == tpl: return f
-	return "sunward"
+	return Derive.faction_of_tpl(tpl, HULLS, FACTIONS)
 func shipName(fac) -> String:
 	var used = {}
 	if RUN != null:
@@ -991,29 +956,16 @@ func newShip(tpl, vet = false) -> Dictionary:
 		toast(str(r["cap"]["full_name"]) + " recovers and takes command of " + ship_with_article(str(sh["name"])) + ".")
 	return sh
 func sumFx(list: Array) -> Dictionary:
-	var o = {}
-	for fx in list:
-		if not jt(fx): continue
-		for k in fx.keys(): o[k] = float(z0(o.get(k))) + float(fx[k])
-	for k in o.keys():
-		if TB.FX_CAPS.has(k): o[k] = min(o[k], TB.FX_CAPS[k])
-	return o
+	return Derive.sum_fx(list, TB.FX_CAPS)
+func boon_fx(id, m: float) -> Dictionary:
+	return Derive.boon_fx(id, m)
 func fleetFxList() -> Array:
-	var l = []
-	if RUN != null:
-		for r in RUN["relics"]:
-			if RELICS.has(r) and jt(RELICS[r].get("fx")): l.append(RELICS[r]["fx"])
-		if ADMIRALS.has(RUN["admiral"]): l.append(admiralFx(RUN["admiral"]))
-		for b in or_(RUN.get("boons"), []):
-			if BOONS.has(b["id"]): l.append(BOON_FX[b["id"]][int(z0(b.get("r")))])
-	return l
+	return Derive.fleet_fx_list(RUN, RELICS, ADMIRALS, MASTERY_I_FX, BOONS, RARITY)
 # Issue 1650 (R404) Mastery I: from capstone mastery I the admiral's doctrine bonus is the authored row in MASTERY_I_FX
 func runCapMastery() -> int:
-	var L = RUN.get("lineage") if RUN != null else null
-	return int(z0(L.get("mastery"))) if L is Dictionary and L.get("capstone") != null else 0
+	return Derive.cap_mastery(RUN)
 func admiralFx(id) -> Variant:
-	if runCapMastery() >= 1 and RUN["admiral"] == id and MASTERY_I_FX.has(id): return MASTERY_I_FX[id]
-	return ADMIRALS[id].get("fx")
+	return Derive.admiral_fx(RUN, ADMIRALS, MASTERY_I_FX, id)
 func ensurePatrons() -> void:
 	if RUN == null: return
 	if not jt(RUN.get("patrons")) or RUN["patrons"].size() == 0: RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4)
@@ -1237,55 +1189,13 @@ func ensureFlagship() -> Variant:
 		return f
 	return flagshipOf()
 func runFx() -> Dictionary:
-	var o = {}
-	if RUN != null:
-		for r in RUN["relics"]:
-			var x = RELICS[r].get("run") if RELICS.has(r) else null
-			if jt(x):
-				for k in x.keys(): o[k] = float(z0(o.get(k))) + float(x[k])
-	return o
+	return Derive.run_fx(RUN, RELICS)
 func mkWeapon(id, arc, fx) -> Dictionary:
-	var b: Dictionary = W_[id]
-	var w = {"id": id, "arc": arc}
-	for k in b.keys(): w[k] = b[k]
-	w["cd"] = z0(b.get("cd"))
-	if b.get("k") == "battery" and jt(fx.get("battShots")): w["shots"] = w["shots"] + fx["battShots"]
-	if b.get("k") == "flak" and jt(fx.get("flakPlus")):
-		w["shots"] = w["shots"] + 2 * fx["flakPlus"]; w["r"] = w["r"] + fx["flakPlus"]; w["opt"] = w["opt"] + fx["flakPlus"]
-	if b.get("k") == "torp" and jt(fx.get("torpCd")): w["cd"] = max(1, w["cd"] - fx["torpCd"])
-	if arc == "F" and jt(fx.get("prowRange")):
-		w["r"] = w["r"] + fx["prowRange"]; w["opt"] = w["opt"] + fx["prowRange"]
-	if b.get("k") == "lance" and jt(fx.get("lanceRange")):   # Long Silence, Epic
-		w["r"] = w["r"] + fx["lanceRange"]; w["opt"] = w["opt"] + fx["lanceRange"]
-	return w
+	return Derive.mk_weapon(id, arc, fx, W_)
 # issue 1653 Heavy Breach Lockers: -1 speed, never below 2 (a ship already at 2 or less keeps its speed)
-func lockerSpeed(sp: float, fx) -> float: return (sp - 1.0 if sp - 1.0 >= 2.0 else min(sp, max(sp, 2.0))) if jt(fx.get("lockerSlow")) else sp
+func lockerSpeed(sp: float, fx) -> float: return Derive.locker_speed(sp, fx)
 func derive(ship: Dictionary) -> Dictionary:
-	var t: Dictionary = HULLS[ship["tpl"]]
-	var asp = []
-	if RUN != null and jt(RUN.get("aspect")) and ship["uid"] == RUN.get("flagUid") and ASPECTS.has(RUN["aspect"]): asp = [ASPECTS[RUN["aspect"]]["fx"]]
-	var lst = fleetFxList()
-	for m in ship["mods"]:
-		if MODULES.has(m): lst.append(MODULES[m]["fx"])
-	for p in ship["cap"]["perks"]:
-		if PERKS.has(p): lst.append(PERKS[p]["fx"])
-	lst += asp
-	lst += coreEatFx(ship)   # R78 Q15, issue 4049 Package 4A: an eaten core grows its own mutation into every Chorus ship, new ships included
-	var fx = sumFx(lst)
-	var mk = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
-	var mm = 1.0 + MK_STEP * (mk - 1.0)   # issue 4049 Package 2A: each Mark adds 20% hull, shields and damage (class refit tracks merged in)
-	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
-	var ws = []
-	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
-	return {
-		"maxHp": maxHp, "shMax": jsround(float(t["sh"]) * mm * (1.0 + float(z0(fx.get("shPct")))) * float(TB.SHIELD_POOL_MULT) * (float(TB.SHIELD_POOL_FAC[t["fac"]]) if (t.get("fac") != null and TB.SHIELD_POOL_FAC.has(t["fac"])) else 1.0)),   # core.js (SHIELD_POOL_FAC[t.fac]||1)
-		"regen": jsround(float(t["rg"]) * mm * (1.0 + float(z0(fx.get("regenPct")))) * float(TB.SHIELD_REGEN_MULT)),
-		"armor": min(0.6, float(t["ar"]) + float(z0(fx.get("armor")))), "speed": lockerSpeed(float(t["sp"]) + float(z0(fx.get("speed"))), fx), "turns": float(t["tn"]) + float(z0(fx.get("turns"))), "ev": float(t["ev"]) + float(z0(fx.get("ev"))),
-		"aim": z0(fx.get("aim")), "crit": z0(fx.get("crit")), "dmg": 1.0 + MK_STEP * (mk - 1.0) + float(z0(fx.get("dmgPct"))), "fx": fx,
-		"hangar": (float(t["hangar"]) + float(z0(fx.get("hangar"))) + float(z0(fx.get("hive")))) if jt(t.get("hangar")) else z0(fx.get("hive")),
-		"hullRegen": float(z0(fx.get("hullRegen"))) + jsround(float(z0(fx.get("hullRegenPct"))) * maxHp) + jsround(float(z0(t.get("regen"))) * mm),
-		"weapons": nameWeapons(t.get("fac"), ws),
-	}
+	return Derive.derive(ship, RUN, TB, HULLS, FACTIONS, MODULES, PERKS, ASPECTS, RELICS, ADMIRALS, W_, FAC_WNAMES, FAC_WTRAIT, RARITY)
 # Issue 1556: a change that would take the hull under 1 keeps what it could not take (hpOwed [amount, the hull it left]),
 # and a later gain on the same hull pays that back first, so taking a hull refit off and on again never adds hull.
 # Twin: core.js changeShip.
@@ -2136,9 +2046,7 @@ func coreEatEligible() -> Array:
 # Issue 4049 Package 4A: each core eaten grows its own mutation (CORE_EAT_FX, the same table rules.gd derives from), in place of
 # the one +10% carapace every core gave. A core with no row keeps that old growth (CORE_EAT_HULL). Twin: rules.gd coreEatFx.
 func coreEatFx(ship: Dictionary) -> Array:
-	if RUN == null or not jt(RUN.get("eatenCore")) or factionOfTpl(ship["tpl"]) != "chorus": return []
-	var row = TB.CORE_EAT_FX.get(RUN["eatenCore"])
-	return [row["fx"]] if row is Dictionary else [{"hpPct": float(TB.CORE_EAT_HULL)}]
+	return Derive.core_eat_fx(RUN, ship, HULLS, FACTIONS, TB)
 # the mutation in words for the Eat a core choice and the run notes: "Bone plating: Every bio-ship +10% carapace and +5% armor."
 func coreEatText(p) -> String:
 	var row = TB.CORE_EAT_FX.get(p)

@@ -554,7 +554,7 @@ func _class_ladder() -> void:
 	var opts := {"weapon_id": "battery", "shots": [true], "hits": [hit]}
 	var w := WEAP.recipe_class("battery", "macro", WEAP.weapon_force("battery"))
 	var base := WEAP.ladder_px("macro", w, {})
-	var tables: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	var tables: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
 	var variant: Dictionary = tables["tables"]["HULLS"]["d_harvester_t"]
 	var cases := []
 	for cls: String in bands:
