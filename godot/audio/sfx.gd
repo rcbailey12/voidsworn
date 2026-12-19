@@ -10,7 +10,7 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json an
 # guard checks (gate3_check, wave_hi_mix_check, audio_check) keep those lists empty.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
-const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
+const BUSES := {"weapons": 1.0, "impacts": 1.0, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
 # Issue 3118: where the battle effects sit against the music. The weight ladder (weapon_mix.gd FIRE_RMS_DB, trimmed by
 # audio/test/weapon_loudness.js) places cues against each other and was never set against the score, so at the default
 # settings a 60 s battle measured effects about 4 LU under the music (bench/mix_capture.gd). This lift is the one place
@@ -18,13 +18,19 @@ const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "a
 # compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
 # tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
 const EFFECTS_LIFT_DB := 6.0
-const DIST_REF := 150.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
+const DIST_REF := 260.0         # camera distance at which a positional sound is at full 1.0 level (issue 3549 / #013)
+const DIST_CLOSE := 80.0        # close-zoom distance where gentle tactile lift reaches DIST_CLOSE_MAX
+const DIST_CLOSE_MAX := 1.15    # gentle +1.2 dB lift when zoomed close to ships
+const DIST_FLOOR := 0.45        # clean attenuation floor only at extreme far edges
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
 const SUSTAIN_MIN := 1.0        # seconds: a positional voice at least this long follows the camera while it plays
 const FOLLOW_STEP := 0.1        # seconds between distance updates of a sustained voice
 const FOLLOW_RATE := 0.3        # most a sustained voice's distance factor moves per second (a full swing takes 2 s)
-const SENDS := {"weapons": 0.22, "impacts": 0.2, "explosions": 0.3, "ui": 0.06}
+const IMPACT_VOLLEY_WINDOW := 0.45   # seconds: rapid same-target salvo hits stay synced to visual contact
+const IMPACT_VOLLEY_RADIUS := 30.0   # world units: covers hit scatter across a capital hull
+# Issue 3549 (#013) + RULEBOOK 8.2: weapons and impacts stay dry (0% inline hall reverb) for immediate transient punch.
+const SENDS := {"explosions": 0.3, "ui": 0.06}
 const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "deathless": 0.83, "chorus": 0.93, "hegemony": 1.05}
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
 const BATTLE_HPF_HZ := 35.0
@@ -312,10 +318,10 @@ func _buses() -> void:
 	hpf.cutoff_hz = BATTLE_HPF_HZ
 	AudioServer.add_bus_effect(battle, hpf)
 	var comp := AudioEffectCompressor.new()
-	comp.threshold = -14.0
-	comp.ratio = 2.6
-	comp.attack_us = 14000.0
-	comp.release_ms = 300.0
+	comp.threshold = -10.0
+	comp.ratio = 2.2
+	comp.attack_us = 25000.0
+	comp.release_ms = 90.0
 	AudioServer.add_bus_effect(battle, comp)
 	var music := AudioServer.get_bus_index("music")
 	if music >= 0:
@@ -563,11 +569,16 @@ func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-# Issue 2034. Distant sounds keep at least 40 percent of their full level.
+# Issue 2034 + Issue 3549 (#013): standard battle zoom (dist <= DIST_REF) stays at full level with gentle extra
+# lift when zoomed close; far edges attenuate cleanly down to DIST_FLOOR.
 func _near_factor(pos: Vector3) -> float:
 	if cam == null:
 		return 1.0
-	return clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.4, 1.0)
+	var dist := maxf(1.0, cam.global_position.distance_to(pos))
+	if dist <= DIST_REF:
+		var t := clampf((DIST_REF - dist) / (DIST_REF - DIST_CLOSE), 0.0, 1.0)
+		return lerpf(1.0, DIST_CLOSE_MAX, t)
+	return maxf(DIST_FLOOR, sqrt(DIST_REF / dist))
 
 
 func _focus_pos():
@@ -585,7 +596,7 @@ func _aud_of(gl: float, pos, focus, life: float) -> float:
 	var a := gl * life
 	if pos is Vector3:
 		if cam != null:
-			a *= clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.15, 1.5)
+			a *= clampf(sqrt(DIST_REF / maxf(1.0, cam.global_position.distance_to(pos))), 0.15, 1.8)
 		if focus is Vector3 and (focus as Vector3).distance_to(pos) <= FOCUS_RADIUS:
 			a *= FOCUS_WEIGHT
 	return a
@@ -659,10 +670,13 @@ func play(name: String, o := {}) -> void:
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
 	var lt := float(last.get(name, -99.0))
-	# A prior shot in this volley can keep its authored timing. A different volley, including a pending reservation,
-	# still gets the normal per-cue gap.
+	# A prior shot or contact in this volley keeps its authored timing. A different volley, including a pending
+	# reservation, still gets the normal per-cue gap.
 	var volley: RefCounted = o.get("muzzle_volley")
-	var same_volley: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
+	var imp_volley: RefCounted = o.get("impact_volley")
+	var same_muzzle: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
+	var same_impact: bool = imp_volley != null and _played_impact.get(name) == imp_volley and lt == float(_played.get(name, -INF))
+	var same_volley: bool = same_muzzle or same_impact
 	if not same_volley and gap > 0.0 and t < lt + gap:
 		var nt := lt + gap * (1.0 + randf() * 0.6)
 		if nt - now > float(cue["defer"]):
@@ -675,7 +689,7 @@ func play(name: String, o := {}) -> void:
 	if not _pend.has(name):
 		_pend[name] = []
 	_pend[name].append(t)
-	var slot := {"t": t, "muzzle_volley": volley}
+	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
@@ -709,6 +723,8 @@ func _start(name: String, o: Dictionary, lay: Array, slot := {}) -> void:
 var _pend := {}
 var _played := {}
 var _played_muzzle := {}  # cue -> volley of the newest start, if it was on the FX clock
+var _played_impact := {}  # cue -> impact volley token of the newest start (issue 3549 / #013)
+var _impact_volleys := {} # cue -> Array of {token, pos, t, n} for active same-target impact clusters
 
 
 # A started sound commits its reservation. A refused one is retired by identity, and the cooldown drops back to the newest of
@@ -727,6 +743,10 @@ func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
 				_played_muzzle.erase(name)
 			else:
 				_played_muzzle[name] = slot.muzzle_volley
+			if slot.get("impact_volley") == null:
+				_played_impact.erase(name)
+			else:
+				_played_impact[name] = slot.impact_volley
 		return
 	if not last.has(name):
 		return
@@ -756,9 +776,11 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var list: Array = by_cue.get(name, [])
 	var engine := name == "engine"
 	var victim: Dictionary = {}
+	var imp_volley: RefCounted = o.get("impact_volley")
 	if list.size() >= int(cue["max"]):
 		var vi := _weakest(list, now, focus)
-		if pos is Vector3 and in_place < _place_of(list[vi].pos, focus):
+		var same_victim_volley: bool = imp_volley != null and list[vi].get("impact_volley") == imp_volley
+		if pos is Vector3 and not same_victim_volley and in_place < _place_of(list[vi].pos, focus):
 			return false
 		victim = list[vi]
 	# Replacing the same cue already frees a slot. Engines have their own budget.
@@ -793,7 +815,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		sv.t = now
 		salvo[cue["salvo"]] = sv
 		# Thin the overlap by the shots that actually started, not the weapon's rated salvo size.
-		gain *= maxf(0.42, 1.0 / sqrt(1.0 + 0.3 * (sv.n - 1)))
+		gain *= maxf(0.56, 1.0 / sqrt(1.0 + 0.2 * (sv.n - 1)))
 		# The strongest rated salvo in the group supplies the tail, even if a lighter gun fires fourth.
 		if sv.n <= 4:
 			var wid := str(o.get("weapon_id", ""))
@@ -806,13 +828,17 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		if sv.n == 4 and now - tail_t > 1.1:
 			tail_t = now
 			play("salvo_tail", {"gain": sv.tail_gain, "delay": 0.06, "pos": pos, "weight": sv.tail_force})
+	if imp_volley != null:
+		var iv_n := _count_impact_volley(name, imp_volley, pos, now)
+		gain *= impact_volley_scale(iv_n)
 	var top_layer := 0.0
 	for L in lay:
 		top_layer = maxf(top_layer, float(L.g))
 	var in_gl := gain * top_layer
 	var u := randf() * 2.0 - 1.0
 	var v := {"name": name, "players": [], "start": t, "end": t, "pri": int(cue["pri"]), "tag": o.get("tag", ""),
-		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [], "follow": false, "fade_at": INF}
+		"pos": pos if pos is Vector3 else null, "gl": in_gl, "dk": dk, "base": [], "layer_fade_at": [],
+		"follow": false, "fade_at": INF, "impact_volley": imp_volley}
 	var dur := 0.0
 	var sting_owner: Node = o.get("sting_owner")
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
@@ -1007,6 +1033,8 @@ func stop_all(parking := false) -> void:
 	_pend.clear()
 	_played.clear()
 	_played_muzzle.clear()
+	_played_impact.clear()
+	_impact_volleys.clear()
 	_gun_volleys.clear()
 	_duck_db = 0.0
 	_duck_until = 0.0
@@ -1195,9 +1223,55 @@ func death_tail(pos = null, variant := "") -> void:
 	play("death_tail", {"pos": pos, "death": true, "variant": variant})
 
 
+# Issue 3549 (#013): rapid impacts or shield hits arriving on the same target share a volley token so they play
+# immediately at visual contact with clean gain scaling and voice capping instead of 50-120 ms gap deferral.
+func _impact_volley(cue_name: String, pos) -> RefCounted:
+	var now := _now()
+	var entries: Array = _impact_volleys.get(cue_name, [])
+	var keep: Array = []
+	var matched: Dictionary = {}
+	for e in entries:
+		if now - float(e["t"]) > IMPACT_VOLLEY_WINDOW:
+			continue
+		keep.append(e)
+		if matched.is_empty():
+			var prev_pos = e.get("pos")
+			if pos is Vector3 and prev_pos is Vector3:
+				if (pos as Vector3).distance_to(prev_pos as Vector3) <= IMPACT_VOLLEY_RADIUS:
+					matched = e
+			elif pos == null and prev_pos == null:
+				matched = e
+	if not matched.is_empty():
+		matched["t"] = now
+		matched["pos"] = pos
+		_impact_volleys[cue_name] = keep
+		return matched["token"]
+	var token := RefCounted.new()
+	keep.append({"token": token, "pos": pos, "t": now, "n": 0})
+	_impact_volleys[cue_name] = keep
+	return token
+
+
+static func impact_volley_scale(n: int) -> float:
+	return maxf(0.60, 1.0 / sqrt(1.0 + 0.2 * maxf(0.0, float(n - 1))))
+
+
+func _count_impact_volley(cue_name: String, token: RefCounted, pos, now: float) -> int:
+	var entries: Array = _impact_volleys.get(cue_name, [])
+	for e in entries:
+		if e.get("token") == token:
+			e["n"] = int(e.get("n", 0)) + 1
+			e["t"] = now
+			return int(e["n"])
+	entries.append({"token": token, "pos": pos, "t": now, "n": 1})
+	_impact_volleys[cue_name] = entries
+	return 1
+
+
 func hit(pos = null, heavy := false) -> void:
 	var tier := Weight.Severity.HEAVY if heavy else Weight.Severity.SOLID
-	play(impact_cue("", "", tier), {"pos": pos, "weight": Weight.hit(Weight.FALLBACK_FORCE, tier)})
+	var cue_name := impact_cue("", "", tier)
+	play(cue_name, {"pos": pos, "weight": Weight.hit(Weight.FALLBACK_FORCE, tier), "impact_volley": _impact_volley(cue_name, pos)})
 
 
 # The struck material takes priority over the weapon family. Glass and tissue
@@ -1228,11 +1302,13 @@ func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter
 	var route: Dictionary = glance.get("variants", {}).get(FactionIds.stem(target_fac), glance)
 	var layers: Array = route.get("layers", [])
 	if not layers.is_empty() and clips.has(layers[0].get("s", "")):
-		play("hit_glance", {"pos": pos, "gain": 0.5, "variant": target_fac, "weight": force, "body_fac": target_fac})
+		play("hit_glance", {"pos": pos, "gain": 0.5, "variant": target_fac, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley("hit_glance", pos)})
 	else:
 		var name := impact_cue(fam, target_fac, Weight.Severity.GRAZE, shooter)
 		var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
-		play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force, "body_fac": target_fac})
+		play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley(name, pos)})
 	if not HIT_BY_TARGET.has(target_fac):
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30, "weight": force}))
 
@@ -1246,9 +1322,10 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 	if shield_only:
 		shield(pos, false, target_fac, force)
 	elif name != "hit_acid" or bite.is_empty():
-		play(name, {"pos": pos, "weight": force, "body_fac": target_fac})
+		play(name, {"pos": pos, "weight": force, "body_fac": target_fac, "impact_volley": _impact_volley(name, pos)})
 	if not bite.is_empty():
-		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force, "body_fac": target_fac})
+		play("hit_acid", {"pos": pos, "variant": bite, "gain": 1.0 if name == "hit_acid" else 0.5, "weight": force, "body_fac": target_fac,
+			"impact_volley": _impact_volley("hit_acid", pos)})
 	if shield_only:
 		return
 	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(target_fac):
@@ -1260,7 +1337,8 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 
 # Issue 1752: fac is the shielded ship's faction (the Glasswright prismatic barrier has its own break).
 func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
-	play("shield_break" if big else "shield", {"pos": pos, "variant": fac, "weight": force})
+	var cue_name := "shield_break" if big else "shield"
+	play(cue_name, {"pos": pos, "variant": fac, "weight": force, "impact_volley": _impact_volley(cue_name, pos)})
 	if big and not HIT_BY_TARGET.has(fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
 
