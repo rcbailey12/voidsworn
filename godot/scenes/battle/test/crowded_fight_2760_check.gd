@@ -237,7 +237,8 @@ func _check_readouts(b, fixture: Dictionary) -> void:
 	var carrier: ShipView = b.views[fixture.carrier]
 	b._ship_plates(vs, b.cam.unproject_position(carrier.visual_position()), true)
 	var layer = b.hud.plates_root
-	var want := [fixture.heavy, fixture.carrier, b.target, b.aims[0]["tid"]]
+	# Issue 4128 (#003): the selected ship (fixture.heavy) is shown in the bottom-left card and uses the compact plate.
+	var want := [fixture.carrier, b.target, b.aims[0]["tid"]]
 	var plates := []
 	var markers := []
 	for id in layer.plates:
@@ -246,7 +247,7 @@ func _check_readouts(b, fixture: Dictionary) -> void:
 			(plates if p.full else markers).append(id)
 	want.sort()
 	plates.sort()
-	var ok: bool = plates == want and markers.size() == b.V["units"].size() - want.size() \
+	var ok: bool = plates == want and fixture.heavy in markers and markers.size() == b.V["units"].size() - want.size() \
 		and layer.overlap_count() == 0 and b.hud.plate_names_under_panels() == 0
 	print("%s crowded readouts full=%s pips=%s" % ["PASS" if ok else "MISS", plates, markers])
 	if not ok:

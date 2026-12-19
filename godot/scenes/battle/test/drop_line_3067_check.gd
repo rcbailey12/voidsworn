@@ -125,10 +125,16 @@ func _run() -> void:
 
 	# 3. hover each raised hull or wing in turn: only it shows
 	var cam: Camera3D = b.cam
+	var cam_t0: Vector3 = cam.t
 	var hovered := 0
 	for id in raised:
 		var sv = b.views[id]
 		var p: Vector2 = cam.unproject_position(sv.visual_position())
+		if b.hud.over_ui(p):
+			# Issue 4128 (#011): _on_hover ignores points covered by HUD panels; frame the ship into open board space.
+			cam.t = sv.visual_position()
+			cam.snap()
+			p = cam.unproject_position(sv.visual_position())
 		b._on_hover(p)
 		if str(b._hover_uid) != id:
 			print("[drop3067] pointer on %s picked %s, skipped" % [id, str(b._hover_uid)])
@@ -142,6 +148,8 @@ func _run() -> void:
 		_away()
 		await _settle()
 		_check(_shown().is_empty(), "moving off %s hides its line again (%s)" % [id, str(_shown())])
+	cam.t = cam_t0
+	cam.snap()
 	print("[drop3067] hovered %d raised views through the real pointer pick" % hovered)
 	_check(hovered >= 1, "at least one raised view hovered through the real pointer pick")
 
