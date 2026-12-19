@@ -1227,7 +1227,9 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var tip := nm + ": " + plain(str(gun.get("desc", "")))
 		if dist >= 0 and not is_flak:
 			tip += "\nTarget %d hexes away%s." % [dist, "" if hit_v >= 0 or why == "" else ": " + why]
-		if int(gun.get("dmg", -1)) >= 0:
+		if hit_v == 0 and why != "":
+			tip += "\n" + why
+		elif int(gun.get("dmg", -1)) >= 0:
 			tip += "\nExpected about %d damage at %d%% to hit." % [int(gun.dmg), hit_v]
 		if str(gun.get("cost", "")) != "":
 			tip += "\n" + ("Free: it can fire every round." if gun.cost == "free" else "Cooldown: %s rounds before it fires again." % str(gun.cost).trim_prefix("CD "))
@@ -1905,7 +1907,11 @@ func _status_strip(x: float, deck_y: float, w: float) -> void:
 	if fl == "":
 		return
 	var say := fl
-	var tip := fl + ("\n" + keyword_tip(fl) if keyword_tip(fl) != "" else "")
+	var detail := keyword_tip(fl)
+	var tip := fl + ("\n" + detail if detail != "" else "")
+	# Keep the full tick description in the tooltip when several flags share one line.
+	if ship.has("fire_note") and fl != ship.fire_note:
+		say = fl.replace(ship.fire_note, "On fire.")
 	var text_w := minf(w, px(420))
 	var strip_h := ceilf(_text_h(f_body, 17)) + px(12)
 	var sr := Rect2(x, deck_y - strip_h - px(6), text_w, strip_h)
@@ -2003,7 +2009,6 @@ static func keyword_tip(line: String) -> String:
 	var out := PackedStringArray()
 	var keywords := {
 		"Braced": "Braced: the ship takes 40% less hull damage until its next turn. A braced ship does not turn or fire. A Sunward ship also covers one adjacent ally facing the same way.",
-		"On fire": "On fire: its shields falter and it can no longer repair itself.",
 		"focusing its fire": "Focus fire: the enemy fleet favors this ship when it picks targets.",
 		"Fired": "Firing ends movement. Glasswright ships alone can keep some movement after firing."}
 	for kw in keywords:

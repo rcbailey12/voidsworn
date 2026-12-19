@@ -32,6 +32,7 @@ signal hover_tip(bb: String, at: Vector2)
 signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is pinned
 signal confirm_requested()     # legacy signal kept for API stability; primary Fire lives in bottom-right Orders deck
 
+const HudModel := preload("res://ui/battle/hud_model.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
@@ -1351,6 +1352,18 @@ func _layout_pinned_card() -> void:
 				"tip": "%s: removed from this volley.\nClick to add back to volley.%s" % [wlabel, arc_tip]})
 			y += row_h
 			continue
+		if wo.get("folded", false):
+			var label := HudModel.FOLD_NOTE
+			var note := str(wo.get("why", label))
+			var room := inner_w - _width(label, f_med, 17.0) - px(12)
+			var top := y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5)
+			_add_item(pad, top, _trim(wlabel, f_med, 17.0, room), f_med, 17.0, TEXT, "weapon")
+			_add_right(pct_right, top, label, f_med, 17.0, TEXT, "weapon_pct")
+			var instruction := "\nClick to remove from volley." if can_toggle else ""
+			hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "toggle_weapon" if can_toggle else "", "arg": wi,
+				"tip": wlabel + ": " + note + instruction + arc_tip})
+			y += row_h
+			continue
 		var hit_v := int(wo.get("hit", 0))
 		var pct_str := "%d%%" % hit_v
 		var is_best := bool(wo.get("best", false)) or bool(wo.get("armed", false))
@@ -1398,7 +1411,7 @@ func _layout_pinned_card() -> void:
 		# Issue 4030 R2: the label left, the total in the figure column under the hit chances.
 		_add_item(pad, y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5), "EXPECTED VOLLEY", f_med, 17.0, TEXT2, "volley")
 		_add_right(pad + inner_w, y + roundf((row_h - _text_h(f_num, FIG)) * 0.5), "%d" % total_dmg, f_num, FIG, TEXT, "volley")
-		var split := ("%d to shields, %d to hull." % [exp_sh, exp_hl]) if exp_sh > 0 else "All to hull."
+		var split := ("%d to shields, %d to hull." % [exp_sh, exp_hl]) if exp_sh > 0 else ("All to hull." if exp_hl > 0 else "No direct damage expected.")
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null,
 			"tip": "Expected volley: %d damage. %s\n%s%s" % [total_dmg, split, _header_tip(), idle_tip]})
 		y += row_h
@@ -1712,8 +1725,7 @@ func _header_tip() -> String:
 		for i in mini(sh.size(), 4):
 			parts.append("%s %d%s" % [words[i], int(sh[i]), " (routed)" if i in routed else ""])
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(pinned_data.get("shp", 0)), int(pinned_data.get("shMax", 0)), ", ".join(parts)]
-	s += "\nArmour %d%% (cuts hull damage), evasion %d (cuts hit chance): every hit chance and damage figure here counts both." % [
-		int(pinned_data.get("arm", 0)), int(pinned_data.get("ev", 0))]
+	s += "\nArmour cuts hull damage and evasion cuts hit chance."
 	var rtip := str(pinned_data.get("regen_tip", ""))
 	if rtip != "":
 		s += "\n" + rtip
@@ -1723,7 +1735,7 @@ func _header_tip() -> String:
 
 
 func _section_tip(zk: String, sinfo: Dictionary, called: Dictionary, ok: bool) -> String:
-	var nice := {"prow": "Prow (Weapons)", "mid": "Midship", "eng": "Engines"}.get(zk, zk.to_upper())
+	var nice := {"prow": "Prow (Fore guns)", "mid": "Midship (Flank guns & shields)", "eng": "Engines (Speed & evasion)"}.get(zk, zk.to_upper())
 	var lost := bool(sinfo.get("lost", false))
 	if lost:
 		var loss := str(sinfo.get("loss", ""))

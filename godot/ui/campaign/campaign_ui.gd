@@ -1254,12 +1254,11 @@ func _evolution_open(id) -> bool:
 	return C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] == null and C.masteryLevel(id) >= C.CAPSTONE_LEVEL
 
 
-# Issue 4054 B7: table words as the desk shows them: the shop-only "before rounding" aside goes (the price stays in the
-# shipyard), and a signed figure that ends a sentence ("Squadron hull +25%.") holds on to the word before it with a
+# Issue 4054 B7: a signed figure that ends a sentence ("Squadron hull +25%.") holds on to the word before it with a
 # no-break space, so it never wraps onto a line of its own (from arm C). Plain words keep their spaces, so the rule
 # still reads word for word as the tables say it (truth_pass_test).
 static func desk_words(s: String) -> String:
-	var t := s.replace(" before rounding", "").strip_edges()
+	var t := s.strip_edges()
 	var rx := RegEx.new()
 	rx.compile(" (?=[+\\-\u2212]\\d+(?:\\.\\d+)?%?\\.(?:\\s|$))")
 	return rx.sub(t, "\u00a0", true)
@@ -1695,7 +1694,10 @@ func _run_options() -> Control:
 		cv3[1].add_child(lbl("Optional rules that make the run harder. Pick any.", 17, BONE3))
 		for kk in C.HEAT.keys():
 			var h = C.HEAT[kk]
-			add(cv3[1], choice(h["n"] + "  +" + C.numstr(h["w"]), h["d"], "optHeat", kk, null, null, "", BONE2, C.run_opt["heat"].has(kk)))
+			var option := choice(h["n"] + "  +" + C.numstr(h["w"]), h["d"], "optHeat", kk, null, null, "", BONE2, C.run_opt["heat"].has(kk))
+			if option != null and h.has("detail"):
+				option.tooltip_text = h["d"] + " " + h["detail"]
+			add(cv3[1], option)
 		cards.add_child(cv3[0])
 	else:
 		var cv4 = card(false, 380); cv4[0].modulate.a = 0.55; cv4[1].add_child(lbl("Threat", 20, BONE, font_semi))
@@ -3216,7 +3218,7 @@ const HELP := [
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
-	["Keys", "Click a blue hex to plan a move, Q/E to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc closes the card first, then clears the plan. Click the aimed enemy to reopen its card, then click again to fire. Enter plays the whole plan even with the card closed."],
+	["Keys", "Click a blue hex to plan a move, Q/E to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. Enter plays the whole plan even with the card closed."],
 	["", "Space ends the ship (the whole turn in Classic). Tab picks the next ship, 1 to 6 arm one gun, B braces and V shows firing arcs. C opens Command, H uses an ability, X arms a ram and G picks a boarding target. Backspace undoes the last step or, with no plan, the last move before firing."],
 	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog and 1 to 9 pick its choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
@@ -3294,7 +3296,7 @@ func _select_help(topic: String) -> void:
 
 func _help_keys(v: VBoxContainer) -> void:
 	for group in [
-		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["Close card, then clear plan", "Esc"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"]]],
+		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["Cancel plan and close card", "Esc"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"]]],
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
 		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],

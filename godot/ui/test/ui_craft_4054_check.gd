@@ -126,9 +126,8 @@ func _grammar() -> void:
 
 
 func _desk_words() -> void:
-	var rule := CampaignUI.desk_words("Side guns hit harder. Carrier base prices have a 10% premium before rounding.")
-	check(rule == "Side guns hit harder. Carrier base prices have a 10% premium.",
-		"B7: the desk drops 'before rounding' and keeps plain words as the tables say them (%s)" % rule)
+	var rule := "After moving 2 or more hexes, flank guns deal 45% more damage. Brace covers one adjacent ally facing the same way."
+	check(CampaignUI.desk_words(rule) == rule, "B7: the desk keeps Sunward's movement, damage and Brace wording")
 	var tamsa := CampaignUI.desk_words("Squadrons deal +25% damage and launch ships hold +1 wing. Squadron hull +25%.")
 	check(tamsa.ends_with("hull" + NBSP + "+25%."), "B7: Tamsa's '+25%.' never wraps onto a line of its own")
 	var mid := CampaignUI.desk_words("Escorts gain hull +25%. Then they also hold the line against boarding parties.")

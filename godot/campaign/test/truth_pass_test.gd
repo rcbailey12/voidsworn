@@ -26,6 +26,10 @@ func _run() -> void:
 	var ui := UI.new()
 	root.add_child(ui)
 	ui.C = c
+	for fac in ["eclipse", "chorus"]:
+		var description := ui._cmd_text({"id": "iron"}, fac)
+		_check(description.contains("40% less hull damage") and not description.contains("50%"),
+			fac + ": Iron shows the base hull damage reduction")
 	_mastery(c, ui)
 	_hunter(c, ui)
 	_selection(c, ui)
@@ -108,7 +112,7 @@ func _hunter(c: Campaign, ui: UI) -> void:
 
 
 func _selection(c: Campaign, ui: UI) -> void:
-	var expected := {"sunward": ["Side guns", "Brace covers", "10% premium"], "meridian": ["sync", "back away", "Lose the command ship"],
+	var expected := {"sunward": ["After moving 2 or more hexes", "flank guns deal 45% more damage", "Brace covers one adjacent ally facing the same way"], "meridian": ["sync", "back away", "Lose the command ship"],
 		"hullbreakers": ["Boarding crews", "rocket pods", "cannot field lance"], "chorus": ["each round", "ship kills", "no shields"],
 		"glasswrights": ["Shields refill", "after firing", "cannot Brace"], "eclipse": ["reassembles next round", "Fold drives", "no shields"]}
 	for fac in c.RUN_FACTIONS:
@@ -119,6 +123,8 @@ func _selection(c: Campaign, ui: UI) -> void:
 		var txt := _text(panel)
 		_check(expected[fac].all(func(s): return s in txt) and "sets your ships and shipyards" not in txt,
 			fac + ": selection shows two live mechanics and their tradeoff")
+		if fac == "sunward":
+			_check("premium" not in txt and "before rounding" not in txt, "Sunward desk leaves prices to the shipyard")
 		if fac == "eclipse":
 			_check("Every ship deals +30% damage" in txt and "Any ships carrying torpedoes" in txt,
 				"Ostrel's selection text describes fleet damage and conditional reload")

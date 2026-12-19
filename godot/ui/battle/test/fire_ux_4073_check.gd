@@ -82,7 +82,7 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	root.content_scale_size = Vector2i.ZERO
 	await process_frame
-	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click it again, press Enter or use the Fire button at the bottom right"),
+	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click again, press Enter or choose Fire"),
 		"tip: the Firing card says a second click fires (%s)" % str(Battle.TIPS[1][2]))
 	check(TargetCard.click_phrase("Aim") == "Click to aim" and TargetCard.click_phrase("Fire") == "Click again to fire"
 		and TargetCard.click_phrase("Unpin") == "Click to unpin" and TargetCard.click_phrase("") == "",
@@ -145,6 +145,15 @@ func _check_card(h) -> void:
 			tc.set_pinned_ship(_card(_fire(verb)), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 			await _frames(1)
 			_card_layout_ok(tc, tag, true)
+		var folded := _card(_fire("Fire 2 guns"))
+		folded.weapon_odds[0].merge({"folded": true, "why": "0% · Folded: next attack misses", "hit": 0,
+			"sh_take": 0.0, "hl_take": 0.0, "dmg": 0}, true)
+		tc.set_pinned_ship(folded, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+		await _frames(1)
+		_card_layout_ok(tc, "Fold k=%.2f" % kk, true)
+		check(tc.items.any(func(it): return it.t == "0% · Folded: next attack misses")
+			and tc.hits.any(func(x): return x.act == "toggle_weapon" and x.arg == 0),
+			"Fold explains the first miss and keeps the gun selectable")
 		# the called-shot cue: with no section called a quiet line in the frame says the hull is already the aim
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns")), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
@@ -161,6 +170,8 @@ func _check_card(h) -> void:
 				kk, str(cue[0].t) if not cue.is_empty() else "none"])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
 		check(called_hits.size() == 3, "card k=%.2f: PROW, MID and ENG stay clickable on the silhouette" % kk)
+		for label in ["Prow (Fore guns)", "Midship (Flank guns & shields)", "Engines (Speed & evasion)"]:
+			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
 		check(not tc.items.any(func(it): return str(it.role) == "call_cue") and not tc.call_cue_rect.has_area()

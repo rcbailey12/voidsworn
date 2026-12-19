@@ -3891,6 +3891,13 @@ func _expectedVs_raw(u, w, t) -> Dictionary:
 	var absorbed := _expected_absorbed(raw, _expected_pierce(u, w), t["sh"][quad], ion)
 	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams); issue 4049 Package 3A: and its round 1 screen
 	return {"hit": hit, "dmgMult": per, "raw": raw, "hull": hull, "shield": absorbed * ion, "quad": quad, "rear": rear}
+# Display values before weapon piercing, rear hits or acid seams.
+func effectiveDefenses(t: Dictionary) -> Dictionary:
+	return {
+		"armor": maxf(0.0, z0(t.get("armor")) - z0(t.get("shredded")) - m3Strip(t) - riderArmor(t)),
+		"ev": maxf(0.0, minf(45.0, z0(t.get("ev")) + z0(t.get("evBuff")) + treeScreenEv(t)) - riderEvCut(t)),
+	}
+
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
 	var seams: bool = treeSkill("acidSeams") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and att != null and att["side"] == "player" and t["side"] == "enemy" and t["hp"] < t["maxHp"] / 2.0   # Voice T3a
@@ -3924,15 +3931,20 @@ func _preview_attack(source: Dictionary, w: Dictionary, chance: float) -> float:
 		source["sureUsed"] = z0(source.get("sureUsed")) + 1
 	return chance if torpSalvo(w, source) else _direct_aim(source, chance, false)
 
+# A Fold spends the whole first weapon, including all its shots. Never spend live state here.
+func previewFold(u: Dictionary, t: Dictionary) -> bool:
+	return u["side"] != t["side"] and jt(t.get("fold")) and not jt(t.get("dead"))
+
 # HUD only. Carry the expected pool down shot by shot in firing order, using the
 # average damage roll and hit chance. This is an estimate, not a simulated attack.
 # Shield routing only follows a landed hit, as it does in combat, so every shot
 # branches into a hit and a miss and both branches carry their own pool.
-func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, prior: Array = []) -> Dictionary:
+func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, prior: Array = [], fold_spent := false) -> Dictionary:
 	var out := {}
 	if guns.is_empty(): return out
 	var callAim: float = calledAim() if (jt(called) and not jt(t.get("isSq"))) else 0.0
 	var source := u.duplicate()
+	var folded := not fold_spent and previewFold(u, t)
 	for i in prior:
 		_preview_attack(source, source["weapons"][i], 0.0)
 	var target := t.duplicate()
@@ -3961,6 +3973,11 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, pri
 			if prey_bonus > 0.0: scale *= 1.0 + prey_bonus
 			if torp_carry > 0.0: scale *= 1.0 + torp_carry; torp_carry = 0.0
 		elif callAim > 0.0: shot["hit"] = max(5.0, float(shot["hit"]) - callAim)   # as fireWeapon: the aim cost after the other modifiers
+		shot["folded"] = folded
+		if folded:
+			shot["hit"] = 0.0
+			shot["spread"] = torp and jt(g(u.get("fx"), "spread"))
+			folded = false
 		states = _estimate_gun(u, w, target, shot, brace, guard, scale, states)
 	return out
 # A state key is (the shield pool left after some landed hits, 1 once a hit has routed this facing); its value is the chance of
@@ -5859,7 +5876,7 @@ func cmdDesc(c, tier, fac) -> String:
 			if fac == "meridian": return damage
 			return "Torpedoes reload at once and every ship deals +%s damage for the rest of this round." % pct.call(v)
 		"scramble": return "Every " + car + " launches " + ("two extra wings" if tier >= 2 else "an extra wing") + " right now if there is room nearby, even past its hangar limit. Then every " + sq + " you have makes a bonus attack immediately, with +" + pct.call(v) + " damage."
-		"iron": return ("Your ships take " + pct.call(v + 0.1) + " less hull damage for the rest of this round.") if (fac == "chorus" or fac == "eclipse") else ("All shields refill and your ships take " + pct.call(v) + " less hull damage for the rest of this round.")
+		"iron": return ("Your ships take " + pct.call(v) + " less hull damage for the rest of this round.") if (fac == "chorus" or fac == "eclipse") else ("All shields refill and your ships take " + pct.call(v) + " less hull damage for the rest of this round.")
 		"restore": return "Every ship repairs " + pct.call(v) + " of its hull right now."
 		"surge": return "Every ship gains +" + ns(v) + " movement and " + ("+2 turns" if tier >= 2 else "+1 turn") + " this round, and enemy fire loses 20 accuracy against you."
 	return String(c.get("d")) if jt(c.get("d")) else ""
@@ -7124,7 +7141,14 @@ func useCommand(side) -> bool:
 		for xS in alive(side):
 			if jt(xS.get("pflag")): flt(xS, "Second call", "#f0b35a", -40); break
 	if jt(B.get("usage")) and side == "player": B["usage"]["cmd"] = B["usage"]["cmd"] + 1
-	logm("Admiral's Command" + ((" at power " + ns(tier + 1) + " of 3") if jt(tier) else "") + ": " + String(c["n"]) + ". " + cmdDesc(c, tier, RUN["fac"] if (RUN != null and jt(RUN.get("fac"))) else "sunward"), "p" if side == "player" else "e")
+	var prefix := "Admiral's Command" + ((" at power " + ns(tier + 1) + " of 3") if jt(tier) else "") + ": " + String(c["n"]) + ". "
+	var fac = RUN["fac"] if (RUN != null and jt(RUN.get("fac"))) else "sunward"
+	var shown := cmdDesc(c, tier, fac)
+	var recorded := shown
+	# B.log is hashed in saved battles. Only the event shown to the player uses the corrected Wall percentage.
+	if c["id"] == "iron" and fac in ["chorus", "eclipse"]:
+		recorded = "Your ships take %d%% less hull damage for the rest of this round." % (roundi(cmdPow("iron", tier) * 100.0) + 10)
+	logm(prefix + recorded, "p" if side == "player" else "e", null, prefix + shown)
 	if rk != "": logm("Rider: " + riderLine(c), "p")   # issue 1651
 	emit({"t": "command", "side": side, "id": c["id"], "tier": tier, "unit": null})
 	var ok = runCommand(side, c, tier); hook("command " + side); return ok

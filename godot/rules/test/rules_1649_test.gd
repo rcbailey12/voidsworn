@@ -29,6 +29,7 @@ func _init() -> void:
 		["fold: an unspent Fold ends when the ship's next turn starts", c_fold_ends],
 		["fold: an enemy Fold crosses the round boundary and ends when the enemy's next turn starts", c_fold_enemy],
 		["fold: a spent Fold makes exactly one attack miss", c_fold_once],
+		["Wall: the tooltip and visible event report actual protection while saved log bytes stay stable", c_wall],
 		["frenzy: the +20% bonus ends when the ship's next turn starts", c_frenzy_ends],
 		["frenzy: regrowth and ordinary feeding share the Chorus feed cap in a round", c_shared_cap],
 	]
@@ -39,6 +40,20 @@ func _init() -> void:
 		if not r[0]: fails += 1
 	print("rules_1649: %d of %d passed" % [cases.size() - fails, cases.size()])
 	quit(0 if fails == 0 else 1)
+
+func c_wall() -> Array:
+	fresh(["d_scythe"], "eclipse", "khepra", "meridian", ["h_picket"])
+	var wall = R.commandFor("player")
+	for tier in 3:
+		for fac in ["eclipse", "chorus"]:
+			var text: String = R.cmdDesc(wall, tier, fac)
+			if not text.contains("%d%% less hull damage" % [40 + 10 * tier]): return [false, text]
+	B["round"] = 1
+	api.take_events()
+	if not R.useCommand("player"): return [false, "command unavailable"]
+	var shown: Array = api.take_events()
+	return [shown.any(func(e): return e.t == "log" and "Sunshade wall. Your ships take 40%" in e.text)
+		and B.log.any(func(e): return "Sunshade wall. Your ships take 50%" in e.m), str(shown)]
 
 func c_fold_ends() -> Array:
 	fresh(["d_scythe"], "eclipse", "anuket", "meridian", ["h_picket"])

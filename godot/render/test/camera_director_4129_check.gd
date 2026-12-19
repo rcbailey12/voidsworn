@@ -298,9 +298,11 @@ func _check_battle_integration() -> void:
 	# Track recording_cue signals for cut_start / cut_end assertions below.
 	var cut_starts := [0]
 	var cut_ends := [0]
-	b.recording_cue.connect(func(kind: String, _detail: String) -> void:
+	var cut_kinds: Array[String] = []
+	b.recording_cue.connect(func(kind: String, detail: String) -> void:
 		if kind == "cut_start":
 			cut_starts[0] += 1
+			cut_kinds.append(detail.get_slice(":", 0))
 		elif kind == "cut_end":
 			cut_ends[0] += 1)
 
@@ -332,6 +334,7 @@ func _check_battle_integration() -> void:
 	b.disp[p_id]["hp"] = 30.0
 	cut_starts[0] = 0
 	cut_ends[0] = 0
+	cut_kinds.clear()
 	var salvo_events: Array = [
 		{"t": "activation", "side": "enemy", "unit": e_id},
 		{"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance", "name": "Lance 1", "shots": [true], "pd": 0, "quad": 0},
@@ -340,12 +343,11 @@ func _check_battle_integration() -> void:
 		{"t": "hit", "unit": e_id, "target": p_id, "shield": 0.0, "hull": 10.0, "crit": false, "quad": 0, "hit_stamp": 502},
 		{"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance", "name": "Lance 3", "shots": [true], "pd": 0, "quad": 0},
 		{"t": "hit", "unit": e_id, "target": p_id, "shield": 0.0, "hull": 10.0, "crit": false, "quad": 0, "hit_stamp": 503},
+		{"t": "death", "unit": p_id, "by": e_id, "weapon": "lance", "cause": "blast", "hit_stamp": 503},
 	]
-	b.dying = {p_id: true}
-	b._fatal_hit_stamps = {503: true}
 	await b._play_batch({"events": salvo_events, "view": b.V})
-	_check(cut_starts[0] == 1 and cut_ends[0] == 1,
-		"battle integration: 3-lance killing salvo coalesces into 1 cut (starts=%d ends=%d)" % [cut_starts[0], cut_ends[0]])
+	_check(cut_kinds == ["lance", "kill"] and cut_ends[0] == 2 and b.cine_saved.is_empty(),
+		"battle integration: one shared lance cut followed by one kill cut (cuts=%s ends=%d)" % [cut_kinds, cut_ends[0]])
 	b.dying.clear()
 	b._fatal_hit_stamps.clear()
 

@@ -14,6 +14,7 @@
 extends RefCounted
 
 const API := preload("res://rules/battle_api.gd")
+const FOLD_NOTE := "0% · Folded: next attack misses"
 
 # the keys of target_info's aim dictionary, the one input that is a bundle (see target_info)
 const TARGET_AIM_KEYS := ["id", "su", "u", "ru", "foe", "d", "code", "guns", "shot", "volley", "armed", "aimed",
@@ -44,8 +45,22 @@ static func class_label(tables: Dictionary, cls) -> String:
 	return str(tables.get("CLS_NAME", {}).get(str(cls), cls))
 
 
-static func target_defenses(u: Dictionary) -> String:
-	return "armor %d%%, evasion %d" % [int(round(float(u.get("armor", 0)) * 100.0)), int(_z0(u.get("ev"))) + int(_z0(u.get("evBuff")))]
+static func target_defenses(u: Dictionary, R) -> Dictionary:
+	var effective: Dictionary = R.effectiveDefenses(u)
+	var base := roundi(float(_z0(u.get("armor"))) * 100.0)
+	var arm := roundi(float(effective.armor) * 100.0)
+	var ev := roundi(float(effective.ev))
+	var armor := "%d%% -> %d%%" % [base, arm] if base != arm else "%d%%" % arm
+	return {"arm": arm, "ev": ev, "text": "Armor %s, evasion %d" % [armor, ev]}
+
+
+static func fire_note(u: Dictionary) -> String:
+	var ticks := int(u.get("fire", 0))
+	return "On fire: %s hull damage each turn for %d %s." % [str(u.get("fireDmg", 6)).trim_suffix(".0"), ticks, "turn" if ticks == 1 else "turns"]
+
+
+static func fold_note(shot: Dictionary) -> String:
+	return FOLD_NOTE + (". Spread Pattern can still splash." if shot.get("spread", false) else "")
 
 
 # Issue 1446 (R246): the sides the rules have routed this ship's shield power to (a side that was struck since its own
@@ -272,7 +287,8 @@ static func regen_cue(R, ru, u: Dictionary) -> Dictionary:
 
 # the pinned card of one of your own ships: u its VU entry, ru its rules unit, d as drawn, code its ShipView code, parts
 # its plate sections
-static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary, R = null) -> Dictionary:
+static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary, R) -> Dictionary:
+	var defenses := target_defenses(ru, R)
 	var rc := regen_cue(R, ru, u)
 	return {
 		"id": id,
@@ -287,11 +303,10 @@ static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Diction
 		"sh": d["sh"],
 		"shMax": float(u["shMax"]),
 		"shp": float(d.get("shp", _z0(u.get("shp")))),
-		"arm": int(round(float(ru.get("armor", 0)) * 100.0)),
-		"ev": int(_z0(ru.get("ev"))),
+		"arm": defenses.arm, "ev": defenses.ev,
 		"sections": parts,
 		"damage_summary": section_damage_summary(parts),
-		"defenses": target_defenses(ru),
+		"defenses": defenses.text,
 		"routed": routed_sides(u),
 		"hull_regen": int(rc["hull_regen"]),
 		"reassembly": bool(rc["reassembly"]),
@@ -358,14 +373,15 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			var w_hit := int(p.get("hit", 0))
 			lo = mini(lo, w_hit)
 			per_gun.append([str(vw["name"]), w_hit])
-			var why_txt := str(R.hitWhyText(gsrc, rw, foe, float(w_hit)))
+			var folded := bool(p.get("folded", false))
+			var why_txt := fold_note(p) if folded else str(R.hitWhyText(gsrc, rw, foe, float(w_hit)))
 			var gm := gun_marks(R, gsrc, rw, foe, bool(p.get("rear", false)))
 			weapon_odds.append({
 				"i": int(i),
 				"name": str(vw["name"]),
 				"arc": str(vw["arc"]),
 				"ready_fire": true,
-				"hit": w_hit,
+				"hit": w_hit, "folded": folded,
 				"dmg": int(round(w_sh + w_hl)),
 				"shots": int(rw["shots"]),
 				"dmg_mult": roundi(p["dmgMult"]),
@@ -445,7 +461,9 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		los_blocked = any_los_block or bool(blocked.get("any", false))
 		los_text = str(blocked.get("text", "")) if los_blocked else raw_reason
 	else:
-		if burn_line != "":
+		if set.size() == 1 and volley[set[0]].get("folded", false):
+			line = fold_note(volley[set[0]])
+		elif burn_line != "":
 			line = "In reach after a " + burn_line + "."
 		else:
 			var who := ("Both bearing guns" if set.size() == 2 else ("%d bearing guns" % set.size() if set.size() > 2 else "The bearing gun"))
@@ -453,13 +471,14 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	var parts: Array[Dictionary] = aim["parts"]
 	var fire: Dictionary = aim["fire"]
+	var defenses := target_defenses(foe, R)
 	var rc := regen_cue(R, foe, tu)
 	return {"id": tid, "side": "enemy", "cls": class_label(tables, tu["cls"]), "code": aim["code"],
 		"name": str(tu["name"]), "flag": tu["flagship"], "hunter": bool(tu.get("hunter", false)),
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
-		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
+		"arm": defenses.arm, "ev": defenses.ev, "sections": parts,
 		"damage_summary": section_damage_summary(parts),
-		"defenses": target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
+		"defenses": defenses.text, "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds,
 		"fire": fire, "can_call": not fire.is_empty() and not bool(aim["burning"]),
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,

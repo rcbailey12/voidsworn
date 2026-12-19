@@ -401,15 +401,14 @@ func run(battle) -> void:
 		b._on_click()
 		await _idle()
 		var card = b.hud.target_card
-		_note(b.hud.is_target_pinned() and not b.hud.tip.visible and card.fire_rect.has_area() == b._fire_ready(tgt)
+		_note(b.hud.is_target_pinned() and not b.hud.tip.visible and card.has_fire_plan() == b._fire_ready(tgt)
+			and (not card.has_fire_plan() or b.hud.ledger._action().get("act") == "confirm")
 			and (not card.hover_pill.visible or card.hover_data.get("verb") == "Fire"),
 			"3_enemy_clicked: %s (%s)" % [b._name(tgt), "attack-move preview" if b.atk != null else ("in reach, H6-B card pinned" if b.target == tgt else "out of reach, pinned")])
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
-		if b.target != "":
-			b._on_key(KEY_ESCAPE)   # Clear the aim too so the next move cannot fire it.
-			await _idle()
+		_note(b.target == "" and b.aims.is_empty(), "Esc clears the plan in one press")
 	# 4. an onboarding tip card and the terrain legend opened (both show in real play; screenshot jobs turn tips off)
 	b.hud.show_tip("", Vector2.ZERO)
 	b._hud_clear_hover_ship()
@@ -456,7 +455,7 @@ func run(battle) -> void:
 		await _idle()
 		await get_tree().create_timer(0.5).timeout
 		_check_fire_tips("after move")
-	# 5b. Prove in-range per-gun hit % bars, damaged enemy sections, called-shot reticle + AIM/CRIT chips,
+	# 5b. Check per-gun odds, damaged sections, the called-shot cue and the Orders deck,
 	# and all three ways to close an aimed card without firing.
 	var t2 := _stage_in_range_damaged_enemy()
 	await _idle()
@@ -489,26 +488,27 @@ func run(battle) -> void:
 		var called_now := str((b.hud.target_card.pinned_data.get("called", {}) as Dictionary).get("sec", ""))
 		_note(called_now == "mid", "5c_pinned_called_shot: MID called shot active on %s" % b._name(t2))
 		await _shot("5c_pinned_called_shot")
-		# Close with X. Clicking this ship again while pinned would fire the called shot.
+		# X drops this aim. Plan the called shot again before checking Esc.
 		_click_card_point(b.hud.target_card.close_rect.get_center())
 		await _idle()
-		_note(not b.hud.is_target_pinned() and b._aim_sec(t2) == "mid" and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
-			"5d_close_x: closing with X keeps the called shot on %s without firing" % b._name(t2))
+		_note(not b.hud.is_target_pinned() and not b._aimed(t2) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"5d_close_x: closing with X drops the called shot on %s without firing" % b._name(t2))
 		await _shot("5d_close_x")
 		b.hover = Vector2i(t2_q, t2_r)
 		b._on_click()
 		await _idle()
-		_note(b.hud.is_target_pinned() and b.hud.target_card.fire_rect.has_area() and b._aim_sec(t2) == "mid"
-			and JSON.stringify(b.api.view()) == rules_before, "5e_reopen_aim: the called shot reopens with Fire ready")
+		b._call_section("mid")
+		await _idle()
+		_note(b.hud.is_target_pinned() and b.hud.target_card.has_fire_plan() and b.hud.ledger._action().get("act") == "confirm" and b._aim_sec(t2) == "mid"
+			and JSON.stringify(b.api.view()) == rules_before, "5e_reopen_aim: the new called shot has Fire ready")
 		await _shot("5e_reopen_aim")
-		# Close 2: Esc closes card.
+		# Esc clears the plan and closes the card.
 		var aims_before: int = b.aims.size()
 		b._on_key(KEY_ESCAPE)
 		await _idle()
-		# Issue 4054 A1: the first Esc closes only the card; the planned shot on the target stays.
 		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before
-			and b.target == t2 and b.aims.size() == aims_before and aims_before > 0,
-			"5f_close_esc: Esc closes card without firing and keeps the planned shot on %s" % b._name(t2))
+			and b.target == "" and b.aims.is_empty() and aims_before > 0,
+			"5f_close_esc: Esc closes the card and cancels the plan without firing")
 		await _shot("5f_close_esc")
 		# Close 3: clicking empty space closes card.
 		b.hover = Vector2i(t2_q, t2_r)
@@ -521,7 +521,7 @@ func run(battle) -> void:
 			and b.target == t2 and b.aims.size() == aims_before,
 			"5g_close_empty_space: clicking empty space closes card without firing and keeps the planned shot")
 		await _shot("5g_close_empty_space")
-		# The second Esc (no card left) drops the plan.
+		# Esc also cancels a plan with the card hidden.
 		b._on_key(KEY_ESCAPE)
 		await _idle()
 		_note(b.target == "" and b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,

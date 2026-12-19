@@ -108,15 +108,15 @@ const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 # "select" swaps its Brace clause for the player's faction (_tip_body): a fleet that cannot Brace never reads about it,
 # and no other faction reads a Glasswright exception.
 const TIPS := [
-	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."],
-	["target", "Firing", "Click an enemy on a red hex to aim, then click it again, press Enter or use the Fire button at the bottom right. Keys 1 to 6 arm a single gun, and Esc or a quick right-click clears the plan."],
-	["fired", "Taking turns", "Sides take turns one ship at a time, and the round ends when every ship has acted. Press Space to end this ship early, or Tab for the next ship."],
-	["move", "Shields and hull", "The blue bar is your shield pool, shared by every side and recharged each round. The pale bar is hull, and hull damage needs repairs."],
+	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace trades firing for less hull damage."],
+	["target", "Firing", "Click an enemy on a red hex to aim, then click again, press Enter or choose Fire. Keys 1 to 6 arm one gun, and Esc or a quick right-click clears the plan."],
+	["fired", "Taking turns", "Sides alternate one ship at a time until every ship has acted. Press Space to end this ship early, or Tab for the next ship."],
+	["move", "Shields and hull", "The blue bar shows shields shared by all sides of your ship. The pale bar shows hull."],
 	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower."],
 	["reinforce_warn", "More ships are coming", "A glowing strip on the map edge marks where reinforcements will enter. New arrivals act in the turn order like any other ship."],
-	["close", "Close action", "Up close, press X to ram an enemy dead ahead or G to board one next to your ship. Win a boarding and that ship fights for you for the rest of the battle."],
+	["close", "Close action", "Press X to ram an enemy dead ahead or G to board one next to your ship. Win the boarding fight to capture that ship for this battle."],
 	["objective", "Objectives", "This fight's goal sits beside the round counter at the top left. Completing it wins the battle even with enemy ships still on the board."],
-	["resolve", "Admiral's Command", "Your admiral's Command is ready: hover it to see what it does now and what waiting adds. It works once per battle, and you press it twice to give the order."],
+	["resolve", "Admiral's Command", "Hover over Command to see its effect and what waiting adds. Press twice to give the order."],
 ]
 const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit."
 
@@ -863,6 +863,7 @@ static func _has_station(v: Dictionary) -> bool:
 
 
 func _begin(a) -> void:
+	_reset_battle_lens()
 	var replacing := api != null
 	if stage_mode:
 		stage_battles += 1   # issue 3055: battle 2 and later on the stage may skip the warm-ups it already did
@@ -3846,7 +3847,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if sfx != null and is_instance_valid(views.get(uid)):
 				sfx.impact("shell", str(VU.get(uid, {}).get("fac", "")), _pos(uid), WeaponWeight.Severity.SOLID, _at_fx, "", rkind, false)
 			if not uid.is_empty():
-				var rkey := "%s|reflect" % uid
+				var rkey := "%s|reflect|%d" % [uid, roundi(hull_dmg)]
 				if not _batch_callout_seen.has(rkey):
 					_batch_callout_seen[rkey] = true
 					var rtxt := ("Reflected! −%d" % int(round(hull_dmg))) if hull_dmg > 0.0 else "Reflected!"
@@ -3869,7 +3870,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				else:
 					sfx.play("boom_s", {"pos": _pos(uid), "gain": 0.45})
 			if not uid.is_empty():
-				var sbkey := "%s|self_burn" % uid
+				var sbkey := "%s|self_burn|%s|%d" % [uid, src, roundi(hull_dmg)]
 				if not _batch_callout_seen.has(sbkey):
 					_batch_callout_seen[sbkey] = true
 					var lbl := ("Acid −%d" % int(round(hull_dmg))) if src == "burn_stays" else ("Coolant −%d" % int(round(hull_dmg)))
@@ -8230,7 +8231,7 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 		okeys.append(board.key(h.q, h.r))
 	var ex := ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache)
 	var ru = api.unit(str(u["id"]))
-	var cut := 1.0 - clampf(float(_z0(ru.get("armor"))) if ru != null else 0.0, 0.0, 1.0)
+	var cut := 1.0 - clampf(float(_R().effectiveDefenses(ru).armor) if ru != null else 0.0, 0.0, 1.0)
 	var hp := float(u.get("hp", 0))
 	var caps := {}
 	var sum := 0.0
@@ -9062,7 +9063,7 @@ func _rotate(d: int) -> void:
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
 		if rot != 0 and not _turns_ok(rot):
-			hud.toast("No room to turn: the bow would swing into a ship, terrain or the edge." if _turn_no_room else "No turn left this activation." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
+			hud.toast("No room to turn: the bow would swing into a ship, terrain or the edge." if _turn_no_room else "This ship has used all its turns." if absi(rot) == 1 else "It cannot turn that far in place this activation (it would stop at the middle heading).")
 			return
 		_plan_step()
 		plan = null if rot == 0 else {"q": int(u["q"]), "r": int(u["r"]), "f": posmod(int(u["facing"]) + rot, 6), "cost": 0, "t": absi(rot), "path": [], "rot": rot}
@@ -9588,8 +9589,7 @@ func _on_click() -> void:
 		_refresh_ui()
 
 
-# Issue 4054 A1: close only the pinned target card (Esc or an empty click). The plan, target and aims stay, so the
-# next Esc or empty click drops the plan. Returns false when no card is pinned.
+# An empty click hides the card and keeps the aim. Esc cancels the whole plan.
 func _close_pin_only() -> bool:
 	if _pinned_uid == "" and not _hud_is_target_pinned():
 		return false
@@ -10370,7 +10370,7 @@ func _ship_tip(u: Dictionary) -> String:
 
 
 func _target_defenses(u: Dictionary) -> String:
-	return HudModel.target_defenses(u)
+	return HudModel.target_defenses(u, _R()).text
 
 
 func _forecast_blocker(t_id: String, blockers: Array) -> String:
@@ -10415,7 +10415,7 @@ func _attack_tip(t_id: String) -> String:
 			hull += float(tg.get("hull", 0))
 			sh += float(tg.get("shield", 0))
 			n += 1
-			right = "[b][color=#ffb23e]%d%%[/color][/b] [color=#7c8674]%d\u00d7%d[/color]" % [int(tg["hit"]), int(w["shots"]), roundi(tg["dmgMult"])]
+			right = HudModel.fold_note(tg) if tg.get("folded", false) else "[b][color=#ffb23e]%d%%[/color][/b] [color=#7c8674]%d\u00d7%d[/color]" % [int(tg["hit"]), int(w["shots"]), roundi(tg["dmgMult"])]
 		elif float(_z0(vw.get("off"))) > 0:
 			right = "[color=#ff8a72]offline[/color]"
 		elif float(_z0(vw.get("cd"))) > 0:
@@ -10449,7 +10449,7 @@ func _attack_tip(t_id: String) -> String:
 		elif not tg.get("los", false):
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
-		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
+		if i in firing and not tg.get("folded", false):   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
 			var why_source: Dictionary = gsrc.duplicate()
 			why_source["sureUsed"] = tg["sureUsed"]
 			var why: String = _R().hitWhyText(why_source, w, tu, float(tg.get("hit", 0)))
@@ -11164,7 +11164,7 @@ func _plan_text(id: String) -> Dictionary:
 		says.append("%d gun%s at %s%s." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"])), at_sec])
 	var free := _red_ring_guns()
 	if free > 0:
-		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
+		rows.append("%d more gun%s bear%s %s. Click a highlighted enemy to assign %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
 	var k_confirm := KeyBindings.key_label(&"vs_confirm")
@@ -11542,7 +11542,8 @@ func _panel_info(player_only := false) -> Dictionary:
 	var base_sp := int(_z0(ru.get("speed")))
 	var eng_pen := int(_z0((ru.get("st") if ru.get("st") is Dictionary else {}).get("engine")))
 	var cur_max_sp := maxi(1, base_sp - eng_pen)
-	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Words.hull_text(d["hp"]), Words.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
+	var defenses := HudModel.target_defenses(ru, _R())
+	var stats := "Hull [color=#ffad3b]%s/%s[/color]   %s\nMovement %d of %d   Turns %d" % [Words.hull_text(d["hp"]), Words.hull_text(u["maxHp"]), defenses.text, mleft, base_sp, int(u["turnsLeft"])]
 	if u.get("fired", false) and mleft < int(u["mp"]):
 		stats += "\n[color=#7c8674]Fired.%s[/color]" % (" Movement left: %d." % mleft if mleft > 0 else "")
 	if u.get("crew") != null:
@@ -11550,7 +11551,7 @@ func _panel_info(player_only := false) -> Dictionary:
 	if u["braced"]:
 		stats += "\n[color=#9fd4ff]Braced: hull damage −40% until its next turn.[/color]"
 	if u["burning"]:
-		stats += "\n[color=#f08a4b]On fire.[/color]"
+		stats += "\n[color=#f08a4b]%s[/color]" % HudModel.fire_note(u)
 	if not (info["routed"] as Array).is_empty():
 		stats += "\n[color=#9fd4ff]%s[/color]" % _route_line(info["routed"])
 	if u.get("ab") == "launch":
@@ -11584,12 +11585,14 @@ func _panel_info(player_only := false) -> Dictionary:
 			var pv := _fire_preview(id, wi, tgt)
 			right = "%d%%" % int(pv["hit"])
 			hit = int(pv["hit"])
+			if pv.get("folded", false): why = HudModel.fold_note(pv)
 			dmg = int(round(float(pv.get("shield", 0)) + float(pv.get("hull", 0))))
 		elif tgt != "" and pst != null:
 			var pa := burn_volley.get(wi, {}) as Dictionary if atk != null and target == tgt else _fire_preview_at(id, wi, tgt, pst)
 			if not pa.is_empty():
 				right = "%d%%" % int(pa["hit"])
 				hit = int(pa["hit"])
+				if pa.get("folded", false): why = HudModel.fold_note(pa)
 				dmg = int(round(float(pa.get("shield", 0)) + float(pa.get("hull", 0))))
 			else:
 				right = "ready"
@@ -11621,7 +11624,8 @@ func _panel_info(player_only := false) -> Dictionary:
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})
 	info["weapons"] = ws
 	# #271: the numbers the Up block and the Fire block head show
-	info["arm"] = int(round(float(ru.get("armor", 0)) * 100.0))
+	info["arm"] = defenses.arm
+	info["ev"] = defenses.ev
 	info["move"] = [mleft, cur_max_sp]
 	info["base_speed"] = base_sp
 	info["turns"] = int(u["turnsLeft"])
@@ -11639,7 +11643,8 @@ func _panel_info(player_only := false) -> Dictionary:
 	if u["braced"]:
 		fl.append("[color=#9fd4ff]Braced: hull damage −40% until its next turn.[/color]")
 	if u["burning"]:
-		fl.append("[color=#f08a4b]On fire.[/color]")
+		info["fire_note"] = HudModel.fire_note(u)
+		fl.append("[color=#f08a4b]%s[/color]" % info["fire_note"])
 	if u.get("fired", false) and mleft < int(u["mp"]):
 		fl.append("[color=#7c8674]Fired.%s[/color]" % (" Movement left: %d." % mleft if mleft > 0 else ""))
 	var Bs0 = _R().B
@@ -11721,8 +11726,8 @@ func _weapon_desc(ru, rw, arc_name: String) -> String:
 		t += ", anti-squadron"
 	if _jt(rw.get("cd")):
 		t += ", reload %d" % int(rw["cd"])
-	if float(_z0(rw.get("evMult"))) > 1.0:
-		t += " (slow)"
+	if float(_z0(rw.get("evMult"))) > 1.0 and rw.get("trait") not in ["rockets", "star"]:
+		t += "\nTarget evasion counts %sx against this weapon." % str(rw["evMult"])
 	var wt = TBL.get("WTRAITS", {}).get(str(rw.get("trait", "")))
 	if _jt(rw.get("trait")) and wt is Dictionary:
 		t += "\n" + str(wt.get("d", "")).capitalize().left(1) + str(wt.get("d", "")).substr(1) + "."
@@ -11786,7 +11791,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 				if not (ru["side"] == "player" and Bs["round"] == 1 and _jt(Bs.get("cfg", {}).get("storyMods", {}).get("syncDown"))):
 					tr.append("Synchronized fire lost: the flagship is gone." if not _jt(anc) else ("Sync hub: Directorate ships within %d hexes fire as one." % sr if _jt(ru.get("anchor")) else ("In sync with the flagship." if R.inSync(ru) else "Out of sync: more than %d hexes from the flagship." % sr)))
 		if fac == "glasswrights" and float(u["shMax"]) > 0.0:
-			tr.append("Prism charge: an untouched pool snaps back to full, while a pool struck since its last turn recharges twice.")
+			tr.append("Prism charge: untouched shields refill at the start of the ship's turn. If struck, they recharge normally.")
 		if fac == "chorus":
 			tr.append("Feeds on kills nearby (up to %d%% hull a round)." % int(round(float(TBL.get("FEED_CAP", 0.0)) * 100.0)))
 		if fac == "eclipse" and _jt(T.get("reanimate")):
@@ -11836,11 +11841,11 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 			var dl := "Thrusters: sideslip %s, back off %s, pass over or under %s." % [_n(MR.get("slip")), _n(MR.get("rev")), ("+" + _n(MR.get("over"))) if _jt(MR.get("over")) else "free"]
 			if M is Dictionary:
 				dl += " [b]%s[/b]: %s" % [str(M.get("n", "")), str(M.get("d", ""))]
-			if ru.get("hexMoved") != null:
-				if int(ru["hexMoved"]) == 0:
-					dl += " [color=#ff8a72]Has not moved: enemies get +%s to hit.[/color]" % _n(MR.get("still"))
-				elif int(ru["hexMoved"]) >= int(_z0(MR.get("evadeAt"))):
-					dl += " [color=#59d6a8]Evasive: enemies get −%s to hit.[/color]" % _n(MR.get("evade"))
+			var motion: float = R.motionHit(ru)
+			if motion > 0:
+				dl += " [color=#ff8a72]Has not moved: enemies get +%s to hit.[/color]" % _n(motion)
+			elif motion < 0:
+				dl += " [color=#59d6a8]Evasive: enemies get −%s to hit.[/color]" % _n(-motion)
 			tr.append("[color=#7c8674]%s[/color]" % dl)
 	if not tr.is_empty():
 		info["note"] = "[font_size=%d]%s[/font_size]" % [hud.s(17), " ".join(tr)]
@@ -12499,13 +12504,15 @@ func _float_at(pos: Vector3, text: String, col: Color, dy := 0.0) -> void:
 
 
 # Walk picks in commit order. An unassigned gun would fire after every planned attack.
-func _prior_guns(id: String, tid: String, first: int) -> Array:
-	var prior := []
+func _prior_guns(id: String, tid: String, first: int) -> Dictionary:
+	var prior := {"guns": [], "fold_spent": false}
 	if id == sel:
 		for pick in aims:
 			for i in pick["guns"]:
-				if pick["tid"] == tid and i == first: return prior
-				prior.append(i)
+				if pick["tid"] == tid:
+					if i == first: return prior
+					prior.fold_spent = true
+				prior.guns.append(i)
 	return prior
 
 # Presentation queries after _api_join. Each gun tooltip estimates that gun alone.
@@ -12513,7 +12520,8 @@ func _volley_preview(id: String, guns: Array, tid: String, st = null, sec := "")
 	if guns.is_empty(): return {}
 	var u = api.unit(id)
 	var source = u if st == null else _R().stateView(u, st)
-	return _R().previewVolley(source, guns, api.unit(tid), sec if sec != "" else null, _prior_guns(id, tid, guns[0]))
+	var prior := _prior_guns(id, tid, guns[0])
+	return _R().previewVolley(source, guns, api.unit(tid), sec if sec != "" else null, prior.guns, prior.fold_spent)
 
 
 func _fire_preview(id: String, wi: int, tid: String) -> Dictionary:
@@ -12527,7 +12535,7 @@ func _fire_preview_at(id: String, wi: int, tid: String, st: Dictionary) -> Dicti
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var source = _R().stateView(u, st)
 	if not _R().canFire(source, u["weapons"][wi], t): return {}
-	var preview: Dictionary = _R().previewVolley(source, [wi], t, _aim_sec(tid), _prior_guns(id, tid, wi))[wi]
+	var preview: Dictionary = _volley_preview(id, [wi], tid, st, _aim_sec(tid))[wi]
 	preview["bears"] = true
 	return preview
 
@@ -12864,19 +12872,19 @@ func _tip_body(t: Array) -> String:
 			var k_confirm := KeyBindings.key_label(&"vs_confirm")
 			if _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
 				return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit." % [k_tl, k_tr, k_confirm]
-			return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing." % [k_tl, k_tr, k_confirm]
+			return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit, and Brace trades firing for less hull damage." % [k_tl, k_tr, k_confirm]
 		"target":
-			return "Click an enemy on a red hex to aim, then click it again, press %s or use the Fire button at the bottom right. Keys %s arm a single gun, and Esc or a quick right-click clears the plan." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.weapon_keys_plain()]
+			return "Click an enemy on a red hex to aim, then click again, press %s or choose Fire. Keys %s arm one gun, and Esc or a quick right-click clears the plan." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.weapon_keys_plain()]
 		"fired":
-			return "Sides take turns one ship at a time, and the round ends when every ship has acted. Press %s to end this ship early, or %s for the next ship." % [KeyBindings.key_label(&"vs_end_ship"), KeyBindings.key_label(&"vs_next_ship")]
+			return "Sides alternate one ship at a time until every ship has acted. Press %s to end this ship early, or %s for the next ship." % [KeyBindings.key_label(&"vs_end_ship"), KeyBindings.key_label(&"vs_next_ship")]
 		"threat":
 			return "Press %s to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower." % KeyBindings.key_label(&"vs_threat_map")
 		"close":
-			return "Up close, press %s to ram an enemy dead ahead or %s to board one next to your ship. Win a boarding and that ship fights for you for the rest of the battle." % [KeyBindings.key_label(&"vs_ram"), KeyBindings.key_label(&"vs_board")]
+			return "Press %s to ram an enemy dead ahead or %s to board one next to your ship. Win the boarding fight to capture that ship for this battle." % [KeyBindings.key_label(&"vs_ram"), KeyBindings.key_label(&"vs_board")]
 		"resolve":
 			var label := _command_label()
 			if label != "" and label != "Command":
-				return "Your admiral's Command is ready: hover %s [%s] to see what it does and what waiting adds. It works once per battle, and you press it twice to confirm." % [label, KeyBindings.key_label(&"vs_command")]
+				return "Hover over %s [%s] to see its effect and what waiting adds. Press twice to give the order." % [label, KeyBindings.key_label(&"vs_command")]
 	return str(t[2])
 
 

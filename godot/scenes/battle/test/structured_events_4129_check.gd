@@ -218,9 +218,16 @@ func _check_structured_playback() -> void:
 	var refl_texts: Array = b.floats.map(func(f): return str(f["lbl"].text))
 	_check(refl_texts.size() == 1 and str(refl_texts[0]).begins_with("Reflected!"),
 		"reflect consolidation: legacy Reflected + structured reflect emits 1 float (%s)" % str(refl_texts))
+	await b._play_event({"t": "reflect", "unit": e_id, "hull": 7.0})
+	await b._play_event({"t": "self_burn", "unit": p_id, "source": "coolant", "hull": 2.0})
+	await b._play_event({"t": "self_burn", "unit": p_id, "source": "coolant", "hull": 3.0})
+	var amounts: Array = b.floats.map(func(f): return f["lbl"].text)
+	_check("Reflected! −7" in amounts and "Coolant −2" in amounts and "Coolant −3" in amounts,
+		"Distinct damage values survive in one batch: " + str(amounts))
 
 	# 14. Runtime verification of the 3 P0 stale-Esc copy fixes (no source-text file reads).
 	_check_stale_esc_copy(b, p_id)
+	_check_readouts(b, p_id)
 
 	b.queue_free()
 	await process_frame
@@ -359,8 +366,26 @@ func _check_regen_ui() -> void:
 	await process_frame
 
 
+func _check_readouts(b, p_id: String) -> void:
+	var ship: Dictionary = b.api.unit(p_id).duplicate()
+	for case in [[0, false, "Has not moved"], [3, false, "Evasive: enemies"], [0, true, ""]]:
+		ship.hexMoved = case[0]
+		ship.braced = case[1]
+		var info := {}
+		b._panel_sheet(b.VU[p_id], ship, info)
+		var note := str(info.get("note", ""))
+		_check(("Has not moved" in note) == (case[2] == "Has not moved")
+			and ("Evasive: enemies" in note) == (case[2] == "Evasive: enemies"),
+			"Movement hover follows motionHit for " + str(case))
+	for pair in [["rockets", 1.5, "rockets"], ["star", 1.2, "star torpedoes"]]:
+		var weapon := {"trait": pair[0], "evMult": pair[1], "shots": 1, "dmg": 8, "r": 4}
+		var desc: String = b._weapon_desc(ship, weapon, "Fore")
+		_check(("Target evasion counts %sx against %s" % [pair[1], pair[2]]) in desc and "(slow)" not in desc,
+			"Weapon hover names the evasion multiplier: " + desc)
+
+
 func _check_stale_esc_copy(b, p_id: String) -> void:
-	var expected_firing := "Click an enemy on a red hex to aim, then click it again, press Enter or use the Fire button at the bottom right. Keys 1 to 6 arm a single gun, and Esc or a quick right-click clears the plan."
+	var expected_firing := "Click an enemy on a red hex to aim, then click again, press Enter or choose Fire. Keys 1 to 6 arm one gun, and Esc or a quick right-click clears the plan."
 	_check(str(BattleScript.TIPS[1][2]) == expected_firing, "copy fix 1: TIPS Firing card updated cleanly")
 	b.sel = p_id
 	b.plan = null
