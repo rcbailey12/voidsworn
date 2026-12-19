@@ -1221,19 +1221,31 @@ func derive(ship: Dictionary) -> Dictionary:
 # One hull adjustment for every max-hull change, one ship (changeShip) or the fleet (changeFleet: relics, protocols, the Aspect).
 func changeShip(ship: Dictionary, fn: Callable) -> void:
 	var before = derive(ship)["maxHp"]; fn.call(ship); adjustHull(ship, before, derive(ship)["maxHp"])
-func adjustHull(ship: Dictionary, before, after) -> void:
+func adjustHull(ship: Dictionary, before, after, record_flag_owed: bool = false) -> void:
 	# The owed amount stays through changes that do not raise max hull, a partial gain carries the rest, and anything else that
-	# moves the hull (a repair, a battle) ends it (Artoo on PR 1602).
+	# moves the hull (a repair, a battle) ends it (Artoo on PR 1602). Unpaid flagship swap shortfall (flagOwed) persists across
+	# yard repairs so swapping flagship off, repairing, and swapping back never grants unpaid hull points.
 	var ow = ship.get("hpOwed")
 	var owed: float = float(ow[0]) if (ow is Array and float(ship["hp"]) == float(ow[1])) else 0.0
+	var flag_owed: float = float(z0(ship.get("flagOwed")))
 	var hp = float(ship["hp"]) + (after - before)
-	if after > before and owed > 0:
-		var pay = min(owed, float(after - before)); hp -= pay; owed -= pay
+	if after > before:
+		var gain := float(after - before)
+		if flag_owed > 0.0:
+			var pay_f := minf(flag_owed, gain)
+			hp -= pay_f; flag_owed -= pay_f; gain -= pay_f
+		if owed > 0.0 and gain > 0.0:
+			var pay := minf(owed, gain)
+			hp -= pay; owed -= pay
 	if hp < 1:
-		owed += 1 - hp; hp = 1
+		if record_flag_owed: flag_owed += 1 - hp
+		else: owed += 1 - hp
+		hp = 1
 	hp = clampv(hp, 1, after)
 	if owed > 0: ship["hpOwed"] = [owed, hp]
 	else: ship.erase("hpOwed")
+	if flag_owed > 0: ship["flagOwed"] = flag_owed
+	else: ship.erase("flagOwed")
 	ship["hp"] = hp
 func changeFleet(fn: Callable) -> void:
 	var b = []
@@ -1349,6 +1361,7 @@ func relicUseful(r) -> bool:
 func _logbook_ranks_open() -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
+const UNIQUE_REFITS := ["chaser", "locker", "relay"]
 # R1 (MOD-3, Codex PR #1): a refit fits only where it can do something: a free slot, the hull type it is for, the weapon or system it improves
 func canFitModule(sh, m) -> bool:
 	if not (sh is Dictionary) or not (m is String) or not MODULES.has(m): return false
@@ -1373,6 +1386,7 @@ func canFitModule(sh, m) -> bool:
 		else:
 			kind_ok = not jt(need)
 	if not kind_ok: return false
+	if m in UNIQUE_REFITS and sh["mods"].has(m): return false
 	# Block duplicate copies of non-stacking or already-capped refits on one ship.
 	var mfx = md.get("fx")
 	if mfx is Dictionary and not mfx.is_empty():
@@ -2495,7 +2509,7 @@ func ACT_continueRun() -> void:
 		aspectScreen()
 		return
 	RUN = clone(SAVED_RUN)
-	ensureFlagship()
+	changeFleet(func(): ensureFlagship(true))
 	if RUN.get("reward") != null:
 		mapScreen(); resumeReward()
 	elif not _resume_node():
@@ -3180,18 +3194,29 @@ func _ship(uid) -> Variant:
 	return null
 func shipCardActs(acts: Array, s: Dictionary, refit: bool) -> void:
 	if jt(s["cap"].get("pending")): A(acts, "promote", s["uid"])
-	if s["uid"] != RUN.get("flagUid"): A(acts, "setFlagship", s["uid"])
+	if s["uid"] != RUN.get("flagUid") or jt(RUN.get("flagFallback")): A(acts, "setFlagship", s["uid"])
 	if refit:
 		for i in range(int(HULLS[s["tpl"]]["slots"])):
 			if i < s["mods"].size() and jt(s["mods"][i]): A(acts, "unequip", s["uid"] + ":" + str(i))
 func ACT_setFlagship(uid: String) -> void:
 	if RUN == null or not (RUN.get("fleet") is Array): return
 	var s = _ship(uid)
-	if s == null or s["uid"] == RUN.get("flagUid"): return
-	changeFleet(func():
-		RUN["flagUid"] = s["uid"]
-		RUN.erase("flagFallback")
-	)
+	if s == null: return
+	if s["uid"] == RUN.get("flagUid"):
+		if jt(RUN.get("flagFallback")):
+			RUN.erase("flagFallback")
+			toast(ship_with_article(s["name"], true) + " remains the flagship.")
+			saveRun()
+			if page.get("kind") == "shipyard": shipyardScreen(yard_node)
+			elif page.get("kind") == "fleet": _fleet_back()
+		return
+	var b := []
+	for sh in RUN["fleet"]: b.append(derive(sh)["maxHp"])
+	RUN["flagUid"] = s["uid"]
+	RUN.erase("flagFallback")
+	for i in range(RUN["fleet"].size()):
+		var sh: Dictionary = RUN["fleet"][i]
+		adjustHull(sh, b[i], derive(sh)["maxHp"], true)
 	toast(ship_with_article(s["name"], true) + " is now the flagship.")
 	saveRun()
 	if page.get("kind") == "shipyard": shipyardScreen(yard_node)
@@ -3551,6 +3576,8 @@ func _apply_preview_op(action: String, key := "", slot := -1) -> Dictionary:
 				live["mk"] = after["mk"]; live["mods"] = after["mods"]
 				if after.has("hpOwed"): live["hpOwed"] = after["hpOwed"]
 				else: live.erase("hpOwed")
+				if after.has("flagOwed"): live["flagOwed"] = after["flagOwed"]
+				else: live.erase("flagOwed")
 		if action == "refit": RUN["inventory"].remove_at(slot)
 	return p
 

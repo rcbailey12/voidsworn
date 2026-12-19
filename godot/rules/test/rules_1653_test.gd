@@ -275,25 +275,56 @@ func c_4126_action_economy() -> Array:
 	var no_double = not R.canFire(u, u["weapons"][twi], t) and R.jt(u["weapons"][twi].get("fired"))
 	var no_brace = not R.canOrder(u, "brace")
 	var no_board = R.boardTargets(u).is_empty()
-	var no_reload_after = not R.canAbility(u)
+	# With Coolant equipped, manual Reload stays available to clear cdLeft for next round, while STILL never allowing a second shot this turn.
+	var coolant_reload_ok = R.canAbility(u) and R.useAbility(u) and int(R.z0(u["weapons"][twi].get("cdLeft"))) == 0 and R.jt(u["weapons"][twi].get("fired")) and not R.canFire(u, u["weapons"][twi], t)
 	R.startSideTurn("player")
 	var next_turn_ready = R.canFire(u, u["weapons"][twi], t) and int(R.z0(u["weapons"][twi].get("cdLeft"))) == 0
+	# 1b. Hunt zeros torpedo cdLeft (even on braced/disarmed ships) WITHOUT ever clearing fired (Malek Harrow and Sable Reaver cannot double-fire).
+	var hunt_ok := true
+	for pair in [["malek", "sunward", "harrow"], ["sable", "hullbreakers", "c_reaver"]]:
+		api.new_battle_scenario({"seed": 41261, "admiral": pair[0], "fac_player": pair[1], "fleet": [pair[2], pair[2]], "fac": "meridian", "enemies": ["h_picket"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
+		R = api.R; B = R.B; P = R.alive("player"); E = R.alive("enemy")
+		var hs = P[0]; var hbr = P[1]; var he = E[0]
+		hs["q"] = 8; hs["r"] = 8; hs["facing"] = 0; hbr["q"] = 8; hbr["r"] = 9; hbr["facing"] = 0; he["q"] = 10; he["r"] = 8; he["hp"] = 9999; he["maxHp"] = 9999
+		var hti := -1
+		for i in range(hs["weapons"].size()):
+			if hs["weapons"][i]["k"] == "torp": hti = i; break
+		if hti < 0: hunt_ok = false; break
+		hs["abCd"] = 2   # disable auto-reload so Hunt itself is what clears cdLeft
+		hbr["braced"] = true
+		for wb in hbr["weapons"]:
+			if wb["k"] == "torp": wb["cdLeft"] = 2
+		var hf = R.fireWeapon(hs, hti, he)
+		var hcmd = R.useCommand("player")
+		var no_dbl_hunt = hf and hcmd and int(R.z0(hs["weapons"][hti].get("cdLeft"))) == 0 and R.jt(hs["weapons"][hti].get("fired")) and not R.canFire(hs, hs["weapons"][hti], he)
+		var braced_cleared = true
+		for wb in hbr["weapons"]:
+			if wb["k"] == "torp" and int(R.z0(wb.get("cdLeft"))) != 0: braced_cleared = false
+		R.startSideTurn("player")
+		var ready_next = R.canFire(hs, hs["weapons"][hti], he)
+		if not (no_dbl_hunt and braced_cleared and ready_next): hunt_ok = false
+	# 1c. treeExtraShot saves and restores postFire/postMp so an ally can still Brace or Board afterwards.
+	fresh(["penitent", "warden"], "meridian", ["h_picket"], [])
+	var ally = P[1]; var tgt = E[0]
+	ally["q"] = 8; ally["r"] = 8; ally["facing"] = 0; tgt["q"] = 9; tgt["r"] = 8; tgt["hp"] = 9999; tgt["maxHp"] = 9999
+	var mp_before = ally["mp"]
+	var extra_ok = R.treeExtraShot(ally, 0, tgt, {}) and not R.jt(ally.get("postFire")) and ally["mp"] == mp_before and R.canOrder(ally, "brace") and not R.boardTargets(ally).is_empty()
 	# 2. Disarmed guards: boarded, crew 0, and freshly risen cannot fire, reload, brace, or get barrage/hunt fire.
-	var p2 = P[1]; p2["q"] = 8; p2["r"] = 9; p2["facing"] = 0
+	var p2 = P[0]; p2["q"] = 7; p2["r"] = 9; p2["facing"] = 0
 	p2["boarded"] = true
-	var boarded_ok = not R.canFire(p2, p2["weapons"][0], t) and not R.canOrder(p2, "brace")
+	var boarded_ok = not R.canFire(p2, p2["weapons"][0], tgt) and not R.canOrder(p2, "brace")
 	p2["boarded"] = false; p2["crew"] = 0
-	var derelict_ok = not R.canFire(p2, p2["weapons"][0], t) and not R.canOrder(p2, "brace")
+	var derelict_ok = not R.canFire(p2, p2["weapons"][0], tgt) and not R.canOrder(p2, "brace")
 	p2["crew"] = p2["crewMax"]; p2["risen"] = B["round"]
-	var risen_ok = not R.canFire(p2, p2["weapons"][0], t) and R.boardTargets(p2).is_empty()
+	var risen_ok = not R.canFire(p2, p2["weapons"][0], tgt) and R.boardTargets(p2).is_empty()
 	# 3. treeSecondKnife decrements the exact missed tube, not always tube 0.
-	u["weapons"] = [R.mkWeapon("torp", "F", {}), R.mkWeapon("torp", "F", {})]
-	u["weapons"][0]["cdLeft"] = 2; u["weapons"][1]["cdLeft"] = 2
+	ally["weapons"] = [R.mkWeapon("torp", "F", {}), R.mkWeapon("torp", "F", {})]
+	ally["weapons"][0]["cdLeft"] = 2; ally["weapons"][1]["cdLeft"] = 2
 	B["tree"] = [{"k": "secondKnife", "key": "sable:A:1:1", "n": 1}]
-	R.treeSecondKnife(u, 1)
-	var knife_ok = int(u["weapons"][0]["cdLeft"]) == 2 and int(u["weapons"][1]["cdLeft"]) == 1
-	var ok = fired_ok and no_double and no_brace and no_board and no_reload_after and next_turn_ready and boarded_ok and derelict_ok and risen_ok and knife_ok
-	return [ok, "fired=%s nodbl=%s nobrace=%s noboard=%s norel=%s next=%s brd=%s der=%s ris=%s knife=%s" % [fired_ok, no_double, no_brace, no_board, no_reload_after, next_turn_ready, boarded_ok, derelict_ok, risen_ok, knife_ok]]
+	R.treeSecondKnife(ally, 1)
+	var knife_ok = int(ally["weapons"][0]["cdLeft"]) == 2 and int(ally["weapons"][1]["cdLeft"]) == 1
+	var ok = fired_ok and no_double and no_brace and no_board and coolant_reload_ok and next_turn_ready and hunt_ok and extra_ok and boarded_ok and derelict_ok and risen_ok and knife_ok
+	return [ok, "fired=%s nodbl=%s nobrace=%s noboard=%s cool=%s next=%s hunt=%s extra=%s brd=%s der=%s ris=%s knife=%s" % [fired_ok, no_double, no_brace, no_board, coolant_reload_ok, next_turn_ready, hunt_ok, extra_ok, boarded_ok, derelict_ok, risen_ok, knife_ok]]
 
 func c_4126_boon_catalog() -> Array:
 	# L_ember: 60 dmg within 3 hexes, 3-turn 10-dmg fire, pyre, boonStats["L_ember"] (not e_chain).
@@ -351,9 +382,9 @@ func c_4126_accuracy_boss_arena() -> Array:
 	var pb_ok = hc_pb >= 85.0 and why_pb.contains("Huge target") and why_pb.contains("Point-blank") and why_pb.contains("Stationary shooter") and not why_pb.contains("debris")
 	B["terrain"][R.hkey(boss["q"], boss["r"])] = "debris"
 	var both_debris_ok = R._cover_penalty_vs(boss, 1.0) == 10
-	# Hulk terrain description matches blocking rule.
+	# Hulk terrain description stays truthful to rules.gd movement rule (+1 extra MP, blocks line of fire).
 	var hulk_fx := str(R.TB.TERRAIN_INFO["hulk"]["fx"])
-	var hulk_ok = hulk_fx.contains("Blocks movement") and not hulk_fx.contains("can cross")
+	var hulk_ok = hulk_fx.contains("Ships can cross for 1 extra movement point") and hulk_fx.contains("Blocks line of fire")
 	# Boss arena width and station size in boss rout fight.
 	api.new_battle_scenario({"seed": 4126, "admiral": "vex", "fac_player": "sunward", "fleet": ["cathedral", "penitent"], "fac": "hullbreakers", "enemies": ["c_boss", "c_raider"], "obj": "rout", "shape": "hourglass", "map": "station", "dep": "line", "kind": "boss", "sector": 1})
 	var boss_arena_ok = R.B["arena"] in ["square", "round"] and R.B["shape"] != "hourglass" and int(R.B["map"].get("stationR", 0)) == 1
@@ -377,9 +408,25 @@ func c_4126_flagship_and_events() -> Array:
 	var leg_evs = api.take_events()
 	var str_evs = api.take_structured_events()
 	var filtered_ok = not leg_evs.any(func(ev): return R.STRUCTURED_EVENT_TYPES.has(ev.get("t"))) and str_evs.any(func(ev): return ev.get("t") == "heal") and str_evs.any(func(ev): return ev.get("t") == "shield_regen")
+	# 2b. Independent take_structured_events() called directly after a heal BEFORE take_events() does not disturb take_events().
+	api.structured_events = false
+	api.take_events(); api.take_structured_events()
+	u["hp"] = u["maxHp"] - 20; u["ab"] = "regrow"; u["abCd"] = 0
+	R.useAbility(u)
+	var pre_str = api.take_structured_events()
+	var pre_str_again = api.take_structured_events()
+	var post_leg = api.take_events()
+	var indep_false_ok = pre_str.any(func(ev): return ev.get("t") == "heal" and ev.get("source") == "regrow") and pre_str_again.is_empty() and post_leg.any(func(ev): return ev.get("t") == "ability" and ev.get("ab") == "regrow") and not post_leg.any(func(ev): return R.STRUCTURED_EVENT_TYPES.has(ev.get("t")))
+	api.structured_events = true
+	api.take_events(); api.take_structured_events()
+	u["hp"] = u["maxHp"] - 20; u["ab"] = "regrow"; u["abCd"] = 0
+	R.useAbility(u)
+	var pre_str_on = api.take_structured_events()
+	var post_inline = api.take_events()
+	var indep_true_ok = pre_str_on.any(func(ev): return ev.get("t") == "heal" and ev.get("source") == "regrow") and post_inline.any(func(ev): return ev.get("t") == "heal" and ev.get("source") == "regrow") and post_inline.any(func(ev): return ev.get("t") == "ability" and ev.get("ab") == "regrow")
 	# 3. With structured_events=true, reflect, self_burn, status_apply, aoe_blast, death_save, and hit metadata arrive inline.
 	api.structured_events = true
-	api.take_events()
+	api.take_events(); api.take_structured_events()
 	u["q"] = 8; u["r"] = 8; e["q"] = 9; e["r"] = 8; e["hp"] = 500; e["maxHp"] = 500
 	R.applyHit(e, {"id": "acid", "k": "battery", "trait": "acid", "acid": 1, "shred": 0.05, "crit": 0, "pierce": 1.0}, u, 20.0, 0)
 	u["ab"] = "evasive"; u["abCd"] = 0; R.useAbility(u)
@@ -396,8 +443,8 @@ func c_4126_flagship_and_events() -> Array:
 	var aoe_evs = api.take_events()
 	var has_aoe = aoe_evs.any(func(ev): return ev.get("t") == "aoe_blast" and ev.get("kind") == "ionpulse" and ev["targets"].size() == 1 and float(ev["targets"][0]["shield"]) > 0.0)
 	api.structured_events = false
-	var ok = flag_ok and filtered_ok and has_hit_meta and has_status and has_reflect and has_self_burn and has_death_save and has_aoe
-	return [ok, "flag=%s filt=%s hit=%s st=%s ref=%s sb=%s ds=%s aoe=%s" % [flag_ok, filtered_ok, has_hit_meta, has_status, has_reflect, has_self_burn, has_death_save, has_aoe]]
+	var ok = flag_ok and filtered_ok and indep_false_ok and indep_true_ok and has_hit_meta and has_status and has_reflect and has_self_burn and has_death_save and has_aoe
+	return [ok, "flag=%s filt=%s indF=%s indT=%s hit=%s st=%s ref=%s sb=%s ds=%s aoe=%s" % [flag_ok, filtered_ok, indep_false_ok, indep_true_ok, has_hit_meta, has_status, has_reflect, has_self_burn, has_death_save, has_aoe]]
 
 func c_mirror_torp() -> Array:
 	fresh(["warden"], "meridian", ["h_picket"], ["mirror"])

@@ -173,9 +173,9 @@ func _routing_case(api: API) -> void:
 		api.R.B["terrain"].clear()
 		var gun: Dictionary = ship["weapons"][0].duplicate()
 		ship["weapons"] = []
-		# The target is still, so its 10 point still bonus turns 24 aim into the 30 percent case, after R560's 2 per hex
-		# inside best range for the 3 hexes out (issue 3111 run 2: -4).
-		gun.merge({"arc": "F", "r": 4, "opt": 4, "acc": 24, "shots": 4, "dmg": 100,
+		# Stationary shooter (+6) vs stationary target (+10) with R560's 2 per hex inside best range at 3 hexes (-4)
+		# turns 18 base aim into the exact 30 percent case.
+		gun.merge({"arc": "F", "r": 4, "opt": 4, "acc": 18, "shots": 4, "dmg": 100,
 			"ion": 0.0, "pierce": 0.0}, true)
 		ship["weapons"].append(gun)
 		var sid: String = ship["id"]

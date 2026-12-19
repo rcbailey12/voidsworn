@@ -525,7 +525,7 @@ func _run() -> void:
 				var has_torp := false
 				for w in ship["weapons"]:
 					if w["k"] == "torp":
-						w["fired"] = true; has_torp = true
+						w["fired"] = true; w["cdLeft"] = 2; has_torp = true
 				if not has_torp:
 					ship["weapons"].append({"k": "torp", "fired": true, "cdLeft": 2, "r": 8, "arc": "F", "n": 1, "dmg": 30, "off": 0})
 			_:

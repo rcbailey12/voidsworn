@@ -1,1476 +1,702 @@
-Saved manifest before: df8f630a32797e5bb2820b1ba6f808b340d433cf271d7d14a7d9c8c20da412e5
-Saved manifest after: 0b372673a44cda0874e66e2f8c308010ade862fd72acb2c4dc91921ce160950e
+Saved manifest before: 0b372673a44cda0874e66e2f8c308010ade862fd72acb2c4dc91921ce160950e
+Saved manifest after: e989ad8e05f5583f7dac74a2b2bf672a0dc7e2d8658e721f70b58f2a7e0248dc
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s1
   turn 45, round 3, after fire x04; unit x04 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 94; total records: 140 -> 118
+  state.units[0].abCd: 0 -> 3
+  later changed records: 72; total records: 118 -> 118
 FAIL battle s2
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 0 -> 4
-  later changed records: 197; total records: 198 -> 90
+  turn 12, round 1, after end activation; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 77; total records: 90 -> 90
 FAIL battle s3
-  turn 26, round 2, after fire x08; unit x06 (player warden)
-  state.units[2].intercepts: 1 -> 0
-  later changed records: 158; total records: 185 -> 138
+  turn 27, round 2, after activation x08; unit x08 (enemy c_reaver)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 110; total records: 138 -> 138
 FAIL battle s4
   turn 29, round 1, after fire x014; unit x014 (player harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 292; total records: 307 -> 322
+  state.units[3].abCd: 0 -> 3
+  later changed records: 292; total records: 322 -> 322
 FAIL battle s5
   turn 20, round 1, after activation x024; unit x024 (enemy c_reaver)
-  state.units[13].abCd: 3 -> 0
-  later changed records: 453; total records: 474 -> 334
+  state.units[13].abCd: 0 -> 3
+  later changed records: 313; total records: 334 -> 334
 FAIL battle s6
-  turn 12, round 1, after fire x013; unit x06 (player reliquary)
-  state.units[0].intercepts: 1 -> 2
-  later changed records: 308; total records: 321 -> 220
+  turn 13, round 1, after activation x013; unit x013 (enemy c_reaver)
+  state.units[7].abCd: 0 -> 3
+  later changed records: 206; total records: 220 -> 220
 FAIL battle s7
-  turn 69, round 2, after fire x011; unit none (battle state)
-  record.rng: 3249186251 -> 1985514911
-  later changed records: 273; total records: 343 -> 304
+  turn 82, round 2, after fire x07; unit x07 (player harrow)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 221; total records: 304 -> 304
 FAIL battle s8
-  turn 19, round 1, after fire x011; unit x011 (enemy i_blade)
-  state.units[6].hexMoved: 4 -> 5
-  later changed records: 106; total records: 126 -> 96
-FAIL battle s9
-  turn 0, round 1, after tick player; unit x05 (player ascendant)
-  state.units[0].fx.boardSabotage: <missing> -> 1
-  later changed records: 381; total records: 382 -> 304
-FAIL battle s10
-  turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].armor: 0.15 [d:3fc3333333333333] -> 0.25 [d:3fd0000000000000]
-  later changed records: 425; total records: 426 -> 293
+  turn 24, round 1, after fire x07; unit x07 (player harrow)
+  state.units[2].abCd: 0 -> 2
+  later changed records: 71; total records: 96 -> 96
 FAIL battle s11
-  turn 34, round 2, after ability x010; unit x07 (player warden)
-  state.units[2].sh[0]: 18 -> 9
-  later changed records: 96; total records: 131 -> 91
+  turn 41, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 49; total records: 91 -> 91
 FAIL battle s12
-  turn 12, round 1, after move x09; unit x09 (enemy c_hulk)
-  state.units[4]._calledUsed: <missing> -> false
-  later changed records: 200; total records: 213 -> 111
+  turn 18, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 92; total records: 111 -> 111
 FAIL battle s13
-  turn 44, round 2, after fire x010; unit x05 (player reliquary)
-  state.units[0].hp: 141 -> 139
-  later changed records: 127; total records: 170 -> 172
+  turn 48, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 123; total records: 172 -> 172
 FAIL battle s14
-  turn 8, round 1, after fire x010; unit x010 (enemy i_blade)
-  state.units[5].aiLastT: "@x06" -> "@x08"
-  later changed records: 167; total records: 176 -> 116
+  turn 18, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 97; total records: 116 -> 116
 FAIL battle s15
   turn 11, round 1, after fire x06; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 172; total records: 184 -> 142
+  state.units[1].abCd: 0 -> 3
+  later changed records: 117; total records: 142 -> 142
 FAIL battle s16
   turn 48, round 2, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 207; total records: 256 -> 207
+  state.units[2].abCd: 0 -> 3
+  later changed records: 158; total records: 207 -> 207
 FAIL battle s17
   turn 5, round 1, after fire x04; unit x04 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 102; total records: 108 -> 104
+  state.units[0].abCd: 0 -> 3
+  later changed records: 98; total records: 104 -> 104
 FAIL battle s18
-  turn 41, round 2, after fire x012; unit x012 (enemy h_picket)
-  state.units[7].aiLastT: "@x05" -> "@x07"
-  later changed records: 217; total records: 259 -> 237
+  turn 44, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 192; total records: 237 -> 237
 FAIL battle s19
   turn 15, round 1, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 233; total records: 249 -> 227
+  state.units[2].abCd: 0 -> 3
+  later changed records: 211; total records: 227 -> 227
 FAIL battle s20
   turn 23, round 2, after fire x04; unit x04 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 176; total records: 200 -> 131
+  state.units[0].abCd: 0 -> 3
+  later changed records: 107; total records: 131 -> 131
 FAIL battle s21
   turn 35, round 2, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 183; total records: 219 -> 217
+  state.units[2].abCd: 0 -> 3
+  later changed records: 181; total records: 217 -> 217
 FAIL battle s22
-  turn 9, round 1, after ability x010; unit x05 (player harrow)
-  state.units[1].sh[0]: 22 -> 15
-  later changed records: 132; total records: 142 -> 90
+  turn 25, round 2, after fire x05; unit x05 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 64; total records: 90 -> 89
 FAIL battle s23
-  turn 85, round 2, after ability x024; unit x011 (player reliquary)
-  state.units[0].sh[0]: 37 -> 19
-  later changed records: 546; total records: 575 -> 632
+  turn 115, round 2, after fire x016; unit x016 (player harrow)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 516; total records: 632 -> 632
 FAIL battle s24
-  turn 0, round 1, after tick player; unit x07 (player reliquary)
-  state.units[0].r: 11 -> 12
-  later changed records: 508; total records: 444 -> 509
+  turn 42, round 1, after fire x011; unit x011 (player harrow)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 466; total records: 509 -> 509
 FAIL battle s25
-  turn 70, round 2, after order x08; unit x08 (player c_marauder)
-  state.units[2].braced: false -> true
-  later changed records: 282; total records: 344 -> 353
-FAIL battle s26
-  turn 20, round 1, after activation x011; unit x06 (player h_vanguard)
-  state.units[0].crew: 41 -> 40
-  later changed records: 116; total records: 137 -> 113
-FAIL battle s27
-  turn 32, round 1, after death x014; unit x08 (player i_blade)
-  state.units[2].dealt: 14 -> 22
-  later changed records: 227; total records: 226 -> 260
-FAIL battle s28
-  turn 45, round 2, after fire x015; unit x015 (enemy d_jackal)
-  state.units[8].aiLastT: "@x09" -> "@x07"
-  later changed records: 216; total records: 262 -> 250
+  turn 73, round 2, after fire x09; unit x09 (player c_reaver)
+  state.units[3].abCd: 0 -> 3
+  later changed records: 279; total records: 353 -> 332
 FAIL battle s29
   turn 52, round 2, after fire x09; unit x09 (player harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 138; total records: 185 -> 191
+  state.units[3].abCd: 0 -> 3
+  later changed records: 138; total records: 191 -> 191
 FAIL battle s30
-  turn 0, round 1, after tick player; unit x06 (player reliquary)
-  state.units[0].fx.chainBoom: 40 -> 60
-  later changed records: 328; total records: 329 -> 298
+  turn 48, round 1, after end activation; unit x09 (player harrow)
+  state.units[3].abCd: 0 -> 3
+  later changed records: 249; total records: 298 -> 298
 FAIL battle s31
   turn 34, round 2, after move x09; unit x08 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 139; total records: 174 -> 131
+  state.units[2].abCd: 0 -> 3
+  later changed records: 96; total records: 131 -> 131
 FAIL battle s32
-  turn 25, round 2, after fire x09; unit x04 (player warden)
-  state.units[0].intercepts: 2 -> 1
-  later changed records: 66; total records: 92 -> 92
+  turn 26, round 2, after fire x09; unit x09 (enemy c_reaver)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 65; total records: 92 -> 92
 FAIL battle s33
   turn 25, round 1, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 266; total records: 292 -> 161
+  state.units[2].abCd: 0 -> 3
+  later changed records: 136; total records: 161 -> 162
 FAIL battle s34
-  turn 50, round 2, after fire x012; unit x05 (player cathedral)
-  state.units[0].hp: 220 -> 219
-  later changed records: 258; total records: 309 -> 257
+  turn 63, round 2, after fire x07; unit x07 (player harrow)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 193; total records: 257 -> 257
 FAIL battle s35
-  turn 7, round 1, after fire x011; unit x011 (enemy c_raider)
-  state.units[5].q: 7 -> 10
-  later changed records: 266; total records: 221 -> 274
+  turn 24, round 1, after fire x08; unit x08 (player harrow)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 249; total records: 274 -> 274
 FAIL battle s36
   turn 34, round 1, after end activation; unit x010 (player harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 325; total records: 254 -> 360
+  state.units[3].abCd: 0 -> 3
+  later changed records: 325; total records: 360 -> 360
 FAIL battle s37
   turn 41, round 2, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 245; total records: 287 -> 254
+  state.units[2].abCd: 0 -> 3
+  later changed records: 212; total records: 254 -> 254
 FAIL battle s38
-  turn 43, round 2, after activation x011; unit x07 (player penitent)
-  state.units[1].crew: 51 -> 49
-  later changed records: 245; total records: 289 -> 96
+  turn 56, round 2, after fire x08; unit x08 (player harrow)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 39; total records: 96 -> 96
 FAIL battle s39
   turn 84, round 2, after fire x010; unit x010 (player harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 244; total records: 329 -> 311
+  state.units[3].abCd: 0 -> 3
+  later changed records: 226; total records: 311 -> 311
 FAIL battle s40
   turn 22, round 1, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 216; total records: 239 -> 201
+  state.units[2].abCd: 0 -> 3
+  later changed records: 178; total records: 201 -> 201
 FAIL battle s41
   turn 55, round 2, after fire x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 176; total records: 232 -> 203
+  state.units[2].abCd: 0 -> 3
+  later changed records: 147; total records: 203 -> 203
 FAIL battle s42
   turn 11, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 98; total records: 110 -> 87
-FAIL battle s43
-  turn 57, round 2, after fire x05; unit x05 (player b_drone)
-  state.units[1].dealt: 2 -> 5
-  later changed records: 65; total records: 123 -> 96
+  state.units[4].abCd: 0 -> 3
+  later changed records: 75; total records: 87 -> 87
 FAIL battle s44
-  turn 5, round 1, after order x04; unit x04 (player c_marauder_g)
-  state.units[0].braced: false -> true
-  later changed records: 101; total records: 107 -> 86
-FAIL battle s45
-  turn 28, round 1, after move x012; unit x07 (enemy i_carrier_a)
-  state.units[3].crew: 34 -> 33
-  later changed records: 140; total records: 169 -> 115
+  turn 15, round 1, after fire x05; unit x05 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 70; total records: 86 -> 86
 FAIL battle s46
   turn 38, round 2, after end activation; unit x06 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 109; total records: 115 -> 148
+  state.units[2].abCd: 0 -> 3
+  later changed records: 109; total records: 148 -> 148
 FAIL battle s47
-  turn 14, round 1, after fire x06; unit x06 (enemy h_interdictor)
-  state.units[3].hexMoved: 4 -> 5
-  later changed records: 76; total records: 91 -> 73
+  turn 30, round 2, after fire x03; unit x03 (player harrow)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 42; total records: 73 -> 73
 FAIL battle s48
   turn 37, round 2, after fire x05; unit x05 (player c_reaver)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 80; total records: 118 -> 108
+  state.units[0].abCd: 0 -> 3
+  later changed records: 70; total records: 108 -> 108
 FAIL battle s49
   turn 8, round 1, after fire x03; unit x03 (player harrow)
-  state.units[0].abCd: 3 -> 0
+  state.units[0].abCd: 0 -> 3
   later changed records: 40; total records: 49 -> 49
 FAIL battle s50
   turn 7, round 1, after activation x05; unit x05 (enemy c_reaver)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 44; total records: 52 -> 40
-FAIL battle s51
-  turn 29, round 2, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].hexMoved: 3 -> 4
-  later changed records: 114; total records: 122 -> 144
-FAIL battle s52
-  turn 31, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].aiLastT: <missing> -> "@x05"
-  later changed records: 83; total records: 115 -> 115
-FAIL battle s53
-  turn 25, round 2, after fire x04; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 81; total records: 107 -> 65
-FAIL battle s54
-  turn 32, round 2, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].aiLastT: "@x06" -> "@x05"
-  later changed records: 47; total records: 80 -> 55
-FAIL battle s55
-  turn 26, round 1, after fire x06; unit x06 (player i_blade)
-  state.units[2].dealt: 10 -> 15
-  later changed records: 148; total records: 175 -> 154
-FAIL battle s56
-  turn 41, round 2, after move x06; unit x07 (enemy h_vanguard)
-  state.units[3].sh[0]: 37 -> 25
-  later changed records: 123; total records: 152 -> 165
+  state.units[2].abCd: 0 -> 3
+  later changed records: 32; total records: 40 -> 40
 FAIL battle s57
   turn 30, round 2, after move x07; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 100; total records: 84 -> 131
-FAIL battle t_casttwice
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 91; total records: 92 -> 66
-FAIL battle t_flakskip
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 102; total records: 103 -> 83
-FAIL battle t_lensaloft
-  turn 36, round 2, after fire x05; unit x05 (enemy d_harvester)
-  state.units[2].q: 12 -> 13
-  later changed records: 18; total records: 55 -> 55
-FAIL battle t_longfocus
-  turn 14, round 1, after fire x05; unit x05 (player i_song)
-  state.units[1].facing: 3 -> 4
-  later changed records: 40; total records: 55 -> 42
-FAIL battle t_recordedangle
-  turn 8, round 1, after activation x08; unit x04 (player i_song)
-  state.units[0].hp: 108 -> 104
-  later changed records: 46; total records: 55 -> 53
-FAIL battle t_longlight
-  turn 14, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].hexMoved: 4 -> 2
-  later changed records: 38; total records: 53 -> 36
-FAIL battle t_flawforever
-  turn 23, round 2, after death x08; unit x04 (player i_song)
-  state.units[0].dealt: 34 -> 46
-  later changed records: 29; total records: 53 -> 50
-FAIL battle t_twoimages
-  turn 17, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].hexMoved: 6 -> 5
-  later changed records: 50; total records: 68 -> 61
-FAIL battle t_angles
-  turn 0, round 1, after tick player; unit x07 (enemy d_boss)
-  state.units[3].hp: 317 -> 216
-  later changed records: 76; total records: 77 -> 74
-FAIL battle t_refraction
-  turn 9, round 1, after move x05; unit x05 (enemy d_scythe_s)
-  state.units[2].aiLastT: "@x03" -> <missing>
-  later changed records: 50; total records: 56 -> 60
-FAIL battle t_mirrorturns
-  turn 25, round 2, after activation x05; unit x04 (player i_wisp)
-  state.units[1].crew: 22 -> 21
-  later changed records: 11; total records: 37 -> 37
-FAIL battle t_falsehulls
-  turn 22, round 2, after fire x05; unit x05 (enemy d_harvester)
-  state.units[2].aiLastT: "@x04" -> "@x03"
-  later changed records: 47; total records: 70 -> 70
-FAIL battle t_rechargelit
-  turn 20, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 9 -> 19
-  later changed records: 18; total records: 39 -> 25
-FAIL battle t_glasscorrected
-  turn 0, round 1, after tick player; unit x05 (enemy h_boss)
-  state.units[2].hp: 246 -> 188
-  later changed records: 112; total records: 113 -> 101
-FAIL battle t_hardlight
-  turn 17, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].q: 11 -> 12
-  later changed records: 63; total records: 81 -> 62
-FAIL battle t_wardglass
-  turn 24, round 2, after fire x05; unit x03 (player i_song)
-  state.units[0].hp: 106 -> 104
-  later changed records: 37; total records: 61 -> 62
-FAIL battle t_firstlight
-  turn 18, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].hexMoved: 5 -> 4
-  later changed records: 21; total records: 40 -> 40
+  state.units[1].abCd: 0 -> 3
+  later changed records: 100; total records: 131 -> 131
 FAIL battle t_heldaccount
   turn 23, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 19; total records: 43 -> 43
-FAIL battle t_namedledger
-  turn 14, round 2, after rotate x03; unit x03 (player penitent)
-  state.units[0].hexMoved: 2 -> 1
-  later changed records: 32; total records: 47 -> 47
-FAIL battle t_inheritedaim
-  turn 22, round 3, after end activation; unit x02 (player penitent)
-  state.units[0].dealt: 0 -> 13
-  later changed records: 44; total records: 67 -> 67
-FAIL battle t_everygun
-  turn 24, round 2, after end activation; unit x04 (player penitent)
-  state.units[1].dealt: 0 -> 13
-  later changed records: 42; total records: 67 -> 52
 FAIL battle t_sworndeploy
-  turn 17, round 2, after fire x05; unit x05 (enemy h_picket)
-  state.units[2].facing: 1 -> 2
-  later changed records: 23; total records: 41 -> 39
+  turn 21, round 2, after fire x04; unit x04 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 17; total records: 39 -> 39
 FAIL battle t_debtsreserve
   turn 18, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 21; total records: 40 -> 39
-FAIL battle t_standardreroll
-  turn 22, round 2, after fire x03; unit x03 (enemy h_picket)
-  state.units[1].hexMoved: 4 -> 5
-  later changed records: 44; total records: 67 -> 67
+  state.units[1].abCd: 0 -> 3
+  later changed records: 20; total records: 39 -> 39
+FAIL battle t_flagshipLedger
+  turn 33, round 3, after end win; unit x04 (player harrow)
+  state.units[1].postFire: true -> false
+  later changed records: 0; total records: 34 -> 34
 FAIL battle t_preyname
   turn 17, round 2, after fire x03; unit x03 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 19; total records: 37 -> 36
+  state.units[0].abCd: 0 -> 3
+  later changed records: 18; total records: 36 -> 36
 FAIL battle t_salvotwohands
   turn 17, round 2, after fire x03; unit x03 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 28; total records: 39 -> 46
-FAIL battle t_debthunts
-  turn 19, round 2, after fire x04; unit x04 (enemy h_picket)
-  state.units[2].hexMoved: 4 -> 5
-  later changed records: 62; total records: 82 -> 53
+  state.units[0].abCd: 0 -> 3
+  later changed records: 28; total records: 46 -> 46
 FAIL battle t_twosalvos
   turn 22, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 41; total records: 64 -> 64
 FAIL battle t_namedprey
   turn 23, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 42; total records: 66 -> 66
-FAIL battle t_firstwave
-  turn 35, round 3, after fire x03; unit x03 (player reliquary)
-  state.units[0].postFire: false -> true
-  later changed records: 38; total records: 74 -> 58
-FAIL battle t_wingreserve
-  turn 39, round 3, after fire x05; unit x03 (player reliquary)
-  state.units[0].crew: 55 -> 54
-  later changed records: 23; total records: 57 -> 63
-FAIL battle t_wingsdebt
-  turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].name: "Relentless Ember" -> "Pale Sentinel"
-  later changed records: 96; total records: 97 -> 95
-FAIL battle t_rollwings
-  turn 28, round 2, after fire x05; unit x05 (enemy h_vanguard)
-  state.units[2].aiLastT: <missing> -> "@x06"
-  later changed records: 55; total records: 83 -> 84
 FAIL battle t_oathwings
   turn 10, round 1, after activation x06; unit x06 (enemy c_reaver)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 92; total records: 75 -> 103
-FAIL battle t_holdcounted
-  turn 32, round 3, after fire x03; unit x03 (player cathedral)
-  state.units[0].dealt: 13 -> 25
-  later changed records: 9; total records: 42 -> 35
-FAIL battle t_oathstillness
-  turn 27, round 2, after fire x04; unit x04 (player penitent)
-  state.units[1].dealt: 1 -> 8
-  later changed records: 9; total records: 37 -> 36
-FAIL battle t_unpaid
-  turn 29, round 2, after death x09; unit x06 (player warden)
-  state.units[2].dealt: 29 -> 39
-  later changed records: 103; total records: 133 -> 105
+  state.units[3].abCd: 0 -> 3
+  later changed records: 92; total records: 103 -> 103
 FAIL battle t_wallanswers
-  turn 0, round 1, after tick player; unit x03 (player warden)
-  state.units[0].name: "Burning Spire" -> "Merciless Frost"
-  later changed records: 72; total records: 73 -> 62
-FAIL battle t_irontestament
-  turn 14, round 2, after rotate x03; unit x03 (player cathedral)
-  state.units[0].hexMoved: 2 -> 1
-  later changed records: 39; total records: 50 -> 54
-FAIL battle t_ecl_restoreninth
-  turn 37, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].aiLastT: "@x05" -> "@x04"
-  later changed records: 39; total records: 77 -> 64
-FAIL battle t_ecl_restoredbeyond
-  turn 62, round 3, after fire x08; unit x06 (player d_scythe)
-  state.units[2].crew: 22 -> 20
-  later changed records: 68; total records: 115 -> 131
-FAIL battle t_ecl_copiescontribute
-  turn 33, round 2, after fire x010; unit x010 (enemy h_picket)
-  state.units[5].r: 9 -> 10
-  later changed records: 41; total records: 74 -> 75
-FAIL battle t_ecl_tenthframe
-  turn 8, round 1, after fire x08; unit x04 (player d_harvester)
-  state.units[0].crew: 45 -> 42
-  later changed records: 97; total records: 105 -> 106
-FAIL battle t_ecl_earliercopy
-  turn 59, round 3, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].mp: 4 -> 5
-  later changed records: 25; total records: 85 -> 85
-FAIL battle t_ecl_arcswarm
-  turn 47, round 2, after rotate x05; unit x05 (player d_harvester)
-  state.units[0].activated: true -> false
-  later changed records: 19; total records: 57 -> 67
-FAIL battle t_ecl_noonchoice
-  turn 40, round 3, after command player; unit x06 (player d_scythe)
-  state.units[2].dealt: 21 -> 20
-  later changed records: 31; total records: 66 -> 72
+  turn 22, round 2, after activation x05; unit x04 (player warden)
+  state.units[1].postFire: true -> false
+  later changed records: 48; total records: 62 -> 71
 FAIL battle t_ecl_copyfires
-  turn 28, round 2, after fire x010; unit x010 (enemy h_interdictor)
-  state.units[5].hexMoved: 3 -> 4
-  later changed records: 43; total records: 72 -> 58
-FAIL battle t_ecl_coronashadow
-  turn 28, round 2, after activation x07; unit x07 (enemy h_interdictor)
-  state.units[3].activated: false -> true
-  later changed records: 26; total records: 55 -> 53
-FAIL battle t_ecl_everyframe
-  turn 33, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].hexMoved: 4 -> 3
-  later changed records: 20; total records: 54 -> 54
-FAIL battle t_ecl_noonrepeat
-  turn 25, round 2, after activation x07; unit x07 (enemy h_interdictor)
-  state.units[3].facing: 2 -> 1
-  later changed records: 40; total records: 64 -> 66
+  turn 56, round 3, after command player; unit x08 (player d_jackal)
+  state.units[3].postFire: true -> false
+  later changed records: 1; total records: 58 -> 58
 FAIL battle t_ecl_onesuncopy
-  turn 22, round 2, after fire x06; unit x06 (player d_scythe)
-  state.units[2].dealt: 4 -> 9
-  later changed records: 45; total records: 65 -> 68
-FAIL battle t_ecl_copiedbehind
-  turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].name: "Cold Memory" -> "Cold Archive"
-  later changed records: 81; total records: 74 -> 82
-FAIL battle t_ecl_unseenarchive
-  turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 1 -> 0
-  later changed records: 67; total records: 44 -> 68
-FAIL battle t_ecl_uncopiedtarget
-  turn 43, round 3, after fire x04; unit x04 (player d_harvester)
-  state.units[0].postFire: false -> true
-  later changed records: 24; total records: 55 -> 68
-FAIL battle t_ecl_iterationkill
-  turn 41, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].hexMoved: 5 -> 4
-  later changed records: 51; total records: 79 -> 93
-FAIL battle t_ecl_silentarchive
-  turn 38, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].aiLastT: "@x04" -> "@x05"
-  later changed records: 36; total records: 75 -> 62
-FAIL battle t_ecl_outshadow
-  turn 36, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].aiLastT: "@x06" -> "@x04"
-  later changed records: 38; total records: 50 -> 75
-FAIL battle t_ecl_longcopy
-  turn 44, round 3, after fire x07; unit x07 (enemy h_interdictor)
-  state.units[3].aiLastT: <missing> -> "@x06"
-  later changed records: 17; total records: 62 -> 61
-FAIL battle t_ecl_platesshadow
-  turn 36, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].hexMoved: 4 -> 5
-  later changed records: 53; total records: 90 -> 74
-FAIL battle t_ecl_twicerestored
-  turn 27, round 2, after fire x08; unit x04 (player d_harvester)
-  state.units[0].crew: 41 -> 40
-  later changed records: 66; total records: 94 -> 94
-FAIL battle t_ecl_layersshift
-  turn 69, round 3, after death x011; unit x07 (player d_scythe)
-  state.units[2].activated: true -> false
-  later changed records: 6; total records: 76 -> 71
-FAIL battle t_ecl_nolayer
-  turn 58, round 3, after fire x07; unit x07 (enemy h_vanguard)
-  state.units[3].facing: 3 -> 4
-  later changed records: 54; total records: 113 -> 103
-FAIL battle t_ecl_stillness
-  turn 42, round 2, after death x010; unit x07 (player d_scythe)
-  state.units[2].activated: true -> false
-  later changed records: 69; total records: 101 -> 112
-FAIL battle t_ecl_tenthousand
-  turn 49, round 2, after fire x07; unit x07 (player d_scythe)
-  state.units[2].hexMoved: 2 -> 3
-  later changed records: 106; total records: 156 -> 155
-FAIL battle t_ecl_restoredfleet
-  turn 56, round 3, after fire x08; unit x04 (player d_harvester)
-  state.units[0].hp: 164 -> 161
-  later changed records: 39; total records: 96 -> 96
-FAIL battle t_ecl_iterationswap
-  turn 39, round 2, after fire x07; unit x07 (player d_scythe)
-  state.units[2].facing: 1 -> 0
-  later changed records: 12; total records: 52 -> 52
-FAIL battle t_ecl_flagshipindex
-  turn 35, round 2, after death x08; unit x05 (player d_jackal)
-  state.units[1].dealt: 41 -> 54
-  later changed records: 16; total records: 52 -> 52
-FAIL battle t_ecl_framezero
-  turn 48, round 3, after fire x05; unit x05 (player d_jackal)
-  state.units[1].dealt: 46 -> 52
-  later changed records: 36; total records: 51 -> 85
-FAIL battle t_choosebrood
-  turn 30, round 2, after fire x05; unit x05 (enemy h_interdictor)
-  state.units[2].facing: 2 -> 3
-  later changed records: 40; total records: 57 -> 71
-FAIL battle t_sporetide
-  turn 39, round 2, after end activation; unit x04 (player b_drone)
-  state.units[1].dealt: 10 -> 18
-  later changed records: 11; total records: 51 -> 51
-FAIL battle t_everythroat
-  turn 28, round 2, after fire x05; unit none (battle state)
-  record.rng: 2136150901 -> 1504315231
-  later changed records: 19; total records: 48 -> 48
-FAIL battle t_secondthroat
-  turn 49, round 3, after round; unit x05 (enemy h_dominion)
-  state.units[2].crew: 49 -> 48
-  later changed records: 61; total records: 111 -> 107
-FAIL battle t_rundown
-  turn 25, round 2, after fire x04; unit x04 (player b_razor)
-  state.units[1].dealt: 29 -> 42
-  later changed records: 26; total records: 52 -> 45
-FAIL battle t_razorprey
-  turn 52, round 4, after fire x05; unit x05 (enemy h_dominion)
-  state.units[2].aiLastT: "@x03" -> "@x04"
-  later changed records: 18; total records: 63 -> 71
-FAIL battle t_frenzyfeeds
-  turn 38, round 3, after ability x04; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 59; total records: 98 -> 92
-FAIL battle t_breathbite
-  turn 0, round 1, after tick player; unit x06 (player b_razor)
-  state.units[0].name: "Shrieking Coil" -> "Hollowgut"
-  later changed records: 82; total records: 83 -> 66
-FAIL battle t_throatred
-  turn 25, round 2, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].aiLastT: <missing> -> "@x04"
-  later changed records: 35; total records: 61 -> 58
-FAIL battle t_preyeverymouth
-  turn 48, round 3, after activation x07; unit x05 (player b_spitter)
-  state.units[1].crew: 33 -> 30
-  later changed records: 14; total records: 63 -> 63
-FAIL battle t_growhurts
-  turn 20, round 2, after fire x04; unit x04 (player b_spitter)
-  state.units[1].dealt: 4 -> 5
-  later changed records: 39; total records: 60 -> 58
-FAIL battle t_skinthick
-  turn 47, round 4, after fire x05; unit x05 (enemy h_interdictor)
-  state.units[2].facing: 2 -> 0
-  later changed records: 6; total records: 54 -> 53
-FAIL battle t_fleshknit
-  turn 16, round 2, after fire x05; unit x05 (enemy h_interdictor)
-  state.units[2].aiLastT: "@x04" -> "@x03"
-  later changed records: 18; total records: 35 -> 26
-FAIL battle t_refuseholes
-  turn 24, round 2, after end activation; unit x05 (player b_drone)
-  state.units[1].dealt: 0 -> 4
-  later changed records: 61; total records: 86 -> 69
-FAIL battle t_tideend
-  turn 24, round 2, after end activation; unit x04 (player b_spitter)
-  state.units[1].dealt: 34 -> 44
-  later changed records: 18; total records: 43 -> 33
-FAIL battle t_tornback
-  turn 21, round 2, after activation x07; unit x04 (player b_drone)
-  state.units[0].crew: 30 -> 26
-  later changed records: 44; total records: 66 -> 66
-FAIL battle t_acidbeforeaim
-  turn 21, round 2, after fire x07; unit x07 (enemy h_picket)
-  state.units[3].r: 14 -> 13
-  later changed records: 33; total records: 53 -> 55
-FAIL battle t_throatspits
-  turn 39, round 3, after activation x03; unit x03 (enemy h_dominion)
-  state.units[1].dealt: 56 -> 71
-  later changed records: 91; total records: 131 -> 131
-FAIL battle t_burnstays
-  turn 29, round 3, after command player; unit x03 (player b_spitter)
-  state.units[0].dealt: 14 -> 59
-  later changed records: 46; total records: 76 -> 58
-FAIL battle t_manymouths
-  turn 0, round 1, after tick player; unit x05 (player b_spitter)
-  state.units[0].name: "Sac-mother" -> "Gnawing Cyst"
-  later changed records: 132; total records: 133 -> 59
+  turn 23, round 2, after command player; unit x06 (player d_scythe)
+  state.units[2].postFire: true -> false
+  later changed records: 44; total records: 68 -> 64
 FAIL battle t_volleygrows
-  turn 18, round 2, after fire x05; unit x05 (enemy h_dominion)
-  state.units[2].hexMoved: 1 -> 2
-  later changed records: 20; total records: 39 -> 36
-FAIL battle t_mouthdeep
-  turn 28, round 3, after fire x03; unit x03 (player b_spitter)
-  state.units[0].mp: 0 -> 1
-  later changed records: 45; total records: 74 -> 68
-FAIL battle t_broodreserve
-  turn 16, round 2, after fire x05; unit x05 (enemy h_interdictor)
-  state.units[2].hexMoved: 3 -> 4
-  later changed records: 27; total records: 44 -> 42
-FAIL battle t_firstthroat
-  turn 17, round 2, after end activation; unit x03 (player b_razor)
-  state.units[0].dealt: 2 -> 8
-  later changed records: 50; total records: 68 -> 54
-FAIL battle t_throatdeep
-  turn 17, round 2, after fire x05; unit x05 (enemy h_picket)
-  state.units[2].q: 11 -> 10
-  later changed records: 21; total records: 39 -> 38
+  turn 31, round 3, after fire x04; unit x03 (player b_spitter)
+  state.units[0].postFire: true -> false
+  later changed records: 4; total records: 36 -> 36
 FAIL battle t_hb_runbigger
   turn 32, round 2, after fire x05; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 16; total records: 49 -> 35
+  state.units[1].abCd: 0 -> 3
+  later changed records: 2; total records: 35 -> 35
 FAIL battle t_hb_railboarding
-  turn 0, round 1, after tick player; unit x04 (player c_raider)
-  state.units[0].name: "No Quarter" -> "Chain of Teeth"
-  later changed records: 66; total records: 66 -> 67
+  turn 21, round 1, after end activation; unit x06 (player c_reaver)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 45; total records: 67 -> 67
 FAIL battle t_hb_packcloses
   turn 13, round 1, after end activation; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 23; total records: 37 -> 36
-FAIL battle t_hb_rushrail
-  turn 15, round 1, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].hexMoved: 3 -> 5
-  later changed records: 79; total records: 95 -> 79
-FAIL battle t_hb_allscars
-  turn 22, round 2, after fire x04; unit x04 (player c_marauder)
-  state.units[0].dealt: 6 -> 11
-  later changed records: 12; total records: 35 -> 34
+  state.units[1].abCd: 0 -> 3
+  later changed records: 22; total records: 36 -> 36
 FAIL battle t_hb_mawopens
   turn 16, round 1, after end activation; unit x06 (player c_reaver)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 35; total records: 52 -> 46
+  state.units[2].abCd: 0 -> 3
+  later changed records: 29; total records: 46 -> 46
 FAIL battle t_hb_burncarry
   turn 17, round 1, after end activation; unit x06 (player c_reaver)
-  state.units[2].abCd: 3 -> 0
+  state.units[2].abCd: 0 -> 3
   later changed records: 31; total records: 49 -> 49
 FAIL battle t_hb_warlordrun
   turn 11, round 1, after end activation; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 25; total records: 37 -> 36
+  state.units[1].abCd: 0 -> 3
+  later changed records: 24; total records: 36 -> 36
 FAIL battle t_hb_knifeback
   turn 9, round 1, after end activation; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 38; total records: 48 -> 40
+  state.units[1].abCd: 0 -> 3
+  later changed records: 30; total records: 40 -> 40
 FAIL battle t_hb_darktorps
   turn 21, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 50; total records: 66 -> 72
+  state.units[0].abCd: 0 -> 3
+  later changed records: 50; total records: 72 -> 72
 FAIL battle t_hb_cutturn
   turn 22, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 57; total records: 80 -> 43
+  state.units[0].abCd: 0 -> 3
+  later changed records: 20; total records: 43 -> 43
 FAIL battle t_hb_secondknife
-  turn 15, round 2, after fire x04; unit x07 (enemy h_dominion)
-  state.units[3].intercepts: 1 -> 0
-  later changed records: 55; total records: 71 -> 62
+  turn 16, round 2, after end activation; unit x04 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 45; total records: 62 -> 61
 FAIL battle t_hb_smilecut
   turn 19, round 1, after end activation; unit x06 (player c_reaver)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 32; total records: 35 -> 52
-FAIL battle t_hb_everyknife
-  turn 0, round 1, after tick player; unit x05 (player c_raider)
-  state.units[0].facing: 4 -> 2
-  later changed records: 45; total records: 46 -> 41
+  state.units[2].abCd: 0 -> 3
+  later changed records: 32; total records: 52 -> 52
 FAIL battle t_hb_darkknives
-  turn 12, round 1, after end activation; unit x07 (enemy h_dominion)
-  state.units[3].sh[0]: 43 -> 37
-  later changed records: 67; total records: 80 -> 73
+  turn 19, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 53; total records: 73 -> 73
 FAIL battle t_hb_cutfeeds
-  turn 18, round 2, after fire x04; unit none (battle state)
-  record.rng: 1056728165 -> 2888293978
-  later changed records: 49; total records: 68 -> 48
+  turn 19, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 28; total records: 48 -> 48
 FAIL battle t_hb_patchedwing
   turn 26, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 22; total records: 49 -> 48
+  state.units[1].abCd: 0 -> 3
+  later changed records: 21; total records: 48 -> 48
 FAIL battle t_hb_retasked
-  turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[1].name: "Last Trail" -> "Gutter Queen"
-  later changed records: 72; total records: 73 -> 72
+  turn 14, round 1, after end activation; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 57; total records: 72 -> 72
 FAIL battle t_hb_wreckline
   turn 33, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 8; total records: 42 -> 42
 FAIL battle t_hb_screaming
-  turn 26, round 2, after fire x05; unit x05 (enemy h_dominion)
-  state.units[2].aiLastT: <missing> -> "@x07"
-  later changed records: 112; total records: 131 -> 139
+  turn 31, round 2, after end activation; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 107; total records: 139 -> 139
 FAIL battle t_hb_swarmscrap
   turn 15, round 1, after end activation; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 36; total records: 52 -> 52
 FAIL battle t_hb_privatewing
-  turn 20, round 2, after rotate x03; unit x03 (player c_hulk)
-  state.units[0].activated: true -> false
-  later changed records: 36; total records: 46 -> 57
+  turn 26, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 30; total records: 57 -> 57
 FAIL battle t_hb_weldmatters
-  turn 23, round 2, after fire x04; unit x05 (enemy h_dominion)
-  state.units[2].intercepts: 2 -> 1
-  later changed records: 81; total records: 100 -> 105
+  turn 24, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 60; total records: 105 -> 105
 FAIL battle t_hb_patchguns
-  turn 12, round 1, after end activation; unit x07 (enemy h_dominion)
-  state.units[3].route[0]: 0 -> 1
-  later changed records: 81; total records: 94 -> 81
+  turn 18, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 62; total records: 81 -> 81
 FAIL battle t_hb_scrapfront
   turn 26, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 111; total records: 138 -> 86
+  state.units[1].abCd: 0 -> 3
+  later changed records: 59; total records: 86 -> 86
 FAIL battle t_hb_weldedfight
-  turn 24, round 2, after fire x04; unit x05 (enemy h_dominion)
-  state.units[2].intercepts: 2 -> 1
-  later changed records: 116; total records: 132 -> 141
-FAIL battle t_hb_doublebolted
-  turn 42, round 3, after fire x05; unit x04 (player c_reaver)
-  state.units[1].crew: 37 -> 34
-  later changed records: 96; total records: 106 -> 139
+  turn 25, round 2, after end activation; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 115; total records: 141 -> 108
 FAIL battle t_hb_packbites
-  turn 0, round 1, after tick player; unit x03 (player c_reaver)
-  state.units[0].name: "Bent Crown" -> "Second Death"
-  later changed records: 81; total records: 73 -> 82
+  turn 14, round 2, after fire x03; unit x03 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 67; total records: 82 -> 82
 FAIL battle t_hb_weldedwhole
-  turn 13, round 2, after fire x03; unit x03 (player c_reaver)
-  state.units[0].hexMoved: 5 -> 6
-  later changed records: 72; total records: 86 -> 80
-FAIL battle t_hb_nothingbroken
-  turn 36, round 3, after activation x05; unit x04 (player c_raider)
-  state.units[1].crew: 34 -> 32
-  later changed records: 47; total records: 84 -> 73
+  turn 14, round 2, after fire x03; unit x03 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 65; total records: 80 -> 80
 FAIL battle t_hb_preyscent
-  turn 10, round 1, after activation x07; unit x04 (player c_marauder)
-  state.units[0].hp: 120 -> 118
-  later changed records: 56; total records: 42 -> 67
-FAIL battle t_hb_loosepack
-  turn 8, round 1, after fire x03; unit x03 (enemy h_interdictor)
-  state.units[1].weapons[0].fired: false -> true
-  later changed records: 33; total records: 31 -> 42
+  turn 18, round 1, after end activation; unit x06 (player c_reaver)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 48; total records: 67 -> 67
 FAIL battle t_hb_firstscar
-  turn 0, round 1, after tick player; unit x04 (player c_raider)
-  state.units[0].name: "Gut Hook" -> "Red Tally"
-  later changed records: 61; total records: 53 -> 62
+  turn 18, round 1, after fire x06; unit x06 (player c_reaver)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 43; total records: 62 -> 62
 FAIL battle t_heg_widenet
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
+  state.units[6].abCd: 0 -> 3
   later changed records: 60; total records: 69 -> 69
 FAIL battle t_heg_secondvolley
-  turn 0, round 1, after tick player; unit x07 (enemy h_boss)
-  state.units[3].hp: 536 -> 309
-  later changed records: 122; total records: 123 -> 95
+  turn 63, round 4, after fire x04; unit x05 (player h_dominion)
+  state.units[1].postFire: true -> false
+  later changed records: 31; total records: 95 -> 78
 FAIL battle t_heg_sharedsolution
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 34; total records: 43 -> 41
+  state.units[6].abCd: 0 -> 3
+  later changed records: 32; total records: 41 -> 41
 FAIL battle t_heg_colddrill
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 42; total records: 51 -> 47
+  state.units[6].abCd: 0 -> 3
+  later changed records: 38; total records: 47 -> 47
 FAIL battle t_heg_rollingfire
-  turn 17, round 1, after ability x07; unit x07 (player h_interdictor)
-  state.units[2].hexMoved: 4 -> 5
-  later changed records: 75; total records: 72 -> 93
-FAIL battle t_heg_irontempo
-  turn 25, round 2, after fire x04; unit x04 (player h_picket)
-  state.units[0].facing: 0 -> 5
-  later changed records: 146; total records: 172 -> 155
+  turn 34, round 2, after death x010; unit x06 (player h_vanguard)
+  state.units[1].postFire: true -> false
+  later changed records: 57; total records: 93 -> 71
 FAIL battle t_heg_livingrelay
   turn 9, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 62; total records: 72 -> 56
+  state.units[6].abCd: 0 -> 3
+  later changed records: 46; total records: 56 -> 56
 FAIL battle t_heg_onevoice
-  turn 33, round 2, after end activation; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 1
-  later changed records: 31; total records: 65 -> 53
+  turn 37, round 2, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 15; total records: 53 -> 53
 FAIL battle t_heg_formation
-  turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].name: "MDV Allocation" -> "MDV Consensus"
-  later changed records: 51; total records: 48 -> 52
+  turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 43; total records: 52 -> 52
 FAIL battle t_heg_drill
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 47; total records: 56 -> 55
+  state.units[6].abCd: 0 -> 3
+  later changed records: 46; total records: 55 -> 55
 FAIL battle t_heg_beacon
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 38; total records: 47 -> 45
+  state.units[6].abCd: 0 -> 3
+  later changed records: 36; total records: 45 -> 45
 FAIL battle t_heg_stdforward
   turn 8, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 52; total records: 46 -> 61
+  state.units[6].abCd: 0 -> 3
+  later changed records: 52; total records: 61 -> 61
 FAIL battle t_heg_filedtriplicate
   turn 16, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 54; total records: 57 -> 71
+  state.units[6].abCd: 0 -> 3
+  later changed records: 54; total records: 71 -> 71
 FAIL battle t_heg_strikebook
   turn 16, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
+  state.units[6].abCd: 0 -> 3
   later changed records: 39; total records: 56 -> 56
 FAIL battle t_heg_crossfire
-  turn 10, round 1, after ability x06; unit x06 (player h_interdictor)
-  state.units[1].hexMoved: 4 -> 5
-  later changed records: 46; total records: 57 -> 48
+  turn 17, round 1, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 30; total records: 48 -> 48
 FAIL battle t_heg_filedbefore
   turn 46, round 3, after fire x06; unit x05 (player h_dominion)
-  state.units[0].dealt: 8 -> 25
-  later changed records: 6; total records: 51 -> 53
-FAIL battle t_heg_totalinterdiction
-  turn 0, round 1, after tick player; unit x09 (enemy h_boss)
-  state.units[4].hp: 536 -> 309
-  later changed records: 125; total records: 126 -> 62
-FAIL battle t_heg_sevenbreach
-  turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].name: "MDV Precedent" -> "MDV Consensus"
-  later changed records: 110; total records: 111 -> 67
+  state.units[0].postFire: true -> false
+  later changed records: 7; total records: 53 -> 54
 FAIL battle t_heg_permanentfile
-  turn 0, round 1, after tick player; unit x06 (player h_interdictor)
-  state.units[1].name: "MDV Comptroller" -> "MDV Relentless"
-  later changed records: 75; total records: 66 -> 76
+  turn 16, round 1, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 59; total records: 76 -> 76
 FAIL battle t_heg_oneorder
   turn 16, round 1, after activation x011; unit x011 (enemy c_reaver)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 35; total records: 52 -> 52
+  state.units[6].abCd: 0 -> 3
+  later changed records: 35; total records: 52 -> 51
 FAIL battle t_heg_cruisers
-  turn 32, round 2, after fire x04; unit x04 (player h_vanguard)
-  state.units[0].hexMoved: 2 -> 3
-  later changed records: 55; total records: 72 -> 88
+  turn 39, round 2, after activation x09; unit x09 (enemy c_reaver)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 48; total records: 88 -> 88
 FAIL battle t_heg_launchorder
   turn 9, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 43; total records: 52 -> 53
+  state.units[5].abCd: 0 -> 3
+  later changed records: 43; total records: 53 -> 53
 FAIL battle t_heg_secondwave
   turn 9, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 59; total records: 69 -> 63
+  state.units[5].abCd: 0 -> 3
+  later changed records: 53; total records: 63 -> 63
 FAIL battle t_heg_rehearsed
-  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].name: "MDV Paragon" -> "MDV Vigilance"
-  later changed records: 68; total records: 69 -> 67
-FAIL battle t_heg_fullgroup
-  turn 0, round 1, after tick player; unit x03 (enemy h_boss)
-  state.units[1].hp: 438 -> 252
-  later changed records: 100; total records: 98 -> 101
+  turn 11, round 1, after activation x09; unit x09 (enemy c_reaver)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 55; total records: 67 -> 67
 FAIL battle t_heg_escorts
-  turn 14, round 1, after activation x08; unit x04 (player h_vanguard)
-  state.units[0].route[0]: 0 -> 1
-  later changed records: 76; total records: 91 -> 85
+  turn 50, round 2, after activation x09; unit x09 (enemy c_reaver)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 34; total records: 85 -> 85
 FAIL battle t_heg_onetarget
   turn 9, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 49; total records: 59 -> 43
+  state.units[5].abCd: 0 -> 3
+  later changed records: 33; total records: 43 -> 43
 FAIL battle t_heg_standinggroup
-  turn 34, round 2, after fire x012; unit x09 (enemy c_reaver)
-  state.units[5].aiLastT: "@x05" -> <missing>
-  later changed records: 26; total records: 61 -> 59
-FAIL battle t_heg_columnstraight
-  turn 41, round 2, after fire x06; unit x06 (player h_vanguard)
-  state.units[1].mp: 0 -> 1
-  later changed records: 67; total records: 109 -> 91
-FAIL battle t_heg_overflow
-  turn 44, round 2, after ability x010; unit x05 (player h_dominion)
-  state.units[0].sh[0]: 50 -> 25
-  later changed records: 73; total records: 111 -> 118
-FAIL battle t_heg_bell
-  turn 49, round 2, after activation x011; unit x05 (player h_dominion)
-  state.units[0].hp: 219 -> 218
-  later changed records: 53; total records: 103 -> 81
-FAIL battle t_heg_rotation
-  turn 42, round 2, after fire x012; unit x012 (enemy h_interdictor)
-  state.units[6].r: 11 -> 12
-  later changed records: 54; total records: 97 -> 96
-FAIL battle t_heg_columnendures
-  turn 33, round 2, after fire x05; unit x05 (player h_picket)
-  state.units[0].facing: 4 -> 5
-  later changed records: 83; total records: 104 -> 117
-FAIL battle t_heg_filedarmor
-  turn 29, round 2, after fire x09; unit x09 (enemy h_interdictor)
-  state.units[4].aiLastT: <missing> -> "@x07"
-  later changed records: 105; total records: 135 -> 123
-FAIL battle t_heg_standardcovers
-  turn 40, round 2, after fire x09; unit x05 (player h_dominion)
-  state.units[0].regenLock: <missing> -> 1
-  later changed records: 57; total records: 98 -> 95
-FAIL battle t_heg_flagshipstandard
-  turn 40, round 2, after fire x09; unit x05 (player h_dominion)
-  state.units[0].regenLock: <missing> -> 1
-  later changed records: 56; total records: 97 -> 95
-FAIL battle t7a_flightpaths
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 110; total records: 111 -> 74
-FAIL battle t7a_replay
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 94; total records: 95 -> 87
-FAIL battle t7a_starlings
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 109; total records: 110 -> 80
-FAIL battle t7a_flightcast
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 107; total records: 108 -> 69
-FAIL battle t7a_forgeahead
-  turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].name: "Still Glass" -> "Clear Whisper"
-  later changed records: 117; total records: 118 -> 83
-FAIL battle t7a_onelens
-  turn 6, round 1, after fire x04; unit x04 (player i_song)
-  state.units[0].dealt: 32 -> 44
-  later changed records: 31; total records: 38 -> 38
-FAIL battle t7a_lighttogether
-  turn 9, round 1, after activation x07; unit x04 (player i_song)
-  state.units[0].hp: 72 -> 68
-  later changed records: 19; total records: 29 -> 29
-FAIL battle t7a_sunlens
-  turn 12, round 1, after activation x08; unit x04 (player i_song)
-  state.units[0].hp: 108 -> 104
-  later changed records: 22; total records: 35 -> 35
-FAIL battle t7a_mirroraside
-  turn 17, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].mp: 1 -> 0
-  later changed records: 53; total records: 71 -> 63
-FAIL battle t7a_splitthree
-  turn 17, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].mp: 1 -> 0
-  later changed records: 60; total records: 78 -> 61
-FAIL battle t7a_fleetelsewhere
-  turn 17, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].mp: 3 -> 2
-  later changed records: 50; total records: 68 -> 68
-FAIL battle t7a_weakside
-  turn 20, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 9 -> 20
-  later changed records: 17; total records: 37 -> 38
-FAIL battle t7a_prismsface
-  turn 20, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 0 -> 20
-  later changed records: 17; total records: 37 -> 38
-FAIL battle t7a_lensrotates
-  turn 21, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 0 -> 17
-  later changed records: 16; total records: 38 -> 37
-FAIL battle t7a_facetlit
-  turn 20, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 10 -> 19
-  later changed records: 13; total records: 34 -> 25
+  turn 37, round 2, after activation x09; unit x09 (enemy c_reaver)
+  state.units[5].abCd: 0 -> 3
+  later changed records: 21; total records: 59 -> 59
 FAIL battle t7a_ledgerarcs
   turn 26, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 10; total records: 37 -> 36
+  state.units[1].abCd: 0 -> 3
+  later changed records: 9; total records: 36 -> 36
 FAIL battle t7a_debtdue
-  turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].name: "Vigilant Ash" -> "Iron Dusk"
-  later changed records: 51; total records: 52 -> 51
+  turn 21, round 2, after fire x04; unit x04 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 29; total records: 51 -> 51
 FAIL battle t7a_grandledger
-  turn 20, round 2, after activation x05; unit x03 (player penitent)
-  state.units[0].hp: 135 -> 133
-  later changed records: 57; total records: 78 -> 36
+  turn 23, round 2, after fire x04; unit x04 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 12; total records: 36 -> 36
 FAIL battle t7a_lastaccount
   turn 24, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 17; total records: 42 -> 41
+  state.units[1].abCd: 0 -> 3
+  later changed records: 16; total records: 41 -> 41
 FAIL battle t7a_torpfirst
   turn 23, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 40; total records: 64 -> 63
+  state.units[1].abCd: 0 -> 3
+  later changed records: 39; total records: 63 -> 63
 FAIL battle t7a_rearreckoning
   turn 5, round 1, after end activation; unit x03 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 68; total records: 74 -> 71
+  state.units[0].abCd: 0 -> 3
+  later changed records: 65; total records: 71 -> 71
 FAIL battle t7a_salvoend
   turn 21, round 2, after fire x03; unit x03 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 53; total records: 75 -> 75
-FAIL battle t7a_accountsplits
-  turn 32, round 2, after ability x05; unit x04 (player penitent)
-  state.units[1].sh[0]: 38 -> 19
-  later changed records: 54; total records: 71 -> 87
-FAIL battle t7a_screensshift
-  turn 26, round 2, after fire x04; unit x04 (player penitent)
-  state.units[1].dealt: 8 -> 17
-  later changed records: 8; total records: 35 -> 35
-FAIL battle t7a_wallearly
-  turn 25, round 3, after ability x05; unit x05 (enemy h_interdictor)
-  state.units[2].q: 12 -> 11
-  later changed records: 25; total records: 51 -> 43
-FAIL battle t7a_wallmoves
-  turn 26, round 3, after ability x03; unit x03 (player cathedral)
   state.units[0].abCd: 0 -> 3
-  later changed records: 15; total records: 42 -> 41
-FAIL battle t7b_ecl_formation_a
-  turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].name: "Remembered Noon" -> "Cold Memory"
-  later changed records: 99; total records: 100 -> 96
-FAIL battle t7b_ecl_formation_b
-  turn 35, round 2, after fire x011; unit x011 (enemy h_picket)
-  state.units[6].hexMoved: 5 -> 4
-  later changed records: 54; total records: 87 -> 90
-FAIL battle t7b_ecl_formation_c
-  turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 4 -> 0
-  later changed records: 72; total records: 67 -> 73
-FAIL battle t7b_ecl_formation_d
-  turn 7, round 1, after fire x09; unit x05 (player d_harvester)
-  state.units[0].crew: 45 -> 42
-  later changed records: 64; total records: 72 -> 42
-FAIL battle t7b_ecl_shadow
-  turn 36, round 2, after fire x07; unit x07 (enemy h_interdictor)
-  state.units[3].r: 9 -> 7
-  later changed records: 15; total records: 52 -> 52
-FAIL battle t7b_ecl_wall
-  turn 48, round 2, after activation x07; unit x04 (player d_harvester)
-  state.units[0].hp: 126 -> 123
-  later changed records: 46; total records: 95 -> 91
-FAIL battle t7b_ecl_archive
-  turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 93; total records: 94 -> 85
-FAIL battle t7b_ecl_iterfire
-  turn 32, round 2, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].hexMoved: 3 -> 2
-  later changed records: 80; total records: 113 -> 94
+  later changed records: 53; total records: 75 -> 75
 FAIL battle r1423_totality_escort
-  turn 0, round 1, after tick player; unit x06 (player ascendant)
-  state.units[0].facing: 0 -> 4
-  later changed records: 299; total records: 300 -> 272
-FAIL battle t7b_ecl_triage
-  turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 1 -> 0
-  later changed records: 99; total records: 100 -> 87
-FAIL battle t7b_ch_broodsplits
-  turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].name: "Open Maw" -> "Bio-Vessel Om"
-  later changed records: 80; total records: 70 -> 81
-FAIL battle t7b_ch_nine
-  turn 40, round 2, after activation x06; unit x03 (player b_brood)
-  state.units[0].crew: 53 -> 51
-  later changed records: 63; total records: 74 -> 104
-FAIL battle t7b_ch_teeth
-  turn 20, round 2, after activation x05; unit x03 (player b_razor)
-  state.units[0].crew: 46 -> 45
-  later changed records: 45; total records: 60 -> 66
-FAIL battle t7b_ch_tideearly
-  turn 29, round 2, after death x05; unit x05 (player b_drone)
-  state.units[1].crew: 25 -> 20
-  later changed records: 38; total records: 68 -> 54
-FAIL battle t7b_ch_growth
-  turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].name: "Crawling Maw" -> "Shrieking Coil"
-  later changed records: 90; total records: 72 -> 91
-FAIL battle t7b_ch_spat
-  turn 24, round 2, after fire x04; unit x04 (player b_spitter)
-  state.units[1].hexMoved: 2 -> 3
-  later changed records: 54; total records: 70 -> 79
-FAIL battle t7b_ecl_targetarchived
-  turn 21, round 2, after fire x05; unit x05 (player d_jackal)
-  state.units[1].dealt: 8 -> 19
-  later changed records: 50; total records: 72 -> 56
-FAIL battle t529_roles_strike
-  turn 38, round 2, after fire x06; unit x06 (enemy h_picket)
-  state.units[3].facing: 2 -> 3
-  later changed records: 32; total records: 71 -> 68
-FAIL battle t529_roles_screen
-  turn 17, round 2, after ability x03; unit x03 (player b_razor)
-  state.units[0].hexMoved: 6 -> 7
-  later changed records: 52; total records: 70 -> 69
-FAIL battle t529_roles_mend
-  turn 30, round 3, after fire x03; unit x03 (player b_razor)
-  state.units[0].dealt: 5 -> 10
-  later changed records: 46; total records: 77 -> 67
-FAIL battle t529_roles_change
-  turn 42, round 3, after death x08; unit x04 (player b_razor)
-  state.units[0].dealt: 20 -> 30
-  later changed records: 36; total records: 76 -> 79
-FAIL battle t529_spawned
-  turn 31, round 2, after end activation; unit x04 (player b_drone)
-  state.units[1].dealt: 2 -> 4
-  later changed records: 46; total records: 78 -> 65
-FAIL battle t529_nostop
-  turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].name: "Shrieking Coil" -> "Spine Gullet"
-  later changed records: 128; total records: 129 -> 96
-FAIL battle t529_scent
-  turn 13, round 1, after fire x06; unit x06 (player b_spitter)
-  state.units[2].facing: 5 -> 4
-  later changed records: 29; total records: 43 -> 41
+  turn 45, round 1, after fire x010; unit x010 (player harrow)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 226; total records: 272 -> 272
 FAIL battle t529_may_debt_no
   turn 9, round 1, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 29; total records: 39 -> 39
-FAIL battle t529_may_grow_no
-  turn 22, round 2, after fire x04; unit x04 (player b_spitter)
-  state.units[1].dealt: 0 -> 1
-  later changed records: 47; total records: 70 -> 60
 FAIL battle s983_station_defend
   turn 42, round 2, after fire x06; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 106; total records: 149 -> 131
+  state.units[1].abCd: 0 -> 3
+  later changed records: 88; total records: 131 -> 131
 FAIL battle s983_station_plain
-  turn 16, round 1, after end activation; unit x09 (enemy c_raider)
-  state.units[5].route[0]: 0 -> 1
-  later changed records: 115; total records: 120 -> 132
+  turn 32, round 2, after activation x08; unit x08 (enemy c_reaver)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 99; total records: 132 -> 132
 FAIL battle s983_teaching_station_defend
   turn 27, round 2, after fire x04; unit x04 (player harrow)
-  state.units[0].abCd: 3 -> 0
+  state.units[0].abCd: 0 -> 3
   later changed records: 33; total records: 61 -> 61
 FAIL battle s1450_undo
   turn 73, round 3, after fire x04; unit x04 (player harrow)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 103; total records: 177 -> 173
-FAIL battle s1450_undo_chorus
-  turn 36, round 2, after undo ready x04; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 144; total records: 183 -> 102
+  state.units[0].abCd: 0 -> 3
+  later changed records: 99; total records: 173 -> 173
 FAIL battle s1450_undo_classic
   turn 63, round 2, after undo none x07; unit x07 (player harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 270; total records: 334 -> 304
+  state.units[2].abCd: 0 -> 3
+  later changed records: 240; total records: 304 -> 304
 FAIL battle s1447_ion_pulse
-  turn 23, round 1, after end activation; unit x010 (enemy h_interdictor)
-  state.units[5].sh[0]: 22 -> 17
-  later changed records: 62; total records: 69 -> 86
+  turn 29, round 1, after fire x08; unit x08 (player harrow)
+  state.units[3].abCd: 0 -> 3
+  later changed records: 56; total records: 86 -> 86
 FAIL battle s1480
-  turn 0, round 1, after tick player; unit x06 (player cathedral)
-  state.units[0].facing: 0 -> 1
-  later changed records: 200; total records: 201 -> 154
+  turn 37, round 1, after fire x09; unit x09 (player harrow)
+  state.units[3].abCd: 0 -> 3
+  later changed records: 116; total records: 154 -> 154
 FAIL battle r1653_gunnery
-  turn 32, round 2, after fire x08; unit x07 (player warden)
-  state.units[2].dealt: 2 -> 9
-  later changed records: 157; total records: 190 -> 169
+  turn 48, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 120; total records: 169 -> 169
 FAIL battle r1653_afterburn
-  turn 7, round 1, after fire x011; unit x011 (enemy h_picket)
-  state.units[6].q: 15 -> 14
-  later changed records: 158; total records: 166 -> 124
+  turn 11, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 112; total records: 124 -> 124
 FAIL battle r1653_flankmark
-  turn 37, round 2, after fire x05; unit x05 (player c_marauder)
-  state.units[0].facing: 0 -> 2
-  later changed records: 143; total records: 181 -> 142
+  turn 47, round 2, after fire x06; unit x06 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 94; total records: 142 -> 142
 FAIL battle r1653_spotter
   turn 26, round 1, after end activation; unit x08 (player harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 150; total records: 177 -> 169
+  state.units[3].abCd: 0 -> 3
+  later changed records: 142; total records: 169 -> 169
 FAIL battle r1653_lastlight
-  turn 39, round 2, after command player; unit x08 (player warden)
-  state.units[3].dealt: 26 -> 27
-  later changed records: 136; total records: 176 -> 153
-FAIL battle r1653_coolant
-  turn 27, round 2, after fire x04; unit x04 (player b_razor)
-  state.units[0].dealt: 23 -> 36
-  later changed records: 156; total records: 184 -> 137
+  turn 53, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 99; total records: 153 -> 153
 FAIL battle r1653_spare
   turn 39, round 2, after fire x06; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 154; total records: 194 -> 181
+  state.units[1].abCd: 0 -> 3
+  later changed records: 141; total records: 181 -> 181
 FAIL battle r1653_ram
-  turn 13, round 1, after ability x07; unit x07 (enemy h_interdictor)
-  state.units[3].hexMoved: 1 -> 4
-  later changed records: 154; total records: 168 -> 120
+  turn 65, round 2, after fire x06; unit x06 (player c_reaver)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 54; total records: 120 -> 120
 FAIL battle r1653_mirror
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 0 -> 1
-  later changed records: 173; total records: 174 -> 121
+  turn 12, round 1, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 89; total records: 121 -> 121
 FAIL battle r1653_beacon
-  turn 26, round 1, after fire x011; unit x011 (enemy h_picket)
-  state.units[6].hexMoved: 4 -> 6
-  later changed records: 130; total records: 157 -> 144
+  turn 61, round 2, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 82; total records: 144 -> 144
 FAIL battle r1653_quiet
   turn 42, round 2, after fire x06; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 122; total records: 165 -> 161
+  state.units[1].abCd: 0 -> 3
+  later changed records: 118; total records: 161 -> 161
 FAIL battle r1653_locker
-  turn 19, round 1, after fire x08; unit x08 (enemy h_vanguard)
-  state.units[4].facing: 4 -> 3
-  later changed records: 125; total records: 145 -> 116
+  turn 25, round 1, after end activation; unit x06 (player c_reaver)
+  state.units[2].abCd: 0 -> 3
+  later changed records: 90; total records: 116 -> 116
 FAIL battle r1653_chaser
   turn 10, round 1, after end activation; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 150; total records: 144 -> 161
+  state.units[1].abCd: 0 -> 3
+  later changed records: 150; total records: 161 -> 161
 FAIL battle r1653_spill
   turn 34, round 2, after activation x08; unit x08 (enemy c_reaver)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 68; total records: 95 -> 103
+  state.units[4].abCd: 0 -> 3
+  later changed records: 68; total records: 103 -> 103
 FAIL battle r1653_relay
-  turn 59, round 3, after fire x010; unit x010 (enemy h_vanguard)
-  state.units[5].q: 11 -> 10
-  later changed records: 100; total records: 160 -> 149
+  turn 66, round 3, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 63; total records: 149 -> 149
 FAIL battle s1649_fold
-  turn 34, round 1, after fire x08; unit x08 (player d_jackal)
-  state.units[3].dealt: 36 -> 35
-  later changed records: 80; total records: 98 -> 115
-FAIL battle s1649_frenzy
-  turn 15, round 1, after end activation; unit x05 (player b_razor)
-  state.units[1].dealt: 61 -> 72
-  later changed records: 101; total records: 117 -> 115
-FAIL battle t7a_flightcast_m3
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 107; total records: 108 -> 69
-FAIL battle t7a_forgeahead_m3
-  turn 0, round 1, after tick player; unit x05 (enemy d_boss)
-  state.units[2].hp: 317 -> 216
-  later changed records: 110; total records: 111 -> 75
-FAIL battle t_ecl_outshadow_m3
-  turn 17, round 1, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].hexMoved: 3 -> 4
-  later changed records: 15; total records: 33 -> 33
-FAIL battle t_ecl_longcopy_m3
-  turn 44, round 3, after fire x07; unit x07 (enemy h_interdictor)
-  state.units[3].aiLastT: <missing> -> "@x06"
-  later changed records: 17; total records: 62 -> 61
-FAIL battle t_rollwings_m3
-  turn 29, round 2, after fire x05; unit x05 (enemy h_vanguard)
-  state.units[2].aiLastT: <missing> -> "@x06"
-  later changed records: 58; total records: 88 -> 64
+  turn 13, round 1, after command player; unit x05 (player d_jackal)
+  state.units[0].weapons[1].fired: false -> true
+  later changed records: 139; total records: 115 -> 153
 FAIL battle t_oathwings_m3
   turn 19, round 1, after activation x06; unit x06 (enemy c_reaver)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 74; total records: 94 -> 86
+  state.units[3].abCd: 0 -> 3
+  later changed records: 66; total records: 86 -> 86
 FAIL battle t_hb_burncarry_m3
   turn 14, round 1, after end activation; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 34; total records: 49 -> 43
+  state.units[1].abCd: 0 -> 3
+  later changed records: 28; total records: 43 -> 43
 FAIL battle t_hb_warlordrun_m3
-  turn 21, round 2, after fire x04; unit x04 (player c_marauder)
-  state.units[0].dealt: 0 -> 5
-  later changed records: 13; total records: 34 -> 35
+  turn 32, round 2, after fire x05; unit x05 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 2; total records: 35 -> 35
 FAIL battle t_heg_livingrelay_m3
   turn 9, round 1, after activation x019; unit x019 (enemy c_reaver)
-  state.units[10].abCd: 3 -> 0
-  later changed records: 60; total records: 70 -> 69
+  state.units[10].abCd: 0 -> 3
+  later changed records: 59; total records: 69 -> 69
 FAIL battle t_heg_onevoice_m3
-  turn 33, round 2, after end activation; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 1
-  later changed records: 31; total records: 65 -> 52
-FAIL battle t_ecl_tenthousand_m3
-  turn 41, round 2, after fire x011; unit x011 (enemy h_interdictor)
-  state.units[6].aiLastT: "@x05" -> "@x07"
-  later changed records: 108; total records: 150 -> 150
-FAIL battle t_ecl_restoredfleet_m3
-  turn 56, round 3, after fire x08; unit x04 (player d_harvester)
-  state.units[0].hp: 170 -> 167
-  later changed records: 39; total records: 96 -> 96
+  turn 37, round 2, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 14; total records: 52 -> 52
 FAIL battle t7a_salvoend_m3
-  turn 24, round 2, after fire x03; unit x03 (player harrow)
-  state.units[0].facing: 5 -> 0
-  later changed records: 74; total records: 99 -> 96
+  turn 26, round 2, after fire x03; unit x03 (player harrow)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 69; total records: 96 -> 96
 FAIL battle t_namedprey_m3
   turn 23, round 2, after fire x04; unit x04 (player harrow)
-  state.units[1].abCd: 3 -> 0
+  state.units[1].abCd: 0 -> 3
   later changed records: 42; total records: 66 -> 66
-FAIL battle t_heg_standardcovers_m3
-  turn 40, round 2, after fire x09; unit x05 (player h_dominion)
-  state.units[0].regenLock: <missing> -> 1
-  later changed records: 57; total records: 98 -> 91
-FAIL battle t_heg_flagshipstandard_m3
-  turn 36, round 2, after fire x010; unit x05 (player h_dominion)
-  state.units[0].regenLock: <missing> -> 1
-  later changed records: 71; total records: 108 -> 86
-FAIL battle t529_nostop_m3
-  turn 68, round 2, after fire x012; unit x012 (enemy i_wisp)
-  state.units[8].hexMoved: 1 -> 0
-  later changed records: 36; total records: 96 -> 105
-FAIL battle t_tornback_m3
-  turn 21, round 2, after activation x07; unit x04 (player b_drone)
-  state.units[0].crew: 30 -> 26
-  later changed records: 44; total records: 66 -> 66
-FAIL battle t_wardglass_m3
-  turn 24, round 2, after fire x05; unit x03 (player i_song)
-  state.units[0].hp: 106 -> 104
-  later changed records: 36; total records: 59 -> 61
-FAIL battle t7a_facetlit_m3
-  turn 20, round 2, after fire x03; unit x03 (player i_song)
-  state.units[0].dealt: 10 -> 19
-  later changed records: 13; total records: 34 -> 25
-FAIL battle t_hb_swarmscrap_m3
-  turn 20, round 2, after rotate x03; unit x03 (player c_hulk)
-  state.units[0].activated: true -> false
-  later changed records: 30; total records: 51 -> 43
 FAIL battle t_hb_privatewing_m3
   turn 30, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 94; total records: 125 -> 116
-FAIL battle t_ecl_tenthframe_m3
-  turn 8, round 1, after fire x08; unit x04 (player d_harvester)
-  state.units[0].crew: 45 -> 42
-  later changed records: 99; total records: 108 -> 106
-FAIL battle t_ecl_earliercopy_m3
-  turn 59, round 3, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].mp: 4 -> 5
-  later changed records: 25; total records: 85 -> 85
-FAIL battle t_throatred_m3
-  turn 19, round 2, after ability x04; unit x04 (player b_razor)
-  state.units[0].facing: 5 -> 0
-  later changed records: 49; total records: 69 -> 58
-FAIL battle t_preyeverymouth_m3
-  turn 35, round 2, after fire x06; unit x06 (player b_razor)
-  state.units[0].dealt: 9 -> 20
-  later changed records: 52; total records: 88 -> 85
+  state.units[1].abCd: 0 -> 3
+  later changed records: 85; total records: 116 -> 116
 FAIL battle t_heg_onetarget_m3
   turn 9, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
+  state.units[5].abCd: 0 -> 3
   later changed records: 31; total records: 41 -> 41
 FAIL battle t_heg_standinggroup_m3
   turn 9, round 1, after activation x09; unit x09 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 70; total records: 79 -> 80
+  state.units[5].abCd: 0 -> 3
+  later changed records: 70; total records: 80 -> 80
 FAIL battle t_hb_darkknives_m3
-  turn 12, round 1, after end activation; unit x07 (enemy h_dominion)
-  state.units[3].sh[0]: 43 -> 37
-  later changed records: 60; total records: 55 -> 73
-FAIL battle t_hb_cutfeeds_m3
-  turn 18, round 2, after fire x04; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 5
-  later changed records: 39; total records: 58 -> 35
-FAIL battle t_ecl_noonrepeat_m3
-  turn 25, round 2, after activation x07; unit x07 (enemy h_interdictor)
-  state.units[3].facing: 2 -> 1
-  later changed records: 42; total records: 64 -> 68
-FAIL battle t_ecl_onesuncopy_m3
-  turn 33, round 2, after fire x07; unit x07 (enemy h_interdictor)
-  state.units[3].aiLastT: "@x06" -> "@x04"
-  later changed records: 19; total records: 53 -> 53
-FAIL battle t_irontestament_m3
-  turn 14, round 2, after rotate x03; unit x03 (player cathedral)
-  state.units[0].hexMoved: 2 -> 1
-  later changed records: 39; total records: 50 -> 54
-FAIL battle t7a_wallmoves_m3
-  turn 26, round 3, after ability x03; unit x03 (player cathedral)
+  turn 19, round 2, after fire x04; unit x04 (player c_reaver)
   state.units[0].abCd: 0 -> 3
-  later changed records: 15; total records: 42 -> 41
-FAIL battle t7a_fleetelsewhere_m3
-  turn 22, round 2, after fire x05; unit x05 (enemy d_harvester)
-  state.units[2].aiLastT: "@x04" -> "@x03"
-  later changed records: 48; total records: 71 -> 70
+  later changed records: 53; total records: 73 -> 73
+FAIL battle t_hb_cutfeeds_m3
+  turn 19, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 15; total records: 35 -> 35
+FAIL battle t_ecl_onesuncopy_m3
+  turn 25, round 2, after command player; unit x06 (player d_scythe)
+  state.units[2].postFire: true -> false
+  later changed records: 28; total records: 53 -> 54
 FAIL battle t_falsehulls_m3
   turn 8, round 1, after activation x05; unit x05 (enemy harrow)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 103; total records: 112 -> 85
-FAIL battle t7a_sunlens_m3
-  turn 12, round 1, after activation x08; unit x04 (player i_song)
-  state.units[0].hp: 108 -> 104
-  later changed records: 17; total records: 30 -> 30
+  state.units[2].abCd: 0 -> 3
+  later changed records: 76; total records: 85 -> 85
 FAIL battle t_hb_weldedwhole_m3
   turn 14, round 2, after fire x03; unit x03 (player c_reaver)
-  state.units[0].abCd: 3 -> 0
-  later changed records: 78; total records: 67 -> 93
-FAIL battle t_hb_nothingbroken_m3
-  turn 36, round 3, after activation x05; unit x04 (player c_raider)
-  state.units[1].crew: 34 -> 32
-  later changed records: 60; total records: 97 -> 73
+  state.units[0].abCd: 0 -> 3
+  later changed records: 78; total records: 93 -> 93
 FAIL battle t7a_grandledger_m3
-  turn 20, round 2, after activation x05; unit x03 (player penitent)
-  state.units[0].hp: 135 -> 133
-  later changed records: 57; total records: 78 -> 36
+  turn 23, round 2, after fire x04; unit x04 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 12; total records: 36 -> 36
 FAIL battle t7a_lastaccount_m3
-  turn 27, round 2, after activation x05; unit x03 (player penitent)
-  state.units[0].hp: 135 -> 133
-  later changed records: 65; total records: 74 -> 93
-FAIL battle t_volleygrows_m3
-  turn 34, round 3, after fire x05; unit x03 (player b_spitter)
-  state.units[0].crew: 25 -> 23
-  later changed records: 25; total records: 60 -> 49
-FAIL battle t_mouthdeep_m3
-  turn 28, round 3, after fire x03; unit x03 (player b_spitter)
-  state.units[0].mp: 0 -> 1
-  later changed records: 42; total records: 71 -> 55
+  turn 30, round 2, after fire x04; unit x04 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 62; total records: 93 -> 63
 FAIL battle t_heg_permanentfile_m3
-  turn 11, round 1, after ability x06; unit x06 (player h_interdictor)
-  state.units[1].hexMoved: 4 -> 5
-  later changed records: 119; total records: 119 -> 131
+  turn 18, round 1, after activation x011; unit x011 (enemy c_reaver)
+  state.units[6].abCd: 0 -> 3
+  later changed records: 112; total records: 131 -> 131
 FAIL battle t_heg_oneorder_m3
-  turn 10, round 1, after activation x012; unit x05 (player h_dominion)
-  state.units[0].sh[0]: 54 -> 49
-  later changed records: 113; total records: 124 -> 108
+  turn 40, round 2, after fire x07; unit x06 (player h_interdictor)
+  state.units[1].postFire: true -> false
+  later changed records: 67; total records: 108 -> 100
 FAIL battle r1651_vex
-  turn 30, round 2, after fire x08; unit x08 (enemy h_picket)
-  state.units[4].q: 11 -> 10
-  later changed records: 45; total records: 76 -> 71
+  turn 57, round 3, after end activation; unit x05 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 13; total records: 71 -> 71
 FAIL battle r1651_malek
-  turn 47, round 3, after fire x05; unit x05 (player harrow)
-  state.units[0].hexMoved: 4 -> 2
-  later changed records: 70; total records: 118 -> 118
+  turn 55, round 3, after fire x06; unit x06 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 62; total records: 118 -> 118
 FAIL battle r1651_ashgrove
   turn 39, round 2, after fire x06; unit x06 (player harrow)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 49; total records: 89 -> 86
-FAIL battle r1651_thale
-  turn 27, round 1, after activation x09; unit x04 (player penitent)
-  state.units[0].crew: 51 -> 50
-  later changed records: 122; total records: 128 -> 150
+  state.units[1].abCd: 0 -> 3
+  later changed records: 46; total records: 86 -> 86
 FAIL battle r1651_kassar
   turn 23, round 2, after fire x06; unit x06 (enemy harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 80; total records: 104 -> 71
+  state.units[3].abCd: 0 -> 3
+  later changed records: 47; total records: 71 -> 71
 FAIL battle r1651_vorn
   turn 7, round 1, after activation x010; unit x010 (enemy harrow)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 63; total records: 71 -> 70
+  state.units[5].abCd: 0 -> 3
+  later changed records: 62; total records: 70 -> 70
 FAIL battle r1651_reyes
   turn 10, round 1, after activation x08; unit x08 (enemy harrow)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 86; total records: 97 -> 75
+  state.units[4].abCd: 0 -> 3
+  later changed records: 64; total records: 75 -> 75
 FAIL battle r1651_maren
   turn 22, round 2, after activation x06; unit x06 (enemy harrow)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 105; total records: 128 -> 122
+  state.units[3].abCd: 0 -> 3
+  later changed records: 99; total records: 122 -> 122
 FAIL battle r1651_grax
   turn 14, round 1, after end activation; unit x05 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 126; total records: 141 -> 126
+  state.units[1].abCd: 0 -> 3
+  later changed records: 111; total records: 126 -> 126
 FAIL battle r1651_sable
-  turn 28, round 2, after fire x05; unit x011 (enemy h_picket)
-  state.units[6].intercepts: 2 -> 1
-  later changed records: 113; total records: 84 -> 142
+  turn 29, round 2, after fire x05; unit x05 (player c_reaver)
+  state.units[0].abCd: 0 -> 3
+  later changed records: 116; total records: 142 -> 146
 FAIL battle r1651_mott
   turn 13, round 1, after end activation; unit x04 (player c_reaver)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 127; total records: 141 -> 94
+  state.units[1].abCd: 0 -> 3
+  later changed records: 80; total records: 94 -> 94
 FAIL battle r1651_vesh
-  turn 25, round 2, after fire x06; unit x06 (enemy h_picket)
-  state.units[3].aiLastT: <missing> -> "@x08"
-  later changed records: 162; total records: 188 -> 165
-FAIL battle r1651_matriarch
-  turn 34, round 2, after fire x010; unit x09 (enemy warden)
-  state.units[5].dealt: 20 -> 28
-  later changed records: 34; total records: 69 -> 57
-FAIL battle r1651_razormaw
-  turn 17, round 1, after fire x08; unit x08 (enemy warden)
-  state.units[4].aiLastT: "@x05" -> "@x04"
-  later changed records: 48; total records: 63 -> 66
-FAIL battle r1651_mending
-  turn 25, round 2, after end activation; unit x03 (player b_razor)
-  state.units[0].dealt: 31 -> 43
-  later changed records: 56; total records: 82 -> 65
-FAIL battle r1651_voice
-  turn 22, round 1, after end activation; unit x06 (player b_drone)
-  state.units[2].dealt: 14 -> 25
-  later changed records: 20; total records: 43 -> 42
+  turn 29, round 2, after fire x04; unit x04 (player c_reaver)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 135; total records: 165 -> 165
 FAIL battle r1651_aelith
   turn 20, round 1, after activation x06; unit x06 (enemy c_reaver)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 100; total records: 121 -> 114
+  state.units[3].abCd: 0 -> 3
+  later changed records: 93; total records: 114 -> 114
 FAIL battle r1651_vaelen
   turn 7, round 1, after activation x06; unit x06 (enemy c_reaver)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 66; total records: 72 -> 74
+  state.units[3].abCd: 0 -> 3
+  later changed records: 66; total records: 74 -> 74
 FAIL battle r1651_thorne
   turn 9, round 1, after activation x010; unit x010 (enemy c_reaver)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 169; total records: 178 -> 179
+  state.units[5].abCd: 0 -> 3
+  later changed records: 72; total records: 179 -> 179
 FAIL battle r1651_mirelle
-  turn 10, round 1, after fire x08; unit x04 (player i_song)
-  state.units[0].sh[0]: 18 -> 0
-  later changed records: 98; total records: 109 -> 100
-FAIL battle r1651_nekhet
-  turn 39, round 3, after fire x03; unit x03 (player d_harvester)
-  state.units[0].hexMoved: 1 -> 0
-  later changed records: 46; total records: 77 -> 86
-FAIL battle r1651_sekhmar
-  turn 36, round 2, after fire x04; unit x04 (player d_harvester)
-  state.units[0].facing: 2 -> 3
-  later changed records: 3; total records: 40 -> 40
-FAIL battle r1651_anuket
-  turn 19, round 1, after fire x010; unit x010 (enemy h_picket)
-  state.units[5].hexMoved: 3 -> 5
-  later changed records: 70; total records: 90 -> 86
-FAIL battle r1651_khepra
-  turn 41, round 2, after fire x09; unit x09 (enemy h_picket)
-  state.units[5].hexMoved: 5 -> 6
-  later changed records: 37; total records: 79 -> 58
+  turn 11, round 1, after activation x08; unit x08 (enemy c_reaver)
+  state.units[4].abCd: 0 -> 3
+  later changed records: 88; total records: 100 -> 100
 FAIL battle r1651_cmdoverride
-  turn 8, round 1, after ability x07; unit x07 (enemy h_interdictor)
-  state.units[3].hexMoved: 4 -> 5
-  later changed records: 62; total records: 70 -> 71
-FAIL file threat_s4.json
-  map.2.-1,10: "407cb5c28f5c28f7" -> "407b428f5c28f5c3"
-FAIL file threat_s19.json
-  map.3.-1,18: "405b428f5c28f5c2" -> "40560a3d70a3d70a"
-FAIL file threat_s23.json
-  map.3.1,15: <missing> -> "40428f5c28f5c28f"
-FAIL: saved Godot results; 380 battles checked, 366 changed, 3 other files changed, 369 failures; 46.882 s
+  turn 15, round 1, after fire x05; unit x05 (player harrow)
+  state.units[1].abCd: 0 -> 3
+  later changed records: 55; total records: 71 -> 71
+FAIL: saved Godot results; 380 battles checked, 174 changed, 0 other files changed, 174 failures; 33.470 s

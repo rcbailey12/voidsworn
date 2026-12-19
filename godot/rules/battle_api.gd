@@ -19,7 +19,6 @@ var R                       # the rules (rules.gd); read-only for the game side,
 var phase := "none"         # "deployment" | "player" | "enemy" | "over" | "none" | "halted" (hard stop, see below)
 var interactive_deployment := false  # only the human battle entry points opt in
 var structured_events := false       # Wave 1.2 consumers opt in to receive structured combat events inline from take_events()
-var _last_structured_events: Array = []
 var _pending_start: Dictionary = {}
 var _queue: Array = []      # enemy units still to act in the current enemy step
 var _mutex := Mutex.new()    # recursive: every public call below holds it (see "Threads" in API.md)
@@ -218,8 +217,8 @@ func new_battle(run: Dictionary, cfg: Dictionary) -> void:
 func _i_new_battle(run: Dictionary, cfg: Dictionary) -> void:
 	cfg = _clean_cfg(cfg)
 	if not (cfg.get("fac") is String and R.FACTIONS.has(cfg["fac"])):
-		R.events.clear(); _last_structured_events.clear(); _queue.clear(); _halt(cfg_errors[-1]); return
-	R.RUN = run; R.events.clear(); _last_structured_events.clear(); _queue.clear()
+		R.events.clear(); R.structured_events_q.clear(); R._volleyExtraQ.clear(); _queue.clear(); _halt(cfg_errors[-1]); return
+	R.RUN = run; R.events.clear(); R.structured_events_q.clear(); R._volleyExtraQ.clear(); _queue.clear()
 	R.UNDO_ON = true; R.UNDO = null   # issue 1450: the game can take a move back (a scenario sets its own, below)
 	var start := {"campaign": R.jt(cfg.get("campaign")), "force": cfg.get("event_force"), "war": R.jt(cfg.get("event_war"))}
 	_alt = not R.js_false(cfg.get("alt"))   # JS cfg.alt!==false (type-safe: any other value, even a Dictionary, means alternating)
@@ -347,19 +346,18 @@ func take_events() -> Array:
 func _i_take_events() -> Array:
 	var raw: Array = R.events; R.events = []
 	if structured_events:
-		_last_structured_events.clear()
 		return raw
 	var legacy := []
 	for ev in raw:
-		if ev is Dictionary and R.STRUCTURED_EVENT_TYPES.has(ev.get("t")):
-			_last_structured_events.append(ev)
-		else:
+		if not (ev is Dictionary and R.STRUCTURED_EVENT_TYPES.has(ev.get("t"))):
 			legacy.append(ev)
 	return legacy
 func take_structured_events() -> Array:
 	_enter()
-	var out := _last_structured_events
-	_last_structured_events = []
+	var out: Array = []
+	if R != null:
+		out = R.structured_events_q
+		R.structured_events_q = []
 	_leave(false)
 	return out
 
@@ -564,7 +562,9 @@ func undo(id: String) -> bool:
 func _i_undo(id: String) -> bool:
 	var u = unit(id)
 	if phase != "player" or u == null or u["side"] != "player" or R.jt(R.B.get("busy")): return false
-	return R.undoMove(u)
+	var ok: bool = R.undoMove(u)
+	if ok: R.structured_events_q.clear()
+	return ok
 # Issue 2463: true when a person plays the player side (the battle scene sets it), so the rules leave the hand-over to
 # the scene's shared "nothing left" verdict instead of _done_raw. Off for bots, sims and the saved-results driver.
 var human_handoff := false
@@ -1386,7 +1386,7 @@ func _i_restore_round(bytes: PackedByteArray, size: int, fp: String) -> String:
 	R.RUN = S["run"]; R.B = S["B"]; R.ARENA = S["arena"]; R.CUT = S["cut"]; R.SOLID = S["solid"]; R.TERRAIN_META = S["tmeta"]; R.META = S["meta"]
 	R.end_cause = ""
 	R.UID = S["uid"]; R.AI_LEVEL = S["ai"]; R.rng.rng_s = int(S["rng"])
-	R.deferred = []; R.events.clear(); _last_structured_events.clear(); R._runfx = null; R._ob.clear()
+	R.deferred = []; R.events.clear(); R.structured_events_q.clear(); R._volleyExtraQ.clear(); R._runfx = null; R._ob.clear()
 	phase = str(S["phase"]); _queue = S["queue"]; _hexes = S["hexes"]; _alt = bool(S["alt"])
 	_c_order = S["c"][0]; _c_i = int(S["c"][1]); _c_g = int(S["c"][2]); _c_done = S["c"][3]
 	round_snap = bytes; round_snap_size = size; round_snap_round = int(R.B["round"]); round_snap_error = ""

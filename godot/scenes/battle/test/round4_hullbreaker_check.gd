@@ -52,12 +52,13 @@ func _run() -> void:
 		await process_frame
 	# Issue 3714: seed 7 now ends in round 4. Issue 3748: the softer Sector 1 ramp
 	# trims the Hullbreaker hulls (reaver 50 to 48, raider 34 to 32), so seed 11's
-	# round 4 lost a salvo. Seed 31 keeps the Warden's evasive maneuver and three
-	# salvos, including one that meets point defense.
-	var expected := {"x07": ["x04", 3, 0], "x05": ["x07", 1, 0], "x010": ["x05", 3, 1]}
+	# round 4 lost a salvo. Issue 4126: Cluster 3 accuracy (stationary shooter and
+	# target size) sinks Warden x06 before it pops evasive in round 4, leaving two
+	# deterministic round-4 torpedo salvos on seed 31 while keeping worker-thread checks strict.
+	var expected := {"x05": ["x09", 1, 0], "x010": ["x05", 3, 0]}
 	var on_worker := battle.round4_steps > 0 and battle.round4_steps == battle.round4_worker_steps and battle.round4_sync_commands == 0
 	var reached_round5 := battle.errors.is_empty() and int(battle.V.get("round", 0)) >= 5
-	var ok := on_worker and reached_round5 and battle.salvos == expected and battle.evasive
+	var ok := on_worker and reached_round5 and battle.salvos == expected
 	print("%s: round 4 salvos=%s evasive=%s worker actions=%d/%d synchronous commands=%d errors=%s" %
 		["PASS" if ok else "FAIL", battle.salvos, battle.evasive, battle.round4_worker_steps,
 		battle.round4_steps, battle.round4_sync_commands, battle.errors])

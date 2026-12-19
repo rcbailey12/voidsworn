@@ -188,7 +188,10 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `undo` | `unit, q, r, f, active` | Issue 1450: the ship's last move or turn was taken back; it now stands at `q, r` facing `f` (snap it there). `active` false: no ship is mid-activation any more. |
 | `end` | `result` | The battle is over. |
 
-Structured combat events (emitted by `rules.gd` onto `R.events`; set `api.structured_events = true` to receive them inline from `take_events()`, or call `api.take_structured_events()` to drain them separately without breaking legacy event consumers):
+Structured combat events (emitted by `rules.gd` via `emit_structured()` onto both `R.events` and an independent bounded queue `R.structured_events_q` capped at 512 entries):
+
+- Set `api.structured_events = true` to receive structured events inline from `take_events()` in emission order. When `structured_events` is `false` (default), `take_events()` omits them so legacy consumers stay unchanged.
+- Call `api.take_structured_events()` at any time (before or after `take_events()`) to drain `R.structured_events_q` independently without disturbing `take_events()` regardless of `structured_events`. The structured queue is cleared on `new_battle`, `restore_round`, and `undo`.
 
 | `t` | Fields | Meaning |
 |---|---|---|

@@ -52,22 +52,31 @@ var deferred: Array = []   # killUnit tails from queued deaths (JS: continuation
 var SQRT3 = JSM.words(0x3ffbb67a, 0xe8584caa)
 # Event stream for rendering (API.md). Emitted where the JS game calls its presentation hooks; never read by the rules.
 const STRUCTURED_EVENT_TYPES := ["heal", "shield_regen", "status_apply", "aoe_blast", "reflect", "self_burn", "death_save"]
+const MAX_STRUCTURED_EVENTS := 512
 var events: Array = []
+var structured_events_q: Array = []
 var events_on := true
 var _volleyExtraQ: Array = []
 func emit(e: Dictionary) -> void:
 	if events_on: events.append(e)
+func _push_structured(e: Dictionary) -> void:
+	if structured_events_q.size() >= MAX_STRUCTURED_EVENTS:
+		structured_events_q.pop_front()
+	structured_events_q.append(e)
 func emit_structured(e: Dictionary) -> void:
 	if not events_on: return
 	if _volleyDepth > 0:
 		_volleyExtraQ.append(e)
 	else:
 		events.append(e)
+		_push_structured(e)
 func _flush_volley_extra() -> void:
 	if _volleyExtraQ.is_empty(): return
 	var q := _volleyExtraQ; _volleyExtraQ = []
 	if events_on:
-		for ev in q: events.append(ev)
+		for ev in q:
+			events.append(ev)
+			_push_structured(ev)
 func _emit_heal(u, amt: float, source: String) -> void:
 	if amt > 0.0 and u is Dictionary and u.get("id") != null:
 		emit_structured({"t": "heal", "unit": u["id"], "amount": amt, "source": source, "hp": u["hp"], "maxHp": u["maxHp"]})
@@ -1596,6 +1605,7 @@ func playerStrength() -> float: return fleetPower()
 func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 	_runfx = null
 	_volleyExtraQ.clear()
+	structured_events_q.clear()
 	var word = cfg.get("seed")
 	if not (word is int or (word is float and is_finite(word) and word == floor(word))):
 		B = null
@@ -4381,7 +4391,8 @@ func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
 					if wiT >= 0 and treeExtraShot(u, wiT, t2, {"half": not rearT}):
 						if rearT: m3Fx(u, "salvoEnd", "the second torpedo strikes the stern at full damage")
 						treeFx(u, "salvoEnd", "the salvo has no end")   # Malek capstone 1
-		# Issue 4126 (#014): do not auto-reload inside fireWeapon; empty tubes auto-reload at turn start so no tube fires twice in one activation.
+		if rT and live.call() and not jt(opts.get("bonus")):
+			autoReloadTorpedoes(u)
 		return rT
 	if not jt(opts.get("intercept")) and u["side"] == "player" and not jt(u.get("isSq")):
 		var smF = treeSkill("smileCut")
@@ -6975,9 +6986,9 @@ func treeExtraShot(u, wi, t, opts) -> bool:   # H4: one weapon fired again, then
 	if B == null or u == null or t == null or jt(u.get("dead")) or jt(t.get("dead")): return false
 	var w = u["weapons"][wi] if wi >= 0 and wi < u["weapons"].size() else null
 	if w == null: return false
-	var keep = [w.get("fired"), w.get("cdLeft")]; w["fired"] = false; w["cdLeft"] = 0; var ok = false
+	var keep = [w.get("fired"), w.get("cdLeft"), u.get("postFire"), u.get("postMp")]; w["fired"] = false; w["cdLeft"] = 0; var ok = false
 	if canFire(u, w, t) or (opts != null and jt(opts.get("forceArc")) and treeArcLegal(u, w, t)) or (opts != null and jt(opts.get("forceRange")) and treeRangeLegal(u, w, t)): ok = fireWeapon(u, wi, t, (opts if opts != null else {}).merged({"bonus": true}))
-	w["fired"] = keep[0]; w["cdLeft"] = keep[1]
+	w["fired"] = keep[0]; w["cdLeft"] = keep[1]; u["postFire"] = keep[2]; u["postMp"] = keep[3]
 	return ok
 func treeSpit(u) -> bool:   # Voice T1b: a ship that did not fire can spit once from a live mount that can reach the target
 	var s = treeSkill("throatSpits")
@@ -7532,11 +7543,9 @@ func runCommand(side, c, tier) -> bool:
 					treeFx(u, "longCopy", "the long copy strikes")   # Ostrel capstone 2
 					if capM3("longCopy"): u["m3Deep"] = B["round"]; m3Fx(u, "longCopy", "unseen beyond range 3 until it fires"); flt(u, "Shrouded", "#9fe3ff", -24)   # issue 1650 Unseen Copy
 		for u in alive(side):
-			if unitDisarmed(u) or jt(u.get("braced")): continue
 			for w in u["weapons"]:
 				if w["k"] == "torp":
 					w["cdLeft"] = 0
-					w["fired"] = false
 		if treeSkill("preyName") != null and side == "player":
 			var e = treeChoice("enemy"); B["treePrey"] = ({"id": e["id"], "r": B["round"]} if e != null else null)
 			if e != null: treeFx(_treeFlag() if _treeFlag() != null else e, "preyName", "the prey is entered by name")
@@ -8348,7 +8357,7 @@ func canAbility(u) -> bool:
 	if ab == "reload":
 		if unitDisarmed(u): return false
 		for w in u["weapons"]:
-			if w["k"] == "torp" and not jt(w.get("off")) and not jt(w.get("fired")) and gt(w.get("cdLeft"), 0): return true
+			if w["k"] == "torp" and not jt(w.get("off")) and gt(w.get("cdLeft"), 0): return true
 		return false
 	if ab == "regrow": return u["hp"] < u["maxHp"]
 	if ab == "reclaim":
@@ -8645,13 +8654,13 @@ class AiThreatSource:
 class AiThreatArc:
 	var attacker: Dictionary
 	var distance: int
+	var cover_penalty: int
 	var guns: Array[AiThreatGun] = []
 	var weights := PackedFloat64Array()
 	var estimates := {}
 
 class AiThreatCell:
 	var arcs: Array[AiThreatArc] = []
-	var cover_penalty: int
 	var brace_factor: float
 	var storm: float
 	var guard_factor: float
@@ -8707,12 +8716,12 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 				arc = AiThreatArc.new()
 				arc.attacker = p
 				arc.distance = int(d)
+				arc.cover_penalty = _cover_penalty_vs(v, d)
 				cell.arcs.append(arc)
 			arc.guns.append(gun)
 			arc.weights.append(weight)
 	cell.storm = aiStormCost(v)   # issue 1160: the ion storm drain for this footprint
 	if not cell.arcs.is_empty():
-		cell.cover_penalty = _cover_penalty(v)
 		cell.brace_factor = braceMul(v)
 		cell.guard_factor = cmdTaken(v) * guardMul(v) * _pkg3aScreenMult(v)   # issue 4049 Package 3A: the same round 1 screen as applyHit and the forecasts
 	return cell
@@ -8744,7 +8753,7 @@ func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary
 			var damage_key := arc.distance * 2 + int(rear)
 			var swivel := jt(g(arc.attacker.get("fx"), "chaser"))   # issue 1653: Swivel Arc Mounts' damage depends on the bearing, so it keys by hex
 			if swivel: damage_key = ((hex.x + 512) * 1024 + hex.y + 512) * 64 + damage_key
-			var aim_key := Vector4i(hex.x, hex.y, motion, 1) if line_evade else Vector4i(arc.distance, cell.cover_penalty, motion, 0)
+			var aim_key := Vector4i(hex.x, hex.y, motion, 1) if line_evade else Vector4i(arc.distance, arc.cover_penalty, motion, 0)
 			if _fp2(v):   # R497 (sol review on PR 2508): a two-hex target's facing moves its bow, so the shared per-gun keys carry it
 				damage_key = damage_key * 8 + 1 + int(v["facing"])
 				aim_key.w += 2 * (1 + int(v["facing"]))
