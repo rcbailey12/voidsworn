@@ -1359,6 +1359,14 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	_check(rev_aft_min >= 20 and rev_fore_min >= 20,
 		"reversed-step narrow-waist buried end-caps open >= 20/25 (min aft=%d/25 fore=%d/25)" % [rev_aft_min, rev_fore_min])
 
+	# C4. Exact V-kink crease Z coordinate (at.z + zk * side.z) hits d.dot(side) == zk on _end_cap_break_x at 15 deg yaw, zk=1.0.
+	var ck_n := Vector3(cos(deg_to_rad(15.0)), 0.0, sin(deg_to_rad(15.0)))
+	var ck_side := Vector3(-ck_n.z, 0.0, ck_n.x)
+	var ck_z: float = 0.15 + 1.0 * ck_side.z
+	var ck_d := Vector3(DEATH._end_cap_break_x({"skew_end_cap": true, "at": Vector3(2.36, 0.0, 0.15), "n": ck_n, "side": ck_side, "k": 0.35, "zk": 1.0}, ck_z, 2.36), 0.0, ck_z) - Vector3(2.36, 0.0, 0.15)
+	_check(absf(ck_z - (Vector3(2.36, 0.0, 0.15) + 1.0 * ck_side).z) < 1e-6 and absf(ck_d.dot(ck_side) - 1.0) < 1e-5 and absf(ck_d.dot(ck_n)) < 1e-5,
+		"V-kink crease Z hits d.dot(side)==zk within 1e-5 at 15 deg yaw (dot=%.6f)" % ck_d.dot(ck_side))
+
 	# D. Real warm lance recut (fx.death("H8_cut_recut", "cut")) after finished bitten arrival precompute.
 	var h_lc := ROOT.hold(world, _build_destroyer_stepped_scene("mer_h8_lc", 0.01263), -1.0, 1.0)
 	h_lc.position = Vector3(0.0, 0.0, 40.0)

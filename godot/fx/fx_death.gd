@@ -6922,8 +6922,8 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 				x_hi = sx_s
 		var cz_s: float = float(br.get("cz", (br["at"] as Vector3).z))
 		var hw_s: float = float(br.get("hw", L * 0.25))
-		var side_z_s: float = maxf(absf((br["side"] as Vector3).z), 0.2)
-		var zk_z_s: float = clampf((br["at"] as Vector3).z + float(br.get("zk", 0.0)) / side_z_s, cz_s - hw_s, cz_s + hw_s)
+		var side_z_s: float = (br["side"] as Vector3).z
+		var zk_z_s: float = clampf((br["at"] as Vector3).z + float(br.get("zk", 0.0)) * side_z_s, cz_s - hw_s, cz_s + hw_s)
 		for gz_s: float in [cz_s - hw_s, cz_s, zk_z_s, cz_s + hw_s]:
 			var xs_s: float = _end_cap_break_x(br, gz_s, bx)
 			if xs_s < x_lo:
