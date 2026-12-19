@@ -4292,13 +4292,18 @@ void fragment() {
 			soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;
 		}
 	}
-	// Only authored open bays receive the extra reflected light. Meridian's
-	// mapped lens is the sole exception to its wreck blackout above.
-	if (stock_trim && open_f > 0.0 && (wound_v2 == 2 || wound_v2 == 4 || wound_v2 == 5)) {
+	// Only authored open bays receive the extra reflected light. Meridian open
+	// bays fold restrained cavity shadow fill and cool steel bounce into soft
+	// light so recessed rooms read clearly in shadow while bulkhead emission
+	// stays suppressed by directorate_wreck above (issue 4103).
+	if (stock_trim && open_f > 0.0 && (wound_v2 == 1 || wound_v2 == 2 || wound_v2 == 4 || wound_v2 == 5)) {
 		float falloff = 1.0 - smoothstep(0.08, 0.93, bay_depth);
 		vec3 fill = ALBEDO * cavity_light.x * AO;
 		float bounce = cavity_light.y * AO * AO;
-		if (wound_v2 == 2) {
+		if (wound_v2 == 1) {
+			fill *= structural ? 1.18 : 1.0;
+			bounce *= falloff * (structural ? 1.28 : 0.78);
+		} else if (wound_v2 == 2) {
 			bounce *= falloff * (1.0 - 0.72 * tear_char) * (structural ? 1.30 : 0.85);
 			fill *= 1.0 - 0.62 * tear_char;
 		} else if (wound_v2 == 5) {
