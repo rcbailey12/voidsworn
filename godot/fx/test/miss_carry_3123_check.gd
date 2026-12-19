@@ -214,6 +214,121 @@ func _check_range1_arc_clamping() -> void:
 			% [label, fac, arc, max_deg, max_horiz_deg, max_arc_deg])
 
 
+func _tapered_barge(fx, id: String, at: Vector3, faction: String, yaw := 0.0) -> Node3D:
+	# Realistic 12.4-unit-tall Battle-barge (34.6 x 12.4 x 13.5) tapered mesh proxy:
+	# combined AABB is 34.6 x 12.4 x 13.5, while the narrow dorsal citadel and tapered bow/stern
+	# leave open triangle-mesh clearance that AABB-only checks reject at range-1.
+	var node := Node3D.new()
+	root.add_child(node)
+	node.global_position = at
+	node.rotation.y = yaw
+	var specs := [
+		[Vector3(34.6, 2.8, 4.4), Vector3(0.0, 0.0, 0.0)],
+		[Vector3(24.0, 4.8, 10.0), Vector3(0.0, 0.0, 0.0)],
+		[Vector3(12.0, 12.4, 4.6), Vector3(-2.0, 0.0, 0.0)],
+		[Vector3(18.0, 3.8, 13.5), Vector3(0.0, 0.0, 0.0)],
+	]
+	var meshes: Array = []
+	for sp in specs:
+		var mi := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = sp[0]
+		mi.mesh = box
+		mi.position = sp[1]
+		node.add_child(mi)
+		meshes.append(mi)
+	fx.add_ship(id, node, {"meshes": meshes, "shielded": true, "faction": faction})
+	return node
+
+
+func _check_tall_battle_barge_mesh_fallback() -> void:
+	# Issue 4127 Round 2: realistic 12.4-unit-tall Battle-barge (34.6 x 12.4 x 13.5) tapered mesh proxy
+	# at ultra-close range-1 poses where AABB clearance fails and the fallback mesh scan must clear
+	# torpedoes (V16_37), Oath Lance (V17_37), broadsides, and Pulsar with 0 mesh crossings.
+	var cases := [
+		["sunward", "torp", "torp", "F", "V16_37 Torpedo"],
+		["sunward", "lance", "lance", "F", "V17_37 Oath Lance"],
+		["sunward", "battery", "hbattery", "P", "Broadside Battery"],
+		["glasswrights", "lance", "pulsar", "F", "Pulsar"],
+	]
+	var poses := [
+		{"name": "broadside_r1", "at": Vector3(0, 0, 0), "yaw": PI * 0.5, "from_pos": Vector3(-16.5, 0, 0)},
+		{"name": "angled_r1", "at": Vector3(0, 0, 0), "yaw": PI * 0.25, "from_pos": Vector3(-20.5, 0, 2.5)},
+		{"name": "bow_r1", "at": Vector3(0, 0, 0), "yaw": 0.0, "from_pos": Vector3(-26.0, 0, 1.5)},
+	]
+	for spec in cases:
+		var fac: String = spec[0]
+		var kind: String = spec[1]
+		var wid: String = spec[2]
+		var arc: String = spec[3]
+		var label: String = spec[4]
+		var mesh_crossings := 0
+		var arc_violations := 0
+		var backward := 0
+		var bad_burst := 0
+		var max_arc_deg := 0.0
+		for pose in poses:
+			var fx = FX.new()
+			root.add_child(fx)
+			fx.manual = true
+			fx.setup({"quality": "low"})
+			var a_yaw := -PI * 0.5 if arc == "P" else 0.0
+			var a_node := _ship(fx, "A", pose["from_pos"], fac, Vector3(14.5, 2.6, 4.2), a_yaw)
+			var t_node := _tapered_barge(fx, "BARGE", pose["at"], "hullbreakers", pose["yaw"])
+			var Aship = fx.ship("A")
+			var Tship = fx.ship("BARGE")
+			var to_c: Vector3 = Tship.to_world(Tship.hull.c)
+			var inv: Transform3D = Tship.xf().affine_inverse()
+			var bounds: AABB = Tship.hull.box
+			var arc_axis := Vector3.ZERO
+			if arc == "F":
+				arc_axis = Aship.dir_world(Vector3(1, 0, 0)).normalized()
+			elif arc == "P":
+				arc_axis = Aship.dir_world(Vector3(0, 0, 1)).normalized()
+				if arc_axis.dot((to_c - Aship.to_world(Aship.hull.c)).normalized()) < 0.0:
+					arc_axis = -arc_axis
+			for s_idx in 40:
+				fx.rng.seed = 6127 + s_idx * 53
+				var r: Dictionary = fx.volley("A", kind, "BARGE", {"weapon_id": wid, "arc": arc, "shots": [false], "hits": []})
+				var muzzles: Array = r.get("muzzles", [])
+				var points: Array = r.get("points", [])
+				if muzzles.is_empty() or points.is_empty():
+					arc_violations += 1
+					continue
+				var from_p: Vector3 = muzzles[0]["p"]
+				var end_p: Vector3 = points[0]
+				var nom: Vector3 = (to_c - from_p).normalized()
+				var ray: Vector3 = (end_p - from_p).normalized()
+				if not arc_axis.is_zero_approx():
+					var arc_deg := rad_to_deg(acos(clampf(ray.dot(arc_axis), -1.0, 1.0)))
+					max_arc_deg = maxf(max_arc_deg, arc_deg)
+					if arc_deg > 60.5:
+						arc_violations += 1
+				if ray.dot(nom) <= 0.0 or (end_p - from_p).dot(nom) <= 0.0:
+					backward += 1
+				var lf := inv * from_p
+				var ld := (inv.basis * ray).normalized()
+				if Tship.hull.tm != null and not Tship.hull.ray(lf, ld).is_empty():
+					mesh_crossings += 1
+			if kind == "torp":
+				var br: Dictionary = fx.volley("A", kind, "BARGE", {"weapon_id": wid, "arc": arc, "shots": [false], "hits": [], "burst": true})
+				var b_muz: Array = br.get("muzzles", [])
+				var b_pts: Array = br.get("points", [])
+				if not b_muz.is_empty() and not b_pts.is_empty():
+					var b_from: Vector3 = b_muz[0]["p"]
+					var b_pass: Vector3 = b_pts[0]
+					var b_nom := (to_c - b_from).normalized()
+					if (b_pass - b_from).dot(b_nom) <= 0.0 or bounds.has_point(inv * b_pass):
+						bad_burst += 1
+			fx.release()
+			fx.queue_free()
+			a_node.queue_free()
+			t_node.queue_free()
+		_check(mesh_crossings == 0 and arc_violations == 0 and backward == 0 and bad_burst == 0,
+			"%s vs 12.4-tall tapered Battle-barge: mesh_crossings=%d arc_violations=%d (maxArc=%.1f deg <= 60.5) backward=%d bad_burst=%d"
+			% [label, mesh_crossings, arc_violations, max_arc_deg, backward, bad_burst])
+
+
 func _check_point_blank_and_arc_edge() -> void:
 	# Issue 4127 Round 1 review regressions:
 	# 1. Muzzle inside target AABB at (-17, 0, 0) and (-19, 0, 0) must steer strictly forward (dot > 0.7), never 178 deg backward.
@@ -431,17 +546,20 @@ func _check_standalone_and_aoe_and_status() -> void:
 		_check(aoe_rows.size() == 6,
 			"aoe_blast logs all 6 invocations cleanly via ENCOUNTER_STATE hit_log (reduced=%s)" % str(reduced))
 
-		# Freed Object AND FxShip with freed root must cause zero SCRIPT ERROR and skip cleanly.
+		# Freed Object, plain Node3D (no "gone" property), AND FxShip with freed root must cause zero SCRIPT ERROR and skip cleanly.
 		var freed_obj := Node3D.new()
 		freed_obj.free()
+		var plain_node := Node3D.new()
+		root.add_child(plain_node)
 		var dead_root := _ship(fx, "DEAD_AOE", Vector3(20, 0, 20), "sunward", Vector3(12, 2, 3), 0.0, false)
 		var dead_ship = fx.ship("DEAD_AOE")
 		dead_root.free()
 		fx.dstate["hit_log"] = []
-		WEAP.aoe_blast(fx, origin_p, [freed_obj, dead_ship, Vector3(14.0, 0.0, 0.0)], "e_spread", "sunward")
+		WEAP.aoe_blast(fx, origin_p, [freed_obj, plain_node, dead_ship, Vector3(14.0, 0.0, 0.0)], "e_spread", "sunward")
 		var safe_rows: Array = (fx.dstate.get("hit_log", []) as Array).filter(func(e): return str(e.get("what", "")) == "aoe_blast")
 		_check(safe_rows.size() == 1 and int(safe_rows[0].get("targets", -1)) == 1,
-			"aoe_blast skips freed Object and ship wrapper with freed root cleanly (reduced=%s)" % str(reduced))
+			"aoe_blast skips freed Object, plain Node3D, and ship wrapper with freed root cleanly (reduced=%s)" % str(reduced))
+		plain_node.queue_free()
 
 		# 4. fx_status_tick regen and status_apply_cue helpers across factions.
 		# Unshielded factions (eclipse, chorus) MUST return false from shield_regen_pulse and emit ZERO shield FX.
@@ -502,6 +620,7 @@ func _run() -> void:
 	var pd := _miss("torp", "torp", {"pd": 2})
 	_check(not pd.any(func(e): return e["how"] in ["carry", "self_destruct", "near_miss_burst"]), "point defence intercepts keep their own end")
 	_check_range1_arc_clamping()
+	_check_tall_battle_barge_mesh_fallback()
 	_check_point_blank_and_arc_edge()
 	_check_standalone_and_aoe_and_status()
 	print("MISS_CARRY failures=%d" % failures)

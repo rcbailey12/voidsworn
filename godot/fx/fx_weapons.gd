@@ -678,6 +678,83 @@ static func _miss_clears_mesh(inv: Transform3D, hull, local_from: Vector3, ray_d
 	return hull.ray(local_from, local_d).is_empty()
 
 
+const _MESH_FALLBACK_SHALLOW: Array[Vector2] = [
+	Vector2(0.0, 0.0), Vector2(0.0, 2.0), Vector2(0.0, 5.0),
+	Vector2(6.0, 0.0), Vector2(6.0, 2.0), Vector2(6.0, 5.0),
+	Vector2(0.0, 10.0), Vector2(10.0, 0.0), Vector2(10.0, 2.0), Vector2(10.0, 5.0), Vector2(6.0, 10.0),
+	Vector2(0.0, 14.0), Vector2(14.0, 0.0), Vector2(14.0, 2.0), Vector2(10.0, 10.0), Vector2(14.0, 5.0),
+	Vector2(6.0, 14.0), Vector2(10.0, 14.0), Vector2(14.0, 10.0),
+	Vector2(18.0, 0.0), Vector2(18.0, 2.0), Vector2(18.0, 5.0), Vector2(14.0, 14.0), Vector2(18.0, 10.0),
+	Vector2(22.0, 0.0), Vector2(22.0, 2.0), Vector2(22.0, 5.0), Vector2(18.0, 14.0), Vector2(22.0, 10.0), Vector2(22.0, 14.0),
+]
+
+const _MESH_FALLBACK_STEEP: Array[Vector2] = [
+	Vector2(0.0, 18.0), Vector2(6.0, 18.0), Vector2(10.0, 18.0),
+	Vector2(0.0, 22.0), Vector2(6.0, 22.0), Vector2(14.0, 18.0), Vector2(10.0, 22.0),
+	Vector2(18.0, 18.0), Vector2(14.0, 22.0), Vector2(0.0, 28.0),
+	Vector2(18.0, 22.0), Vector2(22.0, 18.0), Vector2(6.0, 28.0), Vector2(10.0, 28.0),
+	Vector2(22.0, 22.0), Vector2(14.0, 28.0), Vector2(18.0, 28.0), Vector2(22.0, 28.0),
+	Vector2(0.0, 36.0), Vector2(6.0, 36.0), Vector2(10.0, 36.0), Vector2(14.0, 36.0), Vector2(18.0, 36.0), Vector2(22.0, 36.0),
+	Vector2(0.0, 44.0), Vector2(6.0, 44.0), Vector2(10.0, 44.0), Vector2(14.0, 44.0), Vector2(18.0, 44.0), Vector2(22.0, 44.0),
+]
+
+
+static func _miss_scan_mesh_fallback(inv: Transform3D, hull, local_from: Vector3,
+		forward: Vector3, side: Vector3, up: Vector3,
+		arc_axis: Vector3, arc_half: float, inward_sgn: float,
+		v_order: Array, vert_hard_cap: float) -> Vector3:
+	var yaw_signs: Array[float] = [inward_sgn, -inward_sgn]
+	if inward_sgn == 0.0:
+		yaw_signs = [1.0, -1.0]
+	var best_lo := Vector3.ZERO
+	var best_lo_dot := 0.0
+	for group in [_MESH_FALLBACK_SHALLOW, _MESH_FALLBACK_STEEP]:
+		for pair: Vector2 in group:
+			var y_rad := deg_to_rad(pair.x)
+			var p_rad := deg_to_rad(pair.y)
+			if p_rad > vert_hard_cap + 1e-4:
+				continue
+			var y_list: Array[float] = [0.0]
+			if pair.x > 0.0:
+				y_list = [yaw_signs[0] * y_rad, yaw_signs[1] * y_rad]
+			var p_list: Array[float] = [0.0]
+			if pair.y > 0.0:
+				p_list = []
+				for vsgn in v_order:
+					p_list.append(float(vsgn) * p_rad)
+			for y_try in y_list:
+				for p_try in p_list:
+					var cand := _ray_from_angles(forward, side, up, y_try, p_try)
+					var d_fwd := cand.dot(forward)
+					if d_fwd <= 0.0 or not _miss_in_arc(cand, arc_axis, arc_half):
+						continue
+					if _miss_clears_mesh(inv, hull, local_from, cand):
+						if d_fwd > 0.7:
+							return cand
+						if d_fwd > best_lo_dot:
+							best_lo = cand
+							best_lo_dot = d_fwd
+	if not best_lo.is_zero_approx():
+		return best_lo
+	# Extreme nose-to-nose fallback above 44 deg up to vert_hard_cap.
+	var cap_deg := rad_to_deg(vert_hard_cap)
+	for p_deg: float in [52.0, cap_deg]:
+		var p_rad := deg_to_rad(minf(p_deg, cap_deg))
+		for y_deg: float in [0.0, 6.0, 10.0, 14.0, 18.0, 22.0]:
+			var y_rad := deg_to_rad(y_deg)
+			var y_list: Array[float] = [0.0]
+			if y_deg > 0.0:
+				y_list = [yaw_signs[0] * y_rad, yaw_signs[1] * y_rad]
+			for y_try in y_list:
+				for vsgn in v_order:
+					var cand := _ray_from_angles(forward, side, up, y_try, float(vsgn) * p_rad)
+					if cand.dot(forward) > 0.0 \
+							and _miss_in_arc(cand, arc_axis, arc_half) \
+							and _miss_clears_mesh(inv, hull, local_from, cand):
+						return cand
+	return Vector3.ZERO
+
+
 static func _aabb_angular_bounds(frame: Transform3D, box: AABB, from: Vector3, forward: Vector3, side: Vector3, up: Vector3) -> Vector4:
 	var corners: Array[Vector3] = []
 	corners.resize(8)
@@ -781,35 +858,16 @@ static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Diction
 
 	# Point-blank case where muzzle sits inside (or touching) target AABB:
 	# never escape backward along the nearest face; steer strictly forward (dot > 0.7) over +Y or diagonally forward
-	# while honoring the firing arc and preferring mesh-clearing trajectories when exact rays are enabled (R466).
+	# while honoring the firing arc and scanning hull mesh clearance when muzzle is outside target center (R466).
 	if inside_box:
 		var chosen_in := Vector3.ZERO
-		if exact and Tg.hull.tm != null:
-			var pitch_steps := [deg_to_rad(20.0), deg_to_rad(26.0), deg_to_rad(32.0), deg_to_rad(38.0), deg_to_rad(42.0)]
-			var yaw_order: Array[float] = [0.0]
-			if inward_sgn != 0.0:
-				yaw_order.append(inward_sgn * deg_to_rad(8.0))
-				yaw_order.append(inward_sgn * deg_to_rad(14.0))
-				yaw_order.append(-inward_sgn * deg_to_rad(8.0))
-			else:
-				yaw_order.append(deg_to_rad(8.0))
-				yaw_order.append(-deg_to_rad(8.0))
-				yaw_order.append(deg_to_rad(14.0))
-				yaw_order.append(-deg_to_rad(14.0))
-			var v_signs: Array = [1.0, -1.0] if allow_under else [1.0]
-			for p_try: float in pitch_steps:
-				for y_try: float in yaw_order:
-					for vs: float in v_signs:
-						var cand := _clamp_to_arc(_ray_from_angles(forward, side, up, y_try, vs * p_try), arc_axis, arc_half)
-						if cand.dot(forward) <= 0.707 or not _miss_in_arc(cand, arc_axis, arc_half):
-							continue
-						if _miss_clears_mesh(inv, Tg.hull, local_from, cand):
-							chosen_in = cand
-							break
-					if not chosen_in.is_zero_approx():
-						break
-				if not chosen_in.is_zero_approx():
-					break
+		if range_to_plane >= 1e-4 and Tg.hull != null and Tg.hull.tm != null:
+			var v_signs_in: Array = [1.0, -1.0] if allow_under else [1.0]
+			var vert_hard_in := minf(arc_half - deg_to_rad(0.15), deg_to_rad(60.2)) if arc_half < PI - 0.01 else deg_to_rad(60.2)
+			chosen_in = _miss_scan_mesh_fallback(inv, Tg.hull, local_from, forward, side, up,
+				arc_axis, arc_half, inward_sgn, v_signs_in, vert_hard_in)
+			if not chosen_in.is_zero_approx() and chosen_in.dot(forward) <= 0.707:
+				chosen_in = Vector3.ZERO
 		if chosen_in.is_zero_approx():
 			var base_pitch: float = deg_to_rad(28.0) + float(fx.rng.randf_range(-0.03, 0.03))
 			chosen_in = _clamp_to_arc(_ray_from_angles(forward, side, up, 0.0, base_pitch), arc_axis, arc_half)
@@ -1014,27 +1072,13 @@ static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Diction
 				if not ray_dir.is_zero_approx():
 					break
 
-		# If exact AABB box was taller than vert_hard_cap (e.g. tapered real hull at ultra-close range),
-		# check if an in-plane vertical skim clears the actual hull triangle mesh cleanly (exact rays only, R466).
-		if ray_dir.is_zero_approx() and exact and Tg.hull.tm != null:
-			var scan_pitches := [deg_to_rad(24.0), deg_to_rad(30.0), deg_to_rad(36.0), deg_to_rad(42.0), deg_to_rad(50.0), vert_hard_cap]
-			for p_try in scan_pitches:
-				for vsgn in v_order2:
-					var yaw_tries2: Array[float] = [0.0]
-					if inward_sgn != 0.0:
-						for in_deg in [4.0, 8.0, 12.0, 14.0]:
-							yaw_tries2.append(inward_sgn * deg_to_rad(in_deg))
-					for y_try in yaw_tries2:
-						var cand := _ray_from_angles(forward, side, up, y_try, vsgn * p_try)
-						if cand.dot(forward) > 0.0 \
-								and _miss_in_arc(cand, arc_axis, arc_half) \
-								and _miss_clears_mesh(inv, Tg.hull, local_from, cand):
-							ray_dir = cand
-							break
-					if not ray_dir.is_zero_approx():
-						break
-				if not ray_dir.is_zero_approx():
-					break
+		# If AABB clearance failed on any weapon (e.g. tapered tall Battle-barge / Tomb-ark hull at ultra-close range),
+		# scan ordered (yaw, pitch) pairs against the actual hull triangle mesh, starting from tightest total bend outward:
+		# shallow pitches (0-14 deg) across +/-yaw up to 22 deg first, then steeper vertical pitches (18-44 deg and vert_hard_cap).
+		# Routine volleys clear the AABB above and never reach this fallback (R466).
+		if ray_dir.is_zero_approx() and Tg.hull != null and Tg.hull.tm != null:
+			ray_dir = _miss_scan_mesh_fallback(inv, Tg.hull, local_from, forward, side, up,
+				arc_axis, arc_half, inward_sgn, v_order2, vert_hard_cap)
 
 		# Ultimate mathematical fallback (wall fills entire 60.5 deg arc): clean dorsal skim strictly inside arc_half.
 		if ray_dir.is_zero_approx():
@@ -4459,7 +4503,7 @@ static func _resolve_aoe_point(item: Variant) -> Vector3:
 		var p: Variant = (item as Dictionary).get("p")
 		return p if typeof(p) == TYPE_VECTOR3 else Vector3.INF
 	if is_instance_valid(item) and item is Object:
-		if bool(item.get("gone")):
+		if _truthy(item.get("gone")):
 			return Vector3.INF
 		var ship_root: Variant = item.get("root")
 		if not is_instance_valid(ship_root):
