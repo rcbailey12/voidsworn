@@ -2524,32 +2524,38 @@ func _runner() -> void:
 	busy = true
 	var g := _gen
 	while true:
-		if _stale(g):
+		if _stale(g) or quitting or not is_inside_tree():
 			return
 		if _show_rules_halt():
 			busy = false
 			return
-		while (hold or get_tree().paused) and not _rules_halt_shown and not _stale(g) and not quitting:
+		while not _stale(g) and not quitting and is_inside_tree() and get_tree() != null and not _rules_halt_shown and (hold or get_tree().paused):
 			await get_tree().process_frame
-		if _stale(g) or quitting:
+			if _stale(g) or quitting or not is_inside_tree():
+				return
+		if _stale(g) or quitting or not is_inside_tree():
 			return
 		if _rules_halt_shown:
 			busy = false
 			return
 		if batches.is_empty():
 			if api.phase == "enemy" and not ended:
-				while (_threat_busy or get_tree().paused) and not _stale(g) and not quitting:
+				while not _stale(g) and not quitting and is_inside_tree() and get_tree() != null and (_threat_busy or get_tree().paused):
 					if _threat_busy:
 						_worker_owns_rules()
 					await get_tree().process_frame
-				if _stale(g) or quitting:
+					if _stale(g) or quitting or not is_inside_tree():
+						return
+				if _stale(g) or quitting or not is_inside_tree():
 					return
 				var b = await _think()
-				if _stale(g) or quitting:
+				if _stale(g) or quitting or not is_inside_tree():
 					return
-				while not _stale(g) and not quitting and get_tree().paused:
+				while not _stale(g) and not quitting and is_inside_tree() and get_tree() != null and get_tree().paused:
 					await get_tree().process_frame
-				if _stale(g) or quitting:
+					if _stale(g) or quitting or not is_inside_tree():
+						return
+				if _stale(g) or quitting or not is_inside_tree():
 					return
 				if b != null:
 					batches.append(b)
@@ -3135,19 +3141,21 @@ func _await_fx(at: float, settled := Callable()) -> bool:
 	var limit_ms := ceili((maxf(at - float(effects.now), 0.0) + FX_WAIT_GRACE_S) * 1000.0)
 	var elapsed_ms := 0
 	var prev_ms := Time.get_ticks_msec()
-	while not _stale(gen) and is_instance_valid(effects) and gfx == effects:
+	while not _stale(gen) and not quitting and is_inside_tree() and is_instance_valid(effects) and gfx == effects:
 		var now_ms := Time.get_ticks_msec()
 		var tree := get_tree()
-		if tree != null and not tree.paused:
+		if tree == null:
+			return false
+		if not tree.paused:
 			elapsed_ms += maxi(0, now_ms - prev_ms)
 		prev_ms = now_ms
 		if float(effects.now) >= at and (not settled.is_valid() or bool(settled.call())):
 			return true
 		if elapsed_ms >= limit_ms:
 			break
-		if tree == null:
-			break
 		await tree.process_frame
+		if _stale(gen) or quitting or not is_inside_tree():
+			return false
 	return false
 
 
@@ -5911,19 +5919,29 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 	var ready_at := 0.0
 	var next_at := 0.0
 	for i in group.size():
+		if _stale(gen) or quitting or not is_inside_tree():
+			return
 		if i > 0:
 			# A late frame can shorten the next gap, but cannot start two tells on the same frame.
 			var at := maxf(i * stagger, next_at)
-			while true:
-				await get_tree().process_frame
-				if _stale(gen):
+			while not _stale(gen) and not quitting and is_inside_tree():
+				var wait_tree := get_tree()
+				if wait_tree == null:
+					return
+				await wait_tree.process_frame
+				if _stale(gen) or quitting or not is_inside_tree():
+					return
+				var tree := get_tree()
+				if tree == null:
 					return
 				var now_us := Time.get_ticks_usec()
-				if not get_tree().paused:
+				if not tree.paused:
 					group_t += float(maxi(0, now_us - prev_us)) / 1000000.0
 				prev_us = now_us
-				if not get_tree().paused and group_t >= at:
+				if not tree.paused and group_t >= at:
 					break
+			if _stale(gen) or quitting or not is_inside_tree():
+				return
 		var e := group[i]
 		var id: String = e["unit"]
 		ids.append(id)
@@ -5932,7 +5950,12 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 		_deaths_left = maxi(_deaths_left - 1, 0)
 		var slow := id == focus_id and (not cined or hold_n == _kill_hold_n)
 		var launch_us := Time.get_ticks_usec()
-		if not get_tree().paused:
+		if _stale(gen) or quitting or not is_inside_tree():
+			return
+		var launch_tree := get_tree()
+		if launch_tree == null:
+			return
+		if not launch_tree.paused:
 			group_t += float(maxi(0, launch_us - prev_us)) / 1000000.0
 		prev_us = launch_us
 		next_at = group_t + minf(DEATH_MIN_STAGGER_S, stagger)
@@ -5944,14 +5967,19 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 			_kill_hold(focus_id, ids)
 		else:
 			_kill_hold()
-	while not _stale(gen):
+	while not _stale(gen) and not quitting and is_inside_tree():
+		var tree := get_tree()
+		if tree == null:
+			return
 		var now_us := Time.get_ticks_usec()
-		if not get_tree().paused:
+		if not tree.paused:
 			group_t += float(maxi(0, now_us - prev_us)) / 1000000.0
 		prev_us = now_us
-		if not get_tree().paused and group_t >= ready_at and not (cined and _kill_cut_holding()):
+		if not tree.paused and group_t >= ready_at and not (cined and _kill_cut_holding()):
 			break
-		await get_tree().process_frame
+		await tree.process_frame
+		if _stale(gen) or quitting or not is_inside_tree():
+			return
 
 
 func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
@@ -6187,14 +6215,22 @@ func _end_sound_after_explosion(win: bool, gen: int) -> void:
 	# The fracture worker or FX clock may never report a split. The result sound still gets its turn.
 	var elapsed_ms := 0
 	var prev_ms := Time.get_ticks_msec()
-	while not _stale(gen) and elapsed_ms < FINAL_EXPLOSION_WAIT_MS and _final_explosion_pending():
-		await get_tree().process_frame
-		if _stale(gen):
+	while not _stale(gen) and not quitting and is_inside_tree() and elapsed_ms < FINAL_EXPLOSION_WAIT_MS and _final_explosion_pending():
+		var wait_tree := get_tree()
+		if wait_tree == null:
+			return
+		await wait_tree.process_frame
+		if _stale(gen) or quitting or not is_inside_tree():
+			return
+		var tree := get_tree()
+		if tree == null:
 			return
 		var now_ms := Time.get_ticks_msec()
-		if not get_tree().paused:
+		if not tree.paused:
 			elapsed_ms += maxi(0, now_ms - prev_ms)
 		prev_ms = now_ms
+	if _stale(gen) or quitting or not is_inside_tree():
+		return
 	_play_result_sound(win, gen)
 
 
@@ -9266,12 +9302,18 @@ func _wings_together(evs: Array, i: int, pre: Dictionary) -> void:
 	wings_together.emit(ids.size())
 	var elapsed_ms := 0
 	var prev_ms := Time.get_ticks_msec()
-	while elapsed_ms < 12000:
-		await get_tree().process_frame
-		if _stale(gen):
+	while not _stale(gen) and not quitting and is_inside_tree() and elapsed_ms < 12000:
+		var wait_tree := get_tree()
+		if wait_tree == null:
+			return
+		await wait_tree.process_frame
+		if _stale(gen) or quitting or not is_inside_tree():
+			return
+		var tree := get_tree()
+		if tree == null:
 			return
 		var now_ms := Time.get_ticks_msec()
-		if not get_tree().paused:
+		if not tree.paused:
 			elapsed_ms += maxi(0, now_ms - prev_ms)
 		prev_ms = now_ms
 		var any := false

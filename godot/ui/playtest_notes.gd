@@ -343,8 +343,9 @@ func _write_note_files(session_dir: String, candidate_index: int, tags: Array[St
 		if DirAccess.dir_exists_absolute(png_path):
 			return {"ok": false, "error": "cannot write %s (path is a directory)" % png_name, "record": {}}
 		var use_footer := _pending_image.get_height() < 160
-		var save_err := Provenance.save_png(_pending_image, png_path, Provenance.capture_stage(), use_footer)
+		var save_err := Provenance.save_png(_pending_image, png_path, Provenance.capture_stage(), use_footer, false)
 		if save_err != OK:
+			_cleanup_failed_note_artifacts(png_path, "")
 			return {"ok": false, "error": "could not save screenshot %s (err %d)" % [png_name, save_err], "record": {}}
 		screenshot_file = png_name
 		wrote_png = true
@@ -377,13 +378,13 @@ func _write_note_files(session_dir: String, candidate_index: int, tags: Array[St
 
 
 static func _cleanup_failed_note_artifacts(png_path: String, json_path: String) -> void:
-	if not json_path.is_empty() and FileAccess.file_exists(json_path):
+	if not json_path.is_empty() and FileAccess.file_exists(json_path) and not DirAccess.dir_exists_absolute(json_path):
 		DirAccess.remove_absolute(json_path)
 	if not png_path.is_empty():
-		if FileAccess.file_exists(png_path):
+		if FileAccess.file_exists(png_path) and not DirAccess.dir_exists_absolute(png_path):
 			DirAccess.remove_absolute(png_path)
 		var sidecar := png_path + ".provenance.json"
-		if FileAccess.file_exists(sidecar):
+		if FileAccess.file_exists(sidecar) and not DirAccess.dir_exists_absolute(sidecar):
 			DirAccess.remove_absolute(sidecar)
 
 

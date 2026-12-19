@@ -592,6 +592,52 @@ func _check_battle_pause_safety() -> void:
 		"battle._await_fx() exits immediately when battle retires while paused")
 	paused = false
 
+	# 6. Astra B2 / Opus N2: removing a paused Battle node directly from SceneTree while _runner()
+	# pause loops are active must exit cleanly with zero null get_tree() script errors.
+	var b_rem1 := PauseTestBattle.new()
+	b_rem1.name = "PauseRemoveBattleLoop1"
+	var rem_api1 := MockEnemyApi.new()
+	b_rem1.api = rem_api1
+	root.add_child(b_rem1)
+	await _frames(1)
+	paused = true
+	var rem1_done := [false]
+	var run_rem1 := func() -> void:
+		await b_rem1._runner()
+		rem1_done[0] = true
+	run_rem1.call()
+	await _frames(2)
+	root.remove_child(b_rem1)
+	await _frames(3)
+	check(bool(rem1_done[0]) and not b_rem1.is_inside_tree() and rem_api1.steps == 0,
+		"removing paused Battle node while _runner() hold/pause loop is active exits cleanly without null get_tree() error")
+	paused = false
+	b_rem1.free()
+
+	var b_rem2 := PauseTestBattle.new()
+	b_rem2.name = "PauseRemoveBattleLoop2"
+	var rem_api2 := MockEnemyApi.new()
+	b_rem2.api = rem_api2
+	b_rem2._threat_busy = true
+	root.add_child(b_rem2)
+	await _frames(1)
+	paused = false
+	var rem2_done := [false]
+	var run_rem2 := func() -> void:
+		await b_rem2._runner()
+		rem2_done[0] = true
+	run_rem2.call()
+	await _frames(1)
+	paused = true
+	b_rem2._threat_busy = false
+	await _frames(2)
+	root.remove_child(b_rem2)
+	await _frames(3)
+	check(bool(rem2_done[0]) and not b_rem2.is_inside_tree() and rem_api2.steps == 0,
+		"removing paused Battle node while _runner() enemy pause loop is active exits cleanly without null get_tree() error")
+	paused = false
+	b_rem2.free()
+
 	notes.queue_free()
 	b.queue_free()
 	await _frames(2)
@@ -845,9 +891,76 @@ func _check_io_error_recovery() -> void:
 	check(bool(res_md_ok.get("ok", false)) and not notes_md_test.is_modal_open() and notes_md_test.get_note_count() == 1,
 		"retry after clearing notes.md obstacle succeeds cleanly")
 
+	# 4. Astra B1 / Opus N1: provenance sidecar collision must NOT quit Godot, must clean up any partial PNG,
+	# keep modal open with draft/tags/_pending_image intact and inline error visible, and allow clean retry.
+	var notes_prov_test := PlaytestNotes.new()
+	notes_prov_test.name = "PlaytestNotesProvErr"
+	root.add_child(notes_prov_test)
+	await _frames(1)
+	var prov_color := Color(0.7, 0.25, 0.6, 1.0)
+	notes_prov_test.capture_image_override = func() -> Image:
+		var img := Image.create(320, 240, false, Image.FORMAT_RGBA8)
+		img.fill(prov_color)
+		return img
+	var prov_sess := io_base.path_join("prov_collision_sess")
+	DirAccess.make_dir_recursive_absolute(prov_sess)
+	notes_prov_test._notes_root = io_base
+	notes_prov_test._session_name = "prov_collision_sess"
+	notes_prov_test._session_dir = prov_sess
+	var prov_png_path := prov_sess.path_join("note_001.png")
+	var collide_prov := prov_png_path + ".provenance.json"
+	DirAccess.make_dir_recursive_absolute(collide_prov)
+
+	notes_prov_test.open_note()
+	await _frames(2)
+	notes_prov_test.get_text_edit().text = "Retry after provenance sidecar collision"
+	notes_prov_test.get_tag_button("Visual").button_pressed = true
+	var res_prov_fail := notes_prov_test.save_note()
+	await _frames(1)
+	var prov_err_lbl := notes_prov_test.get_error_label()
+	check(not bool(res_prov_fail.get("ok", true)) and not str(res_prov_fail.get("error", "")).is_empty(),
+		"provenance sidecar failure returns ok=false with error without exiting Godot")
+	check(not FileAccess.file_exists(prov_png_path) and not FileAccess.file_exists(prov_sess.path_join("note_001.json"))
+		and not FileAccess.file_exists(prov_sess.path_join("notes.md")) and DirAccess.dir_exists_absolute(collide_prov),
+		"provenance sidecar failure cleans up stray note_001.png without deleting colliding directory")
+	check(notes_prov_test.is_modal_open() and notes_prov_test.get_note_count() == 0
+		and notes_prov_test.get_text_edit().text == "Retry after provenance sidecar collision"
+		and notes_prov_test.get_tag_button("Visual").button_pressed
+		and notes_prov_test._pending_image != null and not notes_prov_test._pending_image.is_empty(),
+		"provenance sidecar failure keeps modal open with draft, tags and pending image intact")
+	check(prov_err_lbl != null and prov_err_lbl.visible and notes_prov_test.get_error_text().contains("Could not save note"),
+		"provenance sidecar failure displays inline error inside modal")
+
+	DirAccess.remove_absolute(collide_prov)
+	var res_prov_ok := notes_prov_test.save_note()
+	await _frames(2)
+	check(bool(res_prov_ok.get("ok", false)) and not notes_prov_test.is_modal_open() and notes_prov_test.get_note_count() == 1,
+		"retry after removing colliding .provenance.json directory succeeds cleanly")
+	var retried_img := Image.load_from_file(prov_png_path)
+	var retried_prov = JSON.parse_string(FileAccess.get_file_as_string(collide_prov))
+	var retried_json = JSON.parse_string(FileAccess.get_file_as_string(prov_sess.path_join("note_001.json")))
+	var retried_md := FileAccess.get_file_as_string(prov_sess.path_join("notes.md"))
+	check(retried_img != null and retried_img.get_width() == 320 and retried_img.get_height() == 240,
+		"retry after provenance failure writes valid 320x240 note_001.png")
+	check(retried_prov is Dictionary and int(retried_prov.get("schema", 0)) == 1 and retried_prov.get("picture_name") == "note_001.png",
+		"retry after provenance failure writes valid note_001.png.provenance.json")
+	check(retried_json is Dictionary and retried_json.get("id") == "note_001" and retried_json.get("screenshot") == "note_001.png"
+		and retried_json.get("text") == "Retry after provenance sidecar collision" and retried_json.get("tags") == ["Visual"],
+		"retry after provenance failure writes valid note_001.json with preserved draft and tags")
+	check(retried_md.contains("note_001") and retried_md.contains("![note_001](note_001.png)")
+		and retried_md.contains("Retry after provenance sidecar collision"),
+		"retry after provenance failure writes valid notes.md entry")
+
+	var bad_stage_img := Image.create(320, 240, false, Image.FORMAT_RGBA8)
+	var bad_stage_path := prov_sess.path_join("bad_stage.png")
+	var bad_stage_err := Provenance.save_png(bad_stage_img, bad_stage_path, "invalid stage", false, false)
+	check(bad_stage_err != OK and not FileAccess.file_exists(bad_stage_path),
+		"non-fatal provenance save_png returns non-OK on invalid stage without exiting Godot")
+
 	OS.set_environment("PLAYTEST_NOTES_DIR", saved_env)
 	notes.queue_free()
 	notes_md_test.queue_free()
+	notes_prov_test.queue_free()
 	await _frames(2)
 
 
