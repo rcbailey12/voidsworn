@@ -417,6 +417,13 @@ func _run() -> void:
 			if i in a0:
 				overlap = true
 		_check(not overlap, "the second pick takes only the guns still free")
+		# Issue 4128: closing pinned target A with X records _plan_step(), so Backspace restores A without dropping B.
+		b._on_action("close_target", picks[0])
+		_check(b.aims.size() == 1 and not b._aimed(picks[0]) and b._aimed(picks[1]),
+			"closing pinned target A with X drops only A and keeps B aimed")
+		b._on_key(KEY_BACKSPACE)
+		_check(b.aims.size() == 2 and b._aimed(picks[0]) and b._aimed(picks[1]),
+			"Backspace after closing target A with X restores A without dropping B")
 	_check(_rules() == before, "planning and aiming changed nothing in the rules")
 	var c: Dictionary = b._card_info()
 	var go := ""

@@ -1248,7 +1248,10 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			tip += "\n" + pick + (" again for all guns." if active else " to aim this gun alone.")
 		# The row's lift sits between the hairline rules, a little wider than the words.
 		var row_r := Rect2(x - px(6), y + px(2), w + px(12), step - px(4))
-		var hi := _hit(row_r, "arm" if mine and not is_flak else "", wi, tip)
+		var row_act := ""
+		if mine and not is_flak:
+			row_act = "toggle_weapon" if (in_volley or excluded) else "arm"
+		var hi := _hit(row_r, row_act, wi, tip)
 		if not is_flak:
 			hits[hi]["wrow"] = wi
 		_panel(row_r, "row_active" if active else "row", active, hi)
@@ -1614,7 +1617,8 @@ static func fit_action(label: String, room: float, font: Font, scale_k: float) -
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
 		if ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px(fs, scale_k)).x) <= floorf(room):
 			return {"t": label, "fs": float(fs)}
-	if label.begins_with("FIRE THE ") or (label.begins_with("FIRE ") and label != "FIRE 1 GUN" and not label.ends_with(" GUNS")):
+	var upper := label.to_upper()
+	if upper.begins_with("FIRE THE ") or (upper.begins_with("FIRE ") and upper != "FIRE 1 GUN" and not upper.ends_with(" GUNS")):
 		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}
 	return {"t": label, "fs": ACTION_FS_MIN}
 

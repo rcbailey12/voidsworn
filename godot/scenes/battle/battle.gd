@@ -8392,9 +8392,12 @@ func _on_battle_action(action: StringName) -> void:
 	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
 		return   # a targeting prompt cannot queue the underlying plan
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_board", &"vs_ability"]:
-		# Keep the handover guard at keypress time, so an early End ship never fires right after the worker.
-		if action == &"vs_end_ship" and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
-			return
+		# Keep the handover guard and open-plan guard at keypress time, so an early or blocked End ship never queues or replays.
+		if action == &"vs_end_ship":
+			if Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
+				return
+			if _space_blocked_by_open_plan():
+				return
 		if _queue_threat_input(_on_battle_action.bind(action)):
 			return
 	match action:
@@ -8564,7 +8567,8 @@ func _rotate(d: int) -> void:
 	# commit, which turns the ship with the rules' own rotate (as Q/E always did: a skill's free turn and a free pivot are
 	# spent there, not here), then fires.
 	var own: String = board.key(u["q"], u["r"])
-	var hk0: String = board.key(hover.x, hover.y)
+	var hover_locked := _move_hover_locked()
+	var hk0: String = "" if hover_locked else board.key(hover.x, hover.y)
 	if _usable(u) and atk == null and ((plan != null and plan.has("rot")) or (plan == null and not (reach_alt.has(hk0) and hk0 != own))):
 		var rot: int = (int(plan["rot"]) if plan != null else 0) + d
 		if rot > 3: rot -= 6
@@ -8589,8 +8593,8 @@ func _rotate(d: int) -> void:
 		_aims_check()
 		_refresh_ui()
 		return
-	var hk: String = board.key(hover.x, hover.y)
-	if reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
+	var hk: String = "" if hover_locked else board.key(hover.x, hover.y)
+	if not hover_locked and reach_alt.has(hk) and hk != board.key(u["q"], u["r"]):
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_overlay()
@@ -8686,20 +8690,29 @@ func _active_id() -> String:
 	return ""
 
 
+# Issue 4128 (#009): Space must never silently skip the ship's turn while a plan, fire confirm or targeting mode is open.
+func _space_blocked_by_open_plan() -> bool:
+	if _sync_input_state() == InputState.IDLE:
+		return false
+	if sfx != null:
+		sfx.play("ui_cancel")
+	if input_state == InputState.MODE_TARGETING:
+		hud.toast("Cancel targeting [Esc / Right-click] first.")
+	else:
+		hud.toast("Confirm [%s] or Cancel [Esc / Right-click] first." % KeyBindings.key_label(&"vs_confirm"))
+	return true
+
+
 # End ship (Space, the card's button, the top bar): the ship that is up stops (it holds position if it did nothing)
 func _end_ship(how: String) -> void:
+	if how == "space" and _space_blocked_by_open_plan():
+		return
 	if _queue_threat_input(_end_ship.bind(how)):
 		return
 	if not _can_act():
 		return
-	# Issue 4128 (#009): Space must never silently skip the ship's turn while a plan, fire confirm or targeting mode is open.
-	if how == "space" and _sync_input_state() != InputState.IDLE:
-		if sfx != null:
-			sfx.play("ui_cancel")
-		if input_state == InputState.MODE_TARGETING:
-			hud.toast("Cancel targeting [Esc / Right-click] first.")
-		else:
-			hud.toast("Confirm [%s] or Cancel [Esc / Right-click] first." % KeyBindings.key_label(&"vs_confirm"))
+	# Issue 4128 (#009): retain replay guard in case a queued End ship resumes after a plan or targeting mode opens.
+	if how == "space" and _space_blocked_by_open_plan():
 		return
 	var active := _active_id()
 	var id := sel
@@ -10060,6 +10073,7 @@ func _on_action(name: String, arg) -> void:
 			var cid := str(arg)
 			if cid != "" and ((atk != null and target == cid) or _aimed(cid)):
 				# Issue 4128: closing an aimed target card drops its aim instead of leaving an invisible armed shot behind.
+				_plan_step()
 				if atk != null and target == cid:
 					atk = null
 					target = ""

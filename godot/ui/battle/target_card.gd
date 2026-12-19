@@ -434,6 +434,8 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 	all_avoid.append(keep)
 	if keep_spot.has_area():
 		all_avoid.append(keep_spot)
+	if dock_orders_rect.has_area():
+		all_avoid.append(dock_orders_rect)
 	var expanded: Array[Vector2] = candidates.duplicate()
 	# Always generate candidates snapped directly clear of every blocker and keepout (handles stacked blockers like shelf + floating log).
 	for b: Rect2 in all_avoid:
@@ -468,6 +470,9 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 		hard.append(ship_box)
 	if keep_spot.has_area():
 		hard.append(keep_spot)
+	# Issue 4128 (#007): the single Fire CTA lives in dock_orders_rect; never cover it in undocked fallback.
+	if dock_orders_rect.has_area():
+		hard.append(dock_orders_rect)
 	var best_pos := Vector2.ZERO
 	var best_cost := INF
 	var least_pos := Vector2.ZERO

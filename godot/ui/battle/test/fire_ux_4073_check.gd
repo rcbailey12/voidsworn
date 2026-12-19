@@ -1,19 +1,19 @@
 extends SceneTree
-## Issue 4073 (Ryan's Playtest 4, Dec 17 2026: he could not find how to fire in planning without calling a shot): headless
-## check for the battle planning fire UX.
-##   1. Target Card Fire button: it shows only while the pinned ship is aimed, with the commit's verb (FIRE, FIRE 2 GUNS,
-##      MOVE AND FIRE, TURN AND FIRE, BURN AND FIRE) and its Enter keycap on the deck's ember go button, under every other row,
-##      inside the card, with no overlap, the 17 px floor and 4.5:1 at UI scale 0.9 to 1.3; a press sends the battle's
-##      "confirm"; a friendly or un-aimed card has none. The quiet called-shot cue shows while no section is called (none
-##      once one is) and PROW / MID / ENG stay clickable. The pinned card still fits the screen beside the deck.
-##   2. The deck's commit names its own verb with its Enter keycap (MOVE HERE, TURN HERE, FIRE THE <GUN>, FIRE 2 GUNS,
+## Issue 4073 (Ryan's Playtest 4, Dec 17 2026: he could not find how to fire in planning without calling a shot)
+## and Issue 4128 (consolidated single Fire CTA in the Orders deck): headless check for the battle planning fire UX.
+##   1. Target Card (pinned): never renders a duplicate floating Fire button (the single Fire CTA lives in the Orders deck);
+##      tracks has_fire_plan() while aimed, keeps the quiet called-shot cue while no section is called (none once one is),
+##      keeps PROW / MID / ENG and bearing weapon toggle rows clickable, keeps the 17 px floor and 4.5:1 at UI scale 0.9 to
+##      1.3, and fits the screen clear of the deck and its ship.
+##   2. The deck's commit names its own verb with its Enter keycap (MOVE HERE, TURN HERE, FIRE <GUN>, FIRE 2 GUNS,
 ##      MOVE AND FIRE, TURN AND FIRE, BURN AND FIRE, RAM), never CONFIRM PLAN, on H8-1 and H8-5 at UI scales from 0.9 to 1.3.
 ##   3. The armed-gun prompt shows over an open plan on both decks with no overlap, its All guns key arms every gun again,
 ##      and it replaces the Teaching tips how-to.
 ##   4. Live battle.tscn: an un-aimed pinned enemy unpins on its second click; a Burn and fire target's card says BURN AND
-##      FIRE; the armed prompt shows over a planned move without Teaching tips; a first click aims and pins with a Fire
-##      button and no rules change; the second click on the aimed ship fires; the hover verbs and the Firing card tell the
-##      truth.
+##      FIRE; the armed prompt shows over a planned move without Teaching tips; a first click aims and pins with no rules
+##      change; the second click on the aimed ship fires; the hover verbs and the Firing card tell the truth; plus Track 1C
+##      regressions (Space guard including busy threat worker, hover lock, Q/E hover_pick lock, RMB cancel, deck weapon toggle,
+##      FSM mode isolation, ShipPlate suppression, float dedup).
 ## Run: godot --headless --path godot --script res://ui/battle/test/fire_ux_4073_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -761,8 +761,20 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 			and b.hud.toast_lbl.text.contains("Confirm") and b.hud.toast_lbl.text.contains("Cancel"),
 			"4128 #009: Space is blocked during MOVE_PLANNED and displays a clear confirm/cancel hint")
 
-		# 3. Hover move-ghost lock during AIM_CONFIRMED & over HUD UI (#011)
+		# 2b. Queued Space while threat worker is busy + open plan must NOT queue or replay after Esc cancel
+		b._threat_inputs.clear()
+		b._threat_busy = true
+		b._on_key(KEY_SPACE)
+		var queued_during_busy: bool = not b._threat_inputs.is_empty()
+		b._threat_busy = false
 		b._on_key(KEY_ESCAPE)
+		b._replay_threat_inputs(b._gen)
+		await _frames(2)
+		check(not queued_during_busy and b.sel == sid and b.plan == null and b.batches.is_empty()
+			and JSON.stringify(b.api.view()) == rules_before,
+			"4128 #009: Space while threat worker busy with open plan does not queue or replay after Esc cancel")
+
+		# 3. Hover move-ghost lock during AIM_CONFIRMED & over HUD UI (#011)
 		await _wait_idle(b, 5000)
 		var open_sp: Vector2 = b.cam.unproject_position(b.board.hex_world(open_hex.x, open_hex.y, 0.0))
 		b._on_hover(open_sp)
@@ -786,20 +798,53 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		check(b.sel == sid and b._aimed(foe_id) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
 			"4128 #009: Space is blocked during AIM_CONFIRMED and never skips ship turn")
 
-		# 4. Weapon toggling while target is aimed (and Backspace syncs toggle & _pinned_uid)
+		# 3b. Q/E over a blue hex while _move_hover_locked() must NOT mutate hover_pick
+		var alt_hex := open_hex
+		for k in b.reach_alt:
+			var kp: PackedStringArray = str(k).split(",")
+			var v := Vector2i(int(kp[0]), int(kp[1]))
+			if v != own and (b.reach_alt[k] as Array).size() >= 2:
+				alt_hex = v
+				break
+		b.hover = alt_hex
+		var hp_before: Dictionary = b.hover_pick.duplicate(true)
+		var plan_steps_before_rot: int = b.plan_steps.size()
+		b._on_key(KEY_E)
+		await _frames(2)
+		check(b.hover_pick == hp_before,
+			"4128 #011: Q/E over a blue hex while _move_hover_locked() does not mutate hover_pick")
+		if b.plan_steps.size() > plan_steps_before_rot:
+			b._on_key(KEY_BACKSPACE)
+			await _frames(2)
+
+		# 4. Weapon toggling while target is aimed (deck weapon row click + Backspace syncs toggle & _pinned_uid)
 		var init_guns: Array = (b.aims[0]["guns"] as Array).duplicate()
 		if init_guns.size() >= 2:
 			var drop_wi: int = int(init_guns[0])
-			b._on_action("toggle_weapon", drop_wi)
+			b.hud.ledger.ensure_layout()
+			var deck_hits: Array = b.hud.ledger.hits.filter(func(x): return int(x.get("wrow", -1)) == drop_wi)
+			check(deck_hits.size() == 1 and str(deck_hits[0].act) == "toggle_weapon",
+				"4128: deck weapon row for aimed gun exposes toggle_weapon action (%s)" % (str(deck_hits[0].act) if deck_hits.size() == 1 else "none"))
+			if deck_hits.size() == 1:
+				var dc: Vector2 = Rect2(deck_hits[0].r).get_center()
+				b.hud.ledger._gui_input(_click(dc, true))
+				b.hud.ledger._gui_input(_click(dc, false))
 			await _frames(2)
 			var after_drop: Array = b.aims[0]["guns"]
 			var tc_off: Array = b.hud.target_card.items.filter(func(it): return str(it.role) == "weapon_off" and str(it.t) == "OFF")
 			check(after_drop.size() == init_guns.size() - 1 and not (drop_wi in after_drop) and not tc_off.is_empty(),
-				"4128: toggling a weapon row removes that gun from the aimed volley and shows OFF row")
-			b._on_action("toggle_weapon", drop_wi)
+				"4128: clicking deck weapon row removes that gun from the aimed volley and shows OFF row")
+			b.hud.ledger.ensure_layout()
+			var deck_hits_off: Array = b.hud.ledger.hits.filter(func(x): return int(x.get("wrow", -1)) == drop_wi)
+			check(deck_hits_off.size() == 1 and str(deck_hits_off[0].act) == "toggle_weapon",
+				"4128: excluded deck weapon row keeps toggle_weapon action")
+			if deck_hits_off.size() == 1:
+				var dc2: Vector2 = Rect2(deck_hits_off[0].r).get_center()
+				b.hud.ledger._gui_input(_click(dc2, true))
+				b.hud.ledger._gui_input(_click(dc2, false))
 			await _frames(2)
 			check((b.aims[0]["guns"] as Array).size() == init_guns.size() and (drop_wi in b.aims[0]["guns"]),
-				"4128: clicking the OFF weapon row adds that gun back into the volley")
+				"4128: clicking the OFF deck weapon row adds that gun back into the volley")
 			b._on_key(KEY_BACKSPACE)
 			b._on_key(KEY_BACKSPACE)
 			await _frames(2)
