@@ -121,7 +121,22 @@ func _blocks() -> void:
 
 	# small words
 	check(HudModel.class_label(TBL, "Battle-barge") == "Claimship" and HudModel.class_label(TBL, "Cruiser") == "Cruiser", "class_label reads CLS_NAME, else keeps the class")
-	check(HudModel.target_defenses({"armor": 0.25, "ev": 10, "evBuff": 5}) == "armor 25%, evasion 15", "target_defenses adds the evasion buff")
+	check(HudModel.target_defenses({"armor": 0.25, "ev": 10, "evBuff": 5}, R).text == "Armor 25%, evasion 15", "target_defenses adds the evasion buff")
+	var stripped := {"armor": 0.20, "shredded": 0.05, "m3Strip": 0.04, "ev": 40, "evBuff": 12,
+		"riderEvDown": {"r": R.B["round"], "n": 7}}
+	check(HudModel.target_defenses(stripped, R).text == "Armor 20% -> 11%, evasion 38",
+		"Strip armor, cap evasion, then apply the current rider")
+	var saved_status: Dictionary = me.st
+	me.st = saved_status.duplicate()
+	me.st.merge({"fire": 2, "fireDmg": 0}, true)
+	var burn := HudModel.fire_note(_vu()[me.id])
+	check(burn == "On fire: 6 hull damage each turn for 2 turns.",
+		"Fire with no override uses the live fallback: " + burn)
+	me.st.merge({"fire": 1, "fireDmg": 9.0}, true)
+	burn = HudModel.fire_note(_vu()[me.id])
+	check(burn == "On fire: 9 hull damage each turn for 1 turn.",
+		"Fire shows boosted damage and remaining turns: " + burn)
+	me.st = saved_status
 	check(HudModel.routed_sides({"route": [0, 1, null, 2], "shMax": 10, "shp": 5}) == [1, 3], "routed_sides lists the powered sides")
 	check(HudModel.routed_sides({"route": [1, 1, 1, 1], "shMax": 10, "shp": 0.5}).is_empty() and HudModel.routed_sides({"shMax": 10, "shp": 5}).is_empty(), "no routed side under a 1 point pool or without a route")
 	var parts: Array[Dictionary] = [{"label": "Prow", "lost": true}, {"cell": "MID", "fraction": 0.5, "hp": 10.4, "max": 20}, {"label": "eng", "fraction": 1.0}]
@@ -192,10 +207,10 @@ func _blocks() -> void:
 	var ru = api.unit(str(me["id"]))
 	var sparts := ShipSections.read(su)
 	var frozen := var_to_str([su, sparts])
-	var card: Dictionary = HudModel.ship_card_info(str(me["id"]), su, ru, {"hp": su["hp"], "sh": su["sh"]}, "CODE", sparts, TBL)
+	var card: Dictionary = HudModel.ship_card_info(str(me["id"]), su, ru, {"hp": su["hp"], "sh": su["sh"]}, "CODE", sparts, TBL, R)
 	check(var_to_str([su, sparts]) == frozen, "ship_card_info writes to no input")
 	check(card["side"] == "player" and card["cls"] == HudModel.class_label(TBL, su["cls"]) and card["code"] == "CODE" and card["arm"] == int(round(float(ru.get("armor", 0)) * 100.0))
-		and card["defenses"] == HudModel.target_defenses(ru) and card["damage_summary"] == HudModel.section_damage_summary(sparts) and card["weapon_odds"] == [] and card["can_call"] == false, "ship_card_info: " + str(card))
+		and card["defenses"] == HudModel.target_defenses(ru, R).text and card["damage_summary"] == HudModel.section_damage_summary(sparts) and card["weapon_odds"] == [] and card["can_call"] == false, "ship_card_info: " + str(card))
 
 	# the H6-B target card, from where the ship stands
 	var foe_r = api.unit(str(foe["id"]))
@@ -231,7 +246,7 @@ func _blocks() -> void:
 			check(not row["ready_fire"] and str(row["reason"]) != "", "gun %d says why it cannot fire: %s" % [i, row["reason"]])
 	var who := "Both bearing guns" if guns.size() == 2 else ("%d bearing guns" % guns.size() if guns.size() > 2 else "The bearing gun")
 	check(str(card_t["line"]).begins_with(who + ": about %d damage" % (int(round(es)) + int(round(eh)))), "the card's line: " + str(card_t["line"]))
-	check(card_t["defenses"] == HudModel.target_defenses(foe_r) and card_t["returns"] == HudModel.returns_fire(R, foe_r, ru, null, tu) and card_t["called"] == {} and card_t["code"] == "CODE", "the card's defenses, RETURNS FIRE and pick")
+	check(card_t["defenses"] == HudModel.target_defenses(foe_r, R).text and card_t["returns"] == HudModel.returns_fire(R, foe_r, ru, null, tu) and card_t["called"] == {} and card_t["code"] == "CODE", "the card's defenses, RETURNS FIRE and pick")
 	check(card_t["quad"] == int(volley[card_t["gun_index"]].get("quad", -1)), "the struck side is the best gun's")
 
 	# armed: the shown volley plus the armed gun, sorted; a gun aimed at another target from a planned hex says so

@@ -73,6 +73,32 @@ func _split_aim_case(api: API) -> void:
 	ship["weapons"][0]["k"] = "beam"
 	if scene._fire_preview(sid, 1, b["id"]).hit != normal or ship["treeAimNext"] != 20:
 		_fail("Stillness Counted must be spent by an earlier direct pick only on the preview copy")
+
+	# Both targets have Fold. The first pick spends only A's, even when B has a called shot.
+	a["fold"] = true
+	b["fold"] = true
+	ship["weapons"][0]["k"] = "torp"
+	ship["fx"] = {"spread": 0.25}
+	scene.aims.append({"tid": b["id"], "guns": [1, 2], "sec": "mid"})
+	before = API.JSM.canon([ship, a, b], "", {}, true)
+	var folded_torp := scene._fire_preview(sid, 0, a["id"])
+	var split := scene._volley_preview(sid, [1, 2], b["id"], null, "mid")
+	var single := scene._fire_preview(sid, 2, b["id"])
+	var ghost := {"q": 2, "r": 6, "f": 0, "cost": 0}
+	var planned := scene._fire_preview_at(sid, 2, b["id"], ghost)
+	if planned.is_empty() or planned.folded or planned.hit <= 0:
+		_fail("The ghost must spend Fold only on the first gun against B")
+	var first := api.preview_fire(sid, 1, b["id"])
+	for shot in [folded_torp, split[1], first]:
+		if not shot.folded or shot.hit != 0 or shot.hull != 0 or shot.shield != 0:
+			_fail("Fold must cancel all direct damage on the first attack: " + str(shot))
+	if not first.can or not folded_torp.spread or split[2].folded or split[2].hit <= 0 or single.hit != split[2].hit:
+		_fail("Fold must allow firing, preserve spread and leave later guns alone")
+	var card := scene._target_info()
+	if not card.weapon_odds.any(func(row): return row.i == 1 and row.ready_fire and row.why == "0% · Folded: next attack misses"):
+		_fail("The bearing gun must explain Fold and remain selectable")
+	if API.JSM.canon([ship, a, b], "", {}, true) != before or api.R.rng.rng_s != rng:
+		_fail("Fold preview changed live units or RNG")
 	scene.free()
 
 

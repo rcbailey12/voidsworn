@@ -322,7 +322,9 @@ func _i_view() -> Dictionary:
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
 			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "crew": u.get("crew"), "crewMax": u.get("crewMax"), "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
 			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
-			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0, "engHit": R.z0(u["st"].get("engine")) > 0, "shieldOff": R.z0(u["st"].get("shieldOff")) > 0, "flagship": R.jt(u.get("flagship")) or R.jt(u.get("pflag")) or R.jt(u.get("boss")), "weapons": ws,
+			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0,
+			"fire": R.z0(u["st"].get("fire")), "fireDmg": u["st"]["fireDmg"] if R.jt(u["st"].get("fireDmg")) else 6,
+			"engHit": R.z0(u["st"].get("engine")) > 0, "shieldOff": R.z0(u["st"].get("shieldOff")) > 0, "flagship": R.jt(u.get("flagship")) or R.jt(u.get("pflag")) or R.jt(u.get("boss")), "weapons": ws,
 			"role": R.treeRole(u), "canRole": R.treeCanChangeRole(u), "moveLeft": R.postFireMp(u), "fired": R.jt(u.get("postFire")), "stance": (u.get("stance") if R.jt(u.get("stance")) else "strike") if (u.get("ab") == "launch" or R.jt(R.g(u.get("fx"), "hive"))) else null, "canStance": R.canStance(u),
 			"anchor": R.jt(u.get("anchor")), "inSync": R.inSync(u), "rising": u.get("riseAt"), "hunter": R.jt(u.get("hunterFlag")), "covered": u.get("coverBy"),
 			"undo": phase == "player" and u["side"] == "player" and R.canUndo(u)})   # issue 1450: this ship's last move or turn can be taken back
@@ -378,10 +380,19 @@ func _i_can_fire(id: String, wi: int, target_id: String) -> bool:
 func preview_fire(id: String, wi: int, target_id: String) -> Dictionary:
 	_enter()
 	var r = _i_preview_fire(id, wi, target_id); _leave(false); return r
+# Keep the AI's cached expectedVs record untouched. These are single-weapon UI reads.
+func _preview_damage(u, w, t) -> Dictionary:
+	var e = R.expectedVs(u, w, t)
+	var folded: bool = R.previewFold(u, t)
+	return {"hit": 0.0 if folded else R.hitChance(u, w, t), "folded": folded,
+		"shield": 0.0 if folded else e.shield, "hull": 0.0 if folded else e.hull,
+		"quad": e.quad, "rear": e.rear, "dmgMult": e.dmgMult}
+
 func _i_preview_fire(id: String, wi: int, target_id: String) -> Dictionary:   # hit %, expected shield and hull damage, facing quadrant
 	var u = unit(id); var t = unit(target_id); var w = u["weapons"][wi]
-	var e = R.expectedVs(u, w, t)
-	return {"hit": R.hitChance(u, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "can": R.canFire(u, w, t)}
+	var shot := _preview_damage(u, w, t)
+	shot["can"] = R.canFire(u, w, t)
+	return shot
 
 # ---------------- player commands (the same path the UI uses: ui3d.js guard + act) ----------------
 func _can_use(u) -> bool: # ui3d.js canUse
@@ -776,9 +787,10 @@ func _ui_info_raw(id: String) -> Dictionary:
 	for i in range(u["weapons"].size()):
 		var w = u["weapons"][i]; var ts := []
 		for t in foes:
-			var d = R.hdist(u, t); var e = R.expectedVs(u, w, t)
-			ts.append({"id": t["id"], "can": R.canFire(u, w, t), "range": d, "inRange": d >= 1 and d <= w["r"], "inArc": R.inArc(u, t, w["arc"]), "los": R.los(u, t),
-				"hit": R.hitChance(u, w, t), "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "dmgMult": e.dmgMult})
+			var d = R.hdist(u, t)
+			var shot := _preview_damage(u, w, t)
+			shot.merge({"id": t["id"], "can": R.canFire(u, w, t), "range": d, "inRange": d >= 1 and d <= w["r"], "inArc": R.inArc(u, t, w["arc"]), "los": R.los(u, t)})
+			ts.append(shot)
 		ws.append({"i": i, "ready": R.weaponReady(w), "targets": ts})
 	o["weapons"] = ws
 	return o
@@ -821,14 +833,15 @@ func _i_preview_fire_at(id: String, wi: int, target_id: String, state: Dictionar
 	var u = unit(id); var t = unit(target_id)
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var v = R.stateView(u, state); var w = u["weapons"][wi]
-	var e = R.expectedVs(v, w, t)
+	var shot := _preview_damage(v, w, t)
 	var d = R.hdist(v, t)
 	var in_range: bool = d >= 1 and d <= w["r"]
 	var in_arc: bool = R.inArc(v, t, w["arc"]) or R.chaserArc(v, w, t)
 	var blocked: bool = not line_blockers(v, t).is_empty()
 	var reject := "range" if not in_range else ("arc" if not in_arc else ("blocked" if blocked else ""))
-	return {"hit": R.hitChance(v, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "bears": R.inReach(v, w, t) and R.weaponReady(w),
-		"range": d, "inRange": in_range, "inArc": in_arc, "blocked": blocked, "reject": reject}
+	shot.merge({"bears": R.inReach(v, w, t) and R.weaponReady(w),
+		"range": d, "inRange": in_range, "inArc": in_arc, "blocked": blocked, "reject": reject})
+	return shot
 # forecast_at(id, target_id, state) -> {range, quad, rear, blockers}: issue 4093, the planned shot's geometry whichever gun
 # fires, as the ship would stand at one of compute_reach's states: hexes to the target, the shield side the shot strikes
 # (shieldQuad, 0 prow to 3 port), whether that counts as its rear arc (treeIsRear) and the line blockers on the sight line

@@ -1,5 +1,5 @@
 {
-  "sha256": "46ce2fe33a417d717d620e1f6fa613db6bf1e4af81a5deea536dcd7f48af5e50",
+  "sha256": "b7d6ee90599a53a9ea0f912f9b913b1800564c11ce06ca0df4cfcff828340d04",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
@@ -92,11 +92,11 @@
       "hellfire": {"d":"hull hits ignite ships: 6 damage a turn for 2 turns"},
       "plasma": {"d":"a quarter burns through shields, +1 damage"},
       "scrap": {"d":"an extra shot, -12 aim, +3% crit"},
-      "rockets": {"d":"a rocket salvo: hard to dodge, but point defense can shoot rockets down"},
+      "rockets": {"d":"Target evasion counts 1.5x against rockets. Point defense can shoot them down"},
       "spines": {"d":"hull hits strip 3 armor points, up to 15"},
       "acid": {"d":"hull hits leave acid: 4 hull a turn for 2 turns, through shields and armor"},
       "needle": {"d":"precise: +6 aim, +8% crit"},
-      "star": {"d":"fast: hard to dodge"},
+      "star": {"d":"Target evasion counts 1.2x against star torpedoes"},
       "gauss": {"d":"ignores half of armor"}
     },
     "FAC_WTRAIT": {
@@ -203,7 +203,7 @@
       "meridian": {"n":"Meridian Directorate","hull":"#c4ccd5","trim":"#3a78d0","glow":"#5fa0ff","style":"wedge","blurb":"Humanity's core authority deploys under Registry orders to seize all six Lattice cores. Linked crews hold locked formation, stripping shields with ion fire behind fighter screens.","roster":["h_picket","h_interdictor","h_vanguard","h_dominion"],"boss":"h_boss","sq":"fighter"},
       "hullbreakers": {"n":"Ashfall Hullbreakers","hull":"#6a2c22","trim":"#b8402a","glow":"#e0402c","style":"junk","blurb":"Void-clans out of the Ashfall belt hunt the Hollow Sun for core R-5 Rook and the richest wrecks in space. Their hulls run fast and light on shields, built for boarding raids and rocket salvos.","roster":["c_raider","c_reaver","c_marauder","c_hulk"],"boss":"c_boss","sq":"bomber"},
       "chorus": {"n":"The Chorus","hull":"#574a38","trim":"#a4913a","glow":"#d6d24a","style":"bio","blurb":"A living bio-fleet bred by a Starwright splinter after Ardent fell. It ate its makers, slept cold, and woke with the Siphoning. Shieldless bio-ships regrow every round behind acid and spores.","roster":["b_drone","b_spitter","b_razor","b_brood"],"boss":"b_boss","sq":"spore"},
-      "glasswrights": {"n":"The Glasswrights","hull":"#eef3f1","trim":"#d7c88a","glow":"#9fffd2","style":"sail","blurb":"Starwright survivors who refused the Upload 4,000 years ago to shut every Lattice core down. Their pearl-and-glass ships fly fast behind deep shields, yet shatter if those shields fail.","roster":["i_wisp","i_blade","i_song","i_carrier"],"boss":"i_boss","sq":"fighter"},
+      "glasswrights": {"n":"The Glasswrights","hull":"#eef3f1","trim":"#d7c88a","glow":"#9fffd2","style":"sail","blurb":"Starwright survivors who refused the Upload 4,000 years ago to shut every Lattice core down. Their pearl-and-glass ships fly fast behind quick-recharging shields, yet shatter if those shields fail.","roster":["i_wisp","i_blade","i_song","i_carrier"],"boss":"i_boss","sq":"fighter"},
       "eclipse": {"n":"Eclipse","hull":"#291f36","trim":"#994dff","glow":"#b385ff","style":"tomb","blurb":"Starwright minds uploaded into machines 4,000 years ago when Ardent died. Now the Eclipse siphons suns to light a new star, folding past cover, firing null arcs, and rising from wreckage.","roster":["d_scythe","d_jackal","d_harvester","d_totality"],"boss":"d_boss","sq":null}
     },
     "SECTOR_POOL": [
@@ -328,7 +328,7 @@
       "nekhet": {"fac":"eclipse","n":"Nadir Aurex, Ninth Frame","doc":"Rebuild in line","d":"Ships rebuild 4% hull each round and take 10% less hull damage beside an allied ship.","fx":{"hullRegenPct":"#d:3fa47ae147ae147b","lineGuard":"#d:3fb999999999999a"},"start":["d_harvester","d_jackal"],"cost":0,"cmd":{"id":"restore","n":"Deploy spare frames","d":"Every ship rebuilds 25% of its hull and mends damaged sections, even destroyed ones."}},
       "sekhmar": {"fac":"eclipse","n":"Umbra Vessane, Third-Housed","doc":"Corona +20%, guns +10%","d":"Corona arcs deal +20% damage and every weapon +10%.","fx":{"lancePct":"#d:3fc999999999999a","dmgPct":"#d:3fb999999999999a"},"start":["d_harvester","d_scythe","d_scythe"],"cost":30,"cmd":{"id":"barrage","n":"Noon volley","d":"Every ship fires a free volley at the best target its guns can reach, right now."}},
       "anuket": {"fac":"eclipse","n":"Ostrel of the Long Copy","doc":"Rear hits +20%, evasion +10","d":"+20% damage on rear-arc hits and +10 evasion.","fx":{"rearPct":"#d:3fc999999999999a","ev":10},"start":["d_jackal","d_jackal","d_scythe","d_scythe","d_scythe"],"cost":45,"cmd":{"id":"hunt","n":"Out of the shadow","d":"Every ship deals +30% damage this round. Any ships carrying torpedoes reload them at once."}},
-      "khepra": {"fac":"eclipse","n":"Seveth, Twice-Restored","doc":"Counterfire","d":"All ships gain 15% hull. Ship weapons deal 10% more damage. Brace cuts hull damage by an extra 15%. A braced ship that survives a direct volley hit returns 28 hull damage.","fx":{"bracePlus":"#d:3fc3333333333333","riposte":28,"hpPct":"#d:3fc3333333333333","dmgPct":"#d:3fb999999999999a"},"start":["d_jackal","d_jackal","d_jackal","d_scythe"],"cost":80,"cmd":{"id":"iron","n":"Sunshade wall","d":"Your ships take 50% less hull damage this round. Gets stronger each round you hold it."}}
+      "khepra": {"fac":"eclipse","n":"Seveth, Twice-Restored","doc":"Counterfire","d":"All ships gain 15% hull. Ship weapons deal 10% more damage. Brace cuts hull damage by an extra 15%. A braced ship that survives a direct volley hit returns 28 hull damage.","fx":{"bracePlus":"#d:3fc3333333333333","riposte":28,"hpPct":"#d:3fc3333333333333","dmgPct":"#d:3fb999999999999a"},"start":["d_jackal","d_jackal","d_jackal","d_scythe"],"cost":80,"cmd":{"id":"iron","n":"Sunshade wall","d":"Your ships take 40% less hull damage this round. Waiting increases this to 50%, then 60%."}}
     },
     "LEGACY": {
       "u_carrier": {"n":"Carrier hulls","d":"Carrier hulls appear in shipyards.","cost":30,"group":"Shipyards"},
@@ -1097,7 +1097,7 @@
       "scarce": {"n":"Scarcity","d":"Supply lines are cut: shipyards charge 20% more and repairs restore 25% less, but battles pay 25% more credits.","cred":"#d:3fd0000000000000","price":"#d:3ff3333333333333","repair":"#d:3fe8000000000000"}
     },
     "HEAT": {
-      "h_flag": {"n":"Vengeful flagships","d":"Sector flagships have 20% more hull.","w":1},
+      "h_flag": {"n":"Vengeful flagships","d":"Sector bosses gain 20% more hull and shields.","detail":"Shield recharge and any built-in hull regeneration also increase by 20%.","w":1},
       "h_hunted": {"n":"Hunted","d":"Enemy fleets are 15% larger.","w":2},
       "h_elite": {"n":"Veteran escorts","d":"One ship in every enemy fleet is an elite.","w":1},
       "h_undying": {"n":"Undying foes","d":"Any enemy ship may reassemble once when destroyed.","w":2},
@@ -1568,7 +1568,7 @@
       "chorus": {"n":"Thermal harvest","d":"Living bio-ships regrow carapace each round, and ship kills let the killer and nearby allies regrow more. Their bio-hulls have no shields."},
       "eclipse": {"n":"Archive restore","d":"An eligible fallen ship reassembles next round with 35% hull, but never the flagship. Fold drives pass through ships, rocks and wrecks at no extra cost. Eclipse hulls have no shields."},
       "hullbreakers": {"n":"Close in","d":"Boarding crews have extra strength, and rocket pods fire salvos that point defense can thin. Hullbreakers cannot field lance weapons."},
-      "sunward": {"n":"Line of battle","d":"Side guns hit harder after moving at least 2 hexes, and Brace covers one adjacent ally facing the same way. Carrier base prices have a 10% premium before rounding."}
+      "sunward": {"n":"Line of battle","d":"After moving 2 or more hexes, flank guns deal 45% more damage. Brace covers one adjacent ally facing the same way."}
     },
     "ECL_VIOLET": "#ddc4ff",
     "CHORUS_BITE": "#d:3fb47ae147ae147b",
