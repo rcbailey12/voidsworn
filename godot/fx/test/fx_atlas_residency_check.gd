@@ -1,0 +1,508 @@
+extends SceneTree
+
+# Issue 4106 (Wave 5B): regression tests for bounded, session-persistent, faction-scoped
+# FX atlas residency, threaded prefetch/fetch, warmup_delta reinforcements, sliced async
+# warmup, encounter-state cleanup, and StaticCaches shutdown release.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
+const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+const LW_BOOK := preload("res://fx/layers/book.gd")
+const CORE_MOD := preload("res://fx/layers/core.gd")
+const DEBRIS_MOD := preload("res://fx/layers/debris.gd")
+const PILOT_MOD := preload("res://fx/layers/pilot.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+
+var failures := 0
+var checks := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "fx_atlas_residency_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, msg: String) -> void:
+	checks += 1
+	print(("PASS " if ok else "FAIL ") + msg)
+	if not ok:
+		failures += 1
+
+
+func _add_box_ship(holder: Node3D, fx_node, id: String, faction: String, at: Vector3,
+		loadout: Array, shielded := true) -> void:
+	var body := Node3D.new()
+	holder.add_child(body)
+	body.position = at
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(12.0, 2.2, 4.4)
+	box.subdivide_width = 6
+	box.subdivide_depth = 3
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	mesh.surface_set_material(0, StandardMaterial3D.new())
+	mi.mesh = mesh
+	body.add_child(mi)
+	var hull := HULL.new()
+	hull.code = id
+	var weapons: Array = []
+	for row in loadout:
+		weapons.append({"kind": row[0], "id": row[1]})
+	var info := {
+		"faction": faction,
+		"cls": "Cruiser",
+		"shielded": shielded,
+		"cut_on_arrival": false,
+		"hull_analysis": {"analysis": hull, "meshes": [mi]},
+	}
+	if not weapons.is_empty():
+		info["weapons"] = weapons
+	fx_node.add_ship(id, body, info)
+
+
+func _lw_cached_paths(fx_node) -> Array:
+	var cache: Dictionary = fx_node.dstate.get("weapon_atlases", {})
+	var out: Array = []
+	for path in cache.keys():
+		var s := str(path)
+		if s.begins_with(LW_BOOK.DIR + "lw_") and cache[path] is Texture2D:
+			out.append(s)
+	out.sort()
+	return out
+
+
+func _new_fx(world: Node3D, cam: Camera3D, batch := 0):
+	HULL.pause_late_watch()
+	HULL.reset_late()
+	var fx_node = FX.new()
+	world.add_child(fx_node)
+	fx_node.manual = true
+	fx_node.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4106, "director": false})
+	fx_node.warmup_batch = batch
+	return fx_node
+
+
+func _test_prefetch_and_fetch_roundtrip() -> void:
+	STATIC_CACHES.clear_all()
+	_check(ATLAS_STOCK.cached_count() == 0 and ATLAS_STOCK.pending_count() == 0,
+		"stock starts empty after StaticCaches.clear_all")
+	_check(ATLAS_STOCK.normalize_path("res://fx/atlases//death/small/flash_color.png") == "res://fx/atlases/death/small/flash_color.png",
+		"normalize_path collapses redundant slashes")
+	var valid_p := "res://fx/atlases/death/small/flash_color.png"
+	var missing_p := "res://fx/atlases/does_not_exist_4106.png"
+	var asked := ATLAS_STOCK.prefetch_paths([valid_p, missing_p], ATLAS_STOCK.COMMON_BUCKET)
+	_check(asked == 1 and ATLAS_STOCK.is_pending(valid_p) and not ATLAS_STOCK.is_pending(missing_p),
+		"prefetch_paths queues existing path and ignores missing path")
+	var t1 := ATLAS_STOCK.fetch(valid_p, ATLAS_STOCK.COMMON_BUCKET)
+	_check(t1 is Texture2D and not ATLAS_STOCK.is_pending(valid_p) and ATLAS_STOCK.has_cached(valid_p),
+		"fetch completes prefetched path and caches Texture2D")
+	var st_before := ATLAS_STOCK.stats()
+	var t2 := ATLAS_STOCK.fetch(valid_p, ATLAS_STOCK.COMMON_BUCKET)
+	var st_after := ATLAS_STOCK.stats()
+	_check(t1 == t2 and int(st_after.get("hits", 0)) == int(st_before.get("hits", 0)) + 1
+		and int(st_after.get("loads", 0)) == int(st_before.get("loads", 0)),
+		"repeat fetch returns identical Texture2D from stock without reloading")
+	_check(ATLAS_STOCK.fetch(missing_p, ATLAS_STOCK.COMMON_BUCKET) == null,
+		"fetch on missing path returns null cleanly")
+
+
+func _test_residency_across_teardown(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.reset_stats()
+
+	var h1 := Node3D.new()
+	world.add_child(h1)
+	var fx1 = _new_fx(world, cam, 0)
+	_add_box_ship(h1, fx1, "s1", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"], ["torp", "torp"]], true)
+	_add_box_ship(h1, fx1, "c1", "hullbreakers", Vector3(20.0, 0.0, 0.0), [["torp", "htorp"], ["battery", "autocannon"]], false)
+	var t_b1 := Time.get_ticks_usec()
+	await fx1.warmup(cam, 0)
+	var b1_ms := float(Time.get_ticks_usec() - t_b1) / 1000.0
+
+	var cached_b1 := ATLAS_STOCK.cached_count()
+	var st_b1 := ATLAS_STOCK.stats()
+	var loads_b1 := int(st_b1.get("loads", 0)) + int(st_b1.get("threaded_collects", 0))
+	var facs_b1 := ATLAS_STOCK.resident_factions()
+	_check(fx1.warmed and cached_b1 > 40 and loads_b1 > 40,
+		"battle 1 warmup populates FX atlas stock (%d cached, %d loads, %.1f ms)" % [cached_b1, loads_b1, b1_ms])
+	_check("sunward" in facs_b1 and "hullbreakers" in facs_b1,
+		"battle 1 tags active faction buckets in stock")
+
+	var sample_paths := [
+		"res://fx/atlases/cores/core_hullbreaker/core_hullbreaker_color.png",
+		DEATH_VFX.tex_path("death_sunward_core", "color"),
+		"res://fx/atlases/rebake/s0/death/capital/flash_color.png",
+		"res://fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png",
+		COMBAT_VFX.atlas_path("shield_impact_ripple", "color"),
+	]
+	var refs_b1 := {}
+	for p in sample_paths:
+		_check(ATLAS_STOCK.has_cached(p), "battle 1 stock cached sample atlas: %s" % p.get_file())
+		refs_b1[p] = ATLAS_STOCK.fetch(p, ATLAS_STOCK.COMMON_BUCKET)
+
+	# Tear down battle 1 (dstate.clear()). Stock must stay resident.
+	fx1.release(false)
+	fx1.free()
+	h1.free()
+	_check(ATLAS_STOCK.cached_count() == cached_b1,
+		"fx.release() / dstate.clear() preserves FX atlas residency (%d kept)" % ATLAS_STOCK.cached_count())
+
+	# Battle 2 with the same roster must hit O(1) stock with zero new loads.
+	var st_pre_b2 := ATLAS_STOCK.stats()
+	var h2 := Node3D.new()
+	world.add_child(h2)
+	var fx2 = _new_fx(world, cam, 0)
+	_add_box_ship(h2, fx2, "s2", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"], ["torp", "torp"]], true)
+	_add_box_ship(h2, fx2, "c2", "hullbreakers", Vector3(20.0, 0.0, 0.0), [["torp", "htorp"], ["battery", "autocannon"]], false)
+	var t_b2 := Time.get_ticks_usec()
+	await fx2.warmup(cam, 0)
+	var b2_ms := float(Time.get_ticks_usec() - t_b2) / 1000.0
+	var st_post_b2 := ATLAS_STOCK.stats()
+	var new_loads := (int(st_post_b2.get("loads", 0)) - int(st_pre_b2.get("loads", 0))) \
+		+ (int(st_post_b2.get("threaded_collects", 0)) - int(st_pre_b2.get("threaded_collects", 0)))
+	var new_hits := int(st_post_b2.get("hits", 0)) - int(st_pre_b2.get("hits", 0))
+	_check(fx2.warmed and new_loads == 0 and new_hits >= cached_b1,
+		"battle 2 hits persistent stock with zero new loads (loads=%d, hits=%d, %.1f ms vs cold %.1f ms)" % [new_loads, new_hits, b2_ms, b1_ms])
+	_check(fx2.late_shader_count() == 0, "battle 2 warmup incurs zero late shader compiles")
+	var same_instances := true
+	for p in sample_paths:
+		if ATLAS_STOCK.fetch(p, ATLAS_STOCK.COMMON_BUCKET) != refs_b1[p]:
+			same_instances = false
+	_check(same_instances, "battle 2 reuses exact Texture2D instances from battle 1")
+	var lw_b2: Dictionary = fx2.dstate.get("weapon_atlases", {})
+	var macro_p := "res://fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png"
+	_check(lw_b2.get(macro_p) == refs_b1[macro_p],
+		"battle 2 weapon_atlases binds exact stock Texture2D instance")
+
+	fx2.release(false)
+	fx2.free()
+	h2.free()
+
+
+func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var h_sh := Node3D.new()
+	world.add_child(h_sh)
+	var fx_sh = _new_fx(world, cam, 0)
+	_add_box_ship(h_sh, fx_sh, "s3", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"], ["torp", "torp"]], true)
+	_add_box_ship(h_sh, fx_sh, "c3", "hullbreakers", Vector3(20.0, 0.0, 0.0), [["torp", "htorp"], ["battery", "autocannon"]], false)
+	await fx_sh.warmup(cam, 0)
+
+	var core_atlases: Dictionary = fx_sh.dstate.get("core_atlases", {})
+	var death_vfx_atlases: Dictionary = fx_sh.dstate.get("death_vfx_atlases", {})
+	var lw_atlases: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
+	_check(core_atlases.has("res://fx/atlases/cores/core_hullbreaker/core_hullbreaker_color.png"),
+		"sunward+hullbreakers battle warms hullbreaker core")
+	_check(not core_atlases.has("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png")
+		and not core_atlases.has("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
+		and not core_atlases.has("res://fx/atlases/cores/core_station/core_station_color.png"),
+		"sunward+hullbreakers battle skips absent eclipse, glasswright and station cores")
+	_check(death_vfx_atlases.has(DEATH_VFX.tex_path("death_sunward_core", "color"))
+		and death_vfx_atlases.has(DEATH_VFX.tex_path("death_hullbreaker_core", "color"))
+		and not death_vfx_atlases.has(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
+		and not death_vfx_atlases.has(DEATH_VFX.tex_path("death_eclipse_void", "color"))
+		and not death_vfx_atlases.has(DEATH_VFX.tex_path("death_glasswright_shatter", "color"))
+		and not death_vfx_atlases.has(DEATH_VFX.tex_path("death_meridian_arc_blast", "color")),
+		"sunward+hullbreakers battle loads only active death_vfx factions")
+	_check(not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png"),
+		"non-chorus battle skips chorus rupture atlases")
+	_check(lw_atlases.has("res://fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png")
+		and lw_atlases.has("res://fx/atlases/weapons/lw_impact_threads_rockets/lw_impact_threads_rockets_color.png")
+		and not lw_atlases.has("res://fx/atlases/weapons/lw_muzzle_tongue_macro/lw_muzzle_tongue_macro_color.png")
+		and not lw_atlases.has("res://fx/atlases/weapons/lw_trail_exhaust_rockets/lw_trail_exhaust_rockets_color.png")
+		and not lw_atlases.has("res://fx/atlases/weapons/lw_body_core_star/lw_body_core_star_color.png")
+		and not lw_atlases.has("res://fx/atlases/weapons/lw_impact_gauss_jet/lw_impact_gauss_jet_color.png"),
+		"initial warmup scopes lw_* weapon atlases to active roster factions and skips retired and absent kinds")
+
+	# Issue 4106 R2 (Blocker 3): weapon-only refit delta (0 new factions) must NOT fall back to warming all 6 factions.
+	_check(CORE_MOD.warm_paths_for([], true).is_empty()
+		and DEBRIS_MOD.warm_paths_for([], true).is_empty()
+		and PILOT_MOD.warm_paths_for(fx_sh, [], true).is_empty()
+		and not CORE_MOD.warm_paths_for([], false).is_empty()
+		and not DEBRIS_MOD.warm_paths_for([], false).is_empty(),
+		"scoped empty faction set returns empty paths while unscoped empty keeps gallery fallback")
+	await fx_sh.warmup_delta(cam, {"factions": [], "loadout": [["sunward", "lance", "lance"]]}, 0)
+	var lw_refit: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
+	var facs_after_refit := ATLAS_STOCK.resident_factions()
+	_check(lw_refit.has("res://fx/atlases/weapons/lw_muzzle_core_lance/lw_muzzle_core_lance_color.png")
+		and lw_refit.has("res://fx/atlases/weapons/lw_impact_threads_lance/lw_impact_threads_lance_color.png"),
+		"weapon-only warmup_delta warms requested refit weapon atlases")
+	_check(not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_station/core_station_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png")
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_eclipse_void", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_glasswright_shatter", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_meridian_arc_blast", "color"))
+		and facs_after_refit.size() == 2 and "sunward" in facs_after_refit and "hullbreakers" in facs_after_refit,
+		"weapon-only warmup_delta does not load unrelated faction atlases or touch extra faction buckets")
+
+	# Reinforcement arrival via warmup_delta must seamlessly warm newly arriving factions.
+	await fx_sh.warmup_delta(cam, {"factions": ["chorus", "glasswrights"], "loadout": [["glasswrights", "torp", "startorp"]]}, 0)
+	var dv_after: Dictionary = fx_sh.dstate.get("death_vfx_atlases", {})
+	var lw_after: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
+	var core_after: Dictionary = fx_sh.dstate.get("core_atlases", {})
+	_check(dv_after.has(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
+		and dv_after.has(DEATH_VFX.tex_path("death_chorus_ichor", "color"))
+		and dv_after.has(DEATH_VFX.tex_path("death_glasswright_shatter", "color")),
+		"warmup_delta loads chorus and glasswright death_vfx for reinforcements")
+	_check(core_after.has("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
+		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png"),
+		"warmup_delta loads glasswright core and chorus rupture atlases for reinforcements")
+	_check(lw_after.has("res://fx/atlases/weapons/lw_body_core_star/lw_body_core_star_color.png"),
+		"warmup_delta loads reinforcement weapon atlases")
+	_check(fx_sh.late_shader_count() == 0, "warmup_delta incurs zero late shader compiles")
+	fx_sh.release(false)
+	fx_sh.free()
+	h_sh.free()
+
+	# Chorus + Eclipse unshielded battle skips shield/combustion/metal-only combat VFX atlases.
+	STATIC_CACHES.clear_all()
+	var h_ce := Node3D.new()
+	world.add_child(h_ce)
+	var fx_ce = _new_fx(world, cam, 0)
+	_add_box_ship(h_ce, fx_ce, "ch1", "chorus", Vector3(-20.0, 0.0, 0.0), [["bio", "bioplasma"]], false)
+	_add_box_ship(h_ce, fx_ce, "ec1", "eclipse", Vector3(20.0, 0.0, 0.0), [["gauss", "gauss"]], false)
+	await fx_ce.warmup(cam, 0)
+	var cv_ce: Dictionary = fx_ce.dstate.get("combat_vfx_textures", {})
+	_check(cv_ce.has(COMBAT_VFX.atlas_path("wpn_impact_energy_core", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("shield_impact_ripple", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("shield_break_shatter", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("heavy_hit_breach_plume", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("wpn_trail_exhaust_plume", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("wpn_impact_kinetic_core", "color"))
+		and not cv_ce.has(COMBAT_VFX.atlas_path("wpn_muzzle_flash_heavy", "color")),
+		"unshielded chorus+eclipse battle skips shield, smoke, combustion and kinetic combat VFX atlases")
+	_check(ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png"),
+		"chorus battle loads chorus rupture atlases")
+	fx_ce.release(false)
+	fx_ce.free()
+	h_ce.free()
+
+	# Empty-roster gallery fallback loads all 9 core atlases, all 25 combat VFX textures, and all lw_* books.
+	STATIC_CACHES.clear_all()
+	var fx_gal = _new_fx(world, cam, 0)
+	await fx_gal.warmup(cam, 0)
+	var cv_gal: Dictionary = fx_gal.dstate.get("combat_vfx_textures", {})
+	var lw_gal := _lw_cached_paths(fx_gal)
+	var core_gal: Dictionary = fx_gal.dstate.get("core_atlases", {})
+	_check(cv_gal.size() == 25, "empty-roster fallback warms all 25 combat VFX textures (got %d)" % cv_gal.size())
+	_check(lw_gal.size() == LW_BOOK.warm_paths(fx_gal).size(),
+		"empty-roster fallback warms all %d lw_* weapon atlases (got %d)" % [LW_BOOK.warm_paths(fx_gal).size(), lw_gal.size()])
+	_check(core_gal.has("res://fx/atlases/cores/core_station/core_station_color.png")
+		and core_gal.has("res://fx/atlases/cores/core_wing/core_wing_color.png")
+		and core_gal.has("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png"),
+		"empty-roster fallback warms all authored core atlases")
+	fx_gal.release(false)
+	fx_gal.free()
+
+
+func _test_sliced_async_warmup(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var h_async := Node3D.new()
+	world.add_child(h_async)
+	var fx_async = _new_fx(world, cam, 6)
+	_add_box_ship(h_async, fx_async, "as1", "sunward", Vector3(-20.0, 0.0, 0.0), [["battery", "battery"], ["lance", "lance"]], true)
+	_add_box_ship(h_async, fx_async, "as2", "eclipse", Vector3(20.0, 0.0, 0.0), [["gauss", "gauss"], ["torp", "torp"]], false)
+	# Exercise frame-budgeted sliced collection directly (headless dummy renderer never fires frame_post_draw).
+	var pre: Dictionary = fx_async._prefetch_battle_atlases()
+	var ok_atlases: bool = await fx_async._collect_atlases_sliced(pre["paths"])
+	var ok_books: bool = await fx_async._collect_book_sliced()
+	_check(ok_atlases and ok_books and ATLAS_STOCK.pending_count() == 0 and LW_BOOK._pending.is_empty(),
+		"sliced async atlas and book collection drains pending loads across process_frame budgets")
+	# Confirm warmup finishes cleanly with zero late shaders once stock is resident.
+	fx_async.warmup_batch = 0
+	await fx_async.warmup(cam, 0)
+	_check(fx_async.warmed and ATLAS_STOCK.pending_count() == 0 and fx_async.late_shader_count() == 0,
+		"warmup after sliced prefetch completes cleanly with zero late shaders (warmed=%s pending=%d late=%d)" % [
+			str(fx_async.warmed), ATLAS_STOCK.pending_count(), fx_async.late_shader_count()])
+	fx_async.release(false)
+	fx_async.free()
+	h_async.free()
+	# Also verify collect_queue_slice yields mid-queue when budget is tight (1 usec).
+	STATIC_CACHES.clear_all()
+	var tight_q: Array = [
+		["res://fx/atlases/death/small/flash_color.png", "common"],
+		["res://fx/atlases/death/small/vent_color.png", "common"],
+		["res://fx/atlases/death/small/cool_color.png", "common"],
+	]
+	var slices := 0
+	while not tight_q.is_empty() and slices < 10:
+		slices += 1
+		if ATLAS_STOCK.collect_queue_slice(tight_q, 1, false):
+			break
+	_check(tight_q.is_empty() and slices >= 2 and ATLAS_STOCK.cached_count() == 3,
+		"collect_queue_slice splits loads across slices under a tight budget (slices=%d)" % slices)
+	_check(FX.WARMUP_THREADED_TIMEOUT_MS >= 10000,
+		"sliced threaded warmup uses a generous overall safety timeout (%d ms)" % FX.WARMUP_THREADED_TIMEOUT_MS)
+
+
+func _test_lru_eviction_and_budget() -> void:
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.max_faction_buckets = 3
+	ATLAS_STOCK.set_active_factions([])
+
+	var common_p := "res://fx/atlases/death/small/flash_color.png"
+	var shared_p := "res://fx/atlases/death/small/vent_color.png"
+	var p_sun := DEATH_VFX.tex_path("death_sunward_core", "color")
+	var p_hul := DEATH_VFX.tex_path("death_hullbreaker_core", "color")
+	var p_mer := DEATH_VFX.tex_path("death_meridian_arc_blast", "color")
+	var p_gla := DEATH_VFX.tex_path("death_glasswright_shatter", "color")
+	var p_ecl := DEATH_VFX.tex_path("death_eclipse_void", "color")
+	var p_cho := DEATH_VFX.tex_path("death_chorus_rupture", "color")
+
+	ATLAS_STOCK.fetch(common_p, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(shared_p, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	ATLAS_STOCK.fetch(p_mer, "meridian")
+	ATLAS_STOCK.fetch(shared_p, "meridian")
+	_check(ATLAS_STOCK.resident_factions() == ["sunward", "hullbreakers", "meridian"],
+		"first three factions reside in LRU order")
+
+	# 4th faction evicts oldest (sunward), keeps shared_p (still in meridian) and common_p.
+	ATLAS_STOCK.fetch(p_gla, "glasswrights")
+	_check(ATLAS_STOCK.resident_factions() == ["hullbreakers", "meridian", "glasswrights"],
+		"4th faction evicts oldest faction bucket (sunward)")
+	_check(not ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(shared_p) and ATLAS_STOCK.has_cached(common_p),
+		"evicting sunward drops exclusive texture while keeping shared and common textures")
+
+	# 5th faction evicts hullbreakers.
+	ATLAS_STOCK.fetch(p_ecl, "eclipse")
+	_check(ATLAS_STOCK.resident_factions() == ["meridian", "glasswrights", "eclipse"],
+		"5th faction evicts next oldest bucket (hullbreakers)")
+	_check(not ATLAS_STOCK.has_cached(p_hul) and ATLAS_STOCK.has_cached(common_p),
+		"hullbreakers exclusive texture evicted while common remains resident")
+
+	# Touch meridian so glasswrights becomes oldest, then load chorus.
+	ATLAS_STOCK.touch_factions(["meridian"])
+	ATLAS_STOCK.fetch(p_cho, "chorus")
+	_check(ATLAS_STOCK.resident_factions() == ["eclipse", "meridian", "chorus"],
+		"touch_factions refreshes LRU rank before next eviction")
+	_check(not ATLAS_STOCK.has_cached(p_gla) and ATLAS_STOCK.has_cached(p_mer),
+		"oldest untouched faction (glasswrights) evicted while touched meridian stays")
+
+	# VRAM byte-budget eviction cap.
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.max_faction_buckets = 6
+	ATLAS_STOCK.max_faction_vram_bytes = 1
+	ATLAS_STOCK.set_active_factions([])
+	ATLAS_STOCK.fetch(common_p, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	_check(ATLAS_STOCK.resident_factions() == ["hullbreakers"]
+		and not ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(common_p),
+		"faction VRAM byte cap evicts older faction buckets while preserving common bucket")
+
+	# Issue 4106 R2 (Blocker 4): stale LRU entries (not in _buckets) must be purged without infinite-looping.
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.max_faction_buckets = 3
+	ATLAS_STOCK.set_active_factions([])
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	ATLAS_STOCK.fetch(p_mer, "meridian")
+	ATLAS_STOCK._faction_lru.insert(0, "stale_ghost_faction")
+	ATLAS_STOCK._faction_lru.insert(1, "stale_ghost_faction")
+	ATLAS_STOCK._faction_lru.insert(2, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.set_active_factions([])
+	_check(ATLAS_STOCK.resident_factions() == ["sunward", "hullbreakers", "meridian"]
+		and ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(p_hul) and ATLAS_STOCK.has_cached(p_mer),
+		"stale LRU entries are purged cleanly during eviction without infinite-looping or dropping real buckets")
+	ATLAS_STOCK._faction_lru.append("stale_direct_bucket")
+	_check(ATLAS_STOCK._evict_bucket("stale_direct_bucket") == 0
+		and not ("stale_direct_bucket" in ATLAS_STOCK.resident_factions()),
+		"_evict_bucket removes stale LRU entry even when bucket is absent from _buckets")
+
+
+func _test_dictionary_ship_entries(world: Node3D, cam: Camera3D) -> void:
+	# Issue 4106 R2 (Blocker 5): Dictionary ship entries in fx.ships must never dot-access s.faction.
+	var fx_dict = _new_fx(world, cam, 0)
+	fx_dict.ships["dict_chorus"] = {
+		"faction": "chorus",
+		"shielded": false,
+		"warm_weapons": [["chorus", "bio", "bioplasma"]],
+	}
+	fx_dict.ships["dict_sunward"] = {
+		"faction": "voidsworn",
+		"shielded": true,
+	}
+	fx_dict.ships["dict_empty"] = {"no_faction": true}
+	var scope: Dictionary = fx_dict._roster_scope()
+	var core_facs: Array = CORE_MOD._effective_factions(fx_dict)
+	var has_chorus_before: bool = DEBRIS_MOD._needs_chorus(fx_dict)
+	var lw_paths: Array = LW_BOOK.warm_paths(fx_dict)
+	_check(scope.get("factions", []) == ["chorus", "sunward"]
+		and bool(scope.get("has_shield", false))
+		and bool(scope.get("has_loadout_meta", false))
+		and bool(scope.get("scoped", false)),
+		"_roster_scope safely extracts faction, shielded and warm_weapons from Dictionary ship entries")
+	_check(core_facs == ["chorus", "sunward"],
+		"core._effective_factions safely extracts canonical factions from Dictionary ship entries")
+	_check(has_chorus_before and not lw_paths.is_empty(),
+		"debris._needs_chorus and book.warm_paths safely inspect Dictionary ship entries")
+	fx_dict.ships.erase("dict_chorus")
+	_check(not DEBRIS_MOD._needs_chorus(fx_dict),
+		"debris._needs_chorus returns false for Dictionary entries without chorus")
+	fx_dict.ships.clear()
+	fx_dict.release(false)
+	fx_dict.free()
+
+
+func _test_encounter_state_reset_and_shutdown(world: Node3D, cam: Camera3D) -> void:
+	STATIC_CACHES.clear_all()
+	var fx_node = _new_fx(world, cam, 0)
+	var p := "res://fx/atlases/death/small/flash_color.png"
+	ATLAS_STOCK.fetch(p, "sunward")
+	fx_node.dstate["death_links"] = [{"stale": true}]
+	fx_node.dstate["shield_surface_followers"] = [{"stale": true}]
+	fx_node.dstate["lw_attached"] = [{"stale": true}]
+	fx_node.dstate["pen_stop_at"] = {1: 4.5}
+	fx_node.reset_encounter()
+	_check(not fx_node.dstate.has("death_links")
+		and not fx_node.dstate.has("shield_surface_followers")
+		and not fx_node.dstate.has("lw_attached")
+		and not fx_node.dstate.has("pen_stop_at"),
+		"reset_encounter clears encounter-only arrays and dicts (death_links, followers, lw_attached, pen_stop_at)")
+	_check(ATLAS_STOCK.has_cached(p), "reset_encounter preserves persistent FX atlas stock")
+	fx_node.release(false)
+	fx_node.free()
+
+	# Shutdown cleanup via StaticCaches.clear_all().
+	_check(ATLAS_STOCK.cached_count() > 0, "stock non-empty before StaticCaches.clear_all")
+	STATIC_CACHES.clear_all()
+	_check(ATLAS_STOCK.cached_count() == 0 and ATLAS_STOCK.pending_count() == 0
+		and ATLAS_STOCK.resident_factions().is_empty() and ATLAS_STOCK.total_vram_bytes() == 0
+		and ATLAS_STOCK.max_faction_buckets == ATLAS_STOCK.MAX_FACTION_BUCKETS
+		and ATLAS_STOCK.max_faction_vram_bytes == ATLAS_STOCK.MAX_FACTION_VRAM_BYTES,
+		"StaticCaches.clear_all releases all cached textures, pending requests, LRU state and caps")
+
+
+func _run() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.look_at_from_position(Vector3(0.0, 90.0, 120.0), Vector3.ZERO)
+
+	_test_prefetch_and_fetch_roundtrip()
+	await _test_residency_across_teardown(world, cam)
+	await _test_faction_and_loadout_scoping(world, cam)
+	await _test_sliced_async_warmup(world, cam)
+	_test_lru_eviction_and_budget()
+	_test_dictionary_ship_entries(world, cam)
+	_test_encounter_state_reset_and_shutdown(world, cam)
+
+	world.free()
+	STATIC_CACHES.clear_all()
+	print("fx_atlas_residency_check: %s (%d checks, %d failures)" % [
+		"PASS" if failures == 0 else "FAIL", checks, failures])
+	quit(0 if failures == 0 else 1)

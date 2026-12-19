@@ -14,6 +14,9 @@ extends RefCounted
 
 const SH := preload("res://fx/fx_shaders.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
+const SHIELDED_FACTIONS := ["sunward", "hullbreakers", "meridian", "glasswrights"]
 
 const ATLAS_DIR := "res://fx/atlases/combat/"
 const MANIFEST_PATH := "res://fx/atlases/combat/bake_manifest.json"
@@ -365,12 +368,14 @@ static func has_asset(asset_id: String) -> bool:
 
 
 static func _cached_tex(fx, path: String) -> Texture2D:
-	var cache: Dictionary = fx.dstate.get_or_add("combat_vfx_textures", {})
-	if cache.has(path):
-		return cache[path] as Texture2D
-	var tex := load(path) as Texture2D
-	cache[path] = tex
-	return tex
+	if fx != null and "dstate" in fx:
+		var cache: Dictionary = fx.dstate.get_or_add("combat_vfx_textures", {})
+		if cache.has(path) and cache[path] is Texture2D:
+			return cache[path] as Texture2D
+		var tex := ATLAS_STOCK.fetch(path, ATLAS_STOCK.COMMON_BUCKET)
+		cache[path] = tex
+		return tex
+	return ATLAS_STOCK.fetch(path, ATLAS_STOCK.COMMON_BUCKET)
 
 
 static func material(fx, asset_id: String) -> ShaderMaterial:
@@ -402,12 +407,108 @@ static func is_combat_mat(m: Material) -> bool:
 	return m != null and m.has_meta("combat_vfx_mat")
 
 
-static func warm_mats(fx) -> Array[ShaderMaterial]:
-	var out: Array[ShaderMaterial] = []
-	for asset_id in ASSET_IDS:
-		if not has_asset(asset_id):
+static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Array = []) -> Array:
+	var explicit := not only_factions.is_empty() or not only_loadout.is_empty()
+	var has_ships: bool = fx != null and ("ships" in fx) and not (fx.ships as Dictionary).is_empty()
+	if not explicit and not has_ships:
+		return ASSET_IDS.duplicate()
+	var facs := {}
+	var has_shield := false
+	var has_smoke := false
+	var has_combustion_ordnance := false
+	var has_kinetic := false
+	var has_energy := false
+	var has_heavy_muzzle := false
+	if explicit:
+		for raw in only_factions:
+			var f := FactionIds.canon(str(raw))
+			if f.is_empty():
+				continue
+			facs[f] = true
+			if f in SHIELDED_FACTIONS:
+				has_shield = true
+		for w in only_loadout:
+			if not (w is Array) or (w as Array).size() < 3:
+				continue
+			var wf := FactionIds.canon(str(w[0]))
+			var wkind := str(w[1])
+			var wid := str(w[2])
+			if not wf.is_empty():
+				facs[wf] = true
+			if wkind in ["battery", "flak"] or wid in ["macro", "auto", "junk", "scatter", "flak", "hbattery", "battery", "autocannon", "turret"]:
+				has_kinetic = true
+				has_heavy_muzzle = true
+			if wkind in ["lance", "bio"] or wid in ["laser", "turbo", "hturbo", "ion", "lance", "shard", "pulsar", "nlance", "doom", "bioplasma", "gauss"]:
+				has_energy = true
+			if wkind == "torp" and wf in ["sunward", "hullbreakers"]:
+				has_combustion_ordnance = true
+	else:
+		for s in (fx.ships as Dictionary).values():
+			if s == null:
+				continue
+			if s is Object and not is_instance_valid(s):
+				continue
+			var raw_f: Variant = s.get("faction", "") if s is Dictionary else (s.faction if "faction" in s else "")
+			var f := FactionIds.canon(str(raw_f))
+			if not f.is_empty():
+				facs[f] = true
+				if f in SHIELDED_FACTIONS:
+					has_shield = true
+			var sh: bool = bool(s.get("shielded", false)) if s is Dictionary else ("shielded" in s and bool(s.shielded))
+			if sh:
+				has_shield = true
+	for f in facs:
+		var fstr := str(f)
+		if LOOK.smoke(fstr) > 0.0:
+			has_smoke = true
+		if fstr in ["sunward", "hullbreakers"]:
+			has_combustion_ordnance = true
+		if fstr in ["sunward", "hullbreakers", "meridian"]:
+			has_kinetic = true
+			has_heavy_muzzle = true
+		if fstr in ["sunward", "meridian", "chorus", "glasswrights", "eclipse"]:
+			has_energy = true
+	var out: Array = []
+	if has_kinetic:
+		out.append("wpn_impact_kinetic_core")
+	if has_energy:
+		out.append("wpn_impact_energy_core")
+	if has_heavy_muzzle:
+		out.append("wpn_muzzle_flash_heavy")
+	if has_shield:
+		out.append("shield_impact_ripple")
+		out.append("shield_break_shatter")
+	if has_combustion_ordnance:
+		out.append("wpn_trail_exhaust_plume")
+	if has_smoke:
+		out.append("heavy_hit_breach_plume")
+	if out.is_empty():
+		return ASSET_IDS.duplicate()
+	return out
+
+
+static func warm_paths_for(fx = null, only_factions: Array = [], only_loadout: Array = []) -> Dictionary:
+	var out := {}
+	for asset_id in wanted_assets(fx, only_factions, only_loadout):
+		var aid := str(asset_id)
+		if not has_asset(aid):
 			continue
-		var m := material(fx, asset_id)
+		var spec: Dictionary = SPECS[aid]
+		out[atlas_path(aid, "color")] = ATLAS_STOCK.COMMON_BUCKET
+		out[atlas_path(aid, "flow")] = ATLAS_STOCK.COMMON_BUCKET
+		out[atlas_path(aid, "thickness")] = ATLAS_STOCK.COMMON_BUCKET
+		if bool(spec["has_normal"]):
+			out[atlas_path(aid, "normal")] = ATLAS_STOCK.COMMON_BUCKET
+	return out
+
+
+static func warm_mats(fx, only_factions: Array = [], only_loadout: Array = []) -> Array[ShaderMaterial]:
+	var out: Array[ShaderMaterial] = []
+	for asset_id in wanted_assets(fx, only_factions, only_loadout):
+		var aid := str(asset_id)
+		if not has_asset(aid):
+			continue
+		var m := material(fx, aid)
 		m.set_shader_parameter("born", fx.now)
 		m.set_shader_parameter("intensity", 0.01)
 		m.set_shader_parameter("opacity", 0.01)
