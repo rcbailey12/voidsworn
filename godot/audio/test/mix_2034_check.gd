@@ -329,12 +329,15 @@ func _refused_salvo() -> void:
 func _follow() -> void:
 	_fresh()
 	cam.global_position = Vector3.ZERO
-	_ok(is_equal_approx(s._near_factor(Vector3(150, 0, 0)), 1.0)
-		and is_equal_approx(s._near_factor(Vector3(300, 0, 0)), sqrt(0.5))
-		and is_equal_approx(s._near_factor(Vector3(1200, 0, 0)), 0.4),
-		"full level through 150 units, inverse square root falloff and a 40 percent floor")
+	_ok(is_equal_approx(s._near_factor(Vector3(Sfx.DIST_REF, 0, 0)), 1.0)
+		and s._near_factor(Vector3(220, 0, 0)) >= 0.75
+		and s._near_factor(Vector3(100, 0, 0)) > 1.0
+		and is_equal_approx(s._near_factor(Vector3(Sfx.DIST_REF * 2.0, 0, 0)), sqrt(0.5))
+		and is_equal_approx(s._near_factor(Vector3(1500, 0, 0)), Sfx.DIST_FLOOR),
+		"full level at battle zoom DIST_REF, gentle close lift, inverse square root falloff and DIST_FLOOR")
 	cam.global_position = Vector3(0, 120, 0)
 	var pos := Vector3(0, 0, 0)
+	var start_dk: float = s._near_factor(pos)
 	s.play("death_bed", {"pos": pos, "duration": 4.0, "death": true})
 	await create_timer(0.03).timeout
 	var v: Dictionary = s.by_cue["death_bed"][0]
@@ -351,7 +354,7 @@ func _follow() -> void:
 	_ok(lin0 - lin1 <= lin0 * (Sfx.FOLLOW_RATE * 0.62 + 0.05), "3: it moves gently, not in one jump (%.3f to %.3f)" % [lin0, lin1])
 	await create_timer(2.2).timeout
 	var db2 := p.volume_db
-	var far_lin := db_to_linear(db0) * sqrt(150.0 / 900.0)
+	var far_lin: float = db_to_linear(db0) * (float(s._near_factor(pos)) / start_dk)
 	_ok(db2 < db1 and absf(db_to_linear(db2) - far_lin) < far_lin * 0.1 + 0.002, "3: it settles at the far level (%.2f dB, wanted %.4f got %.4f)" % [db2, far_lin, db_to_linear(db2)])
 	# a short shot does not follow
 	_fresh()
