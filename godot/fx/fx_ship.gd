@@ -122,6 +122,7 @@ var _shield_mat: ShaderMaterial = null
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
 var _shield_contact_offset := Vector3.ZERO
+var shield_from_prebake := false
 var stage_asset_key := ""
 var _shield_pose := Transform3D.IDENTITY
 # Keep enough recent hulls for a fleet without retaining every asset or pose used in a run.
@@ -1293,13 +1294,92 @@ func _build_shield(fx) -> void:
 	_attach(_shield_mi, _shield_pose)
 
 
+static func _prebake_expected_stamp(prebake_path: String, code: String) -> String:
+	if prebake_path.begins_with("res://gen/"):
+		var row: Dictionary = SHIP_VIEW.manifest().get("ships", {}).get(code, {})
+		return str(row.get("src", ""))
+	var mp := prebake_path.get_base_dir().get_base_dir().path_join("manifest.json")
+	if not FileAccess.file_exists(mp):
+		return ""
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(mp))
+	if parsed is Dictionary:
+		var ships = (parsed as Dictionary).get("ships", {})
+		if ships is Dictionary and ships.get(code) is Dictionary:
+			return str((ships[code] as Dictionary).get("src", ""))
+	return ""
+
+
+# Issue 4108 (Ship Pipeline V4): load offline pre-baked shield cage gen/shields/<code>.res directly
+# when present and stamped for the exact hull source + cage shape, skipping hull triangle extraction,
+# TriangleMesh build, and GDScript marching tetrahedra. Returns null to fall back seamlessly.
+func _try_prebaked_shield(fx, view: SHIP_VIEW, visual: Node3D, bob: Vector3) -> ArrayMesh:
+	if not _cage or SHIELD_CACHE.off or view == null or not view.a4 or view.hull_source != "ships" or view.hull_res.is_empty():
+		return null
+	if visual == null or visual.get_child_count() == 0:
+		return null
+	var inst0 := visual.get_child(0) as Node3D
+	if inst0 == null:
+		return null
+	var has_mesh := false
+	for m in meshes:
+		if not is_instance_valid(m):
+			continue
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		if mi != inst0 and not inst0.is_ancestor_of(mi):
+			return null
+		has_mesh = true
+	if not has_mesh:
+		return null
+	var prebake_path := SHIELD_CACHE.prebaked_path_for(view.hull_res, view.code)
+	if prebake_path.is_empty():
+		return null
+	var expected_stamp := _prebake_expected_stamp(prebake_path, view.code)
+	if expected_stamp.is_empty():
+		return null
+	var local_arrays := SHIELD_CACHE.read_prebaked(prebake_path, expected_stamp, CAGE.shape_tag(true))
+	if local_arrays.is_empty():
+		return null
+	var inst_fallback := root.global_transform.affine_inverse() * inst0.global_transform if root.is_inside_tree() and inst0.is_inside_tree() else Transform3D.IDENTITY
+	var inst_frame := cover_frame(inst0, inst_fallback, true)
+	if inst_frame.basis.determinant() <= 0.0:
+		return null
+	var verts := inst_frame * (local_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+	var src_norms := local_arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	var n_basis := inst_frame.basis.orthonormalized()
+	var norms: PackedVector3Array
+	if n_basis.is_equal_approx(Basis.IDENTITY):
+		norms = src_norms
+	else:
+		norms = PackedVector3Array()
+		norms.resize(src_norms.size())
+		for ni in src_norms.size():
+			norms[ni] = (n_basis * src_norms[ni]).normalized()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_INDEX] = local_arrays[Mesh.ARRAY_INDEX]
+	var key := "prebake|%s|%s|%s" % [view.code, expected_stamp.sha256_text().left(16), str(inst_frame)]
+	var keys = fx.get("shield_keys") if fx != null else null
+	if keys is Dictionary:
+		(keys as Dictionary)[key] = key
+	shield_from_prebake = true
+	return _posed_skin(fx, key, arrays, bob)
+
+
 func _shield_skin(fx = null) -> ArrayMesh:
+	shield_from_prebake = false
 	var frames := {}
 	var box := AABB()
 	var view := root as SHIP_VIEW
 	var visual: Node3D = view.hull if view != null else null
 	var registered := is_instance_valid(_cover_visual)
 	var bob := visual.position - view.hull_base if visual != null and not registered else Vector3.ZERO
+	var prebaked := _try_prebaked_shield(fx, view, visual, bob)
+	if prebaked != null:
+		return prebaked
 	for m in meshes:
 		if not is_instance_valid(m): continue
 		var mi := m as MeshInstance3D
@@ -1447,228 +1527,17 @@ static func _translated_shield_skin(arrays: Array, offset: Vector3) -> ArrayMesh
 
 
 static func _bake_shield_skin(box: AABB, faces: PackedVector3Array, cage = null) -> Array:
-	return finish_shield_geometry(bake_shield_geometry(box, faces, null, cage))
+	return SHIELD_CACHE.bake_shield_skin(box, faces, cage)
 
 
 # cage: true bakes the issue 3061 cage, false the old fitted shell, null whichever the setting picks (CAGE.on()).
 static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort: DEATH.CutAbort = null, cage = null) -> Array:
-	# R303: offset sampled hull surfaces, rather than stretching a sphere from the
-	# core. Uniform cells along the whole hull preserve waists and open ring holes.
-	# Only the outside of the offset volume is meshed, never interior armour skins.
-	# Issue 3061 (R554): the cage is the same offset, further out (CAGE.CLEARANCE), on a coarser grid, with its distance
-	# field blurred so the offsets of separate parts merge into one rounded cage, then the mesh smoothed.
-	var is_cage: bool = CAGE.on() if cage == null else bool(cage)
-	if abort != null and abort.cancelled():
-		return []
-	var surface := TriangleMesh.new()
-	if not surface.create_from_faces(faces):
-		return []
-	var length := maxf(box.size.x, 0.1)
-	var cross_span := maxf(minf(box.size.y, box.size.z), 0.05)
-	var step := maxf(length / 128.0, minf(length / 96.0, cross_span / 12.0))
-	var gap := maxf(cross_span * 0.08, step * 1.5)
-	if is_cage:
-		var g := CAGE.grid(box)
-		step = g.x
-		gap = g.y
-	var margin := gap + step * 3.0
-	var origin := box.position - Vector3.ONE * margin
-	var size := Vector3i((box.size + Vector3.ONE * margin * 2.0) / step) + Vector3i.ONE * 2
-	var stride := Vector3i(1, size.x, size.x * size.y)
-	var field := PackedFloat32Array()
-	field.resize(size.x * size.y * size.z)
-	field.fill(pow(gap / step + 2.0, 2.0))
-	var sampled := PackedByteArray()
-	sampled.resize(field.size())
-	# Each sweep visits every intersection, including the inside edge of a ring.
-	# The three axes also sample faces edge-on to either of the other two sweeps.
-	for axis in 3:
-		var u := (axis + 1) % 3
-		var v := (axis + 2) % 3
-		var direction := Vector3.ZERO
-		direction[axis] = 1.0
-		for a in size[u]:
-			if abort != null and abort.cancelled():
-				return []
-			for b in size[v]:
-				var start := origin
-				start[u] += a * step
-				start[v] += b * step
-				for crossing in 128:
-					var hit := surface.intersect_ray(start, direction)
-					if hit.is_empty(): break
-					var at: Vector3 = hit["position"]
-					var p := (at - origin) / step
-					var cell := Vector3i(p).clamp(Vector3i.ZERO, size - Vector3i.ONE)
-					var sample_i := cell.x + cell.y * stride.y + cell.z * stride.z
-					if sampled[sample_i] == 0:
-						sampled[sample_i] = 1
-						_shield_sample(field, size, stride, p, gap / step + 1.5)
-					start = at + direction * step * 0.04
-	var threshold := (gap / step) * (gap / step)
-	var raw := PackedFloat32Array()
-	if is_cage:
-		# masts, aerials and barrels the rays slipped between still push the cage out
-		for p in CAGE.corner_samples(faces, origin, step, size, stride, sampled):
-			_shield_sample(field, size, stride, p, gap / step + 1.5)
-		if abort != null and abort.cancelled():
-			return []
-		raw = CAGE.smooth_field(field, size, stride)
-		threshold = gap / step   # the field now holds smoothed linear distances
-	# Signed distance to the sampled surface. Flood from empty space, filling only
-	# sealed cavities. A ring's through-hole remains connected to outside space.
-	for i in field.size():
-		if (i & 1023) == 0 and abort != null and abort.cancelled():
-			return []
-		var value := field[i] - threshold
-		# Keep crossings away from exact grid corners, where float rounding can
-		# collapse distinct edge vertices into zero-area triangles.
-		field[i] = value if absf(value) > 0.001 else (0.001 if value >= 0.0 else -0.001)
-	var outside := PackedByteArray()
-	outside.resize(field.size())
-	var queue := PackedInt32Array([0])
-	outside[0] = 1
-	var head := 0
-	while head < queue.size():
-		if (head & 1023) == 0 and abort != null and abort.cancelled():
-			return []
-		var i := queue[head]
-		head += 1
-		var cell := Vector3i(i % size.x, (i / size.x) % size.y, i / stride.z)
-		for axis in 3:
-			for sign_i in [-1, 1]:
-				if cell[axis] + sign_i < 0 or cell[axis] + sign_i >= size[axis]: continue
-				var j: int = i + stride[axis] * sign_i
-				if outside[j] == 0 and field[j] > 0.0:
-					outside[j] = 1
-					queue.append(j)
-	for i in field.size():
-		if (i & 1023) == 0 and abort != null and abort.cancelled():
-			return []
-		if outside[i] == 0 and field[i] > 0.0: field[i] = -threshold
-	# Marching tetrahedra share every edge vertex, including cell diagonals. This
-	# removes the ambiguous saddle faces that can leave seams at thin hull details.
-	var plane := stride.z
-	var row := stride.y
-	var corners := PackedInt32Array([0, 1, row, row + 1, plane, plane + 1, plane + row, plane + row + 1])
-	var cases := _shield_cases(corners)
-	var vertices := PackedVector3Array()
-	var indices := PackedInt32Array()
-	var shared := {}
-	var quad := PackedInt32Array([0, 0, 0, 0])
-	for z in range(size.z - 1):
-		if abort != null and abort.cancelled():
-			return []
-		for y in range(size.y - 1):
-			var start := y * row + z * plane
-			for x in range(size.x - 1):
-				var base := start + x
-				var mask := 0
-				for k in 8:
-					if field[base + corners[k]] <= 0.0:
-						mask |= 1 << k
-				for polygon in cases[mask]:
-					var edges: Array[Vector2i] = polygon[0]
-					for i in edges.size():
-						var edge := edges[i]
-						quad[i] = _shield_vertex(base + edge.x, base + edge.y, field, size, stride, origin, step, shared, vertices)
-					_shield_face(quad[0], quad[1], quad[2], polygon[1], vertices, indices)
-					if edges.size() == 4:
-						_shield_face(quad[0], quad[2], quad[3], polygon[1], vertices, indices)
-	if indices.is_empty():
-		return []
-	if is_cage:
-		if abort != null and abort.cancelled():
-			return []
-		vertices = CAGE.smooth_mesh(vertices, indices)
-		CAGE.push_out(vertices, raw, size, stride, origin, step, gap / step * CAGE.FLOOR)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_INDEX] = indices
-	return arrays
+	var abort_check: Callable = abort.cancelled if abort != null else Callable()
+	return SHIELD_CACHE.bake_shield_geometry(box, faces, abort_check, cage)
 
 
 static func finish_shield_geometry(arrays: Array) -> Array:
-	if arrays.is_empty():
-		return []
-	var raw := ArrayMesh.new()
-	raw.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var st := SurfaceTool.new()
-	st.create_from(raw, 0)
-	st.generate_normals()
-	return st.commit().surface_get_arrays(0)
-
-
-static func _shield_cases(offsets: PackedInt32Array) -> Array[Array]:
-	# Every cell uses the same six tetrahedra. Keep their edge order and winding
-	# while doing the inside/outside classification only once per corner mask.
-	var corners := [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0),
-		Vector3(0, 0, 1), Vector3(1, 0, 1), Vector3(0, 1, 1), Vector3(1, 1, 1)]
-	var tetrahedra := [[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]]
-	var cases: Array[Array] = []
-	for mask in 256:
-		var polygons := []
-		for tet in tetrahedra:
-			var inside: Array[int] = []
-			var air: Array[int] = []
-			for k in tet:
-				if mask & (1 << k):
-					inside.append(k)
-				else:
-					air.append(k)
-			if inside.is_empty() or air.is_empty():
-				continue
-			var outward := Vector3.ZERO
-			for k in air:
-				outward += corners[k] / air.size()
-			for k in inside:
-				outward -= corners[k] / inside.size()
-			var edges: Array[Vector2i] = []
-			if inside.size() == 2:
-				edges = [Vector2i(offsets[inside[0]], offsets[air[0]]), Vector2i(offsets[inside[0]], offsets[air[1]]),
-					Vector2i(offsets[inside[1]], offsets[air[1]]), Vector2i(offsets[inside[1]], offsets[air[0]])]
-			else:
-				var one := inside[0] if inside.size() == 1 else air[0]
-				for other in (air if inside.size() == 1 else inside):
-					edges.append(Vector2i(offsets[one], offsets[other]))
-			polygons.append([edges, outward])
-		cases.append(polygons)
-	return cases
-
-
-static func _shield_vertex(a: int, b: int, field: PackedFloat32Array, size: Vector3i, stride: Vector3i, origin: Vector3, step: float, shared: Dictionary, vertices: PackedVector3Array) -> int:
-	var key := mini(a,b) * field.size() + maxi(a,b)
-	if shared.has(key): return shared[key]
-	var pa := Vector3(a % size.x, (a / size.x) % size.y, a / stride.z)
-	var pb := Vector3(b % size.x, (b / size.x) % size.y, b / stride.z)
-	var t := clampf(field[a] / (field[a] - field[b]), 0.0, 1.0)
-	var index := vertices.size()
-	shared[key] = index
-	vertices.append(origin + pa.lerp(pb,t) * step)
-	return index
-
-
-static func _shield_face(a: int, b: int, c: int, outward: Vector3, vertices: PackedVector3Array, indices: PackedInt32Array) -> void:
-	# Godot front faces wind clockwise.
-	indices.append(a)
-	if (vertices[c] - vertices[a]).cross(vertices[b] - vertices[a]).dot(outward) < 0.0:
-		indices.append(c)
-		indices.append(b)
-	else:
-		indices.append(b)
-		indices.append(c)
-
-
-static func _shield_sample(field: PackedFloat32Array, size: Vector3i, stride: Vector3i, p: Vector3, reach: float) -> void:
-	var lo := Vector3i(p - Vector3.ONE * reach).max(Vector3i.ZERO)
-	var hi := (Vector3i(p + Vector3.ONE * reach) + Vector3i.ONE).min(size - Vector3i.ONE)
-	for z in range(lo.z, hi.z + 1):
-		for y in range(lo.y, hi.y + 1):
-			var start := y * stride.y + z * stride.z
-			for x in range(lo.x, hi.x + 1):
-				var i := start + x
-				field[i] = minf(field[i], Vector3(x,y,z).distance_squared_to(p))
+	return SHIELD_CACHE.finish_shield_geometry(arrays)
 
 
 # Six small entry maps for the actual fitted skin, holes included (R303).

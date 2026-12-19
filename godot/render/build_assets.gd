@@ -19,6 +19,11 @@ extends SceneTree
 const HT := preload("res://render/hull_table.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the gen cache records the old faction stem
 const GRAPH := preload("res://main/ship_export_graph.gd")
+const LOOK := preload("res://render/look.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
+const CAGE := preload("res://fx/fx_shield_cage.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
 const GEN_VERSION := 3
 
@@ -37,7 +42,11 @@ var start_manifest_ok := false   # issue 3081: the run began from a readable man
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
 var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 4043: gen/hi scenes gen/ships replaces
+var bake_look_v4 := OS.get_environment("VS_BAKE_LOOK_V4") != "0"   # issue 4108: offline LOOK.hull() + room bake
+var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue 4108: offline gen/shields/*.res bake
 var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
+var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
+var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 
 
 func _init() -> void:
@@ -394,7 +403,8 @@ func _build_hi(code: String) -> void:
 func _build_a4_ships() -> void:
 	if not manifest.has("ships"):
 		manifest["ships"] = {}
-	for d in ["ships", "damage", "wreck"] + (["tex"] if shared_tex else []):
+	_load_ship_specs()
+	for d in ["ships", "damage", "wreck", "shields"] + (["tex"] if shared_tex else []):
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
 	var base := ships_base
 	var da := DirAccess.open(base)
@@ -420,6 +430,7 @@ func _build_a4_ships() -> void:
 		examined = true
 		# A4 re-exports ships under the same names. Check geometry and paint even when the generator version is current.
 		var stamp := source_stamp(base, code)
+		var spec := _ship_bake_spec(code)
 		if manifest["ships"].has(code):
 			var me: Dictionary = manifest["ships"][code]
 			if str(me.get("src", "")) != stamp:
@@ -437,12 +448,20 @@ func _build_a4_ships() -> void:
 					if not FileAccess.file_exists(gen_root.path_join("tex").path_join(str(f))):
 						me["v"] = 0
 		if _cached(manifest["ships"], code, out):
+			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0}
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
-		if not _glb_to_scene(src, out, code, used):
+		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
+		var bake_out := {"look_ok": false, "shield_ok": false}
+		if not _glb_to_scene(src, out, code, used, spec, shield_out, stamp, bake_out):
 			import_failures.append(code)
 		else:
+			if bool(bake_out["look_ok"]):
+				e["look_bake"] = _expected_look_sig(spec)
+			if bool(bake_out["shield_ok"]) and not shield_out.is_empty():
+				e["shield"] = shield_out
+				e["shield_tag"] = SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
 				if not FileAccess.file_exists(sp):
@@ -460,10 +479,360 @@ func _build_a4_ships() -> void:
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
+	_upgrade_remaining_pool_tex()
 	_prune_stale_parts()
+	_prune_stale_shields()
 	_prune_superseded_hi()
 	_prune_stale_tex()
 	_check_a4_ships()
+
+
+func _load_ship_specs() -> void:
+	_ship_specs.clear()
+	var m = _read_json(ships_base.path_join("manifest.json"))
+	if not (m is Dictionary) and ships_base == "res://assets/ships":
+		m = _read_json("res://assets/ships/manifest.json")
+	if m is Dictionary and m.get("ships") is Dictionary:
+		_ship_specs = m["ships"]
+
+
+func _ship_bake_spec(code: String) -> Dictionary:
+	var row: Dictionary = _ship_specs.get(code, {}) if _ship_specs.get(code) is Dictionary else {}
+	var fac := str(row.get("faction", ""))
+	var cls := str(row.get("cls", ""))
+	var wing_role := str(row.get("wing_role", ""))
+	if fac.is_empty() and ships_base == "res://assets/ships":
+		for k in HT.AI_HULLS:
+			if HT.AI_HULLS[k] == code:
+				var parts: PackedStringArray = String(k).split("|")
+				if parts.size() == 2 and parts[0] != "craft" and parts[0] != "obj":
+					fac = parts[0]
+					cls = parts[1]
+				break
+	if fac.is_empty():
+		return {"bake_look": false, "bake_shield": false, "fac": "", "cls": cls, "fit_detail": false}
+	var cls_low := cls.to_lower()
+	if code.begins_with("station_") or code == "O1_37" or code == "O3_11" or cls_low in ["station", "beacon"]:
+		return {"bake_look": false, "bake_shield": false, "fac": fac, "cls": cls, "fit_detail": false}
+	if cls == "Squadron":
+		return {
+			"bake_look": bake_look_v4 and not wing_role.is_empty(),
+			"bake_shield": false,
+			"fac": fac,
+			"cls": cls,
+			"fit_detail": false,
+		}
+	var has_shield: bool = FLOOK.of(fac).get("shield") is Color
+	return {
+		"bake_look": bake_look_v4,
+		"bake_shield": bake_shields_v4 and has_shield,
+		"fac": fac,
+		"cls": cls,
+		"fit_detail": true,
+	}
+
+
+static func _expected_look_sig(spec: Dictionary) -> String:
+	return "%d|%s|%s|%d" % [LOOK.LOOK_BAKE_VER, FactionIds.stem(str(spec.get("fac", ""))),
+		LOOK.look_config_hash(str(spec.get("fac", ""))), 1 if bool(spec.get("fit_detail", false)) else 0]
+
+
+static func _rel_xf(node: Node3D, ancestor: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var p: Node = node
+	while p != null and p != ancestor:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
+
+
+static func _collect_ship_meshes(n: Node, out: Array) -> void:
+	for c in n.get_children():
+		if String(c.name).begins_with("fx_"):
+			continue
+		if c is MeshInstance3D:
+			out.append(c)
+		_collect_ship_meshes(c, out)
+
+
+static func _canonical_fit_scale(scene: Node3D, code: String, fac: String, cls: String) -> float:
+	var meshes: Array = []
+	_collect_ship_meshes(scene, meshes)
+	var box := AABB()
+	var first := true
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var bb := _rel_xf(mi, scene) * mi.get_aabb()
+		box = bb if first else box.merge(bb)
+		first = false
+	if FactionIds.canon(fac) == "glasswrights":
+		for child in scene.find_children("*", "Node3D", true, false):
+			var asset := child as Node3D
+			var extra: Dictionary = asset.get_meta("extras", {}) if asset.get_meta("extras", {}) is Dictionary else {}
+			var fit = extra.get("weapon_fit_bounds", [])
+			if fit is Array and (fit as Array).size() == 6:
+				var low := Vector3(float(fit[0]), float(fit[1]), float(fit[2]))
+				var high := Vector3(float(fit[3]), float(fit[4]), float(fit[5]))
+				if low.is_finite() and high.is_finite() and (high - low).x > 0.0:
+					box = _rel_xf(asset, scene) * AABB(low, high - low)
+					break
+	var length := HT.drawn(float(HT.CLS_LEN["Transport"])) if cls.to_lower() == "transport" else HT.drawn_length(code, cls)
+	return length / maxf(box.size.x, 1e-3)
+
+
+func _detail_override_for(faction: String, pool_mode: bool) -> Array:
+	var stem := FactionIds.stem(faction)
+	var detail_fac := str((LOOK.READ.get(stem, {}) as Dictionary).get("detail", stem))
+	if not (detail_fac in LOOK.DETAIL_FACTIONS):
+		return []
+	var cache_key := "%s|%d" % [detail_fac, 1 if pool_mode else 0]
+	if _detail_cache.has(cache_key):
+		return _detail_cache[cache_key]
+	var g_path := LOOK.DETAIL_DIR + detail_fac + "_grain.png"
+	var n_path := LOOK.DETAIL_DIR + detail_fac + "_n.png"
+	if not FileAccess.file_exists(g_path) or not FileAccess.file_exists(n_path):
+		return []
+	var g_img := Image.new()
+	var n_img := Image.new()
+	if g_img.load_png_from_buffer(FileAccess.get_file_as_bytes(g_path)) != OK \
+			or n_img.load_png_from_buffer(FileAccess.get_file_as_bytes(n_path)) != OK:
+		return []
+	var g_tex: Texture2D = _pooled(g_img, false) if pool_mode else _compress(g_img, false)
+	var n_tex: Texture2D = _pooled(n_img, true) if pool_mode else _compress(n_img, true)
+	if g_tex == null or n_tex == null:
+		return []
+	var alpha := LOOK._alpha_of(g_tex)
+	var g_file := g_tex.resource_path.get_file() if pool_mode else ""
+	var n_file := n_tex.resource_path.get_file() if pool_mode else ""
+	var res := [g_tex, n_tex, alpha, g_file, n_file]
+	_detail_cache[cache_key] = res
+	return res
+
+
+func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex: Variant) -> bool:
+	var fac := str(spec.get("fac", ""))
+	if fac.is_empty():
+		return false
+	var pool_mode := used_tex is Dictionary
+	var detail_pack := _detail_override_for(fac, pool_mode)
+	var stem := FactionIds.stem(fac)
+	var detail_fac := str((LOOK.READ.get(stem, {}) as Dictionary).get("detail", stem))
+	if detail_fac in LOOK.DETAIL_FACTIONS and detail_pack.is_empty():
+		push_warning("[assets] V4 look bake skipped for %s: detail maps for %s unavailable" % [code, detail_fac])
+		return false
+	# Separate imported interior rooms and mark fx_open_bay_trim BEFORE baking LOOK.hull().
+	HULL.separate_imported_rooms(scene)
+	scene.set_meta("fx_rooms_separated", true)
+	var fit_detail := bool(spec.get("fit_detail", false))
+	var fit_k := _canonical_fit_scale(scene, code, fac, str(spec.get("cls", ""))) if fit_detail else -1.0
+	var detail_override: Array = [detail_pack[0], detail_pack[1], detail_pack[2]] if not detail_pack.is_empty() else []
+	var meshes: Array = []
+	_collect_ship_meshes(scene, meshes)
+	var seen_mats := {}
+	var used_detail := false
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(si) as BaseMaterial3D
+			if mat == null:
+				continue
+			var mid := mat.get_instance_id()
+			if not seen_mats.has(mid):
+				seen_mats[mid] = true
+				LOOK.bake_hull_material(mat, fac, fit_k, detail_override)
+				if not detail_pack.is_empty() and mat.detail_enabled and mat.detail_albedo == detail_pack[0]:
+					used_detail = true
+	if used_detail and pool_mode and not str(detail_pack[3]).is_empty() and not str(detail_pack[4]).is_empty():
+		(used_tex as Dictionary)[str(detail_pack[3])] = true
+		(used_tex as Dictionary)[str(detail_pack[4])] = true
+	scene.set_meta("look_baked_ver", LOOK.LOOK_BAKE_VER)
+	scene.set_meta("look_baked_fac", stem)
+	scene.set_meta("look_baked_hash", LOOK.look_config_hash(fac))
+	scene.set_meta("look_baked_k", absf(fit_k) if fit_k > 0.0 else 1.0)
+	return true
+
+
+func _bake_shield_cage_for_scene(scene: Node3D, code: String, spec: Dictionary, stamp: String, shield_out: String) -> bool:
+	HULL.separate_imported_rooms(scene)
+	var meshes: Array = []
+	_collect_ship_meshes(scene, meshes)
+	if meshes.is_empty():
+		return false
+	var fac := str(spec.get("fac", ""))
+	var cls := str(spec.get("cls", ""))
+	var k_canon := _canonical_fit_scale(scene, code, fac, cls)
+	if not is_finite(k_canon) or k_canon <= 1e-6:
+		k_canon = 1.0
+	var scale_xf := Transform3D(Basis.from_scale(Vector3(k_canon, k_canon, k_canon)), Vector3.ZERO)
+	var frames := {}
+	var box_scaled := AABB()
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var f := scale_xf * _rel_xf(mi, scene)
+		var bb := f * mi.mesh.get_aabb()
+		box_scaled = bb if frames.is_empty() else box_scaled.merge(bb)
+		frames[mi] = f
+	if frames.is_empty():
+		return false
+	var faces := HULL.faces_of(scene, meshes, null, frames)
+	if faces.is_empty():
+		return false
+	var baked := SHIELD_CACHE.bake_shield_skin(box_scaled, faces, true)
+	if baked.is_empty():
+		return false
+	var verts_scaled: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
+	var inv_k := 1.0 / k_canon
+	var verts_local := PackedVector3Array()
+	verts_local.resize(verts_scaled.size())
+	for vi in verts_scaled.size():
+		verts_local[vi] = verts_scaled[vi] * inv_k
+	var local_arrays := []
+	local_arrays.resize(Mesh.ARRAY_MAX)
+	local_arrays[Mesh.ARRAY_VERTEX] = verts_local
+	local_arrays[Mesh.ARRAY_NORMAL] = baked[Mesh.ARRAY_NORMAL]
+	local_arrays[Mesh.ARRAY_INDEX] = baked[Mesh.ARRAY_INDEX]
+	return SHIELD_CACHE.save_prebaked(shield_out, local_arrays, stamp, CAGE.shape_tag(true))
+
+
+# Issue 4108: fast lossless V4 upgrade when source_stamp matches existing gen/ships/<code>.scn and gen/tex/*.res.
+# Upgrades RSCC -> RSRC pool textures with zero BC7/BC5 re-encode, bakes LOOK.hull() + rooms into the
+# existing .scn without re-importing the GLB, and writes gen/shields/<code>.res if missing or stale.
+func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: Dictionary, me: Dictionary) -> void:
+	var notes := PackedStringArray()
+	if shared_tex:
+		var upgraded_tex := 0
+		for f in me.get("tex", []):
+			var tp := gen_root.path_join("tex").path_join(str(f))
+			if is_compressed_res(tp):
+				if upgrade_pool_tex_uncompressed(tp):
+					upgraded_tex += 1
+				else:
+					import_failures.append(code + ":tex:" + str(f))
+		if upgraded_tex > 0:
+			notes.append("%d tex->raw" % upgraded_tex)
+	var want_look := bool(spec.get("bake_look", false))
+	var expected_look := _expected_look_sig(spec) if want_look else ""
+	var need_look := want_look and str(me.get("look_bake", "")) != expected_look
+	var want_shield := bool(spec.get("bake_shield", false))
+	var shield_out := gen_root.path_join("shields/%s.res" % code) if want_shield else ""
+	var expected_shield_tag := SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
+	var need_shield := want_shield and (str(me.get("shield", "")) != shield_out
+		or str(me.get("shield_tag", "")) != expected_shield_tag
+		or not FileAccess.file_exists(shield_out))
+	var scene: Node3D = null
+	if need_look or need_shield:
+		var ps = ResourceLoader.load(out, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+		if ps is PackedScene:
+			scene = (ps as PackedScene).instantiate() as Node3D
+		if scene == null:
+			import_failures.append(code + ":upgrade_load")
+			return
+	if need_look:
+		var extra_used: Variant = {} if shared_tex else null
+		if _bake_scene_v4_look(scene, code, spec, extra_used):
+			_own(scene, scene)
+			var ps_new := PackedScene.new()
+			ps_new.pack(scene)
+			var tmp_scn := out.get_base_dir().path_join("tmp_%d_%d_%s" % [OS.get_process_id(), Time.get_ticks_usec(), out.get_file()])
+			var saved := ResourceSaver.save(ps_new, tmp_scn, ResourceSaver.FLAG_COMPRESS) == OK
+			var replaced := saved and _replace_file_atomic(tmp_scn, out)
+			if replaced:
+				me["look_bake"] = expected_look
+				if extra_used is Dictionary and not (extra_used as Dictionary).is_empty():
+					var tex_set := {}
+					for tf in me.get("tex", []):
+						tex_set[str(tf)] = true
+					for tf in extra_used:
+						tex_set[str(tf)] = true
+					var names: Array = tex_set.keys()
+					names.sort()
+					me["tex"] = names
+				notes.append("look")
+			else:
+				if FileAccess.file_exists(tmp_scn):
+					DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_scn))
+				import_failures.append(code + ":look_save")
+	if need_shield:
+		if _bake_shield_cage_for_scene(scene, code, spec, stamp, shield_out):
+			me["shield"] = shield_out
+			me["shield_tag"] = expected_shield_tag
+			notes.append("shield")
+		else:
+			import_failures.append(code + ":shield_bake")
+	if scene != null:
+		scene.free()
+	if not notes.is_empty():
+		_save_manifest()
+		print("[assets] V4 upgrade %s (%s)" % [code, ", ".join(notes)])
+
+
+static func _replace_file_atomic(tmp_path: String, dst_path: String) -> bool:
+	var tmp_abs := ProjectSettings.globalize_path(tmp_path)
+	var dst_abs := ProjectSettings.globalize_path(dst_path)
+	var bak_path := dst_path.get_base_dir().path_join("bak_%d_%d_%s" % [OS.get_process_id(), Time.get_ticks_usec(), dst_path.get_file()])
+	var bak_abs := ProjectSettings.globalize_path(bak_path)
+	var has_bak := false
+	if FileAccess.file_exists(dst_path):
+		if FileAccess.file_exists(bak_path):
+			DirAccess.remove_absolute(bak_abs)
+		if DirAccess.rename_absolute(dst_abs, bak_abs) != OK:
+			return false
+		has_bak = true
+	if DirAccess.rename_absolute(tmp_abs, dst_abs) != OK:
+		if has_bak and FileAccess.file_exists(bak_path):
+			DirAccess.rename_absolute(bak_abs, dst_abs)
+		return false
+	if has_bak and FileAccess.file_exists(bak_path):
+		DirAccess.remove_absolute(bak_abs)
+	return true
+
+
+func _upgrade_remaining_pool_tex() -> void:
+	if not shared_tex or out_of_time:
+		return
+	var dir := gen_root.path_join("tex")
+	var da := DirAccess.open(dir)
+	if da == null:
+		return
+	var upgraded := 0
+	for f in da.get_files():
+		if not f.ends_with(".res") or f.begins_with("tmp_") or f.begins_with("bak_"):
+			continue
+		var p := dir.path_join(f)
+		if is_compressed_res(p):
+			if upgrade_pool_tex_uncompressed(p):
+				upgraded += 1
+			else:
+				import_failures.append("tex:" + f)
+	if upgraded > 0:
+		print("[assets] V4 upgraded %d remaining pool textures to raw RSRC" % upgraded)
+
+
+func _prune_stale_shields() -> void:
+	if _prune_blocked("stale shield"):
+		return
+	var dir := gen_root.path_join("shields")
+	var da := DirAccess.open(dir)
+	if da == null:
+		return
+	for f in da.get_files():
+		if not f.ends_with(".res") or f.begins_with("tmp_") or f.begins_with("bak_"):
+			continue
+		var p := dir.path_join(f)
+		var code := f.trim_suffix(".res")
+		var e = manifest["ships"].get(code)
+		if e is Dictionary and str(e.get("shield", "")) == p:
+			continue
+		if e is Dictionary and int(e.get("v", 0)) == GEN_VERSION and str(e.get("src", "")) == source_stamp(ships_base, code):
+			if DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
+				print("[assets] removed stale shield mesh %s" % p)
 
 
 # The prunes run only on a refresh that proves its manifest describes everything (issue 3081, issue 4043).
@@ -646,7 +1015,8 @@ func _check_a4_ships() -> void:
 
 
 # used: null writes the maps inline; a Dictionary puts them in the gen/tex pool and gathers the pool file names.
-func _glb_to_scene(path: String, out: String, name: String, used: Variant = null) -> bool:
+func _glb_to_scene(path: String, out: String, name: String, used: Variant = null,
+		spec: Dictionary = {}, shield_out := "", stamp := "", bake_out: Dictionary = {}) -> bool:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	st.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
@@ -661,13 +1031,22 @@ func _glb_to_scene(path: String, out: String, name: String, used: Variant = null
 	for mesh in st.get_meshes():
 		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
-	var scene := doc.generate_scene(st)
+	var scene := doc.generate_scene(st) as Node3D
 	scene.name = name
+	var look_ok := false
+	if bool(spec.get("bake_look", false)):
+		look_ok = _bake_scene_v4_look(scene, name, spec, mine)
 	_own(scene, scene)
 	var ps := PackedScene.new()
 	ps.pack(scene)
 	var ok := ResourceSaver.save(ps, out, ResourceSaver.FLAG_COMPRESS) == OK
+	var shield_ok := false
+	if ok and bool(spec.get("bake_shield", false)) and not shield_out.is_empty():
+		shield_ok = _bake_shield_cage_for_scene(scene, name, spec, stamp, shield_out)
 	scene.free()
+	if not bake_out.is_empty():
+		bake_out["look_ok"] = look_ok
+		bake_out["shield_ok"] = shield_ok
 	if ok and mine is Dictionary:
 		# The scene must name each pool file as an external resource, never carry a copy.
 		var deps := "\n".join(ResourceLoader.get_dependencies(out)) + "\n"
@@ -746,10 +1125,45 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 	return true
 
 
-# Issue 4043: one immutable pool file per distinct (GEN_VERSION, shape, format, normal, pixel) encoder input.
-# A valid existing pool file is NEVER removed or moved (even on --force), so surviving .scn files can never lose a working
-# texture if a run fails or stops mid-way. A miss or unreadable/corrupt file encodes via _compress(), validates the temp
-# file before touching the destination, swaps via backup-and-restore, and fails closed (returns null) on any error.
+# Issue 4108: already GPU-compressed BC7/BC5 pool textures start with "RSRC" (uncompressed) instead
+# of "RSCC" (ZSTD over BC7/BC5), avoiding 3.67x slower runtime decompression with zero quality loss.
+static func is_compressed_res(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() < 4:
+		return false
+	var hdr := f.get_buffer(4)
+	return hdr.size() == 4 and hdr[0] == 0x52 and hdr[1] == 0x53 and hdr[2] == 0x43 and hdr[3] == 0x43
+
+
+static func upgrade_pool_tex_uncompressed(tex_path: String) -> bool:
+	if not FileAccess.file_exists(tex_path):
+		return false
+	if not is_compressed_res(tex_path):
+		return true
+	var loaded = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_IGNORE)
+	if not (loaded is Texture2D):
+		return false
+	var img := (loaded as Texture2D).get_image()
+	if img == null or img.is_empty():
+		return false
+	var tmp := tex_path.get_base_dir().path_join("tmp_%d_%d_%s" % [OS.get_process_id(), Time.get_ticks_usec(), tex_path.get_file()])
+	if ResourceSaver.save(loaded, tmp, 0) != OK:
+		if FileAccess.file_exists(tmp):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		push_warning("pool texture raw upgrade not written: " + tex_path)
+		return false
+	var shared := _replace_pool_file(tmp, tex_path)
+	if shared == null:
+		push_warning("pool texture raw upgrade replace failed: " + tex_path)
+		return false
+	return true
+
+
+# Issue 4043 / 4108: one immutable pool file per distinct (GEN_VERSION, shape, format, normal, pixel) encoder input,
+# stored uncompressed (flags 0, "RSRC") because BC7/BC5 mipmaps are already GPU-compressed.
+# A valid existing pool file is NEVER removed or moved (even on --force), unless upgrading legacy "RSCC" -> "RSRC".
+# A miss or unreadable/corrupt file encodes via _compress(), validates the temp file before touching the destination,
+# swaps via backup-and-restore, and fails closed (returns null) on any error.
 func _pooled(img: Image, normal: bool) -> Texture2D:
 	_canonical(img)
 	var hc := HashingContext.new()
@@ -760,6 +1174,8 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
 	if FileAccess.file_exists(tex_path):
+		if is_compressed_res(tex_path):
+			upgrade_pool_tex_uncompressed(tex_path)
 		var mode := ResourceLoader.CACHE_MODE_REPLACE if (force and not tex_fresh.has(key_file)) else ResourceLoader.CACHE_MODE_REUSE
 		var hit = ResourceLoader.load(tex_path, "Texture2D", mode)
 		if hit is Texture2D:
@@ -769,7 +1185,7 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 				return hit
 	var tex := _compress(img, normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
-	if ResourceSaver.save(tex, tmp, ResourceSaver.FLAG_COMPRESS) != OK:
+	if ResourceSaver.save(tex, tmp, 0) != OK:
 		if FileAccess.file_exists(tmp):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		push_warning("pool texture not written: " + tex_path)

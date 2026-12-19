@@ -1094,12 +1094,16 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		m.set_shader_parameter("rupture_structure", structure)
 	if src is BaseMaterial3D:
 		var b := src as BaseMaterial3D
-		m.set_shader_parameter("base_albedo", b.albedo_color)
+		# Issue 4108: an offline LOOK.hull()-baked interior keeps its raw pre-bake albedo, metallic and
+		# emission multiplier in meta "look_raw" so breach interior shading matches unbaked scenes identically.
+		var raw_meta = b.get_meta("look_raw", null)
+		var raw: Dictionary = raw_meta if raw_meta is Dictionary else {}
+		m.set_shader_parameter("base_albedo", raw.get("ac", b.albedo_color))
 		if b.albedo_texture != null:
 			m.set_shader_parameter("base_tex", b.albedo_texture)
 			m.set_shader_parameter("stock_trim", bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)))
 		m.set_shader_parameter("base_rough", b.roughness)
-		m.set_shader_parameter("base_metal", b.metallic)
+		m.set_shader_parameter("base_metal", float(raw.get("me", b.metallic)))
 		# Fable review B3: the trim's own maps are read, not dropped (glTF packs occlusion, roughness, metal in one map)
 		if b.normal_enabled and b.normal_texture != null:
 			m.set_shader_parameter("base_normal", b.normal_texture)
@@ -1110,7 +1114,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 			m.set_shader_parameter("has_orm", true)
 		if b.emission_enabled:
 			m.set_shader_parameter("base_emission", b.emission)
-			m.set_shader_parameter("base_emission_energy", b.emission_energy_multiplier)
+			m.set_shader_parameter("base_emission_energy", float(raw.get("ee", b.emission_energy_multiplier)))
 			if b.emission_texture != null:
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
 				# Issue 2966 r6/r2: an open-bay kit keeps HDR glow on its modelled lamp lenses (section_role 0) and core
@@ -1209,7 +1213,9 @@ static func interior_role(src: Material) -> Array:
 		return [2, false]
 	if src is BaseMaterial3D:
 		var b := src as BaseMaterial3D
-		var e := b.emission * b.emission_energy_multiplier
+		var raw_meta = b.get_meta("look_raw", null)
+		var ee := float((raw_meta as Dictionary).get("ee", b.emission_energy_multiplier)) if raw_meta is Dictionary else b.emission_energy_multiplier
+		var e := b.emission * ee
 		if b.emission_enabled and maxf(e.r, maxf(e.g, e.b)) >= 1.0:
 			return [2, false]
 	if nm.contains("vat") or nm.contains("organ") or nm.contains("gland"):
@@ -1257,12 +1263,25 @@ static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
 			mat.set_meta("interior_role", str(roles[mat.resource_name]))
 
 
+# Issue 4108: an offline-baked A4 scene already has its rooms split and interior metas stamped.
+static func rooms_already_separated(root: Node3D) -> bool:
+	if root == null:
+		return false
+	if bool(root.get_meta("fx_rooms_separated", false)):
+		return true
+	return root.get_child_count() == 1 and bool(root.get_child(0).get_meta("fx_rooms_separated", false))
+
+
 # Built hulls can pack armor and rooms into one draw instance. Separate the
 # actual render surfaces before the view takes its poses or FX reads surface IDs.
 static func separate_imported_rooms(root: Node3D) -> void:
+	if rooms_already_separated(root):
+		return
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
+		if bool(nd.get_meta("fx_rooms_separated", false)):
+			continue
 		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
 		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
 			continue
@@ -1279,9 +1298,13 @@ static func separate_imported_rooms(root: Node3D) -> void:
 # and checks the slice budget between surfaces via checkpoint(force_yield, last_step).
 # Returns false if cancelled via checkpoint.
 static func separate_imported_rooms_sliced(root: Node3D, checkpoint := Callable(), on_worker := Callable()) -> bool:
+	if rooms_already_separated(root):
+		return true
 	var nodes: Array = [root]
 	nodes.append_array(root.find_children("*", "Node3D", true, false))
 	for nd in nodes:
+		if bool(nd.get_meta("fx_rooms_separated", false)):
+			continue
 		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
 		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
 			continue
@@ -1625,7 +1648,7 @@ func _authored(root: Node3D) -> void:
 
 static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames := {}, array_reader := Callable()) -> PackedVector3Array:
 	var faces = PackedVector3Array()
-	var inv = root.global_transform.affine_inverse()
+	var inv := root.global_transform.affine_inverse() if root != null and root.is_inside_tree() else Transform3D.IDENTITY
 	var use_reader := array_reader.is_valid() and cold_load4()
 	for m in meshes:
 		if not is_instance_valid(m): continue
