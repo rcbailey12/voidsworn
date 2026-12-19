@@ -15,6 +15,7 @@ const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const HUD := preload("res://ui/battle/hud.gd")
 const Plate := preload("res://ui/battle/ship_plate.gd")
 const PlateLayer := preload("res://ui/battle/ship_plate_layer.gd")
 
@@ -39,9 +40,10 @@ func _run() -> void:
 	world = Node3D.new()
 	root.add_child(world)
 	_test_lod_preservation_and_cache()
+	_test_six_sided_breach_lod_filter()
 	_test_3221_lod_and_shader()
 	_test_plate_state_parity()
-	_test_plate_layer_20_ships()
+	await _test_plate_layer_20_ships()
 	PROXY.clear_session()
 	if is_instance_valid(world):
 		world.queue_free()
@@ -283,6 +285,83 @@ func _test_lod_preservation_and_cache() -> void:
 	body.queue_free()
 
 
+func _test_six_sided_breach_lod_filter() -> void:
+	# Focused regression test for six-sided (faceted) breach exclusion in _filter_surface_lods():
+	# verifies shallow intrusion (< 25% of R), corner-clipping edge (vertices, midpoints, centroid, and
+	# closest-to-center all outside the rim), and full-span bridging triangles are removed while outside-rim
+	# and distant unaffected triangles are preserved.
+	var c := Vector3(0.0, 2.5, 0.0)
+	var E = BREACH.hole(null, c, Vector3.UP, 2.0, 0.0, 0.02, 4.2, BREACH.S_BREACH)
+	E.facets = 6
+	E.p[5] = 0.0
+	E.cut = 1.0
+	var pt_at := func(u: float, v: float) -> Vector3:
+		return E.c + E.t1 * u + E.t2 * v
+	var verts := PackedVector3Array()
+	var add_tri := func(a: Vector3, b: Vector3, d: Vector3) -> int:
+		var base := verts.size()
+		verts.append(a)
+		verts.append(b)
+		verts.append(d)
+		return base
+
+	# 0. Shallow flat-face intrusion: all vertices and centroid outside, closest point at v=1.55 (apothem=1.732,
+	#    edge=-0.182 which is > -E.R * 0.25 = -0.50 and previously slipped through).
+	var shallow_base: int = add_tri.call(pt_at.call(-2.6, 1.55), pt_at.call(2.6, 1.55), pt_at.call(0.0, 4.0))
+	var shallow_cp := BREACH._closest_on_tri(E.c, verts[shallow_base], verts[shallow_base + 1], verts[shallow_base + 2])
+	var shallow_edge: float = E.edge((shallow_cp - E.c).dot(E.t1), (shallow_cp - E.c).dot(E.t2))
+	_ok(shallow_edge < 0.0 and shallow_edge > -E.R * 0.25,
+		"six-sided fixture shallow intrusion sits in (-0.25*R, 0) band (edge=%.3f)" % shallow_edge)
+
+	# 1. Corner-clipping triangle: all 3 vertices, all 3 midpoints, centroid, and closest-point-to-center sit
+	#    strictly outside the hexagon, yet edge ab slices through (1.92, 0.0) inside the 0-deg corner.
+	var ang15 := deg_to_rad(15.0)
+	var n15 := Vector2(cos(ang15), sin(ang15))
+	var t15 := Vector2(-n15.y, n15.x)
+	var pc15 := n15 * (1.92 * n15.x)
+	var ca2 := pc15 + t15 * (-1.5)
+	var cb2 := pc15 + t15 * 3.5
+	var cc2 := pc15 + n15 * 2.5 + t15 * 1.0
+	var corner_base: int = add_tri.call(pt_at.call(ca2.x, ca2.y), pt_at.call(cb2.x, cb2.y), pt_at.call(cc2.x, cc2.y))
+	var corner_cp := BREACH._closest_on_tri(E.c, verts[corner_base], verts[corner_base + 1], verts[corner_base + 2])
+	var corner_cp_edge: float = E.edge((corner_cp - E.c).dot(E.t1), (corner_cp - E.c).dot(E.t2))
+	var corner_mid_ab := (ca2 + cb2) * 0.5
+	_ok(E.edge(ca2.x, ca2.y) > 0.0 and E.edge(cb2.x, cb2.y) > 0.0 and E.edge(cc2.x, cc2.y) > 0.0
+			and E.edge(corner_mid_ab.x, corner_mid_ab.y) > 0.0 and corner_cp_edge > 0.0 and E.edge(1.92, 0.0) < 0.0,
+		"six-sided fixture corner-clip triangle has vertices/midpoints/cp outside while edge enters corner")
+
+	# 2. Full-span bridging triangle across breach center with all vertices outside R.
+	var span_base: int = add_tri.call(pt_at.call(-4.0, -2.5), pt_at.call(4.0, -2.5), pt_at.call(0.0, 4.0))
+
+	# 3. Clean triangle sitting outside the 90-deg flat face (v=1.82 > apothem 1.732, yet dist < R=2.0).
+	var outside_rim_base: int = add_tri.call(pt_at.call(-0.6, 1.82), pt_at.call(0.6, 1.82), pt_at.call(0.0, 2.8))
+
+	# 4. Distant unaffected triangle well away from the breach.
+	var far_base: int = add_tri.call(pt_at.call(9.0, -1.0), pt_at.call(11.0, -1.0), pt_at.call(10.0, 1.5))
+
+	var lod_in := PackedInt32Array([
+		shallow_base, shallow_base + 1, shallow_base + 2,
+		corner_base, corner_base + 1, corner_base + 2,
+		span_base, span_base + 1, span_base + 2,
+		outside_rim_base, outside_rim_base + 1, outside_rim_base + 2,
+		far_base, far_base + 1, far_base + 2,
+	])
+	var out_lods := {}
+	BREACH._filter_surface_lods({0.5: lod_in}, verts, verts.size(), 99, [E], AABB(Vector3(-20, -5, -20), Vector3(40, 10, 40)), out_lods)
+	var kept: PackedInt32Array = out_lods.get(0.5, PackedInt32Array())
+	var has_tri := func(base: int) -> bool:
+		for t in kept.size() / 3:
+			if kept[t * 3] == base and kept[t * 3 + 1] == base + 1 and kept[t * 3 + 2] == base + 2:
+				return true
+		return false
+	_ok(not has_tri.call(shallow_base), "six-sided breach strips shallow-intruding coarse LOD triangle")
+	_ok(not has_tri.call(corner_base), "six-sided breach strips corner-clipping coarse LOD triangle")
+	_ok(not has_tri.call(span_base), "six-sided breach strips full-span bridging coarse LOD triangle")
+	_ok(has_tri.call(outside_rim_base), "six-sided breach preserves coarse LOD triangle strictly outside flat rim")
+	_ok(has_tri.call(far_base) and kept.size() == 6,
+		"six-sided breach preserves unaffected distant triangle and exact kept count (kept_idx=%d)" % kept.size())
+
+
 func _test_3221_lod_and_shader() -> void:
 	var body := Node3D.new()
 	world.add_child(body)
@@ -396,19 +475,249 @@ func _test_plate_state_parity() -> void:
 	_ok(p2.size == p1.size and p2.state == p1.state and p2.full == true and bool(p2.state["generator_lost"]),
 		"ship_plate.present_live() matches present() on full plate, section replacement, and all flags")
 
+	# 3c. Verify in-place mutation of a section dict (same sections Array reference) still dirties and redraws.
+	var p2_draws := p2.redraw_count
+	p2.present_live(base, true, true, true, true, 0.0, 0.30, 92, true, 50.0, 1.1)
+	_ok(p2.redraw_count == p2_draws, "ship_plate.present_live() skips redraw when nothing changed")
+	var live_secs: Array = base["sections"]
+	live_secs[0]["fraction"] = 0.25
+	p2.present_live(base, true, true, true, true, 0.0, 0.30, 92, true, 50.0, 1.1)
+	_ok(p2.redraw_count == p2_draws + 1,
+		"ship_plate.present_live() detects in-place section fraction mutation and redraws")
+	p2_draws = p2.redraw_count
+	var w_before_cell := p2.size.x
+	live_secs[0]["lost"] = true
+	live_secs[0]["cell"] = "LANCE +3 OFF EXTENDED"
+	live_secs[0]["hp"] = 0
+	live_secs[0]["broken"] = true
+	p2.present_live(base, true, true, true, true, 0.0, 0.30, 92, true, 50.0, 1.1)
+	_ok(p2.redraw_count == p2_draws + 1 and p2.size.x >= w_before_cell,
+		"ship_plate.present_live() detects in-place section lost/cell/hp/broken mutation and updates layout")
+	p2_draws = p2.redraw_count
+	p2.present_live(base, true, true, true, true, 0.0, 0.30, 92, true, 50.0, 1.1)
+	_ok(p2.redraw_count == p2_draws,
+		"ship_plate.present_live() returns to 0 redraws once in-place mutation settles")
+
+	var p1_draws := p1.redraw_count
+	var ref_secs: Array = ref_full["sections"]
+	ref_secs[2]["fraction"] = 0.15
+	p1.present(ref_full, true, 50.0, 1.1)
+	_ok(p1.redraw_count == p1_draws + 1,
+		"ship_plate.present() also detects in-place section mutation and redraws")
+
 	p1.queue_free()
 	p2.queue_free()
 
 
+# Genuine inline copy of main's pre-PR ShipPlateLayer placement algorithm (reference oracle for Opus Nit 1).
+func _ref_place_main(ref_plates: Dictionary, blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2()) -> int:
+	var gap := maxf(3.0, 5.0 * k)
+	var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
+	var taken := blockers.duplicate()
+	if target_box.has_area():
+		taken.append(target_box)
+	var order: Array[String] = []
+	for id in ref_plates:
+		if (ref_plates[id] as Plate).wanted:
+			order.append(id)
+	order.sort_custom(func(a: String, b: String) -> bool:
+		var pa: Plate = ref_plates[a]
+		var pb: Plate = ref_plates[b]
+		if pa.priority != pb.priority:
+			return pa.priority > pb.priority
+		var ra := roundi(pa.anchor.y / (12.0 * k))
+		var rb := roundi(pb.anchor.y / (12.0 * k))
+		return ra > rb if ra != rb else a.naturalnocasecmp_to(b) < 0)
+	var hidden := 0
+	var hulls: Array = []
+	for id in order:
+		if (ref_plates[id] as Plate).avoid.has_area():
+			hulls.append((ref_plates[id] as Plate).avoid)
+	for id in order:
+		var p: Plate = ref_plates[id]
+		var rect := Rect2()
+		if not p.full and hulls.size() > 1:
+			rect = _ref_nearby_main(p, area, taken + hulls, gap)
+		if not rect.has_area() and p.avoid.has_area():
+			rect = _ref_nearby_main(p, area, taken + [p.avoid], gap)
+		if not rect.has_area():
+			rect = _ref_nearby_main(p, area, taken, gap)
+		if rect.has_area():
+			p.position = rect.position
+			p.show()
+			taken.append(rect)
+		else:
+			p.hide()
+			hidden += 1
+	return hidden
+
+
+func _ref_nearby_main(p: Plate, area: Rect2, taken: Array, gap: float) -> Rect2:
+	if p.size.x > area.size.x or p.size.y > area.size.y:
+		return Rect2()
+	var best := Rect2()
+	var best_cost := INF
+	for direction: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		var axis := 0 if direction.x != 0.0 else 1
+		var across := 1 - axis
+		var sign_dir := direction[axis]
+		for offset: float in [0.0, -0.5, 0.5]:
+			var at := p.anchor - p.size * 0.5
+			at[axis] += sign_dir * (p.size[axis] * 0.5 + gap)
+			at[across] += offset * p.size[across]
+			at = at.clamp(area.position, area.end - p.size)
+			var candidate := _ref_slide_main(Rect2(at, p.size), taken, area, axis, sign_dir, gap)
+			if not candidate.has_area():
+				continue
+			if direction == Vector2.UP and offset == 0.0 and candidate.position.is_equal_approx(at):
+				return candidate
+			var delta := p.anchor - p.anchor.clamp(candidate.position, candidate.end)
+			var cost := delta.length() + absf(candidate.get_center()[across] - p.anchor[across]) * 0.25
+			if cost < best_cost:
+				best = candidate
+				best_cost = cost
+	return best
+
+
+func _ref_slide_main(r: Rect2, taken: Array, area: Rect2, axis: int, sign_dir: float, gap: float) -> Rect2:
+	while area.encloses(r):
+		var edge := r.position[axis]
+		var padded := r.grow(gap - 0.01)
+		for other: Rect2 in taken:
+			if padded.intersects(other):
+				if sign_dir < 0.0:
+					edge = minf(edge, other.position[axis] - r.size[axis] - gap)
+				else:
+					edge = maxf(edge, other.end[axis] + gap)
+		if edge == r.position[axis]:
+			return r
+		r.position[axis] = edge
+	return Rect2()
+
+
+func _plate_redraw_sum(layer: PlateLayer) -> int:
+	var total := 0
+	for p: Plate in layer.plates.values():
+		total += p.redraw_count
+	return total
+
+
 func _test_plate_layer_20_ships() -> void:
-	var vs := Vector2(1920.0, 1080.0)
-	var k := 1.0
-	var blockers: Array = [
-		Rect2(0, 0, 1920, 56),
-		Rect2(0, 920, 620, 160),
-		Rect2(1520, 760, 400, 320),
-		Rect2(1580, 64, 320, 260),
+	# 4a. Randomized multi-ship scenes compared against main's pre-PR placement oracle.
+	var rand_mismatches := 0
+	var rand_hidden_seen := 0
+	var configs := [
+		{"seed": 41101, "ships": 20, "vs": Vector2(1920.0, 1080.0), "k": 1.0, "tight": false},
+		{"seed": 41102, "ships": 24, "vs": Vector2(1600.0, 900.0), "k": 0.85, "tight": false},
+		{"seed": 41103, "ships": 16, "vs": Vector2(1920.0, 1080.0), "k": 1.25, "tight": false},
+		{"seed": 41104, "ships": 14, "vs": Vector2(1280.0, 720.0), "k": 1.0, "tight": false},
+		{"seed": 41105, "ships": 18, "vs": Vector2(560.0, 340.0), "k": 1.0, "tight": true},
 	]
+	for cfg: Dictionary in configs:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(cfg["seed"])
+		var n_ships: int = int(cfg["ships"])
+		var r_vs: Vector2 = cfg["vs"]
+		var r_k: float = float(cfg["k"])
+		var tight: bool = bool(cfg["tight"])
+		var r_blockers: Array = [
+			Rect2(0, 0, r_vs.x, 48.0 * r_k),
+			Rect2(0, r_vs.y - 120.0 * r_k, minf(420.0 * r_k, r_vs.x * 0.55), 120.0 * r_k),
+			Rect2(r_vs.x - minf(340.0 * r_k, r_vs.x * 0.45), r_vs.y - 180.0 * r_k, minf(340.0 * r_k, r_vs.x * 0.45), 180.0 * r_k),
+		]
+		var r_tbox := Rect2(r_vs * 0.45, Vector2(88.0, 64.0)) if rng.randf() < 0.8 else Rect2()
+		var test_layer := PlateLayer.new()
+		var ref_host := Control.new()
+		root.add_child(test_layer)
+		root.add_child(ref_host)
+		var ref_plates := {}
+		for i in n_ships:
+			var sid := "r%02d" % i
+			var friend := rng.randf() < 0.5
+			var is_full := (i == 0) or (rng.randf() < (0.35 if tight else 0.15))
+			var prio := 3 if i == 0 else (2 if is_full else rng.randi_range(0, 1))
+			var ax := rng.randf_range(40.0, r_vs.x - 40.0)
+			var ay := rng.randf_range(40.0, r_vs.y - 40.0)
+			var anchor := Vector2(ax, ay)
+			var avoid := Rect2()
+			var av_roll := rng.randf()
+			if av_roll < 0.75:
+				avoid = Rect2(ax - rng.randf_range(24.0, 56.0), ay - rng.randf_range(16.0, 36.0),
+					rng.randf_range(48.0, 112.0), rng.randf_range(32.0, 72.0))
+			elif av_roll < 0.85:
+				avoid = Rect2(Vector2.ZERO, r_vs)
+			var base := {
+				"name": "Rand %02d" % i, "friend": friend,
+				"sections": _make_sections(rng.randf() < 0.25, rng.randf_range(0.1, 1.0)),
+				"hunter": i == n_ships - 1, "shield_max": 100.0, "generator_lost": rng.randf() < 0.15,
+			}
+			var up := i == 0
+			var dis := rng.randf() < 0.25
+			var crip := rng.randf() < 0.25
+			var spent := rng.randf() < 0.3
+			var sh := rng.randf_range(0.0, 100.0)
+			var hf := rng.randf_range(0.05, 1.0)
+			var odd := -1 if friend else (rng.randi_range(20, 95) if rng.randf() < 0.7 else -1)
+			var dist := rng.randf_range(30.0, 170.0)
+			test_layer.set_ship_live(sid, anchor, base, up, dis, crip, spent, sh, hf, odd, is_full, dist, r_k, prio, avoid)
+			var rp := Plate.new()
+			ref_host.add_child(rp)
+			rp.wanted = true
+			rp.anchor = anchor
+			rp.avoid = avoid
+			rp.priority = prio
+			var rd := base.duplicate()
+			rd["up"] = up; rd["disabled"] = dis; rd["crippled"] = crip; rd["spent"] = spent
+			rd["shield"] = sh; rd["hull_fraction"] = hf; rd["odds"] = odd
+			rp.present(rd, is_full, dist, r_k)
+			ref_plates[sid] = rp
+		test_layer.place(r_blockers, r_vs, r_k, r_tbox, true)
+		var ref_hidden := _ref_place_main(ref_plates, r_blockers, r_vs, r_k, r_tbox)
+		rand_hidden_seen += ref_hidden
+		if test_layer.hidden_count != ref_hidden:
+			rand_mismatches += 1
+		for i in n_ships:
+			var sid := "r%02d" % i
+			var pl: Plate = test_layer.plates[sid]
+			var pr: Plate = ref_plates[sid]
+			if pl.visible != pr.visible or pl.full != pr.full or pl.size != pr.size or (pl.visible and pl.position != pr.position):
+				rand_mismatches += 1
+		test_layer.queue_free()
+		ref_host.queue_free()
+	_ok(rand_mismatches == 0 and rand_hidden_seen > 0,
+		"5 randomized multi-ship scenes match pre-PR main placement oracle pixel-identically (mismatches=%d hidden_tested=%d)" % [
+			rand_mismatches, rand_hidden_seen])
+
+	# 4b. Real HUD.label_blockers() reuse + 20-ship structured scene + deterministic stationary/dynamic checks.
+	root.size = Vector2i(1920, 1080)
+	var hud := HUD.new()
+	root.add_child(hud)
+	await process_frame
+	hud.set_top(1, "Your turn (3 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
+	hud.set_info({"foe_name": "Meridian Directorate", "foe_ships": 10, "heat": 1})
+	hud.set_command("Fire for effect", true)
+	hud.set_roster([{"id": "s00", "name": "Ship 00", "cls": "Cruiser", "code": "V15_37", "hp": 100, "maxHp": 100,
+		"shMax": 100, "shp": 60, "status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0}])
+	hud.set_panel({"name": "Ship 00", "cls": "Cruiser", "side": "player", "flag": true, "hp": 100,
+		"maxHp": 100, "sh": [15, 15, 15, 15], "shMax": 100, "shp": 60, "routed": [], "code": "V15_37", "move": [4, 4],
+		"weapons": [{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}],
+		"orders": [{"text": "Brace (B)", "act": "brace", "on": true}]})
+	hud.ledger.layout()
+
+	var lb_a: Array = hud.label_blockers()
+	var lb_snap: Array = lb_a.duplicate()
+	var lb_b: Array = hud.label_blockers()
+	var hb_ref: Array = hud.hud_blockers()
+	var hb_subset := true
+	for r: Rect2 in hb_ref:
+		if not lb_b.has(r):
+			hb_subset = false
+			break
+	_ok(is_same(lb_a, lb_b) and not lb_b.is_empty() and lb_b == lb_snap and hb_subset,
+		"hud.label_blockers() reuses its internal buffer in place without allocating (count=%d)" % lb_b.size())
+
+	var vs := Vector2(1920.0, 1080.0)
+	var k := hud.k
 	var target_box := Rect2(920, 420, 96, 72)
 
 	var bases: Array[Dictionary] = []
@@ -437,9 +746,12 @@ func _test_plate_layer_20_ships() -> void:
 		odds_list.append(odd)
 
 	var layer_live := PlateLayer.new()
-	var layer_ref := PlateLayer.new()
+	var layer_dyn := PlateLayer.new()
+	var ref_host_20 := Control.new()
 	root.add_child(layer_live)
-	root.add_child(layer_ref)
+	root.add_child(layer_dyn)
+	root.add_child(ref_host_20)
+	var ref_plates_20 := {}
 
 	for i in 20:
 		var sid := "s%02d" % i
@@ -450,53 +762,81 @@ func _test_plate_layer_20_ships() -> void:
 		var sh := 60.0 + float(i)
 		var hf := 0.5 + float(i % 5) * 0.1
 		layer_live.set_ship_live(sid, anchors[i], bases[i], up, dis, crip, spent, sh, hf, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
+		layer_dyn.set_ship_live(sid, anchors[i], bases[i], up, dis, crip, spent, sh, hf, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
+		var rp := Plate.new()
+		ref_host_20.add_child(rp)
+		rp.wanted = true
+		rp.anchor = anchors[i]
+		rp.avoid = avoids[i]
+		rp.priority = prios[i]
 		var d := bases[i].duplicate()
 		d["up"] = up; d["disabled"] = dis; d["crippled"] = crip; d["spent"] = spent
 		d["shield"] = sh; d["hull_fraction"] = hf; d["odds"] = odds_list[i]
-		layer_ref.set_ship(sid, anchors[i], d, fulls[i], 140.0, k, prios[i], avoids[i])
+		rp.present(d, fulls[i], 140.0, k)
+		ref_plates_20[sid] = rp
 
-	layer_live.place(blockers, vs, k, target_box, true)
-	layer_ref.place(blockers, vs, k, target_box, true)
+	var blockers_initial: Array = hud.label_blockers()
+	layer_live.place(blockers_initial, vs, k, target_box, true)
+	layer_dyn.place(blockers_initial, vs, k, target_box, true)
+	var ref_hidden_20 := _ref_place_main(ref_plates_20, blockers_initial, vs, k, target_box)
 
-	var exact_match := layer_live.hidden_count == layer_ref.hidden_count and layer_live.overlap_count() == 0
+	var exact_match := layer_live.hidden_count == ref_hidden_20 and layer_live.overlap_count() == 0
 	for i in 20:
 		var sid := "s%02d" % i
 		var pl: Plate = layer_live.plates[sid]
-		var pr: Plate = layer_ref.plates[sid]
-		if pl.visible != pr.visible or pl.full != pr.full or pl.position != pr.position or pl.size != pr.size:
+		var pr: Plate = ref_plates_20[sid]
+		if pl.visible != pr.visible or pl.full != pr.full or pl.size != pr.size or (pl.visible and pl.position != pr.position):
 			exact_match = false
 			break
-	_ok(exact_match, "20-ship set_ship_live + place() matches reference pixel-identically with 0 overlaps")
+	_ok(exact_match, "20-ship set_ship_live + place() matches pre-PR main oracle pixel-identically with 0 overlaps")
+	ref_host_20.queue_free()
 
-	# Stationary 200-frame dirty-skip check + microbenchmark.
+	# Stationary 200-frame full-path check (includes hud.label_blockers()) + informational timing.
+	var stat_layout_before := layer_live.layout_passes
+	var stat_skip_before := layer_live.skipped_passes
+	var stat_redraws_before := _plate_redraw_sum(layer_live)
+	var lb_same_all := true
 	var t_stat0 := Time.get_ticks_usec()
 	for _f in 200:
+		var lb: Array = hud.label_blockers()
+		if not is_same(lb, lb_a):
+			lb_same_all = false
 		for i in 20:
 			var sid := "s%02d" % i
 			layer_live.set_ship_live(sid, anchors[i], bases[i], i == 0, i % 6 == 0, i % 7 == 0, i % 5 == 0,
 				60.0 + float(i), 0.5 + float(i % 5) * 0.1, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
-		layer_live.place(blockers, vs, k, target_box, true)
+		layer_live.place(lb, vs, k, target_box, true)
 	var stat_ms := float(Time.get_ticks_usec() - t_stat0) / 1000.0
 	var stat_per_frame := stat_ms / 200.0
-	_ok(layer_live.layout_passes == 1 and layer_live.skipped_passes == 200,
-		"200 stationary frames skip redundant place() passes (layout=%d skipped=%d)" % [layer_live.layout_passes, layer_live.skipped_passes])
+	var stat_redraw_delta := _plate_redraw_sum(layer_live) - stat_redraws_before
+	_ok(layer_live.layout_passes == stat_layout_before
+			and layer_live.skipped_passes == stat_skip_before + 200
+			and stat_redraw_delta == 0 and lb_same_all,
+		"200 stationary frames (with label_blockers) incur 0 layout rebuilds, 0 plate redraws, and 0 blocker allocs (layout=%d skipped=%d redraws=%d)" % [
+			layer_live.layout_passes - stat_layout_before, layer_live.skipped_passes - stat_skip_before, stat_redraw_delta])
 
-	# Compare against 200 forced-layout frames (moving anchor each frame).
+	# Compare against 200 dynamic frames (moving anchors each frame, also calling label_blockers).
+	var dyn_layout_before := layer_dyn.layout_passes
+	var dyn_skip_before := layer_dyn.skipped_passes
 	var t_dyn0 := Time.get_ticks_usec()
 	for f in 200:
-		var shift := Vector2(float((f % 2) * 2), 0.0)
+		var lb_d: Array = hud.label_blockers()
+		var shift := Vector2(float(((f + 1) % 2) * 2), 0.0)
 		for i in 20:
 			var sid := "s%02d" % i
-			layer_ref.set_ship_live(sid, anchors[i] + shift, bases[i], i == 0, i % 6 == 0, i % 7 == 0, i % 5 == 0,
+			layer_dyn.set_ship_live(sid, anchors[i] + shift, bases[i], i == 0, i % 6 == 0, i % 7 == 0, i % 5 == 0,
 				60.0 + float(i), 0.5 + float(i % 5) * 0.1, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
-		layer_ref.place(blockers, vs, k, target_box, true)
+		layer_dyn.place(lb_d, vs, k, target_box, true)
 	var dyn_ms := float(Time.get_ticks_usec() - t_dyn0) / 1000.0
 	var dyn_per_frame := dyn_ms / 200.0
-	print("  perf 20-ship plates: stationary=%.3f ms/frame (%.2f ms / 200) vs active=%.3f ms/frame (%.2f ms / 200)" % [
+	print("  perf 20-ship plates + label_blockers: stationary=%.3f ms/frame (%.2f ms / 200) vs active=%.3f ms/frame (%.2f ms / 200)" % [
 		stat_per_frame, stat_ms, dyn_per_frame, dyn_ms])
-	_ok(stat_ms < dyn_ms * 0.35, "stationary dirty-skip cuts 20-ship plate CPU cost by >65%% (%.3f vs %.3f ms/frame)" % [stat_per_frame, dyn_per_frame])
+	_ok(layer_dyn.layout_passes == dyn_layout_before + 200 and layer_dyn.skipped_passes == dyn_skip_before,
+		"200 dynamic frames rebuild layout every frame (rebuilds=%d skipped=%d)" % [
+			layer_dyn.layout_passes - dyn_layout_before, layer_dyn.skipped_passes - dyn_skip_before])
 
 	# Verify sub-pixel jitter stays skipped, while cumulative >= 0.5 px drift invalidates immediately.
+	var blockers: Array = hud.label_blockers().duplicate()
 	var before_passes := layer_live.layout_passes
 	layer_live.set_ship_live("s03", anchors[3] + Vector2(0.2, 0.0), bases[3], false, false, false, false, 63.0, 0.8, -1, false, 140.0, k, 0, avoids[3])
 	layer_live.place(blockers, vs, k, target_box, true)
@@ -547,4 +887,5 @@ func _test_plate_layer_20_ships() -> void:
 	_ok(layer_live.layout_passes == expect, "viewport resize invalidates layout")
 
 	layer_live.queue_free()
-	layer_ref.queue_free()
+	layer_dyn.queue_free()
+	hud.queue_free()

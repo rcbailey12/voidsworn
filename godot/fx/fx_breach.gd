@@ -2164,6 +2164,8 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 				out_lods[dist_key] = lod_idx
 		return
 	var n_cuts := cut_ents.size()
+	var clip_a: Array[Vector3] = []
+	var clip_b: Array[Vector3] = []
 	for dist_key: Variant in sd_lods:
 		var raw: Variant = sd_lods[dist_key]
 		if not (raw is PackedInt32Array):
@@ -2207,15 +2209,9 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 						or tmax.y < clo.y or tmin.y > chi.y \
 						or tmax.z < clo.z or tmin.z > chi.z:
 					continue
-				var E: Ent = cut_ents[ci]
-				var cp := _closest_on_tri(E.c, a, b, c)
-				var d := cp - E.c
-				if d.length_squared() <= E.cutr2:
-					var h := d.dot(E.n)
-					if h >= -E.cut and h <= E.R * 0.8 + E.depth:
-						if E.edge(d.dot(E.t1), d.dot(E.t2)) < -E.R * 0.25:
-							bridged = true
-							break
+				if _tri_enters_cut(a, b, c, cut_ents[ci] as Ent, clip_a, clip_b):
+					bridged = true
+					break
 			if bridged:
 				continue
 			filtered[w] = i0
@@ -2225,6 +2221,203 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 		filtered.resize(w)
 		if w >= 3 and w < lod0_idx_size:
 			out_lods[dist_key] = filtered
+
+
+static func _pt_in_cut(pt: Vector3, E: Ent) -> bool:
+	var d := pt - E.c
+	if d.length_squared() > E.cutr2:
+		return false
+	var h := d.dot(E.n)
+	if h < -E.cut or h > E.R * 0.8 + E.depth:
+		return false
+	return E.edge(d.dot(E.t1), d.dot(E.t2)) < 0.0
+
+
+# Return the 3D point on triangle abc whose 2D tangent-plane projection (a2, b2, c2) is closest to (0, 0).
+static func _closest_origin_tri_pt(a: Vector3, b: Vector3, c: Vector3, a2: Vector2, b2: Vector2, c2: Vector2) -> Vector3:
+	var ab := b2 - a2
+	var ac := c2 - a2
+	var ap := -a2
+	var d1 := ab.dot(ap)
+	var d2 := ac.dot(ap)
+	if d1 <= 0.0 and d2 <= 0.0:
+		return a
+	var bp := -b2
+	var d3 := ab.dot(bp)
+	var d4 := ac.dot(bp)
+	if d3 >= 0.0 and d4 <= d3:
+		return b
+	var vc := d1 * d4 - d3 * d2
+	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+		var denom_ab := d1 - d3
+		return a.lerp(b, d1 / denom_ab if denom_ab > 1e-30 else 0.0)
+	var cp := -c2
+	var d5 := ab.dot(cp)
+	var d6 := ac.dot(cp)
+	if d6 >= 0.0 and d5 <= d6:
+		return c
+	var vb := d5 * d2 - d1 * d6
+	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+		var denom_ac := d2 - d6
+		return a.lerp(c, d2 / denom_ac if denom_ac > 1e-30 else 0.0)
+	var va := d3 * d6 - d5 * d4
+	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+		var w_bc := d4 - d3
+		var denom_bc := w_bc + (d5 - d6)
+		return b.lerp(c, w_bc / denom_bc if denom_bc > 1e-30 else 0.0)
+	var den := va + vb + vc
+	if den <= 1e-30:
+		return (a + b + c) * (1.0 / 3.0)
+	var inv := 1.0 / den
+	return a + (b - a) * (vb * inv) + (c - a) * (vc * inv)
+
+
+static func _clip_poly_plane(src: Array[Vector3], origin: Vector3, normal: Vector3, limit: float, dst: Array[Vector3]) -> void:
+	dst.clear()
+	var n := src.size()
+	if n == 0:
+		return
+	var prev := src[n - 1]
+	var prev_d := (prev - origin).dot(normal) - limit
+	var prev_in := prev_d <= 0.0
+	for i in n:
+		var curr := src[i]
+		var curr_d := (curr - origin).dot(normal) - limit
+		var curr_in := curr_d <= 0.0
+		if curr_in != prev_in:
+			var denom := prev_d - curr_d
+			var t := clampf(prev_d / denom, 0.0, 1.0) if absf(denom) > 1e-20 else 0.5
+			dst.append(prev.lerp(curr, t))
+		if curr_in:
+			dst.append(curr)
+		prev = curr
+		prev_d = curr_d
+		prev_in = curr_in
+
+
+static func _seg_enters_cut(p0: Vector3, p1: Vector3, u0: Vector2, u1: Vector2, E: Ent, r_max: float) -> bool:
+	var du := u1 - u0
+	var aa := du.length_squared()
+	if aa < 1e-20:
+		return false
+	var bb := 2.0 * u0.dot(du)
+	var cc := u0.length_squared() - r_max * r_max
+	var disc := bb * bb - 4.0 * aa * cc
+	if disc < 0.0:
+		return false
+	var sq := sqrt(disc)
+	var inv := 0.5 / aa
+	var raw_t0 := (-bb - sq) * inv
+	var raw_t1 := (-bb + sq) * inv
+	if raw_t1 < 0.0 or raw_t0 > 1.0:
+		return false
+	var tc := clampf(-u0.dot(du) / aa, 0.0, 1.0)
+	if _pt_in_cut(p0.lerp(p1, tc), E):
+		return true
+	var t0 := maxf(raw_t0, 0.0)
+	var t1 := minf(raw_t1, 1.0)
+	for k in 5:
+		if _pt_in_cut(p0.lerp(p1, lerpf(t0, t1, float(k) * 0.25)), E):
+			return true
+	return false
+
+
+# True if any point, edge, or interior part of triangle abc enters the cut volume of E (edge < 0.0).
+static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
+		clip_a: Array[Vector3], clip_b: Array[Vector3]) -> bool:
+	var h_lo := -E.cut
+	var h_hi := E.R * 0.8 + E.depth
+	var da := a - E.c
+	var db := b - E.c
+	var dc := c - E.c
+	var ha := da.dot(E.n)
+	var hb := db.dot(E.n)
+	var hc := dc.dot(E.n)
+	if maxf(ha, maxf(hb, hc)) < h_lo or minf(ha, minf(hb, hc)) > h_hi:
+		return false
+	if _pt_in_cut(a, E) or _pt_in_cut(b, E) or _pt_in_cut(c, E):
+		return true
+	if _pt_in_cut((a + b) * 0.5, E) or _pt_in_cut((b + c) * 0.5, E) or _pt_in_cut((c + a) * 0.5, E):
+		return true
+	if _pt_in_cut(_closest_on_tri(E.c, a, b, c), E):
+		return true
+	var a2 := Vector2(da.dot(E.t1), da.dot(E.t2))
+	var b2 := Vector2(db.dot(E.t1), db.dot(E.t2))
+	var c2 := Vector2(dc.dot(E.t1), dc.dot(E.t2))
+	if _pt_in_cut(_closest_origin_tri_pt(a, b, c, a2, b2, c2), E):
+		return true
+	if E.facets > 2:
+		clip_a.clear()
+		clip_a.append(a)
+		clip_a.append(b)
+		clip_a.append(c)
+		_clip_poly_plane(clip_a, E.c, E.n, h_hi, clip_b)
+		if clip_b.is_empty():
+			return false
+		_clip_poly_plane(clip_b, E.c, -E.n, -h_lo, clip_a)
+		if clip_a.is_empty():
+			return false
+		var seg := TAU / float(E.facets)
+		var r_in := E.R * cos(seg * 0.5) - 1e-5 * E.R
+		var src := clip_a
+		var dst := clip_b
+		for j in E.facets:
+			var ang := E.p[5] + (float(j) + 0.5) * seg
+			var fn := E.t1 * cos(ang) + E.t2 * sin(ang)
+			_clip_poly_plane(src, E.c, fn, r_in, dst)
+			if dst.is_empty():
+				return false
+			var tmp := src
+			src = dst
+			dst = tmp
+		var qc := Vector3.ZERO
+		for pt in src:
+			if _pt_in_cut(pt, E):
+				return true
+			qc += pt
+		return _pt_in_cut(qc / float(src.size()), E)
+	if E.square:
+		clip_a.clear()
+		clip_a.append(a)
+		clip_a.append(b)
+		clip_a.append(c)
+		_clip_poly_plane(clip_a, E.c, E.n, h_hi, clip_b)
+		if clip_b.is_empty():
+			return false
+		_clip_poly_plane(clip_b, E.c, -E.n, -h_lo, clip_a)
+		if clip_a.is_empty():
+			return false
+		var ca := cos(E.p[5])
+		var sa := sin(E.p[5])
+		var u_ax := E.t1 * ca + E.t2 * sa
+		var v_ax := -E.t1 * sa + E.t2 * ca
+		var lim := E.R * 1.1
+		_clip_poly_plane(clip_a, E.c, u_ax, lim, clip_b)
+		if clip_b.is_empty():
+			return false
+		_clip_poly_plane(clip_b, E.c, -u_ax, lim, clip_a)
+		if clip_a.is_empty():
+			return false
+		_clip_poly_plane(clip_a, E.c, v_ax, lim, clip_b)
+		if clip_b.is_empty():
+			return false
+		_clip_poly_plane(clip_b, E.c, -v_ax, lim, clip_a)
+		if clip_a.is_empty():
+			return false
+		var qc := Vector3.ZERO
+		var n_cp := clip_a.size()
+		for i in n_cp:
+			var pt := clip_a[i]
+			if _pt_in_cut(pt, E):
+				return true
+			if _pt_in_cut((pt + clip_a[(i + 1) % n_cp]) * 0.5, E):
+				return true
+			qc += pt
+		return _pt_in_cut(qc / float(n_cp), E)
+	var r_max := E.R * 1.30
+	return _seg_enters_cut(a, b, a2, b2, E, r_max) \
+		or _seg_enters_cut(b, c, b2, c2, E, r_max) \
+		or _seg_enters_cut(c, a, c2, a2, E, r_max)
 
 
 # Issue 3080: the vertex pass over cand[sl.x, sl.y): every vertex near a mark, its level (1 dented, 2 by a cut), how
@@ -3025,16 +3218,6 @@ static func apply(fx, s, job: Dictionary) -> bool:
 	# materials and a node to hold them; nothing ever filled them, so they are gone.
 	fx.pend("ba_nodes", t_b)
 	return swapped
-
-
-# Does any damage entry (its widest reach: cut, overlay, halo, slot length) touch this box (both in the hull frame)?
-static func _reaches(aabb: AABB, ents: Array) -> bool:
-	for x in ents:
-		var e: Ent = x
-		var r: float = maxf(maxf(e.R, e.ov), e.halo) + e.hl
-		if aabb.grow(r).has_point(e.c):
-			return true
-	return false
 
 
 # Issue 3019: open (or close) the skin over the ship's heavy Chorus wounds without rebuilding any geometry. The same

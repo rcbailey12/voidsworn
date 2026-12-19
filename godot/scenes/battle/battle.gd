@@ -11073,7 +11073,7 @@ var _marks_ranks := {}
 var _marks_views := {}
 var _marks_sort_cb := Callable(self, "_sort_board_marks")
 var _marks_shown_cells: Array[PackedVector2Array] = []
-var _marks_shown_radii := PackedFloat32Array()
+var _marks_shown_radii := PackedFloat64Array()
 var _marks_shown_death := PackedByteArray()
 
 
@@ -11472,20 +11472,6 @@ func _marks_overlap_at(cells: PackedVector2Array, radius: float, oi: int) -> boo
 	for a in cells:
 		for b in other_cells:
 			if a.distance_squared_to(b) < reach2:
-				return true
-	return false
-
-
-func _marks_overlap(cells: PackedVector2Array, radius: float, other: Dictionary) -> bool:
-	var other_cells: PackedVector2Array = other["cells"]
-	var reach := radius + float(other["radius"])
-	if cells.size() > 1 or other_cells.size() > 1:
-		# Neighbouring rules hexes may touch but never erase each other's marks. Keep a one-hex death's full extent.
-		var cap := HEX_REACH * 0.5 - 0.02
-		reach = minf(radius, cap) + (float(other["radius"]) if other["death"] and other_cells.size() == 1 else minf(other["radius"], cap))
-	for a in cells:
-		for b in other_cells:
-			if a.distance_squared_to(b) < reach * reach:
 				return true
 	return false
 
