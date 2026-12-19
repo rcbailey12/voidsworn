@@ -1785,6 +1785,8 @@ func _drop_preload() -> void:
 		if _preload[p] == null:
 			if ShipView.has_prefetched_scene(p):
 				prefetched.append(p)
+			elif ShipView.has_retired_load(p):
+				continue
 			else:
 				var st := ResourceLoader.load_threaded_get_status(p)
 				if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
@@ -1794,6 +1796,7 @@ func _drop_preload() -> void:
 	_preload.clear()
 	if not prefetched.is_empty():
 		ShipView.retire_prefetched_scenes(prefetched)
+		stage.forget_prefetched_scenes(prefetched)
 	var insts: Array = []
 	for k in _inst_tasks:
 		var e: Dictionary = _inst_tasks[k]
@@ -1960,7 +1963,8 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 	var parallel := StageIn.parallel_paint_prime_enabled(stage)
 	var cap := StageIn.paint_prime_concurrency()
-	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work), true, "ship paint prime")
+	var task_fn: Callable = stage.paint_prime_callable(work) if stage != null else StageIn.bake_paint_prime.bind(work)
+	_paint_tid = WorkerThreadPool.add_task(task_fn, true, "ship paint prime")
 	if parallel:
 		# Issue 4108: dispatch bounded sibling paint-prime workers from the main thread only (never nested inside a worker).
 		stage.pump_paint_primes(maxi(cap - 1, 1))
@@ -2002,9 +2006,11 @@ func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, pri
 			_ls_mark("prime ship paint", Time.get_ticks_usec())
 			if not await _prime_ship_paint(gen, work):
 				return false
-			# This layout has already crossed both the shader flush and the
-			# worker fence. Binding it need not burn another frame.
+			# This layout and any worker-primed sibling layouts have already crossed both
+			# the shader flush and the worker fence. Binding them need not burn extra frames.
 			look_shader_sigs[StageIn._warm_material_key(work.mat)] = true
+			for sig in stage.take_completed_paint_sigs():
+				look_shader_sigs[sig] = true
 		if looked:
 			return true
 	return false

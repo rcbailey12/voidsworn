@@ -52,7 +52,9 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 	var bound_too_soon := false
 	var primed_before_join := false
 	var cancel_on_prime := false
+	var post_prime_forced_yields := 0
 	var _cancelled_once := false
+	var _in_prime := false
 
 	func _ready() -> void:
 		set_process(false)
@@ -62,6 +64,8 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 			_cancelled_once = true
 			stop_build()
 			return false
+		if force and prime_calls > 0 and not _in_prime:
+			post_prime_forced_yields += 1
 		return await super._ls_yield(gen, force)
 
 	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
@@ -74,7 +78,9 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 				if mi.mesh.surface_get_format(surface) == work["surface"]["format"] \
 						and mi.get_surface_override_material(surface) == work["mat"]:
 					bound_too_soon = true
+		_in_prime = true
 		var ok := await super._prime_ship_paint(gen, work)
+		_in_prime = false
 		return ok
 
 
@@ -381,11 +387,11 @@ func _write_ships_manifest(ships_dir: String) -> void:
 	f.close()
 
 
-func _run_builder(ships_dir: String, gen_dir: String, env := {}) -> String:
+func _run_builder(ships_dir: String, gen_dir: String, env := {}, extra_args: Array = []) -> String:
 	for k in env:
 		OS.set_environment(k, str(env[k]))
 	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
-		"res://render/build_assets.gd", "--", "--ships-only", "--ships", ships_dir, "--gen", gen_dir]
+		"res://render/build_assets.gd", "--", "--ships-only", "--ships", ships_dir, "--gen", gen_dir] + extra_args
 	var out := []
 	var code := OS.execute(OS.get_executable_path(), args, out, true)
 	for k in env:
@@ -396,6 +402,16 @@ func _run_builder(ships_dir: String, gen_dir: String, env := {}) -> String:
 	_check(code == 0 and not ("SCRIPT ERROR" in log) and not ("Parse Error" in log),
 		"build_assets.gd ran cleanly into %s (%s), exit %d" % [gen_dir.get_file(), env, code])
 	return log
+
+
+func _write_dummy_scene(path: String, label: String) -> void:
+	var n := Node3D.new()
+	n.name = label
+	var ps := PackedScene.new()
+	ps.pack(n)
+	n.free()
+	var err := ResourceSaver.save(ps, path, 0)
+	_check(err == OK, "wrote lightweight prefetch fixture %s" % path.get_file())
 
 
 func _read_manifest(gen_dir: String) -> Dictionary:
@@ -495,9 +511,40 @@ func _test_look_and_ship_view(glb_a: String, scn_a: String) -> void:
 	_check(baked_root.has_meta("look_baked_hash") and str(baked_root.get_meta("look_baked_hash")) == LOOK.look_config_hash("sunward"), "baked root carries matching look_baked_hash")
 	_check(baked_root.has_meta("fx_rooms_separated") and bool(baked_root.get_meta("fx_rooms_separated")), "baked root carries fx_rooms_separated=true")
 	_check(baked_root.find_child("interior_rooms", true, false) != null, "interior_rooms was separated offline")
-	var detail_sig := LOOK._detail_files_sig("voidsworn")
-	_check(detail_sig.size() == 2 and int((detail_sig[0] as Array)[1]) > 0 and not str((detail_sig[0] as Array)[2]).is_empty(),
-		"look_config_hash includes faction detail PNG digests")
+
+	# Opus B1: look_config_hash() stays export-invariant (independent of raw detail PNG presence/bytes in Voidsworn.pck),
+	# while build_assets._expected_look_sig() tracks detail PNG edits offline to invalidate stale bakes.
+	var detail_copy := scratch.path_join("detail_copy")
+	var detail_empty := scratch.path_join("detail_empty")
+	DirAccess.make_dir_recursive_absolute(detail_copy)
+	DirAccess.make_dir_recursive_absolute(detail_empty)
+	for suf: String in ["_grain.png", "_n.png"]:
+		var src_p := LOOK.DETAIL_DIR + "voidsworn" + suf
+		var dst_p := detail_copy.path_join("voidsworn" + suf)
+		var df := FileAccess.open(dst_p, FileAccess.WRITE)
+		df.store_buffer(FileAccess.get_file_as_bytes(src_p))
+		df.close()
+	LOOK._config_hash_cache.clear()
+	var cfg_before := LOOK.look_config_hash("sunward")
+	var spec_sun := {"fac": "sunward", "fit_detail": true}
+	var dsig_real := BUILDER.detail_files_sig("sunward", LOOK.DETAIL_DIR)
+	var sig_real := BUILDER._expected_look_sig(spec_sun, LOOK.DETAIL_DIR)
+	var sig_copy := BUILDER._expected_look_sig(spec_sun, detail_copy)
+	var sig_empty := BUILDER._expected_look_sig(spec_sun, detail_empty)
+	_check(not dsig_real.is_empty() and sig_copy == sig_real and sig_empty != sig_real,
+		"build_assets._expected_look_sig tracks faction detail PNG presence and digests")
+	var edited_img := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	edited_img.fill(Color(0.52, 0.50, 0.48, 0.25))
+	var ef := FileAccess.open(detail_copy.path_join("voidsworn_grain.png"), FileAccess.WRITE)
+	ef.store_buffer(edited_img.save_png_to_buffer())
+	ef.close()
+	var sig_edited := BUILDER._expected_look_sig(spec_sun, detail_copy)
+	LOOK._config_hash_cache.clear()
+	var cfg_after := LOOK.look_config_hash("sunward")
+	_check(sig_edited != sig_real and sig_edited != sig_empty,
+		"build_assets._expected_look_sig shifts when a faction detail PNG changes")
+	_check(cfg_after == cfg_before and cfg_after == str(baked_root.get_meta("look_baked_hash")),
+		"LOOK.look_config_hash is independent of raw detail PNG bytes/presence (packaged PCK safe)")
 
 	# Runtime reference from raw GLB
 	var raw_root := _load_raw_glb_scene(glb_a)
@@ -887,6 +934,41 @@ func _test_inplace_v4_upgrade(ships_dir: String) -> void:
 	_check(not ("[assets] A4 ship " in warm_log) and not ("[assets] V4 upgrade " in warm_log),
 		"second V4 run is a 100% warm no-op")
 
+	# Step D2 (Opus B1 end-to-end): editing a faction detail PNG triggers offline V4 look upgrade while
+	# runtime LOOK.is_hull_baked() remains valid (export-invariant look_config_hash).
+	var detail_e2e := scratch.path_join("detail_e2e")
+	DirAccess.make_dir_recursive_absolute(detail_e2e)
+	for fac_d: String in LOOK.DETAIL_FACTIONS:
+		for suf: String in ["_grain.png", "_n.png"]:
+			var sp := LOOK.DETAIL_DIR + fac_d + suf
+			if FileAccess.file_exists(sp):
+				var df := FileAccess.open(detail_e2e.path_join(fac_d + suf), FileAccess.WRITE)
+				df.store_buffer(FileAccess.get_file_as_bytes(sp))
+				df.close()
+	var warm_detail_log := _run_builder(ships_dir, gen_v3, {}, ["--detail", detail_e2e])
+	_check(not ("[assets] V4 upgrade " in warm_detail_log) and not ("[assets] A4 ship " in warm_detail_log),
+		"matching detail PNG copy keeps V4 cache warm with zero upgrades")
+	var mod_grain := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	mod_grain.fill(Color(0.54, 0.51, 0.49, 0.25))
+	var mgf := FileAccess.open(detail_e2e.path_join("voidsworn_grain.png"), FileAccess.WRITE)
+	mgf.store_buffer(mod_grain.save_png_to_buffer())
+	mgf.close()
+	var edited_detail_log := _run_builder(ships_dir, gen_v3, {}, ["--detail", detail_e2e])
+	var m_detail := _read_manifest(gen_v3)
+	var expected_edited_sig := BUILDER._expected_look_sig({"fac": "sunward", "fit_detail": true}, detail_e2e)
+	_check(("[assets] V4 upgrade %s (look)" % SHIP_A) in edited_detail_log
+		and not ("[assets] A4 ship %s" % SHIP_A) in edited_detail_log
+		and str(m_detail["ships"][SHIP_A].get("look_bake", "")) == expected_edited_sig,
+		"editing voidsworn_grain.png triggers offline V4 look re-bake without GLB re-import")
+	var ps_detail := ResourceLoader.load(up_scn_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	var r_detail := ps_detail.instantiate() as Node3D
+	var mat_detail := _find_mat_by_name(r_detail, "v4_ext_hull")
+	_check(mat_detail != null and LOOK.is_hull_baked(mat_detail, "sunward"),
+		"scene baked with modified detail PNG still passes runtime LOOK.is_hull_baked() (PCK invariant)")
+	r_detail.free()
+	# Restore gen_v3 against canonical detail maps before Step E backup recovery tests
+	_run_builder(ships_dir, gen_v3)
+
 	# Step E: .bak crash recovery (both direct recover_backup() and automatic recovery during builder run)
 	var snap_keys := snapshots.keys()
 	var bak_tex := tex_dir.path_join(str(snap_keys[0]))
@@ -937,14 +1019,12 @@ func _test_inplace_v4_upgrade(ships_dir: String) -> void:
 		"subsequent V4 run after soft shield skip is a warm no-op (no infinite retry loop)")
 
 
-func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
+func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void:
 	print("--- Section 5: Main-thread parallel StageIn + battle.gd paint prime, cancel, and prefetch ---")
 	var conc := STAGE_IN.paint_prime_concurrency()
 	_check(conc >= STAGE_IN.PAINT_PRIME_MIN and conc <= STAGE_IN.PAINT_PRIME_MAX,
 		"paint_prime_concurrency is bounded in [4, 6] (got %d)" % conc)
 
-	# 5a. Bounded concurrent WorkerThreadPool queue + full drain + confirmed join before priming
-	var stage := STAGE_IN.new()
 	var fmts := [
 		Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL,
 		Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV,
@@ -953,6 +1033,48 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 		Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2,
 		Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_COLOR,
 	]
+
+	# 5.0 Real bake_paint_prime() serial unit test (single joined task -> zero headless DummyRenderer RID races)
+	var serial_stage := STAGE_IN.new()
+	var serial_mat := StandardMaterial3D.new()
+	serial_mat.emission_enabled = true
+	var serial_mi := MeshInstance3D.new()
+	var serial_tri := STAGE_IN._triangle(int(fmts[0]))
+	serial_tri.surface_set_material(0, serial_mat)
+	serial_mi.mesh = serial_tri
+	_check(not serial_stage.queue_paint_prime(serial_mi, 0, serial_mat), "serial bake_paint_prime job queued")
+	var serial_work := serial_stage.take_paint_prime()
+	_check(not serial_work.is_empty(), "take_paint_prime returned serial job for real bake_paint_prime()")
+	var serial_tid := WorkerThreadPool.add_task(STAGE_IN.bake_paint_prime.bind(serial_work), true, "serial paint prime check")
+	var serial_err := WorkerThreadPool.wait_for_task_completion(serial_tid)
+	serial_stage.finish_paint_prime(str(serial_work["key"]))
+	_check(serial_err == OK and serial_stage.paint_surface_ready(serial_mi, 0, serial_mat),
+		"real StageIn.bake_paint_prime() completed cleanly on a serial worker task")
+	serial_mi.free()
+
+	# Under headless DummyRenderer, concurrent RenderingServer mesh/shader allocations from multiple worker
+	# threads race on non-thread-safe DummyRenderer RID owners. Exercise parallel WorkerThreadPool dispatch,
+	# concurrency cap, cancellation, join, and look_shader_sigs bookkeeping with a CPU-only worker stub.
+	var is_headless := DisplayServer.get_name() == "headless"
+	var stub_mu := Mutex.new()
+	var stub_state := {"in_flight": 0, "peak": 0, "done": []}
+	var make_stub_worker := func(delay_us: int) -> Callable:
+		return func(work: Dictionary) -> void:
+			stub_mu.lock()
+			stub_state["in_flight"] = int(stub_state["in_flight"]) + 1
+			stub_state["peak"] = maxi(int(stub_state["peak"]), int(stub_state["in_flight"]))
+			stub_mu.unlock()
+			if delay_us > 0:
+				OS.delay_usec(delay_us)
+			stub_mu.lock()
+			stub_state["in_flight"] = int(stub_state["in_flight"]) - 1
+			(stub_state["done"] as Array).append(str(work["key"]))
+			stub_mu.unlock()
+
+	# 5a. Bounded concurrent WorkerThreadPool queue + full drain + confirmed join before priming
+	var stage := STAGE_IN.new()
+	if is_headless:
+		stage.paint_prime_worker = make_stub_worker.call(4000)
 	var test_meshes: Array = []
 	var mats: Array = []
 	for idx in 6:
@@ -975,6 +1097,9 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	stage.drain_paint_primes()
 	_check(stage.paint_prime_active_count() == 0 and stage.paint_prime_pending_count() == 0,
 		"drain_paint_primes completed all 6 jobs cleanly")
+	if is_headless:
+		_check((stub_state["done"] as Array).size() == 6 and int(stub_state["peak"]) <= conc,
+			"parallel worker pool ran all 6 jobs within cap (peak=%d <= %d)" % [int(stub_state["peak"]), conc])
 	var all_primed := true
 	for idx in 6:
 		if not stage.paint_surface_ready(test_meshes[idx], 0, mats[idx]):
@@ -999,19 +1124,27 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	var battle := BattlePaintProbe.new()
 	battle.ship = sv
 	battle.stage.parallel_paint_override = 1
+	if is_headless:
+		battle.stage.paint_prime_worker = make_stub_worker.call(2000)
 	battle._ls = {"frames": 0, "worst_stretch": 0}
 	battle._ls_t = Time.get_ticks_usec()
 	get_root().add_child(battle)
 	var seen := {}
 	var ok_battle := await battle._setup_ship_paint(sv, battle._build_gen, seen, true)
 	var all_bound := true
+	var all_sigs_seen := true
 	for mi: MeshInstance3D in sv.meshes:
-		if mi.get_surface_override_material(0) == null:
+		var ov := mi.get_surface_override_material(0)
+		if ov == null:
 			all_bound = false
+		elif not seen.has(STAGE_IN._warm_material_key(ov)):
+			all_sigs_seen = false
 	_check(ok_battle and all_bound and not battle.bound_too_soon and not battle.primed_before_join,
 		"actual battle._setup_ship_paint primed and bound all 6 cold surfaces safely after worker join")
 	_check(battle.prime_calls <= 2 and battle._paint_tid < 0 and battle.stage.paint_prime_pending_count() == 0,
 		"battle._prime_ship_paint completed 6 cold surfaces in %d parallel main-thread rounds (vs 6 serial)" % battle.prime_calls)
+	_check(all_sigs_seen and seen.size() >= 4 and battle.post_prime_forced_yields == 0,
+		"worker-primed sibling shaders recorded into look_shader_sigs (%d sigs, %d extra forced frames)" % [seen.size(), battle.post_prime_forced_yields])
 
 	# 5c. Actual battle.gd mid-flight cancellation (stop_build during _prime_ship_paint)
 	var sv_cancel := SHIP_VIEW.new()
@@ -1031,6 +1164,8 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	var battle_c := BattlePaintProbe.new()
 	battle_c.ship = sv_cancel
 	battle_c.stage.parallel_paint_override = 1
+	if is_headless:
+		battle_c.stage.paint_prime_worker = make_stub_worker.call(15000)
 	battle_c.cancel_on_prime = true
 	battle_c._ls = {"frames": 0, "worst_stretch": 0}
 	battle_c._ls_t = Time.get_ticks_usec()
@@ -1039,20 +1174,11 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	_check(not ok_cancel and battle_c._paint_tid < 0
 		and battle_c.stage.paint_prime_active_count() == 0
 		and battle_c.stage.paint_prime_pending_count() == 0
-		and battle_c.stage._primed_paint.is_empty(),
+		and battle_c.stage._primed_paint.is_empty()
+		and battle_c.stage.take_completed_paint_sigs().is_empty(),
 		"battle.stop_build() mid-prime cancelled cleanly with zero keys falsely marked primed")
 	SHIP_VIEW.drain_build()
 	_check(SHIP_VIEW.retired_build_count() == 0, "zero dangling retired tasks after battle mid-prime cancel + drain")
-
-	# 5d. Threaded ship scene prefetch + collection + retirement through StageIn and ShipView
-	var stage_c := STAGE_IN.new()
-	var prefetched: Array[String] = stage_c.prefetch_ship_scenes([scn_a, scn_b, scn_a])
-	_check(prefetched.size() == 2, "prefetch_ship_scenes deduplicated and requested 2 distinct scenes (got %d)" % prefetched.size())
-	var ps_a := SHIP_VIEW.collect_prefetched_scene(scn_a)
-	_check(ps_a != null and ps_a is PackedScene, "collect_prefetched_scene returned valid PackedScene for %s" % SHIP_A)
-	stage_c.stop()
-	SHIP_VIEW.drain_build()
-	_check(SHIP_VIEW.retired_build_count() == 0, "stage.stop() retired remaining prefetched scene cleanly")
 
 	battle.free()
 	battle_c.free()
@@ -1060,6 +1186,92 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 		(mi as Node).free()
 	sv.free()
 	sv_cancel.free()
+
+	# 5d. Threaded ship scene prefetch + collection + retirement + single-ownership race regression (Astra R2)
+	# First verify real baked ship scene prefetch serially (zero concurrent headless DummyRenderer RID races).
+	var stage_real := STAGE_IN.new()
+	var pf_real: Array[String] = stage_real.prefetch_ship_scenes([scn_a, scn_a])
+	_check(pf_real.size() == 1, "prefetch_ship_scenes deduplicated real ship scene %s" % SHIP_A)
+	var ps_a := SHIP_VIEW.collect_prefetched_scene(scn_a)
+	_check(ps_a != null and ps_a is PackedScene and not SHIP_VIEW.has_prefetched_scene(scn_a)
+		and not SHIP_VIEW.has_retired_load(scn_a),
+		"collect_prefetched_scene returned valid PackedScene for %s with clean ownership" % SHIP_A)
+	stage_real.stop()
+
+	# Exercise concurrent multi-scene prefetch, stop/retire, cancel->re-request->reap_build single-ownership,
+	# and shutdown drain on lightweight Node3D PackedScenes (real ResourceLoader threaded load, zero DummyRenderer races).
+	var pf_dir := scratch.path_join("prefetch")
+	DirAccess.make_dir_recursive_absolute(pf_dir)
+	var pf_1 := pf_dir.path_join("pf_1.scn")
+	var pf_2 := pf_dir.path_join("pf_2.scn")
+	var pf_3 := pf_dir.path_join("pf_3.scn")
+	var pf_4 := pf_dir.path_join("pf_4.scn")
+	var pf_5 := pf_dir.path_join("pf_5.scn")
+	_write_dummy_scene(pf_1, "Pf1")
+	_write_dummy_scene(pf_2, "Pf2")
+	_write_dummy_scene(pf_3, "Pf3")
+	_write_dummy_scene(pf_4, "Pf4")
+	_write_dummy_scene(pf_5, "Pf5")
+
+	var stage_c := STAGE_IN.new()
+	var prefetched: Array[String] = stage_c.prefetch_ship_scenes([pf_1, pf_2, pf_1])
+	_check(prefetched.size() == 2, "prefetch_ship_scenes deduplicated and requested 2 distinct scenes (got %d)" % prefetched.size())
+	var ps_1 := SHIP_VIEW.collect_prefetched_scene(pf_1)
+	_check(ps_1 != null and ps_1 is PackedScene, "collect_prefetched_scene returned valid PackedScene for pf_1")
+	stage_c.stop()
+	SHIP_VIEW.drain_build()
+	_check(SHIP_VIEW.retired_build_count() == 0 and not SHIP_VIEW.has_prefetched_scene(pf_2)
+		and not SHIP_VIEW.has_retired_load(pf_2),
+		"stage.stop() retired remaining prefetched scene cleanly")
+
+	# Astra R2 regression: cancel (retire_prefetched_scenes) -> immediate re-request (prefetch_ship_scenes) -> reap_build()
+	var started_3 := SHIP_VIEW.prefetch_ship_scenes([pf_3])
+	_check(started_3.size() == 1 and SHIP_VIEW.has_prefetched_scene(pf_3), "pf_3 prefetched before cancel")
+	SHIP_VIEW.retire_prefetched_scenes([pf_3])
+	var re_3 := SHIP_VIEW.prefetch_ship_scenes([pf_3])
+	SHIP_VIEW.reap_build()
+	_check(not SHIP_VIEW.has_retired_load(pf_3) and (re_3 == [pf_3] or ResourceLoader.has_cached(pf_3)),
+		"cancel -> immediate re-request -> reap_build leaves zero retired ownership conflict on pf_3")
+	var ps_3 := SHIP_VIEW.collect_prefetched_scene(pf_3)
+	_check(ps_3 != null and ps_3 is PackedScene and not SHIP_VIEW.has_prefetched_scene(pf_3)
+		and not SHIP_VIEW.has_retired_load(pf_3),
+		"collect_prefetched_scene succeeded cleanly after cancel + immediate re-request on pf_3")
+
+	# Deterministic in-flight overlap: pf_4 is in _retired_loads when prefetch_ship_scenes re-claims it before reap_build().
+	_check(ResourceLoader.load_threaded_request(pf_4, "", false) == OK, "started raw threaded load for pf_4")
+	SHIP_VIEW.retire_build([pf_4], [])
+	_check(SHIP_VIEW.has_retired_load(pf_4) and not SHIP_VIEW.has_prefetched_scene(pf_4),
+		"pf_4 is queued in _retired_loads before re-request")
+	var adopted_4 := SHIP_VIEW.prefetch_ship_scenes([pf_4])
+	_check(adopted_4 == [pf_4] and not SHIP_VIEW.has_retired_load(pf_4) and SHIP_VIEW.has_prefetched_scene(pf_4),
+		"prefetch_ship_scenes adopted retired threaded load without duplicate request and cleared _retired_loads")
+	var wait_t0 := Time.get_ticks_msec()
+	while ResourceLoader.load_threaded_get_status(pf_4) == ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+			and Time.get_ticks_msec() - wait_t0 < 2000:
+		OS.delay_usec(1000)
+	# Also exercise reap_build()'s single-ownership guard directly while pf_4 is THREAD_LOAD_LOADED in _prefetched_loads.
+	SHIP_VIEW._retired_loads.append(pf_4)
+	SHIP_VIEW.reap_build()
+	_check(not SHIP_VIEW.has_retired_load(pf_4) and SHIP_VIEW.has_prefetched_scene(pf_4)
+		and ResourceLoader.load_threaded_get_status(pf_4) == ResourceLoader.THREAD_LOAD_LOADED,
+		"reap_build never steals a live _prefetched_loads entry and preserves THREAD_LOAD_LOADED for collection")
+	var ps_4 := SHIP_VIEW.collect_prefetched_scene(pf_4)
+	_check(ps_4 != null and ps_4 is PackedScene and not SHIP_VIEW.has_prefetched_scene(pf_4)
+		and not SHIP_VIEW.has_retired_load(pf_4),
+		"collect_prefetched(pf_4) succeeded cleanly after reap_build()")
+
+	# Shutdown drain_build() also cleans any remaining _prefetched_loads, and _free_inst handles non-node payloads safely.
+	var started_5 := SHIP_VIEW.prefetch_ship_scenes([pf_5])
+	_check(started_5 == [pf_5] and SHIP_VIEW.has_prefetched_scene(pf_5), "pf_5 prefetched for shutdown drain test")
+	SHIP_VIEW.drain_build()
+	_check(not SHIP_VIEW.has_prefetched_scene(pf_5) and SHIP_VIEW.retired_build_count() == 0,
+		"drain_build() cleanly retired and drained remaining _prefetched_loads")
+	SHIP_VIEW._free_inst({})
+	SHIP_VIEW._free_inst({"out": []})
+	SHIP_VIEW._free_inst({"out": ["debris_data"]})
+	var tmp_inst := Node.new()
+	SHIP_VIEW._free_inst({"out": [tmp_inst]})
+	_check(not is_instance_valid(tmp_inst), "ShipView._free_inst frees unparented Node and ignores non-node payloads")
 
 
 func _run() -> void:

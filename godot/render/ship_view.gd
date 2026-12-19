@@ -141,17 +141,34 @@ static var _reaping := false
 static var _exit_hooked := false
 
 
+static func _hook_exit() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and not _exit_hooked and tree.root != null:
+		_exit_hooked = true
+		tree.root.tree_exiting.connect(_exit_build)
+
+
 # Issue 4108: issue parallel ResourceLoader.load_threaded_request() for distinct ship scene/mesh paths queued for staging,
 # using sub-threads when non-headless so Godot streams uncompressed BC7/BC5 gen/tex/*.res subresources in parallel.
+# Enforces strict single ownership between _prefetched_loads and _retired_loads so a re-requested path is never stolen by reap_build().
 static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 	var started: Array[String] = []
 	var use_sub := DisplayServer.get_name() != "headless"
 	var seen := {}
 	for raw in paths:
 		var p := str(raw)
-		if p.is_empty() or seen.has(p) or _prefetched_loads.has(p):
+		if p.is_empty() or seen.has(p):
+			continue
+		if _prefetched_loads.has(p):
+			_retired_loads.erase(p)
 			continue
 		seen[p] = true
+		_retired_loads.erase(p)
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+			_prefetched_loads[p] = true
+			started.append(p)
+			continue
 		if ResourceLoader.has_cached(p):
 			continue
 		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
@@ -159,6 +176,8 @@ static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
 			_prefetched_loads[p] = true
 			started.append(p)
+	if not started.is_empty():
+		_hook_exit()
 	return started
 
 
@@ -166,15 +185,20 @@ static func has_prefetched_scene(path: String) -> bool:
 	return _prefetched_loads.has(path)
 
 
+static func has_retired_load(path: String) -> bool:
+	return _retired_loads.has(path)
+
+
 static func collect_prefetched(path: String) -> Resource:
 	if path.is_empty():
 		return null
-	if _prefetched_loads.has(path):
-		_prefetched_loads.erase(path)
-		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			var loaded := ResourceLoader.load_threaded_get(path)
-			if loaded != null:
-				return loaded
+	var owned := _prefetched_loads.has(path) or _retired_loads.has(path)
+	_prefetched_loads.erase(path)
+	_retired_loads.erase(path)
+	if owned and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		var loaded := ResourceLoader.load_threaded_get(path)
+		if loaded != null:
+			return loaded
 	return load(path)
 
 
@@ -201,7 +225,7 @@ static func retire_prefetched_scenes(paths: Array = []) -> void:
 
 static func retire_build(paths: Array, insts: Array) -> void:
 	for p in paths:
-		if not _retired_loads.has(p):
+		if not _prefetched_loads.has(p) and not _retired_loads.has(p):
 			_retired_loads.append(p)
 	_retired_insts.append_array(insts)
 	if _retired_loads.is_empty() and _retired_insts.is_empty():
@@ -213,23 +237,28 @@ static func retire_build(paths: Array, insts: Array) -> void:
 	if not _reaping:
 		_reaping = true
 		tree.process_frame.connect(reap_build)
-	if not _exit_hooked and tree.root != null:
-		_exit_hooked = true
-		tree.root.tree_exiting.connect(_exit_build)
+	_hook_exit()
 
 
 static func _free_inst(e: Dictionary) -> void:
-	var out_val = e.get("out")
-	var n = (out_val as Array)[0] if (out_val is Array and not (out_val as Array).is_empty()) else null   # a retired debris cut holds data, not a node
-	if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
+	var out_val: Variant = e.get("out")
+	var out_arr: Array = out_val if out_val is Array else []
+	var n: Variant = out_arr[0] if not out_arr.is_empty() else null   # a retired debris cut holds data, not a node
+	if n is Node and is_instance_valid(n) and (n as Node).get_parent() == null:
 		(n as Node).free()
 
 
 static func reap_build() -> void:
 	for p in _retired_loads.duplicate():
-		if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			ResourceLoader.load_threaded_get(p)
+		if _prefetched_loads.has(p):
 			_retired_loads.erase(p)
+			continue
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		if st != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_get(p)
+		_retired_loads.erase(p)
 	for e in _retired_insts.duplicate():
 		if WorkerThreadPool.is_task_completed(int(e["tid"])):
 			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
@@ -243,6 +272,8 @@ static func reap_build() -> void:
 
 
 static func drain_build() -> void:
+	if not _prefetched_loads.is_empty():
+		retire_prefetched_scenes()
 	var n := retired_build_count()
 	if n == 0:
 		return
@@ -265,6 +296,7 @@ static func retired_build_count() -> int:
 
 static func _exit_build() -> void:
 	drain_build()
+	_prefetched_loads.clear()
 	_retired_loads.clear()
 	_retired_insts.clear()
 

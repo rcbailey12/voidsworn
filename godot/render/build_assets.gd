@@ -38,6 +38,7 @@ var manifest := {"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}
 var ships_only := false
 var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
+var detail_dir := LOOK.DETAIL_DIR
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
@@ -62,6 +63,7 @@ func _init() -> void:
 			"--ships-only": ships_only = true
 			"--gen": gen_root = a[i + 1]; i += 1
 			"--ships": ships_base = a[i + 1]; i += 1
+			"--detail": detail_dir = a[i + 1]; i += 1
 		i += 1
 	if repo == "":
 		repo = ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
@@ -463,7 +465,7 @@ func _build_a4_ships() -> void:
 			import_failures.append(code)
 		else:
 			if bool(bake_out["look_ok"]):
-				e["look_bake"] = _expected_look_sig(spec)
+				e["look_bake"] = _expected_look_sig(spec, detail_dir)
 			if not shield_out.is_empty():
 				var expected_tag := SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
 				if bool(bake_out["shield_ok"]):
@@ -543,9 +545,26 @@ func _ship_bake_spec(code: String) -> Dictionary:
 	}
 
 
-static func _expected_look_sig(spec: Dictionary) -> String:
-	return "%d|%s|%s|%d" % [LOOK.LOOK_BAKE_VER, FactionIds.stem(str(spec.get("fac", ""))),
-		LOOK.look_config_hash(str(spec.get("fac", ""))), 1 if bool(spec.get("fit_detail", false)) else 0]
+static func detail_files_sig(faction: String, dir := LOOK.DETAIL_DIR) -> String:
+	var stem := FactionIds.stem(faction)
+	var detail_fac := str((LOOK.READ.get(stem, {}) as Dictionary).get("detail", stem))
+	if not (detail_fac in LOOK.DETAIL_FACTIONS):
+		return ""
+	var sig: Array = []
+	for suf: String in ["_grain.png", "_n.png"]:
+		var p: String = dir.path_join(detail_fac + suf)
+		if FileAccess.file_exists(p):
+			sig.append([detail_fac + suf, FileAccess.get_size(p), FileAccess.get_sha256(p)])
+		else:
+			sig.append([detail_fac + suf, -1, ""])
+	return JSON.stringify(sig, "", true).sha256_text().left(16)
+
+
+static func _expected_look_sig(spec: Dictionary, dir := LOOK.DETAIL_DIR) -> String:
+	var fac := str(spec.get("fac", ""))
+	return "%d|%s|%s|%d|%s" % [LOOK.LOOK_BAKE_VER, FactionIds.stem(fac),
+		LOOK.look_config_hash(fac), 1 if bool(spec.get("fit_detail", false)) else 0,
+		detail_files_sig(fac, dir)]
 
 
 static func _rel_xf(node: Node3D, ancestor: Node3D) -> Transform3D:
@@ -603,8 +622,8 @@ func _detail_override_for(faction: String, pool_mode: bool) -> Array:
 	var cache_key := "%s|%d" % [detail_fac, 1 if pool_mode else 0]
 	if _detail_cache.has(cache_key):
 		return _detail_cache[cache_key]
-	var g_path := LOOK.DETAIL_DIR + detail_fac + "_grain.png"
-	var n_path := LOOK.DETAIL_DIR + detail_fac + "_n.png"
+	var g_path := detail_dir.path_join(detail_fac + "_grain.png")
+	var n_path := detail_dir.path_join(detail_fac + "_n.png")
 	if not FileAccess.file_exists(g_path) or not FileAccess.file_exists(n_path):
 		return []
 	var g_img := Image.new()
@@ -735,7 +754,7 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 		if upgraded_tex > 0:
 			notes.append("%d tex->raw" % upgraded_tex)
 	var want_look := bool(spec.get("bake_look", false))
-	var expected_look := _expected_look_sig(spec) if want_look else ""
+	var expected_look := _expected_look_sig(spec, detail_dir) if want_look else ""
 	var need_look := want_look and str(me.get("look_bake", "")) != expected_look
 	var want_shield := bool(spec.get("bake_shield", false))
 	var shield_out := gen_root.path_join("shields/%s.res" % code) if want_shield else ""

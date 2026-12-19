@@ -1056,29 +1056,16 @@ static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) ->
 	return FactionIds.stem(faction) == "voidsworn" and m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
 
 
-# Issue 4108 (Ship Pipeline V4): offline LOOK.hull() bake version and deterministic config hash.
+# Issue 4108 (Ship Pipeline V4): offline LOOK.hull() bake version and export-invariant config hash.
 # Bump LOOK_BAKE_VER whenever the baked material contract changes; tuning changes in READ/V2/FLOOK
-# or faction detail PNG edits automatically shift look_config_hash() and invalidate stale bakes.
+# shift look_config_hash() without touching raw .png files that are absent from exported Voidsworn.pck
+# (detail PNG edits are hashed offline in build_assets.gd:_expected_look_sig()).
 const LOOK_BAKE_VER := 1
 static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix string
 
 
 static func is_default_look() -> bool:
 	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled()
-
-
-static func _detail_files_sig(stem: String) -> Array:
-	var detail_fac := str((READ.get(stem, {}) as Dictionary).get("detail", stem))
-	if not (detail_fac in DETAIL_FACTIONS):
-		return []
-	var sig: Array = []
-	for suf: String in ["_grain.png", "_n.png"]:
-		var p: String = DETAIL_DIR + detail_fac + suf
-		if FileAccess.file_exists(p):
-			sig.append([p, FileAccess.get_size(p), FileAccess.get_sha256(p)])
-		else:
-			sig.append([p, -1, ""])
-	return sig
 
 
 static func look_config_hash(faction: String) -> String:
@@ -1097,7 +1084,6 @@ static func look_config_hash(faction: String) -> String:
 		"tiles": V2["tiles"],
 		"pearl_glow_cap": V2["pearl_glow_cap"],
 		"chorus_membrane_glow": V2["chorus_membrane_glow"],
-		"detail_files": _detail_files_sig(stem),
 	}
 	var h := JSON.stringify(payload, "", true).sha256_text().left(16)
 	_config_hash_cache[stem] = h

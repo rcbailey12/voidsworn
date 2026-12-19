@@ -45,8 +45,10 @@ var _primed_paint := {}      # shader and vertex layout -> worker completed
 var _pending_paint_queue: Array[Dictionary] = []   # queued cold shader/layout jobs, oldest first
 var _pending_paint_keys := {}   # key -> true, queued or in-flight paint primes
 var _active_paint_tasks := {}   # key -> {"tid": int, "work": Dictionary}, concurrent worker pool tasks
+var _completed_paint_sigs: Array[String] = []   # shader keys of recently completed sibling worker primes
 var _prefetched_scenes: Array[String] = []   # ship .scn paths queued via prefetch_ship_scenes
 var parallel_paint_override := -1   # -1 auto (ship_warm_enabled), 0 serial, 1 parallel (tests)
+var paint_prime_worker := Callable()   # optional test hook overriding _bake_one_paint_prime (headless DummyRenderer)
 
 
 static func ship_warm_enabled() -> bool:
@@ -75,6 +77,27 @@ func _reap_completed_paint_tasks() -> void:
 			_pending_paint_keys.erase(key)
 			if err == OK:
 				_primed_paint[key] = true
+				var work: Dictionary = entry.get("work", {})
+				var mat := work.get("mat") as Material
+				if mat != null:
+					var sig := _warm_material_key(mat)
+					if not _completed_paint_sigs.has(sig):
+						_completed_paint_sigs.append(sig)
+
+
+func take_completed_paint_sigs() -> Array[String]:
+	_reap_completed_paint_tasks()
+	if _completed_paint_sigs.is_empty():
+		return []
+	var out := _completed_paint_sigs.duplicate()
+	_completed_paint_sigs.clear()
+	return out
+
+
+func paint_prime_callable(work: Dictionary) -> Callable:
+	if paint_prime_worker.is_valid():
+		return paint_prime_worker.bind(work)
+	return _bake_one_paint_prime.bind(work)
 
 
 func _paint_prime_work(mi: MeshInstance3D, surface: int, mat: Material) -> Dictionary:
@@ -153,7 +176,7 @@ func pump_paint_primes(max_concurrent := -1) -> int:
 	while _active_paint_tasks.size() < cap and not _pending_paint_queue.is_empty():
 		var work: Dictionary = _pending_paint_queue.pop_front()
 		var key := str(work["key"])
-		var tid := WorkerThreadPool.add_task(_bake_one_paint_prime.bind(work), true, "ship paint prime")
+		var tid := WorkerThreadPool.add_task(paint_prime_callable(work), true, "ship paint prime")
 		_active_paint_tasks[key] = {"tid": tid, "work": work}
 	return _active_paint_tasks.size() + _pending_paint_queue.size()
 
@@ -182,6 +205,7 @@ func drain_paint_primes(timeout_ms := 2000, max_concurrent := -1) -> bool:
 func cancel_paint_primes() -> void:
 	_pending_paint_queue.clear()
 	_pending_paint_keys.clear()
+	_completed_paint_sigs.clear()
 	if _active_paint_tasks.is_empty():
 		return
 	var retired: Array = []
@@ -204,6 +228,11 @@ func prefetch_ship_scenes(paths: Array) -> Array[String]:
 		if not _prefetched_scenes.has(p):
 			_prefetched_scenes.append(p)
 	return started
+
+
+func forget_prefetched_scenes(paths: Array) -> void:
+	for p_var in paths:
+		_prefetched_scenes.erase(str(p_var))
 
 
 static func _bake_one_paint_prime(work: Dictionary) -> void:
