@@ -5,6 +5,7 @@ extends CanvasLayer
 signal action(name: String, arg: Variant)
 signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what it shows
 signal weapon_hover(wi: int)   # issue 3999: the deck's weapon row under the pointer (-1 for none)
+signal ui_hover_entered        # issue 4128: pointer entered HUD panels; battle clears stale board hover ghost
 
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
@@ -268,7 +269,8 @@ func _build_ledger() -> void:
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
 	ledger.mouse_entered.connect(func() -> void:
 		tip.visible = false
-		clear_hover_ship())
+		clear_hover_ship()
+		ui_hover_entered.emit())
 
 
 func _build_target_card() -> void:
@@ -278,8 +280,10 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
+	target_card.weapon_toggled.connect(func(wi: int) -> void: action.emit("toggle_weapon", wi))
 	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", target_card.pinned_id))
 	target_card.hover_tip.connect(_ledger_tip)
+	target_card.pinned_card.mouse_entered.connect(func() -> void: ui_hover_entered.emit())
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on
 		ledger.pin_log_open = false
@@ -664,13 +668,13 @@ func keys_text(classic_mode: Variant = null) -> String:
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
-		"Click again or choose [b]Fire[/b]. The close button, [b]Esc[/b] or empty space closes the card.",
-		"Click the aimed enemy to reopen its card. Click again or press [b]%s[/b] to fire." % k_confirm,
+		"Click the aimed enemy again, press [b]%s[/b], or use the bottom-right [b]Fire[/b] button." % k_confirm,
+		"Click weapon rows to toggle individual guns in the volley. Click [b]PROW[/b], [b]MID[/b] or [b]ENG[/b] to call a shot.",
 		"[b]%s[/b] / [b]%s[/b] turn    %s pick a weapon    [b]%s[/b] Command" % [k_tl, k_tr, KeyBindings.weapon_keys_bbcode(), k_cmd],
 		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram    [b]%s[/b] board" % [k_brace, k_ab, k_ram, k_board],
 		"[b]%s[/b] plays the plan. Clicking the planned hex again also works." % k_confirm,
 		"[b]%s[/b] undo a step or the last move or turn before firing." % k_undo,
-		"[b]Esc[/b] close card, then clear plan    [b]%s[/b] %s    [b]%s[/b] next ship" % [k_end, space_action, k_next],
+		"[b]Esc[/b] or quick right-click cancel / clear plan    [b]%s[/b] %s    [b]%s[/b] next ship" % [k_end, space_action, k_next],
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]%s[/b] or left-drag pan    Right-drag orbit    Wheel zoom" % KeyBindings.pan_keys_summary(),
@@ -699,6 +703,18 @@ func set_target(info: Dictionary) -> void:
 
 # ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
 
+func _sync_target_card_dock() -> void:
+	if target_card == null:
+		return
+	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing:
+		ledger.ensure_layout()
+		target_card.dock_orders_rect = ledger.orders_r
+		target_card.dock_ship_rect = ledger.ship_r
+	else:
+		target_card.dock_orders_rect = Rect2()
+		target_card.dock_ship_rect = Rect2()
+
+
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if target_card == null:
 		return
@@ -710,6 +726,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 		return
 	if tip != null:
 		tip.visible = false
+	_sync_target_card_dock()
 	target_card.set_hover_ship(info, anchor, ship_box)
 	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
 
@@ -729,6 +746,7 @@ func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 		tip.visible = false
 	if dtip != null:
 		dtip.visible = false
+	_sync_target_card_dock()
 	target_card.set_pinned_ship(info, anchor, ship_box)
 	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
 
@@ -753,7 +771,7 @@ func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 		return false
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
-		if target_card.fire_rect.has_area():
+		if target_card.has_fire_plan():
 			action.emit("confirm", uid)
 			return target_card.is_pinned()
 		unpin_target()
@@ -783,6 +801,7 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 		return
 	# Issue 3999 (hybrid, from Arm B): the card and the hover readout keep off the planned spot too (target_card keep_spot),
 	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
+	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
 	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
 
@@ -2365,6 +2384,7 @@ func _layout() -> void:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
 	if target_card != null and (target_card.is_pinned() or not target_card.hover_data.is_empty()):
+		_sync_target_card_dock()
 		target_card.place(_target_card_blockers(), vs)
 	if tip.visible:
 		_place_tip()

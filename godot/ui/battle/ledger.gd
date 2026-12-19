@@ -53,9 +53,9 @@ const BTN_H := 42.0           # labelled order and footer buttons (the art keeps
 const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
 const BTN_GAP := 8.0          # between buttons, both ways
 const SECTION_GAP := 10.0     # between the action row, the order grid and the footer
-const ACTION_H := 46.0        # the action row (the plan's verb, or H8-5's End ship)
-const ACTION_FS := 28.0       # the action's verb, Big Shoulders
-const ACTION_FS_MIN := 22.0   # issue 4073: a long verb steps down to this before its keycap would go
+const ACTION_H := 48.0        # the action row (comfortable interior inside 9-patch vertical margins)
+const ACTION_FS := 21.0       # the action's verb, Barlow Medium (matches Kit.go across the game)
+const ACTION_FS_MIN := 17.0   # 17 px floor before falling back to a concise verb
 const TOGGLE_W := 40.0        # the collapse control beside the action
 const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
 const CUE_H := 30.0           # issue 3999: a consequence row under Confirm (the warning shape, its words, H8-5's Undo key)
@@ -324,7 +324,15 @@ func _name(r: Rect2, s: String, fs: float, col := TEXT) -> void:
 	var u := s.to_upper()
 	while fs > 28 and _width(u, f_name, fs) > r.size.x:
 		fs -= 1
-	_text(r.position.x, r.position.y, _trim(u, f_name, fs, r.size.x), f_name, fs, col, "name")
+	if _width(u, f_name, fs) <= r.size.x:
+		_text(r.position.x, r.position.y, u, f_name, fs, col, "name")
+		return
+	# Issue 4128 (#007): step down cleanly to Barlow Medium title case before trimming so real ship names read whole.
+	var med_fs := 21.0
+	while med_fs > 17.0 and _width(s, f_med, med_fs) > r.size.x:
+		med_fs -= 1.0
+	var ny := r.position.y + roundf((r.size.y - _text_h(f_med, med_fs)) * 0.5)
+	_text(r.position.x, ny, _trim(s, f_med, med_fs, r.size.x), f_med, med_fs, col, "name")
 
 
 func _rect(r: Rect2, col: Color) -> void:
@@ -420,7 +428,7 @@ func _action() -> Dictionary:
 	if bool(b.get("on", false)):
 		var label := _without_key(str(b.get("text", "")))
 		var glyph := "move" if label.begins_with("Move") else "focus"
-		if label.begins_with("Fire the "):
+		if label.begins_with("Fire "):
 			glyph = Icons.weapon(str(target.get("kind", "")))
 		# The keys select the filled style. Only battle.gd knows the whole plan, including other targets.
 		var planned: bool = not str(card.get("keys", "")).is_empty()
@@ -493,10 +501,10 @@ func layout() -> void:
 	var want_ship_h := px(H8_5_SHIP_H if deck_collapsed else H8_1_SHIP_H)
 	var want_right_w := px(H8_5_RIGHT_W if deck_collapsed else H8_1_RIGHT_W)
 	var primary := _action()
-	# Only widen the compact stack when doing so saves a weapon name at the 22 px floor.
+	# Only widen the compact stack when doing so saves a weapon name at the 17 px floor.
 	var label := str(primary.get("label", ""))
-	if deck_collapsed and label.begins_with("Fire the "):
-		var need := _width(label.to_upper(), f_name, ACTION_FS_MIN) + _keycap_width(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
+	if deck_collapsed and label.begins_with("Fire "):
+		var need := _width(label.to_upper(), f_med, ACTION_FS_MIN) + _keycap_width(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
 		need += 2.0 * (px(PANEL_PAD) + px(BTN_PAD)) + px(TOGGLE_W) + px(BTN_GAP)
 		if need <= px(H8_1_RIGHT_W):
 			want_right_w = maxf(want_right_w, need)
@@ -509,7 +517,7 @@ func layout() -> void:
 	ship_r = Rect2(pad, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
 	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
 
-	var rail_w := clampf(vs.x * (0.21 if compact else 0.145), px(224), px(268))
+	var rail_w := minf(usable * 0.36, clampf(vs.x * (0.22 if compact else 0.16), px(276), px(312)))
 	if ask.get("kind") == "skill_target":
 		_rect(Rect2(Vector2.ZERO, vs), GS.INK)
 		_prompt(pad, top_y, minf(px(420), usable * 0.45))
@@ -576,7 +584,7 @@ func layout() -> void:
 		blockers.append(orders_r)
 
 	var weapons: Array = ship.get("weapons", [])
-	if not weapons.is_empty() and not target_pinned:
+	if not weapons.is_empty():
 		var w_h := _measure_weapons_height(weapons.size())
 		var w_bottom := (orders_r.position.y - px(DECK_GAP)) if orders_r.has_area() else deck_bottom
 		weapons_r = Rect2(right_x, w_bottom - w_h, want_right_w, w_h)
@@ -941,13 +949,13 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
 	var ix := r.position.x + px(FLEET_ROW_INSET)   # issue 4054 A8: clear of the orange selection stripe
-	var sil_w := minf(px(60), r.size.x * 0.28)
+	var sil_w := minf(px(48), r.size.x * 0.21)
 	_silhouette(str(row.get("code", "")), Rect2(ix, r.position.y + px(7), sil_w, px(23)), col, h)
 	_fleet_bars(ix, r.position.y + px(35), sil_w, row, h, col)
 
-	var tx := ix + sil_w + px(8)
+	var tx := ix + sil_w + px(6)
 	var fw := _width(hull, f_num, 17)
-	var name_room := maxf(px(40), r.end.x - tx - fw - px(14))
+	var name_room := maxf(px(40), r.end.x - tx - fw - px(12))
 	_text(tx, r.position.y + px(5), _trim(str(row.get("name", "")), f_med, 17, name_room), f_med, 17, col)
 	_right(r.end.x - px(8), r.position.y + px(5), hull, f_num, 17, hull_col)
 	var st_col := EMBER if st in ["Acting", "Up"] else TEXT2
@@ -983,19 +991,22 @@ func _ship_card(r: Rect2) -> void:
 	var num_y := y + roundf((head_h - _text_h(f_num, 17)) * 0.5)
 	var right_cursor := x + w
 
+	var nm := str(ship.get("name", ""))
+	var hp_spaced := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var hp_tight := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var sh_spaced_w := (_width("%d / %d" % [roundi(shp), roundi(sh_max)], f_num, 17) + px(24) + px(8)) if sh_max > 0.0 else 0.0
+	var name_need := _width(nm.to_upper(), f_name, 28)
+	var spaced_room := w - sh_spaced_w - _width(hp_spaced, f_num, 17) - px(24) - px(8)
+	var tight_hp := name_need > spaced_room
+	# Keep shield readout spaced ("a / b") unless even Barlow Medium 17 px would clip the ship's name.
+	var tight_hp_room := w - sh_spaced_w - _width(hp_tight, f_num, 17) - px(24) - px(8)
+	var tight_sh := sh_max > 0.0 and _width(nm, f_med, 17) > tight_hp_room
 	# Shield readout (Glacier) + Hull readout via _integrity() so all Glacier shield drawing stays in shield helpers.
-	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max)
+	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max, tight_sh)
 	if sh_used > 0.0:
 		right_cursor -= sh_used + px(8)
-	var nm := str(ship.get("name", ""))
-	# Issue 4054 B1: a / b, as the shield figure. On a deck so narrow that the two mono spaces would cut the ship's
-	# name, the figure closes up to a/b instead: the name outranks the spacing.
-	var hp_txt := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
-	var tight := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
-	var name_need := _width(nm.to_upper(), f_name, 28)
-	var name_room := right_cursor - _width(hp_txt, f_num, 17) - px(24) - px(8) - x   # px(24): _header_icon's width
-	if name_need > name_room and name_need <= name_room + _width(hp_txt, f_num, 17) - _width(tight, f_num, 17):
-		hp_txt = tight
+	# Issue 4054 B1 & 4128: a / b by default; close up to a/b when the ship's name needs the room.
+	var hp_txt := hp_tight if tight_hp else hp_spaced
 	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
 	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
 	right_cursor -= hp_w + px(8)
@@ -1031,10 +1042,10 @@ func _ship_card(r: Rect2) -> void:
 	_hit(r, "", null, detail_bb + _captain_hover())
 
 
-func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> float:
+func _integrity_header(right_x: float, y: float, shp: float, sh_max: float, tight := false) -> float:
 	if sh_max <= 0.0:
 		return 0.0
-	var sh_txt := "%d / %d" % [roundi(shp), roundi(sh_max)]
+	var sh_txt := ("%d/%d" if tight else "%d / %d") % [roundi(shp), roundi(sh_max)]
 	var w := _right(right_x, y, sh_txt, f_num, 17, GLACIER, "shield")
 	return w + _header_icon(right_x - w, y, "shield_mark", GLACIER)
 
@@ -1098,14 +1109,27 @@ func _draw_move_strip(right_x: float, y: float, h: float) -> float:
 
 
 func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
-	var doll_r := Rect2(well_r.position.x + px(8), well_r.position.y + px(4),
-		well_r.size.x - px(16), maxf(px(38), well_r.size.y - px(8)))
+	_ship_well_silhouette(well_r, secs)
+
+
+func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
+	# Issue 4128 (#003): merge the 3 duplicate square PROW | MID | ENG section tiles directly into the 3-section
+	# paper-doll silhouette on both H8-1 and H8-5 so section state, damage tint, breach hatch and labels read in one place.
+	_ship_well_silhouette(well_r, secs)
+
+
+func _ship_well_silhouette(well_r: Rect2, secs: Array) -> void:
+	var pad_x := px(6 if deck_collapsed else 8)
+	var pad_y := px(3 if deck_collapsed else 4)
+	var doll_r := Rect2(well_r.position.x + pad_x, well_r.position.y + pad_y,
+		well_r.size.x - pad_x * 2.0, maxf(px(36), well_r.size.y - pad_y * 2.0))
 	marks.append({
 		"k": "paper_doll",
 		"r": doll_r,
 		"code": str(ship.get("code", "")),
 		"sections": secs,
 	})
+	ship_doll_hull_rect = Rect2()
 	if secs.is_empty():
 		return
 	# Labels sit inside the hull silhouette, at each zone's own centre (same placement as the H6-B card).
@@ -1120,6 +1144,7 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 	var zcenters: Dictionary = doll.get("zone_centers", {})
 	var zsolid: Dictionary = doll.get("zone_solid", {})
 	var lh := _text_h(f_med, 17)
+	var prev_end_x := -INF
 	for i in 3:
 		var zk: String = Sections.KEYS[i]
 		var si: Dictionary = secs[i] if i < secs.size() else {}
@@ -1139,13 +1164,16 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 		var min_lx := maxf(hull_r.position.x + px(3), zr.position.x + px(2))
 		var max_lx := minf(hull_r.end.x - lw - px(3), zr.end.x - lw - px(2))
 		var lx := roundf(clampf(c.x - lw * 0.5, min_lx, maxf(min_lx, max_lx)))
-		var min_ly := hull_r.position.y + px(1)
-		var max_ly := hull_r.end.y - lh - px(1)
+		if prev_end_x > -INF and lx < prev_end_x + px(4):
+			lx = minf(roundf(prev_end_x + px(4)), floorf(well_r.end.x - lw - px(4)))
+		var min_ly := hull_r.position.y + px(1) if hull_r.size.y >= lh + px(2) else well_r.position.y + px(2)
+		var max_ly := hull_r.end.y - lh - px(1) if hull_r.size.y >= lh + px(2) else well_r.end.y - lh - px(2)
 		var ly := roundf(clampf(c.y - lh * 0.5, min_ly, maxf(min_ly, max_ly)))
 		# Solid intact or damaged hull: dark ink straight on the tinted silhouette.
 		# Broken or too-thin hull: light text on the authored section_plate inset (never a code-drawn box).
-		var plate := lost or not bool(zsolid.get(zk, false))
+		var plate := lost or not bool(zsolid.get(zk, false)) or (lw + px(8) > zr.size.x) or (lh + px(2) > hull_r.size.y)
 		_text(lx, ly, lab, f_med, 17, TEXT if plate else H5.SEC_INK, "section", false, plate)
+		prev_end_x = lx + lw
 
 
 func _doll_image_rect(bounds: Rect2, doll: Dictionary) -> Rect2:
@@ -1156,43 +1184,6 @@ func _doll_image_rect(bounds: Rect2, doll: Dictionary) -> Rect2:
 		draw_h = bounds.size.y
 		draw_w = draw_h * aspect
 	return Rect2(bounds.get_center() - Vector2(draw_w, draw_h) * 0.5, Vector2(draw_w, draw_h))
-
-
-func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
-	# H8-5 micro ship well: 3 section-status plates (PROW / MID / ENG) on the left + compact paper-doll right.
-	var pad := px(6)
-	var ix := well_r.position.x + pad
-	var iy := well_r.position.y + pad
-	var iw := well_r.size.x - pad * 2.0
-	var ih := well_r.size.y - pad * 2.0
-	var blocks_w := roundf(iw * 0.48)
-	var gap := px(4)
-	var cell_w := floorf((blocks_w - gap * 2.0) / 3.0)
-	var labels := Sections.CELLS
-	for i in 3:
-		var cr := Rect2(ix + i * (cell_w + gap), iy, cell_w, ih)
-		var si: Dictionary = secs[i] if i < secs.size() else {"fraction": 1.0, "lost": false}
-		var lost := bool(si.get("lost", false))
-		var frac := clampf(float(si.get("fraction", 1.0)), 0.0, 1.0)
-		var tint := H5.SEC_BROKEN_EDGE if lost else (H5.SEC_INTACT if frac >= 0.999 else H5.SEC_DAMAGED_BG.lerp(H5.SEC_DAMAGED, clampf(frac, 0.2, 1.0)))
-		marks.append({"k": "section_tile", "r": cr, "col": tint, "lost": lost})
-		var lw := _width(labels[i], f_med, 17)
-		var lx := roundf(cr.get_center().x - lw * 0.5)
-		# section_tile.svg: the top 21/48 is the tinted state plate, the rest a dark label band (light text on dark).
-		var band_y := cr.position.y + cr.size.y * (22.0 / 48.0)
-		var ly := roundf(band_y + (cr.end.y - band_y - _text_h(f_med, 17)) * 0.5)
-		if lost:
-			ly = roundf(cr.get_center().y - _text_h(f_med, 17) * 0.5)
-		_text(lx, ly, labels[i], f_med, 17, TEXT2 if lost else TEXT, "section", lost)
-
-	var doll_x := ix + blocks_w + px(8)
-	var doll_r := Rect2(doll_x, iy, maxf(px(40), well_r.end.x - pad - doll_x), ih)
-	marks.append({
-		"k": "paper_doll",
-		"r": doll_r,
-		"code": str(ship.get("code", "")),
-		"sections": secs,
-	})
 
 
 # ---------------------------------------------------------------- Bottom-Right Upper: Weapons List (H8-1 & H8-5)
@@ -1242,8 +1233,14 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			tip += "\n" + ("Free: it can fire every round." if gun.cost == "free" else "Cooldown: %s rounds before it fires again." % str(gun.cost).trim_prefix("CD "))
 		if str(gun.get("arc_tip", "")) != "":
 			tip += "\n" + str(gun.arc_tip)
+		var in_volley := bool(gun.get("in_volley", false))
+		var excluded := bool(gun.get("excluded", false))
 		if is_flak:
 			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
+		elif mine and in_volley:
+			tip += "\nIn this volley. Click to remove from volley."
+		elif mine and excluded:
+			tip += "\nRemoved from this volley. Click to add back to volley."
 		elif mine:
 			# Issue 3999 (R177): the true verb. A click arms the gun (the next target aims it alone); it never fires.
 			var key := _weapon_key(wi)
@@ -1258,7 +1255,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		if i > 0 and not active and not bool(weapons[i - 1].get("armed", false)):
 			_line(Vector2(x + rule_inset, y), Vector2(x + w - rule_inset, y), Color(GS.SHEET_HAIR, 0.55), 1.0)
 
-		var col := TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2
+		var col := TEXT2 if excluded else (TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2)
 		var cy := y + step * 0.5
 		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
 		var in_x := x + (px(6) if active else 0.0)   # the engaged button's rim never touches the icon
@@ -1278,6 +1275,8 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			right_used = _right(rx, ty, "FIRED", f_num, 17, TEXT3, "join")
 		elif is_flak:
 			right_used = _right(rx, ty, "Defense", f_med, 17, TEXT2)
+		elif excluded:
+			right_used = _right(rx, ty, "OFF", f_med, 17, TEXT2)
 		elif hit_v >= 0:
 			var seg_w := px(6 if deck_collapsed else 8)
 			var seg_h := px(10)
@@ -1599,24 +1598,23 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	var right := r.end.x - px(BTN_PAD)
 	if key != "":
 		right = roundf(right - _keycap_width(key)) - px(ICON_GAP)
-		var fit := fit_action(lab, right - left, f_name, k)
+		var fit := fit_action(lab, right - left, f_med, k)
 		lab = fit.t
 		fs = fit.fs
 		_keycap(r.end.x - px(BTN_PAD), roundf(cy + px(17) * 0.38), key)
-	lab = _trim(lab, f_name, fs, right - left)
-	var lw := _width(lab, f_name, fs)
+	lab = _trim(lab, f_med, fs, right - left)
+	var lw := _width(lab, f_med, fs)
 	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(right - lw)))
-	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
+	_text(lx, _centred_y(cy, f_med, fs, CAP_MED), lab, f_med, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
-# Issue 4073: both buttons reserve the keycap first. Keep the weapon name down to 22 px
-# before using a short label. The full name stays in the tip.
-# Issue 4077: it measures at the size the label is drawn (font_px) and in whole pixels, so a fit never clips by one.
+# Issue 4073, 4077 & 4128: reserve the keycap first, step Barlow Medium down to the 17 px floor so the
+# action verb sits cleanly inside its 9-patch margins without crowding, then fall back to FIRE 1 GUN if still wide.
 static func fit_action(label: String, room: float, font: Font, scale_k: float) -> Dictionary:
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
 		if ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px(fs, scale_k)).x) <= floorf(room):
 			return {"t": label, "fs": float(fs)}
-	if label.begins_with("FIRE THE "):
+	if label.begins_with("FIRE THE ") or (label.begins_with("FIRE ") and label != "FIRE 1 GUN" and not label.ends_with(" GUNS")):
 		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}
 	return {"t": label, "fs": ACTION_FS_MIN}
 
@@ -1787,9 +1785,15 @@ func _enemy_actor(r: Rect2) -> void:
 	var x := r.position.x
 	var y := r.position.y
 	var w := r.size.x
-	var room := w - _width("Enemy turn:  is acting", f_name, 28)
-	var heading := "Enemy turn" if who == "" else "Enemy turn: %s is acting" % _trim(who, f_name, 28, room)
-	_text(x, y, _trim(heading, f_name, 28, w), f_name, 28, TEXT, "enemy_actor_heading")
+	var full_heading := "Enemy turn" if who == "" else "Enemy turn: %s is acting" % who
+	if _width(full_heading, f_name, 28) <= w:
+		_text(x, y, full_heading, f_name, 28, TEXT, "enemy_actor_heading")
+	else:
+		var med_fs := 21.0
+		while med_fs > 17.0 and _width(full_heading, f_med, med_fs) > w:
+			med_fs -= 1.0
+		var hy := y + roundf((px(30) - _text_h(f_med, med_fs)) * 0.5)
+		_text(x, hy, _trim(full_heading, f_med, med_fs, w), f_med, med_fs, TEXT, "enemy_actor_heading")
 	if who == "":
 		return
 	_text(x, y + px(34), _trim(str(actor.get("cls", "")), f_body, 18, w), f_body, 18, TEXT2, "enemy_actor_class")
@@ -1891,17 +1895,13 @@ static func loss_head(loss: String) -> String:
 
 
 func _status_strip(x: float, deck_y: float, w: float) -> void:
+	# Issue 4128 (#007): only show non-duplicated ship status flags (Braced, On fire, etc.);
+	# the consolidated Orders/Target deck already shows the live plan summary.
 	var fl := plain(str(ship.get("flags", "")))
-	var say := ""
-	var tip := ""
-	if plain(str(card.get("keys", ""))) != "":
-		say = plain(str(card.get("say", "")))
-		tip = plain(str(card.get("hint", ""))) + ("\n" + fl if fl != "" else "")
-	else:
-		say = fl
-		tip = fl + ("\n" + keyword_tip(fl) if keyword_tip(fl) != "" else "")
-	if say == "":
+	if fl == "":
 		return
+	var say := fl
+	var tip := fl + ("\n" + keyword_tip(fl) if keyword_tip(fl) != "" else "")
 	var text_w := minf(w, px(420))
 	var strip_h := ceilf(_text_h(f_body, 17)) + px(12)
 	var sr := Rect2(x, deck_y - strip_h - px(6), text_w, strip_h)
@@ -2066,8 +2066,6 @@ func _draw() -> void:
 				_paint_silhouette(m)
 			"paper_doll":
 				_paint_paper_doll(m)
-			"section_tile":
-				_paint_section_tile(m)
 			"portrait":
 				draw_texture_rect(m.tex, m.r, false)
 			"warn":
@@ -2144,23 +2142,6 @@ func _paint_panel(m: Dictionary) -> void:
 			draw_style_box(H5.fleet_slot_box(style == "fleet_active"), r)
 			if is_hov and hi >= 0 and str(hits[hi].act) != "":
 				draw_rect(r, Color(TEXT, 0.14 if is_prs else 0.08))
-
-
-func _paint_section_tile(m: Dictionary) -> void:
-	var r: Rect2 = m.r
-	if bool(m.get("lost", false)):
-		var hatch := H5.theme_tex("breach_hatch")
-		if hatch != null:
-			draw_texture_rect(hatch, r, true)
-		else:
-			draw_rect(r, Color("#260e0d"))
-		draw_rect(r, H5.SEC_BROKEN_EDGE, false, maxf(1.5, px(1.5)))
-	else:
-		var plate := H5.theme_tex("section_tile")
-		if plate != null:
-			draw_texture_rect(plate, r, false, m.col)
-		else:
-			draw_rect(r, m.col)
 
 
 func _paint_paper_doll(m: Dictionary) -> void:

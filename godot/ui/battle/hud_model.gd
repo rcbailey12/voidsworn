@@ -346,6 +346,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				kind = str(vw["kind"])
 		else:
 			var reason := ""
+			var excluded := false
 			var w_range := int(vw["range"])
 			var dist := int(round(float(R.hdist(gsrc, foe))))
 			if float(_z0(vw.get("off"))) > 0:
@@ -358,7 +359,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				reason = "Point defense"
 			elif su["braced"]:
 				reason = "Braced"
-			elif shot != null and int(i) in aimed:
+			elif int(i) in aimed:
 				reason = "Aimed elsewhere"
 			elif dist > w_range or dist < 1:
 				reason = "Out of range (%d hexes, range %d)" % [dist, w_range]
@@ -367,6 +368,9 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			elif not R.los(gsrc, foe):
 				reason = "No line of sight"
 				any_los_block = true
+			elif not set.is_empty() and not bool(aim.get("burning", false)) and R.canFire(gsrc, rw, foe):
+				reason = "Not in volley"
+				excluded = true
 			else:
 				reason = "Cannot fire"
 			weapon_odds.append({
@@ -374,6 +378,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				"name": str(vw["name"]),
 				"arc": str(vw["arc"]),
 				"ready_fire": false,
+				"excluded": excluded,
 				"hit": -1,
 				"dmg": 0,
 				"why": "",

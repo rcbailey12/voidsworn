@@ -18,7 +18,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const LABELS := ["FIRE", "FIRE 2 GUNS", "FIRE 12 GUNS", "MOVE AND FIRE", "TURN AND FIRE", "BURN AND FIRE", "MOVE HERE",
-	"FIRE THE OATH LANCE", "FIRE THE HEAVY PLASMA SIEGE LANCE MARK TWO"]
+	"FIRE OATH LANCE", "FIRE HEAVY PLASMA SIEGE LANCE MARK TWO"]
 
 var fails := 0
 
@@ -141,10 +141,10 @@ func _check_rounding(h) -> void:
 	var agree := true
 	var fits_ok := true
 	var worst := ""
-	var font: Font = h.ledger.f_name
+	var font: Font = h.ledger.f_med
 	for ki in range(60, 221):
 		var kk := ki / 100.0
-		for fs in [17.0, 18.0, 19.0, 21.0, 22.0, 24.0, 28.0]:
+		for fs in [17.0, 18.0, 19.0, 20.0, 21.0]:
 			if Ledger.font_px(fs, kk) != int(roundf(fs * kk)):
 				agree = false
 		for label in LABELS:
@@ -161,27 +161,41 @@ func _check_rounding(h) -> void:
 	check(fits_ok, "rounding: every label fit_action accepts measures inside its room in whole pixels %s" % worst)
 
 
-# The target card's Fire button at Normal (1.0), Larger (1.3) and the scale ends: the verb ends a gap short of the keycap.
+# Issue 4128 (#007): the single consolidated Fire CTA lives in the bottom-right Orders deck (never duplicated on
+# target_card). Across Normal (1.0), Larger (1.3) and the scale ends, its verb always ends clear of its Enter keycap.
 func _check_card_keycap(h) -> void:
 	var tc = h.target_card
+	var L = h.ledger
 	var worst := 99999.0
 	var tag := ""
+	var no_dup := true
+	h.set_top(1, "Your turn (2 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
 	for kk in [0.6, 0.9, 1.0, 1.17, 1.3, 1.6, 2.2]:
 		tc.set_scale_k(kk)
-		for label in ["Fire", "Fire 2 guns", "Move and fire", "Burn and fire", "Fire the Heavy Plasma Siege Lance Mark Two"]:
+		L.k = kk
+		for label in ["Fire", "Fire 2 guns", "Move and fire", "Burn and fire", "Fire Heavy Plasma Siege Lance Mark Two"]:
 			tc.set_pinned_ship(_card({"verb": label, "tip": label + " (Enter)"}), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
-			await _frames(1)
-			var verb: Array = tc.items.filter(func(it): return str(it.role) == "fire")
-			if verb.is_empty() or not tc.fire_key_rect.has_area():
+			if tc.fire_rect.has_area():
+				no_dup = false
+			h.set_card({"name": "Unyielding Oath", "keys": "Enter plays · Esc clears", "say": "",
+				"buttons": [{"text": label + " (Enter)", "act": "confirm", "on": true, "primary": true},
+					{"text": "Clear plan (Esc)", "act": "cancel", "on": true}]})
+			L.layout()
+			var verb: Array = L.items.filter(func(it): return str(it.role) == "action")
+			var keys: Array = L.items.filter(func(it): return str(it.role) == "key" and str(it.t) == "Enter")
+			if verb.is_empty() or keys.is_empty():
 				worst = -1.0
-				tag = "%s at k=%.2f: no Fire button" % [label, kk]
+				tag = "%s at k=%.2f: missing Orders Fire CTA or Enter keycap" % [label, kk]
 				continue
-			var gap: float = tc.fire_key_rect.position.x - _rect(verb[0]).end.x
+			var gap: float = float(keys[0].x) - _rect(verb[0]).end.x
 			if gap < worst:
 				worst = gap
 				tag = "%s at k=%.2f" % [label, kk]
+	tc.unpin()
 	tc.set_scale_k(1.0)
-	check(worst >= 1.0, "card: the Fire verb never touches its Enter keycap (closest %.1f px, %s)" % [worst, tag])
+	L.k = 1.0
+	check(no_dup, "card: target_card never renders a duplicate floating Fire button across scales 0.6 to 2.2")
+	check(worst >= 1.0, "deck: the single Fire verb never touches its Enter keycap (closest %.1f px, %s)" % [worst, tag])
 
 
 func _card(fire: Dictionary) -> Dictionary:
@@ -206,7 +220,7 @@ func _check_fit_action_rounding() -> void:
 	await _frames(2)
 	_check_rounding(h)
 	await _check_card_keycap(h)
-	var f_name: Font = h.ledger.f_name
+	var f_med: Font = h.ledger.f_med
 	for sc in [0.9, 1.0, 1.15, 1.25, 1.3]:
 		h.ledger.k = sc
 		h.target_card.set_scale_k(sc)
@@ -214,10 +228,10 @@ func _check_fit_action_rounding() -> void:
 			var fp: int = Ledger.font_px(float(fs), sc)
 			check(fp == int(h.ledger.px(float(fs))) and fp == int(h.target_card.px(float(fs))),
 				"fit_action rounding parity at k=%.2f fs=%d (%d)" % [sc, fs, fp])
-		var probe := "FIRE THE OATH LANCE"
-		var exact_w := f_name.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, Ledger.font_px(25.0, sc)).x
-		var fit := Ledger.fit_action(probe, exact_w, f_name, sc)
-		var drawn_w: float = h.ledger._width(fit.t, f_name, float(fit.fs))
+		var probe := "FIRE OATH LANCE"
+		var exact_w := f_med.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, Ledger.font_px(19.0, sc)).x
+		var fit := Ledger.fit_action(probe, exact_w, f_med, sc)
+		var drawn_w: float = h.ledger._width(fit.t, f_med, float(fit.fs))
 		check(drawn_w <= exact_w + 0.01,
 			"fit_action at k=%.2f matches drawn width exactly (%.2f <= %.2f)" % [sc, drawn_w, exact_w])
 	h.queue_free()
@@ -235,8 +249,8 @@ func _check_verbs_help_and_hud_rm() -> void:
 	root.add_child(h)
 	await _frames(2)
 	var kt := h.keys_text(false)
-	check(kt.contains("Click the aimed enemy to reopen its card") and kt.contains("close card, then clear plan"),
-		"HUD keys_text documents reopening a closed aimed enemy and layered Esc")
+	check(kt.contains("bottom-right") and kt.contains("quick right-click cancel / clear plan"),
+		"HUD keys_text documents consolidated bottom-right Fire button and Esc / right-click cancel")
 	# Reduce Motion on HUD banner and toast
 	h.comms_still = true
 	h.banner("ROUND 2", HUD.BONE, 0.5)
@@ -526,44 +540,54 @@ func _check_live() -> void:
 	check(not card.hover_pill.visible and card.hover_data.is_empty(), "live: refreshing over the deck leaves the last ship's pill hidden")
 	_point_at(b._ship_screen_pos(foe_id))
 
-	# b. Aim, close the card with Esc (the aim stays), and the hover verb says Reopen; the click reopens with no rules change.
+	# b. Issue 4128: clicking aims and docks the target breakdown (single Fire CTA lives in bottom-right Orders deck);
+	# empty-space click closes only the card (Reopen verb works), while Esc cleanly clears BOTH card and aim.
 	var rules_before := JSON.stringify(b.api.view())
 	_click_hex(b, fq, fr)
 	await _wait_idle(b, 5000)
-	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.target_card.fire_rect.has_area(),
-		"live reopen: the first click aims and pins the card with its Fire button")
-	b._on_key(KEY_ESCAPE)
+	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area(),
+		"live reopen: the first click aims and docks the card with consolidated Fire in Orders deck")
+	_click_hex(b, 99999, 99999)
 	await _wait_idle(b, 5000)
 	check(b._aimed(foe_id) and b._pinned_uid == "" and not b.hud.is_target_pinned(),
-		"live reopen: Esc closes only the card and keeps the aim")
+		"live reopen: empty-space click closes only the card and keeps the aim")
 	var verb := str(b._hover_ship_info(foe_id).get("verb", ""))
 	check(verb == "Reopen" and TargetCard.click_phrase(verb) == "Click to reopen",
 		"live reopen: the closed aimed ship's hover says Click to reopen, never Pin (%s)" % verb)
 	_click_hex(b, fq, fr)
 	await _wait_idle(b, 5000)
-	check(b._pinned_uid == foe_id and b.hud.is_target_pinned() and b._aimed(foe_id) and b.hud.target_card.fire_rect.has_area()
+	check(b._pinned_uid == foe_id and b.hud.is_target_pinned() and b._aimed(foe_id) and b.hud.target_card.has_fire_plan()
+		and not b.hud.target_card.fire_rect.has_area()
 		and str(b._hover_ship_info(foe_id).get("verb", "")) == "Fire" and JSON.stringify(b.api.view()) == rules_before,
 		"live reopen: the click reopens the card with Fire ready and changes no rules state")
+	b._on_key(KEY_ESCAPE)
+	await _wait_idle(b, 5000)
+	check(not b._aimed(foe_id) and b.target == "" and b._pinned_uid == "" and not b.hud.is_target_pinned(),
+		"live Esc: Esc cleanly clears armed aim and closes card with zero hidden armed fire")
 
+	# Issue 4128 FSM isolation: entering targeting mode (board / nova / blink) clears underlying plan/aim cleanly.
 	offers = b._ui(sid)
 	var old_board = offers.get("board", [])
 	offers.board = [{"target": foe_id, "loss": 1, "chance": 75, "kill": 2, "capture": true}]
 	for special in ["board", "nova", "blink"]:
+		_click_hex(b, fq, fr)
+		await _wait_idle(b, 5000)
 		_point_at(b._ship_screen_pos(foe_id))
 		if special == "board":
 			b._on_key(KEY_G)
 		else:
-			b.mode = special
+			b._enter_targeting_mode(special)
 			b._refresh_ui()
 		var expected := "Board" if special == "board" else ""
-		check(b.hud.target_card.hover_data.get("verb", "") == expected and b._click_verb(sid) == "",
-			"live: " + special + " replaces the shot prompt and rejects ineligible targets")
+		check(b.hud.target_card.hover_data.get("verb", "") == expected and b._click_verb(sid) == ""
+			and b.aims.is_empty() and b.target == "" and b._pinned_uid == "",
+			"live: " + special + " clears underlying aim/pin and rejects ineligible targets")
 		_check_cancel(b, {"board": "Cancel boarding", "nova": "Cancel shell", "blink": "Cancel jump"}[special])
 		b._on_action("confirm", foe_id)
 		b._on_key(KEY_ENTER)
 		if special == "board":
 			b._on_key(KEY_G)
-			check(b.mode == "" and card.hover_data.get("verb") == "Fire", "live: leaving boarding restores Fire under a still pointer")
+			check(b.mode == "" and card.hover_data.get("verb") == "Aim", "live: leaving boarding returns cleanly to IDLE Aim under a still pointer")
 			b._on_key(KEY_G)
 			b.hud.toggle_legend()
 			b._on_key(KEY_ESCAPE)
@@ -572,63 +596,67 @@ func _check_live() -> void:
 			_click_cancel(b)
 			check(b.mode == "" and b.hud.legend_open, "live: Cancel boarding leaves the terrain legend open")
 			b._on_key(KEY_ESCAPE)
-			check(not card.hover_pill.visible, "live: cancelling from the deck leaves the pinned ship's pill hidden")
+			check(not card.hover_pill.visible, "live: cancelling from the deck leaves the hover pill hidden")
 		else:
 			b._on_action("cancel", null)
-		check(b.mode == "" and b._pinned_uid == foe_id and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
-			"live: " + special + " blocks stale Fire and Enter, then Cancel returns to aim")
+		check(b.mode == "" and b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"live: " + special + " blocks stale Fire and Enter, then Cancel returns cleanly to IDLE")
 	offers.board = old_board
 
-	# c. A picked wing: the hover verbs name the wing's order, the card loses its Fire button, and a stale card press that
-	# names the ship commits nothing. (s1 has no player wing to click, so the pick is set the way _on_click sets it.)
+	# c. A picked wing: entering wing targeting clears underlying plan/aim cleanly; Esc closes Log first, then cancels wing.
+	_click_hex(b, fq, fr)
+	await _wait_idle(b, 5000)
 	_point_at(b._ship_screen_pos(foe_id))
-	b.wing_sel = "wing_fixture"
+	b._enter_targeting_mode("", "wing_fixture")
 	b._refresh_ui()
 	await _frames(1)
 	_check_cancel(b, "Cancel wing")
-	check(card.hover_data.get("verb") == "Strike" and str(b._hover_ship_info(sid).get("verb", "")) == "Guard",
-		"live wing: a picked wing's hover verbs say Strike on the enemy and Guard on your ship")
+	check(card.hover_data.get("verb") == "Strike" and str(b._hover_ship_info(sid).get("verb", "")) == "Guard"
+		and b.aims.is_empty() and not b.hud.is_target_pinned(),
+		"live wing: a picked wing clears underlying aim and labels Strike/Guard")
 	check(not b.hud.target_card.fire_rect.has_area() and (b._fire_cta(foe_id) as Dictionary).is_empty(),
-		"live wing: the pinned card drops its Fire button while the wing waits for an order")
+		"live wing: no Fire CTA while the wing waits for an order")
 	b._on_action("confirm", foe_id)
 	await _wait_idle(b, 5000)
-	check(JSON.stringify(b.api.view()) == rules_before and b._aimed(foe_id) and b.batches.is_empty(),
-		"live wing: a card Fire press during the wing prompt commits nothing and keeps the aim")
+	check(JSON.stringify(b.api.view()) == rules_before and b.batches.is_empty(),
+		"live wing: stale confirm during wing prompt commits nothing")
 	b.hud.toggle_log()
 	b._on_key(KEY_ESCAPE)
 	check(not b.hud.log_open and b.wing_sel == "wing_fixture", "live: Esc closes the Log before cancelling the wing")
 	b._on_key(KEY_ESCAPE)
-	check(b.wing_sel == "" and card.hover_data.get("verb") == "Fire", "live: Esc restores Fire under a still pointer")
-	b.wing_sel = "wing_fixture"
+	check(b.wing_sel == "" and card.hover_data.get("verb") == "Aim", "live: Esc returns cleanly to IDLE Aim under a still pointer")
+	b._enter_targeting_mode("", "wing_fixture")
 	b._refresh_ui()
 	b.hud.toggle_log()
 	_click_cancel(b)
-	check(b.wing_sel == "" and b.hud.log_open and b._pinned_uid == foe_id, "live: Cancel wing leaves the Log and card open")
+	check(b.wing_sel == "" and b.hud.log_open, "live: Cancel wing leaves the Log open")
 	check(not card.hover_pill.visible and card.hover_data.is_empty(), "live: a deck click cannot restore the last hover pill")
 	b._ptr_stale = true
 	b._ptr_refresh()
 	check(not card.hover_pill.visible, "live: a delayed threat result cannot restore the pill over the deck")
 	b._on_key(KEY_ESCAPE)
 	await _frames(1)
+	# Re-aim enemy and verify Clear plan (Esc) & delayed confirm guard
+	_click_hex(b, fq, fr)
+	await _wait_idle(b, 5000)
 	b._on_action("confirm", "not_the_pinned_ship")
 	await _wait_idle(b, 5000)
 	check(JSON.stringify(b.api.view()) == rules_before and b._aimed(foe_id),
-		"live card: a Fire press naming a ship that is not the pinned one commits nothing")
-	check(b.hud.target_card.fire_rect.has_area(), "live wing: with the wing order dropped the card's Fire button is back")
-	# A delayed card press must re-check the actual pin, even though the shot stays aimed.
+		"live card: a confirm naming a ship that is not the pinned one commits nothing")
 	b._threat_busy = true
 	b._on_action("confirm", foe_id)
 	b._threat_busy = false
-	check(b._threat_inputs.size() == 1, "card Fire waits for the threat calculation")
-	check(b.hud.ledger._button_data("cancel").get("text") == "Close card (Esc)", "live: the deck offers Close card")
+	check(b._threat_inputs.size() == 1, "confirm waits for the threat calculation")
+	check(b.hud.ledger._button_data("cancel").get("text") == "Clear plan (Esc)", "live: the deck offers Clear plan (Esc)")
 	b.hud.toggle_log()
 	_click_cancel(b)
-	check(b.hud.log_open and not b.hud.is_target_pinned() and b._aimed(foe_id), "live: Close card keeps the Log and aim")
+	check(b.hud.log_open and not b.hud.is_target_pinned() and not b._aimed(foe_id),
+		"live: Clear plan keeps the Log open and cleanly clears aim and pin")
 	b._on_key(KEY_ESCAPE)
 	if not b._threat_inputs.is_empty():
 		b._threat_inputs.pop_front().call()
-	check(b._pinned_uid == "" and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
-		"closing the pin before replay prevents the stale shot")
+	check(b._pinned_uid == "" and not b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
+		"clearing the plan before replay prevents the stale shot")
 	_click_hex(b, fq, fr)
 	await _wait_idle(b, 5000)
 	b._threat_busy = true
@@ -639,6 +667,6 @@ func _check_live() -> void:
 	var saw_commit: bool = b.busy or not b.batches.is_empty() or JSON.stringify(b.api.view()) != rules_before
 	await _wait_idle(b, 30000)
 	check(saw_commit and JSON.stringify(b.api.view()) != rules_before and b.aims.is_empty(),
-		"live card: the pinned aimed ship's own Fire press still fires the plan")
+		"live card: confirming the pinned aimed ship fires the plan")
 	b.free()
 	await _frames(2)

@@ -259,6 +259,10 @@ var atk = null                # a rehearsed attack-move on that target: {st, n, 
 # planned volleys from the ghost ({tid, guns}); plan_steps holds what the plan looked like before each step, so Backspace
 # takes one step back. Nothing here reaches the rules until the commit.
 var aims: Array = []
+# Issue 4128 (Track 1C): explicit input state machine over planning and targeting state so mode switches,
+# cancels, undos, hover locks and End ship (Space) never observe stale combinations of the loose fields.
+enum InputState { IDLE, MOVE_PLANNED, AIM_CONFIRMED, MODE_TARGETING }
+var input_state: InputState = InputState.IDLE
 # Issue 2033 (AAA item 7): each pick may call a priority section ({tid, guns, sec}; sec "" = none, else "prow", "mid", "eng").
 # The target bar offers it once the enemy is aimed; the rules apply it at the commit (rules.gd calledAim, TB.CALLED_SHOT).
 const CALLED_NAME := HudModel.CALLED_NAME   # issue 4054 B2: the plate cells' names, so a called shot reads (MID)
@@ -350,6 +354,7 @@ func _ready() -> void:
 	rp["hud"] = Time.get_ticks_usec() - t_p
 	hud.action.connect(_on_action)
 	hud.weapon_hover.connect(_on_weapon_hover)   # issue 3999: a look, never an action (no click sound, nothing changes)
+	hud.ui_hover_entered.connect(_clear_board_hover)   # issue 4128: entering HUD panels clears stale board move hover
 	hud.rescaled.connect(_refresh_ui)   # UI pass: the HUD was rebuilt for a new window size
 	hud.rescaled.connect(_frame_planning)
 	if showcase:
@@ -2809,7 +2814,7 @@ static func _z0(x) -> Variant:
 # Commands, keys and the HUD still call the blocking _api_join, which finishes the worker first (its result is kept).
 var _ptr_depth := 0
 var _ptr_stale := false
-var _ptr_pos := Vector2.ZERO
+var _ptr_pos := Vector2(-1.0, -1.0)
 var _click_q := {}
 var _gen := 0
 var _audio_gen := 0
@@ -3314,8 +3319,7 @@ func _play_batch(bt: Dictionary) -> void:
 					break
 		var breaking_hit: bool = e["t"] == "hit" and _standalone_hit_breaks_shield(evs, i)
 		if e["t"] == "hit":
-			var hk := hit_echo(evs, i)
-			if hk >= 0:
+			for hk in hit_echoes(evs, i):
 				echo_skip[hk] = true
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
@@ -5233,6 +5237,13 @@ const VOLLEY_ECHO := {
 	"miss": {"col": ["#9a9384"], "dy": 0.0},
 	"crit": {"col": ["#f0b35a"], "dy": 18.0},
 }
+# Issue 4128 (#003): standalone nova and Spread Pattern (e_spread) hits already float their numbers in _float_hit;
+# rules.gd also emits bare nova/spread floats (including "−0" when shields absorb splash), which duplicate them.
+const HIT_ECHO_EXTRA := {
+	"nova_shield": {"col": ["#7fd6c8"], "dy": -18.0},
+	"nova_hull": {"col": ["#ff7a6e"], "dy": 0.0},
+	"spread_hull": {"col": ["#ff9f3a"], "dy": -20.0},
+}
 
 
 static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
@@ -5289,23 +5300,43 @@ static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
 	return out
 
 
-# Issue 3775 (Artoo at f0b7f954): a hit played on its own (a splash on a neighbour, Arcs Warm) draws its number in
-# _float_hit, and the rules float the same "−N hull" over that ship right after it. Returns that float's index, or -1:
-# the first hull float over the hit's target with the rules' colour and lane and exactly this hit's hull, before the next
-# hit or foreground action. A quiet hit ("float": false) draws nothing, so its boon float stays.
-static func hit_echo(evs: Array, i: int) -> int:
+# Issue 3775 & Issue 4128 (#003): a hit played on its own (Arcs Warm splash, nova blast, Spread Pattern burst) draws its
+# numbers in _float_hit, and the rules float duplicate summary/boon numbers over that ship right after it. Returns every
+# echo float index for this hit before the next hit or foreground action. A quiet hit ("float": false) draws nothing.
+static func hit_echoes(evs: Array, i: int) -> Array[int]:
+	var out: Array[int] = []
 	var h: Dictionary = evs[i]
-	if not h.get("float", true) or h.get("target") == null or float(h.get("hull", 0.0)) <= 0.0:
-		return -1
+	var sh := float(h.get("shield", 0.0))
+	var hull := float(h.get("hull", 0.0))
+	if not h.get("float", true) or h.get("target") == null or (sh <= 0.0 and hull <= 0.0):
+		return out
 	var tgt := str(h["target"])
+	var claimed := {}
 	for k in range(i + 1, evs.size()):
 		var g: Dictionary = evs[k]
 		if g["t"] == "hit" or g["t"] in DEATH_GROUP_BOUNDARIES:
 			break
-		if g["t"] == "float" and str(g.get("unit")) == tgt and _echo_kind(g) == "hull" \
-				and absf(_echo_value(str(g.get("text", ""))) - float(h["hull"])) < 0.01:
-			return k
-	return -1
+		if g["t"] != "float" or str(g.get("unit")) != tgt:
+			continue
+		var kind := _echo_kind(g)
+		if kind == "" or claimed.has(kind):
+			continue
+		var val := _echo_value(str(g.get("text", "")))
+		if kind == "hull" and hull > 0.0 and absf(val - hull) < 0.01:
+			claimed[kind] = true
+			out.append(k)
+		elif kind == "nova_shield" and sh > 0.0 and absf(val - sh) < 0.01:
+			claimed[kind] = true
+			out.append(k)
+		elif kind in ["nova_hull", "spread_hull"] and absf(val - hull) < 0.01:
+			claimed[kind] = true
+			out.append(k)
+	return out
+
+
+static func hit_echo(evs: Array, i: int) -> int:
+	var all := hit_echoes(evs, i)
+	return all[0] if not all.is_empty() else -1
 
 
 static func _echo_kind(g: Dictionary) -> String:
@@ -5321,9 +5352,19 @@ static func _echo_kind(g: Dictionary) -> String:
 		kind = "shield"
 	elif text.begins_with("−") and text.ends_with(" hull"):
 		kind = "hull"
+	elif text.begins_with("Spread Pattern: "):
+		var tail := text.substr(16)
+		if tail.begins_with("−") or tail.begins_with("-"):
+			kind = "spread_hull"
+	elif (text.begins_with("−") or text.begins_with("-")) and not text.contains(" "):
+		var col_l := str(g.get("color", "")).to_lower()
+		if col_l in HIT_ECHO_EXTRA["nova_shield"]["col"]:
+			kind = "nova_shield"
+		elif col_l in HIT_ECHO_EXTRA["nova_hull"]["col"]:
+			kind = "nova_hull"
 	if kind == "":
 		return ""
-	var sig: Dictionary = VOLLEY_ECHO[kind]
+	var sig: Dictionary = VOLLEY_ECHO[kind] if VOLLEY_ECHO.has(kind) else HIT_ECHO_EXTRA[kind]
 	var dy = g.get("dy")
 	if not (str(g.get("color", "")).to_lower() in sig["col"]) or dy == null or absf(float(dy) - float(sig["dy"])) > 0.01:
 		return ""
@@ -5331,7 +5372,8 @@ static func _echo_kind(g: Dictionary) -> String:
 
 
 static func _echo_value(text: String) -> float:
-	var num := text.trim_prefix("−").get_slice(" ", 0)
+	var body := text.substr(text.find(": ") + 2) if text.contains(": ") else text
+	var num := body.trim_prefix("−").trim_prefix("-").get_slice(" ", 0)
 	return num.to_float() if num.is_valid_float() else -1.0
 
 
@@ -6432,7 +6474,9 @@ func select(id: String, how := "pick") -> void:
 	armed = -1
 	mode = ""
 	wing_sel = ""
+	cmd_armed_t = -9.0
 	_plan_clear()
+	_sync_input_state()
 	hover_pick.clear()
 	_update_reach()
 	sfx.play("ui_select")
@@ -7164,7 +7208,7 @@ func _overlay() -> void:
 	if threat_on:
 		fills = _threat_fills()
 	var u := _sel_unit()
-	var ability_mode := mode in ["nova", "blink", "ram"]
+	var ability_mode := mode in ["nova", "blink", "ram", "board"] or wing_sel != ""
 	if _usable(u) and not ability_mode:
 		# F1: every reachable hex blue with a lit edge (style 1); issue 3317: no REACH_RING on move hexes so each draws one crisp rim
 		for k in reach_map:
@@ -7268,7 +7312,7 @@ func _overlay() -> void:
 	_enemy_fans(_inspected_enemy() if arcs_on else "")
 	var hk: String = board.key(hover.x, hover.y)
 	var spot = pst if (pst != null and _usable(u) and not ability_mode) else null
-	if reach_map.has(hk) and _unit_at(hover.x, hover.y).is_empty() and _usable(u) and not ability_mode and hk != plan_k:
+	if not _move_hover_locked() and reach_map.has(hk) and _unit_at(hover.x, hover.y).is_empty() and _usable(u) and not ability_mode and hk != plan_k:
 		var st = _hover_state(hk)
 		spot = st
 		for h in _pose_foot(u, st):
@@ -7893,15 +7937,13 @@ func _ram_press() -> void:
 	var rm = _ui(sel).get("ram")
 	if not rm is Dictionary:
 		return
-	mode = "ram"
-	wing_sel = ""
-	_plan_clear()
+	_enter_targeting_mode("ram")
 	plog.note("arms ram")
 	_refresh_ui()
 
 
 func _ram_commit() -> void:
-	mode = ""
+	_exit_targeting_mode()
 	if sel == "" or not _can_act() or not _api_join() or not (_ui(sel).get("ram") is Dictionary):
 		_refresh_ui()
 		return
@@ -8066,8 +8108,82 @@ func _unit_at(q: int, r: int) -> Dictionary:
 
 # ---------------------------------------------------------------- input
 
+const RMB_CANCEL_PX := 6.0
 var _board_press := false
 var _board_release := false
+var _rmb_press := false
+var _rmb_start := Vector2.ZERO
+var _rmb_max_drag := 0.0
+
+
+func _sync_input_state() -> InputState:
+	if mode != "" or wing_sel != "":
+		input_state = InputState.MODE_TARGETING
+	elif target != "" or not aims.is_empty() or atk != null:
+		input_state = InputState.AIM_CONFIRMED
+	elif plan != null:
+		input_state = InputState.MOVE_PLANNED
+	else:
+		input_state = InputState.IDLE
+	return input_state
+
+
+func _in_targeting_mode() -> bool:
+	return _sync_input_state() == InputState.MODE_TARGETING
+
+
+func _has_open_plan() -> bool:
+	return _sync_input_state() in [InputState.MOVE_PLANNED, InputState.AIM_CONFIRMED]
+
+
+func _move_hover_locked(p := Vector2(-1.0, -1.0)) -> bool:
+	if _sync_input_state() == InputState.AIM_CONFIRMED or target != "" or not aims.is_empty() or _pinned_uid != "":
+		return true
+	var pt := p if p.x >= 0.0 and p.y >= 0.0 else _ptr_pos
+	if pt.x >= 0.0 and pt.y >= 0.0 and is_instance_valid(hud) and hud.over_ui(pt):
+		return true
+	return false
+
+
+func _enter_targeting_mode(new_mode: String, new_wing := "") -> void:
+	_plan_clear()
+	armed = -1
+	cmd_armed_t = -9.0
+	mode = new_mode
+	wing_sel = new_wing
+	_sync_input_state()
+
+
+func _exit_targeting_mode() -> void:
+	mode = ""
+	wing_sel = ""
+	cmd_armed_t = -9.0
+	_sync_input_state()
+
+
+func _can_rmb_cancel() -> bool:
+	return _sync_input_state() != InputState.IDLE or _pinned_uid != "" or _hud_is_target_pinned() \
+		or armed >= 0 or inspect != "" or cmd_armed_t > -8.0
+
+
+func _clear_board_hover() -> void:
+	if quitting or retiring:
+		return
+	var had_hover := hover.x != 99999 or _hover_uid != "" \
+		or (is_instance_valid(arrow) and arrow.visible) \
+		or (not _has_open_plan() and not _ghost_threat.is_empty())
+	hover = Vector2i(99999, 99999)
+	if is_instance_valid(board):
+		board.set_hover(99999, 99999)
+	if _hover_uid != "":
+		if views.has(_hover_uid) and is_instance_valid(views[_hover_uid]):
+			views[_hover_uid].set_hot(false)
+		_hover_uid = ""
+	_hud_clear_hover_ship()
+	if is_instance_valid(hud):
+		hud.show_tip("", Vector2.ZERO)
+	if had_hover and api != null and is_instance_valid(board):
+		_overlay()
 
 
 func _input(e: InputEvent) -> void:
@@ -8093,11 +8209,30 @@ func _input(e: InputEvent) -> void:
 		elif not e is InputEventMouse:
 			get_viewport().set_input_as_handled()
 		return
+	if e is InputEventMouseMotion:
+		if _rmb_press:
+			_rmb_max_drag = maxf(_rmb_max_drag, e.position.distance_to(_rmb_start))
+		return
 	if not e is InputEventMouseButton or cam == null:
 		return
 	# End camera gestures before the GUI can consume their releases. Only an unhandled press can start one.
-	if e.button_index == MOUSE_BUTTON_RIGHT and not e.pressed:
-		cam.handle_input(e)
+	if e.button_index == MOUSE_BUTTON_RIGHT:
+		if e.pressed:
+			_rmb_press = kill_hold_until <= 0.0
+			_rmb_start = e.position
+			_rmb_max_drag = 0.0
+		else:
+			cam.handle_input(e)
+			var was_rmb := _rmb_press
+			var drag := maxf(_rmb_max_drag, e.position.distance_to(_rmb_start))
+			_rmb_press = false
+			_rmb_max_drag = 0.0
+			if was_rmb and drag <= RMB_CANCEL_PX and api != null and not ended and not _rules_halt_shown \
+					and not warming and kill_hold_until <= 0.0 and is_instance_valid(hud) \
+					and hud.get("endcard") == null and not is_instance_valid(hud.get("menu")) \
+					and not is_instance_valid(hud.get("ask_panel")) and hud.get("load_cover") == null \
+					and not _hud_key_bindings_open() and _can_rmb_cancel():
+				_cancel_step("rmb")
 	elif e.button_index == MOUSE_BUTTON_LEFT:
 		_board_release = not e.pressed and _board_press and not cam.handle_input(e)
 		_board_press = false
@@ -8211,28 +8346,34 @@ func _on_key_event(e: InputEventKey) -> void:
 			_on_battle_action(act)
 
 
-# Esc handles overlays first. A labelled deck button always acts on the battle directly.
+# Esc, quick right-click and Cancel cleanly drop targeting modes or open plans (no invisible armed fire left behind).
 func _cancel_step(why: String) -> void:
+	cmd_armed_t = -9.0
 	if mode != "":
 		mode = ""
+		_sync_input_state()
 	elif wing_sel != "":
 		wing_sel = ""
+		_sync_input_state()
 		hud.toast("Wing order cancelled.")
-	elif _close_pin_only():
-		return
-	elif plan != null or target != "" or not aims.is_empty():
+	elif plan != null or target != "" or not aims.is_empty() or atk != null:
 		_cancel(why)
 		return
-	elif why != "esc":
+	elif _close_pin_only():
 		return
-	elif armed >= 0:
+	elif armed >= 0 and why in ["esc", "rmb"]:
 		armed = -1
-	elif inspect != "":
+	elif inspect != "" and why in ["esc", "rmb"]:
 		inspect = ""
-	else:
+	elif why == "esc":
 		_open_menu()
 		return
-	sfx.play("ui_cancel")
+	else:
+		_sync_input_state()
+		_refresh_ui()
+		return
+	if sfx != null:
+		sfx.play("ui_cancel")
 	_refresh_ui()
 
 
@@ -8336,15 +8477,20 @@ func _ability_key() -> void:
 func _toggle_board() -> void:
 	if sel == "" or not _can_act() or not _usable(_sel_unit()):
 		return
-	if mode != "board" and _ui(sel).get("board", []).is_empty():
+	if mode == "board":
+		_exit_targeting_mode()
+		_refresh_ui()
+		return
+	if _ui(sel).get("board", []).is_empty():
 		hud.toast(BOARD_OUT_OF_REACH)
 		return
-	wing_sel = ""
-	mode = "" if mode == "board" else "board"
+	_enter_targeting_mode("board")
 	_refresh_ui()
 
 
 func _arm(i: int, from_hotkey := false) -> void:
+	if _in_targeting_mode():
+		return
 	var u := _sel_unit()
 	if u.is_empty() or i >= (u["weapons"] as Array).size():
 		return
@@ -8362,7 +8508,53 @@ func _arm(i: int, from_hotkey := false) -> void:
 		hud.toast("Planned shot keeps its guns. Cancel the plan to change weapons.")
 
 
+# Issue 4128: toggle an individual weapon in or out of the currently aimed volley on `target` (undoable via Backspace).
+# Returns true when the weapon belonged to `target`'s bearing set (handled), false if the gun cannot bear on `target`.
+func _toggle_aim_weapon(wi: int) -> bool:
+	if _in_targeting_mode() or not _can_act() or not _usable(_sel_unit()) or atk != null or target == "" or not _aimed(target):
+		return false
+	var u := _sel_unit()
+	if wi < 0 or wi >= (u["weapons"] as Array).size() or str(u["weapons"][wi].get("kind", "")) == "flak":
+		return false
+	var idx := -1
+	for ai in aims.size():
+		if str(aims[ai]["tid"]) == target:
+			idx = ai
+			break
+	if idx < 0:
+		return false
+	var guns: Array = aims[idx]["guns"]
+	if wi in guns:
+		if guns.size() <= 1:
+			hud.toast("Keep at least one gun in the volley, or press Esc to cancel.")
+			return true
+		_plan_step()
+		var next_guns := guns.duplicate()
+		next_guns.erase(wi)
+		aims[idx]["guns"] = next_guns
+		if sfx != null:
+			sfx.play("ui_click")
+		_sync_input_state()
+		_refresh_ui()
+		return true
+	var can_add := wi in _firing_set(target, true, [wi])
+	if not can_add:
+		return false
+	_plan_step()
+	var added := guns.duplicate()
+	added.append(wi)
+	added.sort()
+	aims[idx]["guns"] = added
+	if sfx != null:
+		sfx.play("ui_click")
+	_sync_input_state()
+	_refresh_ui()
+	return true
+
+
 func _rotate(d: int) -> void:
+	if _in_targeting_mode():
+		return
 	var u := _sel_unit()
 	if not _can_act() or u.is_empty():
 		return
@@ -8433,6 +8625,8 @@ func _alt_index(hk: String) -> int:
 
 
 func _order(o: String) -> void:
+	if _in_targeting_mode():
+		return
 	if sel == "" or not _can_act():
 		return
 	var id := sel
@@ -8440,6 +8634,7 @@ func _order(o: String) -> void:
 		hud.toast("Can't brace after firing." if _sel_unit().get("fired", false) else "This ship can't brace now.")
 		return
 	_plan_clear()
+	_exit_targeting_mode()
 	plog.act(o)
 	if o == "brace":
 		plog.close("brace")
@@ -8497,6 +8692,15 @@ func _end_ship(how: String) -> void:
 		return
 	if not _can_act():
 		return
+	# Issue 4128 (#009): Space must never silently skip the ship's turn while a plan, fire confirm or targeting mode is open.
+	if how == "space" and _sync_input_state() != InputState.IDLE:
+		if sfx != null:
+			sfx.play("ui_cancel")
+		if input_state == InputState.MODE_TARGETING:
+			hud.toast("Cancel targeting [Esc / Right-click] first.")
+		else:
+			hud.toast("Confirm [%s] or Cancel [Esc / Right-click] first." % KeyBindings.key_label(&"vs_confirm"))
+		return
 	var active := _active_id()
 	var id := sel
 	if not _classic() and active == "" and not _usable(_sel_unit()):
@@ -8518,7 +8722,11 @@ func _end_ship(how: String) -> void:
 	sfx.play("ui_confirm")
 	sel = ""
 	armed = -1
+	mode = ""
+	wing_sel = ""
+	cmd_armed_t = -9.0
 	_plan_clear()
+	_sync_input_state()
 
 
 func _end_activation() -> void:
@@ -8537,7 +8745,7 @@ func _up_ship() -> String:
 func _undo(how: String) -> void:
 	if _queue_threat_input(_undo.bind(how)):
 		return
-	if not _can_act():
+	if not _can_act() or _in_targeting_mode():
 		return
 	# issue 1589: while a plan is open, Backspace takes back its last step (a target, a turn or a move); nothing reaches the
 	# rules. With no plan open it takes back a move the rules already made, as R376 says.
@@ -8646,20 +8854,27 @@ func _on_hover(p: Vector2) -> void:
 	# issue 1433: a pointer handler never waits on a worker (see the rules client above)
 	_ptr_depth += 1
 	_ptr_pos = p
-	var over_card: bool = is_instance_valid(hud) and hud.get("target_card") != null and hud.target_card.is_pinned_point(p)
-	if over_card:
-		_hud_clear_hover_ship()
-		hud.show_tip("", Vector2.ZERO)
+	var over_ui_now: bool = is_instance_valid(hud) and hud.over_ui(p)
+	if over_ui_now:
+		_clear_board_hover()
 		_ptr_depth -= 1
 		return
 	var h := _ray_hex(p)
+	var hu := _unit_at(h.x, h.y)
+	var hid := str(hu["id"]) if not hu.is_empty() else ""
+	var locked := _move_hover_locked(p)
 	var hex_changed := h != hover
 	if hex_changed:
 		hover = h
-		board.set_hover(h.x, h.y)
-		_overlay()
-	var hu := _unit_at(h.x, h.y)
-	var hid := str(hu["id"]) if not hu.is_empty() else ""
+		if locked:
+			# Issue 4128 (#011): freeze board move-hover while confirming or pinned so arrow, path_line,
+			# REACH_HOT and _ghost_threat never chase the pointer or shove the target card.
+			board.set_hover(h.x, h.y) if hid != "" else board.set_hover(99999, 99999)
+			if is_instance_valid(arrow) and arrow.visible:
+				_overlay()
+		else:
+			board.set_hover(h.x, h.y)
+			_overlay()
 	var uid_changed := hid != _hover_uid
 	if uid_changed:
 		# issue 1582: the hovered hull's drop-line brightens
@@ -8746,12 +8961,16 @@ func _on_click() -> void:
 			_refresh_ui()
 		return
 	if mode == "ram":
-		# issue 1444: a click on the rammed ship commits the armed ram; any other click drops it and acts as normal
-		mode = ""
+		# issue 1444 & 4128: a click on the rammed ship commits the armed ram; any off-target click cancels ram and stops.
 		var rm = _ui(sel).get("ram")
 		if rm is Dictionary and not u.is_empty() and str(u["id"]) == str(rm["target"]):
 			_ram_commit()
 			return
+		_exit_targeting_mode()
+		if sfx != null:
+			sfx.play("ui_cancel")
+		_refresh_ui()
+		return
 	if mode == "board" and not s.is_empty():
 		if not u.is_empty() and u["side"] == "enemy":
 			var id := sel
@@ -8761,12 +8980,12 @@ func _on_click() -> void:
 				hud.toast(BOARD_OUT_OF_REACH)
 				return
 			plog.act("board", {"target": str(u.get("cls", ""))})
-		mode = ""
+		_exit_targeting_mode()
 		_refresh_ui()
 		return
 	if wing_sel != "":
 		var w := wing_sel
-		wing_sel = ""
+		_exit_targeting_mode()
 		if not u.is_empty() and u["id"] != w and not (u["side"] == "player" and u.get("squadron", false)):
 			var tid: String = u["id"]
 			if api.wing_order(w, tid):
@@ -8775,8 +8994,8 @@ func _on_click() -> void:
 		return
 	if not u.is_empty() and u["side"] == "player" and u.get("squadron", false):
 		if api.has_method("wing_order"):
-			wing_sel = u["id"]
-			_refresh_ui()   # retire both Fire buttons before the next input
+			_enter_targeting_mode("", u["id"])
+			_refresh_ui()   # retire Fire before the next input
 			hud.toast("Wing selected. Click an enemy ship to strike it, or one of your ships to guard it.")
 		return
 	if not u.is_empty() and u["side"] == "player":
@@ -8825,8 +9044,8 @@ func _on_click() -> void:
 			else:
 				_close_pin_only()
 			return
-		_pinned_uid = uid
 		if _fire_ready(uid):
+			_pinned_uid = uid
 			target = uid
 			inspect = uid
 			sfx.play("ui_click")
@@ -8835,6 +9054,7 @@ func _on_click() -> void:
 		if _usable(s):
 			_target(uid)
 			return
+		_pinned_uid = uid
 		inspect = uid
 		plog.note("inspects")
 		_refresh_ui()
@@ -8891,6 +9111,7 @@ func _target(tid: String) -> void:
 	var guns := _firing_set(tid)
 	if not guns.is_empty():
 		_plan_step()
+		_pinned_uid = tid
 		atk = null
 		aims.append({"tid": tid, "guns": guns})
 		target = tid
@@ -8900,6 +9121,7 @@ func _target(tid: String) -> void:
 		# Burn and fire, also over a planned move (Artoo on PR 1643): the ghost goes to the stop the rules pick for this
 		# target, as one more step that Backspace takes back
 		_plan_step()
+		_pinned_uid = tid
 		var allow_stationary := plan == null
 		plan = null
 		plan_k = ""
@@ -8915,8 +9137,10 @@ func _target(tid: String) -> void:
 			atk = previous.atk
 			_report_no_shot(tid)
 	elif _firing_set(tid, false).is_empty():
+		_pinned_uid = tid
 		_report_no_shot(tid)
 	else:
+		_pinned_uid = tid
 		hud.toast("Every gun that bears on %s is already aimed. %s takes the last pick back." % [_name(tid), KeyBindings.key_label(&"vs_undo")])
 	_refresh_ui()
 	_frame_planning()
@@ -9000,7 +9224,7 @@ func _section_ok(tid: String, sec: String) -> bool:
 
 # what the plan looked like before this step (Backspace goes back to it)
 func _plan_step() -> void:
-	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed})
+	plan_steps.append({"plan": plan, "k": plan_k, "target": target, "atk": atk, "aims": aims.duplicate(true), "armed": armed, "pinned": _pinned_uid})
 
 
 func _plan_back(how: String) -> void:
@@ -9011,8 +9235,12 @@ func _plan_back(how: String) -> void:
 	atk = s["atk"]
 	aims = s["aims"]
 	armed = int(s["armed"])
+	_pinned_uid = str(s.get("pinned", ""))
+	if _pinned_uid == "":
+		_hud_unpin_target()
+	_sync_input_state()
 	plog.note("steps back")
-	if how == "backspace":
+	if how == "backspace" and sfx != null:
 		sfx.play("ui_cancel")
 	_refresh_ui()
 
@@ -9026,6 +9254,7 @@ func _plan_clear() -> void:
 	aims = []
 	plan_steps = []
 	_hud_unpin_target()
+	_sync_input_state()
 
 
 # after the ghost moves or turns: keep each pick's guns that still bear from it, and say which picks fell away
@@ -9048,6 +9277,11 @@ func _aims_check() -> void:
 	aims = keep
 	if not _aimed(target):
 		target = "" if aims.is_empty() else str(aims[-1]["tid"])
+	if _pinned_uid != "" and not _aimed(_pinned_uid) and _pinned_uid != target and VU.get(_pinned_uid, {}).get("side", "") == "enemy":
+		_pinned_uid = target
+		if _pinned_uid == "":
+			_hud_unpin_target()
+	_sync_input_state()
 	if not lost.is_empty():
 		hud.toast("No gun bears on %s from here: that pick is dropped." % ", ".join(lost))
 
@@ -9072,9 +9306,12 @@ func _cancel(why: String) -> void:
 		plog.note("cancels")
 	if mode == "ram":
 		mode = ""
+	cmd_armed_t = -9.0
 	_plan_clear()
 	wing_sel = ""
-	sfx.play("ui_cancel")
+	_sync_input_state()
+	if sfx != null:
+		sfx.play("ui_cancel")
 	_refresh_ui()
 
 
@@ -9815,14 +10052,30 @@ func _on_action(name: String, arg) -> void:
 				_frame_pair(str(arg), target)
 		"arm":
 			_arm(int(arg))
+		"toggle_weapon":
+			_toggle_aim_weapon(int(arg))
 		"called":
 			_call_section(str(arg))
 		"close_target":
+			var cid := str(arg)
+			if cid != "" and ((atk != null and target == cid) or _aimed(cid)):
+				# Issue 4128: closing an aimed target card drops its aim instead of leaving an invisible armed shot behind.
+				if atk != null and target == cid:
+					atk = null
+					target = ""
+				else:
+					aims = aims.filter(func(a): return str(a["tid"]) != cid)
+					if target == cid:
+						target = "" if aims.is_empty() else str(aims[-1]["tid"])
+				if plan == null and aims.is_empty() and atk == null:
+					plan_steps = []
 			_pinned_uid = ""
-			if inspect == str(arg):
+			if inspect == cid:
 				inspect = ""
 			_hud_unpin_target()
-			sfx.play("ui_cancel")
+			_sync_input_state()
+			if sfx != null:
+				sfx.play("ui_cancel")
 			_refresh_ui()
 		"brace":
 			_order("brace")
@@ -9831,11 +10084,15 @@ func _on_action(name: String, arg) -> void:
 				var id := sel
 				var ab := str(_sel_unit().get("ab", ""))
 				if ab in ["nova", "blink"]:
-					wing_sel = ""
-					mode = "" if mode == ab else ab
-					hud.toast({"nova": "Click a hex 3 to 9 ahead for the spinal shell.", "blink": "Click an open hex within 3 to jump to."}[ab])
+					if mode == ab:
+						_exit_targeting_mode()
+					else:
+						_enter_targeting_mode(ab)
+						hud.toast({"nova": "Click a hex 3 to 9 ahead for the spinal shell.", "blink": "Click an open hex within 3 to jump to."}[ab])
 					_refresh_ui()
 				else:
+					_plan_clear()
+					_exit_targeting_mode()
 					plog.act("ability", {"ab": ab})
 					_cmd(func(): return api.ability(id))
 		"ram":
@@ -9873,6 +10130,8 @@ func _on_action(name: String, arg) -> void:
 						_refresh_ui(), CONNECT_ONE_SHOT)
 			else:
 				cmd_armed_t = -9.0
+				_plan_clear()
+				_exit_targeting_mode()
 				plog.act("command")
 				# issue 529: a picked "you may" skill asks yes or no first (the rules hold the prompt; answering gives the Command)
 				if api.has_method("command_or_ask"):
@@ -9886,10 +10145,14 @@ func _on_action(name: String, arg) -> void:
 			_cmd(func(): return api.answer(opt))
 		"role":
 			var rid := sel
+			_plan_clear()
+			_exit_targeting_mode()
 			_cmd(func(): return api.change_role(rid))
 		"stance":
 			var sid := sel
 			var stn := str(arg)
+			_plan_clear()
+			_exit_targeting_mode()
 			_cmd(func(): return api.stance(sid, stn))
 		"menu":
 			_open_menu()
@@ -10332,11 +10595,14 @@ func _refresh_ui() -> void:
 		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime). An enemy volley's target is marked
 		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record).
 		sv.set_selected(id == sel, EMBER_3D)
+	_sync_input_state()
+	if _move_hover_locked() and hover.x != 99999 and _unit_at(hover.x, hover.y).is_empty() and is_instance_valid(board):
+		board.set_hover(99999, 99999)
 	_overlay()
 	_tutorial()
 	# A pin, a plan change or an order can replace the pill while the pointer stays still.
-	if get_viewport().gui_get_hovered_control() == null and (live_hover or mode != "" or hud.tip.visible \
-			or (_hover_uid != "" and (_hover_uid == _pinned_uid or _aimed(_hover_uid)))):
+	if get_viewport().gui_get_hovered_control() == null and (live_hover or mode != "" or wing_sel != "" or hud.tip.visible \
+			or (_hover_uid != "" and (not hud.over_ui(_ptr_pos) if _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0 else true))):
 		_sync_ship_hover(_hover_uid, _ptr_pos, card != null and card.is_pointer_over_card())
 
 
@@ -10358,7 +10624,7 @@ func _plan_verb() -> String:
 	for a in aims:
 		guns += a["guns"].size()
 	if guns == 1:
-		return "Fire the " + str(u["weapons"][aims[0]["guns"][0]]["name"])
+		return "Fire " + str(u["weapons"][aims[0]["guns"][0]]["name"])
 	return "Fire %d guns" % guns
 
 
@@ -10470,9 +10736,8 @@ func _card_info() -> Dictionary:
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
 	var keys := ""   # issue 1589 (Ryan, Nov 22): the keys of an open plan, always on screen beside what it does
 	var btns: Array = []
-	var pinned := _pinned_uid != ""
-	var clear_plan := {"text": "Close card (Esc)" if pinned else "Clear plan (Esc)", "act": "cancel", "on": true,
-		"tip": "Keep the plan and close this card." if pinned else "Clear the current plan."}
+	var clear_plan := {"text": "Clear plan (Esc)", "act": "cancel", "on": true,
+		"tip": "Clear the current plan (Esc or quick right-click)."}
 	if wing_sel != "" or mode in ["nova", "blink"]:
 		say = "Choose a ship to strike or guard." if wing_sel != "" else ("Pick a blast centre." if mode == "nova" else "Pick a jump hex.")
 		hint = say + " Esc cancels."
@@ -10502,10 +10767,10 @@ func _card_info() -> Dictionary:
 		btns.append({"text": "Cancel boarding (Esc)", "act": "cancel", "on": true, "primary": true, "tip": hint})
 	elif target != "" and atk != null:
 		say = "In reach after a " + _burn_summary() + "."
-		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press %s to burn and fire.[/b] Esc closes the card first, then cancels." % [int(atk["st"].cost), k_confirm]
+		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press %s to burn and fire.[/b] Esc or right-click cancels." % [int(atk["st"].cost), k_confirm]
 		btns.append({"text": "%s (%s)" % [_plan_verb(), k_confirm], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s goes · %s undoes · " % [k_confirm, k_undo] + ("Esc closes card" if pinned else "Esc clears")
+		keys = "%s goes · %s undoes · Esc clears" % [k_confirm, k_undo]
 	elif plan != null or not aims.is_empty():
 		# issue 1589: the open plan, step by step; the commit plays all of it as one event
 		var pt := _plan_text(id)
@@ -10513,7 +10778,7 @@ func _card_info() -> Dictionary:
 		say = pt["say"]
 		btns.append({"text": pt["go"], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s plays · %s undoes · " % [k_confirm, k_undo] + ("Esc closes card" if pinned else "Esc clears")
+		keys = "%s plays · %s undoes · Esc clears" % [k_confirm, k_undo]
 	elif fired and bear > 0:
 		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (%s)." % [bear, "" if bear == 1 else "s", k_end]
 		say = "%d gun%s still ready: pick another target, or end the ship." % [bear, "" if bear == 1 else "s"]
@@ -10840,7 +11105,11 @@ func _panel_info(player_only := false) -> Dictionary:
 			why = right
 		var arc_name = TBL.get("ARC_NAME", {}).get(str(w["arc"]), str(w["arc"]))
 		var cdv := int(_z0(rw.get("cd")))
+		var target_aimed_now: bool = mine_up and atk == null and tgt != "" and _aimed(tgt)
+		var in_volley_now: bool = target_aimed_now and wi in _shown_set(tgt)
+		var excluded_now: bool = target_aimed_now and not in_volley_now and not _gun_aimed(wi) and hit >= 0
 		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
+			"in_volley": in_volley_now, "excluded": excluded_now,
 			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with %s / %s to bring it to bear." % [str(arc_name), int(rw["r"]), KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")],
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})
 	info["weapons"] = ws
@@ -11305,7 +11574,13 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var aimed: bool = _aimed(id) or sid == aim_tid
 		var pinned_here: bool = not cutting and pinned_target_id == sid
 		var hovered_by_card: bool = not cutting and card_hover_id == sid
-		var full: bool = in_cut or (not pinned_here and not hovered_by_card and (id == sel or id == hover_id or id == target or aimed))
+		# Issue 4128 (#003): suppress the redundant 352 px full floating plate over the currently selected ship
+		# while the bottom-left ship card already displays that selected ship's full status.
+		var shown_in_deck: bool = not cutting and is_instance_valid(hud) and hud.ledger != null \
+			and not hud.ledger.playing and hud.ledger.is_visible_in_tree() \
+			and str(hud.ledger.ship.get("id", "")) == sid
+		var full: bool = in_cut or (not pinned_here and not hovered_by_card and not (shown_in_deck and id == sel) \
+			and (id == sel or id == hover_id or id == target or aimed))
 		var position_3d := sv.visual_position()
 		var sv_basis := sv.global_basis
 		var pivot_basis := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
@@ -11680,10 +11955,22 @@ func _float(id, text: String, col: Color, dy := 0.0) -> void:
 	floats[-1]["id"] = str(id)
 
 
+static func _is_zero_damage_float(text: String) -> bool:
+	var t := text.strip_edges()
+	if t.contains(": "):
+		t = t.substr(t.find(": ") + 2).strip_edges()
+	if not (t.begins_with("−") or t.begins_with("-")):
+		return false
+	var num := t.trim_prefix("−").trim_prefix("-").get_slice(" ", 0)
+	return num.is_valid_float() and absf(num.to_float()) < 0.005
+
+
 # A rules.gd flt() callout. Issue 4054 A7: a section loss ("Engines destroyed") stays pinned just under the struck ship's
 # own plate and never rises toward a neighbour, and an enemy's loss takes the foe ring colour (FOE_RING, R575: red is the
 # Hunter's), so it never reads as a hit on one of your ships. Not HUD.FOE: the float's col_of maps that name tint to ivory.
 func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
+	if _is_zero_damage_float(text):
+		return
 	var id := str(unit) if unit != null else ""
 	if id != "" and views.has(id) and text.ends_with(" destroyed"):
 		_float(id, text, HUD.FOE_RING if _side(id) == "enemy" else Color(col_s), 0.0)
@@ -11951,9 +12238,9 @@ func _called_info(tid: String) -> Dictionary:
 
 
 func _float_hit(id, sh: float, hull: float, crit) -> void:
-	if sh > 0:
+	if int(sh) > 0:
 		_float(id, "−%d shield" % int(sh), Color("#92b8e8"), FLOAT_LANE_SHIELD)
-	if hull > 0:
+	if int(hull) > 0:
 		_float(id, ("Critical −%d hull" if crit else "−%d hull") % int(hull), Color("#ffd27a") if crit else Color("#ffad3b"), 0)
 	elif crit:
 		_float(id, "Critical", Color("#ffb23e"), FLOAT_LANE_SHIELD * 2.0)

@@ -273,6 +273,7 @@ func plate_contrast(tag: String) -> void:
 
 func _run() -> void:
 	_ship_art()
+	await _check_no_name_truncation_4128()
 	await _battle_scales()
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(1152, 1024)]:
 		root.size = sz
@@ -1037,3 +1038,79 @@ func _click(p: Vector2) -> InputEventMouseButton:
 	e.button_index = MOUSE_BUTTON_LEFT
 	e.pressed = true
 	return e
+
+
+# Issue 4128 (#007 & #003): verify real ship & boss names ("Obsidian Brand", "The First Claim") never truncate
+# into "..." at Normal (1.0) or Larger (1.3) across ship card (H8-1 & H8-5), fleet rail, docked target card,
+# enemy actor card, and full floating ShipPlate, and zero duplicate section_tile blocks exist.
+func _check_no_name_truncation_4128() -> void:
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	await process_frame
+	var h := HUD.new()
+	root.add_child(h)
+	await process_frame
+	for sc in [1.0, 1.3]:
+		UiScale.set_player(sc)
+		h._rebuild()
+		await process_frame
+		for nm in ["Obsidian Brand", "The First Claim"]:
+			var tag := "4128 names k=%.1f '%s'" % [sc, nm]
+			var s := ship(nm, "Vigil-class cruiser", weapons(), orders(), "")
+			s["sections"] = [
+				{"label": "PROW", "fraction": 1.0, "lost": false, "hp": 30, "max": 30},
+				{"label": "MID", "fraction": 0.65, "lost": false, "hp": 26, "max": 40},
+				{"label": "ENG", "fraction": 0.0, "lost": true, "hp": 0, "max": 25},
+			]
+			var rlist := [
+				{"id": "p0", "name": "Obsidian Brand", "cls": "Cruiser", "code": "V15_37", "hp": 135, "maxHp": 135, "shMax": 80, "shp": 73,
+					"status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0},
+				{"id": "p1", "name": "The First Claim", "cls": "Battleship", "code": "V17_37", "hp": 180, "maxHp": 180, "shMax": 90, "shp": 90,
+					"status": "Ready", "sel": false, "done": false, "flag": false, "new": false, "danger": 1},
+			]
+			for collapsed in [false, true]:
+				h.set_deck_collapsed(collapsed)
+				feed(h, {"ship": s, "rows": rlist})
+				h.ledger.ensure_layout()
+				var ship_names: Array = h.ledger.items.filter(func(it): return str(it.role) == "name" and h.ledger.ship_r.grow(1.0).encloses(h.ledger.item_rect(it)))
+				check(ship_names.size() == 1 and str(ship_names[0].t).to_lower() == nm.to_lower() and not str(ship_names[0].t).ends_with("..."),
+					"%s (%s): ship card displays full name without truncation (%s)" % [tag, "H8-5" if collapsed else "H8-1", str(ship_names[0].t) if not ship_names.is_empty() else "none"])
+				check(not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
+					"%s (%s): merged silhouette has zero duplicate section_tile marks" % [tag, "H8-5" if collapsed else "H8-1"])
+			h.set_deck_collapsed(false)
+			var rail_words := PackedStringArray()
+			for it in h.ledger.items:
+				if h.ledger.rail_r.grow(1.0).encloses(h.ledger.item_rect(it)):
+					rail_words.append(str(it.t))
+			check(rail_words.has("Obsidian Brand") and rail_words.has("The First Claim"),
+				"%s: fleet rail displays Obsidian Brand and The First Claim whole (%s)" % [tag, ", ".join(rail_words)])
+			var pt := target(nm)
+			pt["id"] = "e0"
+			pt["side"] = "enemy"
+			pt["hunter"] = false
+			h.pin_target(pt, Vector2(960, 420))
+			var tc_names: Array = h.target_card.items.filter(func(it): return str(it.role) == "name")
+			check(tc_names.size() == 1 and str(tc_names[0].t).to_lower() == nm.to_lower() and not str(tc_names[0].t).ends_with("..."),
+				"%s: docked target card displays full name (%s)" % [tag, str(tc_names[0].t) if not tc_names.is_empty() else "none"])
+			h.unpin_target()
+			feed(h, {"turn": "Enemy turn", "card": {}, "target": {}, "cmd": false, "phase_kind": "enemy",
+				"actor": {"id": "e1", "name": nm, "cls": "Flagship", "weapons": PackedStringArray(["Heavy Lance"]), "firing": ""},
+				"phase_text": "ENEMY TURN", "phase_p": 0.4})
+			h.ledger.ensure_layout()
+			var enemy_heads: Array = h.ledger.items.filter(func(it): return str(it.role) == "enemy_actor_heading")
+			check(enemy_heads.size() == 1 and str(enemy_heads[0].t).contains(nm) and not str(enemy_heads[0].t).ends_with("..."),
+				"%s: enemy actor heading displays full name (%s)" % [tag, str(enemy_heads[0].t) if not enemy_heads.is_empty() else "none"])
+			var plate := ShipPlate.new()
+			root.add_child(plate)
+			var no_secs: Array[Dictionary] = []
+			plate.present({"name": nm, "friend": false, "disabled": false, "crippled": false, "spent": false,
+				"shield": 80.0, "shield_max": 80.0, "generator_lost": false, "hunter": false, "hull_fraction": 1.0,
+				"up": false, "sections": no_secs, "odds": -1}, true, 170.0, sc)
+			var count_w := plate._num.get_string_size("80 / 80", HORIZONTAL_ALIGNMENT_LEFT, -1, plate._fs(17)).x
+			var avail_w := plate.size.x - plate._px(12) - count_w - plate._px(8)
+			var need_w := plate._medium.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, plate._fs(19)).x
+			check(need_w <= avail_w + 1.0, "%s: full ShipPlate fits name beside shield count (%.0f <= %.0f)" % [tag, need_w, avail_w])
+			plate.queue_free()
+	UiScale.set_player(1.0)
+	h.queue_free()
+	await process_frame
