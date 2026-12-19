@@ -158,17 +158,30 @@ static func section_plate_box() -> StyleBoxTexture:
 	return _box("section_plate", 4.0)
 
 
+static func _load_hatch_image(allow_raw_file := true) -> Image:
+	var p := THEME_DIR + "breach_hatch.svg"
+	if allow_raw_file and FileAccess.file_exists(p):
+		var im := Image.new()
+		if im.load_svg_from_string(FileAccess.get_file_as_string(p), 1.0) == OK and not im.is_empty():
+			im.convert(Image.FORMAT_RGBA8)
+			return im
+	if ResourceLoader.exists(p, "Texture2D"):
+		var loaded = load(p)
+		if loaded is Texture2D:
+			var tex_img := (loaded as Texture2D).get_image()
+			if tex_img != null and not tex_img.is_empty():
+				tex_img = tex_img.duplicate()
+				if not tex_img.is_compressed() or tex_img.decompress() == OK:
+					tex_img.convert(Image.FORMAT_RGBA8)
+					return tex_img
+	var fallback := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	fallback.fill(Color("#260e0d"))
+	return fallback
+
+
 static func _hatch() -> Image:
 	if _hatch_img == null:
-		var im := Image.new()
-		var p := THEME_DIR + "breach_hatch.svg"
-		if FileAccess.file_exists(p) and im.load_svg_from_string(FileAccess.get_file_as_string(p), 1.0) == OK:
-			im.convert(Image.FORMAT_RGBA8)
-			_hatch_img = im
-		else:
-			im = Image.create(32, 32, false, Image.FORMAT_RGBA8)
-			im.fill(Color("#260e0d"))
-			_hatch_img = im
+		_hatch_img = _load_hatch_image(true)
 	return _hatch_img
 
 
