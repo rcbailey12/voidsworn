@@ -538,6 +538,120 @@ func _test_pilot_scrap_cache_and_worker(world: Node3D, cam: Camera3D) -> void:
 	_check(PILOT._scrap_meshes.is_empty(), "StaticCaches.clear_all clears pilot static scrap mesh cache")
 
 
+func _test_glasswright_scrap_split_race_and_unprepared(world: Node3D, cam: Camera3D) -> void:
+	HULL.pause_late_watch()
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 4114, "director": false})
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var specs := PILOT._scrap_specs(PILOT.GLASS)
+
+	# 1. Split arrives while async Glasswright scrap worker is still active on WorkerThreadPool:
+	# _consume_scrap must join and finalize it instead of cancelling and dropping the hull's finish.
+	for sp in specs:
+		PILOT._baked_scrap(String(sp["path"]))
+	var glass_mat := _make_textured_mat(Color(0.14, 0.58, 0.78))
+	var s_race = _add_ship(holder, fx, "gls_race", "glasswrights", "Cruiser", Vector3.ZERO, glass_mat)
+	var dis := PILOT.prepare_scrap_async(fx, s_race, PILOT.GLASS, Time.get_ticks_usec() + 5000000)
+	var prep_race: Dictionary = s_race.get_meta("pilot_scrap_paint") if s_race.has_meta("pilot_scrap_paint") else {}
+	_check(not dis and prep_race.has("worker_tid"),
+		"Glasswright async scrap dispatches active WorkerThreadPool task before split")
+	var notes_before := fx.notes.size()
+	var race_ok := PILOT.glass_scrap(fx, s_race, s_race.xf(), s_race.to_world(Vector3(0.0, 1.75, 0.0)), Vector3.UP, Vector3.ZERO)
+	var race_cast := fx.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+	var race_panes := 0
+	var race_ribs := 0
+	var race_own_finish := true
+	if race_cast != null:
+		for row: Dictionary in race_cast.rows:
+			var node: Node3D = row["node"]
+			var path: String = str(node.get_meta("pilot_piece", ""))
+			if node.has_meta("pilot_piece_fallback"):
+				race_own_finish = false
+			if path in PILOT.GLASS_RIBS:
+				race_ribs += 1
+			else:
+				race_panes += 1
+				var src_mat := node.get_meta("pilot_paint_source", null) as Material
+				if src_mat == null:
+					race_own_finish = false
+	var race_warned := false
+	for idx in range(notes_before, fx.notes.size()):
+		if String(fx.notes[idx]).contains("gls_race"):
+			race_warned = true
+	_check(race_ok and race_cast != null and is_equal_approx(race_cast.born, fx.now)
+		and race_panes == 18 and race_ribs == 3 and race_own_finish and not race_warned
+		and fx._scrap_tasks.is_empty() and not s_race.has_meta("pilot_scrap_paint"),
+		"split-before-worker-finishes preserves all 18 panes and 3 ribs in hull finish (panes=%d, ribs=%d, tasks=%d)" % [
+			race_panes, race_ribs, fx._scrap_tasks.size()])
+	if race_cast != null and is_instance_valid(race_cast.get_parent()):
+		race_cast.get_parent().free()
+
+	# 2. Tight manual-clock Glasswright death reaches breakup with full painted scrap at wreck.t0.
+	var s_full = _add_ship(holder, fx, "gls_full", "glasswrights", "Cruiser", Vector3(30.0, 0.0, 0.0), glass_mat)
+	DEATH.precompute(fx, s_full)
+	if s_full.has_meta("cut_task"):
+		fx.join_death_cut(s_full.get_meta("cut_task"), Time.get_ticks_msec() + 5000)
+	DEATH.finish_precompute(fx, s_full)
+	fx.finish_death_pieces_now(s_full, s_full.get_meta("cut_job", {}))
+	var full_live: MeshInstance3D = s_full.meshes[0]
+	fx.death(s_full.id, "big", {"contact": Vector3(3.0, 1.75, 0.0)})
+	for i in 180:
+		fx.step(DT)
+		if not full_live.visible:
+			break
+	var full_cast := fx.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+	var full_wrecks: Array = fx.dstate.get("wrecks", [])
+	var full_t0: float = float(full_wrecks.back()["t0"]) if not full_wrecks.is_empty() else -1.0
+	_check(not full_live.visible and full_cast != null and is_equal_approx(full_cast.born, full_t0)
+		and full_cast.rows.size() == specs.size() and fx._scrap_tasks.is_empty(),
+		"manual-clock Glasswright death begins painted scrap at split before core (rows=%d/%d)" % [
+			full_cast.rows.size() if full_cast != null else 0, specs.size()])
+
+	# 3. Unprepared Glasswright breakup (issue 3064): prep finishes before split, then stripping
+	# pilot_scrap_paint and bvh_ranges still throws a rigid plate wearing the hull's own finish.
+	var fx_unprep := FX.new()
+	world.add_child(fx_unprep)
+	fx_unprep.manual = true
+	fx_unprep.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 4115, "director": false})
+	var s_unprep = _add_ship(holder, fx_unprep, "gls_unprep", "glasswrights", "Cruiser", Vector3(-30.0, 0.0, 0.0), glass_mat)
+	DEATH.precompute(fx_unprep, s_unprep)
+	if s_unprep.has_meta("cut_task"):
+		fx_unprep.join_death_cut(s_unprep.get_meta("cut_task"), Time.get_ticks_msec() + 5000)
+	DEATH.finish_precompute(fx_unprep, s_unprep)
+	fx_unprep.finish_death_pieces_now(s_unprep, s_unprep.get_meta("cut_job", {}))
+	var unprep_live: MeshInstance3D = s_unprep.meshes[0]
+	fx_unprep.death(s_unprep.id, "big", {"contact": Vector3(3.0, 1.75, 0.0)})
+	var dropped_scrap := false
+	for i in 180:
+		if not dropped_scrap and s_unprep.has_meta("pilot_scrap_paint"):
+			var p: Dictionary = s_unprep.get_meta("pilot_scrap_paint")
+			if (p["rows"] as Dictionary).size() == specs.size():
+				s_unprep.remove_meta("pilot_scrap_paint")
+				s_unprep.hull.bvh_ranges = []
+				dropped_scrap = true
+		fx_unprep.step(DT)
+		if not unprep_live.visible:
+			break
+	var unprep_hull_plate := false
+	for b in fx_unprep.dstate.get("debris", []):
+		var mi := b.get_node_or_null("mesh") as MeshInstance3D
+		if mi != null and str(mi.get_meta("debris_finish", "")).begins_with("hull_"):
+			unprep_hull_plate = true
+			break
+	_check(dropped_scrap and not unprep_live.visible and unprep_hull_plate and fx_unprep._scrap_tasks.is_empty(),
+		"unprepared Glasswright breakup throws a rigid plate in the hull's own finish (issue 3064)")
+
+	fx_unprep.release(false)
+	fx_unprep.free()
+	fx.release(false)
+	holder.free()
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
 func _test_power_down_caching_parity(world: Node3D, cam: Camera3D) -> void:
 	HULL.pause_late_watch()
 	HULL.reset_late()
@@ -641,6 +755,7 @@ func _run() -> void:
 	await _test_batching_burst_and_prewarm(world, cam)
 	await _test_pooled_attached_vfx_and_core(world, cam)
 	await _test_pilot_scrap_cache_and_worker(world, cam)
+	_test_glasswright_scrap_split_race_and_unprepared(world, cam)
 	await _test_power_down_caching_parity(world, cam)
 	_test_encounter_state_leak_closure(world, cam)
 

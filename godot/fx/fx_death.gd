@@ -9299,12 +9299,21 @@ static func _power_down_step(fx, s, budget: int) -> void:
 		fx.later(fx.now + 0.000001, func l_power_down_step() -> void: _power_down_step(fx, s, POWER_BUDGET))
 
 
+# In manual-clock stepping (tests and fixed-step captures), simulated time can outpace real
+# wall time on WorkerThreadPool; join a still-running scrap worker this many simulated seconds
+# before death_split so budgeted finalization completes ahead of breakup. Live combat stays
+# non-blocking until breakup, where _consume_scrap joins any late worker cleanly.
+const SCRAP_JOIN_LEAD := 0.50
+
+
 static func _prep_pilot_scrap(fx, s, key: String) -> void:
 	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s:
 		PILOT.cancel_scrap(fx, s)
 		return
 	var t0 := Time.get_ticks_usec()
-	var done := PILOT.prepare_scrap_async(fx, s, key, t0 + _power_left(fx))
+	var due: float = float(s.get_meta("death_split", INF))
+	var join_worker: bool = bool(fx.manual) and fx.now >= due - SCRAP_JOIN_LEAD
+	var done := PILOT.prepare_scrap_async(fx, s, key, t0 + _power_left(fx), join_worker)
 	fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
 	fx.pend("pilot_scrap_paint", t0)
 	if not done: fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))

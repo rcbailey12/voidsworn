@@ -1746,31 +1746,31 @@ static func cancel_scrap(fx, source) -> void:
 		prep.erase(k)
 
 
-static func prepare_scrap_async(fx, source, key: String, deadline: int) -> bool:
+static func prepare_scrap_async(fx, source, key: String, deadline: int, join_worker := false) -> bool:
 	if fx == null or fx.closed:
 		return prepare_scrap(fx, source, key, deadline)
 	var prep: Dictionary = source.get_meta("pilot_scrap_paint") if source.has_meta("pilot_scrap_paint") else {}
 	var specs := _scrap_specs(key)
 	if prep.is_empty():
-		if Time.get_ticks_usec() >= deadline: return false
+		if not join_worker and Time.get_ticks_usec() >= deadline: return false
 		prep = {"rows": {}, "first": {}, "interior_source": _interior_source(source), "load_idx": 0}
 		source.set_meta("pilot_scrap_paint", prep)
 	var paints: Dictionary = prep["rows"]
 	if paints.size() == specs.size() and not prep.has("worker"):
 		return true
 	if not prep.has("worker"):
-		if Time.get_ticks_usec() >= deadline:
+		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
 		# Populate static scrap mesh cache incrementally within the shared frame budget (cold first death only).
 		var load_idx := int(prep.get("load_idx", 0))
 		while load_idx < specs.size():
-			if Time.get_ticks_usec() >= deadline:
+			if not join_worker and Time.get_ticks_usec() >= deadline:
 				prep["load_idx"] = load_idx
 				return false
 			_baked_scrap(String(specs[load_idx]["path"]))
 			load_idx += 1
 		prep["load_idx"] = load_idx
-		if Time.get_ticks_usec() >= deadline:
+		if not join_worker and Time.get_ticks_usec() >= deadline:
 			return false
 		var work := _build_scrap_work(fx, source, key, specs, prep)
 		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work))
@@ -1781,7 +1781,7 @@ static func prepare_scrap_async(fx, source, key: String, deadline: int) -> bool:
 		return false
 	if prep.has("worker_tid"):
 		var tid := int(prep["worker_tid"])
-		if not WorkerThreadPool.is_task_completed(tid):
+		if not join_worker and not WorkerThreadPool.is_task_completed(tid):
 			return false
 		fx.finish_scrap_task(tid)
 		prep.erase("worker_tid")
@@ -1863,20 +1863,26 @@ static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
 	return part
 
 
-static func _consume_scrap(fx, source, specs: Array) -> Dictionary:
+static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 	var prep: Dictionary = source.get_meta("pilot_scrap_paint") if source.has_meta("pilot_scrap_paint") else {"rows": {}, "first": {}}
-	if prep.has("worker_tid"):
-		var tid := int(prep["worker_tid"])
-		if WorkerThreadPool.is_task_completed(tid):
-			if fx != null and fx.has_method("finish_scrap_task"):
-				fx.finish_scrap_task(tid)
-			else:
-				WorkerThreadPool.wait_for_task_completion(tid)
-			prep.erase("worker_tid")
-			_finalize_scrap_results(fx, source, prep, -1)
-		else:
+	if fx != null and fx.closed:
+		if source.has_meta("pilot_scrap_paint"):
 			cancel_scrap(fx, source)
+	elif prep.has("worker_tid"):
+		var tid := int(prep["worker_tid"])
+		if fx != null and fx.has_method("finish_scrap_task"):
+			fx.finish_scrap_task(tid)
+		else:
+			WorkerThreadPool.wait_for_task_completion(tid)
+		prep.erase("worker_tid")
+		_finalize_scrap_results(fx, source, prep, -1)
 	elif prep.has("worker"):
+		_finalize_scrap_results(fx, source, prep, -1)
+	elif prep.has("load_idx") and not key.is_empty() and (prep["rows"] as Dictionary).size() < specs.size():
+		var work := _build_scrap_work(fx, source, key, specs, prep)
+		_run_scrap_worker(work)
+		prep["worker"] = work
+		prep["worker_idx"] = 0
 		_finalize_scrap_results(fx, source, prep, -1)
 	if source.has_meta("pilot_scrap_paint"): source.remove_meta("pilot_scrap_paint")
 	var rows: Dictionary = prep["rows"]
@@ -1895,7 +1901,7 @@ static func _consume_scrap(fx, source, specs: Array) -> Dictionary:
 # An empty cut can release one prepared, painted physical shard immediately.
 # With no prepared mesh, the caller owns the existing physical fallback.
 static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3, vel: Vector3, size: float) -> bool:
-	var prep := _consume_scrap(fx, source, _scrap_specs(key))
+	var prep := _consume_scrap(fx, source, _scrap_specs(key), key)
 	if prep["first"].is_empty(): return false
 	var part := _mount_scrap(prep["first"])
 	part.set_meta("pilot_fallback_scrap", key)
@@ -1928,7 +1934,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 	var event_row := event(GLASS)
 	var specs := _scrap_specs(GLASS)
 	if specs.is_empty() or L <= 0.0: return false
-	var prep := _consume_scrap(fx, source, specs)
+	var prep := _consume_scrap(fx, source, specs, GLASS)
 	if prep["first"].is_empty(): return false
 	var cast := Fracture.new()
 	cast.name = &"pilot_glasswright_scrap"
@@ -1971,7 +1977,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 	var pieces := _scrap_specs(key)
 	if pieces.is_empty() or length_world <= 0.0:
 		return false
-	var prep := _consume_scrap(fx, source, pieces)
+	var prep := _consume_scrap(fx, source, pieces, key)
 	if prep["first"].is_empty(): return false
 	var holder := Node3D.new()
 	holder.name = "pilot_" + key

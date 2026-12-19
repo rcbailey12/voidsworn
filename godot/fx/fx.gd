@@ -453,6 +453,8 @@ func release(wait := true) -> void:
 		if s.has_meta("cut_prev"):
 			keep.append(s.get_meta("cut_prev"))
 		s.remove_meta("cut_task")
+		if s.has_meta("pilot_scrap_paint"):
+			s.remove_meta("pilot_scrap_paint")
 		s.remove_meta("cut_work")
 		s.remove_meta("cut_job")
 		s.remove_meta("cut_prev")
@@ -647,11 +649,15 @@ func register_scrap_task(tid: int, work: RefCounted) -> void:
 
 
 func finish_scrap_task(tid: int) -> void:
+	if not _scrap_tasks.has(tid):
+		return
 	_scrap_tasks.erase(tid)
 	WorkerThreadPool.wait_for_task_completion(tid)
 
 
 func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
+	if not _scrap_tasks.has(tid):
+		return
 	var kept = _scrap_tasks.get(tid, work)
 	_scrap_tasks.erase(tid)
 	if kept != null and "cancelled" in kept:
@@ -826,6 +832,8 @@ func _drop_encounter(deadline: int) -> void:
 				keep.append(sh.get_meta(m))
 		for m in ["cut_task", "cut_work", "cut_job", "cut_prev"]:
 			sh.remove_meta(m)
+		if sh.has_meta("pilot_scrap_paint"):
+			sh.remove_meta("pilot_scrap_paint")
 	if not tids.is_empty():
 		_retire(tids, keep)
 	for w in dstate.get("wrecks", []):
