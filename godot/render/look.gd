@@ -712,8 +712,8 @@ static func _alpha_of(t: Texture2D) -> float:
 # grain's alpha (a), which would flatten the baked relief by that share; the normal scale is raised by 1 / (1 - a) so the
 # baked relief keeps its full depth and the micro relief rides on top. Tiles are per object-space unit here; ShipView
 # rescales them per hull once it knows the hull's fitted scale (detail_fit).
-static func _detail_layer(m: BaseMaterial3D, faction: String) -> void:
-	var maps := detail_maps(faction)
+static func _detail_layer(m: BaseMaterial3D, faction: String, maps_override: Array = []) -> void:
+	var maps := maps_override if not maps_override.is_empty() else detail_maps(faction)
 	if maps.is_empty():
 		return
 	var grain := maps[0] as Texture2D
@@ -742,11 +742,16 @@ static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Materi
 	var b := m as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return m
+	if is_detail_fitted(b, k):
+		ensure_ao_floor(b)
+		return b
 	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
 	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
 	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
 		detail_fit(c, k)
+		if c.has_meta("look_baked_k"):
+			c.set_meta("look_baked_k", absf(k))
 		cache[key] = c
 	return cache[key]
 
@@ -1048,7 +1053,206 @@ static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionar
 # (baseColorFactor = 2x role albedo against a 0.5-mean detail map). Without this guard, LOOK.hull applied both
 # READ.lift (1.45) and V2.read[0] (1.43) = 2.07x and left them on the full exterior rim light, reading pale light-gray.
 static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) -> bool:
-	return FactionIds.stem(faction) == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
+	return FactionIds.stem(faction) == "voidsworn" and m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
+
+
+# Issue 4108 (Ship Pipeline V4): offline LOOK.hull() bake version and export-invariant config hash.
+# Bump LOOK_BAKE_VER whenever the baked material contract changes; tuning changes in READ/V2/FLOOK
+# shift look_config_hash() without touching raw .png files that are absent from exported Voidsworn.pck
+# (detail PNG edits are hashed offline in build_assets.gd:_expected_look_sig()).
+const LOOK_BAKE_VER := 1
+static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix string
+
+
+static func is_default_look() -> bool:
+	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled()
+
+
+static func look_config_hash(faction: String) -> String:
+	var stem := FactionIds.stem(faction)
+	if _config_hash_cache.has(stem):
+		return str(_config_hash_cache[stem])
+	var payload := {
+		"v": LOOK_BAKE_VER,
+		"fac": stem,
+		"read": READ.get(stem, {}),
+		"hull_fix": FLOOK.of(stem).get("hull_fix", [0.1, 0.25, 1.0]),
+		"v2_read": (V2["read"] as Dictionary).get(stem, []),
+		"v2_emit": (V2["emit"] as Dictionary).get(stem, 1.0),
+		"v2_pbr": (V2["pbr"] as Dictionary).get(stem, {}),
+		"ao_floor": V2["ao_floor"],
+		"tiles": V2["tiles"],
+		"pearl_glow_cap": V2["pearl_glow_cap"],
+		"chorus_membrane_glow": V2["chorus_membrane_glow"],
+	}
+	var h := JSON.stringify(payload, "", true).sha256_text().left(16)
+	_config_hash_cache[stem] = h
+	return h
+
+
+static func material_bake_hash(m: BaseMaterial3D, faction: String) -> String:
+	var extras: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
+	var ex: Dictionary = extras if extras is Dictionary else {}
+	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
+	var key := "%s|%s|%d|%s" % [look_config_hash(faction), m.resource_name,
+		1 if trim else 0, JSON.stringify(ex, "", true)]
+	return key.sha256_text().left(16)
+
+
+static func capture_raw(m: BaseMaterial3D) -> Dictionary:
+	return {
+		"tf": m.texture_filter,
+		"df": m.disable_fog,
+		"ac": m.albedo_color,
+		"me": m.metallic,
+		"ms": m.metallic_specular,
+		"al": m.ao_light_affect,
+		"re": m.rim_enabled,
+		"r": m.rim,
+		"rt": m.rim_tint,
+		"ee": m.emission_energy_multiplier,
+		"ne": m.normal_enabled,
+		"ns": m.normal_scale,
+		"ae": m.anisotropy_enabled,
+		"a": m.anisotropy,
+		"ce": m.clearcoat_enabled,
+		"c": m.clearcoat,
+		"cr": m.clearcoat_roughness,
+		"se": m.subsurf_scatter_enabled,
+		"ss": m.subsurf_scatter_strength,
+		"be": m.backlight_enabled,
+		"b": m.backlight,
+		"de": m.detail_enabled,
+		"dbm": m.detail_blend_mode,
+		"duv": m.detail_uv_layer,
+	}
+
+
+static func restore_raw(m: BaseMaterial3D) -> bool:
+	if not m.has_meta("look_raw"):
+		return false
+	var raw: Variant = m.get_meta("look_raw")
+	if not (raw is Dictionary):
+		return false
+	var d := raw as Dictionary
+	m.texture_filter = int(d.get("tf", BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)) as BaseMaterial3D.TextureFilter
+	m.disable_fog = bool(d.get("df", false))
+	m.albedo_color = d.get("ac", Color.WHITE)
+	m.metallic = float(d.get("me", 0.0))
+	m.metallic_specular = float(d.get("ms", 0.5))
+	m.ao_light_affect = float(d.get("al", 0.0))
+	m.rim_enabled = bool(d.get("re", false))
+	m.rim = float(d.get("r", 1.0))
+	m.rim_tint = float(d.get("rt", 0.5))
+	m.emission_energy_multiplier = float(d.get("ee", 1.0))
+	m.normal_enabled = bool(d.get("ne", false))
+	m.normal_scale = float(d.get("ns", 1.0))
+	m.anisotropy_enabled = bool(d.get("ae", false))
+	m.anisotropy = float(d.get("a", 0.0))
+	m.clearcoat_enabled = bool(d.get("ce", false))
+	m.clearcoat = float(d.get("c", 1.0))
+	m.clearcoat_roughness = float(d.get("cr", 0.5))
+	m.subsurf_scatter_enabled = bool(d.get("se", false))
+	m.subsurf_scatter_strength = float(d.get("ss", 0.0))
+	m.backlight_enabled = bool(d.get("be", false))
+	m.backlight = d.get("b", Color.BLACK)
+	m.detail_enabled = bool(d.get("de", false))
+	m.detail_blend_mode = int(d.get("dbm", BaseMaterial3D.BLEND_MODE_MIX)) as BaseMaterial3D.BlendMode
+	m.detail_uv_layer = int(d.get("duv", BaseMaterial3D.DETAIL_UV_1)) as BaseMaterial3D.DetailUV
+	m.detail_albedo = null
+	m.detail_normal = null
+	m.uv2_triplanar = false
+	m.uv2_world_triplanar = false
+	m.uv2_triplanar_sharpness = 1.0
+	m.uv2_scale = Vector3.ONE
+	for meta in ["look_hull", "look_rim_soft", "look_rim_none", "look_detail", "look_ao_floor", "look_ao_floor_id",
+			"look_baked_ver", "look_baked_fac", "look_baked_hash", "look_baked_cfg", "look_baked_inputs", "look_baked_k"]:
+		if m.has_meta(meta):
+			m.remove_meta(meta)
+	return true
+
+
+static func is_hull_baked(mat: Material, faction: String) -> bool:
+	var m := mat as BaseMaterial3D
+	if m == null or not is_default_look():
+		return false
+	if not m.has_meta("look_baked_ver") or int(m.get_meta("look_baked_ver")) != LOOK_BAKE_VER:
+		return false
+	var stem := FactionIds.stem(faction)
+	if not m.has_meta("look_baked_fac") or str(m.get_meta("look_baked_fac")) != stem:
+		return false
+	# Fast path: compare cached config hash + raw inputs directly without JSON/SHA-256 on every surface.
+	if m.has_meta("look_baked_cfg") and m.has_meta("look_baked_inputs"):
+		if str(m.get_meta("look_baked_cfg")) != look_config_hash(stem):
+			return false
+		var inputs: Variant = m.get_meta("look_baked_inputs")
+		if not (inputs is Array) or (inputs as Array).size() != 3:
+			return false
+		var arr := inputs as Array
+		if str(arr[0]) != m.resource_name:
+			return false
+		var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
+		if bool(arr[1]) != trim:
+			return false
+		var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
+		var ex: Dictionary = raw_ex if raw_ex is Dictionary else {}
+		var baked_ex: Variant = arr[2]
+		return baked_ex is Dictionary and ex == (baked_ex as Dictionary)
+	return m.has_meta("look_baked_hash") and str(m.get_meta("look_baked_hash")) == material_bake_hash(m, stem)
+
+
+static func is_detail_fitted(mat: Material, k: float) -> bool:
+	var b := mat as BaseMaterial3D
+	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
+		return true
+	if not is_default_look() or not b.has_meta("look_baked_k"):
+		return false
+	return is_equal_approx(float(b.get_meta("look_baked_k")), absf(k))
+
+
+# Offline-baked materials keep meta "look_ao_floor" across serialization, while RenderingServer's
+# ao_texture_channel parameter is process-local. Rebind it once per loaded material when needed.
+static func ensure_ao_floor(mat: Material) -> void:
+	var m := mat as BaseMaterial3D
+	if m != null and m.has_meta("look_ao_floor") and not ao_floor_held(m):
+		ao_floor(m)
+
+
+# Offline LOOK.hull() bake entry point for build_assets.gd. Always bakes the canonical shipped V2
+# defaults and stores pre-bake scalar properties in meta "look_raw" so runtime fallback (V2=0, tune,
+# mm_trial, faction override, or mutated extras) stays lossless.
+static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, detail_override: Array = []) -> Material:
+	var m := mat as BaseMaterial3D
+	if m == null:
+		return mat
+	var stem := FactionIds.stem(faction)
+	if m.has_meta("look_raw"):
+		restore_raw(m)
+	else:
+		m.set_meta("look_raw", capture_raw(m))
+	var prev_v2 := v2_force
+	var prev_tune := tune
+	v2_force = 1
+	tune = {}
+	_hull_apply(m, stem, detail_override)
+	if fit_k > 0.0 and m.detail_enabled and m.has_meta("look_detail"):
+		detail_fit(m, fit_k)
+		m.set_meta("look_baked_k", absf(fit_k))
+	elif m.has_meta("look_baked_k"):
+		m.remove_meta("look_baked_k")
+	if m.has_meta("look_ao_floor_id"):
+		m.remove_meta("look_ao_floor_id")
+	v2_force = prev_v2
+	tune = prev_tune
+	var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
+	var ex: Dictionary = (raw_ex as Dictionary).duplicate(true) if raw_ex is Dictionary else {}
+	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
+	m.set_meta("look_baked_ver", LOOK_BAKE_VER)
+	m.set_meta("look_baked_fac", stem)
+	m.set_meta("look_baked_cfg", look_config_hash(stem))
+	m.set_meta("look_baked_inputs", [m.resource_name, trim, ex])
+	m.set_meta("look_baked_hash", material_bake_hash(m, stem))
+	return m
 
 
 static func hull(mat: Material, faction: String, copy := false) -> Material:
@@ -1056,8 +1260,21 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return mat
+	if is_hull_baked(m, faction):
+		ensure_ao_floor(m)
+		return hull_copy(m) if copy else m
 	if copy:
-		m = m.duplicate()
+		var dup := m.duplicate() as BaseMaterial3D
+		for meta in m.get_meta_list():
+			dup.set_meta(meta, m.get_meta(meta))
+		m = dup
+	if m.has_meta("look_raw"):
+		restore_raw(m)
+	_hull_apply(m, faction)
+	return m
+
+
+static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Array = []) -> void:
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	# R82 and issue 2466: volumetric fog never shades hulls. Set disable_fog here so
 	# staged hulls warm their final shader key instead of NebulaHulls mutating it on attach.
@@ -1079,7 +1296,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if float(r.get("rim_light", 1.0)) <= 0.0:
 		m.set_meta("look_rim_none", true)
 	if _is_sunward_window(m, faction, ex):
-		return m
+		return
 	if _is_sunward_open_bay_interior(m, faction):
 		m.set_meta("look_rim_soft", true)
 		m.rim_enabled = false
@@ -1087,7 +1304,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.metallic_specular = minf(m.metallic_specular, 0.35)
 		if fleet_lighting_enabled():
 			m.ao_light_affect = maxf(m.ao_light_affect, 0.72)
-		return m
+		return
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
 		var ao_light: float = r.get("ao_light", m.ao_light_affect)
@@ -1097,7 +1314,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 			ao_light = maxf(ao_light, float(response[3]))
 		m.ao_light_affect = ao_light
 	if v2:
-		_detail_layer(m, str(r.get("detail", faction)))   # issue 3986: the station borrows the Directorate's grain
+		_detail_layer(m, str(r.get("detail", faction)), detail_override)   # issue 3986: the station borrows the Directorate's grain
 		_pbr_channels(m, faction, authored)
 		ao_floor(m)   # issue 3020 r3
 	if authored:
@@ -1113,7 +1330,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 			elif faction == "chorus" and m.resource_name.begins_with("chorus_light_membrane"):
 				m.emission_energy_multiplier *= float(v2_of("chorus_membrane_glow"))
 			_v2_read(m, response)
-		return m
+		return
 	if r.is_empty():
 		var f: Array = FLOOK.of(faction).get("hull_fix", [0.1, 0.25, 1.0])
 		m.rim_enabled = true
@@ -1121,7 +1338,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.rim_tint = float(f[1])
 		if float(f[2]) != 1.0:
 			m.albedo_color = Color(m.albedo_color.r * float(f[2]), m.albedo_color.g * float(f[2]), m.albedo_color.b * float(f[2]), m.albedo_color.a)
-		return m
+		return
 	m.rim_enabled = true
 	m.rim = float(r.get("rim", 0.1))
 	m.rim_tint = float(r.get("rim_tint", 0.25))
@@ -1132,4 +1349,3 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	m.metallic *= float(r.get("metal", 1.0))
 	m.metallic_specular = float(r.get("spec", m.metallic_specular))
 	_v2_read(m, response)
-	return m

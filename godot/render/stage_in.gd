@@ -38,56 +38,222 @@ var _warmed_instances := {}  # instance id -> layout/material key, consumed on r
 var _warm_vp: SubViewport = null
 var _warm_mi: MeshInstance3D = null
 var _warm_vp_key := ""
+const PAINT_PRIME_MIN := 4    # issue 4108: bounded parallel paint-prime concurrency (4 to 6 workers)
+const PAINT_PRIME_MAX := 6
+
 var _primed_paint := {}      # shader and vertex layout -> worker completed
-var _pending_paint := {}     # one cold shader/layout job, before its first override bind
+var _pending_paint_queue: Array[Dictionary] = []   # queued cold shader/layout jobs, oldest first
+var _pending_paint_keys := {}   # key -> true, queued or in-flight paint primes
+var _active_paint_tasks := {}   # key -> {"tid": int, "work": Dictionary}, concurrent worker pool tasks
+var _completed_paint_sigs: Array[String] = []   # shader keys of recently completed sibling worker primes
+var _prefetched_scenes: Array[String] = []   # ship .scn paths queued via prefetch_ship_scenes
+var parallel_paint_override := -1   # -1 auto (ship_warm_enabled), 0 serial, 1 parallel (tests)
+var paint_prime_worker := Callable()   # optional test hook overriding _bake_one_paint_prime (headless DummyRenderer)
 
 
 static func ship_warm_enabled() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
 
 
-# An off-tree MeshInstance3D still has renderer geometry. Binding an unseen override there can
-# queue Forward+'s whole Surface pipeline batch in the next draw (cold run 6, I15_11 skin 0).
-# Hold that bind until a tiny material-bearing mesh has run the engine's Mesh precompile on a
-# worker. Shader alone is not a budget key: I15_11's turret reuses the gem shader in a new layout.
-func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
+static func paint_prime_concurrency() -> int:
+	return clampi(OS.get_processor_count() / 2, PAINT_PRIME_MIN, PAINT_PRIME_MAX)
+
+
+static func parallel_paint_prime_enabled(stager: RefCounted = null) -> bool:
+	if stager != null and int(stager.get("parallel_paint_override")) >= 0:
+		return int(stager.get("parallel_paint_override")) == 1
+	return ship_warm_enabled()
+
+
+func _reap_completed_paint_tasks() -> void:
+	if _active_paint_tasks.is_empty():
+		return
+	for key in _active_paint_tasks.keys():
+		var entry: Dictionary = _active_paint_tasks[key]
+		var tid := int(entry["tid"])
+		if WorkerThreadPool.is_task_completed(tid):
+			var err := WorkerThreadPool.wait_for_task_completion(tid)
+			_active_paint_tasks.erase(key)
+			_pending_paint_keys.erase(key)
+			if err == OK:
+				_primed_paint[key] = true
+				var work: Dictionary = entry.get("work", {})
+				var mat := work.get("mat") as Material
+				if mat != null:
+					var sig := _warm_material_key(mat)
+					if not _completed_paint_sigs.has(sig):
+						_completed_paint_sigs.append(sig)
+
+
+func take_completed_paint_sigs() -> Array[String]:
+	_reap_completed_paint_tasks()
+	if _completed_paint_sigs.is_empty():
+		return []
+	var out := _completed_paint_sigs.duplicate()
+	_completed_paint_sigs.clear()
+	return out
+
+
+func paint_prime_callable(work: Dictionary) -> Callable:
+	if paint_prime_worker.is_valid():
+		return paint_prime_worker.bind(work)
+	return _bake_one_paint_prime.bind(work)
+
+
+func _paint_prime_work(mi: MeshInstance3D, surface: int, mat: Material) -> Dictionary:
 	var mesh := mi.mesh as ArrayMesh
 	if mesh == null or mi.skin != null or mesh.get_blend_shape_count() > 0 \
 			or not mat is BaseMaterial3D or mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-		return true
+		return {}
 	var fmt := mesh.surface_get_format(surface)
 	var key := "%s:%d" % [_warm_material_key(mat), fmt]
 	if _primed_paint.has(key):
-		return true
-	if not _pending_paint.is_empty():
-		return false
+		return {"ready": true, "key": key}
+	if _pending_paint_keys.has(key) or _active_paint_tasks.has(key):
+		return {"queued": true, "key": key}
 	var proxy := _triangle(fmt)
 	if proxy == null:
+		return {"ready": true, "key": key}
+	return {"key": key, "mat": mat, "surface": RenderingServer.mesh_get_surface(proxy.get_rid(), 0), "fmt": fmt}
+
+
+# Enqueue a cold shader/layout job without blocking other distinct cold surfaces on this ship.
+# Returns true when the surface is already primed (or needs no prime), false while queued/in-flight.
+func queue_paint_prime(mi: MeshInstance3D, surface: int, mat: Material) -> bool:
+	_reap_completed_paint_tasks()
+	var info := _paint_prime_work(mi, surface, mat)
+	if info.is_empty() or bool(info.get("ready", false)):
 		return true
-	_pending_paint = {"key": key, "mat": mat, "surface": RenderingServer.mesh_get_surface(proxy.get_rid(), 0)}
+	if bool(info.get("queued", false)):
+		return false
+	var key := str(info["key"])
+	var fmt := int(info["fmt"])
+	var work := {"key": key, "mat": info["mat"], "surface": info["surface"]}
+	_pending_paint_queue.append(work)
+	_pending_paint_keys[key] = true
 	SKEEP.event("hold ship paint %s surface %d (%s fmt %x)" % [mi.name, surface, _warm_shader_name(mat), fmt])
 	return false
 
 
+# An off-tree MeshInstance3D still has renderer geometry. Binding an unseen override there can
+# queue Forward+'s whole Surface pipeline batch in the next draw (cold run 6, I15_11 skin 0).
+# Hold that bind until a tiny material-bearing mesh has run the engine's Mesh precompile on a
+# worker. Shader alone is not a budget key: I15_11's turret reuses the gem shader in a new layout.
+func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material, seen_shader_sigs = null) -> bool:
+	var ready := true
+	_reap_completed_paint_tasks()
+	var mesh := mi.mesh as ArrayMesh
+	if mesh != null and mi.skin == null and mesh.get_blend_shape_count() == 0 \
+			and mat is BaseMaterial3D and mesh.surface_get_primitive_type(surface) == Mesh.PRIMITIVE_TRIANGLES:
+		var fmt := mesh.surface_get_format(surface)
+		var key := "%s:%d" % [_warm_material_key(mat), fmt]
+		if not _primed_paint.has(key):
+			if not parallel_paint_prime_enabled(self) and not _pending_paint_queue.is_empty():
+				ready = false
+			else:
+				ready = queue_paint_prime(mi, surface, mat)
+	if seen_shader_sigs is Dictionary and not _completed_paint_sigs.is_empty():
+		for sig in _completed_paint_sigs:
+			seen_shader_sigs[sig] = true
+		_completed_paint_sigs.clear()
+	return ready
+
+
 func take_paint_prime() -> Dictionary:
-	var work := _pending_paint
-	_pending_paint = {}
+	_reap_completed_paint_tasks()
+	if _pending_paint_queue.is_empty():
+		return {}
+	var work: Dictionary = _pending_paint_queue.pop_front()
+	_pending_paint_keys.erase(str(work["key"]))
 	return work
 
 
 func finish_paint_prime(key: String) -> void:
 	_primed_paint[key] = true
+	_pending_paint_keys.erase(key)
 
 
-# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes
-# or live geometry on this thread. Godot's Forward+ mesh creation waits for its pipelines when
-# called from a worker, so a later proxy draw does not race this compile.
-static func bake_paint_prime(work: Dictionary) -> void:
+# Dispatch queued paint-prime jobs from the main thread across a bounded pool of 4 to 6 concurrent
+# worker tasks. Returns the count of still-pending plus still-active paint-prime jobs.
+func pump_paint_primes(max_concurrent := -1) -> int:
+	_reap_completed_paint_tasks()
+	var cap := paint_prime_concurrency() if max_concurrent < 0 else clampi(max_concurrent, 0, PAINT_PRIME_MAX)
+	while _active_paint_tasks.size() < cap and not _pending_paint_queue.is_empty():
+		var work: Dictionary = _pending_paint_queue.pop_front()
+		var key := str(work["key"])
+		var tid := WorkerThreadPool.add_task(paint_prime_callable(work), true, "ship paint prime")
+		_active_paint_tasks[key] = {"tid": tid, "work": work}
+	return _active_paint_tasks.size() + _pending_paint_queue.size()
+
+
+func paint_prime_active_count() -> int:
+	_reap_completed_paint_tasks()
+	return _active_paint_tasks.size()
+
+
+func paint_prime_pending_count() -> int:
+	_reap_completed_paint_tasks()
+	return _active_paint_tasks.size() + _pending_paint_queue.size()
+
+
+func drain_paint_primes(timeout_ms := 2000, max_concurrent := -1) -> bool:
+	var deadline := Time.get_ticks_msec() + maxi(timeout_ms, 1)
+	while pump_paint_primes(max_concurrent) > 0:
+		if Time.get_ticks_msec() >= deadline:
+			cancel_paint_primes()
+			return false
+		OS.delay_usec(1000)
+	return true
+
+
+# Cancel unstarted paint primes and retire any still-running workers cleanly so teardown never leaks tasks.
+func cancel_paint_primes() -> void:
+	_pending_paint_queue.clear()
+	_pending_paint_keys.clear()
+	_completed_paint_sigs.clear()
+	if _active_paint_tasks.is_empty():
+		return
+	var retired: Array = []
+	for key in _active_paint_tasks.keys():
+		var entry: Dictionary = _active_paint_tasks[key]
+		var tid := int(entry["tid"])
+		if WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+		else:
+			retired.append({"tid": tid, "out": []})
+	_active_paint_tasks.clear()
+	if not retired.is_empty():
+		load("res://render/ship_view.gd").retire_build([], retired)
+
+
+# Issue 4108: start ResourceLoader.load_threaded_request() for all distinct ship .scn paths queued for staging.
+func prefetch_ship_scenes(paths: Array) -> Array[String]:
+	var started: Array[String] = load("res://render/ship_view.gd").prefetch_ship_scenes(paths)
+	for p in started:
+		if not _prefetched_scenes.has(p):
+			_prefetched_scenes.append(p)
+	return started
+
+
+func forget_prefetched_scenes(paths: Array) -> void:
+	for p_var in paths:
+		_prefetched_scenes.erase(str(p_var))
+
+
+static func _bake_one_paint_prime(work: Dictionary) -> void:
 	var mat: Material = work["mat"]
-	var raw: Dictionary = work["surface"]
+	var raw: Dictionary = (work["surface"] as Dictionary).duplicate()
 	raw["material"] = mat.get_rid()
 	var rid := RenderingServer.mesh_create_from_surfaces([raw])
 	RenderingServer.free_rid(rid)
+
+
+# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes,
+# live geometry, or nested WorkerThreadPool waits on this thread. Godot's Forward+ mesh creation
+# waits for its pipelines when called from a worker, so a later proxy draw does not race this compile.
+# Bounded sibling tasks are dispatched on the main thread via pump_paint_primes().
+static func bake_paint_prime(work: Dictionary) -> void:
+	_bake_one_paint_prime(work)
 
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with
@@ -527,7 +693,10 @@ func stop() -> void:
 		_give(instance_from_id(id))
 	_queue.clear()
 	_warmed_instances.clear()
-	_pending_paint.clear()
+	cancel_paint_primes()
+	if not _prefetched_scenes.is_empty():
+		load("res://render/ship_view.gd").retire_prefetched_scenes(_prefetched_scenes)
+		_prefetched_scenes.clear()
 	_primed_paint.clear()
 	active = false
 
