@@ -34,6 +34,7 @@ set "OJ_COLD_SLOT_REASON=two pinned checkouts stay side by side so each row runs
 set "OJ_SHARED_WORLD=0"
 set "OJ_COLD_WORLD_REASON=bake times are the measurement: every row bakes cold into its own cache"
 set "OJ_TEMPLATE_DEFAULTS=1"
+set "OJ_FREEZE_SHIPS=1"
 set "JW_CAPTURE_FIRST=1"
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"

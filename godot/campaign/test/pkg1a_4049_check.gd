@@ -400,15 +400,17 @@ func _test_group2_filters_leaks_and_medals() -> void:
 	check(str(bty_stop["mod_d"]).contains("biomass") and not str(bty_stop["mod_d"]).to_lower().contains("credit"),
 		"Group 2: Chorus Bounty modifier uses biomass (%s)" % str(bty_stop["mod_d"]))
 
-	# 4. Wider counsel mastery description in both tables
-	for p in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
-		var doc = JSON.parse_string(FileAccess.get_file_as_string(p))
-		check(not doc["tables"].has("COMMANDS"), p.get_file() + " uses the live admiral Commands")
-		check("Power 1" in doc["tables"]["RELICS"]["spare"]["d"] and "automatically" in doc["tables"]["ABILITIES"]["reload"]["d"],
-			p.get_file() + " explains reserve power and automatic reloads")
-		var wc := str(doc["tables"]["MASTERY_PERKS"][2]["d"])
-		check(wc.contains("Flagship Aspect") and not wc.to_lower().contains("refit"),
-			"Group 2: %s Wider counsel describes 4 Flagship Aspects (%s)" % [p.get_file(), wc])
+	# 4. Wider counsel mastery description in canonical tables.json (and absent from campaign overlay)
+	var rdoc = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	var cdoc = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	check(not rdoc["tables"].has("COMMANDS") and not cdoc["tables"].has("COMMANDS"), "neither table file keeps retired COMMANDS")
+	check("Power 1" in rdoc["tables"]["RELICS"]["spare"]["d"] and "automatically" in rdoc["tables"]["ABILITIES"]["reload"]["d"],
+		"tables.json explains reserve power and automatic reloads")
+	var wc := str(rdoc["tables"]["MASTERY_PERKS"][2]["d"])
+	check(wc.contains("Flagship Aspect") and not wc.to_lower().contains("refit"),
+		"Group 2: tables.json Wider counsel describes 4 Flagship Aspects (%s)" % wc)
+	check(not cdoc["tables"].has("RELICS") and not cdoc["tables"].has("ABILITIES") and not cdoc["tables"].has("MASTERY_PERKS"),
+		"campaign_tables.json keeps no duplicate RELICS, ABILITIES, or MASTERY_PERKS")
 
 	# 5. Medals glyph: Hunter Slain N -> H
 	var med_doc = JSON.parse_string(FileAccess.get_file_as_string("res://story/data/medals.json"))

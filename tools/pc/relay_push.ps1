@@ -92,6 +92,11 @@ function Test-CheckoutRoot($dir) {
   }
   return $false
 }
+function Test-ShipsSnapshotDir($dir) {
+  # Issue 3504: never relay a kept or interrupted job-owned ship snapshot folder.
+  if ($dir.Name -in @('ships_snapshot', 'ships_snapshot.staging')) { return $true }
+  return (Test-Path -LiteralPath (Join-Path $dir.FullName '.opus-ships-snapshot') -PathType Leaf)
+}
 function Assert-BackfillSource($parent) {
   $have = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
   foreach ($line in @(Run-Git --git-dir $relayMirror -c core.quotepath=false ls-tree -r -t $parent -- "$leaf/")) {
@@ -185,7 +190,7 @@ $receipt = Join-Path $full 'relay_receipt.txt'
 $cacheNames = @('profile', 'shader_cache', '.godot')
 $leftoverNames = @('checkout_leftovers', 'checkout_leftovers_repo')
 $skippedCaches = New-Object 'Collections.Generic.List[string]'
-if (-not $leftovers -and ($at.Name -in $leftoverNames -or (Test-CheckoutRoot $at))) {
+if (-not $leftovers -and ($at.Name -in $leftoverNames -or (Test-CheckoutRoot $at) -or (Test-ShipsSnapshotDir $at))) {
   throw "not a results folder: $full"
 }
 foreach ($e in @($at.EnumerateFiles())) {
@@ -235,6 +240,10 @@ foreach ($d in $roots) {
   } else { $pending.Push($d) }
   while ($pending.Count) {
     $dir = $pending.Pop()
+    if (Test-ShipsSnapshotDir $dir) {
+      if ($RequireAllFiles) { throw "cannot prove a complete relay with a ships snapshot in results: $dir" }
+      continue
+    }
     if (-not $leftovers -and ((-not $allResults -and $dir.Name -in $leftoverNames) -or (Test-CheckoutRoot $dir))) {
       if ($RequireAllFiles) { throw "cannot prove a complete relay with a checkout in results: $dir" }
       continue

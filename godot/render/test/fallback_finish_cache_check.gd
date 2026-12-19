@@ -112,12 +112,15 @@ func _run() -> void:
 	# carry metallic 0.0 and roughness 0.58.
 	check(is_equal_approx(float(finish[1]), 0.0), "the Chorus fallback finish is non-metal (metallic 0.0)")
 	check(is_equal_approx(float(finish[2]), 0.58), "the Chorus fallback finish is matte (roughness 0.58)")
-	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
-		var doc = JSON.parse_string(FileAccess.get_file_as_string(path))
-		check(doc is Dictionary, "reads %s" % path)
-		if doc is Dictionary:
-			var fac: Dictionary = doc.get("tables", {}).get("FACTIONS", {}).get("chorus", {})
-			check(str(fac.get("hull", "")) == want_hex, "%s Chorus hull is the weathered horn %s" % [path, want_hex])
+	# Neon (review 7346228380) & issue 4099: FACTIONS lives solely in tables.json (disjoint from campaign_tables.json),
+	# and its Chorus hull hex matches the fallback finish.
+	var rules_doc = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
+	check(rules_doc is Dictionary, "reads res://rules/data/tables.json")
+	if rules_doc is Dictionary:
+		var fac: Dictionary = rules_doc.get("tables", {}).get("FACTIONS", {}).get("chorus", {})
+		check(str(fac.get("hull", "")) == want_hex, "res://rules/data/tables.json Chorus hull is the weathered horn %s" % want_hex)
+	var camp_doc = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	check(camp_doc is Dictionary and not camp_doc.get("tables", {}).has("FACTIONS"), "campaign_tables.json keeps no duplicate FACTIONS copy")
 	var want := Color.html(str(finish[0]))
 	var key := HT.finish_key(finish)
 	# 1. a fresh build bakes the current finish and records it in the cache entry

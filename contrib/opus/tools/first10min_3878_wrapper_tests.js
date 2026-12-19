@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '../../..');
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
 const flags = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'Bypass'] : [])];
-const run = (...args) => execFileSync(shell, [...flags, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
+const run = (...args) => execFileSync(shell, [...flags, ...args], { cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const fixture = 'contrib/opus/tools/first10min_3878_tests.ps1';
 assert.match(fs.readFileSync(path.join(root, 'tools/pc/jobs/FIRST10MIN_3878.bat'), 'utf8'),
   /-File "%JW_TOOLS%\\first10min_3878\.ps1"/i);

@@ -11528,7 +11528,7 @@ func _hunter_info() -> Dictionary:
 	# issue 4093: the Hunter's crest is loaded (and cached in _crests) here, only when this battle has a Hunter, and
 	# handed to the read model as a plain value, so the model never calls back into the battle
 	var r = _R()
-	var N = r.B.get("hunter") if r.B is Dictionary else null
+	var N = HudModel.active_hunter(r)
 	var crest: Texture2D = _fac_crest(str(N.get("fac", ""))) if N is Dictionary else null
 	_hunter_last = HudModel.hunter_info(r, TBL, crest)
 	return _hunter_last

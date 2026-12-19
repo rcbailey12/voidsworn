@@ -12,6 +12,7 @@ rem    stage_soak_report.js checks cold timing, the first four repeats, memory/n
 rem    When a second commit is given, it runs the control side against the same snapshot (default 2 Quick Battles into
 rem    control\, overridable via OPUS3055_CONTROL_BATTLES), validates positive cold timing and matched workload against
 rem    exe\exe.jsonl (candidate-only speed and memory bounds exempt), and verifies both sides copied identical ship bytes.
+rem    Note: paired control reruns cold import (5400 s ceiling), ships cache, export and exe battles, roughly doubling job duration.
 rem The export folder is about 7 GB: rebuildable, the janitor's once the Board has the numbers.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3055exe"
@@ -52,6 +53,11 @@ set "SNAP_DIR="
 set "NEW_REPO="
 set "CTRL_BATTLES=%OPUS3055_CONTROL_BATTLES%"
 if not defined CTRL_BATTLES set "CTRL_BATTLES=2"
+
+if not defined PIN_OLD goto after_pair_diskcheck
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" diskcheck "%OJ_OUT%" old >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "not enough free disk space for paired control checkout, see %OJ_ST%" & set "JOB_RC=1" & goto after_sides)
+:after_pair_diskcheck
 
 call :prepare_ships_snapshot
 set "JOB_RC=%ERRORLEVEL%"

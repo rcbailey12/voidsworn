@@ -25,6 +25,8 @@ set "OJ_SLOT_KIND=gpu"
 set "OJ_LEAN_SLOT=1"
 set "OJ_SHARED_WORLD=1"
 set "OJ_TEMPLATE_DEFAULTS=1"
+rem Issue 3504: paired jobs freeze one ship snapshot per attempt; single-commit jobs omit it and pay zero snapshot cost.
+if defined PIN_OLD set "OJ_FREEZE_SHIPS=1"
 
 rem The head is the installed main copy in tools_live (fail closed). OPUS_JOB_HEAD may name another copy only for a
 rem pre-merge smoke, together with OPUS_JOB_HEAD_PREMERGE=1; the head logs that.

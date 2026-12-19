@@ -79,7 +79,16 @@ jobs:
           ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
           path: trusted-main
           filter: blob:none
-          sparse-checkout: tools/ci
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/ci/
+            /tools/pc/facts.json
+            /contrib/opus/tools/memory_lint_tests.js
+            /contrib/opus/tools/doc_check_tests.js
+            /contrib/opus/tools/seat_facts_tests.js
+            /contrib/opus/tools/retired_names_lint.js
+            /contrib/opus/tools/board_logs.js
+            /contrib/opus/tools/sparse_check_inputs.js
           persist-credentials: false
       # Git operates here for the candidate diff. No candidate script or local action runs in this job.
       - uses: actions/checkout@v4
@@ -525,7 +534,16 @@ jobs:
           ref: ${{ needs.changes.outputs.main_sha }}
           path: trusted-main
           filter: blob:none
-          sparse-checkout: tools/ci
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/ci/
+            /tools/pc/facts.json
+            /contrib/opus/tools/memory_lint_tests.js
+            /contrib/opus/tools/doc_check_tests.js
+            /contrib/opus/tools/seat_facts_tests.js
+            /contrib/opus/tools/retired_names_lint.js
+            /contrib/opus/tools/board_logs.js
+            /contrib/opus/tools/sparse_check_inputs.js
           persist-credentials: false
       # The plan chooses timing shards or named area checks. The runner proves list coverage.
       - name: Headless Godot checks from the list (shard ${{ matrix.shard }})
@@ -786,7 +804,16 @@ jobs:
           ref: ${{ needs.changes.outputs.main_sha }}
           path: trusted-main
           filter: blob:none
-          sparse-checkout: tools/ci
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/ci/
+            /tools/pc/facts.json
+            /contrib/opus/tools/memory_lint_tests.js
+            /contrib/opus/tools/doc_check_tests.js
+            /contrib/opus/tools/seat_facts_tests.js
+            /contrib/opus/tools/retired_names_lint.js
+            /contrib/opus/tools/board_logs.js
+            /contrib/opus/tools/sparse_check_inputs.js
           persist-credentials: false
       - name: Verify job results against the plan
         env:
