@@ -4,10 +4,15 @@ extends RefCounted
 const DEATH := preload("res://fx/fx_death.gd")
 const PATHS := preload("res://fx/fx_event_paths.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
+const BOOK := preload("res://fx/layers/book.gd")
+const UNSHIELDED_FACTIONS := ["eclipse", "chorus"]
 const FIRE_LIFE := 0.62
 const STORM_LIFE := 0.45
 const STORM_COLOUR := Color(0.30, 0.74, 1.0)
 const TIDAL_COLOUR := Color(0.57, 0.35, 1.0)
+const RIFT_SHAPES := {"arch": SH.RING_RIFT_ARCH, "scan": SH.RING_RIFT_SCAN, "vent": 7, "bloom": 8, "facet": 9, "fold": 10}
 
 
 static func play(fx, ship, kind: String, hit: Dictionary) -> void:
@@ -141,3 +146,161 @@ static func _storm(fx, ship, sample: Dictionary) -> void:
 			colour, core, 4, 2.4, t + 0.016 + i * 0.028, t + 0.32)
 	fx.sprx(15.0, p + n * 0.15, t, 0.29, core, 2.3, 0.55 * k, 1.25 * k, 18)
 	fx.light(p + n * 0.7, t, STORM_LIFE, 2.0, colour, 1, 11.0 * k)
+
+
+static func _valid_ship(fx, ship) -> bool:
+	return fx != null and ship != null and not ship.dead and not ship.gone and ship.hull != null and is_instance_valid(ship.root)
+
+
+static func _rift_shape(look: Dictionary) -> int:
+	return int(RIFT_SHAPES.get(str(look.get("rift_shape", "arch")), SH.RING_RIFT_ARCH))
+
+
+static func _surface_anchor(ship) -> Dictionary:
+	if not ship.hull.sp.is_empty():
+		return ship.hull.random_sample(1, 1.2)
+	return {"p": ship.hull.core, "n": Vector3.UP}
+
+
+static func _log_cue(fx, row: Dictionary) -> void:
+	if not fx.dstate.get("hit_logging", false):
+		return
+	var log: Array = fx.dstate.get_or_add("hit_log", [])
+	log.append(row)
+
+
+# Issue 4127 (#020): hull regeneration pulse (Eclipse living-metal violet/gold lattice, Chorus organic bloom,
+# or faction repair wash) anchored on the ship using authored flipbooks and faction_looks.json palettes (RULEBOOK 6.9a).
+static func hull_regen_pulse(fx, ship, faction: String, amount: float) -> void:
+	if not _valid_ship(fx, ship):
+		return
+	var fac_id := faction if not faction.is_empty() else str(ship.faction)
+	var look := FLOOK.of(fac_id)
+	var calm := 0.60 if fx.reduce_flashing else 1.0
+	var t: float = fx.now
+	var k: float = maxf(float(ship.scale_k()), 0.1)
+	var hull_len: float = maxf(float(ship.hull.L), 4.0)
+	var mag := clampf(0.85 + log(maxf(amount, 1.0) + 1.0) * 0.22, 0.85, 1.55)
+	var p: Vector3 = ship.to_world(ship.hull.core)
+	var up: Vector3 = ship.dir_world(Vector3.UP)
+	var bow: Vector3 = ship.dir_world(Vector3.RIGHT)
+	var primary_col := FLOOK.core(fac_id)
+	if fac_id == "chorus":
+		primary_col = FLOOK.weapon(fac_id)
+	var raw_acc: Variant = look.get("accent")
+	var accent_col: Color = raw_acc if raw_acc is Color else primary_col.lerp(Color.WHITE, 0.42)
+	var shape := _rift_shape(look)
+	var anchor: Node3D = ship._dmg_root if is_instance_valid(ship._dmg_root) else ship.root
+
+	COMBAT_VFX.draw(fx, "wpn_impact_energy_core", p, up, t, maxf(hull_len * 0.30, 2.8 * k) * mag, 0.54,
+		primary_col, 0.92 * calm, Vector3.ZERO, 0.72, 16.0, anchor, false)
+	fx.ring(p - bow * hull_len * 0.35, bow, t, 0.62, primary_col, 1.45 * calm,
+		hull_len * 0.22 * mag, hull_len * 0.42 * mag, shape, hull_len * 0.95, 0.6, 28.0)
+	fx.ring(p, up, t + 0.08, 0.58, accent_col, 1.15 * calm,
+		hull_len * 0.25, hull_len * 0.62 * mag, shape, 0.0, 0.0, 32.0)
+	if fac_id == "eclipse":
+		if BOOK.has("lw_muzzle_coil_gauss"):
+			BOOK.draw(fx, "lw_muzzle_coil_gauss", p, bow, t + 0.04, 2.4 * k * mag, 0.56, accent_col, 1.15 * calm)
+		fx.dst(p, t, 0.42, hull_len * 0.18, hull_len * 0.52, 1, 0.22 * calm)
+	elif fac_id == "chorus":
+		for i in 6:
+			var sample := _surface_anchor(ship)
+			var sp: Vector3 = ship.to_world(sample["p"])
+			var sn: Vector3 = ship.dir_world(sample["n"])
+			fx.sprx(12.0, sp + sn * 0.18 * k, t + i * 0.05, 0.72, primary_col, 0.75 * calm,
+				0.48 * k * mag, 1.75 * k * mag, 20, (sn * 1.4 + up * 0.8) * k, 0.75)
+	else:
+		if BOOK.has("lw_muzzle_ring"):
+			BOOK.draw(fx, "lw_muzzle_ring", p, up, t + 0.04, 2.2 * k * mag, 0.52, accent_col, 1.0 * calm)
+	fx.light(p + up * 1.4 * k, t, 0.62, 2.2 * calm * mag, primary_col, 1, maxf(hull_len * 0.85, 10.0 * k))
+	_log_cue(fx, {"what": "hull_regen", "fam": fac_id, "faction": fac_id, "amount": amount, "t": t})
+
+
+# Issue 4127 (#020): shield regeneration shimmer across the faction shield cage using authored ripple bakes (RULEBOOK 6.9a).
+static func shield_regen_pulse(fx, ship, faction: String) -> bool:
+	if not _valid_ship(fx, ship):
+		return false
+	var fac_id := faction if not faction.is_empty() else str(ship.faction)
+	if fac_id in UNSHIELDED_FACTIONS or str(ship.faction) in UNSHIELDED_FACTIONS:
+		return false
+	if not bool(ship.get("shielded")) or ship.get("_shield_mat") == null:
+		return false
+	var look := FLOOK.of(fac_id)
+	var calm := 0.60 if fx.reduce_flashing else 1.0
+	var t: float = fx.now
+	var k: float = maxf(float(ship.scale_k()), 0.1)
+	var scol := FLOOK.shield(fac_id)
+	var raw_edge: Variant = look.get("shield_edge")
+	var rim_col: Color = raw_edge if raw_edge is Color else scol.lerp(Color.WHITE, 0.42)
+	var shape := _rift_shape(look)
+	var sc_local: Vector3 = ship.hull.shield_centre()
+	var rad: Vector3 = ship.hull.shield_radii()
+	var p: Vector3 = ship.to_world(sc_local)
+	var up: Vector3 = ship.dir_world(Vector3.UP)
+	var bow: Vector3 = ship.dir_world(Vector3.RIGHT)
+	var span := maxf(rad.x, maxf(rad.z, float(ship.hull.L) * 0.55))
+
+	var frac := maxf(float(ship._shield_fraction), 0.35)
+	ship.shield_hit(fx, Vector3(rad.x * 0.6, rad.y * 0.4, 0.0), t, 0.65 * calm, span * 1.35, 0.65, frac)
+	var ripple_lo := 2.2 * k
+	var ripple_hi := maxf(6.4 * k, ripple_lo)
+	COMBAT_VFX.draw(fx, "shield_impact_ripple", p + up * rad.y * 0.85, up, t,
+		clampf(span * 0.72, ripple_lo, ripple_hi), 0.54, scol, 1.05 * calm, Vector3.ZERO, 0.82, 16.0, null, false, ship, true)
+	fx.ring(p, up, t, 0.58, scol, 1.55 * calm, span * 1.35, span * 0.92, shape, 0.0, 0.0, 34.0)
+	fx.ring(p, bow, t + 0.06, 0.52, rim_col, 1.15 * calm, span * 0.85, span * 1.12, shape, 0.0, 0.0, 26.0)
+	fx.light(p + up * maxf(rad.y, 1.2 * k), t, 0.56, 2.0 * calm, scol, 1, span * 1.8)
+	_log_cue(fx, {"what": "shield_regen", "fam": fac_id, "faction": fac_id, "t": t})
+	return true
+
+
+# Issue 4127 (#020): immediate status application cues (acid, shred, pyre, burning) anchored on real hull plating.
+static func status_apply_cue(fx, ship, status_kind: String) -> void:
+	if not _valid_ship(fx, ship):
+		return
+	var sk := status_kind.to_lower().strip_edges()
+	var fac_id := str(ship.faction)
+	var calm := 0.60 if fx.reduce_flashing else 1.0
+	var t: float = fx.now
+	var k: float = maxf(float(ship.scale_k()), 0.1)
+	var sample := _surface_anchor(ship)
+	var p: Vector3 = ship.to_world(sample["p"])
+	var n: Vector3 = ship.dir_world(sample["n"])
+	var anchor: Node3D = ship._dmg_root if is_instance_valid(ship._dmg_root) else ship.root
+
+	match sk:
+		"acid":
+			_acid(fx, ship, p, n, k)
+			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", p + n * 0.16 * k, n, t, 2.8 * k, 0.44,
+				ship._acid_colour(), 0.95 * calm, Vector3.ZERO, 0.80, 14.0, anchor, false)
+		"shred":
+			var shred_col := FLOOK.core(fac_id).lerp(Color(1.0, 0.62, 0.24), 0.35)
+			if fac_id in ["eclipse", "chorus", "glasswrights"]:
+				shred_col = FLOOK.core(fac_id)
+			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", p + n * 0.14 * k, n, t, 3.0 * k, 0.44,
+				shred_col, 1.15 * calm, n * 0.6 * k * fx.unit, 0.90, 16.0, anchor, false)
+			if BOOK.has("lw_impact_threads_macro"):
+				BOOK.draw(fx, "lw_impact_threads_macro", p + n * 0.10 * k, n, t + 0.02, 3.8 * k, 0.46, shred_col, 1.35 * calm)
+			fx.ring(p + n * 0.12 * k, n, t, 0.46, shred_col, 1.55 * calm, 0.45 * k, 2.5 * k, 2, 0.0, 0.0, 28.0)
+			fx.light(p + n * 0.8 * k, t, 0.40, 2.0 * calm, shred_col, 1, 9.0 * k)
+		"pyre":
+			var pyre_col: Color = ship.fac.damage_glow if fac_id == "eclipse" else Color(1.0, 0.46, 0.14)
+			var pyre_hot := pyre_col.lerp(Color.WHITE, 0.55)
+			_fire(fx, ship, p, n, k * 1.15)
+			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", p + n * 0.18 * k, n, t, 3.4 * k, 0.48,
+				pyre_col, 1.25 * calm, Vector3.ZERO, 0.92, 16.0, anchor, false)
+			fx.ring(p + n * 0.14 * k, n, t, 0.52, pyre_hot, 1.65 * calm, 0.5 * k, 3.2 * k, 1, 0.0, 0.0, 32.0)
+			fx.light(p + n * 1.0 * k, t, 0.54, 2.6 * calm, pyre_col, 0, 12.0 * k)
+		"burning":
+			_fire(fx, ship, p, n, k * 1.25)
+			var plume_lo := 1.6 * k
+			var plume_hi := maxf(float(ship.hull.L) * 0.36, plume_lo)
+			var plume_sz := clampf(3.6 * k, plume_lo, plume_hi)
+			COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", p + n * 0.14 * k, n, t + 0.05, plume_sz, 1.15,
+				ship.fac.damage_glow, 1.15 * calm, n * 0.65 * k * fx.unit, 0.85, 14.0, anchor, false)
+			fx.ring(p + n * 0.14 * k, n, t, 0.48, ship.fac.damage_glow, 1.45 * calm, 0.45 * k, 2.8 * k, 1, 0.0, 0.0, 28.0)
+			fx.light(p + n * 0.9 * k, t, 0.56, 2.5 * calm, ship.fac.damage_glow, 1, 11.0 * k)
+		_:
+			var fallback_col := FLOOK.core(fac_id)
+			fx.ring(p + n * 0.12 * k, n, t, 0.42, fallback_col, 1.25 * calm, 0.4 * k, 2.0 * k, 2, 0.0, 0.0, 22.0)
+			fx.light(p + n * 0.8 * k, t, 0.36, 1.6 * calm, fallback_col, 1, 8.0 * k)
+	_log_cue(fx, {"what": "status_apply", "fam": sk, "status": sk, "faction": fac_id, "t": t})
