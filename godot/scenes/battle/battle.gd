@@ -4555,7 +4555,10 @@ func _glide_steps(sv, path: Array, sk: float) -> Array:
 			var ov := float(st.get("over", 0)) if st.get("over") != null else 0.0
 			var p: Vector3 = board.hex_world(st["q"], st["r"])
 			p.y = _pass_height(sv, ov, int(st["q"]), int(st["r"])) if ov != 0.0 and sv.squad_kind.is_empty() else 0.0
-			out.append({"kind": "move", "p": p, "w": 1.0, "slide": _jt(st.get("slip")) or _jt(st.get("rev"))})
+			var step := {"kind": "move", "p": p, "w": 1.0, "slide": _jt(st.get("slip")) or _jt(st.get("rev"))}
+			if ov < 0.0 and sv.squad_kind.is_empty():
+				step["cross"] = true
+			out.append(step)
 		la = a
 	var n_hex := 0
 	for g in out:
@@ -4614,10 +4617,12 @@ const SLIDE_PACE_ESCORT := 1.6   # issue 1581: an escort's thruster moves, slowe
 func _nose_first(rsteps: Array, p0: Vector3, yaw0: float, yaw_end: float, sk: float) -> Array:
 	var pts: Array = [Vector3(p0.x, 0.0, p0.z)]
 	var slide: Array = []
+	var cross: Array = [false]
 	for g in rsteps:
 		if g["kind"] == "move":
 			pts.append(g["p"])
 			slide.append(bool(g.get("slide", false)))
+			cross.append(bool(g.get("cross", false)))
 	var flat: Array = []
 	for q in pts:
 		flat.append(Vector2((q as Vector3).x, (q as Vector3).z))
@@ -4656,6 +4661,8 @@ func _nose_first(rsteps: Array, p0: Vector3, yaw0: float, yaw_end: float, sk: fl
 				var pulled: Vector2 = (flat[i] as Vector2).lerp(on, LEG_PULL)
 				q = Vector3(pulled.x, q.y, pulled.y)
 			var step := {"kind": "move", "p": q, "w": 1.0, "slide": not powered}
+			if cross[i]:
+				step["cross"] = true
 			if i == i1 and li + 2 < idx.size():
 				# A true leg junction, not the small weave left inside a diagonal leg.
 				var next_leg: Vector2 = (flat[idx[li + 2]] as Vector2) - (flat[i1] as Vector2)

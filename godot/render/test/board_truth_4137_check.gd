@@ -150,6 +150,35 @@ func _flights() -> void:
 	_check(line_low >= top, "the preview line crosses at %.2f, want above the enemy's top %.2f" % [line_low, top])
 	_check(absf(sv.band_y) < 1e-3, "the crossing ends back on the plane (band %.3f)" % sv.band_y)
 
+	# raised enemy crossing: an enemy raised to band 15 makes _pass_height return 0, yet the crossing still routes over its top
+	sv.snap_to(battle.board.hex_world(0, 0), 0.0)
+	sv.band_y = 0.0
+	target.band_y = 15.0
+	_check(battle._pass_height(sv, -1.0, 3, 0) == 0.0, "fixture: a raised enemy at band 15 produces a zero _pass_height marker")
+	var raised_data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var raised_line: PackedVector3Array = battle._preview_flight(u, path, false).points
+	var raised_top: float = target.visual_position().y + target.flight_half.y
+	_check(raised_top >= 17.50 - 1e-3, "fixture: raised enemy top is %.2f, want >= 17.50" % raised_top)
+	var raised_line_low := INF
+	for p in raised_line:
+		if absf(p.x - mid.x) < 0.6:
+			raised_line_low = minf(raised_line_low, p.y)
+	sv.play_glide(raised_data.steps, raised_data.unit_s, raised_data.opts)
+	var raised_low := INF
+	var raised_over := INF
+	for _f in 1200:
+		if not sv.burning():
+			break
+		sv._step_motion(DT)
+		raised_low = minf(raised_low, sv.visual_position().y - sv.hull_lift)
+		if absf(sv.position.x - mid.x) < 0.6:
+			raised_over = minf(raised_over, sv.visual_position().y - sv.flight_half.y)
+	_check(raised_low >= -1e-3, "the raised-enemy crossing sinks to %.3f" % raised_low)
+	_check(raised_over > raised_top and raised_over > 17.50, "the raised-enemy crossing keel is at %.2f, want above raised top %.2f" % [raised_over, raised_top])
+	_check(raised_line_low > raised_top and raised_line_low > 17.50, "the raised-enemy preview crosses at %.2f, want above raised top %.2f" % [raised_line_low, raised_top])
+	_check(absf(sv.band_y) < 1e-3, "the raised-enemy crossing ends back on the plane (band %.3f)" % sv.band_y)
+	target.band_y = 0.0
+
 	# a hull that rested high over something flies home to the plane, not back to its old height
 	sv.snap_to(battle.board.hex_world(0, 3), 0.0)
 	sv.band_y = 7.0

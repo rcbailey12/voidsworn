@@ -156,7 +156,7 @@ Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 
 7.10 **The battle has depth, the rules stay flat.** Every warship holds one calm battle plane (`y = 0`). Strike craft
 patrol above it at `WING` (godot/render/altitude_band.gd). Parked or in flight, a hull leaves the plane only to keep
 its fitted box from clipping another hull or a rock. It takes the least height needed to clear on the chosen side.
-The fleet favours going over on a tie so hulls stay above the move overlays. A marked dive can still pass underneath.
+The fleet favours going over on a tie so hulls stay above the move overlays. No live hull sinks below the battle plane (y = 0); a crossed enemy is routed over its top instead (issue 4137).
 Flight eases smoothly between contacts. The preview and the ship share one clock that limits vertical speed.
 The nose tips gently into a climb or dive. Reduce motion removes this trim. At rest in battle, ships drift slightly
 sideways and yaw without any vertical bob. Why: Ryan said the ships going up and down felt random in space.

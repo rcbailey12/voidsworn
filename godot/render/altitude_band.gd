@@ -54,7 +54,8 @@ static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: floa
 			continue
 		var yy := other.y - centre_y
 		var pad := half.y + ext.y + CLEAR_MARGIN
-		blocked.append(Vector2(yy - pad, yy + pad))
+		var lo_y := floor_y if bool(box.get("over_only", false)) else yy - pad
+		blocked.append(Vector2(lo_y, yy + pad))
 	blocked.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 	var free: Array[Vector2] = []
 	var low := floor_y
@@ -87,10 +88,32 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 
 
 # Issue 4137: the least climb from centre_y that carries a hull's beam clear of what stands at the point p. A route's
-# pass marker for a hull it crosses uses this, so the crossing goes over the top and never asks for a dive.
+# pass marker for a hull it crosses uses this, so the crossing goes over the top (even over raised hulls) and never asks for a dive.
 static func over_height(p: Vector3, half: Vector3, centre_y: float, obstacles: Array) -> float:
 	var solid := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false))
-	return _free_ranges(p, 0.0, Vector3(half.z, half.y, half.z), centre_y, solid, 0.0, 0.0)[0].x
+	return _free_ranges(p, 0.0, Vector3(half.z, half.y, half.z), centre_y, solid, 0.0, 0.0)[-1].x
+
+
+# Issue 4137: mark any non-ram obstacle at a crossed enemy point so clearance_profile routes over it, never under.
+static func mark_over_only(obstacles: Array, cross_pts: Array, half: Vector3) -> Array:
+	var probe := Vector3(half.z, half.y, half.z)
+	var out: Array = []
+	out.resize(obstacles.size())
+	for i in obstacles.size():
+		var box: Dictionary = obstacles[i]
+		var hit := false
+		if not box.get("ram_target", false):
+			for cp in cross_pts:
+				if flat_gap(cp as Vector3, probe, 0.0, box["pos"], box["half"], float(box["yaw"])) <= SIDE_MARGIN:
+					hit = true
+					break
+		if hit:
+			var copy := box.duplicate()
+			copy["over_only"] = true
+			out[i] = copy
+		else:
+			out[i] = box
+	return out
 
 
 # One altitude solve for the whole set of neighbours. Each time slice has a set

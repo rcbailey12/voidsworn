@@ -933,6 +933,8 @@ func _solid_hatch() -> void:
 	var rules = api.get("R") if api != null else null
 	var blocking = rules.get("BLOCKING") if rules != null else null
 	hatch_keys = {}
+	solid_hatch = null
+	solid_hatch_rim = null
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for cell: Vector2i in BV.solid_cells(VW, blocking if blocking is Dictionary else {}):
