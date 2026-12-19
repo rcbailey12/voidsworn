@@ -476,7 +476,6 @@ const SETTINGS_CHOICES := {
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
 const KEY_BINDINGS_TEXT := "Configure"   # issue 1454 KEY-1: opens the Key bindings rebinding drawer
-const KEY_TOPIC := "Keys"   # How to play's key list (campaign_ui.gd HELP)
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
 var _ctrl_w := 0.0
 # ST-4 rows are evenly spaced: the mock's 47 design px, closed up only as far as a window's height needs (Larger at 1080

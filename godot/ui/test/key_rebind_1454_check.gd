@@ -183,6 +183,24 @@ func _check_defaults() -> void:
 	_check(not KeyBindings.is_bindable_key(KEY_ESCAPE) and not KeyBindings.is_bindable_key(KEY_SHIFT),
 		"Escape and modifier keys are rejected as bindable targets")
 
+	# Blocker 2: rebinding another action with KP_ENTER moves the KP_ENTER alias to that action and drops it from vs_confirm.
+	KeyBindings.set_binding(&"vs_threat_map", KEY_KP_ENTER)
+	var kp_ev := InputEventKey.new()
+	kp_ev.keycode = KEY_KP_ENTER
+	kp_ev.physical_keycode = KEY_KP_ENTER
+	kp_ev.pressed = true
+	_check(KeyBindings.current_key(&"vs_threat_map") == KEY_ENTER
+		and KeyBindings.current_key(&"vs_confirm") == KEY_R
+		and kp_ev.is_action_pressed(&"vs_threat_map", false, false)
+		and not kp_ev.is_action_pressed(&"vs_confirm", false, false),
+		"binding vs_threat_map with KP_ENTER assigns KP_ENTER alias to vs_threat_map and drops it from vs_confirm")
+	KeyBindings.reset_all()
+
+	# Cache sentinel: erasing vs_confirm from InputMap triggers automatic recovery on next lookup.
+	InputMap.erase_action(&"vs_confirm")
+	_check(KeyBindings.current_key(&"vs_confirm") == KEY_ENTER and InputMap.has_action(&"vs_confirm"),
+		"KeyBindings recovers cleanly if InputMap action is erased externally")
+
 
 func _check_camera_rebinding() -> void:
 	KeyBindings.reset_all()
@@ -251,6 +269,33 @@ func _check_camera_rebinding() -> void:
 	_check(zm_old == 0.0 and zm_new < -0.5 and cam.r < r0 - 0.5,
 		"rebound zoom in (O) pulls camera r closer while old = stops")
 
+	# Blocker 1 regression: idle CamRig.keyboard_pan over 200 iterations stays well under 100 us/call (no ms-level InputMap scan).
+	KeyBindings.reset_all()
+	var _warm := CamRig.keyboard_pan(root)
+	var bench_n := 200
+	var bench_t0 := Time.get_ticks_usec()
+	for _bi in bench_n:
+		CamRig.keyboard_pan(root)
+	var avg_us := float(Time.get_ticks_usec() - bench_t0) / float(bench_n)
+	_check(avg_us < 100.0,
+		"idle CamRig.keyboard_pan averages %.2f us/call over %d iterations (< 100.0 us)" % [avg_us, bench_n])
+
+	# Blocker 3 regression: AZERTY-style logical/physical mismatch (vs_cam_up=Z, vs_tactical_grid=W).
+	KeyBindings.set_binding(&"vs_cam_up", KEY_Z)
+	var az_w := InputEventKey.new()
+	az_w.keycode = KEY_W
+	az_w.physical_keycode = KEY_Z
+	az_w.pressed = true
+	var az_z := InputEventKey.new()
+	az_z.keycode = KEY_Z
+	az_z.physical_keycode = KEY_W
+	az_z.pressed = true
+	_check(KeyBindings.current_key(&"vs_cam_up") == KEY_Z and KeyBindings.current_key(&"vs_tactical_grid") == KEY_W
+		and not CamRig.is_pan_key(az_w) and CamRig.is_pan_key(az_z)
+		and KeyBindings.match_pressed(az_w, KeyBindings.BATTLE_ORDER_ACTIONS) == &"vs_tactical_grid"
+		and KeyBindings.match_pressed(az_z, KeyBindings.BATTLE_ORDER_ACTIONS) == &"",
+		"AZERTY logical W / physical Z resolves solely to vs_tactical_grid and never matches vs_cam_up")
+
 	cam.queue_free()
 	await _frames(2)
 	KeyBindings.reset_all()
@@ -317,6 +362,20 @@ func _check_battle_rebinding() -> void:
 	_check(str(brace_order.get("key", "")) == "N",
 		"battle HUD ledger Brace keycap updates dynamically to N (got %s)" % str(brace_order.get("key", "")))
 
+	# Blocker 4 regression: queue a ship plan in battle, open Pause -> Controls -> Key bindings,
+	# assert modal guard blocks queued-order replay and camera keyboard, then close back to battle with plan intact.
+	var move_opts: Array = b.api.reach(ship).filter(func(st): return int(st.get("cost", 0)) > 0)
+	var queued_plan := {}
+	if not move_opts.is_empty():
+		queued_plan = move_opts[0]
+		b.plan = queued_plan
+		b.plan_k = b.board.key(int(queued_plan["q"]), int(queued_plan["r"]))
+		b._refresh_ui()
+		await _frames(2)
+	var queued_plan_k: String = b.plan_k
+	var threat_replay_ran := [false]
+	b._threat_inputs.append(func() -> void: threat_replay_ran[0] = true)
+
 	# In-battle pause menu reflects rebound grid key, and Controls -> Key bindings opens real KeyBindingsDrawer.
 	b._open_menu()
 	await _frames(4)
@@ -343,14 +402,42 @@ func _check_battle_rebinding() -> void:
 		if kb_btn != null:
 			kb_btn.pressed.emit()
 			await _frames(4)
-			_check(b.hud.is_key_bindings_open() and b.hud.menu == null,
-				"in-battle Controls -> Key bindings opens the real KeyBindingsDrawer")
+			_check(b.hud.is_key_bindings_open() and b.hud.menu == null and b._battle_modal_open()
+				and not b.cam.keyboard_enabled and not threat_replay_ran[0],
+				"in-battle Controls -> Key bindings sets _battle_modal_open(), holds queued _threat_inputs and disables camera keys")
 			await _tap_key(KEY_ESCAPE)
 			await _frames(4)
-			_check(not b.hud.is_key_bindings_open() and b.hud.menu != null,
+			_check(not b.hud.is_key_bindings_open() and b.hud.menu != null and not threat_replay_ran[0],
 				"Esc closes in-battle KeyBindingsDrawer back to the Controls menu")
+	b._threat_inputs.clear()
 	b.hud.hide_menu()
 	await _frames(4)
+	_check(not queued_plan.is_empty() and b.plan != null and b.plan_k == queued_plan_k
+		and int(b.plan.get("q", -999)) == int(queued_plan.get("q", -998))
+		and int(b.plan.get("r", -999)) == int(queued_plan.get("r", -998)),
+		"queued ship plan survives Pause -> Controls -> Key bindings -> close back to battle intact")
+
+	# Blocker 5 regression: rebinding Turn left -> I updates live plan prompt (I/E, never Q/E), weapon arc_tip and log close tooltip.
+	KeyBindings.set_binding(&"vs_turn_left", KEY_I)
+	b._refresh_ui()
+	await _frames(2)
+	var move_hint: String = str(b._plan_text(ship).get("hint", ""))
+	b._plan_clear()
+	b._rotate(1)
+	await _frames(2)
+	var turn_hint: String = str(b._plan_text(ship).get("hint", ""))
+	b._plan_clear()
+	var panel_info: Dictionary = b._panel_info()
+	var arc_tip: String = str(panel_info.get("weapons", [{}])[0].get("arc_tip", ""))
+	_check(move_hint.contains("I/E") and not move_hint.contains("Q/E")
+		and turn_hint.contains("I/E") and not turn_hint.contains("Q/E")
+		and arc_tip.contains("I / E") and not arc_tip.contains("Q / E")
+		and b.hud._log_close_btn.tooltip_text.contains("(Y)"),
+		"live plan prompt, weapon arc tip and full log close tooltip update dynamically for rebound keys (move=%s turn=%s log_tip=%s)" % [
+			str(move_hint.contains("I/E")), str(turn_hint.contains("I/E")), b.hud._log_close_btn.tooltip_text])
+	KeyBindings.set_binding(&"vs_turn_left", KEY_Q)
+	b._refresh_ui()
+	await _frames(2)
 
 	# Old keys must NOT trigger actions.
 	var th0: bool = b.threat_on
@@ -373,6 +460,59 @@ func _check_battle_rebinding() -> void:
 	_check(BL.tactical != gr0, "rebound Tactical grid key (P) toggles tactical grid in live battle")
 	BL.tactical = false
 	b.board.apply_look(false)
+
+	# Blocker 2 live battle regression: rebind Threat map via KP_ENTER and verify KP_ENTER triggers Threat map, not Confirm.
+	KeyBindings.set_binding(&"vs_threat_map", KEY_KP_ENTER)
+	b._refresh_ui()
+	await _frames(2)
+	var th_kp0: bool = b.threat_on
+	b.hud.toast("")
+	await _tap_key(KEY_KP_ENTER)
+	_check(b.threat_on != th_kp0 and not b.hud.toast_lbl.text.begins_with("Nothing planned"),
+		"live battle dispatches KP_ENTER to rebound vs_threat_map and never to vs_confirm")
+	b.threat_on = false
+	KeyBindings.reset_all()
+	b._refresh_ui()
+	await _frames(2)
+
+	# Blocker 3 live battle regression: rebind Pan up -> Z (swapping Tactical grid -> W), send AZERTY logical W / physical Z.
+	KeyBindings.set_binding(&"vs_cam_up", KEY_Z)
+	BL.tactical = false
+	b.board.apply_look(false)
+	var cam_t_az: Vector3 = b.cam.t
+	var az_down := InputEventKey.new()
+	az_down.keycode = KEY_W
+	az_down.physical_keycode = KEY_Z
+	az_down.pressed = true
+	var az_up := InputEventKey.new()
+	az_up.keycode = KEY_W
+	az_up.physical_keycode = KEY_Z
+	az_up.pressed = false
+	root.push_input(az_down)
+	await _frames(2)
+	root.push_input(az_up)
+	await _frames(2)
+	_check(BL.tactical and b.cam.t.distance_to(cam_t_az) < 0.001,
+		"live battle toggles Tactical grid on AZERTY logical W / physical Z without panning camera")
+	BL.tactical = false
+	b.board.apply_look(false)
+
+	# Opus note 3 polish: vs_tactical_grid still toggles during the ended victory beat (before endcard).
+	b.ended = true
+	root.push_input(az_down)
+	await _frames(2)
+	root.push_input(az_up)
+	await _frames(2)
+	_check(BL.tactical, "vs_tactical_grid still toggles during the ended victory beat before endcard")
+	BL.tactical = false
+	b.board.apply_look(false)
+	b.ended = false
+	KeyBindings.reset_all()
+	KeyBindings.set_binding(&"vs_brace", KEY_N)
+	KeyBindings.set_binding(&"vs_battle_log", KEY_Y)
+	b._refresh_ui()
+	await _frames(2)
+
 	await _tap_key(KEY_Y)
 	_check(b.hud.log_open, "rebound Battle log key (Y) opens full battle log")
 	await _tap_key(KEY_ESCAPE)
@@ -421,7 +561,7 @@ func _check_no_drawer_overlaps(drawer: Control, scale_name: String) -> void:
 	var row_overlap := 0
 	var font_floor_bad := 0
 	var row_count := 0
-	var min_font_px := int(floor(17.0 * UiScale.k_for(vs))) - 1
+	var min_font_px := int(floor(17.0 * UiScale.k_for(vs)))
 	for fr in drawer.panel.find_children("KeyRow_*", "PanelContainer", true, false):
 		row_count += 1
 		var h: HBoxContainer = fr.get_meta("row")
@@ -477,6 +617,15 @@ func _check_title_drawer_and_layout() -> void:
 		t._close_settings()
 		t.queue_free()
 		await _frames(3)
+	# Polish check: drawer clamps k <= 0 cleanly and handles immediate free before deferred focus without errors.
+	var tiny_host := Control.new()
+	root.add_child(tiny_host)
+	var d_clamp := KeyBindingsDrawer.open(tiny_host, 0.0, true, false)
+	var clamped_ok: bool = float(d_clamp.get("k")) >= 0.1
+	d_clamp.close()
+	tiny_host.queue_free()
+	await _frames(3)
+	_check(clamped_ok, "KeyBindingsDrawer clamps non-positive scale k >= 0.1 and closes before deferred focus cleanly")
 	m.queue_free()
 	await _frames(3)
 
@@ -563,7 +712,24 @@ func _check_persistence_temp_file() -> void:
 		and KeyBindings.current_key(&"vs_brace") == KEY_N and KeyBindings.current_key(&"vs_cam_up") == KEY_I,
 		"save/load round-trip on isolated temp file restores custom bindings into InputMap")
 
-	# 2. Unknown actions, reserved Escape and invalid keycodes are ignored cleanly while valid ones survive.
+	# 2. Second save rotates previous valid file to .bak; corrupting primary recovers from .bak.
+	KeyBindings.set_binding(&"vs_brace", KEY_M)
+	KeyBindings.set_binding(&"vs_cam_up", KEY_U)
+	var saved_ok2 := PlayerSettings.save_file(cfg_path, {"sound": true, "volume": 0.6, "key_bindings": KeyBindings.current_overrides()})
+	var bak_path := cfg_path + ".bak"
+	var has_bak := FileAccess.file_exists(bak_path)
+	var f_corrupt := FileAccess.open(cfg_path, FileAccess.WRITE)
+	f_corrupt.store_string("{corrupt primary json")
+	f_corrupt.close()
+	KeyBindings.reset_all()
+	var recovered := PlayerSettings.load_and_apply_key_bindings(cfg_path)
+	_check(saved_ok2 and has_bak and recovered.get("vs_brace") == "N" and recovered.get("vs_cam_up") == "I"
+		and KeyBindings.current_key(&"vs_brace") == KEY_N and KeyBindings.current_key(&"vs_cam_up") == KEY_I,
+		"save_file rotates .bak and load_and_apply_key_bindings recovers prior bindings on corrupt primary JSON")
+	if FileAccess.file_exists(bak_path):
+		DirAccess.remove_absolute(bak_path)
+
+	# 3. Unknown actions, reserved Escape and invalid keycodes are ignored cleanly while valid ones survive.
 	var mixed := {
 		"sound": false,
 		"key_bindings": {

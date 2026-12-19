@@ -76,6 +76,7 @@ static func open(parent: Control, scale_k: float, rm := false, with_dim := false
 
 
 func _ready() -> void:
+	k = maxf(k, 0.1)
 	KeyBindings.ensure_defaults()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -200,11 +201,12 @@ func _build() -> void:
 	Kit.play(Kit.OPEN_CUE)
 	var panel_ref: WeakRef = weakref(panel)
 	var self_ref: WeakRef = weakref(self)
-	get_tree().process_frame.connect(func() -> void:
+	var on_frame := func() -> void:
 		var p := panel_ref.get_ref() as PanelContainer
 		var d := self_ref.get_ref() as Control
 		if p != null and d != null and p == d.panel:
-			T3.enter(p, k, reduce_motion), CONNECT_ONE_SHOT)
+			T3.enter(p, k, reduce_motion)
+	get_tree().process_frame.connect(on_frame, CONNECT_ONE_SHOT)
 	_focus_first_bind()
 
 
@@ -288,8 +290,14 @@ func _focus_first_bind() -> void:
 		if not rows.is_empty():
 			var b := bind_button(rows[0][0])
 			if b != null:
-				b.grab_focus.call_deferred(true)
+				_focus_button.call_deferred(weakref(b))
 				return
+
+
+func _focus_button(ref: WeakRef) -> void:
+	var b := ref.get_ref() as Button
+	if b != null and is_instance_valid(b) and b.is_inside_tree() and not b.is_queued_for_deletion() and not _closing:
+		b.grab_focus(true)
 
 
 func _set_status(msg: String, ember := false) -> void:
@@ -353,7 +361,7 @@ func start_listen(action: StringName) -> void:
 	_refresh_all()
 	_set_status("Listening for %s: press a new key, or Esc to cancel." % KeyBindings.action_label(action), true)
 	var b := bind_button(action)
-	if b != null and is_instance_valid(b):
+	if b != null and is_instance_valid(b) and b.is_inside_tree():
 		b.grab_focus()
 
 
@@ -365,7 +373,7 @@ func cancel_listen(msg := "Rebind cancelled. Esc is reserved for Back and Pause.
 	_refresh_all()
 	_set_status(msg if msg != "" else IDLE_STATUS, false)
 	var b := bind_button(prev)
-	if b != null and is_instance_valid(b):
+	if b != null and is_instance_valid(b) and b.is_inside_tree():
 		b.grab_focus()
 
 
@@ -474,7 +482,7 @@ func _handle_listen_key(ke: InputEventKey) -> void:
 		bindings_changed.emit(res.get("overrides", {}))
 	Kit.play("ui_click")
 	var b := bind_button(act)
-	if b != null and is_instance_valid(b):
+	if b != null and is_instance_valid(b) and b.is_inside_tree():
 		b.grab_focus()
 
 

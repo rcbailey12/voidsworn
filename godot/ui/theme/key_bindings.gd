@@ -1,6 +1,6 @@
 extends RefCounted
 # Issue 1454 KEY-1: canonical InputMap keybindings, validation, conflict swapping and formatting.
-# Pure data and InputMap helpers (no GPU resources, no script-level mutable statics).
+# Pure data and InputMap helpers (no GPU resources).
 # Escape stays fixed for Back, Cancel and Pause so the player can never lock themselves out.
 
 const ACTION_PREFIX := "vs_"
@@ -197,40 +197,82 @@ const DISPLAY_NAMES := {
 }
 
 
-static func all_specs() -> Array[Array]:
-	var out: Array[Array] = []
+static var _meta_ready := false
+static var _specs_cache: Array[Array] = []
+static var _default_by_action := {}     # StringName -> int
+static var _label_by_action := {}       # StringName -> String
+static var _cache_ready := false
+static var _key_by_action := {}         # StringName -> int (normalized canonical keycode)
+static var _action_by_key := {}         # int -> StringName (reverse map)
+static var _key_label_by_action := {}   # StringName -> String (formatted keycap label)
+static var _arrow_free := {}            # int (KEY_UP/DOWN/LEFT/RIGHT) -> bool
+static var _has_custom := false
+
+
+static func _ensure_static_meta() -> void:
+	if _meta_ready:
+		return
+	_specs_cache.clear()
+	_default_by_action.clear()
+	_label_by_action.clear()
 	for g in GROUPS:
 		for row in g[2]:
-			out.append(row)
-	return out
+			_specs_cache.append(row)
+			var act: StringName = row[0]
+			_label_by_action[act] = str(row[1])
+			_default_by_action[act] = int(row[2])
+	_meta_ready = true
+
+
+static func _rebuild_cache(resolved_by_name: Dictionary) -> void:
+	_ensure_static_meta()
+	_key_by_action.clear()
+	_action_by_key.clear()
+	_key_label_by_action.clear()
+	_has_custom = false
+	for row in _specs_cache:
+		var act: StringName = row[0]
+		var code := int(resolved_by_name.get(String(act), int(row[2])))
+		_key_by_action[act] = code
+		_action_by_key[code] = act
+		_key_label_by_action[act] = format_key(code)
+		if code != int(row[2]):
+			_has_custom = true
+	for arrow in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+		_arrow_free[arrow] = not _action_by_key.has(arrow)
+	_cache_ready = true
+
+
+static func is_ready() -> bool:
+	return _cache_ready and InputMap.has_action(&"vs_confirm")
+
+
+static func all_specs() -> Array[Array]:
+	_ensure_static_meta()
+	return _specs_cache.duplicate()
 
 
 static func default_map() -> Dictionary:
+	_ensure_static_meta()
 	var out := {}
-	for row in all_specs():
+	for row in _specs_cache:
 		out[String(row[0])] = int(row[2])
 	return out
 
 
 static func has_action(action: StringName) -> bool:
-	for row in all_specs():
-		if row[0] == action:
-			return true
-	return false
+	_ensure_static_meta()
+	return _default_by_action.has(action)
 
 
 static func action_label(action: StringName) -> String:
-	for row in all_specs():
-		if row[0] == action:
-			return str(row[1])
-	return String(action)
+	_ensure_static_meta()
+	return str(_label_by_action.get(action, String(action)))
 
 
 static func default_key(action: StringName) -> int:
-	for row in all_specs():
-		if row[0] == action:
-			return int(row[2])
-	return KEY_NONE
+	_ensure_static_meta()
+	return int(_default_by_action.get(action, KEY_NONE))
 
 
 static func weapon_action(index: int) -> StringName:
@@ -348,12 +390,9 @@ static func sanitize_overrides(raw: Variant) -> Dictionary:
 	return out
 
 
-static func _make_key_event(code: int, physical := false) -> InputEventKey:
+static func _make_key_event(code: int) -> InputEventKey:
 	var ev := InputEventKey.new()
-	if physical:
-		ev.physical_keycode = code as Key
-	else:
-		ev.keycode = code as Key
+	ev.keycode = code as Key
 	return ev
 
 
@@ -362,51 +401,51 @@ static func _set_action_events(action: StringName, code: int, all_bound: Diction
 		InputMap.add_action(action)
 	else:
 		InputMap.action_erase_events(action)
-	InputMap.action_add_event(action, _make_key_event(code, false))
-	if action in CAMERA_CONTINUOUS_ACTIONS:
-		InputMap.action_add_event(action, _make_key_event(code, true))
-	# Secondary keypad equivalents when bound to their standard default and not claimed elsewhere.
-	if action == &"vs_confirm" and code == KEY_ENTER:
-		InputMap.action_add_event(action, _make_key_event(KEY_KP_ENTER, false))
+	InputMap.action_add_event(action, _make_key_event(code))
+	# Secondary keypad equivalents: KP_ENTER follows whichever action owns KEY_ENTER;
+	# keypad +/- follow default zoom keys when not claimed elsewhere.
+	if code == KEY_ENTER:
+		InputMap.action_add_event(action, _make_key_event(KEY_KP_ENTER))
 	elif action == &"vs_cam_zoom_in" and code == KEY_EQUAL and not all_bound.has(KEY_KP_ADD):
-		InputMap.action_add_event(action, _make_key_event(KEY_KP_ADD, false))
-		InputMap.action_add_event(action, _make_key_event(KEY_KP_ADD, true))
+		InputMap.action_add_event(action, _make_key_event(KEY_KP_ADD))
 	elif action == &"vs_cam_zoom_out" and code == KEY_MINUS and not all_bound.has(KEY_KP_SUBTRACT):
-		InputMap.action_add_event(action, _make_key_event(KEY_KP_SUBTRACT, false))
-		InputMap.action_add_event(action, _make_key_event(KEY_KP_SUBTRACT, true))
+		InputMap.action_add_event(action, _make_key_event(KEY_KP_SUBTRACT))
 
 
 static func ensure_defaults() -> void:
-	var missing := false
-	for row in all_specs():
-		var act: StringName = row[0]
-		if not InputMap.has_action(act) or InputMap.action_get_events(act).is_empty():
-			missing = true
-			break
-	if not missing:
+	if _cache_ready and InputMap.has_action(&"vs_confirm"):
 		return
+	_ensure_static_meta()
 	var cur := {}
-	for row in all_specs():
+	var missing := false
+	for row in _specs_cache:
 		var act: StringName = row[0]
-		var existing := _read_action_key(act)
+		var has_ev := InputMap.has_action(act) and not InputMap.action_get_events(act).is_empty()
+		if not has_ev:
+			missing = true
+		var existing := _read_action_key(act) if has_ev else KEY_NONE
 		cur[String(act)] = existing if is_bindable_key(existing) else int(row[2])
-	var used := {}
-	for k in cur:
-		used[int(cur[k])] = true
-	for row in all_specs():
-		var act: StringName = row[0]
-		if not InputMap.has_action(act) or InputMap.action_get_events(act).is_empty():
-			_set_action_events(act, int(cur[String(act)]), used)
+	if missing:
+		var used := {}
+		for k in cur:
+			used[int(cur[k])] = true
+		for row in _specs_cache:
+			var act: StringName = row[0]
+			if not InputMap.has_action(act) or InputMap.action_get_events(act).is_empty():
+				_set_action_events(act, int(cur[String(act)]), used)
+	_rebuild_cache(cur)
 
 
 static func apply(raw: Variant = {}) -> Dictionary:
+	_ensure_static_meta()
 	var resolved := resolve_map(raw)
 	var used := {}
 	for k in resolved:
 		used[int(resolved[k])] = true
-	for row in all_specs():
+	for row in _specs_cache:
 		var act: StringName = row[0]
 		_set_action_events(act, int(resolved[String(act)]), used)
+	_rebuild_cache(resolved)
 	return sanitize_overrides(resolved)
 
 
@@ -424,16 +463,17 @@ static func _read_action_key(action: StringName) -> int:
 
 static func current_key(action: StringName) -> int:
 	ensure_defaults()
-	var code := _read_action_key(action)
-	return code if code != KEY_NONE else default_key(action)
+	if _key_by_action.has(action):
+		return int(_key_by_action[action])
+	return default_key(action)
 
 
 static func current_map() -> Dictionary:
 	ensure_defaults()
 	var out := {}
-	for row in all_specs():
+	for row in _specs_cache:
 		var act: StringName = row[0]
-		out[String(act)] = current_key(act)
+		out[String(act)] = int(_key_by_action.get(act, int(row[2])))
 	return out
 
 
@@ -442,7 +482,8 @@ static func current_overrides() -> Dictionary:
 
 
 static func has_custom_bindings() -> bool:
-	return not current_overrides().is_empty()
+	ensure_defaults()
+	return _has_custom
 
 
 static func action_for_key(raw_code: int) -> StringName:
@@ -450,11 +491,7 @@ static func action_for_key(raw_code: int) -> StringName:
 	var code := normalize_key(raw_code)
 	if not is_bindable_key(code):
 		return &""
-	for row in all_specs():
-		var act: StringName = row[0]
-		if current_key(act) == code:
-			return act
-	return &""
+	return _action_by_key.get(code, &"")
 
 
 static func set_binding(action: StringName, raw_code: int) -> Dictionary:
@@ -489,9 +526,10 @@ static func set_binding(action: StringName, raw_code: int) -> Dictionary:
 	var used := {}
 	for k in cur:
 		used[int(cur[k])] = true
-	for row in all_specs():
+	for row in _specs_cache:
 		var act: StringName = row[0]
 		_set_action_events(act, int(cur[String(act)]), used)
+	_rebuild_cache(cur)
 	return {
 		"ok": true,
 		"changed": true,
@@ -514,11 +552,15 @@ static func reset_all() -> Dictionary:
 
 
 static func is_action_default(action: StringName) -> bool:
-	return current_key(action) == default_key(action)
+	ensure_defaults()
+	return int(_key_by_action.get(action, KEY_NONE)) == int(_default_by_action.get(action, KEY_NONE))
 
 
 static func key_label(action: StringName) -> String:
-	return format_key(current_key(action))
+	ensure_defaults()
+	if _key_label_by_action.has(action):
+		return str(_key_label_by_action[action])
+	return format_key(default_key(action))
 
 
 static func keycap_for(action: StringName) -> String:
@@ -526,9 +568,8 @@ static func keycap_for(action: StringName) -> String:
 
 
 static func is_pan_arrow_free(arrow_code: int) -> bool:
-	if arrow_code not in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
-		return false
-	return action_for_key(arrow_code) == &""
+	ensure_defaults()
+	return bool(_arrow_free.get(arrow_code, false))
 
 
 static func match_pressed(e: InputEventKey, candidates: Array) -> StringName:
@@ -559,6 +600,21 @@ static func pan_keys_summary() -> String:
 	if u == KEY_W and l == KEY_A and d == KEY_S and r == KEY_D:
 		return "WASD"
 	return "%s/%s/%s/%s" % [format_key(u), format_key(l), format_key(d), format_key(r)]
+
+
+static func weapon_keys_plain() -> String:
+	var defs := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]
+	var all_def := true
+	for i in WEAPON_ACTIONS.size():
+		if current_key(WEAPON_ACTIONS[i]) != defs[i]:
+			all_def = false
+			break
+	if all_def:
+		return "1 to 6"
+	var parts: PackedStringArray = []
+	for act in WEAPON_ACTIONS:
+		parts.append(key_label(act))
+	return "/".join(parts)
 
 
 static func weapon_keys_bbcode() -> String:

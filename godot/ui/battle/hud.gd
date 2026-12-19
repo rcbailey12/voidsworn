@@ -70,6 +70,7 @@ var _card_info := {}
 var _phase_kind := ""
 var log_panel: PanelContainer
 var log_text: RichTextLabel
+var _log_close_btn: Button = null
 var log_open := false
 var log_enabled := true
 var log_collapsed := false
@@ -512,6 +513,7 @@ func set_command(label: String, ready: bool, available := false, armed := false,
 func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool, objective_rule := "") -> void:
 	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on, objective_rule]
 	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "objective_rule": objective_rule, "end_text": end_text, "end_on": end_on}
+	_sync_log_close_tip()
 	ledger.mark()
 	_round = round_n
 
@@ -819,9 +821,9 @@ func _build_log() -> void:
 	var ht := _label("Battle log", 19, S_TEXT, font_semi)
 	ht.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hh.add_child(ht)
-	var lb := _button("Close", "log")
-	lb.tooltip_text = "Close the full battle log (L)"
-	hh.add_child(lb)
+	_log_close_btn = _button("Close", "log")
+	_sync_log_close_tip()
+	hh.add_child(_log_close_btn)
 	v.add_child(hh)
 	if log_text != null and is_instance_valid(log_text):   # a rebuild keeps the log's text
 		_log_text_style()
@@ -852,10 +854,15 @@ func _log_bar() -> void:
 	sb.mouse_filter = Control.MOUSE_FILTER_STOP if log_open else Control.MOUSE_FILTER_IGNORE
 
 
+func _sync_log_close_tip() -> void:
+	if _log_close_btn != null and is_instance_valid(_log_close_btn):
+		_log_close_btn.tooltip_text = "Close the full battle log (%s)" % KeyBindings.key_label(&"vs_battle_log")
+
+
 # History covers the terrain key, including after a resize or follow mode.
 func _raise_log() -> void:
 	log_panel.move_to_front()
-	for c in [end_block, endcard, menu_block, menu]:
+	for c in [end_block, endcard, menu_block, menu, key_bindings_drawer]:
 		if is_instance_valid(c):
 			c.move_to_front()
 
@@ -866,6 +873,7 @@ func toggle_log() -> void:
 	log_open = not log_open
 	log_panel.visible = _full_log_visible()
 	if log_open:
+		_sync_log_close_tip()
 		_raise_log()
 	_layout_log()
 	_log_bar()
@@ -1907,6 +1915,7 @@ func close_key_bindings() -> void:
 
 
 func _on_kb_changed(overrides: Dictionary) -> void:
+	_sync_log_close_tip()
 	if ledger != null and is_instance_valid(ledger):
 		ledger.mark()
 	if target_card != null and is_instance_valid(target_card) and target_card.is_pinned():
@@ -1917,13 +1926,13 @@ func _on_kb_changed(overrides: Dictionary) -> void:
 
 func _on_kb_closed() -> void:
 	key_bindings_drawer = null
-	if plates_root != null and is_instance_valid(plates_root) and not is_instance_valid(menu):
-		plates_root.visible = true
 	var cb := _kb_on_close
 	_kb_on_close = Callable()
 	_kb_on_changed = Callable()
 	if cb.is_valid():
 		cb.call()
+	if plates_root != null and is_instance_valid(plates_root) and not is_instance_valid(menu) and not is_key_bindings_open():
+		plates_root.visible = true
 
 
 func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:

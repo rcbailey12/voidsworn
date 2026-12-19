@@ -7635,7 +7635,7 @@ func _replay_threat_order(action: Callable, id: String, order_round: int) -> voi
 
 
 func _battle_modal_open() -> bool:
-	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")))
+	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")) or hud.is_key_bindings_open())
 
 
 func _replay_threat_inputs(g: int) -> void:
@@ -7806,7 +7806,7 @@ func _ram_forecast(id: String, short := false) -> String:
 		t += "\n[color=#ff4a4a][b]Warning: the recoil will destroy your own ship (hull %s).[/b][/color]" % Words.hull_text(su["hp"])
 	t += " The ship stops there for the round."
 	if not short:
-		t += "\n[b]Click the target to ram, press X again or press Enter.[/b] Esc cancels. A ram can't be taken back."
+		t += "\n[b]Click the target to ram, press %s again or press %s.[/b] Esc cancels. A ram can't be taken back." % [KeyBindings.key_label(&"vs_ram"), KeyBindings.key_label(&"vs_confirm")]
 	return t
 
 
@@ -7987,6 +7987,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and (warming or hud.get("load_cover") != null):
 		get_viewport().set_input_as_handled()
 		return
+	if is_instance_valid(hud) and hud.is_key_bindings_open():
+		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
 	if kill_hold_until > 0.0 and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
@@ -8015,7 +8017,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		_on_hover(e.position)
 		return
 	if e is InputEventKey and CamRig.is_pan_key(e):
-		# A physical pan key can have Q/E/B on a different layout. Never also issue an order.
+		# Camera continuous actions and free pan arrows own their keys and never also issue a battle order.
 		get_viewport().set_input_as_handled()
 		return
 	if e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo:
@@ -8054,9 +8056,13 @@ func _on_key_event(e: InputEventKey) -> void:
 			hud.toggle_legend()
 			return
 	if ended:
-		# During the victory beat, Esc can still open the menu after closing the overlays.
+		# During the victory beat, Esc can still open the menu after closing the overlays,
+		# and Tactical grid can still toggle (matching board.gd before InputMap routing).
 		if k == KEY_ESCAPE:
 			_open_menu()
+		elif KeyBindings.event_matches(e, &"vs_tactical_grid"):
+			if board != null and board.fills != null and board.fills.visible and BL.current() == "cine" and not ModalFocus.any_open():
+				board.toggle_tactical_grid()
 		return
 	if is_instance_valid(hud.get("ask_panel")):
 		# issue 529: a tree prompt is open; 1 to 3 answer it, nothing else acts until it is answered
@@ -8276,7 +8282,7 @@ func _rotate(d: int) -> void:
 	# Issue 1589 (Codex on PR 1643, run 2): Q/E never send anything to the rules. With a Burn and fire planned the rules
 	# pick its stop and facing, so the ghost stays as it is.
 	if atk != null:
-		hud.toast("Burn and fire picks its own stop and facing. Click a blue hex to plan the move yourself, or Backspace.")
+		hud.toast("Burn and fire picks its own stop and facing. Click a blue hex to plan the move yourself, or %s." % KeyBindings.key_label(&"vs_undo"))
 
 
 # Issue 1589: the rules check turn costs, bow room and whether the activation can continue between steps.
@@ -8319,7 +8325,7 @@ func _order(o: String) -> void:
 func _next_ship(how := "tab") -> void:
 	var act := _active_id()
 	if act != "":
-		hud.toast("The %s has already started its turn: finish it first (Space ends the ship)." % _name(act))
+		hud.toast("The %s has already started its turn: finish it first (%s ends the ship)." % [_name(act), KeyBindings.key_label(&"vs_end_ship")])
 		return
 	var mine := _ready_ships()
 	if mine.is_empty():
@@ -8668,7 +8674,7 @@ func _on_click() -> void:
 				_pinned_uid = uid
 				inspect = uid
 				plog.note("inspects")
-				hud.toast("The %s is mid-turn: finish it first (Space ends the ship)." % _name(act))
+				hud.toast("The %s is mid-turn: finish it first (%s ends the ship)." % [_name(act), KeyBindings.key_label(&"vs_end_ship")])
 			_refresh_ui()
 			return
 		if not _usable(u):
@@ -8787,7 +8793,7 @@ func _target(tid: String) -> void:
 	elif _firing_set(tid, false).is_empty():
 		_report_no_shot(tid)
 	else:
-		hud.toast("Every gun that bears on %s is already aimed. Backspace takes the last pick back." % _name(tid))
+		hud.toast("Every gun that bears on %s is already aimed. %s takes the last pick back." % [_name(tid), KeyBindings.key_label(&"vs_undo")])
 	_refresh_ui()
 	_frame_planning()
 
@@ -9205,7 +9211,7 @@ func _enemy_phase(uid: String) -> void:
 		else:
 			done = mini(done + 1, maxi(total, 1))
 			who = "  ·  [color=#e2d2ff]%s[/color]  ·  ship %d of %d" % [_name(uid), done, total]
-	hud.set_phase("enemy", "[b][color=#c4a4ff]ENEMY TURN[/color][/b]  ·  %s%s  ·  [color=#8d86a0]Enter hurries[/color]" % [fname, who],
+	hud.set_phase("enemy", "[b][color=#c4a4ff]ENEMY TURN[/color][/b]  ·  %s%s  ·  [color=#8d86a0]%s hurries[/color]" % [fname, who, KeyBindings.key_label(&"vs_confirm")],
 		float(done) / maxf(1.0, float(total)), _enemy_actor_info(uid))
 
 
@@ -9302,7 +9308,7 @@ func _cant_fire_reason(t_id: String) -> String:
 	if not in_range:
 		return NO_READY_GUN_IN_RANGE
 	if not in_arc:
-		return "No ready gun points at it. Turn the ship (Q/E) or move."
+		return "No ready gun points at it. Turn the ship (%s/%s) or move." % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
 	return _blocker_text(VU.get(t_id, {}))
 
 
@@ -9391,7 +9397,8 @@ func _tip() -> String:
 		if rl != "":
 			t += "\n" + rl
 		# Issue 3999 (R177): the keys as verbs, the click's real effect first (a first click plans, the second commits).
-		t += "\n[color=#7c8674]%s[/color]" % ("Click or Enter: Confirm · Q/E: Face · Esc: Clear" if hk == plan_k else "Click: Move · Q/E: Face")
+		var turn_pair := "%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
+		t += "\n[color=#7c8674]%s[/color]" % ("Click or %s: Confirm · %s: Face · Esc: Clear" % [KeyBindings.key_label(&"vs_confirm"), turn_pair] if hk == plan_k else "Click: Move · %s: Face" % turn_pair)
 		return t
 	var rest := _hex_tip(hk, s)
 	var relay := _relay_line(hover.x, hover.y)
@@ -9603,7 +9610,8 @@ func _attack_tip(t_id: String) -> String:
 	if n > 0:
 		var action: String = "Click to aim (nothing fires yet)."
 		if _fire_ready(t_id):
-			action = "Click again to fire or press Enter." if _pinned_uid == t_id else "Click to reopen the card or press Enter to fire."
+			var k_fire := KeyBindings.key_label(&"vs_confirm")
+			action = ("Click again to fire or press %s." % k_fire) if _pinned_uid == t_id else ("Click to reopen the card or press %s to fire." % k_fire)
 		t += "[color=#ff8a3a]%s[/color]" % action
 	else:
 		var am = _attack_move(t_id) if aims.is_empty() and int(su.get("moveLeft", 0)) > 0 else null
@@ -9661,7 +9669,7 @@ func _on_action(name: String, arg) -> void:
 				var act := _active_id()
 				if act != "" and act != str(arg):
 					inspect = str(arg)
-					hud.toast("The %s is mid-turn: finish it first (Space ends the ship)." % _name(act))
+					hud.toast("The %s is mid-turn: finish it first (%s ends the ship)." % [_name(act), KeyBindings.key_label(&"vs_end_ship")])
 					_refresh_ui()
 				else:
 					select(arg, "roster")
@@ -9815,7 +9823,7 @@ func _on_action(name: String, arg) -> void:
 			hud.hide_end()
 			_finish(result)
 		"retreat":
-			if can_retreat and _can_act() and hud.menu == null:
+			if can_retreat and _can_act() and hud.menu == null and not hud.is_key_bindings_open():
 				var cost := "Leave this battle?"
 				if in_campaign:
 					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
@@ -10228,11 +10236,12 @@ func _plan_text(id: String) -> Dictionary:
 	if _plan_moves(u):
 		var tn := int(plan.get("t", 0))
 		var turns := (", %d turn%s" % [tn, "" if tn == 1 else "s"]) if tn > 0 else ""
+		var turn_pair := "%s/%s" % [KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")]
 		if int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]):
-			rows.append("[color=#7fc4ff]Turn in place[/color]%s (Q/E turn the ghost)." % turns)
+			rows.append("[color=#7fc4ff]Turn in place[/color]%s (%s turn the ghost)." % [turns, turn_pair])
 			says.append("Turn in place.")
 		else:
-			rows.append("[color=#7fc4ff]Move:[/color] %d movement%s. The ghost shows where it ends and which way it faces (Q/E turn it)." % [int(plan.cost), turns])
+			rows.append("[color=#7fc4ff]Move:[/color] %d movement%s. The ghost shows where it ends and which way it faces (%s turn it)." % [int(plan.cost), turns, turn_pair])
 			says.append("Move %d%s." % [int(plan.cost), turns])
 	for a in aims:
 		var set: Array = a["guns"]
@@ -10465,7 +10474,7 @@ func _command_label() -> String:
 
 # Issue 4042 (audit 3878): the button reads "<Command name> [C]", so the confirm toast names that button, never "Command".
 static func _command_confirm_toast(label: String) -> String:
-	return "Press %s [C] again to give the order." % label
+	return "Press %s [%s] again to give the order." % [label, KeyBindings.key_label(&"vs_command")]
 
 
 static func _command_tip(command: Dictionary) -> String:
@@ -10697,7 +10706,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var arc_name = TBL.get("ARC_NAME", {}).get(str(w["arc"]), str(w["arc"]))
 		var cdv := int(_z0(rw.get("cd")))
 		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
-			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with Q / E to bring it to bear." % [str(arc_name), int(rw["r"])],
+			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with %s / %s to bring it to bear." % [str(arc_name), int(rw["r"]), KeyBindings.key_label(&"vs_turn_left"), KeyBindings.key_label(&"vs_turn_right")],
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})
 	info["weapons"] = ws
 	# #271: the numbers the Up block and the Fire block head show
@@ -11007,7 +11016,7 @@ func _process(dt: float) -> void:
 	game_t += dt
 	if not torp_ft.is_empty():
 		_torp_ft_step(dt)
-	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null))
+	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null and not hud.is_key_bindings_open()))
 	if showcase_ready and not reduce_motion:
 		cam.a += dt * 0.035
 	# issue 1777 (Ship Look V2): the key light's shadow reach follows the zoom, so its cascades spend their texels on the
@@ -11809,12 +11818,27 @@ func _tutorial() -> void:
 # Issue 4042: the card text the player reads. "select" drops its Brace clause for a fleet whose faction cannot Brace;
 # "resolve" names the real Command button ("Fire for effect [C]"), as the button itself reads.
 func _tip_body(t: Array) -> String:
-	if t[0] == "select" and _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
-		return TIP_SELECT_NO_BRACE
-	if t[0] == "resolve":
-		var label := _command_label()
-		if label != "" and label != "Command":
-			return "Your admiral's Command is ready: hover %s [C] to see what it does and what waiting adds. It works once per battle, and you press it twice to confirm." % label
+	var id := str(t[0])
+	match id:
+		"select":
+			var k_tl := KeyBindings.key_label(&"vs_turn_left")
+			var k_tr := KeyBindings.key_label(&"vs_turn_right")
+			var k_confirm := KeyBindings.key_label(&"vs_confirm")
+			if _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
+				return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit." % [k_tl, k_tr, k_confirm]
+			return "Click a blue hex to plan your move, %s or %s to turn, and %s to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing." % [k_tl, k_tr, k_confirm]
+		"target":
+			return "Click an enemy on a red hex to aim, then click it again, use Fire or press %s. Keys %s arm a single gun, and Esc closes the card." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.weapon_keys_plain()]
+		"fired":
+			return "Sides take turns one ship at a time, and the round ends when every ship has acted. Press %s to end this ship early, or %s for the next ship." % [KeyBindings.key_label(&"vs_end_ship"), KeyBindings.key_label(&"vs_next_ship")]
+		"threat":
+			return "Press %s to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower." % KeyBindings.key_label(&"vs_threat_map")
+		"close":
+			return "Up close, press %s to ram an enemy dead ahead or %s to board one next to your ship. Win a boarding and that ship fights for you for the rest of the battle." % [KeyBindings.key_label(&"vs_ram"), KeyBindings.key_label(&"vs_board")]
+		"resolve":
+			var label := _command_label()
+			if label != "" and label != "Command":
+				return "Your admiral's Command is ready: hover %s [%s] to see what it does and what waiting adds. It works once per battle, and you press it twice to confirm." % [label, KeyBindings.key_label(&"vs_command")]
 	return str(t[2])
 
 

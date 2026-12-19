@@ -83,8 +83,7 @@ static func load_and_apply_key_bindings(path: String = PATH) -> Dictionary:
 	return KeyBindings.apply(overrides)
 
 
-static func save_file(path: String, data: Dictionary) -> bool:
-	var text := JSON.stringify(data, "  ")
+static func _replace_file(text: String, path: String) -> bool:
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -100,6 +99,16 @@ static func save_file(path: String, data: Dictionary) -> bool:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		return false
 	return true
+
+
+static func save_file(path: String, data: Dictionary) -> bool:
+	var text := JSON.stringify(data, "  ")
+	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+	if previous == text:
+		return true
+	if read_file(path) is Dictionary and not _replace_file(previous, path + ".bak"):
+		return false
+	return _replace_file(text, path)
 
 
 static func nebula_wake(settings: Dictionary, args: Dictionary = {}) -> bool:

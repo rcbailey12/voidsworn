@@ -494,7 +494,7 @@ func layout() -> void:
 	# Only widen the compact stack when doing so saves a weapon name at the 22 px floor.
 	var label := str(primary.get("label", ""))
 	if deck_collapsed and label.begins_with("Fire the "):
-		var need := _width(label.to_upper(), f_name, ACTION_FS_MIN) + _keycap_width("Enter") + px(ICON_GAP)
+		var need := _width(label.to_upper(), f_name, ACTION_FS_MIN) + _keycap_width(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
 		need += 2.0 * (px(PANEL_PAD) + px(BTN_PAD)) + px(TOGGLE_W) + px(BTN_GAP)
 		if need <= px(H8_1_RIGHT_W):
 			want_right_w = maxf(want_right_w, need)
@@ -673,14 +673,14 @@ func _turn_block(r: Rect2) -> Rect2:
 			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
 			count = "%d / %d to act" % [waiting.size(), live]   # issue 4054 B1: a / b
 			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
-			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
+			tip += "Still to act: %s. %s jumps to the next." % [", ".join(waiting), KeyBindings.key_label(&"vs_next_ship")] if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
 				tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
 	elif enemy_turn():
 		var seg := plain(str(phase.get("text", ""))).split("  %s  " % char(183))
 		if seg.size() > 1:
 			count = seg[2] if seg.size() >= 4 else seg[1]
-			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\nEnter or Space hurries the enemy's turn."
+			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\n%s or %s hurries the enemy's turn." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.key_label(&"vs_end_ship")]
 	if count != "":
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
@@ -1967,7 +1967,7 @@ func _log(right: float, bottom: float, w: float) -> void:
 	if folded and not entries.is_empty():
 		log_tip = str(entries[-1]) + "\n" + log_tip
 	if not log_follow_folded:
-		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " L opens the full history.")
+		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " %s opens the full history." % KeyBindings.key_label(&"vs_battle_log"))
 	blockers.append(log_r)
 
 
