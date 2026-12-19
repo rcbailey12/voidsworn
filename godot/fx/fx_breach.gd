@@ -1160,7 +1160,7 @@ static func _want_split(pa: Vector3, pb: Vector3, ents: Array, tess_min: float, 
 				if maxf(nda, ndb) < cut_lo or minf(nda, ndb) > cut_hi:
 					continue
 				var m: Vector3 = (da + db) * 0.5
-				if l2 <= E.R * E.R * 0.16 and (maxf(nda, ndb) < -E.cut or absf(E.near_edge(m.dot(E.t1), m.dot(E.t2))) > E.R * 0.15):
+				if l2 <= E.R * E.R * 0.16 and absf(E.near_edge(m.dot(E.t1), m.dot(E.t2))) > E.R * 0.15:
 					continue
 			return true
 	return false

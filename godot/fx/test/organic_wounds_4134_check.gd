@@ -61,6 +61,7 @@ func _run() -> void:
 	for fac: String in FACTIONS:
 		_open_interior(fac)
 	_rim_winding_and_area()
+	_curved_thin_eclipse_cut()
 	_shader_gates()
 	_plate_rows()
 	root.remove_child(sroot)
@@ -480,6 +481,78 @@ func _open_interior(fac: String) -> void:
 					break
 			open += int(not blocked)
 	_check(rays >= 8 and open * 2 >= rays, "%s: a look straight in reaches the ship's own rooms (%d of %d rays)" % [fac, open, rays])
+
+
+# Regression check for issue 4134 R3: _want_split must not prematurely reject curved thin-hull boundary edges
+# whose endpoints dip below -E.cut (while still inside the slab [cut_lo, cut_hi]).
+func _curved_thin_eclipse_cut() -> void:
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.1
+	cyl.bottom_radius = 1.1
+	cyl.height = 5.0
+	cyl.radial_segments = 24
+	cyl.rings = 8
+	var mi := MeshInstance3D.new()
+	mi.mesh = cyl
+	var croot := Node3D.new()
+	croot.add_child(mi)
+	root.add_child(croot)
+	var chull := HULL.new()
+	chull.analyse(croot, [mi], 11)
+	chull.authored = true
+	var carr := cyl.get_mesh_arrays()
+	var cbox := cyl.get_aabb()
+	for sd: float in [7.0, 13.0]:
+		var E = BREACH.place_hole(chull, Vector3(0.0, 0.0, 1.1), Vector3(0.0, 0.0, 1.0), 0.55, sd, "eclipse")
+		var cut_lo: float = -maxf(E.cut, E.R * 0.6) - E.R * 0.15
+		# Direct _want_split check: an outline-straddling edge dipped between cut_lo and -E.cut must still split,
+		# while an edge below cut_lo stays rejected.
+		var p0: Vector2 = E.rim[0]
+		var out_dir: Vector2 = E.way_out(p0.x, p0.y)
+		var tan_dir := Vector2(-out_dir.y, out_dir.x)
+		var dip_h: float = lerpf(-E.cut, cut_lo, 0.35)
+		var half_len: float = minf(E.R * 0.18, maxf(E.tess * 1.4, E.R * 0.08))
+		var ea: Vector3 = E.c + E.t1 * (p0.x - tan_dir.x * half_len) + E.t2 * (p0.y - tan_dir.y * half_len) + E.n * dip_h
+		var eb: Vector3 = E.c + E.t1 * (p0.x + tan_dir.x * half_len) + E.t2 * (p0.y + tan_dir.y * half_len) + E.n * dip_h
+		var want_dip: bool = BREACH._want_split(ea, eb, [E], 0.0)
+		var far_h: float = cut_lo - E.R * 0.1
+		var fa: Vector3 = ea + E.n * (far_h - dip_h)
+		var fb: Vector3 = eb + E.n * (far_h - dip_h)
+		var want_far: bool = BREACH._want_split(fa, fb, [E], 0.0)
+		_check(want_dip and not want_far,
+			"eclipse seed %.0f: _want_split keeps curved boundary edge below -E.cut and rejects below cut_lo (dip=%s far=%s)" % [sd, str(want_dip), str(want_far)])
+		# Full compute check on the curved thin hull: removed area > 0 and no uncut skin left inside the curved cut.
+		var out := BREACH.compute({"surfs": [{"arrays": carr, "xf": Transform3D.IDENTITY, "aabb": cbox,
+			"mid": 0, "n": 1, "fmt": 0, "mat": ORMMaterial3D.new(), "interior": false, "authored": true}],
+			"ents": [E], "q": 0.002, "cell": 1.0, "hull": chull, "mesh_on_worker": false})
+		var arr: Array = out["surfs"][0]
+		var V: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var I: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var orig_V: PackedVector3Array = carr[Mesh.ARRAY_VERTEX]
+		var orig_I: PackedInt32Array = carr[Mesh.ARRAY_INDEX]
+		var orig_area := 0.0
+		for t in range(0, orig_I.size(), 3):
+			orig_area += 0.5 * (orig_V[orig_I[t + 1]] - orig_V[orig_I[t]]).cross(orig_V[orig_I[t + 2]] - orig_V[orig_I[t]]).length()
+		var after_area := 0.0
+		var uncut := 0
+		for t in range(0, I.size(), 3):
+			var a := V[I[t]]
+			var b := V[I[t + 1]]
+			var c := V[I[t + 2]]
+			var cr := (b - a).cross(c - a)
+			var area := 0.5 * cr.length()
+			after_area += area
+			if area < 1e-8:
+				continue
+			var d: Vector3 = (a + b + c) / 3.0 - E.c
+			var h: float = d.dot(E.n)
+			if h > -E.cut and h < E.R * 0.45 and E.edge(d.dot(E.t1), d.dot(E.t2)) < -E.R * 0.15:
+				uncut += 1
+		var removed_area := orig_area - after_area
+		_check(removed_area > 0.25 and uncut == 0,
+			"eclipse seed %.0f: curved thin hull removes full cut area with zero uncut interior skin (removed=%.4f uncut=%d)" % [sd, removed_area, uncut])
+	root.remove_child(croot)
+	croot.free()
 
 
 func _plate_rows() -> void:
