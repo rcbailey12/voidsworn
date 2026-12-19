@@ -4,6 +4,7 @@ extends RefCounted
 # globals. HDR colours above 1 feed the map's glow (bloom).
 
 const HS_SHARED := preload("res://world/sky/hollow_sun_shader.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 
 static func map_sky() -> String:
 	# Issue 2662: map_sun_dir, map_saturation, map_heat and map_star_void are native uniforms on world_sky.gd SKY.
@@ -289,6 +290,7 @@ render_mode shadows_disabled;
 """ + NOISE + """
 uniform vec3 tint : source_color = vec3(0.18, 0.17, 0.16);
 uniform float metal = 0.1;
+uniform float rough_floor = 0.34;
 uniform float ember = 0.0;
 uniform vec3 sun_pos = vec3(0.0);
 uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
@@ -308,7 +310,7 @@ void fragment() {
 	float n = mfbm(lp * 3.0, 4);
 	float g = mfbm(lp * 9.5 + 2.7, 3);
 	ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);
-	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, 0.34, 0.96);
+	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, rough_floor, 0.96);
 	METALLIC = metal * (0.65 + 0.35 * g);
 	SPECULAR = mix(0.14, 0.36, metal);
 	AO = mix(0.32, 0.78, n);
@@ -715,27 +717,21 @@ void fragment() {
 """
 
 # Broken map wrecks reuse the plated hull shader (and sample real ship albedo textures when present),
-# carrying warm directional Hollow Sun Fresnel rim lighting on cold dead steel (zero lit windows, zero embers),
-# and when split, clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space
+# with no light of their own: no lit windows, no embers and no glowing sun edge (issue 4136: the orange rim made every dead
+# hull look lit and hid its faction's paint). It ends on the shared cold wreck rule (render/dead_wreck.gd), added here so the
+# prebuilt shader bank holds the finished text.
+# When split they are clipped along an asymmetric jagged oblique fracture plane in the hull's own normalized space
 # so each torn section can drift, roll, pitch and yaw independently without looking evenly sliced in half.
 static func dead_hull(split: bool) -> String:
 	var code := HULL.replace("\r\n", "\n")
 	var old_vert := "varying vec3 lp;\nvarying vec3 ln;\nvoid vertex() { lp = VERTEX; ln = NORMAL; }"
 	var new_vert := """uniform sampler2D hull_albedo : source_color, filter_linear_mipmap, repeat_enable;
 uniform float has_tex = 0.0;
-uniform vec3 sun_pos = vec3(0.0);
-uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
-uniform float rim_strength = 0.0;
 varying vec3 lp;
 varying vec3 ln;
-varying vec3 wp;
-varying vec3 wn;
 void vertex() {
 	lp = VERTEX;
 	ln = NORMAL;
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 wn_raw = MODEL_NORMAL_MATRIX * NORMAL;
-	wn = dot(wn_raw, wn_raw) > 1e-8 ? normalize(wn_raw) : vec3(0.0, 1.0, 0.0);
 }""".replace("\r\n", "\n")
 	code = code.replace(old_vert, new_vert)
 	if split:
@@ -792,18 +788,8 @@ void fragment() {
 		ROUGHNESS = 0.96;
 	}
 """
-	var new_emit := (back_block + """	vec3 nw = (dot(wn, wn) > 1e-8 ? normalize(wn) : vec3(0.0, 1.0, 0.0)) * (FRONT_FACING ? 1.0 : -1.0);
-	vec3 v_raw = CAMERA_POSITION_WORLD - wp;
-	vec3 vw = dot(v_raw, v_raw) > 1e-8 ? normalize(v_raw) : vec3(0.0, 0.0, 1.0);
-	vec3 l_raw = sun_pos - wp;
-	vec3 lw = dot(l_raw, l_raw) > 1e-6 ? normalize(l_raw) : vec3(1.0, 0.0, 0.0);
-	float ndv = clamp(dot(nw, vw), 0.0, 1.0);
-	float fr = pow(max(1.0 - ndv, 0.0), 2.4);
-	float sun_arc = smoothstep(-0.24, 0.46, dot(nw, lw));
-	float sun_rim = fr * (sun_arc * 0.90 + 0.10) * (FRONT_FACING ? 1.0 : 0.25);
-	EMISSION = rim_col * sun_rim * rim_strength;""").replace("\r\n", "\n")
-	code = code.replace(old_emit, new_emit)
-	return code.replace("\r\n", "\n")
+	code = code.replace(old_emit, back_block.replace("\r\n", "\n"))
+	return DEAD.cold_code(code.replace("\r\n", "\n"))
 
 # Issue 3114 Run 2/3: unshaded Hollow-Sun-grounded surface for the contested world landmark.
 # Patches PLANET to give a crisp sunlit crescent facing sun_pos, warm twilight terminator scatter,

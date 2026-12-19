@@ -3,8 +3,8 @@ extends SceneTree
 # 1. Jump Gate 3D landmark & exit stop marker on Sectors I and II (sector < 3) ONLY; absent on Sector III (Hollow Sun finale).
 #    - Custom faceted ArrayMesh via SurfaceTool (zero PrimitiveMesh, zero procedural noise volumetric shaders).
 #    - Clears boss hull and Hollow Sun disc; boss stop click/pick hit test remains unobstructed across Sectors 1, 2, 3.
-# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold faction materials (zero orange embers) AND carry
-#    warm amber-gold Hollow Sun directional rim lighting (sun_pos, rim_col, rim_strength) plus CRLF-safe shader output.
+# 2. Old Battlefield ("boneyard") wrecks & scraps keep cold faction materials (zero orange embers) with no glowing sun rim
+#    (issue 4136, note 002) and the shared dead wreck finish, plus CRLF-safe shader output.
 # 3. Asteroid Frontier ("frontier") breaks up the linear fence row into asymmetric multi-tier pockets, hero monoliths,
 #    sweeping pebble drift (wide scale contrast, 2D XZ + Y non-collinearity, varied rock meshes/orientations/aspects),
 #    dark mineral ROCK_HI quality, and zero repeating linear row of wrecks or mining rigs.
@@ -22,6 +22,7 @@ const HT := preload("res://render/hull_table.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const LIVING := preload("res://world/world_living.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const FIXTURE_DIR := "user://check_3633_fixture"
@@ -186,8 +187,24 @@ func _validate_array_mesh(mesh: Mesh, label: String) -> bool:
 	return ok
 
 
-func _is_warm_amber(c: Color) -> bool:
-	return c.r >= 0.85 and c.g >= 0.50 and c.g <= 0.85 and c.b >= 0.15 and c.b <= 0.55 and c.r > c.g and c.g > c.b
+# Issue 4136: a dead map hull carries the shared cold wreck rule in its shader, which never writes any light.
+func _is_cold(m: ShaderMaterial, fac: String, ceiling: float) -> bool:
+	if not DEAD.is_dead_material(m) or m.shader == null:
+		return false
+	var code := m.shader.code
+	var limits: Vector4 = m.get_shader_parameter(DEAD.LIMITS)
+	return code.contains(DEAD.LIMITS) and not code.contains("EMISSION") \
+		and is_equal_approx(limits.z, DEAD.metallic_cap(fac)) and limits.y <= ceiling + 1e-6
+
+
+# A dead scrap keeps the plain rock shader (so the prebuilt shader bank has it) and is cold through its settings alone.
+func _is_cold_scrap(m: ShaderMaterial, fac: String) -> bool:
+	if not DEAD.is_dead_material(m) or m.shader != ShaderKeep.of(MapSH.ROCK):
+		return false
+	var metal := 0.0 if fac in ["chorus", "glasswrights"] else Map3D.COLD_ROCK_METAL
+	return m.get_shader_parameter("metal") == metal and m.get_shader_parameter("ember") == 0.0 \
+		and m.get_shader_parameter("rim_strength") == 0.0 \
+		and DEAD.linear_luma(m.get_shader_parameter("tint")) * Map3D.ROCK_PEAK <= DEAD.SCRAP_BAND.y + 1e-4
 
 
 func _check_jump_gates() -> void:
@@ -321,24 +338,21 @@ func _check_grave_materials(landmark: Node3D, sector_fac: String) -> void:
 				if mi.get_parent() == body:
 					chunks += 1
 					var chunk := mi.material_override as ShaderMaterial
-					ok = ok and kit.has(mi.mesh) and chunk != null and chunk.get_shader_parameter("ember") == 0.0 \
-						and chunk.get_shader_parameter("metal") == (0.0 if nonmetal else (0.74 if split else 0.72))
+					ok = ok and kit.has(mi.mesh) and chunk != null and _is_cold_scrap(chunk, fac)
 					continue
 				if not mi.visible or mi.mesh == null:
 					continue
 				for surface in mi.mesh.get_surface_count():
 					hulls += 1
 					var hull := mi.get_active_material(surface) as ShaderMaterial
-					# Hull shaders have no ember channel. Only the sun rim can emit.
+					# Hull shaders have no ember channel and, since issue 4136, no sun rim.
 					ok = ok and hull != null and hull.get_shader_parameter("metal") == (0.0 if nonmetal else 0.30) \
 						and hull.get_shader_parameter("windows") == 0.0 and not hull.shader.code.contains("ember") \
-						and hull.shader.code.contains("EMISSION = rim_col * sun_rim * rim_strength;")
+						and not hull.shader.code.contains("rim_strength") and _is_cold(hull, fac, DEAD.hulk_band(fac).y)
 			for batch in field.get_children():
 				if batch is MultiMeshInstance3D:
 					var scrap := batch.material_override as ShaderMaterial
-					var metal := 0.72 if scraps % 2 == 0 else 0.78
-					ok = ok and kit.has(batch.multimesh.mesh) and scrap != null and scrap.get_shader_parameter("ember") == 0.0 \
-						and scrap.get_shader_parameter("metal") == (0.0 if nonmetal else metal)
+					ok = ok and kit.has(batch.multimesh.mesh) and scrap != null and _is_cold_scrap(scrap, fac)
 					scraps += 1
 			_check(ok and hulls > 0 and chunks > 0 and scraps > 0,
 				"%s %s uses cold faction materials on %d surfaces, %d chunks and %d scrap batches" % [
@@ -380,7 +394,7 @@ func _check_scrap_batches(system: System) -> void:
 	_check(seen.size() == kit.size(), "small fields rotate through all six meshes")
 
 
-func _check_boneyard_warm_rim(fx: Dictionary) -> void:
+func _check_boneyard_cold_wrecks(fx: Dictionary) -> void:
 	var system := System.new()
 	system.rng = RandomNumberGenerator.new()
 	_check_scrap_batches(system)
@@ -394,7 +408,7 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		"faction scrap preserves scatter draws and missing factions fall back to the authored kit")
 	field.free()
 
-	# 1. CRLF-safe shader output + warm Hollow Sun rim lighting terms on BOTH intact and split dead_hull + ROCK.
+	# 1. CRLF-safe shader output, no glowing sun rim on either dead_hull (issue 4136); ROCK keeps its rim for live scenery.
 	var sh_src := FileAccess.get_file_as_string("res://ui/campaign/map3d_shaders.gd")
 	var crlf_src := sh_src.replace("\r\n", "\n").replace("\n", "\r\n")
 	var crlf_script := GDScript.new()
@@ -408,21 +422,20 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		and crlf_src.contains("\r\n")
 		and not crlf_intact.contains("\r") and not crlf_split.contains("\r")
 		and crlf_intact == dh_intact and crlf_split == dh_split
-		and dh_intact.contains("sun_pos") and dh_intact.contains("rim_col") and dh_intact.contains("rim_strength")
-		and dh_intact.contains("sun_arc") and dh_intact.contains("sun_rim")
+		and not dh_intact.contains("rim_col") and not dh_intact.contains("rim_strength") and not dh_intact.contains("sun_rim")
+		and not dh_intact.contains("EMISSION") and dh_intact.contains(DEAD.LIMITS)
 		and not dh_intact.contains("win_col * wmask")
-		and dh_split.contains("sun_pos") and dh_split.contains("rim_col") and dh_split.contains("rim_strength")
-		and dh_split.contains("sun_arc") and dh_split.contains("sun_rim")
+		and not dh_split.contains("rim_col") and not dh_split.contains("rim_strength") and not dh_split.contains("sun_rim")
+		and not dh_split.contains("EMISSION") and dh_split.contains(DEAD.LIMITS)
 		and not dh_split.contains("hot_lip") and not dh_split.contains("ember_gain")
 		and MapSH.ROCK.contains("sun_pos") and MapSH.ROCK.contains("rim_col") and MapSH.ROCK.contains("rim_strength")
 		and MapSH.ROCK.contains("sun_rim"),
-		"dead_hull(false/true) and ROCK shaders include warm Hollow Sun rim terms and CRLF-safe LF output")
+		"dead_hull(false/true) emit nothing, ROCK keeps its scenery rim, and the shader output stays CRLF-safe LF")
 	_check(MapSH.ROCK.contains("transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL")
 		and not MapSH.ROCK.contains("MODEL_NORMAL_MATRIX")
 		and not MapSH.ROCK.contains("MODEL_MATRIX * vec4(NORMAL")
-		and dh_intact.contains("MODEL_NORMAL_MATRIX") and not dh_intact.contains("MODEL_MATRIX * vec4(NORMAL")
-		and dh_split.contains("MODEL_NORMAL_MATRIX") and not dh_split.contains("MODEL_MATRIX * vec4(NORMAL"),
-		"ROCK uses explicit transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL for MultiMesh instances and dead_hull uses MODEL_NORMAL_MATRIX")
+		and not dh_intact.contains("MODEL_MATRIX * vec4(NORMAL") and not dh_split.contains("MODEL_MATRIX * vec4(NORMAL"),
+		"ROCK uses explicit transpose(inverse(mat3(MODEL_MATRIX))) * NORMAL for MultiMesh instances and dead_hull never does it by hand")
 	# Programmatically verify inverse-transpose normal accuracy on a non-uniformly scaled MultiMesh scrap instance
 	# matching map3d_system.gd:456-458 (basis.scaled(aspect * sc)): 0 deg error vs ~35 deg error from raw basis.
 	var scrap_rot := Basis.from_euler(Vector3(0.45, 1.10, -0.62))
@@ -453,7 +466,7 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		"Non-uniformly scaled MultiMesh scrap normal matches exact inverse-transpose (inv_t_err=%.4f deg, raw_basis_err=%.2f deg)" % [
 			inv_t_err_deg, raw_err_deg])
 
-	# 2. Live boneyard on Sectors 1 and 2: cold wrecks and warm directional Hollow Sun rim parameters.
+	# 2. Live boneyard on Sectors 1 and 2: cold wrecks, no glowing rim, and an almost white edge light on the scenery layer.
 	for sector: int in [1, 2]:
 		var sector_fac := "chorus" if sector == 1 else "glasswrights"
 		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, sector_fac)
@@ -465,9 +478,9 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		var landmark: Node3D = chart.region_scenery.get_node("Landmark")
 		_check_grave_materials(landmark, sector_fac)
 		var hull_mats_checked := 0
-		var hull_rim_ok := true
+		var hull_cold := true
 		var scrap_mats_checked := 0
-		var scrap_cold_and_rimmed := true
+		var scrap_cold := true
 		var prim_hits := 0
 		for mi_n in landmark.find_children("*", "MeshInstance3D", true, false):
 			var mi := mi_n as MeshInstance3D
@@ -480,23 +493,16 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 				var sm := ov as ShaderMaterial
 				if sm.shader != null and sm.shader.code.contains("smoulder"):
 					scrap_mats_checked += 1
-					var emb := float(sm.get_shader_parameter("ember"))
-					var rk := float(sm.get_shader_parameter("rim_strength"))
-					var rc: Color = sm.get_shader_parameter("rim_col")
-					var sp: Vector3 = sm.get_shader_parameter("sun_pos")
-					if not is_zero_approx(emb) or rk < 0.50 or not _is_warm_amber(rc) or not sp.is_equal_approx(chart.sys.sun_pos):
-						scrap_cold_and_rimmed = false
+					if not is_zero_approx(float(sm.get_shader_parameter("ember"))) or not DEAD.is_dead(mi) \
+							or not is_zero_approx(float(sm.get_shader_parameter("rim_strength") if sm.get_shader_parameter("rim_strength") != null else 0.0)):
+						scrap_cold = false
 			for s in mi.mesh.get_surface_count():
 				var sov := mi.get_surface_override_material(s)
 				if sov is ShaderMaterial:
 					var hsm := sov as ShaderMaterial
 					hull_mats_checked += 1
-					var rk_h := float(hsm.get_shader_parameter("rim_strength"))
-					var rc_h: Color = hsm.get_shader_parameter("rim_col")
-					var sp_h: Vector3 = hsm.get_shader_parameter("sun_pos")
-					var win_h := float(hsm.get_shader_parameter("windows"))
-					if rk_h < 0.60 or not _is_warm_amber(rc_h) or not sp_h.is_equal_approx(chart.sys.sun_pos) or not is_zero_approx(win_h):
-						hull_rim_ok = false
+					if not is_zero_approx(float(hsm.get_shader_parameter("windows"))) or not DEAD.is_dead(mi) or hsm.shader.code.contains("rim_col"):
+						hull_cold = false
 		for mm_n in landmark.find_children("*", "MultiMeshInstance3D", true, false):
 			var mmi := mm_n as MultiMeshInstance3D
 			if mmi.multimesh != null and mmi.multimesh.mesh is PrimitiveMesh:
@@ -504,18 +510,15 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 			var msm := mmi.material_override as ShaderMaterial
 			if msm != null:
 				scrap_mats_checked += 1
-				var emb_m := float(msm.get_shader_parameter("ember"))
-				var rk_m := float(msm.get_shader_parameter("rim_strength"))
-				var rc_m: Color = msm.get_shader_parameter("rim_col")
-				var sp_m: Vector3 = msm.get_shader_parameter("sun_pos")
-				if not is_zero_approx(emb_m) or rk_m < 0.50 or not _is_warm_amber(rc_m) or not sp_m.is_equal_approx(chart.sys.sun_pos):
-					scrap_cold_and_rimmed = false
+				if not is_zero_approx(float(msm.get_shader_parameter("ember"))) or not is_zero_approx(float(msm.get_shader_parameter("rim_strength"))) \
+						or not DEAD.is_dead(mmi):
+					scrap_cold = false
 		var sun_rim_dir_light := landmark.get_node_or_null("BoneyardSunRim") as DirectionalLight3D
 		var light_ok := sun_rim_dir_light != null \
 			and sun_rim_dir_light.light_cull_mask == Map3D.LAYER_SCENERY \
-			and _is_warm_amber(sun_rim_dir_light.light_color)
-		_check(hull_mats_checked >= 9 and hull_rim_ok and scrap_mats_checked >= 10 and scrap_cold_and_rimmed and light_ok and prim_hits == 0,
-			"Boneyard S%d keeps ember==0.0 with warm Hollow Sun rim on %d hull surfaces and %d scrap batches (prim=%d)" % [
+			and minf(sun_rim_dir_light.light_color.g, sun_rim_dir_light.light_color.b) >= 0.8 * sun_rim_dir_light.light_color.r
+		_check(hull_mats_checked >= 9 and hull_cold and scrap_mats_checked >= 10 and scrap_cold and light_ok and prim_hits == 0,
+			"Boneyard S%d keeps %d hull surfaces and %d scrap batches cold with no orange rim (prim=%d)" % [
 				sector, hull_mats_checked, scrap_mats_checked, prim_hits])
 		ui.queue_free()
 		await process_frame
@@ -1109,7 +1112,7 @@ func _run() -> void:
 	_use_manifest(str(fx["manifest"]))
 	_check_map_performance()
 	await _check_jump_gates()
-	await _check_boneyard_warm_rim(fx)
+	await _check_boneyard_cold_wrecks(fx)
 	await _check_frontier_breakup()
 
 	OS.remove_logger(logger)

@@ -256,8 +256,8 @@ func _hulk_checks() -> void:
 			local += 1
 	# 70 percent local plus their share (4 of 8 hulls) of the 30 percent ambient draw: about 85 percent
 	_report(local > n * 0.75 and local < n * 0.95, "a Chorus and Glasswright battle draws their hulks %d of %d times" % [local, n])
-	# Wave 0 on Sheet M (Nov 23): dead metal loses its polish and keeps at most DEAD_METAL_DIM of its paint (darker only,
-	# inside R425); dead glass keeps its gloss with a softer glint; Eclipse obsidian and Chorus chitin are untouched by it
+	# Wave 0 on Sheet M (Nov 23): dead metal keeps at most DEAD_METAL_DIM of its paint (darker only, inside R425). Issue 4136
+	# (Ryan's pick 2 = A): all six factions now share one matte finish, so glass and obsidian lose their gloss too.
 	var metal := StandardMaterial3D.new()
 	metal.albedo_color = Color(0.8, 0.8, 0.82)
 	metal.metallic = 0.8
@@ -265,7 +265,7 @@ func _hulk_checks() -> void:
 	var dull := true
 	for fac in ["meridian", "sunward", "hullbreakers"]:
 		var d := PROPS.derelict(metal, fac)
-		dull = dull and d.metallic <= 0.4 + 1e-5 and d.metallic_specular <= PROPS.DEAD_SPECULAR + 1e-5
+		dull = dull and _matte(d, fac)
 		dull = dull and PROPS.effective_luma(Color.WHITE, d.albedo_color) <= PROPS.effective_luma(Color.WHITE, metal.albedo_color * PROPS.DEAD_METAL_DIM) + 1e-5
 	var gl := StandardMaterial3D.new()
 	gl.albedo_color = Color(0.5, 0.8, 0.9)
@@ -273,9 +273,8 @@ func _hulk_checks() -> void:
 	var dg := PROPS.derelict(gl, "glasswrights")
 	var de := PROPS.derelict(metal, "eclipse")
 	var dc := PROPS.derelict(metal, "chorus")
-	_report(dull and is_equal_approx(dg.roughness, 0.1) and dg.metallic_specular < gl.metallic_specular
-		and is_equal_approx(de.metallic, metal.metallic) and is_equal_approx(dc.metallic_specular, metal.metallic_specular),
-		"dead metal hulks are dull and at most %.0f%% of their paint; dead glass keeps its gloss, softer glint" % (PROPS.DEAD_METAL_DIM * 100.0))
+	_report(dull and _matte(dg, "glasswrights") and _matte(de, "eclipse") and _matte(dc, "chorus"),
+		"dead metal hulks keep at most %.0f%% of their paint; glass, obsidian and chitin wrecks are as matte as metal ones" % (PROPS.DEAD_METAL_DIM * 100.0))
 	# Fable on PR 1772 (7c734f53): a ship that dies leaves its own faction's hulk; the scorch layer keeps the hull's relief
 	var own_ok := true
 	for fac in PROPS.HULKS:
@@ -293,9 +292,9 @@ func _hulk_checks() -> void:
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.emission_enabled = true
 	var g := PROPS.derelict(glass, "glasswrights")
-	_report(is_equal_approx(g.albedo_color.a, 0.6) and g.albedo_color.b > g.albedo_color.r and is_equal_approx(g.roughness, 0.1)
+	_report(is_equal_approx(g.albedo_color.a, 0.6) and g.albedo_color.b > g.albedo_color.r and _matte(g, "glasswrights")
 		and g.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and not g.emission_enabled,
-		"a dead Glasswright keeps its glass hue, clarity and gloss, lights out")
+		"a dead Glasswright keeps its glass hue and clarity, matte, lights out")
 	var chitin := StandardMaterial3D.new()
 	chitin.albedo_color = Color(0.6, 0.3, 0.35)
 	chitin.roughness = 0.5
@@ -323,7 +322,7 @@ func _hulk_checks() -> void:
 		lo = mini(lo, per[f])
 		hi = maxi(hi, per[f])
 	_report(per.size() == 6 and lo > 6000 * 0.12 and hi < 6000 * 0.22, "an ambient draw gives each faction about a sixth: %s" % str(per))
-	# an Eclipse hulk is dark violet obsidian whatever its paint (Ryan, Nov 22: Astra's cleanup item 4), glossy, not brown
+	# an Eclipse hulk is dark violet obsidian whatever its paint (Ryan, Nov 22: Astra's cleanup item 4), not brown
 	var warm := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 	warm.fill(Color(0.55, 0.42, 0.3))
 	var ecl_src := StandardMaterial3D.new()
@@ -333,8 +332,8 @@ func _hulk_checks() -> void:
 	var ee := PROPS.texture_mean(ecl_src) * ecl.albedo_color
 	var ey := PROPS.effective_luma(PROPS.texture_mean(ecl_src), ecl.albedo_color)
 	_report(ee.b > ee.r and ee.r > ee.g and ey <= PROPS.HULK_BAND.y + 1e-3 and ey >= PROPS.HULK_BAND.x - 1e-3
-		and ecl.roughness <= 0.3 + 1e-4 and not ecl.emission_enabled,
-		"an Eclipse hulk over warm paint lands on dark violet obsidian %s (%.3f linear), glossy" % [str(ee), ey])
+		and _matte(ecl, "eclipse") and not ecl.emission_enabled,
+		"an Eclipse hulk over warm paint lands on dark violet obsidian %s (%.3f linear), matte" % [str(ee), ey])
 	# a textured pale glass hull stays in the dull band once its texture is counted (Fable on PR 1772, H9)
 	var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.95, 0.97, 1.0))
@@ -429,8 +428,8 @@ func _hulk_checks() -> void:
 	_report(held.get_ref() == null, "a burnt copy is freed with the last hulk wearing it, not held by the cache")
 	var wet := StandardMaterial3D.new()
 	wet.roughness = 0.2
-	_report(PROPS.derelict(wet, "chorus").roughness >= 0.85 - 1e-4 and PROPS.derelict(wet, "glasswrights").roughness <= 0.2 + 1e-4,
-		"a Chorus hulk is dry matte chitin; Glasswright glass keeps its gloss")
+	_report(_matte(PROPS.derelict(wet, "chorus"), "chorus") and _matte(PROPS.derelict(wet, "glasswrights"), "glasswrights"),
+		"a wet Chorus hull and a glossy Glasswright one both die dry and matte")
 	# R423 (Ryan, Nov 23): Chorus hulks alone sit below the band 3 floor, about 0.025; Eclipse obsidian stays as it was
 	var tan := StandardMaterial3D.new()
 	tan.albedo_color = Color(0.7, 0.55, 0.4)
@@ -470,6 +469,12 @@ func _hulk_checks() -> void:
 			if dead2 > maxf(live2 * PROPS.DEAD_DIM, PROPS.HULK_BAND.x) + 1e-4:
 				tex_off.append("%s %.2f: live %.4f dead %.4f" % [fac, v, live2, dead2])
 	_report(tex_off.is_empty(), "textured hulks measured in linear space are never above dimmed paint (R425): %s" % str(tex_off))
+
+
+# The one cold wreck finish (render/dead_wreck.gd, issue 4136).
+func _matte(m: BaseMaterial3D, fac: String) -> bool:
+	return m.roughness >= 0.80 and m.roughness_texture == null and m.metallic_specular <= 0.20 + 1e-5 \
+		and m.metallic <= (0.0 if fac in ["chorus", "glasswrights"] else 0.25) + 1e-5
 
 
 func _board(terrain: Dictionary, holes: Array, units: Array, map: Dictionary, radius: int, seed := 7) -> Node3D:

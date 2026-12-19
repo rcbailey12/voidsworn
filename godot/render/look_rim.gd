@@ -12,13 +12,14 @@ extends DirectionalLight3D
 #
 # What it lights: only surfaces on render layer LOOK.RIM_LAYER. This node puts every hull surface on that layer when it
 # enters the scene: a surface whose material came from LOOK.hull (meta "look_hull"), or a damaged or dying hull material
-# made from one (meta "fx_hull_source"). Rocks, the planet, the board and every effect keep their light as before (the
-# effects are unshaded and never see lights anyway). No shadows, no new shader: a directional light is a uniform in the
-# shaders the scene already has.
+# made from one (meta "fx_hull_source"). A wreck (render/dead_wreck.gd) is the exception and takes neither rim. Rocks, the
+# planet, the board and every effect keep their light as before (the effects are unshaded and never see lights anyway). No
+# shadows, no new shader: a directional light is a uniform in the shaders the scene already has.
 
 const LOOK := preload("res://render/look.gd")
 const MESH_WATCH := preload("res://render/mesh_watch.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 
 var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
@@ -131,6 +132,9 @@ func _mark(n) -> void:
 	if not is_instance_valid(n) or not (n is GeometryInstance3D):
 		return
 	var g := n as GeometryInstance3D
+	if DEAD.is_dead(g):
+		_mark_dead(g)
+		return
 	if STAGE_IN.visible_layers(g) & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER):
 		return
 	if _is_hull(g):
@@ -148,6 +152,23 @@ func _mark(n) -> void:
 		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims; so do
 		# the board's derelict hulks and wreck pieces (Neon r1 blocker 1: they crushed to pure black under the grazing key)
 		STAGE_IN.add_visible_layer(g, LOOK.FRONT_LAYER)
+
+
+# Issue 4136: a wreck takes the front fill and never a rim light, whatever its material was copied from. This runs before
+# the two early returns in _mark: a wreck already on a rim layer has to leave it, and Glasswright glass ("look_rim_none")
+# used to miss the front fill too. The mesh watcher covers the whole tree, so a wreck in another world (the campaign map
+# draws in its own, on its own layers) is left alone.
+func _mark_dead(g: GeometryInstance3D) -> void:
+	if g.is_inside_tree() and is_inside_tree() and g.get_world_3d() != get_world_3d():
+		return
+	var now := STAGE_IN.visible_layers(g)
+	var want := (now & ~(LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)) | LOOK.FRONT_LAYER
+	if want == now:
+		return
+	if g.has_meta(STAGE_IN.META) and g.layers == STAGE_IN.BIT:
+		g.set_meta(STAGE_IN.META, want)   # still waiting for its first draw: StageIn gives these layers back
+	else:
+		g.layers = want
 
 
 # The metas that mark a solid board prop: station_T2, a hole's one station or hulk (blocker_visuals.gd one_piece), a hulk
