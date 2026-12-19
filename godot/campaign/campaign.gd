@@ -6,6 +6,7 @@ const CaptainData = preload("res://rules/captain_data.gd")
 const SaveRename = preload("res://campaign/save_rename.gd")   # R589, R590: the Wave 3 Hunter key and faction id renames for old saves
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: game ids here; portrait and arc ids keep the old stems
 const HullAvailability = preload("res://rules/hull_availability.gd")
+const Words = preload("res://rules/words.gd")   # issue 4093: hull_text and ship_with_article live there; the forwards below keep every caller
 # Voidsworn campaign (G3): the rules of a run and its screen flow, a GDScript port of the browser game's core.js (run parts),
 # campaign_run.js, campaign_meta.js and campaign3d.js (the root game files). Same names, same order, same maths as the JS.
 #
@@ -188,14 +189,8 @@ func numstr(n) -> String: # a JS number as the browser prints it in text
 	var f = float(n)
 	if f == floor(f) and absf(f) < 1e15: return str(int(f))
 	return str(f)
-static func hull_text(n) -> String: # a hull figure as a whole number, rounded up so a live ship never reads 0 (issue 932)
-	var f = float(n)
-	if f <= 0.0: return "0"
-	return str(int(ceil(f)))
-static func ship_with_article(ship_name: String, sentence_start := false) -> String:
-	if ship_name.begins_with("MDV ") or ship_name.begins_with("HNS "): return ship_name
-	if ship_name.to_lower().begins_with("the "): return ("The " if sentence_start else "the ") + ship_name.substr(4)
-	return ("The " if sentence_start else "the ") + ship_name
+static func hull_text(n) -> String: return Words.hull_text(n)   # issue 4093: rules/words.gd owns it (issue 932)
+static func ship_with_article(ship_name: String, sentence_start := false) -> String: return Words.ship_with_article(ship_name, sentence_start)
 static func ship_bare(ship_name: String) -> String: # after "a fresh": no article, and a leading "The" dropped (issue 1551)
 	return ship_name.substr(4) if ship_name.to_lower().begins_with("the ") else ship_name
 func toast(msg: String) -> void: toasts.append(msg)

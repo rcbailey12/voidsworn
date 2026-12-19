@@ -791,6 +791,11 @@ func _i_threat_both(only_id = null) -> Dictionary:
 	return {"dmg": c["dmg"].duplicate(), "n": c["n"].duplicate(), "attackers": c["attackers"].duplicate(true)}
 # preview_fire_at(id, wi, target_id, state): preview_fire as the ship would stand at one of compute_reach's states (the
 # planned hex): hit %, expected shield and hull damage, the facing hit, and whether the gun bears from there. Read-only.
+# Issue 4093: also this gun's planned-shot geometry, so the battle scene never redoes the rules' targeting maths: range
+# (hexes from the planned hex), inRange, inArc (its own arc or a chaser arc), blocked (the sight line crosses a blocker,
+# the outline line_blockers draws) and reject, the first of "range", "arc" or "blocked" that fails ("" when all pass).
+# quad and rear stay the shield side struck and whether that is its rear arc (forecast_at gives them without a gun).
+# Never changes the battle and never draws a random number.
 func preview_fire_at(id: String, wi: int, target_id: String, state: Dictionary) -> Dictionary:
 	_enter()
 	var r = _i_preview_fire_at(id, wi, target_id, state); _leave(false); return r
@@ -799,7 +804,26 @@ func _i_preview_fire_at(id: String, wi: int, target_id: String, state: Dictionar
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var v = R.stateView(u, state); var w = u["weapons"][wi]
 	var e = R.expectedVs(v, w, t)
-	return {"hit": R.hitChance(v, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "bears": R.inReach(v, w, t) and R.weaponReady(w)}
+	var d = R.hdist(v, t)
+	var in_range: bool = d >= 1 and d <= w["r"]
+	var in_arc: bool = R.inArc(v, t, w["arc"]) or R.chaserArc(v, w, t)
+	var blocked: bool = not line_blockers(v, t).is_empty()
+	var reject := "range" if not in_range else ("arc" if not in_arc else ("blocked" if blocked else ""))
+	return {"hit": R.hitChance(v, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "bears": R.inReach(v, w, t) and R.weaponReady(w),
+		"range": d, "inRange": in_range, "inArc": in_arc, "blocked": blocked, "reject": reject}
+# forecast_at(id, target_id, state) -> {range, quad, rear, blockers}: issue 4093, the planned shot's geometry whichever gun
+# fires, as the ship would stand at one of compute_reach's states: hexes to the target, the shield side the shot strikes
+# (shieldQuad, 0 prow to 3 port), whether that counts as its rear arc (treeIsRear) and the line blockers on the sight line
+# (line_blockers). {} when either ship is missing. Never changes the battle and never draws a random number.
+func forecast_at(id: String, target_id: String, state: Dictionary) -> Dictionary:
+	_enter()
+	var r = _i_forecast_at(id, target_id, state); _leave(false); return r
+func _i_forecast_at(id: String, target_id: String, state: Dictionary) -> Dictionary:
+	var u = unit(id); var t = unit(target_id)
+	if u == null or t == null: return {}
+	var v = R.stateView(u, state)
+	var quad = R.shieldQuad(t, v)
+	return {"range": R.hdist(v, t), "quad": quad, "rear": R.treeIsRear(v, t, quad), "blockers": line_blockers(v, t)}
 func _threat_map_raw(only_id = null, both := false) -> Variant:
 	var out := {}
 	var cnt := {}
