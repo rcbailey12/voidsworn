@@ -618,10 +618,75 @@ func _run() -> void:
 	# (hex highlight + authored angular corner brackets only).
 	await _verify_deck_settings_persistence()
 	await _verify_live_battle_close_and_fire()
+	_verify_packaged_h5_assets()
 
 	StaticCaches.clear_all()
 	print("%s: H8/H6-B battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+static func _image_has_pattern(im: Image) -> bool:
+	if im == null or im.is_empty():
+		return false
+	var first := im.get_pixel(0, 0)
+	for y in im.get_height():
+		for x in im.get_width():
+			var px := im.get_pixel(x, y)
+			if absf(px.r - first.r) > 0.05 or absf(px.g - first.g) > 0.05 or absf(px.b - first.b) > 0.05 or absf(px.a - first.a) > 0.05:
+				return true
+	return false
+
+
+func _verify_packaged_h5_assets() -> void:
+	# Issue 4118: authored H5 icons and breach_hatch.svg must load in both raw-file checkouts and packaged Voidsworn.pck
+	# (where raw .svg files are absent and Godot packs imported Texture2D resources).
+	const H5_ICON_IDS := [
+		"arc_aft", "arc_fore", "arc_port", "arc_stbd", "arc_turret",
+		"brace", "close", "deck_collapse", "deck_expand", "hull_mark",
+		"pin", "shield_mark", "stat_armor", "stat_evasion", "surge",
+		"turn_left", "turn_right", "undo", "warn",
+	]
+	var h5_dir := DirAccess.open(Icons.DIR + "h5")
+	if h5_dir != null:
+		var disk_ids := PackedStringArray()
+		for fn in h5_dir.get_files():
+			if fn.ends_with(".svg"):
+				disk_ids.append(fn.trim_suffix(".svg"))
+		if not disk_ids.is_empty():
+			disk_ids.sort()
+			var expected_ids := PackedStringArray(H5_ICON_IDS)
+			expected_ids.sort()
+			check(disk_ids == expected_ids,
+				"Issue 4118: H5_ICON_IDS covers every authored SVG in ui/battle/icons/h5/ (%d vs %d)" % [disk_ids.size(), expected_ids.size()])
+	var missing_raw := PackedStringArray()
+	var missing_pkg := PackedStringArray()
+	for id: String in H5_ICON_IDS:
+		var raw_tex := Icons.glyph(id)
+		if raw_tex == null or raw_tex.get_width() <= 0 or raw_tex.get_height() <= 0:
+			missing_raw.append(id)
+		var pkg_tex := Icons._load_authored_glyph(id, false)
+		if pkg_tex == null or pkg_tex.get_width() <= 0 or pkg_tex.get_height() <= 0:
+			missing_pkg.append(id)
+	check(missing_raw.is_empty(),
+		"Issue 4118: all %d authored H5 icons load via Icons.glyph() (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_raw)])
+	check(missing_pkg.is_empty(),
+		"Issue 4118: all %d authored H5 icons load via packaged ResourceLoader path (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_pkg)])
+	var proc_tex := Icons.glyph("battery")
+	check(proc_tex != null and proc_tex.get_width() > 0 and proc_tex.get_height() > 0,
+		"Issue 4118: procedural PATHS glyph ('battery') still loads cleanly")
+	var unknown_tex := Icons.glyph("nonexistent_test_glyph")
+	var unknown_tex_2 := Icons.glyph("nonexistent_test_glyph")
+	check(unknown_tex != null and unknown_tex.get_width() >= 1 and unknown_tex.get_height() >= 1 and unknown_tex == unknown_tex_2,
+		"Issue 4118: unknown glyph id returns a cached safe non-null Texture2D without crashing")
+	var raw_hatch := H5._load_hatch_image(true)
+	var cached_hatch := H5._hatch()
+	var pkg_hatch := H5._load_hatch_image(false)
+	check(raw_hatch != null and raw_hatch.get_format() == Image.FORMAT_RGBA8 and not raw_hatch.is_compressed() and _image_has_pattern(raw_hatch),
+		"Issue 4118: H5Theme raw breach_hatch loads a non-flat RGBA8 hatch image")
+	check(cached_hatch != null and cached_hatch.get_format() == Image.FORMAT_RGBA8 and _image_has_pattern(cached_hatch),
+		"Issue 4118: H5Theme._hatch() returns a non-flat RGBA8 hatch image")
+	check(pkg_hatch != null and pkg_hatch.get_format() == Image.FORMAT_RGBA8 and not pkg_hatch.is_compressed() and _image_has_pattern(pkg_hatch),
+		"Issue 4118: H5Theme packaged ResourceLoader breach_hatch loads a non-flat decompressed RGBA8 hatch image")
 
 
 func _verify_deck_settings_persistence() -> void:
