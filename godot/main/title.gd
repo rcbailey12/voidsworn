@@ -9,6 +9,8 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: a save writt
 const TablesLoader := preload("res://rules/tables_loader.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
 const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3892: the Tier 3 kit's frame and settings controls (ST-4)
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")   # issue 1454 KEY-1: InputMap keybindings
+const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")   # issue 1454 KEY-1: Controls rebinding drawer
 const SKY_READ := preload("res://render/sky_read.gd")
 
 const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
@@ -23,6 +25,7 @@ var font: FontFile
 var font_semi: FontFile
 var font_goth: Font
 var settings_panel: PanelContainer
+var key_bindings_drawer: Control = null
 var first_label := ""   # the menu's first button, "Continue run" or "New run" (issue 1518: the launch line reads it)
 var settings_dim: ColorRect
 var toast_lbl: Label
@@ -37,6 +40,10 @@ func s(v: float) -> int:
 
 
 func _ready() -> void:
+	if main != null and "settings" in main and main.settings is Dictionary:
+		KeyBindings.apply(main.settings.get("key_bindings", {}))
+	else:
+		KeyBindings.ensure_defaults()
 	font = Kit.body_font()        # the kit's one font set (issue 1217); the wordmark keeps its own display face
 	font_semi = Kit.medium_font()
 	font_goth = Brand.wordmark()  # the wordmark face, Michroma (R436 C28: Michroma is the wordmark only)
@@ -471,8 +478,7 @@ const SETTINGS_CHOICES := {
 	"battle_deck_collapsed": [[false, "Full"], [true, "Compact"]],
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
-const KEY_BINDINGS_TEXT := "View keys"   # says what it does until #1454 KEY-1 adds rebinding (Artoo on PR 3916)
-const KEY_TOPIC := "Keys"   # How to play's key list (campaign_ui.gd HELP)
+const KEY_BINDINGS_TEXT := "Configure"   # issue 1454 KEY-1: opens the Key bindings rebinding drawer
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
 var _ctrl_w := 0.0
 # ST-4 rows are evenly spaced: the mock's 47 design px, closed up only as far as a window's height needs (Larger at 1080
@@ -496,7 +502,12 @@ func _ensure_dim() -> void:
 		settings_dim.mouse_filter = Control.MOUSE_FILTER_STOP
 		settings_dim.gui_input.connect(func(e: InputEvent) -> void:
 			if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-				if credits_panel != null and is_instance_valid(credits_panel): _close_credits()
+				if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
+					if key_bindings_drawer.is_listening():
+						key_bindings_drawer.cancel_listen("Rebind cancelled.")
+					else:
+						_close_key_bindings()
+				elif credits_panel != null and is_instance_valid(credits_panel): _close_credits()
 				elif settings_panel != null and is_instance_valid(settings_panel): _close_settings())
 		root.add_child(settings_dim)
 
@@ -659,6 +670,9 @@ func _set_row_pitch(pitch: float) -> void:
 
 
 func _close_settings() -> void:
+	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
+		key_bindings_drawer.queue_free()
+		key_bindings_drawer = null
 	if settings_panel == null or not is_instance_valid(settings_panel):
 		return
 	main.save_settings()
@@ -720,11 +734,16 @@ func _close_credits() -> void:
 	_focus_first(menu)
 
 
-# Esc (or a pad's back) closes Credits, then Settings (saving them), the same as their Done buttons
+# Esc closes Key bindings, Credits, then Settings (saving them), the same as their Done buttons
 func _unhandled_input(e: InputEvent) -> void:
 	if not e.is_action_pressed("ui_cancel"):
 		return
-	if credits_panel != null and is_instance_valid(credits_panel):
+	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
+		if not key_bindings_drawer.is_listening():
+			Kit.play("ui_cancel")
+			_close_key_bindings()
+		get_viewport().set_input_as_handled()
+	elif credits_panel != null and is_instance_valid(credits_panel):
 		Kit.play("ui_cancel")
 		_close_credits()
 		get_viewport().set_input_as_handled()
@@ -854,9 +873,7 @@ func _slider(t: String, key: String, lo: float, hi: float, line := true) -> Cont
 	return row
 
 
-# Key bindings (ST-4, at the foot of Battle): a value box that opens the key screen. Until #1454 KEY-1 builds the
-# rebinding screen behind it, it reads View keys and opens How to play straight on its Keys topic; KEY-1 replaces
-# open_key_bindings() and the label.
+# Key bindings (ST-4 + #1454 KEY-1, at the foot of Battle): opens the Tier 3 Key bindings rebinding drawer.
 func _key_bindings(t: String, key: String, line := true) -> Control:
 	var b := Button.new()
 	b.text = KEY_BINDINGS_TEXT
@@ -867,9 +884,36 @@ func _key_bindings(t: String, key: String, line := true) -> Control:
 
 
 func open_key_bindings() -> void:
-	_close_settings()
-	if main != null and main.has_method("new_run"):
-		main.new_run({"screen": "help", "help_topic": KEY_TOPIC})
+	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
+		return
+	_ensure_dim()
+	var rm := bool(main.settings.get("reduce_motion", false)) if main != null and "settings" in main and main.settings is Dictionary else false
+	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, false, _on_key_bindings_changed, _on_key_bindings_closed)
+
+
+func _on_key_bindings_changed(overrides: Dictionary) -> void:
+	if main != null and "settings" in main and main.settings is Dictionary:
+		main.settings["key_bindings"] = overrides
+		if main.has_method("save_settings"):
+			main.save_settings()
+
+
+func _close_key_bindings() -> void:
+	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
+		key_bindings_drawer.close()
+
+
+func _on_key_bindings_closed() -> void:
+	key_bindings_drawer = null
+	if settings_panel != null and is_instance_valid(settings_panel):
+		for c in settings_panel.find_children("*", "Button", true, false):
+			if str(c.get_meta("setting_key", "")) == "key_bindings":
+				(c as Button).grab_focus.call_deferred()
+				break
+	elif settings_dim != null and (credits_panel == null or not is_instance_valid(credits_panel)):
+		settings_dim.queue_free()
+		settings_dim = null
+		_focus_first(menu)
 
 
 # main's decorative battle is ready behind the menu: the sky picture fades out over it, the shade stays for the menu
@@ -881,7 +925,9 @@ var _reveal_tw: Tween
 
 func _rebuild() -> void:
 	var had_settings := settings_panel != null and is_instance_valid(settings_panel)
+	var had_key_bindings := key_bindings_drawer != null and is_instance_valid(key_bindings_drawer)
 	var had_credits := credits_panel != null and is_instance_valid(credits_panel)
+	key_bindings_drawer = null
 	credits_panel = null
 	var shade_a := _shade.color.a if _shade != null else SHADE_SKY
 	var bg_a := _bg.modulate.a if _bg != null else 1.0
@@ -899,6 +945,8 @@ func _rebuild() -> void:
 	_shade.color.a = shade_a
 	if had_settings:
 		_settings()
+	if had_key_bindings:
+		open_key_bindings()
 	if had_credits:
 		_credits()
 	print("[title] rebuilt for %d x %d (scale %.3f, title size %d)" % [int(_built_vs.x), int(_built_vs.y), k, _title_size])

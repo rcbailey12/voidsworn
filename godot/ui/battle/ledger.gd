@@ -18,6 +18,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
@@ -384,7 +385,7 @@ func _button_data(id: String) -> Dictionary:
 
 static func _without_key(s: String) -> String:
 	if _key_re == null:
-		_key_re = RegEx.create_from_string("\\s+\\([A-Za-z0-9]+\\)$")
+		_key_re = RegEx.create_from_string("\\s+\\([^()]+\\)$")
 	return _key_re.sub(s, "")
 
 
@@ -423,8 +424,9 @@ func _action() -> Dictionary:
 		# The keys select the filled style. Only battle.gd knows the whole plan, including other targets.
 		var planned: bool = not str(card.get("keys", "")).is_empty()
 		var hint: String = str(card.get("hint", ""))
+		var k_confirm := KeyBindings.key_label(&"vs_confirm")
 		return {"label": label, "act": "confirm", "glyph": glyph,
-			"planned": planned, "tip": label + " (Enter)\n" + hint if planned else hint + "\nEsc cancels."}
+			"planned": planned, "tip": "%s (%s)\n%s" % [label, k_confirm, hint] if planned else hint + "\nEsc cancels."}
 	# While a targeting mode owns the click, do not replace Fire with End ship under the pointer.
 	var cancel := _button_data("cancel")
 	if bool(cancel.get("on", false)) and bool(cancel.get("primary", false)):
@@ -433,13 +435,13 @@ func _action() -> Dictionary:
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
-			"tip": str(end_b.get("tip", "Finish this ship's turn (Space)."))}
+			"tip": str(end_b.get("tip", "Finish this ship's turn (%s)." % KeyBindings.key_label(&"vs_end_ship")))}
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
 		return {"label": "End turn", "act": "end", "glyph": "end", "tip": "End your turn; the enemy moves."}
 	var next_b := _button_data("next")
 	if ship.is_empty() and bool(next_b.get("on", false)):
 		return {"label": _without_key(str(next_b.get("text", "Next ship"))), "act": "next", "glyph": "next",
-			"tip": str(next_b.get("tip", "Jump to the next ready ship (Tab)."))}
+			"tip": str(next_b.get("tip", "Jump to the next ready ship (%s)." % KeyBindings.key_label(&"vs_next_ship")))}
 	return {}
 
 
@@ -492,7 +494,7 @@ func layout() -> void:
 	# Only widen the compact stack when doing so saves a weapon name at the 22 px floor.
 	var label := str(primary.get("label", ""))
 	if deck_collapsed and label.begins_with("Fire the "):
-		var need := _width(label.to_upper(), f_name, ACTION_FS_MIN) + _keycap_width("Enter") + px(ICON_GAP)
+		var need := _width(label.to_upper(), f_name, ACTION_FS_MIN) + _keycap_width(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
 		need += 2.0 * (px(PANEL_PAD) + px(BTN_PAD)) + px(TOGGLE_W) + px(BTN_GAP)
 		if need <= px(H8_1_RIGHT_W):
 			want_right_w = maxf(want_right_w, need)
@@ -671,14 +673,14 @@ func _turn_block(r: Rect2) -> Rect2:
 			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
 			count = "%d / %d to act" % [waiting.size(), live]   # issue 4054 B1: a / b
 			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
-			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
+			tip += "Still to act: %s. %s jumps to the next." % [", ".join(waiting), KeyBindings.key_label(&"vs_next_ship")] if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
 				tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
 	elif enemy_turn():
 		var seg := plain(str(phase.get("text", ""))).split("  %s  " % char(183))
 		if seg.size() > 1:
 			count = seg[2] if seg.size() >= 4 else seg[1]
-			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\nEnter or Space hurries the enemy's turn."
+			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\n%s or %s hurries the enemy's turn." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.key_label(&"vs_end_ship")]
 	if count != "":
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
@@ -1335,7 +1337,8 @@ func _armed() -> Dictionary:
 
 
 static func _weapon_key(index: int) -> String:
-	return str(index + 1) if index >= 0 and index < 6 else ""
+	var act := KeyBindings.weapon_action(index)
+	return KeyBindings.keycap_for(act) if act != &"" else ""
 
 
 # The orders panel's top row: the armed-gun prompt, else the Teaching tips how-to, else none.
@@ -1472,7 +1475,7 @@ func _keys_line(primary: Dictionary, room: float) -> String:
 	var keys := plain(str(card.get("keys", "")))
 	if keys == "" or _width(keys, f_body, 17) <= room:
 		return keys
-	return "Enter go · Backspace undo · Esc clear"
+	return "%s go · %s undo · Esc clear" % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.key_label(&"vs_undo")]
 
 
 # Issue 3999: the rows under the action row while a plan is open. The plan's consequence cue (the warning shape and its
@@ -1493,7 +1496,7 @@ func _cue_rows(primary: Dictionary, iw: float) -> Array:
 
 
 func _undo_key_w() -> float:
-	return _keycap_width("Backspace") + px(8) + _width("Undo", f_med, 17)
+	return _keycap_width(KeyBindings.keycap_for(&"vs_undo")) + px(8) + _width("Undo", f_med, 17)
 
 
 func _cue_row(r: Rect2, cr: Dictionary) -> void:
@@ -1512,11 +1515,12 @@ func _cue_row(r: Rect2, cr: Dictionary) -> void:
 		var ub := _button_data("undo")
 		var uw := _undo_key_w()
 		var ur := Rect2(r.end.x - uw - px(4), r.position.y, uw + px(4), r.size.y)
-		_hit(ur, "undo", null, "%s\n%s" % ["Undo (Backspace)", str(ub.get("tip", "Take back the plan's last step."))])
+		var undo_key := KeyBindings.keycap_for(&"vs_undo")
+		_hit(ur, "undo", null, "%s\n%s" % ["Undo (%s)" % undo_key, str(ub.get("tip", "Take back the plan's last step."))])
 		var word_w := _width("Undo", f_med, 17)
 		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
 		_text(r.end.x - word_w, ty, "Undo", f_med, 17, TEXT, "key_word")
-		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(_fpx(17)), "Backspace")
+		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(_fpx(17)), undo_key)
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1578,7 +1582,12 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
 	_panel(r, "ember" if planned else "primary", false, hi)
-	var key: String = {"confirm": "Enter", "end": "Space", "next": "Tab", "cancel": "Esc"}.get(a.act, "")
+	var key: String = {
+		"confirm": KeyBindings.keycap_for(&"vs_confirm"),
+		"end": KeyBindings.keycap_for(&"vs_end_ship"),
+		"next": KeyBindings.keycap_for(&"vs_next_ship"),
+		"cancel": "Esc",
+	}.get(a.act, "")
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var fs := ACTION_FS
 	var lab := str(a.label).to_upper()
@@ -1631,14 +1640,15 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				label = "Turn R"
 				key = "turn_right"
 			var tip_head := original
+			var order_key := _order_key(id)
 			if id == "brace" and not ("(" in tip_head):
-				tip_head = "Brace (B)"
+				tip_head = "Brace (%s)" % order_key
 			elif id == "ability" and not ("(" in tip_head):
-				tip_head = original + " (H)"
+				tip_head = "%s (%s)" % [original, order_key]
 			elif id == "rotl" and not ("(" in tip_head):
-				tip_head = "Turn left (Q)"
+				tip_head = "Turn left (%s)" % order_key
 			elif id == "rotr" and not ("(" in tip_head):
-				tip_head = "Turn right (E)"
+				tip_head = "Turn right (%s)" % order_key
 			var body := str(o.get("tip", ""))
 			var slot := str(o.get("arg")) if id == "stance" else id
 			by_slot[slot] = {
@@ -1646,21 +1656,22 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
-				"key": ORDER_KEYS.get(id, ""),
+				"key": order_key,
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
+		var cmd_key := KeyBindings.keycap_for(&"vs_command")
 		var is_reserve := bool(cmd.get("reserve", false))
-		var tip := ("%s (C)\nReserve Signal Key: second use of %s at Power 1." if is_reserve else "%s (C)\nYour Admiral's Command, once per battle: %s.") % [cmd_name, cmd_name]
+		var tip := ("%s (%s)\nReserve Signal Key: second use of %s at Power 1." if is_reserve else "%s (%s)\nYour Admiral's Command, once per battle: %s.") % [cmd_name, cmd_key, cmd_name]
 		var details := str(cmd.get("tip", ""))
 		if details != "":
 			tip += "\n" + details
 		if cmd.get("ready", false):
-			tip += "\nPress the order twice to give it (click or use C)."
+			tip += "\nPress the order twice to give it (click or use %s)." % cmd_key
 		by_slot["command"] = {
 			"act": "command", "label": cmd_name,
 			"on": bool(cmd.get("ready", false)), "glyph": Icons.order(str(cmd.get("id", "command"))),
-			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": "C",
+			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": cmd_key,
 		}
 	for id in ["undo", "cancel"]:
 		if id == primary.get("act", ""):
@@ -1668,7 +1679,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
 			var raw := str(b.text)
-			var hk := "Backspace" if id == "undo" else "Esc"
+			var hk := KeyBindings.keycap_for(&"vs_undo") if id == "undo" else "Esc"
 			var head := raw if "(" in raw else "%s (%s)" % [raw, hk]
 			var body := str(b.get("tip", "Take back the last step." if id == "undo" else "Cancel the current plan."))
 			by_slot[id] = {
@@ -1682,7 +1693,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
 			var raw := str(b.text)
-			var hk := "Space" if id == "end" else "Tab"
+			var hk := KeyBindings.keycap_for(&"vs_end_ship") if id == "end" else KeyBindings.keycap_for(&"vs_next_ship")
 			var head := raw if "(" in raw else "%s (%s)" % [raw, hk]
 			var body := str(b.get("tip", ""))
 			by_slot[id] = {
@@ -1701,6 +1712,18 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 
 # Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
 const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}   # issue 4054 B4: H, never F (camera focus)
+const ORDER_ACTIONS := {
+	"brace": &"vs_brace",
+	"ability": &"vs_ability",
+	"rotl": &"vs_turn_left",
+	"rotr": &"vs_turn_right",
+	"ram": &"vs_ram",
+	"board": &"vs_board",
+}
+
+
+static func _order_key(id: String) -> String:
+	return KeyBindings.keycap_for(ORDER_ACTIONS[id]) if ORDER_ACTIONS.has(id) else ""
 
 
 func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
@@ -1944,7 +1967,7 @@ func _log(right: float, bottom: float, w: float) -> void:
 	if folded and not entries.is_empty():
 		log_tip = str(entries[-1]) + "\n" + log_tip
 	if not log_follow_folded:
-		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " L opens the full history.")
+		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " %s opens the full history." % KeyBindings.key_label(&"vs_battle_log"))
 	blockers.append(log_r)
 
 

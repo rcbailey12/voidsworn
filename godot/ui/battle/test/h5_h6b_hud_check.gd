@@ -710,9 +710,13 @@ func _battle_idle(b) -> bool:
 
 func _wait_battle_idle(b, ms: int) -> void:
 	var t0 := Time.get_ticks_msec()
+	for _i in 2:
+		await process_frame
 	while not _battle_idle(b) and Time.get_ticks_msec() - t0 < ms:
 		await process_frame
-	for _i in 6:
+	for _i in 4:
+		await process_frame
+	while not _battle_idle(b) and Time.get_ticks_msec() - t0 < ms:
 		await process_frame
 
 
