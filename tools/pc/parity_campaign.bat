@@ -45,10 +45,13 @@ endlocal & set "SEEDS=%SEEDS%"
 
 echo.
 echo Campaign parity (G3)
-echo [1/4] Campaign tables still match the root JS files...
-"%NODE%" "%T%node\export_campaign.js" "%T%out\tables_check.json" >> "%LOG%" 2>&1
-if not errorlevel 1 "%NODE%" -e "process.exit(require(process.argv[1]).sha256===require(process.argv[2]).sha256?0:1)" "%T%out\tables_check.json" "%PROJ%campaign\data\campaign_tables.json" >> "%LOG%" 2>&1
-if errorlevel 1 ( echo   FAIL: campaign_tables.json is stale & set /a FAILS+=1 ) else ( echo   PASS )
+echo [1/4] Table checksums are current ^(reseal_tables.gd check^)...
+call "%~dp0tmo.bat" 120 "%GODOT%" --headless --path "%PROJ%." --script res://rules/tools/reseal_tables.gd -- check > "%T%out\reseal.log" 2>&1
+set "RESEAL_EXIT=%ERRORLEVEL%"
+if exist "%T%out\reseal.log" type "%T%out\reseal.log" >> "%LOG%"
+findstr /l /b /c:"PASS: reseal tables" "%T%out\reseal.log" >nul 2>&1
+if errorlevel 1 set "RESEAL_EXIT=1"
+if not "%RESEAL_EXIT%"=="0" ( echo   FAIL: a table checksum is stale ^(run godot --headless --path godot --script res://rules/tools/reseal_tables.gd^) & set /a FAILS+=1 ) else ( echo   PASS )
 
 echo [2/4] Playing 30 seeded runs in the JS game and in Godot...
 for %%S in (%SEEDS%) do (
@@ -80,7 +83,7 @@ for %%S in (%SEEDS%) do (
   call :remove_output "golden\c%%S.jsonl"
   call :remove_output "out\c%%S.jsonl"
 )
-call :remove_output "out\tables_check.json"
+call :remove_output "out\reseal.log"
 call :remove_output "out\cmp.txt"
 if not "%FAILS%"=="0" (
   echo FAIL: could not remove %FAILS% campaign parity output file^(s^). Details in "%LOG%"

@@ -1,15 +1,22 @@
-# Issue 4085: reversible sparse-checkout helper for code-only worktrees.
+# Issue 4085 / 4092: reversible sparse-checkout and negative-refspec fetch helper for developer worktrees.
 # Excludes heavy media/art directories (default: docs/shots, hulls_hi) using per-worktree
-# --no-cone patterns matching CI (checks.yml) and runner_common.ps1 (Get-ManagedSparseExclusions).
+# --no-cone patterns matching CI (checks.yml) and runner_common.ps1 (Get-ManagedSparseExclusions),
+# and optionally configures negative fetch refspec ^refs/heads/board/* (-ExcludeBoardRelay / -RestoreFullFetch)
+# on local developer checkouts while keeping origin/main untouched and refusing bare/mirror/relay repos.
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] [-Exclude docs/shots,hulls_hi] [-DryRun]
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] -Disable [-DryRun]
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] -Status
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] -ExcludeBoardRelay [-Remote origin] [-DryRun]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] -RestoreFullFetch [-Remote origin] [-DryRun]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/pc/sparse_worktree.ps1 [-RepoPath <dir>] -Status [-Remote origin]
 param(
   [string]$RepoPath = (Get-Location).Path,
   [switch]$Disable,
   [switch]$Status,
   [switch]$DryRun,
+  [switch]$ExcludeBoardRelay,
+  [switch]$RestoreFullFetch,
+  [string]$Remote = 'origin',
   [string[]]$Exclude = @('docs/shots', 'hulls_hi')
 )
 
@@ -17,6 +24,9 @@ $ErrorActionPreference = 'Stop'
 
 $runnerManagedOrder = @('docs/shots', 'docs/ship_pipeline/build_sheets', 'contrib/muse/design', 'hulls_hi', 'rocks_hi')
 $protectedRoots = @('godot', 'tools', 'contrib/opus/tools', '.github', '.claude', '.agents')
+$boardRelayNegRefspec = '^refs/heads/board/*'
+$mirrorDirPattern = '(?i)\A(?:[a-z0-9._-]*mirror[a-z0-9._-]*\.git|repo-mirror(?:-[a-z0-9_-]+)?|relay[0-9]*-mirror|relay2-proof(?:\.git)?|main\.git)\z'
+$mirrorUrlPattern = '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|[a-z0-9._-]*mirror[a-z0-9._-]*\.git|relay[0-9]*-mirror|repo-mirror(?:-[a-z0-9_-]+)?|relay2-proof(?:\.git)?)(?:[/\\]|\z)'
 
 function Invoke-SparseGit([string]$Dir, [string[]]$GitArgs, [switch]$AllowNonZero) {
   $gitApp = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -157,6 +167,247 @@ function Assert-CleanExclusions([string]$Top, [string[]]$Dirs, [bool]$EmptyIndex
   }
 }
 
+function Get-FetchRefspecs([string]$Top, [string]$RemoteName) {
+  $res = Invoke-SparseGit $Top @('config', '--local', '--get-all', "remote.$RemoteName.fetch") -AllowNonZero
+  if ($res.Code -ne 0) { return @() }
+  return @($res.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+}
+
+function Assert-PathNotInsideMirror([string]$TargetPath) {
+  if ([string]::IsNullOrWhiteSpace($TargetPath)) { return }
+  $full = [IO.Path]::GetFullPath($TargetPath).TrimEnd('\', '/')
+  foreach ($seg in ($full -split '[\\/]+')) {
+    if ($seg -match $mirrorDirPattern) {
+      throw "refused: cannot modify fetch refspecs on or inside mirror repository: $full"
+    }
+  }
+}
+
+function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [switch]$ForExclude) {
+  if ($RemoteName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z') {
+    throw "invalid remote name: $RemoteName"
+  }
+  if (-not [IO.Directory]::Exists($Dir)) { throw "repo path does not exist: $Dir" }
+  $fullInput = [IO.Path]::GetFullPath($Dir).TrimEnd('\', '/')
+  Assert-PathNotInsideMirror $fullInput
+  $bareRes = Invoke-SparseGit $Dir @('rev-parse', '--is-bare-repository')
+  if (($bareRes.Lines -join '').Trim() -eq 'true') {
+    throw "refused: cannot modify fetch refspecs on a bare repository: $fullInput"
+  }
+  $top = Resolve-RepoTop $Dir
+  Assert-PathNotInsideMirror $top
+  $gitDirRes = Invoke-SparseGit $top @('rev-parse', '--git-dir')
+  $gitDirRaw = ($gitDirRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+  if (-not $gitDirRaw) { throw 'could not resolve git directory' }
+  $gitDir = if ([IO.Path]::IsPathRooted($gitDirRaw)) {
+    [IO.Path]::GetFullPath($gitDirRaw).TrimEnd('\', '/')
+  } else {
+    [IO.Path]::GetFullPath((Join-Path $top $gitDirRaw)).TrimEnd('\', '/')
+  }
+  Assert-PathNotInsideMirror $gitDir
+  $commonRes = Invoke-SparseGit $top @('rev-parse', '--git-common-dir')
+  $commonRaw = ($commonRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+  if (-not $commonRaw) { throw 'could not resolve git common directory' }
+  $commonDir = if ([IO.Path]::IsPathRooted($commonRaw)) {
+    [IO.Path]::GetFullPath($commonRaw).TrimEnd('\', '/')
+  } else {
+    [IO.Path]::GetFullPath((Join-Path $top $commonRaw)).TrimEnd('\', '/')
+  }
+  $commonLeaf = Split-Path -Leaf $commonDir
+  Assert-PathNotInsideMirror $commonDir
+  $commonCfg = Join-Path $commonDir 'config'
+  if ([IO.File]::Exists($commonCfg)) {
+    $bareCfg = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--bool', 'core.bare') -AllowNonZero
+    if ($bareCfg.Code -eq 0 -and (($bareCfg.Lines -join '').Trim() -eq 'true')) {
+      throw "refused: shared repository config has core.bare=true ($commonCfg); refusing to modify bare or mirror fetch refspecs"
+    }
+  }
+  $remoteNames = [Collections.Generic.List[string]]::new()
+  $remoteNames.Add($RemoteName)
+  $listRemotesRes = Invoke-SparseGit $top @('remote') -AllowNonZero
+  if ($listRemotesRes.Code -eq 0) {
+    foreach ($rn in @($listRemotesRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+      if (-not ($remoteNames -contains $rn)) { $remoteNames.Add($rn) }
+    }
+  }
+  $hasTargetFetchUrl = $false
+  $urlEntries = [Collections.Generic.List[object]]::new()
+  foreach ($rn in $remoteNames) {
+    foreach ($key in @("remote.$rn.url", "remote.$rn.pushurl")) {
+      $resLocal = Invoke-SparseGit $top @('config', '--local', '--get-all', $key) -AllowNonZero
+      if ($resLocal.Code -eq 0) {
+        foreach ($u in @($resLocal.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+          if ($rn -ceq $RemoteName -and $key.EndsWith('.url')) { $hasTargetFetchUrl = $true }
+          $urlEntries.Add(@{ Remote = $rn; Url = $u })
+        }
+      }
+      if ([IO.File]::Exists($commonCfg)) {
+        $resCommon = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', $key) -AllowNonZero
+        if ($resCommon.Code -eq 0) {
+          foreach ($u in @($resCommon.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+            if ($rn -ceq $RemoteName -and $key.EndsWith('.url')) { $hasTargetFetchUrl = $true }
+            $urlEntries.Add(@{ Remote = $rn; Url = $u })
+          }
+        }
+      }
+    }
+    # Query effective resolved fetch and push URLs so url.<base>.insteadOf / pushInsteadOf rewrites are checked too.
+    foreach ($getArgs in @(@('remote', 'get-url', '--all', $rn), @('remote', 'get-url', '--push', '--all', $rn))) {
+      $effRes = Invoke-SparseGit $top $getArgs -AllowNonZero
+      if ($effRes.Code -eq 0) {
+        foreach ($u in @($effRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+          if ($rn -ceq $RemoteName -and $getArgs.Count -eq 4) { $hasTargetFetchUrl = $true }
+          $urlEntries.Add(@{ Remote = $rn; Url = $u })
+        }
+      }
+    }
+  }
+  if (-not $hasTargetFetchUrl) {
+    throw "refused: remote '$RemoteName' is not configured in $top"
+  }
+  $mirrorRes = Invoke-SparseGit $top @('config', '--local', '--bool', "remote.$RemoteName.mirror") -AllowNonZero
+  if ($mirrorRes.Code -eq 0 -and (($mirrorRes.Lines -join '').Trim() -eq 'true')) {
+    throw "refused: remote '$RemoteName' is configured as a mirror in $top"
+  }
+  if ([IO.File]::Exists($commonCfg)) {
+    $commonMirrorRes = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--bool', "remote.$RemoteName.mirror") -AllowNonZero
+    if ($commonMirrorRes.Code -eq 0 -and (($commonMirrorRes.Lines -join '').Trim() -eq 'true')) {
+      throw "refused: remote '$RemoteName' is configured as a mirror in $commonCfg"
+    }
+  }
+  $allFetchSpecs = [Collections.Generic.List[string]]::new()
+  foreach ($spec in @(Get-FetchRefspecs $top $RemoteName)) { $allFetchSpecs.Add($spec) }
+  if ([IO.File]::Exists($commonCfg)) {
+    $commonFetchRes = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', "remote.$RemoteName.fetch") -AllowNonZero
+    if ($commonFetchRes.Code -eq 0) {
+      foreach ($spec in @($commonFetchRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+        $allFetchSpecs.Add($spec)
+      }
+    }
+  }
+  foreach ($spec in ($allFetchSpecs | Select-Object -Unique)) {
+    if ($spec -match '(?i)^\+?refs/\*:refs/\*$' -or
+        $spec -match '(?i)^\+?refs/heads/\*:refs/heads/\*$' -or
+        $spec -match '(?i):refs/(?:\*|heads(?:/|\z)|tags(?:/|\z))') {
+      throw "refused: remote '$RemoteName' uses a mirror fetch refspec ($spec)"
+    }
+  }
+  foreach ($entry in $urlEntries) {
+    if ($entry.Url -match $mirrorUrlPattern) {
+      throw "refused: remote '$($entry.Remote)' targets a relay or PC mirror repository ($($entry.Url))"
+    }
+  }
+  if ($ForExclude) {
+    $headSym = Invoke-SparseGit $top @('symbolic-ref', '-q', 'HEAD') -AllowNonZero
+    if ($headSym.Code -eq 0) {
+      $symVal = ($headSym.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1)
+      if ($symVal -and $symVal.Trim().StartsWith('refs/heads/board/', [StringComparison]::Ordinal)) {
+        throw "refused: current branch is under board/: $($symVal.Trim())"
+      }
+    }
+    $relayRefs = Invoke-SparseGit $top @('for-each-ref', '--format=%(refname)',
+      'refs/heads/board/pc-out-*', 'refs/remotes/*/board/pc-out-*', 'refs/heads/pc-out-*', 'refs/relay2-deleted/*')
+    $foundRefs = @($relayRefs.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    if ($foundRefs.Count) {
+      $sample = ($foundRefs | Select-Object -First 3) -join ', '
+      throw "refused: repository contains board/pc-out-* or relay proof ref(s): $sample"
+    }
+    $searchRoots = [Collections.Generic.List[string]]::new()
+    foreach ($cand in @($top, $gitDir, $commonDir)) {
+      if ($cand -and -not ($searchRoots -contains $cand)) { $searchRoots.Add($cand) }
+    }
+    if ($commonLeaf -ieq '.git') {
+      $commonParent = Split-Path -Parent $commonDir
+      if ($commonParent -and -not ($searchRoots -contains $commonParent)) { $searchRoots.Add($commonParent) }
+    }
+    foreach ($searchRoot in $searchRoots) {
+      foreach ($marker in @('relay_receipt.txt', 'relay_found.txt', 'relay_branch.txt')) {
+        $mp = Join-Path $searchRoot $marker
+        $item = Get-Item -LiteralPath $mp -Force -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+          throw "refused: linked relay proof marker in repository: $mp"
+        }
+        if ($item -is [IO.FileInfo]) {
+          $content = [IO.File]::ReadAllText($item.FullName)
+          if ($content -match '(?i)(?:board|relay2?)/pc-out-') {
+            throw "refused: repository contains board/pc-out-* relay proof marker: $marker"
+          }
+        }
+      }
+    }
+  }
+  return $top
+}
+
+$modeCount = @($Status, $Disable, $ExcludeBoardRelay, $RestoreFullFetch | Where-Object { $_ }).Count
+if ($modeCount -gt 1) {
+  throw 'choose only one mode switch among -Status, -Disable, -ExcludeBoardRelay, and -RestoreFullFetch'
+}
+
+if ($ExcludeBoardRelay) {
+  $top = Assert-SafeBoardRelayFetchTarget $RepoPath $Remote -ForExclude
+  $stdFetch = "+refs/heads/*:refs/remotes/$Remote/*"
+  $current = @(Get-FetchRefspecs $top $Remote)
+  $singleMain = "+refs/heads/main:refs/remotes/$Remote/main"
+  $hasStd = $current -ccontains $stdFetch
+  $hasNeg = $current -ccontains $boardRelayNegRefspec
+  $planned = if (-not $current.Count -or ($current.Count -eq 1 -and $current[0] -ceq $singleMain)) {
+    @($stdFetch, $boardRelayNegRefspec)
+  } else {
+    $list = [Collections.Generic.List[string]]::new()
+    if (-not $hasStd) { $list.Add($stdFetch) }
+    foreach ($line in $current) { $list.Add($line) }
+    if (-not $hasNeg) { $list.Add($boardRelayNegRefspec) }
+    @($list)
+  }
+  if ($DryRun) {
+    Write-Output ("dry-run: would configure negative fetch refspec {0} on remote '{1}' in {2} ({1}/main untouched)" -f $boardRelayNegRefspec, $Remote, $top)
+    foreach ($spec in $planned) { Write-Output ("fetch_refspec={0}" -f $spec) }
+    exit 0
+  }
+  if (-not $current.Count -or ($current.Count -eq 1 -and $current[0] -ceq $singleMain)) {
+    $null = Invoke-SparseGit $top @('config', '--local', '--replace-all', "remote.$Remote.fetch", $stdFetch)
+    $null = Invoke-SparseGit $top @('config', '--local', '--add', "remote.$Remote.fetch", $boardRelayNegRefspec)
+  } else {
+    if (-not $hasStd) {
+      $null = Invoke-SparseGit $top @('config', '--local', '--add', "remote.$Remote.fetch", $stdFetch)
+    }
+    if (-not $hasNeg) {
+      $null = Invoke-SparseGit $top @('config', '--local', '--add', "remote.$Remote.fetch", $boardRelayNegRefspec)
+    }
+  }
+  $after = @(Get-FetchRefspecs $top $Remote)
+  if ($after -cnotcontains $stdFetch -or $after -cnotcontains $boardRelayNegRefspec) {
+    throw "negative fetch refspec verification failed on remote '$Remote' in $top"
+  }
+  Write-Output ("board relay fetch exclusion enabled on remote '{0}' in {1} ({2}; {0}/main untouched)" -f $Remote, $top, $boardRelayNegRefspec)
+  exit 0
+}
+
+if ($RestoreFullFetch) {
+  $top = Assert-SafeBoardRelayFetchTarget $RepoPath $Remote
+  $stdFetch = "+refs/heads/*:refs/remotes/$Remote/*"
+  $current = @(Get-FetchRefspecs $top $Remote)
+  if ($DryRun) {
+    Write-Output ("dry-run: would restore full fetch refspec on remote '{0}' in {1} (removing {2})" -f $Remote, $top, $boardRelayNegRefspec)
+    exit 0
+  }
+  if ($current -ccontains $boardRelayNegRefspec) {
+    $null = Invoke-SparseGit $top @('config', '--local', '--unset-all', "remote.$Remote.fetch", '^\^refs/heads/board/\*$') -AllowNonZero
+  }
+  $mid = @(Get-FetchRefspecs $top $Remote)
+  if ($mid -cnotcontains $stdFetch) {
+    $null = Invoke-SparseGit $top @('config', '--local', '--add', "remote.$Remote.fetch", $stdFetch)
+  }
+  $after = @(Get-FetchRefspecs $top $Remote)
+  if ($after -ccontains $boardRelayNegRefspec -or $after -cnotcontains $stdFetch) {
+    throw "full fetch restore verification failed on remote '$Remote' in $top"
+  }
+  Write-Output ("full fetch restored on remote '{0}' in {1} (removed {2})" -f $Remote, $top, $boardRelayNegRefspec)
+  exit 0
+}
+
 $top = Resolve-RepoTop $RepoPath
 
 if ($Status) {
@@ -165,6 +416,10 @@ if ($Status) {
   Write-Output ("cone={0}" -f $(if ($state.Cone) { 'true' } else { 'false' }))
   Write-Output ("sparse_file={0}" -f $state.SparseFile)
   foreach ($pat in $state.Patterns) { Write-Output ("pattern={0}" -f $pat) }
+  $specs = @(Get-FetchRefspecs $top $Remote)
+  $boardState = if (-not $specs.Count) { 'none' } elseif ($specs -ccontains $boardRelayNegRefspec) { 'enabled' } else { 'disabled' }
+  Write-Output ("exclude_board_relay={0}" -f $boardState)
+  foreach ($spec in $specs) { Write-Output ("fetch_refspec={0}" -f $spec) }
   exit 0
 }
 

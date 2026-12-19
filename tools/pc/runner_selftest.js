@@ -1204,7 +1204,6 @@ async function testCampaignParityCleanup() {
   write(path.join(path.dirname(bat), 'tmo.bat'), `@echo off\r\ncall "${path.join(here, 'tmo.bat')}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
   write(path.join(home, 'godot/project.godot'), '');
   write(path.join(home, 'godot/campaign/data/campaign_tables.json'), '{"sha256":"fixture"}');
-  write(path.join(dir, 'node/export_campaign.js'), 'require("fs").writeFileSync(process.argv[2], \'{"sha256":"fixture"}\');');
   write(path.join(dir, 'node/golden_campaign.js'), 'require("fs").writeFileSync(process.argv[3], process.argv[2]);');
   write(path.join(dir, 'node/compare_campaign.js'), `
     const fs = require('fs');
@@ -1222,6 +1221,12 @@ public static class CampaignFixture {
   public static int Main(string[] args) {
     int separator = Array.IndexOf(args, "--");
     if (separator < 0 || args[0] != "--headless") return 1;
+    int scriptIdx = Array.IndexOf(args, "--script");
+    if (scriptIdx >= 0 && scriptIdx + 1 < args.Length && args[scriptIdx + 1].EndsWith("reseal_tables.gd")) {
+      if (separator + 1 >= args.Length || args[separator + 1] != "check") return 1;
+      Console.WriteLine("PASS: reseal tables");
+      return 0;
+    }
     string folder = args[separator + 1];
     bool fail = Environment.GetEnvironmentVariable("PC_TEST_CAMPAIGN_MISMATCH") == "1";
     for (int i = separator + 2; i < args.Length; i++) {
