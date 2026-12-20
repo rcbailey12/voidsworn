@@ -84,6 +84,14 @@ func _bus_db(name: String) -> float:
 	var i := AudioServer.get_bus_index(name)
 	return AudioServer.get_bus_volume_db(i) if i >= 0 else 0.0
 
+# Issue 4153: a dip slides in. Wait on the sound clock's own time: a timer's first step also counts the slow frame before it.
+func _settle(seconds := 0.1) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	await process_frame
+
+
 func _run() -> void:
 	s = Sfx.new()
 	root.add_child(s)
@@ -169,7 +177,7 @@ func _run() -> void:
 	_ok(heard.has("boom_l"), "a capital death breaks with boom_l")
 	fx.now = float(tl.cut) + float(tl.core_delay)
 	d._process(0.0)
-	await create_timer(0.03).timeout
+	await _settle()
 	_ok(heard.has("bass_drop"), "the sub-bass lands with the core flash")
 	var duck := _bus_db("battle_sfx")
 	var death_db := _bus_db("death")
@@ -181,7 +189,7 @@ func _run() -> void:
 	_ok(heard.has("death_tail"), "the death tail starts after the break")
 	fx.now = float(tl.cut) + float(tl.core_delay) + 0.95
 	d._process(0.0)
-	await create_timer(0.03).timeout
+	await _settle()
 	_ok(_bus_db("sfx") <= -20.0, "a capital death leaves a beat of near-silence (sfx %.1f dB)" % _bus_db("sfx"))
 
 	# A cruiser gets the bed but no quiet beat (only a capital or flagship does).

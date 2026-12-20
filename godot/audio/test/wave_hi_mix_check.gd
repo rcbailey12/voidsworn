@@ -59,6 +59,14 @@ func _has_layer(branch: Dictionary, key: String) -> bool:
 	return false
 
 
+# Issue 4153: a dip slides in. Wait on the sound clock's own time: a timer's first step also counts the slow frame before it.
+func _settle(seconds := 0.1) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	await process_frame
+
+
 func _run() -> void:
 	# Mirror main.gd startup order: Music enters the tree and sets volume before Sfx builds music_duck.
 	var m := Music.new()
@@ -86,7 +94,7 @@ func _run() -> void:
 	_check_dsp_punch_invariants(s)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
-	_check_bus_priority_and_ducking(s, m)
+	await _check_bus_priority_and_ducking(s, m)
 	await process_frame
 	await create_timer(0.15).timeout
 	_check(s.get_children().all(func(p): return not p is AudioStreamPlayer3D),
@@ -1022,6 +1030,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var ui_base := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("ui"))
 	var sfx_base := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("sfx"))
 	s.mix_duck(-9.0, 0.5)
+	await _settle()
 	_check(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx")), battle_base - 9.0),
 		"core-flash duck lowers battle_sfx by 9 dB")
 	_check(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -9.0),
@@ -1030,6 +1039,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("ui")), ui_base),
 		"core-flash duck leaves death and ui buses clear")
 	s.quiet(-26.0, 0.35)
+	await _settle()
 	_check(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("sfx")), sfx_base - 26.0)
 		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -26.0),
 		"capital quiet hold ducks both sfx and music_duck by 26 dB")

@@ -4556,10 +4556,13 @@ const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "takePerk", "buyHull
 static func press_tag(b: Control, act: String, arg) -> void:
 	b.set_meta("press_act", act); b.set_meta("press_arg", str(arg))
 func cue_role(act: String, fallback: String) -> String:
+	# Issue 4153: every yard order has a sound of its own. A refit seats in the heavy socket, so it no longer sounds like a
+	# repair; a hull's next Mark chimes as a bought hull does; naming the flagship latches like any confirmed order.
 	if act in ["buyMod", "buyFitMod", "lateBuy", "sellShip", "sellConfirm"]: return "purchase"
-	if act in ["repair", "repairAll", "equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
-	if act == "takeRelic": return "relic"
-	if act in REWARD_ACTS: return "reward"
+	if act in ["repair", "repairAll", "repairStop"]: return "install"
+	if act in ["takeRelic", "equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "relic"
+	if act == "setFlagship": return "primary"
+	if act in REWARD_ACTS or act == "upgradeMk": return "reward"
 	if act in BACK_ACTS: return "back"
 	return fallback
 # The cue for a key that did a screen's job (issue 1448): Esc sounds like Back, Enter like the finishing action.

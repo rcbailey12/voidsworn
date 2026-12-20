@@ -199,6 +199,7 @@ headless|audio/test/mix_2034_check.gd|-|-|issue 2034: Effects and Tactical cues 
 headless|audio/test/smoke_lifetime_check.gd|-|-|sound and debris lifetimes leave no freed node behind; no ship files needed
 headless|audio/test/sound_weight_check.gd|-|-|issue 771: death bed length from the death beats, tail, sub-bass, core-flash duck, capital near-silence, heavy hit and shield tails, lance and torpedo charge, seeded death pitch, dry guns
 headless|audio/test/faction_death_check.gd|-|-|issue 1238: Chorus cruiser and Bio-Titan rupture at their class time with the kill beat and Chorus sounds only; a Glasswright breaks with a glass shatter, no steel; prints the cue timing trace
+headless|audio/test/audio_pr_a_4153_check.gd|-|-|issue 4153 (Audio PR A): EVENT_CUES covers every structured event and kind with loaded clips and no boarding cue, the live battle voices them, an F9 pause stops the voice clock and holds the dips, dips slide, every death cue dips the score, boss stinger, alt-tab mute and distinct yard orders
 headless|fx/test/attach_check.gd|-|-|issue 370: every attach point (authored, surface ray) lies on the hull within 0.012 of its length; stand-in slab, ring and tower here, every ship file present on the PC; skips counted
 headless|fx/test/fixed_t_bearing_2170_check.gd|-|-|issue 2170: a fixed arc-T muzzle bears ahead but is rejected astern
 headless|fx/test/damage_surface_check.gd|-|-|R80 damage contracts on box ships: stages, emitters and their caps, marks
