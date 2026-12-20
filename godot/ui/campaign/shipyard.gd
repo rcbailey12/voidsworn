@@ -1301,7 +1301,13 @@ func _build_offers() -> void:
 			elif C.jt(o.get("full")):
 				_market.add_child(_word("Already at the limit", SYTheme.TEXT2))
 			else:
-				_with_reason(_market, _campaign_button(("Grow for " if is_ch else "Buy for ") + C.numstr(o["cost"]) + C.shopWord(o["cost"]), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
+				# Issue 4212: the first press on a late command point this fleet cannot use arms a confirm (campaign.gd
+				# ACT_lateBuy). The warning then stays on the offer, not only in a passing toast, and the button says so.
+				var confirming: bool = o["kind"] == "cp" and C.jt(C.page.get("confirmLateCp")) and not str(o.get("warning", "")).is_empty()
+				if confirming:
+					_market.add_child(_warn_word(str(o["warning"])))
+				var verb := ("Grow anyway for " if is_ch else "Buy anyway for ") if confirming else ("Grow for " if is_ch else "Buy for ")
+				_with_reason(_market, _campaign_button(verb + C.numstr(o["cost"]) + C.shopWord(o["cost"]), "lateBuy", o["id"]), "" if o["ok"] else "Not enough funds.")
 	var head := _section("Grafts for sale" if is_ch else "Refits for sale")
 	_market.add_child(head)
 	if selected.is_empty():

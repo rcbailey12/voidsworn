@@ -683,6 +683,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		pic.material_override = make.call()
 		pic.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(pic)
+		fx.lit_smoke(pic)   # issue 4212: an attached card is lit like a pooled one (fx.picture lights those)
 		fx.later(at + life, fx.free_effect.bind(weakref(pic)))
 	else:
 		pic = fx.picture(kind, make, kind)

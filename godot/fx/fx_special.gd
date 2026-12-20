@@ -178,16 +178,31 @@ static func muzzle_sites(fx, ship, tubes: bool) -> Array:
 	return range(0, out.size(), step).map(func(i: int) -> Dictionary: return out[i])
 
 
-# Thruster mouths on both flanks, fore and aft: the authored hp_rcs, else the plating a ray finds there.
+# Thruster mouths on both flanks, fore and aft: the authored hp_rcs, else the plating a ray finds there. Issue 4212: an
+# authored block fires from its own modelled bores along their own axes, through the same gate the turns and recoil use
+# (render/ship_view.gd rcs_emit_dir and rcs_bore_samples), so a bore facing away from the burn stays dark.
 static func flank_sites(ship) -> Array:
 	var hull = ship.hull
+	var sv := load("res://render/ship_view.gd")
+	var allow: bool = not bool(hull.rcs_mouths_authored)
 	var out: Array = []
 	for side: float in [-1.0, 1.0]:
 		for end: float in [-0.3, 0.3]:
 			var away := Vector3(0.0, 0.0, side)
 			var h: Dictionary = hull.jet(hull.c + Vector3(end * hull.L, 0.0, side * 0.5 * hull.W), hull.c + Vector3(end * hull.L, 0.0, 0.0), away, away)
-			if not h.is_empty():
-				out.append({"p": h["p"], "n": h["n"] if (h["n"] as Vector3).dot(away) > 0.2 else away})
+			if h.is_empty():
+				continue
+			var face: Vector3 = h["n"] if (h["n"] as Vector3).dot(away) > 0.2 else away
+			var emit: Vector3 = sv.rcs_emit_dir(h, face, allow)
+			if emit == Vector3.ZERO:
+				continue
+			var bores: Array = sv.rcs_bore_samples(str(ship.faction), h, emit, float(hull.L), allow)
+			if bores.is_empty():
+				continue
+			# one cue piece a block at most two bores, so a four-bell quad reads as one burn, not four
+			var step := maxi(1, ceili(float(bores.size()) / 2.0))
+			for bi in range(0, bores.size(), step):
+				out.append({"p": bores[bi]["p"], "n": bores[bi]["d"]})
 	return out
 
 
@@ -367,17 +382,18 @@ static func _crown_cue(fx, ship, command: bool) -> void:
 # fight). fx._battle_atlas_paths adds them to the load cover.
 static func warm_paths_for(factions: Array) -> Dictionary:
 	var out := {}
-	# area blasts and commands open the break hoop and the arc cards with no shield on the board
-	for kind: String in ["lw_shield_break_ring", "lw_shield_arc_gauss", "lw_muzzle_ring", "lw_muzzle_heat"]:
+	# area blasts and commands open the break hoop and the arc cards with no shield on the board. Issue 4212: the rifts, the
+	# beam harmonics and the intercepted round draw the hoops, a glance the contact pop, and the Nova charges with the
+	# gather and core lance cards on every fleet (a fleet with lances of its own may still not have fired one yet).
+	for kind: String in ["lw_shield_break_ring", "lw_shield_arc_gauss", "lw_muzzle_ring", "lw_muzzle_heat", "lw_muzzle_pop",
+			"lw_muzzle_gather_lance", "lw_muzzle_core_lance"]:
 		for channel: String in ["color", "flow", "thickness"]:
 			out["res://fx/atlases/weapons/%s/%s_%s.png" % [kind, kind, channel]] = ATLAS_STOCK.COMMON_BUCKET
-	for faction: String in factions:
-		for asset: String in ["wpn_impact_energy_core", "wpn_trail_exhaust_plume"]:
-			for channel: String in COMBAT_VFX._channels(asset):
-				out[COMBAT_VFX.atlas_path(asset, channel)] = ATLAS_STOCK.COMMON_BUCKET
-		if faction in ["hullbreakers", "chorus"]:   # no beam or rail in these fleets, so no baked charge either
-			for channel: String in ["color", "flow", "thickness"]:
-				out["res://fx/atlases/weapons/lw_muzzle_gather_lance/lw_muzzle_gather_lance_%s.png" % channel] = ATLAS_STOCK.COMMON_BUCKET
+	if not factions.is_empty():
+		for asset: String in ["wpn_impact_energy_core", "wpn_trail_exhaust_plume", "wpn_muzzle_flash_heavy"]:
+			if COMBAT_VFX.has_asset(asset):
+				for channel: String in COMBAT_VFX._channels(asset):
+					out[COMBAT_VFX.atlas_path(asset, channel)] = ATLAS_STOCK.COMMON_BUCKET
 	return out
 
 
@@ -394,13 +410,21 @@ static func _rift(fx, ship, p: Vector3, axis: Vector3, t: float, beat: float, en
 	var shape := _shape(ship)
 	var size: float = maxf(ship.hull.W * 1.55, ship.hull.L * 0.54)
 	var peak := t + beat
-	# Main tear, moving edge, quiet lens and wake. No sparks or shield surfaces.
-	fx.ring(p, axis, t, beat + 0.31, c, 2.15, size * 0.13, size, shape, 0.0, 0.0, 43.0)
-	fx.ring(p, Vector3.UP, peak - beat * 0.4, 0.58, c, 0.8, size * 0.27, size * 1.32, shape)
-	fx.ring(p + axis * size * 0.1, axis, peak - beat * 0.44, beat + 0.36, c, 1.32, size, size * 0.19,
-		shape, size * (0.73 if entering else -0.53), 1.8)
+	# Main tear, moving edge, quiet lens and wake. No sparks or shield surfaces. Issue 4212 (RULEBOOK 6.9a): the tear and
+	# its edges are the baked break and muzzle hoops, not drawn rings, and the heat at the apex is the baked heat card.
+	# fx.rng moves on by exactly the three draws the drawn rings took, whether or not a card is on disk.
+	var book := _book()
+	var calm := _calm(fx)
+	var rng_keep: int = fx.rng.state
+	book.draw(fx, "lw_shield_break_ring", p, axis, t, size, beat + 0.31, c, 1.7 * calm, Vector3.ZERO, 0.95, 1.0, 43.0)
+	book.draw(fx, "lw_muzzle_ring", p, Vector3.UP, peak - beat * 0.4, size * 1.32, 0.58, c, 0.8 * calm, Vector3.ZERO, 0.75, 1.0)
+	book.draw(fx, "lw_muzzle_ring", p + axis * size * 0.1, axis, peak - beat * 0.44, size * 0.6, beat + 0.36, c, 1.2 * calm,
+		axis * size * (0.73 if entering else -0.53), 0.85, 1.0, 18.0)
+	book.draw(fx, "lw_muzzle_heat", p, axis, peak - beat * 0.3, size * 0.5, 0.47, c, 1.1 * calm, Vector3.ZERO, 0.8, 0.0, 18.0)
+	fx.rng.state = rng_keep
+	for i in 3:
+		fx.rng.randf()
 	fx.dst(p, t, beat + 0.34, size * 0.23, size * 1.25, 1, 0.8 if shape == RIFT_SHAPES["fold"] else 0.52)
-	fx.sprx(19.0, p, peak - beat * 0.3, 0.47, c, 1.45, size * 0.3, size * 0.75, 18)
 	fx.light(p, peak - beat * 0.46, 0.60, 3.2, c, 1, size * 2.15)
 	var right := _axis(axis.cross(Vector3.UP), Vector3.FORWARD)
 	for j in 5:
@@ -420,9 +444,13 @@ static func arrive(fx, ship, pace: float, delay: float, risen: bool) -> float:
 	var p: Vector3 = ship.to_world(ship.hull.core)
 	var bow: Vector3 = ship.dir_world(Vector3.RIGHT)
 	_rift(fx, ship, p, bow, t, opening, true)
-	# Read at the apex, then hand the hull back to the normal movement and hit-reaction pose.
-	fx.ring(p, bow, t + opening, reveal + 0.20, LOOK.weapon(ship.faction), 1.12,
-		ship.hull.L * 0.44, ship.hull.L * 0.37, _shape(ship), ship.hull.L * 1.35, 1.1)
+	# Read at the apex, then hand the hull back to the normal movement and hit-reaction pose. Issue 4212: a baked hoop
+	# rides out along the bow in place of the drawn ring, with the one fx.rng draw the ring took.
+	var rng_keep: int = fx.rng.state
+	_book().draw(fx, "lw_muzzle_ring", p, bow, t + opening, ship.hull.L * 0.44, reveal + 0.20, LOOK.weapon(ship.faction),
+		1.12 * _calm(fx), bow * ship.hull.L * 1.35, 0.85, 1.0, 18.0)
+	fx.rng.state = rng_keep
+	fx.rng.randf()
 	ship.start_rift_pose(t + opening, reveal, true, fx.reduce_motion)
 	return t + opening + reveal
 

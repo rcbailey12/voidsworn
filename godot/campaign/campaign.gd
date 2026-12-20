@@ -1256,6 +1256,23 @@ func sellValue(s) -> float:
 	if s != null and s.get("corePaid") != null: return minf(float(s["corePaid"]), shipScrapValue(s["tpl"]))
 	var value = shipScrapValue(s["tpl"])
 	return minf(value, float(s.get("purchasePaid", value)))
+# Issue 4212: the one flagship auto-promotion rule for a bought hull, shared by ACT_buyHull and the shipyard preview
+# (campaign/preview_op.gd), so a replacement flagship's preview carries the Aspect it will fly under.
+func _outranks_fallback_flag(tpl: String, cur_flag) -> bool:
+	return cur_flag is Dictionary and jt(RUN.get("flagFallback")) \
+		and float(or_(HULLS[tpl].get("cp"), 1)) > float(or_(HULLS[cur_flag["tpl"]].get("cp"), 1))
+# True when `incoming`, bought now, takes the flag: with no flagship it must win ensureFlagship's order (command points, then
+# hull; the fleet keeps a tie, as the stable sort does), and over a fallback flagship it must have more command points.
+func buy_takes_flag(incoming: Dictionary) -> bool:
+	if RUN == null or not (RUN.get("fleet") is Array) or not HULLS.has(incoming.get("tpl")): return false
+	var cur = flagshipOf()
+	if cur != null: return _outranks_fallback_flag(str(incoming["tpl"]), cur)
+	var cp_new := float(or_(HULLS[incoming["tpl"]].get("cp"), 1))
+	var hp_new := float(derive(incoming)["maxHp"])
+	for sh in RUN["fleet"]:
+		var cp_s := float(or_(HULLS[sh["tpl"]].get("cp"), 1))
+		if cp_s > cp_new or (cp_s == cp_new and float(derive(sh)["maxHp"]) >= hp_new): return false
+	return true
 func ensureFlagship(mark_fallback: bool = false) -> Variant:
 	if RUN == null or RUN.get("fleet") == null or RUN["fleet"].size() == 0: return null
 	if flagshipOf() == null:
@@ -1444,6 +1461,7 @@ func canFitModule(sh, m) -> bool:
 			kind_ok = not jt(need)
 	if not kind_ok: return false
 	if m in UNIQUE_REFITS and sh["mods"].has(m): return false
+	if m == "impact_bracing" and _ram_recoil_immune(sh): return false   # issue 4212: no recoil left to cut
 	# Block duplicate copies of non-stacking or already-capped refits on one ship.
 	var mfx = md.get("fx")
 	if mfx is Dictionary and not mfx.is_empty():
@@ -1458,6 +1476,13 @@ func canFitModule(sh, m) -> bool:
 				adds = true; break
 		if not adds: return false
 	return true
+# Issue 4212: a ship that already takes no ram recoil, from the Iron Ram Charter (rules.gd ramInfo: no recoil on a player
+# ram) or a full ramGuard from its other sources (Ramming Rig, Juggernaut, Rook). Impact Bracing would do nothing on it.
+func _ram_recoil_immune(sh: Dictionary) -> bool:
+	if RUN is Dictionary and RUN.get("relics") is Array and (RUN["relics"] as Array).has("ram"): return true
+	if not sh.has("uid") or not (sh.get("cap") is Dictionary) or not (sh["cap"] as Dictionary).has("perks") or not HULLS.has(sh.get("tpl")):
+		return false
+	return float(z0(derive(sh)["fx"].get("ramGuard"))) >= 1.0
 # Issue 2029 item 8: why a refit cannot go on a ship, in words ("" when it fits). The item that fills the slot is named, or
 # the class is said to have no slot of the kind the refit needs. Never changes what canFitModule answers.
 func fitBlock(sh, m) -> String:
@@ -1466,6 +1491,7 @@ func fitBlock(sh, m) -> String:
 	if t == null or not (m is String) or not MODULES.has(m): return "That refit cannot go there."
 	var cls = str(t.get("n", "ship")); cls = cls if cls.begins_with("The ") else "The " + cls
 	if int(z0(t.get("slots"))) <= 0: return cls + " has no refit slot."
+	if m == "impact_bracing" and _ram_recoil_immune(sh): return "This ship already takes no ram recoil, so " + modName(m) + " has nothing to do."
 	var probe = sh.duplicate(); probe["mods"] = []   # the same ship with every slot free: what is left in the way is the class itself
 	if not canFitModule(probe, m):
 		var md = MODULES[m]; var need = MOD_NEED.get(m)
@@ -3567,7 +3593,7 @@ func ACT_buyHull(h: String) -> void:
 	if cur_flag == null:
 		changeFleet(func(): ensureFlagship())
 		promoted_flag = RUN.get("flagUid") == p["ship"]["uid"]
-	elif jt(RUN.get("flagFallback")) and float(or_(HULLS[h].get("cp"), 1)) > float(or_(HULLS[cur_flag["tpl"]].get("cp"), 1)):
+	elif _outranks_fallback_flag(h, cur_flag):
 		changeFleet(func():
 			RUN["flagUid"] = p["ship"]["uid"]
 			RUN.erase("flagFallback")
@@ -6035,6 +6061,7 @@ func finishBattle(result: String) -> void:
 				RUN["fallen"].append(fallen)
 			continue
 		ship["hp"] = clampv(jsround(float(u["hp"])), 1, derive(ship)["maxHp"])
+		ship.erase("flagOwed")   # issue 4212: a battle sets the hull outright, so an old flagship swap shortfall ends here
 		# Cosmetic last-battle damage for the yard, never an input to battle setup or derived stats.
 		ship.erase("yard_sections")
 		if u.get("sec") is Dictionary and u["sec"].values().any(func(sec): return jt(sec.get("broken"))):

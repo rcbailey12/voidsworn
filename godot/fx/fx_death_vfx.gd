@@ -206,7 +206,8 @@ static func warm_factions(fx, factions: Array) -> Dictionary:
 			continue
 		for channel in row.channels:
 			load_tex(fx, tex_path(asset, channel))
-		examples.get_or_add(not factions.is_empty() and row.has_normal, asset)
+		# issue 4212: one example per draw path (normal mapped or not) on every roster, the gallery included
+		examples.get_or_add(row.has_normal, asset)
 	return examples
 
 

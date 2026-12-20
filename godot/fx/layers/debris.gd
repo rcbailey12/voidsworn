@@ -23,6 +23,8 @@ const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -232,7 +234,22 @@ static func _needs_chorus(fx, only_factions: Array = []) -> bool:
 	return false
 
 
+# Issue 4212: the factions of the ships on the stage, for the Low substance warm-up.
+static func _board_factions(fx) -> Array:
+	var out := []
+	if fx == null or not ("ships" in fx):
+		return out
+	for s in (fx.ships as Dictionary).values():
+		if s == null or (s is Object and not is_instance_valid(s)):
+			continue
+		var raw: String = str(s.get("faction", "")) if s is Dictionary else (str(s.faction) if "faction" in s else "")
+		if not raw.is_empty() and not out.has(raw):
+			out.append(raw)
+	return out
+
+
 static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
+	var out := motes_paths_for(factions)
 	var need := not scoped and factions.is_empty()
 	if not need:
 		for raw in factions:
@@ -240,8 +257,7 @@ static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
 				need = true
 				break
 	if not need:
-		return {}
-	var out := {}
+		return out
 	for asset in ["tissue_tear", "ichor_jet"]:
 		var slots: Array = RUPTURE.MAPS.get(asset, [])
 		for slot in slots:
@@ -251,10 +267,39 @@ static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
 	return out
 
 
+# Issue 4212: the thrown substance card (fx.motes) of each faction on the board, in that faction's own bucket. fx.gd warms
+# the combat cards only above Low, and Low now draws these cards too (fx_combat_vfx.draw), so the debris cover holds them on
+# every quality. Above Low the combat cover already asks for the same paths and buckets, so nothing changes there.
+static func motes_paths_for(factions: Array) -> Dictionary:
+	var out := {}
+	var cv = load("res://fx/fx_combat_vfx.gd")
+	for card in motes_cards(factions):
+		for channel in cv._channels(card):
+			out[cv.atlas_path(card, channel)] = cv._bucket(card)
+	return out
+
+
+static func motes_cards(factions: Array) -> Array:
+	var out := []
+	var cv = load("res://fx/fx_combat_vfx.gd")
+	for raw in factions:
+		var f := FactionIds.canon(str(raw))
+		if f.is_empty():
+			continue
+		var card := SUBSTANCE.card(f)
+		if not card.is_empty() and not out.has(card) and cv.has_asset(card):
+			out.append(card)
+	return out
+
+
 # issue 2419 r4 / issue 4106: fx.warmup draws the plate material under the loading cover (and Chorus rupture
 # materials only when Chorus is in the battle or the roster is unscoped).
 static func warm_mats(fx, only_factions: Array = []) -> Array:
 	var out: Array = [plate_material()]
+	if fx != null and str(fx.get("quality")) == "low":   # issue 4212: Low compiles its substance cards under the cover too
+		var cv = load("res://fx/fx_combat_vfx.gd")
+		for card in motes_cards(only_factions if not only_factions.is_empty() else _board_factions(fx)):
+			out.append(cv.material(fx, card))
 	if _needs_chorus(fx, only_factions):
 		var paths := warm_paths_for(["chorus"])
 		for p in paths:
@@ -860,7 +905,9 @@ static func pop_plate(fx, s, plate: Dictionary, skins: Array) -> MeshInstance3D:
 	var source: Material = skins[0].get_meta("fx_hull_source", null) if not skins.is_empty() else null
 	var maps: Array = FRAGMENTS.finish_maps(source) if source is BaseMaterial3D else [null, null, null]
 	node.set_surface_override_material(skins.size(), plate_for(fx, maps, faction, [], inner, true))
-	# Like broken wrecks, torn plates keep the front fill without either ship rim light.
+	# Like broken wrecks, torn plates keep the front fill without either ship rim light. The dead tag comes first so the
+	# rim watcher (render/look_rim.gd _mark) reads it as a wreck and never adds a rim layer back at frame end (issue 4212).
+	DEAD.tag(node)
 	light_plate(node, faction, 0)
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy":
 		return node

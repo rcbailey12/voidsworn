@@ -11,6 +11,8 @@ const DEBRIS := preload("res://fx/layers/debris.gd")
 const LOOK := preload("res://render/look.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SV := preload("res://render/ship_view.gd")
+const LOOK_RIM := preload("res://render/look_rim.gd")
+const DEAD := preload("res://render/dead_wreck.gd")
 
 const HULLS := [["V16_37", "sunward", "Cruiser"], ["I15_11", "glasswrights", "Cruiser"], ["H9_23", "meridian", "Cruiser"],
 	["B20_11", "chorus", "Cruiser"]]
@@ -307,6 +309,14 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 	var rim := layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)
 	check(layers & LOOK.FRONT_LAYER != 0 and rim == 0,
 		tag + ": it takes the front fill with neither rim light")
+	# issue 4212: the rim watcher looks at every new mesh at frame end. The plate is tagged dead, so it keeps no rim bit.
+	var watcher = LOOK_RIM.new()
+	watcher.front = true
+	watcher._mark(node)
+	watcher.free()
+	var after := STAGE_IN.visible_layers(node)
+	check(DEAD.is_dead(node) and after & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER) == 0 and after & LOOK.FRONT_LAYER != 0,
+		tag + ": the frame-end rim watcher reads it as a wreck and adds no rim layer back")
 	print("  %s: %d outer triangles, %d surfaces, %d vertices shared with the hull" % [tag, tris, last + 1, shared])
 
 

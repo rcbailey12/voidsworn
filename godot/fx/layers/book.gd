@@ -484,6 +484,7 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("fade_soft_opacity", false)
 		mi.position = lp
 		mi.visible = true
+		fx.lit_smoke(mi)   # issue 4212: a ship-riding card is lit like a pooled one (a no-op unless it is lit smoke)
 		var ref := weakref(mi)
 		fx.later(T + life + 0.1, func l_wgas_attached_end() -> void:
 			var node = ref.get_ref()

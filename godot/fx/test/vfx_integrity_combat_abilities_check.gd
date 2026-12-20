@@ -8,6 +8,8 @@ extends SceneTree
 #   weapons    the Doom is the baked tube in its eclipse style, no drive dot or corona on a baked body, one wake for all torpedoes
 #   cores      Chorus and Directorate hit hearts keep their colour under a ceiling, and a Chorus wound throws no streak
 #   stream     abilities, commands and the Nova leave fx.rng where they found it
+#   4212       the last drawn hit pieces (vent jet, beam harmonics, glance glow) are baked, Low keeps the substance cards,
+#              Pyre and station blasts take their own recipe, every metal heart has a ceiling, and the cues are warmed
 #   teardown   nothing is left behind
 # Run: godot --headless --path godot --script res://fx/test/vfx_integrity_combat_abilities_check.gd
 
@@ -20,6 +22,7 @@ const STATUS := preload("res://fx/fx_status_tick.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")
 const MISS := preload("res://fx/layers/miss.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
+const DEBRIS := preload("res://fx/layers/debris.gd")
 const FACTIONS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 const DT := 1.0 / 60.0
 const HULL := Vector3(40, 8, 14)
@@ -125,6 +128,7 @@ func _run() -> void:
 	_status()
 	_weapons()
 	_cores()
+	_hardening_4212()
 	await process_frame
 	await process_frame
 	var left := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans
@@ -345,6 +349,7 @@ func _cores() -> void:
 				fx.step(DT)
 			var tissue := false
 			var vented := false
+			var baked_vent := false
 			var hearts := []
 			var peaks := []
 			while fx.now < due + 0.5:
@@ -357,6 +362,7 @@ func _cores() -> void:
 						hearts.append((m.material_override as ShaderMaterial).get_shader_parameter("impact_heart"))
 						peaks.append(float((m.material_override as ShaderMaterial).get_shader_parameter("impact_peak")))
 					tissue = tissue or m.visible and _kind(m) == "motes_tissue"
+					baked_vent = baked_vent or m.visible and _kind(m) == "lw_muzzle_heat"
 			var name := "%s hull struck by %s" % [faction, gun[1]]
 			if faction == "chorus":
 				_check(hearts.all(func(c: Vector3) -> bool: return c.x > c.y and c.y > c.z and c.z < 0.4) and peaks.all(func(v: float) -> bool: return v <= 1.2),
@@ -368,7 +374,11 @@ func _cores() -> void:
 				_check(hearts.all(func(c: Vector3) -> bool: return c.z > c.y and c.y > c.x and c.x < 0.7) and peaks.all(func(v: float) -> bool: return v <= 2.0),
 					"%s keeps a blue-white heart under its ceiling (%d cards)" % [name, hearts.size()])
 			else:
-				_check(peaks.all(func(v: float) -> bool: return v > 60.0) and (vented or gun[0] != "lance"), name + " keeps the fire and the vent it had")
+				# issue 4212: a Sunward heart is hot gold-white under its own ceiling (no 64.0 white card), and the wound vents
+				# as the baked heat and thrown substance, never the drawn vent jet
+				_check(hearts.all(func(c: Vector3) -> bool: return c.x >= c.y and c.y >= c.z and c.z > 0.5) and peaks.all(func(v: float) -> bool: return v <= 2.6 + 1e-4),
+					"%s keeps a hot heart under its ceiling (%d cards)" % [name, hearts.size()])
+				_check(not vented and (baked_vent or gun[0] != "lance"), name + " vents as baked heat, never the drawn vent jet")
 			_drop(fx)
 	var glow := WEAP.CHORUS_WEEP
 	_check(glow.r > glow.g and glow.g > glow.b * 2.0, "Chorus ichor is ochre to olive, not lime")
@@ -386,3 +396,56 @@ func _cores() -> void:
 		var want: Color = WEAP.HIT_HEART[faction][0]
 		_check(found.has(Vector3(want.r, want.g, want.b)), faction + " hit card carries its own heart colour")
 	_drop(fx)
+
+
+# ---------------------------------------------------------------- issue 4212: pre-export hardening, PR 2
+
+func _hardening_4212() -> void:
+	# Pyre of Stars and a station's own volley take their own recipes, not the torpedo spread's
+	_check(WEAP._norm_aoe_kind("pyre_nova") == "nova" and WEAP._norm_aoe_kind("station_fire") == "station",
+		"Pyre and station blasts normalise to the nova and station recipes")
+	# every metal hull's hit heart has a bounded, near white ceiling, held softer than lit
+	for faction: String in ["sunward", "hullbreakers", "glasswrights", "eclipse"]:
+		var row: Array = WEAP.HIT_HEART.get(faction, [])
+		_check(row.size() == 3 and float(row[1]) <= 3.0 and float(row[2]) < float(row[1]) and (row[0] as Color).b > 0.4,
+			faction + " hit heart is bounded and near white (%s)" % str(row))
+	# beam harmonics: three baked hoops, no drawn ring, and fx.rng moves on by the three draws the rings took
+	var fx := _fx()
+	var probe: int = fx.rng.state
+	for i in 3:
+		fx.rng.randf()
+	var expect: int = fx.rng.state
+	fx.rng.state = probe
+	var drawn := _drawn(fx)
+	WEAP._harmonics(fx, Vector3.ZERO, Vector3.RIGHT, 40.0, fx.now, 0.4, Color(0.6, 0.8, 1.0), 1.0,
+		{"from": Vector3.ZERO, "dir": Vector3.RIGHT, "pictures": [], "particles": []})
+	_check(fx.rng.state == expect, "beam harmonics leave fx.rng three draws on, as the drawn rings did")
+	var cards := _watch(fx, 0.2)
+	_check(_drawn(fx)[0] == drawn[0] and cards.filter(func(c: Dictionary) -> bool: return c["kind"] == "lw_muzzle_ring").size() == 3,
+		"beam harmonics are three baked hoops and no drawn ring")
+	_drop(fx)
+	# an armour glance pops a baked contact card, not a drawn glow
+	fx = _fx()
+	var t = _ship(fx, "T", Vector3.ZERO, "meridian")
+	probe = fx.rng.state
+	WEAP._ricochet(fx, t, Vector3(0, 4, 0), Vector3.UP, Vector3(1, -0.2, 0), fx.now, 1.0)
+	cards = _watch(fx, 0.15)
+	_check(not fx.spr_kinds.has(18) and _has(cards, "lw_muzzle_pop"), "an armour glance pops the baked contact card, no drawn glow")
+	_drop(fx)
+	# Low keeps the substance cards, so a Low hit throws authored matter and never the code embers
+	for faction: String in ["hullbreakers", "eclipse", "chorus"]:
+		fx = _fx(false, "low")
+		_ship(fx, "T", Vector3.ZERO, faction)
+		var card: String = DEBRIS.SUBSTANCE.card(faction)
+		WEAP._substance_motes(fx, faction, Vector3(0, 4, 0), Vector3.UP, Vector3.RIGHT, fx.now, 1.0, 6, 20.0, "glance", 4)
+		cards = _watch(fx, 0.2)
+		_check(_has(cards, card) and not fx.spr_kinds.has(SH.TICK_EMBER), "%s Low hit throws its baked %s, no code embers" % [faction, card])
+		_check(DEBRIS.warm_paths_for([faction], true).keys().any(func(k: String) -> bool: return k.contains(card)),
+			"%s Low cover warms %s" % [faction, card])
+		_drop(fx)
+	_check(not DEBRIS.warm_paths_for([], false).keys().any(func(k: String) -> bool: return k.contains("motes_")),
+		"an unscoped debris cover asks for no substance card (the combat cover's set is unchanged)")
+	# the cues' own cards are warmed on every fleet
+	var warm: Dictionary = SPECIAL.warm_paths_for(["sunward"])
+	for kind: String in ["lw_muzzle_gather_lance", "lw_muzzle_core_lance", "lw_shield_break_ring", "lw_muzzle_pop", "wpn_muzzle_flash_heavy"]:
+		_check(warm.keys().any(func(k: String) -> bool: return k.contains(kind)), "Sunward warms " + kind)

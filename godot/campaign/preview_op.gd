@@ -86,7 +86,19 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 			var base = c._ship(baseline_uid) if not baseline_uid.is_empty() else null
 			if base is Dictionary:
 				p["baseline_uid"] = str(base["uid"])
-			_entry(p, c, {}, after, base if base is Dictionary else {})
+			# Issue 4212: a hull that will take the flag (campaign.gd buy_takes_flag, the rule ACT_buyHull follows) is shown
+			# under the Aspect it will fly with (a Bulwark Frame's hull, say). The flag is lent for the reading only.
+			p["takes_flag"] = c.buy_takes_flag(after)
+			if p["takes_flag"]:
+				var had_flag: bool = run.has("flagUid")
+				var kept_flag = run.get("flagUid")
+				run["flagUid"] = after["uid"]
+				after["hp"] = c.derive(after)["maxHp"]
+				_entry(p, c, {}, after, base if base is Dictionary else {})
+				if had_flag: run["flagUid"] = kept_flag
+				else: run.erase("flagUid")
+			else:
+				_entry(p, c, {}, after, base if base is Dictionary else {})
 			if not (p["captured"] or stock.get("hulls", []).has(key)): p["reason"] = "This yard does not sell that hull."
 			elif not p["captured"] and c.jt(t.get("unique")) and run["fleet"].any(func(s): return s["tpl"] == key):
 				p["reason"] = "That unique hull is already in the fleet."

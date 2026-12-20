@@ -834,7 +834,9 @@ static func release_surface_followers(fx) -> void:
 static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
 		col: Color, power := 1.15, velocity := Vector3.ZERO, opacity := 1.0, px := 0.0,
 		anchor: Node3D = null, thin := true, surface_target = null, surface_conformal := false) -> bool:
-	if fx.quality == "low" or not p.is_finite() or size <= 0.0 or life <= 0.0 or not has_asset(asset_id):
+	# issue 4212 (RULEBOOK 6.9a): Low keeps the thrown substance cards (motes_*, warmed for Low by fx/layers/debris.gd), so a
+	# Low hit or a Chorus or Eclipse repair stays authored instead of falling back to code embers
+	if (fx.quality == "low" and not asset_id.begins_with("motes_")) or not p.is_finite() or size <= 0.0 or life <= 0.0 or not has_asset(asset_id):
 		return false
 	var director = fx.get("director")
 	if thin and director != null and not director.keep("flipbook", p):

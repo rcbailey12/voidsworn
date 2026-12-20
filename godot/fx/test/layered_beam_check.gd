@@ -126,7 +126,9 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 	var LYM = preload("res://fx/fx_layers.gd").mod("muzzle")
 	if LYM == null:
 		_check(charge > 0, label + " gathers at the emitter before firing")
-	_check(travel == (3 if weapon == "pulsar" else 0), label + " only Pulsar sends three faceted wavefronts down the beam")
+	# issue 4212 (RULEBOOK 6.9a): Pulsar's three wavefronts are baked hoops now (fx_weapons._harmonics), counted below; no beam
+	# sends a drawn ring down itself
+	_check(travel == 0, label + " sends no drawn wavefront ring down the beam")
 	var lenses := _rows("dst", 18, SH.DISTORT_BEAM)
 	_check(lenses.size() == expected_lenses, label + " lens count matches beam profile")
 	var last := SOURCE.x
@@ -138,8 +140,10 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 	if glass:
 		_check(SH.RIBBON.contains("unshaded") and SH.RING.contains("unshaded"),
 			label + " Glasswright dispersion and shimmer emit light; refraction is allowed (R555)")
+	var hoops := 0
 	if LYM == null:
-		await _advance(fire + 0.70)
+		hoops = await _hoops(fire, fire + 0.60)
+		await _advance(0.10)
 	else:
 		await _advance(fire - 0.03)
 		var gathers := 0
@@ -149,11 +153,27 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 					and float(((n as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("born")) < fire:
 				gathers += 1
 		_check(gathers > 0, label + " gathers at the emitter before firing (muzzle layer piece)")
-		await _advance(0.73)
+		hoops = await _hoops(fire, 0.60)
+		await _advance(0.13)
+	_check(hoops == (3 if weapon == "pulsar" else 0), label + " only Pulsar sends three baked hoops down the beam (%d)" % hoops)
 	if calm:
 		_check(fx.flash_area_log.is_empty() and fx.flash_log.is_empty(), label + " books no hard flashes in Reduce Flashing")
 	print("  checked ", label)
 	await _release()
+
+
+# Issue 4212: steps `seconds` and counts the baked muzzle hoops that start at or after the shot, each once.
+func _hoops(fire: float, seconds: float) -> int:
+	var seen := {}
+	for i in ceili(seconds * 60):
+		fx.step(1.0 / 60.0)
+		await process_frame
+		for n in fx.get_children():
+			if n is MeshInstance3D and n.visible and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_ring":
+				var born := float(((n as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("born"))
+				if born >= fire - 0.0001:
+					seen["%d|%.4f" % [n.get_instance_id(), born]] = true
+	return seen.size()
 
 
 func _add_ship(id: String, at: Vector3, faction: String, shielded: bool) -> void:

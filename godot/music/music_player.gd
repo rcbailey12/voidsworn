@@ -671,7 +671,8 @@ func _sting_play(kind: String, slot := "") -> bool:
 	_boss = false
 	_fade_out_single(1.2)
 	_mode = "sting"
-	if not on or vol <= 0.001:
+	# issue 4212: a muted master is silence too (the music bus is muted), so the sting reports finished now
+	if not on or vol <= 0.001 or master <= 0.001:
 		sting_finished.emit(kind)
 		return false
 	var id := _slot(["stings", slot if slot != "" else kind])
