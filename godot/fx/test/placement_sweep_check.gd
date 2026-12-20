@@ -12,7 +12,9 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const DT := 1.0 / 60.0
 const KNOWN_PATH := "res://fx/test/placement_sweep_known.json"
 const DISTANCE_MARGIN := 0.005 # Game units, for distance rounding and numeric drift.
-const SIZE_MARGIN := 0.01      # issue 4183: I15_11's plating is half a percent shorter than the unit box it is drawn by
+# issue 4183: the one pilot allowed past PROBE.game_sized's 0.2 percent. Its plating is half a percent shorter than the box
+# it is drawn by.
+const SIZE_EXCEPTIONS := {"I15_11": 0.01}
 const KINDS := {"torp": "torp", "htorp": "torp", "startorp": "torp", "ram": "torp", "flak": "flak",
 	"spores": "flak", "gsentry": "flak", "bioplasma": "bio", "tendril": "bio", "gauss": "gauss",
 	"lance": "lance", "nlance": "lance", "ion": "lance", "pulsar": "lance", "doom": "lance",
@@ -259,8 +261,10 @@ func _pilot(pilot: String) -> void:
 
 
 func _game_sized(ship: SHIP, pilot: String) -> bool:
+	if not SIZE_EXCEPTIONS.has(pilot):
+		return PROBE.game_sized(ship, pilot)
 	var want: float = PROBE.WORLD_ROOT.game_length(pilot, PROBE.PILOTS[pilot][1])
-	return PROBE.game_sized(ship, pilot) or absf(float(ship.hull.L) - want) <= want * SIZE_MARGIN
+	return absf(float(ship.hull.L) - want) <= want * float(SIZE_EXCEPTIONS[pilot])
 
 
 func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surface,

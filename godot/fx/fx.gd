@@ -693,6 +693,7 @@ func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
 
 # Put a pooled picture on `anchor` (a ship's damage root or a drifting wreck piece) so it moves with it; no live anchor
 # leaves it under fx. Set its global position after this. free_picture brings it home, as does the anchor leaving.
+# Whoever frees an anchor calls release_attached on it first; _on_attached_anchor_exiting covers a scene torn down whole.
 func attach_picture(mi: MeshInstance3D, anchor: Node3D) -> void:
 	if not is_instance_valid(anchor) or not anchor.is_inside_tree():
 		return
@@ -707,12 +708,36 @@ func attach_picture(mi: MeshInstance3D, anchor: Node3D) -> void:
 func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:
 	if not is_instance_valid(mi) or not is_instance_valid(anchor):
 		return
+	if not is_instance_valid(_pic_shelf):
+		_pic_shelf = Node.new()
+		_pic_shelf.name = "fx_pic_shelf"
+		add_child(_pic_shelf)
+		keep_stage_child(_pic_shelf)
 	var aid := anchor.get_instance_id()
 	var list: Array = dstate.get_or_add("core_attached_pics", [])
 	list.append({"mi": weakref(mi), "gen": gen, "anchor": weakref(anchor), "anchor_id": aid})
 	var cb := _on_attached_anchor_exiting.bind(aid)
 	if not anchor.tree_exiting.is_connected(cb):
 		anchor.tree_exiting.connect(cb)
+
+
+# Where a picture goes when its anchor is under fx (a wreck piece) and leaves the tree. Godot refuses add_child on a node
+# that is busy removing a child, so fx cannot take the picture back at that moment: it ended with no parent and leaked.
+# This node is never the one being emptied. The picture is free again, and the next take() moves it. An anchor elsewhere
+# (a ship's damage root) leaves fx free to take its pictures straight back.
+var _pic_shelf: Node = null
+
+
+# Bring home every picture riding `anchor` or a node under it, before the anchor is freed.
+func release_attached(anchor: Node) -> void:
+	if not is_instance_valid(anchor) or not dstate.has("pics") or is_queued_for_deletion():
+		return
+	for entry: Dictionary in (dstate.get("core_attached_pics", []) as Array).duplicate():
+		var anc := (entry["anchor"] as WeakRef).get_ref() as Node
+		var mi := (entry["mi"] as WeakRef).get_ref() as MeshInstance3D
+		if is_instance_valid(anc) and is_instance_valid(mi) and (anc == anchor or anchor.is_ancestor_of(anc)):
+			(dstate["pics"] as POOLS.Pictures).give(mi, int(entry["gen"]), self)
+	_prune_attached_pics()
 
 
 func _disconnect_attached_anchor(anc: Node, aid: int) -> void:
@@ -728,7 +753,7 @@ func _on_attached_anchor_exiting(anchor_id: int) -> void:
 	if list.is_empty():
 		return
 	var pics = dstate.get("pics")
-	var can_home := not closed and not is_queued_for_deletion() and is_inside_tree()
+	var can_home := is_instance_valid(_pic_shelf) and not _pic_shelf.is_queued_for_deletion()
 	var keep: Array = []
 	var exiting_anc: Node = null
 	for entry in list:
@@ -745,7 +770,8 @@ func _on_attached_anchor_exiting(anchor_id: int) -> void:
 				exiting_anc = anc as Node
 			if is_instance_valid(mi) and mi is MeshInstance3D:
 				if pics != null and can_home:
-					pics.give(mi as MeshInstance3D, gen, self)
+					var home: Node = _pic_shelf if is_instance_valid(anc) and is_ancestor_of(anc as Node) else self
+					pics.give(mi as MeshInstance3D, gen, home)
 				else:
 					if pics != null:
 						pics.drop_live(mi as MeshInstance3D, gen)

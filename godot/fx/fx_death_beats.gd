@@ -46,10 +46,6 @@ const MOTE_KIND := GLOW_KIND                     # an Eclipse implosion mote: a 
 const MOTES := 10                                # Pick A's ten converging motes
 const MOTE_LIFE := 0.28                          # ...closing on the core over the same 0.28 s
 const LOOM_KIND := "parting_loom"                # the tether strand's row in the death_pieces log (assets/fx/parting_loom)
-# impact.py: a thread or point spray's root sits at (0, -0.55) of the 4 unit tile. A card pushed the full 0.42 of its size up
-# its axis has that root this share of the size past the point asked for. Since issue 4183 fx_weapons.card_shift seats the
-# contact sprays itself, so piece() only takes off what is left for the kinds that still get the push.
-const ROOT_SHARE := 0.42 - 0.55 / 4.0
 const REACH_SHARE := 0.62    # the longest baked thread's reach past its root, as a share of the card (2.6 - 0.55 of 4)
 const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 1.35 of the 4 unit tile)
 # Ryan, Dec 9 2026 18:52 UTC, the three late-aftermath rules:
@@ -138,7 +134,7 @@ static func burn(fx, n: int) -> void:
 
 
 # One authored piece (see the block at the top). `p` is the anchor: for a spray (directional 1) the baked root is put on
-# it, for a centred piece (directional 0) the card's centre. `size` is in world units. `src` is the ship for a piece on its
+# it (fx_weapons.card_shift seats it, for the quad the path's shader draws), for a centred piece the card's centre. `size` is in world units. `src` is the ship for a piece on its
 # plating and null for one between drifting pieces (it books no spawn against the old hull). `parent`, a wreck piece, makes
 # the card ride that piece (its root and axis kept in the piece's frame every frame) instead of flying on `vel`. The draw
 # runs on a private seed and puts the shared stream back, so pieces never move the death's other rolls. Returns true
@@ -149,9 +145,6 @@ static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3
 		return false
 	var ax := axis.normalized() if axis.length_squared() > 1e-8 else Vector3.UP
 	var u: float = maxf(float(fx.unit), 1e-4)
-	var FXW = load("res://fx/fx_weapons.gd")
-	var seated: float = 0.42 - ROOT_SHARE if directional > 0.0 and not kind.begins_with("lw_shield_arc") else 0.0
-	var centre_p: Vector3 = p + ax * size * (seated - float(FXW.card_shift(kind, directional)))
 	var strength := power * (0.65 if fx.reduce_flashing else 1.0)
 	# Setting seed resets the state and stays set, so both go back after (death_picture_seed hashes fx.rng.seed).
 	var keep_seed: int = fx.rng.seed
@@ -160,12 +153,12 @@ static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3
 	var ok := false
 	var riding := is_instance_valid(parent) and parent.is_inside_tree()
 	if riding:
-		ok = _ride(fx, parent, kind, centre_p, ax, at, size / u, life, col, strength, directional, src)
+		ok = _ride(fx, parent, kind, p, ax, at, size / u, life, col, strength, directional, src)
 	elif kind.begins_with("lw_shield_arc"):
-		ok = load("res://fx/layers/shield.gd").draw_emissive(fx, kind, centre_p, ax, at, size / u, life, col, strength, vel,
+		ok = load("res://fx/layers/shield.gd").draw_emissive(fx, kind, p, ax, at, size / u, life, col, strength, vel,
 			1.0, directional, 2.0, src)
 	else:
-		ok = BOOK.draw(fx, kind, centre_p, ax, at, size / u, life, col, strength, vel, 1.0, directional, 2.0, src)
+		ok = BOOK.draw(fx, kind, p, ax, at, size / u, life, col, strength, vel, 1.0, directional, 2.0, src)
 	fx.rng.seed = keep_seed
 	fx.rng.state = keep
 	if fx.dstate.has("death_pieces"):
@@ -179,14 +172,15 @@ static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3
 # A piece riding one wreck piece: the same pooled card and shader parameters as the free flipbook (fx_weapons._weapon_gas,
 # shield.draw_emissive), but seated on the piece and followed every frame (meridian.gd follow), so a late spray, ember
 # vent or arc tree stays on its torn face as the half drifts and rolls. Every parameter is set on every take.
-static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, at: float, size_u: float, life: float,
+static func _ride(fx, nd: Node3D, kind: String, p: Vector3, ax: Vector3, at: float, size_u: float, life: float,
 		col: Color, strength: float, directional: float, src) -> bool:
 	var arc := kind.begins_with("lw_shield_arc")
 	if not BOOK.has(kind):
-		return BOOK.draw(fx, kind, centre_p, ax, at, size_u, life, col, strength, Vector3.ZERO, 1.0, directional, 2.0, src)
+		return BOOK.draw(fx, kind, p, ax, at, size_u, life, col, strength, Vector3.ZERO, 1.0, directional, 2.0, src)
 	var seed: float = fx.rng.randf()
 	var FXW = load("res://fx/fx_weapons.gd")
-	var card: Vector3 = centre_p + ax * size_u * float(FXW.card_shift(kind, directional))
+	var grow: float = 1.0 if arc else FXW.GAS_GROW   # the arc cards take the additive shield shader
+	var card: Vector3 = p + ax * size_u * float(FXW.card_shift(kind, directional, grow))
 	var lp: Vector3 = nd.to_local(card)
 	var la: Vector3 = nd.global_basis.inverse() * ax
 	var ref := weakref(nd)
@@ -228,7 +222,7 @@ static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, 
 		mi.set_meta("death_ride", host.get_instance_id())
 		MERIDIAN.follow(fx, mi, host, mi.global_position, axis_now)
 		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen")))))
-	if src != null: fx.record_spawn(src, FXW.card_seat(kind, card, ax, size_u, directional), true)
+	if src != null: fx.record_spawn(src, FXW.card_seat(kind, card, ax, size_u, directional, grow), true)
 	return true
 
 

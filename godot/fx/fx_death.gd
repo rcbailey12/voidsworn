@@ -12890,9 +12890,11 @@ static func _free_wreck(fx, w: Dictionary) -> void:
 		l["on"] = false
 	for n in w.get("frags", []):
 		if is_instance_valid(n):
+			fx.release_attached(n)
 			(n as Node).queue_free()
 	for n in w["nodes"]:
 		if is_instance_valid(n):
+			fx.release_attached(n)
 			for card in _split_gas_cards(n):
 				_return_split_gas(fx, weakref(card), int(card.get_meta("pic_gen")))
 			(n as Node).queue_free()

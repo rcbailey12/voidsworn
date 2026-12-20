@@ -37,6 +37,7 @@ const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_ga
 # width (Codex on PR 2461; weapon_layer_atlas_check holds these to the atlases). The drawn quad is
 # 1.45 times its size (fx_weapons._weapon_shader), so at the pixel floor the lit tree is lit * 1.45 of the floor.
 const QUAD_GROW := 1.45
+const EMISSIVE_GROW := 1.0   # emissive_shader_code draws the quad at its own size (issue 4183: fx_weapons.card_shift)
 # the baked tree's farthest tip sits at this share of the drawn quad's size (shield.py: 1.75 of the 2.0 half tile, and
 # the weapon gas quad is 1.45 times its size)
 const TREE_SHARE := 0.63
@@ -150,8 +151,8 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
 	var seed: float = fx.rng.randf()
 	var sframe: Dictionary = COMBAT_VFX.shield_surface_frame(src, p, axis) if surface_conformal else {}
-	var centre: Vector3 = p + axis * size * FXW.card_shift(kind, directional)
-	fx.record_spawn(src, FXW.card_seat(kind, centre, axis, size, directional), true)
+	var centre: Vector3 = p + axis * size * FXW.card_shift(kind, directional, EMISSIVE_GROW)
+	fx.record_spawn(src, FXW.card_seat(kind, centre, axis, size, directional, EMISSIVE_GROW), true)
 	fx.later(T, func l_sgas() -> void:
 		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
 		mi.extra_cull_margin = size * 3.0 + velocity.length() * life

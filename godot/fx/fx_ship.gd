@@ -621,6 +621,7 @@ func teardown(fx) -> void:
 		if is_instance_valid(t["mi"]):
 			(t["mi"] as Node).queue_free()
 	if is_instance_valid(_dmg_root):
+		fx.release_attached(_dmg_root)
 		_dmg_root.queue_free()
 	if is_instance_valid(_eng_node):
 		_eng_node.queue_free()

@@ -2036,27 +2036,30 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 # Where a baked card's tile centre sits past the point it was asked for, as a share of its size along its axis (issue
 # 4183). One rule for every drawing path (_weapon_gas, layers/book.gd, layers/shield.gd, fx_death_beats.gd):
 #   CARD_ROOT   a contact spray (lw_impact_*, the fracture star included) is baked with its root at (0, -0.55) of the 4
-#               unit tile (tools/blender impact.py ORIGIN), so lifting the centre by this share seats the root on the hit.
-#               It equals 0.42 less fx_death_beats.ROOT_SHARE.
+#               unit tile (tools/blender impact.py ORIGIN), so lifting the centre by this share of the quad AS DRAWN seats
+#               the root on the hit. `grow` is how much wider than its size the path's shader draws the quad: GAS_GROW for
+#               _weapon_shader (its pictures, its batch, the attached and the riding cards), 1 for the additive shield
+#               shader (layers/shield.gd EMISSIVE_GROW), which takes that growth back out.
 #   none        a tile-centred bake (shield arc trees, the wound glow, the plain impact burst) sits on the hit itself.
 #   CARD_PUSH   a muzzle jet or a round's wake keeps the old push down the bore; layers/muzzle.gd and trail.gd allow for it.
 const CARD_PUSH := 0.42
 const CARD_ROOT := 0.55 / 4.0
+const GAS_GROW := 1.45       # the last factor of `float size` in _weapon_shader
 
 
 static func card_rooted(kind: String) -> bool:
 	return kind.begins_with("lw_impact_") and kind != "lw_impact_wound"
 
 
-static func card_shift(kind: String, directional: float) -> float:
+static func card_shift(kind: String, directional: float, grow := GAS_GROW) -> float:
 	if directional <= 0.0 or kind == "impact" or kind == "lw_impact_wound" or kind.begins_with("lw_shield_"):
 		return 0.0
-	return (CARD_ROOT if card_rooted(kind) else CARD_PUSH) * directional
+	return (CARD_ROOT * grow if card_rooted(kind) else CARD_PUSH) * directional
 
 
 # The point of a card placed at `centre` that should touch the ship: a spray's baked root, else the tile's own centre.
-static func card_seat(kind: String, centre: Vector3, axis: Vector3, size: float, directional: float) -> Vector3:
-	return centre - axis * size * CARD_ROOT * directional if directional > 0.0 and card_rooted(kind) else centre
+static func card_seat(kind: String, centre: Vector3, axis: Vector3, size: float, directional: float, grow := GAS_GROW) -> Vector3:
+	return centre - axis * size * CARD_ROOT * grow * directional if directional > 0.0 and card_rooted(kind) else centre
 
 
 # One baked weapon gas flipbook, drawn as a hot core (plasma path) with the full 16-frame life, weapon-tinted, oriented

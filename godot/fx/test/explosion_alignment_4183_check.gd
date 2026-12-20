@@ -6,6 +6,7 @@ extends SceneTree
 #   rounds     shells, bolts, bombs and fighter fire land on the target's live contact however it moves in flight
 #   hits       the gun hit fireball and flash sit on the hull's damage root, close to the plating
 #   areas      area blasts, the Nova, the capital shockwave, shield breaks and hollow hulls use real ship surfaces
+#   teardown   a picture riding a wreck or a ship goes back to its pool when that is freed, with no engine error or orphan
 #   relief     a Meridian wreck keeps its live plating, with the Layer 1 tone and detail normal
 # Run: godot --headless --path godot --script res://fx/test/explosion_alignment_4183_check.gd
 
@@ -22,7 +23,8 @@ const RELIEF := preload("res://render/test/trim_relief_probe.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const DT := 1.0 / 60.0
 
-# Where each bake's root sits in its 4 unit tile, as a share of the card up its axis, measured from frame 0 (impact.py
+# Where each bake's root sits in its 4 unit tile, as a share of the DRAWN card up its axis (_grow: some shaders draw the quad
+# wider than its size), measured from frame 0 (impact.py
 # ORIGIN is (0, -0.55); the shield trees and the plain impact burst are drawn about the middle). Held here, not read from
 # fx_weapons, so a wrong rule there fails.
 const BAKED_ROOT := {"impact": 0.0, "lw_shield_arc_gauss": 0.0, "lw_shield_arc_shell": 0.0,
@@ -43,6 +45,18 @@ class GunStub extends RefCounted:
 	func _first_muzzle(_k: int) -> Dictionary: return {"p": Vector3.ZERO}
 	func turret_jammed(_k: int) -> bool: return false
 	func muzzle_at(_pt: Dictionary, _yaw: float) -> Dictionary: return {"p": Vector3.ZERO}
+
+
+# Godot reports a refused add_child or remove_child as an engine error and carries on, so only a logger sees it.
+class ErrorLog extends Logger:
+	var rows: Array[String] = []
+	var lock := Mutex.new()
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _notify: bool, type: int,
+			_backtraces: Array[ScriptBacktrace]) -> void:
+		if type == Logger.ERROR_TYPE_WARNING or not ("_child()" in rationale): return
+		lock.lock()
+		rows.append(rationale if not rationale.is_empty() else code)
+		lock.unlock()
 
 
 var failures := 0
@@ -147,27 +161,60 @@ func _off(ship, world_point: Vector3) -> float:
 
 # ---------------------------------------------------------------- 1: cards
 
+# How much wider than `extent` this card's own shader draws its quad, read from the code the GPU gets.
+func _grow(mat: ShaderMaterial) -> float:
+	var head := "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX))"
+	var code := mat.shader.code
+	var at := code.find(head)
+	if at < 0 or code.find(head, at + 1) >= 0:
+		return NAN
+	var rest := code.substr(at + head.length(), code.find(";", at) - at - head.length()).strip_edges()
+	if rest.is_empty(): return 1.0
+	return rest.trim_prefix("*").strip_edges().to_float() if rest.begins_with("*") else NAN
+
+
+# The world point the baked root of this card is drawn on.
+func _root_of(mi: MeshInstance3D, kind: String, axis: Vector3) -> Vector3:
+	var m := mi.material_override as ShaderMaterial
+	return mi.global_position + axis * float(m.get_shader_parameter("extent")) * _grow(m) * float(BAKED_ROOT[kind])
+
+
 func _cards() -> void:
 	var at := Vector3(3, 2, -1)
 	var axis := Vector3(0.6, 0.7, 0.2).normalized()
 	var size := 4.0
 	var fx := _fx()
 	var ship = _ship(fx, "S", "sunward", Vector3.ZERO)
+	var host := Node3D.new()
+	world.add_child(host)
 	for kind: String in BAKED_ROOT:
-		for path in ["gas", "book", "emissive", "attached"]:
-			if path != "gas" and not BOOK.has(kind):
+		for path in ["gas", "batch", "book", "emissive", "attached", "ride"]:
+			if path not in ["gas", "batch"] and not BOOK.has(kind):
 				continue
 			fx.spawns.clear()
 			match path:
 				"gas": WEAP._weapon_gas(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, 1.0)
+				"batch":
+					# a crowded salvo draws the same card as one instance of a batch
+					fx.director.pair = ["a", "b"]
+					fx.director._volleys = [{}, {}, {}, {}]
+					WEAP._weapon_gas(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, 1.0)
+					fx.director.pair = []
+					fx.director._volleys = []
+				"ride": BEATS.piece(fx, ship, "check", kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, {}, host)
 				"book": BOOK.draw(fx, kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
 				"emissive": SHIELD.draw_emissive(fx, kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
 				"attached": BOOK.draw_attached(fx, kind, ship, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
 			fx.step(DT)
 			var cards := _pictures(world, "fx_weapon_" + kind)
 			var off := INF
-			if cards.size() == 1:
-				off = ((cards[0] as Node3D).global_position + axis * size * float(BAKED_ROOT[kind])).distance_to(at)
+			if path == "batch":
+				var batch = fx.flip_batches.get(kind)
+				if cards.is_empty() and batch != null and batch.ok and batch.slots.count == 1:
+					var row: PackedFloat32Array = batch.slots.rows
+					off = (Vector3(row[3], row[7], row[11]) + axis * row[18] * _grow(batch.node.material_override) * float(BAKED_ROOT[kind])).distance_to(at)
+			elif cards.size() == 1:
+				off = _root_of(cards[0], kind, axis).distance_to(at)
 			var logged: float = (fx.spawns[0] as Vector3).distance_to(at) if fx.spawns.size() == 1 else INF
 			_check(off < 0.02 and logged < 0.02, "%s by %s: its root is on the contact (%.3f off, %.3f logged)" % [kind, path, off, logged])
 			for i in 60:
@@ -178,7 +225,7 @@ func _cards() -> void:
 	var seen := _pictures(world, "fx_weapon_lw_impact_threads_torp")
 	var off := INF
 	if seen.size() == 1:
-		off = ((seen[0] as Node3D).global_position - axis * size * 0.1375).distance_to(at)
+		off = _root_of(seen[0], "lw_impact_threads_torp", axis).distance_to(at)
 	_check(off < 0.02, "a death beat's thread spray is seated once, not twice (%.3f)" % off)
 	# an area blast with nothing in reach goes off on its centre
 	fx.spawns.clear()
@@ -190,6 +237,7 @@ func _cards() -> void:
 		worst = maxf(worst, p.distance_to(at))
 	_check(not fx.spawns.is_empty() and worst < 0.05, "an area blast's own cards start on its centre (%.3f)" % worst)
 	_drop(fx)
+	host.free()
 
 
 # ---------------------------------------------------------------- 2: wrecks
@@ -603,6 +651,97 @@ func _relief() -> void:
 	_drop(fx)
 
 
+# ---------------------------------------------------------------- 7: teardown
+
+# One death core riding `anchor`, as fx_death draws it, and its picture.
+func _core_on(fx: FX, ship, anchor: Node3D) -> MeshInstance3D:
+	load("res://fx/layers/core.gd").death_body(fx, ship, anchor.global_position, Vector3.UP, fx.now, "cruiser", false,
+		Transform3D.IDENTITY, 1.0, 0.3, "hullbreakers", false, anchor)
+	var entries: Array = fx.dstate.get("core_attached_pics", [])
+	var mi: MeshInstance3D = (entries.back()["mi"] as WeakRef).get_ref() if not entries.is_empty() else null
+	return mi if mi != null and anchor.is_ancestor_of(mi) else null
+
+
+# "" when this picture is idle in its pool, hidden, with a parent in the tree; else what is wrong.
+func _homed(fx: FX, mi, under_fx := false) -> String:
+	if not is_instance_valid(mi): return "it was freed"
+	if mi.get_parent() == null or not mi.is_inside_tree(): return "it has no parent"
+	if under_fx and mi.get_parent() != fx: return "it is under %s" % mi.get_parent().name
+	if mi.visible or not mi.has_meta("pic_live") or bool(mi.get_meta("pic_live")): return "it is still live"
+	for free: Array in fx.pictures().free_by_key.values():
+		if free.count(mi) == 1: return ""
+	return "its pool does not hold it once"
+
+
+func _teardown() -> void:
+	var errors := ErrorLog.new()
+	OS.add_logger(errors)
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var fx := _fx()
+	var ship = _ship(fx, "T", "hullbreakers", Vector3.ZERO)
+	# a wreck piece is a child of fx, and fx cannot adopt a picture while it is losing that piece
+	for how in ["free", "queue_free"]:
+		var piece := Node3D.new()
+		fx.add_child(piece)
+		var mi := _core_on(fx, ship, piece)
+		_check(mi != null, "a death core rides the piece (%s)" % how)
+		if how == "free": piece.free()
+		else:
+			piece.queue_free()
+			await process_frame
+		var wrong := _homed(fx, mi)
+		_check(wrong.is_empty() and fx.pictures().live == 0, "a piece lost to %s gives its death core back to the pool (%s)" % [how, wrong])
+		var host := Node3D.new()
+		fx.add_child(host)
+		_check(_core_on(fx, ship, host) == mi, "and the next death core is that same picture")
+		fx.release_attached(host)
+		wrong = _homed(fx, mi, true)
+		_check(wrong.is_empty(), "a piece cleared on purpose gives it straight back to the effects node (%s)" % wrong)
+		host.free()
+	# an anchor outside fx leaves it free to take the picture straight back
+	var mount := Node3D.new()
+	world.add_child(mount)
+	var away := _core_on(fx, ship, mount)
+	mount.free()
+	var astray := _homed(fx, away, true)
+	_check(astray.is_empty(), "a lost anchor that is not the effects node's own gives it straight back too (%s)" % astray)
+	# the two places that free an anchor hand their pictures back first
+	var lump := Node3D.new()
+	fx.add_child(lump)
+	var on_wreck := _core_on(fx, ship, lump)
+	(fx.dstate["wrecks"] as Array).append({"id": "gone", "nodes": [lump], "lights": []})
+	DEATH.clear_wreck(fx, "gone")
+	var bad := _homed(fx, on_wreck, true)
+	_check(bad.is_empty(), "a cleared wreck hands its pictures back first (%s)" % bad)
+	await process_frame
+	var body: Node3D = ship.root
+	var on_ship := _core_on(fx, ship, ship._dmg_root)
+	fx.remove_ship("T")
+	bad = _homed(fx, on_ship, true)
+	_check(bad.is_empty(), "so does a ship that leaves (%s)" % bad)
+	await process_frame
+	body.free()
+	# a battle closed mid-death: the scene goes whole, pieces before fx, with pictures still out
+	var last = _ship(fx, "T2", "hullbreakers", Vector3.ZERO)
+	var hulk := Node3D.new()
+	fx.add_child(hulk)
+	var riding := weakref(_core_on(fx, last, hulk))
+	var riding_ship := weakref(_core_on(fx, last, last._dmg_root))
+	var stage := Node3D.new()
+	world.add_child(stage)
+	last.root.reparent(stage)
+	fx.reparent(stage)
+	var again := weakref(_core_on(fx, last, hulk))
+	stage.free()
+	_check(riding.get_ref() == null and riding_ship.get_ref() == null and again.get_ref() == null,
+		"a scene torn down mid-death frees every picture with it")
+	await process_frame
+	var left := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans
+	OS.remove_logger(errors)
+	_check(left == 0, "no node is left without a parent (%d)" % left)
+	_check(errors.rows.is_empty(), "and the engine never refuses a child (%d: %s)" % [errors.rows.size(), errors.rows.slice(0, 2)])
+
+
 func _run() -> void:
 	root.size = Vector2i(1280, 720)
 	world = Node3D.new()
@@ -618,6 +757,7 @@ func _run() -> void:
 	await _wrecks()
 	await _areas()
 	await _relief()
+	await _teardown()
 	await _battle()
 	world.queue_free()
 	await process_frame
