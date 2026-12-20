@@ -5,7 +5,7 @@ extends SceneTree
 #   beams       moved beam particles go up as joined slot ranges, and never into a slot a later shot took
 #   flipbooks   a batch draws only its living instances, in the order they were born
 #   scrap       the split never waits for the scrap worker: a stuck or unstarted paint falls back to the hull's spare
-#   cuts        no speculative cut starts while a hull breach rebuilds or, for a bounded time, while a volley is in flight
+#   cuts        no speculative cut starts while a hull breach rebuilds or a volley is in flight
 #   ledger      power-down, scrap, wound installs and wreck pieces share one main-thread budget
 #   teardown    the next battle on the same stage inherits none of it
 # The pacing is off on a manual clock, so these set fx.pace themselves.
@@ -270,7 +270,7 @@ func _scrap() -> void:
 
 	# a worker that did finish is collected and its pieces are the hull's own paint
 	PILOT.prepare_scrap_async(fx, ship, key, Time.get_ticks_usec() + 5000000)
-	var started: Dictionary = ship.get_meta("pilot_scrap_paint")
+	var started: Dictionary = ship.get_meta("pilot_scrap_paint") if ship.has_meta("pilot_scrap_paint") else {}
 	_check(started.has("worker_tid") and await _wait_for(int(started["worker_tid"])), "the scrap worker finishes")
 	prep = PILOT._consume_scrap(fx, ship, PILOT._scrap_specs(key), key)
 	_check((prep["rows"] as Dictionary).size() >= 1 and not is_same(prep["first"], spare) and fx._scrap_tasks.is_empty(),
@@ -293,7 +293,7 @@ func _cuts() -> void:
 	_check(not b.has_meta("cut_task") and fx._later.size() >= 1, "the first cut of another ship waits and asks again")
 	DEATH.precompute(fx, b)
 	_check(b.has_meta("cut_task"), "a cut a death asks for itself never waits")
-	_check(await _wait_for(int(b.get_meta("cut_task"))) and await _wait_for(a._dmg_task), "the workers finish")
+	_check(await _wait_for(int(b.get_meta("cut_task")) if b.has_meta("cut_task") else -1) and await _wait_for(a._dmg_task), "the workers finish")
 	for i in 12:
 		fx.step(DT)
 		if not a.damage_pending():
@@ -315,19 +315,41 @@ func _cuts() -> void:
 		again.append((n as MeshInstance3D).material_override)
 	_check(not kept.is_empty() and kept == again, "a rebuild reuses the ship's wound materials (%d)" % kept.size())
 
-	# a volley in flight holds them too, for a bounded time
-	fx._volleys_until = fx.now + 100.0
-	_check(fx.hold_speculative_cut(), "a volley in flight holds speculative cuts")
-	fx.now += FX.SPEC_VOLLEY_HOLD + 0.1
-	_check(not fx.hold_speculative_cut() and not fx.hold_speculative_cut(), "a long fight still gets its cuts")
-	fx._volleys_until = fx.now
-	_check(not fx.hold_speculative_cut(), "quiet guns hold nothing")
-	fx._volleys_until = fx.now + 100.0
-	_check(fx.hold_speculative_cut(), "and the next volley holds them again")
-	fx._volleys_until = -INF
+	# a volley in flight holds them for as long as it flies, however long the guns keep going
+	var hit := {"hull": 5, "shield": 0, "section": "mid"}
+	var shot := {"weapon_id": "battery", "shots": [true], "hits": [hit]}
+	fx.volley("B", "battery", "A", shot)
+	_check(fx._volleys_until > fx.now and fx.hold_speculative_cut(), "a volley in flight holds speculative cuts")
+	var held := true
+	var from: float = fx.now
+	while fx.now < from + 12.0:
+		fx.now = fx._volleys_until - 0.01   # the next volley leaves before this one has played out
+		held = held and fx.hold_speculative_cut()
+		fx.volley("B", "battery", "A", shot)
+		held = held and fx.hold_speculative_cut()
+	_check(held, "twelve seconds of unbroken fire never lets one start")
+	# quiet guns, then a volley, with nobody asking in between: an old hold must not shorten the new one
+	fx.now = fx._volleys_until + 30.0
+	fx.volley("B", "battery", "A", shot)
+	_check(fx.hold_speculative_cut(), "a volley after a quiet spell holds them from its first moment")
+	fx.now = fx._volleys_until - 0.01
+	_check(fx.hold_speculative_cut(), "to its last")
+	fx.now = fx._volleys_until
+	_check(not fx.hold_speculative_cut(), "and quiet guns hold nothing")
 	_check(FX.spec_cut_limit() >= 1, "at least one lane is left for them")
-	fx.pace = 0
+
+	# the comparison switch covers the hold as well, on the live clock
+	var env: String = FX._pace_env
 	fx._volleys_until = fx.now + 100.0
+	fx.manual = false
+	fx.pace = -1
+	FX._pace_env = "1"
+	_check(fx.paced() and fx.hold_speculative_cut(), "VS_FX_PACE=1 holds on the live clock")
+	FX._pace_env = "0"
+	_check(not fx.paced() and not fx.hold_speculative_cut(), "VS_FX_PACE=0 holds nothing")
+	FX._pace_env = env
+	fx.manual = true
+	fx.pace = 0
 	_check(not fx.hold_speculative_cut(), "a capture on the manual clock is never held")
 	_drop(fx)
 
@@ -347,7 +369,7 @@ func _ledger() -> void:
 		var ship = _ship(fx, "cut%d" % paced, "hullbreakers", Vector3(paced * 40, 0, 0))
 		DEATH.precompute(fx, ship)
 		_check(await _wait_for(int(ship.get_meta("cut_task", -1))) and DEATH.finish_precompute(fx, ship), "the cut is ready")
-		var job: Dictionary = ship.get_meta("cut_job")
+		var job: Dictionary = ship.get_meta("cut_job") if ship.has_meta("cut_job") else {}
 		fx._piece_builds.clear()
 		fx.work_done(FX.LIVE_WORK_BUDGET)
 		fx.finish_death_pieces_now(ship, job)
@@ -373,7 +395,7 @@ func _dying() -> void:
 	var seen := 0
 	for i in 30:
 		fx.step(DT)
-		if ship.has_meta("death_hidden"):
+		if ship.has_meta("death_hidden") or not ship.has_meta("death_start"):
 			break
 		var age: float = fx.now - float(ship.get_meta("death_start"))
 		var mats: Array = ship.get_meta("death_power", [])

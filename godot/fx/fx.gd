@@ -1575,30 +1575,21 @@ func _step_live_mesh(deadline: int) -> void:
 
 # A hull breach rebuilds on a low-priority worker lane, and there are only a few (three in ten threads). Speculative cuts,
 # the ones made for ships that are still alive, filled every lane and left a real wound waiting tens of milliseconds
-# (Order 34B, C19_51). They now give way: none starts while any hull is rebuilding, none while a volley is in flight (for
-# SPEC_VOLLEY_HOLD effect seconds at most, then they run until the guns are next quiet: a long fight needs its cuts), and they never take the last two lanes. A
-# dying ship's own cut never waits.
+# (Order 34B, C19_51). They now give way: none starts while any hull is rebuilding, none while a volley is in flight, and
+# they never take the last two lanes. A dying ship's own cut never comes through here, so a death is never held. Like the
+# rest of the pacing it is off whenever paced() is, so VS_FX_PACE=0 compares a battle with none of it.
 const SPEC_CUT_RETRY := 0.25
-const SPEC_VOLLEY_HOLD := 4.0
 var _spec_cuts := {}              # worker task -> true: speculative cuts still running
-var _spec_blocked_at := INF       # effect time the first waiting cut was held, since the guns were last quiet
 var _volleys_until := -INF        # effect time the last volley in flight has played out
 
 
 func hold_speculative_cut() -> bool:
-	if manual and pace != 1:
+	if not paced():
 		return false
 	for tid in _spec_cuts.keys():
 		if not _death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid):
 			_spec_cuts.erase(tid)
-	var held := breach_busy() or _spec_cuts.size() >= spec_cut_limit()
-	if now < _volleys_until:
-		held = held or now - minf(_spec_blocked_at, now) < SPEC_VOLLEY_HOLD
-	elif not held:
-		_spec_blocked_at = INF
-	if held:
-		_spec_blocked_at = minf(_spec_blocked_at, now)
-	return held
+	return now < _volleys_until or breach_busy() or _spec_cuts.size() >= spec_cut_limit()
 
 
 func breach_busy() -> bool:
@@ -1639,7 +1630,6 @@ func _clear_paced() -> void:
 	_work_us = 0
 	_mesh_waits = 0
 	_spec_cuts.clear()
-	_spec_blocked_at = INF
 	_volleys_until = -INF
 
 
