@@ -41,7 +41,8 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   draws the whole wave itself, so no ripple picture floats over it. The struck half takes a faint patterned glow from the
   strongest hit only, never the sum, and nothing past that half or at rest. At the top quality setting a hit of strength
   1.3 or more also bends the view behind its wave for 0.55 s, on up to four ships (`CAGE.REFRACT`, its own mesh). Anything
-  visible that reads the screen costs a whole-frame copy, so that mesh stays hidden the rest of the time.
+  visible that reads the screen costs a whole-frame copy, so that mesh stays hidden the rest of the time. A ship holds one
+  of the four turns only while such a hit is crossing its cage, never for a booked one, and not once its hull is gone.
   The splash reuses the old ripple bake's heat channel, which has hexes in it: read it only through `heat_at`.
   `fx/test/shield_phase2d_check.gd` holds all of this.
   Superseded by R554: the resting Rim and Gap of R246 (Ryan, Nov 14: a faint rim in the faction edge colour on live sides,

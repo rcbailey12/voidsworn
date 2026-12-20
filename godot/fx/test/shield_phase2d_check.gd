@@ -8,6 +8,8 @@ extends SceneTree
 #  4. Far side and rest: nothing past the struck half, nothing drawn at rest.
 #  5. Refraction: top quality only, its own mesh on the cage's shape, hidden until a booked heavy hit lands, gone within
 #     0.6 s, four ships at once, none under Reduce Motion or on a busy frame, and it follows the cage through its life.
+#     A macro shell at exactly the threshold bends the view; a booked hit holds no turn while it waits and each burst asks
+#     the director afresh; a hull that is gone never bends the view again while its shield collapse plays out.
 #  6. Shatter: the break's patch lies on the skin the ship draws, on a waist (a saddle) as well as on a flank.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -15,6 +17,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 const MANIFEST := "res://fx/atlases/shields/bake_manifest_phase2d.json"
 const FRAME := 1.0 / 60.0
 const CAM := 170.0
@@ -207,11 +210,22 @@ func _refraction(world: Node3D, cam: Camera3D, plain: Array) -> void:
 	_check(s._shield_mi.visible and not mi.visible, "a light hit draws the cage and bends nothing")
 	for k in 8:
 		fx.step(0.1)
+	# the smallest macro shell, fired down the battle's own path: its strength is 1.0 * 1.3, exactly the threshold
+	_check(Vector4(1.0 * 1.3, 0.0, 0.0, 0.0).x < 1.3, "1.3 kept in 32 bits reads back a hair under 1.3")
+	WEAP._shield_impact(fx, "macro", 2, s, s.shield_point(s.root.global_position + Vector3(0.0, 2.0, 60.0)), fx.now, Vector3.FORWARD,
+		1.0, 0.0, false, false, false, false, Color.WHITE, 0.8)
+	var stored := 0.0
+	for w: Vector4 in s._hitw:
+		stored = maxf(stored, w.x)
+	fx.step(0.02)
+	_check(absf(stored - 1.3) < 1e-6 and mi.visible, "a macro shell at exactly the threshold (%.9f) bends the view" % stored)
+	for k in 8:
+		fx.step(0.1)
 	# a heavy hit booked half a second ahead
 	var due: float = fx.now + 0.5
 	s.shield_hit(fx, lp, due, 2.2, 16.0, 1.15, 0.8)
 	var early := false
-	while fx.now + FRAME < due:
+	while fx.now + FRAME < due - 1e-6:   # the frame that lands on it is not early
 		fx.step(FRAME)
 		early = early or mi.visible
 	_check(not early, "a hit booked 0.5 s ahead stays hidden until it lands")
@@ -234,6 +248,7 @@ func _refraction(world: Node3D, cam: Camera3D, plain: Array) -> void:
 	_check(first.size() == CAGE.REFRACT_SHIPS and later == first, "six ships struck at once: %d bend the view, the same ones throughout" % first.size())
 	for k in 12:
 		fx.step(0.1)
+	_bursts(fx, ships)
 	# a busy frame, and Reduce Motion
 	fx.director.note_volley(fx.now, "rf_5", "rf_4")   # the key shot is elsewhere
 	fx.director.strain = 1.0
@@ -259,17 +274,82 @@ func _refraction(world: Node3D, cam: Camera3D, plain: Array) -> void:
 	_check(mi.mesh == s._shield_mi.mesh and bool(mat.get_shader_parameter("fitted_shape")), "a skin that arrives late reaches both")
 	s._hide_attachments()
 	_check(not mi.visible and not s._shield_mi.visible, "hiding the ship's attachments hides both")
-	s._shield_mi.visible = true
-	s._refract_step(fx)
+	var claims: Dictionary = fx.dstate["shield_refract"]
+	s.dead = true
+	s.shield_hit(fx, lp, fx.now, 2.2, 16.0, 1.15, 0.8)
+	fx.step(0.02)
+	_check(mi.visible and claims.has(s.id), "a dying ship still on screen bends the view")
+	s.set_meta("death_hidden", true)   # as fx_death does when the hull's last frame is over
 	s.hide_live_hull()
 	_check(not mi.visible and mi.get_parent() == s._shield_mi, "a dead hull takes both with it")
+	var collapsing := true
+	var came_back := false
+	for k in 12:
+		fx.step(0.02)
+		collapsing = collapsing and s._shield_mi.visible
+		came_back = came_back or mi.visible or claims.has(s.id)
+	_check(collapsing and not came_back, "and 0.24 s on its shield is still collapsing, with no bend and no turn held")
 	s.teardown(fx)
-	_check(s._shield_refract_mi == null and not (fx.dstate["shield_refract"] as Dictionary).has(s.id), "a ship that leaves drops its pass and its turn")
+	_check(s._shield_refract_mi == null, "a ship that leaves drops its pass")
+	_heavy(fx, ships[1], fx.now)
+	fx.step(0.02)
+	var had: bool = claims.has(ships[1].id)
+	ships[1].teardown(fx)
+	_check(had and not claims.has(ships[1].id), "and its turn, part way through a hit")
 	await process_frame
 	_check(not is_instance_valid(mi), "and its node is freed")
 	_check(FX.ENCOUNTER_STATE.has("shield_refract"), "the turns reset with the encounter")
 	fx.release()
 	fx.queue_free()
+
+
+static func _heavy(fx: FX, t, at: float) -> void:
+	t.shield_hit(fx, t.shield_point(t.root.global_position + Vector3(0.0, 2.0, 60.0))["local"], at, 2.2, 16.0, 1.15, 0.8)
+
+
+# Four ships, each with three heavy hits booked 1.6 s apart in one go, and a fifth struck while the four wait.
+func _bursts(fx: FX, ships: Array) -> void:
+	var four := ships.slice(0, 4)
+	var bending := func() -> int: return four.filter(func(t) -> bool: return t._shield_refract_mi.visible).size()
+	var claims: Dictionary = fx.dstate["shield_refract"]
+	var start: float = fx.now
+	for t in four:
+		for k in 3:
+			_heavy(fx, t, start + 1.6 * k)
+	fx.step(FRAME)
+	_check(bending.call() == 4 and claims.size() == 4, "four ships struck at once take the four turns")
+	while fx.now < start + 0.8:
+		fx.step(FRAME)
+	_check(bending.call() == 0 and claims.is_empty(), "between their hits none of them holds a turn, with more hits booked")
+	_heavy(fx, ships[4], fx.now)
+	fx.step(FRAME)
+	_check(ships[4]._shield_refract_mi.visible and claims.keys() == [ships[4].id], "so a fifth ship struck then bends the view")
+	while fx.now < start + 1.55:
+		fx.step(FRAME)
+	# the second hits land on a busy frame, the third on a quiet one: the director is asked each time
+	fx.director.note_volley(fx.now, "rf_5", "rf_4")
+	fx.director.frame_ms = 60.0
+	fx.director.strain = 1.0
+	var refused: int = fx.director.counts.get("lens", [0, 0, 0])[1]
+	var most := 0
+	while fx.now < start + 1.8:
+		fx.step(FRAME)
+		most = maxi(most, bending.call())
+	refused = fx.director.counts.get("lens", [0, 0, 0])[1] - refused
+	_check(most == 0 and refused == 4 and claims.is_empty(), "their next hits, on a busy frame, are each refused once (%d)" % refused)
+	fx.director.frame_ms = 0.0
+	fx.director.strain = 0.0
+	fx.director.reset()
+	while fx.now < start + 3.15:
+		fx.step(FRAME)
+		most = maxi(most, bending.call())
+	_check(most == 0, "a refused burst stays out to its end")
+	while fx.now < start + 3.25:
+		fx.step(FRAME)
+	_check(bending.call() == 4, "and the hits after that, on a quiet frame, bend the view again")
+	for k in 12:
+		fx.step(0.1)
+	_check(claims.is_empty(), "every turn is handed back")
 
 
 static func _tri_distance(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:

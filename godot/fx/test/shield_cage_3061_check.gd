@@ -456,7 +456,8 @@ func _run() -> void:
 	var code: String = CAGE.SHADER
 	_check(not code.contains("glow_all") and not code.contains("alive * 0.28"), "the cage shader has no whole-shell glow or fill")
 	_check(not code.contains("atan("), "the cage pattern space never wraps an angle (no pinch at bow or stern)")
-	_check(code.contains("float side = smoothstep(0.0, 0.3, dot(un, snorm(h.xyz / rad)));")
+	_check(code.contains("vec3 hn = snorm(h.xyz / rad);\n\t\tfloat face = dot(un, hn);")
+		and code.contains("float side = smoothstep(0.0, 0.3, face);")
 		and code.contains("float spread = clamp(hitw[i].z * mix(1.0, 0.55, weak), wpx * 12.0, maxR * 0.6);")
 		and code.contains("float m = side * (1.0 - smoothstep(spread * 0.5, spread, d));"), "the mirrored struck-side mask matches the shader")
 	_check(code.contains("float heat = mix(1.0, 1.8, weak);"), "a weak shield's ripple runs hotter")

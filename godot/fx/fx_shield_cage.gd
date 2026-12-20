@@ -45,7 +45,7 @@ const CONTACT_GAIN := 0.95                          # the contact splash's heat 
 
 # The refraction pass: which hits bend the view, for how long, and on how many ships at once.
 const REFRACT_PRIORITY := -20
-const REFRACT_MIN := 1.3
+const REFRACT_MIN := 1.3 - 1e-4   # a hair under: a hit's strength is kept in 32 bits, where 1.3 reads back as 1.29999995
 const REFRACT_T := 0.55
 const REFRACT_SHIPS := 4
 
@@ -600,7 +600,7 @@ void fragment() {
 		// the strongest hit's glow only: six hits on one face are as bright as the biggest of them
 		hemi = max(hemi, smoothstep(0.0, 0.85, face) * fade * s_cap / 1.8);
 		// the struck side: the half of the cage facing the contact, nothing past its edge
-		float side = smoothstep(0.0, 0.3, dot(un, snorm(h.xyz / rad)));
+		float side = smoothstep(0.0, 0.3, face);
 		float spread = clamp(hitw[i].z * mix(1.0, 0.55, weak), wpx * 12.0, maxR * 0.6);
 		vec3 rel = lp - h.xyz;
 		float d = length(rel);
@@ -863,7 +863,7 @@ void fragment() {
 const REFRACT := ("""
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-""" + SH.COMMON + ("const float REFRACT_MIN = %.3f;\nconst float REFRACT_T = %.3f;\n" % [REFRACT_MIN, REFRACT_T]) + WAVE_LIB + """
+""" + SH.COMMON + ("const float REFRACT_MIN = %.4f;\nconst float REFRACT_T = %.3f;\n" % [REFRACT_MIN, REFRACT_T]) + WAVE_LIB + """
 uniform sampler2D scr : hint_screen_texture, filter_linear, repeat_disable;
 uniform sampler2D refract_depth : hint_depth_texture, filter_nearest;
 void vertex() {
@@ -913,6 +913,7 @@ void fragment() {
 	}
 	if (dot(push, push) < 1e-8) { discard; }
 	vec4 at = PROJECTION_MATRIX * vec4(VERTEX + (VIEW_MATRIX * MODEL_MATRIX * vec4(push, 0.0)).xyz, 1.0);
+	if (at.w <= 1e-4) { discard; }   // a camera inside the cage: the bent point lies at or behind the lens
 	vec2 off = at.xy / at.w * 0.5 + 0.5 - SCREEN_UV;
 	float far = length(off);
 	off *= min(1.0, 0.018 / max(far, 1e-6));

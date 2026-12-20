@@ -123,7 +123,7 @@ var _shield_mat: ShaderMaterial = null
 var _shield_refract_mi: MeshInstance3D = null
 var _shield_refract_mat: ShaderMaterial = null
 var _refract_until := -1.0          # when the last booked hit that bends the view is over
-var _refract_denied := -1.0         # until when this ship sits out, once the frame had no room for its hit
+var _refract_denied := -1.0         # when the burst the frame had no room for is over
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
 var _shield_contact_offset := Vector3.ZERO
@@ -1049,42 +1049,54 @@ static func _warm_shield_style(fx) -> int:
 
 
 # Issue 4149: the refraction pass copies the whole frame while anything draws it, so its node stays hidden except while a
-# heavy hit is crossing the cage (booked hits wait for their own time). The clock test comes first: a quiet ship costs
-# one comparison. At most CAGE.REFRACT_SHIPS ships bend the view at once, and a ship keeps its turn until its hits end.
+# heavy hit is crossing the cage. The clock test comes first: a quiet ship costs one comparison. At most
+# CAGE.REFRACT_SHIPS ships bend the view at once. A ship asks for its turn as a burst lands (an unbroken run of heavy
+# hits) and hands it back as that burst ends, so a hit that is only booked holds nothing and each burst asks afresh.
 func _refract_step(fx) -> void:
-	if not is_instance_valid(_shield_refract_mi):
+	if _refract_until < 0.0 or not is_instance_valid(_shield_refract_mi):
 		return
-	var active: bool = fx.now < _refract_until and _shield_mi.visible and CAGE.refract_on(fx)
-	if active:
-		active = false
+	var ends := _refract_ends(fx.now)
+	if ends > 0.0 and _shield_mi.visible and CAGE.refract_on(fx) and _claim_refract(fx, ends):
+		_shield_refract_mi.visible = true
+	else:
+		_rest_refract(fx)
+	if fx.now >= _refract_until:
+		_refract_until = -1.0
+
+
+# When the heavy hits crossing the cage now are over, or -1 with none on it (booked hits wait for their own time).
+func _refract_ends(now: float) -> float:
+	var ends := -1.0
+	if now < _refract_until:
+		var clock := Vector2(now, 0.0).x   # in 32 bits, as the hits are kept and the shader compares them
 		for i in 6:
 			var w: Vector4 = _hitw[i]
-			var age: float = fx.now - float(_hits[i].w)
-			if w.x >= CAGE.REFRACT_MIN and age >= 0.0 and age < minf(w.y, CAGE.REFRACT_T):
-				active = true
-				break
-		active = active and _claim_refract(fx)
-	elif fx.now >= _refract_until and _refract_until > 0.0:
-		_refract_until = -1.0
-		_release_refract(fx)
-	if _shield_refract_mi.visible != active:
-		_shield_refract_mi.visible = active
+			var start: float = _hits[i].w
+			if w.x >= CAGE.REFRACT_MIN and clock >= start:
+				ends = maxf(ends, start + minf(w.y, CAGE.REFRACT_T))
+	return ends if ends > now else -1.0
 
 
-func _claim_refract(fx) -> bool:
+func _claim_refract(fx, ends: float) -> bool:
 	var claims: Dictionary = fx.dstate.get_or_add("shield_refract", {})
-	if not claims.has(id):
+	if fx.now >= float(claims.get(id, -1.0)):   # a new burst
 		if fx.now < _refract_denied:
+			_refract_denied = ends   # asked once per burst, so a bend never starts half way through its hit
 			return false
 		for other in claims.keys():
 			if fx.now >= float(claims[other]):
 				claims.erase(other)
-		var room: bool = claims.size() < CAGE.REFRACT_SHIPS
-		if not room or (fx.director != null and not fx.director.lens_ok(root.global_position)):
-			_refract_denied = _refract_until   # asked once per burst, so a bend never starts half way through its hit
+		if claims.size() >= CAGE.REFRACT_SHIPS or (fx.director != null and not fx.director.lens_ok(root.global_position)):
+			_refract_denied = ends
 			return false
-	claims[id] = _refract_until
+	claims[id] = ends
 	return true
+
+
+func _rest_refract(fx) -> void:
+	if is_instance_valid(_shield_refract_mi):
+		_shield_refract_mi.visible = false
+	_release_refract(fx)
 
 
 func _release_refract(fx) -> void:
@@ -1189,7 +1201,7 @@ func _update_hidden_death(fx) -> void:
 	if is_instance_valid(_shield_mi):
 		shield_on = fx.now < _shield_until or fx.now < _ion_until
 		_shield_mi.visible = shield_on
-		_refract_step(fx)
+	_rest_refract(fx)   # the collapse plays out; a hull that is gone bends nothing
 	death_fx_done = not trails_on and not shield_on
 
 
