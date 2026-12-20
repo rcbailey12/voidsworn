@@ -5,7 +5,8 @@ extends SceneTree
 #    faction that joins is protected from eviction.
 # 3. fx.gd draw signatures: a known mesh in another paint kind, pass, overlay or faction is new; a copy of a known one is not.
 # 4. fx.gd warm_arrival: a faction on known meshes still warms its files, munitions, cards and effects; it is sliced,
-#    invisible, moves no fx.rng, leaves the late watch and the phase as they were, and stops when the encounter ends.
+#    the scan of a hull of hundreds of parts too, and its file takers share one slice; a file still loading when the wait runs
+#    out is never waited for on the main thread; it is invisible, moves no fx.rng, leaves the late watch and the phase as they were, and stops when the encounter ends.
 # 5. A faction the stock evicted is read again: on the loader path of its next reinforcement, or under the next cover.
 # 6. The curved shield patch and the additive, alpha, fitted and refractive shield paths: drawn warm, and in the bank.
 # 7. battle_lens.gd: the warm-up arms one dispatch, survives a battle's reset meanwhile, and hands `enabled` back.
@@ -343,6 +344,10 @@ func _test_arrivals() -> void:
 	await fx.warmup_delta(_cam, plan, 0)
 	_check(fx._missing_atlases(["meridian"]).is_empty() and fx.stage_warm.last["undrained"] == 0 and STOCK.phase == "battle", "which brings them back under it")
 
+	await _test_many_parts(fx, mesh)
+	await _test_late_file(fx, mesh)
+	_test_miss_count(fx)
+
 	# 4e. the encounter ends mid arrival
 	var lost := _ship(fx, "e1", "eclipse", mesh, [{"kind": "lance", "id": "nlance"}])
 	fx.warm_arrival(lost)
@@ -357,3 +362,87 @@ func _test_arrivals() -> void:
 	HULL.reset_late()
 	fx.release(false)
 	fx.free()
+
+
+# ---------------------------------------------------------------- PR 4177 review round 1
+func _test_many_parts(fx: FX, mesh: ArrayMesh) -> void:
+	var big := _ship(fx, "m1", "sunward", mesh, [{"kind": "battery", "id": "battery"}])
+	for i in 256:
+		var part := MeshInstance3D.new()
+		part.mesh = mesh
+		(big.meshes[0] as MeshInstance3D).get_parent().add_child(part)
+		big.meshes.append(part)
+	fx.stage_warm.note(fx.stage_warm_plan())   # a hull the stage knows: the scan alone is left
+	fx.post_cover["max_slice_usec"] = 0
+	var known: Dictionary = await _arrive(fx, big)
+	var longest := int(fx.post_cover["max_slice_usec"])
+	_check(known.get("arrivals_known", 0) == 1 and known.get("slices", 0) > 1 and longest < int(known["usec"]),
+		"looking over 257 known parts is spread over frames (%d slices, longest %d of %d us)" % [known.get("slices", 0), longest, known["usec"]])
+	# and whatever the machine's speed: with the slice used up at once, every part is its own
+	fx.arrival_budget_us = 1
+	big.meshes.resize(12)
+	fx.stage_warm.note(fx.stage_warm_plan())
+	var slow: Dictionary = await _arrive(fx, big)
+	_check(slow.get("slices", 0) >= 12, "the scan asks for its turn at every part (%d slices for 12)" % slow.get("slices", 0))
+	# the takers share one slice: with it gone on the first, the others wait for the next frame
+	var taken: Array = []
+	fx._body_status = func(_p): return ResourceLoader.THREAD_LOAD_LOADED
+	fx._body_take = func(p): taken.append(p); return null
+	fx._arrival_bodies.assign(["res://one.glb", "res://two.glb"])
+	var book := FX.LW_BOOK._pending.duplicate()
+	FX.LW_BOOK._pending.assign(["res://fx/atlases/no_such_4174.png"])
+	var clock := {"t0": Time.get_ticks_usec() - 10}
+	fx._arrival_collect(clock, [])
+	_check(FX.LW_BOOK._pending.size() == 1 and taken.is_empty(), "a used up slice leaves the weapon atlases and the munition files for the next frame")
+	FX.LW_BOOK._pending.assign(book)
+	fx.arrival_budget_us = FX.ARRIVAL_BUDGET_US
+	fx._arrival_collect({"t0": Time.get_ticks_usec()}, [])
+	_check(not taken.is_empty(), "and a fresh one takes them in")
+	fx._arrival_bodies.clear()
+	fx._arrival_held.clear()
+
+
+func _test_late_file(fx: FX, mesh: ArrayMesh) -> void:
+	var loading := [true]
+	var taken: Array = []
+	var stuck := "res://stuck_4174.glb"
+	fx._body_status = func(_p): return ResourceLoader.THREAD_LOAD_IN_PROGRESS if loading[0] else ResourceLoader.THREAD_LOAD_LOADED
+	fx._body_take = func(p): taken.append([p, loading[0]]); return null
+	fx._arrival_bodies.assign([stuck])
+	fx.arrival_file_wait_ms = 50
+	var s := _ship(fx, "l1", "eclipse", mesh, [{"kind": "lance", "id": "nlance"}])
+	var came: Dictionary = await _arrive(fx, s)
+	fx.arrival_file_wait_ms = FX.ARRIVAL_FILE_WAIT_MS
+	_check(came.get("timeouts", 0) == 1 and taken.is_empty(), "the wait runs out on a file still loading, and it is not taken (%s)" % str(came))
+	_check(FX._stray_bodies == ([stuck] as Array[String]) and fx._arrival_bodies.is_empty() and not fx.stage_warm.factions.has("eclipse"),
+		"it is left to its thread, and the faction is not noted as warm")
+	for i in 3:
+		fx.step(0.016)
+	_check(taken.is_empty(), "the fight goes on without it while it loads")
+	loading[0] = false
+	fx.step(0.016)
+	fx.step(0.016)
+	_check(taken == [[stuck, false]] and FX._stray_bodies.is_empty() and fx._arrival_held.size() == 1, "once it is done the next step takes it back, once, and keeps it")
+	# an ended encounter does not wait for one either
+	loading[0] = true
+	taken.clear()
+	fx._arrival_bodies.assign([stuck])
+	fx._end_arrivals()
+	_check(taken.is_empty() and FX._stray_bodies.size() == 1 and fx._arrival_held.is_empty(), "nor does the end of an encounter")
+	loading[0] = false
+	fx.step(0.016)
+	_check(taken.size() == 1 and FX._stray_bodies.is_empty(), "a later step takes it back")
+	fx._arrival_held.clear()
+	fx._body_status = Callable(ResourceLoader, "load_threaded_get_status")
+	fx._body_take = Callable(ResourceLoader, "load_threaded_get")
+
+
+func _test_miss_count(fx: FX) -> void:
+	var before := int(fx.post_cover_report()["bank_misses"])
+	SKEEP.set_bank_enabled(false)
+	for i in SKEEP.MISS_LOG_MAX + 44:
+		SKEEP.of("shader_type spatial;\n// miss %d\n" % i)
+	SKEEP.set_bank_enabled(true)
+	var counted := int(fx.post_cover_report()["bank_misses"]) - before
+	_check(SKEEP.misses.size() == SKEEP.MISS_LOG_MAX and counted == SKEEP.MISS_LOG_MAX + 44,
+		"the report counts every miss past the log's %d rows (%d)" % [SKEEP.MISS_LOG_MAX, counted])

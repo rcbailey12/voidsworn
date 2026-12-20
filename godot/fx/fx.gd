@@ -992,6 +992,9 @@ static func clear_static() -> void:
 	PILOT.clear_static()   # issue 4109: release cached pilot scrap meshes and ramps on standalone quit too
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
 	SUBSTANCE.clear_static()
+	for path in _stray_bodies:   # quitting: nothing left to hold up
+		ResourceLoader.load_threaded_get(path)
+	_stray_bodies.clear()
 	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
 
@@ -1193,6 +1196,8 @@ func step(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
 	_soft_spent = 0
+	if not _stray_bodies.is_empty():
+		_take_ready_body(_stray_bodies)
 	if async_shield_skins and not defer_initial_cuts and not _shield_jobs.is_empty():
 		_finish_shield_skins()   # issue 3197: a bot battle's worker-baked skins install as they finish
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
@@ -3300,7 +3305,15 @@ const ARRIVAL_FILE_WAIT_MS := 15000
 var _arrival_queue: Array[SHIP] = []
 var _arrival_running := false
 var _arrival_gen := 0
+var arrival_budget_us := ARRIVAL_BUDGET_US         # these two are variables for the check alone
+var arrival_file_wait_ms := ARRIVAL_FILE_WAIT_MS
 var _arrival_bodies: Array[String] = []   # munition files out on the loader threads
+var _arrival_held: Array[Resource] = []   # loaded ones, kept so a later load() finds them in the cache
+# Files nobody waits for any more (late, or their battle ended) whose threads still run. step() takes each back once it is
+# done: load_threaded_get on an unfinished one holds the main thread until it is.
+static var _stray_bodies: Array[String] = []   # not GPU: paths
+var _body_status := Callable(ResourceLoader, "load_threaded_get_status")
+var _body_take := Callable(ResourceLoader, "load_threaded_get")
 # Work done after the cover left, this battle (post_cover_report adds what the stock, the shader bank and the hulls count)
 var post_cover := {}
 var _cover_dropped := false
@@ -3329,14 +3342,25 @@ func _end_arrivals() -> void:
 	_arrival_gen += 1
 	_arrival_queue.clear()
 	_arrival_running = false
-	_take_back_bodies()
+	_arrival_held.clear()
+	_stray_arrival_bodies()
 
 
-# A threaded request nobody takes back stays pinned in ResourceLoader until the game quits.
-func _take_back_bodies() -> void:
+func _stray_arrival_bodies() -> void:
 	for path in _arrival_bodies:
-		ResourceLoader.load_threaded_get(path)
+		if not path in _stray_bodies:
+			_stray_bodies.append(path)
 	_arrival_bodies.clear()
+
+
+# Takes back the first file in the list whose load is over, never one still loading. False: none was ready.
+func _take_ready_body(paths: Array[String]) -> bool:
+	for path in paths:
+		if int(_body_status.call(path)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			paths.erase(path)
+			_arrival_held.append(_body_take.call(path))
+			return true
+	return false
 
 
 func arrivals_pending() -> bool:
@@ -3353,6 +3377,8 @@ func _warm_one_arrival(s: SHIP, gen: int) -> void:
 	var fac := str(s.faction)
 	var guns: Array = s.get_meta("warm_weapons") if s.has_meta("warm_weapons") else []
 	var plan: Dictionary = stage_warm.plan({s.id: s}, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
+	if not await _arrival_turn(clock):
+		return _arrival_end(clock)
 	var paths := _battle_atlas_paths(_roster_scope([fac], guns), false)
 	if not await _arrival_turn(clock):
 		return _arrival_end(clock)
@@ -3363,8 +3389,10 @@ func _warm_one_arrival(s: SHIP, gen: int) -> void:
 		LW_BOOK.warm_request(self, [fac], guns)   # this fx holds a known faction's weapon atlases itself
 		if not await _arrival_turn(clock):
 			return _arrival_end(clock)
-	var meshes: Array[MeshInstance3D] = []
-	for m in s.meshes:
+	var meshes: Array = []   # untyped, and each looked at again below: a part may be freed between two frames
+	for m in (s.meshes as Array).duplicate():
+		if not await _arrival_turn(clock):   # a hull of hundreds of parts is several frames of looking
+			return _arrival_end(clock)
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var mi := m as MeshInstance3D
 		if mi != null and mi.mesh != null and not _warm_seen.has(_warm_draw_sig(s, mi)):
@@ -3389,6 +3417,9 @@ func _warm_one_arrival(s: SHIP, gen: int) -> void:
 	if files_in:   # never read a file the loader threads could not bring in time: its first use decides then
 		steps = _arrival_effect_steps(tmp, s, plan, guns)
 	for mi in meshes:   # its damage and lights-out paints first, one a step: a source new to the session takes milliseconds
+		if not await _arrival_turn(clock):
+			return _arrival_end(clock)
+		if not is_instance_valid(mi) or mi.mesh == null: continue
 		for si in mi.mesh.get_surface_count():
 			for power in [false, true]:
 				steps.append(_warm_arrival_paint.bind(s, weakref(mi), si, power))
@@ -3469,7 +3500,7 @@ func _place_arrival(clock: Dictionary) -> void:
 func _arrival_turn(clock: Dictionary, force := false) -> bool:
 	if not _arrival_live(int(clock["gen"])):
 		return false
-	if not force and Time.get_ticks_usec() - int(clock["t0"]) < ARRIVAL_BUDGET_US:
+	if not force and Time.get_ticks_usec() - int(clock["t0"]) < arrival_budget_us:
 		return true
 	_arrival_pause(clock)
 	for waited in ARRIVAL_PATIENCE:
@@ -3492,32 +3523,39 @@ func _arrival_files(clock: Dictionary, paths: Dictionary, files: Array[String], 
 		for faction in plan["factions"]:
 			for look in WEAP.munition_kits().get(faction, []):
 				var path := WEAP.munition_path(str(faction), str(look))
-				if not dstate.has(WEAP.munition_key(str(faction), str(look))) and ResourceLoader.exists(path) \
-						and ResourceLoader.load_threaded_request(path) == OK:
+				if path in _arrival_bodies or dstate.has(WEAP.munition_key(str(faction), str(look))):
+					continue
+				if path in _stray_bodies:   # an earlier ship's request, still out: wait for that one
+					_stray_bodies.erase(path)
 					_arrival_bodies.append(path)
-	var held: Array[Resource] = []   # keeps a loaded body alive until its step asks for it
-	var deadline := Time.get_ticks_msec() + ARRIVAL_FILE_WAIT_MS
-	var late := false
+				elif ResourceLoader.exists(path) and ResourceLoader.load_threaded_request(path) == OK:
+					_arrival_bodies.append(path)
+	var deadline := Time.get_ticks_msec() + arrival_file_wait_ms
 	while true:
-		ATLAS_STOCK.collect_queue_slice(queue, ARRIVAL_BUDGET_US)
-		if not LW_BOOK._pending.is_empty():
-			LW_BOOK.warm_collect_slice(self, ARRIVAL_BUDGET_US)
-		late = Time.get_ticks_msec() >= deadline
-		for path in _arrival_bodies.duplicate():
-			if late or ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				_arrival_bodies.erase(path)
-				held.append(ResourceLoader.load_threaded_get(path))   # a request must be taken back, late or not
-		if late or (queue.is_empty() and LW_BOOK._pending.is_empty() and _arrival_bodies.is_empty()):
-			break
-		if not await _arrival_turn(clock, true):
-			if int(clock["gen"]) == _arrival_gen:
-				_take_back_bodies()   # else _end_arrivals did, and the list may be a newer arrival's
+		_arrival_collect(clock, queue)
+		if queue.is_empty() and LW_BOOK._pending.is_empty() and _arrival_bodies.is_empty():
+			return true
+		if Time.get_ticks_msec() >= deadline:
+			_count_post("timeouts")
+			_stray_arrival_bodies()
 			return false
-	clock["held"] = held
-	if not queue.is_empty() or not LW_BOOK._pending.is_empty():
-		_count_post("timeouts")
-		return false
-	return true
+		if not await _arrival_turn(clock, true):
+			return false   # _end_arrivals let its files go
+	return false
+
+
+# One frame's taking in: the atlases, the weapon atlases and the munition files share what is left of the slice. The first
+# always gets a turn, so a slow frame still moves on. (A budget of 0 or less means no limit to the collectors.)
+func _arrival_collect(clock: Dictionary, queue: Array) -> void:
+	ATLAS_STOCK.collect_queue_slice(queue, maxi(_arrival_left(clock), 1))
+	if not LW_BOOK._pending.is_empty() and _arrival_left(clock) > 0:
+		LW_BOOK.warm_collect_slice(self, _arrival_left(clock))
+	while _arrival_left(clock) > 0 and _take_ready_body(_arrival_bodies):
+		pass
+
+
+func _arrival_left(clock: Dictionary) -> int:
+	return arrival_budget_us - (Time.get_ticks_usec() - int(clock["t0"]))
 
 
 # What a new faction, gun or death card needs drawn, one small piece each (warmup_delta's list, for a live fight).
@@ -3640,7 +3678,7 @@ func _cover_over(dropped := false) -> void:
 	if _cover_dropped:
 		return   # counting since the drop: prep that ended in the open does not start the count again
 	_cover_dropped = dropped
-	post_cover = {"base": {"blocking": ATLAS_STOCK.blocking(true), "misses": HULL.SKEEP.misses.size(),
+	post_cover = {"base": {"blocking": ATLAS_STOCK.blocking(true), "misses": HULL.SKEEP.bank_misses,
 		"late": HULL.late_shader_count(), "grain": HULL.grain_readbacks}}
 
 
@@ -3656,7 +3694,7 @@ func post_cover_report() -> Dictionary:
 	for key in ["waits", "loads", "usec"]:
 		out["blocking_" + key] = int(stock[key]) - int(before.get(key, 0))
 	out["slowest_step"] = str(post_cover.get("slowest_step", ""))
-	out["bank_misses"] = HULL.SKEEP.misses.size() - int(base.get("misses", 0))
+	out["bank_misses"] = HULL.SKEEP.bank_misses - int(base.get("misses", 0))
 	out["late_shaders"] = HULL.late_shader_count() - int(base.get("late", 0))
 	out["grain_readbacks"] = HULL.grain_readbacks - int(base.get("grain", 0))
 	return out
