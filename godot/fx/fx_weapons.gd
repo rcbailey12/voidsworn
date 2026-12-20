@@ -1228,6 +1228,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		and not DEATH.rupture_palette(Tg).is_empty())
 	# Battle still gets the shield-break beat first. Bodies and the hull mark share the later contact.
 	var hull_delay := BREAK_HULL_BEAT if contact and tg.has("through") and bool(tg.get("breaking", false)) and family_of(lk) != "lance" and lk != "ram" else 0.0
+	var follow: bool = contact and Tg != null and lk in TRACKED_ROUNDS
+	if follow: fx.round_log = []
 	match lk:
 		"macro":
 			tf = T0 + 0.2 + beat * float(fx.timing.get("ripple", 0.08))
@@ -1281,6 +1283,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			fx.flight_streak(from, tf, ft, col, 11.0, 5.5 * ka, 0.34 * ka, BOLT_ENERGY, dv / ft, 0.0, 0.0, 4.6 * size, 30.0 * size, ti if contact else 0.0)
 			if fx.quality != "low" and LAYERS.on("body"):
 				fx.rib(from, dir, dist, tf + ft * 0.15, 0.12, col, 0.45, 0.16 * ka, 0.10 * ka, 1)
+				fx._log_round(fx.pools["rib"], "ribbon")   # the after-streak runs to the same contact
 		"plasma_cannon":
 			tf = T0 + 0.06 + beat * 0.085
 			var spd: float = 230.0 * fx.unit
@@ -1498,6 +1501,9 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		_:
 			tf = T0 + 0.3
 			ti = T0 + 0.3
+	if follow:
+		_track_rounds(fx, Tg, tg, from, ti)
+		fx.round_log = null
 	if tend < ti:
 		tend = ti
 	if not bool(hd.get("pd", false)):
@@ -1506,6 +1512,78 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		else:
 			tend = maxf(tend, _miss_fade(fx, lk, Tg, tg, from, tf, ti, col, dir, kt))
 	return [ti - hull_delay, tend + 0.3, tf, ti]
+
+
+# Issue 4183: shells, bolts and bombs used to fly to the point booked at the trigger, while _impact drew the hit on the
+# target's live pose, so a bobbing, recoiling or dying ship was struck beside its own round. Every part of such a round
+# now bends onto the live contact until it lands. Torpedoes, thorns and beams already did this (update, _refresh_beam).
+const TRACKED_ROUNDS := ["macro", "auto", "junk", "las", "plasma_cannon", "plasma", "scatter", "prism", "spine", "gauss",
+	"flak", "pflak", "spores", "mflak", "gflak", "gsentry", "guns", "bombs", "sporeb"]
+const TRACK_STEP := 0.005   # world units the contact must move before a round is sent to the GPU again
+
+
+static func _track_rounds(fx, Tg, tg: Dictionary, from: Vector3, until: float) -> void:
+	if not _surface_hull_present(Tg) or (fx.round_log as Array).is_empty():
+		return
+	# Its own copy: _impact reads from the caller's contact whether it was booked.
+	var aim := tg.duplicate()
+	_capture_world_contact(Tg, aim)
+	var track := {"ship": Tg, "aim": aim, "until": until, "parts": []}
+	for part: Dictionary in fx.round_log:
+		_track_part(track, part, from, tg["p"], until)
+	(fx.dstate.get_or_add("round_tracks", []) as Array).append(track)
+
+
+# `end` is the contact this part was aimed at. A body that arrives there swings about its birth point; a sample parked
+# along the path (the plasma shimmer) slides by its own share of the way.
+static func _track_part(track: Dictionary, part: Dictionary, from: Vector3, end: Vector3, until: float) -> void:
+	part["end"] = end
+	part["sent"] = end
+	if part.has("round"):
+		var row: Dictionary = part["round"]
+		part.merge({"p0": row["from"], "v0": row["vel"], "flight": maxf(until - float(row["t0"]), 1e-4), "share": 0.0})
+	elif part.has("run"):
+		part["run"]["track"] = track   # a fighter fires later: _craft_focus reads the live contact from the track
+		return
+	else:
+		var d: PackedFloat32Array = part["data"]
+		var p0 := Vector3(d[4], d[5], d[6])
+		var v0 := Vector3(d[8], d[9], d[10])
+		var flight := maxf(until - d[7], 1e-4)
+		var way := end - from
+		var parked: bool = part["role"] == "body" and v0.length_squared() < 1e-6
+		part.merge({"p0": p0, "v0": v0, "flight": flight,
+			"share": clampf((p0 - from).dot(way) / maxf(way.length_squared(), 1e-6), 0.0, 1.0) if parked else 0.0,
+			"parked": parked})
+	track["parts"].append(part)
+
+
+static func _update_round_tracks(fx) -> void:
+	var tracks: Array = fx.dstate.get("round_tracks", [])
+	for i in range(tracks.size() - 1, -1, -1):
+		var track: Dictionary = tracks[i]
+		if fx.now >= float(track["until"]):
+			tracks.remove_at(i)
+			continue
+		_refresh_surface_contact(track["ship"], track["aim"])
+		var live: Vector3 = track["aim"]["p"]
+		if not live.is_finite():
+			continue
+		for part: Dictionary in track["parts"]:
+			if (part["sent"] as Vector3).distance_squared_to(live) < TRACK_STEP * TRACK_STEP:
+				continue
+			part["sent"] = live
+			var off: Vector3 = live - (part["end"] as Vector3)
+			var p0: Vector3 = part["p0"]
+			if part.has("round"):
+				part["round"]["vel"] = (part["v0"] as Vector3) + off / float(part["flight"])
+			elif part["role"] == "body":
+				if bool(part["parked"]):
+					part["pool"].steer(part, p0 + off * float(part["share"]), part["v0"])
+				else:
+					part["pool"].steer(part, p0, (part["v0"] as Vector3) + off / float(part["flight"]))
+			else:
+				part["pool"].steer(part, p0, (live - p0).normalized(), p0.distance_to(live))
 
 
 # Preserve the burst cadence and muzzle spread, but aim every layer of a hit at the same contact.
@@ -1858,6 +1936,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("plasma", 1.0 if kind == "flash" else 0.0)
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
+	m.set_shader_parameter("root_shift", card_shift(kind))
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
 		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
 	return m
@@ -1891,7 +1970,6 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 			power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 			duration = maxf(life, 1.2 if fx.flash_lift else 0.4)
 		var eff_size: float = size * fx.unit
-		var pos := p + (axis * eff_size * 0.42 if kind == "vent" else Vector3.ZERO)
 		var directional := 1.0 if kind == "vent" else 0.0
 		var aspect_ok := aspect >= 1.0 if directional >= 1.0 else is_equal_approx(aspect, 1.0)
 		var look_ok := kind != "vent" or String(fx.vent_look) != "today"
@@ -1900,13 +1978,13 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 			var calm_i := SOFT_FLASH_POWER if is_flash else 0.0
 			var batch = _burst_batch(fx, kind, calm_i, soft_flash)
 			if batch != null:
-				batch.emit(pos, T, duration, eff_size, px, power, directional, axis, velocity, col, opacity, seed * TAU, aspect)
+				batch.emit(p, T, duration, eff_size, px, power, directional, axis, velocity, col, opacity, seed * TAU, aspect)
 				return
 		var node: MeshInstance3D = fx.picture("wburst|" + kind, func() -> ShaderMaterial: return _weapon_burst_material(fx, kind), "fx_weapon_" + kind)
 		node.set_meta("fx_picture_kind", kind)
 		node.extra_cull_margin = eff_size * 3.0 + velocity.length() * duration
-		node.global_position = pos
-		node.set_meta("gas_root", node.global_position)
+		node.global_position = p
+		node.set_meta("gas_root", p)
 		# Dedicated wburst pool already binds _weapon_shader(fx), avoiding per-burst shader swaps.
 		var mat := node.material_override as ShaderMaterial
 		mat.set_shader_parameter("born", T)
@@ -1923,6 +2001,7 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 		mat.set_shader_parameter("vent_cone", 0.0 if String(fx.vent_look) == "today" else 1.0)
 		mat.set_shader_parameter("spin", seed * TAU)
 		mat.set_shader_parameter("min_pixels", px)
+		mat.set_shader_parameter("root_shift", card_shift(kind))
 		var gen := int(node.get_meta("pic_gen")) if node.has_meta("pic_gen") else 0
 		fx.later_soft(fx.now + duration + 0.1, fx.free_picture.bind(weakref(node), gen))
 	)
@@ -1941,6 +2020,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 		var r: ShaderMaterial = DEATH.route_material(fx, code, rel)
 		r.set_shader_parameter("plasma", 1.0)
 		r.set_shader_parameter("hot", 1.0)
+		r.set_shader_parameter("root_shift", card_shift(kind))
 		return r
 	var m: ShaderMaterial = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
@@ -1952,7 +2032,29 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 	fx.dstate["weapon_atlases"] = textures
 	m.set_shader_parameter("plasma", 1.0)
 	m.set_shader_parameter("hot", 1.0)
+	m.set_shader_parameter("root_shift", card_shift(kind))
 	return m
+
+
+# Where a baked card's tile centre sits above its origin, as a share of the quad as drawn (issue 4183). Every path puts the
+# picture's origin on the point it was asked for and hands this to the shader (root_shift in SH.DEATH_FLIPBOOK), which
+# slides the card up its own drawn axis after every size step, so the root holds its pixel at any angle and zoom:
+#   CARD_ROOT    a contact spray (lw_impact_*, the fracture star included) is baked with its root at (0, -0.55) of the 4
+#                unit tile (tools/blender impact.py ORIGIN).
+#   EMBER_ROOT   the muzzle embers start at (0, -0.62) of theirs (muzzle.py).
+#   CARD_PUSH    the muzzle jet and the burst vent cone sit 0.42 of their size down the bore; that quad is drawn 1.45 wide.
+#   none         everything baked about its middle: shield arcs, the wound glow, hoops, coils, the charge, the star's wake.
+const CARD_ROOT := 0.55 / 4.0
+const EMBER_ROOT := 0.62 / 4.0
+const CARD_PUSH := 0.42 / 1.45
+
+
+static func card_shift(kind: String) -> float:
+	if kind == "muzzle" or kind == "vent":
+		return CARD_PUSH
+	if kind == "lw_muzzle_embers_macro":
+		return EMBER_ROOT
+	return CARD_ROOT if kind.begins_with("lw_impact_") and kind != "lw_impact_wound" else 0.0
 
 
 # One baked weapon gas flipbook, drawn as a hot core (plasma path) with the full 16-frame life, weapon-tinted, oriented
@@ -1972,7 +2074,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
 	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and (director.batch_gas(p) or batch_fg)
 	fx.record_spawn(src, p, true)
-	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis) + size * 0.42 * directional
+	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis)
 	# issue 4171: a flash piece lands on its frame; plain gas can wait for a quiet one
 	var queue: Callable = fx.later if flash >= 0.0 else fx.later_soft
 	queue.call(T, func l_wgas() -> void:
@@ -1980,7 +2082,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 			return
 		var batch = _flip_batch(fx, kind) if batched else null
 		if batch != null:
-			batch.emit(p + axis * size * 0.42 * directional, T, life, size * fx.unit, px, strength, directional, axis,
+			batch.emit(p, T, life, size * fx.unit, px, strength, directional, axis,
 				velocity, col, opacity, seed * TAU)
 			return
 		var mi: MeshInstance3D = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return _weapon_gas_material(fx, kind), "fx_weapon_" + kind)
@@ -2002,7 +2104,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
 		# a softened flash piece fades its coverage too, not only its colour (Codex on PR 2461, RULEBOOK 6.2)
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
-		mi.global_position = p + axis * size * 0.42 * directional
+		m.set_shader_parameter("root_shift", card_shift(kind))
+		mi.global_position = p
 		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if not beam.is_empty():
 			beam["pictures"].append({"mi": mi, "gen": gen, "offset": axial, "tip_lift": tip_lift, "end": T + life})
@@ -2988,6 +3091,7 @@ static func _projectile_pose(p: Dictionary, e: float) -> Transform3D:
 
 
 static func update(fx, dt: float) -> void:
+	_update_round_tracks(fx)
 	_craft_update(fx, dt)
 	THORN.update(fx, dt)
 	_update_w2_rounds(fx, dt)
@@ -3761,6 +3865,7 @@ static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vec
 		if not mount.flex_mounts.is_empty():
 			mount._read_points(body)
 			run.merge({"gun": mount, "body": body, "focus": focus, "aim_next": -INF, "shots": []})
+			if fx.round_log != null: (fx.round_log as Array).append({"run": run})
 	runs.append(run)
 	fx.dstate["craft_runs"] = runs
 	return run
@@ -3775,6 +3880,10 @@ static func _craft_muzzle(run: Dictionary) -> Vector3:
 	return (run["body"] as Node3D).to_global(gun.muzzle_at(pt, float(gun.turrets[k]["yaw"]))["p"])
 
 
+static func _craft_focus(run: Dictionary) -> Vector3:
+	return run["track"]["aim"]["p"] if run.has("track") else run["focus"]
+
+
 static func _craft_shots(fx, run: Dictionary) -> void:
 	var pending: Array = run["shots"]
 	for i in range(pending.size() - 1, -1, -1):
@@ -3783,12 +3892,17 @@ static func _craft_shots(fx, run: Dictionary) -> void:
 			continue
 		pending.remove_at(i)
 		var from := _craft_muzzle(run)
-		var to: Vector3 = run["focus"]
+		var to := _craft_focus(run)
 		var stop := float(shot["stop"])
 		var life: float = stop - fx.now if stop > 0.0 else from.distance_to(to) / (260.0 * fx.unit)
 		if from.is_finite() and life > 0.0:
+			if run.has("track"): fx.round_log = []
 			fx.flight_streak(from, fx.now, life, shot["col"], shot["power"], shot["length"], shot["width"],
 				BOLT_SHELL, (to - from) / life, 0.0, 0.0, 0.0, 0.0, stop)
+			if run.has("track"):
+				for part: Dictionary in fx.round_log:
+					_track_part(run["track"], part, from, to, stop)
+				fx.round_log = null
 
 static func _craft_update(fx, dt: float) -> void:
 	var runs: Array = fx.dstate.get("craft_runs", [])
@@ -3831,7 +3945,7 @@ static func _craft_update(fx, dt: float) -> void:
 			var gun = r["gun"]
 			if fx.now >= float(r["aim_next"]):
 				if progress <= float(dive.get("pi", 1.0)):
-					var at: Vector3 = (r["body"] as Node3D).to_local(r["focus"])
+					var at: Vector3 = (r["body"] as Node3D).to_local(_craft_focus(r))
 					for k in gun.flex_mounts:
 						gun.turret_aim(k, at, fx.now)
 					r["aim_next"] = fx.now + 0.12
@@ -4460,6 +4574,10 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
 	contact["tk"] = TARGET_K[target.hull.fx_band()]
+	if breaking:
+		# Issue 4183: the rules send the shield's break next. fx.take_break_hit hands it this entry point.
+		var entry: Dictionary = contact if bool(contact.get("shield", false)) else contact.get("through", {})
+		if entry.has("local"): target.set_meta("break_hit_lp", entry["local"])
 	if not hull_damage and not shield_contact and not glance:
 		# Zero-damage ion lock, unshielded/broken-shield absorbed hit (overfeed/tempHp soak), or forced visual contact:
 		# show crisp hull/armor graze feedback without permanent scars and never draw a shield ripple.
@@ -4489,7 +4607,31 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	return contact["lp"] if hull_damage else null
 
 
-static func _resolve_aoe_point(item: Variant) -> Vector3:
+# Issue 4183: where a blast at `from` (world) reaches a ship: its raised shield's skin, else real plating on that side. The
+# middle of a ring or a twin hull is empty space (RULEBOOK 6.7). Reads the hull only, so no effect draw moves.
+static func facing_point(ship, from: Vector3) -> Vector3:
+	if not from.is_finite() or not _surface_hull_present(ship):
+		return Vector3.INF
+	if ship.shielded and ship._shield_mat != null and float(ship._shield_fraction) != 0.0 \
+			and not (str(ship.faction) in ["eclipse", "chorus"]):
+		return ship.shield_point(from)["p"]
+	var pose := _contact_frame(ship)
+	var at := pose.affine_inverse() * from
+	var hull = ship.hull
+	var hit: Dictionary = hull.ray(at, hull.c - at) if at.distance_squared_to(hull.c) > 1e-6 else {}
+	if not hit.is_empty():
+		return pose * (hit["p"] as Vector3)
+	var best := INF
+	var near: Vector3 = hull.core
+	for p: Vector3 in hull.sp:
+		var d := p.distance_squared_to(at)
+		if d < best:
+			best = d
+			near = p
+	return pose * near
+
+
+static func _resolve_aoe_point(item: Variant, from := Vector3.INF) -> Vector3:
 	if typeof(item) == TYPE_VECTOR3:
 		return item
 	if typeof(item) == TYPE_DICTIONARY:
@@ -4504,7 +4646,8 @@ static func _resolve_aoe_point(item: Variant) -> Vector3:
 		if ship_root is Node3D and not (ship_root as Node3D).is_inside_tree():
 			return Vector3.INF
 		if item.has_method("to_world") and item.get("hull") != null:
-			return item.to_world(item.hull.core)
+			var seat := facing_point(item, from)
+			return seat if seat.is_finite() else item.to_world(item.hull.core)
 	return Vector3.INF
 
 
@@ -4528,7 +4671,7 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 	var pts: Array[Vector3] = []
 	var max_reach := 0.0
 	for item in target_pts:
-		var pt := _resolve_aoe_point(item)
+		var pt := _resolve_aoe_point(item, origin_p)
 		if pt.is_finite():
 			pts.append(pt)
 			max_reach = maxf(max_reach, origin_p.distance_to(pt))
@@ -5226,7 +5369,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 				var d := ((tg["surface_frame"] as Transform3D).basis * ln).normalized() if tg.has("surface_frame") else tangent
 				var axis := (normal * 0.55 + d * 0.85).normalized()
 				var sz := (3.2 + float(j % 2) * 1.1) * k
-				sh_layer.draw_emissive(fx, "lw_shield_arc_shell", (tg["p"] as Vector3) + normal * 0.03 * k - axis * sz * 0.42,
+				sh_layer.draw_emissive(fx, "lw_shield_arc_shell", (tg["p"] as Vector3) + normal * 0.03 * k,
 					axis, at, sz, 0.38, core, 1.55, Vector3.ZERO, 1.0, 1.0, 8.0, Tg))
 		# Focused additive contact refresh across the ion beam's sustain so dwell reads bright at +0.24 / +0.42 s.
 		var dwell := maxf(sustain, 0.35)
@@ -5236,7 +5379,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 			fx.later(at, func l_ion_shield_dwell() -> void:
 				_refresh_surface_contact(Tg, tg)
 				var normal: Vector3 = tg["n"]
-				sh_layer.draw_emissive(fx, "lw_shield_arc_gauss", (tg["p"] as Vector3) + normal * 0.03 * k - normal * 1.1 * k,
+				sh_layer.draw_emissive(fx, "lw_shield_arc_gauss", (tg["p"] as Vector3) + normal * 0.03 * k,
 					normal, at, 2.6 * k, 0.28, core, 1.85, Vector3.ZERO, 1.0, 1.0, 10.0, Tg))
 			pulse_t += 0.18
 	elif beam:
@@ -5263,10 +5406,9 @@ static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col:
 	var centre := p + n * 0.15 * k
 	var raw_size := (5.4 if torp else (3.6 if count >= 4 else 2.6)) * k
 	var arc_size: float = book.fit_row(fx, centre, raw_size, 13, px)
-	var at := centre - n * arc_size * 0.42
 	var draw_px: float = maxf(floorf(px) - 1.0, 0.0) / (1.45 * lit)
 	var life := 0.34
-	return book.draw_flash(fx, kind, at, n, t, arc_size, life, col, 4.2 if torp else 3.2, 13,
+	return book.draw_flash(fx, kind, centre, n, t, arc_size, life, col, 4.2 if torp else 3.2, 13,
 		draw_px, null, not torp, hero, px)
 
 
@@ -5603,8 +5745,14 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 		life = minf(life, 0.12)
 	var lift_from_plate := flash_lift
 	if not flash_only:
-		lift_from_plate = minf(float(src.hull.L) * 0.045, 1.1 * target_scale * ks) if src != null else 0.85
+		# Issue 4183: only enough to clear the soft depth fade (layers/impact.gd LIFT). More floats the fire off the plating.
+		lift_from_plate = minf(float(src.hull.L) * 0.02, 0.45 * target_scale * ks) if src != null else 0.85
 	var centre := p + n * (lift_from_plate if surface_hit.is_empty() and ordnance_px <= 0.0 else 0.0)
+	# Issue 4183: a caller with no booked contact still seats the hit on a live hull, so the flash and the fire ride it.
+	var seat := surface_hit
+	if surface_hit.is_empty() and _surface_hull_present(src):
+		seat = {"p": centre, "n": n}
+		_capture_world_contact(src, seat)
 	var extent: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL
 	var pilot_cards: bool = not surface_hit.is_empty() and surface_hit.get("pilot_cards", false)
 	# A reference width per R493 unit of weight, not the old shell row's fixed floor.
@@ -5625,11 +5773,12 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var normal := n
 			var anchor: Node3D
 			var frame = null
-			if not surface_hit.is_empty():
-				anchor = _refresh_surface_contact(src, surface_hit)
-				origin = surface_hit["p"]
-				normal = surface_hit["n"]
-				frame = surface_hit["surface_frame"]
+			if not seat.is_empty():
+				anchor = _refresh_surface_contact(src, seat)
+				origin = seat["p"]
+				normal = seat["n"]
+				if not surface_hit.is_empty(): frame = seat["surface_frame"]
+			var plate: Vector3 = origin - normal * (centre - p).length()   # the struck point, below any lift
 			if not body:
 				# Book bloom beyond the baked card, and keep the same permit through the tight ordnance fireball.
 				var bloom_scale := BURST_PX_K if tight or pilot_cards else 1.0
@@ -5663,13 +5812,14 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
 				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
 					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile,
-					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor if tight else null)
+					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor)
 				return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")
 			mi.set_meta("fx_picture_kind", "impact" if body else "flash")
-			mi.set_meta("gas_root", p if surface_hit.is_empty() else origin)
+			mi.set_meta("gas_root", plate)
 			mi.extra_cull_margin = 100.0
+			fx.attach_picture(mi, anchor)
 			var mat := mi.material_override as ShaderMaterial
 			mat.set_shader_parameter("pic_spin", spin + (0.7 if body else 0.0))
 			mat.set_shader_parameter("pic_shape", shape if body else Vector2.ONE)
@@ -5694,13 +5844,13 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("intensity", (FLASH_LIFT_POWER if lift and not body else calm_power) if soft else (3.8 if body else 5.2))
 			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 			# The fire expands out of the actual impact face. Keep its recorded root on that face.
-			mi.global_position = origin + (normal * 0.16 * target_scale if body and surface_hit.is_empty() and ordnance_px <= 0.0 else Vector3.ZERO)
+			mi.global_position = origin
 			if not body and not tight:
 				var LY = LAYERS.mod("flash")
 				if LY != null:
-					LY.hit(fx, mi, p if surface_hit.is_empty() else origin, normal, origin, at, flash_px, 0.98 if soft else 1.35,
+					LY.hit(fx, mi, plate, normal, origin, at, flash_px, 0.98 if soft else 1.35,
 						soft, contact, surface_hit.get("ordnance_surface_hit", false), star_cap)
-			fx.record_spawn(src, p if surface_hit.is_empty() else origin, false, frame)
+			fx.record_spawn(src, mi.global_position, false, frame)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)
 
@@ -6231,6 +6381,7 @@ static func _spawn_w2_round(fx, lk: String, faction: String, from: Vector3, vel:
 		"tumble": tumble,
 		"pulse": filename == "chorus_glob.glb",
 	})
+	if contact_at > 0.0 and fx.round_log != null: (fx.round_log as Array).append({"round": rounds.back()})
 
 
 static func _prep_w2_round_node(node: Node) -> void:

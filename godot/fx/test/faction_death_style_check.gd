@@ -1,5 +1,6 @@
 extends SceneTree
 
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const SHARED_CORE := preload("res://fx/layers/core.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1399 (R367, Ryan's "Full faction deaths"): every faction dies in its own colours and break, from
@@ -284,7 +285,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		for ev in fx._lev:
 			if is_equal_approx(float(ev[6]), want_reach) and (ev[4] as Color).is_equal_approx(want_light_col) and (bool(ev[7]) or int(ev[5]) == 3):
 				res["core_light"] = true
-		for n in fx.get_children():
+		for n: Node in PICS.all(fx):
 			if n is MeshInstance3D and str(n.get_meta("fx_picture_kind", "")) == "core" and not seen.has(-n.get_instance_id()):
 				seen[-n.get_instance_id()] = true
 				var cm := (n as MeshInstance3D).material_override as ShaderMaterial
@@ -369,7 +370,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if best > s.hull.L * 0.05: ok = false
 			if ok: arcs_pinned += 1
 		var live_merid_arcs := 0
-		for n in fx.get_children():
+		for n: Node in PICS.all(fx):
 			if n is MeshInstance3D and n.visible and str(n.get_meta("meridian_layer", "")) == "arc":
 				var am := (n as MeshInstance3D).material_override as ShaderMaterial
 				if am != null:
@@ -378,7 +379,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 					if fx.now >= aborn and fx.now < aborn + alife:
 						live_merid_arcs += 1
 		res["merid_arc_peak_simultaneous"] = maxi(int(res.get("merid_arc_peak_simultaneous", 0)), live_merid_arcs)
-		for n in fx.get_children():
+		for n: Node in PICS.all(fx):
 			if not (n is MeshInstance3D) or not n.visible or seen.has(n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))): continue
 			var nm := String(n.name)
 			if not split_seen and (n.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"
@@ -437,7 +438,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if layer == "arc" and split_seen and not (s.get_meta("death_ticks", []) as Array).is_empty():
 					res["merid_late_arc_bolts"] = int(res.get("merid_late_arc_bolts", 0)) + 1
 				continue
-			if shared and fac == "meridian" and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
+			# The baked arc card on an opened seam (issue 4135) rides its wreck piece and uses this mode too; it is not the shared ball.
+			if shared and fac == "meridian" and not n.has_meta("death_vfx_seam_anchored") \
+					and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
 				res["gutter"] = int(res.get("gutter", 0)) + 1
 			if gas:
 				res["smoke"] += 1

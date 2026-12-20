@@ -494,9 +494,11 @@ func _disk_parts() -> void:
 		sd["other_piece"] = 1)
 	cases["a turret index below -1"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["surfs"][0]["tur"] = -2)
 	cases["a source slot with no source pose"] = _spoiled(hk, data, func(p: Dictionary) -> void:
-		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(0, 0))
+		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(0, 0)
+		p["pieces"][0]["surfs"][0].erase("source_pose"))   # issue 4183: a Meridian cut now writes the pair
 	cases["a source pose with no source slot"] = _spoiled(hk, data, func(p: Dictionary) -> void:
-		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY)
+		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY
+		p["pieces"][0]["surfs"][0].erase("source_slot"))
 	cases["a negative source slot"] = _spoiled(hk, data, func(p: Dictionary) -> void:
 		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(-1, 0)
 		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY)

@@ -242,6 +242,22 @@ class Pool:
 			p[11] = length
 		_moved[int(part["slot"])] = part
 
+	# Issue 4183: a live round keeps its birth, stop time and seed while its path turns to the target's live contact.
+	# `along` is its velocity, or the unit axis of a trace or a ribbon, whose `length` goes with it. Same slot guard as a beam.
+	func steer(part: Dictionary, at: Vector3, along: Vector3, length := -1.0) -> void:
+		if emitted - int(part["serial"]) > cap:
+			return
+		var p: PackedFloat32Array = part["data"]
+		p[4] = at.x
+		p[5] = at.y
+		p[6] = at.z
+		p[8] = along.x
+		p[9] = along.y
+		p[10] = along.z
+		if length >= 0.0:
+			p[16 if part["role"] == "trace" else 11] = length
+		_moved[int(part["slot"])] = part
+
 	# New particles first, then the moved ones, so a beam born and moved in one frame ends on its moved pose.
 	func flush() -> void:
 		if n_pending > 0:

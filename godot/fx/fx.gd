@@ -487,6 +487,7 @@ func release(wait := true) -> void:
 	_clear_paced()
 	event_paths.clear()
 	_core_at.clear()
+	_core_pts.clear()
 	_lev.clear()
 	_lsrc.clear()
 	_shaders.clear()
@@ -652,7 +653,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "pilot_spare_scrap"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -690,15 +691,53 @@ func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
 		_retire([tid], [kept] if kept != null else [])
 
 
+# Put a pooled picture on `anchor` (a ship's damage root or a drifting wreck piece) so it moves with it; no live anchor
+# leaves it under fx. Set its global position after this. free_picture brings it home, as does the anchor leaving.
+# Whoever frees an anchor calls release_attached on it first; _on_attached_anchor_exiting covers a scene torn down whole.
+func attach_picture(mi: MeshInstance3D, anchor: Node3D) -> void:
+	if not is_instance_valid(anchor) or not anchor.is_inside_tree():
+		return
+	var cur := mi.get_parent()
+	if cur != anchor:
+		if cur != null:
+			cur.remove_child(mi)
+		anchor.add_child(mi)
+	track_attached_pic(mi, int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0, anchor)
+
+
 func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:
 	if not is_instance_valid(mi) or not is_instance_valid(anchor):
 		return
+	if not is_instance_valid(_pic_shelf):
+		_pic_shelf = Node.new()
+		_pic_shelf.name = "fx_pic_shelf"
+		add_child(_pic_shelf)
+		keep_stage_child(_pic_shelf)
 	var aid := anchor.get_instance_id()
 	var list: Array = dstate.get_or_add("core_attached_pics", [])
 	list.append({"mi": weakref(mi), "gen": gen, "anchor": weakref(anchor), "anchor_id": aid})
 	var cb := _on_attached_anchor_exiting.bind(aid)
 	if not anchor.tree_exiting.is_connected(cb):
 		anchor.tree_exiting.connect(cb)
+
+
+# Where a picture goes when its anchor is under fx (a wreck piece) and leaves the tree. Godot refuses add_child on a node
+# that is busy removing a child, so fx cannot take the picture back at that moment: it ended with no parent and leaked.
+# This node is never the one being emptied. The picture is free again, and the next take() moves it. An anchor elsewhere
+# (a ship's damage root) leaves fx free to take its pictures straight back.
+var _pic_shelf: Node = null
+
+
+# Bring home every picture riding `anchor` or a node under it, before the anchor is freed.
+func release_attached(anchor: Node) -> void:
+	if not is_instance_valid(anchor) or not dstate.has("pics") or is_queued_for_deletion():
+		return
+	for entry: Dictionary in (dstate.get("core_attached_pics", []) as Array).duplicate():
+		var anc := (entry["anchor"] as WeakRef).get_ref() as Node
+		var mi := (entry["mi"] as WeakRef).get_ref() as MeshInstance3D
+		if is_instance_valid(anc) and is_instance_valid(mi) and (anc == anchor or anchor.is_ancestor_of(anc)):
+			(dstate["pics"] as POOLS.Pictures).give(mi, int(entry["gen"]), self)
+	_prune_attached_pics()
 
 
 func _disconnect_attached_anchor(anc: Node, aid: int) -> void:
@@ -714,7 +753,7 @@ func _on_attached_anchor_exiting(anchor_id: int) -> void:
 	if list.is_empty():
 		return
 	var pics = dstate.get("pics")
-	var can_home := not closed and not is_queued_for_deletion() and is_inside_tree()
+	var can_home := is_instance_valid(_pic_shelf) and not _pic_shelf.is_queued_for_deletion()
 	var keep: Array = []
 	var exiting_anc: Node = null
 	for entry in list:
@@ -731,7 +770,8 @@ func _on_attached_anchor_exiting(anchor_id: int) -> void:
 				exiting_anc = anc as Node
 			if is_instance_valid(mi) and mi is MeshInstance3D:
 				if pics != null and can_home:
-					pics.give(mi as MeshInstance3D, gen, self)
+					var home: Node = _pic_shelf if is_instance_valid(anc) and is_ancestor_of(anc as Node) else self
+					pics.give(mi as MeshInstance3D, gen, home)
 				else:
 					if pics != null:
 						pics.drop_live(mi as MeshInstance3D, gen)
@@ -880,6 +920,7 @@ func _drop_encounter(deadline: int) -> void:
 			(pools[k] as POOLS.Pool).drop_moves()
 	event_paths.clear()
 	_core_at.clear()
+	_core_pts.clear()
 	_lev.clear()
 	_lsrc.clear()
 	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
@@ -1676,6 +1717,7 @@ func spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1:
 
 # The sprite itself, after the flash decision. Pop and shield crackle book their own pictures.
 var spr_kinds = null   # checks only (issue 1586): a Dictionary here counts every sprite emitted, by kind
+var round_log = null   # issue 4183: an Array while fx_weapons books one shot, filled with every particle that stops on its target
 var rib_log = null     # checks only (issue 1586): an Array here logs every ribbon emitted as [start time, colour]
 
 
@@ -1687,6 +1729,14 @@ func _emit_spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: floa
 	var pool: POOLS.Pool = pools["smk"] if smoke else pools["spr"]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life), Vector4(col.r, col.g, col.b, i),
 		Vector4(s0 * unit, s1 * unit, kind, minf(rng.randf(), 0.999) + floorf(clampf(px, 0.0, 4000.0))), Vector4(-contact_at, acc, drag, spin)))
+	if contact_at > 0.0: _log_round(pool, "body")
+
+
+# The particle just emitted, so fx_weapons can keep its path on the target until it lands (issue 4183).
+func _log_round(pool: POOLS.Pool, role: String) -> void:
+	if round_log != null:
+		(round_log as Array).append({"pool": pool, "slot": posmod(pool.head - 1, pool.cap), "serial": pool.emitted - 1,
+			"data": pool.last_packet, "role": role})
 
 
 # A sprite with its own pixel floor (the same as spr with px; shorter to call).
@@ -1702,6 +1752,7 @@ func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, leng
 	var pool: POOLS.Pool = pools["null"] if kind == 5 else pools["stk"]
 	pool.emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(vel.x, vel.y, vel.z, life),
 		Vector4(col.r, col.g, col.b, i), Vector4(length, w * unit, drag, kind), Vector4(-contact_at, acc, wpx, lpx)))
+	if contact_at > 0.0: _log_round(pool, "body")
 
 
 # All thrown sparks use the analytic streak, including crystal glints. This enum selects the
@@ -1820,6 +1871,7 @@ func null_trace(from: Vector3, to: Vector3, t: float, flight: float, col: Color,
 	(pools["null"] as POOLS.Pool).emit(POOLS.pack(Vector4(from.x, from.y, from.z, t),
 		Vector4(axis.x, axis.y, axis.z, flight + 0.70), Vector4(col.r, col.g, col.b, 5.0),
 		Vector4(dv.length(), 0.4 * k * unit, flight, 5.0), Vector4(-contact_at, 0.0, 0.0, 0.0)))
+	if contact_at > 0.0: _log_round(pools["null"], "trace")
 
 
 # `px` (F3 round 2): the ring's own final size on screen in pixels (shock rings and ripples, kinds 1 to 3); the floor
@@ -2418,6 +2470,7 @@ func death_slowmo() -> void:
 # timing) and leaves it off under reduce motion. A key or a click during it calls skip_death_slowmo.
 var kill_slowmo := false
 const DEATH_SLOW_S := 0.48    # real seconds at about a third of speed (R73), then the clock eases back
+var _core_pts := {}           # ship id -> its core blast's point and the wreck piece it rides (death_core_point)
 var _core_at := {}            # ship id -> planned core time, replaced by its actual birth time
 
 
@@ -2426,7 +2479,19 @@ func death_core_at(id: String) -> float:
 	return float(_core_at.get(id, -1.0))
 
 
-func resolve_death_core(s: SHIP, flashed: bool) -> void:
+# The seam or core blast of a death in the world now, riding the wreck piece it went off on; INF until it has gone off, or
+# where it was when that piece has gone (issue 4183: the capital shockwave opens here).
+func death_core_point(id: String) -> Vector3:
+	var row: Dictionary = _core_pts.get(id, {})
+	if row.is_empty():
+		return Vector3.INF
+	var piece := (row["piece"] as WeakRef).get_ref() as Node3D if row["piece"] != null else null
+	if is_instance_valid(piece) and piece.is_inside_tree():
+		row["p"] = piece.to_global(row["local"])
+	return row["p"]
+
+
+func resolve_death_core(s: SHIP, flashed: bool, p := Vector3.INF, piece: Node3D = null) -> void:
 	if not s.death_core_pending:
 		return
 	s.death_core_pending = false
@@ -2434,10 +2499,14 @@ func resolve_death_core(s: SHIP, flashed: bool) -> void:
 		return
 	if flashed:
 		_core_at[s.id] = now
+		if p.is_finite():
+			var rides := is_instance_valid(piece) and piece.is_inside_tree()
+			_core_pts[s.id] = {"p": p, "piece": weakref(piece) if rides else null, "local": piece.to_local(p) if rides else p}
 		if kill_slowmo and s.slow_core:
 			death_slowmo()
 	else:
 		_core_at.erase(s.id)
+		_core_pts.erase(s.id)
 	s.slow_core = false
 
 
@@ -3882,6 +3951,21 @@ func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) 
 	return null
 
 
+# Where an area blast at `from` reaches this ship's shield or plating; INF when it is not drawn (issue 4183).
+func facing_point(id: String, from: Vector3) -> Vector3:
+	return WEAP.facing_point(ships.get(id), from)
+
+
+# The shield point of the standalone hit that just broke this ship's shield, once; INF when nothing struck it (a storm).
+func take_break_hit(id: String) -> Vector3:
+	var s: SHIP = ships.get(id)
+	if s == null or not s.has_meta("break_hit_lp"):
+		return Vector3.INF
+	var lp: Vector3 = s.get_meta("break_hit_lp")
+	s.remove_meta("break_hit_lp")
+	return lp
+
+
 # hit_lp (issue 1239): the breaking hit's point on the shield, in the shield's frame (a volley's "hit_pts"); INF aims
 # at the middle of the quadrant.
 func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
@@ -3914,6 +3998,7 @@ func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var r: float = DEATH.death(self, s, cause, kill)
 	pend("death", t0)
 	_core_at.erase(id)
+	_core_pts.erase(id)
 	# A burnt-out hulk or a small hull has no staged core; a big Chorus rupture has one (issue 1238: its kill beat comes
 	# just after the skin bursts, with no fireball).
 	if s.death_big and s.has_meta("death_timeline"):
@@ -3927,6 +4012,7 @@ func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 func clear_wreck(id: String) -> void:
 	DEATH.clear_wreck(self, id)
 	_core_at.erase(id)
+	_core_pts.erase(id)
 
 
 # issue 1236: the rules made this ship's hex a wreck that blocks; its death pieces stay inside that hex

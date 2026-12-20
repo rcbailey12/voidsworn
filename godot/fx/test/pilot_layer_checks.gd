@@ -1,5 +1,6 @@
 extends RefCounted
 
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
@@ -828,13 +829,13 @@ func _default_atlas_fallback(root: Node) -> void:
 	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP}, fx.now, Color.WHITE, Vector3.DOWN,
 		{"hull": 30.0}, 1.0, 0.15)
 	fx.step(0.05)
-	_check(is_instance_valid(fx.get_node_or_null("fx_staged_body")),
+	_check(is_instance_valid(PICS.named(fx, "fx_staged_body")),
 		"default hit keeps its stock fireball when the pilot core is unbound")
 	for node in fx.get_children():
 		_check(node.get_meta("metal_hit_ejecta", "") != "vapour", "missing vapour never installs an unbound card")
 	_check(PILOT.bindings(PILOT.HIT, "smoke").is_empty() and _shared_vapour(fx, s.faction, "missing pilot vapour"),
 		"missing pilot vapour still draws the stock metal soot from the shared atlas")
-	_check(fx.get_node_or_null("fx_staged_flash") != null, "default hit still draws its flash without the vapour atlas")
+	_check(PICS.named(fx, "fx_staged_flash") != null, "default hit still draws its flash without the vapour atlas")
 	death_maps["flash"] = flash
 	hit_maps["smoke"] = smoke
 	hit_maps["core"] = core
@@ -872,7 +873,7 @@ func _hit_surface_fallback(root: Node, has_mesh: bool) -> void:
 	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP, "lp": lp, "ln": Vector3.UP},
 		fx.now + 0.05, Color.WHITE, Vector3.DOWN, {"hull": 30.0}, 1.0, 0.15)
 	fx.step(0.075)
-	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+	var flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
 	_check(flash != null and flash.is_visible_in_tree() and flash.get_meta("gas_root") == p,
 		label + " plays the stock flash at the resolved contact")
 	_check(_drawn(world, "pilot_kind").is_empty(), label + " never draws a pilot card")

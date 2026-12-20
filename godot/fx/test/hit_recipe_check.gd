@@ -1,4 +1,5 @@
 extends SceneTree
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 461: the hits, upgraded (docs/playbooks/deaths_and_hits.md "The hits, upgraded"; cinematic audit items 1, 4, 11).
 # Box ships at the battle camera, headless. Asserts:
@@ -82,15 +83,15 @@ func _midflight_calm_check() -> void:
 		await _advance(fx, 0.12)
 		fx.reduce_flashing = calm
 		await _advance(fx, 0.22)
-		var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
-		var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+		var flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
+		var body := PICS.named(fx, "fx_staged_body") as MeshInstance3D
 		var burst := fx.get_node_or_null("fx_weapon_flash") as MeshInstance3D
 		var mode := "reduced" if calm else "normal"
 		_check_picture(flash, 1.25 if calm else 5.2, 0.50 if calm else 0.16, mode + " torpedo flash")
 		_check_picture(body, 1.0 if calm else 3.8, 0.65, mode + " torpedo body")
 		_check_picture(burst, 1.25 if calm else 4.5, 0.40 if calm else 0.18, mode + " muzzle flash")
 		var lifted := 0
-		for node in fx.get_children():
+		for node in PICS.all(fx):
 			if node is not MeshInstance3D or not node.has_meta("pic_key") or not str(node.get_meta("pic_key")).begins_with("impact|") \
 					or node.global_position.x < 30.0:
 				continue
@@ -107,7 +108,7 @@ func _midflight_calm_check() -> void:
 				0.46 if is_body else (0.42 if calm else 0.12), mode + " lifted metal impact")
 		_check(lifted == 1, "lifted metal flash reached the atlas material check")
 		if lifted == 1:   # The shared core is checked separately at the same hit position.
-			var core_bodies: Array = fx.get_children().filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
+			var core_bodies: Array = PICS.all(fx).filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
 				and nd.global_position.x >= 30.0)
 			_check(core_bodies.size() == 1, "%s core layer metal body reached the check (%d found)" % [mode, core_bodies.size()])
 			if core_bodies.size() == 1:
@@ -286,7 +287,7 @@ func _impact_tiers() -> void:
 		await _advance(fx, float(r.impacts[0]) + 0.24)
 		var log: Array = fx.dstate["hit_log"]
 		var vents := log.filter(func(e): return e.what == "vent")
-		var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+		var body := PICS.named(fx, "fx_staged_body") as MeshInstance3D
 		if blocked:
 			_check(log.any(func(e): return e.what == "ripple") and target._marks.is_empty() and vents.is_empty() and body == null,
 				"shield block leaves a ripple and no wound, fire body or vent")
@@ -382,7 +383,7 @@ func _substance_hits() -> void:
 			else:
 				WEAP._impact(fx, look, 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
 			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
-			var first_flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+			var first_flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
 			var first_flash_look := _flash_look(first_flash)
 			if look in ["torp", "rockets"] or (look == "gauss" and faction == "sunward") or (look == "lance" and faction != "eclipse"):
 				# Check gas, exit spray and crawl ejecta after their own clock beats.
@@ -416,18 +417,18 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				var vapour_nodes: Array = target._dmg_root.get_children() + fx.get_children()
+				var vapour_nodes: Array = target._dmg_root.get_children() + PICS.all(fx)
 				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour" or n.get_meta("fx_picture_kind", "") == "gas")
 				var card := SUBSTANCE.card(target.faction)   # issue 4154: Sunward keeps its droplets, the others throw their own card
-				var droplets: bool = fx.get_children().any(func(n): return (n.has_meta("metal_hit_ejecta") and n.get_meta("metal_hit_ejecta") == "droplets"
+				var droplets: bool = PICS.all(fx).any(func(n): return (n.has_meta("metal_hit_ejecta") and n.get_meta("metal_hit_ejecta") == "droplets"
 					if card.is_empty() else n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == card))
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
 					label + ": metal keeps its plates and embers and uses baked droplets and shared vapour")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
 			fx._run_later()
-			var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
-			var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+			var flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
+			var body := PICS.named(fx, "fx_staged_body") as MeshInstance3D
 			if body == null and layered_ordnance:
 				body = target._dmg_root.get_node_or_null("fx_staged_body") as MeshInstance3D
 			if wet:
@@ -507,7 +508,7 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 				if not (e[3] as Color).is_equal_approx(glow):
 					return false
 				thrown += 1
-	for n in fx.get_children():   # issue 4154: the obsidian splinters, violet and nothing else (R372)
+	for n in PICS.all(fx):   # issue 4154: the obsidian splinters, violet and nothing else (R372)
 		if n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == SUBSTANCE.card("eclipse"):
 			var card_tint: Vector3 = n.material_override.get_shader_parameter("tint")
 			if card_tint.z <= card_tint.x or card_tint.x <= card_tint.y:
@@ -596,11 +597,11 @@ func _class_ladder() -> void:
 		_check(is_equal_approx(single, float(WEAP.TARGET_K[band])), id + " standalone hit takes the target band")
 		if band == "capital" or cls == "Cruiser":
 			DEATH._core_flash(fx, at, length * 0.16, 70.0, Color.WHITE, null, Vector3.ZERO, fx.ship(id))
-			_check(fx.get_children().any(func(n): return str(n.get_meta("death_vfx_asset", "")) == "death_sunward_core" and str(n.get_meta("death_core_tier", "")) == band and n.global_position == at),
+			_check(PICS.all(fx).any(func(n): return str(n.get_meta("death_vfx_asset", "")) == "death_sunward_core" and str(n.get_meta("death_core_tier", "")) == band and n.global_position == at),
 				id + " death core selects Stage 2 death_sunward_core at the " + band + " tier")
 		if id == "Cruiser":
 			DEATH._core_gas_veil(fx, fx.ship(id), weakref(fx.ship(id).root), Vector3.ZERO, Vector3.ZERO)
-			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),
+			_check(PICS.all(fx).any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),
 				"Cruiser death veil selects the shared vent atlas")
 	fx.dstate["hit_log"] = []
 	var shot := fx.volley_at(Vector3.BACK * 30.0, "battery", Vector3.FORWARD * 30.0, opts)

@@ -218,7 +218,7 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 	soft = not booked
 	var power := 5.0 if not soft else 2.4
 	var blast := DEATH_VFX.emit_meridian_blast(fx, s, bar + lift, along, fx.now, blast_extent, floor_px, power, soft, frame,
-		1.0, null, "meridian_split", SPLIT_BLAST_LIFE)
+		1.0, anchor, "meridian_split", SPLIT_BLAST_LIFE)
 	if blast != null:
 		blast.set_meta("meridian_gap_half_len", half)
 		blast.set_meta("meridian_tear_along", along)
@@ -235,7 +235,8 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 
 ## A capacitor pop: Stage 2 scaled death_meridian_arc_blast for chain blasts, wreck pops and cook-offs of a
 ## Meridian hull. `beat` scales it like the core card's beat. No legacy glow ball or hairline stub overlay.
-static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = null, beat := 1.0) -> void:
+static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = null, beat := 1.0,
+		anchor: Node3D = null) -> void:
 	var L: float = src.hull.L
 	var W: float = src.hull.W
 	var b := clampf(beat, 0.25, 1.0)
@@ -252,7 +253,7 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false, fp.z)
 	var effective_soft := not booked
 	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
-		effective_soft, frame, b, null, "meridian_pop", POP_BLAST_LIFE)
+		effective_soft, frame, b, anchor, "meridian_pop", POP_BLAST_LIFE)
 
 
 ## Authored pre-split tell beat on the hull's exact cut seam: scaled Stage 2 death_meridian_arc_blast pop
@@ -606,7 +607,7 @@ static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var tear: Vector3 = (node as Node3D).get_meta("tear_n", Vector3.ZERO)
 	var n := ((node as Node3D).global_basis * tear).normalized() if tear.length_squared() > 1e-6 else frame.basis.y.normalized()
 	var k := clampi(i, 0, FACE_POP_BEAT.size() - 1)
-	pop(fx, s, p, n, fx.now, i >= FACE_POP_CALM_FROM, frame, float(FACE_POP_BEAT[k]))
+	pop(fx, s, p, n, fx.now, i >= FACE_POP_CALM_FROM, frame, float(FACE_POP_BEAT[k]), node as Node3D)
 	(s.get_meta("death_face_pops", []) as Array).append(fx.now)
 	if not s.has_meta("death_face_pop_beats"): s.set_meta("death_face_pop_beats", [])
 	(s.get_meta("death_face_pop_beats") as Array).append([fx.now, float(FACE_POP_BEAT[k]), i >= FACE_POP_CALM_FROM])

@@ -69,5 +69,5 @@ static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float)
 		var axis: Vector3 = shot["axis"]
 		at -= axis * maxf((at - Vector3(shot["c"])).dot(axis) + extent * fx.unit, 0.0)
 	var tint: Color = shot["eng"]
-	# The bake already extends behind its centre. Cancel BOOK.draw's forward placement offset.
-	BOOK.draw(fx, shot["baked_wake"], at - dir * extent * 0.42, dir, time, extent, LIFE, tint, 0.65)
+	# The bake already extends behind its centre.
+	BOOK.draw(fx, shot["baked_wake"], at, dir, time, extent, LIFE, tint, 0.65)

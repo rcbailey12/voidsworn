@@ -162,7 +162,7 @@ const REACTOR_FLASH_SCALE := 0.42   # R466: keep the capital's hot card small
 # whose root is on the plating has its centre 0.40 of its height along the surface normal from that plating. The old
 # fixed share of the ship's length (0.42 of 0.85 L) offset the picture centre, and the gas root was another 0.40 of the
 # picture height further out, so the gas floated off the hull. P3-16 (issue 365) rebakes these pictures and must redo
-# this number.
+# this number. The shader slides the picture by it (root_shift, issue 4183), so the picture's origin is the root itself.
 const VENT_ROOT_FRAC := 0.40
 
 const SLAG := """
@@ -586,12 +586,9 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	m.set_shader_parameter("tear_normal", up)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("min_pixels", 70.0 if kind == "flash" else 0.0)
-	if root_on_surface and kind == "vent":
-		mi.global_position = p + n * size * VENT_ROOT_FRAC
-		mi.set_meta("gas_root", p)
-	else:
-		mi.global_position = p + (n * size * 0.42 if kind == "vent" else Vector3.ZERO)
-		mi.set_meta("gas_root", mi.global_position)
+	m.set_shader_parameter("root_shift", (-VENT_ROOT_FRAC if root_on_surface else 0.42) if kind == "vent" else 0.0)
+	mi.global_position = p
+	mi.set_meta("gas_root", p)
 	fx.later(fx.now + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	# Every picture the death spawns is entered in the stray puff guard. The root is the point the gas leaves, not the
 	# picture centre, so a floating picture cannot pass just because its frame happens to be near the hull.
@@ -3170,7 +3167,7 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 
 
 static func _keep_wreck_paint(faction: String) -> bool:
-	return faction in ["sunward", "glasswrights"]
+	return faction in ["sunward", "glasswrights", "meridian"]   # issue 4183: Layer 1 plate tone and detail relief on H7_23's halves
 
 
 # Issue 2966 r8b (Artoo on eea5342f): the painted copy's back-face depth line is Sunward only until a matched Glasswright
@@ -10324,15 +10321,15 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var core = load("res://fx/layers/core.gd")
 	var tier: String = src.death_tier
-	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27, src.faction, false, null,
+	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27, src.faction, false, anchor,
 		cooling, SECONDARY_FLOOR_PX if secondary else 0.0)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
 	if not compact:
 		# Issue 3139: a Meridian pop is crisp, no gas clump; it still rolls the clump's draws (dry), so the shared and the
 		# ship's own random sequences, and every chip and wreck spin rolled from them, stay as they were (r3).
 		var dry := MERIDIAN.active(src)
-		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1, dry)
-		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3, dry)
+		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1, dry, anchor)
+		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3, dry, anchor)
 	if tell:
 		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
 	else:
@@ -10554,7 +10551,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 		var span: float = core.death_pixels(s.death_tier) * beat
 		if fx.flash_at(site, fx.now, span * STAGING_UNITS_PER_PIXEL, span, DAMAGE_PLUME.CORE_LIFE):
 			core.death_body(fx, s, site, node.global_basis * axis, fx.now,
-				s.death_tier, false, frame, beat, DAMAGE_PLUME.CORE_LIFE, s.faction, false, null, heat)
+				s.death_tier, false, frame, beat, DAMAGE_PLUME.CORE_LIFE, s.faction, false, node, heat)
 	fx.record_spawn(s, plume.global_position, false, frame)
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death vent", plume.global_position, frame)
 	fx.later(fx.now + life, _return_split_gas.bind(fx, weakref(plume), int(plume.get_meta("pic_gen"))))
@@ -10587,7 +10584,7 @@ static func _death_rng(s) -> RandomNumberGenerator:
 # Issue 484: unequal smoke pictures leave the blast at staggered times. Prefer the asymmetric baked seed and
 # stretch the small round ones, so the secondary blasts don't leave a ring of matching puffs.
 static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int,
-		dry := false) -> void:
+		dry := false, anchor: Node3D = null) -> void:
 	if dsmoke(src) <= 0.0: return   # R367: a faction whose death has no smoke (the Glasswrights)
 	if not p.is_finite(): return
 	var r := _death_rng(src)
@@ -10596,6 +10593,7 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 	if side.length() < 0.1: side = Vector3.RIGHT
 	side = (side - n * side.dot(n)).normalized()
 	var units: float = px * STAGING_UNITS_PER_PIXEL
+	var seat := _puff_seat(src, p, frame, anchor)
 	for j in count:
 		var size: float = px * (r.randf_range(0.85, 1.05) if j == 0 else r.randf_range(0.32, 0.68))
 		var dir: Vector3 = (n * r.randf_range(0.3, 1.0) + side * r.randf_range(0.2, 1.1) + fx.rdir() * 0.25).normalized()
@@ -10607,7 +10605,40 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 			"shape": Vector2(r.randf_range(1.2, 1.6), r.randf_range(0.6, 0.85)) if seed_i != 0 else Vector2(r.randf_range(0.85, 1.25), r.randf_range(0.85, 1.25))}
 		var t: float = delay + (0.0 if j == 0 else r.randf_range(0.04, 0.32))
 		var l: float = life * r.randf_range(0.75, 1.0)
-		if not dry: fx.later(fx.now + t, _smoke_one.bind(fx, src, p, size, l, frame, vel, look))
+		if not dry: fx.later(fx.now + t, _seated_puff.bind(fx, src, seat, size, l, vel, look))
+
+
+# Issue 4183: a late puff (0.06 to 0.38 s after its blast) leaves from where the blast is by then, not from where it was.
+# The seat keeps the point in ship space with the wreck piece it sits on, or the live hull before the split.
+static func _puff_seat(src, p: Vector3, frame, anchor: Node3D) -> Dictionary:
+	var seat := {"p": p, "frame": frame}
+	if not (frame is Transform3D) or is_zero_approx((frame as Transform3D).basis.determinant()):
+		return seat
+	seat["local"] = (frame as Transform3D).affine_inverse() * p
+	if is_instance_valid(anchor):
+		seat["piece"] = weakref(anchor)
+	elif src != null and is_instance_valid(src.root) and not src.has_meta("death_hidden"):
+		seat["hull"] = true
+	return seat
+
+
+# Where that seat is now: {p, frame}, or {} when its piece has left the field (a puff there would hang in empty space).
+static func _puff_site(src, seat: Dictionary) -> Dictionary:
+	if seat.has("piece"):
+		var piece := (seat["piece"] as WeakRef).get_ref() as Node3D
+		if not is_instance_valid(piece) or not piece.is_inside_tree() or piece.is_queued_for_deletion(): return {}
+		var cen: Vector3 = piece.get_meta("piece_cen", Vector3.ZERO)
+		var at := piece.global_transform * Transform3D(Basis.IDENTITY, -cen)
+		return {"p": at * (seat["local"] as Vector3), "frame": at}
+	if seat.has("hull") and src != null and is_instance_valid(src.root) and not src.has_meta("death_hidden"):
+		var pose := _death_pose(src, src.get_meta("death_motion", Transform3D.IDENTITY))
+		return {"p": pose * (seat["local"] as Vector3), "frame": pose}
+	return {"p": seat["p"], "frame": seat["frame"]}
+
+
+static func _seated_puff(fx, src, seat: Dictionary, px: float, life: float, vel: Vector3, look: Dictionary) -> void:
+	var site := _puff_site(src, seat)
+	if not site.is_empty(): _smoke_one(fx, src, site["p"], px, life, site["frame"], vel, look)
 
 
 static func _smoke_one(fx, src, p: Vector3, px: float, life: float, frame, vel: Vector3, _look: Dictionary) -> void:
@@ -10649,7 +10680,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var light_at := p + (frame * joint - p).limit_length(float(s.hull.L) * 0.10) if joint.is_finite() else p
 	if joint.is_finite() and MERIDIAN.active(s): light_at = frame * joint   # issue 3139 r3: the bar sits on the joint, not the bite
 	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at)
-	fx.resolve_death_core(s, true)
+	fx.resolve_death_core(s, true, p, node)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and not _uses_label_split(s) and not _sunward_tear(s)
 	if needs_body:
@@ -10675,16 +10706,8 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 static func _queue_body_puff(fx, s, p: Vector3, frame: Transform3D, px: float, node: Node3D = null) -> void:
 	if dsmoke(s) <= 0.0: return
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	if _pilot_surface_death(s) and is_instance_valid(node):
-		var local := node.to_local(p)
-		var ref := weakref(node)
-		fx.later(fx.now + 0.12, func l_body_puff() -> void:
-			var piece := ref.get_ref() as Node3D
-			if not is_instance_valid(piece) or not piece.is_inside_tree() or piece.is_queued_for_deletion(): return
-			var piece_frame := piece.global_transform * Transform3D(Basis.IDENTITY, -Vector3(piece.get_meta("piece_cen")))
-			_smoke_one(fx, s, piece.to_global(local), px, 1.0, piece_frame, inherited * 0.5, {"seed": 0}))
-		return
-	fx.later(fx.now + 0.12, _smoke_one.bind(fx, s, p, px, 1.0, frame, inherited * 0.5, {"seed": 0}))
+	var seat := _puff_seat(s, p, frame, node)
+	fx.later(fx.now + 0.12, _seated_puff.bind(fx, s, seat, px, 1.0, inherited * 0.5, {"seed": 0}))
 
 
 # Keep the retired streaks' RNG draws so later beats and debris keep their original scatter.
@@ -11332,7 +11355,7 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3, seam_index 
 	(s.get_meta("death_secondaries") as Array).append([fx.now, px, pale, heat])
 	_blast(fx, s, p, frame.basis.y.normalized(), px,
 		boom_col(s, "spark", FLOOK_W.core(s.faction)), frame, pale, false,
-		node if sunward else null, seam_index, heat)
+		node, seam_index, heat)
 
 
 static func _hide_ship(fx, s) -> void:
@@ -11439,6 +11462,20 @@ static func _break_up(fx, s, cause: String, tint: Color, job := {}) -> void:
 	fx.pend("break_up", t0)
 
 
+# Issue 4183: where a hull with no pilot tear gives way, in ship space. The middle of its box is empty on a ring, a wing or a
+# twin hull, so the kill beat takes the first seam that opens and then real plating there (RULEBOOK 6.7). Only a hull with
+# no triangles keeps its middle.
+static func _break_seat(s, plan: Dictionary) -> Vector3:
+	var h = s.hull
+	var hint: Vector3 = h.c
+	var breaks: Array = plan.get("breaks", [])
+	if not breaks.is_empty():
+		hint = breaks[clampi(_first_crack(s, plan), 0, breaks.size() - 1)].get("at", h.c)
+	var out: Vector3 = hint - h.c
+	var hit: Dictionary = h.contact_surface(hint, out if out.length() > float(h.L) * 0.02 else Vector3.UP, true)
+	return hit["p"] if not hit.is_empty() else h.c
+
+
 static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) -> void:
 	var T: float = fx.now
 	var h = s.hull
@@ -11462,6 +11499,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if _pilot_surface_death(s):
 		var tear: Array = s.get_meta("death_tear", [])
 		break_origin = xf * (tear[0] as Vector3) if not tear.is_empty() else Vector3.INF
+	else:
+		break_origin = xf * _break_seat(s, plan)
 	var hide_start := Time.get_ticks_usec()
 	_finish_wreck_paint(job)
 	_hide_ship(fx, s)
@@ -11869,7 +11908,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	if s.has_meta("death_timeline"):
 		_ripple_seams(fx, s, wreck, plan, pieces, _first_crack(s, plan), -1, T, release_at, tint, s.get_meta("death_timeline"))
 	fx.pend("split:pop", flash_start)
-	fx.resolve_death_core(s, true)
+	fx.resolve_death_core(s, true, flash_site, wreck["nodes"][0] if not wreck["nodes"].is_empty() else null)
 	if pieces.is_empty():
 		# Restored by the Board (Muse opus_check_701 condition 1): a hull with no pre-cut pieces at the kill frame (a class
 		# without buckets, or a cut job not ready) still throws one pooled physical shard and a visible ember, never light
@@ -12270,7 +12309,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var core = load("res://fx/layers/core.gd")
 		var soft: bool = fx.reduce_flashing or not allowed
 		core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band),
-			core.DEATH_LIFE, FLOOK_W.FALLBACK, false, null)
+			core.DEATH_LIFE, FLOOK_W.FALLBACK, false, wreck)
 		var fallback := FLOOK_W.core(src.faction if src != null else FLOOK_W.FALLBACK)
 		var blast_shadow: bool = staged and not soft and band in ["cruiser", "capital"]
 		fx.light(p, fx.now, 0.20, 2.0 if soft else 5.4, dcol(src, "light", fallback), 3 if soft else 0,
@@ -12848,9 +12887,11 @@ static func _free_wreck(fx, w: Dictionary) -> void:
 		l["on"] = false
 	for n in w.get("frags", []):
 		if is_instance_valid(n):
+			fx.release_attached(n)
 			(n as Node).queue_free()
 	for n in w["nodes"]:
 		if is_instance_valid(n):
+			fx.release_attached(n)
 			for card in _split_gas_cards(n):
 				_return_split_gas(fx, weakref(card), int(card.get_meta("pic_gen")))
 			(n as Node).queue_free()
