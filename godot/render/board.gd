@@ -710,7 +710,7 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if alpha == cut_overlay_alpha:
 		return
 	cut_overlay_alpha = alpha
-	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, solid_hatch, solid_hatch_rim, _hover_shown, arrival_edge, reach_edge, outline]:
+	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, solid_hatch, solid_hatch_rim, _hover_shown, arrival_edge, pursuit_edge, reach_edge, outline]:
 		if is_instance_valid(mesh):
 			(mesh.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", alpha)
 	if is_instance_valid(blocker_highlights):
@@ -2013,6 +2013,19 @@ const CHEVRON := Vector2(2.6, 3.6)   # a chevron's length along its point and th
 const CHEVRON_AHEAD := 1.9           # each of the two sits this far ahead of or behind the hex's middle
 var arrival_edge: MeshInstance3D
 var arrival_key := ""
+var pursuit_edge: MeshInstance3D
+var pursuit_key := ""
+
+
+func set_pursuit(keys: Dictionary) -> void:
+	var next := ",".join(PackedStringArray(keys.keys()))
+	if pursuit_key == next: return
+	pursuit_key = next
+	if is_instance_valid(pursuit_edge): pursuit_edge.queue_free()
+	pursuit_edge = null
+	if not keys.is_empty():
+		pursuit_edge = _edge_mesh(self, "ArrivalEdgeRear", LS.material(true), keys,
+			LS.ROLE["edge_arrive_enemy"], _inward_of(keys))
 
 
 func set_arrival(keys: Dictionary, side := "enemy") -> void:

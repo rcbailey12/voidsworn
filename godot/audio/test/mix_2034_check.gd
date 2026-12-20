@@ -46,6 +46,7 @@ func _mixer_owners(ui_first: bool) -> void:
 	var effects := _db("battle_sfx")
 	battle.death_beat(true)
 	ui.set_volume(0.3)
+	await _settle()
 	for i in 3:
 		await process_frame
 		_ok(is_equal_approx(_db("battle_sfx"), effects - 6.0) and is_equal_approx(_db("music_duck"), -6.0),
@@ -53,6 +54,7 @@ func _mixer_owners(ui_first: bool) -> void:
 	battle.play("boom_l")
 	battle.mix_duck(-9.0, 1.0)
 	battle.quiet(-26.0, 1.0)
+	await _settle()
 	for i in 4:
 		await process_frame
 		_ok(is_equal_approx(_db("battle_sfx"), effects - 9.0) and is_equal_approx(_db("music_duck"), -26.0)
@@ -65,6 +67,14 @@ func _mixer_owners(ui_first: bool) -> void:
 	_ok(_db("sfx") < base and not ui.active.is_empty(), "menu applies volume and plays while battle is parked")
 	ui.free()
 	battle.free()
+
+
+# Issue 4153: a dip slides in. Wait on the sound clock's own time: a timer's first step also counts the slow frame before it.
+func _settle(seconds := 0.1) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	await process_frame
 
 
 func _run() -> void:
@@ -120,8 +130,10 @@ func _settings() -> void:
 		and AudioServer.get_bus_effect(master, 0) is AudioEffectHardLimiter, "2659: the compressor leaves music alone, Master only guards peaks")
 	_ok(AudioServer.get_bus_send(AudioServer.get_bus_index("engines")) == &"battle_sfx", "2659: engines send to the battle duck bus")
 	s.death_beat(true)
+	await _settle()
 	_ok(is_equal_approx(_db("battle_sfx"), e1 - 6.0), "2659: engines inherit the -6 dB death beat")
 	s.mix_duck(-9.0, 0.5)
+	await _settle()
 	_ok(is_equal_approx(_db("battle_sfx"), e1 - 9.0), "2659: engines inherit the -9 dB core flash duck")
 	s.stop_all()
 	var d1 := _db("death")

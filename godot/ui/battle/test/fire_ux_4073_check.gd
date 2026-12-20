@@ -115,6 +115,7 @@ func _card(fire := {}, can_call := true, sec := "", side := "enemy") -> Dictiona
 	return {"id": "e0", "name": "Hullbreaker Raider", "side": side, "cls": "Raider", "code": "C13s_23", "hunter": false,
 		"hp": 26.0, "maxHp": 26.0, "sh": [9, 4, 2, 4], "shp": 9.0, "shMax": 9.0, "arm": 20, "ev": 10, "sections": _secs(),
 		"damage_summary": "", "quad": 0, "routed": [],
+		"section_names": Battle.HudModel.section_names({"weapons": [{"arc": "F"}, {"arc": "P"}], "shMax": 9}),
 		"called": ({"sec": sec, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": true}],
 			"aim": 15, "crit": 15} if can_call else {}),
 		"weapon_odds": [
@@ -170,7 +171,7 @@ func _check_card(h) -> void:
 				kk, str(cue[0].t) if not cue.is_empty() else "none"])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
 		check(called_hits.size() == 3, "card k=%.2f: PROW, MID and ENG stay clickable on the silhouette" % kk)
-		for label in ["Prow (Fore guns)", "Midship (Flank guns & shields)", "Engines (Speed & evasion)"]:
+		for label in ["Prow · Fore guns", "Midship · Flanks + shields", "Engines · Speed, turns, evasion"]:
 			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)

@@ -114,6 +114,7 @@ const SURE_HIT := 100        # a hit chance that makes an outcome certain; the r
 # hover readout keep off it with the target ship's priority, so the plan you are making and the ship you are reading both
 # stay in view; when nothing clears everything at a large UI scale, a HUD panel gives way first.
 var keep_spot := Rect2()
+var _compact_well := false
 # Issue 4128 (#007): bottom-deck anchor rects supplied by hud.gd so the target card docks cleanly beside Orders.
 var dock_orders_rect := Rect2()
 var dock_ship_rect := Rect2()
@@ -217,6 +218,7 @@ func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> 
 		unpin()
 		return
 	var was := pinned_id
+	if was != str(data.get("id", "")): _compact_well = false
 	pinned_data = data
 	pinned_id = str(data.get("id", ""))
 	if was == "":
@@ -322,6 +324,16 @@ func _sync_visibility() -> void:
 		var hid := str(hover_data.get("id", ""))
 		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card \
 			and (hid == "" or hid != pinned_id or hover_data.get("verb") in ORDER_VERBS)
+
+
+# When there is no full-height slot, use the shallower silhouette for the
+# lifetime of this pin. Type, hit rows and the deck action stay unchanged.
+func compact_well() -> bool:
+	if _compact_well or not is_pinned(): return false
+	_compact_well = true
+	_layout_pinned_card()
+	pinned_card.queue_redraw()
+	return true
 
 
 func _rebuild_layout() -> void:
@@ -1040,6 +1052,8 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 		return s
 	# R177: the side catch that sat in the well moved here.
 	var s := "Shield pool %d of %d." % [int(now), int(top)]
+	var status := str(pinned_data.get("shield_status", ""))
+	if status != "": return s + " " + status
 	if now <= 0.0:
 		return s + " Shields down."
 	var sh: Array = pinned_data.get("sh", [0, 0, 0, 0])
@@ -1138,7 +1152,7 @@ func _layout_pinned_card() -> void:
 			med_fs -= 1.0
 		var ny_med := y + roundf((px(36) - _text_h(f_med, med_fs)) * 0.5)
 		_add_item(pad, ny_med, _trim(raw_nm, f_med, med_fs, name_w), f_med, med_fs, name_col, "name")
-	hits.append({"r": Rect2(pad, y, name_w, px(38)), "act": "", "arg": null, "tip": _header_tip()})
+	hits.append({"r": Rect2(pad, y, name_w, px(38)), "act": "", "arg": null, "tip": str(pinned_data.get("trait", "")) if pinned_data.get("trait", "") != "" else _header_tip()})
 
 	y += px(46)
 
@@ -1153,7 +1167,7 @@ func _layout_pinned_card() -> void:
 	var pill_h := _pill_h()
 	var well_top := y
 	var doll_top := well_top + (px(WELL_SH_BAND) if has_sh else px(8))
-	_doll_rect = Rect2(pad + px(8), doll_top, inner_w - px(16), px(WELL_DOLL))
+	_doll_rect = Rect2(pad + px(8), doll_top, inner_w - px(16), px(80 if _compact_well else WELL_DOLL))
 	var hull_y := _doll_rect.end.y + px(4)
 	_well_rect = Rect2(pad, well_top, inner_w, hull_y + pill_h + px(8) - well_top)
 
@@ -1379,6 +1393,8 @@ func _layout_pinned_card() -> void:
 		var why_txt := str(wo.get("why", ""))
 		if why_txt != "":
 			tip_w += "\n" + why_txt
+		var equation := str(wo.get("equation", ""))
+		if equation != "": tip_w += "\n" + equation
 		if can_toggle and wi >= 0:
 			tip_w += "\nClick to remove from volley."
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "toggle_weapon" if (can_toggle and wi >= 0) else "", "arg": wi, "tip": tip_w + arc_tip})
@@ -1717,7 +1733,6 @@ func _header_tip() -> String:
 		for i in mini(sh.size(), 4):
 			parts.append("%s %d" % [words[i], int(sh[i])])
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(pinned_data.get("shp", 0)), int(pinned_data.get("shMax", 0)), ", ".join(parts)]
-	s += "\nArmour cuts hull damage and evasion cuts hit chance."
 	var rtip := str(pinned_data.get("regen_tip", ""))
 	if rtip != "":
 		s += "\n" + rtip
@@ -1727,7 +1742,7 @@ func _header_tip() -> String:
 
 
 func _section_tip(zk: String, sinfo: Dictionary, called: Dictionary, ok: bool) -> String:
-	var nice := {"prow": "Prow (Fore guns)", "mid": "Midship (Flank guns & shields)", "eng": "Engines (Speed & evasion)"}.get(zk, zk.to_upper())
+	var nice := str(pinned_data.get("section_names", {}).get(zk, {"prow": "Prow", "mid": "Midship", "eng": "Engines"}.get(zk, zk.to_upper())))
 	var lost := bool(sinfo.get("lost", false))
 	if lost:
 		var loss := str(sinfo.get("loss", ""))

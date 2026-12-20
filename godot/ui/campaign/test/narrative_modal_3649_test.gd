@@ -153,9 +153,9 @@ func _run() -> void:
 		if not strips.is_empty():
 			var c_txt := _all_text(strips[0])
 			var chips := _find_meta(strips[0], "tactical_chip")
-			check(chips.size() >= 4, sz[0] + ": Scarcity conditions strip renders >= 4 tactical chips (got %d)" % chips.size())
-			check(c_txt.contains("HELD BY ") and c_txt.contains("YARD PRICES +20%") and c_txt.contains("REPAIRS -25%") and c_txt.contains("BATTLE PAY +25%"),
-				sz[0] + ": Scarcity conditions strip renders holder and semantic modifier chips")
+			check(chips.size() == 1, sz[0] + ": Scarcity keeps only the holder chip (got %d)" % chips.size())
+			check(c_txt.contains("HELD BY ") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
+				sz[0] + ": Scarcity groups all modifiers in one line")
 		var comms := _find_meta(dlg, "comms_box")
 		check(comms.size() >= 1, sz[0] + ": Sector Intro separates commander quote into comms_box")
 		if not comms.is_empty():
@@ -229,8 +229,8 @@ func _run() -> void:
 	c.introModal()
 	await settle()
 	var ch_intro_txt := _all_text(ui.modal_box)
-	check(ch_intro_txt.contains("CRADLE COSTS +20%") and ch_intro_txt.contains("REGROWTH -25%"),
-		"Chorus Sector Intro uses Cradle costs / Regrowth chips")
+	check(ch_intro_txt.contains("Cradle costs +20% · Regrowth -25% · Pay +25%"),
+		"Chorus Sector Intro uses Cradle costs / Regrowth terms")
 	check(not ch_intro_txt.to_lower().contains("brood") and not ch_intro_txt.to_lower().contains("spawning dock"),
 		"Chorus Sector Intro contains zero brood or spawning dock")
 

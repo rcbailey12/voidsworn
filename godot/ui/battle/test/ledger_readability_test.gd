@@ -67,7 +67,7 @@ func orders(all := false) -> Array:
 		{"text": "Ram (X)", "act": "ram", "on": all, "tip": "Charge the first enemy dead ahead."}]
 	if all:
 		for stn in ["strike", "screen", "hunt"]:
-			o.append({"text": "Wings: %s" % stn, "act": "stance", "arg": stn, "on": stn != "strike", "tip": "Wings."})
+			o.append({"text": "Wings: %s" % stn, "act": "stance", "arg": stn, "active": stn == "strike", "spares": 0, "on": stn != "strike", "tip": "Wings."})
 		o.append({"text": "Role: Strike", "act": "role", "on": true, "tip": "This ship's role."})
 	o.append({"text": "Turn left (Q)", "act": "rotl", "on": true})
 	o.append({"text": "Turn right (E)", "act": "rotr", "on": true})
@@ -467,6 +467,74 @@ func _badges(ledger, tag: String) -> void:
 	check(ok_base, tag + " ship commands share a baseline with their keys and print each shortcut once")
 
 
+func _tactical_reads(b: Battle, source: Dictionary) -> void:
+	var rules = b.api.R
+	var probe := source.duplicate(true)
+	probe.merge({"fac": "sunward", "cls": "Dreadnought", "hexMoved": 0, "braced": false}, true)
+	probe.weapons = [{"arc": "P", "k": "battery", "cdLeft": 0, "off": 0}]
+	var pose := {"q": 4, "r": 6, "f": 0, "move_hexes": 2}
+	var ex := {"now": 1, "was": 3, "lethal": false}
+	var bow: Dictionary = rules.footAt(4, 6, 0)[1]
+	var board: Dictionary = rules.B
+	var saved := board.duplicate(true)
+	var seed_before: int = rules.rng.rng_s
+	board.terrain[rules.hkey(bow.q, bow.r)] = "neb"
+	board.well = null
+	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["FLANK +45%", "COVER -15%"]), "two hex Sunward bow cover and flank")
+	board.well = bow
+	ex.lethal = true
+	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["DEAD STAR -7", "1 BEAR", "FLANK +45%"]), "only lethal exposure gets a third chip")
+	ex.lethal = false
+	board.terrain.clear()
+	board.well = null
+	probe.fac = "glasswrights"
+	check(Battle.movement_chips(rules, probe, pose, ex).has("EVASIVE -18%"), "Glasswright second hex")
+	probe.fac = "meridian"
+	pose.move_hexes = 3
+	check(Battle.movement_chips(rules, probe, pose, ex) == PackedStringArray(["FLANK +10%", "EVASIVE -5%"]), "standard third hex")
+	pose.move_hexes = 0
+	check(Battle.movement_chips(rules, probe, pose, ex).is_empty(), "stationary aim earns no movement chips")
+	check(Battle.coolant_hint({"hp": 1, "maxHp": 120}, 0.03) == "Coolant 0 hull" and Battle.coolant_hint({"hp": 2, "maxHp": 120}, 0.03) == "Coolant -1 hull", "coolant respects the one HP floor")
+	check(b._still_hint(probe).contains("Enemy hit +10%"), "still helps enemy aim")
+	probe.braced = true
+	check(b._still_hint(probe).is_empty(), "brace suppresses exposure")
+	probe.braced = false
+	probe.hexMoved = 1
+	check(b._still_hint(probe).is_empty(), "moved suppresses exposure")
+	board.obj = {"type": "break"}
+	board.event = {"k": "reinf_enemy", "warnR": 1, "r": 5}
+	for n in [2, 4]:
+		board.round = n
+		var before := var_to_str(board)
+		var strip: Dictionary = b.api.arrival_strip()
+		check(strip.has("hexes") and strip.has("pursuit") and strip.pursuit.round == n + 1 and strip.pursuit.hexes.size() == n / 2, "pursuit coexists with ordinary arrival round %d" % n)
+		check(var_to_str(board) == before and rules.rng.rng_s == seed_before, "pursuit projection is pure")
+	var bounds = rules.boardBounds()
+	for cell in rules.boardHexes():
+		if cell.q + floorf(cell.r * 0.5) <= bounds.c0 + 2: board.terrain[rules.hkey(cell.q, cell.r)] = "rock"
+	check(not b.api.arrival_strip().has("pursuit"), "blocked rear has no arrival")
+	for key in ["round", "obj", "event", "well", "terrain"]:
+		if saved.has(key): board[key] = saved[key]
+		else: board.erase(key)
+	var plate := Battle.Plate.new()
+	var parts: Array[Dictionary] = []
+	var base := {"name": "Vigil", "friend": true, "sections": parts, "hunter": false, "shield_max": 0, "generator_lost": false}
+	plate.present_live(base, false, false, false, false, 0, 1, -1, true, 100, 1)
+	check(plate.urgent_tags().is_empty(), "idle plate is quiet")
+	base.urgent = Battle.Plate.FOLDED | Battle.Plate.ACID | Battle.Plate.MARKED
+	plate.present_live(base, false, false, false, false, 0, 1, -1, true, 100, 1)
+	check(plate.urgent_tags() == PackedStringArray(["FOLDED", "ACID"]), "two urgent statuses in order")
+	var draws := plate.redraw_count
+	plate.present_live(base, false, false, false, false, 0, 1, -1, true, 100, 1)
+	check(plate.redraw_count == draws, "unchanged statuses skip layout")
+	base.urgent = 0
+	base.pd = 2
+	base.sync = 12
+	plate.present_live(base, false, false, false, false, 0, 1, -1, true, 100, 1)
+	check(plate.urgent_tags() == PackedStringArray(["PD 2", "SYNC +12%"]), "live intercepts and sync")
+	plate.free()
+
+
 func _battle_scales() -> void:
 	var b: Battle = Battle.new()
 	b.api = API.new()
@@ -481,6 +549,7 @@ func _battle_scales() -> void:
 	shooter.merge({"q": 2, "r": 6, "facing": 0}, true)
 	foe.merge({"q": 3 + int(shooter.weapons[0].r), "r": 6}, true)
 	b.api.R.B["terrain"] = {}
+	_tactical_reads(b, shooter)
 	# Stress the full tooltip with six simultaneous calculations from a real combat preview.
 	var gun: Dictionary = shooter.weapons[0]
 	shooter.weapons = []
@@ -490,7 +559,7 @@ func _battle_scales() -> void:
 	b.target = foe.id
 	b.V = b.api.view()
 	b._index_view()
-	for sz: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+	for sz: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]:
 		root.content_scale_size = Vector2i.ZERO
 		root.size = sz
 		await process_frame
@@ -502,10 +571,27 @@ func _battle_scales() -> void:
 			UiScale.set_player(scale[0])
 			h._rebuild()
 			await process_frame
+			var center := Vector2(sz) * 0.5
+			var hull := Rect2(center - Vector2(80, 45) * h.k, Vector2(160, 90) * h.k)
+			var chips := "DEAD STAR -7 · 3 BEAR · FLANK +45%"
+			var tag_box := h.wave_tag_box(center, chips, true, [], [], hull)
+			var gap := float(h.s(4))
+			check(tag_box.has_area() and tag_box.size.x <= h.s(360) and not hull.intersects(tag_box.grow(gap)), tag + " ghost group clears hull")
+			var alt := h.wave_tag_box(center, chips, true, [], [tag_box], hull)
+			check(alt.has_area() and not alt.grow(gap).intersects(tag_box), tag + " plate is a hard exclusion")
+			var all := Rect2(Vector2.ZERO, Vector2(sz))
+			check(not h.wave_tag_box(center, chips, true, [all]).has_area(), tag + " suppress blocked hint")
+			var p := HUD.clear_tip_position(center, Vector2(200, 120) * h.k, all, [hull], gap)
+			check(p.is_finite() and not Rect2(p, Vector2(200, 120) * h.k).grow(gap).intersects(hull), tag + " hover clears hull")
 			var card: Dictionary = card_fire()
 			card.buttons = card.buttons.filter(func(button): return button.act in ["end", "next"])
 			feed(h, {"card": card, "ship": ship("Unyielding Oath", "Vigil", weapons(), orders(true))})
+			var objective := b._objective()
+			h.set_top(1, "Your turn", objective, "End ship (Space)", true, false, false)
 			measure(h, tag + " unplanned")
+			var words_now := " ".join(h.ledger.items.map(func(it): return it.t))
+			check(words_now.contains(objective), tag + " complete strength objective")
+			check(h.ledger.hits.any(func(hit): return str(hit.get("tip", "")).contains("Spare wings · 0")), tag + " active wing count includes zero")
 			_badges(h.ledger, tag)
 			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
 			card = card_fire()

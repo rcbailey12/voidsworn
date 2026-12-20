@@ -147,6 +147,11 @@ func hovered_ship(at: Vector2) -> String:
 
 
 # Screen rects of the plates on show, so the hover tip can stay off them (issue 3225 item 1).
+func append_hulls(out: Array) -> void:
+	for plate: Plate in plates.values():
+		if plate.wanted and plate.avoid.has_area(): out.append(plate.avoid)
+
+
 func visible_rects() -> Array:
 	var out: Array = []
 	for p: Plate in plates.values():
@@ -245,7 +250,7 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 	_sort_band = 12.0 * k
 	_order.sort_custom(_sort_cb)
 	hidden_count = 0
-	# Issue 4054 A8: compact pips also keep off every other ship's hull on screen, then fall back to their own hull only.
+	# All visible hulls stay clear. Suppress a marker when there is no safe position.
 	_hulls.clear()
 	for id in _order:
 		var p: Plate = plates[id]
@@ -256,13 +261,7 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 			_hulls.append(p.avoid)
 	for id in _order:
 		var p: Plate = plates[id]
-		var rect := Rect2()
-		if not p.full and _hulls.size() > 1:
-			rect = _nearby(p, area, _taken, _hulls, Rect2(), gap)
-		if not rect.has_area() and p.avoid.has_area():
-			rect = _nearby(p, area, _taken, _EMPTY_RECTS, p.avoid, gap)
-		if not rect.has_area():
-			rect = _nearby(p, area, _taken, _EMPTY_RECTS, Rect2(), gap)   # a hull that fills the screen leaves no room: place it as before
+		var rect := _nearby(p, area, _taken, _hulls, Rect2(), gap)
 		if rect.has_area():
 			p.position = rect.position
 			p.show()

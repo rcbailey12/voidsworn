@@ -994,7 +994,7 @@ func _test_retreat_window() -> void:
 	var body := " ".join(PackedStringArray(texts))
 	ui.queue_free()
 	check(body.contains("The fight stays on the map.") and not body.contains("counts as cleared"), "item 4: the retreat question says the fight stays on the map (R381)")
-	var clock_line := "The Hunter's clock moves +" + c.numstr(proj["delta"]) + "."
+	var clock_line := "Hunter +" + c.numstr(proj["delta"])
 	check(float(proj["delta"]) > 0.0 and body.contains(clock_line), "item 4: the retreat question gives the exact clock step (%s)" % clock_line)
 	c.act("c3retreatYes")
 	var after := c.hunterClockGet()

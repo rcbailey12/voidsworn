@@ -215,9 +215,11 @@ func _walk_tip() -> void:
 	TipsScript._opts = {"tips": {"start": true, "turns": true}, "tipsOff": false}
 	TipsScript._opts_loaded = true
 	TipsScript._opts_migrate = false
+	check(not tips.try_show("c_clock"), "B: Hunter clock waits for the first win")
+	C.RUN.stats.battles = 1
 	var shown: bool = tips.try_show("c_clock")
 	await frames(6)
-	check(shown and tips.hud != null and is_instance_valid(tips.hud.tipcard), "B: a tip card shows over the intro")
+	check(shown and tips.hud != null and is_instance_valid(tips.hud.tipcard), "B: the Hunter clock shows over the intro after a win")
 	if not shown or tips.hud == null or not is_instance_valid(tips.hud.tipcard):
 		return
 	tips.hud.tipcard.show()

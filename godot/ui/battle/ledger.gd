@@ -1650,8 +1650,13 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				tip_head = "Turn right (%s)" % order_key
 			var body := str(o.get("tip", ""))
 			var slot := str(o.get("arg")) if id == "stance" else id
+			var spare := ""
+			if id == "stance" and o.has("spares"):
+				var count := "∞" if int(o.spares) >= 99 else str(o.spares)
+				body += "\nSpare wings · " + count
+				if o.get("active", false): spare = count
 			by_slot[slot] = {
-				"act": id, "arg": o.get("arg"), "on": bool(o.get("on", false)), "label": label,
+				"act": id, "arg": o.get("arg"), "on": bool(o.get("on", false)), "label": label, "spare": spare,
 				"tip": tip_head + ("\n" + body if body != "" else ""),
 				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
@@ -1762,6 +1767,12 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 		if _width(label, f_med, 18) + px(ICON_GAP) + cap_w <= right - tx:
 			_keycap(right, baseline, key, not enabled)
 			right -= cap_w + px(ICON_GAP)
+	var spare := str(o.get("spare", ""))
+	if spare != "":
+		var sw := _width(spare, f_num, 17)
+		if right - tx >= _width(label, f_med, 18) + px(8) + sw:
+			_text(right - sw, baseline - f_num.get_ascent(_fpx(17)), spare, f_num, 17, col)
+			right -= sw + px(8)
 	_text(tx, ty, _trim(label, f_med, 18, maxf(px(16), right - tx)), f_med, 18, col, "join" if col == TEXT3 else "")
 
 

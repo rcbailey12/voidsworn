@@ -34,7 +34,7 @@ const CUE_FAMILIES := {
 	"ship": ["phase", "launch", "engine", "cough", "puff", "charge", "acid_sizzle"],
 	"ui": ["ui_click", "ui_confirm", "ui_cancel", "ui_round", "ui_your", "ui_enemy", "ui_select", "ui_panel", "ui_reward", "ui_alert", "ui_boss",
 		"ui_hover", "ui_command_issue", "ui_purchase", "ui_module_install", "ui_relic_socket", "ui_rank_up", "ui_event_comm", "ui_ship_lost", "evt_hull_alarm"],
-	"stings": ["sting_win", "sting_loss"],
+	"stings": ["sting_win", "sting_loss", "evt_boss_arrival"],
 	"fleet": ["arrive_jump", "ui_map_fleet_jump", "ui_map_fleet_arrive"],
 	"terrain": ["ambient_bed", "evt_gravity_well", "evt_nebula_bed", "evt_asteroid_scrape"],
 	"collision": ["evt_ram_impact", "evt_torp_intercept"],
@@ -442,6 +442,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 		var engine_db := AudioServer.get_bus_volume_db(engine_bus)
 		var battle_db := AudioServer.get_bus_volume_db(battle_bus)
 		s.mix_duck(-10.0, 1.0)
+		await _settle()
 		_ok(AudioServer.get_bus_volume_db(battle_bus) < battle_db
 			and is_equal_approx(AudioServer.get_bus_volume_db(engine_bus), engine_db)
 			and running.all(func(v): return v.players[0].playing), "hit ducking lowers engines via the parent without stopping them")
@@ -624,6 +625,14 @@ func _surge_and_null_sfx_checks(s: Sfx) -> void:
 	b.free()
 
 
+# Issue 4153: a dip slides in. Wait on the sound clock's own time: a timer's first step also counts the slow frame before it.
+func _settle(seconds := 0.1) -> void:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	await process_frame
+
+
 func _run() -> void:
 	await _audio_exits(true)
 	await _audio_exits(false)
@@ -778,10 +787,12 @@ func _run() -> void:
 	s.set_volume(NAN)
 	_ok(is_finite(AudioServer.get_bus_volume_db(si)), "NaN volume cannot poison bus")
 	s.death_beat(true)
+	await _settle()
 	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx")), Sfx.EFFECTS_LIFT_DB - 6.0), "R73 ordinary cues dip 6 dB (from the issue 3118 effects lift)")
 	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -6.0), "R73 music dips 6 dB")
 	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("death")), Sfx.EFFECTS_LIFT_DB), "death stages exempt from beat dip (at the issue 3118 effects lift)")
 	s.death_beat(false)
+	await _settle(Sfx.MIX_RELEASE + 0.1)
 	_ok(is_zero_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck"))), "beat restores music")
 
 	await _acid_thorns(s)

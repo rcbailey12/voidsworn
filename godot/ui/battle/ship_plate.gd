@@ -115,6 +115,7 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	var hull_regen := int(base.get("hull_regen", 0))
 	var reassembly := bool(base.get("reassembly", false))
 	if _live_init and is_same(_base_ref, base) and is_same(_base_sections, sections) \
+			and state.get("urgent") == base.get("urgent") and state.get("pd") == base.get("pd") and state.get("sync") == base.get("sync") \
 			and _base_gen_lost == gen_lost and _base_shield_max == shield_max \
 			and _base_hull_regen == hull_regen and _base_reassembly == reassembly \
 			and _up == up and _disabled == disabled and _crippled == crippled and _spent == spent \
@@ -155,6 +156,10 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 			state["reassembly"] = reassembly
 		elif state.has("reassembly"):
 			state.erase("reassembly")
+	# Preserve the distinction between absent status fields and explicit zeroes.
+	for key in TACTICAL_FIELDS:
+		if base.has(key): state[key] = base[key]
+		else: state.erase(key)
 	state["up"] = up
 	state["disabled"] = disabled
 	state["crippled"] = crippled
@@ -181,6 +186,26 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	_hull_fraction = hull_fraction
 	_odds = odds
 	_apply_layout(show_full, zoom, ui_scale)
+
+
+const TACTICAL_FIELDS := ["urgent", "pd", "sync"]
+const FOLDED := 1
+const ACID := 2
+const FIRE := 4
+const MARKED := 8
+const LETHAL := 16
+
+
+func urgent_tags() -> PackedStringArray:
+	var tags := PackedStringArray()
+	var status := int(state.get("urgent", 0))
+	if status & FOLDED: tags.append("FOLDED")
+	var tick := "ACID" if status & ACID else ("FIRE" if status & FIRE else "")
+	if tick != "": tags.insert(0 if status & LETHAL else tags.size(), tick)
+	if status & MARKED: tags.append("MARKED")
+	if state.get("pd", 0) > 0: tags.append("PD %d" % state.pd)
+	if state.get("sync", 0) > 0: tags.append("SYNC +%d%%" % state.sync)
+	return tags.slice(0, 2)
 
 
 func _has_regen() -> bool:
@@ -240,7 +265,7 @@ func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	_zoom = zoom
 	_k = ui_scale
 	if not full:
-		var flags := int(state["disabled"]) + int(state["crippled"]) + int(state["spent"]) + int(_has_regen())
+		var flags := int(state["disabled"] or state["crippled"] or state["spent"] or _has_regen() or not urgent_tags().is_empty())
 		var has_odds := int(state.get("odds", -1)) >= 0
 		var mh := maxf(_px(19), _row_h(_num, 17) + _px(2)) if has_odds else _px(19)
 		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(mh))
@@ -314,6 +339,13 @@ func _draw() -> void:
 				sx += sw
 	var name_color := GS.MAP_EMBER if is_up else (GS.HUNTER if state["hunter"] else GS.TEXT)
 	_word(state["name"], _medium, 19, Vector2(x, y), name_w, name_color)
+	var start := ceilf(_medium.get_string_size(state.name, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(19)).x) + 6.0 * _k
+	var end := minf(name_w, start + 176.0 * _k)
+	for tag in urgent_tags():
+		var width := ceilf(_medium.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x)
+		if start + width > end: break
+		_word(tag, _medium, 17, Vector2(x + start, y), width, GS.TEXT2)
+		start += width + 6.0 * _k
 	y += _row_h(_medium, 19) + _px(2)
 	var shield := Rect2(x, y, w, _px(4))
 	_bar(shield, float(state["shield"]) / maxf(1.0, cap), GS.GLACIER, GS.SHIELD_TRACK)
@@ -359,19 +391,32 @@ func _draw_marker() -> void:
 	_pips(5.0, hull, _hull_bar_color(hull), dy)
 	var cap: float = state["shield_max"]
 	_pips(11.0, float(state["shield"]) / cap if cap > 0.0 else 0.0, GS.GLACIER, dy)
-	# Shape, not just colour: offline bolt, crippled cross and spent check. They can all show together.
+	# One state glyph, in urgency order. Keep side, hull, shields and hit chance independent.
 	var x := 50.0
-	if state["disabled"]:
+	var urgent := int(state.get("urgent", 0))
+	if urgent & (ACID | FIRE | FOLDED):
+		if urgent & FOLDED and not urgent & LETHAL:
+			_mark_glyph(x, [Vector2(1, 5), Vector2(8, 5), Vector2(1, 14), Vector2(8, 14), Vector2(1, 5)], GS.TEXT, dy)
+		else:
+			_mark_glyph(x, [Vector2(4, 3), Vector2(8, 12), Vector2(4, 15), Vector2(1, 12), Vector2(4, 3)], LOST, dy)
+		x += 12.0
+	elif urgent & MARKED:
+		_mark_glyph(x, [Vector2(0, 9), Vector2(4, 5), Vector2(8, 9), Vector2(4, 13), Vector2(0, 9)], LOST, dy)
+		x += 12.0
+	elif state["disabled"]:
 		_mark_glyph(x, [Vector2(5, 4), Vector2(1, 10), Vector2(6, 10), Vector2(2, 15)], GS.TEXT, dy)
 		x += 12.0
-	if state["crippled"]:
+	elif state["crippled"]:
 		_mark_glyph(x, [Vector2(1, 6), Vector2(8, 13)], LOST, dy)
 		_mark_glyph(x, [Vector2(8, 6), Vector2(1, 13)], LOST, dy)
 		x += 12.0
-	if state["spent"]:
+	elif state["spent"]:
 		_mark_glyph(x, [Vector2(1, 9), Vector2(4, 12), Vector2(9, 6)], GS.TEXT2, dy)
 		x += 12.0
-	if _has_regen():
+	elif state.get("pd", 0) > 0 or state.get("sync", 0) > 0:
+		_mark_glyph(x, [Vector2(1, 5), Vector2(4, 12), Vector2(8, 5)], GS.TEXT, dy)
+		x += 12.0
+	elif _has_regen():
 		var rcol := _regen_color()
 		_mark_glyph(x, [Vector2(5, 5), Vector2(5, 13)], rcol, dy)
 		_mark_glyph(x, [Vector2(1, 9), Vector2(9, 9)], rcol, dy)
