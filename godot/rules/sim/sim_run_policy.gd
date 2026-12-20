@@ -7,10 +7,13 @@ const JSM = Campaign.JSM
 
 var campaign: Campaign
 var persona: Persona
+# The run driver swaps in its ledger here so it sees every action that can touch the purse.
+var act: Callable
 
 
 func _init(rules: Campaign) -> void:
 	campaign = rules
+	act = rules.act
 
 
 func choose_node(available: Array, retreats: Dictionary) -> String:
@@ -28,8 +31,8 @@ func _node_score(node: Dictionary, hp: float) -> float:
 	var score: float = {"elite": 50, "boss": 45, "battle": 32, "shipyard": 26, "event": 20,
 		"drydock": 14}.get(node.type, 0)
 	if node.type == "shipyard":
-		score += 8 if run.credits > 180 else 0
-		if run.sector >= 3 and run.credits >= 300:
+		score += 8 if campaign.hullFunds() > 180 else 0
+		if run.sector >= 3 and campaign.hullFunds() >= 300:
 			score += 40
 	if 1.0 - hp > 0.45:
 		score += {"drydock": 120, "shipyard": 90, "elite": -25}.get(node.type, 0)
@@ -87,10 +90,10 @@ func maybe_verb() -> void:
 	var flag = campaign.or_(campaign.flagshipOf(), run.fleet[0])
 	var no_cost := not campaign.jt(cost.get("cred")) and not campaign.jt(cost.get("mod")) and not campaign.jt(cost.get("xp"))
 	if campaign.verbFree(verb) or no_cost \
-			or (cost.get("cred", 0) and run.credits >= 300) \
+			or (cost.get("cred", 0) and campaign.hullFunds() >= 300) \
 			or (cost.get("mod", 0) and run.inventory.size() >= 2) \
 			or (cost.get("xp", 0) and flag.cap.xp >= cost.xp + 30):
-		campaign.act("factionVerb")
+		act.call("factionVerb")
 
 
 func choose_event(options: Array, acts: Array) -> String:
@@ -232,9 +235,9 @@ func salvage(wrecks: Array) -> void:
 		pick = _best(choices, func(option): return option.score)
 	persona.pick("salvage", choices.map(func(option): return option.kind), pick.kind)
 	if pick.kind == "fit":
-		campaign.act("fitWreckRefit", "%d:%s" % [pick.index, pick.uid])
+		act.call("fitWreckRefit", "%d:%s" % [pick.index, pick.uid])
 	else:
-		campaign.act("takeSalvage", "%d:%s" % [pick.index, pick.kind])
+		act.call("takeSalvage", "%d:%s" % [pick.index, pick.kind])
 
 
 func shop(node: Dictionary, buy: Callable) -> void:
@@ -272,7 +275,7 @@ func shop(node: Dictionary, buy: Callable) -> void:
 	_late_market(buy)
 	if persona != null:
 		_log_yard("leaveYard", "")
-	campaign.act("leaveYard")
+	act.call("leaveYard")
 
 
 func _buy_marks(buy: Callable) -> void:
@@ -295,7 +298,7 @@ func _fit_module(id: String) -> void:
 		if ship.mods.size() < hull.slots and (not campaign.jt(need) or hull.get("ab") == need):
 			if persona != null and campaign.canFitModule(ship, id):
 				_log_yard("equip", "%d:%s" % [index, ship.uid])
-			campaign.act("equip", "%d:%s" % [index, ship.uid])
+			act.call("equip", "%d:%s" % [index, ship.uid])
 			return
 
 
@@ -307,7 +310,7 @@ func _late_market(buy: Callable) -> void:
 	for attempt in range(4):
 		var offers := campaign.lateShopOffers()
 		var reserve := ceilf(fleet_health().missing / 2.0 * campaign.priceMult())
-		var affordable := offers.filter(func(o): return o.ok and run.credits - o.cost >= reserve)
+		var affordable := offers.filter(func(o): return o.ok and campaign.hullFunds() - o.cost >= reserve)
 		if affordable.is_empty():
 			break
 		var offer: Dictionary = _best(affordable, func(o): return o.value)
@@ -352,19 +355,19 @@ func _persona_shop(node: Dictionary, buy: Callable) -> void:
 		persona.pick("shipyard", options.map(func(a): return YARD_KINDS[a[0]]), YARD_KINDS[action])
 		match action:
 			"leaveYard":
-				campaign.act(action)
+				act.call(action)
 				return
 			"sellShip":
-				campaign.act(action, arg)
-				campaign.act("sellConfirm", arg)
+				act.call(action, arg)
+				act.call("sellConfirm", arg)
 			"equip":
-				campaign.act(action, arg)
+				act.call(action, arg)
 			_:
 				var kind: String = {"buyHull": "hull", "upgradeMk": "mk", "buyMod": "mod",
 					"restoreCore": "core", "lateBuy": "late_" + arg.get_slice(":", 0)}.get(action, YARD_KINDS[action])
 				buy.call(action, arg, kind)
 	push_error("Shipyard action limit reached")
-	campaign.act("leaveYard")
+	act.call("leaveYard")
 
 
 func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array) -> float:

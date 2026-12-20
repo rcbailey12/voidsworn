@@ -71,7 +71,7 @@ player ability fired. The Godot rules and campaign tables supply the battle and 
 
 ## Full campaigns
 
-`run N` plays N campaigns per faction and difficulty. It starts each run on a fresh profile, rotates the faction's
+`run N` plays N campaigns per faction and difficulty. It starts each run on a new profile, rotates the faction's
 admirals in table order, and uses the Muse baseline for routes, battle tactics, rewards, repairs and spending. The
 Sector 3 yard preference, market picks and Eclipse core restoration follow the late-run harness. Routes, battles,
 rewards and purchases use the Godot campaign's actions.
@@ -93,6 +93,60 @@ The story choice uses the event scorer. The bot declines the optional Chorus cor
 - Save each arm through `RUNS_COMPLETE <count>`. The same `compare_trials.js` command checks full-run logs
   for the planned count, completion marker and matching faction, difficulty, admiral and seed keys. Its
   `PAIRED_RUN` rows summarize deltas by faction and difficulty.
+- Set `COHORT=playtest_unlock` to play with the game's playtest switch on, the way the installed build opens: every
+  admiral, the Legacy hulls and every hull variant count as owned. Unset, or `COHORT=fresh`, is a new profile with
+  nothing unlocked. Admirals rotate the same way in both. Admiral tree picks stay empty in both, because picks are made
+  between runs. Each record names its `cohort`. One log holds one cohort. Two logs may hold different ones, and the
+  comparison then names both under `cohorts`.
+
+## Economy ledger
+
+Each `RUN` record carries an `economy` object. It books every change to the run's one purse (`currency` is credits, or
+biomass for the Chorus) by sector and source. `start + income - spend` equals `end` exactly in each sector and for the
+whole run. Every amount comes from the price or payout the campaign states, never from what the purse moved by. A
+price is booked once the purchase shows in the fleet, stock or counters, even if the purse did not move. Any
+difference is listed under `unexplained` with its action, and the run then fails with exit code 1 after
+`RUNS_COMPLETE`. `compare_trials.js` refuses such a log too.
+
+| `income` | What it holds |
+| --- | --- |
+| `battle_pay` | Pay for a win, with salvage and sector bonuses, partial wins and clean extraction counted in |
+| `map_spoils` | The extra credits a map stop offers as its reward |
+| `kill_biomass` | Chorus kills |
+| `cullet` | Glasswright ships lost in a win |
+| `salvage` | Wrecks broken up, and the Hullbreakers' wreck scrap |
+| `events` | Event payouts and vault fights |
+| `other` | Repair stop stipends, short protocol offers, ships sold, faction verbs, and money won back from a Hunter |
+
+| `spend` | What it holds |
+| --- | --- |
+| `replace_ships` | Hulls bought while a lost ship has not been made good, and every Eclipse core restored |
+| `new_ships` | Hulls bought with no loss outstanding |
+| `repair` | Shipyard repairs |
+| `upgrades` | Marks and refits |
+| `rerolls` | Protocol rerolls |
+| `market` | Sector 3 salvage pieces and command points |
+| `events` | Event prices |
+| `other` | Faction verbs, and what a Hunter takes in a raid |
+
+- Any ship that joins the fleet makes good one loss, even a free one. The replacement line counts ships, not command
+  points, so a frigate replaced by a cruiser books the whole cruiser price.
+- An event that takes a price and then returns it books both, under `events`.
+- Each sector also has `ships_lost`, `hunter` and `boss`. The last two are null if that fight never happened. Otherwise
+  they hold the number of `fights` and the result of the `first`. A boss fight the Hunter joins counts as the boss, with
+  `with_hunter` true.
+- `s3_boss` holds the `funds`, `ships`, `slots_filled` and `slots` on entry to the last boss, or null.
+
+When every record in both logs has a ledger, each `PAIRED_RUN` row adds an `economy` object with the control, the
+treatment and the change. Money is the mean over the runs that reached the sector. Older logs still compare as before.
+For a baseline with no second arm, print one table from any number of complete run logs:
+
+```text
+node godot/rules/sim/compare_trials.js --summary <run-log> [<run-log> ...]
+```
+
+The dead-ship share is `replace_ships` over all Sector 3 income, pooled over the runs that got there. It can pass 100%,
+because a fleet also spends what it carried into the sector.
 
 ## Persona matrix and decision counts
 
