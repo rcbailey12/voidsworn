@@ -299,12 +299,43 @@ func _beams() -> void:
 		fx.step(DT)
 		lit += _on(fx).size()
 	_check(lit == 0, "a dead hull takes no pass-by light, nor do the shooter and the struck hull (%d)" % lit)
-	_fire(fx, "lance", false)
-	var skim := 0
+	_drop(fx)
+	_hit_or_miss(true)
+	_hit_or_miss(false)
+
+
+# Shooter A, target B and a bystander C beside the line. A hit leaves B to its impact light; a miss has none, so B is lit.
+func _hit_or_miss(hit: bool) -> void:
+	var fx := _fx()
+	_fighters(fx)
+	_ship(fx, "C", Vector3(0, 0, 11))
+	_fire(fx, "lance", hit)
+	var row: Dictionary = fx._transit[0]
+	var took := {}
+	var frames := 0
+	var fewest := 99
+	var by_c := INF
+	var by_b := INF
 	for i in 120:
 		fx.step(DT)
-		skim = maxi(skim, _on(fx).size())
-	_check(skim == 1, "a lance that misses lights the hull it skims (%d)" % skim)
+		if fx.now < float(row["t0"]) + 0.1 or fx.now >= float(row["t1"]):
+			continue
+		frames += 1
+		fewest = mini(fewest, _on(fx).size())
+		for id in row["near"]:
+			took[id] = true
+		for l: OmniLight3D in _on(fx):
+			by_c = minf(by_c, l.position.distance_to(fx.ship("C").root.global_position))
+			by_b = minf(by_b, l.position.distance_to(fx.ship("B").root.global_position))
+	var ids: Array = took.keys()
+	ids.sort()
+	var reach := FX.TRANSIT_PASS_REACH + 5.5 * 0.5   # from the hull's side, here to its centre line
+	if hit:
+		_check(frames > 15 and ids == ["C"] and fewest == 1 and by_c < reach and by_b > 30.0,
+			"a lance that hits lights the bystander and neither the shooter nor the struck hull (%s, %.1f from C, %.1f from B)" % [ids, by_c, by_b])
+	else:
+		_check(frames > 15 and ids == ["B", "C"] and fewest == 2 and by_c < reach and by_b < reach,
+			"a lance that misses lights the bystander and the hull it skims, never the shooter (%s, %.1f from C, %.1f from B)" % [ids, by_c, by_b])
 	_drop(fx)
 
 
@@ -343,6 +374,14 @@ func _score(l: OmniLight3D, at: Vector3) -> float:
 	return l.light_energy * maxf(c.r, maxf(c.g, c.b)) * pow(1.0 - pow(d / l.omni_range, 4.0), 2.0) * pow(maxf(d, 1.0), -l.omni_attenuation)
 
 
+func _brightest(fx: FX, at: Vector3) -> float:
+	var best: OmniLight3D = null
+	for l: OmniLight3D in fx._lpool + fx._tpool:
+		if best == null or _score(l, at) > _score(best, at):
+			best = l
+	return best.light_energy
+
+
 func _top_four() -> void:
 	var fx := _fx()
 	_check(fx.top_combat_lights(Vector3.ZERO, 4).is_empty(), "no lights, no answer")
@@ -376,6 +415,30 @@ func _top_four() -> void:
 			bad += int(not same)
 	_check(bad == 0 and mixed, "the four strongest, in order, the same each time, hit and transit lights together (%d asked, %d wrong)" % [asked, bad])
 	_check(fx.top_combat_lights(Vector3.ZERO, 0).is_empty() and fx.top_combat_lights(Vector3.ZERO, 2).size() <= 2, "never more than asked for")
+	# one caller's buffer, two points in one step: refilled whole each time, as a fresh call answers, and other calls left alone
+	var near_at: Vector3 = (_on(fx)[0] as OmniLight3D).position if not _on(fx).is_empty() else Vector3.ZERO
+	var spots := [near_at, near_at + Vector3(30, 0, 30), Vector3(900, 0, 0), near_at]
+	var mine: Array = []
+	var fresh := fx.top_combat_lights(near_at, 4)
+	var fresh_was := fresh.duplicate()
+	var reused := true
+	var sizes: Array = []
+	for at: Vector3 in spots:
+		var back := fx.top_combat_lights(at, 4, mine)
+		reused = reused and is_same(back, mine) and mine == fx.top_combat_lights(at, 4) and not is_same(fx.top_combat_lights(at, 4), mine)
+		sizes.append(mine.size())
+	_check(reused and fresh == fresh_was and sizes[0] > 0 and sizes[2] == 0 and sizes[3] == sizes[0],
+		"a caller's own buffer is refilled in place for each point (%s lights)" % [sizes])
+	var rows: Array = fx._lit.duplicate()
+	var scores: int = fx._lit_scores.size()
+	fx.light(near_at, fx.now, 2.0, 7.5, Color.WHITE, 1, 20.0)
+	fx._update_lights()   # the same step: an answer from before the update must not be given again
+	fx.top_combat_lights(near_at, 4, mine)
+	var kept := scores == fx._lit_scores.size()
+	for k in rows.size():
+		kept = kept and is_same(rows[k], fx._lit[k])
+	_check(not mine.is_empty() and is_equal_approx(mine[0]["energy"], _brightest(fx, near_at)) and kept,
+		"a light update in the same step is seen at once, in the same rows and scratch")
 	fx.step(3.0)
 	fx.step(DT)
 	_check(fx.top_combat_lights(Vector3.ZERO, 4).is_empty() and fx.active_lights() == 0, "and none once they have all burnt out")

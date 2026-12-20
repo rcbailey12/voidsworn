@@ -297,7 +297,9 @@ var _lev: Array = []        # [pos, t0, life, peak, col, shape, reach, started]
 var _lsrc: Array = []       # persistent: {node, off, col, base, flick, seed}
 var _tpool: Array = []      # issue 4194: the transit OmniLight3D nodes, made once in setup
 var _transit: Array = []    # issue 4194: live rows, each a round's path, a torpedo's record or a beam's pose
-var _lit: Array = []        # issue 4194: every light drawn this step, gathered on the first top_combat_lights call
+var _lit: Array = []        # issue 4194: one row a drawn light, refilled in place on the first top_combat_lights call of a step
+var _lit_n := 0             # how many of them are live now
+var _lit_scores := PackedFloat32Array()   # its scratch, kept between calls
 var _lit_step := -1
 
 # --- feel
@@ -2410,6 +2412,7 @@ func _update_lights() -> void:
 			if l.visible:
 				l.visible = false
 	_update_transit(cp)
+	_lit_step = -1   # a top_combat_lights call from before this update must not answer for after it
 
 
 # ---------------------------------------------------------------- transit lights (issue 4194, LD-13)
@@ -2426,7 +2429,7 @@ func transit_round(from: Vector3, vel: Vector3, t0: float, t1: float, peak: floa
 
 # A torpedo, rocket or star round (a dstate "proj" record): the light sits on the body's own curved path.
 func transit_shot(shot: Dictionary, peak: float, col: Color, reach: float) -> Dictionary:
-	return _add_transit({"shot": shot, "t0": shot["t0"], "t1": minf(float(shot["t1"]), float(shot["dead_at"])),
+	return _add_transit({"shot": shot, "t0": shot["t0"], "t1": minf(float(shot["t1"]), float(shot.get("dead_at", INF))),
 		"peak": peak, "col": col, "reach": reach})
 
 
@@ -2537,9 +2540,12 @@ func _beam_pass_points(row: Dictionary, room: int, lit_hulls: Dictionary) -> Arr
 func _beam_pass(beam: Dictionary, s: SHIP) -> Vector4:
 	if s.dead or s.squadron or s.hull == null or not WEAP._surface_hull_present(s):
 		return Vector4.INF
-	if beam["shooter"] != null and beam["shooter"].get_ref() == s:
+	var shooter: WeakRef = beam.get("shooter")
+	if shooter != null and shooter.get_ref() == s:
 		return Vector4.INF
-	if not bool(beam["contact"].get("miss", false)) and beam["target"] != null and beam["target"].get_ref() == s:
+	# Missed beams have no impact flash on the target, so a skimmed hull still gets a pass-by light
+	var target: WeakRef = beam.get("target")
+	if not bool(beam.get("contact", {}).get("miss", false)) and target != null and target.get_ref() == s:
 		return Vector4.INF
 	var from: Vector3 = beam["from"]
 	var dir: Vector3 = beam["dir"]
@@ -2572,7 +2578,7 @@ func _end_transit() -> void:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
 			l.visible = false
-	_lit.clear()
+	_lit_n = 0
 	_lit_step = -1
 
 
@@ -2586,22 +2592,26 @@ func transit_lights() -> int:
 
 # The up to `max_count` lights that light `at` most right now, strongest first: hit, muzzle, wound and transit lights
 # together, so smoke can be lit by the same lights as the hulls (LD-15). Each is {position, color, energy, range,
-# attenuation}, as drawn this step. Read them, never write them: the rows are shared by every call in the step. The scene is
-# read once a step however many puffs ask; equal lights keep their pool order.
-func top_combat_lights(at: Vector3, max_count := 4) -> Array:
-	var best: Array = []
+# attenuation}, as drawn now; equal lights keep their pool order. Pass the same `out` every time and a call makes no new
+# Array: it is refilled, cut to the lights found, and returned. The rows are shared by every call and refilled in place on
+# later steps, so read them at once; never write or keep them.
+func top_combat_lights(at: Vector3, max_count := 4, out: Array = []) -> Array:
 	if closed or max_count <= 0:
-		return best
+		out.clear()
+		return out
 	if _lit_step != step_count:
 		_lit_step = step_count
-		_lit = []
-		for pool in [_lpool, _tpool]:
-			for l: OmniLight3D in pool:
-				if l.visible and l.light_energy > 0.0:
-					_lit.append({"position": l.position, "color": l.light_color, "energy": l.light_energy,
-						"range": l.omni_range, "attenuation": l.omni_attenuation})
-	var scores := PackedFloat32Array()
-	for row: Dictionary in _lit:
+		_lit_n = 0
+		_gather_lit(_lpool)
+		_gather_lit(_tpool)
+	var room := mini(max_count, _lit_n)
+	if out.size() < room:
+		out.resize(room)
+	if _lit_scores.size() < room:
+		_lit_scores.resize(room)
+	var n := 0
+	for i in _lit_n:
+		var row: Dictionary = _lit[i]
 		var d := at.distance_to(row["position"])
 		var reach: float = row["range"]
 		if d >= reach:
@@ -2609,17 +2619,34 @@ func top_combat_lights(at: Vector3, max_count := 4) -> Array:
 		var edge := 1.0 - pow(d / reach, 4.0)   # Godot's own omni falloff, level inside one unit
 		var c: Color = row["color"]
 		var score: float = float(row["energy"]) * maxf(c.r, maxf(c.g, c.b)) * edge * edge * pow(maxf(d, 1.0), -float(row["attenuation"]))
-		var k := scores.size()
-		while k > 0 and score > scores[k - 1]:
-			k -= 1
-		if k >= max_count or score <= 0.0:
+		if score <= 0.0 or (n == room and score <= _lit_scores[n - 1]):
 			continue
-		scores.insert(k, score)
-		best.insert(k, row)
-		if best.size() > max_count:
-			best.resize(max_count)
-			scores.resize(max_count)
-	return best
+		var k := n if n < room else n - 1   # a full list drops its weakest
+		n = mini(n + 1, room)
+		while k > 0 and score > _lit_scores[k - 1]:
+			_lit_scores[k] = _lit_scores[k - 1]
+			out[k] = out[k - 1]
+			k -= 1
+		_lit_scores[k] = score
+		out[k] = row
+	if out.size() != n:
+		out.resize(n)
+	return out
+
+
+func _gather_lit(pool: Array) -> void:
+	for l: OmniLight3D in pool:
+		if not l.visible or l.light_energy <= 0.0:
+			continue
+		if _lit_n == _lit.size():
+			_lit.append({})
+		var row: Dictionary = _lit[_lit_n]
+		row["position"] = l.position
+		row["color"] = l.light_color
+		row["energy"] = l.light_energy
+		row["range"] = l.omni_range
+		row["attenuation"] = l.omni_attenuation
+		_lit_n += 1
 
 
 # Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a

@@ -1717,7 +1717,10 @@ static func _transit_size(fx, base: Array) -> Array:
 
 
 static func _round_light(fx, lk: String, from: Vector3, vel: Vector3, t0: float, flight: float, contact_at: float, col: Color) -> void:
-	var look := _transit_size(fx, TRANSIT_LOOKS[lk])
+	var base: Array = TRANSIT_LOOKS.get(lk, [])
+	if base.is_empty():
+		return   # a look not in the table carries no light
+	var look := _transit_size(fx, base)
 	var row: Dictionary = fx.transit_round(from, vel, t0, minf(t0 + flight, contact_at) if contact_at > 0.0 else t0 + flight,
 		look[0], col, look[1])
 	if contact_at > 0.0 and not row.is_empty() and fx.round_log != null:
@@ -2504,8 +2507,8 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		if intercept:
 			p["dead_at"] = lerpf(t0, float(p["t1"]), 0.62)
 			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
-		if j == 0:   # a rack of rockets flies close together: one light for all four
-			var look := _transit_size(fx, TRANSIT_LOOKS[lk])
+		if j == 0 and TRANSIT_LOOKS.has(lk):   # a rack of rockets flies close together: one light for all four
+			var look := _transit_size(fx, TRANSIT_LOOKS.get(lk))
 			fx.transit_shot(p, look[0], col, look[1])
 		var list: Array = fx.dstate.get("proj", [])
 		list.append(p)
