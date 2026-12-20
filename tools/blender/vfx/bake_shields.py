@@ -8,7 +8,13 @@ Bakes six genuine 3D Blender Cycles asset sets (no Pillow/Python-drawn masks):
   5. shield_ripple_atlas        16-frame 4-pass animated 3D shockwave rings, splash halo, organic plasma core, caustic veins
   6. shield_events_atlas        16-frame 4-pass animated 3D ion-lock lightning core/sheath, regen/collapse wave ribbon, breach knot
 
-Pack outputs into godot/fx/atlases/shields/ with tools/blender/vfx/pack_shields.py.
+Issue 4149 (Phase 2D) adds twelve more kinds, three per shielded faction, for the crisp cage:
+  shield_<faction>_field        1024x1024 exact distance to the cell edge, cell ID, offset to the cell centre
+  shield_<faction>_detail       1024x1024 panel fill, fine work, tangent normal of the sculpted relief
+  shield_<faction>_wave         1024x512 seamless wave strip (crest and echoes, slope, filaments, wash)
+Pick them with --kinds phase2d (or by name). Without --kinds the original six bake, as before.
+
+Pack outputs into godot/fx/atlases/shields/ with tools/blender/vfx/pack_shields.py (--phase2d for the twelve).
 
 Usage (always through tmo.bat on the PC):
   set PC_GPU_MODE=shared
@@ -999,6 +1005,730 @@ def bake_events_atlas(out, args):
     return dict(kind="shield_events_atlas", tile=args.flip_tile, frames=FRAMES, device=devs)
 
 
+# ------------------------------------------------------------------ Phase 2D (issue 4149): SDF field, relief detail, wave strip
+#
+# Three data textures per shielded faction. Every value is rendered from lifted 3D geometry, never drawn in Python:
+#   field  R = distance to the nearest cell edge, G = cell ID, BA = offset to the cell centre (texture UV axes, 0.25 tile).
+#          The distance comes from the depth test: each edge is a 45 degree roof with a cone on both ends, so the highest
+#          surface under the camera is the nearest edge and its height is the exact distance (ragged seams included).
+#   detail R = panel fill, G = filigree, welds or glints, BA = tangent normal of the sculpted relief.
+#   wave   R = crest plus two echoes, G = signed radial slope, B = broken filaments, A = wash. U wraps, V ends are empty.
+# Passes are float EXR (linear, no view transform), saved beside themselves as .npy for pack_shields.py --phase2d.
+
+P2D_STYLES = ("sunward", "meridian", "hullbreakers", "glasswrights")
+P2D_ROOF = 1.1            # roof reach in bake units, wider than any cell's inner radius
+P2D_OFF_SPAN = 0.5        # BA full span in tiles, so +-0.25 tile
+WAVE_CREST_V = 0.72
+WAVE_ECHO_V = (0.50, 0.33)
+
+
+def p2d_scene(args, res_x, res_y, ortho=PERIOD, sharp=False):
+    sc, devs = reset_scene(res_x, res_y, max(16, args.samples), args.cpu, ortho=ortho, denoise=False)
+    sc.render.image_settings.file_format = "OPEN_EXR"
+    sc.render.image_settings.color_depth = "32"
+    sc.cycles.transparent_max_bounces = 48
+    sc.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
+    # IDs and centre offsets must never blend across a cell edge, so the field samples the texel centre only.
+    sc.cycles.filter_width = 0.01 if sharp else 1.2
+    return sc, devs
+
+
+def p2d_render(sc, folder, name):
+    import numpy as np
+    path = folder / f"{name}.exr"
+    render_pass(sc, path)
+    img = bpy.data.images.load(str(path), check_existing=False)
+    img.colorspace_settings.name = "Non-Color"
+    w, h = img.size
+    buf = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    bpy.data.images.remove(img)
+    arr = buf.reshape(h, w, 4)[::-1, :, :3]        # Blender rows run bottom up, textures run top down
+    np.save(folder / f"{name}.npy", arr)
+    return arr
+
+
+def p2d_attr_mat(name, gain=1.0):
+    """Emission straight from the per-vertex float colour 'dat'."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    at = nt.nodes.new("ShaderNodeAttribute")
+    at.attribute_name = "dat"
+    em.inputs["Strength"].default_value = gain
+    nt.links.new(at.outputs["Color"], em.inputs["Color"])
+    nt.links.new(em.outputs[0], out.inputs["Surface"])
+    return m
+
+
+def p2d_normal_mat(name):
+    """Emission = surface normal * 0.5 + 0.5. The camera looks straight down, so world space is tangent space."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    ma = nt.nodes.new("ShaderNodeVectorMath")
+    ma.operation = "MULTIPLY_ADD"
+    ma.inputs[1].default_value = (0.5, 0.5, 0.5)
+    ma.inputs[2].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(geo.outputs["Normal"], ma.inputs[0])
+    nt.links.new(ma.outputs[0], em.inputs["Color"])
+    nt.links.new(em.outputs[0], out.inputs["Surface"])
+    return m
+
+
+def p2d_fill_mat(name, scale, detail, lo, hi, period_y=PERIOD):
+    """Vertex colour 'dat' times seamless 4D noise. X and Y each ride a circle, so the noise wraps exactly at the tile."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    nn = nt.nodes.new
+    out = nn("ShaderNodeOutputMaterial")
+    em = nn("ShaderNodeEmission")
+    at = nn("ShaderNodeAttribute")
+    at.attribute_name = "dat"
+    geo = nn("ShaderNodeNewGeometry")
+    sep = nn("ShaderNodeSeparateXYZ")
+    nt.links.new(geo.outputs["Position"], sep.inputs[0])
+
+    def ride(axis, op, per):
+        mul = nn("ShaderNodeMath")
+        mul.operation = "MULTIPLY"
+        mul.inputs[1].default_value = math.tau / per
+        trig = nn("ShaderNodeMath")
+        trig.operation = op
+        nt.links.new(sep.outputs[axis], mul.inputs[0])
+        nt.links.new(mul.outputs[0], trig.inputs[0])
+        return trig.outputs[0]
+
+    comb = nn("ShaderNodeCombineXYZ")
+    nt.links.new(ride("X", "COSINE", PERIOD), comb.inputs[0])
+    nt.links.new(ride("X", "SINE", PERIOD), comb.inputs[1])
+    nt.links.new(ride("Y", "COSINE", period_y), comb.inputs[2])
+    ns = nn("ShaderNodeTexNoise")
+    ns.noise_dimensions = "4D"
+    ns.inputs["Scale"].default_value = scale
+    ns.inputs["Detail"].default_value = detail
+    ns.inputs["Roughness"].default_value = 0.58
+    nt.links.new(comb.outputs[0], ns.inputs["Vector"])
+    # W is added to the scaled position unscaled by the node, so carry the same scale here.
+    wmul = nn("ShaderNodeMath")
+    wmul.operation = "MULTIPLY"
+    wmul.inputs[1].default_value = 1.0
+    nt.links.new(ride("Y", "SINE", period_y), wmul.inputs[0])
+    nt.links.new(wmul.outputs[0], ns.inputs["W"])
+    mr = nn("ShaderNodeMapRange")
+    mr.interpolation_type = "SMOOTHSTEP"
+    mr.inputs["From Min"].default_value = 0.36
+    mr.inputs["From Max"].default_value = 0.64
+    mr.inputs["To Min"].default_value = lo
+    mr.inputs["To Max"].default_value = hi
+    nt.links.new(ns.outputs["Fac"], mr.inputs["Value"])
+    nt.links.new(at.outputs["Color"], em.inputs["Color"])
+    nt.links.new(mr.outputs[0], em.inputs["Strength"])
+    nt.links.new(em.outputs[0], out.inputs["Surface"])
+    return m
+
+
+def p2d_mesh(name, verts, faces, dat, mat, smooth=False):
+    """One mesh with a per-vertex float colour attribute 'dat' (linear, unclamped)."""
+    ob = add_mesh_object(name, verts, faces, mat)
+    at = ob.data.attributes.new("dat", "FLOAT_COLOR", "POINT")
+    flat = []
+    for d in dat:
+        flat.extend((d[0], d[1], d[2], 1.0))
+    at.data.foreach_set("color", flat)
+    if smooth:
+        ob.data.polygons.foreach_set("use_smooth", [True] * len(ob.data.polygons))
+    ob.data.update()
+    return ob
+
+
+def p2d_curves(name, strands, mat, cyclic=False, resolution=3):
+    """Many tubes in one curve object. strands = [(points xyz, radius or per-point radii), ...]."""
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = 1.0
+    cu.bevel_resolution = resolution
+    for pts, rad in strands:
+        sp = cu.splines.new("POLY")
+        sp.points.add(len(pts) - 1)
+        for i, p in enumerate(pts):
+            sp.points[i].co = (p[0], p[1], p[2], 1.0)
+            sp.points[i].radius = rad[i] if isinstance(rad, (list, tuple)) else rad
+        sp.use_cyclic_u = cyclic
+        sp.use_smooth = True
+    ob = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(ob)
+    cu.materials.append(mat)
+    return ob
+
+
+def p2d_warp(x, y, amp, terms):
+    """Seamless displacement: whole-number frequencies only, so shared edges and tile borders land on the same points."""
+    if amp <= 0.0:
+        return x, y
+    k = math.tau / PERIOD
+    ox = oy = 0.0
+    for a, b, ph, w in terms:
+        ox += w * math.sin(k * (a * x + b * y) + ph)
+        oy += w * math.cos(k * (b * x - a * y) + ph * 1.7)
+    return x + ox * amp, y + oy * amp
+
+
+def p2d_centroid(poly):
+    """Area centroid (the vertex mean drifts towards short edges)."""
+    a = cx = cy = 0.0
+    n = len(poly)
+    for i in range(n):
+        x0, y0 = poly[i]
+        x1, y1 = poly[(i + 1) % n]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    return cx / (3.0 * a), cy / (3.0 * a)
+
+
+def p2d_cells(style):
+    """Same seeds and layouts as the issue 3323 surfaces, so each faction keeps the cage Ryan already knows.
+
+    Returns [(id value, centre, outline, corner points)], one entry per cell of the tile.
+    """
+    raw = []
+    if style == "meridian":
+        rng = random.Random(332302)
+        cols, rows = 8, 7
+        dx, dy = PERIOD / cols, PERIOD / rows
+        rx, ry = dx / 1.5, dy / math.sqrt(3.0)
+        for c in range(cols):
+            for r in range(rows):
+                cx = -HALF + (c + 0.5) * dx
+                cy = -HALF + (r + (0.5 if c % 2 == 0 else 0.0)) * dy
+                raw.append([(cx + math.cos(k * math.tau / 6.0) * rx, cy + math.sin(k * math.tau / 6.0) * ry) for k in range(6)])
+        warp, sub, terms = 0.0, 1, ()
+    else:
+        seed, gx_n, lo, span = {
+            "sunward": (332301, 4, 0.22, 0.56),
+            "hullbreakers": (332303, 4, 0.14, 0.72),
+            "glasswrights": (332304, 5, 0.18, 0.64),
+        }[style]
+        rng = random.Random(seed)
+        seeds = []
+        for gx in range(gx_n):
+            for gy in range(4):
+                sx = -HALF + (gx + lo + rng.random() * span) * (PERIOD / gx_n)
+                sy = -HALF + (gy + lo + rng.random() * span) * (PERIOD / 4.0)
+                seeds.append((sx, sy))
+        raw = [poly for _idx, _c, poly in periodic_voronoi_cells(seeds)]
+        if style == "sunward":
+            warp, sub, terms = 0.055, 10, ((1, 2, 0.4, 1.0), (3, -1, 2.1, 0.7), (2, 3, 4.0, 0.5))
+        elif style == "hullbreakers":
+            warp, sub, terms = 0.028, 5, ((5, 3, 0.9, 1.0), (-4, 7, 2.6, 0.9), (9, -5, 4.4, 0.7), (2, 1, 1.2, 0.8))
+        else:
+            warp, sub, terms = 0.0, 1, ()
+    ids = [0.08 + 0.86 * (i / max(1, len(raw) - 1)) for i in range(len(raw))]
+    rng.shuffle(ids)
+    cells = []
+    for idx, poly in enumerate(raw):
+        outline = []
+        n = len(poly)
+        for k in range(n):
+            a, b = poly[k], poly[(k + 1) % n]
+            for s in range(sub):
+                t = s / sub
+                outline.append(p2d_warp(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, warp, terms))
+        corners = [p2d_warp(x, y, warp, terms) for x, y in poly]
+        cells.append((ids[idx], p2d_centroid(outline), outline, corners))
+    return cells
+
+
+def p2d_tiles(cx, cy, reach):
+    for ox in (-PERIOD, 0.0, PERIOD):
+        for oy in (-PERIOD, 0.0, PERIOD):
+            if abs(cx + ox) <= HALF + reach and abs(cy + oy) <= HALF + reach:
+                yield ox, oy
+
+
+def p2d_field(out, args, style):
+    folder = out / f"shield_{style}_field"
+    folder.mkdir(parents=True, exist_ok=True)
+    tile = max(1024, args.tile)
+    sc, devs = p2d_scene(args, tile, tile, sharp=True)
+    cells = p2d_cells(style)
+
+    # Pass 1: distance roofs. 'dat' holds the distance at each vertex and is linear on every face.
+    verts, faces, dat = [], [], []
+    seen = set()
+    ring = 64
+    for _idv, _c, outline, _corners in cells:
+        n = len(outline)
+        for k in range(n):
+            a, b = outline[k], outline[(k + 1) % n]
+            mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+            ln = math.hypot(b[0] - a[0], b[1] - a[1])
+            if ln < 1e-6:
+                continue
+            nx, ny = -(b[1] - a[1]) / ln, (b[0] - a[0]) / ln
+            for ox, oy in p2d_tiles(mx, my, P2D_ROOF + ln):
+                key = (round(mx + ox, 4), round(my + oy, 4))
+                if key in seen:
+                    continue
+                seen.add(key)
+                base = len(verts)
+                for (px, py), side in ((a, 0.0), (b, 0.0), (b, 1.0), (a, 1.0), (b, -1.0), (a, -1.0)):
+                    verts.append((px + ox + nx * side * P2D_ROOF, py + oy + ny * side * P2D_ROOF, -abs(side) * P2D_ROOF))
+                    dat.append((abs(side) * P2D_ROOF,) * 3)
+                faces.append((base, base + 1, base + 2, base + 3))
+                faces.append((base + 1, base, base + 5, base + 4))
+                for px, py in (a, b):
+                    ck = ("c", round(px + ox, 4), round(py + oy, 4))
+                    if ck in seen:
+                        continue
+                    seen.add(ck)
+                    cb = len(verts)
+                    verts.append((px + ox, py + oy, 0.0))
+                    dat.append((0.0, 0.0, 0.0))
+                    for s in range(ring):
+                        ang = s * math.tau / ring
+                        verts.append((px + ox + math.cos(ang) * P2D_ROOF, py + oy + math.sin(ang) * P2D_ROOF, -P2D_ROOF))
+                        dat.append((P2D_ROOF,) * 3)
+                    for s in range(ring):
+                        faces.append((cb, cb + 1 + s, cb + 1 + (s + 1) % ring))
+    p2d_mesh("roofs", verts, faces, dat, p2d_attr_mat("dist"))
+    dist = p2d_render(sc, folder, "dist")
+
+    # Pass 2: ID plus the offset to the cell centre. Offsets are affine, so vertex interpolation is exact.
+    clear_non_camera()
+    verts, faces, dat = [], [], []
+    span = P2D_OFF_SPAN * PERIOD
+    worst = 0.0
+    for idv, (cx, cy), outline, _corners in cells:
+        for ox, oy in p2d_tiles(cx, cy, 1.2):
+            base = len(verts)
+            for x, y in outline:
+                verts.append((x + ox, y + oy, 0.0))
+                u, v = (cx - x) / span, -(cy - y) / span       # texture V runs down
+                worst = max(worst, abs(u), abs(v))
+                dat.append((idv, u + 0.5, v + 0.5))
+            faces.append(tuple(range(base, base + len(outline))))
+    if worst >= 0.5:
+        raise ValueError(f"{style}: a cell reaches {worst * P2D_OFF_SPAN:.3f} tile from its centre, past the 0.25 tile range")
+    p2d_mesh("cells", verts, faces, dat, p2d_attr_mat("ident"))
+    p2d_render(sc, folder, "ident")
+    return dict(kind=f"shield_{style}_field", tile=tile, samples=sc.cycles.samples, cells=len(cells),
+                max_dist_tile=round(float(dist[..., 0].max()) / PERIOD, 6), max_offset_tile=round(worst * P2D_OFF_SPAN, 4),
+                device=devs)
+
+
+def p2d_plates(name, cells, profile, shade, mat, smooth, jitter=None):
+    """Concentric relief plates. profile = [(scale towards the centre, height)], outer ring first."""
+    verts, faces, dat = [], [], []
+    for ci, (_idv, (cx, cy), outline, _corners) in enumerate(cells):
+        n = len(outline)
+        for ox, oy in p2d_tiles(cx, cy, 1.2):
+            base = len(verts)
+            for ri, (f, z) in enumerate(profile):
+                for k, (x, y) in enumerate(outline):
+                    h = z + (jitter(ci, ri, k) if jitter else 0.0)
+                    verts.append((cx + (x - cx) * f + ox, cy + (y - cy) * f + oy, h))
+                    v = shade(ci, f, k)
+                    dat.append((v, v, v))
+            for ri in range(len(profile) - 1):
+                for k in range(n):
+                    k2 = (k + 1) % n
+                    faces.append((base + ri * n + k, base + ri * n + k2, base + (ri + 1) * n + k2, base + (ri + 1) * n + k))
+            last = base + (len(profile) - 1) * n
+            faces.append(tuple(last + k for k in range(n)))
+    return p2d_mesh(name, verts, faces, dat, mat, smooth)
+
+
+def p2d_spiral(x, y, ang, turn, size, hand, z, steps=26):
+    """One filigree curl: leaves (x, y) along ang and winds in."""
+    pts, rad = [], []
+    px, py, a = x, y, ang
+    for s in range(steps):
+        t = s / (steps - 1)
+        pts.append((px, py, z))
+        rad.append(0.0105 * (1.0 - 0.72 * t) + 0.002)
+        step = size / steps * (1.45 - t)
+        a += hand * turn / steps * (0.10 + 2.7 * t * t)
+        px += math.cos(a) * step
+        py += math.sin(a) * step
+    return pts, rad
+
+
+def p2d_tile_strands(strands, reach=1.0):
+    res = []
+    for pts, rad in strands:
+        mx = sum(p[0] for p in pts) / len(pts)
+        my = sum(p[1] for p in pts) / len(pts)
+        for ox, oy in p2d_tiles(mx, my, reach):
+            res.append(([(p[0] + ox, p[1] + oy, p[2]) for p in pts], rad))
+    return res
+
+
+def p2d_beads(name, beads, mat):
+    """Weld beads, rivets and emitter nodes: squashed half domes, brightest on the crown."""
+    verts, faces, dat = [], [], []
+    seg, rows = 12, 4
+    for bx, by, bz, br, squash, ang in beads:
+        ca, sa = math.cos(ang), math.sin(ang)
+        for ox, oy in p2d_tiles(bx, by, 0.3):
+            base = len(verts)
+            for r in range(rows):
+                lat = r / rows * math.pi * 0.5
+                for s in range(seg):
+                    a = s * math.tau / seg
+                    ex, ey = math.cos(a) * br * math.cos(lat) * squash, math.sin(a) * br * math.cos(lat)
+                    verts.append((bx + ox + ex * ca - ey * sa, by + oy + ex * sa + ey * ca, bz + math.sin(lat) * br))
+                    dat.append((0.25 + 0.75 * math.sin(lat),) * 3)
+            verts.append((bx + ox, by + oy, bz + br))
+            dat.append((1.0, 1.0, 1.0))
+            for r in range(rows - 1):
+                for s in range(seg):
+                    s2 = (s + 1) % seg
+                    faces.append((base + r * seg + s, base + r * seg + s2, base + (r + 1) * seg + s2, base + (r + 1) * seg + s))
+            for s in range(seg):
+                faces.append((base + (rows - 1) * seg + s, base + (rows - 1) * seg + (s + 1) % seg, base + rows * seg))
+    return p2d_mesh(name, verts, faces, dat, mat, smooth=True)
+
+
+def p2d_stars(name, stars, mat):
+    """Four-point glints: bright heart, dark tips."""
+    verts, faces, dat = [], [], []
+    for vx, vy, arm in stars:
+        for ox, oy in p2d_tiles(vx, vy, 0.3):
+            base = len(verts)
+            verts.append((vx + ox, vy + oy, 0.26))
+            dat.append((1.0, 1.0, 1.0))
+            for j in range(8):
+                a = j * math.tau / 8.0
+                r = arm if j % 2 == 0 else arm * 0.16
+                verts.append((vx + ox + math.cos(a) * r, vy + oy + math.sin(a) * r, 0.24))
+                dat.append((0.0, 0.0, 0.0) if j % 2 == 0 else (0.35, 0.35, 0.35))
+            for j in range(8):
+                faces.append((base, base + 1 + j, base + 1 + (j + 1) % 8))
+    return p2d_mesh(name, verts, faces, dat, mat)
+
+
+def p2d_detail(out, args, style):
+    folder = out / f"shield_{style}_detail"
+    folder.mkdir(parents=True, exist_ok=True)
+    tile = max(1024, args.tile)
+    sc, devs = p2d_scene(args, tile, tile)
+    cells = p2d_cells(style)
+    rng = random.Random({"sunward": 414901, "meridian": 414902, "hullbreakers": 414903, "glasswrights": 414904}[style])
+    level = [rng.uniform(0.62, 1.0) for _ in cells]
+    loops, strands, beads, stars = [], [], [], []
+
+    def rim(f, ci, out_v, in_v, power=2.0):
+        return (in_v + (out_v - in_v) * (f ** power)) * level[ci]
+
+    jit = None
+    if style == "sunward":
+        # Gilded plates: a soft crown, brighter towards the rim, woven cloth under scrollwork and a small sunburst.
+        profile = [(1.0, 0.0), (0.95, 0.035), (0.89, 0.052), (0.7, 0.07), (0.4, 0.09), (0.15, 0.096)]
+        noise, smooth = (4.2, 2.0, 0.74, 1.04), True
+
+        def fill(ci, f, _k):
+            return rim(f, ci, 0.95, 0.30)
+        for _idv, (cx, cy), outline, corners in cells:
+            for f, r in ((0.87, 0.0085), (0.82, 0.0045)):
+                loops.append(([(cx + (x - cx) * f, cy + (y - cy) * f, 0.075) for x, y in outline], r))
+            n = len(corners)
+            for k in range(n):
+                a, b = corners[k], corners[(k + 1) % n]
+                ln = math.hypot(b[0] - a[0], b[1] - a[1])
+                if ln < 0.28:
+                    continue
+                mx = cx + ((a[0] + b[0]) * 0.5 - cx) * 0.80
+                my = cy + ((a[1] + b[1]) * 0.5 - cy) * 0.80
+                inward = math.atan2(cy - my, cx - mx)
+                for hand in (-1.0, 1.0):
+                    strands.append(p2d_spiral(mx, my, inward + hand * 0.30, 8.4, min(0.80, ln * 1.05), hand, 0.085, 40))
+            rays = 12
+            for k in range(rays):
+                a = k * math.tau / rays
+                r1 = 0.155 if k % 2 == 0 else 0.11
+                strands.append(([(cx + math.cos(a) * 0.055, cy + math.sin(a) * 0.055, 0.1),
+                                 (cx + math.cos(a) * r1, cy + math.sin(a) * r1, 0.1)], [0.011, 0.002]))
+            loops.append(([(cx + math.cos(k * math.tau / 24) * 0.045, cy + math.sin(k * math.tau / 24) * 0.045, 0.1)
+                           for k in range(24)], 0.009))
+    elif style == "meridian":
+        # Precision emitters: flat panel, hard bevel, one inner rim, hub ring, three conduits and keyed corner nodes.
+        profile = [(1.0, 0.0), (0.935, 0.05), (0.90, 0.05), (0.875, 0.036), (0.2, 0.036)]
+        noise, smooth = (1.6, 2.0, 0.86, 1.0), False
+
+        def fill(ci, f, _k):
+            return rim(f, ci, 1.0, 0.34, 2.6)
+        for ci, (_idv, (cx, cy), outline, corners) in enumerate(cells):
+            loops.append(([(cx + (x - cx) * 0.70, cy + (y - cy) * 0.70, 0.045) for x, y in outline], 0.0085))
+            loops.append(([(cx + math.cos(k * math.tau / 20) * 0.042, cy + math.sin(k * math.tau / 20) * 0.042, 0.045)
+                           for k in range(20)], 0.006))
+            for k in range(6):
+                ax, ay = corners[k][0] - cx, corners[k][1] - cy
+                keyed = (k + ci) % 2 == 0
+                if keyed:
+                    strands.append(([(cx + ax * 0.22, cy + ay * 0.22, 0.045), (cx + ax * 0.62, cy + ay * 0.62, 0.045)], 0.0055))
+                beads.append((cx + ax * 0.80, cy + ay * 0.80, 0.045, 0.016 if keyed else 0.009, 1.0, 0.0))
+    elif style == "hullbreakers":
+        # Salvage: dented uneven patches, corrugation on every third one, weld beads down each seam, rivets and cracks.
+        profile = [(1.0, 0.0), (0.93, 0.03), (0.84, 0.05), (0.6, 0.042), (0.3, 0.06)]
+        level = [rng.choice((0.42, 0.58, 0.78, 1.0)) for _ in cells]
+        noise, smooth = (3.0, 5.0, 0.52, 1.08), False
+
+        def jit(ci, ri, k):
+            return 0.0 if ri == 0 else 0.016 * math.sin(ci * 12.9 + ri * 5.1 + k * 2.3)
+
+        def fill(ci, f, _k):
+            return rim(f, ci, 1.0, 0.52, 1.4)
+        seen = set()
+        for ci, (_idv, (cx, cy), outline, _corners) in enumerate(cells):
+            n = len(outline)
+            run = 0.0
+            for k in range(n):
+                a, b = outline[k], outline[(k + 1) % n]
+                ln = math.hypot(b[0] - a[0], b[1] - a[1])
+                run += ln
+                if run > 0.21:
+                    run = 0.0
+                    beads.append((cx + (b[0] - cx) * 0.80, cy + (b[1] - cy) * 0.80, 0.055, 0.015, 1.0, 0.0))
+                key = (round((a[0] + b[0]) * 0.5 % PERIOD, 3) % PERIOD, round((a[1] + b[1]) * 0.5 % PERIOD, 3) % PERIOD)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                m = max(1, int(ln / 0.036))
+                for s in range(m):
+                    t = (s + 0.5) / m
+                    if rng.random() < 0.10:
+                        continue
+                    beads.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.03,
+                                  0.033 * rng.uniform(0.75, 1.25), 0.55, ang + rng.uniform(-0.35, 0.35)))
+            if ci % 3 == 0:
+                ang = rng.uniform(0.0, math.pi)
+                ca, sa = math.cos(ang), math.sin(ang)
+                r_in = min(math.hypot(x - cx, y - cy) for x, y in outline) * 0.66
+                for s in range(-3, 4):
+                    off = s * r_in / 3.6
+                    half = math.sqrt(max(0.0, r_in * r_in - off * off)) * 0.92
+                    strands.append(([(cx - sa * off - ca * half, cy + ca * off - sa * half, 0.05),
+                                     (cx - sa * off + ca * half, cy + ca * off + sa * half, 0.05)], 0.0125))
+            else:
+                for _ in range(2):
+                    a0 = rng.uniform(0.0, math.tau)
+                    x, y = cx, cy
+                    pts = [(x, y, 0.06)]
+                    for _s in range(6):
+                        a0 += rng.uniform(-0.9, 0.9)
+                        x += math.cos(a0) * 0.065
+                        y += math.sin(a0) * 0.065
+                        pts.append((x, y, 0.06))
+                    strands.append((pts, [0.011 * (1.0 - 0.13 * i) for i in range(7)]))
+    else:
+        # Cut crystal: a table with alternating crown facets, thin ridge light and four-point glints on the junctions.
+        profile = [(1.0, 0.0), (0.93, 0.07), (0.62, 0.13), (0.40, 0.16)]
+        facet = [[rng.uniform(0.42, 1.0) for _k in range(16)] for _ in cells]
+        noise, smooth = (2.2, 0.6, 0.66, 1.12), False
+
+        def jit(ci, ri, k):
+            return (0.05 if (k + ci) % 2 == 0 else -0.02) if ri in (1, 2) else 0.0
+
+        def fill(ci, f, k):
+            return rim(f, ci, 0.9, 0.45, 1.5) * facet[ci][k % 16]
+        for ci, (_idv, (cx, cy), outline, corners) in enumerate(cells):
+            for k, (vx, vy) in enumerate(corners):
+                strands.append(([(cx + (vx - cx) * 0.96, cy + (vy - cy) * 0.96, 0.2),
+                                 (cx + (vx - cx) * 0.40, cy + (vy - cy) * 0.40, 0.22)], [0.0095, 0.004]))
+                if (ci + k) % 2 == 0:
+                    stars.append((vx, vy, 0.12 if k % 3 == 0 else 0.075))
+            loops.append(([(cx + (x - cx) * 0.40, cy + (y - cy) * 0.40, 0.22) for x, y in outline], 0.0055))
+
+    # Pass R: panel fill on the relief plates, times seamless noise.
+    plates = p2d_plates("plates", cells, profile, fill, p2d_fill_mat("fill", *noise), smooth, jit)
+    p2d_render(sc, folder, "fill")
+
+    # Pass G: the fine work alone.
+    plates.hide_render = True
+    tube = mat_soft_tube("fine", strength=1.0, power=0.9, alpha=1.0)
+    relief = [plates]
+    glints = None
+    if loops:
+        relief.append(p2d_curves("loops", p2d_tile_strands(loops), tube, cyclic=True))
+    if strands:
+        relief.append(p2d_curves("strands", p2d_tile_strands(strands), tube))
+    if beads:
+        relief.append(p2d_beads("beads", beads, p2d_attr_mat("bead")))
+    if stars:
+        glints = p2d_stars("stars", stars, p2d_attr_mat("star"))
+    p2d_render(sc, folder, "fine")
+
+    # Pass BA: the normal of the whole sculpt, plates and fine work together. Glints are light, not relief.
+    plates.hide_render = False
+    if glints is not None:
+        glints.hide_render = True
+    nm = p2d_normal_mat("normal")
+    for ob in relief:
+        ob.data.materials.clear()
+        ob.data.materials.append(nm)
+    p2d_render(sc, folder, "normal")
+    return dict(kind=f"shield_{style}_detail", tile=tile, samples=sc.cycles.samples, cells=len(cells), device=devs)
+
+
+def p2d_wave(out, args, style):
+    """One seamless wave strip. X is U and wraps. Y is V: the struck point lies above V = 0, calm shield below V = 1."""
+    folder = out / f"shield_{style}_wave"
+    folder.mkdir(parents=True, exist_ok=True)
+    res_x, res_y = 1024, 512
+    sc, devs = p2d_scene(args, res_x, res_y)
+    rng = random.Random({"sunward": 414911, "meridian": 414912, "hullbreakers": 414913, "glasswrights": 414914}[style])
+    k = math.tau / PERIOD
+    ph = [rng.uniform(0.0, math.tau) for _ in range(12)]
+
+    def vy(v):
+        return 1.0 - 2.0 * v
+
+    def saw(x, i):
+        return abs(((x / PERIOD * 9.0 + i * 0.37) % 1.0) * 2.0 - 1.0)
+
+    def sway(x, i):
+        """How far the line leaves its mean V. Whole-number waves only, so U wraps."""
+        if style == "sunward":
+            return 0.012 * math.sin(k * 3 * x + ph[i]) + 0.006 * math.sin(k * 8 * x + ph[i + 3])
+        if style == "meridian":
+            return 0.0
+        if style == "hullbreakers":
+            return 0.022 * math.sin(k * 5 * x + ph[i]) * math.sin(k * 3 * x + ph[i + 3]) + 0.012 * math.sin(k * 17 * x + ph[i + 6])
+        return 0.030 * (saw(x, i) - 0.5)
+
+    def swell(x, i):
+        if style == "sunward":
+            return 0.85 + 0.15 * math.sin(k * 6 * x + ph[i + 5])
+        if style == "meridian":
+            return 1.0 if ((x / PERIOD * 16.0) % 1.0) < 0.86 else 0.35
+        if style == "hullbreakers":
+            return max(0.22, 0.72 + 0.30 * math.sin(k * 7 * x + ph[i + 1]) * math.cos(k * 4 * x + ph[i + 2]))
+        return 0.60 + 0.40 * saw(x, i)
+
+    lines = ((WAVE_CREST_V, 0.100, 1.0), (WAVE_ECHO_V[0], 0.060, 0.55), (WAVE_ECHO_V[1], 0.042, 0.32))
+    steps = 480
+    xs = [-HALF * 1.25 + PERIOD * 1.25 * s / steps for s in range(steps + 1)]
+
+    # Pass R: crest and two echoes as soft tubes.
+    for i, (v, rad, power) in enumerate(lines):
+        p2d_curves(f"line_{i}", [([(x, vy(v + sway(x, i)), 0.2 - 0.05 * i) for x in xs], [rad * 2.0 * swell(x, i) for x in xs])],
+                   mat_soft_tube(f"line_{i}", strength=power, power=3.6, alpha=1.0), resolution=12)
+    p2d_render(sc, folder, "crest")
+
+    # Pass G: the slope of the same wave as one sculpted sheet.
+    clear_non_camera()
+    nx, ny = 320, 320
+    verts, faces = [], []
+    for j in range(ny + 1):
+        v = j / ny
+        edge = min(1.0, max(0.0, (v - 0.03) / 0.08)) * min(1.0, max(0.0, (0.97 - v) / 0.08))
+        for i in range(nx + 1):
+            x = -HALF * 1.02 + PERIOD * 1.02 * i / nx
+            h = 0.0
+            for li, (lv, rad, power) in enumerate(lines):
+                d = (v - lv - sway(x, li)) / (rad * 1.05)
+                h += power * swell(x, li) * 0.12 * math.exp(-d * d * 1.6)
+            # The sheet runs past the frame so the outermost rows never sample the empty background.
+            verts.append((x, vy(v) + (0.06 if j == 0 else -0.06 if j == ny else 0.0), h * edge))
+    for j in range(ny):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + nx + 1, a + nx + 2, a + 1))
+    sheet = add_mesh_object("slope", verts, faces, p2d_normal_mat("wn"))
+    sheet.data.polygons.foreach_set("use_smooth", [True] * len(sheet.data.polygons))
+    p2d_render(sc, folder, "slope")
+
+    # Pass B: broken filaments that trail the crest, in each faction's own hand.
+    clear_non_camera()
+    strands = []
+    if style == "sunward":            # rays thrown back from the crest, long then short
+        for i in range(44):
+            x = -HALF + (i + rng.uniform(0.2, 0.8)) * PERIOD / 44
+            v0 = WAVE_CREST_V - rng.uniform(0.0, 0.03)
+            ln = rng.uniform(0.22, 0.42) if i % 2 == 0 else rng.uniform(0.08, 0.18)
+            strands.append(([(x + 0.02 * math.sin(s * 0.9 + i), vy(v0 - ln * s / 7.0), 0.1) for s in range(8)],
+                            [0.017 * (1.0 - s / 8.0) + 0.002 for s in range(8)]))
+    elif style == "meridian":         # dashes on three exact rails, plus keyed ticks
+        for rail, (v, n, duty) in enumerate(((0.64, 32, 0.55), (0.58, 16, 0.30), (0.42, 24, 0.45))):
+            for i in range(n):
+                if rng.random() < 0.18:
+                    continue
+                x0 = -HALF + i * PERIOD / n
+                strands.append(([(x0, vy(v), 0.1), (x0 + duty * PERIOD / n, vy(v), 0.1)], 0.013 - 0.002 * rail))
+        for i in range(16):
+            x0 = -HALF + (i + 0.5) * PERIOD / 16
+            strands.append(([(x0, vy(0.66), 0.1), (x0, vy(0.46), 0.1)], [0.012, 0.003]))
+    elif style == "hullbreakers":     # spitting arcs and loose grit
+        for i in range(64):
+            x = rng.uniform(-HALF, HALF)
+            v = WAVE_CREST_V - rng.uniform(0.02, 0.34)
+            a = rng.uniform(0.0, math.tau)
+            pts = []
+            for _s in range(7):
+                pts.append((x, vy(min(0.84, max(0.12, v))), 0.1))
+                a = rng.choice((0.0, math.pi)) if _s == 0 else a + rng.choice((-1.0, 1.0)) * rng.uniform(0.5, 1.2)
+                x += math.cos(a) * 0.060
+                v += math.sin(a) * 0.026
+            strands.append((pts, [0.011 * (1.0 - s / 7.0) + 0.003 for s in range(7)]))
+        for i in range(60):
+            x, v = rng.uniform(-HALF, HALF), rng.uniform(0.20, 0.80)
+            strands.append(([(x, vy(v), 0.1), (x + 0.02, vy(v) + 0.01, 0.1)], rng.uniform(0.006, 0.016)))
+    else:                             # needle shards leaning off the facet points
+        for i in range(52):
+            x = -HALF + (i + rng.uniform(0.1, 0.9)) * PERIOD / 52
+            v0 = WAVE_CREST_V + rng.uniform(-0.05, 0.02)
+            ln = rng.uniform(0.07, 0.34)
+            lean = (0.35 if i % 2 == 0 else -0.35) * ln * 2.0
+            strands.append(([(x, vy(v0), 0.1), (x + lean * 0.5, vy(v0 - ln * 0.5), 0.1), (x + lean, vy(v0 - ln), 0.1)],
+                            [0.003, 0.015, 0.002]))
+    wrapped = []
+    for pts, rad in strands:
+        for ox in (-PERIOD, 0.0, PERIOD):
+            if min(p[0] + ox for p in pts) <= HALF + 0.1 and max(p[0] + ox for p in pts) >= -HALF - 0.1:
+                wrapped.append(([(p[0] + ox, p[1], p[2]) for p in pts], rad))
+    p2d_curves("fil", wrapped, mat_soft_tube("fil", strength=1.0, power=0.9, alpha=1.0))
+    p2d_render(sc, folder, "filament")
+
+    # Pass A: the wash that hangs behind the crest and empties towards the struck point.
+    clear_non_camera()
+    verts, faces, dat = [], [], []
+    ny = 96
+    for j in range(ny + 1):
+        v = j / ny
+        back = min(1.0, max(0.0, (v - 0.05) / (WAVE_CREST_V - 0.05)))
+        lead = 1.0 - min(1.0, max(0.0, (v - WAVE_CREST_V) / 0.16))
+        w = (back * back * (3.0 - 2.0 * back)) * (lead * lead * (3.0 - 2.0 * lead))
+        for x in (-HALF * 1.05, HALF * 1.05):
+            verts.append((x, vy(v), 0.0))
+            dat.append((w, w, w))
+    for j in range(ny):
+        faces.append((2 * j, 2 * j + 2, 2 * j + 3, 2 * j + 1))
+    grain = {"sunward": (2.4, 4.0, 0.62, 1.0), "meridian": (1.4, 1.0, 0.90, 1.0),
+             "hullbreakers": (3.6, 8.0, 0.30, 1.0), "glasswrights": (2.4, 2.0, 0.50, 1.0)}[style]
+    p2d_mesh("wash", verts, faces, dat, p2d_fill_mat("wash", *grain))
+    p2d_render(sc, folder, "wash")
+    return dict(kind=f"shield_{style}_wave", pixels=res_y, width=res_x, height=res_y, samples=sc.cycles.samples, device=devs)
+
+
+PHASE2D_BAKERS = {}
+for _style in P2D_STYLES:
+    for _part, _fn in (("field", p2d_field), ("detail", p2d_detail), ("wave", p2d_wave)):
+        PHASE2D_BAKERS[f"shield_{_style}_{_part}"] = (lambda out, args, fn=_fn, style=_style: fn(out, args, style))
+
+
 BAKERS = {
     "shield_sunward_surface": bake_sunward_surface,
     "shield_meridian_surface": bake_meridian_surface,
@@ -1013,14 +1743,18 @@ def main():
     args = parse_args()
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    selected = args.kinds.split(",") if args.kinds else list(BAKERS.keys())
+    table = dict(BAKERS, **PHASE2D_BAKERS)
+    if args.kinds == "phase2d":
+        selected = list(PHASE2D_BAKERS.keys())
+    else:
+        selected = args.kinds.split(",") if args.kinds else list(BAKERS.keys())
     t0 = time.time()
     records = []
     for kind in selected:
-        if kind not in BAKERS:
+        if kind not in table:
             raise ValueError(f"Unknown shield bake kind: {kind}")
         print("SHIELD_BAKE_START", kind, flush=True)
-        rec = BAKERS[kind](out, args)
+        rec = table[kind](out, args)
         records.append(rec)
         print("SHIELD_BAKE_DONE", kind, flush=True)
     (out / "bake.json").write_text(json.dumps(dict(records=records, seconds=round(time.time() - t0, 2), authored=True), indent=2) + "\n")

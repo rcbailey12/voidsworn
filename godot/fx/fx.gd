@@ -640,7 +640,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -3509,6 +3509,7 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 		_merge_atlas_paths(out, PILOT.warm_paths_for(self, facs, scoped))
 	_merge_atlas_paths(out, shared_core.warm_paths_for(facs, scoped))
 	_merge_atlas_paths(out, shared_debris.warm_paths_for(facs, scoped))
+	_merge_atlas_paths(out, load("res://fx/fx_shield_cage.gd").warm_paths_for(facs, scoped))
 	if quality != "low":
 		if include_common:
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
@@ -3660,6 +3661,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	SHIP._trail_upload(ship_trail.material_override, [[at, now, 0.0], [at + Vector3.RIGHT, now, 0.0]])
 	(ship_trail.material_override as ShaderMaterial).set_shader_parameter("trail_clock", now)
 	tmp.add_child(ship_trail)
+	mats.append_array(SHIP.shield_refract_warm_mats(self))
 	mats.append(mat(SPECIAL.GHOST, -2))
 	mats.append(DAMAGE_PLUME.material(self))
 	# Warm the PBR fallbacks for late arrivals and generated pieces as well as the

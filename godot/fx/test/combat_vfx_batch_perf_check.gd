@@ -833,6 +833,7 @@ func _test_encounter_state_leak_closure(world: Node3D, cam: Camera3D) -> void:
 		"combat_attached_followers",
 		"core_attached_pics",
 		"lw_attached",
+		"shield_refract",
 		"pen_stop_at",
 	]
 	for k in required_keys:

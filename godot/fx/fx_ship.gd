@@ -119,6 +119,11 @@ var _last_pos = Vector3.INF
 var _moving = 0.0
 var _shield_mi: MeshInstance3D = null
 var _shield_mat: ShaderMaterial = null
+# Issue 4149 (part of 4125): the refraction pass, a hidden twin of the cage mesh. Null below the top quality setting.
+var _shield_refract_mi: MeshInstance3D = null
+var _shield_refract_mat: ShaderMaterial = null
+var _refract_until := -1.0          # when the last booked hit that bends the view is over
+var _refract_denied := -1.0         # when the burst the frame had no room for is over
 var _shield_tm: TriangleMesh = null
 var _shield_contacts: Array = []
 var _shield_contact_offset := Vector3.ZERO
@@ -541,7 +546,7 @@ func remove_collider() -> void:
 func _hide_attachments() -> void:
 	remove_collider()
 	_clear_wing_smoke()
-	for node in [_dmg_root, _eng_node, _shield_mi]:
+	for node in [_dmg_root, _eng_node, _shield_mi, _shield_refract_mi]:
 		if is_instance_valid(node):
 			node.visible = false
 	for t in _trails:
@@ -607,7 +612,10 @@ func teardown(fx) -> void:
 	if is_instance_valid(_eng_node):
 		_eng_node.queue_free()
 	if is_instance_valid(_shield_mi):
-		_shield_mi.queue_free()
+		_shield_mi.queue_free()   # and its refraction twin, which is its child
+	_refract_until = -1.0
+	_release_refract(fx)
+	_shield_refract_mi = null
 
 
 static func _find_meshes(n: Node) -> Array:
@@ -997,6 +1005,7 @@ func update(fx, dt: float) -> void:
 		var resting := false
 		if _cage and _rest_edge: resting = _rest_edge_step()
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or resting
+		_refract_step(fx)
 
 
 # Dev only (VS_SHIELD_REST=edge, Neon's mid option for the slice sheet): while the ship is hovered or selected, a thin
@@ -1014,8 +1023,78 @@ func _rest_edge_step() -> bool:
 
 
 # Issue 3061 / 3323: the authored shield material the battle warm-up builds (fx.warmup), the one this setting draws.
+# It wears a shielded faction that is on the board, so a battle without Sunward ships never loads the Sunward maps.
 static func shield_warm_material(fx) -> ShaderMaterial:
-	return CAGE.material(fx, 0) if CAGE.on() else CAGE.fitted_material(fx, 0)
+	return CAGE.material(fx, _warm_shield_style(fx)) if CAGE.on() else CAGE.fitted_material(fx, 0)
+
+
+# The refraction pass's material for the same warm-up (none where the setting never draws it).
+static func shield_refract_warm_mats(fx) -> Array:
+	return [CAGE.refract_material(fx, _warm_shield_style(fx))] if CAGE.refract_on(fx) else []
+
+
+static func _warm_shield_style(fx) -> int:
+	var on_board: Array = fx._roster_scope().get("factions", [])
+	for i in CAGE.FACTIONS.size():
+		if on_board.has(CAGE.FACTIONS[i]):
+			return i
+	return -1
+
+
+# Issue 4149: the refraction pass copies the whole frame while anything draws it, so its node stays hidden except while a
+# heavy hit is crossing the cage. The clock test comes first: a quiet ship costs one comparison. At most
+# CAGE.REFRACT_SHIPS ships bend the view at once. A ship asks for its turn as a burst lands (an unbroken run of heavy
+# hits) and hands it back as that burst ends, so a hit that is only booked holds nothing and each burst asks afresh.
+func _refract_step(fx) -> void:
+	if _refract_until < 0.0 or not is_instance_valid(_shield_refract_mi):
+		return
+	var ends := _refract_ends(fx.now)
+	if ends > 0.0 and _shield_mi.visible and CAGE.refract_on(fx) and _claim_refract(fx, ends):
+		_shield_refract_mi.visible = true
+	else:
+		_rest_refract(fx)
+	if fx.now >= _refract_until:
+		_refract_until = -1.0
+
+
+# When the heavy hits crossing the cage now are over, or -1 with none on it (booked hits wait for their own time).
+func _refract_ends(now: float) -> float:
+	var ends := -1.0
+	if now < _refract_until:
+		var clock := Vector2(now, 0.0).x   # in 32 bits, as the hits are kept and the shader compares them
+		for i in 6:
+			var w: Vector4 = _hitw[i]
+			var start: float = _hits[i].w
+			if w.x >= CAGE.REFRACT_MIN and clock >= start:
+				ends = maxf(ends, start + minf(w.y, CAGE.REFRACT_T))
+	return ends if ends > now else -1.0
+
+
+func _claim_refract(fx, ends: float) -> bool:
+	var claims: Dictionary = fx.dstate.get_or_add("shield_refract", {})
+	if fx.now >= float(claims.get(id, -1.0)):   # a new burst
+		if fx.now < _refract_denied:
+			_refract_denied = ends   # asked once per burst, so a bend never starts half way through its hit
+			return false
+		for other in claims.keys():
+			if fx.now >= float(claims[other]):
+				claims.erase(other)
+		if claims.size() >= CAGE.REFRACT_SHIPS or (fx.director != null and not fx.director.lens_ok(root.global_position)):
+			_refract_denied = ends
+			return false
+	claims[id] = ends
+	return true
+
+
+func _rest_refract(fx) -> void:
+	if is_instance_valid(_shield_refract_mi):
+		_shield_refract_mi.visible = false
+	_release_refract(fx)
+
+
+func _release_refract(fx) -> void:
+	if fx != null and fx.dstate.has("shield_refract"):
+		(fx.dstate["shield_refract"] as Dictionary).erase(id)
 
 
 func stop_dead_drive(clock) -> void:
@@ -1115,6 +1194,7 @@ func _update_hidden_death(fx) -> void:
 	if is_instance_valid(_shield_mi):
 		shield_on = fx.now < _shield_until or fx.now < _ion_until
 		_shield_mi.visible = shield_on
+	_rest_refract(fx)   # the collapse plays out; a hull that is gone bends nothing
 	death_fx_done = not trails_on and not shield_on
 
 
@@ -1284,7 +1364,25 @@ func _build_shield(fx) -> void:
 	_shield_pose = _shield_mi.transform
 	_shield_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_shield_mi.visible = false
+	if CAGE.refract_on(fx):
+		_build_shield_refract(fx, st)
 	_attach(_shield_mi, _shield_pose)
+
+
+# A child of the cage's node, so the pose, the skin's frame, a dying hull's reparent and the freeing all carry over.
+func _build_shield_refract(fx, style: int) -> void:
+	_shield_refract_mat = CAGE.refract_material(fx, style)
+	var shared := {"fitted_shape": _shield_tm != null, "rad": hull.shield_radii(), "style": style,
+		"hits": _hits, "hitw": _hitw, "hitk": _hitk}
+	for p in shared:
+		_shield_refract_mat.set_shader_parameter(p, shared[p])
+	_shield_refract_mi = MeshInstance3D.new()
+	_shield_refract_mi.name = "fx_shield_refract"
+	_shield_refract_mi.mesh = _shield_mi.mesh
+	_shield_refract_mi.material_override = _shield_refract_mat
+	_shield_refract_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shield_refract_mi.visible = false
+	_shield_mi.add_child(_shield_refract_mi)
 
 
 static func _prebake_expected_stamp(prebake_path: String, code: String) -> String:
@@ -1494,6 +1592,9 @@ func install_shield_skin(arrays: Array, bob: Vector3, fx = null, key := "") -> v
 		return
 	_shield_mi.mesh = _posed_skin(fx, key, arrays, bob) if key != "" else _pose_shield_skin(arrays, bob)
 	_shield_mat.set_shader_parameter("fitted_shape", true)
+	if is_instance_valid(_shield_refract_mi):
+		_shield_refract_mi.mesh = _shield_mi.mesh
+		_shield_refract_mat.set_shader_parameter("fitted_shape", true)
 	var frame := _shield_mi.transform * _shield_pose.affine_inverse()
 	_shield_pose = Transform3D(Basis.IDENTITY, hull.shield_centre())
 	_shield_mi.transform = frame * _shield_pose
@@ -1732,6 +1833,12 @@ func shield_hit(fx, local_p: Vector3, T: float, strength: float, spread: float, 
 	_shield_mat.set_shader_parameter("hits", _hits)
 	_shield_mat.set_shader_parameter("hitw", _hitw)
 	_shield_until = maxf(_shield_until, T + life + 0.05)
+	if is_instance_valid(_shield_refract_mi):
+		_shield_refract_mat.set_shader_parameter("hits", _hits)
+		_shield_refract_mat.set_shader_parameter("hitw", _hitw)
+		_shield_refract_mat.set_shader_parameter("hitk", _hitk)
+		if strength >= CAGE.REFRACT_MIN:
+			_refract_until = maxf(_refract_until, T + minf(life, CAGE.REFRACT_T))
 
 
 # Issue 1078, R340 (Ryan picked it Nov 19 2026): the shield failure is the clean collapse, for every shielded ship of

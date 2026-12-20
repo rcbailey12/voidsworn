@@ -14,6 +14,7 @@ const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const MUZZLE_LAYER := preload("res://fx/layers/muzzle.gd")
 const IMPACT_LAYER := preload("res://fx/layers/impact.gd")
 const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 
 const R3_COMMIT := "4e2cc70d9bc6b5ae380bad3273261bc56d1fb740"
 const R4_COMMIT := "c08387ab03e2a3bf71dbd036c65e15af039e8349"
@@ -262,14 +263,14 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	_check(c_eng == want_canon,
 		"[%s] energy plasma hit: canonical=%d (want %d)" % [mode_label, c_eng, want_canon])
 
-	# E. Ordinary shield block (non-breaking -> 1 ripple, 0 shatter)
+	# E. Ordinary shield block (non-breaking -> 0 shatter, and no ripple picture since issue 4149: the cage draws the wave)
 	var r_sh: Dictionary = run_event.call(func() -> void:
 		var pt: Dictionary = tgt_sh.shield_point(tgt_sh.root.global_position + Vector3(-30.0, 1.0, 0.0))
 		WEAP._shield_impact(fx, "torp", 3, tgt_sh, pt, fx.now + 0.02, Vector3.RIGHT, 1.0, 0.0, true, false, false, false, Color.WHITE, 0.4, false))
 	var c_sh := _count(r_sh["c"], "shield_impact_ripple")
 	var c_sh_brk := _count(r_sh["c"], "shield_break_shatter")
-	_check(c_sh == want_canon and c_sh_brk == 0,
-		"[%s] ordinary shield block: ripple=%d (want %d), shatter=%d (want 0)" % [mode_label, c_sh, want_canon, c_sh_brk])
+	_check(c_sh == 0 and c_sh_brk == 0,
+		"[%s] ordinary shield block: ripple=%d (want 0), shatter=%d (want 0)" % [mode_label, c_sh, c_sh_brk])
 
 	# F. Full breaking-torpedo volley (impact beat + 1.225 s collapse beat together -> exactly 1 canonical shatter, 0 lw_shield_break_hex)
 	tgt_sh._fail_look = 2
@@ -288,9 +289,9 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	var c_brk_rip := _count(r_brk["c"], "shield_impact_ripple")
 	var c_brk := _count(r_brk["c"], "shield_break_shatter")
 	var l_brk := _count(r_brk["l"], "lw_shield_break_hex")
-	_check(c_brk_rip == want_canon and c_brk == want_canon and l_brk == 0,
-		"[%s] breaking torpedo (impact + collapse beats): ripple=%d (want %d), shatter=%d (want %d), legacy_hex_alias=%d (want 0)" % [
-			mode_label, c_brk_rip, want_canon, c_brk, want_canon, l_brk])
+	_check(c_brk_rip == 0 and c_brk == want_canon and l_brk == 0,
+		"[%s] breaking torpedo (impact + collapse beats): ripple=%d (want 0), shatter=%d (want %d), legacy_hex_alias=%d (want 0)" % [
+			mode_label, c_brk_rip, c_brk, want_canon, l_brk])
 
 	if quality == "high":
 		for look in [0, 1]:
@@ -451,7 +452,7 @@ func _run() -> void:
 		"hits": [{"shield": 0, "hull": 16, "section": "mid", "crit": false}],
 	})
 
-	# 4. Shield hit + shield break -> exercises shield_impact_ripple + shield_break_shatter
+	# 4. Shield hit + shield break -> exercises shield_break_shatter; the shield coming back up -> shield_impact_ripple
 	var spt: Dictionary = tgt_shield.shield_point(tgt_shield.root.global_position + Vector3(-35.0, 2.0, 0.0))
 	var spr0: int = fx.pools["spr"].emitted
 	var stk0: int = fx.pools["stk"].emitted
@@ -460,6 +461,7 @@ func _run() -> void:
 	tgt_shield.shield_break(fx, 1, spt["local"])
 	_check(fx.pools["spr"].emitted == spr0 and fx.pools["stk"].emitted == stk0 and fx.pools["rib"].emitted == rib0,
 		"shield impact and shield break emit zero legacy code sprites, streaks or ribbons")
+	_check(STATUS_TICK.shield_regen_pulse(fx, tgt_shield, ""), "the shield recharge cue plays")
 
 	for _step in 160:
 		fx.step(0.025)
