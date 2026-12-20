@@ -150,12 +150,10 @@ static func _hook_exit() -> void:
 		tree.root.tree_exiting.connect(_exit_build)
 
 
-# Issue 4108: issue parallel ResourceLoader.load_threaded_request() for distinct ship scene/mesh paths queued for staging,
-# using sub-threads when non-headless so Godot streams uncompressed BC7/BC5 gen/tex/*.res subresources in parallel.
+# Keep distinct ship files in flight together. Nested texture loads can deadlock the worker pool on a full fleet.
 # Enforces strict single ownership between _prefetched_loads and _retired_loads so a re-requested path is never stolen by reap_build().
 static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 	var started: Array[String] = []
-	var use_sub := DisplayServer.get_name() != "headless"
 	var seen := {}
 	for raw in paths:
 		var p := str(raw)
@@ -175,7 +173,7 @@ static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 			continue
 		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
 			continue
-		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
+		if ResourceLoader.load_threaded_request(p, "", false) == OK:
 			_prefetched_loads[p] = true
 			started.append(p)
 	if not started.is_empty():
@@ -1260,6 +1258,8 @@ func _build_nozzle_glows() -> void:
 		if nozzle.is_inside_tree() and not (nozzle.global_transform * local_pos).is_finite():
 			continue
 		var glow := Sprite3D.new()
+		# Only the unshaded billboard. The authored bell and surrounding armour still cast.
+		glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		glow.name = "fx_nozzle_throat_" + str(nozzle.name)
 		glow.texture = tex
 		glow.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1283,6 +1283,7 @@ func _engines() -> void:
 	var n := 2 if L < 20.0 else 3
 	for i in n:
 		var s := Sprite3D.new()
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s.texture = _glow_tex()
 		s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		s.modulate = Color(col.r * 2.2, col.g * 2.2, col.b * 2.2, 1.0)

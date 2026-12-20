@@ -304,6 +304,22 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 	return maxf(cam_r + board_far + float(k[1]), float(k[0]))
 
 
+# Reach also includes board extent, so only the camera radius decides the cascade budget.
+static func apply_shadow_zoom(light: DirectionalLight3D, cam_r: float, low: bool) -> void:
+	var overview := cam_r >= 130.0
+	var two := low or overview
+	var mode := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if two else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	var blend := not overview and ship_look_v2_enabled()
+	# In two-split mode the first boundary is the only one. Keep it just ahead of the tactical focus.
+	var split := 0.45 if two else 0.10
+	if light.directional_shadow_mode != mode:
+		light.directional_shadow_mode = mode
+	if not is_equal_approx(light.directional_shadow_split_1, split):
+		light.directional_shadow_split_1 = split
+	if light.directional_shadow_blend_splits != blend:
+		light.directional_shadow_blend_splits = blend
+
+
 # A capture can pin the Sun at zenith or nadir, where the usual up vector is parallel to the ray.
 # Issue 3062 (Neon r1, Dec 7): the sky's Hollow Sun sits about 6 degrees under the board plane (world_sky.gd
 # place_landmarks: the camera looks down, so a Sun in the frame is below the horizon), and a key aimed straight at it lit
@@ -575,7 +591,10 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 			dk.light_specular = disc.light_specular
 			dk.light_volumetric_fog_energy = 0.0 if ship_look_v2_enabled() else 1.0
 			dk.shadow_enabled = dk.light_energy > 0.0
+			dk.set("low", ctx.get("quality", "max") == "low")
 			for p in ["shadow_bias", "shadow_normal_bias", "shadow_blur", "directional_shadow_mode",
+					"directional_shadow_split_1", "directional_shadow_split_2", "directional_shadow_split_3",
+					"directional_shadow_fade_start",
 					"directional_shadow_blend_splits", "directional_shadow_max_distance"]:
 				dk.set(p, key.get(p))
 			dk.visible = dk.light_energy > 0.0
@@ -1072,9 +1091,11 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		# issue 1437 (item 8): Low takes the cheaper soft filter and two splits; Max and High keep today's
 		var low := q == "low"
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW if low else RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
-		key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if low else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		# issue 3020 r2: blend across cascade edges, so a broad hull crossing a split keeps one shadow edge, not two
-		key.directional_shadow_blend_splits = v2
+		# Concentrate three cascades in the near half and reserve the fade for the far edge.
+		key.directional_shadow_split_2 = 0.20
+		key.directional_shadow_split_3 = 0.48
+		key.directional_shadow_fade_start = 0.95
+		apply_shadow_zoom(key, 0.0, low)
 	if fill != null:
 		fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
 		fill.light_color = FILL_COL

@@ -7,6 +7,7 @@ const Plate = preload("res://ui/battle/ship_plate.gd")
 const _DIRS: Array[Vector2] = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
 const _OFFSETS: Array[float] = [0.0, -0.5, 0.5]
 const _EMPTY_RECTS: Array[Rect2] = []
+const SWAY_PX := 1.5
 
 var plates := {}
 var hidden_count := 0
@@ -98,11 +99,9 @@ func set_ship_live(id: String, at: Vector2, base: Dictionary, up: bool, disabled
 		p.priority = priority
 		p.present_live(base, up, disabled, crippled, spent, shield, hull_fraction, odds, full, distance, k)
 		if not _layout_dirty:
-			var pa := p._placed_anchor
 			if not prev_wanted or p.full != prev_full or p.priority != prev_priority \
 					or (p.redraw_count != prev_redraws and p.size != p._placed_size) \
-					or (at != pa and (absf(at.x - pa.x) >= 0.5 or absf(at.y - pa.y) >= 0.5)) \
-					or (avoid != p._placed_avoid and _rect_moved(avoid, p._placed_avoid)):
+					or _live_moved(p):
 				_layout_dirty = true
 	else:
 		if p.wanted:
@@ -173,20 +172,29 @@ func overlap_count() -> int:
 	return count
 
 
-static func _vec_moved(a: Vector2, b: Vector2) -> bool:
-	return absf(a.x - b.x) >= 0.5 or absf(a.y - b.y) >= 0.5
+# Compare with the last packing, so a slow pan still accumulates. A rigid shift of just the
+# hull or just its anchor changes their clearance and keeps the half-pixel placement rule.
+static func _live_moved(p: Plate) -> bool:
+	var at := p._placed_anchor
+	var box := p._placed_avoid
+	if at == p.anchor and box == p.avoid:
+		return false
+	var rigid := box.has_area() and box.size == p.avoid.size and (at == p.anchor or box == p.avoid)
+	var threshold := 0.5 if rigid else SWAY_PX
+	return _vec_moved(at, p.anchor, threshold) or _rect_moved(box, p.avoid, threshold)
 
 
-static func _rect_moved(a: Rect2, b: Rect2) -> bool:
+static func _vec_moved(a: Vector2, b: Vector2, threshold: float) -> bool:
+	return absf(a.x - b.x) >= threshold or absf(a.y - b.y) >= threshold
+
+
+static func _rect_moved(a: Rect2, b: Rect2, threshold := 0.5) -> bool:
 	var ha := a.has_area()
 	if ha != b.has_area():
 		return true
 	if not ha:
 		return false
-	return absf(a.position.x - b.position.x) >= 0.5 \
-		or absf(a.position.y - b.position.y) >= 0.5 \
-		or absf(a.size.x - b.size.x) >= 0.5 \
-		or absf(a.size.y - b.size.y) >= 0.5
+	return _vec_moved(a.position, b.position, threshold) or _vec_moved(a.size, b.size, threshold)
 
 
 static func _blockers_equal(a: Array, b: Array[Rect2]) -> bool:
