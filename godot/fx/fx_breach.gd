@@ -2140,46 +2140,6 @@ static func _resolve_pending_ents(job: Dictionary, ents: Array) -> Dictionary:
 	return {"ents": cap_holes(out), "map": resolved_map}
 
 
-# Build a 1-vertex degenerate placeholder surface keeping the exact vertex format of `arr` (~48 bytes) so multi-surface
-# hull ArrayMeshes preserve surface count and slot indices while untouched surfaces render via shared cached 1-surface meshes.
-static func _placeholder_surface_arrays(arr: Array) -> Array:
-	var out := []
-	out.resize(Mesh.ARRAY_MAX)
-	var v_src: Variant = arr[Mesh.ARRAY_VERTEX]
-	var nv: int = (v_src as PackedVector3Array).size() if v_src is PackedVector3Array else 0
-	if nv <= 0:
-		return arr
-	for ch in Mesh.ARRAY_MAX:
-		if ch == Mesh.ARRAY_INDEX:
-			continue
-		var src: Variant = arr[ch]
-		if is_same(src, null):
-			continue
-		if src is PackedVector3Array:
-			out[ch] = PackedVector3Array([(src as PackedVector3Array)[0]])
-		elif src is PackedVector2Array:
-			out[ch] = PackedVector2Array([(src as PackedVector2Array)[0]])
-		elif src is PackedColorArray:
-			out[ch] = PackedColorArray([(src as PackedColorArray)[0]])
-		elif src is PackedFloat32Array:
-			var fsrc: PackedFloat32Array = src
-			var width: int = fsrc.size() / nv if nv > 0 and fsrc.size() % nv == 0 else 0
-			if width > 0:
-				out[ch] = fsrc.slice(0, width)
-		elif src is PackedByteArray:
-			var bsrc: PackedByteArray = src
-			var width: int = bsrc.size() / nv if nv > 0 and bsrc.size() % nv == 0 else 0
-			if width > 0:
-				out[ch] = bsrc.slice(0, width)
-		elif src is PackedInt32Array:
-			var isrc: PackedInt32Array = src
-			var width: int = isrc.size() / nv if nv > 0 and isrc.size() % nv == 0 else 0
-			if width > 0:
-				out[ch] = isrc.slice(0, width)
-	out[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 0, 0])
-	return out
-
-
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -2311,8 +2271,6 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		ends_by.append([ends, r.state])
 	var t_parts := Time.get_ticks_msec() - t_ms
 	var mesh_src := {}
-	var split_src := {}
-	var mesh_aabb := {}
 	var groups := {}
 	if _cancelled(cancel):
 		return {}
@@ -2326,51 +2284,31 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		if _cancelled(cancel):
 			return {}
 		var ks: Array = groups[key]
-		var touched := 0
-		var has_interior := false
+		var any := false
 		for k: int in ks:
 			if not is_same(out_s[k], null):
-				touched += 1
-			if bool((surfs[k] as Dictionary).get("interior", false)):
-				has_interior = true
+				any = true
 		var sd0: Dictionary = surfs[int(ks[0])]
-		if touched == 0 or int(sd0["n"]) != ks.size():
+		if not any or int(sd0["n"]) != ks.size():
 			continue
-		var use_split: bool = ks.size() > 1 and touched < ks.size() and not has_interior
 		var src: Array = []
-		var split_entries: Array = []
 		for k: int in ks:
 			var sd: Dictionary = surfs[k]
 			var fmt := int(sd["fmt"])
-			var fmt_flags := fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS)
 			var out_k: Variant = out_s[k]
+			var lods_entry := {}
 			if not is_same(out_k, null):
-				var lods_entry := {}
 				if out_lods[k] is Dictionary:
 					lods_entry = out_lods[k] as Dictionary
-				src.append([out_k, fmt_flags, sd["mat"], lods_entry])
-			elif use_split:
-				var orig_lods := {}
-				var raw_lods: Variant = sd.get("lods")
-				if raw_lods is Dictionary:
-					orig_lods = raw_lods as Dictionary
-				src.append([_placeholder_surface_arrays(sd["arrays"] as Array), fmt_flags, sd["mat"], {}])
-				split_entries.append([int(sd["si"]), sd.get("mesh"), sd["arrays"], orig_lods, fmt_flags, sd["mat"]])
 			else:
-				var orig_lods := {}
-				var raw_lods: Variant = sd.get("lods")
-				if raw_lods is Dictionary:
-					orig_lods = raw_lods as Dictionary
-				src.append([sd["arrays"], fmt_flags, sd["mat"], orig_lods])
+				var orig_lods: Variant = sd.get("lods")
+				if orig_lods is Dictionary:
+					lods_entry = orig_lods as Dictionary
+			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"], lods_entry])
 		mesh_src[key] = src
-		if not split_entries.is_empty():
-			split_src[key] = split_entries
-			var orig_m: Variant = sd0.get("mesh")
-			if orig_m is Mesh:
-				mesh_aabb[key] = (orig_m as Mesh).get_aabb()
 	var inside_a: Variant = _merged(ents, parts, false)
 	var skin_a: Variant = _merged(ents, parts, true)
-	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "split_src": split_src, "mesh_aabb": mesh_aabb, "inside_a": inside_a, "skin_a": skin_a}
+	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "inside_a": inside_a, "skin_a": skin_a}
 	if not resolved.is_empty():
 		res["resolved_ents"] = resolved["ents"]
 		res["resolved_map"] = resolved["map"]
@@ -2393,33 +2331,11 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 	if res.has("meshes"):
 		return
 	var meshes := {}
-	var split_meshes := {}
 	# Issue 4188: the plates torn out of the new holes upload in the same loop, under string keys (the hull's are ints).
 	var plates: Array = res.get("plates", [])
 	var mesh_src: Dictionary = (res.get("mesh_src", {}) as Dictionary).duplicate()
-	var mesh_aabb: Dictionary = res.get("mesh_aabb", {})
 	for i in plates.size():
 		mesh_src["plate%d" % i] = plates[i]["src"]
-	var split_src: Dictionary = res.get("split_src", {})
-	var split_pending: Array = []
-	for key in split_src:
-		if _cancelled(cancel):
-			return
-		var per_si := {}
-		for se: Array in (split_src[key] as Array):
-			if _cancelled(cancel):
-				return
-			var si: int = int(se[0])
-			var fmt_s: int = int(se[4])
-			var lookup: Array = PROXY.get_untouched_surface(se[1], si, fmt_s)
-			var cached_am: Variant = lookup[0]
-			if not is_same(cached_am, null):
-				per_si[si] = cached_am
-				continue
-			var skey := "split_%d_%d" % [int(key), si]
-			mesh_src[skey] = [[se[2] as Array, fmt_s, se[5] as Material, se[3] as Dictionary]]
-			split_pending.append([key, si, skey, se[1], fmt_s, int(lookup[1])])
-		split_meshes[key] = per_si
 	for key in mesh_src:
 		if _cancelled(cancel):
 			return
@@ -2431,21 +2347,13 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 			var lods: Dictionary = e[3] as Dictionary if e.size() > 3 and e[3] is Dictionary else {}
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], lods, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
-		if mesh_aabb.has(key):
-			am.custom_aabb = mesh_aabb[key] as AABB
 		meshes[key] = am
 	if _cancelled(cancel):
 		return
-	for sp: Array in split_pending:
-		var skey: String = sp[2]
-		var built_am: ArrayMesh = meshes[skey] as ArrayMesh
-		meshes.erase(skey)
-		(split_meshes[sp[0]] as Dictionary)[int(sp[1])] = PROXY.put_untouched_surface(sp[3], int(sp[1]), int(sp[4]), built_am, int(sp[5]))
 	for i in plates.size():
 		plates[i]["mesh"] = meshes["plate%d" % i]
 		meshes.erase("plate%d" % i)
 	res["meshes"] = meshes
-	res["split_meshes"] = split_meshes
 	res["inside"] = _mesh_of(res.get("inside_a"))
 	res["skin"] = _mesh_of(res.get("skin_a"))
 
@@ -4603,7 +4511,6 @@ static func apply(fx, s, job: Dictionary) -> bool:
 	t_b = fx.pend("ba_build", t_b)
 	var orig: Array = job["surfs"]
 	var meshes: Dictionary = res.get("meshes", {})
-	var split_meshes: Dictionary = res.get("split_meshes", {})
 	var by_mi := {}
 	for k in orig.size():
 		var sd: Dictionary = orig[k]
@@ -4628,10 +4535,8 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		if not mi.has_meta("fx_lod0"):
 			mi.set_meta("fx_lod0", mi.lod_bias)
 		mi.lod_bias = float(mi.get_meta("fx_lod0"))
-		var mid: int = int(sd0["mid"])
-		var am = meshes.get(mid)
+		var am = meshes.get(int(sd0["mid"]))
 		if am == null:
-			_clear_split_surfs(s, mi)
 			if mi.mesh != sd0["mesh"]:
 				mi.mesh = sd0["mesh"]
 				swapped = true
@@ -4641,7 +4546,6 @@ static func apply(fx, s, job: Dictionary) -> bool:
 			mi.mesh = am
 			swapped = true
 			_restore_overrides(mi, orig, ks)
-		_sync_split_surfs(s, mi, split_meshes.get(mid, {}))
 	clear_nodes(s)
 	var ents: Array = job["ents"]
 	s.set_meta("fx_drawn_ents", ents)
@@ -4739,7 +4643,6 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		var override: Material = mi.material_override
 		mi.material_override = null
 		var has_damage := false
-		var split_nodes: Dictionary = mi.get_meta("fx_split_surfs", {}) if mi.has_meta("fx_split_surfs") else {}
 		for si in mesh.get_surface_count():
 			var src: Material = override if override != null else mi.get_active_material(si)
 			var base := mesh.surface_get_material(si)
@@ -4752,11 +4655,7 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 					mi.set_surface_override_material(si, null)   # every mouth closed (repair, revive): the built interior goes dark again
 				continue
 			if fx == null:
-				var dm := HULL.damage_material(src, frame, mouths, s.hull.L, s.get("faction") == "chorus")
-				mi.set_surface_override_material(si, dm)
-				var cmi0 = split_nodes.get(si)
-				if is_instance_valid(cmi0):
-					(cmi0 as MeshInstance3D).set_surface_override_material(0, dm)
+				mi.set_surface_override_material(si, HULL.damage_material(src, frame, mouths, s.hull.L, s.get("faction") == "chorus"))
 				continue
 			var surface: ShaderMaterial = s.damage_surface(fx, mi, si, src)
 			HULL.set_damage_pose(surface, frame, mouths)
@@ -4765,12 +4664,6 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 				HULL.set_wear(surface, float(s.hull_wear), wear_p)   # issue 1235: wear as HP falls
 			if mi.get_surface_override_material(si) != surface:
 				mi.set_surface_override_material(si, surface)
-			var cmi = split_nodes.get(si)
-			if is_instance_valid(cmi):
-				var child_mi := cmi as MeshInstance3D
-				if child_mi.get_surface_override_material(0) != surface:
-					child_mi.set_surface_override_material(0, surface)
-				s.track_damage_mesh(child_mi)
 			s._damage_surfaces_assigned = true
 			has_damage = true
 		if has_damage:
@@ -4778,76 +4671,6 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		if mi.has_meta("fx_inside"):
 			mi.material_overlay = null
 			mi.remove_meta("fx_inside")
-
-
-static func _sync_split_surfs(s, mi: MeshInstance3D, per_si: Dictionary) -> void:
-	if per_si.is_empty():
-		_clear_split_surfs(s, mi)
-		return
-	var nodes: Dictionary = mi.get_meta("fx_split_surfs", {}) if mi.has_meta("fx_split_surfs") else {}
-	for old_si in nodes.keys():
-		if not per_si.has(old_si):
-			var old_mi = nodes[old_si]
-			nodes.erase(old_si)
-			_free_split_child(s, old_mi)
-	for si in per_si:
-		var split_am: ArrayMesh = per_si[si] as ArrayMesh
-		var child = nodes.get(si)
-		if not is_instance_valid(child):
-			var cmi := MeshInstance3D.new()
-			cmi.name = "fx_surf_%d" % int(si)
-			cmi.transform = Transform3D.IDENTITY
-			cmi.layers = mi.layers
-			cmi.cast_shadow = mi.cast_shadow
-			cmi.lod_bias = mi.lod_bias
-			cmi.gi_mode = mi.gi_mode
-			cmi.extra_cull_margin = mi.extra_cull_margin
-			cmi.mesh = split_am
-			mi.add_child(cmi)
-			nodes[si] = cmi
-		else:
-			var cmi := child as MeshInstance3D
-			if cmi.mesh != split_am:
-				cmi.mesh = split_am
-			cmi.layers = mi.layers
-			cmi.cast_shadow = mi.cast_shadow
-			cmi.lod_bias = mi.lod_bias
-			cmi.gi_mode = mi.gi_mode
-			cmi.extra_cull_margin = mi.extra_cull_margin
-	mi.set_meta("fx_split_surfs", nodes)
-
-
-static func _free_split_child(s, child) -> void:
-	if not is_instance_valid(child):
-		return
-	var cmi := child as MeshInstance3D
-	if cmi != null:
-		if cmi.mesh != null and cmi.get_surface_override_material_count() > 0:
-			cmi.set_surface_override_material(0, null)
-		cmi.material_override = null
-		cmi.mesh = null
-		if s != null and s._damage_meshes is Dictionary:
-			s._damage_meshes.erase(cmi.get_instance_id())
-		if cmi.get_parent() != null:
-			cmi.get_parent().remove_child(cmi)
-		cmi.queue_free()
-
-
-static func _clear_split_surfs(s, mi: MeshInstance3D) -> void:
-	if not is_instance_valid(mi) or not mi.has_meta("fx_split_surfs"):
-		return
-	var nodes: Dictionary = mi.get_meta("fx_split_surfs", {})
-	mi.remove_meta("fx_split_surfs")
-	for child in nodes.values():
-		_free_split_child(s, child)
-
-
-static func clear_all_split_surfs(s) -> void:
-	if s == null:
-		return
-	for m in s.meshes:
-		if is_instance_valid(m) and m is MeshInstance3D:
-			_clear_split_surfs(s, m as MeshInstance3D)
 
 
 # One V2 interior material per ship surface, kept on the mesh and re-posed on every rebuild.

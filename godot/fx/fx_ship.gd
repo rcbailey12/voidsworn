@@ -627,7 +627,6 @@ func teardown(fx) -> void:
 	_hide_attachments()
 	fx.discard_ship_cut(self)
 	BREACH.clear_nodes(self)
-	BREACH.clear_all_split_surfs(self)
 	for t in _trails:
 		if is_instance_valid(t["mi"]):
 			(t["mi"] as Node).queue_free()
@@ -3302,22 +3301,8 @@ func flush_damage(fx) -> void:
 	_dmg_surface_cache = work.surface_cache
 	_dmg_job["out"] = work.out
 	if work.out.has("resolved_map"):
-		var rmap: Dictionary = work.out["resolved_map"]
 		_dmg_job["ents"] = work.out["resolved_ents"]
-		for sec_i in 3:
-			var cur: Array = _ents[sec_i]
-			var upd: Array = []
-			var changed_sec := false
-			for e in cur:
-				if rmap.has(e):
-					changed_sec = true
-					var rep = rmap[e]
-					if rep != null:
-						upd.append(rep)
-				else:
-					upd.append(e)
-			if changed_sec:
-				_ents[sec_i] = upd
+		_apply_resolved_ents(work.out["resolved_map"] as Dictionary)
 	if dead:
 		# The death tell already owns the rendered hull. Hand off the final geometry without changing its mesh or effects.
 		_dmg_death_out = work.out
@@ -3444,18 +3429,79 @@ func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
 		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
 
 
+func _apply_resolved_ents(rmap: Dictionary) -> void:
+	for sec_i in 3:
+		var cur: Array = _ents[sec_i]
+		var upd: Array = []
+		var changed_sec := false
+		for e in cur:
+			if rmap.has(e):
+				changed_sec = true
+				var rep = rmap[e]
+				if rep != null:
+					upd.append(rep)
+			else:
+				upd.append(e)
+		if changed_sec:
+			_ents[sec_i] = upd
+
+
+func _resolve_pending_sections() -> void:
+	var all_ents: Array = []
+	var any_pending := false
+	for i in 3:
+		for e in _ents[i]:
+			all_ents.append(e)
+			if not (e as BREACH.Ent).pending_spec.is_empty():
+				any_pending = true
+	if not any_pending:
+		return
+	var resolved := BREACH._resolve_pending_ents(
+		{"hull": hull, "clear_feet": turret_feet(), "clear_doors": door_boxes(), "v2_on": BREACH.v2_on()}, all_ents)
+	if resolved.has("map"):
+		_apply_resolved_ents(resolved["map"] as Dictionary)
+
+
 func _try_v2_hole(fx, contact: Vector3, normal: Vector3, growth: float, mark_seed: float, w: int) -> bool:
 	if not BREACH.v2_on() or fx.compat or not hull.authored:
 		return false
 	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
 		return false
-	var all: Array = []
+	var confirmed_total := 0
+	var confirmed_sec := 0
+	var pending_total := 0
+	var pending_sec := 0
 	for i in 3:
-		all.append_array(_ents[i])
-	all.append_array(_marks)
-	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
+		for x in _ents[i]:
+			var e: BREACH.Ent = x
+			if e.has_cut() and e.v2 >= 0:
+				if e.pending_spec.is_empty():
+					confirmed_total += 1
+					if e.sec == sec:
+						confirmed_sec += 1
+				else:
+					pending_total += 1
+					if e.sec == sec:
+						pending_sec += 1
+	for x in _marks:
+		var e: BREACH.Ent = x
+		if e.has_cut() and e.v2 >= 0:
+			confirmed_total += 1
+			if e.sec == sec:
+				confirmed_sec += 1
+	if confirmed_total >= BREACH.V2_HOLES_SHIP or confirmed_sec >= BREACH.V2_HOLES_SEC:
 		return false
+	# Only resolve deferred placeholders when they could tip either cutout cap, so a weapon hit arriving during a
+	# pending rebuild is never dropped by planned holes that later fail footprint or turret/door clearance.
+	if confirmed_total + pending_total >= BREACH.V2_HOLES_SHIP or confirmed_sec + pending_sec >= BREACH.V2_HOLES_SEC:
+		_resolve_pending_sections()
+		var all: Array = []
+		for i in 3:
+			all.append_array(_ents[i])
+		all.append_array(_marks)
+		if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
+			return false
 	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(growth, 1.0)
 	if not _clear_spot(contact, R):
 		return false

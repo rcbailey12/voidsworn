@@ -17,7 +17,6 @@ const MIN_TRIS := 4096      # surfaces at least this dense use the stand-in (Pha
 const CACHE_MAX := 64       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
 const CUT_MAX := 8          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
 const LOD_CACHE_MAX := 256  # decoded surface LOD maps kept for the session (weak-ref keyed to source ArrayMesh)
-const UNTOUCHED_SURF_MAX := 128  # single-surface ArrayMeshes for untouched multi-surface hull slots (cleared in clear_static)
 const SOUP_MAX := 1500000   # lifted overlay vertices kept across every stand-in (about 36 MB), least recently used out
 
 # patch flags
@@ -34,10 +33,6 @@ static var _cache := {}
 static var _surface_boxes := {}     # immutable mesh ID and surface -> local AABB, no mesh references
 static var _surface_lods := {}      # [mesh ID, surface] -> [{float: PackedInt32Array}, WeakRef(mesh)]
 static var _surface_lod_order: Array = []
-static var _untouched_surfs := {}   # [mesh ID, surface, fmt] -> [ArrayMesh, WeakRef(mesh)]
-static var _untouched_surf_order: Array = []
-static var untouched_surf_uploads: int = 0
-static var untouched_surf_hits: int = 0
 static var _order: Array = []       # _cache keys, least recently used first
 static var _cut_cache := {}
 static var _cut_order: Array = []
@@ -79,8 +74,6 @@ static func clear_static() -> void:
 	_surface_boxes.clear()
 	_surface_lods.clear()
 	_surface_lod_order.clear()
-	_untouched_surfs.clear()
-	_untouched_surf_order.clear()
 	_order.clear()
 	_cut_cache.clear()
 	_cut_order.clear()
@@ -162,57 +155,6 @@ static func surface_lods(am: ArrayMesh, si: int) -> Dictionary:
 			_surface_lods.erase(old_key)
 	_mutex.unlock()
 	return lods
-
-
-# Session cache for single-surface untouched hull meshes (cleared in clear_static).
-# Callers in fx_breach.build_meshes construct the ArrayMesh on a miss and commit via put_untouched_surface.
-static func get_untouched_surface(src_mesh: Variant, si: int, fmt: int) -> Array:
-	var mesh_id: int = (src_mesh as Object).get_instance_id() if src_mesh is Object else 0
-	if mesh_id == 0:
-		return [null, 0]
-	var key: Array = [mesh_id, si, fmt]
-	_mutex.lock()
-	var generation := _gen
-	var got: Variant = _untouched_surfs.get(key)
-	if got is Array:
-		var got_arr: Array = got
-		var wr: WeakRef = got_arr[1] as WeakRef
-		if not is_same(wr, null) and not is_same(wr.get_ref(), null):
-			if _untouched_surf_order.is_empty() or _untouched_surf_order[_untouched_surf_order.size() - 1] != key:
-				_untouched_surf_order.erase(key)
-				_untouched_surf_order.append(key)
-			var hit: Variant = got_arr[0]
-			untouched_surf_hits += 1
-			_mutex.unlock()
-			return [hit, generation]
-	_mutex.unlock()
-	return [null, generation]
-
-
-static func put_untouched_surface(src_mesh: Variant, si: int, fmt: int, built: Variant, generation: int) -> Variant:
-	var mesh_id: int = (src_mesh as Object).get_instance_id() if src_mesh is Object else 0
-	if mesh_id == 0:
-		return built
-	var key: Array = [mesh_id, si, fmt]
-	_mutex.lock()
-	untouched_surf_uploads += 1
-	if generation == _gen:
-		var raced: Variant = _untouched_surfs.get(key)
-		if raced is Array:
-			var r_arr: Array = raced
-			var r_wr: WeakRef = r_arr[1] as WeakRef
-			if not is_same(r_wr, null) and not is_same(r_wr.get_ref(), null):
-				var r_hit: Variant = r_arr[0]
-				_mutex.unlock()
-				return r_hit
-		_untouched_surfs[key] = [built, weakref(src_mesh)]
-		_untouched_surf_order.erase(key)
-		_untouched_surf_order.append(key)
-		while _untouched_surf_order.size() > UNTOUCHED_SURF_MAX:
-			var old_key: Variant = _untouched_surf_order.pop_front()
-			_untouched_surfs.erase(old_key)
-	_mutex.unlock()
-	return built
 
 
 static func _decode_surface_lods(surf: Dictionary) -> Dictionary:

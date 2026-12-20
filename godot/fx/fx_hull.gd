@@ -553,10 +553,18 @@ static var v2_bind_count: int = 0
 static var plate_bind_count: int = 0
 
 
+static func _plate_tone_vec(wv: Dictionary) -> Vector3:
+	var iron := int(wv.get("kind", 0)) <= 2
+	var tone = wv.get("plate")
+	if iron and tone is Array and (tone as Array).size() >= 3:
+		return Vector3(float(tone[0]), float(tone[1]), float(tone[2]))
+	return Vector3.INF
+
+
 static func v2_cache_key(wv: Dictionary) -> Array:
 	if wv.is_empty():
 		return ["off"]
-	return [wv.hash(), float(LOOK.v2_of("tiles")), LOOK.MM_TRIAL.enabled()]
+	return [wv.hash(), _plate_tone_vec(wv), float(LOOK.v2_of("tiles")), LOOK.MM_TRIAL.enabled()]
 
 
 static func set_v2(mat: ShaderMaterial, wv: Dictionary, key: Array = []) -> void:
@@ -585,16 +593,20 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary, key: Array = []) -> void
 static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
 	if wv.is_empty():
 		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
-	var iron := int(wv.get("kind", 0)) <= 2   # the metal wound kinds, as the wound shader's own metalk test
-	var tone = wv.get("plate")
+	var tone_v := _plate_tone_vec(wv)
+	var has_tone := tone_v.is_finite()
 	var sid: int = mat.shader.get_instance_id() if mat.shader != null else 0
 	var tiles := float(LOOK.v2_of("tiles"))
 	var trial := LOOK.MM_TRIAL.enabled()
-	var plate_key := [sid, faction, iron, tone, tiles, trial]
+	var plate_key := [sid, faction, has_tone, tone_v, tiles, trial]
 	if mat.has_meta("fx_plate_key") and mat.get_meta("fx_plate_key") == plate_key:
 		return bool(mat.get_meta("fx_plate_on", false))
 	plate_bind_count += 1
-	if not iron or not tone is Array or (tone as Array).size() < 3:
+	# Cross-invalidate fx_v2_key whenever plate uniforms change so a subsequent set_v2() with an older cached profile
+	# cannot skip restoring plate_on / plate_tone.
+	if mat.has_meta("fx_v2_key"):
+		mat.remove_meta("fx_v2_key")
+	if not has_tone:
 		mat.set_shader_parameter("plate_on", false)
 		mat.set_meta("fx_plate_key", plate_key)
 		mat.set_meta("fx_plate_on", false)
@@ -606,7 +618,7 @@ static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}
 		mat.set_meta("fx_plate_on", false)
 		return false
 	mat.set_shader_parameter("plate_on", true)
-	mat.set_shader_parameter("plate_tone", Vector3(float(tone[0]), float(tone[1]), float(tone[2])))
+	mat.set_shader_parameter("plate_tone", tone_v)
 	mat.set_shader_parameter("plate_grain", maps[0])
 	mat.set_shader_parameter("plate_tiles", tiles)
 	# Issue 2966 r7: the exterior's own detail normal map carries the relief (no screen-derivative bump on the grain),

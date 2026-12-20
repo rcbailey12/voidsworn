@@ -1,7 +1,8 @@
 extends SceneTree
-## Issue 4201 (Wave 5 Phase 5E-C): verify zero-visual-risk breach launch offload, material bind caching,
-## breach worker speedup / LOD mask / packed edge keys / untouched multi-surface reuse, and dirty-gated
-## non-rig turret transforms + idle ship loops.
+## Issue 4201 (Wave 5 Phase 5E-C): verify zero-visual-risk breach launch offload, material bind caching
+## (including mutable plate tone and set_v2/bind_plate cross-invalidation), breach worker speedup / LOD mask /
+## packed edge keys / untouched surface LOD and vertex preservation, and dirty-gated non-rig turret transforms
+## + idle ship loops.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -35,7 +36,7 @@ func _run() -> void:
 	_check_turret_dirty_gate()
 	_check_idle_ship_loops()
 	_check_edge_keys_and_lods()
-	_check_multi_surface_reuse_and_parity()
+	_check_multi_surface_lods_and_parity()
 	PROXY.clear_session()
 	world.free()
 	print("phase5ec_perf_check: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -51,14 +52,23 @@ func _new_fx() -> FX:
 	return fx
 
 
-func _multi_surface_mesh(subdiv_main := 24, subdiv_h := 6, subdiv_d := 10) -> ArrayMesh:
+func _multi_surface_mesh(subdiv_main := 24, subdiv_h := 6, subdiv_d := 10, with_lods := false) -> ArrayMesh:
 	var am := ArrayMesh.new()
 	var main_box := BoxMesh.new()
 	main_box.size = Vector3(24, 5, 8)
 	main_box.subdivide_width = subdiv_main
 	main_box.subdivide_height = subdiv_h
 	main_box.subdivide_depth = subdiv_d
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, main_box.get_mesh_arrays())
+	var main_arr := main_box.get_mesh_arrays()
+	var main_lods := {}
+	if with_lods:
+		var idx0: PackedInt32Array = main_arr[Mesh.ARRAY_INDEX]
+		var nt0 := idx0.size() / 3
+		var l1 := PackedInt32Array()
+		for t in range(0, nt0, 2):
+			l1.append(idx0[t * 3]); l1.append(idx0[t * 3 + 1]); l1.append(idx0[t * 3 + 2])
+		main_lods[0.6] = l1
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, main_arr, [], main_lods)
 	var m0 := StandardMaterial3D.new()
 	m0.resource_name = "p5ec_main"
 	am.surface_set_material(0, m0)
@@ -71,7 +81,19 @@ func _multi_surface_mesh(subdiv_main := 24, subdiv_h := 6, subdiv_d := 10) -> Ar
 		var arr := far_box.get_mesh_arrays()
 		var off := Vector3(50.0 * float(si), 0.0, 0.0)
 		arr[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, off) * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var far_lods := {}
+		if with_lods:
+			var idxs: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			var nts := idxs.size() / 3
+			var fl1 := PackedInt32Array()
+			var fl2 := PackedInt32Array()
+			for t in range(0, nts, 2):
+				fl1.append(idxs[t * 3]); fl1.append(idxs[t * 3 + 1]); fl1.append(idxs[t * 3 + 2])
+			for t in range(0, nts, 4):
+				fl2.append(idxs[t * 3]); fl2.append(idxs[t * 3 + 1]); fl2.append(idxs[t * 3 + 2])
+			far_lods[0.5] = fl1
+			far_lods[1.5] = fl2
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], far_lods)
 		var ms := StandardMaterial3D.new()
 		ms.resource_name = "p5ec_far_%d" % si
 		am.surface_set_material(si, ms)
@@ -129,6 +151,39 @@ func _check_material_bind_cache() -> void:
 		"material cache: clearing wound profile rebinds once and sets fx_v2=-1")
 	HULL.set_v2(mat0, {})
 	_check(HULL.v2_bind_count == v1 + 2, "material cache: repeated empty profile hits cache")
+	# Round 2 regression (a): mutating a profile's plate Array in-place invalidates both set_v2 and bind_plate caches.
+	var wv_mut: Dictionary = BREACH.wound_of("sunward").duplicate(true)
+	wv_mut["plate"] = [0.111, 0.222, 0.333]
+	HULL.set_v2(mat0, wv_mut)
+	var v_mut0 := HULL.v2_bind_count
+	var p_mut0 := HULL.plate_bind_count
+	var tone_a: Vector3 = mat0.get_shader_parameter("plate_tone")
+	(wv_mut["plate"] as Array)[0] = 0.444
+	HULL.set_v2(mat0, wv_mut)
+	var tone_b: Vector3 = mat0.get_shader_parameter("plate_tone")
+	_check(HULL.v2_bind_count == v_mut0 + 1 and HULL.plate_bind_count == p_mut0 + 1
+			and tone_a.is_equal_approx(Vector3(0.111, 0.222, 0.333))
+			and tone_b.is_equal_approx(Vector3(0.444, 0.222, 0.333)),
+		"material cache: in-place plate Array mutation invalidates set_v2 and updates plate_tone")
+	(wv_mut["plate"] as Array)[1] = 0.555
+	var p_mut1 := HULL.plate_bind_count
+	HULL.bind_plate(mat0, "sunward", wv_mut)
+	var tone_c: Vector3 = mat0.get_shader_parameter("plate_tone")
+	_check(HULL.plate_bind_count == p_mut1 + 1 and tone_c.is_equal_approx(Vector3(0.444, 0.555, 0.333)),
+		"material cache: in-place plate Array mutation invalidates direct bind_plate and updates plate_tone")
+	# Round 2 regression (b): bind_plate with a non-iron faction (Glasswrights, plate_on=false) cross-invalidates
+	# fx_v2_key so a subsequent cached Sunward set_v2 restores plate_on=true and plate_tone cleanly.
+	HULL.set_v2(mat0, wv_sw)
+	var sw_tone: Vector3 = mat0.get_shader_parameter("plate_tone")
+	var sw_on_before := bool(mat0.get_shader_parameter("plate_on"))
+	var wv_gw := BREACH.wound_of("glasswrights")
+	HULL.bind_plate(mat0, "glasswrights", wv_gw)
+	var gw_on := bool(mat0.get_shader_parameter("plate_on"))
+	HULL.set_v2(mat0, wv_sw)
+	var sw_on_after := bool(mat0.get_shader_parameter("plate_on"))
+	var sw_tone_after: Vector3 = mat0.get_shader_parameter("plate_tone")
+	_check(sw_on_before and not gw_on and sw_on_after and sw_tone_after.is_equal_approx(sw_tone),
+		"material cache: Glasswright bind_plate cross-invalidates fx_v2_key so cached Sunward set_v2 restores plate_on")
 	fx.remove_ship("mat_cache")
 	(made[2] as Node).queue_free()
 	fx.release()
@@ -192,6 +247,102 @@ func _check_deferred_place_hole() -> void:
 	s_def.flush_damage(fx_def)
 	_check(fx_def.rng.state == rng_sync_apply and rng_deferred != 0,
 		"deferred place_hole: zero FX RNG drift between synchronous and deferred worker resolution")
+	# Round 2 regression: a weapon hit arriving during a pending deferred rebuild must not be dropped when
+	# planned holes later fail turret clearance, and must match post-rebuild weapon timing identically.
+	var hull_box := BoxMesh.new()
+	hull_box.size = Vector3(24, 5, 8)
+	hull_box.subdivide_width = 24
+	hull_box.subdivide_height = 6
+	hull_box.subdivide_depth = 10
+	var am_clean := ArrayMesh.new()
+	am_clean.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, hull_box.get_mesh_arrays())
+	am_clean.surface_set_material(0, StandardMaterial3D.new())
+	var fx_pend := _new_fx()
+	var fx_post := _new_fx()
+	var made_pend := _fixture_ship(fx_pend, "wp_twin", "sunward", am_clean)
+	var made_post := _fixture_ship(fx_post, "wp_twin", "sunward", am_clean)
+	var s_pend = made_pend[0]
+	var s_post = made_post[0]
+	for pair in [[s_pend, made_pend[2]], [s_post, made_post[2]]]:
+		var ship_obj = pair[0]
+		var body_node: Node3D = pair[1]
+		ship_obj._anchors["a1"] = {"p": Vector3(1.5, 2.5, 0.0), "n": Vector3.UP, "t": {}}
+		ship_obj._anchors["b1"] = {"p": Vector3(2.5, 2.5, 0.5), "n": Vector3.UP, "t": {}}
+		var tur := Node3D.new()
+		tur.position = Vector3(2.0, 3.0, 0.25)
+		var tmi := MeshInstance3D.new()
+		var tbm := BoxMesh.new()
+		tbm.size = Vector3(1.8, 1.0, 1.8)
+		tmi.mesh = tbm
+		tur.add_child(tmi)
+		body_node.add_child(tur)
+		ship_obj.hull.turrets.append({
+			"node": tur, "rest": tur.transform, "xf": tur.transform,
+			"segs": [], "full": true, "ymin": -180.0, "ymax": 180.0, "yaw": 0.0,
+		})
+		ship_obj._feet_done = false
+		ship_obj._feet = []
+	var sec_drop := {"hp": 70.0, "maxHp": 100.0, "sec": {
+		"eng": {"hp": 100.0, "max": 100.0, "broken": false},
+		"mid": {"hp": 10.0, "max": 100.0, "broken": true},
+		"prow": {"hp": 100.0, "max": 100.0, "broken": false},
+	}}
+	var clear_hit := Vector3(-3.0, 2.5, 0.0)
+	# Ship A: torpedo arrives while section 1's 2 planned holes are still pending on the worker.
+	s_pend.sync(fx_pend, sec_drop)
+	var queued_mid := 0
+	for e: BREACH.Ent in s_pend._ents[1]:
+		if not e.pending_spec.is_empty():
+			queued_mid += 1
+	s_pend.add_mark(fx_pend, "torp", 3, clear_hit, Vector3.UP, Vector3.DOWN, 40.0)
+	var drain_a := 0
+	while s_pend._dmg_task >= 0 and drain_a < 8:
+		s_pend.flush_damage(fx_pend)
+		drain_a += 1
+	# Ship B: flush section 1 rebuild first, then deliver the exact same torpedo hit.
+	s_post.sync(fx_post, sec_drop)
+	s_post.flush_damage(fx_post)
+	s_post.add_mark(fx_post, "torp", 3, clear_hit, Vector3.UP, Vector3.DOWN, 40.0)
+	var drain_b := 0
+	while s_post._dmg_task >= 0 and drain_b < 8:
+		s_post.flush_damage(fx_post)
+		drain_b += 1
+	var cuts_pend: Array = s_pend._marks.filter(func(e: BREACH.Ent) -> bool: return e.has_cut() and e.v2 >= 0)
+	var cuts_post: Array = s_post._marks.filter(func(e: BREACH.Ent) -> bool: return e.has_cut() and e.v2 >= 0)
+	var mouths_pend: Array = BREACH.open_mouths(s_pend)
+	var mouths_post: Array = BREACH.open_mouths(s_post)
+	var wp_same := queued_mid == 2 and cuts_pend.size() == 1 and cuts_post.size() == 1 \
+		and mouths_pend.size() == 1 and mouths_post.size() == 1 \
+		and BREACH.hole_key(cuts_pend[0]) == BREACH.hole_key(cuts_post[0]) \
+		and (cuts_pend[0] as BREACH.Ent).c.is_equal_approx((cuts_post[0] as BREACH.Ent).c)
+	_check(wp_same,
+		"deferred place_hole: weapon cut during pending rebuild survives failed-clearance planned holes identically (queued=%d, pend=%d, post=%d)" % [
+			queued_mid, cuts_pend.size(), cuts_post.size()])
+	# Also verify the clear-turret cap case: when both planned section-1 holes pass clearance, a weapon hit during
+	# pending rebuild still respects V2_HOLES_SEC (0 extra weapon cuts, identical to post-rebuild).
+	var fx_cap := _new_fx()
+	var made_cap := _fixture_ship(fx_cap, "wp_cap", "sunward", am_clean)
+	var s_cap = made_cap[0]
+	s_cap.sync(fx_cap, sec_drop)
+	s_cap.add_mark(fx_cap, "torp", 3, clear_hit, Vector3.UP, Vector3.DOWN, 40.0)
+	var drain_c := 0
+	while s_cap._dmg_task >= 0 and drain_c < 8:
+		s_cap.flush_damage(fx_cap)
+		drain_c += 1
+	var cap_mark_cuts: Array = s_cap._marks.filter(func(e: BREACH.Ent) -> bool: return e.has_cut() and e.v2 >= 0)
+	var cap_mouths: Array = BREACH.open_mouths(s_cap)
+	_check(cap_mark_cuts.size() == 0 and cap_mouths.size() == 2,
+		"deferred place_hole: clear planned holes still enforce V2_HOLES_SEC cap on pending weapon hit (marks=%d, mouths=%d)" % [
+			cap_mark_cuts.size(), cap_mouths.size()])
+	fx_pend.remove_ship("wp_twin")
+	fx_post.remove_ship("wp_twin")
+	fx_cap.remove_ship("wp_cap")
+	(made_pend[2] as Node).queue_free()
+	(made_post[2] as Node).queue_free()
+	(made_cap[2] as Node).queue_free()
+	fx_pend.release()
+	fx_post.release()
+	fx_cap.release()
 	fx_ref.remove_ship("defer_hole")
 	fx_def.remove_ship("defer_hole")
 	(made_ref[2] as Node).queue_free()
@@ -318,12 +469,16 @@ func _check_edge_keys_and_lods() -> void:
 		"LOD filter: 6-bit vertex outcode catches bridging triangle (verts all outside box) and keeps far triangle")
 
 
-func _check_multi_surface_reuse_and_parity() -> void:
+func _check_multi_surface_lods_and_parity() -> void:
 	_check(PROXY.MIN_TRIS == 4096, "PROXY.MIN_TRIS lowered to 4096 (%d)" % PROXY.MIN_TRIS)
 	PROXY.clear_session()
 	var fx := _new_fx()
-	# Medium-density mesh (~5,900 tris on surface 0: now >= 4096 so it uses PROXY.Stand!) + 2 untouched surfaces.
-	var am := _multi_surface_mesh(50, 8, 16)
+	# Medium-density mesh (~5,900 tris on surface 0: now >= 4096 so it uses PROXY.Stand!) + 2 untouched surfaces with LODs.
+	var am := _multi_surface_mesh(50, 8, 16, true)
+	var orig_v1 := am.surface_get_array_len(1)
+	var orig_v2 := am.surface_get_array_len(2)
+	var orig_lods1: Dictionary = PROXY.surface_lods(am, 1)
+	var orig_lods2: Dictionary = PROXY.surface_lods(am, 2)
 	var made1 := _fixture_ship(fx, "ms1", "glasswrights", am, Vector3.ZERO)
 	var s1 = made1[0]
 	var mi1: MeshInstance3D = made1[1]
@@ -340,44 +495,54 @@ func _check_multi_surface_reuse_and_parity() -> void:
 	var diff := CANON.diff(off_canon, on_canon)
 	_check(on_cache[0].has("stand") and diff.is_empty(),
 		"5k-tri surface uses PROXY.Stand and matches grid canonically %s" % str(diff))
+	_check(on_res["surfs"][0] != null and on_res["surfs"][1] == null and on_res["surfs"][2] == null,
+		"multi-surface worker skips cut/weld work on untouched surfaces 1 & 2")
 	PROXY.enabled_override = -1
-	# Apply multi-surface split: surface 0 rebuilt, surfaces 1 & 2 rendered via cached untouched 1-surface meshes.
-	var up0 := PROXY.untouched_surf_uploads
-	var hit0 := PROXY.untouched_surf_hits
+	# Apply breach: untouched surfaces stay directly in mi1.mesh with 100% of vertices and exact imported LODs (no fx_surf_* child split).
 	s1._ents[1] = [hole1]
 	s1._dmg_request(fx)
 	s1.flush_damage(fx)
-	var up1 := PROXY.untouched_surf_uploads
-	var split1: Dictionary = mi1.get_meta("fx_split_surfs", {}) if mi1.has_meta("fx_split_surfs") else {}
 	var rebuilt_mesh := mi1.mesh as ArrayMesh
-	_check(rebuilt_mesh != am and rebuilt_mesh.get_surface_count() == 3 and split1.size() == 2 and up1 - up0 == 2,
-		"multi-surface split: keeps 3 surface slots on mi.mesh, splits 2 untouched surfaces (uploads=%d)" % [up1 - up0])
-	_check(rebuilt_mesh.surface_get_array_len(1) == 1 and rebuilt_mesh.surface_get_array_len(2) == 1,
-		"multi-surface split: untouched slots in rebuilt ArrayMesh hold 1-vertex placeholders instead of full geometry")
+	var has_split_child := false
+	for ch in mi1.get_children():
+		if ch.name.begins_with("fx_surf_"):
+			has_split_child = true
+	_check(rebuilt_mesh != am and rebuilt_mesh.get_surface_count() == 3 and not has_split_child and not mi1.has_meta("fx_split_surfs"),
+		"multi-surface rebuild keeps all 3 surfaces directly on mi.mesh with 0 fx_surf_* child nodes")
+	_check(rebuilt_mesh.surface_get_array_len(1) == orig_v1 and rebuilt_mesh.surface_get_array_len(2) == orig_v2,
+		"multi-surface rebuild preserves 100%% of untouched surface vertices (v1=%d/%d, v2=%d/%d)" % [
+			rebuilt_mesh.surface_get_array_len(1), orig_v1, rebuilt_mesh.surface_get_array_len(2), orig_v2])
+	var reb_lods1: Dictionary = PROXY.surface_lods(rebuilt_mesh, 1)
+	var reb_lods2: Dictionary = PROXY.surface_lods(rebuilt_mesh, 2)
+	var lods_exact := reb_lods1.size() == 2 and reb_lods2.size() == 2
+	for k in orig_lods1:
+		var matched := false
+		for rk in reb_lods1:
+			if absf(float(rk) - float(k)) < 1e-4 and (reb_lods1[rk] as PackedInt32Array) == (orig_lods1[k] as PackedInt32Array):
+				matched = true
+		lods_exact = lods_exact and matched
+	for k in orig_lods2:
+		var matched := false
+		for rk in reb_lods2:
+			if absf(float(rk) - float(k)) < 1e-4 and (reb_lods2[rk] as PackedInt32Array) == (orig_lods2[k] as PackedInt32Array):
+				matched = true
+		lods_exact = lods_exact and matched
+	_check(lods_exact, "multi-surface rebuild preserves byte-identical imported LOD index buffers on untouched surfaces 1 & 2")
 	_check(s1.current_arrays(mi1, 0) == s1._dmg_drawn_surfs[0] and s1.current_arrays(mi1, 1) == s1._orig[1]["arrays"]
 			and s1.current_arrays(mi1, 2) == s1._orig[2]["arrays"],
-		"multi-surface split: current_arrays returns rebuilt surface 0 and original surfaces 1 & 2")
-	# Second hit on same ship + first hit on a second ship sharing the same ArrayMesh: 0 new untouched uploads!
-	var hole2 := BREACH.place_hole(s1.hull, Vector3(-6, 2.5, 0), Vector3.UP, s1.hull.L * 0.04, 7.7, "glasswrights")
-	hole2.sec = 0
-	s1._ents[0] = [hole2]
-	s1._dmg_request(fx)
-	s1.flush_damage(fx)
-	var made2 := _fixture_ship(fx, "ms2", "glasswrights", am, Vector3(0, 0, 40))
-	var s2 = made2[0]
-	s2._ents[1] = [hole1]
-	s2._dmg_request(fx)
-	s2.flush_damage(fx)
-	_check(PROXY.untouched_surf_uploads == up1 and PROXY.untouched_surf_hits >= hit0 + 4,
-		"multi-surface split: repeat rebuild and second ship hit untouched surface cache with 0 uploads (hits=%d)" % [PROXY.untouched_surf_hits - hit0])
-	# Full repair restores original mesh and removes split children cleanly.
+		"multi-surface rebuild: current_arrays returns rebuilt surface 0 and original surfaces 1 & 2")
+	# Verify DEATH._hulk / direct mesh reads see 100% of untouched surface vertices on the rebuilt ArrayMesh.
+	var orig_s1_tris := (am.surface_get_arrays(1)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	var orig_s2_tris := (am.surface_get_arrays(2)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	var reb_s1_tris := (rebuilt_mesh.surface_get_arrays(1)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	var reb_s2_tris := (rebuilt_mesh.surface_get_arrays(2)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	_check(reb_s1_tris == orig_s1_tris and reb_s2_tris == orig_s2_tris,
+		"multi-surface rebuild: direct mesh readback keeps 100% of untouched triangles for DEATH._hulk")
+	# Full repair restores original mesh cleanly.
 	s1._ents = [[], [], []]
 	s1._dmg_request(fx)
 	s1.flush_damage(fx)
-	_check(mi1.mesh == am and not mi1.has_meta("fx_split_surfs"),
-		"multi-surface split: full repair restores original ArrayMesh and clears split children")
+	_check(mi1.mesh == am, "multi-surface rebuild: full repair restores original ArrayMesh")
 	fx.remove_ship("ms1")
-	fx.remove_ship("ms2")
 	(made1[2] as Node).queue_free()
-	(made2[2] as Node).queue_free()
 	fx.release()
