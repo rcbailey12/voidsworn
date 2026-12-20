@@ -33,10 +33,12 @@ class QuickBattle extends SimBattle:
 
 
 # A campaign that slips STRAY credits into the first purse change of every kind of action, and into the first of each
-# reward step, which can pay nothing.
+# reward step, which can pay nothing. With `refund` it hands the whole charge back instead, the first time each kind of
+# action costs money. `slipped` lists what it did as [action, amount].
 class Crooked extends Campaign:
 	const STRAY := 5.0
 	const REWARD_STEPS := ["rewardNext", "takeSalvage", "fitWreckRefit", "takeBoon", "takeMod", "takeRelic"]
+	var refund := false
 	var slipped := []
 
 	func act(name: String, arg = "") -> void:
@@ -52,10 +54,13 @@ class Crooked extends Campaign:
 		_slip("battle", run, before)
 
 	func _slip(name: String, run, before: float) -> void:
-		if run == null or not is_same(run, RUN) or slipped.has(name) or (hullFunds() == before and name not in REWARD_STEPS):
+		if run == null or not is_same(run, RUN) or slipped.any(func(slip): return slip[0] == name):
 			return
-		slipped.append(name)
-		run[hullKey()] += STRAY
+		var amount := before - hullFunds() if refund else STRAY
+		if amount <= 0.0 or (not refund and hullFunds() == before and name not in REWARD_STEPS):
+			return
+		slipped.append([name, amount])
+		run[hullKey()] += amount
 
 
 class Capture extends Logger:
@@ -86,6 +91,7 @@ func _initialize() -> void:
 		_check_ledgers()
 		_check_tampering()
 		_check_reward_steps()
+		_check_refunds()
 		_check_every_action()
 		_check_cohorts_and_logs()
 	print("economy ledger: PASS" if failures == 0 else "economy ledger: FAIL (%d)" % failures)
@@ -239,7 +245,7 @@ func _reward_step(offered: int, stray: float) -> Dictionary:
 	var honest := campaign
 	campaign = Crooked.new()
 	campaign.load_tables()
-	campaign.slipped = [] if stray != 0.0 else ["rewardNext"]
+	campaign.slipped = [] if stray != 0.0 else [["rewardNext", 0.0]]
 	var run := _start("vex", "sunward")
 	var node: Dictionary = run.map.cols[0][0]
 	node.rw = {"k": "boon", "p": run.patrons[0]}
@@ -263,26 +269,76 @@ func _check_reward_steps() -> void:
 				case[0], case[1], book.sectors["1"].income.other, found])
 
 
-# Whole campaigns with stray money behind every kind of action. Each slip must come out by name and to the credit.
+# One yard purchase or reroll, paid for, refunded in full or refused. The goods arrive in the first two.
+func _purchase(action: String, outcome: String) -> Dictionary:
+	var honest := campaign
+	campaign = Crooked.new()
+	campaign.load_tables()
+	campaign.refund = outcome == "refunded"
+	campaign.slipped = [] if campaign.refund else [[action, 0.0]]
+	var run := _start("vex", "sunward")
+	run.credits = 0.0 if outcome == "refused" else 1000.0
+	run.cpCap = 40.0
+	var arg := "0"
+	if action == "boonReroll":
+		run.reward = {"kind": "battle", "rw": {"k": "boon", "p": run.patrons[0]}, "stage": "pick", "boonOffer": null}
+		campaign.boonStep(run.patrons[0], 0)
+		arg = run.patrons[0] + ":0"
+	else:
+		var node := {"id": "refund_test", "type": "shipyard", "stock": {"hulls": ["warden"], "mods": ["prow"], "sold": [], "cap": []}}
+		campaign.shipyardScreen(node)
+		if action == "buyHull": arg = "warden"
+	var goods := func(): return [run.fleet.size(), run.inventory.size(), int(campaign.z0(run.get("boonRerolls")))]
+	var before: Array = goods.call()
+	var ledger := SimRun.Ledger.new(campaign)
+	ledger.act(action, arg)
+	ledger.close()
+	var result := {"book": ledger.book, "arrived": goods.call() != before, "slipped": campaign.slipped}
+	campaign = honest
+	return result
+
+
+func _check_refunds() -> void:
+	for case in [["buyHull", "new_ships"], ["buyMod", "upgrades"], ["boonReroll", "rerolls"]]:
+		var paid := _purchase(case[0], "paid")
+		var price: float = paid.book.start - paid.book.end
+		_check(paid.arrived and price > 0.0 and paid.book.sectors["1"].spend[case[1]] == price and SimRun.Ledger.gap(paid.book) == 0.0,
+			"%s at %d balances" % [case[0], price])
+		var back := _purchase(case[0], "refunded")
+		var found: Array = back.book.unexplained.map(func(entry): return [entry.action, entry.amount])
+		_check(back.arrived and back.book.start == back.book.end and back.book.sectors["1"].spend[case[1]] == price
+			and found == [[case[0], price]] and SimRun.Ledger.gap(back.book) >= price,
+			"%s with the whole %d handed back still books the price and reports %s" % [case[0], price, found])
+		var refused := _purchase(case[0], "refused")
+		_check(not refused.arrived and SimRun.Ledger.gap(refused.book) == 0.0 and refused.book.sectors["1"].spend[case[1]] == 0.0,
+			"%s the fleet cannot pay for books nothing" % case[0])
+
+
+# Whole campaigns with money slipped in behind every kind of action. Each slip must come out by name and to the credit.
 func _check_every_action() -> void:
+	# rewardNext is staged on its own above: these battles always leave a wreck, so takeSalvage opens the offer instead.
+	_check_slips(false, ["battle", "takeSalvage", "takeBoon", "takeMod", "takeRelic", "boonReroll", "eventChoice", "factionVerb",
+		"repairStop", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy", "sellConfirm"])
+	_check_slips(true, ["boonReroll", "eventChoice", "factionVerb", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy"])
+
+
+func _check_slips(refund: bool, kinds: Array) -> void:
 	var honest := campaign
 	var caught := {}
+	var what := "refund" if refund else "stray sum"
 	for case in [["hullbreakers", "gambler"], ["hullbreakers", "shark"], ["eclipse", "baseline"], ["chorus", "baseline"]]:
 		var crooked := Crooked.new()
 		crooked.load_tables()
+		crooked.refund = refund
 		campaign = crooked
 		var row := _play(case[0], case[1], 1)
-		var found: Array = row.economy.unexplained.map(func(entry): return entry.action)
-		_check(found == crooked.slipped and row.economy.unexplained.all(func(entry): return entry.amount == Crooked.STRAY),
-			"%s %s: all %d slips are named and none is absorbed %s" % [case[0], case[1], crooked.slipped.size(),
-				"" if found == crooked.slipped else str([crooked.slipped, row.economy.unexplained])])
-		for action in found: caught[action] = true
+		var found: Array = row.economy.unexplained.map(func(entry): return [entry.action, entry.amount])
+		_check(found == crooked.slipped, "%s %s: every %s is named, all %d of them %s" % [case[0], case[1], what,
+			crooked.slipped.size(), "" if found == crooked.slipped else str([crooked.slipped, found])])
+		for slip in found: caught[slip[0]] = true
 	campaign = honest
-	# rewardNext is staged on its own above: these battles always leave a wreck, so takeSalvage opens the offer instead.
-	var kinds := ["battle", "takeSalvage", "takeBoon", "takeMod", "takeRelic", "boonReroll", "eventChoice", "factionVerb",
-		"repairStop", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy", "sellConfirm"]
 	var missed := kinds.filter(func(action): return not caught.has(action))
-	_check(missed.is_empty(), "stray money is tried behind every kind of action that pays or charges (missing %s)" % [missed])
+	_check(missed.is_empty(), "a %s is tried behind every kind of action that can hide one (missing %s)" % [what, missed])
 
 
 func _grid(arm: String, cohort: String) -> PackedStringArray:

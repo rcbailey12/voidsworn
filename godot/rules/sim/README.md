@@ -103,7 +103,8 @@ The story choice uses the event scorer. The bot declines the optional Chorus cor
 
 Each `RUN` record carries an `economy` object. It books every change to the run's one purse (`currency` is credits, or
 biomass for the Chorus) by sector and source. `start + income - spend` equals `end` exactly in each sector and for the
-whole run. Every amount comes from the price or payout the campaign states, never from what the purse moved by. Any
+whole run. Every amount comes from the price or payout the campaign states, never from what the purse moved by. A
+price is booked once the purchase shows in the fleet, stock or counters, even if the purse did not move. Any
 difference is listed under `unexplained` with its action, and the run then fails with exit code 1 after
 `RUNS_COMPLETE`. `compare_trials.js` refuses such a log too.
 

@@ -42,7 +42,7 @@ class Ledger:
 		_open_sector()
 
 	func act(action: String, arg = "") -> void:
-		var was := _look()
+		var was := _look(action)
 		var quote := _quote(action, str(arg))
 		campaign.act(action, arg)
 		_settle(action, was, quote)
@@ -104,10 +104,25 @@ class Ledger:
 		for id in SPEND: page.spend[id] = 0.0
 		book.sectors[str(int(run.sector))] = page
 
-	func _look() -> Dictionary:
-		return {"purse": _purse(), "held": _hunter_held(), "lost": int(campaign.z0(run.stats.get("lost"))),
+	func _look(action := "") -> Dictionary:
+		return {"mark": _mark(action), "purse": _purse(), "held": _hunter_held(), "lost": int(campaign.z0(run.stats.get("lost"))),
 			"uids": run.fleet.map(func(ship): return ship.uid), "toasts": campaign.toasts.size(),
 			"sector": int(run.sector)}
+
+	# The state an action that charges money changes when it goes through. The purse is left out on purpose: a refused purchase
+	# and a refunded one leave it the same.
+	func _mark(action: String) -> Variant:
+		var stock = campaign.yard_node.get("stock") if campaign.yard_node is Dictionary else null
+		match action:
+			"buyHull", "restoreCore": return run.fleet.map(func(ship): return ship.uid)
+			"repair", "repairAll": return run.fleet.map(func(ship): return float(ship.hp))
+			"upgradeMk": return run.fleet.map(func(ship): return int(ship.mk))
+			"buyMod": return stock.sold.size()
+			"lateBuy": return [stock.late.bought.size(), campaign.jt(stock.late.cp)]
+			"boonReroll": return int(campaign.z0(run.get("boonRerolls")))
+			"factionVerb": return int(campaign.z0(run.get("verbUsed")))
+			"eventChoice": return campaign.modal_d != null and campaign.modal_d.kind == "event_result"
+		return null
 
 	# What Hunters have taken in raids and not yet given back.
 	func _hunter_held() -> float:
@@ -176,8 +191,9 @@ class Ledger:
 		var raided: float = _hunter_held() - was.held
 		var rows := [["spend", "other", maxf(0.0, raided)], ["income", "other", maxf(0.0, -raided)]]
 		rows.append_array(_announced(action, was, quote))
-		# A stated payout must arrive. A stated price may not: the campaign can refuse a purchase, or open a fight or picker first.
-		if left != _total(rows) or (not quote.is_empty() and quote[0][0] == "income"):
+		# A stated payout must arrive. A price is owed once the action goes through: the campaign can refuse a purchase, or open a
+		# fight or a picker first.
+		if not quote.is_empty() and (quote[0][0] == "income" or _mark(action) != was.mark):
 			rows.append_array(quote)
 		for row in rows:
 			page[row[0]][row[1]] += row[2]
