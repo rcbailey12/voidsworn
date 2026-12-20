@@ -13,7 +13,7 @@ extends RefCounted
 
 const LEAF := 64            # triangles per patch
 const GROUP := 32           # patches per group
-const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
+const MIN_TRIS := 4096      # surfaces at least this dense use the stand-in (Phase 5E-C: lowered from 20000)
 const CACHE_MAX := 64       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
 const CUT_MAX := 8          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
 const LOD_CACHE_MAX := 256  # decoded surface LOD maps kept for the session (weak-ref keyed to source ArrayMesh)
@@ -478,29 +478,64 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 	if nt == 0:
 		return st
 	var spread := _morton_table()
+	var nv := P.size()
+	var has_n := N.size() == nv
+	var NR := PackedVector3Array()
+	if has_n:
+		NR.resize(nv)
 	var lo := P[0]
 	var hi := P[0]
-	for p: Vector3 in P:
-		lo = lo.min(p)
-		hi = hi.max(p)
-	var span := (hi - lo).max(Vector3.ONE * 1e-6)
-	st.span = span.length()
 	var rmax2 := 0.0
 	if xf == Transform3D.IDENTITY:
-		for p: Vector3 in P:
-			rmax2 = maxf(rmax2, p.length_squared())
+		if has_n:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, p.length_squared())
+				NR[i] = (nb * N[i]).normalized()
+		else:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, p.length_squared())
 	else:
 		var inv := xf.affine_inverse()
-		for p: Vector3 in P:
-			rmax2 = maxf(rmax2, (inv * p).length_squared())
+		if has_n:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, (inv * p).length_squared())
+				NR[i] = (nb * N[i]).normalized()
+		else:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, (inv * p).length_squared())
+	var span := (hi - lo).max(Vector3.ONE * 1e-6)
+	st.span = span.length()
 	st.rmax = sqrt(rmax2)
 	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
+	var lox := lo.x
+	var loy := lo.y
+	var loz := lo.z
+	var scx := sc.x
+	var scy := sc.y
+	var scz := sc.z
 	var codes := PackedInt64Array()
 	codes.resize(nt)
 	for t in nt:
-		var c := (P[idx[t * 3]] + P[idx[t * 3 + 1]] + P[idx[t * 3 + 2]]) * (1.0 / 3.0)
-		var q := (c - lo) * sc
-		var mcode: int = spread[clampi(int(q.x), 0, 1023)] | (spread[clampi(int(q.y), 0, 1023)] << 1) | (spread[clampi(int(q.z), 0, 1023)] << 2)
+		var t3 := t * 3
+		var a := P[idx[t3]]
+		var b := P[idx[t3 + 1]]
+		var c := P[idx[t3 + 2]]
+		var qx := clampi(int(((a.x + b.x + c.x) * (1.0 / 3.0) - lox) * scx), 0, 1023)
+		var qy := clampi(int(((a.y + b.y + c.y) * (1.0 / 3.0) - loy) * scy), 0, 1023)
+		var qz := clampi(int(((a.z + b.z + c.z) * (1.0 / 3.0) - loz) * scz), 0, 1023)
+		var mcode: int = spread[qx] | (spread[qy] << 1) | (spread[qz] << 2)
 		codes[t] = (mcode << 32) | t
 	codes.sort()
 	var order := PackedInt32Array()
@@ -508,13 +543,6 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 	for i in nt:
 		order[i] = int(codes[i] & 0xFFFFFFFF)
 	st.order = order
-	# per vertex normal in the ship's frame, as the wound pass computes it (summed per triangle for the overlay gate)
-	var has_n := N.size() == P.size()
-	var NR := PackedVector3Array()
-	if has_n:
-		NR.resize(N.size())
-		for i in N.size():
-			NR[i] = (nb * N[i]).normalized()
 	var nleaf := (nt + LEAF - 1) / LEAF
 	st.nleaf = nleaf
 	st.leaf_cen.resize(nleaf)

@@ -549,16 +549,42 @@ static func set_wear(mat: ShaderMaterial, wear: float, patches: Array) -> void:
 
 
 # R416 (issue 1741): the faction's Wounds V2 profile on a hull damage surface; an empty profile turns it off.
-static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
+static var v2_bind_count: int = 0
+static var plate_bind_count: int = 0
+
+
+static func _plate_tone_vec(wv: Dictionary) -> Vector3:
+	var iron := int(wv.get("kind", 0)) <= 2
+	var tone = wv.get("plate")
+	if iron and tone is Array and (tone as Array).size() >= 3:
+		return Vector3(float(tone[0]), float(tone[1]), float(tone[2]))
+	return Vector3.INF
+
+
+static func v2_cache_key(wv: Dictionary) -> Array:
+	if wv.is_empty():
+		return ["off"]
+	return [wv.hash(), _plate_tone_vec(wv), float(LOOK.v2_of("tiles")), LOOK.MM_TRIAL.enabled()]
+
+
+static func set_v2(mat: ShaderMaterial, wv: Dictionary, key: Array = []) -> void:
+	var base_key: Array = key if not key.is_empty() else v2_cache_key(wv)
+	var sid: int = mat.shader.get_instance_id() if mat.shader != null else 0
+	var full_key: Array = [sid, base_key]
+	if mat.has_meta("fx_v2_key") and mat.get_meta("fx_v2_key") == full_key:
+		return
+	v2_bind_count += 1
 	if wv.is_empty():
 		mat.set_shader_parameter("fx_v2", -1)
 		mat.set_shader_parameter("fx_v2_soot", 1.0)
+		mat.set_meta("fx_v2_key", full_key)
 		return
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
 	RUPTURE.bind_interior(mat, wv.get("interior", {}))
 	if wv.has("faction"):
 		bind_plate(mat, String(wv["faction"]), wv)
+	mat.set_meta("fx_v2_key", full_key)
 
 
 # Issue 2966 r6: bind the hull finish (PLATE_FINISH) for a faction. Off, and unchanged, for a faction with no wound.plate.
@@ -567,25 +593,41 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
 	if wv.is_empty():
 		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
-	var iron := int(wv.get("kind", 0)) <= 2   # the metal wound kinds, as the wound shader's own metalk test
-	var tone = wv.get("plate")
-	if not iron or not tone is Array or (tone as Array).size() < 3:
+	var tone_v := _plate_tone_vec(wv)
+	var has_tone := tone_v.is_finite()
+	var sid: int = mat.shader.get_instance_id() if mat.shader != null else 0
+	var tiles := float(LOOK.v2_of("tiles"))
+	var trial := LOOK.MM_TRIAL.enabled()
+	var plate_key := [sid, faction, has_tone, tone_v, tiles, trial]
+	if mat.has_meta("fx_plate_key") and mat.get_meta("fx_plate_key") == plate_key:
+		return bool(mat.get_meta("fx_plate_on", false))
+	plate_bind_count += 1
+	# Cross-invalidate fx_v2_key whenever plate uniforms change so a subsequent set_v2() with an older cached profile
+	# cannot skip restoring plate_on / plate_tone.
+	if mat.has_meta("fx_v2_key"):
+		mat.remove_meta("fx_v2_key")
+	if not has_tone:
 		mat.set_shader_parameter("plate_on", false)
+		mat.set_meta("fx_plate_key", plate_key)
+		mat.set_meta("fx_plate_on", false)
 		return false
-	var look := load("res://render/look.gd")
-	var maps: Array = look.detail_maps(faction)
+	var maps: Array = LOOK.detail_maps(faction)
 	if maps.is_empty():
 		mat.set_shader_parameter("plate_on", false)
+		mat.set_meta("fx_plate_key", plate_key)
+		mat.set_meta("fx_plate_on", false)
 		return false
 	mat.set_shader_parameter("plate_on", true)
-	mat.set_shader_parameter("plate_tone", Vector3(float(tone[0]), float(tone[1]), float(tone[2])))
+	mat.set_shader_parameter("plate_tone", tone_v)
 	mat.set_shader_parameter("plate_grain", maps[0])
-	mat.set_shader_parameter("plate_tiles", float(look.v2_of("tiles")))
+	mat.set_shader_parameter("plate_tiles", tiles)
 	# Issue 2966 r7: the exterior's own detail normal map carries the relief (no screen-derivative bump on the grain),
 	# and the grain is divided by its own mean so the plate keeps the exterior's tone instead of a fixed 1.35 lift.
 	mat.set_shader_parameter("plate_normal", maps[1])
 	mat.set_shader_parameter("plate_has_normal", maps[1] != null)
 	mat.set_shader_parameter("plate_grain_mean", grain_mean(maps[0] as Texture2D, float(maps[2])))
+	mat.set_meta("fx_plate_key", plate_key)
+	mat.set_meta("fx_plate_on", true)
 	return true
 
 
@@ -4110,6 +4152,9 @@ func _turret_kick(tt: Dictionary, t: float) -> void:
 				nd.position = (part[1] as Vector3) + offset
 
 
+var turret_transform_writes: int = 0
+
+
 # Every frame (fx_ship.update): put each turret's node at its pose for the effect clock and drop finished segments.
 func turret_step(t: float) -> void:
 	turret_clock = t
@@ -4137,9 +4182,6 @@ func turret_step(t: float) -> void:
 				tt.erase("level_at")
 				tt.erase("level_from")
 		tt["yaw"] = y
-		var bs := Basis(Vector3.UP, deg_to_rad(y))
-		if droop != 0.0:
-			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
 		if tt.has("rig"):
 			var rig: Skeleton3D = tt["rig"]
 			var pose := wrapf(y, -180.0, 180.0) if bool(tt["full"]) else clampf(y, float(tt["ymin"]), float(tt["ymax"]))
@@ -4158,7 +4200,14 @@ func turret_step(t: float) -> void:
 				tt["applied_yaw"] = pose
 				tt["applied_pitch"] = pitch
 		else:
-			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+			if y != float(tt.get("applied_yaw", INF)) or droop != float(tt.get("applied_pitch", 0.0)):
+				var bs := Basis(Vector3.UP, deg_to_rad(y))
+				if droop != 0.0:
+					bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
+				(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+				tt["applied_yaw"] = y
+				tt["applied_pitch"] = droop
+				turret_transform_writes += 1
 		if tt.has("kicks"):
 			_turret_kick(tt, t)   # issue 1690 (Wave 1A): the barrel kick, on top of 1587's jam sag
 

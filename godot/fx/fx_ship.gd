@@ -37,6 +37,9 @@ const SCALE_K_MAX := 2.5
 
 var id = ""
 var root: Node3D
+var _view: SHIP_VIEW = null
+var _has_calm := false
+var _was_dead := false
 var hull_pivot: Node3D
 var last_displayed_contact_frame := Transform3D(Basis.IDENTITY, Vector3.INF)
 var meshes: Array = []
@@ -113,6 +116,9 @@ var _cap_seen := false       # the capability step has run once (its first run s
 var _gen_loud_at := -99.0    # when the generator's loud first crackle played
 var _trails: Array = []    # per nozzle: {mi, hist: Array of [pos, t, level], seed, r}
 var _trail_extra := 0.0    # issue 1581: extra age the trails carry (they age faster while the drive is cold under way)
+var _trails_has_hist := false
+var _trails_seeded := false
+var _trail_next_expire := -INF
 static var _ship_trail_code := ""
 var _last_pos = Vector3.INF
 var _moving = 0.0
@@ -315,6 +321,8 @@ static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: 
 func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	id = sid
 	root = r
+	_view = root as SHIP_VIEW
+	_has_calm = _view == null and ("calm" in root)
 	hull_pivot = root.get_node_or_null("hull_pivot") as Node3D
 	if "fx_clock" in root:
 		root.set("fx_clock", fx)
@@ -505,7 +513,11 @@ func _idle_refresh(fx) -> void:
 
 
 func _reduce_motion() -> bool:
-	return is_instance_valid(root) and root.get("calm") == true   # ShipView.calm (null on a bare stand-in root), set per view from the Reduce motion setting
+	if not is_instance_valid(root):
+		return false
+	if _view != null:
+		return _view.calm
+	return _has_calm and root.get("calm") == true   # ShipView.calm (null on a bare stand-in root), set per view from the Reduce motion setting
 
 
 func _idle_step(fx) -> void:
@@ -878,6 +890,9 @@ func break_trails_at_teleport() -> void:
 	for t in _trails:
 		t["hist"].clear()
 		(t["mi"] as MeshInstance3D).hide()
+	_trails_has_hist = false
+	_trails_seeded = false
+	_trail_next_expire = -INF
 	_last_pos = _motion_position()
 	_moving = 0.0
 	_was_moving = false
@@ -895,8 +910,12 @@ func update(fx, dt: float) -> void:
 	if gone or death_fx_done or not is_instance_valid(root):
 		return
 	if dead and has_meta("death_hidden"):
+		_was_dead = true
 		_update_hidden_death(fx)
 		return
+	if _was_dead and not dead:
+		_hide_placeholder_engines()
+	_was_dead = dead
 	_step_rift_pose(fx.now)
 	if not dead:
 		if not hull.turrets.is_empty():
@@ -913,7 +932,6 @@ func update(fx, dt: float) -> void:
 	_step_recoil_jets(dt)
 	_power_step(fx)
 	_status_step(fx)
-	_hide_placeholder_engines()
 	var pos := _motion_position()
 	var moved = pos.distance_to(_last_pos) if _last_pos != Vector3.INF else 0.0
 	_last_pos = pos
@@ -1161,11 +1179,18 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# Issue 3140 / build_d_check: parked non-Sunward hulls seed at most 1 invisible destination anchor sample
 		# (so Blink/warp restart works without a bridge) and never grow a visible 2-point parked trail.
 		parked_hold = true
+	if not active_burn and not _trails_has_hist:
+		return false
+	if parked_hold and _trails_seeded and _tclock < _trail_next_expire:
+		return false
 	var xfm := Transform3D.IDENTITY
 	if active_burn:
 		xfm = xf()
 		if flaring:   # the same pose fx_death._small_pose gives the dying hull
 			xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
+	var any_hist := false
+	var all_one := true
+	var min_t := INF
 	for ti in _trails.size():
 		var t: Dictionary = _trails[ti]
 		var hist: Array = t["hist"]
@@ -1190,6 +1215,11 @@ func _update_trails(fx, _moved: bool) -> bool:
 		while not hist.is_empty() and (hist.size() > TRAIL_PTS or _tclock - float(hist.back()[1]) >= TRAIL_LIFE):
 			hist.pop_back()
 			changed = true
+		if not hist.is_empty():
+			any_hist = true
+			min_t = minf(min_t, float(hist.back()[1]))
+		if hist.size() != 1:
+			all_one = false
 		var mi: MeshInstance3D = t["mi"]
 		mi.visible = hist.size() >= 2
 		if not mi.visible:
@@ -1213,6 +1243,9 @@ func _update_trails(fx, _moved: bool) -> bool:
 		if int(t["style"]) != style:
 			t["style"] = style
 			mat.set_shader_parameter("trail_style", float(style))
+	_trails_has_hist = any_hist
+	_trails_seeded = parked_hold and not visible_tail and all_one
+	_trail_next_expire = min_t + TRAIL_LIFE if any_hist else -INF
 	return visible_tail
 
 
@@ -3017,7 +3050,7 @@ func _t0(a: Dictionary, st: int, fx) -> float:
 
 
 # Homeworld / Armada grading: surface burns through stage 3, an open break only at stage 4.
-func _plan(fx, i: int, st: int) -> Array:
+func _plan(fx, i: int, st: int, defer_holes := false) -> Array:
 	var out: Array = []
 	if squadron or weight <= 0:
 		return out
@@ -3047,23 +3080,37 @@ func _plan(fx, i: int, st: int) -> Array:
 	# on a heavier ship (two per section at most). Older hollow hulls keep the stage 4 ladder below.
 	if BREACH.v2_on() and hull.authored and not fx.compat and st >= 2:
 		var R2: float = L * float(BREACH.V2_HOLE_L[clampi(st - 2, 0, 2)])
-		var e2 = BREACH.place_hole(hull, a.p, a.n, R2, sd, faction)
-		e2.t0 = _t0(a, st, fx)
-		e2.sec = i
-		if e2.has_cut() and not _clear_spot(e2.c, e2.R):
-			e2 = BREACH.crater(a.p, a.n, R2 * 0.6, R2 * 0.12, sd, BREACH.S_DENT)   # the footprint slid it under a turret or door
-			e2.v2 = BREACH.wound_of(faction).get("kind", 0)
+		if defer_holes:
+			var wv: Dictionary = BREACH.wound_of(faction)
+			var e2 = BREACH.pending_hole(a.p, a.n, R2, sd, faction, wv, false)
 			e2.t0 = _t0(a, st, fx)
 			e2.sec = i
-		out.append(e2)
-		if weight >= 2 and st >= 3:
-			var b2 = _anchor(i, "b")
-			if not b2.is_empty():
-				var eb2 = BREACH.place_hole(hull, b2.p, b2.n, R2 * 0.8, sd + 2.1, faction)
-				eb2.t0 = _t0(b2, st, fx)
-				eb2.sec = i
-				if not eb2.has_cut() or _clear_spot(eb2.c, eb2.R):
+			out.append(e2)
+			if weight >= 2 and st >= 3:
+				var b2 = _anchor(i, "b")
+				if not b2.is_empty():
+					var eb2 = BREACH.pending_hole(b2.p, b2.n, R2 * 0.8, sd + 2.1, faction, wv, true)
+					eb2.t0 = _t0(b2, st, fx)
+					eb2.sec = i
 					out.append(eb2)
+		else:
+			var e2 = BREACH.place_hole(hull, a.p, a.n, R2, sd, faction)
+			e2.t0 = _t0(a, st, fx)
+			e2.sec = i
+			if e2.has_cut() and not _clear_spot(e2.c, e2.R):
+				e2 = BREACH.crater(a.p, a.n, R2 * 0.6, R2 * 0.12, sd, BREACH.S_DENT)   # the footprint slid it under a turret or door
+				e2.v2 = BREACH.wound_of(faction).get("kind", 0)
+				e2.t0 = _t0(a, st, fx)
+				e2.sec = i
+			out.append(e2)
+			if weight >= 2 and st >= 3:
+				var b2 = _anchor(i, "b")
+				if not b2.is_empty():
+					var eb2 = BREACH.place_hole(hull, b2.p, b2.n, R2 * 0.8, sd + 2.1, faction)
+					eb2.t0 = _t0(b2, st, fx)
+					eb2.sec = i
+					if not eb2.has_cut() or _clear_spot(eb2.c, eb2.R):
+						out.append(eb2)
 		if scar == 4 and st < 4:
 			var patch2 = BREACH.surface(a.p, a.n, L * 0.07, sd, BREACH.S_PATCH)
 			patch2.t0 = _patch_time[i]
@@ -3179,7 +3226,13 @@ func _dmg_request(fx) -> void:
 		ents.append_array(_ents[i])
 	ents.append_array(_hunter_scars)
 	ents.append_array(visible_marks(fx))
-	ents = BREACH.cap_holes(ents)
+	var has_pending := false
+	for e in ents:
+		if not (e as BREACH.Ent).pending_spec.is_empty():
+			has_pending = true
+			break
+	if not has_pending:
+		ents = BREACH.cap_holes(ents)
 	if fx.compat:
 		var flat: Array = []
 		for e in ents:
@@ -3188,6 +3241,7 @@ func _dmg_request(fx) -> void:
 			copy.dir = e.dir; copy.hl = e.hl
 			flat.append(copy)
 		ents = flat
+		has_pending = false
 	# A pre-gathered hull has nothing to restore until the first actual rebuild.
 	if ents.is_empty() and (_orig.is_empty() or (_orig_prepared and damage_revision == 0)):
 		return
@@ -3206,6 +3260,10 @@ func _dmg_request(fx) -> void:
 	# Keep the result holder with the inputs so FX can retire both safely when a battle ends mid-rebuild.
 	var job := {"surfs": _orig, "ents": ents, "q": hull.L * 2e-4, "cell": hull.L / 16.0, "ovl": hull.L * 0.0006, "work": work, "hull": hull,
 		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": not dead and DisplayServer.get_name() != "headless"}
+	if has_pending:
+		job["clear_feet"] = turret_feet()
+		job["clear_doors"] = door_boxes()
+		job["v2_on"] = BREACH.v2_on()
 	damage_revision += 1
 	_dmg_job = job
 	_dmg_task = _submit_breach(work, job)
@@ -3242,6 +3300,9 @@ func flush_damage(fx) -> void:
 		return
 	_dmg_surface_cache = work.surface_cache
 	_dmg_job["out"] = work.out
+	if work.out.has("resolved_map"):
+		_dmg_job["ents"] = work.out["resolved_ents"]
+		_apply_resolved_ents(work.out["resolved_map"] as Dictionary)
 	if dead:
 		# The death tell already owns the rendered hull. Hand off the final geometry without changing its mesh or effects.
 		_dmg_death_out = work.out
@@ -3368,18 +3429,79 @@ func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
 		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
 
 
+func _apply_resolved_ents(rmap: Dictionary) -> void:
+	for sec_i in 3:
+		var cur: Array = _ents[sec_i]
+		var upd: Array = []
+		var changed_sec := false
+		for e in cur:
+			if rmap.has(e):
+				changed_sec = true
+				var rep = rmap[e]
+				if rep != null:
+					upd.append(rep)
+			else:
+				upd.append(e)
+		if changed_sec:
+			_ents[sec_i] = upd
+
+
+func _resolve_pending_sections() -> void:
+	var all_ents: Array = []
+	var any_pending := false
+	for i in 3:
+		for e in _ents[i]:
+			all_ents.append(e)
+			if not (e as BREACH.Ent).pending_spec.is_empty():
+				any_pending = true
+	if not any_pending:
+		return
+	var resolved := BREACH._resolve_pending_ents(
+		{"hull": hull, "clear_feet": turret_feet(), "clear_doors": door_boxes(), "v2_on": BREACH.v2_on()}, all_ents)
+	if resolved.has("map"):
+		_apply_resolved_ents(resolved["map"] as Dictionary)
+
+
 func _try_v2_hole(fx, contact: Vector3, normal: Vector3, growth: float, mark_seed: float, w: int) -> bool:
 	if not BREACH.v2_on() or fx.compat or not hull.authored:
 		return false
 	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
 		return false
-	var all: Array = []
+	var confirmed_total := 0
+	var confirmed_sec := 0
+	var pending_total := 0
+	var pending_sec := 0
 	for i in 3:
-		all.append_array(_ents[i])
-	all.append_array(_marks)
-	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
+		for x in _ents[i]:
+			var e: BREACH.Ent = x
+			if e.has_cut() and e.v2 >= 0:
+				if e.pending_spec.is_empty():
+					confirmed_total += 1
+					if e.sec == sec:
+						confirmed_sec += 1
+				else:
+					pending_total += 1
+					if e.sec == sec:
+						pending_sec += 1
+	for x in _marks:
+		var e: BREACH.Ent = x
+		if e.has_cut() and e.v2 >= 0:
+			confirmed_total += 1
+			if e.sec == sec:
+				confirmed_sec += 1
+	if confirmed_total >= BREACH.V2_HOLES_SHIP or confirmed_sec >= BREACH.V2_HOLES_SEC:
 		return false
+	# Only resolve deferred placeholders when they could tip either cutout cap, so a weapon hit arriving during a
+	# pending rebuild is never dropped by planned holes that later fail footprint or turret/door clearance.
+	if confirmed_total + pending_total >= BREACH.V2_HOLES_SHIP or confirmed_sec + pending_sec >= BREACH.V2_HOLES_SEC:
+		_resolve_pending_sections()
+		var all: Array = []
+		for i in 3:
+			all.append_array(_ents[i])
+		all.append_array(_marks)
+		if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
+			return false
 	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(growth, 1.0)
 	if not _clear_spot(contact, R):
 		return false
@@ -3576,7 +3698,7 @@ func wait_damage(fx, deadline: int) -> bool:
 func _build_section(fx, i: int, up: bool) -> void:
 	_clear_section(i)
 	var st: int = stage[i]
-	_ents[i] = _plan(fx, i, st)
+	_ents[i] = _plan(fx, i, st, true)
 	for e in _ents[i]: e.wound_kind = int(fac.get("wound_kind", 0))
 	if not up or st < 1 or fx.compat: return
 	if not DEATH.rupture_palette(self).is_empty(): return   # the contact already threw its own wet material
@@ -4230,6 +4352,9 @@ func _wound_step(fx) -> void:
 		return
 	if dead:
 		_write_flick(1.0)
+		return
+	if _jammed.is_empty() and _mount_dead.is_empty() and not gen_down and _power_dip == 0.0 \
+			and _power_shown == 1.0 and (squadron or (int(stage[1]) < 3 and int(stage[2]) < 3)):
 		return
 	for sec in _jammed:
 		var jm: Dictionary = _jammed[sec]
