@@ -103,7 +103,8 @@ The story choice uses the event scorer. The bot declines the optional Chorus cor
 
 Each `RUN` record carries an `economy` object. It books every change to the run's one purse (`currency` is credits, or
 biomass for the Chorus) by sector and source. `start + income - spend` equals `end` exactly in each sector and for the
-whole run. A change with no known source is listed under `unexplained`, and the run then fails with exit code 1 after
+whole run. Every amount comes from the price or payout the campaign states, never from what the purse moved by. Any
+difference is listed under `unexplained` with its action, and the run then fails with exit code 1 after
 `RUNS_COMPLETE`. `compare_trials.js` refuses such a log too.
 
 | `income` | What it holds |
@@ -129,7 +130,7 @@ whole run. A change with no known source is listed under `unexplained`, and the 
 
 - Any ship that joins the fleet makes good one loss, even a free one. The replacement line counts ships, not command
   points, so a frigate replaced by a cruiser books the whole cruiser price.
-- An event that takes a price and returns the same amount books nothing.
+- An event that takes a price and then returns it books both, under `events`.
 - Each sector also has `ships_lost`, `hunter` and `boss`. The last two are null if that fight never happened. Otherwise
   they hold the number of `fights` and the result of the `first`. A boss fight the Hunter joins counts as the boss, with
   `with_hunter` true.

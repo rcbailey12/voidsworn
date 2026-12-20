@@ -18,10 +18,10 @@ const COHORTS := ["fresh", "playtest_unlock"]
 class Ledger:
 	const INCOME := ["battle_pay", "map_spoils", "kill_biomass", "cullet", "salvage", "events", "other"]
 	const SPEND := ["replace_ships", "new_ships", "repair", "upgrades", "rerolls", "market", "events", "other"]
-	const BUYS := {"repair": "repair", "repairAll": "repair", "upgradeMk": "upgrades", "buyMod": "upgrades",
-		"lateBuy": "market", "boonReroll": "rerolls"}
-	# These steps can open a protocol offer too short to fill, which pays a flat sum.
-	const REWARD_STEPS := ["rewardNext", "takeSalvage", "fitWreckRefit", "takeBoon", "takeMod", "takeRelic"]
+	# The message boonStep writes when a protocol offer is too short to fill and it pays a flat sum instead.
+	const SHORT_OFFER := "(?:on offer: |left to offer\\. )\\+([\\d.]+) "
+	# Any sum an event or a faction verb says it pays. Money a Hunter takes is printed with a minus and is booked as a raid.
+	const PAYOUT := "(?<![-\\d.])([\\d.]+) (?:credits|biomass)"
 
 	var campaign: Campaign
 	var run: Dictionary
@@ -59,7 +59,7 @@ class Ledger:
 				if kind == "boss":
 					page.boss.with_hunter = campaign.jt(cfg.get("hunter"))
 			page[kind].fights += 1
-		_settle("battle", was, float(campaign.z0(cfg.get("winCred"))) if settled == "win" else 0.0, settled == "win")
+		_settle("battle", was, _battle_receipt(cfg) if settled == "win" else [])
 
 	## The purse and refit slots on entry to the last boss.
 	func enter_last_boss() -> void:
@@ -106,7 +106,8 @@ class Ledger:
 
 	func _look() -> Dictionary:
 		return {"purse": _purse(), "held": _hunter_held(), "lost": int(campaign.z0(run.stats.get("lost"))),
-			"uids": run.fleet.map(func(ship): return ship.uid), "owed": owed, "sector": int(run.sector)}
+			"uids": run.fleet.map(func(ship): return ship.uid), "toasts": campaign.toasts.size(),
+			"sector": int(run.sector)}
 
 	# What Hunters have taken in raids and not yet given back.
 	func _hunter_held() -> float:
@@ -115,58 +116,72 @@ class Ledger:
 			total += float(campaign.z0(hunter.get("loot")))
 		return total
 
-	# The price or payout the campaign states for an action that can move money both ways.
-	func _quote(action: String, arg: String) -> float:
+	# What the campaign says the action will cost or pay, before it runs: rows of [side, line, amount].
+	func _quote(action: String, arg: String) -> Array:
 		match action:
+			"repair", "repairAll":
+				return [["spend", "repair", _price(action, arg)]]
+			"upgradeMk":
+				return [["spend", "upgrades", _price(action, arg)]]
+			"buyMod":
+				return [["spend", "upgrades", _price(action, "", int(arg))]]
+			"buyHull":
+				return [["spend", "replace_ships" if owed > 0 else "new_ships", _price(action, arg)]]
+			"restoreCore":
+				return [["spend", "replace_ships", campaign.coreCost(run.cores[int(arg)])]]
+			"lateBuy":
+				for offer in campaign.lateShopOffers():
+					if offer.id == arg: return [["spend", "market", float(offer.cost)]]
+			"boonReroll":
+				return [["spend", "rerolls", campaign.boonRerollCost()]]
+			"sellConfirm":
+				return [["income", "other", campaign.sellValue(campaign._ship(arg))]]
+			"repairStop":
+				for option in campaign.modal_d.data.options:
+					if option.order == arg: return [["income", "other", float(option.credits)]]
 			"eventChoice":
-				var i := int(arg.get_slice(":", 0))
-				if campaign.cur_event is Dictionary and i >= 0 and i < campaign.cur_event.o.size():
-					return campaign.eventOptCost(campaign.cur_event.o[i])
+				return [["spend", "events", campaign.eventOptCost(campaign.cur_event.o[int(arg.get_slice(":", 0))])]]
 			"factionVerb":
 				var verb = campaign.verbFor()
 				if verb != null and not campaign.verbFree(verb) and verb.get("cost") is Dictionary:
-					return float(campaign.z0(verb.cost.get("cred")))
+					return [["spend", "other", float(campaign.z0(verb.cost.get("cred")))]]
 			"takeSalvage":
 				var wreck: Dictionary = campaign.W.wrecks[int(arg.get_slice(":", 0))]
 				var kind := arg.get_slice(":", 1)
 				if kind == "cred" or not campaign.jt(wreck["yield"].get(kind)) \
 						or (kind == "tow" and campaign.wreck_tow_over_cap(wreck)):
-					return float(wreck["yield"].cred)
-		return 0.0
+					return [["income", "salvage", float(wreck["yield"].cred)]]
+		return []
 
-	# Returns what is left of a change once `amount` has been booked.
-	func _earn(left: float, id: String, amount: float) -> float:
-		page.income[id] += amount
-		return left - amount
+	func _price(action: String, key: String, slot := -1) -> float:
+		return float(Campaign.PreviewOp.plan(campaign, action, key, slot).price)
 
-	func _pay(left: float, id: String, amount: float) -> float:
-		page.spend[id] += amount
-		return left + amount
+	# What the campaign said it paid while the action ran, in the messages it wrote.
+	func _announced(action: String, was: Dictionary, quote: Array) -> Array:
+		var messages: Array = campaign.toasts.slice(was.toasts)
+		var rows := [["income", "other", _printed(SHORT_OFFER, messages)]]
+		if action == "factionVerb":
+			rows.append(["income", "other", _printed(PAYOUT, messages)])
+		elif action == "eventChoice" and campaign.modal_d != null and campaign.modal_d.kind == "event_result":
+			var lines: Array = campaign.modal_d.data.lines
+			rows.append(["income", "events", _printed(PAYOUT, lines)])
+			if lines.any(func(line): return "returned." in line):
+				rows.append(["income", "events", quote[0][2]])   # no room for the ship, so its price comes back
+		return rows
 
-	func _settle(action: String, was: Dictionary, quote: float, won := false) -> void:
+	# Books the named amounts. Whatever they do not add up to is unexplained, however small and whatever the action.
+	func _settle(action: String, was: Dictionary, quote: Array) -> void:
 		var left: float = _purse() - was.purse
 		# Any step that moves the Hunter's clock can bring a raid, and beating him returns what he took.
 		var raided: float = _hunter_held() - was.held
-		if raided > 0.0: left = _pay(left, "other", raided)
-		elif raided < 0.0: left = _earn(left, "other", -raided)
-		if won:
-			left = _battle_receipt(left, quote)
-		if left != 0.0:
-			match action:
-				"buyHull", "restoreCore":
-					left = _pay(left, "replace_ships" if was.owed > 0 or action == "restoreCore" else "new_ships", maxf(0.0, -left))
-				"eventChoice", "factionVerb":
-					var id := "events" if action == "eventChoice" else "other"
-					if quote > 0.0: left = _pay(left, id, quote)
-					if left > 0.0: left = _earn(left, id, left)
-				"repairStop", "sellConfirm":
-					if left > 0.0: left = _earn(left, "other", left)
-				_:
-					if BUYS.has(action):
-						left = _pay(left, BUYS[action], maxf(0.0, -left))
-					elif action in REWARD_STEPS:
-						if quote > 0.0: left = _earn(left, "salvage", quote)
-						if left > 0.0: left = _earn(left, "other", left)
+		var rows := [["spend", "other", maxf(0.0, raided)], ["income", "other", maxf(0.0, -raided)]]
+		rows.append_array(_announced(action, was, quote))
+		# A stated payout must arrive. A stated price may not: the campaign can refuse a purchase, or open a fight or picker first.
+		if left != _total(rows) or (not quote.is_empty() and quote[0][0] == "income"):
+			rows.append_array(quote)
+		for row in rows:
+			page[row[0]][row[1]] += row[2]
+		left -= _total(rows)
 		if left != 0.0:
 			book.unexplained.append({"action": action, "sector": was.sector, "amount": left})
 		var lost: int = int(campaign.z0(run.stats.get("lost"))) - was.lost
@@ -177,23 +192,34 @@ class Ledger:
 		if int(run.sector) != was.sector:
 			_open_sector()
 
-	func _battle_receipt(left: float, vault: float) -> float:
+	static func _total(rows: Array) -> float:
+		var total := 0.0
+		for row in rows:
+			total += row[2] if row[0] == "income" else -row[2]
+		return total
+
+	func _battle_receipt(cfg: Dictionary) -> Array:
 		var reward = run.get("reward")
 		var receipt = reward.get("victory") if reward is Dictionary else null
 		if not receipt is Dictionary:
-			return left   # the last boss pays no money
-		left = _earn(left, "battle_pay", float(receipt.credits))
-		if receipt.econ.has("bio"): left = _earn(left, "kill_biomass", float(receipt.econ.bio) - float(receipt.credits))
-		if receipt.econ.has("cullet"): left = _earn(left, "cullet", float(receipt.econ.cullet))
-		left = _earn(left, "events", vault)
-		left = _earn(left, "map_spoils", _printed("(?:^|\\. )Spoils: \\+([\\d.]+) ", receipt.extra))
-		left = _earn(left, "salvage", _printed("Wreck scrap: \\+([\\d.]+) ", receipt.extra))
-		return _earn(left, "salvage", _printed("\\+([\\d.]+) ", str(receipt.get("salvage", ""))))
+			return []   # the last boss pays no money
+		var pay := float(receipt.credits)
+		return [["income", "battle_pay", pay],
+			["income", "kill_biomass", float(receipt.econ.get("bio", pay)) - pay],
+			["income", "cullet", float(receipt.econ.get("cullet", 0.0))],
+			["income", "events", float(campaign.z0(cfg.get("winCred")))],
+			["income", "map_spoils", _printed("(?:^|\\. )Spoils: \\+([\\d.]+) ", [receipt.extra])],
+			["income", "salvage", _printed("Wreck scrap: \\+([\\d.]+) ", [receipt.extra])],
+			["income", "salvage", _printed("\\+([\\d.]+) ", [receipt.get("salvage", "")])]]
 
-	# Two payouts reach the receipt only as text. If the wording changes, the amount turns up as unexplained.
-	static func _printed(pattern: String, line: String) -> float:
-		var found := RegEx.create_from_string(pattern).search(line)
-		return float(found.get_string(1)) if found != null else 0.0
+	# Some payouts are stated only in text. If the wording changes, the amount turns up as unexplained.
+	static func _printed(pattern: String, lines: Array) -> float:
+		var total := 0.0
+		var search := RegEx.create_from_string(pattern)
+		for line in lines:
+			for found in search.search_all(str(line)):
+				total += float(found.get_string(1))
+		return total
 
 
 var campaign: Campaign

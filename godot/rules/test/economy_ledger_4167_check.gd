@@ -32,6 +32,32 @@ class QuickBattle extends SimBattle:
 		B.over = "win"
 
 
+# A campaign that slips STRAY credits into the first purse change of every kind of action, and into the first of each
+# reward step, which can pay nothing.
+class Crooked extends Campaign:
+	const STRAY := 5.0
+	const REWARD_STEPS := ["rewardNext", "takeSalvage", "fitWreckRefit", "takeBoon", "takeMod", "takeRelic"]
+	var slipped := []
+
+	func act(name: String, arg = "") -> void:
+		var run = RUN
+		var before := hullFunds()
+		super.act(name, arg)
+		_slip(name, run, before)
+
+	func finish_battle(result: String, state = null) -> void:
+		var run = RUN
+		var before := hullFunds()
+		super.finish_battle(result, state)
+		_slip("battle", run, before)
+
+	func _slip(name: String, run, before: float) -> void:
+		if run == null or not is_same(run, RUN) or slipped.has(name) or (hullFunds() == before and name not in REWARD_STEPS):
+			return
+		slipped.append(name)
+		run[hullKey()] += STRAY
+
+
 class Capture extends Logger:
 	var lines := PackedStringArray()
 
@@ -59,6 +85,8 @@ func _initialize() -> void:
 		_check_chorus_market()
 		_check_ledgers()
 		_check_tampering()
+		_check_reward_steps()
+		_check_every_action()
 		_check_cohorts_and_logs()
 	print("economy ledger: PASS" if failures == 0 else "economy ledger: FAIL (%d)" % failures)
 	quit(0 if failures == 0 else 1)
@@ -200,10 +228,61 @@ func _check_tampering() -> void:
 	ledger = SimRun.Ledger.new(campaign)
 	var was := ledger._look()
 	run.credits += 5.0
-	ledger._settle("leaveYard", was, 0.0)
+	ledger._settle("leaveYard", was, [])
 	ledger.close()
 	_check(SimRun.Ledger.gap(ledger.book) > 0.0 and ledger.book.unexplained.size() == 1
 		and ledger.book.unexplained[0].action == "leaveYard", "money from an action with no known source is named, not absorbed")
+
+
+# A won battle whose protocol offer is full or two cards short, then rewardNext with some stray money slipped in.
+func _reward_step(offered: int, stray: float) -> Dictionary:
+	var honest := campaign
+	campaign = Crooked.new()
+	campaign.load_tables()
+	campaign.slipped = [] if stray != 0.0 else ["rewardNext"]
+	var run := _start("vex", "sunward")
+	var node: Dictionary = run.map.cols[0][0]
+	node.rw = {"k": "boon", "p": run.patrons[0]}
+	run.curNode = node.id
+	campaign.rewardFlow({"cfg": {"kind": "battle", "node": node.id}, "kills": 0, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	run.reward.boonOffer = campaign.rollBoonOffer(run.patrons[0], 0).slice(0, offered)
+	var ledger := SimRun.Ledger.new(campaign)
+	ledger.act("rewardNext")
+	ledger.close()
+	campaign = honest
+	return ledger.book
+
+
+func _check_reward_steps() -> void:
+	for case in [[3, 0.0, 0.0], [1, 0.0, 60.0], [3, 5.0, 0.0], [1, 5.0, 60.0]]:
+		var book := _reward_step(case[0], case[1])
+		var found: Array = book.unexplained.map(func(entry): return [entry.action, entry.amount])
+		_check(book.sectors["1"].income.other == case[2] and found == ([] if case[1] == 0.0 else [["rewardNext", case[1]]])
+			and SimRun.Ledger.gap(book) >= case[1] and (case[1] > 0.0 or SimRun.Ledger.gap(book) == 0.0),
+			"rewardNext with %d cards and %d stray credits books %d as the short offer and leaves %s unexplained" % [
+				case[0], case[1], book.sectors["1"].income.other, found])
+
+
+# Whole campaigns with stray money behind every kind of action. Each slip must come out by name and to the credit.
+func _check_every_action() -> void:
+	var honest := campaign
+	var caught := {}
+	for case in [["hullbreakers", "gambler"], ["hullbreakers", "shark"], ["eclipse", "baseline"], ["chorus", "baseline"]]:
+		var crooked := Crooked.new()
+		crooked.load_tables()
+		campaign = crooked
+		var row := _play(case[0], case[1], 1)
+		var found: Array = row.economy.unexplained.map(func(entry): return entry.action)
+		_check(found == crooked.slipped and row.economy.unexplained.all(func(entry): return entry.amount == Crooked.STRAY),
+			"%s %s: all %d slips are named and none is absorbed %s" % [case[0], case[1], crooked.slipped.size(),
+				"" if found == crooked.slipped else str([crooked.slipped, row.economy.unexplained])])
+		for action in found: caught[action] = true
+	campaign = honest
+	# rewardNext is staged on its own above: these battles always leave a wreck, so takeSalvage opens the offer instead.
+	var kinds := ["battle", "takeSalvage", "takeBoon", "takeMod", "takeRelic", "boonReroll", "eventChoice", "factionVerb",
+		"repairStop", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy", "sellConfirm"]
+	var missed := kinds.filter(func(action): return not caught.has(action))
+	_check(missed.is_empty(), "stray money is tried behind every kind of action that pays or charges (missing %s)" % [missed])
 
 
 func _grid(arm: String, cohort: String) -> PackedStringArray:
