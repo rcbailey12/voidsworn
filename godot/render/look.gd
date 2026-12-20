@@ -1476,7 +1476,7 @@ static func _apply_pilot_material(m: BaseMaterial3D, faction: String) -> void:
 	# Only run the per-pixel texture rewrite during offline bake_hull_material() or explicit benchmark
 	# override ("C"/"D"); default live runtime ("") never stalls on un-rebaked 4K textures.
 	if ship_look_v2_enabled() and stem == "hegemony":
-		if _baking_hull or arm == "D" or m.albedo_texture == null:
+		if _baking_hull or arm == "D":
 			_apply_pilot_metal_f0_lift(m)
 
 
