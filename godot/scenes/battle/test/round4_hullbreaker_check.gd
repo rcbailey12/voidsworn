@@ -13,7 +13,7 @@ class Replay extends "res://scenes/battle/battle.gd":
 
 	func _args() -> void:
 		args = {"bot": true, "fac": "hullbreakers", "obj": "ambush", "map": "open",
-			"seed": 25, "movement": "brisk", "no-tips": true, "noworld": true}
+			"seed": 30, "movement": "brisk", "no-tips": true, "noworld": true}
 
 	func _bot_step() -> void:
 		var round4 := int(V.get("round", 0)) == 4
@@ -59,7 +59,8 @@ func _run() -> void:
 	# #4172: seed 31 ends before round 4 on the softer Sector 1 curve. Seed 59
 	# reaches round 5 with a round 4 torpedo salvo from each side.
 	# #4179: seed 59 loses the enemy salvo. Seed 25 keeps both sides firing in round 4.
-	var expected := {"x07": ["x04", 3, 0], "x05": ["x08", 1, 0]}
+	# #4181: seed 25 ends in round 4. Seed 30 reaches round 5 with both salvos.
+	var expected := {"x08": ["x04", 3, 1], "x05": ["x08", 1, 0]}
 	var on_worker := battle.round4_steps > 0 and battle.round4_steps == battle.round4_worker_steps and battle.round4_sync_commands == 0
 	var reached_round5 := battle.errors.is_empty() and int(battle.V.get("round", 0)) >= 5
 	var ok := on_worker and reached_round5 and battle.salvos == expected

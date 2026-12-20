@@ -3166,11 +3166,14 @@ func aiStance(u) -> void:
 		if jt(x.get("isSq")): mineSq += 1
 	for x in alive(foe):
 		if jt(x.get("isSq")): foeSq += 1
-	var torps = false   # R364: screen against ready enemy torpedoes
-	for x in alive(foe):
-		if jt(x.get("isSq")): continue
-		for wx in x["weapons"]:
-			if wx["k"] == "torp" and weaponReady(wx): torps = true
+	var torps := false
+	var ships := caps(u["side"])
+	for x in caps(foe):
+		for wx in readyList(x):
+			if wx["k"] == "torp" and _mind(x, ships) <= wx["r"] + max(1, x["speed"] - x["st"]["engine"]):
+				torps = true
+				break
+		if torps: break
 	var weak = false
 	for x in alive(foe):
 		if not jt(x.get("isSq")) and x["hp"] < x["maxHp"] * 0.5: weak = true
@@ -5084,11 +5087,12 @@ func ramUnit(u) -> bool:
 			boonFx(u, "d_jugg", "braced", -40)
 		objAfterMove(u)
 	checkEnd(); return true
-func tacticRam(u) -> bool:
-	var info = ramInfo(u)
+func _ai_would_ram(u, info) -> bool:
 	if info == null or info.path.size() < 2: return false
 	var e = ramRunEstimate(u, info); var bold: bool = jt(RAM_FAC.get(u["fac"]))
-	if e.dmg >= info.t["hp"] or e.dmg >= info.t["hp"] * (0.3 if bold else 0.45):
+	return e.dmg >= info.t["hp"] or e.dmg >= info.t["hp"] * (0.3 if bold else 0.45)
+func tacticRam(u) -> bool:
+	if _ai_would_ram(u, ramInfo(u)):
 		ramUnit(u); return true
 	return false
 func killCauseOf(w, _t) -> String:
@@ -9200,8 +9204,87 @@ func _unitById(id) -> Variant:
 		if y["id"] == id: return y
 	return null
 
-# Issue 2463 (R490): every ability gate here reads the shared verdict (abilityUseful); each tactical condition below
-# already implied it, so the enemy's choices and the saved results are unchanged.
+# Issues 2463 and 4181: abilityUseful stays the shared legality test. Spend a damage buff
+# for at least two extra expected points on a ship, counting its hull only once.
+func _ai_buff_volley(u, foes: Array) -> bool:
+	var boosted := dup(u)
+	boosted[u["ab"]] = true
+	for t in foes:
+		if jt(t.get("isSq")): continue
+		var hull := 0.0
+		var boosted_hull := 0.0
+		var shield_gain := 0.0
+		for w in u["weapons"]:
+			if not canFire(u, w, t): continue
+			var base := expectedVs(u, w, t)
+			# The movement cache keys omit buffs.
+			var buff := _expectedVs_raw(boosted, w, t)
+			hull += base.hull
+			boosted_hull += buff.hull
+			shield_gain += buff.shield - base.shield
+		if minf(t["hp"], boosted_hull) - minf(t["hp"], hull) + shield_gain >= 2.0: return true
+	return false
+
+func _ai_evasive(u, foes: Array) -> bool:
+	var shooters := []
+	for p in foes:
+		if jt(B.get("alt")) and jt(p.get("activated")): continue
+		if p["weapons"].any(func(w): return canFire(p, w, u)): shooters.append(p)
+	# The ion storm is a position cost that evasion cannot prevent.
+	return evalThreat(u, shooters) > aiStormCost(u)
+
+func _ai_overburn(u, foes: Array) -> bool:
+	var boosted := dup(u)
+	boosted["mp"] += 3
+	boosted["ramBoost"] = 1.5
+	var ram = ramInfo(boosted)
+	if _ai_would_ram(boosted, ram):
+		var hit := ramRunEstimate(boosted, ram)
+		var normal = ramInfo(u)
+		if normal == null: return true
+		var base := ramRunEstimate(u, normal)
+		if base.dmg < ram.t["hp"] and (hit.dmg > base.dmg or hit.soak > base.soak): return true
+	var guns := readyList(u)
+	# A normal move that already brings guns to bear saves the cooldown.
+	# Compare the extra destinations with the normal ones in one reach search.
+	var normal_dist := _mind(u, foes)
+	var burn_dist := normal_dist
+	var opens_shot := false
+	var view := dup(u)
+	for s in computeReach(boosted, true).states:
+		_update_state_view(view, s, u.get("hexMoved"), false)
+		var extra: bool = s.cost > u["mp"]
+		if extra: burn_dist = _mind(view, foes, burn_dist)
+		else: normal_dist = _mind(view, foes, normal_dist)
+		if extra and opens_shot: continue
+		for w in guns:
+			if w["k"] == "flak": continue
+			for t in foes:
+				if not inReach(view, w, t): continue
+				if not extra: return false
+				opens_shot = true
+	return opens_shot or burn_dist < normal_dist
+
+func _ai_nova_hex(u) -> Variant:
+	var units := alive()
+	var best = null
+	var best_value := 0.0
+	for h in novaTargets(u):
+		var value := 0.0
+		for x in units:
+			if hdist(x, h) > 1: continue
+			if x["side"] == u["side"]:
+				value = 0.0
+				break
+			var damage := novaDamage(u, x, h)
+			var effective := minf(damage, x["hp"] + x["sh"][shieldQuad(x, u)])
+			# Two full wings or a solid capital hit justify a charge.
+			value += minf(12.0, effective) if jt(x.get("isSq")) else effective
+		if value > best_value:
+			best_value = value
+			best = h
+	return best if best_value >= 24.0 else null
+
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
 	if foes.size() == 0 or jt(u.get("dead")): return live.call()
@@ -9213,7 +9296,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 	if pre and u.get("ab") == "surge" and abilityUseful(u) and nearF != null and hdist(u, nearF) <= 8 and float(z0(u.get("shp"))) < float(u["shMax"]) * 0.5:
 		useAbility(u)
 		if not live.call(): return false
-	if aim and (u.get("ab") == "focus" or u.get("ab") == "frenzy") and abilityUseful(u): useAbility(u)   # issue 2463: the shared answer
+	if aim and u.get("ab") in ["focus", "frenzy"] and abilityUseful(u) and _ai_buff_volley(u, foes): useAbility(u)
 	if u.get("ab") == "phase" and abilityUseful(u):   # issue 1649: Fold skip once committed, or early when hurt
 		var fgo = false
 		if pre:
@@ -9222,11 +9305,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 					if hdist(u, f) <= 5: fgo = true; break
 		elif aim: fgo = foldThreat(u, foes)
 		if fgo: useAbility(u)
-	if pre and u.get("ab") == "evasive" and abilityUseful(u):
-		var any = false
-		for f in foes:
-			if hdist(u, f) <= 5: any = true; break
-		if any: useAbility(u)
+	if pre and u.get("ab") == "evasive" and abilityUseful(u) and _ai_evasive(u, foes): useAbility(u)
 	if u.get("ab") == "reload" and abilityUseful(u):
 		var go = false
 		if pre:
@@ -9254,7 +9333,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 		for t in foes:
 			if not jt(t.get("isSq")) and hdist(t, u) <= 4: tot += float(z0(t.get("shp")))
 		if tot >= 30: useAbility(u)
-	if pre and u.get("ab") == "overburn" and abilityUseful(u) and nearF != null and hdist(u, nearF) > (u["speed"] if jt(u.get("speed")) else 2) + 1: useAbility(u)
+	if pre and u.get("ab") == "overburn" and nearF != null and abilityUseful(u) and _ai_overburn(u, caps("player")): useAbility(u)
 	if u.get("ab") == "blink" and abilityUseful(u) and nearF != null:
 		var go = false
 		if pre:
@@ -9432,18 +9511,9 @@ func aiUnit(u) -> void:
 		B["aiActive"] = null; u["activated"] = true; return
 	var fired = vctx.result
 	if not vctx.started:
-		if u.get("ab") == "nova" and abilityUseful(u):   # issue 2463: the shared verdict (a blast worth 40 needs a target in it)
-			var bh = null; var bv = 0.0
-			for h in novaTargets(u):
-				var v = 0.0
-				for x in alive():
-					var d = hdist(x, h)
-					if d > 1: continue
-					var dm = 40.0 if d == 0 else 20.0
-					v += dm if x["side"] == "player" else -dm * 1.5
-				if v > bv:
-					bv = v; bh = h
-			if bh != null and bv >= 40:
+		if u.get("ab") == "nova" and abilityUseful(u):
+			var bh = _ai_nova_hex(u)
+			if bh != null:
 				useAbility(u, {"hex": bh})
 				if not live.call(): return
 		if not live.call(): return
