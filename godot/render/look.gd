@@ -175,7 +175,11 @@ static func ship_look_v2_enabled() -> bool:
 #                 stay at READ (their glow is capped on purpose, issue 362)
 #   detail        per faction micro-detail layer (godot/assets/ships/detail/, made by
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
-#                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
+#                 triplanar UVs so every hull gets the same grain size whatever its atlas
+#   tiles         grain tiles per game unit: "faction_tiles" for a hull (tiles_of), "tiles" for the torn plate finish that
+#                 fx_hull.gd bind_plate lays on the metal factions. Issue 4169 (issue 3065 Layer 1): these were one 0.9, a
+#                 1.1 unit tile that drew its features under a pixel at camera 26 and repeated 13 times along a cruiser.
+#                 One tile is now 4 to 5 units and make_detail_maps.py reads the row below to draw 0.04 to 0.15 unit marks.
 const V2 := {
 	"key": 6.9, "key_spec": 1.0, "ambient": 0.04, "fill": 0.032,
 	"normal_bias": 0.4, "bias": 0.08, "shadow_blur": 1.6, "rim_spec": 2.2,
@@ -202,7 +206,8 @@ const V2 := {
 	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
 	# station (issue 3986): the Directorate's, so the station's windows and docking lamps glow as Neon passed them
 	"emit": {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45, "station": 1.35},
-	"tiles": 0.9,
+	"tiles": 0.22,
+	"faction_tiles": {"voidsworn": 0.222, "hegemony": 0.238, "corsair": 0.2, "chorus": 0.208, "ithar": 0.25, "deathless": 0.23},
 	# the key light's shadow reach (battle.gd, each frame): the camera's distance to its focus plus the farthest board hex
 	# from that focus plus a margin, at least the floor. Fable's review of the standard (H12): a plain clamp of cam_r x 1.8
 	# at 420 dropped shadows off the far board once the camera pulled past r 233
@@ -687,6 +692,23 @@ static func v2_of(key: String):
 	return V2[key]
 
 
+# Issue 4169: grain tiles per game unit for a faction's hulls. Takes a game id, a stem or "station" (which wears the
+# Directorate's grain, READ "detail"). The opt-in mm_trial maps were drawn for the old 0.9. A bench tune of v2 "tiles"
+# still moves every faction at once, so one tune file can put the old scale back for a comparison.
+const TRIAL_TILES := 0.9
+static func tiles_of(faction: String) -> float:
+	var t: Dictionary = tune.get("v2", {})
+	if t.has("tiles"):
+		return float(t["tiles"])
+	if MM_TRIAL.enabled():
+		return TRIAL_TILES
+	return _default_tiles(FactionIds.stem(faction), v2_of("faction_tiles"))
+
+
+static func _default_tiles(stem: String, table: Dictionary) -> float:
+	return float(table.get(str((READ.get(stem, {}) as Dictionary).get("detail", stem)), V2["tiles"]))
+
+
 # The faction's grain, normal and blend share, or [] when the faction has none.
 static func detail_maps(faction: String) -> Array:
 	faction = FactionIds.stem(faction)
@@ -741,7 +763,7 @@ static func _detail_layer(m: BaseMaterial3D, faction: String, maps_override: Arr
 	m.uv2_triplanar = true
 	m.uv2_world_triplanar = false
 	m.uv2_triplanar_sharpness = 4.0
-	m.uv2_scale = Vector3.ONE * float(v2_of("tiles"))
+	m.uv2_scale = Vector3.ONE * tiles_of(faction)
 	if not m.normal_enabled:
 		m.normal_enabled = true   # no baked normal map: Godot's flat default sits under the detail
 	m.normal_scale = m.normal_scale / maxf(1.0 - a, 0.2)
@@ -777,7 +799,7 @@ static func detail_fit(m: Material, k: float) -> void:
 	var b := m as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return
-	b.uv2_scale = Vector3.ONE * float(v2_of("tiles")) * absf(k)
+	b.uv2_scale = Vector3.ONE * tiles_of(str(b.get_meta("look_detail"))) * absf(k)
 
 
 static func read_of(faction: String) -> Dictionary:
@@ -1170,7 +1192,7 @@ static func look_config_hash(faction: String) -> String:
 		"v2_emit": (V2["emit"] as Dictionary).get(stem, 1.0),
 		"v2_pbr": (V2["pbr"] as Dictionary).get(stem, {}),
 		"ao_floor": V2["ao_floor"],
-		"tiles": V2["tiles"],
+		"tiles": _default_tiles(stem, V2["faction_tiles"]),
 		"pearl_glow_cap": V2["pearl_glow_cap"],
 		"chorus_membrane_glow": V2["chorus_membrane_glow"],
 	}

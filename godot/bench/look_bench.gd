@@ -25,6 +25,9 @@ extends Node
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
 #            --fleet-codes CODE[,CODE] --build-ships DIR checks and draws the named exports, including variants.
+#            Fleet and build stills also carry the exact camera and hull pose in Blender's frame ("cycles", issue 4169), and
+#            DIR/cycles_cameras.json lists them all, so a Cycles render of the same glb lines up pixel for pixel. The
+#            Layer 1 comparison: --part fleet --fleet-skies world --fleet-cams 26,60,170 --fleet-codes H9_23,H10_23,H7_23,H4_11
 #   build    the shared ship job's front/rear hero frames, using the same world and lights as moments.
 #            --build-codes CODE[,CODE] --build-ships DIR checks gen against DIR/CODE/CODE.glb before drawing.
 #            DIR from --out holds hero/<code>_hero_<front|rear>.jpg and their provenance sidecars.
@@ -352,6 +355,7 @@ func _pipelines() -> int:
 
 
 func _save_report() -> void:
+	_save_cycles_cameras()
 	# issue 2419 step 1: which effect layers this run drew with (VS_LAYER_SPLIT), so an off and an on run can be told apart
 	report["layer_split"] = LSPLIT.LAYERS.filter(func(l): return LSPLIT.on(l))
 	var fo := FileAccess.open(out.path_join("bench.json"), FileAccess.WRITE)
@@ -679,6 +683,67 @@ func _cam(focus: Vector3, r: float, keep_y := false) -> void:
 	_sync_cinema_post_fx(0.0)
 
 
+# Godot is y up, Blender z up: (x, y, z) there is (x, -z, y) here, as Blender's own glTF importer turns a ship.
+const TO_BLENDER := Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))
+
+
+static func _blender_rows(xf: Transform3D) -> Array:
+	var b := xf.basis
+	var o := xf.origin
+	return [[b.x.x, b.y.x, b.z.x, o.x], [b.x.y, b.y.y, b.z.y, o.y], [b.x.z, b.y.z, b.z.z, o.z], [0.0, 0.0, 0.0, 1.0]]
+
+
+# Issue 4169: one still's camera and hull pose for a matched Cycles render (godot/render/look.gd holds the light numbers).
+# frame is the picture the fov belongs to and crop the middle of it that was saved. In Blender, with the ship's glb imported:
+#   camera.matrix_world = Matrix(camera_matrix); camera.data.sensor_fit = "VERTICAL"; camera.data.angle_y = angle_y
+#   ship_root.matrix_world = Matrix(hull_matrix); render resolution = resolution
+static func cycles_camera(camera: Transform3D, fov_deg: float, clip: Vector2, frame: Vector2i, crop: Vector2i, hull: Transform3D, sun := Transform3D.IDENTITY) -> Dictionary:
+	var turn := Transform3D(TO_BLENDER, Vector3.ZERO)
+	return {
+		"frame": "blender z up, metres are game units, matrices are rows",
+		"camera_matrix": _blender_rows(turn * camera.orthonormalized()),   # both cameras look down their own -Z with +Y up
+		"hull_matrix": _blender_rows(turn * hull * turn.affine_inverse()),
+		"sun_matrix": _blender_rows(turn * sun.orthonormalized()),   # the key light; a Blender sun also shines down its own -Z
+		"sensor_fit": "VERTICAL",
+		"angle_y": 2.0 * atan(tan(deg_to_rad(fov_deg) * 0.5) * float(crop.y) / float(frame.y)),
+		"fov_deg": fov_deg,
+		"resolution": [crop.x, crop.y],
+		"clip": [clip.x, clip.y],
+	}
+
+
+func _cycles_still(still: Dictionary, sv: Node3D, crop: Vector2i, faction: String) -> void:
+	# The hull node holds the imported glb at its fitted scale, so its pose is the glb root's. get_camera_transform, not the
+	# node's own transform: the rig pushes the view with h_offset and v_offset (screen shift, shake).
+	var hull: Node3D = sv.hull if is_instance_valid(sv.hull) else sv
+	var sun := key_light.global_transform if is_instance_valid(key_light) else Transform3D.IDENTITY
+	var shot := cycles_camera(cam.get_camera_transform(), cam.fov, Vector2(cam.near, cam.far), Vector2i(W, H), crop, hull.global_transform, sun)
+	if is_instance_valid(key_light):
+		shot["sun_energy"] = key_light.light_energy
+		shot["sun_color"] = [key_light.light_color.r, key_light.light_color.g, key_light.light_color.b]
+	shot["look_config"] = LOOK.look_config_hash(faction)
+	still["cycles"] = shot
+
+
+# Every still that carries a matched camera, on its own: what a Blender script needs, without the bench report around it.
+func _save_cycles_cameras() -> void:
+	var shots := {}
+	for still in report.get("stills", []):
+		if still is Dictionary and still.has("cycles"):
+			var row: Dictionary = (still["cycles"] as Dictionary).duplicate()
+			row["code"] = still.get("code", "")
+			row["cam"] = still.get("cam", still.get("camera_radius", 0))
+			shots[str(still.get("file", ""))] = row
+	if shots.is_empty():
+		return
+	var fo := FileAccess.open(out.path_join("cycles_cameras.json"), FileAccess.WRITE)
+	if fo == null:
+		_warn("could not write cycles_cameras.json")
+		return
+	fo.store_string(JSON.stringify(shots, " ") + "\n")
+	fo.close()
+
+
 func _grab() -> Image:
 	if headless:
 		return null
@@ -836,6 +901,7 @@ func _build_part(inputs: Array[Dictionary]) -> void:
 				return
 			var still := proof.duplicate()
 			still.merge({"part": "build", "file": "hero/" + name})
+			_cycles_still(still, sv, HERO_SIZE, str(item["faction"]))
 			report["stills"].append(still)
 	_clear()
 
@@ -915,6 +981,7 @@ func _fleet_part(inputs: Array[Dictionary]) -> void:
 					"code": fc[1], "what": fc[0], "length": float(sv.L), "step": steps}
 				if checked.has(fc[1]):
 					still["glb_sha256"] = checked[fc[1]]["glb_sha256"]
+				_cycles_still(still, sv, cs, "meridian" if parts[0] in ["craft", "obj"] else parts[0])
 				report["stills"].append(still)
 			n += 1
 		_log("fleet %s: %d hulls" % [sky[0], n])
