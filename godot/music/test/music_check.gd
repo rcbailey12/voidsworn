@@ -309,14 +309,20 @@ func _check_3525() -> void:
 	_step(f, 2.0)
 	_ok((f.get("_old") as Array).is_empty(), "outgoing track freed after crossfade completes")
 
-	# 3. YARD unconfigured fallback keeps current map bed playing untouched
+	# 3. YARD unconfigured fallback: same sector stays uninterrupted, different sector switches cleanly
 	var map_player_before: AudioStreamPlayer = f.get("_single")
 	var map_id_before := String(f.call("state")["single"])
 	f.set("_yard_loop", "")
 	f.call("play_yard", 1)
 	_ok(String(f.call("state")["mode"]) == "map" and f.get("_single") == map_player_before
 		and String(f.call("state")["single"]) == map_id_before and map_player_before.playing,
-		"unconfigured YARD keeps the current map bed playing uninterrupted")
+		"unconfigured YARD on same sector keeps the current map bed playing uninterrupted")
+	f.call("play_yard", 2)
+	_ok(String(f.call("state")["mode"]) == "map" and String(f.call("state")["single"]) == "map_s2_2485",
+		"unconfigured YARD on different sector switches cleanly to sector 2 map track (got %s)" % String(f.call("state")["single"]))
+	f.call("play_map", 1)
+	_step(f, 3.5)
+	map_id_before = String(f.call("state")["single"])
 
 	# 4. YARD configured: 2.0 s equal-power crossfade + parked map playback position resume
 	_step(f, 6.0)
@@ -340,6 +346,37 @@ func _check_3525() -> void:
 		"returning from YARD resumes map at parked position (expected ~%.2f s, got %.2f s)" % [map_pos_before, float(st_resume["single_pos"])])
 	_ok(st_resume["parked_map_id"] == "", "parked map state clears after resume")
 	_ok(absf(float(f.get("_single_fade_dur")) - 2.0) < 1e-4, "YARD to MAP crossfade uses 2.0 s")
+
+	# 4b. Rapid MAP -> YARD (0.2 s) -> MAP never plays two copies of the map stream simultaneously
+	_step(f, 2.5)
+	var map_stream: AudioStream = f.call("_stream", map_id_before, true)
+	f.call("play_yard", 1)
+	_step(f, 0.2)
+	f.call("play_map", 1)
+	var map_playing_count := 0
+	for child in f.get_children():
+		if child is AudioStreamPlayer:
+			var ap := child as AudioStreamPlayer
+			if ap.playing and ap.stream == map_stream:
+				map_playing_count += 1
+	_ok(map_playing_count == 1, "rapid YARD round-trip leaves exactly one map player playing (got %d)" % map_playing_count)
+	_step(f, 2.5)
+
+	# 4c. Multi-track yard_loop string array: parsed as single-track pool (not calm/full pair) and stays continuous mid-visit
+	f.set("_yard_loop", ["map_s2_2485", "map_s3_2485"])
+	f.call("play_yard", 1)
+	var yard_p1: AudioStreamPlayer = f.get("_single")
+	var yard_id1 := String(f.call("state")["single"])
+	_ok(yard_id1 == "map_s2_2485" or yard_id1 == "map_s3_2485", "multi-track yard_loop plays a track from the array (got %s)" % yard_id1)
+	f.call("play_yard", 1)
+	_ok(f.get("_single") == yard_p1 and String(f.call("state")["single"]) == yard_id1,
+		"re-entering YARD in the same sector does not restart or switch songs mid-visit")
+	f.call("play_map", 1)
+	f.call("play_yard", 1)
+	var yard_id2 := String(f.call("state")["single"])
+	_ok(yard_id2 != yard_id1 and (yard_id2 == "map_s2_2485" or yard_id2 == "map_s3_2485"),
+		"2-track yard_loop array rotates to the second track on next visit (%s -> %s)" % [yard_id1, yard_id2])
+	f.call("play_map", 1)
 
 	# YARD configured via pairs["yard"] dictionary object
 	f.set("_yard_loop", "")
@@ -403,20 +440,29 @@ func _check_3525() -> void:
 	_ok(absf(lin_calm + lin_hot - 1.0) < 0.05 and absf(lin_calm - 0.5) < 0.05,
 		"paired calm/full stems keep linear blend at midpoint (calm=%.3f hot=%.3f)" % [lin_calm, lin_hot])
 
-	# 6. Boss arrival intensity floor 0.3
+	# 6. Boss arrival intensity floor 0.45 (above LO=0.38 so full/intense stem is audible right on boss arrival)
 	f.call("play_battle", "sunward", "chorus", true)
 	var b0: Dictionary = f.call("state")
-	_ok(absf(float(b0["intensity"]) - 0.3) < 1e-4 and absf(float(b0["smoothed"]) - 0.3) < 1e-4 and bool(b0["boss"]),
-		"boss battle opens at intensity floor 0.3 (got %.2f / %.2f)" % [float(b0["intensity"]), float(b0["smoothed"])])
+	_ok(absf(float(b0["intensity"]) - 0.45) < 1e-4 and absf(float(b0["smoothed"]) - 0.45) < 1e-4 and bool(b0["boss"]),
+		"boss battle opens at intensity floor 0.45 (got %.2f / %.2f)" % [float(b0["intensity"]), float(b0["smoothed"])])
+	_step(f, 3.0)
+	var b_start: Dictionary = f.call("state")
+	_ok(float(b_start["hot_db"]) > -30.0, "boss arrival intense stem is audible immediately (got %.1f dB)" % float(b_start["hot_db"]))
+	_ok(float(b_start["calm_db"]) > -20.0, "boss arrival calm stem remains present (got %.1f dB)" % float(b_start["calm_db"]))
 	f.call("set_intensity", 0.0)
 	_step(f, 4.0)
 	var b1: Dictionary = f.call("state")
-	_ok(float(b1["intensity"]) >= 0.3 - 1e-4 and float(b1["smoothed"]) >= 0.3 - 1e-4,
-		"boss battle holds intensity floor >= 0.3 when lowered (got %.2f / %.2f)" % [float(b1["intensity"]), float(b1["smoothed"])])
+	_ok(float(b1["intensity"]) >= 0.45 - 1e-4 and float(b1["smoothed"]) >= 0.45 - 1e-4,
+		"boss battle holds intensity floor >= 0.45 when lowered (got %.2f / %.2f)" % [float(b1["intensity"]), float(b1["smoothed"])])
 	f.call("feed", {"close": 0, "shots": 0, "hull": 1.0, "mine": 5, "enemy": 5})
-	_ok(float(f.call("state")["intensity"]) >= 0.3 - 1e-4, "boss feed with zero pressure respects 0.3 floor")
+	_ok(float(f.call("state")["intensity"]) >= 0.45 - 1e-4, "boss feed with zero pressure respects 0.45 floor")
+	f.call("victory")
+	_ok(not bool(f.call("state")["boss"]), "boss flag clears on victory sting")
 	f.call("play_battle", "sunward", "chorus", false)
-	_ok(absf(float(f.call("state")["intensity"])) < 1e-4, "non-boss battle still opens at 0.0 intensity")
+	_step(f, 3.0)
+	var b_norm: Dictionary = f.call("state")
+	_ok(absf(float(b_norm["intensity"])) < 1e-4 and float(b_norm["hot_db"]) < -30.0,
+		"non-boss battle still opens at 0.0 intensity with quiet intense stem (got %.1f dB)" % float(b_norm["hot_db"]))
 
 	# 7. END page bed: unconfigured silent fade-out fallback + configured 3.0 s fade-in
 	f.set("_end_loop", "")

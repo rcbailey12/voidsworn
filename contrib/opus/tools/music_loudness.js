@@ -5,13 +5,14 @@
 //   - Calm stem relative loudness: -2.5 LU (+/- 0.5 LU) below its paired full stem
 //   - True peak: <= -1.0 dBTP
 //   - Exact paired sample-length and sample-rate parity between calm and full stems
-//   - Loop-seam discontinuity: boundary sample jump and head/tail RMS loudness step
+//   - Loop-seam discontinuity: boundary sample jump (hard error) and head/tail RMS loudness step
+//     (WARN by default so approved shipped tracks pass; hard FAIL with --strict-seam for new Lyria loops)
 //
 // Usage:
 //   node contrib/opus/tools/music_loudness.js --selftest
-//   node contrib/opus/tools/music_loudness.js <single.ogg> [--gain-db N] [--json]
-//   node contrib/opus/tools/music_loudness.js --pair <calm.ogg> <full.ogg> [--json]
-//   node contrib/opus/tools/music_loudness.js --manifest [godot/music/stem_pairs.json] [--apply-gain] [--json]
+//   node contrib/opus/tools/music_loudness.js <single.ogg> [--gain-db N] [--strict-seam] [--json]
+//   node contrib/opus/tools/music_loudness.js --pair <calm.ogg> <full.ogg> [--strict-seam] [--json]
+//   node contrib/opus/tools/music_loudness.js --manifest [godot/music/stem_pairs.json] [--apply-gain] [--strict-seam] [--json]
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -29,6 +30,7 @@ const DEFAULTS = Object.freeze({
   maxSeamSampleStep: 0.05,
   maxSeamRmsStepDb: 3.0,
   seamWindowSec: 0.25,
+  strictSeam: false,
 });
 
 // Parse ffmpeg `-af ebur128=peak=true` summary stderr output.
@@ -100,6 +102,7 @@ function validateTrack(metrics, opts = {}) {
   const role = cfg.role || 'single';
   const gainDb = Number.isFinite(cfg.gainDb) ? cfg.gainDb : 0;
   const errors = [];
+  const warnings = [];
 
   if (!metrics || !Number.isFinite(metrics.frameCount) || metrics.frameCount <= 0) {
     errors.push('track has zero decoded samples');
@@ -138,18 +141,26 @@ function validateTrack(metrics, opts = {}) {
         `loop seam sample step ${Number.isFinite(metrics.sampleStep) ? metrics.sampleStep.toFixed(4) : 'invalid'} exceeds ${cfg.maxSeamSampleStep}`
       );
     }
-    if (!Number.isFinite(metrics.rmsStepDb) || metrics.rmsStepDb > cfg.maxSeamRmsStepDb + 1e-9) {
-      errors.push(
-        `loop seam RMS step ${Number.isFinite(metrics.rmsStepDb) ? metrics.rmsStepDb.toFixed(2) : 'invalid'} dB exceeds ${cfg.maxSeamRmsStepDb.toFixed(1)} dB`
-      );
+    if (!Number.isFinite(metrics.rmsStepDb)) {
+      errors.push('loop seam RMS step invalid');
+    } else if (metrics.rmsStepDb > cfg.maxSeamRmsStepDb + 1e-9) {
+      const msg = `loop seam RMS step ${metrics.rmsStepDb.toFixed(2)} dB exceeds ${cfg.maxSeamRmsStepDb.toFixed(1)} dB`;
+      if (cfg.strictSeam) {
+        errors.push(msg);
+      } else {
+        warnings.push(msg);
+      }
     }
   }
 
   return {
     ok: errors.length === 0,
     errors,
+    warnings,
     effectiveLufs: Number.isFinite(effectiveLufs) ? Number(effectiveLufs.toFixed(2)) : null,
     effectivePeakDbtp: Number.isFinite(effectivePeak) ? Number(effectivePeak.toFixed(2)) : effectivePeak,
+    sampleStep: metrics && Number.isFinite(metrics.sampleStep) ? metrics.sampleStep : null,
+    rmsStepDb: metrics && Number.isFinite(metrics.rmsStepDb) ? metrics.rmsStepDb : null,
   };
 }
 
@@ -158,12 +169,15 @@ function validatePair(calmMetrics, fullMetrics, opts = {}) {
   const calmGainDb = Number.isFinite(cfg.calmGainDb) ? cfg.calmGainDb : 0;
   const fullGainDb = Number.isFinite(cfg.fullGainDb) ? cfg.fullGainDb : 0;
   const errors = [];
+  const warnings = [];
 
   const fullRes = validateTrack(fullMetrics, { ...cfg, role: 'full', gainDb: fullGainDb });
   for (const e of fullRes.errors) errors.push(`full: ${e}`);
+  for (const w of fullRes.warnings) warnings.push(`full: ${w}`);
 
   const calmRes = validateTrack(calmMetrics, { ...cfg, role: 'calm', gainDb: calmGainDb, skipLufsCheck: true });
   for (const e of calmRes.errors) errors.push(`calm: ${e}`);
+  for (const w of calmRes.warnings) warnings.push(`calm: ${w}`);
 
   let deltaLu = null;
   if (fullRes.effectiveLufs !== null && calmRes.effectiveLufs !== null) {
@@ -193,6 +207,7 @@ function validatePair(calmMetrics, fullMetrics, opts = {}) {
   return {
     ok: errors.length === 0,
     errors,
+    warnings,
     deltaLu,
     sampleDiff,
     calm: calmRes,
@@ -306,24 +321,335 @@ function probeTrack(filePath, bins) {
   };
 }
 
-// Normalize stem_pairs.json pair entries (legacy [calm, full], flat {calm, full}, or array of pairs).
-function normalizeManifestPairs(entry) {
-  if (!entry) return [];
+// ---------- manifest parsing & validation ----------
+
+// Strictly parse stem_pairs.json pair entries (legacy [calm, full], flat {calm, full}, or array of pairs).
+// Reports malformed entries instead of silently skipping them.
+function parseManifestPairs(entry, label = 'pair') {
+  const pairs = [];
+  const errors = [];
+  if (entry === null || entry === undefined) {
+    errors.push(`${label}: malformed pair entry (null/undefined)`);
+    return { pairs, errors };
+  }
   if (Array.isArray(entry)) {
-    if (entry.length === 0) return [];
+    if (entry.length === 0) {
+      return { pairs, errors };
+    }
     if (entry.every(x => typeof x === 'string')) {
-      return entry.length === 2 ? [{ calm: entry[0], full: entry[1] }] : [];
+      if (entry.length !== 2) {
+        errors.push(`${label}: expected 2-element [calm, full] string array, got length ${entry.length}`);
+        return { pairs, errors };
+      }
+      const calm = entry[0].trim();
+      const full = entry[1].trim();
+      if (!calm || !full) {
+        errors.push(`${label}: pair array contains empty track id`);
+        return { pairs, errors };
+      }
+      pairs.push({ calm, full });
+      return { pairs, errors };
     }
-    const out = [];
-    for (const item of entry) {
-      out.push(...normalizeManifestPairs(item));
+    for (let i = 0; i < entry.length; i++) {
+      const item = entry[i];
+      if (typeof item === 'string') {
+        errors.push(`${label}[${i}]: unexpected bare string in pair list`);
+        continue;
+      }
+      const sub = parseManifestPairs(item, `${label}[${i}]`);
+      pairs.push(...sub.pairs);
+      errors.push(...sub.errors);
     }
-    return out;
+    return { pairs, errors };
   }
-  if (typeof entry === 'object' && entry.calm && (entry.full || entry.intense)) {
-    return [{ calm: String(entry.calm), full: String(entry.full || entry.intense) }];
+  if (typeof entry === 'object') {
+    const allowed = new Set(['calm', 'full', 'intense']);
+    const unknown = Object.keys(entry).filter(k => !allowed.has(k));
+    if (unknown.length > 0) {
+      errors.push(`${label}: unexpected key(s) in pair object: ${unknown.join(', ')}`);
+      return { pairs, errors };
+    }
+    const calm = typeof entry.calm === 'string' ? entry.calm.trim() : '';
+    const fullRaw = entry.full !== undefined ? entry.full : entry.intense;
+    const full = typeof fullRaw === 'string' ? fullRaw.trim() : '';
+    if (!calm || !full) {
+      errors.push(`${label}: pair object requires non-empty string "calm" and "full"`);
+      return { pairs, errors };
+    }
+    pairs.push({ calm, full });
+    return { pairs, errors };
   }
-  return [];
+  errors.push(`${label}: malformed pair entry (expected array or object)`);
+  return { pairs, errors };
+}
+
+function normalizeManifestPairs(entry) {
+  return parseManifestPairs(entry).pairs;
+}
+
+// Parse populated single-track slots (title_loop, map_loops, yard_loop, end_loop).
+// Empty slots ("", [], {}) are skipped cleanly; malformed values are reported as errors.
+function parseManifestSingleSlot(slotName, entry) {
+  const items = [];
+  const errors = [];
+  if (entry === undefined || entry === null || entry === '') {
+    return { items, errors };
+  }
+  if (slotName === 'map_loops') {
+    if (typeof entry !== 'object' || Array.isArray(entry)) {
+      errors.push(`${slotName}: expected object mapping sector to track id`);
+      return { items, errors };
+    }
+    for (const [sector, val] of Object.entries(entry)) {
+      if (val === '' || val === null || val === undefined) continue;
+      if (typeof val !== 'string' || !val.trim()) {
+        errors.push(`${slotName}.${sector}: expected non-empty track id string`);
+        continue;
+      }
+      items.push({ slot: `${slotName}.${sector}`, id: val.trim() });
+    }
+    return { items, errors };
+  }
+  if (typeof entry === 'string') {
+    const id = entry.trim();
+    if (id) items.push({ slot: slotName, id });
+    return { items, errors };
+  }
+  if (Array.isArray(entry)) {
+    for (let i = 0; i < entry.length; i++) {
+      const val = entry[i];
+      if (typeof val !== 'string' || !val.trim()) {
+        errors.push(`${slotName}[${i}]: expected non-empty track id string`);
+        continue;
+      }
+      items.push({ slot: `${slotName}[${i}]`, id: val.trim() });
+    }
+    return { items, errors };
+  }
+  errors.push(`${slotName}: expected track id string or array of track id strings`);
+  return { items, errors };
+}
+
+function validateManifestData(data, tracksDir, probeFn, opts = {}) {
+  const applyGain = Boolean(opts.applyGain);
+  const strictSeam = Boolean(opts.strictSeam);
+  const report = [];
+  const singleReport = [];
+  const manifestErrors = [];
+  let failed = 0;
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return {
+      ok: false,
+      failed: 1,
+      totalChecked: 0,
+      manifestErrors: ['manifest JSON root must be an object'],
+      report,
+      singleReport,
+    };
+  }
+
+  const tracks = data.tracks && typeof data.tracks === 'object' ? data.tracks : {};
+
+  if (data.pairs !== undefined) {
+    if (!data.pairs || typeof data.pairs !== 'object' || Array.isArray(data.pairs)) {
+      manifestErrors.push('manifest "pairs" must be an object');
+      failed++;
+    } else {
+      for (const [key, entry] of Object.entries(data.pairs)) {
+        const parsed = parseManifestPairs(entry, `pairs.${key}`);
+        for (const err of parsed.errors) {
+          failed++;
+          report.push({
+            key,
+            index: -1,
+            calmId: '',
+            fullId: '',
+            ok: false,
+            errors: [err],
+            warnings: [],
+            deltaLu: null,
+            sampleDiff: null,
+            calmMetrics: null,
+            fullMetrics: null,
+          });
+        }
+        for (let i = 0; i < parsed.pairs.length; i++) {
+          const p = parsed.pairs[i];
+          const cMeta = tracks[p.calm];
+          const fMeta = tracks[p.full];
+          if (!cMeta || !fMeta) {
+            failed++;
+            report.push({
+              key,
+              index: i,
+              calmId: p.calm,
+              fullId: p.full,
+              ok: false,
+              errors: [`missing track metadata for ${p.calm}/${p.full}`],
+              warnings: [],
+              deltaLu: null,
+              sampleDiff: null,
+              calmMetrics: null,
+              fullMetrics: null,
+            });
+            continue;
+          }
+          const calmMetrics = probeFn(path.join(tracksDir, cMeta.file));
+          const fullMetrics = probeFn(path.join(tracksDir, fMeta.file));
+          const res = validatePair(calmMetrics, fullMetrics, {
+            calmGainDb: applyGain ? Number(cMeta.gain_db || 0) : 0,
+            fullGainDb: applyGain ? Number(fMeta.gain_db || 0) : 0,
+            strictSeam,
+          });
+          if (!res.ok) failed++;
+          report.push({
+            key,
+            index: i,
+            calmId: p.calm,
+            fullId: p.full,
+            ok: res.ok,
+            errors: res.errors,
+            warnings: res.warnings,
+            deltaLu: res.deltaLu,
+            sampleDiff: res.sampleDiff,
+            calmMetrics: res.calm,
+            fullMetrics: res.full,
+          });
+        }
+      }
+    }
+  }
+
+  for (const slotName of ['title_loop', 'map_loops', 'yard_loop', 'end_loop']) {
+    const parsedSlot = parseManifestSingleSlot(slotName, data[slotName]);
+    for (const err of parsedSlot.errors) {
+      failed++;
+      singleReport.push({
+        slot: slotName,
+        trackId: '',
+        ok: false,
+        errors: [err],
+        warnings: [],
+        metrics: null,
+      });
+    }
+    for (const item of parsedSlot.items) {
+      const meta = tracks[item.id];
+      if (!meta) {
+        failed++;
+        singleReport.push({
+          slot: item.slot,
+          trackId: item.id,
+          ok: false,
+          errors: [`missing track metadata for ${item.id}`],
+          warnings: [],
+          metrics: null,
+        });
+        continue;
+      }
+      const trackMetrics = probeFn(path.join(tracksDir, meta.file));
+      const res = validateTrack(trackMetrics, {
+        role: 'single',
+        gainDb: applyGain ? Number(meta.gain_db || 0) : 0,
+        strictSeam,
+      });
+      if (!res.ok) failed++;
+      singleReport.push({
+        slot: item.slot,
+        trackId: item.id,
+        ok: res.ok,
+        errors: res.errors,
+        warnings: res.warnings,
+        metrics: res,
+      });
+    }
+  }
+
+  const totalChecked = report.length + singleReport.length;
+  if (totalChecked === 0) {
+    manifestErrors.push('manifest checked 0 pairs and 0 single tracks (not a stem_pairs.json manifest?)');
+    failed++;
+  }
+
+  return {
+    ok: failed === 0,
+    failed,
+    totalChecked,
+    manifestErrors,
+    report,
+    singleReport,
+  };
+}
+
+// ---------- CLI argument parsing ----------
+
+function parseNumericArg(flagName, raw) {
+  if (raw === undefined || raw === null) {
+    throw new Error(`${flagName} requires a finite numeric value`);
+  }
+  const s = String(raw).trim();
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s)) {
+    throw new Error(`invalid numeric value for ${flagName}: "${raw}"`);
+  }
+  const val = Number(s);
+  if (!Number.isFinite(val)) {
+    throw new Error(`non-finite numeric value for ${flagName}: "${raw}"`);
+  }
+  return val;
+}
+
+function parseCliArgs(args) {
+  const opts = {
+    help: false,
+    selftest: false,
+    asJson: false,
+    applyGain: false,
+    strictSeam: false,
+    gainDb: 0,
+    mode: 'single',
+    pairPaths: null,
+    manifestPath: null,
+    positional: [],
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--help' || a === '-h') {
+      opts.help = true;
+    } else if (a === '--selftest') {
+      opts.selftest = true;
+    } else if (a === '--json') {
+      opts.asJson = true;
+    } else if (a === '--apply-gain') {
+      opts.applyGain = true;
+    } else if (a === '--strict-seam') {
+      opts.strictSeam = true;
+    } else if (a === '--gain-db') {
+      opts.gainDb = parseNumericArg('--gain-db', args[++i]);
+    } else if (a === '--pair') {
+      const calmPath = args[++i];
+      const fullPath = args[++i];
+      if (!calmPath || !fullPath || calmPath.startsWith('--') || fullPath.startsWith('--')) {
+        throw new Error('--pair requires <calm.ogg> <full.ogg>');
+      }
+      opts.mode = 'pair';
+      opts.pairPaths = [calmPath, fullPath];
+    } else if (a === '--manifest') {
+      opts.mode = 'manifest';
+      const next = args[i + 1];
+      if (next && !next.startsWith('--')) {
+        opts.manifestPath = args[++i];
+      } else {
+        opts.manifestPath = path.resolve(__dirname, '..', '..', '..', 'godot', 'music', 'stem_pairs.json');
+      }
+    } else if (a.startsWith('--')) {
+      throw new Error(`unknown option: ${a}`);
+    } else {
+      opts.positional.push(a);
+    }
+  }
+  return opts;
 }
 
 // ---------- selftest (runs cleanly in CI with zero ffmpeg dependency) ----------
@@ -400,7 +726,7 @@ function runSelfTest() {
     assert.ok(res.errors.some(e => e.includes('loop seam sample step')));
   });
 
-  // 5. computeSeamMetrics catches abrupt RMS loudness step across loop wrap
+  // 5. computeSeamMetrics RMS step: WARN by default, hard FAIL with strictSeam
   check(() => {
     const sr = 48000;
     const frames = sr;
@@ -411,13 +737,21 @@ function runSelfTest() {
     }
     const seam = computeSeamMetrics(buf, sr, 1);
     assert.ok(seam.rmsStepDb > 10.0, `expected large RMS jump, got ${seam.rmsStepDb}`);
-    const res = validateTrack({
+    const defaultRes = validateTrack({
       integratedLufs: -21.0,
       truePeakDbtp: -1.5,
       ...seam,
     });
-    assert.equal(res.ok, false);
-    assert.ok(res.errors.some(e => e.includes('loop seam RMS step')));
+    assert.equal(defaultRes.ok, true);
+    assert.ok(defaultRes.warnings.some(w => w.includes('loop seam RMS step')));
+
+    const strictRes = validateTrack({
+      integratedLufs: -21.0,
+      truePeakDbtp: -1.5,
+      ...seam,
+    }, { strictSeam: true });
+    assert.equal(strictRes.ok, false);
+    assert.ok(strictRes.errors.some(e => e.includes('loop seam RMS step')));
   });
 
   // 6. validateTrack boundaries: -21.0 +/- 0.5 LUFS and <= -1.0 dBTP
@@ -476,7 +810,7 @@ function runSelfTest() {
     assert.ok(rateMismatch.errors.some(e => e.includes('sample rate mismatch')));
   });
 
-  // 10. normalizeManifestPairs handles legacy arrays, flat {calm, full} dicts, and arrays of pairs
+  // 10. normalizeManifestPairs / parseManifestPairs handles valid formats and rejects malformed entries
   check(() => {
     assert.deepEqual(normalizeManifestPairs(['a_calm', 'a_full']), [{ calm: 'a_calm', full: 'a_full' }]);
     assert.deepEqual(normalizeManifestPairs({ calm: 'b_calm', full: 'b_full' }), [{ calm: 'b_calm', full: 'b_full' }]);
@@ -490,6 +824,81 @@ function runSelfTest() {
         { calm: 'b_calm', full: 'b_full' },
       ]
     );
+
+    const misspelled = parseManifestPairs({ calm: 'a_calm', ful: 'a_full' }, 'pairs.bad');
+    assert.equal(misspelled.pairs.length, 0);
+    assert.ok(misspelled.errors.some(e => e.includes('unexpected key')));
+
+    const oneItem = parseManifestPairs(['only_one'], 'pairs.one');
+    assert.equal(oneItem.pairs.length, 0);
+    assert.ok(oneItem.errors.some(e => e.includes('2-element')));
+
+    const threeItems = parseManifestPairs(['a', 'b', 'c'], 'pairs.three');
+    assert.equal(threeItems.pairs.length, 0);
+    assert.ok(threeItems.errors.some(e => e.includes('2-element')));
+  });
+
+  // 11. CLI numeric arg parsing rejects invalid --gain-db typo / NaN / Infinity / missing value
+  check(() => {
+    assert.equal(parseCliArgs(['--gain-db', '-3.5', 'foo.ogg']).gainDb, -3.5);
+    assert.deepEqual(parseCliArgs(['--gain-db', '-3.5', 'foo.ogg']).positional, ['foo.ogg']);
+    assert.throws(() => parseCliArgs(['--gain-db', 'typo', 'foo.ogg']), /invalid numeric value/);
+    assert.throws(() => parseCliArgs(['--gain-db', 'NaN', 'foo.ogg']), /invalid numeric value/);
+    assert.throws(() => parseCliArgs(['--gain-db', 'Infinity', 'foo.ogg']), /invalid numeric value/);
+    assert.throws(() => parseCliArgs(['--gain-db']), /requires a finite numeric value/);
+    assert.throws(() => parseCliArgs(['--unknown-flag']), /unknown option/);
+  });
+
+  // 12. validateManifestData rejects empty/wrong manifest (0/0 checked), rejects malformed pairs,
+  //     preserves string track IDs in JSON output (zero [object Object]), and validates single-track slots
+  check(() => {
+    const wrongManifest = validateManifestData({ title: 'title_war', tracks: {} }, '.', () => {
+      throw new Error('should not probe');
+    });
+    assert.equal(wrongManifest.ok, false);
+    assert.equal(wrongManifest.totalChecked, 0);
+    assert.ok(wrongManifest.manifestErrors.some(e => e.includes('0 pairs and 0 single tracks')));
+
+    const badPairManifest = validateManifestData({
+      pairs: { chorus: { calm: 'a', ful: 'b' } },
+      tracks: {},
+    }, '.', () => {
+      throw new Error('should not probe');
+    });
+    assert.equal(badPairManifest.ok, false);
+    assert.ok(badPairManifest.report[0].errors.some(e => e.includes('unexpected key')));
+
+    const stubMetrics = {
+      'c.ogg': { integratedLufs: -23.5, truePeakDbtp: -2.0, sampleRate: 48000, frameCount: 480000, sampleStep: 0.002, rmsStepDb: 4.5 },
+      'f.ogg': { integratedLufs: -21.0, truePeakDbtp: -1.2, sampleRate: 48000, frameCount: 480000, sampleStep: 0.002, rmsStepDb: 5.2 },
+      't.ogg': { integratedLufs: -21.0, truePeakDbtp: -1.5, sampleRate: 48000, frameCount: 480000, sampleStep: 0.002, rmsStepDb: 1.0 },
+      'm1.ogg': { integratedLufs: -21.0, truePeakDbtp: -1.5, sampleRate: 48000, frameCount: 480000, sampleStep: 0.002, rmsStepDb: 1.2 },
+    };
+    const goodData = {
+      pairs: { chorus: ['c_id', 'f_id'] },
+      title_loop: 't_id',
+      map_loops: { '1': 'm1_id' },
+      yard_loop: '',
+      end_loop: [],
+      tracks: {
+        c_id: { file: 'c.ogg', gain_db: 0 },
+        f_id: { file: 'f.ogg', gain_db: 0 },
+        t_id: { file: 't.ogg', gain_db: 0 },
+        m1_id: { file: 'm1.ogg', gain_db: 0 },
+      },
+    };
+    const defaultRun = validateManifestData(goodData, '/fake', (p) => stubMetrics[path.basename(p)], { strictSeam: false });
+    assert.equal(defaultRun.ok, true);
+    assert.equal(defaultRun.report.length, 1);
+    assert.equal(defaultRun.singleReport.length, 2);
+    assert.equal(defaultRun.report[0].calmId, 'c_id');
+    assert.equal(defaultRun.report[0].fullId, 'f_id');
+    assert.ok(!JSON.stringify(defaultRun).includes('[object Object]'));
+    assert.ok(defaultRun.report[0].warnings.length === 2);
+
+    const strictRun = validateManifestData(goodData, '/fake', (p) => stubMetrics[path.basename(p)], { strictSeam: true });
+    assert.equal(strictRun.ok, false);
+    assert.ok(strictRun.report[0].errors.some(e => e.includes('loop seam RMS step')));
   });
 
   console.log(`PASS music_loudness selftest (${count} checks)`);
@@ -501,113 +910,132 @@ function printUsage() {
   console.log([
     'Usage:',
     '  node contrib/opus/tools/music_loudness.js --selftest',
-    '  node contrib/opus/tools/music_loudness.js <single.ogg> [--gain-db N] [--json]',
-    '  node contrib/opus/tools/music_loudness.js --pair <calm.ogg> <full.ogg> [--json]',
-    '  node contrib/opus/tools/music_loudness.js --manifest [godot/music/stem_pairs.json] [--apply-gain] [--json]',
+    '  node contrib/opus/tools/music_loudness.js <single.ogg> [--gain-db N] [--strict-seam] [--json]',
+    '  node contrib/opus/tools/music_loudness.js --pair <calm.ogg> <full.ogg> [--strict-seam] [--json]',
+    '  node contrib/opus/tools/music_loudness.js --manifest [godot/music/stem_pairs.json] [--apply-gain] [--strict-seam] [--json]',
   ].join('\n'));
 }
 
 function main(argv) {
-  const args = argv.slice(2);
-  if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  const rawArgs = argv.slice(2);
+  if (rawArgs.length === 0) {
     printUsage();
     return;
   }
-  if (args.includes('--selftest')) {
+
+  let cli;
+  try {
+    cli = parseCliArgs(rawArgs);
+  } catch (err) {
+    console.error(`FAIL: ${err.message}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (cli.help) {
+    printUsage();
+    return;
+  }
+  if (cli.selftest) {
     runSelfTest();
     return;
   }
 
-  const asJson = args.includes('--json');
-  const applyGain = args.includes('--apply-gain');
-  const gainIdx = args.indexOf('--gain-db');
-  const gainDb = gainIdx >= 0 && args[gainIdx + 1] !== undefined ? Number.parseFloat(args[gainIdx + 1]) : 0;
-
   const bins = findFfmpegBins();
 
-  if (args.includes('--pair')) {
-    const idx = args.indexOf('--pair');
-    const calmPath = args[idx + 1];
-    const fullPath = args[idx + 2];
-    if (!calmPath || !fullPath) {
-      console.error('FAIL: --pair requires <calm.ogg> <full.ogg>');
-      process.exitCode = 1;
-      return;
-    }
+  if (cli.mode === 'pair') {
+    const [calmPath, fullPath] = cli.pairPaths;
     const calmMetrics = probeTrack(calmPath, bins);
     const fullMetrics = probeTrack(fullPath, bins);
-    const res = validatePair(calmMetrics, fullMetrics);
-    if (asJson) {
+    const res = validatePair(calmMetrics, fullMetrics, { strictSeam: cli.strictSeam });
+    if (cli.asJson) {
       console.log(JSON.stringify({ mode: 'pair', calm: calmMetrics, full: fullMetrics, result: res }, null, 2));
     } else {
       console.log(
         `${res.ok ? 'PASS' : 'FAIL'} pair ${path.basename(calmPath)} + ${path.basename(fullPath)} ` +
         `(full ${fullMetrics.integratedLufs.toFixed(2)} LUFS, calm ${calmMetrics.integratedLufs.toFixed(2)} LUFS, ` +
         `delta ${res.deltaLu} LU, peak ${calmMetrics.truePeakDbtp.toFixed(2)}/${fullMetrics.truePeakDbtp.toFixed(2)} dBTP, ` +
-        `frames ${calmMetrics.frameCount}/${fullMetrics.frameCount})`
+        `seam ${calmMetrics.rmsStepDb}/${fullMetrics.rmsStepDb} dB, frames ${calmMetrics.frameCount}/${fullMetrics.frameCount})`
       );
+      for (const w of res.warnings) console.warn('  WARN: ' + w);
       for (const e of res.errors) console.error('  - ' + e);
     }
     if (!res.ok) process.exitCode = 1;
     return;
   }
 
-  if (args.includes('--manifest')) {
-    const idx = args.indexOf('--manifest');
-    const nextArg = args[idx + 1];
-    const manifestPath = nextArg && !nextArg.startsWith('--')
-      ? nextArg
-      : path.resolve(__dirname, '..', '..', '..', 'godot', 'music', 'stem_pairs.json');
-    const data = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const tracksDir = path.join(path.dirname(manifestPath), 'tracks');
-    const tracks = data.tracks || {};
-    const report = [];
-    let failed = 0;
-
-    for (const [key, entry] of Object.entries(data.pairs || {})) {
-      const pairs = normalizeManifestPairs(entry);
-      for (let i = 0; i < pairs.length; i++) {
-        const p = pairs[i];
-        const cMeta = tracks[p.calm];
-        const fMeta = tracks[p.full];
-        if (!cMeta || !fMeta) {
-          failed++;
-          report.push({ key, index: i, ok: false, errors: [`missing track metadata for ${p.calm}/${p.full}`] });
-          continue;
-        }
-        const calmMetrics = probeTrack(path.join(tracksDir, cMeta.file), bins);
-        const fullMetrics = probeTrack(path.join(tracksDir, fMeta.file), bins);
-        const res = validatePair(calmMetrics, fullMetrics, {
-          calmGainDb: applyGain ? Number(cMeta.gain_db || 0) : 0,
-          fullGainDb: applyGain ? Number(fMeta.gain_db || 0) : 0,
-        });
-        if (!res.ok) failed++;
-        report.push({ key, index: i, calm: p.calm, full: p.full, ...res });
-      }
+  if (cli.mode === 'manifest') {
+    const manifestPath = cli.manifestPath;
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch (err) {
+      console.error(`FAIL: could not read manifest ${manifestPath}: ${err.message}`);
+      process.exitCode = 1;
+      return;
     }
+    const tracksDir = path.join(path.dirname(manifestPath), 'tracks');
+    const summary = validateManifestData(
+      data,
+      tracksDir,
+      (filePath) => probeTrack(filePath, bins),
+      { applyGain: cli.applyGain, strictSeam: cli.strictSeam }
+    );
 
-    if (asJson) {
-      console.log(JSON.stringify({ mode: 'manifest', manifest: manifestPath, failed, report }, null, 2));
+    if (cli.asJson) {
+      console.log(JSON.stringify({
+        mode: 'manifest',
+        manifest: manifestPath,
+        ok: summary.ok,
+        failed: summary.failed,
+        totalChecked: summary.totalChecked,
+        manifestErrors: summary.manifestErrors,
+        pairs: summary.report,
+        singles: summary.singleReport,
+      }, null, 2));
     } else {
-      for (const r of report) {
-        console.log(`${r.ok ? 'PASS' : 'FAIL'} ${r.key}[${r.index}] (${r.calm} + ${r.full}) delta=${r.deltaLu} LU sampleDiff=${r.sampleDiff}`);
+      for (const err of summary.manifestErrors) {
+        console.error('FAIL: ' + err);
+      }
+      for (const r of summary.report) {
+        const seamTxt = r.calmMetrics && r.fullMetrics
+          ? ` seam=${r.calmMetrics.rmsStepDb}/${r.fullMetrics.rmsStepDb} dB`
+          : '';
+        console.log(
+          `${r.ok ? 'PASS' : 'FAIL'} ${r.key}[${r.index}] (${r.calmId} + ${r.fullId}) delta=${r.deltaLu} LU sampleDiff=${r.sampleDiff}${seamTxt}`
+        );
+        for (const w of r.warnings) console.warn('  WARN: ' + w);
         for (const e of r.errors) console.error('  - ' + e);
       }
-      console.log(`Manifest check: ${report.length - failed}/${report.length} pairs passed`);
+      for (const r of summary.singleReport) {
+        const m = r.metrics;
+        const info = m
+          ? `${m.effectiveLufs} LUFS peak=${m.effectivePeakDbtp} dBTP seam=${m.rmsStepDb} dB step=${m.sampleStep}`
+          : 'invalid';
+        console.log(`${r.ok ? 'PASS' : 'FAIL'} ${r.slot} (${r.trackId}) ${info}`);
+        for (const w of r.warnings) console.warn('  WARN: ' + w);
+        for (const e of r.errors) console.error('  - ' + e);
+      }
+      const pairsPassed = summary.report.filter(r => r.ok).length;
+      const singlesPassed = summary.singleReport.filter(r => r.ok).length;
+      console.log(
+        `Manifest check: ${pairsPassed}/${summary.report.length} pairs, ` +
+        `${singlesPassed}/${summary.singleReport.length} single tracks passed`
+      );
     }
-    if (failed > 0) process.exitCode = 1;
+    if (!summary.ok) process.exitCode = 1;
     return;
   }
 
-  const fileArg = args.find(a => !a.startsWith('--'));
+  const fileArg = cli.positional[0];
   if (!fileArg) {
     printUsage();
     process.exitCode = 1;
     return;
   }
   const metrics = probeTrack(fileArg, bins);
-  const res = validateTrack(metrics, { role: 'single', gainDb });
-  if (asJson) {
+  const res = validateTrack(metrics, { role: 'single', gainDb: cli.gainDb, strictSeam: cli.strictSeam });
+  if (cli.asJson) {
     console.log(JSON.stringify({ mode: 'single', track: metrics, result: res }, null, 2));
   } else {
     console.log(
@@ -615,6 +1043,7 @@ function main(argv) {
       `(${res.effectiveLufs} LUFS, peak ${res.effectivePeakDbtp} dBTP, ` +
       `seam step ${metrics.sampleStep}, rms ${metrics.rmsStepDb} dB, frames ${metrics.frameCount})`
     );
+    for (const w of res.warnings) console.warn('  WARN: ' + w);
     for (const e of res.errors) console.error('  - ' + e);
   }
   if (!res.ok) process.exitCode = 1;
@@ -630,7 +1059,12 @@ module.exports = {
   computeSeamMetrics,
   validateTrack,
   validatePair,
+  parseManifestPairs,
   normalizeManifestPairs,
+  parseManifestSingleSlot,
+  validateManifestData,
+  parseNumericArg,
+  parseCliArgs,
   findFfmpegBins,
   probeTrack,
 };

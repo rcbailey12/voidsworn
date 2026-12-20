@@ -26,7 +26,7 @@ const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
 const YARD_XFADE := 2.0      # issue 3525: seconds for shipyard / dry dock crossfade
 const END_FADE_IN := 3.0     # issue 3525: seconds for run-end bed fade-in
-const BOSS_INTENSITY_FLOOR := 0.3  # issue 3525: boss arrival opens with presence instead of flat-quiet
+const BOSS_INTENSITY_FLOOR := 0.45 # issue 3525: boss arrival opens above LO (0.38) for immediate audible presence
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
 const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
@@ -67,6 +67,8 @@ var _map_loops := {}
 var _yard_loop = ""                 # String track id, pair dict/array, or list of pairs from stem_pairs.json
 var _end_loop = ""                  # String track id or pair entry from stem_pairs.json
 var _last_map_sector := 1
+var _map_sector := 0
+var _yard_sector := 0
 var _parked_map_id := ""
 var _parked_map_pos := 0.0
 var _last_pair_idx := {}            # faction/role key -> last played pair index (issue 3525)
@@ -284,13 +286,31 @@ func _pick_pair_non_repeating(key: String, candidates: Array) -> Array:
 	return candidates[chosen]
 
 
+# Normalize a single-track manifest slot (yard_loop, end_loop) into a list of candidate track IDs.
+# A plain array of strings ["a", "b"] is a pool of single tracks, never a calm/full battle pair.
+static func _normalize_single_ids(entry) -> Array:
+	if entry is String:
+		var s := String(entry)
+		return [s] if s != "" else []
+	if entry is Dictionary:
+		var d: Dictionary = entry
+		var id := str(d.get("id", d.get("calm", d.get("full", d.get("intense", "")))))
+		return [id] if id != "" else []
+	if entry is Array:
+		var out: Array = []
+		for item in (entry as Array):
+			for id in _normalize_single_ids(item):
+				out.append(id)
+		return out
+	return []
+
+
 func _first_playable_id(entry, pick_key := "") -> String:
 	var playable: Array = []
-	for pair in _normalize_pairs(entry):
-		if pair is Array and not (pair as Array).is_empty():
-			var id := String(pair[0])
-			if id != "" and _stream(id, true) != null:
-				playable.append([id])
+	for raw_id in _normalize_single_ids(entry):
+		var id := String(raw_id)
+		if id != "" and _stream(id, true) != null:
+			playable.append([id])
 	if playable.is_empty():
 		return ""
 	if pick_key != "" and playable.size() >= 2:
@@ -344,6 +364,7 @@ func play_title() -> void:
 func play_map(sector := 1) -> void:
 	# Issue 2485: stem_pairs.json "map_loops" holds the new map loop per sector; a missing file keeps the legacy track.
 	_last_map_sector = sector
+	_map_sector = sector
 	var id := str(_map_loops.get(str(sector), ""))
 	if id == "" or _stream(id, true) == null:
 		id = _slot(["map", str(sector)])
@@ -360,18 +381,20 @@ func play_map(sector := 1) -> void:
 # Issue 3525: Shipyard / Dry Dock state. Crossfades in over 2.0 s when configured in stem_pairs.json,
 # parks the map playback position for seamless resume, and falls back cleanly to the map bed when absent.
 func play_yard(sector := 0) -> void:
-	if sector > 0:
-		_last_map_sector = sector
-	var id := _resolve_yard_id()
-	if id == "":
-		if _mode == "map" and _single != null and _single.playing:
-			return
-		play_map(sector if sector > 0 else _last_map_sector)
-		return
-	if _mode == "yard" and _single != null and _single.playing and String(_single.get_meta("id", "")) == id:
+	var target_sector := sector if sector > 0 else _last_map_sector
+	if _mode == "yard" and _single != null and _single.playing and _yard_sector == target_sector:
 		_single_target = 1.0
 		_battle_target = 0.0
 		return
+	var id := _resolve_yard_id()
+	if id == "":
+		if _mode == "map" and _single != null and _single.playing and _map_sector == target_sector:
+			_last_map_sector = target_sector
+			return
+		play_map(target_sector)
+		return
+	_last_map_sector = target_sector
+	_yard_sector = target_sector
 	if _mode == "map" and _single != null and _single.playing:
 		var map_id := String(_single.get_meta("id", ""))
 		if map_id != "":
@@ -431,12 +454,14 @@ func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0)
 	var dur := maxf(fade_dur, 1e-4)
 	_fade_out_single(dur)
 	_battle_target = 0.0
+	_boss = false
 	_mode = mode
 	_single_fade_dur = dur
 	_single_pos = 0.0
 	var s := _stream(id, true)
 	if s == null:
 		return
+	_retire_old_same(id, s)
 	var pos := start_pos
 	var slen := s.get_length()
 	if pos > 0.0 and slen > 0.0:
@@ -457,6 +482,17 @@ func _fade_out_single(dur: float) -> void:
 	if _single != null:
 		_old.append({"p": _single, "from": _single.volume_db, "t": 0.0, "dur": dur})
 		_single = null
+
+
+func _retire_old_same(id: String, s: AudioStream) -> void:
+	for i in range(_old.size() - 1, -1, -1):
+		var o: Dictionary = _old[i]
+		var p: AudioStreamPlayer = o["p"]
+		if (id != "" and String(p.get_meta("id", "")) == id) or (s != null and p.stream == s):
+			p.stop()
+			p.stream = null
+			p.queue_free()
+			_old.remove_at(i)
 
 
 # ---------- battle ----------
@@ -632,6 +668,7 @@ func carry_sting_on_continue() -> void:
 func _sting_play(kind: String, slot := "") -> bool:
 	_stop_sting()
 	_battle_target = 0.0
+	_boss = false
 	_fade_out_single(1.2)
 	_mode = "sting"
 	if not on or vol <= 0.001:
@@ -667,6 +704,7 @@ func stop(dur := 2.0) -> void:
 	_clear_parked_map()
 	_fade_out_single(dur)
 	_battle_target = 0.0
+	_boss = false
 	_mode = ""
 
 
@@ -685,6 +723,8 @@ func release() -> void:
 	_clear_parked_map()
 	_single = null
 	_single_pos = 0.0
+	_map_sector = 0
+	_yard_sector = 0
 	_boss = false
 	_mode = ""
 
@@ -729,6 +769,7 @@ func _process(dt: float) -> void:
 		var p: AudioStreamPlayer = o["p"]
 		p.volume_db = float(o["from"]) + _db(g_out)
 		if p_out >= 1.0:
+			p.stop()
 			p.queue_free()
 			_old.remove_at(i)
 

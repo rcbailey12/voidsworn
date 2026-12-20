@@ -14,6 +14,13 @@ class Music extends RefCounted:
 	func play_map(sector := 1) -> void: calls.append("map:%d" % sector)
 	func play_title() -> void: calls.append("title")
 
+class FullMusic extends RefCounted:
+	var calls: Array = []
+	func play_map(sector := 1) -> void: calls.append("map:%d" % sector)
+	func play_yard(sector := 0) -> void: calls.append("yard:%d" % sector)
+	func play_end() -> void: calls.append("end")
+	func play_title() -> void: calls.append("title")
+
 class Main extends Node:
 	var args := {}
 	var music = Music.new()
@@ -100,5 +107,32 @@ func _run() -> void:
 	h.C.page = {"kind": "battle"}
 	h._on_changed()
 	_check(mus.calls == ["title", "map:3"], "title plays the title music; the briefing keeps the map track (calls %s)" % str(mus.calls))
+
+	# issue 3525: end-to-end _on_changed dispatch for yard, drydock repair_stop modal, and run-end bed
+	hm = _host()
+	h = hm[0]
+	var fmus := FullMusic.new()
+	hm[1].music = fmus
+	h.C.RUN = {"sector": 1}
+	h.C.page = {"kind": "map"}
+	h._on_changed()
+	h.C.page = {"kind": "shipyard"}
+	h._on_changed()
+	h._on_changed() # repeated change on same yard page must not re-dispatch
+	h.C.page = {"kind": "map"}
+	h._on_changed()
+	h.C.RUN = {"sector": 2}
+	h.C.modal_d = {"kind": "repair_stop"}
+	h._on_changed()
+	h.C.modal_d = null
+	h._on_changed()
+	h.C.RUN = null
+	h.C.page = {"kind": "end"}
+	h._on_changed()
+	h.C.page = {"kind": "title"}
+	h._on_changed()
+	_check(fmus.calls == ["map:1", "yard:1", "map:1", "yard:2", "map:2", "end", "title"],
+		"campaign_host._on_changed dispatches yard, drydock modal, end, and title cleanly (calls %s)" % str(fmus.calls))
+
 	print("campaign_music_1482_check: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures > 0 else 0)
