@@ -8,7 +8,7 @@ extends RefCounted
 const TYPES := ["float", "bool", "vec2", "vec3", "vec4", "mat3", "mat4"]
 const LEVELS := [["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/"]]
 
-static var _parsed := {}
+static var _parsed := {}   # not GPU: parsed shader text (code -> token lists)
 
 var trouble := ""
 var env := {}         # every name the running code can see

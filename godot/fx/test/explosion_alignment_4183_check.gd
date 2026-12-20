@@ -22,7 +22,7 @@ const SHIELD := preload("res://fx/layers/shield.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const RELIEF := preload("res://render/test/trim_relief_probe.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
-const VERTEX := preload("res://fx/test/vertex_probe.gd")
+const VERTEX := preload("res://tools/ci/vertex_probe.gd")
 const DT := 1.0 / 60.0
 
 # Where each bake's root sits, as a share of the DRAWN card up its axis, measured from its atlas (impact.py ORIGIN is
