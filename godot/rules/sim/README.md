@@ -21,6 +21,7 @@ matrix prints the `FM` and `FID` JSON lines for existing report consumers. The d
 schedule is alternating. In the battle modes, pass `--classic` after the count to exercise the classic bot.
 `FM.exchange` records the total credited hull damage dealt by each side, including wings, for each ordered matchup.
 Divide `dealt` by `taken` for the player-side damage exchange ratio.
+`FM.enemy_ai` holds the enemy tactics counts below for each enemy faction, with its number of battles.
 `FM.fades` counts attempts with post-fire movement left and successful retreats, split by faction and side.
 
 - Each campaign battle prints a `TRIAL` JSON line before its cell summary. The record carries the player faction,
@@ -28,6 +29,11 @@ Divide `dealt` by `taken` for the player-side damage exchange ratio.
   The `terminal_reason` field records `completed_win`, `completed_loss`, `bot_concession`, `timeout`, or `engine_error`.
   The current bot plays to a rules outcome or the round cap. `bot_concession` is reserved for an explicit bot exit.
   An engine error during a trial prints the row and stops the run with a failure exit.
+- `TRIAL` and `RUN` records also count what the enemy ships did. `enemy_abilities_fired` is uses by ability id, with
+  automatic reloads and replacement launches included. `enemy_ai` has `ram_attempts` (a legal ram the enemy chose),
+  `ram_hits` (rams that struck), `spinal_fires` (the nova ability), `heavy_fires` (volleys from `HEAVY_GUNS` in
+  `sim_battle.gd`), `ship_hits` (shots landed on player ships) and `rear_hits` (the part of those on the stern).
+  Wings are left out, as attackers and as targets. Divide `rear_hits` by `ship_hits` for the rear share.
 - Set `PAIRSEED` to an integer, and reuse the same filters and sample count in both arms. The simulator starts
   each trial at that seed plus its one-based index, before fleet or reward draws. Each player faction starts the
   same sequence. `SEED` sets the initial stream when running without pairing. The row records the actual unsigned
@@ -39,7 +45,8 @@ Divide `dealt` by `taken` for the player-side damage exchange ratio.
   footer after the last trial, with the planned count (factions times cells times battles per cell). Missing or
   extra trials, mismatched keys, duplicates, and engine-error trials fail the comparison. Each `PAIRED` row gives
   the number of pairs and the mean treatment-minus-control change in wins, timeouts, concessions, and hull left
-  (percentage points), rounds, ships lost, and uses by ability id.
+  (percentage points), rounds, ships lost, and uses by ability id. The enemy counts are compared too when every
+  row in both logs has them.
 - Set `PFACTION` to `voidsworn`, `corsair`, `ithar`, `deathless`, `chorus`, or `hegemony` to report just that
   player faction in `campaign` or `campaignrewards`. The sim uses the campaign's faction hull equivalents for
   the fixed sector fleets and keeps the reference admiral, Vex, unless `SIM_BUILD` sets an admiral.

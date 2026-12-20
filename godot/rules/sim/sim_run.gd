@@ -38,6 +38,7 @@ func new_record(faction: String, difficulty: String, admiral: String, seed: int,
 	return {"faction": faction, "difficulty": difficulty, "admiral": admiral, "seed": seed, "arm": arm,
 		"terminal_reason": "engine_error", "sector": 1, "battles_fought": 0, "boss_fights": 0,
 		"boss_credits": null, "boss_biomass": null, "shop_buys": {}, "abilities_fired": {},
+		"enemy_abilities_fired": {}, "enemy_ai": SimBattle.new_enemy_ai(),
 		"battle_timeouts": 0, "retreats": 0}
 
 
@@ -135,9 +136,9 @@ func _fight() -> String:
 	if not battle.not_ported.is_empty():
 		record.error = battle.not_ported
 		return "engine_error"
-	var fired := battle.player_abilities_fired()
-	for id in fired:
-		record.abilities_fired[id] = record.abilities_fired.get(id, 0) + fired[id]
+	SimBattle.add_counts(record.abilities_fired, battle.player_abilities_fired())
+	SimBattle.add_counts(record.enemy_abilities_fired, battle.enemy_abilities)
+	SimBattle.add_counts(record.enemy_ai, battle.enemy_ai)
 	if persona != null and persona.logging:
 		var rounds := mini(int(battle.B.round), SimBattle.MAX_ROUNDS)
 		persona.pace.rounds += rounds

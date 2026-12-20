@@ -288,7 +288,7 @@ func _campaign(count: int, carry_rewards: bool) -> void:
 func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewards: bool) -> void:
 	battle.timed = true
 	var totals := {"wins": 0, "rounds": 0, "hull": 0.0, "lost": 0, "timeouts": 0, "player": 0, "enemy": 0,
-		"fired": {}}
+		"fired": {}, "enemy_abilities": {}, "enemy_ai": SimBattle.new_enemy_ai()}
 	var carried := {"boons": 0, "relics": 0, "refits": 0, "marks": 0, "credits": 0.0, "top": {}}
 	var arm := OS.get_environment("SIM_ARM")
 	var trial_cell := {"mode": "campaignrewards" if carry_rewards else "campaign", "sector": cell[0],
@@ -308,7 +308,9 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 		var has_usage: bool = battle.B is Dictionary and not is_same(previous_battle, battle.B) and battle.B.has("usage")
 		var fired := battle.player_abilities_fired() if has_usage else {}
 		var record := {"faction": player_faction, "difficulty": battle.AI_LEVEL, "cell": trial_cell,
-			"seed": seed, "arm": arm if not arm.is_empty() else "single", "terminal_reason": reason, "abilities_fired": fired}
+			"seed": seed, "arm": arm if not arm.is_empty() else "single", "terminal_reason": reason, "abilities_fired": fired,
+			"enemy_abilities_fired": battle.enemy_abilities.duplicate() if has_usage else {},
+			"enemy_ai": battle.enemy_ai.duplicate() if has_usage else SimBattle.new_enemy_ai()}
 		for metric in ["rounds", "hull", "lost"]:
 			if stats.has(metric):
 				record[metric] = stats[metric]
@@ -317,8 +319,9 @@ func _campaign_cell(player_faction: String, cell: Array, count: int, carry_rewar
 			var detail := errors.first if not errors.first.is_empty() else battle.not_ported
 			_fail("Trial failed: " + (detail if not detail.is_empty() else "missing stats or invalid battle outcome"))
 			return
-		for id in fired:
-			totals.fired[id] = totals.fired.get(id, 0) + fired[id]
+		SimBattle.add_counts(totals.fired, fired)
+		SimBattle.add_counts(totals.enemy_abilities, record.enemy_abilities_fired)
+		SimBattle.add_counts(totals.enemy_ai, record.enemy_ai)
 		for metric in ["player", "enemy", "rounds", "hull", "lost"]:
 			totals[metric] += stats[metric]
 		totals.wins += int(reason == "completed_win")
@@ -410,12 +413,9 @@ func _print_campaign(player_faction: String, cell: Array, count: float, totals: 
 		totals.rounds / count, JSM.jsround(totals.hull / count * 100), totals.lost / count, totals.timeouts,
 		JSM.jsround(clock.old / count), JSM.jsround(clock.neu / count), JSM.jsround(clock.real / count),
 		clock.real / rounds, clock.max_round, totals.player / count, totals.enemy / count])
-	var fired_ids: Array = totals.fired.keys()
-	fired_ids.sort()
-	var fired_labels := PackedStringArray()
-	for id in fired_ids:
-		fired_labels.append("%s %.2f (%d total)" % [id, totals.fired[id] / count, totals.fired[id]])
-	print("   player abilities fired per battle: " + (", ".join(fired_labels) if not fired_labels.is_empty() else "none"))
+	print("   player abilities fired per battle: " + _count_labels(totals.fired, count))
+	print("   enemy abilities fired per battle: " + _count_labels(totals.enemy_abilities, count))
+	print("   enemy tactics per battle: " + _count_labels(totals.enemy_ai, count))
 	var first := "%.1f" % (float(tempo.first_loss) / tempo.first_count) if tempo.first_count > 0 else "none"
 	print("   tempo: enemy activations per player activation %.2f, enemy ships firing per round %.1f, first player ship lost in round %s" %
 		[tempo.enemy / maxf(1.0, tempo.player), tempo.fire / rounds, first])
@@ -433,6 +433,15 @@ func _print_campaign(player_faction: String, cell: Array, count: float, totals: 
 		for key in keys:
 			labels.append("%s %.2f" % [key, battle.categories[key] / rounds])
 		print("   per round: " + ", ".join(labels))
+
+
+func _count_labels(counts: Dictionary, battles: float) -> String:
+	var ids: Array = counts.keys()
+	ids.sort()
+	var labels := PackedStringArray()
+	for id in ids:
+		labels.append("%s %.2f (%d total)" % [id, counts[id] / battles, counts[id]])
+	return ", ".join(labels) if not labels.is_empty() else "none"
 
 
 func _fmatrix(count: int) -> void:
@@ -456,6 +465,7 @@ func _fmatrix(count: int) -> void:
 			return
 	var result := {}
 	var exchanges := {}
+	var enemy_tactics := {}
 	battle.matrix = true
 	var no_admiral := not OS.get_environment("NOADM").is_empty()
 	for player in player_factions:
@@ -485,6 +495,10 @@ func _fmatrix(count: int) -> void:
 					"shape": shape, "map": "random", "enemies": enemies.map(func(tpl): return {"tpl": tpl})})
 				battle.fight(bot, alternating)
 				battle.collect_matrix()
+				var tactics: Dictionary = enemy_tactics.get_or_add(enemy, {"battles": 0, "abilities": {}, "ai": SimBattle.new_enemy_ai()})
+				tactics.battles += 1
+				SimBattle.add_counts(tactics.abilities, battle.enemy_abilities)
+				SimBattle.add_counts(tactics.ai, battle.enemy_ai)
 				for unit in battle.B.units:
 					if unit.side == "player": damage.x += float(unit.dealt)
 					else: damage.y += float(unit.dealt)
@@ -492,7 +506,7 @@ func _fmatrix(count: int) -> void:
 			row[enemy] = JSM.jsround(float(wins) / count * 100)
 			exchanges[player][enemy] = {"dealt": damage.x, "taken": damage.y}
 	print("FM " + JSON.stringify({"out": result, "st": battle.matrix_stats, "hull": battle.hulls,
-		"weap": battle.weapons, "ab": battle.abilities, "exchange": exchanges, "fades": battle.fades}, "", false))
+		"weap": battle.weapons, "ab": battle.abilities, "exchange": exchanges, "fades": battle.fades, "enemy_ai": enemy_tactics}, "", false))
 	print("FID " + JSON.stringify(battle.faction_report(), "", false))
 
 

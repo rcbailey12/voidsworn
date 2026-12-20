@@ -653,6 +653,20 @@ func occMap() -> Dictionary:
 				var b = bowOf(u)
 				if not m.has(hkey(b.q, b.r)): m[hkey(b.q, b.r)] = u
 	return m
+# Issue 4161: unitAt's answer for every occupied hex, for scans made while no ship moves. The first living unit in battle
+# order keeps its pivot hex, then the first two-hex bow. occMap keeps the last pivot instead, so it can name another unit.
+func unitMap() -> Dictionary:
+	var m := {}
+	for u in B["units"]:
+		if not jt(u.get("dead")) and not jt(u.get("treeOff")):
+			var k := hexId(u["q"], u["r"])
+			if not m.has(k): m[k] = u
+	for u in B["units"]:
+		if _fp2(u) and not jt(u.get("dead")) and not jt(u.get("treeOff")):
+			var b = bowOf(u); var k := hexId(b.q, b.r)
+			if not m.has(k): m[k] = u
+	return m
+func hexId(q, r) -> int: return (int(q) + 512) * 1024 + int(r) + 512
 func terr(q, r):
 	if _evc:
 		var k = (int(q) + 512) * 1024 + int(r) + 512
@@ -5439,45 +5453,66 @@ func objAfterMove(u) -> void:
 	elif o.type == "intercept" and jt(u.get("transport")) and objZone(u["q"], u["r"]) == "texit":
 		u["dead"] = true; u["fled"] = true
 		emit({"t": "fled", "unit": u["id"], "why": "exit"}); logm(String(u["name"]) + " gets through.", "e"); checkEnd()
-func aiObjScore(u, v) -> float:
+# Issue 4161: what aiObjScore reads from the live fleets and the objective, not from the candidate hex. No ship moves while
+# aiUnit scores its candidates, so it builds this once per activation and each fleet sort runs once.
+class AiObjPrep:
+	var rule := ""   # which score applies; empty scores nothing
+	var o: Variant = null
+	var ships: Array = []
+	var mark: Variant = null
+	var lead: Variant = null
+	var lead_row: Variant = null
+	var prog: Variant = null
+	var press := 1.0
+	var urg := 1.0
+	var push := 1.0
+	var held := false
+func _aiObjPrep(u) -> AiObjPrep:
+	var pre := AiObjPrep.new()
 	var o = B.get("obj")
-	if o == null or jt(u.get("isSq")): return 0.0
-	if jt(u.get("transport")): return -(o.exitR - v.r) * 14.0
+	pre.o = o
+	if o == null or jt(u.get("isSq")): return pre
+	if jt(u.get("transport")):
+		pre.rule = "transport"; return pre
 	var quarry = B.get("mapTrialQuarry")
 	if quarry != null:
 		if is_same(u, quarry):
-			return minf(_mind(v, caps("player"), 30), 9) - 10 * hdist(v, B["mapTrialBearing"])
+			pre.rule = "quarry"; pre.ships = caps("player"); pre.mark = B["mapTrialBearing"]; return pre
 		var station = u.get("mapTrialStart")
 		if station != null:
-			return -80 * hdist(v, station) if B["round"] < 3 and not jt(quarry.get("dead")) else 0.0
+			if B["round"] < 3 and not jt(quarry.get("dead")): pre.rule = "station"; pre.mark = station
+			return pre
 	if o.type == "hunt" and jt(u.get("flagship")):
-		var d = _mind(v, caps("player"), 30); return min(d, 9) * 3.0
-	var vet = aiVet(); var urg = aiObjUrgency(o) if vet else 1.0
-	if o.type == "defend": return -max(0, hdist(v, o.hex) - (stationRad() + 2)) * 3.0 * urg
+		pre.rule = "hunt"; pre.ships = caps("player"); return pre
+	var vet = aiVet(); pre.urg = aiObjUrgency(o) if vet else 1.0
+	if o.type == "defend":
+		pre.rule = "defend"; return pre
 	if o.type == "break":
 		var pl = caps("player")
-		if pl.size() == 0: return 0.0
+		if pl.size() == 0: return pre
+		pre.ships = pl
 		var cols = []
 		for p in pl: cols.append(p["q"] + floor(p["r"] / 2.0))
-		var lead = JSM.amax(cols); var c = v.q + floor(v.r / 2.0)
+		pre.lead = JSM.amax(cols)
 		# Issue 4049 Package 3A: the block hardens each round, so grinding the board costs more than breaking through;
 		# a pursuer that came in behind the fleet runs it down
-		var press: float = 1.0 + PKG3A_BREAK_PRESS * maxf(0.0, float(B["round"]) - 1.0)
-		if jt(u.get("pursuit")): return -_mind(v, pl, 30) * 1.5 * press
-		if not vet: return -max(0, lead + 1 - c) * 1.2 * press
-		var L = null
+		pre.press = 1.0 + PKG3A_BREAK_PRESS * maxf(0.0, float(B["round"]) - 1.0)
+		if jt(u.get("pursuit")):
+			pre.rule = "pursuit"; return pre
+		if not vet:
+			pre.rule = "break"; return pre
+		pre.rule = "break_vet"
 		for p in pl:
-			if p["q"] + floor(p["r"] / 2.0) == lead:
-				L = p; break
+			if p["q"] + floor(p["r"] / 2.0) == pre.lead:
+				pre.lead_row = p["r"]; break
 		if o.get("c0") == null: o["c0"] = boardBounds().c0
-		var c0 = o.c0; var prog = clamp_((lead - c0) / max(1, o.exitC - c0), 0, 1)
-		return -(max(0, lead + 1 - c) * 1.2 + max(0, absf(v.r - L["r"]) - 2) * 0.5) * (1 + 1.5 * prog) * press
+		var c0 = o.c0; pre.prog = clamp_((pre.lead - c0) / max(1, o.exitC - c0), 0, 1)
+		return pre
 	if o.type == "intercept":   # issue 1160: the two escorts nearest the convoy screen it at both levels; the rest fight
-		var d = 99.0; var tr = []
+		var tr = []
 		for x in B["units"]:
-			if jt(x.get("transport")) and not jt(x.get("dead")):
-				d = min(d, hdist(v, x)); tr.append(x)
-		if d >= 99: return 0.0
+			if jt(x.get("transport")) and not jt(x.get("dead")): tr.append(x)
+		if tr.is_empty(): return pre
 		var dd = func(x): return _mind(x, tr, 99)
 		var esc = []
 		for x in caps("enemy"):
@@ -5486,8 +5521,8 @@ func aiObjScore(u, v) -> float:
 			var df = dd.call(a) - dd.call(b)
 			return df if df != 0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
 		var k = JSM.index_same(esc, u)
-		if k < 0 or k > 1: return 0.0
-		return -max(0, d - 3) * 1.5
+		if k < 0 or k > 1: return pre
+		pre.rule = "screen"; pre.ships = tr; return pre
 	if o.type == "hold":   # issue 1160: the role split runs at both levels; urgency stays Veteran
 		var mine = []
 		for x in caps("enemy"):
@@ -5495,7 +5530,7 @@ func aiObjScore(u, v) -> float:
 		JSM.ssort(mine, func(a, b):
 			var dd = hdist(a, o.hex) - hdist(b, o.hex)
 			return dd if dd != 0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
-		var k = JSM.index_same(mine, u); var d = hdist(v, o.hex)
+		var k = JSM.index_same(mine, u)
 		# The nearest ships close on the ring when the player is within three hexes or has scored.
 		var near := false
 		for p in caps("player"):
@@ -5506,14 +5541,40 @@ func aiObjScore(u, v) -> float:
 		# a third joins once you have scored and fewer than two of them are on the ring
 		var contest: bool = (k >= 0 and k <= 1) or (k == 2 and float(o["score"]) >= 1.0 and ring < 2)
 		if contest and (near or float(o["score"]) >= 1.0):
-			var push: float = urg * (1.0 + 0.5 * minf(2.0, float(o["score"])))
-			return -float(d) * 3.0 * push + (PKG3A_RING_BONUS * push if d <= 1 else 0.0)
-		if k < 0 or k > 1: return -max(0, d - 5) * 0.4
+			pre.rule = "ring"; pre.push = pre.urg * (1.0 + 0.5 * minf(2.0, float(o["score"]))); return pre
+		if k < 0 or k > 1:
+			pre.rule = "stand_off"; return pre
 		var contested = false
 		for p in caps("player"):
 			if hdist(p, o.hex) <= 1: contested = true
-		var held = hdist(u, o.hex) <= 1 and not contested
-		return -d * 1.6 * urg + (4.0 if (held and d <= 1) else 0.0)
+		pre.rule = "hold"; pre.held = hdist(u, o.hex) <= 1 and not contested
+	return pre
+# The objective pull on ship u at candidate v. Callers that score one hex can leave pre out.
+func aiObjScore(u, v, pre: AiObjPrep = null) -> float:
+	if pre == null: pre = _aiObjPrep(u)
+	var o = pre.o
+	match pre.rule:
+		"": return 0.0
+		"transport": return -(o.exitR - v.r) * 14.0
+		"quarry": return minf(_mind(v, pre.ships, 30), 9) - 10 * hdist(v, pre.mark)
+		"station": return -80 * hdist(v, pre.mark)
+		"hunt": return min(_mind(v, pre.ships, 30), 9) * 3.0
+		"defend": return -max(0, hdist(v, o.hex) - (stationRad() + 2)) * 3.0 * pre.urg
+		"pursuit": return -_mind(v, pre.ships, 30) * 1.5 * pre.press
+		"break": return -max(0, pre.lead + 1 - (v.q + floor(v.r / 2.0))) * 1.2 * pre.press
+		"break_vet":
+			var c = v.q + floor(v.r / 2.0)
+			return -(max(0, pre.lead + 1 - c) * 1.2 + max(0, absf(v.r - pre.lead_row) - 2) * 0.5) * (1 + 1.5 * pre.prog) * pre.press
+		"screen":
+			var d = _mind(v, pre.ships, 99)
+			return 0.0 if d >= 99 else -max(0, d - 3) * 1.5
+		"ring":
+			var d = hdist(v, o.hex)
+			return -float(d) * 3.0 * pre.push + (PKG3A_RING_BONUS * pre.push if d <= 1 else 0.0)
+		"stand_off": return -max(0, hdist(v, o.hex) - 5) * 0.4
+		"hold":
+			var d = hdist(v, o.hex)
+			return -d * 1.6 * pre.urg + (4.0 if (pre.held and d <= 1) else 0.0)
 	return 0.0
 func aiObjUrgency(o) -> float:
 	var done: float = clamp_((float(B["round"] if jt(B.get("round")) else 1) - 1.0) / float(o["rounds"] if jt(o.get("rounds")) else ENC_ROUNDS), 0.0, 1.0)
@@ -8656,7 +8717,8 @@ func aiRamLeft(u, ready, left):
 	if not canFade(u): return 0
 	if treeFullFade(u): return left
 	return floor(left * 0.5)
-func ramSetup(v, u, left = null) -> float:
+# occ is unitMap() for a caller that scores many poses with no ship moving in between
+func ramSetup(v, u, left = null, occ = null) -> float:
 	if left == null: left = u["speed"] if jt(u.get("speed")) else 2
 	if left < 1: return 0.0
 	var d = DIRS[int(v["facing"])]; var q = v["q"]; var r = v["r"]
@@ -8665,7 +8727,7 @@ func ramSetup(v, u, left = null) -> float:
 	while i <= left:
 		var nq = q + d[0] * (1.0 + lead); var nr = r + d[1] * (1.0 + lead)
 		if not onBoard(nq, nr) or blocks(terr(nq, nr)): return 0.0
-		var o = unitAt(nq, nr)
+		var o = unitAt(nq, nr) if occ == null else occ.get(hexId(nq, nr))
 		if o != null and not is_same(o, u):
 			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 1:
 				# This look-ahead scores a standard run. Correct the contact bearing without retuning its run weight.
@@ -9298,6 +9360,9 @@ func aiUnit(u) -> void:
 	var offense_uses_facing := (treeSkill("silentArchive") != null and cmdActive("player", "hunt")) or jt(g(u.get("fx"), "chaser")) or _fp2(u)   # issue 1653 Swivel Arc Mounts
 	var candidate = dup(u)
 	var start_moved = u.get("hexMoved")
+	# Issue 4161: no ship moves until the best state is picked, so these two hold for every candidate
+	var obj_pre: AiObjPrep = null if states.is_empty() else _aiObjPrep(u)
+	var ram_occ: Variant = unitMap() if score_ram and not states.is_empty() else null
 	eval_begin()
 	for s in states:
 		_update_state_view(candidate, s, start_moved, false)
@@ -9316,7 +9381,7 @@ func aiUnit(u) -> void:
 		if score_range:
 			if prof["range"] > 0: score -= max(0, prof["range"] - hd) * prof["rw"]
 			else: score -= max(0, hd + prof["range"]) * prof["rw"]
-		if score_ram: score += ramSetup(candidate, u, min(aiRamLeft(u, ready, u["mp"] - s.cost), (u["speed"] if jt(u.get("speed")) else 2) - z0(u["st"].get("engine")))) * float(prof["rs"])
+		if score_ram: score += ramSetup(candidate, u, min(aiRamLeft(u, ready, u["mp"] - s.cost), (u["speed"] if jt(u.get("speed")) else 2) - z0(u["st"].get("engine"))), ram_occ) * float(prof["rs"])
 		if rear_w != 0.0:   # issue 1160: a persona with the rear flag (Cunning) works round to your flanks
 			score += aiRearScore(candidate, ready, foes) * rear_w
 		if flE != null:
@@ -9330,7 +9395,7 @@ func aiUnit(u) -> void:
 			if pkg3a_push and not unloaded: score -= nd * 1.5
 		score -= s.cost * 0.05
 		score -= syncPull(u, candidate) * formation_weight * hunter_formation_weight
-		score += aiObjScore(u, candidate); score += aiWellScore(u, candidate)
+		score += aiObjScore(u, candidate, obj_pre); score += aiWellScore(u, candidate)
 		if score > bestScore:
 			bestScore = score; best = s
 	eval_end()
