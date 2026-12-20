@@ -593,6 +593,8 @@ void vertex() {
 			vec3 t2 = cross(ax, t1);
 			t1 = mix(t1, INV_VIEW_MATRIX[0].xyz, throat_far * 0.65);
 			t2 = mix(t2, INV_VIEW_MATRIX[1].xyz, throat_far * 0.65);
+			// Centred on the lip, the bell's own top wall hides half of a far card, so it also stands clear behind the lip.
+			c += ax * (size * 0.40 * throat_far);
 			vp = VIEW_MATRIX * vec4(c + (t1 * q.x + t2 * q.y) * size, 1.0);
 			vDepth = -vp.z;
 		} else {

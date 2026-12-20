@@ -216,7 +216,8 @@ func _parked_floor() -> void:
 		_check(own.x >= 6.0 and own.y > 1.0, faction + " parked throat has a size and light floor (%s)" % str(own))
 		if faction != "hullbreakers":
 			_check(hull.x > own.x and hull.y > own.y, "the Hullbreakers' sooty throat gets more help than " + faction)
-	_check(SH.SPRITE.contains("mix(throat_parked.x, 2.0, throat_burn)") and SH.SPRITE.contains("boost = mix(boost, throat_parked.y, throat_far)"),
+	_check(SH.SPRITE.contains("mix(throat_parked.x, 2.0, throat_burn)") and SH.SPRITE.contains("boost = mix(boost, throat_parked.y, throat_far)")
+		and SH.SPRITE.contains("c += ax * (size * 0.40 * throat_far)"),
 		"the throat floor fades out as the drive lights")
 
 
