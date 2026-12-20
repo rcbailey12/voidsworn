@@ -552,6 +552,12 @@ static func check_runtime_assets() -> Array:
 	if podium == null or world == null:
 		bad.append("missing shipyard or world script")
 		return bad
+	var map_props = load("res://ui/campaign/map3d_props.gd")
+	if map_props == null:
+		bad.append("missing campaign map props script")
+	else:
+		for path in [map_props.JUMPGATE, map_props.EVENT_BEACON]:
+			_require_asset(path, "PackedScene", bad)
 	for path in podium.BAY_KIT_PATHS.values():
 		_require_asset(path, "PackedScene", bad)
 	for path in [world.NEBULA_BILLOW_A_PATH, world.NEBULA_BILLOW_B_PATH, world.NEBULA_BILLOW_C_PATH,

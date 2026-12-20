@@ -1266,8 +1266,7 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.4
 			"event":
 				sys.clouds(obj, Color(0.25, 0.75, 1.0), Color(0.55, 0.3, 1.0), 6 if quality != "low" else 3, 1.0, Vector3(0, 1.8, 0), 0.6)
-				var m7 = _mat(cyan, 3.0, 0.0, 0.2); mats.append(m7)
-				obj.add_child(sys.mi(sys.sphere(0.32, 16, 8), m7, Vector3(0, 1.8, 0)))
+				props.event_beacon(obj).position = Vector3(0, 1.8, 0)
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun

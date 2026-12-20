@@ -704,226 +704,44 @@ func frontier_drift(parent: Node3D, anchors: Array, count: int, field_seed: int 
 		mm.set_meta("scatter_xforms", xforms)
 		caster(mm)
 
-# ---------------------------------------------------------------- Jump Gate 3D landmark (Issue 3633, RULEBOOK 6.9a)
-# Custom faceted ArrayMesh via SurfaceTool (zero PrimitiveMesh, zero procedural noise volumetric shaders):
-# multi-part ancient Starwright/Meridian monolithic jump gate with outer segmented dark-titanium armor ring
-# and chamfered ribs, 4 wide-stanced structural pylon stanchions with beveled feet, and inner copper/amber-gold
-# waveguide collar with resonator teeth framing an open hollow starfield portal.
+# The Blender kit uses one PBR surface per assembly. Godot can import COLOR_0
+# without enabling it. Apply the finish and tier-dependent glow on local copies.
+const JUMPGATE := "res://assets/map/jumpgate.glb"
+const EVENT_BEACON := "res://assets/map/event_beacon.glb"
 
-func _emit_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, col: Color) -> void:
-	var n := (c - a).cross(b - a)
-	if n.length_squared() < 1e-10:
-		return
-	if n.dot(outward) < 0.0:
-		var tmp := b
-		b = c
-		c = tmp
-		n = -n
-	n = n.normalized()
-	st.set_color(col)
-	st.set_normal(n)
-	st.add_vertex(a)
-	st.set_color(col)
-	st.set_normal(n)
-	st.add_vertex(b)
-	st.set_color(col)
-	st.set_normal(n)
-	st.add_vertex(c)
+func _map_prop(parent: Node3D, path: String, label: String, gain: float) -> Node3D:
+	var scene := ResourceLoader.load(path) as PackedScene if ResourceLoader.exists(path) else null
+	var root := scene.instantiate() as Node3D if scene != null else null
+	if root == null:
+		push_error("Missing campaign map prop: " + path)
+		root = Node3D.new()
+	root.name = label
+	for mesh in root.find_children("*", "MeshInstance3D", true, false):
+		caster(mesh)
+		var mat := mesh.get_active_material(0) as StandardMaterial3D
+		if mat != null:
+			var local := mat.duplicate() as StandardMaterial3D
+			local.vertex_color_use_as_albedo = true
+			local.vertex_color_is_srgb = false
+			if local.emission_enabled:
+				local.emission_energy_multiplier = gain
+			mesh.material_override = local
+	parent.add_child(root)
+	return root
 
-func _emit_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, outward: Vector3, col: Color) -> void:
-	_emit_tri(st, p0, p1, p2, outward, col)
-	_emit_tri(st, p0, p2, p3, outward, col)
-
-func _emit_ring_arc(st: SurfaceTool, profile: Array, r_mid: float, a0: float, a1: float, steps: int, cap_ends: bool, cap_col: Color) -> void:
-	var n_pts := profile.size()
-	for s in steps:
-		var ang0 := lerpf(a0, a1, float(s) / float(steps))
-		var ang1 := lerpf(a0, a1, float(s + 1) / float(steps))
-		var am := (ang0 + ang1) * 0.5
-		var c0 := cos(ang0)
-		var s0 := sin(ang0)
-		var c1 := cos(ang1)
-		var s1 := sin(ang1)
-		var cm := cos(am)
-		var sm := sin(am)
-		for j in n_pts:
-			var jn := (j + 1) % n_pts
-			var pr0: Array = profile[j]
-			var pr1: Array = profile[jn]
-			var r0: float = float(pr0[0])
-			var z0: float = float(pr0[1])
-			var r1: float = float(pr1[0])
-			var z1: float = float(pr1[1])
-			var col: Color = pr0[2]
-			var v0 := Vector3(c0 * r0, s0 * r0, z0)
-			var v1 := Vector3(c0 * r1, s0 * r1, z1)
-			var v2 := Vector3(c1 * r1, s1 * r1, z1)
-			var v3 := Vector3(c1 * r0, s1 * r0, z0)
-			var out_2d := Vector2(z1 - z0, -(r1 - r0))
-			var mid_2d := Vector2((r0 + r1) * 0.5 - r_mid, (z0 + z1) * 0.5)
-			if out_2d.dot(mid_2d) < 0.0:
-				out_2d = -out_2d
-			var out_3d := Vector3(cm * out_2d.x, sm * out_2d.x, out_2d.y)
-			_emit_quad(st, v0, v1, v2, v3, out_3d, col)
-	if cap_ends:
-		for end_i in 2:
-			var ang := a0 if end_i == 0 else a1
-			var ca := cos(ang)
-			var sa := sin(ang)
-			var ctr := Vector3(ca * r_mid, sa * r_mid, 0.0)
-			var out_cap := Vector3(sa, -ca, 0.0) if end_i == 0 else Vector3(-sa, ca, 0.0)
-			for j in n_pts:
-				var jn := (j + 1) % n_pts
-				var pr0: Array = profile[j]
-				var pr1: Array = profile[jn]
-				var p0 := Vector3(ca * float(pr0[0]), sa * float(pr0[0]), float(pr0[1]))
-				var p1 := Vector3(ca * float(pr1[0]), sa * float(pr1[0]), float(pr1[1]))
-				_emit_tri(st, ctr, p0, p1, out_cap, cap_col)
-
-func _oct_section(ht: float, hz: float, bev: float) -> Array:
-	var b := minf(bev, minf(ht, hz) * 0.45)
-	return [
-		Vector2(ht, hz - b),
-		Vector2(ht - b, hz),
-		Vector2(-ht + b, hz),
-		Vector2(-ht, hz - b),
-		Vector2(-ht, -hz + b),
-		Vector2(-ht + b, -hz),
-		Vector2(ht - b, -hz),
-		Vector2(ht, -hz + b),
-	]
-
-func _emit_chamfered_prism(st: SurfaceTool, angle: float, r0: float, ht0: float, hz0: float, bev0: float, z_off0: float,
-		r1: float, ht1: float, hz1: float, bev1: float, z_off1: float, col_main: Color, col_bevel: Color, col_tip: Color) -> void:
-	var u_r := Vector3(cos(angle), sin(angle), 0.0)
-	var u_t := Vector3(-sin(angle), cos(angle), 0.0)
-	var u_z := Vector3(0.0, 0.0, 1.0)
-	var s0 := _oct_section(ht0, hz0, bev0)
-	var s1 := _oct_section(ht1, hz1, bev1)
-	var c0 := u_r * r0 + u_z * z_off0
-	var c1 := u_r * r1 + u_z * z_off1
-	var mid := (c0 + c1) * 0.5
-	var ring0: Array[Vector3] = []
-	var ring1: Array[Vector3] = []
-	for i in 8:
-		var q0: Vector2 = s0[i]
-		var q1: Vector2 = s1[i]
-		ring0.append(c0 + u_t * q0.x + u_z * q0.y)
-		ring1.append(c1 + u_t * q1.x + u_z * q1.y)
-	for i in 8:
-		var inx := (i + 1) % 8
-		var is_bevel := (i % 2) == 0
-		var face_col := col_bevel if is_bevel else col_main
-		var fc := (ring0[i] + ring0[inx] + ring1[inx] + ring1[i]) * 0.25
-		_emit_quad(st, ring0[i], ring0[inx], ring1[inx], ring1[i], fc - mid, face_col)
-	for i in 8:
-		var inx := (i + 1) % 8
-		_emit_tri(st, c0, ring0[i], ring0[inx], -u_r, col_main.darkened(0.20))
-		_emit_tri(st, c1, ring1[i], ring1[inx], u_r, col_tip)
-
-func _jump_gate_outer_ring_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_armor := Color(0.84, 0.88, 0.94)
-	var c_bevel := Color(1.0, 0.96, 0.90)
-	var c_throat := Color(0.46, 0.50, 0.56)
-	var c_groove := Color(0.36, 0.40, 0.46)
-	var c_rib := Color(0.92, 0.90, 0.86)
-	var c_rib_side := Color(0.60, 0.63, 0.68)
-	var core_prof := [
-		[3.82, -0.34, c_groove], [3.82, 0.34, c_groove], [3.70, 0.44, c_throat], [3.14, 0.44, c_throat],
-		[3.04, 0.34, c_groove], [3.04, -0.34, c_groove], [3.14, -0.44, c_throat], [3.70, -0.44, c_throat],
-	]
-	_emit_ring_arc(st, core_prof, 3.43, 0.0, TAU, 16, false, c_groove)
-	var armor_prof := [
-		[3.98, -0.40, c_armor], [3.98, 0.40, c_bevel], [3.82, 0.56, c_armor], [3.22, 0.56, c_bevel],
-		[3.08, 0.42, c_throat], [3.08, -0.42, c_bevel], [3.22, -0.56, c_armor], [3.82, -0.56, c_bevel],
-	]
-	var segs := 16
-	var gap_rad := 0.045
-	for i in segs:
-		var a0 := TAU * float(i) / float(segs) + gap_rad
-		var a1 := TAU * float(i + 1) / float(segs) - gap_rad
-		_emit_ring_arc(st, armor_prof, 3.53, a0, a1, 1, true, c_throat)
-	var rib_prof := [
-		[4.24, -0.46, c_rib], [4.24, 0.46, c_bevel], [4.04, 0.66, c_rib], [3.12, 0.66, c_bevel],
-		[2.98, 0.52, c_rib_side], [2.98, -0.52, c_bevel], [3.12, -0.66, c_rib], [4.04, -0.66, c_bevel],
-	]
-	var rib_half := 0.068
-	for i in 8:
-		var ra := TAU * float(i) / 8.0 + TAU / 16.0
-		_emit_ring_arc(st, rib_prof, 3.61, ra - rib_half, ra + rib_half, 1, true, c_rib_side)
-	return st.commit()
-
-func _jump_gate_pylons_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_steel := Color(0.74, 0.78, 0.84)
-	var c_bevel := Color(0.98, 0.96, 0.92)
-	var c_tip := Color(0.92, 0.86, 0.76)
-	var c_clamp := Color(1.0, 0.78, 0.48)
-	for deg in [32.0, 148.0, 212.0, 328.0]:
-		var ang := deg_to_rad(deg)
-		# Heavy beveled clamp saddle wrapping the outer armor ring.
-		_emit_chamfered_prism(st, ang, 3.52, 0.50, 0.78, 0.16, 0.0, 4.54, 0.44, 0.72, 0.14, 0.04, c_steel, c_bevel, c_tip)
-		# Tapered monolithic stabilizer fin reaching radially outward with forward guide rake.
-		_emit_chamfered_prism(st, ang, 4.46, 0.34, 0.58, 0.11, 0.04, 5.42, 0.15, 0.24, 0.05, 0.24, c_steel.lightened(0.08), c_bevel, c_tip)
-		# Inner waveguide anchor bracket locking onto the copper collar.
-		_emit_chamfered_prism(st, ang, 2.66, 0.22, 0.38, 0.07, 0.0, 3.22, 0.28, 0.46, 0.08, 0.0, c_steel, c_clamp, c_clamp)
-	return st.commit()
-
-func _jump_gate_waveguide_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_copper := Color(0.92, 0.72, 0.46)
-	var c_gold := Color(1.0, 0.88, 0.64)
-	var c_inner := Color(1.0, 0.94, 0.78)
-	var wg_prof := [
-		[3.04, -0.22, c_copper], [3.04, 0.22, c_gold], [2.92, 0.32, c_copper], [2.76, 0.32, c_gold],
-		[2.64, 0.20, c_inner], [2.64, -0.20, c_gold], [2.76, -0.32, c_copper], [2.92, -0.32, c_gold],
-	]
-	_emit_ring_arc(st, wg_prof, 2.84, 0.0, TAU, 24, false, c_copper)
-	for i in 8:
-		var ang := TAU * float(i) / 8.0
-		_emit_chamfered_prism(st, ang, 2.38, 0.14, 0.18, 0.04, 0.0, 2.74, 0.22, 0.26, 0.05, 0.0, c_copper, c_gold, c_inner)
-	return st.commit()
+func event_beacon(parent: Node3D) -> Node3D:
+	return _map_prop(parent, EVENT_BEACON, "EventBeacon", 3.0)
 
 func jump_gate(parent: Node3D) -> Dictionary:
-	var root := Node3D.new()
-	root.name = "JumpGate"
-	parent.add_child(root)
-
-	var mat_armor: StandardMaterial3D = sys.std(Color(0.24, 0.27, 0.32), 0.0, 0.84, 0.32)
-	mat_armor.vertex_color_use_as_albedo = true
-	mat_armor.rim_enabled = true
-	mat_armor.rim = 0.45
-	mat_armor.rim_tint = 0.55
-
-	var mat_pylon: StandardMaterial3D = sys.std(Color(0.18, 0.20, 0.25), 0.0, 0.88, 0.36)
-	mat_pylon.vertex_color_use_as_albedo = true
-	mat_pylon.rim_enabled = true
-	mat_pylon.rim = 0.50
-	mat_pylon.rim_tint = 0.60
-
-	var mat_waveguide: StandardMaterial3D = sys.std(Color(0.84, 0.56, 0.24), 0.0, 0.90, 0.24)
-	mat_waveguide.vertex_color_use_as_albedo = true
-	mat_waveguide.emission_enabled = true
-	mat_waveguide.emission = Color(1.0, 0.64, 0.24)
-	mat_waveguide.emission_energy_multiplier = 0.90
-	mat_waveguide.rim_enabled = true
-	mat_waveguide.rim = 0.40
-	mat_waveguide.rim_tint = 0.35
-
-	var outer_mi := part(root, _jump_gate_outer_ring_mesh(), mat_armor)
-	outer_mi.name = "OuterRing"
-	var pylons_mi := part(root, _jump_gate_pylons_mesh(), mat_pylon)
-	pylons_mi.name = "Pylons"
-
+	var root := _map_prop(parent, JUMPGATE, "JumpGate", 0.9)
+	var outer_mi := root.get_node_or_null("OuterRing")
+	var pylons_mi := root.get_node_or_null("Pylons")
+	var waveguide_mi := root.get_node_or_null("WaveguideCollar")
 	var inner_pivot := Node3D.new()
 	inner_pivot.name = "WaveguidePivot"
 	root.add_child(inner_pivot)
-	var waveguide_mi := part(inner_pivot, _jump_gate_waveguide_mesh(), mat_waveguide)
-	waveguide_mi.name = "WaveguideCollar"
+	if waveguide_mi != null:
+		waveguide_mi.reparent(inner_pivot, false)
 
 	var rim_light := OmniLight3D.new()
 	rim_light.name = "GateKeyLight"
