@@ -109,7 +109,7 @@ func _run() -> void:
 		_ok(float(b["calm_db"]) < float(a["calm_db"]), "calm layer down under heavy fire (%s)" % fac)
 		if stem_by_faction.has(fac):
 			var stem: String = stem_by_faction[fac]
-			_check_pair(m, tracks, stem)
+			_check_pair(m, tracks, FactionIds.stem(fac if fac != "" else "sunward"), stem)
 			_ok(float(b["calm_db"]) <= -79.0, stem + " calm is fully out at full intensity")
 		else:
 			_ok(not bool(m.get("_stem_pair")), "other factions keep their original mix")
@@ -123,12 +123,12 @@ func _run() -> void:
 	_ok(String(m.call("state")["mode"]) == "sting", "victory sting")
 	# boss fight: the boss theme is the intense layer, and a boss win plays the champion sting
 	var boss_id := String(man.get("battle", {}).get("boss", ""))
-	var boss_pair: Array = (m.get("_stem_pairs") as Dictionary).get("boss", [])
-	_ok(boss_pair == ["boss_2485_calm", "boss_2485_full"], "the picked boss pair is wired")
+	var boss_pairs := Player._normalize_pairs(m.get("_stem_pairs").get("boss"))
+	_ok(boss_pairs.has(["boss_2485_calm", "boss_2485_full"]), "the picked boss pair is wired")
 	m.call("play_battle", "sunward", "chorus", true)
 	_step(m, 3.0)
-	if boss_pair.size() == 2:
-		_check_pair(m, tracks, String(boss_pair[0]).trim_suffix("_calm"))   # issue 2485: the boss pair is the whole score
+	if not boss_pairs.is_empty():
+		_check_pair(m, tracks, "boss", "boss_2485")
 	else:
 		if boss_id != "":
 			var hot: AudioStreamPlayer = m.get("_hot")
@@ -190,15 +190,25 @@ func _check_single(m: Node, mode: String, id: String) -> void:
 		"%s loops %s (got %s)" % [mode, id, state["single"]])
 
 
-func _check_pair(m: Node, tracks: Dictionary, stem: String) -> void:
-	_ok(bool(m.get("_stem_pair")), stem + " is the active battle pair")
+func _check_pair(m: Node, tracks: Dictionary, key: String, stem: String) -> void:
+	# A data-only Loop B addition can select either complete pair. Keep checking the approved A entry.
+	var pairs := Player._normalize_pairs(m.get("_stem_pairs").get(key))
+	_ok(pairs.has([stem + "_calm", stem + "_full"]), stem + " remains wired")
+	var calm: AudioStreamPlayer = m.get("_calm")
+	var hot: AudioStreamPlayer = m.get("_hot")
+	var active: Array = []
+	for pair in pairs:
+		if pair.size() == 2 and calm.stream == m.call("_stream", pair[0], true) and hot.stream == m.call("_stream", pair[1], true):
+			active = pair
+			break
+	_ok(bool(m.get("_stem_pair")) and not active.is_empty(), key + " plays both layers of one configured pair")
 	var bed: AudioStreamPlayer = m.get("_bed")
-	_ok(bed.stream == null and not bed.playing, stem + " plays without a separate faction bed")
-	for layer in [["_calm", "_calm"], ["_hot", "_full"]]:
-		var p: AudioStreamPlayer = m.get(layer[0])
-		var id: String = stem + layer[1]
+	_ok(bed.stream == null and not bed.playing, key + " plays without a separate faction bed")
+	for i in active.size():
+		var p := calm if i == 0 else hot
+		var id: String = active[i]
 		var stream := p.stream as AudioStreamOggVorbis
-		_ok(stream != null and stream == m.call("_stream", id, true) and p.playing, id + " is playing")
+		_ok(stream != null and p.playing, id + " is playing")
 		if stream != null:
 			var sec := float(tracks.get(id, {}).get("sec", 0.0))
 			_ok(stream.loop and stream.loop_offset == 0.0 and absf(stream.get_length() - sec) < 1.0 / 48000.0,
@@ -244,7 +254,7 @@ func _check_2485_missing_files() -> void:
 	tracks["boss_gone_full"] = gone
 	tracks["map_gone"] = gone
 	var pairs: Dictionary = f.get("_stem_pairs")
-	pairs["boss"] = [String(pairs["boss"][0]), "boss_gone_full"]
+	pairs["boss"] = ["boss_2485_calm", "boss_gone_full"]
 	(f.get("_map_loops") as Dictionary)["2"] = "map_gone"
 	f.call("play_battle", "sunward", "chorus", true)
 	_step(f, 3.0)
@@ -413,6 +423,10 @@ func _check_3525() -> void:
 		seen_streams[cur_stream] = true
 	_ok(repeats == 0 and seen_streams.size() == 2,
 		"2-pair array never repeats across 10 battles (repeats=%d unique=%d)" % [repeats, seen_streams.size()])
+	pairs["chorus"].reverse()
+	f.call("play_battle", "sunward", "chorus")
+	_ok((f.get("_calm") as AudioStreamPlayer).stream != prev_stream,
+		"reordering Loop A and B still skips the previous track IDs")
 
 	pairs["voidsworn"] = [
 		{"calm": "sunward_stemloop_calm", "full": "sunward_stemloop_full"},
@@ -440,22 +454,24 @@ func _check_3525() -> void:
 	_ok(absf(lin_calm + lin_hot - 1.0) < 0.05 and absf(lin_calm - 0.5) < 0.05,
 		"paired calm/full stems keep linear blend at midpoint (calm=%.3f hot=%.3f)" % [lin_calm, lin_hot])
 
-	# 6. Boss arrival intensity floor 0.45 (above LO=0.38 so full/intense stem is audible right on boss arrival)
+	# 6. Boss intensity starts below LO but the opening blend still includes the full stem.
 	f.call("play_battle", "sunward", "chorus", true)
 	var b0: Dictionary = f.call("state")
-	_ok(absf(float(b0["intensity"]) - 0.45) < 1e-4 and absf(float(b0["smoothed"]) - 0.45) < 1e-4 and bool(b0["boss"]),
-		"boss battle opens at intensity floor 0.45 (got %.2f / %.2f)" % [float(b0["intensity"]), float(b0["smoothed"])])
+	_ok(is_equal_approx(b0["intensity"], 0.3) and is_equal_approx(b0["smoothed"], 0.3) and bool(b0["boss"]),
+		"boss battle opens at intensity floor 0.3 (got %.2f / %.2f)" % [float(b0["intensity"]), float(b0["smoothed"])])
 	_step(f, 3.0)
 	var b_start: Dictionary = f.call("state")
+	var opening_gain := db_to_linear(float(b_start["hot_db"]) - float(f.get("_hot_db")))
+	_ok(is_equal_approx(opening_gain, smoothstep(Player.LO, Player.HI, 0.45)), "boss retains the approved opening mix")
 	_ok(float(b_start["hot_db"]) > -30.0, "boss arrival intense stem is audible immediately (got %.1f dB)" % float(b_start["hot_db"]))
 	_ok(float(b_start["calm_db"]) > -20.0, "boss arrival calm stem remains present (got %.1f dB)" % float(b_start["calm_db"]))
 	f.call("set_intensity", 0.0)
 	_step(f, 4.0)
 	var b1: Dictionary = f.call("state")
-	_ok(float(b1["intensity"]) >= 0.45 - 1e-4 and float(b1["smoothed"]) >= 0.45 - 1e-4,
-		"boss battle holds intensity floor >= 0.45 when lowered (got %.2f / %.2f)" % [float(b1["intensity"]), float(b1["smoothed"])])
+	_ok(is_equal_approx(b1["intensity"], 0.3) and is_equal_approx(b1["smoothed"], 0.3),
+		"boss battle holds intensity floor 0.3 when lowered (got %.2f / %.2f)" % [float(b1["intensity"]), float(b1["smoothed"])])
 	f.call("feed", {"close": 0, "shots": 0, "hull": 1.0, "mine": 5, "enemy": 5})
-	_ok(float(f.call("state")["intensity"]) >= 0.45 - 1e-4, "boss feed with zero pressure respects 0.45 floor")
+	_ok(is_equal_approx(f.call("state")["intensity"], 0.3), "boss feed with zero pressure respects 0.3 floor")
 	f.call("victory")
 	_ok(not bool(f.call("state")["boss"]), "boss flag clears on victory sting")
 	f.call("play_battle", "sunward", "chorus", false)
@@ -466,6 +482,10 @@ func _check_3525() -> void:
 
 	# 7. END page bed: unconfigured silent fade-out fallback + configured 3.0 s fade-in
 	f.set("_end_loop", "")
+	f.call("play_end")
+	_step(f, 3.5)
+	for layer in ["_calm", "_hot", "_bed"]:
+		_ok(not (f.get(layer) as AudioStreamPlayer).playing, "silent END stops battle layer " + layer)
 	f.call("play_map", 1)
 	_step(f, 4.0)
 	f.call("play_end")

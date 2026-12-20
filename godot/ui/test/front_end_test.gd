@@ -955,9 +955,9 @@ func music_checks() -> void:
 	root.add_child(mp)
 	for f in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var stem := FactionIds.stem(f)
-		var pair: Array = mp._stem_pairs.get(stem, [])
+		var pairs: Array = mp._normalize_pairs(mp._stem_pairs.get(stem))
 		var id: String = mp.faction_preview_id(f)
-		check(pair.size() == 2 and id == pair[1] and mp.faction_preview_id(stem) == id,
+		check(not pairs.is_empty() and pairs[0].size() == 2 and id == pairs[0][1] and mp.faction_preview_id(stem) == id,
 			"%s previews its full mix (%s), by game id and by old id %s" % [f, id, stem])
 		mp._stem_pairs.erase(stem)
 		check(mp.faction_preview_id(f) == "fac_" + stem and mp.faction_preview_id(stem) == "fac_" + stem,
@@ -967,7 +967,10 @@ func music_checks() -> void:
 	if HostScript != null:
 		check(HostScript.music_key("map", {"sector": 2}, null) == "map:2", "campaign_host maps sector map to map:2")
 		check(HostScript.music_key("shipyard", {"sector": 2}, null) == "yard:2", "campaign_host maps shipyard page to yard:2")
+		check(HostScript.music_key("drydock", {"sector": 2}, null) == "yard:2", "Dry Dock uses the Shipyard track")
 		check(HostScript.music_key("map", {"sector": 2}, {"kind": "repair_stop"}) == "yard:2", "campaign_host maps drydock modal to yard:2")
+		check(HostScript.music_key("map", {"sector": 2}, {"kind": "fleet"}) == "map:2", "leaving Dry Dock restores the sector map key")
+		check(HostScript.music_key("end", {"sector": 2}, {"kind": "repair_stop"}) == "end", "run end overrides a lingering Dry Dock modal")
 		check(HostScript.music_key("end", null, null) == "end", "campaign_host maps run-end screen to end")
 		check(HostScript.music_key("title", null, null) == "title", "campaign_host maps title page to title")
 	mp.queue_free()
