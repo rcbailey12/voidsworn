@@ -55,11 +55,11 @@ static var _pending := {}   # not GPU: paths only (path -> true), the loaded sce
 # Fable on PR 1772 (7c734f53, item 2): station_T2 is large too, so a battle with station hexes or holes starts reading it
 # (and its debris) on a worker thread as the battle begins; station() collects it.
 static func prefetch_station(big := true, small := true) -> void:
-	var use_sub := cold_load4() and DisplayServer.get_name() != "headless"
 	for p in station_files(big, small):
 		if old_path() or _pending.has(p) or not ResourceLoader.exists(p) or ResourceLoader.has_cached(p):
 			continue
-		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
+		# Parallel by file only. Nested scene loads can deadlock the loader during battle setup.
+		if ResourceLoader.load_threaded_request(p, "", false) == OK:
 			_pending[p] = true
 
 
@@ -141,8 +141,7 @@ static func prefetch_beacon() -> void:
 	var p := _res(BEACON_CODE)
 	if p == "" or _pending.has(p) or ResourceLoader.has_cached(p):
 		return
-	var use_sub := cold_load4() and DisplayServer.get_name() != "headless"
-	if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
+	if ResourceLoader.load_threaded_request(p, "", false) == OK:
 		_pending[p] = true
 
 
