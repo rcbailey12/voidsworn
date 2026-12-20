@@ -67,9 +67,10 @@ func _rams() -> void:
 		"a lethal ram is available outside the bold factions and ends the fight")
 	_setup()
 	u.hp = 1
+	p.hp = 1   # Issue 4189: trading a destroyer for a cruiser justifies fatal recoil.
 	u.facing = 1
 	r.aiUnit(u)
-	_check(r.jt(u.get("rammed")) and u.dead and not u.weapons[0].fired,
+	_check(r.jt(u.get("rammed")) and u.dead and p.dead and not u.weapons[0].fired,
 		"fatal recoil stops the volley")
 	_setup()
 	u.postFire = true

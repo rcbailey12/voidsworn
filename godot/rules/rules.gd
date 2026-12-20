@@ -5090,11 +5090,15 @@ func ramUnit(u) -> bool:
 			boonFx(u, "d_jugg", "braced", -40)
 		objAfterMove(u)
 	checkEnd(); return true
-func _ai_ram_worthwhile(u, target, damage) -> bool:
-	return damage >= target["hp"] * (0.3 if jt(RAM_FAC.get(u["fac"])) else 0.45)
+func _ai_ram_worthwhile(u, target, hit: Dictionary) -> bool:
+	# Issue 4189: price the same contact for setup, Overburn and the final decision.
+	if hit.recoil >= u.hp:
+		if jt(u.get("boss")) or jt(u.t.get("boss")) or jt(u.get("flagship")): return false
+		return hit.dmg >= target.hp and target.t.cp > u.t.cp
+	return hit.dmg >= target["hp"] * (0.3 if jt(RAM_FAC.get(u["fac"])) else 0.45)
 
 func _ai_would_ram(u, info) -> bool:
-	return info != null and info.path.size() >= 2 and _ai_ram_worthwhile(u, info.t, ramRunEstimate(u, info).dmg)
+	return info != null and info.path.size() >= 2 and _ai_ram_worthwhile(u, info.t, ramRunEstimate(u, info))
 func tacticRam(u) -> bool:
 	if _ai_would_ram(u, ramInfo(u)):
 		ramUnit(u); return true
@@ -8567,7 +8571,13 @@ func aiTopThreat() -> Variant:   # the player capital ship with the most firepow
 	return best
 func aiCalledSec(u, w, t) -> Variant:   # Veteran only: engines on a runner, weapons on the top threat; never on a shot that should kill
 	if not aiVet() or t == null or t["side"] != "player" or jt(t.get("isSq")): return null
-	if expectedVs(u, w, t).hull >= t["hp"]: return null
+	var e := expectedVs(u, w, t)
+	if e.hull >= t["hp"]: return null
+	# Each gun chooses again after the previous volley. Price the aim penalty
+	# against the shield catch on this side, including ion and piercing.
+	if t.sh[e.quad] > 0:
+		var raw: float = e.dmgMult * w.shots * maxf(0.05, e.hit - calledAim() / 100.0)
+		if raw * (1.0 - _expected_pierce(u, w)) * ionVs(u, w, t) <= t.sh[e.quad]: return null
 	var sec = null
 	if aiRunning(t): sec = "eng"
 	elif is_same(t, aiTopThreat()): sec = "prow"
@@ -8768,8 +8778,8 @@ func ramSetup(v, u, left = null, occ = null) -> float:
 		var o = unitAt(nq, nr) if occ == null else occ.get(hexId(nq, nr))
 		if o != null and not is_same(o, u):
 			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 2:
-				var damage = ramContactEstimate(u, o, q, r, v["facing"], i).dmg
-				if _ai_ram_worthwhile(u, o, damage): return damage
+				var hit := ramContactEstimate(u, o, q, r, v["facing"], i)
+				if _ai_ram_worthwhile(u, o, hit): return hit.dmg
 			return 0.0
 		q += d[0]; r += d[1]
 		i += 1
@@ -9400,6 +9410,81 @@ func aiShouldBrace(u, afterVolley := false) -> bool:
 	if not aiVet() or jt(u["t"].get("boss")) or u["hp"] >= u["maxHp"] * 0.7: return false
 	var threat = evalThreat(u, foes)
 	return threat > u["hp"] * 0.45 and evalOffense(u, readyList(u), foes) < threat * 0.35
+class AiApproach:
+	var bow_guns := []
+	var bow_targets := []
+	var nova_centres := []
+	var lanes := {}
+	var spacing_occ := {}
+
+func _ai_approach(u, ready: Array, pff: Array, runner: bool) -> AiApproach:
+	var plan := AiApproach.new()
+	for w in ready:
+		if w.arc == "F" and (w.k == "lance" or w.id in ["nlance", "htorp", "hbattery", "hturbo"]):
+			plan.bow_guns.append(w)
+	var nova_ready: bool = u.get("ab") == "nova" and canAbility(u)
+	if nova_ready or not plan.bow_guns.is_empty():
+		for t in pff:
+			if not jt(t.get("pflag")) and not jt(t.get("boss")) and z0(t.t.get("cp")) < 3: continue
+			if not plan.bow_guns.is_empty(): plan.bow_targets.append(t)
+			if nova_ready:
+				for h in footOf(t):
+					var clear := true
+					for ally in alive(u.side):
+						if not is_same(ally, u) and hdist(ally, h) <= 1:
+							clear = false
+							break
+					if clear and minf(novaDamage(u, t, h), t.hp + t.shp) >= 24: plan.nova_centres.append(h)
+	if not runner:
+		for ally in caps(u.side):
+			if is_same(ally, u) or not _fp2(ally): continue
+			var exits := _ai_bow_exits(ally)
+			for i in range(exits.size()):
+				var key := hexId(exits[i].q, exits[i].r)
+				plan.lanes[key] = maxf(plan.lanes.get(key, 0.0), 4.0 if i == 0 else 2.0)
+	if _fp2(u): plan.spacing_occ = occMap()
+	return plan
+
+# Issue 4189: a small preference among reachable poses. Never stack the
+# bonus per gun or per target. A spinal blast needs a safe centre, too.
+func _ai_bow_score(v, guns: Array, targets: Array, nova_centres: Array) -> float:
+	var best := 0.0
+	for t in targets:
+		var angle := absf(relAng(v, t))
+		if angle > 60.5: continue
+		for w in guns:
+			if hdist(v, t) <= w.opt and inReach(v, w, t):
+				best = maxf(best, 3.0 - angle / 30.0)
+				break
+	for h in nova_centres:
+		var d := hdist(v, h)
+		if d >= 3 and d <= 9 and inArc(v, h, "F"):
+			best = maxf(best, 5.0 - absf(relAng(v, h)) / 30.0)
+	return best
+
+# The three hexes a two-hex ship's bow can enter next, straight or
+# pivoting one facing either way. The pivot and current bow already fit.
+func _ai_bow_exits(v) -> Array:
+	var exits := []
+	for turn in [0, -1, 1]:
+		var d = DIRS[posmod(int(v.facing) + turn, 6)]
+		var steps := 2 if turn == 0 else 1
+		exits.append({"q": v.q + d[0] * steps, "r": v.r + d[1] * steps})
+	return exits
+
+func _ai_spacing_cost(v, occ: Dictionary, lanes: Dictionary) -> float:
+	var cost := 0.0
+	if _fp2(v):
+		var open := 0
+		for h in _ai_bow_exits(v):
+			if canEnd(v, h.q, h.r, occ): open += 1
+		if open == 0: cost = 6.0
+		elif open == 1: cost = 2.0
+	if not lanes.is_empty():
+		for h in footOf(v):
+			cost = maxf(cost, lanes.get(hexId(h.q, h.r), 0.0))
+	return cost
+
 func aiUnit(u) -> void:
 	if jt(u.get("isSq")):
 		if not jt(B.get("over")) and not jt(u.get("dead")) and u["side"] == "enemy": sqAct(u)
@@ -9486,6 +9571,7 @@ func aiUnit(u) -> void:
 	# Issue 4161: no ship moves until the best state is picked, so these two hold for every candidate
 	var obj_pre: AiObjPrep = null if states.is_empty() else _aiObjPrep(u)
 	var ram_occ: Variant = unitMap() if score_ram and not states.is_empty() else null
+	var approach := _ai_approach(u, ready, pff, runner)
 	eval_begin()
 	for s in states:
 		_update_state_view(candidate, s, start_moved, false)
@@ -9500,6 +9586,10 @@ func aiUnit(u) -> void:
 		var threat = evalThreatVet(candidate, threat_guns, threat_cells, move_rules, burn_evade, line_evade) if vet else evalThreat(candidate, foes, true)
 		var score: float = off - threat * tw
 		if vet and threat >= u["hp"]: score -= cliff
+		if threat < u.hp and (not approach.bow_targets.is_empty() or not approach.nova_centres.is_empty()):
+			score += _ai_bow_score(candidate, approach.bow_guns, approach.bow_targets, approach.nova_centres)
+		if not approach.spacing_occ.is_empty() or not approach.lanes.is_empty():
+			score -= _ai_spacing_cost(candidate, approach.spacing_occ, approach.lanes)
 		var hd := _mind(candidate, pff, 99) if score_range or off <= 0 or unloaded else 99.0
 		if score_range:
 			if prof["range"] > 0: score -= max(0, prof["range"] - hd) * prof["rw"]

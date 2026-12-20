@@ -134,6 +134,7 @@ headless|rules/test/map_trial_test.gd|-|-|issues 1050 and 1160: compare every ma
 headless|rules/test/shield_pool_test.gd|-|res://rules/test/shield_pool_cases.json|R246 shield pool (issue 371): replay saved results for every shielded hull and for scripted hits and turns
 headless|rules/test/ion_pulse_ai_test.gd|-|-|issue 1447: when the enemy AI fires the ion pulse (real pools, after moving, log count); twin of contrib/opus/tools/ion_pulse_ai_tests.js
 headless|rules/test/balance_sim_abilities_test.gd|-|-|issue 1705: campaign, campaignrewards and boss cells field the selected player fleet and count phase and frenzy uses on a fixed seed, plus both sides for every active ability
+headless|rules/test/battle_ai5_4189_test.gd|-|-|issue 4189: spinal aim, Veteran shield checks, two-hex lanes and ram survival
 headless|rules/test/battle_ai4_4184_test.gd|-|-|issue 4184: armed ram setups, Boss Command warnings and low movement Overburn
 headless|rules/test/battle_ai3_4181_test.gd|-|-|issue 4181: enemy abilities wait for a useful volley, live threat, movement gain or safe blast and wings screen reachable torpedoes
 headless|rules/test/battle_ai2_4179_test.gd|-|-|issue 4179: late movers protect their stern from next-round fire without wasting Brace
