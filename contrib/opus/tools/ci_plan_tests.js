@@ -19,7 +19,7 @@ const policyFiles = [...planFiles, 'tools/pc/facts.json',
   ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
     .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
-const allShards = '[1,2,3,4,5]';
+const allShards = '[1,2,3,4,5,6,7,8]';
 // fast_selection_test pins the exact ordered inventory independently of both CLIs.
 const skippedExcept = (...running) => ROW_GROUPS.filter(g => !running.includes(g.what)).flatMap(g => g.rows).join(',');
 const browserRows = BROWSER_ROWS.join(',');
@@ -72,7 +72,7 @@ function samples() {
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
       run_a16: String(a16), require_fresh_a16: String(label === 'kit'),
       run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
-      game_core_shard: String(core), game_shard_count: '5', skip_rows: skip + ',' + browserRows,
+      game_core_shard: String(core), game_shard_count: mode === 'area' ? '5' : '8', skip_rows: skip + ',' + browserRows,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
       `game=${actual.run_game} a16=${actual.run_a16} reads=${actual.run_campaign_reads} shards=${shards} core=${core} skip_rows=${skip}`);
@@ -692,6 +692,7 @@ function areaUnions() {
   ]) {
     const plan = makePlan({ paths, prHead: 'b'.repeat(40) }).outputs;
     assert.deepEqual(JSON.parse(plan.game_shards), areas);
+    assert.equal(plan.game_shard_count, 5);
     assert.equal(plan.game_core_shard, areas[0]);
     assert.equal(plan.run_campaign_reads, !plan.run_parity);
     const oldBatches = areas.map(i => checksForShard(i, dir).map(invocation));

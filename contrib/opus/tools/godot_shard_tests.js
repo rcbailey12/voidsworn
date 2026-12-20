@@ -70,7 +70,8 @@ function cover(n, extra) {
   return loads;
 }
 
-const counts = [...new Set([1, 2, 3, wfCount, 5])];
+// Keep coverage for older branches that still request five shards.
+const counts = [...new Set([1, 2, 3, 5, wfCount])];
 const est = new Map(counts.map(n => [n, cover(n)])).get(wfCount);
 const budget = plan('1/3', { GODOT_CHECKS_BUDGET: '600' });
 assert.equal(budget.status, 0, budget.out);
@@ -505,7 +506,7 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
 
 verifyConcurrentScratch().then(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('PASS godot_shard_tests: ' + headless.length + ' headless checks, 5-shard plan, old-branch budget, temp paths and pass-only cleanup; workflow uses ' + wfCount + ' shards at ' + est.join(', ') + ' s');
+  console.log('PASS godot_shard_tests: ' + headless.length + ' headless checks, legacy plans, old-branch budget, temp paths and pass-only cleanup; workflow uses ' + wfCount + ' shards at ' + est.join(', ') + ' s');
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;
