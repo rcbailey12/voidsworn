@@ -168,6 +168,19 @@ const LIGHT_REACH := 30.0   # an event light's standing reach in world units (he
 # 1 percent, so the reach alone lit nothing; at 0.6 the neighbour is lit about five times as much.
 const LIGHT_ATTEN := 1.2
 const REACH_ATTEN := 0.6
+# Issue 4194 (LD-13): transit lights, the shadowless omnis that ride a glowing round across the board or sit on a live beam
+# where it passes a hull. Their own small pool, so they can never take a slot from a hit, a death or a muzzle flash. Every
+# peak stays under FLASH_LIGHT, so a passing round never counts as a flash.
+const TRANSIT_CAP := {"max": 8, "high": 3}   # lights at once; any other quality (Low, the Compatibility renderer) has none
+const TRANSIT_BEAM_MAX := 3                  # of those, at most this many sit on beams, and never two on one hull
+# What they reach: live hulls. Every hull surface draws on layer 1 and joins a rim layer (look_rim.gd); the Glasswright
+# pearl stays on layer 1 alone, so a rim-only mask would leave that fleet dark. Never the campaign map's layers or the
+# staging layer. The sky and planets share layer 1 but sit far past any transit light's range.
+const TRANSIT_MASK := 1 | RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER
+const TRANSIT_PASS_REACH := 14.0             # world units from a beam to a hull's side for the beam to light that hull
+const TRANSIT_BEAM_END := 6.0                # the muzzle and impact lights already cover this much of each end
+const TRANSIT_SCAN := 0.1                    # effect seconds between looks for hulls a beam has come near
+const TRANSIT_HOLD := 1.25                   # a light already on outranks an equal newcomer, so two never trade places
 const FLASH_WINDOW := 0.12   # flashes this close are one event (a salvo landing together)
 const FLASH_CAP := 3         # counted flashes in any rolling second (WCAG 2.3.1 general flash threshold)
 const FLASH_ROUTINE_CAP := FLASH_CAP - 1   # R466: leave the last slot for a hero beat
@@ -282,6 +295,12 @@ var rng = RandomNumberGenerator.new()
 var _lpool: Array = []
 var _lev: Array = []        # [pos, t0, life, peak, col, shape, reach, started]
 var _lsrc: Array = []       # persistent: {node, off, col, base, flick, seed}
+var _tpool: Array = []      # issue 4194: the transit OmniLight3D nodes, made once in setup
+var _transit: Array = []    # issue 4194: live rows, each a round's path, a torpedo's record or a beam's pose
+var _lit: Array = []        # issue 4194: one row a drawn light, refilled in place on the first top_combat_lights call of a step
+var _lit_n := 0             # how many of them are live now
+var _lit_scores := PackedFloat32Array()   # its scratch, kept between calls
+var _lit_step := -1
 
 # --- feel
 var _trauma = 0.0
@@ -490,6 +509,7 @@ func release(wait := true) -> void:
 	_core_pts.clear()
 	_lev.clear()
 	_lsrc.clear()
+	_end_transit()
 	_shaders.clear()
 	_reclaim_attached_pics()
 	WEAP.release_projectiles(self)
@@ -923,6 +943,7 @@ func _drop_encounter(deadline: int) -> void:
 	_core_pts.clear()
 	_lev.clear()
 	_lsrc.clear()
+	_end_transit()
 	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
 	# erasing "wrecks" broke the next battle's first break-up)
 	for k in ENCOUNTER_STATE:
@@ -1103,6 +1124,17 @@ func setup(opts := {}) -> void:
 		l.omni_attenuation = LIGHT_ATTEN
 		add_child(l)
 		_lpool.append(l)
+	for k in transit_cap():
+		var t := OmniLight3D.new()
+		t.name = "fx_transit_light_%d" % k
+		t.light_energy = 0.0
+		t.shadow_enabled = false
+		t.visible = false
+		t.light_cull_mask = TRANSIT_MASK
+		t.light_volumetric_fog_energy = 0.0   # issue 1237: only the strongest event lights pay for a pass over the fog
+		t.omni_attenuation = REACH_ATTEN
+		add_child(t)
+		_tpool.append(t)
 	phys_root = Node3D.new()
 	phys_root.name = "fx_physics"
 	add_child(phys_root)
@@ -2379,6 +2411,242 @@ func _update_lights() -> void:
 			_cube_group(l)
 			if l.visible:
 				l.visible = false
+	_update_transit(cp)
+	_lit_step = -1   # a top_combat_lights call from before this update must not answer for after it
+
+
+# ---------------------------------------------------------------- transit lights (issue 4194, LD-13)
+
+func transit_cap() -> int:
+	return 0 if compat else int(TRANSIT_CAP.get(str(quality), 0))
+
+
+# A glowing round flying `vel` from `from` between t0 and t1 (its contact, or the end of its flight on a miss). The row has
+# the shape fx_weapons._track_part reads, so a round that bends onto its target's live contact takes its light along.
+func transit_round(from: Vector3, vel: Vector3, t0: float, t1: float, peak: float, col: Color, reach: float) -> Dictionary:
+	return _add_transit({"from": from, "vel": vel, "t0": t0, "t1": t1, "peak": peak, "col": col, "reach": reach})
+
+
+# A torpedo, rocket or star round (a dstate "proj" record): the light sits on the body's own curved path.
+func transit_shot(shot: Dictionary, peak: float, col: Color, reach: float) -> Dictionary:
+	return _add_transit({"shot": shot, "t0": shot["t0"], "t1": minf(float(shot["t1"]), float(shot.get("dead_at", INF))),
+		"peak": peak, "col": col, "reach": reach})
+
+
+# A live beam (fx_weapons._beam_pose): steady lights where it passes close to hulls other than the one it left and the one
+# it strikes, which have their own muzzle and impact lights.
+func transit_beam(beam: Dictionary, t: float, life: float, peak: float, col: Color, reach: float) -> Dictionary:
+	return _add_transit({"beam": beam, "t0": t, "t1": t + life, "peak": peak, "col": col, "reach": reach, "near": [], "scan": t})
+
+
+func _add_transit(row: Dictionary) -> Dictionary:
+	if _tpool.is_empty() or transit_cap() <= 0:
+		return {}
+	row["lit"] = false
+	_transit.append(row)
+	return row
+
+
+func _update_transit(cp: Vector3) -> void:
+	var cap := mini(transit_cap(), _tpool.size())
+	var keep: Array = []
+	var want: Array = []    # [pos, energy, row, rank]
+	var lit_hulls := {}     # one beam light a hull, however many beams pass it
+	for row: Dictionary in _transit:
+		var shot: Dictionary = row.get("shot", {})
+		if now >= float(row["t1"]) or (not shot.is_empty() and (shot.has("down") or not is_instance_valid(shot.get("mesh")))):
+			continue
+		keep.append(row)
+		var age: float = now - float(row["t0"])
+		if age < 0.0 or cap <= 0:
+			continue
+		var e: float = float(row["peak"]) * smoothstep(0.0, 0.15 if reduce_flashing else 0.05, age)
+		if reduce_flashing:
+			e *= 0.45   # as every event light under Reduce Flashing
+		if row.has("beam"):
+			if row["beam"].has("length"):
+				for at: Vector3 in _beam_pass_points(row, TRANSIT_BEAM_MAX - lit_hulls.size(), lit_hulls):
+					want.append([at, e, row])
+		elif shot.is_empty():
+			want.append([(row["from"] as Vector3) + (row["vel"] as Vector3) * age, e, row])
+		elif shot.has("pos"):
+			want.append([shot["pos"], e, row])
+	_transit = keep
+	for w in want:
+		var rank: float = float(w[1]) / (1.0 + (w[0] as Vector3).distance_to(cp) / (200.0 * unit))
+		if not director.idle() and director.is_key(w[0]):
+			rank *= 4.0
+		if bool(w[2]["lit"]):
+			rank *= TRANSIT_HOLD
+		w.append(rank)
+	# A full pool lets the farthest and dimmest go first, then the oldest.
+	want.sort_custom(func(a: Array, b: Array) -> bool:
+		return float(a[3]) > float(b[3]) if a[3] != b[3] else float(a[2]["t0"]) > float(b[2]["t0"]))
+	for row: Dictionary in _transit:
+		row["lit"] = false
+	for k in _tpool.size():
+		var l: OmniLight3D = _tpool[k]
+		var on: bool = k < mini(want.size(), cap) and float(want[k][1]) > 0.03
+		if on:
+			var row: Dictionary = want[k][2]
+			row["lit"] = true
+			l.position = want[k][0]
+			l.light_energy = float(want[k][1]) * LIGHT_K
+			l.light_color = row["col"]
+			l.omni_range = float(row["reach"]) * unit
+		else:
+			l.light_energy = 0.0
+		if l.visible != on:
+			l.visible = on
+
+
+# Where one beam passes close to live hulls, nearest hull first. The hulls are looked for ten times a second and the
+# points follow beam and hull every frame, so the lights slide along the plating and never hop between ships.
+func _beam_pass_points(row: Dictionary, room: int, lit_hulls: Dictionary) -> Array:
+	var out: Array = []
+	if room <= 0:
+		return out
+	var near: Array = row["near"]
+	if now >= float(row["scan"]):
+		row["scan"] = now + TRANSIT_SCAN
+		var found: Array = []
+		for id in ships:
+			if not near.has(id) and not lit_hulls.has(id):
+				var pass_at := _beam_pass(row["beam"], ships[id])
+				if pass_at.is_finite():
+					found.append([pass_at.w, id])
+		found.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]) if a[0] != b[0] else str(a[1]) < str(b[1]))
+		for f in found:
+			near.append(f[1])
+	var gone: Array = []
+	for id in near:
+		if out.size() >= room:
+			break
+		if lit_hulls.has(id):
+			continue
+		var pass_at: Vector4 = _beam_pass(row["beam"], ships[id]) if ships.has(id) else Vector4.INF
+		if not pass_at.is_finite():
+			gone.append(id)
+			continue
+		lit_hulls[id] = true
+		out.append(Vector3(pass_at.x, pass_at.y, pass_at.z))
+	for id in gone:
+		near.erase(id)
+	return out
+
+
+# The point on a beam nearest a hull's keel line, and in w how far the beam is from its side; Vector4.INF when that hull
+# takes no light from this beam.
+func _beam_pass(beam: Dictionary, s: SHIP) -> Vector4:
+	if s.dead or s.squadron or s.hull == null or not WEAP._surface_hull_present(s):
+		return Vector4.INF
+	var shooter: WeakRef = beam.get("shooter")
+	if shooter != null and shooter.get_ref() == s:
+		return Vector4.INF
+	# Missed beams have no impact flash on the target, so a skimmed hull still gets a pass-by light
+	var target: WeakRef = beam.get("target")
+	if not bool(beam.get("contact", {}).get("miss", false)) and target != null and target.get_ref() == s:
+		return Vector4.INF
+	var from: Vector3 = beam["from"]
+	var dir: Vector3 = beam["dir"]
+	var length: float = beam["length"]
+	var ends: float = TRANSIT_BEAM_END * unit
+	if length <= ends * 2.0:
+		return Vector4.INF
+	var a := from + dir * ends
+	var b := from + dir * (length - ends)
+	var frame: Transform3D = s.xf()
+	var box: AABB = s.hull.box
+	var mid := box.get_center()
+	var half := Vector3(box.size.x * 0.5, 0.0, 0.0)
+	var pair := Geometry3D.get_closest_points_between_segments(a, b, frame * (mid - half), frame * (mid + half))
+	var gap := pair[0].distance_to(pair[1]) - maxf(box.size.y, box.size.z) * 0.5
+	if gap > TRANSIT_PASS_REACH * unit:
+		return Vector4.INF
+	# A beam drawn through a hull lights it from just over the deck: a light inside the shell would light nothing.
+	var p := pair[0]
+	var skin := box.grow(1.2 * unit)
+	var local := frame.affine_inverse() * p
+	if skin.has_point(local):
+		p = frame * Vector3(local.x, skin.end.y, local.z)
+	return Vector4(p.x, p.y, p.z, gap)
+
+
+func _end_transit() -> void:
+	_transit.clear()
+	for l in _tpool:
+		if is_instance_valid(l):
+			l.light_energy = 0.0
+			l.visible = false
+	_lit_n = 0
+	_lit_step = -1
+
+
+func transit_lights() -> int:
+	var n := 0
+	for l in _tpool:
+		if (l as OmniLight3D).visible:
+			n += 1
+	return n
+
+
+# The up to `max_count` lights that light `at` most right now, strongest first: hit, muzzle, wound and transit lights
+# together, so smoke can be lit by the same lights as the hulls (LD-15). Each is {position, color, energy, range,
+# attenuation}, as drawn now; equal lights keep their pool order. Pass the same `out` every time and a call makes no new
+# Array: it is refilled, cut to the lights found, and returned. The rows are shared by every call and refilled in place on
+# later steps, so read them at once; never write or keep them.
+func top_combat_lights(at: Vector3, max_count := 4, out: Array = []) -> Array:
+	if closed or max_count <= 0:
+		out.clear()
+		return out
+	if _lit_step != step_count:
+		_lit_step = step_count
+		_lit_n = 0
+		_gather_lit(_lpool)
+		_gather_lit(_tpool)
+	var room := mini(max_count, _lit_n)
+	if out.size() < room:
+		out.resize(room)
+	if _lit_scores.size() < room:
+		_lit_scores.resize(room)
+	var n := 0
+	for i in _lit_n:
+		var row: Dictionary = _lit[i]
+		var d := at.distance_to(row["position"])
+		var reach: float = row["range"]
+		if d >= reach:
+			continue
+		var edge := 1.0 - pow(d / reach, 4.0)   # Godot's own omni falloff, level inside one unit
+		var c: Color = row["color"]
+		var score: float = float(row["energy"]) * maxf(c.r, maxf(c.g, c.b)) * edge * edge * pow(maxf(d, 1.0), -float(row["attenuation"]))
+		if score <= 0.0 or (n == room and score <= _lit_scores[n - 1]):
+			continue
+		var k := n if n < room else n - 1   # a full list drops its weakest
+		n = mini(n + 1, room)
+		while k > 0 and score > _lit_scores[k - 1]:
+			_lit_scores[k] = _lit_scores[k - 1]
+			out[k] = out[k - 1]
+			k -= 1
+		_lit_scores[k] = score
+		out[k] = row
+	if out.size() != n:
+		out.resize(n)
+	return out
+
+
+func _gather_lit(pool: Array) -> void:
+	for l: OmniLight3D in pool:
+		if not l.visible or l.light_energy <= 0.0:
+			continue
+		if _lit_n == _lit.size():
+			_lit.append({})
+		var row: Dictionary = _lit[_lit_n]
+		row["position"] = l.position
+		row["color"] = l.light_color
+		row["energy"] = l.light_energy
+		row["range"] = l.omni_range
+		row["attenuation"] = l.omni_attenuation
+		_lit_n += 1
 
 
 # Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
@@ -2447,7 +2715,7 @@ func active_lights() -> int:
 	for l in _lpool:
 		if (l as OmniLight3D).visible:
 			n += 1
-	return n
+	return n + transit_lights()
 
 
 # ---------------------------------------------------------------- feel: shake and hit pause (API.md 7)

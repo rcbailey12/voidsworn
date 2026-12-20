@@ -128,6 +128,12 @@ const FLAME_CAP := 0.70                    # owner ruling: no flame lives longer
 # How far a torpedo hit's light carries (world units; hexes are 17.3 across): about two hexes, so the hulls near it are
 # lit for the length of the flash (audit item 11).
 const TORP_LIGHT_REACH := 36.0
+# Issue 4194 (LD-13): the light a glowing round carries across the board, before the shared weight scale (6.9b): its peak
+# and its reach in world units. Point defence, flak and strike craft fire carry none. Every peak stays under HULL_LIGHT.
+const TRANSIT_LOOKS := {"macro": [3.4, 20.0], "auto": [2.2, 16.0], "junk": [3.0, 18.0], "las": [2.8, 18.0],
+	"plasma_cannon": [3.8, 20.0], "plasma": [4.6, 24.0], "scatter": [2.4, 16.0], "prism": [3.4, 20.0], "spine": [3.2, 20.0],
+	"gauss": [4.4, 24.0], "torp": [4.4, 26.0], "rockets": [3.4, 22.0], "star": [5.6, 30.0]}
+const TRANSIT_BEAM := [4.2, 24.0]          # a beam's light on the hulls it passes
 const ORDNANCE_RUNGS := {"rockets": 0.67, "torp": 1.0, "star": 1.28}
 const ORDNANCE_FIRE_LIFE := 0.22
 # R303: only a brief distortion travels beyond the fireball. No visible disc stands off the hull.
@@ -1243,6 +1249,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = tf + ft
 			fx.flight_streak(from, tf, ft, col, 8.0 * power, 3.2 * ka, 0.38 * ka * (1.15 if w >= 3 else 1.0), BOLT_SHELL, dv / ft, 0.0, 0.0, (4.0 if w >= 3 else 3.4) * size, 26.0 * size, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * (1.15 if w >= 3 else 0.95), A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, 0.30, 7.8, col.lerp(Color.WHITE, 0.4), 0, 22.0)
 			fx.shake(tf, 0.03, from)
 		"auto":
@@ -1259,6 +1266,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				# Four short tracers in a tight line give the autocannon its chatter.
 				_muzzle(fx, from, dir, tb, col, bk, 14.0 * size * float(pulse["size"]), MUZZLE_BALLISTIC, A, false, w, mn)
 				fx.flight_streak(shot[0], tb, shot[2], col, 9.0 * power * float(pulse["power"]), 4.0 * bk, 0.24 * bk, BOLT_SHELL, shot[3], 0.0, 0.0, 3.6 * size * float(pulse["size"]), 18.0 * size * float(pulse["size"]), ti if contact else 0.0)
+				if b == 0:   # one light a burst
+					_round_light(fx, lk, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, col)
 				if faction == "hullbreakers":
 					_burst(fx, from + dir * 0.22 * ka, dir, tb + 0.02, 1.5 * ka, "cool", 0.35, col, 0.5, 0.0, dir * 1.4, 0.4)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 5.8, col, 1, 20.0)
@@ -1271,6 +1280,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = tf + ft
 			fx.flight_streak(from, tf, ft, col, 9.0, 2.1 * ka, 0.40 * ka, BOLT_SCRAP, dv / ft, 0.0, 0.0, 4.8 * size, 13.0 * size, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * 0.95, A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 			if fx.director == null or fx.director.is_key(from) or fx.director.thin_at(from) < 0.5:
 				fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 6.2, col, 1, 20.0)
 		"las":
@@ -1284,6 +1294,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			if fx.quality != "low" and LAYERS.on("body"):
 				fx.rib(from, dir, dist, tf + ft * 0.15, 0.12, col, 0.45, 0.16 * ka, 0.10 * ka, 1)
 				fx._log_round(fx.pools["rib"], "ribbon")   # the after-streak runs to the same contact
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 		"plasma_cannon":
 			tf = T0 + 0.06 + beat * 0.085
 			var spd: float = 230.0 * fx.unit
@@ -1292,6 +1303,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = tf + ft
 			_sprite_bolt(fx, from, tf, ft, col, 2.65, 0.95 * ka, BOLT_PLASMA, dv / ft, 16.0 * size, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * 0.85, A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 		"plasma":
 			tf = T0 + 0.12 + beat * 0.24
 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * 0.55 * fx.unit
@@ -1302,6 +1314,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var stop: float = ti if contact else 0.0
 			_sprite_bolt(fx, from, tf, ft, col, 2.8, sz * 1.15, BOLT_PLASMA, dv / ft, (24.0 if w >= 3 else 19.0) * size, stop)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, stop, sz * 0.78, A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, stop, col)
 			# Heat shimmer is a separate tail sample, never a second bolt head.
 			for s in 3:
 				var u := 0.25 + s * 0.25
@@ -1320,6 +1333,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				var fan: Vector3 = fx.rdir() * 0.06 * spread
 				var shot := _fan_round(from, to, (dir + fan).normalized() * spd, fan * 8.0, tf + float(pulse["phase"]) * 0.006, dist / spd, ti if contact else 0.0)
 				fx.flight_streak(shot[0], shot[1], shot[2], col, 9.0 * power * float(pulse["power"]), 3.0 * bk, 0.24 * bk, BOLT_SCRAP, shot[3], 0.0, 0.0, 2.8 * size * float(pulse["size"]), 12.0 * size * float(pulse["size"]), ti if contact else 0.0)
+				if b == 0:   # one light a burst
+					_round_light(fx, lk, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, col)
 				if b < 2:
 					_spawn_w2_round(fx, lk, faction, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, bk * 0.75, A, muzzle_r)
 		"prism":
@@ -1336,6 +1351,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				fx.flight_streak(shot[0], shot[1], shot[2], col, 8.5 * float(pulse["power"]), 3.5 * bk, 0.22 * bk, BOLT_CRYSTAL, shot[3], 0.0, 0.0, 3.2 * size * float(pulse["size"]), 24.0 * size * float(pulse["size"]), ti if contact else 0.0)
 				if b == 0:
 					_spawn_w2_round(fx, lk, faction, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, bk * 0.80, A, muzzle_r)
+					_round_light(fx, lk, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, col)
 		"needle":
 			tf = T0 + 0.1 + beat * 0.25
 			_beam_charge(fx, from, dir, tf, minf(0.10, tf - T0), col, ka, lk, beam)
@@ -1452,6 +1468,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_sprite_bolt(fx, from, tf, ft, flight_col, body_power, gsz, BOLT_BIO, dv / ft, 15.0,
 				ti if contact else 0.0, not wet.is_empty())
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * 0.95, A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, flight_col)
 			# dripping trail
 			for s in 8:
 				var u := (s + 0.5) / 8.0
@@ -1487,6 +1504,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			ti = tf + ft
 			_gauss_wake(fx, from, to, tf, col, ka, ft, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * (1.10 if heavy else 0.85), A, muzzle_r)
+			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 			if LYM != null:
 				LYM.gauss_light(fx, from, mn, tf, col, ka, dir)
 			else:
@@ -1692,6 +1710,23 @@ static func _beam_pose(shooter, from: Vector3, dir: Vector3, target, contact: Di
 		"from": from, "dir": dir, "target": weakref(target), "contact": aim, "particles": [], "pictures": []}
 
 
+# The transit light of this weapon's round or beam by its force: [peak, reach] (issue 4194).
+static func _transit_size(fx, base: Array) -> Array:
+	var k := clampf(load("res://fx/layers/book.gd").size(fx), 0.75, 1.5)
+	return [minf(float(base[0]) * k, HULL_LIGHT), float(base[1]) * sqrt(k)]
+
+
+static func _round_light(fx, lk: String, from: Vector3, vel: Vector3, t0: float, flight: float, contact_at: float, col: Color) -> void:
+	var base: Array = TRANSIT_LOOKS.get(lk, [])
+	if base.is_empty():
+		return   # a look not in the table carries no light
+	var look := _transit_size(fx, base)
+	var row: Dictionary = fx.transit_round(from, vel, t0, minf(t0 + flight, contact_at) if contact_at > 0.0 else t0 + flight,
+		look[0], col, look[1])
+	if contact_at > 0.0 and not row.is_empty() and fx.round_log != null:
+		(fx.round_log as Array).append({"round": row})   # it bends onto the live contact with the round
+
+
 static func _light_offset(axis: Vector3, normal: Vector3, distance: float, charge: bool) -> Vector3:
 	return axis + normal * distance if charge else (normal + axis * 0.4).normalized() * distance
 
@@ -1758,6 +1793,8 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 	var taper := clampf(w1 / maxf(w0, 0.001), 0.45, 1.0)
 	beam["end"] = t + life + 0.40
 	fx.dstate.get_or_add("beam_poses", []).append(beam)
+	var look := _transit_size(fx, TRANSIT_BEAM)
+	fx.transit_beam(beam, t, life, look[0], col, look[1])
 	var draw := func l_beam_body() -> void:
 		_refresh_beam(beam)
 		var width: float = diameter / fx.unit
@@ -2470,6 +2507,9 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		if intercept:
 			p["dead_at"] = lerpf(t0, float(p["t1"]), 0.62)
 			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
+		if j == 0 and TRANSIT_LOOKS.has(lk):   # a rack of rockets flies close together: one light for all four
+			var look := _transit_size(fx, TRANSIT_LOOKS.get(lk))
+			fx.transit_shot(p, look[0], col, look[1])
 		var list: Array = fx.dstate.get("proj", [])
 		list.append(p)
 		fx.dstate["proj"] = list
