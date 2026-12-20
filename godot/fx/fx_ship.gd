@@ -3215,7 +3215,7 @@ func _seed_campaign_scars(fx, kinds: Array) -> void:
 
 
 # Rebuild the hull from its original arrays with every section's damage, on a worker thread; apply when done.
-func _dmg_request(fx) -> void:
+func _dmg_request(fx, bypass_queue := false) -> void:
 	if fx.get("closed") == true or fx.get("passive") == true:   # issue 1435: a released fx takes no new jobs; 1434: nor the backdrop's
 		return
 	if _dmg_task >= 0:
@@ -3245,6 +3245,10 @@ func _dmg_request(fx) -> void:
 	# A pre-gathered hull has nothing to restore until the first actual rebuild.
 	if ents.is_empty() and (_orig.is_empty() or (_orig_prepared and damage_revision == 0)):
 		return
+	# Issue 4209: enforce BREACH_REBUILD_CAP right before worker submission (dead ships exempt).
+	if not bypass_queue and fx.hold_damage_rebuild(self):
+		return
+	fx._dmg_held.erase(id)
 	if _orig.is_empty():
 		var t_g := Time.get_ticks_usec()
 		_orig = BREACH.gather(self)
@@ -3281,7 +3285,7 @@ func _dmg_poll(fx) -> void:
 	if not WorkerThreadPool.is_task_completed(_dmg_task):
 		fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
 		return
-	if dead:
+	if dead and not fx.paced():
 		flush_damage(fx)
 	else:
 		fx.queue_damage_apply(self, _dmg_task)
@@ -3290,6 +3294,9 @@ func _dmg_poll(fx) -> void:
 # Finish a pending hull rebuild now (waits for the worker): the gallery calls it before a still, so the still shows the
 # damage the moment says.
 func flush_damage(fx) -> void:
+	if _dmg_task < 0 and fx._dmg_held.has(id):
+		fx._dmg_held.erase(id)
+		_dmg_request(fx, true)
 	if _dmg_task < 0:
 		return
 	var work: BREACH.RebuildWork = _dmg_job["work"]

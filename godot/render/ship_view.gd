@@ -257,8 +257,10 @@ static func reap_build() -> void:
 			ResourceLoader.load_threaded_get(p)
 		_retired_loads.erase(p)
 	for e in _retired_insts.duplicate():
-		if WorkerThreadPool.is_task_completed(int(e["tid"])):
-			WorkerThreadPool.wait_for_task_completion(int(e["tid"]))
+		var tid := int(e.get("tid", -1))
+		if tid < 0 or WorkerThreadPool.is_task_completed(tid):
+			if tid >= 0:
+				WorkerThreadPool.wait_for_task_completion(tid)
 			_free_inst(e)
 			_retired_insts.erase(e)
 	if _retired_loads.is_empty() and _retired_insts.is_empty() and _reaping:
@@ -268,6 +270,8 @@ static func reap_build() -> void:
 			tree.process_frame.disconnect(reap_build)
 
 
+# Issue 4209: never abandon live worker tasks or detached instances after the 2 s warning deadline on shutdown.
+# Mirror fx.gd drain_retired(): keep reaping and servicing the RenderingServer until every retired job finishes.
 static func drain_build() -> void:
 	if not _prefetched_loads.is_empty():
 		retire_prefetched_scenes()
@@ -276,15 +280,18 @@ static func drain_build() -> void:
 		return
 	var t0 := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + 2000
+	var warned := false
 	while true:
 		reap_build()
-		if retired_build_count() == 0 or Time.get_ticks_msec() >= deadline:
+		if retired_build_count() == 0:
 			break
+		if not warned and Time.get_ticks_msec() >= deadline:
+			warned = true
+			push_warning("[load] %d hull build jobs still running at the drain deadline; waiting for them before quit" % retired_build_count())
+		RenderingServer.force_sync()
 		OS.delay_usec(1000)
 	print("[load] quit joined %d of %d retired build jobs in %.1f ms" % [
 		n - retired_build_count(), n, (Time.get_ticks_usec() - t0) / 1000.0])
-	if retired_build_count() > 0:
-		push_warning("[load] %d hull build jobs still running at the drain deadline" % retired_build_count())
 
 
 static func retired_build_count() -> int:
@@ -3923,14 +3930,14 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	if style == "pulse":
 		alpha = minf(0.68 * k + 0.22, 0.95)
 	elif style == "ripple":
-		alpha = minf(0.45 * k + 0.16, 0.65)
+		alpha = minf(0.85 * k + 0.25, 1.15)
 	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if use_glide else 0.22
 	var life := base_life * float(prof.get("life", 1.0)) * rough
 	if style == "glint":
 		life = 0.32
 	elif style == "ripple" and vent_radius > 0.0:
-		# Size the pulse from its own slot even on capital ships.
-		w_tip = minf(w_tip, vent_radius * 4.0)
+		# Size the pulse from its own slot even on capital ships, with a visible minimum floor.
+		w_tip = minf(w_tip, maxf(vent_radius * 6.0, 0.72))
 	var bore_count := 1
 	if fid == "sunward":
 		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.

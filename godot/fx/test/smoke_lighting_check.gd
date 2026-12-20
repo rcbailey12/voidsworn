@@ -183,8 +183,15 @@ func _shaders() -> void:
 		for defines in ["", "#define COMPAT\n"]:
 			all_ok = _compiles(sources[k], defines, "%s %s" % [k, "compat" if defines else "forward+"], errors) and all_ok
 	all_ok = _compiles(sources["DEATH_FLIPBOOK"], "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors) and all_ok
+	# Issue 4209: MARK shader NaN guards (snorm on vB.xyz and cross) compile cleanly headless.
+	var mark_before := errors.rows.size()
+	var mark_sh := Shader.new()
+	mark_sh.code = SH.MARK
+	var mark_ok := errors.rows.size() == mark_before and SH.MARK.contains("vec3 axis = snorm(vB.xyz);") \
+		and SH.MARK.contains("vec3 t1 = snorm(cross(axis,")
 	OS.remove_logger(errors)
 	_check(all_ok, "all six smoke shaders compile in Forward+ and Compatibility with their smoke uniforms and no error")
+	_check(mark_ok, "SH.MARK NaN guards (snorm) compile cleanly headless with zero errors")
 	var batch_sh: Shader = FLIPS._cached_shader(fx, weapon)
 	_check(batch_sh != null, "the weapon flipbook batch shader builds through fx_flipbook_batch")
 	_drop(fx)
@@ -290,10 +297,73 @@ func _tiers() -> void:
 	var full := cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 1.0)
 	fx.reduce_flashing = true
 	fx.step(DT)
-	_check(full and cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 0.5),
-		"Reduce Flashing halves the dynamic smoke light on live cards (the shader halves it again under fx_calm)")
+	_check(full and cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 0.5)
+		and not SH.SMOKE_LIGHT.contains("mix(1.0, 0.5, calm)"),
+		"Reduce Flashing dims dynamic smoke lighting once to 0.5 (never 0.25 double-attenuation)")
 	fx.reduce_flashing = false
 	_drop(fx)
+	# Issue 4209: _smoke_batches() forces smoke_dyn_gain = 0.0; lit_smoke() skips non-routed plasma >= 0.999 cards;
+	# unchanged smoke light uploads are skipped; Low tier prewarms SPECIAL.warm_paths_for; idle feel/punch allocate 0 Arrays.
+	var fx2 := _fx("max", false, false)
+	var bm_node := MultiMeshInstance3D.new()
+	world.add_child(bm_node)
+	var bm_mat: ShaderMaterial = fx2.mat(SH.DEATH_FLIPBOOK, 2, "", "batch check")
+	bm_mat.set_shader_parameter(&"smoke_dyn_gain", 1.0)
+	bm_node.material_override = bm_mat
+	fx2.flip_batches["check_batch"] = {"ok": true, "node": bm_node}
+	fx2._smoke_batches()
+	_check(is_equal_approx(float(bm_mat.get_shader_parameter(&"smoke_dyn_gain")), 0.0),
+		"_smoke_batches() forces smoke_dyn_gain = 0.0 on batched materials")
+	fx2.flip_batches.erase("check_batch")
+	bm_node.free()
+	var em_card := MeshInstance3D.new()
+	world.add_child(em_card)
+	var em_mat: ShaderMaterial = fx2.mat(SH.DEATH_FLIPBOOK, 2, "", "plasma skip")
+	em_mat.set_shader_parameter(&"plasma", 1.0)
+	em_card.material_override = em_mat
+	fx2.lit_smoke(em_card)
+	var skipped_direct := fx2.lit_smoke_count() == 0 and is_equal_approx(float(em_mat.get_shader_parameter(&"smoke_dyn_gain")), 0.0)
+	var routed_card := MeshInstance3D.new()
+	world.add_child(routed_card)
+	var routed_mat: ShaderMaterial = fx2.mat(SH.DEATH_FLIPBOOK, 2, "#define ROUTE_BAKED\n", "routed keep")
+	routed_mat.set_meta("route", true)
+	routed_mat.set_shader_parameter(&"plasma", 1.0)
+	routed_card.material_override = routed_mat
+	fx2.lit_smoke(routed_card)
+	var kept_routed := fx2.lit_smoke_count() == 1
+	_check(skipped_direct and kept_routed,
+		"lit_smoke() skips non-routed plasma >= 0.999 cards while keeping routed cards")
+	# Steady light upload skip: persistent non-flickering light uploads once, then skips subsequent identical frames.
+	var lamp_node := Node3D.new()
+	world.add_child(lamp_node)
+	lamp_node.position = Vector3(2, 2, 0)
+	fx2._lsrc.append({"node": lamp_node, "off": Vector3.ZERO, "col": Color.ORANGE, "base": 4.0, "flick": 0.0,
+		"seed": 1.0, "reach": 30.0, "local_only": false, "on": true})
+	fx2.step(DT)
+	var up_first := fx2.smoke_uploads
+	fx2.step(DT)
+	var up_second := fx2.smoke_uploads
+	fx2.step(DT)
+	var up_third := fx2.smoke_uploads
+	_check(up_first == 1 and up_second == 1 and up_third == 1,
+		"unchanged smoke light state skips redundant shader uploads (%d, %d, %d)" % [up_first, up_second, up_third])
+	# Empty _shakes / _pauses / _punches reuse their Arrays with zero idle allocations.
+	var sh_ref := fx2._shakes
+	var pa_ref := fx2._pauses
+	var pu_ref := fx2._punches
+	fx2.step(DT)
+	_check(is_same(fx2._shakes, sh_ref) and is_same(fx2._pauses, pa_ref) and is_same(fx2._punches, pu_ref),
+		"idle _update_feel() / _update_punch() allocate zero scratch Arrays")
+	em_card.free()
+	routed_card.free()
+	lamp_node.free()
+	_drop(fx2)
+	var fx_low := _fx("low", false, false)
+	var low_paths := fx_low._battle_atlas_paths({"factions": ["sunward"], "loadout": [], "scoped": true}, true)
+	var spec_paths: Dictionary = FX.SPECIAL.warm_paths_for(["sunward"])
+	var has_all_spec := not spec_paths.is_empty() and spec_paths.keys().all(func(p: String) -> bool: return low_paths.has(p))
+	_check(has_all_spec, "Low-tier _battle_atlas_paths includes SPECIAL.warm_paths_for (%d paths)" % spec_paths.size())
+	_drop(fx_low)
 
 
 # ---------------------------------------------------------------- idle
@@ -343,25 +413,28 @@ func _breach() -> void:
 	_check(fx.breach_room(ships[3]), "unpaced (captures, VS_FX_PACE=0) nothing waits")
 	fx.pace = 1
 	fx._piece_builds.clear()
-	# a fourth rebuild waits for a lane
+	# a fourth rebuild waits for a lane inside _dmg_request while normal sync_ship updates never stall
 	ships[1]._dmg_task = _done_task()
 	ships[2]._dmg_task = _done_task()
 	_check(fx.breach_rebuilds() == FX.BREACH_REBUILD_CAP and not fx.breach_room(ships[3]) and fx.breach_room(ships[0]),
 		"three hulls rebuilding fill the cap; a rebuilding ship still folds new damage into its own pass")
-	var u := {"hp": 90, "maxHp": 100, "sec": {"eng": {"hp": 90, "max": 100}, "mid": {"hp": 90, "max": 100},
+	var u_light := {"hp": 90, "maxHp": 100, "sec": {"eng": {"hp": 90, "max": 100}, "mid": {"hp": 90, "max": 100},
 		"prow": {"hp": 90, "max": 100}}}
-	var before: float = ships[3].section_fraction[1]
-	fx.sync_ship("S3", u)
-	var held := is_equal_approx(ships[3].section_fraction[1], before) and fx.breach_holds == 1
-	u = u.duplicate(true)
-	u["sec"]["mid"]["hp"] = 85
-	fx.sync_ship("S3", u)
+	fx.sync_ship("S3", u_light)
+	_check(is_equal_approx(ships[3].section_fraction[1], 0.90) and fx.breach_holds == 0 and fx._dmg_held.is_empty(),
+		"normal non-rebuild sync_ship status update lands immediately even while 3 ships rebuild")
+	var u_heavy := {"hp": 30, "maxHp": 100, "sec": {"eng": {"hp": 30, "max": 100}, "mid": {"hp": 30, "max": 100},
+		"prow": {"hp": 30, "max": 100}}}
+	fx.sync_ship("S3", u_heavy)
+	var held: bool = is_equal_approx(ships[3].section_fraction[1], 0.30) and not ships[3].damage_pending() \
+		and fx.breach_holds == 1 and fx._dmg_held.has("S3")
 	ships[2]._dmg_task = -1
 	fx.step(DT)
-	_check(held and is_equal_approx(ships[3].section_fraction[1], 0.85) and fx._sync_held.is_empty(),
-		"a fourth hull's section update waits for a lane, then lands with its newest values")
-	for s in ships:
-		s._dmg_task = -1
+	_check(held and ships[3].damage_pending() and fx._dmg_held.is_empty(),
+		"a fourth hull's breach rebuild waits in _dmg_held without stalling sync_ship, then starts when a lane frees")
+	for i in 3:
+		ships[i]._dmg_task = -1
+	ships[3].flush_damage(fx)
 	_drop(fx)
 
 
@@ -409,8 +482,8 @@ func _drift() -> void:
 	_drop(fx)
 
 
-# Round 2 (Astra, PR 4208): three hulls rebuilding and four held section updates. However long they wait, the held updates
-# go oldest first and only as lanes free, so no more than three hulls ever rebuild, and all four land in the end.
+# Issue 4209: 3 rebuilding + 4 held via sync_ship AND 6 ships calling add_mark in one step both strictly enforce
+# BREACH_REBUILD_CAP = 3 inside fx_ship._dmg_request, drain FIFO as lanes free, and never stall normal sync_ship updates.
 func _breach_cap() -> void:
 	var fx := _fx()
 	fx.pace = 1
@@ -428,7 +501,7 @@ func _breach_cap() -> void:
 	for i in 8:   # past the old 0.5 s timeout
 		fx.step(0.1)
 		most = maxi(most, fx.breach_rebuilds())
-	var waiting: int = fx._sync_held.size()
+	var waiting: int = fx._dmg_held.size()
 	var real_starts := 0   # rebuilds the held updates themselves started (the fake lanes are gone by then)
 	for k in 300:
 		if k % 20 == 0 and k / 20 < 3:
@@ -437,15 +510,54 @@ func _breach_cap() -> void:
 		most = maxi(most, fx.breach_rebuilds())
 		if k >= 41:
 			real_starts = maxi(real_starts, fx.breach_rebuilds())
-		if fx._sync_held.is_empty() and fx.breach_rebuilds() == 0 and k > 60:
+		if fx._dmg_held.is_empty() and fx.breach_rebuilds() == 0 and k > 60:
 			break
 	var landed := true
 	for i in range(3, 7):
-		landed = landed and is_equal_approx(ships[i].section_fraction[1], 0.3)
-	_check(waiting == 4 and most <= FX.BREACH_REBUILD_CAP and fx._sync_held.is_empty() and landed,
+		landed = landed and is_equal_approx(ships[i].section_fraction[1], 0.3) and ships[i].damage_revision > 0
+	_check(waiting == 4 and most <= FX.BREACH_REBUILD_CAP and fx._dmg_held.is_empty() and landed,
 		"3 rebuilding + 4 held past 0.5 s: at most %d rebuild at once (most %d, %d from the held updates), all 4 land"
 		% [FX.BREACH_REBUILD_CAP, most, real_starts])
 	_drop(fx)
+
+	# 6 ships calling add_mark in one step keep breach_rebuilds() <= 3 while sync_ship shield/status updates stay instant.
+	var fx_m := _fx()
+	fx_m.pace = 1
+	var mships: Array = []
+	for i in 6:
+		mships.append(_ship(fx_m, "M%d" % i, Vector3(i * 30.0 - 75.0, 0, 0)))
+	fx_m.step(DT)
+	for i in 6:
+		mships[i].add_mark(fx_m, "torp", 3, Vector3(0, 1.75, 0), Vector3.UP, Vector3.DOWN, 35.0)
+	var immediate_cap := fx_m.breach_rebuilds() <= FX.BREACH_REBUILD_CAP and fx_m._dmg_held.size() >= 3
+	# Normal sync_ship shield/status update on a held ship is NOT stalled.
+	fx_m.sync_ship("M5", {"hp": 92, "maxHp": 100, "sh": [10, 10, 10, 10], "shp": 40,
+		"sec": {"eng": {"hp": 92, "max": 100}, "mid": {"hp": 92, "max": 100}, "prow": {"hp": 92, "max": 100}}})
+	var sync_not_stalled := is_equal_approx(mships[5].section_fraction[1], 0.92)
+	var peak_m := fx_m.breach_rebuilds()
+	for _k in 300:
+		fx_m.step(DT)
+		peak_m = maxi(peak_m, fx_m.breach_rebuilds())
+		if fx_m._dmg_held.is_empty() and fx_m.breach_rebuilds() == 0:
+			break
+	var all_rebuilt := mships.all(func(s) -> bool: return s.damage_revision > 0)
+	_check(immediate_cap and sync_not_stalled and peak_m <= FX.BREACH_REBUILD_CAP and fx_m._dmg_held.is_empty() and all_rebuilt,
+		"6 ships calling add_mark in one step stay <= %d rebuilds (peak %d), sync_ship never stalls, all 6 drain FIFO"
+		% [FX.BREACH_REBUILD_CAP, peak_m])
+	# Paced dying-ship rebuild completion routes through fx.queue_damage_apply instead of synchronous _dmg_poll flush.
+	var dying = mships[0]
+	dying.dead = true
+	var ptid := WorkerThreadPool.add_task(func() -> void: pass)
+	while not WorkerThreadPool.is_task_completed(ptid):
+		OS.delay_usec(200)
+	dying._dmg_task = ptid
+	dying._dmg_poll(fx_m)
+	var queued_paced: bool = not fx_m._damage_ready.is_empty() and int(dying._dmg_task) == ptid
+	fx_m._damage_ready.clear()
+	WorkerThreadPool.wait_for_task_completion(ptid)
+	dying._dmg_task = -1
+	_check(queued_paced, "paced dying-ship rebuild completion routes through budgeted priority apply queue")
+	_drop(fx_m)
 
 
 # ---------------------------------------------------------------- teardown

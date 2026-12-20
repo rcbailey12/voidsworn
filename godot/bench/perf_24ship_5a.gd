@@ -4,6 +4,7 @@ extends SceneTree
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
 const BANK := preload("res://render/shader_keep.gd")
 const PLACEHOLDERS := preload("res://render/placeholder_guard.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -32,7 +33,7 @@ func _init() -> void:
 	GUARD.arm(self, "perf_24ship_5a", 1200)
 	report.options = RECEIPT.parse(OS.get_cmdline_user_args())
 	if report.options.is_empty() or DisplayServer.get_name() == "headless":
-		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT")
+		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT [--gate-5f]")
 		quit(2)
 		return
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -204,6 +205,24 @@ static func breach_done(result: Dictionary, gfx, revisions: Dictionary, pending:
 	return false
 
 
+# Issue 4209: verify real wreck pieces via gfx.wreck_pieces(id) and fail unexpected "none" fallback routes.
+static func split_verified(result: Dictionary, gfx, id: String) -> bool:
+	var victim = gfx.ship(id)
+	if victim == null or not victim.dead or not victim.has_meta("death_hidden"):
+		return false
+	var route := str(victim.get_meta("death_split_route")) if victim.has_meta("death_split_route") else ""
+	if route == "none":
+		var msg := "victim %s fell back to split route none" % id
+		if msg not in result.errors:
+			result.errors.append(msg)
+		return false
+	if gfx.wreck_pieces(id) <= 0:
+		return false
+	if id not in result.splits:
+		result.splits.append(id)
+	return true
+
+
 func _phase(phase: String) -> void:
 	var breach := phase == "breach"
 	var limit: int = RECEIPT.FRAMES[phase]
@@ -243,9 +262,7 @@ func _phase(phase: String) -> void:
 		var tail: bool = phase == "combat" and i >= RECEIPT.FRAMES.combat
 		if phase == "combat" and i >= WORK.DEATH_FRAME:
 			for id in plan.victims:
-				var victim = b.gfx.ship(id)
-				if id not in report.splits and victim != null and victim.dead and victim.has_meta("death_hidden"):
-					report.splits.append(id)
+				if id not in report.splits and split_verified(report, b.gfx, id):
 					events.get_or_add("splits", []).append(id)
 		var row := sample(vp, b.gfx, previous_pipes, "tail" if tail else phase, i,
 			(stamp - last) / 1000.0, pending, events, marks_usec)
@@ -289,6 +306,12 @@ static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wa
 		"retired_fx": FX.retired_count(), "events": events}
 
 
+static func teardown_static_caches() -> void:
+	FX.drain_retired()
+	SV.drain_build()
+	STATIC_CACHES.clear_all()
+
+
 func _teardown() -> void:
 	# Sample immediately after tree exit, before the next process_frame reaper can erase the evidence.
 	var workers := {"before_fx": FX.retired_count(), "before_build": SV.retired_build_count()}
@@ -307,9 +330,7 @@ func _teardown() -> void:
 	await process_frame
 	workers.delayed_fx = FX.retired_count()
 	workers.delayed_build = SV.retired_build_count()
-	FX.drain_retired()
-	SV.drain_build()
-	FX.clear_static()
+	teardown_static_caches()
 	await process_frame
 	workers.final_fx = FX.retired_count()
 	workers.final_build = SV.retired_build_count()

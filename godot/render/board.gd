@@ -358,7 +358,8 @@ func _exit_tree() -> void:
 	_evict_ephemeral_planet()
 	_terrain_local.clear()
 	for station in _station_pending:
-		station.free()
+		if is_instance_valid(station):
+			station.free()
 	_station_pending.clear()
 	_wreck_bit_batches.clear()
 	_defer_wreck_bits = false

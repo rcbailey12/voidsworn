@@ -84,10 +84,14 @@ func _props() -> void:
 
 
 func _shadows(b) -> void:
-	for radius in [26.0, 60.0, 129.0, 130.0, 170.0, 26.0]:
+	# Issue 4209: LOOK.apply_shadow_zoom uses hysteresis around 130 (enter 2-split at >= 134, return to 4-split at <= 126).
+	for step in [[26.0, true], [60.0, true], [129.0, true], [130.0, true], [134.0, false], [170.0, false],
+			[130.0, false], [126.0, true], [26.0, true]]:
+		var radius: float = step[0]
+		var close: bool = step[1]
 		b.cam.r = radius
 		b._process(0.0)
-		var expected := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if radius >= 130.0 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		var expected := DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if close else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_check(b.key_light.directional_shadow_mode == expected, "ordinary key at %s" % radius)
 	b._apply_quality("low")
 	b._process(0.0)

@@ -37,6 +37,7 @@ func _run() -> void:
 	_check_idle_ship_loops()
 	_check_edge_keys_and_lods()
 	_check_multi_surface_lods_and_parity()
+	_check_hull_nan_guard_4209()
 	PROXY.clear_session()
 	world.free()
 	print("phase5ec_perf_check: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -546,3 +547,11 @@ func _check_multi_surface_lods_and_parity() -> void:
 	fx.remove_ship("ms1")
 	(made1[2] as Node).queue_free()
 	fx.release()
+
+
+func _check_hull_nan_guard_4209() -> void:
+	var sm := HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, 20.0)
+	var code := sm.shader.code if sm != null and sm.shader != null else ""
+	_check(not code.is_empty() and code.contains("inversesqrt(max(dot(fx_hull_n, fx_hull_n), 1e-12))")
+		and not code.contains("normalize(fx_hull_n)"),
+		"fx_hull.gd damage shader guards fx_hull_n with inversesqrt(max(dot(...), 1e-12)) and compiles cleanly")

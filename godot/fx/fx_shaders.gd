@@ -133,7 +133,8 @@ vec3 smoke_light(vec3 n, float thin, mat4 view, float calm) {
 				dyn += smoke_lcol[i].rgb * f * (wrap + 0.6 * thin);
 			}
 		}
-		dyn *= smoke_dyn_gain * mix(1.0, 0.5, calm);
+		// Issue 4209: smoke_dyn_gain already applies Reduce Flashing (0.5) and Low/Compat (0.0); apply once here.
+		dyn *= smoke_dyn_gain;
 		// a soft knee: overlapping flashes approach a ceiling and never clip the smoke to a white blob
 		rgb += dyn / (vec3(1.0) + dyn) * 0.9;
 	}
@@ -1934,21 +1935,21 @@ void vertex() {
 		// Measure at the vent so the whole pulse keeps one size as the camera pulls back.
 		float depth = max(-(VIEW_MATRIX * vec4(origin, 1.0)).z, 0.01);
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
-		float rad = max(clamp(w_tip * 0.85, 0.28, 0.90), 5.0 * px1);
+		float rad = max(clamp(w_tip * 1.15, 0.72, 1.80), 8.0 * px1);
 		ext = 2.0 * rad;
 		w = ext;
 	} else {
 		if (kind == 0) {
 			ext *= (0.72 + 0.34 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
 		} else if (kind == 2) {
-			ext *= 0.48 + 0.52 * sin(3.14159265 * clamp(u * 0.85 + 0.15, 0.0, 1.0));
+			ext *= (0.76 + 0.32 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
 		}
 		float depth = max(-(VIEW_MATRIX * vec4(origin + wdir * (s * ext), 1.0)).z, 0.01);
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
 		if (kind == 0) {
 			w = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.90)), mix(2.4, 4.8, s) * px1);
 		} else {
-			w = kind == 1 ? max(w_tip * 1.5, 8.0 * px1) : max(w_tip * 1.7, 9.0 * px1);
+			w = kind == 1 ? max(w_tip * 1.5, 8.0 * px1) : max(mix(w_root * 0.95, w_tip * 0.90, spow(s, 0.85)), mix(2.6, 5.2, s) * px1);
 		}
 	}
 	vec3 wp = origin + wdir * (s * ext);
@@ -1989,7 +1990,9 @@ void fragment() {
 	} else {
 		// Issue 4154 (RULEBOOK 6.9a): glass, flesh and obsidian play their own Cycles burst once
 		// (tools/blender/vfx/drive_plume_3904/faction_fields.py): R core, G body, B wash, stored as a square root.
-		float turn = step(2.5, jet_kind) * jet_seed * 6.2831853;   // no two Eclipse ripples tear in the same place
+		float is_eclipse = step(2.5, jet_kind);
+		float is_chorus = (1.0 - is_eclipse) * step(1.5, jet_kind);
+		float turn = is_eclipse * jet_seed * 6.2831853;   // no two Eclipse ripples tear in the same place
 		vec2 c = vec2(vUv.y, s - 0.5);
 		vec2 buv = vec2(cos(turn) * c.x - sin(turn) * c.y, sin(turn) * c.x + cos(turn) * c.y) + 0.5;
 		if (max(abs(buv.x - 0.5), abs(buv.y - 0.5)) > 0.498) { discard; }   // a tile's border is black
@@ -1999,7 +2002,8 @@ void fragment() {
 		vec3 fld = mix(texture(rcs_atlas, (vec2(mod(b0, 4.0), floor(b0 / 4.0)) + buv) * 0.25).rgb,
 			texture(rcs_atlas, (vec2(mod(b1, 4.0), floor(b1 / 4.0)) + buv) * 0.25).rgb, fract(bf));
 		fld *= fld;
-		vec3 body_col = mix(core_col, wash_col, 0.55);
+		vec3 eff_core = mix(core_col, mix(core_col, vec3(0.92, 0.80, 1.0), 0.45), is_eclipse);
+		vec3 body_col = mix(eff_core, wash_col, 0.55);
 		vec3 rim_col = wash_col;
 		if (kind == 1) {
 			// The rainbow stays at the edges of the light (Ryan, Dec 13: white or silver glass).
@@ -2008,7 +2012,11 @@ void fragment() {
 			fld *= 2.8;
 			rim_col = mix(vec3(0.35, 0.72, 1.0), prism, 0.35);
 		}
-		col = (core_col * fld.r * 1.7 + body_col * fld.g * 1.15 + rim_col * fld.b * 0.8) * (1.0 - smoothstep(0.8, 1.0, u));
+		// Issue 4209 (Order 38A): boost dark violet Eclipse ripple field so pulses read against dark obsidian hulls.
+		fld *= mix(1.0, 2.6, is_eclipse);
+		// Issue 4209 (Order 38A): focus Chorus bio-jet core/body and trim blurry wide wash halo.
+		vec3 w_ch = mix(vec3(1.7, 1.15, 0.8), vec3(2.1, 0.85, 0.35), is_chorus);
+		col = (eff_core * fld.r * w_ch.x + body_col * fld.g * w_ch.y + rim_col * fld.b * w_ch.z) * (1.0 - smoothstep(0.8, 1.0, u));
 	}
 	ALBEDO = clamp(col * alpha_k * fx_gain, 0.0, 512.0);
 }
@@ -3362,11 +3370,11 @@ void vertex() {
 void fragment() {
 	vec3 centre = vA.xyz;
 	float R = max(vA.w, 1e-3);
-	vec3 axis = normalize(vB.xyz);
+	vec3 axis = snorm(vB.xyz);
 	float age = max(scene_t - vB.w, 0.0);
 	float seed = vD.z;
 	int style = int(vD.w + 0.5);
-	vec3 t1 = normalize(cross(axis, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+	vec3 t1 = snorm(cross(axis, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 	vec3 t2 = cross(axis, t1);
 	vec3 d = vL - centre;
 	vec2 q = vec2(dot(d, t1), dot(d, t2));

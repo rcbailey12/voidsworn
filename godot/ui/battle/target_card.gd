@@ -1605,7 +1605,11 @@ func _dash_line(pts: PackedVector2Array, col: Color, width: float, on: float, of
 				left = on if drawing else off
 
 
-static var _trait_cache := {}   # not GPU: the shipyard's two trait icons, loaded once
+static var _trait_cache := {}   # issue 4209: shipyard trait icon textures, cleared at quit via static_caches.gd
+
+
+static func clear_static() -> void:
+	_trait_cache.clear()
 
 
 static func _trait_tex(kind: String) -> Texture2D:
