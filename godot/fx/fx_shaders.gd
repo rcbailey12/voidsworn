@@ -1874,7 +1874,10 @@ void vertex() {
 	float ext = jet_len;
 	float w;
 	if (kind == 3) {
-		float rad = clamp(w_tip * 0.85, 0.12, 0.65);
+		// Measure at the vent so the whole pulse keeps one size as the camera pulls back.
+		float depth = max(-(VIEW_MATRIX * vec4(origin, 1.0)).z, 0.01);
+		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
+		float rad = max(clamp(w_tip * 0.85, 0.28, 0.90), 5.0 * px1);
 		ext = 2.0 * rad;
 		w = ext;
 	} else {

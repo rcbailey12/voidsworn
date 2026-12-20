@@ -468,7 +468,7 @@ func _personalities() -> void:
 		igns[f] = float(p["ign"])
 	check(styles["chorus"] == "pulse" and styles["eclipse"] == "ripple" and styles["glasswrights"] == "glint", "Chorus, Eclipse and the Glasswrights throw no gas")
 	check(igns["sunward"] > igns["meridian"] and igns["meridian"] > igns["eclipse"] and igns["hullbreakers"] < igns["meridian"], "Sunward spools slowest, Hullbreakers kick, Eclipse is all but instant")
-	check(int(TP.of("hullbreakers")["sparks"]) > 0 and int(TP.of("meridian")["sparks"]) == 0, "only the Hullbreakers throw grit")
+	check(styles.keys().all(func(fac): return int(TP.of(fac)["sparks"]) == 0), "all six factions fire authored jets without grit")
 	var sig := {}
 	for f in TP.TABLE:
 		var p := TP.of(f)

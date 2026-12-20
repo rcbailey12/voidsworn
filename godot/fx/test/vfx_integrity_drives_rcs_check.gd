@@ -154,9 +154,9 @@ func _jet_profiles() -> void:
 	var glass := SV.rcs_jet_spec("glasswrights", 16, 1, true)
 	var gas := SV.rcs_jet_spec("meridian", 16, 1, true)
 	var pulse := SV.rcs_jet_spec("eclipse", 16, 1, true, 0, 0, false, 1, 0.55, 3, 0.04)
-	_check(is_equal_approx(pulse.w_tip, 0.16) and SH.RCS_JET.contains("clamp(w_tip * 0.85, 0.12, 0.65)")
+	_check(is_equal_approx(pulse.w_tip, 0.16) and SH.RCS_JET.contains("max(clamp(w_tip * 0.85, 0.28, 0.90), 5.0 * px1)")
 		and SH.RCS_JET.contains("origin + wdir * (s * ext)") and not SH.RCS_JET.contains("INV_VIEW_MATRIX["),
-		"vent-sized axial Eclipse card")
+		"vent-anchored axial Eclipse card with a five-pixel minimum radius")
 	_check(glass.life >= 0.32 and glass.w_tip >= glass.len * 0.48 and SH.RCS_JET.contains("fld *= 2.8")
 		and not SH.RCS_JET.contains("jet_len * 0.72"), "full-length prismatic glass burst")
 	var jet := SV.build_rcs_jet("meridian", Vector3.RIGHT, gas.len, gas.w_root, gas.w_tip, gas.alpha, 0.5)
