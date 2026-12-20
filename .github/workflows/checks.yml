@@ -478,7 +478,7 @@ jobs:
   # The load step in godot-prepare is the gate: when a script or scene does not load, the job fails there in seconds and names the file,
   # and the steps after it do not run (they would only repeat the same error, some by waiting out their time limits).
   # After godot-prepare passes, the list and bot battle keep separate budgets and can report failures independently.
-  # Full mode balances the entire headless list across five shards. Area mode runs the names selected for each area.
+  # Full mode balances the entire headless list across eight shards. Area mode runs the names selected for each area.
   # The first selected shard plays the bot battle. All checks treats the matrix as one dependency.
   godot-game:
     name: Godot game checks (${{ matrix.shard }} of ${{ needs.changes.outputs.game_shard_count }})
