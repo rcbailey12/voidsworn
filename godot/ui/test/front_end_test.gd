@@ -45,7 +45,12 @@ class TestChart extends MapChart:
 class FakeMusic extends Node:
 	var music = self
 	var previews := []
+	var calls := []
 	func play_faction_preview(fac: String) -> void: previews.append(fac)
+	func play_map(sector := 1) -> void: calls.append("map:%d" % sector)
+	func play_yard(sector := 0) -> void: calls.append("yard:%d" % sector)
+	func play_title() -> void: calls.append("title")
+	func play_end() -> void: calls.append("end")
 
 
 class FakeMain extends Node:
@@ -973,4 +978,11 @@ func music_checks() -> void:
 		check(mp.faction_preview_id(f) == "fac_" + stem and mp.faction_preview_id(stem) == "fac_" + stem,
 			"%s keeps its legacy preview without a pair, by game id and by old id" % f)
 	check(mp.faction_preview_id("nobody") == "", "an unknown faction has no preview (the title music stays)")
+	var HostScript = load("res://main/campaign_host.gd")
+	if HostScript != null:
+		check(HostScript.music_key("map", {"sector": 2}, null) == "map:2", "campaign_host maps sector map to map:2")
+		check(HostScript.music_key("shipyard", {"sector": 2}, null) == "yard:2", "campaign_host maps shipyard page to yard:2")
+		check(HostScript.music_key("map", {"sector": 2}, {"kind": "repair_stop"}) == "yard:2", "campaign_host maps drydock modal to yard:2")
+		check(HostScript.music_key("end", null, null) == "end", "campaign_host maps run-end screen to end")
+		check(HostScript.music_key("title", null, null) == "title", "campaign_host maps title page to title")
 	mp.queue_free()

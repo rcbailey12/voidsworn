@@ -7,7 +7,9 @@ extends Node
 #   music.set_volume(settings.music_volume); music.set_on(settings.music)    # settings screen hooks
 #   music.play_title()                                # title screen
 #   music.play_map(sector)                            # campaign map (sector 1..3)
-#   music.play_battle(player_fac, enemy_fac)          # battle start: calm layer, intense layer muted, faction flavour
+#   music.play_yard(sector)                           # shipyard / dry dock (falls back to map bed if unconfigured)
+#   music.play_end()                                  # run-end bed (silent fade-out fallback if unconfigured)
+#   music.play_battle(player_fac, enemy_fac, boss)    # battle start: calm layer, intense layer muted, faction flavour
 #   music.set_intensity(x)                            # 0..1, any time in battle (or music.feed(stats) once per activation)
 #   music.victory() / music.defeat()                  # stings; the battle layers fade out under them
 #   music.stop(2.0)
@@ -22,6 +24,9 @@ const BUS := "music"
 const SMOOTH := 1.6          # seconds, time constant of the intensity follower
 const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
+const YARD_XFADE := 2.0      # issue 3525: seconds for shipyard / dry dock crossfade
+const END_FADE_IN := 3.0     # issue 3525: seconds for run-end bed fade-in
+const BOSS_INTENSITY_FLOOR := 0.45 # issue 3525: boss arrival opens above LO (0.38) for immediate audible presence
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
 const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
@@ -35,8 +40,8 @@ var on := true
 var intensity := 0.0         # target, set by the game
 var _ival := 0.0             # smoothed
 var _streams := {}           # track id -> AudioStream (cache)
-var _mode := ""              # "", title, map, battle, sting
-var _single: AudioStreamPlayer      # title / map loop (current)
+var _mode := ""              # "", title, map, yard, end, battle, sting, preview
+var _single: AudioStreamPlayer      # title / map / yard / end loop (current)
 var _old: Array = []                # players fading out: [{p, from, t, dur}]
 var _calm: AudioStreamPlayer
 var _hot: AudioStreamPlayer
@@ -48,6 +53,8 @@ var _battle_gain := 0.0             # 0..1 master fade for the battle group
 var _battle_target := 0.0
 var _single_gain := 0.0
 var _single_target := 0.0
+var _single_fade_dur := XFADE
+var _single_pos := 0.0              # tracked single-track playback position (s) for parked map resume
 var _single_db := 0.0
 var _calm_db := 0.0
 var _hot_db := 0.0
@@ -57,6 +64,14 @@ var _stem_pair := false
 var _stem_pairs := {}
 var _title_loop := ""
 var _map_loops := {}
+var _yard_loop = ""                 # String track id, pair dict/array, or list of pairs from stem_pairs.json
+var _end_loop = ""                  # String track id or pair entry from stem_pairs.json
+var _last_map_sector := 1
+var _map_sector := 0
+var _yard_sector := 0
+var _parked_map_id := ""
+var _parked_map_pos := 0.0
+var _last_pair_idx := {}            # faction/role key -> last played pair index (issue 3525)
 var _gain_overrides := {}
 var _accents := {}
 var _ending := false
@@ -78,6 +93,8 @@ func _ready() -> void:
 			_stem_pairs = stems.get("pairs", {})
 			_title_loop = str(stems.get("title_loop", ""))
 			_map_loops = stems.get("map_loops", {})
+			_yard_loop = stems.get("yard_loop", stems.get("yard", ""))
+			_end_loop = stems.get("end_loop", stems.get("end", ""))
 			_gain_overrides = stems.get("gain_overrides_db", {})
 			var tracks: Dictionary = man.get("tracks", {})
 			tracks.merge(stems.get("tracks", {}))
@@ -200,31 +217,208 @@ func _slot(path: Array) -> String:
 	return _pick(v)
 
 
-# ---------- title and map ----------
+# Normalize a stem_pairs.json entry into a list of pair arrays ([calm, full] or [single]).
+# Supports legacy flat string arrays (["a_calm", "a_full"]), flat objects ({"calm": ..., "full": ...}),
+# and lists of pair objects or arrays ([{"calm": ..., "full": ...}, ...]).
+static func _normalize_pairs(entry) -> Array:
+	if entry is String:
+		var s := String(entry)
+		return [[s]] if s != "" else []
+	if entry is Dictionary:
+		var d: Dictionary = entry
+		var calm := str(d.get("calm", ""))
+		var full := str(d.get("full", d.get("intense", "")))
+		if calm != "" and full != "":
+			return [[calm, full]]
+		if full != "":
+			return [[full]]
+		if calm != "":
+			return [[calm]]
+		return []
+	if entry is Array:
+		var arr: Array = entry
+		if arr.is_empty():
+			return []
+		var all_strings := true
+		for item in arr:
+			if not (item is String):
+				all_strings = false
+				break
+		if all_strings:
+			var flat: Array = []
+			for item in arr:
+				var s := String(item)
+				if s != "":
+					flat.append(s)
+			return [flat] if not flat.is_empty() else []
+		var out: Array = []
+		for item in arr:
+			for p in _normalize_pairs(item):
+				out.append(p)
+		return out
+	return []
+
+
+func _playable_pairs(entry) -> Array:
+	var out: Array = []
+	for pair in _normalize_pairs(entry):
+		if pair is Array and (pair as Array).size() == 2:
+			var calm_id := String(pair[0])
+			var full_id := String(pair[1])
+			if _stream(calm_id, true) != null and _stream(full_id, true) != null:
+				out.append([calm_id, full_id])
+	return out
+
+
+func _pick_pair_non_repeating(key: String, candidates: Array) -> Array:
+	if candidates.is_empty():
+		return []
+	if candidates.size() == 1:
+		_last_pair_idx[key] = 0
+		return candidates[0]
+	var prev := int(_last_pair_idx.get(key, -1))
+	var pool: Array = []
+	for i in range(candidates.size()):
+		if i != prev:
+			pool.append(i)
+	var chosen := int(pool[_rng.randi() % pool.size()])
+	_last_pair_idx[key] = chosen
+	return candidates[chosen]
+
+
+# Normalize a single-track manifest slot (yard_loop, end_loop) into a list of candidate track IDs.
+# A plain array of strings ["a", "b"] is a pool of single tracks, never a calm/full battle pair.
+static func _normalize_single_ids(entry) -> Array:
+	if entry is String:
+		var s := String(entry)
+		return [s] if s != "" else []
+	if entry is Dictionary:
+		var d: Dictionary = entry
+		var id := str(d.get("id", d.get("calm", d.get("full", d.get("intense", "")))))
+		return [id] if id != "" else []
+	if entry is Array:
+		var out: Array = []
+		for item in (entry as Array):
+			for id in _normalize_single_ids(item):
+				out.append(id)
+		return out
+	return []
+
+
+func _first_playable_id(entry, pick_key := "") -> String:
+	var playable: Array = []
+	for raw_id in _normalize_single_ids(entry):
+		var id := String(raw_id)
+		if id != "" and _stream(id, true) != null:
+			playable.append([id])
+	if playable.is_empty():
+		return ""
+	if pick_key != "" and playable.size() >= 2:
+		var picked := _pick_pair_non_repeating(pick_key, playable)
+		return String(picked[0]) if not picked.is_empty() else ""
+	return String(playable[0][0])
+
+
+func _resolve_yard_id() -> String:
+	var id := _first_playable_id(_yard_loop, "yard")
+	if id != "":
+		return id
+	for key in ["yard", "shipyard"]:
+		id = _first_playable_id(_stem_pairs.get(key), "yard")
+		if id != "":
+			return id
+	var slot_id := _slot(["yard"])
+	if slot_id != "" and _stream(slot_id, true) != null:
+		return slot_id
+	return ""
+
+
+func _resolve_end_id() -> String:
+	var id := _first_playable_id(_end_loop)
+	if id != "":
+		return id
+	id = _first_playable_id(_stem_pairs.get("end"))
+	if id != "":
+		return id
+	var slot_id := _slot(["end"])
+	if slot_id != "" and _stream(slot_id, true) != null:
+		return slot_id
+	return ""
+
+
+func _clear_parked_map() -> void:
+	_parked_map_id = ""
+	_parked_map_pos = 0.0
+
+
+# ---------- title, map, yard and end ----------
 
 func play_title() -> void:
+	_clear_parked_map()
 	var id := _title_loop
 	if id == "" or _stream(id, true) == null:
 		id = _slot(["title"])
-	_play_single(id, "title")
+	_play_single(id, "title", XFADE)
 
 
 func play_map(sector := 1) -> void:
 	# Issue 2485: stem_pairs.json "map_loops" holds the new map loop per sector; a missing file keeps the legacy track.
+	_last_map_sector = sector
+	_map_sector = sector
 	var id := str(_map_loops.get(str(sector), ""))
 	if id == "" or _stream(id, true) == null:
 		id = _slot(["map", str(sector)])
 	if id == "":
 		id = _slot(["map", "default"])
-	_play_single(id, "map")
+	var from_yard := _mode == "yard"
+	var resume_pos := 0.0
+	if _parked_map_id != "" and _parked_map_id == id and _parked_map_pos > 0.0:
+		resume_pos = _parked_map_pos
+	_clear_parked_map()
+	_play_single(id, "map", YARD_XFADE if from_yard else XFADE, resume_pos)
+
+
+# Issue 3525: Shipyard / Dry Dock state. Crossfades in over 2.0 s when configured in stem_pairs.json,
+# parks the map playback position for seamless resume, and falls back cleanly to the map bed when absent.
+func play_yard(sector := 0) -> void:
+	var target_sector := sector if sector > 0 else _last_map_sector
+	if _mode == "yard" and _single != null and _single.playing and _yard_sector == target_sector:
+		_single_target = 1.0
+		_battle_target = 0.0
+		return
+	var id := _resolve_yard_id()
+	if id == "":
+		if _mode == "map" and _single != null and _single.playing and _map_sector == target_sector:
+			_last_map_sector = target_sector
+			return
+		play_map(target_sector)
+		return
+	_last_map_sector = target_sector
+	_yard_sector = target_sector
+	if _mode == "map" and _single != null and _single.playing:
+		var map_id := String(_single.get_meta("id", ""))
+		if map_id != "":
+			var real_pos := _single.get_playback_position()
+			var pos := _single_pos if AudioServer.get_driver_name() == "Dummy" or (real_pos < 0.05 and _single_pos >= 0.05) else real_pos
+			_parked_map_id = map_id
+			_parked_map_pos = pos
+	_play_single(id, "yard", YARD_XFADE)
+
+
+# Issue 3525: Run-end bed. Fades in over 3.0 s when configured; fades out cleanly to silence when absent.
+func play_end() -> void:
+	_clear_parked_map()
+	var id := _resolve_end_id()
+	_play_single(id, "end", END_FADE_IN)
 
 
 # The Faction Desk previews the full mix, or the only stem in a single-track entry.
 # Only factions without a pair use fac_* themes. An unavailable preview returns to the title loop.
 func faction_preview_id(fac: String) -> String:
 	fac = FactionIds.stem(fac)   # R590: music.json and stem_pairs.json keep the old faction ids
-	var pair = _stem_pairs.get(fac)
-	if pair is Array and not pair.is_empty():
+	var pairs := _normalize_pairs(_stem_pairs.get(fac))
+	if not pairs.is_empty():
+		var pair: Array = pairs[0]
 		var id := str(pair[1] if pair.size() >= 2 else pair[0])
 		return id if not _track(id).is_empty() and _stream(id, true) != null else ""
 	var fl := _flavour(fac)
@@ -238,37 +432,50 @@ func faction_preview_id(fac: String) -> String:
 
 
 func play_faction_preview(fac: String) -> void:
+	_clear_parked_map()
 	var id := faction_preview_id(fac)
 	if id == "":
 		play_title()
 		return
-	_play_single(id, "preview")
+	_play_single(id, "preview", XFADE)
 
 
-func _play_single(id: String, mode: String) -> void:
-	# Only the Continue hand-off lets the current sting finish over one title or map fade-in.
+func _play_single(id: String, mode: String, fade_dur := XFADE, start_pos := 0.0) -> void:
+	# Only the Continue hand-off lets the current sting finish over one title, map or end fade-in.
 	if _carry_sting and mode != "preview":
 		_carry_sting = false
 	else:
 		_stop_sting()
-	if _single != null and _single.playing and _single.get_meta("id", "") == id:
+	if id != "" and _single != null and _single.playing and _single.get_meta("id", "") == id:
 		_mode = mode
 		_single_target = 1.0
 		_battle_target = 0.0
 		return
-	_fade_out_single(XFADE)
+	var dur := maxf(fade_dur, 1e-4)
+	_fade_out_single(dur)
 	_battle_target = 0.0
+	_boss = false
 	_mode = mode
+	_single_fade_dur = dur
+	_single_pos = 0.0
 	var s := _stream(id, true)
 	if s == null:
 		return
+	_retire_old_same(id, s)
+	var pos := start_pos
+	var slen := s.get_length()
+	if pos > 0.0 and slen > 0.0:
+		pos = fposmod(pos, slen)
+	else:
+		pos = 0.0
 	_single = _player()
 	_single.stream = s
 	_single.set_meta("id", id)
 	_single_db = _gain(id)
 	_single_gain = 0.0
 	_single_target = 1.0
-	_single.play()
+	_single_pos = pos
+	_single.play(pos)
 
 
 func _fade_out_single(dur: float) -> void:
@@ -277,14 +484,28 @@ func _fade_out_single(dur: float) -> void:
 		_single = null
 
 
+func _retire_old_same(id: String, s: AudioStream) -> void:
+	for i in range(_old.size() - 1, -1, -1):
+		var o: Dictionary = _old[i]
+		var p: AudioStreamPlayer = o["p"]
+		if (id != "" and String(p.get_meta("id", "")) == id) or (s != null and p.stream == s):
+			p.stop()
+			p.stream = null
+			p.queue_free()
+			_old.remove_at(i)
+
+
 # ---------- battle ----------
 
 func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_stop_sting()
+	_clear_parked_map()
 	_fade_out_single(FADE_IN)
 	_mode = "battle"
-	intensity = 0.0
-	_ival = 0.0
+	_boss = boss
+	var floor_i := BOSS_INTENSITY_FLOOR if boss else 0.0
+	intensity = floor_i
+	_ival = floor_i
 	_accents.clear()
 	_ending = false
 	# faction flavour: the enemy's colour wins (you hear who you are fighting); your own faction is the fallback
@@ -304,13 +525,14 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	if boss and _slot(["battle", "boss"]) != "":
 		hot_id = _slot(["battle", "boss"])      # sector flagship and finale fights: the boss theme is the intense layer
 	_stem_pair = false
-	# Issue 2485: a boss fight plays the "boss" pair when one is wired; until then it keeps the legacy boss theme.
-	var pair: Array = _stem_pairs.get("boss" if boss else fac, [])
-	if pair.size() == 2 and _stream(pair[0], true) != null and _stream(pair[1], true) != null:
-		calm_id = pair[0]
-		hot_id = pair[1]
+	# Issue 2485 / 3525: pick a playable stem pair (supporting flat objects and non-repeating arrays for Loop B).
+	var pair_key := "boss" if boss else fac
+	var candidates := _playable_pairs(_stem_pairs.get(pair_key))
+	if not candidates.is_empty():
+		var picked := _pick_pair_non_repeating(pair_key, candidates)
+		calm_id = String(picked[0])
+		hot_id = String(picked[1])
 		_stem_pair = true
-	_boss = boss
 	# A matched pair is the whole score. Keep the legacy bed for the preview, boss and missing-pair fallback.
 	var bed_id := "" if _stem_pair else _pick(fl.get("bed"))
 	_bed_db = float(fl.get("bed_db", -14.0))
@@ -340,8 +562,12 @@ func _start(p: AudioStreamPlayer, id: String) -> void:
 		p.play()
 
 
+func _intensity_floor() -> float:
+	return BOSS_INTENSITY_FLOOR if _mode == "battle" and _boss else 0.0
+
+
 func set_intensity(x: float) -> void:
-	intensity = clampf(x, 0.0, 1.0)
+	intensity = clampf(x, _intensity_floor(), 1.0)
 
 
 func accent(kind: String) -> void:
@@ -352,7 +578,7 @@ func accent(kind: String) -> void:
 
 
 func _intensity_target() -> float:
-	var target := intensity
+	var target := maxf(intensity, _intensity_floor())
 	for kind in _accents:
 		target = maxf(target, float(ACCENTS[kind][0]))
 	return target
@@ -442,6 +668,7 @@ func carry_sting_on_continue() -> void:
 func _sting_play(kind: String, slot := "") -> bool:
 	_stop_sting()
 	_battle_target = 0.0
+	_boss = false
 	_fade_out_single(1.2)
 	_mode = "sting"
 	if not on or vol <= 0.001:
@@ -474,8 +701,10 @@ func _stop_sting() -> void:
 
 func stop(dur := 2.0) -> void:
 	_stop_sting()
+	_clear_parked_map()
 	_fade_out_single(dur)
 	_battle_target = 0.0
+	_boss = false
 	_mode = ""
 
 
@@ -490,6 +719,13 @@ func release() -> void:
 			p.stream = null
 	_old.clear()
 	_streams.clear()
+	_last_pair_idx.clear()
+	_clear_parked_map()
+	_single = null
+	_single_pos = 0.0
+	_map_sector = 0
+	_yard_sector = 0
+	_boss = false
 	_mode = ""
 
 
@@ -507,7 +743,7 @@ func _process(dt: float) -> void:
 	_ival += (target - _ival) * clampf(k, 0.0, 1.0)
 	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
 	var hot := smoothstep(LO, HI, _ival)
-	# Paired mixes carry the same music. At full intensity, only the full mix should be audible.
+	# Paired mixes carry the same music (phase-locked linear blend). At full intensity, only the full mix is audible.
 	var calm := 1.0 - hot if _stem_pair else 1.0 - 0.85 * hot
 	_calm.volume_db = _db(calm * _battle_gain) + _calm_db
 	_hot.volume_db = _db(hot * _battle_gain) + _hot_db
@@ -516,18 +752,34 @@ func _process(dt: float) -> void:
 		for p in [_calm, _hot, _bed]:
 			if p.playing:
 				p.stop()
-	_single_gain = _approach(_single_gain, _single_target, dt / XFADE)
+	# Unrelated single tracks crossfade on equal-power (sin/cos) curves so the midpoint never dips by -6 dB.
+	_single_gain = _approach(_single_gain, _single_target, dt / maxf(_single_fade_dur, 1e-4))
 	if _single != null:
-		_single.volume_db = _db(_single_gain) + _single_db
+		_single.volume_db = _db(equal_power_in(_single_gain)) + _single_db
+		if _single.playing:
+			var slen := _single.stream.get_length() if _single.stream != null else 0.0
+			_single_pos += dt
+			if slen > 0.0:
+				_single_pos = fposmod(_single_pos, slen)
 	for i in range(_old.size() - 1, -1, -1):
 		var o: Dictionary = _old[i]
 		o["t"] = float(o["t"]) + dt
-		var f := 1.0 - clampf(float(o["t"]) / float(o["dur"]), 0.0, 1.0)
+		var p_out := clampf(float(o["t"]) / maxf(float(o["dur"]), 1e-4), 0.0, 1.0)
+		var g_out := equal_power_out(p_out)
 		var p: AudioStreamPlayer = o["p"]
-		p.volume_db = float(o["from"]) + _db(f)
-		if f <= 0.0:
+		p.volume_db = float(o["from"]) + _db(g_out)
+		if p_out >= 1.0:
+			p.stop()
 			p.queue_free()
 			_old.remove_at(i)
+
+
+static func equal_power_in(t: float) -> float:
+	return sin(clampf(t, 0.0, 1.0) * PI * 0.5)
+
+
+static func equal_power_out(t: float) -> float:
+	return cos(clampf(t, 0.0, 1.0) * PI * 0.5)
 
 
 static func _approach(v: float, target: float, step: float) -> float:
@@ -541,4 +793,6 @@ static func _db(g: float) -> float:
 # for tests and the settings screen
 func state() -> Dictionary:
 	return {"mode": _mode, "intensity": intensity, "smoothed": _ival, "calm_db": _calm.volume_db, "hot_db": _hot.volume_db,
-		"bed_db": _bed.volume_db, "single": _single.get_meta("id", "") if _single != null else "", "tracks": (man.get("tracks", {}) as Dictionary).size()}
+		"bed_db": _bed.volume_db, "single": _single.get_meta("id", "") if _single != null else "",
+		"single_pos": _single_pos, "parked_map_id": _parked_map_id, "parked_map_pos": _parked_map_pos,
+		"boss": _boss, "tracks": (man.get("tracks", {}) as Dictionary).size()}
