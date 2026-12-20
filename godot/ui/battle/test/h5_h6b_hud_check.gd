@@ -1034,6 +1034,10 @@ func _verify_live_battle_close_and_fire() -> void:
 	await _wait_battle_idle(b, 5000)
 
 	b._retire()
+	# The last pointer refresh can start a threat read. Drain the worker and
+	# let its process_frame continuation observe retirement before freeing.
+	b._api_join()
+	await process_frame
 	await process_frame
 	b.free()
 	await process_frame
