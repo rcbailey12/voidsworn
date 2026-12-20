@@ -499,7 +499,9 @@ static func clear_static() -> void:
 	_path_buckets.clear()
 	_faction_lru.clear()
 	_active_factions.clear()
-	reset_stats()
+	_stats.clear()
+	_blocking.clear()
+	blocking_log.clear()
 	phase = "boot"
 	max_faction_buckets = MAX_FACTION_BUCKETS
 	max_faction_vram_bytes = MAX_FACTION_VRAM_BYTES
