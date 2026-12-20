@@ -1,5 +1,5 @@
 {
-  "sha256": "5aab0dcd300daa8e66fa3aeca0a89c851cad8837e90f47a31b4c60fd3805216b",
+  "sha256": "9cb9e2d3b9320ffdf71087ce80c49dfc4f603749a5d8dc123f722322daa34069",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
@@ -1495,22 +1495,22 @@
       0,
       "#d:3fe51eb851eb851f",
       "#d:3fe8f5c28f5c28f6",
-      "#d:3fed70a3d70a3d71"
+      "#d:3ff7851eb851eb85"
     ],
     "RAMP": {
       "grow": [0,"#d:3ff23d70a3d70a3d","#d:3ff3ae147ae147ae","#d:3ff3d70a3d70a3d7"],
       "light": [0,4,4,5],
-      "thin": [0,"#d:3fe6666666666666","#d:3fe6666666666666","#d:3feccccccccccccd"],
+      "thin": [0,"#d:3fe051eb851eb852","#d:3fe28f5c28f5c28f","#d:3fe199999999999a"],
       "refP": [0,7,12,20],
       "pw": "#d:3fe3333333333333",
       "pwMin": "#d:3fe8000000000000",
       "pwMax": "#d:3ff4cccccccccccd",
       "ceil": [0,10,14,20],
-      "boss": [0,"#d:3fd28f5c28f5c28f","#d:3fe147ae147ae148","#d:3fe999999999999a"],
-      "escort": "#d:3fe8f5c28f5c28f6",
+      "boss": [0,"#d:3fe147ae147ae148","#d:3ff0000000000000","#d:3ff999999999999a"],
+      "escort": "#d:3fedc28f5c28f5c3",
       "std": "#d:3fef0a3d70a3d70a",
-      "vet": "#d:3ff1eb851eb851ec",
-      "late": {"standard":"#d:3ff2666666666666","veteran":"#d:3ff199999999999a"}
+      "vet": "#d:3ff451eb851eb852",
+      "late": {"standard":"#d:3ff2666666666666","veteran":"#d:3fec28f5c28f5c29"}
     },
     "ARENAS": {
       "strip": {"mT":3,"mB":3,"mL":1,"mR":1},
@@ -1642,7 +1642,7 @@
       0,
       "#d:3feb333333333333",
       "#d:3fee147ae147ae14",
-      "#d:3ff3851eb851eb85"
+      "#d:3ffeb851eb851eb8"
     ],
     "WELL_PULL": 5,
     "WELL_ASSIST": 6,

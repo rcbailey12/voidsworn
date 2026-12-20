@@ -1880,13 +1880,17 @@ func _planar_gap_next_cut(plan: Array, n: int, prev_cut: int, route_rng: JSM.Ran
 		elif absf(dist - best_dist) <= 1e-6:
 			best_cuts.append(int(j_cut))
 	return int(best_cuts[int(floor(route_rng.rnd() * best_cuts.size()))])
-func _planar_gap_routes(from_col: Array, to_col: Array, route_rng: JSM.RandomStream, style: String, prev_cut: int) -> Array:
+func _planar_gap_routes(from_col: Array, to_col: Array, route_rng: JSM.RandomStream, style: String, prev_cut: int, require_yard := false) -> Array:
 	# A two-row width change needs the outer lanes to move two row indices.
 	# Pair adjacent lanes on the wide side, keeping each half together.
 	if from_col.size() == 2 and to_col.size() == 4: return [[0, 1], [2, 3]]
 	if from_col.size() == 4 and to_col.size() == 2: return [[0], [0], [1], [1]]
 	var plans: Array = []
 	_planar_gap_collect(0, 0, from_col, to_col, [], plans)
+	if require_yard:
+		# Forks already have two different stop types. A single exit must lead to a yard.
+		plans = plans.filter(func(plan): return plan.all(func(exits):
+			return exits.size() == 2 or to_col[exits[0]]["type"] == "shipyard"))
 	if plans.is_empty(): return []
 	if plans.size() == 1: return plans[0]
 	var weights: Array = []
@@ -1966,8 +1970,14 @@ func genSector(s: int) -> Dictionary:
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "drydock"   # the mid-sector repair stop (issue 4049 Package 2A: was Field repairs)
 	_rebalance_sector_types(cols)
-	if s == 3 and not cols[COLS - 2].any(func(n): return n["type"] == "shipyard"):
-		cols[COLS - 2][0]["type"] = "shipyard"
+	if s == 3:
+		# The 3-to-2 gap needs a yard on each outside lane. Keep a dock in
+		# between without rolling another stop on the campaign random stream.
+		var last: Array = cols[COLS - 2]
+		if last.size() == 2: last.append(last[0].duplicate())
+		for i in last.size():
+			last[i]["n"] = last.size()
+			last[i]["type"] = "shipyard" if i % 2 == 0 else "drydock"
 	var style_roll := route_rng.rnd()
 	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
 	var prev_cut := -1
@@ -1987,7 +1997,7 @@ func genSector(s: int) -> Dictionary:
 			to_col[i]["y"] = (float(i) + 0.5) / float(to_n)
 			to_col[i]["id"] = str(c + 1) + "-" + str(i)
 		cols[c + 1] = to_col
-		var plan := _planar_gap_routes(from_col, to_col, route_rng, route_style, prev_cut)
+		var plan := _planar_gap_routes(from_col, to_col, route_rng, route_style, prev_cut, s == 3 and c == COLS - 3)
 		assert(not plan.is_empty(), "Planar gap routes solver failed to find a valid route plan between column %d and %d" % [c, c + 1])
 		prev_cut = _planar_gap_next_cut(plan, to_n, prev_cut, route_rng) if c >= 1 else -1
 		for i in range(from_col.size()):
@@ -2376,6 +2386,7 @@ func _resolve_save_failure(action: String) -> void:
 
 # Every button on every campaign screen is [act, arg, enabled]; act(name, arg) is the click. arg is a string ("" when the button has none).
 func act(name: String, arg = "") -> void:
+	if name != "lateBuy" or arg != "cp": page.erase("confirmLateCp")
 	if save_failure_open():
 		_resolve_save_failure(name)
 		return
@@ -3427,6 +3438,47 @@ func lateStock(n: Dictionary) -> Dictionary:
 	pool.sort()
 	var k = (int(z0(n.get("col"))) * 7 + int(RUN["stats"]["battles"]) * 3) % pool.size() if pool.size() > 0 else 0
 	return {"relics": [pool[k], pool[(k + 1) % pool.size()]] if pool.size() > 1 else pool.duplicate(), "bought": [], "cp": false}
+# A later yard may stock a different hull or come after another payday.
+func _later_yard() -> bool:
+	if not RUN.get("map") is Dictionary: return false
+	var frontier := [yard_node.get("id")]
+	var seen := {}
+	while not frontier.is_empty():
+		var id = frontier.pop_back()
+		if seen.has(id): continue
+		seen[id] = true
+		for edge in RUN["map"].get("edges", []):
+			if edge[0] != id: continue
+			var stop = findNode(edge[1])
+			if stop == null or jt(stop.get("done")): continue
+			if stop["type"] == "shipyard": return true
+			if stop["type"] != "boss": frontier.append(stop["id"])
+	return false
+
+func _late_cp_warning(cost: float) -> String:
+	if _later_yard(): return ""
+	# Can the player fill the expanded cap with this stock and the money
+	# left after paying? Ordinary hulls can be bought more than once.
+	var room := int(commandCap() - fleetCP()) + 1
+	var funds := hullFunds() - cost
+	var stock: Dictionary = yard_node["stock"]
+	var choices := []
+	for id in stock.get("hulls", []) + or_(stock.get("cap"), []):
+		var offer := PreviewOp.plan(self, "buyHull", id, -1)
+		if offer.reason not in ["", "Not enough command points."]: continue
+		choices.append([HULLS[id].cp, offer.price, jt(HULLS[id].get("unique")) and not offer.captured])
+	for id in or_(RUN.get("cores"), []):
+		if HULLS.has(id): choices.append([HULLS[id].cp, coreCost(id), true])
+	var cheapest := {0: 0.0}
+	for choice in choices:
+		var cp := int(choice[0])
+		var slots := range(cp, room + 1)
+		if choice[2]: slots.reverse()   # each unique hull or core only once
+		for i in slots:
+			cheapest[i] = minf(cheapest.get(i, INF), cheapest.get(i - cp, INF) + choice[1])
+	if room > 0 and cheapest.get(room, INF) <= funds: return ""
+	return "Last Shipyard. You can't use +1 CP with this fleet and budget. Press again to buy anyway."
+
 func lateShopOffers() -> Array:
 	if yard_node == null or not yard_node.get("stock") is Dictionary or not yard_node["stock"].get("late") is Dictionary: return []
 	var st = yard_node["stock"]["late"]; var pm = priceMult(); var L = TB["LATE_SHOP"]
@@ -3435,13 +3487,20 @@ func lateShopOffers() -> Array:
 		if L["skip"].has(r) and not st["bought"].has(r): continue   # issue 1290: an older save's yard stock never sells a skipped relic
 		out.append({"id": "relic:" + str(r), "kind": "relic", "r": r, "cost": rc, "value": 2, "ok": not st["bought"].has(r) and not RUN["relics"].has(r) and shopCan(rc), "done": st["bought"].has(r)})
 	var lc = float(z0(RUN.get("lateCp")))
-	out.append({"id": "cp", "kind": "cp", "cost": cc, "value": 1, "ok": not jt(st["cp"]) and lc < float(L["cpMax"]) and shopCan(cc), "done": jt(st["cp"]), "full": lc >= float(L["cpMax"])})
+	var ok: bool = not jt(st["cp"]) and lc < float(L["cpMax"]) and shopCan(cc)
+	out.append({"id": "cp", "kind": "cp", "cost": cc, "value": 1, "ok": ok, "done": jt(st["cp"]),
+		"full": lc >= float(L["cpMax"]), "warning": _late_cp_warning(cc) if ok else ""})
 	return out
 func ACT_lateBuy(id: String) -> void:
 	var o = null
 	for x in lateShopOffers():
 		if x["id"] == id: o = x
 	if o == null or not o["ok"]: return
+	if id == "cp" and not o["warning"].is_empty() and not page.erase("confirmLateCp"):
+		page["confirmLateCp"] = true
+		toast(o["warning"])
+		changed.emit()   # The yard consumes the old buttons on every press, even before payment.
+		return
 	var st = yard_node["stock"]["late"]; shopPay(o["cost"])
 	if o["kind"] == "relic":
 		st["bought"].append(o["r"]); changeFleet(func(): addRelic(o["r"]))

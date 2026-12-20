@@ -116,6 +116,7 @@ headless|campaign/test/run_resume_test.gd|-|-|issues 1125 and 1402: boosted figh
 headless|campaign/test/wave3_save_migrate_test.gd|-|-|R589 (issue 4069): every frozen pre-Wave-3 save, career and text playtest state loads through SaveRename with no old Hunter key left, portrait ids kept, one backup and no change on a second load
 headless|campaign/test/save_test.gd|-|-|the campaign save is atomic and keeps a backup
 headless|campaign/test/sector_routes_test.gd|-|-|issue 1176: 3,000 sectors, two-exit rate, distinct stop types, reachability, rest stops and boss
+headless|campaign/test/late_campaign_4172_check.gd|userdir|-|issue 4172: Sector 3 Shipyard routes, Dry Dock alternatives, command expansion warning, repair prices and balanced ledgers
 headless|campaign/test/shadow_xp_test.gd|-|-|issue 4049 Package 2A: the flown admiral takes the earning and every benched admiral a flat 25%
 headless|campaign/test/story_buff_resume_test.gd|-|-|issue 1338: a resumed Sector III fight never gets a spent story buff back; a pre-storyGuard save is repaired once
 headless|campaign/test/story_beat3_test.gd|-|-|story beat 3 card text, choices, gated run payoff and one-time victory debrief across reloads
