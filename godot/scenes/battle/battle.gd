@@ -226,6 +226,7 @@ var gfx = null            # G4 fx (res://fx/fx.gd) when present
 var music: Node = null    # the music player when the game shell gave one
 var world = null          # G4 world (res://world/world.gd) when present
 var key_light: DirectionalLight3D
+var _shadow_low := false
 var fill_light: DirectionalLight3D
 var arrow: MeshInstance3D
 var path_dots: MultiMeshInstance3D
@@ -606,6 +607,7 @@ func _cinema_enabled() -> bool:
 
 
 func _apply_quality(q: String) -> void:
+	_shadow_low = q == "low"
 	var vp := get_viewport()
 	if title_backdrop and _vp_saved.is_empty():
 		# issue 1434 (item 10): the backdrop shares the root viewport with the menu; stop_build() puts these back
@@ -1665,8 +1667,7 @@ func _index_view() -> void:
 	VU.clear()
 	_plate_state.clear()
 	_plate_proj_cache.clear()
-	_marks_views.clear()
-	_marks_ranks.clear()
+	_mark_inputs.clear()
 	var can_read_rules: bool = api != null and _api_join() and api.has_method("unit")
 	var rules_obj = _R() if can_read_rules else null
 	for u in V["units"]:
@@ -9398,10 +9399,10 @@ func _classic() -> bool:
 	return api != null and api.get("_alt") == false
 
 
-func _ray_hex(p: Vector2) -> Vector2i:
+func _ray_hex(p: Vector2, plate_hover := false) -> Vector2i:
 	# Hex abilities read the board plane. Ship orders first read the hull the player can see, even mid-glide.
 	if mode not in ["nova", "blink"]:
-		var hull := _drawn_hull_hex(p)
+		var hull := _drawn_hull_hex(p, plate_hover)
 		if hull.x != 99999:
 			return hull
 	var o: Vector3 = cam.project_ray_origin(p)
@@ -9420,7 +9421,7 @@ var _hover_uid := ""
 
 # Refs #2819. The foreground hull wins where pick regions overlap. Only use the nearest centre line
 # for forgiving clicks outside the hulls, including a wing's wider patrol radius.
-func _drawn_hull_hex(p: Vector2) -> Vector2i:
+func _drawn_hull_hex(p: Vector2, plate_hover := false) -> Vector2i:
 	var best := Vector2i(99999, 99999)
 	var best_on_hull := false
 	var best_px := 2147483647
@@ -9431,10 +9432,18 @@ func _drawn_hull_hex(p: Vector2) -> Vector2i:
 			continue
 		var u: Dictionary = VU[id]
 		var c := sv.visual_position()
+		# The plate pass repeats this pick even for a stationary pointer. Reuse only
+		# clear misses on the same projection. Clicks and close calls stay exact.
+		var pc: PlateProjection = _plate_proj_cache.get(id) if plate_hover else null
+		var wing := bool(u.get("squadron", false))
+		if pc != null and pc.miss == p and pc.wing == wing:
+			var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+			if pc.matches(sv, c, sv.global_basis, pivot, _plate_cam_gen):
+				pc.checked_pass = _plate_pass
+				continue
 		if cam.is_position_behind(c):
 			continue
 		var sc: Vector2 = cam.unproject_position(c)
-		var wing := bool(u.get("squadron", false))
 		var nearest := sc
 		if not wing:
 			var axis := _hull_half_axis(sv) * 0.72
@@ -9449,7 +9458,11 @@ func _drawn_hull_hex(p: Vector2) -> Vector2i:
 		var body := (sv.L * 0.5 if wing else minf(sv.half_w, sv.L * 0.15)) * sv._rest_k
 		var reach := 5.0 if wing else clampf(sv.half_w, sv.L * 0.10, sv.L * 0.20) * sv._rest_k
 		var d := p.distance_to(nearest)
-		if d > maxf(4.0, reach * pixels_per_unit):
+		var margin := d - maxf(4.0, reach * pixels_per_unit)
+		if margin > 0.0:
+			if pc != null and margin > 2.0 + pixels_per_unit * (0.08 + sv.L * sv._rest_k * 0.02):
+				pc.miss = p
+				pc.wing = wing
 			continue
 		var on_hull := d <= body * pixels_per_unit
 		var px := roundi(d)
@@ -12049,6 +12062,7 @@ func _process(dt: float) -> void:
 	# ships in view (the fixed 600 spread them over empty space: soft, blocky hull shadows)
 	if key_light != null and board != null and LOOK.ship_look_v2_enabled():
 		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
+		LOOK.apply_shadow_zoom(key_light, float(cam.r), _shadow_low)
 	if str(args.get("quality", "max")) == "max":
 		var cinema_on := _cinema_enabled()
 		if cinema_on and cam != null:
@@ -12095,14 +12109,62 @@ var _plate_cam_xf := Transform3D()
 var _plate_cam_proj := Projection()
 var _plate_cam_vs := Vector2(-1.0, -1.0)
 var _plate_cam_gen := 0
+var _plate_pass := 0
+var _plate_projections := 0
+
+
+class PlateProjection:
+	var generation := -1
+	var checked_pass := -1
+	var miss := Vector2.INF
+	var wing := false
+	var center: Vector3
+	var facing: Basis
+	var pivot: Basis
+	var yaw: float
+	var scale: float
+	var size: Vector3
+	var state: int
+	var behind: bool
+	var anchor: Vector2
+	var lifted: Vector2
+	var box: Rect2
+	var box_ready: bool
+
+	# Measure accumulated drift since the last projection. A flown path,
+	# root turn, rest-pose change or camera change always gets its exact projection.
+	func matches(sv: ShipView, at: Vector3, body: Basis, tilt: Basis, gen: int) -> bool:
+		return generation == gen and not sv.busy() and facing == body \
+			and yaw == sv._rest_y and scale == sv._rest_k and size == Vector3(sv.L, sv.half_w, sv.half_h) \
+			and pivot.get_scale().is_equal_approx(tilt.get_scale()) \
+			and center.distance_squared_to(at) < 0.04 * 0.04 \
+			and pivot.x.distance_squared_to(tilt.x) < 0.0002 and pivot.y.distance_squared_to(tilt.y) < 0.0002 \
+			and pivot.z.distance_squared_to(tilt.z) < 0.0002
+
+
 var _plate_proj_cache := {}
-var _marks_order_ids: Array[String] = []
-var _marks_ranks := {}
-var _marks_views := {}
+
+
+class BoardMark:
+	var id: String
+	var view: ShipView
+	var cells: PackedVector2Array
+	var radius: float
+	var rank: int
+	var footprint: bool
+	var highlight: bool
+	var blocked: bool
+
+
+var _mark_inputs: Array[BoardMark] = []
 var _marks_sort_cb := Callable(self, "_sort_board_marks")
-var _marks_shown_cells: Array[PackedVector2Array] = []
-var _marks_shown_radii := PackedFloat64Array()
-var _marks_shown_death := PackedByteArray()
+var _marks_had_death := false
+var _mark_layouts := 0
+var _visible_frame := {}
+var _frame_scale := -1.0
+var _frame_area := Rect2()
+var _frame_regions: Array[Rect2] = []
+var _visible_regions: Array[Rect2] = []
 
 
 func _step_battle_framing() -> void:
@@ -12110,21 +12172,29 @@ func _step_battle_framing() -> void:
 	if bot or warming or ended or quitting or retiring or _battle_modal_open() or not cine_saved.is_empty() or not torp_ft.is_empty():
 		hud.set_edge_guides(guides)
 		return
-	var frame: Dictionary = hud.battle_frame()
-	var regions := CamRig.clear_regions(frame.area, frame.covers)
+	# Visibility uses the actual panel edges. Follow and guide placement need padding.
+	# Read the live panel rectangles once, rebuilding both region sets only on layout changes.
+	var visible: Dictionary = hud.battle_frame(false, false)
+	if visible != _visible_frame or hud.k != _frame_scale:
+		_visible_frame = visible
+		_frame_scale = hud.k
+		_visible_regions = CamRig.clear_regions(visible.area, visible.covers)
+		var frame: Dictionary = hud.battle_frame()
+		_frame_area = frame.area
+		_frame_regions = CamRig.clear_regions(frame.area, frame.covers)
+	var regions := _frame_regions
 	if not opening and _follow_ship != "" and cam_director.can_follow(game_t) and not (cam is CamRig and cam.manual_camera_active()) and is_instance_valid(views.get(_follow_ship)) and not views[_follow_ship].dead:
 		var victim := str(aim.get("t", "")) if aim.get("a", "") == _follow_ship else ""
 		var victim_hidden: bool = is_instance_valid(views.get(victim)) and not views[victim].dead and not cam.sees_clear(_pos(victim), regions)
 		if victim_hidden or not cam.sees_clear(_pos(_follow_ship), regions):
 			_frame_pair(_follow_ship, victim, regions)
-	var visible: Dictionary = hud.battle_frame(false, false)
-	var visible_regions := CamRig.clear_regions(visible.area, visible.covers)
+	var visible_regions := _visible_regions
 	var objective_id := _moving_objective_id()
 	var goal := _fixed_objective
 	if is_instance_valid(views.get(objective_id)) and not views[objective_id].dead:
 		goal = _pos(objective_id)
 	if goal != Vector3.INF and not cam.sees_clear(goal, visible_regions):
-		var guide: Dictionary = cam.edge_guide(goal, frame.area, regions)
+		var guide: Dictionary = cam.edge_guide(goal, _frame_area, regions)
 		if not guide.is_empty():
 			guide["objective"] = true
 			guide["count"] = 0
@@ -12138,7 +12208,7 @@ func _step_battle_framing() -> void:
 		var p := _pos(id)
 		if cam.sees_clear(p, visible_regions):
 			continue
-		var guide: Dictionary = cam.edge_guide(p, frame.area, regions)
+		var guide: Dictionary = cam.edge_guide(p, _frame_area, regions)
 		if guide.is_empty():
 			continue
 		var grouped := false
@@ -12154,13 +12224,21 @@ func _step_battle_framing() -> void:
 
 
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
+	_plate_pass += 1
+	var cam_xf := cam.get_camera_transform()
+	var cam_proj := cam.get_camera_projection()
+	if cam_xf != _plate_cam_xf or cam_proj != _plate_cam_proj or vs != _plate_cam_vs:
+		_plate_cam_xf = cam_xf
+		_plate_cam_proj = cam_proj
+		_plate_cam_vs = vs
+		_plate_cam_gen += 1
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
 	var screen := Rect2(Vector2.ZERO, vs)
 	var screen_pad := screen.grow(50.0)
 	var hover_id := ""
 	if not cutting and screen.has_point(mouse) and not hud.over_ui(mouse):
-		var h := _ray_hex(mouse)
+		var h := _ray_hex(mouse, true)
 		hover_id = str(_unit_at(h.x, h.y).get("id", ""))
 		if hover_id.is_empty():
 			hover_id = hud.plates_root.hovered_ship(mouse)
@@ -12178,19 +12256,15 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			bracket_id = target
 		elif _pinned_uid != "" and VU.has(_pinned_uid) and str(VU[_pinned_uid].get("side", "")) == "enemy":
 			bracket_id = _pinned_uid
-	var cam_xf := cam.get_camera_transform()
-	var cam_proj := cam.get_camera_projection()
-	if cam_xf != _plate_cam_xf or cam_proj != _plate_cam_proj or vs != _plate_cam_vs:
-		_plate_cam_xf = cam_xf
-		_plate_cam_proj = cam_proj
-		_plate_cam_vs = vs
-		_plate_cam_gen += 1
 	var aim_tid := str(aim.get("t", ""))
 	var pinned_target_id := "" if cutting else _hud_pinned_target_id()
 	var card_hover_id := ""
 	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null \
 			and hud.target_card.hover_pill != null and hud.target_card.hover_pill.visible:
 		card_hover_id = str(hud.target_card.hover_data.get("id", ""))
+	var deck_id := ""
+	if not cutting and hud.ledger != null and not hud.ledger.playing and hud.ledger.is_visible_in_tree():
+		deck_id = str(hud.ledger.ship.get("id", ""))
 	for id in views:
 		var sv: ShipView = views[id]
 		var sid := str(id)
@@ -12199,6 +12273,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var in_cut: bool = cut_target or (kill_cut and id == _cut_plate_attacker)
 		var cut_hidden := (kill_cut and not in_cut) or (cutting and not kill_cut and _cut_overlay_alpha <= 0.0)
 		if u.is_empty() or (not cut_target and (sv.dead or not sv.visible)) or cut_hidden:
+			_plate_proj_cache.erase(id)
 			hud.plates_root.set_ship_live(sid, Vector2.ZERO, _EMPTY_PLATE_DICT, false, false, false, false,
 				0.0, 0.0, -1, false, cam.r, hud.k, 0)
 			continue
@@ -12207,61 +12282,44 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var hovered_by_card: bool = not cutting and card_hover_id == sid
 		# Issue 4128 (#003): suppress the redundant 352 px full floating plate over the currently selected ship
 		# while the bottom-left ship card already displays that selected ship's full status.
-		var shown_in_deck: bool = not cutting and is_instance_valid(hud) and hud.ledger != null \
-			and not hud.ledger.playing and hud.ledger.is_visible_in_tree() \
-			and str(hud.ledger.ship.get("id", "")) == sid
+		var shown_in_deck := deck_id == sid
 		var full: bool = in_cut or (not pinned_here and not hovered_by_card and not (shown_in_deck and id == sel) \
 			and (id == sel or id == hover_id or id == target or aimed))
-		var position_3d := sv.visual_position()
-		var sv_basis := sv.global_basis
-		var pivot_basis := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
-		var pc_v: Variant = _plate_proj_cache.get(id)
-		var behind := false
-		var ship_sp := Vector2.INF
-		var lifted_sp := Vector2.INF
-		var hull_box := Rect2()
-		var box_ready := false
-		if pc_v != null:
-			var pc: Array = pc_v
-			if int(pc[0]) == _plate_cam_gen and (pc[1] as Vector3) == position_3d \
-					and (pc[2] as Basis) == sv_basis and (pc[3] as Basis) == pivot_basis \
-					and float(pc[4]) == sv._rest_y and float(pc[5]) == sv._rest_k \
-					and float(pc[6]) == sv.L and float(pc[7]) == sv.half_w and float(pc[8]) == sv.half_h:
-				behind = bool(pc[9])
-				ship_sp = pc[10] as Vector2
-				lifted_sp = pc[11] as Vector2
-				hull_box = pc[12] as Rect2
-				box_ready = bool(pc[13])
-			else:
-				pc_v = null
-		if pc_v == null:
-			behind = cam.is_position_behind(position_3d)
-			if not behind:
-				ship_sp = cam.unproject_position(position_3d)
-				if screen_pad.has_point(ship_sp):
-					lifted_sp = cam.unproject_position(position_3d + Vector3(0, 3.0 + sv.L * 0.18, 0))
-					hull_box = _ship_hull_box(sv, vs)
-					box_ready = true
-			if _plate_proj_cache.has(id):
-				var entry: Array = _plate_proj_cache[id]
-				entry[0] = _plate_cam_gen
-				entry[1] = position_3d
-				entry[2] = sv_basis
-				entry[3] = pivot_basis
-				entry[4] = sv._rest_y
-				entry[5] = sv._rest_k
-				entry[6] = sv.L
-				entry[7] = sv.half_w
-				entry[8] = sv.half_h
-				entry[9] = behind
-				entry[10] = ship_sp
-				entry[11] = lifted_sp
-				entry[12] = hull_box
-				entry[13] = box_ready
-			else:
-				_plate_proj_cache[id] = [_plate_cam_gen, position_3d, sv_basis, pivot_basis,
-					sv._rest_y, sv._rest_k, sv.L, sv.half_w, sv.half_h,
-					behind, ship_sp, lifted_sp, hull_box, box_ready]
+		var flags := int(id == sel) | (int(id == hover_id) << 1) | (int(aimed) << 2) | (int(full) << 3) \
+			| (int(sv.dead) << 4) | (int(in_cut) << 5) | (int(hovered_by_card) << 6) | (int(pinned_here) << 7)
+		var pc: PlateProjection = _plate_proj_cache.get(id)
+		if pc == null:
+			pc = PlateProjection.new()
+			_plate_proj_cache[id] = pc
+		var refresh := pc.state != flags
+		if not refresh and pc.checked_pass != _plate_pass:
+			var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+			refresh = not pc.matches(sv, sv.visual_position(), sv.global_basis, pivot, _plate_cam_gen)
+		if refresh:
+			var position_3d := sv.visual_position()
+			_plate_projections += 1
+			pc.generation = _plate_cam_gen
+			pc.miss = Vector2.INF
+			pc.center = position_3d
+			pc.facing = sv.global_basis
+			pc.pivot = sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+			pc.yaw = sv._rest_y
+			pc.scale = sv._rest_k
+			pc.size = Vector3(sv.L, sv.half_w, sv.half_h)
+			pc.state = flags
+			pc.behind = cam.is_position_behind(position_3d)
+			pc.anchor = Vector2.INF
+			pc.box = Rect2()
+			pc.box_ready = false
+			if not pc.behind:
+				pc.anchor = cam.unproject_position(position_3d)
+				if screen_pad.has_point(pc.anchor):
+					pc.lifted = cam.unproject_position(position_3d + Vector3(0, 3.0 + sv.L * 0.18, 0))
+					pc.box = _ship_hull_box(sv, vs)
+					pc.box_ready = true
+		var behind := pc.behind
+		var ship_sp := pc.anchor
+		var hull_box := pc.box
 		var sp: Vector2
 		if behind or not screen_pad.has_point(ship_sp):
 			if not in_cut:
@@ -12271,15 +12329,14 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			# A kill camera can frame only the wreck. Give the off-camera attacker an edge anchor.
 			var edge_sp := ship_sp
 			if behind:
-				edge_sp = Vector2(0.0 if cam.to_local(position_3d).x < 0.0 else vs.x, vs.y * 0.5)
-			elif not box_ready:
+				edge_sp = Vector2(0.0 if cam.to_local(pc.center).x < 0.0 else vs.x, vs.y * 0.5)
+			elif not pc.box_ready:
 				hull_box = _ship_hull_box(sv, vs)
-				var entry: Array = _plate_proj_cache[id]
-				entry[12] = hull_box
-				entry[13] = true
+				pc.box = hull_box
+				pc.box_ready = true
 			sp = edge_sp.clamp(Vector2.ZERO, vs)
 		else:
-			sp = ship_sp + (lifted_sp - ship_sp).limit_length((36.0 if full else 15.0) * hud.k)
+			sp = ship_sp + (pc.lifted - ship_sp).limit_length((36.0 if full else 15.0) * hud.k)
 		var base_state: Dictionary = _plate_state[id]
 		var friend: bool = bool(base_state["friend"])
 		var d: Dictionary = disp[id] if disp.has(id) else _EMPTY_PLATE_DICT
@@ -12450,17 +12507,18 @@ func _breathe_ring(sv, is_up: bool) -> void:
 		sv.ring.scale = Vector3.ONE
 
 
-func _sort_board_marks(a: String, b: String) -> bool:
-	var ra := int(_marks_ranks[a])
-	var rb := int(_marks_ranks[b])
-	return ra > rb if ra != rb else a < b
+func _sort_board_marks(a: BoardMark, b: BoardMark) -> bool:
+	return a.rank > b.rank if a.rank != b.rank else a.id < b.id
 
 
 func _board_marks(show_up: bool) -> void:
-	_marks_order_ids.clear()
-	_marks_shown_cells.clear()
-	_marks_shown_radii.clear()
-	_marks_shown_death.clear()
+	var shown: Array[BoardMark] = []
+	var dirty := _marks_had_death
+	_marks_had_death = false
+	var count := 0
+	var pulse: BoardMark
+	var old_radius := 0.0
+	var hud_vis := hud != null and hud.visible
 	var zoom_alpha := smoothstep(55.0, 75.0, cam._cr)
 	var player_firing := not _fire_aim.is_empty()
 	var fire_tid := str(_fire_aim.get("t", ""))
@@ -12484,48 +12542,83 @@ func _board_marks(show_up: bool) -> void:
 					# Keep the footprint clear through the split and pending core, even when the live mesh is hidden.
 					var center: Vector3 = dying.to_world(dying.hull.c)
 					var half_span := 0.5 * Vector3(dying.hull.L, dying.hull.H, dying.hull.W).length()
-					var cells := sv.mark_cells() if sv.foot_shift.x > 0.0 else PackedVector2Array([Vector2(center.x, center.z)])
-					_marks_shown_cells.append(cells)
-					_marks_shown_radii.append(half_span)
-					_marks_shown_death.append(1)
+					var exclusion := BoardMark.new()
+					exclusion.cells = sv.mark_cells() if sv.foot_shift.x > 0.0 else PackedVector2Array([Vector2(center.x, center.z)])
+					exclusion.radius = half_span
+					shown.append(exclusion)
+					_marks_had_death = true
+					dirty = true
 			continue
 		_breathe_ring(sv, show_up and id == sel and not player_firing)
 		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
 			continue
-		var rank: int = 3 if aim_tid == sid else (2 if sid == sel else int(sv.has_highlight()))
-		_marks_order_ids.append(sid)
-		_marks_ranks[sid] = rank
-		_marks_views[sid] = sv
-	_marks_order_ids.sort_custom(_marks_sort_cb)
-	var hud_vis := hud != null and hud.visible
-	for item_id: String in _marks_order_ids:
-		var sv: ShipView = _marks_views[item_id]
-		var highlight := false if player_firing else sv.has_highlight()
-		var pinned_enemy := item_id == _pinned_uid and VU.has(item_id) and str(VU[item_id].get("side", "")) == "enemy"
-		var hide_target_foot: bool = (item_id == target or item_id == fire_tid or pinned_enemy) and hud_vis
-		var footprint: bool = not player_firing and not highlight and not hide_target_foot
-		var cells := sv.mark_cells()
+		var selected := sv.has_highlight()
+		var rank: int = 3 if aim_tid == sid else (2 if sid == sel else int(selected))
+		var highlight := not player_firing and selected
+		var pinned_enemy := sid == _pinned_uid and VU.has(sid) and str(VU[sid].get("side", "")) == "enemy"
+		var hide_target_foot := (sid == target or sid == fire_tid or pinned_enemy) and hud_vis
+		var footprint := not player_firing and not highlight and not hide_target_foot
 		var radius := sv.mark_radius(highlight)
-		for oi in _marks_shown_cells.size():
-			if _marks_overlap_at(cells, radius, oi):
-				highlight = false
-				footprint = false
+		if count == _mark_inputs.size():
+			_mark_inputs.append(BoardMark.new())
+		var mark := _mark_inputs[count]
+		count += 1
+		# A one-hex mark only follows the root. Avoid building a packed array every idle frame.
+		var cells := mark.cells
+		var stern := sv.global_position
+		if sv.foot_shift.x > 0.0 or cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
+			cells = sv.mark_cells()
+		if mark.view != sv or mark.id != sid or mark.rank != rank or mark.highlight != highlight \
+				or mark.footprint != footprint or mark.cells != cells:
+			dirty = true
+			mark.view = sv
+			mark.id = sid
+			mark.rank = rank
+			mark.highlight = highlight
+			mark.footprint = footprint
+			mark.cells = cells
+		if mark.radius != radius:
+			if pulse != null:
+				dirty = true
+			pulse = mark
+			old_radius = mark.radius
+			mark.radius = radius
+	if count != _mark_inputs.size():
+		_mark_inputs.resize(count)
+		dirty = true
+	# The selected ring breathes. Only its own pairs can change when just one radius moves.
+	if not dirty and pulse != null:
+		for other in _mark_inputs:
+			if other != pulse and _marks_overlap(pulse.cells, old_radius, other) != _marks_overlap(pulse.cells, pulse.radius, other):
+				dirty = true
 				break
-		sv.set_mark_visibility(footprint, highlight)
-		if footprint or highlight:
-			_marks_shown_cells.append(cells)
-			_marks_shown_radii.append(radius)
-			_marks_shown_death.append(0)
+	if dirty:
+		_mark_layouts += 1
+		var ordered := _mark_inputs.duplicate()
+		ordered.sort_custom(_marks_sort_cb)
+		for mark: BoardMark in ordered:
+			mark.blocked = false
+			if not mark.footprint and not mark.highlight:
+				continue
+			for other in shown:
+				if _marks_overlap(mark.cells, mark.radius, other):
+					mark.blocked = true
+					break
+			if not mark.blocked:
+				shown.append(mark)
+	# Reapply even on a cache hit: zero alpha hides both meshes, and selection can reset the ring.
+	for mark in _mark_inputs:
+		mark.view.set_mark_visibility(mark.footprint and not mark.blocked, mark.highlight and not mark.blocked)
 
 
-func _marks_overlap_at(cells: PackedVector2Array, radius: float, oi: int) -> bool:
-	var other_cells: PackedVector2Array = _marks_shown_cells[oi]
-	var other_radius := _marks_shown_radii[oi]
+func _marks_overlap(cells: PackedVector2Array, radius: float, other: BoardMark) -> bool:
+	var other_cells := other.cells
+	var other_radius := other.radius
 	var reach := radius + other_radius
 	if cells.size() > 1 or other_cells.size() > 1:
 		# Neighbouring rules hexes may touch but never erase each other's marks. Keep a one-hex death's full extent.
 		var cap := HEX_REACH * 0.5 - 0.02
-		reach = minf(radius, cap) + (other_radius if _marks_shown_death[oi] != 0 and other_cells.size() == 1 else minf(other_radius, cap))
+		reach = minf(radius, cap) + (other_radius if other.view == null and other_cells.size() == 1 else minf(other_radius, cap))
 	var reach2 := reach * reach
 	for a in cells:
 		for b in other_cells:

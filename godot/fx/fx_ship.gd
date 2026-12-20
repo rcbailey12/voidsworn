@@ -3249,8 +3249,13 @@ func _dmg_request(fx) -> void:
 		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": not dead and DisplayServer.get_name() != "headless"}
 	damage_revision += 1
 	_dmg_job = job
-	_dmg_task = WorkerThreadPool.add_task(BREACH.rebuild.bind(work, job))
+	_dmg_task = _submit_breach(work, job)
 	fx.later(fx.now + 0.02, func l_dmg_poll() -> void: _dmg_poll(fx))
+
+
+# Live wounds must not queue behind speculative death cuts in the low-priority lanes.
+static func _submit_breach(work: BREACH.RebuildWork, job: Dictionary, pool = WorkerThreadPool) -> int:
+	return pool.add_task(BREACH.rebuild.bind(work, job), true, "breach rebuild")
 
 
 func _dmg_poll(fx) -> void:
