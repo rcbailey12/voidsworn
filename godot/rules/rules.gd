@@ -3248,14 +3248,14 @@ func fadeMove(u) -> bool:
 	if u == null or not canFade(u) or jt(u.get("dead")) or jt(u.get("isSq")) or not jt(u.get("postFire")) or postFireMp(u) < 1: return false
 	var foes = alive("enemy" if u["side"] == "player" else "player")
 	if foes.size() == 0: return false
-	var here = evalThreat(u, foes)
+	var here = evalThreat(u, foes, true)
 	if here < 1.0: return false
 	var best = null; var bv = here
 	eval_begin()
 	var reach := computeReach(u, true, true)
 	for st in reach.states:
 		if st.q == u["q"] and st.r == u["r"]: continue
-		var v = stateView(u, st); var th = evalThreat(v, foes)
+		var v = stateView(u, st); var th = evalThreat(v, foes, true)
 		if th < bv:
 			bv = th; best = st
 	eval_end()
@@ -8306,7 +8306,7 @@ func autoBlink(u):
 	for h in hs:
 		var v = -1e9
 		for f in range(6):
-			var st = stateView(u, {"q": h.q, "r": h.r, "f": f}); var o = evalOffense(st, readyList(u), foes); var th = evalThreat(st, foes)
+			var st = stateView(u, {"q": h.q, "r": h.r, "f": f}); var o = evalOffense(st, readyList(u), foes); var th = evalThreat(st, foes, true)
 			v = max(v, -th if hurt else o - th * 0.3)
 		var near = _mind(h, foes); var val = v + (near * 2 if hurt else -near * 0.5)
 		if val > bv:
@@ -8555,6 +8555,7 @@ class AiThreatGun:
 
 class AiThreatSource:
 	var attacker: Dictionary
+	var weight: float
 	var move_range: float
 	var can_turn: bool
 	var guns: Array[AiThreatGun] = []
@@ -8574,15 +8575,26 @@ class AiThreatCell:
 	var guard_factor: float
 	var totals := {}
 
+# Position persists into the next round. Brace and Evasive expire before these guns can fire.
+const AI_NEXT_ROUND_W := 0.5
+
+func _ai_position_weight(p) -> float:
+	return AI_NEXT_ROUND_W if B != null and jt(B.get("alt")) and jt(p.get("activated")) else 1.0
+
+func _ai_threat_gun(p, w, weight: float) -> bool:
+	if gt(w.get("cdLeft"), 1) or gt(w.get("off"), 1): return false
+	return w["k"] != "flak" if weight < 1.0 else aiGunLive(p, w)
+
 func _ai_threat_guns(foes: Array, target: Dictionary) -> Array[AiThreatSource]:
 	var result: Array[AiThreatSource] = []
 	for p in foes:
 		var source := AiThreatSource.new()
 		source.attacker = p
+		source.weight = _ai_position_weight(p)
 		source.move_range = max(1, (p["speed"] if jt(p.get("speed")) else 2) - 1)
 		source.can_turn = z0(p.get("turns")) > 0
 		for w in p["weapons"]:
-			if not gt(w.get("cdLeft"), 1) and not gt(w.get("off"), 1) and aiGunLive(p, w):
+			if _ai_threat_gun(p, w, source.weight):
 				var gun := AiThreatGun.new()
 				gun.weapon = w
 				gun.pierce = _expected_pierce(p, w)
@@ -8627,7 +8639,7 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 				arc.cover_penalty = _cover_penalty_vs(v, d)
 				cell.arcs.append(arc)
 			arc.guns.append(gun)
-			arc.weights.append(weight)
+			arc.weights.append(weight * foe.weight)
 	cell.storm = aiStormCost(v)   # issue 1160: the ion storm drain for this footprint
 	if not cell.arcs.is_empty():
 		cell.brace_factor = braceMul(v)
@@ -8856,15 +8868,16 @@ func aiPickActivation(list: Array) -> Variant:
 		if val > bv: bv = val; best = u
 	eval_end()
 	return best
-func evalThreat(v, foes: Array) -> float:
+func evalThreat(v, foes: Array, positioning := false) -> float:
 	var tot = 0.0
 	for p in foes:
 		if hdist(p, v) > 9: continue
+		var weight := _ai_position_weight(p) if positioning else 1.0
 		for w in p["weapons"]:
-			if gt(w.get("cdLeft"), 1) or gt(w.get("off"), 1) or not aiGunLive(p, w): continue
+			if not _ai_threat_gun(p, w, weight): continue
 			if hdist(p, v) > w["r"]: continue
 			if not inArc(p, v, w["arc"]): continue
-			var e = expectedVs(p, w, v); tot += e.hull + e.shield * 0.2
+			var e = expectedVs(p, w, v); tot += (e.hull + e.shield * 0.2) * weight
 	return tot + aiStormCost(v)   # issue 1160: ion storm drain
 func aiPickPrimary(u, ws: Array, focus) -> Variant: # with target hysteresis: keep last activation's primary while it is worth AI_STICK of the best
 	var pv = 0.0; var primary: Variant = null; var lastV = 0.0
@@ -9374,7 +9387,7 @@ func aiUnit(u) -> void:
 			off = _ai_offense(candidate, ready, foes, offense_cells, offense_best, pose, vet, focus)
 		else:
 			off = evalOffenseVet(candidate, ready, foes, focus) if vet else evalOffense(candidate, ready, foes)
-		var threat = evalThreatVet(candidate, threat_guns, threat_cells, move_rules, burn_evade, line_evade) if vet else evalThreat(candidate, foes)
+		var threat = evalThreatVet(candidate, threat_guns, threat_cells, move_rules, burn_evade, line_evade) if vet else evalThreat(candidate, foes, true)
 		var score: float = off - threat * tw
 		if vet and threat >= u["hp"]: score -= cliff
 		var hd := _mind(candidate, pff, 99) if score_range or off <= 0 or unloaded else 99.0
