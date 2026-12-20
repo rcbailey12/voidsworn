@@ -10,7 +10,10 @@ extends SceneTree
 #     0.6 s, four ships at once, none under Reduce Motion or on a busy frame, and it follows the cage through its life.
 #     A macro shell at exactly the threshold bends the view; a booked hit holds no turn while it waits and each burst asks
 #     the director afresh; a hull that is gone never bends the view again while its shield collapse plays out.
-#  6. Shatter: the break's patch lies on the skin the ship draws, on a waist (a saddle) as well as on a flank.
+#  6. Cells: every cell of the full-size bake has one ID and one centre, and both shaders read them there, unfiltered. On a
+#     real renderer (not headless) the cage's own cell code is drawn flat at four sizes and compared pixel by pixel with the
+#     bake: each cell lets go at one time, with no neighbour's ID in it, and cells too small to draw fade to one even sheet.
+#  7. Shatter: the break's patch lies on the skin the ship draws, on a waist (a saddle) as well as on a flank.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
@@ -23,6 +26,13 @@ const FRAME := 1.0 / 60.0
 const CAM := 170.0
 const FRONT_PX := 1.5       # pixels a frame
 const CORNER_OFF := 0.15    # hull units
+const PROBE_PX := 128                              # the drawn cells' picture, pixels a side
+const PROBE_Z := 5.0                               # and where it lies in the hull, hull units
+const PROBE_RAD := 20.0
+const PROBE_DIR := Vector3(0.6, 0.48, 0.64)        # the killing blow's side
+const SWEEP_MS := 1145.0                           # the collapse crosses the whole cage in this time (brk_close less 0.08 s)
+const SPREAD := 0.001                              # a half float's step and a bit: a cell's pixels all agree
+const PROBE_SHARE := 0.002                         # pixels on a cell's very edge may round to the cell next door
 
 var failures := 0
 
@@ -102,8 +112,16 @@ func _shader_text() -> void:
 		var code: String = row[1]
 		for word in ["atan(", "hex2", "vor3", "glow_all", "fwidth(de"]:
 			_check(not code.contains(word), "the %s shader has no %s" % [row[0], word])
-		_check(code.contains("textureGrad(shield_field") and code.contains("blend_add"), "the %s shader reads the field with its own derivatives and adds light" % row[0])
+		_check(code.contains("texelFetch(shield_field") and code.contains("blend_add"), "the %s shader reads a cell's own texel and adds light" % row[0])
 		_check(code.contains(CAGE.WAVE_LIB), "the %s shader shares the one wave" % row[0])
+	var reader := CAGE.SHADER.substr(CAGE.SHADER.find("Cell read_cells("))
+	reader = reader.left(reader.find("return c;"))
+	_check(reader.contains("textureGrad(shield_field, uv, gx, gy)") and reader.contains("f.r * range") and reader.contains("cell_at(uv)")
+		and not reader.contains("f.g") and not reader.contains("f.b"), "only the distance to a cell's edge is ever filtered, never its ID or centre")
+	_check(not CAGE.REFRACT.contains("textureGrad(shield_field") and CAGE.REFRACT.contains("cell_at(plane_uv(top, lp)).yz / S_FREQ[style]) * cell_lod(fp)"),
+		"the bend steps by the same centre, faded alike")
+	_check(not CAGE.SHADER.contains("fract(cell.id") and CAGE.SHADER.count("cell.key") == CAGE.SHADER.count("cell.lod"),
+		"what hashes an ID fades its result, so cells too small to draw never blink as one")
 	_check(CAGE.SHADER.contains("hemi = max(hemi,") and CAGE.SHADER.contains("contact = max(contact,")
 		and not CAGE.SHADER.contains("hemi +=") and not CAGE.SHADER.contains("contact +="),
 		"six hits on one face glow as much as the strongest, never the sum")
@@ -365,8 +383,171 @@ static func _tri_distance(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> flo
 	return best
 
 
+# What the bake says about one point of a plane, read as the shaders' cell_at reads it: [ID, the way to the cell's centre in
+# tiles, the texel corner that centre is].
+static func _cell_at(field: Image, uv: Vector2) -> Array:
+	var size := field.get_size()
+	var at := (uv - uv.floor()) * Vector2(size)
+	var px := Vector2i(at).min(size - Vector2i.ONE)
+	var c := field.get_pixelv(px)
+	px += Vector2i((Vector2(c.b - 0.5, c.a - 0.5) * 0.5 * Vector2(size)).round())
+	c = field.get_pixelv((px + size) % size)
+	px += Vector2i(1 if c.b >= 0.5 else -1, 1 if c.a >= 0.5 else -1)
+	c = field.get_pixelv((px + size) % size)
+	px += Vector2i(int(c.b >= 0.5), int(c.a >= 0.5))
+	return [c.g, (Vector2(px) - at) / Vector2(size), (px + size) % size]
+
+
+func _cells_baked() -> Array:
+	print("6. cells")
+	var rows: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))["surfaces"]
+	var fields: Array = []
+	for i in CAGE.FACTIONS.size():
+		var field: Image = (load(CAGE.map_path(i, "field")) as Texture2D).get_image()
+		fields.append(field)
+		var size := field.get_size()
+		var seen := 0
+		var found := {}   # centre -> how many points lead to it
+		for y in range(3, size.y, 8):
+			for x in range(3, size.x, 8):
+				var corner: Vector2i = _cell_at(field, (Vector2(x, y) + Vector2(0.5, 0.5)) / Vector2(size))[2]
+				found[corner] = int(found.get(corner, 0)) + 1
+				seen += 1
+		var cells := int(rows["shield_%s_field" % CAGE.FACTIONS[i]]["cells"])
+		var counts := found.values()
+		counts.sort()
+		counts.reverse()
+		var astray := 0   # points that lead anywhere but to one of the baked cells' centres
+		for k in range(cells, counts.size()):
+			astray += int(counts[k])
+		_check(counts.size() >= cells and int(counts[cells - 1]) > 50 and astray <= seen * 0.001,
+			"%s: from every point of the full-size bake's %d cells the same centre is found (%d of %d points astray)" % [CAGE.FACTIONS[i], cells, astray, seen])
+	return fields
+
+
+# The shader's own text up to the line that has read the cells, then a picture of what it read: the ID, the moment the cell
+# lets go (as a Meridian hex times it) and the fade.
+static func _probe_code(code: String, last: String, centre: String, id: String, lod: String) -> String:
+	var at := code.find(last)
+	return code.left(at + last.length()) + "\n\tALBEDO = vec3(%s, (1.0 - dot(snorm(%s / rad), vec3(%.6f, %.6f, %.6f))) * 0.5 + (%s - 0.5) * 0.08, %s);\n}\n" % [
+		id, centre, PROBE_DIR.normalized().x, PROBE_DIR.normalized().y, PROBE_DIR.normalized().z, id, lod]
+
+
+# Draws the cells flat with a cell px pixels wide and compares every pixel with the bake.
+# Returns [share of pixels that are not their own cell's, mean fade, the widest spread of let-go moments inside one cell].
+func _draw_cells(view: SubViewport, code: String, style: int, field: Image, px: float, normal: Vector3, with_id: bool) -> Array:
+	var sf: float = CAGE.S_FREQ[style]
+	var cell: float = CAGE.CELL_TILE[style] / sf
+	var cam: Camera3D = view.get_node("cam")
+	var half := tan(deg_to_rad(cam.fov * 0.5))
+	var away := cell / px * PROBE_PX * 0.5 / half
+	cam.position = Vector3(0.0, 0.0, PROBE_Z + away)
+	cam.far = away * 2.0
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * away * half * 2.2
+	quad.center_offset = Vector3(0.0, 0.0, PROBE_Z)
+	var arrays := quad.get_mesh_arrays()
+	var normals := PackedVector3Array()
+	for k in 4:
+		normals.append(normal.normalized())
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = code
+	mat.set_shader_parameter("shield_field", load(CAGE.map_path(style, "field")))
+	mat.set_shader_parameter("style", style)
+	mat.set_shader_parameter("rad", Vector3.ONE * PROBE_RAD)
+	mat.set_shader_parameter("fitted_shape", true)
+	var mi: MeshInstance3D = view.get_node("cells")
+	mi.mesh = mesh
+	mi.material_override = mat
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	for k in 3:
+		await RenderingServer.frame_post_draw
+	var drawn := view.get_texture().get_image()
+	var wrong := 0
+	var fade := 0.0
+	var first := {}
+	var spread := 0.0
+	var side := absf(normal.x) > absf(normal.z)
+	for y in PROBE_PX:
+		for x in PROBE_PX:
+			var p := drawn.get_pixel(x, y)
+			var lp := Vector3(((x + 0.5) / PROBE_PX * 2.0 - 1.0) * away * half, (1.0 - (y + 0.5) / PROBE_PX * 2.0) * away * half, PROBE_Z)
+			var uv := Vector2(lp.y, lp.z) * sf if side else Vector2(lp.x, lp.y) * sf + Vector2(0.53, 0.29)
+			var own := _cell_at(field, uv)
+			var to: Vector2 = (own[1] as Vector2) / sf
+			var centre := lp + (Vector3(0.0, to.x, to.y) if side else Vector3(to.x, to.y, 0.0))
+			var id := lerpf(0.5, own[0], p.b)
+			var when := (1.0 - lp.lerp(centre, p.b).normalized().dot(PROBE_DIR.normalized())) * 0.5
+			if with_id:
+				when += (id - 0.5) * 0.08
+			fade += p.b
+			if absf(p.g - when) > 0.0015 or (with_id and absf(p.r - id) > 0.006):
+				wrong += 1
+				continue
+			var key := Vector2i(((uv + (own[1] as Vector2)) * Vector2(field.get_size())).round())   # the one centre it leads to
+			var seen: Vector2 = first.get(key, Vector2(p.g, p.g))
+			seen = Vector2(minf(seen.x, p.g), maxf(seen.y, p.g))
+			first[key] = seen
+			spread = maxf(spread, seen.y - seen.x)
+	return [float(wrong) / (PROBE_PX * PROBE_PX), fade / (PROBE_PX * PROBE_PX), spread]
+
+
+func _cells_drawn(world: Node3D, fields: Array) -> void:
+	if DisplayServer.get_name() == "headless":
+		print("   headless: the drawn cells need a real renderer, skipped")
+		return
+	var view := SubViewport.new()
+	view.size = Vector2i(PROBE_PX, PROBE_PX)
+	view.own_world_3d = true
+	view.use_hdr_2d = true   # plain numbers: no sRGB curve, and half floats instead of 8 bits
+	world.add_child(view)
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color.BLACK
+	view.add_child(env)
+	var cam := Camera3D.new()
+	cam.name = "cam"
+	cam.fov = 10.0
+	view.add_child(cam)
+	cam.current = true
+	var mi := MeshInstance3D.new()
+	mi.name = "cells"
+	view.add_child(mi)
+	var code := _probe_code(CAGE.SHADER, "Cell cell = read_cells(lp, nl, lpx, lpy, fp);", "cell.centre", "cell.id", "cell.lod")
+	var bend := _probe_code(CAGE.REFRACT, "* cell_lod(fp);", "centre", "0.5", "cell_lod(fp)")
+	var own := code.substr(code.find("	ivec2 size = textureSize(shield_field, 0);"))
+	own = own.left(own.find("\n}\n"))
+	var smeared := code.replace(own, "	return vec3(texture(shield_field, uv).g, (texture(shield_field, uv).ba - 0.5) * 0.5);")
+	var rough := code.replace(own, "	vec4 f = texelFetch(shield_field, ivec2(fract(uv) * 1024.0), 0);\n	return vec3(f.g, (f.ba - 0.5) * 0.5);")
+	for i in CAGE.FACTIONS.size():
+		var fac: String = CAGE.FACTIONS[i]
+		var near: Array = await _draw_cells(view, code, i, fields[i], 24.0, Vector3.BACK, true)
+		var far: Array = await _draw_cells(view, code, i, fields[i], 9.0, Vector3.BACK, true)
+		var old: Array = await _draw_cells(view, smeared, i, fields[i], 9.0, Vector3.BACK, true)
+		var stripes: Array = await _draw_cells(view, rough, i, fields[i], 24.0, Vector3.BACK, true)
+		_check(near[0] <= PROBE_SHARE and far[0] <= PROBE_SHARE and near[1] > 0.99 and far[1] > 0.99 and maxf(near[2], far[2]) <= SPREAD,
+			"%s: cells 24 and 9 pixels wide each keep their own ID and let go within %.1f ms (%.2f%% and %.2f%% of pixels astray)" % [
+				fac, maxf(near[2], far[2]) * SWEEP_MS, near[0] * 100.0, far[0] * 100.0])
+		_check(old[0] > 0.05, "%s: read through the mips, %.0f%% of those pixels would stray from their own cell" % [fac, old[0] * 100.0])
+		_check(stripes[2] > SPREAD * 2.0, "%s: read once, with its 8-bit centre, a cell would let go in stripes over %.1f ms" % [fac, stripes[2] * SWEEP_MS])
+		var seam: Array = await _draw_cells(view, code, i, fields[i], 24.0, Vector3(1.02, 0.0, 1.0), true)
+		_check(seam[0] <= PROBE_SHARE and seam[1] > 0.99, "%s: where two planes meet a cell follows the stronger one alone (%.2f%% astray)" % [fac, seam[0] * 100.0])
+		var half_way: Array = await _draw_cells(view, code, i, fields[i], 6.0, Vector3.BACK, true)
+		var tiny: Array = await _draw_cells(view, code, i, fields[i], 3.0, Vector3.BACK, true)
+		_check(half_way[0] <= PROBE_SHARE and absf(half_way[1] - 0.5) < 0.05 and tiny[0] == 0.0 and tiny[1] == 0.0,
+			"%s: at 6 pixels the cells are %.0f%% on their own, at 3 pixels the sheet lets go evenly" % [fac, half_way[1] * 100.0])
+		var bent: Array = await _draw_cells(view, bend, i, fields[i], 9.0, Vector3.BACK, false)
+		_check(bent[0] <= PROBE_SHARE and bent[1] > 0.99, "%s: the bend steps by the same centres (%.2f%% astray)" % [fac, bent[0] * 100.0])
+	view.queue_free()
+
+
 func _shatter(world: Node3D, fx: FX) -> void:
-	print("6. shatter")
+	print("7. shatter")
 	_check(COMBAT_VFX.SHADER_EMISSIVE.contains("in_uv = 1.0 - smoothstep(") and COMBAT_VFX.SHADER_VOLUMETRIC.contains("in_uv = 1.0 - smoothstep(")
 		and SHIELD_LAYER.emissive_shader_code(load("res://fx/fx_weapons.gd")._weapon_shader_code(fx)).contains("in_uv = 1.0 - smoothstep("),
 		"every surface patch fades to a round edge")
@@ -422,6 +603,7 @@ func _run() -> void:
 	_wave()
 	_rest_and_far_side(fx, ships)
 	await _refraction(world, cam, ships)
+	await _cells_drawn(world, _cells_baked())
 	_shatter(world, fx)
 	fx.release()
 	world.queue_free()

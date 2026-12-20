@@ -44,6 +44,9 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   visible that reads the screen costs a whole-frame copy, so that mesh stays hidden the rest of the time. A ship holds one
   of the four turns only while such a hit is crossing its cage, never for a booked one, and not once its hull is gone.
   The splash reuses the old ripple bake's heat channel, which has hexes in it: read it only through `heat_at`.
+  Only the distance to a cell's edge may be filtered. Read a cell's ID and centre through `cell_at`, which gives every
+  pixel of a cell the same two values at any zoom, and fade what hashes `cell.key` by `cell.lod`, so cells too small to
+  draw let go as one even sheet and never blink together.
   `fx/test/shield_phase2d_check.gd` holds all of this.
   Superseded by R554: the resting Rim and Gap of R246 (Ryan, Nov 14: a faint rim in the faction edge colour on live sides,
   a dark gap where a side is open). Shields keep faction colours (R163), with Glacier pale blue only for screen

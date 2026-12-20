@@ -421,6 +421,23 @@ vec3 plane_w(vec3 n) {
 	w = max(w / max(w.x + w.y + w.z, 1e-5) - 0.02, 0.0);
 	return w / max(w.x + w.y + w.z, 1e-5);
 }
+// A cell's ID (x) and the way to its centre (yz, in tiles), the same from every pixel of the cell. Read straight off the
+// full-size bake: a filter or a mip would average neighbours into an ID and a centre that belong to no cell. The stored way
+// is 8 bits, a texel out either side, which would let a cell go in stripes; but the texels round a centre all point at it,
+// so one more step and a last look end on the same texel corner from anywhere in the cell.
+vec3 cell_at(vec2 uv) {
+	ivec2 size = textureSize(shield_field, 0);
+	vec2 at = fract(uv) * vec2(size);
+	ivec2 px = min(ivec2(at), size - ivec2(1));
+	vec4 f = texelFetch(shield_field, px, 0);
+	px += ivec2(round((f.ba - 0.5) * 0.5 * vec2(size)));
+	f = texelFetch(shield_field, (px + size) % size, 0);
+	px += ivec2(step(vec2(0.5), f.ba)) * 2 - ivec2(1);
+	f = texelFetch(shield_field, (px + size) % size, 0);
+	return vec3(f.g, (vec2(px) + step(vec2(0.5), f.ba) - at) / vec2(size));
+}
+// How far cells are drawn one by one: all the way at 8 pixels across, not at all at 4. fp is one real pixel on the surface.
+float cell_lod(float fp) { return smoothstep(4.0, 8.0, CELL_TILE[style] / (S_FREQ[style] * fp)); }
 // The wave a hit sends out. d: this pixel's distance from the contact; dq: the same, stepped towards its cell's centre.
 // px, py: the hull position's screen derivatives, so the cell step never reaches the mip choice. Returns the strip
 // (crest, slope as 0.5 + 0.5 s, filaments, wash); outside the strip there is nothing. Two fetches along the tangents
@@ -500,14 +517,16 @@ struct Cell {
 	float halo;     // the soft light beside that line
 	float fill;     // baked panel fill
 	float fine;     // baked filigree, welds or glints
-	float id;       // one value per cell
+	float id;       // one value per cell; every cell's is 0.5 where cells are too small to draw
+	float key;      // the same value, never faded: for what hashes it or cuts at a step, with lod on the result
+	float lod;      // 1 where cells are drawn one by one, 0 where they are too small to
 	vec3 centre;    // the cell's centre on the cage, hull units
 	vec3 lean;      // the relief's tilt away from the cage normal, hull frame
 };
 // Every plane turns its own distance into coverage first and only the coverage blends: distances from two planes never
-// mix, so no false line runs where they meet. fp is one real pixel on the tilted surface.
+// mix, so no false line runs where they meet. The ID and centre come from the strongest plane alone, unfiltered.
 Cell read_cells(vec3 lp, vec3 n, vec3 px, vec3 py, float fp) {
-	Cell c = Cell(0.0, 0.0, 0.0, 0.0, 0.5, vec3(0.0), vec3(0.0));
+	Cell c = Cell(0.0, 0.0, 0.0, 0.0, 0.5, 0.5, cell_lod(fp), lp, vec3(0.0));
 	vec3 w = plane_w(n);
 	float sf = S_FREQ[style];
 	float range = FIELD_RANGE[style] / sf;
@@ -529,16 +548,22 @@ Cell read_cells(vec3 lp, vec3 n, vec3 px, vec3 py, float fp) {
 		c.halo += wa * exp(-de / (hw * 3.5));
 		c.fill += wa * t.r;
 		c.fine += wa * t.g;
-		c.centre += wa * (lp + plane_up(a, (f.ba - 0.5) * 0.5 / sf));
 		c.lean += wa * plane_up(a, t.ba * 2.0 - 1.0);
-		if (wa > best) { best = wa; c.id = f.g; }
+		if (wa > best) {
+			best = wa;
+			vec3 own = cell_at(uv);
+			c.key = own.x;
+			c.centre = lp + plane_up(a, own.yz / sf);
+		}
 	}
 	// Past the size a cell can be drawn at, the line becomes the share of the cell it covers, so nothing crawls.
 	float cells = CELL_TILE[style] / sf;
-	float lod = smoothstep(4.0, 8.0, cells / fp);
 	float open = 1.0 - 2.0 * hw / cells;
-	c.line = mix(1.0 - open * open, c.line, lod);
-	c.halo = mix(0.30, c.halo, lod);
+	c.line = mix(1.0 - open * open, c.line, c.lod);
+	c.halo = mix(0.30, c.halo, c.lod);
+	// and what each cell does on its own gives way to one even sheet
+	c.id = mix(0.5, c.key, c.lod);
+	c.centre = mix(lp, c.centre, c.lod);
 	return c;
 }
 // The contact splash, off the old ripple picture's heat channel. That bake has Meridian's hexes in it, so it is read eight
@@ -662,7 +687,7 @@ void fragment() {
 	} else if (style == 1) {
 		pat = 0.14 + 0.40 * cell.fill + 1.55 * cell.line + 0.30 * cell.halo + 0.45 * cell.fine;
 	} else if (style == 2) {
-		float fl = mix(step(0.3, fract(cell.id * 7.3 + floor(scene_t * 6.0) * 0.37)), 0.8, fx_calm);
+		float fl = mix(0.8, step(0.3, fract(cell.key * 7.3 + floor(scene_t * 6.0) * 0.37)), cell.lod * (1.0 - fx_calm));
 		pat = mix(0.5, 1.0, fl) * (0.20 + 0.80 * cell.fill + 0.75 * cell.line + 0.20 * cell.halo + 0.60 * cell.fine);
 	} else {
 		pat = 0.22 + 0.70 * cell.fill + 0.95 * cell.line + 0.25 * cell.halo + 0.85 * cell.fine;
@@ -752,7 +777,7 @@ void fragment() {
 			float ridge = seam;
 			float face = 0.15 + 0.35 * fr;
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fr * 0.06, 0.0) / 0.05)
-				* max(max(ridge, cell.fine * 0.9), step(0.8, fr) * 0.4) * 0.75 * calm;
+				* max(max(ridge, cell.fine * 0.9), step(0.8, cell.key) * cell.lod * 0.4) * 0.75 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
@@ -774,14 +799,14 @@ void fragment() {
 			hot += crack * 0.4;
 		} else {
 			// Hullbreakers: cobbled patches stutter and tear loose one at a time ahead of the closing wave
-			float stut = mix(mix(0.08, 1.0, step(0.45, fract(cell.id * 11.7 + floor(scene_t * 4.5) * 0.43))), 0.8, fx_calm);
+			float stut = mix(0.8, mix(0.08, 1.0, step(0.45, fract(cell.key * 11.7 + floor(scene_t * 4.5) * 0.43))), cell.lod * (1.0 - fx_calm));
 			float pdie = passed + cell.id * 0.07;
 			alive = 1.0 - smoothstep(-0.02, 0.02, pdie);
 			float holding = step(pdie, 0.02);
 			float pwx = (dist - bp + cell.id * 0.07) / (bw * 3.8) + 0.5;
 			float pwave = (pwx > 0.0 && pwx < 1.0) ? flip4(shield_events, vec2(pwx, wy), clamp(ba / max(brk_close, 0.1), 0.0, 1.0)).b : 0.0;
 			float plate_zone = smoothstep(-0.24, -0.01, pdie) * holding;
-			float plate_fill = (0.55 + 0.55 * cell.fill) * (0.45 + 0.55 * fract(cell.id * 3.7)) * plate_zone * 1.75 * env;
+			float plate_fill = (0.55 + 0.55 * cell.fill) * (0.45 + 0.55 * mix(0.5, fract(cell.key * 3.7), cell.lod)) * plate_zone * 1.75 * env;
 			float weld = seam * exp(-max(-pdie, 0.0) / 0.10) * holding * 1.65 * env;
 			add += (plate_fill + pwave * 0.95 * env + weld + cell.fine * holding * 0.60 * env) * stut;
 		}
@@ -884,13 +909,9 @@ void fragment() {
 	float wpx = px_world(1.0, -VERTEX.z, PROJECTION_MATRIX);
 	// the cell centre, as the cage reads it: the bend steps with the drawn wave
 	vec3 w = plane_w(snorm(vNL));
-	vec3 centre = vec3(0.0);
-	for (int a = 0; a < 3; a++) {
-		if (w[a] > 0.0) {
-			vec4 c = textureGrad(shield_field, plane_uv(a, lp), plane(a, lpx) * S_FREQ[style], plane(a, lpy) * S_FREQ[style]);
-			centre += w[a] * (lp + plane_up(a, (c.ba - 0.5) * 0.5 / S_FREQ[style]));
-		}
-	}
+	int top = w.x >= w.y && w.x >= w.z ? 0 : (w.y >= w.z ? 1 : 2);
+	float fp = frame_world(1.0, -VERTEX.z, PROJECTION_MATRIX, VIEWPORT_SIZE.y) / max(abs(dot(normalize(NORMAL), VIEW)), 0.25);
+	vec3 centre = lp + plane_up(top, cell_at(plane_uv(top, lp)).yz / S_FREQ[style]) * cell_lod(fp);
 	vec3 push = vec3(0.0);
 	for (int i = 0; i < 6; i++) {
 		vec4 h = hits[i];
