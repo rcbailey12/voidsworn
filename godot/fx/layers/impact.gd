@@ -350,6 +350,8 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 		if hull_row["exit_jet"]:
 			_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), at, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
 				2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
+		elif fx.quality == "low" and not hull_row["kinetic_core"]:
+			fx.rng.randf()   # the retired jet's draw: the low setting skips the core that takes it elsewhere
 		heat_spot(fx, W, xp + xn * 0.12 * k, at, k, 0.65, "shell", 6.0, 2.0, Tg, ex.get("surface_frame")))
 
 # The contact core: a short sharp burst of the baked impact gas on the plate, near white in the hull's glow.

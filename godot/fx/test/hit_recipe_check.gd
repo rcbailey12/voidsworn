@@ -419,8 +419,8 @@ func _substance_hits() -> void:
 				var vapour_nodes: Array = target._dmg_root.get_children() + fx.get_children()
 				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour" or n.get_meta("fx_picture_kind", "") == "gas")
 				var card := SUBSTANCE.card(target.faction)   # issue 4154: Sunward keeps its droplets, the others throw their own card
-				var droplets: bool = fx.get_children().any(func(n): return (n.get_meta("metal_hit_ejecta", "") == "droplets"
-					if card.is_empty() else n.get_meta("combat_vfx_asset", "") == card))
+				var droplets: bool = fx.get_children().any(func(n): return (n.has_meta("metal_hit_ejecta") and n.get_meta("metal_hit_ejecta") == "droplets"
+					if card.is_empty() else n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == card))
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
 					label + ": metal keeps its plates and embers and uses baked droplets and shared vapour")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
@@ -508,7 +508,7 @@ func _eclipse_ejecta(fx: FX, glow: Color) -> bool:
 					return false
 				thrown += 1
 	for n in fx.get_children():   # issue 4154: the obsidian splinters, violet and nothing else (R372)
-		if n.get_meta("combat_vfx_asset", "") == SUBSTANCE.card("eclipse"):
+		if n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == SUBSTANCE.card("eclipse"):
 			var card_tint: Vector3 = n.material_override.get_shader_parameter("tint")
 			if card_tint.z <= card_tint.x or card_tint.x <= card_tint.y:
 				return false

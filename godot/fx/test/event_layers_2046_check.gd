@@ -115,7 +115,7 @@ func _statuses() -> void:
 		fx.well = Vector3(60, -4, 30)
 		fx.tick("T", "tidal")
 		# issue 4154: the metal hulls shed their own baked splinters here, and nobody sheds streaks
-		var cards := fx.get_children().filter(func(n): return n.get_meta("combat_vfx_asset", "") == SUBSTANCE.card(faction))
+		var cards := fx.get_children().filter(func(n): return n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == SUBSTANCE.card(faction))
 		_check(_rows("tidal_stream").size() == 3 and fx.pools.stk.n_pending == 0 and cards.size() == (0 if faction == "glasswrights" else 1),
 			"M2: %s keeps its tidal streams without adding forbidden metal sparks" % faction)
 		if faction == "eclipse":

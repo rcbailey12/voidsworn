@@ -23,6 +23,8 @@ const SUBSTANCES := {"sunward": "forged_iron", "hullbreakers": "scrap", "meridia
 const ROW_KEYS := ["response", "motes", "kinetic_core", "molten_fire", "takes_slag", "dry_muzzle", "glass", "contact_card", "exit_jet"]
 # What each ship event took from the effects stream when it threw streaks (counted on main at 9975f4d61).
 const SHIP_DRAWS := {"_gen_crackle": 10, "_stern_sparks": 15}
+# What a slug's exit wound took on main at the low setting: the jet's one draw, or none on metal. Higher settings: one.
+const LOW_EXIT_DRAWS := {"sunward": 0, "hullbreakers": 0, "meridian": 0, "glasswrights": 1, "eclipse": 1, "chorus": 1}
 
 var checks := 0
 var failures := 0
@@ -57,6 +59,7 @@ func _run() -> void:
 		_drive(fx, s)
 		_recoil(fx, s)
 		_ship_events(fx, s)
+		_gauss_exit_draws(fx, s)
 	_parked_floor()
 	fx.release()
 	world.free()
@@ -247,3 +250,26 @@ func _ship_events(fx: FX, s) -> void:
 			fx.rng.randf()
 		_check(fx.rng.state == after and _streaks(fx) == streaks, "%s %s keeps its %d random draws and throws no streak" % [s.faction, event, SHIP_DRAWS[event]])
 	s.dead_nozzles = []
+
+
+# The exit wound starts 0.05 s after the hit, outside contact()'s saved random state, so its draws reach the stream. Step
+# at frame pace: one long step would run it inside the hit and hide a lost draw.
+func _gauss_exit_draws(fx: FX, s) -> void:
+	var kept: String = fx.quality
+	for quality: String in ["low", "high", "max"]:
+		fx.quality = quality
+		var tg := {"exit": {"p": Vector3(1, -1.5, 0), "n": Vector3.DOWN, "lp": Vector3(1, -1.5, 0), "ln": Vector3.DOWN,
+			"surface_frame": Transform3D.IDENTITY}}
+		fx.rng.seed = 4154
+		var before: int = fx.rng.state
+		WEAP.LAYERS.mod("impact")._gauss_exit(fx, WEAP, s, tg, fx.now, 1.0, 1.0, Vector3(0.6, -0.8, 0.0), Color(0.6, 0.4, 1.0), 1.0)
+		_check(fx.rng.state == before, "%s gauss exit waits for its own beat at %s" % [s.faction, quality])
+		for i in 6:
+			fx.step(1.0 / 60.0)
+		var after: int = fx.rng.state
+		var want: int = LOW_EXIT_DRAWS[s.faction] if quality == "low" else 1
+		fx.rng.seed = 4154
+		for i in want:
+			fx.rng.randf()
+		_check(fx.rng.state == after, "%s gauss exit takes %d random draw at %s, as on main" % [s.faction, want, quality])
+	fx.quality = kept

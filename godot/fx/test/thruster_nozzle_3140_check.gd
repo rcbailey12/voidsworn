@@ -1486,7 +1486,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	ec_sh.dead_nozzles = [0]
 	ec_sh._stern_sparks(fx)
 	# issue 4154: a cough and a dead nozzle throw the obsidian card, never streaks
-	var shed := fx.get_children().filter(func(n): return n.get_meta("combat_vfx_asset", "") == "motes_obsidian" and n.visible)
+	var shed := fx.get_children().filter(func(n): return n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == "motes_obsidian" and n.visible)
 	var shed_violet: bool = fx.pools["stk"].n_pending == 0
 	for card in shed:
 		var sc: Vector3 = card.material_override.get_shader_parameter("tint")
