@@ -1562,7 +1562,7 @@ func _change_text(row: Dictionary) -> String:
 
 func _fmt(stat: String, value: float) -> String:
 	if stat in ["armor", "crit"]:
-		return C.pct(value)
+		return ShipOfferCard.figure_text(C, stat, value)
 	return C.numstr(snappedf(value, 0.01))
 
 

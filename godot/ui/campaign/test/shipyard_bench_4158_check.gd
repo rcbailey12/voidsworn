@@ -22,6 +22,7 @@ const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const Host := preload("res://main/campaign_host.gd")
+const Scene := preload("res://scenes/campaign/campaign_scene.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
@@ -157,17 +158,42 @@ func _check_preview_pure(admiral: String, faction: String) -> void:
 
 # ---------------------------------------------------------------- 2: every tab, size and scale
 func _check_layout() -> void:
-	for size in SIZES:
-		for scale in SCALES:
-			await _resize(size, scale)
-			var yard := _yard()
-			yard.state["tab"] = "drydock"
-			for uid in [C.RUN["fleet"][0]["uid"], C.RUN["fleet"].back()["uid"]]:
-				_pick(uid)
-				for tab in TABS:
-					yard._tab_buttons[tab].pressed.emit()
-					await _frames()
-					_check_screen(yard, uid, "%s %dx%d @ %.1f" % [tab, size.x, size.y, scale])
+	var mods: Array = stop["stock"]["mods"]
+	# The second stock once widened the drawer (review round 1: the Targeting reckoner's change read "1000% +1000%").
+	for stock in [mods, ["cogitator", "prow", "magazine"]]:
+		stop["stock"]["mods"] = stock
+		for size in SIZES:
+			for scale in SCALES:
+				await _resize(size, scale)
+				var yard := _yard()
+				yard.state["tab"] = "drydock"
+				for uid in [C.RUN["fleet"][0]["uid"], C.RUN["fleet"].back()["uid"]]:
+					_pick(uid)
+					for tab in TABS:
+						yard._tab_buttons[tab].pressed.emit()
+						await _frames()
+						_check_screen(yard, uid, "%s, %s, %dx%d @ %.1f" % [tab, stock[0], size.x, size.y, scale])
+	await _resize(Vector2i(1920, 1080), 1.0)
+	_check_crit(_yard())
+	stop["stock"]["mods"] = mods
+
+
+# Critical chance is stored in percentage points, armor as a share: the row and the bench both say +10%.
+func _check_crit(yard: Yard) -> void:
+	var ship: Dictionary = C.RUN["fleet"][1]
+	_pick(ship["uid"])
+	check(C.derive(ship)["crit"] == 0 and C.MODULES["cogitator"]["fx"]["crit"] == 10, "the fixture ship gains 10 points of critical chance")
+	var order: Button = _fits(yard)[0]
+	var card: Node = order
+	while not (card is RefitOfferCard): card = card.get_parent()
+	check(_figure(card, "offer_figure", "crit") == "10%" and _figure(card, "offer_delta", "crit") == "+10%",
+		"the Targeting reckoner row reads 10%% +10%% (%s %s)" % [_figure(card, "offer_figure", "crit"), _figure(card, "offer_delta", "crit")])
+	yard._preview(order.get_meta("yard_preview"), "buyFitMod", ship["uid"], 0, "")
+	check(yard._delta_stats.text.contains("+10%") and not yard._delta_stats.text.contains("1000%"), "the bench says +10% too: " + yard._delta_stats.text)
+	yard._clear_preview(yard._preview_key)
+	var row := {"stat_key": "crit", "old": 5.0, "new": 15.0, "delta": 10.0}
+	check(yard._change_text(row) == "5% to 15% (+10%)", "a critical change in words: " + yard._change_text(row))
+	check(yard._fmt("armor", 0.25) == "25%", "armor still reads its share")
 
 
 func _check_screen(yard: Yard, uid: String, tag: String) -> void:
@@ -187,13 +213,7 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	check(yard._roster.get_child_count() == C.RUN["fleet"].size(), tag + ": every ship has a card")
 	var picked: Button = yard._fleet_scroll.card_for(uid)
 	check(picked.get_meta("t3_picked") and strip.grow(1.0).encloses(picked.get_global_rect()), tag + ": the picked ship's card is lit and whole")
-	check(strip.size.x >= picked.size.x * 2.0, tag + ": the strip shows two ships or more")
-	for ship in C.RUN["fleet"]:
-		var card: Button = yard._fleet_scroll.card_for(ship["uid"])
-		var slot := card.get_parent()
-		for l: Label in slot.find_children("*", "Label", true, false):
-			var box := card if card.is_ancestor_of(l) else (slot as Control)
-			check(box.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" fits its fleet card" % [tag, l.text])
+	_check_strip(yard._fleet_scroll, tag)
 
 	for card in _offer_cards(yard):
 		_check_offer(card, yard.market_scroll.get_global_rect(), tag + ", " + card.title.text)
@@ -205,6 +225,22 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 		for words: String in [c.text, c.tooltip_text]:
 			check(not words.contains("\u2014"), "%s: no em dash in \"%s\"" % [tag, words])
 			check(not words.to_lower().contains("boarding") and not words.to_lower().contains("marines"), "%s: no boarding words in \"%s\"" % [tag, words])
+
+
+# Two cards and the gap between them fit the strip whole, and every word fits its card.
+func _check_strip(strip: FleetCardStrip, tag: String) -> void:
+	var first := strip.card_for(C.RUN["fleet"][0]["uid"]).get_global_rect()
+	var second := strip.card_for(C.RUN["fleet"][1]["uid"]).get_global_rect()
+	check(second.end.x - first.position.x <= strip.size.x + 1.0, "%s: the strip shows two whole ships (%.0f of %.0f)" % [tag, second.end.x - first.position.x, strip.size.x])
+	for ship in C.RUN["fleet"]:
+		var card := strip.card_for(ship["uid"])
+		var slot: Control = card.get_parent()
+		for l: Label in slot.find_children("*", "Label", true, false):
+			var box := card if card.is_ancestor_of(l) else slot
+			check(box.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" fits its fleet card" % [tag, l.text])
+			for word in l.text.split(" "):
+				check(l.get_theme_font("font").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x <= l.size.x + 1.0,
+					"%s: \"%s\" has room on its fleet card" % [tag, word])
 
 
 # An offer row: inside its column, with no two of its parts over each other, and no word wider than its place.
@@ -345,9 +381,7 @@ func _check_flagship() -> void:
 
 func _check_bots() -> void:
 	check(Host.STAY.has("setFlagship"), "the campaign host's bot counts setFlagship as a stay action")
-	var scene := FileAccess.get_file_as_string("res://scenes/campaign/campaign_scene.gd")
-	var stay := scene.get_slice("const STAY = [", 1).get_slice("]", 0)
-	check(stay.contains("\"setFlagship\""), "the campaign scene's bot counts setFlagship as a stay action")
+	check(Scene.STAY.has("setFlagship"), "the campaign scene's bot counts setFlagship as a stay action")
 
 
 # ---------------------------------------------------------------- 6: no shipyard, no bay
@@ -376,6 +410,13 @@ func _check_without_bay() -> void:
 	check(_figure(card, "offer_delta", "max_hull").begins_with("+") and _figure(card, "offer_delta", "armor") == "+5%", "a refit from the hold shows its change with no bench")
 	_check_offer(card, page.get_global_rect(), "bare refit row")
 	check(_snapshot() == before, "neither changes the run")
+	page.remove_child(strip)
+	root.add_child(strip)
+	for width in [380, 396, 405, 420, 460, 516, 560, 700]:
+		strip.size = Vector2(width, 204)
+		await _frames()
+		_check_strip(strip, "a strip %d design px wide" % width)
+	strip.queue_free()
 	page.queue_free()
 	ui.show()
 

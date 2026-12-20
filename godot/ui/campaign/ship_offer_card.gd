@@ -78,11 +78,14 @@ func show_figures(rows: Array) -> void:
 		figures.add_child(mark)
 
 
-## A figure as the bench prints it.
+## A figure as the yard prints it, here and on the bench. Armor is a share (0.2); critical chance is already in
+## percentage points (10), as the rules roll it.
 static func figure_text(campaign, key: String, value: float) -> String:
 	match key:
-		"armor", "crit":
+		"armor":
 			return campaign.pct(value)
+		"crit":
+			return campaign.numstr(snappedf(value, 0.01)) + "%"
 		"hull", "max_hull":
 			return campaign.hull_text(value)
 		"volley":

@@ -160,9 +160,10 @@ func _shots_pick(kind: String, acts: Array, seen: Dictionary):
 		"retreat": return has.call("c3retreatNo")
 	return acts[0] if acts.size() > 0 else null
 
+# Actions that leave the parity bot on the same screen: after 8 in a row it must move on.
+const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "setFlagship", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo"]
 # Whole runs through the screens with the parity bot (the UI renders every step), for script errors and dead ends.
 func _bot(runs: int) -> void:
-	const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "setFlagship", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo"]
 	var bad = 0
 	for r in range(runs):
 		var seed = 1000 + r

@@ -19,8 +19,7 @@ const HT := preload("res://render/hull_table.gd")
 
 # design px
 const CARD_W := 252.0
-const CARD_W_TIGHT := 204.0      # a narrow strip (Larger text beside an open drawer) still shows two ships
-const TIGHT_UNDER := 560.0
+const CARD_W_MIN := 184.0        # a narrow strip (Larger text beside an open drawer) narrows its cards so two show whole
 const CARD_H := 172.0
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
@@ -90,9 +89,11 @@ func _reveal_card() -> void:
 
 
 func _fit_width() -> void:
-	var tight := size.x > 0.0 and size.x < Kit.px(TIGHT_UNDER, k)
+	var card_w := float(Kit.px(CARD_W, k))
+	if size.x > 0.0:
+		card_w = clampf(floorf((size.x - Kit.px(GAP, k)) / 2.0), Kit.px(CARD_W_MIN, k), card_w)
 	for card: Button in _cards.values():
-		card.custom_minimum_size.x = Kit.px(CARD_W_TIGHT if tight else CARD_W, k)
+		card.custom_minimum_size.x = card_w
 
 
 func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
@@ -143,7 +144,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 
 	var ship_name := Kit.role_label(str(ship["name"]).to_upper(), "Shipyard list", "name", k, SYTheme.TEXT, Kit.head_font())
 	ship_name.add_theme_font_size_override("font_size", Kit.px(22 if str(ship["name"]).length() <= 18 else 18, k))
-	Kit.fit_words(ship_name, Kit.px(CARD_W_TIGHT - SIDE_PAD * 2.0, k), k)
+	Kit.fit_words(ship_name, Kit.px(CARD_W_MIN - SIDE_PAD * 2.0, k), k)
 	ship_name.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.add_child(ship_name)
 	col.add_child(Kit.label("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58))
