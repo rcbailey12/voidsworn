@@ -1,0 +1,499 @@
+extends SceneTree
+## Issue 4158 (Wave 3B Phase 3A-A): the persistent shipyard bench, headless.
+##   1. PreviewOp "buyFitMod" is pure (run, save, RNG, UID, stock and the live ship alone) and equals the real purchase.
+##   2. The fleet strip stays on all three tabs; strip, drawer, bay and inspector never overlap or clip at 1920x1080 and
+##      2560x1440 at Normal (1.0) and Larger (1.3), nothing reads under 17 design px, no em dash, no boarding or crew words.
+##   3. The ship picked in the strip is the only target of a market fit: every pick rebuilds the offers for it, a ship that
+##      cannot take a refit says why, and an order left over from another ship does nothing.
+##   4. Hull offers carry their change against the picked ship; C Compare off leaves the figures alone.
+##   5. Make flagship runs setFlagship with the confirm cue; both campaign bots count it as a stay action.
+##   6. The strip and the refit row work on a screen with no shipyard and no bay (Phase 3A-B, Recovered Refits).
+## Pictures (a reviewed GPU checkout, after green checks): add -- --shots DIR.
+
+const Campaign := preload("res://campaign/campaign.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
+const Tips := preload("res://ui/campaign/campaign_tips.gd")
+const Yard := preload("res://ui/campaign/shipyard.gd")
+const PreviewOp := preload("res://campaign/preview_op.gd")
+const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
+const ShipOfferCard := preload("res://ui/campaign/ship_offer_card.gd")
+const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
+const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
+const Kit := preload("res://ui/theme/orders_kit.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+const Host := preload("res://main/campaign_host.gd")
+const Scene := preload("res://scenes/campaign/campaign_scene.gd")
+const Picture := preload("res://tools/picture_provenance.gd")
+
+const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const SCALES := [1.0, 1.3]
+const TABS := ["drydock", "broker", "market"]
+
+var C := Campaign.new()
+var ui: CampaignUI
+var fails := 0
+var stop := {}
+
+class CueEar extends Node:
+	var heard: Array[String] = []
+	func play(id: String) -> void: heard.append(id)
+
+
+func _initialize() -> void: _run.call_deferred()
+
+
+func _run() -> void:
+	var err := C.load_tables()
+	if not err.is_empty(): printerr(err); quit(1); return
+	C.fixed_clock = true
+	_check_preview_pure("vex", "sunward")
+	_check_preview_pure("matriarch", "chorus")
+	_start()
+	ui = CampaignUI.new()
+	root.add_child(ui)
+	ui.C = C
+	ui.use_3d_map = false
+	ui.set_process(false)
+	ui.teaching = Tips.new()
+	ui.teaching.disabled = true
+	ui.add_child(ui.teaching)
+	root.content_scale_size = Vector2i.ZERO
+	var args := OS.get_cmdline_user_args()
+	if "--shots" in args:
+		await _capture(args[args.find("--shots") + 1])
+	else:
+		await _check_layout()
+		await _check_retarget()
+		await _check_hull_offers()
+		await _check_flagship()
+		_check_bots()
+		await _check_without_bay()
+	ui.queue_free()
+	await _frames()
+	UiScale.set_player(1.0)
+	preload("res://render/static_caches.gd").clear_all()
+	print("Shipyard bench 4158: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
+	quit(1 if fails > 0 else 0)
+
+
+# The flagship is a cruiser (no torpedo tube, no flak), with a long-named ship and enough of a fleet to scroll.
+func _start() -> void:
+	C.seed_rng(4158)
+	C.newRun("vex", "sunward")
+	C.RUN["credits"] = 900
+	C.RUN["cpCap"] = 60
+	C.RUN["cores"] = ["warden"]
+	for tpl in ["ascendant", "cathedral", "warden", "harrow"]:
+		C.RUN["fleet"].append(C.newShip(tpl))
+	C.RUN["fleet"][1]["name"] = "Sunward Martyr of the Ninth Pyre"
+	C.flagshipOf()["hp"] = 94.0
+	C.modal_d = null
+	stop = {"id": "SY-4158", "type": "shipyard", "stock": {"hulls": ["warden", "harrow", "penitent"], "cap": ["c_hulk"],
+		"mods": ["prow", "magazine", "flakplus", "chaser"], "sold": []}}
+	C.shipyardScreen(stop)
+
+
+# ---------------------------------------------------------------- 1: the pure projection
+func _check_preview_pure(admiral: String, faction: String) -> void:
+	C.seed_rng(4158)
+	C.newRun(admiral, faction)
+	C.RUN["credits"] = 5000
+	C.RUN["bio"] = 5000
+	for ship in C.RUN["fleet"]:
+		ship["hp"] = floorf(float(C.derive(ship)["maxHp"]) * 0.6)
+	C.RUN["fleet"][0]["flagOwed"] = 5.0   # a real fit pays this back first; the projection must too, on its copy only
+	var yard := {"id": "SY-P", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": C.MODULES.keys(), "sold": []}}
+	C.modal_d = null
+	C.shipyardScreen(yard)
+	var before := _snapshot()
+	var fits := []
+	for ship: Dictionary in C.RUN["fleet"]:
+		for slot in yard["stock"]["mods"].size():
+			var plan := PreviewOp.plan(C, "buyFitMod", ship["uid"], slot)
+			var module: String = yard["stock"]["mods"][slot]
+			check(plan["reason"] == C.fitBlock(ship, module), "%s on %s: the plan's reason is fitBlock's" % [module, ship["tpl"]])
+			check(plan["rows"][0]["cost"] == C.preview_op("buyMod", "", slot)[0]["cost"], module + " costs its market price")
+			if plan["reason"].is_empty():
+				fits.append([ship["uid"], slot, plan])
+			PreviewOp.fit_changes(C, plan)
+			# Nothing in a plan is the live ship: writing all over one leaves the fleet alone.
+			var scratch := PreviewOp.plan(C, "buyFitMod", ship["uid"], slot)
+			for copy: Dictionary in [scratch["ship"], scratch["entries"][0]["before"]]:
+				copy["hp"] = 1.0
+				copy["mods"].append("scribble")
+				copy["cap"]["callsign"] = "scribble"
+	check(_snapshot() == before, "%s: projecting every market refit on every ship changes nothing" % faction)
+	check(fits.size() > 10, "%s: plenty of refits fit (%d)" % [faction, fits.size()])
+	for bad in [["missing", 0], [C.RUN["fleet"][0]["uid"], -1], [C.RUN["fleet"][0]["uid"], 999]]:
+		check(not PreviewOp.plan(C, "buyFitMod", bad[0], bad[1])["reason"].is_empty(), "an unknown ship or offer has a reason: " + str(bad))
+
+	# Each projection is what the purchase does, from the same start.
+	var start: Dictionary = C.RUN.duplicate(true)
+	for fit in fits:
+		C.RUN = start.duplicate(true)
+		yard["stock"]["sold"].clear()
+		C.modal_d = null
+		C.shipyardScreen(yard)
+		var purse: String = fit[2]["purse"]
+		var funds := float(C.RUN[purse])
+		C.act("buyFitMod", "%d:%s" % [fit[1], fit[0]])
+		var live: Dictionary = C._ship(fit[0])
+		var want: Dictionary = fit[2]["ship"]
+		var same: bool = ["hp", "mods", "hpOwed", "flagOwed"].all(func(key): return live.get(key) == want.get(key))
+		check(same and funds - float(C.RUN[purse]) == fit[2]["price"], "%s: buying %s matches its projection" % [faction, fit[2]["key"]])
+		check(str(PreviewOp._stats(C, live)) == str(PreviewOp._stats(C, want)), "%s: every figure after %s is the projected one" % [faction, fit[2]["key"]])
+
+	C.RUN = start.duplicate(true)
+	var uid: String = C.RUN["fleet"][0]["uid"]
+	yard["stock"]["sold"].assign([0])
+	var gone := PreviewOp.plan(C, "buyFitMod", uid, 0)
+	check(gone["sold"] and gone["reason"] == "Refit already sold.", "a sold refit says so")
+	yard["stock"]["sold"].clear()
+	C.RUN["credits"] = 0
+	C.RUN["bio"] = 0
+	var broke := PreviewOp.plan(C, "buyFitMod", fits[0][0], fits[0][1])
+	check(broke["reason"] == ("Not enough biomass." if faction == "chorus" else "Not enough credits."), "an empty purse says so: " + broke["reason"])
+	check(not PreviewOp.fit_changes(C, fits[0][2]).is_empty(), "a fit lists what it changes")
+
+
+# ---------------------------------------------------------------- 2: every tab, size and scale
+func _check_layout() -> void:
+	var mods: Array = stop["stock"]["mods"]
+	# The second stock once widened the drawer (review round 1: the Targeting reckoner's change read "1000% +1000%").
+	for stock in [mods, ["cogitator", "prow", "magazine"]]:
+		stop["stock"]["mods"] = stock
+		for size in SIZES:
+			for scale in SCALES:
+				await _resize(size, scale)
+				var yard := _yard()
+				yard.state["tab"] = "drydock"
+				for uid in [C.RUN["fleet"][0]["uid"], C.RUN["fleet"].back()["uid"]]:
+					_pick(uid)
+					for tab in TABS:
+						yard._tab_buttons[tab].pressed.emit()
+						await _frames()
+						_check_screen(yard, uid, "%s, %s, %dx%d @ %.1f" % [tab, stock[0], size.x, size.y, scale])
+	await _resize(Vector2i(1920, 1080), 1.0)
+	_check_crit(_yard())
+	stop["stock"]["mods"] = mods
+
+
+# Critical chance is stored in percentage points, armor as a share: the row and the bench both say +10%.
+func _check_crit(yard: Yard) -> void:
+	var ship: Dictionary = C.RUN["fleet"][1]
+	_pick(ship["uid"])
+	check(C.derive(ship)["crit"] == 0 and C.MODULES["cogitator"]["fx"]["crit"] == 10, "the fixture ship gains 10 points of critical chance")
+	var order: Button = _fits(yard)[0]
+	var card: Node = order
+	while not (card is RefitOfferCard): card = card.get_parent()
+	check(_figure(card, "offer_figure", "crit") == "10%" and _figure(card, "offer_delta", "crit") == "+10%",
+		"the Targeting reckoner row reads 10%% +10%% (%s %s)" % [_figure(card, "offer_figure", "crit"), _figure(card, "offer_delta", "crit")])
+	yard._preview(order.get_meta("yard_preview"), "buyFitMod", ship["uid"], 0, "")
+	check(yard._delta_stats.text.contains("+10%") and not yard._delta_stats.text.contains("1000%"), "the bench says +10% too: " + yard._delta_stats.text)
+	yard._clear_preview(yard._preview_key)
+	var row := {"stat_key": "crit", "old": 5.0, "new": 15.0, "delta": 10.0}
+	check(yard._change_text(row) == "5% to 15% (+10%)", "a critical change in words: " + yard._change_text(row))
+	check(yard._fmt("armor", 0.25) == "25%", "armor still reads its share")
+
+
+func _check_screen(yard: Yard, uid: String, tag: String) -> void:
+	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
+	var strip: Rect2 = yard._fleet_scroll.get_global_rect()
+	var bay: Rect2 = yard._stage.get_global_rect()
+	var panels := {"bay": bay, "inspector": yard._inspector_panel.get_global_rect()}
+	if yard._tab_drawer.visible:
+		panels["drawer"] = yard._tab_drawer.get_global_rect()
+	check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, strip, bay])
+	check(absf(bay.end.y - strip.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
+	check(strip.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, strip.size.y, bay.size.y])
+	for a in panels:
+		check(screen.encloses(panels[a]), "%s: the %s fits the window" % [tag, a])
+		for b in panels:
+			check(a == b or not panels[a].intersects(panels[b]), "%s: the %s and the %s do not overlap" % [tag, a, b])
+	check(yard._roster.get_child_count() == C.RUN["fleet"].size(), tag + ": every ship has a card")
+	var picked: Button = yard._fleet_scroll.card_for(uid)
+	check(picked.get_meta("t3_picked") and strip.grow(1.0).encloses(picked.get_global_rect()), tag + ": the picked ship's card is lit and whole")
+	_check_strip(yard._fleet_scroll, tag)
+
+	for card in _offer_cards(yard):
+		_check_offer(card, yard.market_scroll.get_global_rect(), tag + ", " + card.title.text)
+	var floor_px := ui.px(17)
+	for c: Control in yard.find_children("*", "Control", true, false):
+		if not c.is_visible_in_tree() or not (c is Label or c is Button) or c.text.is_empty():
+			continue
+		check(c.get_theme_font_size("font_size") >= floor_px, "%s: 17 design px floor for \"%s\"" % [tag, c.text])
+		for words: String in [c.text, c.tooltip_text]:
+			check(not words.contains("\u2014"), "%s: no em dash in \"%s\"" % [tag, words])
+			check(not words.to_lower().contains("boarding") and not words.to_lower().contains("marines"), "%s: no boarding words in \"%s\"" % [tag, words])
+
+
+# Two cards and the gap between them fit the strip whole, and every word fits its card.
+func _check_strip(strip: FleetCardStrip, tag: String) -> void:
+	var first := strip.card_for(C.RUN["fleet"][0]["uid"]).get_global_rect()
+	var second := strip.card_for(C.RUN["fleet"][1]["uid"]).get_global_rect()
+	check(second.end.x - first.position.x <= strip.size.x + 1.0, "%s: the strip shows two whole ships (%.0f of %.0f)" % [tag, second.end.x - first.position.x, strip.size.x])
+	for ship in C.RUN["fleet"]:
+		var card := strip.card_for(ship["uid"])
+		var slot: Control = card.get_parent()
+		for l: Label in slot.find_children("*", "Label", true, false):
+			var box := card if card.is_ancestor_of(l) else slot
+			check(box.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" fits its fleet card" % [tag, l.text])
+			for word in l.text.split(" "):
+				check(l.get_theme_font("font").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x <= l.size.x + 1.0,
+					"%s: \"%s\" has room on its fleet card" % [tag, word])
+
+
+# An offer row: inside its column, with no two of its parts over each other, and no word wider than its place.
+func _check_offer(card: ShipOfferCard, column: Rect2, tag: String) -> void:
+	var r := card.get_global_rect()
+	check(r.position.x >= column.position.x - 1.0 and r.end.x <= column.end.x + 1.0, tag + ": the row fits its column")
+	var parts: Array = [card.title, card.line, card._well, card.beside, card.body, card.foot].filter(func(c): return c.is_visible_in_tree())
+	_check_apart(parts, tag)
+	_check_apart(card.figures.get_children(), tag + " figures")
+	for l: Label in card.find_children("*", "Label", true, false):
+		if not l.is_visible_in_tree() or l.text.is_empty():
+			continue
+		check(r.grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" stays inside the row" % [tag, l.text])
+		var font := l.get_theme_font("font")
+		for word in (l.text.split(" ") if l.autowrap_mode != TextServer.AUTOWRAP_OFF else PackedStringArray([l.text])):
+			check(font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x <= l.size.x + 2.0,
+				"%s: \"%s\" has room in \"%s\"" % [tag, word, l.text])
+
+
+func _check_apart(parts: Array, tag: String) -> void:
+	parts = parts.filter(func(c): return c.size.x > 1.0 and c.size.y > 1.0)   # an empty change label has no room to lose
+	for i in parts.size():
+		for j in range(i + 1, parts.size()):
+			check(not parts[i].get_global_rect().grow(-0.5).intersects(parts[j].get_global_rect().grow(-0.5)),
+				"%s: %s and %s do not overlap" % [tag, parts[i].name, parts[j].name])
+
+
+# ---------------------------------------------------------------- 3: the picked ship is the only target
+func _check_retarget() -> void:
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard()
+	yard._tab_buttons["market"].pressed.emit()
+	await _frames()
+	var before := _snapshot()
+	var refused := 0
+	for ship: Dictionary in C.RUN["fleet"]:
+		_pick(ship["uid"])
+		var orders := _fits(yard)
+		check(orders.size() == 4, "each offer has one direct fit for %s (%d)" % [ship["name"], orders.size()])
+		for i in orders.size():
+			var b: Button = orders[i]
+			var module: String = stop["stock"]["mods"][i]
+			check(b.text == "Buy & fit on " + ship["name"] and b.get_meta("press_arg") == "%d:%s" % [i, ship["uid"]], "the order names and targets the picked ship: " + b.text)
+			var can: bool = C.canFitModule(ship, module)
+			check(b.disabled != can, "%s on %s is offered exactly when it fits" % [module, ship["name"]])
+			if not can:
+				refused += 1
+				check(b.tooltip_text.contains(C.fitBlock(ship, module)), "%s: a refused fit says why" % b.text)
+			var card: Node = b
+			while not (card is RefitOfferCard): card = card.get_parent()
+			check(card.figures.visible == (can and module != "chaser"), "%s on %s: the row carries its change only when there is one" % [module, ship["name"]])
+	check(refused >= 2, "the fixture has ships that cannot take an offer (%d)" % refused)
+	check(_snapshot() == before, "picking every ship leaves the run alone")
+
+	# The old bug: pick ship A, keep its order, pick ship B, press. Nothing may move; then B's own order fits B.
+	var a: Dictionary = C.RUN["fleet"][0]
+	var b_ship: Dictionary = C.RUN["fleet"][3]
+	_pick(a["uid"])
+	var stale: Button = _fits(yard)[0]
+	var fresh_wrong := yard._campaign_button("Buy & fit on " + a["name"], "buyFitMod", "0:" + str(a["uid"]), "prow")
+	yard.add_child(fresh_wrong)
+	_pick(b_ship["uid"])
+	before = _snapshot()
+	stale.pressed.emit()
+	fresh_wrong.pressed.emit()
+	check(_snapshot() == before, "an order bound to another ship than the picked one does nothing")
+	fresh_wrong.queue_free()
+	var order: Button = _fits(yard)[0]
+	yard._preview(order.get_meta("yard_preview"), "buyFitMod", b_ship["uid"], 0, "")
+	check(yard._tracks["hull"]["col"].get_meta("track_state") == "gain" and yard._funds["mark"].visible, "hovering the order projects the fit and its price on the bench")
+	check(_snapshot() == before, "and the hover changes nothing")
+	var want := PreviewOp.plan(C, "buyFitMod", b_ship["uid"], 0)
+	var funds := float(C.RUN["credits"])
+	order.pressed.emit()
+	check(b_ship["mods"] == ["prow"] and a["mods"].is_empty() and funds - float(C.RUN["credits"]) == want["price"], "the picked ship gets the refit, once, at the quoted price")
+	check(is_equal_approx(b_ship["hp"], want["ship"]["hp"]), "with the projected hull")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	yard = _yard()
+	check(yard.selected["uid"] == b_ship["uid"] and yard._active_tab == "market", "the same ship and tab stay picked after the purchase")
+	check(_fits(yard).size() == 3, "a sold offer keeps its row and loses its orders")
+
+
+# ---------------------------------------------------------------- 4: hull offers against the picked ship
+func _check_hull_offers() -> void:
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard()
+	yard._tab_buttons["broker"].pressed.emit()
+	await _frames()
+	check(yard.market_scroll.scroll_vertical == 0, "the broker opens at its first offer")
+	check(yard._hull_cards.size() == 5, "three hulls, a captured hull and a mind-stamp are wide rows (%d)" % yard._hull_cards.size())
+	for ship: Dictionary in [C.RUN["fleet"][0], C.RUN["fleet"][1]]:
+		_pick(ship["uid"])
+		var was := PreviewOp.compare_stats(C, ship)
+		for card in yard._hull_cards:
+			var now := PreviewOp.compare_stats(C, card.offer)
+			for key in ["hull", "shield_pool", "volley", "speed"]:
+				var delta := float(now[key]) - float(was[key])
+				var text := "" if is_zero_approx(delta) else ("+" if delta > 0.0 else "\u2212") + ShipOfferCard.figure_text(C, key, absf(delta))
+				check(_figure(card, "offer_figure", key) == ShipOfferCard.figure_text(C, key, float(now[key])) and _figure(card, "offer_delta", key) == text,
+					"%s %s reads against %s" % [card.title.text, key, ship["name"]])
+	yard.toggle_compare()
+	check(yard._hull_cards.all(func(card): return _figure(card, "offer_delta", "hull") == "" and _figure(card, "offer_figure", "hull") != ""),
+		"with C Compare off the figures stand alone")
+	yard.toggle_compare()
+
+
+# ---------------------------------------------------------------- 5: the flag
+func _check_flagship() -> void:
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard()
+	var old: Dictionary = C.flagshipOf()
+	var heir: Dictionary = C.RUN["fleet"][1]
+	check(_tag(yard, old["uid"]).contains("FLAGSHIP") and not _tag(yard, heir["uid"]).contains("FLAGSHIP"), "the strip marks the flagship")
+	_pick(old["uid"])
+	check(_order(yard, "setFlagship").disabled, "the flagship cannot be made flagship again")
+	_pick(heir["uid"])
+	var order := _order(yard, "setFlagship")
+	check(not order.disabled and order.text == "Make flagship", "another ship can take the flag")
+	var ear := CueEar.new()
+	var old_sound = Kit.sound
+	Kit.sound = ear
+	order.pressed.emit()
+	Kit.sound = old_sound
+	check(ear.heard == ["ui_confirm"], "the order latches with the confirm cue: " + str(ear.heard))
+	ear.free()
+	check(C.RUN["flagUid"] == heir["uid"] and C.page["kind"] == "shipyard", "the flag moves and the yard stays open")
+	await _resize(Vector2i(1920, 1080), 1.0)
+	yard = _yard()
+	check(yard.selected["uid"] == heir["uid"] and _tag(yard, heir["uid"]) == "ACTIVE · FLAGSHIP", "the strip follows the flag")
+	C.RUN["flagFallback"] = true
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	order = _order(_yard(), "setFlagship")
+	check(not order.disabled and order.text == "Keep as flagship", "a stand-in flagship can be confirmed")
+	order.pressed.emit()
+	check(C.RUN["flagUid"] == heir["uid"] and not C.RUN.has("flagFallback"), "confirming keeps the flag where it is")
+
+
+func _check_bots() -> void:
+	check(Host.STAY.has("setFlagship"), "the campaign host's bot counts setFlagship as a stay action")
+	check(Scene.STAY.has("setFlagship"), "the campaign scene's bot counts setFlagship as a stay action")
+
+
+# ---------------------------------------------------------------- 6: no shipyard, no bay
+func _check_without_bay() -> void:
+	ui.hide()
+	var page := VBoxContainer.new()
+	page.size = Vector2(900, 700)
+	root.add_child(page)
+	var heard := []
+	var strip := FleetCardStrip.new()
+	strip.setup(C, 1.0)
+	strip.ship_picked.connect(func(ship): heard.append(ship["uid"]))
+	page.add_child(strip)
+	var last: Dictionary = C.RUN["fleet"].back()
+	strip.show_fleet(C.RUN["fleet"], last["uid"], C.RUN["flagUid"])
+	strip.reveal(last["uid"])
+	C.RUN["inventory"] = ["prow"]
+	var before := _snapshot()
+	var card := RefitOfferCard.new()
+	card.setup_refit(C, 1.0, "prow", last, PreviewOp.plan(C, "refit", last["uid"], 0), SYTheme.new(), {})
+	page.add_child(card)
+	await _frames()
+	check(strip.get_global_rect().grow(1.0).encloses(strip.card_for(last["uid"]).get_global_rect()), "a bare strip brings the picked ship into view")
+	strip.card_for(C.RUN["fleet"][0]["uid"]).pressed.emit()
+	check(heard == [C.RUN["fleet"][0]["uid"]], "a bare strip says which ship was pressed")
+	check(_figure(card, "offer_delta", "max_hull").begins_with("+") and _figure(card, "offer_delta", "armor") == "+5%", "a refit from the hold shows its change with no bench")
+	_check_offer(card, page.get_global_rect(), "bare refit row")
+	check(_snapshot() == before, "neither changes the run")
+	page.remove_child(strip)
+	root.add_child(strip)
+	for width in [380, 396, 405, 420, 460, 516, 560, 700]:
+		strip.size = Vector2(width, 204)
+		await _frames()
+		_check_strip(strip, "a strip %d design px wide" % width)
+	strip.queue_free()
+	page.queue_free()
+	ui.show()
+
+
+# ---------------------------------------------------------------- pictures
+func _capture(out: String) -> void:
+	check(not Picture.capture_is_direction_check(), "captures need the real Forward+ GPU renderer")
+	check(DirAccess.make_dir_recursive_absolute(out) == OK, "capture folder is writable")
+	if fails > 0: return
+	for size in SIZES:
+		for scale in SCALES:
+			await _resize(size, scale)
+			var yard := _yard()
+			for tab in TABS:
+				yard._tab_buttons[tab].pressed.emit()
+				_pick(C.RUN["fleet"][3 if tab == "market" else 0]["uid"])
+				await create_timer(1.0).timeout
+				await RenderingServer.frame_post_draw
+				var file := "SY4158_%s_%d_%d.png" % [tab, size.y, int(scale * 100.0)]
+				check(Picture.save_png(root.get_texture().get_image(), out.path_join(file), Picture.capture_stage()) == OK, "saved " + file)
+				print("SHOT " + file)
+
+
+# ---------------------------------------------------------------- helpers
+func _offer_cards(yard: Yard) -> Array:
+	return yard._tab_drawer.find_children("*", "VBoxContainer", true, false).filter(func(n): return n is ShipOfferCard and n.is_visible_in_tree())
+
+
+func _fits(yard: Yard) -> Array:
+	return yard._market.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("press_act") and b.get_meta("press_act") == "buyFitMod")
+
+
+func _order(yard: Yard, act: String) -> Button:
+	return yard._inspector.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("press_act") and b.get_meta("press_act") == act)[0]
+
+
+func _figure(card: ShipOfferCard, kind: String, key: String) -> String:
+	for l in card.figures.get_children():
+		if l.has_meta(kind) and l.get_meta(kind) == key:
+			return l.text
+	return "missing"
+
+
+func _tag(yard: Yard, uid: String) -> String:
+	var tag := yard._fleet_scroll.card_for(uid).get_parent().find_child("CardTag", true, false) as Label
+	return tag.text if tag != null else ""
+
+
+func _pick(uid: String) -> void:
+	_yard()._fleet_scroll.card_for(uid).pressed.emit()
+
+
+func _yard() -> Yard:
+	for child in ui.page_box.get_children():
+		if child is Yard and not child.is_queued_for_deletion():
+			return child
+	return null
+
+
+func _resize(size: Vector2i, scale: float) -> void:
+	root.size = size
+	UiScale.set_player(scale)
+	ui._rescale()
+	ui.render()
+	await _frames()
+
+
+func _frames() -> void:
+	for i in 4:
+		await process_frame
+
+
+func _snapshot() -> String:
+	return C.save_text() + "|" + str(C.rng.rng_s) + "|" + str(C.UID) + "|" + str(C.RUN) + "|" + str(C.yard_node.get("stock"))
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		fails += 1
+		printerr("FAIL: " + message)

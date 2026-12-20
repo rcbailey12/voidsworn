@@ -1,5 +1,6 @@
 extends RefCounted
 ## Build an action plan from current yard state. Only campaign.gd applies the plan.
+## buyFitMod (issue 4158) is a projection only: campaign.gd commits it as buyMod, then refit.
 ## Issue 4000 (Wave 2B): a Hull Broker offer can compare against an owned ship (baseline_uid). The baseline only
 ## re-anchors the rows the screen shows; entries, the bought ship, the price and the reason never read it, so a compare
 ## can never change what a purchase does (campaign.gd _apply_preview_op plans with no baseline).
@@ -11,9 +12,13 @@ const STATS := {"hp": "hull", "maxHp": "max_hull", "shMax": "shield_pool", "rege
 	"dmg": "weapon_damage_multiplier", "hangar": "hangar", "hullRegen": "hull_regen"}
 
 
+static func _blank(action: String, key: String, slot: int) -> Dictionary:
+	return {"action": action, "key": key, "ship": {}, "entries": [], "rows": [], "price": 0.0,
+		"purse": "", "reason": "", "hold_index": slot, "captured": false, "baseline_uid": "", "sold": false}
+
+
 static func plan(c, action: String, key: String, slot: int, baseline_uid := "") -> Dictionary:
-	var p := {"action": action, "key": key, "ship": {}, "entries": [], "rows": [], "price": 0.0,
-		"purse": "", "reason": "", "hold_index": slot, "captured": false, "baseline_uid": ""}
+	var p := _blank(action, key, slot)
 	if c.RUN == null:
 		p["reason"] = "No active fleet."
 		return _finish(p)
@@ -94,13 +99,73 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 			p["key"] = mods[slot]
 			p["price"] = c.jsround(float(c.MODULES[p["key"]]["cost"]) * c.priceMult())
 			p["purse"] = c.shopKey(p["price"])
-			if c._has_num(stock["sold"], slot): p["reason"] = "Refit already sold."
+			p["sold"] = c._has_num(stock["sold"], slot)
+			if p["sold"]: p["reason"] = "Refit already sold."
 			_row(p, "refits_in_hold", run["inventory"].size(), run["inventory"].size() + 1)
+		"buyFitMod":
+			return buy_fit_mod(c, key, slot)
 		_:
 			p["reason"] = "Unknown shipyard action."
 	if p["reason"].is_empty() and p["purse"] in ["credits", "bio"] and float(run.get(p["purse"], 0)) < p["price"]:
 		p["reason"] = "Not enough biomass." if p["purse"] == "bio" else "Not enough credits."
 	return _finish(p)
+
+
+## Buy market refit `slot` and fit it on ship `uid` in one press (campaign.gd ACT_buyFitMod): the ship after the fit and
+## the price, worked out on copies. Reads only: the live ship, the fleet, the hold, the stock and the purse never change,
+## and neither copy in the plan shares anything with them (issue 4158). "key" is the module, "ship" the projected copy.
+## The shipyard's market rows and the Recovered Refits screen read the same plan.
+static func buy_fit_mod(c, uid: String, slot: int) -> Dictionary:
+	var p := _blank("buyFitMod", "", slot)
+	if c.RUN == null:
+		p["reason"] = "No active fleet."
+		return _finish(p)
+	var live = c._ship(uid)
+	if live == null:
+		p["reason"] = "Select a ship."
+		return _finish(p)
+	var quote := plan(c, "buyMod", "", slot)
+	for field in ["key", "price", "purse", "sold", "reason"]:
+		p[field] = quote[field]
+	if quote["key"].is_empty():
+		return _finish(p)   # no such refit in this yard
+	var before: Dictionary = live.duplicate(true)
+	var after: Dictionary = live.duplicate(true)
+	var blocked: String = c.fitBlock(before, p["key"])
+	if blocked.is_empty():
+		after["mods"].append(p["key"])
+		c.adjustHull(after, c.derive(before)["maxHp"], c.derive(after)["maxHp"])
+	elif not quote["sold"]:
+		p["reason"] = blocked   # a ship that cannot take it says so first: more credits would not help
+	_entry(p, c, before, after)
+	return _finish(p)
+
+
+## What a refit changes on its ship, in the order a player weighs it: ship-wide figures and the whole volley, then a gun's
+## own reload or range. Each row is {"stat_key", "old", "new", "delta", "is_better"}, plus "gun" on a gun's row. The hull
+## points a bigger hull adds are left out (its capacity row says it).
+static func fit_changes(c, fit_plan: Dictionary) -> Array:
+	var out := []
+	if fit_plan["entries"].is_empty():
+		return out
+	var before: Dictionary = fit_plan["entries"][0]["before"]
+	var after: Dictionary = fit_plan["entries"][0]["after"]
+	var was := compare_stats(c, before)
+	var now := compare_stats(c, after)
+	for key in ["max_hull", "shield_pool", "volley", "speed", "armor", "shield_regen", "turns", "evasion", "aim", "crit",
+			"hangar", "hull_regen"]:
+		var delta := float(now[key]) - float(was[key])
+		if not is_zero_approx(delta):
+			out.append({"stat_key": key, "old": was[key], "new": now[key], "delta": delta, "is_better": delta > 0.0})
+	var guns_was: Array = c.derive(before)["weapons"]
+	var guns_now: Array = c.derive(after)["weapons"]
+	for i in mini(guns_was.size(), guns_now.size()):
+		for pair in [["cd", "reload"], ["r", "range"]]:
+			var delta := float(guns_now[i].get(pair[0], 0)) - float(guns_was[i].get(pair[0], 0))
+			if not is_zero_approx(delta):
+				out.append({"stat_key": pair[1], "old": guns_was[i].get(pair[0], 0), "new": guns_now[i].get(pair[0], 0),
+					"delta": delta, "is_better": (delta < 0.0) if pair[1] == "reload" else (delta > 0.0), "gun": str(guns_now[i]["n"])})
+	return out
 
 
 static func _entry(p: Dictionary, c, before: Dictionary, after: Dictionary, anchor := {}) -> void:

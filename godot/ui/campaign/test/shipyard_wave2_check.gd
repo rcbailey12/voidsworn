@@ -134,7 +134,7 @@ func _check_r177() -> void:
 	var rebuild: Array = yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "restoreCore")
 	check(rebuild.size() == 1 and rebuild[0].tooltip_text.ends_with(Yard.CORE_WORDS), "R177: Rebuild's hover keeps the mind-stamp sentence")
 	var cp_lines: Array = labels.filter(func(l): return l.text.ends_with(" CP") and l.tooltip_text.begins_with("Takes "))
-	check(cp_lines.size() == 2 and cp_lines.all(func(l): return l.tooltip_text.contains("command point")),
+	check(cp_lines.size() == 3 and cp_lines.all(func(l): return l.tooltip_text.contains("command point")),
 		"R177: an offer says Class · N CP with the full command point words on hover")
 	for t in ["HULL", "SHIELD", "VOLLEY", "SPEED"]:
 		var col: Control = yard.find_child("Track_" + t.to_lower(), true, false)
