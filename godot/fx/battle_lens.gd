@@ -61,6 +61,11 @@ var _shader := RID()
 var _pipeline := RID()
 var _sampler := RID()
 var _prepared := false
+# Issue 4174: warm() built the shader and stopped there, so the scratch texture, the uniform set and the first dispatch
+# were all paid by the first shockwave. It now arms one real dispatch that copies a few pixels onto themselves.
+const WARM_RADIUS_PX := 4.0
+var _warming := false
+var warm_dispatches := 0   # how many of those ran (checks and the load report)
 
 
 func _init() -> void:
@@ -76,13 +81,42 @@ func set_lenses(well: Vector4, well_depth: float, shock: Vector4) -> void:
 	_well_depth = well_depth
 	_shock = shock
 	_mutex.unlock()
-	var active := well.z > 0.0 or shock.z > 0.0
+	_sync_enabled()
+
+
+func _sync_enabled() -> void:
+	_mutex.lock()
+	var active := _well.z > 0.0 or _shock.z > 0.0 or _warming
+	_mutex.unlock()
 	if enabled != active:
 		enabled = active
 
 
+# Under the load cover: the first frame drawn runs one tiny dispatch and then switches the effect off again, unless a
+# lens came up meanwhile. Without a rendering device (headless, Compatibility) there is nothing to warm and nothing armed.
 func warm() -> void:
 	RenderingServer.call_on_render_thread(_prepare)
+	if RenderingServer.get_rendering_device() != null:
+		_arm_warm(true)
+
+
+func warm_pending() -> bool:
+	_mutex.lock()
+	var on := _warming
+	_mutex.unlock()
+	return on
+
+
+func _arm_warm(on: bool) -> void:
+	_mutex.lock()
+	_warming = on
+	_mutex.unlock()
+	_sync_enabled()
+
+
+# A shock lens at the end of its flight (w = 1) has no wave left, so every pixel it covers is written back unchanged.
+static func warm_lens(size: Vector2i) -> Vector4:
+	return Vector4(0.5, 0.5, WARM_RADIUS_PX / maxf(size.y, 1.0), 1.0)
 
 
 # Camera coordinates normalized to the viewport. Radius is measured in screen heights.
@@ -127,8 +161,13 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	var well := _well
 	var shock := _shock
 	var depth := _well_depth
+	var warming := _warming
 	_mutex.unlock()
-	if (well.z <= 0.0 and shock.z <= 0.0) or not _prepare():
+	if well.z <= 0.0 and shock.z <= 0.0 and not warming:
+		return
+	if not _prepare():
+		if warming:
+			_arm_warm.call_deferred(false)
 		return
 	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 	if buffers == null or buffers.get_view_count() != 1:
@@ -152,6 +191,10 @@ func _render_callback(_type: int, data: RenderData) -> void:
 	])
 	if not uniforms.is_valid():
 		return
+	if warming:
+		_dispatch(uniforms, size, scratch_size, warm_lens(size), 0.0)
+		warm_dispatches += 1
+		_arm_warm.call_deferred(false)
 	_dispatch(uniforms, size, scratch_size, well, depth)
 	_dispatch(uniforms, size, scratch_size, shock, 0.0)
 
