@@ -210,6 +210,7 @@ headless|fx/test/attach_check.gd|-|-|issue 370: every attach point (authored, su
 headless|fx/test/fixed_t_bearing_2170_check.gd|-|-|issue 2170: a fixed arc-T muzzle bears ahead but is rejected astern
 headless|fx/test/damage_surface_check.gd|-|-|R80 damage contracts on box ships: stages, emitters and their caps, marks
 headless|fx/test/damage_worker_flicker_2199_check.gd|-|-|issue 2199: private worker grid prep, skipped mesh swaps keep the drawn arrays, lethal hits cut the latest damage, and flicker makes no per-material writes
+headless|fx/test/authored_plate_detach_check.gd|-|-|issue 4188: a new breach pops its own removed outer skin as one solid plate in the hull's material (UV, COLOR_0, normals kept), outward and tumbling on the effect clock, once per hole, eight slots, never on Chorus, under a load cover or from the battle's random stream, with a clean teardown; the built V16_37, I15_11, H9_23 and B20_11 too where godot/gen has them
 headless|fx/test/damage_plume_check.gd|-|-|issue 2044: faction wound and wisp layers, cavity and local light separation, wing exhaust attachment, hulk smoke thins without expiring, clean faction crits and flash budget
 headless|fx/test/graphics_correctness_check.gd|-|-|issue 1955: missing damage anchors, rim and fog on mesh-surface wrecks, five live point-defense pops, quality downgrade and shader cache teardown
 headless|fx/test/faction_fx_1991_check.gd|-|-|issue 1991: faction fire and light, Eclipse trails and implosion, Chorus wing spores, cold Directorate hits and crits, wreck cap cooling and blocker depth testing
