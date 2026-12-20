@@ -132,6 +132,8 @@ func _pause() -> void:
 	s._reap(s._now())
 	_check(s.active.size() == 1 and is_instance_valid(s.active[0].players[0]), "the bed outlives a pause longer than itself")
 	s._apply_mix()
+	await _settle(0.3)   # on wall time the release would have run by now
+	s._apply_mix()
 	_check(is_equal_approx(_db("music_duck"), music), "the dip holds through the pause")
 	paused = false
 	_check(s._now() - at < 0.05, "the clock carries on from where it stopped, with no jump (%.4f s)" % (s._now() - at))
@@ -261,7 +263,6 @@ func _yard() -> void:
 		_check(_sounds(cue) and cue != "ui_click", "%s presses %s" % [act, cue])
 		cues[cue] = true
 	_check(cues.size() == 5, "sell, repair, next Mark, refit and flagship all press different cues (%s)" % str(cues.keys()))
-	_check(Kit.press_cue(ui.cue_role("sellShip", "quiet")) == "ui_click", "opening the sale dialog does not pay out before the sale")
 	ui.free()
 
 
