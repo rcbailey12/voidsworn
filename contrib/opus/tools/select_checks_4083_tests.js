@@ -13,7 +13,8 @@ const manifest = fs.readFileSync(path.join(root, 'godot/tools/ci/godot_checks.tx
 const distributed = manifest.filter(row => !row[2].startsWith('step:')).map(row => row[1]);
 const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], area: false }).outputs;
 assert.equal(mainPlan.game_mode, 'full');
-assert.equal(mainPlan.game_shards, '[1,2,3,4,5]');
+assert.equal(mainPlan.game_shards, '[1,2,3,4,5,6,7,8]');
+assert.equal(mainPlan.game_shard_count, 8);
 assert(mainPlan.run_a16 && mainPlan.run_parity && mainPlan.run_rules_safety);
 assert(distributed.length >= 439, 'lost a distributed check');
 assert.equal(manifest.length - distributed.length, 8, 'review separately scheduled steps');

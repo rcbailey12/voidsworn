@@ -8,7 +8,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess, carriesOnPurpose } = require('./pr_checks');
 const { isLookBranch } = require('./pr_dedup');
-const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
+const { AREA_SHARD_COUNT, select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const FACTS = 'tools/pc/facts.json';
@@ -83,7 +83,6 @@ const SHA = /^[a-f0-9]{40}$/;
 const pathsOf = data => data.split('\0').filter(Boolean);
 const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AREA_CHECKS?.toLowerCase());
 const prepareEnabled = env => env.CI_PREPARE === '1';
-const GAME_SHARD_COUNT = select([]).gameShards.length;
 
 function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prHead = '', eligible = true, ahead = true,
   forceFull = false, area = true, prepare = false, tree = '' }) {
@@ -106,7 +105,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
       ? 'area:' + selection.gameShards.join(',') : selection.gameMode,
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
-    game_shard_count: GAME_SHARD_COUNT,
+    game_shard_count: selection.gameMode === 'area' ? AREA_SHARD_COUNT : selection.gameShards.length,
     skip_rows: !eligible ? '' : (main || !ahead || forceFull
       ? select(paths).browserSkips : selection.skipRows).join(','),
   };
