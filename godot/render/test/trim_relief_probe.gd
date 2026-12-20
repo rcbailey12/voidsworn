@@ -8,7 +8,7 @@ extends SceneTree
 # noise floor is the same on frame drawn twice.
 # PASS needs at least half of the intact relief on the wreck. A stuck worker or a moment that draws no hull is a FAIL. A
 # signal at the noise floor is INCONCLUSIVE, never a PASS. Writes <out>/<code>_relief.json and the stamped on/off frames.
-# Needs a window and a GPU (the PC). Headless, or with no --hull, it says SKIP and exits 0.
+# Needs a window and a GPU (the PC). Headless, or without --hull and --out, it says SKIP and exits 0.
 #   godot --path godot --script res://render/test/trim_relief_probe.gd -- --hull <folder with CODE.glb> --code H7_23
 #       --faction meridian --cls Frigate --out <folder> [--size 1280x720] [--dist 26] [--at 2.0]
 # With --dry 1 (headless too) it walks the same ship, death and surfaces without pictures: exit 0 when the intact hull and
@@ -42,8 +42,8 @@ func _init() -> void:
 			i += 1
 		i += 1
 	dry = args.has("dry")
-	if not args.has("hull") or (DisplayServer.get_name() == "headless" and not dry):
-		print("trim_relief_probe: SKIP (needs a renderer and --hull <folder with the ship's glb>)")
+	if not args.has("hull") or not args.has("out") or (DisplayServer.get_name() == "headless" and not dry):
+		print("trim_relief_probe: SKIP (needs a renderer, --hull <folder with the ship's glb> and --out <folder>)")
 		quit(0)
 		return
 	_run.call_deferred()
@@ -228,7 +228,7 @@ func _run() -> void:
 	var code := str(args.get("code", "H7_23"))
 	var faction := str(args.get("faction", "meridian"))
 	var cls := str(args.get("cls", "Cruiser"))
-	var out := str(args.get("out", "user://trim_relief_probe"))
+	var out := str(args["out"])
 	var dist := float(args.get("dist", "26"))
 	var at := float(args.get("at", "2.0"))
 	DirAccess.make_dir_recursive_absolute(out)

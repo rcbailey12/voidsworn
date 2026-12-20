@@ -272,7 +272,7 @@ func _tones(fac: String, rule: Dictionary, a: Array) -> void:
 
 
 func _saved(ship: Node3D, want: Array) -> void:
-	var path := "user://trim_layer1_check.scn"
+	var path := OS.get_temp_dir().path_join("trim_layer1_check_%d.scn" % OS.get_process_id())
 	var pack := PackedScene.new()
 	check(pack.pack(ship) == OK and ResourceSaver.save(pack, path, ResourceSaver.FLAG_COMPRESS) == OK, "a plated ship saves")
 	var back := (ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE_DEEP) as PackedScene).instantiate() as Node3D
@@ -280,7 +280,7 @@ func _saved(ship: Node3D, want: Array) -> void:
 	BA.bake_plates(back, "sunward", K)
 	check(_colours(back, 0) == want[0], "baking a loaded ship again changes nothing")
 	back.free()
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	DirAccess.remove_absolute(path)
 
 
 func _grown() -> void:
