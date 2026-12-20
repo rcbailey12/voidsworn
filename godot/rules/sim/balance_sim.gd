@@ -40,6 +40,7 @@ var build := {}
 var build_enabled := false
 var alternating := true
 var failed := false
+var unbalanced := 0
 
 
 func _initialize() -> void:
@@ -54,6 +55,13 @@ func _initialize() -> void:
 		return
 	if mode != "run" and (persona not in ["", "baseline"] or OS.get_environment("DECISION_LOG") == "1"):
 		_fail("PERSONA and DECISION_LOG require full campaigns (-- run N).")
+		return
+	var cohort := _cohort()
+	if cohort not in SimRun.COHORTS:
+		_fail("Unknown COHORT: %s (use %s)." % [cohort, " or ".join(SimRun.COHORTS)])
+		return
+	if mode != "run" and cohort != "fresh":
+		_fail("COHORT requires full campaigns (-- run N).")
 		return
 	if mode not in MODES:
 		_fail("Unknown mode: " + mode)
@@ -113,6 +121,11 @@ func _initialize() -> void:
 		quit()
 
 
+func _cohort() -> String:
+	var cohort := OS.get_environment("COHORT")
+	return cohort if not cohort.is_empty() else "fresh"
+
+
 func _fail(message: String) -> void:
 	failed = true
 	printerr("Balance sim: " + message)
@@ -130,6 +143,9 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 	var pilots := Personas.IDS if selected_persona == "matrix" else [selected_persona if selected_persona else "baseline"]
 	var log_decisions := OS.get_environment("DECISION_LOG") == "1"
 	var engine_errors := 0
+	unbalanced = 0
+	if _cohort() != "fresh":
+		print("COHORT ", _cohort())
 	for pilot in pilots:
 		if pilot != "baseline" or pilots.size() > 1:
 			print("PERSONA ", pilot)
@@ -139,6 +155,8 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 	print("RUNS_COMPLETE %d" % (pilots.size() * factions.size() * levels.size() * count))
 	if engine_errors > 0:
 		_fail("%d campaign run(s) hit an engine error." % engine_errors)
+	elif unbalanced > 0:
+		_fail("%d campaign run(s) have an economy ledger that does not balance." % unbalanced)
 
 
 func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot: String,
@@ -159,7 +177,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 			for index in range(count):
 				var seed := JSM.to_u32(seed_base + index + 1)
 				var admiral: String = admirals[posmod(seed - 1, admirals.size())]
-				var row := driver.new_record(faction, level, admiral, seed, arm if not arm.is_empty() else "single")
+				var row := driver.new_record(faction, level, admiral, seed, arm if not arm.is_empty() else "single", _cohort())
 				var errors := TrialErrors.new()
 				OS.add_logger(errors)
 				if pilot != "baseline" or log_decisions or matrix:
@@ -169,6 +187,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 				if not errors.first.is_empty():
 					row.terminal_reason = "engine_error"
 					row.error = errors.first
+				unbalanced += int(row.has("economy") and SimRun.Ledger.gap(row.economy) != 0.0)
 				print("RUN " + JSON.stringify(row, "", true, true))
 				match row.terminal_reason:
 					"won": summary.wins += 1

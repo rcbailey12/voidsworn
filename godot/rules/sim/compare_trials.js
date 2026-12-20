@@ -44,6 +44,69 @@ function isCounts(value) {
   return value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(isCount);
 }
 
+// The economy ledger (issue 4167). Logs from before it lack `economy` and `cohort`, and still compare as they did.
+function isLines(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(Number.isFinite);
+}
+
+const sum = values => values.reduce((total, value) => total + value, 0);
+const spread = lines => sum(Object.values(lines));
+
+function ledgerError(economy) {
+  const sectors = Object.values(economy?.sectors ?? {});
+  if (!sectors.length || !Array.isArray(economy.unexplained) ||
+      !sectors.every(s => isLines(s.income) && isLines(s.spend) && [s.start, s.end].every(Number.isFinite))) return 'malformed';
+  if (economy.unexplained.length) return `unexplained ${JSON.stringify(economy.unexplained[0])}`;
+  let carried = economy.start;
+  for (const [id, s] of Object.entries(economy.sectors)) {
+    if (s.start !== carried) return `sector ${id} starts at ${s.start}, not ${carried}`;
+    carried = s.start + spread(s.income) - spread(s.spend);
+    if (carried !== s.end) return `sector ${id} books ${carried} but ends at ${s.end}`;
+  }
+  return carried === economy.end ? '' : `books ${carried} but the run ends at ${economy.end}`;
+}
+
+const mean = values => values.length ? sum(values) / values.length : null;
+const share = (part, whole) => whole ? 100 * part / whole : null;
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return !sorted.length ? null : sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+// Flat numbers for one arm. Money is the mean over the runs that reached the sector; a rate with no cases is null.
+function economySummary(rows) {
+  const out = {};
+  for (const id of ['1', '2', '3']) {
+    const reached = rows.map(row => row.economy.sectors[id]).filter(Boolean);
+    out[`s${id}_runs`] = reached.length;
+    for (const side of ['income', 'spend']) {
+      out[`s${id}_${side}`] = mean(reached.map(s => spread(s[side])));
+      for (const line of new Set(reached.flatMap(s => Object.keys(s[side])))) {
+        out[`s${id}_${side}_${line}`] = mean(reached.map(s => s[side][line] ?? 0));
+      }
+    }
+    out[`s${id}_end_funds_median`] = median(reached.map(s => s.end));
+    for (const foe of ['hunter', 'boss']) {
+      const met = reached.map(s => s[foe]).filter(Boolean);
+      out[`s${id}_${foe}_met`] = met.length;
+      out[`s${id}_${foe}_first_win_pct`] = share(met.filter(m => m.first === 'win').length, met.length);
+    }
+  }
+  const third = rows.map(row => row.economy.sectors['3']).filter(Boolean);
+  out.s3_dead_ship_pct = share(sum(third.map(s => s.spend.replace_ships ?? 0)), sum(third.map(s => spread(s.income))));
+  const bosses = rows.map(row => row.economy.s3_boss).filter(Boolean);
+  out.s3_boss_funds_median = median(bosses.map(b => b.funds));
+  out.s3_boss_slots_pct = share(sum(bosses.map(b => b.slots_filled)), sum(bosses.map(b => b.slots)));
+  return out;
+}
+
+function change(before, after) {
+  return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(after)])].map(key =>
+    [key, Number.isFinite(before[key]) && Number.isFinite(after[key]) ? after[key] - before[key] : null]));
+}
+
 const formats = {
   TRIAL: {
     marker: 'TRIALS_COMPLETE',
@@ -80,6 +143,7 @@ function readArm(path) {
   let arm;
   let type;
   let expectedCount;
+  let cohort;
   const log = fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
   for (const [index, line] of log.split(/\r?\n/).entries()) {
     const prefix = `${path}:${index + 1}`;
@@ -115,6 +179,12 @@ function readArm(path) {
         !enemyMaps.every(field => row[field] === undefined || isCounts(row[field]))) {
       throw new Error(`${prefix} invalid ${type} metrics`);
     }
+    if (type === 'RUN' && row.economy !== undefined) {
+      const problem = ledgerError(row.economy);
+      if (problem) throw new Error(`${prefix} economy ledger does not balance in RUN ${key}: ${problem}`);
+    }
+    cohort ??= row.cohort ?? 'fresh';
+    if (cohort !== (row.cohort ?? 'fresh')) throw new Error(`${prefix} expected cohort ${cohort}, got ${row.cohort ?? 'fresh'}`);
     arm ??= row.arm;
     if (arm !== row.arm) throw new Error(`${prefix} expected arm ${arm}, got ${row.arm}`);
     if (rows.has(key)) throw new Error(`${prefix} duplicate ${type} key ${key}`);
@@ -123,7 +193,7 @@ function readArm(path) {
   if (!type) throw new Error(`${path} missing TRIAL or RUN records and completion marker`);
   if (expectedCount === undefined) throw new Error(`${path} missing ${formats[type].marker} marker`);
   if (rows.size !== expectedCount) throw new Error(`${path} expected ${expectedCount} ${type} records, found ${rows.size}`);
-  return { arm, rows, type };
+  return { arm, cohort, rows, type };
 }
 
 function compare(control, treatment) {
@@ -139,17 +209,24 @@ function compare(control, treatment) {
 
   const all = [...control.rows.values(), ...treatment.rows.values()];
   const maps = [...format.maps, ...enemyMaps.filter(field => all.every(row => row[field] !== undefined))];
+  const economies = all.every(row => row.economy !== undefined);
+  const cohorts = all.some(row => row.cohort !== undefined);
   const cells = new Map();
+  const ledgers = new Map();
   for (const [key, before] of control.rows) {
     const after = treatment.rows.get(key);
     const groupKey = JSON.stringify(format.group(before));
     if (!cells.has(groupKey)) {
       const delta = Object.fromEntries(Object.keys(format.metrics).map(metric => [metric, 0]));
       for (const field of maps) delta[field] = Object.create(null);
-      cells.set(groupKey, { ...format.fields(before), control: control.arm, treatment: treatment.arm, pairs: 0, delta });
+      cells.set(groupKey, { ...format.fields(before), control: control.arm, treatment: treatment.arm,
+        ...(cohorts && { cohorts: { control: control.cohort, treatment: treatment.cohort } }), pairs: 0, delta });
+      ledgers.set(groupKey, { control: [], treatment: [] });
     }
     const group = cells.get(groupKey);
     group.pairs++;
+    ledgers.get(groupKey).control.push(before);
+    ledgers.get(groupKey).treatment.push(after);
     for (const [metric, value] of Object.entries(format.metrics)) group.delta[metric] += value(after) - value(before);
     for (const field of maps) {
       const ids = new Set([...Object.keys(before[field]), ...Object.keys(after[field])]);
@@ -160,19 +237,62 @@ function compare(control, treatment) {
       }
     }
   }
-  for (const group of cells.values()) {
+  for (const [groupKey, group] of cells) {
     for (const metric of Object.keys(format.metrics)) group.delta[metric] /= group.pairs;
     for (const field of maps) {
       for (const id of Object.keys(group.delta[field])) group.delta[field][id] /= group.pairs;
+    }
+    if (economies) {
+      const before = economySummary(ledgers.get(groupKey).control);
+      const after = economySummary(ledgers.get(groupKey).treatment);
+      group.economy = { control: before, treatment: after, delta: change(before, after) };
     }
     console.log(format.output + ' ' + JSON.stringify(group));
   }
 }
 
+// One table over any number of complete run logs, for a baseline with no second arm.
+function summarize(paths) {
+  const rows = new Map();
+  for (const path of paths) {
+    const arm = readArm(path);
+    if (arm.type !== 'RUN') throw new Error(`${path} holds ${arm.type} records; --summary reads full campaigns`);
+    for (const [key, row] of arm.rows) {
+      if (row.economy === undefined) throw new Error(`${path} has no economy ledger; record it again with this version`);
+      const cohort = row.cohort ?? 'fresh';
+      const id = JSON.stringify([cohort, row.arm, key]);
+      if (rows.has(id)) throw new Error(`${path} repeats RUN ${key}`);
+      rows.set(id, { ...row, cohort });
+    }
+  }
+  const groups = new Map();
+  for (const row of rows.values()) {
+    const name = [row.arm, row.cohort, row.faction, row.difficulty].join(' | ');
+    groups.set(name, [...(groups.get(name) ?? []), row]);
+  }
+  const show = (value, unit = '') => value === null ? '-' : Math.round(value) + unit;
+  const rate = (data, foe) => `${show(data[`s3_${foe}_first_win_pct`], '%')} (${data[`s3_${foe}_met`]})`;
+  console.log('| Arm | Cohort | Faction | Difficulty | Runs | Win | Ended in S1 / S2 / S3 | S3 dead-ship share | S3 Hunter first try | ' +
+    'S3 boss first try | S3 boss funds, median | Slots filled at S3 boss |');
+  console.log('|' + ' --- |'.repeat(12));
+  for (const [name, group] of groups) {
+    const data = economySummary(group);
+    const wins = group.filter(row => row.terminal_reason === 'won').length;
+    const ended = [1, 2, 3].map(sector => group.filter(row => row.terminal_reason !== 'won' && row.sector === sector).length);
+    console.log(`| ${name} | ${group.length} | ${show(share(wins, group.length), '%')} | ${ended.join(' / ')} | ` +
+      `${show(data.s3_dead_ship_pct, '%')} | ${rate(data, 'hunter')} | ${rate(data, 'boss')} | ` +
+      `${show(data.s3_boss_funds_median)} | ${show(data.s3_boss_slots_pct, '%')} |`);
+  }
+}
+
 try {
   const args = process.argv.slice(2);
-  if (args.length !== 2) throw new Error('Usage: node compare_trials.js <control log> <treatment log>');
-  compare(readArm(args[0]), readArm(args[1]));
+  if (args[0] === '--summary' && args.length > 1) {
+    summarize(args.slice(1));
+  } else {
+    if (args.length !== 2) throw new Error('Usage: node compare_trials.js <control log> <treatment log>, or --summary <run log>...');
+    compare(readArm(args[0]), readArm(args[1]));
+  }
 } catch (error) {
   console.error('Balance comparison: ' + error.message);
   process.exitCode = 1;
