@@ -2854,7 +2854,7 @@ func _rdir() -> Vector3:
 # ---------------------------------------------------------------- the attach point service (issue 370)
 # Every effect that starts on the ship asks here where it starts (RULEBOOK 6.7, "effects start on the ship"; the contract
 # is docs/ship_pipeline/HARDPOINTS.md). The order of trust, for every point type:
-#   1. the authored hard point for that weapon slot, bay, core, breach anchor, braking jet or boarding hatch;
+#   1. the authored hard point for that weapon slot, bay, core, breach anchor, or braking jet;
 #   2. else a surface ray onto the hull's own triangles (the hit and its outward normal);
 #   3. else nothing: the effect is skipped, one line is logged per hull and point type, and the skip is counted.
 # No path returns a point on the bounding box or a fraction of it. The box only aims the fallback rays; what a request
@@ -2869,7 +2869,6 @@ const HP_RE := {
 	"breach": "^hp_breach_(\\d+)$",
 	"core": "^hp_core$",
 	"rcs": "^hp_rcs_(\\d+)$",
-	"board": "^hp_board_(\\d+)$",
 }
 
 
@@ -3469,30 +3468,6 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 		_took("rcs", "skip")
 		return {}
 	_took("rcs", "ray")
-	return {"p": h["p"], "n": h["n"], "f": h["n"], "src": "ray"}
-
-
-# Where a boarding party leaves this hull for a target at toward_local: the authored hatch on the side facing it; else the
-# side plating facing it on the line through the core; else nothing.
-func board_origin(toward_local: Vector3) -> Dictionary:
-	var d := toward_local - core
-	d.y = 0.0
-	d = d.normalized() if d.length() > 1e-4 else Vector3(0, 0, stb_z)
-	var best := {}
-	var bs := 0.0
-	for pt in points.get("board", []):
-		var s: float = ((pt["p"] as Vector3) - core).normalized().dot(d)
-		if s > bs:
-			bs = s
-			best = pt
-	if not best.is_empty():
-		_took("board", "hp")
-		return _hp(best)
-	var h := surface(core, d)
-	if h.is_empty():
-		_took("board", "skip")
-		return {}
-	_took("board", "ray")
 	return {"p": h["p"], "n": h["n"], "f": h["n"], "src": "ray"}
 
 

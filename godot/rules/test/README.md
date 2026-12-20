@@ -81,14 +81,14 @@ There is one copy of the rules files: the repo root (`battle.js`, `data.js`, `co
    - **Stream B step 13 (Nov 1, the R1 batch), no new golden:** `cfg.noStar` is set on half the sector 1 battles of every sweep (sweep_gen.js, drawn last so the other fields are unchanged), which reaches both new shape branches; the veteran mid-move brace (`aiVetBrace`) is reached by every veteran golden and sweep battle whose ship moves under fire; `gsentry` is table data read by the Eclipse goldens that field Eclipse fleets (s9, s15, s19, s28, s39, s44).
 
    Node runs the game's own `data.js`, `core.js` and `battle.js` unchanged (`node/golden.js`, from the repo root). It writes a record at every one of these points, the same on both sides:
-   - `start` (after setup), `move` (each burn, at the point the game draws it), `rotate`, `fire` (each weapon's volley, and each torpedo impact), `death`, `ram`, `board` (before the boarding rolls), `nova`, `blink`;
+   - `start` (after setup), `move` (each burn, at the point the game draws it), `rotate`, `fire` (each weapon's volley, and each torpedo impact), `death`, `ram`, `nova`, `blink`;
    - `ability`, `order`, `command <side>` and `wing order` after each of those actions;
    - `tick <side>` after each side's turn-start ticks, `end turn` (Classic mode), `end activation`, `activation` (after each enemy activation), `round` (after the round start and swarm phases), and `end <result>`.
 
    Each record holds the whole battle state in canonical form (B, every unit, and the rules state kept outside B: the board cut-outs, the hexes that block sight, the id counter), including the battle log, a SHA-256 of that state, and the PRNG state. Godot writes the same record, and `node/compare.js` stops at the first turn and field that differ.
    - Integers must match exactly.
    - Every other number is compared as its exact 64-bit double. There is no tolerance anywhere.
-   - The player's side is played by a bot through the same API calls the scene uses: `bot: "full"` is the sim's `botUnit` (Command, abilities, rams, boarding, brace, objective pull, plus one turn in place when nothing bears); otherwise a simpler move-and-shoot bot.
+   - The player's side is played by a bot through the same API calls the scene uses: `bot: "full"` is the sim's `botUnit` (Command, abilities, rams, brace, objective pull, plus one turn in place when nothing bears); otherwise a simpler move-and-shoot bot.
 
    **The sweep** runs seeded random battles in Godot with the cache on and off and compares every record. Run `tools\pc\parity_sweep.bat` on Windows or `run_sweep.sh [count] [seed]` on Linux. Both default to 200 battles and seed 1. The generator reads the Godot rules tables and the runner keeps its records in the temp directory.
 

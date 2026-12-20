@@ -82,7 +82,6 @@ func _act_state(c, act_name: String, arg: String) -> int:
 
 func _run() -> void:
 	await _test_chorus_events()
-	await _test_chorus_prizes_and_legacy_continue()
 	await _test_chorus_shop_biomass_only()
 	_test_chorus_hidden_paths_and_save_repair()
 	_test_balance_tweaks_and_polish()
@@ -141,88 +140,6 @@ func _test_chorus_events() -> void:
 	check(c.needText(dock_ch["o"][1]["need"]) == "Needs 100 biomass", "Chorus dock needText says Needs 100 biomass")
 	c.RUN["bio"] = 50.0
 	check(not c.eventOptOk(dock_ch["o"][1]), "Chorus dock smelter rejects 50 bio")
-	ui.queue_free()
-	await process_frame
-
-
-func _test_chorus_prizes_and_legacy_continue() -> void:
-	var c = _new_campaign(362702)
-	var ui := _make_ui(c)
-	c.newRun("matriarch", "chorus")
-	c.RUN["bio"] = 50.0
-	c.RUN["credits"] = 0.0
-	c.RUN["cpCap"] = 20.0
-	var steel_prize := {
-		"tpl": "warden",
-		"name": "Iron Spear",
-		"cp": 1,
-		"hpf": 0.8,
-		"fac": "sunward",
-		"wk": ["lance"],
-		"ab": null,
-		"regen": false,
-		"sh": 20,
-	}
-	c.RUN["reward"] = {
-		"kind": "battle",
-		"node": null,
-		"rw": {"k": "repair"},
-		"relics": [],
-		"wrecks": [],
-		"prizes": [steel_prize.duplicate(true)],
-		"prizeSel": null,
-		"stage": "prize",
-		"boonOffer": null,
-		"modOffer": null,
-	}
-	c.ACT_prizeStep()
-	ui.render()
-	await process_frame
-	var rows: Array = c.modal_d["data"]["rows"]
-	check(not rows[0]["room"] and rows[0]["k"] == "strip" and not rows[0].get("allow_ransom", true),
-		"Chorus steel prize blocks Add and Ransom and defaults to Harvest (strip)")
-	check(_act_state(c, "prizeSet", "0:add") == 0, "Chorus prize Add action is disabled for steel hull")
-	check(_act_state(c, "prizeSet", "0:strip") == 1, "Chorus prize Harvest action is enabled")
-	check(_act_state(c, "prizeSet", "0:ransom") == -1, "Chorus prize Ransom action is absent")
-	var prize_txt := _ui_text(ui)
-	check(prize_txt.contains("Harvest") and prize_txt.contains("biomass"),
-		"Chorus prize UI labels option as Harvest in biomass")
-	check(prize_txt.contains("The Chorus cannot crew steel hulls"),
-		"Chorus prize UI explains steel hulls cannot be crewed")
-	check(not prize_txt.contains("Ransom") and not prize_txt.contains("credits"),
-		"Chorus prize UI hides Ransom and credits")
-
-	c.act("prizeSet", "0:ransom")
-	c.act("prizeSet", "0:add")
-	check(c.modal_d["data"]["rows"][0]["k"] == "strip", "Chorus rejects direct prizeSet ransom and steel add")
-
-	# Legacy Continue: saved Chorus prizeSel has ["ransom"] and ["add"]
-	var steel_prize2 := steel_prize.duplicate(true)
-	steel_prize2["name"] = "Steel Vow"
-	c.RUN["reward"]["prizes"] = [steel_prize.duplicate(true), steel_prize2]
-	c.RUN["reward"]["prizeSel"] = ["ransom", "add"]
-	var expected_bio: float = float(c.prizeOffer(steel_prize, 0)["strip"]["cred"]) + float(c.prizeOffer(steel_prize2, 0)["strip"]["cred"])
-	c.SAVED_RUN = c.clone(c.RUN)
-	c.RUN = null
-	c.act("continueRun")
-	ui.render()
-	await process_frame
-	check(c.modal_d != null and c.modal_d["kind"] == "prize", "Continue resumes saved Chorus prize modal")
-	check(_act_state(c, "prizeSet", "0:ransom") == -1 and _act_state(c, "prizeSet", "1:ransom") == -1,
-		"Continue hides Ransom actions on saved Chorus ransom selection")
-	check(c.modal_d["data"]["rows"][0]["k"] == "strip" and c.modal_d["data"]["rows"][1]["k"] == "strip",
-		"Continue coerces saved Chorus ransom and steel add to strip")
-	var resumed_txt := _ui_text(ui)
-	check(not resumed_txt.contains("Ransom") and not resumed_txt.contains("credits"),
-		"Resumed Chorus prize UI hides Ransom and credits")
-	var fleet_n0: int = c.RUN["fleet"].size()
-	var inv_n0: int = c.RUN["inventory"].size()
-	c.act("prizeConfirm")
-	check(float(c.RUN["bio"]) == 50.0 + expected_bio and float(c.RUN["credits"]) == 0.0,
-		"Resumed Chorus prizeConfirm pays bio only and 0 credits")
-	check(float(c.z0(c.RUN.get("ransoms"))) == 0.0 and c.RUN["fleet"].size() == fleet_n0,
-		"Resumed Chorus prizeConfirm logs 0 ransoms and adds no steel ships")
-	check(c.RUN["inventory"].size() >= inv_n0 + 1, "Resumed Chorus prizeConfirm harvests refit(s)")
 	ui.queue_free()
 	await process_frame
 
@@ -383,60 +300,6 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	check(float(c2.RUN["bio"]) == 100.0 and float(c2.RUN["credits"]) == 0.0,
 		"the retired boonDecline action pays nothing on a Chorus run")
 
-	# 3c. Over-cap captured hull auto-scrap compared against exact ordinary victory baseline (0 credits)
-	var c3_base = _new_campaign(362705)
-	c3_base.newRun("matriarch", "chorus")
-	c3_base.RUN["cpCap"] = c3_base.fleetCP()
-	c3_base.RUN["bio"] = 10.0
-	c3_base.RUN["credits"] = 0.0
-	var bnode0: Dictionary = c3_base.RUN["map"]["cols"][0][0]
-	bnode0["type"] = "battle"
-	bnode0["rw"] = {"k": "repair"}
-	c3_base.RUN["curNode"] = bnode0["id"]
-	var cfg0 := {"kind": "battle", "fac": "sunward", "col": 0, "node": bnode0["id"], "obj": "rout"}
-	var pl_ship0: Dictionary = c3_base.RUN["fleet"][0]
-	c3_base.B = {
-		"campaign": true,
-		"finished": false,
-		"round": 3,
-		"cfg": cfg0,
-		"units": [
-			{"id": "p0", "side": "player", "tpl": pl_ship0["tpl"], "name": pl_ship0["name"], "ship": pl_ship0,
-				"hp": pl_ship0["hp"], "maxHp": c3_base.derive(pl_ship0)["maxHp"], "dead": false, "pflag": true, "weapons": []},
-		],
-	}
-	c3_base.finishBattle("win")
-	var ordinary_win_bio: float = float(c3_base.RUN["bio"])
-
-	var c3 = _new_campaign(362705)
-	c3.newRun("matriarch", "chorus")
-	c3.RUN["cpCap"] = c3.fleetCP()
-	c3.RUN["bio"] = 10.0
-	c3.RUN["credits"] = 0.0
-	var bnode: Dictionary = c3.RUN["map"]["cols"][0][0]
-	bnode["type"] = "battle"
-	bnode["rw"] = {"k": "repair"}
-	c3.RUN["curNode"] = bnode["id"]
-	var cfg := {"kind": "battle", "fac": "sunward", "col": 0, "node": bnode["id"], "obj": "rout"}
-	var pl_ship: Dictionary = c3.RUN["fleet"][0]
-	c3.B = {
-		"campaign": true,
-		"finished": false,
-		"round": 3,
-		"cfg": cfg,
-		"units": [
-			{"id": "p0", "side": "player", "tpl": pl_ship["tpl"], "name": pl_ship["name"], "ship": pl_ship,
-				"hp": pl_ship["hp"], "maxHp": c3.derive(pl_ship)["maxHp"], "dead": false, "pflag": true, "weapons": []},
-			{"id": "cap0", "side": "player", "captured": true, "tpl": "warden", "name": "Captured Warden", "ship": null,
-				"hp": 40, "maxHp": 80, "dead": false, "fac": "sunward", "weapons": []},
-		],
-	}
-	var scrap_val: float = c3.prizeScrap("warden")
-	c3.finishBattle("win")
-	var scrap_delta: float = float(c3.RUN["bio"]) - ordinary_win_bio
-	check(float(c3.RUN["credits"]) == 0.0 and is_equal_approx(scrap_delta, scrap_val),
-		"Chorus over-cap auto-scrap adds exact +%s bio above ordinary victory (got delta %s) and 0 credits" % [str(scrap_val), str(scrap_delta)])
-
 	# Also verify Chorus wreck salvage scrap & repairStop stipend pay bio and 0 credits
 	var c4 = _new_campaign(362706)
 	c4.newRun("matriarch", "chorus")
@@ -578,17 +441,6 @@ func _test_other_five_factions() -> void:
 		c.act("eventChoice", "0")
 		check(float(c.RUN["credits"]) == 45.0, "%s convoy escort awards +45 credits" % fac)
 
-		# Prize ransom stays active and pays credits for non-Chorus factions
-		var prize := {"tpl": "warden", "name": "Captured Frigate", "cp": 1, "hpf": 0.5, "fac": "sunward", "wk": ["lance"], "ab": null, "regen": false, "sh": 10}
-		c.W["rw"] = {"k": "repair"}
-		c.W["wrecks"] = []
-		c.RUN["reward"] = {"kind": "battle", "stage": "prize", "prizes": [prize], "prizeSel": ["ransom"], "wrecks": [], "relics": [], "rw": {"k": "repair"}}
-		c.ACT_prizeStep()
-		var quote: float = float(c.modal_d["data"]["rows"][0]["o"]["ransom"])
-		check(_act_state(c, "prizeSet", "0:ransom") == 1 and quote > 0.0, "%s keeps prize ransom enabled" % fac)
-		c.act("prizeConfirm")
-		check(float(c.RUN["credits"]) == 45.0 + quote and float(c.RUN["ransoms"]) == 1.0,
-			"%s prize ransom pays credits and counts ransom" % fac)
 
 		var migrated: Dictionary = c.migrateRun(c.clone(c.RUN))
 		check(float(migrated["credits"]) == float(c.RUN["credits"]), "%s migrateRun preserves credits" % fac)

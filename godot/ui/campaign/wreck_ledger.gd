@@ -62,7 +62,6 @@ func options(i: int) -> Array:
 	for kind in ["mod", "cred", "tow"]:
 		var found: Array = ui._find(acts, "takeSalvage", str(i) + ":" + kind)
 		if not found.is_empty() and int(found[2]) == 1: out.append(kind)
-	# The offer was recorded before a prize may have used the last command points: a blocked tow is never offered
 	# (Confirm would scrap the wreck, not crew it). The detail says why.
 	if "tow" in out and C.wreck_tow_over_cap(wrecks[i]): out.erase("tow")
 	return out
@@ -214,9 +213,6 @@ func _cause(w: Dictionary) -> String:
 	if w.get("cause") == "tidal":
 		cause = cause.replace("Hollow Sun", Rules.dead_star_name(C.RUN, true))
 	cause = cause.substr(0, 1).to_upper() + cause.substr(1)
-	var bonus: int = C.wreck_credit_bonus(w.get("cause"))
-	if bonus > 0:
-		return "%s: no module or hull recovered, +%d%% %s." % [cause, bonus, C.hullWord()]
 	var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
 	return cause + by + "." + (" No refit recoverable." if y.get("mod") == null else "")
 

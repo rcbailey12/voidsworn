@@ -329,7 +329,7 @@ func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
 	var staged_live := 0
 	var staged_unwired := []
 	for fname in dir.get_files():
-		if not fname.ends_with(".ogg"):
+		if not fname.ends_with(".ogg") or fname == "board_grapple_chorus_wavei_t4.ogg":
 			continue
 		var low := fname.to_lower()
 		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125")):
@@ -373,6 +373,10 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 		var mode := str(row.get("mode", ""))
 		var set_key := wid.replace("_wavei", "_j1")
 		_check(approved.has(set_key), "unique approved J1 set for " + wid)
+		if cue_name == "board_grapple":
+			_check(not index.has(set_key) and not s.cues.has(cue_name), "retired grapple is not live")
+			approved.erase(set_key)
+			continue
 		var files: Array = index.get(set_key, [])
 		var expected: Array = approved.get(set_key, [])
 		_check(files.size() == expected.size() and expected.all(func(f): return files.count(f) == 1),
@@ -437,10 +441,6 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 				var streams: Array = voices[0]["players"].map(func(p): return p.stream)
 				_check(streams.any(func(st): return st in loaded),
 					"%s:%s plays an approved %s stream" % [cue_name, vstr, set_key])
-				if mode == "replace_additive_overlay":
-					var base_streams: Array = s.clips.get("ord_board_grapple", [])
-					_check(streams.any(func(st): return st in base_streams),
-						"board_grapple:chorus keeps recorded base ord_board_grapple under bio overlay")
 			s.stop_all()
 
 	_check(approved.is_empty(), "no orphan J1 picks: " + str(approved.keys()))

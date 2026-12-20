@@ -10,7 +10,7 @@ var C
 
 const STAY := {"lateBuy": 1, "restoreCore": 1, "closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
 	"fleetScreen": 1, "pickFaction": 1, "pickAdmiral": 1, "optAlt": 1, "optCmd": 1, "optHeat": 1, "progTab": 1, "buyVariant": 1, "factionVerb": 1, "buyLegacy": 1, "buyAdmiral": 1}
-const WT := {"lateBuy": 2, "restoreCore": 2, "enterNode": 10, "c3retreat": 2, "c3retreatYes": 1, "c3retreatNo": 1, "prizeSet": 3, "prizeConfirm": 4, "rewardNext": 1, "takeSalvage": 1,
+const WT := {"lateBuy": 2, "restoreCore": 2, "enterNode": 10, "c3retreat": 2, "c3retreatYes": 1, "c3retreatNo": 1, "rewardNext": 1, "takeSalvage": 1,
 	"takeBoon": 1, "takeMod": 1, "takeRelic": 1, "takePerk": 1, "eventChoice": 1, "pickAspect": 1, "closeModal": 1, "repairStop": 1, "buyHull": 3, "buyMod": 3, "repair": 2, "repairAll": 3,
 	"upgradeMk": 3, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "leaveYard": 2, "equip": 4, "unequip": 1, "promote": 4, "backMap": 3, "backShipyard": 3, "fleetScreen": 1, "saveQuit": 1,
 	"continueRun": 20, "newRunScreen": 2, "pickFaction": 1, "pickAdmiral": 2, "optAlt": 1, "optCmd": 1, "optHeat": 1, "startRun": 3, "progTab": 1, "buyVariant": 3, "nextFac": 0, "abandonRun": 0,
@@ -54,7 +54,7 @@ func choose(list: Array):
 	for x in on:
 		var w = weight(x, on_title); ws.append(w); tot += w
 	if tot == 0:
-		for p in ["closeModal", "leaveYard", "backMap", "backShipyard", "prizeConfirm", "c3retreatNo", "title"]:
+		for p in ["closeModal", "leaveYard", "backMap", "backShipyard", "c3retreatNo", "title"]:
 			for x in on:
 				if x[0] == p: return x
 		return on[0] if on.size() > 0 else null
@@ -99,7 +99,7 @@ func trans() -> Dictionary:
 	if C.B != null:
 		var us = []
 		for u in C.B["units"]:
-			us.append([u["id"], u["side"], u["tpl"], u["hp"], C.jt(u.get("dead")), C.jt(u.get("captured")), C.jt(u.get("fled")), u["kills"], u["dealt"], u.get("killCause") if C.jt(u.get("killCause")) else null, u.get("killedBy") if C.jt(u.get("killedBy")) else null])
+			us.append([u["id"], u["side"], u["tpl"], u["hp"], C.jt(u.get("dead")), C.jt(u.get("fled")), u["kills"], u["dealt"], u.get("killCause") if C.jt(u.get("killCause")) else null, u.get("killedBy") if C.jt(u.get("killedBy")) else null])
 		b = {"seed": C.B["seed"], "round": C.B["round"], "over": C.B["over"] if C.jt(C.B.get("over")) else null, "partial": C.jt(C.B.get("partial")), "campaign": C.jt(C.B.get("campaign")),
 			"finished": C.jt(C.B.get("finished")), "event": C.B.get("event"), "units": us}
 	return {"rw": W.get("rw"), "relicChoice": W.get("relicChoice"), "wrecks": W.get("wrecks"), "boonOffer": W.get("boonOffer"), "modOffer": W.get("modOffer"), "aspOffer": W.get("aspOffer"),

@@ -295,7 +295,6 @@ func wreck_checks() -> void:
 		["melt", "", "Dissolved"],
 		["tidal", "", "Torn apart by the dead star"],
 	]:
-		# Issue 4049 Package 2A: a scrapped wreck offers only credits, so the scrap is collected into the receipt with no ledger.
 		# The same win with no wreck gives the battle's own payout, so the check below isolates the scrap.
 		fixture()
 		var base: float = C.RUN["credits"]
@@ -312,13 +311,13 @@ func wreck_checks() -> void:
 		var credits: float = C.RUN["credits"]
 		victory(w, {"k": "cred"})
 		await frames()
-		var card := words()
-		check(card.contains("Salvage: the Broken Crown is broken up for +36 credits (" + row[2] + ": +30% credits)."), "wreck names cause and credits bonus for " + row[2])
-		check(ledger() == null and not C.screen_acts().any(func(a): return a[0] == "takeSalvage"), "a scrapped wreck needs no salvage choice")
-		check(C.RUN["credits"] == credits + win_pay + 36 and C.RUN["inventory"].is_empty(), "the scrap pays the exact rounded credit amount once")
+		check("mod" in offers() and "cred" in offers(), "refit and scrap available for " + row[2])
+		check(C.RUN["credits"] == credits + win_pay, "no automatic cause bonus")
 		C.victoryCard()
 		await frames()
-		check(C.RUN["credits"] == credits + win_pay + 36, "redrawing the card does not pay the scrap twice")
+		take("cred")
+		await frames()
+		check(C.RUN["credits"] == credits + win_pay + 28 and C.RUN["inventory"].is_empty(), "ordinary scrap paid once")
 
 func blocked_tow_check() -> void:
 	fixture()
@@ -354,9 +353,7 @@ func won_checks() -> void:
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT, "hangar"]
 	await frames()
-	# Issue 4049 Package 2A: a wreck with no refit is scrapped on the card itself, so Continue goes straight to the won offer
-	check(ledger() == null and words().contains("Salvage: the Broken Crown is broken up for"), "a scrap-only wreck is collected on the victory card")
-	click("rewardNext")
+	take("cred")
 	await frames()
 	check(kind() == "mod" and C.RUN["inventory"].is_empty(), "the won offer opens without a grant")
 	check(control("fitRewardRefit", "hangar:" + uid) == null, "incompatible hulls are excluded even with a free slot")
@@ -384,7 +381,7 @@ func double_click_reward_check() -> void:
 	var uid: String = ship["uid"]
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT]
-	C.act("rewardNext")   # issue 4049 Package 2A: the scrap-only wreck was collected on the card
+	C.act("takeSalvage", "0:cred")
 	await frames()
 	var fit := control("fitRewardRefit", REFIT + ":" + uid) as Button
 	check(fit != null, "quick-fit button is present for the double click")
@@ -417,7 +414,7 @@ func full_reward_check() -> void:
 	var slot_count: int = ship["mods"].size()
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT]
-	C.act("rewardNext")   # issue 4049 Package 2A: the scrap-only wreck was collected on the card
+	C.act("takeSalvage", "0:cred")
 	await frames()
 	check(control("fitRewardRefit", REFIT + ":" + uid) == null and words().contains(C.fitBlock(ship, REFIT)) and C.fitBlock(ship, REFIT).contains("taken by"), "a full fleet sees why it cannot fit a won refit (names what fills the slot)")
 	C.act("fitRewardRefit", REFIT + ":" + uid)

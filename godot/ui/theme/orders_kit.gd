@@ -118,11 +118,6 @@ const SCREEN_TEXT_CAPS := {
 		"refit": [32, 2], "refit_d": [144, 4],
 	},
 	"Tooltip": {"label": [44, 2], "hull": [22, 1], "gun": [54, 2], "effect": [96, 3]},
-	"Prizes": {
-		"title": [18, 1], "body": [92, 3], "label": [50, 2], "command points": [58, 2],
-		"ransom": [56, 2], "choice": [10, 1], "reason": [46, 2], "quote": [48, 2],
-		"total": [64, 2], "warning": [50, 2], "action": [16, 1],
-	},
 	"Run debrief": {
 		"title": [32, 2], "hint": [48, 2], "outcome": [64, 2], "ending": [260, 6],
 		"stat label": [24, 2], "note": [54, 2], "receipt": [72, 2],

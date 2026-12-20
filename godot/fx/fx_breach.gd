@@ -7,7 +7,7 @@ extends RefCounted
 #   kind 1 hole      a stage 4 section break with a thick torn collar and a recessed, ribbed cavity
 #   kind 2 slot      a sealed trench with raised molten lips and an intact floor (lance and laser)
 #   kind 3 crater    a melted bowl with a splashed rim, no hole (shells, plasma, rockets)
-#   kind 4 cluster   shallow sealed pits (flak, acid, boarding), spine shafts stuck in (Chorus)
+#   kind 4 cluster   shallow sealed pits (flak, acid), spine shafts stuck in (Chorus)
 #   kind 5 surface   no shape change, only the surface pattern (ion burns)
 # The mesh work runs on a worker thread from the hull's original arrays, visiting only grid cells near the damage:
 # triangles inside an outline become zero-area ones, the skin near it is displaced with new normals, and the pieces of
@@ -55,7 +55,6 @@ const S_FLAK := 7
 const S_ACID := 8
 const S_ION := 9
 const S_RAM := 10
-const S_HATCH := 11
 const S_DENT := 12
 const S_PATCH := 14
 const S_FISSURE := 15
@@ -75,7 +74,7 @@ const GROW_MAX := 1.6     # how far repeats can grow a mark (lance slots lengthe
 # The smallest halo per mark style, in world units (the game's scale: hexes 17.3 across; the battle camera sits 170 away,
 # about 7.7 pixels a unit at 1080p). Claude's picks, vetoable; tuned on the r5 battle-distance stills.
 const HALO_MIN := {S_BURN: 1.1, S_SHELL: 1.3, S_PLASMA: 1.6, S_GAUSS_IN: 1.1, S_GAUSS_OUT: 1.4, S_BLAST: 2.8,
-	S_FLAK: 2.4, S_ACID: 1.7, S_ION: 2.3, S_RAM: 2.6, S_HATCH: 1.6, S_PRISM: 1.6, S_STAR: 2.6, S_NLANCE: 1.4}
+	S_FLAK: 2.4, S_ACID: 1.7, S_ION: 2.3, S_RAM: 2.6, S_PRISM: 1.6, S_STAR: 2.6, S_NLANCE: 1.4}
 # Issue 1235 (F1.1): the smallest a weapon mark gets on a healthy section, as a share of its full (broken-section) size
 const MARK_FLOOR := 0.7
 # Issue 1235 (F1.2): a stage 4 breach hole's radius as a share of the ship's length (was 0.032: 5 to 16 px at camera 170)
@@ -174,7 +173,6 @@ class Ent:
 	var ldir := Vector3.ZERO
 	var part_i := 0
 	var grow := 1.0
-	var hatch_k := 1.0   # issue 1547: this boarding hatch's width factor (fx.gd BOARD "hatch"), kept for regrades
 	var section_damage := 1.0
 	var hit_origin := Vector3.ZERO
 	var hit_normal := Vector3.UP
@@ -482,9 +480,6 @@ static func hole(hull, c: Vector3, n: Vector3, R: float, bend: float, buckle: fl
 	e.D = hull.L * 0.17 if hull != null and style == S_BREACH else R * 0.85
 	e.cut = minf(e.D, Dt * 0.8)
 	e.k = 4.0 + floorf(e.p[5] / TAU * 2.0)
-	if style == S_HATCH:
-		e.set_panes([[0.0, 0.0, R * sqrt(2.0), 4, e.p[5] + PI * 0.25]])
-		e.k = 1.0
 	var inf := R * 2.4 + e.w
 	e.inf2 = inf * inf
 	var cr := R * 1.35 + e.w
@@ -4228,7 +4223,7 @@ static func clear_nodes(s) -> void:
 
 # The mark a hit leaves, by look and weight, at a hull point (ship frame). dir: the shot's direction (ship frame).
 # Returns the entries to add (a gauss slug makes two: the entry and the spalled exit).
-static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: Vector3, seed_v: float, faction := "", grow := 1.0, section_damage := 1.0, hatch_k := 1.0) -> Array:
+static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: Vector3, seed_v: float, faction := "", grow := 1.0, section_damage := 1.0) -> Array:
 	# Issue 1235 (Neon audit F1.1): the size used to fall to 12% on a healthy section (0.12 + 0.88 d^0.9), so a first
 	# torpedo on a fresh ship left a sub-pixel crater at the battle camera and only popped to size when the next sync
 	# regraded it. A mark is now at least MARK_FLOOR of its full size and still grows with the section's damage.
@@ -4302,10 +4297,6 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 		"ram_self":
 			# the rammer's own bow folds too, a smaller crumple
 			out.append(dent(p, n, L * 0.06 * g, L * 0.012 * g, seed_v, S_RAM))
-		"board":
-			# issue 1547: hatch_k widens the hatch it was made with (fx.gd BOARD); each mark
-			# keeps its own (Ent.hatch_k), so a regrade rebuilds it at the width it had
-			out.append(cluster(p, n, L * 0.012 * g * hatch_k, 5, L * 0.003 * hatch_k, 0.0, seed_v, S_HATCH))
 	for j in out.size():
 		var e: Ent = out[j]
 		# below stage 4 (section damage under 0.8) a crater never reaches the stage 4 hole's size
@@ -4327,7 +4318,6 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 		e.ldir = dir
 		e.part_i = j
 		e.grow = g
-		e.hatch_k = hatch_k
 		e.section_damage = section_damage
 		e.hit_origin = p
 		e.hit_normal = n

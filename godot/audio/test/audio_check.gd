@@ -40,7 +40,7 @@ const CUE_FAMILIES := {
 	"collision": ["evt_ram_impact", "evt_torp_intercept"],
 	"death": ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent", "bass_drop", "wreck", "death_bed", "death_tail", "death_magazine"],
 	"damage": ["dmg_breach_vent", "dmg_breach_shear", "dmg_turret_knockout", "dmg_engine_fail", "dmg_shield_burnout"],
-	"orders": ["board_grapple", "brace_lock", "adapt_shift"],
+	"orders": ["brace_lock", "adapt_shift"],
 }
 var fails: Array = []
 var heard: Array = []
@@ -641,13 +641,10 @@ func _run() -> void:
 	# Use the real branches, with the visual methods stubbed for headless testing.
 	await battle._play_event({"t": "order", "order": "brace", "unit": "p"})
 	await battle._play_event({"t": "order", "order": "brace", "unit": "e"})
-	await battle._play_event({"t": "board", "unit": "p", "target": "e", "result": "repel", "kill": 0, "loss": 0})
-	await battle._play_event({"t": "board", "unit": "e", "target": "p", "result": "repel", "kill": 0, "loss": 0})
 	await battle._play_event({"t": "adaptation", "source": "hunter"})
 	await battle._play_event({"t": "adaptation", "source": "carrier_report"})
 	await create_timer(0.3).timeout
 	_ok(heard.count("brace_lock") == 2, "brace dispatches for both sides")
-	_ok(heard.count("board_grapple") == 2, "boarding dispatches for both sides")
 	_ok(heard.count("adapt_shift") == 1, "adaptation dispatches once per battle")
 	for group in [["shd_raise", "regrow", "reclaim"], ["brace_lock", "reload"], ["charge", "overburn", "focus", "frenzy", "surge", "ionpulse", "evasive"]]:
 		for ab in group.slice(1):
@@ -1138,19 +1135,14 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	else:
 		_ok(false, "1448 a shipyard stop exists on the first map")
 	C.mapScreen(); await _frames(2)
-	C.RUN["cpCap"] = C.fleetCP() + 10.0   # Keep CP room for a captured prize after the shipyard buy above.
 	C.act("enterNode", "0-0"); C.stub_resolve("win")
-	if not C.B["units"].any(func(u): return C.jt(u.get("captured")) and u["side"] == "player" and not C.jt(u.get("dead"))):
-		for u in C.B["units"]:
-			if u["side"] == "enemy" and not C.jt(u.get("boss")) and not C.jt(u.get("isSq")):
-				u["captured"] = true; u["side"] = "player"; u["dead"] = false; u["hp"] = maxf(1.0, float(u.get("maxHp", 10.0)) * 0.5); break
 	C.ACT_c3continue(); await _frames(4)
-	var prize_ok := C.modal_d != null and str(C.modal_d["kind"]) == "prize"
+	var reward_ok := C.modal_d != null and str(C.modal_d["kind"]) == "victory"
 	screens["reward"] = [_pressables(ui).size(), _unwired(ui)]
 	var takes: Array = _pressables(ui).filter(func(n): return str(n.get_meta("kit_sound", "")) == "reward" and not bool(n.get("disabled")))
 	ear.heard.clear()
 	if not takes.is_empty(): _press(takes[0])
-	_ok(prize_ok and not takes.is_empty() and ear.heard.has("ui_reward") and not ear.heard.has("ui_confirm"), "1448 reward: confirming the prize chimes ui_reward, not the plain confirm (%s)" % str(ear.heard))
+	_ok(reward_ok and not takes.is_empty() and ear.heard.has("ui_reward") and not ear.heard.has("ui_confirm"), "1448 reward: choosing salvage chimes ui_reward, not the plain confirm (%s)" % str(ear.heard))
 	# number keys in a dialog sound like the button they press
 	var picked := false
 	for k in 6:
@@ -1172,6 +1164,10 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	_ok(picked or C.modal_d == null, "1448 a number key that takes a reward chimes too (%s)" % str(ear.heard))
 	# the player-path recorder presses the real button for a campaign choice, so its recordings carry the cue (SND1C's
 	# reward picks were silent: the recorder called the action under the button)
+	# Start a fresh offer so the recorder can exercise a real choice even if the key ended the last one.
+	if C.modal_d == null:
+		C.RUN["reward"] = {"kind": "mod", "stage": "pick", "modOffer": ["prow"], "rw": {"k": "mod"}, "wrecks": [], "relics": []}
+		C.resumeReward()
 	var rec := ""
 	for k in 6:
 		await _frames(3)

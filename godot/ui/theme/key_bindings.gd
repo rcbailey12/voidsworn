@@ -19,7 +19,6 @@ const GROUPS := [
 		[&"vs_brace", "Brace", KEY_B],
 		[&"vs_ability", "Ship ability", KEY_H],
 		[&"vs_ram", "Ram", KEY_X],
-		[&"vs_board", "Board", KEY_G],
 		[&"vs_command", "Admiral Command", KEY_C],
 	]],
 	["Weapons", 0, [
@@ -82,7 +81,6 @@ const BATTLE_ORDER_ACTIONS := [
 	&"vs_brace",
 	&"vs_ability",
 	&"vs_ram",
-	&"vs_board",
 	&"vs_command",
 	&"vs_weapon_1",
 	&"vs_weapon_2",

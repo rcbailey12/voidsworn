@@ -71,7 +71,7 @@ const WEAPON_ROW_H := 38.0
 const WEAPON_ROW_H_MICRO := 32.0
 
 # Issue 4030: the H8-1 grid's row groups, in order; a group's orders share rows two at a time (H8-5 reads them flat).
-const ORDER_ROWS := [["brace", "ability"], ["rotl", "rotr"], ["command", "ram", "board", "strike", "screen", "hunt", "role"],
+const ORDER_ROWS := [["brace", "ability"], ["rotl", "rotr"], ["command", "ram", "strike", "screen", "hunt", "role"],
 	["undo", "cancel"], ["end", "next"]]
 
 var k := 1.0
@@ -1025,7 +1025,7 @@ func _ship_card(r: Rect2) -> void:
 	if split > px(10):
 		var sx := roundf(x + bar_w + split * 0.5)
 		_line(Vector2(sx, strip_y + px(3)), Vector2(sx, strip_y + strip_h - px(3)), GS.SHEET_HAIR, 1.0)
-	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max, _routed_tag(ship.get("routed", [])))
+	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max)
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
 	var well_y := y + head_h + px(4)
@@ -1059,16 +1059,9 @@ func _header_icon(num_left: float, y: float, id: String, col: Color) -> float:
 	return px(ic_sz) + px(4)
 
 
-func _integrity(bar_area: Rect2, shp: float, sh_max: float, tag := "") -> void:
+func _integrity(bar_area: Rect2, shp: float, sh_max: float) -> void:
 	if sh_max <= 0.0:
 		return
-	# issue 1446 (R246): the routed side, in the shield colour at the 17 px floor, right after the shield bar
-	if tag != "":
-		var shown := _trim(tag, f_med, 17, bar_area.size.x - px(64) - px(8))
-		if shown != "":
-			var tw := _width(shown, f_med, 17)
-			_text(bar_area.end.x - tw, roundf(bar_area.position.y + (bar_area.size.y - _text_h(f_med, 17)) * 0.5), shown, f_med, 17, GLACIER, "shield")
-			bar_area.size.x -= tw + px(8)
 	var bar_h := px(10)
 	var bar_y := roundf(bar_area.get_center().y - bar_h * 0.5)
 	var frac := _ratio(shp, sh_max)
@@ -1630,7 +1623,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 	if not card.is_empty():
 		for o in ship.get("orders", []):
 			var id := str(o.act)
-			if not bool(o.get("on", false)) and id in ["ram", "board"]:
+			if not bool(o.get("on", false)) and id in ["ram"]:
 				continue
 			var original := str(o.get("text", ""))
 			var label := _without_key(original)
@@ -1717,14 +1710,13 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 
 
 # Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
-const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}   # issue 4054 B4: H, never F (camera focus)
+const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X"}   # issue 4054 B4: H, never F (camera focus)
 const ORDER_ACTIONS := {
 	"brace": &"vs_brace",
 	"ability": &"vs_ability",
 	"rotl": &"vs_turn_left",
 	"rotr": &"vs_turn_right",
 	"ram": &"vs_ram",
-	"board": &"vs_board",
 }
 
 
@@ -1985,14 +1977,6 @@ func _log(right: float, bottom: float, w: float) -> void:
 
 # ---------------------------------------------------------------- Shared Readout Helpers (kept for tests & tips)
 
-static func _routed_tag(sides) -> String:
-	if not (sides is Array) or (sides as Array).is_empty():
-		return ""
-	var words := ["fore", "stbd", "aft", "port"]
-	var names := PackedStringArray()
-	for q in sides:
-		names.append(words[int(q)])
-	return "/".join(names) + " routed"
 
 
 static func _ratio(value: float, cap: float) -> float:
@@ -2028,12 +2012,9 @@ func _target_tip() -> String:
 		var sh: Array = target.get("sh", [0, 0, 0, 0])
 		var parts := PackedStringArray()
 		var words := ["prow", "starboard", "rear", "port"]
-		var routed: Array = target.get("routed", [])
 		for i in mini(sh.size(), 4):
-			parts.append("%s %d%s" % [words[i], int(sh[i]), " (routed)" if i in routed else ""])
+			parts.append("%s %d" % [words[i], int(sh[i])])
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(target.get("shp", 0)), int(target.shMax), ", ".join(parts)]
-		if bool(target.get("struck_routed", false)):
-			s += "\nThis volley hits its %s side, where it routed power: that side catches more, but each hit drains the pool 30%% faster." % words[int(target.get("quad", 0))]
 	if str(target.get("line", "")) != "":
 		s += "\n" + plain(str(target.line))
 	return s

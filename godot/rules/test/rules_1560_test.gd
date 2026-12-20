@@ -70,7 +70,7 @@ func _init() -> void:
 		["R466: the flight preserves Standard Forward eligibility", c_r466_standard_forward],
 		["R466: Mirror Aside keeps the used and unused dive states distinct", c_r466_mirror_aside],
 		["R466: squadron routes straighten and avoid allied ships", c_r466_squadron],
-		["18 (Godot): the volley preview never reads a miss as a routed hit", c_18_preview_route],
+		["18 (Godot): the volley preview never reads a miss as a landed hit", c_18_preview_route],
 		["18 (Godot): the torpedo preview adds a Hunter torpedo weakness", c_18_preview_hunter],
 	]
 	var ok := 0; var bad := 0
@@ -421,7 +421,7 @@ func c_r466_squadron() -> Array:
 	return [false, "states-only search missed the squadron destination"]
 func _preview_shield(t, pool: float) -> float:
 	var u = P[0]
-	t["shp"] = pool; t["route"] = [0, 0, 0, 0]; R.syncShields(t)
+	t["shp"] = pool; R.syncShields(t)
 	var w = wpn("autocannon", "F"); w["shots"] = 6; u["weapons"] = [w]
 	var out = R.previewVolley(u, [0], t)
 	return float(out[0]["shield"]) if out.has(0) else -1.0

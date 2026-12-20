@@ -53,12 +53,12 @@ func _run() -> void:
 	C.settleRegrown()   # what rewardFlow does after a battle
 	check(g.get("regrown") == null, "the regrown mark is cleared after a battle")
 	check(C.sellValue(g) <= cost, "after a fight it sells for " + str(C.sellValue(g)) + ", at most the regrow cost " + str(cost))
-	check(C.sellValue({"tpl": tpl}) == C.prizeScrap(tpl), "a ship that was never regrown still sells for the full 35%")
+	check(C.sellValue({"tpl": tpl}) == C.shipScrapValue(tpl), "a ship that was never regrown still sells for the full 35%")
 
 	# 2b. a ship regrown in an older save (no corePaid) keeps a cap through its next win
 	var old = C.RUN["fleet"][0]; old["regrown"] = true; old.erase("corePaid")
 	C.settleRegrown()
-	check(old.get("corePaid") != null and float(old["corePaid"]) == C.coreCost(old["tpl"]) and C.sellValue(old) < C.prizeScrap(old["tpl"]), "an older save's regrown ship is capped at " + str(old.get("corePaid")) + " after its next win")
+	check(old.get("corePaid") != null and float(old["corePaid"]) == C.coreCost(old["tpl"]) and C.sellValue(old) < C.shipScrapValue(old["tpl"]), "an older save's regrown ship is capped at " + str(old.get("corePaid")) + " after its next win")
 
 	# 3. the Daybreak dreadnought carries the Crusade shop discount, its ladder value stays
 	var asc = C.HULLS["ascendant"]
@@ -97,8 +97,8 @@ func _run() -> void:
 	check(wgot != "reserve", "reserve wing perk is avoided when L_hunger is held (got " + str(wgot) + ")")
 	var two_slot := {"uid": "ts1", "name": "Test", "tpl": "penitent", "mods": ["chaser"]}
 	check(not C.canFitModule(two_slot, "chaser") and C.fitBlock(two_slot, "chaser").contains("already fitted"), "duplicate non-stacking chaser refit is blocked with a clear reason")
-	var two_slot_l := {"uid": "ts2", "name": "TestL", "tpl": "penitent", "mods": ["locker"]}
-	check(not C.canFitModule(two_slot_l, "locker") and C.fitBlock(two_slot_l, "locker").contains("already fitted"), "duplicate non-stacking locker refit is blocked with a clear reason")
+	var two_slot_l := {"uid": "ts2", "name": "TestL", "tpl": "penitent", "mods": ["impact_bracing"]}
+	check(not C.canFitModule(two_slot_l, "impact_bracing") and C.fitBlock(two_slot_l, "impact_bracing").contains("already fitted"), "duplicate non-stacking bracing refit is blocked with a clear reason")
 	var two_slot_r := {"uid": "ts3", "name": "TestR", "tpl": "penitent", "mods": ["relay"]}
 	check(not C.canFitModule(two_slot_r, "relay") and C.fitBlock(two_slot_r, "relay").contains("already fitted"), "duplicate non-stacking relay refit is blocked with a clear reason")
 	check(C.relicUseful("armourweave"), "armourweave is eligible for a bracing faction")

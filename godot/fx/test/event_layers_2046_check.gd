@@ -161,68 +161,6 @@ func _storm() -> void:
 			_check(ship._shield_until <= 0.0 and not ship._shield_mi.visible, "zero pool never brings the shield back")
 
 
-func _boarding() -> void:
-	for faction in FACTIONS:
-		_reset()
-		var attacker = _ship("A", faction, Vector3(-8, 0, 20))
-		var target = _ship("T", "meridian")
-		var pace := 0.55 if faction == "hullbreakers" else 1.0
-		var hold := fx.board_hold_ms() / 1000.0 * pace
-		fx.board("A", "T", "", pace)
-		var look: String = FACTIONS[faction]
-		var ways := _rows("board_" + look)
-		var cuts := _rows("board_cutter")
-		_check(ways.size() == (2 if faction in ["eclipse", "chorus"] else 3) and cuts.size() == 1,
-			"%s boards with its own crossing and local cutter" % faction)
-		if ways.is_empty() or cuts.is_empty():
-			continue
-		var row := ways[0]
-		var mat := row.node.material_override as ShaderMaterial
-		if faction == "sunward":
-			var shader := mat.shader.code
-			_check(shader.contains("global uniform float fx_gain;") and shader.contains("global uniform float fx_px;")
-				and shader.get_slice("void vertex()", 1).contains("floor_r = px_world(pixels, -centre.z, PROJECTION_MATRIX)")
-				and shader.get_slice("void fragment()", 1).contains("ALBEDO = mix(hue * .68, core.rgb * 1.65, axial) * fx_gain"),
-				"H2: the live conduit uses shared FX gain and the shared pixel floor")
-			_check(fx.spr_kinds.has(7), "H4: boarding still vents grey smoke from a metal hull")
-		var tint: Color = mat.get_shader_parameter("tint")
-		var pods: bool = faction in ["sunward", "meridian", "hullbreakers"]
-		_check(is_instance_valid(row.pod) == pods, "%s has the right boarding carrier" % faction)
-		_check(row.start == 0.0 and row.end == hold and cuts[0].start > row.start,
-			"the cutter starts after launch and the crossing ends on the paced hold")
-		_check((cuts[0].node.material_override as ShaderMaterial).get_shader_parameter("tint") == target.fac.damage_glow,
-			"the boarding crossing keeps its recipe while the Directorate cutter contact stays cool")
-		if faction == "eclipse":
-			_check(tint.b > tint.r and tint.r > tint.g and fx.pools.stk.emitted == 0,
-				"Eclipse boarding uses violet without warm target sparks")
-		if faction == "glasswrights":
-			_check(tint.b > 0.9 and tint.r > 0.9 and float(mat.get_shader_parameter("pattern")) == 2.0,
-				"Glasswright phase lock keeps a pale core and a prismatic sleeve")
-		if faction == "chorus":
-			_check(fx.pools.stk.emitted == 0 and fx.spr_kinds.has(20), "Chorus boards without any metal sparks")
-		var old_end: Vector3 = row.last.call()
-		attacker.root.position += Vector3(1, 0, 0)
-		target.root.position += Vector3(0, 0, -2)
-		fx.step(hold * 0.30)
-		_check(row.last.call().is_equal_approx(old_end + Vector3(0, 0, -2)) and mat.get_shader_parameter("first_shift") == Vector3.RIGHT,
-			"crossing follows both hull attachments")
-		if pods:
-			var at_launch: Vector3 = row.pod.position
-			fx.step(hold * 0.23)
-			_check(row.pod.visible and row.pod.position.distance_to(at_launch) > 1.0, "the pod visibly crosses the gap")
-		fx.step(hold)
-		_check(_rows("board_" + look).is_empty(), "the crossing is gone once the battle can resume")
-		fx.release()
-		_check(fx.event_paths.live.is_empty(), "release clears all outstanding event paths")
-	for faction in ["sunward", "glasswrights", "chorus"]:
-		_reset()
-		_ship("A", faction, Vector3(-8, 0, 20))
-		_ship("T", "glasswrights")
-		fx.board("A", "T")
-		_check(_rows("board_cutter").size() == 1 and not fx.spr_kinds.has(7),
-			"H4: the %s party cuts a Glasswright hull without grey vent smoke" % faction)
-
-
 func _run() -> void:
 	_check(SH.TICK_EMBER == 38 and SH.TICK_DROPLET == 39, "status sprites use the shared 38 and 39 slots")
 	var vertex := SH.SPRITE.get_slice("void vertex()", 1).get_slice("void fragment()", 0)
@@ -232,7 +170,6 @@ func _run() -> void:
 		"M4: acid droplets use the bio glob's velocity stretch, not spin or fixed bolt stretch")
 	_statuses()
 	_storm()
-	_boarding()
 	stage.free()
 	print("event_layers_2046_check: %d failures" % fails)
 	quit(1 if fails else 0)

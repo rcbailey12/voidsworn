@@ -15,7 +15,7 @@ const Routes := {
 	578: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
 }
 const BATTLE_TYPES := ["battle", "elite"]
-const REWARD_ORDER := ["add", "tow", "mod", "cred", "ransom"]
+const REWARD_ORDER := ["tow", "mod", "cred"]
 const FPS := 30
 
 var main: Node
@@ -331,16 +331,15 @@ func _pick_stop(c, offered: Array, planned: String) -> String:
 
 
 func _campaign_choice(on: Array) -> Array:
-	for name in ["startRun", "pickAspect", "prizeSet", "prizeConfirm", "takeSalvage", "salvageStep", "prizeStep",
+	for name in ["startRun", "pickAspect", "takeSalvage", "salvageStep",
 		"takeBoon", "takeMod", "takeRelic", "takePerk", "rewardNext", "eventChoice", "closeModal"]:
 		var best := []
 		var rank := INF
 		for a in on:
 			if a[0] != name:
 				continue
-			if name != "prizeSet" and name != "takeSalvage":
+			if name != "takeSalvage":
 				return a
-			# Issue 1457: take the prize a player building a fleet for Battle 3 takes: a new ship first (add, then tow),
 			# then a refit, then the money. The old first-listed pick refitted every time and the seed 121 fleet stayed at
 			# three ships against a hulk-carrier and two raiders.
 			var pick := str(a[1])

@@ -143,11 +143,16 @@ func _check_wounds(faction: String) -> void:
 	fx.reduce_flashing = true
 	fx.step(0.1)
 	_check(fx.flash_log.is_empty() and fx.flash_area_log.is_empty(), "persistent plumes never spend a counted flash")
-	fx.death("T", "board")
+	# Death flashes can reuse the pool slot. Track the wound's own source.
+	var source: Node3D = s._damage_emitters[0].light.node
+	fx.death("T", "dark")
 	fx.step(0.1)
-	_check(not s.has_meta("death_hidden") and lamp.visible, "the wound still lights the hull during the death tell")
-	fx.step(0.8)
-	_check(s.has_meta("death_hidden") and not lamp.visible, "the wound light goes out at the break")
+	_check(not s.has_meta("death_hidden") and source.is_visible_in_tree(), "the wound still lights the hull during the death tell")
+	# Break timing varies by hull. Advance to the actual split, including delayed cuts.
+	for tick in 60:
+		fx.step(0.05)
+		if s.has_meta("death_hidden"): break
+	_check(s.has_meta("death_hidden") and (not is_instance_valid(source) or not source.is_visible_in_tree()), "the wound light goes out at the break")
 	await _end()
 
 
@@ -177,8 +182,7 @@ func _check_wing() -> void:
 func _check_hulk(faction: String) -> void:
 	_setup()
 	var s = _ship(faction)
-	# Chorus burnouts still rupture. Boarding is the existing way to leave a cold organic hulk.
-	fx.death("T", "board" if faction == "chorus" else "dark")
+	fx.death("T", "dark")
 	fx.step(0.80)
 	if fx.dstate.wrecks.is_empty():
 		_check(false, faction + " did not leave a hulk")
@@ -322,7 +326,7 @@ func _run() -> void:
 		await _check_wounds(faction)
 	await _check_wing()
 	await _check_pool_reuse()
-	for faction in ["meridian", "eclipse", "chorus", "glasswrights"]:
+	for faction in ["meridian", "eclipse", "glasswrights"]:
 		await _check_hulk(faction)
 	for faction in ["eclipse", "chorus", "glasswrights"]:
 		for calm in [false, true]:

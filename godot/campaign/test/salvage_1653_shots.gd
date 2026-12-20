@@ -49,7 +49,7 @@ func _run() -> void:
 	C.relicStep()
 	var ok1 = await _shot("salvage_1653_01_relics")
 	var acts = []
-	for m in ["locker", "chaser", "spill", "relay"]: C.A(acts, "takeMod", m)
-	C.show_modal("mod", {"opts": ["locker", "chaser", "spill", "relay"]}, acts)
+	for m in ["impact_bracing", "chaser", "spill", "relay"]: C.A(acts, "takeMod", m)
+	C.show_modal("mod", {"opts": ["impact_bracing", "chaser", "spill", "relay"]}, acts)
 	var ok2 = await _shot("salvage_1653_02_refits")
 	PG.finish(0 if ok1 and ok2 else 1)

@@ -283,11 +283,11 @@ func _test_chain_3_chart() -> void:
 
 func _finish_rewards(c) -> void:
 	var guard := 0
-	while c.RUN != null and (c.RUN.get("reward") != null or (c.modal_d is Dictionary and c.modal_d.get("kind") in ["prize", "victory", "salvage", "boon", "mod", "relic", "promotions"])) and guard < 20:
+	while c.RUN != null and (c.RUN.get("reward") != null or (c.modal_d is Dictionary and c.modal_d.get("kind") in ["victory", "salvage", "boon", "mod", "relic", "promotions"])) and guard < 20:
 		guard += 1
 		var acts: Array = c.screen_acts()
 		var picked := false
-		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk", "closeModal"]:
+		for pref in ["takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk", "closeModal"]:
 			for a in acts:
 				if a[0] == pref and int(a[2]) == 1:
 					c.act(str(a[0]), str(a[1]))

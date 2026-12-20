@@ -676,7 +676,7 @@ func _draw_leader(card_r: Rect2, anchor: Vector2, ship_box: Rect2, col: Color) -
 
 # ---------------------------------------------------------------- Stage 1: Hover Readout
 
-const ORDER_VERBS := ["Fire", "Ram", "Board", "Strike", "Guard"]
+const ORDER_VERBS := ["Fire", "Ram", "Strike", "Guard"]
 
 
 func _hover_segments() -> Array[Dictionary]:
@@ -1046,13 +1046,6 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 	var quad := int(pinned_data.get("quad", -1))
 	if quad >= 0 and quad < mini(sh.size(), 4):
 		s += "\n%s shield catches %d." % [QUAD_WORDS[quad], int(sh[quad])]
-	var routed: Array = pinned_data.get("routed", [])
-	if not routed.is_empty():
-		var names := PackedStringArray()
-		for q in routed:
-			if int(q) >= 0 and int(q) < 4:
-				names.append(QUAD_WORDS[int(q)])
-		s += "\nPower routed to: %s." % ", ".join(names)
 	return s
 
 
@@ -1720,10 +1713,9 @@ func _header_tip() -> String:
 	if float(pinned_data.get("shMax", 0)) > 0.0:
 		var sh: Array = pinned_data.get("sh", [0, 0, 0, 0])
 		var words := ["prow", "starboard", "rear", "port"]
-		var routed: Array = pinned_data.get("routed", [])
 		var parts := PackedStringArray()
 		for i in mini(sh.size(), 4):
-			parts.append("%s %d%s" % [words[i], int(sh[i]), " (routed)" if i in routed else ""])
+			parts.append("%s %d" % [words[i], int(sh[i])])
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(pinned_data.get("shp", 0)), int(pinned_data.get("shMax", 0)), ", ".join(parts)]
 	s += "\nArmour cuts hull damage and evasion cuts hit chance."
 	var rtip := str(pinned_data.get("regen_tip", ""))

@@ -21,7 +21,7 @@
 #   R. hand-picked mid-campaign loadouts of four to seven inputs besides the hull, none summing an effect to its FX_CAPS
 #      cap (REGRESSION below)
 #   E. the helpers derive stands on: protocol effects (boon_fx against the BOON_FX table) for every protocol and rarity,
-#      fleetFxList, runFx, coreEatFx, factionOfTpl, wName, nameWeapons, mkWeapon and lockerSpeed
+#      fleetFxList, runFx, coreEatFx, factionOfTpl, wName, nameWeapons, mkWeapon
 # Why not every combination: one value per family alone is 52 x 4 x 17 x 14 x 12 x 24 x 24 x 4 x 188 x 8, about 2 x 10^12
 # ships, before sets of modules, perks, relics and protocols. derive() sums each input's effects and caps the sums, so a
 # divergence comes from one input (A), from two inputs meeting (P, B) or from the caps under load (C); D samples deeper
@@ -511,10 +511,10 @@ func _section_e() -> void:
 		for arc in ["F", "S", "P", "A", "T"]:
 			for i in fxs.size():
 				_helper("helper:mkWeapon:%s:%s:%d" % [w, arc, i], "weapon", R.mkWeapon(w, arc, fxs[i]), C.mkWeapon(w, arc, fxs[i]))
-	for slow in [{}, {"lockerSlow": 1}]:
-		for half in 25:
-			var sp := float(half) * 0.5
-			_helper("helper:lockerSpeed:%s:%s" % [str(sp), str(slow.size())], "speed", R.lockerSpeed(sp, slow), C.lockerSpeed(sp, slow))
+	for tpl in R.HULLS:
+		var hull = R.HULLS[tpl]
+		var unit = R.makeUnit("enemy", tpl)
+		_helper("battle speed:" + tpl, "speed", unit.speed, hull.sp)
 
 
 # ---------------------------------------------------------------- self-test: the sweep must catch planted divergences

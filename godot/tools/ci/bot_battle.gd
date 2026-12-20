@@ -181,7 +181,7 @@ func _unlocked_pick(have_hull: bool) -> Variant:
 	# Use normal rewards to pay for the hull. Scrap a wreck for credits when offered; a protocol offer is always taken (issue 4049 Package 2A cut the decline).
 	for x in acts:
 		if x[0] == "takeSalvage" and str(x[1]).ends_with(":cred"): return x
-	for name in ["prizeConfirm", "rewardNext", "takeBoon", "takeRelic", "leaveYard", "repairStop", "refuseCoreEat"]:
+	for name in ["rewardNext", "takeBoon", "takeRelic", "leaveYard", "repairStop", "refuseCoreEat"]:
 		for x in acts:
 			if x[0] == name: return x
 	return _pick(acts)

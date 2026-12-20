@@ -156,7 +156,7 @@ func _play_rest_meetings() -> int:
 		C = D; n = C.findNode(stop_id)
 		for i in range(30):
 			if C.RUN.get("reward") == null: break
-			var acts: Array = C.screen_acts().filter(func(a): return a[2] == 1 and a[0] in ["prizeConfirm", "takeSalvage", "rewardNext", "takeMod", "takeBoon", "takeRelic", "takePerk"])
+			var acts: Array = C.screen_acts().filter(func(a): return a[2] == 1 and a[0] in ["takeSalvage", "rewardNext", "takeMod", "takeBoon", "takeRelic", "takePerk"])
 			if acts.is_empty(): break
 			var a = acts[0]
 			C.act(a[0], a[1])

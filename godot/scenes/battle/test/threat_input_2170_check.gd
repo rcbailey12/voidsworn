@@ -7,7 +7,6 @@ const Sfx := preload("res://audio/sfx.gd")
 
 class TestBattle extends Battle:
 	var commands := 0
-	var can_board := true
 	var exhausted := false
 	var play_commands := false
 	var run_rules := false
@@ -27,8 +26,7 @@ class TestBattle extends Battle:
 		pass
 
 	func _ui(_id: String) -> Dictionary:
-		return {"orders": {"brace": true}, "ram": {"target": "enemy"},
-			"board": [{"target": "enemy"}] if can_board else []}
+		return {"orders": {"brace": true}, "ram": {"target": "enemy"}}
 
 	func _nothing_left(_id: String) -> bool:
 		return exhausted
@@ -117,7 +115,7 @@ func _free_battle(b: TestBattle) -> void:
 
 
 func _run() -> void:
-	for action: String in ["Q", "E", "Backspace", "G then X", "Enter", "Space", "B", "X", "G", "G out of reach", "confirm", "end", "undo", "auto-end"]:
+	for action: String in ["Q", "E", "Backspace", "retired key then X", "Enter", "Space", "B", "X", "confirm", "end", "undo", "auto-end"]:
 		var b := _battle()
 		if b == null:
 			return
@@ -133,16 +131,13 @@ func _run() -> void:
 			"Q": b._on_key(KEY_Q)
 			"E": b._on_key(KEY_E)
 			"Backspace": b._on_key(KEY_BACKSPACE)
-			"G then X":
+			"retired key then X":
 				b._on_key(KEY_G)
 				b._on_key(KEY_X)
 			"Enter": b._on_key(KEY_ENTER)
 			"Space": b._on_key(KEY_SPACE)
 			"B": b._on_key(KEY_B)
 			"X": b._on_key(KEY_X)
-			"G", "G out of reach":
-				b._on_key(KEY_G)
-				b.can_board = action == "G"
 			"auto-end":
 				b._auto_end(b.sel)
 				await create_timer(0.9).timeout
@@ -153,10 +148,8 @@ func _run() -> void:
 			"Q", "E":
 				var turn := -1 if action == "Q" else 1
 				_check(b.plan != null and int(b.plan["rot"]) == turn, action + " turns once after the worker")
-			"G then X": _check(b.mode == "ram" and b.commands == 0, "G and X replay in order")
+			"retired key then X": _check(b.mode == "ram" and b.commands == 0, "a retired key does not block ram")
 			"X": _check(b.mode == "ram", "X arms ram after the worker")
-			"G": _check(b.mode == "board", "G switches to boarding after the worker")
-			"G out of reach": _check(b.mode == "" and b.commands == 0, "G rechecks the published boarding offer")
 			"Backspace", "undo": _check(b.plan == null and b.commands == 0, action + " steps back after the worker")
 			_:
 				_check(b.commands == 1, action + " sends exactly one command after the worker")

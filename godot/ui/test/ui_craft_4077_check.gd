@@ -241,10 +241,9 @@ func _check_fit_action_rounding() -> void:
 func _check_verbs_help_and_hud_rm() -> void:
 	check(TargetCard.click_phrase("Reopen") == "Click to reopen"
 		and TargetCard.click_phrase("Ram") == "Click to ram"
-		and TargetCard.click_phrase("Board") == "Click to board"
 		and TargetCard.click_phrase("Strike") == "Click to strike"
 		and TargetCard.click_phrase("Guard") == "Click to guard",
-		"TargetCard.click_phrase renders Reopen, Ram, Board, Strike and Guard cleanly")
+		"TargetCard.click_phrase renders Reopen, Ram, Strike and Guard cleanly")
 	var h := HUD.new()
 	root.add_child(h)
 	await _frames(2)
@@ -364,7 +363,7 @@ func _check_campaign_ui_and_debrief() -> void:
 				if lt != "":
 					out.append(lt)
 		return out
-	# 3. Modal verbs: lineagePick & prize
+	# 3. Modal verbs: lineagePick
 	for sc in [1.0, 1.3]:
 		UiScale.set_player(sc)
 		ui._rescale()
@@ -375,20 +374,6 @@ func _check_campaign_ui_and_debrief() -> void:
 		check("RECORD SKILL" in lin_btns and not ("CONFIRM CHOICE" in lin_btns),
 			"lineagePick primary button says RECORD SKILL (%s)" % str(lin_btns))
 		c.newRun("vex", "sunward")
-		var prize := {"tpl": "c_raider", "name": "RVD Plain", "cp": 1, "hpf": 0.7, "wk": ["autocannon"], "ab": null, "regen": 0, "sh": 8}
-		c.RUN["reward"] = {"kind": "elite", "stage": "prize", "prizes": [prize], "prizeSel": ["add"], "wrecks": []}
-		c.resumeReward()
-		ui.render()
-		await _frames(3)
-		var prz_btns: Array = _btn_words.call(ui.modal_box)
-		check("CONFIRM PRIZE" in prz_btns and not ("CONFIRM" in prz_btns),
-			"prize primary button says CONFIRM PRIZE (%s)" % str(prz_btns))
-		c.close_modal()
-		c.RUN["reward"] = {"kind": "elite", "stage": "prize", "prizes": [prize, prize.duplicate()], "prizeSel": ["add", "add"], "wrecks": []}
-		c.resumeReward()
-		ui.render()
-		await _frames(3)
-		check("CONFIRM PRIZES" in _btn_words.call(ui.modal_box), "multiple prizes get a plural verb")
 		c.close_modal()
 	# 4. Debrief bench cards use T3 recess and clickable portraits have pointing hand cursor
 	for sc in [1.0, 1.3]:
@@ -567,41 +552,32 @@ func _check_live() -> void:
 
 	# Issue 4128 FSM isolation: entering targeting mode (board / nova / blink) clears underlying plan/aim cleanly.
 	offers = b._ui(sid)
-	var old_board = offers.get("board", [])
-	offers.board = [{"target": foe_id, "loss": 1, "chance": 75, "kill": 2, "capture": true}]
-	for special in ["board", "nova", "blink"]:
+	for special in ["nova", "blink"]:
 		_click_hex(b, fq, fr)
 		await _wait_idle(b, 5000)
 		_point_at(b._ship_screen_pos(foe_id))
-		if special == "board":
-			b._on_key(KEY_G)
-		else:
-			b._enter_targeting_mode(special)
-			b._refresh_ui()
-		var expected := "Board" if special == "board" else ""
+		b._enter_targeting_mode(special)
+		b._refresh_ui()
+		var expected := ""
 		check(b.hud.target_card.hover_data.get("verb", "") == expected and b._click_verb(sid) == ""
 			and b.aims.is_empty() and b.target == "" and b._pinned_uid == "",
 			"live: " + special + " clears underlying aim/pin and rejects ineligible targets")
-		_check_cancel(b, {"board": "Cancel boarding", "nova": "Cancel shell", "blink": "Cancel jump"}[special])
+		_check_cancel(b, {"nova": "Cancel shell", "blink": "Cancel jump"}[special])
 		b._on_action("confirm", foe_id)
 		b._on_key(KEY_ENTER)
-		if special == "board":
-			b._on_key(KEY_G)
-			check(b.mode == "" and card.hover_data.get("verb") == "Aim", "live: leaving boarding returns cleanly to IDLE Aim under a still pointer")
-			b._on_key(KEY_G)
+		if special == "nova":
 			b.hud.toggle_legend()
 			b._on_key(KEY_ESCAPE)
-			check(not b.hud.legend_open and b.mode == "board", "live: Esc closes the legend before cancelling boarding")
+			check(not b.hud.legend_open and b.mode == "nova", "live: Esc closes the legend before cancelling Nova")
 			b.hud.toggle_legend()
 			_click_cancel(b)
-			check(b.mode == "" and b.hud.legend_open, "live: Cancel boarding leaves the terrain legend open")
+			check(b.mode == "" and b.hud.legend_open, "live: Cancel Nova leaves the terrain legend open")
 			b._on_key(KEY_ESCAPE)
 			check(not card.hover_pill.visible, "live: cancelling from the deck leaves the hover pill hidden")
 		else:
 			b._on_action("cancel", null)
 		check(b.mode == "" and b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,
 			"live: " + special + " blocks stale Fire and Enter, then Cancel returns cleanly to IDLE")
-	offers.board = old_board
 
 	# c. A picked wing: entering wing targeting clears underlying plan/aim cleanly; Esc closes Log first, then cancels wing.
 	_click_hex(b, fq, fr)

@@ -14,7 +14,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #     They carry a few authored points (on the surface by construction) and lack others, so every fallback runs.
 # What is walked per hull: every authored point; the gun muzzles for every slot, weapon and 16 target directions (and
 # the station rays they fall back to); wing launches; the core; breach anchors and surface samples; every movement jet
-# ShipView fires (render/ship_view.gd jet_aims) and the hit-reaction corner jets (fx_ship.gd _rcs); boarding origins.
+# ShipView fires (render/ship_view.gd jet_aims) and the hit-reaction corner jets (fx_ship.gd _rcs).
 # A turret's muzzle (issue 560) is turned back by its turret's yaw before it is measured, since the triangles are the ship at
 # rest; render/test/turret_check.gd proves the turned muzzle sits on the turned barrel.
 # Behaviour proofs on the stand-ins: an authored muzzle wins over the ray; more shots than points cycle the points; a ray
@@ -268,11 +268,10 @@ func _walk(id: String, s, real: bool) -> Dictionary:
 							put.call("gun (turret, turned back to rest)", mr, float(_radius_at(h, mr)))
 						else:
 							put.call("gun", m, float(_radius_at(h, m)))
-	# wing launches, the core, wounds, boarding
+	# wing launches, the core, wounds
 	for t in dirs:
 		for i in 3:
 			put.call("bay", h.bay(i, t))
-		put.call("board", h.board_origin(t))
 	var cp: Dictionary = h.core_point()
 	if not cp.is_empty():
 		check(h.box.grow(tol).has_point(cp["p"]), "%s core %s is outside the hull's box" % [h.code, str(cp["p"])])
@@ -470,7 +469,7 @@ func _stand_ins() -> void:
 	# 3. a hull with no plating at all (no triangles): every request is skipped and counted, none is placed on its box
 	var empty := _stand("ST_empty", Vector3(0, 0, 80), [])
 	var E = _add("empty", empty, "Cruiser")
-	var asks: Array = [E.hull.bay(0, Vector3(40, 0, 0)), E.hull.core_point(), E.hull.board_origin(Vector3(0, 0, 40)),
+	var asks: Array = [E.hull.bay(0, Vector3(40, 0, 0)), E.hull.core_point(),
 		E.hull.jet(Vector3(5, 0, 2), Vector3(5, 0, 0), Vector3(0, 0, 1)), E.hull.surface_sample(1, 0.0)]
 	asks.append_array(E.hull.guns(0, "hbattery", Vector3(0, 0, 40), 3))
 	var placed := 0

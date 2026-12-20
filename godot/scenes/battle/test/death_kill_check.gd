@@ -87,7 +87,7 @@ func _run() -> void:
 	for weapon in ["autocannon", "lance", "torp", ""]:
 		await _case(api, weapon)
 	await _case(api, "guns", true)
-	for kind in ["standalone", "shield break", "ram", "scuttle", "tidal"]:
+	for kind in ["standalone", "shield break", "ram", "tidal"]:
 		await _special_case(api, kind)
 	await _shield_short(api, 1)
 	await _shield_short(api, 10)
@@ -306,8 +306,6 @@ func _special_case(api: API, kind: String) -> void:
 			attacker["fx"]["ramSplash"] = 1.0
 			splash.merge({"q": 5, "r": 7, "hp": 1, "size": 0.55}, true)
 			ids.append(xid)
-		"scuttle":
-			victim.merge({"q": 3, "crew": 1, "flagship": true, "boss": false}, true)
 		"tidal":
 			r.B["well"] = {"q": victim["q"], "r": victim["r"]}
 	var before := api.view()
@@ -319,15 +317,13 @@ func _special_case(api: API, kind: String) -> void:
 		"ram":
 			_check(r.ramUnit(attacker), "ram: rules ram completed")
 			_check(attacker["dead"] and splash["dead"], "ram: recoil and quiet-hit splash both killed")
-		"scuttle":
-			_check(r.boardUnit(attacker, victim), "scuttle: boarding completed")
 		"tidal":
 			_check(r.wellTick(victim, []) == "dead", "tidal: well killed the target")
 			r.flush_deferred()
 	_check(victim["dead"], kind + ": real rules resolution killed the target")
 	var events: Array = []
 	for event in api.take_events():
-		if event["t"] in ["ram", "board", "tick", "hit", "death", "shield_down", "section_down"]:
+		if event["t"] in ["ram", "tick", "hit", "death", "shield_down", "section_down"]:
 			if event.get("target", event.get("unit")) in ids:
 				events.append(event)
 	var battle := _battle(api, before, ids)
@@ -351,8 +347,6 @@ func _special_case(api: API, kind: String) -> void:
 			_check_point(_check_kill(ship, "ram target", "ram", "", sid), fx.contacts.front() if not fx.contacts.is_empty() else null, "ram target")
 			_check_point(_check_kill(rammer, "ram recoil", "ram", "", tid), rammer.hull.bow, "ram recoil")
 			_check_point(_check_kill(splash_ship, "quiet hit", "blast", "", sid), fx.standalone_contacts.get(xid), "quiet hit")
-		"scuttle":
-			_check(_check_kill(ship, kind, "board", "", sid).get("contact") == null, "scuttle: no weapon hit point")
 		"tidal":
 			_check(_check_kill(ship, kind, "tidal", "", null).get("contact") == null, "tidal: no weapon hit point")
 	battle.queue_free()

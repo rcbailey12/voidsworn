@@ -12,7 +12,7 @@ extends RefCounted
 #                                     methodical, ravenous; four per faction; `personality` is read too, as a fallback)
 #   beat                             (R42, stream B: how you beat him last time, a HUNTER_BEAT_WORD key; `last_beat` too)
 #   epithet                          (R42, stream B: the name his scars earned him; part of his full name)
-# How you beat him maps onto the memory lines lance, torp, sq, ram, board, battery, evasive (broad to battery, ion to
+# How you beat him maps onto the memory lines lance, torp, sq, ram, battery, evasive (broad to battery, ion to
 # lance, evaded to evasive); with no `beat`, it is read from adapt and seen.
 
 const Tokens := preload("res://story/tokens.gd")
@@ -21,7 +21,7 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: saved memory
 var D: Dictionary = {}
 
 const ADAPT_TO_MEMORY := {"shields": "lance", "pd": "torp", "armor": "ram", "evasion": "battery", "aim": "evasive"}
-const SEEN_TO_MEMORY := {"lance": "lance", "ion": "lance", "torp": "torp", "sq": "sq", "ram": "ram", "board": "board", "battery": "battery", "broad": "battery", "evaded": "evasive"}
+const SEEN_TO_MEMORY := {"lance": "lance", "ion": "lance", "torp": "torp", "sq": "sq", "ram": "ram", "battery": "battery", "broad": "battery", "evaded": "evasive"}
 const TIMES := ["never", "once", "twice", "three times", "four times", "five times"]
 
 

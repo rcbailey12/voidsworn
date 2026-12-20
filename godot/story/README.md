@@ -107,13 +107,13 @@ if ResourceLoader.exists("res://story/story.gd"):
 
 ## What is recorded
 
-Per battle, from the rules' own `B` after `finish_battle` (no new rules fields): enemy ships destroyed, your ships lost (squadrons and captured prizes not counted), and `B.usage` (guns fired by kind and arc, aimed shots, rams, boardings, captures, orders, abilities, Commands).
+Per battle, from the rules' own `B` after `finish_battle` (no new rules fields): enemy ships destroyed, your ships lost (squadrons not counted), and `B.usage` (guns fired by kind and arc, aimed shots, rams, orders, abilities, Commands).
 
 Per run, at the end screen: the title earned, the run's line in the history, the admiral's record (runs, wins, best sector, battles, kills, losses, titles, flagship names) and the totals.
 
-**Titles** (`data/titles.json`, rules in plain words in each row): brawler (rams and boardings), prize taker (captures), lancer (lance and null share; the rules id is still `gauss`), torpedoer, carrier, broadside (port and starboard share), gunline (battery share), marksman (aimed shots), anvil (braces), unscarred (battles with no loss), butcher (kills per battle), tactician (abilities per battle). A run needs 3 battles. The strongest score wins; otherwise the fallback (the Steadfast).
+**Titles** (`data/titles.json`, rules in plain words in each row): brawler (four rams), lancer (lance and null share; the rules id is still `gauss`), torpedoer, carrier, broadside (port and starboard share), gunline (battery share), marksman (aimed shots), anvil (braces), unscarred (battles with no loss), butcher (kills per battle), tactician (abilities per battle). A run needs 3 battles. The strongest score wins; otherwise the fallback (the Steadfast).
 
-**Medals** (`data/medals.json`): First Blood, Flagship Breaker, Lightning Strike, Last Stand, Unbroken, Prize Master, Hunter Slain, Victor, Against the Odds, Centurion, Long Service, Six Banners.
+**Medals** (`data/medals.json`): First Blood, Flagship Breaker, Lightning Strike, Last Stand, Unbroken, Hunter Slain, Victor, Against the Odds, Centurion, Long Service, Six Banners.
 
 ## Story arcs
 

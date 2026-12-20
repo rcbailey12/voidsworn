@@ -47,7 +47,9 @@ func _init() -> void:
 		["1: a mid-section loss inside a volley sends one break, not two", c_mid_volley],
 		["1: an ion pulse that empties the pool sends the break", c_ionpulse],
 		["1: a nova that empties the pool sends the break", c_nova],
-		["2: a ram spends the shield through the shared spend (routing loss)", c_ram_route],
+		["ram spends exactly the forecast soak", c_ram_soak],
+		["Brace keeps point defense active", c_brace_pd],
+		["Self-Sealing Prow never revives a fatal ram", c_ram_heal],
 		["2: a ram that empties the pool sends the break and the readout", c_ram_break],
 		["3: braced counter-fire sends a hit", c_riposte],
 		["3: the ram shockwave sends a hit", c_ram_splash],
@@ -113,23 +115,50 @@ func c_nova() -> Array:
 	var ok: bool = R.useAbility(u, {"hex": {"q": 10, "r": 5}})
 	return [ok and float(t["shp"]) == 0.0 and evs("shield_down", t["id"]).size() == 1, "used " + str(ok) + ", shp " + str(t["shp"]) + ", breaks " + str(evs("shield_down", t["id"]).size())]
 
-func _ram_setup(shp: float, routed: bool) -> Array:
+func c_brace_pd() -> Array:
+	fresh(["warden", "penitent"], "meridian", ["h_picket"])
+	var d = P[0]
+	d.braced = true
+	P[1].r = d.r + 1
+	E[0].q = d.q + 2
+	for target in P:
+		d.intercepts = 1
+		var shots := [true]
+		R.rocketDefense({"rockets": 1}, target, shots, {}, 2.0)
+		if shots[0] or d.intercepts != 0: return [false, "failed interception"]
+	return [not R.canFire(d, d.weapons[0], E[0]), "no ordinary attacks"]
+
+func c_ram_heal() -> Array:
+	for fatal in [false, true]:
+		var pair = _ram_setup(0)
+		var u = pair[0]
+		u.pflag = true
+		R.RUN.lineage = {"capstone": 1, "mastery": 3}
+		B.tree = [{"k":"warlordRun", "key":"grax:cap:1"}]
+		u.hp = 1 if fatal else 80
+		var before = u.hp
+		var recoil = R.ramRunEstimate(u, R.ramInfo(u)).recoil
+		if not R.ramUnit(u): return [false, "ram rejected"]
+		if fatal and not R.jt(u.get("dead")): return [false, "fatal recoil"]
+		if not fatal and u.hp != before - recoil + roundi(u.maxHp * 0.1): return [false, "surviving recoil"]
+	return [true, "ram heal"]
+
+func _ram_setup(shp: float) -> Array:
 	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; u["mp"] = 4; u["turnsLeft"] = 2; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	t["hp"] = 99999; t["maxHp"] = 99999
-	t["shp"] = shp; t["route"] = [0, 0, 0, 0]
+	t["shp"] = shp
 	var qd = R.shieldQuad(t, u)
-	if routed: t["route"][qd] = 1
 	R.syncShields(t); R.events.clear()
 	return [u, t, qd]
-func c_ram_route() -> Array:
-	var s = _ram_setup(200, true); var u = s[0]; var t = s[1]
+func c_ram_soak() -> Array:
+	var s = _ram_setup(200); var u = s[0]; var t = s[1]
 	var info = R.ramInfo(u); var e = R.ramEstimate(u, t, info.path.size())
-	var want: float = max(0.0, 200.0 - float(e.soak) * 1.5 * (1.0 + float(R.TB.SHIELD_ROUTE_LOSS)))
+	var want: float = max(0.0, 200.0 - float(e.soak))
 	R.ramUnit(u)
 	return [float(e.soak) > 0 and absf(float(t["shp"]) - want) < 1e-9, "soak " + str(e.soak) + ", shp " + str(t["shp"]) + ", want " + str(want)]
 func c_ram_break() -> Array:
-	var s = _ram_setup(3, false); var u = s[0]; var t = s[1]
+	var s = _ram_setup(3); var u = s[0]; var t = s[1]
 	R.ramUnit(u)
 	var rams := evs("ram", u["id"]); var sh = rams[0].get("sh") if rams.size() > 0 else null
 	var zero: bool = sh is Array and (sh as Array).size() == 4 and (sh as Array).all(func(x): return float(x) == 0.0)
@@ -146,7 +175,7 @@ func c_riposte() -> Array:
 		if str(e["target"]) == str(a["id"]): hits.append(e)
 	return [hits.size() == 1 and int(hits[0]["hull"]) == 18 and hits[0].get("float") == false and a["hp"] == hp0 - 18, "hits on the shooter " + str(hits) + ", hp " + str(hp0) + " to " + str(a["hp"])]
 func c_ram_splash() -> Array:
-	var s = _ram_setup(0, false); var u = s[0]; var t = s[1]
+	var s = _ram_setup(0); var u = s[0]; var t = s[1]
 	var x = E[1] if E.size() > 1 else null
 	if x == null:
 		return [false, "need a second enemy"]

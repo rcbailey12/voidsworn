@@ -185,7 +185,7 @@ function validate(table, ctx) {
       if (wp.kind !== ctx.W[id].k) err('weapon_kind', 'weapon ' + id + ': kind ' + wp.kind + ', rules say ' + ctx.W[id].k);
       const rc = traitsFor(id, ctx).map(tr => rulesCause(id, ctx.W[id], tr));
       for (const r of new Set(rc)) if (r !== wp.cause) err('weapon_cause', 'weapon ' + id + ': cause ' + wp.cause + ', rules give ' + r);
-      if ((ctx.W[id].k === 'battery' && rc.includes('blast')) !== !!wp.dark_roll) err('weapon_dark_roll', 'weapon ' + id + ': dark_roll must be ' + !wp.dark_roll);
+      if ('dark_roll' in wp) err('weapon_dark_roll', 'weapon ' + id + ': retired dark roll');
     } else if (id in (table.view_causes || {}) && table.view_causes[id] !== wp.cause) err('weapon_cause', 'view cause ' + id + ' disagrees with its weapon entry');
   }
 
@@ -219,7 +219,7 @@ function validate(table, ctx) {
   const seen = new Set();
   const allRooms = [...roomKinds].map((kind, i) => ({ id: 'room' + i, kind, opening: true }));
   for (const weapon of Object.keys(table.weapons)) for (const size of Object.keys(table.sizes)) for (const faction of Object.keys(table.factions)) {
-    const causes = [null, ...(table.weapons[weapon].dark_roll ? ['dark'] : [])];
+    const causes = [null];
     for (const cause of causes) for (const rooms of [undefined, allRooms]) {
       const r = resolve(table, ctx, { weapon, cls: size, faction, cause, rooms });
       const F = table.factions[faction], never = new Set([...F.never, ...table.causes[r.cause].never]);

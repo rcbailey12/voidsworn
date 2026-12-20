@@ -158,7 +158,6 @@ func _shots_pick(kind: String, acts: Array, seen: Dictionary):
 			var lose = int(C.RUN["sector"]) >= 3 and C.RUN["fleet"].size() > 0 and seen.has("sector")
 			return has.call("battle", "loss" if lose else "win")
 		"retreat": return has.call("c3retreatNo")
-		"prize": return has.call("prizeConfirm")
 	return acts[0] if acts.size() > 0 else null
 
 # Whole runs through the screens with the parity bot (the UI renders every step), for script errors and dead ends.
@@ -194,7 +193,7 @@ func _bot(runs: int) -> void:
 # win, the same path the parity bot takes) and answers each dialog with its own buttons. Nothing types a page state.
 # The driver prefers stops of a kind it has not pictured yet, so one seeded run shows every page. Files (<dir>/<name>.png):
 #   01_map (the campaign map as the player sees it), 01b_map_hover, 01c_side_panel (crop), 02_intro, 03_map_elite_card,
-#   04_map_boss_card, 05_battle_retreat, 06_reward_victory, 07_reward_<boon|mod|relic|prize|salvage>, 08_shipyard,
+#   04_map_boss_card, 05_battle_retreat, 06_reward_victory, 07_reward_<boon|mod|relic|salvage>, 08_shipyard,
 #   09_fleet, 10_event, 11_event_result, 12_drydock, 13_promote, 14_sector (with the Hunter adaptation when one is told),
 #   15_map_sector2. reached.txt lists what was reached, and what was not (a page this seed's run never offers).
 var _ro_dir := ""
@@ -276,7 +275,7 @@ func _rollout(dir: String) -> void:
 		get_viewport().warp_mouse(m._screen(m._nodes[tgt]["pos"])); await _frames(3); m._set_hot(tgt); await _frames(6)
 		await _ro_shot("01b_map_hover"); m._set_hot("")
 	var steps = 0
-	var names = {"victory": "06_reward_victory", "boon": "07_reward_boon", "mod": "07_reward_mod", "relic": "07_reward_relic", "prize": "07_reward_prize",
+	var names = {"victory": "06_reward_victory", "boon": "07_reward_boon", "mod": "07_reward_mod", "relic": "07_reward_relic",
 		"salvage": "07_reward_salvage", "shipyard": "08_shipyard", "fleet": "09_fleet", "event": "10_event", "event_result": "11_event_result",
 		"drydock": "12_drydock", "promote": "13_promote", "sector": "14_sector", "retreat": "05_battle_retreat"}
 	while not C.ended and steps < 900:
@@ -398,7 +397,6 @@ func _ro_pick(kind: String, acts: Array):
 			if not _ro_seen.has("retreat") and _ro_has(acts, "c3retreat") != null: return _ro_has(acts, "c3retreat")
 			return _ro_has(acts, "battle", "win")
 		"retreat": return _ro_has(acts, "c3retreatNo")
-		"prize": return _ro_has(acts, "prizeConfirm")
 		"boon":
 			var t = _ro_has(acts, "takeBoon"); return t if t != null else acts[0]
 		"sell", "abandon": return _ro_has(acts, "closeModal")

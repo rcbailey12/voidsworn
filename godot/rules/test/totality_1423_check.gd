@@ -24,7 +24,7 @@ func _init() -> void:
 		_check(rules.TB.FACTIONS[ECLIPSE].roster.has(ID) and campaign.TB.FACTIONS[ECLIPSE].roster.has(ID),
 			"the authored rosters keep Totality for release")
 		_check(hull.cls == "Battleship" and hull.fac == ECLIPSE and hull.size == 1.0, "Eclipse battleship class and size")
-		_check(hull.cp == 6 and hull.hp == 260 and hull.ar == 0.35 and hull.sp == 2, "command, hull, armour and speed")
+		_check(hull.cp == 6 and hull.hp == 260 and hull.ar == 0.35 and hull.sp == 3, "command, hull, armour and speed")
 		_check(hull.sh == 0 and hull.rg == 0 and hull.ev == 0 and hull.tn == 1, "no shields or evasion, one turn")
 		_check(hull.w == LOADOUT and hull.ab == "reclaim" and hull.regen == 5 and hull.reanimate, "guns, Repair swarm and Archive restore")
 		_check(hull.slots == 3 and not hull.get("boss", false), "three refit slots and no boss flag")

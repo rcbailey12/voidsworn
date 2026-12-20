@@ -477,9 +477,7 @@ static func dstyle(src) -> Dictionary:
 			return _faction_style(src).merged({"style": "melt", "smoke": 0.0}, true)
 		return MELT_STYLE
 	var style := _faction_style(src)
-	# The player default, small wing pop and cold boarding hulk retain the old picture.
-	if style.get("style") == "rupture" and (not RUPTURE.enabled() or ("squadron" in src and src.squadron)
-			or src.get_meta("death_cause", "") == "board"):
+	if style.get("style") == "rupture" and (not RUPTURE.enabled() or ("squadron" in src and src.squadron)):
 		return {}
 	return style
 
@@ -9035,7 +9033,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		return _wing_death(fx, s)
 	# a metal acid kill's break and cook-off spark in its faction's colours (Neon on PR 1646); a Chorus acid kill stays green
 	var tint := dcol(s, "spark", FLOOK_W.core(s.faction)) if cause != "melt" else (boom_col(s, "spark", FLOOK_W.core(s.faction)) if melting(s) else FLOOK_W.core(s.faction))
-	if _glass_shard_death(s) and cause not in ["dark", "hulk", "board"]:
+	if _glass_shard_death(s) and cause not in ["dark", "hulk"]:
 		var glass_origin := _glass_tell_origin(fx, s)
 		if glass_origin.is_finite(): s.set_meta("glass_tell_origin", glass_origin)
 	_power_down(fx, s)
@@ -9055,9 +9053,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		# The tell starts inside the ship: the drive flares about a third brighter for two frames, then goes black.
 		s._eng_cur = maxf(s._eng_cur, 1.0) * 1.33
 		s.set_meta("death_flare_until", T + 2.0 / 60.0)
-	if (s.faction == "chorus" or not wet.is_empty()) and cause != "board":
-		# The skin ruptures under pressure and spills real hull fragments and spores. (issue 1586: a boarding scuttle
-		# leaves a dead hulk instead, as for every faction: Codex review of PR 1666)
+	if (s.faction == "chorus" or not wet.is_empty()):
 		s.set_meta("death_organic", true)
 		s.set_meta("death_hulk", false)
 		s.set_meta("death_spore_next", T)
@@ -9083,8 +9079,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		BEATS.cause_cues(fx, s, cause, T, otl.cut)
 		return otl.end
 	# Explicit burn-outs retain their cold hulk. Ordinary kills always break up.
-	# issue 1586: a scuttled hull (boarding, the battle's view cause "board") also stays a dark hulk, never a reactor blast
-	var hulk := cause == "dark" or cause == "hulk" or cause == "board"
+	var hulk := cause == "dark" or cause == "hulk"
 	s.set_meta("death_hulk", hulk)
 	if hulk:
 		s.set_meta("death_split", T + 0.72)

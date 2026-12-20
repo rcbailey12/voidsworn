@@ -196,7 +196,7 @@ func _card(returns := true, sure := false) -> Dictionary:
 	var hit_b := 100 if sure else 68
 	var d := {"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "cls": "Raider", "code": "C13s_23", "hunter": false,
 		"hp": 26.0, "maxHp": 26.0, "sh": [9, 4, 2, 4], "shp": 9.0, "shMax": 9.0, "arm": 20, "ev": 10, "sections": _secs(),
-		"damage_summary": "", "called": {}, "quad": 0, "routed": [],
+		"damage_summary": "", "called": {}, "quad": 0,
 		"weapon_odds": [
 			{"i": 0, "name": "Oath lance", "arc": "F", "ready_fire": true, "hit": hit_a, "dmg": 14, "shots": 1, "dmg_mult": 14,
 				"why": "", "armed": false, "best": true, "sh_take": 6.0, "hl_take": 8.0 if not sure else 18.0,

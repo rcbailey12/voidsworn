@@ -15,7 +15,7 @@ extends SceneTree
 const API := preload("res://rules/battle_api.gd")
 const HudModel := preload("res://ui/battle/hud_model.gd")
 const ShipSections := preload("res://ui/battle/ship_section_state.gd")
-const BATTLE_CALLS := ["class_label", "target_defenses", "routed_sides", "battle_info", "hunter_info", "best_hit", "no_shot_tag",
+const BATTLE_CALLS := ["class_label", "target_defenses", "battle_info", "hunter_info", "best_hit", "no_shot_tag",
 	"hover_info", "ship_card_info", "target_info", "called_info"]
 const SCENARIOS := ["s1", "s2", "s3", "s5", "s8", "s10", "s12", "s17", "s23", "s29", "s33", "s40"]
 
@@ -137,8 +137,6 @@ func _blocks() -> void:
 	check(burn == "On fire: 9 hull damage each turn for 1 turn.",
 		"Fire shows boosted damage and remaining turns: " + burn)
 	me.st = saved_status
-	check(HudModel.routed_sides({"route": [0, 1, null, 2], "shMax": 10, "shp": 5}) == [1, 3], "routed_sides lists the powered sides")
-	check(HudModel.routed_sides({"route": [1, 1, 1, 1], "shMax": 10, "shp": 0.5}).is_empty() and HudModel.routed_sides({"shMax": 10, "shp": 5}).is_empty(), "no routed side under a 1 point pool or without a route")
 	var parts: Array[Dictionary] = [{"label": "Prow", "lost": true}, {"cell": "MID", "fraction": 0.5, "hp": 10.4, "max": 20}, {"label": "eng", "fraction": 1.0}]
 	check(HudModel.section_damage_summary(parts) == "PROW BROKEN · MID 10/20", "section_damage_summary: " + HudModel.section_damage_summary(parts))
 	check(HudModel.best_hit([0, 1], {0: {"hit": 40}, 1: {"hit": 65}}) == 65 and HudModel.best_hit([], {}) == -1 and HudModel.best_hit([2], {0: {"hit": 40}}) == -1, "best_hit takes the best shown gun, -1 for none")

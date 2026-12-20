@@ -8,7 +8,7 @@ extends RefCounted
 ## Returns an ordered Dictionary of enemy IDs to lists of {id, reason, likelihood}.
 ## The next enemy batch comes first. Likelihood is an ordinal rank for this position.
 ## The forecast uses current readiness and projects movement, before actions such
-## as round-start effects, abilities, boarding, interception or later shots.
+## as round-start effects, abilities, interception or later shots.
 
 const Rules := preload("res://rules/rules.gd")
 

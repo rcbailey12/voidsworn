@@ -352,7 +352,7 @@ func _id_only() -> void:
 
 func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	_mode(mode, "low" if cls == "Frigate" else "high")
-	var organic := mode == "all" and cause != "board"
+	var organic := mode == "all"
 	if organic:
 		hull_paint = StandardMaterial3D.new()
 		hull_paint.albedo_color = Color(0.45, 0.25, 0.14)
@@ -440,13 +440,9 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 			_check(not settled.has("stage2_ichor") and settled.get("chitin_strut", 0) >= 2,
 				cls + " Stage 2 ichor vents fade by settle and chitin stays on the wreck")
 	else:
-		if cause != "board":
-			_check(saw.has("stage2_rupture") and saw.has("stage2_ichor") and not saw.has("scute"),
-				"%s %s uses Stage 2 Chorus rupture and ichor without legacy organic globs" % [mode, cls])
-			_check(not fx.spr_kinds.has(15), mode + " emits no legacy _organic_spill globs")
-		else:
-			_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
-			_check(target.get_meta("death_hulk", false), "boarding still leaves a cold hulk")
+		_check(saw.has("stage2_rupture") and saw.has("stage2_ichor") and not saw.has("scute"),
+			"%s %s uses Stage 2 Chorus rupture and ichor without legacy organic globs" % [mode, cls])
+		_check(not fx.spr_kinds.has(15), mode + " emits no legacy _organic_spill globs")
 	await _close()
 
 
@@ -561,7 +557,6 @@ func _run() -> void:
 	await _kill("Frigate", "blast", 0.35)
 	await _kill("Cruiser", "melt", 1.38)
 	await _kill("Bio-titan", "blast", 2.0)
-	await _kill("Cruiser", "board", 0.72)
 	await _kill("Cruiser", "blast", 1.38, "off")
 	await _kill("Cruiser", "blast", 1.38, "sparks")
 	print("CHORUS_RUPTURE failures=", failures)

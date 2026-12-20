@@ -402,19 +402,19 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	if found.is_empty(): return null
 	var off = found[2] == 0
 	var b = ChoiceScript.new(); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var screen := "Prizes" if act == "prizeSet" else "Modals"
+	var screen := "Modals"
 	var role := "tab_active" if sel and not off else ("primary" if accent != null and not off else "secondary")
-	var pad_x := 14.0 if screen == "Prizes" else (-1.0 if role == "primary" else 18.0)
-	var pad_y := 9.0 if screen == "Prizes" else 12.0
+	var pad_x := -1.0 if role == "primary" else 18.0
+	var pad_y := 12.0
 	var cb := UiF2.button_boxes(role, k, pad_x, pad_y)
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
 	if act == "takeBoon" and not off:
 		b.sb_selected = UiF2.button_boxes("tab_active", k, pad_x, pad_y)["normal"]
 	b.ring = GS.focus_ring(k)
 	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v = vbox(3 if screen == "Prizes" else 6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var v = vbox(6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, GS.medium(), "hint"))
-	var title_col := BONE3 if off else (UiF2.TEXT_BRIGHT if screen != "Prizes" else BONE)
+	var title_col := BONE3 if off else UiF2.TEXT_BRIGHT
 	v.add_child(_plain(title, screen, "choice", title_col, font_semi))
 	if not chips.is_empty():
 		var chip_row := flow(6)
@@ -432,7 +432,7 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 		v.add_child(_plain(small, screen, "detail", detail_col, null, "body"))
 		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", BONE, GS.medium(), "body"))
 	elif small != "":
-		var c_role := ("reason" if off else "quote") if screen == "Prizes" else "consequence"
+		var c_role := "consequence"
 		if screen == "Modals":
 			for block in Kit.text_blocks(small, Kit.text_cap(screen, c_role)[0]):
 				var cl := _plain(block, screen, c_role, detail_col, null, "hint")
@@ -3215,11 +3215,11 @@ const HELP := [
 	["Shields and flanking", "Each shielded ship shares one shield pool across four quadrants (fore catches the highest share, aft the least). Repeated hits on one side route extra power at a drain penalty, and once the pool empties, shields drop everywhere at once. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
 	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
-	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
+	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Point defense stays active while braced. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Click a blue hex to plan a move, Q/E to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. Enter plays the whole plan even with the card closed."],
-	["", "Space ends the ship (the whole turn in Classic). Tab picks the next ship, 1 to 6 arm one gun, B braces and V shows firing arcs. C opens Command, H uses an ability, X arms a ram and G picks a boarding target. Backspace undoes the last step or, with no plan, the last move before firing."],
+	["", "Space ends the ship (the whole turn in Classic). Tab picks the next ship, 1 to 6 arm one gun, B braces and V shows firing arcs. C opens Command, H uses an ability, X arms a ram. Backspace undoes the last step or, with no plan, the last move before firing."],
 	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog and 1 to 9 pick its choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
@@ -3714,7 +3714,6 @@ func _modal(md: Dictionary) -> void:
 	var view_size := get_viewport().get_visible_rect().size
 	var width := minf(1040.0 if report else (660.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
-		# Taking a prize can fill the room a tow had when the battle ended.
 		for i in range(d["wrecks"].size()):
 			var wreck = d["wrecks"][i]
 			if C.jt(wreck["yield"].get("tow")) and C.wreck_tow_over_cap(wreck):
@@ -3733,7 +3732,7 @@ func _modal(md: Dictionary) -> void:
 	var v = vbox(12 if narrative_modal else 8); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); stack.add_child(sc); cc.add_child(box)
 	sc.custom_minimum_size.x = px(width)
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
-	var screen := "Sector intro" if md["kind"] in ["intro", "sector"] else ("Prizes" if md["kind"] == "prize" else "Modals")
+	var screen := "Sector intro" if md["kind"] in ["intro", "sector"] else "Modals"
 	var h2 = func(t: String): v.add_child(_plain(t.to_upper(), screen, "title", BONE, font_goth, "display"))
 	var p = func(t: String, col: Color = BONE): Kit.append_text(v, t, screen, "story" if md["kind"] == "event" else "body", k, col)
 	var R = C.RUN
@@ -4027,52 +4026,6 @@ func _modal(md: Dictionary) -> void:
 					if rw.get("k") == "boon" and C.PATRONS.has(rw.get("p")): next = str(C.PATRONS[rw["p"]]["short"]) + " offers a protocol"
 					elif rw.get("k") == "mod": next = "Choose a refit"
 				v.add_child(foot([fin(next, "rewardNext" if victory else "closeModal", "", acts)]))
-		"prize":
-			var rows = d["rows"]; var n = rows.size(); var is_ch: bool = R.get("fac") == "chorus"
-			h2.call("Prize ship" + ("s" if n > 1 else ""))
-			p.call(("Your boarders took " + ((str(n) + " enemy hulls") if n > 1 else "an enemy hull") + ". Harvest each for parts and biomass, then confirm once.") if is_ch else ("Your boarders took " + ((str(n) + " enemy ships") if n > 1 else "an enemy ship") + ". Keep, strip or sell back each one, then confirm once."), BONE3)
-			var cpAfter = C.fleetCP(); var cred = 0.0; var refits = 0; var joins = 0
-			for r in rows:
-				if r["k"] == "add": cpAfter += float(C.or_(r["p"].get("cp"), 1)); joins += 1
-				if r["k"] == "ransom" and not is_ch: cred += float(r["o"]["ransom"])
-				if r["k"] == "strip":
-					cred += float(r["o"]["strip"]["cred"])
-					if C.jt(r["o"]["strip"]["mod"]): refits += 1
-			var cap := C.numstr(C.commandCap()) as String
-			v.add_child(_plain("Command points: " + C.numstr(C.fleetCP()) + "/" + cap + " used" + (", " + C.numstr(cpAfter) + "/" + cap + " after joining" if joins > 0 else "") + ".", screen, "command points", BONE2))
-			for i in range(n):
-				var r = rows[i]; var H = C.HULLS[r["p"]["tpl"]]; var hp = int(C.jsround(float(C.or_(r["p"].get("hpf"), 1)) * 100))
-				var pp = panel(IRON3, IRON2, 10); var pv = vbox(6); pp.add_child(pv)
-				pv.add_child(_plain(r["p"]["name"], screen, "name", BONE, font_semi))
-				pv.add_child(_plain(str(H["n"]), screen, "label", BONE2))
-				pv.add_child(_plain(C.numstr(C.or_(H.get("cp"), 1)) + " command point" + ("s" if float(C.or_(H.get("cp"), 1)) > 1 else "") + " · " + str(hp) + "% hull", screen, "label", BONE2))
-				if C.jt(r.get("rip")) and not C.jt(r.get("cinder")): pv.add_child(lbl("Kept, she joins with her links ripped out.", 17, VERD))
-				_spec_drawer(pv, FleetManifest.preview_ship(C, r["p"]["tpl"], C.jt(r.get("rip")), rows.slice(0, i).filter(func(x): return x["k"] == "add").size()), "prize:" + str(i) + ":" + str(r["p"]["tpl"]))   # issue 1449
-				var allow_ransom: bool = r.get("allow_ransom", not is_ch)
-				var g = GridContainer.new(); g.columns = (3 if allow_ransom else 2) if width >= 620 else 1; g.add_theme_constant_override("h_separation", px(6))
-				var sm2 = (C.modName(r["o"]["strip"]["mod"]) + " + ") if C.jt(r["o"]["strip"]["mod"]) else ""
-				var gate_msg: String = str(r["gate"]) if (is_ch and r.get("gate") != null) else "Your faction cannot field it"
-				var prize_opts := [
-					["add", "Add", ("Joins at " + str(hp) + "% hull") if r["room"] else ("The Cinder Line opens from run 3" if C.jt(r.get("cinder")) else (gate_msg if r.get("gate") != null else "No command points left"))],
-					["strip", "Harvest" if is_ch else "Strip", sm2 + C.numstr(r["o"]["strip"]["cred"]) + " " + C.hullWord()],
-				]
-				if allow_ransom:
-					prize_opts.append(["ransom", "Ransom", C.numstr(r["o"]["ransom"]) + " credits"])
-				for opt in prize_opts:
-					var b = choice(opt[1], opt[2], "prizeSet", str(i) + ":" + opt[0], acts, null, "", BONE2, r["k"] == opt[0])
-					if b != null:
-						b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-						g.add_child(b)
-				pv.add_child(g); v.add_child(pp)
-			var parts = []
-			if joins > 0: parts.append(str(joins) + " ship" + ("s join" if joins > 1 else " joins"))
-			if refits > 0: parts.append(str(refits) + " refit" + ("s" if refits > 1 else "") + " for the hold")
-			if cred > 0: parts.append("+" + C.numstr(cred) + " " + C.hullWord())
-			v.add_child(_plain("You get: " + (", ".join(PackedStringArray(parts)) if parts.size() > 0 else "Nothing") + ".", screen, "total", BONE2))
-			if not is_ch:
-				var ransom := Kit.disclosure(v, "Ransom details", screen, k)
-				Kit.append_text(ransom, "Owners pay less for each ship you sell back to them.", screen, "ransom", k)
-			v.add_child(foot([fin("Confirm prize" if n == 1 else "Confirm prizes", "prizeConfirm", "", acts)]))
 		"mod":
 			h2.call("Recovered refits"); p.call("Choose one refit. Fit it now or keep it in the hold.")
 			for m in d["opts"]:
@@ -4365,7 +4318,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var r = o.get("r")
 	var required_fac = o.get("need", {}).get("fac")
 	if C.jt(required_fac) and not C.needMet({"fac": required_fac}): return out
-	if r is String and r == "derelictBoard":
+	if r is String and r == "derelictProbe":
 		out.append(["60%: Refit +40 " + cur, VERD, VERD])
 		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD])
 		out.append(["40%: +20 " + cur, VERD, VERD])
@@ -4597,7 +4550,7 @@ func _modal_rule(top_gap: float = 4.0, bot_gap: float = 4.0) -> Control:
 const BACK_ACTS := ["title", "backToSetup"]
 # Issue 1448: confirms that take a reward or promotion perk, or buy a hull, play the built reward chime
 # (cues.json ui_reward) in place of the plain confirm.
-const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "prizeConfirm", "takePerk", "buyHull"]
+const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "takePerk", "buyHull"]
 # Names the action a button runs, so the player-path recorder presses the real button (and hears its cue) instead of
 # calling the action under it (issue 1448: SND1C's reward picks were silent because the recorder skipped the buttons).
 static func press_tag(b: Control, act: String, arg) -> void:

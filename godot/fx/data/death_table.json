@@ -44,16 +44,16 @@
   "overlays": {
     "reactor": {"what": "the piece that opens holds a reactor room: hardest burst, hero slot inside the three-a-second flash limit, softer fallback when full", "sizes": ["cruiser", "capital", "flagship"], "not_causes": ["dark", "melt"], "needs_rooms": ["core"], "in": "opening", "tags": ["big_flash"], "colours": ["light"]}
   },
-  "view_causes": {"ram": "big", "board": "dark"},
+  "view_causes": {"ram": "big"},
   "weapons": {
     "": {"kind": "none", "cause": "blast", "note": "no weapon id (ticks, hazards, scripts, nova and station kills): the cause row alone"},
-    "autocannon": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "battery": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "hbattery": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "turret": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "laser": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "scatter": {"kind": "battery", "cause": "blast", "dark_roll": true},
-    "shard": {"kind": "battery", "cause": "blast", "dark_roll": true},
+    "autocannon": {"kind": "battery", "cause": "blast"},
+    "battery": {"kind": "battery", "cause": "blast"},
+    "hbattery": {"kind": "battery", "cause": "blast"},
+    "turret": {"kind": "battery", "cause": "blast"},
+    "laser": {"kind": "battery", "cause": "blast"},
+    "scatter": {"kind": "battery", "cause": "blast"},
+    "shard": {"kind": "battery", "cause": "blast"},
     "turbo": {"kind": "battery", "cause": "cut", "note": "Directorate plasma keeps the cut by weapon id (issue 1213)"},
     "hturbo": {"kind": "battery", "cause": "cut", "note": "Directorate plasma keeps the cut by weapon id (issue 1213)"},
     "flak": {"kind": "flak", "cause": "blast", "adds": ["peppered_debris"]},
@@ -73,8 +73,7 @@
     "tendril": {"kind": "bio", "cause": "melt"},
     "bioplasma": {"kind": "bio", "cause": "melt"},
     "sporeb": {"kind": "sq", "cause": "melt"},
-    "ram": {"kind": "view_cause", "cause": "big", "adds": ["prow_crush"], "note": "battle.gd passes weapon_id ram on the ram volley"},
-    "board": {"kind": "view_cause", "cause": "dark", "note": "a scuttle after boarding: a cold hulk"}
+    "ram": {"kind": "view_cause", "cause": "big", "adds": ["prow_crush"], "note": "battle.gd passes weapon_id ram on the ram volley"}
   },
   "factions": {
     "sunward": {"palette": "death", "break_style": "drumbeat", "joints": "lengthwise between the casemate runs; the spire snaps whole", "style_tags": ["spire_snap", "ember"], "escape_pods": true, "never": [], "hue": {"forbid": [[185, 255]]}, "swap": {}, "cause_overrides": {}},

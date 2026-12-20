@@ -4,7 +4,7 @@ extends SceneTree
 const Campaign = preload("res://campaign/campaign.gd")
 const JSM = preload("res://rules/battle_api.gd").JSM
 const RUNS := 30
-const NEXT := ["prizeConfirm", "prizeStep", "salvageStep", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk"]
+const NEXT := ["salvageStep", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk"]
 
 func _init() -> void:
 	var counts := {}

@@ -148,7 +148,7 @@ func _check_thrusters(world: Node3D, fx: FX) -> void:
 	fx.pools["spr"].flush()
 
 
-func _check_chorus_tidal_and_boarding(fx: FX) -> void:
+func _check_chorus_tidal(fx: FX) -> void:
 	var sparks: int = fx.pools["stk"].emitted
 	fx.well = Vector3(60, -4, 30)
 	fx.tick("chorus", "tidal")
@@ -162,17 +162,6 @@ func _check_chorus_tidal_and_boarding(fx: FX) -> void:
 	fx.pools["smk"].flush()
 	fx.pools["stk"].flush()
 	fx.spr_kinds.clear()
-	fx.ship("chorus").root.position = Vector3(0, 0, 36)
-	_check(fx.board("chorus", "glasswrights") > 0.0, "Chorus boards the Glasswright hull")
-	var hatch := _particles(fx, "smk")
-	_check(hatch.size() == 1 and hatch[0].w == 20 and Vector3(hatch[0].x, hatch[0].y, hatch[0].z).is_equal_approx(_rgb(bile)),
-		"the Chorus attacker hatch releases a bile spore puff, not a fireball or vent gas")
-	var glass_glow: Color = fx.ship("glasswrights").fac.damage_glow
-	var glints := 0
-	for row in _particles(fx, "spr"):
-		if row.w == 16 and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(glass_glow * 0.55)):
-			glints += 1
-	_check(glints == 10 and not fx.spr_kinds.has(7), "the Glasswright breach vents stored-light glints, not gas")
 	for pool in ["smk", "spr", "stk"]:
 		fx.pools[pool].flush()
 	fx._lev.clear()
@@ -277,7 +266,7 @@ func _run() -> void:
 		_check(finish.get_shader_parameter("painted") == true, "Chorus wing flecks keep the live scute finish")
 	fx.pools["smk"].flush()
 	_check_thrusters(world, fx)
-	_check_chorus_tidal_and_boarding(fx)
+	_check_chorus_tidal(fx)
 	# The Sunward pilot uses a dedicated seam mesh. Check overlay teardown on a hull that still uses the overlay.
 	_check_death_overlays(fx, fx.ship("hullbreakers"))
 	_check_directorate_hits(fx, fx.ship("meridian"))

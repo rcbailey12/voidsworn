@@ -203,7 +203,7 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 func _check_exclusions(fx, s, job: Dictionary) -> void:
 	# Force the roll so these cases exercise the gates rather than getting lucky on their seed.
 	s.set_meta("breakup_force", "cookoff")
-	for cause in ["melt", "ram", "board", "ion", "cut", "flay", "tidal", "dark"]:
+	for cause in ["melt", "ram", "ion", "cut", "flay", "tidal", "dark"]:
 		_check(DEATH._pick_breakup(fx, s, cause, job) != "cookoff", "%s keeps its own death" % cause)
 	var faction: String = s.faction
 	for other in ["chorus", "glasswrights"]:

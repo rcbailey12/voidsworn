@@ -201,14 +201,6 @@ func _modal(modal: Dictionary) -> bool:
 			var repair := policy.repair_stop(data.options)
 			_pick("repair_stop", data.options.filter(func(o): return o.get("overfeed", 1.0) > 0.0).map(func(o): return o.order), repair)
 			campaign.act("repairStop", repair)
-		"prize":
-			if persona != null:
-				for prize in data.rows:
-					var opts := ["strip"]
-					if prize.room: opts.append("add")
-					if prize.allow_ransom: opts.append("ransom")
-					_pick("prize", opts, prize.k)
-			campaign.act("prizeConfirm")
 		"victory":
 			if data.wrecks.is_empty():
 				campaign.act("rewardNext")

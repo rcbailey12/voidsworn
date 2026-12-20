@@ -150,7 +150,11 @@ func _campaign_save(name_: String) -> void:
 	for k in OLD_KEYS:
 		if old_run.has(k):
 			var nk: String = SaveRename.HUNTER_RUN[k]
-			check(r.get(nk) == FactionIds.migrate_tree(old_run[k]), "%s: run.%s carries run.%s, faction ids renamed" % [name_, nk, k])
+			var expected = FactionIds.migrate_tree(old_run[k])
+			if nk == "hunter": c._migrate_hunter_orders(expected)
+			if nk == "hunters" and expected is Dictionary:
+				for hunter in expected.values(): c._migrate_hunter_orders(hunter)
+			check(r.get(nk) == expected, "%s: run.%s carries run.%s after content migration" % [name_, nk, k])
 	check(c.last_load_renamed.size() >= _old_left(old_run, OLD_KEYS).size(), name_ + ": the load lists every moved key")
 	var after := JSON.stringify(r)
 	check(after.count(PORTRAIT_ID) == JSON.stringify(old_run).count(PORTRAIT_ID) and after.count(PORTRAIT_ID) > 0,
@@ -617,7 +621,7 @@ func _wreck_credits_current() -> void:
 			u["killCause"] = "blast"
 			u["killedBy"] = flag_unit["name"]
 	c.B["round"] = 3
-	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "board": 0, "fire": {}}
+	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "fire": {}}
 	c.B["over"] = "win"
 	c.ACT_c3continue()
 	var wrecks = c.RUN["reward"].get("wrecks") if c.RUN.get("reward") is Dictionary else null

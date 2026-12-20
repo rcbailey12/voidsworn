@@ -130,7 +130,7 @@ func _matches_wing(node: MeshInstance3D, ship) -> bool:
 func _check_hulk(faction: String) -> void:
 	_setup()
 	var ship = _ship(faction, "Cruiser")
-	fx.death("T", "board" if faction == "chorus" else "dark")
+	fx.death("T", "dark")
 	fx.step(0.80)
 	var vent := (fx.phys_root.find_child("fx_hulk_vent", true, false) as MeshInstance3D)
 	var wrecks: Array = fx.dstate.wrecks
@@ -252,7 +252,7 @@ func _check_cap(faction: String) -> void:
 func _run() -> void:
 	_check_split_vent()
 	_check_bay()
-	for faction in ["chorus", "meridian", "eclipse"]:
+	for faction in ["meridian", "eclipse"]:
 		_check_hulk(faction)
 		_check_wing(faction)
 	_check_api()

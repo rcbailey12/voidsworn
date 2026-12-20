@@ -315,7 +315,6 @@ func _lifetime() -> Control:
 	f.add_child(_tile("Battles", _n(T.get("battles"))))
 	f.add_child(_tile("Enemy kills", _n(T.get("kills"))))
 	f.add_child(_tile("Flagship kills", _n(T.get("flag_kills")), GILT))
-	f.add_child(_tile("Prizes taken", _n(T.get("captures"))))
 	f.add_child(_tile("Ships lost", _n(T.get("lost")), BLOOD))
 	return f
 
@@ -599,7 +598,7 @@ func _history() -> void:
 		if flag != "":
 			var flag_text := flag if (flag.begins_with("The ") or flag.begins_with("MDV ") or flag.begins_with("HNS ")) else ("the " + flag)
 			flag_label = ". Flagship: " + flag_text
-		v.add_child(lbl("%s. %d battles, %d kills, %d ships lost, %d prizes%s%s." % [date, int(r.get("battles", 0)), int(r.get("kills", 0)), int(r.get("lost", 0)), int(r.get("captures", 0)),
+		v.add_child(lbl("%s. %d battles, %d kills, %d ships lost%s%s." % [date, int(r.get("battles", 0)), int(r.get("kills", 0)), int(r.get("lost", 0)),
 			flag_label, (", %d minutes" % int(r.get("mins", 0))) if int(r.get("mins", 0)) > 0 else ""], 17, BONE2))
 		row.add_child(v)
 		p.add_child(row)

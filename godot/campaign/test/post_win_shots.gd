@@ -6,7 +6,7 @@ const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
 const CampaignTips = preload("res://ui/campaign/campaign_tips.gd")
 const JSM = preload("res://rules/battle_api.gd").JSM
 const MapIntel = preload("res://ui/campaign/map_intel.gd")
-const REWARD_ACTIONS := ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic"]
+const REWARD_ACTIONS := ["takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic"]
 
 var campaign = Campaign.new()
 var ui: CampaignUI
@@ -51,7 +51,6 @@ func _run() -> void:
 	campaign.B["cfg"]["hunter"] = hunter
 	campaign.B["hunterFound"] = [hidden.back()]
 	campaign.act("battle", "win")
-	if campaign.modal_d["kind"] == "prize": campaign.act("prizeConfirm")
 	if not await _card("victory", "V1177_victory"): return
 	for i in range(10):
 		if campaign.modal_d == null or campaign.modal_d["kind"] == "promotions": break

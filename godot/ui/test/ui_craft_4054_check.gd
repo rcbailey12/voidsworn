@@ -130,7 +130,7 @@ func _desk_words() -> void:
 	check(CampaignUI.desk_words(rule) == rule, "B7: the desk keeps Sunward's movement, damage and Brace wording")
 	var tamsa := CampaignUI.desk_words("Squadrons deal +25% damage and launch ships hold +1 wing. Squadron hull +25%.")
 	check(tamsa.ends_with("hull" + NBSP + "+25%."), "B7: Tamsa's '+25%.' never wraps onto a line of its own")
-	var mid := CampaignUI.desk_words("Escorts gain hull +25%. Then they also hold the line against boarding parties.")
+	var mid := CampaignUI.desk_words("Escorts gain hull +25%. Then they also hold the line against rocket salvos.")
 	check(mid.contains("hull" + NBSP + "+25%. Then"), "B7: a signed figure ending a sentence mid-text holds on to its word (arm C)")
 	check(CampaignUI.desk_words("Their bio-hulls have no shields.") == "Their bio-hulls have no shields.", "B7: a plain last word keeps its space")
 

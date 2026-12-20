@@ -140,7 +140,7 @@ func run() -> void:
 	var words := texts(list)
 	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
 		check(words.contains(name), "the ledger lists the " + name)
-	check(words.contains("Refit or credits") and words.contains("Credits only"), "each row says what its wreck can give")
+	check(words.contains("Refit or credits"), "each row says what its wreck can give")
 	for i in 4:
 		var art: TextureRect = list.get_child(i).find_child("Hull", true, false)
 		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
@@ -164,8 +164,8 @@ func run() -> void:
 	await frames()
 	check(C.modal_d != null and C.modal_d["kind"] == "victory" and C.RUN["credits"] == credits, "key 4 picks the fourth wreck without taking salvage")
 	l = ledger()
-	check(l != null and l.selected == 3 and l.options(3) == ["cred"], "the Dominion battleship offers credits only")
-	check(not l.choose("mod"), "a refit cannot be picked from a wreck that has none")
+	check(l != null and l.selected == 3 and "mod" in l.options(3) and "cred" in l.options(3), "the Dominion battleship offers a refit and credits")
+	check(l.choose("mod"), "the fallback refit can be selected")
 	key(KEY_1)
 	await frames()
 	key(KEY_C)

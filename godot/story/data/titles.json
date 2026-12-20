@@ -16,9 +16,9 @@
   "titles": [
     {
       "id": "brawler",
-      "stat": "ram_board",
+      "stat": "ram",
       "need": 4,
-      "rule": "4 or more rams and boarding actions in the run.",
+      "rule": "4 or more rams in the run.",
       "n": {
         "sunward": "the Breacher",
         "meridian": "the Siege-Breaker",
@@ -26,20 +26,6 @@
         "chorus": "the Shell-Cracker",
         "glasswrights": "the Shattering Edge",
         "eclipse": "the Cold Fist"
-      }
-    },
-    {
-      "id": "prizetaker",
-      "stat": "captures",
-      "need": 2,
-      "rule": "2 or more enemy ships captured by boarding in the run.",
-      "n": {
-        "sunward": "the Reclaimer",
-        "meridian": "the Seizure Specialist",
-        "hullbreakers": "the Prize-Taker",
-        "chorus": "the Graft-Mind",
-        "glasswrights": "the Gatherer",
-        "eclipse": "the Archivist of Crews"
       }
     },
     {

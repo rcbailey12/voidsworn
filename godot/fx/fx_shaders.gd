@@ -3798,7 +3798,7 @@ void fragment() {
 		}
 	}
 	// R466: the glow at a fresh weapon wound's edge fades after 2.5 s. It rides the scar on actual hull geometry.
-	// Section damage, boarding hatches and dents leave their own cues unchanged.
+	// Section damage and dents leave their own cues unchanged.
 	if (age < 2.5 && ((style >= 1 && style <= 9) || style >= 16)) {
 		vec2 along = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2));
 		float cut = length(q - along * clamp(dot(q, along), -vE.w, vE.w)) / R;

@@ -21,7 +21,7 @@ func _check(ok: bool, msg: String) -> void:
 
 
 func _run() -> void:
-	# 1. KEEL plan key hint clears all order rows, and routed shield tags honor the 17 px floor.
+	# 1. KEEL plan key hint clears all order rows.
 	for sz in [Vector2i(1920, 1080), Vector2i(2560, 1377)]:
 		root.size = sz
 		var h := HUD.new()
@@ -33,7 +33,7 @@ func _run() -> void:
 		h.set_roster([{"id": "p0", "name": "Dawn of Cinders", "cls": "Cruiser", "code": "V15_37", "hp": 135, "maxHp": 135,
 			"shMax": 40, "shp": 40, "status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0}])
 		h.set_panel({"name": "Dawn of Cinders", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135,
-			"maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40, "routed": [0], "code": "V15_37", "move": [4, 4],
+			"maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40, "code": "V15_37", "move": [4, 4],
 			"weapons": [{"i": 0, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 5, "hit": 68, "ready": true}],
 			"orders": [{"text": "Brace (B)", "act": "brace", "on": true}, {"text": "Focus fire", "act": "ability", "ability": "focus", "on": true},
 				{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
@@ -52,9 +52,6 @@ func _run() -> void:
 				if it.y > kr.position.y and it.x >= kr.position.x - 40.0 and it.x <= kr.end.x + 40.0:
 					hit_gap = minf(hit_gap, float(it.y) - kr.end.y)
 			_check(hit_gap >= 1.5, "%dx%d: plan keys line clears first order row (gap %.1f px)" % [sz.x, sz.y, hit_gap])
-		var routed_items: Array = h.ledger.items.filter(func(it): return str(it.t).contains("routed"))
-		_check(routed_items.size() == 1 and float(routed_items[0].size) >= 17.0,
-			"%dx%d: routed shield tag respects 17 px floor" % [sz.x, sz.y])
 		# 3. label_blockers() covers top-corner veil margin up to y=0 (labels only; hud_blockers() stays the real panels).
 		var blockers := h.label_blockers()
 		var covers_top_right: bool = blockers.any(func(r: Rect2): return r.position.y <= 0.5 and r.end.x > float(sz.x) * 0.85)

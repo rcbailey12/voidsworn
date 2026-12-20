@@ -13,8 +13,8 @@ No commit was made. No downloaded or newly rendered audio was needed.
    optional `duration`, a power-down `end_rate`, and additive faction variants.
    Durations include a short ending fade. Regenerating the browser synth takes
    preserves the Godot-only cues and the gun defer fix.
-2. Brace and boarding dispatch from their existing resolution events, for both
-   sides. Chorus boarding uses its wet variant. The carrier adaptation report
+2. Brace dispatches from its resolution event, for both
+   sides. The carrier adaptation report
    and the Nemesis adaptation branch emit a presentation-only `adaptation`
    event. The scene plays `adapt_shift` at most once per battle. Rules state,
    numbers, random draws and log text are unchanged.
@@ -59,7 +59,6 @@ all their numbered Ogg takes. Existing synth filenames are listed separately.
 | chunk_cool | debris, scrape | none |
 | hulk_vent | whoosh, scrape | none |
 | arrive_jump | whoosh, boomLow | none |
-| board_grapple | hullHitBig, scrape, whoosh | chorus adds hit_wet_0.ogg, hit_wet_1.ogg, hit_wet_2.ogg |
 | brace_lock | hullHit, hullHitBig | none |
 | adapt_shift | uiSelect twice, at different rates | none |
 
@@ -77,7 +76,7 @@ The BAT fails if a script exits nonzero or its PASS marker is missing.
 Checked with Godot 4.7.2 headless on Nov 2, 2026:
 
 - AUDIO CHECK PASS: all 67 cues have playable sources, both variants add their
-  layers, real brace/boarding branches dispatch for both sides, real adaptation
+  layers, real brace branches dispatch for both sides, real adaptation
   reports emit semantic events, duplicate reports sound once, independent mute,
   NaN volume guard, R73 duck and restore, staged death timing, a late split,
   hulk-only audio, small run/burst/cooling, and reduced-flashing sting suppression.

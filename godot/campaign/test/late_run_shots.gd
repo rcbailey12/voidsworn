@@ -82,7 +82,6 @@ func _run() -> void:
 	if lost == null: _fail("no escort to lose"); return
 	lost["dead"] = true; lost["hp"] = 0
 	campaign.act("battle", "win")
-	if campaign.modal_d != null and campaign.modal_d["kind"] == "prize": campaign.act("prizeConfirm")
 	if campaign.modal_d == null or campaign.modal_d["kind"] != "victory": _fail("no victory card"); return
 	if not await _page("victory", "C1178_glass_cullet", "Cullet from the lost glass"): return
 	print("PASS: built all four issue 1178 pictures")

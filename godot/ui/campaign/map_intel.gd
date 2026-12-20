@@ -38,8 +38,7 @@ func _danger(n: Dictionary, hunter: bool) -> Dictionary:
 	if kind == "boss":
 		var fac = C.RUN["map"]["fac"]; var btpl = C.FACTIONS[fac].get("boss")
 		var bcp = float(C.or_(C.HULLS[btpl].get("cp"), 6)) if btpl != null and C.HULLS.has(btpl) else 6.0
-		var fit = max(0.55, min(1.0, P / [0.0, 6.0, 9.0, 12.0][s]))
-		boss_part = bcp * float(C.TB["BOSS_SCALE"][s]) * fit * float(C.TB["BOSS_FAC"].get(fac, 1.0)) * float(C.TB["BOSS_DMG"][s]) * (1.2 if C.heatOn("h_flag") else 1.0) * 1.6
+		boss_part = bcp * float(C.TB["BOSS_SCALE"][s]) * float(C.TB["BOSS_FAC"].get(fac, 1.0)) * float(C.TB["BOSS_DMG"][s]) * (1.2 if C.heatOn("h_flag") else 1.0) * 1.6
 		var bm: Array = BattleAPI.RulesScript.pkg3a_boss_mult(s)
 		if bm[0] != 1.0 or bm[1] != 1.0: boss_part *= float(bm[0]) * float(bm[1])
 	var tough = (1.0 + 0.12 * (s - 1)) * (1.0 + 0.08 * (s - 1)) * float(R["thin"][s]) * (float(R["escort"]) if kind == "boss" else 1.0)

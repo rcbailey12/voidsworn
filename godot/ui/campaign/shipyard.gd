@@ -778,7 +778,7 @@ func _build_inspector() -> void:
 
 	# 4. Prize note
 	if C.jt(selected.get("ripped")):
-		var prize := _word("Prize hull", SYTheme.TEXT2)
+		var prize := _word("Recovered hull", SYTheme.TEXT2)
 		prize.mouse_filter = MOUSE_FILTER_PASS
 		prize.tooltip_text = "Captured prize, links ripped out."
 		insp_body_host.add_child(prize)

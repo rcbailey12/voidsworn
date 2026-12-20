@@ -143,9 +143,6 @@ var _cage: bool = CAGE.on()        # issue 3061: this ship draws the cage (the g
 var _rest_edge := false              # issue 3061: VS_SHIELD_REST=edge, read once when the shield is built
 var _rest_shown := 0.0              # issue 3061, dev only (VS_SHIELD_REST=edge): the hover or selection edge written
 var _shield_until = -1.0
-# Issue 1446 (R246): the sides the rules route shield power to (struck this round; they catch more and drain the pool
-# faster). While any side is routed and the pool holds, the bubble stays up with a quick rim pulse on that side only.
-var _route_on := Vector4.ZERO
 var _brk_until = -1.0      # issue 1239 (F2.3): until when a shield failure is still playing (a death lets it finish)
 # Issue 1078: which shield failure look plays (2 clean collapse, the game's look since R340; 0 the old per-faction break
 # and 1 energy shear stay only for side-by-side checks) and the shear's quality (true: the cheaper crack network).
@@ -997,17 +994,13 @@ func update(fx, dt: float) -> void:
 		_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
-		# Issue 3061 (R554, RULEBOOK 6.11): the cage is clear at rest; only the old fitted shell shows its routed sides
 		var resting := false
-		if not _cage:
-			resting = _route_on != Vector4.ZERO and not dead and not gone
-		elif _rest_edge:
-			resting = _rest_edge_step()
+		if _cage and _rest_edge: resting = _rest_edge_step()
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or resting
 
 
 # Dev only (VS_SHIELD_REST=edge, Neon's mid option for the slice sheet): while the ship is hovered or selected, a thin
-# edge on its live sides (the routed ones, else every side while the shield holds). Clear otherwise.
+# edge on its live sides (every side while the shield holds). Clear otherwise.
 func _rest_edge_step() -> bool:
 	var view := root as SHIP_VIEW
 	var hot := 0.0
@@ -1016,7 +1009,7 @@ func _rest_edge_step() -> bool:
 	if absf(hot - _rest_shown) > 0.004 or (hot == 0.0) != (_rest_shown == 0.0):
 		_rest_shown = hot
 		_shield_mat.set_shader_parameter("rest_edge", hot)
-		_shield_mat.set_shader_parameter("rest_sides", _route_on if _route_on != Vector4.ZERO else Vector4.ONE)
+		_shield_mat.set_shader_parameter("rest_sides", Vector4.ONE)
 	return hot > 0.004
 
 
@@ -2628,8 +2621,6 @@ func sync(fx, u: Dictionary) -> void:
 	if _last_sh >= 0.0 and shs > _last_sh + 0.5:
 		_regen(fx)
 	_last_sh = shs
-	if u.has("route"):
-		_set_route(u.get("route"), float(u["shp"]) if u.get("shp") != null else shs)
 	var burn = u.get("burning") == true
 	if burn != _burning:
 		_burning = burn
@@ -2762,21 +2753,6 @@ func acid_colour() -> Color:
 		_: return Color(0.09, 0.08, 0.06) # Neutral umber corrosion, not Chorus bile.
 
 
-# Issue 1446: the routed sides into the bubble's rim pulse (quad order prow, starboard, rear, port, as the rules)
-func _set_route(route, pool: float) -> void:
-	var on := Vector4.ZERO
-	if shielded and not squadron and pool >= 1.0 and route is Array:
-		for i in mini((route as Array).size(), 4):
-			if route[i] != null and float(route[i]) > 0.0:
-				on[i] = 1.0
-	if on == _route_on or _shield_mat == null:
-		_route_on = on if _shield_mat != null else Vector4.ZERO
-		return
-	_route_on = on
-	_shield_mat.set_shader_parameter("route_on", on)
-	if _cage and _rest_shown > 0.0:
-		_shield_mat.set_shader_parameter("rest_sides", on if on != Vector4.ZERO else Vector4.ONE)
-	_shield_mat.set_shader_parameter("route_dirs", PackedVector3Array([hull.quad_dir(0), hull.quad_dir(1), hull.quad_dir(2), hull.quad_dir(3)]))
 
 
 func set_stages(fx, st: Array) -> void:
@@ -3284,8 +3260,8 @@ static func hit_mark_growth(dealt: float) -> float:
 
 
 func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, seed_v: float, grow: float,
-		section_damage: float, hatch_k: float) -> Array:
-	var marks := BREACH.marks_for(hull, look, w, lp, ln, ldir, seed_v, faction, grow, section_damage, hatch_k)
+		section_damage: float) -> Array:
+	var marks := BREACH.marks_for(hull, look, w, lp, ln, ldir, seed_v, faction, grow, section_damage)
 	if look == "gauss":
 		# The two punctures don't merge, and their base recipe only applies growth to the halo.
 		for e in marks:
@@ -3298,7 +3274,7 @@ func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, s
 	return marks
 
 
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0,
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, dealt := -1.0,
 		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
@@ -3307,7 +3283,7 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
 	var growth := hit_mark_growth(dealt)
 	var es := [] if heavy_rupture else _hit_marks(look, w, lp, ln, ldir, mark_seed,
-		growth, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+		growth, 1.0 - section_fraction[hull.section_of(lp.x)])
 	if not heavy_rupture and es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
@@ -3383,7 +3359,7 @@ func _place_mark(fx, e) -> void:
 			continue
 		if whole_sec or o.c.distance_to(e.c) < o.R * 0.8 + e.R * 0.5 + o.hl:
 			var g := minf(maxf(o.grow * 1.2, e.grow), BREACH.GROW_MAX)
-			var es2 := _hit_marks(o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, g, 1.0 - section_fraction[o.sec], o.hatch_k)
+			var es2 := _hit_marks(o.look, maxi(o.wt, e.wt), o.hit_origin, o.hit_normal, o.ldir, o.seed_v, g, 1.0 - section_fraction[o.sec])
 			if o.part_i < es2.size():
 				var n2 = es2[o.part_i]
 				n2.t0 = fx.now
@@ -4421,7 +4397,7 @@ func _regrade_marks() -> bool:
 		# issue 1235 (F1.1): regrade only when the size really changes (a repair, or a section badly hurt since), so
 		# the sync right after a volley does not rebuild the hull a second time for a few percent
 		if absf(BREACH.mark_scale(e.section_damage) - BREACH.mark_scale(damage)) > 0.05:
-			var entries := _hit_marks(e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, e.grow, damage, e.hatch_k)
+			var entries := _hit_marks(e.look, e.wt, e.hit_origin, e.hit_normal, e.ldir, e.seed_v, e.grow, damage)
 			if e.part_i < entries.size():
 				var replacement = entries[e.part_i]
 				replacement.t0 = e.t0

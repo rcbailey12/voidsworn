@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 1454 KEY-1: headless verification of real mouse-and-keyboard key rebinding.
 # Verifies:
-#   1. All 33 canonical InputMap actions match exact defaults with zero collisions.
+#   1. All 32 canonical InputMap actions match exact defaults with zero collisions.
 #   2. Rebinding camera pan/orbit/zoom actions updates InputMap and drives camera_rig.gd under new keys (old keys stop).
 #   3. Rebinding battle orders, tactical overlays and battle log updates battle.gd input routing, HUD keycaps,
 #      keys_text() and the in-battle pause menu (and opens/closes the in-battle Key bindings drawer cleanly).
@@ -129,7 +129,7 @@ func _run() -> void:
 func _check_defaults() -> void:
 	KeyBindings.reset_all()
 	var specs := KeyBindings.all_specs()
-	_check(specs.size() == 33, "33 canonical rebindable actions registered (got %d)" % specs.size())
+	_check(specs.size() == 32, "32 canonical rebindable actions registered (got %d)" % specs.size())
 	var expected := {
 		&"vs_confirm": KEY_ENTER,
 		&"vs_end_ship": KEY_SPACE,
@@ -140,7 +140,6 @@ func _check_defaults() -> void:
 		&"vs_brace": KEY_B,
 		&"vs_ability": KEY_H,
 		&"vs_ram": KEY_X,
-		&"vs_board": KEY_G,
 		&"vs_command": KEY_C,
 		&"vs_weapon_1": KEY_1,
 		&"vs_weapon_2": KEY_2,
@@ -172,8 +171,8 @@ func _check_defaults() -> void:
 		if got != int(expected[act]) or not InputMap.has_action(act) or seen.has(got):
 			all_ok = false
 		seen[got] = true
-	_check(all_ok and seen.size() == 33 and not KeyBindings.has_custom_bindings(),
-		"all 33 default bindings match expected keys with zero collisions")
+	_check(all_ok and seen.size() == 32 and not KeyBindings.has_custom_bindings(),
+		"all 32 default bindings match expected keys with zero collisions")
 	# Keypad Enter works alongside Enter when vs_confirm is default.
 	var kp_enter := InputEventKey.new()
 	kp_enter.keycode = KEY_KP_ENTER
@@ -587,7 +586,7 @@ func _check_no_drawer_overlaps(drawer: Control, scale_name: String) -> void:
 		for c in [lbl, bind_b, rst_b]:
 			if c.get_theme_font_size("font_size") < min_font_px:
 				font_floor_bad += 1
-	_check(row_count == 33 and row_overlap == 0 and font_floor_bad == 0,
+	_check(row_count == 32 and row_overlap == 0 and font_floor_bad == 0,
 		"%s all %d keybinding rows have zero control overlaps and hold the 17 px floor (overlaps=%d font_bad=%d)" % [scale_name, row_count, row_overlap, font_floor_bad])
 
 
@@ -652,32 +651,32 @@ func _check_interactive_rebind_flow(t: Title, m: MockMain, drawer: Control) -> v
 		and drawer.status_text().contains("Esc"),
 		"Escape while listening cancels without rebinding Escape or closing the drawer")
 
-	# 2. Listening ignores pure modifier keys (Shift), then swaps cleanly on conflict (G -> Board).
+	# 2. Listening ignores pure modifier keys (Shift), then swaps cleanly on conflict (G -> Ram).
 	brace_btn.pressed.emit()
 	await _frames(2)
 	await _tap_key(KEY_SHIFT)
 	_check(drawer.is_listening() and drawer.listening_action() == &"vs_brace",
 		"pressing Shift while listening is ignored safely")
 	var saves_before := m.saves
-	await _tap_key(KEY_G)
-	var board_btn: Button = drawer.bind_button(&"vs_board")
-	_check(not drawer.is_listening() and KeyBindings.current_key(&"vs_brace") == KEY_G
-		and KeyBindings.current_key(&"vs_board") == KEY_B
-		and brace_btn.text == "G" and board_btn.text == "B"
-		and drawer.status_text().contains("swapped with Board")
+	await _tap_key(KEY_X)
+	var ram_btn: Button = drawer.bind_button(&"vs_ram")
+	_check(not drawer.is_listening() and KeyBindings.current_key(&"vs_brace") == KEY_X
+		and KeyBindings.current_key(&"vs_ram") == KEY_B
+		and brace_btn.text == "X" and ram_btn.text == "B"
+		and drawer.status_text().contains("swapped with Ram")
 		and not drawer.reset_button(&"vs_brace").disabled
 		and not drawer.reset_all_button().disabled
 		and m.saves == saves_before + 1
-		and m.settings.get("key_bindings", {}).get("vs_brace") == "G"
-		and m.settings.get("key_bindings", {}).get("vs_board") == "B",
-		"binding Brace to G swaps Board to B cleanly, updates status, buttons, InputMap and settings")
+		and m.settings.get("key_bindings", {}).get("vs_brace") == "X"
+		and m.settings.get("key_bindings", {}).get("vs_ram") == "B",
+		"binding Brace to X swaps Ram to B cleanly, updates status, buttons, InputMap and settings")
 
 	# 3. Single-action reset swaps back cleanly.
 	drawer.reset_button(&"vs_brace").pressed.emit()
 	await _frames(2)
-	_check(KeyBindings.current_key(&"vs_brace") == KEY_B and KeyBindings.current_key(&"vs_board") == KEY_G
+	_check(KeyBindings.current_key(&"vs_brace") == KEY_B and KeyBindings.current_key(&"vs_ram") == KEY_X
 		and drawer.reset_button(&"vs_brace").disabled and drawer.reset_all_button().disabled,
-		"single-action Reset on Brace restores Brace=B and swaps Board back to G")
+		"single-action Reset on Brace restores Brace=B and swaps Ram back to G")
 
 	# 4. Bind Tab / Space through capture (verifying ModalFocus does not steal Tab while listening), then Reset defaults.
 	drawer.bind_button(&"vs_turn_left").pressed.emit()
@@ -748,7 +747,7 @@ func _check_persistence_temp_file() -> void:
 			"vs_confirm": "F9",
 			"vs_end_ship": KEY_F9,
 			"vs_ram": 99999999,
-			"vs_board": false,
+			"vs_board": "B",
 			"vs_firing_arcs": "NotARealKeyName",
 		},
 	}
@@ -764,7 +763,7 @@ func _check_persistence_temp_file() -> void:
 		and KeyBindings.current_key(&"vs_confirm") == KEY_ENTER
 		and KeyBindings.current_key(&"vs_end_ship") == KEY_SPACE
 		and KeyBindings.current_key(&"vs_ram") == KEY_X
-		and KeyBindings.current_key(&"vs_board") == KEY_G
+		and KeyBindings.current_key(&"vs_ram") == KEY_X
 		and KeyBindings.current_key(&"vs_firing_arcs") == KEY_V,
 		"load validation keeps valid bindings and ignores unknown actions, Escape, F9 and invalid keycodes")
 

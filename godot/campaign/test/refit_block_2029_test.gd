@@ -36,17 +36,17 @@ func _run() -> void:
 	# slot full: the item that fills it is named
 	var hull := ""
 	for h in C.HULLS.keys():
-		if int(C.HULLS[h].get("slots", 0)) == 1 and C.canFitModule({"tpl": h, "mods": []}, "locker"): hull = h
-	_check(hull != "", "test setup: a one-slot hull that takes the locker")
+		if int(C.HULLS[h].get("slots", 0)) == 1 and C.canFitModule({"tpl": h, "mods": []}, "impact_bracing"): hull = h
+	_check(hull != "", "test setup: a one-slot hull that takes Impact Bracing")
 	var full := {"uid": "a", "name": "A", "tpl": hull, "mods": ["prow"]}
-	_check(C.fitBlock(full, "locker") == "Slot taken by " + C.modName("prow") + ".", "full slot: names the item (%s)" % C.fitBlock(full, "locker"))
+	_check(C.fitBlock(full, "impact_bracing") == "Slot taken by " + C.modName("prow") + ".", "full slot: names the item (%s)" % C.fitBlock(full, "impact_bracing"))
 	var two := ""
 	for h in C.HULLS.keys():
-		if int(C.HULLS[h].get("slots", 0)) == 2 and C.canFitModule({"tpl": h, "mods": []}, "locker"): two = h
+		if int(C.HULLS[h].get("slots", 0)) == 2 and C.canFitModule({"tpl": h, "mods": []}, "impact_bracing"): two = h
 	if two != "":
-		var f2 := {"uid": "b", "name": "B", "tpl": two, "mods": ["prow", "locker"]}
-		var w2: String = C.fitBlock(f2, "locker")
-		_check(w2.begins_with("Slots taken by ") and w2.contains(C.modName("prow")) and w2.contains(C.modName("locker")), "two full slots: names both items (%s)" % w2)
+		var f2 := {"uid": "b", "name": "B", "tpl": two, "mods": ["prow", "impact_bracing"]}
+		var w2: String = C.fitBlock(f2, "impact_bracing")
+		_check(w2.begins_with("Slots taken by ") and w2.contains(C.modName("prow")) and w2.contains(C.modName("impact_bracing")), "two full slots: names both items (%s)" % w2)
 	# no slot of that kind: a hull with no lance cannot take the crystal, whatever is fitted
 	var no_lance := ""
 	for h in C.HULLS.keys():
@@ -60,10 +60,10 @@ func _run() -> void:
 	for h in C.HULLS.keys():
 		if int(C.HULLS[h].get("slots", 0)) == 0: none = h
 	if none != "":
-		var w4: String = C.fitBlock({"uid": "d", "name": "D", "tpl": none, "mods": []}, "locker")
+		var w4: String = C.fitBlock({"uid": "d", "name": "D", "tpl": none, "mods": []}, "impact_bracing")
 		_check(w4 == _cls(C, none) + " has no refit slot.", "a hull with no slots says so (%s)" % w4)
 	# junk in, no crash
-	_check(C.fitBlock(null, "locker") != "" and C.fitBlock({"tpl": hull, "mods": []}, "no-such-refit") != "", "unknown ship or refit gives a plain sentence, no error")
+	_check(C.fitBlock(null, "impact_bracing") != "" and C.fitBlock({"tpl": hull, "mods": []}, "no-such-refit") != "", "unknown ship or refit gives a plain sentence, no error")
 	print("refit_block_2029_test: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)
 

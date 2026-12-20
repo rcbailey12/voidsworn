@@ -318,9 +318,9 @@ func _i_view() -> Dictionary:
 			"wing_target": str(u["wingOrder"]["id"]) if u.get("wingOrder") is Dictionary else "",
 			"q": int(u["q"]), "r": int(u["r"]), "facing": int(u["facing"]), "hp": u["hp"], "maxHp": u["maxHp"], "sh": u["sh"].duplicate(), "shMax": u["shMax"], "shp": u.get("shp"),
 			"two_hex": R.hx2(u), "foot": R.footOf(u).map(func(h): return {"q": int(h.q), "r": int(h.r)}),   # R497: the hexes this ship covers (pivot first, then bow)
-			"route": u["route"].duplicate() if u.get("route") is Array else [0, 0, 0, 0], "cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: R246 shield routing for the HUD and the bubble
+			"cov": u["cov"].duplicate() if u.get("cov") is Array else null,   # issue 1446: shield coverage for the HUD and the bubble
 			"regenLock": R.jt(u.get("regenLock")), "st": {"acid": R.z0(u["st"].get("acid"))},
-			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "crew": u.get("crew"), "crewMax": u.get("crewMax"), "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
+			"sec": u.get("sec").duplicate(true) if u.get("sec") != null else null, "dead": R.jt(u.get("dead")), "fled": R.jt(u.get("fled")),
 			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
 			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0,
 			"fire": R.z0(u["st"].get("fire")), "fireDmg": u["st"]["fireDmg"] if R.jt(u["st"].get("fireDmg")) else 6,
@@ -420,7 +420,7 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 	if R.jt(a.get("dead")): end_activation(); return
 	# Issue 2463 (Astra on PR 2470): a ship a person plays is never ended under them by the rules' old test. The battle
 	# scene hands it over from the shared verdict (rules.gd canStillAct through ui_info "can_act"), with its "nothing left"
-	# toast, so a last shot never throws away a useful Shield surge, Brace or boarding. Bots and the saved-results driver
+	# toast, so a last shot never throws away a useful Shield surge, or Brace. Bots and the saved-results driver
 	# keep _done_raw (human_handoff off), so every saved battle plays exactly as before (R405).
 	# Brace is the one order that ends the activation by itself.
 	if human_handoff and a.get("side") == "player" and not R.jt(a.get("braced")): return
@@ -429,7 +429,7 @@ func _after_act() -> void: # ui3d.js act(): end the activation once the acting s
 # battle screen's "nothing left" is a different, wider question (rules.gd canStillAct, issue 2463), read through ui_info.
 func _done_raw(u) -> bool:
 	if R.jt(u.get("dead")) or R.jt(u.get("braced")): return true
-	if u["mp"] > 0 or (u.has("warlordBoard") and not R.boardTargets(u).is_empty()): return false
+	if u["mp"] > 0: return false
 	for w in u["weapons"]:
 		if R.weaponReady(w):
 			for t in R.alive("enemy"):
@@ -552,18 +552,8 @@ func _i_ram(id: String) -> bool:
 	var u = unit(id)
 	if not _guard(u): return false
 	R.B["busy"] = true; var ok = R.ramUnit(u); _after_act(); return ok
-func board(id: String, target_id: String) -> bool:
-	_enter()
-	if halted != "": var h = false; _leave(false); return h
-	var r = _i_board(id, target_id); _leave(r); return r
-func _i_board(id: String, target_id: String) -> bool:
-	var u = unit(id); var t = unit(target_id)
-	if t == null or not JSM.has_same(R.boardTargets(u), t) or not _guard(u): return false
-	# issue 3837: once the boarders commit the attempt is spent (boardUnit), even when the board hook kills the target or
-	# the boarder before they cross; that is an accepted command (a "lost" board event), never a rejected click
-	R.B["busy"] = true; R.boardUnit(u, t); _after_act(); return true
 # Issue 1450 (Ryan, Nov 21 2026): take back the ship's last move or turn, while nothing else has happened since (no shot, ram,
-# boarding, ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
+# ability, order, Command, dice or other change: rules.gd canUndo). view().units[i].undo says when it is allowed.
 # Each call takes back one move or turn; undoing the first one also lets another ship go first. Emits {t: "undo", unit, q, r, f}.
 # The battle version moves on, so every per-version cache (ui_info, threat_map, the scene's reads) is rebuilt after it.
 func undo(id: String) -> bool:
@@ -749,7 +739,7 @@ func _i_in_reach(id: String, wi: int, target_id: String, state = null) -> bool:
 # ---------------- UI state for one ship (read-only, fresh copies) ----------------
 # ui_info(id): everything the ship's buttons, tooltips and target markers need, so the scene never reads rules.gd directly.
 #   orders {brace}: can give it; rotate, stance, command: can use; ram: the run-up {target, path, dmg, recoil, soak, section} or null;
-#   board: [{target, chance, kill, loss, capture}]; ability {id, ready, cooldown, hexes: [{q, r}] for nova and blink};
+#   ability {id, ready, cooldown, hexes: [{q, r}] for nova and blink};
 #   weapons: [{i, ready, targets: [{id, can, range, inRange, inArc, los, hit, shield, hull, quad, rear, dmgMult}]}] against every living enemy.
 func ui_info(id: String) -> Dictionary:
 	_enter()
@@ -768,11 +758,6 @@ func _ui_info_raw(id: String) -> Dictionary:
 		var e = R.ramRunEstimate(u, ri)
 		o["ram"] = {"target": ri.t["id"], "path": ri.path.duplicate(true), "dmg": e.dmg, "recoil": e.recoil, "soak": e.soak, "section": e.sec}
 	else: o["ram"] = null
-	var bl := []
-	for t in R.boardTargets(u):
-		var b = R.boardOdds(u, t)
-		bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
-	o["board"] = bl
 	var hx := []
 	if u.get("ab") == "nova": hx = R.novaTargets(u)
 	elif u.get("ab") == "blink": hx = R.blinkHexes(u)
@@ -997,7 +982,7 @@ func arrival_strip() -> Dictionary:
 
 # ---------------- the game's own player-side AI ----------------
 # ai_activate(id): one player ship acts on its own, as the game's battle sim plays your side (sim3d.js botUnit: the Admiral's
-# Command when it pays, abilities, rams, boarding, the best move for its guns and the objective, every gun at its best target,
+# Command when it pays, abilities, rams, the best move for its guns and the objective, every gun at its best target,
 # brace when hurt), plus one turn in place when no gun bears. It goes through the same commands as the player, so the
 # activation then ends as usual (alternating mode). The game's enemy AI (aiUnit) only ever plays the enemy side.
 # Stops early if the enemy phase starts or the round changes.
@@ -1089,11 +1074,6 @@ func _ai_activate(u) -> void:
 		if canAny: break
 	if not canAny and R.canRotate(u) and R.turnRoom(u, 1): rotate(u["id"], 1)
 	if gone.call(): return
-	if not R.jt(u.get("isSq")) and R.boardTargets(u).size() > 0:
-		var b = _bot_act(u, func(): return R.tacticBoard(u))
-		if R.jt(b):
-			if not gone.call(): end_activation(u["id"])
-			pass; return
 	_bot_ability(u, true)
 	if gone.call(): return
 	if R.botShouldBrace(u):
@@ -1119,7 +1099,7 @@ func _bot_ability(u, after_move: bool) -> void:
 	var arg: Variant = R.botAbility(u, after_move)
 	if arg != null: ability(u["id"], arg)
 
-# A rules call run as one player action, with the same guard and auto end as the commands (ai_activate's rams and boarding).
+# A rules call run as one player action, with the same guard and auto end as the commands (ai_activate's rams).
 func _bot_act(u, fn: Callable) -> Variant:
 	if not _guard(u): return null
 	R.B["busy"] = true; var r = fn.call(); _after_act(); return r

@@ -49,8 +49,6 @@ battle_stage_3055_check 21
 beat3_paths_test 8
 big_moments_check 6
 board_look_check 4
-board_lost_3837_test 1
-board_lost_click_3837_check 5
 board_terrain_load_check 3
 boon_fleet_test 8
 boss_1885_test 1

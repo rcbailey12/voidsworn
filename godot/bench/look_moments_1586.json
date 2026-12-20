@@ -1,5 +1,5 @@
 {
- "about": "Issue 1586: death variety. Each faction's big-hull signature beat (Sunward embers, Navy one-frame blackout, Hullbreaker tether snap and cook-offs, Glasswright fracture web and light shafts, Eclipse inward snap, Chorus twitches) with the afterlife pops, five kill causes (gauss flay, ram, boarding scuttle, burnout, the Hollow Sun pull with a well beside the target), a strike craft loss, and the four small-hull archetypes, at camera 170 and 26. Run with --moments res://bench/look_moments_1586.json on main plus this bench harness (before; it ignores arch and the well, and the new causes play as today's) and opus/issue-1586 (after).",
+ "about": "Issue 1586: death variety. Each faction's big-hull signature beat (Sunward embers, Navy one-frame blackout, Hullbreaker tether snap and cook-offs, Glasswright fracture web and light shafts, Eclipse inward snap, Chorus twitches) with the afterlife pops, five kill causes (gauss flay, ram, burnout, the Hollow Sun pull with a well beside the target), a strike craft loss, and the four small-hull archetypes, at camera 170 and 26. Run with --moments res://bench/look_moments_1586.json on main plus this bench harness (before; it ignores arch and the well, and the new causes play as today's) and opus/issue-1586 (after).",
  "cameras": [
   170,
   26
@@ -454,54 +454,6 @@
      "torp",
      "ram",
      "prow"
-    ]
-   ]
-  },
-  {
-   "id": "dv_cause_board",
-   "group": "issue 1586 kill causes",
-   "label": "Hullbreaker cruiser killed by board",
-   "att": [
-    "voidsworn",
-    "Cruiser"
-   ],
-   "tgt": [
-    "corsair",
-    "Cruiser"
-   ],
-   "do": "death",
-   "cause": "board",
-   "focus": "target",
-   "windows": [
-    [
-     "event",
-     0.1,
-     1
-    ],
-    [
-     "event",
-     0.5,
-     1
-    ],
-    [
-     "event",
-     1,
-     1
-    ],
-    [
-     "event",
-     1.6,
-     1
-    ],
-    [
-     "event",
-     2.4,
-     1
-    ],
-    [
-     "event",
-     4,
-     1
     ]
    ]
   },

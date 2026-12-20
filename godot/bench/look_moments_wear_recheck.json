@@ -1,5 +1,5 @@
 {
- "about": "Issue 1235 recheck (Artoo on PR 1570): the merged build (main 7539aa9a, with the 1570 review fixes and the 1549 boarding look). Shield rows: shield hits first, then hull hits, hull at 22%, then one more shield hit; the list must lean to the hull-hit side and stay. Boarding rows: a boarding breach, two hull hits, hull at 22%; wear and soot must sit with the breach, amber not orange. Camera 170 and 26.",
+ "about": "Issue 1235 recheck (Artoo on PR 1570): the merged build (main 7539aa9a, with the 1570 review fixes). Shield rows: shield hits first, then hull hits, hull at 22%, then one more shield hit; the list must lean to the hull-hit side and stay. Boarding rows: a boarding breach, two hull hits, hull at 22%; wear and soot must sit with the breach, amber not orange. Camera 170 and 26.",
  "cameras": [
   170,
   26
@@ -200,9 +200,9 @@
    "shots": 1
   },
   {
-   "id": "rc_V16_37_board_wear",
+   "id": "rc_V16_37_battery_wear",
    "group": "issue 1235 recheck",
-   "label": "V16_37: boarded, two hull hits, 22% hull",
+   "label": "V16_37: three hull hits, 22% hull",
    "att": [
     "hegemony",
     "Cruiser"
@@ -214,7 +214,7 @@
    "do": "hold",
    "pre": [
     [
-     "board"
+     "battery", "battery", "mid"
     ],
     [
      "torp",
@@ -272,9 +272,9 @@
    ]
   },
   {
-   "id": "rc_B21_11_board_wear",
+   "id": "rc_B21_11_battery_wear",
    "group": "issue 1235 recheck",
-   "label": "B21_11: boarded, two hull hits, 22% hull",
+   "label": "B21_11: three hull hits, 22% hull",
    "att": [
     "voidsworn",
     "Cruiser"
@@ -286,7 +286,7 @@
    "do": "hold",
    "pre": [
     [
-     "board"
+     "battery", "battery", "mid"
     ],
     [
      "torp",

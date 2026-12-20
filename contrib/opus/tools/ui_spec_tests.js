@@ -188,7 +188,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/draw_style_box\(ring/.test(cb) && /b\.ring = GS\.focus_ring\(k\)/.test(cui), 'campaign choices draw the shared focus ring when focused');
   const modal = cui.slice(cui.indexOf('func _modal('), cui.indexOf('func _salvage_choices('));
   const branches = modal.split(/^\t\t(?="|_:)/m);
-  const finishes = ['lineagePick', 'lineageRespec', 'intro', 'abandon', 'sell', 'event_result', 'victory', 'prize', 'retreat'];
+  const finishes = ['lineagePick', 'lineageRespec', 'intro', 'abandon', 'sell', 'event_result', 'victory', 'retreat'];
   check(finishes.every(name => branches.some(branch => branch.startsWith(`"${name}"`) && /\bfin\(/.test(branch))) &&
     branches.every(branch => (branch.match(/\bfin\(/g) || []).length <= 1) && !/abtn\([^\n]*, true, false, acts\)/.test(cui),
   'dialogs with a finishing action use one shared fin control, and choice dialogs need no extra button (R148)');

@@ -232,7 +232,7 @@ func _test_full_e2e_flow() -> void:
 	# 4. Handle Salvage, Rewards (Refit/Boon/Relic), and Promotions until back on Map
 	var saw_salvage_or_reward := false
 	var reward_guard := 0
-	while r["screen"] in ["victory", "prize", "boon", "mod", "relic", "promotions", "promote"] and reward_guard < 12:
+	while r["screen"] in ["victory", "boon", "mod", "relic", "promotions", "promote"] and reward_guard < 12:
 		reward_guard += 1
 		saw_salvage_or_reward = true
 		r = _run_cli(["step", "--state", st, "--pick", "0", "--why", "Take post-battle salvage/reward (%s)" % r["screen"]])

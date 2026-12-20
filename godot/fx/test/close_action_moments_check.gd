@@ -1,11 +1,9 @@
 extends SceneTree
 # Issues 1524, 1461 and 2039: the close-action effects fire at their battle moment, with their approved sound, and keep the
-# moment's pace. The live battle scene (test battle s1) plays a ram (with a one-hex charge), a boarding and an admiral's
+# moment's pace. The live battle scene (test battle s1) plays a ram (with a one-hex charge) and an admiral's
 # command through its own _play_event, with a recording fx stand-in and a recording sound layer:
 #   ram:     the move finishes first; the ram volley (weapon_id ram) lands on the same frame as evt_ram_impact (gain 0.8 at
 #            the target); the hold after it stays 500 ms of battle pace.
-#   board:   fx.board plays on the same frame as board_grapple (the boarder's faction variant, so Chorus stays wet);
-#            the hold is the breach look's (fx.board_hold_ms, issue 1547), so the player sees it before the next event.
 #   command: the flagship pulse plays under the banner with the approved player cue ui_command_issue;
 #            the hold stays the banner pace plus 140 ms.
 # Headless:  godot --headless --path godot --script res://fx/test/close_action_moments_check.gd
@@ -45,7 +43,6 @@ func _note(who: String, n: String, a: Array) -> void:
 	log.append([Engine.get_process_frames(), Time.get_ticks_msec(), who, n, a, clock.ms])
 
 
-const BOARD_HOLD := 1600.0   # issue 1547: the recording fx's breach hold (the real one is fx.gd board_hold_ms)
 
 
 class RecFx extends Node:
@@ -63,12 +60,6 @@ class RecFx extends Node:
 	func volley(...a: Array) -> Dictionary:
 		_r("volley", a)
 		return {"done": 0.0, "impacts": [0.0], "fires": [0.0]}
-	func board(...a: Array) -> float:
-		_r("board", a)
-		return 3.2
-	# issue 1547: the breach look's hold before the next event (fx.gd BOARD)
-	func board_hold_ms() -> float:
-		return BOARD_HOLD
 
 
 class RecSfx extends "res://audio/sfx.gd":
@@ -211,16 +202,6 @@ func _run() -> void:
 	_check(not intercept.is_empty() and intercept[4][0].get("pos") == stopped.get("down_p")
 		and _sounds() == ["evt_torp_intercept"], "the real shot-down starts only the intercept cue at the destroy point")
 
-	print("-- board")
-	held = await _play(b, {"t": "board", "unit": mine, "target": foe, "result": "repelled", "kill": 1, "loss": 1}, "board")
-	var bd := _first("fx", "board")
-	var gr := _first("sfx", "board_grapple")
-	_check(not bd.is_empty() and (bd[4] as Array).slice(0, 3) == [mine, foe, "repelled"], "the boarding plays board(unit, target, result)")
-	_check(not gr.is_empty() and str(((gr[4] as Array)[0] as Dictionary).get("variant", "?")) == fac, "the boarding's approved sound: board_grapple, the boarder's variant (%s)" % fac)
-	_check(not gr.is_empty() and not bd.is_empty() and int(gr[0]) == int(bd[0]), "the grapple and the breach start on the same frame")
-	_check(_first("fx", "pop").is_empty(), "no placeholder pop")
-	_check(_held_ok(held, BOARD_HOLD * SPEED), "the boarding holds for the breach look's hold (%.1f game ms, want %.0f to %.0f)" % [held, BOARD_HOLD * SPEED, BOARD_HOLD * SPEED + 2.0 * clock.max_dt])
-	_check(_sounds() == ["board_grapple"], "the boarding plays only its grapple (%s)" % str(_sounds()))
 
 	print("-- command (the player's: names no unit)")
 	var cmd := ""

@@ -6,7 +6,7 @@
 #   2. move, undo, the same move again gives exactly the state of the first move
 #   3. a free turn (treeFreeTurn) taken and undone gives the free turn back; a pivot turn gives pivotUsed back
 #   4. whole battles played with move, undo, move for every player move end in exactly the same state and dice as without
-#   5. undo is refused after a shot, fire on the move (dice), a ram, a boarding, an ability, an order, the Command, after the
+#   5. undo is refused after a shot, fire on the move (dice), a ram, an ability, an order, the Command, after the
 #      ship ends, in the enemy phase, and after any other change anywhere (another ship's hull, a log line)
 # The browser twin (battle.js) is checked by the parity fixtures s1450_undo, s1450_undo_chorus and s1450_undo_classic.
 extends SceneTree
@@ -116,10 +116,9 @@ func _init() -> void:
 
 	# 5: refusals
 	var seen := {}
-	# With the new terrain rolls, s35 reaches boarding range after an undoable move.
 	for name in ["s1", "s3", "s6", "s8", "s9", "s4", "s33", "s35"]:
 		refusals(name, seen)
-	for k in ["fire", "attack_move", "ram", "board", "ability", "order", "command", "ended", "enemy phase", "other ship changed", "log line"]:
+	for k in ["fire", "attack_move", "ram", "ability", "order", "command", "ended", "enemy phase", "other ship changed", "log line"]:
 		check(int(seen.get(k, 0)) > 0 and int(seen.get(k + " bad", 0)) == 0, "5. undo refused after %s (%d cases, %d wrongly allowed)" % [k, int(seen.get(k, 0)), int(seen.get(k + " bad", 0))])
 	print("undo test: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(0 if fails == 0 else 1)
@@ -183,7 +182,7 @@ func refusals(name: String, seen: Dictionary) -> void:
 			if api.phase == "player" and not R.jt(u.get("activated")): api.end_activation(u["id"])
 			continue   # the move itself already did something irreversible (a tree effect, an exit): refused, as it should be
 		var done := false
-		var kinds := ["other ship changed", "log line", "command", "ram", "board", "ability", "order", "fire"]
+		var kinds := ["other ship changed", "log line", "command", "ram", "ability", "order", "fire"]
 		if rm != null: kinds = ["ram"] + kinds
 		var pick: String = kinds[k % kinds.size()]
 		for attempt in range(kinds.size()):
@@ -197,9 +196,6 @@ func refusals(name: String, seen: Dictionary) -> void:
 					if api.can_command(): api.command(); tally.call(kind, u); done = true
 				"ram":
 					if R.ramInfo(u) != null and api.ram(u["id"]): tally.call(kind, u); done = true
-				"board":
-					var bt = R.boardTargets(u)
-					if bt.size() > 0 and api.board(u["id"], bt[0]["id"]): tally.call(kind, u); done = true
 				"ability":
 					if u.get("ab") != null and R.canAbility(u) and not (u["ab"] in ["nova", "blink", "launch"]) and api.ability(u["id"]): tally.call(kind, u); done = true
 				"order":
