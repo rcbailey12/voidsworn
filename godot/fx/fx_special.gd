@@ -62,7 +62,7 @@ static func nova(fx, ship, target: Vector3, pace: float, style := NOVA_DEFAULT) 
 	var ember := LOOK.weapon(ship.faction)
 	var pale: Color = ship.fac["accent"] if ship.faction == "sunward" else ember.lerp(Color.WHITE, 0.32)
 	var trim := pale if crown else ember
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var u: float = fx.unit
 	var size := 4.0 * k
 	var calm := 0.6 if fx.reduce_flashing else 1.0
@@ -105,6 +105,7 @@ static func nova(fx, ship, target: Vector3, pace: float, style := NOVA_DEFAULT) 
 
 
 # The blast: the faction's baked core (booked once through the flash budget), the baked break hoop and its thrown matter.
+# The break hoop is the shield break bake: its torn edge reads as a blast front where the muzzle hoop reads as a gun.
 static func nova_land(fx, faction: String, p: Vector3, at: float, col: Color, crown: bool) -> void:
 	var book := _book()
 	var rng_keep: int = fx.rng.state
@@ -120,7 +121,7 @@ static func nova_land(fx, faction: String, p: Vector3, at: float, col: Color, cr
 		m.set_shader_parameter("mode", float(seam["mode"]))
 		m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
 	fx.light(p, at, 0.39, 6.0, col, 0, 32.0, false, true)
-	book.draw(fx, "lw_muzzle_ring", p, Vector3.UP, at + 0.02, 20.0, 0.52, col, 1.3 * calm, Vector3.ZERO, 0.75, 1.0, 70.0)
+	book.draw(fx, "lw_shield_break_ring", p, Vector3.UP, at + 0.02, 20.0, 0.52, col, 1.3 * calm, Vector3.ZERO, 0.75, 1.0, 70.0)
 	if crown:
 		book.draw(fx, "lw_muzzle_ring", p, Vector3.UP, at + 0.12, 26.0, 0.56, col.lerp(Color.WHITE, 0.25), 1.1 * calm, Vector3.ZERO, 0.6, 1.0, 84.0)
 	fx.dst(p, at, 0.48, 6.0, 40.0, 0, 0.62)
@@ -158,7 +159,9 @@ static func muzzle_sites(fx, ship, tubes: bool) -> Array:
 	var out: Array = []
 	var used := {}
 	for pt: Dictionary in rows:
-		var key := "%d|%d" % [int(pt["slot"]), int(pt.get("tur", -1 - int(pt["i"])))]   # one mouth a turret
+		# Dictionary.get works out its default first, so a turret row without "i" must not reach it
+		var mouth: int = int(pt["tur"]) if pt.has("tur") else -1 - int(pt.get("i", 0))
+		var key := "%d|%d" % [int(pt.get("slot", 0)), mouth]   # one mouth a turret
 		if used.has(key):
 			continue
 		used[key] = true
@@ -244,7 +247,7 @@ static func _engine_cue(fx, ship, rush: bool) -> void:
 	var book := _book()
 	var t: float = fx.now
 	var c := LOOK.engine(ship.faction)
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var u: float = maxf(fx.unit, 0.0001)
 	var calm := _calm(fx)
 	var bells := engine_sites(ship)
@@ -270,7 +273,7 @@ static func _evasive_cue(fx, ship) -> void:
 	var book := _book()
 	var t: float = fx.now
 	var c := LOOK.engine(ship.faction)
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var calm := _calm(fx)
 	var jets := flank_sites(ship)
 	for i in jets.size():
@@ -288,7 +291,7 @@ static func _muzzle_cue(fx, ship, tubes: bool) -> void:
 	var book := _book()
 	var t: float = fx.now
 	var c := LOOK.weapon(ship.faction)
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var calm := _calm(fx)
 	var guns := muzzle_sites(fx, ship, tubes)
 	for i in guns.size():
@@ -323,7 +326,7 @@ static func _surge_cue(fx, ship) -> void:
 static func _repair_cue(fx, ship) -> void:
 	var t: float = fx.now
 	var c := LOOK.ichor(ship.faction) if ship.faction == "chorus" else LOOK.core(ship.faction)
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var calm := _calm(fx)
 	var sites := wound_sites(ship, 4)
 	for i in sites.size():
@@ -345,7 +348,7 @@ static func _crown_cue(fx, ship, command: bool) -> void:
 	var book := _book()
 	var t: float = fx.now
 	var c := LOOK.weapon(ship.faction)
-	var k: float = ship.scale_k()
+	var k: float = maxf(float(ship.scale_k()), 0.1)   # never zero, so no clamp below inverts
 	var calm := _calm(fx)
 	var p: Vector3 = ship.to_world(site["p"])
 	var n: Vector3 = ship.dir_world(site["n"])

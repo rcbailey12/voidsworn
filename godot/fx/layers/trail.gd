@@ -10,6 +10,31 @@ const TORP_IGNITION_GAP_S := 0.23
 const ROCKET_IGNITION_GAP_S := 0.21
 const TORP_STEP_S := 0.25
 const ROCKET_STEP_S := 0.23
+const LOW_STEP := 1.5    # Low leaves a puff half as often again
+
+
+# Issue 4197: Low loads no combat cards, so a torpedo or rocket wake there is the baked cool puff (the flipbook every
+# quality keeps resident), in the round's own engine colour and sparser. It never falls back to a code-drawn ribbon. The
+# caller restores fx.rng after the samples, so these puffs move no later effect.
+static func _low_puff(fx, shot: Dictionary, lk: String, at: Vector3, dir: Vector3, time: float) -> void:
+	if not lk in ["torp", "rockets"]:
+		return
+	var t0 := float(shot.get("t0", 0.0))
+	if time < t0 + (TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S) - 1e-4:
+		return
+	var step_s := (TORP_STEP_S if lk == "torp" else ROCKET_STEP_S) * LOW_STEP
+	if shot.has("combat_wake_last") and time - float(shot["combat_wake_last"]) < step_s - 1e-4:
+		return
+	shot["combat_wake_last"] = time
+	var k := float(shot["k"])
+	var tint: Color = shot["eng"]
+	if lk == "rockets":
+		tint = tint.lerp(Color(0.30, 0.27, 0.25), 0.8)
+	var puff: Vector3 = at - dir * k * fx.unit
+	if shot.has("axis"):
+		var axis: Vector3 = shot["axis"]
+		puff -= axis * maxf((puff - Vector3(shot["c"])).dot(axis) + 1.7 * k * fx.unit * 1.45, 0.0)
+	load("res://fx/fx_weapons.gd")._burst(fx, puff, -dir, time, 1.7 * k, "cool", 0.30, tint, 0.5, 0.0, -dir * 2.0 * k * fx.unit, 0.12)
 
 
 static func kind_for(look: String) -> String:
@@ -37,9 +62,10 @@ static func arm_star(fx, shot: Dictionary, node: Node3D) -> void:
 
 
 static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float) -> void:
-	if fx.quality == "low":
-		return
 	var lk := String(shot.get("lk", ""))
+	if fx.quality == "low":
+		_low_puff(fx, shot, lk, at, dir, time)
+		return
 	if lk in ["torp", "rockets"]:
 		var t0 := float(shot.get("t0", 0.0))
 		var gap_s := TORP_IGNITION_GAP_S if lk == "torp" else ROCKET_IGNITION_GAP_S

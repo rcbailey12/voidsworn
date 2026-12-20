@@ -19,6 +19,7 @@ const SPECIAL := preload("res://fx/fx_special.gd")
 const STATUS := preload("res://fx/fx_status_tick.gd")
 const THORN := preload("res://fx/fx_acid_thorn.gd")
 const MISS := preload("res://fx/layers/miss.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const FACTIONS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 const DT := 1.0 / 60.0
 const HULL := Vector3(40, 8, 14)
@@ -40,14 +41,14 @@ func _check(ok: bool, what: String) -> void:
 		failures += 1
 
 
-func _fx(calm := false) -> FX:
+func _fx(calm := false, quality := "max") -> FX:
 	var cam := Camera3D.new()
 	world.add_child(cam)
 	cam.look_at_from_position(Vector3(0, 60, 60), Vector3.ZERO)
 	var fx := FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4197, "reduce_flashing": calm})
+	fx.setup({"camera": cam, "quality": quality, "shake": 0.0, "seed": 4197, "reduce_flashing": calm})
 	fx.spr_kinds = {}
 	fx.step(DT)
 	return fx
@@ -79,7 +80,7 @@ func _drop(fx: FX) -> void:
 func _kind(m: MeshInstance3D) -> String:
 	for key in ["lw_kind", "combat_vfx_asset"]:
 		if m.has_meta(key):
-			return str(m.get_meta(key))
+			return str(m.get_meta(key, ""))
 	return str(m.get_meta("pic_key", ""))
 
 
@@ -212,7 +213,7 @@ func _nova() -> void:
 		_check(_has(flight, "wpn_trail_exhaust_plume") and not _has(flight, "nova_core") and not _has(flight, "nova"), faction + " Nova flies with a baked wake and lands once")
 		var blast := _watch(fx, 0.2)
 		_check(blast.any(func(c: Dictionary) -> bool: return str(c["m"].get_meta("fx_picture_kind", "")) == "nova_core" and (c["p"] as Vector3).distance_to(target) < 2.0)
-			and _has(blast, "lw_muzzle_ring"), faction + " Nova lands as the faction's baked core and hoop")
+			and _has(blast, "lw_shield_break_ring"), faction + " Nova lands as the faction's baked core and break hoop")
 		_check(_drawn(fx) == drawn and not fx.spr_kinds.has(SH.SPR_NOVA_LEGACY) and fx.spr_kinds.is_empty(), faction + " Nova draws no code shape from charge to blast")
 		_check(fx.rng.state == state, faction + " Nova leaves the effect stream where it was")
 		_drop(fx)
@@ -255,21 +256,35 @@ func _status() -> void:
 # ---------------------------------------------------------------- fix 4: the last drawn weapon pieces
 
 func _weapons() -> void:
-	var fx := _fx()
-	_ship(fx, "A", Vector3(-45, 0, 0), "eclipse")
-	_ship(fx, "B", Vector3(45, 0, 0), "meridian")
-	var arcs: int = fx.pools["arc"].emitted
-	fx.volley("A", "lance", "B", {"weapon_id": "doom", "shots": [true], "hits": [{"hull": 20, "shield": 0, "section": "mid"}]})
-	var styles := {}
-	for i in 90:
-		fx.step(DT)
-		for row: Dictionary in fx.dstate.get("w2_beams", []):
-			var mi: MeshInstance3D = row["mi"]
-			styles[float((mi.material_override as ShaderMaterial).get_shader_parameter("style"))] = mi.mesh == WEAP._w2_glb_mesh(fx, WEAP.W2_BEAM_TUBE_FILE)
-	_check(styles == {4.0: true} and fx.pools["arc"].emitted == arcs, "the Doom is the baked beam tube in its eclipse style, with no arc ribbon (%s)" % [styles])
-	_drop(fx)
+	# the Doom at every quality, with the layer split off too (the old comparison mode), and as a far volley the director thins
+	var split := OS.get_environment("VS_LAYER_SPLIT")
+	for row in [["max", ""], ["low", ""], ["max", "off"], ["low", "off"], ["max", "far"]]:
+		if row[1] == "off":
+			OS.set_environment("VS_LAYER_SPLIT", "off")
+			LAYERS.reset()
+		var fx := _fx(false, row[0])
+		var far := Vector3(0, 0, 900) if row[1] == "far" else Vector3.ZERO
+		_ship(fx, "A", Vector3(-45, 0, 0) + far, "eclipse")
+		_ship(fx, "B", Vector3(45, 0, 0) + far, "meridian")
+		if row[1] == "far":   # a busy board, so thinning is live
+			for i in 6:
+				fx.volley("B", "battery", "A", {"weapon_id": "macro", "shots": [true], "hits": [{"hull": 1, "shield": 0, "section": "mid"}]})
+		var arcs: int = fx.pools["arc"].emitted
+		var tag := "%s%s" % [row[0], (" " + row[1]) if row[1] != "" else ""]
+		fx.volley("A", "lance", "B", {"weapon_id": "doom", "shots": [true], "hits": [{"hull": 20, "shield": 0, "section": "mid"}]})
+		var styles := {}
+		for i in 90:
+			fx.step(DT)
+			for beam: Dictionary in fx.dstate.get("w2_beams", []):
+				var mi: MeshInstance3D = beam["mi"]
+				styles[float((mi.material_override as ShaderMaterial).get_shader_parameter("style"))] = mi.mesh == WEAP._w2_glb_mesh(fx, WEAP.W2_BEAM_TUBE_FILE)
+		_check(styles == {4.0: true} and fx.pools["arc"].emitted == arcs,
+			"%s: the Doom is the baked beam tube in its eclipse style, with no arc ribbon (%s)" % [tag, styles])
+		_drop(fx)
+		OS.set_environment("VS_LAYER_SPLIT", split)
+		LAYERS.reset()
 
-	fx = _fx()
+	var fx := _fx()
 	var kits := 0
 	var baked := 0
 	for faction: String in FACTIONS:
@@ -277,18 +292,20 @@ func _weapons() -> void:
 			if look != "star" and not FileAccess.file_exists(WEAP.munition_path(faction, look)):
 				continue   # no fleet of theirs fields this round
 			var node := WEAP._projectile_body(fx, look, 1.0, Color.WHITE, faction)
-			var motor: ShaderMaterial = node.get_meta("motor")
+			var motor: ShaderMaterial = node.get_meta("motor", null)
 			var drives := node.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool: return m.material_override == motor)
 			var finished: bool = node.has_meta("baked_body") or node.has_meta("kit")
 			kits += int(node.has_meta("kit"))
 			baked += int(node.has_meta("baked_body"))
-			_check(finished and drives.size() == 1 and not drives[0].visible, "%s %s carries a finished body and shows no drive dot" % [faction, look])
+			_check(finished and motor != null and drives.size() == 1 and not drives[0].visible, "%s %s carries a finished body and shows no drive dot" % [faction, look])
 			_check(not node.has_meta("baked_body") or not node.has_meta("corona_mat"), "%s %s has no code corona round its baked body" % [faction, look])
 	_check(kits > 0 and baked > 0, "both kinds of finished body were looked at (%d kits, %d baked)" % [kits, baked])
 	_drop(fx)
 
-	for faction: String in ["chorus", "eclipse", "meridian"]:
-		fx = _fx()
+	for row in [["chorus", "max"], ["eclipse", "max"], ["meridian", "max"], ["chorus", "low"], ["eclipse", "low"], ["meridian", "low"]]:
+		var faction: String = row[0]
+		var low: bool = row[1] == "low"
+		fx = _fx(false, row[1])
 		_ship(fx, "A", Vector3(-45, 0, 0), faction)
 		_ship(fx, "B", Vector3(45, 0, 0), "sunward")
 		fx.volley("A", "torp", "B", {"weapon_id": "torp", "shots": [true], "hits": [{"hull": 5, "shield": 0, "section": "mid"}]})
@@ -301,10 +318,13 @@ func _weapons() -> void:
 				ribbons += int(p.has("trail"))
 				tint = Vector3(p["eng"].r, p["eng"].g, p["eng"].b)
 			for c in _cards():
-				if c["kind"] == "wpn_trail_exhaust_plume":
+				# on Low, where the combat cards are not loaded, the wake is the baked cool puff every faction leaves there
+				if c["kind"] == "wpn_trail_exhaust_plume" and not low:
 					wakes.append((c["m"].material_override as ShaderMaterial).get_shader_parameter("tint"))
-		_check(not wakes.is_empty() and ribbons == 0 and wakes.any(func(w: Vector3) -> bool: return w.is_equal_approx(tint)),
-			"%s torpedo burns the baked wake in its own engine colour, with no drawn ribbon (%d, %d)" % [faction, wakes.size(), ribbons])
+				elif low and c["kind"] == "cool" and c["m"].material_override.get_shader_parameter("weapon_tint") is Vector3:
+					wakes.append(c["m"].material_override.get_shader_parameter("weapon_tint"))
+		_check(not wakes.is_empty() and ribbons == 0 and wakes.any(func(w: Vector3) -> bool: return w.normalized().is_equal_approx(tint.normalized())),
+			"%s %s: torpedo burns the baked wake in its own engine colour, with no drawn ribbon (%d, %d)" % [faction, row[1], wakes.size(), ribbons])
 		_drop(fx)
 
 

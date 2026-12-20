@@ -1802,10 +1802,11 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 	var draw := func l_beam_body() -> void:
 		_refresh_beam(beam)
 		var width: float = diameter / fx.unit
-		# Issue 4197: the Doom arc is the authored braided tube in its dark eclipse sheath. The code-drawn arc ribbon stands in
-		# only where the tube is not drawn (Low quality, or a far volley the director thins out).
-		if kind == RIB_ECLIPSE_ARC and _spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r):
-			fx.rng.randf()   # the ribbon's draw
+		# Issue 4197: the Doom arc is only ever the authored braided tube in its dark eclipse sheath, at every quality and
+		# every distance. It never falls back to the code-drawn arc ribbon (RULEBOOK 6.9a).
+		if kind == RIB_ECLIPSE_ARC:
+			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r, true)
+			fx.rng.randf()   # the retired ribbon's draw, so later effects keep their paths
 			return
 		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, power, width, width * taper, kind, beam)
 		if kind in [SH.RIB_LANCE, SH.RIB_ION, SH.RIB_PULSAR, SH.RIB_NEEDLE, SH.RIB_NULL_LANCE]:
@@ -2423,9 +2424,9 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	var dist := from.distance_to(to)
 	var trail_layer = LAYERS.mod("trail") if not old else null
 	# Issue 4197: every faction's torpedo burns the authored wpn_trail_exhaust_plume wake, tinted by its own engine colour
-	# (violet Eclipse, blue-white Directorate, bile Chorus), instead of the code-drawn trail ribbon of issue 1988. Low quality
-	# draws no baked wake, so those three keep their ribbon there.
-	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (fx.quality == "low" and lk == "torp" and faction in ["chorus", "eclipse", "meridian"]) else ""
+	# (violet Eclipse, blue-white Directorate, bile Chorus), instead of the code-drawn trail ribbon of issue 1988. On Low,
+	# where the combat cards are not loaded, every faction alike leaves the baked cool puffs at the Low cadence, never a ribbon.
+	var wake: String = trail_layer.kind_for(lk) if trail_layer != null else ""
 	for j in n:
 		var shot: Dictionary = burst[j]
 		var t0 = tf + float(shot["phase"]) * 0.07
@@ -6278,15 +6279,19 @@ static func beam_sheath_diameter(w0: float, _kind: int, unit: float, shooter = n
 
 
 static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col: Color,
-		power: float, rad: float, taper: float, kind: int, muzzle_r: float) -> bool:
+		power: float, rad: float, taper: float, kind: int, muzzle_r: float, always := false) -> bool:
 	var from: Vector3 = beam["from"]
-	if fx.quality == "low" or not LAYERS.on("body"):
+	# always: the tube is the whole beam (the Doom), so no quality, layer split or thinning may drop it
+	if not always and (fx.quality == "low" or not LAYERS.on("body")):
 		return false
 	var director = fx.get("director")
-	if director != null and not director.keep("flipbook", from):
+	if not always and director != null and not director.keep("flipbook", from):
 		return false
 	var tube_mesh := _w2_glb_mesh(fx, W2_BEAM_TUBE_FILE)
 	if tube_mesh == null:
+		if always and not fx.dstate.has("w2_tube_missing"):
+			fx.dstate["w2_tube_missing"] = true
+			push_warning("w2 beam tube mesh missing: " + W2_BEAM_TUBE_FILE)
 		return false
 	var pool: Array = fx.dstate.get_or_add("w2_beam_pool", [])
 	var mi: MeshInstance3D = null

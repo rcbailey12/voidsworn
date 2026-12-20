@@ -85,12 +85,14 @@ func _nova() -> void:
 		var seen := _baked()
 		_step_to(at + 0.015)
 		var landed := _baked()
+		_step_to(at + 0.05)   # the break hoop opens 0.02 s after the core
+		var hoop := _baked()
 		# issue 4197: the legacy ring, orb and flat circle are gone, and both looks are baked pieces only
 		_check(warm.is_empty() and fx.spr_kinds.is_empty() and _count("rng") == rings and _count("stk") == sticks and _count("smk") == smoke,
 			style + " draws no code-drawn ring, sprite, streak or smoke")
 		_check(charge.has("lw_muzzle_gather_lance") and charge.has("lw_muzzle_heat") and seen.has("wpn_trail_exhaust_plume")
 			and seen.has("lw_muzzle_core_lance" if style == "crown_lance" else "lw_muzzle_pop"), style + " has charge and its own shell")
-		_check(landed.has("nova_core") and landed.has("lw_muzzle_ring"), style + " has a live baked hot core in its own pool and a baked hoop")
+		_check(landed.has("nova_core") and hoop.has("lw_shield_break_ring"), style + " has a live baked hot core in its own pool and a baked break hoop")
 		if fx.pools.has("dst"):
 			_check(_count("dst") > lenses + 1, style + " lenses both the shell and the impact")
 		signatures.append([charge.has("lw_muzzle_ring"), seen.has("lw_muzzle_core_lance")])
