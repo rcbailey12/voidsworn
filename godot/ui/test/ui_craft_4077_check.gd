@@ -1,5 +1,5 @@
 extends SceneTree
-## Issue 4077: Pre-Playtest-5 UI craft cleanup regression check at 1.0x and 1.30x (1920x1080).
+## Issue 4077: Pre-Playtest-5 UI craft cleanup regression check at 1.0x and 1.30x (1080p and 1440p).
 ## Covers PR #4079 follow-up notes (a-d), Tier 3 Kit key_hint/enter/drawer fixes, Battle HUD Reduce Motion,
 ## Admiral Desk Run Options drawer, Campaign Map slide-overs & toasts, Debrief read-only bench recesses,
 ## and modal action verbs.
@@ -56,16 +56,18 @@ func _frames(n := 3) -> void:
 
 
 func _run() -> void:
-	root.size = Vector2i(1920, 1080)
 	root.content_scale_size = Vector2i.ZERO
-	await _frames(2)
-	await _check_kit_and_drawer()
-	await _check_fit_action_rounding()
-	await _check_verbs_help_and_hud_rm()
-	await _check_campaign_ui_and_debrief()
-	for sc in [1.0, 1.3]:
-		UiScale.set_player(sc)
-		await _check_live()
+	for viewport in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		root.size = viewport
+		UiScale.set_player(1.0)
+		await _frames(2)
+		await _check_kit_and_drawer()
+		await _check_fit_action_rounding()
+		await _check_verbs_help_and_hud_rm()
+		await _check_campaign_ui_and_debrief()
+		for sc in [1.0, 1.3]:
+			UiScale.set_player(sc)
+			await _check_live()
 	UiScale.set_player(1.0)
 	StaticCaches.clear_all()
 	print("%s: ui_craft_4077_check (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
@@ -74,7 +76,7 @@ func _run() -> void:
 
 func _check_kit_and_drawer() -> void:
 	var stage := Control.new()
-	stage.size = Vector2(1920, 1080)
+	stage.size = Vector2(root.size)
 	root.add_child(stage)
 	for k in [1.0, 1.3]:
 		var row := HBoxContainer.new()
@@ -106,7 +108,7 @@ func _check_kit_and_drawer() -> void:
 		var panel := Kit.drawer(panel_host, k, 480.0, true, false)
 		stage.add_child(panel_host)
 		await _frames(3)
-		check(panel.get_meta("t3_state", &"") in [&"entering", &"entered"], "pre-tree drawer enters after layout")
+		check(panel.has_meta("t3_state") and panel.get_meta("t3_state") in [&"entering", &"entered"], "pre-tree drawer enters after layout")
 		panel_host.queue_free()
 	# Scan tween cleanup on interrupted enter
 	var p := PanelContainer.new()
@@ -122,7 +124,7 @@ func _check_kit_and_drawer() -> void:
 	check(not is_instance_valid(p) and not is_instance_valid(scan), "interrupting enter with leave frees panel and scan cleanly")
 	# Kit.drawer Reduce Motion instant snap and same-frame close without errors
 	var dr_rm := Kit.drawer(stage, 1.0, 480.0, true, true)
-	check(dr_rm.get_meta("t3_state", &"") == &"entered" and is_equal_approx(dr_rm.offset_right, 0.0),
+	check(dr_rm.has_meta("t3_state") and dr_rm.get_meta("t3_state") == &"entered" and is_equal_approx(dr_rm.offset_right, 0.0),
 		"drawer with Reduce Motion snaps immediately with no slide")
 	dr_rm.queue_free()
 	var dr_close := Kit.drawer(stage, 1.0, 480.0, true, false)
@@ -315,7 +317,7 @@ func _check_campaign_ui_and_debrief() -> void:
 			for b in dr.find_children("*", "Button", true, false):
 				if (b as Button).text == "Done":
 					done_btn = b
-		check(dr != null and dr.get_meta("t3_style", &"") == T3.UTILITY
+		check(dr != null and dr.has_meta("t3_style") and dr.get_meta("t3_style") == T3.UTILITY
 			and esc_hint != null and done_btn != null
 			and root.get_visible_rect().grow(1.0).encloses(dr.get_global_rect())
 			and not esc_hint.get_global_rect().intersects(done_btn.get_global_rect()),
@@ -324,7 +326,7 @@ func _check_campaign_ui_and_debrief() -> void:
 		ui.close_run_options(false)
 		await _frames(3)
 		var strip = ui._live_child("FactionTabs")
-		var picked := (strip as Control).get_children().filter(func(t): return t is Button and t.get_meta("t3_picked", false))
+		var picked := (strip as Control).get_children().filter(func(t): return t is Button and t.has_meta("t3_picked") and t.get_meta("t3_picked"))
 		check(picked.size() == 1, "the desk has one selected faction")
 		if picked.size() == 1:
 			picked[0].disabled = true
@@ -340,7 +342,7 @@ func _check_campaign_ui_and_debrief() -> void:
 		ui.add_child(overlay)
 		await _frames(3)
 		var panel := overlay.get_child(1) as PanelContainer
-		check(panel.get_meta("t3_style", &"") == T3.UTILITY and panel.get_meta("t3_state", &"") == &"entered"
+		check(panel.has_meta("t3_style") and panel.get_meta("t3_style") == T3.UTILITY and panel.has_meta("t3_state") and panel.get_meta("t3_state") == &"entered"
 			and root.get_visible_rect().grow(1.0).encloses(panel.get_global_rect())
 			and panel.find_child("KeyHint_Esc", true, false) != null
 			and panel.find_children("*", "Button", true, false).any(func(btn): return btn.text == "Done"),
@@ -401,7 +403,7 @@ func _check_campaign_ui_and_debrief() -> void:
 		narrow.queue_free()
 		var all_recess: bool = not L.cards.is_empty() and L.cards.all(func(card):
 			var sb = card.get_theme_stylebox("panel")
-			return card.get_meta("t3_style", &"") == &"recess" and sb is StyleBoxTexture and sb.texture == T3.art_texture("t3_recess", L.k))
+			return card.has_meta("t3_style") and card.get_meta("t3_style") == &"recess" and sb is StyleBoxTexture and sb.texture == T3.art_texture("t3_recess", L.k))
 		check(all_recess, "Debrief %.1fx: read-only bench cards wear T3 recess art (never clickable button art)" % sc)
 		var adm_port: Control = L.find_child("DebriefAdmiral", true, false)
 		check(adm_port != null and adm_port.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND
@@ -532,6 +534,18 @@ func _check_live() -> void:
 	await _wait_idle(b, 5000)
 	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area(),
 		"live reopen: the first click aims and docks the card with consolidated Fire in Orders deck")
+	await _frames(2)
+	var hulls := []
+	b.hud.plates_root.append_hulls(hulls)
+	var clearance := float(b.hud.s(4))
+	var pin: Rect2 = card.pinned_rect()
+	var plates: Array = b.hud.plates_root.visible_rects()
+	var clear := not hulls.is_empty() and pin.has_area() and not plates.is_empty()
+	for hull: Rect2 in hulls:
+		if hull.intersects(pin.grow(clearance)): clear = false
+		for plate: Rect2 in plates:
+			if hull.intersects(plate.grow(clearance)) or pin.intersects(plate.grow(clearance)): clear = false
+	check(clear, "live %s at %.2f: hulls clear of plates and pinned breakdown" % [root.size, b.hud.k])
 	_click_hex(b, 99999, 99999)
 	await _wait_idle(b, 5000)
 	check(b._aimed(foe_id) and b._pinned_uid == "" and not b.hud.is_target_pinned(),

@@ -802,7 +802,33 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
 	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
-	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
+	var panels := _target_card_blockers()
+	var vs := root.get_viewport_rect().size
+	target_card.update_anchors(pinned_at, hovered_at, panels, vs, pinned_box, hovered_box)
+	if not is_instance_valid(plates_root): return
+	# Keep the normal dock when clear. Try other hull-safe positions without
+	# feeding every ship through the card's expanding panel candidate list.
+	var avoid := panels.duplicate()
+	plates_root.append_hulls(avoid)
+	if target_card.keep_spot.has_area(): avoid.append(target_card.keep_spot)
+	var bounds := Rect2(Vector2.ZERO, vs).grow(-s(10))
+	var room := float(s(4))
+	var pin := target_card.pinned_rect()
+	if pin.has_area():
+		if _tip_cover(pin.grow(room), avoid) > 0:
+			var at := clear_tip_position(pin.position, pin.size, bounds, avoid, room)
+			if not at.is_finite() and target_card.compact_well():
+				pin = target_card.pinned_rect()
+				at = clear_tip_position(pin.position, pin.size, bounds, avoid, room)
+			if at.is_finite():
+				target_card.pinned_card.position = at
+				pin.position = at
+				target_card._update_leader_endpoints(pin, target_card.pinned_anchor, target_card.pinned_ship_rect)
+		avoid.append(pin)
+	var pill := target_card.hover_rect()
+	if pill.has_area() and _tip_cover(pill.grow(room), avoid) > 0:
+		var at := clear_tip_position(pill.position, pill.size, bounds, avoid, room)
+		if at.is_finite(): target_card.hover_pill.position = at
 
 
 func _append_target_card_blockers(out: Array) -> void:
@@ -1134,41 +1160,65 @@ func _place_dtip() -> void:
 		p = _dtip_at + Vector2(s(20), s(28))
 	else:
 		p = Vector2(_dtip_at.x - dtip.size.x - s(16), _dtip_at.y - s(6))
-	p = Vector2(clampf(p.x, pad, max_x), clampf(p.y, pad, max_y))
-	var tc_rects: Array[Rect2] = []
-	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.05:
-		tc_rects = target_card.visible_rects()
-	if not tc_rects.is_empty() and _tip_cover(Rect2(p, dtip.size), tc_rects) > 0.0:
-		var deck_avoid: Array = ledger.blockers.duplicate()
-		var cands: Array[Vector2] = [p]
-		for tr: Rect2 in tc_rects:
-			cands.append(Vector2(tr.position.x - dtip.size.x - gap, p.y))
-			cands.append(Vector2(tr.end.x + gap, p.y))
-			cands.append(Vector2(p.x, tr.position.y - dtip.size.y - gap))
-			cands.append(Vector2(p.x, tr.end.y + gap))
-			cands.append(Vector2(tr.position.x - dtip.size.x - gap, tr.position.y))
-			cands.append(Vector2(tr.end.x + gap, tr.position.y))
-		var best_p := p
-		var best_cost := INF
-		var least_p := p
-		var least_pen := INF
-		for raw_c: Vector2 in cands:
-			var cp := Vector2(clampf(raw_c.x, pad, max_x), clampf(raw_c.y, pad, max_y))
-			var cr := Rect2(cp, dtip.size)
-			var tc_cov := _tip_cover(cr, tc_rects)
-			var hud_cov := _tip_cover(cr, deck_avoid)
-			if tc_cov <= 0.0 and hud_cov <= 0.0:
-				var cost := cp.distance_to(p)
-				if cost < best_cost:
-					best_cost = cost
-					best_p = cp
-			else:
-				var pen := tc_cov * 100.0 + hud_cov
-				if pen < least_pen:
-					least_pen = pen
-					least_p = cp
-		p = best_p if best_cost < INF else least_p
-	dtip.position = p.round()
+	p = p.clamp(Vector2.ONE * pad, Vector2(max_x, max_y)).round()
+	var avoid := hud_blockers()
+	if is_instance_valid(plates_root):
+		plates_root.append_hulls(avoid)
+		avoid.append_array(plates_root.visible_rects())
+	var keep := wave_ghost_box()
+	if keep.has_area(): avoid.append(keep)
+	var room := float(s(4))
+	var bounds := Rect2(Vector2.ONE * pad, vs - Vector2.ONE * pad * 2)
+	var placed := clear_tip_position(p, dtip.size, bounds, avoid, room)
+	if not placed.is_finite():
+		# Large ship sheets can fill the whole viewport. Keep their existing wheel
+		# route and fit a bounded reading window into the remaining clear space.
+		var padding := dtip.get_theme_stylebox("panel").get_minimum_size()
+		for width in [420, 320, 240]:
+			var extent := Vector2(minf(s(width), bounds.size.x - padding.x), s(120))
+			placed = clear_tip_position(p, extent + padding, bounds, avoid, room)
+			if not placed.is_finite(): continue
+			dtip_text.fit_content = false
+			dtip_text.scroll_active = true
+			dtip_text.custom_minimum_size = extent
+			dtip_text.size = extent
+			dtip.reset_size()
+			break
+	if placed.is_finite(): dtip.position = placed
+	else: dtip.hide()
+
+
+# A nearest free rectangle touches an obstacle edge, the screen margin or
+# the preferred coordinate on each axis. Test edges before giving up.
+static func clear_tip_position(preferred: Vector2, size: Vector2, bounds: Rect2, avoid: Array, room: float) -> Vector2:
+	if size.x > bounds.size.x or size.y > bounds.size.y: return Vector2.INF
+	var xs := [preferred.x, bounds.position.x, bounds.end.x - size.x]
+	var ys := [preferred.y, bounds.position.y, bounds.end.y - size.y]
+	for rect: Rect2 in avoid:
+		xs.append(floorf(rect.position.x - size.x - room))
+		xs.append(ceilf(rect.end.x + room))
+		ys.append(floorf(rect.position.y - size.y - room))
+		ys.append(ceilf(rect.end.y + room))
+	var best := Vector2.INF
+	var cost := INF
+	for x: float in xs:
+		if x < bounds.position.x or x + size.x > bounds.end.x: continue
+		for y: float in ys:
+			if y < bounds.position.y or y + size.y > bounds.end.y: continue
+			var at := Vector2(x, y)
+			var d := preferred.distance_squared_to(at)
+			if d >= cost: continue
+			var free := true
+			var padded := Rect2(at, size).grow(room)
+			for b: Rect2 in avoid:
+				if padded.intersects(b):
+					free = false
+					break
+			if free:
+				if d == 0: return at
+				best = at
+				cost = d
+	return best
 
 
 func show_tip(bb: String, at: Vector2) -> void:
@@ -1743,7 +1793,7 @@ func wave_marks() -> Dictionary:
 func wave_ghost_box() -> Rect2:
 	var g: Vector2 = _wave.get("ghost", Vector2.INF)
 	if not g.is_finite():
-		return Rect2()
+		return _wave.get("ghost_box", Rect2())
 	var half := Vector2.ONE * float(s(22))
 	var box := Rect2(g - half, half * 2.0).merge(Rect2(_wave.get("ghost_box", Rect2(g, Vector2.ZERO))))
 	return box.grow(float(s(6)))
@@ -1762,18 +1812,41 @@ func wave_tag_avoid() -> Array:
 	return out
 
 
-# Place the tag now (the battle calls this each frame once the plates and the card are placed); redraw when it moves.
+var _visible_tag := ""
+var _arrival_rect := Rect2()
+
+
 func place_wave_tag() -> void:
 	var r := Rect2()
+	var arrival := Rect2()
 	var tag := str(_wave.get("tag", ""))
 	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
-	if tag != "" and ghost.is_finite() and root != null:
-		var soft: Array = plates_root.visible_rects() if is_instance_valid(plates_root) else []
-		r = wave_tag_box(ghost, tag, bool(_wave.get("lethal", false)), wave_tag_avoid(), soft, wave_ghost_box())
-	if r != wave_tag_rect:
+	var rear: Vector2 = _wave.get("rear", Vector2.INF)
+	if (tag != "" and ghost.is_finite()) or rear.is_finite():
+		var avoid := wave_tag_avoid()
+		if is_instance_valid(plates_root):
+			plates_root.append_hulls(avoid)
+			avoid.append_array(plates_root.visible_rects())
+		var keep := wave_ghost_box()
+		if tag != "" and ghost.is_finite():
+			var warn := bool(_wave.get("lethal", false))
+			var chips: PackedStringArray = _wave.get("chips", PackedStringArray([tag])).duplicate()
+			while not chips.is_empty():
+				tag = " · ".join(chips)
+				r = wave_tag_box(ghost, tag, warn, avoid, [], keep)
+				if r.has_area(): break
+				if warn and chips.size() == 2 and chips[0].begins_with("DEAD STAR"):
+					chips.remove_at(0)
+				else: chips.remove_at(chips.size() - 1)
+		if rear.is_finite() and Rect2(Vector2.ZERO, root.get_viewport_rect().size).has_point(rear):
+			if keep.has_area(): avoid.append(keep)
+			if r.has_area(): avoid.append(r)
+			arrival = wave_tag_box(rear, _wave.arrival, false, avoid)
+	if r != wave_tag_rect or tag != _visible_tag or arrival != _arrival_rect:
+		_visible_tag = tag
+		_arrival_rect = arrival
 		wave_tag_rect = r
-		if _wave_layer != null and is_instance_valid(_wave_layer):
-			_wave_layer.queue_redraw()
+		if is_instance_valid(_wave_layer): _wave_layer.queue_redraw()
 
 
 func _wave_tag_size(text: String, warn: bool) -> Vector2:
@@ -1783,32 +1856,24 @@ func _wave_tag_size(text: String, warn: bool) -> Vector2:
 	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(font_semi.get_height(fs)) + float(s(10)))
 
 
-# Issue 3999 (hybrid, from Arm B): the tag's box. Tried in order, each round a little further out (TAG_GAPS): centred
-# above the spot, below it, beside it, then its four diagonals, pulled inside the screen. A spot must keep off the spot
-# itself and every rect in avoid (hard: the deck, the card, the brackets); the first that also keeps off the soft rects (the
-# ship plates, which draw over the marks layer) wins, else the first hard-clear one. Rect2() when none is clear: no tag
-# beats a tag under the deck or the card.
+# Prefer the nearest clear position. Both panels and plate rectangles are hard exclusions.
 func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2()) -> Rect2:
 	var sz := _wave_tag_size(text, warn)
 	var vs := get_viewport().get_visible_rect().size
 	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
 	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
 	var room := float(s(4))
-	var fallback := Rect2()
+	if sz.x > s(360): return Rect2()
 	for gap: float in TAG_GAPS:
 		for d: Vector2 in TAG_DIRS:
 			var c := keep.get_center() + Vector2(d.x * (keep.size.x + sz.x), d.y * (keep.size.y + sz.y)) * 0.5 + d * float(s(gap))
 			var p := (c - sz * 0.5).clamp(screen.position, (screen.end - sz).max(screen.position)).round()
 			var r := Rect2(p, sz)
-			if not screen.grow(1.0).encloses(r) or r.intersects(keep):
+			if not screen.encloses(r) or r.grow(room).intersects(keep):
 				continue
-			if avoid.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
-				continue
-			if not soft.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
+			if _tip_cover(r.grow(room), avoid) == 0 and _tip_cover(r.grow(room), soft) == 0:
 				return r
-			if not fallback.has_area():
-				fallback = r
-	return fallback
+	return Rect2()
 
 
 func _draw_wave_marks() -> void:
@@ -1828,7 +1893,13 @@ func _draw_wave_marks() -> void:
 	var br: Rect2 = _wave.get("bracket", Rect2())
 	if br.has_area():
 		Kit.draw_brackets(ci, br, S_TEXT, k)
-	var tag := str(_wave.get("tag", ""))
+	var focus: Rect2 = _wave.get("focus", Rect2())
+	if focus.has_area(): Kit.draw_brackets(ci, focus, danger, k)
+	if _arrival_rect.has_area():
+		ci.draw_rect(_arrival_rect, Color(GS.INK, 0.92))
+		var ay := _arrival_rect.get_center().y - font_semi.get_height(s(17)) * 0.5 + font_semi.get_ascent(s(17))
+		ci.draw_string(font_semi, Vector2(_arrival_rect.position.x + s(10), roundf(ay)), _wave.arrival, HORIZONTAL_ALIGNMENT_LEFT, -1, s(17), danger)
+	var tag := _visible_tag
 	if has_ghost and tag != "" and wave_tag_rect.has_area():
 		var warn := bool(_wave.get("lethal", false))
 		var r := wave_tag_rect

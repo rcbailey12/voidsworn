@@ -3697,7 +3697,7 @@ func teethThroatReady(u, rear) -> bool:
 	return rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeTeethUsed"))
 func darkKnivesReady(u, rear) -> bool:
 	return rear and u["side"] == "player" and not jt(u.get("isSq")) and B != null and u.get("treeHuntRearNext") != null and u["treeHuntRearNext"]["r"] == B["round"]
-func dmgMult(u, w, t, rear, first_rear := true) -> float:
+func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	var m: float = u["dmg"]
 	var fx = u["fx"]
 	var lf = treeSkill("longFocus")
@@ -3767,6 +3767,7 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 		var pfH = treeSkill("permanentFile")
 		if pfH != null and B != null and B.get("treePermFile") != null and B["treePermFile"]["r"] == B["round"] and jt(B["treePermFile"]["ids"].get(t["id"])): add += float(B["treePermFile"]["m"])   # Vorn capstone 1
 		if add != 0.0: m += treeAddVal(u, "dmgPct", add)
+	if trace != null: trace["skill"] = m - float(u["dmg"])
 	if w["arc"] == "P" or w["arc"] == "S": m += z0(fx.get("broadPct"))
 	if (w["arc"] == "P" or w["arc"] == "S") and riderVolley("vex", u): m += riderN("vex")   # issue 1651 Vex rider
 	if B != null and u.get("riderDmgR") != null and u["riderDmgR"] == B["round"]: m += riderN("mending")   # issue 1651 Mending rider
@@ -3800,6 +3801,7 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 					if xAS["sq"] != u["id"] and xAS["tid"] != t["id"]: m += treeAddVal(u, "sqPct", aspW["n"]); break
 		var ntW = treeSkill("nineThroats")
 		if ntW != null and B["tr"].get("swarmHunger") is Dictionary and z0(B["tr"]["swarmHunger"].get("r")) == B["round"] and B["tr"]["swarmHunger"].get("id") == t["id"]: m += treeAddVal(u, "sqPct", ntW["n"])   # Matriarch capstone 1
+	if trace != null: trace["before_rear"] = m
 	if rear: m += z0(fx.get("rearPct"))
 	var ttR = treeSkill("teethThroat")
 	if ttR != null and first_rear and teethThroatReady(u, rear): m += treeAddVal(u, "rearPct", ttR["n"])   # Razormaw T1b
@@ -3808,6 +3810,7 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 	var kbB = treeSkill("knifeBack")
 	if kbB != null and rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", kbB["n"])   # Sable T1a
 	if rear and jt(t.get("hunter")) and hunterWeak("flank"): m += 0.25
+	if trace != null: trace["rear"] = m - trace.before_rear
 	if B != null and jt(B.get("hunterChallenge")) and ((jt(u.get("hunterFlag")) and js_eq(t.get("id"), B.get("hunterDuel"))) or (js_eq(u.get("id"), B.get("hunterDuel")) and jt(t.get("hunterFlag")))): m += 0.2   # R42 Voidsworn Hunter: the flagship duel
 	if jt(u.get("hunter")) and B != null and B.get("hunter") != null and (B["hunter"]["traits"] if B["hunter"].get("traits") != null else []).has("zeal") and hdist(u, t) == 1: m += 0.12   # R42 trait: zealots up close
 	if jt(u.get("isSq")) and not jt(t.get("isSq")):
@@ -3821,14 +3824,21 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 			var extra_sp: float = float(z0(g(par.get("fx"), "spareWings"))) + (1.0 if wingPerks(par).has("reserve") else 0.0)
 			if extra_sp > 0.0: m += 0.10 * extra_sp
 	if t["hp"] < t["maxHp"] / 2.0: m += z0(fx.get("huntPct"))
+	if trace != null: trace["before_focus"] = m
 	if jt(u.get("focus")): m += 0.3
+	if trace != null: trace["focus"] = m - trace.before_focus
 	if jt(u.get("frenzy")): m += 0.2   # issue 1649: Blood frenzy
 	var still = fx["stillPct"] if (jt(fx.get("stillPct")) and not jt(u.get("hexMoved")) and (w["arc"] == "P" or w["arc"] == "S" or w["k"] == "battery")) else 0.0
 	var sy = syncDmg(u["side"]) if syncOn(u, t) else 0.0
+	if trace != null:
+		trace["sync" if sy > still else "still"] = max(still, sy)
+		trace["sync_pct"] = sy if sy > still else 0.0
 	m += max(still, sy)
 	if jt(fx.get("momPct")): m += min(4, z0(u.get("hexMoved"))) * fx["momPct"]
 	if jt(fx.get("prowPct")) and w["arc"] == "F": m += fx["prowPct"]
+	if trace != null: trace["before_flank"] = m
 	m += rakeBonus(u, w)
+	if trace != null: trace["flank"] = m - trace.before_flank
 	if u["side"] == "player" and B != null:   # issue 1653 salvage and refits
 		if not jt(u.get("isSq")):
 			if rfx("gunnery") > 0 and z0(u.get("hexMoved")) == 0: m += rfx("gunnery")
@@ -3965,7 +3975,29 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, pri
 	return out
 # Track the probability of each remaining pool. Misses preserve it, hits spend the catch.
 func _estimate_gun(u, w, t, shot: Dictionary, brace: float, guard: float, damage_scale: float, states: Dictionary) -> Dictionary:
-	var per := dmgMult(u, w, t, shot.rear) * damage_scale
+	# Preview only. Sample the same multiplier and reconcile rounding and multiplicative
+	# effects against the final per-hit value. Never attach the trace to a rules unit.
+	var trace := {}
+	var per := dmgMult(u, w, t, shot.rear, true, trace) * damage_scale
+	shot["sync_pct"] = trace.sync_pct
+	var base := roundi(w.dmg)
+	var total := roundi(per)
+	var amounts := {}
+	var remaining := total - base
+	var named := 0
+	var second := ""
+	for key in ["rear", "flank", "sync", "focus", "still", "skill"]:
+		var delta := roundi(float(w.dmg) * float(trace.get(key, 0)))
+		if delta == 0: continue
+		named += 1
+		if named == 1:
+			amounts[key] = delta
+			remaining -= delta
+		elif named == 2 and delta == remaining:
+			second = key
+	if remaining != 0:
+		amounts[second if named == 2 and second != "" else "mods"] = remaining
+	shot["damage_trace"] = {"base": base, "amounts": amounts}
 	shot["dmgMult"] = per
 	var odds := float(shot.hit) / 100.0
 	var quad := int(shot.quad)

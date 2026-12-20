@@ -1771,12 +1771,6 @@ func _podium() -> Control:
 		var hn = []
 		for kk in R["heat"]: hn.append(C.HEAT[kk]["n"])
 		v.add_child(Kit.label("Threat " + C.numstr(C.heatLevel(R["heat"])) + ": " + ", ".join(PackedStringArray(hn)) + ".", 17, k, BLOOD, null, true, (col_w - px(4)) / k))
-	var ps = []
-	for p in R["patrons"]: ps.append("[b]" + c(esc(C.PATRONS[p]["n"]), Color(C.PATRONS[p]["col"])) + "[/b]")
-	var pl = rich(c("Lattice cores in range: ", BONE3) + ", ".join(PackedStringArray(ps)) + c(".\nThese ancient star-engine cores broadcast across the sectors. Win battles marked with a core's signal to claim its run-long system protocols.", BONE3), 17)
-	var pt = []
-	for p in R["patrons"]: pt.append(str(C.PATRONS[p]["n"]) + ": " + str(C.PATRONS[p]["theme"]).to_lower())
-	pl.tooltip_text = "\n".join(PackedStringArray(pt)); pl.mouse_filter = Control.MOUSE_FILTER_PASS; v.add_child(pl)
 	# the bar
 	var back = kbtn("Back", "backToSetup", "", "back")
 	var go: Button
@@ -3951,7 +3945,7 @@ func _modal(md: Dictionary) -> void:
 				v.add_child(_modal_rule())
 			var extra_line: String = str(d.get("extra", ""))
 			if not sm.is_empty():
-				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
+				var tally: String = "" if victory else C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
 				var pay_tip := ""
 				if victory and not finale:
 					# Issue 4030 R3 (Ryan: one clean credit total): battle pay and the node's spoils read as one figure; the split
@@ -3963,15 +3957,16 @@ func _modal(md: Dictionary) -> void:
 					var spoils: float = split[0]
 					extra_line = split[1]
 					var spoil_parts: Array = split[2]
-					tally += " " + c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
+					tally = c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
 					var tip_bits := PackedStringArray(["Battle pay +" + C.numstr(pay)])
 					for sp in spoil_parts:
 						tip_bits.append(str(sp["label"]) + " +" + C.numstr(float(sp["amount"])))
 					pay_tip = " · ".join(tip_bits) + unit + "."
-				var tally_lbl := rich(tally, 17)
-				tally_lbl.name = "VictoryTally"
-				tally_lbl.tooltip_text = pay_tip
-				v.add_child(tally_lbl)
+				if not tally.is_empty():
+					var tally_lbl := rich(tally, 17)
+					tally_lbl.name = "VictoryTally"
+					tally_lbl.tooltip_text = pay_tip
+					v.add_child(tally_lbl)
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -4047,10 +4042,16 @@ func _modal(md: Dictionary) -> void:
 			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
 			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
 			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
-			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2)); hv.add_child(lbl(sync_line, 17, BONE3)); hd.add_child(hv); v.add_child(hd)
+			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
+			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, BONE3))
+			hd.add_child(hv); v.add_child(hd)
 			if d.get("hunter") == true: p.call("Hunter weakness exploited. Choose a bonus protocol.", VERD)
 			else: p.call("“" + str(P["quote"]) + "”", BONE2)
-			p.call(str(C.REWARD_DEF["boon"]), BONE3)
+			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
+			if not reroll.is_empty():
+				var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
+				p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
+			else: p.call(str(C.REWARD_DEF["boon"]), BONE3)
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
@@ -4107,11 +4108,16 @@ func _modal(md: Dictionary) -> void:
 				pv.add_child(options); v.add_child(pp)
 		"retreat":
 			# R381: a retreat goes back to the last stop and the fight stays on the map (this used to say the stop counts as cleared)
-			var retreat_clock := ""   # issue 4049 Package 3A: a retreat feeds the Hunter at his own clock rate (read only)
+			var cost := "Carapace -10%" if C._is_chorus() else "Hull -10%"
+			var strike := false
 			if C.hunterRead() is Dictionary:
-				var rclk := float(C.hunterClockProjection(1)["delta"])
-				if rclk > 0.0: retreat_clock = " The Hunter's clock moves +" + C.numstr(rclk) + "."
-			h2.call("Retreat?"); p.call("The fleet jumps clear, back to the last stop. Every surviving ship takes 10% hull strain. The fight stays on the map." + retreat_clock)
+				var clock: Dictionary = C.hunterClockProjection(1)
+				if clock.delta > 0: cost += " · Hunter +" + C.numstr(clock.delta)
+				strike = clock.strike
+				if strike: cost += " · Hunter strike"
+			h2.call("Retreat?")
+			p.call(cost, BLOOD if strike else BONE)
+			p.call("Return to the last stop. The fight stays on the map.", BONE2)
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
@@ -4251,18 +4257,18 @@ func _sector_cond_chips(cond, is_ch: bool) -> Array:
 	match cn:
 		"Scarcity":
 			return [
-				["Cradle costs +20%" if is_ch else "Yard prices +20%", EMBER, EMBER],
+				["Cradle costs +20%" if is_ch else "Shops +20%", EMBER, EMBER],
 				["Regrowth -25%" if is_ch else "Repairs -25%", BLOOD, BLOOD],
-				["Battle pay +25%", VERD, VERD],
+				["Pay +25%", VERD, VERD],
 			]
 		"Ion season":
 			return [["Shield recharge -25%", EMBER, EMBER]]
 		"Dark sector":
 			return [["Extra nebula", UiF2.STEEL_LIGHT, BONE], ["Nebula aim -15", EMBER, EMBER]]
 		"Wreck belt":
-			return [["Extra debris", UiF2.STEEL_LIGHT, BONE], ["Debris aim -10", EMBER, EMBER], ["Battle pay +15%", VERD, VERD]]
+			return [["Extra debris", UiF2.STEEL_LIGHT, BONE], ["Debris aim -10", EMBER, EMBER], ["Pay +15%", VERD, VERD]]
 		"War zone":
-			return [["Reinforcements active", EMBER, EMBER], ["Battle pay +20%", VERD, VERD]]
+			return [["Reinforcements active", EMBER, EMBER], ["Pay +20%", VERD, VERD]]
 	return [[cn, EMBER, EMBER]]
 
 func _transit_repair_rate(cond) -> float:
@@ -4305,9 +4311,12 @@ func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: boo
 		var transit_rate := _transit_repair_rate(cond)
 		var transit_pct: String = C.pct(transit_rate) if C != null else (str(int(round(transit_rate * 100.0))) + "%")
 		chips.add_child(_tactical_chip(("Regrowth +" if is_ch else "Transit repairs +") + transit_pct, VERD, VERD))
-	for ch in _sector_cond_chips(cond, is_ch):
-		chips.add_child(_tactical_chip(str(ch[0]), ch[1], ch[2]))
 	inner.add_child(chips)
+	var effects := PackedStringArray()
+	for ch in _sector_cond_chips(cond, is_ch):
+		effects.append(ch[0])
+	if not effects.is_empty():
+		inner.add_child(lbl(" · ".join(effects), 18, BONE))
 	p.add_child(inner)
 	return p
 

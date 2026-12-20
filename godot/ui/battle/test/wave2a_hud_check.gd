@@ -178,8 +178,8 @@ func _check_exposure_math() -> void:
 	check(two.now == 3 and (two.ids as Array).count("e1") == 1 and is_equal_approx(float(two.raw), 42.0),
 		"exposure: a two-hex footprint counts each enemy once (3, not 4)")
 	check(Battle.ghost_exposure(["9,9"], ["8,8"], att, dmg).now == 0, "exposure: an unthreatened spot counts 0 from real data")
-	check(Battle.exposure_text(2, 1) == "2 enemies bear · was 1" and Battle.exposure_text(1, 0) == "1 enemy bears · was 0"
-		and Battle.exposure_text(0, 2) == "No enemy bears · was 2", "exposure: the tag's words in one short phrase")
+	check(Battle.exposure_text(2, 1) == "1 → 2 BEAR" and Battle.exposure_text(1, 0) == "0 → 1 BEAR"
+		and Battle.exposure_text(0, 2) == "2 → 0 BEAR", "exposure: the tag's words in one short phrase")
 	check(Battle.plan_cue(false) == "Ends movement · Can't undo fire" and Battle.plan_cue(true) == "Can't undo fire",
 		"cue: firing ends movement except for a ship that keeps its move (Glasswright, R396)")
 
@@ -782,13 +782,13 @@ func _check_overlap_scales(h) -> void:
 	h.set_deck_collapsed(false)
 	_feed(h, Battle.plan_cue(false))
 	await _frames(1)
-	# The tag's fallbacks: a plate (soft) over the first spot moves it; plates everywhere keep the first clear spot; no
+	# Try alternate positions around plates. A covered board has no safe position. No
 	# clear spot at all means no tag.
 	var at := Vector2(900, 420)
 	var first: Rect2 = h.wave_tag_box(at, text, true)
 	var off_plate: Rect2 = h.wave_tag_box(at, text, true, [], [first])
 	check(first.has_area() and off_plate.has_area() and not off_plate.intersects(first), "tag: a ship plate over its first spot moves it (%s to %s)" % [str(first), str(off_plate)])
-	check(h.wave_tag_box(at, text, true, [], [screen]) == first, "tag: with plates everywhere it keeps the first spot clear of the deck and the card")
+	check(not h.wave_tag_box(at, text, true, [], [screen]).has_area(), "tag: plates everywhere suppress the hint")
 	check(not h.wave_tag_box(at, text, true, [screen]).has_area(), "tag: no clear spot shows no tag (never over the deck or the card)")
 
 
@@ -919,7 +919,8 @@ func _check_live_battle() -> void:
 		"live: the hovered spot's exposure matches the danger counts (%s now %d, was %d)" % [pick, want_now, b._danger_at(u)])
 	b._wave_marks(vs)
 	var wm: Dictionary = b.hud.wave_marks()
-	var tag_ok: bool = (want_now == 0 and b._danger_at(u) == 0) or str(wm.get("tag", "")) == Battle.exposure_text(want_now, b._danger_at(u))
+	var expected := Battle.movement_chips(rules, shooter, st, gt)
+	var tag_ok: bool = str(wm.get("tag", "")) == " · ".join(expected) and expected.size() <= (3 if gt.lethal else 2)
 	var seen_ids: Array = (gt.ids as Array).filter(func(id): return is_instance_valid(b.views.get(id)) and not b.views[id].dead and b.views[id].visible)
 	check(wm.has("ghost") and tag_ok and (wm.get("arcs", []) as Array).size() == seen_ids.size() and (want_now == 0 or not seen_ids.is_empty()),
 		"live: the world tag and one arc per reaching enemy (%s, %d arcs)" % [str(wm.get("tag", "")), (wm.get("arcs", []) as Array).size()])
@@ -934,7 +935,7 @@ func _check_live_battle() -> void:
 	b._threat_version = -1
 	b._overlay()
 	b._wave_marks(vs)
-	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: no tag when the threat map is not in (never a made-up 0)")
+	check(not b._ghost_threat.is_empty() and not str(b.hud.wave_marks().get("tag", "")).contains("BEAR"), "live: movement survives unavailable threat data without inventing exposure")
 	b._threat_version = tv
 	b._overlay()
 
@@ -1039,6 +1040,11 @@ func _check_live_battle() -> void:
 	check(b.hud.wave_marks().is_empty(), "live: no world marks during a cut-in")
 	b.cine_saved = {}
 	b.hud.set_phase("player", "", -1.0, {})
+
+	b.hover = Vector2i(99999, 99999)
+	b._cancel("esc")
+	b._wave_marks(vs)
+	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: cancelling clears movement chips immediately")
 
 	# 9.9: hovering, pinning, planning and the forecasts never touch the rules
 	var view_same: bool = JSON.stringify(b.api.view()) == view_before
