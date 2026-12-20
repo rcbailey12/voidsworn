@@ -3578,9 +3578,51 @@ func _comms_kill(e: Dictionary, batch_view: Dictionary) -> void:
 	_send_comms(CommsKind.KILL, _captain_comms(str(by)), "%s destroyed." % str(target.get("name", "Enemy ship")))
 
 
+# Issue 4153: the one table of which cue each of these rules events plays, as [cue, gain, rate]. "by" names the event field
+# that picks the row and "" is the row for any other value, so a kind the rules add later is heard, never silent.
+# The rest of the battle's sounds belong to their pictures (shots, hits, deaths, moves) and are not listed here.
+# audio/test/audio_pr_a_4153_check.gd holds the table against rules.gd STRUCTURED_EVENT_TYPES and the cue table.
+const EVENT_CUES := {
+	"heal": {"": ["shd_raise", 0.45, 0.85]},
+	"shield_regen": {"": ["shd_raise", 0.55, 1.0]},
+	"status_apply": {"by": "kind", "acid": ["acid_sizzle", 0.75, 1.0], "ion": ["hit_ion", 0.45, 1.0],
+		"marked": ["ui_select", 0.7, 1.0], "shred": ["patter_hull", 0.5, 1.0], "": ["boom_s", 0.3, 1.0]},
+	"aoe_blast": {"by": "kind", "ionpulse": ["hit_ion", 0.85, 1.0], "arcs_warm": ["hit_ion", 0.70, 1.0],
+		"chain_boom": ["boom_m", 0.90, 1.0], "pyre_nova": ["boom_m", 0.90, 1.0], "": ["boom_s", 0.85, 1.0]},
+	"reflect": {"": ["hit", 1.0, 1.0]},   # played through sfx.impact, which swaps in the struck hull's own material
+	"self_burn": {"by": "source", "burn_stays": ["acid_sizzle", 0.70, 1.0], "": ["boom_s", 0.45, 1.0]},
+	"death_save": {"by": "kind", "fold_miss": ["phase", 0.70, 1.0], "": ["shd_raise", 0.60, 1.0]},
+	"fled": {"": ["ui_map_fleet_jump", 1.0, 1.0]},
+	"command_warning": {"": ["ui_alert", 1.0, 1.0]},
+	"command": {"by": "side", "player": ["ui_command_issue", 1.0, 1.0], "": ["ui_alert", 1.0, 1.0]},
+}
+
+
+# [cue, gain, rate] for an event, or [] when the table does not voice it.
+static func event_cue(e: Dictionary) -> Array:
+	var rows: Dictionary = EVENT_CUES.get(str(e.get("t", "")), {})
+	if rows.is_empty():
+		return []
+	var key := str(e.get(rows["by"], "")).to_lower().strip_edges() if rows.has("by") else ""
+	return rows[key] if key != "by" and rows.has(key) else rows[""]
+
+
+func _event_sfx(e: Dictionary, pos: Variant = null) -> void:
+	var c := event_cue(e)
+	if sfx == null or c.is_empty():
+		return
+	var o := {"gain": c[1], "rate": c[2]}
+	if pos is Vector3:
+		o["pos"] = pos
+	sfx.play(str(c[0]), o)
+
+
 # story hook: every rules event reaches battle voice exactly once, including a volley's fire and its grouped hits,
 # which _play_batch plays through _play_fire and never hands to _play_event (Artoo on PR 1552, issue 1551)
 func _voice_event(e: Dictionary) -> void:
+	# Issue 4153: the first round of a boss fight opens on the boss itself (a battle restored in round 1 opens the same way)
+	if boss_fight and not showcase and sfx != null and str(e.get("t", "")) == "round" and int(e.get("round", 0)) == 1:
+		sfx.play("evt_boss_arrival")
 	if voice == null:
 		return
 	for l in voice.on_event(e):
@@ -3770,6 +3812,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			if gfx != null and gfx.has_method("ship"):
 				STATUS_FX.hull_regen_pulse(gfx, gfx.ship(uid), fac, amt)
+			if amt > 0.0 and is_instance_valid(views.get(uid)):
+				_event_sfx(e, _pos(uid))
 			if amt > 0.0 and not uid.is_empty():
 				var heal_col := Color("#ddc4ff") if fac == "eclipse" else Color("#8ff0a0")
 				_float(uid, _heal_label(src, amt), heal_col, -24.0)
@@ -3787,8 +3831,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if gfx != null and gfx.has_method("ship"):
 				STATUS_FX.shield_regen_pulse(gfx, gfx.ship(uid), fac)
 			# Issue 2366: play shd_raise at low gain only on shield comeback/restore from empty.
-			if sfx != null and prev_shp < 1.0 and new_shp >= 1.0 and is_instance_valid(views.get(uid)):
-				sfx.play("shd_raise", {"pos": _pos(uid), "gain": 0.55})
+			if prev_shp < 1.0 and new_shp >= 1.0 and is_instance_valid(views.get(uid)):
+				_event_sfx(e, _pos(uid))
 		"status_apply":
 			var uid := str(e.get("unit", ""))
 			var sk := str(e.get("kind", "")).to_lower().strip_edges()
@@ -3801,8 +3845,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			_batch_status_seen[skey] = true
 			if gfx != null and gfx.has_method("ship"):
 				STATUS_FX.status_apply_cue(gfx, gfx.ship(uid), sk)
-			if sk == "acid" and sfx != null and is_instance_valid(views.get(uid)):
-				sfx.play("acid_sizzle", {"pos": _pos(uid), "gain": 0.75})
+			if is_instance_valid(views.get(uid)):
+				_event_sfx(e, _pos(uid))
 			var tag_info := _status_tag(sk)
 			if not tag_info.is_empty() and not uid.is_empty():
 				_float(uid, str(tag_info[0]), tag_info[1] as Color, FLOAT_LANE_SHIELD * 2.0)
@@ -3830,16 +3874,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				WEAPON_FX.aoe_blast(gfx, origin_p, target_pts, kind, fac)
 			elif origin_p.is_finite():
 				_flash(origin_p, 24.0, FLOOK.weapon(fac if not fac.is_empty() else "sunward"), 0.45)
-			if sfx != null and origin_p.is_finite():
-				match kind:
-					"ionpulse":
-						sfx.play("hit_ion", {"pos": origin_p, "gain": 0.85})
-					"chain_boom", "pyre_nova":
-						sfx.play("boom_m", {"pos": origin_p, "gain": 0.90})
-					"arcs_warm":
-						sfx.play("hit_ion", {"pos": origin_p, "gain": 0.70})
-					_:
-						sfx.play("boom_s", {"pos": origin_p, "gain": 0.85})
+			if origin_p.is_finite():
+				_event_sfx(e, origin_p)
 			await wait(140.0)
 		"reflect":
 			var uid := str(e.get("unit", ""))
@@ -3877,11 +3913,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
 			if gfx != null and gfx.has_method("ship"):
 				STATUS_FX.status_apply_cue(gfx, gfx.ship(uid), "acid" if src == "burn_stays" else "burning")
-			if sfx != null and is_instance_valid(views.get(uid)):
-				if src == "burn_stays":
-					sfx.play("acid_sizzle", {"pos": _pos(uid), "gain": 0.70})
-				else:
-					sfx.play("boom_s", {"pos": _pos(uid), "gain": 0.45})
+			if is_instance_valid(views.get(uid)):
+				_event_sfx(e, _pos(uid))
 			if not uid.is_empty():
 				var sbkey := "%s|self_burn|%s|%d" % [uid, src, roundi(hull_dmg)]
 				if not _batch_callout_seen.has(sbkey):
@@ -3903,11 +3936,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					STATUS_FX.status_apply_cue(gfx, gfx.ship(uid), "fold")
 				else:
 					STATUS_FX.hull_regen_pulse(gfx, gfx.ship(uid), fac, maxf(float(e["hp"]) if e.get("hp") != null else 1.0, 1.0))
-			if sfx != null and is_instance_valid(views.get(uid)):
-				if dkind == "fold_miss":
-					sfx.play("phase", {"pos": _pos(uid), "gain": 0.70})
-				else:
-					sfx.play("shd_raise", {"pos": _pos(uid), "gain": 0.60})
+			if is_instance_valid(views.get(uid)):
+				_event_sfx(e, _pos(uid))
 			if not uid.is_empty():
 				var dcat := "revive" if dkind == "reanimate" else "death_save"
 				var dkey := "%s|%s" % [uid, dcat]
@@ -4064,14 +4094,14 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			var C = _command(str(e["id"]))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
 			hud.banner("%s next round" % str(C.get("n", e["id"])), Color("#ff8a6a"))
-			sfx.play("ui_alert")
+			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
 			var C = _command(str(e["id"]))
 			var command_name := str(C.get("n", e["id"]))
 			var shown := false
+			_event_sfx(e)
 			if e["side"] == "player":
-				sfx.play("ui_command_issue")
 				shown = _send_comms(CommsKind.COMMAND, _admiral_comms(), "%s is active." % command_name)
 			_log("%s: %s!" % [_name(e["unit"]), command_name], "e" if e["side"] == "enemy" else "p")
 			if not shown:
@@ -4104,6 +4134,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"fled":
 			var id := str(e["unit"])
 			var sv: ShipView = views.get(id)
+			if is_instance_valid(sv):
+				_event_sfx(e, sv.visual_position())
 			var at: float = gfx.jump_out(id, speed) if gfx != null else -1.0
 			if sv != null:
 				if at >= 0.0:

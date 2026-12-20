@@ -4556,10 +4556,13 @@ const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "takePerk", "buyHull
 static func press_tag(b: Control, act: String, arg) -> void:
 	b.set_meta("press_act", act); b.set_meta("press_arg", str(arg))
 func cue_role(act: String, fallback: String) -> String:
-	if act in ["buyMod", "buyFitMod", "lateBuy", "sellShip", "sellConfirm"]: return "purchase"
-	if act in ["repair", "repairAll", "equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
-	if act == "takeRelic": return "relic"
-	if act in REWARD_ACTS: return "reward"
+	# Issue 4153: each yard order has a sound of its own. Only the confirmed sale pays out, so the button that opens its
+	# dialog clicks; a hull's next Mark chimes as a bought hull does; naming the flagship is the heavy ceremonial socket.
+	if act in ["buyMod", "buyFitMod", "lateBuy", "sellConfirm"]: return "purchase"
+	if act in ["equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
+	if act in ["repair", "repairAll", "repairStop"]: return "primary"
+	if act in ["takeRelic", "setFlagship"]: return "relic"
+	if act in REWARD_ACTS or act == "upgradeMk": return "reward"
 	if act in BACK_ACTS: return "back"
 	return fallback
 # The cue for a key that did a screen's job (issue 1448): Esc sounds like Back, Enter like the finishing action.

@@ -35,6 +35,18 @@ const ENGINE_RATES := {"voidsworn": 0.90, "corsair": 0.96, "ithar": 1.12, "death
 const TAKE_REPRISE_RATES := [1.0, 0.96, 1.035, 0.91]
 const BATTLE_HPF_HZ := 35.0
 const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
+# Issue 4153: the buses slide to a dip and back instead of jumping. The attack is short enough to sit under the hit that
+# asked for it; the release is long enough that the music is never heard to snap back.
+const MIX_ATTACK := 0.04
+const MIX_RELEASE := 0.25
+# Issue 4153: cues that clear room for themselves, as [music dB, battle effects dB, hold seconds], scaled by the cue's gain.
+# Every way a ship can die starts one of the first five, so every death dips the score, deeper for a heavier one, at the
+# moment its own sound starts. Only the two warnings also lean on the battle effects: a small death never hides gunfire.
+const CUE_DUCKS := {
+	"pop": [-3.0, 0.0, 0.2], "hulk_vent": [-4.0, 0.0, 0.5], "boom_s": [-4.5, 0.0, 0.35], "boom_m": [-6.0, 0.0, 0.5],
+	"boom_l": [-8.0, 0.0, 0.9],
+	"evt_hull_alarm": [-8.0, -4.0, 1.0], "evt_boss_arrival": [-10.0, -4.0, 1.8], "ui_boss": [-10.0, 0.0, 2.6],
+}
 
 var cues := {}
 var clips := {}            # clip key -> [AudioStream]
@@ -84,10 +96,18 @@ static var _cue_data: Dictionary    # not GPU: parsed cue table
 static var _clip_index: Dictionary    # not GPU: clip names and paths
 static var _streams := {}    # not GPU: path -> AudioStream (or null for a missing asset)
 var _base_sfx_db := 0.0
-var _duck_db := 0.0
-var _duck_until := 0.0
-var _quiet_db := 0.0
-var _quiet_until := 0.0
+# Issue 4153: the dips, their slides and the clock are shared by every sound node, like the buses they act on. The menu's
+# node can start a dip (the boss chord on the jump) and the battle's node then carries it on instead of cutting it short.
+static var _duck_db := 0.0
+static var _duck_until := 0.0
+static var _music_db := 0.0
+static var _music_until := 0.0
+static var _quiet_db := 0.0
+static var _quiet_until := 0.0
+static var _ramps := {}         # not GPU: "battle", "music", "quiet" -> [from dB, to dB, start, seconds]
+static var _clock_lost := 0.0   # seconds the tree has spent paused
+static var _clock_held := -1.0  # wall time the current pause began, -1 while running
+static var _focus_muted := false
 # Cues changed in issue 771, so the bake's legacy pass can render the old (main) sound:
 # the late tail layers and the small death pitch variation are left out.
 const PASS_BY_CUE := {
@@ -110,6 +130,37 @@ const SHIELD_SPUTTER := {
 }
 const LEGACY_TAIL_CUES := ["hit_heavy", "shield_break"]
 const LEGACY_PITCH_CUES := ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent"]
+
+
+func _notification(what: int) -> void:
+	match what:
+		# Ask the tree: switching one node off (a parked stage) sends PAUSED too, and must not stop everyone's clock.
+		NOTIFICATION_ENTER_TREE, NOTIFICATION_PAUSED, NOTIFICATION_UNPAUSED:
+			_hold_clock(get_tree().paused)
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			if not silent:
+				_focus_mute(true)
+		NOTIFICATION_APPLICATION_FOCUS_IN:
+			if not silent:
+				_focus_mute(false)
+
+
+# Issue 4153: alt-tab silences the whole game (the score too) on Master, so no volume setting is touched and coming back
+# restores the mix as it stands. A run that records its own sound keeps it, and a Master somebody else muted stays theirs.
+static func _focus_mute(away: bool) -> void:
+	if not away:
+		if _focus_muted:
+			AudioServer.set_bus_mute(0, false)
+		_focus_muted = false
+		return
+	if AudioServer.is_bus_mute(0) or OS.has_feature("movie"):
+		return
+	for i in AudioServer.get_bus_effect_count(0):
+		var fx := AudioServer.get_bus_effect(0, i)
+		if fx is AudioEffectRecord or fx is AudioEffectCapture:
+			return
+	_focus_muted = true
+	AudioServer.set_bus_mute(0, true)
 
 
 func _ready() -> void:
@@ -388,15 +439,19 @@ func _apply_mix() -> void:
 	# those settings together with its current dips, regardless of tree order.
 	if not only.is_empty() and is_inside_tree():
 		for mixer in get_tree().get_nodes_in_group("battle_mixers"):
-			if mixer.can_process():
+			if not _parked(mixer):
 				return
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
+	if now >= _music_until:
+		_music_db = 0.0
 	if now >= _quiet_until:
 		_quiet_db = 0.0
-	var beat_db := -6.0 if _beat else 0.0
-	var mix := minf(beat_db, _duck_db)
+	var dip := minf(-6.0 if _beat else 0.0, _duck_db)
+	var mix := _slide("battle", dip, now)
+	var music_db := _slide("music", minf(minf(dip, _music_db), _quiet_db), now)
+	var quiet_db := _slide("quiet", _quiet_db, now)
 	var eg := channel_gain(effects_vol)
 	var effects_db := linear_to_db(maxf(eg, 1e-5)) + EFFECTS_LIFT_DB
 	for b in ["battle_sfx", "music_duck"]:
@@ -404,7 +459,7 @@ func _apply_mix() -> void:
 		if i >= 0:
 			# The near-silence hold must take the music too; the music bus is not under sfx.
 			# Issue 2034: the Effects volume rides battle_sfx (the weapons, impacts, explosions and ambient buses sit under it).
-			AudioServer.set_bus_volume_db(i, minf(mix, _quiet_db) if b == "music_duck" else mix + effects_db)
+			AudioServer.set_bus_volume_db(i, music_db if b == "music_duck" else mix + effects_db)
 			if b == "battle_sfx":
 				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
 	# The death bus bypasses battle_sfx and takes Effects directly.
@@ -420,11 +475,55 @@ func _apply_mix() -> void:
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
 		AudioServer.set_bus_mute(si, not on or vol <= 0.001)
-		AudioServer.set_bus_volume_db(si, _base_sfx_db + _quiet_db)
+		AudioServer.set_bus_volume_db(si, _base_sfx_db + quiet_db)
+
+
+# A parked stage (its process mode disabled) has given up the mix. A paused one has not: can_process() is false for both,
+# so asking that let a settings change during an F9 note wipe the battle's dips.
+static func _parked(n: Node) -> bool:
+	while n != null and n.process_mode == Node.PROCESS_MODE_INHERIT:
+		n = n.get_parent()
+	return n != null and n.process_mode == Node.PROCESS_MODE_DISABLED
+
+
+# The level of one dip now, on its way to `target`. A new target starts from wherever the last slide had got to.
+static func _slide(key: String, target: float, now: float) -> float:
+	var r: Array = _ramps.get(key, [0.0, 0.0, 0.0, 0.0])
+	var level := float(r[1])
+	if now < float(r[2]) + float(r[3]):
+		level = lerpf(float(r[0]), float(r[1]), clampf((now - float(r[2])) / float(r[3]), 0.0, 1.0))
+	if not is_equal_approx(target, float(r[1])):
+		_ramps[key] = [level, target, now, MIX_ATTACK if target < level else MIX_RELEASE]
+	return level
+
+
+static func _dipping(now: float) -> bool:
+	if now < maxf(_duck_until, maxf(_music_until, _quiet_until)):
+		return true
+	return _ramps.values().any(func(r: Array) -> bool: return float(r[1]) != 0.0 or now < float(r[2]) + float(r[3]) + 0.1)
+
+
+func _cue_duck(cue: String, gain: float) -> void:
+	if not CUE_DUCKS.has(cue):
+		return
+	var d: Array = CUE_DUCKS[cue]
+	var k := clampf(gain, 0.0, 1.0)
+	music_duck(float(d[0]) * k, float(d[2]))
+	mix_duck(float(d[1]) * k, float(d[2]))
+
+
+# Issue 4153: the score alone steps back; mix_duck takes the battle effects with it.
+func music_duck(db: float, seconds: float) -> void:
+	if silent or legacy or db >= 0.0:
+		return
+	var now := _now()
+	_music_db = minf(_music_db, db) if now < _music_until else db
+	_music_until = maxf(_music_until, now + seconds)
+	_apply_mix()
 
 
 func mix_duck(db: float, seconds: float) -> void:
-	if legacy or db >= 0.0:
+	if silent or legacy or db >= 0.0:
 		return
 	var now := _now()
 	_duck_db = minf(_duck_db, db) if now < _duck_until else db
@@ -433,7 +532,7 @@ func mix_duck(db: float, seconds: float) -> void:
 
 
 func quiet(db: float, seconds: float) -> void:
-	if legacy or db >= 0.0:
+	if silent or legacy or db >= 0.0:
 		return
 	var now := _now()
 	_quiet_db = minf(_quiet_db, db) if now < _quiet_until else db
@@ -565,8 +664,23 @@ func _mixed_layers(name: String, cue: Dictionary, variant: String, force := 0.0,
 	return _layers(name, cue, variant)
 
 
-func _now() -> float:
-	return Time.get_ticks_msec() / 1000.0
+# Issue 4153 (P0): seconds the tree has been running, not wall time. A pause (an F9 playtest note) stops the players, their
+# fades and the delayed starts, so the voice end times and the dips they are compared with must stop too. On wall time a
+# long death bed was freed the moment the note closed and a dip had run out unheard.
+static func _now() -> float:
+	var wall := Time.get_ticks_usec() / 1000000.0
+	return (wall if _clock_held < 0.0 else _clock_held) - _clock_lost
+
+
+static func _hold_clock(paused: bool) -> void:
+	if paused == (_clock_held >= 0.0):
+		return
+	var wall := Time.get_ticks_usec() / 1000000.0
+	if paused:
+		_clock_held = wall
+	else:
+		_clock_lost += wall - _clock_held
+		_clock_held = -1.0
 
 
 # Issue 2034 + Issue 3549 (#013): standard battle zoom (dist <= DIST_REF) stays at full level with gentle extra
@@ -957,6 +1071,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	if float(cue["duck"]) > 0.0:
 		_ambient_duck = maxf(_ambient_duck, float(cue["duck"]))
 		_ambient_duck_until = now + 0.5
+	_cue_duck(name, float(o.get("gain", 1.0)))
 	cue_started.emit(name, o)
 	return true
 
@@ -984,6 +1099,8 @@ func _process(delta: float) -> void:
 	var now := _now()
 	_reap(now)
 	if not only.is_empty():
+		if _dipping(now):
+			_apply_mix()   # the menus' own dip; a live battle still owns the buses
 		return
 	_apply_mix()
 	_follow_t += delta
@@ -991,7 +1108,7 @@ func _process(delta: float) -> void:
 		_follow_camera(now, _follow_t)
 		_follow_t = 0.0
 	if now >= _ambient_duck_until:
-		_ambient_duck = 0.0
+		_ambient_duck = move_toward(_ambient_duck, 0.0, delta / MIX_RELEASE)
 	var i := AudioServer.get_bus_index("ambient")
 	if i >= 0:
 		AudioServer.set_bus_volume_db(i, linear_to_db(BUSES["ambient"] * (1.0 - _ambient_duck)))
@@ -1070,10 +1187,11 @@ func stop_all(parking := false) -> void:
 	_impact_played.clear()
 	_impact_volleys.clear()
 	_gun_volleys.clear()
-	_duck_db = 0.0
-	_duck_until = 0.0
-	_quiet_db = 0.0
-	_quiet_until = 0.0
+	if not silent:
+		_duck_until = 0.0
+		_music_until = 0.0
+		_quiet_until = 0.0
+		_ramps.clear()   # the battle is over, or a check starts clean: the next one never opens inside an old dip
 	_ambient_duck = 0.0
 	_ambient_duck_until = 0.0
 	if not silent and only.is_empty():
