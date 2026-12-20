@@ -14,6 +14,10 @@ var teaching: Node
 const Map3D = preload("res://ui/campaign/map3d.gd")
 const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
+const ExplainChip := preload("res://ui/campaign/explain_chip.gd")
+const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
+const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: asset data (scars.json kinds) keeps the old faction ids
 const CaptainFace := preload("res://ui/captain_face.gd")
@@ -72,6 +76,7 @@ var extra_title_buttons: Array = []   # [label, Callable] added under the title 
 var hide_on_battle := false           # the game shell shows its own battle scene on the battle page
 var _acts: Array = []                 # the buttons the current screen allows
 var _modal_acts: Array = []
+var _reward_target := ""
 var _modal_scroll: ScrollContainer
 var _modal_kind := ""
 var _shown_modal
@@ -340,7 +345,10 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 		b.custom_minimum_size.x = maxf(b.custom_minimum_size.x, ceil(tw) + cw + px(44))
 	var aa = found[1]
 	press_tag(b, act, aa)
-	b.pressed.connect(func(): _campaign_action(act, aa))
+	b.pressed.connect(func():
+		# A selection can retire this row before the end of the input frame.
+		if act == "fitRewardRefit" and (not b.is_inside_tree() or not is_same(_shown_modal, C.modal_d)): return
+		_campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
 	return b
 
@@ -424,7 +432,7 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 		for ch in chips:
 			var c_col: Color = BONE3 if off else ch[1]
 			var t_col: Color = BONE3 if off else ch[2]
-			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col))
+			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col, ch[3]))
 		v.add_child(chip_row)
 	var detail_col := BONE3 if off else BONE2
 	if act == "takeBoon":
@@ -532,6 +540,7 @@ func render() -> void:
 	if modal_kind == "event" and _modal_kind != "event" and _modal_kind != "relic_pick":
 		Kit.play("ui_event_comm")
 	_modal_kind = modal_kind
+	if not is_same(_shown_modal, C.modal_d): _reward_target = ""
 	_shown_modal = C.modal_d
 	_page_scroll = null
 	_modal_scroll = null
@@ -2050,7 +2059,8 @@ func _briefing_column() -> Control:
 	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
 		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
 		var cond_words := "This sector: " + eff if ("This sector: " + eff).length() <= 52 else cond_t
-		upper.add_child(gap(2)); var cond = _plain(cond_words, "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(str(S["cond_n"]) + ": " + str(S["cond_d"])); cond.mouse_filter = Control.MOUSE_FILTER_PASS; upper.add_child(cond)
+		upper.add_child(gap(2))
+		upper.add_child(_condition_chip(_plain(cond_words, "Campaign map", "condition", GS.TEXT2), str(S["cond_n"]) + ": " + str(S["cond_d"])))
 	v.add_child(head); v.add_child(gap(14))
 	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
 	var hidden := _fleet_hidden_pref()
@@ -2617,9 +2627,19 @@ func _fleet_line(s: Dictionary, rh: float, fig_w := 0.0) -> Control:
 	var tex: Texture2D = Kit.silhouette(str(s.get("hull_code", "")))
 	var sil = TextureRect.new(); sil.custom_minimum_size = Vector2(px(sil_w), px(rh - 12)); sil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; sil.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sil.texture = tex; sil.modulate = Color(GS.TEXT, 0.85)
-	if s["flagship"] and tex == null:
-		sil.draw.connect(func(): GS.diamond(sil, sil.size * 0.5, px(5), GS.MAP_EMBER))
+	sil.texture = tex; sil.self_modulate = Color(GS.TEXT, 0.85)
+	if s["flagship"]:
+		# A backed command diamond stays distinct even on a bright silhouette.
+		var crest := Control.new()
+		crest.name = "FlagshipCrest"
+		crest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		crest.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		crest.draw.connect(func():
+			var at := crest.size * 0.5 if tex == null else Vector2(px(9), px(9))
+			GS.diamond(crest, at, px(9), GS.INK)
+			GS.diamond(crest, at, px(7), GS.MAP_EMBER)
+			GS.diamond(crest, at, px(3), GS.INK))
+		sil.add_child(crest)
 	h.add_child(sil)
 	var hw := _hull_fig_w(C.hull_text(s["hp"]), C.hull_text(s["max_hp"]))
 	var nm = _plain(str(s["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
@@ -2847,7 +2867,8 @@ func _map_key() -> Control:
 	else: body.add_child(_over_text("[b]" + term("relics", true) + "[/b] None yet. Elite fleets and flagships carry it.", 17))
 	if RN["hold"] > 0: body.add_child(_over_text(str(RN["hold"]) + " refit" + ("s" if RN["hold"] > 1 else "") + " in the hold.", 17))
 	var controls := Kit.disclosure(body, "Controls", "Help", k)
-	_help_keys(controls)
+	var bindings := _help_bindings()
+	_help_keys(controls, bindings, _help_topics(bindings)["Keys"])
 	head.call("Settings")
 	var sr = row0(32)
 	sr.add_child(tbtn("Map detail: " + ("High" if map_quality != "low" else "Low"), 17, 24, func(): set_map_quality("low" if map_quality != "low" else "high"),
@@ -2940,8 +2961,6 @@ func _hull_facts(hull: Dictionary, hp, shields, speed) -> String:
 
 
 func _hull_summary(parent: VBoxContainer, ship: Dictionary, key: String) -> void:
-	var t = C.HULLS[ship["tpl"]]; var d = C.derive(ship)
-	parent.add_child(_plain(_hull_facts(t, d["maxHp"], d["shMax"], d["speed"]), "Shipyard list", "stats", BONE2))
 	var captain := str(ship["cap"].get("full_name", ""))
 	parent.add_child(_plain("Captain: " + ("Fresh on purchase" if captain == "" else captain), "Shipyard summary", "captain", BONE2))
 	_spec_drawer(parent, ship, key)
@@ -3200,11 +3219,11 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 const HELP := [
 	["", "Embers of the Hollow Sun is a hex fleet-tactics roguelite. Lead your ships across three contested sectors toward the Hollow Sun, fighting a sector flagship at the end of each map. Any hull or captain lost in battle stays lost for the rest of the run."],
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
-	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place. The turn happens when you commit."],
+	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press {turn_left} or {turn_right} to turn the ghost in place. The turn happens when you commit."],
 	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
-	["", "Click an enemy beyond weapon range to plan a burn into range. The ghost shows the stop. Click the aimed enemy again with its card open, choose Burn and fire or press Enter to play the plan."],
+	["", "Click an enemy beyond weapon range to plan a burn into range. The ghost shows the stop. Click the aimed enemy again with its card open, choose Burn and fire or press {confirm} to play the plan."],
 	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
-	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone. Nothing fires until you commit."],
+	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press {weapons} first to aim one gun alone. Nothing fires until you commit."],
 	["Priority sections", "Your guns aim at the whole hull by default. Pick PROW, MID, or ENG on the target card to direct hull damage and critical hits to that section. Click it again to clear. The card shows the hit and crit trade. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
 	["Shields and flanking", "All four quadrants share one shield pool. Coverage is fixed by direction. The bow blocks the most damage and the stern the least. When the pool empties, shields drop on all sides. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
 	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
@@ -3212,12 +3231,31 @@ const HELP := [
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Point defense stays active while braced. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
-	["Keys", "Click a blue hex to plan a move, Q/E to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. Enter plays the whole plan even with the card closed."],
-	["", "Space ends the ship (the whole turn in Classic). Tab picks the next ship, 1 to 6 arm one gun, B braces and V shows firing arcs. C opens Command, H uses an ability, X arms a ram. Backspace undoes the last step or, with no plan, the last move before firing."],
+	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. {confirm} plays the whole plan even with the card closed."],
+	["", "{end_ship} ends the ship (the whole turn in Classic). {next_ship} picks the next ship, {weapons} arm one gun, {brace} braces and {firing_arcs} shows firing arcs. {command} opens Command, {ability} uses an ability, {ram} arms a ram. {undo} undoes the last step or, with no plan, the last move before firing."],
 	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog and 1 to 9 pick its choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
 
+
+func _help_bindings() -> Dictionary:
+	# The map shares battle pan bindings. Menu navigation, map Home and
+	# campaign shortcuts use fixed keys in their respective input handlers.
+	var keys := {"weapons": KeyBindings.weapon_keys_plain(), "pan": KeyBindings.pan_keys_summary()}
+	for action in ["turn_left", "turn_right", "confirm", "end_ship", "next_ship", "undo", "brace", "firing_arcs", "command", "ability", "ram"]:
+		keys[action] = KeyBindings.key_label("vs_" + action)
+	return keys
+
+func _help_topics(keys: Dictionary) -> Dictionary:
+	var topics := {"The run": []}
+	var topic := "The run"
+	for entry in HELP:
+		if entry[0] != "":
+			topic = entry[0]
+			topics[topic] = []
+		topics[topic].append(str(entry[1]).format(keys))
+	topics[RulesRef.TOPIC] = []   # issue 1454 REF-1: built from the live rules tables, after Keys
+	return topics
 
 func _help() -> Control:
 	# Issue 1454 run 1b (Neon look on PR 3824): the title and the topic rail stay fixed; the topic's text sits in one UI-F2
@@ -3253,21 +3291,15 @@ func _help() -> Control:
 	var v := vbox(10)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(v)
-	var topics := {"The run": []}
-	var topic := "The run"
-	for entry in HELP:
-		if entry[0] != "":
-			topic = entry[0]
-			topics[topic] = []
-		topics[topic].append(entry[1])
-	topics[RulesRef.TOPIC] = []   # issue 1454 REF-1: built from the live rules tables, after Keys
+	var keys := _help_bindings()
+	var topics := _help_topics(keys)
 	for name in topics:
 		var b := Kit.tab_button(name, k, name == _help_topic, GS.MAP_EMBER, _select_help.bind(str(name)))
 		b.name = _help_tab_name(str(name))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		Kit.set_text_role(b, "Help", "heading", k, "action")
 		idx.add_child(b)
-	if _help_topic == "Keys": _help_keys(v)
+	if _help_topic == "Keys": _help_keys(v, keys, topics["Keys"])
 	elif _help_topic == RulesRef.TOPIC: RulesRef.build(v, k)
 	else:
 		for paragraph in topics[_help_topic]: Kit.append_text(v, paragraph, "Help", "body", k)
@@ -3288,11 +3320,11 @@ func _select_help(topic: String) -> void:
 	_dirty = true
 
 
-func _help_keys(v: VBoxContainer) -> void:
+func _help_keys(v: VBoxContainer, keys: Dictionary, details: Array) -> void:
 	for group in [
-		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["Cancel plan and close card", "Esc"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"]]],
+		["Battle", [["Turn the ghost", "{turn_left} / {turn_right}"], ["Play the plan", "{confirm}"], ["Cancel plan and close card", "Esc"], ["End the ship (Classic: end the turn)", "{end_ship}"], ["Take back the last step", "{undo}"]]],
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
-		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
+		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "{pan} / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],
 		["Debrief and Career", [["Core sync / Hunter lesson", "S / L"], ["The record / spend renown", "R / P"], ["Full receipt / hull rewards", "B / V"], ["Admiral line / fleet", "A / F"], ["Switch Career tabs", "1 to 5"]]],
 	]:
@@ -3302,17 +3334,13 @@ func _help_keys(v: VBoxContainer) -> void:
 			var label := _plain(pair[0], "Help", "label", BONE2)
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(label)
-			var key := _plain(pair[1], "Help", "key", BONE, font_num)
+			var key := _plain(str(pair[1]).format(keys), "Help", "key", BONE, font_num)
 			key.autowrap_mode = TextServer.AUTOWRAP_OFF
 			row.add_child(key)
 			v.add_child(row)
 	var battle := Kit.disclosure(v, "More battle controls", "Help", k)
-	var in_keys := false
-	for paragraph in HELP:
-		if paragraph[0] != "":
-			in_keys = paragraph[0] == "Keys"
-		if in_keys:
-			Kit.append_text(battle, paragraph[1], "Help", "detail", k)
+	for paragraph in details:
+		Kit.append_text(battle, paragraph, "Help", "detail", k)
 	Kit.append_text(v, "Click a route to select it and double-click to jump. Point at any stop to preview it, or open Route details for the selected stop.", "Help", "detail", k)
 	var tips := Kit.disclosure(v, "First-use tips", "Help", k)
 	for tip in CampaignTips.cards_for(C._is_chorus()):
@@ -3706,7 +3734,7 @@ func _modal(md: Dictionary) -> void:
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
 	var narrative_modal: bool = md["kind"] in ["intro", "sector", "event", "event_result", "relic_pick"]
 	var view_size := get_viewport().get_visible_rect().size
-	var width := minf(1040.0 if report else (660.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
+	var width := minf(1040.0 if report or md["kind"] == "mod" else (660.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
 		for i in range(d["wrecks"].size()):
 			var wreck = d["wrecks"][i]
@@ -4022,15 +4050,9 @@ func _modal(md: Dictionary) -> void:
 					elif rw.get("k") == "mod": next = "Choose a refit"
 				v.add_child(foot([fin(next, "rewardNext" if victory else "closeModal", "", acts)]))
 		"mod":
-			h2.call("Recovered refits"); p.call("Choose one refit. Fit it now or keep it in the hold.")
-			for m in d["opts"]:
-				var card_box := panel(IRON3, IRON2, 10)
-				var body := vbox(6); card_box.add_child(body)
-				body.add_child(lbl(C.modName(m), 20, BONE, font_semi))
-				body.add_child(lbl(C.MODULES[m]["d"], 17, BONE2))
-				_refit_fit_choices(body, m, "fitRewardRefit", str(m) + ":", acts)
-				add(body, choice("Keep in hold", "", "takeMod", m, acts))
-				v.add_child(card_box)
+			h2.call("Recovered refits")
+			p.call("Pick a ship to compare refits. Fit one or keep it in the hold.")
+			_recovered_refits(v, md)
 		"bought_refit":
 			var m = d["module"]
 			h2.call(C.modName(m) + " purchased"); p.call(C.MODULES[m]["d"], BONE2)
@@ -4147,6 +4169,69 @@ func _modal(md: Dictionary) -> void:
 func _report_killmail(record: Dictionary) -> void:
 	Killmail.open(modal_box, record, k, C.clsName, true)
 
+func _recovered_refits(v: VBoxContainer, md: Dictionary) -> void:
+	var fleet: Array = C.RUN["fleet"]
+	var strip := FleetCardStrip.new()
+	# Use the shared silhouette fallback even when ship models are installed over the battle.
+	strip.setup(C, k, null, func(_ship): return {})
+	v.add_child(strip)
+	var offers := vbox(10)
+	v.add_child(offers)
+	var pick := func(ship: Dictionary):
+		if not is_same(C.modal_d, md) or not strip.is_inside_tree(): return
+		var focus := get_viewport().gui_get_focus_owner()
+		var restore := focus != null and strip.is_ancestor_of(focus)
+		_reward_target = str(ship["uid"])
+		strip.show_fleet(fleet, _reward_target, str(C.RUN.get("flagUid", "")))
+		strip.reveal(_reward_target)
+		if restore: strip.card_for(_reward_target).grab_focus()
+		_reward_offers(offers, md, ship, strip)
+	strip.ship_picked.connect(pick)
+	if fleet.is_empty():
+		_reward_offers(offers, md, {}, strip)
+		return
+	var target = C._ship(_reward_target)
+	if target == null:
+		target = fleet[0]
+		for ship in fleet:
+			if md["data"]["opts"].any(func(m): return C.canFitModule(ship, m)):
+				target = ship
+				break
+	pick.call(target)
+
+# Keep the original stow shortcuts. Only the picked ship's fits need numbers,
+# so the last ship in a long fleet has exactly the same keys as the first.
+func _reward_offers(offers: VBoxContainer, md: Dictionary, ship: Dictionary, strip: FleetCardStrip) -> void:
+	for old in offers.get_children():
+		offers.remove_child(old)
+		old.queue_free()
+	_modal_acts = md["acts"].duplicate()
+	for module in md["data"]["opts"]:
+		if offers.get_child_count(): offers.add_child(_modal_rule())
+		var orders := flow(8)
+		if ship.is_empty():
+			offers.add_child(lbl(C.modName(module), 20, BONE, font_semi))
+			offers.add_child(lbl(C.MODULES[module]["d"], 17, BONE2))
+			offers.add_child(orders)
+		else:
+			# A reward has no hold or market slot. Fit a detached ship with the
+			# campaign operation. RefitOfferCard reads PreviewOp.fit_changes.
+			var projected := ship.duplicate(true)
+			var plan := {}
+			if C._fit_module(projected, module):
+				plan = {"entries": [{"before": ship, "after": projected}]}
+				var arg := str(module) + ":" + str(ship["uid"])
+				C.A(_modal_acts, "fitRewardRefit", arg)
+				orders.add_child(abtn("Fit onto " + str(ship["name"]), "fitRewardRefit", arg, false, true, _modal_acts))
+			var card := RefitOfferCard.new()
+			card.setup_refit(C, k, module, ship, plan, strip.sy_theme, {})
+			if plan.is_empty(): card.add_words(C.fitBlock(ship, module), BONE3)
+			card.foot.add_child(orders)
+			offers.add_child(card)
+		var stow := choice("Keep in hold", "", "takeMod", module, _modal_acts)
+		stow.custom_minimum_size.x = px(240)
+		orders.add_child(stow)
+
 func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: String, acts: Array) -> void:
 	var ships := flow(6)
 	for ship in C.RUN["fleet"]:
@@ -4239,16 +4324,19 @@ func _comms_accent(speaker: String, default_fac: String) -> Color:
 				return _fac_bar_col(str(N.get("fac", "")))
 	return _fac_bar_col(default_fac)
 
-func _tactical_chip(text: String, accent_col: Color, text_col := BONE) -> PanelContainer:
-	var p := PanelContainer.new()
+func _condition_chip(words: Label, detail: String) -> ExplainChip:
+	var chip := ExplainChip.new()
+	chip.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	chip.setup(words, detail, k)
+	return chip
+
+func _tactical_chip(text: String, accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
+	var p := ExplainChip.new()
 	p.set_meta("keep", true)
 	p.set_meta("tactical_chip", true)
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UiF2.recess(p, k, 10, 4, accent_col)
-	var l := lbl(text.to_upper(), 17, text_col, GS.medium(), false)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	p.add_child(l)
+	p.setup(lbl(text.to_upper(), 17, text_col, GS.medium(), false), detail, k)
 	return p
 
 func _sector_cond_chips(cond, is_ch: bool) -> Array:
@@ -4305,18 +4393,18 @@ func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: boo
 	inner.add_child(sec_head("Sector conditions", cond_tag, EMBER if cond is Dictionary else BONE3))
 	var chips := flow(8); chips.add_theme_constant_override("v_separation", px(8))
 	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE; chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chips.add_child(_tactical_chip("Held by " + str(F.get("n", "")), _fac_bar_col(enemy_fac), UiF2.TEXT_BRIGHT))
+	chips.add_child(_tactical_chip("Held by " + str(F.get("n", "")), _fac_bar_col(enemy_fac), UiF2.TEXT_BRIGHT, "Defeat this faction's flagship to clear the jump gate."))
 	if not intro:
-		chips.add_child(_tactical_chip("Command points +3", VERD, VERD))
+		chips.add_child(_tactical_chip("Command points +3", VERD, VERD, "Your fleet can field more ships. Each ship uses command points."))
 		var transit_rate := _transit_repair_rate(cond)
 		var transit_pct: String = C.pct(transit_rate) if C != null else (str(int(round(transit_rate * 100.0))) + "%")
-		chips.add_child(_tactical_chip(("Regrowth +" if is_ch else "Transit repairs +") + transit_pct, VERD, VERD))
+		chips.add_child(_tactical_chip(("Regrowth +" if is_ch else "Transit repairs +") + transit_pct, VERD, VERD, "Surviving ships recover damage on the jump between sectors."))
 	inner.add_child(chips)
 	var effects := PackedStringArray()
 	for ch in _sector_cond_chips(cond, is_ch):
 		effects.append(ch[0])
 	if not effects.is_empty():
-		inner.add_child(lbl(" · ".join(effects), 18, BONE))
+		inner.add_child(_condition_chip(lbl(" · ".join(effects), 18, BONE), View.condition_detail(C, cond)))
 	p.add_child(inner)
 	return p
 
@@ -4328,9 +4416,9 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	var required_fac = o.get("need", {}).get("fac")
 	if C.jt(required_fac) and not C.needMet({"fac": required_fac}): return out
 	if r is String and r == "derelictProbe":
-		out.append(["60%: Refit +40 " + cur, VERD, VERD])
-		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD])
-		out.append(["40%: +20 " + cur, VERD, VERD])
+		out.append(["60%: Refit +40 " + cur, VERD, VERD, "A successful probe puts a random refit in the hold."])
+		out.append(["40%: 1 bio-ship loses up to 25% carapace" if is_ch else "40%: 1 ship loses up to 25% hull", BLOOD, BLOOD, "The ship covering the retreat is chosen at random."])
+		out.append(["40%: +20 " + cur, VERD, VERD, "You still recover this amount if a ship takes damage."])
 		return out
 	if r is Dictionary:
 		var eff_cost: float = C.eventOptCost(o)
@@ -4338,99 +4426,103 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 		var ship_tp: String = str(C.equivHull(r["ship"], C.RUN.get("fac"))) if (has_ship and C.RUN != null) else (str(r["ship"]) if has_ship else "")
 		var ship_fits: bool = (not has_ship) or _ship_fits_cap(ship_tp, false)
 		var ship_refunds_cost: bool = has_ship and (not ship_fits) and eff_cost > 0.0
+		var funds := "You have %s %s before this choice." % [C.numstr(C.hullFunds()), cur]
 		if eff_cost > 0.0 and not ship_refunds_cost:
-			out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER])
-		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER])
-		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER])
-		if C.jt(r.get("loseMod")): out.append([C.refitTradePreview()["chip"], EMBER, EMBER])
-		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD])
-		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD])
-		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD])
-		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD])
-		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD])
+			out.append(["-" + C.numstr(eff_cost) + " " + cur, EMBER, EMBER, funds])
+		if C.jt(r.get("payMod")): out.append(["-1 Hold refit", EMBER, EMBER, "The first refit in your hold is used up."])
+		if C.jt(r.get("payRelic")): out.append(["Give up salvage", EMBER, EMBER, "You lose the fleet bonus from the salvage you trade."])
+		if C.jt(r.get("loseMod")):
+			var trade: Dictionary = C.refitTradePreview()
+			out.append([trade["chip"], EMBER, EMBER, trade["detail"]])
+		if C.jt(r.get("payXp")): out.append(["Flagship loses up to " + C.numstr(r["payXp"]) + " XP", BLOOD, BLOOD, "The flagship keeps its current rank."])
+		if C.jt(r.get("cred")): out.append(["+" + C.numstr(r["cred"]) + " " + cur, VERD, VERD, funds])
+		if C.jt(r.get("xp")): out.append(["+" + C.numstr(r["xp"]) + (" XP bio-fleet" if is_ch else " XP fleet"), VERD, VERD, "Every ship gains experience toward its next rank."])
+		if C.jt(r.get("xpLow")): out.append(["+" + C.numstr(r["xpLow"]) + " XP lowest", VERD, VERD, "The ship with the least experience gets the whole award."])
+		if C.jt(r.get("xpTop")): out.append(["+" + C.numstr(r["xpTop"]) + " XP senior", VERD, VERD, "The ship with the most experience gets the whole award."])
 		if C.jt(r.get("healAll")):
 			var h_lbl: String = ("Full regrowth" if is_ch else "Full repair") if float(r["healAll"]) >= 1.0 else ("+" + str(C.pct(r["healAll"])) + (" regrowth" if is_ch else " repair"))
-			out.append([h_lbl, VERD, VERD])
-		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD])
+			out.append([h_lbl, VERD, VERD, "Each damaged ship recovers up to its own maximum."])
+		if C.jt(r.get("repairOne")): out.append(["Full regrowth (1)" if is_ch else "Full repair (1)", VERD, VERD, "The most damaged ship gets priority. A separate upgrade goes first."])
 		if C.jt(r.get("upgradeOne")):
 			if _upgrade_one_gains_mk():
-				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD])
+				out.append(["Mk upgrade + regrowth" if is_ch else "Mk upgrade + repair", VERD, VERD, "The ship with the lowest fraction of health gains a Mark and recovers fully."])
 			else:
-				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD])
-		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER])
-		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD])
-		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD])
+				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark."])
+		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage."])
+		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD, "A random refit goes into the hold. Fit it later from Fleet and refits."])
+		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD, str(C.MODULES[r["modId"]]["d"])])
 		if C.jt(r.get("relic")):
 			if _has_available_relic():
-				out.append(["Vault salvage", VERD, VERD])
+				out.append(["Vault salvage", VERD, VERD, "You gain a random piece of salvage for the rest of this run."])
 			else:
-				out.append(["+80 " + cur, VERD, VERD])
+				out.append(["+80 " + cur, VERD, VERD, "No eligible salvage remains. You receive payment instead."])
 		if has_ship:
 			if ship_fits:
 				var ship_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
 				if eff_cost > 0.0 and C.HULLS.has(ship_tp): ship_lbl += ": " + str(C.HULLS[ship_tp]["n"])
-				out.append([ship_lbl, VERD, VERD])
+				out.append([ship_lbl, VERD, VERD, str(C.HULLS[ship_tp]["n"]) + " joins your fleet immediately."])
 			else:
-				out.append(["No command points", EMBER, EMBER])
+				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit."])
 				if ship_refunds_cost:
-					out.append([C.numstr(eff_cost) + " " + cur + " returned", UiF2.STEEL_LIGHT, BONE])
+					out.append([C.numstr(eff_cost) + " " + cur + " returned", UiF2.STEEL_LIGHT, BONE, "You keep the payment because the ship cannot join your fleet."])
 		if C.jt(r.get("shipRaw")) and C.HULLS.has(r["shipRaw"]):
 			if _ship_fits_cap(str(r["shipRaw"]), true):
 				var raw_lbl: String = ("+1 Veteran bio-ship" if is_ch else "+1 Veteran ship") if C.jt(r.get("vet")) else ("+1 Bio-ship" if is_ch else "+1 Ship")
-				out.append([raw_lbl, VERD, VERD])
+				out.append([raw_lbl, VERD, VERD, str(C.HULLS[r["shipRaw"]]["n"]) + " joins your fleet immediately."])
 			else:
-				out.append(["No command points", EMBER, EMBER])
-				out.append(["+40 " + cur, VERD, VERD])
-		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
-		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
+				out.append(["No command points", EMBER, EMBER, "This ship would exceed your fleet's command limit."])
+				out.append(["+40 " + cur, VERD, VERD, "You receive payment in place of the ship."])
+		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD, str(C.wingPerkTarget()["name"]) + " gains a perk for its wings."])
+		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD, "Reveal a weakness you can exploit when you fight the Hunter."])
 		if C.jt(r.get("hunterClock")):
 			var projected: Dictionary = C.hunterClockProjection(r["hunterClock"])
 			var clk := float(projected["delta"])
-			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])
-			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD])
-			else: out.append(["Hunter clock unchanged", UiF2.STEEL_LIGHT, BONE])
-			if projected["strike"]: out.append(["Hunter strike", BLOOD, BLOOD])
-		if C.jt(r.get("dmgFlag")): out.append(["Flagship loses up to " + C.pct(r["dmgFlag"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgOne")): out.append([("1 bio-ship loses up to " if is_ch else "1 ship loses up to ") + C.pct(r["dmgOne"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship loses up to " if is_ch else "Heaviest loses up to ") + C.pct(r["dmgBig"]), BLOOD, BLOOD])
-		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD])
-		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD])
+			var clock := "After this choice the Hunter clock reads %s of %s." % [C.numstr(projected["value"]), C.numstr(C.HUNTER_CLOCK)]
+			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD, clock])
+			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD, clock])
+			else: out.append(["Hunter clock unchanged", UiF2.STEEL_LIGHT, BONE, clock])
+			if projected["strike"]: out.append(["Hunter strike", BLOOD, BLOOD, "The Hunter will intercept your fleet."])
+		if C.jt(r.get("dmgFlag")): out.append(["Flagship loses up to " + C.pct(r["dmgFlag"]), BLOOD, BLOOD, "Damage comes from maximum health and cannot destroy the flagship."])
+		if C.jt(r.get("dmgOne")): out.append([("1 bio-ship loses up to " if is_ch else "1 ship loses up to ") + C.pct(r["dmgOne"]), BLOOD, BLOOD, "A random ship takes damage but cannot be destroyed by this choice."])
+		if C.jt(r.get("dmgBig")): out.append([("Heaviest bio-ship loses up to " if is_ch else "Heaviest loses up to ") + C.pct(r["dmgBig"]), BLOOD, BLOOD, "The ship that uses the most command points takes the damage."])
+		if C.jt(r.get("dmgAll")): out.append([("Each bio-ship loses up to " if is_ch else "Each ship loses up to ") + C.pct(r["dmgAll"]) + (" carapace" if is_ch else " hull"), BLOOD, BLOOD, "Each ship takes damage based on its own maximum health. All survive."])
+		if C.jt(r.get("ambush")): out.append(["Next ordinary patrol: elite ambush", BLOOD, BLOOD, "The next ordinary patrol becomes an elite fight."])
 		if C.jt(r.get("fight")):
 			if str(r.get("fightGrade", "")) == "boss":
-				out.append(["Boss-grade battle", BLOOD, BLOOD])
-				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD])
+				out.append(["Boss-grade battle", BLOOD, BLOOD, "This choice starts a fight against a fleet as strong as a sector boss."])
+				if C.eventFightWeakened(r): out.append(["Guard weakened", VERD, VERD, "Your earlier choice reduces the strength of the defending fleet."])
 			else:
-				out.append(["Elite battle", BLOOD, BLOOD])
-			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD])
-			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD])
+				out.append(["Elite battle", BLOOD, BLOOD, "This choice starts a fight against a veteran fleet."])
+			if C.jt(r.get("winCred")): out.append(["Win: salvage +" + C.numstr(r["winCred"]) + " " + cur, VERD, VERD, "You receive this payment only if you win the fight."])
+			if C.jt(r.get("winMod")): out.append(["Win: salvage + refit", VERD, VERD, "You receive the refit only if you win the fight."])
 			if r.get("winQueue") is Dictionary:
 				var wstops := maxi(1, int(r["winQueue"].get("afterStops", 1)))
-				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE])
+				out.append(["Win follow-up: %d %s" % [wstops, "stop" if wstops == 1 else "stops"], BLUE, BLUE, "Winning this fight unlocks another encounter along your route."])
 		if r.get("queue") is Dictionary:
 			var qstops := maxi(1, int(r["queue"].get("afterStops", 1)))
 			var qstate = r["queue"].get("state")
 			if r["queue"].get("evId") == "chain_factor_2":
 				var due: String = C.numstr(C.factorRepayment(qstate)) + " " + cur
-				out.append([("Shed " if is_ch else "Repay ") + due + " in %d stops" % qstops, EMBER, EMBER])
+				out.append([("Shed " if is_ch else "Repay ") + due + " in %d stops" % qstops, EMBER, EMBER, "Keep enough funds in reserve for the return visit."])
 			else:
-				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE])
+				out.append(["Follow-up: %d %s" % [qstops, "stop" if qstops == 1 else "stops"], BLUE, BLUE, "This choice sets up a later encounter along your route."])
 			if qstate is Dictionary and qstate.has("silenced"):
-				out.append(["Vault guard weakened", VERD, VERD] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD])
-		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD])
-		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD])
-		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD])
-		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD])
-		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD])
+				out.append(["Vault guard weakened", VERD, VERD, "The vault will be easier to attack when you return."] if bool(qstate["silenced"]) else ["Vault guard alert", BLOOD, BLOOD, "The vault will be ready for your return."])
+		if C.jt(r.get("power")): out.append(["Flagship +25% dmg", VERD, VERD, "Only the flagship's weapons gain damage for the next battle."])
+		if C.jt(r.get("dmgPctUp")): out.append(["Fleet +10% dmg", VERD, VERD, "The bonus applies to the next battle only."])
+		if C.jt(r.get("dmgPctDown")): out.append(["Fleet -10% dmg", BLOOD, BLOOD, "The penalty lasts for the next battle only."])
+		if C.jt(r.get("syncDown")): out.append(["Sync off rd 1", BLOOD, BLOOD, "Synchronized fire returns in round two of the next battle."])
+		if C.jt(r.get("core")): out.append(["Free protocol offer", VERD, VERD, "Choose one protocol without paying for it."])
 	var fl = o.get("fl")
 	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
-		out.append(["Silences Memory", BLOOD, BLOOD])
+		out.append(["Silences Memory", BLOOD, BLOOD, "This choice changes how the Chorus remembers this encounter."])
 	if out.is_empty() and r is Dictionary:
 		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() == null:
-			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2])
+			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2, C.INTEL_EXHAUSTED])
 		elif C.jt(r.get("wingPerk")) and C.wingPerkTarget() == null:
-			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2])
+			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2, "You need a carrier that can still gain a wing perk."])
 		elif r.is_empty():
-			out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2])
+			out.append(["No immediate cost or gain", UiF2.STEEL_LIGHT, BONE2, "You move on without changing your fleet or funds now."])
 	return out
 
 func _exhausted_intel_detail(o: Dictionary) -> String:
