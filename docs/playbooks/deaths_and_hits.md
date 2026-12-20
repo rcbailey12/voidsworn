@@ -697,7 +697,7 @@ obsidian (Eclipse) and tissue (Chorus). Never ask "is it metal?" in a weapon rec
 
 Thrown matter is `fx.motes(...)`: one baked flipbook of chunky splinters that tumble, slow and cool (RULEBOOK 6.9, 6.9a).
 There are no straight streaks on hull hits, flak, muzzles or ship events, and no thin threads on Eclipse. Sunward keeps its
-approved droplet pilot. The other five cards are `godot/fx/atlases/combat/motes_*` (1024, about 4 MB each, loaded only with
+approved droplet pilot. The other five cards are `godot/fx/atlases/combat/motes_*` (1024, 3.3 MB each, loaded only with
 that faction's fleet), baked by `tools/blender/vfx/combat_vfx_3563/bake_motes.py` and packed by `pack_motes.py`.
 
 Use the struck hull's row for hull damage and the shooter's row for discharge or flak. Plasma leaves its own hot slag on

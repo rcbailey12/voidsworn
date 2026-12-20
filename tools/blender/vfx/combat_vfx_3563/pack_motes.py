@@ -1,9 +1,9 @@
 """Pack the substance splinter cards (issue 4154) into 1024 colour, flow and thickness atlases for the combat card shader.
 
-  python tools/blender/vfx/combat_vfx_3563/pack_motes.py BAKE_DIR godot/fx/atlases/combat [--only motes_scrap]
+  python tools/blender/vfx/combat_vfx_3563/pack_motes.py BAKE_DIR COMBAT_ATLAS_DIR [--only motes_scrap]
 
 The three maps are the ones pack_and_sheets.py makes for the seven combat flipbooks, so the runtime draws both with the same
-two shaders. About 4 MB of graphics memory for each substance. Writes motes_manifest.json next to the
+two shaders. 3.3 MB of graphics memory for each substance. Writes motes_manifest.json next to the
 seven flipbooks' own bake_manifest.json, the Godot import settings (copied from a flipbook already in the game) and a contact
 sheet beside the bake.
 """
@@ -39,14 +39,15 @@ def check(frames, name):
 
 
 def import_settings(out, name):
-    """The same import settings as the kinetic core flipbook: block-compressed colour, lossless flow and thickness."""
+    """All three maps import as the kinetic core's colour does, block-compressed (BC7): 3.3 MB a substance, where lossless flow
+    and thickness would take 9.3. The pieces are small on screen, so the loss never shows. Only the colour needs mipmaps."""
+    params = (out / "wpn_impact_kinetic_core" / "wpn_impact_kinetic_core_color.png.import").read_text(encoding="utf-8").split("[params]")[1]
     for kind in ("color", "flow", "thickness"):
-        src = out / "wpn_impact_kinetic_core" / ("wpn_impact_kinetic_core_%s.png.import" % kind)
         dst = out / name / ("%s_%s.png.import" % (name, kind))
         if not dst.exists():
-            params = src.read_text(encoding="utf-8").split("[params]")[1]
+            own = params if kind == "color" else params.replace("mipmaps/generate=true", "mipmaps/generate=false")
             dst.write_text('[remap]\n\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n\n'
-                           'source_file="res://fx/atlases/combat/%s/%s_%s.png"\n\n[params]%s' % (name, name, kind, params),
+                           'source_file="res://fx/atlases/combat/%s/%s_%s.png"\n\n[params]%s' % (name, name, kind, own),
                            encoding="utf-8")
 
 

@@ -1916,14 +1916,10 @@ void fragment() {
 	} else {
 		// Issue 4154 (RULEBOOK 6.9a): glass, flesh and obsidian play their own Cycles burst once
 		// (tools/blender/vfx/drive_plume_3904/faction_fields.py): R core, G body, B wash, stored as a square root.
-		vec2 buv = vec2(0.5 + vUv.y, s);
-		if (kind == 3) {
-			float turn = jet_seed * 6.2831853;   // no two ripples tear in the same place
-			vec2 c = vec2(s - 0.5, vUv.y);
-			buv = vec2(cos(turn) * c.x - sin(turn) * c.y, sin(turn) * c.x + cos(turn) * c.y) + 0.5;
-			if (max(abs(buv.x - 0.5), abs(buv.y - 0.5)) > 0.496) { discard; }
-		}
-		buv = clamp(buv, vec2(0.004), vec2(0.996));
+		float turn = step(2.5, jet_kind) * jet_seed * 6.2831853;   // no two Eclipse ripples tear in the same place
+		vec2 c = vec2(vUv.y, s - 0.5);
+		vec2 buv = vec2(cos(turn) * c.x - sin(turn) * c.y, sin(turn) * c.x + cos(turn) * c.y) + 0.5;
+		if (max(abs(buv.x - 0.5), abs(buv.y - 0.5)) > 0.498) { discard; }   // a tile's border is black
 		float bf = u * 15.0;
 		float b0 = floor(bf);
 		float b1 = min(b0 + 1.0, 15.0);
