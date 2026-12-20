@@ -439,6 +439,7 @@ static func _base(kind: int, style: int, c: Vector3, n: Vector3, R: float, seed_
 	e.kind = kind
 	e.style = style
 	e.c = c
+	e.hit_origin = c
 	e.n = n.normalized()
 	e.t1 = e.n.cross(Vector3.UP if absf(e.n.y) < 0.9 else Vector3.RIGHT).normalized()
 	e.t2 = e.n.cross(e.t1)
@@ -2047,6 +2048,13 @@ static func _broken_rim(pt: Part, E: Ent, a: Vector3, b: Vector3, na: Vector3, n
 			_tri(pt, ra[k], rb[k + 1], ra[k + 1], sa[k], sb[k + 1], sa[k + 1], w2 if w2.length_squared() > 1e-12 else flat, col)
 
 
+# Rebuilt surfaces (and the plates torn out of them) keep the custom channel formats as well as the bytes.
+const CUSTOM_FORMATS := (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -2066,12 +2074,13 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	var out_lods: Array = []
 	out_lods.resize(surfs.size())
 	var edges := {}
+	var torn := _owed_plates(surfs, ents, bool(job.get("organic", false)))   # issue 4188: the skin each new hole tears out
 	var sprof := {}   # issue 3080: where the surface pass went (ms), for the probes
 	for k: int in active:
 		if _cancelled(cancel):
 			return {}
 		var lods_k := {}
-		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32, lods_k)
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32, lods_k, torn)
 		out_lods[k] = lods_k
 	if _cancelled(cancel):
 		return {}
@@ -2198,11 +2207,6 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		for k: int in ks:
 			var sd: Dictionary = surfs[k]
 			var fmt := int(sd["fmt"])
-			# Rebuilt surfaces keep the custom channel formats as well as the bytes.
-			const CUSTOM_FORMATS := (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
-				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
-				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
-				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
 			var out_k: Variant = out_s[k]
 			var lods_entry := {}
 			if not is_same(out_k, null):
@@ -2217,6 +2221,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	var inside_a: Variant = _merged(ents, parts, false)
 	var skin_a: Variant = _merged(ents, parts, true)
 	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "inside_a": inside_a, "skin_a": skin_a}
+	if not torn.is_empty():
+		res["plates"] = _torn_plates(torn, ents, q, cancel)
 	# the meshes are made here on the worker when the renderer allows it (r3: on the main thread the 8K barge's rebuild
 	# cost a long frame); a headless run makes them in apply instead (G2: the headless renderer cannot build meshes on a
 	# worker thread, which errored bot runs)
@@ -2234,7 +2240,11 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 	if res.has("meshes"):
 		return
 	var meshes := {}
-	var mesh_src: Dictionary = res.get("mesh_src", {})
+	# Issue 4188: the plates torn out of the new holes upload in the same loop, under string keys (the hull's are ints).
+	var plates: Array = res.get("plates", [])
+	var mesh_src: Dictionary = (res.get("mesh_src", {}) as Dictionary).duplicate()
+	for i in plates.size():
+		mesh_src["plate%d" % i] = plates[i]["src"]
 	for key in mesh_src:
 		if _cancelled(cancel):
 			return
@@ -2249,6 +2259,9 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 		meshes[key] = am
 	if _cancelled(cancel):
 		return
+	for i in plates.size():
+		plates[i]["mesh"] = meshes["plate%d" % i]
+		meshes.erase("plate%d" % i)
 	res["meshes"] = meshes
 	res["inside"] = _mesh_of(res.get("inside_a"))
 	res["skin"] = _mesh_of(res.get("skin_a"))
@@ -2415,7 +2428,7 @@ static func _grid_order_subset(P: PackedVector3Array, idx: PackedInt32Array, rca
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
 static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
-		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0, out_lods := {}):
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0, out_lods := {}, torn := {}):
 	var t_us := Time.get_ticks_usec()
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
@@ -2624,6 +2637,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				NR[i] = fv
 				if has_n:
 					N2[i] = (back * fv).normalized()
+	if not torn.is_empty() and bool(sd.get("plating", false)):
+		_tear_skin(torn, ents, arr, P, idx, N if has_n else PackedVector3Array(), nb, cand, tri_ri, sd)
 	t_us = PROXY.lap(prof, "verts", t_us)
 	cx["near"] = near
 	cx["pm"] = pm
@@ -3858,6 +3873,351 @@ static func spines(hull, pt: Part, E: Ent, back_dir: Vector3, r: RandomNumberGen
 		nsp += 1
 
 
+# ---------------------------------------------------------------- popped armour plates (issue 4188, LD-14 stage 1)
+#
+# A new hole's outer skin leaves the ship as one solid plate: the hull's own removed triangles, with their own UVs, normals,
+# COLOR_0 and material, closed by a dark inner face and torn walls. The worker cuts and builds it with the wound; apply hands
+# it to the eight-slot pool in layers/debris.gd. A hole pops once: the ship keeps a ledger of the holes it has opened.
+
+const PLATE_TRIS := 1800      # outer triangles a plate keeps, the nearest to the middle of the hole (a dense breach removes 1,200 to 5,200)
+const PLATE_SURFS := 3        # hull surfaces (draws) a plate may wear, the largest first
+const PLATE_SINK := 0.45      # skin deeper under the hole than this share of its radius stays out of the plate
+const PLATE_FACE := -0.2      # a face that looks this far into the ship is an inner wall, not plating
+
+
+# The ship's ledger of opened holes: key -> (centre, radius). Every gathered surface carries it, so the worker can read which
+# holes still owe a plate. Only apply writes it, and a ship never rebuilds while its last result is being applied.
+static func popped_holes(s) -> Dictionary:
+	if not s.has_meta("fx_popped_holes"):
+		s.set_meta("fx_popped_holes", {})
+	return s.get_meta("fx_popped_holes", {})
+
+
+# Which hole this is: its seed and the point on the hull it was opened from. A later stage or a repeat hit widens it from that
+# same point, even where the footprint slides its centre. The seed alone is not enough: the stage and heavy-hit formulas can
+# give two holes in one section the same number.
+static func hole_key(E: Ent) -> Vector4i:
+	var at := Vector3i((E.hit_origin * 1000.0).round())
+	return Vector4i(roundi(E.seed_v * 1000.0), at.x, at.y, at.z)
+
+
+static func _hole_is_new(ledger: Dictionary, E: Ent) -> bool:
+	if ledger.has(hole_key(E)):
+		return false
+	for v: Vector4 in ledger.values():
+		if E.c.distance_squared_to(Vector3(v.x, v.y, v.z)) < v.w * v.w:
+			return false   # opened where a plate has already gone
+	return true
+
+
+# entry index -> the skin pieces it tears out, for every open hole that has not popped yet ({}: nothing to do).
+static func _owed_plates(surfs: Array, ents: Array, organic: bool) -> Dictionary:
+	var out := {}
+	if organic or surfs.is_empty() or not (surfs[0] as Dictionary).has("popped"):
+		return out   # grown Chorus shell never pops metal plate
+	var ledger: Dictionary = surfs[0]["popped"]
+	for i in ents.size():
+		var E: Ent = ents[i]
+		if E.has_cut() and _hole_is_new(ledger, E):
+			out[i] = []
+	return out
+
+
+# One surface's share of a plate: the outer-skin triangles the cut removed, and the (refined) arrays they index. Typed, as the
+# worker's other holders are: untyped reads on these threads crashed once (issue 3250).
+class Torn extends RefCounted:
+	var arr: Array
+	var P: PackedVector3Array
+	var idx: PackedInt32Array
+	var N: PackedVector3Array
+	var nb: Basis
+	var basis: Basis
+	var flip := false        # a mirrored part: its winding turns over in the ship's frame
+	var tris := PackedInt32Array()
+	var dist := PackedFloat32Array()   # each triangle's squared distance from the middle of the hole
+	var keep := PackedInt32Array()
+	var mat: Material
+	var worn: Material
+	var fmt := 0
+
+
+static func _tear_skin(torn: Dictionary, ents: Array, arr: Array, P: PackedVector3Array, idx: PackedInt32Array,
+		N: PackedVector3Array, nb: Basis, cand: PackedInt32Array, tri_ri: PackedInt32Array, sd: Dictionary) -> void:
+	var by_hole := {}
+	var basis: Basis = (sd["xf"] as Transform3D).basis
+	var flip := basis.determinant() < 0.0
+	for ci in cand.size():
+		var ri: int = tri_ri[ci]
+		if ri < 0 or not torn.has(ri):
+			continue
+		var E: Ent = ents[ri]
+		var t: int = cand[ci]
+		var a: Vector3 = P[idx[t * 3]]
+		var b: Vector3 = P[idx[t * 3 + 1]]
+		var c: Vector3 = P[idx[t * 3 + 2]]
+		var d: Vector3 = (a + b + c) / 3.0 - E.c
+		if d.dot(E.n) < -E.R * PLATE_SINK:
+			continue
+		var face: Vector3 = (c - a).cross(b - a)   # front faces wind clockwise
+		if flip:
+			face = -face
+		if face.length_squared() < 1e-20 or face.normalized().dot(E.n) < PLATE_FACE:
+			continue
+		if not by_hole.has(ri):
+			var fresh := Torn.new()
+			fresh.arr = arr
+			fresh.P = P
+			fresh.idx = idx
+			fresh.N = N
+			fresh.nb = nb
+			fresh.basis = basis
+			fresh.flip = flip
+			fresh.mat = sd["mat"] as Material
+			fresh.worn = _worn_source(sd)
+			fresh.fmt = int(sd["fmt"])
+			by_hole[ri] = fresh
+			(torn[ri] as Array).append(fresh)
+		var row: Torn = by_hole[ri]
+		row.tris.append(t)
+		row.dist.append(d.length_squared())
+
+
+# The paint on screen over a surface: the ship's override when it has one, else the mesh's own.
+static func _worn_source(sd: Dictionary) -> Material:
+	for key: String in ["global_ov", "ov", "mat"]:
+		var raw: Variant = sd.get(key)
+		if raw is Material:
+			return raw as Material
+	return null
+
+
+# Reading a hull's authored inside costs 10 ms or more on a dense one (it fetches mesh arrays). The hulls are gathered ahead of
+# the fight, so it is read here and the frame a plate pops finds it ready. A hull with none yet is asked again later.
+static func _warm_plate_back(s) -> void:
+	if str(s.faction) == "chorus" or not bool(s.hull.authored) or s.has_meta("plate_inner"):
+		return
+	if load("res://fx/fx_fragments.gd").inner_finish(s).is_empty():
+		s.remove_meta("plate_inner")
+
+
+# The worker's plates: [{key, c, n, t1, t2, R, seed, tris, src, worn}]. src is a mesh as build_meshes takes it: the hull's own
+# surfaces, then the inner face; worn is the paint over each hull surface.
+static func _torn_plates(torn: Dictionary, ents: Array, q: float, cancel: HULL.GeometryCancel) -> Array:
+	var out: Array = []
+	for ei: int in torn:
+		if _cancelled(cancel):
+			return []
+		var E: Ent = ents[ei]
+		var pieces := _largest(torn[ei] as Array, PLATE_SURFS)
+		# past the cap, keep the disc of plating round the middle of the hole: one solid piece, never a scatter
+		var all := PackedFloat32Array()
+		for pc: Torn in pieces:
+			all.append_array(pc.dist)
+		if all.is_empty():
+			continue
+		all.sort()
+		var reach: float = all[mini(all.size(), PLATE_TRIS) - 1]
+		var kept := 0
+		var mid := Vector3.ZERO
+		var area := 0.0
+		for pc: Torn in pieces:
+			for k in pc.tris.size():
+				if pc.dist[k] > reach or kept >= PLATE_TRIS:
+					continue
+				kept += 1
+				var t: int = pc.tris[k]
+				pc.keep.append(t)
+				var a: Vector3 = pc.P[pc.idx[t * 3]]
+				var b: Vector3 = pc.P[pc.idx[t * 3 + 1]]
+				var c: Vector3 = pc.P[pc.idx[t * 3 + 2]]
+				var w: float = (b - a).cross(c - a).length()
+				mid += (a + b + c) / 3.0 * w
+				area += w
+		if area <= 1e-12:
+			continue
+		var th := clampf(E.th, E.R * 0.06, E.R * 0.18)
+		mid = mid / area - E.n * th * 0.5
+		var src: Array = []
+		var worn: Array = []
+		for pc: Torn in pieces:
+			if pc.keep.is_empty():
+				continue
+			src.append([_plate_face(pc, mid), pc.fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), pc.mat])
+			worn.append(pc.worn)
+		src.append([_plate_back(pieces, mid, E.n * th, q), 0, null])
+		out.append({"key": hole_key(E), "c": mid, "n": E.n, "t1": E.t1, "t2": E.t2, "R": E.R, "seed": E.seed_v, "tris": kept,
+			"src": src, "worn": worn})
+	return out
+
+
+# The `most` pieces with the most triangles, largest first (the earlier surface on a tie).
+static func _largest(pieces: Array, most: int) -> Array[Torn]:
+	var left := pieces.duplicate()
+	var out: Array[Torn] = []
+	while not left.is_empty() and out.size() < most:
+		var best := 0
+		for i in range(1, left.size()):
+			if (left[i] as Torn).tris.size() > (left[best] as Torn).tris.size():
+				best = i
+		out.append(left[best] as Torn)
+		left.remove_at(best)
+	return out
+
+
+# The outer face: one surface's kept triangles with every vertex channel the hull gave them, about the plate's own centre.
+static func _plate_face(pc: Torn, mid: Vector3) -> Array:
+	var ids := PackedInt32Array()
+	var seen := {}
+	var ni := PackedInt32Array()
+	var order := PackedInt32Array([0, 2, 1]) if pc.flip else PackedInt32Array([0, 1, 2])
+	for t: int in pc.keep:
+		for k: int in order:
+			var i: int = pc.idx[t * 3 + k]
+			if not seen.has(i):
+				seen[i] = ids.size()
+				ids.append(i)
+			ni.append(int(seen[i]))
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	for ch in range(Mesh.ARRAY_TANGENT, Mesh.ARRAY_BONES):
+		out[ch] = _pick_rows(pc.arr, ch, ids, pc.P.size())
+	var pos := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	for i: int in ids:
+		pos.append(pc.P[i] - mid)
+		if not pc.N.is_empty():
+			nrm.append((pc.nb * pc.N[i]).normalized())
+	out[Mesh.ARRAY_VERTEX] = pos
+	if not nrm.is_empty():
+		out[Mesh.ARRAY_NORMAL] = nrm
+	if out[Mesh.ARRAY_TANGENT] is PackedFloat32Array:
+		var T: PackedFloat32Array = out[Mesh.ARRAY_TANGENT]
+		for k in range(0, T.size(), 4):
+			var v: Vector3 = (pc.basis * Vector3(T[k], T[k + 1], T[k + 2])).normalized()
+			T[k] = v.x
+			T[k + 1] = v.y
+			T[k + 2] = v.z
+			if pc.flip:
+				T[k + 3] = -T[k + 3]
+		out[Mesh.ARRAY_TANGENT] = T
+	out[Mesh.ARRAY_INDEX] = ni
+	return out
+
+
+# Rows `ids` of channel ch of a surface with nv vertices, in whatever type it is packed as (null: the surface has none).
+static func _pick_rows(arr: Array, ch: int, ids: PackedInt32Array, nv: int) -> Variant:
+	var src: Variant = arr[ch]
+	if src is PackedVector2Array:
+		var v: PackedVector2Array = src
+		var o := PackedVector2Array()
+		if v.size() != nv: return null
+		for i: int in ids: o.append(v[i])
+		return o
+	if src is PackedColorArray:
+		var v: PackedColorArray = src
+		var o := PackedColorArray()
+		if v.size() != nv: return null
+		for i: int in ids: o.append(v[i])
+		return o
+	if src is PackedFloat32Array:
+		var v: PackedFloat32Array = src
+		var o := PackedFloat32Array()
+		if v.is_empty() or v.size() % nv != 0: return null
+		var width := v.size() / nv
+		for i: int in ids: o.append_array(v.slice(i * width, (i + 1) * width))
+		return o
+	if src is PackedByteArray:
+		var v: PackedByteArray = src
+		var o := PackedByteArray()
+		if v.is_empty() or v.size() % nv != 0: return null
+		var width := v.size() / nv
+		for i: int in ids: o.append_array(v.slice(i * width, (i + 1) * width))
+		return o
+	return null
+
+
+# The inner face and the torn walls: the same triangles a plate's thickness in, turned over, and a strip under every edge only
+# one triangle owns. It wears the hull's own inside (debris.gd pop_plate), so a plate seen from behind is never empty.
+static func _plate_back(pieces: Array[Torn], mid: Vector3, sink: Vector3, q: float) -> Array:
+	var pos := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var rims := {}   # a run along an edge, one way -> its ends; a triangle running the other way takes it back off
+	for pc: Torn in pieces:
+		for t: int in pc.keep:
+			var a: Vector3 = pc.P[pc.idx[t * 3]] - mid
+			var b: Vector3 = pc.P[pc.idx[t * 3 + (2 if pc.flip else 1)]] - mid
+			var c: Vector3 = pc.P[pc.idx[t * 3 + (1 if pc.flip else 2)]] - mid
+			var n: Vector3 = (b - a).cross(c - a).normalized()   # front faces wind clockwise: this points into the plate
+			pos.append_array(PackedVector3Array([a - sink, c - sink, b - sink]))
+			nrm.append_array(PackedVector3Array([n, n, n]))
+			var tri := PackedVector3Array([a, b, c])
+			for k in 3:
+				var e0: Vector3 = tri[k]
+				var e1: Vector3 = tri[(k + 1) % 3]
+				var k0 := _qk(e0, q)
+				var k1 := _qk(e1, q)
+				if k0 == k1:
+					continue
+				var other: PackedVector3Array = rims.get([k1, k0], PackedVector3Array())
+				if not other.is_empty():
+					rims[[k1, k0]] = other.slice(2)
+					continue
+				var own: PackedVector3Array = rims.get([k0, k1], PackedVector3Array())
+				own.append(e0)
+				own.append(e1)
+				rims[[k0, k1]] = own
+	for run: PackedVector3Array in rims.values():
+		for j in range(0, run.size(), 2):
+			var e0: Vector3 = run[j]
+			var e1: Vector3 = run[j + 1]
+			var n: Vector3 = sink.cross(e1 - e0).normalized()
+			if n == Vector3.ZERO:
+				continue   # an edge running straight in: no wall to stand
+			pos.append_array(PackedVector3Array([e1, e0, e0 - sink, e1, e0 - sink, e1 - sink]))
+			nrm.append_array(PackedVector3Array([n, n, n, n, n, n]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = pos
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	# the debris plates' own vertex layout (colour and UV), so this draws with the pipeline their warm-up built
+	var col := PackedColorArray()
+	col.resize(pos.size())
+	col.fill(Color(0, 0, 0, 1))
+	arr[Mesh.ARRAY_COLOR] = col
+	var uv := PackedVector2Array()
+	uv.resize(pos.size())
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	return arr
+
+
+# Throw the plates of the holes this rebuild opened, then note every hole it drew. A ship restored with old wounds under the
+# load cover only fills its ledger: that plating went in an earlier fight.
+static func _pop_plates(fx, s, ents: Array, res: Dictionary) -> void:
+	var ledger := popped_holes(s)
+	var plates: Array = res.get("plates", [])
+	res.erase("plates")
+	var debris = load("res://fx/layers/debris.gd")
+	var hidden: bool = debris.ATLAS_STOCK.phase == "cover"
+	for plate: Dictionary in plates:
+		if hidden or ledger.has(plate["key"]) or is_same(plate.get("mesh"), null):
+			continue
+		var skins: Array = []
+		for worn: Material in plate["worn"]:
+			skins.append(_plate_skin(fx, s, worn))
+		debris.pop_plate(fx, s, plate, skins)
+	for e: Ent in ents:
+		if e.has_cut() and not ledger.has(hole_key(e)):
+			ledger[hole_key(e)] = Vector4(e.c.x, e.c.y, e.c.z, e.R)
+
+
+# The plate's paint: the hull's own surface exactly as the damaged ship wears it, with no mouths to cut it and its lights out.
+static func _plate_skin(fx, s, worn: Material) -> ShaderMaterial:
+	var surface := (fx.hull_damage_template(worn, s.hull.L, false) as ShaderMaterial).duplicate() as ShaderMaterial
+	HULL.set_v2(surface, wound_of(str(s.faction)) if WOUNDS.v2() else {})
+	surface.set_shader_parameter("fx_power", 0.0)
+	return surface
+
+
 # ---------------------------------------------------------------- ship side: gather, rebuild, apply
 
 static func is_turret_mesh(s, mi: Node) -> bool:
@@ -3880,6 +4240,8 @@ static func gather(s) -> Array:
 		return out
 	# in the hull's pose when the ship was added (the frame of its analysis and of the damage root, which follows it)
 	var inv: Transform3D = s.hull_motion().affine_inverse() * s.root.global_transform.affine_inverse()
+	var ledger := popped_holes(s)
+	_warm_plate_back(s)
 	for m in s.meshes:
 		if not is_instance_valid(m):
 			continue
@@ -3901,7 +4263,8 @@ static func gather(s) -> Array:
 				continue
 			out.append({"mi": mi, "mid": mi.get_instance_id(), "si": si, "arrays": s.arrays_of(am, si), "xf": xf, "aabb": aabb,
 				"fmt": am.surface_get_format(si), "mat": am.surface_get_material(si), "mesh": am,
-				"lods": PROXY.surface_lods(am, si),
+				"lods": PROXY.surface_lods(am, si), "popped": ledger,
+				"plating": not HULL.interior_material(am.surface_get_material(si)),
 				"ov": mi.get_surface_override_material(si), "global_ov": mi.material_override, "n": am.get_surface_count(),
 				"authored": s.hull.authored, "interior": s.hull.authored and HULL.interior_material(am.surface_get_material(si)) and not am.surface_get_material(si).resource_name.ends_with("_inside_skin")})
 	return out
@@ -4085,7 +4448,9 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		s._hole_nodes.append(mo)
 	# Issue 1232 (Neon's death audit F8.2): every rebuild also made an empty sprite batch, an empty spark batch, their two
 	# materials and a node to hold them; nothing ever filled them, so they are gone.
-	fx.pend("ba_nodes", t_b)
+	t_b = fx.pend("ba_nodes", t_b)
+	_pop_plates(fx, s, ents, res)
+	fx.pend("ba_plates", t_b)
 	return swapped
 
 
@@ -4516,6 +4881,7 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 		"chitin":
 			bend = 0.35; buckle = 0.035
 	var e := hole(hull, cc, nn, r, bend, buckle, seed_v, style)
+	e.hit_origin = c   # where it was asked for: the footprint may slide the centre further as the hole grows (hole_key)
 	e.v2 = kind
 	match rim:
 		"modular":

@@ -663,13 +663,7 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	mesh.material_override = plate_for(fx, maps, faction, skin.get("detail", []), skin.get("inner", {}))
 	# Issue 4125: torn plates receive the battle front fill and their source hull's rim layer (never Glasswrights),
 	# resetting cleanly on pool reuse.
-	var rim_mask := RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER
-	STAGE_IN.clear_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER | rim_mask)
-	STAGE_IN.add_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER)
-	if faction != "glasswrights":
-		var src_rim := int(piece.get("rim_layer", 0)) & rim_mask
-		if src_rim != 0:
-			STAGE_IN.add_visible_layer(mesh, src_rim)
+	light_plate(mesh, faction, int(piece.get("rim_layer", 0)))
 	# What the plate wears, for the probes: the hull's texture, its solid material, or (no hull to read) the faction paint.
 	mesh.set_meta("debris_finish", "hull_texture" if maps[0] != null else ("hull_solid" if not skin.is_empty() else "faction_fallback"))
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy": return
@@ -688,6 +682,15 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	mesh.set_instance_shader_parameter("chart_v", v)
 	mesh.set_instance_shader_parameter("skin_finish", Vector4(factors.x, factors.y, factors.z, float(skin.get("normal_scale", 0.0))))
 	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "glasswrights" else 0.0)
+
+
+# The battle lights thrown metal takes: the front fill always, and its hull's own rim layer except on Glasswright glass.
+static func light_plate(mesh: MeshInstance3D, faction: String, rim_layer: int) -> void:
+	var rim_mask := RENDER_LOOK.RIM_LAYER | RENDER_LOOK.RIM_SOFT_LAYER
+	STAGE_IN.clear_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER | rim_mask)
+	STAGE_IN.add_visible_layer(mesh, RENDER_LOOK.FRONT_LAYER)
+	if faction != "glasswrights" and rim_layer & rim_mask != 0:
+		STAGE_IN.add_visible_layer(mesh, rim_layer & rim_mask)
 
 
 # The plate material for one hull finish: its own maps and micro-detail outside, the hull's own authored inside on the
@@ -738,4 +741,129 @@ static func backing_material(fx, source, faction: String) -> ShaderMaterial:
 		FRAGMENTS.inner_finish(source), true)
 
 
+# ---------------------------------------------------------------- popped armour plates (issue 4188, LD-14 stage 1)
 
+# The plates heavy breaches tear out of the live hulls (fx_breach.gd builds them from the hull's own triangles). One pool a
+# battle, at most POP_SLOTS plates at a time, the oldest slot reused. It is a child of the effects node like any other effect,
+# so the stage frees it with the battle (fx.gd encounter_nodes) and nothing here outlives it.
+const POP_SLOTS := 8
+const POP_LIFE := 5.5         # effect seconds, as long as a hit's other big plates
+const POP_FADE := 0.8         # ... the last of them shrinking away
+const POP_DRAG := 0.45
+const POP_NAME := "fx_popped_plates"
+
+
+class PlatePool extends Node3D:
+	var fx
+	var slots: Array[Dictionary] = []   # {mesh, born, at, dir, speed, axis, spin, basis}
+	var next := 0   # the oldest slot, once all are made
+
+	func throw(plate: Mesh, flight: Dictionary) -> MeshInstance3D:
+		if slots.size() < POP_SLOTS:
+			var node := MeshInstance3D.new()
+			node.name = "plate%d" % slots.size()
+			add_child(node)
+			slots.append({"mesh": node})
+			_set_slot(slots.size() - 1, plate, flight)
+			return node
+		var slot := next
+		next = (next + 1) % POP_SLOTS
+		_set_slot(slot, plate, flight)
+		return slots[slot]["mesh"]
+
+	func _set_slot(slot: int, plate: Mesh, flight: Dictionary) -> void:
+		var node: MeshInstance3D = slots[slot]["mesh"]
+		node.mesh = null   # drops the last plate's paint with its mesh
+		node.mesh = plate
+		node.visible = true
+		flight["mesh"] = node
+		slots[slot] = flight
+		_pose(flight)
+		set_process(true)
+
+	func active() -> int:
+		var n := 0
+		for row in slots:
+			if (row["mesh"] as MeshInstance3D).mesh != null:
+				n += 1
+		return n
+
+	# Where every plate is at the effect clock's time: a hit pause or a slowed kill holds the plates with everything else.
+	func advance() -> void:
+		for row in slots:
+			if (row["mesh"] as MeshInstance3D).mesh != null:
+				_pose(row)
+		if active() == 0:
+			set_process(false)
+
+	func _pose(row: Dictionary) -> void:
+		var node: MeshInstance3D = row["mesh"]
+		var age := maxf(0.0, float(fx.now) - float(row["born"]))
+		if age >= POP_LIFE or bool(fx.closed):
+			_empty(node)
+			return
+		var out: Vector3 = row["dir"] * (float(row["speed"]) * (1.0 - exp(-POP_DRAG * age)) / POP_DRAG)
+		var size := 1.0 - smoothstep(POP_LIFE - POP_FADE, POP_LIFE, age)
+		node.global_transform = Transform3D(Basis(row["axis"], float(row["spin"]) * age) * (row["basis"] as Basis) * maxf(size, 0.001),
+			(row["at"] as Vector3) + out)
+
+	func _empty(node: MeshInstance3D) -> void:
+		node.visible = false
+		node.mesh = null
+
+	func clear() -> void:
+		for row in slots:
+			_empty(row["mesh"])
+		set_process(false)
+
+	func _process(_dt: float) -> void:
+		advance()
+
+	func _exit_tree() -> void:
+		clear()
+
+
+# This battle's pool, or null before its first plate.
+static func popped(fx) -> PlatePool:
+	var pool := fx.get_node_or_null(POP_NAME) as PlatePool
+	return pool if pool != null and not pool.is_queued_for_deletion() else null
+
+
+# Throw one plate off the ship: out along the breach's own normal, a little to one side, turning slowly as heavy plate does.
+# Every number comes from the hole's seed, never from the battle's random stream. skins: the paint for each hull surface of the
+# plate's mesh; the surface after them is the inner face, in the hull's own inside.
+static func pop_plate(fx, s, plate: Dictionary, skins: Array) -> MeshInstance3D:
+	if bool(fx.closed) or not fx.is_inside_tree(): return null
+	var pool := popped(fx)
+	if pool == null:
+		pool = PlatePool.new()
+		pool.name = POP_NAME
+		pool.fx = fx
+		fx.add_child(pool)
+	var r := RandomNumberGenerator.new()
+	r.seed = int(float(plate["seed"]) * 7919.0) + 4188
+	var frame: Transform3D = s._dmg_root.global_transform
+	var n: Vector3 = (frame.basis * (plate["n"] as Vector3)).normalized()
+	var turn := r.randf() * TAU
+	var side: Vector3 = (frame.basis * ((plate["t1"] as Vector3) * cos(turn) + (plate["t2"] as Vector3) * sin(turn))).normalized()
+	var world_scale: float = frame.basis.get_scale().x
+	# it goes over edge first: mostly about an axis lying in the plate, with a little of its own roll
+	var spin := r.randf_range(0.9, 1.9) * (1.0 if r.randf() < 0.5 else -1.0) * (0.4 if fx.reduce_motion else 1.0)
+	var node := pool.throw(plate["mesh"], {"born": fx.now, "at": frame * (plate["c"] as Vector3), "dir": (n + side * 0.28).normalized(),
+		"speed": s.hull.L * world_scale * r.randf_range(0.16, 0.24), "axis": (n.cross(side) + n * 0.25).normalized(), "spin": spin,
+		"basis": frame.basis})
+	var faction := str(s.faction)
+	for i in skins.size():
+		node.set_surface_override_material(i, skins[i])
+	# The inner face is the other plates' back (backing_material), read from the paint this plate tore from: no hull ray here.
+	var inner: Dictionary = FRAGMENTS.inner_finish(s)
+	var source: Material = skins[0].get_meta("fx_hull_source", null) if not skins.is_empty() else null
+	var maps: Array = FRAGMENTS.finish_maps(source) if source is BaseMaterial3D else [null, null, null]
+	node.set_surface_override_material(skins.size(), plate_for(fx, maps, faction, [], inner, true))
+	light_plate(node, faction, load("res://fx/fx_death.gd")._source_rim_layer(s))
+	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy":
+		return node
+	node.set_instance_shader_parameter(&"rim_col", Vector3.ZERO)
+	node.set_instance_shader_parameter(&"surface_k", Vector3(0.0, float(inner.get("density", 0.0)), world_scale))
+	node.set_instance_shader_parameter(&"glass", 1.0 if faction == "glasswrights" else 0.0)
+	return node
