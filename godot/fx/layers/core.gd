@@ -102,7 +102,7 @@ const CORE_ATLASES := {
 const CORE_FLIPBOOK := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_mix;
-""" + SH.COMMON + PILOT.METAL_FIRE_GRADE + """
+""" + SH.COMMON + PILOT.METAL_FIRE_GRADE + SH.SMOKE_LIGHT + """
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 uniform sampler2D motion : filter_linear, repeat_disable;
 uniform sampler2D thickness : filter_linear, repeat_disable;
@@ -172,6 +172,7 @@ vec3 flame_grade(vec3 base_col, float cap) {
 void vertex() {
 	elapsed = scene_t - born;
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * max(elapsed, 0.0);
+	smoke_wp = centre;
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	// Keep slight depth clearance on the struck plate without hiding behind the hull.
 	view_c.z += min(extent * 0.04, 0.30);
@@ -224,7 +225,7 @@ void fragment() {
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
 	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 18.0, 0.55));
-	vec3 sun = normalize((VIEW_MATRIX * vec4(0.45, 0.70, 0.55, 0.0)).xyz);
+	vec3 sun = smoke_sun_view(VIEW_MATRIX);   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
 	float lit = 0.50 + 0.50 * max(dot(normal, sun), 0.0);
 
 	// Full heat capped at heat_hold (<= 0.25 s), then fast cooling and snuff-out (<= 0.70 s).
@@ -243,22 +244,27 @@ void fragment() {
 	float alpha = 0.0;
 	if (baked_palette) {
 		float n_lit = mix(0.90, 1.12, lit);
+		vec3 n_smoke = normal;
 		if (use_normal_map) {
 			vec3 nm = mix(texture(normal_map, ua).rgb, texture(normal_map, ub).rgb, blend) * 2.0 - 1.0;
 			nm.xy = card_right * nm.x + card_up * nm.y;
 			float nlen = length(nm);
 			vec3 n_surf = nlen > 0.05 ? nm / nlen : vec3(0.0, 0.0, 1.0);
 			n_lit = 0.76 + 0.34 * max(dot(n_surf, sun), 0.0);
+			n_smoke = n_surf;
 		}
+		// Issue 4205: only the cool smoke and soot take the sun, the ambient and the live combat lights; the baked heat
+		// keeps its own faction colour and brightness.
+		vec3 smoke_rgb = mix(smoke_light(n_smoke, 1.0 - thick.r, VIEW_MATRIX, calm), vec3(1.0), smoothstep(0.30, 0.75, baked_heat));
 		float fade_in = smoothstep(0.0, 0.03, age);
 		if (organic_mode > 0.5) {
-			col = gas.rgb * n_lit * mix(1.0, 0.88, calm) * fx_gain;
+			col = gas.rgb * n_lit * smoke_rgb * mix(1.0, 0.88, calm) * fx_gain;
 			alpha = clamp(gas.a * atlas_grade.y, 0.0, 1.0) * fade_in * fade * depth_soft * soft_env;
 		} else {
 			float luma = dot(gas.rgb, vec3(0.2126, 0.7152, 0.0722));
 			float calm_k = mix(1.0, 0.64, calm);
 			float gain = mix(0.92, 1.34, smoothstep(0.14, 0.82, luma)) * clamp(power, 0.45, 1.45) * calm_k * fx_gain;
-			vec3 raw = gas.rgb * n_lit * gain;
+			vec3 raw = gas.rgb * n_lit * smoke_rgb * gain;
 			float knee = mix(1.35, 0.82, calm);
 			vec3 soft_hi = raw / (vec3(1.0) + raw * mix(0.22, 0.46, calm));
 			col = mix(raw, soft_hi * knee, smoothstep(0.55, 1.45, luma * gain));
@@ -588,6 +594,8 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	var mi: MeshInstance3D = fx.pictures().take(fx, "core_body", func() -> ShaderMaterial: return _material(fx, atlas_kind), node_name, atlas_kind)
 	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 	fx.attach_picture(mi, anchor)
+	if fx.has_method("lit_smoke"):
+		fx.lit_smoke(mi)   # issue 4205: its soot takes the battle sun and the nearest combat lights
 	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	mi.set_meta("fx_picture_kind", "core")
 	mi.set_meta("core_atlas_kind", atlas_kind)

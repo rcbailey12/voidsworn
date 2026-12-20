@@ -416,6 +416,29 @@ func _args() -> void:
 
 # ---------------------------------------------------------------- setup
 
+# Issue 4205 (LD-15): the smoke cards take the board's sun, the landmark key's bearing and colour (world.gd keeps what
+# LOOK.landmark_rig returned), with an ambient fill dimmed and tinted by a dead star or the board's planet light.
+const SMOKE_AMB := Color(0.14, 0.12, 0.20)
+
+
+func _smoke_sun() -> void:
+	if gfx == null or not is_instance_valid(gfx) or not gfx.has_method("set_sun_light"):
+		return
+	var lm = world.get("_landmark") if world != null and is_instance_valid(world) else null
+	if not (lm is Dictionary) or (lm as Dictionary).is_empty():
+		gfx.set_sun_light(LOOK.sky_sun_direction(), LOOK.KEY_COL, SMOKE_AMB)
+		return
+	var d: Dictionary = lm
+	var col: Color = d.get("sun_col", LOOK.KEY_COL)
+	var amb := SMOKE_AMB
+	if str(d.get("kind", "open")) == "deadstar":
+		amb = SMOKE_AMB.lerp(col * 0.16, 0.5)
+	elif d.get("fill_col") is Color:
+		amb = SMOKE_AMB.lerp((d["fill_col"] as Color) * 0.18, 0.35)
+	var dir: Vector3 = d.get("key_dir", LOOK.sky_sun_direction())
+	gfx.set_sun_light(dir, col, amb)
+
+
 # issue 1518 (LOAD25 cold: a close during the battle's first frame waited on its 0.7 s world setup, most of it the 8K
 # sky): the game starts reading the sky on a worker when it starts (main.gd), and the battle only collects it
 static func prefetch_sky() -> void:
@@ -1111,6 +1134,7 @@ func _begin(a) -> void:
 	if world != null:
 		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
 	LOOK.battle_grade(env, grade_region)
+	_smoke_sun()   # issue 4205: lit smoke takes this board's sun
 	V = api.view()
 	_v_rev += 1
 	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.

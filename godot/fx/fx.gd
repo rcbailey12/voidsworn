@@ -510,6 +510,7 @@ func release(wait := true) -> void:
 	_lev.clear()
 	_lsrc.clear()
 	_end_transit()
+	_clear_smoke()
 	_shaders.clear()
 	_reclaim_attached_pics()
 	WEAP.release_projectiles(self)
@@ -944,6 +945,7 @@ func _drop_encounter(deadline: int) -> void:
 	_lev.clear()
 	_lsrc.clear()
 	_end_transit()
+	_clear_smoke()
 	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
 	# erasing "wrecks" broke the next battle's first break-up)
 	for k in ENCOUNTER_STATE:
@@ -1315,7 +1317,9 @@ func step(delta: float) -> void:
 	WEAP.update(self, dt)
 	DEATH.update(self, dt)
 	t0 = pend("weap_death", t0)
+	_flush_held_syncs()
 	_update_lights()
+	_update_smoke()   # issue 4205: lit smoke reads the lights just drawn
 	for k in pools:
 		if k == "plate":
 			(pools[k] as FRAGMENTS.Pool).flush(now)
@@ -1527,7 +1531,9 @@ func free_effect(ref: WeakRef) -> void:
 # instead of a new node, quad and material each (fx_pool.gd Pictures). `make` builds the material only when the pool has
 # none free for `key`. Return it with free_picture, bound with the picture's pic_gen, never with free_effect.
 func picture(key: String, make: Callable, node_name: String) -> MeshInstance3D:
-	return pictures().take(self, key, make, node_name)
+	var mi := pictures().take(self, key, make, node_name)
+	lit_smoke(mi)   # issue 4205: a smoke card takes the battle sun and its nearest lights
+	return mi
 
 
 func pictures() -> POOLS.Pictures:
@@ -1686,6 +1692,48 @@ func breach_busy() -> bool:
 	return false
 
 
+# Issue 4205 (Neon deep perf audit target 6): at most BREACH_REBUILD_CAP hulls rebuild their wounds on the workers at once,
+# so live combat keeps worker headroom. A ship already rebuilding folds new damage into its next pass (fx_ship _dmg_dirty)
+# and never counts twice. A section update (sync_ship) that could start a fourth rebuild waits, newest values kept, and the
+# held updates go oldest first, one only while fewer than BREACH_REBUILD_CAP hulls rebuild, however long they waited
+# (Astra, PR 4208 round 1: a timeout let four go at once, seven rebuilds). Paced battles only, like the rest of the pacing
+# (VS_FX_PACE=0 turns it off).
+const BREACH_REBUILD_CAP := 3
+var _sync_held := {}          # ship id -> [its newest view, effect time it was first held]
+var breach_holds := 0         # checks: section updates held for a free rebuild lane
+var spec_piece_holds := 0     # checks: steps speculative wreck pieces waited for a breach
+
+
+func breach_rebuilds() -> int:
+	var n := 0
+	for s: SHIP in ships.values():
+		if s.damage_pending() and not s.gone:
+			n += 1
+	return n
+
+
+# True when `s` may start a hull rebuild now.
+func breach_room(s: SHIP = null) -> bool:
+	if not paced() or (s != null and s.damage_pending()):
+		return true
+	return breach_rebuilds() < BREACH_REBUILD_CAP
+
+
+func _flush_held_syncs() -> void:
+	if _sync_held.is_empty():
+		return
+	# Oldest first (a Dictionary keeps insertion order). A ship already rebuilding takes its update at once: it folds into
+	# its own pass. Any other goes only while the count, taken again after each one, is under the cap.
+	for id in _sync_held.keys():
+		var held: Array = _sync_held[id]
+		var s: SHIP = ships.get(id)
+		if s == null or s.gone:
+			_sync_held.erase(id)
+		elif breach_room(s):
+			_sync_held.erase(id)
+			s.sync(self, held[0])
+
+
 static func spec_cut_limit() -> int:
 	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
 	if threads < 0:
@@ -1718,6 +1766,7 @@ func _clear_paced() -> void:
 	_mesh_waits = 0
 	_spec_cuts.clear()
 	_volleys_until = -INF
+	_sync_held.clear()
 
 
 # ---------------------------------------------------------------- emit helpers (t = absolute effect-clock time)
@@ -2310,15 +2359,60 @@ func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 
 	return s
 
 
+# Issue 4205 (Neon deep perf audit target 6): the light update reuses its scratch. The drawn rows (_ev), the transit
+# candidates (_want), the beam's hull scan and the expired-entry filters are refilled in place every step, so a busy
+# frame makes no new Array or Dictionary for them; and a calm frame (no event light, no lit source, no transit row, every
+# pool light already off) returns at once.
+var _ev: Array = []                  # this step's candidate lights, sorted: views into _ev_rows
+var _ev_rows: Array = []             # [pos, energy, colour, reach, local_only, shadow, rank], kept between steps
+var _fresh_e: Array = []             # the events that show for the first time this step, biggest blast first
+var _fresh_i := PackedInt32Array()   # and each one's _ev_rows index
+var _want: Array = []                # this step's transit candidates, sorted: views into _want_rows
+var _want_rows: Array = []           # [pos, energy, transit row, rank], kept between steps
+var _lit_hulls := {}                 # hull id -> true: one beam light a hull this step
+var _pass_pts := PackedVector3Array()   # _beam_pass_points' answer, refilled per beam
+var _scan_d := PackedFloat32Array()  # a beam's hull scan: each new hull's gap, nearest first
+var _scan_id: Array = []             # and its id
+var _gone: Array = []                # hulls a beam no longer passes
+var _ev_cmp := Callable()
+var _want_cmp := Callable()
+var _lights_dark := false            # every pool and transit light was off after the last full update
+var idle_light_steps := 0            # checks: steps the update returned at once
+
+
+func _ev_before(a: Array, b: Array) -> bool:
+	return float(a[6]) > float(b[6])
+
+
+# A full pool lets the farthest and dimmest go first, then the oldest.
+func _want_before(a: Array, b: Array) -> bool:
+	return float(a[3]) > float(b[3]) if a[3] != b[3] else float(a[2]["t0"]) > float(b[2]["t0"])
+
+
+func _ev_row(n: int) -> Array:
+	if n == _ev_rows.size():
+		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0])
+	return _ev_rows[n]
+
+
 func _update_lights() -> void:
-	var ev: Array = []
-	var keep: Array = []
+	if _lights_dark and _lev.is_empty() and _lsrc.is_empty() and _transit.is_empty():
+		idle_light_steps += 1
+		_lit_step = -1
+		return
+	if not _ev_cmp.is_valid():
+		_ev_cmp = _ev_before
+	var n := 0
+	var w := 0
 	var cp = camera.global_position if camera != null else Vector3.ZERO
-	var fresh: Array = []   # [light, its ev index] of the lights that show for the first time this frame
-	for e in _lev:
+	_fresh_e.clear()
+	_fresh_i.resize(0)
+	for i in _lev.size():
+		var e: Array = _lev[i]
 		var a: float = now - float(e[1])
 		if a < 0.0:
-			keep.append(e)
+			_lev[w] = e
+			w += 1
 			continue
 		var life: float = e[2]
 		if a > life:
@@ -2342,8 +2436,20 @@ func _update_lights() -> void:
 			e.append(false)   # [8] shadow_claimed, [9] blast_shadow opt-in, [10] shadow_decided
 		if not bool(e[10]):
 			e[10] = true   # issue 3063 (R555): its shadow is decided once, below, when the light first shows
-			fresh.append([e, ev.size()])
-		keep.append(e)
+			# Issue 3063 (Artoo on PR 3085): this frame's new blasts claim the free shadow slots biggest first, not in
+			# the order they were queued (kept in that order, ties in queue order)
+			var score := _blast_score(e)
+			var k := _fresh_e.size()
+			_fresh_e.append(e)
+			_fresh_i.append(n)
+			while k > 0 and score > _blast_score(_fresh_e[k - 1]):
+				_fresh_e[k] = _fresh_e[k - 1]
+				_fresh_i[k] = _fresh_i[k - 1]
+				k -= 1
+			_fresh_e[k] = e
+			_fresh_i[k] = n
+		_lev[w] = e
+		w += 1
 		var u = a / float(e[2])
 		var I = 0.0
 		match int(e[5]):
@@ -2351,67 +2457,90 @@ func _update_lights() -> void:
 			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (1.0 if reduce_flashing else 0.88 + 0.12 * sin(now * 50.0))
 			2: I = u * u
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
-		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false, bool(e[8])])
-	_lev = keep
-	# Issue 3063 (Artoo on PR 3085): this frame's new blasts claim the free shadow slots biggest first, not in the
-	# order they were queued; a winner keeps its shadow for its whole life.
-	fresh.sort_custom(func(a: Array, b: Array) -> bool: return _blast_score(a[0]) > _blast_score(b[0]))
-	for f in fresh:
-		var won := _claim_blast_shadow(f[0])
-		f[0][8] = won
-		ev[int(f[1])][5] = won
-	var ks: Array = []
-	for s in _lsrc:
+		var row := _ev_row(n)
+		row[0] = e[0]
+		row[1] = I * float(e[3])
+		row[2] = e[4]
+		row[3] = float(e[6]) if e.size() > 6 else 0.0
+		row[4] = false
+		row[5] = bool(e[8])
+		n += 1
+	_lev.resize(w)
+	# a winner keeps its shadow for its whole life
+	for k in _fresh_e.size():
+		var won := _claim_blast_shadow(_fresh_e[k])
+		_fresh_e[k][8] = won
+		_ev_rows[_fresh_i[k]][5] = won
+	_fresh_e.clear()
+	w = 0
+	for i in _lsrc.size():
+		var s: Dictionary = _lsrc[i]
 		if not bool(s["on"]) or not is_instance_valid(s["node"]):
 			continue
-		ks.append(s)
-		var n: Node3D = s["node"]
-		if not n.is_visible_in_tree():
+		_lsrc[w] = s
+		w += 1
+		var nd: Node3D = s["node"]
+		if not nd.is_visible_in_tree():
 			continue
 		var fl = 1.0 - float(s["flick"]) * (0.5 + 0.5 * sin(now * 23.0 + float(s["seed"])) * sin(now * 7.1 + float(s["seed"]) * 2.0))
 		if reduce_flashing:
 			fl = 1.0 - float(s["flick"]) * 0.3 * (0.5 + 0.5 * sin(now * 2.0 + float(s["seed"])))
-		var at: Vector3 = n.global_transform * (s["off"] as Vector3)
+		var at: Vector3 = nd.global_transform * (s["off"] as Vector3)
 		# Issue 3063: a background cavity or wreck glow fades with the director's thinning (Neon: to nothing at full)
-		ev.append([at, float(s["base"]) * fl * director.light_k(at), s["col"], s["reach"], s["local_only"], false])
-	_lsrc = ks
+		var row := _ev_row(n)
+		row[0] = at
+		row[1] = float(s["base"]) * fl * director.light_k(at)
+		row[2] = s["col"]
+		row[3] = s["reach"]
+		row[4] = s["local_only"]
+		row[5] = false
+		n += 1
+	_lsrc.resize(w)
 	# brightest first, nearer lights count more when the pool is short
 	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
-	for e in ev:
+	_ev.resize(n)
+	var keyed := not director.idle()
+	for i in n:
+		var e: Array = _ev_rows[i]
 		var rank: float = float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit))
-		if not director.idle() and director.is_key(e[0]):
+		if keyed and director.is_key(e[0]):
 			rank *= 4.0
-		e.append(rank + (1e6 if e[5] else 0.0))
-	ev.sort_custom(func(a: Array, b: Array) -> bool: return float(a[6]) > float(b[6]))
+		e[6] = rank + (1e6 if e[5] else 0.0)
+		_ev[i] = e
+	_ev.sort_custom(_ev_cmp)
 	var fog_rank := 0
+	var any_on := false
 	for k in _lpool.size():
 		var scatters := false
-		if k < ev.size() and not ev[k][4]:
+		if k < n and not _ev[k][4]:
 			scatters = fog_rank < 2
 			fog_rank += 1
 		var l: OmniLight3D = _lpool[k]
-		if k < ev.size() and float(ev[k][1]) > 0.03:
-			l.position = ev[k][0]
-			l.light_energy = float(ev[k][1]) * LIGHT_K
-			l.light_color = ev[k][2]
-			l.omni_range = (float(ev[k][3]) if float(ev[k][3]) > 0.0 else LIGHT_REACH) * unit
-			l.omni_attenuation = REACH_ATTEN if float(ev[k][3]) > 0.0 and not ev[k][4] else LIGHT_ATTEN
+		if k < n and float(_ev[k][1]) > 0.03:
+			var ev_k: Array = _ev[k]
+			l.position = ev_k[0]
+			l.light_energy = float(ev_k[1]) * LIGHT_K
+			l.light_color = ev_k[2]
+			l.omni_range = (float(ev_k[3]) if float(ev_k[3]) > 0.0 else LIGHT_REACH) * unit
+			l.omni_attenuation = REACH_ATTEN if float(ev_k[3]) > 0.0 and not ev_k[4] else LIGHT_ATTEN
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
 			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
-			var want_shadow := bool(ev[k][5])
+			var want_shadow := bool(ev_k[5])
 			if l.shadow_enabled != want_shadow:
 				l.shadow_enabled = want_shadow
 			_cube_group(l)
 			if not l.visible:
 				l.visible = true
+			any_on = true
 		else:
 			if l.shadow_enabled:
 				l.shadow_enabled = false
 			_cube_group(l)
 			if l.visible:
 				l.visible = false
-	_update_transit(cp)
+	var transit_on := _update_transit(cp)
+	_lights_dark = not any_on and not transit_on
 	_lit_step = -1   # a top_combat_lights call from before this update must not answer for after it
 
 
@@ -2447,16 +2576,29 @@ func _add_transit(row: Dictionary) -> Dictionary:
 	return row
 
 
-func _update_transit(cp: Vector3) -> void:
+func _want_add(n: int, at: Vector3, e: float, row: Dictionary) -> int:
+	if n == _want_rows.size():
+		_want_rows.append([Vector3.ZERO, 0.0, null, 0.0])
+	var w: Array = _want_rows[n]
+	w[0] = at
+	w[1] = e
+	w[2] = row
+	return n + 1
+
+
+# True when a transit light shows after it.
+func _update_transit(cp: Vector3) -> bool:
 	var cap := mini(transit_cap(), _tpool.size())
-	var keep: Array = []
-	var want: Array = []    # [pos, energy, row, rank]
-	var lit_hulls := {}     # one beam light a hull, however many beams pass it
-	for row: Dictionary in _transit:
+	var kept := 0
+	var n := 0              # candidates in _want_rows: [pos, energy, row, rank]
+	_lit_hulls.clear()      # one beam light a hull, however many beams pass it
+	for i in _transit.size():
+		var row: Dictionary = _transit[i]
 		var shot: Dictionary = row.get("shot", {})
 		if now >= float(row["t1"]) or (not shot.is_empty() and (shot.has("down") or not is_instance_valid(shot.get("mesh")))):
 			continue
-		keep.append(row)
+		_transit[kept] = row
+		kept += 1
 		var age: float = now - float(row["t0"])
 		if age < 0.0 or cap <= 0:
 			continue
@@ -2465,74 +2607,104 @@ func _update_transit(cp: Vector3) -> void:
 			e *= 0.45   # as every event light under Reduce Flashing
 		if row.has("beam"):
 			if row["beam"].has("length"):
-				for at: Vector3 in _beam_pass_points(row, TRANSIT_BEAM_MAX - lit_hulls.size(), lit_hulls):
-					want.append([at, e, row])
+				_beam_pass_points(row, TRANSIT_BEAM_MAX - _lit_hulls.size(), _lit_hulls)
+				for at: Vector3 in _pass_pts:
+					n = _want_add(n, at, e, row)
 		elif shot.is_empty():
-			want.append([(row["from"] as Vector3) + (row["vel"] as Vector3) * age, e, row])
+			n = _want_add(n, (row["from"] as Vector3) + (row["vel"] as Vector3) * age, e, row)
 		elif shot.has("pos"):
-			want.append([shot["pos"], e, row])
-	_transit = keep
-	for w in want:
+			n = _want_add(n, shot["pos"], e, row)
+	_transit.resize(kept)
+	if _transit.is_empty() and n == 0 and _tpool_dark():
+		return false
+	if not _want_cmp.is_valid():
+		_want_cmp = _want_before
+	_want.resize(n)
+	var keyed := not director.idle()
+	for k in n:
+		var w: Array = _want_rows[k]
 		var rank: float = float(w[1]) / (1.0 + (w[0] as Vector3).distance_to(cp) / (200.0 * unit))
-		if not director.idle() and director.is_key(w[0]):
+		if keyed and director.is_key(w[0]):
 			rank *= 4.0
 		if bool(w[2]["lit"]):
 			rank *= TRANSIT_HOLD
-		w.append(rank)
-	# A full pool lets the farthest and dimmest go first, then the oldest.
-	want.sort_custom(func(a: Array, b: Array) -> bool:
-		return float(a[3]) > float(b[3]) if a[3] != b[3] else float(a[2]["t0"]) > float(b[2]["t0"]))
+		w[3] = rank
+		_want[k] = w
+	_want.sort_custom(_want_cmp)
 	for row: Dictionary in _transit:
 		row["lit"] = false
+	var any_on := false
 	for k in _tpool.size():
 		var l: OmniLight3D = _tpool[k]
-		var on: bool = k < mini(want.size(), cap) and float(want[k][1]) > 0.03
+		var on: bool = k < mini(n, cap) and float(_want[k][1]) > 0.03
 		if on:
-			var row: Dictionary = want[k][2]
+			var row: Dictionary = _want[k][2]
 			row["lit"] = true
-			l.position = want[k][0]
-			l.light_energy = float(want[k][1]) * LIGHT_K
+			l.position = _want[k][0]
+			l.light_energy = float(_want[k][1]) * LIGHT_K
 			l.light_color = row["col"]
 			l.omni_range = float(row["reach"]) * unit
+			any_on = true
 		else:
 			l.light_energy = 0.0
 		if l.visible != on:
 			l.visible = on
+	for k in n:
+		_want_rows[k][2] = null   # keep no finished round's row alive between steps
+	return any_on
 
 
-# Where one beam passes close to live hulls, nearest hull first. The hulls are looked for ten times a second and the
-# points follow beam and hull every frame, so the lights slide along the plating and never hop between ships.
-func _beam_pass_points(row: Dictionary, room: int, lit_hulls: Dictionary) -> Array:
-	var out: Array = []
+func _tpool_dark() -> bool:
+	for l: OmniLight3D in _tpool:
+		if l.visible:
+			return false
+	return true
+
+
+# Where one beam passes close to live hulls, nearest hull first, into _pass_pts. The hulls are looked for ten times a
+# second and the points follow beam and hull every frame, so the lights slide along the plating and never hop between ships.
+func _beam_pass_points(row: Dictionary, room: int, lit_hulls: Dictionary) -> PackedVector3Array:
+	_pass_pts.resize(0)
 	if room <= 0:
-		return out
+		return _pass_pts
 	var near: Array = row["near"]
 	if now >= float(row["scan"]):
 		row["scan"] = now + TRANSIT_SCAN
-		var found: Array = []
+		_scan_d.resize(0)
+		_scan_id.clear()
 		for id in ships:
 			if not near.has(id) and not lit_hulls.has(id):
 				var pass_at := _beam_pass(row["beam"], ships[id])
 				if pass_at.is_finite():
-					found.append([pass_at.w, id])
-		found.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]) if a[0] != b[0] else str(a[1]) < str(b[1]))
-		for f in found:
-			near.append(f[1])
-	var gone: Array = []
+					# nearest first, equal gaps by id
+					var k := _scan_d.size()
+					_scan_d.append(pass_at.w)
+					_scan_id.append(id)
+					while k > 0 and (pass_at.w < _scan_d[k - 1] or (pass_at.w == _scan_d[k - 1] and str(id) < str(_scan_id[k - 1]))):
+						_scan_d[k] = _scan_d[k - 1]
+						_scan_id[k] = _scan_id[k - 1]
+						k -= 1
+					_scan_d[k] = pass_at.w
+					_scan_id[k] = id
+		for id in _scan_id:
+			near.append(id)
+		_scan_id.clear()
+	_gone.clear()
 	for id in near:
-		if out.size() >= room:
+		if _pass_pts.size() >= room:
 			break
 		if lit_hulls.has(id):
 			continue
 		var pass_at: Vector4 = _beam_pass(row["beam"], ships[id]) if ships.has(id) else Vector4.INF
 		if not pass_at.is_finite():
-			gone.append(id)
+			_gone.append(id)
 			continue
 		lit_hulls[id] = true
-		out.append(Vector3(pass_at.x, pass_at.y, pass_at.z))
-	for id in gone:
+		_pass_pts.append(Vector3(pass_at.x, pass_at.y, pass_at.z))
+	for id in _gone:
 		near.erase(id)
-	return out
+	_gone.clear()
+	return _pass_pts
 
 
 # The point on a beam nearest a hull's keel line, and in w how far the beam is from its side; Vector4.INF when that hull
@@ -2574,6 +2746,7 @@ func _beam_pass(beam: Dictionary, s: SHIP) -> Vector4:
 
 func _end_transit() -> void:
 	_transit.clear()
+	_lights_dark = false   # the next update looks at every pool light again
 	for l in _tpool:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
@@ -2647,6 +2820,222 @@ func _gather_lit(pool: Array) -> void:
 		row["range"] = l.omni_range
 		row["attenuation"] = l.omni_attenuation
 		_lit_n += 1
+
+
+# ---------------------------------------------------------------- lit smoke (issue 4205, LD-15)
+
+# The smoke cards drawn with SH.SMOKE_LIGHT (DEATH_FLIPBOOK and the weapon, impact and pilot shaders made from it,
+# fx_combat_vfx SHADER_VOLUMETRIC, layers/core.gd CORE_FLIPBOOK) take the battle's sun from set_sun_light and, once a step
+# after the lights, the up to four combat lights nearest each live card (top_combat_lights with one kept buffer). A card
+# joins when the picture pool hands it out (picture, or lit_smoke for a card made another way) and leaves when it goes
+# back, is freed or the battle ends. No rng is drawn here.
+const SMOKE_SUN_DIR := Vector3(0.45, 0.70, 0.55)   # the old fixed sun, until a board sets its own
+const SMOKE_SUN_COL := Color(1.0, 0.96, 0.90)
+const SMOKE_AMB := Color(0.14, 0.12, 0.20)
+const SMOKE_LIGHTS := 4
+var smoke_sun_dir := SMOKE_SUN_DIR.normalized()
+var smoke_sun_col := SMOKE_SUN_COL
+var smoke_amb_col := SMOKE_AMB
+var smoke_uploads := 0                     # checks: dynamic light uploads made
+var _smoke_rev := 1                        # bumps with every sun or gain change
+var _smoke_gain_last := -1.0
+var _smoke_batch_n := -1                   # flip_batches seen, so a batch made later still takes the sun
+var _smoke_nodes: Array = []               # the live lit cards
+var _smoke_mats: Array = []                # each one's material
+var _smoke_gens := PackedInt32Array()      # its picture use (pic_gen), -1 for a card outside the pool
+var _smoke_revs := PackedInt32Array()      # the sun it last took
+var _smoke_held := PackedByteArray()       # 1 while it holds live lights
+var _smoke_iids := PackedInt64Array()      # its instance id
+var _smoke_ids := {}                       # instance id -> true for every card listed
+var _smoke_light_buf: Array = []           # top_combat_lights' kept answer
+var _smoke_lpos := PackedVector4Array()
+var _smoke_lcol := PackedVector4Array()
+var _smoke_shaders := {}                   # Shader -> whether it carries SMOKE_LIGHT
+
+
+# The battle's sun: `dir` toward it (world), its colour and the sector's ambient fill (the dead star's board dims and tints it).
+func set_sun_light(dir: Vector3, col: Color, amb: Color = SMOKE_AMB) -> void:
+	smoke_sun_dir = dir.normalized() if dir.length_squared() > 1e-8 else SMOKE_SUN_DIR.normalized()
+	smoke_sun_col = col
+	smoke_amb_col = amb
+	_smoke_rev += 1
+	_smoke_batches()
+
+
+# 0 on Low and the Compatibility renderer (they pay nothing for dynamic smoke light), halved under Reduce Flashing.
+func smoke_dyn_gain() -> float:
+	if compat or str(quality) == "low":
+		return 0.0
+	return 0.5 if reduce_flashing else 1.0
+
+
+func is_lit_smoke(m: Material) -> bool:
+	var sm := m as ShaderMaterial
+	if sm == null or sm.shader == null:
+		return false
+	var sh: Shader = sm.shader
+	if not _smoke_shaders.has(sh):
+		_smoke_shaders[sh] = sh.code.contains("uniform vec4 smoke_lpos[4];")
+	return bool(_smoke_shaders[sh])
+
+
+# A card made outside picture() (an anchored card, a core body) joins here. Safe to call twice and on any card.
+func lit_smoke(mi: GeometryInstance3D) -> void:
+	if not is_instance_valid(mi) or not is_lit_smoke(mi.material_override):
+		return
+	var m := mi.material_override as ShaderMaterial
+	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else -1
+	var iid := mi.get_instance_id()
+	_smoke_sun(m)
+	_smoke_clear(m)
+	if _smoke_ids.has(iid):   # taken again before its last use was dropped: the same row, the new use
+		var at := _smoke_iids.find(iid)
+		_smoke_mats[at] = m
+		_smoke_gens[at] = gen
+		_smoke_revs[at] = _smoke_rev
+		_smoke_held[at] = 0
+		return
+	_smoke_ids[iid] = true
+	_smoke_iids.append(iid)
+	_smoke_nodes.append(mi)
+	_smoke_mats.append(m)
+	_smoke_gens.append(gen)
+	_smoke_revs.append(_smoke_rev)
+	_smoke_held.append(0)
+
+
+func lit_smoke_count() -> int:
+	return _smoke_nodes.size()
+
+
+func _smoke_sun(m: ShaderMaterial) -> void:
+	m.set_shader_parameter(&"smoke_sun_dir", smoke_sun_dir)
+	m.set_shader_parameter(&"smoke_sun_col", Vector3(smoke_sun_col.r, smoke_sun_col.g, smoke_sun_col.b))
+	m.set_shader_parameter(&"smoke_amb_col", Vector3(smoke_amb_col.r, smoke_amb_col.g, smoke_amb_col.b))
+	m.set_shader_parameter(&"smoke_dyn_gain", smoke_dyn_gain())
+
+
+func _smoke_clear(m: ShaderMaterial) -> void:
+	if _smoke_lpos.size() != SMOKE_LIGHTS:
+		_smoke_lpos.resize(SMOKE_LIGHTS)
+		_smoke_lcol.resize(SMOKE_LIGHTS)
+	for k in SMOKE_LIGHTS:
+		_smoke_lpos[k] = Vector4.ZERO
+		_smoke_lcol[k] = Vector4.ZERO
+	m.set_shader_parameter(&"smoke_lpos", _smoke_lpos)
+	m.set_shader_parameter(&"smoke_lcol", _smoke_lcol)
+
+
+# The batched background flipbooks share one material a kind: they take the sun, never per-card lights.
+func _smoke_batches() -> void:
+	_smoke_batch_n = flip_batches.size()
+	for k in flip_batches:
+		var b = flip_batches[k]
+		if b != null and b.ok and is_instance_valid(b.node) and is_lit_smoke(b.node.material_override):
+			_smoke_sun(b.node.material_override as ShaderMaterial)
+
+
+func _smoke_live(i: int) -> bool:
+	var mi = _smoke_nodes[i]
+	if not is_instance_valid(mi) or (mi as Node).is_queued_for_deletion() or not (mi as Node3D).is_inside_tree():
+		return false
+	if not (mi as Node3D).visible or (mi as GeometryInstance3D).material_override != _smoke_mats[i]:
+		return false
+	var gen := _smoke_gens[i]
+	if gen < 0:
+		return true
+	if not mi.has_meta("pic_gen") or int(mi.get_meta("pic_gen")) != gen:
+		return false
+	return not mi.has_meta("pic_live") or bool(mi.get_meta("pic_live"))
+
+
+# Where the card is drawn now: every smoke shader moves its centre by velocity * (scene_t - born) (Astra, PR 4208 round 1:
+# a drifting card was lit from where it was born). Unset parameters read as the shaders' defaults (no drift).
+func _smoke_centre(mi: Node3D, m: ShaderMaterial) -> Vector3:
+	var at := mi.global_position
+	var vel: Variant = m.get_shader_parameter(&"velocity")
+	if vel is Vector3 and not (vel as Vector3).is_zero_approx():
+		var born: Variant = m.get_shader_parameter(&"born")
+		var t0 := float(born) if born is float or born is int else 0.0
+		at += (vel as Vector3) * maxf(now - t0, 0.0)
+	return at
+
+
+# Once a step, after the lights: drop cards that ended, give the rest a changed sun, and their nearest lights.
+func _update_smoke() -> void:
+	var gain := smoke_dyn_gain()
+	if gain != _smoke_gain_last:
+		_smoke_gain_last = gain
+		_smoke_rev += 1
+		_smoke_batches()
+	elif flip_batches.size() != _smoke_batch_n:
+		_smoke_batches()
+	var n := _smoke_nodes.size()
+	if n == 0:
+		return
+	if _smoke_lpos.size() != SMOKE_LIGHTS:
+		_smoke_lpos.resize(SMOKE_LIGHTS)
+		_smoke_lcol.resize(SMOKE_LIGHTS)
+	var dyn := gain > 0.0 and not _lights_dark
+	var w := 0
+	for i in n:
+		if not _smoke_live(i):
+			_smoke_ids.erase(_smoke_iids[i])
+			continue
+		var mi: Node3D = _smoke_nodes[i]
+		var m: ShaderMaterial = _smoke_mats[i]
+		var held := _smoke_held[i]
+		if _smoke_revs[i] != _smoke_rev:
+			_smoke_sun(m)
+			_smoke_revs[i] = _smoke_rev
+		if dyn:
+			var lights := top_combat_lights(_smoke_centre(mi, m), SMOKE_LIGHTS, _smoke_light_buf)
+			if not lights.is_empty() or held != 0:
+				for k in SMOKE_LIGHTS:
+					if k < lights.size():
+						var row: Dictionary = lights[k]
+						var p: Vector3 = row["position"]
+						var c: Color = row["color"]
+						var e: float = row["energy"]
+						_smoke_lpos[k] = Vector4(p.x, p.y, p.z, float(row["range"]))
+						_smoke_lcol[k] = Vector4(c.r * e, c.g * e, c.b * e, 1.0)
+					else:
+						_smoke_lpos[k] = Vector4.ZERO
+						_smoke_lcol[k] = Vector4.ZERO
+				m.set_shader_parameter(&"smoke_lpos", _smoke_lpos)
+				m.set_shader_parameter(&"smoke_lcol", _smoke_lcol)
+				smoke_uploads += 1
+				held = 1 if not lights.is_empty() else 0
+		elif held != 0:
+			_smoke_clear(m)
+			held = 0
+		_smoke_nodes[w] = mi
+		_smoke_mats[w] = m
+		_smoke_gens[w] = _smoke_gens[i]
+		_smoke_revs[w] = _smoke_revs[i]
+		_smoke_held[w] = held
+		_smoke_iids[w] = _smoke_iids[i]
+		w += 1
+	if w != n:
+		_smoke_nodes.resize(w)
+		_smoke_mats.resize(w)
+		_smoke_gens.resize(w)
+		_smoke_revs.resize(w)
+		_smoke_held.resize(w)
+		_smoke_iids.resize(w)
+
+
+func _clear_smoke() -> void:
+	_smoke_nodes.clear()
+	_smoke_mats.clear()
+	_smoke_gens.resize(0)
+	_smoke_revs.resize(0)
+	_smoke_held.resize(0)
+	_smoke_iids.resize(0)
+	_smoke_batch_n = -1
+	_smoke_ids.clear()
+	_smoke_light_buf.clear()
+	_smoke_shaders.clear()
 
 
 # Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
@@ -3167,6 +3556,12 @@ func _build_death_pieces(deadline := -1) -> void:
 	while not _piece_builds.is_empty():
 		var entry: Array = _piece_builds[0]
 		if calls == 0:
+			return
+		# Issue 4205: a living ship's speculative wreck pieces wait while a hull breach rebuilds, so they never starve a
+		# live wound (a dying ship's pieces, queued first, never wait)
+		if paced() and not defer_initial_cuts and not (entry[0] as SHIP).dead \
+				and not bool(entry[1].get("death_priority", false)) and breach_busy():
+			spec_piece_holds += 1
 			return
 		# A repeat cut on the warmed stage can use the cover's time budget. Cold and live cuts keep their old slices.
 		var cached_cut: bool = defer_initial_cuts and warmed and bool(entry[1].get("session_cut", false))
@@ -4131,8 +4526,18 @@ func pre_aim(id: String, target_id: String, xf_end: Transform3D, slot: int, weap
 
 
 func sync_ship(id: String, u: Dictionary) -> void:
-	if ships.has(id):
-		(ships[id] as SHIP).sync(self, u)
+	if not ships.has(id):
+		return
+	var s: SHIP = ships[id]
+	if _sync_held.has(id):
+		(_sync_held[id] as Array)[0] = u   # the newest values wait in its place
+		return
+	# behind any update already waiting, so a newcomer never takes a freed lane before the oldest
+	if not breach_room(s) or (paced() and not s.damage_pending() and not _sync_held.is_empty()):
+		_sync_held[id] = [u, now]
+		breach_holds += 1
+		return
+	s.sync(self, u)
 
 
 func hull_point(id: String, section: String, toward: Vector3) -> Dictionary:
