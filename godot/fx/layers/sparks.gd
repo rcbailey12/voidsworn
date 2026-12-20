@@ -18,7 +18,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 # All share one new pool (fx.pools["lsp"], one mesh, one draw call), made the first time the layer throws a point.
 # No lights, no flash bookings: sparks stay out of the flash budget, as today.
 
-const FLOOK := preload("res://fx/faction_look.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 
@@ -215,7 +215,7 @@ static func _warmth(tint: Color) -> float:
 
 
 static func is_glass(faction: String) -> bool:
-	return int(FLOOK.of(faction).get("wound_kind", 0)) == 2
+	return SUBSTANCE.of(faction)["glass"]
 
 
 static func _rng(p: Vector3, t: float, salt: int) -> RandomNumberGenerator:
@@ -301,59 +301,7 @@ static func ember_drift(fx, r: RandomNumberGenerator, p: Vector3, n: Vector3, T:
 	return out
 
 
-# Glasswright: compact cool glints that twinkle, with a short trail.
-static func glints(fx, r: RandomNumberGenerator, p: Vector3, n: Vector3, axis: Vector3, T: float, tint: Color, n_pts: int,
-		speed: float, spread: float, width: float, life_lo: float, life_hi: float, power: float, min_up := 0.15,
-		inherited := Vector3.ZERO, delay := 0.05) -> Array:
-	var out := []
-	for j in n_pts:
-		var d := _outward(n, _cone(r, axis, spread), min_up) if n.length() > 0.01 else _cone(r, axis, spread)
-		var f := r.randf()
-		var v := d * speed * lerpf(0.2, 1.0, pow(f, 1.4))
-		var life := r.randf_range(life_lo, life_hi)
-		emit(fx, p, T + r.randf() * delay, life, tint, power * r.randf_range(0.7, 1.2), inherited + v,
-			r.randf_range(0.035, 0.07), width * r.randf_range(0.8, 1.3), r.randf_range(1.6, 2.6),
-			r.randf_range(0.6, 1.6) * (1.0 if r.randf() < 0.5 else -1.0), _curl_axis(r, v), GLINT, r.randf())
-		out.append([v, life])
-	return out
-
-
 # ---------------------------------------------------------------- the call sites
-
-# fx_weapons._throw_sparks: a hit's spray off the plate. Same count and life limits as today; returns [v, life] per point.
-static func hit_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, faction: String, count: int,
-		speed: float, spread: float, fam: String, n_pts: int, scale: float, life_lo: float, life_hi: float) -> Array:
-	var shield := fam == "shield"
-	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
-	var tint: Color = fx.spark_colour(faction, role)
-	if tint.a <= 0.0:
-		return []
-	var r := _rng(p, T, 0x51a7)
-	var sp: float = speed * k * fx.unit * 0.6
-	var w: float = 0.026 * k * fx.unit
-	var cone := spread if shield else maxf(spread, 0.95)
-	if is_glass(faction):
-		return glints(fx, r, p, n, axis, T, tint, n_pts, sp * 1.1, cone, w * 1.1, life_lo, minf(life_hi, life_lo + 0.5),
-			2.4, 0.15)
-	# the hit throws fewer but better points: a fine curved spray plus a handful of slow embers
-	var out := spray(fx, r, p, n, axis, T, tint, n_pts, sp, cone, w, life_lo, life_hi, 1.9 * clampf(scale, 0.8, 1.3), 0.15)
-	if not shield and fx.quality != "low":
-		var few := maxi(2, n_pts / 6)
-		ember_drift(fx, r, p, n, T + 0.03, tint, few, sp * 0.16, w * 1.25, 1.1, 2.0, 2.0)
-	return out
-
-
-# fx_weapons._embers (from _impact_embers): slow cooling points by the plate. Returns [v, life] per point.
-static func hit_embers(fx, p: Vector3, n: Vector3, T: float, k: float, n_pts: int, col: Color, faction: String,
-		life_lo: float, life_hi: float) -> Array:
-	var r := _rng(p, T, 0xe3b2)
-	var tint := col
-	var glow: Color = fx.spark_colour(faction, fx.SparkRole.HULL)
-	if glow.a > 0.0:
-		# the ember cools into the faction tint; the caller's dark metal red only sets how dim it ends
-		tint = glow
-	return ember_drift(fx, r, p, n, T, tint, n_pts, 3.2 * k * fx.unit, 0.05 * k * fx.unit, life_lo, life_hi, 1.5)
-
 
 # fx_death.tear_particles: the thermal tear's sparks off its normal.
 static func tear(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, faction: String) -> void:

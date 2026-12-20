@@ -16,6 +16,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 const SHIELDED_FACTIONS := ["sunward", "hullbreakers", "meridian", "glasswrights"]
 
@@ -98,6 +99,19 @@ const SPECS := {
 		"heat_boost": 1.35,
 		"tint_mix": 0.16,
 	},
+	# Issue 4154: thrown splinters and embers, one card a hull substance (data/impact_substances.json names them; drawn by
+	# fx.motes). Not in ASSET_IDS: a card is warmed only for a faction on the board and lives in that faction's atlas bucket.
+	# anchor_shift puts the baked contact, 0.9 of a 4 unit tile below centre, on the struck point.
+	"motes_scrap": {"faction": "hullbreakers", "blend": "mix", "has_normal": false, "directional": 1.0,
+		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 1.30, "tint_mix": 0.25},
+	"motes_machined_steel": {"faction": "meridian", "blend": "mix", "has_normal": false, "directional": 1.0,
+		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 0.95, "tint_mix": 0.20},
+	"motes_crystal": {"faction": "glasswrights", "blend": "mix", "has_normal": false, "directional": 1.0,
+		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 0.45, "tint_mix": 0.12},
+	"motes_obsidian": {"faction": "eclipse", "blend": "mix", "has_normal": false, "directional": 1.0,
+		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 1.25, "tint_mix": 0.25},
+	"motes_tissue": {"faction": "chorus", "blend": "mix", "has_normal": false, "directional": 1.0,
+		"anchor_shift": 0.225, "aspect_x": 1.0, "heat_boost": 0.35, "tint_mix": 0.15},
 }
 
 const SHADER_VOLUMETRIC := """
@@ -356,27 +370,32 @@ static func atlas_path(asset_id: String, channel: String) -> String:
 static func has_asset(asset_id: String) -> bool:
 	if not SPECS.has(asset_id):
 		return false
-	var spec: Dictionary = SPECS[asset_id]
-	if not ResourceLoader.exists(atlas_path(asset_id, "color")):
-		return false
-	if not ResourceLoader.exists(atlas_path(asset_id, "flow")):
-		return false
-	if not ResourceLoader.exists(atlas_path(asset_id, "thickness")):
-		return false
-	if bool(spec["has_normal"]) and not ResourceLoader.exists(atlas_path(asset_id, "normal")):
-		return false
+	for channel in _channels(asset_id):
+		if not ResourceLoader.exists(atlas_path(asset_id, channel), "Texture2D"):
+			return false
 	return true
 
 
-static func _cached_tex(fx, path: String) -> Texture2D:
+static func _channels(asset_id: String) -> Array:
+	var out := ["color", "flow", "thickness"]
+	if bool(SPECS[asset_id]["has_normal"]):
+		out.append("normal")
+	return out
+
+
+static func _bucket(asset_id: String) -> String:
+	return str(SPECS[asset_id].get("faction", ATLAS_STOCK.COMMON_BUCKET))
+
+
+static func _cached_tex(fx, path: String, bucket := ATLAS_STOCK.COMMON_BUCKET) -> Texture2D:
 	if fx != null and "dstate" in fx:
 		var cache: Dictionary = fx.dstate.get_or_add("combat_vfx_textures", {})
 		if cache.has(path) and cache[path] is Texture2D:
 			return cache[path] as Texture2D
-		var tex := ATLAS_STOCK.fetch(path, ATLAS_STOCK.COMMON_BUCKET)
+		var tex := ATLAS_STOCK.fetch(path, bucket)
 		cache[path] = tex
 		return tex
-	return ATLAS_STOCK.fetch(path, ATLAS_STOCK.COMMON_BUCKET)
+	return ATLAS_STOCK.fetch(path, bucket)
 
 
 static func material(fx, asset_id: String) -> ShaderMaterial:
@@ -384,12 +403,12 @@ static func material(fx, asset_id: String) -> ShaderMaterial:
 	var blend_mode := String(spec["blend"])
 	var defs := "#define COMPAT\n" if fx.compat else ""
 	var m: ShaderMaterial = fx.mat(SHADER_EMISSIVE if blend_mode == "add" else SHADER_VOLUMETRIC, 2, defs, "combat vfx " + blend_mode)
-	var stem := ATLAS_DIR + asset_id + "/" + asset_id
-	var tex_color := _cached_tex(fx, stem + "_color.png")
-	var tex_flow := _cached_tex(fx, stem + "_flow.png")
-	var tex_thick := _cached_tex(fx, stem + "_thickness.png")
+	var bucket := _bucket(asset_id)
+	var tex_color := _cached_tex(fx, atlas_path(asset_id, "color"), bucket)
+	var tex_flow := _cached_tex(fx, atlas_path(asset_id, "flow"), bucket)
+	var tex_thick := _cached_tex(fx, atlas_path(asset_id, "thickness"), bucket)
 	var use_norm := bool(spec["has_normal"])
-	var tex_norm := _cached_tex(fx, stem + "_normal.png") if use_norm else tex_thick
+	var tex_norm := _cached_tex(fx, atlas_path(asset_id, "normal"), bucket) if use_norm else tex_thick
 	m.set_shader_parameter("atlas", tex_color)
 	m.set_shader_parameter("motion", tex_flow)
 	m.set_shader_parameter("thickness", tex_thick)
@@ -485,6 +504,10 @@ static func wanted_assets(fx = null, only_factions: Array = [], only_loadout: Ar
 		out.append("heavy_hit_breach_plume")
 	if out.is_empty():
 		return ASSET_IDS.duplicate()
+	for f in facs:
+		var card := SUBSTANCE.card(str(f))
+		if not card.is_empty() and not out.has(card):
+			out.append(card)
 	return out
 
 
@@ -494,12 +517,8 @@ static func warm_paths_for(fx = null, only_factions: Array = [], only_loadout: A
 		var aid := str(asset_id)
 		if not has_asset(aid):
 			continue
-		var spec: Dictionary = SPECS[aid]
-		out[atlas_path(aid, "color")] = ATLAS_STOCK.COMMON_BUCKET
-		out[atlas_path(aid, "flow")] = ATLAS_STOCK.COMMON_BUCKET
-		out[atlas_path(aid, "thickness")] = ATLAS_STOCK.COMMON_BUCKET
-		if bool(spec["has_normal"]):
-			out[atlas_path(aid, "normal")] = ATLAS_STOCK.COMMON_BUCKET
+		for channel in _channels(aid):
+			out[atlas_path(aid, channel)] = _bucket(aid)
 	return out
 
 

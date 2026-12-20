@@ -1,0 +1,614 @@
+{
+  "assets": {
+    "motes_scrap": {
+      "asset": "motes_scrap",
+      "substance": "scrap",
+      "faction": "hullbreakers",
+      "frames": 16,
+      "tile": 256,
+      "samples": 64,
+      "seed": 415401,
+      "pieces": 18,
+      "max_reach": 1.78,
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "blender": "4.5.14 LTS",
+      "seconds": 14.2,
+      "files": {
+        "color": {
+          "path": "motes_scrap_color.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 343299,
+          "sha256": "524ce407636fb5d8ab79e5ba039a52ae797b05d4e92d6bea6febdc637d004114"
+        },
+        "flow": {
+          "path": "motes_scrap_flow.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 553092,
+          "sha256": "4b070890a7a4858cde445b98d74ad7feb09e4cd29ab2b0c3a450f6194d41a0c9"
+        },
+        "thickness": {
+          "path": "motes_scrap_thickness.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 318913,
+          "sha256": "b617b699dde3ebad854743ec73806abecf70578987d1cab0c7c452ff809fbb42"
+        }
+      },
+      "frame_report": [
+        {
+          "frame": 0,
+          "edge_alpha": 0,
+          "cover": 0.0142
+        },
+        {
+          "frame": 1,
+          "edge_alpha": 0,
+          "cover": 0.0348
+        },
+        {
+          "frame": 2,
+          "edge_alpha": 0,
+          "cover": 0.0452
+        },
+        {
+          "frame": 3,
+          "edge_alpha": 0,
+          "cover": 0.0537
+        },
+        {
+          "frame": 4,
+          "edge_alpha": 0,
+          "cover": 0.0609
+        },
+        {
+          "frame": 5,
+          "edge_alpha": 0,
+          "cover": 0.0651
+        },
+        {
+          "frame": 6,
+          "edge_alpha": 0,
+          "cover": 0.0677
+        },
+        {
+          "frame": 7,
+          "edge_alpha": 0,
+          "cover": 0.0707
+        },
+        {
+          "frame": 8,
+          "edge_alpha": 0,
+          "cover": 0.0729
+        },
+        {
+          "frame": 9,
+          "edge_alpha": 0,
+          "cover": 0.0749
+        },
+        {
+          "frame": 10,
+          "edge_alpha": 0,
+          "cover": 0.0765
+        },
+        {
+          "frame": 11,
+          "edge_alpha": 0,
+          "cover": 0.0779
+        },
+        {
+          "frame": 12,
+          "edge_alpha": 0,
+          "cover": 0.0797
+        },
+        {
+          "frame": 13,
+          "edge_alpha": 0,
+          "cover": 0.0809
+        },
+        {
+          "frame": 14,
+          "edge_alpha": 0,
+          "cover": 0.0828
+        },
+        {
+          "frame": 15,
+          "edge_alpha": 0,
+          "cover": 0.0845
+        }
+      ]
+    },
+    "motes_machined_steel": {
+      "asset": "motes_machined_steel",
+      "substance": "machined_steel",
+      "faction": "meridian",
+      "frames": 16,
+      "tile": 256,
+      "samples": 64,
+      "seed": 415402,
+      "pieces": 20,
+      "max_reach": 1.78,
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "blender": "4.5.14 LTS",
+      "seconds": 13.6,
+      "files": {
+        "color": {
+          "path": "motes_machined_steel_color.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 373052,
+          "sha256": "0402b456c215158a54fe64cce10533f8b917d87008d1be1121029234c71a4ec7"
+        },
+        "flow": {
+          "path": "motes_machined_steel_flow.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 524969,
+          "sha256": "9d51b3291d614c8c10087953a97c7a4ca5fd41383d99d9657ba94a2ea386fa10"
+        },
+        "thickness": {
+          "path": "motes_machined_steel_thickness.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 347808,
+          "sha256": "a41cbb64829e4bd7fe0a01b81b2e6917156585ef3de85d7d0537fcddc50d7ffc"
+        }
+      },
+      "frame_report": [
+        {
+          "frame": 0,
+          "edge_alpha": 0,
+          "cover": 0.0157
+        },
+        {
+          "frame": 1,
+          "edge_alpha": 0,
+          "cover": 0.0365
+        },
+        {
+          "frame": 2,
+          "edge_alpha": 0,
+          "cover": 0.0494
+        },
+        {
+          "frame": 3,
+          "edge_alpha": 0,
+          "cover": 0.0605
+        },
+        {
+          "frame": 4,
+          "edge_alpha": 0,
+          "cover": 0.0697
+        },
+        {
+          "frame": 5,
+          "edge_alpha": 0,
+          "cover": 0.0783
+        },
+        {
+          "frame": 6,
+          "edge_alpha": 0,
+          "cover": 0.0847
+        },
+        {
+          "frame": 7,
+          "edge_alpha": 0,
+          "cover": 0.0889
+        },
+        {
+          "frame": 8,
+          "edge_alpha": 0,
+          "cover": 0.0923
+        },
+        {
+          "frame": 9,
+          "edge_alpha": 0,
+          "cover": 0.0939
+        },
+        {
+          "frame": 10,
+          "edge_alpha": 0,
+          "cover": 0.0949
+        },
+        {
+          "frame": 11,
+          "edge_alpha": 0,
+          "cover": 0.096
+        },
+        {
+          "frame": 12,
+          "edge_alpha": 0,
+          "cover": 0.0963
+        },
+        {
+          "frame": 13,
+          "edge_alpha": 0,
+          "cover": 0.0979
+        },
+        {
+          "frame": 14,
+          "edge_alpha": 0,
+          "cover": 0.0993
+        },
+        {
+          "frame": 15,
+          "edge_alpha": 0,
+          "cover": 0.0999
+        }
+      ]
+    },
+    "motes_crystal": {
+      "asset": "motes_crystal",
+      "substance": "crystal",
+      "faction": "glasswrights",
+      "frames": 16,
+      "tile": 256,
+      "samples": 64,
+      "seed": 415403,
+      "pieces": 21,
+      "max_reach": 1.78,
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "blender": "4.5.14 LTS",
+      "seconds": 14.0,
+      "files": {
+        "color": {
+          "path": "motes_crystal_color.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 320660,
+          "sha256": "ee752f36353fa526eef4ad3a971094a36b23dc0b6caf0144c7a6a3a576bedd89"
+        },
+        "flow": {
+          "path": "motes_crystal_flow.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 543017,
+          "sha256": "be2f2912cbd0cd017a8d25efadce621b5af6ba5795aaa0b40b62259394d9bc79"
+        },
+        "thickness": {
+          "path": "motes_crystal_thickness.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 307161,
+          "sha256": "f7616f7c86fa220ef92ef8e676e2f2caea638ce3531f080d2332af5f5badcf49"
+        }
+      },
+      "frame_report": [
+        {
+          "frame": 0,
+          "edge_alpha": 0,
+          "cover": 0.014
+        },
+        {
+          "frame": 1,
+          "edge_alpha": 0,
+          "cover": 0.0322
+        },
+        {
+          "frame": 2,
+          "edge_alpha": 0,
+          "cover": 0.0386
+        },
+        {
+          "frame": 3,
+          "edge_alpha": 0,
+          "cover": 0.0459
+        },
+        {
+          "frame": 4,
+          "edge_alpha": 0,
+          "cover": 0.0527
+        },
+        {
+          "frame": 5,
+          "edge_alpha": 0,
+          "cover": 0.0591
+        },
+        {
+          "frame": 6,
+          "edge_alpha": 0,
+          "cover": 0.0633
+        },
+        {
+          "frame": 7,
+          "edge_alpha": 0,
+          "cover": 0.0659
+        },
+        {
+          "frame": 8,
+          "edge_alpha": 0,
+          "cover": 0.0677
+        },
+        {
+          "frame": 9,
+          "edge_alpha": 0,
+          "cover": 0.0696
+        },
+        {
+          "frame": 10,
+          "edge_alpha": 0,
+          "cover": 0.0715
+        },
+        {
+          "frame": 11,
+          "edge_alpha": 0,
+          "cover": 0.0721
+        },
+        {
+          "frame": 12,
+          "edge_alpha": 0,
+          "cover": 0.0722
+        },
+        {
+          "frame": 13,
+          "edge_alpha": 0,
+          "cover": 0.0722
+        },
+        {
+          "frame": 14,
+          "edge_alpha": 0,
+          "cover": 0.072
+        },
+        {
+          "frame": 15,
+          "edge_alpha": 0,
+          "cover": 0.0717
+        }
+      ]
+    },
+    "motes_obsidian": {
+      "asset": "motes_obsidian",
+      "substance": "obsidian",
+      "faction": "eclipse",
+      "frames": 16,
+      "tile": 256,
+      "samples": 64,
+      "seed": 415404,
+      "pieces": 18,
+      "max_reach": 1.78,
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "blender": "4.5.14 LTS",
+      "seconds": 13.8,
+      "files": {
+        "color": {
+          "path": "motes_obsidian_color.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 316291,
+          "sha256": "241cc26e545cc042c4991b36241155ee6c24000d7449d65c5fcccbe58f106547"
+        },
+        "flow": {
+          "path": "motes_obsidian_flow.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 473291,
+          "sha256": "fb3e49505cceb633affddb0e2235173f5ad14a761c86ebf10c388824fd3602f8"
+        },
+        "thickness": {
+          "path": "motes_obsidian_thickness.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 275169,
+          "sha256": "89fbe2258f7b5878894ca47c30edc77c00cb70bffa46abfd4ec7cfbb25df1ca4"
+        }
+      },
+      "frame_report": [
+        {
+          "frame": 0,
+          "edge_alpha": 0,
+          "cover": 0.0135
+        },
+        {
+          "frame": 1,
+          "edge_alpha": 0,
+          "cover": 0.0284
+        },
+        {
+          "frame": 2,
+          "edge_alpha": 0,
+          "cover": 0.0382
+        },
+        {
+          "frame": 3,
+          "edge_alpha": 0,
+          "cover": 0.0487
+        },
+        {
+          "frame": 4,
+          "edge_alpha": 0,
+          "cover": 0.0579
+        },
+        {
+          "frame": 5,
+          "edge_alpha": 0,
+          "cover": 0.0649
+        },
+        {
+          "frame": 6,
+          "edge_alpha": 0,
+          "cover": 0.0709
+        },
+        {
+          "frame": 7,
+          "edge_alpha": 0,
+          "cover": 0.0759
+        },
+        {
+          "frame": 8,
+          "edge_alpha": 0,
+          "cover": 0.0793
+        },
+        {
+          "frame": 9,
+          "edge_alpha": 0,
+          "cover": 0.0816
+        },
+        {
+          "frame": 10,
+          "edge_alpha": 0,
+          "cover": 0.0833
+        },
+        {
+          "frame": 11,
+          "edge_alpha": 0,
+          "cover": 0.0847
+        },
+        {
+          "frame": 12,
+          "edge_alpha": 0,
+          "cover": 0.0861
+        },
+        {
+          "frame": 13,
+          "edge_alpha": 0,
+          "cover": 0.087
+        },
+        {
+          "frame": 14,
+          "edge_alpha": 0,
+          "cover": 0.0875
+        },
+        {
+          "frame": 15,
+          "edge_alpha": 0,
+          "cover": 0.0883
+        }
+      ]
+    },
+    "motes_tissue": {
+      "asset": "motes_tissue",
+      "substance": "tissue",
+      "faction": "chorus",
+      "frames": 16,
+      "tile": 256,
+      "samples": 64,
+      "seed": 415405,
+      "pieces": 25,
+      "max_reach": 1.78,
+      "render_backend": "OPTIX",
+      "render_devices": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "blender": "4.5.14 LTS",
+      "seconds": 25.3,
+      "files": {
+        "color": {
+          "path": "motes_tissue_color.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 364064,
+          "sha256": "d48bd7c094e1d1ee158cec8597b0c0fe487d960d30a1d5f746655260e5b58414"
+        },
+        "flow": {
+          "path": "motes_tissue_flow.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 473959,
+          "sha256": "f89df17d38db5cc5473df03fce0ac41b4860343c66fc726418dee4313ac9b95b"
+        },
+        "thickness": {
+          "path": "motes_tissue_thickness.png",
+          "width": 1024,
+          "height": 1024,
+          "bytes": 332061,
+          "sha256": "c92a9c74d6be3b4ec8f9dcbddf5782dd96732d3226c5262f31305d92c5594b01"
+        }
+      },
+      "frame_report": [
+        {
+          "frame": 0,
+          "edge_alpha": 0,
+          "cover": 0.0147
+        },
+        {
+          "frame": 1,
+          "edge_alpha": 0,
+          "cover": 0.0358
+        },
+        {
+          "frame": 2,
+          "edge_alpha": 0,
+          "cover": 0.0459
+        },
+        {
+          "frame": 3,
+          "edge_alpha": 0,
+          "cover": 0.057
+        },
+        {
+          "frame": 4,
+          "edge_alpha": 0,
+          "cover": 0.0677
+        },
+        {
+          "frame": 5,
+          "edge_alpha": 0,
+          "cover": 0.0755
+        },
+        {
+          "frame": 6,
+          "edge_alpha": 0,
+          "cover": 0.0819
+        },
+        {
+          "frame": 7,
+          "edge_alpha": 0,
+          "cover": 0.0867
+        },
+        {
+          "frame": 8,
+          "edge_alpha": 0,
+          "cover": 0.09
+        },
+        {
+          "frame": 9,
+          "edge_alpha": 0,
+          "cover": 0.0926
+        },
+        {
+          "frame": 10,
+          "edge_alpha": 0,
+          "cover": 0.0947
+        },
+        {
+          "frame": 11,
+          "edge_alpha": 0,
+          "cover": 0.0968
+        },
+        {
+          "frame": 12,
+          "edge_alpha": 0,
+          "cover": 0.0983
+        },
+        {
+          "frame": 13,
+          "edge_alpha": 0,
+          "cover": 0.0998
+        },
+        {
+          "frame": 14,
+          "edge_alpha": 0,
+          "cover": 0.0999
+        },
+        {
+          "frame": 15,
+          "edge_alpha": 0,
+          "cover": 0.0999
+        }
+      ]
+    }
+  }
+}

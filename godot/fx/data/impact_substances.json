@@ -1,0 +1,45 @@
+{
+  "_about": "Issue 4154: what each faction's hull is made of, and what a hit throws off it. One row a substance, read by fx/fx_substance.gd. motes.card names a baked splinter card in fx_combat_vfx.gd SPECS (empty: the approved Sunward droplet pilot). size, life and power multiply the hit's own; px is the card's smallest size on screen at 1080 lines.",
+  "forged_iron": {
+    "faction": "sunward",
+    "response": {"fire_body": true, "gas_kind": 7, "debris": "plate", "hot_plate": true},
+    "motes": {"card": "", "tint": null, "size": 1.0, "life": 1.0, "power": 1.0, "px": 0.0, "from_guns": true},
+    "kinetic_core": true, "molten_fire": true, "takes_slag": true, "dry_muzzle": false, "glass": false,
+    "contact_card": "lw_impact_embers", "exit_jet": false
+  },
+  "scrap": {
+    "faction": "hullbreakers",
+    "response": {"fire_body": true, "gas_kind": 7, "debris": "plate", "hot_plate": true},
+    "motes": {"card": "motes_scrap", "tint": [1.0, 0.42, 0.10], "size": 1.35, "life": 1.15, "power": 1.0, "px": 30.0, "from_guns": true},
+    "kinetic_core": true, "molten_fire": true, "takes_slag": true, "dry_muzzle": false, "glass": false,
+    "contact_card": "lw_impact_embers", "exit_jet": false
+  },
+  "machined_steel": {
+    "faction": "meridian",
+    "response": {"fire_body": true, "gas_kind": 7, "debris": "plate", "faction_glow": true},
+    "motes": {"card": "motes_machined_steel", "tint": [0.62, 0.82, 1.0], "size": 1.30, "life": 1.05, "power": 1.0, "px": 30.0, "from_guns": true},
+    "kinetic_core": true, "molten_fire": true, "takes_slag": true, "dry_muzzle": false, "glass": false,
+    "contact_card": "lw_impact_embers", "exit_jet": false
+  },
+  "crystal": {
+    "faction": "glasswrights",
+    "response": {"fire_body": false, "gas_kind": 0, "debris": "glass", "faction_glow": true, "prism": 1.0},
+    "motes": {"card": "motes_crystal", "tint": [0.90, 0.94, 1.0], "size": 1.35, "life": 1.25, "power": 1.0, "px": 30.0, "from_guns": true},
+    "kinetic_core": false, "molten_fire": false, "takes_slag": false, "dry_muzzle": true, "glass": true,
+    "contact_card": "lw_impact_glints", "exit_jet": true
+  },
+  "obsidian": {
+    "faction": "eclipse",
+    "response": {"fire_body": true, "gas_kind": 0, "debris": "plate", "faction_glow": true},
+    "motes": {"card": "motes_obsidian", "tint": [0.72, 0.50, 1.0], "size": 1.35, "life": 1.20, "power": 1.1, "px": 30.0, "from_guns": true},
+    "kinetic_core": false, "molten_fire": false, "takes_slag": false, "dry_muzzle": true, "glass": false,
+    "contact_card": "lw_impact_embers", "exit_jet": false
+  },
+  "tissue": {
+    "faction": "chorus",
+    "response": {"fire_body": false, "gas_kind": 20, "debris": "drop"},
+    "motes": {"card": "motes_tissue", "tint": [0.66, 0.80, 0.16], "size": 1.25, "life": 1.35, "power": 0.9, "px": 28.0, "from_guns": false},
+    "kinetic_core": false, "molten_fire": false, "takes_slag": false, "dry_muzzle": true, "glass": false,
+    "contact_card": "", "exit_jet": false
+  }
+}

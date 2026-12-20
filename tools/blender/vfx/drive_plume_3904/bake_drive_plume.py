@@ -22,6 +22,8 @@ the volume is built round and then stretched across X for the square render (the
 
 Run (Blender 4.5, Cycles; CPU or GPU):
   blender -b -P tools/blender/vfx/drive_plume_3904/bake_drive_plume.py -- OUT [--tile 512] [--samples 24] [--frames 16]
+  --kind glasswrights|chorus|eclipse bakes that faction's own looping plume; --kind rcs_glasswrights|rcs_chorus|rcs_eclipse
+  its one-shot thruster burst (issue 4154, faction_fields.py). --cpu --threads N is for small shape tests only.
   or with the pip bpy module: python bake_drive_plume.py -- OUT ...
 Then: python tools/blender/vfx/drive_plume_3904/pack_drive_plume.py OUT godot/fx/atlases/engines
 """
@@ -33,11 +35,13 @@ from pathlib import Path
 
 import bpy
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import faction_fields
+
 FRAMES = 16
 # Texture-local units: nozzle exit radius 1.0. The ribbon is 2.6 wide (X) and 10 long (Y).
 HALF_W = 1.3
 LENGTH = 10.0
-STRETCH = LENGTH / (2.0 * HALF_W)   # X stretch so the 2.6 x 10 strip fills a square tile
 FLOW_PER_LOOP = 2.6                 # how far the turbulence travels down the plume in one loop (texture units)
 EVOLVE_PER_LOOP = 0.55              # how much the turbulence changes shape in one loop (4D noise W)
 SEED_W = 7.31
@@ -46,11 +50,11 @@ SEED_W = 7.31
 def args():
     a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     out = Path(a[0]) if a else Path('drive_plume_out')
-    opt = {'--tile': '512', '--samples': '24', '--frames': str(FRAMES), '--only': ''}
+    opt = {'--tile': '512', '--samples': '24', '--frames': str(FRAMES), '--only': '', '--kind': 'shared', '--threads': '0'}
     for k in list(opt):
         if k in a:
             opt[k] = a[a.index(k) + 1]
-    return out, int(opt['--tile']), int(opt['--samples']), int(opt['--frames']), opt['--only']
+    return out, opt, '--cpu' in a
 
 
 class G:
@@ -104,6 +108,31 @@ class G:
         return self.exp(self.mul(self.mul(q, q), -1.0))
 
 
+def looping_noise(g, tc, keys, tag, scale, stretch_y, detail, rough, distortion):
+    """Two looping noise reads (A now, B one loop behind), cross-faded per frame by set_frame()."""
+    nt = g.nt
+    reads = []
+    for which in ('A', 'B'):
+        mp = g.node('ShaderNodeMapping', vector_type='POINT')
+        nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+        mp.inputs['Scale'].default_value = (1.0, stretch_y, 1.0)
+        nz = g.node('ShaderNodeTexNoise', noise_dimensions='4D')
+        if hasattr(nz, 'normalize'):
+            nz.normalize = True
+        nz.inputs['Scale'].default_value = scale
+        nz.inputs['Detail'].default_value = detail
+        nz.inputs['Roughness'].default_value = rough
+        nz.inputs['Distortion'].default_value = distortion
+        nt.links.new(mp.outputs['Vector'], nz.inputs['Vector'])
+        keys['%s_%s_map' % (tag, which)] = mp
+        keys['%s_%s_noise' % (tag, which)] = nz
+        reads.append(g.sub(nz.outputs['Fac'], 0.5))
+    wa = g.node('ShaderNodeValue'); wb = g.node('ShaderNodeValue'); nrm = g.node('ShaderNodeValue')
+    keys['%s_wa' % tag] = wa; keys['%s_wb' % tag] = wb; keys['%s_norm' % tag] = nrm
+    mixed = g.add(g.mul(reads[0], wa.outputs[0]), g.mul(reads[1], wb.outputs[0]))
+    return g.add(g.mul(mixed, nrm.outputs[0]), 0.5)
+
+
 def build_material():
     m = bpy.data.materials.new('drive plume fields')
     m.use_nodes = True
@@ -119,30 +148,10 @@ def build_material():
     s = g.div(g.sub(LENGTH * 0.5, y), LENGTH)
     rho = g.math('SQRT', g.add(g.mul(x, x), g.mul(z, z)))
 
-    # Two looping noise reads (A now, B one loop behind), cross-faded per frame by set_frame().
     keys = {}
 
     def noise_pair(tag, scale, stretch_y, detail, rough, distortion):
-        reads = []
-        for which in ('A', 'B'):
-            mp = g.node('ShaderNodeMapping', vector_type='POINT')
-            nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
-            mp.inputs['Scale'].default_value = (1.0, stretch_y, 1.0)
-            nz = g.node('ShaderNodeTexNoise', noise_dimensions='4D')
-            if hasattr(nz, 'normalize'):
-                nz.normalize = True
-            nz.inputs['Scale'].default_value = scale
-            nz.inputs['Detail'].default_value = detail
-            nz.inputs['Roughness'].default_value = rough
-            nz.inputs['Distortion'].default_value = distortion
-            nt.links.new(mp.outputs['Vector'], nz.inputs['Vector'])
-            keys['%s_%s_map' % (tag, which)] = mp
-            keys['%s_%s_noise' % (tag, which)] = nz
-            reads.append(g.sub(nz.outputs['Fac'], 0.5))
-        wa = g.node('ShaderNodeValue'); wb = g.node('ShaderNodeValue'); nrm = g.node('ShaderNodeValue')
-        keys['%s_wa' % tag] = wa; keys['%s_wb' % tag] = wb; keys['%s_norm' % tag] = nrm
-        mixed = g.add(g.mul(reads[0], wa.outputs[0]), g.mul(reads[1], wb.outputs[0]))
-        return g.add(g.mul(mixed, nrm.outputs[0]), 0.5)
+        return looping_noise(g, tc, keys, tag, scale, stretch_y, detail, rough, distortion)
 
     n_body = noise_pair('body', 1.15, 0.42, 6.0, 0.58, 0.35)    # flame-body turbulence, streaked along the flow
     n_fine = noise_pair('fine', 3.4, 0.55, 4.0, 0.50, 0.15)     # fine flicker inside the core and body
@@ -190,7 +199,11 @@ def set_frame(keys, i, frames):
     t = i / frames
     wa, wb = 1.0 - t, t
     norm = 1.0 / math.sqrt(wa * wa + wb * wb)
+    if 'phase' in keys:
+        keys['phase'].outputs[0].default_value = t   # faction fields: a 0 to 1 clock for their travelling waves
     for tag in ('body', 'fine', 'wash'):
+        if '%s_wa' % tag not in keys:
+            continue
         rate = {'body': 1.0, 'fine': 1.6, 'wash': 0.7}[tag]
         for which, tt in (('A', t), ('B', t - 1.0)):
             # Sampling the noise at p + flow*t moves its features toward the tip (-Y) as t grows.
@@ -212,13 +225,23 @@ def dump_npy(exr, npy, tile):
 
 
 def main():
-    out, tile, samples, frames, only = args()
+    out, opt, force_cpu = args()
+    tile, samples, frames, only = int(opt['--tile']), int(opt['--samples']), int(opt['--frames']), opt['--only']
+    kind = opt['--kind']
+    shape = faction_fields.SHAPES.get(kind)
+    if shape is None and kind != 'shared':
+        raise SystemExit('unknown --kind %s (shared, %s)' % (kind, ', '.join(faction_fields.SHAPES)))
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
+    if int(opt['--threads']) > 0:
+        sc.render.threads_mode = 'FIXED'
+        sc.render.threads = int(opt['--threads'])
     try:
+        if force_cpu:
+            raise RuntimeError('--cpu: small shape test, no GPU')
         prefs = bpy.context.preferences.addons['cycles'].preferences
         for backend in ('OPTIX', 'CUDA', 'HIP', 'METAL'):
             try:
@@ -253,15 +276,20 @@ def main():
     bpy.ops.mesh.primitive_cube_add(size=2.0)
     dom = bpy.context.object
     dom.name = 'drive_plume_volume'
-    dom.scale = (HALF_W, LENGTH * 0.5, HALF_W)
+    half_w = HALF_W if shape is None else shape['half_w']
+    length = LENGTH if shape is None else shape['length']
+    dom.scale = (half_w, length * 0.5, half_w)
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    dom.scale = (STRETCH, 1.0, 1.0)   # object coordinates stay round; only the render is stretched across
-    mat, keys = build_material()
+    dom.scale = (length / (2.0 * half_w), 1.0, 1.0)   # object coordinates stay round; only the render is stretched across
+    if shape is None:
+        mat, keys = build_material()
+    else:
+        mat, keys = faction_fields.build(kind, G, looping_noise)
     dom.data.materials.append(mat)
 
     camd = bpy.data.cameras.new('ortho')
     camd.type = 'ORTHO'
-    camd.ortho_scale = LENGTH
+    camd.ortho_scale = length
     cam = bpy.data.objects.new('camera', camd)
     sc.collection.objects.link(cam)
     cam.location = (0.0, 0.0, 20.0)
@@ -270,7 +298,10 @@ def main():
     todo = range(frames) if not only else [int(v) for v in only.split(',')]
     times = []
     for i in todo:
-        set_frame(keys, i, frames)
+        if shape is not None and not shape['loop']:
+            faction_fields.set_burst_frame(keys, i, frames)
+        else:
+            set_frame(keys, i, frames)
         exr = out / ('field_%02d.exr' % i)
         sc.render.filepath = str(exr)
         t0 = time.time()
@@ -287,7 +318,11 @@ def main():
                   'evolve_per_loop': EVOLVE_PER_LOOP},
         'seconds_per_frame': round(sum(times) / max(len(times), 1), 1),
     }
+    if shape is not None:
+        rec.update({'kind': shape['asset'], 'loop': shape['loop'], 'channels': shape['channels'], 'layout': shape['layout'],
+                    'units': {'half_width': half_w, 'length': length}})
     (out / 'bake.json').write_text(json.dumps(rec, indent=2) + '\n')
 
 
-main()
+if __name__ == '__main__':
+    main()

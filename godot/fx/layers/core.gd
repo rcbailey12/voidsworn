@@ -21,6 +21,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 
 const FLAME := 0.0
@@ -620,7 +621,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("push_dir", push.normalized() if push.length() > 0.01 else Vector3.UP)
 	m.set_shader_parameter("hot_col", Vector3(hot.r, hot.g, hot.b))
 	m.set_shader_parameter("mid_col", Vector3(mid.r, mid.g, mid.b))
-	var metal: bool = mode == FLAME and ((src != null and WEAP._metal_hit(src.faction)) or atlas_kind == "core_station")
+	var metal: bool = mode == FLAME and ((src != null and SUBSTANCE.of(src.faction)["molten_fire"]) or atlas_kind == "core_station")
 	m.set_shader_parameter("metal_fire", metal)
 	var warm := mid.r > mid.b
 	var ember := Color(mid.r * 0.45, mid.g * 0.16, mid.b * 0.12) if (mode == FLAME and warm) else mid * 0.35

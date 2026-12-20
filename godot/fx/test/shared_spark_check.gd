@@ -245,7 +245,7 @@ func _check_chorus_wound(fx, pool: POOLS.Pool) -> void:
 func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
-	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "hullbreakers", 8, 32.0, 0.45, "shell")
+	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "sunward", 8, 32.0, 0.45, "shell")
 	var m := _last_droplets(fx)
 	_check(pool.emitted == before and m != null, "metal shell burst draws droplets, not pooled streaks")
 	if m == null: return Vector3.ZERO

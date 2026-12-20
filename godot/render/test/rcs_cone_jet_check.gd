@@ -86,7 +86,7 @@ func _run() -> void:
 		"SH.RCS_JET ignores fog and uses additive blending")
 	_check(SH.RCS_JET.contains("cross(wdir, CAMERA_POSITION_WORLD - wp)"),
 		"SH.RCS_JET orients its cone along the 3D jet direction toward the camera")
-	_check(SH.RCS_JET.contains("core_col") and SH.RCS_JET.contains("wash_col") and SH.RCS_JET.contains("spow(1.0 - u"),
+	_check(SH.RCS_JET.contains("core_col") and SH.RCS_JET.contains("wash_col") and SH.RCS_JET.contains("smoothstep(0.45, 1.0, u)"),
 		"SH.RCS_JET carries hot core, soft wash and quick fade")
 	_check(SH.RCS_JET.contains("uniform float jet_kind") and SH.RCS_JET.contains("instance uniform vec3 jet_dir")
 		and SH.RCS_JET.contains("instance uniform float age_u") and SH.RCS_JET.contains("instance uniform vec3 core_col")

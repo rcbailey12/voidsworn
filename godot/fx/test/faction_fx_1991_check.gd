@@ -94,10 +94,10 @@ func _check_fire(fx: FX, s) -> void:
 			_check(emitter.mat.get_shader_parameter("core_power") == 0.0, "Glasswright breach has no thermal core")
 
 
-func _metal_droplets(fx: FX) -> Array[ShaderMaterial]:
+func _splinters(fx: FX, card: String) -> Array[ShaderMaterial]:
 	var droplets: Array[ShaderMaterial] = []
 	for child in fx.get_children():
-		if child.get_meta("metal_hit_ejecta", "") == "droplets":
+		if child.has_meta("combat_vfx_asset") and child.get_meta("combat_vfx_asset") == card:
 			droplets.append((child as MeshInstance3D).material_override as ShaderMaterial)
 	return droplets
 
@@ -107,25 +107,25 @@ func _check_directorate_hits(fx: FX, s) -> void:
 	_check(glow.b > glow.g and glow.g > glow.r and glow.r >= 0.55, "Directorate damage glow is bright blue-white")
 	var at := {"p": Vector3(0, 2.5, 0), "n": Vector3.UP, "gk": 1.0, "tk": 1.0}
 	var streaks: int = fx.pools["stk"].emitted
-	var before := _metal_droplets(fx).size()
+	var before := _splinters(fx, "motes_machined_steel").size()
 	WEAP._shell_hit(fx, "macro", 2, s, at, fx.now, Color(1.0, 0.4, 0.1), Vector3.FORWARD, 1.0)
-	var shell_motes := _metal_droplets(fx).size()
+	fx._run_later()
+	var shell_motes := _splinters(fx, "motes_machined_steel").size()
 	WEAP._crit(fx, s, at, fx.now + 0.3, 1.0, Color(1.0, 0.4, 0.1))
 	_check(fx._lev.size() == 2, "Directorate shell hit and crit each light the hull")
 	for light in fx._lev:
 		_check((light[4] as Color).is_equal_approx(glow), "Directorate shell and crit light match the damage glow")
-	var droplets := _metal_droplets(fx)
-	_check(shell_motes > before and droplets.size() > shell_motes, "Directorate shell hit and crit each throw compact droplets")
-	_check(fx.pools["stk"].emitted == streaks, "Directorate shell and crit do not throw streaks")
-	for i in range(before, droplets.size()):
-		var tint: Color = droplets[i].get_shader_parameter("metal_mote_tint")
-		_check(tint.is_equal_approx(glow), "Directorate shell and crit droplets match the damage glow")
 	fx.now += 0.05
 	fx._run_later()
 	var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
 	var mat := body.material_override as ShaderMaterial if body != null else null
 	_check(mat != null and mat.get_shader_parameter("metal_fire") == true
 		and mat.get_shader_parameter("mid_col").is_equal_approx(_rgb(glow)), "Directorate shell fire body uses the same cool glow")
+	fx.now += 0.30
+	fx._run_later()
+	_check(shell_motes > before and _splinters(fx, "motes_machined_steel").size() > shell_motes,
+		"Directorate shell hit and crit each throw machined steel splinters")
+	_check(fx.pools["stk"].emitted == streaks, "Directorate shell and crit do not throw streaks")
 
 
 func _check_thrusters(world: Node3D, fx: FX) -> void:
@@ -141,10 +141,7 @@ func _check_thrusters(world: Node3D, fx: FX) -> void:
 	glass._rv.x = 0.07
 	glass._rcs(fx)
 	var rcs := _particles(fx, "spr")
-	_check(rcs.size() == 2, "Glasswright hit reaction fires two correction glints")
-	for row in rcs:
-		_check(row.w == 16 and Vector3(row.x, row.y, row.z).is_equal_approx(Vector3(1.0, 0.86, 0.57)),
-			"Glasswright correction glints keep their R412 pale gold")
+	_check(rcs.is_empty() and glass._recoil_jets.size() == 2, "Glasswright hit reaction fires two authored bursts and no sprite glint")
 	fx.pools["spr"].flush()
 
 

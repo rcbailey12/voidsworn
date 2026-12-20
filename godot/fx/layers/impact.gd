@@ -9,9 +9,7 @@ const LOOK := preload("res://fx/faction_look.gd")
 # the lance burn and the gauss punch-through. Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored Blender
 # bake drawn through fx/layers/book.gd (recipe tools/blender/vfx/weapon_layers/impact.py), sized by the weight table
 # (R493, BOOK.size from the shared fx/weapon_weight.gd). Every call site in fx_weapons.gd is a small gated block. The looks wave 1 was accepted for:
-#   sparks   a baked spray of curved, slowing, cooling threads per family: a shell's skip fan, a torpedo's wide crown
-#            with points hanging in the blast, a rocket's smaller crown, a lance's slow molten beads, a gauss jet.
-#            Never straight needles. Glasswright glass throws baked glints instead.
+#   sparks   retired here (issue 4154): fx_weapons._throw_sparks throws the struck hull's own baked splinters.
 #   debris   the graded throw (big plates peel, mid plates tumble, chips fan), baked as real meshes; glass throws
 #            crystal slivers.
 #   embers   slow cooling points in the struck hull's own spark colour, fewer and slower than the threads.
@@ -26,7 +24,8 @@ const LOOK := preload("res://fx/faction_look.gd")
 
 const BOOK := preload("res://fx/layers/book.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
-const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
+const SP := preload("res://fx/layers/sparks.gd")   # burn only
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
@@ -36,8 +35,6 @@ const LOG_CAP := 256
 const WOUND_K := 0.5        # wound glow size against today's heat ring (run 2 look)
 const WOUND_HEAT := 0.5     # and its heat
 const KEEP_HULL_FRAGMENTS := true   # run 2 look: today's real hull pieces, not the baked chunk spray
-const THREADS := {"torp": "lw_impact_threads_torp", "rockets": "lw_impact_threads_rockets",
-	"macro": "lw_impact_threads_macro", "lance": "lw_impact_threads_lance", "gauss": "lw_impact_threads_gauss"}
 
 
 static func _rng(p: Vector3, t: float, salt: int) -> RandomNumberGenerator:
@@ -102,46 +99,6 @@ static func _notes(fx, W, r: RandomNumberGenerator, what: String, fam: String, d
 		W._note(fx, what, fam, v, n, life * r.randf_range(0.7, 1.0))
 
 
-# ---------------------------------------------------------------- sparks (fx_weapons._throw_sparks)
-
-# Returns false to leave today's loop (shield and glance sprays, tissue).
-static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, faction: String, count: int, speed: float,
-		spread: float, fam: String) -> bool:
-	if fam == "shield" or fam == "glance":
-		return false
-	var tint: Color = fx.spark_colour(faction, fx.SparkRole.HULL)
-	if tint.a <= 0.0:
-		return false
-	var st: int = fx.rng.state
-	var c := _ctx(fx, fam)
-	var lk: String = c["lk"]
-	var scale: float = W._spark_size(k)
-	var n_pts: int = W._amount(fx, int(ceil(count * 1.5 * scale)))
-	var r := _rng(p, T, 0x2436)
-	var glass: bool = SP.is_glass(faction)
-	var kind: String = "lw_impact_glints" if glass else THREADS["macro"]
-	if not glass:
-		if lk in ["torp", "star", "ram"]: kind = THREADS["torp"]
-		elif lk == "rockets": kind = THREADS["rockets"]
-		elif W.family_of(lk) == "lance": kind = THREADS["lance"]
-		elif lk == "gauss": kind = THREADS["gauss"]
-	var size: float = 0.16 * speed * k * BOOK.size(fx, c["hd"])
-	# a heavier hit's threads cool longer (up to 1.3 times, the shared spark rule)
-	var life: float = lerpf(W.SPARK_LIFE.x, W.SPARK_LIFE.y, 0.6) * clampf(0.85 + 0.15 * scale, 0.85, 1.3)
-	# Sunward runs white under the hot head (2419 notes): held down so the ember gold shows
-	var power: float = 1.8 * clampf(scale, 0.8, 1.25) * (0.72 if faction == "sunward" else 1.0) * (0.7 if fx.reduce_flashing else 1.0)
-	var d := _out(n, axis)
-	# a heavier hit throws more: one spray a ten points (up to three), each turned a little and a beat later
-	var sprays: int = 1 if fx.quality == "low" else clampi(ceili(n_pts / 10.0), 1, 3)
-	for j in sprays:
-		var dj: Vector3 = d if j == 0 else _out(n, d + _tangents(d)[j % 2] * r.randf_range(-0.35, 0.35))
-		_draw(fx, kind, p, dj, T + 0.02 * j, size * (1.0 - 0.12 * j), life, tint, power, Vector3.ZERO, 1.0, 1.0, 4.0)
-	_notes(fx, W, r, "spark", fam, d, n, n_pts, speed * k * fx.unit * 0.6, life)
-	fx.rng.state = st
-	SP.burn(fx, n_pts * 7)
-	return true
-
-
 # ---------------------------------------------------------------- debris (fx_weapons._throw_debris)
 
 static func debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
@@ -155,7 +112,7 @@ static func debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 		return false
 	var st: int = fx.rng.state
 	var r := _rng(p, T, 0xd2436)
-	var glass: bool = SP.is_glass(faction)
+	var glass: bool = SUBSTANCE.of(faction)["glass"]
 	var paint: Color = fx.faction_info(faction).fragment_paint
 	# glass keeps its stored light and no heat; metal pieces leave hot and cool (the shader darkens them with age)
 	var col: Color = paint.lerp(Color.WHITE, 0.3) if glass else paint
@@ -324,12 +281,10 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if lk == "nlance" and Tg.faction != "eclipse":
 		glow = LOOK.core("eclipse")
 	# Issue 3130: extend baked weapon layers to light/energy/prism/plasma/beam weapons sized by BOOK.size (R493).
-	# Metal hulls never emit baked line-thread sparks (use molten embers + 3D bouncing slag via #3064 instead).
+	# No hull emits baked line threads: each substance names its own contact card (data/impact_substances.json).
 	if fx.quality != "low" and (light_covered(lk) or lk in ["plasma", "ion", "pulsar"]):
 		var skip := _out(n, (dir - n * 2.0 * dir.dot(n)) * 0.7 + n * 0.45)
-		var glass: bool = SP.is_glass(Tg.faction) or lk in ["prism", "pulsar", "needle"]
-		var metal_hull: bool = W._metal_hit(Tg.faction)
-		var kind := "lw_impact_glints" if glass else ("lw_impact_embers" if metal_hull else ("lw_impact_threads_lance" if fam in ["energy", "lance"] else "lw_impact_threads_macro"))
+		var kind: String = "lw_impact_glints" if lk in ["prism", "pulsar", "needle"] else SUBSTANCE.of(Tg.faction)["contact_card"]
 		var tint: Color = glow if Tg.faction == "eclipse" else (col if lk in ["las", "prism", "plasma", "plasma_cannon", "ion", "pulsar", "needle"] else glow)
 		_draw(fx, kind, p + n * 0.12 * k, skip, T + 0.01, (0.95 if light_covered(lk) else 1.25) * k * wk,
 			0.34 if light_covered(lk) else 0.44, tint, 1.35 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, Tg)
@@ -388,12 +343,15 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 		W._refresh_surface_contact(Tg, ex)
 		var xp: Vector3 = ex["p"]
 		var xn: Vector3 = ex["n"]
-		if W._metal_hit(Tg.faction) and fx.quality != "low":
+		var hull_row := SUBSTANCE.of(Tg.faction)
+		if not hull_row["glass"] and fx.quality != "low":
 			_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
-		# The old jet bake contains threads. On metal the exit already throws compact droplets.
-		if not W._metal_hit(Tg.faction):
+		# The old jet bake contains threads, so only glass keeps it. Elsewhere the exit throws the hull's own splinters.
+		if hull_row["exit_jet"]:
 			_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), at, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
 				2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
+		elif fx.quality == "low" and not hull_row["kinetic_core"]:
+			fx.rng.randf()   # the retired jet's draw: the low setting skips the core that takes it elsewhere
 		heat_spot(fx, W, xp + xn * 0.12 * k, at, k, 0.65, "shell", 6.0, 2.0, Tg, ex.get("surface_frame")))
 
 # The contact core: a short sharp burst of the baked impact gas on the plate, near white in the hull's glow.

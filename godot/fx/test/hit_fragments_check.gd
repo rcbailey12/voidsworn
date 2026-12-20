@@ -192,13 +192,9 @@ func _check_sparks(fx) -> void:
 	var glow: POOLS.Pool = fx.pools["spr"]
 	var glow_before: int = glow.emitted
 	var s0: int = streaks.emitted
-	var start: int = streaks.pending.size()
 	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "sunward", 4, 28.0, 0.45, "shell")
 	_check(fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
 		and streaks.emitted == s0 and glow.emitted == glow_before, "Metal throws authored droplets with no streak or sprite copy")
-	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "sunward", 4, 28.0, 0.45, "shield")
-	_check(glow.emitted == glow_before and streaks.emitted == s0 + 6 and streaks.pending[start + 19] == 8.0,
-		"Shield breakup spray is unchanged and has no duplicate sprite")
 
 
 func _swatch(color: Color) -> ImageTexture:

@@ -115,8 +115,10 @@ func _jets() -> void:
 			_check(added == 0 and ring_count == 0 and s.recoil_rcs_count == 2 and s._recoil_jets.size() == 4,
 				"voidsworn uses its own correction effect (paired physical twin-bore RCS_JET)")
 		else:
-			var jets := 0 if faction in ["eclipse", "chorus"] else (2 if faction == "glasswrights" else 4)
-			_check(added == jets and ring_count == (2 if faction == "eclipse" else 0), faction + " uses its own correction effect")
+			# Issue 4154: every faction's recoil leaves through the same emitter. The living ships still make no correction jet.
+			var jets := 0 if faction == "chorus" else 2
+			_check(added == 0 and ring_count == 0 and s.recoil_rcs_count == jets and s._recoil_jets.size() == jets,
+				faction + " uses the shared RCS_JET emitter")
 		if faction in ["glasswrights", "chorus"]:
 			var gas := false
 			for data in [[glow, glow_start], [smoke, smoke_start]]:

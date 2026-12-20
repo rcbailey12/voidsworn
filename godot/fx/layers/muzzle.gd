@@ -20,7 +20,7 @@
 extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
-const NO_FLAME := ["glasswrights", "eclipse", "chorus"]   # no flame and no smoke on these (the look rules)
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 
 static var _weap = null
 
@@ -35,8 +35,9 @@ static func clear_static() -> void:
 	_weap = null
 
 
+# No flame and no smoke on glass, obsidian and flesh (the look rules).
 static func _dry(faction: String) -> bool:
-	return faction in NO_FLAME
+	return SUBSTANCE.of(faction)["dry_muzzle"]
 
 
 static func _calm(fx) -> float:

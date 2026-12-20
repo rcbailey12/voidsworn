@@ -4,7 +4,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const STATUS := preload("res://fx/fx_status_tick.gd")
 const SH := preload("res://fx/fx_shaders.gd")
-const POOLS := preload("res://fx/fx_pool.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const FACTIONS := {"sunward": "assault", "meridian": "precision", "hullbreakers": "salvage",
 	"eclipse": "phase", "glasswrights": "prism", "chorus": "umbilical"}
 
@@ -110,21 +110,21 @@ func _statuses() -> void:
 	_check(fx.event_paths.live.is_empty(), "the tidal stream clears on the effect clock")
 	for faction in ["glasswrights", "eclipse", "meridian"]:
 		_reset()
+		fx.quality = "max"   # the low setting has no cards
 		ship = _ship("T", faction)
 		fx.well = Vector3(60, -4, 30)
 		fx.tick("T", "tidal")
-		var sparks: int = fx.pools.stk.n_pending
-		_check(_rows("tidal_stream").size() == 3 and sparks == (0 if faction == "glasswrights" else 20),
+		# issue 4154: the metal hulls shed their own baked splinters here, and nobody sheds streaks
+		var cards := fx.get_children().filter(func(n): return n.has_meta("combat_vfx_asset") and n.get_meta("combat_vfx_asset") == SUBSTANCE.card(faction))
+		_check(_rows("tidal_stream").size() == 3 and fx.pools.stk.n_pending == 0 and cards.size() == (0 if faction == "glasswrights" else 1),
 			"M2: %s keeps its tidal streams without adding forbidden metal sparks" % faction)
 		if faction == "eclipse":
-			var pool: POOLS.Pool = fx.pools.stk
 			var colour: Color = ship.fac.damage_glow
 			var tint := Vector3(colour.r, colour.g, colour.b)
-			var violet := sparks > 0 and tint.z > tint.x and tint.x > tint.y
-			for i in sparks:
-				var off: int = i * pool.vpp * POOLS.STRIDE + 12
-				violet = violet and Vector3(pool.pending[off], pool.pending[off + 1], pool.pending[off + 2]).is_equal_approx(tint)
-			_check(violet, "M2: every Eclipse tidal spark takes the hull's violet tint")
+			var violet := not cards.is_empty() and tint.z > tint.x and tint.x > tint.y
+			for card in cards:
+				violet = violet and (card.material_override.get_shader_parameter("tint") as Vector3).is_equal_approx(tint)
+			_check(violet, "M2: the Eclipse tidal splinters take the hull's violet tint")
 
 
 func _storm() -> void:

@@ -21,6 +21,7 @@ const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 
 const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
@@ -658,37 +659,6 @@ func scale_k() -> float:
 
 # ---------------------------------------------------------------- engines
 
-# Issue 2042 item 3: per-faction main plume palette (bright core + soft outer wash + style) derived from faction_looks.json.
-# style: 0 Sunward ember/frost, 1 Meridian ion spear, 2 Hullbreaker rough overburn, 3 Chorus organic pulse,
-#        4 Glasswright pearl silver with a rainbow edge (issue 3904; was violet), 5 Eclipse violet/white-gold (no green, no orange).
-static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
-	var fid := fac_id.to_lower()
-	var eng: Color = fac_info.get("engine", Color(1.0, 0.55, 0.18))
-	var acc = fac_info.get("accent")
-	var weap: Color = fac_info.get("weapon", eng) if fac_info.get("weapon") is Color else eng
-	var dmg: Color = fac_info.get("damage_glow", eng) if fac_info.get("damage_glow") is Color else eng
-	match fid:
-		"meridian":
-			return {"core": eng.lerp(Color.WHITE, 0.72), "wash": eng.lerp(weap, 0.35), "style": 1}
-		"hullbreakers":
-			var cw: Color = (acc as Color).lerp(eng, 0.45) if acc is Color else eng
-			return {"core": eng.lerp(Color(1.0, 0.94, 0.8), 0.55), "wash": cw, "style": 2}
-		"chorus":
-			return {"core": dmg.lerp(Color(0.95, 1.0, 0.76), 0.35), "wash": eng * 0.88, "style": 3}
-		"glasswrights":
-			return {"core": eng.lerp(weap, 0.58), "wash": eng, "style": 4}
-		"eclipse":
-			# R372: Eclipse accents are strictly violet only (never orange or green).
-			var wcore: Color = fac_info.get("weapon_core", eng) if fac_info.get("weapon_core") is Color else eng
-			var ew: Color = wcore.lerp(eng, 0.35)
-			return {"core": eng.lerp(Color(0.94, 0.88, 1.0), 0.45), "wash": ew, "style": 5}
-		_:
-			# Issue 3140: Sunward forged-iron combustion palette (hot white-gold inner core + deep ember-red outer wash,
-			# zero frost-white washout across the riveted bell rim).
-			var vw: Color = Color(eng.r * 0.86, eng.g * 0.34, eng.b * 0.10)
-			return {"core": Color(1.0, 0.95, 0.78).lerp(eng, 0.12), "wash": vw, "style": 0}
-
-
 static func throat_palette(fac_id: String, _fac_info: Dictionary = {}) -> Dictionary:
 	return SHIP_VIEW.THRUST.throat_palette(fac_id)
 
@@ -703,6 +673,7 @@ static func _apply_throat_palette(mat: ShaderMaterial, fac_id: String, mean_aspe
 	mat.set_shader_parameter("throat_mode", 1.0)
 	mat.set_shader_parameter("throat_style", float(int(tpal["style"])))
 	mat.set_shader_parameter("throat_aspect", clampf(mean_aspect, 0.45, 3.0))
+	mat.set_shader_parameter("throat_parked", tpal["parked_far"])
 	mat.set_shader_parameter("throat_deep", Vector3(deep.r, deep.g, deep.b))
 	mat.set_shader_parameter("throat_mid", Vector3(mid.r, mid.g, mid.b))
 	mat.set_shader_parameter("throat_hot", Vector3(hot.r, hot.g, hot.b))
@@ -710,14 +681,14 @@ static func _apply_throat_palette(mat: ShaderMaterial, fac_id: String, mean_aspe
 	mat.set_shader_parameter("throat_base", Vector3(base_c.r, base_c.g, base_c.b))
 
 
-static func _apply_plume_palette(mat: ShaderMaterial, fac_id: String, fac_info: Dictionary) -> void:
-	var pal := plume_palette(fac_id, fac_info)
-	var pc: Color = pal["core"]
-	var pw: Color = pal["wash"]
+# Issue 4154: the faction's own authored burn and its four-stop colour ramp (fx/thrust_profile.gd).
+static func _apply_plume_palette(mat: ShaderMaterial, fac_id: String) -> void:
+	var thrust := SHIP_VIEW.THRUST
 	mat.set_shader_parameter("engine_plume", true)
-	mat.set_shader_parameter("plume_core", Vector3(pc.r, pc.g, pc.b))
-	mat.set_shader_parameter("plume_wash", Vector3(pw.r, pw.g, pw.b))
-	mat.set_shader_parameter("plume_style", float(int(pal["style"])))
+	mat.set_shader_parameter("plume_fields", ATLAS_STOCK.fetch(thrust.drive_fields(fac_id),
+		fac_id if fac_id in thrust.OWN_FIELDS else ATLAS_STOCK.COMMON_BUCKET))
+	mat.set_shader_parameter("plume_ramp", thrust.drive_stops(fac_id))
+	mat.set_shader_parameter("plume_style", float(int(thrust.drive_ramp(fac_id)["style"])))
 
 
 # Issue 3904: the throat card sits this far down the bell (fraction of its recess), just above the bell floor.
@@ -805,7 +776,7 @@ func _build_engines(fx) -> void:
 		var throat_p: Vector3 = np - nd * throat_inset
 		var throat_d := throat_card_d(shape, r, inner_r, nz_w, nz_h)
 		b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(nd.x, nd.y, nd.z, 1.0),
-			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
+			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, throat_inset, 0, 0)))   # issue 4154: how deep it sits
 		var plume_inset := recess * (0.45 if sunward else (0.28 if (shape == "optic" or shape == "vent") else 0.38))
 		var rp: Vector3 = np - nd * plume_inset
 		var plume_len := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0) if sunward else clampf(maxf(1.35 * hull.W, r * 7.2), 2.2, 30.0)
@@ -852,7 +823,7 @@ func _build_engines(fx) -> void:
 		_eng_mat = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
 		_eng_rib_mat = fx.mat(SH.RIBBON, 1)
 	_apply_throat_palette(_eng_mat, faction, mean_aspect)
-	_apply_plume_palette(_eng_rib_mat, faction, fac)
+	_apply_plume_palette(_eng_rib_mat, faction)
 	_eng_gate_written = -1.0
 	_sick_gate_written = -1.0
 	_eng_rib_gate_written = -1.0
@@ -876,7 +847,7 @@ func _build_engines(fx) -> void:
 			_sick_mat = _eng_mat.duplicate()
 			_sick_rib_mat = _eng_rib_mat.duplicate()
 		_apply_throat_palette(_sick_mat, faction, mean_aspect)
-		_apply_plume_palette(_sick_rib_mat, faction, fac)
+		_apply_plume_palette(_sick_rib_mat, faction)
 		sb.build(_sick_mat, holder, "fx_eng_sick_core")
 		srb.build(_sick_rib_mat, holder, "fx_eng_sick_plume")
 	else:
@@ -2344,7 +2315,6 @@ func _rcs(fx) -> void:
 					var score: float = ((rp - hull.c) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0
 					best.append([score, rp, t])
 	best.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
-	var k := scale_k()
 	for j in 2:
 		if float(best[j][0]) >= 0.0:
 			break
@@ -2369,26 +2339,14 @@ func _rcs(fx) -> void:
 		if gd.dot(n) < 0.15:
 			gd = n
 		var axis := dir_world(gd)
-		var use_unified_rcs: bool = faction == "sunward" or bool(hull.rcs_mouths_authored)
-		if use_unified_rcs:
-			# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's authored-mouth SH.RCS_JET emitter.
-			if _emit_recoil_rcs(fx, faction, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
-				fx.record_spawn(self, wp)
-			continue
-		fx.record_spawn(self, wp)
-		match faction:
-			"glasswrights":
-				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
-				fx.spr(wp, fx.now, 0.14, Color(1.0, 0.86, 0.57), 1.5, 0.65 * k, 0.18 * k, 16, axis * k, 0.0, 0.0, 0.0, 13.0)
-			"eclipse":
-				fx.ring(wp, axis, fx.now, 0.2, Color(0.59, 0.38, 1.0), 0.75, 0.20 * k, 0.9 * k, 3)
-			_:
-				var soot: bool = faction == "hullbreakers"
-				var gas := Color(0.53, 0.46, 0.40) if soot else Color(0.85, 0.88, 0.95)
-				var core := Color(0.79, 0.69, 0.59) if soot else Color(0.9, 0.95, 1.0)
-				var gv: Vector3 = axis * (5.0 + fx.rng.randf() * 3.0) * k
-				fx.spr(wp, fx.now, 0.35, gas, 0.6, 0.12 * k, 0.9 * k, 7, gv, 2.5)
-				fx.spr(wp, fx.now, 0.06, core, 1.5, 0.08 * k, 0.15 * k, 18)
+		# Issue 3140 and 4154: every recoil jet leaves through ShipView's SH.RCS_JET emitter, the one the turns use.
+		var emitted := _emit_recoil_rcs(fx, faction, h, gd, wp, axis, 0.85 if braking else 0.55)
+		if emitted and wp.is_finite():
+			fx.record_spawn(self, wp)
+		# A hull with no authored mouths used to draw a ring, a glint or two gas puffs here: spend what they drew.
+		if faction != "sunward" and not bool(hull.rcs_mouths_authored):
+			for i in (1 if faction in ["glasswrights", "eclipse"] else 3) - int(emitted):
+				fx.rng.randf()
 
 
 func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
@@ -2449,7 +2407,7 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 		"w_tip": float(spec["w_tip"]), "life": float(spec["life"]),
 		"bore_count": bore_origins.size(), "bore_origins": bore_origins, "bore_offsets": bore_offsets,
 		"from_mouths": hit.has("mouths"), "src": str(hit.get("src", "")),
-		"authored_gas": float(spec["authored_gas"]), "shader": "SH.RCS_JET",
+		"shader": "SH.RCS_JET",
 	}
 	if dead or gone or not is_instance_valid(root):
 		return true
@@ -3641,16 +3599,31 @@ func _build_section(fx, i: int, up: bool) -> void:
 	var wp := to_world(a.p)
 	var wn := dir_world(a.n)
 	var glow: Color = fac.damage_glow
-	# Transition sparks are small pooled events. Continuous wounds never flash.
-	for j in (4 if st < 4 else 12):
+	# The plates that let go are one small burst of the hull's own pieces. Continuous wounds never flash.
+	var flecks := 4 if st < 4 else 12
+	for j in flecks:
 		if faction == "chorus":
 			fx.spr(wp, fx.now, 0.8, glow, 0.3, hull.L * 0.006, hull.L * 0.025, 20, wn * hull.L * 0.035)
 		elif faction == "glasswrights":
 			fx.spr(wp, fx.now, 0.7, glow, 0.5, hull.L * 0.004, hull.L * 0.009, 16, fx.rcone(wn, 0.8) * hull.L * 0.1)
-		else:
-			fx.spark(wp, fx.now, 0.45, faction, 2.0, 0.04, 0.08, fx.rcone(wn, 0.8) * hull.L * 0.18)
+		elif j == 0:
+			_shed(fx, wp, wn, hull.L * (0.11 if st < 4 else 0.17), 0.8, flecks * 2)
 	if st == 4 and faction != "chorus":
 		for j in 4: DEATH.BEATS.debris(fx, self, wp, fx.now, 2.0, fx.rcone(wn, 0.8) * hull.L * 0.07, hull.L * 0.009, 0.8)
+
+
+# Issue 4154: a few of this hull's own splinters (fx.motes) off a wound, a cough or a dead mount. `reach` is the burst's width
+# in world units; `draws` is what the streaks here used to take from the effects stream, so later effects keep their paths.
+func _shed(fx, p: Vector3, axis: Vector3, reach: float, life: float, draws: int, tint := Color.TRANSPARENT) -> void:
+	if not fx.motes(p, axis, fx.now, faction, reach / maxf(fx.unit, 1e-4), life, 0.9, tint):
+		# the low setting draws no cards: three small cooling points, outside the random stream, as the hits do
+		var state: int = fx.rng.state
+		var col: Color = tint if tint.a > 0.0 else fx.spark_colour(faction, fx.SparkRole.HULL)
+		for j in 3:
+			fx.spr(p, fx.now + j * 0.03, life, col, 1.4, reach * 0.05, reach * 0.02, SH.TICK_EMBER, fx.rcone(axis, 0.7) * reach, 2.0, 0.0, 0.0, 4.5)
+		fx.rng.state = state
+	for i in draws:
+		fx.rng.randf()
 
 
 func _set_burning(fx, on: bool) -> void:
@@ -3924,9 +3897,8 @@ func _cough(fx) -> void:
 			fx.spr(p + d * r * 0.5, fx.now + j * 0.06, 0.9 + 0.2 * fx.rng.randf(), col, 0.55, r * 1.1, r * 4.2, kind,
 				fx.rcone(d, 0.35) * r * (5.0 + 3.0 * fx.rng.randf()), 2.0)
 	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "eclipse" else Color.TRANSPARENT
-	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
-		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
-			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
+	if faction != "chorus":   # issue 1741: a Chorus drive coughs spores, no sparks
+		_shed(fx, p + d * r * 0.4, d, r * 4.5, 0.5, 25, eng_spark_tint)
 	# Keep the smoke responsive on short moves without repeating the recording.
 	if fx.now >= _cough_sound_next:
 		_cue(fx, "cough", p)
@@ -4122,9 +4094,7 @@ func _capability_step(fx) -> void:
 			continue   # flesh: the mount's spore wisp only, no metal sparks (R416 trap 2)
 		var p := to_world(md["p"])
 		var n := dir_world(md["n"]).normalized()
-		for j in 3:
-			fx.spark(p, fx.now + fx.rng.randf() * 0.05, 0.18 + fx.rng.randf() * 0.12, faction, 3.5, 0.05, 0.07,
-				(fx.rcone(n, 0.7)) * hull.L * (0.06 + 0.05 * fx.rng.randf()), 2.0)
+		_shed(fx, p, n, hull.L * 0.055, 0.5, 15)
 	if gen_down and fx.now >= _gen_next:
 		var k: float = 2.0 if fx.reduce_flashing else 1.0
 		_gen_next = fx.now + (GEN_GAP.x + fx.rng.randf() * (GEN_GAP.y - GEN_GAP.x)) * k
@@ -4134,7 +4104,7 @@ func _capability_step(fx) -> void:
 			_cue(fx, "dmg_shield_burnout", root.global_position, 0.35)
 
 
-# A failed shield emitter arcs on the midship plating: a short jagged run of small sparks in the shield's own colour (a dim
+# A failed shield emitter spits on the midship plating: a few splinters lit in the shield's own colour (a dim
 # local light with it, none under reduce flashing). Small and brief: never a big flash (RULEBOOK 6.2).
 func _gen_crackle(fx) -> void:
 	if faction == "chorus":
@@ -4150,14 +4120,7 @@ func _gen_crackle(fx) -> void:
 	var p0 := to_world(a["p"] + n * hull.L * 0.004)
 	var col: Color = fac.get("shield") if fac.get("shield") is Color else (fac["engine"] as Color)
 	col = col.lerp(Color.WHITE, 0.45)
-	var wt := dir_world(tng).normalized()
-	var wn := dir_world(n).normalized()
-	var step: float = hull.L * 0.012
-	var p := p0
-	for j in 5:
-		var jag: Vector3 = (wt + wn * (fx.rng.randf() - 0.3) * 0.8).normalized()
-		fx.spark(p, fx.now + j * 0.02, 0.12 + 0.06 * fx.rng.randf(), faction, 4.0, 0.05, 0.05, jag * step * 6.0, 0.5, 0.0, 0.0, fx.SparkRole.SHIELD)
-		p += jag * step
+	_shed(fx, p0, dir_world(n + tng * 0.8).normalized(), hull.L * 0.06, 0.45, 10, col)
 	if not fx.reduce_flashing:
 		fx.light(p0, fx.now, 0.12, 0.9, col, 1)
 	_wlog(["gen_arc", 1, fx.now])
@@ -4173,9 +4136,7 @@ func _stern_sparks(fx) -> void:
 		var nz: Dictionary = hull.nozzles[ni]
 		var p := to_world(nz["p"])
 		var d := dir_world(nz.get("d", Vector3(-1, 0, 0))).normalized()
-		for j in 3:
-			fx.spark(p, fx.now + fx.rng.randf() * 0.1, 0.16 + 0.1 * fx.rng.randf(), faction, 3.0, 0.05, 0.07,
-				fx.rcone(d, 0.7) * float(nz["r"]) * (6.0 + 4.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
+		_shed(fx, p, d, float(nz["r"]) * 3.5, 0.5, 15, eng_spark_tint)
 
 
 # The knocked-out slots as shown, the turrets jammed for them and the slots whose fixed mount smokes (for the checks).
@@ -4297,9 +4258,7 @@ func _wound_step(fx) -> void:
 		var sc := Color(0.75, 0.85, 1.0)
 		if wounds_v2 and faction == "eclipse":
 			sc = (fac["damage_glow"] as Color).lerp(Color.WHITE, 0.4)   # issue 1741: Eclipse sparks in its own violet
-		for j in 4:
-			fx.spark(p, fx.now + fx.rng.randf() * 0.05, 0.2 + fx.rng.randf() * 0.15, faction, 4.0, 0.05, 0.08,
-				(fx.rdir() + Vector3.UP * 0.6).normalized() * hull.L * (0.08 + 0.06 * fx.rng.randf()), 2.0)
+		_shed(fx, p, Vector3.UP, hull.L * 0.065, 0.5, 20)
 		if not fx.reduce_flashing:
 			fx.light(p, fx.now, 0.15, 1.5, sc, 1)
 		_wlog(["spark", k, fx.now])
@@ -4484,11 +4443,8 @@ func tick_flare(fx, kind: String) -> void:
 	if kind == "tidal" and faction not in ["chorus", "glasswrights"]:
 		var wp := to_world(h["p"])
 		var k := scale_k()
-		var T: float = fx.now
 		var tint: Color = fac.damage_glow if faction == "eclipse" else Color(0.7, 0.8, 1.0)
-		for i in 20:
-			fx.spark(wp + fx.rdir() * 3.0 * k, T + fx.rng.randf() * 0.3, 0.5, faction, 4.0, 0.15, 0.1, fx.rdir() * 6.0, 0.5,
-				0.0, 0.0, fx.SparkRole.HULL, tint)
+		_shed(fx, wp, dir_world(h["n"]), 4.5 * k * fx.unit, 1.0, 100, tint)
 
 
 # A mark's geometry follows the section's actual damage, including repairs.
