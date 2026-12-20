@@ -860,7 +860,8 @@ static func pop_plate(fx, s, plate: Dictionary, skins: Array) -> MeshInstance3D:
 	var source: Material = skins[0].get_meta("fx_hull_source", null) if not skins.is_empty() else null
 	var maps: Array = FRAGMENTS.finish_maps(source) if source is BaseMaterial3D else [null, null, null]
 	node.set_surface_override_material(skins.size(), plate_for(fx, maps, faction, [], inner, true))
-	light_plate(node, faction, load("res://fx/fx_death.gd")._source_rim_layer(s))
+	# Like broken wrecks, torn plates keep the front fill without either ship rim light.
+	light_plate(node, faction, 0)
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy":
 		return node
 	node.set_instance_shader_parameter(&"rim_col", Vector3.ZERO)

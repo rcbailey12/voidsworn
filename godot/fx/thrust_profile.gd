@@ -13,7 +13,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 # ign:    the ignition beat against Stage 1's (spool-up lag before the hull breaks inertia)
 # size:   jet size against Stage 1's; life: how long it lasts against Stage 1's; spread: how far a puff spreads
 # speed:  how fast the gas leaves the nozzle against Stage 1's
-# sparks: bright grit thrown with each puff (Hullbreakers' overburn)
+# sparks: legacy field kept at zero for all authored jets
 # jitter: how rough the puffs are (size and timing scatter)
 # drive_pulse: a slow glow swell on the main drive while it burns (Sunward radiators)
 
@@ -25,11 +25,11 @@ const TABLE := {
 	"sunward": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,
 		"speed": 1.15, "drive_pulse": 0.18},
 	# Meridian Directorate: crisp blue-white, computer-timed, tidy and short; no wasted rattle
-	"meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.6, "spread": 3.0,
+	"meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.95, "spread": 3.0,
 		"speed": 1.25},
-	# Ashfall Hullbreakers: a hot amber overburn kick off the line, rough punchy counter-blasts with sparks and grit
+	# Ashfall Hullbreakers: a hot amber overburn kick off the line, rough punchy counter-blasts
 	"hullbreakers": {"style": "gas", "tint": Color(1.0, 0.62, 0.32), "ign": 0.6, "size": 1.25, "life": 0.9, "spread": 7.0,
-		"speed": 1.35, "sparks": 3, "jitter": 0.35},
+		"speed": 1.35, "sparks": 0, "jitter": 0.35},
 	# The Glasswrights: hardly any gas; a prismatic light shimmer along the vanes as the hull trims
 	"glasswrights": {"style": "glint", "tint": Color(1.0, 0.86, 0.53), "ign": 0.9, "size": 0.9, "life": 1.4, "spread": 0.0,
 		"speed": 0.0},

@@ -305,8 +305,8 @@ func _read_plate(s, e: BREACH.Ent, row: Dictionary, tag: String) -> void:
 	check(_closed(mesh, q), tag + ": outer face, inner face and torn walls close into one solid")
 	var layers := STAGE_IN.visible_layers(node)
 	var rim := layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)
-	check(layers & LOOK.FRONT_LAYER != 0 and (rim == 0 if s.faction == "glasswrights" else rim != 0),
-		tag + ": it takes the front fill, and the hull's rim light unless it is glass")
+	check(layers & LOOK.FRONT_LAYER != 0 and rim == 0,
+		tag + ": it takes the front fill with neither rim light")
 	print("  %s: %d outer triangles, %d surfaces, %d vertices shared with the hull" % [tag, tris, last + 1, shared])
 
 
