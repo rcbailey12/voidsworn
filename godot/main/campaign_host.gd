@@ -17,7 +17,7 @@ const FactionIds := preload("res://rules/faction_ids.gd")   # R590: --bot-fac ta
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
 const STAY := {"closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
 	"fleetScreen": 1, "pickFaction": 1, "pickAdmiral": 1, "optAlt": 1, "optCmd": 1, "optHeat": 1, "progTab": 1, "buyVariant": 1}
-const WT := {"enterNode": 10, "prizeSet": 3, "prizeConfirm": 4, "prizeStep": 1, "salvageStep": 1, "rewardNext": 1, "takeSalvage": 1,
+const WT := {"enterNode": 10, "salvageStep": 1, "rewardNext": 1, "takeSalvage": 1,
 	"takeBoon": 1, "takeMod": 1, "takeRelic": 1, "takePerk": 1, "eventChoice": 1, "pickAspect": 1, "closeModal": 1, "fleetFromModal": 1, "buyHull": 3, "buyMod": 3, "repair": 2, "repairAll": 3,
 	"upgradeMk": 3, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "leaveYard": 2, "equip": 4, "unequip": 1, "promote": 4, "backMap": 3, "backShipyard": 3, "fleetScreen": 1,
 	"newRunScreen": 2, "pickAdmiral": 2, "startRun": 3, "c3retreatNo": 1}
@@ -484,11 +484,11 @@ func _battle_line(a, res: String, r: Dictionary) -> Dictionary:
 
 # The default bot spends like a sensible player, so bot runs say something about balance: at a shipyard it repairs,
 # replaces and adds hulls, then upgrades, then fits modules; on the map it heads for a yard when the fleet is short
-# or the purse is full; it tows ships home and keeps captured prizes when there is room. "--bot-policy random" keeps
+# or the purse is full; it tows ships home. "--bot-policy random" keeps
 # the old G3 parity weights (every enabled button picked by weight).
 var policy := "smart"
 var yard_steps := 0
-var pressed := {}           # prize and salvage rows already set on the current screen (so a set row is not set again)
+var pressed := {}           # salvage rows already set on the current screen (so a set row is not set again)
 var last_kind := ""
 
 func _pick(on: Array, k: String, pref := ""):
@@ -582,21 +582,18 @@ func _smart(list: Array):
 				if r < ws[i]: return nodes[i]
 				r -= ws[i]
 			return nodes[nodes.size() - 1]
-	# prizes: keep a ship when there is room, else ransom it; salvage: tow a hull home when offered
 	var rows := {}
 	for x in on:
-		if x[0] == "prizeSet" or x[0] == "takeSalvage":
+		if x[0] == "takeSalvage":
 			var row := str(x[1]).get_slice(":", 0)
 			if not pressed.has(x[0] + row):
 				rows[x[0] + row] = rows.get(x[0] + row, []) + [x]
 	for key in rows:
-		for pref in [":tow", ":add", ":ransom", ":mod", ":cred"]:
+		for pref in [":tow", ":mod", ":cred"]:
 			for x in rows[key]:
 				if str(x[1]).ends_with(pref):
 					pressed[key] = true
 					return x
-	var cf = _pick(on, "prizeConfirm")
-	if cf != null: return cf
 	return _weighted(on)
 
 
@@ -618,7 +615,7 @@ func _weighted(on: Array):
 		ws.append(w)
 		tot += w
 	if tot == 0:
-		for p in ["closeModal", "leaveYard", "backMap", "backShipyard", "prizeConfirm", "c3retreatNo", "rewardNext", "c3continue"]:
+		for p in ["closeModal", "leaveYard", "backMap", "backShipyard", "c3retreatNo", "rewardNext", "c3continue"]:
 			for x in on:
 				if x[0] == p:
 					return x

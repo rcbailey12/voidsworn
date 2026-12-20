@@ -113,7 +113,7 @@ func _hunter(c: Campaign, ui: UI) -> void:
 
 func _selection(c: Campaign, ui: UI) -> void:
 	var expected := {"sunward": ["After moving 2 or more hexes", "flank guns deal 45% more damage", "Brace covers one adjacent ally facing the same way"], "meridian": ["sync", "back away", "Lose the command ship"],
-		"hullbreakers": ["Boarding crews", "rocket pods", "cannot field lance"], "chorus": ["each round", "ship kills", "no shields"],
+		"hullbreakers": ["Heavy rams", "Rocket salvos", "No lances"], "chorus": ["each round", "ship kills", "no shields"],
 		"glasswrights": ["Shields refill", "after firing", "cannot Brace"], "eclipse": ["reassembles next round", "Fold drives", "no shields"]}
 	for fac in c.RUN_FACTIONS:
 		c.picked_faction = fac; c.picked_admiral = "anuket" if fac == "eclipse" else ""
@@ -148,7 +148,7 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 	panel.free()
 	c.act("repairAll")
 	_check(c.RUN["credits"] == 993, "the displayed repair bill is the price paid")
-	# Restrict the name pool to exercise the actual shop, event and prize messages without relying on a name draw.
+	# Restrict the name pool to exercise the actual shop and event messages without relying on a name draw.
 	var names: Array = c.FNAMES["eclipse"]; var more: Array = c.MORE_SHIP_NAMES["eclipse"]
 	c.FNAMES["eclipse"] = ["The Unbroken"]; c.MORE_SHIP_NAMES["eclipse"] = []
 	for s in c.RUN["fleet"]: s["name"] = "Ship " + str(s["uid"])
@@ -159,10 +159,6 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 	_check(lines.any(func(l): return l.begins_with("The Unbroken joins the fleet under ")), "an event ship joins with one article")
 	c.RUN["fleet"].pop_back()
 	c.FNAMES["eclipse"] = names; c.MORE_SHIP_NAMES["eclipse"] = more
-	c.RUN["reward"] = {"kind": "elite", "prizes": [{"tpl": "d_scythe", "name": "The Unbroken", "cp": 1, "hpf": 1}], "prizeSel": ["add"], "wrecks": [], "stage": "prize", "modOffer": null}
-	c.W["rw"] = {"k": "mod"}
-	c.ACT_prizeConfirm()
-	_check("The Unbroken joins." in c.toasts, "a prize ship joins with one article")
 
 
 func _battle_tips(c: Campaign) -> void:

@@ -6,7 +6,7 @@
 extends SceneTree
 
 const Campaign = preload("res://campaign/campaign.gd")
-const NEXT := ["prizeConfirm", "prizeStep", "salvageStep", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk"]
+const NEXT := ["salvageStep", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk"]
 var failures := 0
 
 func _check(ok: bool, message: String) -> void:

@@ -1,17 +1,16 @@
 extends SceneTree
 # Issues 1524 and 1461: one picture per close action, each a strip of four moments with its code name on it, in the real
-# battle scene: RAM-1524 (a player ship rams an enemy dead ahead), BRD-1524 (a player ship boards an enemy next to it) and
+# battle scene: RAM-1524 (a player ship rams an enemy dead ahead) and
 # CMD-1524 (the admiral's command, the camera on the flagship). Run it on the commit before the wiring and on the commit
 # after, with --arm before|after. The ram's moments are timed from the rules hit landing (the target's drawn hull drops);
-# the boarding's and the command's from the order. All waits are on the game clock, so a movie run (Godot's
-# --write-movie with --fixed-fps) records the same moments as a clip (RAM-FX, BRD-FX, CMD-FX at camera 170).
+# the command's from the order. All waits are on the game clock, so a movie run (Godot's
+# --write-movie with --fixed-fps) records the same moments as a clip (RAM-FX, CMD-FX at camera 170).
 # usage (needs a window): godot --path godot --script res://tools/probes/close_action_1524_shots.gd -- --scenario s1
-#   --out <folder> --arm before|after [--items RAM,BRD,CMD] [--cam 110] [--stage "PC, installed in game"]
+#   --out <folder> --arm before|after [--items RAM,CMD] [--cam 110] [--stage "PC, installed in game"]
 
 var b
 const ShipViewS := preload("res://render/ship_view.gd")
 const RAM_AT := [0.05, 0.3, 0.7, 1.4]    # seconds after the ram lands
-const BRD_AT := [0.3, 0.8, 1.6, 2.8]     # seconds after the boarding command
 const CMD_AT := [0.1, 0.4, 0.8, 1.4]     # seconds after the admiral's command
 var out := ""
 var stage := ""
@@ -142,28 +141,6 @@ func _ram() -> void:
 	await _save("RAM-1524", await _strip("RAM-1524", "ram lands", RAM_AT))
 
 
-func _board() -> void:
-	var R = b.api.R
-	var foe: Variant = _first_ship("enemy")
-	for me in R.alive("player"):
-		if R.jt(me.get("isSq")) or not R.jt(me.get("crewMax")) or me["activated"]: continue
-		for d in R.DIRS:
-			var q := int(me["q"]) + int(d[0]); var r := int(me["r"]) + int(d[1])
-			if not _free(q, r, [foe]): continue
-			foe["q"] = q; foe["r"] = r
-			b.select(me["id"], "pick")
-			_sync()
-			await _idle()
-			await _look(b._pos(foe["id"]).lerp(b._pos(me["id"]), 0.3))
-			var id: String = me["id"]
-			var tid: String = foe["id"]
-			if not b._cmd(func(): return b.api.board(id, tid)):
-				print("[close-action-shots] BRD: the rules refused the boarding"); return
-			await _save("BRD-1524", await _strip("BRD-1524", "boarding", BRD_AT))
-			return
-	print("[close-action-shots] BRD: no ship with boarders found")
-
-
 # the four moments, on the game clock from now
 func _strip(code: String, what: String, at: Array) -> Array:
 	var frames: Array = []
@@ -216,10 +193,9 @@ func _run() -> void:
 	await create_timer(2.5).timeout
 	await _idle()
 	b.tips_off = true
-	for it in _arg("items", "RAM,BRD,CMD").split(","):
+	for it in _arg("items", "RAM,CMD").split(","):
 		match it:
 			"RAM": await _ram()
-			"BRD": await _board()
 			"CMD": await _cmd()
 		await _idle()
 		await create_timer(1.0).timeout

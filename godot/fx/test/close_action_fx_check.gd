@@ -2,8 +2,8 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1524 (fx/API.md section 11): the battle plays the approved close-action looks, not a generic pop. A rules "ram"
 # event calls volley(unit, "torp", target, {weapon_id: "ram"}) (the crumple on the target, a smaller one on the rammer,
-# the biggest shove and the zoom punch); a "board" event calls board(unit, target, result) (pried hatch, venting, inside
-# light, then a dark gash); a "command" event calls command(ship, id), on the unit it names or, for the player's command
+# the biggest shove and the zoom punch). A "command" event calls command(ship, id), on the unit it names or,
+# for the player's command
 # (no unit), on that side's living flagship. The fallback pop plays only when the fx layer drew nothing. Headless.
 #   godot --headless --path godot --script res://fx/test/close_action_fx_check.gd
 const FX := preload("res://fx/fx.gd")
@@ -42,10 +42,6 @@ class RecFX extends "res://fx/fx.gd":
 	func volley(a: String, kind: String, t: String, opts := {}) -> Dictionary:
 		var r: Dictionary = super.volley(a, kind, t, opts)
 		calls.append(["volley", a, kind, t, str(opts.get("weapon_id", "")), (r.get("impacts", []) as Array).size()])
-		return r
-	func board(a: String, t: String, res := "", pace := 1.0) -> float:
-		var r: float = super.board(a, t, res, pace)
-		calls.append(["board", a, t, res, r])
 		return r
 	func command(id: String, cmd := "") -> void:
 		calls.append(["command", id, cmd])
@@ -120,32 +116,6 @@ func _run() -> void:
 		_check(int(v[0][5]) > 0, "the ram volley drew its impact (%d)" % int(v[0][5]))
 	_check(_named(fx, "pop").is_empty(), "no generic pop when the ram look played")
 	_check(is_equal_approx(float(battle.disp["b"]["hp"]), 31.0) and is_equal_approx(float(battle.disp["a"]["hp"]), 37.0), "the ram still takes its damage and recoil off the drawn hulls")
-	fx.calls.clear()
-
-	print("-- board")
-	await battle._play_event({"t": "board", "unit": "a", "target": "b", "result": "fight", "kill": 2, "loss": 1})
-	var b := _named(fx, "board")
-	_check(b.size() == 1, "a boarding makes one board call (%d)" % b.size())
-	if b.size() == 1:
-		_check(b[0][1] == "a" and b[0][2] == "b" and b[0][3] == "fight", "board(a, b, result) (%s)" % str(b[0]))
-		_check(float(b[0][4]) > 0.0, "the breach played (%.2f s)" % float(b[0][4]))
-	_check(_named(fx, "pop").is_empty(), "no generic pop when the breach played")
-	# issue 1547 (Artoo, PR 1549): the boarding lines end with the battle's hold, at normal and fast pace
-	for pace in [1.0, 0.25]:
-		fx.board_lines_s = 0.0
-		fx.board("a", "b", "fight", pace)
-		var want: float = fx.board_hold_ms() / 1000.0 * pace
-		_check(fx.board_lines_s > 0.0 and fx.board_lines_s <= want + 0.001, "the boarding lines end with the hold at pace %.2f (%.2f s, hold %.2f s)" % [pace, fx.board_lines_s, want])
-	# Sol review: each hatch mark keeps the width it was made with (Ent.hatch_k), not a shared value read on regrade
-	var hk := -1.0
-	for m in (fx.ships["b"] as Object).get("_marks"):
-		if m.look == "board":
-			hk = m.hatch_k
-	_check(is_equal_approx(hk, float(fx.BOARD["hatch"])), "the boarding hatch mark carries its own width (%.1f)" % hk)
-	fx.calls.clear()
-	# no boarding point to draw at (an unknown target): the pop stands in
-	await battle._play_event({"t": "board", "unit": "a", "target": "nobody", "result": "fight", "kill": 0, "loss": 0})
-	_check(_named(fx, "pop").size() == 1, "the generic pop stands in when the fx layer drew no breach")
 	fx.calls.clear()
 
 	print("-- command")

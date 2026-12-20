@@ -89,16 +89,11 @@ func _run() -> void:
 	var dk := await _kill("sunward", "Cruiser", 1.0, "dark", 8.0)
 	check(_has(dk["beats"], "burnout") and _has(dk["beats"], "corridors") and _count(dk["beats"], "beacon") >= 4, "dark: corridor lights stutter out and the beacon blinks (%d)" % _count(dk["beats"], "beacon"))
 	check(dk["hulk"], "dark: a cold hulk")
-	var bd := await _kill("meridian", "Cruiser", 1.0, "board", 4.0)
-	check(bd["hulk"] and _has(bd["beats"], "board") and _count(bd["beats"], "airlock") >= 2, "board: a dark hulk venting through its airlocks (%d)" % _count(bd["beats"], "airlock"))
-	check(not _has(bd["beats"], "blackout"), "board: no breaking blast beats")
 	# Chorus (Codex on PR 1666): a ram or the star's pull adds its cue to the rupture; a scuttle leaves a dead hulk
 	var cr := await _kill("chorus", "Cruiser", 1.0, "ram", 4.0, true)
 	check(_has(cr["beats"], "ram"), "chorus ram: the crush cue on the rupture (%s)" % str(cr["beats"]))
 	var ct := await _kill("chorus", "Cruiser", 1.0, "tidal", 3.0, false, Vector3(200, 0, 0))
 	check(_has(ct["beats"], "tidal"), "chorus tidal: the sunward flare on the rupture (%s)" % str(ct["beats"]))
-	var cb := await _kill("chorus", "Cruiser", 1.0, "board", 4.0)
-	check(cb["hulk"] and _has(cb["beats"], "board"), "chorus board: a dead hulk venting, no rupture (%s)" % str(cb["beats"]))
 	# the rammer's own recoil death puts the crush at its prow
 	var rp := await _kill("meridian", "Cruiser", 1.0, "ram", 2.0, true, Vector3.INF, "k", false, false, -1, true)
 	check(_has(rp["beats"], "ram_prow"), "ram recoil: the rammer's crush is at its prow (%s)" % str(rp["beats"]))
@@ -174,24 +169,17 @@ func _run() -> void:
 		{"t": "hit", "unit": "x", "target": "y"}, {"t": "death", "unit": "b", "cause": "big", "by": "a"},
 		{"t": "death", "unit": "a", "cause": "big", "by": "b"}])
 	check(vc.get("b", "") == "ram" and vc.get("a", "") == "ram_prow", "battle: a Rolling Fire shot set off by a ram kill keeps both ram deaths (%s)" % str(vc))
-	vc = B.view_causes([{"t": "board", "unit": "f", "target": "g", "result": "scuttle"}, {"t": "wing", "unit": "w1", "parent": "c"},
-		{"t": "wreck", "unit": "g"}, {"t": "death", "unit": "g", "cause": "dark", "by": "f"}])
-	check(vc.get("g", "") == "board", "battle: a Brood Tithe wing set off by a scuttle keeps the boarding death (%s)" % str(vc))
 	vc = B.view_causes([{"t": "ram", "unit": "c", "target": "d"}, {"t": "fire", "unit": "d", "target": "c", "weapon": 0},
 		{"t": "death", "unit": "c", "cause": "big", "by": "d"}])
 	check(vc.is_empty(), "battle: a rammed ship's own later shot that kills the rammer is a weapon death (%s)" % str(vc))
 	vc = B.view_causes([{"t": "ram", "unit": "c", "target": "d"}, {"t": "activation", "unit": "e", "side": "enemy"},
 		{"t": "death", "unit": "c", "cause": "big", "by": "c"}])
 	check(vc.is_empty(), "battle: a new activation ends the ram marks (%s)" % str(vc))
-	vc = B.view_causes([{"t": "board", "unit": "f", "target": "g", "result": "scuttle"}, {"t": "death", "unit": "g", "cause": "dark"},
-		{"t": "board", "unit": "f", "target": "h", "result": "raid"}, {"t": "death", "unit": "h", "cause": "dark"}])
-	check(vc.get("g", "") == "board" and not vc.has("h"), "battle: a scuttle plays the boarding death, a raid marks nothing (%s)" % str(vc))
 	var bt = B.new()
-	bt._view_cause = {"b": "ram", "g": "board", "a": "ram_prow"}
+	bt._view_cause = {"b": "ram", "a": "ram_prow"}
 	check(bt.view_cause("big", "a") == "ram", "battle: the rammer's mark plays the ram look too")
 	check(bt.view_cause("big", "b") == "ram", "battle: view_cause plays the ram look")
 	check(bt.view_cause("big", "b") == "big", "battle: the ram mark is used once")
-	check(bt.view_cause("flay", "g") == "flay", "battle: a boarding mark only turns a dark kill into the boarding death")
 	check(bt.view_cause("flay", "x") == "flay", "battle: any other kill keeps the rules' cause")
 	bt.free()
 	await _debris_check()

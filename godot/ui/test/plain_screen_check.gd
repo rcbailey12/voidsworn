@@ -271,29 +271,11 @@ func _screens() -> void:
 				break
 		await shot("06_tooltip")
 
-	c.RUN["reward"] = {"stage": "prize", "kind": "battle", "prizes": [{"tpl": "penitent", "cp": 3, "hpf": 0.6, "name": "Directorate Picket"}]}
-	c.ACT_prizeStep()
+	c.RUN["reward"] = {"stage": "victory", "kind": "battle", "wrecks": [], "rw": {"k": "cred"}}
+	c.resumeReward()
 	await settle()
 	inspect(ui.modal_box, tag)
-	await shot("07_prizes")
-	await click(ui.modal_box, "Ransom details")
-	check(words(ui.modal_box).contains("Owners pay less"), tag + " ransom detail is reachable")
-	var confirm := Focus.find_focus_key(ui.modal_box, "action:prizeConfirm|")
-	check(confirm != null and root.get_visible_rect().encloses(confirm.get_global_rect()), tag + " prize Confirm stays within the window")
-	var ransom := Focus.find_focus_key(ui.modal_box, "action:prizeSet|0:ransom")
-	check(ransom != null, tag + " Ransom is a keyboard choice")
-	if ransom != null:
-		ransom.grab_focus()
-		await key(KEY_ENTER)
-		await settle()
-		var before: float = c.RUN["credits"]
-		var quote: float = c.modal_d["data"]["rows"][0]["o"]["ransom"]
-		confirm = Focus.find_focus_key(ui.modal_box, "action:prizeConfirm|")
-		if confirm != null:
-			c.W["rw"] = {}
-			confirm.pressed.emit()
-			confirm.pressed.emit()
-			check(c.RUN["credits"] == before + quote, tag + " one Confirm pays the one quoted ransom")
+	await shot("07_victory")
 	c.modal_d = null
 	c.RUN["reward"] = null
 	c.RUN["sector"] = 2

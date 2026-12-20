@@ -1,5 +1,5 @@
 {
-  "sha256": "e289aec4f45054acbcf4f2e8205dc18d126fbb2c6bb734807feceb567f5873c1",
+  "sha256": "c2e2b24e9bb334b553f26003d5164a2a6d797ea3e7abe5a44799666307677f76",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -62,7 +62,6 @@
       "torp": "torp",
       "sq": "sq",
       "ram": "ram",
-      "board": "board",
       "battery": "battery",
       "evasive": "evaded"
     },
@@ -90,12 +89,12 @@
       ["move","Shields and hull","Cyan arcs are shields that recharge each round and protect each facing by coverage. The amber bar is hull damage that lasts until you pay for repairs."],
       ["threat","Threat map","Press R for the threat map. Darker hexes mark heavier incoming enemy fire next turn."],
       ["reinforce_warn","More ships are coming","Enemy reinforcements arrive at the map edge and act in normal turn order. A banner names each incoming hull and flashes its entry point."],
-      ["close","Close action","Press X to ram an enemy straight ahead, or G to board an adjacent hull. Win a boarding action and that ship fights for you."],
+      ["close","Ram","Press X to ram an enemy straight ahead. A longer run hits harder, but your prow takes recoil."],
       ["resolve","Admiral's Command","Your admiral's Command is ready: hover it to see what it does now and what waiting adds. It works once per battle, and you press it twice to give the order."],
       ["objective","Objectives","The top bar shows this battle's goal. Completing a non-rout objective wins immediately even with enemy ships still alive."],
       ["c_map","The sector map","Pick a connected stop and push toward the sector command fleet at the jump gate. Choose between battles, events, rest stops, and shipyards along the way."],
       ["c_clock","The Hunter clock","The top clock fills as you fight and make loud choices. When it fills, the sector hunter strikes and later battles tighten."],
-      ["c_reward","Rewards","Victories pay credits and salvage you can fit at a shipyard, and sometimes offer a captured enemy hull. Full fleets scrap extra prizes for credits on the spot."],
+      ["c_reward","Rewards","Pick a wreck for scrap or a refit. Hullbreakers can also tow small hulls when the fleet has room."],
       ["c_shipyard","Repair and refit","Spend credits here to repair hulls, swap weapons and refits, or buy new ships. After each boss fight, regroup here before jumping to the next sector."],
       ["c_loss","The next run","Losing a run is part of the climb. Renown, core progress, and admiral XP carry forward while your ships and credits reset."],
       ["c_tree","Your admiral's skill tree","Spend XP on your admiral's skill tree between runs. Adding Threat makes runs harder while paying +2 admiral XP and +1 faction XP per level."]
@@ -114,7 +113,7 @@
       "h_hatch": [{"hangar":1,"spareWings":0},{"hangar":1,"spareWings":1},{"hangar":1,"spareWings":2},{"hangar":1,"spareWings":0}],
       "h_wings": [{"sqPct":"#d:3fd0000000000000"},{"sqPct":"#d:3fd8000000000000"},{"sqPct":"#d:3fe0000000000000"},{"sqPct":"#d:3fd0000000000000"}],
       "h_chitin": [{"sqHp":"#d:3fd3333333333333"},{"sqHp":"#d:3fdccccccccccccc"},{"sqHp":"#d:3fe3333333333333"},{"sqHp":"#d:3fd3333333333333"}],
-      "h_board": [{"boardPct":"#d:3fd0000000000000","boardSabotage":1},{"boardPct":"#d:3fd8000000000000","boardSabotage":1},{"boardPct":"#d:3fe0000000000000","boardSabotage":1},{"boardPct":"#d:3fd0000000000000","boardSabotage":1}],
+      "h_carapace": [{"hpPct":"#d:3fb47ae147ae147b"},{"hpPct":"#d:3fbeb851eb851eb8"},{"hpPct":"#d:3fc47ae147ae147b"},{"hpPct":"#d:3fb47ae147ae147b"}],
       "h_feast": [{"feast":"#d:3fa999999999999a"},{"feast":"#d:3fb3333333333334"},{"feast":"#d:3fb999999999999a"},{"feast":"#d:3fa999999999999a"}],
       "a_lance": [{"lancePct":"#d:3fd6666666666666"},{"lancePct":"#d:3fe0cccccccccccc"},{"lancePct":"#d:3fe6666666666666"},{"lancePct":"#d:3fd6666666666666"}],
       "a_aim": [{"aim":5},{"aim":8},{"aim":10},{"aim":5}],
@@ -163,7 +162,7 @@
       "h_hatch": ["Launch ships field an extra wing.","Launch ships field an extra wing and carry 1 more spare wing.","Launch ships field an extra wing and carry 2 more spare wings.","Launch ships field an extra wing."],
       "h_wings": ["Squadrons deal +25% damage.","Squadrons deal +38% damage.","Squadrons deal +50% damage.","Squadrons deal +25% damage."],
       "h_chitin": ["Squadrons have +30% hull.","Squadrons have +45% hull.","Squadrons have +60% hull.","Squadrons have +30% hull."],
-      "h_board": ["Boarding parties fight as 25% more crew, and a boarding that does not take the ship always sabotages a system.","Boarding parties fight as 38% more crew, and a boarding that does not take the ship always sabotages a system.","Boarding parties fight as 50% more crew, and a boarding that does not take the ship always sabotages a system.","Boarding parties fight as 25% more crew, and a boarding that does not take the ship always sabotages a system."],
+      "h_carapace": ["+8% maximum hull.","+12% maximum hull.","+16% maximum hull.","+8% maximum hull."],
       "h_feast": ["When your squadron destroys a target, its carrier gains a spare wing and repairs 5% hull.","When your squadron destroys a target, its carrier gains a spare wing and repairs 8% hull.","When your squadron destroys a target, its carrier gains a spare wing and repairs 10% hull.","When your squadron destroys a target, its carrier gains a spare wing and repairs 5% hull."],
       "a_lance": ["Lances deal +35% damage.","Lances deal +52% damage.","Lances deal +70% damage.","Lances deal +35% damage."],
       "a_aim": ["+5 aim for every weapon.","+8 aim for every weapon.","+10 aim for every weapon.","+5 aim for every weapon."],

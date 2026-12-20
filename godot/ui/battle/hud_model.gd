@@ -63,18 +63,6 @@ static func fold_note(shot: Dictionary) -> String:
 	return FOLD_NOTE + (". Spread Pattern can still splash." if shot.get("spread", false) else "")
 
 
-# Issue 1446 (R246): the sides the rules have routed this ship's shield power to (a side that was struck since its own
-# turn began, while the pool holds). A routed side covers 0.20 more of each hit (SHIELD_ROUTE_BOOST), and hits there drain the pool 30%
-# faster. Quad order prow, starboard, rear, port.
-static func routed_sides(u: Dictionary) -> Array:
-	var out: Array = []
-	var r = u.get("route")
-	if not (r is Array) or float(u.get("shMax", 0) if u.get("shMax") != null else 0) <= 0.0 or float(u.get("shp", 0) if u.get("shp") != null else 0) < 1.0:
-		return out
-	for i in mini((r as Array).size(), 4):
-		if r[i] != null and float(r[i]) > 0.0:
-			out.append(i)
-	return out
 
 
 static func section_damage_summary(parts: Array[Dictionary]) -> String:
@@ -307,7 +295,6 @@ static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Diction
 		"sections": parts,
 		"damage_summary": section_damage_summary(parts),
 		"defenses": defenses.text,
-		"routed": routed_sides(u),
 		"hull_regen": int(rc["hull_regen"]),
 		"reassembly": bool(rc["reassembly"]),
 		"regen_tag": str(rc["tag"]),
@@ -446,11 +433,9 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 	var shields := int(round(es))
 	var hull := int(round(eh))
 	var total := shields + hull
-	# issue 1446: the side this volley strikes (the best gun's), and whether the rules have routed power to it
 	var quad := int(volley[best_index].get("quad", -1)) if best_index >= 0 and volley.has(best_index) else -1
 	if quad < 0:
 		quad = int(R.shieldQuad(foe, gsrc))
-	var routed := routed_sides(tu)
 	var line := ""
 	var los_blocked := false
 	var los_text := ""
@@ -483,7 +468,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		"fire": fire, "can_call": not fire.is_empty() and not bool(aim["burning"]),
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
-		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": aim["called"],
+		"quad": quad, "called": aim["called"],
 		"hull_regen": int(rc["hull_regen"]), "reassembly": bool(rc["reassembly"]),
 		"regen_tag": str(rc["tag"]), "regen_tip": str(rc["tip"]),
 		"returns": returns_fire(R, foe, ru, shot, tu)}

@@ -111,7 +111,7 @@ func _run() -> void:
 	if campaign.B == null: _fail("no battle started: page " + str(campaign.page.get("kind"))); return
 	campaign.act("battle", "win")
 	if grown.get("regrown"): _fail("the regrown mark survived a battle"); return
-	if campaign.sellValue(grown) != minf(float(grown["corePaid"]), campaign.prizeScrap(grown["tpl"])): _fail("after a battle the ship sells for " + str(campaign.sellValue(grown))); return   # issue 1384: at most its regrow cost
+	if campaign.sellValue(grown) != minf(float(grown["corePaid"]), campaign.shipScrapValue(grown["tpl"])): _fail("after a battle the ship sells for " + str(campaign.sellValue(grown))); return   # issue 1384: at most its regrow cost
 	print("PASS: after one battle it decommissions for ", campaign.sellValue(grown))
 
 	# 3. Chorus: decommission pays biomass, not credits
@@ -119,7 +119,7 @@ func _run() -> void:
 	campaign.RUN["bio"] = 100.0; campaign.RUN["credits"] = 50.0
 	_yard(1)
 	var ship = campaign.RUN["fleet"][campaign.RUN["fleet"].size() - 1]
-	var v = campaign.prizeScrap(ship["tpl"])
+	var v = campaign.shipScrapValue(ship["tpl"])
 	campaign.act("sellShip", ship["uid"])
 	if not await _page("shipyard", "B1290_chorus_decommission", str(int(v)) + " biomass"): return
 	campaign.act("sellConfirm", ship["uid"])

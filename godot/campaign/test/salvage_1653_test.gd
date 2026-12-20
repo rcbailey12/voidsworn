@@ -7,7 +7,7 @@ const CampaignScript = preload("res://campaign/campaign.gd")
 var C
 var fails := 0
 const NEW_RELICS = ["gunnery", "afterburn", "flankmark", "spotter", "lastlight", "coolant", "spare", "ledger2", "ram", "mirror", "beacon", "quiet"]
-const NEW_MODS = ["locker", "chaser", "spill", "relay"]
+const NEW_MODS = ["impact_bracing", "chaser", "spill", "relay"]
 
 func check(value, message: String) -> void:
 	if not value: fails += 1; printerr("FAIL: " + message)
@@ -36,10 +36,10 @@ func _initialize() -> void:
 		check(str(C.RELICS[r].get("n", "")) != "" and str(C.RELICS[r].get("d", "")) != "" and str(C.RELICS[r].get("fl", "")) != "", "relic %s has name, text and flavour" % r)
 		check(C.relicText(r).contains("\n"), "relic %s card shows its flavour line" % r)
 	for m in NEW_MODS:
-		check(C.MODULES.has(m) and C.MOD_NEED.has(m), "refit %s has data and a fit rule" % m)
+		check(C.MODULES.has(m) and (C.MOD_NEED.has(m) or m == "impact_bracing"), "refit %s has data and a fit rule" % m)
 
 	# refit gates, over every hull in the game
-	var relay_n := 0; var spill_n := 0; var chaser_n := 0; var locker_n := 0
+	var relay_n := 0; var spill_n := 0; var chaser_n := 0; var bracing_n := 0
 	for tpl in C.HULLS:
 		var t = C.HULLS[tpl]
 		if int(C.z0(t.get("slots"))) <= 0: continue
@@ -51,8 +51,8 @@ func _initialize() -> void:
 			spill_n += 1; check(fac != "chorus" and fac != "eclipse", "spill never fits a shieldless Chorus or Eclipse hull (%s)" % tpl)
 			check(float(C.z0(t.get("sh"))) > 0, "spill only on shielded hulls (%s)" % tpl)
 		if C.canFitModule(s, "chaser"): chaser_n += 1
-		if C.canFitModule(s, "locker"): locker_n += 1
-	check(relay_n > 0 and spill_n > 0 and chaser_n > 0 and locker_n > 0, "each refit fits some hull: relay %d, spill %d, chaser %d, locker %d" % [relay_n, spill_n, chaser_n, locker_n])
+		if C.canFitModule(s, "impact_bracing"): bracing_n += 1
+	check(relay_n > 0 and spill_n > 0 and chaser_n > 0 and bracing_n > 0, "each refit fits some hull: relay %d, spill %d, chaser %d, bracing %d" % [relay_n, spill_n, chaser_n, bracing_n])
 
 	# relic offer gates
 	start("glasswrights")

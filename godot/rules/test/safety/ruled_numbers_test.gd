@@ -16,12 +16,10 @@ const PICKS := [
 	["R93 Thale shield bonus", "ADMIRALS/thale/fx/shPct", 0.10],
 	["R93 Ashgrove squadron hull bonus", "ADMIRALS/ashgrove/fx/sqHp", 0.25],
 	["R93 shared Iron Command base", "CMD_POW/iron/0", 0.40],
-	["R63 Daybreak speed", "HULLS/ascendant/sp", 2],
+	["R63 Daybreak speed", "HULLS/ascendant/sp", 3],
 	["R78 Cinder yards first run", "CINDER_FIRST_RUN", 3],
 	["R246 tuning shield pool multiplier", "SHIELD_POOL_MULT", 2],
 	["R246 tuning shield regeneration multiplier", "SHIELD_REGEN_MULT", 1.25],
-	["R246 tuning shield routing loss", "SHIELD_ROUTE_LOSS", 0.30],
-	["R246 tuning shield routing boost", "SHIELD_ROUTE_BOOST", 0.20],
 	["R246 tuning maximum shield coverage", "SHIELD_COV_MAX", 0.95],
 ]
 

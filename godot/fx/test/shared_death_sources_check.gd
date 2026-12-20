@@ -12,7 +12,7 @@ const WATCH := {
 	"fx/fx_death.gd": ["_core_flash_inner", "_blast_inner", "_split_vent", "_vent_split_face", "gas_puff",
 		"_wing_death", "_wing_flash", "_section_cooldown", "station_fall", "_spawn_ship_debris", "_debris_rim",
 		"_big_core", "_core_gas_veil", "_smoke_clump", "_drum_pop_inner", "_hulk", "_throw_frags"],
-	"fx/fx_death_beats.gd": ["_wisp", "debris", "_ram", "_tether", "corkscrew", "_mini_pop", "_afterlife", "roll_end", "_airlock"],
+	"fx/fx_death_beats.gd": ["_wisp", "debris", "_ram", "_tether", "corkscrew", "_mini_pop", "_afterlife", "roll_end"],
 	"fx/layers/core.gd": ["hit_body", "death_body"],
 	"fx/layers/impact.gd": ["ordnance_smoke"],
 	"fx/layers/debris.gd": ["death_cloud", "dress_plate", "death_fragment", "shed"],

@@ -32,7 +32,7 @@ func _carry_fight(sector: int, column: int, kind: String) -> void:
 		run.stats.elites += 1
 	elif kind == "boss":
 		run.stats.bosses += 1
-	# The reference carry banks a clean win, before node rewards and without a debris or prize screen.
+	# The reference carry banks a clean win, before node rewards and without a salvage screen.
 	var effects := campaign.runFx()
 	var multiplier := 3.0 if kind == "boss" else (1.6 if kind == "elite" else 1.0)
 	var credits := JSM.jsround((25 + 12 * sector + 3 * column) * multiplier * (1.0 + effects.get("credPct", 0.0)))

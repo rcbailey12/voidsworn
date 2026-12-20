@@ -670,14 +670,13 @@ func _check_live() -> void:
 	await _wait_idle(b, 5000)
 	check(b._pinned_uid == foe_id and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
 		"live fire: a stale card press and reopening do not spend the aim")
-	# Inject only UI offers, never issue a ram or a boarding order.
+	# Inject only UI offers, never issue a ram.
 	var offers: Dictionary = b._ui(sid)
 	var saved := offers.duplicate()
 	offers.ram = {"target": foe_id}
-	offers.board = [{"target": foe_id}]
-	for special in ["ram", "board", "blink", "nova"]:
+	for special in ["ram", "blink", "nova"]:
 		b.mode = special
-		var verb: String = special.capitalize() if special in ["ram", "board"] else ""
+		var verb: String = special.capitalize() if special in ["ram"] else ""
 		check(b._click_verb(foe_id) == verb and b._click_verb(sid).is_empty(), special + " never offers an ordinary shot")
 	b.mode = ""
 	offers.clear()

@@ -616,8 +616,8 @@ func _audit_career() -> void:
 func _audit_shipyard() -> void:
 	for fac_cfg in [
 		{"fac": "sunward", "adm": "malek", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "cap": ["c_hulk"], "mods": ["prow", "crystal", "damcon"]},
-		{"fac": "meridian", "adm": "kassar", "hulls": ["h_dread", "h_battleship", "h_interdictor_e"], "cap": [], "mods": ["locker", "spill", "regen"]},
-		{"fac": "hullbreakers", "adm": "grax", "hulls": ["c_hulk", "c_barge"], "cap": [], "mods": ["prow", "locker"]},
+		{"fac": "meridian", "adm": "kassar", "hulls": ["h_dread", "h_battleship", "h_interdictor_e"], "cap": [], "mods": ["impact_bracing", "spill", "regen"]},
+		{"fac": "hullbreakers", "adm": "grax", "hulls": ["c_hulk", "c_barge"], "cap": [], "mods": ["prow", "impact_bracing"]},
 		{"fac": "chorus", "adm": "matriarch", "hulls": ["b_razor_e", "b_brood"], "cap": [], "mods": ["prow", "damcon"]},
 		{"fac": "eclipse", "adm": "vessane", "hulls": ["d_dread", "d_jackal_h"], "cap": [], "mods": ["prow", "crystal"]},
 	]:

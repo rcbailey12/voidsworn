@@ -207,7 +207,7 @@ func campaign_line() -> String:
 	return ""
 
 
-# "Title earned: Admiral Roderic Vex the Breacher (4 or more rams and boarding actions in the run)."
+# "Title earned: Admiral Roderic Vex the Breacher (4 or more rams in the run)."
 func earned_title_text(run: Dictionary) -> String:
 	var h: Array = career.P.get("history", [])
 	if h.is_empty():

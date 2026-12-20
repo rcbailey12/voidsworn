@@ -42,7 +42,7 @@ func _init() -> void:
 	_threats()
 	_planned_aim()
 	_breakthrough()
-	_board_activation()
+	_order_activation()
 	_reassembly_credit()
 	print("rules_2205: ", failures, " failures")
 	quit(0 if failures == 0 else 1)
@@ -104,7 +104,7 @@ func _offers() -> void:
 	c.RUN.patrons = ["iron", "storm"]
 	check(not c.boonOfferPool("iron").has("i_brace") and not c.boonOfferPool("iron").has("i_wall"), "W7 a Glasswright fleet cannot use Brace boons")
 	c.RUN.fleet.append(c.newShip("warden"))
-	check(c.boonOfferPool("iron").has("i_brace"), "W7 a captured ship can make a Brace offer useful")
+	check(c.boonOfferPool("iron").has("i_brace"), "W7 an allied ship can make a Brace offer useful")
 	c.RUN.fleet = [c.newShip("warden")]
 	var fit := true
 	for seed in range(24):
@@ -124,17 +124,13 @@ func _warlord() -> void:
 	at(p, 8, 8)
 	at(e[0], 9, 9)
 	at(e[1], 11, 8, 3)
-	p.crew = 100; p.crewMax = 100
-	e[0].crew = 100; e[1].crew = 100
 	var used := api.command()
-	var first := api_move_to(p, 9, 8) and api.board(p.id, e[0].id)
-	var blocked := r.boardTargets(p).is_empty()
-	var second := api_move_to(p, 10, 8) and not r.boardTargets(p).has(e[0]) and api.board(p.id, e[1].id)
-	var exhausted := r.boardTargets(p).is_empty()
+	var first := api_move_to(p, 9, 8)
+	var second := api_move_to(p, 10, 8)
 	r.B.round += 1
 	r.startSideTurn("player")
-	check(used and first and blocked and second and exhausted and not p.has("treeWarlord") and not p.has("warlordBoard"),
-		"W2 two moves, two distinct targets, then a clean next round")
+	check(used and first and second and not p.has("treeWarlord"),
+		"W2 two moves, then a clean next round")
 
 
 func _wall() -> void:
@@ -371,26 +367,21 @@ func _empty_rounds() -> void:
 		check(api.phase == "over" and api.battle_result() == want_result and bool(r.B.get("withdraw", false)) == (kind != "boss")
 			and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
 			"A permanently missing deployment settles cleanly as %s for %s" % [want_result, kind])
-	# Classic mode: a captured ship becoming the sole survivor must reset activated on the next round.
+	# Classic mode: an allied ship becoming the sole survivor must reset activated on the next round.
 	api.new_battle_scenario({"seed": 7, "fac": "meridian", "enemies": ["h_picket", "h_picket"], "fac_player": "sunward",
 		"fleet": ["warden"], "admiral": "vex", "lineage": {"id": "vex", "picks": [], "capstone": null},
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "undo": true, "alt": false})
 	r.B.terrain.clear()
-	var captor: Dictionary = r.caps("player")[0]
-	var prize: Dictionary = r.caps("enemy")[0]
-	captor.dead = true
-	captor.hp = 0
-	prize.side = "player"
-	prize.captured = true
-	prize.activated = true
-	prize.mp = 0
-	prize.turnsLeft = 0
+	var survivor: Dictionary = r.caps("player")[0]
+	survivor.activated = true
+	survivor.mp = 0
+	survivor.turnsLeft = 0
 	api.end_turn()
 	for i in 12:
 		if api.phase != "enemy": break
 		api.step()
-	check(api.phase == "player" and not prize.activated and api._pendingP().size() == 1 and api._pendingP()[0].id == prize.id,
-		"Classic mode resets a captured sole survivor's activation at the next round")
+	check(api.phase == "player" and not survivor.activated and api._pendingP().size() == 1 and api._pendingP()[0].id == survivor.id,
+		"Classic mode resets a sole survivor's activation at the next round")
 
 
 func _escapes() -> void:
@@ -531,7 +522,7 @@ func _breakthrough() -> void:
 			check(ship.get("exited") and r.end_cause == "breakthrough", action + " earns a surviving exit")
 
 
-func _board_activation() -> void:
+func _order_activation() -> void:
 	setup("vex", "sunward", ["warden", "warden"])
 	var fleet := r.caps("player")
 	var target: Dictionary = r.caps("enemy")[0]
@@ -539,10 +530,9 @@ func _board_activation() -> void:
 	at(fleet[1], 9, 8)
 	at(target, 10, 8, 3)
 	api.take_events()
-	var version := api.version
-	check(not api.board(fleet[0].id, target.id) and r.B.get("activeUnit") == null
-		and api.take_events().is_empty() and api.version == version, "Rejected boarding claims no activation")
-	check(api.board(fleet[1].id, target.id), "A different ship can immediately board")
+	check(not api.ram("missing") and r.B.get("activeUnit") == null
+		and api.take_events().is_empty(), "Rejected ram claims no activation")
+	check(api.order(fleet[1].id, "brace"), "A different ship can immediately brace")
 
 
 func _reassembly_credit() -> void:

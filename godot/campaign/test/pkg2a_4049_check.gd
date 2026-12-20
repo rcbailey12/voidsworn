@@ -282,17 +282,14 @@ func _test_boon_and_salvage() -> void:
 	var credits := float(c.RUN["credits"])
 	c.act("boonDecline")
 	check(float(c.RUN["credits"]) == credits and c.modal_d != null and c.modal_d["kind"] == "boon", "item 3: the retired decline action pays nothing and closes nothing")
-	# cash-only wrecks: the best scrap is collected into the victory receipt, no salvage stage
 	var s := _fresh(1402)
 	s.newRun("vex", "sunward")
 	s.mapScreen()
 	var before := float(s.RUN["credits"])
 	_victory(s, [{"name": "Meridian picket", "tpl": _directorate(s, "Frigate"), "fac": "meridian", "cp": 1, "cause": "melt", "by": "test"}])
 	var rw = s.RUN.get("reward")
-	var line := str(rw["victory"].get("salvage", "")) if rw is Dictionary and rw.get("victory") is Dictionary else ""
-	check(rw is Dictionary and rw.get("stage") != "salvage" and s.W.get("wrecks", []).is_empty() and line.begins_with("Salvage: the Meridian picket"),
-		"item 3: a scrap-only wreck is collected into the receipt (%s)" % line)
-	check(float(s.RUN["credits"]) > before, "item 3: the collected scrap reaches the purse")
+	check(rw.stage == "salvage" and s.W.wrecks[0].yield.mod != null, "melted wreck offers a refit")
+	check(float(s.RUN.credits) > before, "ordinary rewards precede salvage")
 	check(s.salvageIsCashOnly([{"yield": {"cred": 10}}]) and not s.salvageIsCashOnly([{"yield": {"cred": 10, "mod": "prow"}}])
 		and not s.salvageIsCashOnly([{"yield": {"cred": 10, "tow": true}}]) and not s.salvageIsCashOnly([]), "item 3: only cash or biomass yields count as cash-only")
 	# a wreck with a refit keeps the whole salvage choice
@@ -309,9 +306,23 @@ func _test_boon_and_salvage() -> void:
 	t.mapScreen()
 	t.RUN.cpCap = t.fleetCP() + 4
 	var tow = t.HULLS.keys().filter(func(id): return t.HULLS[id].get("fac") == "hullbreakers" and float(t.HULLS[id].cp) <= 2 and t.factionGate("hullbreakers", id) == null)[0]
-	_victory(t, [{"name": "Stern", "tpl": tow, "cp": 1, "cause": "melt"}, {"name": "Crown", "tpl": tow, "cp": t.HULLS[tow].cp, "cause": "blast"}])
+	var before_scrap = t.RUN.credits
+	_victory(t, [{"name": "Stern", "tpl": tow, "cp": 1, "cause": "melt"}, {"name": "Crown", "tpl": tow, "cp": t.HULLS[tow].cp, "cause": "blast"}], "repair")
+	var paid = before_scrap + t.RUN.reward.victory.credits + 20
+	check(t.RUN.credits == paid and t.RUN.reward.victory.extra.contains("Wreck scrap: +20 credits."), "Two wrecks award one scrap bonus on the receipt")
+	check(t.resumeReward() and t.RUN.credits == paid, "Resuming salvage never repeats the scrap payment")
 	check(_live(t, "takeSalvage").has("1:tow") and t.W.wrecks.size() == 2 and not t.RUN.reward.victory.has("salvage"), "item 3: a tow keeps the whole choice including cash wrecks")
 	_check_ledger(t, "tow")
+	for simulated in [false, true]:
+		var probe := _fresh(4148)
+		probe.newRun("grax", "hullbreakers")
+		probe.mapScreen()
+		var start = probe.RUN.credits
+		var cfg = {"kind": "battle", "sim": simulated}
+		var wrecks = [{"tpl": tow, "name": "Scout", "cp": 1}] if simulated else []
+		probe.rewardFlow({"cfg": cfg, "kills": wrecks.size(), "rounds": 3, "lost": [], "xp": [], "wrecks": wrecks})
+		var receipt = probe.RUN.reward.victory
+		check(probe.RUN.credits == start + receipt.credits and not receipt.extra.contains("Wreck scrap"), "No scrap for a simulation or a win without wrecks")
 	for fac in ["sunward", "chorus"]:
 		var a := _fresh(1404)
 		a.newRun("matriarch" if fac == "chorus" else "vex", fac)
@@ -321,13 +332,11 @@ func _test_boon_and_salvage() -> void:
 		_victory(a, [{"name": "Scout", "tpl": tpl, "cp": 1, "cause": "blast"}, {"name": "Cordon", "tpl": tpl, "cp": 2, "cause": "melt"}], "repair")
 		var v = a.RUN.reward.victory
 		var payout := float(v.econ.bio if fac == "chorus" else v.credits)
-		var receipt := str(v.get("salvage", ""))
-		check(receipt.contains("Cordon") and receipt.ends_with("+36 " + a.hullWord() + " (Dissolved: +30% " + a.hullWord() + ")."), "item 3: best wreck and kill bonus shown in " + receipt)
-		_no_old_names(receipt, fac + " salvage receipt")
-		check(a.RUN[purse] == funds + payout + 36 and (fac != "chorus" or a.RUN.credits == 0), "item 3: correct purse paid once for " + fac)
-		check(a.SAVED_RUN.reward.wrecks.is_empty() and _live(a, "takeSalvage").is_empty(), "item 3: no paid wreck left in the checkpoint")
+		check(a.RUN[purse] == funds + payout, "no automatic scrap on a new reward")
+		a.act("takeSalvage", "1:cred")
+		check(a.RUN[purse] == funds + payout + 28, "uniform scrap paid into " + purse)
 		a.resumeReward()
-		check(a.RUN[purse] == funds + payout + 36, "item 3: reopening rewards cannot repay " + fac)
+		check(a.RUN[purse] == funds + payout + 28, "resuming never pays twice")
 
 
 func _check_ledger(c: Campaign, kind: String) -> void:

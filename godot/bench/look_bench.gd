@@ -1384,14 +1384,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	# 0.75 s apart, each on its named hull section: eng, mid or prow; Artoo on PR 1570: without it every hit took "mid")
 	# and then set its hull state ("sync_t": a unit view, as the game's sync sends), for worn-ship rows; "do": "hold"
 	# then shows the ship as it stands. A commit without these keys ignores them.
-	# Issue 1235 recheck (Artoo on PR 1570): a pre entry may hit the shield ([kind, weapon, section, "shield"]) or be a
-	# boarding party (["board"], the game's fx.board), for the list-side and boarding-then-wear rows.
 	for pv in row.get("pre", []):
-		if str(pv[0]) == "board":
-			fx.board("A", "T")
-			for k in 90:
-				await _step()
-			continue
 		var ph: Array = _hits(1, (pv as Array).size() > 3 and str(pv[3]) == "shield", false)
 		if (pv as Array).size() > 2:
 			ph[0]["section"] = str(pv[2])
@@ -1520,8 +1513,6 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			var wv: Array = row["well"]
 			fx.well = T.global_position + Vector3(float(wv[0]), float(wv[1]), float(wv[2]))
 		fx.tick("T", str(row["kind"]))
-	elif what == "board":
-		fx.board("A", "T")
 	elif what == "launch":
 		fx.launch("A", "T")
 	elif what == "jets":

@@ -1085,7 +1085,7 @@ func _drop_col(a: float) -> Color:
 	return Color(base, base.a * a * _cut_overlay_alpha)
 
 
-# Keep the line on the hull as it moves: the hull's centre now (band, bob, a boarding trim, a climb over a rock) down or
+# Keep the line on the hull as it moves: the hull's centre now (band, bob, a ram trim, a climb over a rock) down or
 # up to the plane under the rules root. Billboards about the vertical so it is the same width from any orbit.
 func _drop_step(dt: float) -> void:
 	if drop == null:
@@ -2317,7 +2317,7 @@ var gl_end_rest_scale := 1.0
 var gl_start_rest_scale := 1.0
 var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eases out over the first quarter)
 var gl_start_rest_shift := Vector3.ZERO
-var elev := 0.0               # issue 1581: a boarding ship's height trim toward its target (eased; world units)
+var elev := 0.0               # issue 1581: a ramming ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
 var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
                               # view; a campaign map view keeps false, its own policy, OpenAI review F6)
@@ -4368,7 +4368,7 @@ func _step_motion(dt: float) -> void:
 		else:
 			_sway_last = {}
 			_sway_v = Vector3.ZERO
-	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
+	# a ramming ship trims its height toward its target's hull before impact (issue 1581 item 4)
 	# issue 4137: the trim never takes the hull below band 0, whatever height the target or a ram left it at
 	var trim_floor := minf(ALT_BAND.FLOOR_BAND - band_y, 0.0)
 	elev = maxf(lerpf(elev, maxf(elev_target, trim_floor), 1.0 - exp(-dt * 2.2)), trim_floor)

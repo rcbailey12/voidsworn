@@ -33,7 +33,7 @@ Last update: Oct 27 2026, G2.
 | Drydock | done | done (G3) |
 | Events and results | done | done (G3) |
 | Battle: real battle in the battle scene, retreat (not against a sector flagship) | done (external mode) | done |
-| Victory, prize ships (add, strip or ransom), salvage, module, boon, relic rewards | done | done (G3) |
+| Victory, salvage, module, boon, relic rewards | done | done (G3) |
 | Sector change | done | done (G3) |
 | Progression (renown, hull variants, mastery, patrons) | done | done (G3), with the Career tab from the story layer |
 | How to play | done | done (G3) |
@@ -56,7 +56,7 @@ Last update: Oct 27 2026, G2.
 | Fire: every gun that bears with one click, 1-6 picks one gun, hit chance and expected damage in the tip | done |
 | Attack-move (click an enemy out of reach: burn into position and fire) | done: fires during the burn (rules attack_move) |
 | Why you can't fire (out of range, arc, sight, braced, spent) | done (toast) |
-| Brace (B), ram (X), board (G) | done |
+| Brace (B), ram (X) | done |
 | Abilities without a target (evasive, reload, focus, surge, ion pulse, overburn, frenzy, regrow, reclaim, phase) | done |
 | Abilities with a target hex (nova, blink, launch) | done (pick the hex) |
 | Admiral's Command (player) | done: top-bar button when ready, two clicks to confirm as the game asks |
@@ -79,7 +79,7 @@ Last update: Oct 27 2026, G2.
 | Cut-ins (cinematic camera), follow activations toggle | done (Key moments, Every attack or Off; follow in settings and the battle menu) |
 | Concept-art hulls toggle, temporal AA toggle | Temporal AA: done (settings, off by default, Max and High). Concept-art hulls: not carried over (vetoable): Godot draws the game hulls and A4 kit ships only; the browser's procedural fallback hulls do not exist here |
 | Legend and command strip help | done: the terrain legend beside your fleet list (the encounter, its zones and the terrain on this board as swatches; a click opens names, effects, the encounter rule and the board shape, as ui3d.js refreshLegend); the controls line lists every key |
-| Ship sheet (full stats) | done: the side panel carries the browser sheet: class and elite captain, captain rank and perks, hull by section, crew, shields in words with recharge, state lines (repairs, engine damage, shield generator, evasive, locked on, focus, enemy focus), faction lines (sync, prism charge, feeding, endless legion, torpedoes inbound, wing stance and veterans, Nemesis and known weaknesses), thrusters and faction drive, weapon detail (shield pierce, ion, anti-squadron, reload, slow, trait), Flagship Command on a boss, fleet boons and aspect, the enemy faction blurb. Left out: the enemy reach line (it needs a threat pass per hover; R shows the threat map). `--sheet-check` builds every ship's sheet |
+| Ship sheet (full stats) | done: the side panel carries the browser sheet: class and elite captain, captain rank and perks, hull by section, shields in words with recharge, state lines (repairs, engine damage, shield generator, evasive, locked on, focus, enemy focus), faction lines (sync, prism charge, feeding, endless legion, torpedoes inbound, wing stance and veterans, Nemesis and known weaknesses), thrusters and faction drive, weapon detail (shield pierce, ion, anti-squadron, reload, slow, trait), Flagship Command on a boss, fleet boons and aspect, the enemy faction blurb. Left out: the enemy reach line (it needs a threat pass per hover; R shows the threat map). `--sheet-check` builds every ship's sheet |
 
 ## Battle effects and look (G4)
 
@@ -88,7 +88,7 @@ Last update: Oct 27 2026, G2.
 | Weapon families, impacts, shields per faction, staged damage, deaths, wrecks, trails, shake, hit pause | done through G4's fx (G2 calls it per event) |
 | Sky, nebula, planet, dead star, asteroid blockers, dressing | done through G4's world |
 | Black-hole lensing and accretion disc on the dead-star board | G4 |
-| Reduce flashing (WCAG) | done: the setting and Screen shake reach G4's fx live (settings and the battle menu); the scene's own flashes (boarding, ram, blink, risen wrecks, nova, launches) go through fx's 3-per-second budget and reduce mode. Compatibility mode (play_godot_safe.bat) draws no hull damage marks yet (G4: decals are off there) |
+| Reduce flashing (WCAG) | done: the setting and Screen shake reach G4's fx live (settings and the battle menu); the scene's own flashes (ram, blink, risen wrecks, nova, launches) go through fx's 3-per-second budget and reduce mode. Compatibility mode (play_godot_safe.bat) draws no hull damage marks yet (G4: decals are off there) |
 
 ## Sound (G2)
 

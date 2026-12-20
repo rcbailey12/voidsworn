@@ -12,10 +12,10 @@ const SV := preload("res://render/ship_view.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 
-const LOOKS := [["lance", 3], ["plasma", 2], ["macro", 3], ["gauss", 3], ["torp", 3], ["flak", 2], ["spine", 2], ["ion", 2], ["board", 2], ["ram", 3], ["auto", 2]]
+const LOOKS := [["lance", 3], ["plasma", 2], ["macro", 3], ["gauss", 3], ["torp", 3], ["flak", 2], ["spine", 2], ["ion", 2], ["ram", 3], ["auto", 2]]
 const KEY := Vector3(-0.45, -0.7, -0.55)
 const STYLE_NAME := {0: "breach", 1: "lance_burn", 2: "shell_crater", 3: "plasma_crater", 4: "gauss_entry", 5: "gauss_exit", 6: "torpedo_blast",
-	7: "flak_pocks", 8: "acid_spines", 9: "ion_burn", 10: "ram_crumple", 11: "boarding_hatch", 12: "dent", 13: "scorch"}
+	7: "flak_pocks", 8: "acid_spines", 9: "ion_burn", 10: "ram_crumple", 12: "dent", 13: "scorch"}
 
 
 func _init() -> void:

@@ -149,15 +149,6 @@ func _run() -> void:
 	if not campaign.RUN["reserve"].is_empty(): _fail("buying did not take the reserve captain"); return
 	print("PASS: with a reserve captain the preview shows their perks and matches the ship you buy; previewing never spends them")
 
-	# 3. The same drawer on a prize ship after a battle
-	campaign.RUN["reward"] = {"kind": "elite", "stage": "prize", "prizes": [{"tpl": h, "name": "Taken Prize", "cp": campaign.HULLS[h]["cp"], "hpf": 0.6, "wk": [], "ab": null, "regen": 0, "sh": 10}], "prizeSel": null, "wrecks": []}
-	campaign.ACT_prizeStep()
-	ui.spec_open = {}
-	ui.render(); await process_frame
-	var pkey := "prize:0:" + h
-	if not ui.find_children("*", "Button", true, false).any(func(b): return b.has_meta("spec_key") and str(b.get_meta("spec_key")) == pkey): _fail("no Full specs link on the prize card"); return
-	if not await _page(gun_line, "SHIP-1_prize_specs", "normal", pkey): return
-	print("PASS: a prize ship's card opens the same Full specs drawer")
 	print("PASS: issue 1449")
 	quit(0)
 

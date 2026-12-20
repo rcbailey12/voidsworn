@@ -4853,7 +4853,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		# and makes Build F's single sealed trench with V2 off. Explicit mark overrides still win.
 		var wound_look: String = tg.get("mark_look", {"plasma_cannon": "plasma", "gsentry": "gflak", "junk": "auto"}.get(lk, lk))
 		var dealt := float(hd["hull"])
-		fx.later(T, func l_mark() -> void: Tg.add_mark(fx, wound_look, w, lp0, ln0, ld, 1.0, dealt, heavy_rupture))
+		fx.later(T, func l_mark() -> void: Tg.add_mark(fx, wound_look, w, lp0, ln0, ld, dealt, heavy_rupture))
 		# Layered explosives already ignite here. Do not relight the wound on the delayed vent.
 		var explosive := LI0 != null and lk in ["torp", "rockets"]
 		if organic.is_empty() and not Tg.squadron and Tg.weight > 0 and not explosive:

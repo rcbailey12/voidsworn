@@ -84,14 +84,9 @@ line in `ruled_numbers_test.gd` and prints its FINDINGS id, name and expected va
 | R78 | Cinder yards first run | CINDER_FIRST_RUN | 3 |
 | R246 implementation tuning | Shield pool multiplier | SHIELD_POOL_MULT | 2 |
 | R246 implementation tuning | Shield regeneration multiplier | SHIELD_REGEN_MULT | 1.25 |
-| R246 implementation tuning | Shield routing loss | SHIELD_ROUTE_LOSS | 0.30 |
-| R246 implementation tuning | Shield routing boost | SHIELD_ROUTE_BOOST | 0.20 |
 | R246 implementation tuning | Maximum shield coverage | SHIELD_COV_MAX | 0.95 |
 
-R246 rules the one-pool, per-side coverage and lossy-routing model. It leaves
-the exact numbers to the Board, as [data.js](../../../../data.js) lines 62-77
-explicitly say. The five shield rows pin those implementation tuning values
-at this job's request; they are not claimed as numbers Ryan personally chose.
+The three shield rows pin the shared pool, regeneration multiplier and static directional coverage cap.
 R93's doctrine values are retained by R95. These are balance inputs a rules PR
 could mistype, not measured bot win rates, visual tuning or source line numbers.
 An approved balance change updates the relevant expectation and its ruling

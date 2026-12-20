@@ -1,10 +1,10 @@
 extends SceneTree
 # Issue 1444: one picture per forecast at camera 170, each with its code name on it: RAM-1 (armed ram), RAM-2 (armed ram
-# whose recoil would kill the ship), BRD-1 (boarding odds on hover), NOVA-1 (nova blast with a friendly ship inside),
+# whose recoil would kill the ship), NOVA-1 (nova blast with a friendly ship inside),
 # WELL-1 (the Hollow Sun line in a move tip), WING-1 (an Aspect of the Brood flagship's Wings buttons). It plays the real
 # battle scene and moves ships in the rules by hand to set each moment up (the models are snapped to match).
 # usage (needs a window): godot --path godot --script res://tools/probes/forecast_1444_shots.gd -- --scenario s1
-#   --out <folder> [--items RAM-1,BRD-1] [--quality low] [--stage "cloud, compatibility renderer"]
+#   --out <folder> [--items RAM-1] [--quality low] [--stage "cloud, compatibility renderer"]
 # WELL-1 needs a dead-star board: run it again with --scenario s19 --items WELL-1.
 
 var b
@@ -125,27 +125,6 @@ func _ram(lethal: bool) -> void:
 	b._on_key(KEY_ESCAPE)
 
 
-func _board() -> void:
-	var R = b.api.R
-	for me in R.alive("player"):
-		if R.jt(me.get("isSq")) or not R.jt(me.get("crewMax")): continue
-		for d in R.DIRS:
-			var q := int(me["q"]) + int(d[0]); var r := int(me["r"]) + int(d[1])
-			if not _free(q, r): continue
-			var foe = null
-			for e in R.alive("enemy"):
-				if not R.jt(e.get("isSq")): foe = e; break
-			foe["q"] = q; foe["r"] = r
-			await _select(me["id"])
-			b._on_action("board", null)
-			await _look(me["id"])
-			_hover_hex(q, r)
-			await create_timer(0.4).timeout
-			await _snap("BRD-1", "boarding odds on hover")
-			b._on_key(KEY_ESCAPE)
-			return
-
-
 func _nova() -> void:
 	var R = b.api.R
 	var mine: Array = R.alive("player").filter(func(x): return not R.jt(x.get("isSq")))
@@ -254,12 +233,11 @@ func _run() -> void:
 		await process_frame
 	await create_timer(2.5).timeout
 	await _idle()
-	var items := _arg("items", "RAM-1,RAM-2,BRD-1,NOVA-1,WING-1").split(",")
+	var items := _arg("items", "RAM-1,RAM-2,NOVA-1,WING-1").split(",")
 	for it in items:
 		match it:
 			"RAM-1": await _ram(false)
 			"RAM-2": await _ram(true)
-			"BRD-1": await _board()
 			"NOVA-1": await _nova()
 			"WELL-1": await _well()
 			"WING-1": await _wing()

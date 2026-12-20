@@ -59,11 +59,10 @@ const ROLE := {
 	"path": Color(0.45, 0.78, 1.0, 0.55),
 	"hover": Color(1.0, 0.541, 0.227, 0.9),
 	"threat": Color(0.941, 0.918, 0.871, 1.0),
-	# targets: in reach now (red), in reach from the planned hex (orange), the one picked (white-hot), boarding, abilities
+	# targets: in reach now (red), in reach from the planned hex (orange), the one picked (white-hot), abilities
 	"target": Color(1.0, 0.25, 0.2, 0.95),
 	"target_plan": Color(1.0, 0.62, 0.22, 0.9),
 	"target_on": Color(1.0, 0.85, 0.75, 1.0),
-	"board": Color(1.0, 0.75, 0.3, 1.0),
 	"ability": Color(1.0, 1.0, 1.0, 0.85),
 	# issue 1444 forecasts: the armed ram's run, the nova shell's blast, and a friendly ship that would be hit (fills are
 	# the see-through hex tint under the edge)
@@ -115,7 +114,7 @@ const ROLE := {
 }
 
 # roles drawn as a core line only (no glow band)
-const NO_GLOW := ["grid", "grid_holo", "grid_ghost", "grid_tactical", "target", "target_plan", "target_on", "board",
+const NO_GLOW := ["grid", "grid_holo", "grid_ghost", "grid_tactical", "target", "target_plan", "target_on",
 	"ability", "hover", "ram", "blast", "danger"]
 
 

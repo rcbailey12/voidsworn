@@ -29,7 +29,7 @@ func _init() -> void:
 		["fold: an unspent Fold ends when the ship's next turn starts", c_fold_ends],
 		["fold: an enemy Fold crosses the round boundary and ends when the enemy's next turn starts", c_fold_enemy],
 		["fold: a spent Fold makes exactly one attack miss", c_fold_once],
-		["Wall: the tooltip and visible event report actual protection while saved log bytes stay stable", c_wall],
+		["Wall: the tooltip, visible event and saved log agree on hull protection", c_wall],
 		["frenzy: the +20% bonus ends when the ship's next turn starts", c_frenzy_ends],
 		["frenzy: regrowth and ordinary feeding share the Chorus feed cap in a round", c_shared_cap],
 	]
@@ -53,7 +53,7 @@ func c_wall() -> Array:
 	if not R.useCommand("player"): return [false, "command unavailable"]
 	var shown: Array = api.take_events()
 	return [shown.any(func(e): return e.t == "log" and "Sunshade wall. Your ships take 40%" in e.text)
-		and B.log.any(func(e): return "Sunshade wall. Your ships take 50%" in e.m), str(shown)]
+		and B.log.any(func(e): return "Sunshade wall. Your ships take 40%" in e.m), str(shown)]
 
 func c_fold_ends() -> Array:
 	fresh(["d_scythe"], "eclipse", "anuket", "meridian", ["h_picket"])

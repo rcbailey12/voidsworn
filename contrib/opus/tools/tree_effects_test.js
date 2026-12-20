@@ -45,7 +45,7 @@ const WANT = {
   t_manymouths: 'voice:A:2:1', t_volleygrows: 'voice:cap:0', t_mouthdeep: 'voice:cap:1',
   t_broodreserve: 'matriarch:B:0:1', t_firstthroat: 'matriarch:C:0:0', t_throatdeep: 'matriarch:C:0:1',
   // job 5: the Ashfall Hullbreakers, all 36 rows
-  t_hb_runbigger: 'grax:A:0:0', t_hb_railboarding: 'grax:A:0:1', t_hb_packcloses: 'grax:A:1:0', t_hb_rushrail: 'grax:A:1:1',
+  t_hb_runbigger: 'grax:A:0:0', t_hb_fullthrottle: 'grax:A:0:1', t_hb_packcloses: 'grax:A:1:0', t_hb_closebarrage: 'grax:A:1:1',
   t_hb_allscars: 'grax:A:2:0', t_hb_mawopens: 'grax:A:2:1', t_hb_burncarry: 'grax:cap:0', t_hb_warlordrun: 'grax:cap:1',
   t_hb_knifeback: 'sable:A:0:0', t_hb_darktorps: 'sable:A:0:1', t_hb_cutturn: 'sable:A:1:0', t_hb_secondknife: 'sable:A:1:1',
   t_hb_smilecut: 'sable:A:2:0', t_hb_everyknife: 'sable:A:2:1', t_hb_darkknives: 'sable:cap:0', t_hb_cutfeeds: 'sable:cap:1',

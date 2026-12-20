@@ -7,7 +7,6 @@ extends RefCounted
 #   kill cause (on the death frame, fx_death._death_inner and _hulk):
 #     flay   gauss or doom: gas jets punch out along the shot line, spall at the entry and the exit, extra shreds at the break
 #     ram    the ram's crush: metal sparks at the struck point, the pieces spin hard off centre (fx_death reads death_spin)
-#     board  a scuttled hull: it goes dark as a hulk, airlock vents along the mid hull, no reactor blast
 #     tidal  the Hollow Sun's pull: a white-gold flare on the sunward edge and spall drawn toward the star
 #     dark   a burnout: corridor lights stutter out over about 2 s, one emergency beacon blinks, a slow dead drift
 #   faction beat (at the break, big hulls): Sunward ember ticks on the hot seams for 4 to 6 s, Navy blackout on one frame,
@@ -510,18 +509,13 @@ static func cause_cues(fx, s, cause: String, T: float, cut_at: float) -> void:
 		"tidal": _tidal(fx, s, T, cut_at)
 
 
-# Called by fx_death._hulk once the cold hulk exists (cause dark, hulk or board).
+# Called by fx_death._hulk once the cold hulk exists (cause dark or hulk).
 static func on_hulk(fx, s, node: Node3D, cause: String) -> void:
 	var ref := weakref(node)
-	if cause == "board":
-		note(s, "board")
-		for j in 4:
-			fx.later(fx.now + 0.15 + j * 0.28, _airlock.bind(fx, s, ref, j))
-	else:
-		note(s, "burnout")
-		_corridors(fx, s, ref)
-		for j in 5:
-			fx.later(fx.now + 0.6 + j * 1.25, _beacon.bind(fx, s, ref))
+	note(s, "burnout")
+	_corridors(fx, s, ref)
+	for j in 5:
+		fx.later(fx.now + 0.6 + j * 1.25, _beacon.bind(fx, s, ref))
 
 
 # gauss or doom: three or four punctures along the shot line, each a fast vapour jet along the shot, with spall at the entry
@@ -668,24 +662,6 @@ static func _roll_vent(fx, s) -> void:
 		n = (xf.basis * Vector3(hit.n)).normalized()
 		fx.record_surface_origin(s, "death vent", p, xf)
 	_wisp(fx, s, p, fx.now, 0.45, s.hull.L * 0.12, n * s.hull.L * 0.9, 0.6)
-
-
-# A scuttled hull vents through its airlocks along the mid hull, one after another.
-static func _airlock(fx, s, ref: WeakRef, j: int) -> void:
-	var node := ref.get_ref() as Node3D
-	if not _death().piece_open(fx, node):
-		return
-	var h = s.hull
-	var x: float = h.box.position.x + h.L * (0.35 + 0.1 * j)
-	var side := 1.0 if j % 2 == 0 else -1.0
-	var hit: Dictionary = h.ray(Vector3(x, h.c.y, h.c.z + side * (h.W + 2.0)), Vector3(0, 0, -side))
-	if hit.is_empty():
-		return
-	var p: Vector3 = node.global_transform * (hit["p"] as Vector3)
-	var n: Vector3 = (node.global_transform.basis * (hit["n"] as Vector3)).normalized()
-	for k in 4:
-		_wisp(fx, s, p, fx.now + k * 0.05, 1.1, h.L * 0.05, n * h.L * 0.35, 0.45)
-	note(s, "airlock")
 
 
 # A burnt-out hull's corridor lights stutter out over about 2 s: a few warm points on its plating flicker, then die.

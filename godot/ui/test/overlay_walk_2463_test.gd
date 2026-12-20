@@ -13,7 +13,7 @@
 #   E. Settings over the title, then Credits over Settings: one Esc or one click on Done closes Credits only and Settings
 #      gets the keyboard back; the next closes Settings; Career from the real title's own link: a tab click works, one
 #      Esc closes it, the title gets the keyboard back;
-#   F. Name your flagship over the fleet manifest (its Rename flagship link), the prize choice, the Dossier and the Map
+#   F. Name your flagship over the fleet manifest (its Rename flagship link), the victory receipt, the Dossier and the Map
 #      key slide-overs: Keep, Rename with typing, and Esc each act on the dialog only, the screen behind keeps its place
 #      and gets the keyboard back;
 #   G. the setup desk's Run options drawer: a click inside works; Career over it, one Esc closes Career only;
@@ -332,7 +332,7 @@ func _rename_over(what: String, opener: Callable, still_up: Callable, holder: Ca
 			check(_focus_in(h), "%s (%s): the screen behind has the keyboard again" % [what, attempt])
 
 
-# F. Name your flagship over the fleet manifest (its own Rename flagship link), the prize choice and the map's two slide-overs
+# F. Name your flagship over the fleet manifest (its own Rename flagship link), the victory receipt and the map's two slide-overs
 func _walk_rename_over_screens() -> void:
 	var d := await _to_intro()
 	d._close(); await frames(2)
@@ -345,15 +345,14 @@ func _walk_rename_over_screens() -> void:
 		else: story.open_rename()
 	check(_button(ui.page_box, "Rename flagship") != null, "F: the fleet manifest has Rename flagship")
 	await _rename_over("F fleet", open_from_fleet, func() -> bool: return str(C.page.get("kind", "")) == "fleet", func(): return null)
-	# the prize choice after a boarding
+	# A saved victory returns to the same receipt after renaming.
 	C.modal_d = null
 	C.mapScreen()
-	var prize := {"tpl": "c_raider", "name": "RVD Plain", "cp": 1, "hpf": 0.7, "wk": ["autocannon"], "ab": null, "regen": 0, "sh": 8}
-	C.RUN["reward"] = {"kind": "elite", "stage": "prize", "prizes": [prize], "prizeSel": ["add"], "wrecks": []}
+	C.RUN["reward"] = {"kind": "battle", "stage": "victory", "rw": {"k": "cred"}, "wrecks": []}
 	C.resumeReward(); C.changed.emit(); await frames(6)
-	var prize_up := func() -> bool: return C.modal_d is Dictionary and str(C.modal_d.get("kind", "")) == "prize"
-	check(prize_up.call(), "F: the prize choice is up (%s)" % (str(C.modal_d.get("kind")) if C.modal_d is Dictionary else "none"))
-	await _rename_over("F prize", func() -> void: story.open_rename(), prize_up, func(): return ui.modal_box)
+	var victory_up := func() -> bool: return C.modal_d is Dictionary and str(C.modal_d.get("kind", "")) == "victory"
+	check(victory_up.call(), "F: the victory receipt is up")
+	await _rename_over("F victory", func() -> void: story.open_rename(), victory_up, func(): return ui.modal_box)
 	# the Dossier and the Map key slide-overs on the map
 	C.RUN["reward"] = null
 	C.modal_d = null

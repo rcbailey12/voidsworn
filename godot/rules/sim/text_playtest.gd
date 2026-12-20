@@ -1074,12 +1074,6 @@ func _append_battle_recap(evs: Array) -> void:
 					uname.call(e.get("unit")), uname.call(e.get("target")),
 					int(round(float(e.get("dmg", 0)))), int(round(float(e.get("recoil", 0))))
 				])
-			"board":
-				flush_volleys.call()
-				_push_recap("%s boarded %s: %s (killed %d, lost %d)." % [
-					uname.call(e.get("unit")), uname.call(e.get("target")),
-					str(e.get("result", "raid")), int(e.get("kill", 0)), int(e.get("loss", 0))
-				])
 			"fire":
 				var att_id := str(e.get("unit", ""))
 				var tgt_id := str(e.get("target", ""))
@@ -1230,7 +1224,7 @@ func _build_battle_options() -> Dictionary:
 	var evade_at := _evade_threshold(str(active_u["fac"]))
 	var used_sig := {}
 
-	# 1. Special close-quarters: Ram & Boarding
+	# 1. Special close-quarters: Ram
 	if ui.get("ram") is Dictionary:
 		var rm: Dictionary = ui["ram"]
 		var rt_name := _unit_name_in_view(v, str(rm["target"]))
@@ -1244,19 +1238,6 @@ func _build_battle_options() -> Dictionary:
 			],
 		})
 
-	for b in ui.get("board", []):
-		var bt_name := _unit_name_in_view(v, str(b["target"]))
-		var cap_tag := ", CAPTURE POSSIBLE" if bool(b.get("capture", false)) else ""
-		opts.append({
-			"domain": "battle",
-			"kind": "board",
-			"unit_id": uid,
-			"target_id": str(b["target"]),
-			"label": "Board %s | %d%% odds, est. %d enemy crew vs %d loss%s" % [
-				bt_name, int(round(float(b["chance"]))), int(round(float(b["kill"]))),
-				int(round(float(b["loss"]))), cap_tag
-			],
-		})
 
 	# 2. Evaluate reachable poses for strike, flank, safe-fire, and pure maneuver plans
 	var max_w_range := 0.0
@@ -1941,16 +1922,6 @@ func _execute_battle_option(opt: Dictionary, mode: String) -> String:
 					api.end_activation(uid)
 					_append_battle_recap(api.take_events())
 			return ""
-		"board":
-			if not api.board(uid, str(opt.get("target_id", ""))):
-				return "Boarding target rejected."
-			_append_battle_recap(api.take_events())
-			if api.phase == "player":
-				var u_now = api.unit(uid)
-				if u_now != null and not api.R.jt(u_now.get("dead")) and not api.R.jt(u_now.get("activated")):
-					api.end_activation(uid)
-					_append_battle_recap(api.take_events())
-			return ""
 		"order":
 			if not api.order(uid, str(opt.get("order", "brace"))):
 				return "Order rejected."
@@ -2116,26 +2087,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				else:
 					opts.append(_camp_opt("rewardNext", "", "Continue to rewards"))
 
-		"prize":
-			title = "Captured Prize Ships"
-			var rows: Array = d.get("rows", [])
-			body.append("Command points: %d/%d used. Set fate of each prize, then Confirm." % [int(round(C.fleetCP())), int(round(C.commandCap()))])
-			for i in range(rows.size()):
-				var r: Dictionary = rows[i]
-				var p: Dictionary = r["p"]
-				var o: Dictionary = r["o"]
-				var hp_pct := int(round(float(C.or_(p.get("hpf"), 1.0)) * 100.0))
-				body.append("  Prize %d: %s (%s, %d CP, %d%% hull) -> Current plan: %s" % [
-					i + 1, str(p["name"]), str(C.HULLS[p["tpl"]]["n"]), int(round(float(p.get("cp", 1)))), hp_pct, str(r["k"]).to_upper()
-				])
-				if bool(r["room"]) and str(r["k"]) != "add":
-					opts.append(_camp_opt("prizeSet", "%d:add" % i, "Set %s -> Add to fleet (%d%% hull)" % [str(p["name"]), hp_pct]))
-				if str(r["k"]) != "strip":
-					var sm_s: String = (str(C.modName(o["strip"]["mod"])) + " + ") if C.jt(o["strip"]["mod"]) else ""
-					opts.append(_camp_opt("prizeSet", "%d:strip" % i, "Set %s -> Strip (%s+%d %s)" % [str(p["name"]), sm_s, int(round(float(o["strip"]["cred"]))), C.hullWord()]))
-				if bool(r.get("allow_ransom", true)) and str(r["k"]) != "ransom":
-					opts.append(_camp_opt("prizeSet", "%d:ransom" % i, "Set %s -> Ransom (+%d credits)" % [str(p["name"]), int(round(float(o["ransom"])))]))
-			opts.append(_camp_opt("prizeConfirm", "", "Confirm prize plan and continue"))
 
 		"boon":
 			var pid := str(d.get("patron", ""))
@@ -3159,7 +3110,7 @@ func _event_outcome_summary(o: Dictionary) -> String:
 	var chips := []
 	var cur: String = str(C.hullWord())
 	var r = o.get("r")
-	if r is String and r == "derelictBoard":
+	if r is String and r == "derelictProbe":
 		return " [60%: Refit +40 %s; 40%: -25%% hull on 1 ship +20 %s]" % [cur, cur]
 	if not (r is Dictionary):
 		return ""

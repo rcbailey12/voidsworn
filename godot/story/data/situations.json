@@ -11,7 +11,7 @@
         "Directorate column ahead, flying neat and arrogant. Show those clerks what iron bulkheads can take!"
       ],
       "hullbreakers": [
-        "Hullbreaker raiders prowling the lane! Watch your flanks and don't give them a clean boarding run!",
+        "Hullbreaker raiders prowling the lane! Watch your flanks and don't give them a clean ramming run!",
         "Ashfall vultures eyeing our hulls. Burn their engines before they can get hooks near us!"
       ],
       "chorus": [
@@ -42,7 +42,7 @@
       ],
       "chorus": [
         "Quarantined bio-constructs verified across the lane. Apply sustained thermal fire and seal exterior vents.",
-        "Chorus organisms entering weapons range. Engage at stand-off distance to avoid corrosive boarding pods."
+        "Chorus organisms entering weapons range. Engage at stand-off distance to avoid acid salvos."
       ],
       "glasswrights": [
         "Unregistered Glasswright vessels blocking the vector. Disrupt their optical alignment before they concentrate beams.",
@@ -118,7 +118,7 @@
         "Directorate hulls crossing an old Lattice lane. Break their sensor sync and dismantle the lead column."
       ],
       "hullbreakers": [
-        "Ashfall looters who would shatter three-century glass for thruster scrap. Keep them outside boarding range.",
+        "Ashfall looters who would shatter three-century glass for thruster scrap. Keep them outside ramming range.",
         "Crude welded prows charging through the dust. Shear their drives cleanly before they close."
       ],
       "chorus": [
@@ -455,10 +455,6 @@
   },
   "events": {
     "sunward": {
-      "capture": [
-        "Breach teams took their bridge! Cut their transponder and weld our colors onto that hull!",
-        "Prize secured! Keep a guard squad on their engineering deck and turn their guns around!"
-      ],
       "ram_kill": [
         "Right through their midships! Check our forward welds, that's one less gun shooting back!",
         "Caved their whole flank in! That's what Vesper iron does at full burn!"
@@ -493,10 +489,6 @@
       ]
     },
     "meridian": {
-      "capture": [
-        "Hostile vessel seized intact. Transfer prize crew authorization and integrate it into the grid.",
-        "Boarding detachment reports bridge control. Secure their reactor and redirect their batteries."
-      ],
       "ram_kill": [
         "Kinetic impact destroyed the hostile hull. Irregular method, though the result is acceptable.",
         "Hostile ship crushed on impact. Inspect forward bulkheads and return to firing spacing."
@@ -531,10 +523,6 @@
       ]
     },
     "hullbreakers": {
-      "capture": [
-        "She's ours now! Toss their officers in the brig and turn their shiny guns on their friends!",
-        "Clean capture! That's a whole fresh hull without even paying the shipyard!"
-      ],
       "ram_kill": [
         "Split that tin can right down the spine! Who else wants a taste of our bow?",
         "Smashed clean through their hull! Scrap teams'll be picking bolts out of our prow for weeks!"
@@ -569,10 +557,6 @@
       ]
     },
     "chorus": {
-      "capture": [
-        "Our spores took the bridge. Turn that warm shell against its flock.",
-        "Their hull is ours. The guns feed our hunt now."
-      ],
       "ram_kill": [
         "Our bone-plate split their hot reactor. The bio-fleet gets the splinters.",
         "Their shell cracked on impact. Taste the heat. Push into the gap!"
@@ -607,10 +591,6 @@
       ]
     },
     "glasswrights": {
-      "capture": [
-        "Boarders have secured their command core. Turn that vessel's arcs cleanly against its former line.",
-        "An intact capture. Seal their internal corridors and bring their batteries into our firing net."
-      ],
       "ram_kill": [
         "Brute impact shattered their frame. Crude work, yet decisive. Inspect our bow prism for fractures.",
         "Their hull split cleanly on contact. Re-establish optical distance before the debris settles."
@@ -645,10 +625,6 @@
       ]
     },
     "eclipse": {
-      "capture": [
-        "Hostile command deck secured. Archive their tactical keys and fold the vessel into our column.",
-        "Prize captured intact. Redirect its mounts against its former companions."
-      ],
       "ram_kill": [
         "Target hull collapsed under impact. Forward sunshade plates held. Resume formation.",
         "Direct ram extinguished their reactor. Spare frames will polish the bow after the lane clears."

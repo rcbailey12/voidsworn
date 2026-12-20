@@ -108,7 +108,7 @@ func t_data() -> void:
 				rl_missing.append("%s.%s" % [f, k])
 			else:
 				n_lines += F[k].size()
-		for k in ["lance", "torp", "sq", "ram", "board", "battery", "evasive"]:
+		for k in ["lance", "torp", "sq", "ram", "battery", "evasive"]:
 			if str(F.get("memory", {}).get(k, "")) == "":
 				rl_missing.append("%s.memory.%s" % [f, k])
 			n_lines += 1
@@ -196,7 +196,7 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 
 func _L(over: Dictionary) -> Dictionary:
 	var L := {"battles": 6, "kills": 12, "lost": 3, "unscarred": 2, "captures": 0, "kind": {"battery": 30, "lance": 10, "torp": 5, "sq": 5}, "fire": {"Prow": 25, "Port flank": 10, "Starboard flank": 10},
-		"aim": 0, "ram": 0, "board": 0, "ord": {}, "ab": {}, "cmd": 2}
+		"aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 2}
 	for k in over:
 		L[k] = over[k]
 	return L
@@ -206,8 +206,7 @@ func t_titles() -> void:
 	var c = Career.new()
 	var cases := [
 		[_L({}), "gunline"],
-		[_L({"ram": 3, "board": 2}), "brawler"],
-		[_L({"captures": 3}), "prizetaker"],
+		[_L({"ram": 4, "kind": {}}), "brawler"],
 		[_L({"kind": {"lance": 30, "gauss": 5, "battery": 20}}), "lancer"],
 		[_L({"kind": {"torp": 20, "battery": 30, "lance": 10}}), "torpedoer"],
 		[_L({"kind": {"sq": 40, "battery": 30, "lance": 20}}), "carrier"],
@@ -265,7 +264,7 @@ func t_career() -> void:
 	if FileAccess.file_exists(c.save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(c.save_path))
 	var run := {"t0": 1000, "admiral": "grax", "fac": "hullbreakers", "sector": 1, "heat": ["x"], "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Rust Bucket"}]}
-	var us := {"kind": {"battery": 10, "torp": 2}, "fire": {"Prow": 12}, "ram": 2, "board": 1, "cap": 1, "ord": {"brace": 1}, "ab": {"surge": 1}, "aim": 0, "cmd": 1}
+	var us := {"kind": {"battery": 10, "torp": 2}, "fire": {"Prow": 12}, "ram": 2, "ord": {"brace": 1}, "ab": {"surge": 1}, "aim": 0, "cmd": 1}
 	c.record_battle(run, _B("battle", true, 0, 5, us, 3), "win")
 	c.record_battle(run, _B("elite", true, 3, 5, us), "win")
 	ok(c.P["medals"].has("first_blood") and c.P["medals"].has("lightning") and c.P["medals"].has("last_stand"), "career: first blood, lightning and last stand medals")
@@ -273,7 +272,6 @@ func t_career() -> void:
 	c.record_battle(run, _B("boss", true, 0, 5, us), "win")
 	ok(not c.P["medals"].has("unbroken"), "career: no Unbroken for a sector with a loss")
 	ok(c.P["medals"].has("flag_breaker") and int(c.P["totals"]["flag_kills"]) == 1, "career: flagship breaker")
-	ok(c.P["medals"].has("prize_master"), "career: prize master after 3 captures in a run")
 	run["sector"] = 3
 	c.record_battle(run, _B("battle", true, 0, 2, us), "win")
 	ok(c.P["medals"].has("unbroken"), "career: Unbroken for sector II cleared without a loss")
@@ -329,7 +327,7 @@ func t_career() -> void:
 	ok(str(c3.flagship_paint("glasswrights").get("id", "")) == "mourning_pearl" and c3.arc_unlocks() == ["i_carrier_a"], "arcs: paint switched on and unlock reported")
 	c3.set_paint("glasswrights", false)
 	ok(c3.flagship_paint("glasswrights").is_empty() and c3.P["chronicle"].size() == 2, "arcs: paint switched off; two Chronicle rows")
-	ok(c3.all_medals().size() == 18, "arcs: 12 medals plus 6 arc medals")
+	ok(c3.all_medals().size() == 17, "arcs: 11 medals plus 6 arc medals")
 	for p in [c.save_path, c.save_path + ".bak"]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
@@ -397,7 +395,7 @@ func t_voice() -> void:
 		else:
 			kinds["again"] = true
 	ok(kinds.size() == 3, "rival: a later meeting mixes memory (rammed him last time), scar ({scars} filled: twice) and rematch lines %s" % str(kinds.keys()))
-	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's hunter.beat (broad to battery, evaded to evasive) or from seen counts")
+	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "ram"}) == "ram" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's hunter.beat (broad to battery, evaded to evasive) or from seen counts")
 	var vs = Voice.new()
 	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "glasswrights", "sector": 2, "seed": 4, "hunter": {"name": "Korek", "title": "Lens-keeper", "fac": "glasswrights"}})
 	var sl: Array = vs.on_event({"t": "hunter_signature"})

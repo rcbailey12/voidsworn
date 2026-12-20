@@ -37,13 +37,6 @@
       "col": "#5fb3a6"
     },
     {
-      "id": "prize_master",
-      "n": "Prize Master",
-      "d": "Capture 3 enemy ships by boarding in a single run.",
-      "glyph": "P",
-      "col": "#f0b35a"
-    },
-    {
       "id": "hunter_slain",
       "n": "Hunter Slain",
       "d": "Destroy your Hunter's flagship in the final showdown.",

@@ -49,7 +49,7 @@ static func _json(path: String) -> Dictionary:
 
 static func default_profile() -> Dictionary:
 	return {"v": VERSION, "admirals": {}, "medals": {}, "history": [], "live": {}, "won_facs": [],
-		"totals": {"runs": 0, "wins": 0, "battles": 0, "kills": 0, "lost": 0, "captures": 0, "flag_kills": 0}, "chronicle": [],
+		"totals": {"runs": 0, "wins": 0, "battles": 0, "kills": 0, "lost": 0,  "flag_kills": 0}, "chronicle": [],
 		"arc_rewards": {}, "paint_on": {}}
 
 
@@ -287,8 +287,8 @@ func _live(run: Dictionary) -> Dictionary:
 	var key := run_key(run)
 	if str(P["live"].get("key", "")) != key:
 		P["live"] = {"key": key, "fac": str(run.get("fac", "")), "admiral": str(run.get("admiral", "")), "sector": int(run.get("sector", 1)),
-			"sector_lost": 0, "sector_battles": 0, "battles": 0, "kills": 0, "lost": 0, "unscarred": 0, "captures": 0,
-			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "board": 0, "ord": {}, "ab": {}, "cmd": 0}
+			"sector_lost": 0, "sector_battles": 0, "battles": 0, "kills": 0, "lost": 0, "unscarred": 0,
+			"kind": {}, "fire": {}, "aim": 0, "ram": 0, "ord": {}, "ab": {}, "cmd": 0}
 	return P["live"]
 
 
@@ -355,11 +355,11 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 		var dead := _t(u.get("dead")) and not _t(u.get("fled"))
 		if str(u.get("side", "")) == "player":
 			if _t(u.get("reinf")): continue
-			if dead and not _t(u.get("captured")):
+			if dead:
 				lost += 1
 				if str(L.get("first_lost", "")) == "" and str(u.get("name", "")) != "":
 					L["first_lost"] = str(u["name"])
-			elif not dead and not _t(u.get("fled")) and not _t(u.get("captured")):
+			elif not dead and not _t(u.get("fled")):
 				alive += 1
 		elif dead:
 			kills += 1
@@ -372,10 +372,8 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 	_addmap(L["fire"], us.get("fire"))
 	_addmap(L["ord"], us.get("ord"))
 	_addmap(L["ab"], us.get("ab"))
-	for k in ["aim", "ram", "board", "cmd"]:
+	for k in ["aim", "ram", "cmd"]:
 		_add(L, k, us.get(k, 0) if us.get(k) != null else 0)
-	var caps := int(us.get("cap", 0)) if us.get("cap") != null else 0
-	_add(L, "captures", caps)
 	_add(L, "battles", 1)
 	_add(L, "kills", kills)
 	_add(L, "lost", lost)
@@ -387,7 +385,6 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 	_add(T, "battles", 1)
 	_add(T, "kills", kills)
 	_add(T, "lost", lost)
-	_add(T, "captures", caps)
 	var A := _adm(str(run.get("admiral", "")))
 	_add(A, "battles", 1)
 	_add(A, "kills", kills)
@@ -407,8 +404,6 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 		var hunter_dead: bool = run.get("hunter") is Dictionary and _t(run["hunter"].get("dead"))
 		if hunter_kill and int(run.get("sector", 1)) >= 3 and hunter_dead:
 			award("hunter_slain")
-	if int(L["captures"]) >= 3 and not P["medals"].has("prize_master"):
-		award("prize_master")
 	if float(T["kills"]) >= 100 and not P["medals"].has("centurion"):
 		award("centurion")
 	save_profile()
@@ -445,8 +440,7 @@ static func title_stats(L: Dictionary) -> Dictionary:
 	var ftot := _sum(fire)
 	var b := maxf(1.0, float(L.get("battles", 0)))
 	return {
-		"ram_board": float(L.get("ram", 0)) + float(L.get("board", 0)),
-		"captures": float(L.get("captures", 0)),
+		"ram": float(L.get("ram", 0)),
 		"share_lance": (float(kind.get("lance", 0)) + float(kind.get("gauss", 0))) / tot if tot > 0 else 0.0,
 		"share_torp": float(kind.get("torp", 0)) / tot if tot > 0 else 0.0,
 		"share_sq": float(kind.get("sq", 0)) / tot if tot > 0 else 0.0,
@@ -539,7 +533,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 		mins = maxi(1, int(round((Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])) / 60000.0)))
 	var row := {"t": int(Time.get_unix_time_from_system()), "admiral": adm_id, "admiral_name": admiral_name, "fac": fac, "victory": victory,
 		"abandoned": abandoned, "sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
-		"captures": int(L["captures"]), "title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}
+		"title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}
 	P["history"].append(row)
 	if P["history"].size() > HISTORY_MAX:
 		P["history"] = P["history"].slice(P["history"].size() - HISTORY_MAX)

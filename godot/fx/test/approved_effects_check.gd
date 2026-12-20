@@ -237,9 +237,6 @@ class Rec extends Node:
 	func volley(...a: Array) -> Dictionary:
 		_r("volley", a)
 		return {"done": 0.0}
-	func board(...a: Array) -> float:
-		_r("board", a)
-		return 0.0
 
 
 func _recorded(calls: Array, name: String, weapon: String) -> bool:
@@ -305,7 +302,6 @@ func _play_events() -> Dictionary:
 		[{"t": "ability", "unit": mine, "ab": ab}],
 		[{"t": "command", "unit": mine, "id": cmd, "side": "player"}],
 		[{"t": "ram", "unit": mine, "target": foe, "path": [here], "dmg": 1, "section": "mid", "recoil": 1}],
-		[{"t": "board", "unit": mine, "target": foe, "result": "repelled", "kill": 1, "loss": 1}],
 		[{"t": "fled", "unit": foe}],
 	]
 	for row in events:

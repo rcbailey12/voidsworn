@@ -117,7 +117,7 @@ func _run() -> void:
 			foe = str(u["id"])
 	b.select(ship, "roster")
 	await _wait_idle(120000)
-	await _retreat_and_board(ship, foe)
+	await _retreat_and_ram(ship, foe)
 	if shots != "":
 		var cover := CanvasLayer.new()
 		cover.layer = 9   # under the HUD (10), over the board
@@ -142,7 +142,7 @@ func _run() -> void:
 	stray.queue_free()
 	await _frames(2)
 	var before := _state()
-	for code in [KEY_B, KEY_X, KEY_G, KEY_C, KEY_Q, KEY_E, KEY_1, KEY_BACKSPACE]:
+	for code in [KEY_B, KEY_X, KEY_C, KEY_Q, KEY_E, KEY_1, KEY_BACKSPACE]:
 		await _key(code)
 	await _frames(3)
 	_check(_state() == before, "order keys do nothing while the menu is open")
@@ -414,7 +414,7 @@ func _wait_for_orders() -> void:
 		await process_frame
 
 
-func _retreat_and_board(ship: String, foe: String) -> void:
+func _retreat_and_ram(ship: String, foe: String) -> void:
 	await _wait_for_orders()
 	var unchanged := _state()
 	_check(b._can_act(), "Retreat test starts on an actionable player turn")
@@ -440,11 +440,11 @@ func _retreat_and_board(ship: String, foe: String) -> void:
 	var enemy: Dictionary = b.api.unit(foe)
 	var move: Dictionary = b.api.reach(ship).filter(func(st): return st.cost > 0)[0]
 	b.plan = move
-	b.mode = "board"
+	b.mode = "ram"
 	b.hover = Vector2i(enemy.q, enemy.r)
 	b._on_click()
-	_check(b.sel == ship and is_same(b.plan, move) and b.mode == "board" and b.api.R.B.get("activeUnit") == null,
-		"An out-of-reach boarding click keeps the selected ship and plan")
+	_check(b.sel == ship and is_same(b.plan, move) and b.mode == "" and b.api.R.B.get("activeUnit") == null,
+		"An off-target click cancels ram without committing the plan")
 	b._plan_clear()
 	b.mode = ""
 	b.hover = Vector2i(99999, 99999)

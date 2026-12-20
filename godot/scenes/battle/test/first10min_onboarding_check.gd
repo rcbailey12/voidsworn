@@ -45,7 +45,7 @@ class FakeAPI extends RefCounted:
 	func can_command() -> bool: return command
 	func unit(id: String) -> Dictionary: return {"id": id, "weapons": []}
 	func can_fire(_id: String, _wi: int, _target: String) -> bool: return false
-	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "board": [], "ram": null}
+	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "ram": null}
 
 
 # Real-HUD end flow (ported from Arm B): the real hud.gd, so the banner label and the end card are the shipped nodes.
@@ -64,7 +64,7 @@ class EndAPI extends RefCounted:
 	func can_command() -> bool: return false
 	func unit(id: String) -> Dictionary: return {"id": id, "weapons": []}
 	func can_fire(_id: String, _wi: int, _target: String) -> bool: return false
-	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "board": [], "ram": null}
+	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "ram": null}
 	func battle_result() -> String: return "win"
 
 

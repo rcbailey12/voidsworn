@@ -40,7 +40,7 @@ func _run() -> void:
 	fx._later.clear()
 	for faction in ["meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		for hp in [90.0, 70.0, 50.0, 30.0, 10.0]:
-			for weapon in ["lance", "ion", "macro", "plasma", "flak", "spine", "gauss", "torp", "rockets", "ram", "board"]:
+			for weapon in ["lance", "ion", "macro", "plasma", "flak", "spine", "gauss", "torp", "rockets", "ram"]:
 				var marks := BREACH.marks_for(ship.hull, weapon, 4, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 73.0, faction, 1.6, 1.0 - hp / 100.0)
 				for mark in marks:
 					check(not mark.has_cut(), "%s %s at %.0f%% keeps the hull closed" % [faction, weapon, hp])

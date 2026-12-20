@@ -12,8 +12,7 @@ var matrix := false
 var clock: Dictionary
 var tempo: Dictionary
 var categories: Dictionary
-var matrix_stats := {"rounds": 0, "n": 0, "timeout": 0, "rams": {"player": 0, "enemy": 0},
-	"boards": {"player": 0, "enemy": 0}, "overrun": 0, "caps": 0}
+var matrix_stats := {"rounds": 0, "n": 0, "timeout": 0, "rams": {"player": 0, "enemy": 0}}
 var hulls := {}
 var weapons := {}
 var abilities := {}
@@ -295,7 +294,7 @@ func emit(event: Dictionary) -> void:
 	# Keep the rules' battle log and observe only events the report needs.
 	if not timed and not matrix:
 		return
-	if event.t not in ["move", "fire", "death", "ram", "board"]:
+	if event.t not in ["move", "fire", "death", "ram"]:
 		return
 	var unit = _event_unit(event.unit)
 	if unit == null:
@@ -309,13 +308,6 @@ func emit(event: Dictionary) -> void:
 	if matrix:
 		if event.t == "ram":
 			matrix_stats.rams[unit.side] += 1
-		elif event.t == "board":
-			match event.result:
-				"raid": matrix_stats.boards[unit.side] += 1
-				"overrun": matrix_stats.overrun += 1
-				"capture":
-					if unit.side == "player":
-						matrix_stats.caps += 1
 
 
 func _event_unit(id):

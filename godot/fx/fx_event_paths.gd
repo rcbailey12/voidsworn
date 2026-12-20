@@ -1,5 +1,5 @@
 extends RefCounted
-# Short-lived status and boarding paths all play on the battle effects clock.
+# Short-lived status paths all play on the battle effects clock.
 
 const TUBE := preload("res://render/fx_conduit.gd")
 const LIMIT := 96

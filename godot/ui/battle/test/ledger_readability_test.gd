@@ -64,8 +64,7 @@ func weapons(odds := true) -> Array:
 func orders(all := false) -> Array:
 	var o: Array = [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "Hull damage -40% until its next turn."},
 		{"text": "Concentrated fire", "act": "ability", "ability": "focus", "on": true, "tip": "+15 aim this round."},
-		{"text": "Ram (X)", "act": "ram", "on": all, "tip": "Charge the first enemy dead ahead."},
-		{"text": "Board (G)", "act": "board", "on": all, "tip": "Send boarding crews into an adjacent enemy."}]
+		{"text": "Ram (X)", "act": "ram", "on": all, "tip": "Charge the first enemy dead ahead."}]
 	if all:
 		for stn in ["strike", "screen", "hunt"]:
 			o.append({"text": "Wings: %s" % stn, "act": "stance", "arg": stn, "on": stn != "strike", "tip": "Wings."})
@@ -440,7 +439,7 @@ func _badges(ledger, tag: String) -> void:
 	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
 	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
 	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
-		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G", "ability": "H"}   # issue 4054 B4: the ship ability's key is H
+		"cancel": "Esc", "undo": "Bksp", "ram": "X", "ability": "H"}   # issue 4054 B4: the ship ability's key is H
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
 	var ok := true
 	var expected := 0

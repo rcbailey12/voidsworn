@@ -80,7 +80,6 @@
       "torp": "Still hiding behind torpedo spreads? My flak crews have been drilling intercept patterns since you jumped out.",
       "sq": "Your strike wings stung us before, alright. Brought enough spark flak this time to turn your flight lanes into scrap.",
       "ram": "Tried to cave our bow in like a Hullbreaker, didn't you? Welded three extra layers of black iron onto the front just for you.",
-      "board": "I hear your breach teams like to get inside a hull. Every bulkhead's got armed watch crews waiting behind it.",
       "battery": "You outgunned us in a slugging match before. We're not sitting still inside your flank arcs this round.",
       "evasive": "Couldn't pin you down last fight. Good thing we brought wider fire lanes and longer fuses this time."
     },
@@ -117,7 +116,7 @@
   },
   "meridian": {
     "hail": [
-      "Unregistered vessels, you are operating inside a closed Directorate security corridor. Stand down for boarding or be cleared from the grid.",
+      "Unregistered vessels, you are operating inside a closed Directorate security corridor. Power down your weapons or be cleared from the grid.",
       "Attention hostile commander. Your fleet has been added to Registry Priority List Four. Compliance will reduce casualties.",
       "This jump lane is under Meridian administration. Power down your reactors or we will disable them by force.",
       "Your transit profile lacks sector clearance. Cease forward burn immediately or face full column engagement.",
@@ -185,7 +184,6 @@
       "torp": "You leaned heavily on torpedoes in our last engagement. My point-defense officers have been replaced and re-drilled.",
       "sq": "Your dossier says your strike wings exploit any gap in a fighter screen. I had mine audited, and no gap remains.",
       "ram": "Ramming a Directorate column is crude, though effective once. My bows now carry reinforced impact bulkheads.",
-      "board": "Your breach teams accessed my interior corridors previously. Marine detachments have orders to vent any compromised deck.",
       "battery": "Your dossier favors close-range battery fire. We intend to control engagement distance today.",
       "evasive": "Your erratic maneuvering degraded our gunnery solution previously. My crews have run four hundred tracking drills since."
     },
@@ -290,7 +288,6 @@
       "torp": "Loved throwing torpedoes at us, didn't you? Brought twice as many rocket pods this time, let's see who runs out of flak first!",
       "sq": "Your little fighters chewed up our radiators last fight. Bolted flak guns onto every spare hardpoint since!",
       "ram": "You actually rammed my flagship! Now that's proper fighting! Come try it again on my new bow spike!",
-      "board": "Your breach crews stole my best cruiser last round. I'm taking her back, and I'm welding your bridge crew into my engine gangs!",
       "battery": "Word is you love hammering ships with close fire. Bolted thicker plate onto every cruiser, half of it stripped off other people's wrecks!",
       "evasive": "You kept slipping out of my claws last battle. Won't help you when my whole pack closes the lane!"
     },
@@ -395,7 +392,6 @@
       "torp": "Your heavy warheads pierced our shells. Thicker spores will burst them early.",
       "sq": "Your interceptors stung our carrier pods. We grew thicker spores to choke their intakes.",
       "ram": "Your prows tore our flesh. Our ribs grew thicker. Now taste the bone.",
-      "board": "Your boarders cut into our sacs. We dissolved their suits. We kept what they knew.",
       "battery": "Your flank guns shredded our lighter shells. We shifted our steering vents. Now we turn between burns.",
       "evasive": "You kept slipping past our caustic filaments. Our thruster sacs grew. Now we burn closer."
     },
@@ -500,7 +496,6 @@
       "torp": "Your torpedo salvos caught our vanes unangled once. That surprise won't work a second time.",
       "sq": "Your strike craft overwhelmed our outer screens before, so I brought starling wings of my own to clear the flight lanes.",
       "ram": "Throwing metal bows into pearl-and-glass hulls is barbaric, though effective if we sit still. We won't sit still today.",
-      "board": "Your breach crews forced our inner bulkheads last time. We purged the corridors with focused beam sweeps and sealed the locks.",
       "battery": "Massed battery fire saturated our arcs before. We've adjusted our burn vectors to stay outside your flank cones.",
       "evasive": "You kept slipping past our targeting locks last battle. Our interferometers have mapped your thrust profile now."
     },
@@ -605,7 +600,6 @@
       "torp": "Your torpedo salvos cracked my outer rings previously. My null spires are fully awake now.",
       "sq": "Your small strike wings proved annoying last time. Point-defense spires have been calibrated to sweep them away.",
       "ram": "Driving your bow into an Eclipse hull is reckless, though effective once. My forward plates won't buckle twice.",
-      "board": "Your breach teams forced my airlocks before. We scanned their memories into the Archive and sent their bodies back.",
       "battery": "Sustained flank fire chipped through my plating last engagement. I've thickened the lateral bands accordingly.",
       "evasive": "You slipped outside my corona arcs before. My targeting arrays have mapped every thruster burn you favor."
     },

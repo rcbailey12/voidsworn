@@ -604,9 +604,6 @@
 "ord_adapt_shift": [
 "ord_adapt_shift_0.ogg"
 ],
-"ord_board_grapple": [
-"ord_board_grapple_0.ogg"
-],
 "ui_cancel_switch": [
 "ui_cancel_switch_0.ogg"
 ],
@@ -983,9 +980,6 @@
 ],
 "death_powerdown_ithar_j1": [
 "death_powerdown_ithar_wavei_t3.ogg"
-],
-"board_grapple_chorus_j1": [
-"board_grapple_chorus_wavei_t4.ogg"
 ],
 "hit_heavy_debris_j1": [
 "hit_heavy_debris_j1r4_t2.ogg"

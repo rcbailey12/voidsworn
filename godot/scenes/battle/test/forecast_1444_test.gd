@@ -4,8 +4,6 @@ extends SceneTree
 #  RAM-1  the first X (or the Ram button) arms the ram: nothing reaches the rules, the card and the button tip show the
 #         target, the damage and the recoil, the overlay marks the run and the target; a recoil that would kill your own
 #         ship adds a red warning; the second X, Enter or a click on the target rams; Esc drops it.
-#  BRD-1  in boarding mode the hovered enemy's tip and the card show the capture chance, the expected kills and the crew
-#         you would lose; the Board button tip lists them too.
 #  NOVA-1 hovering a nova target hex shows the 7-hex blast on the board and names every ship inside it, friendly ships
 #         in red under "Friendly fire", with a red ring on them.
 #  WELL-1 the move tip of a reachable hex near the Hollow Sun says whether it slingshots, pulls or burns.
@@ -178,38 +176,6 @@ func _ram() -> void:
 			b2._on_click()
 		_check(armed_only and bool(pr[0].get("rammed", false)), "RAM-1 X arms, then %s rams" % how)
 		_done(b2)
-
-
-func _board() -> void:
-	var api := API.new()
-	api.load_rules()
-	api.new_battle_scenario("s1")
-	var me: Dictionary = api.R.alive("player")[0]
-	var foe: Dictionary = api.R.alive("enemy")[0]
-	me.merge({"q": 3, "r": 6, "facing": 0}, true)
-	foe.merge({"q": 4, "r": 6}, true)
-	var b := _battle(api)
-	_sync(b)
-	b.sel = me["id"]
-	var bl: Array = b._ui(me["id"]).get("board", [])
-	_check(not bl.is_empty(), "BRD-1 fixture: an adjacent enemy can be boarded")
-	if bl.is_empty():
-		_done(b)
-		return
-	var odds: Dictionary = bl[0]
-	b._on_action("board", null)
-	b.hover = Vector2i(int(foe["q"]), int(foe["r"]))
-	var tip := b._tip()
-	var loss := mini(int(odds["loss"]), int(me["crew"]) - 1)
-	_check(tip.contains("%d%% capture chance" % int(odds["chance"])) and tip.contains("lose about %d of %d crew" % [loss, int(me["crew"])]) and tip.contains("Kills about %d" % int(odds["kill"])),
-		"BRD-1 the hovered enemy's tip shows %d%% capture, %d kills, %d crew lost" % [int(odds["chance"]), int(odds["kill"]), loss])
-	_check(tip.contains("capture likely") if bool(odds["capture"]) else (tip.contains("capture possible") if int(odds["chance"]) > 0 else tip.contains("no capture")), "BRD-1 the tip says whether a capture is possible")
-	_check(str(b._card_info().get("hint", "")).contains("%d%% capture chance" % int(odds["chance"])), "BRD-1 the card lists the odds in boarding mode")
-	var btip := ""
-	for o in b._panel_info().get("orders", []):
-		if o.get("act") == "board": btip = str(o.get("tip", ""))
-	_check(btip.contains("%d%% capture chance" % int(odds["chance"])), "BRD-1 the Board button tip lists the odds")
-	_done(b)
 
 
 func _nova() -> void:
@@ -415,7 +381,6 @@ func _relay() -> void:
 
 func _run() -> void:
 	_ram()
-	_board()
 	_nova()
 	_well()
 	_wing()

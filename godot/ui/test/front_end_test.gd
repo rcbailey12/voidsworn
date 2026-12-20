@@ -938,21 +938,6 @@ func shipyard_and_prize_checks(C, ui) -> void:
 	buy.pressed.emit(); await frames(5)
 	yard = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	check(C.yard_node["stock"]["sold"].has(0) and scrolled(yard, saved), "buying a refit keeps Shipyard scroll")
-	var prizes := []
-	for i in 7: prizes.append({"tpl": "penitent", "cp": 1, "hpf": 0.4, "name": "Prize %d" % i})
-	C.RUN["reward"] = {"stage": "prize", "kind": "battle", "prizes": prizes}
-	C.ACT_prizeStep(); await frames()
-	var prize_scroll: ScrollContainer = ui._modal_scroll
-	set_scroll(prize_scroll)
-	var ransom := action(ui.modal_box, "prizeSet", "2:ransom")
-	ransom.grab_focus()
-	await frames(2) # Keyboard focus scrolls the selected row into view before the choice.
-	saved = prize_scroll.scroll_vertical
-	var key := InputEventKey.new(); key.keycode = KEY_SPACE; key.pressed = true
-	root.push_input(key); await frames(5)
-	var kept_focus := root.gui_get_focus_owner() == action(ui.modal_box, "prizeSet", "2:ransom")
-	check(C.RUN["reward"]["prizeSel"][2] == "ransom" and scrolled(ui._modal_scroll, saved)
-		and kept_focus, "selecting Prize #3 keeps scroll and focus (%d to %d, focus %s)" % [saved, ui._modal_scroll.scroll_vertical, kept_focus])
 
 
 func showcase_checks() -> void:

@@ -306,7 +306,7 @@ func specification(ship: Dictionary) -> void:
 	var st = ui._story()
 	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
-	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
+	if C.jt(ship.get("ripped")): v.add_child(body("Recovered hull, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
 	# issue 4054 A10: the large hull bar takes the same low-hull warning colour as the figures above it
 	var hp = Control.new(); hp.name = "SpecHullMeter"; hp.custom_minimum_size.y = ui.px(10); v.add_child(hp)

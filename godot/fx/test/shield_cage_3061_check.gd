@@ -3,7 +3,7 @@ extends SceneTree
 #  1. Shape, on a hull with a thin waist and a thin mast (and on real ships with --glb): the cage stands clear of every
 #     hull face (minimum, 5th percentile, median and largest clearance as a share of the cross span), no hull corner
 #     lies outside it, and it is smoother than the old fitted shell (angle between neighbouring faces).
-#  2. Rest: a shielded ship with routed sides draws no shield at rest (no mesh shown, so no light added).
+#  2. Rest: a shielded ship draws no shield at rest (no mesh shown, so no light added).
 #  3. Hit: only the struck side lights (the shader's mask, mirrored here on every cage vertex), and a weak shield's
 #     ripple is tighter and hotter. The shader text is checked so the mirror stays honest.
 #  4. Collapse: 1.225 s close kept, no whole-cage fill; the old shell stays reachable by VS_SHIELD_LOOK=fitted.
@@ -470,10 +470,9 @@ func _run() -> void:
 			"%s: the shield is the cage" % fac)
 		if s == null or s._shield_mat == null:
 			continue
-		s._set_route([1, 0, 0, 0], 10.0)
 		for k in 5:
 			fx.step(0.1)
-		_check(not s._shield_mi.visible, "%s: clear at rest, routed side included (nothing drawn, no light added)" % fac)
+		_check(not s._shield_mi.visible, "%s: clear at rest (nothing drawn, no light added)" % fac)
 		# a hit on the starboard side
 		var pt: Dictionary = s.shield_point(s.root.global_position + Vector3(0.0, 2.0, 60.0))
 		var lp: Vector3 = pt["local"]

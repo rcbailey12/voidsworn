@@ -70,9 +70,6 @@ func bot_unit(ship: Dictionary) -> void:
 			persona.count("combat", "ram", rammed)
 	if rules.B.over or ship.dead or not _move(ship, false):
 		return
-	if not ship.isSq and rules.tacticBoard(ship):
-		ship.activated = true
-		return
 	_fire_or_brace(ship)
 	if rules.B.over or ship.dead or ship.isSq:
 		return

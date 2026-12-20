@@ -248,8 +248,7 @@ func _boss_payout() -> void:
 		var legacy := ""
 		for i in range(20):
 			if c.RUN == null or c.RUN.get("reward") == null: break
-			# Keep the default prize choices and advance to the next reward.
-			var acts: Array = c.screen_acts().filter(func(a): return a[2] == 1 and a[0] != "prizeSet")
+			var acts: Array = c.screen_acts().filter(func(a): return a[2] == 1)
 			var click: Array = acts[0]
 			c.writes.clear()
 			c.act(click[0], click[1])
@@ -269,37 +268,36 @@ func _boss_payout() -> void:
 			"5 legacy: paid sector %d boss advances on Continue without paying again" % sector)
 
 func _prize_reload() -> void:
-	var c = _campaign()
-	var id = c.availableNodes()[0]
-	c.RUN["curNode"] = id
-	c.RUN["pos"] = id
-	var api = _external(c)
-	c.battleScreen({"kind": "elite", "obj": "rout", "fac": "meridian", "col": 1, "node": id,
-		"seed": 1091, "map": "belt", "shape": "open", "enemies": [{"tpl": "h_picket"}, {"tpl": "h_picket"}]})
-	var r = api.R
-	var foes: Array = r.caps("enemy")
-	foes[0]["side"] = "player"; foes[0]["captured"] = true
-	foes[1]["hp"] = 0
-	r.killUnit(foes[1], r.caps("player")[0])
-	c.finish_battle(r.B["over"], r.B)
-	c.act("prizeStep"); c.act("prizeSet", "0:ransom")
-	c.writes.clear()
-	c.act("prizeConfirm")
-	var credits: float = c.RUN["credits"]
-	var old: Dictionary = JSON.parse_string(c.writes[0])
-	_check(old["run"]["reward"]["stage"] == "salvage", "7: the first paid-prize save already points to wreck salvage")
-	var d = _load(c.writes[0])
-	d.act("continueRun")
-	_check(_salvage_then_reward(d, credits), "7: reloading a paid prize shows salvage and then the next reward, with one ransom")
-	d = _load(_legacy("prize"))
+	for fac in ["chorus", "sunward"]:
+		var c = _campaign()
+		var save = JSON.parse_string(_legacy("prize"))["run"]
+		save.fac = fac
+		save.credits = 0
+		var purse := "bio" if fac == "chorus" else "credits"
+		save[purse] = 100
+		save.reward.prizes = [{"tpl": "warden"}]
+		save.inventory = ["locker"]
+		save.giftBoon = "h_board"
+		save.fleet[0].name = "locker"
+		save.boons = [{"id": "h_board", "r": 2}]
+		save.reward.modOffer = ["locker"]
+		save.hunters = {"meridian": {"weak": ["board", "ion"], "traits": ["swift", "boarders"], "revealed": ["board"], "last_beat": "board", "lessons": [{"w": "board"}]}}
+		var migrated = c.migrateRun(save)
+		var hunter = migrated.hunters.meridian
+		_check(hunter.weak == ["ion"] and hunter.traits == ["swift"] and hunter.revealed.is_empty() and hunter.lessons.is_empty() and not hunter.has("last_beat"), "old Hunters keep only active traits, weaknesses and lessons")
+		_check(migrated.fleet[0].name == "locker" and migrated.boons[0].id == "h_carapace" and migrated.reward.modOffer == ["impact_bracing"], "only saved content IDs change")
+		var expected = 100 + c.shipScrapValue("warden")
+		_check(migrated[purse] == expected and migrated.reward.stage == "salvage" and not migrated.reward.has("prizes"), "unpaid hull settles into " + purse)
+		_check(c.migrateRun(migrated)[purse] == expected and migrated.inventory.has("impact_bracing") and migrated.giftBoon == "h_carapace", "migration is idempotent")
+	var d = _load(_legacy("prize"))
 	var legacy_credits: float = d.SAVED_RUN["credits"]
 	d.act("continueRun")
 	_check(_salvage_then_reward(d, legacy_credits), "7 legacy: an empty prize stage still shows salvage and the next reward")
 
 func _salvage_then_reward(c, credits: float) -> bool:
-	if c.modal_d == null or c.modal_d["kind"] != "victory" or c.RUN["credits"] != credits or c.RUN["ransoms"] != 1: return false
+	if c.modal_d == null or c.modal_d["kind"] != "victory" or c.RUN["credits"] != credits: return false
 	c.act("takeSalvage", "0:cred")
-	return c.modal_d != null and c.modal_d["kind"] in ["boon", "mod", "relic"] and c.RUN["credits"] > credits and c.RUN["ransoms"] == 1
+	return c.modal_d != null and c.modal_d["kind"] in ["boon", "mod", "relic"] and c.RUN["credits"] > credits
 
 func _yard_doctrine() -> void:
 	var c = _campaign(2)

@@ -2,7 +2,7 @@ extends SceneTree
 ## R497 (Ryan, Nov 30 2026, issue 2501): top-tier ships take two hexes. One footprint rule for every ship: the stern hex is
 ## the pivot (u.q, u.r), the bow hex is one step ahead along the facing. This test drives the rules through battle_api and
 ## checks every place the brief names: footprint and picking, moving, turning (refused out loud), range and targeting from
-## and at either hex, sight lines, ramming with the bow, boarding contact, deployment and the shared placement fix.
+## and at either hex, sight lines, ramming with the bow, deployment and the shared placement fix.
 ##   godot --headless --path godot --script res://rules/test/two_hex_2501_test.gd
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "return_value_discarded")
 
@@ -34,7 +34,7 @@ func _init() -> void:
 	_breakthrough_footprint()
 	_terrain_footprint()
 	_terrain_threat_cache()
-	_ram_and_board()
+	_ram_and_contact()
 	_grax_ram_damage()
 	_settle()
 	_sol_review()
@@ -490,7 +490,7 @@ func _terrain_threat_cache() -> void:
 	R.eval_end()
 
 
-func _ram_and_board() -> void:
+func _ram_and_contact() -> void:
 	_start(["harrow"])
 	_clear_board()
 	var b := _boss()
@@ -502,9 +502,8 @@ func _ram_and_board() -> void:
 		if not is_same(x, b): x["q"] = 2; x["r"] = 2
 	var info = R.ramInfo(b)
 	_check(info != null and info.t == p and info.path.size() == 2 and int(info.path[-1].q) == 10, "the bow rams: pivot ends at 10,8 with the bow at 9,8 against the target")
-	# boarding contact from either hex: a ship beside the bow is in contact
 	p["q"] = 10; p["r"] = 9
-	_check(R.hdist(b, p) == 1.0, "a ship beside the bow is in boarding contact")
+	_check(R.hdist(b, p) == 1.0, "a ship beside the bow is adjacent")
 
 
 func _grax_ram_damage() -> void:

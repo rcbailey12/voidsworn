@@ -192,8 +192,6 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 			check(drawn_id == qid, "%s queued event %s did not surface when due (got %s)" % [faction, qid, drawn_id])
 			check_card(c, cards[qid], qcard)
 
-	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_TRAITS, "boarders", "chorus")["n"] == "Breach pods",
-		"Chorus boarders retain their key and use the biological name")
 	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
 		"Chorus flank retains its key and uses the biological name")
 	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "hullbreakers")["n"] == "Thin stern plating",
@@ -282,7 +280,7 @@ func choose(c: CampaignScript, acts: Array, rng: RandomNumberGenerator) -> Array
 		var events := nodes.filter(func(a): return c.findNode(a[1])["type"] == "event")
 		var pool := nodes if events.is_empty() else events
 		return [] if pool.is_empty() else pool[rng.randi_range(0, pool.size() - 1)]
-	for preferred in ["battle", "refuseCoreEat", "repairAll", "repairStop", "prizeConfirm",
+	for preferred in ["battle", "refuseCoreEat", "repairAll", "repairStop",
 		"takeRelic", "takeMod", "takeBoon", "pickAspect", "eventChoice", "closeModal", "beat3",
 		"storyCore", "rewardNext", "takeSalvage", "takePerk", "leaveYard"]:
 		for a in acts:

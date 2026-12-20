@@ -415,7 +415,7 @@ func _check_dense_hull_hits() -> void:
 
 	# Angle the slug so a nearby sample cannot stand in for the exit crater.
 	var slug := Vector3(0.3, 0.1, 1.0).normalized()
-	var marks: Array = tgt._hit_marks("gauss", 3, entry_lp, entry_ln, slug, 4041.0, 1.0, 1.0, 1.0)
+	var marks: Array = tgt._hit_marks("gauss", 3, entry_lp, entry_ln, slug, 4041.0, 1.0, 1.0)
 	var tg_gauss := {"lp": entry_lp, "ln": entry_ln, "surface_frame": tgt.xf(), "p": tgt.xf() * entry_lp, "n": entry_ln}
 	tgt.hull.calls = 0
 	WEAP._gauss_punch(fx, tgt, tg_gauss, fx.now, slug, Color(0.7, 0.6, 1.0), 1.0, 3)

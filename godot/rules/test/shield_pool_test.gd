@@ -42,7 +42,7 @@ func _init() -> void:
 				if op[0] == "hit": R.applyHit(a, a["weapons"][int(op[3])], t, float(op[1]), int(op[2]))
 				elif op[0] == "turn": R.startSideTurn(op[1])
 				elif op[0] == "set": t["shp"] = op[1]; R.syncShields(t)
-			var snap = {"shp": t["shp"], "sh": t["sh"], "route": t["route"] if t.get("route") != null else [0, 0, 0, 0]}
+			var snap = {"shp": t["shp"], "sh": t["sh"]}
 			steps += 1
 			if JSM.canon(snap) != JSM.canon(want[i]):
 				printerr(q.note, ": step ", i, " ", (q.ops[i - 1] if i > 0 else "start"), ": got ", snap, ", expected ", want[i]); bad += 1; break

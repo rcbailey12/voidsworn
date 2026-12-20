@@ -18,7 +18,6 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
-const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
@@ -145,7 +144,6 @@ enum BreachStyle {
 	ACID = 8,
 	ION = 9,
 	RAM = 10,
-	HATCH = 11,
 	DENT = 12,
 	SCORCH = 13,
 	PATCH = 14,
@@ -3334,8 +3332,7 @@ func ability(id: String, _ab := "") -> void:
 		SPECIAL.pulse(self, s, false)
 
 
-# A weapon mark on a ship's hull without a volley (API.md 14): look as in volley's looks plus "board" (a blown boarding
-# hatch) and "ram"; at a hull point (world) or, with none, a visible point of the struck section (sec 0 eng, 1 mid, 2 prow).
+# Add a weapon or ram mark without a volley.
 func hull_mark(id: String, look: String, w := 2, world_p := Vector3.INF, dir := Vector3.ZERO, sec := 1) -> void:
 	if not ships.has(id):
 		return
@@ -3353,81 +3350,6 @@ func hull_mark(id: String, look: String, w := 2, world_p := Vector3.INF, dir := 
 		ln = hp["n"] if not hp.is_empty() else (lp - s.hull.c).normalized()
 	var ld: Vector3 = (s.xf().basis.inverse() * dir).normalized() if dir != Vector3.ZERO else -ln
 	s.add_mark(self, look, w, lp, ln, ld)
-
-
-# The rules' "board" event. Keep the wider hatch and the original 1.6 s playback hold (R401).
-const BOARD := {"hatch": 4.0, "burst": 2.2, "spark_px": 3.0, "hold": 1600.0}
-var board_lines_s := 0.0
-
-
-# how long the battle holds on a boarding before the next event (ms at speed 1; issue 1547)
-func board_hold_ms() -> float:
-	return float(BOARD["hold"])
-
-
-# pace: the battle's wait() scale, used for the lines' hold on the effect clock (Artoo, PR 1549)
-func board(attacker_id: String, target_id: String, _result := "", pace := 1.0) -> float:
-	if not ships.has(target_id):
-		return 0.0
-	var s: SHIP = ships[target_id]
-	var bl: Dictionary = BOARD
-	# issue 370: the party leaves the attacker from its boarding hatch (hp_board on the side facing the target, else the
-	# side plating facing it through its core) and breaks in through the target's side plating facing that hatch, on
-	# the line through the target's core. Either missing: nothing to show (logged and counted by the hull).
-	var toward: Vector3
-	var a: SHIP = ships.get(attacker_id)
-	var launch := Vector3.ZERO
-	if a != null:
-		var o: Dictionary = a.hull.board_origin(a.xf().affine_inverse() * s.to_world(s.hull.core))
-		if o.is_empty():
-			return 0.0
-		launch = o["p"]
-		toward = a.to_world(launch)
-	else:
-		toward = s.to_world(s.hull.core + Vector3(0, 0, s.hull.W * 3.0))
-	var inv: Transform3D = s.xf().affine_inverse()
-	var tl: Vector3 = inv * toward
-	var side := Vector3(0, 0, signf(tl.z - s.hull.core.z) if absf(tl.z - s.hull.core.z) > 1e-3 else 1.0)
-	# issue 1547: a party coming from dead ahead or astern (no clear side) breaks in on the side the camera sees; the
-	# first cloud shots put it on the far side, hidden by the hull
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	if absf(tl.z - s.hull.core.z) < s.hull.W * 0.75 and cam != null:
-		var cl: Vector3 = inv * cam.global_position
-		side = Vector3(0, 0, 1.0 if cl.z >= s.hull.core.z else -1.0)
-	var h: Dictionary = s.hull.surface(s.hull.core + Vector3(s.hull.L * 0.05, 0, 0), side)
-	if h.is_empty():
-		s.hull._took("board", "skip")
-		return 0.0
-	var lp: Vector3 = h["p"]
-	var ln: Vector3 = h["n"]
-	s.add_mark(self, "board", 2, lp, ln, -ln, float(bl["hatch"]))
-	var wp: Vector3 = s.to_world(lp)
-	var wn: Vector3 = s.dir_world(ln)
-	var k: float = s.scale_k()
-	var hold: float = float(bl["hold"]) / 1000.0 * pace
-	var T: float = now + hold * 0.67 if a != null else now + 0.1
-	var recipe := BOARDING.skin(a if a != null else s)
-	BOARDING.breach(self, s, h, T, recipe)
-	var bk: float = float(bl["burst"])
-	var metal_sparks: bool = recipe.style == 0 and s.faction != "chorus"
-	for j in (int(18 * sqrt(bk)) if metal_sparks else 0):
-		spark(wp, T + 0.3 + rng.randf() * 2.6, 0.3 + rng.randf() * 0.3, s.faction, 4.0, 0.05 * bk, 0.08 * k * bk,
-			(wn + rdir() * 0.6).normalized() * (5 + rng.randf() * 8) * k * bk, 2.0, 0.0, float(bl["spark_px"]))
-	shake(T, 0.06, wp)
-	board_lines_s = 0.0
-	if a != null and hold > 0.0:
-		var ends: Array[Vector3] = []
-		var nl: int = recipe.lines
-		for i in nl:
-			var dx: float = (float(i) - float(nl - 1) * 0.5) * s.hull.L * 0.12
-			var hi: Dictionary = s.hull.surface(s.hull.core + Vector3(s.hull.L * 0.05 + dx, 0, 0), side) if dx != 0.0 else h
-			ends.append(hi["p"] if not hi.is_empty() else lp)
-		BOARDING.crossing(self, a, launch, s, ends, hold, recipe)
-		var organic: bool = a.faction == "chorus"
-		var launch_col: Color = a.fac.damage_glow if organic else recipe.core
-		sprx(18.0, toward, now + hold * 0.12, minf(0.3, hold * 0.2), launch_col, 2.0, 0.3 * k, 0.8 * k, 20 if organic else 18)
-		board_lines_s = hold
-	return maxf(3.2, hold)
 
 
 func command(id: String, _cmd := "") -> void:
@@ -3876,7 +3798,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# Use the same indexed strip and material setup as the live thrusters, not the box vertex format.
 	var jet := SHIP_VIEW.build_rcs_jet("sunward", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
 	tmp.add_child(jet)
-	# Warm the boarding and tick current shader in its indexed tube format, not the primitive box format.
+	# Warm the tick current shader in its indexed tube format, not the primitive box format.
 	var conduit := EVENT_PATHS.TUBE.make(self, PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]),
 		PackedFloat32Array([0.1, 0.1]), Color.WHITE, Color.WHITE, 0, 0.0)
 	tmp.add_child(conduit)

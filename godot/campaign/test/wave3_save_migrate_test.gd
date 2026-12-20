@@ -45,6 +45,7 @@ func _init() -> void:
 	_heat_inline_save()
 	_old_profile_save()
 	_every_container()
+	_hunter_orders()
 	_old_yard()
 	_case_fixtures()
 	_career_fixture()
@@ -150,7 +151,11 @@ func _campaign_save(name_: String) -> void:
 	for k in OLD_KEYS:
 		if old_run.has(k):
 			var nk: String = SaveRename.HUNTER_RUN[k]
-			check(r.get(nk) == FactionIds.migrate_tree(old_run[k]), "%s: run.%s carries run.%s, faction ids renamed" % [name_, nk, k])
+			var expected = FactionIds.migrate_tree(old_run[k])
+			if nk == "hunter": c._migrate_hunter_orders(expected)
+			if nk == "hunters" and expected is Dictionary:
+				for hunter in expected.values(): c._migrate_hunter_orders(hunter)
+			check(r.get(nk) == expected, "%s: run.%s carries run.%s after content migration" % [name_, nk, k])
 	check(c.last_load_renamed.size() >= _old_left(old_run, OLD_KEYS).size(), name_ + ": the load lists every moved key")
 	var after := JSON.stringify(r)
 	check(after.count(PORTRAIT_ID) == JSON.stringify(old_run).count(PORTRAIT_ID) and after.count(PORTRAIT_ID) > 0,
@@ -293,6 +298,15 @@ func _every_container() -> void:
 	var view := {"hunter": true, "summary": {"nem": {}}}
 	SaveRename.hunter_view(view, [])
 	check(view.get("hunter") == true and view["summary"].has("hunter"), "containers: screen data renames inside, never its own keys")
+
+
+func _hunter_orders() -> void:
+	var c := _campaign()
+	var run: Dictionary = JSON.parse_string(_text(FIX + "issue_1290/old_yard.json"))["run"]
+	run["hunter"] = {"seen": {"board": 2, "ram": 1}, "adaptSeen": {"armor": ["board", "ram"]}}
+	var migrated = c.migrateRun(run)
+	check(migrated["hunter"]["seen"] == {"ram": 1}, "Hunter forgets retired order counts")
+	check(migrated["hunter"]["adaptSeen"] == {"armor": ["ram"]}, "Hunter keeps only live orders in adaptation history")
 
 
 # issue 1290: a yard run with no Hunter key at all. The shim leaves it alone; the defaults then add an empty "hunter".
@@ -617,7 +631,7 @@ func _wreck_credits_current() -> void:
 			u["killCause"] = "blast"
 			u["killedBy"] = flag_unit["name"]
 	c.B["round"] = 3
-	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "board": 0, "fire": {}}
+	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "fire": {}}
 	c.B["over"] = "win"
 	c.ACT_c3continue()
 	var wrecks = c.RUN["reward"].get("wrecks") if c.RUN.get("reward") is Dictionary else null

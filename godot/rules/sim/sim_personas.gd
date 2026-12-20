@@ -101,7 +101,7 @@ func build_bonus(fx) -> float:
 		return 0
 	match id:
 		"brawler":
-			if ["torpPct", "torpCd", "ramPct", "boardPct", "speed", "battShots"].any(func(k): return fx.has(k)):
+			if ["torpPct", "torpCd", "ramPct", "ramGuard", "speed", "battShots"].any(func(k): return fx.has(k)):
 				return 25
 		"kiter":
 			if ["lancePct", "range", "ev", "turns", "aim", "speed"].any(func(k): return fx.has(k)):

@@ -30,7 +30,7 @@ class FakeAPI extends RefCounted:
 	func unit(id: String) -> Dictionary: return {"id": id, "weapons": [{}] if id == "p1" else []}
 	func can_fire(_id: String, _wi: int, _target: String) -> bool: return target
 	func ui_info(_id: String) -> Dictionary:
-		return {"weapons": [{"targets": [{"can": target}]}], "board": [1] if close else [], "ram": null}
+		return {"weapons": [{"targets": [{"can": target}]}], "ram": {} if close else null}
 
 func check(ok: bool, label: String) -> void:
 	if not ok: fails += 1; printerr("FAIL: " + label)
@@ -161,8 +161,8 @@ func _run() -> void:
 	check(b.hud.last == "reinforce_warn", "warning appears on the rules' warning round even with two rounds to arrival")
 	b._tip_dismiss("got_it"); b.tip_slot = "2:player:p3"; b._tutorial()
 	check(b.hud.last == "close", "battle two teaches available close action")
-	b._tip_dismiss("got_it"); b._tip_completed({"t": "board", "unit": "p1"})
-	check(b.tips.has("close"), "resolved boarding retires Close action")
+	b._tip_dismiss("got_it"); b._tip_completed({"t": "ram", "unit": "p1"})
+	check(b.tips.has("close"), "resolved ramming retires Close action")
 	b.V.obj.type = "hold"; b.tip_slot = "2:player:p4"; b._tutorial()
 	check(b.hud.last == "objective", "Battle 2 teaches its objective before the Command card")
 	# issue 4042 (audit 3878): Command is taught in Battle 2 the first time it is ready, not in Battle 3 after use

@@ -185,9 +185,6 @@ func _pivot_actions() -> void:
 	_check(not rules.abilityUseful(ship) and not battle._nothing_left(id), "a Reclaim unlocked by the bow swing keeps the activation open")
 	ship.merge({"ab": null, "m3NoBrace": rules.B["round"]}, true)
 	for w in ship["weapons"]: w["fired"] = false; w["off"] = 99
-	enemy.merge({"q": 12, "r": 10}, true)
-	_publish()
-	_check(rules.boardTargets(ship).is_empty() and not battle._nothing_left(id), "boarding from the swung bow keeps the real activation open")
 	ship.merge({"mp": 1, "speed": 1, "turnsLeft": 0, "treeFreeTurn": 1}, true)
 	enemy.merge({"q": 12, "r": 11}, true)
 	for h in rules.boardHexes():

@@ -2,9 +2,6 @@ extends SceneTree
 # Issue 1446 (Neon player audit Nov 21, findings 2 and 3): three battle reads the board and the sheet never showed.
 # Test battle s1 in the real battle scene, at the player's turn:
 #   ARC-0:   the load cover draws one firing arc outline in view, using the same material and format as the live arcs.
-#   ROUTE-1: an enemy whose shield power the rules routed (R246: a struck side catches more and drains the pool 30%
-#            faster) shows it: the view exports route and cov, the ship tip and the attack tip say so, the KEEL readout
-#            names the routed side, and that ship's bubble stays up with a rim pulse on that side only;
 #   ARC-1:   an inspected enemy draws its gun arcs (the guns ready in its next turn) under it in the quiet arc line, and
 #            its own reach for next turn comes from the threat worker (threat_map only_id), never the main thread;
 #   REINF-1: while a reinforcement warning is up, the board marks the strip at the edge where they will come in, the hex
@@ -153,9 +150,8 @@ func _run() -> void:
 	if foe == "" or mine == "":
 		quit(1)
 		return
-	_check(b.VU[foe].get("route") is Array and b.VU[foe].get("cov") is Array, "ROUTE-1: the view exports route and cov")
+	_check(not b.VU[foe].has("route") and b.VU[foe].get("cov") is Array, "view exposes static shield coverage")
 
-	# ---- ROUTE-1: route the enemy's power to every side it could be struck on, then put it in reach of your ship
 	var ru = b.api.unit(mine)
 	var fu = b.api.unit(foe)
 	var placed := false
@@ -176,7 +172,6 @@ func _run() -> void:
 		fu["q"] = q0
 		fu["r"] = r0
 	_check(placed, "ROUTE-1: the enemy stands where your ship's guns reach it")
-	fu["route"] = [1, 1, 1, 1]
 	R.syncShields(fu)
 	_resync()
 	await _frames(3)
@@ -184,38 +179,26 @@ func _run() -> void:
 	b._target(foe)
 	await _frames(3)
 	var ti: Dictionary = b._target_info()
-	_check(bool(ti.get("struck_routed", false)) and int(ti.get("quad", -1)) >= 0, "ROUTE-1: the target sheet knows the struck side is routed (quad %d)" % int(ti.get("quad", -1)))
+	_check(int(ti.get("quad", -1)) >= 0, "target sheet knows the struck side")
 	b.hud.ledger.target = ti
 	var tt: String = b.hud.ledger._target_tip()
-	_check(tt.contains("(routed)") and tt.contains("drains the pool 30% faster"), "ROUTE-1: the attack tip names the routed side and its cost")
-	var gun_tip: String = b._attack_tip(foe) if b.has_method("_attack_tip") else ""
-	if gun_tip != "":
-		_check(gun_tip.contains("routed to this side"), "ROUTE-1: the per-gun attack tip says the struck side is routed")
+	_check(not tt.contains("routed") and tt.contains("Sides catch"), "attack tip uses static coverage")
 	# the ship tip and the KEEL readout, for the inspected enemy
 	b.target = ""
 	b.sel = ""
 	b.inspect = foe
-	fu["route"] = [0, 1, 0, 0]
 	R.syncShields(fu)
 	_resync()
 	await _frames(3)
 	var pi: Dictionary = b._panel_info()
-	_check(str(pi.get("stats", "")).contains("Shields routed to the starboard side"), "ROUTE-1: the ship tip says which side is routed")
-	_check(b.hud.ledger._routed_tag(pi.get("routed", [])) == "stbd routed", "ROUTE-1: the KEEL shield readout names the routed side")
-	var fxs = b.gfx.ships.get(foe) if b.gfx != null else null
-	_check(fxs != null and fxs._route_on == Vector4(0, 1, 0, 0), "ROUTE-1: the bubble pulses on the starboard side only (%s)" % (str(fxs._route_on) if fxs != null else "no fx"))
-	await _frames(4)
-	_check(fxs != null and fxs._shield_mi != null and fxs._shield_mi.visible, "ROUTE-1: the routed bubble stays up between hits")
-	await _shot("ROUTE-1", "the routed starboard shield pulses at its rim; the sheet says stbd routed", b._pos(foe), 110.0)
-	# a drained pool routes nothing
+	_check(not pi.has("routed"), "the panel has no routing tag")
 	var keep = fu["shp"]
 	fu["shp"] = 0
 	R.syncShields(fu)
 	_resync()
 	await _frames(4)
-	_check(fxs != null and fxs._route_on == Vector4.ZERO and b._routed_sides(b.VU[foe]).is_empty(), "ROUTE-1: an empty pool shows no routed side")
+	_check(fu.sh.all(func(v): return float(v) == 0.0), "an empty pool protects no sides")
 	fu["shp"] = keep
-	fu["route"] = [0, 0, 0, 0]
 	R.syncShields(fu)
 	_resync()
 

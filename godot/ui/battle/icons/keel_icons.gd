@@ -20,7 +20,6 @@ const PATHS := {
 	"move": '<path d="M16 3 27 9.5v13L16 29 5 22.5v-13zM10 16h11m-5-5 5 5-5 5"/>',
 	"arc": '<path d="M6 8l20 8L6 24zM10 12v8"/>',
 	"ram": '<path d="M3 9h9l10 7-10 7H3m16-15 9 8-9 8M3 16h9"/>',
-	"board": '<path d="M3 6v20m26-20v20M6 12h11v-3l8 7-8 7v-3H6z"/>',
 	"wings": '<path d="m4 24 5-12 5 12-5-3zm9-6 5-13 5 13-5-3zm8 7 4-9 4 9-4-2z"/>',
 	"role": '<path d="M16 4 28 16 16 28 4 16zM9 16h14m-7-7v14"/>',
 	"repair": '<path d="M12 4h8v8h8v8h-8v8h-8v-8H4v-8h8z"/>',
@@ -112,7 +111,7 @@ static func weapon(kind: String) -> String:
 
 static func order(id: String) -> String:
 	match id:
-		"brace", "focus", "ram", "board", "role": return id
+		"brace", "focus", "ram", "role": return id
 		"stance", "launch": return "wings"
 		"evasive", "overburn": return "move"
 		"reload": return "torpedo"

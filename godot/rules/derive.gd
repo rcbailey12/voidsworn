@@ -63,7 +63,7 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"h_hatch": return {"hangar": 1.0, "spareWings": 2.0 if m >= 2.0 else (1.0 if m >= 1.5 else 0.0)}
 		"h_wings": return {"sqPct": 0.25 * m}
 		"h_chitin": return {"sqHp": 0.3 * m}
-		"h_board": return {"boardPct": 0.25 * m, "boardSabotage": 1.0}
+		"h_carapace": return {"hpPct": 0.08 * m}
 		"h_feast": return {"feast": 0.05 * m}
 		"a_lance": return {"lancePct": 0.35 * m}
 		"a_aim": return {"aim": JSM.jsround(5.0 * m)}
@@ -261,8 +261,6 @@ static func mk_weapon(id: Variant, arc: Variant, fx: Dictionary, wpn: Dictionary
 	return w
 
 
-static func locker_speed(sp: float, fx: Dictionary) -> float:
-	return (sp - 1.0 if sp - 1.0 >= 2.0 else min(sp, max(sp, 2.0))) if jt(fx.get("lockerSlow")) else sp
 
 
 static func pool_fac(fac: Variant, shield_pool_fac: Dictionary) -> float:
@@ -318,7 +316,7 @@ static func derive(
 		"shMax": JSM.jsround(float(t["sh"]) * mm * (1.0 + float(z0(fx.get("shPct")))) * float(tb["SHIELD_POOL_MULT"]) * pool_fac(t.get("fac"), tb["SHIELD_POOL_FAC"])),
 		"regen": JSM.jsround(float(t["rg"]) * mm * (1.0 + float(z0(fx.get("regenPct")))) * float(tb["SHIELD_REGEN_MULT"])),
 		"armor": min(0.6, float(t["ar"]) + float(z0(fx.get("armor")))),
-		"speed": locker_speed(float(t["sp"]) + float(z0(fx.get("speed"))), fx),
+		"speed": float(t["sp"]) + float(z0(fx.get("speed"))),
 		"turns": float(t["tn"]) + float(z0(fx.get("turns"))),
 		"ev": float(t["ev"]) + float(z0(fx.get("ev"))),
 		"aim": z0(fx.get("aim")),

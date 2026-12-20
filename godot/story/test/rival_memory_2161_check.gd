@@ -6,7 +6,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 # faction, memory key, a word the line must still carry (so it still answers that play style)
 const SIX := [
-	["sunward", "lance", "beams"], ["sunward", "board", "breach"],
+	["sunward", "lance", "beams"],
 	["meridian", "sq", "strike wings"], ["meridian", "battery", "battery"],
 	["hullbreakers", "lance", "beams"], ["hullbreakers", "battery", "close fire"]]
 const RETURN_WORDS := ["last time", "last round", "last fight", "last battle", "our last engagement"]

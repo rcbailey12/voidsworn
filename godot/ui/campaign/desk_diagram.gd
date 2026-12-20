@@ -29,7 +29,7 @@ const INSET := Vector2(14, 13)   # design px kept clear inside the drawing area 
 
 const MOVES := {
 	"sunward": "Lance convergence",
-	"hullbreakers": "Ram and board",
+	"hullbreakers": "Ram and rockets",
 	"glasswrights": "Fire and glide",
 	"eclipse": "Rise from the wreck",
 	"chorus": "Flank and swarm",
@@ -37,7 +37,7 @@ const MOVES := {
 }
 const TIPS := {
 	"sunward": "Move, then turn the whole line on one target. The flagship's bow lance and both broadsides converge, and side guns hit harder after moving at least 2 hexes.",
-	"hullbreakers": "Close the gap fast and fight hull to hull. A short, hard run puts the raiders in boarding range, where rocket salvos and boarding crews do the work.",
+	"hullbreakers": "Close the gap with rocket salvos. Line up a long, straight run for a heavy ram.",
 	"glasswrights": "Shoot from range, then slip away before the reply. A ship that is not struck since its last turn refills its shields.",
 	"eclipse": "A broken hull comes back. A fallen ship reassembles from its wreck next round at 35% hull (never the flagship), and fold drives pass through ships and rocks.",
 	"chorus": "The bio-fleet swings round the flank while the swarm strikes from the front. Every kill lets the killer and nearby ships regrow.",
@@ -143,7 +143,7 @@ static func _scene(f: String) -> Array:
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.95},
 			]
-		"hullbreakers":   # a short hard run into contact, then the boarders go across
+		"hullbreakers":   # a short hard run into contact
 			return [
 				{kind = "ghost", c = Vector2(0.12, 0.5), dir = Vector2.RIGHT},
 				{kind = "vec", a = Vector2(0.18, 0.5), b = Vector2(0.6, 0.5), col = "move", at = 0.0, to = 0.6},

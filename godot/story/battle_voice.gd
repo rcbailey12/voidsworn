@@ -489,15 +489,6 @@ func on_event(e: Dictionary) -> Array:
 			# so no coward taunt; the objective HUD already reports it.
 			if str(e.get("why", "")) != "exit" and units.has(fid) and units[fid]["side"] == "enemy" and not bool(units[fid].get("squadron", false)):
 				out += _try_sit_event("enemy_flee")
-		"board":
-			if str(e.get("result", "")) == "capture":
-				var t := str(e.get("target", ""))
-				var a := str(e.get("unit", ""))
-				if units.has(t) and units.has(a):
-					var new_side: String = units[a]["side"]
-					units[t]["side"] = new_side
-					if new_side == "player":
-						out += _try_sit_event("capture")
 		"log":
 			var txt := str(e.get("text", ""))
 			if txt.begins_with("Solar flare!"):

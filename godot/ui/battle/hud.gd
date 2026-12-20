@@ -656,7 +656,6 @@ func keys_text(classic_mode: Variant = null) -> String:
 	var k_brace := KeyBindings.key_label(&"vs_brace")
 	var k_ab := KeyBindings.key_label(&"vs_ability")
 	var k_ram := KeyBindings.key_label(&"vs_ram")
-	var k_board := KeyBindings.key_label(&"vs_board")
 	var k_top := KeyBindings.key_label(&"vs_cam_topdown")
 	var k_focus := KeyBindings.key_label(&"vs_cam_focus")
 	var k_reset := KeyBindings.key_label(&"vs_cam_reset")
@@ -671,7 +670,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"Click the aimed enemy again, press [b]%s[/b], or use the bottom-right [b]Fire[/b] button." % k_confirm,
 		"Click weapon rows to toggle individual guns in the volley. Click [b]PROW[/b], [b]MID[/b] or [b]ENG[/b] to call a shot.",
 		"[b]%s[/b] / [b]%s[/b] turn    %s pick a weapon    [b]%s[/b] Command" % [k_tl, k_tr, KeyBindings.weapon_keys_bbcode(), k_cmd],
-		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram    [b]%s[/b] board" % [k_brace, k_ab, k_ram, k_board],
+		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram" % [k_brace, k_ab, k_ram],
 		"[b]%s[/b] plays the plan. Clicking the planned hex again also works." % k_confirm,
 		"[b]%s[/b] undo a step or the last move or turn before firing." % k_undo,
 		"[b]Esc[/b] or quick right-click cancel / clear plan    [b]%s[/b] %s    [b]%s[/b] next ship" % [k_end, space_action, k_next],

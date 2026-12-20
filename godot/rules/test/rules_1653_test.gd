@@ -45,7 +45,7 @@ func _init() -> void:
 		["marks: a hit the shields fully absorb still places the flank and spotter marks", c_marks_shield],
 		["beacon: +2 movement and +1 turn on round 1 only", c_beacon],
 		["quiet: round 1 blocks enemy fire from 6 or more hexes, not closer and not in round 2", c_quiet],
-		["locker: boarding +40%, speed -1 but never below 2", c_locker],
+		["Impact Bracing reduces recoil without slowing the ship", c_bracing],
 		["chaser: a fore gun reaches 30 degrees wider at -20% damage", c_chaser],
 		["spill: shields at zero charge +30% on the next attack, spent by it", c_spill],
 		["relay: a bracing ship covers its most damaged uncovered ally within 2 hexes for 20%", c_relay],
@@ -182,12 +182,10 @@ func c_quiet() -> Array:
 	B["round"] = 2; t["q"] = 8; t["r"] = 14; var far2 = R.inReach(t, w, u)
 	return [not far1 and close1 and (far2 or w["r"] < 6), "round 1 far %s close %s, round 2 far %s (range %s)" % [far1, close1, far2, w["r"]]]
 
-func c_locker() -> Array:
+func c_bracing() -> Array:
 	var s = R.newShip("c_reaver", false)
-	var d0 = R.derive(s); s["mods"] = ["locker"]; var d1 = R.derive(s)
-	var sl = R.newShip("c_raider", false); var e0 = R.derive(sl); sl["mods"] = ["locker"]; var e1 = R.derive(sl)
-	var lk = R.lockerSpeed(2.0, {"lockerSlow": 1}); var lk3 = R.lockerSpeed(3.0, {"lockerSlow": 1})
-	return [near(R.z0(d1["fx"].get("boardPct")) - R.z0(d0["fx"].get("boardPct")), 0.4) and near(lk, 2) and near(lk3, 2) and (near(d1["speed"], d0["speed"] - 1) or d0["speed"] <= 2), "board %s -> %s, speed %s -> %s, at 2 %s, at 3 %s" % [d0["fx"].get("boardPct"), d1["fx"].get("boardPct"), d0["speed"], d1["speed"], lk, lk3]]
+	var d0 = R.derive(s); s["mods"] = ["impact_bracing"]; var d1 = R.derive(s)
+	return [near(d1.fx.ramGuard, 0.35) and d0.speed == d1.speed, "recoil reduction and speed"]
 
 func c_chaser() -> Array:
 	fresh(["harrow"], "meridian", ["h_picket"], [], [["chaser"]])
@@ -274,7 +272,6 @@ func c_4126_action_economy() -> Array:
 	var fired_ok = R.fireWeapon(u, twi, t)
 	var no_double = not R.canFire(u, u["weapons"][twi], t) and R.jt(u["weapons"][twi].get("fired"))
 	var no_brace = not R.canOrder(u, "brace")
-	var no_board = R.boardTargets(u).is_empty()
 	# With Coolant equipped, manual Reload stays available to clear cdLeft for next round, while STILL never allowing a second shot this turn.
 	var coolant_reload_ok = R.canAbility(u) and R.useAbility(u) and int(R.z0(u["weapons"][twi].get("cdLeft"))) == 0 and R.jt(u["weapons"][twi].get("fired")) and not R.canFire(u, u["weapons"][twi], t)
 	R.startSideTurn("player")
@@ -308,23 +305,18 @@ func c_4126_action_economy() -> Array:
 	var ally = P[1]; var tgt = E[0]
 	ally["q"] = 8; ally["r"] = 8; ally["facing"] = 0; tgt["q"] = 9; tgt["r"] = 8; tgt["hp"] = 9999; tgt["maxHp"] = 9999
 	var mp_before = ally["mp"]
-	var extra_ok = R.treeExtraShot(ally, 0, tgt, {}) and not R.jt(ally.get("postFire")) and ally["mp"] == mp_before and R.canOrder(ally, "brace") and not R.boardTargets(ally).is_empty()
-	# 2. Disarmed guards: boarded, crew 0, and freshly risen cannot fire, reload, brace, or get barrage/hunt fire.
+	var extra_ok = R.treeExtraShot(ally, 0, tgt, {}) and not R.jt(ally.get("postFire")) and ally["mp"] == mp_before and R.canOrder(ally, "brace")
 	var p2 = P[0]; p2["q"] = 7; p2["r"] = 9; p2["facing"] = 0
-	p2["boarded"] = true
-	var boarded_ok = not R.canFire(p2, p2["weapons"][0], tgt) and not R.canOrder(p2, "brace")
-	p2["boarded"] = false; p2["crew"] = 0
-	var derelict_ok = not R.canFire(p2, p2["weapons"][0], tgt) and not R.canOrder(p2, "brace")
-	p2["crew"] = p2["crewMax"]; p2["risen"] = B["round"]
-	var risen_ok = not R.canFire(p2, p2["weapons"][0], tgt) and R.boardTargets(p2).is_empty()
+	p2["risen"] = B["round"]
+	var risen_ok = not R.canFire(p2, p2["weapons"][0], tgt) and not R.canOrder(p2, "brace")
 	# 3. treeSecondKnife decrements the exact missed tube, not always tube 0.
 	ally["weapons"] = [R.mkWeapon("torp", "F", {}), R.mkWeapon("torp", "F", {})]
 	ally["weapons"][0]["cdLeft"] = 2; ally["weapons"][1]["cdLeft"] = 2
 	B["tree"] = [{"k": "secondKnife", "key": "sable:A:1:1", "n": 1}]
 	R.treeSecondKnife(ally, 1)
 	var knife_ok = int(ally["weapons"][0]["cdLeft"]) == 2 and int(ally["weapons"][1]["cdLeft"]) == 1
-	var ok = fired_ok and no_double and no_brace and no_board and coolant_reload_ok and next_turn_ready and hunt_ok and extra_ok and boarded_ok and derelict_ok and risen_ok and knife_ok
-	return [ok, "fired=%s nodbl=%s nobrace=%s noboard=%s cool=%s next=%s hunt=%s extra=%s brd=%s der=%s ris=%s knife=%s" % [fired_ok, no_double, no_brace, no_board, coolant_reload_ok, next_turn_ready, hunt_ok, extra_ok, boarded_ok, derelict_ok, risen_ok, knife_ok]]
+	var ok = fired_ok and no_double and no_brace and coolant_reload_ok and next_turn_ready and hunt_ok and extra_ok and risen_ok and knife_ok
+	return [ok, "fired=%s nodbl=%s nobrace=%s cool=%s next=%s hunt=%s extra=%s ris=%s knife=%s" % [fired_ok, no_double, no_brace, coolant_reload_ok, next_turn_ready, hunt_ok, extra_ok, risen_ok, knife_ok]]
 
 func c_4126_boon_catalog() -> Array:
 	# L_ember: 60 dmg within 3 hexes, 3-turn 10-dmg fire, pyre, boonStats["L_ember"] (not e_chain).

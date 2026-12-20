@@ -268,7 +268,7 @@ func _test_decapitation() -> void:
 	var fo = control.R.caps("enemy")[0]; var fn = _flag(on.R)
 	check(fn != null and fo["tpl"] == "h_dominion" and fn["tpl"] == fo["tpl"], "item 1: Hunt marks the same Battleship used in the rout control")
 	if fn == null: return
-	check(not on.R.RUN.has("balancePack") and Rules.PKG3A_FLAG_HULL == 1.35 and Rules.PKG3A_HUNT_R1_SCREEN == 0.75, "item 1: the default flagship and screen multipliers")
+	check(not on.R.RUN.has("balancePack") and Rules.PKG3A_FLAG_HULL == 1.35, "item 1: the default flagship and screen multipliers")
 	check(fn["maxHp"] == JSM.jsround(float(fo["maxHp"]) * Rules.PKG3A_FLAG_HULL) and fn["hp"] == fn["maxHp"], "item 1: the quarry's hull is 35%% higher than in a rout (%s against %s)" % [str(fn["maxHp"]), str(fo["maxHp"])])
 	var secs := 0.0
 	for k in fn["sec"]: secs += float(fn["sec"][k]["max"])
@@ -277,209 +277,12 @@ func _test_decapitation() -> void:
 	var esc_control = control.R.caps("enemy").slice(1)
 	var esc_on = on.R.caps("enemy").filter(func(u): return not on.R.jt(u.get("flagship")))
 	check(esc_control.all(func(u): return esc_on.any(func(w): return w["tpl"] == u["tpl"] and w["maxHp"] == u["maxHp"])), "item 1: the escorts are not changed")
-	var o_on = on.R.B["obj"]
-	var cp := 0.0
-	for u in esc_on: cp += float(u["t"]["cp"]) if on.R.jt(u["t"].get("cp")) else 1.0
-	check(o_on.get("screen") is Dictionary and o_on["screen"].size() == esc_on.size() and esc_on.all(func(u): return o_on["screen"].has(str(u["id"])))
-		and is_equal_approx(float(o_on.get("screenCP", -1)), cp) and not control.R.B["obj"].has("screen"), "item 1: the starting escorts and their command points (%s) are written down" % str(cp))
-	check(_logged(on.R, "escorts screen the enemy flagship") and not _logged(control.R, "escorts screen"), "item 1: the opening log says the escort screens the flagship")
-	# round 1: the screen takes 25% off the quarry's hull damage; from round 2 it is gone
-	var att = on.R.caps("player")[0]
-	var w := {"k": "gun", "pierce": 1.0, "armorPierce": 1.0, "crit": -999}
-	var keep := {"hp": fn["hp"], "shp": fn.get("shp"), "sec": fn["sec"].duplicate(true)}
-	var r1: Dictionary = on.R.applyHit(att, w, fn, 40.0, 0)
-	fn["hp"] = keep["hp"]; fn["shp"] = keep["shp"]; fn["sec"] = keep["sec"].duplicate(true); on.R.syncShields(fn)
-	on.R.B["round"] = 2
-	var r2: Dictionary = on.R.applyHit(att, w, fn, 40.0, 0)
-	on.R.B["round"] = 1
-	fn["hp"] = keep["hp"]; fn["shp"] = keep["shp"]; fn["sec"] = keep["sec"].duplicate(true); on.R.syncShields(fn)
-	check(float(r2["hull"]) > 0.0 and absf(float(r1["hull"]) - float(r2["hull"]) * Rules.PKG3A_HUNT_R1_SCREEN) <= 1.0,
-		"item 1: round 1 hull damage to the quarry is 25%% lower while the screen holds (%s against %s)" % [str(r1["hull"]), str(r2["hull"])])
+	check(not on.R.B.obj.has("screen"), "the starting escort gives no hidden protection")
 	_kill(on.R, fn)
-	check(not on.R.jt(on.R.B.get("over")) and on.R.caps("enemy").size() == esc_on.size(), "item 1: a round 1 kill with the escort intact does not end the fight")
-	check(_logged(on.R, "escorts hold formation"), "item 1: the log says the escort fights on")
-	var once: int = on.R.B["log"].filter(func(e): return str(e.get("m", "")).contains("escorts hold formation")).size()
 	on.R.checkEnd()
-	check(once == 1 and on.R.B["log"].filter(func(e): return str(e.get("m", "")).contains("escorts hold formation")).size() == 1, "item 1: the hold is logged once")
-	on.R.B["round"] = 2
-	on.R.objectiveTick([])
-	check(str(on.R.B["over"]) == "win" and on.R.jt(on.R.B.get("routed")), "item 1: the next round's tick scatters them and wins")
-	# the next round's start settles it the same way
-	var rs := _battle({"sector": 2, "obj": "hunt"})
-	_kill(rs.R, _flag(rs.R))
-	rs.R.B["round"] = 2
-	rs.R.roundStartBoth()
-	check(str(rs.R.B["over"]) == "win" and rs.R.end_cause == "flagship", "item 1: the round 2 start settles it (%s)" % rs.R.end_cause)
-	# two escorts down first: the quarry's death scatters at once, even in round 1
-	var thin := _battle({"sector": 2, "obj": "hunt"})
-	for p in thin.R.caps("enemy").filter(func(u): return u["tpl"] == "h_picket"): _kill(thin.R, p)
-	_kill(thin.R, _flag(thin.R))
-	check(str(thin.R.B["over"]) == "win", "item 1: with two escorts down a round 1 kill scatters the rest")
-	# one escort down holds; the second breaks it, after the kill as well as before
-	var light := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_picket", "h_picket", "h_picket"]})
-	var pk = light.R.caps("enemy").filter(func(u): return u["tpl"] == "h_picket")
-	_kill(light.R, _flag(light.R))
-	_kill(light.R, pk[0])
-	check(not light.R.jt(light.R.B.get("over")), "item 1: one of three escorts down still holds")
-	_kill(light.R, pk[1])
-	check(str(light.R.B["over"]) == "win" and light.R.jt(light.R.B.get("routed")), "item 1: the second escort down breaks the screen")
-	# one escort down that leaves half their command points or less (5 of 11): the same
-	var half := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_dominion", "h_vanguard", "h_picket"]})
-	var big = half.R.caps("enemy").filter(func(u): return u["tpl"] == "h_dominion" and not half.R.jt(u.get("flagship")))
-	check(big.size() == 1, "item 1: the second Battleship is an escort")
-	for u in big: _kill(half.R, u)
-	_kill(half.R, _flag(half.R))
-	check(str(half.R.B["over"]) == "win", "item 1: an escort cut to half its command points scatters in round 1")
-	# a reinforcement never stands in for a lost escort; a captured escort counts as lost; a wreck rising next round still stands
-	var reinf := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_picket", "h_picket", "h_picket"]})
-	var rp = reinf.R.caps("enemy").filter(func(u): return u["tpl"] == "h_picket")
-	for i in 3:
-		var nu = reinf.R.makeUnit("enemy", "h_picket", {"fac": "meridian"})
-		nu["q"] = rp[0]["q"]; nu["r"] = rp[0]["r"] + 3 + i; nu["reinf"] = true
-		reinf.R.B["units"].append(nu)
-	_kill(reinf.R, rp[0]); _kill(reinf.R, rp[1])
-	_kill(reinf.R, _flag(reinf.R))
-	check(str(reinf.R.B["over"]) == "win", "item 1: reinforcements do not keep a broken screen holding")
-	var cap := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_picket", "h_picket", "h_picket"]})
-	for u in cap.R.caps("enemy").filter(func(x): return x["tpl"] == "h_picket").slice(0, 2):
-		u["side"] = "player"; u["captured"] = true
-	_kill(cap.R, _flag(cap.R))
-	check(str(cap.R.B["over"]) == "win", "item 1: captured escorts count as lost")
-	var rise := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_picket", "h_picket", "h_picket"]})
-	var rpk = rise.R.caps("enemy").filter(func(x): return x["tpl"] == "h_picket")
-	rpk[0]["dead"] = true; rpk[0]["hp"] = 0; rpk[0]["riseAt"] = 2
-	_kill(rise.R, rpk[1])
-	_kill(rise.R, _flag(rise.R))
-	check(not rise.R.jt(rise.R.B.get("over")), "item 1: an escort wreck that rises next round still counts as standing")
-	# the Flagship objective holds the same way (and its command point rout waits too), and its next round tick ends it
-	var flag := _battle({"sector": 2, "obj": "flagship"})
-	var ff = _flag(flag.R)
-	check(ff != null and str(flag.R.B["obj"]["type"]) == "flagship" and flag.R.B["obj"].get("screen") is Dictionary, "item 1: a Flagship fight marks its quarry and its screen")
-	if ff == null: return
-	_kill(flag.R, ff)
-	check(not flag.R.jt(flag.R.B.get("over")), "item 1: a round 1 Flagship kill with an intact escort does not end the fight")
-	flag.R.B["round"] = 2
-	flag.R.objectiveTick([])
-	check(str(flag.R.B["over"]) == "win" and flag.R.jt(flag.R.B.get("routed")), "item 1: the Flagship fight ends at the next round's tick")
-	check(ff["maxHp"] == fn["maxHp"] and ff["shMax"] == fn["shMax"], "item 1: Flagship and Hunt have the same hull and shields")
-	# a boss fight's quarry is never touched
-	var boss := _battle({"sector": 2, "kind": "boss", "obj": "rout", "enemies": ["h_boss", "h_picket"]})
-	check(not boss.R.B["obj"].has("screen"), "item 1: a boss fight gets no escort screen")
-	_test_hunter_screen()
-	_test_screen_forecast()
-	_test_veteran_screen()
+	check(on.R.B.over == "win", "Hunt resolves immediately with the escorts intact")
 
 
-# Astra R1 finding 1: the forecasts (expectedVs for the AI and the kill preview, previewVolley for the HUD) use the same round 1
-# screen factor as the real hit, so a forecast kill is a real kill in round 1 and the factor is gone in round 2.
-func _test_screen_forecast() -> void:
-	for alt in [false, true]:
-		var api := _battle({"alt": alt, "sector": 2, "obj": "hunt"})
-		var R = api.R
-		var fq = _flag(R)
-		var att = R.caps("player")[0]
-		var gi := -1
-		for i in att["weapons"].size():
-			if att["weapons"][i].get("k") != "flak": gi = i; break
-		check(fq != null and gi >= 0, "item 1: the forecast test has a quarry and a gun (%s)" % ("alternating" if alt else "classic"))
-		if fq == null or gi < 0: continue
-		var w: Dictionary = att["weapons"][gi]
-		w["crit"] = -999   # one landed hit at the forecast's expected raw damage, so the two must agree
-		fq["shp"] = 0; R.syncShields(fq)
-		var keep := {"hp": fq["hp"], "sec": fq["sec"].duplicate(true)}
-		var fc := {}; var hit := {}; var pv := {}
-		for rd in [1, 2]:
-			R.B["round"] = rd
-			var e: Dictionary = R.expectedVs(att, w, fq)
-			fc[rd] = float(e["hull"])
-			pv[rd] = float(R.previewVolley(att, [gi], fq)[gi]["hull"])
-			hit[rd] = float(R.applyHit(att, w, fq, float(e["raw"]), int(e["quad"]))["hull"])
-			fq["hp"] = keep["hp"]; fq["sec"] = keep["sec"].duplicate(true)
-		R.B["round"] = 1
-		var tag := "alternating" if alt else "classic"
-		var k := Rules.PKG3A_HUNT_R1_SCREEN
-		check(fc[2] > 0.0 and hit[1] == JSM.jsround(fc[1]) and hit[2] == JSM.jsround(fc[2]),
-			"item 1: %s, the forecast hull is the real hull in round 1 (%.3f, hit %s) and round 2 (%.3f, hit %s)" % [tag, fc[1], str(hit[1]), fc[2], str(hit[2])])
-		check(is_equal_approx(fc[1], fc[2] * k) and pv[2] > 0.0 and is_equal_approx(pv[1], pv[2] * k),
-			"item 1: %s, both forecasts take x%.2f in round 1 and x1 in round 2 (expected %.3f/%.3f, HUD %.3f/%.3f)" % [tag, k, fc[1], fc[2], pv[1], pv[2]])
-		check(is_equal_approx(R._pkg3aScreenMult(fq), k) and R._pkg3aScreenMult(att) == 1.0, "item 1: %s, the one screen factor is x%.2f on the quarry and x1 on anyone else" % [tag, k])
-		# hull between the two: round 1 forecasts and lands no kill, round 2 forecasts and lands one
-		fq["hp"] = JSM.jsround((fc[1] + fc[2]) / 2.0)
-		var kills := {}
-		for rd in [1, 2]:
-			R.B["round"] = rd
-			var e: Dictionary = R.expectedVs(att, w, fq)
-			var hp0 = fq["hp"]
-			R.applyHit(att, w, fq, float(e["raw"]), int(e["quad"]))
-			kills[rd] = [float(e["hull"]) >= float(hp0), float(fq["hp"]) <= 0.0]
-			fq["hp"] = hp0; fq["sec"] = keep["sec"].duplicate(true)
-		R.B["round"] = 1
-		check(kills[1] == [false, false] and kills[2] == [true, true], "item 1: the kill forecast matches the real hit (round 1 %s, round 2 %s)" % [str(kills[1]), str(kills[2])])
-
-
-# Astra 6.3 R2 finding 2: the Veteran AI's threat cell takes the same round 1 screen as applyHit and both forecasts, so the
-# quarry reads the danger to it at x0.75 while its escorts hold and x1 from round 2.
-func _test_veteran_screen() -> void:
-	for alt in [false, true]:
-		var tag := "alternating" if alt else "classic"
-		var api := _battle({"alt": alt, "sector": 2, "obj": "hunt", "ai": "veteran"})
-		var R = api.R
-		var fq = _flag(R)
-		var att = R.caps("player")[0]
-		var spot = null
-		if fq != null:
-			for h in R.boardHexes():
-				if R.hdist(h, fq) == 2 and R.unitAt(h.q, h.r) == null and not R.blocks(R.terr(h.q, h.r)): spot = h; break
-		check(fq != null and spot != null, "item 1: %s, the Veteran threat test has a quarry and a hex two from it" % tag)
-		if fq == null or spot == null: continue
-		att["q"] = spot.q; att["r"] = spot.r
-		var gf := {}
-		for rd in [1, 2]:
-			R.B["round"] = rd
-			gf[rd] = -1.0
-			for f in 6:   # the first facing that brings a gun to bear on the quarry
-				att["facing"] = f
-				var cell = R._ai_threat_cell(fq, R._ai_threat_guns([att], fq))
-				if not cell.arcs.is_empty(): gf[rd] = float(cell.guard_factor); break
-		R.B["round"] = 1
-		var base: float = R.cmdTaken(fq) * R.guardMul(fq)
-		var k := Rules.PKG3A_HUNT_R1_SCREEN
-		check(gf[1] > 0.0 and gf[2] > 0.0 and is_equal_approx(gf[1], base * k) and is_equal_approx(gf[2], base),
-			"item 1: %s, the Veteran threat cell's guard factor is x%.2f in round 1 and x1 in round 2 (%.3f, %.3f, base %.3f)" % [tag, k, gf[1], gf[2], base])
-		check(is_equal_approx(gf[1], base * R._pkg3aScreenMult(fq)), "item 1: %s, the threat cell uses the one screen factor applyHit uses (x%.2f)" % [tag, R._pkg3aScreenMult(fq)])
-
-
-# The Hunter's own jump-out and anchor break wait for the screen too.
-func _test_hunter_screen() -> void:
-	var c := _campaign(4060)
-	var hunter: Dictionary = c.hunterBattleCfg()
-	hunter["fac"] = "meridian"; hunter["weak"] = ["anchor"]; hunter["traits"] = []
-	var battle = _campaign_fight(c, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": hunter})
-	var quarry = null
-	for u in battle.B["units"]:
-		if u["side"] == "enemy" and battle.jt(u.get("hunterFlag")): quarry = u
-	check(quarry != null and battle.jt(quarry.get("flagship")), "item 1: the Hunter flagship is the Hunt quarry")
-	if quarry == null: return
-	var n0: int = battle.caps("enemy").size()
-	quarry["hp"] = 1
-	battle.hunterBreak()
-	check(not battle.jt(battle.B.get("hunterBroken")) and battle.caps("enemy").size() == n0, "item 1: the anchor breaks no round 1 escort that holds")
-	battle.B["round"] = 2; battle.hunterBreak()
-	check(battle.jt(battle.B.get("hunterBroken")) and battle.caps("enemy").size() < n0, "item 1: the anchor breaks the escort in round 2")
-	var c2 := _campaign(4061)
-	var h2: Dictionary = c2.hunterBattleCfg()
-	h2["fac"] = "meridian"; h2["traits"] = []
-	var b2 = _campaign_fight(c2, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": h2})
-	b2.B["hunterFlee"] = {"hull": 0.9}
-	for u in b2.B["units"]:
-		if u["side"] == "enemy" and b2.jt(u.get("hunterFlag")): u["hp"] = 1
-	b2.hunterFleeCheck()
-	check(not b2.jt(b2.B.get("hunterFled")), "item 1: the Hunter does not jump out in round 1 while his screen holds")
-	b2.B["round"] = 2; b2.hunterFleeCheck()
-	check(b2.jt(b2.B.get("hunterFled")), "item 1: the Hunter can jump in round 2")
-
-
-# ---------------------------------------------------------------- 2. elites
 func _test_elites() -> void:
 	var c := _campaign(101)
 	var elites := _elites(c)
@@ -983,16 +786,15 @@ func _test_breakthrough() -> void:
 	R.B["round"] = 1; var s1: float = R.aiObjScore(u, behind)
 	R.B["round"] = 4; var s4: float = R.aiObjScore(u, behind)
 	check(s1 < 0.0 and is_equal_approx(s4, s1 * 1.9), "item 3: the block's pull grows 30%% a round (%.2f to %.2f)" % [s1, s4])
-	# the pursuit gains movement: +1 from round 3, +2 from round 5
 	var api := _battle({"sector": 2, "obj": "break"})
 	var ok := true
 	for turn in [1, 3, 5]:
 		api.R.B["round"] = turn
 		api.R.startSideTurn("enemy")
 		var foe = api.R.caps("enemy")[0]
-		var want: int = maxi(1, int(foe["speed"]) - int(foe["st"]["engine"])) + int(turn >= 3) + int(turn >= 5)
+		var want: int = maxi(1, int(foe["speed"]) - int(foe["st"]["engine"]))
 		if int(foe["mp"]) != want: ok = false
-	check(ok, "item 3: Breakthrough movement gains 1 in round 3 and 2 in round 5")
+	check(ok, "item 3: Breakthrough movement stays at base speed")
 	# getting out is marked by the rules; the campaign adds 40%, at least 35
 	var SR = on.R
 	SR.B["round"] = 2
@@ -1056,8 +858,13 @@ func _test_bosses() -> void:
 		var on := _battle(S)
 		var R = on.R
 		var bn = R.caps("enemy").filter(func(u): return u["boss"])[0]
-		var fit := clampf(float(R.playerStrength()) / float([0, 6, 9, 12][s]), 0.55, 1.0)
-		var scale: float = (1.0 + 0.12 * (s - 1)) * R.BOSS_SCALE[s] * fit * R.BOSS_FAC.get("meridian", 1.0) * hull[s]
+		var weak := _battle(S.merged({"fleet": ["warden"]}))
+		var strong := _battle(S.merged({"fleet": ["cathedral", "cathedral", "cathedral"]}))
+		var small = weak.R.caps("enemy").filter(func(u): return u["boss"])[0]
+		var large = strong.R.caps("enemy").filter(func(u): return u["boss"])[0]
+		for stat in ["maxHp", "shMax", "regen", "hullRegen"]:
+			check(small.get(stat) == large.get(stat), "boss " + stat + " is independent of fleet power")
+		var scale: float = (1.0 + 0.12 * (s - 1)) * R.BOSS_SCALE[s] * R.BOSS_FAC.get("meridian", 1.0) * hull[s]
 		var expected = R.makeUnit("enemy", "h_boss", {"scale": scale})
 		var damage: float = (1.0 + 0.08 * (s - 1)) * R.BOSS_DMG[s] * dmg[s]
 		check(bn["maxHp"] == expected["maxHp"] and bn["shMax"] == expected["shMax"] and is_equal_approx(bn["dmg"], damage),
