@@ -13,10 +13,11 @@ extends RefCounted
 
 const LEAF := 64            # triangles per patch
 const GROUP := 32           # patches per group
-const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
+const MIN_TRIS := 4096      # surfaces at least this dense use the stand-in (Phase 5E-C: lowered from 20000)
 const CACHE_MAX := 64       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
 const CUT_MAX := 8          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
 const LOD_CACHE_MAX := 256  # decoded surface LOD maps kept for the session (weak-ref keyed to source ArrayMesh)
+const UNTOUCHED_SURF_MAX := 128  # single-surface ArrayMeshes for untouched multi-surface hull slots (cleared in clear_static)
 const SOUP_MAX := 1500000   # lifted overlay vertices kept across every stand-in (about 36 MB), least recently used out
 
 # patch flags
@@ -33,6 +34,10 @@ static var _cache := {}
 static var _surface_boxes := {}     # immutable mesh ID and surface -> local AABB, no mesh references
 static var _surface_lods := {}      # [mesh ID, surface] -> [{float: PackedInt32Array}, WeakRef(mesh)]
 static var _surface_lod_order: Array = []
+static var _untouched_surfs := {}   # [mesh ID, surface, fmt] -> [ArrayMesh, WeakRef(mesh)]
+static var _untouched_surf_order: Array = []
+static var untouched_surf_uploads: int = 0
+static var untouched_surf_hits: int = 0
 static var _order: Array = []       # _cache keys, least recently used first
 static var _cut_cache := {}
 static var _cut_order: Array = []
@@ -74,6 +79,8 @@ static func clear_static() -> void:
 	_surface_boxes.clear()
 	_surface_lods.clear()
 	_surface_lod_order.clear()
+	_untouched_surfs.clear()
+	_untouched_surf_order.clear()
 	_order.clear()
 	_cut_cache.clear()
 	_cut_order.clear()
@@ -155,6 +162,57 @@ static func surface_lods(am: ArrayMesh, si: int) -> Dictionary:
 			_surface_lods.erase(old_key)
 	_mutex.unlock()
 	return lods
+
+
+# Session cache for single-surface untouched hull meshes (cleared in clear_static).
+# Callers in fx_breach.build_meshes construct the ArrayMesh on a miss and commit via put_untouched_surface.
+static func get_untouched_surface(src_mesh: Variant, si: int, fmt: int) -> Array:
+	var mesh_id: int = (src_mesh as Object).get_instance_id() if src_mesh is Object else 0
+	if mesh_id == 0:
+		return [null, 0]
+	var key: Array = [mesh_id, si, fmt]
+	_mutex.lock()
+	var generation := _gen
+	var got: Variant = _untouched_surfs.get(key)
+	if got is Array:
+		var got_arr: Array = got
+		var wr: WeakRef = got_arr[1] as WeakRef
+		if not is_same(wr, null) and not is_same(wr.get_ref(), null):
+			if _untouched_surf_order.is_empty() or _untouched_surf_order[_untouched_surf_order.size() - 1] != key:
+				_untouched_surf_order.erase(key)
+				_untouched_surf_order.append(key)
+			var hit: Variant = got_arr[0]
+			untouched_surf_hits += 1
+			_mutex.unlock()
+			return [hit, generation]
+	_mutex.unlock()
+	return [null, generation]
+
+
+static func put_untouched_surface(src_mesh: Variant, si: int, fmt: int, built: Variant, generation: int) -> Variant:
+	var mesh_id: int = (src_mesh as Object).get_instance_id() if src_mesh is Object else 0
+	if mesh_id == 0:
+		return built
+	var key: Array = [mesh_id, si, fmt]
+	_mutex.lock()
+	untouched_surf_uploads += 1
+	if generation == _gen:
+		var raced: Variant = _untouched_surfs.get(key)
+		if raced is Array:
+			var r_arr: Array = raced
+			var r_wr: WeakRef = r_arr[1] as WeakRef
+			if not is_same(r_wr, null) and not is_same(r_wr.get_ref(), null):
+				var r_hit: Variant = r_arr[0]
+				_mutex.unlock()
+				return r_hit
+		_untouched_surfs[key] = [built, weakref(src_mesh)]
+		_untouched_surf_order.erase(key)
+		_untouched_surf_order.append(key)
+		while _untouched_surf_order.size() > UNTOUCHED_SURF_MAX:
+			var old_key: Variant = _untouched_surf_order.pop_front()
+			_untouched_surfs.erase(old_key)
+	_mutex.unlock()
+	return built
 
 
 static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
@@ -478,29 +536,64 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 	if nt == 0:
 		return st
 	var spread := _morton_table()
+	var nv := P.size()
+	var has_n := N.size() == nv
+	var NR := PackedVector3Array()
+	if has_n:
+		NR.resize(nv)
 	var lo := P[0]
 	var hi := P[0]
-	for p: Vector3 in P:
-		lo = lo.min(p)
-		hi = hi.max(p)
-	var span := (hi - lo).max(Vector3.ONE * 1e-6)
-	st.span = span.length()
 	var rmax2 := 0.0
 	if xf == Transform3D.IDENTITY:
-		for p: Vector3 in P:
-			rmax2 = maxf(rmax2, p.length_squared())
+		if has_n:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, p.length_squared())
+				NR[i] = (nb * N[i]).normalized()
+		else:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, p.length_squared())
 	else:
 		var inv := xf.affine_inverse()
-		for p: Vector3 in P:
-			rmax2 = maxf(rmax2, (inv * p).length_squared())
+		if has_n:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, (inv * p).length_squared())
+				NR[i] = (nb * N[i]).normalized()
+		else:
+			for i in nv:
+				var p := P[i]
+				lo = lo.min(p)
+				hi = hi.max(p)
+				rmax2 = maxf(rmax2, (inv * p).length_squared())
+	var span := (hi - lo).max(Vector3.ONE * 1e-6)
+	st.span = span.length()
 	st.rmax = sqrt(rmax2)
 	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
+	var lox := lo.x
+	var loy := lo.y
+	var loz := lo.z
+	var scx := sc.x
+	var scy := sc.y
+	var scz := sc.z
 	var codes := PackedInt64Array()
 	codes.resize(nt)
 	for t in nt:
-		var c := (P[idx[t * 3]] + P[idx[t * 3 + 1]] + P[idx[t * 3 + 2]]) * (1.0 / 3.0)
-		var q := (c - lo) * sc
-		var mcode: int = spread[clampi(int(q.x), 0, 1023)] | (spread[clampi(int(q.y), 0, 1023)] << 1) | (spread[clampi(int(q.z), 0, 1023)] << 2)
+		var t3 := t * 3
+		var a := P[idx[t3]]
+		var b := P[idx[t3 + 1]]
+		var c := P[idx[t3 + 2]]
+		var qx := clampi(int(((a.x + b.x + c.x) * (1.0 / 3.0) - lox) * scx), 0, 1023)
+		var qy := clampi(int(((a.y + b.y + c.y) * (1.0 / 3.0) - loy) * scy), 0, 1023)
+		var qz := clampi(int(((a.z + b.z + c.z) * (1.0 / 3.0) - loz) * scz), 0, 1023)
+		var mcode: int = spread[qx] | (spread[qy] << 1) | (spread[qz] << 2)
 		codes[t] = (mcode << 32) | t
 	codes.sort()
 	var order := PackedInt32Array()
@@ -508,13 +601,6 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 	for i in nt:
 		order[i] = int(codes[i] & 0xFFFFFFFF)
 	st.order = order
-	# per vertex normal in the ship's frame, as the wound pass computes it (summed per triangle for the overlay gate)
-	var has_n := N.size() == P.size()
-	var NR := PackedVector3Array()
-	if has_n:
-		NR.resize(N.size())
-		for i in N.size():
-			NR[i] = (nb * N[i]).normalized()
 	var nleaf := (nt + LEAF - 1) / LEAF
 	st.nleaf = nleaf
 	st.leaf_cen.resize(nleaf)

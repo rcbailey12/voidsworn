@@ -183,6 +183,8 @@ class Ent:
 	# the soot or etch halo round the mark (world units), so every mark reads from the battle camera (r4: at 170 units
 	# a crater the size of its geometry was a pixel or two); 0: none
 	var halo := 0.0
+	# Phase 5E-C: deferred place_hole() parameters resolved on the breach worker (empty once resolved).
+	var pending_spec := {}
 
 	func rh(a: float) -> float:
 		return R * (1.0 + 0.16 * sin(3.0 * a + p[0]) + 0.09 * sin(5.0 * a + p[1]) + 0.05 * sin(9.0 * a + p[2]))
@@ -1436,10 +1438,38 @@ static func _qk(p: Vector3, q: float) -> Vector3i:
 	return Vector3i(roundi(p.x / q), roundi(p.y / q), roundi(p.z / q))
 
 
-static func _edge_key(a: Vector3, b: Vector3, q: float) -> Array:
-	var ka := _qk(a, q)
-	var kb := _qk(b, q)
-	return [ka, kb] if ka < kb else [kb, ka]
+# Pack a canonical undirected quantized edge into a 63-bit non-negative int (0 heap allocations) when coordinates fit
+# within +/-4095 steps and edge delta within +/-127 steps; falls back to [ka, kb] outside that range (never collides).
+static func _edge_key_v(ka: Vector3i, kb: Vector3i) -> Variant:
+	if kb < ka:
+		var tmp := ka
+		ka = kb
+		kb = tmp
+	var ax := ka.x + 4096
+	var ay := ka.y + 4096
+	var az := ka.z + 4096
+	var dx := kb.x - ka.x + 128
+	var dy := kb.y - ka.y + 128
+	var dz := kb.z - ka.z + 128
+	if ((ax | ay | az) & ~8191) == 0 and ((dx | dy | dz) & ~255) == 0:
+		return (ax << 50) | (ay << 37) | (az << 24) | (dx << 16) | (dy << 8) | dz
+	return [ka, kb]
+
+
+static func _dir_edge_key_v(ka: Vector3i, kb: Vector3i) -> Variant:
+	var ax := ka.x + 4096
+	var ay := ka.y + 4096
+	var az := ka.z + 4096
+	var dx := kb.x - ka.x + 128
+	var dy := kb.y - ka.y + 128
+	var dz := kb.z - ka.z + 128
+	if ((ax | ay | az) & ~8191) == 0 and ((dx | dy | dz) & ~255) == 0:
+		return (ax << 50) | (ay << 37) | (az << 24) | (dx << 16) | (dy << 8) | dz
+	return [ka, kb]
+
+
+static func _edge_key(a: Vector3, b: Vector3, q: float) -> Variant:
+	return _edge_key_v(_qk(a, q), _qk(b, q))
 
 
 class RebuildWork extends RefCounted:
@@ -2055,6 +2085,101 @@ const CUSTOM_FORMATS := (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUST
 	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
 
 
+# Phase 5E-C: pure value-data spot clearance check so the breach worker can resolve deferred place_hole() calls
+# without touching scene nodes.
+static func _clear_spot_data(p: Vector3, R: float, feet: Array, doors: Array, v2: bool) -> bool:
+	for f in feet:
+		var c: Vector3 = f[0]
+		if Vector2(p.x - c.x, p.z - c.z).length() < float(f[1]) + R * 1.15 - 1e-4:
+			return false
+	if v2:
+		for b in doors:
+			if (b as AABB).grow(R * 1.15).has_point(p):
+				return false
+	return true
+
+
+static func _resolve_pending_ents(job: Dictionary, ents: Array) -> Dictionary:
+	var any_pending := false
+	for x in ents:
+		if not (x as Ent).pending_spec.is_empty():
+			any_pending = true
+			break
+	if not any_pending:
+		return {}
+	var hull: Variant = job.get("hull")
+	var feet: Array = job.get("clear_feet", [])
+	var doors: Array = job.get("clear_doors", [])
+	var v2: bool = bool(job.get("v2_on", true))
+	var resolved_map := {}
+	var out: Array = []
+	for x in ents:
+		var e: Ent = x
+		if e.pending_spec.is_empty():
+			out.append(e)
+			continue
+		var spec: Dictionary = e.pending_spec
+		var wv: Dictionary = spec["wv"]
+		var r: Ent = place_hole(hull, spec["c"] as Vector3, spec["n"] as Vector3, float(spec["R"]),
+			float(spec["seed_v"]), String(spec["faction"]), int(spec["style"]), int(spec["fallback_style"]), wv)
+		if r.has_cut() and not _clear_spot_data(r.c, r.R, feet, doors, v2):
+			if bool(spec.get("optional", false)):
+				resolved_map[e] = null
+				continue
+			r = crater(spec["c"] as Vector3, spec["n"] as Vector3, float(spec["R"]) * 0.6, float(spec["R"]) * 0.12,
+				float(spec["seed_v"]), S_DENT)
+			r.v2 = int(wv.get("kind", 0))
+		r.t0 = e.t0
+		r.sec = e.sec
+		r.wound_kind = e.wound_kind
+		r.look = e.look
+		r.wt = e.wt
+		r.section_damage = e.section_damage
+		resolved_map[e] = r
+		out.append(r)
+	return {"ents": cap_holes(out), "map": resolved_map}
+
+
+# Build a 1-vertex degenerate placeholder surface keeping the exact vertex format of `arr` (~48 bytes) so multi-surface
+# hull ArrayMeshes preserve surface count and slot indices while untouched surfaces render via shared cached 1-surface meshes.
+static func _placeholder_surface_arrays(arr: Array) -> Array:
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	var v_src: Variant = arr[Mesh.ARRAY_VERTEX]
+	var nv: int = (v_src as PackedVector3Array).size() if v_src is PackedVector3Array else 0
+	if nv <= 0:
+		return arr
+	for ch in Mesh.ARRAY_MAX:
+		if ch == Mesh.ARRAY_INDEX:
+			continue
+		var src: Variant = arr[ch]
+		if is_same(src, null):
+			continue
+		if src is PackedVector3Array:
+			out[ch] = PackedVector3Array([(src as PackedVector3Array)[0]])
+		elif src is PackedVector2Array:
+			out[ch] = PackedVector2Array([(src as PackedVector2Array)[0]])
+		elif src is PackedColorArray:
+			out[ch] = PackedColorArray([(src as PackedColorArray)[0]])
+		elif src is PackedFloat32Array:
+			var fsrc: PackedFloat32Array = src
+			var width: int = fsrc.size() / nv if nv > 0 and fsrc.size() % nv == 0 else 0
+			if width > 0:
+				out[ch] = fsrc.slice(0, width)
+		elif src is PackedByteArray:
+			var bsrc: PackedByteArray = src
+			var width: int = bsrc.size() / nv if nv > 0 and bsrc.size() % nv == 0 else 0
+			if width > 0:
+				out[ch] = bsrc.slice(0, width)
+		elif src is PackedInt32Array:
+			var isrc: PackedInt32Array = src
+			var width: int = isrc.size() / nv if nv > 0 and isrc.size() % nv == 0 else 0
+			if width > 0:
+				out[ch] = isrc.slice(0, width)
+	out[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 0, 0])
+	return out
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -2062,6 +2187,9 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		return {}
 	var t_ms := Time.get_ticks_msec()
 	var ents: Array = job["ents"]
+	var resolved := _resolve_pending_ents(job, ents)
+	if not resolved.is_empty():
+		ents = resolved["ents"]
 	var q: float = job["q"]
 	var parts: Array = []
 	for e in ents:
@@ -2183,6 +2311,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		ends_by.append([ends, r.state])
 	var t_parts := Time.get_ticks_msec() - t_ms
 	var mesh_src := {}
+	var split_src := {}
+	var mesh_aabb := {}
 	var groups := {}
 	if _cancelled(cancel):
 		return {}
@@ -2196,31 +2326,54 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		if _cancelled(cancel):
 			return {}
 		var ks: Array = groups[key]
-		var any := false
+		var touched := 0
+		var has_interior := false
 		for k: int in ks:
 			if not is_same(out_s[k], null):
-				any = true
+				touched += 1
+			if bool((surfs[k] as Dictionary).get("interior", false)):
+				has_interior = true
 		var sd0: Dictionary = surfs[int(ks[0])]
-		if not any or int(sd0["n"]) != ks.size():
+		if touched == 0 or int(sd0["n"]) != ks.size():
 			continue
+		var use_split: bool = ks.size() > 1 and touched < ks.size() and not has_interior
 		var src: Array = []
+		var split_entries: Array = []
 		for k: int in ks:
 			var sd: Dictionary = surfs[k]
 			var fmt := int(sd["fmt"])
+			var fmt_flags := fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS)
 			var out_k: Variant = out_s[k]
-			var lods_entry := {}
 			if not is_same(out_k, null):
+				var lods_entry := {}
 				if out_lods[k] is Dictionary:
 					lods_entry = out_lods[k] as Dictionary
+				src.append([out_k, fmt_flags, sd["mat"], lods_entry])
+			elif use_split:
+				var orig_lods := {}
+				var raw_lods: Variant = sd.get("lods")
+				if raw_lods is Dictionary:
+					orig_lods = raw_lods as Dictionary
+				src.append([_placeholder_surface_arrays(sd["arrays"] as Array), fmt_flags, sd["mat"], {}])
+				split_entries.append([int(sd["si"]), sd.get("mesh"), sd["arrays"], orig_lods, fmt_flags, sd["mat"]])
 			else:
-				var orig_lods: Variant = sd.get("lods")
-				if orig_lods is Dictionary:
-					lods_entry = orig_lods as Dictionary
-			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"], lods_entry])
+				var orig_lods := {}
+				var raw_lods: Variant = sd.get("lods")
+				if raw_lods is Dictionary:
+					orig_lods = raw_lods as Dictionary
+				src.append([sd["arrays"], fmt_flags, sd["mat"], orig_lods])
 		mesh_src[key] = src
+		if not split_entries.is_empty():
+			split_src[key] = split_entries
+			var orig_m: Variant = sd0.get("mesh")
+			if orig_m is Mesh:
+				mesh_aabb[key] = (orig_m as Mesh).get_aabb()
 	var inside_a: Variant = _merged(ents, parts, false)
 	var skin_a: Variant = _merged(ents, parts, true)
-	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "inside_a": inside_a, "skin_a": skin_a}
+	var res := {"surfs": out_s, "parts": parts, "ends": ends_by, "mesh_src": mesh_src, "split_src": split_src, "mesh_aabb": mesh_aabb, "inside_a": inside_a, "skin_a": skin_a}
+	if not resolved.is_empty():
+		res["resolved_ents"] = resolved["ents"]
+		res["resolved_map"] = resolved["map"]
 	if not torn.is_empty():
 		res["plates"] = _torn_plates(torn, ents, q, cancel)
 	# the meshes are made here on the worker when the renderer allows it (r3: on the main thread the 8K barge's rebuild
@@ -2240,11 +2393,33 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 	if res.has("meshes"):
 		return
 	var meshes := {}
+	var split_meshes := {}
 	# Issue 4188: the plates torn out of the new holes upload in the same loop, under string keys (the hull's are ints).
 	var plates: Array = res.get("plates", [])
 	var mesh_src: Dictionary = (res.get("mesh_src", {}) as Dictionary).duplicate()
+	var mesh_aabb: Dictionary = res.get("mesh_aabb", {})
 	for i in plates.size():
 		mesh_src["plate%d" % i] = plates[i]["src"]
+	var split_src: Dictionary = res.get("split_src", {})
+	var split_pending: Array = []
+	for key in split_src:
+		if _cancelled(cancel):
+			return
+		var per_si := {}
+		for se: Array in (split_src[key] as Array):
+			if _cancelled(cancel):
+				return
+			var si: int = int(se[0])
+			var fmt_s: int = int(se[4])
+			var lookup: Array = PROXY.get_untouched_surface(se[1], si, fmt_s)
+			var cached_am: Variant = lookup[0]
+			if not is_same(cached_am, null):
+				per_si[si] = cached_am
+				continue
+			var skey := "split_%d_%d" % [int(key), si]
+			mesh_src[skey] = [[se[2] as Array, fmt_s, se[5] as Material, se[3] as Dictionary]]
+			split_pending.append([key, si, skey, se[1], fmt_s, int(lookup[1])])
+		split_meshes[key] = per_si
 	for key in mesh_src:
 		if _cancelled(cancel):
 			return
@@ -2256,13 +2431,21 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 			var lods: Dictionary = e[3] as Dictionary if e.size() > 3 and e[3] is Dictionary else {}
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], lods, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
+		if mesh_aabb.has(key):
+			am.custom_aabb = mesh_aabb[key] as AABB
 		meshes[key] = am
 	if _cancelled(cancel):
 		return
+	for sp: Array in split_pending:
+		var skey: String = sp[2]
+		var built_am: ArrayMesh = meshes[skey] as ArrayMesh
+		meshes.erase(skey)
+		(split_meshes[sp[0]] as Dictionary)[int(sp[1])] = PROXY.put_untouched_surface(sp[3], int(sp[1]), int(sp[4]), built_am, int(sp[5]))
 	for i in plates.size():
 		plates[i]["mesh"] = meshes["plate%d" % i]
 		meshes.erase("plate%d" % i)
 	res["meshes"] = meshes
+	res["split_meshes"] = split_meshes
 	res["inside"] = _mesh_of(res.get("inside_a"))
 	res["skin"] = _mesh_of(res.get("skin_a"))
 
@@ -2438,7 +2621,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var n_raw: Variant = arr[Mesh.ARRAY_NORMAL]
 	if n_raw is PackedVector3Array:
 		N = n_raw
-	var nv := P.size()
+	var orig_nv := P.size()
+	var nv := orig_nv
 	var nt := idx.size() / 3
 	var has_n := N.size() == nv
 	var cand := PackedInt32Array()
@@ -2516,11 +2700,38 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
 	var rcand_in := cand
 	if not is_same(stand, null):
-		cand = _grid_order_subset(P, idx, cand, ents, cell)
-		rcand_in = PackedInt32Array()
-		for t: int in cand:
-			if (tf[t] & PROXY.F_REFINE) != 0:
-				rcand_in.append(t)
+		var has_sw_cut := false
+		for x in ents:
+			var E_sw: Ent = x
+			if E_sw.v2 == 0 and E_sw.has_cut():
+				has_sw_cut = true
+				break
+		if has_sw_cut:
+			# Sunward contested bevel slots depend on grid visit order of cut/refine faces; keep non-cut faces in Morton order.
+			var sw_ord := PackedInt32Array()
+			var sw_rest := PackedInt32Array()
+			for t: int in cand:
+				if (tf[t] & (PROXY.F_CUT | PROXY.F_REFINE)) != 0:
+					sw_ord.append(t)
+				else:
+					sw_rest.append(t)
+			if not sw_ord.is_empty():
+				sw_ord = _grid_order_subset(P, idx, sw_ord, ents, cell)
+			rcand_in = PackedInt32Array()
+			for t: int in sw_ord:
+				if (tf[t] & PROXY.F_REFINE) != 0:
+					rcand_in.append(t)
+			cand = sw_ord
+			if not sw_rest.is_empty():
+				cand.append_array(sw_rest)
+		else:
+			# Non-Sunward / non-cut rebuilds already have spatially ordered leaves from PROXY.Stand; order only F_REFINE.
+			rcand_in = PackedInt32Array()
+			for t: int in cand:
+				if (tf[t] & PROXY.F_REFINE) != 0:
+					rcand_in.append(t)
+			if not rcand_in.is_empty():
+				rcand_in = _grid_order_subset(P, idx, rcand_in, ents, cell)
 	t_us = PROXY.lap(prof, "order", t_us)
 	var rf: Dictionary = _refine(arr, P, idx, rcand_in, ents, tess_min, cancel) if not rcand_in.is_empty() else {}
 	if _cancelled(cancel):
@@ -2726,15 +2937,16 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var sd_lods: Variant = sd.get("lods")
 	if sd_lods is Dictionary and not (sd_lods as Dictionary).is_empty():
 		var sd_aabb: AABB = sd["aabb"] as AABB if sd.get("aabb") is AABB else AABB()
-		_filter_surface_lods(sd_lods as Dictionary, P, nv, nidx.size(), ents, sd_aabb, out_lods)
+		_filter_surface_lods(sd_lods as Dictionary, P, nv, nidx.size(), ents, sd_aabb, out_lods, orig_nv)
 	return na
 
 
 # Filter imported LOD index buffers on a modified surface so carved holes stay open at every LOD level
 # while preserving original vertex indices (0..orig_nv-1 stay in place across _refine and displacement).
 static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv: int, lod0_idx_size: int,
-		ents: Array, aabb: AABB, out_lods: Dictionary) -> void:
+		ents: Array, aabb: AABB, out_lods: Dictionary, orig_nv := -1) -> void:
 	var has_box := aabb.size.x > 0.0 or aabb.size.y > 0.0 or aabb.size.z > 0.0
+	var trusted_orig := orig_nv >= 0 and nv >= orig_nv
 	var cut_ents: Array = []
 	var cut_lo := PackedVector3Array()
 	var cut_hi := PackedVector3Array()
@@ -2764,6 +2976,9 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			var sz := lod_idx.size()
 			if sz < 3 or (sz % 3) != 0 or sz >= lod0_idx_size:
 				continue
+			if trusted_orig:
+				out_lods[dist_key] = lod_idx
+				continue
 			var valid := true
 			for vi: int in lod_idx:
 				if vi < 0 or vi >= nv:
@@ -2772,6 +2987,28 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			if valid:
 				out_lods[dist_key] = lod_idx
 		return
+	# Precompute a 6-bit Cohen-Sutherland outcode per vertex against [cuts_lo, cuts_hi].
+	# (vmask[i0] & vmask[i1] & vmask[i2]) != 0 is mathematically equivalent to the triangle AABB missing [cuts_lo, cuts_hi],
+	# keeping 100% accuracy even for large triangles bridging across a cut box while skipping P[] loads for outside triangles.
+	var vmask_n := orig_nv if trusted_orig else nv
+	var vmask := PackedByteArray()
+	vmask.resize(vmask_n)
+	var clx := cuts_lo.x
+	var cly := cuts_lo.y
+	var clz := cuts_lo.z
+	var chx := cuts_hi.x
+	var chy := cuts_hi.y
+	var chz := cuts_hi.z
+	for vi in vmask_n:
+		var pv := P[vi]
+		var code := 0
+		if pv.x < clx: code |= 1
+		elif pv.x > chx: code |= 2
+		if pv.y < cly: code |= 4
+		elif pv.y > chy: code |= 8
+		if pv.z < clz: code |= 16
+		elif pv.z > chz: code |= 32
+		vmask[vi] = code
 	var n_cuts := cut_ents.size()
 	var clip_a: Array[float] = []
 	var clip_b: Array[float] = []
@@ -2793,24 +3030,22 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			var i0 := lod_idx[t3]
 			var i1 := lod_idx[t3 + 1]
 			var i2 := lod_idx[t3 + 2]
-			if i0 < 0 or i0 >= nv or i1 < 0 or i1 >= nv or i2 < 0 or i2 >= nv:
+			if not trusted_orig and (i0 < 0 or i0 >= vmask_n or i1 < 0 or i1 >= vmask_n or i2 < 0 or i2 >= vmask_n):
 				continue
-			var a := P[i0]
-			var b := P[i1]
-			var c := P[i2]
-			var tmin := a.min(b).min(c)
-			var tmax := a.max(b).max(c)
-			if tmax.x < cuts_lo.x or tmin.x > cuts_hi.x \
-					or tmax.y < cuts_lo.y or tmin.y > cuts_hi.y \
-					or tmax.z < cuts_lo.z or tmin.z > cuts_hi.z:
+			if (vmask[i0] & vmask[i1] & vmask[i2]) != 0:
 				filtered[w] = i0
 				filtered[w + 1] = i1
 				filtered[w + 2] = i2
 				w += 3
 				continue
+			var a := P[i0]
+			var b := P[i1]
+			var c := P[i2]
 			var Q := (a + b + c) * (1.0 / 3.0)
 			if removed_by(Q, cut_ents) >= 0:
 				continue
+			var tmin := a.min(b).min(c)
+			var tmax := a.max(b).max(c)
 			var bridged := false
 			for ci in n_cuts:
 				var clo := cut_lo[ci]
@@ -2828,8 +3063,11 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			filtered[w + 1] = i1
 			filtered[w + 2] = i2
 			w += 3
-		filtered.resize(w)
-		if w >= 3 and w < lod0_idx_size:
+		if w == sz:
+			if sz >= 3 and sz < lod0_idx_size:
+				out_lods[dist_key] = lod_idx
+		elif w >= 3 and w < lod0_idx_size:
+			filtered.resize(w)
 			out_lods[dist_key] = filtered
 
 
@@ -3442,7 +3680,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			for e3: int in 3:
 				var ka: Vector3i = qk[tri_i[e3]]
 				var kb: Vector3i = qk[tri_i[(e3 + 1) % 3]]
-				var key: Array = [ka, kb] if ka < kb else [kb, ka]
+				var key: Variant = _edge_key_v(ka, kb)
 				if edges.has(key):
 					var ed: Dictionary = edges[key]
 					ed["r"] = int(ed.get("r", 0)) + 1
@@ -3487,7 +3725,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			var ib: int = tri_i[(e3 + 1) % 3]
 			var ka: Vector3i = qk[ia]
 			var kb: Vector3i = qk[ib]
-			var key: Array = [ka, kb] if ka < kb else [kb, ka]
+			var key: Variant = _edge_key_v(ka, kb)
 			var na_e: Vector3 = n0 if e3 == 0 else (n1 if e3 == 1 else n2)
 			var nb_e: Vector3 = n1 if e3 == 0 else (n2 if e3 == 1 else n0)
 			if edges.has(key):
@@ -4158,14 +4396,16 @@ static func _plate_back(pieces: Array[Torn], mid: Vector3, sink: Vector3, q: flo
 				var k1 := _qk(e1, q)
 				if k0 == k1:
 					continue
-				var other: PackedVector3Array = rims.get([k1, k0], PackedVector3Array())
+				var rk: Variant = _dir_edge_key_v(k1, k0)
+				var other: PackedVector3Array = rims.get(rk, PackedVector3Array())
 				if not other.is_empty():
-					rims[[k1, k0]] = other.slice(2)
+					rims[rk] = other.slice(2)
 					continue
-				var own: PackedVector3Array = rims.get([k0, k1], PackedVector3Array())
+				var fk: Variant = _dir_edge_key_v(k0, k1)
+				var own: PackedVector3Array = rims.get(fk, PackedVector3Array())
 				own.append(e0)
 				own.append(e1)
-				rims[[k0, k1]] = own
+				rims[fk] = own
 	for run: PackedVector3Array in rims.values():
 		for j in range(0, run.size(), 2):
 			var e0: Vector3 = run[j]
@@ -4363,6 +4603,7 @@ static func apply(fx, s, job: Dictionary) -> bool:
 	t_b = fx.pend("ba_build", t_b)
 	var orig: Array = job["surfs"]
 	var meshes: Dictionary = res.get("meshes", {})
+	var split_meshes: Dictionary = res.get("split_meshes", {})
 	var by_mi := {}
 	for k in orig.size():
 		var sd: Dictionary = orig[k]
@@ -4387,8 +4628,10 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		if not mi.has_meta("fx_lod0"):
 			mi.set_meta("fx_lod0", mi.lod_bias)
 		mi.lod_bias = float(mi.get_meta("fx_lod0"))
-		var am = meshes.get(int(sd0["mid"]))
+		var mid: int = int(sd0["mid"])
+		var am = meshes.get(mid)
 		if am == null:
+			_clear_split_surfs(s, mi)
 			if mi.mesh != sd0["mesh"]:
 				mi.mesh = sd0["mesh"]
 				swapped = true
@@ -4398,6 +4641,7 @@ static func apply(fx, s, job: Dictionary) -> bool:
 			mi.mesh = am
 			swapped = true
 			_restore_overrides(mi, orig, ks)
+		_sync_split_surfs(s, mi, split_meshes.get(mid, {}))
 	clear_nodes(s)
 	var ents: Array = job["ents"]
 	s.set_meta("fx_drawn_ents", ents)
@@ -4478,6 +4722,7 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		return
 	var mouths := _mouth_uniforms(ents, RUPTURE.skin_mouths(s))
 	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
+	var v2_key: Array = HULL.v2_cache_key(wv)
 	var wear_on: bool = "hull_wear" in s
 	var wear_p: Array = s.wear_patches() if wear_on else []
 	for m in mis:
@@ -4494,6 +4739,7 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		var override: Material = mi.material_override
 		mi.material_override = null
 		var has_damage := false
+		var split_nodes: Dictionary = mi.get_meta("fx_split_surfs", {}) if mi.has_meta("fx_split_surfs") else {}
 		for si in mesh.get_surface_count():
 			var src: Material = override if override != null else mi.get_active_material(si)
 			var base := mesh.surface_get_material(si)
@@ -4506,14 +4752,25 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 					mi.set_surface_override_material(si, null)   # every mouth closed (repair, revive): the built interior goes dark again
 				continue
 			if fx == null:
-				mi.set_surface_override_material(si, HULL.damage_material(src, frame, mouths, s.hull.L, s.get("faction") == "chorus"))
+				var dm := HULL.damage_material(src, frame, mouths, s.hull.L, s.get("faction") == "chorus")
+				mi.set_surface_override_material(si, dm)
+				var cmi0 = split_nodes.get(si)
+				if is_instance_valid(cmi0):
+					(cmi0 as MeshInstance3D).set_surface_override_material(0, dm)
 				continue
 			var surface: ShaderMaterial = s.damage_surface(fx, mi, si, src)
 			HULL.set_damage_pose(surface, frame, mouths)
-			HULL.set_v2(surface, wv)
+			HULL.set_v2(surface, wv, v2_key)
 			if wear_on:
 				HULL.set_wear(surface, float(s.hull_wear), wear_p)   # issue 1235: wear as HP falls
-			mi.set_surface_override_material(si, surface)
+			if mi.get_surface_override_material(si) != surface:
+				mi.set_surface_override_material(si, surface)
+			var cmi = split_nodes.get(si)
+			if is_instance_valid(cmi):
+				var child_mi := cmi as MeshInstance3D
+				if child_mi.get_surface_override_material(0) != surface:
+					child_mi.set_surface_override_material(0, surface)
+				s.track_damage_mesh(child_mi)
 			s._damage_surfaces_assigned = true
 			has_damage = true
 		if has_damage:
@@ -4521,6 +4778,76 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		if mi.has_meta("fx_inside"):
 			mi.material_overlay = null
 			mi.remove_meta("fx_inside")
+
+
+static func _sync_split_surfs(s, mi: MeshInstance3D, per_si: Dictionary) -> void:
+	if per_si.is_empty():
+		_clear_split_surfs(s, mi)
+		return
+	var nodes: Dictionary = mi.get_meta("fx_split_surfs", {}) if mi.has_meta("fx_split_surfs") else {}
+	for old_si in nodes.keys():
+		if not per_si.has(old_si):
+			var old_mi = nodes[old_si]
+			nodes.erase(old_si)
+			_free_split_child(s, old_mi)
+	for si in per_si:
+		var split_am: ArrayMesh = per_si[si] as ArrayMesh
+		var child = nodes.get(si)
+		if not is_instance_valid(child):
+			var cmi := MeshInstance3D.new()
+			cmi.name = "fx_surf_%d" % int(si)
+			cmi.transform = Transform3D.IDENTITY
+			cmi.layers = mi.layers
+			cmi.cast_shadow = mi.cast_shadow
+			cmi.lod_bias = mi.lod_bias
+			cmi.gi_mode = mi.gi_mode
+			cmi.extra_cull_margin = mi.extra_cull_margin
+			cmi.mesh = split_am
+			mi.add_child(cmi)
+			nodes[si] = cmi
+		else:
+			var cmi := child as MeshInstance3D
+			if cmi.mesh != split_am:
+				cmi.mesh = split_am
+			cmi.layers = mi.layers
+			cmi.cast_shadow = mi.cast_shadow
+			cmi.lod_bias = mi.lod_bias
+			cmi.gi_mode = mi.gi_mode
+			cmi.extra_cull_margin = mi.extra_cull_margin
+	mi.set_meta("fx_split_surfs", nodes)
+
+
+static func _free_split_child(s, child) -> void:
+	if not is_instance_valid(child):
+		return
+	var cmi := child as MeshInstance3D
+	if cmi != null:
+		if cmi.mesh != null and cmi.get_surface_override_material_count() > 0:
+			cmi.set_surface_override_material(0, null)
+		cmi.material_override = null
+		cmi.mesh = null
+		if s != null and s._damage_meshes is Dictionary:
+			s._damage_meshes.erase(cmi.get_instance_id())
+		if cmi.get_parent() != null:
+			cmi.get_parent().remove_child(cmi)
+		cmi.queue_free()
+
+
+static func _clear_split_surfs(s, mi: MeshInstance3D) -> void:
+	if not is_instance_valid(mi) or not mi.has_meta("fx_split_surfs"):
+		return
+	var nodes: Dictionary = mi.get_meta("fx_split_surfs", {})
+	mi.remove_meta("fx_split_surfs")
+	for child in nodes.values():
+		_free_split_child(s, child)
+
+
+static func clear_all_split_surfs(s) -> void:
+	if s == null:
+		return
+	for m in s.meshes:
+		if is_instance_valid(m) and m is MeshInstance3D:
+			_clear_split_surfs(s, m as MeshInstance3D)
 
 
 # One V2 interior material per ship surface, kept on the mesh and re-posed on every rebuild.
@@ -4852,11 +5179,21 @@ static func validate_footprint(hull, c: Vector3, n: Vector3, R: float) -> Dictio
 	return out
 
 
+# Lightweight placeholder for a deferred V2 cutout resolved via place_hole() on the breach worker (0 main-thread rays).
+static func pending_hole(c: Vector3, n: Vector3, R: float, seed_v: float, faction: String, wv: Dictionary,
+		optional := false, style := S_BREACH, fallback_style := S_DENT) -> Ent:
+	var e := _base(K_HOLE, style, c, n, R, seed_v)
+	e.v2 = int(wv.get("kind", 0))
+	e.pending_spec = {"c": c, "n": n, "R": R, "seed_v": seed_v, "faction": faction, "wv": wv,
+		"style": style, "fallback_style": fallback_style, "optional": optional}
+	return e
+
+
 # A V2 cutout for this faction at (c, n): the footprint check first, then a hole with the faction's rim (curled or ragged
 # petals, square sheared panels, chitin, straight glass panes, stepped obsidian) and a real plate thickness on its cut
 # edge; a thin plate chips (thin_shear); no support at all gives a small surface mark (fallback_style) instead.
-static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, faction: String, style := S_BREACH, fallback_style := S_DENT) -> Ent:
-	var w := wound_of(faction)
+static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, faction: String, style := S_BREACH, fallback_style := S_DENT, wv: Dictionary = {}) -> Ent:
+	var w := wound_of(faction) if wv.is_empty() else wv
 	var kind := int(w.get("kind", 0))
 	var fp := validate_footprint(hull, c, n, R)
 	if not bool(fp["ok"]):
@@ -4945,7 +5282,9 @@ static func open_mouths(s) -> Array:
 	for i in 3:
 		ents.append_array(s._ents[i])
 	ents.append_array(s._marks)
-	for x in cap_holes(ents):   # the list the hull draws: no vent on a hole the caps sealed (Fable review M2)
+	var resolved := _resolve_pending_ents({"hull": s.hull, "clear_feet": s.turret_feet(), "clear_doors": s.door_boxes(), "v2_on": v2_on()}, ents)
+	var final_ents: Array = resolved["ents"] if not resolved.is_empty() else cap_holes(ents)
+	for x in final_ents:   # the list the hull draws: no vent on a hole the caps sealed (Fable review M2)
 		var e: Ent = x
 		if e.has_cut() and not e.thin_shear:
 			out.append({"c": e.c, "n": e.n, "R": e.R})
