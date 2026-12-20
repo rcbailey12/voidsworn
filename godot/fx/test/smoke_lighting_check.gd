@@ -10,7 +10,9 @@ extends SceneTree
 #              steady steps make no new scratch Array; lights out, the cards are cleared once
 #   tiers      Low and the Compatibility renderer set smoke_dyn_gain 0 and upload nothing; Reduce Flashing halves it
 #   idle       a calm step returns from the light update at once; a new light wakes it
-#   breach     speculative wreck pieces wait while a hull rebuilds; a fourth rebuild's section update waits for a lane
+#   breach     speculative wreck pieces wait while a hull rebuilds; a fourth rebuild's section update waits for a lane, and
+#              held updates drain oldest first under the cap however long they waited (round 2)
+#   drift      lights are looked up at a moving card's drawn centre; a light on the card itself is uploaded and guarded
 #   teardown   a kept stage, a release and a freed scene leave no listed card, orphan or engine error
 #   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 202 labels
 # Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
@@ -363,6 +365,89 @@ func _breach() -> void:
 	_drop(fx)
 
 
+# Round 2 (Neon, PR 4208): a flash born on the card's own centre (a hit's frame 0) is still uploaded, and the shader lights
+# it from every side instead of normalizing a zero vector (NaN under the HDR bloom).
+func _colocated() -> void:
+	_check(SH.SMOKE_LIGHT.contains("lv_len > 0.0001") and not SH.SMOKE_LIGHT.contains("normalize((view * vec4(to_l"),
+		"SMOKE_LIGHT guards a light on the card itself (no normalize of a zero vector)")
+	var fx := _fx()
+	var at := Vector3(3, 2, -1)
+	var cards := _cards(fx, at)
+	fx.light(at, fx.now, 1.0, 6.0, Color.ORANGE, 1, 30.0)
+	fx.step(DT)
+	var ok := true
+	for mi: MeshInstance3D in cards:
+		var got := _lpos(mi)
+		ok = ok and not got.is_empty() and (got[0] as Vector4).w > 0.001 \
+			and Vector3(got[0].x, got[0].y, got[0].z).is_equal_approx(at)
+	_check(ok, "a light at the card's own centre reaches all three smoke shaders' cards")
+	_drop(fx)
+
+
+# Round 2 (Astra, PR 4208): the lights are looked up where the card is drawn, its centre moved by velocity since born.
+func _drift() -> void:
+	var fx := _fx()
+	var cards := _cards(fx, Vector3(0, 2, 0), 4.0)
+	var vel := Vector3(12, 0, 0)
+	for mi: MeshInstance3D in cards:
+		(mi.material_override as ShaderMaterial).set_shader_parameter("velocity", vel)
+		(mi.material_override as ShaderMaterial).set_shader_parameter("born", fx.now)
+	var born: float = fx.now
+	for i in 60:
+		fx.step(DT)
+	var drawn: Vector3 = Vector3(0, 2, 0) + vel * (fx.now - born)
+	fx.light(drawn, fx.now, 1.0, 6.0, Color.ORANGE, 1, 3.0)   # 3 units of reach: out of reach of where the cards were born
+	fx.step(DT)
+	var ok := true
+	for mi: MeshInstance3D in cards:
+		var got := _lpos(mi)
+		ok = ok and not got.is_empty() and (got[0] as Vector4).w > 0.001 \
+			and Vector3(got[0].x, got[0].y, got[0].z).distance_to(drawn) < 0.5
+	_check(ok and drawn.distance_to(cards[0].global_position) > 3.0,
+		"a drifting death, combat and core card picks up the light at its drawn centre, %.1f units from its node" %
+		drawn.distance_to(cards[0].global_position))
+	_drop(fx)
+
+
+# Round 2 (Astra, PR 4208): three hulls rebuilding and four held section updates. However long they wait, the held updates
+# go oldest first and only as lanes free, so no more than three hulls ever rebuild, and all four land in the end.
+func _breach_cap() -> void:
+	var fx := _fx()
+	fx.pace = 1
+	var ships: Array = []
+	for i in 7:
+		ships.append(_ship(fx, "C%d" % i, Vector3(i * 30.0 - 90.0, 0, 0)))
+	fx.step(DT)
+	for i in 3:
+		ships[i]._dmg_task = _done_task()
+	var u := {"hp": 30, "maxHp": 100, "sec": {"eng": {"hp": 30, "max": 100}, "mid": {"hp": 30, "max": 100},
+		"prow": {"hp": 30, "max": 100}}}
+	for i in range(3, 7):
+		fx.sync_ship("C%d" % i, u.duplicate(true))
+	var most := fx.breach_rebuilds()
+	for i in 8:   # past the old 0.5 s timeout
+		fx.step(0.1)
+		most = maxi(most, fx.breach_rebuilds())
+	var waiting: int = fx._sync_held.size()
+	var real_starts := 0   # rebuilds the held updates themselves started (the fake lanes are gone by then)
+	for k in 300:
+		if k % 20 == 0 and k / 20 < 3:
+			ships[k / 20]._dmg_task = -1   # one held lane frees every 20 steps
+		fx.step(DT)
+		most = maxi(most, fx.breach_rebuilds())
+		if k >= 41:
+			real_starts = maxi(real_starts, fx.breach_rebuilds())
+		if fx._sync_held.is_empty() and fx.breach_rebuilds() == 0 and k > 60:
+			break
+	var landed := true
+	for i in range(3, 7):
+		landed = landed and is_equal_approx(ships[i].section_fraction[1], 0.3)
+	_check(waiting == 4 and most <= FX.BREACH_REBUILD_CAP and fx._sync_held.is_empty() and landed,
+		"3 rebuilding + 4 held past 0.5 s: at most %d rebuild at once (most %d, %d from the held updates), all 4 land"
+		% [FX.BREACH_REBUILD_CAP, most, real_starts])
+	_drop(fx)
+
+
 # ---------------------------------------------------------------- teardown
 
 func _teardown() -> void:
@@ -460,6 +545,9 @@ func _run() -> void:
 	_tiers()
 	_idle()
 	_breach()
+	_colocated()
+	_drift()
+	_breach_cap()
 	_random()
 	await _teardown()
 	world.queue_free()

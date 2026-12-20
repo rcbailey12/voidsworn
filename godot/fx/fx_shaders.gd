@@ -125,8 +125,11 @@ vec3 smoke_light(vec3 n, float thin, mat4 view, float calm) {
 				float d = length(to_l);
 				float f = clamp(1.0 - d / lp.w, 0.0, 1.0);
 				f *= f;
-				vec3 l = normalize((view * vec4(to_l / max(d, 0.0001), 0.0)).xyz);
-				float wrap = clamp((dot(n, l) + 0.5) / 1.5, 0.0, 1.0);
+				// a light on the card itself (a hit's flash at its own contact, frame 0) lights it from every side: no
+				// normalize of a zero vector, which is NaN under the HDR bloom
+				vec3 lv = (view * vec4(to_l, 0.0)).xyz;
+				float lv_len = length(lv);
+				float wrap = lv_len > 0.0001 ? clamp((dot(n, lv / lv_len) + 0.5) / 1.5, 0.0, 1.0) : 1.0;
 				dyn += smoke_lcol[i].rgb * f * (wrap + 0.6 * thin);
 			}
 		}

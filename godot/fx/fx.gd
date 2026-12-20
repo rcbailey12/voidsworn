@@ -1694,10 +1694,11 @@ func breach_busy() -> bool:
 
 # Issue 4205 (Neon deep perf audit target 6): at most BREACH_REBUILD_CAP hulls rebuild their wounds on the workers at once,
 # so live combat keeps worker headroom. A ship already rebuilding folds new damage into its next pass (fx_ship _dmg_dirty)
-# and never counts twice. A section update (sync_ship) that would start a fourth rebuild waits, newest values kept, until
-# a lane frees or BREACH_HOLD_S passes. Paced battles only, like the rest of the pacing (VS_FX_PACE=0 turns it off).
+# and never counts twice. A section update (sync_ship) that could start a fourth rebuild waits, newest values kept, and the
+# held updates go oldest first, one only while fewer than BREACH_REBUILD_CAP hulls rebuild, however long they waited
+# (Astra, PR 4208 round 1: a timeout let four go at once, seven rebuilds). Paced battles only, like the rest of the pacing
+# (VS_FX_PACE=0 turns it off).
 const BREACH_REBUILD_CAP := 3
-const BREACH_HOLD_S := 0.5
 var _sync_held := {}          # ship id -> [its newest view, effect time it was first held]
 var breach_holds := 0         # checks: section updates held for a free rebuild lane
 var spec_piece_holds := 0     # checks: steps speculative wreck pieces waited for a breach
@@ -1721,12 +1722,14 @@ func breach_room(s: SHIP = null) -> bool:
 func _flush_held_syncs() -> void:
 	if _sync_held.is_empty():
 		return
+	# Oldest first (a Dictionary keeps insertion order). A ship already rebuilding takes its update at once: it folds into
+	# its own pass. Any other goes only while the count, taken again after each one, is under the cap.
 	for id in _sync_held.keys():
 		var held: Array = _sync_held[id]
 		var s: SHIP = ships.get(id)
 		if s == null or s.gone:
 			_sync_held.erase(id)
-		elif breach_room(s) or now >= float(held[1]) + BREACH_HOLD_S:
+		elif breach_room(s):
 			_sync_held.erase(id)
 			s.sync(self, held[0])
 
@@ -2946,6 +2949,18 @@ func _smoke_live(i: int) -> bool:
 	return not mi.has_meta("pic_live") or bool(mi.get_meta("pic_live"))
 
 
+# Where the card is drawn now: every smoke shader moves its centre by velocity * (scene_t - born) (Astra, PR 4208 round 1:
+# a drifting card was lit from where it was born). Unset parameters read as the shaders' defaults (no drift).
+func _smoke_centre(mi: Node3D, m: ShaderMaterial) -> Vector3:
+	var at := mi.global_position
+	var vel: Variant = m.get_shader_parameter(&"velocity")
+	if vel is Vector3 and not (vel as Vector3).is_zero_approx():
+		var born: Variant = m.get_shader_parameter(&"born")
+		var t0 := float(born) if born is float or born is int else 0.0
+		at += (vel as Vector3) * maxf(now - t0, 0.0)
+	return at
+
+
 # Once a step, after the lights: drop cards that ended, give the rest a changed sun, and their nearest lights.
 func _update_smoke() -> void:
 	var gain := smoke_dyn_gain()
@@ -2974,7 +2989,7 @@ func _update_smoke() -> void:
 			_smoke_sun(m)
 			_smoke_revs[i] = _smoke_rev
 		if dyn:
-			var lights := top_combat_lights(mi.global_position, SMOKE_LIGHTS, _smoke_light_buf)
+			var lights := top_combat_lights(_smoke_centre(mi, m), SMOKE_LIGHTS, _smoke_light_buf)
 			if not lights.is_empty() or held != 0:
 				for k in SMOKE_LIGHTS:
 					if k < lights.size():
@@ -4517,7 +4532,8 @@ func sync_ship(id: String, u: Dictionary) -> void:
 	if _sync_held.has(id):
 		(_sync_held[id] as Array)[0] = u   # the newest values wait in its place
 		return
-	if not breach_room(s):
+	# behind any update already waiting, so a newcomer never takes a freed lane before the oldest
+	if not breach_room(s) or (paced() and not s.damage_pending() and not _sync_held.is_empty()):
 		_sync_held[id] = [u, now]
 		breach_holds += 1
 		return
