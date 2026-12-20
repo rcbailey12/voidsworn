@@ -3,7 +3,7 @@
 #   1. Hunt and Flagship: a sturdier quarry; in round 1 its starting escorts screen it (25% less hull damage) and a kill does
 #      not scatter them until two fall, they lose half their command points or the next round starts; the forecasts use the
 #      same screen factor as the hit.
-#   2. Elites: a bigger budget (no extra hull since the Dec 17 tune); a two-piece salvage offer rolled with the map, shown on
+#   2. Elites: sector budgets (no extra hull since the Dec 17 tune); a two-piece salvage offer rolled with the map, shown on
 #      it, paid on the win (a Hunter fight on another stop too); a gap takes a piece no other elite shows; 4A retires the
 #      Logbook in every column.
 #   3. Relay contesters close on a held relay; Breakthrough pursuit waves, a harder chase and an extraction bonus; bosses warn
@@ -241,7 +241,7 @@ func _test_budgets() -> void:
 	var ramp = api.R.RAMP
 	var old := [0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934]
 	var tuned := [1.0, 1.0, 1.01, 1.03, 1.05, 1.065, 1.08]
-	var elite := [1.0, 1.15, 1.18, 1.18]
+	var elite := [1.0, 1.00, 1.05, 1.02]
 	check(Rules.ENCOUNTER_FACTORS_V1[3] == tuned and Rules.PKG3A_ELITE_BUDGET == elite, "item 2: tuned encounter and elite budgets")
 	for s in [1, 2, 3]:
 		var power := func(): return ramp.refP[s]
@@ -401,7 +401,7 @@ func _test_elites() -> void:
 	var elite := float(intel._danger(stop, false)["ratio"])
 	stop["type"] = "battle"
 	var regular := float(intel._danger(stop, false)["ratio"])
-	check(is_equal_approx(elite, regular * 1.18 * 1.25), "item 2: map danger includes the elite budget and veteran crews")
+	check(is_equal_approx(elite, regular * Rules.PKG3A_ELITE_BUDGET[2] * 1.25), "item 2: map danger includes the elite budget and veteran crews")
 	var boss = _all_nodes(map_run).filter(func(x): return x["type"] == "boss")[0]
 	var rating := float(intel.danger(boss)["ratio"])
 	check(rating > 0 and Rules.pkg3a_boss_mult(2) == [1.0, 1.18], "item 4: sector 2 boss danger uses tuned hull and damage")

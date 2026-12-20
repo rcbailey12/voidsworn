@@ -1923,7 +1923,7 @@ const ENCOUNTER_FACTORS_V1 := [
 ]
 # Power-based cells and older runs already reflect the original curve. Apply only the relative change.
 const POWER_BASE_S3 := [0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934]
-const PKG3A_ELITE_BUDGET := [1.0, 1.15, 1.18, 1.18]   # elite fleet budget by sector
+const PKG3A_ELITE_BUDGET := [1.0, 1.00, 1.05, 1.02]   # elite fleet budget by sector
 const PKG3A_ELITE_HULL_STEP := 0.0    # elite fleets' extra hull per sector after the first: 0, so 1.00 in every sector
 const PKG3A_BOSS_HULL := [1.0, 1.0, 1.0, 1.0]    # boss hull and shields now balanced directly in BOSS_FAC and BOSS_SCALE
 const PKG3A_BOSS_DMG := [1.0, 1.12, 1.18, 1.05]  # boss damage by sector: dangerous across 4 to 6 round fights

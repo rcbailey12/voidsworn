@@ -52,9 +52,11 @@ static func fight_group(n: Dictionary, sector: int, danger: int) -> Array:
 	if kind == "elite": lead = "Cruiser"; length = 5.6; escorts = 2
 	if kind == "boss": lead = "capital"; length = 9.0; escorts = 0
 	var group := [{"cls": lead, "length": length, "at": Vector3(0.35, 1.8, 0), "yaw": random.randf_range(-0.07, 0.07)}]
+	# Keep a lone wingmate inside the nine-unit stop footprint at every heading.
+	var trail := 1.8 if escorts == 1 else 2.0
 	for i in escorts:
 		group.append({"cls": "Frigate", "length": random.randf_range(1.8, 2.3),
-			"at": Vector3(-2.0 - i * 0.55 + random.randf_range(-0.25, 0.2), random.randf_range(1.25, 1.65), (-1.0 if i == 0 else 1.0) * random.randf_range(1.6, 2.0)),
+			"at": Vector3(-trail - i * 0.55 + random.randf_range(-0.25, 0.2), random.randf_range(1.25, 1.65), (-1.0 if i == 0 else 1.0) * random.randf_range(1.6, 2.0)),
 			"yaw": random.randf_range(-0.18, 0.18)})
 	return group
 
