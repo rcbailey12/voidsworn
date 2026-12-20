@@ -152,7 +152,14 @@ func _run() -> void:
 	check(b.hud.last == "move", "Shields and hull follows completed enemy activation")
 	b._tip_dismiss("got_it")
 	b.V.round = 2; b.tip_slot = "2:player:p1"; b._tutorial()
-	check(b.hud.last == "threat", "round two earns Threat map")
+	check(b.hud.tipcard == null, "Battle 1 stops at four cards")
+	b.V.enemy_start_cp = 12
+	b.V.enemy_cp = 7
+	check(b._objective().contains("7 CP") and b._objective().contains("4 CP"), "break strength and threshold")
+	b.api.n = 2
+	b._tutorial()
+	check(b.hud.last == "threat", "Battle 2 earns Threat map")
+	b.api.n = 1
 	b._tip_dismiss("got_it")
 	b.api.close = true; b.api.command = true; b.api.version += 1
 	b.tip_slot = "2:player:p2"; b._tutorial()
@@ -184,6 +191,8 @@ func _run() -> void:
 	check(log.tips.any(func(e): return e.k == "show") and log.tips.any(func(e): return e.k == "dismiss") and log.tips.any(func(e): return e.k == "retire"), "F1 play log contains shows, dismissals and retirements")
 	b.hud.free(); b.free()
 	var c = Campaign.new(); check(c.load_tables() == "", "campaign tables load")
+	var doctrine := str(c.TB.FAC_RULES.sunward.d).to_lower()
+	check(doctrine.contains("45%") and not doctrine.contains("carrier"), "Sunward doctrine teaches the flank bonus without carrier prices")
 	# Ordinary callers, bots and parity never opt in, even on a fresh profile.
 	c.META = c.defaultMeta()
 	c.newRun("vex", "sunward")
@@ -233,8 +242,20 @@ func _run() -> void:
 	t.open_screen("map|1", ["c_map", "c_clock"])
 	check(t.current == "c_map", "first map opens one card")
 	t._action("tip_ok", "c_map")
-	check(t.current == "c_clock", "dismissing map permits the clock exception")
-	t._action("tip_ok", "c_clock"); t.open_screen("map|1", ["c_reward"])
+	check(t.current == "", "map dismissal holds the clock before a win")
+	c.RUN.stats = {"battles": 1}
+	var before_odds := var_to_str([c.RUN, c.META])
+	var ordinary: Dictionary = c.ordinaryRarity("test", 0)
+	check(ordinary.rare == 30 and ordinary.epic == 9, "ordinary sector two rarity")
+	check(c.ordinaryRarity("test", 1) == {"rare": 91, "epic": 9}, "Rare floor")
+	check(c.ordinaryRarity("test", 2) == {"rare": 0, "epic": 100}, "Epic floor")
+	check(before_odds == var_to_str([c.RUN, c.META]), "odds leave campaign and profile unchanged")
+	t.open_screen("map|won", ["c_map", "c_clock"])
+	check(t.current == "c_clock", "first win unlocks the clock card")
+	for chorus in [false, true]:
+		var words := str(Teaching.cards_for(chorus)[2][2])
+		check(words.count(".") == 2 and not words.contains("prize"), "two reward sentences")
+	t._action("tip_ok", "c_clock"); t.open_screen("map|won", ["c_reward"])
 	check(t.current == "", "ordinary cards cannot stack on one screen opening")
 	t.open_screen("reward|1", ["c_reward"])
 	check(t.current == "c_reward", "reward screen delivers its own card")

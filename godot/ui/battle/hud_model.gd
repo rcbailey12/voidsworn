@@ -45,6 +45,56 @@ static func class_label(tables: Dictionary, cls) -> String:
 	return str(tables.get("CLS_NAME", {}).get(str(cls), cls))
 
 
+static func damage_equation(shot: Dictionary) -> String:
+	if shot.get("folded", false) or not shot.has("damage_trace"): return ""
+	var trace: Dictionary = shot.damage_trace
+	var total := roundi(shot.dmgMult)
+	var sum := int(trace.base)
+	var text := "DMG %d = %d" % [total, sum]
+	for key in trace.amounts:
+		var delta := int(trace.amounts[key])
+		sum += delta
+		text += " %+d %s" % [delta, key]
+	return text if sum == total and trace.amounts.size() in [1, 2] else ""
+
+
+static func shield_status(u: Dictionary) -> String:
+	var off := int(u.get("st", {}).get("shieldOff", 0))
+	if off >= 999 or (u.get("sec") is Dictionary and u.sec.get("mid", {}).get("broken", false) and u.get("shMax", 0) > 0): return "GEN LOST"
+	if off > 0: return "GEN OFF"
+	return "NO RECHARGE" if _jt(u.get("regenLock")) else ""
+
+
+static func section_names(u: Dictionary) -> Dictionary:
+	var fore := false
+	var flank := false
+	for gun in u.get("weapons", []):
+		fore = fore or gun.arc == "F"
+		flank = flank or gun.arc in ["P", "S"]
+	var mid := PackedStringArray()
+	if flank: mid.append("Flanks")
+	if u.get("shMax", 0) > 0: mid.append("shields")
+	return {"prow": "Prow · Fore guns" if fore else "Prow",
+		"mid": "Midship · " + " + ".join(mid) if not mid.is_empty() else "Midship",
+		"eng": "Engines · Speed, turns, evasion"}
+
+
+static func faction_tip(u: Dictionary, R) -> String:
+	if _jt(u.get("isSq")): return ""
+	match u.get("fac"):
+		"meridian":
+			if R.syncAnchor(u.side) == null: return ""
+			return "Destroy the hub to break sync" if _jt(u.get("anchor")) else "Break sync by destroying their hub"
+		"sunward": return "Avoid flanks after two hexes"
+		"glasswrights": return "Hit each turn to prevent refill"
+		"hullbreakers": return "Stay clear of heavy rams"
+		"chorus": return "Finish damaged ships before regrowth"
+		"eclipse":
+			if _jt(u.get("flagship")) or _jt(u.get("pflag")): return "Flagships stay down"
+			return "If destroyed, may return next round" if R.legionCan(u) else ""
+	return ""
+
+
 static func target_defenses(u: Dictionary, R) -> Dictionary:
 	var effective: Dictionary = R.effectiveDefenses(u)
 	var base := roundi(float(_z0(u.get("armor"))) * 100.0)
@@ -294,7 +344,7 @@ static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Diction
 		"arm": defenses.arm, "ev": defenses.ev,
 		"sections": parts,
 		"damage_summary": section_damage_summary(parts),
-		"defenses": defenses.text,
+		"defenses": defenses.text, "shield_status": shield_status(ru), "section_names": section_names(ru),
 		"hull_regen": int(rc["hull_regen"]),
 		"reassembly": bool(rc["reassembly"]),
 		"regen_tag": str(rc["tag"]),
@@ -372,7 +422,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 				"dmg": int(round(w_sh + w_hl)),
 				"shots": int(rw["shots"]),
 				"dmg_mult": roundi(p["dmgMult"]),
-				"why": why_txt,
+				"why": why_txt, "equation": damage_equation(p),
 				"reason": "",
 				"armed": int(i) == armed,
 				"best": false,
@@ -463,6 +513,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
 		"arm": defenses.arm, "ev": defenses.ev, "sections": parts,
 		"damage_summary": section_damage_summary(parts),
+		"shield_status": shield_status(foe), "section_names": section_names(foe), "trait": faction_tip(foe, R),
 		"defenses": defenses.text, "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds,
 		"fire": fire, "can_call": not fire.is_empty() and not bool(aim["burning"]),

@@ -962,6 +962,28 @@ func arrival_previews() -> Array:
 # arrive). The rules pick the arrival hex when the wave lands (edgeHex: the free edge hex on that side's own approach), so
 # this asks the same question now and returns that hex and the clear board hexes within 2 of it: a strip on the edge.
 # Read only: no dice, no state change. {} when no wave is coming; else {side, round (when they land), hexes: [{q, r}]}.
+# Next round only. Rank open rear hexes by the same distance as _pkg3aRearHex,
+# retaining board order for ties. Do not call the spawn handler or roll a hull.
+func _pursuit_strip(B: Dictionary) -> Dictionary:
+	if R.jt(B.get("over")) or not B.get("obj") is Dictionary or B.obj.get("type") != "break": return {}
+	var next := int(B.round) + 1
+	var wave: int = R.PKG3A_BREAK_WAVES.find(next)
+	if wave < 0 or int(B.obj.get("waves", 0)) > wave: return {}
+	var bb = R.boardBounds()
+	var occ = R.occMap()
+	var mid := floorf((bb.r0 + bb.r1) * 0.5)
+	var cells := []
+	for h in R.boardHexes():
+		var col := float(h.q) + floorf(h.r * 0.5) - float(bb.c0)
+		if col > 2 or R.blocks(R.terr(h.q, h.r)) or occ.has(R.hkey(h.q, h.r)): continue
+		var score := absf(h.r - mid) + col * 0.5
+		var at := 0
+		while at < cells.size() and cells[at].score <= score: at += 1
+		cells.insert(at, {"q": h.q, "r": h.r, "score": score})
+		if cells.size() > wave + 1: cells.pop_back()
+	return {"round": next, "hexes": cells} if not cells.is_empty() else {}
+
+
 func arrival_strip() -> Dictionary:
 	_enter()
 	var out := {}
@@ -977,6 +999,9 @@ func arrival_strip() -> Dictionary:
 				if R.hdist(c, h) <= 2 and not R.blocks(R.terr(c.q, c.r)):
 					hexes.append({"q": int(c.q), "r": int(c.r)})
 			out = {"side": side, "round": int(e["r"]), "hexes": hexes}
+	if B is Dictionary:
+		var rear := _pursuit_strip(B)
+		if not rear.is_empty(): out["pursuit"] = rear
 	_leave(false)
 	return out
 

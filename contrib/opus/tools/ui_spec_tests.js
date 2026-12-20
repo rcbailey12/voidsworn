@@ -103,6 +103,20 @@ check(/Kit\.button\(/.test(t) && /add_theme_stylebox_override\("focus", GS\.focu
 // 4. TY6: no port text under the floor (a one-glyph ornament, like the side panel's gilt diamond, is not text)
 const gs = diff.godotSizes(files);
 const roleSizes = diff.textRoleSizes();
+// Issue 4155. Measure the actual type used by the board facts, including the
+// compact zoom floor. A chip must disappear whole when no legal seat remains.
+{
+  const marks = hud.slice(hud.indexOf('func place_wave_tag('), hud.indexOf('func plate_names_under_panels('));
+  const plate = read('godot/ui/battle/ship_plate.gd');
+  check(marks.includes('s(17)') && marks.includes('s(360)') && marks.includes('s(4)') &&
+    marks.includes('append_hulls') && !/_trim\(|create_tween|PanelContainer|Color\("#/.test(marks),
+    'wave facts use the kit palette, scaled floor, width and hull clearance without trimming');
+  check(plate.includes('maxf(17.0, value * _zoom)') && plate.includes('tags.slice(0, 2)') &&
+    plate.includes('176.0 * _k'), 'plate facts respect the zoom floor and measured two-tag budget');
+  for (const test of ['ui/battle/test/ledger_readability_test', 'ui/test/ui_craft_4077_check']) {
+    check(read('godot/' + test + '.gd').includes('Vector2i(2560, 1440)'), test + ' includes the 1440p viewport');
+  }
+}
 const low = gs.filter(r => r.v < MIN_TEXT && !(r.how !== 'orders kit role' && r.text && /^"[^\w\s]"$/.test(r.text)));
 for (const r of low) check(false, `text size ${r.v} under the ${MIN_TEXT} floor at ${r.at} (ui_spec.md 4.3)`);
 // #282 (N1): a real assertion that the scan read rows, so a regex that stops matching fails instead of passing silently

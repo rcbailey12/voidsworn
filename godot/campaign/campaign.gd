@@ -1030,6 +1030,16 @@ func boonPatrons() -> Dictionary:
 		for b in or_(RUN.get("boons"), []):
 			if BOONS.has(b["id"]) and jt(BOONS[b["id"]].get("p")): s[BOONS[b["id"]]["p"]] = true
 	return s
+# Ordinary cards from this core only. Linked and Legendary replacements have no rarity roll.
+func ordinaryRarity(p, minR: int) -> Dictionary:
+	var ft := favourTier(p)
+	var sector := float(RUN["sector"]) if RUN != null else 1.0
+	var rare := 0.24 + 0.06 * (sector - 1.0) + (0.12 if ft >= 1 else 0.0)
+	var epic := 0.06 + 0.03 * (sector - 1.0) + (0.03 if ft >= 1 else 0.0)
+	if minR >= 2: epic = 1.0
+	if minR >= 1 or ft >= 3: rare = 1.0 - epic
+	return {"rare": roundi(rare * 100), "epic": roundi(epic * 100)}
+
 func rollRarity(minR, s, p = null) -> int:
 	var ft = favourTier(p) if jt(p) else 0
 	var x = rnd(); var sv = float(or_(s, 1))

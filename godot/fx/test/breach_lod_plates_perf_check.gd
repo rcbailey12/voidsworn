@@ -551,6 +551,19 @@ func _test_plate_state_parity() -> void:
 	_ok(w2_base == w_base and p2.size.x > w2_base,
 		"ship_plate.present_live() resizes immediately when disabled and odds change")
 
+	# Both presenters preserve optional fields, even when zeroes become absent.
+	for status in [{"urgent": Plate.MARKED, "pd": 2, "sync": 12}, {"urgent": 0, "pd": 0, "sync": 0}, {}]:
+		for key in ["urgent", "pd", "sync"]:
+			if status.has(key):
+				data[key] = status[key]
+				base[key] = status[key]
+			else:
+				data.erase(key)
+				base.erase(key)
+		p1.present(data, false, 120.0, 1.0)
+		p2.present_live(base, false, true, false, false, 40.0, 0.65, 78, false, 120.0, 1.0)
+		_ok(p1.state == p2.state and p1.size == p2.size, "Compact status parity %s" % str(status))
+
 	# Mutate every remaining scalar + base sections/generator_lost and compare against fresh present().
 	var broken_secs := _make_sections(true, 0.45)
 	base["sections"] = broken_secs
@@ -614,7 +627,7 @@ func _test_plate_state_parity() -> void:
 	p2.queue_free()
 
 
-# Genuine inline copy of main's pre-PR ShipPlateLayer placement algorithm (reference oracle for Opus Nit 1).
+# Independent placement reference. Issue 4155 makes all visible hulls hard exclusions.
 func _ref_place_main(ref_plates: Dictionary, blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2()) -> int:
 	var gap := maxf(3.0, 5.0 * k)
 	var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
@@ -640,13 +653,7 @@ func _ref_place_main(ref_plates: Dictionary, blockers: Array, viewport_size: Vec
 			hulls.append((ref_plates[id] as Plate).avoid)
 	for id in order:
 		var p: Plate = ref_plates[id]
-		var rect := Rect2()
-		if not p.full and hulls.size() > 1:
-			rect = _ref_nearby_main(p, area, taken + hulls, gap)
-		if not rect.has_area() and p.avoid.has_area():
-			rect = _ref_nearby_main(p, area, taken + [p.avoid], gap)
-		if not rect.has_area():
-			rect = _ref_nearby_main(p, area, taken, gap)
+		var rect := _ref_nearby_main(p, area, taken + hulls, gap)
 		if rect.has_area():
 			p.position = rect.position
 			p.show()
@@ -708,9 +715,10 @@ func _plate_redraw_sum(layer: PlateLayer) -> int:
 
 
 func _test_plate_layer_20_ships() -> void:
-	# 4a. Randomized multi-ship scenes compared against main's pre-PR placement oracle.
+	# 4a. Randomized multi-ship scenes compared against the all-hull clearance oracle.
 	var rand_mismatches := 0
 	var rand_hidden_seen := 0
+	var hull_overlaps := 0
 	var configs := [
 		{"seed": 41101, "ships": 20, "vs": Vector2(1920.0, 1080.0), "k": 1.0, "tight": false},
 		{"seed": 41102, "ships": 24, "vs": Vector2(1600.0, 900.0), "k": 0.85, "tight": false},
@@ -785,12 +793,17 @@ func _test_plate_layer_20_ships() -> void:
 			var sid := "r%02d" % i
 			var pl: Plate = test_layer.plates[sid]
 			var pr: Plate = ref_plates[sid]
+			if pl.visible:
+				for other: Plate in ref_plates.values():
+					if other.avoid.has_area() and pl.get_rect().grow(4.0 * r_k).intersects(other.avoid):
+						hull_overlaps += 1
 			if pl.visible != pr.visible or pl.full != pr.full or pl.size != pr.size or (pl.visible and pl.position != pr.position):
 				rand_mismatches += 1
 		test_layer.queue_free()
 		ref_host.queue_free()
+	_ok(hull_overlaps == 0, "Randomized plates clear every hull by four design pixels (%d overlaps)" % hull_overlaps)
 	_ok(rand_mismatches == 0 and rand_hidden_seen > 0,
-		"5 randomized multi-ship scenes match pre-PR main placement oracle pixel-identically (mismatches=%d hidden_tested=%d)" % [
+		"5 randomized multi-ship scenes match all-hull clearance oracle pixel-identically (mismatches=%d hidden_tested=%d)" % [
 			rand_mismatches, rand_hidden_seen])
 
 	# 4b. Real HUD.label_blockers() reuse + 20-ship structured scene + deterministic stationary/dynamic checks.
@@ -894,7 +907,7 @@ func _test_plate_layer_20_ships() -> void:
 		if pl.visible != pr.visible or pl.full != pr.full or pl.size != pr.size or (pl.visible and pl.position != pr.position):
 			exact_match = false
 			break
-	_ok(exact_match, "20-ship set_ship_live + place() matches pre-PR main oracle pixel-identically with 0 overlaps")
+	_ok(exact_match, "20-ship set_ship_live + place() matches all-hull clearance oracle pixel-identically with 0 overlaps")
 	ref_host_20.queue_free()
 
 	# Stationary 200-frame full-path check (includes hud.label_blockers()) + informational timing.

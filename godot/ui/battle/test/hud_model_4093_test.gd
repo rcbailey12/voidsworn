@@ -56,6 +56,7 @@ func _run() -> void:
 		return
 	_purity()
 	_blocks()
+	_faction_tips()
 	_hunter_live()
 	_forecast()
 	print("hud model 4093: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
@@ -106,6 +107,24 @@ func _has_static(script: GDScript, fn: String) -> bool:
 
 
 # ---------------------------------------------------------------- 2. what each block shows
+
+func _faction_tips() -> void:
+	var saved = R.B
+	var hub := {"side": "enemy", "anchor": true, "fac": "meridian"}
+	var escort := {"side": "enemy", "fac": "meridian"}
+	R.B = {"syncMark": {}, "units": [hub, escort], "legion": {"enemy": {"used": 0, "max": 1}}}
+	check(HudModel.faction_tip(escort, R) == "Break sync by destroying their hub", "Meridian advice with a live hub")
+	hub.dead = true
+	check(HudModel.faction_tip(escort, R).is_empty(), "no stale sync advice after hub loss")
+	var ship := {"side": "enemy", "fac": "eclipse", "t": {"reanimate": true}}
+	check(HudModel.faction_tip(ship, R) == "If destroyed, may return next round", "eligible Eclipse ship")
+	ship.flagship = true
+	check(HudModel.faction_tip(ship, R) == "Flagships stay down", "Eclipse flagship cannot rise")
+	ship.flagship = false
+	R.B.legion.enemy.used = 1
+	check(HudModel.faction_tip(ship, R).is_empty(), "no revival forecast when the reserve is spent")
+	R.B = saved
+
 
 func _blocks() -> void:
 	api.new_battle_scenario("s1", 4093)
@@ -223,6 +242,21 @@ func _blocks() -> void:
 	frozen = var_to_str(aim)
 	var card_t: Dictionary = HudModel.target_info(R, TBL, aim)
 	check(var_to_str(aim) == frozen, "target_info writes to no input")
+	for i in guns:
+		var item: Dictionary = volley[i]
+		var trace: Dictionary = item.damage_trace
+		var total := int(trace.base)
+		for delta in trace.amounts.values(): total += int(delta)
+		check(trace.amounts.size() <= 2 and total == roundi(item.dmgMult), "gun %d reconciles before absorption" % i)
+	var example := {"dmgMult": 24, "damage_trace": {"base": 16, "amounts": {"rear": 4, "skill": 4}}}
+	check(HudModel.damage_equation(example) == "DMG 24 = 16 +4 rear +4 skill", "two damage contributors")
+	example.dmgMult = 25
+	check(HudModel.damage_equation(example).is_empty(), "omit mismatched trace")
+	check(HudModel.shield_status({"shp": 0, "regenLock": 1}) == "NO RECHARGE", "ion lock at zero pool")
+	check(HudModel.shield_status({"shp": 0, "regenLock": 1, "st": {"shieldOff": 999}}) == "GEN LOST", "lost generator outranks lock")
+	check(HudModel.shield_status({"shp": 0}) == "", "depletion alone is not a lock")
+	var sections := HudModel.section_names({"weapons": [{"arc": "T"}], "shMax": 0})
+	check(sections.prow == "Prow" and sections.mid == "Midship" and sections.eng.contains("turns"), "only fitted section systems")
 	var es := 0.0
 	var eh := 0.0
 	var best := -1

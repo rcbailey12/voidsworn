@@ -325,7 +325,7 @@ func _run() -> void:
 		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "cls": str(e0_v["cls"]), "code": "C13s_23", "hunter": false,
 		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "sh": e0_v["sh"], "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
 		"arm": int(round(float(e0_ru["armor"]) * 100.0)), "ev": int(e0_ru["ev"]), "sections": e0_secs,
-		"damage_summary": "ENG BROKEN",
+		"damage_summary": "ENG BROKEN", "defenses": "Armor 20% -> 11%, evasion 4",
 		"called": {"sec": "", "aim": aim_cost, "crit": crit_bonus, "secs": [
 			{"id": "prow", "name": "Weapons", "ok": true},
 			{"id": "mid", "name": "Midship", "ok": true},
@@ -420,11 +420,11 @@ func _run() -> void:
 			var sr_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
 			if sr_item.position.x < doll_hull_r.position.x - 1.0 or sr_item.end.x > doll_hull_r.end.x + 1.0:
 				section_overhang = true
-	# Issue 4030: armour and evasion moved to the header's hover tip (every hit chance and damage figure counts them).
-	var head_tip := str(h.target_card._header_tip())
+	# The live defense figures are on the hull meter.
+	var hull_tip := str(h.target_card._meter_tip("hull", 40, 80))
 	check(labels_seen.has("HULL") and labels_seen.has("SH") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
-		and head_tip.contains("Armour ") and head_tip.contains("evasion "),
-		"Pinned card labels HULL and SH; armour and evasion live in the header tip")
+		and hull_tip.contains("Armor 20% -> 11%, evasion 4"),
+		"Pinned card labels HULL and SH; armour and evasion live in the hull tip")
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
 	check(doll_hull_r.has_area() and not section_overhang,
@@ -1034,6 +1034,10 @@ func _verify_live_battle_close_and_fire() -> void:
 	await _wait_battle_idle(b, 5000)
 
 	b._retire()
+	# The last pointer refresh can start a threat read. Drain the worker and
+	# let its process_frame continuation observe retirement before freeing.
+	b._api_join()
+	await process_frame
 	await process_frame
 	b.free()
 	await process_frame

@@ -6,7 +6,7 @@ const ACTION_IDS := ["select", "target", "fired", "close"]
 const CARDS := [
 	["c_map", "The sector map", "Press a route's number to pick it, then Enter to jump. Point at a route or a stop to see the way on."],
 	["c_clock", "The Hunter clock", "Each win ticks the Hunter clock. A hollow diamond marks where he meets you on the way you point at."],
-	["c_reward", "Rewards", "Winning pays credits and can offer protocols or refit modules. Choose one wreck for scrap or a refit. Hullbreakers can tow small hulls. A protocol reroll costs credits."],
+	["c_reward", "Rewards", "Winning pays credits and can offer protocols or refit modules. Choose one wreck for scrap or a refit."],
 	["c_shipyard", "Repair and refit", "Spend credits here to repair hull damage, upgrade ships or buy new ones. Use Refits to swap modules between ships or move them to and from the hold."],
 	["c_loss", "The next run", "The run is over, and that is expected. Losing teaches your faction: renown, core progress, and what your admiral learned all carry into the next run. Your ships and credits do not."],
 ]
@@ -21,7 +21,7 @@ static func cards_for(chorus: bool) -> Array:
 	var cards := []
 	for card in CARDS:
 		match card[0]:
-			"c_reward": cards.append([card[0], "Rewards", "Victories yield biomass, protocols and refits. Choose a wreck for biomass or a refit. Spend biomass to reroll protocols."])
+			"c_reward": cards.append([card[0], "Rewards", "Victories yield biomass, protocols and refits. Choose a wreck for biomass or a refit."])
 			"c_shipyard": cards.append([card[0], "Growth Cradle", "Spend biomass on carapace regrowth, upgrades and new bio-ships. Use Refits to move grafts between bio-ships and the hold."])
 			"c_loss": cards.append([card[0], card[1], "Renown, core progress and your admiral's lessons carry over. Your bio-ships and biomass do not."])
 			_: cards.append(card)
@@ -100,6 +100,7 @@ func open_screen(key: String, ids: Array) -> void:
 		if try_show(str(id)): return
 
 func try_show(id: String, clock_pair := false) -> bool:
+	if id == "c_clock" and (C == null or C.RUN == null or int(C.RUN.get("stats", {}).get("battles", 0)) < 1): return false
 	if disabled or is_off() or current != "" or (shown_on_screen and not clock_pair): return false
 	if _read_opts()["tips"].has(id): return false
 	for t in cards_for(C != null and C._is_chorus()):
