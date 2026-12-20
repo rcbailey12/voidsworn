@@ -173,6 +173,33 @@ static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := V
 	return {"p": points[best], "n": normals[best]} if best >= 0 else {}
 
 
+# Issue 4171: the samples facing `outward` within `radius` of `centre`, in their stored order. A beam that crawls over one
+# patch looked through every sample of the hull for each of its beats; now it finds the patch once and every beat picks
+# from that. Picking from a patch that holds the whole reach of a beat gives the same plate as the full search.
+static func _plate_patch(hull: HULL, centre: Vector3, outward: Vector3, radius: float) -> PackedInt32Array:
+	var points: PackedVector3Array = hull.sp
+	var normals: PackedVector3Array = hull.sn
+	var patch := PackedInt32Array()
+	var reach := radius * radius
+	for i in points.size():
+		if points[i].distance_squared_to(centre) <= reach and (outward == Vector3.ZERO or normals[i].dot(outward) > 0.0):
+			patch.append(i)
+	return patch
+
+
+static func _patch_sample(hull: HULL, patch: PackedInt32Array, hint: Vector3, skip := Vector3.INF) -> Dictionary:
+	var points: PackedVector3Array = hull.sp
+	var best := -1
+	var distance := INF
+	for i in patch:
+		var d := points[i].distance_squared_to(hint)
+		if d >= distance or points[i].distance_squared_to(skip) < 0.0025:
+			continue
+		best = i
+		distance = d
+	return {"p": points[best], "n": hull.sn[best]} if best >= 0 else {}
+
+
 # Comparison switches are fixed for the process, including the launch timing used by both shot and flight.
 static var _old_launch := OS.get_environment("VS_1379_LAUNCH") == "old"
 static var _old_casing := OS.get_environment("VS_1379_OLD") == "1"
@@ -1843,10 +1870,14 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 	var director = fx.get("director")
 	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
 	var can_batch_pos: bool = director != null and (director.batch_gas(p) or batch_fg)
-	fx.later(T, func l_burst() -> void:
+	var is_flash: bool = kind == "flash" and strength >= fx.FLASH_I
+	# issue 4171: a flash is booked and drawn on its own frame; cooling and venting gas can wait for a quiet one
+	var queue: Callable = fx.later if is_flash else fx.later_soft
+	queue.call(T, func l_burst() -> void:
 		var power := strength
 		var duration := life
-		var is_flash: bool = kind == "flash" and strength >= fx.FLASH_I
+		if not is_flash and fx.now >= T + life:
+			return
 		# Book the drawn envelope with bloom, at the camera the player has when the burst appears.
 		var refused := false
 		if is_flash:
@@ -1893,7 +1924,7 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 		mat.set_shader_parameter("spin", seed * TAU)
 		mat.set_shader_parameter("min_pixels", px)
 		var gen := int(node.get_meta("pic_gen")) if node.has_meta("pic_gen") else 0
-		fx.later(fx.now + duration + 0.1, fx.free_picture.bind(weakref(node), gen))
+		fx.later_soft(fx.now + duration + 0.1, fx.free_picture.bind(weakref(node), gen))
 	)
 
 
@@ -1942,7 +1973,11 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and (director.batch_gas(p) or batch_fg)
 	fx.record_spawn(src, p, true)
 	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis) + size * 0.42 * directional
-	fx.later(T, func l_wgas() -> void:
+	# issue 4171: a flash piece lands on its frame; plain gas can wait for a quiet one
+	var queue: Callable = fx.later if flash >= 0.0 else fx.later_soft
+	queue.call(T, func l_wgas() -> void:
+		if flash < 0.0 and fx.now >= T + life:
+			return
 		var batch = _flip_batch(fx, kind) if batched else null
 		if batch != null:
 			batch.emit(p + axis * size * 0.42 * directional, T, life, size * fx.unit, px, strength, directional, axis,
@@ -1971,7 +2006,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if not beam.is_empty():
 			beam["pictures"].append({"mi": mi, "gen": gen, "offset": axial, "tip_lift": tip_lift, "end": T + life})
-		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
+		fx.later_soft(T + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	)
 
 
@@ -5263,6 +5298,11 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 	var ln: Vector3 = tg.get("ln", (frame.basis.transposed() * n).normalized())
 	var local_run := (frame.basis.inverse() * run).normalized()
 	var last := tg
+	# Every beat lands within 0.65 of `reach` of the first contact and takes a plate within `reach` of itself.
+	var patch := PackedInt32Array()
+	var patched: bool = lk != "needle" and lossless_perf3() and _surface_hull_present(Tg)
+	if patched:
+		patch = _plate_patch(Tg.hull, lp, ln, reach * 1.7)
 	for j in steps:
 		var u := float(j) / float(steps - 1)
 		var at := T + u * dur
@@ -5274,7 +5314,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 			if lk == "needle":
 				hit = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint)
 			else:
-				hit = _plate_sample(Tg.hull, hint, ln) if lossless_perf3() else Tg.hull.ray(outside, -ln)
+				hit = _patch_sample(Tg.hull, patch, hint) if patched else Tg.hull.ray(outside, -ln)
 			if not hit.is_empty() and (hit.p as Vector3).distance_to(hint) < reach:
 				site = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
 		elif not tg.has("surface_frame"):
@@ -5361,6 +5401,9 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 	var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
 	var lp: Vector3 = tg.get("lp", tg["p"])
 	var ln: Vector3 = tg.get("ln", tg["n"])
+	# Every thread aims within `reach` of the contact and takes a plate within `reach` of its aim.
+	var patched: bool = lossless_perf3() and _surface_hull_present(Tg)
+	var patch := _plate_patch(Tg.hull, lp, ln, reach * 2.05) if patched else PackedInt32Array()
 	for j in 2 + (1 if fx.rng.randf() < 0.5 else 0):
 		var tang: Vector3 = fx.rdir().slide(ln).normalized()
 		if tang.is_zero_approx():
@@ -5368,7 +5411,7 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 		var q: Vector3 = lp + tang * reach * fx.rng.randf_range(0.5, 1.0)
 		var tip := {"p": q, "n": ln}
 		if _surface_hull_present(Tg):
-			var hit: Dictionary = _plate_sample(Tg.hull, q, ln, lp) if lossless_perf3() else Tg.hull.ray(q + ln * Tg.hull.W, -ln)
+			var hit: Dictionary = _patch_sample(Tg.hull, patch, q, lp) if patched else Tg.hull.ray(q + ln * Tg.hull.W, -ln)
 			if (not hit.is_empty() and (hit.p as Vector3).distance_to(q) < reach
 					and (hit.p as Vector3).distance_to(lp) >= 0.05):
 				tip = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
@@ -6031,7 +6074,7 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 	mi.set_meta("w2_sheath_diameter", rad)
 	mi.set_meta("w2_muzzle_r", muzzle_r)
 	var beams: Array = fx.dstate.get_or_add("w2_beams", [])
-	beams.append({"mi": mi, "from": from, "pose": beam, "contact": beam["contact"], "rad": rad,
+	beams.append({"mi": mi, "from": from, "sent_len": length, "pose": beam, "contact": beam["contact"], "rad": rad,
 		"sheath_diameter": rad, "muzzle_r": muzzle_r, "t1": t + life + 0.05})
 
 
@@ -6057,7 +6100,9 @@ static func _update_w2_beams(fx) -> void:
 		var rad: float = entry["rad"]
 		entry["from"] = pose["from"]
 		mi.global_transform = Transform3D(_w2_basis(pose["dir"]).scaled_local(Vector3(length, rad, rad)), pose["from"])
-		mi.material_override.set_shader_parameter("beam_len", length)
+		if length != float(entry["sent_len"]):
+			entry["sent_len"] = length
+			mi.material_override.set_shader_parameter("beam_len", length)
 		keep.append(entry)
 	fx.dstate["w2_beams"] = keep
 
@@ -6074,7 +6119,9 @@ static func spawn_w2_muzzle_petals(fx, p: Vector3, dir: Vector3, t: float, col: 
 		return
 	var seed_val := float(posmod(hash(Vector4(p.x, p.y, p.z, t)), 4096)) / 4096.0
 	var offset := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(dir)
-	fx.later(t, func l_w2_petals() -> void:
+	fx.later_soft(t, func l_w2_petals() -> void:
+		if fx.now >= t + life:
+			return
 		var pool: Array = fx.dstate.get_or_add("w2_petal_pool", [])
 		var mi: MeshInstance3D = null
 		while not pool.is_empty():

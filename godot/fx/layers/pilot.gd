@@ -1868,7 +1868,11 @@ static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
 	return part
 
 
+# The split takes whatever scrap is ready. In a played battle it never waits for the worker (issue 4171: the join held the
+# main thread for up to 150 ms, and a paint that had not started loaded its meshes there for 66 ms). What is not ready is
+# replaced by the first painted piece, else by the spare this hull was given when it loaded.
 static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
+	var live: bool = fx != null and not fx.manual
 	var prep: Dictionary = source.get_meta("pilot_scrap_paint") if source.has_meta("pilot_scrap_paint") else {"rows": {}, "first": {}}
 	if fx != null and fx.closed:
 		if source.has_meta("pilot_scrap_paint"):
@@ -1876,17 +1880,24 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 	elif prep.has("worker_tid"):
 		var tid := int(prep["worker_tid"])
 		var joined := false
-		if fx != null:
-			joined = fx.join_scrap_task(tid, Time.get_ticks_msec() + (500 if fx.manual else 150))
+		if fx != null and fx.manual:
+			joined = fx.join_scrap_task(tid, Time.get_ticks_msec() + 500)
 		elif WorkerThreadPool.is_task_completed(tid):
-			joined = WorkerThreadPool.wait_for_task_completion(tid) == OK
+			# a finished task: this only hands its id back, it never waits
+			if fx != null:
+				fx.finish_scrap_task(tid)
+				joined = true
+			else:
+				joined = WorkerThreadPool.wait_for_task_completion(tid) == OK
 		if joined:
 			prep.erase("worker_tid")
-			_finalize_scrap_results(fx, source, prep, -1)
+			_finish_late_scrap(fx, source, prep)
 		else:
 			cancel_scrap(fx, source)
 	elif prep.has("worker"):
-		_finalize_scrap_results(fx, source, prep, -1)
+		_finish_late_scrap(fx, source, prep)
+	elif live:
+		prep.erase("load_idx")   # the paint never started: no loading and no painting on the split frame
 	elif prep.has("load_idx") and not key.is_empty() and (prep["rows"] as Dictionary).size() < specs.size():
 		var work := _build_scrap_work(fx, source, key, specs, prep)
 		_run_scrap_worker(work)
@@ -1898,6 +1909,8 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 	if not prep.has("first"):
 		prep["first"] = {}
 	if source.has_meta("pilot_scrap_paint"): source.remove_meta("pilot_scrap_paint")
+	if live and not fx.closed and (prep["first"] as Dictionary).is_empty():
+		prep["first"] = spare_scrap(fx, source, key)
 	var rows: Dictionary = prep["rows"]
 	var failed := 0
 	for row: Dictionary in rows.values():
@@ -1910,6 +1923,51 @@ static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
 			fx.notes.append(detail)
 		push_warning(detail)
 	return prep
+
+
+# Painted pieces the worker finished but the frames before the split had no time to make. A played battle makes as many as
+# the frame's shared budget allows, at least one, and the rest use the first.
+static func _finish_late_scrap(fx, source, prep: Dictionary) -> void:
+	if fx == null or not fx.paced():
+		_finalize_scrap_results(fx, source, prep, -1)
+		return
+	var t0 := Time.get_ticks_usec()
+	if not _finalize_scrap_results(fx, source, prep, t0 + maxi(fx.work_left(), 0)):
+		cancel_scrap(fx, source)
+	fx.work_done(Time.get_ticks_usec() - t0)
+
+
+static func _spare_key(source, key: String) -> String:
+	return "%s|%s|%s" % [key, source.hull.code, source.faction]
+
+
+static func spare_scrap(fx, source, key: String) -> Dictionary:
+	var stock: Dictionary = fx.dstate.get("pilot_spare_scrap", {})
+	return stock.get(_spare_key(source, key), {})
+
+
+# One step of getting a hull's scrap ready before the fight: the next scrap mesh its death throws, then one piece painted
+# from its own plating, shared by every ship of that hull. Returns true when nothing is left to do.
+static func warm_scrap(fx, source) -> bool:
+	var key := death_key(source)
+	if key.is_empty() or source.hull == null or source.hull.tm == null:
+		return true
+	var specs := _scrap_specs(key)
+	var plate := {}
+	for spec: Dictionary in specs:
+		if not _scrap_meshes.has(spec["path"]):
+			_baked_scrap(spec["path"])
+			return false
+		if plate.is_empty() and not bool(spec["rib"]):
+			plate = spec
+	var stock: Dictionary = fx.dstate.get_or_add("pilot_spare_scrap", {})
+	var row := _spare_key(source, key)
+	if plate.is_empty() or stock.has(row):
+		return true
+	var prep := {"rows": {}, "first": {}, "interior_source": _interior_source(source)}
+	stock[row] = _scrap_data(fx, _baked_scrap(plate["path"]), source, plate, float(event(key).get("card_length", 1.0)),
+		prep, Time.get_ticks_usec() + (1 << 40))
+	return true
 
 
 # An empty cut can release one prepared, painted physical shard immediately.

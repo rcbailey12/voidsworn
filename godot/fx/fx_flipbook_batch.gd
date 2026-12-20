@@ -4,7 +4,7 @@ extends RefCounted
 #
 # A plain weapon gas flipbook (fx_weapons.gd _weapon_gas, the "wgas|<kind>" pictures) is a pooled MeshInstance3D with
 # its own ShaderMaterial, one draw call each. Away from the key shot (fx_director.gd batch_gas) and with no flash booked,
-# it is instead one instance in a fixed ring of a MultiMesh for its kind, drawn with the same weapon flipbook shader
+# it is instead one instance of a MultiMesh for its kind, drawn with the same weapon flipbook shader
 # (fx_weapons._weapon_shader: same atlas, flow, thickness and soft edge), so the background's flipbooks of one kind are
 # one draw call. The key shot and every booked flash piece keep their own pictures exactly as before, and so does a
 # bench-only routed bake (fx_death.route_material). Per instance (the node sits at the origin, so MODEL_MATRIX is the
@@ -24,16 +24,122 @@ const DECLS := ["uniform float born = 0.0;", "uniform float lifetime = 0.4;", "u
 	"uniform float opacity = 1.0;", "uniform float aspect = 1.0;", "uniform float spin = 0.0;"]
 const ANCHOR := "varying float elapsed;"
 
+const GRACE := 0.1   # a finished flipbook keeps its slot this long (a picture went back to its pool 0.1 s after its life)
+
 var ok := false
 var kind := ""
 var cap := 0
-var head := 0
 var mm: MultiMesh
 var node: MultiMeshInstance3D
-var emitted := 0
-var _ends := PackedFloat64Array()   # effect time each slot's flipbook ends (live counts)
-var _held := 0                      # slots not parked; the node hides at 0, so an idle kind costs no draw call
-var _next_expire := INF             # earliest end time across held slots for O(1) idle flush
+var slots: Slots
+var emitted: int:
+	get: return slots.emitted if slots != null else 0
+
+
+# Issue 4171: the living instances of one MultiMesh, packed into its first slots in the order they were born. Only those
+# are drawn (visible_instance_count), so a batch sized for a full salvo costs the GPU and the CPU what is alive, not its
+# capacity. An ending flipbook closes the gap and the rest keep their order: these are blended cards, and one that
+# changed places with another would jump in front of or behind it mid-life.
+class Slots extends RefCounted:
+	const FLOATS := 20   # a MultiMesh row as RenderingServer.multimesh_set_buffer takes it: transform 12, colour 4, custom 4
+	var mm: MultiMesh
+	var node: MultiMeshInstance3D
+	var cap := 0
+	var count := 0
+	var emitted := 0
+	var rows := PackedFloat32Array()      # count * FLOATS, the same values the MultiMesh holds
+	var ends := PackedFloat64Array()      # effect time each flipbook ends
+	var next_end := INF
+	var reload := false                   # the rows moved: the next flush sends them in one call
+
+	func _init(batch: MultiMesh, holder: MultiMeshInstance3D) -> void:
+		mm = batch
+		node = holder
+		cap = batch.instance_count
+		# One write through the per-instance setters first: the renderer then keeps its own copy, so a later emit after a
+		# whole-buffer upload never reads back from the GPU.
+		mm.set_instance_transform(0, Transform3D(Basis(), Vector3.ZERO))
+		mm.set_instance_color(0, Color(0, 0, 0, 0))
+		mm.set_instance_custom_data(0, Color(1e9, 0.0, 0.0, 0.0))
+		mm.visible_instance_count = 0
+		node.visible = false
+
+	func emit(xf: Transform3D, look: Color, clock: Color, end_t: float) -> void:
+		if count >= cap:
+			# full: the oldest gives way, as the ring this replaced did
+			rows = rows.slice(FLOATS)
+			ends = ends.slice(1)
+			count -= 1
+			reload = true
+		var b := xf.basis
+		var o := xf.origin
+		rows.append_array(PackedFloat32Array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
+			look.r, look.g, look.b, look.a, clock.r, clock.g, clock.b, clock.a]))
+		ends.append(end_t)
+		next_end = minf(next_end, end_t)
+		if not reload:
+			mm.set_instance_transform(count, xf)
+			mm.set_instance_color(count, look)
+			mm.set_instance_custom_data(count, clock)
+			mm.visible_instance_count = count + 1
+		count += 1
+		emitted += 1
+		node.visible = true
+
+	func flush(now: float, grace: float) -> void:
+		if count == 0 or not is_instance_valid(node):
+			return
+		if now > next_end + grace:
+			_drop_ended(now - grace)
+		if reload:
+			_send()
+
+	# Close up over the flipbooks that ended. The usual case, the oldest few ending together, is a single slice.
+	func _drop_ended(before: float) -> void:
+		var kept := PackedFloat32Array()
+		var kept_ends := PackedFloat64Array()
+		next_end = INF
+		var i := 0
+		while i < count:
+			if ends[i] < before:
+				i += 1
+				continue
+			var from := i
+			while i < count and ends[i] >= before:
+				next_end = minf(next_end, ends[i])
+				i += 1
+			kept.append_array(rows.slice(from * FLOATS, i * FLOATS))
+			kept_ends.append_array(ends.slice(from, i))
+		rows = kept
+		ends = kept_ends
+		count = ends.size()
+		reload = true
+
+	func _send() -> void:
+		reload = false
+		if count > 0:
+			var all := rows.duplicate()
+			all.resize(cap * FLOATS)
+			mm.buffer = all
+		mm.visible_instance_count = count
+		node.visible = count > 0
+
+	func clear() -> void:
+		rows.clear()
+		ends.clear()
+		count = 0
+		next_end = INF
+		reload = false
+		if is_instance_valid(node):
+			mm.visible_instance_count = 0
+			node.visible = false
+
+	func live(now: float) -> int:
+		var n := 0
+		for end_t in ends:
+			if now <= end_t:
+				n += 1
+		return n
 
 
 # material: the kind's picture material (fx_weapons._weapon_gas_material or _weapon_burst_material),
@@ -56,11 +162,6 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 	mm.mesh = fx.pictures().quad
 	mm.instance_count = cap
 	mm.custom_aabb = BIG
-	for i in cap:
-		_park(i)
-	_ends.resize(cap)
-	_ends.fill(-1.0)
-	_next_expire = INF
 	batch_mat.shader = shader
 	if set_gas_defaults:
 		batch_mat.set_shader_parameter("plasma", 1.0)
@@ -72,7 +173,7 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.extra_cull_margin = 16384.0
-	node.visible = false
+	slots = Slots.new(mm, node)
 	fx.add_child(node)
 	if fx.has_method("keep_stage_child"):
 		fx.keep_stage_child(node)
@@ -125,74 +226,30 @@ varying flat vec3 f_tint;
 	return INST.make(src, "weapon flipbook", DECLS, ANCHOR, block, prologue, loud)
 
 
-# A dead slot: no size, born never, no life.
-func _park(i: int) -> void:
-	mm.set_instance_transform(i, Transform3D(Basis(), Vector3.ZERO))
-	mm.set_instance_color(i, Color(0, 0, 0, 0))
-	mm.set_instance_custom_data(i, Color(1e9, 0.0, 0.0, 0.0))
-
-
 # One plain weapon gas or burst flipbook, with the values _weapon_gas / _burst sets on its picture. at: the centre (world).
 func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, intensity: float, directional: float,
 		axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float, aspect := 1.0) -> void:
 	if not is_instance_valid(node):
 		return
-	var i := head
-	head = (head + 1) % cap
-	emitted += 1
-	if _ends[i] < 0.0:
-		_held += 1
-	node.visible = true
 	var dir_aspect := maxf(aspect, 1.0) if directional >= 1.0 and aspect > 1.0 else directional
-	mm.set_instance_transform(i, Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at))
-	mm.set_instance_color(i, Color(intensity, dir_aspect, opacity, spin))
-	mm.set_instance_custom_data(i, Color(born, life, extent, min_px))
-	var end_t := born + life
-	_ends[i] = end_t
-	if end_t < _next_expire:
-		_next_expire = end_t
+	slots.emit(Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at),
+		Color(intensity, dir_aspect, opacity, spin), Color(born, life, extent, min_px), born + life)
 
 
-# Once a frame: slots whose flipbook has ended are parked (a picture went back to its pool 0.1 s after its life).
+# Once a frame: close up over the flipbooks that have ended.
 func flush(now: float) -> void:
-	if _held <= 0 or not is_instance_valid(node):
-		return
-	if now <= _next_expire + 0.1:
-		return
-	var next_t := INF
-	for i in cap:
-		var end_t := _ends[i]
-		if end_t < 0.0:
-			continue
-		if now > end_t + 0.1:
-			_park(i)
-			_ends[i] = -1.0
-			_held -= 1
-		elif end_t < next_t:
-			next_t = end_t
-	_next_expire = next_t
-	if _held <= 0 and node.visible:
-		node.visible = false
+	if slots != null:
+		slots.flush(now, GRACE)
 
 
-# A kept stage's next battle: every slot parked at once.
+# A kept stage's next battle: nothing left alive.
 func clear() -> void:
-	for i in cap:
-		_park(i)
-		_ends[i] = -1.0
-	head = 0
-	_held = 0
-	_next_expire = INF
-	if is_instance_valid(node):
-		node.visible = false
+	if slots != null:
+		slots.clear()
 
 
 func live(now: float) -> int:
-	var n := 0
-	for i in cap:
-		if _ends[i] >= 0.0 and now <= _ends[i]:
-			n += 1
-	return n
+	return slots.live(now) if slots != null else 0
 
 
 # Issue 4109 (Wave 6A): GPU-instanced MultiMesh batch for non-conformal, unattached Stage 2 combat VFX billboards
@@ -216,16 +273,16 @@ class CombatBatch extends RefCounted:
 	]
 	const COMBAT_ANCHOR := "varying float elapsed;"
 
+	const COMBAT_GRACE := 0.05
+
 	var ok := false
 	var kind := ""
 	var cap := 0
-	var head := 0
 	var mm: MultiMesh
 	var node: MultiMeshInstance3D
-	var emitted := 0
-	var _ends := PackedFloat64Array()
-	var _held := 0
-	var _next_expire := INF
+	var slots: Slots
+	var emitted: int:
+		get: return slots.emitted if slots != null else 0
 
 	static func batched_code(src: String, blend_mode: String, loud := true) -> String:
 		var block := """// Issue 4109: one combat VFX flipbook per MultiMesh instance (fx/fx_flipbook_batch.gd)
@@ -287,11 +344,6 @@ varying flat vec3 f_tint;
 		mm.mesh = fx.pictures().quad
 		mm.instance_count = cap
 		mm.custom_aabb = BIG
-		for i in cap:
-			_park(i)
-		_ends.resize(cap)
-		_ends.fill(-1.0)
-		_next_expire = INF
 		batch_mat.shader = shader
 		batch_mat.set_shader_parameter("surface_mode", 0.0)
 		batch_mat.set_shader_parameter("dome_curve", Vector2.ZERO)
@@ -303,68 +355,26 @@ varying flat vec3 f_tint;
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		node.extra_cull_margin = 16384.0
-		node.visible = false
+		slots = Slots.new(mm, node)
 		fx.add_child(node)
 		if fx.has_method("keep_stage_child"):
 			fx.keep_stage_child(node)
 		ok = true
 
-	func _park(i: int) -> void:
-		mm.set_instance_transform(i, Transform3D(Basis(), Vector3.ZERO))
-		mm.set_instance_color(i, Color(0, 0, 0, 0))
-		mm.set_instance_custom_data(i, Color(1e9, 0.0, 0.0, 0.0))
-
 	func emit(at: Vector3, born: float, life: float, extent: float, min_px: float, intensity: float,
 			axis: Vector3, velocity: Vector3, tint: Color, opacity: float, spin: float, soft_flash: float) -> void:
 		if not is_instance_valid(node):
 			return
-		var i := head
-		head = (head + 1) % cap
-		emitted += 1
-		if _ends[i] < 0.0:
-			_held += 1
-		node.visible = true
-		mm.set_instance_transform(i, Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at))
-		mm.set_instance_color(i, Color(intensity, opacity, spin, soft_flash))
-		mm.set_instance_custom_data(i, Color(born, life, extent, min_px))
-		var end_t := born + life
-		_ends[i] = end_t
-		if end_t < _next_expire:
-			_next_expire = end_t
+		slots.emit(Transform3D(Basis(velocity, axis, Vector3(tint.r, tint.g, tint.b)), at),
+			Color(intensity, opacity, spin, soft_flash), Color(born, life, extent, min_px), born + life)
 
 	func flush(now: float) -> void:
-		if _held <= 0 or not is_instance_valid(node):
-			return
-		if now <= _next_expire + 0.05:
-			return
-		var next_t := INF
-		for i in cap:
-			var end_t := _ends[i]
-			if end_t < 0.0:
-				continue
-			if now > end_t + 0.05:
-				_park(i)
-				_ends[i] = -1.0
-				_held -= 1
-			elif end_t < next_t:
-				next_t = end_t
-		_next_expire = next_t
-		if _held <= 0 and node.visible:
-			node.visible = false
+		if slots != null:
+			slots.flush(now, COMBAT_GRACE)
 
 	func clear() -> void:
-		for i in cap:
-			_park(i)
-			_ends[i] = -1.0
-		head = 0
-		_held = 0
-		_next_expire = INF
-		if is_instance_valid(node):
-			node.visible = false
+		if slots != null:
+			slots.clear()
 
 	func live(now: float) -> int:
-		var n := 0
-		for i in cap:
-			if _ends[i] >= 0.0 and now <= _ends[i]:
-				n += 1
-		return n
+		return slots.live(now) if slots != null else 0

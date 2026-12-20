@@ -203,6 +203,7 @@ var _damage_surfaces := {}  # mutable breach coordinates are private to each sur
 var _damage_meshes := {}   # one power multiplier per mesh, shared by its damage surfaces
 var _damage_surfaces_assigned := false
 var _hole_nodes: Array = []
+var _wound_mats := {}      # the hole and mark materials, kept across rebuilds while their look is the same (fx_breach)
 var _hole_lights: Array = []
 var _marks: Array = []     # weapon marks on the hull (fx_breach.Ent), oldest first, at most BREACH.MARK_CAP
 var _mark_n = 0
@@ -3306,6 +3307,13 @@ func _cut_refresh(fx) -> void:
 				_cut_pending = false
 				_cut_refresh(fx))
 		return
+	if fx.hold_speculative_cut():
+		if not _cut_pending:
+			_cut_pending = true
+			fx.later(fx.now + fx.SPEC_CUT_RETRY, func l_cut_refresh_held() -> void:
+				_cut_pending = false
+				_cut_refresh(fx))
+		return
 	_cut_t = fx.now
 	_cut_stale = false
 	if has_meta("cut_job"):
@@ -3313,6 +3321,8 @@ func _cut_refresh(fx) -> void:
 		remove_meta("cut_job")
 	var t_c := Time.get_ticks_usec()
 	DEATH.precompute(fx, self, str(get_meta("cut_after_damage", "blast")), false, null, true)
+	if has_meta("cut_task"):
+		fx.note_speculative_cut(int(get_meta("cut_task")))
 	fx.pend("cut_start", t_c)
 
 
