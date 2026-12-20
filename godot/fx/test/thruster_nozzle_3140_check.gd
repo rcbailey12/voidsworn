@@ -216,7 +216,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		% [float(lay["throat_d"]), r * 1.60])
 	# Issue 3904: the ribbon is a strip round the authored flame; the visible flame root (flame_w) is what stays inside
 	# the bell.
-	_check(float(lay["flame_w"]) < r * 1.75 and float(lay["w1"]) < float(lay["w0"])
+	_check(float(lay["flame_w"]) < r * 1.75 and is_equal_approx(float(lay["w1"]), float(lay["w0"]) * 1.05)
 		and is_equal_approx(float(lay["w0"]) * FX_SHIP.PLUME_FLAME_FRAC, float(lay["flame_w"])),
 		"Sunward cruise flame stays bounded inside the circular bell diameter (flame=%.3f, ribbon=%.3f, 2r=%.3f)"
 		% [float(lay["flame_w"]), float(lay["w0"]), r * 2.0])
@@ -235,7 +235,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	var p_rib_gate := float(s._eng_rib_mat.get_shader_parameter("gate"))
 	var p_rib_len := float(s._eng_rib_mat.get_shader_parameter("lenk"))
 	var p_rib_tk := float(s._eng_rib_mat.get_shader_parameter("throttle_k"))
-	var p_spark_gate := float(s._eng_spark_mat.get_shader_parameter("gate")) if s._eng_spark_mat != null else 0.0
+	var parked_clean: bool = not s._eng_node.has_node("fx_drive_sparks")
 	var parked_trail_vis := false
 	for tr in s._trails:
 		if (tr["mi"] as MeshInstance3D).visible or not (tr["hist"] as Array).is_empty():
@@ -243,7 +243,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	_check(p_throat_gate > 0.45 and p_throat_gate < 0.90 and is_zero_approx(p_throat_burn),
 		"Sunward parked holds banked coal-bed furnace throat glow (gate=%.2f, burn=%.2f)" % [p_throat_gate, p_throat_burn])
 	_check(is_zero_approx(p_rib_gate) and is_zero_approx(p_rib_len) and is_zero_approx(p_rib_tk)
-		and is_zero_approx(p_spark_gate) and not parked_trail_vis,
+		and parked_clean and not parked_trail_vis,
 		"Sunward parked has zero external plume tail, zero ember leaks, and zero idle trail")
 
 	# Cruise state: roaring white-gold throat + full layered combustion plume + moving trail.
@@ -255,7 +255,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	var c_throat_burn := float(s._eng_mat.get_shader_parameter("throat_burn"))
 	var c_rib_gate := float(s._eng_rib_mat.get_shader_parameter("gate"))
 	var c_rib_len := float(s._eng_rib_mat.get_shader_parameter("lenk"))
-	var c_spark_ok := (s._eng_spark_mat == null) or (float(s._eng_spark_mat.get_shader_parameter("gate")) > 1.3)
+	var c_spark_ok: bool = not s._eng_node.has_node("fx_drive_sparks")
 	var cruise_trail_vis := false
 	for tr in s._trails:
 		if (tr["mi"] as MeshInstance3D).visible and (tr["hist"] as Array).size() >= 3:
@@ -761,8 +761,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 		and sv.puff_fallback_count == 0 and int(sv.attach.attach_counts.get("rcs", {}).get("ray", 0)) == 0,
 		"4-block fresh export stern turn jets align within <1 deg of mouth_dir and exact mouths (sp_err=%.6f, ss_err=%.6f, align=%.5f/%.5f)"
 		% [sp_err, ss_err, sp_align, ss_align])
-	# Codex Run 4 Blocker: longitudinal Vector3(-1, 0, +-0.2) aft requests against transverse-only stern mounts
-	# (dot <= 0.25) MUST skip cleanly (0 cross-bore jets, never fire ~84 deg sideways across the modeled twin bores).
+	# Transverse-only stern mounts fire a matched lateral pair. The longitudinal axis itself still fails the bore gate.
 	var pre_aft_emitted: int = sv.puff_emitted_count
 	sv._aft_puffs(1.0)
 	var cross_probe := sv.jet_bore_origins(sv._jet_aim_in_view(Vector3(-sv.L * 0.48, sv.half_h * 0.6, sv.half_w * 0.7)), Vector3(-1, 0, 0), Vector3(-1, 0, 0.2))
@@ -770,11 +769,14 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 		"mouth_dir": Vector3(0.0, -0.854, 0.520).normalized(), "src": "hp"}
 	var bevel_cross_dir := SV.sunward_rcs_emit_dir(v17_bevel_hit, Vector3(-1.0, 0.0, 0.2), false)
 	var bevel_turn_dir := SV.sunward_rcs_emit_dir(v17_bevel_hit, Vector3(0.0, 0.0, 1.0), false)
-	_check(sv.puff_emitted_count == pre_aft_emitted and cross_probe.is_empty()
+	_check(sv.puff_emitted_count == pre_aft_emitted + 2 and cross_probe.size() == 2
+		and sv.to_global(cross_probe[0]).distance_to(want_stern_stbd_0) < 1e-4
+		and sv.to_global(cross_probe[1]).distance_to(want_stern_stbd_1) < 1e-4
+		and (sv.last_puff_rcs["dir"] as Vector3).dot(Vector3.FORWARD) > 0.9998
 		and bevel_cross_dir == Vector3.ZERO
 		and bevel_turn_dir.dot((v17_bevel_hit["mouth_dir"] as Vector3).normalized()) > 0.9998
 		and sv.puff_fallback_count == 0,
-		"Longitudinal Vector3(-1,0,0.2) against transverse aft/V17-bevel mounts skips with 0 cross-bore fire while turns lock to mouth_dir")
+		"Aft jets use both lateral stern pods with 0 cross-bore fire while turns lock to mouth_dir")
 	# Recoil path (fx_ship._rcs -> _emit_sunward_recoil_rcs): attach FX ship to sv and trigger recoil RCS on bow + stern pods.
 	var mesh_list: Array = []
 	for m in sv.meshes:
@@ -868,10 +870,10 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var stern_probe := sv_bow.jet_bore_origins(sv_bow._jet_aim_in_view(Vector3(-sv_bow.L * 0.4, 0.2, sv_bow.half_w)), Vector3(0, 0, 1))
 	var bow_rcs_counts: Dictionary = sv_bow.attach.attach_counts.get("rcs", {}) if sv_bow.attach != null else {}
 	_check(sv_bow.attach != null and sv_bow.attach.rcs_mouths_authored
-		and sv_bow.puff_emitted_count > 0 and sv_bow.puff_fallback_count == 0
+		and sv_bow.puff_emitted_count == 7 and sv_bow.puff_fallback_count == 0
 		and bool(sv_bow.last_puff_rcs.get("from_mouths", false))
-		and int(bow_rcs_counts.get("ray", 0)) == 0 and int(bow_rcs_counts.get("skip", 0)) >= 4
-		and stern_probe.is_empty(),
+		and int(bow_rcs_counts.get("ray", 0)) == 0 and int(bow_rcs_counts.get("skip", 0)) == 0
+		and stern_probe.size() == 2 and stern_probe[0].x > 0.0,
 		"2-bow-only fresh export emits zero bare-plating/guessed turn jets (emitted=%d, fallback=%d, ray=%d, skip=%d)"
 		% [sv_bow.puff_emitted_count, sv_bow.puff_fallback_count, int(bow_rcs_counts.get("ray", 0)), int(bow_rcs_counts.get("skip", 0))])
 	var bow_meshes: Array = []
@@ -1448,7 +1450,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	fx.remove_ship("bad_shape_guard")
 	(bad_rec["body"] as Node).free()
 
-	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, RCS, and actual emitted drive embers.
+	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, RCS, and emitted splinters.
 	var ec_tp := TP.throat_palette("eclipse")
 	var ec_throat_ok := true
 	for ck in ["deep", "mid", "hot", "burn", "base", "parked_col", "burn_col"]:
@@ -1461,25 +1463,13 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	_check(ec_throat_ok and ec_burn_ok
 		and _is_strict_violet(ec_rcs["core"] as Color) and _is_strict_violet(ec_rcs["wash"] as Color),
 		"Eclipse R372 violet-only guard holds across throat_palette, drive_ramp, and RCS palette (zero orange/green)")
-	# Blocker #2 regression: verify actual GPU vertex colors emitted for Eclipse looping drive embers and cough/stern sparks are strictly violet (never gold accent).
+	# Eclipse emits only the violet authored damage splinters, with no looping drive streaks.
 	var ec_rec := _build_fixture_ship(world, fx, "eclipse_ember_r372", "eclipse", 18.0, [{
 		"pos": Vector3(-0.5, 0.0, 0.0),
 		"extras": {"kind": "engine", "radius": 0.05, "shape": "ring", "width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.02, "inner_r": 0.03},
 	}])
 	var ec_sh = ec_rec["ship"]
-	var ec_sparks_mi := (ec_sh._eng_node.get_node_or_null("fx_drive_sparks") as MeshInstance3D) if ec_sh._eng_node != null else null
-	var ec_ember_verts := 0
-	var ec_ember_violet := ec_sparks_mi != null and ec_sparks_mi.mesh is ArrayMesh
-	if ec_ember_violet:
-		var earr := (ec_sparks_mi.mesh as ArrayMesh).surface_get_arrays(0)
-		var ec2: PackedFloat32Array = earr[Mesh.ARRAY_CUSTOM2]
-		ec_ember_verts = ec2.size() / 4
-		ec_ember_violet = ec_ember_verts > 0
-		for vi in ec_ember_verts:
-			var c := Color(ec2[vi * 4], ec2[vi * 4 + 1], ec2[vi * 4 + 2])
-			if not _is_strict_violet(c):
-				ec_ember_violet = false
-				break
+	var no_embers: bool = ec_sh._eng_node != null and not ec_sh._eng_node.has_node("fx_drive_sparks")
 	fx.pools["stk"].flush()
 	ec_sh.sick_nozzle = 0
 	ec_sh._cough(fx)
@@ -1491,8 +1481,8 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	for card in shed:
 		var sc: Vector3 = card.material_override.get_shader_parameter("tint")
 		shed_violet = shed_violet and _is_strict_violet(Color(sc.x, sc.y, sc.z))
-	_check(ec_ember_violet and not shed.is_empty() and shed_violet,
-		"Eclipse actual emitted drive embers (%d verts) and sputter/stern splinters (%d) are strictly violet per R372 (zero gold/orange/green)" % [ec_ember_verts, shed.size()])
+	_check(no_embers and not shed.is_empty() and shed_violet,
+		"Eclipse has zero looping drive embers and its sputter/stern splinters (%d) are strictly violet per R372 (zero gold/orange/green)" % shed.size())
 	fx.remove_ship("eclipse_ember_r372")
 	(ec_rec["body"] as Node).free()
 
@@ -1549,7 +1539,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		and str(gw_tp["shape"]) == "optic" and gw_mid.b > gw_mid.r and gw_hot.r > gw_hot.b,
 		"Meridian (rect blue-white/cyan), Hullbreakers (orange-amber soot), and Glasswrights (gold-white/cyan optic) throat palettes match canon")
 
-	# 6. Modeled RCS mouths across non-Sunward factions (Meridian 2-port, Hullbreakers 4-port, Glasswrights 1-vent, Chorus 1-siphon, Eclipse 3-slot -> 1 centroid ripple + non-finite rejection).
+	# 6. Modeled RCS mouths across non-Sunward factions (Meridian 2-port, Hullbreakers 4-port, Glasswrights 1-vent, Chorus 1-siphon, Eclipse 3-slot -> 3 ripples + non-finite rejection).
 	var m_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.6), Vector3(2.2, 0.0, 1.6)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
 	var c_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.9, 0.1, 1.6), Vector3(2.1, 0.1, 1.6), Vector3(1.9, -0.1, 1.6), Vector3(2.1, -0.1, 1.6)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
 	var i_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.5)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
@@ -1564,9 +1554,9 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	var e_bad_orig := SV.rcs_bore_origins("eclipse", e_bad, Vector3(0, 0, 1), 14.5, false)
 	var legacy_mer := SV.rcs_bore_origins("meridian", {"p": Vector3(2.0, 0.0, 1.5)}, Vector3(0, 0, 1), 14.5, true)
 	_check(m_orig.size() == 2 and c_orig.size() == 4 and i_orig.size() == 1 and ch_orig.size() == 1
-		and e_orig.size() == 1 and e_orig[0].is_equal_approx(Vector3(2.0, 0.0, 1.65))
+		and e_orig.size() == 3 and e_orig == e_hit["mouths"]
 		and e_bad_orig.is_empty() and legacy_mer.size() == 1 and legacy_mer[0].is_equal_approx(Vector3(2.0, 0.0, 1.5)),
-		"6-faction rcs_bore_origins resolves exact port counts (M=2, C=4, I=1, Ch=1, Ec=centroid), rejects non-finite mouths, and keeps legacy fallback")
+		"6-faction rcs_bore_origins resolves exact port counts (M=2, C=4, I=1, Ch=1, Ec=3), rejects non-finite mouths, and keeps legacy fallback")
 
 	# 7. Real baked Hullbreaker A16 fixture (C19_51_unbaked.glb.gz) imports with real hp_eng + 4-bell hp_rcs mouths and splayed per-bore mouth_dirs (~26.6 deg).
 	var gz_bytes := FileAccess.get_file_as_bytes("res://fx/test/fixtures/C19_51_unbaked.glb.gz")

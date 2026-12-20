@@ -3170,6 +3170,8 @@ func _took(kind: String, how: String) -> void:
 			_attach_note(kind, how, "hp_%s on %s: no authored point fits this request; using the surface ray" % [_kind_name(kind), _who()])
 		else:
 			_attach_note(kind, how, "hp_%s missing on %s; using the surface ray" % [_kind_name(kind), _who()])
+	elif how == "skip" and kind == "rcs" and rcs_mouths_authored:
+		_attach_note(kind, how, "hp_rcs on %s: no matching authored vent, effect skipped" % _who())
 	elif how == "skip":
 		_attach_note(kind, how, "hp_%s on %s: no authored point and the surface ray missed; effect skipped" % [_kind_name(kind), _who()])
 
@@ -3431,17 +3433,8 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 	return {"p": h["p"], "n": h["n"], "f": h["n"], "src": "ray"}
 
 
-# A braking, side or turning jet: the authored hp_rcs on that side nearest `near` (and on the same end of the hull);
-# else the plating on the line through `through` seen from the `out` side; else nothing. `out` is the side the gas
-# leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
-# Issue 3140: optional `want_dir` filters fresh exports carrying modeled `mouth_dir` so only nozzles aligned with
-# the requested jet axis (dot > 0.25) are selected instead of firing sideways across the bore.
-# any_end (issue 3157 run 6, idle station-keeping trims): the nearest authored nozzle on that side wherever it sits along
-# the hull. The hard point contract asks only for one forward pair (tools/blender/kits/shared/hardpoints.py), so on a hull
-# without aft nozzles the aft aim of a pair found no authored point and the trim dropped it (Neon idle r5: V17_37, I16_11,
-# C16s_23 lost half their trims).
-func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO, any_end := false) -> Dictionary:
-	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
+# Probe without counting a skip until all allowed authored mounts have been tried.
+func _rcs_mount(near: Vector3, out: Vector3, dir_check: Vector3, any_end: bool) -> Dictionary:
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
@@ -3477,9 +3470,38 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 		if dd < bd:
 			bd = dd
 			best = pt
+	return best
+
+
+# A braking, side or turning jet: the authored hp_rcs on that side nearest `near` (and on the same end of the hull);
+# else the plating on the line through `through` seen from the `out` side; else nothing. `out` is the side the gas
+# leaves from. near and through are aims only: what comes back is an authored point or a ray hit.
+# Issue 3140: optional `want_dir` filters fresh exports carrying modeled `mouth_dir` so only nozzles aligned with
+# the requested jet axis (dot > 0.25) are selected instead of firing sideways across the bore.
+# any_end (issue 3157 run 6, idle station-keeping trims): the nearest authored nozzle on that side wherever it sits along
+# the hull. The hard point contract asks only for one forward pair (tools/blender/kits/shared/hardpoints.py), so on a hull
+# without aft nozzles the aft aim of a pair found no authored point and the trim dropped it (Neon idle r5: V17_37, I16_11,
+# C16s_23 lost half their trims).
+func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO, any_end := false) -> Dictionary:
+	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
+	var best := _rcs_mount(near, out, dir_check, any_end)
+	var lateral := Vector3.ZERO
+	if best.is_empty() and rcs_mouths_authored:
+		# Couple and side aims may share one installed end. Keep the side and bore direction strict.
+		if not any_end and absf(out.z) == 1.0 and out.x == 0.0 and out.y == 0.0:
+			best = _rcs_mount(near, out, dir_check, true)
+		# Retro and aft aims carry a port/starboard component. On transverse-only hulls, fire a
+		# matched pair in their own directions. Never redirect an arbitrary recoil or lift request.
+		elif absf(out.x) == 1.0 and out.y == 0.0 and out.z == 0.0 and dir_check.z != 0.0:
+			lateral = Vector3.BACK * signf(dir_check.z)
+			if not _rcs_mount(near, -lateral, -lateral, true).is_empty():
+				best = _rcs_mount(near, lateral, lateral, true)
 	if not best.is_empty():
 		_took("rcs", "hp")
 		var hit := {"p": best["p"], "n": out.normalized(), "f": best["f"], "src": "hp"}
+		if lateral != Vector3.ZERO:
+			hit["lateral_dir"] = lateral
+			hit["n"] = lateral
 		if best.has("mouths"):
 			hit["mouths"] = best["mouths"]
 		if best.has("mouth_dir"):

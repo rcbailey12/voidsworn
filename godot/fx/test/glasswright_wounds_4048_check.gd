@@ -811,7 +811,8 @@ func _check_plume() -> void:
 			and is_equal_approx(float(gm.get_shader_parameter("loop_curl")), 0.065)
 			and is_equal_approx(float(gm.get_shader_parameter("loop_tip")), 0.48)
 			and sheath.x > 0.40 and sheath.y > 0.65 and sheath.z > 0.85 and sheath.z >= sheath.x
-			and float(gm.get_shader_parameter("core_power")) == 0.0 and dims.x < vdims.x * 0.65,
+			and float(gm.get_shader_parameter("core_power")) == 0.0 and dims.x < vdims.x
+			and is_equal_approx(dims.x, dims.y * 0.34),
 			"form %d: Glasswright vapour is thin (density %.2f), narrow, pale pearl-cyan %s with prism %.2f and core_power 0.0"
 			% [form, float(gm.get_shader_parameter("density")), str(sheath), gp])
 		_check(float(vp if vp != null else 0.0) == 0.0 and float(vm.get_shader_parameter("density")) >= 0.42,

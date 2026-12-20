@@ -144,7 +144,7 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 			power = 0.0
 			if form != Form.HULK:
 				density *= 0.28
-				width *= 0.56
+				width = maxf(width * 0.56, 0.34)
 				sheath = glow * sheath
 				prism = GLASS_WOUND_PRISM if form == Form.WOUND else GLASS_VAPOUR_PRISM
 		3: # Ionisation takes the wound colour, never flame.

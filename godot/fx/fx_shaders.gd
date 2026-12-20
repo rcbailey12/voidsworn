@@ -1531,6 +1531,7 @@ void vertex() {
 		vec3 dir = snorm(a1.xyz);
 		float seed = a3.z;
 		float L = a1.w * (k == 0 || k == 3 ? lenk : 1.0);
+		if (engine_plume) { L = min(L, a3.x * 5.0); } // Tiny vents can reach the length floor before full burn.
 		if (k == 9) { L *= smoothstep(0.0, 0.25, age) * (1.0 - smoothstep(a4.y - 0.25, a4.y, age)); }
 		vec3 p = a0.xyz + dir * s * L;
 		vec3 up = abs(dir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -1859,6 +1860,7 @@ instance uniform float w_tip = 1.15;
 instance uniform float age_u = 0.0;
 instance uniform float alpha_k = 1.0;
 instance uniform float jet_seed = 0.0;
+instance uniform float meridian_jet = 0.0;
 instance uniform vec3 core_col = vec3(1.0, 0.96, 0.88);
 instance uniform vec3 wash_col = vec3(0.85, 0.9, 1.0);
 varying vec2 vUv;
@@ -1868,42 +1870,37 @@ void vertex() {
 	float u = clamp(age_u, 0.0, 1.0);
 	int kind = int(jet_kind + 0.5);
 	float s = VERTEX.x;
-	vec3 wp = origin;
+	// The axial edge starts at the mouth. Eclipse plays its baked ring on a square along the same axis.
+	float ext = jet_len;
+	float w;
 	if (kind == 3) {
-		// Eclipse null ripple: a ring about the emitter, no flame or gas. It opens inside its own flipbook.
+		// Measure at the vent so the whole pulse keeps one size as the camera pulls back.
 		float depth = max(-(VIEW_MATRIX * vec4(origin, 1.0)).z, 0.01);
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
-		float rad = max(w_tip * 1.9, 8.0 * px1);
-		vec3 right_cam = snorm(INV_VIEW_MATRIX[0].xyz);
-		vec3 up_cam = snorm(INV_VIEW_MATRIX[1].xyz);
-		wp = origin + (right_cam * (VERTEX.x - 0.5) + up_cam * VERTEX.y) * rad * 2.0;
+		float rad = max(clamp(w_tip * 0.85, 0.28, 0.90), 5.0 * px1);
+		ext = 2.0 * rad;
+		w = ext;
 	} else {
-		float ext = jet_len;
 		if (kind == 0) {
-			ext = jet_len * (0.72 + 0.34 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
-		} else if (kind == 1) {
-			ext = jet_len * 0.72;
-		} else {
-			ext = jet_len * (0.48 + 0.52 * sin(3.14159265 * clamp(u * 0.85 + 0.15, 0.0, 1.0)));
+			ext *= (0.72 + 0.34 * smoothstep(0.0, 0.16, u)) * (1.0 - 0.10 * u);
+		} else if (kind == 2) {
+			ext *= 0.48 + 0.52 * sin(3.14159265 * clamp(u * 0.85 + 0.15, 0.0, 1.0));
 		}
-		wp = origin + wdir * (s * ext);
-		vec3 c = cross(wdir, CAMERA_POSITION_WORLD - wp);
-		if (dot(c, c) < 1e-6) {
-			vec3 up = abs(wdir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-			c = cross(wdir, up);
-		}
-		vec3 side = snorm(c);
-		float depth = max(-(VIEW_MATRIX * vec4(wp, 1.0)).z, 0.01);
+		float depth = max(-(VIEW_MATRIX * vec4(origin + wdir * (s * ext), 1.0)).z, 0.01);
 		float px1 = max(px_world(1.0, depth, PROJECTION_MATRIX), frame_world(1.0, depth, PROJECTION_MATRIX, VIEWPORT_SIZE.y));
-		float w = w_root;
 		if (kind == 0) {
 			w = max(mix(w_root, w_tip * (1.0 + 0.22 * u), spow(s, 0.90)), mix(2.4, 4.8, s) * px1);
 		} else {
-			// The blades and the breath carry their own outline, so their card is a plain strip.
 			w = kind == 1 ? max(w_tip * 1.5, 8.0 * px1) : max(w_tip * 1.7, 9.0 * px1);
 		}
-		wp += side * VERTEX.y * w;
 	}
+	vec3 wp = origin + wdir * (s * ext);
+	vec3 c = cross(wdir, CAMERA_POSITION_WORLD - wp);
+	if (dot(c, c) < 1e-6) {
+		vec3 up = abs(wdir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+		c = cross(wdir, up);
+	}
+	wp += snorm(c) * VERTEX.y * w;
 	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(wp, 1.0));
 	vUv = VERTEX.xy;
 }
@@ -1916,9 +1913,10 @@ void fragment() {
 		// Issue 3140 (RULEBOOK 6.9a): single physical bore compressed-gas jet sampled from the RTX 5080 Mantaflow
 		// vent flipbook; twin-bore Sunward blocks place two real emitters at the physical twin bore origins.
 		vec2 ruv = vec2(0.5 + vUv.y * 0.24, mix(0.81, 0.51, s));
-		float rf = clamp(u * 7.0 + jet_seed * 0.8, 0.0, 7.0);
+		float last_frame = mix(7.0, 10.0, meridian_jet);
+		float rf = min(mix(2.0 * meridian_jet, last_frame, u) + jet_seed * 0.8, last_frame);
 		float r0 = floor(rf);
-		float r1 = min(r0 + 1.0, 7.0);
+		float r1 = min(r0 + 1.0, last_frame);
 		vec2 rv0 = (vec2(mod(r0, 4.0), floor(r0 / 4.0)) + ruv) * 0.25;
 		vec2 rv1 = (vec2(mod(r1, 4.0), floor(r1 / 4.0)) + ruv) * 0.25;
 		float rb = fract(rf);
@@ -1929,7 +1927,8 @@ void fragment() {
 		float throat_core = clamp(rt.b * 1.45 + ra.g * 0.45, 0.0, 1.2) * ra.a * (1.0 - smoothstep(0.12, 0.52, s)) * (0.45 + 0.85 * kick);
 		float steam = ra.a * (0.55 + 0.65 * rt.g) * root_in;
 		float env = 1.0 - smoothstep(0.45, 1.0, u);
-		col = (core_col * throat_core * 1.45 + wash_col * steam * 0.82) * env;
+		vec3 core_gain = mix(vec3(1.45), vec3(1.65, 1.95, 2.2), meridian_jet);
+		col = (core_col * throat_core * core_gain + wash_col * steam * 0.82) * env;
 	} else {
 		// Issue 4154 (RULEBOOK 6.9a): glass, flesh and obsidian play their own Cycles burst once
 		// (tools/blender/vfx/drive_plume_3904/faction_fields.py): R core, G body, B wash, stored as a square root.
@@ -1948,7 +1947,9 @@ void fragment() {
 		if (kind == 1) {
 			// The rainbow stays at the edges of the light (Ryan, Dec 13: white or silver glass).
 			vec3 prism = clamp(abs(fract(s * 0.75 + vUv.y * 0.55 + u * 0.65 + jet_seed + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-			rim_col = mix(wash_col, prism, 0.5);
+			// Compensate the dim glass field after decoding its square-root channels.
+			fld *= 2.8;
+			rim_col = mix(vec3(0.35, 0.72, 1.0), prism, 0.35);
 		}
 		col = (core_col * fld.r * 1.7 + body_col * fld.g * 1.15 + rim_col * fld.b * 0.8) * (1.0 - smoothstep(0.8, 1.0, u));
 	}

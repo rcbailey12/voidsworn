@@ -83,7 +83,7 @@ var _rest_followers: Array = []   # issue 2471: [node, its hull-local transform]
 const REST_EASE := 2.2       # 1/s: how fast the drawn hull settles into, or out of, its rest pose
 var a4 := false              # an A4 kit ship (not mirrored)
 var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thrust_profile.gd), set in setup
-var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness and spark scatter, seeded per unit so frames repeat
+var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness, seeded per unit so frames repeat
 var hull_source := ""        # issue 1410: which manifest section the drawn hull loaded from ("ships", "hi", "hulls"), "" before setup
 var hull_res := ""           # issue 1410: the resource path that loaded (read by render/hull_age.gd; "" for the placeholder block)
 
@@ -123,11 +123,8 @@ static func clear_static() -> void:
 	IDLE_MOTION.clear_static()
 	_shader_keep.clear()
 	_keep_tex = null
-	_pm = null
 	_gt = null
 	_sunward_throat_tex = null
-	_rt = null
-	_rm = null
 	_rcs_mesh = null
 	_rcs_mats.clear()
 
@@ -3617,7 +3614,7 @@ func snap_to(p: Vector3, yaw: float) -> void:
 
 
 # ---------------------------------------------------------------- RCS jets: short directional cone jets on the hull
-# (cone jets stay anchored to their hull nozzle as the ship moves and turns; thrown grit sparks drift in space)
+# (cone jets stay anchored to their hull nozzle as the ship moves and turns)
 # Issue 370 (R150, RULEBOOK 6.7): each jet starts on the ship. The spot each one is named by below (a station along the
 # length, a side, from the fitted box) only aims: the attach point service (fx/fx_hull.gd jet) gives the authored hp_rcs
 # nearest it, else the plating a ray finds on that side at that station, else no puff (logged and counted). Before
@@ -3639,8 +3636,10 @@ func _side_puffs(sgn: float, k: float) -> void:
 
 
 func _jets(kind: String, sgn: float, k: float) -> void:
+	# A side push can resolve both aims to the same installed pod.
+	var fired := {}
 	for j in jet_aims(kind, sgn, L, half_w, half_h):
-		_puff(_jet_aim_in_view(j[0]), j[1], k * float(j[3]), j[2])
+		_puff(_jet_aim_in_view(j[0]), j[1], k * float(j[3]), j[2], fired)
 
 
 func _jet_aim_in_view(aim: Vector3) -> Vector3:
@@ -3728,15 +3727,10 @@ func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[
 		return []
 	var a = _attach_hull()
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
-	var emit_dir := want_dir
-	var origins: Array[Vector3] = []
-	if fac == "sunward":
-		emit_dir = sunward_rcs_emit_dir(hit, want_dir, allow_fallback)
-		if emit_dir == Vector3.ZERO:
-			return []
-		origins = sunward_rcs_bore_origins(hit, emit_dir, L, allow_fallback)
-	else:
-		origins.append(hit["p"] as Vector3)
+	var emit_dir := rcs_emit_dir(hit, hit.get("lateral_dir", want_dir), allow_fallback)
+	if emit_dir == Vector3.ZERO:
+		return []
+	var origins := rcs_bore_origins(fac, hit, emit_dir, L, allow_fallback)
 	if origins.is_empty():
 		return []
 	var motion := _jet_motion()
@@ -3848,8 +3842,7 @@ static func sunward_rcs_emit_dir(hit: Dictionary, want_dir: Vector3, allow_legac
 
 
 # Issue 3140: shared physical RCS bore origin resolver across all 6 factions for movement (_puff) and recoil (_emit_recoil_rcs).
-# Consumes exact Blender-exported hp_rcs_* extras.mouths when present (Eclipse ripple validates every mouth finite and
-# emits one hollow violet ring at their centroid); legacy unbaked GLBs fall back cleanly per faction.
+# Every exported mouth emits at its own location, including Eclipse's three slots.
 static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3, hull_len: float,
 		allow_legacy_fallback := true) -> Array[Vector3]:
 	var fid := fac_id.to_lower()
@@ -3864,15 +3857,6 @@ static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3
 				all_finite = false
 				break
 		if all_finite and not origins.is_empty():
-			if fid == "eclipse" and origins.size() > 1:
-				var cen := Vector3.ZERO
-				for o in origins:
-					cen += o
-				cen /= float(origins.size())
-				if not cen.is_finite():
-					return []
-				var single: Array[Vector3] = [cen]
-				return single
 			return origins
 		return []
 	if hit.has("mouths") or hit.has("mouth_dir") or not allow_legacy_fallback:
@@ -3906,9 +3890,8 @@ static func rcs_bore_samples(fac_id: String, hit: Dictionary, out_local: Vector3
 	var base_d := finite_unit_dir(out_local)
 	if base_d == Vector3.ZERO:
 		return []
-	var fid := fac_id.to_lower()
 	var raw_mdirs: Variant = hit.get("mouth_dirs")
-	var use_per_bore := (fid != "eclipse") and (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
+	var use_per_bore := (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
 	var samples: Array[Dictionary] = []
 	for bi in origins.size():
 		var bd := base_d
@@ -3924,7 +3907,7 @@ static func rcs_bore_samples(fac_id: String, hit: Dictionary, out_local: Vector3
 
 # Issue 3140: shared RCS sizing contract for movement turns (_puff) and weapon/hit recoil (fx_ship._rcs).
 static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, active_move: bool,
-		mk := 0.0, esc := 0.0, use_glide := false, rough := 1.0, station_k := 0.55, bore_count_override := 0) -> Dictionary:
+		mk := 0.0, esc := 0.0, use_glide := false, rough := 1.0, station_k := 0.55, bore_count_override := 0, vent_radius := 0.0) -> Dictionary:
 	var fid := fac_id.to_lower()
 	var prof: Dictionary = THRUST.of(fid)
 	var style := str(prof.get("style", "gas"))
@@ -3935,7 +3918,7 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	if not active_move:  # station-keeping puffs are smaller than a movement jet (issue 3157: 0.8 with idle_sway so trims read)
 		jet_len *= station_k
 	var w_root := jet_len * (0.20 if style == "gas" else 0.28)
-	var w_tip := jet_len * (0.58 if style == "gas" else (0.34 if style == "glint" else 0.52))
+	var w_tip := jet_len * (0.58 if style == "gas" else (0.48 if style == "glint" else 0.52))
 	var alpha := minf(0.88 * k + esc * 0.16, 1.15)
 	if style == "pulse":
 		alpha = minf(0.68 * k + 0.22, 0.95)
@@ -3944,7 +3927,10 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if use_glide else 0.22
 	var life := base_life * float(prof.get("life", 1.0)) * rough
 	if style == "glint":
-		life = 0.16 * float(prof.get("life", 1.0))
+		life = 0.32
+	elif style == "ripple" and vent_radius > 0.0:
+		# Size the pulse from its own slot even on capital ships.
+		w_tip = minf(w_tip, vent_radius * 4.0)
 	var bore_count := 1
 	if fid == "sunward":
 		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.
@@ -3956,8 +3942,8 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	elif fid == "meridian":
 		# Meridian Directorate: crisp precision twin-port compressed-gas clusters from modeled rectangular ports.
 		jet_len = minf(jet_len, maxf(hull_len * 0.135, 1.25))
-		w_root = jet_len * 0.14
-		w_tip = jet_len * 0.27
+		w_root = jet_len * 0.18
+		w_tip = jet_len * 0.38
 		alpha = minf(0.76 * k + esc * 0.10, 0.92)
 		bore_count = bore_count_override if bore_count_override > 0 else 2
 	elif fid == "hullbreakers":
@@ -3985,6 +3971,7 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.mesh = _rcs_quad_mesh()
 	mi.material_override = _rcs_jet_mat(kind)
 	mi.set_instance_shader_parameter("jet_dir", nd)
+	mi.set_instance_shader_parameter("meridian_jet", 1.0 if fac_id == "meridian" else 0.0)
 	mi.set_instance_shader_parameter("jet_len", maxf(length, 0.1))
 	mi.set_instance_shader_parameter("w_root", maxf(w_root, 0.05))
 	mi.set_instance_shader_parameter("w_tip", maxf(w_tip, 0.08))
@@ -4002,7 +3989,7 @@ func set_thrust_spark_sink(sink: Callable) -> void:
 	_thrust_spark_sink = sink
 
 
-func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
+func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO, fired := {}) -> void:
 	var style := str(tp.get("style", "gas"))
 	if fac == "chorus" and style == "gas":
 		return
@@ -4023,11 +4010,15 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	if hit.is_empty():
 		return
 	var nozzle: Vector3 = hit["p"] as Vector3
+	if hit.has("mouths"):
+		if fired.has(nozzle):
+			return
+		fired[nozzle] = true
 	var a = _attach_hull()
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
 	var emit_dir := dir.normalized() if dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
 	if fac == "sunward" or hit.has("mouths") or hit.has("mouth_dir") or not allow_fallback:
-		emit_dir = rcs_emit_dir(hit, emit_dir, allow_fallback)
+		emit_dir = rcs_emit_dir(hit, hit.get("lateral_dir", emit_dir), allow_fallback)
 		if emit_dir == Vector3.ZERO:
 			return
 	var motion := _jet_motion()
@@ -4085,16 +4076,13 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var jit := float(tp.get("jitter", 0.0))
 	var rough := 1.0 + jit * (_jet_rng.randf() * 2.0 - 1.0)
 	var mk := clampf(mass / MASS_MAX, 0.0, 1.0) if glide else 0.0
-	var spec := rcs_jet_spec(fac, L, k, path_dur > 0.0, mk, esc, glide, rough, 0.8 if idle_sway else 0.55, bore_origins.size())
+	var spec := rcs_jet_spec(fac, L, k, path_dur > 0.0, mk, esc, glide, rough, 0.8 if idle_sway else 0.55, bore_origins.size(), float(hit.get("r", 0.0)))
 	var jet_len: float = float(spec["len"])
 	var w_root: float = float(spec["w_root"])
 	var w_tip: float = float(spec["w_tip"])
 	var alpha: float = float(spec["alpha"])
-	var fk: float = float(spec["fk"])
-	k = float(spec["k"])
 	var seed_val := _jet_rng.randf()
 	var life: float = float(spec["life"])
-	var first_world := bore_worlds[0]
 	for bi in bore_origins.size():
 		var bore_nozzle: Vector3 = bore_origins[bi]
 		var bore_world: Vector3 = bore_worlds[bi]
@@ -4107,67 +4095,6 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 		# Issue 2042 / 3140: short, crisp directional fade anchored to each real physical bore origin and modeled bore axis.
 		puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": life, "style": style,
 			"nozzle": bore_nozzle, "out": bore_local_d})
-	# the Hullbreakers' overburn throws a little bright grit with each rough blast (sparks owned by issue 2018)
-	var n_sp := 0 if calm else int(tp.get("sparks", 0))   # Reduce motion: no thrown grit
-	if n_sp > 0:
-		var spark_px := clampf(L * lerpf(0.07, 0.1, mk) * fk, lerpf(PUFF_MIN, PUFF_MIN_ESCORT, esc) if glide else 1.4,
-			maxf(lerpf(2.8, 4.6, mk), PUFF_MIN_ESCORT) * maxf(fk, 1.0)) / 64.0 * (0.6 + 0.4 * k) * (0.5 if path_dur <= 0.0 else 1.0)
-		_emit_thrust_grit(first_world, vw, spark_px, n_sp)
-
-
-# Isolated nozzle-grit seam for issue 2018 / PR #2049 shared sparks integration (no new sparks added here).
-func _emit_thrust_grit(origin: Vector3, vw: Vector3, spark_px: float, n_sp: int) -> void:
-	for i in n_sp:
-		var gv := (vw + Vector3(_jet_rng.randf() - 0.5, _jet_rng.randf() - 0.5, _jet_rng.randf() - 0.5) * 0.9).normalized() * maxf(L, 6.0) * (1.6 + _jet_rng.randf())
-		var spark_life := 0.3 + _jet_rng.randf() * 0.2
-		if _thrust_spark_sink.is_valid():
-			_thrust_spark_sink.call(origin, spark_life, fac, spark_px * 64.0 * 0.16, gv + _vel * 0.6)
-
-
-static var _rt: Texture2D = null
-static var _rm: StandardMaterial3D = null
-
-
-# issue 1582: Eclipse's null ripple: a thin soft ring, dark in the middle
-static func _ripple_tex() -> Texture2D:
-	if _rt != null:
-		return _rt
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	for y in 64:
-		for x in 64:
-			var d := Vector2(x - 31.5, y - 31.5).length() / 31.5
-			var a := clampf(exp(-pow((d - 0.78) / 0.09, 2.0)) + 0.5 * exp(-pow((d - 0.6) / 0.05, 2.0)), 0.0, 1.0)
-			img.set_pixel(x, y, Color(1, 1, 1, a))
-	_rt = ImageTexture.create_from_image(img)
-	return _rt
-
-
-static func _ripple_mat() -> StandardMaterial3D:
-	if _rm != null:
-		return _rm
-	_rm = _puff_mat().duplicate()
-	_rm.albedo_texture = _ripple_tex()
-	return _rm
-
-
-static var _pm: StandardMaterial3D = null
-
-
-# jets glow like hot gas: additive, unshaded, camera-facing, tinted by the sprite's modulate
-static func _puff_mat() -> StandardMaterial3D:
-	if _pm != null:
-		return _pm
-	_pm = StandardMaterial3D.new()
-	_pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_pm.disable_fog = true
-	_pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_pm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_pm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_pm.vertex_color_use_as_albedo = true
-	_pm.albedo_texture = _glow_tex()
-	_pm.no_depth_test = false
-	_pm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	return _pm
 
 
 func clear_rcs_puffs() -> void:

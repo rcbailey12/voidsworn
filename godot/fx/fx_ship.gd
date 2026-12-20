@@ -78,8 +78,6 @@ var last_recoil_rcs: Dictionary = {}
 # Issue 1587: with the engine section at stage 3+, one nozzle (sick_nozzle) is built into its own batches so it can gutter
 # on its own: a shorter plume with gaps, and a cough of smoke as the ship starts to move.
 var sick_nozzle := -1
-var _eng_spark_mat: ShaderMaterial
-var _sick_spark_mat: ShaderMaterial
 var _sick_mat: ShaderMaterial
 var _sick_rib_mat: ShaderMaterial
 var _cough_next := 0.0
@@ -99,7 +97,7 @@ var wounds_v2 := wounds_v2_setting()
 var eng_tier := 0               # 0 healthy, 1 engine hit or eng stage 2, 2 eng stage 3, 3 engines crippled (stage 4)
 var dead_nozzles: Array = []    # nozzles dark at tiers 2 and 3 (never every nozzle: one always gutters on)
 var _sick_len := SICK_LEN
-var eng_soot := false           # the drive's last build coughs black soot (Hullbreakers only)
+var eng_soot := false           # sooty trail style (Hullbreakers only)
 var _want_off := {}             # weapon slot -> true: the slots the last view held off
 var _exact_slots := false       # the last view carried a weapons list (the old section turret picker stays off)
 var _slot_off := {}             # weapon slot -> affected section bits, as shown
@@ -734,9 +732,6 @@ func _build_engines(fx) -> void:
 	var rb = POOLS.Batch.new()
 	var eng: Color = fac["engine"]
 	var extra := String(fac.get("engine_extra", "none"))
-	var drive_sparks := POOLS.Batch.new() if extra == "embers" else null
-	var sick_sparks := POOLS.Batch.new() if extra == "embers" else null
-	var qs := POOLS.streak_shape() if extra == "embers" else []
 	# Issue 1991: the legacy wound switch must not change the drive's faction exhaust either.
 	var corsair := extra == "soot"
 	var sunward: bool = faction == "sunward"
@@ -777,8 +772,6 @@ func _build_engines(fx) -> void:
 		var aspect: float = float(nz.get("aspect", nz_w / maxf(nz_h, 1e-4)))
 		aspect_sum += clampf(aspect, 0.45, 3.0)
 		aspect_cnt += 1
-		# velocities below are written for a plume along -X; turned onto this nozzle's own direction
-		var rot := Basis(Quaternion(Vector3(-1, 0, 0), nd)) if nd.dot(Vector3(-1, 0, 0)) > -0.999 else Basis(Vector3.UP, PI)
 		# Issue 3140: 6-faction recessed engine interior seated inside the physical nozzle bell/aperture (zero detached
 		# r * 5.0 corona billboard) and bounded main plume sized to each faction's physical exit geometry.
 		# Issue 3904: the throat is a card lying across the bore near the bell floor, facing aft along the nozzle axis
@@ -792,13 +785,15 @@ func _build_engines(fx) -> void:
 			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, throat_inset, 0, 0)))   # issue 4154: how deep it sits
 		var plume_inset := recess * (0.45 if sunward else (0.28 if (shape == "optic" or shape == "vent") else 0.38))
 		var rp: Vector3 = np - nd * plume_inset
-		var plume_len := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0) if sunward else clampf(maxf(1.35 * hull.W, r * 7.2), 2.2, 30.0)
 		# flame_w: the visible flame root, sized to sit inside each faction's bell. Issue 3904: the authored burn's body
 		# fills PLUME_FLAME_FRAC of its ribbon and tapers on its own, so the ribbon is a near-constant strip around it
 		# (the old 4:1 geometric taper on top of an authored taper pinched the plume into a hard-edged wedge).
 		var flame_w := minf(nz_w * 0.88, r * 1.66) if sunward else (minf(nz_w * 0.92, r * 1.88) if shape == "rect" else minf(nz_w * 0.86, r * 1.68))
 		var w0 := flame_w / PLUME_FLAME_FRAC
-		var w1 := w0 * 0.92
+		# The Cycles field spans 10 by 2.6. On tiny vents the aspect cap takes priority over the length floor.
+		var cap := minf(hull.L * 0.55, w0 * 4.6)
+		var plume_len := clampf(w0 * 3.85, minf(1.8, cap), cap)
+		var w1 := w0 * 1.05
 		rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume_len),
 			Vector4(eng.r, eng.g, eng.b, 0.95 if sunward else 0.92), Vector4(w0, w1, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
 		var layout_row := {"p": np, "d": nd, "r": r, "shape": shape, "width": nz_w, "height": nz_h, "aspect": aspect,
@@ -807,28 +802,6 @@ func _build_engines(fx) -> void:
 		_nozzle_layout.append(layout_row)
 		if sunward:
 			_sunward_nozzle_layout.append(layout_row)
-		if corsair:
-			# soot coughs (the Corsair exception: haphazard, junky)
-			for k in 9:
-				var tk = -20.0 + k * 0.23 + (k % 3) * 0.05
-				var v0 := rot * Vector3(-5 - fx.rng.randf() * 3, fx.rng.randf() - 0.3, fx.rng.randf() - 0.5)
-				b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, tk), Vector4(v0.x, v0.y, v0.z, 1.8),
-					Vector4(0.06, 0.05, 0.045, 0.55), Vector4(r * 1.2, r * 4.5, 8, fx.rng.randf()), Vector4(2.1, 0, 0.8, 0)))
-		elif extra == "spores":
-			for k in 4:
-				var v1 := rot * Vector3(-3, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
-				b.add(q, POOLS.pack(Vector4(np.x, np.y, np.z, -20.0 + k * 0.6), Vector4(v1.x, v1.y, v1.z, 2.0),
-					Vector4(eng.r * 0.4, eng.g * 0.4, eng.b * 0.3, 0.35), Vector4(r * 0.8, r * 3.0, 20, fx.rng.randf()), Vector4(2.4, 0, 0.6, 0)))
-		elif extra == "embers":
-			# A looping local batch shares the same spark as burst and hit effects.
-			# R372: Eclipse drive embers stay strictly violet (never gold accent from faction_looks.json).
-			var sparks := sick_sparks if ni == sick_nozzle else drive_sparks
-			var ember_tint: Color = eng if faction == "eclipse" else Color.TRANSPARENT
-			for k in 3:
-				var v2 := rot * Vector3(-6, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
-				var shutter := lerpf(0.035, 0.065, fx.rng.randf())
-				sparks.add(qs, fx.spark_particle(np, -20.0 + k * 1.3, 0.9, faction, 2.2, shutter,
-					r * 0.14, v2, 0.5, 0.0, 0.0, fx.SparkRole.ENGINE, 3.9, ember_tint))
 	var mean_aspect := (aspect_sum / float(aspect_cnt)) if aspect_cnt > 0 else 1.0
 	# Losing a nozzle changes the batch, not this ship's private shaders
 	# or atlas bindings. Refresh the palette and all gate writes below.
@@ -853,8 +826,6 @@ func _build_engines(fx) -> void:
 	_eng_node = holder
 	b_main.build(_eng_mat, holder, "fx_eng_cores")
 	rb_main.build(_eng_rib_mat, holder, "fx_eng_plumes")
-	_eng_spark_mat = _build_drive_sparks(fx, holder, drive_sparks)
-	_sick_spark_mat = _build_drive_sparks(fx, holder, sick_sparks)
 	if sick_nozzle >= 0:
 		if _sick_mat == null:
 			_sick_mat = _eng_mat.duplicate()
@@ -866,14 +837,6 @@ func _build_engines(fx) -> void:
 	else:
 		_sick_mat = null
 		_sick_rib_mat = null
-
-
-func _build_drive_sparks(fx, holder: Node3D, batch: POOLS.Batch) -> ShaderMaterial:
-	if batch == null or batch.particle_count == 0:
-		return null
-	var material: ShaderMaterial = fx.mat(SH.STREAK, 1)
-	batch.build(material, holder, "fx_drive_sparks")
-	return material
 
 
 func _build_trails(fx) -> void:
@@ -889,7 +852,7 @@ func _build_trails(fx) -> void:
 		mat.set_shader_parameter("eng", Vector3(eng.r, eng.g, eng.b))
 		mat.set_shader_parameter("use_strip_taper", 1.0)
 		var r: float = nz["r"]
-		mat.set_shader_parameter("widths", Vector3(r * 1.25, r * 0.18 * clampf(scale_k(), 0.7, 1.3), fx.rng.randf()))
+		mat.set_shader_parameter("widths", Vector3(maxf(r * 1.25, 0.55), r * 0.18 * clampf(scale_k(), 0.7, 1.3), fx.rng.randf()))
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
 		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
@@ -1113,22 +1076,20 @@ func _write_engine_gate(fx, gate: float) -> void:
 		throat_burn = burn_u
 		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
 		rib_gate = gate * burn_u
-		length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.8)
+		length = clampf((0.45 + 0.55 * _eng_cur) * burn_u, 0.0, 1.15)
 		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
 	else:
 		var burn_u := clampf((_eng_cur - 0.30) / 0.70, 0.0, 1.0)
 		throat_burn = burn_u
 		throat_gate = 0.0 if gate <= 0.001 else (clampf(0.46 + gate * 0.85, 0.0, 1.6) if (not death_flaring and burn_u <= 0.001) else clampf(gate, 0.0, 2.0))
 		rib_gate = gate * burn_u
-		length = clampf((0.5 + 0.5 * _eng_cur) * burn_u, 0.0, 1.8)
+		length = clampf((0.5 + 0.5 * _eng_cur) * burn_u, 0.0, 1.15)
 		throttle = clampf((_eng_cur / 1.4) * burn_u, 0.0, 1.4)
 	if throat_gate != _eng_gate_written:
 		_eng_gate_written = throat_gate
 		_eng_mat.set_shader_parameter("gate", throat_gate)
 	if rib_gate != _eng_rib_gate_written:
 		_eng_rib_gate_written = rib_gate
-		if _eng_spark_mat != null:
-			_eng_spark_mat.set_shader_parameter("gate", rib_gate)
 		_eng_rib_mat.set_shader_parameter("gate", rib_gate)
 	if throat_burn != _eng_throat_burn_written:
 		_eng_throat_burn_written = throat_burn
@@ -1148,8 +1109,6 @@ func _write_engine_gate(fx, gate: float) -> void:
 			_sick_mat.set_shader_parameter("gate", sick_throat_gate)
 		if sick_rib_gate != _sick_rib_gate_written:
 			_sick_rib_gate_written = sick_rib_gate
-			if _sick_spark_mat != null:
-				_sick_spark_mat.set_shader_parameter("gate", sick_rib_gate)
 			_sick_rib_mat.set_shader_parameter("gate", sick_rib_gate)
 		if throat_burn != _sick_throat_burn_written:
 			_sick_throat_burn_written = throat_burn
@@ -2384,7 +2343,7 @@ func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, wor
 	var bore_samples: Array[Dictionary] = SHIP_VIEW.rcs_bore_samples(fac_id, hit, emit_local_d, hull.L, allow_fallback)
 	if bore_samples.is_empty():
 		return false
-	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_samples.size())
+	var spec: Dictionary = SHIP_VIEW.rcs_jet_spec(fac_id, hull.L, strength, true, 0.0, 0.0, false, 1.0, 0.55, bore_samples.size(), float(hit.get("r", 0.0)))
 	var bore_origins: Array[Vector3] = []
 	var bore_offsets: Array[Vector3] = []
 	var bore_worlds: Array[Vector3] = []
