@@ -67,7 +67,13 @@ Rim and Gap pick with Muse (R246). Set: Ryan (R3, R246). SUPERSEDED, kept so nob
 glow on zoom, hover or a recent hit" (R163, ended by R246). Ids: R3a, R163a, R246, effects-04.
 
 6.12 **Effects may spend the RTX 5080's headroom inside the scene gate, with a lower setting kept.** Set: Ryan (R88c). See
-3.9.
+3.9. Cinema Wave A (issue 4125, Refs #3978) ships battle-only sky `space_gain = 0.65` (visible pass only, cubemap IBL and
+campaign map untouched), camera-distance front fill (`0.080` at cam 170 down to `0.035` at cam 26, Eclipse #362 rim/ambient
+floor untouched), `key_spec = 1.0` (Arm D, Ryan approved Dec 19 2026) with Meridian metallic F0 lift baked into default Wave A,
+halved `fr_lobe`, asteroid specular compensation and screen-space roughness limiter AA, R554 default-on post-FX (`LUT`, `DOF`,
+`SSR`, `SHOCKWAVE`), half-res SSIL (`180/420` fade, SSAO `1.0 -> 0.75`, hot-fracture ramp on `max`, always on under the
+separate `cinema: bool` flag with 512 sky radiance, far-only zoom DOF and close Meridian SSR), a metallic temper ring around
+wounds, and lit debris (`FRONT_LAYER` + source rim layer, skipping Glasswrights).
 
 6.13 **Plasma is light blue.** Why: his call on the damage marks reference (R46). Set: Ryan, Oct 26. Ids: R46a, lore-04.
 

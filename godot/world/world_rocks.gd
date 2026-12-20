@@ -113,8 +113,10 @@ varying float vSeed;
 varying float vScale;
 uniform float amb = 0.5;       // r8: how much of the scene's flat ambient a rock takes (space rock is dark on its night side)
 // Issue 3890: the share of its diffuse albedo a rock keeps under the battle key (world_rocks.gd key_k(): 1.0 under the key
-// the rocks were judged under). Metal reflectance (iron's nickel ridges) keeps its full value.
+// the rocks were judged under). Issue 4125: spec_k and metal_spec_k hold asteroid specular and iron F0 steady under key_spec 1.0 (Arm D).
 uniform float key_k = 1.0;
+uniform float spec_k = 1.0;
+uniform float metal_spec_k = 1.0;
 vec3 rot(vec3 v, vec3 ax, float a) { float c = cos(a); float s = sin(a); return v * c + cross(ax, v) * s + ax * dot(ax, v) * (1.0 - c); }
 vec3 h33(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 // r8: impact craters in the rock's own space (they stay on its surface): a bowl, a raised rim and a little ejecta, in
@@ -289,14 +291,14 @@ void fragment() {
 	// pebble and on a mountain
 	float ht = (c_h + (n2 - 0.5) * 0.05 + (n3 - 0.5) * 0.02 - crat * 0.01 - cracks * 0.012) * vScale;
 	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 1.0 : 0.6);
-	// Issue 3890: the diffuse part follows the key the rocks were judged under; a metal's reflectance (its albedo as F0) does
-	// not, because the key's specular budget never rose (LOOK V2 key_spec)
-	ALBEDO = a * mix(key_k, 1.0, metal);
+	// Issue 3890 / 4125: diffuse follows key_k; metal albedo F0 and dielectric SPECULAR compensate for raised key_spec
+	// so asteroids do not glare under Wave A (key_spec 1.0, Arm D).
+	ALBEDO = a * mix(key_k, metal_spec_k, metal);
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	// r2: a dull dielectric sheen (the default 0.5 caught the cold fill light and turned brown rock grey-blue)
 	// r11: less for plain rock (its dull sheen picked up the blue of the sky and the fill light and read as frost)
-	SPECULAR = kind == 3 || kind == 4 ? 0.5 : (kind == 1 ? 0.45 : (kind == 2 ? 0.08 : 0.12));
+	SPECULAR = (kind == 3 || kind == 4 ? 0.5 : (kind == 1 ? 0.45 : (kind == 2 ? 0.08 : 0.12))) * spec_k;
 	if (debris_glint > 0.0) {
 		vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
 		vec3 half_v = normalize(sun + VIEW);
@@ -487,8 +489,25 @@ static var rock_tumble_k: float = 0.0 if OS.get_environment("VS_ROCK_TUMBLE") ==
 # past the 0.8 glow threshold: white rocks with a bloom halo, brighter than the HUD text. The ships got their own V2 gains
 # (LOOK V2 "read"); the rocks never did. key_k scales a rock's diffuse albedo by the key's rise, so its sunlit face gets the
 # light it was judged under whatever the key is (1.0 with VS_SHIP_LOOK_V2=0). The cool shade under V2 is the ships' too.
+const BASE_V2_KEY_SPEC := 0.28
+
+
 static func key_k() -> float:
 	return LOOK.KEY_ENERGY / maxf(LOOK.key_energy(), 0.001)
+
+
+static func spec_k() -> float:
+	if not LOOK.ship_look_v2_enabled():
+		return 1.0
+	var ks := maxf(float(LOOK.v2_of("key_spec")), 0.001)
+	return minf(sqrt(BASE_V2_KEY_SPEC / ks), 1.0)
+
+
+static func metal_spec_k() -> float:
+	if not LOOK.ship_look_v2_enabled():
+		return 1.0
+	var ks := maxf(float(LOOK.v2_of("key_spec")), 0.001)
+	return minf(BASE_V2_KEY_SPEC / ks, 1.0)
 
 
 # Issue 3890: under V2 the ice belt's frost and clean ice and the comets' ice patches (both drawn from "fresh") take 0.7 of
@@ -526,6 +545,8 @@ static func material(kind: String, look: Dictionary) -> ShaderMaterial:
 	m.set_shader_parameter("haze_max", float(look.get("haze_max", 0.85)))
 	m.set_shader_parameter("glow_col", look.get("glow", Vector3(0.25, 0.75, 1.0)))
 	m.set_shader_parameter("key_k", key_k())
+	m.set_shader_parameter("spec_k", spec_k())
+	m.set_shader_parameter("metal_spec_k", metal_spec_k())
 	if look.has("rim_pos"):
 		m.set_shader_parameter("rim_pos", look["rim_pos"])
 		m.set_shader_parameter("rim_k", 1.6)

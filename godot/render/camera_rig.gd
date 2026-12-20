@@ -51,9 +51,15 @@ var _cut_return_elapsed := CUT_RETURN_S
 
 var _close_dof := false
 var _dof_room := 0.0
+var cinema_zoom_dof := false
+var front_fill_distance := false
 const DOF_AMOUNT := 0.075
 const DOF_ENTER_S := 0.55
 const DOF_CLOSE_LIMIT := 105.0
+const ZOOM_DOF_AMOUNT := 0.045
+const ZOOM_DOF_NEAR_R := 34.0
+const ZOOM_DOF_FAR_R := 60.0
+const ZOOM_DOF_ROOM := 18.0
 # Issue 2029 item 6 (Neon review): a pointer ray hitting the board plane farther out than this many times the bounds is
 # treated as sky for the zoom-to-pointer anchor.
 const HIT_MARGIN := 1.5
@@ -69,6 +75,14 @@ static func far_dof(focus_depth: float, subject_margin: float) -> CameraAttribut
 	return lens
 
 
+static func zoom_dof_amount(radius: float) -> float:
+	return ZOOM_DOF_AMOUNT * (1.0 - smoothstep(ZOOM_DOF_NEAR_R, ZOOM_DOF_FAR_R, radius))
+
+
+func eased_radius() -> float:
+	return _cr
+
+
 func set_close_dof(active: bool, subject_length := 0.0) -> void:
 	_close_dof = active
 	if active:
@@ -82,6 +96,21 @@ func set_close_dof(active: bool, subject_length := 0.0) -> void:
 
 func _step_close_dof(dt: float) -> void:
 	if not _close_dof:
+		if not cinema_zoom_dof:
+			return
+		var amt := zoom_dof_amount(_cr)
+		if amt > 0.0001:
+			if attributes == null:
+				attributes = far_dof(_cr, ZOOM_DOF_ROOM)
+			var zoom_lens := attributes as CameraAttributesPractical
+			zoom_lens.dof_blur_near_enabled = false
+			zoom_lens.dof_blur_far_distance = _cr + ZOOM_DOF_ROOM
+			zoom_lens.dof_blur_far_transition = maxf(40.0, 2.0 * ZOOM_DOF_ROOM)
+			zoom_lens.dof_blur_amount = amt
+			zoom_lens.dof_blur_far_enabled = true
+		elif attributes is CameraAttributesPractical:
+			attributes.dof_blur_far_enabled = false
+			attributes.dof_blur_amount = 0.0
 		return
 	var lens := attributes as CameraAttributesPractical
 	if r >= DOF_CLOSE_LIMIT:

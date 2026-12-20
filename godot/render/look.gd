@@ -177,7 +177,7 @@ static func ship_look_v2_enabled() -> bool:
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
-	"key": 6.9, "key_spec": 0.28, "ambient": 0.04, "fill": 0.032,
+	"key": 6.9, "key_spec": 1.0, "ambient": 0.04, "fill": 0.032,
 	"normal_bias": 0.4, "bias": 0.08, "shadow_blur": 1.6, "rim_spec": 2.2,
 	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
 	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
@@ -652,6 +652,9 @@ const MM_DETAIL_DIR := DETAIL_DIR + "mm_trial/"
 const DETAIL_FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
 const MM_TRIAL := preload("res://render/mm_trial.gd")
 static var _detail := {}   # grain path -> [grain texture, normal texture, detail share]
+static var _pilot_tex_cache := {}   # issue 4125 pilot Arms C/D metallic F0 lift texture cache (cleared in clear_static)
+static var pilot_arm_override := ""   # issue 4125: optional bench/test override ("", "A", "B", "C", "D")
+static var _baking_hull := false   # issue 4125: true only inside offline bake_hull_material()
 
 
 # Issue 1204: the detail maps and fitted hull materials are GPU resources held in statics; dropped before quit
@@ -659,6 +662,14 @@ static var _detail := {}   # grain path -> [grain texture, normal texture, detai
 static func clear_static() -> void:
 	_detail.clear()
 	_fit_cache.clear()
+	_pilot_tex_cache.clear()
+
+
+# Issue 4125: optional pilot arm for the H9_23 / H10_23 lighting benchmark ("A", "B", "C", "D"; "" = default Wave A).
+static func pilot_arm() -> String:
+	var raw := pilot_arm_override if not pilot_arm_override.is_empty() else OS.get_environment("VS_PILOT_ARM")
+	var arm := raw.strip_edges().to_upper()
+	return arm if arm in ["A", "B", "C", "D"] else ""
 
 
 # The fitted copies are keyed by one battle's look materials; ShipView.clear_look_cache drops them with its own cache at
@@ -669,7 +680,11 @@ static func clear_fit_cache() -> void:
 
 static func v2_of(key: String):
 	var t: Dictionary = tune.get("v2", {})
-	return t.get(key, V2[key])
+	if t.has(key):
+		return t[key]
+	if key == "key_spec" and pilot_arm() in ["A", "B", "C"]:
+		return 0.70
+	return V2[key]
 
 
 # The faction's grain, normal and blend share, or [] when the faction has none.
@@ -745,7 +760,7 @@ static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Materi
 	if is_detail_fitted(b, k):
 		ensure_ao_floor(b)
 		return b
-	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
+	var key := "%d|%.3f|%s" % [m.get_instance_id(), absf(k), pilot_arm()]
 	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
 	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
@@ -829,7 +844,21 @@ static func msaa_for_quality(quality: String) -> Viewport.MSAA:
 # VS_BATTLE_<flag>=0; any other turns on with =1. The dead-star lens (LENSING) and terrain scorch (DECALS) were not in
 # what Ryan saw: they stay opt in until he picks.
 const POST_FX_APPROVED := ["LUT", "DOF", "SSR", "SHOCKWAVE"]
-const POST_FX_ON := ["LUT"]
+const POST_FX_ON := POST_FX_APPROVED
+
+
+const ROUGHNESS_LIMITER_AMOUNT := 0.45
+const ROUGHNESS_LIMITER_LIMIT := 0.25
+
+
+static func apply_roughness_limiter(active: bool) -> void:
+	if active:
+		RenderingServer.screen_space_roughness_limiter_set_active(true, ROUGHNESS_LIMITER_AMOUNT, ROUGHNESS_LIMITER_LIMIT)
+	else:
+		var def_en := bool(ProjectSettings.get_setting("rendering/anti_aliasing/screen_space_roughness_limiter/enabled", true))
+		var def_amt := float(ProjectSettings.get_setting("rendering/anti_aliasing/screen_space_roughness_limiter/amount", 0.25))
+		var def_lim := float(ProjectSettings.get_setting("rendering/anti_aliasing/screen_space_roughness_limiter/limit", 0.18))
+		RenderingServer.screen_space_roughness_limiter_set_active(def_en, def_amt, def_lim)
 
 
 static func post_fx_enabled(flag: String, display_name: Callable = DisplayServer.get_name,
@@ -863,10 +892,60 @@ const BATTLE_LUTS := {
 # and VRAM go beside these two lines, and whatever fits 12.5 ms and 16 GB stays.
 const SSR_HULLS := ["ithar", "deathless"]
 const MAX_SSR_STEPS := 32
+const CINEMA_SSR_ENTER_R := 60.0
+const CINEMA_SSR_EXIT_R := 68.0
+
+const SSIL_RADIUS := 2.2
+const SSIL_INTENSITY := 1.1
+const SSIL_SHARPNESS := 0.96
+const SSIL_NORMAL_REJECTION := 1.0
+const SSIL_BLUR_PASSES := 3
+const SSIL_FADE_FROM := 180.0
+const SSIL_FADE_TO := 420.0
+const SSIL_RAMP_S := 0.15
+const SSAO_WITH_SSIL := 0.75
 
 
-static func ssr_hulls() -> Array:
-	return tune.get("ssr_hulls", SSR_HULLS)
+static func configure_ssil_quality() -> void:
+	RenderingServer.environment_set_ssil_quality(
+		RenderingServer.ENV_SSIL_QUALITY_MEDIUM,
+		true,
+		0.5,
+		SSIL_BLUR_PASSES,
+		SSIL_FADE_FROM,
+		SSIL_FADE_TO
+	)
+
+
+static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float) -> float:
+	if env == null or quality != "max":
+		if env != null and env.ssil_enabled:
+			env.ssil_enabled = false
+		return 0.0
+	var always := cinema or perf_old("ssil")
+	var allow := always or (hot_fracture and RenderingServer.get_current_rendering_method() == "forward_plus")
+	var target := 1.0 if allow else 0.0
+	var next_w := target if always else move_toward(weight, target, maxf(dt, 0.0) / SSIL_RAMP_S)
+	var want_on := next_w > 0.001
+	if env.ssil_enabled != want_on:
+		env.ssil_enabled = want_on
+	if want_on:
+		env.ssil_intensity = SSIL_INTENSITY * next_w
+	var base_ssao := float((v2_of("ssao") as Array)[0]) if ship_look_v2_enabled() else 1.6
+	env.ssao_intensity = lerpf(base_ssao, SSAO_WITH_SSIL, next_w)
+	return next_w
+
+
+static func cinema_ssr_close(cam_r: float, was_close: bool) -> bool:
+	return cam_r < CINEMA_SSR_EXIT_R if was_close else cam_r < CINEMA_SSR_ENTER_R
+
+
+static func ssr_hulls(cinema := false, close_focus := false) -> Array:
+	if tune.has("ssr_hulls"):
+		return tune["ssr_hulls"]
+	if cinema and close_focus:
+		return ["ithar", "deathless", "hegemony"]
+	return SSR_HULLS
 
 
 static func ssr_steps() -> int:
@@ -882,10 +961,12 @@ static func battle_grade(env: Environment, region: String) -> void:
 	env.adjustment_enabled = env.adjustment_color_correction != null
 
 
-static func battle_ssr(env: Environment, quality: String, units: Array) -> void:
+static func battle_ssr(env: Environment, quality: String, units: Array, cinema := false, close_focus := false,
+		display_name: Callable = DisplayServer.get_name,
+		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
 	if env == null:
 		return
-	var use_ssr: bool = post_fx_enabled("SSR") and ssr_candidate(quality, units) \
+	var use_ssr: bool = post_fx_enabled("SSR", display_name, rendering_method) and ssr_candidate(quality, units, cinema, close_focus) \
 		and ProjectSettings.get_setting("rendering/environment/screen_space_reflection/half_size", true)
 	if use_ssr != env.ssr_enabled:
 		env.ssr_enabled = use_ssr
@@ -893,11 +974,11 @@ static func battle_ssr(env: Environment, quality: String, units: Array) -> void:
 		env.ssr_max_steps = ssr_steps()
 
 
-static func ssr_candidate(quality: String, units: Array) -> bool:
+static func ssr_candidate(quality: String, units: Array, cinema := false, close_focus := false) -> bool:
 	if quality != "max":
 		return false
 	var hulls: Array = []
-	for f in ssr_hulls():
+	for f in ssr_hulls(cinema, close_focus):
 		hulls.append(FactionIds.stem(f))   # R590: the list and the tune may name stems or game ids
 	for unit in units:
 		if FactionIds.stem(unit.get("fac", "")) in hulls and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
@@ -936,12 +1017,20 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	for lv in 7:
 		env.set_glow_level(lv, [0.0, 0.6, 1.0, 0.6, 0.25, 0.0, 0.0][lv])
 	env.ssao_enabled = q == "max"
-	# Issue 1262: SSIL (screen-space bounce light) is a second full-screen pass over a frame that is mostly empty
-	# space, and the hulls carry baked AO; Max now matches High here. SSAO stays (already half size by default).
-	env.ssil_enabled = q == "max" and perf_old("ssil")
+	var cinema := bool(opts.get("cinema", false)) and q == "max"
+	var ssil_always := q == "max" and (cinema or perf_old("ssil"))
+	# Issue 4125: half-res SSIL is configured with fade 180/420 on Max; always on in Cinema (or VS_1262_OLD=ssil),
+	# and ramped on during hot fractures in standard Max (battle.gd). SSAO drops from 1.0 to 0.75 while SSIL is active.
+	env.ssil_enabled = ssil_always
 	if q == "max":
+		configure_ssil_quality()
+		env.ssil_radius = SSIL_RADIUS
+		env.ssil_intensity = SSIL_INTENSITY
+		env.ssil_sharpness = SSIL_SHARPNESS
+		env.ssil_normal_rejection = SSIL_NORMAL_REJECTION
 		env.ssao_radius = 1.2
-		env.ssao_intensity = float((v2_of("ssao") as Array)[0]) if v2 else 1.6
+		var base_ssao := float((v2_of("ssao") as Array)[0]) if v2 else 1.6
+		env.ssao_intensity = SSAO_WITH_SSIL if (ssil_always and v2) else base_ssao
 		env.ssao_detail = float((v2_of("ssao") as Array)[1]) if v2 else 0.5
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
@@ -1065,7 +1154,7 @@ static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix s
 
 
 static func is_default_look() -> bool:
-	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled()
+	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled() and pilot_arm() in ["", "D"]
 
 
 static func look_config_hash(faction: String) -> String:
@@ -1085,6 +1174,8 @@ static func look_config_hash(faction: String) -> String:
 		"pearl_glow_cap": V2["pearl_glow_cap"],
 		"chorus_membrane_glow": V2["chorus_membrane_glow"],
 	}
+	if stem == "hegemony":
+		payload["metal_f0_lift"] = true
 	var h := JSON.stringify(payload, "", true).sha256_text().left(16)
 	_config_hash_cache[stem] = h
 	return h
@@ -1104,6 +1195,7 @@ static func capture_raw(m: BaseMaterial3D) -> Dictionary:
 		"tf": m.texture_filter,
 		"df": m.disable_fog,
 		"ac": m.albedo_color,
+		"at": m.albedo_texture,
 		"me": m.metallic,
 		"ms": m.metallic_specular,
 		"al": m.ao_light_affect,
@@ -1138,6 +1230,8 @@ static func restore_raw(m: BaseMaterial3D) -> bool:
 	m.texture_filter = int(d.get("tf", BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)) as BaseMaterial3D.TextureFilter
 	m.disable_fog = bool(d.get("df", false))
 	m.albedo_color = d.get("ac", Color.WHITE)
+	if d.has("at"):
+		m.albedo_texture = d["at"]
 	m.metallic = float(d.get("me", 0.0))
 	m.metallic_specular = float(d.get("ms", 0.5))
 	m.ao_light_affect = float(d.get("al", 0.0))
@@ -1219,8 +1313,10 @@ static func ensure_ao_floor(mat: Material) -> void:
 
 
 # Offline LOOK.hull() bake entry point for build_assets.gd. Always bakes the canonical shipped V2
-# defaults and stores pre-bake scalar properties in meta "look_raw" so runtime fallback (V2=0, tune,
-# mm_trial, faction override, or mutated extras) stays lossless.
+# defaults (Arm D) and stores pre-bake scalar properties in meta "look_raw" so runtime fallback
+# (V2=0, tune, mm_trial, faction override, or mutated extras) stays lossless for scalar overrides.
+# Baked Arm D Meridian textures are canonical and drop "at" from look_raw to avoid pinning
+# duplicate 4K VRAM; legacy pilot Arms A/B compare unbaked hulls.
 static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, detail_override: Array = []) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:
@@ -1232,8 +1328,12 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 		m.set_meta("look_raw", capture_raw(m))
 	var prev_v2 := v2_force
 	var prev_tune := tune
+	var prev_arm := pilot_arm_override
+	var prev_baking := _baking_hull
 	v2_force = 1
 	tune = {}
+	pilot_arm_override = "D"
+	_baking_hull = true
 	_hull_apply(m, stem, detail_override)
 	if fit_k > 0.0 and m.detail_enabled and m.has_meta("look_detail"):
 		detail_fit(m, fit_k)
@@ -1244,6 +1344,8 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 		m.remove_meta("look_ao_floor_id")
 	v2_force = prev_v2
 	tune = prev_tune
+	pilot_arm_override = prev_arm
+	_baking_hull = prev_baking
 	var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
 	var ex: Dictionary = (raw_ex as Dictionary).duplicate(true) if raw_ex is Dictionary else {}
 	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
@@ -1263,7 +1365,8 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if is_hull_baked(m, faction):
 		ensure_ao_floor(m)
 		return hull_copy(m) if copy else m
-	if copy:
+	var arm := pilot_arm()
+	if copy or arm in ["A", "B", "C", "D"] or (faction == "hegemony" and ship_look_v2_enabled()):
 		var dup := m.duplicate() as BaseMaterial3D
 		for meta in m.get_meta_list():
 			dup.set_meta(meta, m.get_meta(meta))
@@ -1272,6 +1375,109 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		restore_raw(m)
 	_hull_apply(m, faction)
 	return m
+
+
+static func _pilot_sample_channel(px: Color, channel: int) -> float:
+	match channel:
+		BaseMaterial3D.TEXTURE_CHANNEL_RED: return px.r
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN: return px.g
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE: return px.b
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA: return px.a
+		_: return (px.r + px.g + px.b) / 3.0
+
+
+static func _pilot_lift_linear_f0(lin: Color, eff_metal: float) -> Color:
+	var floor_lin := lerpf(0.10, 0.20, clampf((eff_metal - 0.5) / 0.5, 0.0, 1.0))
+	var peak := maxf(lin.r, maxf(lin.g, lin.b))
+	if peak >= floor_lin:
+		return lin
+	var blend := smoothstep(0.5, 0.8, eff_metal)
+	var target: Color = lin * (floor_lin / maxf(peak, 0.006)) if peak > 0.004 else Color(floor_lin, floor_lin, floor_lin, lin.a)
+	target.r = minf(target.r, 0.25)
+	target.g = minf(target.g, 0.25)
+	target.b = minf(target.b, 0.25)
+	var out := lin.lerp(target, blend)
+	out.a = lin.a
+	return out
+
+
+static func _apply_pilot_metal_f0_lift(m: BaseMaterial3D) -> void:
+	if m.metallic <= 0.01:
+		return
+	var alb_tex := m.albedo_texture
+	var met_tex: Texture2D = null
+	var met_ch := BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	if m is ORMMaterial3D:
+		met_tex = (m as ORMMaterial3D).orm_texture
+		met_ch = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	elif m is StandardMaterial3D:
+		var sm := m as StandardMaterial3D
+		met_tex = sm.metallic_texture
+		met_ch = sm.metallic_texture_channel
+	if alb_tex != null and met_tex != null:
+		var cache_key := "%d|%d|%d|%.3f" % [alb_tex.get_instance_id(), met_tex.get_instance_id(), met_ch, m.metallic]
+		if _pilot_tex_cache.has(cache_key):
+			m.albedo_texture = _pilot_tex_cache[cache_key]
+			return
+		var aimg := alb_tex.get_image()
+		var mimg := met_tex.get_image()
+		if aimg == null or mimg == null:
+			return
+		aimg = aimg.duplicate()
+		mimg = mimg.duplicate()
+		if aimg.is_compressed(): aimg.decompress()
+		if mimg.is_compressed(): mimg.decompress()
+		var w := aimg.get_width()
+		var h := aimg.get_height()
+		var mw := mimg.get_width()
+		var mh := mimg.get_height()
+		var had_mips := aimg.has_mipmaps()
+		var changed := false
+		for y in h:
+			var my := mini((y * mh) / maxi(h, 1), mh - 1)
+			for x in w:
+				var mx := mini((x * mw) / maxi(w, 1), mw - 1)
+				var eff_m := _pilot_sample_channel(mimg.get_pixel(mx, my), met_ch) * m.metallic
+				if eff_m < 0.5:
+					continue
+				var src := aimg.get_pixel(x, y)
+				var lin := src.srgb_to_linear()
+				var lifted := _pilot_lift_linear_f0(lin, eff_m)
+				if lifted != lin:
+					aimg.set_pixel(x, y, lifted.linear_to_srgb())
+					changed = true
+		if changed:
+			if had_mips: aimg.generate_mipmaps()
+			var out_tex := ImageTexture.create_from_image(aimg)
+			_pilot_tex_cache[cache_key] = out_tex
+			m.albedo_texture = out_tex
+		else:
+			_pilot_tex_cache[cache_key] = alb_tex
+		return
+	if m.metallic >= 0.5:
+		var lin_c := m.albedo_color.srgb_to_linear()
+		var lifted_c := _pilot_lift_linear_f0(lin_c, m.metallic)
+		m.albedo_color = lifted_c.linear_to_srgb()
+
+
+static func _apply_pilot_material(m: BaseMaterial3D, faction: String) -> void:
+	var stem := FactionIds.stem(faction)
+	var arm := pilot_arm()
+	if arm == "A":
+		return
+	if arm == "B":
+		if stem == "hegemony":
+			m.metallic *= 0.75
+		return
+	if arm == "C":
+		_apply_pilot_metal_f0_lift(m)
+		return
+	# Default Wave A ("") and Arm D: Ryan-approved metallic F0 lift on Meridian hulls (issue 4125).
+	# Only run the per-pixel texture rewrite during offline bake_hull_material() or explicit benchmark
+	# override ("C"/"D"); default live runtime ("") never stalls on un-rebaked 4K textures.
+	if ship_look_v2_enabled() and stem == "hegemony":
+		if _baking_hull or arm == "D":
+			_apply_pilot_metal_f0_lift(m)
 
 
 static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Array = []) -> void:
@@ -1286,7 +1492,9 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 	var extras = m.get_meta("extras", {})
 	var ex: Dictionary = extras if extras is Dictionary else {}
 	var v2 := ship_look_v2_enabled()
-	var response: Array = (v2_of("read") as Dictionary).get(faction, []) if v2 else []
+	var response: Array = ((v2_of("read") as Dictionary).get(faction, []) as Array).duplicate() if v2 else []
+	if pilot_arm() == "B" and faction == "hegemony" and response.size() >= 3:
+		response[2] = 1.0
 	if ex.has("rim_soft"):
 		m.set_meta("look_rim_soft", true)
 	# issue 1315: READ rim_light 0 keeps a faction's hulls off both rim lights (render/look_rim.gd). The Glasswright pearl is pale
@@ -1330,6 +1538,7 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 			elif faction == "chorus" and m.resource_name.begins_with("chorus_light_membrane"):
 				m.emission_energy_multiplier *= float(v2_of("chorus_membrane_glow"))
 			_v2_read(m, response)
+		_apply_pilot_material(m, faction)
 		return
 	if r.is_empty():
 		var f: Array = FLOOK.of(faction).get("hull_fix", [0.1, 0.25, 1.0])
@@ -1338,6 +1547,7 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 		m.rim_tint = float(f[1])
 		if float(f[2]) != 1.0:
 			m.albedo_color = Color(m.albedo_color.r * float(f[2]), m.albedo_color.g * float(f[2]), m.albedo_color.b * float(f[2]), m.albedo_color.a)
+		_apply_pilot_material(m, faction)
 		return
 	m.rim_enabled = true
 	m.rim = float(r.get("rim", 0.1))
@@ -1348,4 +1558,5 @@ static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Arr
 		m.emission_energy_multiplier *= float((v2_of("emit") as Dictionary).get(faction, 1.0))
 	m.metallic *= float(r.get("metal", 1.0))
 	m.metallic_specular = float(r.get("spec", m.metallic_specular))
+	_apply_pilot_material(m, faction)
 	_v2_read(m, response)

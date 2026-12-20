@@ -139,26 +139,44 @@ func _key_light() -> void:
 		"rock key_k %.4f times the battle key %.2f is not the judged key %.2f" % [k, LOOK.key_energy(), LOOK.KEY_ENERGY])
 	if LOOK.key_energy() > LOOK.KEY_ENERGY:
 		_check(k < 1.0, "the battle key is above the judged key but rocks keep their full albedo (key_k %.3f)" % k)
+	var msk := WR.metal_spec_k()
+	var sk := WR.spec_k()
 	for kind in WR.KINDS:
 		var m: ShaderMaterial = WR.material(kind, {"haze_max": 0.0})
 		var mk = m.get_shader_parameter("key_k")
 		_check(mk != null and absf(float(mk) - k) < 1e-4, "%s material key_k %s, want %.4f" % [kind, str(mk), k])
-	_check(WR.ROCK_SHADER.contains("ALBEDO = a * mix(key_k, 1.0, metal);"), "ROCK_SHADER no longer scales the diffuse albedo by key_k (metal reflectance kept)")
+		var m_msk = m.get_shader_parameter("metal_spec_k")
+		_check(m_msk != null and absf(float(m_msk) - msk) < 1e-4, "%s material metal_spec_k %s, want %.4f" % [kind, str(m_msk), msk])
+		var m_sk = m.get_shader_parameter("spec_k")
+		_check(m_sk != null and absf(float(m_sk) - sk) < 1e-4, "%s material spec_k %s, want %.4f" % [kind, str(m_sk), sk])
+	_check(WR.ROCK_SHADER.contains("ALBEDO = a * mix(key_k, metal_spec_k, metal);"),
+		"ROCK_SHADER no longer scales diffuse albedo by key_k and metal reflectance by metal_spec_k")
 	# the pale kinds' V2 trim (WR.V2_FRESH) reaches every material; with V2 off the Nov 23 colours come back exactly
 	var was := LOOK.v2_force
 	for v2 in [1, 0]:
 		LOOK.v2_force = v2
+		var want_msk := WR.metal_spec_k() if v2 == 1 else 1.0
+		var want_sk := WR.spec_k() if v2 == 1 else 1.0
 		for kind in WR.KINDS:
 			var nov: Vector3 = WR.KINDS[kind]["fresh"]
 			var want: Vector3 = nov * float(WR.V2_FRESH.get(kind, 1.0)) if v2 == 1 else nov
-			var mf = WR.material(kind, {"haze_max": 0.0}).get_shader_parameter("fresh")
+			var mat := WR.material(kind, {"haze_max": 0.0})
+			var mf = mat.get_shader_parameter("fresh")
 			_check(mf is Vector3 and (mf as Vector3).is_equal_approx(want),
 				"%s fresh %s with V2 %s, want %s" % [kind, str(mf), "on" if v2 == 1 else "off", str(want)])
+			var mmk = mat.get_shader_parameter("metal_spec_k")
+			_check(mmk != null and absf(float(mmk) - want_msk) < 1e-4,
+				"%s metal_spec_k %s with V2 %s, want %.4f" % [kind, str(mmk), "on" if v2 == 1 else "off", want_msk])
+			var msk_p = mat.get_shader_parameter("spec_k")
+			_check(msk_p != null and absf(float(msk_p) - want_sk) < 1e-4,
+				"%s spec_k %s with V2 %s, want %.4f" % [kind, str(msk_p), "on" if v2 == 1 else "off", want_sk])
 		if v2 == 1:
 			_check(WR.fresh_of("ice").length() < (WR.KINDS["ice"]["fresh"] as Vector3).length() and WR.fresh_of("crystal").length() < (WR.KINDS["crystal"]["fresh"] as Vector3).length(),
 				"under V2 the ice belt and comet ice must sit below their Nov 23 colours (issue 3890)")
 	LOOK.v2_force = 0
 	_check(absf(WR.key_k() - 1.0) < 1e-6, "with Ship Look V2 off rocks must keep their judged albedo (key_k %.4f)" % WR.key_k())
+	_check(absf(WR.metal_spec_k() - 1.0) < 1e-6, "with Ship Look V2 off rocks must keep metal_spec_k at 1.0 (%.4f)" % WR.metal_spec_k())
+	_check(absf(WR.spec_k() - 1.0) < 1e-6, "with Ship Look V2 off rocks must keep spec_k at 1.0 (%.4f)" % WR.spec_k())
 	LOOK.v2_force = was
 
 

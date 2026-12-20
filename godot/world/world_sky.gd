@@ -396,6 +396,9 @@ uniform vec3 fleet_shade_floor = vec3(0.0);
 // upward nozzle flute or deck under an overhang reflected black. The camera-facing walls reflect the lower sky at the
 // same pitch, gated the same way. Scales fleet_shade_floor, so zero when V2 is off; the visible sky never draws it.
 uniform float fleet_shade_min = 0.4;
+// Issue 4125: battle skies pass lobe_gain = 0.5 so metal hulls show one sun with key_spec 1.0 (Arm D);
+// non-battle skies (Shipyard Bay, Campaign Map) keep the 1.0 default.
+uniform float lobe_gain = 1.0;
 
 vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float sun_side = dot(direction, sun_direction);
@@ -403,7 +406,7 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float cool = smoothstep(0.0, 1.0, -sun_side);
 	vec3 c = vec3(0.12, 0.10, 0.075) * warm + vec3(0.025, 0.036, 0.05) * cool;
 	if (fleet_reflections_v2) {
-		float fr_lobe = pow(max(sun_side, 0.0), 24.0);   // neutral warm-white (Ryan, Nov 22: the orange lobe browned Eclipse)
+		float fr_lobe = lobe_gain * pow(max(sun_side, 0.0), 24.0);   // neutral warm-white; 0.5 in battle (#4125) so metal hulls show one sun with key_spec 1.0 (Arm D)
 		float fr_bd = (direction.y + 0.18) / 0.22;   // Artoo on PR 1786: square by multiplying (pow of a negative base is undefined)
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
@@ -483,6 +486,8 @@ global uniform float scene_t;
 uniform sampler2D neb_tex : filter_linear, repeat_enable;   // no mips: a sky has no smooth derivative at the longitude wrap
 uniform float has_neb = 0.0;
 uniform float neb_gain = 1.0;
+// Issue 4125: battle-only visible backdrop darkening (defaults to 1.0 so campaign map and cubemap IBL stay untouched).
+uniform float space_gain = 1.0;
 uniform vec3 map_sun_dir = vec3(0.0, 0.0, -1.0);
 uniform float map_saturation = 1.0;
 uniform float map_heat = 0.0;
@@ -740,6 +745,7 @@ void sky() {
 
 	vec3 col = vec3(0.0);
 	float T = 1.0;
+	float sky_space_gain = AT_CUBEMAP_PASS ? 1.0 : space_gain;
 	if (has_pano > 0.5) {
 		// the painting as the old battle sky drew it (battle.gd: x0.8, capped), the gas over it
 		vec2 pano_uv = SKY_COORDS;
@@ -792,7 +798,7 @@ void sky() {
 		}
 #endif
 		g = mix(g, mood_tint * dot(g, vec3(0.3, 0.59, 0.11)) * 1.7, mood_mix);
-		col += g * (1.0 - mood_dim);
+		col += g * (1.0 - mood_dim) * sky_space_gain;
 		T = t.a * (1.0 - mood_dim * 0.6);
 	}
 	float near_sun = pow(max(dot(EYEDIR, map_sun_dir), 0.0), 20.0);
@@ -810,9 +816,10 @@ void sky() {
 		if (bank + veil + hs_light > 0.0) {
 			// Foreground atmosphere and dust follow the camera ray, not the lensed ray.
 			preview_veil(d, bank, veil, hs_light, hs_shadow_r, near_gas, near_trans);
+			near_gas *= sky_space_gain;
 		}
 	}
-	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : (space_gain < 0.999 ? 0.80 : 1.0);
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
 	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
 	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {
@@ -825,6 +832,9 @@ void sky() {
 	}
 #endif
 
+	if (!AT_CUBEMAP_PASS && space_gain < 0.999) {
+		col = col * col / (col + 0.004);
+	}
 	if (!AT_CUBEMAP_PASS) {
 		float y = dot(d_sample, band_n);
 		float yb = y / 0.25;   // signed: square by hand, never pow() (undefined for a negative base)
@@ -1120,7 +1130,7 @@ void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 	)
 	code = _replace_sky_once(
 		code,
-		"""\tfloat gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+		"""\tfloat gal_pass = AT_CUBEMAP_PASS ? 0.45 : (space_gain < 0.999 ? 0.80 : 1.0);
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
 	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
 	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {
@@ -1139,7 +1149,7 @@ void map_sky_atmosphere(vec3 d, vec3 eye_dir, float existing_gas_lum,
 		map_sky_atmosphere(d_neb, EYEDIR, cur_gas_lum, map_bridge_gas, map_sun_scatter, map_dust_veil);
 		col += map_bridge_gas;
 	}
-	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
+	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : (space_gain < 0.999 ? 0.80 : 1.0);
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
 	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
 	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {

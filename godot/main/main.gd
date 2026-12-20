@@ -31,7 +31,7 @@ const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy
 signal battle_done(result: Dictionary)
 
 var args := {}
-var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
+var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "cinema": false, "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "effects_volume": 1.0, "tactical_volume": 1.0, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false, "nebula_wake_on": PlayerSettings.NEBULA_WAKE_DEFAULT, "battle_deck_collapsed": PlayerSettings.BATTLE_DECK_COLLAPSED_DEFAULT, "render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "battle_aa": "default", "world_bc7": false, "colorblind": false}
 var title: CanvasLayer
 var battle: Node
 var campaign: Node
@@ -1530,7 +1530,7 @@ func quick_battle_from_title() -> void:
 
 
 func quick_battle() -> void:
-	var keys := {"quality": str(settings["quality"]),
+	var keys := {"quality": str(settings["quality"]), "cinema": bool(settings.get("cinema", false)),
 		# Issue 1079: on by default (Ryan, Nov 20). A capture that needs the old look passes --nebula_wake false (Artoo, PR 1330).
 		"nebula_wake": str(PlayerSettings.nebula_wake(settings, args)), "taa": bool(settings.get("taa", false))}
 	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
@@ -1806,6 +1806,7 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 		b.args["sky_stage"] = run.get("sector", 1)
 	b.can_retreat = campaign != null and str(cfg.get("kind", "")) != "boss"
 	b.args["quality"] = str(settings["quality"])
+	b.args["cinema"] = bool(settings.get("cinema", false))
 	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
@@ -1851,6 +1852,7 @@ func play_api(a, opts := {}) -> Dictionary:
 		# Keep this visual flag out of the rules and saves.
 		keys["finale"] = finale_for_runs(int(campaign.C.META.get("stats", {}).get("runs", 0)))
 	keys["quality"] = str(settings["quality"])
+	keys["cinema"] = bool(settings.get("cinema", false))
 	keys["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
 	keys["taa"] = bool(settings.get("taa", false))
 	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default

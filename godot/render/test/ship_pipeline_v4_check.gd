@@ -1599,6 +1599,98 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	_check(not is_instance_valid(tmp_inst), "ShipView._free_inst frees unparented Node and ignores non-node payloads")
 
 
+func _test_meridian_f0_lift_v4_pool(gen_dir: String) -> void:
+	print("--- Section 5b: Meridian (hegemony) F0-lift BC7 pool bake + zero look_raw VRAM pin ---")
+	var res_gen_abs := ProjectSettings.globalize_path("res://gen")
+	var res_gen_existed_before := DirAccess.dir_exists_absolute(res_gen_abs)
+	var res_gen_entries_before: PackedStringArray = PackedStringArray()
+	if res_gen_existed_before:
+		var da_before := DirAccess.open(res_gen_abs)
+		if da_before != null:
+			res_gen_entries_before = da_before.get_files()
+			res_gen_entries_before.append_array(da_before.get_directories())
+			res_gen_entries_before.sort()
+	BUILDER.library_only = true
+	var b := BUILDER.new()
+	BUILDER.library_only = false
+	b.gen_root = gen_dir
+	b.detail_dir = LOOK.DETAIL_DIR
+	b.shared_tex = true
+	var aimg := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	var dark_steel := Color(0.015, 0.018, 0.022).linear_to_srgb()
+	var paint_col := Color(0.03, 0.03, 0.03).linear_to_srgb()
+	for y in 8:
+		for x in 8:
+			aimg.set_pixel(x, y, dark_steel if x < 4 else paint_col)
+	var mimg := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	for y in 8:
+		for x in 8:
+			mimg.set_pixel(x, y, Color(1.0, 0.55, 0.95 if x < 4 else 0.05))
+	var pre_alb := b._pooled(aimg.duplicate(), false)
+	var pre_met := b._pooled(mimg.duplicate(), false)
+	_check(pre_alb != null and pre_met != null, "seeded Meridian pre-lift pool textures")
+	var pre_alb_file := pre_alb.resource_path.get_file()
+	var pre_met_file := pre_met.resource_path.get_file()
+
+	var scene := Node3D.new()
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color.WHITE
+	mat.albedo_texture = pre_alb
+	mat.metallic = 1.0
+	mat.metallic_texture = pre_met
+	mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	mat.metallic_specular = 0.5
+	mat.set_meta("extras", {"authored_look": 1})
+	mesh.material = mat
+	mi.mesh = mesh
+	scene.add_child(mi)
+
+	var used_tex := {pre_alb_file: true, pre_met_file: true}
+	var spec := {"fac": "hegemony", "cls": "frigate", "bake_look": true, "fit_detail": false}
+	var ok: bool = b._bake_scene_v4_look(scene, "H_TEST_4125", spec, used_tex)
+	_check(ok, "Meridian _bake_scene_v4_look succeeded in pool mode")
+	var pool_dir := gen_dir.path_join("tex") + "/"
+	var lifted_tex := mat.albedo_texture
+	_check(lifted_tex != null and not lifted_tex.resource_path.is_empty() and lifted_tex.resource_path.begins_with(pool_dir),
+		"baked Meridian lifted albedo_texture is pooled inside gen/tex/ (got '%s')" % (lifted_tex.resource_path if lifted_tex != null else "null"))
+	var lifted_img := lifted_tex.get_image() if lifted_tex != null else null
+	_check(lifted_img != null and lifted_img.is_compressed(),
+		"baked Meridian lifted albedo_texture is GPU-compressed BC7 (compressed=%s)" % str(lifted_img != null and lifted_img.is_compressed()))
+	var lifted_file := lifted_tex.resource_path.get_file() if lifted_tex != null else ""
+	_check(not lifted_file.is_empty() and lifted_file != pre_alb_file and used_tex.has(lifted_file),
+		"baked Meridian lifted texture '%s' is registered in used_tex" % lifted_file)
+	_check(not used_tex.has(pre_alb_file),
+		"replaced pre-lift Meridian texture '%s' is pruned from used_tex when unreferenced" % pre_alb_file)
+	var raw_meta: Variant = mat.get_meta("look_raw") if mat.has_meta("look_raw") else {}
+	_check(raw_meta is Dictionary and not (raw_meta as Dictionary).has("at"),
+		"baked Meridian look_raw does not pin pre-lift albedo_texture in VRAM")
+	if lifted_img != null:
+		var check_img := lifted_img.duplicate() as Image
+		if check_img.is_compressed():
+			check_img.decompress()
+		var met_lin: Color = check_img.get_pixel(1, 1).srgb_to_linear()
+		var diel_lin: Color = check_img.get_pixel(6, 1).srgb_to_linear()
+		_check(maxf(met_lin.r, maxf(met_lin.g, met_lin.b)) >= 0.14 and maxf(diel_lin.r, maxf(diel_lin.g, diel_lin.b)) < 0.05,
+			"pooled BC7 Meridian texture preserves metallic F0 lift (%.3f) and dark dielectric (%.3f)" % [
+				maxf(met_lin.r, maxf(met_lin.g, met_lin.b)), maxf(diel_lin.r, maxf(diel_lin.g, diel_lin.b))])
+	scene.free()
+	b.free()
+	var res_gen_exists_after := DirAccess.dir_exists_absolute(res_gen_abs)
+	if not res_gen_existed_before:
+		_check(not res_gen_exists_after, "BUILDER.library_only=true did not create res://gen")
+	else:
+		var res_gen_entries_after: PackedStringArray = PackedStringArray()
+		var da_after := DirAccess.open(res_gen_abs)
+		if da_after != null:
+			res_gen_entries_after = da_after.get_files()
+			res_gen_entries_after.append_array(da_after.get_directories())
+			res_gen_entries_after.sort()
+		_check(res_gen_exists_after and res_gen_entries_after == res_gen_entries_before,
+			"BUILDER.library_only=true did not modify res://gen")
+
+
 func _run() -> void:
 	scratch = OS.get_temp_dir().path_join("vs_pipeline_v4_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var ships_dir := scratch.path_join("ships")
@@ -1664,6 +1756,7 @@ func _run() -> void:
 	_test_fragments_and_pilot_parity(ships_dir, scn_d)
 	_test_prebaked_shields(gen_dir, scn_a, shield_a)
 	_test_inplace_v4_upgrade(ships_dir)
+	_test_meridian_f0_lift_v4_pool(gen_dir)
 	await _test_parallel_stage_in_and_prefetch(scn_a, scn_b)
 
 	await process_frame

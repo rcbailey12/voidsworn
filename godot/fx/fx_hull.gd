@@ -886,6 +886,16 @@ if (fx_scorch_count > 0) {
 	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
 	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
 	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
+	// Issue 4125: thin non-emissive straw -> purple -> blue heat-temper ring at fx_scorch_at 0.10..0.30, mixed toward
+	// 0.10..0.20 linear weighted by METALLIC (never multiplied on dark F0=0.01 steel) with roughness capped at 0.45.
+	float fx_tm_in = smoothstep(0.08, 0.14, fx_sc) * (1.0 - smoothstep(0.26, 0.34, fx_sc));
+	float fx_tm_t = clamp((fx_sc - 0.10) / 0.20, 0.0, 1.0);
+	vec3 fx_tm_col = fx_tm_t < 0.5
+		? mix(vec3(0.20, 0.16, 0.10), vec3(0.16, 0.10, 0.17), fx_tm_t * 2.0)
+		: mix(vec3(0.16, 0.10, 0.17), vec3(0.10, 0.13, 0.19), (fx_tm_t - 0.5) * 2.0);
+	float fx_tm_m = fx_tm_in * fx_sw * clamp(METALLIC, 0.0, 1.0);
+	ALBEDO = mix(ALBEDO, fx_tm_col, fx_tm_m * 0.75);
+	ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.45), fx_tm_m);
 	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
 	// cut by the hull into blocky orange patches (sin hash clusters on big coordinates). The heat lives on the real torn
 	// faces (fx_death SLAG lip), so the plating keeps only its soot and heat stain round the wound.

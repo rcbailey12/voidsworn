@@ -55,9 +55,12 @@ var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each o
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
+static var library_only := false   # not GPU: lets tests instantiate helper methods without running _init() build
 
 
 func _init() -> void:
+	if library_only:
+		return
 	var a := OS.get_cmdline_user_args()
 	var repo_explicit := false
 	var ships_explicit := false
@@ -688,6 +691,9 @@ func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex
 	_collect_ship_meshes(scene, meshes)
 	var seen_mats := {}
 	var used_detail := false
+	var pool := gen_root.path_join("tex") + "/"
+	var lifted_cache := {}
+	var replaced_pool_files := {}
 	for m in meshes:
 		var mi := m as MeshInstance3D
 		if mi.mesh == null:
@@ -699,9 +705,52 @@ func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex
 			var mid := mat.get_instance_id()
 			if not seen_mats.has(mid):
 				seen_mats[mid] = true
+				var prev_alb := mat.albedo_texture
 				LOOK.bake_hull_material(mat, fac, fit_k, detail_override)
+				if mat.albedo_texture != null and mat.albedo_texture.resource_path.is_empty():
+					var lifted_tex := mat.albedo_texture
+					var lifted_id := lifted_tex.get_instance_id()
+					var built: Texture2D = lifted_cache.get(lifted_id, null)
+					if built == null:
+						var lifted_img := lifted_tex.get_image()
+						if lifted_img != null and not lifted_img.is_empty():
+							built = _pooled(lifted_img, false) if pool_mode else _compress(lifted_img, false)
+							if built == null:
+								return false
+							lifted_cache[lifted_id] = built
+					if built != null:
+						mat.albedo_texture = built
+						if pool_mode:
+							if not built.resource_path.begins_with(pool):
+								return false
+							(used_tex as Dictionary)[built.resource_path.get_file()] = true
+						# Drop pre-lift albedo texture from look_raw so V4 scenes never pin duplicate 4K textures in VRAM.
+						if mat.has_meta("look_raw"):
+							var raw_meta: Variant = mat.get_meta("look_raw")
+							if raw_meta is Dictionary:
+								(raw_meta as Dictionary).erase("at")
+						if pool_mode and prev_alb != null and prev_alb != built and prev_alb.resource_path.begins_with(pool):
+							replaced_pool_files[prev_alb.resource_path.get_file()] = true
 				if not detail_pack.is_empty() and mat.detail_enabled and mat.detail_albedo == detail_pack[0]:
 					used_detail = true
+	if pool_mode and not replaced_pool_files.is_empty():
+		var still_used := {}
+		for m in meshes:
+			var mi := m as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			for si in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(si) as BaseMaterial3D
+				if mat == null:
+					continue
+				for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture",
+						"metallic_texture", "emission_texture", "ao_texture", "detail_albedo", "detail_normal"]:
+					var t = mat.get(prop)
+					if t is Texture2D and (t as Texture2D).resource_path.begins_with(pool):
+						still_used[(t as Texture2D).resource_path.get_file()] = true
+		for old_f in replaced_pool_files:
+			if not still_used.has(old_f):
+				(used_tex as Dictionary).erase(old_f)
 	if used_detail and pool_mode and not str(detail_pack[3]).is_empty() and not str(detail_pack[4]).is_empty():
 		(used_tex as Dictionary)[str(detail_pack[3])] = true
 		(used_tex as Dictionary)[str(detail_pack[4])] = true
@@ -812,12 +861,19 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 			if replaced:
 				if look_done:
 					me["look_bake"] = expected_look
-					if extra_used is Dictionary and not (extra_used as Dictionary).is_empty():
+					if shared_tex:
 						var tex_set := {}
-						for tf in me.get("tex", []):
-							tex_set[str(tf)] = true
-						for tf in extra_used:
-							tex_set[str(tf)] = true
+						var tex_root := gen_root.path_join("tex").simplify_path() + "/"
+						for sp_key in ["res", "damage", "wreck"]:
+							var sp := str(me.get(sp_key, ""))
+							if not sp.is_empty() and FileAccess.file_exists(sp):
+								for dep in ResourceLoader.get_dependencies(sp):
+									var dp := GRAPH.dep_path(str(dep)).simplify_path()
+									if dp.begins_with(tex_root):
+										tex_set[dp.get_file()] = true
+						if extra_used is Dictionary:
+							for tf in extra_used:
+								tex_set[str(tf)] = true
 						var names: Array = tex_set.keys()
 						names.sort()
 						me["tex"] = names

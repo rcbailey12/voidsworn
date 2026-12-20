@@ -493,7 +493,7 @@ func _build_world() -> void:
 			pano.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2
 		var sky := Sky.new()
 		sky.sky_material = pano
-		sky.radiance_size = Sky.RADIANCE_SIZE_256
+		sky.radiance_size = Sky.RADIANCE_SIZE_512 if _cinema_enabled() else Sky.RADIANCE_SIZE_256
 		env.sky = sky
 		if ResourceLoader.exists("res://world/world.gd") and not args.has("noworld"):
 			# issue 1434 (LOAD17 and LOAD19: the title's first frame 720 to 800 ms in the draw, no pipelines): the world
@@ -545,7 +545,8 @@ func _build_world() -> void:
 	_apply_quality(str(args.get("quality", "max")))
 	_bw_us["quality"] = Time.get_ticks_usec() - tw
 	tw = Time.get_ticks_usec()
-	LOOK.apply(env, key, fill, {"quality": str(args.get("quality", "max"))})
+	LOOK.apply(env, key, fill, {"quality": str(args.get("quality", "max")), "cinema": _cinema_enabled()})
+	_ssil_weight = 1.0 if (_cinema_enabled() or (str(args.get("quality", "max")) == "max" and LOOK.perf_old("ssil"))) else 0.0
 	key.directional_shadow_max_distance = 600.0
 	_bw_us["look"] = Time.get_ticks_usec() - tw
 	tw = Time.get_ticks_usec()
@@ -572,6 +573,8 @@ func _build_world() -> void:
 		gfx.torpedo_shot_down.connect(_on_torpedo_shot_down)
 	cam = CamRig.new()
 	cam.name = "Camera"
+	cam.front_fill_distance = true
+	cam.cinema_zoom_dof = _cinema_enabled() and LOOK.post_fx_enabled("DOF")
 	add_child(cam)
 	cam.current = true
 	cam.manual_input.connect(_on_manual_camera)
@@ -592,6 +595,15 @@ func _on_torpedo_shot_down(pos: Vector3) -> void:
 
 
 # the Graphics setting: max (everything but SSIL since issue 1262), high (no SSIL, smaller shadows), low (no MSAA, SSAO or volumetric haze)
+var _ssil_weight := 0.0
+var _ssr_close := false
+
+
+func _cinema_enabled() -> bool:
+	return not title_backdrop and str(args.get("quality", "max")) == "max" \
+		and (_jt(args.get("cinema", false)) or OS.get_environment("VS_BATTLE_CINEMA") == "1")
+
+
 func _apply_quality(q: String) -> void:
 	var vp := get_viewport()
 	if title_backdrop and _vp_saved.is_empty():
@@ -605,6 +617,7 @@ func _apply_quality(q: String) -> void:
 		RenderingServer.directional_shadow_atlas_set_size(2048 if q == "low" else 4096, true)   # the rest of apply_quality_to
 	else:
 		apply_quality_to(vp, q, _jt(args.get("taa", false)), -1, str(args.get("battle_aa", "default")))
+		LOOK.apply_roughness_limiter(q == "max")
 	if aa_was != [vp.msaa_3d, vp.screen_space_aa, vp.use_taa]:
 		SKEEP.event("viewport AA changed %s to %s" % [str(aa_was), str([vp.msaa_3d, vp.screen_space_aa, vp.use_taa])])
 
@@ -1047,7 +1060,7 @@ func _begin(a) -> void:
 		var vb: Dictionary = api.view()
 		var wi: Dictionary = api.world_info()
 		var world_opts := {"biome": wi.get("biome", {}) if wi.get("biome") is Dictionary else {}, "fac": _enemy_fac_of(vb), "hex_world": board.hex_world, "camera": cam, "environment": env,
-			"quality": str(args.get("quality", "max")), "pano": pano, "seed": int(wi.get("seed", 1)) if wi.get("seed") != null else 1, "finale": finale_fight,
+			"quality": str(args.get("quality", "max")), "cinema": _cinema_enabled(), "pano": pano, "seed": int(wi.get("seed", 1)) if wi.get("seed") != null else 1, "finale": finale_fight,
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
 		world_opts["title_backdrop"] = title_backdrop
 		world_opts["legacy_sky_control"] = args.has("legacy-sky-control")
@@ -1096,7 +1109,8 @@ func _begin(a) -> void:
 	V = api.view()
 	_v_rev += 1
 	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.
-	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []))
+	_ssr_close = _cinema_enabled() and cam != null and LOOK.cinema_ssr_close(cam.eased_radius(), false)
+	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []), _cinema_enabled(), _ssr_close)
 	_index_view()
 	if sliced:
 		load_phase = "ships"
@@ -2502,7 +2516,7 @@ func _display_snapshot(u: Dictionary) -> Dictionary:
 
 
 func _sync(v: Dictionary) -> void:
-	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []))
+	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []), _cinema_enabled(), _ssr_close)
 	V = v
 	_v_rev += 1
 	_index_view()
@@ -2966,9 +2980,10 @@ func _exit_tree() -> void:
 	MESH_RETIRE.detach_tree(self)
 	# Issue 3055 (outside check on PR 3079): a parked stage gave the scale back in park_stage. Freed later (a Battle AA
 	# change drops it behind the next battle, sliced), the viewport's FSR 2.2 is that battle's, so it is left alone.
-	if not stage_parked and not title_backdrop and get_viewport() != null \
-			and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
-		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
+	if not stage_parked and not title_backdrop:
+		LOOK.apply_roughness_limiter(false)
+		if get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+			restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
 	var had_stage_paint := stage.paint_prime_active_count() > 0
@@ -11801,6 +11816,16 @@ func _process(dt: float) -> void:
 	# ships in view (the fixed 600 spread them over empty space: soft, blocky hull shadows)
 	if key_light != null and board != null and LOOK.ship_look_v2_enabled():
 		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
+	if str(args.get("quality", "max")) == "max":
+		var cinema_on := _cinema_enabled()
+		if cinema_on and cam != null:
+			var next_close := LOOK.cinema_ssr_close(cam.eased_radius(), _ssr_close)
+			if next_close != _ssr_close:
+				_ssr_close = next_close
+				LOOK.battle_ssr(env, "max", V.get("units", []), true, _ssr_close)
+		var hot_fracture: bool = gfx != null and gfx.has_method("has_hot_fracture") and bool(gfx.has_hot_fracture())
+		if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
+			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt)
 	if world != null and world.has_method("step"):
 		var live_us := _live_cpu_start()
 		world.step(dt)
@@ -12993,8 +13018,10 @@ func park_stage() -> void:
 		cam.current = false
 	if is_instance_valid(_world_environment) and _world_environment.get_parent() == self:
 		remove_child(_world_environment)   # the title's backdrop battle owns the viewport's sky while the stage is parked
-	if not title_backdrop and get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
-		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle (as _exit_tree)
+	if not title_backdrop:
+		LOOK.apply_roughness_limiter(false)
+		if get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+			restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle (as _exit_tree)
 	visible = false
 	process_mode = Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(hud):
@@ -13093,7 +13120,7 @@ func unpark_stage() -> void:
 # True when this stage was built for these settings: the environment, lights and effect pools follow the Graphics quality
 # (and the AA settings), so a stage made at another quality is replaced by a fresh scene.
 func stage_fits(a: Dictionary) -> bool:
-	for k in ["quality", "nebula_wake", "taa", "battle_aa"]:
+	for k in ["quality", "cinema", "nebula_wake", "taa", "battle_aa"]:
 		if str(args.get(k, "")) != str(a.get(k, "")):
 			return false
 	return true

@@ -350,8 +350,8 @@ func _run() -> void:
 	# look (Neon blocker 8), LENSING and DECALS for Ryan's pick (the battle_post_fx_check covers the matrix)
 	var windowed := func() -> String: return "Windows"
 	var fwd := func() -> String: return "forward_plus"
-	check(LOOK.POST_FX_ON == ["LUT"] and LOOK.POST_FX_APPROVED == ["LUT", "DOF", "SSR", "SHOCKWAVE"],
-		"only the LUT is on by default until the LIGHT3062 look passes; DOF, SSR and SHOCKWAVE are listed for the flip")
+	check(LOOK.POST_FX_ON == LOOK.POST_FX_APPROVED and LOOK.POST_FX_APPROVED == ["LUT", "DOF", "SSR", "SHOCKWAVE"],
+		"the R554 approved post effects (LUT, DOF, SSR, SHOCKWAVE) are on by default in Forward+ (issue 4125)")
 	for flag in ["LUT", "DOF", "SSR", "SHOCKWAVE", "LENSING", "DECALS"]:
 		var saved := OS.get_environment("VS_BATTLE_" + flag)
 		OS.unset_environment("VS_BATTLE_" + flag)

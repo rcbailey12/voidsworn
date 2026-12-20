@@ -21,11 +21,21 @@ const MESH_WATCH := preload("res://render/mesh_watch.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
 
+const FRONT_NEAR_R := 35.0
+const FRONT_FAR_R := 150.0
+const FRONT_NEAR_SHARE := 0.035
+const FRONT_FAR_SHARE := 0.080
+const FRONT_NEAR_SPEC_PROD := 0.058
+const FRONT_FAR_SPEC_PROD := 0.084
+const FRONT_FALLBACK_R := 170.0
+
 var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
 var soft := false
 var front := false   # issue 3062: the front fill (LOOK.FRONT), from just above and behind the camera
 var _soft_seen := false
+var _last_front_radius := -1.0
+var _last_front_key_e := -1.0
 # Issue 3062 (R554 item 2): the board's landmark (LOOK.landmark_rig). A share of its colour, and a turn of the light toward
 # it (around the vertical, at most `_lm_turn` degrees) so the bright edge sits on the landmark's side when the landmark is
 # beyond the ships. `_lm_pos` a point landmark (the dead-star well), `_lm_dir` a far one (a planet); neither on open boards.
@@ -58,12 +68,35 @@ func configure() -> void:
 	visible = light_energy > 0.0 and (not soft or _soft_seen)
 
 
+static func front_response(radius: float) -> Vector2:
+	var k := smoothstep(FRONT_NEAR_R, FRONT_FAR_R, radius)
+	var share := lerpf(FRONT_NEAR_SHARE, FRONT_FAR_SHARE, k)
+	var spec := lerpf(FRONT_NEAR_SPEC_PROD, FRONT_FAR_SPEC_PROD, k) / maxf(share, 1e-4)
+	return Vector2(share, spec)
+
+
+func _update_front_for_radius(radius: float) -> void:
+	var key_e := LOOK.key_energy()
+	if _last_front_radius >= 0.0 and absf(radius - _last_front_radius) < 0.05 and is_equal_approx(key_e, _last_front_key_e):
+		return
+	var front_tune: Dictionary = LOOK.tune.get("front", {}) if LOOK.tune.get("front") is Dictionary else {}
+	var resp := front_response(radius)
+	var share := float(_cfg.get("share", resp.x)) if front_tune.has("share") else resp.x
+	var spec := float(_cfg.get("spec", resp.y)) if front_tune.has("spec") else resp.y
+	light_energy = share * key_e
+	light_specular = spec
+	visible = light_energy > 0.0
+	_last_front_radius = radius
+	_last_front_key_e = key_e
+
+
 func _configure_front() -> void:
 	_cfg = LOOK.front_of()
 	light_color = LOOK.FILL_COL.lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
-	light_energy = float(_cfg.get("share", 0.045)) * LOOK.key_energy()
+	_last_front_radius = -1.0
+	_last_front_key_e = -1.0
+	_update_front_for_radius(FRONT_FALLBACK_R)
 	light_volumetric_fog_energy = 0.0   # a camera light has no place in the fog
-	light_specular = float(_cfg.get("spec", 2.0))
 	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER
 	shadow_enabled = false
 	visible = light_energy > 0.0
@@ -109,6 +142,10 @@ func _follow() -> void:
 	if front:
 		# toward the camera, tipped up over it: the source sits above and behind the camera's eye
 		to_light = b.z.rotated(b.x.normalized(), -deg_to_rad(float(_cfg.get("alpha", 30.0)))).normalized()
+		var radius := FRONT_FALLBACK_R
+		if cam.has_method("eased_radius") and bool(cam.get("front_fill_distance")):
+			radius = float(cam.call("eased_radius"))
+		_update_front_for_radius(radius)
 	if _lm_turn > 0.0 and not front:
 		var lm := _landmark_bearing(cam)
 		var flat := Vector3(to_light.x, 0.0, to_light.z)
