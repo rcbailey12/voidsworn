@@ -833,6 +833,7 @@ static func popped(fx) -> PlatePool:
 # Every number comes from the hole's seed, never from the battle's random stream. skins: the paint for each hull surface of the
 # plate's mesh; the surface after them is the inner face, in the hull's own inside.
 static func pop_plate(fx, s, plate: Dictionary, skins: Array) -> MeshInstance3D:
+	if bool(fx.closed) or not fx.is_inside_tree(): return null
 	var pool := popped(fx)
 	if pool == null:
 		pool = PlatePool.new()
@@ -856,7 +857,7 @@ static func pop_plate(fx, s, plate: Dictionary, skins: Array) -> MeshInstance3D:
 		node.set_surface_override_material(i, skins[i])
 	# The inner face is the other plates' back (backing_material), read from the paint this plate tore from: no hull ray here.
 	var inner: Dictionary = FRAGMENTS.inner_finish(s)
-	var source: Material = skins[0].get_meta("fx_hull_source", null)
+	var source: Material = skins[0].get_meta("fx_hull_source", null) if not skins.is_empty() else null
 	var maps: Array = FRAGMENTS.finish_maps(source) if source is BaseMaterial3D else [null, null, null]
 	node.set_surface_override_material(skins.size(), plate_for(fx, maps, faction, [], inner, true))
 	light_plate(node, faction, load("res://fx/fx_death.gd")._source_rim_layer(s))

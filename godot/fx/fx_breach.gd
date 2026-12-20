@@ -439,6 +439,7 @@ static func _base(kind: int, style: int, c: Vector3, n: Vector3, R: float, seed_
 	e.kind = kind
 	e.style = style
 	e.c = c
+	e.hit_origin = c
 	e.n = n.normalized()
 	e.t1 = e.n.cross(Vector3.UP if absf(e.n.y) < 0.9 else Vector3.RIGHT).normalized()
 	e.t2 = e.n.cross(e.t1)
@@ -3892,9 +3893,12 @@ static func popped_holes(s) -> Dictionary:
 	return s.get_meta("fx_popped_holes", {})
 
 
-# A hole keeps its seed and section when a later stage widens it, so a growing hole is still the same hole.
-static func hole_key(E: Ent) -> Vector2i:
-	return Vector2i(roundi(E.seed_v * 1000.0), E.sec)
+# Which hole this is: its seed and the point on the hull it was opened from. A later stage or a repeat hit widens it from that
+# same point, even where the footprint slides its centre. The seed alone is not enough: the stage and heavy-hit formulas can
+# give two holes in one section the same number.
+static func hole_key(E: Ent) -> Vector4i:
+	var at := Vector3i((E.hit_origin * 1000.0).round())
+	return Vector4i(roundi(E.seed_v * 1000.0), at.x, at.y, at.z)
 
 
 static func _hole_is_new(ledger: Dictionary, E: Ent) -> bool:
@@ -4877,6 +4881,7 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 		"chitin":
 			bend = 0.35; buckle = 0.035
 	var e := hole(hull, cc, nn, r, bend, buckle, seed_v, style)
+	e.hit_origin = c   # where it was asked for: the footprint may slide the centre further as the hole grows (hole_key)
 	e.v2 = kind
 	match rim:
 		"modular":

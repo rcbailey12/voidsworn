@@ -43,6 +43,10 @@ func _run() -> void:
 	await _pool_cap()
 	await _restored_wounds()
 	await _growing_hole()
+	await _sliding_hole()
+	await _shared_seed()
+	await _live_seed_clash()
+	await _closed_stage()
 	var built := _built_hulls()
 	print("built hulls found: ", built.size())
 	for row in built:
@@ -428,6 +432,93 @@ func _growing_hole() -> void:
 	var opened := BREACH.popped_holes(s).size()
 	check(opened >= 1 and _active() == opened, "growing: %d holes over three stages, %d plates" % [opened, _active()])
 	await _close("growing")
+
+
+# A hole beside an edge slides its centre along the plating as it widens. It is still the hole that popped.
+func _sliding_hole() -> void:
+	_open()
+	var s = _fixture_ship("SLIDE", "sunward")
+	var small: BREACH.Ent
+	var wide: BREACH.Ent
+	# the contact where the two sizes settle furthest apart, along the hull's long edge and its corner
+	for k in 300:
+		var at := Vector3(10.0 + (k % 20) * 0.1, 2.5, 2.5 + (k / 20) * 0.1)
+		var x := BREACH.place_hole(s.hull, at, Vector3.UP, s.hull.L * BREACH.V2_HOLE_L[0], 5.5, "sunward")
+		var y := BREACH.place_hole(s.hull, at, Vector3.UP, s.hull.L * BREACH.V2_HOLE_L[2], 5.5, "sunward")
+		if x.has_cut() and y.has_cut() and (small == null or x.c.distance_to(y.c) > small.c.distance_to(wide.c)):
+			small = x
+			wide = y
+	small.sec = 1
+	wide.sec = 1
+	check(small.c.distance_to(wide.c) > small.R,
+		"sliding: the wider hole's centre moves past the first one's edge (%.2f, radius %.2f)" % [small.c.distance_to(wide.c), small.R])
+	await _rebuild(s, [small])
+	await _rebuild(s, [wide])
+	check(_active() == 1, "sliding: it pops once (%d)" % _active())
+	await _close("sliding")
+
+
+# Two holes with one seed in one section, in different places: each throws its own plate, opened together or one after the
+# other, and neither throws again.
+func _shared_seed() -> void:
+	for together in [true, false]:
+		_open()
+		var tag := "shared seed, %s" % ("together" if together else "in turn")
+		var s = _fixture_ship("TWIN", "sunward")
+		var a := _hole(s, Vector3(-1.5, 2.5, 0), Vector3.UP, 1, 10.72)
+		var b := _hole(s, Vector3(1.5, 2.5, 0), Vector3.UP, 1, 10.72)
+		check(a.has_cut() and b.has_cut() and a.seed_v == b.seed_v and a.sec == b.sec, tag + ": two open holes share a seed and a section")
+		if not together:
+			await _rebuild(s, [a])
+			check(_active() == 1, tag + ": the first throws its plate (%d)" % _active())
+		await _rebuild(s, [a, b])
+		check(_active() == 2, tag + ": both holes throw a plate (%d)" % _active())
+		var inv: Transform3D = s._dmg_root.global_transform.affine_inverse()
+		for e: BREACH.Ent in [a, b]:
+			check(_plates().filter(func(r: Dictionary) -> bool: return (inv * (r["at"] as Vector3)).distance_to(e.c) < e.R).size() == 1,
+				tag + ": one plate left the hole at x %.1f" % e.c.x)
+		await _rebuild(s, [b, a])
+		var wider := _hole(s, a.hit_origin, Vector3.UP, 1, 10.72)
+		await _rebuild(s, [wider, b])
+		check(_active() == 2, tag + ": neither throws again (%d)" % _active())
+		await _close(tag)
+
+
+# The same clash as a battle makes it: the section's stage hole, then a heavy hit whose mark seed lands on the same number.
+func _live_seed_clash() -> void:
+	_open()
+	var s = _fixture_ship("CLASH", "sunward")
+	# fx_ship.gd builds the stage seed from the ship's seed mod 1000 and the mark seed from it mod 997 and the hit count
+	for n in 4000:
+		var hits := (float(n % 1000) * 0.01 + 3.7 - float(n % 997) * 0.013 - 0.77) / 1.37
+		if hits > 0.5 and absf(hits - roundf(hits)) * 1370.0 < 0.4:
+			s._seed = n
+			s._mark_n = roundi(hits) - 1
+			break
+	s.section_fraction[1] = 0.5
+	s._ents[1] = s._plan(fx, 1, 2)
+	s._dmg_request(fx)
+	s.flush_damage(fx)
+	s.add_mark(fx, "torp", 3, Vector3(3, 2.5, 0), Vector3.UP, Vector3.DOWN)
+	s.flush_damage(fx)
+	var cuts: Array = (s._ents[1] + s._marks).filter(func(e: BREACH.Ent) -> bool: return e.has_cut())
+	check(cuts.size() == 2 and roundi(cuts[0].seed_v * 1000.0) == roundi(cuts[1].seed_v * 1000.0) and cuts[0].sec == cuts[1].sec,
+		"clash: a stage hole and a heavy hit open on one seed (%s)" % str(cuts.map(func(e: BREACH.Ent) -> float: return e.seed_v)))
+	check(_active() == 2, "clash: both throw a plate (%d)" % _active())
+	await _close("clash")
+
+
+# A stage that is closing, or out of the tree, takes no plate.
+func _closed_stage() -> void:
+	_open()
+	var s = _fixture_ship("SHUT", "sunward")
+	fx.closed = true
+	check(DEBRIS.pop_plate(fx, s, {}, []) == null and DEBRIS.popped(fx) == null, "closed: a closed stage takes no plate")
+	fx.closed = false
+	world.remove_child(fx)
+	check(DEBRIS.pop_plate(fx, s, {}, []) == null and DEBRIS.popped(fx) == null, "closed: nor does one out of the tree")
+	world.add_child(fx)
+	await _close("closed")
 
 
 # Teardown as the battle stage does it: the pool is one of the encounter's nodes, and nothing of it outlives them.
