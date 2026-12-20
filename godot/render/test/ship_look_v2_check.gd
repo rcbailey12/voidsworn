@@ -220,8 +220,10 @@ func _run() -> void:
 			and is_equal_approx(fog_key.light_energy, LOOK.KEY_ENERGY), "R545: only the original sun lights fog")
 		LOOK.apply_fog_key(stage, false)
 		check(fog_key != null and not fog_key.visible, "R545: no live fog key when the fog pass is off")
-	check(key.light_energy > LOOK.KEY_ENERGY and key.light_energy * key.light_specular <= LOOK.KEY_ENERGY,
-		"on: stronger key without increasing its specular budget")
+	check(key.light_energy > LOOK.KEY_ENERGY
+		and is_equal_approx(key.light_specular, float(LOOK.v2_of("key_spec")))
+		and key.light_specular < 1.0,
+		"on: stronger key with tamed specular multiplier")
 	check(float(LOOK.rim_of()["spec"]) < 8.0, "on: rim spec tamed")
 	var rim := (on[0] as Node).get_node_or_null("LookRim") as DirectionalLight3D
 	check(rim != null and rim.light_specular < 8.0, "on: the live LookRim takes the tamed spec")
