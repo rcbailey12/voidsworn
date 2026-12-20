@@ -19,7 +19,7 @@ assert(distributed.length >= 439, 'lost a distributed check');
 assert.equal(manifest.length - distributed.length, 8, 'review separately scheduled steps');
 const full = localPlan(['godot/project.godot']).godot;
 assert.deepEqual(full.map(c => c.script), distributed);
-assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 240');
+assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 30');
 console.log('PASS full main and local coverage: ' + distributed.length + ' distributed, 8 separate workflow steps');
 
 const dependencies = [

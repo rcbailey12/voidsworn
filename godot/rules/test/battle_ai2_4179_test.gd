@@ -15,6 +15,7 @@ func _initialize() -> void:
 		return
 	for level in ["standard", "veteran"]:
 		_check_level(api, level)
+	_check_fade(api)
 	print("battle AI-2: PASS" if failures == 0 else "battle AI-2: FAIL (%d)" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -28,6 +29,24 @@ func _position(r: Rules, u: Dictionary, p: Dictionary) -> float:
 	if r.aiVet():
 		return r.evalThreatVet(u, r._ai_threat_guns([p], u), {}, r.moveRules(u), false, false)
 	return r.evalThreat(u, [p], true)
+
+
+func _check_fade(api: API) -> void:
+	api.new_battle_scenario({"seed": 4179, "admiral": "vex", "fleet": ["penitent"],
+		"fac": "glasswrights", "enemies": ["i_wisp"], "obj": "rout", "shape": "open", "map": "open",
+		"dep": "line", "kind": "battle", "sector": 1})
+	var r: Rules = api.R
+	r.B.alt = true
+	r.B.terrain = {}
+	r.startSideTurn("enemy")
+	var p: Dictionary = r.caps("player")[0]
+	var u: Dictionary = r.caps("enemy")[0]
+	var gun := r.mkWeapon("laser", "T", {})
+	gun.merge({"r": 3, "dmg": 20, "fired": true, "cdLeft": 1}, true)
+	p.merge({"q": 12, "r": 9, "activated": true, "weapons": [gun]}, true)
+	u.merge({"q": 9, "r": 9, "facing": 3, "mp": 1, "postFire": true, "postMp": 1}, true)
+	_check(r.hdist(p, u) == gun.r and r.fadeMove(u) and r.hdist(p, u) > gun.r,
+		"Glasswright fades beyond the spent gun's range before it reloads")
 
 
 func _check_level(api: API, level: String) -> void:
