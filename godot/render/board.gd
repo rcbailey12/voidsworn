@@ -200,9 +200,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 				_terrain_keep.erase(p)
 				_terrain_keep[p] = kept
 				continue   # loaded by an earlier battle this session: load() is a cache hit
-			# issue 4051: use_sub_threads loads scene textures in parallel while non-headless
-			if ResourceLoader.load_threaded_request(p, "", A4P.cold_load4()) == OK:
-				_terrain_loads.append(p)
+			_request_terrain(p)
 		t = _step("terrain_request", t)
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
 		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
@@ -311,6 +309,12 @@ static func clear_static() -> void:
 	_terrain_keep.clear()
 var _terrain_loads := []   # threaded requests not collected yet
 const TERRAIN_WAIT_MS := 60000
+
+
+# Parallel across files only, just like ship staging. Nested loads can stall the whole pool.
+func _request_terrain(path: String) -> void:
+	if ResourceLoader.load_threaded_request(path, "", false) == OK:
+		_terrain_loads.append(path)
 
 
 # collect every terrain request once; wait false: one still running goes to ShipView.retire_build, collected over the

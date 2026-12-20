@@ -9,6 +9,7 @@ const PLACEHOLDERS := preload("res://render/placeholder_guard.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const WORK := preload("res://bench/perf_24ship_workload.gd")
 const RECEIPT := preload("res://bench/perf_24ship_receipt.gd")
+const BREACH_TIMEOUT_USEC := 25_000_000
 const PIPE_INFO := {
 	"canvas": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
 	"mesh": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
@@ -56,23 +57,33 @@ func _run() -> void:
 	report.build = "editor" if OS.has_feature("editor") else "export"
 	report.adapter = RenderingServer.get_video_adapter_name()
 	report.renderer = RenderingServer.get_current_rendering_method()
+	print("[perf24] load scenario")
 	report.scenario = WORK.scenario()
+	print("[perf24] load instantiate battle")
 	b = BATTLE.instantiate()
 	b.args["quiet"] = true
 	b.args["quality"] = "max"
 	b.bot = false
 	b.tips_off = true
 	b.external = true
+	print("[perf24] load enter tree")
 	root.add_child(b)
+	print("[perf24] load start_scenario")
 	var start := Time.get_ticks_msec()
 	b.start_scenario(report.scenario.duplicate(true))
+	var phase := ""
+	print("[perf24] load waiting for battle")
 	while b.warming or b.busy or b.api == null or b.views.is_empty():
+		if phase != b.load_phase:
+			phase = b.load_phase
+			print("[perf24] load %s at %d ms" % [phase if phase else "finishing", Time.get_ticks_msec() - start])
 		if Time.get_ticks_msec() - start > 300_000:
-			report.errors.append("battle did not become ready")
+			report.errors.append("battle did not become ready (phase %s, views %d)" % [phase, b.views.size()])
 			break
 		await process_frame
 	report.load_ms = Time.get_ticks_msec() - start
 	if report.errors.is_empty():
+		print("[perf24] load ready in %d ms, settling viewport" % report.load_ms)
 		await _measure()
 	if b.gfx != null:
 		report.late = late(b.gfx)
@@ -173,9 +184,30 @@ func _live_cpu(action: String, start: int, end: int) -> void:
 		marks_usec = end - start
 
 
+# Use the same pending snapshot as the trace. Keep partial results even on a failed run.
+static func breach_done(result: Dictionary, gfx, revisions: Dictionary, pending: Array, frames: int, elapsed_usec: int) -> bool:
+	result.rebuilt.clear()
+	for id in revisions:
+		if id in pending:
+			continue
+		var ship = gfx.ship(id)
+		if ship != null and ship.damage_revision > revisions[id]:
+			result.rebuilt.append(id)
+	if frames < RECEIPT.FRAMES.breach:
+		return false
+	if result.rebuilt.size() == 6:
+		result.breach_settled = true
+		return true
+	if elapsed_usec >= BREACH_TIMEOUT_USEC:
+		result.errors.append("damage jobs rebuilt %d/6 heroes in %.2f s" % [result.rebuilt.size(), elapsed_usec / 1e6])
+		return true
+	return false
+
+
 func _phase(phase: String) -> void:
 	var breach := phase == "breach"
-	var limit: int = 900 if breach else RECEIPT.FRAMES[phase]
+	var limit: int = RECEIPT.FRAMES[phase]
+	var breach_start := 0
 	# A fast GPU can finish the historical 240 draws before the capital hulls part.
 	# Trace that tail separately so the historical percentiles still cover exactly 240.
 	if phase == "combat":
@@ -183,16 +215,19 @@ func _phase(phase: String) -> void:
 	var tail_deadline := 0
 	var revisions := {}
 	var last := Time.get_ticks_usec()
-	for i in limit:
+	var frames := 0
+	while breach or frames < limit:
+		var i := frames
+		frames += 1
 		marks_usec = -1
 		await process_frame
 		var events := {}
 		if breach and i == 0:
-			var start := Time.get_ticks_usec()
+			breach_start = Time.get_ticks_usec()
 			for id in plan.heroes:
 				revisions[id] = b.gfx.ship(id).damage_revision
 				b.gfx.sync_ship(id, WORK.wound(b.VU[id]))
-			report.launch_ms = (Time.get_ticks_usec() - start) / 1000.0
+			report.launch_ms = (Time.get_ticks_usec() - breach_start) / 1000.0
 			events = {"sync": plan.heroes, "launch_ms": report.launch_ms,
 				"pending_at_launch": WORK.pending(b.gfx, plan.heroes)}
 		elif phase == "combat" and (i == WORK.DEATH_FRAME or i in WORK.WAVES):
@@ -217,8 +252,11 @@ func _phase(phase: String) -> void:
 		rows.append(row)
 		previous_pipes = row.pipelines
 		last = stamp
+		var settled := breach and breach_done(report, b.gfx, revisions, pending, frames, stamp - breach_start)
 		if marks_usec < 0 or not b.hud.visible or not FX.HULL.late_watch:
 			report.errors.append("lost HUD processing or late shader watch during " + phase)
+			return
+		if settled:
 			return
 		if phase == "combat" and i + 1 >= RECEIPT.FRAMES.combat:
 			if report.splits.size() == 4:
@@ -227,18 +265,6 @@ func _phase(phase: String) -> void:
 				tail_deadline = stamp + 6_000_000
 			elif stamp >= tail_deadline:
 				return
-		if breach and i + 1 >= RECEIPT.FRAMES.breach and pending.is_empty():
-			var rebuilt := []
-			for id in plan.heroes:
-				var ship = b.gfx.ship(id)
-				if ship != null and ship.damage_revision > revisions[id]:
-					rebuilt.append(id)
-			if rebuilt.size() == 6:
-				report.rebuilt = rebuilt
-				report.breach_settled = true
-				return
-	if breach:
-		report.errors.append("six damage jobs did not launch and settle within 900 frames")
 
 
 static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wall: float,

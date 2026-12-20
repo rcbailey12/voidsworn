@@ -6,9 +6,16 @@ extends DirectionalLight3D
 # sets it up on every board and hides it off dead-star boards. Each frame it copies the key's shadow reach, which
 # battle.gd (and the look bench) set from the camera, so both shadow lights cover the same ground.
 
+const LOOK := preload("res://render/look.gd")
+const CamRig := preload("res://render/camera_rig.gd")
+
 var key: DirectionalLight3D = null
+var low := false
 
 
 func _process(_dt: float) -> void:
 	if visible and is_instance_valid(key):
 		directional_shadow_max_distance = key.directional_shadow_max_distance
+		var cam := get_viewport().get_camera_3d() as CamRig if is_inside_tree() else null
+		if cam != null:
+			LOOK.apply_shadow_zoom(self, cam.r, low)
