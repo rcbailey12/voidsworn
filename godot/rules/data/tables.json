@@ -1,5 +1,5 @@
 {
-  "sha256": "48f2f1c6f477484e30a8c7c365d309e455d3a2b4e14eb4df7fa5a6c3ec7ee459",
+  "sha256": "5aab0dcd300daa8e66fa3aeca0a89c851cad8837e90f47a31b4c60fd3805216b",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
@@ -1334,8 +1334,6 @@
       "lanceSure": 1,
       "treeTempHp": "#d:3fc999999999999a",
       "chaser": "#d:3fc999999999999a",
-      "lockerSlow": 1,
-      "boardSabotage": 1,
       "pyreNova": 1,
       "juggBrace": 1,
       "stormWard": 1,
@@ -1544,7 +1542,7 @@
       "glasswrights": {"n":"Prism charge","d":"Shields refill at the start of a turn if the ship was not struck since its last turn. If struck, it gets only normal shield regen. Ships can slip away after firing, but cannot Brace."},
       "chorus": {"n":"Thermal harvest","d":"Living bio-ships regrow carapace each round, and ship kills let the killer and nearby allies regrow more. Their bio-hulls have no shields."},
       "eclipse": {"n":"Archive restore","d":"An eligible fallen ship reassembles next round with 35% hull, but never the flagship. Fold drives pass through ships, rocks and wrecks at no extra cost. Eclipse hulls have no shields."},
-      "hullbreakers": {"n":"Close in","d":"Heavy rams deal more damage with less recoil. Rocket salvos replace torpedoes. No lances. Earn 20 extra credits after a victory with wrecks and tow hulls up to 2 CP."},
+      "hullbreakers": {"n":"Close in","d":"Heavy rams hit harder with less recoil. Rocket salvos replace torpedoes. No lances. Win with wrecks for +20 cr. Tow hulls up to 2 CP."},
       "sunward": {"n":"Line of battle","d":"After moving 2 or more hexes, flank guns deal 45% more damage. Brace covers one adjacent ally facing the same way."}
     },
     "ECL_VIOLET": "#ddc4ff",

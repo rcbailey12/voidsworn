@@ -41,6 +41,9 @@ func _run() -> void:
 	var staged := 0
 	for row in plan["wires"]:
 		var id: String = row["id"]
+		if id == "ord_board_grapple":
+			_check(not index.has(id) and not s.cues.has(row["cue"]), "retired grapple is not live")
+			continue
 		var key: String = row.get("append", id)
 		var takes: Array = index.get(key, [])
 		var expected_new := int(row["takes"])
@@ -106,7 +109,7 @@ func _run() -> void:
 		"the wreck uses the approved Wave H recording, not the old pack layers")
 	_check(Kit.press_cue("purchase") == "ui_purchase" and Kit.press_cue("install") == "ui_module_install"
 		and Kit.press_cue("relic") == "ui_relic_socket", "shared UI hook owns the new one-shot cues")
-	_check(plan["wires"].size() == 80 and staged == 2, "all 80 keeper IDs are accounted for, including two design holds")
+	_check(plan["wires"].size() == 80 and staged == 2, "all 80 keeper IDs are accounted for, including two design holds and the retired grapple")
 	_wave_h(s, index)
 	s.free()
 	ui.free()

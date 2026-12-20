@@ -45,6 +45,7 @@ func _init() -> void:
 	_heat_inline_save()
 	_old_profile_save()
 	_every_container()
+	_hunter_orders()
 	_old_yard()
 	_case_fixtures()
 	_career_fixture()
@@ -297,6 +298,15 @@ func _every_container() -> void:
 	var view := {"hunter": true, "summary": {"nem": {}}}
 	SaveRename.hunter_view(view, [])
 	check(view.get("hunter") == true and view["summary"].has("hunter"), "containers: screen data renames inside, never its own keys")
+
+
+func _hunter_orders() -> void:
+	var c := _campaign()
+	var run: Dictionary = JSON.parse_string(_text(FIX + "issue_1290/old_yard.json"))["run"]
+	run["hunter"] = {"seen": {"board": 2, "ram": 1}, "adaptSeen": {"armor": ["board", "ram"]}}
+	var migrated = c.migrateRun(run)
+	check(migrated["hunter"]["seen"] == {"ram": 1}, "Hunter forgets retired order counts")
+	check(migrated["hunter"]["adaptSeen"] == {"armor": ["ram"]}, "Hunter keeps only live orders in adaptation history")
 
 
 # issue 1290: a yard run with no Hunter key at all. The shim leaves it alone; the defaults then add an empty "hunter".

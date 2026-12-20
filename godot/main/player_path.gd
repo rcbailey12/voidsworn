@@ -340,8 +340,7 @@ func _campaign_choice(on: Array) -> Array:
 				continue
 			if name != "takeSalvage":
 				return a
-			# then a refit, then the money. The old first-listed pick refitted every time and the seed 121 fleet stayed at
-			# three ships against a hulk-carrier and two raiders.
+			# Prefer a tow, then a refit, then credits so the fleet can grow.
 			var pick := str(a[1])
 			var key := "%d:%s:%s" % [battle_number, name, pick.get_slice(":", 0)]
 			var order := REWARD_ORDER.find(pick.get_slice(":", pick.get_slice_count(":") - 1))

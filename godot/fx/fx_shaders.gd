@@ -2924,7 +2924,7 @@ void fragment() {
 	}
 	vec3 gc = glow;
 	if (style == 8) { gc = vec3(0.42, 0.46, 0.08); hot *= 0.2; }
-	if (style == 4 || style == 11) { hot *= 0.3; }
+	if (style == 4) { hot *= 0.3; }
 	vec3 em = gc * (lam * fall * 0.6 * fl * (0.3 + 0.7 * smoothstep(0.1, 0.8, deep)) + emb * 0.8 * (0.6 + 0.4 * fl) * (1.0 - smoothstep(0.3, 1.4, dist))) * hot;
 	if (style == 1) {
 		// a lance cut: the metal round the burn-through is molten, white, then orange, then dull red, then black
@@ -3688,7 +3688,7 @@ void fragment() {
 		else if (style == 8) { sc = acid_tint * 4.0; scl = 2.5; sk = 0.45; }
 		else if (style == 9) { sc = ion_damage; scl = 6.0; sk = 1.3; }
 		else if (style == 7) { sk = 1.0; scl = 6.0; }
-		else if (style == 6 || style == 11) { scl = 9.0; sk = 1.2; }
+		else if (style == 6) { scl = 9.0; sk = 1.2; }
 		else if (style == 10) { sc = vec3(1.0, 0.55, 0.25); scl = 5.0; sk = 1.1; }
 		else if (style == 12 || style == 13) { sk = 0.0; }
 		else if (style == 16) { sc = prism_damage; scl = 3.0; }
@@ -3703,7 +3703,7 @@ void fragment() {
 		if (style != 10 && style != 7 && style != 16 && style != 17) { hc *= 0.7; ha = min(1.0, ha * 1.25); }
 		// r12 (Opus): plasma, shell and gauss scars stay stronger once cooled: darker, denser char
 		if (style == 2 || style == 3 || style == 4 || style == 5) { hc *= 0.6; ha = min(1.0, ha * 1.3); }
-		if (style == 6 || style == 11 || style == 5) {
+		if (style == 6 || style == 5) {
 			// torn holes keep a dull ember ring for a long while, so a hit ship still shows where it was holed
 			hem += vec3(1.0, 0.32, 0.06) * smoothstep(0.62, 0.8, hn) * (1.0 - smoothstep(0.15, 0.5, hu)) * (0.08 + 0.5 * live) * exp(-age / 40.0);
 		}

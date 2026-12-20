@@ -55,7 +55,8 @@ func _run() -> void:
 	# round 4 lost a salvo. Issue 4126: Cluster 3 accuracy (stationary shooter and
 	# target size) sinks Warden x06 before it pops evasive in round 4, leaving two
 	# deterministic round-4 torpedo salvos on seed 31 while keeping worker-thread checks strict.
-	var expected := {"x05": ["x09", 1, 0], "x010": ["x05", 3, 0]}
+	# 2026-12-19: #4148 Batch 2 changes seed 31's targets and interception counts.
+	var expected := {"x010": ["x04", 3, 2], "x05": ["x010", 1, 0]}
 	var on_worker := battle.round4_steps > 0 and battle.round4_steps == battle.round4_worker_steps and battle.round4_sync_commands == 0
 	var reached_round5 := battle.errors.is_empty() and int(battle.V.get("round", 0)) >= 5
 	var ok := on_worker and reached_round5 and battle.salvos == expected

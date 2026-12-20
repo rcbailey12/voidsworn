@@ -345,8 +345,10 @@ func _migrate_hunter_orders(n) -> void:
 	for k in ["seen", "adaptSeen"]:
 		if n.get(k) is Dictionary:
 			n[k].erase("board")
-			for record in n[k].values():
+			for key in n[k]:
+				var record = n[k][key]
 				if record is Dictionary: record.erase("board")
+				elif record is Array: n[k][key] = record.filter(func(order): return order != "board")
 	for k in ["beat", "last_beat"]:
 		if n.get(k) == "board": n.erase(k)
 

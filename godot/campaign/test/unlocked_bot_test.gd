@@ -3,11 +3,11 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
-	"sunward": [359, "thale", "ascendant"], # Seed 358 reaches the Ascendant yard without enough credits after fleet losses.
-	"meridian": [344, "reyes", "h_picket_i"], # Issue 4049 Package 2A (protocol offers always taken): seed 346 retreats at 4-3, then loses at 4-2. Seed 341 loses before 2 fights.
-	"hullbreakers": [351, "mott", "c_reaver_t"], # Issue 4049 Package 4A (Mott now ignites targets with wing hits): seed 350 loses at 2-2 before two fights with the Reaver variant.
+	"sunward": [362, "thale", "ascendant"], # 2026-12-19: #4148 Batch 2 ends seed 359 at 4-2 before the second Ascendant fight.
+	"meridian": [349, "reyes", "h_picket_i"], # Issue 4148: seed 344 leaves the purchased Picket out at 1-2.
+	"hullbreakers": [353, "mott", "c_reaver_t"], # Issue 4148: seed 351 leaves the purchased Reaver out at 3-2.
 	"chorus": [343, "razormaw", "b_spitter_s"], # Issue 4049: at seed 342 the bought Spitter no longer deploys at 4-0 after the fight at 2-0.
-	"glasswrights": [343, "vaelen", "i_wisp_l"],
+	"glasswrights": [345, "vaelen", "i_wisp_l"], # Issue 4148: seed 343 leaves the purchased Wisp out at 1-1.
 	"eclipse": [339, "sekhmar", "d_scythe_s"], # Seed 340 loses at 4-0 on the first deployment of the Scythe variant.
 }
 

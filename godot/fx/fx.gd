@@ -144,7 +144,6 @@ enum BreachStyle {
 	ACID = 8,
 	ION = 9,
 	RAM = 10,
-	HATCH = 11,
 	DENT = 12,
 	SCORCH = 13,
 	PATCH = 14,
