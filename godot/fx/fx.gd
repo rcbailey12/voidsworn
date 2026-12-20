@@ -3548,8 +3548,9 @@ func _arrival_files(clock: Dictionary, paths: Dictionary, files: Array[String], 
 # always gets a turn, so a slow frame still moves on. (A budget of 0 or less means no limit to the collectors.)
 func _arrival_collect(clock: Dictionary, queue: Array) -> void:
 	ATLAS_STOCK.collect_queue_slice(queue, maxi(_arrival_left(clock), 1))
-	if not LW_BOOK._pending.is_empty() and _arrival_left(clock) > 0:
-		LW_BOOK.warm_collect_slice(self, _arrival_left(clock))
+	var left := _arrival_left(clock)   # read once: a second look could be the 0 that means no limit
+	if left > 0 and not LW_BOOK._pending.is_empty():
+		LW_BOOK.warm_collect_slice(self, left)
 	while _arrival_left(clock) > 0 and _take_ready_body(_arrival_bodies):
 		pass
 

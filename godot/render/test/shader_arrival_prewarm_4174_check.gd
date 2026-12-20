@@ -27,6 +27,15 @@ const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 
+# An fx whose slice runs out after a set number of looks at the clock (PR 4177 review round 2).
+class CrossingFx extends "res://fx/fx.gd":
+	var looks := 0
+
+	func _arrival_left(_clock: Dictionary) -> int:
+		looks -= 1
+		return 1 if looks >= 0 else 0
+
+
 var failures := 0
 var _world: Node3D
 var _cam: Camera3D
@@ -345,6 +354,7 @@ func _test_arrivals() -> void:
 	_check(fx._missing_atlases(["meridian"]).is_empty() and fx.stage_warm.last["undrained"] == 0 and STOCK.phase == "battle", "which brings them back under it")
 
 	await _test_many_parts(fx, mesh)
+	_test_crossing()
 	await _test_late_file(fx, mesh)
 	_test_miss_count(fx)
 
@@ -400,6 +410,21 @@ func _test_many_parts(fx: FX, mesh: ArrayMesh) -> void:
 	_check(not taken.is_empty(), "and a fresh one takes them in")
 	fx._arrival_bodies.clear()
 	fx._arrival_held.clear()
+
+
+# The deadline may pass between any two looks at the clock: the weapon atlases' taker must never be handed the 0 that means
+# "no limit", which takes every file at once.
+func _test_crossing() -> void:
+	var book := FX.LW_BOOK._pending.duplicate()
+	for looks in 4:
+		var fx := CrossingFx.new()
+		fx.looks = looks
+		FX.LW_BOOK._pending.assign(["res://fx/atlases/no_such_4174_a.png", "res://fx/atlases/no_such_4174_b.png", "res://fx/atlases/no_such_4174_c.png"])
+		fx._arrival_collect({}, [])
+		var took := 3 - FX.LW_BOOK._pending.size()
+		_check(took == (1 if looks >= 2 else 0), "a slice that crosses its end after %d looks takes %d of 3 weapon atlases" % [looks, took])
+		fx.free()
+	FX.LW_BOOK._pending.assign(book)
 
 
 func _test_late_file(fx: FX, mesh: ArrayMesh) -> void:
