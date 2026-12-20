@@ -177,7 +177,7 @@ static func ship_look_v2_enabled() -> bool:
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
-	"key": 6.9, "key_spec": 0.70, "ambient": 0.04, "fill": 0.032,
+	"key": 6.9, "key_spec": 1.0, "ambient": 0.04, "fill": 0.032,
 	"normal_bias": 0.4, "bias": 0.08, "shadow_blur": 1.6, "rim_spec": 2.2,
 	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
 	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
@@ -681,8 +681,8 @@ static func v2_of(key: String):
 	var t: Dictionary = tune.get("v2", {})
 	if t.has(key):
 		return t[key]
-	if key == "key_spec" and pilot_arm() == "D":
-		return 1.0
+	if key == "key_spec" and pilot_arm() in ["A", "B", "C"]:
+		return 0.70
 	return V2[key]
 
 
@@ -1153,7 +1153,7 @@ static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix s
 
 
 static func is_default_look() -> bool:
-	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled() and pilot_arm() in ["", "A"]
+	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled() and pilot_arm() in ["", "D"]
 
 
 static func look_config_hash(faction: String) -> String:
@@ -1173,6 +1173,8 @@ static func look_config_hash(faction: String) -> String:
 		"pearl_glow_cap": V2["pearl_glow_cap"],
 		"chorus_membrane_glow": V2["chorus_membrane_glow"],
 	}
+	if stem == "hegemony":
+		payload["metal_f0_lift"] = true
 	var h := JSON.stringify(payload, "", true).sha256_text().left(16)
 	_config_hash_cache[stem] = h
 	return h
@@ -1323,8 +1325,10 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 		m.set_meta("look_raw", capture_raw(m))
 	var prev_v2 := v2_force
 	var prev_tune := tune
+	var prev_arm := pilot_arm_override
 	v2_force = 1
 	tune = {}
+	pilot_arm_override = ""
 	_hull_apply(m, stem, detail_override)
 	if fit_k > 0.0 and m.detail_enabled and m.has_meta("look_detail"):
 		detail_fit(m, fit_k)
@@ -1335,6 +1339,7 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 		m.remove_meta("look_ao_floor_id")
 	v2_force = prev_v2
 	tune = prev_tune
+	pilot_arm_override = prev_arm
 	var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
 	var ex: Dictionary = (raw_ex as Dictionary).duplicate(true) if raw_ex is Dictionary else {}
 	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
@@ -1354,7 +1359,8 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if is_hull_baked(m, faction):
 		ensure_ao_floor(m)
 		return hull_copy(m) if copy else m
-	if copy or pilot_arm() in ["B", "C", "D"]:
+	var arm := pilot_arm()
+	if copy or arm in ["A", "B", "C", "D"] or (faction == "hegemony" and ship_look_v2_enabled()):
 		var dup := m.duplicate() as BaseMaterial3D
 		for meta in m.get_meta_list():
 			dup.set_meta(meta, m.get_meta(meta))
@@ -1449,10 +1455,19 @@ static func _apply_pilot_metal_f0_lift(m: BaseMaterial3D) -> void:
 
 
 static func _apply_pilot_material(m: BaseMaterial3D, faction: String) -> void:
+	var stem := FactionIds.stem(faction)
 	var arm := pilot_arm()
-	if arm == "B" and faction == "hegemony":
-		m.metallic *= 0.75
-	elif arm in ["C", "D"]:
+	if arm == "A":
+		return
+	if arm == "B":
+		if stem == "hegemony":
+			m.metallic *= 0.75
+		return
+	if arm == "C":
+		_apply_pilot_metal_f0_lift(m)
+		return
+	# Default Wave A ("") and Arm D: Ryan-approved metallic F0 lift on Meridian hulls (issue 4125).
+	if ship_look_v2_enabled() and stem == "hegemony":
 		_apply_pilot_metal_f0_lift(m)
 
 

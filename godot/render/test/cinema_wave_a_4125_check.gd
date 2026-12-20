@@ -184,11 +184,11 @@ func _check_front_fill_and_eclipse_floor() -> void:
 
 
 func _check_specular_and_rock_guards() -> void:
-	_check(is_equal_approx(float(LOOK.V2["key_spec"]), 0.70), "LOOK.V2 key_spec is raised to 0.70")
-	var expected_spec_k := sqrt(0.28 / 0.70)
-	var expected_metal_k := 0.28 / 0.70
+	_check(is_equal_approx(float(LOOK.V2["key_spec"]), 1.0), "LOOK.V2 key_spec is raised to 1.0 (Arm D default)")
+	var expected_spec_k := sqrt(0.28 / 1.0)
+	var expected_metal_k := 0.28 / 1.0
 	_check(is_equal_approx(ROCKS.spec_k(), expected_spec_k) and is_equal_approx(ROCKS.metal_spec_k(), expected_metal_k),
-		"world_rocks compensates SPECULAR by sqrt(0.28/0.70) and metal F0 by 0.28/0.70")
+		"world_rocks compensates SPECULAR by sqrt(0.28/1.0) and metal F0 by 0.28/1.0")
 	_compiles("ROCKS.ROCK_SHADER", ROCKS.ROCK_SHADER)
 	var rmat := ROCKS.material("iron", {"quality": "max"})
 	_check(is_equal_approx(float(rmat.get_shader_parameter("spec_k")), expected_spec_k)
@@ -385,29 +385,69 @@ func _check_pilot_arms_and_v4_parity() -> void:
 		m.set_meta("extras", {"authored_look": 1})
 		return m
 
-	# V4 baked parity on default Wave A vs fresh LOOK.hull()
-	var fresh_a := LOOK.hull(make_raw.call(), "meridian", true) as StandardMaterial3D
+	# V4 baked parity on default Wave A (Arm D baked) vs fresh LOOK.hull()
+	var fresh_def := LOOK.hull(make_raw.call(), "meridian", true) as StandardMaterial3D
 	var baked := LOOK.bake_hull_material(make_raw.call(), "meridian") as StandardMaterial3D
 	var baked_hit := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
+	var def_img := fresh_def.albedo_texture.get_image()
+	var def_met_lin := def_img.get_pixel(0, 0).srgb_to_linear()
+	var def_diel_lin := def_img.get_pixel(3, 0).srgb_to_linear()
+	var def_met_peak := maxf(def_met_lin.r, maxf(def_met_lin.g, def_met_lin.b))
+	var def_diel_peak := maxf(def_diel_lin.r, maxf(def_diel_lin.g, def_diel_lin.b))
+	_check(def_met_peak >= 0.14 and def_met_peak <= 0.22 and absf(def_diel_peak - 0.03) < 0.008,
+		"default Wave A applies Meridian metallic F0 lift into 0.10..0.20 (%.3f) while leaving dielectric untouched (%.3f)" % [def_met_peak, def_diel_peak])
 	_check(LOOK.is_hull_baked(baked, "meridian")
-		and is_equal_approx(fresh_a.metallic, baked_hit.metallic)
-		and is_equal_approx(fresh_a.metallic_specular, baked_hit.metallic_specular)
-		and fresh_a.albedo_color.is_equal_approx(baked_hit.albedo_color),
-		"fresh vs V4-baked material parity holds with zero double-multiply")
+		and is_equal_approx(fresh_def.metallic, baked_hit.metallic)
+		and is_equal_approx(fresh_def.metallic_specular, baked_hit.metallic_specular)
+		and fresh_def.albedo_color.is_equal_approx(baked_hit.albedo_color)
+		and baked_hit.albedo_texture.get_image().get_pixel(0, 0).is_equal_approx(def_img.get_pixel(0, 0)),
+		"fresh vs V4-baked Meridian material parity holds with Arm D F0 lift and zero double-multiply")
 
-	# Arm A
+	# Non-Meridian factions keep their 100% V4 baked fast path unchanged (no F0 lift)
+	var baked_sun := LOOK.bake_hull_material(make_raw.call(), "sunward") as StandardMaterial3D
+	var sun_px := baked_sun.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
+	_check(LOOK.is_hull_baked(baked_sun, "sunward")
+		and LOOK.hull(baked_sun, "sunward", false) == baked_sun
+		and maxf(sun_px.r, maxf(sun_px.g, sun_px.b)) < 0.04,
+		"non-Meridian V4 baked fast path stays zero-copy and does not apply Meridian F0 lift")
+
+	# Un-rebaked Meridian material (stale hash) misses V4 cache and applies Arm D live without mutating source
+	var stale_meridian := make_raw.call() as StandardMaterial3D
+	var stale_orig_tex := stale_meridian.albedo_texture
+	stale_meridian.set_meta("look_raw", LOOK.capture_raw(stale_meridian))
+	stale_meridian.set_meta("look_baked_ver", LOOK.LOOK_BAKE_VER)
+	stale_meridian.set_meta("look_baked_fac", "hegemony")
+	stale_meridian.set_meta("look_baked_cfg", "stale_pre_arm_d_hash")
+	stale_meridian.set_meta("look_baked_inputs", ["", false, {"authored_look": 1}])
+	_check(not LOOK.is_hull_baked(stale_meridian, "meridian"),
+		"un-rebaked Meridian material invalidates V4 cache via metal_f0_lift hash")
+	var live_meridian := LOOK.hull(stale_meridian, "meridian", false) as StandardMaterial3D
+	var live_px := live_meridian.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
+	_check(live_meridian != stale_meridian and stale_meridian.albedo_texture == stale_orig_tex
+		and maxf(live_px.r, maxf(live_px.g, live_px.b)) >= 0.14,
+		"default LOOK.hull(copy=false) on un-rebaked Meridian applies Arm D live without mutating shared source")
+
+	# Arm A: key_spec 0.70, no F0 lift, bypasses V4 baked cache
 	LOOK.pilot_arm_override = "A"
-	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 0.70) and LOOK.is_default_look(), "Pilot Arm A keeps key_spec 0.70")
+	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 0.70) and not LOOK.is_default_look(),
+		"Pilot Arm A keeps key_spec 0.70 and bypasses default Arm D V4 baked cache")
+	var arm_a := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
+	var a_met := arm_a.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
+	_check(maxf(a_met.r, maxf(a_met.g, a_met.b)) < 0.04 and is_equal_approx(arm_a.metallic, 1.0),
+		"Pilot Arm A restores raw Meridian without F0 lift (peak %.3f)" % maxf(a_met.r, maxf(a_met.g, a_met.b)))
 
-	# Arm B: hegemony metal * 0.75 + read[2] = 1.0 (bypassing V4 baked cache without double-multiply)
+	# Arm B: key_spec 0.70, hegemony metal * 0.75 + read[2] = 1.0 (bypassing V4 baked cache without double-multiply)
 	LOOK.pilot_arm_override = "B"
-	_check(not LOOK.is_default_look(), "Pilot Arm B bypasses V4 baked cache cleanly")
+	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 0.70) and not LOOK.is_default_look(),
+		"Pilot Arm B keeps key_spec 0.70 and bypasses V4 baked cache cleanly")
 	var arm_b := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
 	_check(is_equal_approx(arm_b.metallic, 0.75) and is_equal_approx(arm_b.metallic_specular, 0.5),
 		"Pilot Arm B scales hegemony metallic to 0.75 and specular gain read[2] to 1.0 (got %.3f, %.3f)" % [arm_b.metallic, arm_b.metallic_specular])
 
-	# Arm C: metallic texels lifted into 0.10..0.20 linear F0, dielectric texels untouched
+	# Arm C: key_spec 0.70, metallic texels lifted into 0.10..0.20 linear F0, dielectric texels untouched
 	LOOK.pilot_arm_override = "C"
+	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 0.70) and not LOOK.is_default_look(),
+		"Pilot Arm C keeps key_spec 0.70 and bypasses V4 baked cache")
 	var arm_c := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
 	var cimg := arm_c.albedo_texture.get_image()
 	var met_lin := cimg.get_pixel(0, 0).srgb_to_linear()
@@ -417,20 +457,25 @@ func _check_pilot_arms_and_v4_parity() -> void:
 	_check(met_peak >= 0.14 and met_peak <= 0.22 and absf(diel_peak - 0.03) < 0.008,
 		"Pilot Arm C lifts metallic texel linear F0 into 0.10..0.20 (%.3f) while leaving dielectric texels untouched (%.3f)" % [met_peak, diel_peak])
 
-	# Arm D: key_spec 1.0 + Arm C lift
+	# Arm D: key_spec 1.0 + Arm C lift (matches default on Meridian)
 	LOOK.pilot_arm_override = "D"
-	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 1.0), "Pilot Arm D raises key_spec to 1.0")
+	_check(is_equal_approx(float(LOOK.v2_of("key_spec")), 1.0) and LOOK.is_default_look(),
+		"Pilot Arm D keeps key_spec 1.0 and matches default V4 fast path")
 	var arm_d := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
 	var d_met := arm_d.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
-	_check(maxf(d_met.r, maxf(d_met.g, d_met.b)) >= 0.14, "Pilot Arm D keeps Arm C metallic F0 lift")
+	_check(maxf(d_met.r, maxf(d_met.g, d_met.b)) >= 0.14, "Pilot Arm D keeps Meridian metallic F0 lift")
 
-	# Non-mutation check: hull(copy=false) under Arms B/C/D must never mutate shared baked source material
+	# Non-mutation check: hull(copy=false) under Arms A/B/C/D must never mutate shared baked source material
 	var orig_tex := baked.albedo_texture
-	for arm_name in ["B", "C", "D"]:
+	for arm_name in ["A", "B", "C"]:
 		LOOK.pilot_arm_override = arm_name
 		var non_copy := LOOK.hull(baked, "meridian", false) as StandardMaterial3D
 		_check(non_copy != baked and is_equal_approx(baked.metallic, 1.0) and baked.albedo_texture == orig_tex,
 			"LOOK.hull(copy=false) under Arm %s does not mutate shared source material" % arm_name)
+	LOOK.pilot_arm_override = "D"
+	var non_copy_d := LOOK.hull(stale_meridian, "meridian", false) as StandardMaterial3D
+	_check(non_copy_d != stale_meridian and stale_meridian.albedo_texture == stale_orig_tex,
+		"LOOK.hull(copy=false) under Arm D on un-rebaked Meridian does not mutate shared source material")
 
 	# capture_raw / restore_raw preserves albedo_texture
 	var raw_test := make_raw.call() as StandardMaterial3D
@@ -440,10 +485,11 @@ func _check_pilot_arms_and_v4_parity() -> void:
 	LOOK.restore_raw(raw_test)
 	_check(raw_test.albedo_texture == raw_orig_tex, "capture_raw/restore_raw saves and restores albedo_texture")
 
-	# ShipView cache isolation across Arms A -> B -> C -> D on one shared V4 Meridian material
+	# ShipView cache isolation across "" -> A -> B -> C -> D -> "" on one shared V4 Meridian material
 	SHIP_VIEW.clear_look_cache()
-	var sv_results := {}
-	for arm_name in ["A", "B", "C", "D"]:
+	var sv_seq := ["", "A", "B", "C", "D", ""]
+	var sv_results := []
+	for arm_name in sv_seq:
 		LOOK.pilot_arm_override = arm_name
 		var sv := SHIP_VIEW.new()
 		sv.fac = "meridian"
@@ -455,21 +501,25 @@ func _check_pilot_arms_and_v4_parity() -> void:
 		sv._look()
 		var active := mi.get_active_material(0) as StandardMaterial3D
 		var px := active.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
-		sv_results[arm_name] = {"metal": active.metallic, "peak": maxf(px.r, maxf(px.g, px.b)), "mat": active}
+		sv_results.append({"arm": arm_name, "metal": active.metallic, "peak": maxf(px.r, maxf(px.g, px.b)), "mat": active})
 		mi.free()
 		sv.free()
-	_check(is_equal_approx(float(sv_results["A"]["metal"]), 1.0)
-		and is_equal_approx(float(sv_results["B"]["metal"]), 0.75)
-		and is_equal_approx(float(sv_results["C"]["metal"]), 1.0)
-		and is_equal_approx(float(sv_results["D"]["metal"]), 1.0),
-		"ShipView Arms A->B->C->D keep exact metallic 1.0 / 0.75 / 1.0 / 1.0 (got %.2f / %.2f / %.2f / %.2f)" % [
-			float(sv_results["A"]["metal"]), float(sv_results["B"]["metal"]),
-			float(sv_results["C"]["metal"]), float(sv_results["D"]["metal"])])
-	_check(float(sv_results["A"]["peak"]) < 0.04 and float(sv_results["B"]["peak"]) < 0.04
-		and float(sv_results["C"]["peak"]) >= 0.14 and float(sv_results["D"]["peak"]) >= 0.14,
-		"ShipView Arms A->B->C->D keep dark/lifted albedo separation (peaks %.3f / %.3f / %.3f / %.3f)" % [
-			float(sv_results["A"]["peak"]), float(sv_results["B"]["peak"]),
-			float(sv_results["C"]["peak"]), float(sv_results["D"]["peak"])])
+	_check(is_equal_approx(float(sv_results[0]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results[1]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results[2]["metal"]), 0.75)
+		and is_equal_approx(float(sv_results[3]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results[4]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results[5]["metal"]), 1.0),
+		"ShipView ''->A->B->C->D->'' keeps exact metallic 1.0 / 1.0 / 0.75 / 1.0 / 1.0 / 1.0")
+	_check(float(sv_results[0]["peak"]) >= 0.14
+		and float(sv_results[1]["peak"]) < 0.04
+		and float(sv_results[2]["peak"]) < 0.04
+		and float(sv_results[3]["peak"]) >= 0.14
+		and float(sv_results[4]["peak"]) >= 0.14
+		and float(sv_results[5]["peak"]) >= 0.14,
+		"ShipView ''->A->B->C->D->'' keeps lifted/dark/dark/lifted/lifted/lifted separation (peaks %.3f / %.3f / %.3f / %.3f / %.3f / %.3f)" % [
+			float(sv_results[0]["peak"]), float(sv_results[1]["peak"]), float(sv_results[2]["peak"]),
+			float(sv_results[3]["peak"]), float(sv_results[4]["peak"]), float(sv_results[5]["peak"])])
 	SHIP_VIEW.clear_look_cache()
 
 	LOOK.pilot_arm_override = ""
