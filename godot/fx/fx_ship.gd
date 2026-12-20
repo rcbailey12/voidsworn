@@ -2114,7 +2114,7 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 			var axis: Vector3 = (fx.rcone(n, 1.0) + n * 0.2).normalized()
 			SHIELD_LAYER.draw_emissive(fx, "lw_impact_threads_rockets", p, axis, at, 2.0 * k, 0.34, sc,
 				1.6 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, self)
-			SHIELD_LAYER.draw_emissive(fx, "lw_shield_arc_gauss", p - n * 0.4 * k, n, at + 0.04, 1.5 * k, 0.26,
+			SHIELD_LAYER.draw_emissive(fx, "lw_shield_arc_gauss", p, n, at + 0.04, 1.5 * k, 0.26,
 				sc.lerp(Color(1.0, 0.55, 0.2), 0.30), 1.3 * calm, Vector3.ZERO, 0.9, 1.0, 4.0, self)
 
 

@@ -46,8 +46,9 @@ const MOTE_KIND := GLOW_KIND                     # an Eclipse implosion mote: a 
 const MOTES := 10                                # Pick A's ten converging motes
 const MOTE_LIFE := 0.28                          # ...closing on the core over the same 0.28 s
 const LOOM_KIND := "parting_loom"                # the tether strand's row in the death_pieces log (assets/fx/parting_loom)
-# impact.py: a thread or point spray's root sits at (0, -0.55) of the 4 unit tile and book.draw carries the card's centre
-# 0.42 of its size up the axis, so the root lands this share of the size up the axis from the point passed.
+# impact.py: a thread or point spray's root sits at (0, -0.55) of the 4 unit tile. A card pushed the full 0.42 of its size up
+# its axis has that root this share of the size past the point asked for. Since issue 4183 fx_weapons.card_shift seats the
+# contact sprays itself, so piece() only takes off what is left for the kinds that still get the push.
 const ROOT_SHARE := 0.42 - 0.55 / 4.0
 const REACH_SHARE := 0.62    # the longest baked thread's reach past its root, as a share of the card (2.6 - 0.55 of 4)
 const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 1.35 of the 4 unit tile)
@@ -148,8 +149,9 @@ static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3
 		return false
 	var ax := axis.normalized() if axis.length_squared() > 1e-8 else Vector3.UP
 	var u: float = maxf(float(fx.unit), 1e-4)
-	var root := ROOT_SHARE if directional > 0.0 and not kind.begins_with("lw_shield_arc") else (0.42 if directional > 0.0 else 0.0)
-	var centre_p := p - ax * size * root
+	var FXW = load("res://fx/fx_weapons.gd")
+	var seated: float = 0.42 - ROOT_SHARE if directional > 0.0 and not kind.begins_with("lw_shield_arc") else 0.0
+	var centre_p: Vector3 = p + ax * size * (seated - float(FXW.card_shift(kind, directional)))
 	var strength := power * (0.65 if fx.reduce_flashing else 1.0)
 	# Setting seed resets the state and stays set, so both go back after (death_picture_seed hashes fx.rng.seed).
 	var keep_seed: int = fx.rng.seed
@@ -183,7 +185,9 @@ static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, 
 	if not BOOK.has(kind):
 		return BOOK.draw(fx, kind, centre_p, ax, at, size_u, life, col, strength, Vector3.ZERO, 1.0, directional, 2.0, src)
 	var seed: float = fx.rng.randf()
-	var lp: Vector3 = nd.to_local(centre_p + ax * size_u * 0.42 * directional)
+	var FXW = load("res://fx/fx_weapons.gd")
+	var card: Vector3 = centre_p + ax * size_u * float(FXW.card_shift(kind, directional))
+	var lp: Vector3 = nd.to_local(card)
 	var la: Vector3 = nd.global_basis.inverse() * ax
 	var ref := weakref(nd)
 	fx.later(at, func l_ride() -> void:
@@ -195,7 +199,6 @@ static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, 
 			mi = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return SHIELD._emissive_material(fx, kind),
 				"fx_weapon_" + kind)
 		else:
-			var FXW = load("res://fx/fx_weapons.gd")
 			mi = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return FXW._weapon_gas_material(fx, kind),
 				"fx_weapon_" + kind)
 		var axis_now: Vector3 = (host.global_basis * la).normalized()
@@ -225,7 +228,7 @@ static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, 
 		mi.set_meta("death_ride", host.get_instance_id())
 		MERIDIAN.follow(fx, mi, host, mi.global_position, axis_now)
 		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen")))))
-	if src != null: fx.record_spawn(src, centre_p, true)
+	if src != null: fx.record_spawn(src, FXW.card_seat(kind, card, ax, size_u, directional), true)
 	return true
 
 
@@ -654,8 +657,13 @@ static func _roll_vent(fx, s) -> void:
 	var xf: Transform3D = s.root.global_transform * pose
 	var p: Vector3 = xf * (s.hull.c + Vector3(0, 0, s.hull.W * 0.5))
 	var n: Vector3 = (xf.basis * Vector3(0, 0, 1)).normalized()
-	if _death()._pilot_surface_death(s):
-		var hit: Dictionary = s.hull.contact_surface(s.hull.c, Vector3.BACK, true)
+	# Issue 4183: every hull vents from its own plating. The side of its box hung half a unit off a destroyer.
+	var hit: Dictionary = s.hull.contact_surface(s.hull.c, Vector3.BACK, true)
+	if not _death()._pilot_surface_death(s):
+		if not hit.is_empty():
+			p = xf * (hit.p as Vector3)
+			n = (xf.basis * Vector3(hit.n)).normalized()
+	else:
 		if hit.is_empty(): return
 		xf = _death()._death_pose(s, pose)
 		p = xf * hit.p

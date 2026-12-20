@@ -150,7 +150,8 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
 	var seed: float = fx.rng.randf()
 	var sframe: Dictionary = COMBAT_VFX.shield_surface_frame(src, p, axis) if surface_conformal else {}
-	fx.record_spawn(src, p, true)
+	var centre: Vector3 = p + axis * size * FXW.card_shift(kind, directional)
+	fx.record_spawn(src, FXW.card_seat(kind, centre, axis, size, directional), true)
 	fx.later(T, func l_sgas() -> void:
 		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
 		mi.extra_cull_margin = size * 3.0 + velocity.length() * life
@@ -196,7 +197,7 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 			mi.set_meta("shield_surface_pos", live_frame["pos"])
 			COMBAT_VFX.register_surface_follower(fx, mi, src, live_frame, T + life + 0.1)
 		else:
-			mi.global_position = p + axis * size * 0.42 * directional
+			mi.global_position = centre
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
 	return true
@@ -267,20 +268,18 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 		var along := dir - n * dir.dot(n)
 		if along.length() > 0.01:
 			axis = (n + along.normalized() * lean).normalized()
-	# book.draw sets the quad centre size * 0.42 along the axis; put the tree's root (the tile centre) on the contact
-	var at := centre - axis * size * 0.42
 	# Issue 3130: shade shield crackle arcs through the additive emissive shader instead of blend_mix smoke wash,
 	# keeping the shield hex/ripple pattern and forked arcs sharp without a flat white contact disc while honoring
 	# exact RULEBOOK 6.2 flash booking (same centre, footprint, pixel floor and calm softening).
 	var row_floor: float = SH.flash_sprite_floor(13, row_px)
-	var booked: bool = fx.flash_at(at + axis * size * 0.42, T, size / FXW.BURST_PX_K, row_floor, float(spec["alife"]), not torp, hero)
+	var booked: bool = fx.flash_at(centre, T, size / FXW.BURST_PX_K, row_floor, float(spec["alife"]), not torp, hero)
 	var strength: float = 0.72 if torp else 1.15
 	var life: float = float(spec["alife"])
 	if not booked:
 		strength = FXW.FLASH_LIFT_POWER if fx.flash_lift else minf(strength, FXW.SOFT_FLASH_POWER)
 		life = maxf(life, 1.2 if fx.flash_lift else 0.4)
 	var soft: bool = not booked or fx.reduce_flashing
-	draw_emissive(fx, String(spec["kind"]), at, axis, T, size, life, col, strength, Vector3.ZERO, 1.0, 1.0,
+	draw_emissive(fx, String(spec["kind"]), centre, axis, T, size, life, col, strength, Vector3.ZERO, 1.0, 1.0,
 		floor_px(spec, row_px), Tg, 1.0 if soft else 0.0)
 	return booked
 

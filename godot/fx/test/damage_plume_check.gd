@@ -1,4 +1,5 @@
 extends SceneTree
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -238,8 +239,8 @@ func _check_crits(faction: String, calm: bool) -> void:
 	var before: int = fx.pools.stk.emitted
 	WEAP._crit(fx, s, hit, fx.now + 0.08, 1.0, Color(1, 0.3, 0.02))
 	fx.step(0.16)
-	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
-	_check(flash != null and fx.get_node_or_null("fx_staged_body") == null and fx.get_node_or_null("fx_weapon_vent") == null,
+	var flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
+	_check(flash != null and PICS.named(fx, "fx_staged_body") == null and fx.get_node_or_null("fx_weapon_vent") == null,
 		faction + " crit draws a clean flash only, with no thermal body or warm vent")
 	if flash != null:
 		var m := flash.material_override as ShaderMaterial

@@ -587,13 +587,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 		anchor: Node3D = null, atlas_kind := "sunward_hit") -> MeshInstance3D:
 	var mi: MeshInstance3D = fx.pictures().take(fx, "core_body", func() -> ShaderMaterial: return _material(fx, atlas_kind), node_name, atlas_kind)
 	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
-	if is_instance_valid(anchor) and anchor.is_inside_tree():
-		var cur_parent := mi.get_parent()
-		if cur_parent != anchor:
-			if cur_parent != null:
-				cur_parent.remove_child(mi)
-			anchor.add_child(mi)
-		fx.track_attached_pic(mi, gen, anchor)
+	fx.attach_picture(mi, anchor)
 	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	mi.set_meta("fx_picture_kind", "core")
 	mi.set_meta("core_atlas_kind", atlas_kind)

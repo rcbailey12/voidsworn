@@ -3885,7 +3885,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if item is Dictionary:
 					var tid := str(item.get("unit", ""))
 					if not tid.is_empty() and is_instance_valid(views.get(tid)):
-						target_pts.append(_pos(tid))
+						target_pts.append(_blast_seat(tid, origin_p))
 						if kind == "ionpulse" and disp.has(tid):
 							var drained := float(item["shield"]) if item.get("shield") != null else 0.0
 							if drained > 0.0:
@@ -3987,7 +3987,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			sfx.shield(_pos(e["unit"]), true, str(VU.get(e["unit"], {}).get("fac", "")))
 			# issue 1239 (F2.5): a shield that drops with no volley to carry it (a storm, a special) still plays its failure
 			if gfx != null and gfx.has_method("shield_break"):
-				gfx.shield_break(str(e["unit"]), int(e["quad"]))
+				gfx.shield_break(str(e["unit"]), int(e["quad"]),
+					gfx.take_break_hit(str(e["unit"])) if gfx.has_method("take_break_hit") else Vector3.INF)
 		"section_down":
 			_comms_section_losses([e])
 			var sec := str(e["section"])
@@ -4031,7 +4032,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				_flash(_pos(id) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
 			elif ab == "nova" and e.get("hex") != null:
 				sfx.play("charge", {"pos": _pos(id)})
-				var p: Vector3 = board.hex_world(e["hex"]["q"], e["hex"]["r"], 2.0)
+				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
 				if at >= 0.0:
 					if not await _await_fx(at):
@@ -6060,10 +6061,58 @@ static func _status_tag(kind: String) -> Array:
 			return [kind.capitalize(), Color("#e6dcc8")] if not kind.is_empty() else []
 
 
+# Issue 4183: the ship drawn on this hex right now, or null. Either hex of a two-hex hull counts. It reads the drawn ships,
+# not the rules view, because a batch plays its events after the rules have finished with them.
+func _ship_on_hex(q: int, r: int) -> ShipView:
+	var at: Vector3 = board.hex_world(q, r)
+	var reach: float = board.hex_world(1, 0).distance_to(board.hex_world(0, 0)) * 0.3
+	var found: ShipView = null
+	for id in views:
+		var sv = views[id]
+		if not is_instance_valid(sv) or not (sv as ShipView).visible:
+			continue
+		var stern: Vector3 = (sv as ShipView).position
+		var bow: Vector3 = stern + (sv as ShipView).basis * ((sv as ShipView).foot_shift * 2.0)
+		if minf(Vector2(stern.x - at.x, stern.z - at.z).length(), Vector2(bow.x - at.x, bow.z - at.z).length()) > reach:
+			continue
+		if not (sv as ShipView).dead:
+			return sv
+		found = sv   # the ship going up on this hex, when nothing live shares it
+	return found
+
+
+# Where a blast from `from` lands on a ship: its shield or plating on that side (fx_weapons.facing_point).
+func _blast_seat(id: String, from: Vector3) -> Vector3:
+	var p: Vector3 = gfx.facing_point(id, from) if gfx != null and gfx.has_method("facing_point") else Vector3.INF
+	return p if p.is_finite() else _pos(id)
+
+
+# The Nova goes off over the hex it was aimed at, at the height of the ship there (or the nearest one in its blast), so it
+# never bursts under a raised hull. With nobody near it keeps the old 2 units over the board.
+func _nova_point(q: int, r: int) -> Vector3:
+	var p: Vector3 = board.hex_world(q, r, 2.0)
+	var sv := _ship_on_hex(q, r)
+	if sv == null:
+		var near: float = board.hex_world(1, 0).distance_to(board.hex_world(0, 0)) * 1.3
+		for id in views:
+			var other = views[id]
+			if not is_instance_valid(other) or other.dead or not other.visible:
+				continue
+			var v: Vector3 = other.visual_position()
+			var d := Vector2(v.x - p.x, v.z - p.z).length()
+			if d < near:
+				near = d
+				sv = other
+	if sv != null:
+		p.y = sv.visual_position().y
+	return p
+
+
 func _aoe_origin_world(e: Dictionary) -> Vector3:
 	var orig: Variant = e.get("origin")
 	if orig is Dictionary and orig.has("q") and orig.has("r") and is_instance_valid(board):
-		return board.hex_world(int(orig["q"]), int(orig["r"]), 1.6)
+		var sv := _ship_on_hex(int(orig["q"]), int(orig["r"]))
+		return sv.visual_position() if sv != null else board.hex_world(int(orig["q"]), int(orig["r"]), 1.6)
 	if orig is Vector3:
 		return orig
 	var uid := str(e.get("unit", ""))
@@ -6281,6 +6330,10 @@ func _step_battle_lens() -> void:
 		elif age >= 0.0 and core >= newest:
 			newest = core
 			var source: Array = _shock_deaths[id]
+			# Issue 4183: the ring opens from the seam or core that went off and rides its piece, not from the death's start
+			var blast: Vector3 = gfx.death_core_point(id) if gfx.has_method("death_core_point") else Vector3.INF
+			if blast.is_finite():
+				source[0] = blast
 			shock = BattleLens.project_lens(cam, source[0], float(source[1]) * lerpf(0.3, 1.6, age), age)
 	_battle_lens.set_lenses(well, well_depth, shock)
 

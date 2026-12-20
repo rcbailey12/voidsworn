@@ -1,5 +1,6 @@
 extends SceneTree
 # Issue 1991: inspect the colours and sprite kinds submitted by the live FX paths.
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const FX := preload("res://fx/fx.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -117,7 +118,7 @@ func _check_directorate_hits(fx: FX, s) -> void:
 		_check((light[4] as Color).is_equal_approx(glow), "Directorate shell and crit light match the damage glow")
 	fx.now += 0.05
 	fx._run_later()
-	var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+	var body := PICS.named(fx, "fx_staged_body") as MeshInstance3D
 	var mat := body.material_override as ShaderMaterial if body != null else null
 	_check(mat != null and mat.get_shader_parameter("metal_fire") == true
 		and mat.get_shader_parameter("mid_col").is_equal_approx(_rgb(glow)), "Directorate shell fire body uses the same cool glow")

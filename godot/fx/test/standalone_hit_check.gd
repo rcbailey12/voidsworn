@@ -1,6 +1,7 @@
 extends SceneTree
 ## Issue 1974: standalone battle hits use the same shield and hull reactions as volleys.
 
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
@@ -92,7 +93,7 @@ func _check_faction(faction: String) -> void:
 	var reactions: Array = fx.dstate.get("hit_log", [])
 	_check(reactions.any(func(note): return note.what == "ripple" and note.fam == "shield")
 		and battle.disp["target"]["sh"][1] == 5.0, faction + " shield ripples and takes the hit")
-	_check(battle.generic_pops == 0 and fx.get_node_or_null("fx_staged_flash") == null and ship._marks.is_empty(),
+	_check(battle.generic_pops == 0 and PICS.named(fx, "fx_staged_flash") == null and ship._marks.is_empty(),
 		faction + " shield block makes no hull pop")
 	_check(ship._stutter_until < fx.now and ship._dip_peak == 0.0, faction + " shield blocks crit and ion reactions")
 	var heavy_force := Weight.FALLBACK_FORCE * 1.50
@@ -105,14 +106,14 @@ func _check_faction(faction: String) -> void:
 	await battle._play_batch({"events": [hit, {"t": "shield_down", "unit": "target", "quad": 1}], "view": {}})
 	fx.step(0.02)
 	_check(ship._stutter_until > fx.now and ship._dip_peak > 0.0, faction + " shield break lets the ion crit reaction through")
-	_check(battle.generic_pops == 0 and fx.get_node_or_null("fx_staged_flash") == null and ship._marks.is_empty(),
+	_check(battle.generic_pops == 0 and PICS.named(fx, "fx_staged_flash") == null and ship._marks.is_empty(),
 		faction + " shield break with zero hull damage makes no hull pop")
 
 	var hull_hit := {"t": "hit", "unit": null, "target": "target", "quad": 1, "section": null,
 		"shield": 0.0, "hull": 5.0, "crit": false, "float": false}
 	await battle._play_batch({"events": [hull_hit], "view": {}})
 	fx.step(0.02)
-	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+	var flash := PICS.named(fx, "fx_staged_flash") as MeshInstance3D
 	var wet := not FX.DEATH.rupture_palette(ship).is_empty()
 	_check(battle.generic_pops == 0 and (flash == null if wet else flash != null),
 		faction + " hull impact uses the right contact path")

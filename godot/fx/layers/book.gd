@@ -386,9 +386,9 @@ static func draw(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: fl
 # book_px, when set, is the pixel floor of the picture it replaces (px is the piece's own drawing floor).
 static func draw_flash(fx, kind: String, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
 		strength: float, floor_kind: int, px := 0.0, src = null, gun := false, hero := false, book_px := -1.0) -> bool:
-	# book the quad's own centre: draw() puts it size * 0.42 down the axis from p (fx_weapons._weapon_gas)
+	# book the quad's own centre, where draw() seats this kind (fx_weapons.card_shift)
 	var floor_px: float = SH.flash_sprite_floor(floor_kind, px if book_px < 0.0 else book_px)
-	var booked: bool = fx.flash_at(p + axis * size * 0.42, T, size / FXW.BURST_PX_K, floor_px, life, gun, hero)
+	var booked: bool = fx.flash_at(p + axis * size * FXW.card_shift(kind, 1.0), T, size / FXW.BURST_PX_K, floor_px, life, gun, hero)
 	if not booked:
 		strength = FXW.FLASH_LIFT_POWER if fx.flash_lift else minf(strength, FXW.SOFT_FLASH_POWER)
 		life = maxf(life, 1.2 if fx.flash_lift else 0.4)
@@ -450,12 +450,13 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 	if not has(kind):
 		return draw(fx, kind, p, axis, T, size, life, col, strength, Vector3.ZERO, opacity, directional, px, src)
 	var seed: float = fx.rng.randf()
-	fx.record_spawn(src, p, true)
+	var centre: Vector3 = p + axis * size * FXW.card_shift(kind, directional)
+	fx.record_spawn(src, FXW.card_seat(kind, centre, axis, size, directional), true)
 	# Artoo and Neon on PR 2461: take the hit point and axis into the ship's frame now, as today's heat ring does
 	# (fx_weapons._heat_spot), so a ship that recoils or turns before the piece starts still gets it on the struck plate
 	var root_xf: Transform3D = src._dmg_root.global_transform if src._dmg_root.is_inside_tree() else src.xf()
 	var inv: Transform3D = root_xf.affine_inverse()
-	var lp: Vector3 = inv * (p + axis * size * 0.42 * directional)
+	var lp: Vector3 = inv * centre
 	var la: Vector3 = (inv.basis * axis).normalized()
 	fx.later(T, func l_wgas_attached() -> void:
 		if src.dead or src.gone or not is_instance_valid(src._dmg_root):

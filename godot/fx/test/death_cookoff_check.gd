@@ -1,5 +1,6 @@
 extends SceneTree
 # Issue 1875: compare the real pooled flashes and wrecks on the same hull, hit and seed.
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -159,7 +160,7 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 	else:
 		_check_exclusions(fx, s, job)
 	fx.death(sid, "blast")
-	_check(not fx.get_children().any(func(pic): return pic.has_meta("death_core_tier")),
+	_check(not PICS.all(fx).any(func(pic): return pic.has_meta("death_core_tier")),
 		"%s: no flash spawned on the kill frame" % cls)
 	var result := {"pick": s.get_meta("death_breakup"), "flashes": {}, "split": -1.0, "pieces": [], "core": -1.0,
 		"fire": preload("res://fx/faction_look.gd").core(s.faction), "pose_matches": true, "listed": false, "alpha_fade": true,
@@ -169,7 +170,7 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 		# Timed blasts run before the death step, so the on-screen mesh is still in this frame.
 		var drawn: Transform3D = s.xf()
 		fx.step(STEP)
-		for pic in fx.get_children():
+		for pic in PICS.all(fx):
 			if not pic is MeshInstance3D or not pic.visible or not pic.has_meta("death_core_tier"): continue
 			var beat := float(pic.get_meta("death_core_beat"))
 			var mat: ShaderMaterial = pic.material_override

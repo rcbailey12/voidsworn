@@ -12,6 +12,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const DT := 1.0 / 60.0
 const KNOWN_PATH := "res://fx/test/placement_sweep_known.json"
 const DISTANCE_MARGIN := 0.005 # Game units, for distance rounding and numeric drift.
+const SIZE_MARGIN := 0.01      # issue 4183: I15_11's plating is half a percent shorter than the unit box it is drawn by
 const KINDS := {"torp": "torp", "htorp": "torp", "startorp": "torp", "ram": "torp", "flak": "flak",
 	"spores": "flak", "gsentry": "flak", "bioplasma": "bio", "tendril": "bio", "gauss": "gauss",
 	"lance": "lance", "nlance": "lance", "ion": "lance", "pulsar": "lance", "doom": "lance",
@@ -232,7 +233,7 @@ func _pilot(pilot: String) -> void:
 	var q := fx.ship("Q")
 	var surface := PROBE.hull_surface(p)
 	var other_surface := PROBE.hull_surface(q)
-	if view.hull_source.is_empty() or other.hull_source.is_empty() or not PROBE.game_sized(p, pilot) \
+	if view.hull_source.is_empty() or other.hull_source.is_empty() or not _game_sized(p, pilot) \
 			or surface.faces.is_empty() or other_surface.faces.is_empty():
 		_fail("no real fitted exterior triangles at game size (L=%.3f, source=%s)" % [p.hull.L, view.hull_source])
 	else:
@@ -255,6 +256,11 @@ func _pilot(pilot: String) -> void:
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+
+func _game_sized(ship: SHIP, pilot: String) -> bool:
+	var want: float = PROBE.WORLD_ROOT.game_length(pilot, PROBE.PILOTS[pilot][1])
+	return PROBE.game_sized(ship, pilot) or absf(float(ship.hull.L) - want) <= want * SIZE_MARGIN
 
 
 func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surface,
@@ -604,7 +610,8 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 			record_i += 1
 			var callers: PackedStringArray = row.callers
 			if "_chain_blast" not in callers and "_split_vent" not in callers \
-					and "_roll_vent" not in callers and "_cookoff_blast" not in callers:
+					and "_roll_vent" not in callers and "_cookoff_blast" not in callers \
+					and "_legacy_organic_tell" not in callers:
 				continue  # core and loose debris are not exterior seats
 			_sample("at birth", "death tell", "hull", hull, row.p, live_frame, ship.hull.L)
 			if tell_points.is_empty():

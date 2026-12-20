@@ -3,6 +3,7 @@ extends SceneTree
 # no CORE_BODY procedural billboard and no untextured SPRITE kind 0 or kind 24 pop draws on
 # any hit or death (Meridian, Hullbreaker, Eclipse, Glasswright, Sunward, wing death, station fall).
 
+const PICS := preload("res://tools/ci/fx_pictures.gd")
 const FX := preload("res://fx/fx.gd")
 const CORE := preload("res://fx/layers/core.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -72,7 +73,7 @@ func _advance(fx: FX, seconds: float) -> void:
 func _live_core(fx: FX) -> MeshInstance3D:
 	var best: MeshInstance3D = null
 	var best_born := -INF
-	for child in fx.get_children():
+	for child in PICS.all(fx):
 		if not (child is MeshInstance3D): continue
 		if str(child.get_meta("fx_picture_kind", "")) != "core": continue
 		if not child.get_meta("pic_live", false): continue
@@ -85,7 +86,7 @@ func _live_core(fx: FX) -> MeshInstance3D:
 
 
 func _live_pop(fx: FX) -> MeshInstance3D:
-	for child in fx.get_children():
+	for child in PICS.all(fx):
 		if child is MeshInstance3D and str(child.get_meta("pic_key", "")) == "wgas|lw_muzzle_pop":
 			return child
 	return null
