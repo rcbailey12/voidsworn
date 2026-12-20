@@ -11,7 +11,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # 3. comfort (RULEBOOK 6.2): every sprite under the flash counter's brightness line, none under 0.5 s, at most 2 starts a
 #    second per ship (the worst second, not the average rate; issue 2025), no counted flash spent over ten effect seconds of a 20-ship fleet, and the fleet's lit area (every
 #    sprite at the pixel floor, all at once, at camera 170) under the counter's area limit
-# 4. Reduce flashing rebuilds softer (longer, dimmer, same size); Reduce motion stops the strobe chase; both back again
+# 4. Reduce flashing rebuilds softer (longer, dimmer, same size); Reduce motion leaves the Directorate its mast lamp; both back again
 #    without leaking a node
 # 5. a dead ship's motion is hidden, a revived one's is back, a removed ship's node is freed
 # 6. ships pulse out of step; the per-ship step costs next to nothing
@@ -266,7 +266,7 @@ func _run() -> void:
 			for r in rows:
 				lo = lo.min(r["p"])
 				hi = hi.max(r["p"])
-			check(rows.size() == (IDLE.motion_of(faction)["lights"] as Array).size(), "%s: every listed light found a lamp fixture (%d)" % [faction, rows.size()])
+			check(rows.size() == IDLE.lights_of(IDLE.motion_of(faction), IDLE.lamp_count(s.hull)).size(), "%s: every listed light found a lamp fixture (%d)" % [faction, rows.size()])
 			check(hi.x - lo.x >= s.hull.L * 0.3 or hi.z - lo.z >= s.hull.W * 0.8,
 				"%s: the lamps spread over the hull (%.1f along, %.1f across)" % [faction, hi.x - lo.x, hi.z - lo.z])
 			# 3. comfort
@@ -303,13 +303,14 @@ func _run() -> void:
 	# 4. Reduce flashing and Reduce motion
 	var h = ships["on_meridian_hp"]
 	var base_rows: Array = (h._idle["rows"] as Array).duplicate(true)
-	check(base_rows.size() == 4, "Hegemony: the strobe chases round four lamps")
+	check(base_rows.size() == 3, "Hegemony: a cruiser breathes on three lamps")
 	fx.reduce_flashing = true
 	fx.step(0.05)
 	var soft_rows: Array = h._idle["rows"]
 	check(soft_rows.size() == base_rows.size() and soft_rows[0]["life"] > base_rows[0]["life"] * 1.4 and soft_rows[0]["i"] < base_rows[0]["i"] * 0.7
 		and is_equal_approx(soft_rows[0]["s1"], base_rows[0]["s1"]), "Reduce flashing: longer, dimmer, same size")
-	check(IDLE.stats(soft_rows)["starts_per_s"] < IDLE.stats(base_rows)["starts_per_s"], "Reduce flashing: fewer starts a second")
+	check(float(soft_rows[0]["period"]) > float(base_rows[0]["period"]) * 1.1 and IDLE.stats(soft_rows)["starts_per_s"] <= IDLE.stats(base_rows)["starts_per_s"],
+		"Reduce flashing: each lamp pulses less often, and no second holds more starts")
 	check(_idle_nodes(h) == 1, "Reduce flashing: one holder after the rebuild")
 	for faction in FACS:
 		var sr: Array = ships["on_%s_hp" % faction]._idle["rows"]
@@ -321,10 +322,10 @@ func _run() -> void:
 	check((h._idle["rows"] as Array)[0]["life"] == base_rows[0]["life"] and _idle_nodes(h) == 1, "Reduce flashing off: back to the normal motion, one holder")
 	h.root.calm = true
 	fx.step(0.05)
-	check((h._idle["rows"] as Array).size() == 1 and _idle_nodes(h) == 1, "Reduce motion: the chase stops (one mast beacon)")
+	check((h._idle["rows"] as Array).size() == 1 and _idle_nodes(h) == 1, "Reduce motion: one mast lamp is left")
 	h.root.calm = false
 	fx.step(0.05)
-	check((h._idle["rows"] as Array).size() == 4 and _idle_nodes(h) == 1, "Reduce motion off: the chase is back")
+	check((h._idle["rows"] as Array).size() == 3 and _idle_nodes(h) == 1, "Reduce motion off: all three lamps are back")
 	var v = ships["on_sunward_hp"]
 	var v_before: int = (v._idle["rows"] as Array).size()
 	v.root.calm = true

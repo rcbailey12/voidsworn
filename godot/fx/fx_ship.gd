@@ -516,7 +516,18 @@ func _idle_step(fx) -> void:
 	if _lamp_key(fx) != _idle_key and not dead and not gone:
 		_idle_refresh(fx)
 	if not _idle.is_empty() and is_instance_valid(_idle.get("node")):
-		(_idle["node"] as Node3D).visible = not dead and not gone
+		(_idle["node"] as Node3D).visible = _idle_lit(fx)
+
+
+# Issue 4175: the running lamps go out with the hull's own lights. A dying Directorate cruiser or capital keeps its power
+# through the tell and loses every light on one frame (fx_death_beats._blackout, read the same way by
+# fx_death._update_dying), so its lamps wait for that breaker; every other hull's go out as it dies.
+func _idle_lit(fx) -> bool:
+	if gone:
+		return false
+	if not dead:
+		return true
+	return has_meta("death_blackout_at") and fx.now < float(get_meta("death_blackout_at"))
 
 
 # ShipView's placeholder engine glows (render/ship_view.gd sv.engines) sit at fixed spots behind the stern, not at the

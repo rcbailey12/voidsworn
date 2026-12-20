@@ -120,6 +120,7 @@ static func clear_static() -> void:
 		drain_build()
 	_manifest = null
 	_look_cache.clear()
+	IDLE_MOTION.clear_static()
 	_shader_keep.clear()
 	_keep_tex = null
 	_pm = null
@@ -306,6 +307,7 @@ static func _exit_build() -> void:
 static func clear_look_cache() -> void:
 	_keep_shaders()
 	_look_cache.clear()
+	IDLE_MOTION.clear_window_materials()
 	if ResourceLoader.exists("res://render/look.gd"):
 		load("res://render/look.gd").clear_fit_cache()   # issue 1777: the per-fit-scale copies of those materials
 
@@ -617,6 +619,7 @@ func setup_end() -> void:
 	_looked = false
 	var t1 := Time.get_ticks_usec()
 	_fit()
+	_split_windows()
 	var t2 := Time.get_ticks_usec()
 	stage_us["fit"] = t2 - t1
 	if fac == "eclipse":
@@ -745,6 +748,16 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 	stage_us["look_touch"] = Time.get_ticks_usec() - t3
 	_look_at = 0
 	return true
+
+
+# LD-12 (issue 4175): the Directorate's window panes become cells of one fixed size on the fitted hull (fx/fx_idle.gd
+# split_windows). The cell meshes join the hull's own list, so damage, breaches and the death blackout treat them as hull.
+func _split_windows() -> void:
+	if fac != IDLE_MOTION.WINDOW_FACTION or not a4:
+		return
+	var to_view := hull.transform
+	meshes.append_array(IDLE_MOTION.split_windows(meshes, func(mi: MeshInstance3D) -> float:
+		return (to_view.basis * _rel(mi).basis).get_scale().x))
 
 
 # Issue 1777 / 4108: the V2 micro-detail grain keeps one size in game units on every hull (look.gd detail_fit).

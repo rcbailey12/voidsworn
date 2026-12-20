@@ -17,6 +17,7 @@ const SCRIPTS := [
 	"res://fx/fx.gd",
 	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh)
 	"res://fx/fx_hull.gd",
+	"res://fx/fx_idle.gd",   # issue 4175: the window cell meshes and their material copies
 	"res://fx/terrain_scorch.gd",
 	"res://fx/fx_destruct_proxy.gd",   # issue 3080: the session's destruct stand-ins
 	"res://fx/fx_layers.gd",   # issue 2419: layer-split switch (its loaded layer scripts)
