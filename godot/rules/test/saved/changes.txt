@@ -1,834 +1,332 @@
-Saved manifest before: fc4bfe03761fed9da808126f61e56e96792007c8d8aaa095748fd770fa9e19a7
-Saved manifest after: 2ae7865aba03f4a5225e3a9ed2878a47ae3aa59babee2011c4df70d80b862382
+Saved manifest before: 2ae7865aba03f4a5225e3a9ed2878a47ae3aa59babee2011c4df70d80b862382
+Saved manifest after: 04223afe012ab445ec047f6134654cc600171b544f9256a2f258b2b22c0ce272
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s1
-  turn 31, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 129; total records: 161 -> 126
+  turn 71, round 4, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x04" -> "@x05"
+  later changed records: 54; total records: 126 -> 118
 FAIL battle s2
-  turn 57, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 37; total records: 95 -> 94
+  turn 1, round 1, after start; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 144; total records: 94 -> 146
+FAIL battle s3
+  turn 60, round 3, after move x09; unit x09 (enemy c_raider)
+  state.units[5].facing: 0 -> 2
+  later changed records: 98; total records: 159 -> 139
 FAIL battle s4
-  turn 142, round 2, after move x028; unit x028 (enemy h_picket)
-  state.units[17].abCd: 3 -> 0
-  later changed records: 197; total records: 320 -> 340
-FAIL battle s6
-  turn 19, round 1, after move x012; unit x012 (enemy c_marauder)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 196; total records: 216 -> 201
-FAIL battle s7
-  turn 9, round 1, after move x05; unit x05 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 329; total records: 291 -> 339
-FAIL battle s10
-  turn 44, round 1, after fire x09; unit x09 (enemy b_drone)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 199; total records: 244 -> 189
-FAIL battle s11
-  turn 2, round 1, after tick enemy; unit x09 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 123; total records: 96 -> 126
+  turn 129, round 2, after move x029; unit x029 (enemy h_picket)
+  state.units[18].aiLastT: "@x018" -> "@x012"
+  later changed records: 210; total records: 340 -> 298
+FAIL battle s5
+  turn 220, round 4, after move x024; unit x024 (enemy c_reaver)
+  state.units[13].facing: 1 -> 0
+  later changed records: 65; total records: 286 -> 275
+FAIL battle s9
+  turn 92, round 3, after move x018; unit x018 (enemy d_scythe)
+  state.units[13].aiLastT: "@x08" -> <missing>
+  later changed records: 259; total records: 352 -> 335
 FAIL battle s12
-  turn 29, round 1, after move x013; unit x013 (enemy c_raider)
-  state.units[8].abCd: 3 -> 0
-  later changed records: 108; total records: 88 -> 138
-FAIL battle s13
-  turn 5, round 1, after move x05; unit x05 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 201; total records: 187 -> 207
-FAIL battle s16
-  turn 10, round 1, after move x06; unit x06 (player reliquary)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 255; total records: 220 -> 266
-FAIL battle s17
-  turn 30, round 1, after ability x010; unit x010 (enemy c_raider)
-  state.units[6].abCd: 0 -> 3
-  later changed records: 73; total records: 98 -> 104
+  turn 118, round 3, after move x013; unit x013 (enemy c_raider)
+  state.units[8].facing: 3 -> 4
+  later changed records: 56; total records: 138 -> 175
+FAIL battle s14
+  turn 29, round 1, after move x013; unit x013 (enemy i_wisp)
+  state.units[8].aiLastT: "@x06" -> <missing>
+  later changed records: 115; total records: 145 -> 123
 FAIL battle s18
-  turn 2, round 1, after tick enemy; unit x09 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 209; total records: 199 -> 212
+  turn 103, round 4, after move x011; unit x011 (enemy h_picket)
+  state.units[6].aiLastT: "@x08" -> "@x07"
+  later changed records: 130; total records: 212 -> 234
 FAIL battle s20
-  turn 37, round 2, after move x07; unit x07 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 54; total records: 87 -> 92
-FAIL battle s21
-  turn 5, round 1, after move x05; unit x05 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 224; total records: 230 -> 227
-FAIL battle s22
-  turn 7, round 1, after ability x09; unit x09 (enemy c_raider)
-  state.units[5].abCd: 0 -> 3
-  later changed records: 99; total records: 78 -> 107
+  turn 85, round 4, after move x07; unit x07 (enemy h_picket)
+  state.units[3].facing: 3 -> 0
+  later changed records: 8; total records: 92 -> 94
 FAIL battle s23
-  turn 12, round 1, after move x011; unit x011 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 609; total records: 554 -> 622
+  turn 434, round 6, after move x023; unit x023 (enemy h_vanguard)
+  state.units[12].aiLastT: "@x014" -> "@x011"
+  later changed records: 187; total records: 622 -> 589
 FAIL battle s24
-  turn 12, round 1, after move x07; unit x07 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 513; total records: 526 -> 507
+  turn 1, round 1, after start; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 585; total records: 507 -> 587
 FAIL battle s25
-  turn 110, round 2, after move x015; unit x015 (enemy h_picket)
-  state.units[9].abCd: 3 -> 0
-  later changed records: 291; total records: 353 -> 402
-FAIL battle s26
-  turn 4, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 106; total records: 99 -> 111
-FAIL battle s27
-  turn 2, round 1, after tick enemy; unit x011 (enemy b_brood)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 266; total records: 269 -> 220
-FAIL battle s29
-  turn 2, round 1, after tick enemy; unit x011 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 201; total records: 204 -> 155
-FAIL battle s30
-  turn 13, round 1, after move x06; unit x06 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 205; total records: 212 -> 219
+  turn 111, round 2, after move x015; unit x015 (enemy h_picket)
+  state.units[9].aiLastT: "@x08" -> <missing>
+  later changed records: 290; total records: 402 -> 308
+FAIL battle s28
+  turn 61, round 2, after move x018; unit x018 (enemy d_scythe)
+  state.units[11].aiLastT: "@x07" -> <missing>
+  later changed records: 234; total records: 296 -> 233
 FAIL battle s31
-  turn 49, round 2, after move x013; unit x013 (enemy h_picket)
-  state.units[7].abCd: 3 -> 0
-  later changed records: 71; total records: 115 -> 121
+  turn 50, round 2, after move x013; unit x013 (enemy h_picket)
+  state.units[7].postFire: true -> false
+  later changed records: 176; total records: 121 -> 227
 FAIL battle s32
-  turn 121, round 7, after ability x07; unit x07 (enemy c_raider)
-  state.units[3].abCd: 0 -> 3
-  later changed records: 19; total records: 141 -> 141
-FAIL battle s33
-  turn 2, round 1, after tick enemy; unit x09 (enemy i_carrier)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 220; total records: 200 -> 223
+  turn 32, round 2, after move x08; unit x08 (enemy c_raider)
+  state.units[4].aiLastT: "@x04" -> "@x05"
+  later changed records: 108; total records: 141 -> 119
 FAIL battle s34
-  turn 2, round 1, after tick enemy; unit x011 (enemy b_brood)
-  state.units[6].stance: "screen" -> <missing>
-  later changed records: 256; total records: 251 -> 259
-FAIL battle s35
-  turn 46, round 1, after move x016; unit x016 (enemy c_raider)
-  state.units[10].abCd: 3 -> 0
-  later changed records: 142; total records: 189 -> 170
-FAIL battle s36
-  turn 2, round 1, after tick enemy; unit x016 (enemy i_carrier)
-  state.units[7].stance: "screen" -> <missing>
-  later changed records: 227; total records: 161 -> 230
-FAIL battle s37
-  turn 2, round 1, after tick enemy; unit x014 (enemy reliquary)
-  state.units[9].stance: "screen" -> <missing>
-  later changed records: 273; total records: 252 -> 276
-FAIL battle s39
-  turn 14, round 1, after move x09; unit x09 (player reliquary)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 465; total records: 394 -> 480
-FAIL battle s40
-  turn 2, round 1, after tick enemy; unit x015 (enemy b_brood)
-  state.units[10].stance: "screen" -> <missing>
-  later changed records: 234; total records: 237 -> 234
+  turn 57, round 2, after move x09; unit x09 (enemy b_spitter)
+  state.units[4].aiLastT: "@x05" -> "@x08"
+  later changed records: 249; total records: 259 -> 307
 FAIL battle s41
-  turn 2, round 1, after tick enemy; unit x016 (enemy h_vanguard)
-  state.units[11].stance: "screen" -> <missing>
-  later changed records: 248; total records: 251 -> 249
-FAIL battle s42
-  turn 5, round 1, after move x05; unit x05 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 115; total records: 121 -> 95
-FAIL battle s43
-  turn 7, round 1, after move x04; unit x04 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 98; total records: 106 -> 104
-FAIL battle s46
-  turn 2, round 1, after tick enemy; unit x08 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 147; total records: 128 -> 150
+  turn 129, round 3, after move x014; unit x014 (enemy h_picket)
+  state.units[9].aiLastT: "@x07" -> "@x08"
+  later changed records: 131; total records: 249 -> 261
 FAIL battle s47
-  turn 42, round 2, after move x07; unit x07 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 91; total records: 134 -> 134
-FAIL battle s48
-  turn 2, round 1, after tick enemy; unit x09 (enemy b_brood)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 105; total records: 106 -> 108
-FAIL battle s49
-  turn 10, round 1, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 31; total records: 42 -> 37
+  turn 36, round 2, after move x06; unit x06 (enemy h_interdictor)
+  state.units[3].aiLastT: "@x03" -> "@x04"
+  later changed records: 97; total records: 134 -> 84
 FAIL battle s51
-  turn 34, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 160; total records: 127 -> 195
-FAIL battle s52
-  turn 30, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 107; total records: 138 -> 120
-FAIL battle s53
-  turn 27, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 42; total records: 70 -> 62
-FAIL battle s54
-  turn 40, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 14; total records: 55 -> 52
-FAIL battle s55
-  turn 6, round 1, after move x04; unit x04 (player i_carrier)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 157; total records: 164 -> 162
-FAIL battle s56
-  turn 5, round 1, after move x04; unit x04 (player i_carrier)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 175; total records: 181 -> 134
-FAIL battle s57
-  turn 44, round 2, after move x012; unit x012 (enemy h_picket)
-  state.units[7].abCd: 3 -> 0
-  later changed records: 56; total records: 101 -> 101
-FAIL battle t_heldaccount
-  turn 16, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 36; total records: 34 -> 53
-FAIL battle t_sworndeploy
-  turn 15, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 24; total records: 40 -> 26
-FAIL battle t_standardreroll
-  turn 20, round 2, after move x03; unit x03 (enemy h_picket)
-  state.units[1].abCd: 3 -> 0
-  later changed records: 61; total records: 82 -> 63
-FAIL battle t_preyname
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 35; total records: 37 -> 38
-FAIL battle t_salvotwohands
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 69; total records: 69 -> 72
+  turn 75, round 4, after move x09; unit x09 (enemy h_picket)
+  state.units[5].hexMoved: 4 -> 3
+  later changed records: 119; total records: 195 -> 136
+FAIL battle t_casttwice
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 75; total records: 68 -> 78
+FAIL battle t_flakskip
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 81; total records: 81 -> 84
+FAIL battle t_angles
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 74; total records: 77 -> 77
+FAIL battle t_glasscorrected
+  turn 0, round 1, after tick player; unit x03 (player i_wisp)
+  state.units[0].name: "Moonsorrow" -> "Glass Heron"
+  later changed records: 96; total records: 66 -> 97
 FAIL battle t_debthunts
-  turn 34, round 3, after move x04; unit x04 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 55; total records: 90 -> 88
-FAIL battle t_twosalvos
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 62; total records: 64 -> 65
-FAIL battle t_namedprey
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 62; total records: 65 -> 65
-FAIL battle t_escortname
-  turn 6, round 1, after move x03; unit x03 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 64; total records: 71 -> 54
-FAIL battle t_firstwave
-  turn 6, round 1, after move x03; unit x03 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 69; total records: 68 -> 76
-FAIL battle t_wingreserve
-  turn 6, round 1, after move x03; unit x03 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 50; total records: 57 -> 55
-FAIL battle t_generation
-  turn 6, round 1, after move x03; unit x03 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 79; total records: 86 -> 51
-FAIL battle t_oathwings
-  turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].name: "Unpaid Debt" -> "Black Anvil"
-  later changed records: 102; total records: 103 -> 79
+  turn 74, round 6, after move x04; unit x04 (enemy h_picket)
+  state.units[2].facing: 5 -> 4
+  later changed records: 13; total records: 88 -> 79
 FAIL battle t_ecl_restoreninth
-  turn 22, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 60; total records: 83 -> 73
-FAIL battle t_ecl_restoredbeyond
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 127; total records: 130 -> 130
-FAIL battle t_ecl_tenthframe
-  turn 24, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 84; total records: 109 -> 108
+  turn 67, round 3, after move x09; unit x09 (enemy h_picket)
+  state.units[5].facing: 4 -> 3
+  later changed records: 20; total records: 73 -> 88
 FAIL battle t_ecl_earliercopy
-  turn 57, round 3, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 27; total records: 85 -> 85
-FAIL battle t_ecl_arcswarm
-  turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].name: "Cold Archive" -> "Silent Heir"
-  later changed records: 66; total records: 67 -> 55
-FAIL battle t_ecl_noonchoice
-  turn 29, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 42; total records: 72 -> 65
-FAIL battle t_ecl_copyfires
-  turn 42, round 2, after activation x09; unit x09 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 30; total records: 73 -> 73
-FAIL battle t_ecl_coronashadow
-  turn 33, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 19; total records: 53 -> 50
-FAIL battle t_ecl_everyframe
-  turn 31, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 24; total records: 56 -> 54
-FAIL battle t_ecl_noonrepeat
-  turn 34, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 30; total records: 65 -> 64
-FAIL battle t_ecl_onesuncopy
-  turn 44, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 21; total records: 66 -> 65
+  turn 52, round 3, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x05" -> <missing>
+  later changed records: 32; total records: 85 -> 84
+FAIL battle t_ecl_copiedbehind
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].name: "Cold Archive" -> "Long Night"
+  later changed records: 75; total records: 76 -> 53
 FAIL battle t_ecl_iterationkill
-  turn 39, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 72; total records: 94 -> 112
+  turn 99, round 5, after move x08; unit x08 (enemy h_picket)
+  state.units[4].activated: true -> false
+  later changed records: 16; total records: 112 -> 116
 FAIL battle t_ecl_silentarchive
-  turn 43, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 30; total records: 61 -> 74
-FAIL battle t_ecl_longcopy
-  turn 31, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 29; total records: 61 -> 60
-FAIL battle t_ecl_platesshadow
-  turn 34, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 56; total records: 91 -> 90
+  turn 44, round 2, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x04" -> <missing>
+  later changed records: 29; total records: 74 -> 69
 FAIL battle t_ecl_twicerestored
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 94; total records: 96 -> 97
-FAIL battle t_ecl_layersshift
-  turn 43, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 35; total records: 79 -> 78
+  turn 67, round 3, after move x09; unit x09 (enemy h_picket)
+  state.units[5].facing: 3 -> 2
+  later changed records: 29; total records: 97 -> 96
 FAIL battle t_ecl_nolayer
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 106; total records: 109 -> 105
-FAIL battle t_ecl_stillness
-  turn 2, round 1, after tick enemy; unit x09 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 122; total records: 124 -> 125
-FAIL battle t_ecl_restoredfleet
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 100; total records: 98 -> 103
-FAIL battle t_ecl_iterationswap
-  turn 35, round 2, after ability x010; unit x010 (enemy h_picket)
-  state.units[5].abCd: 0 -> 3
-  later changed records: 16; total records: 52 -> 52
-FAIL battle t_ecl_flagshipindex
-  turn 37, round 2, after ability x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 0 -> 3
-  later changed records: 15; total records: 52 -> 53
+  turn 96, round 4, after move x09; unit x09 (enemy h_picket)
+  state.units[5].aiLastT: "@x06" -> "@x04"
+  later changed records: 8; total records: 105 -> 105
 FAIL battle t_choosebrood
-  turn 7, round 1, after move x06; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 73; total records: 79 -> 81
-FAIL battle t_sporetide
-  turn 7, round 1, after move x06; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 43; total records: 51 -> 48
-FAIL battle t_everythroat
-  turn 7, round 1, after move x06; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 43; total records: 48 -> 51
-FAIL battle t_throatred
-  turn 24, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 26; total records: 51 -> 48
-FAIL battle t_acidbeforeaim
-  turn 19, round 2, after move x07; unit x07 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 40; total records: 60 -> 43
-FAIL battle t_acidseams
-  turn 0, round 1, after tick player; unit x04 (player b_spitter)
-  state.units[0].name: "Spine Gullet" -> "Sour Gut"
-  later changed records: 42; total records: 41 -> 43
+  turn 74, round 4, after move x05; unit x05 (enemy h_interdictor)
+  state.units[2].facing: 4 -> 2
+  later changed records: 6; total records: 81 -> 79
 FAIL battle t_manymouths
-  turn 2, round 1, after tick enemy; unit x09 (enemy c_boss)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 136; total records: 139 -> 133
-FAIL battle t_firstthroat
-  turn 28, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 30; total records: 59 -> 51
-FAIL battle t_throatdeep
-  turn 15, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 22; total records: 38 -> 30
+  turn 0, round 1, after tick player; unit x05 (player b_spitter)
+  state.units[0].name: "Gnawing Cyst" -> "Crawling Maw"
+  later changed records: 132; total records: 133 -> 108
 FAIL battle t_hb_allscars
-  turn 36, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 7; total records: 44 -> 43
-FAIL battle t_hb_patchedwing
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 45; total records: 48 -> 52
-FAIL battle t_hb_hulkmore
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 29; total records: 36 -> 32
+  turn 37, round 2, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x04" -> <missing>
+  later changed records: 7; total records: 43 -> 45
+FAIL battle t_hb_smilecut
+  turn 28, round 2, after move x07; unit x07 (enemy h_interdictor)
+  state.units[3].facing: 2 -> 3
+  later changed records: 9; total records: 35 -> 38
 FAIL battle t_hb_retasked
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].name: "No Quarter" -> "Red Tally"
-  later changed records: 85; total records: 86 -> 77
-FAIL battle t_hb_wreckline
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 64; total records: 71 -> 28
-FAIL battle t_hb_wholeyard
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 54; total records: 61 -> 59
-FAIL battle t_hb_swarmscrap
-  turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].name: "Second Death" -> "Cinder Wolf"
-  later changed records: 64; total records: 52 -> 65
-FAIL battle t_hb_privatewing
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 50; total records: 56 -> 57
+  state.units[0].name: "Red Tally" -> "No Quarter"
+  later changed records: 104; total records: 77 -> 105
 FAIL battle t_hb_loosepack
-  turn 26, round 2, after move x04; unit x04 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 15; total records: 42 -> 41
-FAIL battle t_heg_widenet
-  turn 21, round 1, after move x010; unit x010 (enemy c_raider)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 44; total records: 60 -> 66
+  turn 27, round 2, after move x04; unit x04 (enemy h_picket)
+  state.units[2].hexMoved: 0 -> 2
+  later changed records: 13; total records: 41 -> 32
 FAIL battle t_heg_secondvolley
-  turn 8, round 1, after ability x07; unit x04 (player h_dominion)
-  state.units[0].hp: 220 -> 211
-  later changed records: 75; total records: 82 -> 84
-FAIL battle t_heg_sharedsolution
-  turn 22, round 1, after move x010; unit x010 (enemy c_raider)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 32; total records: 55 -> 43
-FAIL battle t_heg_rollingfire
-  turn 10, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 61; total records: 72 -> 65
-FAIL battle t_heg_irontempo
-  turn 2, round 1, after tick enemy; unit x08 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 166; total records: 169 -> 157
-FAIL battle t_heg_onevoice
-  turn 15, round 1, after move x09; unit x09 (enemy c_raider)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 61; total records: 55 -> 77
-FAIL battle t_heg_stdforward
-  turn 11, round 1, after move x09; unit x09 (enemy c_raider)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 55; total records: 67 -> 49
-FAIL battle t_heg_cruisers
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 66; total records: 67 -> 72
-FAIL battle t_heg_launchorder
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 47; total records: 53 -> 44
-FAIL battle t_heg_secondwave
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 84; total records: 90 -> 77
-FAIL battle t_heg_rehearsed
-  turn 7, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 63; total records: 71 -> 52
-FAIL battle t_heg_escorts
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 78; total records: 83 -> 84
-FAIL battle t_heg_onetarget
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 58; total records: 64 -> 43
-FAIL battle t_heg_standinggroup
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 56; total records: 62 -> 60
-FAIL battle t_heg_columnstraight
-  turn 11, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 101; total records: 97 -> 113
-FAIL battle t_heg_overflow
-  turn 10, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 96; total records: 102 -> 107
-FAIL battle t_heg_bell
-  turn 10, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 118; total records: 129 -> 115
-FAIL battle t_heg_rotation
-  turn 10, round 1, after move x07; unit x07 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 129; total records: 76 -> 140
-FAIL battle t_heg_filedarmor
-  turn 8, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 150; total records: 156 -> 159
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 93; total records: 84 -> 96
+FAIL battle t_heg_drill
+  turn 38, round 2, after move x011; unit x05 (player h_dominion)
+  state.units[0].intercepts: 0 -> 2
+  later changed records: 17; total records: 56 -> 48
+FAIL battle t_heg_totalinterdiction
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].name: "MDV Precedent" -> "MDV Consensus"
+  later changed records: 62; total records: 63 -> 61
+FAIL battle t_heg_sevenbreach
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].name: "MDV Consensus" -> "MDV Projection"
+  later changed records: 67; total records: 67 -> 68
+FAIL battle t_heg_fullgroup
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 112; total records: 114 -> 115
 FAIL battle t_heg_standardcovers
-  turn 10, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 96; total records: 105 -> 107
-FAIL battle t_heg_flagshipstandard
-  turn 41, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 87; total records: 129 -> 128
-FAIL battle t7a_ledgerarcs
-  turn 19, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 16; total records: 36 -> 35
-FAIL battle t7a_debtdue
-  turn 23, round 2, after move x06; unit x06 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 37; total records: 61 -> 54
-FAIL battle t7a_grandledger
-  turn 17, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 34; total records: 36 -> 52
-FAIL battle t7a_lastaccount
-  turn 24, round 2, after move x06; unit x06 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 17; total records: 42 -> 38
-FAIL battle t7a_torpfirst
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 59; total records: 42 -> 62
-FAIL battle t7a_salvoend
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 75; total records: 76 -> 78
-FAIL battle t7a_accountsplits
-  turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].name: "Banked Fire" -> "Unyielding Oath"
-  later changed records: 87; total records: 88 -> 85
+  turn 54, round 2, after move x011; unit x011 (enemy h_picket)
+  state.units[6].facing: 3 -> 4
+  later changed records: 60; total records: 107 -> 115
+FAIL battle t7a_flightpaths
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 85; total records: 73 -> 88
+FAIL battle t7a_replay
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 88; total records: 87 -> 91
+FAIL battle t7a_starlings
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 99; total records: 87 -> 102
+FAIL battle t7a_flightcast
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 68; total records: 69 -> 71
+FAIL battle t7a_forgeahead
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 92; total records: 92 -> 95
 FAIL battle t7b_ecl_formation_a
-  turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].name: "Cold Memory" -> "Gnomon"
-  later changed records: 100; total records: 101 -> 85
+  turn 61, round 3, after move x011; unit x011 (enemy h_picket)
+  state.units[6].hexMoved: 2 -> 3
+  later changed records: 39; total records: 85 -> 101
 FAIL battle t7b_ecl_formation_b
-  turn 33, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 60; total records: 94 -> 93
+  turn 81, round 4, after move x011; unit x011 (enemy h_picket)
+  state.units[6].aiLastT: "@x06" -> "@x05"
+  later changed records: 14; total records: 93 -> 96
 FAIL battle t7b_ecl_formation_c
-  turn 36, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 39; total records: 76 -> 73
-FAIL battle t7b_ecl_shadow
-  turn 14, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 49; total records: 57 -> 64
+  turn 44, round 2, after move x010; unit x010 (enemy h_picket)
+  state.units[5].aiLastT: "@x06" -> <missing>
+  later changed records: 28; total records: 73 -> 72
 FAIL battle t7b_ecl_wall
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 90; total records: 85 -> 93
-FAIL battle t7b_ecl_archive
-  turn 56, round 3, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 33; total records: 90 -> 90
+  turn 45, round 2, after move x07; unit x07 (enemy h_vanguard)
+  state.units[3].hexMoved: 3 -> 1
+  later changed records: 47; total records: 93 -> 75
 FAIL battle t7b_ecl_iterfire
-  turn 30, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 80; total records: 111 -> 89
-FAIL battle t7b_ch_broodsplits
-  turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].name: "Sac-mother" -> "Shrieking Coil"
-  later changed records: 94; total records: 95 -> 82
-FAIL battle t7b_ch_nine
-  turn 7, round 1, after move x07; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 86; total records: 94 -> 62
-FAIL battle t529_roles_strike
-  turn 7, round 1, after move x03; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 78; total records: 74 -> 86
-FAIL battle t529_roles_change
-  turn 30, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 46; total records: 77 -> 76
-FAIL battle t529_spawned
-  turn 7, round 1, after move x03; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 92; total records: 71 -> 100
+  turn 36, round 2, after move x09; unit x09 (enemy h_picket)
+  state.units[5].aiLastT: "@x05" -> <missing>
+  later changed records: 52; total records: 89 -> 88
+FAIL battle r1423_totality_escort
+  turn 1, round 1, after start; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 227; total records: 228 -> 229
 FAIL battle t529_nostop
-  turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].name: "Shrieker" -> "Mawling"
-  later changed records: 127; total records: 117 -> 128
-FAIL battle t529_scent
-  turn 17, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 24; total records: 42 -> 41
-FAIL battle s983_station_defend
-  turn 2, round 1, after tick enemy; unit x09 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 142; total records: 145 -> 119
-FAIL battle s983_station_plain
-  turn 17, round 1, after move x07; unit x07 (enemy c_marauder)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 140; total records: 158 -> 89
-FAIL battle s983_teaching_station_defend
-  turn 38, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 28; total records: 67 -> 66
+  turn 73, round 3, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x05" -> "@x013"
+  later changed records: 54; total records: 128 -> 116
 FAIL battle s1450_undo
-  turn 57, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 252; total records: 310 -> 220
-FAIL battle s1450_undo_chorus
-  turn 42, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 61; total records: 104 -> 99
-FAIL battle s1450_undo_classic
-  turn 77, round 2, after move x012; unit x012 (enemy h_picket)
-  state.units[7].abCd: 3 -> 0
-  later changed records: 260; total records: 298 -> 338
+  turn 152, round 5, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x05" -> "@x06"
+  later changed records: 67; total records: 220 -> 186
 FAIL battle s1447_ion_pulse
-  turn 53, round 2, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 125; total records: 179 -> 177
-FAIL battle s1480
-  turn 88, round 1, after move x025; unit x025 (enemy h_picket)
-  state.units[19].abCd: 3 -> 0
-  later changed records: 132; total records: 221 -> 219
+  turn 54, round 2, after move x011; unit x011 (enemy h_picket)
+  state.units[6].facing: 4 -> 3
+  later changed records: 122; total records: 177 -> 151
 FAIL battle r1653_gunnery
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 179; total records: 175 -> 182
-FAIL battle r1653_afterburn
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 162; total records: 165 -> 131
-FAIL battle r1653_flankmark
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 163; total records: 104 -> 166
-FAIL battle r1653_spotter
-  turn 9, round 1, after move x05; unit x05 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 187; total records: 197 -> 195
-FAIL battle r1653_lastlight
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 185; total records: 188 -> 188
-FAIL battle r1653_coolant
-  turn 2, round 1, after tick enemy; unit x08 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 123; total records: 104 -> 126
+  turn 157, round 6, after move x012; unit x012 (enemy h_picket)
+  state.units[7].hexMoved: 3 -> 1
+  later changed records: 24; total records: 182 -> 180
 FAIL battle r1653_spare
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 183; total records: 185 -> 186
-FAIL battle r1653_ram
-  turn 29, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 127; total records: 157 -> 133
-FAIL battle r1653_beacon
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 174; total records: 135 -> 177
+  turn 81, round 3, after move x011; unit x011 (enemy h_picket)
+  state.units[6].facing: 5 -> 2
+  later changed records: 104; total records: 186 -> 167
+FAIL battle r1653_mirror
+  turn 62, round 2, after move x011; unit x011 (enemy h_picket)
+  state.units[6].aiLastT: "@x05" -> "@x06"
+  later changed records: 56; total records: 107 -> 119
 FAIL battle r1653_quiet
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 170; total records: 173 -> 173
+  turn 54, round 2, after move x012; unit x012 (enemy h_picket)
+  state.units[7].aiLastT: "@x07" -> <missing>
+  later changed records: 118; total records: 173 -> 161
 FAIL battle r1653_impact_bracing
-  turn 5, round 1, after move x04; unit x04 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 133; total records: 139 -> 138
-FAIL battle r1653_chaser
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 176; total records: 177 -> 179
-FAIL battle r1653_spill
-  turn 4, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 110; total records: 87 -> 115
-FAIL battle r1653_relay
-  turn 2, round 1, after tick enemy; unit x010 (enemy h_vanguard)
-  state.units[5].stance: "screen" -> <missing>
-  later changed records: 142; total records: 145 -> 129
+  turn 25, round 1, after move x09; unit x09 (enemy h_picket)
+  state.units[5].aiLastT: "@x05" -> <missing>
+  later changed records: 118; total records: 138 -> 144
 FAIL battle s1649_frenzy
-  turn 6, round 1, after fire x07; unit x07 (enemy b_razor)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 114; total records: 121 -> 120
-FAIL battle t_ecl_longcopy_m3
-  turn 31, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 29; total records: 61 -> 60
-FAIL battle t_oathwings_m3
-  turn 6, round 1, after move x03; unit x03 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 99; total records: 106 -> 91
-FAIL battle t_heg_livingrelay_m3
-  turn 10, round 1, after move x010; unit x010 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 82; total records: 93 -> 76
-FAIL battle t_heg_onevoice_m3
-  turn 15, round 1, after move x09; unit x09 (enemy c_raider)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 52; total records: 62 -> 68
-FAIL battle t_ecl_restoredfleet_m3
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 100; total records: 97 -> 103
-FAIL battle t7a_salvoend_m3
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 93; total records: 96 -> 94
-FAIL battle t_namedprey_m3
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 63; total records: 66 -> 62
+  turn 61, round 3, after move x09; unit x09 (enemy b_razor_e)
+  state.units[5].facing: 2 -> 1
+  later changed records: 58; total records: 120 -> 104
+FAIL battle t7a_flightcast_m3
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 68; total records: 69 -> 71
+FAIL battle t7a_forgeahead_m3
+  turn 2, round 1, after tick enemy; unit none (battle state)
+  state.b.cmdENext: 2 -> <missing>
+  later changed records: 76; total records: 68 -> 79
+FAIL battle t_ecl_tenthousand_m3
+  turn 97, round 4, after move x09; unit x09 (enemy h_vanguard)
+  state.units[4].aiLastT: "@x08" -> "@x07"
+  later changed records: 47; total records: 139 -> 145
 FAIL battle t_heg_standardcovers_m3
-  turn 10, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 114; total records: 125 -> 125
-FAIL battle t_heg_flagshipstandard_m3
-  turn 11, round 1, after move x06; unit x06 (player h_vanguard)
-  state.units[1].stance: "screen" -> <missing>
-  later changed records: 105; total records: 103 -> 117
-FAIL battle t7b_ch_nine_m3
-  turn 7, round 1, after move x07; unit x03 (player b_brood)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 107; total records: 92 -> 115
-FAIL battle t_hb_swarmscrap_m3
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 59; total records: 43 -> 66
-FAIL battle t_hb_privatewing_m3
-  turn 6, round 1, after move x03; unit x03 (player c_hulk)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 114; total records: 108 -> 121
-FAIL battle t_ecl_tenthframe_m3
-  turn 24, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 84; total records: 109 -> 108
+  turn 77, round 3, after move x011; unit x011 (enemy h_picket)
+  state.units[6].facing: 3 -> 4
+  later changed records: 47; total records: 125 -> 118
 FAIL battle t_ecl_earliercopy_m3
-  turn 57, round 3, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 29; total records: 87 -> 85
-FAIL battle t_throatred_m3
-  turn 24, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 26; total records: 51 -> 47
-FAIL battle t_heg_onetarget_m3
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 36; total records: 41 -> 42
-FAIL battle t_heg_standinggroup_m3
-  turn 5, round 1, after move x04; unit x04 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 78; total records: 82 -> 84
-FAIL battle t_ecl_noonrepeat_m3
-  turn 34, round 2, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 33; total records: 68 -> 67
-FAIL battle t7a_grandledger_m3
-  turn 17, round 2, after move x05; unit x05 (enemy h_picket)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 34; total records: 36 -> 52
-FAIL battle t7a_lastaccount_m3
-  turn 32, round 2, after move x06; unit x06 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 84; total records: 117 -> 93
-FAIL battle t_heg_permanentfile_m3
-  turn 2, round 1, after tick enemy; unit x09 (enemy c_hulk)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 165; total records: 168 -> 133
-FAIL battle t_heg_oneorder_m3
-  turn 2, round 1, after tick enemy; unit x09 (enemy c_hulk)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 117; total records: 120 -> 116
+  turn 52, round 3, after move x08; unit x08 (enemy h_picket)
+  state.units[4].aiLastT: "@x05" -> <missing>
+  later changed records: 34; total records: 85 -> 87
+FAIL battle t_falsehulls_m3
+  turn 39, round 2, after move x06; unit x06 (enemy harrow)
+  state.units[3].aiLastT: "@x03" -> "@x04"
+  later changed records: 77; total records: 95 -> 117
 FAIL battle r1651_vex
-  turn 28, round 2, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 69; total records: 91 -> 98
+  turn 56, round 3, after move x09; unit x09 (enemy h_picket)
+  state.units[5].aiLastT: "@x04" -> "@x06"
+  later changed records: 50; total records: 98 -> 107
 FAIL battle r1651_malek
-  turn 63, round 3, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 48; total records: 112 -> 112
-FAIL battle r1651_ashgrove
-  turn 6, round 1, after move x05; unit x05 (player reliquary)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 84; total records: 83 -> 91
+  turn 32, round 2, after move x010; unit x010 (enemy h_picket)
+  state.units[5].aiLastT: "@x05" -> <missing>
+  later changed records: 79; total records: 112 -> 73
 FAIL battle r1651_thale
-  turn 24, round 1, after move x09; unit x09 (enemy h_picket)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 126; total records: 151 -> 149
-FAIL battle r1651_kassar
-  turn 4, round 1, after move x03; unit x03 (player h_vanguard)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 96; total records: 100 -> 101
-FAIL battle r1651_vorn
-  turn 46, round 2, after move x011; unit x011 (enemy warden)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 24; total records: 71 -> 62
-FAIL battle r1651_reyes
-  turn 55, round 2, after move x09; unit x09 (enemy warden)
-  state.units[5].abCd: 3 -> 0
-  later changed records: 44; total records: 100 -> 93
+  turn 43, round 2, after move x08; unit x08 (enemy h_picket)
+  state.units[4].activated: true -> false
+  later changed records: 105; total records: 149 -> 94
 FAIL battle r1651_maren
-  turn 27, round 2, after fire x05; unit x05 (enemy penitent)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 81; total records: 109 -> 107
-FAIL battle r1651_grax
-  turn 2, round 1, after tick enemy; unit x07 (enemy h_vanguard)
-  state.units[3].stance: "screen" -> <missing>
-  later changed records: 134; total records: 137 -> 135
-FAIL battle r1651_sable
-  turn 2, round 1, after tick enemy; unit x09 (enemy h_vanguard)
-  state.units[4].stance: "screen" -> <missing>
-  later changed records: 156; total records: 159 -> 114
-FAIL battle r1651_mott
-  turn 43, round 2, after move x06; unit x06 (enemy h_picket)
-  state.units[3].abCd: 3 -> 0
-  later changed records: 43; total records: 87 -> 86
-FAIL battle r1651_vesh
-  turn 2, round 1, after tick enemy; unit x05 (enemy h_vanguard)
-  state.units[2].stance: "screen" -> <missing>
-  later changed records: 164; total records: 167 -> 165
+  turn 88, round 5, after move x07; unit x07 (enemy warden)
+  state.units[4].facing: 2 -> 3
+  later changed records: 18; total records: 107 -> 107
 FAIL battle r1651_matriarch
-  turn 18, round 1, after move x08; unit x08 (enemy warden)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 62; total records: 54 -> 81
+  turn 60, round 2, after move x09; unit x09 (enemy warden)
+  state.units[5].aiLastT: "@x04" -> "@x06"
+  later changed records: 20; total records: 81 -> 69
 FAIL battle r1651_razormaw
-  turn 15, round 1, after move x08; unit x08 (enemy warden)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 55; total records: 71 -> 64
+  turn 16, round 1, after move x08; unit x08 (enemy warden)
+  state.units[4].aiLastT: "@x04" -> <missing>
+  later changed records: 56; total records: 64 -> 73
 FAIL battle r1651_mending
-  turn 35, round 2, after move x07; unit x07 (enemy warden)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 29; total records: 65 -> 64
+  turn 36, round 2, after move x07; unit x07 (enemy warden)
+  state.units[4].aiLastT: "@x03" -> <missing>
+  later changed records: 27; total records: 64 -> 62
 FAIL battle r1651_aelith
-  turn 6, round 1, after move x03; unit x03 (player i_carrier)
-  state.units[0].stance: "screen" -> <missing>
-  later changed records: 149; total records: 121 -> 156
-FAIL battle r1651_vaelen
-  turn 14, round 1, after move x05; unit x05 (enemy c_marauder)
-  state.units[2].abCd: 3 -> 0
-  later changed records: 103; total records: 118 -> 83
+  turn 81, round 3, after move x07; unit x07 (enemy c_raider)
+  state.units[4].hexMoved: 4 -> 3
+  later changed records: 74; total records: 156 -> 145
 FAIL battle r1651_thorne
-  turn 16, round 1, after move x09; unit x09 (enemy c_marauder)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 177; total records: 194 -> 189
+  turn 46, round 2, after move x011; unit x011 (enemy c_raider)
+  state.units[6].hexMoved: 3 -> 2
+  later changed records: 142; total records: 189 -> 159
 FAIL battle r1651_nekhet
-  turn 31, round 2, after move x07; unit x07 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 65; total records: 97 -> 66
+  turn 40, round 3, after move x05; unit x05 (enemy h_interdictor)
+  state.units[2].aiLastT: "@x03" -> "@x04"
+  later changed records: 25; total records: 66 -> 66
 FAIL battle r1651_anuket
-  turn 25, round 1, after move x011; unit x011 (enemy h_picket)
-  state.units[6].abCd: 3 -> 0
-  later changed records: 49; total records: 74 -> 75
-FAIL battle r1651_cmdoverride
-  turn 17, round 1, after move x08; unit x08 (enemy h_picket)
-  state.units[4].abCd: 3 -> 0
-  later changed records: 54; total records: 71 -> 72
+  turn 50, round 2, after move x011; unit x011 (enemy h_picket)
+  state.units[6].facing: 1 -> 3
+  later changed records: 24; total records: 75 -> 71
 FAIL file threat_s4.json
-  map.3.-1,14: "4075e51eb851eb85" -> "4074bc28f5c28f5c"
-FAIL file threat_s23.json
-  map.2.10,10: "407f51eb851eb852" -> "407e733333333334"
-FAIL: saved Godot results; 380 battles checked, 206 changed, 2 other files changed, 208 failures; 31.754 s
+  map.3.-1,10: "40775851eb851eb9" -> "4073dd70a3d70a3e"
+FAIL: saved Godot results; 380 battles checked, 81 changed, 1 other files changed, 82 failures; 32.532 s
