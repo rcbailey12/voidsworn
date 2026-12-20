@@ -113,7 +113,7 @@ varying float vSeed;
 varying float vScale;
 uniform float amb = 0.5;       // r8: how much of the scene's flat ambient a rock takes (space rock is dark on its night side)
 // Issue 3890: the share of its diffuse albedo a rock keeps under the battle key (world_rocks.gd key_k(): 1.0 under the key
-// the rocks were judged under). Issue 4125: spec_k and metal_spec_k hold asteroid specular and iron F0 steady under key_spec 0.70.
+// the rocks were judged under). Issue 4125: spec_k and metal_spec_k hold asteroid specular and iron F0 steady under key_spec 1.0 (Arm D).
 uniform float key_k = 1.0;
 uniform float spec_k = 1.0;
 uniform float metal_spec_k = 1.0;
@@ -292,7 +292,7 @@ void fragment() {
 	float ht = (c_h + (n2 - 0.5) * 0.05 + (n3 - 0.5) * 0.02 - crat * 0.01 - cracks * 0.012) * vScale;
 	NORMAL = bump_normal(NORMAL, VERTEX, ht, q > 0.5 ? 1.0 : 0.6);
 	// Issue 3890 / 4125: diffuse follows key_k; metal albedo F0 and dielectric SPECULAR compensate for raised key_spec
-	// so asteroids do not glare under Wave A (key_spec 0.70).
+	// so asteroids do not glare under Wave A (key_spec 1.0, Arm D).
 	ALBEDO = a * mix(key_k, metal_spec_k, metal);
 	ROUGHNESS = rough;
 	METALLIC = metal;

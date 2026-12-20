@@ -654,6 +654,7 @@ const MM_TRIAL := preload("res://render/mm_trial.gd")
 static var _detail := {}   # grain path -> [grain texture, normal texture, detail share]
 static var _pilot_tex_cache := {}   # issue 4125 pilot Arms C/D metallic F0 lift texture cache (cleared in clear_static)
 static var pilot_arm_override := ""   # issue 4125: optional bench/test override ("", "A", "B", "C", "D")
+static var _baking_hull := false   # issue 4125: true only inside offline bake_hull_material()
 
 
 # Issue 1204: the detail maps and fitted hull materials are GPU resources held in statics; dropped before quit
@@ -1326,9 +1327,11 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 	var prev_v2 := v2_force
 	var prev_tune := tune
 	var prev_arm := pilot_arm_override
+	var prev_baking := _baking_hull
 	v2_force = 1
 	tune = {}
-	pilot_arm_override = ""
+	pilot_arm_override = "D"
+	_baking_hull = true
 	_hull_apply(m, stem, detail_override)
 	if fit_k > 0.0 and m.detail_enabled and m.has_meta("look_detail"):
 		detail_fit(m, fit_k)
@@ -1340,6 +1343,7 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 	v2_force = prev_v2
 	tune = prev_tune
 	pilot_arm_override = prev_arm
+	_baking_hull = prev_baking
 	var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
 	var ex: Dictionary = (raw_ex as Dictionary).duplicate(true) if raw_ex is Dictionary else {}
 	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
@@ -1467,8 +1471,11 @@ static func _apply_pilot_material(m: BaseMaterial3D, faction: String) -> void:
 		_apply_pilot_metal_f0_lift(m)
 		return
 	# Default Wave A ("") and Arm D: Ryan-approved metallic F0 lift on Meridian hulls (issue 4125).
+	# Only run the per-pixel texture rewrite during offline bake_hull_material() or explicit benchmark
+	# override ("C"/"D"); default live runtime ("") never stalls on un-rebaked 4K textures.
 	if ship_look_v2_enabled() and stem == "hegemony":
-		_apply_pilot_metal_f0_lift(m)
+		if _baking_hull or arm == "D" or m.albedo_texture == null:
+			_apply_pilot_metal_f0_lift(m)
 
 
 static func _hull_apply(m: BaseMaterial3D, faction: String, detail_override: Array = []) -> void:

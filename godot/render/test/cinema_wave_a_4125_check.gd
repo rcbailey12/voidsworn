@@ -385,23 +385,44 @@ func _check_pilot_arms_and_v4_parity() -> void:
 		m.set_meta("extras", {"authored_look": 1})
 		return m
 
-	# V4 baked parity on default Wave A (Arm D baked) vs fresh LOOK.hull()
-	var fresh_def := LOOK.hull(make_raw.call(), "meridian", true) as StandardMaterial3D
+	# V4 baked default Wave A (Arm D baked offline) vs zero-pixel-loop live fallback on un-rebaked Meridian
+	var raw_live := make_raw.call() as StandardMaterial3D
+	var raw_live_tex := raw_live.albedo_texture
+	var fresh_live := LOOK.hull(raw_live, "meridian", true) as StandardMaterial3D
+	_check(fresh_live.albedo_texture == raw_live_tex,
+		"default live LOOK.hull() (pilot_arm == '') never runs per-pixel F0 texture rewrite on un-rebaked Meridian")
+
 	var baked := LOOK.bake_hull_material(make_raw.call(), "meridian") as StandardMaterial3D
 	var baked_hit := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
-	var def_img := fresh_def.albedo_texture.get_image()
-	var def_met_lin := def_img.get_pixel(0, 0).srgb_to_linear()
-	var def_diel_lin := def_img.get_pixel(3, 0).srgb_to_linear()
+	var baked_img := baked_hit.albedo_texture.get_image()
+	var def_met_lin := baked_img.get_pixel(0, 0).srgb_to_linear()
+	var def_diel_lin := baked_img.get_pixel(3, 0).srgb_to_linear()
 	var def_met_peak := maxf(def_met_lin.r, maxf(def_met_lin.g, def_met_lin.b))
 	var def_diel_peak := maxf(def_diel_lin.r, maxf(def_diel_lin.g, def_diel_lin.b))
 	_check(def_met_peak >= 0.14 and def_met_peak <= 0.22 and absf(def_diel_peak - 0.03) < 0.008,
-		"default Wave A applies Meridian metallic F0 lift into 0.10..0.20 (%.3f) while leaving dielectric untouched (%.3f)" % [def_met_peak, def_diel_peak])
+		"offline V4 bake applies Meridian metallic F0 lift into 0.10..0.20 (%.3f) while leaving dielectric untouched (%.3f)" % [def_met_peak, def_diel_peak])
+	LOOK.pilot_arm_override = "D"
+	var bench_d := LOOK.hull(make_raw.call(), "meridian", true) as StandardMaterial3D
+	LOOK.pilot_arm_override = ""
 	_check(LOOK.is_hull_baked(baked, "meridian")
-		and is_equal_approx(fresh_def.metallic, baked_hit.metallic)
-		and is_equal_approx(fresh_def.metallic_specular, baked_hit.metallic_specular)
-		and fresh_def.albedo_color.is_equal_approx(baked_hit.albedo_color)
-		and baked_hit.albedo_texture.get_image().get_pixel(0, 0).is_equal_approx(def_img.get_pixel(0, 0)),
-		"fresh vs V4-baked Meridian material parity holds with Arm D F0 lift and zero double-multiply")
+		and is_equal_approx(bench_d.metallic, baked_hit.metallic)
+		and is_equal_approx(bench_d.metallic_specular, baked_hit.metallic_specular)
+		and bench_d.albedo_color.is_equal_approx(baked_hit.albedo_color)
+		and baked_hit.albedo_texture.get_image().get_pixel(0, 0).is_equal_approx(bench_d.albedo_texture.get_image().get_pixel(0, 0)),
+		"explicit Arm D live bench vs V4-baked Meridian parity holds with zero double-multiply")
+
+	# Env leak regression (Astra): VS_PILOT_ARM=B in process env must never contaminate bake_hull_material()
+	OS.set_environment("VS_PILOT_ARM", "B")
+	LOOK.pilot_arm_override = ""
+	var env_baked := LOOK.bake_hull_material(make_raw.call(), "meridian") as StandardMaterial3D
+	OS.unset_environment("VS_PILOT_ARM")
+	var env_px := env_baked.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
+	_check(is_equal_approx(env_baked.metallic, 1.0)
+		and maxf(env_px.r, maxf(env_px.g, env_px.b)) >= 0.14
+		and LOOK.is_hull_baked(env_baked, "meridian")
+		and str(env_baked.get_meta("look_baked_cfg", "")) == LOOK.look_config_hash("meridian")
+		and LOOK.pilot_arm_override == "",
+		"bake_hull_material() ignores VS_PILOT_ARM=B env leak (metallic=1.0, F0 lifted, default hash, override restored)")
 
 	# Non-Meridian factions keep their 100% V4 baked fast path unchanged (no F0 lift)
 	var baked_sun := LOOK.bake_hull_material(make_raw.call(), "sunward") as StandardMaterial3D
@@ -411,7 +432,7 @@ func _check_pilot_arms_and_v4_parity() -> void:
 		and maxf(sun_px.r, maxf(sun_px.g, sun_px.b)) < 0.04,
 		"non-Meridian V4 baked fast path stays zero-copy and does not apply Meridian F0 lift")
 
-	# Un-rebaked Meridian material (stale hash) misses V4 cache and applies Arm D live without mutating source
+	# Un-rebaked Meridian material (stale hash) misses V4 cache and falls back cleanly with zero pixel loop on default ""
 	var stale_meridian := make_raw.call() as StandardMaterial3D
 	var stale_orig_tex := stale_meridian.albedo_texture
 	stale_meridian.set_meta("look_raw", LOOK.capture_raw(stale_meridian))
@@ -422,10 +443,9 @@ func _check_pilot_arms_and_v4_parity() -> void:
 	_check(not LOOK.is_hull_baked(stale_meridian, "meridian"),
 		"un-rebaked Meridian material invalidates V4 cache via metal_f0_lift hash")
 	var live_meridian := LOOK.hull(stale_meridian, "meridian", false) as StandardMaterial3D
-	var live_px := live_meridian.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
 	_check(live_meridian != stale_meridian and stale_meridian.albedo_texture == stale_orig_tex
-		and maxf(live_px.r, maxf(live_px.g, live_px.b)) >= 0.14,
-		"default LOOK.hull(copy=false) on un-rebaked Meridian applies Arm D live without mutating shared source")
+		and live_meridian.albedo_texture == stale_orig_tex,
+		"default LOOK.hull(copy=false) on un-rebaked Meridian keeps original albedo_texture with zero pixel rewrite")
 
 	# Arm A: key_spec 0.70, no F0 lift, bypasses V4 baked cache
 	LOOK.pilot_arm_override = "A"

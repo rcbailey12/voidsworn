@@ -396,7 +396,7 @@ uniform vec3 fleet_shade_floor = vec3(0.0);
 // upward nozzle flute or deck under an overhang reflected black. The camera-facing walls reflect the lower sky at the
 // same pitch, gated the same way. Scales fleet_shade_floor, so zero when V2 is off; the visible sky never draws it.
 uniform float fleet_shade_min = 0.4;
-// Issue 4125: battle skies pass lobe_gain = 0.5 so metal hulls show one sun with key_spec 0.70;
+// Issue 4125: battle skies pass lobe_gain = 0.5 so metal hulls show one sun with key_spec 1.0 (Arm D);
 // non-battle skies (Shipyard Bay, Campaign Map) keep the 1.0 default.
 uniform float lobe_gain = 1.0;
 
@@ -406,7 +406,7 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float cool = smoothstep(0.0, 1.0, -sun_side);
 	vec3 c = vec3(0.12, 0.10, 0.075) * warm + vec3(0.025, 0.036, 0.05) * cool;
 	if (fleet_reflections_v2) {
-		float fr_lobe = lobe_gain * pow(max(sun_side, 0.0), 24.0);   // neutral warm-white; 0.5 in battle (#4125) so metal hulls show one sun with key_spec 0.70
+		float fr_lobe = lobe_gain * pow(max(sun_side, 0.0), 24.0);   // neutral warm-white; 0.5 in battle (#4125) so metal hulls show one sun with key_spec 1.0 (Arm D)
 		float fr_bd = (direction.y + 0.18) / 0.22;   // Artoo on PR 1786: square by multiplying (pow of a negative base is undefined)
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
