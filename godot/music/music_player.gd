@@ -26,7 +26,7 @@ const FADE_IN := 2.5
 const XFADE := 3.0           # seconds for a map or title change
 const YARD_XFADE := 2.0      # issue 3525: seconds for shipyard / dry dock crossfade
 const END_FADE_IN := 3.0     # issue 3525: seconds for run-end bed fade-in
-const BOSS_INTENSITY_FLOOR := 0.45 # issue 3525: boss arrival opens above LO (0.38) for immediate audible presence
+const BOSS_INTENSITY_FLOOR := 0.3
 const LO := 0.38             # intensity band where the calm layer hands over to the intense one
 const HI := 0.62
 const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
@@ -51,6 +51,7 @@ var _carry_sting := false
 var _bed_db := -14.0
 var _battle_gain := 0.0             # 0..1 master fade for the battle group
 var _battle_target := 0.0
+var _min_hot_gain := 0.0            # belongs to the playing stems, including their fade under a sting
 var _single_gain := 0.0
 var _single_target := 0.0
 var _single_fade_dur := XFADE
@@ -71,7 +72,7 @@ var _map_sector := 0
 var _yard_sector := 0
 var _parked_map_id := ""
 var _parked_map_pos := 0.0
-var _last_pair_idx := {}            # faction/role key -> last played pair index (issue 3525)
+var _last_pair := {}                # faction/role key -> last played track IDs
 var _gain_overrides := {}
 var _accents := {}
 var _ending := false
@@ -273,17 +274,15 @@ func _playable_pairs(entry) -> Array:
 func _pick_pair_non_repeating(key: String, candidates: Array) -> Array:
 	if candidates.is_empty():
 		return []
-	if candidates.size() == 1:
-		_last_pair_idx[key] = 0
-		return candidates[0]
-	var prev := int(_last_pair_idx.get(key, -1))
+	# Filtering missing stems or reordering the manifest can move a loop to another index.
+	var prev: Array = _last_pair.get(key, [])
 	var pool: Array = []
-	for i in range(candidates.size()):
-		if i != prev:
-			pool.append(i)
-	var chosen := int(pool[_rng.randi() % pool.size()])
-	_last_pair_idx[key] = chosen
-	return candidates[chosen]
+	for pair in candidates:
+		if pair != prev:
+			pool.append(pair)
+	var chosen: Array = candidates[0] if pool.is_empty() else pool[_rng.randi_range(0, pool.size() - 1)]
+	_last_pair[key] = chosen
+	return chosen
 
 
 # Normalize a single-track manifest slot (yard_loop, end_loop) into a list of candidate track IDs.
@@ -503,9 +502,10 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_fade_out_single(FADE_IN)
 	_mode = "battle"
 	_boss = boss
-	var floor_i := BOSS_INTENSITY_FLOOR if boss else 0.0
-	intensity = floor_i
-	_ival = floor_i
+	intensity = _intensity_floor()
+	_ival = intensity
+	# 0.3 is below LO. Preserve the approved opening blend at 0.45 without inflating combat intensity.
+	_min_hot_gain = smoothstep(LO, HI, 0.45) if boss else 0.0
 	_accents.clear()
 	_ending = false
 	# faction flavour: the enemy's colour wins (you hear who you are fighting); your own faction is the fallback
@@ -719,7 +719,7 @@ func release() -> void:
 			p.stream = null
 	_old.clear()
 	_streams.clear()
-	_last_pair_idx.clear()
+	_last_pair.clear()
 	_clear_parked_map()
 	_single = null
 	_single_pos = 0.0
@@ -742,7 +742,7 @@ func _process(dt: float) -> void:
 	var k := dt / (rise if target > _ival else SMOOTH * 2.5)
 	_ival += (target - _ival) * clampf(k, 0.0, 1.0)
 	_battle_gain = _approach(_battle_gain, _battle_target, dt / FADE_IN)
-	var hot := smoothstep(LO, HI, _ival)
+	var hot := maxf(_min_hot_gain, smoothstep(LO, HI, _ival))
 	# Paired mixes carry the same music (phase-locked linear blend). At full intensity, only the full mix is audible.
 	var calm := 1.0 - hot if _stem_pair else 1.0 - 0.85 * hot
 	_calm.volume_db = _db(calm * _battle_gain) + _calm_db
