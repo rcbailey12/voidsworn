@@ -1934,6 +1934,8 @@ static func collect_production_shaders() -> Dictionary:
 	_sb_add(out, hull_script.interior_code(false), "fx_hull:interior_live")
 	_sb_add(out, hull_script.interior_code(true), "fx_hull:interior_wreck")
 	var sample_dm: ShaderMaterial = hull_script.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
+	# Issue 4174: every source a hull surface can wear, for the nebula's fog override below.
+	var hull_worn := {}   # code -> tag
 	for base_pair in [[ext_opaque, "opaque"], [ext_alpha, "alpha"]]:
 		var bcode: String = base_pair[0]
 		var blabel: String = base_pair[1]
@@ -1942,16 +1944,49 @@ static func collect_production_shaders() -> Dictionary:
 				var dcode: String = hull_script._damage_code(bcode, fog, fixed_wreck)
 				var dtag := "fx_hull:dmg_%s_%s_%s" % [blabel, "nofog" if fog else "fog", "wreck" if fixed_wreck else "live"]
 				_sb_add(out, dcode, dtag)
+				hull_worn[dcode] = dtag
 				if not fixed_wreck:
 					var wcopy_sh: Shader = hull_script.wreck_copy_shader(SKEEP.of(dcode))
 					if wcopy_sh != null:
 						_sb_add(out, wcopy_sh.code, dtag + "_wreck_copy")
+						hull_worn[wcopy_sh.code] = dtag + "_wreck_copy"
 					for strain in [false, true]:
 						var pm_src := sample_dm.duplicate() as ShaderMaterial
 						pm_src.shader = SKEEP.of(dcode)
 						var pm: ShaderMaterial = death_script.power_material(pm_src, strain)
 						if pm != null and pm.shader != null:
-							_sb_add(out, pm.shader.code, dtag + ("_power_strain" if strain else "_power"))
+							var ptag := dtag + ("_power_strain" if strain else "_power")
+							_sb_add(out, pm.shader.code, ptag)
+							hull_worn[pm.shader.code] = ptag
+							# Issue 4174: a painted Sunward wreck wears the wreck copy of this lights-out shader, not of the
+							# live one (fx.gd prepare_battle_hulls, fx_death.gd _prepare_wreck_surface): the 77/78 bank miss.
+							var pcopy_sh: Shader = hull_script.wreck_copy_shader(pm.shader)
+							if pcopy_sh != null:
+								_sb_add(out, pcopy_sh.code, ptag + "_wreck_copy")
+								hull_worn[pcopy_sh.code] = ptag + "_wreck_copy"
+	# Issue 4174: the sources world/nebula_hulls.gd puts on a hull-marked material in a nebula. The strike craft's authored
+	# skin (render/squadron_craft.gd) always takes one. A damage source takes one when its paint was shaded before the fog
+	# policy was set: today that is the nofog row above, byte for byte (_sb_add keeps one), and a header that drifts gets its
+	# own row.
+	var craft_skin := load("res://render/squadron_craft.gd").SKIN_MAT as ShaderMaterial
+	hull_worn[craft_skin.shader.code] = "render:craft_skin"
+	var fog_script = load("res://world/nebula_hulls.gd")
+	for worn_code in hull_worn:
+		_sb_add(out, fog_script.fog_code(str(worn_code)), str(hull_worn[worn_code]) + "_nebula")
+	# Issue 4174: the cold wreck rule's copies (render/dead_wreck.gd cold_code), as hulks and field debris wear them: the
+	# cut hull (world/hull_debris.gd), its torn faces and rooms, and the board's rock wrecks (world/blocker_visuals.gd).
+	var dead_script = load("res://render/dead_wreck.gd")
+	for cold_pair in [
+		[hull_script._damage_code(ext_opaque, false, true), "opaque_fog"],
+		[hull_script._damage_code(ext_opaque, true, true), "opaque_nofog"],
+		[hull_script._damage_code(ext_alpha, false, true), "alpha_fog"],
+		[hull_script._damage_code(ext_alpha, true, true), "alpha_nofog"],
+		[hull_script.interior_code(true), "interior"],
+		[death_script.SLAG, "slag"],
+		[load("res://world/world_living.gd").WRECK_SHADER.replace("%NOISE%", load("res://world/world_shaders.gd").NOISE), "board_wreck"],
+	]:
+		_sb_add(out, dead_script.cold_code(str(cold_pair[0])), "dead_wreck:" + str(cold_pair[1]))
+	_sb_add(out, load("res://render/board.gd").hatch_code(), "board:solid_hatch")
 
 	# 2. FX shaders, pools, trails, layers, and flipbooks
 	for pair in [

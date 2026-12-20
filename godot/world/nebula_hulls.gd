@@ -26,6 +26,14 @@ func _protect(node) -> void:
 			_material(node.get_active_material(surface))
 
 
+# Issue 4174: the fog-disabled form of a hull shader source, shared with the shader bank (render/build_assets.gd), so the
+# variant made here at run time is the one the bank was built with. A source that needs no change comes back as it is.
+static func fog_code(code: String) -> String:
+	if code.contains("fog_disabled") or not code.contains("shader_type spatial;"):
+		return code
+	return code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
+
+
 func _material(mat: Material) -> void:
 	if mat == null: return
 	if mat is BaseMaterial3D:
@@ -35,8 +43,11 @@ func _material(mat: Material) -> void:
 		# Fallback for custom hulls and overlays. Generated damage shaders take
 		# the mode from the source material when they are constructed.
 		var source: Shader = mat.shader
-		if not source.code.contains("fog_disabled") and source.code.contains("shader_type spatial;"):
-			if not _fog_variants.has(source):
-				_fog_variants[source] = SKEEP.of(source.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;"))
+		if not _fog_variants.has(source):
+			var code := source.code
+			var patched := fog_code(code)
+			if patched != code:
+				_fog_variants[source] = SKEEP.of(patched, "nebula fog override of " + (source.resource_path if not source.resource_path.is_empty() else str(code.hash())))
+		if _fog_variants.has(source):
 			mat.shader = _fog_variants[source]
 	if mat.next_pass != null: _material(mat.next_pass)

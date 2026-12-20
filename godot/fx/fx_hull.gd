@@ -477,7 +477,7 @@ static func shared_shader(code: String, label := "") -> Shader:
 		return shader
 	# Capture kept state before SKEEP.of() so note_late() still triggers on first runtime use after start_late_watch().
 	var was_kept := SKEEP.has(code)
-	shader = SKEEP.of(code)
+	shader = SKEEP.of(code, label)
 	_shader_refs[code] = weakref(shader)
 	if not was_kept:
 		note_late(label if label != "" else "hull shader " + str(code.hash()))
@@ -589,28 +589,60 @@ static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}
 	return true
 
 
-# Issue 2966 r7: the mean the grain layer multiplies a surface by (mix(1, linear grain, its alpha)), read once per map.
-static var _grain_means := {}   # not GPU: texture id -> float
+# Issue 2966 r7: the mean the grain layer multiplies a surface by (mix(1, linear grain, its alpha)).
+# Issue 4174: reading a map back from the card, unpacking it and shrinking it cost the first hull of a faction a stall in
+# the middle of a fight. The shipped maps' means are worked out ahead here; an unknown map (a bench tile) is still
+# measured once and counted in grain_readbacks. shader_arrival_prewarm_4174_check.gd measures every shipped map again,
+# so a re-imported tile with a stale row fails there and prints the new number. Take it from a fresh import: an old import
+# cache gives the old picture, and the PNG itself reads up to 0.004 off what the card gets.
+const GRAIN_MEANS := {
+	"res://assets/ships/detail/voidsworn_grain.png": 0.788712,
+	"res://assets/ships/detail/hegemony_grain.png": 0.911882,
+	"res://assets/ships/detail/corsair_grain.png": 0.801593,
+	"res://assets/ships/detail/chorus_grain.png": 0.766654,
+	"res://assets/ships/detail/ithar_grain.png": 0.979887,
+	"res://assets/ships/detail/deathless_grain.png": 0.927745,
+	"res://assets/ships/detail/mm_trial/voidsworn_grain.png": 0.861338,
+	"res://assets/ships/detail/mm_trial/hegemony_grain.png": 0.885248,
+	"res://assets/ships/detail/mm_trial/corsair_grain.png": 0.768837,
+	"res://assets/ships/detail/mm_trial/chorus_grain.png": 0.862140,
+	"res://assets/ships/detail/mm_trial/ithar_grain.png": 0.900581,
+	"res://assets/ships/detail/mm_trial/deathless_grain.png": 0.803574,
+}
+static var _grain_means := {}   # not GPU: path (or texture id) -> measured linear mean, unknown maps only
+static var grain_readbacks := 0
+
+
 static func grain_mean(t: Texture2D, a: float) -> float:
 	if t == null:
 		return 1.0
-	var key := t.get_instance_id()
-	if not _grain_means.has(key):
-		var img := t.get_image()
-		var m := 1.0
-		if img != null:
-			if img.is_compressed():
-				img.decompress()
-			var small := img.duplicate() as Image
-			small.resize(16, 16, Image.INTERPOLATE_BILINEAR)
-			var sum := 0.0
-			for y in 16:
-				for x in 16:
-					var c := small.get_pixel(x, y).srgb_to_linear()
-					sum += (c.r + c.g + c.b) / 3.0
-			m = lerpf(1.0, sum / 256.0, clampf(a, 0.0, 1.0))
-		_grain_means[key] = clampf(m, 0.2, 1.0)
-	return _grain_means[key]
+	var path := t.resource_path
+	if not GRAIN_MEANS.has(path) and not _grain_means.has(_grain_key(t)):
+		grain_readbacks += 1
+		_grain_means[_grain_key(t)] = measure_grain(t)
+	var mean := float(GRAIN_MEANS[path]) if GRAIN_MEANS.has(path) else float(_grain_means[_grain_key(t)])
+	return clampf(lerpf(1.0, mean, clampf(a, 0.0, 1.0)), 0.2, 1.0)
+
+
+static func _grain_key(t: Texture2D):
+	return t.resource_path if t.resource_path != "" else t.get_instance_id()
+
+
+# The map's linear mean from a 16 x 16 copy. A blocking read of the texture: for the check and unknown maps only.
+static func measure_grain(t: Texture2D) -> float:
+	var img := t.get_image() if t != null else null
+	if img == null:
+		return 1.0
+	if img.is_compressed():
+		img.decompress()
+	var small := img.duplicate() as Image
+	small.resize(16, 16, Image.INTERPOLATE_BILINEAR)
+	var sum := 0.0
+	for y in 16:
+		for x in 16:
+			var c := small.get_pixel(x, y).srgb_to_linear()
+			sum += (c.r + c.g + c.b) / 3.0
+	return sum / 256.0
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:

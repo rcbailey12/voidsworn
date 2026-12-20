@@ -556,6 +556,38 @@ static func surface_patch_mesh(fx) -> Mesh:
 	return fx.dstate["surface_patch_mesh"] as Mesh
 
 
+# Issue 4174: the curved shield patch as a hit draws it (its own mesh, surface_mode on). The warm-up drew both shield cards
+# on the flat quad only, so the patch was built in the frame of the first shield hit. quiet is for a fight under way: the
+# stand-ins then have no size, light or opacity. Returns the stand-ins it made.
+const SHIELD_PATCHES := ["shield_impact_ripple", "shield_break_shatter"]
+
+
+static func warm_patch(fx, parent: Node3D, only_factions: Array = [], only_loadout: Array = [], quiet := false) -> int:
+	if fx == null or fx.quality == "low":
+		return 0
+	var made := 0
+	var wanted := wanted_assets(fx, only_factions, only_loadout)
+	for aid: String in SHIELD_PATCHES:
+		if not aid in wanted or not has_asset(aid):
+			continue
+		var m := material(fx, aid)
+		var faint := 0.0 if quiet else 0.01
+		var reach: float = (0.0001 if quiet else 0.02) * fx.unit
+		for row in [["born", fx.now], ["lifetime", 0.5], ["extent", reach], ["max_extent", reach], ["min_pixels", 0.0],
+				["intensity", faint], ["opacity", faint], ["calm_intensity", faint], ["surface_mode", 1.0],
+				["dome_curve", Vector2(0.1, 0.1)], ["axis_world", Vector3.UP]]:
+			m.set_shader_parameter(row[0], row[1])
+		var mi := MeshInstance3D.new()
+		mi.name = "fx_warm_shield_patch"
+		mi.mesh = surface_patch_mesh(fx)
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(float(made) - 0.5, 2.5, 0.0) * fx.unit
+		parent.add_child(mi)
+		made += 1
+	return made
+
+
 # Issue 4149: how a drawn shield skin bends around a contact, read from the collision mesh it was built with: one ray down
 # the contact's normal, then four more a patch's reach away. The patch tilts at most SKIN_TILT toward the skin, bends
 # either way (a waist is a saddle), and shrinks until its corners lie within SKIN_FIT of the skin (hull units).

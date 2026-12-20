@@ -27,6 +27,13 @@ static var _faction_lru: Array = []         # oldest -> newest non-common factio
 static var _active_factions: Dictionary = {}  # currently active battle factions protected from eviction
 static var _pending: Dictionary = {}        # normalized path -> {"buckets": Dictionary, "threaded": bool}
 static var _stats: Dictionary = {}          # counters: hits, loads, threaded_requests, threaded_collects, evictions
+# Issue 4174: fetches that held the main thread. phase says who was asking, so a fetch under the load cover and one in
+# the middle of a fight are counted apart. Kept outside stats(), whose keys older checks compare.
+const COVER_PHASES := ["boot", "cover", "stage_delta"]
+const BLOCK_LOG_MAX := 128
+static var phase := "boot"
+static var _blocking: Dictionary = {}       # phase -> {"waits", "loads", "usec", "max_usec"}
+static var blocking_log: Array[Dictionary] = []   # {"path", "kind", "usec", "phase"}, the first BLOCK_LOG_MAX
 static var max_faction_buckets: int = MAX_FACTION_BUCKETS
 static var max_faction_vram_bytes: int = MAX_FACTION_VRAM_BYTES
 
@@ -159,6 +166,15 @@ static func set_active_factions(factions: Array) -> void:
 	_evict_if_needed(_active_factions)
 
 
+# Issue 4174: a faction that joins a fight under way is protected beside the ones already in it.
+static func add_active_factions(factions: Array) -> void:
+	set_active_factions(_active_factions.keys() + factions)
+
+
+static func active_factions() -> Array:
+	return _active_factions.keys()
+
+
 static func touch_factions(factions: Array) -> void:
 	var protected := _active_factions.duplicate()
 	for raw_fac in factions:
@@ -204,6 +220,49 @@ static func stats() -> Dictionary:
 
 static func reset_stats() -> void:
 	_stats.clear()
+	_blocking.clear()
+	blocking_log.clear()
+
+
+static func _note_blocking(path: String, kind: String, t0: int) -> void:
+	var usec := Time.get_ticks_usec() - t0
+	var row: Dictionary = _blocking.get_or_add(phase, {"waits": 0, "loads": 0, "usec": 0, "max_usec": 0})
+	row[kind + "s"] += 1
+	row["usec"] += usec
+	row["max_usec"] = maxi(int(row["max_usec"]), usec)
+	if blocking_log.size() < BLOCK_LOG_MAX:
+		blocking_log.append({"path": path, "kind": kind, "usec": usec, "phase": phase})
+
+
+# Blocking fetches so far. live_only leaves out the ones the load cover hid.
+static func blocking(live_only := false) -> Dictionary:
+	var out := {"waits": 0, "loads": 0, "usec": 0, "max_usec": 0}
+	for ph in _blocking:
+		if live_only and ph in COVER_PHASES:
+			continue
+		var row: Dictionary = _blocking[ph]
+		for k in ["waits", "loads", "usec"]:
+			out[k] += int(row[k])
+		out["max_usec"] = maxi(int(out["max_usec"]), int(row["max_usec"]))
+	return out
+
+
+# The required files that are not resident yet: what the cover still has to drain. A missing file is not required.
+static func missing(paths: Array) -> Array[String]:
+	var out: Array[String] = []
+	for raw_path in paths:
+		var p := normalize_path(str(raw_path))
+		if not p.is_empty() and not has_cached(p) and not out.has(p) and ResourceLoader.exists(p, "Texture2D"):
+			out.append(p)
+	return out
+
+
+static func _load_now(p: String) -> Texture2D:
+	var t0 := Time.get_ticks_usec()
+	var tex := ResourceLoader.load(p) as Texture2D
+	_inc_stat("loads")
+	_note_blocking(p, "load", t0)
+	return tex
 
 
 static func _store_tex(path: String, tex: Texture2D, buckets_map: Dictionary) -> void:
@@ -297,19 +356,19 @@ static func fetch(path: String, bucket := COMMON_BUCKET) -> Texture2D:
 		if bool(meta.get("threaded", false)):
 			var st := ResourceLoader.load_threaded_get_status(p)
 			if st == ResourceLoader.THREAD_LOAD_LOADED or st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				var t0 := Time.get_ticks_usec()
 				tex = ResourceLoader.load_threaded_get(p) as Texture2D
 				_inc_stat("threaded_collects")
+				if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					_note_blocking(p, "wait", t0)
 			elif ResourceLoader.exists(p):
-				tex = ResourceLoader.load(p) as Texture2D
-				_inc_stat("loads")
+				tex = _load_now(p)
 		elif ResourceLoader.exists(p):
-			tex = ResourceLoader.load(p) as Texture2D
-			_inc_stat("loads")
+			tex = _load_now(p)
 	else:
 		if not ResourceLoader.exists(p):
 			return null
-		tex = ResourceLoader.load(p) as Texture2D
-		_inc_stat("loads")
+		tex = _load_now(p)
 	if tex != null:
 		_store_tex(p, tex, buckets_map)
 	return tex
@@ -334,8 +393,7 @@ static func settle_ready(budget_usec := -1) -> int:
 			tex = ResourceLoader.load_threaded_get(p) as Texture2D
 			_inc_stat("threaded_collects")
 		elif ResourceLoader.exists(p):
-			tex = ResourceLoader.load(p) as Texture2D
-			_inc_stat("loads")
+			tex = _load_now(p)
 		if tex != null:
 			_store_tex(p, tex, meta.get("buckets", {}) as Dictionary)
 			settled += 1
@@ -442,5 +500,8 @@ static func clear_static() -> void:
 	_faction_lru.clear()
 	_active_factions.clear()
 	_stats.clear()
+	_blocking.clear()
+	blocking_log.clear()
+	phase = "boot"
 	max_faction_buckets = MAX_FACTION_BUCKETS
 	max_faction_vram_bytes = MAX_FACTION_VRAM_BYTES

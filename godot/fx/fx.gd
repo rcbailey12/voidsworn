@@ -415,6 +415,9 @@ func release(wait := true) -> void:
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	ATLAS_STOCK.settle_ready()   # issue 4106: take back finished threaded atlas loads without blocking
 	ATLAS_STOCK.set_active_factions([])   # issue 4106: allow LRU eviction after battle teardown
+	_end_arrivals()
+	_say_post_cover()
+	_set_warm_phase("boot")
 	_end_dim()
 	var tids: Array = []
 	var keep: Array = []
@@ -535,6 +538,9 @@ func park_encounter() -> void:
 	cut_abort.cancel()
 	ATLAS_STOCK.settle_ready()
 	ATLAS_STOCK.set_active_factions([])
+	_end_arrivals()
+	_say_post_cover()
+	_set_warm_phase("boot")
 	_drop_encounter(0)
 	SHIP.prune_surface_stock(stage_surface_stock)
 	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
@@ -615,8 +621,11 @@ func reset_encounter() -> void:
 	_late_watch_after_prep = false
 	_pieces_first = false
 	for key in _warm_seen.keys():
-		if key is int and not is_instance_id_valid(key):
+		if _warm_seen[key] is int and not is_instance_id_valid(_warm_seen[key]):
 			_warm_seen.erase(key)
+	_end_arrivals()
+	_cover_dropped = false
+	_set_warm_phase("cover")   # issue 4174: until the next battle's warm-up or cover drop, loads are hidden ones
 	for l in _lpool:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
@@ -983,6 +992,9 @@ static func clear_static() -> void:
 	PILOT.clear_static()   # issue 4109: release cached pilot scrap meshes and ramps on standalone quit too
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
 	SUBSTANCE.clear_static()
+	for path in _stray_bodies:   # quitting: nothing left to hold up
+		ResourceLoader.load_threaded_get(path)
+	_stray_bodies.clear()
 	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
 
@@ -1184,6 +1196,8 @@ func step(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
 	_soft_spent = 0
+	if not _stray_bodies.is_empty():
+		_take_ready_body(_stray_bodies)
 	if async_shield_skins and not defer_initial_cuts and not _shield_jobs.is_empty():
 		_finish_shield_skins()   # issue 3197: a bot battle's worker-baked skins install as they finish
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
@@ -2862,8 +2876,12 @@ func _parked() -> bool:
 
 func prepare_battle_hulls(off_cover := false) -> bool:
 	prep_running = true
+	if not _cover_dropped:
+		_set_warm_phase("cover")
 	var ok: bool = await _prepare_battle_hulls(off_cover)
 	prep_running = false
+	if _cover_warm_done and not closed:
+		_cover_over()
 	cut_hold = false
 	if not ok:
 		_late_watch_after_prep = false
@@ -3260,6 +3278,7 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 # Issue 1232: a ship that arrives after the battle's warm-up (a reinforcement) draws its hull once with the death
 # overlays and its cuttable surface, so its first death never builds them in the kill frame. A hull already warmed this
 # battle costs nothing. Drawn a thousandth of its size in front of the camera for two frames: never seen.
+# Issue 4174: it also looked at nothing but the meshes, and did all of it in one frame. See warm_arrival.
 var warmed := false
 var _warm_seen := {}
 var _arrival_cuts := 0
@@ -3274,48 +3293,435 @@ var arrival_warms := 0   # issue 3990: ships this battle handed to warm_arrival 
 var stage_warm = STAGE_WARM.new()
 
 
+# Issue 4174: a ship that joins a fight under way brings more than its hull: its faction's atlases, munition bodies, death
+# cards and hit effects may all be new to this battle, or have left the stock since an earlier one. Asking only whether its
+# meshes were known missed every one of those on a known hull, and a new one drew everything in a single frame.
+# So: what is missing is asked of the stage's ledger (stage_warm), the atlas stock and the draw signatures, each on its
+# own; files load on the loader threads; and the rest is a list of small steps run ARRIVAL_BUDGET_US at a time, behind a
+# dying hull's pieces and fresh breaches, one ship after another. Nothing here shows, makes a sound or moves fx.rng.
+const ARRIVAL_BUDGET_US := 2000     # main-thread time one frame gives it
+const ARRIVAL_PATIENCE := 90        # frames it stands back for deaths and breaches before taking its slice anyway
+const ARRIVAL_FILE_WAIT_MS := 15000
+var _arrival_queue: Array[SHIP] = []
+var _arrival_running := false
+var _arrival_gen := 0
+var arrival_budget_us := ARRIVAL_BUDGET_US         # these two are variables for the check alone
+var arrival_file_wait_ms := ARRIVAL_FILE_WAIT_MS
+var _arrival_bodies: Array[String] = []   # munition files out on the loader threads
+var _arrival_held: Array[Resource] = []   # loaded ones, kept so a later load() finds them in the cache
+# Files nobody waits for any more (late, or their battle ended) whose threads still run. step() takes each back once it is
+# done: load_threaded_get on an unfinished one holds the main thread until it is.
+static var _stray_bodies: Array[String] = []   # not GPU: paths
+var _body_status := Callable(ResourceLoader, "load_threaded_get_status")
+var _body_take := Callable(ResourceLoader, "load_threaded_get")
+# Work done after the cover left, this battle (post_cover_report adds what the stock, the shader bank and the hulls count)
+var post_cover := {}
+var _cover_dropped := false
+
+
 func warm_arrival(s: SHIP) -> void:
-	if closed or not _cover_warm_done or s == null or s.gone or s.dead:
+	if closed or not _cover_warm_done or s == null or s.gone or s.dead or not is_inside_tree():
 		return
-	var fresh := false
-	for m in s.meshes:
+	ATLAS_STOCK.add_active_factions([str(s.faction)])   # its atlases may not be dropped while it fights
+	if not _arrival_queue.has(s):
+		_arrival_queue.append(s)
+	if _arrival_running:
+		return
+	_arrival_running = true
+	var gen := _arrival_gen
+	while gen == _arrival_gen and not _arrival_queue.is_empty():
+		var next: SHIP = _arrival_queue.pop_front()
+		if not next.gone and not next.dead:
+			await _warm_one_arrival(next, gen)
+	if gen == _arrival_gen:
+		_arrival_running = false
+
+
+# The battle ended or the next one is being set up: a warm-up still out stops at its next turn.
+func _end_arrivals() -> void:
+	_arrival_gen += 1
+	_arrival_queue.clear()
+	_arrival_running = false
+	_arrival_held.clear()
+	_stray_arrival_bodies()
+
+
+func _stray_arrival_bodies() -> void:
+	for path in _arrival_bodies:
+		if not path in _stray_bodies:
+			_stray_bodies.append(path)
+	_arrival_bodies.clear()
+
+
+# Takes back the first file in the list whose load is over, never one still loading. False: none was ready.
+func _take_ready_body(paths: Array[String]) -> bool:
+	for path in paths:
+		if int(_body_status.call(path)) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			paths.erase(path)
+			_arrival_held.append(_body_take.call(path))
+			return true
+	return false
+
+
+func arrivals_pending() -> bool:
+	return _arrival_running
+
+
+func _warm_one_arrival(s: SHIP, gen: int) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var clock := {"gen": gen, "cam": weakref(cam), "t0": 0, "watch": false, "tmp": null}
+	_arrival_resume(clock)
+	# what this fx has not drawn or loaded for this ship, asked in pieces: a new faction's file list alone is a few ms
+	var fac := str(s.faction)
+	var guns: Array = s.get_meta("warm_weapons") if s.has_meta("warm_weapons") else []
+	var plan: Dictionary = stage_warm.plan({s.id: s}, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
+	if not await _arrival_turn(clock):
+		return _arrival_end(clock)
+	var paths := _battle_atlas_paths(_roster_scope([fac], guns), false)
+	if not await _arrival_turn(clock):
+		return _arrival_end(clock)
+	var files := ATLAS_STOCK.missing(paths.keys())
+	if not await _arrival_turn(clock):
+		return _arrival_end(clock)
+	if WEAP.lossless_perf3() and not ((plan["factions"] as Array).is_empty() and (plan["loadout"] as Array).is_empty()):
+		LW_BOOK.warm_request(self, [fac], guns)   # this fx holds a known faction's weapon atlases itself
+		if not await _arrival_turn(clock):
+			return _arrival_end(clock)
+	var meshes: Array = []   # untyped, and each looked at again below: a part may be freed between two frames
+	for m in (s.meshes as Array).duplicate():
+		if not await _arrival_turn(clock):   # a hull of hundreds of parts is several frames of looking
+			return _arrival_end(clock)
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var mi := m as MeshInstance3D
-		if mi != null and mi.mesh != null and not _warm_seen.has(mi.mesh.get_instance_id()):
-			fresh = true
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	if not fresh or cam == null:
-		return
-	var lw_asked := 0
-	var arr_fac := str(s.faction)
-	var arr_guns: Array = s.get_meta("warm_weapons", [])
-	var arr_scope := _roster_scope([arr_fac], arr_guns)
-	var arr_paths := _battle_atlas_paths(arr_scope, false)
-	ATLAS_STOCK.touch_factions([arr_fac])
-	ATLAS_STOCK.prefetch_bucketed(arr_paths)
-	if WEAP.lossless_perf3():
-		lw_asked = LW_BOOK.warm_request(self, [arr_fac], arr_guns)
+		if mi != null and mi.mesh != null and not _warm_seen.has(_warm_draw_sig(s, mi)):
+			meshes.append(mi)
+	if STAGE_WARM.nothing_new(plan) and files.is_empty() and meshes.is_empty():
+		_count_post("arrivals_known")
+		return _arrival_end(clock)
+	_count_post("arrivals")
 	var tmp := Node3D.new()
 	tmp.name = "fx_warm_arrival"
 	add_child(tmp)
-	tmp.global_transform = Transform3D(cam.global_basis, cam.global_transform * Vector3(0, 0, -30.0 * unit))
-	tmp.scale = Vector3.ONE * 0.001
-	var paused := HULL.late_watch
-	HULL.pause_late_watch()
-	var t0 := Time.get_ticks_usec()
-	_warm_hull_meshes(tmp, s, _warm_seen.duplicate(), 0)
-	pend("warm_arrival", t0)
+	clock["tmp"] = tmp
+	_place_arrival(clock)
+	if compat:   # the Compatibility renderer builds a lit pass per material; the light reaches only these specks
+		var light := _warm_light(tmp)
+		light.omni_range = 0.05 * unit
+		light.shadow_enabled = false
+	var files_in: bool = await _arrival_files(clock, paths, files, plan)
+	if not _arrival_live(gen):
+		return _arrival_end(clock)
+	var steps: Array[Callable] = []
+	if files_in:   # never read a file the loader threads could not bring in time: its first use decides then
+		steps = _arrival_effect_steps(tmp, s, plan, guns)
+	for mi in meshes:   # its damage and lights-out paints first, one a step: a source new to the session takes milliseconds
+		if not await _arrival_turn(clock):
+			return _arrival_end(clock)
+		if not is_instance_valid(mi) or mi.mesh == null: continue
+		for si in mi.mesh.get_surface_count():
+			for power in [false, true]:
+				steps.append(_warm_arrival_paint.bind(s, weakref(mi), si, power))
+		steps.append(_warm_arrival_mesh.bind(tmp, s, weakref(mi)))
+	for step in steps:
+		if not await _arrival_turn(clock):
+			return _arrival_end(clock)
+		var keep: int = rng.state   # issue 3977: cosmetic draws later in the fight must not depend on a warm-up
+		var t0 := Time.get_ticks_usec()
+		step.call()
+		rng.state = keep
+		_count_post("steps")
+		var us := Time.get_ticks_usec() - t0
+		if us > int(post_cover.get("slowest_step_usec", 0)):
+			post_cover["slowest_step_usec"] = us
+			post_cover["slowest_step"] = str(step.get_method())
+	_arrival_pause(clock)
 	for i in 2:
-		await RenderingServer.frame_post_draw
-		if closed or not is_inside_tree() or not is_instance_valid(tmp):
-			break
-	ATLAS_STOCK.settle_ready(WARMUP_FRAME_BUDGET_US)
-	if lw_asked > 0:
-		LW_BOOK.warm_settle(self)
+		if not _arrival_live(gen):
+			return _arrival_end(clock)
+		# a headless run draws no frame, so the signal never comes there
+		await (RenderingServer.frame_post_draw if _has_screen else get_tree().process_frame)
+	if _arrival_live(gen) and files_in:
+		stage_warm.note(plan)
+	_arrival_end(clock)
+
+
+func _arrival_live(gen: int) -> bool:
+	return gen == _arrival_gen and not closed and is_inside_tree()
+
+
+# The main thread's share of this frame starts here, and ends in _arrival_pause: between the two a first-built shader is
+# expected, so the late watch is off; outside them it is on as ever.
+func _arrival_resume(clock: Dictionary) -> void:
+	clock["watch"] = HULL.late_watch
+	HULL.pause_late_watch()
+	_set_warm_phase("arrival")
+	_place_arrival(clock)
+	clock["t0"] = Time.get_ticks_usec()
+
+
+func _arrival_pause(clock: Dictionary) -> void:
+	if int(clock["t0"]) == 0:
+		return
+	var us := Time.get_ticks_usec() - int(clock["t0"])
+	pend("warm_arrival", int(clock["t0"]))
+	clock["t0"] = 0
+	work_done(us)
+	_count_post("slices")
+	_count_post("usec", us)
+	post_cover["max_slice_usec"] = maxi(int(post_cover.get("max_slice_usec", 0)), us)
+	_set_warm_phase("battle")
+	if bool(clock["watch"]) and not closed and is_inside_tree():
+		HULL.start_late_watch()
+
+
+func _arrival_end(clock: Dictionary) -> void:
+	var tmp = clock["tmp"]
+	if int(clock["gen"]) == _arrival_gen:
+		_arrival_pause(clock)
+	else:
+		_count_post("aborted")   # the next battle owns the phase and the watch by now
 	if is_instance_valid(tmp):
 		tmp.queue_free()
-	if paused and not closed and is_inside_tree():
-		HULL.start_late_watch()
+
+
+# In front of the camera, a thousandth of its size. The camera moves between slices, so it is placed again each time.
+func _place_arrival(clock: Dictionary) -> void:
+	var tmp = clock["tmp"]
+	var cam = (clock["cam"] as WeakRef).get_ref()
+	if not is_instance_valid(tmp) or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return
+	tmp.global_transform = Transform3D((cam as Camera3D).global_basis * Basis.from_scale(Vector3.ONE * 0.001),
+		(cam as Camera3D).global_transform * Vector3(0, 0, -30.0 * unit))
+
+
+# True with time left in this frame's slice; hands the frame back first when it is used up (force: always). False: stop.
+func _arrival_turn(clock: Dictionary, force := false) -> bool:
+	if not _arrival_live(int(clock["gen"])):
+		return false
+	if not force and Time.get_ticks_usec() - int(clock["t0"]) < arrival_budget_us:
+		return true
+	_arrival_pause(clock)
+	for waited in ARRIVAL_PATIENCE:
+		await get_tree().process_frame
+		if not _arrival_live(int(clock["gen"])):
+			return false
+		if can_process() and work_left() > 0 and not _dying_pieces_first() and not breach_busy():
+			break
+	_arrival_resume(clock)
+	return true
+
+
+# The atlases and munition files, read on the loader threads and taken in as they finish. False: some did not come in time.
+func _arrival_files(clock: Dictionary, paths: Dictionary, files: Array[String], plan: Dictionary) -> bool:
+	ATLAS_STOCK.prefetch_bucketed(paths)
+	var queue: Array = []
+	for p in files:
+		queue.append([p, str(paths.get(p, ATLAS_STOCK.COMMON_BUCKET))])
+	if ATLAS_STOCK._threaded_allowed():
+		for faction in plan["factions"]:
+			for look in WEAP.munition_kits().get(faction, []):
+				var path := WEAP.munition_path(str(faction), str(look))
+				if path in _arrival_bodies or dstate.has(WEAP.munition_key(str(faction), str(look))):
+					continue
+				if path in _stray_bodies:   # an earlier ship's request, still out: wait for that one
+					_stray_bodies.erase(path)
+					_arrival_bodies.append(path)
+				elif ResourceLoader.exists(path) and ResourceLoader.load_threaded_request(path) == OK:
+					_arrival_bodies.append(path)
+	var deadline := Time.get_ticks_msec() + arrival_file_wait_ms
+	while true:
+		_arrival_collect(clock, queue)
+		if queue.is_empty() and LW_BOOK._pending.is_empty() and _arrival_bodies.is_empty():
+			return true
+		if Time.get_ticks_msec() >= deadline:
+			_count_post("timeouts")
+			_stray_arrival_bodies()
+			return false
+		if not await _arrival_turn(clock, true):
+			return false   # _end_arrivals let its files go
+	return false
+
+
+# One frame's taking in: the atlases, the weapon atlases and the munition files share what is left of the slice. The first
+# always gets a turn, so a slow frame still moves on. (A budget of 0 or less means no limit to the collectors.)
+func _arrival_collect(clock: Dictionary, queue: Array) -> void:
+	ATLAS_STOCK.collect_queue_slice(queue, maxi(_arrival_left(clock), 1))
+	var left := _arrival_left(clock)   # read once: a second look could be the 0 that means no limit
+	if left > 0 and not LW_BOOK._pending.is_empty():
+		LW_BOOK.warm_collect_slice(self, left)
+	while _arrival_left(clock) > 0 and _take_ready_body(_arrival_bodies):
+		pass
+
+
+func _arrival_left(clock: Dictionary) -> int:
+	return arrival_budget_us - (Time.get_ticks_usec() - int(clock["t0"]))
+
+
+# What a new faction, gun or death card needs drawn, one small piece each (warmup_delta's list, for a live fight).
+func _arrival_effect_steps(tmp: Node3D, s: SHIP, plan: Dictionary, guns: Array) -> Array[Callable]:
+	var out: Array[Callable] = []
+	for w in plan["loadout"]:
+		out.append(_resolve_gun.bind(w))
+	var facs: Array = plan["factions"]
+	if not facs.is_empty() or not (plan["loadout"] as Array).is_empty():
+		var of: Array = [str(s.faction)]
+		out.append(func l_arrive_layers() -> void:
+			if DEATH.DEATH_VFX.lossless_perf2():
+				DEATH.DEATH_VFX.warm_factions(self, of)
+			_arrival_stand_ins(tmp, load("res://fx/layers/core.gd").warm_factions(self, of))
+			_arrival_stand_ins(tmp, load("res://fx/layers/debris.gd").warm_factions(self, of)))
+		if quality != "low":
+			var combat_vfx = load("res://fx/fx_combat_vfx.gd")
+			out.append(func l_arrive_patch() -> void: combat_vfx.warm_patch(self, tmp, of, guns, true))
+			out.append(func l_arrive_batches() -> void: combat_vfx.warm_batches(self, of, guns))
+			for aid in combat_vfx.wanted_assets(self, of, guns):
+				var asset := str(aid)
+				if not combat_vfx.has_asset(asset) or pictures().free_by_key.has("combat_vfx|" + asset):
+					continue   # its shader is drawn and its cards are in stock
+				out.append(func l_arrive_card() -> void: _arrival_stand_ins(tmp, [combat_vfx.material(self, asset)]))
+				out.append(func l_arrive_stock() -> void:
+					pictures().prewarm(self, "combat_vfx|" + asset, func() -> ShaderMaterial: return combat_vfx.material(self, asset), _picture_stock()))
+		if "chorus" in facs:
+			var scorch = FX_LAYERS.mod("scorch")   # off unless asked for (layers/layers.gd): not a production need
+			if scorch != null and scorch.has_method("warm_mats"):
+				out.append(func l_arrive_scorch() -> void: _arrival_stand_ins(tmp, scorch.warm_mats(self)))
+	for faction in facs:
+		for look in WEAP.munition_kits().get(faction, []):
+			out.append(_arrival_munition.bind(str(faction), str(look)))
+		out.append(WEAP.warm_munitions.bind(self, tmp, {faction: true}))
+		for look in WEAP.munition_kits().get(faction, []) + (["star"] if faction == "glasswrights" else []):
+			out.append(_arrival_round_stock.bind(str(faction), str(look)))
+	var new_cards: Array = plan["cards"]
+	if not new_cards.is_empty():
+		for task in PILOT.prepare_card_tasks(self):
+			var sig: String = PILOT.event_sig(str(task[1])) if str(task[0]) == "layer" else PILOT.ramp_sig(str(task[1]))
+			if sig in new_cards:
+				out.append(_arrival_card.bind(tmp, task))
+	return out
+
+
+func _arrival_munition(faction: String, look: String) -> void:
+	var key := WEAP.munition_key(faction, look)
+	if not dstate.has(key):
+		dstate[key] = WEAP._load_munition(WEAP.munition_path(faction, look), faction)
+
+
+# One kind of round for the pool (fx_weapons.gd warm_projectile_stock, a kind a step).
+func _arrival_round_stock(faction: String, look: String) -> void:
+	var key := WEAP.munition_key(faction, look)
+	if look == "star" or (dstate.has(key) and not (dstate[key] as Array).is_empty()):
+		WEAP._warm_projectile_stock(self, look, faction, 4 if look == "rockets" else 1)
+
+
+func _arrival_card(tmp: Node3D, task: Array) -> void:
+	var card := PILOT.prepare_card_task(self, task)
+	if card == null:
+		return
+	_arrival_stand_ins(tmp, [card])
+	(dstate.get_or_add("pilot_cards", []) as Array).append(card)
+	(dstate.get_or_add("pilot_warm_resources", []) as Array).append(card)
+
+
+# A card whose shader is drawn for its pipeline alone: long over, no size, no light, no opacity.
+func _arrival_stand_ins(tmp: Node3D, mats: Array) -> void:
+	for m in mats:
+		var source := m as ShaderMaterial
+		if source == null or source.shader == null or not is_instance_valid(tmp):
+			continue
+		_shaders["warm:" + str(source.shader.code.hash())] = source.shader
+		var quiet := source.duplicate() as ShaderMaterial
+		for row in [["born", now - 1000.0], ["intensity", 0.0], ["opacity", 0.0], ["extent", 0.0001 * unit], ["min_pixels", 0.0]]:
+			quiet.set_shader_parameter(row[0], row[1])
+		var mi := MeshInstance3D.new()
+		mi.mesh = pictures().quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = quiet
+		tmp.add_child(mi)
+
+
+func _warm_arrival_paint(s: SHIP, ref: WeakRef, si: int, power: bool) -> void:
+	var mi = ref.get_ref()
+	if s.gone or s.dead or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null or si >= (mi as MeshInstance3D).mesh.get_surface_count():
+		return
+	if power and s.hull.authored and HULL.interior_material((mi as MeshInstance3D).mesh.surface_get_material(si)):
+		return   # a room goes dark by its own copy
+	hull_damage_template((mi as MeshInstance3D).get_active_material(si), s.hull.L, s.faction == "chorus", power)
+
+
+func _warm_arrival_mesh(tmp: Node3D, s: SHIP, ref: WeakRef) -> void:
+	var mi = ref.get_ref()
+	if s.gone or s.dead or not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null:
+		return
+	var sig := _warm_draw_sig(s, mi)
+	if _warm_seen.has(sig):
+		return   # a twin of this mesh came first
+	_warm_hull_mesh(tmp, s, mi, tmp.get_child_count(), sig)
+	_count_post("meshes")
+
+
+func _count_post(key: String, n := 1) -> void:
+	post_cover[key] = int(post_cover.get(key, 0)) + n
+
+
+# Who is loading or building shaders now, for the stock's and the bank's miss rows.
+func _set_warm_phase(p: String) -> void:
+	ATLAS_STOCK.phase = p
+	HULL.SKEEP.set_phase(p)
+
+
+# The load cover is done with this battle (dropped: it is off the screen, battle.gd said so): what is paid from here on is paid in the fight.
+func _cover_over(dropped := false) -> void:
+	if prep_running and not dropped:
+		return   # hull prep still runs under it and calls this when it ends
+	_set_warm_phase("battle")
+	if _cover_dropped:
+		return   # counting since the drop: prep that ended in the open does not start the count again
+	_cover_dropped = dropped
+	post_cover = {"base": {"blocking": ATLAS_STOCK.blocking(true), "misses": HULL.SKEEP.bank_misses,
+		"late": HULL.late_shader_count(), "grain": HULL.grain_readbacks}}
+
+
+# Issue 4174: everything this battle did on the main thread for a first use after the cover left: the arrivals' slices, and
+# what was not planned (atlas fetches that blocked, sources the shader bank did not hold, late shaders, grain read back).
+func post_cover_report() -> Dictionary:
+	var base: Dictionary = post_cover.get("base", {})
+	var before: Dictionary = base.get("blocking", {})
+	var stock: Dictionary = ATLAS_STOCK.blocking(true)
+	var out := {"arrivals": 0, "arrivals_known": 0, "steps": 0, "slices": 0, "usec": 0, "max_slice_usec": 0, "slowest_step_usec": 0, "meshes": 0, "timeouts": 0, "aborted": 0}
+	for key in out:
+		out[key] = int(post_cover.get(key, 0))
+	for key in ["waits", "loads", "usec"]:
+		out["blocking_" + key] = int(stock[key]) - int(before.get(key, 0))
+	out["slowest_step"] = str(post_cover.get("slowest_step", ""))
+	out["bank_misses"] = HULL.SKEEP.bank_misses - int(base.get("misses", 0))
+	out["late_shaders"] = HULL.late_shader_count() - int(base.get("late", 0))
+	out["grain_readbacks"] = HULL.grain_readbacks - int(base.get("grain", 0))
+	return out
+
+
+# One log line a battle, when there was any: what its first uses cost after the cover.
+func _say_post_cover() -> void:
+	if not _cover_dropped:
+		return
+	_cover_dropped = false
+	var report := post_cover_report()
+	var said := PackedStringArray()
+	for key in report:
+		if report[key] is int and report[key] > 0:
+			said.append("%s %d" % [key, report[key]])
+	if not said.is_empty():
+		print("[fx] after the cover: " + ", ".join(said) + (" (%s)" % report["slowest_step"] if report["slowest_step"] != "" else ""))
+
+
+# The last thing under the cover: a required atlas the sliced collection did not bring in, or the stock let go while other
+# factions' files came in, is read here, hidden. Returns how many there were.
+func _drain_required(paths: Dictionary) -> int:
+	var left := ATLAS_STOCK.missing(paths.keys())
+	for p in left:
+		ATLAS_STOCK.fetch(p, str(paths.get(p, ATLAS_STOCK.COMMON_BUCKET)))
+	return left.size()
 
 
 # Issue 370: what the attach point service answered for each ship this battle (per point type: authored "hp", surface
@@ -3747,6 +4153,9 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 	_merge_atlas_paths(out, SHIP_VIEW.THRUST.warm_paths_for(facs))
 	if include_common:
 		_merge_atlas_paths(out, _common_fx_atlas_paths())
+		# issue 4174: the shared drive burn. A reinforcement without its own (fx/thrust_profile.gd) builds its engines as it
+		# is added, before any warm-up can run, and read this off the disk in that frame.
+		out[DRIVE_PLUME_FIELDS] = ATLAS_STOCK.COMMON_BUCKET
 	return out
 
 
@@ -3819,6 +4228,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# Issue 376: rebuilds under the load cover are expected. Start the late watch
 	# once the warm objects have drawn.
 	HULL.pause_late_watch()
+	_set_warm_phase("cover")
 	# ShipView sets its paint just after adding the meshes. Let the deferred mesh
 	# watcher apply the nebula's fog policy before deriving shaders from that paint.
 	await get_tree().process_frame
@@ -3963,6 +4373,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if quality != "low":
 		mats.append_array(combat_vfx.warm_mats(self))
 		combat_vfx.warm_batches(self)
+		combat_vfx.warm_patch(self, tmp)   # issue 4174: the curved shield patch, in its own mesh
 		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
 			if _parked():
@@ -4172,6 +4583,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			tmp.queue_free()
 		return
 	_prewarm_picture_pools()
+	var undrained := _drain_required(pre["paths"] as Dictionary)
 	for i in frames:
 		await RenderingServer.frame_post_draw
 		if _parked():
@@ -4187,7 +4599,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	stage_warm.note(full)
 	stage_warm.last = {"full": true, "ships": (full["ships"] as Array).size(), "hulls": (full["hulls"] as Array).size(),
 		"factions": full["factions"], "meshes": seen.size(), "kits": (full["weapons"] as Array).size(),
-		"cards": (dstate.get("pilot_warm_resources", []) as Array).size(), "guns": (full["loadout"] as Array).size()}
+		"cards": (dstate.get("pilot_warm_resources", []) as Array).size(), "guns": (full["loadout"] as Array).size(), "undrained": undrained}
+	_cover_over()
 	tmp.queue_free()
 	if prep_running:
 		_late_watch_after_prep = true   # issue 3038: shield skins still installing, start the watch at the end of prep
@@ -4224,7 +4637,18 @@ func _picture_stock() -> int:
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
 func stage_warm_plan() -> Dictionary:
-	return stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
+	var plan: Dictionary = stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
+	# Issue 4174: a faction the stage knows may have lost its atlases since (the stock keeps a few factions), and the first
+	# shot then read them back in the fight. It is new again: the delta loads its files under the cover.
+	for faction in _roster_scope().get("factions", []):
+		if not faction in plan["factions"] and not _missing_atlases([faction]).is_empty():
+			(plan["factions"] as Array).append(faction)
+	return plan
+
+
+# The atlas files these factions need that are not in the stock now.
+func _missing_atlases(factions: Array, guns: Array = []) -> Array[String]:
+	return ATLAS_STOCK.missing(_battle_atlas_paths(_roster_scope(factions, guns), false).keys())
 
 
 # The pilot death cards this roster calls for (layers/pilot.gd card_sigs, the set prepare_cards builds and warm_draws
@@ -4239,6 +4663,7 @@ func _pilot_card_sigs() -> Array:
 # which covers a skipped warm-up and one cut short by the 20 s cap.
 func cover_warm_done() -> void:
 	_cover_warm_done = true
+	_cover_over(true)
 	_opening_live = not _opening_queue.is_empty()
 
 
@@ -4308,6 +4733,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return 0
 	HULL.pause_late_watch()
+	_set_warm_phase("stage_delta")
 	await get_tree().process_frame   # ShipView sets its paint just after adding the meshes (as warmup)
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return 0
@@ -4357,6 +4783,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		if quality != "low":
 			delta_mats.append_array(combat_vfx.warm_mats(self, only.keys(), new_loadout))
 			combat_vfx.warm_batches(self, only.keys(), new_loadout)
+			combat_vfx.warm_patch(self, tmp, only.keys(), new_loadout)
 			var pics := pictures()
 			for aid in combat_vfx.wanted_assets(self, only.keys(), new_loadout):
 				var aid_s := str(aid)
@@ -4452,6 +4879,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 			if is_instance_valid(tmp):
 				tmp.queue_free()
 			return 0
+	var undrained := _drain_required(delta_paths)
 	for i in frames:
 		await RenderingServer.frame_post_draw
 		if _parked():
@@ -4467,7 +4895,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	_cover_warm_done = true   # the roster is drawn; ships added from here are warm_arrival's
 	stage_warm.note(plan)
 	stage_warm.last = {"full": false, "ships": (plan.get("ships", []) as Array).size(), "hulls": (plan.get("hulls", []) as Array).size(),
-		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits, "cards": cards, "guns": guns}
+		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits, "cards": cards, "guns": guns, "undrained": undrained}
+	_cover_over()
 	return seen.size() + kits + cards + guns
 
 
@@ -4567,91 +4996,150 @@ func _warm_piece_surface(tmp: Node3D, fmt: int, paint: ShaderMaterial, wreck := 
 # Every hull as it is drawn, with the death overlays on top, and its cuttable PBR surface (from warmup, shared with the
 # arrival warm-up, issue 1232). Returns the next free slot in the warm grid.
 func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
-	var warm_pieces := SHIP.lossless_perf_enabled()
-	var wreck := warm_pieces and DEATH._wreck_depth_copy(sh.faction)
 	for m in sh.meshes:
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var smi := m as MeshInstance3D
-		if smi == null or smi.mesh == null or seen.has(smi.mesh.get_instance_id()):
+		if smi == null or smi.mesh == null:
 			continue
-		seen[smi.mesh.get_instance_id()] = true
-		_warm_seen[smi.mesh.get_instance_id()] = true
-		var overlays := [dstate["tear_mat"] if dstate.has("tear_mat") else mat(SH.TEAR, 1)]
-		if death_story and dstate.has("tear_strain_mat"): overlays.append(dstate["tear_strain_mat"])
-		# R398: the acid death's glow, compiled before the first acid kill. The overlay's pipeline depends only on the
-		# vertex format, so one draw per format a battle has (Artoo on PR 1583: not one per hull mesh), keyed on every
-		# surface's format: the overlay covers the whole mesh, so one draw warms all of them (Astra R1 on issue 3990)
-		var formats := surface_formats(smi.mesh)
-		var melt_new := _new_format_keys("melt_warm_", formats, _warm_seen)
-		if not melt_new.is_empty():
-			for fmt_key in melt_new:
-				_warm_seen[fmt_key] = true
-			overlays.append(mat(SH.MELT_GLOW, 1))
-			stats["melt_warm_draws"] = int(stats.get("melt_warm_draws", 0)) + 1
-		for ov in overlays:
-			var wm := MeshInstance3D.new()
-			wm.mesh = smi.mesh
-			for si in smi.mesh.get_surface_count():
-				var am: Material = smi.get_active_material(si)
-				if am != null:
-					wm.set_surface_override_material(si, am)
-			wm.material_overlay = ov
-			var ext: float = maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
-			wm.scale = Vector3.ONE * (0.6 * unit / ext)
-			wm.position = Vector3((hk % 6 - 2.5) * 1.0, -2.0 - (hk / 6) * 1.0, 1.0) * unit
-			tmp.add_child(wm)
-			hk += 1
-		# Warm the actual cuttable PBR surface in this hull's vertex format too.
-		var dm := MeshInstance3D.new()
-		var pm := MeshInstance3D.new()
-		dm.mesh = smi.mesh
-		pm.mesh = smi.mesh
+		var sig := _warm_draw_sig(sh, smi)
+		if seen.has(sig):
+			continue
+		seen[sig] = true
+		hk = _warm_hull_mesh(tmp, sh, smi, hk, sig)
+	return hk
+
+
+# Issue 4174: what a hull mesh's warm draws depend on. Mesh identity alone called a known mesh warm when it came back with
+# another paint kind, another cut class or another faction's wreck rule, and the first wound or death then built those
+# pipelines in the fight. Per surface: its vertex format and draw mode, whether it is a room or the shell (role), and the
+# kind of paint it really wears (_paint_kind). Per mesh: the shape, an override or overlay over it, its shadow pass, and
+# what hull_damage_template keys on. A copy of a known paint on a known mesh is the same signature: it costs nothing again.
+func _warm_draw_sig(sh: SHIP, mi: MeshInstance3D) -> String:
+	var out := PackedStringArray([str(mi.mesh.get_instance_id()), str(sh.faction), "%.2f" % sh.hull.L,
+		str(int(sh.hull.authored)), str(mi.cast_shadow), _paint_kind(mi.material_overlay)])
+	for si in mi.mesh.get_surface_count():
+		var arr := mi.mesh as ArrayMesh
+		out.append("%d.%d.%s.%s" % [arr.surface_get_format(si) if arr != null else 0,
+			arr.surface_get_primitive_type(si) if arr != null else int(Mesh.PRIMITIVE_TRIANGLES),
+			"room" if HULL.interior_material(mi.mesh.surface_get_material(si)) else "shell",
+			_paint_kind(mi.get_active_material(si))])
+	return "|".join(out)
+
+
+# The settings Godot turns into a generated shader or a pipeline state. Colours, numbers and textures are not in it.
+const PAINT_STATE: Array[StringName] = [&"transparency", &"blend_mode", &"cull_mode", &"depth_draw_mode", &"no_depth_test",
+	&"shading_mode", &"diffuse_mode", &"specular_mode", &"disable_fog", &"disable_ambient_light", &"disable_receive_shadows",
+	&"vertex_color_use_as_albedo", &"vertex_color_is_srgb", &"normal_enabled", &"emission_enabled", &"emission_operator",
+	&"emission_on_uv2", &"rim_enabled", &"clearcoat_enabled", &"anisotropy_enabled", &"ao_enabled", &"ao_on_uv2",
+	&"heightmap_enabled", &"subsurf_scatter_enabled", &"backlight_enabled", &"refraction_enabled", &"detail_enabled",
+	&"detail_uv_layer", &"detail_blend_mode", &"uv1_triplanar", &"uv2_triplanar", &"texture_filter", &"texture_repeat",
+	&"billboard_mode", &"grow", &"proximity_fade_enabled", &"distance_fade_mode", &"alpha_antialiasing_mode"]
+
+
+# The paint a surface effectively wears: a damaged hull answers with the source its damage paint was made from.
+static func _paint_kind(m: Material) -> String:
+	if m != null and m.has_meta("fx_hull_source"):
+		m = m.get_meta("fx_hull_source")
+	var out := PackedStringArray()
+	var depth := 0
+	while m != null and depth < 4:
+		if m is ShaderMaterial:
+			var sh := (m as ShaderMaterial).shader
+			out.append("s%d" % (sh.get_instance_id() if sh != null else 0))
+		elif m is BaseMaterial3D:
+			var state := []
+			for key in PAINT_STATE:
+				state.append(m.get(key))
+			out.append("%s%d" % ["o" if m is ORMMaterial3D else "b", hash(state)])
+		else:
+			out.append(m.get_class())
+		m = m.next_pass
+		depth += 1
+	return "+".join(out) if not out.is_empty() else "-"
+
+
+# One mesh's warm draws (the whole ship above, or one slice of an arrival). sig is marked known for this fx here.
+func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: String) -> int:
+	var warm_pieces := SHIP.lossless_perf_enabled()
+	var wreck := warm_pieces and DEATH._wreck_depth_copy(sh.faction)
+	_warm_seen[sig] = smi.mesh.get_instance_id()   # reset_encounter drops it with its mesh
+	stats["hull_warm_draws"] = int(stats.get("hull_warm_draws", 0)) + 1
+	var overlays := [dstate["tear_mat"] if dstate.has("tear_mat") else mat(SH.TEAR, 1)]
+	if death_story and dstate.has("tear_strain_mat"): overlays.append(dstate["tear_strain_mat"])
+	# R398: the acid death's glow, compiled before the first acid kill. The overlay's pipeline depends only on the
+	# vertex format, so one draw per format a battle has (Artoo on PR 1583: not one per hull mesh), keyed on every
+	# surface's format: the overlay covers the whole mesh, so one draw warms all of them (Astra R1 on issue 3990)
+	var formats := surface_formats(smi.mesh)
+	var melt_new := _new_format_keys("melt_warm_", formats, _warm_seen)
+	if not melt_new.is_empty():
+		for fmt_key in melt_new:
+			_warm_seen[fmt_key] = true
+		overlays.append(mat(SH.MELT_GLOW, 1))
+		stats["melt_warm_draws"] = int(stats.get("melt_warm_draws", 0)) + 1
+	for ov in overlays:
+		var wm := MeshInstance3D.new()
+		wm.mesh = smi.mesh
 		for si in smi.mesh.get_surface_count():
-			var source := smi.get_active_material(si)
-			var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
-			dm.set_surface_override_material(si, damage)
-			if warm_pieces and sh.hull.authored and HULL.interior_material(smi.mesh.surface_get_material(si)):
-				pm.set_surface_override_material(si, dark_interior(source))
-				continue
-			var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
-			pm.set_surface_override_material(si, power)
-			if warm_pieces and smi.mesh is ArrayMesh:
-				# Ignore Godot's format version bits when comparing with the full-mesh draws above.
-				var raw_fmt := (smi.mesh as ArrayMesh).surface_get_format(si)
-				raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-				var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
-				var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
-				if cut_fmt != raw_fmt:
-					_warm_piece_surface(tmp, cut_fmt, damage)
-					_warm_piece_surface(tmp, cut_fmt, power)
-				if wreck:
-					_warm_piece_surface(tmp, fmt, power, true)
-					if cut_fmt != fmt:
-						_warm_piece_surface(tmp, cut_fmt, power, true)
-		var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
-		dm.scale = Vector3.ONE * (0.6 * unit / dext)
-		dm.position = Vector3(0, -2, 1) * unit
-		pm.scale = dm.scale
-		pm.position = dm.position + Vector3.RIGHT * unit
-		tmp.add_child(dm)
-		tmp.add_child(pm)
-		# R416 (Wounds V2): the interior shader in this hull's vertex formats, once per format, before the first breach;
-		# like the melt glow, keyed on every surface's format (the override covers the whole mesh)
-		if BREACH.v2_on() and sh.hull.authored:
-			# Live mouths keep early depth. Wreck rooms write depth, so the two
-			# shaders need separate draws and strong references until release.
-			for count in [1, -1]:
-				var role := "interior_v2_live_" if count > 0 else "interior_v2_"
-				var fresh := _new_format_keys(role + "interior_warm_", formats, _damage_templates)
-				if fresh.is_empty(): continue
-				var im := MeshInstance3D.new()
-				im.mesh = smi.mesh
-				im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, BREACH.wound_of(sh.faction), sh.hull.L, 0.0)
-				for key in fresh:
-					_damage_templates[key] = im.material_override
-					_warm_seen[key.trim_prefix(role)] = true
-				im.scale = dm.scale
-				im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
-				tmp.add_child(im)
-				stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
+			var am: Material = smi.get_active_material(si)
+			if am != null:
+				wm.set_surface_override_material(si, am)
+		wm.material_overlay = ov
+		var ext: float = maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
+		wm.scale = Vector3.ONE * (0.6 * unit / ext)
+		wm.position = Vector3((hk % 6 - 2.5) * 1.0, -2.0 - (hk / 6) * 1.0, 1.0) * unit
+		tmp.add_child(wm)
+		hk += 1
+	# Warm the actual cuttable PBR surface in this hull's vertex format too.
+	var dm := MeshInstance3D.new()
+	var pm := MeshInstance3D.new()
+	dm.mesh = smi.mesh
+	pm.mesh = smi.mesh
+	for si in smi.mesh.get_surface_count():
+		var source := smi.get_active_material(si)
+		var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
+		dm.set_surface_override_material(si, damage)
+		if warm_pieces and sh.hull.authored and HULL.interior_material(smi.mesh.surface_get_material(si)):
+			pm.set_surface_override_material(si, dark_interior(source))
+			continue
+		var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
+		pm.set_surface_override_material(si, power)
+		if warm_pieces and smi.mesh is ArrayMesh:
+			# Ignore Godot's format version bits when comparing with the full-mesh draws above.
+			var raw_fmt := (smi.mesh as ArrayMesh).surface_get_format(si)
+			raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+			var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+			if cut_fmt != raw_fmt:
+				_warm_piece_surface(tmp, cut_fmt, damage)
+				_warm_piece_surface(tmp, cut_fmt, power)
+			if wreck:
+				_warm_piece_surface(tmp, fmt, power, true)
+				if cut_fmt != fmt:
+					_warm_piece_surface(tmp, cut_fmt, power, true)
+	var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
+	dm.scale = Vector3.ONE * (0.6 * unit / dext)
+	dm.position = Vector3(0, -2, 1) * unit
+	pm.scale = dm.scale
+	pm.position = dm.position + Vector3.RIGHT * unit
+	tmp.add_child(dm)
+	tmp.add_child(pm)
+	# R416 (Wounds V2): the interior shader in this hull's vertex formats, once per format, before the first breach;
+	# like the melt glow, keyed on every surface's format (the override covers the whole mesh)
+	if BREACH.v2_on() and sh.hull.authored:
+		# Live mouths keep early depth. Wreck rooms write depth, so the two
+		# shaders need separate draws and strong references until release.
+		for count in [1, -1]:
+			var role := "interior_v2_live_" if count > 0 else "interior_v2_"
+			var fresh := _new_format_keys(role + "interior_warm_", formats, _damage_templates)
+			if fresh.is_empty(): continue
+			var im := MeshInstance3D.new()
+			im.mesh = smi.mesh
+			im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, BREACH.wound_of(sh.faction), sh.hull.L, 0.0)
+			for key in fresh:
+				_damage_templates[key] = im.material_override
+				_warm_seen[key.trim_prefix(role)] = true
+			im.scale = dm.scale
+			im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
+			tmp.add_child(im)
+			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
 	return hk

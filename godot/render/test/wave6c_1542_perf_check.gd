@@ -49,6 +49,12 @@ const FLEET_PORTRAIT := preload("res://ui/campaign/fleet_portrait.gd")
 const DIAGRAM := preload("res://ui/theme/shipyard_diagram.gd")
 const CAMPAIGN := preload("res://campaign/campaign.gd")
 
+const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
+const DEAD_WRECK := preload("res://render/dead_wreck.gd")
+const CRAFT := preload("res://render/squadron_craft.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const MANIFEST := "res://render/test/shader_bank_manifest.txt"
+
 const TEST_ROOT := "user://wave6c_1542_perf_check_tmp"
 
 var fails := 0
@@ -82,6 +88,39 @@ func _rm_tree(path: String) -> void:
 	DirAccess.remove_absolute(abs_p)
 
 
+# Issue 4174: the reviewed labels (shader_bank_manifest.txt).
+func _manifest() -> Array[String]:
+	var out: Array[String] = []
+	for line in FileAccess.get_file_as_string(MANIFEST).split("\n"):
+		var label := line.strip_edges()
+		if not label.is_empty() and not label.begins_with("#"):
+			out.append(label)
+	return out
+
+
+# A built bank holds the manifest's labels, each once, and nothing else. Every difference is printed by name.
+func _check_manifest(index_shaders: Dictionary, where: String) -> void:
+	var want := _manifest()
+	var built := {}
+	for id in index_shaders:
+		var label := str((index_shaders[id] as Dictionary).get("source", ""))
+		_check(not built.has(label), "%s: label %s names two shaders" % [where, label])
+		built[label] = str(id)
+	var added := PackedStringArray()
+	var removed := PackedStringArray()
+	for label in built:
+		if not label in want:
+			added.append("+ %s (%s)" % [label, built[label]])
+	for label in want:
+		if not built.has(label):
+			removed.append("- " + label)
+	added.sort()
+	if not added.is_empty() or not removed.is_empty():
+		print("[shader bank] %s differs from %s:\n%s" % [where, MANIFEST, "\n".join(added + removed)])
+	_check(added.is_empty() and removed.is_empty() and index_shaders.size() == want.size(),
+		"%s: exact manifest parity (built %d, reviewed %d, added %d, removed %d)" % [where, index_shaders.size(), want.size(), added.size(), removed.size()])
+
+
 func _make_solid_tex(col: Color, sz := 4) -> ImageTexture:
 	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
 	img.fill(col)
@@ -100,6 +139,7 @@ func _run() -> void:
 	_test_skeep_bank_lookup_and_fallback()
 	var bank_dir := TEST_ROOT.path_join("bank_full/shaders")
 	_test_build_shader_bank_and_parity(bank_dir)
+	_test_runtime_variants_hit_bank(bank_dir)
 	_test_build_assets_cli_if_needed_and_albedo_upgrade()
 	_test_fx_hull_late_watch(bank_dir)
 	_test_blocker_tumble_clock_unmutated(bank_dir)
@@ -171,6 +211,43 @@ func _test_skeep_bank_lookup_and_fallback() -> void:
 	_check(sh_missing != null and sh_missing.code == code, "missing bank falls back to valid inline Shader")
 	_check(sh_missing.resource_path.is_empty(), "missing bank creates inline Shader")
 	_check(SKEEP.bank_hits == 0 and SKEEP.bank_misses == 1, "missing bank counts as 1 miss, 0 hits")
+	_check(SKEEP.misses.size() == 1 and SKEEP.misses[0]["reason"] == "no bank index", "a checkout with no bank says so")
+	SKEEP.clear_static()
+
+	# 1d. Issue 4174: a miss says what it was, where it was looked for, why it failed, in which phase and for whom.
+	var good := FileAccess.open(idx_path, FileAccess.WRITE)
+	_check(good != null and good.store_string(JSON.stringify(idx_data)), "unit bank wrote index.json again")
+	if good != null:
+		good.close()
+	SKEEP.set_bank_dir(unit_dir)
+	SKEEP.set_phase("arrival")
+	var told: Array = []
+	SKEEP.on_miss = func(row: Dictionary) -> void: told.append(row)
+	var other := code + "// not in the bank\n"
+	var sh_other := SKEEP.of(other, "wave6c probe")
+	_check(sh_other != null and sh_other.code == other, "a miss still answers with the safe inline Shader")
+	_check(told.size() == 1 and SKEEP.misses.size() == 1, "one miss, one row, one call to the test's hook")
+	if told.size() == 1:
+		var row: Dictionary = told[0]
+		_check(row["hash"] == other.sha256_text() and str(row["hash"]).length() == 64, "the row holds the full hash")
+		_check(row["label"] == "wave6c probe" and row["reason"] == "not in index" and row["phase"] == "arrival",
+			"the row names the source, the reason and the phase: " + SKEEP.miss_line(row))
+		_check(row["path"] == unit_dir.path_join(SKEEP.shader_id(other) + ".gdshader"), "the row names the path looked for")
+		_check(str(row["caller"]).begins_with("wave6c_1542_perf_check.gd:"), "the row names its first caller: " + str(row["caller"]))
+		_check(SKEEP.miss_report().contains(str(row["hash"])), "miss_report lists it")
+	SKEEP.of(other, "again")
+	_check(SKEEP.misses.size() == 1, "a source kept in memory is not a second miss")
+	HULL.shared_shader(code + "// through shared_shader\n", "shared probe")
+	_check(SKEEP.misses.size() == 2 and SKEEP.misses[1]["label"] == "shared probe"
+		and str(SKEEP.misses[1]["caller"]).begins_with("wave6c_1542_perf_check.gd:"), "shared_shader passes its label and is never the caller")
+	HULL.clear_shader_cache()
+	SKEEP.clear_static()
+	_check(SKEEP.misses.is_empty() and SKEEP.phase == "boot" and not SKEEP.on_miss.is_valid(), "clear_static drops the rows, the phase and the hook")
+	SKEEP.set_bank_dir(unit_dir)
+	SKEEP._ensure_bank_index()
+	SKEEP._bank_index[SKEEP.shader_id(other)] = SKEEP.shader_hash(other)   # listed, never written
+	SKEEP.of(other)
+	_check(SKEEP.misses.size() == 1 and SKEEP.misses[0]["reason"] == "shader file missing", "an indexed file that is gone says so")
 	SKEEP.clear_static()
 
 
@@ -178,7 +255,6 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 	var res := BUILD_ASSETS.build_shader_bank(bank_dir)
 	_check(bool(res.get("ok", false)), "build_shader_bank succeeded: " + str(res.get("error", "")))
 	var count := int(res.get("count", 0))
-	_check(count >= 120, "build_shader_bank emitted >= 120 shaders (got %d)" % count)
 
 	var idx_path := bank_dir.path_join("index.json")
 	_check(FileAccess.file_exists(idx_path), "shader bank index.json exists")
@@ -186,6 +262,7 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 	_check(parsed is Dictionary and int(parsed.get("count", 0)) == count, "index.json count matches emitted count")
 	var shaders_dict: Dictionary = parsed.get("shaders", {}) if parsed is Dictionary else {}
 	_check(shaders_dict.size() == count, "index.json shaders table size matches count")
+	_check_manifest(shaders_dict, "build_shader_bank")
 
 	# Validate every emitted .gdshader and .tres material loads cleanly with exact SHA-256 parity.
 	var checked_tres := 0
@@ -304,6 +381,57 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 		"bank_hits (%d) >= unique probe shader count (%d across %d probes)" % [SKEEP.bank_hits, unique_probes.size(), probes.size()])
 
 
+# Issue 4174 (the 77/78 miss): build each production variant the way a battle does, with the bank on and any miss a failure.
+func _test_runtime_variants_hit_bank(bank_dir: String) -> void:
+	SKEEP.clear_static()
+	HULL.clear_shader_cache()
+	SKEEP.set_bank_dir(bank_dir)
+	SKEEP.set_phase("variants")
+	SKEEP.on_miss = func(row: Dictionary) -> void: _check(false, "production variant missed the bank: " + SKEEP.miss_line(row))
+	var fog := NEBULA_HULLS.new()
+	var made := {}
+	for alpha in [false, true]:
+		for no_fog in [false, true]:
+			var paint := StandardMaterial3D.new()
+			paint.disable_fog = no_fog
+			if alpha:
+				paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			var where := "%s %s" % ["alpha" if alpha else "opaque", "no fog" if no_fog else "fog"]
+			var live := HULL.damage_material(paint, Transform3D.IDENTITY, {}, 10.0)
+			var worn := {"live": live, "fixed wreck": HULL.damage_material(paint, Transform3D.IDENTITY, {}, 10.0, false, true)}
+			for strain in [false, true]:
+				worn["power strain" if strain else "power"] = DEATH.power_material(live.duplicate(), strain)
+			for role: String in worn.keys():
+				var m: ShaderMaterial = worn[role]
+				made["%s %s" % [where, role]] = m.shader
+				var copy := HULL.wreck_copy_shader(m.shader)
+				made["%s %s wreck copy" % [where, role]] = copy
+				if role != "fixed wreck":
+					_check(copy != m.shader and copy.code.contains("DEPTH = FRAGCOORD.z"), "%s %s has a composed wreck copy" % [where, role])
+				for worn_shader: Shader in [m.shader, copy]:   # the nebula's override over the same surface
+					var hull := ShaderMaterial.new()
+					hull.shader = worn_shader
+					fog._material(hull)
+					_check(hull.shader.code.contains("fog_disabled"), "%s %s leaves the nebula with fog off" % [where, role])
+					made["%s %s nebula %d" % [where, role, int(worn_shader == copy)]] = hull.shader
+				if role == "fixed wreck":
+					made["%s cold" % where] = DEAD_WRECK.cold_shader(m.shader.code)
+	var craft := CRAFT.SKIN_MAT.duplicate() as ShaderMaterial
+	fog._material(craft)
+	made["strike craft in a nebula"] = craft.shader
+	made["cold room"] = DEAD_WRECK.cold_shader(HULL.interior_code(true))
+	made["cold slag"] = DEAD_WRECK.cold_shader(DEATH.SLAG)
+	made["cold board wreck"] = DEAD_WRECK.cold_shader(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE))
+	made["board hatch"] = SC.for_code(BOARD.hatch_code())
+	for label in made:
+		var sh: Shader = made[label]
+		_check(sh != null and sh.resource_path.begins_with(bank_dir), "%s comes out of the bank (%s)" % [label, "" if sh == null else sh.resource_path])
+	_check(SKEEP.bank_misses == 0, "%d production variants, no bank miss (%d)" % [made.size(), SKEEP.bank_misses])
+	fog.free()
+	SKEEP.clear_static()
+	HULL.clear_shader_cache()
+
+
 func _run_build_assets_cli(extra_args: Array) -> Dictionary:
 	var out: Array = []
 	var args: Array = ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
@@ -388,8 +516,7 @@ func _test_build_assets_cli_if_needed_and_albedo_upgrade() -> void:
 		"build_assets.gd --if-needed created gen/shaders/index.json even when zero ships needed rebuilding")
 	var parsed_if = JSON.parse_string(FileAccess.get_file_as_string(idx_path))
 	var if_shaders: Dictionary = parsed_if.get("shaders", {}) if parsed_if is Dictionary else {}
-	_check(if_shaders.size() >= 120,
-		"build_assets.gd --if-needed populated >= 120 shaders (got %d)" % if_shaders.size())
+	_check_manifest(if_shaders, "build_assets.gd --if-needed")
 	if not if_shaders.is_empty():
 		var sample_id := str(if_shaders.keys()[0])
 		var sample_row: Dictionary = if_shaders[sample_id]
@@ -466,7 +593,8 @@ func _test_build_assets_cli_if_needed_and_albedo_upgrade() -> void:
 		var sh := ResourceLoader.load(str(row.get("shader", "")), "Shader", ResourceLoader.CACHE_MODE_IGNORE) as Shader
 		if sh != null and SKEEP.shader_hash(sh.code) == str(row.get("sha256", "")):
 			only_ok += 1
-	_check(only_shaders.size() >= 120 and only_ok == only_shaders.size(),
+	_check_manifest(only_shaders, "build_assets.gd --shaders-only")
+	_check(only_ok == only_shaders.size(),
 		"build_assets.gd --shaders-only verified %d/%d .gdshader files with matching SHA-256" % [only_ok, only_shaders.size()])
 
 
