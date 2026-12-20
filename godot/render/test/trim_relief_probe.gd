@@ -1,13 +1,16 @@
 extends SceneTree
 # Issue 4169, ported from PR 3092 (issue 3065 run 4, Neon look r3): does a hull's fine relief survive its breakup? Layer 1
 # is Godot's own detail layer (look.gd), so this measures that and needs no shader of ours. One ship glb is baked as
-# build_assets.gd bakes it, then the detail normal's relief is measured on the intact hull and on the wreck chunks at
-# +2.0 s, at the cam 26 framing.
-# Relief, at one moment: only the hull's plated surfaces are drawn, once as the game draws them and once with a flat detail
-# normal. Relief = sum |on - off| / sum on over the drawn pixels (luma), so a sooted chunk is not counted as flatter. The
-# noise floor is the same on frame drawn twice.
-# PASS needs at least half of the intact relief on the wreck. A stuck worker or a moment that draws no hull is a FAIL. A
-# signal at the noise floor is INCONCLUSIVE, never a PASS. Writes <out>/<code>_relief.json and the stamped on/off frames.
+# build_assets.gd bakes it, then the detail normal's relief is measured on the intact hull and on every plated wreck chunk
+# at +2.0 s, each chunk alone. The camera keeps cam 26's distance and angle and centres on the chunk, so one that drifted
+# out of the picture is still measured.
+# Relief: only the plated surfaces are drawn, once as the game draws them and once with a flat detail normal. It is
+# sum |on - off| / sum on over the drawn pixels (luma), so a sooted chunk is not counted as flatter. The noise floor is the
+# same on frame drawn twice.
+# PASS needs at least half of the intact relief on every plated chunk: one flat chunk fails the wreck, however good the
+# others are. A stuck worker, no plated chunk, or a chunk that draws nothing is a FAIL. A signal at the noise floor is
+# INCONCLUSIVE, never a PASS. No shader of ours is made here: meshes are hidden by layer, and an unplated surface on a
+# plated mesh by a clear StandardMaterial3D. Writes <out>/<code>_relief.json and the stamped on/off frames.
 # Needs a window and a GPU (the PC). Headless, or without --hull and --out, it says SKIP and exits 0.
 #   godot --path godot --script res://render/test/trim_relief_probe.gd -- --hull <folder with CODE.glb> --code H7_23
 #       --faction meridian --cls Frigate --out <folder> [--size 1280x720] [--dist 26] [--at 2.0]
@@ -27,7 +30,8 @@ const WORKER_MS := 120000
 var args := {}
 var key: DirectionalLight3D
 var fill: DirectionalLight3D
-var hide_mat: ShaderMaterial
+var cam: Camera3D
+var clear_mat: StandardMaterial3D
 var flat: ImageTexture
 var dry := false
 
@@ -79,14 +83,17 @@ static func compare(on: Image, again: Image, off: Image) -> Dictionary:
 		"signal_ok": px > 0 and relief > 3.0 * noise and mean >= MIN_SIGNAL}
 
 
-static func verdict(intact: Dictionary, wreck: Dictionary, timed_out: bool) -> String:
-	if timed_out or int(intact.get("pixels", 0)) == 0 or int(wreck.get("pixels", 0)) == 0:
+# chunks: one compare() per plated wreck chunk. The worst chunk decides.
+static func verdict(intact: Dictionary, chunks: Array, timed_out: bool) -> String:
+	if timed_out or int(intact.get("pixels", 0)) == 0 or chunks.is_empty():
+		return "FAIL"
+	if chunks.any(func(c: Dictionary) -> bool: return int(c.get("pixels", 0)) == 0):
 		return "FAIL"
 	if not bool(intact["signal_ok"]):
 		return "INCONCLUSIVE"   # nothing to keep a share of
-	if float(wreck["relief"]) < MIN_SHARE * float(intact["relief"]):
+	if chunks.any(func(c: Dictionary) -> bool: return float(c["relief"]) < MIN_SHARE * float(intact["relief"])):
 		return "FAIL"
-	return "PASS" if bool(wreck["signal_ok"]) else "INCONCLUSIVE"
+	return "PASS" if chunks.all(func(c: Dictionary) -> bool: return bool(c["signal_ok"])) else "INCONCLUSIVE"
 
 
 # ---------------------------------------------------------------- the ship
@@ -152,36 +159,40 @@ func _shot() -> Image:
 	return root.get_texture().get_image()
 
 
-# One moment: draw only the detailed hull surfaces under "from" and not under "skip", with and without their detail normal.
-func _measure(world: Node, from: Node, skip: Node, label: String, out: String, code: String) -> Dictionary:
-	var hidden := []
+# The visible meshes under "from" and not under "skip" with at least one plated surface (one with a detail layer).
+func _plated(from: Node, skip: Node = null) -> Array:
+	return from.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool:
+		if m.mesh == null or not m.is_visible_in_tree() or (skip != null and skip.is_ancestor_of(m)):
+			return false
+		return range(m.mesh.get_surface_count()).any(func(si: int) -> bool: return not detail_slot(m.get_active_material(si)).is_empty()))
+
+
+# Draw only the plated surfaces of these meshes, with and without their detail normal, from the cam 26 angle over "centre".
+func _measure(world: Node, meshes: Array, centre: Vector3, label: String, out: String, code: String) -> Dictionary:
+	var lights := []
+	var layers := []
 	var overrides := []
 	var slots := {}
 	var surfaces := 0
 	for n in world.find_children("*", "", true, false):
 		if n is Light3D and n != key and n != fill and (n as Light3D).visible:
 			(n as Light3D).visible = false
-			hidden.append(n)
-		elif n is GeometryInstance3D and not (n is MeshInstance3D) and (n as GeometryInstance3D).visible:
-			(n as GeometryInstance3D).visible = false
-			hidden.append(n)
-	for m: MeshInstance3D in world.find_children("*", "MeshInstance3D", true, false):
-		if not m.is_visible_in_tree():
-			continue
-		var ours := from.is_ancestor_of(m) and not (skip != null and skip.is_ancestor_of(m))
-		var any := false
-		for si in (m.mesh.get_surface_count() if m.mesh != null else 0):
-			var slot := detail_slot(m.get_active_material(si)) if ours else []
-			if not slot.is_empty():
-				any = true
+			lights.append(n)
+		elif n is GeometryInstance3D and not meshes.has(n):
+			# by layer, not visible: hiding a node would hide a plated chunk parented under it
+			layers.append([n, (n as GeometryInstance3D).layers])
+			(n as GeometryInstance3D).layers = 0
+	for m: MeshInstance3D in meshes:
+		for si in m.mesh.get_surface_count():
+			var slot := detail_slot(m.get_active_material(si))
+			if slot.is_empty():
+				overrides.append([m, si, m.get_surface_override_material(si)])
+				m.set_surface_override_material(si, clear_mat)
+			else:
 				surfaces += 1
 				slots[slot[0]] = slot
-			else:
-				overrides.append([m, si, m.get_surface_override_material(si)])
-				m.set_surface_override_material(si, hide_mat)
-		if not any:
-			m.visible = false
-			hidden.append(m)
+	var was := cam.global_position
+	cam.global_position = centre + cam.global_basis.z * float(args.get("dist", "26"))
 	# wreck pieces drift on the frame clock and the comparison is per pixel, so the scene stands still for the shots
 	var mode := world.process_mode
 	world.process_mode = Node.PROCESS_MODE_DISABLED
@@ -193,8 +204,11 @@ func _measure(world: Node, from: Node, skip: Node, label: String, out: String, c
 	for s: Array in slots.values():
 		(s[0] as Material).set(s[1], s[2])
 	world.process_mode = mode
-	for h in hidden:
-		h.visible = true
+	cam.global_position = was
+	for light in lights:
+		light.visible = true
+	for l in layers:
+		l[0].layers = l[1]
 	for o in overrides:
 		(o[0] as MeshInstance3D).set_surface_override_material(o[1], o[2])
 	var r := {"pixels": 0, "relief": 0.0, "noise": 0.0, "mean_abs_luma": 0.0, "signal_ok": false, "saves_ok": false}
@@ -232,9 +246,10 @@ func _run() -> void:
 	var dist := float(args.get("dist", "26"))
 	var at := float(args.get("at", "2.0"))
 	DirAccess.make_dir_recursive_absolute(out)
-	hide_mat = ShaderMaterial.new()
-	hide_mat.shader = Shader.new()
-	hide_mat.shader.code = "shader_type spatial;\nvoid fragment() { discard; }\n"
+	clear_mat = StandardMaterial3D.new()   # clear under its own cutoff: draws nothing and casts no shadow
+	clear_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	clear_mat.alpha_scissor_threshold = 0.5
+	clear_mat.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
 	var img := Image.create(4, 4, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.5, 0.5, 1.0))
 	flat = ImageTexture.create_from_image(img)
@@ -263,7 +278,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"death_story": "strain", "quality": "high", "camera": null, "shake": 0.0})
 	fx.add_ship("p", holder, {"faction": faction, "cls": cls, "size": 0.8})
-	var cam := Camera3D.new()
+	cam = Camera3D.new()
 	cam.fov = 45.0
 	cam.far = 4000.0
 	world.add_child(cam)
@@ -282,27 +297,34 @@ func _run() -> void:
 		fx.step(1.0 / 60.0)
 		if k % 10 == 9:
 			await process_frame
-	var none := {"pixels": 0, "relief": 0.0, "signal_ok": false}
 	if not alive or not _settle(fx):
-		_finish(out, code, {"verdict": verdict(none, none, true), "note": "a worker job was stuck before the intact shot"})
+		_finish(out, code, {"verdict": verdict({}, [], true), "note": "a worker job was stuck before the intact shot"})
 		return
-	var intact: Dictionary = await _measure(world, holder, null, "intact", out, code)
+	var intact: Dictionary = await _measure(world, _plated(holder), centre, "intact", out, code)
 	fx.death("p", "big")
 	var t := 0.0
 	while t < at - 1e-4:
 		alive = _settle(fx)
 		if not alive:
-			_finish(out, code, {"intact": intact, "verdict": verdict(intact, none, true), "note": "a worker job was stuck during the death"})
+			_finish(out, code, {"intact": intact, "verdict": verdict(intact, [], true), "note": "a worker job was stuck during the death"})
 			return
 		fx.step(1.0 / 60.0)
 		t += 1.0 / 60.0
 		if int(round(t * 60.0)) % 10 == 0:
 			await process_frame
-	var wreck: Dictionary = await _measure(world, world, holder, "wreck", out, code)
-	var said := verdict(intact, wreck, false)
+	var chunks := []
+	for m: MeshInstance3D in _plated(world, holder):
+		var row: Dictionary = await _measure(world, [m], m.global_transform * m.get_aabb().get_center(), "chunk_%02d" % chunks.size(), out, code)
+		row["chunk"] = str(world.get_path_to(m))
+		row["share"] = float(row["relief"]) / maxf(float(intact["relief"]), 1e-6)
+		chunks.append(row)
+	var said := verdict(intact, chunks, false)
 	if dry:
-		said = "DRY RUN OK" if int(intact["surfaces"]) > 0 and int(wreck["surfaces"]) > 0 else "FAIL"
-	elif said == "PASS" and not (bool(intact["saves_ok"]) and bool(wreck["saves_ok"])):
+		said = "DRY RUN OK" if int(intact["surfaces"]) > 0 and not chunks.is_empty() else "FAIL"
+	elif said == "PASS" and not ([intact] + chunks).all(func(c: Dictionary) -> bool: return bool(c["saves_ok"])):
 		said = "INCONCLUSIVE"   # no evidence frames, no pass
-	_finish(out, code, {"intact": intact, "wreck": wreck, "at": at, "dist": dist, "verdict": said,
-		"wreck_share": float(wreck["relief"]) / maxf(float(intact["relief"]), 1e-6)})
+	var worst := INF
+	for c: Dictionary in chunks:
+		worst = minf(worst, c["share"])
+	_finish(out, code, {"intact": intact, "chunks": chunks, "at": at, "dist": dist, "verdict": said,
+		"worst_share": worst if not chunks.is_empty() else 0.0})

@@ -8,7 +8,8 @@ extends SceneTree
 #   3. The look signature of a build changes with the plate method, so old builds are baked again.
 #   4. The Eclipse stays at least as bright as before (issue 362), and no faction loses more than 1.5 percent.
 #   5. look_bench.gd's matched Cycles camera puts a hull point on the same pixel as Godot's camera.
-#   6. The relief probe's verdict (trim_relief_probe.gd): under half the relief, no coverage or a timeout is a FAIL.
+#   6. The relief probe's verdict (trim_relief_probe.gd): one wreck chunk under half the relief or with no coverage, or a
+#      timeout, is a FAIL.
 #   godot --headless --path godot --script res://render/test/trim_layer1_check.gd
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const BA := preload("res://render/build_assets.gd")
@@ -350,9 +351,15 @@ func _verdicts() -> void:
 	var empty := PROBE.compare(_frame(0.0), _frame(0.0), _frame(0.0))
 	var noisy := PROBE.compare(_frame(0.5, 0.1), _frame(0.5, -0.1), _frame(0.5))
 	check(intact["pixels"] == 64 and intact["signal_ok"] and not noisy["signal_ok"], "the compare sees relief over noise: %s" % intact)
-	check(PROBE.verdict(intact, most, false) == "PASS", "a wreck with most of its relief passes")
-	check(PROBE.verdict(intact, faint, false) == "FAIL", "under half the relief fails")
-	check(PROBE.verdict(intact, empty, false) == "FAIL" and PROBE.verdict(empty, most, false) == "FAIL", "no coverage fails")
-	check(PROBE.verdict(intact, most, true) == "FAIL", "a timeout fails")
-	check(PROBE.verdict(noisy, most, false) == "INCONCLUSIVE" and PROBE.verdict(intact, noisy, false) == "INCONCLUSIVE",
+	check(PROBE.verdict(intact, [most, intact], false) == "PASS", "a wreck passes when every chunk keeps most of its relief")
+	check(PROBE.verdict(intact, [faint], false) == "FAIL", "under half the relief fails")
+	# one bad chunk fails the wreck, wherever it sits and however good the rest are (Astra on PR 4170)
+	var flat := PROBE.compare(_frame(0.5), _frame(0.5), _frame(0.5))
+	check(flat["pixels"] == 64 and is_zero_approx(flat["relief"]), "a flat chunk is drawn but has no relief: %s" % flat)
+	for bad: Dictionary in [flat, faint, empty]:
+		for wreck: Array in [[intact, bad], [bad, intact], [intact, intact, intact, bad, intact]]:
+			check(PROBE.verdict(intact, wreck, false) == "FAIL", "one bad chunk among good ones fails: %s" % bad)
+	check(PROBE.verdict(intact, [], false) == "FAIL" and PROBE.verdict(empty, [most], false) == "FAIL", "no coverage fails")
+	check(PROBE.verdict(intact, [most], true) == "FAIL" and PROBE.verdict({}, [], true) == "FAIL", "a timeout fails")
+	check(PROBE.verdict(noisy, [most], false) == "INCONCLUSIVE" and PROBE.verdict(intact, [most, noisy], false) == "INCONCLUSIVE",
 		"a signal at the noise floor proves nothing")
