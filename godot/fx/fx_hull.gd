@@ -593,14 +593,15 @@ static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}
 # Issue 4174: reading a map back from the card, unpacking it and shrinking it cost the first hull of a faction a stall in
 # the middle of a fight. The shipped maps' means are worked out ahead here; an unknown map (a bench tile) is still
 # measured once and counted in grain_readbacks. shader_arrival_prewarm_4174_check.gd measures every shipped map again,
-# so a re-imported tile with a stale row fails there and prints the new number.
+# so a re-imported tile with a stale row fails there and prints the new number. Take it from a fresh import: an old import
+# cache gives the old picture, and the PNG itself reads up to 0.004 off what the card gets.
 const GRAIN_MEANS := {
-	"res://assets/ships/detail/voidsworn_grain.png": 0.648219,
-	"res://assets/ships/detail/hegemony_grain.png": 0.792089,
-	"res://assets/ships/detail/corsair_grain.png": 0.674785,
-	"res://assets/ships/detail/chorus_grain.png": 0.766386,
-	"res://assets/ships/detail/ithar_grain.png": 0.934941,
-	"res://assets/ships/detail/deathless_grain.png": 0.835324,
+	"res://assets/ships/detail/voidsworn_grain.png": 0.788712,
+	"res://assets/ships/detail/hegemony_grain.png": 0.911882,
+	"res://assets/ships/detail/corsair_grain.png": 0.801593,
+	"res://assets/ships/detail/chorus_grain.png": 0.766654,
+	"res://assets/ships/detail/ithar_grain.png": 0.979887,
+	"res://assets/ships/detail/deathless_grain.png": 0.927745,
 	"res://assets/ships/detail/mm_trial/voidsworn_grain.png": 0.861338,
 	"res://assets/ships/detail/mm_trial/hegemony_grain.png": 0.885248,
 	"res://assets/ships/detail/mm_trial/corsair_grain.png": 0.768837,
