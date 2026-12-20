@@ -255,7 +255,7 @@ func _run() -> void:
 		check(dmg.get_shader_parameter("hull_detail") == true and dmg.get_shader_parameter("hull_detail_normal") == maps[1],
 			fac + ": damaged hull keeps the detail layer")
 		LOOK.detail_fit(m, -2.5)
-		check(m.uv2_scale.is_equal_approx(Vector3.ONE * float(LOOK.V2["tiles"]) * 2.5), fac + ": grain size follows the hull scale")
+		check(m.uv2_scale.is_equal_approx(Vector3.ONE * LOOK.tiles_of(fac) * 2.5), fac + ": grain size follows the hull scale")
 	# 5. the ship normal maps build_assets.gd compresses are true BC5 (RGTC_RG), not BC3 (engine audit, PR 1781)
 	var nimg := Image.create(64, 64, true, Image.FORMAT_RGB8)
 	nimg.fill(Color(0.5, 0.5, 1.0))
@@ -335,7 +335,7 @@ func _run() -> void:
 	var f1 := LOOK.fitted(shared, 1.5) as BaseMaterial3D
 	var f2 := LOOK.fitted(shared, 3.0) as BaseMaterial3D
 	check(f1 != f2 and LOOK.fitted(shared, 1.5) == f1, "one copy per fitted scale, shared within a scale")
-	check(f1.uv2_scale.is_equal_approx(Vector3.ONE * float(LOOK.V2["tiles"]) * 1.5) and f2.uv2_scale.is_equal_approx(Vector3.ONE * float(LOOK.V2["tiles"]) * 3.0),
+	check(f1.uv2_scale.is_equal_approx(Vector3.ONE * LOOK.tiles_of("hullbreakers") * 1.5) and f2.uv2_scale.is_equal_approx(Vector3.ONE * LOOK.tiles_of("hullbreakers") * 3.0),
 		"each copy keeps its own grain scale")
 	check(f1.get_meta("look_hull", "") == "hullbreakers" and f1.has_meta("look_detail"), "copies keep the hull marks (rim light, detail)")
 	load("res://render/ship_view.gd").clear_look_cache()

@@ -30,6 +30,25 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHADER_BANK_VER := 1
+# Issue 4169 (issue 3065 Layer 1): hull plate tone and soot in COLOR_0 (bake_plates). Bump the version when the method
+# changes; a number in PLATES shifts _plate_sig by itself. Per faction:
+#   span         how far the darkest plate sits under the paint (1 - span .. 1.0, linear). Most plates stay near 1, so a
+#                hull keeps its brightness: the redrawn grain maps gave back what the plates take (issue 362's Eclipse floor)
+#   drive, gun   how much soot darkens the plating at an engine mouth and at a muzzle
+# Chorus hulls are grown, not plated: no row, so they keep no COLOR_0 at all. Glass takes a breath of both.
+const PLATE_BAKE_VER := 1
+const PLATES := {
+	"sunward": {"span": 0.14, "drive": 0.24, "gun": 0.18},
+	"meridian": {"span": 0.12, "drive": 0.18, "gun": 0.14},
+	"hullbreakers": {"span": 0.14, "drive": 0.28, "gun": 0.22},
+	"glasswrights": {"span": 0.05, "drive": 0.06, "gun": 0.05},
+	"eclipse": {"span": 0.08, "drive": 0.10, "gun": 0.10},
+}
+const PLATE_CREASE := 0.8        # cos 37 degrees: a sharper fold between two faces is a cut plate edge (a round barrel is not)
+const PLATE_THIN_U := 0.10       # a face strip narrower than this (a chamfer, a lip) takes its body's tone
+const PLATE_MIRROR_TOL := 0.004  # share of the ship's length two mirrored plates may sit apart (R256)
+const SOOT_DRIVE_U := 1.1        # soot reach from an engine mouth, game units
+const SOOT_GUN_U := 0.45         # and from a muzzle
 
 var repo := ""
 var hi_dir := ""
@@ -589,9 +608,18 @@ static func detail_files_sig(faction: String, dir := LOOK.DETAIL_DIR) -> String:
 
 static func _expected_look_sig(spec: Dictionary, dir := LOOK.DETAIL_DIR) -> String:
 	var fac := str(spec.get("fac", ""))
-	return "%d|%s|%s|%d|%s" % [LOOK.LOOK_BAKE_VER, FactionIds.stem(fac),
+	return "%d|%s|%s|%d|%s|%s" % [LOOK.LOOK_BAKE_VER, FactionIds.stem(fac),
 		LOOK.look_config_hash(fac), 1 if bool(spec.get("fit_detail", false)) else 0,
-		detail_files_sig(fac, dir)]
+		detail_files_sig(fac, dir), _plate_sig(spec)]
+
+
+# The plate part of a hull's look signature: the method version and the faction's numbers, "-" where no plates are baked.
+static func _plate_sig(spec: Dictionary) -> String:
+	var id := FactionIds.canon(str(spec.get("fac", "")))
+	if not PLATES.has(id) or not bool(spec.get("fit_detail", false)):
+		return "-"
+	var rule := [PLATES[id], PLATE_CREASE, PLATE_THIN_U, PLATE_MIRROR_TOL, SOOT_DRIVE_U, SOOT_GUN_U]
+	return "p%d.%s" % [PLATE_BAKE_VER, JSON.stringify(rule, "", true).sha256_text().left(8)]
 
 
 static func _rel_xf(node: Node3D, ancestor: Node3D) -> Transform3D:
@@ -754,11 +782,317 @@ func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex
 	if used_detail and pool_mode and not str(detail_pack[3]).is_empty() and not str(detail_pack[4]).is_empty():
 		(used_tex as Dictionary)[str(detail_pack[3])] = true
 		(used_tex as Dictionary)[str(detail_pack[4])] = true
+	if fit_detail:
+		bake_plates(scene, stem, absf(fit_k))
 	scene.set_meta("look_baked_ver", LOOK.LOOK_BAKE_VER)
 	scene.set_meta("look_baked_fac", stem)
 	scene.set_meta("look_baked_hash", LOOK.look_config_hash(fac))
 	scene.set_meta("look_baked_k", absf(fit_k) if fit_k > 0.0 else 1.0)
 	return true
+
+
+# ---------------------------------------------------------------- plate tone and soot (issue 4169, issue 3065 Layer 1)
+
+# The glTF names a ship's outer plating <CODE>_hull and <CODE>_parts. Joints, glow, glass, lamps and rooms have names of
+# their own and are never touched.
+static func _plate_material(mat: Material) -> bool:
+	var m := mat as BaseMaterial3D
+	if m == null or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return false
+	if m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim")):
+		return false
+	var nm := m.resource_name.get_slice(".", 0)
+	return (nm.ends_with("_hull") or nm.ends_with("_parts")) and not nm.begins_with("p3_")
+
+
+# Joins two entries of a union-find list (GDScript hands packed arrays over by reference). The lower number always leads.
+static func _join(up: PackedInt32Array, a: int, b: int) -> void:
+	var ra := a
+	while up[ra] != ra:
+		ra = up[ra]
+	var rb := b
+	while up[rb] != rb:
+		rb = up[rb]
+	var lead := mini(ra, rb)
+	up[ra] = lead
+	up[rb] = lead
+	up[a] = lead
+	up[b] = lead
+
+
+# One surface split into its real plates: "plate" names each vertex's region (faces joined across folds flatter than
+# PLATE_CREASE, UV seams included), "body" the welded solid it belongs to. Nothing is cut or painted where the hull has no edge.
+static func _surface_plates(arrays: Array) -> Dictionary:
+	var pos: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var nor: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var n := pos.size()
+	if idx.is_empty():
+		idx = PackedInt32Array(range(n))
+	var plate := PackedInt32Array(range(n))
+	var body := PackedInt32Array(range(n))
+	var first := {}   # position -> the first vertex there
+	var chain := PackedInt32Array()   # vertex -> the next vertex at the same place with a different face direction
+	chain.resize(n)
+	chain.fill(-1)
+	for v in n:
+		var p := pos[v]
+		if not first.has(p):
+			first[p] = v
+			continue
+		var at: int = first[p]
+		body[v] = at   # v is its own root here (only earlier vertices were joined), so this is a union
+		while true:
+			if nor.is_empty() or nor[v].dot(nor[at]) > PLATE_CREASE:
+				plate[v] = at
+				break
+			if chain[at] < 0:
+				chain[at] = v
+				break
+			at = chain[at]
+	for t in range(0, idx.size() - 2, 3):
+		_join(plate, idx[t], idx[t + 1])
+		_join(plate, idx[t + 1], idx[t + 2])
+		_join(body, idx[t], idx[t + 1])
+		_join(body, idx[t + 1], idx[t + 2])
+	for v in n:   # a parent never has a higher number, so one pass flattens both
+		plate[v] = plate[plate[v]]
+		body[v] = body[body[v]]
+	return {"plate": plate, "body": body, "idx": idx}
+
+
+# Tone every outer plate and soot the plating round the drives and muzzles, in COLOR_0 (linear, multiplies the paint).
+# Deterministic: a plate's tone comes from where it sits on the ship and how big it is, and a plate with a mirror twin across
+# the keel (z = 0) takes the port one's (R256). A surface whose own COLOR_0 varies (the 24 authored joint primitives, any
+# other authored colour) is left alone. k is game units per model unit. Returns counts for the checks.
+static func bake_plates(scene: Node3D, faction: String, k: float) -> Dictionary:
+	var stat := {"surfaces": 0, "authored": 0, "plates": 0, "pairs": 0, "sooted": 0}
+	var id := FactionIds.canon(faction)
+	if not PLATES.has(id) or k <= 0.0:
+		return stat
+	var rule: Dictionary = PLATES[id]
+	var meshes: Array = []
+	_collect_ship_meshes(scene, meshes)
+	var jobs: Array = []
+	var rows: Array = []   # one per plate: {c: centre, area, width, body: key of its solid, tone, twin}
+	var seen := {}
+	var length := 0.0
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		var mesh := mi.mesh as ArrayMesh
+		if mesh == null or seen.has(mesh):
+			continue
+		seen[mesh] = true
+		var xf := _rel_xf(mi, scene)
+		length = maxf(length, (xf * mesh.get_aabb()).size.x)
+		var ours: Dictionary = mesh.get_meta("plate_base") if mesh.has_meta("plate_base") else {}
+		for si in mesh.get_surface_count():
+			if mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES or not _plate_material(mi.get_active_material(si)):
+				continue
+			var arrays := mesh.surface_get_arrays(si)
+			var base := Color.WHITE
+			if ours.has(si):
+				base = ours[si]
+			elif arrays[Mesh.ARRAY_COLOR] is PackedColorArray and not (arrays[Mesh.ARRAY_COLOR] as PackedColorArray).is_empty():
+				var had: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+				base = had[0]
+				if had.count(base) != had.size():
+					stat["authored"] += 1
+					continue
+			# Godot's glTF import turns this flag on for only some of a ship's surfaces. It is the same switch the fittings
+			# already draw with, on Godot's own material: no shader of ours, nothing for the shader bank.
+			(mi.get_active_material(si) as BaseMaterial3D).vertex_color_use_as_albedo = true
+			jobs.append({"mesh": mesh, "si": si, "xf": xf, "pos": arrays[Mesh.ARRAY_VERTEX], "base": base,
+				"split": _surface_plates(arrays), "row_of": {}})
+	for job in jobs:
+		_measure_plates(job, k, rows)
+	stat["plates"] = rows.size()
+	stat["pairs"] = _tone_plates(rows, float(rule["span"]), maxf(length, 1e-3))
+	var soot := _soot_cells(scene, k, float(rule["drive"]), float(rule["gun"]))
+	var by_mesh := {}
+	for job in jobs:
+		if not by_mesh.has(job["mesh"]):
+			by_mesh[job["mesh"]] = []
+		(by_mesh[job["mesh"]] as Array).append(job)
+	for mesh: ArrayMesh in by_mesh:
+		var surfaces: Array = mesh.get("_surfaces")
+		var ours: Dictionary = (mesh.get_meta("plate_base") as Dictionary).duplicate() if mesh.has_meta("plate_base") else {}
+		for job in by_mesh[mesh]:
+			var rgba := _plate_colours(job, rows, soot, k, stat)
+			surfaces[job["si"]] = _with_colour(surfaces[job["si"]], rgba)
+			ours[job["si"]] = job["base"]
+			stat["surfaces"] += 1
+		mesh.set("_surfaces", surfaces)   # the raw surface: levels of detail, compression, names and materials stay as they are
+		mesh.set_meta("plate_base", ours)
+	return stat
+
+
+# Adds each plate of a surface to rows, measured in ship space.
+static func _measure_plates(job: Dictionary, k: float, rows: Array) -> void:
+	var pos: PackedVector3Array = job["pos"]
+	var xf: Transform3D = job["xf"]
+	var plate: PackedInt32Array = job["split"]["plate"]
+	var body: PackedInt32Array = job["split"]["body"]
+	var idx: PackedInt32Array = job["split"]["idx"]
+	var row_of: Dictionary = job["row_of"]
+	var start := rows.size()
+	for t in range(0, idx.size() - 2, 3):
+		var a := pos[idx[t]]
+		var b := pos[idx[t + 1]]
+		var c := pos[idx[t + 2]]
+		var area := (b - a).cross(c - a).length() * 0.5
+		var p := plate[idx[t]]
+		var row: Array
+		if row_of.has(p):
+			row = rows[row_of[p]]
+		else:
+			row_of[p] = rows.size()
+			row = [Vector3.ZERO, 0.0, a, a, body[idx[t]], 1.0, -1]   # centre sum, area, low, high, body, tone, twin
+			rows.append(row)
+		row[0] += (a + b + c) * (area / 3.0)
+		row[1] += area
+		row[2] = (row[2] as Vector3).min(a).min(b).min(c)
+		row[3] = (row[3] as Vector3).max(a).max(b).max(c)
+	var main := {}   # body -> its largest plate
+	for i in range(start, rows.size()):
+		var row: Array = rows[i]
+		var b: int = row[4]
+		if not main.has(b) or row[1] > rows[main[b]][1]:
+			main[b] = i
+	for i in range(start, rows.size()):
+		var row: Array = rows[i]
+		var width: float = row[1] / maxf((row[3] - row[2]).length(), 1e-9) * k
+		var centre: Vector3 = row[0] / row[1] if row[1] > 0.0 else (row[2] + row[3]) * 0.5
+		var lead: int = main[row[4]]
+		rows[i] = {"c": xf * centre, "area": row[1] * xf.basis.get_scale().x * xf.basis.get_scale().x,
+			"lead": lead if width < PLATE_THIN_U else i, "tone": 1.0}
+
+
+# Gives every plate its tone, mirrored pairs the port plate's; returns how many pairs it found.
+static func _tone_plates(rows: Array, span: float, length: float) -> int:
+	var tol := length * PLATE_MIRROR_TOL
+	var cells := {}   # folded place -> starboard plates there
+	for i in rows.size():
+		var c: Vector3 = rows[i]["c"]
+		if c.z > tol:
+			var cell := Vector3i((c / tol).round())
+			if not cells.has(cell):
+				cells[cell] = []
+			(cells[cell] as Array).append(i)
+	var pairs := 0
+	var twin := {}
+	for i in rows.size():
+		var c: Vector3 = rows[i]["c"]
+		if c.z >= -tol:
+			continue
+		var want := Vector3(c.x, c.y, -c.z)
+		var at := Vector3i((want / tol).round())
+		var best := -1
+		var best_d := tol
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				for dz in range(-1, 2):
+					for j: int in cells.get(at + Vector3i(dx, dy, dz), []):
+						var d := (rows[j]["c"] as Vector3).distance_to(want)
+						var size: float = rows[j]["area"] / maxf(rows[i]["area"], 1e-12)
+						if d < best_d and size > 0.92 and size < 1.087 and not twin.has(j):
+							best = j
+							best_d = d
+		if best >= 0:
+			twin[best] = i
+			pairs += 1
+	for i in rows.size():
+		var src: Dictionary = rows[twin.get(i, i)]
+		var c: Vector3 = (src["c"] as Vector3) / length
+		var roll := float(hash(Vector4i(roundi(c.x * 4096.0), roundi(c.y * 4096.0), roundi(absf(c.z) * 4096.0),
+			roundi(float(src["area"]) / (length * length) * 65536.0))) & 0xffff) / 65535.0
+		rows[i]["tone"] = 1.0 - span * roll * roll   # squared: most plates keep the paint, a few are clearly older
+	for j: int in twin:
+		rows[j]["lead"] = rows[twin[j]]["lead"]   # a chamfer follows the same body plate on both sides
+	return pairs
+
+
+# Engine mouths and muzzles (the hp_* hard points) filed under every grid cell their soot reaches.
+static func _soot_cells(scene: Node3D, k: float, drive: float, gun: float) -> Dictionary:
+	var out := {}
+	var cell := SOOT_DRIVE_U / k
+	for nd in scene.find_children("hp_*", "Node3D", true, false):
+		var extras: Variant = nd.get_meta("extras") if nd.has_meta("extras") else {}
+		if not (extras is Dictionary):
+			continue
+		var kind := str((extras as Dictionary).get("kind", ""))
+		if not kind in ["engine", "gun"]:
+			continue
+		var mouth := float((extras as Dictionary).get("radius", 0.0))
+		# a wide bell soots a little past its own lip
+		var reach := minf(maxf((SOOT_DRIVE_U if kind == "engine" else SOOT_GUN_U) / k * 0.75, mouth * 1.8), cell)
+		var at := _rel_xf(nd as Node3D, scene).origin
+		var lo := Vector3i(((at - Vector3.ONE * reach) / cell).floor())
+		var hi := Vector3i(((at + Vector3.ONE * reach) / cell).floor())
+		for x in range(lo.x, hi.x + 1):
+			for y in range(lo.y, hi.y + 1):
+				for z in range(lo.z, hi.z + 1):
+					var key := Vector3i(x, y, z)
+					if not out.has(key):
+						out[key] = []
+					(out[key] as Array).append([at, reach, drive if kind == "engine" else gun])
+	return out
+
+
+static func _plate_colours(job: Dictionary, rows: Array, soot: Dictionary, k: float, stat: Dictionary) -> PackedByteArray:
+	var pos: PackedVector3Array = job["pos"]
+	var xf: Transform3D = job["xf"]
+	var plate: PackedInt32Array = job["split"]["plate"]
+	var row_of: Dictionary = job["row_of"]
+	var base: Color = job["base"]
+	var cell := SOOT_DRIVE_U / k
+	var out := PackedByteArray()
+	out.resize(pos.size() * 4)
+	for v in pos.size():
+		var i: int = row_of.get(plate[v], -1)   # -1: a vertex no face uses
+		var tone: float = rows[rows[i]["lead"]]["tone"] if i >= 0 else 1.0
+		if not soot.is_empty():
+			var p := xf * pos[v]
+			var near: Array = soot.get(Vector3i((p / cell).floor()), [])
+			if not near.is_empty():
+				var clean := 1.0   # the strongest mouth wins, so a bank of drives never stacks to black
+				for s in near:
+					var d := p.distance_to(s[0]) / float(s[1])
+					if d < 1.0:
+						clean = minf(clean, 1.0 - float(s[2]) * (1.0 - d * d) * (1.0 - d * d))
+				if clean < 1.0:
+					stat["sooted"] += 1
+					tone *= clean
+		out[v * 4] = roundi(base.r * tone * 255.0)
+		out[v * 4 + 1] = roundi(base.g * tone * 255.0)
+		out[v * 4 + 2] = roundi(base.b * tone * 255.0)
+		out[v * 4 + 3] = roundi(base.a * 255.0)
+	return out
+
+
+# A raw surface (ArrayMesh "_surfaces") with its vertex colours replaced, or added where it had none.
+static func _with_colour(surface: Dictionary, rgba: PackedByteArray) -> Dictionary:
+	var out := surface.duplicate()
+	var count := int(surface["vertex_count"])
+	var format := int(surface["format"])
+	var want := format | Mesh.ARRAY_FORMAT_COLOR
+	var old: PackedByteArray = surface.get("attribute_data", PackedByteArray())
+	var stride := RenderingServer.mesh_surface_get_format_attribute_stride(want, count)
+	var at := RenderingServer.mesh_surface_get_format_offset(want, count, Mesh.ARRAY_COLOR)
+	var data := old.duplicate()
+	if want != format:
+		# colour is the first attribute, so the others keep their order and only move along by its four bytes
+		var was := RenderingServer.mesh_surface_get_format_attribute_stride(format, count) if not old.is_empty() else 0
+		data = PackedByteArray()
+		data.resize(stride * count)
+		for v in count:
+			for b in was:
+				data[v * stride + 4 + b] = old[v * was + b]
+	for v in count:
+		data.encode_u32(v * stride + at, rgba.decode_u32(v * 4))
+	out["format"] = want
+	out["attribute_data"] = data
+	return out
 
 
 func _bake_shield_cage_for_scene(scene: Node3D, code: String, spec: Dictionary, stamp: String, shield_out: String) -> bool:

@@ -5,7 +5,9 @@ live in `godot/render/look.gd` (`ship_look_v2_enabled`, `V2`).
 
 - `make_detail_maps.py`: writes the six faction micro-detail pairs into `godot/assets/ships/detail/` (seeded, periodic, so
   the same run writes the same files and every map tiles). `python3 make_detail_maps.py`. numpy and Pillow only.
-  `detail_maps_preview.jpg` shows each pair lit and tiled 2x2 (a flat preview, not an in-game picture).
+  It reads each faction's tile size from `look.gd` (`V2["faction_tiles"]`) and stops without writing if a map has a
+  direction, a repeating line or grid, or features outside 0.04 to 0.15 units (issue 4169). `--preview FILE.jpg` writes the
+  preview: `detail_maps_preview.jpg` shows each pair at cam 26, 60 and 170 (a flat preview, not an in-game picture).
 - Import settings are tracked beside the maps: normal maps import as normal maps with high quality off, so the game holds
   them as BC5 (RGTC_RG); the grain maps are BC7. `godot/render/test/ship_look_v2_check.gd` checks both.
 
@@ -20,7 +22,7 @@ live in `godot/render/look.gd` (`ship_look_v2_enabled`, `V2`).
 | Key shadow reach | fixed 600 | camera distance plus the farthest board hex from the focus plus 12, at least 120 (Fable H12: a 420 cap lost the far board) |
 | Rim light specular | 8 | 3 |
 | Hull glow | READ emit | x 1.6 Sunward, 1.35 Directorate, 1.3 Hullbreakers, 1.25 Chorus, 1.0 Glasswrights, 1.45 Eclipse |
-| Micro-detail | none | faction normal + colour grain, object-space triplanar, 0.9 tiles per game unit |
+| Micro-detail | none | faction normal + colour grain, object-space triplanar, one tile every 4 to 5 game units by faction (issue 4169; 0.9 tiles per unit before) |
 | Godot 4.7 channels | none | Chorus coat 0.35 and warm backlight (no SSS: nothing visible at camera 170); Glasswright coat 0.6; Eclipse coat 0.25 |
 
 Damaged and dying hulls keep the detail layer, anisotropy, coat and backlight (`godot/fx/fx_hull.gd` EXTERIOR mirrors them).
