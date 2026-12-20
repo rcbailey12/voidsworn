@@ -248,8 +248,8 @@ var timing := {"ripple": 0.08, "shell_speed": 160.0, "lance": 0.7, "charge": 0.2
 # Issue 281 vent gas: the shipped look is Cone B, a tight forward cone of gas and sparks along the barrel. "today" draws
 # the pre-Cone-B baked gas cell and is only set by the review capture to shoot the before stills; the game leaves it "".
 var vent_look := ""
-# Bench options only. An unset or unknown name keeps the pre-pick Nova look.
-var nova_look := ""
+# Issue 4197: the Nova look battles play. The bench can set "crown_lance" to compare; an unknown name plays the default.
+var nova_look := SPECIAL.NOVA_DEFAULT
 # Optional comparison folder (VS_FX_ATLAS). The production macro, torpedo and death cores load the picked B atlases
 # directly from fx/atlases/rebake; they require no environment switch.
 var fx_atlas := ""
@@ -4323,10 +4323,11 @@ func jump_out(id: String, pace := 1.0) -> float:
 	return SPECIAL.jump(self, s, maxf(pace, 0.01)) if s != null else -1.0
 
 
-func ability(id: String, _ab := "") -> void:
+# Issue 4197: each ability answers from the part of the ship it works (engines, thrusters, guns, shield, wounds).
+func ability(id: String, ab := "") -> void:
 	var s := _special_ship(id)
 	if s != null:
-		SPECIAL.pulse(self, s, false)
+		SPECIAL.ability(self, s, ab)
 
 
 # Add a weapon or ram mark without a volley.
@@ -4504,6 +4505,7 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
 		else:
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self, facs, loadout))
+		_merge_atlas_paths(out, SPECIAL.warm_paths_for(facs))   # issue 4197: the ability cues' own cards
 	_merge_atlas_paths(out, SHIP_VIEW.THRUST.warm_paths_for(facs))
 	if include_common:
 		_merge_atlas_paths(out, _common_fx_atlas_paths())

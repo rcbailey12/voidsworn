@@ -67,7 +67,7 @@ static func _detonate_ordnance(fx, W, lk: String, shot_by: String, p: Vector3, T
 		var core_id := "wpn_impact_energy_core" if lk == "star" else "wpn_impact_kinetic_core"
 		W.COMBAT_VFX.draw(fx, core_id, p, -dir, T + 0.01, size * 0.95, 0.42, col, 1.25 * calm,
 			dir * 0.5 * k * fx.unit, 0.9, 14.0 * rung)
-		fx.ring(p, -dir, T, 0.34, col.lerp(Color.WHITE, 0.35), 1.35 * calm, size * 0.35, size * 2.2, 1, 0.0, 0.0, 24.0 * rung)
+		BOOK.draw(fx, "lw_muzzle_ring", p, -dir, T, size * 1.5, 0.34, col.lerp(Color.WHITE, 0.25), 1.3 * calm, Vector3.ZERO, 0.85, 1.0, 20.0 * rung)
 		fx.dst(p, T, 0.22, size * 0.45, size * 2.4, 0, 0.26 * calm)
 	if LAYERS.on("impact") or near_miss_burst:
 		if lk == "star":

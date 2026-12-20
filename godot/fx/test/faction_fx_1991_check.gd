@@ -74,11 +74,14 @@ func _check_fire(fx: FX, s) -> void:
 		var tick_mat := flame.material_override as ShaderMaterial
 		_check(tick_mat.get_shader_parameter("plasma") == 1.0 and tick_mat.get_shader_parameter("fac_mid") == glow
 			and tick_mat.get_shader_parameter("fac_smoke") == 0.0, s.faction + " tick plume uses faction glow and no soot")
-	var motes := _particles(fx, "spr") + _particles(fx, "smk")
-	_check(motes.size() == 9, s.faction + " tick emits palette-coloured motes")
-	var mote_kind := 20 if s.faction == "chorus" else SH.TICK_EMBER
-	for row in motes:
-		_check(int(row.w) == mote_kind and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(glow)), s.faction + " tick mote uses its damage glow")
+	# issue 4197: one baked splinter card of the hull's own substance replaced the nine code-drawn motes
+	_check(_particles(fx, "spr").is_empty() and _particles(fx, "smk").is_empty(), s.faction + " tick draws no sprite mote")
+	fx.now += 0.05
+	fx._run_later()
+	var motes := _splinters(fx, FX.SUBSTANCE.card(s.faction))
+	_check(not motes.is_empty(), s.faction + " tick emits palette-coloured motes")
+	for mat: ShaderMaterial in motes:
+		_check((mat.get_shader_parameter("tint") as Vector3).is_equal_approx(_rgb(glow)), s.faction + " tick mote uses its damage glow")
 	_check(fx._lev.size() == 1 and (fx._lev[0][4] as Color).is_equal_approx(glow), s.faction + " tick light uses its damage glow")
 	fx.pools["spr"].flush()
 	fx.pools["smk"].flush()
@@ -152,11 +155,12 @@ func _check_chorus_tidal(fx: FX) -> void:
 	fx.tick("chorus", "tidal")
 	_check(fx.pools["stk"].emitted == sparks, "tidal damage never throws metal sparks off the Chorus")
 	var bile: Color = fx.ship("chorus").fac.damage_glow
-	var spores := _particles(fx, "smk")
-	_check(not spores.is_empty(), "tidal damage still shows on the Chorus")
-	for row in spores:
-		_check(row.w == 20 and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(bile)),
-			"Chorus tidal damage sheds bile-coloured spores")
+	fx._run_later()
+	var spores := _splinters(fx, "motes_tissue")
+	_check(not spores.is_empty() and _particles(fx, "smk").is_empty(), "tidal damage still shows on the Chorus")
+	for mat: ShaderMaterial in spores:
+		_check((mat.get_shader_parameter("tint") as Vector3).is_equal_approx(_rgb(bile)),
+			"Chorus tidal damage sheds bile-coloured tissue")
 	fx.pools["smk"].flush()
 	fx.pools["stk"].flush()
 	fx.spr_kinds.clear()

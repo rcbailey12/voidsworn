@@ -191,9 +191,20 @@ func _shield_flares(weapon: String, faction: String) -> void:
 	var power: Color = FLOOK.weapon(attacker)
 	var firing := Vector3(power.r, power.g, power.b).normalized()
 	var muzzle_ok := false
-	for row in _rows("smk" if thorn else "spr", 18, 15 if thorn else 13):
-		if _position(row).is_equal_approx(muzzle) and _tint(row).normalized().is_equal_approx(firing):
-			muzzle_ok = true
+	if thorn:   # issue 4197: the gland's glow is the baked muzzle heat now, not a drawn wet sprite
+		var began: float = fx.now
+		fx.now = float(result.fires[0]) - 0.1   # in the swell, before the thorn leaves
+		fx._run_later()
+		for n in fx.get_children():
+			if n is MeshInstance3D and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_heat" and bool(n.get_meta("pic_live", false)):
+				var glow: Vector3 = n.material_override.get_shader_parameter("weapon_tint")
+				if n.global_position.is_equal_approx(muzzle) and glow.normalized().is_equal_approx(firing):
+					muzzle_ok = true
+		fx.now = began
+	else:
+		for row in _rows("spr", 18, 13):
+			if _position(row).is_equal_approx(muzzle) and _tint(row).normalized().is_equal_approx(firing):
+				muzzle_ok = true
 	_check(muzzle_ok, tag + " keeps the firing colour at the muzzle")
 	if thorn:
 		fx.now += float(result.impacts[0]) + 0.001

@@ -276,13 +276,14 @@ func _check_fx_and_audio() -> void:
 					_collect_combat_assets(fx, fx.combat_assets)
 					_collect_wgas_tints(fx, wgas_samples)
 					if fac == "chorus" and fx.now < float(p["t0"]) - 0.02:
-						if fx.sprites.any(func(r): return int(r["kind"]) == 20):
+						if wgas_samples.any(func(s): return String(s["name"]).begins_with("fx_weapon_cool")):
 							saw_hatch_bio = true
-				_check(not fx.combat_assets.has("wpn_trail_exhaust_plume"),
-					"[%s] %s torpedo spawns 0 combustion wpn_trail_exhaust_plume bakes" % [mode_tag, fac])
+				# issue 4197: the authored wake, in the faction's own engine tint, replaced the bare ribbon and code-drawn puffs
+				_check(fx.combat_assets.has("wpn_trail_exhaust_plume"),
+					"[%s] %s torpedo burns the authored wpn_trail_exhaust_plume wake" % [mode_tag, fac])
 				_check(fx.spark_factions.is_empty(),
 					"[%s] %s torpedo hatch+ignition+flight emits 0 metal sparks (got %s)" % [mode_tag, fac, str(fx.spark_factions)])
-				_check(p.has("trail"), "[%s] %s torpedo runs its faction trail ribbon" % [mode_tag, fac])
+				_check(p.has("trail") == (mode_tag == "off"), "[%s] %s torpedo runs its ribbon only without the authored wake layer" % [mode_tag, fac])
 				if p.has("trail"):
 					var tr_mat := (p["trail"]["mi"] as MeshInstance3D).material_override as ShaderMaterial
 					var ts := float(tr_mat.get_shader_parameter("trail_style"))
@@ -297,9 +298,11 @@ func _check_fx_and_audio() -> void:
 						_check(is_equal_approx(ts, 0.0) and tr_eng.z > tr_eng.y and tr_eng.y > tr_eng.x,
 							"[%s] Directorate torpedo trail uses style 0 cool blue-white strip" % mode_tag)
 				if fac == "chorus":
-					var bio_puffs := fx.sprites.filter(func(r): return int(r["kind"]) == 20)
-					_check(saw_hatch_bio and bio_puffs.size() >= 3,
-						"[%s] Chorus torpedo emits organic spore puffs at hatch, ignition, and flight (count=%d)" % [mode_tag, bio_puffs.size()])
+					var bad_bile := wgas_samples.filter(func(s):
+						var t: Vector3 = s["tint"]
+						return not (t.y >= t.x and t.x >= t.z))
+					_check(saw_hatch_bio and wgas_samples.size() >= 3 and bad_bile.is_empty() and not fx.sprites.any(func(r): return int(r["kind"]) == 20),
+						"[%s] Chorus torpedo vents baked bile gas at hatch, ignition, and flight, no sprite puff (samples=%d, bad=%d)" % [mode_tag, wgas_samples.size(), bad_bile.size()])
 				elif fac == "eclipse":
 					var bad_violet := wgas_samples.filter(func(s):
 						var t: Vector3 = s["tint"]
@@ -356,7 +359,7 @@ func _check_fx_and_audio() -> void:
 				fx_low.step(1.0 / 60.0)
 				_collect_combat_assets(fx_low, fx_low.combat_assets)
 				_collect_wgas_tints(fx_low, low_wgas)
-			bio_before_ig = fx_low.sprites.filter(func(r): return int(r["kind"]) == 20).size()
+			bio_before_ig = low_wgas.filter(func(s): return String(s["name"]).begins_with("fx_weapon_cool")).size()
 			while fx_low.now < t0_low + 0.18:
 				fx_low.step(1.0 / 60.0)
 				_collect_combat_assets(fx_low, fx_low.combat_assets)
@@ -371,9 +374,11 @@ func _check_fx_and_audio() -> void:
 			_check(fx_low.spark_factions.is_empty(),
 				"[%s][low] %s torpedo emits 0 metal sparks (got %s)" % [mode_tag, fac, str(fx_low.spark_factions)])
 			if fac == "chorus":
-				var bio_after_ig: int = fx_low.sprites.filter(func(r): return int(r["kind"]) == 20).size()
-				_check(bio_before_ig >= 1 and bio_after_ig > bio_before_ig,
-					"[%s][low] Chorus torpedo emits hatch and ignition spore puffs (before=%d, after=%d)" % [mode_tag, bio_before_ig, bio_after_ig])
+				var bad_low := low_wgas.filter(func(s):
+					var t: Vector3 = s["tint"]
+					return not (t.y >= t.x and t.x >= t.z))
+				_check(bio_before_ig >= 1 and saw_low_ig_cool and bad_low.is_empty() and not fx_low.sprites.any(func(r): return int(r["kind"]) == 20),
+					"[%s][low] Chorus torpedo vents baked bile gas at hatch and ignition (before=%d, cool=%s, bad=%d)" % [mode_tag, bio_before_ig, str(saw_low_ig_cool), bad_low.size()])
 			elif fac == "eclipse":
 				var bad_lv := low_wgas.filter(func(s):
 					var t: Vector3 = s["tint"]

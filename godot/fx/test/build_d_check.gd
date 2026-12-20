@@ -49,12 +49,25 @@ func _count(key: String) -> int:
 	return fx.pools[key].emitted if fx.pools.has(key) else 0
 
 
+# Issue 4197: what is on screen from the baked atlases, by kind.
+func _baked() -> Dictionary:
+	var kinds := {}
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if not mi.visible:
+			continue
+		for row in [mi.get_meta("lw_kind", ""), mi.get_meta("combat_vfx_asset", ""), mi.get_meta("fx_picture_kind", ""),
+				str(mi.get_meta("pic_key", "")).trim_prefix("wgas|")]:
+			if not str(row).is_empty():
+				kinds[str(row)] = int(kinds.get(str(row), 0)) + 1
+	return kinds
+
+
 func _nova() -> void:
 	var source := _fixture("nova", "sunward", Vector3(-34.0, 0.0, 0.0))
 	var target := Vector3(34.0, 2.0, 0.0)
 	var signatures: Array = []
-	_check(fx.nova_look.is_empty(), "neither bench option is selected by default")
-	for style in ["", "ember_hammer", "crown_lance"]:
+	_check(fx.nova_look == SPECIAL.NOVA_DEFAULT and SPECIAL.NOVA_DEFAULT == "ember_hammer", "Ember Hammer is the live Nova (issue 4197)")
+	for style in SPECIAL.NOVA_STYLES:
 		fx.nova_look = style
 		fx.spr_kinds = {}
 		var t: float = fx.now
@@ -65,22 +78,24 @@ func _nova() -> void:
 		var at := fx.nova("nova", target, 0.60)
 		_check(is_equal_approx(at, t + (SPECIAL.NOVA_CHARGE + SPECIAL.NOVA_FLIGHT) * 0.60), style + " shares battle timing")
 		var warm = fx.spr_kinds.duplicate()
+		_step_to(t + SPECIAL.NOVA_CHARGE * 0.60 * 0.6)
+		var charge := _baked()
 		_step_to(at - 0.012)
-		_check(not fx.spr_kinds.has(26), style + " fire tail does not start before impact")
+		_check(not _baked().has("nova_core"), style + " core does not start before impact")
+		var seen := _baked()
 		_step_to(at + 0.015)
-		if style.is_empty():
-			_check(warm.has(SH.SPR_NOVA_LEGACY) and not warm.has(12) and not fx.spr_kinds.has(26), "legacy Nova remains the live look")
-			_check(SH.SPR_NOVA_LEGACY != SH.VENT_JET and SH.SPR_NOVA_LEGACY != SH.TICK_DROPLET and SH.SPR_NOVA_LEGACY != SH.TICK_EMBER and SH.SPR_NOVA_LEGACY != SH.ROCKET_SMOKE, "legacy Nova sprite kind is its own, not the hull vent jet (Artoo, PR 2222)")
-		else:
-			_check(warm.has(12) and warm.has(14 if style == "ember_hammer" else 17), style + " has charge and its own shell")
-			_check(_count("stk") > sticks and _count("smk") > smoke and _count("rng") > rings + 3 and fx.spr_kinds.has(26),
-				style + " has shell trail, shock fronts and late fire and smoke")
-			_check(fx.get_children().any(func(n: Node) -> bool:
-				return n.get_meta("pic_key", "") == "fb|cruiser|flash|nova" and (n as Node3D).visible),
-				style + " has a live baked hot core in its own pool")
-			if fx.pools.has("dst"):
-				_check(_count("dst") > lenses + 1, style + " lenses both the shell and the impact")
-			signatures.append([_count("rng") - rings, warm])
+		var landed := _baked()
+		_step_to(at + 0.05)   # the break hoop opens 0.02 s after the core
+		var hoop := _baked()
+		# issue 4197: the legacy ring, orb and flat circle are gone, and both looks are baked pieces only
+		_check(warm.is_empty() and fx.spr_kinds.is_empty() and _count("rng") == rings and _count("stk") == sticks and _count("smk") == smoke,
+			style + " draws no code-drawn ring, sprite, streak or smoke")
+		_check(charge.has("lw_muzzle_gather_lance") and charge.has("lw_muzzle_heat") and seen.has("wpn_trail_exhaust_plume")
+			and seen.has("lw_muzzle_core_lance" if style == "crown_lance" else "lw_muzzle_pop"), style + " has charge and its own shell")
+		_check(landed.has("nova_core") and hoop.has("lw_shield_break_ring"), style + " has a live baked hot core in its own pool and a baked break hoop")
+		if fx.pools.has("dst"):
+			_check(_count("dst") > lenses + 1, style + " lenses both the shell and the impact")
+		signatures.append([charge.has("lw_muzzle_ring"), seen.has("lw_muzzle_core_lance")])
 		_check(source.position == Vector3(-34.0, 0.0, 0.0), "Nova recoil never moves the board root")
 		_step_to(at + 1.7)
 	_check(signatures.size() == 2 and signatures[0] != signatures[1], "Nova options differ in more than title")
@@ -178,16 +193,20 @@ func _pulses_and_bay() -> void:
 		var shape: int = SPECIAL.RIFT_SHAPES.get(row.get("rift_shape"), -1)
 		_check(shape >= 0 and shape not in [FX.RingKind.DEATH_FRONT, SH.RING_HARMONIC] and not seen.has(shape), str(f) + " has its own named shape")
 		seen[shape] = true
+		# issue 4197: one compact baked hoop on the plating, in the faction's weapon colour, replaced the flat drawn waves
 		var ring := _count("rng")
+		var rider: Node3D = fx.ship(id)._dmg_root
 		fx.ability(id)
-		var written: PackedFloat32Array = fx.pools["rng"].pending
-		var start: int = written.size() - 2 * int(fx.pools["rng"].vpp) * 20
+		fx.step(0.05)
+		var hoops := rider.get_children().filter(func(n: Node) -> bool: return n.get_meta("lw_kind", "") == "lw_muzzle_ring" and n.visible)
 		var c: Color = row["weapon"]
-		_check(start >= 0 and int(written[start + 18]) == shape and Vector3(written[start + 12], written[start + 13], written[start + 14]).is_equal_approx(Vector3(c.r, c.g, c.b)),
-			str(f) + " pulse sends its actual profile to the ring pool")
-		_check(_count("rng") == ring + 2, str(f) + " ability has two directional wave layers")
+		_check(hoops.size() == 1 and (hoops[0].material_override.get_shader_parameter("weapon_tint") as Vector3).is_equal_approx(Vector3(c.r, c.g, c.b)),
+			str(f) + " pulse draws one baked hoop in its own colour")
 		fx.command(id)
-		_check(_count("rng") == ring + 5, str(f) + " command adds a third wave")
+		fx.step(0.05)
+		_check(rider.get_children().any(func(n: Node) -> bool: return n.get_meta("lw_kind", "") == "lw_shield_break_ring" and n.visible),
+			str(f) + " command opens the larger break hoop")
+		_check(_count("rng") == ring, str(f) + " ability and command draw no flat ring")
 		fx.step(0.02)
 
 	_fixture("bay", "chorus", Vector3.ZERO)
