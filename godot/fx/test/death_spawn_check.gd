@@ -12,8 +12,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #
 # The root of a baked vent picture is measured from the picture itself: the check reads the vent atlas and finds the
 # lowest visible gas row in frame 0 inside the crop the shader samples, then places that point along the picture's up
-# axis. It does not trust fx_death's VENT_ROOT_FRAC, so a picture changed without redoing that number (P3-16, issue 365)
-# shows up here. The spawn bookkeeping is checked separately (every picture must be recorded), so a record that names a
+# axis from where the shader puts the picture's centre (root_shift). It does not trust fx_death's VENT_ROOT_FRAC, so a
+# picture changed without redoing that number (P3-16, issue 365) shows up here. The spawn bookkeeping is checked separately (every picture must be recorded), so a record that names a
 # good point while the picture floats still fails.
 
 const FX := preload("res://fx/fx.gd")
@@ -157,7 +157,8 @@ func _picture_root(node: Node3D) -> Vector3:
 		if up is Vector3 and extent != null:
 			if root_frac < 0.0:
 				root_frac = _measure_root(m as ShaderMaterial)
-			return node.global_position + (up as Vector3) * float(extent) * root_frac
+			var slide = (m as ShaderMaterial).get_shader_parameter("root_shift")   # the shader lifts the centre by this share
+			return node.global_position + (up as Vector3) * float(extent) * (root_frac + (float(slide) if slide is float else 0.0))
 	return node.global_position
 
 

@@ -1936,6 +1936,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("plasma", 1.0 if kind == "flash" else 0.0)
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
+	m.set_shader_parameter("root_shift", card_shift(kind))
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
 		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
 	return m
@@ -1969,7 +1970,6 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 			power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 			duration = maxf(life, 1.2 if fx.flash_lift else 0.4)
 		var eff_size: float = size * fx.unit
-		var pos := p + (axis * eff_size * 0.42 if kind == "vent" else Vector3.ZERO)
 		var directional := 1.0 if kind == "vent" else 0.0
 		var aspect_ok := aspect >= 1.0 if directional >= 1.0 else is_equal_approx(aspect, 1.0)
 		var look_ok := kind != "vent" or String(fx.vent_look) != "today"
@@ -1978,13 +1978,13 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 			var calm_i := SOFT_FLASH_POWER if is_flash else 0.0
 			var batch = _burst_batch(fx, kind, calm_i, soft_flash)
 			if batch != null:
-				batch.emit(pos, T, duration, eff_size, px, power, directional, axis, velocity, col, opacity, seed * TAU, aspect)
+				batch.emit(p, T, duration, eff_size, px, power, directional, axis, velocity, col, opacity, seed * TAU, aspect)
 				return
 		var node: MeshInstance3D = fx.picture("wburst|" + kind, func() -> ShaderMaterial: return _weapon_burst_material(fx, kind), "fx_weapon_" + kind)
 		node.set_meta("fx_picture_kind", kind)
 		node.extra_cull_margin = eff_size * 3.0 + velocity.length() * duration
-		node.global_position = pos
-		node.set_meta("gas_root", node.global_position)
+		node.global_position = p
+		node.set_meta("gas_root", p)
 		# Dedicated wburst pool already binds _weapon_shader(fx), avoiding per-burst shader swaps.
 		var mat := node.material_override as ShaderMaterial
 		mat.set_shader_parameter("born", T)
@@ -2001,6 +2001,7 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 		mat.set_shader_parameter("vent_cone", 0.0 if String(fx.vent_look) == "today" else 1.0)
 		mat.set_shader_parameter("spin", seed * TAU)
 		mat.set_shader_parameter("min_pixels", px)
+		mat.set_shader_parameter("root_shift", card_shift(kind))
 		var gen := int(node.get_meta("pic_gen")) if node.has_meta("pic_gen") else 0
 		fx.later_soft(fx.now + duration + 0.1, fx.free_picture.bind(weakref(node), gen))
 	)
@@ -2019,6 +2020,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 		var r: ShaderMaterial = DEATH.route_material(fx, code, rel)
 		r.set_shader_parameter("plasma", 1.0)
 		r.set_shader_parameter("hot", 1.0)
+		r.set_shader_parameter("root_shift", card_shift(kind))
 		return r
 	var m: ShaderMaterial = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
@@ -2030,36 +2032,29 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 	fx.dstate["weapon_atlases"] = textures
 	m.set_shader_parameter("plasma", 1.0)
 	m.set_shader_parameter("hot", 1.0)
+	m.set_shader_parameter("root_shift", card_shift(kind))
 	return m
 
 
-# Where a baked card's tile centre sits past the point it was asked for, as a share of its size along its axis (issue
-# 4183). One rule for every drawing path (_weapon_gas, layers/book.gd, layers/shield.gd, fx_death_beats.gd):
-#   CARD_ROOT   a contact spray (lw_impact_*, the fracture star included) is baked with its root at (0, -0.55) of the 4
-#               unit tile (tools/blender impact.py ORIGIN), so lifting the centre by this share of the quad AS DRAWN seats
-#               the root on the hit. `grow` is how much wider than its size the path's shader draws the quad: GAS_GROW for
-#               _weapon_shader (its pictures, its batch, the attached and the riding cards), 1 for the additive shield
-#               shader (layers/shield.gd EMISSIVE_GROW), which takes that growth back out.
-#   none        a tile-centred bake (shield arc trees, the wound glow, the plain impact burst) sits on the hit itself.
-#   CARD_PUSH   a muzzle jet or a round's wake keeps the old push down the bore; layers/muzzle.gd and trail.gd allow for it.
-const CARD_PUSH := 0.42
+# Where a baked card's tile centre sits above its origin, as a share of the quad as drawn (issue 4183). Every path puts the
+# picture's origin on the point it was asked for and hands this to the shader (root_shift in SH.DEATH_FLIPBOOK), which
+# slides the card up its own drawn axis after every size step, so the root holds its pixel at any angle and zoom:
+#   CARD_ROOT    a contact spray (lw_impact_*, the fracture star included) is baked with its root at (0, -0.55) of the 4
+#                unit tile (tools/blender impact.py ORIGIN).
+#   EMBER_ROOT   the muzzle embers start at (0, -0.62) of theirs (muzzle.py).
+#   CARD_PUSH    the muzzle jet and the burst vent cone sit 0.42 of their size down the bore; that quad is drawn 1.45 wide.
+#   none         everything baked about its middle: shield arcs, the wound glow, hoops, coils, the charge, the star's wake.
 const CARD_ROOT := 0.55 / 4.0
-const GAS_GROW := 1.45       # the last factor of `float size` in _weapon_shader
+const EMBER_ROOT := 0.62 / 4.0
+const CARD_PUSH := 0.42 / 1.45
 
 
-static func card_rooted(kind: String) -> bool:
-	return kind.begins_with("lw_impact_") and kind != "lw_impact_wound"
-
-
-static func card_shift(kind: String, directional: float, grow := GAS_GROW) -> float:
-	if directional <= 0.0 or kind == "impact" or kind == "lw_impact_wound" or kind.begins_with("lw_shield_"):
-		return 0.0
-	return (CARD_ROOT * grow if card_rooted(kind) else CARD_PUSH) * directional
-
-
-# The point of a card placed at `centre` that should touch the ship: a spray's baked root, else the tile's own centre.
-static func card_seat(kind: String, centre: Vector3, axis: Vector3, size: float, directional: float, grow := GAS_GROW) -> Vector3:
-	return centre - axis * size * CARD_ROOT * grow * directional if directional > 0.0 and card_rooted(kind) else centre
+static func card_shift(kind: String) -> float:
+	if kind == "muzzle" or kind == "vent":
+		return CARD_PUSH
+	if kind == "lw_muzzle_embers_macro":
+		return EMBER_ROOT
+	return CARD_ROOT if kind.begins_with("lw_impact_") and kind != "lw_impact_wound" else 0.0
 
 
 # One baked weapon gas flipbook, drawn as a hot core (plasma path) with the full 16-frame life, weapon-tinted, oriented
@@ -2078,9 +2073,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 	# as MultiMesh instances (fx_flipbook_batch.gd) while preserving single-volley test inspection and routed bakes.
 	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
 	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and (director.batch_gas(p) or batch_fg)
-	var centre := p + axis * size * card_shift(kind, directional)
-	fx.record_spawn(src, card_seat(kind, centre, axis, size, directional), true)   # what is drawn, not what was asked for
-	var axial := 0.0 if beam.is_empty() else (centre - Vector3(beam["from"])).dot(axis)
+	fx.record_spawn(src, p, true)
+	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis)
 	# issue 4171: a flash piece lands on its frame; plain gas can wait for a quiet one
 	var queue: Callable = fx.later if flash >= 0.0 else fx.later_soft
 	queue.call(T, func l_wgas() -> void:
@@ -2088,7 +2082,7 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 			return
 		var batch = _flip_batch(fx, kind) if batched else null
 		if batch != null:
-			batch.emit(centre, T, life, size * fx.unit, px, strength, directional, axis,
+			batch.emit(p, T, life, size * fx.unit, px, strength, directional, axis,
 				velocity, col, opacity, seed * TAU)
 			return
 		var mi: MeshInstance3D = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return _weapon_gas_material(fx, kind), "fx_weapon_" + kind)
@@ -2110,7 +2104,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		m.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER if flash >= 0.0 else 0.0)
 		# a softened flash piece fades its coverage too, not only its colour (Codex on PR 2461, RULEBOOK 6.2)
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
-		mi.global_position = centre
+		m.set_shader_parameter("root_shift", card_shift(kind))
+		mi.global_position = p
 		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if not beam.is_empty():
 			beam["pictures"].append({"mi": mi, "gen": gen, "offset": axial, "tip_lift": tip_lift, "end": T + life})

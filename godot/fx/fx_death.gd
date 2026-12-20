@@ -162,7 +162,7 @@ const REACTOR_FLASH_SCALE := 0.42   # R466: keep the capital's hot card small
 # whose root is on the plating has its centre 0.40 of its height along the surface normal from that plating. The old
 # fixed share of the ship's length (0.42 of 0.85 L) offset the picture centre, and the gas root was another 0.40 of the
 # picture height further out, so the gas floated off the hull. P3-16 (issue 365) rebakes these pictures and must redo
-# this number.
+# this number. The shader slides the picture by it (root_shift, issue 4183), so the picture's origin is the root itself.
 const VENT_ROOT_FRAC := 0.40
 
 const SLAG := """
@@ -586,12 +586,9 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	m.set_shader_parameter("tear_normal", up)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("min_pixels", 70.0 if kind == "flash" else 0.0)
-	if root_on_surface and kind == "vent":
-		mi.global_position = p + n * size * VENT_ROOT_FRAC
-		mi.set_meta("gas_root", p)
-	else:
-		mi.global_position = p + (n * size * 0.42 if kind == "vent" else Vector3.ZERO)
-		mi.set_meta("gas_root", mi.global_position)
+	m.set_shader_parameter("root_shift", (-VENT_ROOT_FRAC if root_on_surface else 0.42) if kind == "vent" else 0.0)
+	mi.global_position = p
+	mi.set_meta("gas_root", p)
 	fx.later(fx.now + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	# Every picture the death spawns is entered in the stray puff guard. The root is the point the gas leaves, not the
 	# picture centre, so a floating picture cannot pass just because its frame happens to be near the hull.

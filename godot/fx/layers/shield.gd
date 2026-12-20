@@ -37,7 +37,6 @@ const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_ga
 # width (Codex on PR 2461; weapon_layer_atlas_check holds these to the atlases). The drawn quad is
 # 1.45 times its size (fx_weapons._weapon_shader), so at the pixel floor the lit tree is lit * 1.45 of the floor.
 const QUAD_GROW := 1.45
-const EMISSIVE_GROW := 1.0   # emissive_shader_code draws the quad at its own size (issue 4183: fx_weapons.card_shift)
 # the baked tree's farthest tip sits at this share of the drawn quad's size (shield.py: 1.75 of the 2.0 half tile, and
 # the weapon gas quad is 1.45 times its size)
 const TREE_SHARE := 0.63
@@ -151,8 +150,7 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		return BOOK.draw(fx, kind, p, axis, T, size, life, col, strength, velocity, opacity, directional, px, src, flash)
 	var seed: float = fx.rng.randf()
 	var sframe: Dictionary = COMBAT_VFX.shield_surface_frame(src, p, axis) if surface_conformal else {}
-	var centre: Vector3 = p + axis * size * FXW.card_shift(kind, directional, EMISSIVE_GROW)
-	fx.record_spawn(src, FXW.card_seat(kind, centre, axis, size, directional, EMISSIVE_GROW), true)
+	fx.record_spawn(src, p, true)
 	fx.later(T, func l_sgas() -> void:
 		var mi: MeshInstance3D = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return _emissive_material(fx, kind), "fx_weapon_" + kind)
 		mi.extra_cull_margin = size * 3.0 + velocity.length() * life
@@ -167,6 +165,7 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 		m.set_shader_parameter("plasma", 1.0)
 		m.set_shader_parameter("hot", 1.0)
 		m.set_shader_parameter("directional", 0.0 if surface_conformal else directional)
+		m.set_shader_parameter("root_shift", FXW.card_shift(kind))   # this pool clears it on every return
 		m.set_shader_parameter("tear_normal", axis)
 		m.set_shader_parameter("velocity", velocity)
 		m.set_shader_parameter("min_pixels", px)
@@ -198,7 +197,7 @@ static func draw_emissive(fx, kind: String, p: Vector3, axis: Vector3, T: float,
 			mi.set_meta("shield_surface_pos", live_frame["pos"])
 			COMBAT_VFX.register_surface_follower(fx, mi, src, live_frame, T + life + 0.1)
 		else:
-			mi.global_position = centre
+			mi.global_position = p
 		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	)
 	return true

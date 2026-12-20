@@ -134,8 +134,8 @@ static func burn(fx, n: int) -> void:
 
 
 # One authored piece (see the block at the top). `p` is the anchor: for a spray (directional 1) the baked root is put on
-# it (fx_weapons.card_shift seats it, for the quad the path's shader draws), for a centred piece the card's centre. `size` is in world units. `src` is the ship for a piece on its
-# plating and null for one between drifting pieces (it books no spawn against the old hull). `parent`, a wreck piece, makes
+# it (fx_weapons.card_shift), for a centred piece the card's centre. `size` is in world units. `src` is the ship for a
+# piece on its plating and null for one between drifting pieces (it books no spawn against the old hull). `parent`, a wreck piece, makes
 # the card ride that piece (its root and axis kept in the piece's frame every frame) instead of flying on `vel`. The draw
 # runs on a private seed and puts the shared stream back, so pieces never move the death's other rolls. Returns true
 # when a piece was queued.
@@ -179,9 +179,7 @@ static func _ride(fx, nd: Node3D, kind: String, p: Vector3, ax: Vector3, at: flo
 		return BOOK.draw(fx, kind, p, ax, at, size_u, life, col, strength, Vector3.ZERO, 1.0, directional, 2.0, src)
 	var seed: float = fx.rng.randf()
 	var FXW = load("res://fx/fx_weapons.gd")
-	var grow: float = 1.0 if arc else FXW.GAS_GROW   # the arc cards take the additive shield shader
-	var card: Vector3 = p + ax * size_u * float(FXW.card_shift(kind, directional, grow))
-	var lp: Vector3 = nd.to_local(card)
+	var lp: Vector3 = nd.to_local(p)
 	var la: Vector3 = nd.global_basis.inverse() * ax
 	var ref := weakref(nd)
 	fx.later(at, func l_ride() -> void:
@@ -205,6 +203,7 @@ static func _ride(fx, nd: Node3D, kind: String, p: Vector3, ax: Vector3, at: flo
 		m.set_shader_parameter("plasma", 1.0)
 		m.set_shader_parameter("hot", 1.0)
 		m.set_shader_parameter("directional", directional)
+		m.set_shader_parameter("root_shift", FXW.card_shift(kind))
 		m.set_shader_parameter("tear_normal", axis_now)
 		m.set_shader_parameter("velocity", Vector3.ZERO)
 		m.set_shader_parameter("min_pixels", 2.0)
@@ -222,7 +221,7 @@ static func _ride(fx, nd: Node3D, kind: String, p: Vector3, ax: Vector3, at: flo
 		mi.set_meta("death_ride", host.get_instance_id())
 		MERIDIAN.follow(fx, mi, host, mi.global_position, axis_now)
 		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen")))))
-	if src != null: fx.record_spawn(src, FXW.card_seat(kind, card, ax, size_u, directional, grow), true)
+	if src != null: fx.record_spawn(src, p, true)
 	return true
 
 

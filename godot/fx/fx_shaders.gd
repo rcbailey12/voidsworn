@@ -115,6 +115,9 @@ uniform vec4 atlas_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float min_pixels = 0.0;
 uniform float size_divisor = 1.0;
 uniform float read_pixels = 0.0;
+// Issue 4183: how far the tile's centre sits above the picture's origin, as a share of the quad AS DRAWN, up its own
+// drawn axis (directional pictures only). The origin is then the point the gas leaves, whatever the view or pixel floor.
+uniform float root_shift = 0.0;
 uniform float soft_flash = 0.0;
 // Opt-in for a flash or its body. A setting change can dim an existing picture without restarting its clock.
 uniform float calm_intensity = 0.0;
@@ -158,6 +161,18 @@ void vertex() {
 	vec2 local = vec2(VERTEX.x, VERTEX.y) * pic_shape;
 	local = vec2(local.x * cos(pic_spin) - local.y * sin(pic_spin), local.x * sin(pic_spin) + local.y * cos(pic_spin));
 	vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;
+	float root_slide = root_shift * directional * size;
+	offset += up * root_slide;
+	// A picture leaning at the camera stands off the plating by the same slide, taken along the line of sight: it keeps
+	// clear of the soft edge below and its root stays on the same pixel.
+	float root_lift = max(root_slide * (VIEW_MATRIX * vec4(tear_normal, 0.0)).z, 0.0);
+	if (PROJECTION_MATRIX[3][3] > 0.5) {
+		view_c.z += root_lift;
+	} else {
+		root_lift = min(root_lift, max(-view_c.z, 0.0) * 0.5);
+		view_c *= 1.0 - root_lift / max(-view_c.z, 0.01);
+	}
+	particle_depth -= root_lift;
 	POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
 }
 void fragment() {

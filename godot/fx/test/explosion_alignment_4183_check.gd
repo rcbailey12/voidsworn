@@ -1,7 +1,8 @@
 extends SceneTree
 
 # Issue 4183 (Refs 3978, 3065, 4122): blasts, hits and shield breaks go off on the ship they belong to.
-#   cards      a baked card's own root lands on the contact on every drawing path, and the spawn log says where it is drawn
+#   cards      a baked card's own root is drawn on the contact's own pixel on every drawing path, from every angle and at
+#              every pixel floor (the live vertex shader, run by vertex_probe.gd), and the spawn log says the same point
 #   wrecks     core blasts, Meridian arcs, wreck pops and late smoke ride the piece they go off on
 #   rounds     shells, bolts, bombs and fighter fire land on the target's live contact however it moves in flight
 #   hits       the gun hit fireball and flash sit on the hull's damage root, close to the plating
@@ -21,14 +22,19 @@ const SHIELD := preload("res://fx/layers/shield.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const RELIEF := preload("res://render/test/trim_relief_probe.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
+const VERTEX := preload("res://fx/test/vertex_probe.gd")
 const DT := 1.0 / 60.0
 
-# Where each bake's root sits in its 4 unit tile, as a share of the DRAWN card up its axis (_grow: some shaders draw the quad
-# wider than its size), measured from frame 0 (impact.py
-# ORIGIN is (0, -0.55); the shield trees and the plain impact burst are drawn about the middle). Held here, not read from
-# fx_weapons, so a wrong rule there fails.
-const BAKED_ROOT := {"impact": 0.0, "lw_shield_arc_gauss": 0.0, "lw_shield_arc_shell": 0.0,
-	"lw_impact_fracture_star": -0.1375, "lw_impact_threads_torp": -0.1375, "lw_impact_embers": -0.1375}
+# Where each bake's root sits, as a share of the DRAWN card up its axis, measured from its atlas (impact.py ORIGIN is
+# (0, -0.55) of a 4 unit tile and muzzle.py starts its embers at -0.62; the shield trees, the hoops and the plain impact
+# burst are baked about the middle). The muzzle jet and the vent cone have no single root: theirs is the seat the look was
+# tuned at, 0.42 of a size drawn 1.45 wide, and the death vent's is the crop edge its gas leaves (0.40). Held here, not
+# read from the game, so a wrong rule there fails.
+const BAKED_ROOT := {"impact": 0.0, "lw_shield_arc_gauss": 0.0, "lw_shield_arc_shell": 0.0, "lw_muzzle_ring": 0.0,
+	"lw_muzzle_coil_gauss": 0.0, "lw_impact_fracture_star": -0.1375, "lw_impact_threads_torp": -0.1375,
+	"lw_impact_embers": -0.1375, "lw_muzzle_embers_macro": -0.155, "muzzle": -0.42 / 1.45}
+const SCREEN := Vector2(1280, 720)   # with an ortho view 26 high, as Astra measured the drift
+const PIXEL := 0.5
 
 
 class SpyFX extends FX:
@@ -161,22 +167,63 @@ func _off(ship, world_point: Vector3) -> float:
 
 # ---------------------------------------------------------------- 1: cards
 
-# How much wider than `extent` this card's own shader draws its quad, read from the code the GPU gets.
-func _grow(mat: ShaderMaterial) -> float:
-	var head := "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX))"
-	var code := mat.shader.code
-	var at := code.find(head)
-	if at < 0 or code.find(head, at + 1) >= 0:
-		return NAN
-	var rest := code.substr(at + head.length(), code.find(";", at) - at - head.length()).strip_edges()
-	if rest.is_empty(): return 1.0
-	return rest.trim_prefix("*").strip_edges().to_float() if rest.begins_with("*") else NAN
+# One look at a point: from `out` (the direction to the camera), square on it, in the ortho or the battle lens.
+func _view(at: Vector3, out: Vector3, ortho: bool) -> Dictionary:
+	var up := Vector3.UP if absf(out.y) < 0.9 else Vector3.RIGHT
+	var eye := Transform3D(Basis.looking_at(-out, up), at + out * 60.0 + up.cross(out).normalized() * 4.0)   # a little off centre
+	return {"VIEW_MATRIX": Projection(eye.affine_inverse()), "PROJECTION_MATRIX":
+		Projection.create_orthogonal_aspect(26.0, SCREEN.aspect(), 0.1, 400.0) if ortho
+		else Projection.create_perspective(24.0, SCREEN.aspect(), 0.1, 400.0)}
 
 
-# The world point the baked root of this card is drawn on.
-func _root_of(mi: MeshInstance3D, kind: String, axis: Vector3) -> Vector3:
-	var m := mi.material_override as ShaderMaterial
-	return mi.global_position + axis * float(m.get_shader_parameter("extent")) * _grow(m) * float(BAKED_ROOT[kind])
+func _pixel(clip: Vector4) -> Vector2:
+	return Vector2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * SCREEN
+
+
+# The drawn cards as the GPU gets them: the material, and what each instance hands the vertex shader.
+func _drawn(fx: FX, kind: String, batch_key: String) -> Array:
+	var out: Array = []
+	for mi: MeshInstance3D in _pictures(world, "_" + kind):
+		out.append([mi.material_override, {"MODEL_MATRIX": Projection(mi.global_transform)}])
+	var batch = fx.flip_batches.get(batch_key)
+	for i in (batch.slots.count if batch != null and batch.ok else 0):
+		var row: PackedFloat32Array = batch.slots.rows.slice(i * 20, i * 20 + 20)
+		out.append([batch.node.material_override, {"COLOR": Vector4(row[12], row[13], row[14], row[15]),
+			"INSTANCE_CUSTOM": Vector4(row[16], row[17], row[18], row[19]), "MODEL_MATRIX": Projection(Transform3D(
+			Vector3(row[0], row[4], row[8]), Vector3(row[1], row[5], row[9]), Vector3(row[2], row[6], row[10]), Vector3(row[3], row[7], row[11])))}])
+	return out
+
+
+# How far, in pixels, this card's baked root is drawn from the pixel `at` is on, by view. `lean` is the way the card points.
+func _misses(fx: FX, card: Array, root_y: float, at: Vector3, lean: Vector3) -> Dictionary:
+	var side := lean.cross(Vector3.UP if absf(lean.y) < 0.9 else Vector3.RIGHT).normalized()
+	var views := {"parallel": side, "angled": (side + lean).normalized(), "facing": lean, "near facing": (lean + side * 0.12).normalized(),
+		"away": (side - lean).normalized()}
+	var base := (card[0] as ShaderMaterial).duplicate() as ShaderMaterial
+	var out := {"parallel": 0.0, "angled": 0.0, "facing": 0.0, "floor": 0.0, "clear": INF}
+	for floor_name in ["", "min_pixels", "read_pixels"]:
+		var mat := base
+		var inputs: Dictionary = card[1].duplicate()
+		if floor_name == "min_pixels" and inputs.has("INSTANCE_CUSTOM"): inputs["INSTANCE_CUSTOM"].w = 400.0
+		elif floor_name != "":
+			mat = base.duplicate()
+			mat.set_shader_parameter(floor_name, 400.0)
+		for name: String in views:
+			for ortho in [true, false]:
+				var view := _view(at, views[name], ortho)
+				var probe: RefCounted = VERTEX.new(mat, {"scene_t": fx.now, "fx_px": 1.0, "fx_calm": 0.0, "fx_gain": 1.0})
+				inputs.merge(view, true)
+				inputs["VERTEX"] = Vector3(0, root_y, 0)
+				var got: Dictionary = probe.run(inputs)
+				var seen: Vector4 = view["VIEW_MATRIX"] * Vector4(at.x, at.y, at.z, 1.0)
+				var miss := INF
+				if probe.trouble.is_empty(): miss = _pixel(got["POSITION"]).distance_to(_pixel(view["PROJECTION_MATRIX"] * seen))
+				else: print("  vertex probe: " + probe.trouble)
+				var column := "floor" if floor_name != "" else ("angled" if name == "away" else name.trim_prefix("near "))
+				out[column] = maxf(out[column], miss)
+				if name == "facing" and probe.trouble.is_empty() and root_y != 0.0:
+					out["clear"] = minf(out["clear"], (-seen.z - float(got["particle_depth"])) / float(got["size"]) / absf(root_y))
+	return out
 
 
 func _cards() -> void:
@@ -187,55 +234,60 @@ func _cards() -> void:
 	var ship = _ship(fx, "S", "sunward", Vector3.ZERO)
 	var host := Node3D.new()
 	world.add_child(host)
+	var rows: Array = []
 	for kind: String in BAKED_ROOT:
-		for path in ["gas", "batch", "book", "emissive", "attached", "ride"]:
-			if path not in ["gas", "batch"] and not BOOK.has(kind):
-				continue
+		for path in ["gas", "batch", "book", "emissive", "attached", "ride"]: rows.append([kind, path, BAKED_ROOT[kind]])
+	for path in ["burst", "burst batch"]: rows.append(["vent", path, BAKED_ROOT["muzzle"]])
+	rows.append(["vent", "death vent", 0.40])   # drawn upside down: its gas leaves the top edge
+	var worst := {}
+	for row in rows:
+		var kind: String = row[0]
+		var path: String = row[1]
+		if kind.begins_with("lw_") and not BOOK.has(kind) or path in ["book", "emissive", "attached", "ride"] and not BOOK.has(kind):
+			continue
+		# a picture's settings may be cleared between uses, so the second draw out of the pool is the one measured
+		for pass_i in 2:
 			fx.spawns.clear()
+			if path.ends_with("batch"):   # a crowded salvo draws the same card as one instance of a batch
+				fx.director.pair = ["a", "b"]
+				fx.director._volleys = [{}, {}, {}, {}]
 			match path:
-				"gas": WEAP._weapon_gas(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, 1.0)
-				"batch":
-					# a crowded salvo draws the same card as one instance of a batch
-					fx.director.pair = ["a", "b"]
-					fx.director._volleys = [{}, {}, {}, {}]
-					WEAP._weapon_gas(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, 1.0)
-					fx.director.pair = []
-					fx.director._volleys = []
+				"gas", "batch": WEAP._weapon_gas(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, 1.0)
+				"burst", "burst batch": WEAP._burst(fx, at, axis, fx.now, size, kind, 0.5, Color.WHITE, 1.0)
+				"death vent": DEATH.flipbook(fx, at, axis, size, "vent", 0.5, Vector3.ZERO, 1.0, "small", ship, true)
 				"ride": BEATS.piece(fx, ship, "check", kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0, {}, host)
 				"book": BOOK.draw(fx, kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
 				"emissive": SHIELD.draw_emissive(fx, kind, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
 				"attached": BOOK.draw_attached(fx, kind, ship, at, axis, fx.now, size, 0.5, Color.WHITE, 1.0)
+			fx.director.pair = []
+			fx.director._volleys = []
 			fx.step(DT)
-			var cards := _pictures(world, "fx_weapon_" + kind)
-			var off := INF
-			if path == "batch":
-				var batch = fx.flip_batches.get(kind)
-				if cards.is_empty() and batch != null and batch.ok and batch.slots.count == 1:
-					var row: PackedFloat32Array = batch.slots.rows
-					off = (Vector3(row[3], row[7], row[11]) + axis * row[18] * _grow(batch.node.material_override) * float(BAKED_ROOT[kind])).distance_to(at)
-			elif cards.size() == 1:
-				off = _root_of(cards[0], kind, axis).distance_to(at)
-			var logged: float = (fx.spawns[0] as Vector3).distance_to(at) if fx.spawns.size() == 1 else INF
-			_check(off < 0.02 and logged < 0.02, "%s by %s: its root is on the contact (%.3f off, %.3f logged)" % [kind, path, off, logged])
-			for i in 60:
-				fx.step(DT)   # the card goes home before the next one
-	# the death beats seat the same cards themselves, so the shared rule must not move them a second time
-	BEATS.piece(fx, null, "check", "lw_impact_threads_torp", at, axis, fx.now, size, 0.5, Color.WHITE, 1.0, Vector3.ZERO, 1.0)
-	fx.step(DT)
-	var seen := _pictures(world, "fx_weapon_lw_impact_threads_torp")
-	var off := INF
-	if seen.size() == 1:
-		off = _root_of(seen[0], "lw_impact_threads_torp", axis).distance_to(at)
-	_check(off < 0.02, "a death beat's thread spray is seated once, not twice (%.3f)" % off)
+			if pass_i == 0:
+				for i in 60: fx.step(DT)
+		var cards := _drawn(fx, kind, "wburst|vent" if path == "burst batch" else kind)
+		var batched: bool = cards.size() == 1 and (cards[0][1] as Dictionary).has("INSTANCE_CUSTOM")
+		var m := {"parallel": INF, "angled": INF, "facing": INF, "floor": INF, "clear": 0.0}
+		if cards.size() == 1 and batched == path.ends_with("batch"): m = _misses(fx, cards[0], row[2], at, axis)
+		var logged: float = (fx.spawns[0] as Vector3).distance_to(at) if fx.spawns.size() == 1 else (0.0 if kind == "vent" and path != "death vent" else INF)
+		var off: float = maxf(maxf(m["parallel"], m["angled"]), maxf(m["facing"], m["floor"]))
+		_check(off < PIXEL and logged < 0.02, "%s by %s: root drawn %.3f px off side on, %.3f angled, %.3f facing, %.3f on a pixel floor (%.3f logged)" % [
+			kind, path, m["parallel"], m["angled"], m["facing"], m["floor"], logged])
+		if row[2] != 0.0:
+			_check(m["clear"] > 0.99 and m["clear"] < 1.01, "%s by %s: facing the camera it stands its root's length off the plating (%.2f)" % [kind, path, m["clear"]])
+		for key in ["parallel", "angled", "facing", "floor"]: worst[key] = maxf(worst.get(key, 0.0), m[key])
+		for i in 60:
+			fx.step(DT)   # the card goes home before the next one
+	print("worst root miss at %dx%d, view 26 high and the battle lens: side on %.4f px, angled %.4f px, facing %.4f px, pixel floor %.4f px" % [
+		SCREEN.x, SCREEN.y, worst["parallel"], worst["angled"], worst["facing"], worst["floor"]])
 	# an area blast with nothing in reach goes off on its centre
 	fx.spawns.clear()
 	WEAP.aoe_blast(fx, at, [], "e_spread", "glasswrights")
 	for i in 10:
 		fx.step(DT)
-	var worst := 0.0
+	var spread := 0.0
 	for p: Vector3 in fx.spawns:
-		worst = maxf(worst, p.distance_to(at))
-	_check(not fx.spawns.is_empty() and worst < 0.05, "an area blast's own cards start on its centre (%.3f)" % worst)
+		spread = maxf(spread, p.distance_to(at))
+	_check(not fx.spawns.is_empty() and spread < 0.05, "an area blast's own cards start on its centre (%.3f)" % spread)
 	_drop(fx)
 	host.free()
 
