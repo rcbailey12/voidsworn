@@ -18,7 +18,7 @@ extends RefCounted
 # Comfort (RULEBOOK 6.2, checked by fx/test/idle_motion_check.gd and idle_layers_2048_check.gd): every lamp sits under the
 # flash counter's brightness line, none lasts under MIN_LIFE, one ship starts at most MAX_STARTS_PER_S a second, and the
 # whole thing spends no counted flash. Reduce flashing makes the lamps longer, dimmer and slower; Reduce motion stops the
-# sway and keeps only the Directorate's mast lamp of its chase, steady.
+# sway and keeps only the Directorate's mast lamp.
 # Colours come from fx/faction_looks.json (fac["damage_glow"], Hegemony fac["weapon"]), the one faction colour file.
 
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -61,12 +61,12 @@ const LAMP_COUNT := {"small": 2, "cruiser": 3, "capital": 4}   # by HT.fx_band: 
 # Running lights. lights: where the lamps sit by how many the class carries, in blink order (bow, stern, mast, port, stbd,
 # port_fore, port_aft, stbd_fore, stbd_aft; port is -z, starboard +z in the hull frame). life and period in seconds. i:
 # brightness. order: "seq" spaces the lamps evenly through the period in the listed order (a chase), "pairs" lights the list
-# two by two together, "scatter" hashes each lamp's start and length (an uneven, rough flicker). still_first: Reduce motion
-# keeps only the first lamp. Eclipse hulls carry no lamps (LAMPLESS); its row only drives the shader bench's stand-ins.
+# two by two together, "scatter" hashes each lamp's start and length (an uneven, rough flicker). still: the one lamp
+# Reduce motion keeps. Eclipse hulls carry no lamps (LAMPLESS); its row only drives the shader bench's stand-ins.
 const MOTIONS := {
-	"meridian": {"name": "lamp_chase", "label": "steel-blue hull lamp chase", "lights": {2: ["mast", "stern"],
-		3: ["mast", "port", "stbd"], 4: ["mast", "port", "stern", "stbd"]},
-		"life": 0.6, "period": 3.2, "i": 3.0, "order": "seq", "still_first": true},
+	"meridian": {"name": "lamp_breath", "label": "even steel-blue lamp breath", "lights": {2: ["mast", "stern"],
+		3: ["port", "stbd", "mast"], 4: ["port", "stbd", "mast", "stern"]},
+		"life": 5.0, "period": 6.4, "i": 2.0, "order": "pairs", "still": "mast"},
 	"sunward": {"name": "furnace_beacons", "label": "slow furnace beacons", "lights": {2: ["bow", "stern"],
 		3: ["mast", "port", "stbd"], 4: ["bow", "port", "stbd", "stern"]},
 		"life": 1.8, "period": 4.2, "i": 2.6, "order": "seq"},
@@ -354,13 +354,13 @@ static func is_lamp_material(mat: Material, faction := "") -> bool:
 # hull length (run 6: one Glasswright stone split into two cells lit as bow and mast). A light takes a kit lamp on its own
 # side first, then a fallback fixture, then a seat on real hardware (LAMP_SEATS); a light still dark takes whatever fixture
 # is left. May be fewer than the class carries; empty means the ship has no lamps (nothing is drawn, nothing is faked on
-# bare armour). Reduce motion (still) keeps only the first lamp of the Directorate's chase, steady.
+# bare armour). Reduce motion (still) keeps only the Directorate's mast lamp.
 static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
 	if lamps.is_empty():
 		return []
 	var names := lights_of(m, lamp_count(h))
-	if still and m.get("still_first", false):
-		names = names.slice(0, 1)
+	if still and m.has("still"):
+		names = [m["still"]]
 	# where the lamps sit never changes on a fitted hull, and damage rebuilds the batch in battle, so each answer is kept
 	var key := hash([names, lamps, h.L, h.c]) if h != null else 0
 	if h != null and h.has_meta(SPOTS_META) and (h.get_meta(SPOTS_META) as Dictionary).has(key):
@@ -660,12 +660,13 @@ static func is_window_material(mat: Material) -> bool:
 
 
 # Split every window pane of a fitted hull. `scale_of` gives a mesh's drawn scale (world units per mesh unit). Returns the new
-# meshes, each a child of the mesh its panes sit on, for the view's own mesh list.
+# meshes, each a child of the mesh its panes sit on, for the view's own mesh list. A mesh that already carries its cells (a
+# second call, or a copy of a split hull) is left as it is.
 static func split_windows(meshes: Array, scale_of: Callable) -> Array:
 	var out: Array = []
 	for raw in meshes:
 		var mi := raw as MeshInstance3D
-		if mi == null or not (mi.mesh is ArrayMesh) or mi.has_meta(WINDOW_META):
+		if mi == null or not (mi.mesh is ArrayMesh) or mi.has_meta(WINDOW_META) or _has_cells(mi):
 			continue
 		var panes := PackedInt32Array()
 		for si in mi.mesh.get_surface_count():
@@ -697,6 +698,13 @@ static func split_windows(meshes: Array, scale_of: Callable) -> Array:
 		mi.add_child(node)
 		out.append(node)
 	return out
+
+
+static func _has_cells(mi: MeshInstance3D) -> bool:
+	for child in mi.get_children():
+		if child.has_meta(WINDOW_META) and not child.is_queued_for_deletion():
+			return true
+	return false
 
 
 # [lit, dim, dark] copies of a pane's material: only its emission strength differs, so all three share its shader.

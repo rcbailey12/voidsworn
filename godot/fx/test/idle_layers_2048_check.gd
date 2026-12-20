@@ -116,7 +116,7 @@ func _run() -> void:
 				_check(c.g > c.b and c.g >= c.r * 0.9, "Chorus layered idle stays organic bile green-yellow")
 	_check(styles_seen.size() == 6, "all 6 factions map to 6 distinct IDLE_MOTION styles")
 
-	# 4. Reduce motion stops the Directorate chase: 1 steady mast lamp (2 quads).
+	# 4. Reduce motion leaves the Directorate 1 mast lamp (2 quads).
 	var h = fx.ship("idle_meridian")
 	h.root.calm = true
 	fx.step(0.05)

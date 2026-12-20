@@ -2,10 +2,12 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 4175 (LD-12): running lamps and Directorate windows keep one size on every hull, so a big ship reads big.
 # 1. the nine hulls that showed no running lights find their own lit fixtures; the four Eclipse hulls stay lampless
-# 2. every lamp is 0.24 units, two on an escort, three on a cruiser, four on a capital; no red and green navigation lights
+# 2. every lamp is 0.24 units, two on an escort, three on a cruiser, four on a capital; no red and green navigation lights;
+#    the Directorate's lamps breathe slowly, port and starboard together, and never step round the hull one by one
 # 3. a lamp whose fixture sits inside the plating is seated on the face outside it, clear of the hull
 # 4. Directorate window cells are 0.16 by 0.055 units on every class, dark bars between them, some rooms dark or dimmed,
-#    under the glow threshold, the same on every build and drawn with the pane's own material (no new shader)
+#    under the glow threshold, the same on every build and drawn with the pane's own material (no new shader); splitting
+#    a hull twice, or splitting a copy of a split hull, adds nothing
 # 5. a dying Directorate capital keeps lamps and windows to the breaker and loses both on one frame; others go dark as they die
 # 6. the same facts on the built ship files, when this checkout has them
 const FX := preload("res://fx/fx.gd")
@@ -56,6 +58,7 @@ func _run() -> void:
 	fx.reduce_flashing = false
 	_fixtures()
 	_counts()
+	_meridian_rhythm()
 	_seats()
 	_cells()
 	_view_wiring()
@@ -185,6 +188,42 @@ func _counts() -> void:
 		check(true, "%s: 2, 3 or 4 lamps by class, each %.2f units, no red and green pair" % [faction, SIZE])
 
 
+# 2, the Directorate's rhythm, read from the rows its ships build (issue 4175 review: a renamed strobe is still a strobe)
+func _meridian_rhythm() -> void:
+	for cls in ["Frigate", "Cruiser", "Battleship"]:
+		var s = _ship("r", "meridian", cls, ["p3_hwin"])
+		var rows: Array = s._idle.get("rows", [])
+		check(rows.size() == BAND[cls], "meridian %s: %d lamps to time" % [cls, rows.size()])
+		if rows.size() != BAND[cls]:
+			fx.remove_ship("r")
+			continue
+		var slow := true
+		var starts := {}
+		for r in rows:
+			slow = slow and float(r["life"]) >= 3.0 and float(r["life"]) >= float(r["period"]) * 0.5
+			starts[snappedf(float(r["t"]), 0.001)] = int(starts.get(snappedf(float(r["t"]), 0.001), 0)) + 1
+		check(slow, "meridian %s: each lamp swells for %.1f s of every %.1f, not a flash" % [cls, rows[0]["life"], rows[0]["period"]])
+		check(starts.size() < rows.size() and starts.size() <= 2, "meridian %s: %d lamps start at %d moments, so no light runs round the hull" % [cls, rows.size(), starts.size()])
+		var gap := 0
+		for k in 200:
+			var t := float(rows[0]["period"]) * float(k) / 200.0
+			var lit := rows.any(func(r) -> bool: return fposmod(t - float(r["t"]), float(r["period"])) < float(r["life"]))
+			gap += int(not lit)
+		if cls != "Frigate":   # an escort has one pair, which rests between swells
+			check(gap == 0, "meridian %s: one swell overlaps the next, the ship never blinks dark" % cls)
+			var sides := rows.filter(func(r) -> bool: return absf(float(r["p"].z)) > 2.0)
+			check(sides.size() == 2 and float(sides[0]["p"].z) * float(sides[1]["p"].z) < 0.0 and is_equal_approx(float(sides[0]["t"]), float(sides[1]["t"])),
+				"meridian %s: port and starboard swell together" % cls)
+		fx.reduce_flashing = true
+		fx.step(0.05)
+		var soft: Array = s._idle.get("rows", [])
+		check(soft.size() == rows.size() and float(soft[0]["period"]) > float(rows[0]["period"]) * 1.2 and float(soft[0]["life"]) > float(rows[0]["life"]) * 1.2
+			and float(soft[0]["i"]) < float(rows[0]["i"]), "meridian %s: Reduce flashing slows and dims the swell" % cls)
+		fx.reduce_flashing = false
+		fx.step(0.05)
+		fx.remove_ship("r")
+
+
 # 3. a fixture buried in the hull still gives a lamp the battle camera can see
 func _seats() -> void:
 	var s = _ship("seat", "sunward", "Cruiser", [])
@@ -196,10 +235,23 @@ func _seats() -> void:
 	fx.remove_ship("seat")
 
 
+# What one window mesh holds: {lit, dim, dark, marks}. A mesh without its counts fails the check.
+func _rooms(node: MeshInstance3D) -> Dictionary:
+	if node.mesh.has_meta(IDLE.WINDOW_META):
+		return node.mesh.get_meta(IDLE.WINDOW_META)
+	check(false, "window mesh %s carries its room counts" % node.name)
+	return {"lit": 0, "dim": 0, "dark": 0, "marks": 0}
+
+
+# Every window cell mesh under a node.
+func _window_nodes(under: Node) -> int:
+	return under.find_children("*", "MeshInstance3D", true, false).filter(func(n: Node) -> bool: return n.has_meta(IDLE.WINDOW_META)).size()
+
+
 # The drawn size of every cell of one window mesh (the hairline marks after the lit cells left out).
 func _cell_sizes(node: MeshInstance3D, k: float) -> Array:
 	var out: Array = []
-	var made: Dictionary = node.mesh.get_meta(IDLE.WINDOW_META)
+	var made := _rooms(node)
 	for si in node.mesh.get_surface_count():
 		var vs: PackedVector3Array = node.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
 		var n: int = int(made["lit"]) if (node.mesh as ArrayMesh).surface_get_name(si) == "lit" else vs.size() / 4
@@ -251,8 +303,8 @@ func _cells() -> void:
 		for node: MeshInstance3D in cells:
 			sizes.append_array(_cell_sizes(node, k))
 			for kind in made:
-				made[kind] += int(node.mesh.get_meta(IDLE.WINDOW_META)[kind])
-			sig.append(str(node.mesh.get_meta(IDLE.WINDOW_META)))
+				made[kind] += int(_rooms(node)[kind])
+			sig.append(str(_rooms(node)))
 			for si in node.mesh.get_surface_count():
 				peak = maxf(peak, _peak(node.get_active_material(si)))
 				plain = plain and node.get_active_material(si) is BaseMaterial3D and _settings(node.get_active_material(si)) == before
@@ -265,6 +317,14 @@ func _cells() -> void:
 		check(plain, "%s: the cells draw with the pane's own material, only its glow strength differs (no new shader)" % row[0])
 		check(made["lit"] > made["dim"] and made["dim"] + made["dark"] > 0, "%s: %d rooms, %d lit, %d dim, %d dark" % [row[0], rooms, made["lit"], made["dim"], made["dark"]])
 		check(float(row[2]) - float(rooms / 12) * CELL.x >= float(rooms / 12 - 1) * IDLE.MULLION, "%s: a dark bar stands between two cells" % row[0])
+		# a second call adds nothing, and neither does splitting a copy of the split hull
+		var twice: Array = IDLE.split_windows(panes, func(_mi) -> float: return k)
+		check(twice.is_empty() and _window_nodes(holder) == panes.size(), "%s: a second split adds no window mesh (%d for %d panes)" % [row[0], _window_nodes(holder), panes.size()])
+		var copy := holder.duplicate()
+		world.add_child(copy)
+		var copied: Array = IDLE.split_windows(copy.find_children("*", "MeshInstance3D", true, false), func(_mi) -> float: return k)
+		check(copied.is_empty() and _window_nodes(copy) == panes.size(), "%s: splitting a copied hull adds no window mesh (%d for %d panes)" % [row[0], _window_nodes(copy), panes.size()])
+		copy.free()
 		# the same hull lights the same rooms on a fresh build
 		for node in cells:
 			node.free()
@@ -273,7 +333,7 @@ func _cells() -> void:
 		IDLE.clear_static()
 		var again := PackedStringArray()
 		for node in IDLE.split_windows(panes, func(_mi) -> float: return k):
-			again.append(str(node.mesh.get_meta(IDLE.WINDOW_META)))
+			again.append(str(_rooms(node)))
 		check(again == sig, "%s: a rebuild lights the same rooms" % row[0])
 		holder.free()
 	_same_size(lo, hi, "stand-in classes")
@@ -380,6 +440,16 @@ func _built_hulls() -> void:
 				for v: Vector2 in _cell_sizes(mi, (view.global_transform.affine_inverse() * mi.global_transform).basis.get_scale().x):
 					lo = lo.min(v)
 					hi = hi.max(v)
+		if fac == "meridian":
+			var cells := _window_nodes(view)
+			var listed: int = view.meshes.size()
+			view._split_windows()
+			var copy: Node3D = view.hull.duplicate()
+			world.add_child(copy)
+			IDLE.split_windows(copy.find_children("*", "MeshInstance3D", true, false), func(_mi) -> float: return 1.0)
+			check(cells > 0 and _window_nodes(view) == cells and view.meshes.size() == listed and _window_nodes(copy) == cells,
+				"%s: splitting again, or splitting a copy, keeps %d window meshes" % [view.code, cells])
+			copy.free()
 		view.free()
 	if seen == 0:
 		print("  note: no built ship files in this checkout, section 6 not run")
