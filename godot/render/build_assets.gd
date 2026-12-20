@@ -1595,6 +1595,7 @@ static func collect_production_shaders() -> Dictionary:
 		[sh_script.DEATH_PARTICLES, "fx:death_particles"],
 		[shield_cage.SHADER, "fx:shield_cage"],
 		[_sb_inject_defines(shield_cage.SHADER, "#define CAGE_LOW\n"), "fx:shield_cage_low"],
+		[shield_cage.REFRACT, "fx:shield_refract"],
 		[fx_special.GHOST, "fx:special_ghost"],
 		[death_beats.LOOM_SHADER, "fx:death_loom"],
 		[death_script.SLAG, "fx:death_slag"],

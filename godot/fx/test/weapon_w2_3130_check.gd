@@ -9,6 +9,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
@@ -814,7 +815,7 @@ func _check_systemic_w2_visual_invariants() -> void:
 		["torp", "htorp", "hullbreakers"],
 		["torp", "startorp", "glasswrights"],
 	]
-	var checked_ripples := 0
+	var checked_waves := 0
 	var checked_breaks := 0
 	for s_idx in shield_targets.size():
 		var stgt = shield_targets[s_idx]
@@ -836,34 +837,24 @@ func _check_systemic_w2_visual_invariants() -> void:
 				stgt.scale_k(), 0.35 if beam else 0.0, torp, beam, false, light, Color.WHITE, 0.5, false)
 			fx.now = hit_t + 0.04
 			fx.step(0.016)
-			var found_ripple := false
+			# Issue 4149: the cage draws the travelling wave on its own surface. No ripple picture floats over it.
+			var floating := 0
 			for child in fx.get_children():
 				if child is MeshInstance3D and child.visible and String(child.get_meta("combat_vfx_asset", "")) == "shield_impact_ripple":
-					var mi := child as MeshInstance3D
-					var mat := mi.material_override as ShaderMaterial
-					if mat == null or not is_equal_approx(float(mat.get_shader_parameter("born")), hit_t):
-						continue
-					found_ripple = true
-					checked_ripples += 1
-					var smode := float(mat.get_shader_parameter("surface_mode"))
-					var curve: Vector2 = mat.get_shader_parameter("dome_curve")
-					var vel: Vector3 = mat.get_shader_parameter("velocity")
-					var lp: Vector3 = (inv_s * mi.global_position) - sc
-					var surf_err: float = mi.global_position.distance_to(spt["p"])
-					var expect_n: Vector3 = (spt["n"] as Vector3).normalized()
-					var ndot: float = mi.global_basis.z.normalized().dot(expect_n)
-					_check(is_equal_approx(smode, 1.0) and curve.x > 0.0 and curve.y > 0.0 and vel.length() < 0.001,
-						"shield ripple %s/%s uses conformal surface_mode with dome curvature and zero drift" % [stgt.faction, wid])
-					if stgt._shield_tm != null:
-						_check(surf_err <= 0.05 and ndot >= 0.96,
-							"shield ripple %s/%s sits flush ON rendered shield cage (err=%.4f, ndot=%.3f)" % [stgt.faction, wid, surf_err, ndot])
-					else:
-						var ellip_d: float = (lp / rad).length()
-						_check(absf(ellip_d - 1.0) <= 0.04 and ndot >= 0.96,
-							"shield ripple %s/%s lies ON shield ellipsoid (ellip=%.3f, ndot=%.3f)" % [stgt.faction, wid, ellip_d, ndot])
-					_check(mi.mesh is QuadMesh and (mi.mesh as QuadMesh).subdivide_width >= 4,
-						"shield ripple %s/%s uses subdivided conformal patch mesh" % [stgt.faction, wid])
-			_check(found_ripple, "shield ripple spawned for %s hit by %s" % [stgt.faction, wid])
+					floating += 1
+			_check(floating == 0, "%s hit by %s floats no ripple picture over the cage (%d)" % [stgt.faction, wid, floating])
+			var contact: Vector3 = spt["local"]
+			var booked := false
+			for slot: Vector4 in stgt._hits:
+				booked = booked or (absf(slot.w - hit_t) < 0.001 and Vector3(slot.x, slot.y, slot.z).distance_to(contact) < 0.01)
+			_check(booked and stgt._shield_mi.visible, "%s hit by %s books its wave in the cage at the contact" % [stgt.faction, wid])
+			checked_waves += 1
+			if stgt._shield_tm != null:
+				var frame: Dictionary = COMBAT_VFX.shield_surface_frame(stgt, spt["p"], spt["n"])
+				var surf_err: float = (frame["pos"] as Vector3).distance_to(spt["p"])
+				var ndot: float = (frame["normal"] as Vector3).dot((spt["n"] as Vector3).normalized())
+				_check(surf_err <= 0.05 and ndot >= 0.96,
+					"surface frame %s/%s sits flush ON rendered shield cage (err=%.4f, ndot=%.3f)" % [stgt.faction, wid, surf_err, ndot])
 			fx.now += 0.9
 			fx.step(0.016)
 		# Shield break conformal check on each shielded faction (plus live target-motion follower check)
@@ -907,13 +898,12 @@ func _check_systemic_w2_visual_invariants() -> void:
 	var e_from: Vector3 = mer.to_world(mer.hull.shield_centre() + Vector3(0.0, 2.0, 45.0))
 	var ept: Dictionary = mer.shield_point(e_from)
 	var et: float = fx.now + 0.02
-	WEAP._shield_impact(fx, "las", 2, mer, ept.duplicate(), et, (ept["p"] - e_from).normalized(),
-		mer.scale_k(), 0.0, false, false, false, true, Color.WHITE, 0.5, false)
+	COMBAT_VFX.shield_break(fx, ept["p"], ept["n"], et, mer.scale_k(), Color(0.4, 0.8, 1.0), 3.0, 0.5, mer)
 	fx.now = et + 0.04
 	fx.step(0.016)
 	var ellip_checked := false
 	for child in fx.get_children():
-		if child is MeshInstance3D and child.visible and String(child.get_meta("combat_vfx_asset", "")) == "shield_impact_ripple":
+		if child is MeshInstance3D and child.visible and String(child.get_meta("combat_vfx_asset", "")) == "shield_break_shatter":
 			var mi := child as MeshInstance3D
 			var mat := mi.material_override as ShaderMaterial
 			if mat != null and is_equal_approx(float(mat.get_shader_parameter("born")), et):
@@ -924,13 +914,13 @@ func _check_systemic_w2_visual_invariants() -> void:
 				var nd: float = mi.global_basis.z.normalized().dot(en)
 				ellip_checked = true
 				_check(absf(ed - 1.0) <= 0.03 and nd >= 0.98,
-					"ellipsoid shield ripple lies ON ellipsoid shell (ellip=%.4f, ndot=%.4f)" % [ed, nd])
+					"ellipsoid shield shatter lies ON ellipsoid shell (ellip=%.4f, ndot=%.4f)" % [ed, nd])
 	mer._shield_tm = saved_tm
 	_check(ellip_checked, "verified conformal ellipsoid shield fallback distance ~1.0")
 	fx.now += 0.9
 	fx.step(0.016)
-	_check(checked_ripples == shield_targets.size() * shield_weapons.size(),
-		"verified conformal shield ripples across all %d faction x weapon pairs" % [checked_ripples])
+	_check(checked_waves == shield_targets.size() * shield_weapons.size(),
+		"verified cage waves with no floating ripple across all %d faction x weapon pairs" % [checked_waves])
 	_check(checked_breaks >= shield_targets.size() * 2,
 		"verified conformal shield break shatter + ring across all 4 shielded factions (%d checked)" % [checked_breaks])
 

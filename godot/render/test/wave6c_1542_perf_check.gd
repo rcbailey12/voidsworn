@@ -26,6 +26,7 @@ const FX_WEAPONS := preload("res://fx/fx_weapons.gd")
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const CAGE := preload("res://fx/fx_shield_cage.gd")
 const TRAIL_LAYER := preload("res://fx/layers/trail.gd")
 const LW_BOOK := preload("res://fx/layers/book.gd")
 const FX_ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
@@ -262,6 +263,14 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 				_check(str(brow.get("sha256", "")) == bsha,
 					"Wave 6A %s batched shader SHA-256 matches shader bank index (%s)" % [blabel, bid])
 		fx_inst.free()
+	# Issue 4149: the shield cage and its refraction pass, through the path a battle builds them by
+	var fx_shield = FX.new()
+	var refract_mat: ShaderMaterial = CAGE.refract_material(fx_shield, -1)
+	probes.append(["fx:shield_cage", CAGE.material(fx_shield, -1).shader])
+	probes.append(["fx:shield_refract", refract_mat.shader])
+	_check(refract_mat.render_priority == CAGE.REFRACT_PRIORITY and SKEEP.shader_hash(refract_mat.shader.code) == SKEEP.shader_hash(CAGE.REFRACT),
+		"the shield refraction shader comes out of the bank unchanged")
+	fx_shield.free()
 	# world/nebula_wake.gd (routed through SKEEP.of)
 	probes.append(["world:nebula_wake_high", SKEEP.of(WAKE.field_shader(WAKE.HIGH_POINTS))])
 	probes.append(["world:nebula_wake_low", SKEEP.of(WAKE.field_shader(WAKE.LOW_POINTS))])

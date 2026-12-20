@@ -3,8 +3,9 @@
 #
 # A heavy round on a shield (torpedo and rockets, macro shell, gauss slug, and every other kinetic or torpedo look that
 # takes fx_weapons._shield_impact's shell branch; beams, ion, las and flak keep today's path):
-#  1. Ripple. The shield shader's hits array, as today, retuned per weapon: the torpedo the biggest and slowest body, the
-#     macro shell a heavier punch than a light gun, the gauss slug a tight, fast, hard ring.
+#  1. Ripple. The shield shader's hits array alone (issue 4149 retired the floating ripple picture that lay over it),
+#     retuned per weapon: the torpedo the biggest and slowest body, the macro shell a heavier punch than a light gun, the
+#     gauss slug a tight, fast, hard ring.
 #  2. Crackle (R492, RULEBOOK 6.9a): one baked branching-arc flipbook (tools/blender/vfx/weapon_layers/shield.py) drawn
 #     through fx/layers/book.gd at the contact, a little outside the skin, its +Y on the shield normal, so the arms run
 #     out along the skin from the contact and curl back as the bubble falls away. Torpedo and rockets: the big, slow tree
@@ -74,7 +75,6 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * rung * 0.62
 		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * rung * 0.76
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
-	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light, Tg)
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
 	# The failure path uses authored Blender flipbooks (RULEBOOK 6.9a, issue 3323): no code sparks or distortion.
@@ -100,7 +100,7 @@ static func emissive_shader_code(weapon_code: String, compat := false) -> String
 	code = SH.patch(code, "POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);", """if (surface_mode > 0.5) {
 		float s_sz = max_extent > 0.001 ? min(size, max_extent) : size;
 		vec2 lxy = vec2(VERTEX.x, VERTEX.y) * s_sz;
-		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), s_sz * 0.45);
+		float sag = clamp(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), s_sz * -0.45, s_sz * 0.45);
 		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
 		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 		particle_depth = -vw.z;
@@ -115,7 +115,7 @@ static func emissive_shader_code(weapon_code: String, compat := false) -> String
 		float sn = sin(spin);
 		vec2 uc = UV - vec2(0.5);
 		base_uv = vec2(uc.x * cs - uc.y * sn, uc.x * sn + uc.y * cs) + vec2(0.5);
-		in_uv = step(0.0, base_uv.x) * step(base_uv.x, 1.0) * step(0.0, base_uv.y) * step(base_uv.y, 1.0);
+		in_uv = 1.0 - smoothstep(0.43, 0.5, length(uc));   // a round edge: no square corner ever shows on the skin
 	}
 	vec2 uv = atlas_rect.xy + vec2(base_uv.x, mix(base_uv.y, 1.0 - base_uv.y, directional)) * atlas_rect.zw;""")
 	code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",

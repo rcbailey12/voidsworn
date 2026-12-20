@@ -1,0 +1,227 @@
+{
+  "authored": true,
+  "issue": 4149,
+  "source": "tools/blender/vfx/bake_shields.py --kinds phase2d",
+  "surfaces": {
+    "shield_sunward_field": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=edge_distance,G=cell_id,B=centre_offset_u,A=centre_offset_v",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        247,
+        240,
+        232,
+        228
+      ],
+      "sha256": "de71040d77cba094792ac6b36304f0306c072aec03c0aecfcc477c79b8d7da8c",
+      "cells": 16,
+      "dist_range_tile": 0.135,
+      "offset_range_tile": 0.25,
+      "max_dist_tile": 0.130879
+    },
+    "shield_sunward_detail": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=panel_fill,G=fine_work,B=normal_u,A=normal_v",
+      "compress": "bc7",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        245,
+        255,
+        239,
+        236
+      ],
+      "sha256": "6ebc84cba3f0eb97868d2b1afa48290ae4249aff6a6e56a16e9d9fb14dedc954"
+    },
+    "shield_sunward_wave": {
+      "width": 1024,
+      "height": 512,
+      "channels": "R=crest_and_echoes,G=signed_radial_slope,B=filaments,A=wash",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        255,
+        195,
+        255,
+        255
+      ],
+      "sha256": "ecdc1d57281a676ebe4930b324d00a3f238815c005bb761602e489d5ef7f5c91"
+    },
+    "shield_meridian_field": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=edge_distance,G=cell_id,B=centre_offset_u,A=centre_offset_v",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        253,
+        240,
+        170,
+        164
+      ],
+      "sha256": "a5d7af3859493ef8950a32fb09b5ff04610e3e93149e21816b13d4df5d1d8bf9",
+      "cells": 56,
+      "dist_range_tile": 0.072,
+      "offset_range_tile": 0.25,
+      "max_dist_tile": 0.071359
+    },
+    "shield_meridian_detail": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=panel_fill,G=fine_work,B=normal_u,A=normal_v",
+      "compress": "bc7",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        247,
+        255,
+        234,
+        247
+      ],
+      "sha256": "dcef7ba5d954fa76f4b6d0c0cff53a28c437635867e3c540b0e68f979ce2dab5"
+    },
+    "shield_meridian_wave": {
+      "width": 1024,
+      "height": 512,
+      "channels": "R=crest_and_echoes,G=signed_radial_slope,B=filaments,A=wash",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        255,
+        195,
+        255,
+        255
+      ],
+      "sha256": "121956ab3ef94e19269facc38dc2ce9b3962b850f87ebbdc71d0157aa238d12a"
+    },
+    "shield_hullbreakers_field": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=edge_distance,G=cell_id,B=centre_offset_u,A=centre_offset_v",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        252,
+        240,
+        222,
+        233
+      ],
+      "sha256": "3dbe9623accdaace8a7a4f2c852e42bbc5ac7bf2c75d72607dd79fd94d1ba361",
+      "cells": 16,
+      "dist_range_tile": 0.165,
+      "offset_range_tile": 0.25,
+      "max_dist_tile": 0.163009
+    },
+    "shield_hullbreakers_detail": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=panel_fill,G=fine_work,B=normal_u,A=normal_v",
+      "compress": "bc7",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        255,
+        255,
+        249,
+        248
+      ],
+      "sha256": "90192af8c3a1f125e625f0978325f9a3f0d73472718030858fb0f29061265536"
+    },
+    "shield_hullbreakers_wave": {
+      "width": 1024,
+      "height": 512,
+      "channels": "R=crest_and_echoes,G=signed_radial_slope,B=filaments,A=wash",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        255,
+        195,
+        255,
+        255
+      ],
+      "sha256": "11511a80c08cffc3595543ff57f71caa294368a5c049868d946f42b1455ef9ce"
+    },
+    "shield_glasswrights_field": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=edge_distance,G=cell_id,B=centre_offset_u,A=centre_offset_v",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        249,
+        240,
+        218,
+        221
+      ],
+      "sha256": "761d49343627b56217d3da21f80c9a7ecf2d569bd8b279e2c4aef2546e3081da",
+      "cells": 20,
+      "dist_range_tile": 0.125,
+      "offset_range_tile": 0.25,
+      "max_dist_tile": 0.122223
+    },
+    "shield_glasswrights_detail": {
+      "width": 1024,
+      "height": 1024,
+      "channels": "R=panel_fill,G=fine_work,B=normal_u,A=normal_v",
+      "compress": "bc7",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        245,
+        255,
+        253,
+        251
+      ],
+      "sha256": "46e8f91fccb0782d545d69bf0a13c456554d1e92b10ce6f9d8994720803f2576"
+    },
+    "shield_glasswrights_wave": {
+      "width": 1024,
+      "height": 512,
+      "channels": "R=crest_and_echoes,G=signed_radial_slope,B=filaments,A=wash",
+      "compress": "lossless",
+      "samples": 64,
+      "device": [
+        "NVIDIA GeForce RTX 5080"
+      ],
+      "max": [
+        255,
+        194,
+        255,
+        255
+      ],
+      "sha256": "144aa8f7eb20f91b25b0e3f77c7003353c17055ef02019c7d143c384e19bf761"
+    }
+  }
+}

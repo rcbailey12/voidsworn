@@ -524,8 +524,8 @@ func _run() -> void:
 
 	# 4b. Issue 3061 run 6 (Neon r5): the Glasswright bow blew out at cam 26. Mirror the glass light of the cascade at
 	# its brightest (all three hue bands on one ridge, a glint) and at its faintest read, r5 against now.
-	_check(code.contains("float ridge = smoothstep(clamp(wpx * 0.42 * 2.2, 0.14, 0.25), 0.0, fv.x);"),
-		"the glass ridge never widens past a quarter cell on a grazing bow spire")
+	_check(code.contains("float ridge = seam;") and code.contains("float fp = "),
+		"the glass ridge is the baked cell line, held to its own width by the pixel footprint on a grazing bow spire")
 	_check(code.contains("float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));"),
 		"the glass hold ramps in over the second half of the sweep only")
 	_check(code.contains("add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE)"),

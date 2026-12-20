@@ -35,6 +35,15 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   `VS_SHIELD_LOOK=fitted` (or `rendering/effects/shield_look`) draws the old shell, its shader and Rim and Gap as the
   control; `VS_SHIELD_REST=edge` shows Neon's mid option (a thin edge on the live sides while hovered or selected).
   `fx/test/shield_cage_3061_check.gd -- --glb <ship glb>` prints a hull's clearance and smoothness numbers.
+  Issue 4149 (part of 3978 and 4125): the cells, the travelling wave and the contact splash come from Blender bakes, three
+  per faction (`fx/atlases/shields/shield_<faction>_field`, `_detail` and `_wave`; `bake_shields.py --kinds phase2d`, then
+  `pack_shields.py --phase2d`; `bake_manifest_phase2d.json` holds the decode ranges `FIELD_RANGE` must match). The cage
+  draws the whole wave itself, so no ripple picture floats over it. The struck half takes a faint patterned glow from the
+  strongest hit only, never the sum, and nothing past that half or at rest. At the top quality setting a hit of strength
+  1.3 or more also bends the view behind its wave for 0.55 s, on up to four ships (`CAGE.REFRACT`, its own mesh). Anything
+  visible that reads the screen costs a whole-frame copy, so that mesh stays hidden the rest of the time.
+  The splash reuses the old ripple bake's heat channel, which has hexes in it: read it only through `heat_at`.
+  `fx/test/shield_phase2d_check.gd` holds all of this.
   Superseded by R554: the resting Rim and Gap of R246 (Ryan, Nov 14: a faint rim in the faction edge colour on live sides,
   a dark gap where a side is open). Shields keep faction colours (R163), with Glacier pale blue only for screen
   readouts (R210). The rules are one pool per ship with per-side coverage and lossy routing (issue 371); the look is issue

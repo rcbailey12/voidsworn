@@ -5221,7 +5221,6 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 		rpx = float(LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
 	# The crackle uses the ladder width as its pixel floor for both drawing and booking.
 	var booked := _shield_crackle(fx, p, n, T, k, core, spx, 3 if light else (8 if torp else 5), torp, hero_torp)
-	COMBAT_VFX.shield_ripple(fx, p, n, T, k, spread, life, core, torp, light, Tg)
 	_note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	# R303: hits[] draws the travelling ripple on the shield, without a flat disc.
 	_note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)

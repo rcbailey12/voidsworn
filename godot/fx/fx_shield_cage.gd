@@ -10,15 +10,44 @@ extends RefCounted
 ##   VS_SHIELD_REST=edge (or rendering/effects/shield_rest) is Neon's mid option: a thin edge on the live sides only while
 ##     the ship is hovered or selected, clear otherwise. The game look is "clear".
 ##   VS_SHIELD_QUALITY=low (or rendering/effects/shield_quality; always on the Compatibility renderer) drops the depth
-##     edge and the 3D cell patterns for cheaper ones. Shape, timing and colours stay the same.
+##     edge and the refraction pass. Shape, timing and colours stay the same.
+##
+## Issue 4149: the cage draws from baked distance fields (tools/blender/vfx/bake_shields.py --kinds phase2d), so its cell
+## lines stay one clean pixel edge at every camera. A hit sends one continuous wave out cell by cell, with a faint glow
+## over the struck half only; REFRACT bends what is behind that wave for the heaviest hits and is hidden otherwise.
 
 const SH := preload("res://fx/fx_shaders.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const PATH_SUNWARD := "res://fx/atlases/shields/shield_sunward_surface.png"
 const PATH_MERIDIAN := "res://fx/atlases/shields/shield_meridian_surface.png"
 const PATH_HULLBREAKER := "res://fx/atlases/shields/shield_hullbreaker_surface.png"
 const PATH_GLASSWRIGHT := "res://fx/atlases/shields/shield_glasswright_surface.png"
 const PATH_RIPPLE := "res://fx/atlases/shields/shield_ripple_atlas.png"
 const PATH_EVENTS := "res://fx/atlases/shields/shield_events_atlas.png"
+# The heat channel (b) of the retired ripple quad's bake, drawn on the cage itself as the contact splash.
+const PATH_HEAT := "res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_thickness.png"
+
+# Issue 4149: one field, detail and wave map per shielded faction, in shield_style order.
+const FACTIONS := ["sunward", "meridian", "hullbreakers", "glasswrights"]
+const MAPS := ["field", "detail", "wave"]
+const FIELD_RANGE := [0.135, 0.072, 0.165, 0.125]   # tiles at field.r = 1 (pack_shields.py PHASE2D_RANGE)
+const S_FREQ := [0.080, 0.0962, 0.100, 0.095]       # tiles per hull unit: the cell size at the battle camera
+const QUANT := [0.15, 0.65, 0.50, 0.35]             # how far a wave steps cell by cell instead of sliding
+const CELL_TILE := [0.250, 0.1429, 0.250, 0.2236]   # mean cell width in tiles
+const LINE_W := [0.060, 0.052, 0.075, 0.048]        # half width of a cell line, hull units
+const FRONT_SHARE := 0.92                           # how much of its spread a wave crosses in its life
+const CREST_V := 0.72                               # where the crest sits across the baked wave strip
+const BAND_SHARE := 0.50                            # the strip's depth as a share of the spread
+const SPLASH_T := 0.30                              # seconds the contact splash lasts
+const SPLASH_SHARE := 0.35                          # its radius as a share of the spread
+const HEMI_GAIN := 0.11                             # the struck half's faint glow
+const CONTACT_GAIN := 0.95                          # the contact splash's heat (3.0, the old sprite's, burns to a white disc)
+
+# The refraction pass: which hits bend the view, for how long, and on how many ships at once.
+const REFRACT_PRIORITY := -20
+const REFRACT_MIN := 1.3
+const REFRACT_T := 0.55
+const REFRACT_SHIPS := 4
 
 # The cage stands this share of the hull's smaller cross span off the hull (Neon's moonshot: 18 to 25 percent; the old
 # fitted shell used 8 percent). It is measured from the nearest hull face before smoothing; the blur and the mesh smoothing
@@ -79,6 +108,33 @@ static func _tex(fx, path: String) -> Texture2D:
 	return t
 
 
+# A faction's maps come from the session atlas stock, so the battle load streams them in and a later battle reuses them.
+static func map_path(style: int, map: String) -> String:
+	return "res://fx/atlases/shields/shield_%s_%s.png" % [FACTIONS[style if style >= 0 and style < 4 else 0], map]
+
+
+static func _map(style: int, map: String) -> Texture2D:
+	return ATLAS_STOCK.fetch(map_path(style, map), FACTIONS[style if style >= 0 and style < 4 else 0])
+
+
+# {path: bucket} for the battle load's threaded prefetch: only the factions on the board, or all four when unscoped.
+static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
+	var out := {}
+	if not on():
+		return out
+	for i in FACTIONS.size():
+		if not scoped or factions.has(FACTIONS[i]):
+			out[PATH_HEAT] = ATLAS_STOCK.COMMON_BUCKET
+			for map in MAPS:
+				out[map_path(i, map)] = FACTIONS[i]
+	return out
+
+
+# Where a wave's crest is `age` seconds after the hit (hull units): the same curve the shader draws.
+static func wave_front(age: float, life: float, spread: float) -> float:
+	return sqrt(clampf(age / maxf(life, 0.001), 0.0, 1.0)) * spread * FRONT_SHARE
+
+
 static func surface_texture(style: int, fx = null) -> Texture2D:
 	match style:
 		1: return _tex(fx, PATH_MERIDIAN)
@@ -87,12 +143,28 @@ static func surface_texture(style: int, fx = null) -> Texture2D:
 		_: return _tex(fx, PATH_SUNWARD)
 
 
+# A style below zero binds no faction maps: the warm-up wants the pipeline even when no shielded faction is on the board.
 static func material(fx, style := 0) -> ShaderMaterial:
 	var low := low_quality(fx)
 	var mat: ShaderMaterial = fx.mat(SHADER, 2, "#define CAGE_LOW\n" if low else "", "mat shield cage" + (" low" if low else ""))
-	mat.set_shader_parameter("shield_surface", surface_texture(style, fx))
-	mat.set_shader_parameter("shield_ripple", _tex(fx, PATH_RIPPLE))
+	if style < 0:
+		return mat
+	for map in MAPS:
+		mat.set_shader_parameter("shield_" + map, _map(style, map))
+	mat.set_shader_parameter("shield_heat", ATLAS_STOCK.fetch(PATH_HEAT))
 	mat.set_shader_parameter("shield_events", _tex(fx, PATH_EVENTS))
+	return mat
+
+
+# The refraction pass needs the screen and depth copies, so only the top setting on the real renderer gets one.
+static func refract_on(fx) -> bool:
+	return fx != null and on() and str(fx.get("quality")) == "max" and not low_quality(fx) and not bool(fx.get("reduce_motion"))
+
+
+static func refract_material(fx, style := 0) -> ShaderMaterial:
+	var mat: ShaderMaterial = fx.mat(REFRACT, REFRACT_PRIORITY, "", "mat shield refract")
+	for map in (["field", "wave"] if style >= 0 else []):
+		mat.set_shader_parameter("shield_" + map, _map(style, map))
 	return mat
 
 
@@ -317,22 +389,16 @@ static func glass_soft(x: float) -> float:
 		return x
 	return GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(x - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)))
 
-# One cage per shielded ship. Clear at rest: nothing draws until a hit, a break, an ion arc or a regen plays (the mesh is
-# hidden then too). Up to 6 hits at once, each lighting only the struck side; faction patterns live in triplanar or 3D
-# cell space in the hull frame, so nothing pinches at the bow or stern.
-const SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-""" + SH.COMMON + ("const float GLASS_KNEE = %.3f;\nconst float GLASS_CEIL = %.3f;\nconst float GLASS_SAT = %.3f;\n" % [GLASS_KNEE, GLASS_CEIL, GLASS_SAT]) + """
-#ifndef CAGE_LOW
-uniform sampler2D cage_depth : hint_depth_texture, filter_nearest;
-#endif
-// Issue 3323 (RULEBOOK 6.9a): Blender Cycles baked shield atlases (no procedural surface/ripple/voronoi/line shapes)
-uniform sampler2D shield_surface : filter_linear_mipmap, repeat_enable;
-uniform sampler2D shield_ripple : filter_linear, repeat_disable;
-uniform sampler2D shield_events : filter_linear, repeat_disable;
-uniform vec3 col = vec3(1.0);
-uniform vec3 contact_col = vec3(1.0);
+# Issue 4149: what the cage and its refraction pass must agree on (the hit slots, the cells, the travelling wave), so the
+# bent light always sits under the drawn wave.
+const WAVE_LIB := ("const float FIELD_RANGE[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % FIELD_RANGE) \
+	+ ("const float S_FREQ[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % S_FREQ) \
+	+ ("const float QUANT[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % QUANT) \
+	+ ("const float CELL_TILE[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % CELL_TILE) \
+	+ ("const float LINE_W[4] = float[4](%.4f, %.4f, %.4f, %.4f);\n" % LINE_W) \
+	+ ("const float FRONT_SHARE = %.3f;\nconst float CREST_V = %.3f;\nconst float BAND_SHARE = %.3f;\n" % [FRONT_SHARE, CREST_V, BAND_SHARE]) + """
+uniform sampler2D shield_field : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D shield_wave : filter_linear_mipmap, repeat_enable;
 uniform vec3 rad = vec3(1.0);
 uniform bool fitted_shape = false;
 uniform int style = 0;
@@ -340,6 +406,59 @@ uniform vec4 hits[6];
 uniform vec4 hitw[6];
 // issue 3061: how much shield was left when each hit struck (1 full, 0 empty): the ripple tightens and runs hotter
 uniform float hitk[6];
+varying vec3 vP;
+varying vec3 vL;
+varying vec3 vNL;
+// Triplanar planes: x takes yz, y takes zx, z takes xy. plane_up puts a plane vector back into the hull frame.
+vec2 plane(int a, vec3 v) { return a == 0 ? v.yz : (a == 1 ? v.zx : v.xy); }
+vec3 plane_up(int a, vec2 v) { return a == 0 ? vec3(0.0, v.x, v.y) : (a == 1 ? vec3(v.y, 0.0, v.x) : vec3(v.x, v.y, 0.0)); }
+vec2 plane_uv(int a, vec3 p) {
+	return plane(a, p) * S_FREQ[style] + (a == 0 ? vec2(0.0) : (a == 1 ? vec2(0.31, 0.17) : vec2(0.53, 0.29)));
+}
+// Plane weights with the faint planes cut to exactly zero, so they cost no fetch and leave without a step.
+vec3 plane_w(vec3 n) {
+	vec3 w = pow(abs(n), vec3(10.0));
+	w = max(w / max(w.x + w.y + w.z, 1e-5) - 0.02, 0.0);
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+// The wave a hit sends out. d: this pixel's distance from the contact; dq: the same, stepped towards its cell's centre.
+// px, py: the hull position's screen derivatives, so the cell step never reaches the mip choice. Returns the strip
+// (crest, slope as 0.5 + 0.5 s, filaments, wash); outside the strip there is nothing. Two fetches along the tangents
+// share the turn around the contact, so there is no angle to wrap and no seam.
+vec4 read_wave(vec3 rel, float d, float dq, float front, float band, vec3 t1, vec3 t2, vec3 px, vec3 py) {
+	float v = (dq - front) / band + CREST_V;
+	if (v <= 0.0 || v >= 1.0) { return vec4(0.0, 0.5, 0.0, 0.0); }
+	vec3 rd = rel / max(d, 1e-4);
+	float slide = (1.0 - QUANT[style]) / band;
+	vec2 gv = vec2(dot(rd, px), dot(rd, py)) * slide;
+	vec2 tang = vec2(dot(rel, t1), dot(rel, t2));
+	vec2 w = tang * tang / max(dot(tang, tang), 1e-8);
+	float ul = 0.5 / band;
+	vec4 a = textureGrad(shield_wave, vec2(tang.y * ul, v), vec2(dot(px, t2) * ul, gv.x), vec2(dot(py, t2) * ul, gv.y));
+	vec4 b = textureGrad(shield_wave, vec2(tang.x * ul + 0.37, v), vec2(dot(px, t1) * ul, gv.x), vec2(dot(py, t1) * ul, gv.y));
+	return a * w.x + b * w.y;
+}
+"""
+
+
+# One cage per shielded ship. Clear at rest: nothing draws until a hit, a break, an ion arc or a regen plays (the mesh is
+# hidden then too). Up to 6 hits at once, each lighting only the struck side; the cells live in triplanar space in the
+# hull frame, so nothing pinches at the bow or stern.
+const SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
+""" + SH.COMMON + ("const float GLASS_KNEE = %.3f;\nconst float GLASS_CEIL = %.3f;\nconst float GLASS_SAT = %.3f;\n" % [GLASS_KNEE, GLASS_CEIL, GLASS_SAT]) \
+	+ ("const float SPLASH_T = %.3f;\nconst float SPLASH_SHARE = %.3f;\nconst float HEMI_GAIN = %.3f;\nconst float CONTACT_GAIN = %.3f;\n" % [SPLASH_T, SPLASH_SHARE, HEMI_GAIN, CONTACT_GAIN]) + """
+#ifndef CAGE_LOW
+uniform sampler2D cage_depth : hint_depth_texture, filter_nearest;
+#endif
+// Issues 3323 and 4149 (RULEBOOK 6.9a): Blender Cycles baked maps only (no code-drawn cells, ripples or lines)
+""" + WAVE_LIB + """
+uniform sampler2D shield_detail : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D shield_heat : filter_linear, repeat_disable;
+uniform sampler2D shield_events : filter_linear, repeat_disable;
+uniform vec3 col = vec3(1.0);
+uniform vec3 contact_col = vec3(1.0);
 uniform vec2 ion_arc = vec2(-100.0, 0.0);
 uniform float brk_t = -100.0;
 uniform vec3 brk_dir = vec3(1.0, 0.0, 0.0);
@@ -350,14 +469,10 @@ uniform float brk_close = 1.225;
 uniform float brk_win = 1.6;
 uniform int edge_mode = 0;
 uniform vec3 edge_col = vec3(1.0);
-uniform vec4 route_on = vec4(0.0);
 uniform vec3 route_dirs[4];
 // Neon's mid option (dev only): the live sides' thin edge while hovered or selected; 0 in the game
 uniform vec4 rest_sides = vec4(0.0);
 uniform float rest_edge = 0.0;
-varying vec3 vP;
-varying vec3 vL;
-varying vec3 vNL;
 varying vec3 vW;
 varying vec3 vN;
 void vertex() {
@@ -367,18 +482,6 @@ void vertex() {
 	vNL = fitted_shape ? NORMAL : snorm(NORMAL / rad);
 	vW = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vN = snorm(MODEL_NORMAL_MATRIX * NORMAL);
-}
-vec3 tri_w(vec3 n) {
-	vec3 w = pow(abs(n), vec3(8.0));
-	return w / max(w.x + w.y + w.z, 1e-5);
-}
-vec4 tri_tex(sampler2D tex, vec3 p, vec3 w) {
-	return texture(tex, p.yz) * w.x + texture(tex, p.zx + vec2(0.31, 0.17)) * w.y + texture(tex, p.xy + vec2(0.53, 0.29)) * w.z;
-}
-vec4 dom_tex(sampler2D tex, vec3 p, vec3 w) {
-	if (w.x >= w.y && w.x >= w.z) { return texture(tex, p.yz); }
-	if (w.y >= w.z) { return texture(tex, p.zx + vec2(0.31, 0.17)); }
-	return texture(tex, p.xy + vec2(0.53, 0.29));
 }
 vec4 flip4(sampler2D atlas, vec2 uv, float u) {
 	float f = clamp(u, 0.0, 0.999) * 15.0;
@@ -392,11 +495,70 @@ vec4 flip4(sampler2D atlas, vec2 uv, float u) {
 vec3 rainbow(float h) {
 	return clamp(abs(fract(h + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
+struct Cell {
+	float line;     // coverage of the cell's edge line, already as sharp as a pixel allows
+	float halo;     // the soft light beside that line
+	float fill;     // baked panel fill
+	float fine;     // baked filigree, welds or glints
+	float id;       // one value per cell
+	vec3 centre;    // the cell's centre on the cage, hull units
+	vec3 lean;      // the relief's tilt away from the cage normal, hull frame
+};
+// Every plane turns its own distance into coverage first and only the coverage blends: distances from two planes never
+// mix, so no false line runs where they meet. fp is one real pixel on the tilted surface.
+Cell read_cells(vec3 lp, vec3 n, vec3 px, vec3 py, float fp) {
+	Cell c = Cell(0.0, 0.0, 0.0, 0.0, 0.5, vec3(0.0), vec3(0.0));
+	vec3 w = plane_w(n);
+	float sf = S_FREQ[style];
+	float range = FIELD_RANGE[style] / sf;
+	float hw = LINE_W[style];
+	// a line narrower than the screen can hold is drawn a pixel wide and paid for in brightness
+	float hp = max(hw, 0.6 * fp);
+	float keep = hw / hp;
+	float best = 0.0;
+	for (int a = 0; a < 3; a++) {
+		float wa = w[a];
+		if (wa <= 0.0) { continue; }
+		vec2 uv = plane_uv(a, lp);
+		vec2 gx = plane(a, px) * sf;
+		vec2 gy = plane(a, py) * sf;
+		vec4 f = textureGrad(shield_field, uv, gx, gy);
+		vec4 t = textureGrad(shield_detail, uv, gx, gy);
+		float de = f.r * range;
+		c.line += wa * (1.0 - smoothstep(hp - 0.7 * fp, hp + 0.7 * fp, de)) * keep;
+		c.halo += wa * exp(-de / (hw * 3.5));
+		c.fill += wa * t.r;
+		c.fine += wa * t.g;
+		c.centre += wa * (lp + plane_up(a, (f.ba - 0.5) * 0.5 / sf));
+		c.lean += wa * plane_up(a, t.ba * 2.0 - 1.0);
+		if (wa > best) { best = wa; c.id = f.g; }
+	}
+	// Past the size a cell can be drawn at, the line becomes the share of the cell it covers, so nothing crawls.
+	float cells = CELL_TILE[style] / sf;
+	float lod = smoothstep(4.0, 8.0, cells / fp);
+	float open = 1.0 - 2.0 * hw / cells;
+	c.line = mix(1.0 - open * open, c.line, lod);
+	c.halo = mix(0.30, c.halo, lod);
+	return c;
+}
+// The contact splash, off the old ripple picture's heat channel. That bake has Meridian's hexes in it, so it is read eight
+// times, each turned, scaled and shifted a little: the round heat adds up and the hexes wash out, on every faction.
+const vec2 HEAT_TURNS[8] = vec2[8](vec2(0.900, 0.000), vec2(0.479, 0.901), vec2(0.171, 1.077), vec2(-0.796, 0.537),
+	vec2(-1.014, 0.272), vec2(-0.585, -0.723), vec2(0.401, -1.046), vec2(0.649, -0.747));
+float heat_at(vec2 c, float u) {
+	float sum = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec2 t = HEAT_TURNS[i];
+		sum += flip4(shield_heat, vec2(c.x * t.x - c.y * t.y, c.x * t.y + c.y * t.x) * 0.5 + 0.5 + t * 0.028, u).b;
+	}
+	return sum * 0.125;
+}
 void fragment() {
 	vec3 lp = vP;
 	vec3 un = snorm(vL);
 	vec3 nl = snorm(vNL);
-	vec3 w3 = tri_w(nl);
+	vec3 lpx = dFdx(lp);
+	vec3 lpy = dFdy(lp);
 	float maxR = length(rad);
 	float wpx = px_world(1.0, -VERTEX.z, PROJECTION_MATRIX);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
@@ -410,48 +572,64 @@ void fragment() {
 	float scene_z = -sv.z / sv.w;
 	near_geo = 1.0 - smoothstep(0.0, max(maxR * 0.05, wpx * 3.0), scene_z + VERTEX.z);
 #endif
+	// The size of one real pixel here (not the 1080-line one), so lines are as fine as the screen allows at 1440p and 4K.
+	float fp = frame_world(1.0, -VERTEX.z, PROJECTION_MATRIX, VIEWPORT_SIZE.y) / max(ndv, 0.25);
+	Cell cell = read_cells(lp, nl, lpx, lpy, fp);
 
-	// ---- hits: only the struck side lights; ripples and contact flares come from the Blender ripple flipbook
+	// ---- hits: only the struck side lights. One continuous wave per hit, stepped cell by cell as far as the faction asks
 	float I = 0.0;
 	float contact = 0.0;
 	float strain = 0.0;
 	float lit = 0.0;
 	float weak_most = 0.0;
+	float hemi = 0.0;
+	float splash_hot = 0.0;
 	for (int i = 0; i < 6; i++) {
 		vec4 h = hits[i];
 		float age = scene_t - h.w;
 		float life = max(hitw[i].y, 1e-3);
 		if (age < 0.0 || age > life) { continue; }
+		vec3 hn = snorm(h.xyz / rad);
+		float face = dot(un, hn);
+		if (face <= 0.0) { continue; }   // the far half of the cage stays at exactly nothing
 		float f = age / life;
 		float S = hitw[i].x;
 		float s_cap = min(S, 1.8);
 		float weak = 1.0 - clamp(hitk[i], 0.0, 1.0);
+		float fade = (1.0 - f) * (1.0 - f) * smoothstep(0.0, 0.025, age);
+		// the strongest hit's glow only: six hits on one face are as bright as the biggest of them
+		hemi = max(hemi, smoothstep(0.0, 0.85, face) * fade * s_cap / 1.8);
 		// the struck side: the half of the cage facing the contact, nothing past its edge
 		float side = smoothstep(0.0, 0.3, dot(un, snorm(h.xyz / rad)));
 		float spread = clamp(hitw[i].z * mix(1.0, 0.55, weak), wpx * 12.0, maxR * 0.6);
-		float d = length(lp - h.xyz);
+		vec3 rel = lp - h.xyz;
+		float d = length(rel);
 		float m = side * (1.0 - smoothstep(spread * 0.5, spread, d));
 		if (m <= 0.0) { continue; }
 		float heat = mix(1.0, 1.8, weak);
-		float fade = (1.0 - f) * (1.0 - f) * smoothstep(0.0, 0.025, age);
-		vec3 hn = snorm(h.xyz / rad);
 		vec3 t1 = snorm(cross(abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), hn));
 		vec3 t2 = cross(hn, t1);
-		vec3 rel = lp - h.xyz;
-		// Project along true 3D shell distance d so ripples wrap curved flanks without planar stalling (issue 3323 r2)
-		vec2 tang = vec2(dot(rel, t1), dot(rel, t2));
-		float tlen = length(tang);
-		vec2 rdir = tlen > 1e-4 ? tang / tlen : vec2(1.0, 0.0);
-		float rscale = max(spread * 1.05, wpx * 14.0);
-		vec2 ruv = rdir * (d / rscale) * 0.5 + 0.5;
-		vec4 rp = flip4(shield_ripple, ruv, f);
-		float rg = pow(rp.r, 1.35) * (0.85 + 0.35 * rp.a);
-		float patch = rp.g;
-		float cscale = max((1.5 + s_cap * 0.45) * mix(1.0, 0.75, weak), wpx * 7.0);
-		vec2 cuv = rdir * (d / cscale) * 0.5 + 0.5;
-		float cflare = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? flip4(shield_ripple, cuv, clamp(age / 0.20, 0.0, 1.0)).b : 0.0;
-		contact += cflare * 1.85 * (1.0 - smoothstep(0.06, 0.18, age)) * s_cap * heat * side * mix(1.0, 0.25, fx_calm);
-		I += (rg * 1.15 + patch * 0.10) * m * fade * s_cap * heat;
+		float front = sqrt(f) * spread * FRONT_SHARE;
+		float band = max(spread * BAND_SHARE, wpx * 9.0);
+		float dq = mix(d, length(cell.centre - h.xyz), QUANT[style]);
+		vec4 wv = read_wave(rel, d, dq, front, band, t1, t2, lpx, lpy);
+		// relief that faces the incoming wave catches it first
+		float face_in = clamp(1.0 - 1.5 * dot(cell.lean, rel / max(d, 1e-3)), 0.25, 2.2);
+		float ring = wv.r * (1.0 + 0.5 * (wv.g * 2.0 - 1.0)) * face_in + wv.b * 0.55;
+		I += (ring * 1.3 + wv.a * 0.30) * m * fade * s_cap * heat;
+		if (age < SPLASH_T) {
+			float cscale = max(spread * SPLASH_SHARE, wpx * 7.0);
+			vec2 tang = vec2(dot(rel, t1), dot(rel, t2));
+			vec2 cuv = tang * (d / max(length(tang), 1e-4)) / cscale;
+			if (dot(cuv, cuv) < 1.0) {
+				// white at its heart, the faction's colour at its rim; the strongest splash only, as with the glow
+				float core = 1.0 - smoothstep(0.0, 0.62, length(cuv));
+				// the bake's first frames only (a solid hot spot spreading); it cools by fading, not by the bake's grainy burn-out
+				float splash = heat_at(cuv, 0.30 * smoothstep(0.0, SPLASH_T * 0.5, age)) * (1.0 - smoothstep(0.06, SPLASH_T, age));
+				contact = max(contact, splash * splash * (0.40 + 0.95 * core) * CONTACT_GAIN * s_cap * heat * side * mix(1.0, 0.25, fx_calm));
+				splash_hot = max(splash_hot, splash * core);
+			}
+		}
 		lit = max(lit, m * fade);
 		weak_most = max(weak_most, weak * m);
 		if (hitw[i].w > 0.5) {
@@ -462,6 +640,7 @@ void fragment() {
 	// the depth edge: where the lit cage meets anything behind it, a thin bright line
 	I += near_geo * lit * 1.6;
 	I += strain * (0.25 + 2.0 * fres);
+	I = I <= 2.0 ? I : 2.0 + 2.0 * (1.0 - exp(-(I - 2.0) * 0.5));   // focused fire crowds the cage, it never whites it out
 
 	// regen: wide softly feathered Blender energy veil sweeps stern to bow (issue 3323 r2)
 	float ra = scene_t - regen_t;
@@ -476,30 +655,24 @@ void fragment() {
 		}
 	}
 
-	// ---- the faction's authored Blender surface and fracture atlas (only ever multiplies light that is already there)
-	float s_freq = style == 1 ? 0.165 : (style == 3 ? 0.095 : 0.072);
-	vec3 s_pos = lp * s_freq;
-	vec3 s_drift = vec3(scene_t * (style == 2 ? 0.025 : 0.012));
-	vec4 surf = tri_tex(shield_surface, s_pos + s_drift, w3);
-	vec4 dom = dom_tex(shield_surface, s_pos, w3);
-	vec4 frac_s = tri_tex(shield_surface, s_pos, w3);
+	// ---- the faction's baked cells (they only ever multiply light that is already there)
 	float pat = 1.0;
 	if (style == 0) {
-		pat = 0.48 + 1.15 * surf.r + 0.30 * surf.a;
+		pat = 0.26 + 0.60 * cell.fill + 0.95 * cell.line + 0.20 * cell.halo + 0.65 * cell.fine;
 	} else if (style == 1) {
-		float hex_e = mix(frac_s.g, dom.g, 0.78);
-		pat = 0.30 + 1.85 * hex_e + 0.30 * dom.a;
+		pat = 0.14 + 0.40 * cell.fill + 1.55 * cell.line + 0.30 * cell.halo + 0.45 * cell.fine;
 	} else if (style == 2) {
-		float fl = mix(step(0.3, fract(dom.b * 7.3 + floor(scene_t * 6.0) * 0.37)), 0.8, fx_calm);
-		pat = mix(0.5, 1.0, fl) * (0.38 + 1.10 * surf.r + 0.32 * surf.a);
+		float fl = mix(step(0.3, fract(cell.id * 7.3 + floor(scene_t * 6.0) * 0.37)), 0.8, fx_calm);
+		pat = mix(0.5, 1.0, fl) * (0.20 + 0.80 * cell.fill + 0.75 * cell.line + 0.20 * cell.halo + 0.60 * cell.fine);
 	} else {
-		pat = 0.55 + 0.70 * surf.r + 0.40 * dom.a;
+		pat = 0.22 + 0.70 * cell.fill + 0.95 * cell.line + 0.25 * cell.halo + 0.85 * cell.fine;
 	}
 	pat = mix(pat, 1.0, 0.25 * weak_most);
+	contact *= 0.45 + 0.55 * min(pat, 1.5);   // the splash burns along the cells it landed on
 
 	vec3 C = col;
 	if (style == 3) {
-		C = mix(col, rainbow(fract(ndv * 1.8 + dot(nl, vec3(0.3, 0.5, 0.2)) * 0.6 + surf.r * 0.35 + scene_t * 0.05)) * length(col) * 0.75, 0.55);
+		C = mix(col, rainbow(fract(ndv * 1.8 + dot(nl, vec3(0.3, 0.5, 0.2)) * 0.6 + cell.fill * 0.35 + scene_t * 0.05)) * length(col) * 0.75, 0.55);
 	}
 	if (edge_mode == 1) {
 		C = mix(C, edge_col * length(col) * 0.577, smoothstep(0.1, 0.6, fres));
@@ -507,7 +680,8 @@ void fragment() {
 		float eh = fract(dot(nl, vec3(0.5, 0.3, 0.7)) * 1.5 + fres * 0.8);
 		C = mix(C, rainbow(eh) * length(col) * 0.7, smoothstep(0.15, 0.7, fres));
 	}
-	float total = I * pat * (0.75 + 1.1 * fres);
+	// The struck half's faint glow rides the same pattern, strongest at the silhouette, and never adds up across hits.
+	float total = I * pat * (0.75 + 1.1 * fres) + hemi * HEMI_GAIN * pat * (0.35 + fres);
 
 	// ---- dev only (Neon's mid option): a thin edge on the live sides while hovered or selected
 	if (rest_edge > 0.001) {
@@ -529,6 +703,8 @@ void fragment() {
 	if (breaking) {
 		float facing = dot(un, snorm(brk_dir));
 		float dist = (1.0 - facing) * 0.5;
+		// Whole cells let go at once: the same measure taken at the cell's centre, so it is one value per cell.
+		float cdist = (1.0 - dot(snorm(cell.centre / rad), snorm(brk_dir))) * 0.5;
 		float life = 1.0 - ba / brk_win;
 		float calm = mix(1.0, 0.3, fx_calm);
 		float gw = style == 3 ? 1.0 : 0.0;
@@ -546,28 +722,26 @@ void fragment() {
 		float open_burst = k_in && ba < 0.32 ? flip4(shield_events, kuv, clamp(ba / 0.32, 0.0, 1.0)).a : 0.0;
 		float add2 = 0.0;
 		float add = open_burst * 1.45 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres);
-		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, dist);
+		float seam = clamp(cell.line + 0.35 * cell.halo, 0.0, 1.0);
+		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, cdist);
 		float wx = (dist - bp) / (bw * 4.2) + 0.5;
 		float wy = fract(dot(lp, vec3(0.05, 0.07, 0.06)) + ba * 0.35);
 		float wave_s = (wx > 0.0 && wx < 1.0) ? flip4(shield_events, vec2(wx, wy), clamp(ba / max(brk_close, 0.1), 0.0, 1.0)).b : 0.0;
 		float band = wave_s * 1.9 * env;
-		float rim_tear = wave_s * (0.5 + 0.9 * dom.g) * 1.15 * env;
-		float passed = dist - bp;
+		float rim_tear = wave_s * (0.5 + 0.9 * seam) * 1.15 * env;
+		float passed = cdist - bp;
 		if (style == 1) {
-			// Meridian: crisp Blender hex lattice edges light ahead of the wave, then each hex cell fills bright and pops
-			float jit = (dom.b - 0.5) * 0.08;
-			float cp = passed + jit;
-			float edge = mix(frac_s.g, dom.g, 0.78);
-			float ahead = edge * exp(-max(-cp, 0.0) / 0.12) * step(cp, 0.0) * 1.85 * env;
+			// Meridian: the lattice lights ahead of the wave, then each hex fills bright and pops as one piece
+			float cp = passed + (cell.id - 0.5) * 0.08;
+			float ahead = seam * exp(-max(-cp, 0.0) / 0.12) * step(cp, 0.0) * 1.85 * env;
 			float pop = smoothstep(-0.04, 0.0, cp) * (1.0 - smoothstep(0.0, 0.05, cp)) * 2.2 * calm * env;
 			alive = step(cp, 0.0);
-			add += ahead + pop * (0.65 + 0.45 * edge) + rim_tear * 0.35;
+			add += ahead + pop * (0.65 + 0.45 * seam) + rim_tear * 0.35;
 			hot += pop * 0.32;
 		} else if (style == 3) {
-			// Glasswrights: dominant-axis Blender crystal bevel ridges keep prism facets crisp across curved regions
-			vec2 fv = vec2(1.0 - clamp(dom.g * 1.15, 0.0, 1.0), dom.b);
-			float fr = fv.y;
-			float fd = dist + (fr - 0.5) * bw * 2.2;
+			// Glasswrights: the crystal's own ridges split the wave into three hues, facet by facet
+			float fr = cell.id;
+			float fd = cdist + (fr - 0.5) * bw * 2.2;
 			float o = bw * 1.2;
 			float dr = (fd - bp + o) / bw;
 			float dg = (fd - bp) / bw;
@@ -575,10 +749,10 @@ void fragment() {
 			float br = exp(-dr * dr) * (0.55 + 0.45 * wave_s);
 			float bg = exp(-dg * dg) * (0.55 + 0.45 * wave_s);
 			float bb = exp(-db * db) * (0.55 + 0.45 * wave_s);
-			float ridge = smoothstep(clamp(wpx * 0.42 * 2.2, 0.14, 0.25), 0.0, fv.x);
+			float ridge = seam;
 			float face = 0.15 + 0.35 * fr;
-			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
-				* max(max(ridge, dom.a * 0.9), step(0.8, fr) * 0.4) * 0.75 * calm;
+			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fr * 0.06, 0.0) / 0.05)
+				* max(max(ridge, cell.fine * 0.9), step(0.8, fr) * 0.4) * 0.75 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
@@ -590,31 +764,32 @@ void fragment() {
 			hn = max(mix(vec3(dot(hn, vec3(0.333))), hn, GLASS_SAT), vec3(0.0));
 			C = mix(C, (hn * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 1.05,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
-			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
+			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, cdist);
 		} else if (style == 0) {
-			// Sunward: Blender Voronoi fracture cracks run white-gold ahead of the wave, plates flare and peel
-			float crack = mix(frac_s.g, dom.g, 0.65) * exp(-max(-passed, 0.0) / 0.11) * step(passed, 0.02) * 1.9 * env;
-			float sheet = smoothstep(-0.01, 0.0, passed - dom.b * 0.04) * exp(-max(passed - dom.b * 0.04, 0.0) / 0.045) * 0.95 * calm * env;
+			// Sunward: the plate seams run white-gold ahead of the wave, then each gilded plate flares and peels whole
+			float crack = seam * exp(-max(-passed, 0.0) / 0.11) * step(passed, 0.02) * 1.9 * env;
+			float peel = passed - cell.id * 0.04;
+			float sheet = smoothstep(-0.01, 0.0, peel) * exp(-max(peel, 0.0) / 0.045) * 0.95 * calm * env;
 			add += crack + sheet * pat + band * 0.6 + rim_tear * 0.5;
 			hot += crack * 0.4;
 		} else {
-			// Hullbreakers: bold glowing cobbled patch plates stutter and tear loose ahead of the closing wave
-			float stut = mix(mix(0.08, 1.0, step(0.45, fract(dom.b * 11.7 + floor(scene_t * 4.5) * 0.43))), 0.8, fx_calm);
-			float pdie = passed + dom.b * 0.07;
+			// Hullbreakers: cobbled patches stutter and tear loose one at a time ahead of the closing wave
+			float stut = mix(mix(0.08, 1.0, step(0.45, fract(cell.id * 11.7 + floor(scene_t * 4.5) * 0.43))), 0.8, fx_calm);
+			float pdie = passed + cell.id * 0.07;
 			alive = 1.0 - smoothstep(-0.02, 0.02, pdie);
 			float holding = step(pdie, 0.02);
-			float pwx = pdie / (bw * 3.8) + 0.5;
+			float pwx = (dist - bp + cell.id * 0.07) / (bw * 3.8) + 0.5;
 			float pwave = (pwx > 0.0 && pwx < 1.0) ? flip4(shield_events, vec2(pwx, wy), clamp(ba / max(brk_close, 0.1), 0.0, 1.0)).b : 0.0;
 			float plate_zone = smoothstep(-0.24, -0.01, pdie) * holding;
-			float plate_fill = (0.55 + 0.55 * surf.r) * (0.45 + 0.55 * fract(dom.b * 3.7)) * plate_zone * 1.75 * env;
-			float seam = dom.g * exp(-max(-pdie, 0.0) / 0.10) * holding * 1.65 * env;
-			add += (plate_fill + pwave * 0.95 * env + seam + dom.a * holding * 0.60 * env) * stut;
+			float plate_fill = (0.55 + 0.55 * cell.fill) * (0.45 + 0.55 * fract(cell.id * 3.7)) * plate_zone * 1.75 * env;
+			float weld = seam * exp(-max(-pdie, 0.0) / 0.10) * holding * 1.65 * env;
+			add += (plate_fill + pwave * 0.95 * env + weld + cell.fine * holding * 0.60 * env) * stut;
 		}
 		// Closing knot burst from Blender events atlas, finishing cleanly with the 1.225 s collapse
 		float kt = ba - brk_close;
 		float knot_burst = k_in && kt > 0.0 && kt < 0.22 ? flip4(shield_events, kuv, clamp(kt / 0.22, 0.0, 1.0)).a : 0.0;
 		add += knot_burst * 1.6 * calm;
-		add += alive * exp(-max(bp - dist, 0.0) / 0.1) * mix(0.3, 0.1, gw) * pat * env;
+		add += alive * exp(-max(bp - cdist, 0.0) / 0.1) * mix(0.3, 0.1, gw) * pat * env;
 		float endf = 1.0 - smoothstep(brk_close + 0.05, brk_close + 0.24, ba);
 		total = total * alive + (add * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) + add2 * (0.55 + 0.45 * fres)) * life * endf;
 		contact *= alive;
@@ -675,6 +850,76 @@ void fragment() {
 	}
 	if (total + contact + ion + ion_core < 0.002) { discard; }
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
-	ALBEDO = clamp((C * total + contact_col * contact + vec3(0.76, 0.92, 1.0) * ion_core + vec3(0.30, 0.62, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	vec3 splash_col = mix(C, contact_col, smoothstep(0.10, 0.75, splash_hot));
+	ALBEDO = clamp((C * total + splash_col * contact + vec3(0.76, 0.92, 1.0) * ion_core + vec3(0.30, 0.62, 1.0) * ion) * fx_gain, 0.0, 512.0);
 }
 """
+
+# Issue 4149 (part of 4125): the heaviest hits bend what is behind the cage, once, under the drawn wave. It is its own mesh
+# on the cage's shape (never a next_pass, and the cage itself never reads the screen), because any visible reader makes
+# the renderer copy the whole frame: fx_ship.gd shows it only while such a hit is crossing the cage, so it costs nothing
+# the rest of the time. It adds the bent picture and takes the straight one away; drawn before every other transparent
+# effect, so beams and flashes that come after stay where they are.
+const REFRACT := ("""
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
+""" + SH.COMMON + ("const float REFRACT_MIN = %.3f;\nconst float REFRACT_T = %.3f;\n" % [REFRACT_MIN, REFRACT_T]) + WAVE_LIB + """
+uniform sampler2D scr : hint_screen_texture, filter_linear, repeat_disable;
+uniform sampler2D refract_depth : hint_depth_texture, filter_nearest;
+void vertex() {
+	vP = fitted_shape ? VERTEX : VERTEX * rad;
+	vL = vP / rad;
+	vNL = fitted_shape ? NORMAL : snorm(NORMAL / rad);
+}
+float view_z_at(vec2 uv, mat4 inv_p) {
+	vec4 v = inv_p * vec4(uv * 2.0 - 1.0, texture(refract_depth, uv).r, 1.0);
+	return v.z / v.w;
+}
+void fragment() {
+	vec3 lp = vP;
+	vec3 un = snorm(vL);
+	vec3 lpx = dFdx(lp);
+	vec3 lpy = dFdy(lp);
+	float maxR = length(rad);
+	float wpx = px_world(1.0, -VERTEX.z, PROJECTION_MATRIX);
+	// the cell centre, as the cage reads it: the bend steps with the drawn wave
+	vec3 w = plane_w(snorm(vNL));
+	vec3 centre = vec3(0.0);
+	for (int a = 0; a < 3; a++) {
+		if (w[a] > 0.0) {
+			vec4 c = textureGrad(shield_field, plane_uv(a, lp), plane(a, lpx) * S_FREQ[style], plane(a, lpy) * S_FREQ[style]);
+			centre += w[a] * (lp + plane_up(a, (c.ba - 0.5) * 0.5 / S_FREQ[style]));
+		}
+	}
+	vec3 push = vec3(0.0);
+	for (int i = 0; i < 6; i++) {
+		vec4 h = hits[i];
+		float age = scene_t - h.w;
+		float life = max(hitw[i].y, 1e-3);
+		if (hitw[i].x < REFRACT_MIN || age < 0.0 || age >= min(life, REFRACT_T)) { continue; }
+		vec3 hn = snorm(h.xyz / rad);
+		float side = smoothstep(0.0, 0.3, dot(un, hn));
+		float spread = clamp(hitw[i].z * mix(1.0, 0.55, 1.0 - clamp(hitk[i], 0.0, 1.0)), wpx * 12.0, maxR * 0.6);
+		vec3 rel = lp - h.xyz;
+		float d = length(rel);
+		float m = side * (1.0 - smoothstep(spread * 0.5, spread, d));
+		if (m <= 0.0) { continue; }
+		vec3 t1 = snorm(cross(abs(hn.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), hn));
+		vec4 wv = read_wave(rel, d, mix(d, length(centre - h.xyz), QUANT[style]), sqrt(age / life) * spread * FRONT_SHARE,
+			max(spread * BAND_SHARE, wpx * 9.0), t1, cross(hn, t1), lpx, lpy);
+		float u = age / min(life, REFRACT_T);
+		float env = smoothstep(0.0, 0.03, age) * (1.0 - u) * (1.0 - u);
+		push += rel / max(d, 1e-3) * (wv.g * 2.0 - 1.0) * m * env * min(hitw[i].x, 2.4) * spread * 0.16;
+	}
+	if (dot(push, push) < 1e-8) { discard; }
+	vec4 at = PROJECTION_MATRIX * vec4(VERTEX + (VIEW_MATRIX * MODEL_MATRIX * vec4(push, 0.0)).xyz, 1.0);
+	vec2 off = at.xy / at.w * 0.5 + 0.5 - SCREEN_UV;
+	float far = length(off);
+	off *= min(1.0, 0.018 / max(far, 1e-6));
+	vec2 uv = SCREEN_UV + off;
+	// never pull something that stands in front of the shield, or the screen's edge, into the bend
+	if (far < 1e-5 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { discard; }
+	if (view_z_at(uv, INV_PROJECTION_MATRIX) > VERTEX.z) { discard; }
+	ALBEDO = textureLod(scr, uv, 0.0).rgb - textureLod(scr, SCREEN_UV, 0.0).rgb;
+}
+""")

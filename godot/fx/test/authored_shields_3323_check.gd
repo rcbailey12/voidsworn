@@ -42,12 +42,13 @@ func _box_ship(world: Node3D, fx: FX, sid: String, faction: String, pos: Vector3
 
 func _run() -> void:
 	# 1. Shader source checks: authored samplers present, procedural pattern generators removed
-	for pair in [["CAGE.SHADER", CAGE.SHADER], ["SH.SHIELD", SH.SHIELD]]:
-		var label: String = pair[0]
-		var code: String = pair[1]
-		_check(code.contains("uniform sampler2D shield_surface") and code.contains("uniform sampler2D shield_ripple")
-			and code.contains("uniform sampler2D shield_events"),
-			label + " declares all three authored Blender shield atlases")
+	# Issue 4149: the cage reads its faction's own field, detail and wave bakes; the fitted control keeps the older pair.
+	for row in [["CAGE.SHADER", CAGE.SHADER, ["shield_field", "shield_detail", "shield_wave", "shield_heat", "shield_events"]],
+			["SH.SHIELD", SH.SHIELD, ["shield_surface", "shield_ripple", "shield_events"]]]:
+		var label: String = row[0]
+		var code: String = row[1]
+		for map: String in row[2]:
+			_check(code.contains("uniform sampler2D " + map), "%s declares the authored Blender map %s" % [label, map])
 		var frag: String = code.get_slice("void fragment()", 1)
 		_check(not code.contains("vor3(") and not code.contains("tri_fbm(") and not code.contains("hex2(")
 			and not code.contains("hexcell(") and not frag.contains("vnoise(") and not frag.contains("fbm("),
@@ -67,21 +68,20 @@ func _run() -> void:
 	fx.setup({"camera": cam, "quality": "high", "shake": 0.0})
 
 	var factions := [
-		["sunward", 0, "res://fx/atlases/shields/shield_sunward_surface.png"],
-		["meridian", 1, "res://fx/atlases/shields/shield_meridian_surface.png"],
-		["hullbreakers", 2, "res://fx/atlases/shields/shield_hullbreaker_surface.png"],
-		["glasswrights", 3, "res://fx/atlases/shields/shield_glasswright_surface.png"],
+		["sunward", 0],
+		["meridian", 1],
+		["hullbreakers", 2],
+		["glasswrights", 3],
 	]
 	for entry in factions:
 		var fac: String = entry[0]
-		var expected_tex: String = entry[2]
 		var s = _box_ship(world, fx, "s_" + fac, fac, Vector3(0, 0, float(entry[1]) * 30.0))
 		var mat: ShaderMaterial = s._shield_mat
-		var surf := mat.get_shader_parameter("shield_surface") as Texture2D
-		var rip := mat.get_shader_parameter("shield_ripple") as Texture2D
 		var ev := mat.get_shader_parameter("shield_events") as Texture2D
-		_check(surf != null and surf.resource_path == expected_tex, fac + " binds its authored Blender surface atlas")
-		_check(rip != null and rip.resource_path == "res://fx/atlases/shields/shield_ripple_atlas.png", fac + " binds ripple flipbook")
+		for map in ["field", "detail", "wave"]:
+			var tex := mat.get_shader_parameter("shield_" + map) as Texture2D
+			_check(tex != null and tex.resource_path == "res://fx/atlases/shields/shield_%s_%s.png" % [fac, map],
+				"%s binds its own authored Blender %s map" % [fac, map])
 		_check(ev != null and ev.resource_path == "res://fx/atlases/shields/shield_events_atlas.png", fac + " binds events flipbook")
 
 		# Flush baseline pools before testing shield impact, ion beam, graze and collapse

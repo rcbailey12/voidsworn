@@ -9,6 +9,7 @@ const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
+const CAGE := preload("res://fx/fx_shield_cage.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const LW_BOOK := preload("res://fx/layers/book.gd")
 const CORE_MOD := preload("res://fx/layers/core.gd")
@@ -138,11 +139,19 @@ func _test_residency_across_teardown(world: Node3D, cam: Camera3D) -> void:
 		"res://fx/atlases/rebake/s0/death/capital/flash_color.png",
 		"res://fx/atlases/weapons/lw_muzzle_embers_macro/lw_muzzle_embers_macro_color.png",
 		COMBAT_VFX.atlas_path("shield_impact_ripple", "color"),
+		CAGE.map_path(0, "field"),
+		CAGE.map_path(2, "wave"),
 	]
 	var refs_b1 := {}
 	for p in sample_paths:
 		_check(ATLAS_STOCK.has_cached(p), "battle 1 stock cached sample atlas: %s" % p.get_file())
 		refs_b1[p] = ATLAS_STOCK.fetch(p, ATLAS_STOCK.COMMON_BUCKET)
+
+	# Issue 4149: a battle loads the shield maps of the factions in it, and no others.
+	for fi in CAGE.FACTIONS.size():
+		for map: String in CAGE.MAPS:
+			_check(ATLAS_STOCK.has_cached(CAGE.map_path(fi, map)) == (CAGE.FACTIONS[fi] in ["sunward", "hullbreakers"]),
+				"battle 1 shield %s map for %s is %s" % [map, CAGE.FACTIONS[fi], "resident" if CAGE.FACTIONS[fi] in ["sunward", "hullbreakers"] else "left on disk"])
 
 	# Tear down battle 1 (dstate.clear()). Stock must stay resident.
 	fx1.release(false)
@@ -259,6 +268,9 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 		"warmup_delta loads glasswright core and chorus rupture atlases for reinforcements")
 	_check(lw_after.has("res://fx/atlases/weapons/lw_body_core_star/lw_body_core_star_color.png"),
 		"warmup_delta loads reinforcement weapon atlases")
+	_check(ATLAS_STOCK.has_cached(CAGE.map_path(3, "field")) and ATLAS_STOCK.has_cached(CAGE.map_path(3, "wave"))
+		and not ATLAS_STOCK.has_cached(CAGE.map_path(1, "field")),
+		"warmup_delta loads the shield maps of a reinforcing Glasswright ship only")
 	_check(fx_sh.late_shader_count() == 0, "warmup_delta incurs zero late shader compiles")
 	fx_sh.release(false)
 	fx_sh.free()
@@ -281,6 +293,11 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 		and not cv_ce.has(COMBAT_VFX.atlas_path("wpn_impact_kinetic_core", "color"))
 		and not cv_ce.has(COMBAT_VFX.atlas_path("wpn_muzzle_flash_heavy", "color")),
 		"unshielded chorus+eclipse battle skips shield, smoke, combustion and kinetic combat VFX atlases")
+	var shield_maps := 0
+	for fi in CAGE.FACTIONS.size():
+		for map: String in CAGE.MAPS:
+			shield_maps += int(ATLAS_STOCK.has_cached(CAGE.map_path(fi, map)))
+	_check(shield_maps == 0, "unshielded chorus+eclipse battle loads no shield maps (%d)" % shield_maps)
 	_check(ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
 		and ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png"),
 		"chorus battle loads chorus rupture atlases")
@@ -466,12 +483,14 @@ func _test_encounter_state_reset_and_shutdown(world: Node3D, cam: Camera3D) -> v
 	fx_node.dstate["shield_surface_followers"] = [{"stale": true}]
 	fx_node.dstate["lw_attached"] = [{"stale": true}]
 	fx_node.dstate["pen_stop_at"] = {1: 4.5}
+	fx_node.dstate["shield_refract"] = {"stale": 99.0}
 	fx_node.reset_encounter()
 	_check(not fx_node.dstate.has("death_links")
 		and not fx_node.dstate.has("shield_surface_followers")
 		and not fx_node.dstate.has("lw_attached")
-		and not fx_node.dstate.has("pen_stop_at"),
-		"reset_encounter clears encounter-only arrays and dicts (death_links, followers, lw_attached, pen_stop_at)")
+		and not fx_node.dstate.has("pen_stop_at")
+		and not fx_node.dstate.has("shield_refract"),
+		"reset_encounter clears encounter-only arrays and dicts (death_links, followers, lw_attached, pen_stop_at, shield_refract)")
 	_check(ATLAS_STOCK.has_cached(p), "reset_encounter preserves persistent FX atlas stock")
 	fx_node.release(false)
 	fx_node.free()

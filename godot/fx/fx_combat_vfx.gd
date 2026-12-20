@@ -155,7 +155,7 @@ void vertex() {
 			size = min(size, max_extent);
 		}
 		vec2 lxy = vec2(VERTEX.x * aspect_x, VERTEX.y) * size;
-		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * 0.45);
+		float sag = clamp(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * -0.45, size * 0.45);
 		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
 		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 		particle_depth = -vw.z;
@@ -183,7 +183,7 @@ void fragment() {
 		float sn = sin(spin);
 		vec2 c = UV - vec2(0.5);
 		uv = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs) + vec2(0.5);
-		in_uv = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+		in_uv = 1.0 - smoothstep(0.43, 0.5, length(c));   // a round edge: no square corner ever shows on the skin
 	}
 	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
@@ -279,7 +279,7 @@ void vertex() {
 			size = min(size, max_extent);
 		}
 		vec2 lxy = vec2(VERTEX.x * aspect_x, VERTEX.y) * size;
-		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * 0.45);
+		float sag = clamp(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), size * -0.45, size * 0.45);
 		vec3 wp = (MODEL_MATRIX * vec4(lxy.x, lxy.y, -sag, 1.0)).xyz + velocity * elapsed;
 		vec3 vw = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
 		particle_depth = -vw.z;
@@ -307,7 +307,7 @@ void fragment() {
 		float sn = sin(spin);
 		vec2 c = UV - vec2(0.5);
 		uv = vec2(c.x * cs - c.y * sn, c.x * sn + c.y * cs) + vec2(0.5);
-		in_uv = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+		in_uv = 1.0 - smoothstep(0.43, 0.5, length(c));   // a round edge: no square corner ever shows on the skin
 	}
 	vec2 fa = (texture(motion, cell_uv(uv, a)).rg - 0.5) * 0.25;
 	vec2 fb = (texture(motion, cell_uv(uv, b)).ba - 0.5) * 0.25;
@@ -537,6 +537,70 @@ static func surface_patch_mesh(fx) -> Mesh:
 	return fx.dstate["surface_patch_mesh"] as Mesh
 
 
+# Issue 4149: how a drawn shield skin bends around a contact, read from the collision mesh it was built with: one ray down
+# the contact's normal, then four more a patch's reach away. The patch tilts at most SKIN_TILT toward the skin, bends
+# either way (a waist is a saddle), and shrinks until its corners lie within SKIN_FIT of the skin (hull units).
+const SKIN_FIT := 0.12
+const SKIN_TILT := 0.24
+const SKIN_TRIES := 7
+const SKIN_TAPS := [Vector2(1.0, 0.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(0.0, -1.0)]
+const SKIN_CORNERS := [Vector2(1.0, 1.0), Vector2(-1.0, 1.0), Vector2(-1.0, -1.0), Vector2(1.0, -1.0)]
+
+
+# How far below the contact's plane the skin lies at `uv` (INF: no skin there). `lift` is where the ray starts.
+static func _skin_drop(skin: TriangleMesh, at: Vector3, frame: Basis, uv: Vector2, lift: float) -> float:
+	var hit := skin.intersect_ray(at + frame * Vector3(uv.x, uv.y, lift), -frame.z)
+	return INF if hit.is_empty() else (at - (hit["position"] as Vector3)).dot(frame.z)
+
+
+static func _skin_taps(skin: TriangleMesh, at: Vector3, frame: Basis, reach: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for uv: Vector2 in SKIN_TAPS:
+		out.append(_skin_drop(skin, at, frame, uv * reach, reach + 0.2))
+		if is_inf(out[-1]):
+			return PackedFloat32Array()
+	return out
+
+
+static func _skin_fit(target, lp: Vector3, ln: Vector3, lt1: Vector3, reach: float) -> Dictionary:
+	var skin := target.get("_shield_tm") as TriangleMesh
+	if skin == null:
+		return {}
+	var offset: Vector3 = target._shield_contact_offset
+	var at := lp - offset
+	var mid := skin.intersect_ray(at + ln * 0.6, -ln)
+	if mid.is_empty():
+		return {}
+	at = mid["position"]
+	var flat := Basis(lt1, ln.cross(lt1).normalized(), ln)
+	var ext := reach
+	var best := {}
+	for _try in SKIN_TRIES:
+		var half := ext * 0.5        # the patch is a unit quad: its corners sit half an extent out on both axes
+		var tap := half * 0.8
+		ext *= 0.78                  # the next try, if this one does not lie flat enough
+		var drops := _skin_taps(skin, at, flat, tap)
+		if drops.is_empty():
+			continue
+		# lean the patch to the skin's mean slope there, then read the bend in the leaned frame
+		var lean := (Vector2(drops[0] - drops[1], drops[2] - drops[3]) / (2.0 * tap)).limit_length(SKIN_TILT)
+		var up := (flat.z + flat.x * lean.x + flat.y * lean.y).normalized()
+		var side := (flat.x - up * flat.x.dot(up)).normalized()
+		var frame := Basis(side, up.cross(side).normalized(), up)
+		drops = _skin_taps(skin, at, frame, tap)
+		if drops.is_empty():
+			continue
+		var curve := Vector2(drops[0] + drops[1], drops[2] + drops[3]) / (tap * tap)
+		var want := clampf(0.5 * half * half * (curve.x + curve.y), half * -0.9, half * 0.9)   # as the shader clamps it
+		var off := 0.0
+		for uv: Vector2 in SKIN_CORNERS:
+			off = maxf(off, absf(_skin_drop(skin, at, frame, uv * half, half + 0.2) - want))
+		best = {"lp": at + offset, "ln": up, "lt1": side, "curve": curve, "max_extent": half * 2.0}
+		if off <= SKIN_FIT:
+			break
+	return best
+
+
 static func shield_surface_frame(target, p: Vector3, n: Vector3) -> Dictionary:
 	var wn := n.normalized() if n.length_squared() > 1e-6 else Vector3.UP
 	var eps := 0.025
@@ -561,14 +625,23 @@ static func shield_surface_frame(target, p: Vector3, n: Vector3) -> Dictionary:
 		var gl := maxf(grad.length(), 1e-4)
 		var k1 := clampf((lt1.x * lt1.x / (rx * rx) + lt1.y * lt1.y / (ry * ry) + lt1.z * lt1.z / (rz * rz)) / gl, 0.0, 2.0)
 		var k2 := clampf((lt2.x * lt2.x / (rx * rx) + lt2.y * lt2.y / (ry * ry) + lt2.z * lt2.z / (rz * rz)) / gl, 0.0, 2.0)
+		var k_max := maxf(maxf(k1, k2), 0.01)
+		var r_min := minf(ry, rz)
+		var max_ext := clampf(minf(1.55 / k_max, r_min * 1.9), 1.4, rad.length() * 0.72)
+		# the fitted skin is what the ship draws; the egg's own curve above stays for a ship without one
+		var skin := _skin_fit(target, lp_s, ln, lt1, max_ext)
+		if not skin.is_empty():
+			lp_s = skin["lp"]
+			ln = skin["ln"]
+			lt1 = skin["lt1"]
+			k1 = (skin["curve"] as Vector2).x
+			k2 = (skin["curve"] as Vector2).y
+			max_ext = skin["max_extent"]
 		var world_n := (xf.basis * ln).normalized()
 		var wt1 := (xf.basis * lt1).normalized()
 		var wt2 := world_n.cross(wt1).normalized()
 		wt1 = wt2.cross(world_n).normalized()
 		var wp: Vector3 = xf * (lp_s + sc) + world_n * eps
-		var k_max := maxf(maxf(k1, k2), 0.01)
-		var r_min := minf(ry, rz)
-		var max_ext := clampf(minf(1.55 / k_max, r_min * 1.9), 1.4, rad.length() * 0.72)
 		return {
 			"pos": wp, "basis": Basis(wt1, wt2, world_n), "normal": world_n,
 			"curve": Vector2(k1, k2), "max_extent": max_ext,
@@ -829,20 +902,6 @@ static func heavy_muzzle(fx, p: Vector3, dir: Vector3, at: float, col: Color, k:
 	var size := 1.85 * scale * k
 	return draw(fx, "wpn_muzzle_flash_heavy", p + dir * 0.06 * k, dir, at + 0.008, size, 0.24, col, 1.35,
 		dir * 1.0 * k * fx.unit, op, 14.0, null, true)
-
-
-static func shield_ripple(fx, p: Vector3, n: Vector3, at: float, k: float, spread: float, life: float,
-		col: Color, torp: bool, light: bool, target = null) -> bool:
-	var size := clampf(spread * 0.24, 1.35 * k, 4.6 * k)
-	if torp:
-		size = maxf(size, 3.4 * k)
-	elif light:
-		size = minf(size, 1.85 * k)
-	var dur := clampf(life * 0.65, 0.28, 0.68)
-	var power := 1.45 if torp else (0.95 if light else 1.25)
-	var px := 20.0 if torp else (10.0 if light else 14.0)
-	return draw(fx, "shield_impact_ripple", p, n, at, size, dur, col, power,
-		Vector3.ZERO, 0.92, px, null, true, target, true)
 
 
 static func shield_break(fx, p: Vector3, n: Vector3, at: float, k: float, col: Color, size := 3.2, life := 0.56,
