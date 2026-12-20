@@ -415,6 +415,7 @@ func release(wait := true) -> void:
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	ATLAS_STOCK.settle_ready()   # issue 4106: take back finished threaded atlas loads without blocking
 	ATLAS_STOCK.set_active_factions([])   # issue 4106: allow LRU eviction after battle teardown
+	_end_arrivals()
 	_say_post_cover()
 	_set_warm_phase("boot")
 	_end_dim()
@@ -3299,6 +3300,7 @@ const ARRIVAL_FILE_WAIT_MS := 15000
 var _arrival_queue: Array[SHIP] = []
 var _arrival_running := false
 var _arrival_gen := 0
+var _arrival_bodies: Array[String] = []   # munition files out on the loader threads
 # Work done after the cover left, this battle (post_cover_report adds what the stock, the shader bank and the hulls count)
 var post_cover := {}
 var _cover_dropped := false
@@ -3327,6 +3329,14 @@ func _end_arrivals() -> void:
 	_arrival_gen += 1
 	_arrival_queue.clear()
 	_arrival_running = false
+	_take_back_bodies()
+
+
+# A threaded request nobody takes back stays pinned in ResourceLoader until the game quits.
+func _take_back_bodies() -> void:
+	for path in _arrival_bodies:
+		ResourceLoader.load_threaded_get(path)
+	_arrival_bodies.clear()
 
 
 func arrivals_pending() -> bool:
@@ -3478,14 +3488,13 @@ func _arrival_files(clock: Dictionary, paths: Dictionary, files: Array[String], 
 	var queue: Array = []
 	for p in files:
 		queue.append([p, str(paths.get(p, ATLAS_STOCK.COMMON_BUCKET))])
-	var bodies: Array[String] = []
 	if ATLAS_STOCK._threaded_allowed():
 		for faction in plan["factions"]:
 			for look in WEAP.munition_kits().get(faction, []):
 				var path := WEAP.munition_path(str(faction), str(look))
 				if not dstate.has(WEAP.munition_key(str(faction), str(look))) and ResourceLoader.exists(path) \
 						and ResourceLoader.load_threaded_request(path) == OK:
-					bodies.append(path)
+					_arrival_bodies.append(path)
 	var held: Array[Resource] = []   # keeps a loaded body alive until its step asks for it
 	var deadline := Time.get_ticks_msec() + ARRIVAL_FILE_WAIT_MS
 	var late := false
@@ -3494,15 +3503,15 @@ func _arrival_files(clock: Dictionary, paths: Dictionary, files: Array[String], 
 		if not LW_BOOK._pending.is_empty():
 			LW_BOOK.warm_collect_slice(self, ARRIVAL_BUDGET_US)
 		late = Time.get_ticks_msec() >= deadline
-		for path in bodies.duplicate():
+		for path in _arrival_bodies.duplicate():
 			if late or ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				bodies.erase(path)
+				_arrival_bodies.erase(path)
 				held.append(ResourceLoader.load_threaded_get(path))   # a request must be taken back, late or not
-		if late or (queue.is_empty() and LW_BOOK._pending.is_empty() and bodies.is_empty()):
+		if late or (queue.is_empty() and LW_BOOK._pending.is_empty() and _arrival_bodies.is_empty()):
 			break
 		if not await _arrival_turn(clock, true):
-			for path in bodies:
-				ResourceLoader.load_threaded_get(path)
+			if int(clock["gen"]) == _arrival_gen:
+				_take_back_bodies()   # else _end_arrivals did, and the list may be a newer arrival's
 			return false
 	clock["held"] = held
 	if not queue.is_empty() or not LW_BOOK._pending.is_empty():
