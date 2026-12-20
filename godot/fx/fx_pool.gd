@@ -132,6 +132,10 @@ class Pool:
 	var mi: MeshInstance3D
 	var rid: RID
 	var emitted = 0
+	var uploads := 0       # attribute regions sent so far (the checks count them)
+	# Issue 4171: slots a live beam moved since the last flush, slot -> the beam's particle entry. flush() sends neighbours
+	# as one region, so a beam made of many particles costs a few uploads a frame instead of one per particle.
+	var _moved := {}
 
 	# shape: [verts, normals (or empty), idx] for one particle; shape_fn (optional) gives each slot its own shape
 	func _init(capacity: int, mat: Material, parent: Node, name: String, shape: Array, shape_fn: Callable = Callable()) -> void:
@@ -236,18 +240,50 @@ class Pool:
 			p[10] = axis.z
 		if part["role"] == "ribbon":
 			p[11] = length
-		flush()
-		var data := PackedFloat32Array()
-		for v in vpp:
-			data.append_array(p)
-		RenderingServer.mesh_surface_update_attribute_region(rid, 0, int(part["slot"]) * vpp * STRIDE * 4, data.to_byte_array())
+		_moved[int(part["slot"])] = part
 
+	# New particles first, then the moved ones, so a beam born and moved in one frame ends on its moved pose.
 	func flush() -> void:
-		if n_pending == 0:
-			return
-		RenderingServer.mesh_surface_update_attribute_region(rid, 0, start * vpp * STRIDE * 4, pending.to_byte_array())
-		pending = PackedFloat32Array()
-		n_pending = 0
+		if n_pending > 0:
+			_upload(start, pending)
+			pending.clear()
+			n_pending = 0
+		if not _moved.is_empty():
+			_flush_moved()
+
+	# The particles a moved beam still owns, in slot order, adjacent slots joined into one region. The serial is tested
+	# again here: a later shot may have taken the slot since the move was queued, and it must not inherit the beam's pose.
+	func _flush_moved() -> void:
+		var slots := _moved.keys()
+		slots.sort()
+		var run := PackedFloat32Array()
+		var first := -1
+		var next := -1
+		for slot: int in slots:
+			var part: Dictionary = _moved[slot]
+			if emitted - int(part["serial"]) > cap:
+				continue
+			if slot != next and first >= 0:
+				_upload(first, run)
+				run.clear()
+				first = -1
+			if first < 0:
+				first = slot
+			var p: PackedFloat32Array = part["data"]
+			for v in vpp:
+				run.append_array(p)
+			next = slot + 1
+		if first >= 0:
+			_upload(first, run)
+		_moved.clear()
+
+	func _upload(slot: int, data: PackedFloat32Array) -> void:
+		uploads += 1
+		RenderingServer.mesh_surface_update_attribute_region(rid, 0, slot * vpp * STRIDE * 4, data.to_byte_array())
+
+	# A kept stage's next battle: no beam of the last one may still write into a slot.
+	func drop_moves() -> void:
+		_moved.clear()
 
 
 # ---------------------------------------------------------------- Batch (static, built once)

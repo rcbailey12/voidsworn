@@ -297,6 +297,7 @@ var _soft_mem: Array = []
 var flash_lift := false
 var _later: Array = []      # min-heap of [t, callable, insertion order]
 var _later_serial := 0
+var _soft_due: Array[Callable] = []   # issue 4171: due cosmetic callbacks waiting for frame time, oldest first (later_soft)
 var _shake_off = Vector2.ZERO
 var _punches: Array = []    # [t, amount] (F3 zoom punch)
 var _kick = 0.0             # the zoom punch now (share of the field of view taken off)
@@ -480,6 +481,7 @@ func release(wait := true) -> void:
 	_damage_ready.clear()
 	_surface_warm.clear()
 	_later.clear()
+	_clear_paced()
 	event_paths.clear()
 	_core_at.clear()
 	_lev.clear()
@@ -641,7 +643,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "pilot_spare_scrap"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -863,6 +865,10 @@ func _drop_encounter(deadline: int) -> void:
 	_damage_ready.clear()
 	_surface_warm.clear()
 	_later.clear()
+	_clear_paced()
+	for k in pools:
+		if pools[k] is POOLS.Pool:
+			(pools[k] as POOLS.Pool).drop_moves()
 	event_paths.clear()
 	_core_at.clear()
 	_lev.clear()
@@ -1177,6 +1183,7 @@ static func _eased(a: float, b: float, t: float) -> float:
 func step(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
+	_soft_spent = 0
 	if async_shield_skins and not defer_initial_cuts and not _shield_jobs.is_empty():
 		_finish_shield_skins()   # issue 3197: a bot battle's worker-baked skins install as they finish
 	# hit pause: the effect clock slows to a crawl for a few frames, then eases back (input is never blocked)
@@ -1207,7 +1214,7 @@ func step(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	director.step(self, real)
 	_run_later()
-	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
+	_step_live_mesh(t0 + LIVE_MESH_BUDGET)
 	if _opening_live and Time.get_ticks_usec() < t0 + LIVE_MESH_BUDGET:
 		_step_opening_cuts()
 	_gate_physics()
@@ -1384,7 +1391,10 @@ func later(t: float, f: Callable) -> void:
 	if t <= now:
 		f.call()
 		return
-	var entry := [t, f, _later_serial]
+	_queue_later([t, f, _later_serial])
+
+
+func _queue_later(entry: Array) -> void:
 	_later_serial += 1
 	var i := _later.size()
 	_later.append(entry)
@@ -1456,13 +1466,171 @@ func _run_later() -> void:
 	var cutoff: float = now
 	while not _later.is_empty() and float(_later[0][0]) <= cutoff:
 		var e := _pop_later()
-		var t0 := Time.get_ticks_usec()
-		(e[1] as Callable).call()
-		# issue 220: which deferred step a long frame spent its time in (named lambdas and bound functions)
-		var us := Time.get_ticks_usec() - t0
-		if us > 300:
-			var key := "L:" + String((e[1] as Callable).get_method())
-			prof[key] = int(prof.get(key, 0)) + us
+		if e.size() > 3:
+			_soft(e[1])
+		else:
+			_call_later(e[1])
+	_drain_soft()
+
+
+func _call_later(f: Callable) -> int:
+	var t0 := Time.get_ticks_usec()
+	f.call()
+	# issue 220: which deferred step a long frame spent its time in (named lambdas and bound functions)
+	var us := Time.get_ticks_usec() - t0
+	if us > 300:
+		var key := "L:" + String(f.get_method())
+		prof[key] = int(prof.get(key, 0)) + us
+	return us
+
+
+# ---------------------------------------------------------------- pacing (issue 4171)
+
+# In a played battle the work a frame can put off is put off once that frame has spent its share. Three budgets, all off
+# on a manual clock (captures, most checks) and in headless runs, where everything runs the moment it is due, in the same
+# order as ever:
+#   soft callbacks   SOFT_BUDGET_US a step for the secondary cosmetic cards handed to later_soft
+#   main-thread work LIVE_WORK_BUDGET a step, shared by the power-down paints, the pilot scrap, wound installs and wreck pieces
+#   speculative cuts wait while a hull breach is rebuilding or a volley is in flight (hold_speculative_cut)
+const SOFT_BUDGET_US := 2000
+const LIVE_WORK_BUDGET := 4000
+static var _pace_env := OS.get_environment("VS_FX_PACE")   # "1" paces a headless run on the live clock too, "0" never paces
+static var _has_screen := DisplayServer.get_name() != "headless"
+var pace := -1          # the checks: 1 paces this fx whatever the clock, 0 never does, -1 decides as above
+var _soft_spent := 0    # microseconds of soft callbacks since the last step began
+var _work_step := -1
+var _work_us := 0
+var _mesh_waits := 0
+var _split_step := -1
+var _split_waits := {}
+
+
+func paced() -> bool:
+	if pace >= 0:
+		return pace == 1
+	if manual or _pace_env == "0":
+		return false
+	return _has_screen or _pace_env == "1"
+
+
+# later() for a cosmetic extra that may land a frame or two late in a busy fight. The callback must draw nothing from
+# `rng`, book no flash, play no sound, mark no hull and read its times from the moment it was due, never from `now`: a
+# card then joins its own animation part way through. Contact, marks, sounds and the flash of a hit stay on later().
+func later_soft(t: float, f: Callable) -> void:
+	if t <= now:
+		_soft(f)
+	else:
+		_queue_later([t, f, _later_serial, true])
+
+
+func _soft(f: Callable) -> void:
+	if paced() and (not _soft_due.is_empty() or _soft_spent >= SOFT_BUDGET_US):
+		_soft_due.append(f)
+	else:
+		_soft_spent += _call_later(f)
+
+
+# The callbacks that did not fit, oldest first. While any wait, newer ones queue behind them, so every step reaches this
+# with its whole budget and runs at least one: the queue always empties.
+func _drain_soft() -> void:
+	var i := 0
+	while i < _soft_due.size() and (_soft_spent < SOFT_BUDGET_US or not paced()):
+		_soft_spent += _call_later(_soft_due[i])
+		i += 1
+	if i > 0:
+		_soft_due = _soft_due.slice(i)
+
+
+# Microseconds of shared main-thread work left in this step. `reserve` keeps a slice back for the next in line.
+func work_left(reserve := 0) -> int:
+	if not paced():
+		return 1 << 30
+	if _work_step != step_count:
+		_work_step = step_count
+		_work_us = 0
+	return LIVE_WORK_BUDGET - _work_us - reserve
+
+
+func work_done(us: int) -> void:
+	if work_left() < 1 << 30:
+		_work_us += us
+
+
+func mesh_waiting() -> bool:
+	return not _damage_ready.is_empty() or not _piece_builds.is_empty()
+
+
+# The step's mesh slice, inside the shared budget. An earlier job that ran long costs the installs this frame, never more
+# than three in a row: a wound has to show and a dying hull has to split.
+func _step_live_mesh(deadline: int) -> void:
+	var left := work_left()
+	if left <= 0 and mesh_waiting() and _mesh_waits < 3:
+		_mesh_waits += 1
+		return
+	_mesh_waits = 0
+	var t0 := Time.get_ticks_usec()
+	_step_mesh_work(mini(deadline, t0 + maxi(left, 0)))
+	work_done(Time.get_ticks_usec() - t0)
+
+
+# A hull breach rebuilds on a low-priority worker lane, and there are only a few (three in ten threads). Speculative cuts,
+# the ones made for ships that are still alive, filled every lane and left a real wound waiting tens of milliseconds
+# (Order 34B, C19_51). They now give way: none starts while any hull is rebuilding, none while a volley is in flight, and
+# they never take the last two lanes. A dying ship's own cut never comes through here, so a death is never held. Like the
+# rest of the pacing it is off whenever paced() is, so VS_FX_PACE=0 compares a battle with none of it.
+const SPEC_CUT_RETRY := 0.25
+var _spec_cuts := {}              # worker task -> true: speculative cuts still running
+var _volleys_until := -INF        # effect time the last volley in flight has played out
+
+
+func hold_speculative_cut() -> bool:
+	if not paced():
+		return false
+	for tid in _spec_cuts.keys():
+		if not _death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid):
+			_spec_cuts.erase(tid)
+	return now < _volleys_until or breach_busy() or _spec_cuts.size() >= spec_cut_limit()
+
+
+func breach_busy() -> bool:
+	for s: SHIP in ships.values():
+		if s.damage_pending() and not s.gone:
+			return true
+	return false
+
+
+static func spec_cut_limit() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	var lanes := int(threads * float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3)))
+	return maxi(lanes - 2, 1)
+
+
+func note_speculative_cut(tid: int) -> void:
+	if tid >= 0:
+		_spec_cuts[tid] = true
+
+
+# Ships that die together open on separate steps, one each, so their wreck nodes are not all made in one frame. A ship waits
+# three steps at most, and never past its own deadline.
+func take_split_turn(ship: SHIP, deadline: float) -> bool:
+	if paced() and _split_step == step_count and now < deadline and int(_split_waits.get(ship.id, 0)) < 3:
+		_split_waits[ship.id] = int(_split_waits.get(ship.id, 0)) + 1
+		return false
+	_split_waits.erase(ship.id)
+	_split_step = step_count
+	return true
+
+
+func _clear_paced() -> void:
+	_split_waits.clear()
+	_soft_due.clear()
+	_soft_spent = 0
+	_work_us = 0
+	_mesh_waits = 0
+	_spec_cuts.clear()
+	_volleys_until = -INF
 
 
 # ---------------------------------------------------------------- emit helpers (t = absolute effect-clock time)
@@ -2514,8 +2682,14 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 		queue_death_pieces(ship, job)
 
 
+# The split is due: put this ship's pieces first. Off the live clock, and under the load cover, they all finish here. In a
+# played battle they get what is left of the frame's shared budget, at least one piece, and the split polls again next frame.
 func finish_death_pieces_now(ship: SHIP, job: Dictionary) -> void:
-	if not DEATH.build_pieces(self, ship, job, -1):
+	var t0 := Time.get_ticks_usec()
+	var deadline := -1 if defer_initial_cuts or not paced() else t0 + maxi(work_left(), 0)
+	var done := DEATH.build_pieces(self, ship, job, deadline)
+	work_done(Time.get_ticks_usec() - t0)
+	if not done:
 		return
 	for i in _piece_builds.size():
 		var entry: Array = _piece_builds[i]
@@ -2598,6 +2772,9 @@ func _step_mesh_work(deadline: int) -> void:
 			_damage_ready.remove_at(i)
 			if not ship.gone and ship._dmg_task == int(entry[1]):
 				ship.flush_damage(self)
+				# each one starts a death cut from a fresh copy of the hull: two dying ships take two frames
+				if paced() and Time.get_ticks_usec() >= deadline:
+					break
 	if defer_initial_cuts:
 		_apply_one_ready_damage()
 		_build_death_pieces()
@@ -2755,6 +2932,14 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		prep_step = "surfaces " + str(ship.id)
 		_prepare_destruction(ship, true)
 		FRAGMENTS.warm_source(ship)
+		# issue 4171: the scrap this hull's death throws is read and one painted piece made here, never in the fight
+		while not PILOT.warm_scrap(self, ship):
+			if Time.get_ticks_usec() >= deadline:
+				_prep_frame()
+				await get_tree().process_frame
+				if _parked():
+					return false
+				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 		if ship.weight <= 0:
 			continue
 		var gather_now := gather and ship._orig.is_empty()
@@ -2967,10 +3152,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 		_arrival_cuts += 1
 		later(now + 0.1 + 0.25 * n, func l_cut_first() -> void:
 			_arrival_cuts = maxi(_arrival_cuts - 1, 0)
-			if ships.get(id) == s and not s.dead and not s.gone:
-				var t_c := Time.get_ticks_usec()
-				DEATH.precompute(self, s)
-				pend("cut_first", t_c))
+			_first_cut(id, s))
 	# Issue 3990 (Artoo on PR 3993): one owner per hull. A ship added once this battle's cover warm-up is over (a
 	# reinforcement) is warm_arrival's; the roster added before it is the cover's (warmup, warmup_delta, or nothing on a
 	# known roster), even on a kept stage where warmed is already true from the last battle.
@@ -2978,6 +3160,19 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 		arrival_warms += 1
 		if DisplayServer.get_name() != "headless":
 			warm_arrival.call_deferred(s)
+
+
+func _first_cut(id: String, s: SHIP) -> void:
+	if ships.get(id) != s or s.dead or s.gone:
+		return
+	if hold_speculative_cut():
+		later(now + SPEC_CUT_RETRY, _first_cut.bind(id, s))
+		return
+	var t_c := Time.get_ticks_usec()
+	DEATH.precompute(self, s)
+	if s.has_meta("cut_task"):
+		note_speculative_cut(int(s.get_meta("cut_task")))
+	pend("cut_first", t_c)
 
 
 # Keep imported resources resident for this stage. The task owns its private
@@ -3027,10 +3222,17 @@ func _prepare_destruction(ship: SHIP, covered: bool) -> void:
 			# Prime those without starting any real wreck's settling clock.
 			HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, BREACH.wound_of(ship.faction), ship.hull.L, 1.0)]
 	if covered: return
+	_surface_warm.append(_warm_arrival_scrap.bind(ship))
 	for mi: MeshInstance3D in ship.meshes:
 		if not is_instance_valid(mi) or not mi.mesh is ArrayMesh: continue
 		for si in mi.mesh.get_surface_count():
 			_surface_warm.append(_warm_damage_surface.bind(ship, mi, si))
+
+
+# One scrap mesh a slice. A ship that came without a load cover gets its first death's scrap ready while the fight is quiet.
+func _warm_arrival_scrap(ship: SHIP) -> void:
+	if ships.get(ship.id) == ship and not ship.dead and not ship.gone and not PILOT.warm_scrap(self, ship):
+		_surface_warm.append(_warm_arrival_scrap.bind(ship))
 
 
 func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
@@ -3249,6 +3451,7 @@ func volley(attacker_id: String, kind: String, target_id: String, opts := {}) ->
 	director.note_volley(now, attacker_id, target_id)   # issue 3063: the latest volley is the key shot
 	var t0 := Time.get_ticks_usec()
 	var r: Dictionary = WEAP.volley(self, attacker_id, kind, target_id, opts)
+	_volleys_until = maxf(_volleys_until, now + float(r.get("done", 0.0)))
 	pend("volley", t0)
 	return r
 
@@ -3996,11 +4199,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 # reuses warm pooled nodes and materials instead of paying MeshInstance3D + ShaderMaterial + add_child spikes.
 func _prewarm_picture_pools() -> void:
 	var pics := pictures()
+	var each := _picture_stock()
 	for row in [["flash", 16], ["vent", 8], ["cool", 8]]:
 		var bkind := String(row[0])
-		pics.prewarm(self, "wburst|" + bkind, func() -> ShaderMaterial: return WEAP._weapon_burst_material(self, bkind), int(row[1]))
+		pics.prewarm(self, "wburst|" + bkind, func() -> ShaderMaterial: return WEAP._weapon_burst_material(self, bkind), maxi(int(row[1]), each))
 	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
-		pics.prewarm(self, "wgas|" + wkind, func() -> ShaderMaterial: return WEAP._weapon_gas_material(self, wkind), 6)
+		pics.prewarm(self, "wgas|" + wkind, func() -> ShaderMaterial: return WEAP._weapon_gas_material(self, wkind), each)
 	var shared_core = load("res://fx/layers/core.gd")
 	pics.prewarm(self, "core_body", func() -> ShaderMaterial: return shared_core._material(self, "sunward_hit"), 8, "sunward_hit")
 	pics.prewarm(self, "shared_gas", DAMAGE_PLUME.material.bind(self), 4)
@@ -4009,7 +4213,13 @@ func _prewarm_picture_pools() -> void:
 		for aid in combat_vfx.wanted_assets(self):
 			var aid_s := str(aid)
 			if combat_vfx.has_asset(aid_s):
-				pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), 6)
+				pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), each)
+
+
+# Issue 4171: cards made ready per kind. Six ran out when a whole fleet fired together, and the rest were made in the
+# fight, a node and a material each.
+func _picture_stock() -> int:
+	return clampi(6 + ships.size() / 3, 6, 16)
 
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
@@ -4070,7 +4280,7 @@ func _step_opening_cuts() -> void:
 	if ships.get(s.id) != s or s.gone or s.dead or s.has_meta("cut_job") or s.has_meta("cut_task"):
 		_opening_queue.pop_front()
 		return
-	if _opening_active.size() >= 2 or not _damage_ready.is_empty() or _dying_pieces_first():
+	if _opening_active.size() >= 2 or not _damage_ready.is_empty() or _dying_pieces_first() or hold_speculative_cut():
 		return
 	_opening_queue.pop_front()
 	if not s.cut_matches_damage(next.job):
@@ -4082,6 +4292,7 @@ func _step_opening_cuts() -> void:
 	s.set_meta("cut_job", next.job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
+	note_speculative_cut(cut.task)
 	_opening_active.append(next)
 
 
@@ -4150,7 +4361,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 			for aid in combat_vfx.wanted_assets(self, only.keys(), new_loadout):
 				var aid_s := str(aid)
 				if combat_vfx.has_asset(aid_s):
-					pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), 6)
+					pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), _picture_stock())
 		if "chorus" in delta_scope.get("factions", []):
 			var scorch_mod = FX_LAYERS.mod("scorch")
 			if scorch_mod != null and scorch_mod.has_method("warm_mats"):

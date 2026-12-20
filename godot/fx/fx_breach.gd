@@ -3957,6 +3957,36 @@ static func _rep4(v: Vector4, n: int) -> PackedFloat32Array:
 	return POOLS.repeat_f(one, n)
 
 
+# Issue 4171: every hit under fire rebuilds the wounds, and each rebuild made and dressed both wound materials again. A
+# ship keeps them for as long as everything they are made from stays the same. No rebuild data goes into them: the meshes
+# carry that.
+static func _kept_wound_mat(s, slot: String, look: Array) -> ShaderMaterial:
+	var kept: Array = s._wound_mats.get(slot, [])
+	return kept[1] if not kept.is_empty() and kept[0] == look else null
+
+
+static func _dress_hole(m: ShaderMaterial, s, wv: Dictionary, v2k: int, glow: Color) -> void:
+	m.set_shader_parameter("glow", Vector3(glow.r, glow.g, glow.b))
+	m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
+	if v2k >= 0:
+		set_v2_look(m, wv)
+		RUPTURE.bind_interior(m, wv.interior)
+		RUPTURE.bind_tissue(m, RUPTURE.palette(wv.interior) if RUPTURE.enabled() else {}, "v2_")
+		m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(wv.interior, "bone"))
+		m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(wv.interior, "tendon"))
+		if v2k == 4:
+			m.set_shader_parameter("v2_wall_max", float(wv.interior.get("wall_max", 0.11)))
+
+
+static func _dress_mark(m: ShaderMaterial, s, wv: Dictionary, v2k: int, glow: Color, wc: Color, acid: Color) -> void:
+	m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
+	m.set_shader_parameter("glow", Vector3(glow.r, glow.g, glow.b))
+	m.set_shader_parameter("weapon", Vector3(wc.r, wc.g, wc.b))
+	m.set_shader_parameter("acid_tint", Vector3(acid.r, acid.g, acid.b))
+	if v2k >= 0:
+		set_v2_look(m, wv)
+
+
 # Returns true only when a drawn hull mesh was swapped or restored.
 static func apply(fx, s, job: Dictionary) -> bool:
 	var res: Dictionary = job.get("out", {})
@@ -4024,17 +4054,12 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		var mi := MeshInstance3D.new()
 		mi.name = "fx_damage_inside"
 		mi.mesh = inside
-		var m: ShaderMaterial = fx.mat(SH.HOLE, 0)
-		m.set_shader_parameter("glow", Vector3(glow.r, glow.g, glow.b))
-		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
-		if v2k >= 0:
-			set_v2_look(m, wv)
-			RUPTURE.bind_interior(m, wv.interior)
-			RUPTURE.bind_tissue(m, RUPTURE.palette(wv.interior) if RUPTURE.enabled() else {}, "v2_")
-			m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(wv.interior, "bone"))
-			m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(wv.interior, "tendon"))
-			if v2k == 4:
-				m.set_shader_parameter("v2_wall_max", float(wv.interior.get("wall_max", 0.11)))
+		var look := [fx, v2k, glow, int(s.fac.get("wound_kind", 0)), RUPTURE.enabled(), wv.hash()]
+		var m := _kept_wound_mat(s, "hole", look)
+		if m == null:
+			m = fx.mat(SH.HOLE, 0)
+			_dress_hole(m, s, wv, v2k, glow)
+			s._wound_mats["hole"] = [look, m]
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s._dmg_root.add_child(mi)
@@ -4046,15 +4071,14 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		var mo := MeshInstance3D.new()
 		mo.name = "fx_damage_marks"
 		mo.mesh = skin
-		var m2: ShaderMaterial = fx.mat(SH.MARK, 1)
 		var wc: Color = s.fac.get("weapon", Color(1, 0.6, 0.3))
 		var acid: Color = s.acid_colour()
-		m2.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
-		m2.set_shader_parameter("glow", Vector3(glow.r, glow.g, glow.b))
-		m2.set_shader_parameter("weapon", Vector3(wc.r, wc.g, wc.b))
-		m2.set_shader_parameter("acid_tint", Vector3(acid.r, acid.g, acid.b))
-		if v2k >= 0:
-			set_v2_look(m2, wv)
+		var look2 := [fx, v2k, glow, int(s.fac.get("wound_kind", 0)), wc, acid, wv.hash()]
+		var m2 := _kept_wound_mat(s, "mark", look2)
+		if m2 == null:
+			m2 = fx.mat(SH.MARK, 1)
+			_dress_mark(m2, s, wv, v2k, glow, wc, acid)
+			s._wound_mats["mark"] = [look2, m2]
 		mo.material_override = m2
 		mo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s._dmg_root.add_child(mo)

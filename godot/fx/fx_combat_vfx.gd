@@ -821,7 +821,10 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		var inv: Transform3D = anchor.global_transform.affine_inverse()
 		local_p = inv * p
 		local_axis = (inv.basis * dir_n).normalized()
-	fx.later(at, func l_combat_vfx() -> void:
+	# issue 4171: a card draws no random number, books no flash and reads its age from `at`, so it can wait for a quiet frame
+	fx.later_soft(at, func l_combat_vfx() -> void:
+		if fx.now >= at + life:
+			return
 		if batched:
 			var cb = _combat_batch(fx, asset_id)
 			if cb != null:
@@ -857,7 +860,7 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 			register_surface_follower(fx, mi, surface_target, live_frame, at + life + 0.02)
 		else:
 			mi.global_position = p
-		fx.later(at + life + 0.02, fx.free_picture.bind(weakref(mi), gen))
+		fx.later_soft(at + life + 0.02, fx.free_picture.bind(weakref(mi), gen))
 		mi.set_meta("combat_vfx_asset", asset_id)
 		mi.set_meta("combat_vfx_blend", blend_mode)
 		mi.set_meta("fx_picture_kind", "combat_vfx")

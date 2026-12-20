@@ -9419,7 +9419,16 @@ static func _power_left(fx) -> int:
 	if int(fx.dstate.get("power_frame", -1)) != frame:
 		fx.dstate["power_frame"] = frame
 		fx.dstate["power_spent"] = 0
-	return POWER_BUDGET - int(fx.dstate["power_spent"])
+	# Issue 4171: and one share of the frame's main-thread work (fx.gd work_left). Waiting wound installs and wreck pieces
+	# run after this, so their slice is kept back for them.
+	return mini(POWER_BUDGET - int(fx.dstate["power_spent"]), fx.work_left(fx.LIVE_MESH_BUDGET if fx.mesh_waiting() else 0))
+
+
+static func _power_spend(fx, us: int) -> void:
+	_power_left(fx)
+	fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + us
+	fx.work_done(us)
+
 
 static func _power_down(fx, s) -> void:
 	var mats: Array = []
@@ -9434,6 +9443,7 @@ static func _power_down(fx, s) -> void:
 		poses.append({"mi": mi, "pose": pose})
 		queue.append({"mi": mi, "pose": pose, "prepared": []})
 	s.set_meta("death_power", mats)
+	if s.has_meta("death_power_sent"): s.remove_meta("death_power_sent")
 	s.set_meta("death_poses", poses)
 	s.set_meta("death_power_queue", queue)
 	s.set_meta("death_power_cache", {})
@@ -9490,8 +9500,7 @@ static func _power_down_step(fx, s, budget: int) -> void:
 	var prev_max := int(s.get_meta("death_power_max_usec")) if s.has_meta("death_power_max_usec") else 0
 	s.set_meta("death_power_max_usec", maxi(prev_max, Time.get_ticks_usec() - t0))
 	if budget >= 0:
-		_power_left(fx)
-		fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
+		_power_spend(fx, Time.get_ticks_usec() - t0)
 	fx.pend("power_down", t0)
 	if queue.is_empty():
 		s.remove_meta("death_power_queue")
@@ -9507,8 +9516,8 @@ static func _power_down_step(fx, s, budget: int) -> void:
 
 # In manual-clock stepping (tests and fixed-step captures), simulated time can outpace real
 # wall time on WorkerThreadPool; join a still-running scrap worker this many simulated seconds
-# before death_split so budgeted finalization completes ahead of breakup. Live combat stays
-# non-blocking until breakup, where _consume_scrap joins any late worker cleanly.
+# before death_split so budgeted finalization completes ahead of breakup. Live combat never
+# waits for the worker, at breakup either: _consume_scrap takes what is painted and falls back for the rest (issue 4171).
 const SCRAP_JOIN_LEAD := 0.50
 
 
@@ -9520,7 +9529,7 @@ static func _prep_pilot_scrap(fx, s, key: String) -> void:
 	var due: float = float(s.get_meta("death_split", INF))
 	var join_worker: bool = bool(fx.manual) and fx.now >= due - SCRAP_JOIN_LEAD
 	var done := PILOT.prepare_scrap_async(fx, s, key, t0 + _power_left(fx), join_worker)
-	fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
+	_power_spend(fx, Time.get_ticks_usec() - t0)
 	fx.pend("pilot_scrap_paint", t0)
 	if not done: fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))
 
@@ -9644,16 +9653,33 @@ static func _update_dying(fx, s) -> void:
 	var mats: Array = s.get_meta("death_power", [])
 	# issue 1586: a Navy hull keeps every light on through its tell, then all die on one frame (a tripped breaker)
 	var black_at: float = float(s.get_meta("death_blackout_at", -1.0))
+	# Issue 4171: a uniform is sent when it changes. A small hull's two never do, and a big hull's lights are out for good a
+	# third of a second in; only its strain clock (death_age) keeps running. `sent` holds [lights, strain clock, held] per material.
+	var sent: PackedFloat64Array = s.get_meta("death_power_sent") if s.has_meta("death_power_sent") else PackedFloat64Array()
+	var known := sent.size() / 3
+	if known > mats.size():   # a new list of materials
+		known = 0
+	sent.resize(mats.size() * 3)
 	for i in mats.size():
-		var delay := float(i % 3) * 0.055
+		var mat := mats[i] as ShaderMaterial
+		var fresh := i >= known
+		var power := 0.0
 		if black_at >= 0.0:
-			var lit: bool = fx.now < black_at
-			(mats[i] as ShaderMaterial).set_shader_parameter("fx_power", 1.0 if lit else 0.0)
-			(mats[i] as ShaderMaterial).set_shader_parameter("death_hold", 1.0)
-			(mats[i] as ShaderMaterial).set_shader_parameter("death_age", age)
-			continue
-		(mats[i] as ShaderMaterial).set_shader_parameter("fx_power", 1.0 - smoothstep(delay, delay + 0.18, age) if s.death_big else 0.0)
-		(mats[i] as ShaderMaterial).set_shader_parameter("death_age", age if s.death_big else 1.0)
+			power = 1.0 if fx.now < black_at else 0.0
+			if fresh or sent[i * 3 + 2] != 1.0:
+				sent[i * 3 + 2] = 1.0
+				mat.set_shader_parameter("death_hold", 1.0)
+		elif s.death_big:
+			var delay := float(i % 3) * 0.055
+			power = 1.0 - smoothstep(delay, delay + 0.18, age)
+		var strain := age if black_at >= 0.0 or s.death_big else 1.0
+		if fresh or sent[i * 3] != power:
+			sent[i * 3] = power
+			mat.set_shader_parameter("fx_power", power)
+		if fresh or sent[i * 3 + 1] != strain:
+			sent[i * 3 + 1] = strain
+			mat.set_shader_parameter("death_age", strain)
+	s.set_meta("death_power_sent", sent)
 	if bool(s.get_meta("death_organic", false)):
 		if fx.now >= float(s.get_meta("death_spore_next", INF)):
 			# Issue 1238: a big Chorus hull bleeds spores faster as it nears the rupture (0.06 s apart down to 0.03 s).
@@ -9795,6 +9821,9 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			fx.finish_death_pieces_now(s, job)
 		if job.get("built", false) and (not needs_paint or job.get("paint_ready", false)):
 			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job, paint_cap): return
+			if not fx.take_split_turn(s, deadline):
+				fx.later(fx.now + 0.000001, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
+				return
 			fx.pend("split:collect_cut", t0)
 			_break_up(fx, s, cause, tint, job)
 			return
