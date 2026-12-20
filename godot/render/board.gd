@@ -710,7 +710,7 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if alpha == cut_overlay_alpha:
 		return
 	cut_overlay_alpha = alpha
-	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, solid_hatch, solid_hatch_rim, _hover_shown, arrival_edge, reach_edge, outline]:
+	for mesh in [fills, rings, edges, gas_edges, hazard_edges, solid_edges, cover_edges, solid_hatch, solid_hatch_rim, _hover_shown, arrival_edge, pursuit_edge, reach_edge, outline]:
 		if is_instance_valid(mesh):
 			(mesh.material_override as ShaderMaterial).set_shader_parameter("cut_overlay_alpha", alpha)
 	if is_instance_valid(blocker_highlights):

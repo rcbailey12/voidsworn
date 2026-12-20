@@ -11690,7 +11690,7 @@ func _panel_info(player_only := false) -> Dictionary:
 			orders.append({"text": str(A.get("n", ab)), "act": "ability", "ability": ab, "cooldown": int(_z0(u.get("abCd"))), "active": mode == ab, "on": can and bool(ui.get("ability", {}).get("useful", false)), "tip": str(ABILITY_ORDER_HINTS.get(ab, A.get("d", "")))})
 			if ab == "reload" and orders.back().on:
 				var coolant := coolant_hint(ru, _R().rfx("coolant"))
-				if coolant != "": orders.back().tip = coolant
+				if coolant != "": orders.back().tip += "\n" + coolant
 		# issue 1444: the Ram and Board tips carry the forecast; Ram arms on the first press and rams on the second
 		var ram_tip := "Charge the first enemy dead ahead (needs a run-up)."
 		if ui.get("ram") is Dictionary:

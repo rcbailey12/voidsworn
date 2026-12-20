@@ -709,6 +709,18 @@ func _check_overlap_scales(h) -> void:
 			await _frames(1)
 			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
 			var natural: Rect2 = h.target_card.pinned_rect()
+			# Force a neighboring hull over the normal pill position. The final HUD
+			# pass must retain the new seat even without another camera update.
+			var pill: Rect2 = h.target_card.hover_rect()
+			var obstacle := Rect2(pill.get_center() - Vector2(12, 10), Vector2(24, 20))
+			h.plates_root.set_ship("obstacle", obstacle.get_center(), {"odds": -1, "spent": false, "disabled": false, "crippled": false}, false, 100, h.k, 0, obstacle)
+			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
+			h._layout()
+			var moved_pill: Rect2 = h.target_card.hover_rect()
+			check(pill.has_area() and moved_pill.has_area() and not moved_pill.grow(h.s(4)).intersects(obstacle),
+				tag + ": final layout keeps the hover pill clear of neighboring hulls")
+			h.plates_root.set_ship("obstacle", Vector2.ZERO, {}, false, 100, h.k, 0)
+			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
 			# A spot in the middle of where the card sits with no plan: the card has to move for it.
 			var spots: Array = [natural.get_center(), Vector2(810, 490), Vector2(1450, 330), Vector2(420, 300)]
 			var card_bad := PackedStringArray()
@@ -850,6 +862,16 @@ func _check_live_battle() -> void:
 	check(not b.opening and b.roles_opened, "live: the opening beat and the battle-start role prompt are over before the read-only snapshot")
 	b.cine = "off"
 	b.follow = false
+	var cell := {b.board.key(2, 6): true}
+	b.board.set_arrival(cell)
+	b.board.set_pursuit(cell)
+	for alpha in [0.0, 0.5, 1.0]:
+		b.board.set_cut_overlay_alpha(alpha)
+		for edge in [b.board.arrival_edge, b.board.pursuit_edge]:
+			check(edge.material_override.get_shader_parameter("cut_overlay_alpha") == alpha,
+				"live: %s tracks kill cut opacity %.1f" % [edge.name, alpha])
+	b.board.set_arrival({})
+	b.board.set_pursuit({})
 	# Test set-up (before the read-only snapshot): an enemy three hexes ahead of the first player ship, no terrain.
 	var rules = b.api.R
 	# the player ship with the most distinct fans (arc and range), so a hovered row has others to dim

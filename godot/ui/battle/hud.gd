@@ -727,7 +727,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 		tip.visible = false
 	_sync_target_card_dock()
 	target_card.set_hover_ship(info, anchor, ship_box)
-	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
+	update_target_card_anchors()
 
 
 func clear_hover_ship() -> void:
@@ -747,7 +747,7 @@ func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 		dtip.visible = false
 	_sync_target_card_dock()
 	target_card.set_pinned_ship(info, anchor, ship_box)
-	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
+	update_target_card_anchors()
 
 
 func unpin_target() -> void:
@@ -793,7 +793,7 @@ func handle_empty_click(p: Vector2) -> bool:
 	return false
 
 
-func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
+func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.INF, pinned_box := Rect2(), hovered_box := Rect2()) -> void:
 	if target_card == null or not root:
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
@@ -2453,9 +2453,9 @@ func _layout() -> void:
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
 			(m as Control).position.x = roundf(clampf((col.x + col.y) * 0.5 - (m as Control).size.x * 0.5, col.x, maxf(col.x, col.y - (m as Control).size.x)))
-	if target_card != null and (target_card.is_pinned() or not target_card.hover_data.is_empty()):
-		_sync_target_card_dock()
-		target_card.place(_target_card_blockers(), vs)
+	# Reuse the last projected anchors. A panel-only re-dock here would undo
+	# hull clearance after battle has already seated the plates.
+	update_target_card_anchors()
 	if tip.visible:
 		_place_tip()
 

@@ -106,11 +106,6 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 # Allocation-free hot-path presenter for battle._ship_plates(): compares scalar, reference, and (for full plates
 # only, since compact pip markers never render sections) section signature fields directly, mutating the plate's
 # own state dictionary in place only when a displayed value actually changes.
-var _urgent := 0
-var _pd := 0
-var _sync := 0
-
-
 func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, spent: bool,
 		shield: float, hull_fraction: float, odds: int, show_full: bool, distance: float, ui_scale: float) -> void:
 	var zoom := lerpf(0.7, 1.0, clampf((distance - 26.0) / 74.0, 0.0, 1.0)) if show_full else 1.0
@@ -120,7 +115,7 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	var hull_regen := int(base.get("hull_regen", 0))
 	var reassembly := bool(base.get("reassembly", false))
 	if _live_init and is_same(_base_ref, base) and is_same(_base_sections, sections) \
-			and _urgent == base.get("urgent", 0) and _pd == base.get("pd", 0) and _sync == base.get("sync", 0) \
+			and state.get("urgent") == base.get("urgent") and state.get("pd") == base.get("pd") and state.get("sync") == base.get("sync") \
 			and _base_gen_lost == gen_lost and _base_shield_max == shield_max \
 			and _base_hull_regen == hull_regen and _base_reassembly == reassembly \
 			and _up == up and _disabled == disabled and _crippled == crippled and _spent == spent \
@@ -161,12 +156,10 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 			state["reassembly"] = reassembly
 		elif state.has("reassembly"):
 			state.erase("reassembly")
-	_urgent = base.get("urgent", 0)
-	_pd = base.get("pd", 0)
-	_sync = base.get("sync", 0)
-	state["urgent"] = _urgent
-	state["pd"] = _pd
-	state["sync"] = _sync
+	# Preserve the distinction between absent status fields and explicit zeroes.
+	for key in TACTICAL_FIELDS:
+		if base.has(key): state[key] = base[key]
+		else: state.erase(key)
 	state["up"] = up
 	state["disabled"] = disabled
 	state["crippled"] = crippled
@@ -195,6 +188,7 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	_apply_layout(show_full, zoom, ui_scale)
 
 
+const TACTICAL_FIELDS := ["urgent", "pd", "sync"]
 const FOLDED := 1
 const ACID := 2
 const FIRE := 4

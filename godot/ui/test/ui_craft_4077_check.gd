@@ -535,6 +535,10 @@ func _check_live() -> void:
 	check(b._aimed(foe_id) and b._pinned_uid == foe_id and b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area(),
 		"live reopen: the first click aims and docks the card with consolidated Fire in Orders deck")
 	await _frames(2)
+	# The HUD runs another layout after the battle seats the plates.
+	var seated: Rect2 = card.pinned_rect()
+	b.hud._layout()
+	check(card.pinned_rect() == seated, "live: final layout preserves the hull-safe pin")
 	var hulls := []
 	b.hud.plates_root.append_hulls(hulls)
 	var clearance := float(b.hud.s(4))

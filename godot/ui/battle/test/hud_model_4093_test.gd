@@ -56,6 +56,7 @@ func _run() -> void:
 		return
 	_purity()
 	_blocks()
+	_faction_tips()
 	_hunter_live()
 	_forecast()
 	print("hud model 4093: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
@@ -106,6 +107,24 @@ func _has_static(script: GDScript, fn: String) -> bool:
 
 
 # ---------------------------------------------------------------- 2. what each block shows
+
+func _faction_tips() -> void:
+	var saved = R.B
+	var hub := {"side": "enemy", "anchor": true, "fac": "meridian"}
+	var escort := {"side": "enemy", "fac": "meridian"}
+	R.B = {"syncMark": {}, "units": [hub, escort], "legion": {"enemy": {"used": 0, "max": 1}}}
+	check(HudModel.faction_tip(escort, R) == "Break sync by destroying their hub", "Meridian advice with a live hub")
+	hub.dead = true
+	check(HudModel.faction_tip(escort, R).is_empty(), "no stale sync advice after hub loss")
+	var ship := {"side": "enemy", "fac": "eclipse", "t": {"reanimate": true}}
+	check(HudModel.faction_tip(ship, R) == "If destroyed, may return next round", "eligible Eclipse ship")
+	ship.flagship = true
+	check(HudModel.faction_tip(ship, R) == "Flagships stay down", "Eclipse flagship cannot rise")
+	ship.flagship = false
+	R.B.legion.enemy.used = 1
+	check(HudModel.faction_tip(ship, R).is_empty(), "no revival forecast when the reserve is spent")
+	R.B = saved
+
 
 func _blocks() -> void:
 	api.new_battle_scenario("s1", 4093)

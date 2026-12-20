@@ -79,15 +79,19 @@ static func section_names(u: Dictionary) -> Dictionary:
 		"eng": "Engines · Speed, turns, evasion"}
 
 
-static func faction_tip(u: Dictionary) -> String:
+static func faction_tip(u: Dictionary, R) -> String:
 	if _jt(u.get("isSq")): return ""
 	match u.get("fac"):
-		"meridian": return "Destroy the hub to break sync" if _jt(u.get("anchor")) else "Break sync by destroying their hub"
+		"meridian":
+			if R.syncAnchor(u.side) == null: return ""
+			return "Destroy the hub to break sync" if _jt(u.get("anchor")) else "Break sync by destroying their hub"
 		"sunward": return "Avoid flanks after two hexes"
 		"glasswrights": return "Hit each turn to prevent refill"
 		"hullbreakers": return "Stay clear of heavy rams"
 		"chorus": return "Finish damaged ships before regrowth"
-		"eclipse": return "Target flagships to prevent reassembly"
+		"eclipse":
+			if _jt(u.get("flagship")) or _jt(u.get("pflag")): return "Flagships stay down"
+			return "If destroyed, may return next round" if R.legionCan(u) else ""
 	return ""
 
 
@@ -509,7 +513,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
 		"arm": defenses.arm, "ev": defenses.ev, "sections": parts,
 		"damage_summary": section_damage_summary(parts),
-		"shield_status": shield_status(foe), "section_names": section_names(foe), "trait": faction_tip(foe),
+		"shield_status": shield_status(foe), "section_names": section_names(foe), "trait": faction_tip(foe, R),
 		"defenses": defenses.text, "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds,
 		"fire": fire, "can_call": not fire.is_empty() and not bool(aim["burning"]),

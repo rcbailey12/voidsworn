@@ -522,8 +522,10 @@ func _test_group4_combat_clarity() -> void:
 	b.api = api
 	b.boss_fight = false
 	b.V = api.view()
-	check(b._objective() == "Objective: break their fleet" and b._objective_rule().contains("35%"),
-		"Group 4: Rout objective keeps headline and exposes 35%% CP win rule (%s)" % b._objective_rule())
+	var remaining := int(api.R.sideCP("enemy") + api.R.riserCP("enemy"))
+	var threshold := floori(float(api.R.B.cp0.enemy) * 0.35)
+	check(b._objective() == "Break fleet · %d CP now · %d CP or less" % [remaining, threshold] and b._objective_rule().contains("35%"),
+		"Group 4: Rout headline shows current CP and the 35%% win threshold (%s)" % b._objective())
 	check(b._objective_rule().contains("now %d CP" % int(api.R.sideCP("enemy"))), "The rout hint uses the displayed battle snapshot")
 	b.V["no_rout"] = true
 	check(b._objective_rule().contains("last hull"), "An unbreakable Hunter has no rout threshold")
