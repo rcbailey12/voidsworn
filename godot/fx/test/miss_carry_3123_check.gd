@@ -62,8 +62,16 @@ func _miss(kind: String, weapon_id: String, extra := {}) -> Array:
 				var pass_point: Vector3 = rows[floori(float(i) / per_shot)]["pass"]
 				locked = locked and (projectiles[i]["c"] as Vector3).is_equal_approx(pass_point)
 		_check(locked, "%s Spread Pattern ends every projectile at its pass point and detonates a real burst" % weapon_id)
-		_check(fx._lev.size() > lights_before and fx.pools["rng"].emitted > rings_before,
-			"%s Spread Pattern burst emits real warhead light and shock ring (lights +%d, rings +%d)" % [weapon_id, fx._lev.size() - lights_before, fx.pools["rng"].emitted - rings_before])
+		# issue 4197: the burst's shock ring is the baked hoop, drawn when the round goes off, at the pass point
+		var lit: bool = fx._lev.size() > lights_before and fx.pools["rng"].emitted == rings_before
+		var hoops := 0
+		for row in rows:
+			while fx.now < float(row["t"]) + 0.02:
+				fx.step(1.0 / 60.0)
+			for n in fx.get_children():
+				if n is MeshInstance3D and n.visible and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_ring" and n.global_position.distance_to(row["p"]) < 0.01:
+					hoops += 1
+		_check(lit and hoops >= 2, "%s Spread Pattern burst emits real warhead light and a baked shock hoop (lights +%d, hoops %d)" % [weapon_id, fx._lev.size() - lights_before, hoops])
 	var t := 0.0
 	var burst_pics := 0
 	while t < 8.0:
@@ -485,13 +493,13 @@ func _check_standalone_and_aoe_and_status() -> void:
 		var t_chorus_node := _ship(fx, "TC", Vector3(0, 0, -24), "chorus", Vector3(16, 3, 5), 0.0, false)
 		for bare_id in ["TB", "TC"]:
 			fx.dstate["hit_log"] = []
-			var rings_before: int = fx.pools["rng"].emitted
+			var rings_before := _baked(fx)
 			var ripples_before: int = fx.find_children("*shield_impact_ripple*", "MeshInstance3D", true, false).size()
 			fx.standalone_hit(bare_id, {"hull": 0.0, "shield": 0.0, "absorbed": true, "aoe": "e_spread"}, from_p, false)
 			var abs_log: Array = fx.dstate.get("hit_log", [])
 			var ripples_after: int = fx.find_children("*shield_impact_ripple*", "MeshInstance3D", true, false).size()
 			var had_shield_log := abs_log.any(func(e): return str(e.get("fam", "")) == "shield" or str(e.get("what", "")) == "ripple")
-			_check(not abs_log.is_empty() and fx.pools["rng"].emitted > rings_before and ripples_after == ripples_before and not had_shield_log,
+			_check(not abs_log.is_empty() and _baked(fx) > rings_before and ripples_after == ripples_before and not had_shield_log,
 				"standalone_hit absorbed=true on unshielded %s renders hull graze with ZERO shield ripple (reduced=%s)" % [bare_id, str(reduced)])
 
 		# Shielded faction with empty/broken shield pool (_shield_fraction == 0.0) also draws ZERO shield ripple on absorbed=true.
@@ -513,10 +521,10 @@ func _check_standalone_and_aoe_and_status() -> void:
 			"standalone_hit handles aoe=null and null optional keys with zero script error (reduced=%s)" % str(reduced))
 
 		fx.dstate["hit_log"] = []
-		var rings_before_ffx: int = fx.pools["rng"].emitted
+		var rings_before_ffx := _baked(fx)
 		fx.standalone_hit("TB", {"hull": 0.0, "shield": 0.0, "force_fx": true, "fx_look": "ion"}, from_p, false)
 		var ffx_log: Array = fx.dstate.get("hit_log", [])
-		_check(not ffx_log.is_empty() and fx.pools["rng"].emitted > rings_before_ffx,
+		_check(not ffx_log.is_empty() and _baked(fx) > rings_before_ffx,
 			"standalone_hit force_fx=true with 0 hull/shield still renders feedback (reduced=%s)" % str(reduced))
 
 		# Control: plain 0-damage hit without absorbed/force_fx/regenLock stays quiet.
@@ -538,10 +546,11 @@ func _check_standalone_and_aoe_and_status() -> void:
 			["arcs_warm", "eclipse"],
 		]:
 			var l_before: int = fx._lev.size()
-			var r_before: int = fx.pools["rng"].emitted
+			var r_before := _baked(fx)
+			var drawn_before: int = fx.pools["rng"].emitted
 			WEAP.aoe_blast(fx, origin_p, targets, row[0], row[1])
-			_check(fx._lev.size() > l_before and fx.pools["rng"].emitted > r_before,
-				"aoe_blast(%s, %s) emits rings and light cleanly (reduced=%s)" % [row[0], row[1], str(reduced)])
+			_check(fx._lev.size() > l_before and _baked(fx) > r_before and fx.pools["rng"].emitted == drawn_before,
+				"aoe_blast(%s, %s) emits baked hoops, no drawn ring, and light cleanly (reduced=%s)" % [row[0], row[1], str(reduced)])
 		var aoe_rows: Array = (fx.dstate.get("hit_log", []) as Array).filter(func(e): return str(e.get("what", "")) == "aoe_blast")
 		_check(aoe_rows.size() == 6,
 			"aoe_blast logs all 6 invocations cleanly via ENCOUNTER_STATE hit_log (reduced=%s)" % str(reduced))
@@ -572,18 +581,19 @@ func _check_standalone_and_aoe_and_status() -> void:
 			var hl0: int = (fx.dstate.get("hit_log", []) as Array).size()
 			var sr_ok := STATUS.shield_regen_pulse(fx, s_ship, fac)
 			if is_shielded:
-				_check(sr_ok and fx._lev.size() > ls0 and fx.pools["rng"].emitted > rs0,
+				_check(sr_ok and fx._lev.size() > ls0 and fx.pools["rng"].emitted == rs0 and float(s_ship._shield_until) > fx.now,
 					"shield_regen_pulse(%s) returns true and emits shield shimmer (reduced=%s)" % [fac, str(reduced)])
 			else:
 				_check((not sr_ok) and fx._lev.size() == ls0 and fx.pools["rng"].emitted == rs0
 					and (fx.dstate.get("hit_log", []) as Array).size() == hl0,
 					"shield_regen_pulse(%s) returns false and emits ZERO shield FX on unshielded faction (reduced=%s)" % [fac, str(reduced)])
 			var l0: int = fx._lev.size()
-			var r0: int = fx.pools["rng"].emitted
+			var r0 := _baked(fx)
+			var drawn0: int = fx.pools["rng"].emitted
 			STATUS.hull_regen_pulse(fx, s_ship, fac, 12.0)
 			for st_kind in ["acid", "shred", "pyre", "burning"]:
 				STATUS.status_apply_cue(fx, s_ship, st_kind)
-			_check(fx._lev.size() > l0 and fx.pools["rng"].emitted > r0,
+			_check(fx._lev.size() > l0 and _baked(fx) > r0 and fx.pools["rng"].emitted == drawn0,
 				"fx_status_tick hull_regen + status_apply_cue(%s) execute cleanly (reduced=%s)" % [fac, str(reduced)])
 			s_node.queue_free()
 
@@ -597,6 +607,14 @@ func _check_standalone_and_aoe_and_status() -> void:
 		t_shield_node.queue_free()
 		t_bare_node.queue_free()
 		t_chorus_node.queue_free()
+
+
+
+# Issue 4197: baked pictures on screen now (pooled, or riding a ship). They replaced the code-drawn rings these rows counted.
+func _baked(fx) -> int:
+	fx._run_later()
+	return root.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool:
+		return m.visible and (m.has_meta("pic_key") or m.has_meta("lw_kind"))).size()
 
 
 func _run() -> void:

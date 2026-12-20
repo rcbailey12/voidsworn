@@ -49,6 +49,25 @@ func _ship(id: String, faction: String, p := Vector3.ZERO):
 	return fx.ship(id)
 
 
+# Issue 4197: the baked pieces these beats draw now, by kind, once their callbacks have run. The low setting has no combat
+# cards, so a row that reads one asks for "max".
+func _baked(kind: String) -> Array:
+	fx._run_later()
+	return stage.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool:
+		return m.visible and (str(m.get_meta("lw_kind", "")) == kind or str(m.get_meta("combat_vfx_asset", "")) == kind
+			or str(m.get_meta("pic_key", "")) in ["wgas|" + kind, "wburst|" + kind]))
+
+
+# Sunward iron throws the shared droplet bake, told apart by its tint.
+func _droplets(tint: Color) -> Array:
+	return stage.find_children("*", "MeshInstance3D", true, false).filter(func(m: MeshInstance3D) -> bool:
+		return m.visible and m.material_override is ShaderMaterial and m.material_override.get_shader_parameter("metal_mote_tint") == tint)
+
+
+func _no_drawn_shapes() -> bool:
+	return fx.spr_kinds.is_empty() and fx.pools.rng.emitted == 0 and fx.pools.stk.emitted == 0
+
+
 func _rows(tag: String) -> Array[Dictionary]:
 	return fx.event_paths.live.filter(func(row: Dictionary) -> bool: return row.tag == tag)
 
@@ -56,6 +75,7 @@ func _rows(tag: String) -> Array[Dictionary]:
 func _statuses() -> void:
 	for faction in FACTIONS:
 		_reset()
+		fx.quality = "max"
 		var ship = _ship("T", faction)
 		var sooty: bool = faction in ["sunward", "hullbreakers"]
 		fx.tick("T", "fire")
@@ -80,28 +100,37 @@ func _statuses() -> void:
 				_check(not m.shader.code.contains("#define ROUTE_BAKED") and legacy.contains("if (fac_prism > 0.0)")
 					and legacy.contains("core = prism_edge(core,") and fragment.contains("ALBEDO += core *"),
 					"H4: the default Glasswright fire shader applies the prism to its live hot pass")
-		_check(fx.spr_kinds.has(8) == sooty and fx.spr_kinds.has(20 if faction == "chorus" else SH.TICK_EMBER) and not fx._lev.is_empty(),
-			"%s: the plume has faction-appropriate smoke, colour-locked embers and light" % faction)
+		fx.step(0.08)
+		var motes := _baked(SUBSTANCE.card(faction)) if faction != "sunward" else _droplets(ship.fac.damage_glow)
+		_check((_baked("heavy_hit_breach_plume").size() == 1) == sooty and not motes.is_empty() and not fx._lev.is_empty() and _no_drawn_shapes(),
+			"%s: the plume has faction-appropriate baked smoke, colour-locked splinters and light, and no drawn sprite" % faction)
+		if faction != "sunward" and not motes.is_empty():
+			var glow: Color = ship.fac.damage_glow
+			_check((motes[0].material_override.get_shader_parameter("tint") as Vector3).is_equal_approx(Vector3(glow.r, glow.g, glow.b)),
+				"%s: the splinters take the damage glow" % faction)
 
 	_reset()
+	fx.quality = "max"
 	var ship = _ship("T", "eclipse")
 	ship.set_meta("acid_spots", [[Vector3(0, 2, 0), 0.0, Vector3.UP]])
-	var rings: int = fx.pools.rng.emitted
 	fx.tick("T", "acid")
-	_check(fx.spr_kinds.has(SH.TICK_DROPLET) and fx.spr_kinds.has(20) and fx.pools.rng.emitted > rings,
-		"acid has wet droplets, vapour and a separate plating etch")
+	var etch := _baked("lw_muzzle_heat").size()
+	fx.step(0.14)
+	_check(_baked("motes_tissue").size() == 1 and _baked("cool").size() == 1 and etch == 1 and _no_drawn_shapes(),
+		"acid has baked wet spatter, vapour and a separate plating etch")
 	_check(ship._acid_mist == null and not ship._acid_active
 		and fx._lev.back()[0].is_equal_approx(Vector3(0, 2.0 + 0.9 * ship.scale_k(), 0)),
 		"acid uses recorded plating without waking the persistent mist")
 	_check(fx._lev.back()[4] == ship.fac.damage_glow, "Eclipse acid keeps its violet tint")
 
 	_reset()
+	fx.quality = "max"
 	ship = _ship("T", "chorus")
 	fx.well = Vector3(60, -4, 30)
 	fx.tick("T", "tidal")
 	var streams := _rows("tidal_stream")
-	_check(streams.size() == 3 and fx.spr_kinds.has(20) and not fx.spr_kinds.has(SH.TICK_EMBER) and fx.pools.rng.emitted == 1
-		and fx.pools.stk.emitted == 0, "tidal has three streams, rim stress and biological motes on Chorus")
+	_check(streams.size() == 3 and _baked("motes_tissue").size() == 1 and _baked("lw_muzzle_heat").size() == 1
+		and _no_drawn_shapes(), "tidal has three streams, rim stress and biological motes on Chorus")
 	for row in streams:
 		var points: PackedVector3Array = row.path
 		_check(points[-1].distance_to(fx.well) < points[0].distance_to(fx.well) and points[0].x > 0.0,
@@ -140,7 +169,7 @@ func _storm() -> void:
 			_check(ship.shielded and ship._shield_fraction < 0.0, "unsynced fixture has a shield but no pool snapshot")
 		fx.tick("T", "storm")
 		var arcs := _rows("storm_arc")
-		_check(arcs.size() == 1 and _rows("storm_fork").size() == 2 and fx.spr_kinds.has(18),
+		_check(arcs.size() == 1 and _rows("storm_fork").size() == 2 and _baked("lw_shield_arc_gauss").size() >= 1 and not fx.spr_kinds.has(18),
 			"%s at %s: arc, two forks and soft contact" % [spec[0], "unsynced" if unsynced else str(spec[1])])
 		if not arcs.is_empty():
 			var row: Dictionary = arcs[0]

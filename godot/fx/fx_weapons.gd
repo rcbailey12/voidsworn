@@ -150,6 +150,7 @@ const GLANCE_ARMOR_SHARE := 0.5
 const GAUSS_EXIT_REACH_K := 1.3
 const HIT_VENT_DELAY := 0.18
 const HIT_VENT_LIFE := 0.48
+const CHORUS_WEEP := Color(0.50, 0.42, 0.13)   # ochre to olive ichor, never the lime of the organs' light
 # Issue 281 run 6 (R150): the baked muzzle and impact gas read better about 1.5x bigger than run 5 shipped them.
 const WEAPON_GAS_SCALE := 1.5
 
@@ -1398,7 +1399,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			elif not iris:
 				_beam_charge(fx, from, dir, tf, charge, col, ka, lk, beam)
 				beam_light(fx, beam, from, dir, mn, ka, tf - charge, charge, 6.0, col)
-			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
+			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": RIB_ECLIPSE_ARC}[lk]
 			if iris:
 				# The aperture opens onto light. Skip the general flash flipbook,
 				# including its cooling gas frames and the optional muzzle layer.
@@ -1787,6 +1788,9 @@ static func _update_beam_poses(fx) -> void:
 				(mi.material_override as ShaderMaterial).set_shader_parameter("tear_normal", normal)
 
 
+const RIB_ECLIPSE_ARC := 10   # fx.RibbonKind.ECLIPSE_ARC: the Doom's fallback ribbon
+
+
 static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: float, w1: float,
 		kind: int, shooter, muzzle_r: float, beam: Dictionary) -> void:
 	var diameter := beam_sheath_diameter(w0 * fx.unit, kind, fx.unit, shooter, muzzle_r)
@@ -1798,6 +1802,11 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 	var draw := func l_beam_body() -> void:
 		_refresh_beam(beam)
 		var width: float = diameter / fx.unit
+		# Issue 4197: the Doom arc is the authored braided tube in its dark eclipse sheath. The code-drawn arc ribbon stands in
+		# only where the tube is not drawn (Low quality, or a far volley the director thins out).
+		if kind == RIB_ECLIPSE_ARC and _spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r):
+			fx.rng.randf()   # the ribbon's draw
+			return
 		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, power, width, width * taper, kind, beam)
 		if kind in [SH.RIB_LANCE, SH.RIB_ION, SH.RIB_PULSAR, SH.RIB_NEEDLE, SH.RIB_NULL_LANCE]:
 			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r)
@@ -2413,9 +2422,10 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		last += float(burst.back()["phase"]) * 0.03
 	var dist := from.distance_to(to)
 	var trail_layer = LAYERS.mod("trail") if not old else null
-	# Issue 1988: non-combustion faction torpedoes keep their faction kit trail ribbon and spaced faction wake
-	# instead of the combustion wpn_trail_exhaust_plume baked wake.
-	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (lk == "torp" and faction in ["chorus", "eclipse", "meridian"]) else ""
+	# Issue 4197: every faction's torpedo burns the authored wpn_trail_exhaust_plume wake, tinted by its own engine colour
+	# (violet Eclipse, blue-white Directorate, bile Chorus), instead of the code-drawn trail ribbon of issue 1988. Low quality
+	# draws no baked wake, so those three keep their ribbon there.
+	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (fx.quality == "low" and lk == "torp" and faction in ["chorus", "eclipse", "meridian"]) else ""
 	for j in n:
 		var shot: Dictionary = burst[j]
 		var t0 = tf + float(shot["phase"]) * 0.07
@@ -2620,7 +2630,7 @@ static func _launch_step(fx, p: Dictionary, now: float) -> void:
 static func _torp_hatch_fx(fx, p: Vector3, n: Vector3, d: Vector3, tl: float, k: float, faction: String, src) -> Color:
 	if faction == "chorus":
 		fx.record_spawn(src, p, true)
-		fx.spr(p + n * 0.3 * k, tl, 0.45, Color(0.62, 0.84, 0.18), 0.70, 0.75 * k, 1.9 * k, 20, d * 2.0 * k, 0.45)
+		_burst(fx, p + n * 0.3 * k, n, tl, 1.9 * k, "cool", 0.45, Color(0.62, 0.84, 0.18), 0.5, 0.0, d * 2.0 * k, 0.45)
 		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.70, 0.86, 0.20), 1.4, 6.0)
 		return Color(0.66, 0.88, 0.18)
 	if faction == "eclipse":
@@ -2638,7 +2648,7 @@ static func _torp_hatch_fx(fx, p: Vector3, n: Vector3, d: Vector3, tl: float, k:
 # Returns true when a non-combustion faction torpedo handled its own ignition (zero wpn_trail_exhaust_plume).
 static func _torp_ignite_fx(fx, nozzle: Vector3, d: Vector3, t0: float, k: float, faction: String) -> bool:
 	if faction == "chorus":
-		fx.spr(nozzle - d * 0.4 * k, t0 + 0.02, 0.42, Color(0.66, 0.92, 0.16), 0.72, 0.7 * k, 1.8 * k, 20, -d * 3.0 * k, 0.45)
+		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.5 * k, "cool", 0.40, Color(0.66, 0.92, 0.16), 0.55, 0.0, -d * 3.0 * k, 0.38)
 		return true
 	if faction == "eclipse":
 		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.3 * k, "cool", 0.38, Color(0.38, 0.18, 0.68), 0.55, 0.0, -d * 3.0 * k, 0.35)
@@ -2918,7 +2928,8 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 	motor.set_shader_parameter("throttle", 1.0)
 	if node.has_meta("star_body"):
 		(node.get_meta("star_body") as ShaderMaterial).set_shader_parameter("tint", tint)
-		(node.get_meta("corona_mat") as ShaderMaterial).set_shader_parameter("seed", seed)
+		if node.has_meta("corona_mat"):
+			(node.get_meta("corona_mat") as ShaderMaterial).set_shader_parameter("seed", seed)
 	if node.has_meta("exhaust"):
 		var exhaust: ShaderMaterial = node.get_meta("exhaust")
 		exhaust.set_shader_parameter("born", fx.now)
@@ -3006,7 +3017,9 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		mat.set_shader_parameter("extent", KIT_CORE)
 		node.set_meta("kit", true)
 	drive.material_override = mat
-	drive.visible = not (node.has_meta("baked_body") or node.has_meta("baked_star_tail"))
+	# Issue 4197: a kit body has its own painted nozzle glow and an authored wake, so the code-drawn drive dot stays dark there
+	# too. The node keeps the throttle and the nozzle mark.
+	drive.visible = not (kit != null or node.has_meta("baked_body") or node.has_meta("baked_star_tail"))
 	node.set_meta("motor", mat)
 	node.set_meta("wake_nozzle", drive.position.x - 0.02)
 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -3016,7 +3029,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 	if kit != null:
 		fx.add_child(node)
 		return node
-	if lk == "star":
+	if lk == "star" and not node.has_meta("baked_body"):   # issue 4197: the baked core card is the star's whole light
 		# The transparent rays sit at the centre of the existing star body. Depth
 		# testing lets that body occlude the corona's middle and leaves its rim intact.
 		var corona := MeshInstance3D.new()
@@ -3284,12 +3297,9 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			puff -= axis * maxf((puff - (p["c"] as Vector3)).dot(axis) + inset, 0.0)
 			drift -= axis * maxf(drift.dot(axis), 0.0)
 		var pfac := String(p.get("faction", ""))
-		if lk == "torp" and pfac == "chorus":
-			fx.spr(puff, tt + 0.04, 0.28, Color(0.66, 0.92, 0.16), 0.65, 0.65 * size, 1.65 * size, 20, drift, 0.25)
-		else:
-			_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
-				eng, 0.5, 0.0, drift, 0.12)
-		if lk == "torp" and fx.quality != "low" and not (pfac in ["chorus", "eclipse", "meridian", "glasswrights"]):
+		_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
+			eng, 0.5, 0.0, drift, 0.12)
+		if lk == "torp" and fx.quality != "low" and pfac != "glasswrights":
 			var t0_tp := float(p.get("t0", 0.0))
 			if tt >= t0_tp + 0.23 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.25 - 1e-4):
 				p["combat_wake_last"] = tt
@@ -3320,13 +3330,9 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 		var axis: Vector3 = p["axis"]
 		tail -= axis * maxf((tail - Vector3(p["c"])).dot(axis) + 1.8 * k * fx.unit, 0.0)
 	var pfac := String(p.get("faction", ""))
-	if pfac == "chorus":
-		fx.spr(tail, fx.now, 0.30, Color(0.66, 0.92, 0.16), 0.68, 0.7 * k, 1.7 * k, 20, -dir * (2.0 * k), 0.30)
-	elif pfac == "eclipse":
-		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.45, 0.22, 0.78), 0.48, 0.0, -dir * (2.0 * k), 0.18)
-	elif pfac == "meridian":
-		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.50, 0.78, 1.0), 0.48, 0.0, -dir * (2.0 * k), 0.18)
-	elif pfac != "glasswrights":
+	if pfac in ["chorus", "eclipse", "meridian"]:
+		fx.rng.randf()   # the retired faction puff's draw
+	if pfac != "glasswrights":
 		COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
 
 
@@ -4636,7 +4642,8 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 				COMBAT_VFX.energy_impact(fx, target, p, n, fx.now, size, w, tint, look, true)
 			else:
 				COMBAT_VFX.kinetic_impact(fx, target, p, n, n, fx.now, size, float(w) * 0.55, family_of(look), tint, true)
-			fx.ring(p + n * 0.14 * size, n, fx.now, 0.34, tint, 1.45 * calm, 0.45 * size, 2.4 * size, 2, 0.0, 0.0, 22.0)
+			load("res://fx/layers/book.gd").draw(fx, "lw_muzzle_ring", p + n * 0.14 * size * fx.unit, n, fx.now, 1.7 * size, 0.34, tint,
+				1.3 * calm, Vector3.ZERO, 0.85, 1.0, 16.0)
 			fx.light(p + n * 0.6 * size, fx.now, 0.24, 1.8 * calm, tint, 1, 10.0 * size)
 		_note(fx, "flash", family_of(look), Vector3.ZERO, n, 0.16, px)
 		return null
@@ -4691,6 +4698,36 @@ static func _resolve_aoe_point(item: Variant, from := Vector3.INF) -> Vector3:
 	return Vector3.INF
 
 
+# Issue 4197: an area blast's expanding front is the baked break hoop, sized to the blast's reach but kept compact, never a
+# code-drawn circle laid flat across the board (RULEBOOK 6.9a). One fx.rng draw, as the ring it replaced.
+static func _aoe_hoop(fx, p: Vector3, t: float, life: float, col: Color, power: float, reach: float, share: float, px: float) -> void:
+	load("res://fx/layers/book.gd").draw(fx, "lw_shield_break_ring", p, Vector3.UP, t, clampf(reach * share, 9.0, 22.0), life, col, power,
+		Vector3.ZERO, 0.8, 1.0, px)
+
+
+# The arc from a conduit to a ship beside it: baked arc cards laid nose to tail along the way, each with a small jog of its
+# own, instead of a code-drawn tube. Local seed, so fx.rng stands where it stood.
+static func _arc_chain(fx, from: Vector3, to: Vector3, seed: int, col: Color, t: float, power: float) -> void:
+	var way := to - from
+	var span := way.length()
+	if span < 0.25:
+		return
+	var book = load("res://fx/layers/book.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var rng_keep: int = fx.rng.state
+	var dir := way / span
+	var side := dir.cross(Vector3.UP)
+	side = side.normalized() if side.length_squared() > 1e-4 else Vector3.RIGHT
+	var links := clampi(ceili(span / (6.0 * fx.unit)), 1, 6)
+	for i in links:
+		var u := (i + 0.5) / links
+		var jog: Vector3 = (side * rng.randf_range(-0.7, 0.7) + Vector3.UP * rng.randf_range(-0.3, 0.6)) * fx.unit * sin(u * PI)
+		book.draw(fx, "lw_shield_arc_gauss", from.lerp(to, u) + jog, dir, t + u * 0.06, clampf(span / fx.unit / links * 1.25, 3.0, 8.0),
+			0.36, col, power, Vector3.ZERO, 0.95, 1.0, 12.0)
+	fx.rng.state = rng_keep
+
+
 # Issue 4127 (#018): reusable RULEBOOK-6.9a-compliant AoE visual primitive for Wave 1.2 battle.gd wiring.
 # Handles e_spread, chain_boom (chainBoom), ram_splash (ramSplash), ion_pulse (ionpulse), arcs_warm (arcsWarm).
 static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, faction: String, T: float = -1.0) -> void:
@@ -4731,7 +4768,7 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 			elif book.has("lw_impact_threads_torp"):
 				book.draw(fx, "lw_impact_threads_torp", origin_p, Vector3.UP, t0 + 0.02, 7.2, 0.50,
 					wcol.lerp(Color(1.0, 0.72, 0.36), 0.45), 1.55 * calm)
-			fx.ring(origin_p, Vector3.UP, t0, 0.46, wcol.lerp(Color.WHITE, 0.28), 1.75 * calm, 2.5, reach * 1.05, 1, 0.0, 0.0, 42.0)
+			_aoe_hoop(fx, origin_p, t0, 0.46, wcol.lerp(Color.WHITE, 0.2), 1.5 * calm, reach, 0.55, 34.0)
 			fx.dst(origin_p, t0, 0.34, 3.0, reach * 0.95, 0, 0.36 * calm)
 			fx.light(origin_p, t0, 0.28, 3.2 * calm, wcol.lerp(Color.WHITE, 0.35), 0, minf(reach * 1.4, 42.0))
 			fx.shake(t0, 0.16, origin_p)
@@ -4748,8 +4785,8 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 			_burst(fx, origin_p, Vector3.UP, t0 + 0.05, 8.2, "cool", 0.68, dcol, 0.72, 0.0, Vector3.UP * 1.8, 0.58)
 			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0 + 0.01, 6.8, 0.54, dcol, 1.45 * calm, Vector3.ZERO, 0.95, 20.0)
 			COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", origin_p, Vector3.UP, t0 + 0.06, 6.2, 0.90, dcol, 1.15 * calm, Vector3.UP * 1.2, 0.82, 16.0)
-			fx.ring(origin_p, Vector3.UP, t0, 0.56, hot, 2.0 * calm, 3.2, reach * 1.10, 1, 0.0, 0.0, 56.0)
-			fx.ring(origin_p + Vector3.UP * 0.4, Vector3.UP, t0 + 0.08, 0.52, dcol, 1.25 * calm, 2.0, reach * 0.85, 2, 0.0, 0.0, 36.0)
+			_aoe_hoop(fx, origin_p, t0, 0.56, hot, 1.7 * calm, reach, 0.62, 44.0)
+			_aoe_hoop(fx, origin_p + Vector3.UP * 0.4, t0 + 0.08, 0.52, dcol, 1.1 * calm, reach, 0.46, 30.0)
 			fx.dst(origin_p, t0, 0.42, 4.0, reach * 1.05, 0, 0.48 * calm)
 			fx.light(origin_p, t0, 0.38, 4.4 * calm, hot, 0, minf(reach * 1.5, 48.0))
 			fx.shake(t0, 0.28, origin_p)
@@ -4764,7 +4801,7 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 		"ram_splash":
 			_burst(fx, origin_p, Vector3.UP, t0, 5.0, "flash", 0.22, dcol, 2.8, 22.0)
 			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0 + 0.01, 5.4, 0.48, dcol, 1.30 * calm, Vector3.ZERO, 0.92, 18.0)
-			fx.ring(origin_p, Vector3.UP, t0, 0.48, dcol.lerp(Color.WHITE, 0.30), 1.85 * calm, 3.0, reach * 1.08, 1, 0.0, 0.0, 48.0)
+			_aoe_hoop(fx, origin_p, t0, 0.48, dcol.lerp(Color.WHITE, 0.2), 1.55 * calm, reach, 0.55, 38.0)
 			fx.dst(origin_p, t0, 0.38, 3.5, reach * 1.05, 0, 0.52 * calm)
 			fx.light(origin_p, t0, 0.26, 3.0 * calm, dcol, 0, minf(reach * 1.3, 36.0))
 			fx.shake(t0, 0.22, origin_p)
@@ -4782,8 +4819,8 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 		"ion_pulse":
 			var icol: Color = Color(0.45, 0.80, 1.0) if fac_id == "meridian" else scol.lerp(Color(0.45, 0.82, 1.0), 0.55)
 			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", origin_p, Vector3.UP, t0, 5.6, 0.42, icol, 1.35 * calm, Vector3.ZERO, 0.94, 18.0)
-			fx.ring(origin_p, Vector3.UP, t0, 0.62, icol, 1.95 * calm, 3.0, reach * 1.05, SH.RING_RIFT_SCAN, 0.0, 0.0, 54.0)
-			fx.ring(origin_p + Vector3.UP * 0.5, Vector3.UP, t0 + 0.09, 0.56, icol.lerp(Color.WHITE, 0.45), 1.35 * calm, 2.2, reach * 0.95, 2, 0.0, 0.0, 38.0)
+			_aoe_hoop(fx, origin_p, t0, 0.62, icol, 1.65 * calm, reach, 0.62, 44.0)
+			_aoe_hoop(fx, origin_p + Vector3.UP * 0.5, t0 + 0.09, 0.56, icol.lerp(Color.WHITE, 0.3), 1.15 * calm, reach, 0.48, 32.0)
 			fx.dst(origin_p, t0, 0.45, 4.0, reach * 1.0, 1, 0.34 * calm)
 			fx.light(origin_p, t0, 0.42, 3.4 * calm, icol, 1, minf(reach * 1.35, 52.0))
 			for tp in pts:
@@ -4799,32 +4836,13 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 			var acol: Color = fac.get("weapon_core", wcol)
 			var acore := acol.lerp(Color.WHITE, 0.52)
 			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", origin_p, Vector3.UP, t0, 4.6, 0.38, acol, 1.40 * calm, Vector3.ZERO, 0.94, 16.0)
-			fx.ring(origin_p, Vector3.UP, t0, 0.42, acol, 1.65 * calm, 2.0, maxf(reach * 0.85, 12.0), 10, 0.0, 0.0, 34.0)
+			_aoe_hoop(fx, origin_p, t0, 0.42, acol, 1.4 * calm, reach, 0.45, 28.0)
 			fx.light(origin_p, t0, 0.34, 3.0 * calm, acol, 1, 24.0)
 			for idx in pts.size():
 				var tp: Vector3 = pts[idx]
 				var dv := tp - origin_p
 				var span := dv.length()
-				if span > 0.25 and fx.event_paths != null:
-					var rng := RandomNumberGenerator.new()
-					rng.seed = hash([origin_p.snapped(Vector3.ONE * 0.1), tp.snapped(Vector3.ONE * 0.1), idx])
-					var dir_t := dv / span
-					var perp := dir_t.cross(Vector3.UP)
-					if perp.length_squared() < 1e-4:
-						perp = Vector3.RIGHT
-					perp = perp.normalized()
-					var arc_path := PackedVector3Array([origin_p])
-					var arc_widths := PackedFloat32Array([0.24])
-					for step_i in range(1, 7):
-						var u := float(step_i) / 7.0
-						var bow := sin(u * PI)
-						var jog := (1.0 if step_i % 2 == 1 else -1.0) * rng.randf_range(0.55, 1.45) * bow
-						var lift := rng.randf_range(-0.45, 0.85) * bow
-						arc_path.append(origin_p.lerp(tp, u) + perp * jog + Vector3.UP * lift)
-						arc_widths.append(0.38 - u * 0.12)
-					arc_path.append(tp)
-					arc_widths.append(0.22)
-					fx.event_paths.add(fx, "corona_arc", arc_path, arc_widths, acol, acore, 4, 3.6 * calm, t0 + 0.02, t0 + 0.44)
+				_arc_chain(fx, origin_p, tp, hash([origin_p.snapped(Vector3.ONE * 0.1), tp.snapped(Vector3.ONE * 0.1), idx]), acore, t0 + 0.02, 1.7 * calm)
 				var away := dv.normalized() if span > 0.01 else Vector3.UP
 				COMBAT_VFX.draw(fx, "wpn_impact_energy_core", tp, away, t0 + 0.04, 4.2, 0.40, acol, 1.35 * calm, Vector3.ZERO, 0.94, 16.0)
 				if book.has("lw_shield_arc_gauss"):
@@ -4832,7 +4850,7 @@ static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, fa
 				fx.light(tp, t0 + 0.04, 0.32, 2.6 * calm, acol, 1, 16.0)
 		_:
 			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0, 4.8, 0.44, wcol, 1.25 * calm, Vector3.ZERO, 0.90, 16.0)
-			fx.ring(origin_p, Vector3.UP, t0, 0.44, wcol, 1.5 * calm, 2.0, reach, 1, 0.0, 0.0, 36.0)
+			_aoe_hoop(fx, origin_p, t0, 0.44, wcol, 1.3 * calm, reach, 0.5, 30.0)
 			fx.light(origin_p, t0, 0.28, 2.6 * calm, wcol, 0, minf(reach * 1.2, 32.0))
 
 	if fx.dstate.get("hit_logging", false):
@@ -5198,7 +5216,16 @@ static func _penetration_vent(fx, target, contact: Dictionary, T: float, k: floa
 		var p: Vector3 = contact["p"]
 		var n: Vector3 = contact["n"]
 		fx.record_surface_origin(target, "hit vent", p, contact["surface_frame"])
-		if contact.get("pilot_surface_hit", false):
+		if str(target.faction) == "chorus":
+			# Issue 4197: living tissue weeps. The code-drawn vent jet drew a straight lime line off the hide; this is wet
+			# matter and a dull glow in the wound, in ochre and olive.
+			var rng_keep: int = fx.rng.state
+			var wet := CHORUS_WEEP
+			fx.motes(p, n, T, "chorus", clampf(1.9 * k, 0.9, 3.2), 0.7, 0.85, wet, n * 0.8 * k * fx.unit)
+			load("res://fx/layers/book.gd").draw_attached(fx, "lw_muzzle_heat", target, p + n * 0.05 * k * fx.unit, n, T, 0.8 * k,
+				HIT_VENT_LIFE, wet, 0.8, 0.8, 0.0)
+			fx.rng.state = rng_keep
+		elif contact.get("pilot_surface_hit", false):
 			# The pilot wound uses a ragged ignition instead of the older vent jet.
 			if not fx.reduce_flashing:
 				fx.spr(p, T, 0.16, col, 1.35, 0.32 * k, 0.56 * k, fx.HOT_FLECK_SPRITE, n * 0.44 * k, 4.0)
@@ -5220,6 +5247,20 @@ static func _penetration_vent(fx, target, contact: Dictionary, T: float, k: floa
 		var sx = fx.sound()
 		if sx != null: sx.play("dmg_breach_vent", {"pos": p, "gain": 0.28})
 		_note(fx, "vent", "penetration", n, n, HIT_VENT_LIFE, 13.0, col))
+
+# The baked kinetic core on the struck hull. Issue 4197: on Directorate steel it is drawn under its clipping point, so the
+# blue-white core keeps its shape instead of filling in as one white blob.
+static func _kinetic_core(fx, target, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, heavy: float, fam: String,
+		tint: Color, surface: bool) -> void:
+	if target == null or target.faction != "meridian":
+		COMBAT_VFX.kinetic_impact(fx, target, p, n, axis, T, k, heavy, fam, tint, surface)
+		return
+	var flak := fam == "flak"
+	var dir := axis.normalized() if axis.length_squared() > 1e-4 else n
+	var anchor: Node3D = target._dmg_root if surface and is_instance_valid(target._dmg_root) else null
+	COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", p + n * 0.14 * k, dir, T, (1.85 if flak else 2.85) * clampf(heavy, 0.55, 1.85) * k,
+		0.36 if flak else 0.44, tint, 0.80, dir * 0.65 * k * fx.unit, 0.86, 12.0 if flak else 18.0, anchor, true)
+
 
 # Issue 461, the shell row (macro, autocannon, scatter, strike craft guns, flak): a short white bite on the plate, then a
 # cone of sparks that skips off it (the shell's own direction reflected off the plate), torn chips, a puff of dust that
@@ -5248,7 +5289,7 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		heavy *= 0.5
 	if response.debris != "drop":
 		if SUBSTANCE.of(faction)["kinetic_core"]:
-			COMBAT_VFX.kinetic_impact(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
+			_kinetic_core(fx, Tg, p, n, skip, T, k, heavy, fam, tint, surface)
 		_throw_sparks(fx, p if surface else p + n * 0.15 * k, n, skip, T, k, _spark_faction(Tg), int(round(17.0 * heavy)), 32.0, 0.45, fam)
 	else:
 		_wet_motes(fx, p, n, skip, T, 2.9 * k * heavy, faction)
@@ -5670,7 +5711,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 	var faction: String = Tg.faction if Tg != null else "metal"
 	if response.debris != "drop":
 		if SUBSTANCE.of(faction)["kinetic_core"]:
-			COMBAT_VFX.kinetic_impact(fx, Tg, p, n, n, T, k, 1.15 if w >= 3 else 0.9, "shell", tint, tg.has("surface_frame"))
+			_kinetic_core(fx, Tg, p, n, n, T, k, 1.15 if w >= 3 else 0.9, "shell", tint, tg.has("surface_frame"))
 		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 12, 20.0, 0.6, "shell")
 	else:
 		_wet_motes(fx, p, n, n, T, 2.9 * k, faction)
@@ -5721,7 +5762,9 @@ uniform float impact_clean = 0.0;
 uniform float impact_prism = 0.0;
 uniform bool impact_star = false;
 uniform bool impact_tight = false;
-uniform vec3 impact_tint = vec3(1.0);""")
+uniform vec3 impact_tint = vec3(1.0);
+uniform vec3 impact_heart = vec3(1.0);
+uniform float impact_peak = 64.0;""")
 	code = SH.patch(code, "float a = floor(frame);", """// The first hot cells unfold before the cool cells. Full white heat ends well before 0.25 s.
 	float body_frame = age < 0.68 ? age * (3.5 / 0.68) : 3.5 + (age - 0.68) * (11.5 / 0.32);
 	float flash_frame = mix(age, max(0.0, (age - 0.5) * 2.0), softened) * 3.5;
@@ -5736,7 +5779,9 @@ uniform vec3 impact_tint = vec3(1.0);""")
 		vec3 bow = 0.55 + 0.45 * cos(phase + vec3(0.0, 2.0943951, 4.1887902));
 		fringe = mix(fringe, bow, impact_prism * smoothstep(0.12, 0.42, length(c)) * 0.55);
 	}
-	vec3 coloured = mix(fringe, mix(impact_tint, vec3(1.0), 0.72), smoothstep(0.65, 1.0, luminance)) * luminance * power * fx_gain * 1.8 * soft_envelope;
+	vec3 coloured = mix(fringe, mix(impact_tint, impact_heart, 0.72), smoothstep(0.65, 1.0, luminance)) * luminance * power * fx_gain * 1.8;
+	// Issue 4197: scale the whole colour under the hull's own peak, so a hot cell keeps its hue instead of clipping to white.
+	coloured *= min(1.0, impact_peak / max(max(coloured.r, max(coloured.g, coloured.b)), 0.0001)) * soft_envelope;
 	ALBEDO = mix(ALBEDO, coloured, impact_tinted);
 	// Keep the hot body bright without carrying the atlas's cold, opaque smoke into the hit centre.
 	vec3 body_lift = gas.rgb * power * fx_gain * 0.58 * soft_envelope;
@@ -5763,6 +5808,19 @@ uniform vec3 impact_tint = vec3(1.0);""")
 # Flash and body have separate clocks. The weapon ladder sizes both, and a softened flash softens the body too.
 # The resolved weapon rung includes gun and target bands. The target band also places the fire just off its hull. Both pictures use the lopsided baked seed (s0) turned at random: the round seeds (s1, s2) drew
 # the "flower" of equal puffs Ryan called "too even and weird" on the deaths (issue 484), and they did the same here.
+# Issue 4197 (Ryan, Order 37: "pure white" splashes on B20_11 and H9_23): the heart of a hit flash and how bright it may get,
+# as [heart colour, peak while lit, peak while held]. Held is the flash the budget softened: it hangs 0.42 to 1.2 s, so it has
+# to read as the hull's own wet ichor or steel vapour, not as a white card. Other hulls keep the white heart.
+const HIT_HEART := {
+	"chorus": [Color(0.72, 0.50, 0.16), 1.1, 0.50],
+	"meridian": [Color(0.58, 0.82, 1.0), 1.9, 0.72],
+}
+
+
+static func _hit_heart(src) -> Array:
+	return HIT_HEART.get(str(src.faction) if src != null else "", [Color.WHITE, 64.0, 64.0])
+
+
 static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0, n := Vector3.UP, rung := 0.0,
 		tint := Color(1, 0.55, 0.15), energy := false, flash_life := 0.0, flash_lift := 0.0,
 		use_contact_tint := false, hero := false, flash_light := Callable(), surface_hit := {}, star_cap := false,
@@ -5851,7 +5909,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				if tight: duration = ORDNANCE_FIRE_LIFE
 				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
 				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
-					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile,
+					(1.0 if soft else 3.8) * (0.7 if src != null and src.faction == "meridian" else 1.0), contact, energy, flash_px, frame, profile,
 					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor)
 				return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
@@ -5872,6 +5930,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("impact_clean", 1.0 if clean else 0.0)
 			mat.set_shader_parameter("impact_prism", response.get("prism", 0.0))
 			mat.set_shader_parameter("impact_tint", Vector3(contact.r, contact.g, contact.b))
+			var heart := _hit_heart(src)
+			var heart_col: Color = heart[0]
+			mat.set_shader_parameter("impact_heart", Vector3(heart_col.r, heart_col.g, heart_col.b))
+			mat.set_shader_parameter("impact_peak", float(heart[2] if soft else heart[1]))
 			mat.set_shader_parameter("impact_star", star_cap)
 			mat.set_shader_parameter("impact_tight", tight)
 			# Include the bloom in the flash booking; the body stays inside that footprint.
@@ -6198,7 +6260,7 @@ static func _w2_beam_style(kind: int) -> float:
 		return 2.0
 	if kind == SH.RIB_NEEDLE:
 		return 3.0
-	if kind == SH.RIB_NULL_LANCE:
+	if kind in [SH.RIB_NULL_LANCE, RIB_ECLIPSE_ARC]:
 		return 4.0
 	return 0.0
 
@@ -6216,16 +6278,16 @@ static func beam_sheath_diameter(w0: float, _kind: int, unit: float, shooter = n
 
 
 static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col: Color,
-		power: float, rad: float, taper: float, kind: int, muzzle_r: float) -> void:
+		power: float, rad: float, taper: float, kind: int, muzzle_r: float) -> bool:
 	var from: Vector3 = beam["from"]
 	if fx.quality == "low" or not LAYERS.on("body"):
-		return
+		return false
 	var director = fx.get("director")
 	if director != null and not director.keep("flipbook", from):
-		return
+		return false
 	var tube_mesh := _w2_glb_mesh(fx, W2_BEAM_TUBE_FILE)
 	if tube_mesh == null:
-		return
+		return false
 	var pool: Array = fx.dstate.get_or_add("w2_beam_pool", [])
 	var mi: MeshInstance3D = null
 	while not pool.is_empty():
@@ -6244,7 +6306,7 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 	var length: float = beam["length"]
 	var style := _w2_beam_style(kind)
 	var sheath := Color(col.r * 0.14, col.g * 0.10, col.b * 0.16)
-	if kind == SH.RIB_NULL_LANCE:
+	if kind in [SH.RIB_NULL_LANCE, RIB_ECLIPSE_ARC]:
 		sheath = fx.faction_info("eclipse")["weapon_sheath"]
 	var seed_val := float(posmod(hash(Vector4(from.x, from.y, from.z, t)), 4096)) / 4096.0
 	var mat := mi.material_override as ShaderMaterial
@@ -6266,6 +6328,7 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 	var beams: Array = fx.dstate.get_or_add("w2_beams", [])
 	beams.append({"mi": mi, "from": from, "sent_len": length, "pose": beam, "contact": beam["contact"], "rad": rad,
 		"sheath_diameter": rad, "muzzle_r": muzzle_r, "t1": t + life + 0.05})
+	return true
 
 
 static func _update_w2_beams(fx) -> void:

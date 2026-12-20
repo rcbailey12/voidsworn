@@ -44,9 +44,9 @@ func _check_mode(mode: String) -> void:
 		["torp", Vector3(0, 0, 1), "side tube", "sunward", true],
 		["torp", Vector3(1, 0, 0), "hullbreaker bow tube", "hullbreakers", true],
 		["torp", Vector3(1, 0, 0), "glasswright bow tube", "glasswrights", true],
-		["torp", Vector3(1, 0, 0), "directorate bow tube", "meridian", false],
-		["torp", Vector3(1, 0, 0), "chorus bow tube", "chorus", false],
-		["torp", Vector3(1, 0, 0), "eclipse bow tube", "eclipse", false],
+		["torp", Vector3(1, 0, 0), "directorate bow tube", "meridian", true],
+		["torp", Vector3(1, 0, 0), "chorus bow tube", "chorus", true],
+		["torp", Vector3(1, 0, 0), "eclipse bow tube", "eclipse", true],
 		["rockets", Vector3.UP, "deck rack", "hullbreakers", true],
 		["star", Vector3.UP, "star", "glasswrights", true],
 	]

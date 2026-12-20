@@ -738,7 +738,7 @@ func _check_systemic_w2_visual_invariants() -> void:
 		[sun, "sys_sun", "sys_fwd", "lance", "lance", "hp_w2_lance_F_0", true],
 		[sun, "sys_sun", "sys_broad", "battery", "hbattery", "hp_w0_battery_P_0", false],
 		[ecl, "sys_ecl", "sys_cor", "lance", "gauss", "hp_w0_gauss_T_0", false],
-		[ecl, "sys_ecl", "sys_cor", "lance", "doom", "hp_w2_doom_F_0", false],
+		[ecl, "sys_ecl", "sys_cor", "lance", "doom", "hp_w2_doom_F_0", true],
 		[ecl, "sys_ecl", "sys_cor", "lance", "nlance", "hp_w2_doom_F_0", true],
 		[mer, "sys_mer", "sys_fwd", "lance", "ion", "hp_w2_ion_F_0", true],
 		[mer, "sys_mer", "sys_fwd", "battery", "hturbo", "hp_w0_turbo_T_0", false],

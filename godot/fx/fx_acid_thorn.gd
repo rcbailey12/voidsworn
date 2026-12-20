@@ -20,6 +20,22 @@ extends RefCounted
 # fx_weapons already loaded (the resource cache), so no shot reads the disk in the fight.
 static func _fxw() -> GDScript:
 	return load("res://fx/fx_weapons.gd")
+# The gland, the drops and the pool are baked cards (issue 4197, RULEBOOK 6.9a): wet tissue, the aperture hoop, the wound glow.
+# The cards draw no seed or their own, so each beat spends what the old sprites spent and the volley's paths stay put.
+static func _book() -> GDScript:
+	return load("res://fx/layers/book.gd")
+
+
+static func _settle(fx, from_state: int, draws: int) -> void:
+	fx.rng.state = from_state
+	for i in draws:
+		fx.rng.randf()
+
+
+static func _wet(fx, p: Vector3, axis: Vector3, t: float, size: float, life: float, col: Color, power: float, drift := Vector3.ZERO) -> void:
+	_fxw().COMBAT_VFX.draw(fx, "motes_tissue", p, axis, t, size, life, col, power, drift, 0.95, 6.0, null, false)
+
+
 const BONE := Color(0.66, 0.55, 0.38)       # pale bone chips
 const ACID := Color(0.30, 0.32, 0.07)       # the acid on the plate: a dark bile wet, never a flat lime glow (Ryan, Nov 24)
 const SPEED := 52.0      # world units a second, times fx.unit
@@ -50,7 +66,7 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 	var fitted := not mouth_forward.is_zero_approx()
 	var launch_dir := mouth_forward if fitted else dir
 	# the gland swells and glows from inside, then a ring of wet tissue snaps open as the thorn leaves (nothing burns)
-	fx.spr(from, tf - WIND, WIND, col, 0.9, 0.4 * bk, 1.0 * bk, 15)
+	_book().draw(fx, "lw_muzzle_heat", from, launch_dir, tf - WIND, 1.0 * bk, WIND, col, 0.6, Vector3.ZERO, 0.9, 0.0)
 	if fitted:
 		var W = _fxw()
 		W._muzzle(fx, from, launch_dir, tf, col, bk, 18.0, W.MUZZLE_BIO, A)
@@ -58,14 +74,15 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 		if layer != null:
 			layer.thorn(fx, from, launch_dir, tf, BONE.lerp(col, 0.3), bk)
 		else:
-			fx.ring(from, launch_dir, tf, 0.35, BONE.lerp(col, 0.3), 1.2, 0.4 * bk, 2.6 * bk, 3, 0.0, 0.0, 22.0)
+			_book().draw(fx, "lw_muzzle_ring", from, launch_dir, tf, 1.8 * bk, 0.35, BONE.lerp(col, 0.3), 1.2, Vector3.ZERO, 0.85, 1.0, 16.0)
 		out = launch_dir
 	else:
-		fx.ring(from + dir * 0.4 * bk, dir, tf, 0.35, BONE.lerp(col, 0.3), 1.2, 0.4 * bk, 2.6 * bk, 3, 0.0, 0.0, 22.0)
+		_book().draw(fx, "lw_muzzle_ring", from + dir * 0.4 * bk, dir, tf, 1.8 * bk, 0.35, BONE.lerp(col, 0.3), 1.2, Vector3.ZERO, 0.85, 1.0, 16.0)
 	# no spark lines anywhere on this weapon (Ryan, Nov 24: "random low quality sparks"): a few heavy wet drops leave
 	# the gland with it and fall away
-	for s in 3:
-		fx.spr(from, tf + s * 0.02, 0.9, ACID, 0.9, 0.16 * bk, 0.08 * bk, 15, (launch_dir + fx.rdir() * 0.5).normalized() * 3.0 * bk, 0.6)
+	var rng_keep: int = fx.rng.state
+	_wet(fx, from, launch_dir, tf + 0.02, 1.5 * bk, 0.9, ACID.lerp(BONE, 0.25), 1.0, launch_dir * 1.2 * bk)
+	_settle(fx, rng_keep, 9)
 	fx.light(from + out * 1.2 * bk, tf - WIND * 0.5, WIND * 0.5 + 0.25, 3.5, col, 1)
 	if A != null and A.hull_pivot != null:
 		# the ship shudders once with the effort (a muscle squeeze, not a gun's recoil)
@@ -95,7 +112,8 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 		var v: Vector3 = Vector3(0, -1.5, 0) + fx.rdir() * 0.6
 		if not miss:
 			v = v.slide(dir) - dir * 0.15
-		fx.spr(from + dir * dist * u, tf + ft * u, 0.8, ACID, 0.7, 0.1 * bk, 0.05 * bk, 15, v, 0.5)
+		_wet(fx, from + dir * dist * u, v.normalized(), tf + ft * u, 0.7 * bk, 0.8, ACID.lerp(BONE, 0.2), 0.8, v)
+		fx.rng.randf()   # the retired drop's draw
 	return [tf, ti, ti + 0.4]
 
 
@@ -120,7 +138,9 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 		var v: Vector3 = FXW._outward(n, fx.rcone(n, 1.1), 0.25)
 		var speed: float = fx.rng.randf_range(2.6, 6.0) * k
 		fx.shd(p + n * 0.1 * k, T, 0.55 + 0.08 * j, v * speed, (0.18 if shield else 0.26) * k, 0.0, 6.0 + j, 0.45, 5.0 + j % 2)
-		fx.spr(p, T, 0.42, ACID.lerp(col, 0.28), 0.9, 0.25 * k, 0.12 * k, 15, v * speed * 0.7, 0.6)
+		if j < 2:
+			_wet(fx, p, v, T, (1.3 if shield else 1.9) * k, 0.42, ACID.lerp(col, 0.28), 1.0, v * speed * 0.25)
+		fx.rng.randf()   # the retired drop's draw
 	if not shield:
 		_pool(fx, target, tg, T + 0.2, col, k, 1.1, 5, target == null or target.acid_vapour_allowed())
 
@@ -138,7 +158,7 @@ static func _pool(fx, target, tg: Dictionary, T: float, col: Color, k: float, si
 			var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 			var p: Vector3 = tg["p"]
 			p += t1 * off.x + n.cross(t1) * off.y + n * 0.15 * k
-			fx.spr(p, at, 0.35, ACID.lerp(col, 0.3), 0.6, 0.06 * k, 0.2 * k, 15, n * 0.6 * k, 0.5))
+			_book().draw(fx, "lw_muzzle_heat", p, n, at, 0.5 * k, 0.35, ACID.lerp(col, 0.3), 0.8, n * 0.6 * k, 0.9, 0.0))
 	if not vapour:
 		return
 	for j in 3:
@@ -146,8 +166,8 @@ static func _pool(fx, target, tg: Dictionary, T: float, col: Color, k: float, si
 		fx.later(at, func l_acid_fume() -> void:
 			W._refresh_surface_contact(target, tg)
 			var n: Vector3 = tg["n"]
-			fx.spr((tg["p"] as Vector3) + n * 0.5 * k, at, 1.6, Color(0.34, 0.33, 0.3),
-				0.35, 0.4 * k, 1.4 * k, 20, n * 1.2 * k, 0.4))
+			W._burst(fx, (tg["p"] as Vector3) + n * 0.5 * k, n, at, 1.4 * k, "cool", 1.6, Color(0.34, 0.33, 0.3),
+				0.35, 0.0, n * 1.2 * k, 0.3))
 
 static func update(fx, _dt: float) -> void:
 	var list: Array = fx.dstate.get("thorn_proj", [])
