@@ -1601,7 +1601,18 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 
 func _test_meridian_f0_lift_v4_pool(gen_dir: String) -> void:
 	print("--- Section 5b: Meridian (hegemony) F0-lift BC7 pool bake + zero look_raw VRAM pin ---")
+	var res_gen_abs := ProjectSettings.globalize_path("res://gen")
+	var res_gen_existed_before := DirAccess.dir_exists_absolute(res_gen_abs)
+	var res_gen_entries_before: PackedStringArray = PackedStringArray()
+	if res_gen_existed_before:
+		var da_before := DirAccess.open(res_gen_abs)
+		if da_before != null:
+			res_gen_entries_before = da_before.get_files()
+			res_gen_entries_before.append_array(da_before.get_directories())
+			res_gen_entries_before.sort()
+	BUILDER.library_only = true
 	var b := BUILDER.new()
+	BUILDER.library_only = false
 	b.gen_root = gen_dir
 	b.detail_dir = LOOK.DETAIL_DIR
 	b.shared_tex = true
@@ -1666,6 +1677,18 @@ func _test_meridian_f0_lift_v4_pool(gen_dir: String) -> void:
 				maxf(met_lin.r, maxf(met_lin.g, met_lin.b)), maxf(diel_lin.r, maxf(diel_lin.g, diel_lin.b))])
 	scene.free()
 	b.free()
+	var res_gen_exists_after := DirAccess.dir_exists_absolute(res_gen_abs)
+	if not res_gen_existed_before:
+		_check(not res_gen_exists_after, "BUILDER.library_only=true did not create res://gen")
+	else:
+		var res_gen_entries_after: PackedStringArray = PackedStringArray()
+		var da_after := DirAccess.open(res_gen_abs)
+		if da_after != null:
+			res_gen_entries_after = da_after.get_files()
+			res_gen_entries_after.append_array(da_after.get_directories())
+			res_gen_entries_after.sort()
+		_check(res_gen_exists_after and res_gen_entries_after == res_gen_entries_before,
+			"BUILDER.library_only=true did not modify res://gen")
 
 
 func _run() -> void:

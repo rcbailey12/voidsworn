@@ -1313,8 +1313,10 @@ static func ensure_ao_floor(mat: Material) -> void:
 
 
 # Offline LOOK.hull() bake entry point for build_assets.gd. Always bakes the canonical shipped V2
-# defaults and stores pre-bake scalar properties in meta "look_raw" so runtime fallback (V2=0, tune,
-# mm_trial, faction override, or mutated extras) stays lossless.
+# defaults (Arm D) and stores pre-bake scalar properties in meta "look_raw" so runtime fallback
+# (V2=0, tune, mm_trial, faction override, or mutated extras) stays lossless for scalar overrides.
+# Baked Arm D Meridian textures are canonical and drop "at" from look_raw to avoid pinning
+# duplicate 4K VRAM; legacy pilot Arms A/B compare unbaked hulls.
 static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, detail_override: Array = []) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:

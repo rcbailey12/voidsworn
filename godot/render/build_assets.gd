@@ -55,9 +55,12 @@ var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each o
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
+static var library_only := false   # not GPU: lets tests instantiate helper methods without running _init() build
 
 
 func _init() -> void:
+	if library_only:
+		return
 	var a := OS.get_cmdline_user_args()
 	var repo_explicit := false
 	var ships_explicit := false
