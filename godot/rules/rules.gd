@@ -2211,7 +2211,7 @@ func _moveRules_raw(u) -> Dictionary:
 func canEnd(u, q, r, occ) -> bool:
 	if not onBoard(q, r) or blocks(terr(q, r)): return false
 	var o = occ.get(hkey(q, r))
-	return o == null or is_same(o, u)
+	return o == null or is_same(o, u) or (u.get("id") != null and o.get("id") == u.get("id"))
 func _bowOpen(u, q, r, f, occ) -> bool:   # R497: the bow hex may cross a friendly ship mid-move, never terrain, the board edge or an enemy (wings included)
 	var d = DIRS[posmod(int(f), 6)]; var bq = float(q) + d[0]; var br = float(r) + d[1]
 	if not onBoard(bq, br) or blocks(terr(bq, br)): return false
@@ -3170,7 +3170,7 @@ func aiStance(u) -> void:
 	var ships := caps(u["side"])
 	for x in caps(foe):
 		for wx in readyList(x):
-			if wx["k"] == "torp" and _mind(x, ships) <= wx["r"] + max(1, x["speed"] - x["st"]["engine"]):
+			if wx["k"] == "torp" and _mind(x, ships) <= wx["r"] + max(1, x["speed"] - z0(g(x.get("st"), "engine"))):
 				torps = true
 				break
 		if torps: break
@@ -4968,10 +4968,13 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	if t["hp"] <= 0:
 		t["killCause"] = killCauseOf(w, t); killUnit(t, o["by"] if o.get("by") != null else u, false, fatal, w["k"] == "flak" and jt(t.get("isSq")) and not jt(u.get("isSq")))
 	return true
+func _ram_budget(u):
+	if u == null or jt(u.get("isSq")) or jt(u.get("braced")) or jt(u.get("dead")) or jt(u.get("rammed")): return 0
+	if B != null and u.get("m3Pin") != null and u["m3Pin"] == B["round"]: return 0
+	return min(postFireMp(u), max(1, u["speed"] - u["st"]["engine"]))
+
 func ramInfo(u) -> Variant:
-	if u == null or jt(u.get("isSq")) or jt(u.get("braced")) or jt(u.get("dead")) or jt(u.get("rammed")): return null
-	if B != null and u.get("m3Pin") != null and u["m3Pin"] == B["round"]: return null   # issue 1650 Pinned in the Swarm: no ram
-	var left = min(postFireMp(u), max(1, u["speed"] - u["st"]["engine"]))   # R396: no ram after firing, except a Glasswright's post-fire budget
+	var left = _ram_budget(u)
 	if left < 1: return null
 	var d = DIRS[int(u["facing"])]; var q = u["q"]; var r = u["r"]; var path = []
 	var lead := 0.0 if not _fp2(u) else 1.0   # R497: a two-hex ship rams with its bow, one hex ahead of its pivot
@@ -5087,10 +5090,11 @@ func ramUnit(u) -> bool:
 			boonFx(u, "d_jugg", "braced", -40)
 		objAfterMove(u)
 	checkEnd(); return true
+func _ai_ram_worthwhile(u, target, damage) -> bool:
+	return damage >= target["hp"] * (0.3 if jt(RAM_FAC.get(u["fac"])) else 0.45)
+
 func _ai_would_ram(u, info) -> bool:
-	if info == null or info.path.size() < 2: return false
-	var e = ramRunEstimate(u, info); var bold: bool = jt(RAM_FAC.get(u["fac"]))
-	return e.dmg >= info.t["hp"] or e.dmg >= info.t["hp"] * (0.3 if bold else 0.45)
+	return info != null and info.path.size() >= 2 and _ai_ram_worthwhile(u, info.t, ramRunEstimate(u, info).dmg)
 func tacticRam(u) -> bool:
 	if _ai_would_ram(u, ramInfo(u)):
 		ramUnit(u); return true
@@ -5351,7 +5355,7 @@ func _pkg3aOpening(boss_grade: bool) -> void:
 	var o = B.get("obj")
 	if o != null and o.type == "break" and not boss_grade:
 		logm("Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5.", "s")
-	if boss_grade: bossCmdTick()   # the boss warns of its Command before your first move and strikes in round 2
+	if boss_grade: bossCmdTick()   # check for an opening warning before the first move
 # Boss approach on round one.
 func _pkg3aEnemyMp(u) -> void:
 	if jt(u.get("boss")) and int(B["round"]) == 1: u["mp"] = u["mp"] + 1
@@ -7082,6 +7086,24 @@ func cmdTaken(t) -> float:
 		for xM in B["units"]:
 			if jt(xM.get("pflag")) and xM["side"] == "player" and not jt(xM.get("dead")) and hdist(xM, t) == 1: cut = min(0.95, cut + riderN("maren")); break   # issue 1651 Maren rider
 	return max(0.05, 1.0 - cut) if cut > 0 else 1.0   # issue 1560: a hit always takes at least 5%
+# Issue 4184: choose when to warn. Once announced, the next round is binding.
+func _boss_command_ready(id: String) -> bool:
+	if B["round"] >= 3: return true
+	var ships := caps("enemy")
+	if id in ["restore", "iron"]:
+		for ship in ships:
+			if ship.hp < ship.maxHp or (id == "iron" and ship.shp < ship.shMax): return true
+		return false
+	# Barrage, Hunt and Surge need contact by next round. Allow a move into range.
+	var targets := caps("player")
+	for ship in ships:
+		var distance := _mind(ship, targets)
+		var stride = max(1, ship.speed - z0(g(ship.get("st"), "engine")))
+		if id == "surge" and distance <= stride + 1 + cmdPow("surge", 1): return true
+		for w in ship.weapons:
+			if w.k != "flak" and not jt(w.get("off")) and distance <= stride + w.r: return true
+	return false
+
 func bossCmdTick() -> void:
 	if B == null or jt(B.get("over")) or jt(B.get("cmdEUsed")): return
 	var boss: Variant = null
@@ -7090,11 +7112,11 @@ func bossCmdTick() -> void:
 	if boss == null: return
 	var c = BOSS_CMD.get(boss["fac"])
 	if c == null: return
-	if B.get("cmdENext") == null:
-		# Issue 4049 Package 3A: the boss warns in round 1 and strikes in round 2, so no opening round is a free Command bank
-		if B["round"] >= 1 or boss["hp"] < boss["maxHp"] * 0.6:
-			B["cmdENext"] = B["round"] + 1; flt(boss, "Preparing: " + String(c["n"]), "#ff8a6a", -56); logm(String(boss["name"]) + " is preparing " + String(c["n"]) + ". " + bossCmdText(c, boss["fac"]) + " It strikes next round.", "e")
-			emit({"t": "command_warning", "side": "enemy", "id": c["id"], "round": B["cmdENext"], "unit": boss["id"]})
+	if B.get("cmdENext") != null or not _boss_command_ready(c.id): return
+	B["cmdENext"] = B["round"] + 1
+	flt(boss, "Preparing: " + String(c["n"]), "#ff8a6a", -56)
+	logm(String(boss["name"]) + " is preparing " + String(c["n"]) + ". " + bossCmdText(c, boss["fac"]) + " It strikes next round.", "e")
+	emit({"t": "command_warning", "side": "enemy", "id": c["id"], "round": B["cmdENext"], "unit": boss["id"]})
 func bossCmdFire() -> void:
 	if B == null or jt(B.get("over")) or jt(B.get("cmdEUsed")) or B.get("cmdENext") == null or B["round"] < B["cmdENext"]: return
 	var boss: Variant = null
@@ -8722,17 +8744,17 @@ func aiRearScore(v, ready: Array, foes: Array) -> float:
 			if inReach(v, w, f):
 				best = k; break
 	return best
-# issue 1160: only the movement left after this move counts (the ram after the volley, as tacticRam makes it); a ram lined up for next round
-# meets a target that has moved, so it scores nothing
-# R396: the ram after the volley only has the post-fire budget (none unless the ship fades); a ship with no gun to fire keeps its movement
-func aiRamLeft(u, ready, left):
-	var armed := false
-	for w in ready:
-		if w["k"] != "flak": armed = true; break
-	if not armed: return left
-	if not canFade(u): return 0
-	if treeFullFade(u): return left
-	return floor(left * 0.5)
+# Issue 4184: a setup spends movement first, then rams before the guns lock movement.
+func aiRamLeft(u, _ready, left):
+	return min(left, _ram_budget(u))
+
+func _ai_runner(u) -> bool:
+	return jt(u.get("transport")) or (g(B.get("obj"), "type") == "hunt" and jt(u.get("flagship")))
+
+func _ai_on_relay(u) -> bool:
+	var obj = B.get("obj")
+	return g(obj, "type") == "hold" and hdist(u, obj.hex) <= 1
+
 # occ is unitMap() for a caller that scores many poses with no ship moving in between
 func ramSetup(v, u, left = null, occ = null) -> float:
 	if left == null: left = u["speed"] if jt(u.get("speed")) else 2
@@ -8745,9 +8767,9 @@ func ramSetup(v, u, left = null, occ = null) -> float:
 		if not onBoard(nq, nr) or blocks(terr(nq, nr)): return 0.0
 		var o = unitAt(nq, nr) if occ == null else occ.get(hexId(nq, nr))
 		if o != null and not is_same(o, u):
-			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 1:
-				# This look-ahead scores a standard run. Correct the contact bearing without retuning its run weight.
-				return ramContactEstimate(u, o, q, r, v["facing"])["dmg"]
+			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 2:
+				var damage = ramContactEstimate(u, o, q, r, v["facing"], i).dmg
+				if _ai_ram_worthwhile(u, o, damage): return damage
 			return 0.0
 		q += d[0]; r += d[1]
 		i += 1
@@ -9233,18 +9255,23 @@ func _ai_evasive(u, foes: Array) -> bool:
 	# The ion storm is a position cost that evasion cannot prevent.
 	return evalThreat(u, shooters) > aiStormCost(u)
 
+func _ai_ram_burn(u, boosted, normal, ram) -> bool:
+	if not _ai_would_ram(boosted, ram): return false
+	if normal == null: return true
+	var base := ramRunEstimate(u, normal)
+	var hit := ramRunEstimate(boosted, ram)
+	return base.dmg < normal.t["hp"] and (hit.dmg > base.dmg or hit.soak > base.soak)
+
 func _ai_overburn(u, foes: Array) -> bool:
 	var boosted := dup(u)
 	boosted["mp"] += 3
 	boosted["ramBoost"] = 1.5
-	var ram = ramInfo(boosted)
-	if _ai_would_ram(boosted, ram):
-		var hit := ramRunEstimate(boosted, ram)
-		var normal = ramInfo(u)
-		if normal == null: return true
-		var base := ramRunEstimate(u, normal)
-		if base.dmg < ram.t["hp"] and (hit.dmg > base.dmg or hit.soak > base.soak): return true
+	if not _ai_runner(u) and not _ai_on_relay(u) and _ai_ram_burn(u, boosted, ramInfo(u), ramInfo(boosted)): return true
 	var guns := readyList(u)
+	for w in guns:
+		if w.k == "flak": continue
+		for t in foes:
+			if inReach(u, w, t): return false
 	# A normal move that already brings guns to bear saves the cooldown.
 	# Compare the extra destinations with the normal ones in one reach search.
 	var normal_dist := _mind(u, foes)
@@ -9357,7 +9384,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 func aiAfterFire(u, live: Callable, runner) -> bool:
 	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
 	# Issue 4049 Package 3A: an enemy on the relay ring keeps the point it just contested (no post-volley fade, blink or ram)
-	if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("dead")) and B.get("obj") != null and B["obj"].type == "hold" and hdist(u, B["obj"].hex) <= 1:
+	if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("dead")) and _ai_on_relay(u):
 		return live.call() and not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
@@ -9395,8 +9422,9 @@ func aiUnit(u) -> void:
 	var foes = alive("player")
 	if foes.size() == 0: return
 	if not aiAbilities(u, live, "pre"): return
-	var runner = u.get("transport") if jt(u.get("transport")) else (jt(B.get("obj")) and B["obj"].type == "hunt" and jt(u.get("flagship")))
-	if not jt(u.get("isSq")) and not jt(runner): tacticRam(u)
+	var runner := _ai_runner(u)
+	var may_ram := not runner and not _ai_on_relay(u)
+	if may_ram: tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return
 	var ready = readyList(u)
 	var reach := computeReach(u, true, true)
@@ -9435,7 +9463,10 @@ func aiUnit(u) -> void:
 		tw = (0.65 if vet and jt(u.get("flagship")) else aiHurtW(u, prof)) * prof["tw"]   # issue 1160: the hurt curve at both levels
 		if pkg3a_push: tw *= 0.75
 	var score_range := jt(prof.get("range"))
-	var score_ram := jt(RAM_FAC.get(u["fac"]))
+	var ram_budget = aiRamLeft(u, ready, u.mp) if may_ram else 0
+	var score_ram: bool = ram_budget >= 2 and _mind(u, pff) <= u.mp + 1 + int(_fp2(u))
+	var ram_weight := float(prof.get("rs", 0.1))
+	var best_ram := false
 	var rear_w: float = float(z0(prof.get("rear")))
 	var formation_weight := 2.0 if vet else 1.2
 	var hunter_formation_weight := 2.0 if jt(u.get("hunter")) and jt(B.get("hunterLine")) else 1.0
@@ -9473,7 +9504,10 @@ func aiUnit(u) -> void:
 		if score_range:
 			if prof["range"] > 0: score -= max(0, prof["range"] - hd) * prof["rw"]
 			else: score -= max(0, hd + prof["range"]) * prof["rw"]
-		if score_ram: score += ramSetup(candidate, u, min(aiRamLeft(u, ready, u["mp"] - s.cost), (u["speed"] if jt(u.get("speed")) else 2) - z0(u["st"].get("engine"))), ram_occ) * float(prof["rs"])
+		var ram_damage := 0.0
+		if score_ram and u.mp - s.cost >= 2 and not _ai_on_relay(candidate):
+			ram_damage = ramSetup(candidate, u, min(ram_budget, u.mp - s.cost), ram_occ)
+			score += ram_damage * ram_weight
 		if rear_w != 0.0:   # issue 1160: a persona with the rear flag (Cunning) works round to your flanks
 			score += aiRearScore(candidate, ready, foes) * rear_w
 		if flE != null:
@@ -9489,11 +9523,11 @@ func aiUnit(u) -> void:
 		score -= syncPull(u, candidate) * formation_weight * hunter_formation_weight
 		score += aiObjScore(u, candidate, obj_pre); score += aiWellScore(u, candidate)
 		if score > bestScore:
-			bestScore = score; best = s
+			bestScore = score; best = s; best_ram = ram_damage > 0
 	eval_end()
 	var vctx = {"started": false, "result": null, "brace": false}
 	if best != null and (best.move_hexes > 0 or best.t > 0):
-		var midFire: bool = not jt(u.get("isSq")) and not jt(runner) and not (u.get("ab") == "nova" and canAbility(u))
+		var midFire: bool = not best_ram and not runner and not (u.get("ab") == "nova" and canAbility(u))
 		var mopts: Variant = null
 		if midFire:
 			var on_late = func():
@@ -9505,7 +9539,11 @@ func aiUnit(u) -> void:
 				vctx.result = aiVolley(u, live)
 			mopts = {"onLate": on_late}
 		moveUnit(u, resolveReachRoute(reach, best), mopts)
-		if not live.call(): return
+		if not live.call() or jt(B.get("over")): return
+		# Resolve movement reactions first, then recheck the actual lane before firing.
+		if best_ram and not _ai_on_relay(u):
+			tacticRam(u)
+			if not live.call() or jt(B.get("over")): return
 	if vctx.brace:
 		if not jt(u.get("dead")): giveOrder(u, "brace")
 		B["aiActive"] = null; u["activated"] = true; return

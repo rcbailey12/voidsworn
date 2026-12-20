@@ -2350,7 +2350,7 @@
   "rounds": 8,
   "bot": "full",
   "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing Issue 3748: seed 15832 no longer empties a facing with the 48/18 sliver. Issue 4049: at seed 15847, a shield facing no longer empties with Mirelle's stronger shields and the new boss opening.",
-  "seed": 41001,
+  "seed": 41064,
   "admiral": "mirelle",
   "fleet": [
    "i_wisp",
@@ -3700,7 +3700,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31829,
+  "seed": 31838,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -4873,7 +4873,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31623,
+  "seed": 31640,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -5632,7 +5632,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33318,
+  "seed": 33323,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -6744,7 +6744,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33218,
+  "seed": 33219,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6777,7 +6777,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33219,
+  "seed": 33220,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",

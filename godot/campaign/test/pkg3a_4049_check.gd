@@ -871,7 +871,11 @@ func _test_bosses() -> void:
 			"item 4: sector %d boss hull and shields x%.2f, damage x%.2f" % [s, hull[s], dmg[s]])
 		check(R.caps("enemy").all(func(u): return u["boss"] or is_equal_approx(u["dmg"], 1.0 + 0.08 * (s - 1))), "item 4: no boss multiplier on escorts")
 		if s == 1:
-			check(on.R.B.get("cmdENext") == 2 and _logged(on.R, "is preparing"), "item 3: the boss warns before your first move and strikes in round 2")
+			# Issue 4184: guarantee contact for the Registry volley warning.
+			var target = R.caps("player")[0]
+			target.q = bn.q - 3; target.r = bn.r
+			R.bossCmdTick()
+			check(on.R.B.get("cmdENext") == 2 and _logged(on.R, "is preparing"), "item 3: Meridian warns at engagement and strikes in round 2")
 			# round 1 the boss closes in: +1 movement, round 1 only
 			on.R.startSideTurn("enemy")
 			var bmn = on.R.caps("enemy").filter(func(u): return u["boss"])[0]
@@ -886,7 +890,11 @@ func _test_bosses() -> void:
 	for alt in [false, true]:
 		var api := _battle({"alt": alt, "sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
 		var R = api.R
-		R.B["round"] = 2
+		check(R.B.get("cmdENext") == null, "item 3: an undamaged Chorus fleet holds its repair")
+		R.B["round"] = 3
+		R.bossCmdTick()
+		check(R.B.get("cmdENext") == 4, "item 3: Chorus warns at the round cap")
+		R.B["round"] = 4
 		var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
 		var full: bool = bs["hp"] == bs["maxHp"]
 		var log0: int = R.B["log"].size()
@@ -918,11 +926,13 @@ func _test_boss_temp_hull() -> void:
 			R.B["round"] = rd
 			if alt: R.roundStartBoth()
 			else: R.turnStart("player")
-		# round 2: the boss's first activation fires its Command on full hull
+		# A wounded escort earns the round 1 warning while the boss stays at full hull.
+		R.caps("enemy").filter(func(u): return not R.jt(u.get("boss")))[0].hp -= 1
+		R.bossCmdTick()
 		start_round.call(2)
 		if not alt: R.turnStart("enemy")
 		R.bossCmdFire()
-		check(temp.call() == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, the round 2 Command banks no temporary hull and leaves no mark" % tag)
+		check(R.jt(R.B.get("cmdEUsed")) and temp.call() == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, the round 2 Command banks no temporary hull and leaves no mark" % tag)
 		# a leftover mark, as the old share banked it in round 2, soaks a hit while it lasts: the rest of round 2
 		# alternating, your round 3 turn classic
 		var banked := float(JSM.jsround(float(bs["maxHp"]) * 0.12))
