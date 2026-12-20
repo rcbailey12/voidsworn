@@ -13,6 +13,7 @@ const CRAFT := preload("res://render/squadron_craft.gd")
 const WING := preload("res://render/squadron_wing.gd")
 const ALT_BAND := preload("res://render/altitude_band.gd")
 const PG := preload("res://render/placeholder_guard.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")   # issue 1582: the six faction movement personalities
 const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the drop-line takes the one line style (R362)
 const STAGE_IN := preload("res://render/stage_in.gd")
@@ -3774,9 +3775,14 @@ static func _rcs_jet_mat(kind: int) -> ShaderMaterial:
 	mat.shader = SHADER_CACHE.for_code(SH.RCS_JET)
 	mat.render_priority = 1
 	mat.set_shader_parameter("jet_kind", float(kind))
-	# Issue 3140 (RULEBOOK 6.9a): bind RTX 5080 Mantaflow pressurized vent flipbooks for authored RCS gas bores.
-	mat.set_shader_parameter("rcs_atlas", load("res://fx/atlases/death/cruiser/vent_color.png"))
-	mat.set_shader_parameter("rcs_thick", load("res://fx/atlases/death/cruiser/vent_thickness.png"))
+	if kind == 0:
+		# Issue 3140 (RULEBOOK 6.9a): bind RTX 5080 Mantaflow pressurized vent flipbooks for authored RCS gas bores.
+		mat.set_shader_parameter("rcs_atlas", load("res://fx/atlases/death/cruiser/vent_color.png"))
+		mat.set_shader_parameter("rcs_thick", load("res://fx/atlases/death/cruiser/vent_thickness.png"))
+	else:
+		# Issue 4154: kinds 1 to 3 are one faction each, and each plays its own authored burst.
+		var burst_of: String = THRUST.OWN_FIELDS[kind - 1]
+		mat.set_shader_parameter("rcs_atlas", ATLAS_STOCK.fetch(THRUST.rcs_fields(burst_of), burst_of))
 	_rcs_mats[kind] = mat
 	return mat
 
@@ -3925,7 +3931,6 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	var life := base_life * float(prof.get("life", 1.0)) * rough
 	if style == "glint":
 		life = 0.16 * float(prof.get("life", 1.0))
-	var authored_gas := 0.0
 	var bore_count := 1
 	if fid == "sunward":
 		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.
@@ -3933,7 +3938,6 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		w_root = jet_len * 0.14
 		w_tip = jet_len * 0.28
 		alpha = minf(0.74 * k + esc * 0.10, 0.90)
-		authored_gas = 1.0
 		bore_count = bore_count_override if bore_count_override > 0 else 2
 	elif fid == "meridian":
 		# Meridian Directorate: crisp precision twin-port compressed-gas clusters from modeled rectangular ports.
@@ -3941,7 +3945,6 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		w_root = jet_len * 0.14
 		w_tip = jet_len * 0.27
 		alpha = minf(0.76 * k + esc * 0.10, 0.92)
-		authored_gas = 1.0
 		bore_count = bore_count_override if bore_count_override > 0 else 2
 	elif fid == "hullbreakers":
 		# Ashfall Hullbreakers: coarse industrial 4-port splayed mini-bell clusters with punchier width.
@@ -3951,12 +3954,11 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		w_root = jet_len * 0.16 * w_scale
 		w_tip = jet_len * 0.34 * w_scale
 		alpha = minf(0.72 * k + esc * 0.10, 0.88)
-		authored_gas = 1.0
 	return {"len": jet_len, "w_root": w_root, "w_tip": w_tip, "alpha": alpha, "life": life,
-		"style": style, "authored_gas": authored_gas, "bore_count": bore_count, "fk": fk, "k": k}
+		"style": style, "bore_count": bore_count, "fk": fk, "k": k}
 
 
-# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json (authored Mantaflow gas for mechanical factions).
+# Issue 2042 / 3140: shared directional RCS jet builder tinted from faction_looks.json. Every kind plays an authored flipbook.
 static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: float, w_tip: float, alpha: float, seed_val: float) -> MeshInstance3D:
 	var pal: Dictionary = THRUST.palette(fac_id)
 	var core: Color = pal["core"]
@@ -3977,7 +3979,6 @@ static func build_rcs_jet(fac_id: String, dir: Vector3, length: float, w_root: f
 	mi.set_instance_shader_parameter("jet_seed", seed_val)
 	mi.set_instance_shader_parameter("core_col", Vector3(core.r, core.g, core.b))
 	mi.set_instance_shader_parameter("wash_col", Vector3(wash.r, wash.g, wash.b))
-	mi.set_instance_shader_parameter("authored_gas", 1.0 if kind == 0 else 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 16.0
 	return mi

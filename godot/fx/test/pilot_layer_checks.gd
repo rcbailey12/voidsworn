@@ -3,6 +3,7 @@ extends RefCounted
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const SUBSTANCE := preload("res://fx/fx_substance.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const CORE := preload("res://fx/layers/core.gd")
@@ -725,7 +726,8 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 				"heavy hit keeps its own weapon weight and skips empty flash cells")
 	else:
 		_check(_drawn(world, "pilot_kind").is_empty(), "no pilot on %s %s %s" % [mode, faction, hd])
-	if WEAP._metal_hit(faction):
+	if SUBSTANCE.of(faction)["molten_fire"]:
+		var card := SUBSTANCE.card(faction)
 		var kinds := []
 		for child in fx.get_children():
 			if child.has_meta("metal_hit_ejecta"):
@@ -738,7 +740,7 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 					_check(m.get_shader_parameter(uniform) == maps.get(uniform), "metal ejecta binds its own baked " + uniform)
 				_check(not m.get_shader_parameter("metal_hit_vapour"), "only the gas layer uses the hot-to-grey finish")
 		var label := "%s %s %s" % [mode, faction, look]
-		_check("droplets" in kinds, label + " throws authored droplets")
+		_check("droplets" in kinds if card.is_empty() else _drawn(world, "combat_vfx_asset").has(card), label + " throws its own authored splinters")
 		if look in ["macro", "plasma"] and hd.get("hull", 0.0) >= 25.0:
 			_check(_shared_vapour(fx, faction, label), label + " has a hot-to-grey gas pass")
 			_check(not fx.pools["plate"].particles.is_empty(), label + " throws metal flakes")
@@ -790,12 +792,12 @@ func _missing_hit_droplets(root: Node) -> void:
 		var streaks: int = fx.pools["stk"].emitted
 		var ribbons: int = fx.pools["rib"].emitted
 		var points := int(fx.spr_kinds.get(SH.TICK_EMBER, 0))
-		WEAP._metal_motes(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 0.0, 1.0, 6, 24.0, "shell", 7)
+		WEAP._substance_motes(fx, "sunward", Vector3.ZERO, Vector3.UP, Vector3.UP, 0.0, 1.0, 6, 24.0, "shell", 7)
 		_check(int(fx.spr_kinds.get(SH.TICK_EMBER, 0)) == points + 6, "broken droplet atlas falls back to six cooling points")
 		_check(fx.pools["stk"].emitted == streaks and fx.pools["rib"].emitted == ribbons,
 			"fallback never draws streaks or ribbons")
 		row[key] = original[key]
-	_check(fx.dstate.has("metal_motes_atlas_warned"), "bad droplet atlas logs a warning")
+	_check(fx.dstate.has("motes_atlas_warned"), "bad droplet atlas logs a warning")
 	world.free()
 
 

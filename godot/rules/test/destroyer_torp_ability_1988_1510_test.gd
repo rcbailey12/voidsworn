@@ -26,6 +26,12 @@ class RecordFX extends "res://fx/fx.gd":
 	var sprites: Array = []
 	var spark_factions: Array = []
 	var combat_assets: Array = []
+	var mote_factions: Array = []
+
+	func motes(p: Vector3, axis: Vector3, t: float, faction: String, size: float, life: float, power := 1.0,
+			tint := Color.TRANSPARENT, drift := Vector3.ZERO) -> bool:
+		mote_factions.append(faction)
+		return super.motes(p, axis, t, faction, size, life, power, tint, drift)
 
 	func spark(p: Vector3, t: float, life: float, faction: String, intensity: float, shutter: float, width: float,
 			vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
@@ -321,12 +327,13 @@ func _check_fx_and_audio() -> void:
 			while fx_pd.now < float(pp["dead_at"]) + 0.15:
 				fx_pd.step(1.0 / 60.0)
 			if fac == "chorus":
-				_check(fx_pd.spark_factions.is_empty(), "[%s] Chorus torpedo shoot-down emits 0 metal sparks" % mode_tag)
+				_check(fx_pd.spark_factions.is_empty() and fx_pd.mote_factions.is_empty(), "[%s] Chorus torpedo shoot-down emits 0 metal sparks" % mode_tag)
 				var bio_pd := fx_pd.sprites.filter(func(r): return int(r["kind"]) == 20)
 				_check(bio_pd.size() >= 3, "[%s] Chorus torpedo shoot-down emits organic spore puffs" % mode_tag)
 			elif fac == "eclipse":
-				_check(not fx_pd.spark_factions.is_empty() and fx_pd.spark_factions.all(func(f): return f == "eclipse"),
-					"[%s] Eclipse torpedo shoot-down sparks stay strictly deathless violet (got %s)" % [mode_tag, str(fx_pd.spark_factions)])
+				_check(fx_pd.spark_factions.is_empty() and not fx_pd.mote_factions.is_empty()
+					and fx_pd.mote_factions.all(func(f): return f == "eclipse"),
+					"[%s] Eclipse torpedo shoot-down throws only obsidian splinters (got %s)" % [mode_tag, str(fx_pd.mote_factions)])
 			fx_pd.release()
 			fx_pd.free()
 

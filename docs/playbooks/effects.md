@@ -115,6 +115,13 @@ geometry such as board hexes and selection rings. Match the mastered cues to the
   projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
   combined pass in a crowded fight. Lasers, macro shells, missiles, torpedoes, lances and gauss all follow it, inside the
   flash counter and the flame cap.
+- **Drives and thrusters (issue 4154).** Every main engine is one ribbon lit by a four-stop ramp along its length: throat,
+  body, cooling, tail (`DRIVE_RAMP` in `fx/thrust_profile.gd`, one row a faction). The metal factions share the baked
+  `lw_drive_plume` fields. Glasswrights, Chorus and Eclipse have their own plume and thruster burst
+  (`fx/atlases/engines/lw_drive_plume_<faction>` and `lw_rcs_<faction>`, baked by `bake_drive_plume.py --kind ...`, loaded
+  only with that faction's fleet). A parked engine keeps a lit throat at the battle camera: `parked_far` in
+  `throat_palette` sets its smallest size in pixels and its light, strongest on the Hullbreakers. All recoil and steering
+  jets leave through `_emit_recoil_rcs` in `fx/fx_ship.gd`; there is no sprite fallback.
 - **A miss carries past the target (issue 3123, Ryan's Dec 6 playtest: a miss "just stops a little off the ship").**
   Beams and lasers run on past the hull and fade; shells and bolts fly on and fade (2.4 to 3.6 hull lengths past the pass
   point); torpedoes, rockets and the star fly about 1.5 hull lengths on and self-destruct in the air with the weapon kits

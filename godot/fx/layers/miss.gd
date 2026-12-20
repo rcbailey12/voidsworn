@@ -54,7 +54,7 @@ static func carry(fx, W, lk: String, tg: Dictionary, from: Vector3, Tg, hd: Dict
 	_log(fx, {"lk": lk, "how": "carry", "kind": k, "past": past, "hull": float(Tg.hull.L)})
 
 
-static func _detonate_ordnance(fx, W, lk: String, p: Vector3, T: float, col: Color, dir: Vector3, k: float, near_miss_burst: bool) -> float:
+static func _detonate_ordnance(fx, W, lk: String, shot_by: String, p: Vector3, T: float, col: Color, dir: Vector3, k: float, near_miss_burst: bool) -> float:
 	var rung: float = float(W.ORDNANCE_RUNGS.get(lk, 1.0))
 	var weight: float = BOOK.size(fx, {})
 	var burst_k := 1.15 if near_miss_burst else 1.0
@@ -74,6 +74,9 @@ static func _detonate_ordnance(fx, W, lk: String, p: Vector3, T: float, col: Col
 			if BOOK.has("lw_impact_fracture_star"):
 				BOOK.draw(fx, "lw_impact_fracture_star", p, dir, T + 0.04, 2.0 * weight * k * burst_k, 0.55, col,
 					1.5 if not fx.reduce_flashing else 0.65)
+		elif shot_by == "eclipse":
+			fx.motes(p, dir, T + 0.02, shot_by, 4.2 * k * weight * rung * burst_k, 0.8)   # issue 4154: obsidian, no threads
+			fx.rng.randf()   # the thread card's draw
 		else:
 			var thread_kind := str(THREADS.get(lk, THREADS["torp"]))
 			if BOOK.has(thread_kind):
@@ -92,13 +95,13 @@ static func _detonate_ordnance(fx, W, lk: String, p: Vector3, T: float, col: Col
 # After the flight: how the carried miss ends. Returns the end time, or -1.0 for fx_weapons' own bolt fade.
 static func finish(fx, W, lk: String, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> float:
 	if bool(tg.get("burst", false)) and lk in ORDNANCE and tg.has("pass"):
-		return _detonate_ordnance(fx, W, lk, tg["pass"], T, col, dir, k, true)
+		return _detonate_ordnance(fx, W, lk, str(tg.get("shot_by", "")), tg["pass"], T, col, dir, k, true)
 	var how := str(tg.get("carried", ""))
 	if how == "beam":
 		return T   # the beam itself reaches the far end and fades there; no flare in empty space
 	if how != "ordnance":
 		return -1.0
-	return _detonate_ordnance(fx, W, lk, tg["p"], T, col, dir, k, false)
+	return _detonate_ordnance(fx, W, lk, str(tg.get("shot_by", "")), tg["p"], T, col, dir, k, false)
 
 
 # The last few misses, for the checks (fx/test/miss_carry_3123_check.gd).

@@ -278,7 +278,10 @@ static func status_apply_cue(fx, ship, status_kind: String) -> void:
 				shred_col = FLOOK.core(fac_id)
 			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", p + n * 0.14 * k, n, t, 3.0 * k, 0.44,
 				shred_col, 1.15 * calm, n * 0.6 * k * fx.unit, 0.90, 16.0, anchor, false)
-			if BOOK.has("lw_impact_threads_macro"):
+			if fac_id == "eclipse":
+				fx.motes(p + n * 0.10 * k, n, t + 0.02, fac_id, 2.8 * k, 0.9)   # issue 4154: obsidian throws no threads
+				fx.rng.randf()   # the thread card's draw
+			elif BOOK.has("lw_impact_threads_macro"):
 				BOOK.draw(fx, "lw_impact_threads_macro", p + n * 0.10 * k, n, t + 0.02, 3.8 * k, 0.46, shred_col, 1.35 * calm)
 			fx.ring(p + n * 0.12 * k, n, t, 0.46, shred_col, 1.55 * calm, 0.45 * k, 2.5 * k, 2, 0.0, 0.0, 28.0)
 			fx.light(p + n * 0.8 * k, t, 0.40, 2.0 * calm, shred_col, 1, 9.0 * k)

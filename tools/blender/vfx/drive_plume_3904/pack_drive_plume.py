@@ -14,6 +14,10 @@ average; the factors change smoothly frame to frame (the bake loops), so the sha
 
 The manifest records the per-channel scales, the deflicker factors and a seam check: the change from frame 15 to frame 0 must look like
 any other step (the bake loops), not like a cut.
+
+Issue 4154: the asset name comes from the bake's own record, so a faction plume or thruster burst (faction_fields.py)
+packs the same way. A burst plays once, so it keeps its own rise and fall (no deflicker, no seam to check) and is stored
+block-compressed: a thruster burst is only ever a few dozen pixels wide.
 """
 import json
 import sys
@@ -23,12 +27,17 @@ import numpy as np
 from PIL import Image
 
 src, root = Path(sys.argv[1]), Path(sys.argv[2])
-KIND = 'lw_drive_plume'
+bake = json.loads((src / 'bake.json').read_text()) if (src / 'bake.json').exists() else {}
+KIND = bake.get('kind', 'lw_drive_plume')
+LOOP = bool(bake.get('loop', True))
+CHANNELS = bake.get('channels', {'R': 'core', 'G': 'flame body', 'B': 'outer wash'})
 frames = [np.load(src / ('field_%02d.npy' % i)).astype(np.float32) for i in range(16)]
 tile = frames[0].shape[0]
 stack = np.stack(frames)                                   # 16 x T x T x 3, scene-linear emission
 frame_tot = stack.mean(axis=(1, 2))                        # 16 x 3
 deflicker = frame_tot.mean(axis=0)[None, :] / np.maximum(frame_tot, 1e-9)
+if not LOOP:
+    deflicker = np.ones_like(frame_tot)
 stack = stack * deflicker[:, None, None, :]
 frames = [stack[i] for i in range(16)]
 scales = [float(np.percentile(stack[..., c][stack[..., c] > 1e-4], 99.8)) for c in range(3)]
@@ -50,25 +59,25 @@ res = 'res://fx/atlases/engines/%s/%s' % (KIND, png.name)
 imp = png.with_suffix('.png.import')
 if not imp.exists():
     imp.write_text('[remap]\n\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n\nsource_file="%s"\n\n[params]\n\n'
-                   'compress/mode=0\ncompress/high_quality=false\ncompress/lossy_quality=0.7\ncompress/hdr_compression=1\n'
+                   'compress/mode=%d\ncompress/high_quality=%s\ncompress/lossy_quality=0.7\ncompress/hdr_compression=1\n'
                    'compress/normal_map=0\ncompress/channel_pack=0\nmipmaps/generate=true\nmipmaps/limit=-1\nroughness/mode=0\n'
                    'process/fix_alpha_border=false\nprocess/premult_alpha=false\nprocess/normal_map_invert_y=false\n'
-                   'process/hdr_as_srgb=false\nprocess/hdr_clamp_exposure=false\nprocess/size_limit=0\ndetect_3d/compress_to=0\n' % res)
+                   'process/hdr_as_srgb=false\nprocess/hdr_clamp_exposure=false\nprocess/size_limit=0\ndetect_3d/compress_to=0\n' % (res, 0 if LOOP else 2, 'false' if LOOP else 'true'))
 # Seam check: mean absolute change per step, in normalised units, for every step including the wrap 15 -> 0.
 steps = [float(np.abs(norm[(i + 1) % 16] - norm[i]).mean()) for i in range(16)]
 means = [[round(float(n[..., c].mean()), 5) for c in range(3)] for n in norm]
-bake = json.loads((src / 'bake.json').read_text()) if (src / 'bake.json').exists() else {}
 manifest = {
     KIND: {
-        'frames': 16, 'grid': 4, 'tile': tile, 'atlas_size': tile * 4, 'loop': True, 'encoding': 'sqrt (runtime squares)',
-        'channels': {'R': 'core', 'G': 'flame body', 'B': 'outer wash'},
+        'frames': 16, 'grid': 4, 'tile': tile, 'atlas_size': tile * 4, 'loop': LOOP, 'encoding': 'sqrt (runtime squares)',
+        'channels': CHANNELS,
         'scales_linear': [round(s, 5) for s in scales],
         'deflicker_min_max_rgb': [[round(float(deflicker[:, c].min()), 4), round(float(deflicker[:, c].max()), 4)] for c in range(3)],
-        'seam_step_wrap_15_to_0': round(steps[15], 5),
-        'seam_step_others_min_max': [round(min(steps[:15]), 5), round(max(steps[:15]), 5)],
         'frame_means_rgb': means,
     },
     'source': bake,
 }
+if LOOP:
+    manifest[KIND]['seam_step_wrap_15_to_0'] = round(steps[15], 5)
+    manifest[KIND]['seam_step_others_min_max'] = [round(min(steps[:15]), 5), round(max(steps[:15]), 5)]
 (folder / 'bake_manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 print('wrote', png, 'scales', scales, 'wrap step %.5f vs others %.5f..%.5f' % (steps[15], min(steps[:15]), max(steps[:15])))

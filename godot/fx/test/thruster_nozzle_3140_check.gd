@@ -9,7 +9,6 @@ const SH := preload("res://fx/fx_shaders.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")
 const TP := preload("res://fx/thrust_profile.gd")
-const POOLS := preload("res://fx/fx_pool.gd")
 const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: look_moments.json row ids keep the old stems
 
@@ -188,11 +187,9 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		and SH.SPRITE.contains("deep_coal") and SH.SPRITE.contains("ember_liner")
 		and not SH.SPRITE.contains("float coal = fbm"),
 		"SH.SPRITE samples authored RTX 5080 throat_atlas/throat_thick with zero procedural fbm coal shader")
-	_check(SH.RIBBON.contains("if (pstyle == 0)") and SH.RIBBON.contains("uniform sampler2D plume_fields")
-		and SH.RIBBON.contains("forge_orange")
-		and SH.RIBBON.contains("ember_red") and SH.RIBBON.contains("tip_soot") and SH.RIBBON.contains("sun_core")
+	_check(SH.RIBBON.contains("uniform sampler2D plume_fields") and SH.RIBBON.contains("uniform vec4 plume_ramp[4]")
 		and not SH.RIBBON.contains("float shock_wave = spow"),
-		"SH.RIBBON samples the authored drive burn (plume_fields) with 4-stop forged-iron ramp and zero procedural shock_wave")
+		"SH.RIBBON samples the authored drive burn (plume_fields) with the faction's four-stop ramp and zero procedural shock_wave")
 
 	var specs := [
 		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
@@ -269,8 +266,9 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		% [c_throat_gate, c_throat_burn, c_rib_gate, c_rib_len])
 
 	# Unified twin-bore RCS check: authored Mantaflow gas + real twin physical bore origins across movement and recoil.
+	var rcs_draw := SH.RCS_JET.get_slice("void fragment()", 1)   # issue 4154: no kind draws its jet in code
 	_check(SH.RCS_JET.contains("uniform sampler2D rcs_atlas") and SH.RCS_JET.contains("uniform sampler2D rcs_thick")
-		and SH.RCS_JET.contains("instance uniform float authored_gas")
+		and not rcs_draw.contains("fbm(") and not rcs_draw.contains("exp(")
 		and not SH.RCS_JET.contains("bore_split") and not SH.RCS_JET.contains("float yb = abs"),
 		"SH.RCS_JET samples authored RTX 5080 vent flipbooks with zero fake camera-strip bore_split")
 	var bore_offs: Array[Vector3] = SV.sunward_rcs_bore_offsets(Vector3(0, 0, 1), 14.5)
@@ -282,8 +280,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	var move_jet := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), float(move_spec["len"]),
 		float(move_spec["w_root"]), float(move_spec["w_tip"]), float(move_spec["alpha"]), 0.25)
 	var move_mat := move_jet.material_override as ShaderMaterial
-	_check(is_equal_approx(float(move_jet.get_instance_shader_parameter("authored_gas")), 1.0)
-		and int(move_spec["bore_count"]) == 2
+	_check(int(move_spec["bore_count"]) == 2
 		and move_mat != null and move_mat.get_shader_parameter("rcs_atlas") is Texture2D
 		and float(move_spec["w_tip"]) / maxf(float(move_spec["len"]), 1e-4) <= 0.35
 		and float(move_spec["len"]) <= 14.5 * 0.13 + 0.01,
@@ -303,7 +300,6 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		var bore_sep: float = (s._recoil_jets[0]["p"] as Vector3).distance_to(s._recoil_jets[1]["p"] as Vector3)
 		_check(rec_mi0 != null and rec_mi1 != null and rec_mi0.mesh == SV._rcs_quad_mesh()
 			and rec_mi0.material_override == move_jet.material_override
-			and is_equal_approx(float(rec_mi0.get_instance_shader_parameter("authored_gas")), 1.0)
 			and bore_sep > 0.10,
 			"Sunward movement and recoil RCS share the authored ShaderMaterial and place two distinct bore origins (sep=%.3f)"
 			% bore_sep)
@@ -519,17 +515,19 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 		var tb_cruise := float(sh._eng_mat.get_shader_parameter("throat_burn"))
 		var rib_cruise := float(sh._eng_rib_mat.get_shader_parameter("gate"))
 		var rcs_mi := SV.build_rcs_jet(fac, Vector3(0, 0, 1), 2.0, 0.4, 1.0, 0.8, 0.5)
-		var ag := float(rcs_mi.get_instance_shader_parameter("authored_gas"))
-		var want_ag := 1.0 if (fac == "meridian" or fac == "hullbreakers") else 0.0
+		var burst := (rcs_mi.material_override as ShaderMaterial).get_shader_parameter("rcs_atlas") as Texture2D
+		var want_burst := SV.THRUST.rcs_fields(fac)
+		if want_burst.is_empty():
+			want_burst = "res://fx/atlases/death/cruiser/vent_color.png"
 		var lay_ok: bool = sh._nozzle_layout.size() == 1 and not bool(sh._nozzle_layout[0].get("has_corona", true))
 		var t_dot: float = ((sh._nozzle_layout[0]["throat_p"] as Vector3) - (sh._nozzle_layout[0]["p"] as Vector3)).dot(sh._nozzle_layout[0]["d"] as Vector3) if lay_ok else 1.0
 		_check(is_equal_approx(tm_val, 1.0) and ts_val == int(want_styles[fac])
 			and lay_ok and t_dot < -0.05
 			and is_zero_approx(tb_park) and tg_park > 0.35 and is_zero_approx(rib_park) and not trail_park_vis
 			and tb_cruise >= 0.99 and rib_cruise > 1.2
-			and is_equal_approx(ag, want_ag),
-			"Phase 2 faction %s recessed throat & parked->cruise rollout (style=%d, t_dot=%.3f, park_rib=%.2f, cruise_rib=%.2f, ag=%.1f)"
-			% [fac, ts_val, t_dot, rib_park, rib_cruise, ag])
+			and burst != null and burst.resource_path == want_burst,
+			"Phase 2 faction %s recessed throat & parked->cruise rollout (style=%d, t_dot=%.3f, park_rib=%.2f, cruise_rib=%.2f, burst=%s)"
+			% [fac, ts_val, t_dot, rib_park, rib_cruise, want_burst.get_file()])
 		rcs_mi.free()
 		fx.remove_ship("reg_" + fac)
 		(rec["body"] as Node).free()
@@ -1456,12 +1454,13 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	for ck in ["deep", "mid", "hot", "burn", "base", "parked_col", "burn_col"]:
 		if not _is_strict_violet(ec_tp[ck] as Color):
 			ec_throat_ok = false
-	var ec_plume := FX_SHIP.plume_palette("eclipse", FLOOK.of("eclipse"))
+	var ec_burn_ok := true
+	for stop: Array in TP.drive_ramp("eclipse")["stops"]:
+		ec_burn_ok = ec_burn_ok and _is_strict_violet(stop[0] as Color)
 	var ec_rcs := TP.palette("eclipse")
-	_check(ec_throat_ok
-		and _is_strict_violet(ec_plume["core"] as Color) and _is_strict_violet(ec_plume["wash"] as Color)
+	_check(ec_throat_ok and ec_burn_ok
 		and _is_strict_violet(ec_rcs["core"] as Color) and _is_strict_violet(ec_rcs["wash"] as Color),
-		"Eclipse R372 violet-only guard holds across throat_palette, plume_palette, and RCS palette (zero orange/green)")
+		"Eclipse R372 violet-only guard holds across throat_palette, drive_ramp, and RCS palette (zero orange/green)")
 	# Blocker #2 regression: verify actual GPU vertex colors emitted for Eclipse looping drive embers and cough/stern sparks are strictly violet (never gold accent).
 	var ec_rec := _build_fixture_ship(world, fx, "eclipse_ember_r372", "eclipse", 18.0, [{
 		"pos": Vector3(-0.5, 0.0, 0.0),
@@ -1486,18 +1485,14 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	ec_sh._cough(fx)
 	ec_sh.dead_nozzles = [0]
 	ec_sh._stern_sparks(fx)
-	var stk_pool: POOLS.Pool = fx.pools["stk"]
-	var stk_count := 0
-	var stk_violet := true
-	for si in range(0, stk_pool.pending.size(), POOLS.STRIDE * stk_pool.vpp):
-		stk_count += 1
-		var sc := Color(stk_pool.pending[si + 12], stk_pool.pending[si + 13], stk_pool.pending[si + 14])
-		if not _is_strict_violet(sc):
-			stk_violet = false
-			break
-	stk_pool.flush()
-	_check(ec_ember_violet and stk_count > 0 and stk_violet,
-		"Eclipse actual emitted drive embers (%d verts) and sputter/stern sparks (%d) are strictly violet per R372 (zero gold/orange/green)" % [ec_ember_verts, stk_count])
+	# issue 4154: a cough and a dead nozzle throw the obsidian card, never streaks
+	var shed := fx.get_children().filter(func(n): return n.get_meta("combat_vfx_asset", "") == "motes_obsidian" and n.visible)
+	var shed_violet: bool = fx.pools["stk"].n_pending == 0
+	for card in shed:
+		var sc: Vector3 = card.material_override.get_shader_parameter("tint")
+		shed_violet = shed_violet and _is_strict_violet(Color(sc.x, sc.y, sc.z))
+	_check(ec_ember_violet and not shed.is_empty() and shed_violet,
+		"Eclipse actual emitted drive embers (%d verts) and sputter/stern splinters (%d) are strictly violet per R372 (zero gold/orange/green)" % [ec_ember_verts, shed.size()])
 	fx.remove_ship("eclipse_ember_r372")
 	(ec_rec["body"] as Node).free()
 

@@ -34,7 +34,7 @@ const LOOM := preload("res://assets/fx/parting_loom.png")
 # Meridian busbar bakes. No pooled sprite, ribbon or analytic spark streak is drawn here: code only places, points, sizes and
 # times the pieces. piece() logs each one in fx.dstate["death_pieces"] for fx/test/death_authored_3887_check.gd.
 const THREAD_KIND := {"sunward": "lw_impact_threads_macro", "hullbreakers": "lw_impact_threads_rockets",
-	"meridian": "lw_impact_threads_gauss", "glasswrights": "lw_impact_glints", "eclipse": "lw_impact_threads_lance", "chorus": ""}
+	"meridian": "lw_impact_threads_gauss", "glasswrights": "lw_impact_glints", "eclipse": "lw_impact_embers", "chorus": ""}
 # A late arc that stays on one torn face: a branching tree crawling over the bulkhead from a real site (shield.py's trees,
 # the Glasswright star tree; the Chorus gets curled lance threads, a wet nerve twitch rather than lightning).
 const ARC_KIND := {"sunward": "lw_shield_arc_shell", "hullbreakers": "lw_shield_arc_torp", "meridian": "lw_shield_arc_gauss",

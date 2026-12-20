@@ -24,6 +24,7 @@ const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
 const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: what a kept stage's effects have warmed
+const SUBSTANCE := preload("res://fx/fx_substance.gd")   # issue 4154: what each hull is made of
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")   # issue 4106: bounded session-persistent FX atlas stock
 const WARMUP_FRAME_BUDGET_US := 12000   # issue 4106: per-frame time slice (12 ms) for async warmup yielding
 const WARMUP_THREADED_TIMEOUT_MS := 15000   # issue 4106: overall safety timeout before draining stalled threaded loads
@@ -975,6 +976,7 @@ static func clear_static() -> void:
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
 	PILOT.clear_static()   # issue 4109: release cached pilot scrap meshes and ramps on standalone quit too
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
+	SUBSTANCE.clear_static()
 	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
 
@@ -1565,6 +1567,30 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)
+
+
+# Issue 4154: one burst of solid splinters and embers of what `faction` builds its hulls from (fx/fx_substance.gd), leaving
+# `p` along `axis`. `size` is the card's width in effect units, `life` in seconds. It never touches `rng`: callers that used
+# to throw streaks spend the same draws themselves, so every later effect keeps its path.
+# False only when there is no card to draw; a burst the director thins out still counts as handled.
+func motes(p: Vector3, axis: Vector3, t: float, faction: String, size: float, life: float, power := 1.0,
+		tint := Color.TRANSPARENT, drift := Vector3.ZERO) -> bool:
+	if closed or not p.is_finite() or not drift.is_finite() or size <= 0.0 or life <= 0.0:
+		return true
+	if not director.keep("spark", p):
+		return true
+	var row := SUBSTANCE.motes(faction)
+	var calm := 0.68 if reduce_flashing else 1.0
+	var strength: float = power * float(row["power"]) * calm
+	var card := str(row["card"])
+	if card.is_empty():
+		var droplets := PILOT.draw(self, PILOT.HIT, "sparks", p, axis, t, size * unit, life, strength, 0.0, false, null, null, drift, null, true)
+		if droplets == null:
+			return false
+		(droplets.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", tint)
+		return true
+	return WEAP.COMBAT_VFX.draw(self, card, p, axis, t, size * float(row["size"]), life * float(row["life"]),
+		tint if tint.a > 0.0 else row["tint"], strength, drift, 1.0, minf(float(row["px"]), 12.0 * size), null, false)
 
 
 # The idle drive uses these same attributes in a looping hull-local batch.
@@ -3515,6 +3541,7 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
 		else:
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self, facs, loadout))
+	_merge_atlas_paths(out, SHIP_VIEW.THRUST.warm_paths_for(facs))
 	if include_common:
 		_merge_atlas_paths(out, _common_fx_atlas_paths())
 	return out

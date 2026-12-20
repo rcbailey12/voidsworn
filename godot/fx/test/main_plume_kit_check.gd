@@ -24,12 +24,10 @@ func _check(ok: bool, msg: String) -> void:
 
 func _run() -> void:
 	# 1. Shader carries bright core, soft outer wash, smooth bell entry, and throttle uniform.
-	_check(SH.RIBBON.contains("uniform vec3 plume_core") and SH.RIBBON.contains("uniform vec3 plume_wash"),
-		"SH.RIBBON exposes plume_core and plume_wash faction uniforms")
+	_check(SH.RIBBON.contains("uniform vec4 plume_ramp[4]"), "SH.RIBBON exposes the four-stop faction ramp")
 	_check(SH.RIBBON.contains("uniform float plume_style") and SH.RIBBON.contains("uniform float throttle_k"),
 		"SH.RIBBON exposes plume_style and throttle_k uniforms")
-	# Issue 3904 (RULEBOOK 6.9a): the layers are authored now (lw_drive_plume: core, flame body, outer wash), not drawn
-	# in code, and every faction reads the same looping burn.
+	# Issue 3904 (RULEBOOK 6.9a): the layers are authored now (core, flame body, outer wash), not drawn in code.
 	_check(SH.RIBBON.contains("uniform sampler2D plume_fields") and SH.RIBBON.contains("float core_f")
 		and SH.RIBBON.contains("float body_f") and SH.RIBBON.contains("float wash_f")
 		and not SH.RIBBON.contains("float inner_core") and not SH.RIBBON.contains("float outer_wash"),
@@ -51,8 +49,7 @@ func _run() -> void:
 		"H1: the one-shot ribbon pool does not opt into the main plume")
 
 	var styles := {}
-	var cores := {}
-	var washes := {}
+	var ramps := {}
 	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var body := Node3D.new()
 		world.add_child(body)
@@ -68,12 +65,10 @@ func _run() -> void:
 			and (s._sick_rib_mat == null or s._sick_rib_mat.get_shader_parameter("engine_plume") == true),
 			"H1: %s keeps its main and damaged engines on the layered plume path" % fac)
 		var st := int(roundf(float(s._eng_rib_mat.get_shader_parameter("plume_style"))))
-		var pc: Vector3 = s._eng_rib_mat.get_shader_parameter("plume_core")
-		var pw: Vector3 = s._eng_rib_mat.get_shader_parameter("plume_wash")
+		var ramp: PackedVector4Array = s._eng_rib_mat.get_shader_parameter("plume_ramp")
 		styles[fac] = st
-		cores[fac] = pc
-		washes[fac] = pw
-		_check(pc.length() > 0.5 and pw.length() > 0.2, "%s sets non-zero core and outer wash" % fac)
+		ramps[fac] = ramp
+		_check(ramp.size() == 4, "%s binds its four-stop ramp" % fac)
 
 		# Throttle response from movement stage 2: idle vs full burn updates gate, lenk, and throttle_k.
 		fx.set_engine("plume_" + fac, 0.3)
@@ -96,8 +91,8 @@ func _run() -> void:
 			# Issue 3140: parked Sunward hulls hold a recessed coal-bed throat glow with zero external tail ribbon.
 			_check(is_zero_approx(idle_gate) and is_zero_approx(idle_lenk) and is_zero_approx(idle_tk),
 				"Sunward parked state suppresses external plume ribbon completely (%.2f/%.2f/%.2f)" % [idle_gate, idle_lenk, idle_tk])
-			_check(pw.x > pw.y and pw.y > pw.z,
-				"Sunward plume wash stays warm ember-orange/red with zero frost-white washout (%s)" % str(pw))
+			for stop in ramp:
+				_check(stop.x > stop.y and stop.y > stop.z, "Sunward burn stays warm from bell to tip (%s)" % str(stop))
 		if fac == "eclipse":
 			_check_sick_drive(fx, s)
 
@@ -109,10 +104,8 @@ func _run() -> void:
 	for fac in styles:
 		seen_styles[styles[fac]] = true
 	_check(seen_styles.size() == 6, "all 6 factions carry distinct plume styles (%s)" % str(styles))
-	var ec_core: Vector3 = cores["eclipse"]
-	var ec_wash: Vector3 = washes["eclipse"]
-	_check(ec_core.z > ec_core.x and ec_core.x > ec_core.y and ec_wash.z > ec_wash.x and ec_wash.x > ec_wash.y,
-		"Eclipse plume core and outer wash stay strictly violet (no green, no orange)")
+	for stop: Vector4 in ramps["eclipse"]:
+		_check(stop.z > stop.x and stop.x > stop.y, "the Eclipse burn stays strictly violet (no green, no orange)")
 
 	fx.queue_free()
 	await process_frame
@@ -130,7 +123,7 @@ func _check_sick_drive(fx: FX, s: SHIP) -> void:
 	_check(s._sick_rib_mat != null, "damaged drive builds a separate sick plume")
 	if s._sick_rib_mat == null:
 		return
-	for param in ["plume_core", "plume_wash", "plume_style"]:
+	for param in ["plume_ramp", "plume_fields", "plume_style"]:
 		_check(s._sick_rib_mat.get_shader_parameter(param) == s._eng_rib_mat.get_shader_parameter(param),
 			"sick drive keeps the faction %s" % param)
 

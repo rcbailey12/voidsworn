@@ -651,7 +651,7 @@ not comfort limits. Flame still snuffs out within 0.70 s, and every bright flash
 
 Hit debris now uses more, larger plates with a readable metal surface, slower cooling and less drag. An 8 px nominal
 size floor keeps cooled hit shards visible at camera 170; their irregular mesh and tumble determine the actual outline.
-Death shards keep their existing size and cooling. Thrown sparks use the shared tapered streak below.
+Death shards keep their existing size and cooling. Thrown splinters follow the substance table below.
 Cooling embers have larger points without a higher peak. Smoke is a ragged sheet stretched
 along its outward velocity, with a tapered, broken edge and slow thinning, not a round expanding puff. Shell smoke
 follows the reflected shot; beam vapour follows the contact sweep. Bio fume uses the same directional shape in its
@@ -689,22 +689,26 @@ floors that hold at camera 170, a vent, an amber inside light, and three amber b
 `board`) from the attacker's hatch, fanned along the target's flank, held for the battle's 1.6 s boarding pause (paced with
 battle speed) so the player sees it before the next event. godot/fx/test/close_action_fx_check.gd. Set: Ryan, Nov 22 (R401).
 
-## Shared battle sparks (issue 2018)
+## What a hit throws: the substance table (issue 4154, replaces the shared spark streak of issue 2018)
 
-All thrown sparks use the same kit streak. Give the eye a fine bright head and a softer tail that
-follows its actual departure from the plate, vent or nozzle. The head cools into the faction tint,
-and the streak slows by drag without falling or bouncing. Bigger hits throw more, wider and somewhat
-longer-lived sparks. Tune on the 170 battle camera first, then check that the mask is still thin and
-tapered at camera 26.
+One table says what each hull is made of and what flies off it: `godot/fx/data/impact_substances.json`, read only through
+`godot/fx/fx_substance.gd`. Forged iron (Sunward), scrap (Hullbreakers), machined steel (Meridian), crystal (Glasswrights),
+obsidian (Eclipse) and tissue (Chorus). Never ask "is it metal?" in a weapon recipe: read the row, or add a field to it.
 
-Use the struck hull's look for hull damage and the shooter's look for discharge or flak. Sunward,
-the Directorate and the Hullbreakers keep their own colours. Eclipse sparks in its damage violet,
-with white-gold embers on its engines. Plasma throws blue slag off metal plates.
-Glasswrights throw compact cool glints, never orange sparks or red embers. Chorus wounds and
-weapons keep their wet flecks and spores. A bio hit does not throw metal sparks, even on a crit.
-A shield that holds keeps the ripple and local electrical
-response, with no thrown spark spray. This does not change the flash budget, weapon tracers,
-hull fragments or lingering coals.
+Thrown matter is `fx.motes(...)`: one baked flipbook of chunky splinters that tumble, slow and cool (RULEBOOK 6.9, 6.9a).
+There are no straight streaks on hull hits, flak, muzzles or ship events, and no thin threads on Eclipse. Sunward keeps its
+approved droplet pilot. The other five cards are `godot/fx/atlases/combat/motes_*` (1024, about 4 MB each, loaded only with
+that faction's fleet), baked by `tools/blender/vfx/combat_vfx_3563/bake_motes.py` and packed by `pack_motes.py`.
+
+Use the struck hull's row for hull damage and the shooter's row for discharge or flak. Plasma leaves its own hot slag on
+metal only (`takes_slag`). Eclipse stays in its damage violet (R372). Glasswrights throw cool clear shards, never orange.
+Chorus guns and wounds keep their wet flecks and spores. A shield that holds keeps the ripple and local electrical
+response, with nothing thrown. This does not change the flash budget, weapon tracers, hull fragments or lingering coals.
+
+A card replaces many streaks, so it takes fewer numbers from the effects random stream. Each call site burns the
+difference, so every later effect keeps its path. Keep that when you touch one.
+
+`godot/fx/test/substance_drives_4154_check.gd` holds the table, the cards and the stream.
 
 The Board's `contrib/codex/issue-2018/capture.bat` compares a hit, a crit, a death and a weapon impact
 for each faction at 170 and 26. Run it after green checks and review. Use the same look moments for
