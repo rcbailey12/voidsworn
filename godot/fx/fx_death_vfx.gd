@@ -255,6 +255,8 @@ static func _spawn_card(fx, src, asset: String, p: Vector3, at: float, life: flo
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = core_mod._material(fx, asset)
 		anchor.add_child(mi)
+		if fx.has_method("lit_smoke"):
+			fx.lit_smoke(mi)   # issue 4205: an anchored card is lit like a pooled one
 		fx.later(at + life + 0.1, _retire_anchored.bind(weakref(mi)))
 	else:
 		mi = fx.picture("death_vfx", func() -> ShaderMaterial: return core_mod._material(fx, asset), node_name)

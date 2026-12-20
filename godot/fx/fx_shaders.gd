@@ -88,6 +88,56 @@ vec3 scene_view_pos(vec2 suv, mat4 inv_proj) {
 
 const HIDE := "POSITION = vec4(2.0, 2.0, 2.0, 1.0);"
 
+# Issue 4205 (LD-15): lit volumetric smoke. The smoke and soot share of a baked card takes the battle's real sun (its
+# direction and colour, fx.set_sun_light), the sector's ambient fill, silver translucency on thin edges when the sun is
+# behind the card, and up to four live combat lights near it (fx.top_combat_lights, uploaded once a step by fx.gd). The
+# hot emissive cores never pass through it. Its own constant, never part of COMMON: only the three smoke shaders
+# (DEATH_FLIPBOOK, fx_combat_vfx SHADER_VOLUMETRIC, layers/core.gd CORE_FLIPBOOK) carry it, and their vertex writes
+# smoke_wp, the card's centre in world space. The defaults draw the old fixed sun, so a card fx.gd has not reached yet
+# looks as before. smoke_lpos: xyz the light (world), w its reach (0: off); smoke_lcol: rgb its colour times energy.
+# smoke_dyn_gain is 0 on Low and the Compatibility renderer (no dynamic light at all) and halved under Reduce Flashing.
+const SMOKE_LIGHT := """
+uniform vec3 smoke_sun_dir = vec3(0.45, 0.70, 0.55);
+uniform vec3 smoke_sun_col = vec3(1.0, 0.96, 0.90);
+uniform vec3 smoke_amb_col = vec3(0.14, 0.12, 0.20);
+uniform vec4 smoke_lpos[4];
+uniform vec4 smoke_lcol[4];
+uniform float smoke_dyn_gain = 1.0;
+varying vec3 smoke_wp;
+vec3 smoke_sun_view(mat4 view) {
+	return normalize((view * vec4(smoke_sun_dir, 0.0)).xyz);
+}
+// What the smoke's shaded value is multiplied by. n: the texel's view-space normal; thin: 0 dense to 1 thin; calm: fx_calm.
+vec3 smoke_light(vec3 n, float thin, mat4 view, float calm) {
+	vec3 sun = smoke_sun_view(view);
+	thin = clamp(thin, 0.0, 1.0);
+	// sun share and ambient fill, neutral at the defaults
+	vec3 rgb = smoke_sun_col * 0.8 + smoke_amb_col * 1.43;
+	// back light: thin edges glow silver when the sun is behind the card, thick cores stay dark
+	float back = clamp(-sun.z, 0.0, 1.0);
+	rgb += smoke_sun_col * back * thin * thin * 0.55;
+	if (smoke_dyn_gain > 0.01) {
+		vec3 dyn = vec3(0.0);
+		for (int i = 0; i < 4; i++) {
+			vec4 lp = smoke_lpos[i];
+			if (lp.w > 0.001) {
+				vec3 to_l = lp.xyz - smoke_wp;
+				float d = length(to_l);
+				float f = clamp(1.0 - d / lp.w, 0.0, 1.0);
+				f *= f;
+				vec3 l = normalize((view * vec4(to_l / max(d, 0.0001), 0.0)).xyz);
+				float wrap = clamp((dot(n, l) + 0.5) / 1.5, 0.0, 1.0);
+				dyn += smoke_lcol[i].rgb * f * (wrap + 0.6 * thin);
+			}
+		}
+		dyn *= smoke_dyn_gain * mix(1.0, 0.5, calm);
+		// a soft knee: overlapping flashes approach a ceiling and never clip the smoke to a white blob
+		rgb += dyn / (vec3(1.0) + dyn) * 0.9;
+	}
+	return rgb;
+}
+"""
+
 # Offline Mantaflow, 16 frames, bidirectional motion vectors and optical thickness.
 # COMPAT omits depth sampling; all tiers keep the same baked visual language.
 # Issue 1211: fog_disabled here and on the hull marks (SHARD, HIT_FRAGMENT, HOLE, MARK), like the streaks and the hulls
@@ -95,7 +145,7 @@ const HIDE := "POSITION = vec4(2.0, 2.0, 2.0, 1.0);"
 const DEATH_FLIPBOOK := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
-""" + COMMON + """
+""" + COMMON + SMOKE_LIGHT + """
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 uniform sampler2D motion : filter_linear, repeat_disable;
 uniform sampler2D thickness : filter_linear, repeat_disable;
@@ -147,6 +197,7 @@ vec3 prism_edge(vec3 colour, float lum, vec2 uv) {
 void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
+	smoke_wp = centre;
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
@@ -193,14 +244,16 @@ void fragment() {
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
-	// Thickness gradients make a coarse volume normal, shaded by the battle sun.
+	// Thickness gradients make a coarse volume normal, shaded by the battle sun (issue 4205: the real one, SMOKE_LIGHT).
 	vec2 e = vec2(1.0 / float(textureSize(thickness, 0).x), 0.0);
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
 	vec3 normal = normalize(vec3(-dx * 26.0, dy * 26.0, 0.5));
-	vec3 sun = normalize((VIEW_MATRIX * vec4(0.45, 0.70, 0.55, 0.0)).xyz);
+	vec3 sun = smoke_sun_view(VIEW_MATRIX);
 	float lit = 0.25 + 0.55 * max(dot(normal, sun), 0.0) + thick.g * 0.2;
+	vec3 smoke_rgb = smoke_light(normal, 1.0 - thick.r, VIEW_MATRIX, fx_calm);
 	vec3 smoke = mix(vec3(0.12, 0.085, 0.18), vec3(0.42, 0.36, 0.50), lit);
+	smoke *= smoke_rgb;
 	vec3 core = mix(vec3(0.65, 0.76, 0.93), vec3(0.9, 0.83, 0.68), age);
 	core = mix(core, mix(fac_fire.rgb, fac_mid, age), fac_fire.a);
 #ifndef ROUTE_BAKED
@@ -220,6 +273,7 @@ void fragment() {
 	ALBEDO = gas.rgb * mix(0.55 + 0.9 * lit, 1.2 * power, thick.b) * fx_gain;
 	ALBEDO *= mix(smoke_tone, 1.0, clamp(thick.b, 0.0, 1.0));
 	keep = clamp(thick.b, 0.0, 1.0);
+	ALBEDO *= mix(smoke_rgb, vec3(1.0), keep);   // the baked heat keeps its own light
 	if (fac_fire.a > 0.0) {
 		// the baked heat keeps its shape and brightness and takes the faction's colours; its smoke keeps its shading but
 		// loses the baked fire's warm cast (issue 1399 round 2: a Hegemony break bloomed rose-pink), so it reads as soot

@@ -1,0 +1,471 @@
+extends SceneTree
+
+# Issue 4205 (Wave 4 Phase 4B PR 2, LD-15; Refs 4125 and 3978): sun-accurate, multi-light volumetric smoke, and the fx.gd
+# light-update and breach-concurrency cleanup (Neon deep perf audit target 6).
+#   shaders    SMOKE_LIGHT is its own constant, never in COMMON; DEATH_FLIPBOOK, SHADER_VOLUMETRIC, CORE_FLIPBOOK, the
+#              weapon flipbook and both MultiMesh batch shaders carry it, none keeps the fixed sun, and every one compiles
+#              (Forward+ and Compatibility) with no shader error
+#   sun        fx.set_sun_light reaches live death, combat and core cards, and a card that joins later
+#   lights     live combat and transit lights fill smoke_lpos / smoke_lcol through top_combat_lights and one kept buffer;
+#              steady steps make no new scratch Array; lights out, the cards are cleared once
+#   tiers      Low and the Compatibility renderer set smoke_dyn_gain 0 and upload nothing; Reduce Flashing halves it
+#   idle       a calm step returns from the light update at once; a new light wakes it
+#   breach     speculative wreck pieces wait while a hull rebuilds; a fourth rebuild's section update waits for a lane
+#   teardown   a kept stage, a release and a freed scene leave no listed card, orphan or engine error
+#   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 202 labels
+# Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const COMBAT := preload("res://fx/fx_combat_vfx.gd")
+const CORE := preload("res://fx/layers/core.gd")
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+const DT := 1.0 / 60.0
+const FIXED_SUN := "vec4(0.45, 0.70, 0.55, 0.0)"
+const MANIFEST := "res://render/test/shader_bank_manifest.txt"
+const BANK_SIZE := 202
+
+
+class ErrorLog extends Logger:
+	var rows: Array[String] = []
+	var lock := Mutex.new()
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _notify: bool, type: int,
+			_backtraces: Array[ScriptBacktrace]) -> void:
+		if type == Logger.ERROR_TYPE_WARNING: return
+		lock.lock()
+		rows.append(rationale if not rationale.is_empty() else code)
+		lock.unlock()
+
+
+var failures := 0
+var world: Node3D
+var cam: Camera3D
+
+
+func _init() -> void:
+	GUARD.arm(self, "smoke_lighting_check", 120.0)
+	_run.call_deferred()
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("ok: " if ok else "FAIL: ") + what)
+	if not ok:
+		failures += 1
+
+
+func _fx(quality := "max", calm := false, compat := false) -> FX:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": quality, "shake": 0.0, "seed": 4205, "reduce_flashing": calm, "compat": compat})
+	fx.compat = compat
+	return fx
+
+
+func _ship(fx: FX, id: String, at: Vector3, faction := "sunward"):
+	var body := Node3D.new()
+	world.add_child(body)
+	body.position = at
+	var box := BoxMesh.new()
+	box.size = Vector3(18, 3.5, 5.5)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	mesh.surface_set_material(0, StandardMaterial3D.new())
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	body.add_child(mi)
+	fx.add_ship(id, body, {"faction": faction, "cls": "Cruiser", "size": 1.0, "meshes": [mi], "cut_on_arrival": false})
+	return fx.ship(id)
+
+
+func _drop(fx: FX) -> void:
+	var bodies: Array = []
+	for s in fx.ships.values():
+		if is_instance_valid(s.root):
+			bodies.append(s.root)
+	fx.release(false)
+	fx.free()
+	for body in bodies:
+		body.free()
+
+
+# One live card of each smoke shader, as the battle makes them: a death flipbook and a combat volumetric card from the
+# picture pool, a core body taken from the pool directly (layers/core.gd), all placed at `at` and living `life` seconds.
+func _cards(fx: FX, at: Vector3, life := 3.0) -> Array:
+	var out: Array = []
+	var death := fx.picture("smoke_check_death", func() -> ShaderMaterial: return fx.mat(SH.DEATH_FLIPBOOK, 2,
+		"#define COMPAT\n" if fx.compat else "", "flipbook check"), "fx_smoke_check_death")
+	var combat := fx.picture("combat_vfx|heavy_hit_breach_plume", func() -> ShaderMaterial:
+		return COMBAT.material(fx, "heavy_hit_breach_plume"), "fx_smoke_check_combat")
+	var core: MeshInstance3D = fx.pictures().take(fx, "core_body", func() -> ShaderMaterial:
+		return CORE._material(fx, "death_sunward_core"), "fx_smoke_check_core", "death_sunward_core")
+	fx.lit_smoke(core)
+	for mi: MeshInstance3D in [death, combat, core]:
+		mi.global_position = at
+		(mi.material_override as ShaderMaterial).set_shader_parameter("born", fx.now)
+		(mi.material_override as ShaderMaterial).set_shader_parameter("lifetime", life)
+		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
+		fx.later(fx.now + life, fx.free_picture.bind(weakref(mi), gen))
+		out.append(mi)
+	return out
+
+
+func _p(mi: MeshInstance3D, name: String) -> Variant:
+	return (mi.material_override as ShaderMaterial).get_shader_parameter(name)
+
+
+func _v3(v: Variant) -> Vector3:
+	return v if v is Vector3 else Vector3.INF
+
+
+func _lpos(mi: MeshInstance3D) -> Array:
+	var v: Variant = _p(mi, "smoke_lpos")
+	var out: Array = []
+	if v is PackedVector4Array or v is Array:
+		for x in v:
+			out.append(x)
+	return out
+
+
+func _lit_count(mi: MeshInstance3D) -> int:
+	var n := 0
+	for v in _lpos(mi):
+		if v is Vector4 and (v as Vector4).w > 0.001:
+			n += 1
+	return n
+
+
+# ---------------------------------------------------------------- shaders
+
+func _compiles(code: String, defines: String, label: String, errors: ErrorLog) -> bool:
+	var before := errors.rows.size()
+	var sh := Shader.new()
+	sh.code = code if defines.is_empty() else code.replace("shader_type spatial;", "shader_type spatial;\n" + defines)
+	var names: Array = sh.get_shader_uniform_list().map(func(u: Dictionary) -> String: return String(u["name"]))
+	var ok := errors.rows.size() == before and names.has("smoke_lpos") and names.has("smoke_sun_dir") \
+		and names.has("smoke_dyn_gain")
+	if not ok:
+		print("  %s: %d errors %s, uniforms %s" % [label, errors.rows.size() - before, errors.rows.slice(before, before + 2),
+			names.filter(func(n: String) -> bool: return n.begins_with("smoke_"))])
+	return ok
+
+
+func _shaders() -> void:
+	_check(not SH.COMMON.contains("smoke_") and SH.SMOKE_LIGHT.contains("uniform vec4 smoke_lpos[4];")
+		and SH.SMOKE_LIGHT.contains("uniform float smoke_dyn_gain = 1.0;"),
+		"SMOKE_LIGHT is its own constant, with its uniforms, and COMMON has none of it")
+	var fx := _fx()
+	var weapon := WEAP._weapon_shader_code(fx)
+	var flip := FLIPS.batched_code(weapon, false)
+	var combat_batch := FLIPS.CombatBatch.batched_code(COMBAT.SHADER_VOLUMETRIC, "mix", false)
+	var sources := {"DEATH_FLIPBOOK": SH.DEATH_FLIPBOOK, "SHADER_VOLUMETRIC": COMBAT.SHADER_VOLUMETRIC,
+		"CORE_FLIPBOOK": CORE.CORE_FLIPBOOK, "weapon flipbook": weapon, "weapon flipbook batch": flip,
+		"combat vfx batch": combat_batch}
+	_check(not flip.is_empty() and not combat_batch.is_empty(),
+		"fx_flipbook_batch batched_code still matches the weapon flipbook and the combat volumetric shaders")
+	var plain := true
+	for k in sources:
+		var code: String = sources[k]
+		if code.is_empty() or not code.contains("smoke_wp = centre;") or not code.contains("smoke_light(") \
+				or code.contains(FIXED_SUN):
+			plain = false
+			print("  %s: smoke light missing or the fixed sun kept" % k)
+	_check(plain, "every smoke shader shades with SMOKE_LIGHT and none keeps the fixed sun")
+	var errors := ErrorLog.new()
+	OS.add_logger(errors)
+	var all_ok := true
+	for k in sources:
+		for defines in ["", "#define COMPAT\n"]:
+			all_ok = _compiles(sources[k], defines, "%s %s" % [k, "compat" if defines else "forward+"], errors) and all_ok
+	all_ok = _compiles(sources["DEATH_FLIPBOOK"], "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors) and all_ok
+	OS.remove_logger(errors)
+	_check(all_ok, "all six smoke shaders compile in Forward+ and Compatibility with their smoke uniforms and no error")
+	var batch_sh: Shader = FLIPS._cached_shader(fx, weapon)
+	_check(batch_sh != null, "the weapon flipbook batch shader builds through fx_flipbook_batch")
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- sun
+
+func _sun() -> void:
+	var fx := _fx()
+	var cards := _cards(fx, Vector3(0, 2, 0))
+	_check(fx.lit_smoke_count() == 3, "a death, a combat and a core card join the lit list (%d)" % fx.lit_smoke_count())
+	var plain := true
+	for mi: MeshInstance3D in cards:
+		plain = plain and _v3(_p(mi, "smoke_sun_dir")).is_equal_approx(FX.SMOKE_SUN_DIR.normalized())
+	_check(plain, "before a board sets its sun, cards draw the old sun")
+	var dir := Vector3(-0.8, 0.25, 0.3)
+	var col := Color(0.95, 0.42, 0.20)   # a dead star's ember
+	var amb := Color(0.10, 0.05, 0.04)
+	fx.set_sun_light(dir, col, amb)
+	fx.step(DT)
+	var lit := true
+	for mi: MeshInstance3D in cards:
+		lit = lit and _v3(_p(mi, "smoke_sun_dir")).is_equal_approx(dir.normalized()) \
+			and _v3(_p(mi, "smoke_sun_col")).is_equal_approx(Vector3(col.r, col.g, col.b)) \
+			and _v3(_p(mi, "smoke_amb_col")).is_equal_approx(Vector3(amb.r, amb.g, amb.b))
+	_check(lit, "set_sun_light reaches the live DEATH_FLIPBOOK, SHADER_VOLUMETRIC and CORE_FLIPBOOK cards")
+	var late := _cards(fx, Vector3(10, 2, 0))
+	var late_ok := true
+	for mi: MeshInstance3D in late:
+		late_ok = late_ok and _v3(_p(mi, "smoke_sun_dir")).is_equal_approx(dir.normalized())
+	_check(late_ok, "a card that joins after takes the same sun at once")
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- lights
+
+func _lights() -> void:
+	var fx := _fx()
+	var cards := _cards(fx, Vector3(0, 2, 0), 4.0)
+	fx.step(DT)
+	_check(cards.all(func(mi) -> bool: return _lit_count(mi) == 0) and fx.smoke_uploads == 0,
+		"no combat light: nothing is uploaded and every card holds none")
+	var colour := Color(1.0, 0.55, 0.2)
+	fx.light(Vector3(4, 3, 0), fx.now, 2.0, 6.0, colour, 1, 30.0)
+	fx.light(Vector3(-3, 1, 2), fx.now, 2.0, 3.0, Color(0.4, 0.6, 1.0), 1, 25.0)
+	fx.transit_round(Vector3(-6, 2, 0), Vector3(2, 0, 0), fx.now, fx.now + 2.0, 4.0, Color.CYAN, 20.0)
+	fx.step(DT)
+	var want: Array = fx.top_combat_lights(cards[0].global_position, 4)
+	var got := _lpos(cards[0])
+	var match_ok := got.size() == 4 and want.size() >= 2
+	for k in want.size():
+		var p: Vector3 = want[k]["position"]
+		match_ok = match_ok and (got[k] as Vector4).is_equal_approx(Vector4(p.x, p.y, p.z, float(want[k]["range"])))
+	_check(match_ok, "a card's smoke_lpos is top_combat_lights' pick, strongest first (%d lights)" % want.size())
+	var lcol: Variant = _p(cards[0], "smoke_lcol")
+	var c0: Color = want[0]["color"] if not want.is_empty() else Color.BLACK
+	var e0: float = float(want[0]["energy"]) if not want.is_empty() else 0.0
+	_check(lcol is PackedVector4Array and (lcol[0] as Vector4).is_equal_approx(Vector4(c0.r * e0, c0.g * e0, c0.b * e0, 1.0)),
+		"smoke_lcol carries the drawn light's colour times its energy")
+	_check(cards.all(func(mi) -> bool: return _lit_count(mi) >= 2 and _lit_count(mi) <= 4),
+		"every smoke shader's card holds the live lights near it, four at most")
+	# steady steps: the same scratch, no growth
+	var buf: Array = fx._smoke_light_buf
+	var ev: Array = fx._ev
+	var want_arr: Array = fx._want
+	var rows: int = fx._ev_rows.size() + fx._want_rows.size()
+	var answer := fx.top_combat_lights(Vector3.ZERO, 4, buf)
+	for i in 20:
+		fx.step(DT)
+	_check(is_same(answer, buf) and is_same(fx._smoke_light_buf, buf) and is_same(fx._ev, ev) and is_same(fx._want, want_arr)
+		and fx._ev_rows.size() + fx._want_rows.size() == rows,
+		"steady steps reuse the kept buffer and scratch rows (no new Array, %d rows)" % rows)
+	# lights out: the cards are cleared once, then left alone
+	fx.step(2.5)
+	fx.step(DT)
+	var after := fx.smoke_uploads
+	fx.step(DT)
+	_check(cards.all(func(mi) -> bool: return not is_instance_valid(mi) or _lit_count(mi) == 0) and fx.smoke_uploads == after,
+		"once the lights are out every card is cleared and no more uploads follow")
+	# a card that went back to the pool leaves the list
+	fx.step(2.0)
+	fx.step(DT)
+	_check(fx.lit_smoke_count() == 0, "cards returned to the pool leave the lit list (%d left)" % fx.lit_smoke_count())
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- tiers
+
+func _tiers() -> void:
+	for row in [["low", false], ["max", true]]:
+		var fx := _fx(row[0], false, row[1])
+		var cards := _cards(fx, Vector3(0, 2, 0))
+		fx.light(Vector3(4, 3, 0), fx.now, 2.0, 6.0, Color.ORANGE, 1, 30.0)
+		for i in 5:
+			fx.step(DT)
+		_check(fx.smoke_dyn_gain() == 0.0 and cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 0.0)
+			and fx.smoke_uploads == 0 and cards.all(func(mi) -> bool: return _lit_count(mi) == 0),
+			"%s sets smoke_dyn_gain 0 and uploads no dynamic light" % ("Compatibility" if row[1] else "Low"))
+		_drop(fx)
+	var fx := _fx()
+	var cards := _cards(fx, Vector3(0, 2, 0))
+	fx.step(DT)
+	var full := cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 1.0)
+	fx.reduce_flashing = true
+	fx.step(DT)
+	_check(full and cards.all(func(mi) -> bool: return float(_p(mi, "smoke_dyn_gain")) == 0.5),
+		"Reduce Flashing halves the dynamic smoke light on live cards (the shader halves it again under fx_calm)")
+	fx.reduce_flashing = false
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- idle
+
+func _idle() -> void:
+	var fx := _fx()
+	fx.step(DT)
+	var base := fx.idle_light_steps
+	for i in 10:
+		fx.step(DT)
+	_check(fx.idle_light_steps == base + 10 and fx.active_lights() == 0, "calm steps return from the light update at once")
+	fx.light(Vector3(4, 3, 0), fx.now, 0.3, 6.0, Color.ORANGE, 1, 30.0)
+	fx.step(DT)
+	_check(fx.idle_light_steps == base + 10 and fx.active_lights() == 1, "a new light wakes it the same step")
+	fx.step(0.5)
+	fx.step(DT)
+	var dark := fx.active_lights() == 0
+	fx.step(DT)
+	_check(dark and fx.idle_light_steps > base + 10, "and once it burns out the update rests again")
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- breach
+
+func _done_task() -> int:
+	var tid := WorkerThreadPool.add_task(func() -> void: pass)
+	WorkerThreadPool.wait_for_task_completion(tid)
+	return tid
+
+
+func _breach() -> void:
+	var fx := _fx()
+	fx.pace = 1
+	var ships: Array = []
+	for i in 4:
+		ships.append(_ship(fx, "S%d" % i, Vector3(i * 30.0 - 45.0, 0, 0)))
+	fx.step(DT)
+	# speculative wreck pieces wait while a hull rebuilds
+	var live = ships[3]
+	fx._piece_builds.append([live, {"spec_check": true}])
+	ships[0]._dmg_task = _done_task()
+	var holds := fx.spec_piece_holds
+	fx._build_death_pieces()
+	_check(fx.breach_busy() and fx.spec_piece_holds == holds + 1 and fx._piece_builds.size() == 1,
+		"a living ship's speculative wreck pieces wait while a hull breach rebuilds")
+	fx.pace = 0
+	_check(fx.breach_room(ships[3]), "unpaced (captures, VS_FX_PACE=0) nothing waits")
+	fx.pace = 1
+	fx._piece_builds.clear()
+	# a fourth rebuild waits for a lane
+	ships[1]._dmg_task = _done_task()
+	ships[2]._dmg_task = _done_task()
+	_check(fx.breach_rebuilds() == FX.BREACH_REBUILD_CAP and not fx.breach_room(ships[3]) and fx.breach_room(ships[0]),
+		"three hulls rebuilding fill the cap; a rebuilding ship still folds new damage into its own pass")
+	var u := {"hp": 90, "maxHp": 100, "sec": {"eng": {"hp": 90, "max": 100}, "mid": {"hp": 90, "max": 100},
+		"prow": {"hp": 90, "max": 100}}}
+	var before: float = ships[3].section_fraction[1]
+	fx.sync_ship("S3", u)
+	var held := is_equal_approx(ships[3].section_fraction[1], before) and fx.breach_holds == 1
+	u = u.duplicate(true)
+	u["sec"]["mid"]["hp"] = 85
+	fx.sync_ship("S3", u)
+	ships[2]._dmg_task = -1
+	fx.step(DT)
+	_check(held and is_equal_approx(ships[3].section_fraction[1], 0.85) and fx._sync_held.is_empty(),
+		"a fourth hull's section update waits for a lane, then lands with its newest values")
+	for s in ships:
+		s._dmg_task = -1
+	_drop(fx)
+
+
+# ---------------------------------------------------------------- teardown
+
+func _teardown() -> void:
+	await process_frame
+	await process_frame
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var errors := ErrorLog.new()
+	OS.add_logger(errors)
+	var fx := _fx()
+	fx.set_sun_light(Vector3(0.2, 0.9, -0.3), Color(0.9, 0.85, 1.0))
+	for battle in 3:
+		_ship(fx, "A", Vector3(-30, 0, 0))
+		_cards(fx, Vector3(0, 2, 0))
+		fx.light(Vector3(4, 3, 0), fx.now, 2.0, 6.0, Color.ORANGE, 1, 30.0)
+		for i in 10:
+			fx.step(DT)
+		var listed := fx.lit_smoke_count()
+		var bodies: Array = fx.ships.values().map(func(s) -> Node: return s.root)
+		fx.park_encounter()
+		var parked := fx.lit_smoke_count() == 0
+		for n in fx.encounter_nodes():
+			n.free()
+		for b in bodies:
+			b.free()
+		fx.reset_encounter()
+		fx.step(DT)
+		_check(listed == 3 and parked and fx.lit_smoke_count() == 0, "battle %d on the kept stage: 3 lit cards, none after the park" % [battle + 1])
+	_cards(fx, Vector3(0, 2, 0))
+	fx.step(DT)
+	var bodies2: Array = fx.ships.values().map(func(s) -> Node: return s.root)
+	fx.release(false)
+	_check(fx.lit_smoke_count() == 0, "a release lists no card")
+	fx.free()
+	for b in bodies2:
+		if is_instance_valid(b):
+			b.free()
+	# a scene freed whole, cards alive
+	var stage := Node3D.new()
+	world.add_child(stage)
+	var fx2 := FX.new()
+	stage.add_child(fx2)
+	fx2.manual = true
+	fx2.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4205})
+	var held := _cards(fx2, Vector3(0, 2, 0)).map(func(n: Node) -> WeakRef: return weakref(n))
+	fx2.step(DT)
+	fx2 = null
+	stage.queue_free()
+	await process_frame
+	await process_frame
+	var left := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans
+	OS.remove_logger(errors)
+	_check(held.all(func(w: WeakRef) -> bool: return w.get_ref() == null) and left <= 0,
+		"a scene freed whole takes every smoke card with it (%d orphans)" % left)
+	_check(errors.rows.is_empty(), "with no engine error (%d: %s)" % [errors.rows.size(), errors.rows.slice(0, 3)])
+
+
+# ---------------------------------------------------------------- random and the bank
+
+func _random() -> void:
+	var states: Array = []
+	for on in [true, false]:
+		var fx := _fx()
+		if on:
+			fx.set_sun_light(Vector3(-0.5, 0.6, 0.2), Color(1.0, 0.7, 0.5), Color(0.1, 0.08, 0.12))
+		for k in 3:
+			if on:
+				_cards(fx, Vector3(k * 6.0, 2, 0))
+			fx.light(Vector3(k * 6.0, 3, 0), fx.now, 1.0, 6.0, Color.ORANGE, 1, 30.0)
+			for i in 30:
+				fx.step(DT)
+				if not on:
+					fx._clear_smoke()
+			fx.rdir()
+		states.append([fx.rng.state, fx.now])
+		_drop(fx)
+	_check(states[0] == states[1], "fx.rng and the clock end the same with lit smoke and without (%s)" % [states])
+	var labels := 0
+	for line in FileAccess.get_file_as_string(MANIFEST).split("\n"):
+		if not line.strip_edges().is_empty() and not line.begins_with("#"):
+			labels += 1
+	_check(labels == BANK_SIZE, "the shader bank keeps exactly %d labels (%d): no new shader" % [BANK_SIZE, labels])
+
+
+func _run() -> void:
+	world = Node3D.new()
+	root.add_child(world)
+	cam = Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0, 90, 110)
+	cam.look_at(Vector3.ZERO)
+	cam.make_current()
+	_shaders()
+	_sun()
+	_lights()
+	_tiers()
+	_idle()
+	_breach()
+	_random()
+	await _teardown()
+	world.queue_free()
+	await process_frame
+	FX.drain_retired()
+	FX.clear_static()
+	STATIC_CACHES.clear_all()
+	print("smoke_lighting_check: %s (%d failed)" % ["PASS" if failures == 0 else "FAIL", failures])
+	quit(0 if failures == 0 else 1)
