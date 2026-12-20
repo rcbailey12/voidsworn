@@ -132,7 +132,9 @@ func _vet_setup(level: String) -> Array:
 	fresh(["penitent", "penitent"], "meridian", ["h_dominion"]); var u = E[0]
 	R.AI_LEVEL = level
 	var w = gun(u, 2)
-	for p in P: p["hp"] = 99999; p["maxHp"] = 99999
+	for p in P:
+		p["hp"] = 99999; p["maxHp"] = 99999
+		p["shp"] = 0; R.syncShields(p)   # Issue 4189: isolate section selection from shield coverage.
 	gun(P[0], 6); gun(P[1], 1)   # P[0] carries the most firepower: the top threat
 	return [u, w]
 

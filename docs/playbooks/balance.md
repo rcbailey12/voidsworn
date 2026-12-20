@@ -37,10 +37,16 @@ to check the defaults, old saves and map previews.
 - Breakthrough: the block pull grows 30% a round; a warning in round 2; pursuit waves behind the fleet in round 3 (1
   hull) and round 5 (2 hulls), which run the fleet down; enemy capitals gain 1 movement from round 3 and 2 from round 5.
   Getting ships out pays a 40% bonus, at least 35 credits or biomass.
-- Bosses: the boss warns of its Command at setup and strikes in round 2, moves 1 hex more in round 1, and presses forward
-  in rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex toward your fleet). A repair on full hull banks no
+- Bosses move 1 extra hex in round 1 and press forward in rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex
+  toward your fleet). A boss warns one round before its Command. It waits for damage it can repair or a chance to
+  attack, depending on the faction, and gives the warning by round 3. A repair on full hull banks no
   temporary hull (`PKG3A_BOSS_TEMP_HULL` is 0; a banked hull would fade at the boss side's next turn start). Hull and
   damage: Sector 1 1.20 and 1.12, Sector 2 1.30 and 1.18, Sector 3 unchanged.
+- Enemy ships weigh objectives, return fire after guns reload and the risk of exposing their stern. They save abilities
+  for useful shots, escapes and rams. Heavy bow guns and spinal cannons favour valuable targets in their arc.
+  Escorts leave room for two-hex ships to advance and turn. Veteran checks the target's shields before calling a
+  section. Armed ships can ram before firing. They accept fatal recoil only to destroy a ship worth more command
+  points, and never sacrifice a boss or flagship.
 - Attrition: the free patch after a win is 11% of max hull (was 15%). A retreat moves the Hunter's clock one step at his
   own rate (the retreat window shows the exact step, and a Hunter the window cannot read moves no clock), after the
   retreat's hull strain. Sector 3 fights follow 1.000,
