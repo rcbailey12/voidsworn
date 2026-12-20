@@ -6,6 +6,8 @@ const MAX_ROUNDS := 30
 const MAX_ACTIVATION_PAIRS := 40
 const MOVE_PER := {"sunward": 1.25, "meridian": 0.75, "hullbreakers": 0.85, "chorus": 1.1, "glasswrights": 1.0, "eclipse": 0.6}
 const SHIP_LENGTH := {"Frigate": 6.5, "Destroyer": 9.5, "Cruiser": 14.5, "Carrier": 16.5, "Battleship": 21, "Dreadnought": 27, "Super-dreadnought": 31, "Transport": 11, "Battle-barge": 26}
+# Issue 4161: the big main guns, by weapon id. The spinal cannon is the nova ability, not a weapon mount.
+const HEAVY_GUNS := {"hbattery": 1, "hturbo": 1, "nlance": 1, "doom": 1}
 
 var timed := false
 var matrix := false
@@ -17,6 +19,9 @@ var hulls := {}
 var weapons := {}
 var abilities := {}
 var fades := {}
+# Enemy ship tactics in the current battle. They only count, so every mode keeps them.
+var enemy_abilities := {}
+var enemy_ai := new_enemy_ai()
 var _identity := {}
 var _speed := 1.0
 var _enemy_animation := false
@@ -27,6 +32,22 @@ func reset_timing() -> void:
 	clock = {"old": 0.0, "neu": 0.0, "real": 0.0, "rounds": 0, "max_round": 0.0}
 	tempo = {"player": 0, "enemy": 0, "fire": 0, "first_loss": 0, "first_count": 0}
 	categories = {}
+
+
+# ship_hits and rear_hits are landed shots from enemy ships on player ships. Wings are left out of all six.
+static func new_enemy_ai() -> Dictionary:
+	return {"ram_attempts": 0, "ram_hits": 0, "spinal_fires": 0, "heavy_fires": 0, "ship_hits": 0, "rear_hits": 0}
+
+
+static func add_counts(total: Dictionary, counts: Dictionary) -> void:
+	for id in counts:
+		total[id] = total.get(id, 0) + counts[id]
+
+
+func startBattle(cfg: Dictionary, pick_skills := false) -> void:
+	enemy_abilities = {}
+	enemy_ai = new_enemy_ai()
+	super.startBattle(cfg, pick_skills)
 
 
 func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
@@ -58,6 +79,8 @@ func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
 
 func launchWing(u, h, kind) -> void:
 	super.launchWing(u, h, kind)
+	if u.side == "enemy":
+		enemy_abilities.launch = enemy_abilities.get("launch", 0) + 1
 	if matrix:
 		var key: String = u.side + ":launch"
 		abilities[key] = abilities.get(key, 0) + 1
@@ -292,6 +315,11 @@ func _death_time(unit: Dictionary) -> void:
 
 func emit(event: Dictionary) -> void:
 	# Keep the rules' battle log and observe only events the report needs.
+	if event.t == "ability" and event.ab != "launch":   # launchWing counts every launch, automatic ones included
+		var caster = _event_unit(event.unit)
+		if caster != null and caster.side == "enemy":
+			enemy_abilities[event.ab] = enemy_abilities.get(event.ab, 0) + 1
+			enemy_ai.spinal_fires += int(event.ab == "nova")
 	if not timed and not matrix:
 		return
 	if event.t not in ["move", "fire", "death", "ram"]:
@@ -323,7 +351,23 @@ func rotateUnit(u, dir) -> void:
 	_rotating = false
 
 
+func ramUnit(u) -> bool:
+	var attempt: bool = u.side == "enemy" and ramInfo(u) != null
+	var hit := super.ramUnit(u)
+	if attempt:
+		enemy_ai.ram_attempts += 1
+		enemy_ai.ram_hits += int(hit)
+	return hit
+
+
 func fireWeapon(u, wi: int, t, opts: Dictionary = {}) -> bool:
+	var heavy: bool = u.side == "enemy" and not jt(u.get("isSq")) and not jt(opts.get("intercept")) and HEAVY_GUNS.has(u.weapons[wi].id)
+	var fired := _fire_weapon(u, wi, t, opts)
+	enemy_ai.heavy_fires += int(heavy and fired)
+	return fired
+
+
+func _fire_weapon(u, wi: int, t, opts: Dictionary) -> bool:
 	if not matrix:
 		return super.fireWeapon(u, wi, t, opts)
 	var weapon: Dictionary = u.weapons[wi]
@@ -348,6 +392,9 @@ func _shield_total(unit: Dictionary) -> float:
 
 
 func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) -> Dictionary:
+	if att != null and att.get("side") == "enemy" and t.side == "player" and not jt(att.get("isSq")) and not jt(t.get("isSq")):
+		enemy_ai.ship_hits += 1
+		enemy_ai.rear_hits += int(quad == 2)
 	if not matrix or t.isSq:
 		return super.applyHit(att, w, t, dmg, quad, combat_origin)
 	var result := super.applyHit(att, w, t, dmg, quad, combat_origin)

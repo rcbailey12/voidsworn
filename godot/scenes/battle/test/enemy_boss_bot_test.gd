@@ -3,6 +3,7 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := [
+	[27690, "sunward", "ascendant"],
 	[27691, "hullbreakers", "c_boss"],
 	[27692, "glasswrights", "i_boss"],
 	[27693, "eclipse", "d_boss"],
