@@ -3126,7 +3126,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 37101,
+  "seed": 37103,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3469,7 +3469,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37202,
+  "seed": 37204,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -4841,7 +4841,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 31721,
+  "seed": 31724,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -5632,7 +5632,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33308,
+  "seed": 33318,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5757,7 +5757,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33025,
+  "seed": 33026,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -8109,7 +8109,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Ashgrove The Account Splits (ashgrove:A:1:0) pays a wing on a different target",
-  "seed": 41023,
+  "seed": 41026,
   "lineage": {
    "id": "ashgrove",
    "picks": [
@@ -8230,7 +8230,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38203,
+  "seed": 38208,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8558,7 +8558,7 @@
   ],
   "cmdRound": 1,
   "rounds": 5,
-  "seed": 37413,
+  "seed": 37412,
   "lineage": {
    "id": "matriarch",
    "picks": [
@@ -8945,7 +8945,7 @@
   ],
   "rounds": 6,
   "cmdRound": 2,
-  "seed": 53210,
+  "seed": 53175,
   "note": "Issue 529: Matriarch The Brood Does Not Stop (matriarch:cap:1): an extra swarm that destroys its target strikes another enemy at half damage",
   "lineage": {
    "id": "matriarch",
