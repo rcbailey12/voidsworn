@@ -162,7 +162,7 @@ func _shots_pick(kind: String, acts: Array, seen: Dictionary):
 
 # Whole runs through the screens with the parity bot (the UI renders every step), for script errors and dead ends.
 func _bot(runs: int) -> void:
-	const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo"]
+	const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "setFlagship", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo"]
 	var bad = 0
 	for r in range(runs):
 		var seed = 1000 + r

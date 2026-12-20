@@ -15,7 +15,7 @@ const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss whe
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: --bot-fac takes a game id or an old id
 
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
-const STAY := {"closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
+const STAY := {"closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "setFlagship": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
 	"fleetScreen": 1, "pickFaction": 1, "pickAdmiral": 1, "optAlt": 1, "optCmd": 1, "optHeat": 1, "progTab": 1, "buyVariant": 1}
 const WT := {"enterNode": 10, "salvageStep": 1, "rewardNext": 1, "takeSalvage": 1,
 	"takeBoon": 1, "takeMod": 1, "takeRelic": 1, "takePerk": 1, "eventChoice": 1, "pickAspect": 1, "closeModal": 1, "fleetFromModal": 1, "buyHull": 3, "buyMod": 3, "repair": 2, "repairAll": 3,

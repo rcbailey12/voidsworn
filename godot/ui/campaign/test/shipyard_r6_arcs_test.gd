@@ -130,7 +130,10 @@ func _run() -> void:
 		await _frames()
 		check(yard._active_tab == tab_id, "tab switched to " + tab_id)
 		check(yard._tab_drawer.visible == (tab_id != "drydock"), "tab drawer visibility matches " + tab_id)
-		check(yard._fleet_scroll.visible == (tab_id == "drydock"), "fleet cards visibility matches " + tab_id)
+		# Issue 4158 (Ryan's pick LD-07): the fleet strip stays on every tab, inside the bay and clear of the drawer.
+		var strip: Rect2 = yard._fleet_scroll.get_global_rect()
+		check(yard._fleet_scroll.is_visible_in_tree() and yard._stage.get_global_rect().encloses(strip)
+			and not (yard._tab_drawer.visible and strip.intersects(yard._tab_drawer.get_global_rect())), "the fleet strip stays along the bay on " + tab_id)
 
 	check(_snapshot() == snap_before, "inspecting all 6 factions and switching tabs leaves run, RNG and UID untouched")
 
