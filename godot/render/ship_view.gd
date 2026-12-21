@@ -388,9 +388,7 @@ static func hull_path(unit: Dictionary, use_hi := true) -> String:
 	if cls == "Squadron" or bool(unit.get("squadron", false)):
 		return ""
 	var man := manifest()
-	var code := HT.code_for(fac, cls)
-	if man.get("ships", {}).has(str(unit.get("tpl", ""))):
-		code = str(unit.get("tpl", ""))
+	var code := HT.template_code(fac, cls, str(unit.get("tpl", "")), man.get("ships", {}))
 	if unit.has("code"):
 		code = str(unit["code"])
 	for k in (["ships", "hi", "hulls"] if use_hi else ["ships", "hulls"]):
@@ -442,12 +440,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 	_jet_rng.seed = hash("jet|" + str(u.get("id", FactionIds.stem(fac))))
 	var cls := str(u.get("cls", "Frigate")) if u.get("cls") != null else "Frigate"
 	L = HT.drawn(HT.CLS_LEN.get(cls, 10.0))
-	code = HT.code_for(fac, cls)
-	# Named variant exports use their data.js id as their folder code. Until installed,
-	# an old save or a partial asset set keeps its normal faction/class hull.
-	var variant_code := str(u.get("tpl", ""))
-	if manifest().get("ships", {}).has(variant_code):
-		code = variant_code
+	code = HT.template_code(fac, cls, str(u.get("tpl", "")), manifest().get("ships", {}))
 	hull_pivot = Node3D.new()
 	hull_pivot.name = "hull_pivot"
 	add_child(hull_pivot)

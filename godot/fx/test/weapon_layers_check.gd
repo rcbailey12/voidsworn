@@ -231,7 +231,7 @@ func _ordnance() -> void:
 		var point := WEAP._down_point(p)
 		# Issue 4212 (RULEBOOK 6.9a): the intercept ring is the baked muzzle hoop born at the kill, never a drawn ring.
 		var drawn_ring := fx.rings.any(func(r: Array) -> bool: return r[0].is_equal_approx(point))
-		var ring_at := not drawn_ring and _baked_hoop(fx, float(p["down"]))
+		var ring_at := not drawn_ring and _baked_hoop(fx, float(p["down"]), point)
 		var flash_at_intercept := fx.flashes.any(func(r: Array) -> bool: return r[0].is_equal_approx(point))
 		var star: Node3D = (p["mesh"] as Node3D).get_node_or_null("corona")
 		_check(fx.streaks.has(WEAP.BOLT_ENERGY) and ring_at and flash_at_intercept and p.has("down")
@@ -240,9 +240,9 @@ func _ordnance() -> void:
 
 
 # Issue 4212: a visible baked muzzle hoop (book.gd wgas picture) born at or after the given effect time.
-func _baked_hoop(fx: RecordFX, since: float) -> bool:
+func _baked_hoop(fx: RecordFX, since: float, point: Vector3) -> bool:
 	for n in fx.find_children("*", "MeshInstance3D", true, false):
-		if n.visible and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_ring":
+		if n.visible and n.global_position.distance_to(point) < 0.01 and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_ring":
 			var mat := (n as MeshInstance3D).material_override as ShaderMaterial
 			if mat != null and float(mat.get_shader_parameter("born")) >= since - 0.001:
 				return true

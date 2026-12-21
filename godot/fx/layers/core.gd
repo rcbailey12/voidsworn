@@ -172,7 +172,11 @@ vec3 flame_grade(vec3 base_col, float cap) {
 void vertex() {
 	elapsed = scene_t - born;
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * max(elapsed, 0.0);
-	smoke_wp = centre;
+	vec3 smoke_wp = centre;
+	smoke_sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
+	for (int i = 0; i < 4; i++) {
+		smoke_lights[i] = smoke_card_light(smoke_wp, smoke_lpos[i], VIEW_MATRIX);
+	}
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	// Keep slight depth clearance on the struck plate without hiding behind the hull.
 	view_c.z += min(extent * 0.04, 0.30);
@@ -225,7 +229,7 @@ void fragment() {
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
 	vec3 normal = normalize(vec3((card_up * dy - card_right * dx) * 18.0, 0.55));
-	vec3 sun = smoke_sun_view(VIEW_MATRIX);   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
+	vec3 sun = smoke_sun;   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
 	float lit = 0.50 + 0.50 * max(dot(normal, sun), 0.0);
 
 	// Full heat capped at heat_hold (<= 0.25 s), then fast cooling and snuff-out (<= 0.70 s).
@@ -255,7 +259,7 @@ void fragment() {
 		}
 		// Issue 4205: only the cool smoke and soot take the sun, the ambient and the live combat lights; the baked heat
 		// keeps its own faction colour and brightness.
-		vec3 smoke_rgb = mix(smoke_light(n_smoke, 1.0 - thick.r, VIEW_MATRIX, calm), vec3(1.0), smoothstep(0.30, 0.75, baked_heat));
+		vec3 smoke_rgb = mix(smoke_light(n_smoke, 1.0 - thick.r), vec3(1.0), smoothstep(0.30, 0.75, baked_heat));
 		float fade_in = smoothstep(0.0, 0.03, age);
 		if (organic_mode > 0.5) {
 			col = gas.rgb * n_lit * smoke_rgb * mix(1.0, 0.88, calm) * fx_gain;
@@ -728,10 +732,9 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 	var px := death_pixels(tier) * beat
 	var vel := Vector3.ZERO
 	# Issue 3887: a body anchored on a wreck piece rides it; the old ship's drift would carry it off the piece.
+	# Issue 4256: half the drift the hull broke with, so a late cut's body does not regain the pre-death drift.
 	if src != null and not is_instance_valid(anchor):
-		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
-		if dv is Vector3:
-			vel = dv * 0.5
+		vel = DEATH.held_velocity(fx, src) * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
 		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling, floor_px)
 

@@ -44,6 +44,12 @@ func _run() -> void:
 		if id == "ord_board_grapple":
 			_check(not index.has(id) and not s.cues.has(row["cue"]), "retired grapple is not live")
 			continue
+		if id == "evt_asteroid_scrape":
+			# Wave 4A (#4260, #4211): superseded by evt_asteroid_scrape_r3 (Issue 3125); dead Gate 3 takes pruned.
+			_check(not index.has(id) and _has_layer(s.cues.get("evt_asteroid_scrape", {}), "evt_asteroid_scrape_r3"),
+				"superseded evt_asteroid_scrape pruned in favor of evt_asteroid_scrape_r3")
+			staged += 1
+			continue
 		var key: String = row.get("append", id)
 		var takes: Array = index.get(key, [])
 		var expected_new := int(row["takes"])

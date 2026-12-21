@@ -3,8 +3,8 @@ extends SceneTree
 ## --script res://ui/battle/icons/make_silhouettes.gd -- SHIP_DIR [REVIEW_DIR]
 ## Uses the manifest's reviewed GLBs, an orthographic camera and a white, unlit material.
 
-const MANIFEST := "res://assets/ships/manifest.json"
-const OUTPUT := "res://ui/battle/icons/ships"
+const HT := preload("res://render/hull_table.gd")
+const SHIPS := "res://ui/battle/icons/ships"
 const GS := preload("res://ui/theme/glass_shell.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the manifest keeps the old stems
 
@@ -23,7 +23,7 @@ func _run() -> void:
 		printerr("FAIL silhouettes: a renderer and SHIP_DIR are required")
 		quit(1)
 		return
-	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST)).get("ships", {})
+	var manifest: Dictionary = HT.reviewed_ships()
 	var codes := manifest.keys()
 	codes.sort_custom(func(a, b): return str(manifest[a].faction) + ":" + str(a) < str(manifest[b].faction) + ":" + str(b))
 	var paths := {}
@@ -35,7 +35,8 @@ func _run() -> void:
 			quit(1)
 			return
 		paths[code] = path
-	DirAccess.make_dir_recursive_absolute(OUTPUT)
+	DirAccess.make_dir_recursive_absolute(SHIPS)
+	DirAccess.make_dir_recursive_absolute(SHIPS + "_top")
 	view = SubViewport.new()
 	view.own_world_3d = true
 	view.size = Vector2i(512, 256)
@@ -63,38 +64,52 @@ func _run() -> void:
 		view.add_child(hull)
 		var box := _flatten(hull)
 		var top: bool = box.size.y < box.size.x * 0.13
-		var center := box.get_center()
-		var extent := box.size.length() + 4.0
-		camera.far = extent * 3.0
-		camera.position = center + (Vector3.UP if top else Vector3.BACK) * extent
-		camera.look_at(center, Vector3.FORWARD if top else Vector3.UP)
-		camera.size = maxf(box.size.x * 0.5, box.size.z if top else box.size.y) * 1.05
-		view.render_target_update_mode = SubViewport.UPDATE_ONCE
-		await RenderingServer.frame_post_draw
-		var im := view.get_texture().get_image()
+		var overhead := await _project(box, true)
+		var profile := overhead if top else await _project(box, false)
 		hull.free()
-		var used := im.get_used_rect()
-		if not used.has_area():
+		if overhead == null or profile == null:
 			printerr("FAIL silhouettes: blank projection for ", code)
 			quit(1)
 			return
-		im = im.get_region(used)
-		im.convert(Image.FORMAT_RGBA8)
-		for y in im.get_height():
-			for x in im.get_width():
-				im.set_pixel(x, y, Color(1, 1, 1, im.get_pixel(x, y).a))
-		im.resize(256, maxi(1, roundi(float(used.size.y) * 256 / used.size.x)), Image.INTERPOLATE_LANCZOS)
-		if "--proof-only" not in args and im.save_png(OUTPUT.path_join(code + ".png")) != OK:
-			printerr("FAIL silhouettes: cannot write ", code)
-			quit(1)
-			return
-		proof.append({"code": code, "faction": manifest[code].faction, "image": ImageTexture.create_from_image(im)})
-		print("PASS silhouette ", code, ": ", "top" if top else "side")
+		if "--proof-only" not in args:
+			if _save_mask(SHIPS, code, profile) != OK or _save_mask(SHIPS + "_top", code, overhead) != OK:
+				printerr("FAIL silhouettes: cannot write ", code)
+				quit(1)
+				return
+		proof.append({"code": code, "faction": manifest[code].faction, "image": ImageTexture.create_from_image(profile)})
+		print("PASS silhouette ", code, ": ", "top" if top else "side + top")
 	if args.size() > 1 and not await _review_sheet(proof, args[1]):
 		quit(1)
 		return
 	print("PASS silhouettes: %d installed hulls" % proof.size())
 	quit()
+
+
+# The provenance sweep recognizes this exact in-game mask writer. Review sheets are stamped separately.
+static func _save_mask(OUTPUT: String, code: String, image: Image) -> Error:
+	return image.save_png(OUTPUT.path_join(code + ".png"))
+
+
+func _project(box: AABB, top: bool) -> Image:
+	var center := box.get_center()
+	var extent := box.size.length() + 4.0
+	camera.far = extent * 3.0
+	camera.position = center + (Vector3.UP if top else Vector3.BACK) * extent
+	camera.look_at(center, Vector3.FORWARD if top else Vector3.UP)
+	camera.size = maxf(box.size.x * 0.5, box.size.z if top else box.size.y) * 1.05
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	var im := view.get_texture().get_image()
+	var used := im.get_used_rect()
+	if not used.has_area():
+		return null
+	im = im.get_region(used)
+	im.convert(Image.FORMAT_RGBA8)
+	for y in im.get_height():
+		for x in im.get_width():
+			im.set_pixel(x, y, Color(1, 1, 1, im.get_pixel(x, y).a))
+	im.resize(256, maxi(1, roundi(float(used.size.y) * 256 / used.size.x)), Image.INTERPOLATE_LANCZOS)
+	return im
 
 
 ## Keep the original node hierarchy and BIN geometry. The unlit proof has no

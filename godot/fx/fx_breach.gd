@@ -5199,17 +5199,17 @@ static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: floa
 
 
 # Issue 4048: sample the actual curved hull surface above v along E.n (never above the contact plane).
-static func _skin_top(hull, E: Ent, v: Vector3) -> float:
+static func _skin_top(hull, E: Ent, v: Vector3, missing := 0.0) -> float:
 	if is_same(hull, null):
-		return 0.0
+		return missing
 	var flat := v - E.n * (v - E.c).dot(E.n)
 	var hit: Dictionary = hull.ray(flat + E.n * (E.R * 0.9), -E.n)
 	if hit.is_empty():
-		return 0.0
+		return missing
 	if (hit["n"] as Vector3).dot(E.n) <= 0.25:
-		return 0.0
+		return missing
 	var d := ((hit["p"] as Vector3) - E.c).dot(E.n)
-	return minf(0.0, d) if absf(d) < E.R * 0.75 else 0.0
+	return minf(0.0, d) if absf(d) < E.R * 0.75 else missing
 
 
 # Issue 4048: keep a vertex at or below the intact curved plating (margin m under it), so no glass stands proud of the skin.
@@ -5442,6 +5442,36 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 # violet bus rails (Eclipse); a thin-plate chip gets a frame strip. COLOR: r the part, g a shade, b the dressing (0.25
 # beam or cable, 0.5 tendon, 0.75 shard, 1 power bus). Returns the torn tips for sparks and arcs: [[pos, dir], ...].
 static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
+	var first := pt.pos.size()
+	var ends := _dress_geometry(hull, pt, E, r)
+	if E.v2 in [3, 5] and not is_same(hull, null):
+		# Clamp the actual corners, including tube radii and beam flanges. Shared
+		# triangle corners use one ray and stay welded. Leave the cut wall alone.
+		var sunk := {}
+		for i in range(first, pt.pos.size()):
+			var v := pt.pos[i]
+			if not sunk.has(v):
+				sunk[v] = _dress_point(hull, E, v)
+			pt.pos[i] = sunk[v]
+		for tip in ends:
+			tip[0] = _dress_point(hull, E, tip[0])
+	return ends
+
+
+# Near a silhouette edge the tangent plane can extend past the hull entirely.
+# Pull unsupported corners back toward the contact until they have a roof.
+static func _dress_point(hull, E: Ent, v: Vector3) -> Vector3:
+	var depth := (v - E.c).dot(E.n)
+	var axis := E.c + E.n * depth
+	for step in 5:
+		var p := v.lerp(axis, step * 0.25)
+		var roof := _skin_top(hull, E, p, -INF)
+		if is_finite(roof):
+			return p - E.n * maxf(0.0, depth - roof + 0.003)
+	return E.c + E.n * minf(depth, -0.003)
+
+
+static func _dress_geometry(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var ends: Array = []
 	if E.v2 < 0 or not E.has_cut():
 		return ends
@@ -5449,6 +5479,20 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var n := E.n
 	var lid := E.th * 1.6 + R * 0.04   # just under the skin's back
 	if E.thin_shear:
+		if E.v2 in [3, 5]:
+			# Shallow chips expose a strand or a bus under the local skin.
+			var radius := minf(R * 0.035, minf(E.cut, E.th) * 0.2)
+			for d in [E.t1, E.t2]:
+				var path := PackedVector3Array()
+				for k in 9:
+					var p: Vector3 = E.c + d * (R * (k - 4) * 0.24)
+					path.append(p + n * (_skin_top(hull, E, p) - radius * 2.0))
+				if E.v2 == 3:
+					_tube(pt, path, radius, radius * 0.7, Color(PART_BONE, 0.3, 0.5, 1))
+				else:
+					for k in 8:
+						_beam(pt, path[k], path[k + 1], radius, radius, n, Color(PART_PIPE, 0.8, 1.0, 1))
+			return ends
 		# the chipped layer's backing: two frame strips crossing under it (segmented along curved glass shells so neither face protrudes)
 		if E.v2 == 4:
 			var strip_h := minf(E.th * 0.42, E.cut * 0.42)

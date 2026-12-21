@@ -194,7 +194,37 @@ const ROCK_TINT := {"RST": Color(.34, .31, .28), "RCA": Color(.27, .255, .245), 
 
 # R590: AI_HULLS is keyed by game id; a bench row or asset manifest may still name the faction by its old stem.
 static func code_for(fac: String, cls: String) -> String:
-	return AI_HULLS.get(FactionIds.canon(fac) + "|" + cls, "")
+	var faction := FactionIds.canon(fac)
+	# Totality was installed under its art code after the original class table.
+	if faction == "eclipse" and cls == "Battleship":
+		return "E15"
+	return AI_HULLS.get(faction + "|" + cls, "")
+
+
+# The generator and ledger use reviewed assets. ShipView passes its installed subset,
+# so a missing variant still uses the class hull on a partial install.
+static var _reviewed: Dictionary = {}
+
+
+static func reviewed_ships() -> Dictionary:
+	if _reviewed.is_empty():
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string("res://assets/ships/manifest.json"))
+		if parsed is Dictionary and parsed.get("ships") is Dictionary:
+			_reviewed = parsed["ships"]
+	return _reviewed
+
+
+static func template_code(fac: String, cls: String, tpl: String, ships: Dictionary) -> String:
+	if not tpl.is_empty() and ships.has(tpl):
+		return tpl
+	if cls == "Squadron":
+		var kind := "spore" if FactionIds.canon(fac) == "chorus" else tpl
+		for id in ships:
+			var row: Dictionary = ships[id]
+			if row.get("wing_role") == kind and row.get("faction") == FactionIds.stem(fac):
+				return str(id)
+		return code_for("craft", kind)
+	return code_for(fac, cls)
 
 
 static func srgb(hex: String) -> Color:

@@ -822,7 +822,7 @@ static func roll_end(fx, s, p: Vector3, inherited: Vector3) -> void:
 # (Codex review of PR 1666: physical debris could allocate bodies on the break frame and showed nothing on Low).
 static func spawn_shreds(fx, s, p: Vector3, vel: Vector3, n: int) -> void:
 	var L: float = s.hull.L
-	var base: Vector3 = vel + s.get_meta("death_velocity", Vector3.ZERO)
+	var base: Vector3 = vel + _death().held_velocity(fx, s)   # issue 4256: a late cut's shreds leave at the held drift
 	for j in n:
 		debris(fx, s, p, fx.now, 2.4, base + fx.rdir() * L * fx.rng.randf_range(0.25, 0.6), L * fx.rng.randf_range(0.015, 0.03), 0.5, 3.0, 0.25, 0.5)
 	note(s, "shreds_%d" % n)

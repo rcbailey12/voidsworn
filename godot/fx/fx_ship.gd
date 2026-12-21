@@ -859,6 +859,7 @@ func _build_trails(fx) -> void:
 		mi.hide()
 		var mat := mi.material_override as ShaderMaterial
 		var ember: Color = fac.damage_glow if faction == "eclipse" else Color(1.0, 0.5, 0.15)
+		mat.set_shader_parameter("plume_fields", _eng_rib_mat.get_shader_parameter("plume_fields"))
 		mat.set_shader_parameter("trail_ember", Vector3(ember.r, ember.g, ember.b))
 		var eng: Color = fac["engine"]
 		mat.set_shader_parameter("eng", Vector3(eng.r, eng.g, eng.b))

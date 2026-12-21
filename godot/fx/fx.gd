@@ -307,7 +307,9 @@ var _lit_atten := PackedFloat32Array()
 var _lit_peak := PackedFloat32Array()
 var _lit_idx := PackedInt32Array()
 var _lit_n := 0             # how many of them are live now
-var _lit_scores := PackedFloat32Array()   # its scratch, kept between calls
+# its scratch, kept between calls. Issue 4256 (4211 follow-up 2): 64-bit, as the scores are computed, so a near tie for
+# fourth place is never rounded into a flip when it is stored and compared again
+var _lit_scores := PackedFloat64Array()
 var _lit_step := -1
 
 # --- feel
@@ -5709,8 +5711,23 @@ func _clear_opening_cuts() -> void:
 	_opening_live = false
 
 
+# Issue 4256 (4211 follow-up 1, Order 39-R2): a capital or flagship opening cut goes ahead of the smaller hulls' (a
+# cruiser next), keeping roster order within a rank. An enemy boss breached early (x022, C19_51) then has its built cut
+# ready as the stale fallback even when four ships die at once, instead of waiting behind every escort's cut.
 func queue_opening_cut(ship: SHIP, job: Dictionary, cut: DEATH.CutWork) -> void:
-	_opening_queue.append({"ship": ship, "job": job, "cut": cut})
+	var entry := {"ship": ship, "job": job, "cut": cut, "rank": opening_cut_rank(ship)}
+	var at := _opening_queue.size()
+	while at > 0 and int(_opening_queue[at - 1].get("rank", 0)) < int(entry["rank"]):
+		at -= 1
+	_opening_queue.insert(at, entry)
+
+
+static func opening_cut_rank(ship) -> int:
+	if ship == null:
+		return 0
+	if ship.flagship or ship.death_tier == "capital":
+		return 2
+	return 1 if ship.death_tier == "cruiser" else 0
 
 
 func _step_opening_cuts() -> void:

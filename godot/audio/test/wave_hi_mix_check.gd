@@ -9,6 +9,7 @@ const Sfx := preload("res://audio/sfx.gd")
 const Music := preload("res://music/music_player.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 
 const WAVE_H_LIVE := "../contrib/opus/sound/wiring_waveh_live.json"
 const WAVE_H_1201 := "../contrib/opus/sound/waveh_picks_ryan_1201.json"
@@ -92,6 +93,7 @@ func _run() -> void:
 	_check_order_and_ui_takes(s)
 	_check_take_gain_coverage(s)
 	_check_dsp_punch_invariants(s)
+	await _check_wave4a_parity_and_prune(s, index)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
 	await _check_bus_priority_and_ducking(s, m)
@@ -337,7 +339,7 @@ func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
 	var staged_live := 0
 	var staged_unwired := []
 	for fname in dir.get_files():
-		if not fname.ends_with(".ogg") or fname == "board_grapple_chorus_wavei_t4.ogg":
+		if not fname.ends_with(".ogg"):
 			continue
 		var low := fname.to_lower()
 		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125")):
@@ -752,6 +754,153 @@ func _check_dsp_punch_invariants(s: Sfx) -> void:
 	s.cam = prev_cam
 	sync_cam.free()
 	s.stop_all()
+
+
+func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
+	# Wave 4A (#4260, #3549, #4211): Eclipse/Hullbreakers death_crack replace:true, non-metal weapon body
+	# parity scaling, material-appropriate hit follow-ups, and 46 dead clip sets + 3 orphans pruned.
+	var crack_cue: Dictionary = s.cues["death_crack"]
+	var metal_crack: Array = s.clips["death_metal_crack_f3"]
+	for spec in [["deathless", "death_eclipse_shear"], ["corsair", "death_hullbreaker_snap"]]:
+		var stem: String = spec[0]
+		var own_set: String = spec[1]
+		var vd: Dictionary = crack_cue["variants"][stem]
+		_check(bool(vd.get("replace", false)), "death_crack:%s sets replace:true" % stem)
+		var layers := s._layers("death_crack", crack_cue, stem)
+		_check(not layers.is_empty() and layers.any(func(l): return l["st"] in s.clips[own_set])
+			and not layers.any(func(l): return l["st"] in metal_crack),
+			"death_crack:%s plays %s without metal steel crack leak" % [stem, own_set])
+
+	# Non-metal weapon body parity scaling in WeaponMix and runtime _mixed_layers().
+	for band in Weight.BAND_COUNT:
+		_check(is_equal_approx(WeaponMix.body_gain_scale(WeaponMix.BODY_SET, band), 1.0),
+			"metal weapon body scale stays 1.0 at band %d" % band)
+		for bset in ["weapon_body_organic_waveh", "weapon_body_crystal_waveh", "weapon_body_obsidian_waveh"]:
+			_check(WeaponMix.body_gain_scale(bset, band) > 0.0,
+				"%s body scale stays positive at band %d" % [bset, band])
+	var org_b5 := WeaponMix.body_gain_scale("weapon_body_organic_waveh", 5)
+	var cry_b5 := WeaponMix.body_gain_scale("weapon_body_crystal_waveh", 5)
+	var obs_b5 := WeaponMix.body_gain_scale("weapon_body_obsidian_waveh", 5)
+	_check(org_b5 > 1.0 and cry_b5 > org_b5 and obs_b5 > cry_b5,
+		"band-5 capital non-metal body scales lift organic < crystal < obsidian (%.2f, %.2f, %.2f)" % [org_b5, cry_b5, obs_b5])
+	for row in [
+		["gun_spine", "chorus.bioplasma", "chorus", "weapon_body_organic_waveh"],
+		["lance_choir", "ithar.pulsar", "glasswrights", "weapon_body_crystal_waveh"],
+		["lance_dark", "deathless.doom", "eclipse", "weapon_body_obsidian_waveh"],
+	]:
+		var cname: String = row[0]
+		var vkey: String = row[1]
+		var fac: String = row[2]
+		var bset: String = row[3]
+		var cue: Dictionary = s.cues[cname]
+		var band := WeaponMix.reference_band(cname, vkey)
+		var shape := WeaponMix.profile(cname, band)
+		var played := s._mixed_layers(cname, cue, vkey, 0.0, fac)
+		var top_g := 0.0
+		for i in range(played.size() - 1):
+			top_g = maxf(top_g, float(played[i]["g"]))
+		var body_g := float(played[-1]["g"])
+		var expected_g := top_g * float(shape.body) * WeaponMix.body_gain_scale(bset, band)
+		_check(played[-1]["st"] in s.clips[bset] and is_equal_approx(body_g, expected_g),
+			"%s:%s applies %s band-%d body parity gain (%.4f vs %.4f)" % [cname, vkey, bset, band, body_g, expected_g])
+
+	# Material-appropriate non-metal hit follow-ups: dedicated hit_debris_settle (never occupying chunk_cool),
+	# kill guard (a non-metal kill never double-triggers debris), and Glasswrights shield_break shimmer.
+	var debris_cue: Dictionary = s.cues.get("hit_debris_settle", {})
+	_check(not debris_cue.is_empty() and str(debris_cue.get("bus", "")) == "impacts",
+		"dedicated hit_debris_settle cue exists on impacts bus")
+	var fired := []
+	var on_started := func(cname: String, opts: Dictionary) -> void:
+		fired.append({"cue": cname, "variant": str(opts.get("variant", ""))})
+	s.cue_started.connect(on_started)
+	for fac in ["glasswrights", "chorus", "eclipse"]:
+		var expected_stem := FactionIds.stem(fac)
+		s.stop_all()
+		s.last.clear()
+		fired.clear()
+		var sched_calls := []
+		var sched := func(at: float, fn: Callable) -> void: sched_calls.append([at, fn])
+		s.armor_glance("gauss", fac, Vector3.ZERO, sched, "meridian", "laser")
+		for item in sched_calls:
+			(item[1] as Callable).call()
+		_check(fired.any(func(e): return e["cue"] == "hit_debris_settle" and e["variant"] == expected_stem)
+			and not fired.any(func(e): return e["cue"] == "patter_hull")
+			and (s.by_cue.get("chunk_cool", []) as Array).is_empty(),
+			"%s armor_glance fires hit_debris_settle without patter_hull or chunk_cool" % fac)
+
+		s.stop_all()
+		s.last.clear()
+		fired.clear()
+		sched_calls.clear()
+		s.impact("shell", fac, Vector3.ZERO, Weight.Severity.HEAVY, sched, "sunward", "hbattery")
+		for item in sched_calls:
+			(item[1] as Callable).call()
+		var debris_voices: Array = s.by_cue.get("hit_debris_settle", [])
+		_check(fired.any(func(e): return e["cue"] == "hit_heavy" and e["variant"] == expected_stem)
+			and fired.any(func(e): return e["cue"] == "hit_debris_settle" and e["variant"] == expected_stem)
+			and not debris_voices.is_empty()
+			and (debris_voices[0]["players"][0] as AudioStreamPlayer3D).bus == &"impacts"
+			and (s.by_cue.get("chunk_cool", []) as Array).is_empty(),
+			"%s heavy impact fires hit_heavy and impacts-bus hit_debris_settle without occupying by_cue[chunk_cool]" % fac)
+
+		# Killing blow on non-metal ship skips hit_debris_settle so death_audio's chunk_cool is the sole debris sound.
+		s.stop_all()
+		s.last.clear()
+		fired.clear()
+		sched_calls.clear()
+		s.impact("shell", fac, Vector3.ZERO, Weight.Severity.KILL, sched, "sunward", "hbattery")
+		for item in sched_calls:
+			(item[1] as Callable).call()
+		s.play("chunk_cool", {"pos": Vector3.ZERO, "variant": fac})
+		var kill_debris_count: int = fired.filter(func(e): return e["cue"] in ["hit_debris_settle", "chunk_cool"]).size()
+		_check(not fired.any(func(e): return e["cue"] == "hit_debris_settle") and kill_debris_count == 1,
+			"%s killing blow skips hit_debris_settle so death plays only one debris sound (%d)" % [fac, kill_debris_count])
+
+	s.stop_all()
+	s.last.clear()
+	fired.clear()
+	var ithar_break_layers := s._layers("shield_break", s.cues["shield_break"], "ithar")
+	_check(ithar_break_layers.any(func(l): return l["st"] in s.clips["shd_break_prismatic"])
+		and ithar_break_layers.any(func(l): return l["st"] in s.clips["imp_glass_armor"] and is_equal_approx(float(l["d"]), Sfx.CRIT_BEAT)),
+		"shield_break:ithar layers shd_break_prismatic with delayed crystalline shimmer at CRIT_BEAT")
+	s.shield(Vector3.ZERO, true, "glasswrights", Weight.fire("lance"))
+	await create_timer(Sfx.CRIT_BEAT + 0.05).timeout
+	_check(fired.any(func(e): return e["cue"] == "shield_break")
+		and not fired.any(func(e): return e["cue"] in ["hit_glass", "patter_shield"]),
+		"glasswrights shield_break plays its layered shimmer without emitting hit_glass or patter_shield")
+	s.cue_started.disconnect(on_started)
+	s.stop_all()
+
+	# Pruned 46 dead clip sets absent from index.json, 7 dynamic sets kept, and 0 unindexed orphan .ogg files.
+	var pruned_keys := [
+		"boomBig", "boomSmall", "debris", "bassDrop", "hullHit", "hullHitBig", "shieldHit", "shieldBig",
+		"launch", "scrape", "uiClick", "uiConfirm", "uiDeny", "uiSelect", "uiPanel", "yourTurn", "reward",
+		"impactChord", "boomCrunch", "cough", "crackGlass", "crackSettle", "deathRun", "engineLoop",
+		"grappleWet", "hitGlass", "hitWet", "hullTick", "ionZap", "lasSear", "patterHull", "patterShield",
+		"plasmaHit", "puff", "railHit", "salvoBoom", "shieldShatter", "shieldShimmer", "torpRocket",
+		"uiRound", "wreckSettle", "wep_ithar_pulsar", "wep_hullbreaker_rockets", "ui_boss_arrival",
+		"dmg_engine_fail", "evt_asteroid_scrape",
+	]
+	for dead_key in pruned_keys:
+		_check(not index.has(dead_key), "pruned dead clip set %s is absent from clips/index.json" % dead_key)
+	for dynamic_key in ["ambient", "evt_pass_by_slug", "acid_sizzle_j1", "shield_sputter_j1",
+			"weapon_body_organic_waveh", "weapon_body_crystal_waveh", "weapon_body_obsidian_waveh"]:
+		_check(index.has(dynamic_key) and not s.clips.get(dynamic_key, []).is_empty(),
+			"dynamic runtime clip set %s stays indexed and loaded" % dynamic_key)
+	for orphan in ["ambient_0.ogg", "ord_board_grapple_0.ogg", "board_grapple_chorus_wavei_t4.ogg"]:
+		_check(not FileAccess.file_exists("res://audio/clips/" + orphan),
+			"orphan clip %s removed from res://audio/clips/" % orphan)
+	var indexed_files := {}
+	for key in index:
+		for fname in index[key]:
+			indexed_files[str(fname)] = true
+	var clips_dir := DirAccess.open("res://audio/clips")
+	var unindexed := []
+	if clips_dir != null:
+		for fname in clips_dir.get_files():
+			if fname.ends_with(".ogg") and not indexed_files.has(fname):
+				unindexed.append(fname)
+	_check(unindexed.is_empty(), "zero unindexed orphan .ogg files remain in res://audio/clips (%s)" % str(unindexed))
 
 
 # Decode through the live looping stream, including the resampler's few frames of latency.
