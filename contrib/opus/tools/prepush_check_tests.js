@@ -13,14 +13,20 @@ const { select, checksForShard, WIDE_READ_CHECKS } = require('../../../tools/ci/
 
 async function runTests() {
   assert.equal(relaunchNode22([], '22.11.0', () => assert.fail('already on 22')), null);
-  assert.equal(relaunchNode22([], '24.0.0', () => false), null);
+  assert.equal(relaunchNode22([], '24.0.0', exe => {
+    assert.equal(exe, path.join(os.homedir(), 'Downloads/voidsworn_test/node/node.exe'));
+    return false;
+  }, undefined, {}), null);
+  const customNode = path.join(os.tmpdir(), 'custom node', 'node.exe');
   assert.equal(relaunchNode22(['--smart'], '24.0.0', () => true, (exe, args, opts) => {
-    assert.equal(exe, 'C:\\Users\\rcbai\\Downloads\\voidsworn_test\\node\\node.exe');
+    assert.equal(exe, customNode);
     assert.deepEqual(args, [require.resolve('./prepush_check'), '--smart']);
-    assert.equal(opts.env.PATH, path.win32.dirname(exe) + ';' + process.env.PATH);
+    assert.equal(opts.env.PATH, path.dirname(exe) + path.delimiter + 'old-path');
+    assert.throws(() => relaunchNode22([], '24.0.0', () => true, () => assert.fail('relaunch loop'), opts.env),
+      /Bundled Node must be version 22/);
     assert.deepEqual(Object.keys(opts.env).filter(k => /^path$/i.test(k)), ['PATH']);
     return { status: 1 };
-  }), 1);
+  }, { VS_NODE22: customNode, Path: 'old-path' }), 1);
   // 1. Legacy full-mode makePlan compatibility (also relied on by select_checks_4083_tests.js).
   function verifyFullPlan(files, shards) {
     const plan = makePlan(files);

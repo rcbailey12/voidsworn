@@ -30,7 +30,7 @@ function Get-ImportSources([string]$Directory) {
     }
 }
 
-function Test-WarmCache([string]$Path) {
+function Test-WarmCache([string]$Path, [string]$Project, [string[]]$Assets) {
     $imported = Join-Path $Path 'imported'
     if (!(Test-Path -LiteralPath (Join-Path $Path 'global_script_class_cache.cfg') -PathType Leaf)) { return $false }
     if (!(Test-Path -LiteralPath $imported -PathType Container)) { return $false }
@@ -42,7 +42,7 @@ function Test-WarmCache([string]$Path) {
         if ([IO.Path]::GetFileName($file) -cmatch '^(.+-[a-f0-9]{32})\.(?!md5$).+$') { $outputs[$Matches[1]] = $true }
     }
     # Godot keys the stamp by res:// path, but source_md5 covers the actual snapshot bytes.
-    $md5 = [Security.Cryptography.MD5]::Create()
+    $md5 = [System.Security.Cryptography.MD5]::Create()
     try {
         foreach ($asset in $assets) {
             $relative = $asset.Substring($project.Length + 1).Replace('\','/')
@@ -54,8 +54,13 @@ function Test-WarmCache([string]$Path) {
                 $missing++
                 continue
             }
-            if ([IO.File]::ReadAllText($stamp) -cnotmatch '(?m)^source_md5="([a-fA-F0-9]{32})"\r?$' -or
-                $Matches[1] -ine (Get-FileHash -LiteralPath $asset -Algorithm MD5).Hash) { $stale++ }
+            if ([IO.File]::ReadAllText($stamp) -cnotmatch '(?m)^source_md5="([a-fA-F0-9]{32})"\r?$') {
+                $stale++
+                continue
+            }
+            $stream = [IO.File]::OpenRead($asset)
+            try { $actual = $md5.ComputeHash($stream) } finally { $stream.Dispose() }
+            if ($Matches[1] -ine [BitConverter]::ToString($actual).Replace('-', '')) { $stale++ }
         }
     } finally { $md5.Dispose() }
     Write-Host "Donor missing=$missing stale=$stale assets=$($assets.Count) $Path"
@@ -107,7 +112,9 @@ function Start-Check([string]$Check, [int]$Index) {
     if (!(Test-Path -LiteralPath (Join-Path $project $Check.Substring(6)) -PathType Leaf)) {
         throw "Missing check $Check"
     }
-    $profileDir = Join-Path $scratch "godot_checks/xdg/$Index"
+    # onboarding_test checks this path relative to OS.get_temp_dir() before touching user://.
+    $tempDir = Join-Path $scratch "godot_checks/xdg/$Index"
+    $profileDir = Join-Path $tempDir "voidsworn-onboarding-$Index/profile"
     [void][IO.Directory]::CreateDirectory($profileDir)
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $GodotExe
@@ -127,7 +134,9 @@ function Start-Check([string]$Check, [int]$Index) {
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    foreach ($name in 'APPDATA','LOCALAPPDATA','XDG_DATA_HOME','TEMP','TMP') {
+    $info.EnvironmentVariables['TEMP'] = $tempDir
+    $info.EnvironmentVariables['TMP'] = $tempDir
+    foreach ($name in 'APPDATA','LOCALAPPDATA','XDG_DATA_HOME') {
         $info.EnvironmentVariables[$name] = $profileDir
     }
     $process = [Diagnostics.Process]::Start($info)
@@ -208,7 +217,7 @@ try {
     foreach ($candidate in $candidates) {
         if (!$candidate -or !(Test-Path -LiteralPath $candidate -PathType Container)) { continue }
         $resolved = (Get-Item -LiteralPath $candidate -Force).FullName
-        if (Test-WarmCache $resolved) {
+        if (Test-WarmCache -Path $resolved -Project $project -Assets $assets) {
             $DonorCache = $resolved
             break
         }
@@ -241,7 +250,7 @@ try {
             }
             $log = $task.Stdout.Result + [Environment]::NewLine + $task.Stderr.Result
             Write-Host $log.Trim()
-            $failure = '(?m)SCRIPT ERROR|Parse Error|^FAIL\b'
+            $failure = '(?m)^\s*FAIL\b|:\s*FAIL\b|SCRIPT ERROR:|Parse Error'
             $hasError = $log -cmatch $failure
             if (!$hasError -and [IO.File]::Exists($task.Log)) {
                 $errors = [IO.File]::ReadAllLines($task.Log) -cmatch $failure

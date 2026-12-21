@@ -18,18 +18,22 @@ const {
 } = require('../../../tools/ci/select_local_checks');
 
 const PRE_PUSH_LINT_REL = 'tools/ci/pre_push_lint.js';
-const NODE22 = 'C:\\Users\\rcbai\\Downloads\\voidsworn_test\\node\\node.exe';
 
-function relaunchNode22(argv, version = process.versions.node, exists = fs.existsSync, spawn = spawnSync) {
-  if (version.split('.')[0] === '22' || !exists(NODE22)) return null;
-  if (process.execPath.toLowerCase() === NODE22.toLowerCase() && process.versions.node.split('.')[0] !== '22') {
+function relaunchNode22(argv, version = process.versions.node, exists = fs.existsSync, spawn = spawnSync,
+  sourceEnv = process.env) {
+  if (version.split('.')[0] === '22') return null;
+  const node22 = sourceEnv.VS_NODE22 ? path.resolve(sourceEnv.VS_NODE22)
+    : path.join(os.homedir(), 'Downloads/voidsworn_test/node/node.exe');
+  if (!exists(node22)) return null;
+  if (sourceEnv.VS_PREPUSH_RELAUNCHED || process.execPath.toLowerCase() === node22.toLowerCase()) {
     throw new Error('Bundled Node must be version 22, found ' + version);
   }
   // Windows can expose Path instead of PATH. Avoid duplicate keys in the child.
-  const env = { ...process.env };
+  const env = { ...sourceEnv, VS_PREPUSH_RELAUNCHED: '1' };
+  const inheritedPath = env.PATH || env.Path || '';
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
-  env.PATH = path.win32.dirname(NODE22) + ';' + process.env.PATH;
-  const result = spawn(NODE22, [__filename, ...argv], { env, stdio: 'inherit', windowsHide: true });
+  env.PATH = [path.dirname(node22), inheritedPath].filter(Boolean).join(path.delimiter);
+  const result = spawn(node22, [__filename, ...argv], { env, stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }

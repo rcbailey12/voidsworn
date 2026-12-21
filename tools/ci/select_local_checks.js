@@ -972,6 +972,8 @@ module.exports = {
   DEFAULT_BUDGET_SEC,
   DEFAULT_JOBS,
   INVARIANT_ANCHORS,
+  parseHeadlessChecks,
+  parseCheckTimes,
   buildIndex,
   extractDiffSignals,
   getGitChanges,

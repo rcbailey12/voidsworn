@@ -383,7 +383,10 @@ const ROW_GROUPS = [
     rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest'] },
   opusGroup('PC Windows fixtures', ['bench3374_restore_3532_tests', 'pc_duet_2178_tests', 'ships_snapshot_3504_tests',
     'issue2320_bats_tests', 'pilot3124_tests', 'runner_stall_tests', 'stop_gpu_job_tests', 'runner_selftest'],
-    ['tools/pc/', 'tools/recipe/']),
+    ['tools/pc/', 'tools/recipe/', 'docs/playbooks/pc.md',
+      'godot/rules/tools/table_layout.js', 'godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json',
+      ...opusFiles(['test_teardown', 'job_bat_lint', 'gpu_test_fixture']),
+      'contrib/opus/pc/2533/capture_pilots.bat', 'contrib/opus/pc/2827/capture_rows.json']),
   // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
   // book needs this row without pulling in the rest of the PC runner fixtures.
   opusGroup('ephemeral cleanup', ['janitor_ephemeral_tests'],
@@ -473,8 +476,8 @@ function selfTest() {
     [['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, ['GPU slots', ship, naming]],
     [['godot/audio/cues.json', 'docs/a.md'], false, [naming, retired]],
     [['contrib/muse/reviews/x/PACK.md'], false, []],
-    [['godot/rules/data/tables.json'], true, [ci, ship, jobs, naming]],
-    [['godot/campaign/data/campaign_tables.json'], true, [naming]],
+    [['godot/rules/data/tables.json'], true, [windows, ci, ship, jobs, naming]],
+    [['godot/campaign/data/campaign_tables.json'], true, [windows, naming]],
     [['godot/portraits/index.json'], true, [naming]],
     [['godot/portraits/nemesis/scars/scars.json'], true, [naming]],
     [['godot/ui/campaign/map_intel.gd'], false, ['GPU slots', naming]],
@@ -485,7 +488,7 @@ function selfTest() {
     [['contrib/opus/tools/runner_stall_tests.js'], false, [windows, ci]],
     [['contrib/opus/tools/memory_lint.js'], false, [ci]],
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
-    [['contrib/opus/tools/test_teardown.js'], false, [pc, 'ephemeral cleanup', 'GPU slots', ci]],
+    [['contrib/opus/tools/test_teardown.js'], false, [pc, windows, 'ephemeral cleanup', 'GPU slots', ci]],
     [['contrib/opus/pc/sky/sky_2662_files.py'], false, [pc]],
     [['contrib/opus/tools/r1_tests.js'], false, [ci, 'R1 browser tests']],
     [['contrib/opus/tools/naming_lint_allow.json'], false, [ci, naming]],
@@ -502,10 +505,11 @@ function selfTest() {
     [['tools/pc/facts.json'], false, [...pcGroups, seat]],
     [['tools/pc/codex_issue.bat'], false, [...pcGroups, seat]],
     [['contrib/opus/tools/board_logs.js'], false, [ci, 'Claude hook tests', seat]],
-    [['HANDOFF.md', 'godot/rules/data/tables.json'], true, [ci, ship, jobs, naming, seat, retired]],
+    [['HANDOFF.md', 'godot/rules/data/tables.json'], true, [windows, ci, ship, jobs, naming, seat, retired]],
+    [['docs/playbooks/pc.md'], false, [windows, seat, retired]],
   ];
   for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
-    '.claude/rules/pc-harness.md', 'docs/plans/pc/guard.md', 'docs/playbooks/pc.md',
+    '.claude/rules/pc-harness.md', 'docs/plans/pc/guard.md',
     '.agents/skills/ship-kit/SKILL.md']) cases.push([[p], false, [seat, retired]]);
   for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/findings/R540.md', 'contrib/opus/loop/2026-12-03T0000Z.md']) {
     cases.push([[p], false, [seat]]);

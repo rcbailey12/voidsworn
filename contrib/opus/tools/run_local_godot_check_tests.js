@@ -74,6 +74,10 @@ using System.Threading;
 public class Engine {
   public static int Main(string[] args) {
     string project = args[2], check = args[4], profile = Environment.GetEnvironmentVariable("APPDATA");
+    string temp = Environment.GetEnvironmentVariable("TEMP");
+    if (Environment.GetEnvironmentVariable("TMP") != temp ||
+        Path.GetDirectoryName(temp) != Path.Combine(Environment.CurrentDirectory, "godot_checks", "xdg") ||
+        profile != Path.Combine(temp, "voidsworn-onboarding-" + Path.GetFileName(temp), "profile")) return 20;
     if (args[0] != "--headless" || args[1] != "--path" || args[3] != "--script" ||
         Array.IndexOf(args, "--import") >= 0 || !profile.Contains("vs_local_check_") ||
         !project.StartsWith(Environment.CurrentDirectory + "\\") ||
@@ -95,6 +99,8 @@ public class Engine {
     if (check.EndsWith("skip.gd")) Console.WriteLine("CI_CHECK_SKIPPED: no fixture");
     if (check.EndsWith("parse.gd")) Console.WriteLine("Parse Error: broken");
     if (check.EndsWith("fail.gd")) Console.Error.WriteLine("FAIL: broken");
+    if (check.EndsWith("indented.gd")) Console.Error.WriteLine("  FAIL: hull is wrong");
+    if (check.EndsWith("summary.gd")) Console.WriteLine("check: FAIL (1)");
     if (check.EndsWith("nonzero.gd")) return 7;
     if (check.EndsWith("slow.gd")) {
       File.WriteAllText(Environment.GetEnvironmentVariable("RECEIPT"), System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
@@ -128,7 +134,10 @@ const project = args[2], check = args[4], profile = process.env.APPDATA;
 const extra = check.endsWith('profile.gd') ? ['--', profile] : check.endsWith('args.gd') ? ['--', 'run', '2'] : [];
 assert.deepEqual(args, ['--headless', '--path', path.join(process.cwd(), 'godot'),
   '--script', check, '--log-file', path.join(profile, 'godot.log'), ...extra]);
-assert(profile.startsWith(path.join(process.cwd(), 'godot_checks/xdg/')));
+const temp = process.env.TEMP;
+assert.equal(process.env.TMP, temp);
+assert.equal(path.dirname(temp), path.join(process.cwd(), 'godot_checks/xdg'));
+assert.equal(profile, path.join(temp, 'voidsworn-onboarding-' + path.basename(temp), 'profile'));
 assert.equal(process.env.LOCALAPPDATA, profile);
 assert.equal(process.env.XDG_DATA_HOME, profile);
 const read = file => fs.readFileSync(path.join(project, file), 'utf8');
@@ -145,6 +154,8 @@ if (check.endsWith('log.gd')) fs.writeFileSync(args[6], 'SCRIPT ERROR: log only'
 if (check.endsWith('skip.gd')) console.log('CI_CHECK_SKIPPED: no fixture');
 if (check.endsWith('parse.gd')) console.log('Parse Error: broken');
 if (check.endsWith('fail.gd')) console.error('FAIL: broken');
+if (check.endsWith('indented.gd')) console.error('  FAIL: hull is wrong');
+if (check.endsWith('summary.gd')) console.log('check: FAIL (1)');
 if (check.endsWith('nonzero.gd')) process.exitCode = 7;
 `);
   for (const file of [copy, fake]) fs.chmodSync(file, 0o755);
@@ -165,7 +176,8 @@ try {
     'headless|test/profile.gd|userdir|-|profile\nheadless|test/args.gd|-|run 2|args\n');
   put(path.join(repo, 'godot/ignored/.gdignore'), '');
   put(path.join(repo, 'godot/ignored/no-remap.png'), 'ignored');
-  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow', 'profile', 'args', 'log', 'skip'])
+  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow', 'profile', 'args', 'log', 'skip',
+    'indented', 'summary'])
     put(path.join(repo, 'godot/test', name + '.gd'), 'archive');
   if (windows) windowsFixtures();
   else unixFixtures();
@@ -190,7 +202,10 @@ try {
   run(worker, 'profile,args', 'PASS', ['-UseManifest']);
   assert.equal(before, git('status', '--porcelain'));
   assert.equal(fs.readFileSync(path.join(cache, 'imported/texture'), 'utf8'), 'warm');
-  run(worker, 'script,parse,fail,nonzero', '4 Godot check');
+  const verdicts = run(worker, 'script,parse,fail,nonzero,indented,summary,good', '6 Godot check');
+  for (const name of ['indented', 'summary']) assert(verdicts.includes('FAIL res://test/' + name + '.gd (exit 0)'));
+  assert.match(verdicts, /pass without script errors/);
+  assert.match(verdicts, /PASS res:\/\/test\/good\.gd/);
   run(worker, 'script', 'SCRIPT ERROR');
   if (windows) {
     assert.match(run(worker, 'slow,second', 'Timeout after', ['-TimeoutSec', '1']), /PASS res:\/\/test\/second/);
