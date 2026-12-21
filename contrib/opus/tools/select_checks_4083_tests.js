@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makePlan: hostedPlan } = require('../../../tools/ci/plan');
-const { checksForShard } = require('../../../tools/ci/select_checks');
+const { checksForShard, select, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
 const { makePlan: localPlan } = require('./prepush_check');
 
 // Refs #4083. Compare both planners to the manifest, independently of filename conventions.
@@ -19,9 +19,22 @@ assert(mainPlan.run_a16 && mainPlan.run_parity && mainPlan.run_rules_safety);
 assert(distributed.length >= 439, 'lost a distributed check');
 assert.equal(manifest.length - distributed.length, 8, 'review separately scheduled steps');
 const full = localPlan(['godot/project.godot']).godot;
-assert.deepEqual(full.map(c => c.script), distributed);
+assert.deepEqual(full.map(c => c.script), manifest.map(row => row[1]).filter(script =>
+  distributed.includes(script) || WIDE_READ_CHECKS.includes(script)));
+assert.equal(full.length, distributed.length + 2);
+for (const script of WIDE_READ_CHECKS) assert.equal(full.find(c => c.script === script).setup, '-');
 assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 30');
 console.log('PASS full main and local coverage: ' + distributed.length + ' distributed, 8 separate workflow steps');
+
+const windowsRows = ['bench3374_restore_3532_tests', 'pc_duet_2178_tests', 'ships_snapshot_3504_tests',
+  'issue2320_bats_tests', 'pilot3124_tests', 'runner_stall_tests', 'stop_gpu_job_tests', 'runner_selftest'];
+for (const row of windowsRows) {
+  assert(select(['godot/fx/fx.gd']).skipRows.includes(row), row);
+  const own = (row === 'runner_selftest' ? 'tools/pc/' : 'contrib/opus/tools/') + row + '.js';
+  for (const input of [own, 'tools/pc/runner.ps1', 'tools/recipe/kit.py']) {
+    assert(!select([input]).skipRows.includes(row), input + ' needs ' + row);
+  }
+}
 
 const dependencies = [
   ['tools/blender/kits/hegemony_station/debris.py', 'assets/ships/test/station_look_3986_check.gd'],
