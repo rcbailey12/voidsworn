@@ -111,23 +111,83 @@ function collectClearLines(lines) {
   return out;
 }
 
+function lineIndent(raw) {
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\t') n += 4;
+    else if (raw[i] === ' ') n += 1;
+    else break;
+  }
+  return n;
+}
+
+// Check if clearLines contains a draining loop over `name` that erases the loop variable
+// (e.g. `for e in _retired.duplicate(): ... _retired.erase(e)`), rather than a single-key erase.
+function hasDrainLoopErase(name, clearLines) {
+  const loopRe = new RegExp('^for\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s+in\\s+' + name + '(?:\\s*\\.\\s*(?:duplicate|keys)\\s*\\(\\s*\\))?\\s*:$');
+  const loops = [];
+  for (const raw of clearLines) {
+    const clean = stripStrings(raw);
+    const trimmed = clean.trim();
+    if (!trimmed) continue;
+    const indent = lineIndent(clean);
+    while (loops.length && loops[loops.length - 1].indent >= indent) loops.pop();
+    const lm = loopRe.exec(trimmed);
+    if (lm) {
+      loops.push({ indent, iterVar: lm[1] });
+      continue;
+    }
+    for (const loop of loops) {
+      if (new RegExp('\\b' + name + '\\s*\\.\\s*erase\\s*\\(\\s*' + loop.iterVar + '\\s*\\)').test(trimmed)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasAnyDrainLoopErase(clearLines) {
+  const loopRe = /^for\s+(\w+)(?:\s*:\s*\w+)?\s+in\s+(\w+)(?:\s*\.\s*(?:duplicate|keys)\s*\(\s*\))?\s*:$/;
+  const loops = [];
+  for (const raw of clearLines) {
+    const clean = stripStrings(raw);
+    const trimmed = clean.trim();
+    if (!trimmed) continue;
+    const indent = lineIndent(clean);
+    while (loops.length && loops[loops.length - 1].indent >= indent) loops.pop();
+    const lm = loopRe.exec(trimmed);
+    if (lm) {
+      loops.push({ indent, iterVar: lm[1], coll: lm[2] });
+      continue;
+    }
+    for (const loop of loops) {
+      if (new RegExp('\\b' + loop.coll + '\\s*\\.\\s*erase\\s*\\(\\s*' + loop.iterVar + '\\s*\\)').test(trimmed)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function varClearedIn(name, clearLines) {
-  const methodClear = new RegExp('\\b' + name + '\\s*\\.\\s*(?:clear|erase|free|queue_free|clear_static)\\s*\\(');
+  const methodClear = new RegExp('\\b' + name + '\\s*\\.\\s*(?:clear|free|queue_free|clear_static)\\s*\\(');
   const resetAssign = new RegExp('(?:^|:\\s*)' + name + '\\s*=(?!=)\\s*(?:null\\b|\\{\\}|\\[\\]|Array\\(\\)|Dictionary\\(\\)|Callable\\(\\)|""|\'\'|Vector\\d+\\.ZERO\\b|false\\b|0\\b)');
-  return clearLines.some(raw => {
+  if (clearLines.some(raw => {
     const line = stripStrings(raw).trim();
     if (!line) return false;
     return methodClear.test(line) || resetAssign.test(line);
-  });
+  })) return true;
+  return hasDrainLoopErase(name, clearLines);
 }
 
 function clearBodyDoesWork(clearLines) {
-  return clearLines.some(raw => {
+  if (clearLines.some(raw => {
     const line = stripStrings(raw).trim();
     if (!line || line === 'pass') return false;
-    return /\.\s*(?:clear|erase|free|queue_free|clear_static|disconnect)\s*\(/.test(line) ||
+    return /\.\s*(?:clear|free|queue_free|clear_static|disconnect)\s*\(/.test(line) ||
       /(?:^|:\s*)\w+\s*=(?!=)\s*(?:null\b|\{\}|\[\]|Array\(\)|Dictionary\(\)|Callable\(\)|""|''|Vector\d+\.ZERO\b|false\b|0\b)/.test(line);
-  });
+  })) return true;
+  return hasAnyDrainLoopErase(clearLines);
 }
 
 function rhsStoresGpu(rhs, localGpuVars) {
@@ -154,6 +214,45 @@ function rhsStoresGpu(rhs, localGpuVars) {
   return false;
 }
 
+function splitInlineStatements(text) {
+  const out = [];
+  let q = null, depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (depth === 0 && c === ';') {
+      const part = text.slice(start, i).trim();
+      if (part) out.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function inlineFuncBody(raw) {
+  const open = raw.indexOf('(');
+  if (open < 0) return '';
+  let q = null, depth = 0, close = -1;
+  for (let i = open; i < raw.length; i++) {
+    const c = raw[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')') {
+      depth--;
+      if (depth === 0) { close = i; break; }
+    }
+  }
+  if (close < 0) return '';
+  const colon = raw.indexOf(':', close + 1);
+  return colon < 0 ? '' : raw.slice(colon + 1).trim();
+}
+
 // Find any RHS assignment/append to a "# not GPU:" static var that stores a GPU-owned resource.
 function findNotGpuGpuWrite(lines, declLineIdx, name, init) {
   if (rhsStoresGpu(init, null)) return { line: declLineIdx + 1, code: init };
@@ -161,9 +260,28 @@ function findNotGpuGpuWrite(lines, declLineIdx, name, init) {
   const appendRe = new RegExp('(?:^|[^.\\w])' + name + '\\s*\\.\\s*(?:append|push_back|push_front|set)\\s*\\((.+)\\)\\s*$');
   const insertRe = new RegExp('(?:^|[^.\\w])' + name + '\\s*\\.\\s*insert\\s*\\([^,]+,\\s*(.+)\\)\\s*$');
   const localGpuVars = new Set();
+  const checkStmt = (stmt, lineNo) => {
+    const trimmed = stmt.trim();
+    if (!trimmed) return null;
+    const varDecl = /^var\s+(\w+)\s*(?::\s*([\w]+(?:\[[\w\s,]*\])?))?\s*(?::?=\s*(.*))?$/.exec(trimmed);
+    if (varDecl) {
+      const [, vName, vType, vInit] = varDecl;
+      const vBase = vType ? vType.replace(/\[.*$/, '') : '';
+      const vInner = vType && vType.includes('[') ? vType.slice(vType.indexOf('[') + 1, -1).split(',').map(t => t.trim()) : [];
+      if ((vType && (GPU_TYPE.test(vBase) || vInner.some(t => GPU_TYPE.test(t)))) || (vInit && rhsStoresGpu(vInit, localGpuVars))) {
+        localGpuVars.add(vName);
+      }
+      return null;
+    }
+    const am = assignRe.exec(trimmed) || appendRe.exec(trimmed) || insertRe.exec(trimmed);
+    if (am && rhsStoresGpu(am[1], localGpuVars)) {
+      return { line: lineNo, code: trimmed };
+    }
+    return null;
+  };
   for (let i = 0; i < lines.length; i++) {
     const raw = stripComment(lines[i]);
-    if (/^(?:static\s+)?func\s+\w+\s*\(/.test(raw)) {
+    if (/^\s*(?:static\s+)?func\s+\w+\s*\(/.test(raw)) {
       localGpuVars.clear();
       // Track typed GPU parameters in this function.
       const paren = /\(([^)]*)\)/.exec(raw);
@@ -173,24 +291,19 @@ function findNotGpuGpuWrite(lines, declLineIdx, name, init) {
           if (pm && GPU_TYPE.test(pm[2])) localGpuVars.add(pm[1]);
         }
       }
-      continue;
-    }
-    if (i === declLineIdx) continue;
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const varDecl = /^var\s+(\w+)\s*(?::\s*([\w]+(?:\[[\w\s,]*\])?))?\s*(?::?=\s*(.*))?$/.exec(trimmed);
-    if (varDecl) {
-      const [, vName, vType, vInit] = varDecl;
-      const vBase = vType ? vType.replace(/\[.*$/, '') : '';
-      const vInner = vType && vType.includes('[') ? vType.slice(vType.indexOf('[') + 1, -1).split(',').map(t => t.trim()) : [];
-      if ((vType && (GPU_TYPE.test(vBase) || vInner.some(t => GPU_TYPE.test(t)))) || (vInit && rhsStoresGpu(vInit, localGpuVars))) {
-        localGpuVars.add(vName);
+      const inline = inlineFuncBody(raw);
+      if (inline) {
+        for (const stmt of splitInlineStatements(inline)) {
+          const hit = checkStmt(stmt, i + 1);
+          if (hit) return hit;
+        }
       }
       continue;
     }
-    const am = assignRe.exec(trimmed) || appendRe.exec(trimmed) || insertRe.exec(trimmed);
-    if (am && rhsStoresGpu(am[1], localGpuVars)) {
-      return { line: i + 1, code: trimmed };
+    if (i === declLineIdx) continue;
+    for (const stmt of splitInlineStatements(raw)) {
+      const hit = checkStmt(stmt, i + 1);
+      if (hit) return hit;
     }
   }
   return null;
@@ -299,6 +412,15 @@ function runSelfTest() {
   expectFail('not GPU storing ArrayMesh.new()',
     'static var _meshes := {} # not GPU: meshes\nfunc put(k):\n\t_meshes[k] = ArrayMesh.new()\n',
     /stores a GPU resource/);
+  expectFail('not GPU with inline single-line func assigning ImageTexture.create_from_image',
+    'static var _c = null # not GPU: lie\nfunc f(img): _c = ImageTexture.create_from_image(img)\n',
+    /stores a GPU resource/);
+  expectFail('not GPU with inline single-line func assigning RenderingServer.texture_2d_create',
+    'static var _c = null # not GPU: lie\nfunc f(img): _c = RenderingServer.texture_2d_create(img)\n',
+    /stores a GPU resource/);
+  expectFail('not GPU with inline single-line func storing typed Texture2D param',
+    'static var _c := {} # not GPU: lie\nfunc f(tex: Texture2D) -> void: _c["k"] = tex\n',
+    /stores a GPU resource/);
 
   // Negative fixtures: fake clear_static() that only mentions the symbol without clearing it (Refs #4225).
   expectFail('clear_static mentions var only in comment',
@@ -313,6 +435,12 @@ function runSelfTest() {
   expectFail('clear_static assigns var to itself (no-op)',
     'static var _tex: Texture2D = null\nstatic func clear_static() -> void:\n\t_tex = _tex\n',
     /not cleared or reset/);
+  expectFail('clear_static single-key erase does not satisfy full reset',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\t_cache.erase("never")\n',
+    /not cleared or reset/);
+  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
+    selfFails.push('self-test "clear_static single-key erase body" should be rejected');
+  }
   if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\tpass']))) {
     selfFails.push('self-test "clear_static pass-only body" should be rejected');
   }
@@ -331,6 +459,8 @@ function runSelfTest() {
     'static var _cache := {}\nstatic var _tex: Texture2D = null\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\t_cache.clear()\n\t_tex = null\n');
   expectPass('clear_static delegating to same-file helper passes',
     'static var _tex: Texture2D = null\nstatic func _drop():\n\t_tex = null\nstatic func clear_static() -> void:\n\t_drop()\n');
+  expectPass('clear_static draining loop over collection duplicate passes',
+    'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func clear_static() -> void:\n\tfor e in _cache.duplicate():\n\t\t_cache.erase(e)\n');
 
   return selfFails;
 }

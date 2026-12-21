@@ -329,9 +329,44 @@ assert.deepEqual(
   scan(file, uberWrap('float z = texture(depth_tex, SCREEN_UV).r; if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else { ALBEDO = vec3(z); }')).map(h => h.shape),
   ['shader branch else (no texture sample)'],
 );
-// Positive uber-shader guards: unconditional sample before branch, all branches sampling, or discard-only guard pass cleanly.
+// Nested untextured else inside a sampling outer arm and textured/procedural ternary must fail.
+assert.deepEqual(
+  scan(file, uberWrap('if (kind >= 0) { if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else { ALBEDO = vec3(1.0); } } else { ALBEDO = texture(atlas, UV * 2.0).rgb; }')).map(h => h.shape),
+  ['shader branch else (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('ALBEDO = (kind == 0) ? texture(atlas, UV).rgb : vec3(1.0);')).map(h => h.shape),
+  ['shader branch ternary (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('vec3 c = kind == 1 ? vec3(0.5) : texture(atlas, UV).rgb; ALBEDO = c;')).map(h => h.shape),
+  ['shader branch ternary (no texture sample)'],
+);
+// Precision-qualified helper sampling atlas works and else-if is not misparsed as a function definition.
+const qualifiedHelper = `const UBER_H := """
+shader_type spatial;
+uniform sampler2D atlas : source_color;
+uniform int kind = 0;
+highp vec3 sample_it(vec2 uv) { return texture(atlas, uv).rgb; }
+void fragment() {
+\tif (kind == 0) { ALBEDO = sample_it(UV); }
+\telse if (kind == 1) { ALBEDO = vec3(1.0); }
+\telse { ALBEDO = sample_it(UV * 0.5); }
+}
+"""
+func make(fx):
+\tvar m := fx.mat(UBER_H)
+\tm.set_shader_parameter("atlas", load("res://fx/atlases/layer_pilots/sunward/color.png"))
+\treturn m
+`;
+assert.deepEqual(scan(file, qualifiedHelper).map(h => h.shape), ['shader branch kind==1 (no texture sample)']);
+// Positive uber-shader guards: unconditional sample before branch, all branches sampling, balanced ternary, or discard-only guard pass cleanly.
 assert.deepEqual(
   scan(file, uberWrap('vec3 base = texture(atlas, UV).rgb; if (kind == 0) { ALBEDO = base; } else { ALBEDO = base * 2.0; }')),
+  [],
+);
+assert.deepEqual(
+  scan(file, uberWrap('ALBEDO = (kind == 0) ? texture(atlas, UV).rgb : texture(atlas, UV * 2.0).rgb;')),
   [],
 );
 assert.deepEqual(

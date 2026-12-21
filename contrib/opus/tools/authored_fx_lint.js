@@ -145,10 +145,13 @@ function parse(file, source) {
   return model;
 }
 
+const GLSL_CONTROL_KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'else', 'return']);
+
 function sampledUniforms(code) {
   const sample = name => new RegExp(`\\b(?:texture\\w*|texelFetch\\w*)\\s*\\(\\s*${name}\\b`);
   const helpers = [];
-  for (const fn of code.matchAll(/\b\w+\s+(\w+)\s*\(([^)]*\bsampler2D\b[^)]*)\)\s*\{/g)) {
+  for (const fn of code.matchAll(/\b(?:(?:lowp|mediump|highp)\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\(([^)]*\bsampler2D\b[^)]*)\)\s*\{/g)) {
+    if (GLSL_CONTROL_KEYWORDS.has(fn[1]) || GLSL_CONTROL_KEYWORDS.has(fn[2])) continue;
     const start = fn.index + fn[0].length;
     let depth = 1, end = start;
     for (; end < code.length && depth; end++) {
@@ -156,9 +159,9 @@ function sampledUniforms(code) {
       if (code[end] === '}') depth--;
     }
     const body = code.slice(start, end);
-    fn[2].split(',').forEach((arg, index) => {
+    fn[3].split(',').forEach((arg, index) => {
       const name = /\bsampler2D\s+(\w+)/.exec(arg)?.[1];
-      if (name && sample(name).test(body)) helpers.push([fn[1], index]);
+      if (name && sample(name).test(body)) helpers.push([fn[2], index]);
     });
   }
   return [...code.matchAll(/\buniform\s+sampler2D\s+(\w+)\b/g)].map(m => m[1]).filter(name =>
@@ -224,23 +227,27 @@ function readBranchBody(text, pos) {
   let depth = 0;
   for (let j = i; j < text.length; j++) {
     if ('([{'.includes(text[j])) depth++;
-    else if (')]}'.includes(text[j])) depth--;
-    else if (depth === 0 && text[j] === ';') return { body: text.slice(i, j + 1), next: j + 1 };
+    else if (')]}'.includes(text[j])) {
+      depth--;
+      if (depth < 0) return null;
+    } else if (depth === 0 && text[j] === ';') return { body: text.slice(i, j + 1), next: j + 1 };
   }
   return null;
 }
 
 function splitSwitchCases(body) {
   const labels = [];
+  const labelRe = /(?:case\s+([^:]+)|default)\s*:/y;
   let depth = 0;
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
     if (c === '{') { depth++; continue; }
     if (c === '}') { depth--; continue; }
-    if (depth !== 0) continue;
-    const rest = body.slice(i);
-    const m = /^(?:case\s+([^:]+)|default)\s*:/.exec(rest);
-    if (m && (i === 0 || !/\w/.test(body[i - 1]))) {
+    if (depth !== 0 || (c !== 'c' && c !== 'd')) continue;
+    if (i > 0 && /\w/.test(body[i - 1])) continue;
+    labelRe.lastIndex = i;
+    const m = labelRe.exec(body);
+    if (m) {
       const label = m[1] ? 'case ' + m[1].trim() : 'default';
       labels.push({ label, start: i, bodyStart: i + m[0].length });
       i += m[0].length - 1;
@@ -258,6 +265,166 @@ function splitSwitchCases(body) {
   return arms;
 }
 
+// Split a GLSL block into ordered top-level segments: plain code vs if-chains vs switch blocks.
+function segmentBlock(body) {
+  const segments = [];
+  const ifRe = /if\s*\(/y;
+  const swRe = /switch\s*\(/y;
+  const elseIfRe = /else\s+if\s*\(/y;
+  const elseRe = /else(?=\s*\{|\s+)/y;
+  let cursor = 0, plainStart = 0;
+  const flushPlain = end => {
+    if (end > plainStart) segments.push({ type: 'plain', text: body.slice(plainStart, end) });
+  };
+  while (cursor < body.length) {
+    const c = body[cursor];
+    if (c === 'i' && (cursor === 0 || !/\w/.test(body[cursor - 1]))) {
+      ifRe.lastIndex = cursor;
+      const ifMatch = ifRe.exec(body);
+      if (ifMatch) {
+        const condOpen = cursor + ifMatch[0].length - 1;
+        const condClose = matchingEnd(body, condOpen, '(', ')');
+        if (condClose < 0) { cursor++; continue; }
+        const firstBody = readBranchBody(body, condClose + 1);
+        if (!firstBody) { cursor++; continue; }
+        flushPlain(cursor);
+        const arms = [{ label: body.slice(condOpen + 1, condClose).replace(/\s+/g, ''), body: firstBody.body }];
+        let pos = firstBody.next;
+        let hasElse = false;
+        while (pos < body.length) {
+          let j = pos;
+          while (j < body.length && /\s/.test(body[j])) j++;
+          if (body[j] !== 'e') break;
+          elseIfRe.lastIndex = j;
+          const elseIf = elseIfRe.exec(body);
+          if (elseIf) {
+            const eOpen = j + elseIf[0].length - 1;
+            const eClose = matchingEnd(body, eOpen, '(', ')');
+            const eBody = eClose >= 0 && readBranchBody(body, eClose + 1);
+            if (!eBody) break;
+            arms.push({ label: body.slice(eOpen + 1, eClose).replace(/\s+/g, ''), body: eBody.body });
+            pos = eBody.next;
+            continue;
+          }
+          elseRe.lastIndex = j;
+          const elseKw = elseRe.exec(body);
+          if (elseKw) {
+            const eBody = readBranchBody(body, j + elseKw[0].length);
+            if (!eBody) break;
+            arms.push({ label: 'else', body: eBody.body });
+            hasElse = true;
+            pos = eBody.next;
+          }
+          break;
+        }
+        segments.push({ type: 'if', arms, hasElse });
+        cursor = pos;
+        plainStart = pos;
+        continue;
+      }
+    } else if (c === 's' && (cursor === 0 || !/\w/.test(body[cursor - 1]))) {
+      swRe.lastIndex = cursor;
+      const swMatch = swRe.exec(body);
+      if (swMatch) {
+        const exprOpen = cursor + swMatch[0].length - 1;
+        const exprClose = matchingEnd(body, exprOpen, '(', ')');
+        if (exprClose < 0) { cursor++; continue; }
+        const swBody = readBranchBody(body, exprClose + 1);
+        if (!swBody) { cursor++; continue; }
+        flushPlain(cursor);
+        segments.push({ type: 'switch', arms: splitSwitchCases(swBody.body) });
+        cursor = swBody.next;
+        plainStart = swBody.next;
+        continue;
+      }
+    } else if (c === '{') {
+      const end = matchingEnd(body, cursor, '{', '}');
+      cursor = end >= 0 ? end + 1 : cursor + 1;
+      continue;
+    }
+    cursor++;
+  }
+  flushPlain(body.length);
+  return segments;
+}
+
+// Find a top-level ternary expression `cond ? thenExpr : elseExpr` inside an expression string.
+function splitTopTernary(expr) {
+  let depth = 0, qPos = -1, nestedQ = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (depth === 0) {
+      if (c === '?') {
+        if (qPos < 0) qPos = i;
+        else nestedQ++;
+      } else if (c === ':' && qPos >= 0) {
+        if (nestedQ > 0) nestedQ--;
+        else return { cond: expr.slice(0, qPos).trim(), thenExpr: expr.slice(qPos + 1, i).trim(), elseExpr: expr.slice(i + 1).trim() };
+      }
+    }
+  }
+  return null;
+}
+
+// Inspect a GLSL expression for balanced vs unbalanced texture sampling across ternaries.
+function ternarySampleStatus(expr, blockSamples) {
+  let trimmed = expr.trim();
+  while (trimmed.startsWith('(') && matchingEnd(trimmed, 0, '(', ')') === trimmed.length - 1) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  const top = splitTopTernary(trimmed);
+  if (top) {
+    const t = ternarySampleStatus(top.thenExpr, blockSamples);
+    const e = ternarySampleStatus(top.elseExpr, blockSamples);
+    const condSamples = blockSamples(top.cond);
+    return {
+      any: condSamples || t.any || e.any,
+      always: condSamples || (t.always && e.always),
+      unbalanced: t.unbalanced || e.unbalanced || (!condSamples && (t.any || e.any) && !(t.always && e.always)),
+    };
+  }
+  if (trimmed.includes('?')) {
+    // Check nested parenthesized subexpressions (e.g. `vec3 c = (cond ? texture(...) : vec3(1.0)) * k;`).
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed[i] !== '(') continue;
+      const close = matchingEnd(trimmed, i, '(', ')');
+      if (close < 0) continue;
+      const inner = trimmed.slice(i + 1, close);
+      if (inner.includes('?')) {
+        const sub = ternarySampleStatus(inner, blockSamples);
+        if (sub.unbalanced) {
+          const outside = trimmed.slice(0, i) + ' ' + trimmed.slice(close + 1);
+          const outsideSamples = blockSamples(outside);
+          return { any: outsideSamples || sub.any, always: outsideSamples || sub.always, unbalanced: !outsideSamples };
+        }
+      }
+      i = close;
+    }
+  }
+  const s = blockSamples(trimmed);
+  return { any: s, always: s, unbalanced: false };
+}
+
+function splitPlainStatements(text) {
+  const stmts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (depth === 0 && c === ';') {
+      const part = text.slice(start, i).trim();
+      if (part) stmts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) stmts.push(tail);
+  return stmts;
+}
+
 // Per-branch check for texture-proven shaders (Refs #4225): a single sampled branch in a
 // multi-branch uber-shader must not waive sibling branches that never sample an authored texture.
 function untexturedBranches(code, allSamplers) {
@@ -270,16 +437,17 @@ function untexturedBranches(code, allSamplers) {
   const directRe = new RegExp(`\\b(?:texture\\w*|texelFetch\\w*)\\s*\\(\\s*(?:${samplers.join('|')})\\b`);
   const paramHelpers = [];
   const globalHelpers = [];
-  for (const fn of code.matchAll(/\b\w+\s+(\w+)\s*\(([^)]*)\)\s*\{/g)) {
-    const fnName = fn[1];
+  for (const fn of code.matchAll(/\b(?:(?:lowp|mediump|highp)\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{/g)) {
+    const retType = fn[1], fnName = fn[2];
+    if (GLSL_CONTROL_KEYWORDS.has(retType) || GLSL_CONTROL_KEYWORDS.has(fnName)) continue;
     if (['fragment', 'vertex', 'light', 'process', 'sky', 'fog'].includes(fnName)) continue;
     const open = fn.index + fn[0].length - 1;
     const close = matchingEnd(code, open, '{', '}');
     if (close < 0) continue;
     const fnBody = code.slice(open + 1, close);
     if (directRe.test(fnBody)) globalHelpers.push(fnName);
-    if (/\bsampler2D\b/.test(fn[2])) {
-      fn[2].split(',').forEach((arg, index) => {
+    if (/\bsampler2D\b/.test(fn[3])) {
+      fn[3].split(',').forEach((arg, index) => {
         const pname = /\bsampler2D\s+(\w+)/.exec(arg)?.[1];
         if (pname && new RegExp(`\\b(?:texture\\w*|texelFetch\\w*)\\s*\\(\\s*${pname}\\b`).test(fnBody)) {
           paramHelpers.push([fnName, index]);
@@ -307,127 +475,104 @@ function untexturedBranches(code, allSamplers) {
   const entryOpen = entryMatch.index + entryMatch[0].length - 1;
   const entryClose = matchingEnd(code, entryOpen, '{', '}');
   if (entryClose < 0) return [];
-  const body = code.slice(entryOpen + 1, entryClose);
-
-  // Split entry body into ordered top-level segments: plain code vs if-chains vs switch blocks.
-  const segments = [];
-  let cursor = 0, plainStart = 0;
-  const flushPlain = end => {
-    if (end > plainStart) segments.push({ type: 'plain', text: body.slice(plainStart, end) });
-  };
-  while (cursor < body.length) {
-    const rest = body.slice(cursor);
-    const prevOk = cursor === 0 || !/\w/.test(body[cursor - 1]);
-    const ifMatch = prevOk && /^if\s*\(/.exec(rest);
-    const swMatch = prevOk && /^switch\s*\(/.exec(rest);
-    if (ifMatch) {
-      const condOpen = cursor + ifMatch[0].length - 1;
-      const condClose = matchingEnd(body, condOpen, '(', ')');
-      if (condClose < 0) { cursor++; continue; }
-      const firstBody = readBranchBody(body, condClose + 1);
-      if (!firstBody) { cursor++; continue; }
-      flushPlain(cursor);
-      const arms = [{ label: body.slice(condOpen + 1, condClose).replace(/\s+/g, ''), body: firstBody.body }];
-      let pos = firstBody.next;
-      let hasElse = false;
-      while (pos < body.length) {
-        let j = pos;
-        while (j < body.length && /\s/.test(body[j])) j++;
-        const elseIf = /^else\s+if\s*\(/.exec(body.slice(j));
-        if (elseIf) {
-          const eOpen = j + elseIf[0].length - 1;
-          const eClose = matchingEnd(body, eOpen, '(', ')');
-          const eBody = eClose >= 0 && readBranchBody(body, eClose + 1);
-          if (!eBody) break;
-          arms.push({ label: body.slice(eOpen + 1, eClose).replace(/\s+/g, ''), body: eBody.body });
-          pos = eBody.next;
-          continue;
-        }
-        const elseKw = /^else(?=\s*\{|\s+)/.exec(body.slice(j));
-        if (elseKw) {
-          const eBody = readBranchBody(body, j + elseKw[0].length);
-          if (!eBody) break;
-          arms.push({ label: 'else', body: eBody.body });
-          hasElse = true;
-          pos = eBody.next;
-        }
-        break;
-      }
-      segments.push({ type: 'if', arms, hasElse });
-      cursor = pos;
-      plainStart = pos;
-      continue;
-    }
-    if (swMatch) {
-      const exprOpen = cursor + swMatch[0].length - 1;
-      const exprClose = matchingEnd(body, exprOpen, '(', ')');
-      if (exprClose < 0) { cursor++; continue; }
-      const swBody = readBranchBody(body, exprClose + 1);
-      if (!swBody) { cursor++; continue; }
-      flushPlain(cursor);
-      segments.push({ type: 'switch', arms: splitSwitchCases(swBody.body) });
-      cursor = swBody.next;
-      plainStart = swBody.next;
-      continue;
-    }
-    // Skip nested braces so only top-level control flow in the entry function is segmented.
-    if (body[cursor] === '{') {
-      const end = matchingEnd(body, cursor, '{', '}');
-      cursor = end >= 0 ? end + 1 : cursor + 1;
-      continue;
-    }
-    cursor++;
-  }
-  flushPlain(body.length);
+  const entryBody = code.slice(entryOpen + 1, entryClose);
 
   const isDiscardOnly = text => {
     const clean = text.replace(/^\s*\{|\}\s*$/g, '').trim();
     return clean === 'discard;' || clean === 'discard; break;';
   };
   const hasReturn = text => /\breturn\b/.test(text);
-  const segmentAlwaysSamples = seg => {
-    if (seg.type === 'plain') return blockSamples(seg.text);
-    if (seg.type === 'if') {
-      return seg.hasElse && seg.arms.length > 0 &&
-        seg.arms.every(a => blockSamples(a.body) || isDiscardOnly(a.body));
-    }
-    if (seg.type === 'switch') {
-      return seg.arms.some(a => a.label.split('/').includes('default')) &&
-        seg.arms.every(a => blockSamples(a.body) || isDiscardOnly(a.body));
+  const plainAlwaysSamples = text => {
+    for (const stmt of splitPlainStatements(text)) {
+      const rhs = stmt.includes('=') && !/^\s*(?:if|while|for)\b/.test(stmt)
+        ? stmt.slice(stmt.indexOf('=') + 1)
+        : stmt;
+      if (ternarySampleStatus(rhs, blockSamples).always) return true;
     }
     return false;
   };
-  const sampledBefore = segments.map((_, idx) =>
-    segments.slice(0, idx).some(segmentAlwaysSamples));
-  const sampledAfter = segments.map((_, idx) =>
-    segments.slice(idx + 1).some(segmentAlwaysSamples));
+  const armAlwaysSamples = (armBody, depth = 0) => {
+    if (isDiscardOnly(armBody)) return true;
+    if (depth > 6) return blockSamples(armBody);
+    return segmentBlock(armBody).some(seg => segmentAlwaysSamples(seg, depth + 1));
+  };
+  const segmentAlwaysSamples = (seg, depth = 0) => {
+    if (seg.type === 'plain') return plainAlwaysSamples(seg.text);
+    if (seg.type === 'if') {
+      return seg.hasElse && seg.arms.length > 0 &&
+        seg.arms.every(a => armAlwaysSamples(a.body, depth));
+    }
+    if (seg.type === 'switch') {
+      return seg.arms.some(a => a.label.split('/').includes('default')) &&
+        seg.arms.every(a => armAlwaysSamples(a.body, depth));
+    }
+    return false;
+  };
 
   const hits = [];
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    if (seg.type === 'plain' || sampledBefore[i]) continue;
-    const anyArmSamples = seg.arms.some(a => blockSamples(a.body));
-    for (const arm of seg.arms) {
-      if (blockSamples(arm.body) || isDiscardOnly(arm.body)) continue;
-      // An early return before any texture sample bypasses any later sample unconditionally.
-      if (hasReturn(arm.body)) {
-        hits.push(arm.label);
+  const analyzeBlock = (blockText, outerBefore, outerAfter, depth = 0) => {
+    if (depth > 6) return;
+    const segments = segmentBlock(blockText);
+    const segAlways = segments.map(s => segmentAlwaysSamples(s));
+    const sampledBefore = segments.map((_, idx) =>
+      outerBefore || segAlways.slice(0, idx).some(Boolean));
+    const sampledAfter = segments.map((_, idx) =>
+      outerAfter || segAlways.slice(idx + 1).some(Boolean));
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (sampledBefore[i]) continue;
+      if (seg.type === 'plain') {
+        if (!sampledAfter[i] && seg.text.includes('?')) {
+          const stmts = splitPlainStatements(seg.text);
+          let localSampledBefore = false;
+          for (let s = 0; s < stmts.length; s++) {
+            const stmt = stmts[s];
+            const rhs = stmt.includes('=') && !/^\s*(?:if|while|for)\b/.test(stmt)
+              ? stmt.slice(stmt.indexOf('=') + 1)
+              : stmt;
+            const st = ternarySampleStatus(rhs, blockSamples);
+            if (!localSampledBefore && st.unbalanced) {
+              const localAfter = stmts.slice(s + 1).some(later => {
+                const lrhs = later.includes('=') ? later.slice(later.indexOf('=') + 1) : later;
+                return ternarySampleStatus(lrhs, blockSamples).always;
+              });
+              if (!localAfter) hits.push('ternary');
+            }
+            if (st.always) localSampledBefore = true;
+          }
+        }
         continue;
       }
-      // In a multi-branch dispatch where a sibling arm samples a texture and no later
-      // unconditional sample covers this arm, this branch draws procedurally without a texture.
-      if (!sampledAfter[i] && anyArmSamples && (seg.type === 'switch' || seg.arms.length > 1)) {
-        hits.push(arm.label);
+      const anyArmSamples = seg.arms.some(a => blockSamples(a.body));
+      for (const arm of seg.arms) {
+        if (isDiscardOnly(arm.body)) continue;
+        if (blockSamples(arm.body)) {
+          // Recurse into sampling arms so a nested untextured else/switch/ternary is never waived.
+          analyzeBlock(arm.body, false, sampledAfter[i], depth + 1);
+          continue;
+        }
+        // An early return before any texture sample bypasses any later sample unconditionally.
+        if (hasReturn(arm.body)) {
+          hits.push(arm.label);
+          continue;
+        }
+        // In a multi-branch dispatch where a sibling arm samples a texture and no later
+        // unconditional sample covers this arm, this branch draws procedurally without a texture.
+        if (!sampledAfter[i] && anyArmSamples && (seg.type === 'switch' || seg.arms.length > 1)) {
+          hits.push(arm.label);
+        }
+      }
+      // Single-arm if (kind == 0) { sample } with no else and no later sample, but later output writes.
+      if (seg.type === 'if' && !seg.hasElse && anyArmSamples && !sampledAfter[i]) {
+        const afterText = segments.slice(i + 1).map(s => s.type === 'plain' ? s.text : '').join('\n');
+        if (/\b(?:ALBEDO|COLOR|EMISSION)\s*=/.test(afterText) && !seg.arms.every(a => isDiscardOnly(a.body))) {
+          hits.push('fallthrough');
+        }
       }
     }
-    // Single-arm if (kind == 0) { sample } with no else and no later sample, but later output writes.
-    if (seg.type === 'if' && !seg.hasElse && anyArmSamples && !sampledAfter[i]) {
-      const afterText = segments.slice(i + 1).map(s => s.type === 'plain' ? s.text : '').join('\n');
-      if (/\b(?:ALBEDO|COLOR|EMISSION)\s*=/.test(afterText) && !seg.arms.every(a => isDiscardOnly(a.body))) {
-        hits.push('fallthrough');
-      }
-    }
-  }
+  };
+  analyzeBlock(entryBody, false, false, 0);
   return hits;
 }
 
