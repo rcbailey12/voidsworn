@@ -88,6 +88,29 @@ const INVARIANT_ANCHORS = [
     checks: ['audio_check', 'wave_hi_mix_check', 'music_check'],
     reason: 'audio cue and music routing invariant',
   },
+  // Issue 4242: the leaf modules split out of battle.gd. No check references them directly and battle.gd, the only
+  // script that preloads them, is a hub past HUB_FANOUT_LIMIT, so without these a leaf-only edit selects nothing.
+  // Each lists the checks that drive that module through its battle.gd facades.
+  {
+    id: 'battle_flight_leaf',
+    files: ['godot/scenes/battle/battle_flight.gd'],
+    checks: ['movement_flight_check', 'movement_stage2_check', 'nose_first_check', 'movement_playback_check',
+      'turn_curve_3066_check'],
+    reason: 'battle flight and glide planning, rest poses and bands',
+  },
+  {
+    id: 'battle_arc_fans_leaf',
+    files: ['godot/scenes/battle/battle_arc_fans.gd'],
+    checks: ['fan_range_test', 'battle_reads_1446_check', 'wave2a_hud_check'],
+    reason: 'battle firing-arc fans and reach-cell outlines',
+  },
+  {
+    id: 'battle_volley_math_leaf',
+    files: ['godot/scenes/battle/battle_volley_math.gd'],
+    checks: ['volley_float_echo_3775_check', 'battle_feedback_1481_check', 'hit_timing_check', 'shield_overlap_check',
+      'miss_on_hit_3111_check', 'fire_ux_4073_check'],
+    reason: 'battle volley arrivals, shield-break picks and summary-float echoes',
+  },
 ];
 
 const STOP_WORDS = new Set([
