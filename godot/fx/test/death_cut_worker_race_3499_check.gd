@@ -282,41 +282,80 @@ func _facade_regex() -> RegEx:
 	return re
 
 
+# Issue 4253 Round 3 review: one line's code with its comment cut off and every character inside a '...' or "..." string
+# (escapes included) masked to "_", so a `#`, `;`, `\` or bracket inside a string never reads as code. The quotes stay.
+func _mask_code(line: String) -> String:
+	var out := ""
+	var quote := ""
+	var k := 0
+	while k < line.length():
+		var c := line[k]
+		if not quote.is_empty():
+			if c == "\\":
+				out += "__" if k + 1 < line.length() else "_"
+				k += 2
+				continue
+			out += c if c == quote else "_"
+			if c == quote:
+				quote = ""
+		elif c == "#":
+			break
+		else:
+			if c == "\"" or c == "'":
+				quote = c
+			out += c
+		k += 1
+	return out
+
+
+# Bracket depth change of masked code (_mask_code).
+func _bracket_delta(code: String) -> int:
+	var d := 0
+	for ch in code:
+		if ch in "([{":
+			d += 1
+		elif ch in ")]}":
+			d -= 1
+	return d
+
+
 # Issue 4253: true when the function whose header is lines[at] is a forwarding facade: past its header (which may wrap),
 # its body is one statement, one call on a preloaded script constant, which may itself wrap across lines (Round 1
-# review). Lines are joined while a ( [ or { is open; a line that starts with all brackets closed begins a new statement.
-# Two statements, a `;`, anything after the call's closing paren, or any other body is real code.
+# review). Lines are joined while a ( [ or { is open or after a trailing `\` (Round 3); any other line begins a new
+# statement. Strings and comments are masked first (_mask_code). Two statements, a `;`, anything after the call's closing
+# paren, or any other body is real code.
 func _is_facade(lines: PackedStringArray, at: int, re_facade: RegEx) -> bool:
 	var depth := 0
 	var i := at
 	while i < lines.size():
-		var head := lines[i].split("#")[0]
-		depth += head.count("(") - head.count(")")
+		var head := _mask_code(lines[i]).strip_edges()
+		depth += _bracket_delta(head)
 		i += 1
-		if depth <= 0:
+		if depth <= 0 and not head.ends_with("\\"):
 			break
 	var statements := PackedStringArray()
 	depth = 0
+	var joined := false   # the line before ended with `\`
 	while i < lines.size():
 		var l := lines[i]
 		if l != "" and not l.begins_with("\t") and not l.begins_with("#"):
 			break
-		var body := l.split("#")[0].strip_edges()
+		var body := _mask_code(l).strip_edges()
 		i += 1
 		if body.is_empty():
 			continue
-		if depth == 0:
+		var cont := body.ends_with("\\")
+		if cont:
+			body = body.left(body.length() - 1).strip_edges()
+		if depth == 0 and not joined:
 			statements.append(body)
 		else:
 			statements[statements.size() - 1] += " " + body
-		for ch in body:
-			if ch in "([{":
-				depth += 1
-			elif ch in ")]}":
-				depth -= 1
-	if depth != 0 or statements.size() != 1:
+		depth += _bracket_delta(body)
+		joined = cont
+	if depth != 0 or joined or statements.size() != 1:
 		return false
-	var stmt := statements[0]
+	var stmt := statements[0].strip_edges()
 	if stmt.contains(";") or re_facade.search(stmt) == null:
 		return false
 	# The call's own ( must close on the statement's last character: `TEARS._a(x) + CAPS._b(y)` is not a facade.
@@ -354,6 +393,13 @@ func _test_facade_detector() -> void:
 		["static func m(a, b) -> int:\n\treturn mini(a, b)", false, "a call on a lowercase name"],
 		["static func n(x) -> void:\n\tTEARS._n(x); CAPS._n(x)", false, "two statements on one line"],
 		["static func o(x) -> void:\n\tTEARS._o(x,", false, "an unclosed call"],
+		# Round 3 review: `\` continuations and brackets, `#` and `;` inside strings.
+		["static func p(x) -> int:\n\treturn \\\n\t\tTEARS._a(x)", true, "a return joined to its call by a backslash"],
+		["static func q(x) -> int:\n\treturn TEARS._a(\n\t\t[x, \")\", \"#\", \";\"])", true, "brackets, # and ; inside strings"],
+		["static func r(x) -> int:\n\treturn TEARS._a('it\\'s (', \"a \\\"q\\\" )\")", true, "escaped quotes inside strings"],
+		["static func s(x) -> void:\n\tTEARS._a(\";\"); CAPS._b(x)", false, "a top-level ; after a string holding one"],
+		["static func t(x) -> int:\n\treturn \\\n\t\tTEARS._a(x)\n\tCAPS._b(x)", false, "a backslash-joined call then a second statement"],
+		["static func u(x) -> void:\n\tTEARS._a(x) \\", false, "a dangling backslash"],
 	]
 	for c: Array in cases:
 		var got := _is_facade(String(c[0]).split("\n"), 0, re)
