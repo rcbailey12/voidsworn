@@ -14,7 +14,9 @@ const BASE_MAX_BYTES := 96 * 1024 * 1024
 const MAX_BYTES := 256 * 1024 * 1024         # one entry (dense 4K hulls such as I15_11 exceed 96 MiB uncompressed)
 const MAX_CACHE_BYTES := 1536 * 1024 * 1024  # the whole folder; the oldest entries go first
 # Both cut routes, the death cutter's preloads and this file. Board debris also chooses its own seeds and paint slots.
-const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://fx/fx_shaders.gd", "res://fx/fx_layers.gd",
+const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://fx/fx_death_cut_types.gd",
+	"res://fx/fx_death_plan_math.gd", "res://fx/fx_death_section.gd", "res://fx/fx_death_peel.gd",   # issue 4249 leaves
+	"res://fx/fx_shaders.gd", "res://fx/fx_layers.gd",
 	"res://fx/fx_pool.gd", "res://fx/fx_hull.gd", "res://render/hull_table.gd", "res://fx/fx_breach.gd",
 	"res://fx/fx_wounds_flag.gd", "res://fx/faction_look.gd", "res://fx/fx_damage_plume.gd", "res://fx/weapon_weight.gd",
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",

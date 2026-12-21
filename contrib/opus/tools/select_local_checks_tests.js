@@ -368,3 +368,35 @@ console.log('PASS direct-test priority, strict budget/max-checks, unregistered *
   }
 }
 console.log('PASS issue 4242: leaf-only edits to battle_flight, battle_arc_fans and battle_volley_math select their neighbour checks');
+
+// 7. Issue 4249: a leaf-only edit to a module split out of fx_death.gd selects the checks that drive it. fx_death.gd (the
+// only script that preloads them) is a hub, so the anchors are the only route; before them each edit selected 0 checks.
+{
+  const LEAVES = {
+    'godot/fx/fx_death_cut_types.gd': ['death_cut_worker_race_3499_check', 'battle_cut_lanes_2336_check',
+      'battle_rebuild_2336_check', 'threaded_placeholder_cut_3250_check'],
+    'godot/fx/fx_death_plan_math.gd': ['death_cut_worker_race_3499_check', 'added_joint_tear_2429_check',
+      'meridian_death_4103_check', 'authored_interiors_check'],
+    'godot/fx/fx_death_section.gd': ['section_fit_3290_check', 'death_interiors_check', 'death_cut_worker_race_3499_check',
+      'threaded_placeholder_cut_3250_check', 'death_authored_check'],
+    'godot/fx/fx_death_peel.gd': ['death_interiors_check', 'death_cut_worker_race_3499_check'],
+  };
+  for (const [file, want] of Object.entries(LEAVES)) {
+    assert(fs.existsSync(path.join(ROOT, file)), `${file} must exist`);
+    // the anchor loop skips an unknown name silently, so every one must be a registered check
+    for (const name of want) assert(sharedIndex.checkByName.has(name), `${name} must be a registered check`);
+    const res = selectLocalChecks({ files: [file], index: sharedIndex });
+    assert(res.selected.length > 0, `${file} alone must select at least one check`);
+    const names = new Set(res.selected.map(x => x.name));
+    for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
+    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:fx_death_'))),
+      `${file} alone selects only its anchored checks`);
+    assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
+    // the same through the CLI's --files path
+    const lines = [];
+    main(['--files', file, '--json'], ROOT, line => lines.push(line));
+    const cli = new Set(JSON.parse(lines.join('\n')).selected.map(x => x.name));
+    for (const name of want) assert(cli.has(name), `--files ${file} must select ${name}`);
+  }
+}
+console.log('PASS issue 4249: leaf-only edits to fx_death_cut_types, fx_death_plan_math, fx_death_section and fx_death_peel select their checks');

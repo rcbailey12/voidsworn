@@ -111,6 +111,36 @@ const INVARIANT_ANCHORS = [
       'miss_on_hit_3111_check', 'fire_ux_4073_check'],
     reason: 'battle volley arrivals, shield-break picks and summary-float echoes',
   },
+  // Issue 4249: the leaf modules split out of fx_death.gd. fx_death.gd, the only script that preloads them, is a hub past
+  // HUB_FANOUT_LIMIT, so without these a leaf-only edit selects nothing. Each lists registered checks that drive that
+  // module, directly or through its fx_death.gd aliases and facades, all inside the default budget.
+  {
+    id: 'fx_death_cut_types_leaf',
+    files: ['godot/fx/fx_death_cut_types.gd'],
+    checks: ['death_cut_worker_race_3499_check', 'battle_cut_lanes_2336_check', 'battle_rebuild_2336_check',
+      'threaded_placeholder_cut_3250_check'],
+    reason: 'death cut CutWork and CutAbort handoff, cap roles',
+  },
+  {
+    id: 'fx_death_plan_math_leaf',
+    files: ['godot/fx/fx_death_plan_math.gd'],
+    checks: ['death_cut_worker_race_3499_check', 'added_joint_tear_2429_check', 'meridian_death_4103_check',
+      'authored_interiors_check'],
+    reason: 'fracture plan point functions (break sides, paths, piece assignment)',
+  },
+  {
+    id: 'fx_death_section_leaf',
+    files: ['godot/fx/fx_death_section.gd'],
+    checks: ['section_fit_3290_check', 'death_interiors_check', 'death_cut_worker_race_3499_check',
+      'threaded_placeholder_cut_3250_check', 'death_authored_check'],
+    reason: 'death section fit, kit and UV charts',
+  },
+  {
+    id: 'fx_death_peel_leaf',
+    files: ['godot/fx/fx_death_peel.gd'],
+    checks: ['death_interiors_check', 'death_cut_worker_race_3499_check'],
+    reason: 'Sunward peel overhangs and interior carve',
+  },
 ];
 
 const STOP_WORDS = new Set([
