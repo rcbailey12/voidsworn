@@ -102,6 +102,25 @@ const openaiKeyBat = read(path.join(here, 'openai_api_key.bat'));
 assert(openaiKeyBat.includes("SetEnvironmentVariable('VOIDSWORN_OPENAI_API_KEY', $key, 'User')"));
 assert(!/setx\s+OPENAI_API_KEY\b/i.test(openaiKeyBat));
 pass('OpenAI arm defaults, isolated key name, lean config and local stand-in config');
+// Issue 4276: OpenCode 1.19.5 has no built-in Claude 5.6 entry. Without reasoning it drops --variant with no error, and
+// without the raised cap it sends max_tokens 32000 whatever the output limit says.
+const claudeModels = JSON.parse(read(path.join(here, 'work/opencode.json'))).provider.anthropic.models;
+for (const arm of ['opus', 'sonnet']) {
+  const id = 'claude-' + arm + '-5-6', model = claudeModels[id];
+  assert(workBat.includes('if /i "%ARM%"=="' + arm + '" set "MODEL=anthropic/' + id + '"'));
+  assert(workBat.includes('if /i "%ARM%"=="' + arm + '" set "EFFORT_LEVELS=' + Object.keys(model.variants).join(' ') + '"'));
+  assert.equal(model.reasoning, true);
+  assert.equal(model.limit.output, 128000);
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    assert.equal(model.variants[effort].effort, effort);
+    assert.equal(model.variants[effort].thinking.type, 'adaptive');
+  }
+}
+assert.deepEqual(lean.provider.anthropic.models, claudeModels);
+assert.deepEqual(mock.provider.anthropic.models, claudeModels);
+assert(workBat.includes('for %%A in (opus sonnet) do if /i "%ARM%"=="%%A" set "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX=128000"'));
+assert(workBat.includes('"%OC%" run --auto --format json -m %MODEL% %VARIANT% --dir'), 'the agent launch passes the effort');
+pass('Claude 5.6 arms: explicit reasoning, five efforts and 128000 output in all three configs');
 const checkoutCode = shared.slice(shared.indexOf("elseif ($mode -eq 'checkout')"), shared.indexOf("elseif ($mode -eq 'base')"));
 assert(checkoutCode && !/['"](?:reset|clean|--force)['"]/.test(checkoutCode), 'checkout reuse must never discard working tree bytes');
 function testTableLayout() {
@@ -1034,12 +1053,14 @@ try {
     pass('OpenAI ' + fault + ' accounting: guarded partial push retains agent changes, never checked, next paid start refused');
   });
 }
-function assertOpenAIEffort(r, model, effort) {
+function assertEffort(r, model, effort) {
   assert.equal(r.state.model, model);
   assert.equal(r.state.effort, effort);
   assert(r.result.includes('effort: ' + effort), r.result);
   assert.equal(read(path.join(r.out, 'model.txt')).trim(), model + ' --variant ' + effort);
-  for (const trace of [r.env.PC_TEST_TRACE, r.env.PC_TEST_TRACE + '.agent']) {
+  // Fixture mode starts the stand-in agent without arguments on every arm but openai, so only the probe shows them there.
+  const traces = [r.env.PC_TEST_TRACE, ...(model.startsWith('openai/') ? [r.env.PC_TEST_TRACE + '.agent'] : [])];
+  for (const trace of traces) {
     const args = JSON.parse(read(trace));
     assert.deepEqual(args.slice(args.indexOf('-m'), args.indexOf('-m') + 2), ['-m', model]);
     assert.deepEqual(args.slice(args.indexOf('--variant'), args.indexOf('--variant') + 2), ['--variant', effort]);
@@ -1048,9 +1069,9 @@ function assertOpenAIEffort(r, model, effort) {
 async function testOpenAIModels() {
   const openaiOverride = await job('openai', 'override', { WORK_MODEL: openaiReview, WORK_EFFORT: 'MeDiUm' });
   assert.equal(openaiOverride.code, 0, openaiOverride.text + openaiOverride.result);
-  assertOpenAIEffort(openaiOverride, openaiReview, 'medium');
+  assertEffort(openaiOverride, openaiReview, 'medium');
   assert(openaiOverride.result.includes('differs from the arm default ' + openaiDefault));
-  const wrongProvider = await job('openai', 'provider', { WORK_MODEL: 'anthropic/claude-opus-5-5' });
+  const wrongProvider = await job('openai', 'provider', { WORK_MODEL: 'anthropic/claude-opus-5-6' });
   assert.equal(wrongProvider.code, 0, wrongProvider.text + wrongProvider.result);
   assert.equal(wrongProvider.state.model, openaiDefault);
   const unpriced = await job('openai', 'unpriced', { WORK_MODEL: 'openai/unpriced' });
@@ -2330,7 +2351,8 @@ async function testWorkhorseSlots() {
 }
 async function testResumeAndFailures() {
   await parallel(arms, async arm => {
-    const r = await job(arm, 'resume', arm === 'sonnet' ? { WORK_EFFORT: 'medium' } : {});
+    const effort = { sonnet: 'XHigh', opus: 'bogus', deepseek: 'medium' }[arm];
+    const r = await job(arm, 'resume', effort ? { WORK_EFFORT: effort } : {});
     assert.equal(r.code, 0, r.text + '\n' + r.result);
     assert(fs.existsSync(path.join(r.repo, 'agent_started.txt')), r.result);
     assert(read(path.join(r.out, arm === 'codex' ? 'CODEX_TASK.md' : 'WORK_TASK.md')).includes('Resumed by merging'));
@@ -2343,7 +2365,7 @@ async function testResumeAndFailures() {
     assert.equal(read(path.join(r.state.scratch.path, 'agent-scratch.txt')), 'owned by the fixture');
     const expectModel = {
       codex: 'gpt-6.3-astra', kimicode: 'kimi-code/kimi-for-coding', kimi: 'moonshotai/kimi-k3.1-pro',
-      opus: 'anthropic/claude-opus-5-5', sonnet: 'anthropic/claude-sonnet-5-5',
+      opus: 'anthropic/claude-opus-5-6', sonnet: 'anthropic/claude-sonnet-5-6',
       openai: openaiDefault, deepseek: 'deepseek/deepseek-flash'
     }[arm];
     assert(r.result.includes('model: ' + expectModel), r.result);
@@ -2352,18 +2374,28 @@ async function testResumeAndFailures() {
     assert(!r.result.includes('differs from the arm default'), r.result);
     assert(!JSON.parse(read(r.env.PC_TEST_GH_DB)).running, 'finished run releases its claim');
     if (arm === 'openai') {
-      assertOpenAIEffort(r, openaiDefault, 'high');
+      assertEffort(r, openaiDefault, 'high');
       assert(r.result.includes('dry run, no spend recorded'), r.result);
       assert(read(path.join(r.out, 'stats.txt')).includes('OpenAI estimate USD:'));
       assert(!fs.existsSync(path.join(r.env.WORK_ROOT, 'openai_spend.txt')));
       pass('OpenAI default model and high effort reach probe and agent and are stamped');
     }
     if (arm === 'sonnet') {
+      assertEffort(r, expectModel, 'xhigh');
+      assert(!r.text.includes('WORK_EFFORT ignored'), r.text);
+      pass('Sonnet WORK_EFFORT reaches the probe and is stamped');
+    }
+    if (arm === 'opus') {
+      assertEffort(r, expectModel, 'high');
+      assert(r.text.includes('WORK_EFFORT ignored: use one of low medium high xhigh max'), r.text);
+      pass('Opus falls back to high when WORK_EFFORT names no level');
+    }
+    if (arm === 'deepseek') {
       assert(r.text.includes('WORK_EFFORT ignored'), r.text);
       assert(!probe.includes('--variant'));
       assert.equal(r.state.effort, undefined);
       assert(!r.result.includes('effort:'));
-      pass('Sonnet ignores a leftover WORK_EFFORT setting');
+      pass('DeepSeek ignores a leftover WORK_EFFORT setting');
     }
     pass(arm + ': claim before probe and agent, only current brief, partial resumed, model stamped, Python bytecode disabled in probe and agent, claim released, no publish');
     const why = arm === 'kimicode' ? 'provider managed:kimi-code has no credential configured (expired login)' : arm === 'codex' ? 'quota exhausted' : 'credit balance is too low';
@@ -2386,6 +2418,28 @@ async function testResumeAndFailures() {
   assert.equal(rerun.code,0); assert.equal(kept.length,1);
   assert(fs.existsSync(path.join(path.dirname(rerun.repo),kept[0],'agent_started.txt')));
   pass('Codex restart keeps the earlier checkout and its untracked work');
+}
+function testBoundedGitSpool() {
+  const temp = path.join(root, 'git-spool'); fs.mkdirSync(temp);
+  const slow = path.join(temp, 'slow-git.bat');
+  write(slow, '@echo before the stop\r\n@ping.exe -n 30 127.0.0.1 >nul\r\n');
+  const probe = path.join(temp, 'probe.ps1');
+  write(probe, `$ErrorActionPreference = 'Stop'
+. '${path.join(here, 'runner_common.ps1')}' cleanup-library
+function Show($name, $r) { Write-Output "$name code=$($r.Code) lines=$($r.Lines -join '|')" }
+Show 'clean' (Invoke-BoundedMirrorGit @('--version') 30 'spool fixture' -NativeGit)
+Show 'failed' (Invoke-BoundedMirrorGit @('no-such-command') 30 'spool fixture' -NativeGit)
+$env:PC_TEST_GIT = '${slow}'
+Show 'stopped' (Invoke-BoundedMirrorGit @('fetch') 2 'spool fixture')
+`);
+  const r = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', probe], { ...defaults, TEMP: temp, TMP: temp });
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /clean code=0 lines=git version /);
+  assert.match(r.text, /failed code=1 lines=.*no-such-command/);
+  assert.match(r.text, /spool fixture kill verified/);
+  assert.match(r.text, /stopped code=124 lines=before the stop/);
+  assert.deepEqual(fs.readdirSync(temp).filter(name => name.startsWith('mirror-git-')), []);
+  pass('bounded Git returns its output and leaves no spool files after success, failure or a stop');
 }
 async function testGitRetries() {
   await parallel(['fetch-two', 'clone-two', 'clone-dead'], async fault => {
@@ -3385,6 +3439,7 @@ try {
   const queueTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_queue_recovery_selftest.ps1')]);
   assert.equal(queueTest.code, 0, queueTest.text);
   console.log(queueTest.text.trim());
+  testBoundedGitSpool();
   testStopRun();
   if (process.argv.includes('--issue-2721')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }

@@ -26,15 +26,15 @@ PC_REPORTS_1214.md. Each issue body, and each PR's newest Board comment, win ove
 - **Neon looks**: every new visual relay gets a Neon look before Ryan, in its own independent Neon thread, never in the
   Board thread. When the Board's own work is what is judged, another model family gives the second opinion (R501).
 - **Code review (true cross-family, Ryan Dec 14 01:58Z)**: review must come from a different model family than the PR
-  author. Neon Board reviews Opus and Codex PRs directly; only Neon-authored PRs need an Opus or Codex reviewer. Artoo
-  comments are technical evidence to verify and act on.
-- **Primary workers (Ryan Dec 14 02:22Z)**: Opus 5.5 (`claudeAgent`/`claude-opus-5-5`) and Codex (`codex`/`gpt-6.3-astra`),
+  author. How many reviews a PR needs is RULEBOOK 2.10: two blind `CODE PASS` verdicts from distinct non-author models.
+  The Neon Board may give one of them on Opus and Codex PRs. Artoo comments are technical evidence to verify and act on.
+- **Primary workers (Ryan Dec 14 02:22Z)**: Opus 5.6 (`claudeAgent`/`claude-opus-5-6`) and Codex (`codex`/`gpt-6.3-astra`),
   routed by task fit.
 
 ## Merges and publishes (Ryan Dec 14 01:14Z + 01:58Z updates)
-- **Merge** only when a cross-family code review says MERGE on that exact head, the newest "All checks" on that head is
-  `success`, and Artoo has no open request for changes. Visual work also needs Ryan's OK on the pictures (R547), recorded
-  in the issue body and as a `#3245` comment (`Ryan R547 OK <40-char-pin> <ship_or_faction_ids>`). Trivial `main`-merge
+- **Merge** only when RULEBOOK 2.10 is met on that exact head (two blind `CODE PASS` verdicts from distinct non-author
+  models), the newest "All checks" on that head is `success`, and Artoo has no open request for changes. Visual work also
+  needs Ryan's OK on the pictures (R547), recorded in the issue body and as a `#3245` comment (`Ryan R547 OK <40-char-pin> <ship_or_faction_ids>`). Trivial `main`-merge
   Tier 3 UI deltas on already-OK'd screens skip redundant GPU re-captures. `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/merge -f merge_method=squash -f sha=<head>`.
   Close finished scope in the same step. PR heads behind main fail "Take main first": merge main in first.
 - **Publish** a faction's ships only through `publish_ship.bat` / `tools/pc/publish_colab.py`, only when
