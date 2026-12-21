@@ -15,6 +15,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
+const Parked := preload("res://render/parked.gd")   # issue 4274: left for good, not just paused by an F9 note
 const RENDER_LOOK := preload("res://render/look.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -3831,7 +3832,7 @@ func _prep_frame() -> void:
 # issue 1519: a left battle stays in the tree, switched off (PROCESS_MODE_DISABLED), while main.gd frees it in slices
 # behind the title. Its awaits still wake there, so the load's warm-up stops at its next step instead of building on.
 func _parked() -> bool:
-	return closed or not is_inside_tree() or not can_process()
+	return closed or Parked.is_parked(self)
 
 
 func prepare_battle_hulls(off_cover := false) -> bool:

@@ -6,6 +6,7 @@ const FX_HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")   # issue 1434: retire_build collects a terrain load left running
 const SKEEP := preload("res://render/shader_keep.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
+const Parked := preload("res://render/parked.gd")   # issue 4274: left for good, not just paused by an F9 note
 # The hex board at the game's scale: pointy-top hexes of corner radius 10 (HEX_S), laid out as scene3d.js hexWorld does,
 # with the world's z mirrored for Godot. One MultiMesh for the hex fills and one for the outlines (two draws for the
 # whole board); overlays (move range, targets, hover, zones) only change instance colours.
@@ -2269,7 +2270,7 @@ func _planet() -> void:
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
 # behind the title; its awaits still wake there, so a build or wait under way stops as it would out of the tree
 func _parked() -> bool:
-	return not is_inside_tree() or not can_process()
+	return Parked.is_parked(self)
 
 
 # Issue 1765: the battle's loading cover waits for the board planet's maps. The maps start loading when the board is
