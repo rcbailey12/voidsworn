@@ -9,6 +9,9 @@ const BODY_SET := "boom_small_metal"
 # game id up through FactionIds.stem().
 const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapon_body_crystal_waveh",
 	"deathless": "weapon_body_obsidian_waveh"}
+# Wave 4A (#4260, #3549): per-band RMS parity trim (dB) at runtime BODY_RATE (0.50) and BODY_TIME/BODY_FADE
+# envelope so non-metal weapon bodies match boom_small_metal within +/-1.0 dB across all 6 weight bands.
+const BODY_GAIN_DB := {"weapon_body_organic_waveh": [-12.8, -5.8, -3.6, -1.7, 0.3, 0.8], "weapon_body_crystal_waveh": [-14.3, -5.2, -1.9, 0.4, 2.5, 3.0], "weapon_body_obsidian_waveh": [-6.9, -2.7, 0.7, 3.1, 5.2, 5.6]}
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
 	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50
@@ -31,7 +34,7 @@ static func group(cue: String) -> String:
 		return "block"
 	if cue == "shield_break":
 		return "break"
-	if cue in ["salvo_tail", "hit_thorn_crumble"] or cue.begins_with("patter_"):
+	if cue in ["salvo_tail", "hit_thorn_crumble", "hit_debris_settle"] or cue.begins_with("patter_"):
 		return "follow"
 	if cue == "hit" or cue.begins_with("hit_"):
 		return "hit"
@@ -72,6 +75,13 @@ static func body_set(cue: String, variant: String, faction: String) -> String:
 	elif kind in ["hit", "block", "break"] and variant != "" and not variant.contains("."):
 		faction = variant
 	return BODY_BY_FACTION.get(FactionIds.stem(faction), BODY_SET)
+
+
+static func body_gain_scale(bset: String, band: int = 2) -> float:
+	var row = BODY_GAIN_DB.get(bset)
+	if row is Array and band >= 0 and band < (row as Array).size():
+		return db_to_linear(float(row[band]))
+	return 1.0
 
 
 static func body_sets(cue: String, variant: String) -> Array:

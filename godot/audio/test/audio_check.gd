@@ -27,7 +27,7 @@ const CUE_FAMILIES := {
 	"lances": ["lance", "lance_ion", "lance_dark", "lance_choir"],
 	"torpedoes": ["torp", "torp_rocket", "torp_sac", "torp_star", "torp_heavy"],
 	"charges": ["lance_charge", "torp_charge", "gauss_charge"],
-	"hits": ["hit", "hit_heavy", "hit_glance", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid", "hit_thorn_crumble"],
+	"hits": ["hit", "hit_heavy", "hit_glance", "hit_las", "hit_plasma", "hit_rail", "hit_wet", "hit_glass", "hit_ion", "hit_obsidian", "hit_acid", "hit_thorn_crumble", "hit_debris_settle"],
 	"shields": ["shield", "shield_break", "shield_sputter", "shd_raise"],
 	"patterns": ["patter_hull", "patter_shield"],
 	"explosions": ["pop", "boom_s", "boom_m", "boom_l"],
