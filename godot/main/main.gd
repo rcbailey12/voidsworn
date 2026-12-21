@@ -20,6 +20,7 @@ const Title := preload("res://main/title.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
 const PlayerSettings := preload("res://main/player_settings.gd")
+const LOOK := preload("res://render/look.gd")   # the Graphics choice's MSAA
 const LoadClock := preload("res://main/load_clock.gd")   # issue 3010: click to first order, off unless VS_LOAD_CLOCK is set
 const SETTINGS_PATH := PlayerSettings.PATH
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
@@ -699,10 +700,8 @@ func _apply_settings() -> void:
 	elif capture and args.has("window") and DisplayServer.get_name() != "headless":
 		# --window WxH: an exact window for capture jobs (the project starts maximised, and Godot's --windowed does not undo that)
 		_capture_window.call_deferred(str(args["window"]))
-	if not bot_mode and not capture and not player_path_window and DisplayServer.get_name() != "headless":
-		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if settings["fullscreen"] else DisplayServer.WINDOW_MODE_MAXIMIZED
-		if DisplayServer.window_get_mode() != want:
-			DisplayServer.window_set_mode(want)
+	if not bot_mode and not capture and not player_path_window and _has_window():
+		_apply_window_mode(bool(settings["fullscreen"]))
 	if player_launch():
 		_apply_display()
 	if battle != null and is_instance_valid(battle):
@@ -714,6 +713,28 @@ func _apply_settings() -> void:
 		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	_settings_to_ui_sound()
+
+
+# Issue 4282: every saved option runs _apply_settings, and with Full screen off each one maximised a window the player had
+# sized by hand. The window takes the Full screen choice at launch and when that choice changes, and is left alone after.
+var _window_choice: Variant = null   # the Full screen choice the window last took; null until launch
+
+
+func _apply_window_mode(fullscreen: bool) -> void:
+	if _window_choice == fullscreen:
+		return
+	_window_choice = fullscreen
+	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_MAXIMIZED
+	if DisplayServer.window_get_mode() != want:
+		_set_window_mode(want)
+
+
+func _has_window() -> bool:
+	return DisplayServer.get_name() != "headless"
+
+
+func _set_window_mode(mode: DisplayServer.WindowMode) -> void:
+	DisplayServer.window_set_mode(mode)
 
 
 # Issue 1437 (item 8): Render scale, Frame cap and V-Sync, in Display. The defaults are today's game (full scale, no cap,
@@ -835,9 +856,11 @@ func show_title(music_after_draw := false, from_game := false) -> void:
 				_host_unavailable = not (_host_script is Script and _host_script.can_instantiate())
 	_clear()
 	# C32: set the title's AA before its first draw. The deferred backdrop must not rebuild live render buffers.
+	# Issue 4282: it takes the Graphics choice's MSAA, so the fleet behind the menu has clean hull edges.
 	var vp := get_viewport()
-	if vp.msaa_3d != Viewport.MSAA_DISABLED:
-		vp.msaa_3d = Viewport.MSAA_DISABLED
+	var msaa := LOOK.msaa_for_quality(str(settings.get("quality", "max")))
+	if vp.msaa_3d != msaa:
+		vp.msaa_3d = msaa
 	if vp.use_taa:
 		vp.use_taa = false
 	if music != null:

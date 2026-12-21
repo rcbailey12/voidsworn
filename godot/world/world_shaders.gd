@@ -298,7 +298,10 @@ void fragment() {
 	vec3 Vd = normalize(H - CAMERA_POSITION_WORLD);
 	vec3 fdir = Vd - N * dot(Vd, N);
 	fdir = length(fdir) > 1e-4 ? normalize(fdir) : vec3(0.0, 0.0, 1.0);
-	vec3 A = normalize(cross(N, Vd));
+	// issue 4282: looking straight down the disc's axis has no long axis (a zero cross product, NaN into the glow), so the
+	// disc's own x axis stands in: it always lies in the disc's plane
+	vec3 A = cross(N, Vd);
+	A = length(A) > 1e-4 ? normalize(A) : normalize(disc_basis[0]);
 	vec2 hv = (VIEW_MATRIX * vec4(H, 1.0)).xy;
 	vec2 up2 = normalize((VIEW_MATRIX * vec4(H + fdir * disc_r_mid, 1.0)).xy - hv + vec2(0.0, 1e-5));
 	vec2 ax2 = normalize((VIEW_MATRIX * vec4(H + A * disc_r_mid, 1.0)).xy - hv + vec2(1e-5, 0.0));
@@ -363,7 +366,8 @@ vec3 bump_normal(vec3 n, vec3 pos, float h, float k) {
 	vec3 r1 = cross(dpdy, n); vec3 r2 = cross(n, dpdx);
 	float det = dot(dpdx, r1);
 	vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-	return normalize(abs(det) * n - grad * k);
+	vec3 v = abs(det) * n - grad * k;
+	return dot(v, v) > 1e-20 ? normalize(v) : n;   // an edge-on face (det 0) keeps its normal, never NaN into the glow (issue 4282)
 }
 void fragment() {
 	vec3 p = vL * 1.3 + seed;
