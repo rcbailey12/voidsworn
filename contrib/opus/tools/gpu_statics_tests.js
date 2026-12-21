@@ -86,31 +86,6 @@ function parseStaticFuncs(lines) {
   return funcs;
 }
 
-// Collect lines from clear_static() and any same-script static helpers it calls (BFS, bounded depth).
-function collectClearLines(lines) {
-  const funcs = parseStaticFuncs(lines);
-  if (!funcs.has('clear_static')) return null;
-  const out = [];
-  const visited = new Set(['clear_static']);
-  const queue = [['clear_static', 0]];
-  while (queue.length) {
-    const [fnName, depth] = queue.shift();
-    const body = funcs.get(fnName);
-    for (const l of body) {
-      out.push(l);
-      if (depth >= 3) continue;
-      const clean = stripStrings(l);
-      for (const m of clean.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
-        if (funcs.has(m[1]) && !visited.has(m[1])) {
-          visited.add(m[1]);
-          queue.push([m[1], depth + 1]);
-        }
-      }
-    }
-  }
-  return out;
-}
-
 function lineIndent(raw) {
   let n = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -121,73 +96,148 @@ function lineIndent(raw) {
   return n;
 }
 
-// Check if clearLines contains a draining loop over `name` that erases the loop variable
-// (e.g. `for e in _retired.duplicate(): ... _retired.erase(e)`), rather than a single-key erase.
-function hasDrainLoopErase(name, clearLines) {
-  const loopRe = new RegExp('^for\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s+in\\s+' + name + '(?:\\s*\\.\\s*(?:duplicate|keys)\\s*\\(\\s*\\))?\\s*:$');
-  const loops = [];
-  for (const raw of clearLines) {
-    const clean = stripStrings(raw);
-    const trimmed = clean.trim();
-    if (!trimmed) continue;
-    const indent = lineIndent(clean);
-    while (loops.length && loops[loops.length - 1].indent >= indent) loops.pop();
-    const lm = loopRe.exec(trimmed);
-    if (lm) {
-      loops.push({ indent, iterVar: lm[1] });
-      continue;
+// Find helpers called inside a `while true:` loop whose exit break is guarded by a zero/empty check
+// (e.g. drain_retired() -> reap_retired() and drain_build() -> reap_build()).
+function drainWhileCalls(body, funcs) {
+  const called = new Set();
+  for (let i = 0; i < body.length; i++) {
+    const clean = stripStrings(body[i]);
+    if (clean.trim() !== 'while true:') continue;
+    const whileIndent = lineIndent(clean);
+    const block = [];
+    for (let j = i + 1; j < body.length; j++) {
+      const c = stripStrings(body[j]);
+      if (!c.trim()) continue;
+      if (lineIndent(c) <= whileIndent) break;
+      block.push({ indent: lineIndent(c), text: c.trim() });
     }
-    for (const loop of loops) {
-      if (new RegExp('\\b' + name + '\\s*\\.\\s*erase\\s*\\(\\s*' + loop.iterVar + '\\s*\\)').test(trimmed)) {
-        return true;
+    const hasEmptyBreak = block.some((row, idx) => {
+      if (!/\bbreak\b/.test(row.text)) return false;
+      if (/^if\b.*(?:==\s*0\b|\.is_empty\(\)).*:\s*break\b/.test(row.text)) return true;
+      for (let k = idx - 1; k >= 0; k--) {
+        if (block[k].indent < row.indent) {
+          return /^if\b.*(?:==\s*0\b|\.is_empty\(\))\s*:$/.test(block[k].text);
+        }
       }
+      return false;
+    });
+    if (!hasEmptyBreak) continue;
+    for (const row of block) {
+      for (const m of row.text.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
+        if (funcs.has(m[1])) called.add(m[1]);
+      }
+    }
+  }
+  return called;
+}
+
+// Collect lines from clear_static() and any same-script static helpers it calls (BFS, bounded depth).
+function collectClearInfo(lines) {
+  const funcs = parseStaticFuncs(lines);
+  if (!funcs.has('clear_static')) return null;
+  const allLines = [];
+  const groups = [];
+  const visited = new Set(['clear_static']);
+  const queue = [['clear_static', 0, false]];
+  while (queue.length) {
+    const [fnName, depth, inDrainWhile] = queue.shift();
+    const body = funcs.get(fnName);
+    groups.push({ lines: body, inDrainWhile });
+    const whileHelpers = drainWhileCalls(body, funcs);
+    for (const l of body) {
+      allLines.push(l);
+      if (depth >= 3) continue;
+      const clean = stripStrings(l);
+      for (const m of clean.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
+        if (funcs.has(m[1]) && !visited.has(m[1])) {
+          visited.add(m[1]);
+          queue.push([m[1], depth + 1, inDrainWhile || whileHelpers.has(m[1])]);
+        }
+      }
+    }
+  }
+  return { lines: allLines, groups };
+}
+
+function isDirectEraseStmt(stmt, coll, iterVar) {
+  const trimmed = stmt.trim();
+  if (/^(?:if|elif|else|match|while|for)\b/.test(trimmed)) return false;
+  return new RegExp('^' + coll + '\\s*\\.\\s*erase\\s*\\(\\s*' + iterVar + '\\s*\\)$').test(trimmed);
+}
+
+// Recognize complete draining loops over `targetName` (or any collection when targetName is null):
+// - Must iterate `.keys()` or `.duplicate()` (never bare mutating `for e in coll:`).
+// - Supports both inline (`for k in c.keys(): c.erase(k)`) and indented bodies.
+// - Rejects `break`/`return` anywhere in the loop body.
+// - Outside a `while true:` until-empty drain helper, rejects `continue` and requires an unguarded
+//   direct `coll.erase(iterVar)` at the loop's direct body indentation (not inside an `if`).
+function hasCompleteDrainLoop(targetName, clearInfo) {
+  const collPat = targetName ? '(' + targetName + ')' : '(\\w+)';
+  const loopRe = new RegExp('^for\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s+in\\s+' + collPat + '\\s*\\.\\s*(?:duplicate|keys)\\s*\\(\\s*\\)\\s*:(.*)$');
+  for (const { lines, inDrainWhile } of clearInfo.groups) {
+    for (let i = 0; i < lines.length; i++) {
+      const clean = stripStrings(lines[i]);
+      const trimmed = clean.trim();
+      if (!trimmed) continue;
+      const lm = loopRe.exec(trimmed);
+      if (!lm) continue;
+      const [, iterVar, coll, inlineRest] = lm;
+      const inline = inlineRest.trim();
+      if (inline) {
+        const stmts = splitInlineStatements(inline);
+        if (stmts.some(s => /\b(?:break|return|continue)\b/.test(s))) continue;
+        if (stmts.some(s => isDirectEraseStmt(s, coll, iterVar))) return true;
+        continue;
+      }
+      const loopIndent = lineIndent(clean);
+      const bodyRows = [];
+      for (let j = i + 1; j < lines.length; j++) {
+        const bc = stripStrings(lines[j]);
+        const bt = bc.trim();
+        if (!bt) continue;
+        const ind = lineIndent(bc);
+        if (ind <= loopIndent) break;
+        bodyRows.push({ indent: ind, text: bt });
+      }
+      if (!bodyRows.length) continue;
+      if (bodyRows.some(r => /\b(?:break|return)\b/.test(r.text))) continue;
+      if (inDrainWhile) {
+        const anyErase = new RegExp('\\b' + coll + '\\s*\\.\\s*erase\\s*\\(\\s*' + iterVar + '\\s*\\)');
+        if (bodyRows.some(r => anyErase.test(r.text))) return true;
+        continue;
+      }
+      if (bodyRows.some(r => /\bcontinue\b/.test(r.text))) continue;
+      const bodyIndent = bodyRows[0].indent;
+      const hasDirectErase = bodyRows.some(r =>
+        r.indent === bodyIndent &&
+        splitInlineStatements(r.text).some(s => isDirectEraseStmt(s, coll, iterVar))
+      );
+      if (hasDirectErase) return true;
     }
   }
   return false;
 }
 
-function hasAnyDrainLoopErase(clearLines) {
-  const loopRe = /^for\s+(\w+)(?:\s*:\s*\w+)?\s+in\s+(\w+)(?:\s*\.\s*(?:duplicate|keys)\s*\(\s*\))?\s*:$/;
-  const loops = [];
-  for (const raw of clearLines) {
-    const clean = stripStrings(raw);
-    const trimmed = clean.trim();
-    if (!trimmed) continue;
-    const indent = lineIndent(clean);
-    while (loops.length && loops[loops.length - 1].indent >= indent) loops.pop();
-    const lm = loopRe.exec(trimmed);
-    if (lm) {
-      loops.push({ indent, iterVar: lm[1], coll: lm[2] });
-      continue;
-    }
-    for (const loop of loops) {
-      if (new RegExp('\\b' + loop.coll + '\\s*\\.\\s*erase\\s*\\(\\s*' + loop.iterVar + '\\s*\\)').test(trimmed)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function varClearedIn(name, clearLines) {
+function varClearedIn(name, clearInfo) {
   const methodClear = new RegExp('\\b' + name + '\\s*\\.\\s*(?:clear|free|queue_free|clear_static)\\s*\\(');
   const resetAssign = new RegExp('(?:^|:\\s*)' + name + '\\s*=(?!=)\\s*(?:null\\b|\\{\\}|\\[\\]|Array\\(\\)|Dictionary\\(\\)|Callable\\(\\)|""|\'\'|Vector\\d+\\.ZERO\\b|false\\b|0\\b)');
-  if (clearLines.some(raw => {
+  if (clearInfo.lines.some(raw => {
     const line = stripStrings(raw).trim();
     if (!line) return false;
     return methodClear.test(line) || resetAssign.test(line);
   })) return true;
-  return hasDrainLoopErase(name, clearLines);
+  return hasCompleteDrainLoop(name, clearInfo);
 }
 
-function clearBodyDoesWork(clearLines) {
-  if (clearLines.some(raw => {
+function clearBodyDoesWork(clearInfo) {
+  if (!clearInfo) return false;
+  if (clearInfo.lines.some(raw => {
     const line = stripStrings(raw).trim();
     if (!line || line === 'pass') return false;
     return /\.\s*(?:clear|free|queue_free|clear_static|disconnect)\s*\(/.test(line) ||
       /(?:^|:\s*)\w+\s*=(?!=)\s*(?:null\b|\{\}|\[\]|Array\(\)|Dictionary\(\)|Callable\(\)|""|''|Vector\d+\.ZERO\b|false\b|0\b)/.test(line);
   })) return true;
-  return hasAnyDrainLoopErase(clearLines);
+  return hasCompleteDrainLoop(null, clearInfo);
 }
 
 function rhsStoresGpu(rhs, localGpuVars) {
@@ -315,7 +365,7 @@ function checkScriptSource(rel, resPath, src, listed) {
   const lines = src.split(/\r?\n/);
   const code = lines.map(stripComment).join('\n');
   const touchesGpu = GPU_TOKEN.test(code);
-  const clearLines = collectClearLines(lines);
+  const clearInfo = collectClearInfo(lines);
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
     // any indentation (inner classes), typed collections like Dictionary[String, Texture2D], a trailing setter colon
@@ -352,8 +402,8 @@ function checkScriptSource(rel, resPath, src, listed) {
     }
     if (!gpu) continue;
     scriptHolders++;
-    if (clearLines === null) { scriptFails.push(where + ': its script has no static func clear_static()'); continue; }
-    if (!varClearedIn(name, clearLines)) {
+    if (clearInfo === null) { scriptFails.push(where + ': its script has no static func clear_static()'); continue; }
+    if (!varClearedIn(name, clearInfo)) {
       scriptFails.push(where + ': not cleared or reset in its script\'s clear_static()');
     }
     if (!listed.has(resPath)) {
@@ -438,14 +488,41 @@ function runSelfTest() {
   expectFail('clear_static single-key erase does not satisfy full reset',
     'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\t_cache.erase("never")\n',
     /not cleared or reset/);
-  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
+  expectFail('clear_static drain loop with premature break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\t_cache.erase(k)\n\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static drain loop with premature return fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\t_cache.erase(k)\n\t\treturn\n',
+    /not cleared or reset/);
+  expectFail('clear_static inline drain loop with break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys(): _cache.erase(k); break\n',
+    /not cleared or reset/);
+  expectFail('clear_static drain loop with conditional nested erase fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\tif k != "keep":\n\t\t\t_cache.erase(k)\n',
+    /not cleared or reset/);
+  expectFail('clear_static drain loop with inline conditional erase fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\tif k != "keep": _cache.erase(k)\n',
+    /not cleared or reset/);
+  expectFail('clear_static bare mutating drain loop without keys() or duplicate() fails',
+    'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func clear_static() -> void:\n\tfor e in _cache:\n\t\t_cache.erase(e)\n',
+    /not cleared or reset/);
+  if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
     selfFails.push('self-test "clear_static single-key erase body" should be rejected');
   }
-  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\tpass']))) {
+  if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\tfor k in _cache.keys():', '\t\t_cache.erase(k)', '\t\tbreak']))) {
+    selfFails.push('self-test "clear_static drain loop with break" should be rejected');
+  }
+  if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\tfor e in _cache:', '\t\t_cache.erase(e)']))) {
+    selfFails.push('self-test "clear_static bare mutating drain loop" should be rejected');
+  }
+  if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\tpass']))) {
     selfFails.push('self-test "clear_static pass-only body" should be rejected');
   }
-  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\t# nothing here', '\tprint("done")']))) {
+  if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\t# nothing here', '\tprint("done")']))) {
     selfFails.push('self-test "clear_static print-only body" should be rejected');
+  }
+  if (!clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\tfor k in _cache.keys(): _cache.erase(k)']))) {
+    selfFails.push('self-test "clear_static inline drain loop" should be accepted');
   }
 
   // Positive fixtures: weakref, plain metadata, and real clear_static / helper clear still pass.
@@ -459,6 +536,10 @@ function runSelfTest() {
     'static var _cache := {}\nstatic var _tex: Texture2D = null\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\t_cache.clear()\n\t_tex = null\n');
   expectPass('clear_static delegating to same-file helper passes',
     'static var _tex: Texture2D = null\nstatic func _drop():\n\t_tex = null\nstatic func clear_static() -> void:\n\t_drop()\n');
+  expectPass('clear_static inline complete drain over keys() passes',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys(): _cache.erase(k)\n');
+  expectPass('clear_static indented complete drain over keys() passes',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\t_cache.erase(k)\n');
   expectPass('clear_static draining loop over collection duplicate passes',
     'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func clear_static() -> void:\n\tfor e in _cache.duplicate():\n\t\t_cache.erase(e)\n');
 
@@ -480,10 +561,10 @@ for (const r of listed) {
   const f = path.join(GODOT, r.slice('res://'.length));
   if (!fs.existsSync(f)) { fails.push('listed script missing: ' + r); continue; }
   const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
-  const clearLines = collectClearLines(lines);
-  ok(clearLines !== null, 'listed script has no static func clear_static(): ' + r);
-  if (clearLines !== null) {
-    ok(clearBodyDoesWork(clearLines), 'listed script clear_static() performs no clear, reset or delegation: ' + r);
+  const clearInfo = collectClearInfo(lines);
+  ok(clearInfo !== null, 'listed script has no static func clear_static(): ' + r);
+  if (clearInfo !== null) {
+    ok(clearBodyDoesWork(clearInfo), 'listed script clear_static() performs no clear, reset or delegation: ' + r);
   }
 }
 
