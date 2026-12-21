@@ -859,12 +859,15 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 	s.stop_all()
 	s.last.clear()
 	fired.clear()
+	var ithar_break_layers := s._layers("shield_break", s.cues["shield_break"], "ithar")
+	_check(ithar_break_layers.any(func(l): return l["st"] in s.clips["shd_break_prismatic"])
+		and ithar_break_layers.any(func(l): return l["st"] in s.clips["imp_glass_armor"] and is_equal_approx(float(l["d"]), Sfx.CRIT_BEAT)),
+		"shield_break:ithar layers shd_break_prismatic with delayed crystalline shimmer at CRIT_BEAT")
 	s.shield(Vector3.ZERO, true, "glasswrights", Weight.fire("lance"))
 	await create_timer(Sfx.CRIT_BEAT + 0.05).timeout
 	_check(fired.any(func(e): return e["cue"] == "shield_break")
-		and fired.any(func(e): return e["cue"] == "hit_glass")
-		and not fired.any(func(e): return e["cue"] == "patter_shield"),
-		"glasswrights shield_break fires prismatic hit_glass shimmer follow-up instead of patter_shield")
+		and not fired.any(func(e): return e["cue"] in ["hit_glass", "patter_shield"]),
+		"glasswrights shield_break plays its layered shimmer without emitting hit_glass or patter_shield")
 	s.cue_started.disconnect(on_started)
 	s.stop_all()
 

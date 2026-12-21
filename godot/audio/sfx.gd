@@ -1572,17 +1572,14 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42, "weight": force}))
 
 
-# Issue 1752 + Wave 4A (#4260, #3549): fac is the shielded ship's faction (Glasswrights prismatic barrier gets its
-# own break plus a crystalline shimmer aftermath instead of silently dropping patter_shield).
+# Issue 1752 + Wave 4A (#4260, #3549): fac is the shielded ship's faction (Glasswrights prismatic barrier
+# carries its crystalline shimmer follow-up inside shield_break:ithar so shield breaks never emit a hull hit cue).
 func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
 	var canon_fac := FactionIds.canon(fac)
 	var cue_name := "shield_break" if big else "shield"
 	play(cue_name, {"pos": pos, "variant": fac, "weight": force, "impact_volley": _impact_volley(cue_name, pos)})
 	if big and not HIT_BY_TARGET.has(canon_fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
-	elif big and canon_fac == "glasswrights":
-		play("hit_glass", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.24, "rate": 1.25, "duration": 0.65,
-			"weight": force, "body_fac": fac})
 
 
 # Issue 2366: a pool below one point is down. Only the transition back online sounds, not every refill.
