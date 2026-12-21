@@ -25,6 +25,7 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
 const SUBSTANCE := preload("res://fx/fx_substance.gd")
+const LOW_REPAIR_CARD := "wpn_impact_energy_core"   # issue 4212: the one combat card a Low repair draws besides its motes
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -298,8 +299,12 @@ static func warm_mats(fx, only_factions: Array = []) -> Array:
 	var out: Array = [plate_material()]
 	if fx != null and str(fx.get("quality")) == "low":   # issue 4212: Low compiles its substance cards under the cover too
 		var cv = load("res://fx/fx_combat_vfx.gd")
-		for card in motes_cards(only_factions if not only_factions.is_empty() else _board_factions(fx)):
+		var facs: Array = only_factions if not only_factions.is_empty() else _board_factions(fx)
+		for card in motes_cards(facs):
 			out.append(cv.material(fx, card))
+		# the repair energy on the wounds draws on Low too (fx_special._repair_cue); its atlas is in fx_special.warm_paths_for
+		if not facs.is_empty() and cv.has_asset(LOW_REPAIR_CARD):
+			out.append(cv.material(fx, LOW_REPAIR_CARD))
 	if _needs_chorus(fx, only_factions):
 		var paths := warm_paths_for(["chorus"])
 		for p in paths:

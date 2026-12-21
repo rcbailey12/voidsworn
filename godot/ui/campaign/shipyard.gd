@@ -872,8 +872,8 @@ func _stat_tile(caption: String, value: String, tip: String) -> Control:
 
 
 # Issue 4030: a preview's chip figures: the new value with the delta shape beside it; old == new stays at rest.
-func _tile_values(ship: Dictionary) -> Dictionary:
-	var d: Dictionary = C.derive(ship)
+func _tile_values(ship: Dictionary, derived := {}) -> Dictionary:
+	var d: Dictionary = derived if not derived.is_empty() else C.derive(ship)
 	return {"ARMOR": float(d["armor"]), "TURNS": float(d["turns"]), "COMMAND": float(C.HULLS[ship["tpl"]]["cp"])}
 
 
@@ -2186,8 +2186,8 @@ func _track_text(key: String, v: float) -> String:
 	return C.numstr(snappedf(v, 0.01))
 
 
-func _track_values(ship: Dictionary) -> Dictionary:
-	var d: Dictionary = C.derive(ship)
+func _track_values(ship: Dictionary, derived := {}) -> Dictionary:
+	var d: Dictionary = derived if not derived.is_empty() else C.derive(ship)
 	return {"hull": float(ship["hp"]), "max_hull": float(d["maxHp"]), "shield": float(d["shMax"]),
 		"volley": PreviewOp.volley(d), "speed": float(d["speed"])}
 
@@ -2205,14 +2205,16 @@ func _project(plan: Dictionary, action: String) -> void:
 			after = plan["ship"]
 	if not after.is_empty() and not _tracks.is_empty():
 		var alone: bool = action == "buyHull" and str(plan["baseline_uid"]).is_empty()
+		# issue 4212: a bought hull reads as the plan derived it (under the flagship Aspect when it takes the flag)
+		var after_d: Dictionary = plan.get("after_derive", {}) if action == "buyHull" else {}
 		var was := _track_values(selected)
-		var now := _track_values(after)
+		var now := _track_values(after, after_d)
 		_set_track("hull", was["hull"], now["hull"], maxf(was["max_hull"], now["max_hull"]), alone)
 		_set_track("shield", was["shield"], now["shield"], maxf(was["shield"], now["shield"]), alone)
 		_set_track("volley", was["volley"], now["volley"], maxf(float(_tracks["volley"]["full"]), now["volley"]), alone)
 		_set_track("speed", was["speed"], now["speed"], maxf(float(_tracks["speed"]["full"]), now["speed"]), alone)
 		var tw := _tile_values(selected)
-		var tn := _tile_values(after)
+		var tn := _tile_values(after, after_d)
 		for cap_key in tw:
 			if action == "buyHull" and cap_key == "COMMAND":
 				_set_fleet_cp_tile(float(tn[cap_key]))   # issue 4054 B3: a purchase reads as the fleet's total after it

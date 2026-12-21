@@ -443,6 +443,22 @@ func _hardening_4212() -> void:
 		_check(DEBRIS.warm_paths_for([faction], true).keys().any(func(k: String) -> bool: return k.contains(card)),
 			"%s Low cover warms %s" % [faction, card])
 		_drop(fx)
+	# a Low Chorus regrowth or Eclipse reclaim keeps its energy on the wounds and its motes, never the code embers (Astra, PR 4214)
+	for row in [["chorus", "regrow"], ["eclipse", "reclaim"]]:
+		fx = _fx(false, "low")
+		_ship(fx, "T", Vector3.ZERO, row[0])
+		fx.ability("T", row[1])
+		cards = _watch(fx, 0.6)
+		var energy := cards.filter(func(c: Dictionary) -> bool: return c["kind"] == "wpn_impact_energy_core").size()
+		var thrown := cards.filter(func(c: Dictionary) -> bool: return c["kind"] == DEBRIS.SUBSTANCE.card(row[0])).size()
+		_check(energy > 0 and thrown > 0 and not fx.spr_kinds.has(SH.TICK_EMBER),
+			"%s Low %s draws %d energy and %d substance cards, no code embers" % [row[0], row[1], energy, thrown])
+		var warmed := false
+		for m in DEBRIS.warm_mats(fx, [row[0]]):
+			var atlas = m.get_shader_parameter("atlas") if m is ShaderMaterial else null
+			warmed = warmed or (atlas is Texture2D and (atlas as Texture2D).resource_path.contains("wpn_impact_energy_core"))
+		_check(warmed, "%s Low cover compiles the repair energy card" % row[0])
+		_drop(fx)
 	_check(not DEBRIS.warm_paths_for([], false).keys().any(func(k: String) -> bool: return k.contains("motes_")),
 		"an unscoped debris cover asks for no substance card (the combat cover's set is unchanged)")
 	# the cues' own cards are warmed on every fleet

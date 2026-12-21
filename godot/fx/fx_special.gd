@@ -349,7 +349,7 @@ static func _repair_cue(fx, ship) -> void:
 		var n: Vector3 = ship.dir_world(sites[i]["n"])
 		var at := t + i * 0.07
 		COMBAT_VFX.draw(fx, "wpn_impact_energy_core", p + n * 0.12 * k * fx.unit, n, at, 1.8 * k, 0.48, c, 0.75 * calm,
-			Vector3.ZERO, 0.75, 12.0, _ride(ship), false)
+			Vector3.ZERO, 0.75, 12.0, _ride(ship), false, null, false, true)   # issue 4212: the repair keeps its energy on Low
 		fx.motes(p, n, at + 0.04, ship.faction, 1.7 * k, 0.8, 0.8)
 		if i == 0:
 			fx.light(p + n * k * fx.unit, t, 0.6, 1.8 * calm, c, 1, 9.0 * k)
