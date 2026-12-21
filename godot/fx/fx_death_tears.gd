@@ -1427,7 +1427,7 @@ static func _breach_piece_end_caps(pc: Dictionary, specs: Array, L: float, abort
 
 
 # reserve_lanes and run_batch are fx_death.gd's _reserve_cut_lanes and _run_cut_batch, passed in so this leaf never preloads
-# it; with no reserve_lanes the breach runs serially.
+# it; unless both are valid the breach runs serially.
 static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope: TriangleMesh, abort: CutAbort, parallel := false, share_lanes := false,
 		reserve_lanes := Callable(), run_batch := Callable()) -> void:
 	var breaks: Array = plan.get("breaks", [])
@@ -1616,7 +1616,7 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 			breach_pis.append(pi)
 	if breach_pis.is_empty():
 		return
-	var breach_lanes: int = reserve_lanes.call(breach_pis.size(), share_lanes) if parallel and breach_pis.size() > 1 and reserve_lanes.is_valid() else 0
+	var breach_lanes: int = reserve_lanes.call(breach_pis.size(), share_lanes) if parallel and breach_pis.size() > 1 and reserve_lanes.is_valid() and run_batch.is_valid() else 0
 	if breach_lanes == 0:
 		for bi_p: int in breach_pis.size():
 			if not is_same(abort, null) and abort.cancelled():

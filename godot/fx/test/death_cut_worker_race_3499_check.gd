@@ -221,8 +221,7 @@ func _test_static_worker_audit() -> void:
 	re_not_get.compile("\\bnot\\s+[A-Za-z_][A-Za-z0-9_]*\\.get\\s*\\(")
 	var re_untyped_size := RegEx.new()
 	re_untyped_size.compile("\\b(cap|patch)\\[\"v\"\\]\\.size\\(\\)")
-	var re_facade := RegEx.new()
-	re_facade.compile("^\\t(return )?[A-Z][A-Z0-9_]*\\.[A-Za-z0-9_]+\\(.*\\)\\s*$")
+	var re_facade := _facade_regex()
 
 	# Issue 4249: fx_death.gd and the leaf modules split out of it. Worker code may live in any of them.
 	var sources := {
@@ -275,9 +274,18 @@ func _test_static_worker_audit() -> void:
 		print("WORKER_RACE_3499 static_audit ok")
 
 
-# Issue 4253: true when the function whose header is lines[at] is a one-line forwarding facade, such as
-# `return CAPS._carries_rooms(pc)` or `CAPS._seal_edges(pc, abort)`: past its header (which may wrap), its only code
-# line is one call on a preloaded script constant. A body of more than one code line, or any other line, is real code.
+# Issue 4253: one forwarding call on a preloaded script constant, the whole statement: `return CAPS._carries_rooms(pc)`
+# or `TEARS._x(a, b)`, never a call with anything after it.
+func _facade_regex() -> RegEx:
+	var re := RegEx.new()
+	re.compile("^(return\\s+)?[A-Z][A-Z0-9_]*\\.[A-Za-z0-9_]+\\(.*\\)$")
+	return re
+
+
+# Issue 4253: true when the function whose header is lines[at] is a forwarding facade: past its header (which may wrap),
+# its body is one statement, one call on a preloaded script constant, which may itself wrap across lines (Round 1
+# review). Lines are joined while a ( [ or { is open; a line that starts with all brackets closed begins a new statement.
+# Two statements, a `;`, anything after the call's closing paren, or any other body is real code.
 func _is_facade(lines: PackedStringArray, at: int, re_facade: RegEx) -> bool:
 	var depth := 0
 	var i := at
@@ -287,16 +295,71 @@ func _is_facade(lines: PackedStringArray, at: int, re_facade: RegEx) -> bool:
 		i += 1
 		if depth <= 0:
 			break
-	var code := PackedStringArray()
+	var statements := PackedStringArray()
+	depth = 0
 	while i < lines.size():
 		var l := lines[i]
 		if l != "" and not l.begins_with("\t") and not l.begins_with("#"):
 			break
-		var body := l.split("#")[0]
-		if not body.strip_edges().is_empty():
-			code.append(body)
+		var body := l.split("#")[0].strip_edges()
 		i += 1
-	return code.size() == 1 and re_facade.search(code[0]) != null
+		if body.is_empty():
+			continue
+		if depth == 0:
+			statements.append(body)
+		else:
+			statements[statements.size() - 1] += " " + body
+		for ch in body:
+			if ch in "([{":
+				depth += 1
+			elif ch in ")]}":
+				depth -= 1
+	if depth != 0 or statements.size() != 1:
+		return false
+	var stmt := statements[0]
+	if stmt.contains(";") or re_facade.search(stmt) == null:
+		return false
+	# The call's own ( must close on the statement's last character: `TEARS._a(x) + CAPS._b(y)` is not a facade.
+	var open := stmt.find("(")
+	var d := 0
+	for k in range(open, stmt.length()):
+		var c := stmt[k]
+		if c == "(":
+			d += 1
+		elif c == ")":
+			d -= 1
+			if d == 0:
+				return k == stmt.length() - 1
+	return false
+
+
+# Issue 4253 Round 1 review: _is_facade must see a forwarding call on one line or wrapped, void or returning, and must
+# never take a body with a second statement, a trailing expression or ordinary code for a facade.
+func _test_facade_detector() -> void:
+	var before := failures
+	var re := _facade_regex()
+	var cases := [
+		["static func a(x) -> int:\n\treturn TEARS._a(x)", true, "single-line return facade"],
+		["static func b(x) -> void:\n\tCAPS._b(x)", true, "single-line void facade"],
+		["static func c(x, y) -> int:\n\treturn TEARS._c(x,\n\t\ty)", true, "wrapped return facade"],
+		["static func d(x, y) -> void:\n\tTEARS._d(\n\t\tx, y)", true, "wrapped void facade"],
+		["static func e(x,\n\t\ty) -> void:\n\tCAPS._e(x, [y,\n\t\t\t1])", true, "wrapped header and wrapped array argument"],
+		["static func j(x) -> int:\n\treturn TEARS._j(x)   # forwards\n\n\nstatic func k() -> void:\n\tpass", true, "facade followed by the next function"],
+		["static func f(x) -> void:\n\tvar y := x + 1\n\tTEARS._f(y)", false, "a real statement then a forwarding call"],
+		["static func g(x) -> void:\n\tTEARS._g(x)\n\tCAPS._g(x)", false, "two forwarding calls"],
+		["static func g2(x) -> void:\n\tTEARS._g(x,\n\t\tx)\n\tCAPS._g(x)", false, "a wrapped call then a second statement"],
+		["static func h(x) -> int:\n\tif x > 0:\n\t\treturn x\n\treturn 0", false, "an ordinary body"],
+		["static func i(x) -> int:\n\treturn TEARS._i(x) + 1", false, "a call with an expression after it"],
+		["static func i2(x) -> int:\n\treturn TEARS._i(x) + CAPS._i(x)", false, "two calls in one expression"],
+		["static func m(a, b) -> int:\n\treturn mini(a, b)", false, "a call on a lowercase name"],
+		["static func n(x) -> void:\n\tTEARS._n(x); CAPS._n(x)", false, "two statements on one line"],
+		["static func o(x) -> void:\n\tTEARS._o(x,", false, "an unclosed call"],
+	]
+	for c: Array in cases:
+		var got := _is_facade(String(c[0]).split("\n"), 0, re)
+		_check(got == bool(c[1]), "_is_facade on %s returns %s" % [c[2], str(c[1])])
+	if failures == before:
+		print("WORKER_RACE_3499 facade_detector ok cases=%d" % cases.size())
 
 
 func _extract_func(src: String, prefix: String) -> String:
@@ -474,6 +537,7 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 
 func _run() -> void:
 	var n_threads := _pool_threads()
+	_test_facade_detector()
 	_test_static_worker_audit()
 	_test_cold_faction_look(n_threads)
 	_test_cold_sectionfit_race(FileAccess.get_file_as_string(SECTION_SOURCE), n_threads)
