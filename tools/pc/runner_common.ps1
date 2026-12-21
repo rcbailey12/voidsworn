@@ -900,23 +900,52 @@ function Reuse-Caches($repo, $status = @(Get-RepoCleanupStatus $repo), $allowWor
     throw "working tree needs keeping: $line"
   }
 }
-# Issue 1186: code-only lanes leave out the big picture folders unless the issue's Brief or Deliver to line names a path
-# inside one. The profile is '/*' then '!/<dir>/' for each left-out folder, in this order, so the runner can recognise it.
-$codeCheckoutDirs = @('docs/shots','docs/ship_pipeline/build_sheets','contrib/muse/design','hulls_hi','rocks_hi')
+# Issue 4243: the last root filters only media. Keep the order stable so old directory-only
+# profiles and new profiles can both be verified before reuse, recovery or cleanup.
+$codeCheckoutDirs = @('docs/shots','docs/ship_pipeline/build_sheets','contrib/muse/design','hulls_hi','rocks_hi','contrib')
+$mediaExtensions = @('png','jpg','jpeg','webp','mp4','gif','blend')
+$liveMedia = @('contrib/codex/picket_astra_1122/export','contrib/opus/enginetest','contrib/opus/sound')
+$mediaPatterns = @($mediaExtensions | ForEach-Object { "!/contrib/**/*.$_" }) + @($liveMedia | ForEach-Object { "/$_/**" })
+function Test-CheckoutExclusion($path, $excluded) {
+  foreach ($dir in $excluded) {
+    if (-not $path.StartsWith("$dir/", [StringComparison]::Ordinal)) { continue }
+    if ($dir -ne 'contrib') { return $true }
+    foreach ($live in $liveMedia) {
+      if ($path.StartsWith("$live/", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $mediaExtensions -contains [IO.Path]::GetExtension($path).TrimStart('.')
+  }
+  return $false
+}
 function Code-CheckoutExclusions($body) {
   $fields = [regex]::Matches($body, '(?im)^[ \t]*(?:Brief|Deliver to):([^\r\n]*)') |
     ForEach-Object { $_.Groups[1].Value.Replace('\', '/') }
   foreach ($dir in $codeCheckoutDirs) {
+    if ($dir -eq 'contrib') {
+      # Keep media for a named media file or directory. A source file under contrib still gets a lean checkout.
+      $ext = $mediaExtensions -join '|'
+      if (-not ($fields -match "(?i)\bcontrib/(?:[^,;\r\n]*\.(?:$ext)\b|(?:[\w./-]+/)?(?=\s|[,;]|$))")) { $dir }
+      continue
+    }
     $path = [regex]::Escape($dir)
     if (-not ($fields -match "(?i)(?<![\w./-])(?:\./)?$path(?=/|[^\w.-]|$)")) { $dir }
   }
 }
 function Code-CheckoutPatterns($excluded) {
   if (-not @($excluded).Count) { return @() }
-  return @('/*') + @($excluded | ForEach-Object { "!/$_/" })
+  '/*'
+  foreach ($dir in $excluded) {
+    if ($dir -eq 'contrib') { $mediaPatterns } else { "!/$dir/" }
+  }
+}
+function Get-CheckoutExclusionsFromPatterns($patterns) {
+  foreach ($dir in $codeCheckoutDirs) {
+    $marker = if ($dir -eq 'contrib') { $mediaPatterns[0] } else { "!/$dir/" }
+    if (@($patterns) -ccontains $marker) { $dir }
+  }
 }
 function Get-ManagedSparseExclusions($repo) {
-  # Returns the left-out folders of a runner-managed sparse profile, nothing for a full checkout, and throws otherwise.
+  # Accept only a complete, ordered profile. A marker alone never authorizes cleanup.
   $oldSparse = @(Read-CleanupGit @('-C',$repo,'config','--bool','core.sparseCheckout'))
   if ($gitExit -notin @(0,1)) { throw 'sparse checkout setting not verified' }
   if (-not ($oldSparse -contains 'true')) { return @() }
@@ -927,7 +956,7 @@ function Get-ManagedSparseExclusions($repo) {
     throw 'sparse checkout patterns are missing or linked'
   }
   $lines = @([IO.File]::ReadAllLines($patternFile.FullName) | Where-Object { $_ -ne '' })
-  $excluded = @($codeCheckoutDirs | Where-Object { $lines -ccontains "!/$_/" })
+  $excluded = @(Get-CheckoutExclusionsFromPatterns $lines)
   if (-not $excluded.Count -or (($lines -join "`n") -cne ((Code-CheckoutPatterns $excluded) -join "`n"))) {
     throw 'sparse checkout profile is not runner-managed'
   }
@@ -941,7 +970,7 @@ function Assert-NoHiddenSparseEdits($repo, $excluded, $flags) {
     if ($line -cmatch '^[a-z] ') { throw 'index may hide tracked edits' }
     if ($line -cnotmatch '^S ') { continue }
     $path = $line.Substring(2)
-    if (-not @($excluded | Where-Object { $path.StartsWith("$_/", [StringComparison]::Ordinal) }).Count) { throw 'index may hide tracked edits' }
+    if (-not (Test-CheckoutExclusion $path $excluded)) { throw 'index may hide tracked edits' }
     $null = $skipped.Add($path)
   }
   foreach ($dir in $excluded) {
@@ -954,8 +983,7 @@ function Assert-NoHiddenSparseEdits($repo, $excluded, $flags) {
   }
 }
 function Assert-SparseProfileChangeSafe($repo, $excluded, $patterns) {
-  # The new profile must be one the runner writes: none, or '/*' then the left-out folders in the fixed order.
-  $wanted = @($codeCheckoutDirs | Where-Object { @($patterns) -ccontains "!/$_/" })
+  $wanted = @(Get-CheckoutExclusionsFromPatterns $patterns)
   if ((@($patterns) -join "`n") -cne ((Code-CheckoutPatterns $wanted) -join "`n")) { throw 'sparse checkout profile differs and the new one is not runner-managed' }
   foreach ($dir in @($wanted | Where-Object { @($excluded) -notcontains $_ })) {
     $full = Join-Path $repo $dir
@@ -970,6 +998,7 @@ function Assert-SparseProfileChangeSafe($repo, $excluded, $patterns) {
       $info = Get-Item -LiteralPath $entry -Force
       if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "sparse checkout profile differs and $relative is a link" }
       if ($info -is [IO.DirectoryInfo]) { continue }
+      if (-not (Test-CheckoutExclusion $relative @($dir))) { continue }
       if (-not $tracked.Contains($relative)) { throw "sparse checkout profile differs and $relative is not tracked, so leaving $dir out could lose it" }
     }
   }
@@ -1000,7 +1029,7 @@ function Get-DeliverySparseChanges($repo, $excluded) {
     if ($gitExit -ne 0) { throw 'could not check for work in sparse checkout exclusions' }
   } finally { [Console]::OutputEncoding = $encoding }
   foreach ($line in (($status -join '') -split "`0")) {
-    if ($line) { $line.Substring(3) }
+    if ($line -and (Test-CheckoutExclusion $line.Substring(3) $excluded)) { $line.Substring(3) }
   }
 }
 function Expand-DeliverySparseProfile($repo) {
@@ -1026,7 +1055,7 @@ function Restore-DeliverySparseProfile($repo, $run) {
   $profile = $receipt | ConvertFrom-Json
   $file = Join-Path $repo '.git/info/sparse-checkout'
   if ((Read $file) -cne $profile.wide) { return }
-  $excluded = @($codeCheckoutDirs | Where-Object { ($profile.normal -split "`n") -ccontains "!/$_/" })
+  $excluded = @(Get-CheckoutExclusionsFromPatterns ($profile.normal -split "`n"))
   if (@(Get-DeliverySparseChanges $repo $excluded).Count) {
     # Leave pending work visible for failed-run recovery. Restore after recovery saves that work.
     Log 'sparse checkout still widened for undelivered work; files kept'
@@ -4478,7 +4507,7 @@ try {
       $fixed = [regex]::Match($body, $fixedBlockPattern).Value
       $excluded = @(Code-CheckoutExclusions $fixed)
       $patterns = @(Code-CheckoutPatterns $excluded)
-      if ($excluded.Count) { Log "code checkout excludes: $($excluded -join ', ')" }
+      if ($excluded.Count) { Log "code checkout excludes: $(($excluded -replace '^contrib$', 'contrib media') -join ', ')" }
     }
     $source = 'https://github.com/rcbailey12/voidsworn'
     $mirror = Repo-Mirror $slot
@@ -4530,6 +4559,12 @@ try {
       $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
       try {
         $received = Receive-JobMirror $mirror $source $jobBranches $required
+        # Keep directory-only profiles on trees without a contributor subtree.
+        if (-not $args[4] -and $patterns -ccontains $mediaPatterns[0]) {
+          $hasContrib = Git @('-C',$mirror,'ls-tree','--name-only',$received.tips['main'],'--','contrib')
+          if ($gitExit -ne 0) { throw 'could not verify contributor subtree' }
+          if (-not $hasContrib) { $patterns = @(Code-CheckoutPatterns @($excluded | Where-Object { $_ -ne 'contrib' })) }
+        }
         Preserve-LastPublication $repo $mirror
         $reuse = Can-ReuseRepo $repo $mirror $patterns
         for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
@@ -4600,7 +4635,7 @@ try {
     if ($reuse -and $script:reuseProfileChange) {
       try { Set-RunnerSparseProfile $repo $patterns }
       catch { throw "checkout profile change failed; kept as is: $($_.Exception.Message)" }
-      $shown = if (@($patterns).Count) { "leaves out $((@($codeCheckoutDirs | Where-Object { @($patterns) -ccontains "!/$_/" })) -join ', ')" } else { 'full checkout' }
+      $shown = if (@($patterns).Count) { "filters $((Get-CheckoutExclusionsFromPatterns $patterns) -join ', ')" } else { 'full checkout' }
       Log "sparse checkout profile changed in place ($shown); no tracked edit or untracked file was in a folder it leaves out"
     }
     if ($reuse) { Log 'earlier checkout reused in place; ignored files left in place' }

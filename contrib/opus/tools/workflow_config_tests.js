@@ -151,6 +151,14 @@ if (duet) {
   assert.equal((prepare.match(/persist-credentials: false/g) || []).length, 2);
   assert.match(prepare, /name: ci-merge-objects/);
   assert.match(prepare, /name: ci-prepared-source/);
+  const source = prepare.match(/sparse-checkout-cone-mode: false\n +sparse-checkout: \|\n((?: {12}\S.*\n)+)/);
+  assert.ok(source, 'Prepare source must use non-cone patterns');
+  assert.deepEqual(source[1].trim().split(/\n +/), [
+    '/*', '!/docs/shots/', '!/docs/ship_pipeline/build_sheets/*/*',
+    '/docs/ship_pipeline/build_sheets/*/checks.json', '!/contrib/muse/design/', '!/hulls_hi/', '!/rocks_hi/',
+    ...['png', 'jpg', 'jpeg', 'webp', 'mp4', 'gif', 'blend'].map(ext => '!/contrib/**/*.' + ext),
+    '/contrib/codex/picket_astra_1122/export/**', '/contrib/opus/enginetest/**', '/contrib/opus/sound/**',
+  ], 'live files must match after the media exclusions');
   assert.doesNotMatch(prepare, /setup-godot|prepare_godot/);
   // buildChecks() discovers the required baseline in this pinned checkout.
   assert.match(prepare, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main\n +filter: blob:none\n +sparse-checkout: \|\n +tools\/ci\n +contrib\/opus\/tools\n/);

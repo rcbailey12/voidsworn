@@ -131,6 +131,7 @@ jobs:
       MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
     steps:
       # Reuse the standing job's sparse inputs. The archived index still sees omitted paths.
+      # Match live files with /**. Directory-only rules cannot override a file exclusion.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -145,6 +146,16 @@ jobs:
             !/contrib/muse/design/
             !/hulls_hi/
             !/rocks_hi/
+            !/contrib/**/*.png
+            !/contrib/**/*.jpg
+            !/contrib/**/*.jpeg
+            !/contrib/**/*.webp
+            !/contrib/**/*.mp4
+            !/contrib/**/*.gif
+            !/contrib/**/*.blend
+            /contrib/codex/picket_astra_1122/export/**
+            /contrib/opus/enginetest/**
+            /contrib/opus/sound/**
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.changes.outputs.main_sha }}

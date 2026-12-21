@@ -1,5 +1,5 @@
 # Issue 4085 / 4092: reversible sparse-checkout and negative-refspec fetch helper for developer worktrees.
-# Excludes heavy media/art directories (default: docs/shots, hulls_hi) using per-worktree
+# Excludes contributor media and heavy directories (default: docs/shots, hulls_hi) using per-worktree
 # --no-cone patterns matching CI (checks.yml) and runner_common.ps1 (Get-ManagedSparseExclusions),
 # and optionally configures negative fetch refspec ^refs/heads/board/* (-ExcludeBoardRelay / -RestoreFullFetch)
 # on local developer checkouts while keeping origin/main untouched and refusing bare/mirror/relay repos.
@@ -23,7 +23,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $runnerManagedOrder = @('docs/shots', 'docs/ship_pipeline/build_sheets', 'contrib/muse/design', 'hulls_hi', 'rocks_hi')
-$protectedRoots = @('godot', 'tools', 'contrib/opus/tools', '.github', '.claude', '.agents')
+$mediaExtensions = @('png','jpg','jpeg','webp','mp4','gif','blend')
+$liveMedia = @('contrib/codex/picket_astra_1122/export','contrib/opus/enginetest','contrib/opus/sound')
+$protectedRoots = @('godot', 'tools', 'contrib/opus/tools', '.github', '.claude', '.agents') + $liveMedia
 $boardRelayNegRefspec = '^refs/heads/board/*'
 $mirrorDirPattern = '(?i)\A(?:[a-z0-9._-]*mirror[a-z0-9._-]*\.git|repo-mirror(?:-[a-z0-9_-]+)?|relay[0-9]*-mirror|relay2-proof(?:\.git)?|main\.git)\z'
 $mirrorUrlPattern = '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|[a-z0-9._-]*mirror[a-z0-9._-]*\.git|relay[0-9]*-mirror|repo-mirror(?:-[a-z0-9_-]+)?|relay2-proof(?:\.git)?)(?:[/\\]|\z)'
@@ -145,7 +147,7 @@ function Assert-SafeWorktreeConfig([string]$Top) {
 }
 
 function Assert-CleanExclusions([string]$Top, [string[]]$Dirs, [bool]$EmptyIndex) {
-  foreach ($rel in $Dirs) {
+  foreach ($rel in ($Dirs + 'contrib')) {
     $full = Join-Path $Top ($rel.Replace('/', [IO.Path]::DirectorySeparatorChar))
     if ((Test-Path -LiteralPath $full)) {
       $item = Get-Item -LiteralPath $full -Force
@@ -159,6 +161,8 @@ function Assert-CleanExclusions([string]$Top, [string[]]$Dirs, [bool]$EmptyIndex
   }
   if ($EmptyIndex) { return }
   $pathSpecs = @($Dirs | ForEach-Object { ":(literal)$_/" })
+  $pathSpecs += @($mediaExtensions | ForEach-Object { ":(glob,icase)contrib/**/*.$_" })
+  $pathSpecs += @($liveMedia | ForEach-Object { ":(exclude,literal,icase)$_/" })
   $st = Invoke-SparseGit $Top (@('-c', 'core.quotePath=false', 'status', '--porcelain=v1', '--untracked-files=all', '--') + $pathSpecs)
   $dirty = @($st.Lines | Where-Object { $_.Trim() -ne '' })
   if ($dirty.Count) {
@@ -442,12 +446,14 @@ if ($Disable) {
 
 $exclusions = @(Normalize-Exclusions $Exclude)
 $patterns = @('/*') + @($exclusions | ForEach-Object { "!/$_/" })
+$patterns += @($mediaExtensions | ForEach-Object { "!/contrib/**/*.$_" })
+$patterns += @($liveMedia | ForEach-Object { "/$_/**" })
 Assert-SafeWorktreeConfig $top
 $emptyIndex = Test-EmptyNoCheckoutIndex $top
 Assert-CleanExclusions $top $exclusions $emptyIndex
 
 if ($DryRun) {
-  Write-Output ("dry-run: would enable --no-cone sparse-checkout in {0} excluding: {1}" -f $top, ($exclusions -join ', '))
+  Write-Output ("dry-run: would enable --no-cone sparse-checkout in {0} excluding: contributor media, {1}" -f $top, ($exclusions -join ', '))
   foreach ($pat in $patterns) { Write-Output ("pattern={0}" -f $pat) }
   exit 0
 }
@@ -472,5 +478,5 @@ if (-not $after.Enabled -or $after.Cone) {
 if (($after.Patterns -join "`n") -cne ($patterns -join "`n")) {
   throw "sparse-checkout pattern file mismatch in $top"
 }
-Write-Output ("sparse-checkout enabled in {0} (excluding: {1})" -f $top, ($exclusions -join ', '))
+Write-Output ("sparse-checkout enabled in {0} (excluding: contributor media, {1})" -f $top, ($exclusions -join ', '))
 exit 0
