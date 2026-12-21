@@ -143,7 +143,7 @@ func _late_small(arch: int, label: String) -> void:
 	s.set_meta("cut_task", tid)
 	fx.death("T", "blast")
 	var L: float = s.hull.L
-	var split := float(s.get_meta("death_split"))
+	var split := float(s.get_meta("death_split", INF))
 	var far := 0.0
 	var held := false
 	var hold_basis := Basis.IDENTITY

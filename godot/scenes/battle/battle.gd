@@ -5945,7 +5945,7 @@ static func planned_core_at(ship) -> float:
 	if ship == null or not ship.has_meta("death_split"):
 		return INF
 	var tl = ship.get_meta("death_timeline", null)
-	return float(ship.get_meta("death_split")) + (float(tl.core_delay) if tl != null else 0.0)
+	return float(ship.get_meta("death_split", INF)) + (float(tl.core_delay) if tl != null else 0.0)
 
 
 func _group_core_pending(ids: Array[String]) -> bool:
