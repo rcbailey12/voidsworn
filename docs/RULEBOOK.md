@@ -20,10 +20,9 @@ Ryan, Nov 11 (R189, R190). A rule nobody can give a reason for does not go in th
 
 0.2 **A ruling is landed only when the same pull request edits this book or the working document for its area** (the
 playbook, RECIPE.md, AGENTS.md). Why: rulings filed in FINDINGS never reached the documents builders read (R209, R211). Set:
-Ryan, Nov 11 (R214). FINDINGS stays as the dated history; this book is the live source. Each FINDINGS row from R281 on
-says where it landed ("landed in <repo path>") or says "one-off job decision"; the memory lint
-(contrib/opus/tools/memory_lint_tests.js) fails a row that says neither (R291, issue 890).
-Starting with FINDINGS ruling 537, landing alone is not enough for a process rule. Name an enforcer (`Enforced by: <path or test>`), a code issue (`Code: #<issue>`), or an expiry (`Expires: yyyy-mm-dd`) (issue 2789).
+Ryan, Nov 11 (R214). FINDINGS stays as the dated history; this book is the live source. Enforced by:
+contrib/opus/tools/memory_lint_tests.js, which fails a row from R281 on with no "landed in <repo path>" or "one-off job decision"
+(R291, issue 890), and a process rule from ruling 537 on with no `Enforced by:`, `Code: #<issue>` or `Expires: yyyy-mm-dd` (issue 2789).
 
 0.3 **Which document wins.** This book; then the playbook for the area; then AGENTS.md; then briefs. HANDOFF.md and LOOP.md
 win for current status only. Between two of Ryan's rulings the later one wins, and the entry here is edited, never only a new
@@ -129,8 +128,7 @@ Set: Ryan. Ids: agents-11, loop-05.
 1.8 **Ryan's non-urgent picks come to him as decision cards in chat, batched, each with the Board's pick and one current
 labelled picture.** He taps or answers in a line. Outside a batch the Board interrupts him only for an emergency: PC disk
 under 75 GB, a key to paste, or a stuck job to kill. Why: "Cards in chat are better." (Ryan, Dec 2 2026 05:10 UTC, Board
-thread, on the Duet rules audit P1-20; R521). Replaces the Morning and Evening Pick Sheets of R408 (Nov 22).
-SUPERSEDED, kept so nobody follows it: two numbered Pick Sheets a day, answered `1=B, 2=Yes` (R408).
+thread, on the Duet rules audit P1-20; R521). It supersedes the two daily numbered Pick Sheets of R408 (Nov 22).
 
 ## 2. The Board and the agents
 
@@ -272,21 +270,17 @@ credit is live, is status and lives in LOOP.md "The seats"):
 - R577 (Ryan, Dec 12 2026, superseding R563 and R574 once Claude resets at Sat Dec 12 6:00 PM CT): Claude (Fable or Opus)
   resumes Board ownership, Opus and Codex Astra (`gpt-6.3-astra`) handle worker builds, Neon (Gemini 4) reviews and supports
   on top for visuals, audio, feel and second-opinion audits, and full cross-family PR review resumes (R501, R532).
-- SUPERSEDED by R577 (Dec 12 2026): R563 (Dec 7 Opus conservation routing to Neon/Codex through Dec 12 6 PM CT).
 - Baseline duties under R557 (subject to R577 and the dated routing line in LOOP "The seats"). Codex (`gpt-6.3-astra`, R573) takes PC lane jobs and worker builds; Opus workers take hard builds, Blender ship models and code builds; small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
   (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
-- Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
-  ended by R264 the same day).
+- Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"); it superseded R257's weekly-limit routing the same day.
 - The API arms (opus, sonnet) run on the Max plan's monthly API credit (Ryan, Nov 12); same model family as the Board, so never
   the different-model check of Opus work (R219).
 - The Board thread may use the Fable advisor (R252: "this chat stands"; none is visible in the Project Board thread on Nov 16, so no document claims it is on); no Fable helpers (R180); not taken: Gemini 4 Hydrogen
   (R250).
 
-Superseded, kept so nobody follows them: the Kimi Code CLI subscription route (R238, R250 item 4, superseded by R257),
-the OpenCode route for short Kimi reviews only (Nov 12, superseded by R250), and Codex as main builder including Blender
-(Nov 14, superseded by R253).
+Superseded seat routes, history only: Kimi Code CLI (R238, R250 item 4, by R257), OpenCode Kimi reviews (by R250), Codex as main builder (by R253).
 Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250, R252, R253, R257, agents-12.
 
 2.7 **Codex defaults to `gpt-6.3-astra` for builds, audits, code reviews and plan or roadmap reviews.**
@@ -375,9 +369,8 @@ exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` ru
 after 15 minutes by default. `repin_fast_forward` is off by default. It requires proven strict ancestry, fresh
 green checks and, for live adoption, the full new pin in the expected executable job call.
 
-**Opus quota exception (SUPERSEDED by R577 on Dec 12 2026; formerly R574).** The Dec 11 to Dec 12 Opus-pause exception
-for same-family `gpt-6.3-astra` audits ended with the Dec 12 6:00 PM CT reset. Full cross-family PR review applies under
-R501 and R532: nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon, never by Astra alone.
+**Cross-family review (R501, R532).** Nobody reviews their own work; Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone.
+The Dec 11 to 12 Opus-pause exception (R574) was superseded by R577 at the Dec 12 2026 6:00 PM CT reset.
 
 **Small fixes (R534).** The Board handles small fixes on the branch. A reviewer may do this only when assigned write access to that branch.
 Read-only reviewers and Artoo send notes to the Board. Only real rework goes back for a new agent run.
@@ -448,6 +441,7 @@ a look costs a whole extra round (R168). Set: Board.
 Keep the single FINDINGS table row, with Ryan's words and the problem he was reacting to, in that file. A one-off job decision
 stays in that issue's body (R532). Write one LATEST file per batch under `contrib/opus/loop/`. Keep standing Board state in
 LOOP.md and rules in this book. The entry pages show how to generate full views without adding them to a commit.
+`contrib/opus/tools/board_logs.js` enforces one row per file, named for its id. Rows cited nowhere that issue 4233 moved are in `docs/archive/findings/`.
 Why: the other models only see the repo, and separate files keep independent updates from colliding. Set: Ryan (project instructions; R189).
 
 2.16 **Argon stays off.** Why: "My subscription ran out and it just wasn't that useful to justify the cost" (R216). Ends when
@@ -824,10 +818,8 @@ reflection lobe is desaturated to a neutral warm-white so Eclipse stays obsidian
 the #1786 lighting. The world PRs fold in the audit cleanups before merge: an obsidian Eclipse hulk finish (#1772), a
 procedural planet fallback when the remix is off (#1776), crystal `_lo` LODs (#1782); the planet relief map's VRAM is
 budgeted in #1780.
-R423 (Ryan, Nov 23 2026, decision card on PR 1772's hulk pictures; its 0.04 and 0.025 floors were replaced by R425 below): hulks sat in band 3 at 0.04 to 0.045 linear base
-(burnt, dull, Eclipse obsidian at the floor), with one exception: Chorus hulks only go below the band 3 floor, to about
-0.025 (0.025 to 0.03, the low end of Eclipse's interior range), because at the floor the tan chitin wrecks were still the
-lightest shapes in a hulk field at camera 170. Eclipse hulks are unchanged. Code: `godot/assets/ships/a4_props.gd`
+R423 (Ryan, Nov 23 2026, PR 1772 hulk pictures): hulks are burnt and dull in band 3, Chorus hulks darker than the rest because
+tan chitin wrecks read lightest at camera 170; its 0.04 and 0.025 floors are replaced by R425 below. Code: `godot/assets/ships/a4_props.gd`
 HULK_BAND and CHORUS_HULK_BAND, checked by station_size_check and unwired_station_hulk_check.
 R425 (Ryan, Nov 23 2026, on the Chorus material probe for PR 1772): a wreck is never lighter than its own live paint
 dimmed to 60 percent; the hulk floor only stops pure black (0.005 linear). The 0.04 floor (R420) and R423's 0.025 for
@@ -989,36 +981,26 @@ A new check adds only its row there (merge=union lets independent rows land toge
 godot/tools/ci/godot_check_times.txt: a check with no time counts as 10 s, and the Board refreshes the file from green
 main runs with `node contrib/opus/tools/check_times.js --write`. The list step fails on a name twice in either file
 (issue 3138).
-A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the Godot
-game shards and rules jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved,
-main runs every check. Main always runs A16 and prepares its Godot import, even without game shards or rules jobs.
-Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
-Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
-workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
-proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
-Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
-the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
-one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`, on `pull_request`: GitHub blocks `pull_request_target` on public repos by default); until that run reports, the required
-`All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
-pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
-where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,
-cut before the #2993 A16 guard, merged without it. A PR that carries a runner base (`Runner Base: origin/<branch>`) whose own PR
-is still open is held until that PR merges or closes, or until the Board adds "Carries #N on purpose" to the PR body and reruns
-checks (#2975 merged 18 of 2851's commits under review). A stale A16 fixture record bakes A16 on GitHub and compares the model
-bytes with the committed fixture: an identical model passes with a note (only the record's digest line is stale, #2972 and
-#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988). An empty,
-truncated or hand-broken record is not a stale digest: it fails before any bake.
-The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
-is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
-The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated
-import cache keyed to the merged Godot tree, import recipe and engine. See [the Board rollout](ci/checks_prepare_2818.md).
-For a verified PR, the planner uses the merge-base diff plus the paths the merged tree changes. `tools/ci/select_checks.js`
-lists the inputs for the rules jobs, standing rows and game areas. It skips frozen browser fixture rows on a proved
-diff that does not change their inputs. An area plan can skip game shards, and the first selected
-shard runs the seeded bot battle and the campaign reads when the rules jobs skip. Set `GODOT_CHANGED_AREA_CHECKS=0` to use
-all game shards for code changes. A hand run without a base, a non-main base and changes to .github/ or the selection run
-the full Godot checks for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
-Nov 27 to 29 touched rules, yet every PR paid 11 to 14 minutes (issue 2383).
+Routing and skips are code; each line names its enforcer, which wins over any copy here:
+- `tools/ci/plan.js` routes branches for both workflows, pins main once and makes every job and skip decision. A conflict with
+  pinned main fails the run. Without proof of an exact open PR head outside main the Godot jobs skip and `All checks` fails (R466).
+  `All checks` accepts a skipped job only if the plan waived it.
+- `tools/ci/docs_only.js`: a docs and pictures push runs the standing checks and skips the Godot shards and rules jobs. Main needs
+  a proved diff from its previous SHA or runs everything, and always runs A16 (audit GH-03, issues 1487 and 2787). Real-hull
+  coverage reports skipped when the hulls are absent.
+- `tools/ci/select_checks.js`: on a verified PR, `tools/ci/plan.js` joins the merge-base diff with the paths the merged tree
+  changes, and that set picks the rules jobs, standing rows and game areas. A change under `.github/`, `tools/ci/` or
+  `contrib/opus/tools/run_all_checks.js` runs every check. A manual dispatch with no base, a non-main base or an unreadable
+  diff runs the full Godot checks; `GODOT_CHANGED_AREA_CHECKS=0` runs every shard (issue 2383).
+- `claude_pr_checks.yml`: `checks.yml` skips `claude/` pushes; opening or pushing a PR from one starts its checks, and `All checks`
+  shows as expected, never passed, until it reports (issue 3050). Do not start checks by hand for such a PR.
+- "Take main first" (R552): a branch whose `checks.yml` or `auto_pr.yml` differs from pinned main without changing it fails. A PR
+  whose `Runner Base: origin/<branch>` PR is still open is held until that merges or closes, or the Board adds "Carries #N on
+  purpose" and reruns checks (#2975).
+- A stale A16 fixture record bakes A16 on GitHub: an identical model passes with a note, a changed one fails on main and on a
+  branch that changed a hashed input, and an empty or broken record fails before any bake (issues 2790, 2988, 3046).
+- The #2818 workflow prepares the merged tree and one verified Godot import for every check job, with a cache keyed to the
+  tree, import recipe and engine ([the Board rollout](ci/checks_prepare_2818.md)).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is

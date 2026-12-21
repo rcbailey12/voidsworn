@@ -41,14 +41,10 @@ const PROCESS_FROM = 537;
 // that stops firing is an error, so the list can only shrink.
 const KNOWN_BASELINE = [];
 
-// Soft transition keys for pre-existing hits exposed when #4225 extended docFiles() to
-// .claude/rules/*.md and contrib/opus/LOOP.md; fixed concurrently in SL-6 (#4230).
-// Kept merge-order-independent: suppressed while present, no stale error once SL-6 lands.
-const TRANSITION_ALLOW = new Set([
-  'superseded|contrib/opus/LOOP.md|R451',
-  'range|contrib/opus/LOOP.md|R254 to R268',
-  'superseded|.claude/rules/ships.md|R451',
-]);
+// Soft transition keys for a cross-PR handoff: suppressed while present, never a stale error.
+// Empty: SL-7 (issue 4233) fixed the last three hits in contrib/opus/LOOP.md and
+// .claude/rules/ships.md that #4225 exposed. Add a key only for a hit another open PR fixes.
+const TRANSITION_ALLOW = new Set([]);
 
 function readIf(root, rel) {
   const full = path.join(root, rel);
@@ -366,10 +362,10 @@ function runSelfTest() {
     fs.rmSync(extraRoot, { recursive: true, force: true, maxRetries: 3 });
   }
 
-  const postSl6 = applyBaseline({ fails: [] });
-  assert('TRANSITION_ALLOW does not produce stale failures once SL-6 clears those hits',
-    postSl6.stale.length === 0 && postSl6.unexpected.length === 0,
-    'got stale=' + postSl6.stale.join(',') + ' unexpected=' + postSl6.unexpected.length);
+  const clean = applyBaseline({ fails: [] });
+  assert('TRANSITION_ALLOW is empty and a clean run reports no known, stale or unexpected items',
+    TRANSITION_ALLOW.size === 0 && clean.known.length === 0 && clean.stale.length === 0 && clean.unexpected.length === 0,
+    'got allow=' + [...TRANSITION_ALLOW].join(',') + ' stale=' + clean.stale.join(',') + ' unexpected=' + clean.unexpected.length);
 
   return { checks, bad };
 }
