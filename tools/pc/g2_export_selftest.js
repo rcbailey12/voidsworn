@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 if (process.platform !== 'win32') {
   console.log('SKIP: playtest export fixture needs Windows cmd.exe');
@@ -69,6 +69,9 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   // Issue 4287: a resource the package lost is only an ERROR line, and the check still exits 0.
   'if "%FIXTURE_FAILURE%"=="package-load" echo ERROR: Failed loading resource: res://ui/theme/h5/card_frame.svg.',
   'if "%FIXTURE_FAILURE%"=="package-parse" echo SCRIPT ERROR: Parse Error: Could not preload resource file',
+  'if not "%FIXTURE_FAILURE%"=="package-locked" exit /b 0',
+  'echo ERROR: Failed loading resource: res://ui/theme/h5/card_frame.svg.',
+  'call :lock "%CHECK_OUT%"',
   'exit /b 0',
   ':smoke',
   'echo fixture smoke check gpu_mode=%PC_GPU_MODE%',
@@ -81,7 +84,8 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'echo fixture smoke report path %~nx1',
   'echo ok the asset builder ran without script errors',
   'if "%FIXTURE_FAILURE%"=="parse" echo SCRIPT ERROR: Parse Error: Expected end of statement',
-  'if "%FIXTURE_FAILURE%"=="smoke-load" echo \x1b[1;31mERROR:\x1b[0;91m Failed loading resource: res://portraits/painted/aelith.webp.',
+  ...['smoke-load', 'smoke-locked'].map(f =>
+    `if "%FIXTURE_FAILURE%"=="${f}" echo \x1b[1;31mERROR:\x1b[0;91m Failed loading resource: res://portraits/painted/aelith.webp.`),
   'if "%FIXTURE_FAILURE%"=="no-report" exit /b 0',
   // copy keeps the old write time, like a report some earlier run left behind
   'if "%FIXTURE_FAILURE%"=="stale-report" (',
@@ -95,6 +99,13 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'set "FIXTURE_SOFTLOCKS=0"',
   'if "%FIXTURE_FAILURE%"=="softlocks" set "FIXTURE_SOFTLOCKS=1"',
   '>"%~1" echo {"runs":[%FIXTURE_RUNS%],"errors":%FIXTURE_ERRORS%,"softlocks":%FIXTURE_SOFTLOCKS%}',
+  'if "%FIXTURE_FAILURE%"=="smoke-locked" call :lock "%SMOKE_OUT%"',
+  'exit /b 0',
+  // Asks the helper further down to lock this step's own output file, and goes on only once the lock is held.
+  ':lock',
+  '>"%FIXTURE_LOCK%.want" echo %~1',
+  ':lock_wait',
+  'if not exist "%FIXTURE_LOCK%.got" (ping -n 2 127.0.0.1 >nul & goto lock_wait)',
   'exit /b 0',
   ':check',
   'set /p "CHECK_CANDIDATE="<"%~1"',
@@ -239,6 +250,40 @@ assert.match(read(log), /fixture asset build/, 'installed ships manifest must ru
 assertLiveUntouched('ships-stamp-refresh');
 fs.rmSync(shipsManifest, { force: true });
 console.log('PASS: negative exit codes, missing gen/manifest.json, and installed ship stamp refreshes are enforced');
+
+// Astra on PR 4293: another program holds the output file while the step's exit code and report are both good. The output
+// names a lost resource that nobody can read, so the gate has to stop because the read itself failed.
+const lockHelper = [
+  '$f = $env:FIXTURE_LOCK; $p = $null',
+  'while (-not $p) { Start-Sleep -Milliseconds 50; if (Test-Path -LiteralPath "$f.want") { try { $p = [IO.File]::ReadAllText("$f.want").Trim() } catch { } } }',
+  '$h = New-Object IO.FileStream($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]"ReadWrite, Delete")',
+  '$h.Lock(0, [long]::MaxValue)',
+  '[IO.File]::WriteAllText("$f.got", "locked")',
+  'Start-Sleep -Seconds 60',
+].join('\n');
+for (const [failure, message] of [
+  ['package-locked', /^FAIL: the package check printed a load or script error, or its output could not be read/m],
+  ['smoke-locked', /^FAIL: smoke output could not be read: /m],
+]) {
+  const lock = path.join(root, `lock ${failure}`);
+  const env = cleanEnv({ FIXTURE_FAILURE: failure, FIXTURE_LOCK: lock });
+  const helper = spawn('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(`$ErrorActionPreference = "Stop"\n${lockHelper}`, 'utf16le').toString('base64')],
+    { env, stdio: 'ignore', windowsHide: true });
+  try {
+    const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+      cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8', env,
+    });
+    const text = read(log);
+    assert.ok(fs.existsSync(`${lock}.got`), `${failure}: the output file was never locked, so this case proved nothing\n${text}`);
+    assert.equal(r.status, 1, `${failure}: ${r.error || ''}\n${text}\n${r.stderr}`);
+    assert.match(text, message, `${failure}: ${text}`);
+    assert.doesNotMatch(text, /^OK/m, text);
+    assertLiveUntouched(failure);
+  } finally {
+    helper.kill();
+  }
+}
+console.log('PASS: a package check or smoke output that cannot be read stops the export');
 
 // Report-level failures: the smoke exits 0, so only the report and output checks can stop the promotion (issue 1365).
 const reportFailures = ['no-report', 'stale-report', 'one-run', 'errors', 'softlocks', 'parse', 'smoke-load'];

@@ -158,11 +158,15 @@ func _bake() -> bool:
 			return false
 		images.append(im)
 	var splash := raster(splash_svg(), SPLASH)
-	if splash == null or splash.save_png(OUT + "boot_splash.png") != OK or images.back().save_png(OUT + "app_icon.png") != OK:
-		return false
-	var f := FileAccess.open(OUT + "app_icon.ico", FileAccess.WRITE)
+	return (splash != null and _write("boot_splash.png", splash.save_png_to_buffer())
+			and _write("app_icon.png", images.back().save_png_to_buffer()) and _write("app_icon.ico", ico(images)))
+
+
+func _write(file: String, bytes: PackedByteArray) -> bool:
+	var f := FileAccess.open(OUT + file, FileAccess.WRITE)
 	if f == null:
+		printerr("bake_app_icon: could not write %s" % file)
 		return false
-	f.store_buffer(ico(images))
+	f.store_buffer(bytes)
 	f.close()
 	return true

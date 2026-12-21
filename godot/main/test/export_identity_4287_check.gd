@@ -13,6 +13,7 @@ const REACH := preload("res://tools/ci/test/runtime_imports_check.gd")   # its f
 const BAKE := preload("res://main/icon/bake_app_icon.gd")
 const Main := preload("res://main/main.gd")
 const PlaytestNotes := preload("res://ui/playtest_notes.gd")
+const Portraits := preload("res://portraits/portraits.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 
@@ -24,8 +25,14 @@ const LEFT_OUT := ["res://tools/ci/fx_pictures.gd", "res://tools/ci/vertex_probe
 const PACKED_FOR_JOBS := ["res://tools/ci/check_guard.gd", "res://ui/campaign/shipyard_r6_shots.gd"]
 
 
-# The real Main with nothing launched, so only its start and its close run.
+# The real Main with nothing launched, so only its start and its close run. windowed stands in for the player's window:
+# without it this is the plain headless run it looks like, which must not touch the session mark.
 class TestMain extends Main:
+	var windowed := true
+
+	func _has_window() -> bool:
+		return windowed or super()
+
 	func _finish_launch(_prefetch := false) -> void:
 		pass
 
@@ -53,6 +60,17 @@ class LogLines extends Logger:
 		return out
 
 
+# Stands in for the engine's own log file: every printed line goes into the file while on is true.
+class FileTee extends Logger:
+	var file: FileAccess
+	var on := true
+
+	func _log_message(message: String, _error: bool) -> void:
+		if on:
+			file.store_string(message)
+			file.flush()
+
+
 var failures := 0
 var _log := LogLines.new()
 var _work := ""
@@ -60,7 +78,10 @@ var _work := ""
 
 func _init() -> void:
 	GUARD.arm(self, "export_identity_4287_check")
-	_run.call_deferred()
+	if OS.get_cmdline_user_args().has("--note-child"):
+		_note_child.call_deferred()
+	else:
+		_run.call_deferred()
 
 
 func check(ok: bool, what: String) -> void:
@@ -83,7 +104,9 @@ func _run() -> void:
 	_check_excludes(preset)
 	_check_gate_lists()
 	await _check_note_logs()
+	_check_real_engine_logs()
 	await _check_session_mark()
+	_check_real_headless_run()
 	await _check_real_quit()
 
 
@@ -235,10 +258,27 @@ func _check_gate_lists() -> void:
 	Main._check_hud(["brace", "no_such_icon"], ["deck_frame", "no_such_frame"], ["NO_SHIP"], bad)
 	check(bad.size() == 4 and str(bad).contains("no_such_icon") and str(bad).contains("no_such_frame") and str(bad).contains("ships_top/NO_SHIP"),
 			"a lost icon, frame and ship picture each fail the package check %s" % str(bad))
+	var index: Dictionary = Portraits._index().duplicate(true)
+	var shown := Portraits.shown_files()
+	check(shown.size() > 250 and shown.has("res://portraits/painted/aelith.webp") and shown.has("res://portraits/crests/vex.svg")
+			and shown.has("res://portraits/nemesis/pool/nem_corsair_1_burn_patch.webp") and shown.has("res://portraits/nemesis/scars/scar_burn.png")
+			and shown.has("res://portraits/nemesis/frame_corsair.png") and shown.has("res://portraits/crests/faction_hegemony.svg"),
+			"the package check asks for every painting, crest, Hunter, scar and frame (%d pictures)" % shown.size())
+	# a lost picture of each kind, and a faction with no Hunters
+	index["painted"]["aelith"]["pick"] = "painted/lost.webp"
+	for id in Portraits.hunter_ids("chorus"):
+		index["nemesis"].erase(id)
+	Portraits.clear_static()
+	Portraits._idx = index
+	Portraits._sc = {"kinds": {"lost": {}}}
+	for file in shown:   # known good from export_ship_check_test, so only the planted ones are loaded here
+		Portraits._cache[file] = PlaceholderTexture2D.new()
+		Portraits._cache[file].size = Vector2(8, 8)
+	Portraits._cache["res://portraits/crests/vex.svg"] = null
 	bad = []
-	Main._check_portraits({"painted": {"a": {"pick": "painted/lost.webp"}}, "nemesis": {}}, {"b": {"file": "crests/lost.svg"}}, {"kinds": {"lost": {}}}, bad)
-	check(bad.size() == 4 and str(bad).contains("painted/lost.webp") and str(bad).contains("crests/lost.svg") and str(bad).contains("scar_lost.png")
-			and str(bad).contains("no nemesis portraits listed"), "a lost painting, crest and scar, and an empty Hunter list, each fail the package check %s" % str(bad))
+	Main._check_portraits(bad)
+	check(bad.size() == 4 and str(bad).contains("painted/lost.webp") and str(bad).contains("crests/vex.svg") and str(bad).contains("scar_lost.png")
+			and str(bad).contains("Hunter portraits listed for chorus"), "a lost painting, crest and scar, and an empty Hunter list, each fail the package check %s" % str(bad))
 
 
 static func _names(dir: String, ext: String) -> Array:
@@ -258,8 +298,10 @@ func _check_note_logs() -> void:
 	var notes_root := _work.path_join("notes")
 	OS.set_environment("PLAYTEST_NOTES_DIR", notes_root)
 	var source := _work.path_join("engine.log")
-	var live := FileAccess.open(source, FileAccess.WRITE)   # held open all through, as the engine holds its own log
-	_say(live, "line one")
+	var tee := FileTee.new()
+	tee.file = FileAccess.open(source, FileAccess.WRITE)   # held open all through, as the engine holds its own log
+	OS.add_logger(tee)
+	print("line one")
 	var notes := PlaytestNotes.new()
 	notes.engine_log_override = source
 	notes.capture_image_override = func() -> Image: return Image.create_empty(64, 36, false, Image.FORMAT_RGBA8)
@@ -272,43 +314,92 @@ func _check_note_logs() -> void:
 	notes.open_note()
 	var saved: Dictionary = notes.save_note()
 	var copy: String = notes.get_session_dir().path_join("godot.log")
-	check(saved.get("ok") == true and FileAccess.get_file_as_string(copy) == "line one\n", "saving a note copies the running engine log into its session folder")
+	check(saved.get("ok") == true and FileAccess.get_file_as_string(copy).begins_with("line one\n"), "saving a note copies the running engine log into its session folder")
 	var json = JSON.parse_string(FileAccess.get_file_as_string(notes.get_session_dir().path_join("note_001.json")))
 	check(json is Dictionary and json.get("engine_log") == "godot.log", "the note's data names the log")
 	check(FileAccess.get_file_as_string(notes.get_session_dir().path_join("notes.md")).contains("[godot.log](godot.log)"), "notes.md links the log")
 
-	_say(live, "line two")
+	print("line two")
 	notes.open_note()
-	check(FileAccess.get_file_as_string(copy) == "line one\nline two\n", "opening the box again brings the copy up to date")
-	_say(live, "line three")
+	check(FileAccess.get_file_as_string(copy).contains("\nline two\n"), "opening the box again brings the copy up to date")
+	print("line three, long and with letters of two bytes: ", "é".repeat(40000))   # the copy is still known by its last lines
 	notes.save_note()
-	check(FileAccess.get_file_as_string(copy).ends_with("line three\n"), "the next save does too")
+	check(FileAccess.get_file_as_string(copy).contains("\nline three"), "the next save does too")
 
 	notes.engine_log_override = _work.path_join("no_such.log")
 	notes.open_note()
 	saved = notes.save_note()
 	check(saved.get("ok") == true and saved["record"]["engine_log"] == "", "a run with no engine log still saves its note")
+	# file logging off, or sent elsewhere: a log still lies at the usual path, and it is another run's
 	notes.engine_log_override = source
 	DirAccess.remove_absolute(copy)
+	tee.on = false
+	notes.open_note()
+	saved = notes.save_note()
+	check(saved.get("ok") == true and saved["record"]["engine_log"] == "" and not FileAccess.file_exists(copy) and not FileAccess.file_exists(copy + ".tmp"),
+			"a log this run does not write to is never attached")
+	tee.on = true
 	DirAccess.make_dir_absolute(copy)   # something else has the name
 	notes.open_note()
 	saved = notes.save_note()
-	check(saved.get("ok") == true and saved["record"]["engine_log"] == "" and notes.get_note_count() == 4, "a log that cannot be copied still saves its note")
+	check(saved.get("ok") == true and saved["record"]["engine_log"] == "" and notes.get_note_count() == 5, "a log that cannot be copied still saves its note")
 	DirAccess.remove_absolute(copy)
 
-	_say(live, "last line")
+	print("last line")
 	var session: String = notes.get_session_dir()
 	notes.free()
-	check(FileAccess.get_file_as_string(copy).ends_with("last line\n"), "closing the game brings the copy up to the end of the run")
+	check(FileAccess.get_file_as_string(copy).contains("\nlast line\n"), "closing the game brings the copy up to the end of the run")
 	check(not FileAccess.file_exists(copy + ".tmp") and DirAccess.get_directories_at(notes_root).size() == 1 and session.begins_with(notes_root.replace("\\", "/")),
 			"one session folder, and no half-written copy left in it")
-	live.close()
+	OS.remove_logger(tee)
+	tee.file.close()
 	OS.set_environment("PLAYTEST_NOTES_DIR", had)
 
 
-static func _say(f: FileAccess, line: String) -> void:
-	f.store_string(line + "\n")
-	f.flush()
+# The real engine log, in a second Godot: one run on the default log, then one with --log-file, which leaves the first
+# run's log lying at the usual path.
+func _check_real_engine_logs() -> void:
+	var had := OS.get_environment("PLAYTEST_NOTES_DIR")
+	OS.set_environment("PLAYTEST_NOTES_DIR", _work.path_join("child_notes"))
+	var usual := ProjectSettings.globalize_path(str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")))
+	var first := _child_note([])
+	check(first.get("engine_log") == "godot.log" and str(first.get("copy")).contains("the child says hello"), "a real run's note keeps its real engine log %s" % str(first.get("engine_log")))
+	var elsewhere := _work.path_join("elsewhere.log")
+	var second := _child_note(["--log-file", elsewhere])
+	check(FileAccess.get_file_as_string(elsewhere).contains("the child says hello") and FileAccess.get_file_as_string(usual).contains("the child says hello"),
+			"with --log-file the run logs elsewhere, and an older log still lies at the usual path")
+	check(second.get("ok") == true and second.get("engine_log") == "" and second.get("copy") == "", "that older log is not attached to the note")
+	OS.set_environment("PLAYTEST_NOTES_DIR", had)
+
+
+func _godot(args: Array) -> String:
+	var out := []
+	var rc := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://")] + args, out, true)
+	return "rc %d\n%s" % [rc, "\n".join(out)]
+
+
+func _child_note(engine_args: Array) -> Dictionary:
+	var said := _godot(engine_args + ["--script", (get_script() as Script).resource_path, "--", "--note-child"])
+	for line in said.split("\n"):
+		if line.begins_with("CHILD_NOTE "):
+			return JSON.parse_string(line.trim_prefix("CHILD_NOTE "))
+	print(said)
+	return {}
+
+
+func _note_child() -> void:
+	print("the child says hello")
+	var notes := PlaytestNotes.new()
+	notes.capture_image_override = func() -> Image: return Image.create_empty(64, 36, false, Image.FORMAT_RGBA8)
+	root.add_child(notes)
+	await process_frame
+	notes.open_note()
+	var saved: Dictionary = notes.save_note()
+	var copy: String = notes.get_session_dir().path_join("godot.log")
+	print("CHILD_NOTE ", JSON.stringify({"ok": saved.get("ok"), "engine_log": saved.get("record", {}).get("engine_log"),
+			"copy": FileAccess.get_file_as_string(copy) if FileAccess.file_exists(copy) else ""}))
+	notes.free()
+	quit(0)
 
 
 # ---------------------------------------------------------------- 4. the open session's mark
@@ -316,9 +407,10 @@ static func _say(f: FileAccess, line: String) -> void:
 const NOTICE := "PREVIOUS SESSION DID NOT CLOSE CLEANLY"
 
 
-func _start(flags := {}) -> TestMain:
+func _start(flags := {}, windowed := true) -> TestMain:
 	var main := TestMain.new()
 	main.args = flags.duplicate()
+	main.windowed = windowed
 	root.add_child(main)
 	return main
 
@@ -350,39 +442,60 @@ func _check_session_mark() -> void:
 	# a session that never closed: its mark is still there, and Godot has put its log aside under its start time
 	var logs := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")).get_base_dir()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(logs))
-	var old := ["godot2098-01-02T03.04.05.log", "godot2099-01-02T03.04.05.log"]
+	# the first of these was renamed as the lost session started, the second at the start after it, the third by a later
+	# tool run; the others only look like logs of the game
+	var old := ["godot2026-12-20T21.15.00.log", "godot2026-12-20T22.40.10.log", "godot2099-01-02T03.04.05.log",
+			"unrelated.log", "zz2026-12-20T22.00.00.log", "godot_notes.log", "godot2026-12-20T22.00.00.txt", "godot2026-12-20T21.30.00-copy.log"]
 	for f in old:
 		FileAccess.open(logs.path_join(f), FileAccess.WRITE).close()
 	_leave_mark(JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"}))
 	main = _start()
 	var said := _log.take(NOTICE)
-	check(said.size() == 1 and said[0].contains("2026-12-20T21:15:00") and said[0].contains("4242") and said[0].contains(old[1]),
-			"a session that did not close is reported once, with its start, its process and the newest earlier log")   # never print the notice here: _log would count it
+	check(said.size() == 1 and said[0].contains("2026-12-20T21:15:00") and said[0].contains("4242") and said[0].contains("/" + old[1]),
+			"a session that did not close is reported once, with its start, its process and its own log")   # never print the notice here: _log would count it
 	check(int(JSON.parse_string(_mark())["pid"]) == OS.get_process_id(), "the new session's mark replaces it")
 	main.free()
 	check(_mark() == "", "and is taken away at its own close")
-	for f in old:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(logs.path_join(f)))
+	_leave_mark(JSON.stringify({"pid": 4242, "started": "2099-06-01T00:00:00"}))
+	main = _start()
+	said = _log.take(NOTICE)
+	check(said.size() == 1 and said[0].contains("none kept"), "a session with no log of its own is not given an older one")
+	main.free()
 
-	for damaged in ["", "{\"pid\":", "[1, 2]"]:
+	for damaged in ["", "{\"pid\":", "[1, 2]", "{\"pid\":null,\"started\":null}", "{\"pid\":[7],\"started\":7}", "{\"pid\":\"x\"}"]:
 		_leave_mark(damaged)
 		main = _start()
 		said = _log.take(NOTICE)
-		check(said.size() == 1 and said[0].contains("at an unknown time"), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
+		check(said.size() == 1 and said[0].contains("at an unknown time, process 0.") and said[0].contains("/" + old[2]), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
 		main.free()
+
+	for f in old:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(logs.path_join(f)))
 
 	main = _start()
 	var other := JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"})
 	_leave_mark(other)
 	main.free()
 	check(_mark() == other, "closing one copy of the game leaves another copy's mark alone")
-	for flag in ["bot-runs", "check-export", "player-path"]:
-		main = _start({flag: "1"})
+	main = _start({}, false)
+	check(_mark() == other and _log.take(NOTICE).is_empty(), "a plain headless run neither reads nor writes the mark")
+	main.free()
+	check(_mark() == other, "a plain headless run leaves it at its close")
+	for flag in ["bot-runs", "check-export", "player-path", "quit-after", "shots", "seed"]:
+		main = _start({flag: "600"})
 		check(_mark() == other and _log.take(NOTICE).is_empty(), "--%s neither reads nor writes the mark" % flag)
 		main.free()
 		check(_mark() == other, "--%s leaves it at its close" % flag)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SESSION_OPEN_PATH))
 	await process_frame
+
+
+# The whole game started headless and closed by the engine, with the mark of a crash still waiting for the player.
+func _check_real_headless_run() -> void:
+	var waiting := _mark()
+	var said := _godot(["--quit-after", "2"])
+	check(waiting != "" and said.begins_with("rc 0") and _mark() == waiting and not said.contains(NOTICE),
+			"a real headless run of the game leaves a waiting mark as it was (%s)" % said.get_slice("\n", 0))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SESSION_OPEN_PATH))
 
 
 # The game's own way out: the mark stands until the scenes are gone, so a crash on the way out is still reported.

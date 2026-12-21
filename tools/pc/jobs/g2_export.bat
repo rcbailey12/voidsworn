@@ -112,7 +112,7 @@ rem findstr answers 1 for a file with no such line and also for a file it cannot
 type "%CHECK_OUT%" >> "%LOG%" && set "CHECK_READ=1"
 findstr /l /c:"Failed loading resource" /c:"SCRIPT ERROR:" /c:"Parse Error:" "%CHECK_OUT%" >nul 2>&1
 if "%ERRORLEVEL%"=="1" if "%CHECK_READ%"=="1" set "CHECK_OK=1"
-move /y "%CHECK_OUT%" "%SHOTS%\g2_export_check_output.txt" >nul
+if exist "%CHECK_OUT%" move /y "%CHECK_OUT%" "%SHOTS%\g2_export_check_output.txt" >nul
 if not "%CHECK_RC%"=="0" goto failed
 if not "%CHECK_OK%"=="1" (echo FAIL: the package check printed a load or script error, or its output could not be read, see above and shots\g2_export_check_output.txt >> "%LOG%" & goto failed)
 echo package check output: no load or script errors >> "%LOG%"
@@ -140,7 +140,7 @@ powershell -NoProfile -Command ^
   "if ($f.LastWriteTimeUtc.Ticks -lt [long]$env:SMOKE_START) { Write-Output 'FAIL: the smoke report is older than this run'; exit 1 };" ^
   "try { $j = Get-Content -LiteralPath $r -Raw | ConvertFrom-Json } catch { Write-Output 'FAIL: the smoke report is not JSON'; exit 1 };" ^
   "$runs = @($j.runs).Count; if ($runs -ne 2 -or $j.errors -ne 0 -or $j.softlocks -ne 0) { Write-Output ('FAIL: smoke report has {0} runs, {1} errors, {2} softlocks (want 2, 0, 0)' -f $runs, $j.errors, $j.softlocks); exit 1 };" ^
-  "$bad = @(Select-String -LiteralPath $env:SMOKE_OUT -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):|Failed loading resource');" ^
+  "try { $bad = @(Select-String -ErrorAction Stop -LiteralPath $env:SMOKE_OUT -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):|Failed loading resource') } catch { Write-Output ('FAIL: smoke output could not be read: ' + $_.Exception.Message); exit 1 };" ^
   "if ($bad.Count) { Write-Output ('FAIL: smoke output has a load or script error: ' + $bad[0].Line.Trim()); exit 1 };" ^
   "Write-Output 'smoke report checked: 2 runs, 0 errors, 0 softlocks, no load or script errors'" >> "%LOG%" 2>&1
 if "%ERRORLEVEL%"=="0" set "SMOKE_OK=1"

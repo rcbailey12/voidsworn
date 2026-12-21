@@ -907,6 +907,9 @@ func _ensure_session_dir() -> Dictionary:
 
 # Issue 4287: Godot keeps only the newest logs in user://logs, and other runs on this PC use that folder up (Playtest 7's
 # were lost that way). So each note also copies this run's log into the session folder, whole or not at all.
+# The file at the usual path can be another run's: file logging can be off, or sent elsewhere with --log-file, which the
+# engine takes off its argument list, so no script can see it. So this first writes a line only this run could write, and
+# keeps the copy only when the line is in it.
 # Returns the copy's file name, or "" when there is no log to copy; a note is never held up by its log.
 func _copy_engine_log(why: String) -> String:
 	if _session_dir.is_empty() or not DirAccess.dir_exists_absolute(_session_dir):
@@ -917,15 +920,26 @@ func _copy_engine_log(why: String) -> String:
 	if not FileAccess.file_exists(source):
 		return ""
 	# A release build holds print() lines in memory, and an error line writes them out: without this the copy is empty.
-	printerr("[playtest_notes] %s: copying the engine log to %s" % [why, _session_dir])
+	var line := "[playtest_notes] %s: copying the engine log (run %d, %d us)" % [why, OS.get_process_id(), Time.get_ticks_usec()]
+	printerr(line)
 	var path := _session_dir.path_join(ENGINE_LOG_NAME)
 	var tmp := path + ".tmp"
-	if DirAccess.dir_exists_absolute(path) or DirAccess.copy_absolute(source, tmp) != OK or DirAccess.rename_absolute(tmp, path) != OK:
+	if (DirAccess.dir_exists_absolute(path) or DirAccess.copy_absolute(source, tmp) != OK or not _ends_near(tmp, line)
+			or DirAccess.rename_absolute(tmp, path) != OK):
 		if FileAccess.file_exists(tmp):
 			DirAccess.remove_absolute(tmp)
-		push_warning("[playtest_notes] could not copy the engine log to %s" % path)
+		push_warning("[playtest_notes] no engine log copied to %s: it could not be written, or this run does not log to %s" % [path, source])
 		return ENGINE_LOG_NAME if FileAccess.file_exists(path) else ""   # an older copy still stands
 	return ENGINE_LOG_NAME
+
+
+# True when the line is in the last 64 KB of the file. Compared as bytes: a cut through a letter would not decode.
+static func _ends_near(path: String, line: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	f.seek(maxi(0, f.get_length() - 65536))
+	return f.get_buffer(65536).hex_encode().contains(line.to_utf8_buffer().hex_encode())
 
 
 static func _write_text_atomic(path: String, text: String) -> bool:

@@ -233,19 +233,20 @@ func _exit_tree() -> void:
 
 # Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
 # start means the last session crashed or was ended from outside, or another copy of the game is open: the log says so
-# and names the log to read. Runs that are not a player's session leave it alone, so they neither hide a crash nor
-# fake one, and the player-path recorder also needs its profile empty (player_path.gd prepare_profile).
+# and names the log to read. Only the player's own launch reads or writes it (player_launch): a headless run or a job run
+# on the same profile would otherwise take away the mark of a real crash before the player's next start could report it.
 var _session_open := false
 
 
 func _open_session() -> void:
-	if args.has("bot-runs") or args.has("check-export") or args.has("player-path"):
+	if not player_launch():
 		return
 	if FileAccess.file_exists(SESSION_OPEN_PATH):
 		var last := _read_session()
 		# printerr reaches the log file at once, where a release build keeps print() lines in memory for a while
-		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. Newest earlier log: %s" % [
-			str(last.get("started", "at an unknown time")), int(last.get("pid", 0)), _newest_earlier_log()])
+		var started := str(last.get("started")) if last.get("started") is String else ""
+		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. Its log: %s" % [
+			started if started != "" else "at an unknown time", _session_pid(last), _session_log(started)])
 	_session_open = _replace_settings(JSON.stringify({"pid": OS.get_process_id(), "started": Time.get_datetime_string_from_system()}), SESSION_OPEN_PATH)
 	if not _session_open:
 		push_warning("main: could not write %s, so a crash in this session will not be reported" % SESSION_OPEN_PATH)
@@ -256,7 +257,7 @@ func _close_session() -> void:
 		return
 	_session_open = false
 	# a second copy of the game may have put its own mark there meanwhile
-	if int(_read_session().get("pid", 0)) == OS.get_process_id():
+	if _session_pid(_read_session()) == OS.get_process_id():
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SESSION_OPEN_PATH))
 
 
@@ -267,15 +268,33 @@ static func _read_session() -> Dictionary:
 	return {}
 
 
-# Godot renames the last run's log to godot<date and time>.log as it starts, so the names sort by age.
-static func _newest_earlier_log() -> String:
+static func _session_pid(session: Dictionary) -> int:
+	var pid = session.get("pid")
+	return int(pid) if pid is float or pid is int or (pid is String and pid.is_valid_int()) else 0
+
+
+# As each run starts, Godot renames the log of the run before it to <name><date and time>.log. So the log of a session is
+# the first one renamed after that session started, even when other runs came in between. With no start time: the newest.
+static func _session_log(started: String) -> String:
 	var path := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path"))
-	var newest := ""
+	var stem := path.get_file().get_basename()
+	var stamp := RegEx.create_from_string("^\\d{4}-\\d\\d-\\d\\dT\\d\\d\\.\\d\\d\\.\\d\\d$")
+	var after := started.replace(":", ".")
+	var stamps := PackedStringArray()
 	if DirAccess.dir_exists_absolute(path.get_base_dir()):
 		for f in DirAccess.get_files_at(path.get_base_dir()):
-			if f.get_extension() == "log" and f != path.get_file() and f > newest:
-				newest = f
-	return ProjectSettings.globalize_path(path.get_base_dir().path_join(newest)) if newest != "" else "none kept"
+			var s := f.get_basename().trim_prefix(stem)
+			if f == stem + s + "." + path.get_extension() and stamp.search(s) != null:
+				stamps.append(s)
+	stamps.sort()
+	var known := stamp.search(after) != null
+	var found := ""
+	for s in stamps:
+		if not known or s > after:
+			found = s
+			if known:
+				break
+	return ProjectSettings.globalize_path(path.get_basename() + found + "." + path.get_extension()) if found != "" else "none kept"
 
 
 # bot runs: count every engine and script error per run (Godot 4.5+ Logger), since a script error never reaches the run's
@@ -629,33 +648,20 @@ static func _check_hud(icons: Array, frames: Array, ships: Array, bad: Array) ->
 	glyphs.clear_static()
 
 
-# Every face the game can show: each admiral's picked painting and crest, each Hunter with his scars, and the frames.
-static func _check_portraits(index: Dictionary, crests: Dictionary, scars: Dictionary, bad: Array) -> void:
+# Every face the game can show, as portraits.gd lists them. A list that came out short is caught too.
+static func _check_portraits(bad: Array) -> void:
 	var portraits = load("res://portraits/portraits.gd")
 	if portraits == null:
 		bad.append("missing portraits script")
 		return
-	var files := {}
-	for group in ["painted", "nemesis"]:
-		var rows = index.get(group)
-		if not rows is Dictionary or rows.is_empty():
-			bad.append("no %s portraits listed" % group)
-			continue
-		for id in rows:
-			files[str(rows[id].get("pick", ""))] = true
-			for file in rows[id].get("baked", {}).values():
-				files[str(file)] = true
-			for patch in rows[id].get("patch", {}).values():
-				files[str(patch.get("file", ""))] = true
-	for id in crests:
-		files[str(crests[id].get("file", ""))] = true
-	for kind in scars.get("kinds", {}):
-		files["nemesis/scars/scar_%s.png" % kind] = true
+	for path in [portraits.INDEX, portraits.CREST_INDEX, portraits.SCAR_INDEX]:
+		_catalog(path, bad)
 	for fac in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
-		files["crests/faction_%s.svg" % FactionIds.stem(fac)] = true
-		files["nemesis/frame_%s.png" % FactionIds.stem(fac)] = true
-	for file in files:
-		_require_picture(portraits._tex("res://portraits/" + file), "res://portraits/" + file, bad)
+		var hunters: Array = portraits.hunter_ids(fac)
+		if hunters.is_empty() or portraits.captain_pool(fac).size() <= hunters.size():
+			bad.append("no admiral or no Hunter portraits listed for " + fac)
+	for file in portraits.shown_files():
+		_require_picture(portraits._tex(file), file, bad)
 	portraits.clear_static()
 
 
@@ -667,8 +673,7 @@ static func check_runtime_assets() -> Array:
 	var bad := []
 	_check_weapons("res://fx/atlases/weapons", bad)
 	_check_hud(HUD_ICONS, H5_FRAMES, _catalog("res://assets/ships/manifest.json", bad).get("ships", {}).keys(), bad)
-	_check_portraits(_catalog("res://portraits/index.json", bad), _catalog("res://portraits/crests/index.json", bad),
-			_catalog("res://portraits/nemesis/scars/scars.json", bad), bad)
+	_check_portraits(bad)
 	for path in font_files():
 		_require_asset(path, "Font", bad)
 	var podium = load("res://ui/campaign/flagship_podium.gd")
@@ -902,7 +907,7 @@ static func apply_render_scale(vp: Viewport, rs: float) -> void:
 # the player starts the game. Any command-line job flag (bot runs, a quick battle, a scenario, every capture or timing
 # flag, a player path recording) keeps the engine defaults, so measurements never pick up the player's display settings.
 func player_launch() -> bool:
-	return args.is_empty() and player_path == null and not bot_mode and DisplayServer.get_name() != "headless"
+	return args.is_empty() and player_path == null and not bot_mode and _has_window()
 
 
 func _settings_to_ui_sound() -> void:
