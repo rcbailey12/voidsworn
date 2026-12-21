@@ -311,14 +311,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: refs/heads/main
           sparse-checkout: tools/ci
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Rerun the push checks if they missed the PR
         env:
           GH_TOKEN: ${{ github.token }}
+          # Allow for runner queues. Once Prepare source starts we know
+          # this push passed the exact-head check and can stop polling.
           LATE_PR_ATTEMPTS: '210'
           REPO: ${{ github.repository }}
           BRANCH: ${{ needs.open-pr.outputs.branch }}
