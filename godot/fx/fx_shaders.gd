@@ -2002,7 +2002,7 @@ void fragment() {
 		vec3 fld = mix(texture(rcs_atlas, (vec2(mod(b0, 4.0), floor(b0 / 4.0)) + buv) * 0.25).rgb,
 			texture(rcs_atlas, (vec2(mod(b1, 4.0), floor(b1 / 4.0)) + buv) * 0.25).rgb, fract(bf));
 		fld *= fld;
-		vec3 eff_core = mix(core_col, mix(core_col, vec3(0.92, 0.80, 1.0), 0.45), is_eclipse);
+		vec3 eff_core = mix(core_col, mix(core_col, vec3(0.76, 0.56, 1.0), 0.18), is_eclipse);
 		vec3 body_col = mix(eff_core, wash_col, 0.55);
 		vec3 rim_col = wash_col;
 		if (kind == 1) {
@@ -2013,7 +2013,7 @@ void fragment() {
 			rim_col = mix(vec3(0.35, 0.72, 1.0), prism, 0.35);
 		}
 		// Issue 4209 (Order 38A): boost dark violet Eclipse ripple field so pulses read against dark obsidian hulls.
-		fld *= mix(1.0, 2.6, is_eclipse);
+		fld *= mix(1.0, 1.25, is_eclipse);
 		// Issue 4209 (Order 38A): focus Chorus bio-jet core/body and trim blurry wide wash halo.
 		vec3 w_ch = mix(vec3(1.7, 1.15, 0.8), vec3(2.1, 0.85, 0.35), is_chorus);
 		col = (eff_core * fld.r * w_ch.x + body_col * fld.g * w_ch.y + rim_col * fld.b * w_ch.z) * (1.0 - smoothstep(0.8, 1.0, u));
