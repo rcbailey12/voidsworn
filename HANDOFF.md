@@ -27,7 +27,7 @@ Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look
 - **PR #3092 (`#3065` trim pilot):** **HOLD** until after Playtest (`#3065` blocked).
 
 **Post-Playtest-7 Queue (waiting on Ryan's Playtest 7 notes & green light):**
-1. **Issue `#4206`:** Full 3-model "Shift-Left", Governance & CI/PC Workflow Deep Audit (move prose rulings into local deterministic lints/checks, prune stale docs/skills/CI, plus seed `slot_gpu_1` `.godot/imported` from `build/godot/.godot/imported` to eliminate 50-min cold slot imports).
+1. **Issue `#4206`:** Full 3-model "Shift-Left", Governance & CI/PC Workflow Deep Audit (move prose rulings into local deterministic lints/checks, prune stale docs, skills, and CI, plus seed `slot_gpu_1` `.godot/imported` from `build/godot/.godot/imported` to eliminate 50-min cold slot imports).
 2. **Issue `#4211`:** Post-Playtest-7 Council & Order 39 follow-ups (4 `rules.gd` edge cases kept out to preserve verified `49.17%`/`25.00%` balance, `weapon_layers_check.gd:234` hoop-position assertion tightening, moving-ship engine `TRAIL` texture, 1-take audio additions, `SMOKE_LIGHT` vertex hoisting, `x022` opening-cut priority, `_lit_scores` float64 exact-tie precision).
 3. **Open Visual / Listen / Long-Term Trackers:** `#4103` (`H8_23` look check), `#4122` (escort look check), `#3549` (battle audio listen), `#3525` Part 3 (Lyria 4 vs. ElevenLabs side by side listen gate), `#1941` (Hullbreaker optional scrap twist), `#3820`, held R554 (`#3065`, `#3068`, `#3077`, `#3245`), standing (`#256`, `#906`, `#3222`, `#3865`, `#3978`).
 
