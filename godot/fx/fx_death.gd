@@ -28,6 +28,10 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")   # issue 3990: pristine cover cuts kept on disk between launches
+const CUT_TYPES := preload("res://fx/fx_death_cut_types.gd")   # issue 4249: CutWork, CutAbort and the cap roles
+const PLAN := preload("res://fx/fx_death_plan_math.gd")   # issue 4249: the fracture plan's point functions
+const SECTION := preload("res://fx/fx_death_section.gd")   # issue 4249: section fit, kit and UV charts
+const PEEL := preload("res://fx/fx_death_peel.gd")   # issue 4249: the Sunward peel and carve geometry
 const BREAKUP := preload("res://fx/breakup_profile.gd")   # issue 4135: how each faction's hull comes apart, as data
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cut keys hash the faction stem
 const STAGE_IN := preload("res://render/stage_in.gd")
@@ -57,16 +61,17 @@ const SPLIT_GAS_FADE_S := 0.46
 # How a torn edge cools lives in breakup_profile.gd (issue 4135: seam_heat, its hold and tail), counted in effect-clock
 # seconds from each section's release, not from the killing blow.
 const HEAT_STEP := 1.0 / 64.0   # a smaller change in heat is not sent to the material: nobody sees it, the renderer pays
-const CAP_METAL := 0
-const CAP_GLASS := 1
-const CAP_FLESH := 2
-const CAP_LIP := Color(0.25, 1.0, 0, 1)
-const CAP_LIP_INSET := Color(0.25, 0.30, 0, 1)
-const CAP_RIB := Color(0.45, 0, 0, 1)
-const CAP_DECK := Color(0.60, 0, 0, 1)
-const CAP_WALL := Color(0.75, 0, 0, 1)
-const CAP_MACHINERY := Color(0.82, 0, 0, 1)
-const CAP_CORE := Color(0.86, 0, 0, 1)
+# Issue 4249: the cut types live in fx_death_cut_types.gd; these keep DEATH.CAP_*, DEATH.CutWork and the rest.
+const CAP_METAL := CUT_TYPES.CAP_METAL
+const CAP_GLASS := CUT_TYPES.CAP_GLASS
+const CAP_FLESH := CUT_TYPES.CAP_FLESH
+const CAP_LIP := CUT_TYPES.CAP_LIP
+const CAP_LIP_INSET := CUT_TYPES.CAP_LIP_INSET
+const CAP_RIB := CUT_TYPES.CAP_RIB
+const CAP_DECK := CUT_TYPES.CAP_DECK
+const CAP_WALL := CUT_TYPES.CAP_WALL
+const CAP_MACHINERY := CUT_TYPES.CAP_MACHINERY
+const CAP_CORE := CUT_TYPES.CAP_CORE
 
 # Issue 462 (docs/playbooks/deaths_and_hits.md, "A death in three beats"): times are seconds from the killing blow.
 # A cruiser: the tell to 1.38 (lights die, engines flare and go black, a tear opens from the hit side with three chain
@@ -145,9 +150,7 @@ class DeathTimeline:
 				{"name": "drift_and_cool", "at": cut + 0.6}]
 
 const ATLAS_DIR := "res://fx/atlases/death/"
-# One pixel at the staging camera (r 170, vertical FOV 45, 1080 lines). The floor holds distant events readable;
-# the world extent lets them grow naturally as the player zooms in.
-const STAGING_UNITS_PER_PIXEL := 2.0 * 170.0 * tan(PI / 8.0) / 1080.0
+const STAGING_UNITS_PER_PIXEL := CUT_TYPES.STAGING_UNITS_PER_PIXEL   # one pixel at the staging camera (fx_death_cut_types.gd)
 # The one scale table's death core flash (issue 710, R247; docs/playbooks/scale.md), pixels at the staging camera.
 const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 185.0, "capital": 423.0}
 # Minimum core card scale on a 1080-line view. The card floor is after the
@@ -1239,204 +1242,46 @@ static func seeds_for(s, cause: String, r: RandomNumberGenerator) -> PackedVecto
 # all (no triangle splitting: the raggedness comes from the waves and the hull's own triangles); on an authored hull
 # (issue 600) the triangles across a tear are split along it first (_refine), and the tear follows the seams' paths.
 
-# A few random plane waves: [direction * wave number, phase, amplitude]. Mostly across the hull (small x part), so the
-# teeth run along the break.
+# ---------------------------------------------------------------- issue 4249: fracture plan math facades
+# The plan's point functions live in fx_death_plan_math.gd; these keep DEATH._break_f and the rest for checks.
 static func _waves(r: RandomNumberGenerator, L: float, amp: float, count: int, lam_frac := 0.16) -> Array:
-	var out: Array = []
-	var lam := L * lam_frac
-	var a := amp
-	for i in count:
-		var d := Vector3(r.randf_range(-0.35, 0.35), r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0)).normalized()
-		out.append([d * (TAU / maxf(lam, 0.0001)), r.randf() * TAU, a])
-		lam *= 0.5
-		a *= 0.55
-	return out
+	return PLAN._waves(r, L, amp, count, lam_frac)
 
 
 static func _wave_sum(waves: Array, q: Vector3) -> float:
-	var v := 0.0
-	for w: Array in waves:
-		v += sin((w[0] as Vector3).dot(q) + float(w[1])) * float(w[2])
-	return v
+	return PLAN._wave_sum(waves, q)
 
 
-# The signed distance (roughly) to one break: positive on its +x side.
 static func _break_f(b: Dictionary, q: Vector3) -> float:
-	if b.has("path"):
-		# far from the path its waves (at most 0.022 of the length) cannot change the side: skip them
-		if q.x < float(b["xmin"]) - float(b["near"]): return q.x - float(b["xmin"])
-		if q.x > float(b["xmax"]) + float(b["near"]): return q.x - float(b["xmax"])
-		# the waves tear the plating raggedly in side view near the flanks and in plan over the deck, and the insides with
-		# it: the height only counts near the flanks (s near 1), so a deck tears where the plating above it tears
-		var s := clampf(absf(q.z - float(b["cz"])) / float(b["hw"]), 0.0, 1.0)
-		s *= s
-		var qw := Vector3(q.x, float(b["cy"]) + (q.y - float(b["cy"])) * s * s, q.z)
-		var waves: Array = b["waves"]
-		return _path_f(b, q) + _wave_sum(waves, qw)
-	var b_at: Vector3 = b["at"]
-	var b_n: Vector3 = b["n"]
-	var b_side: Vector3 = b["side"]
-	var waves: Array = b["waves"]
-	var d: Vector3 = q - b_at
-	if b.has("cy"):
-		# issue 2429: a crosswise joint with no authored path (an added breakup joint) tears the same way, so a liner or a room
-		# wall right under the plating stays with the plating over it (the raw height in the waves parted them: V16_37's
-		# added joint left 32 inside triangles outside their piece)
-		var s := clampf(absf(q.z - float(b["cz"])) / float(b["hw"]), 0.0, 1.0)
-		s *= s
-		var qw := Vector3(q.x, float(b["cy"]) + (q.y - float(b["cy"])) * s * s, q.z)
-		return d.dot(b_n) - float(b["k"]) * absf(d.dot(b_side) - float(b["zk"])) + _wave_sum(waves, qw)
-	return d.dot(b_n) - float(b["k"]) * absf(d.dot(b_side) - float(b["zk"])) + _wave_sum(waves, q)
+	return PLAN._break_f(b, q)
 
 
-# Issue 600 (R226, RULEBOOK 5.17): a seam's authored plan path, read from the export (its one home, R225). The path runs
-# across the beam as (x, z) points from -z to +z and on past both ends at its end x; the sign comes from how many times a
-# line from the point toward +x crosses it (even: the +x side), the size from the nearest crossing along x, or the
-# nearest path segment when the point is close. Far from the path only the side matters, so it answers from its x range.
 static func _path_f(b: Dictionary, q: Vector3) -> float:
-	var near: float = b["near"]
-	if q.x < float(b["xmin"]) - near: return q.x - float(b["xmin"])
-	if q.x > float(b["xmax"]) + near: return q.x - float(b["xmax"])
-	var pp: PackedVector2Array = b["path"]
-	var n := pp.size()
-	var crossings := 0
-	var hx := INF
-	# the two ends run on along z at their own x
-	if q.z < pp[0].y:
-		hx = absf(pp[0].x - q.x)
-		if pp[0].x > q.x: crossings += 1
-	if q.z >= pp[n - 1].y:
-		hx = minf(hx, absf(pp[n - 1].x - q.x))
-		if pp[n - 1].x > q.x: crossings += 1
-	for i in n - 1:
-		var a := pp[i]
-		var c := pp[i + 1]
-		if (a.y > q.z) == (c.y > q.z): continue
-		var xi := a.x + (q.z - a.y) * (c.x - a.x) / (c.y - a.y)
-		hx = minf(hx, absf(xi - q.x))
-		if xi > q.x: crossings += 1
-	var d := hx
-	if d < near:
-		var p2 := Vector2(q.x, q.z)
-		if q.z < pp[0].y: d = minf(d, p2.distance_to(pp[0]))
-		if q.z > pp[n - 1].y: d = minf(d, p2.distance_to(pp[n - 1]))
-		for i in n - 1:
-			d = minf(d, p2.distance_to(Geometry2D.get_closest_point_to_segment(p2, pp[i], pp[i + 1])))
-	return -d if crossings % 2 == 1 else d
+	return PLAN._path_f(b, q)
 
 
-# The x of a seam at a point across the beam: on its path where it has one (the nearest crossing to `at`), else its plane.
 static func _break_x(b: Dictionary, z: float) -> float:
-	if not b.has("path"): return float((b["at"] as Vector3).x)
-	var pp: PackedVector2Array = b["path"]
-	if z <= pp[0].y: return pp[0].x
-	if z >= pp[pp.size() - 1].y: return pp[pp.size() - 1].x
-	var best := float((b["at"] as Vector3).x)
-	var bd := INF
-	for i in pp.size() - 1:
-		var a := pp[i]
-		var c := pp[i + 1]
-		if (a.y > z) == (c.y > z): continue
-		var xi := a.x + (z - a.y) * (c.x - a.x) / (c.y - a.y)
-		if absf(xi - float((b["at"] as Vector3).x)) < bd:
-			bd = absf(xi - float((b["at"] as Vector3).x))
-			best = xi
-	return best
+	return PLAN._break_x(b, z)
 
 
-# Issue 600 (R226): the machine (gun, turret ring, engine, claw, mast...) whose box from the export holds a point, or -1.
-# Where boxes overlap, the one whose centre is nearest in its own size wins.
 static func _machine_at(plan: Dictionary, q: Vector3) -> int:
-	var mach: Dictionary = plan.get("mach", {})
-	if mach.is_empty() or not (mach["all"] as AABB).has_point(q): return -1
-	var bins: Array = mach["bins"]
-	var bi := int(floor((q.x - float(mach["x0"])) / float(mach["bw"])))
-	if bi < 0 or bi >= bins.size(): return -1
-	var boxes: Array = mach["boxes"]
-	var best := -1
-	var bd := INF
-	for k in (bins[bi] as PackedInt32Array):
-		var bb: AABB = boxes[k]
-		if not bb.has_point(q): continue
-		var d := (q - bb.get_center()).abs() / (bb.size * 0.5).max(Vector3.ONE * 1e-6)
-		var dn := maxf(d.x, maxf(d.y, d.z))
-		if dn < bd:
-			bd = dn
-			best = k
-	return best
+	return PLAN._machine_at(plan, q)
 
 
-# The piece a point goes to: a machine's own piece wherever its box holds the point (it never tears), else the plan.
 static func _piece_at(plan: Dictionary, q: Vector3) -> int:
-	var m := _machine_at(plan, q)
-	if m >= 0:
-		var mach: Dictionary = plan["mach"]
-		var mach_piece: PackedInt32Array = mach["piece"]
-		return int(mach_piece[m])
-	return _plan_assign(plan, q)
+	return PLAN._piece_at(plan, q)
 
 
-# The main piece a point belongs to (0 at the hull's low x end), ignoring the bite and the chips.
 static func _plan_main(plan: Dictionary, q: Vector3) -> int:
-	var i := 0
-	var breaks: Array = plan["breaks"]
-	for b: Dictionary in breaks:
-		if b.has("parent"): continue
-		if _break_f(b, q) > 0.0: i += 1
-	for b: Dictionary in breaks:
-		if b.has("parent") and i == int(b["parent"]) and _break_f(b, q) > 0.0: i = int(b["piece"])
-	return i
+	return PLAN._plan_main(plan, q)
 
 
-# The piece a triangle centre belongs to: a bite fragment, a chip, or a main piece.
 static func _plan_assign(plan: Dictionary, q: Vector3) -> int:
-	var bite: Dictionary = plan["bite"]
-	if not bite.is_empty():
-		var bite_c: Vector3 = bite["c"]
-		var bite_waves: Array = bite["waves"]
-		var d: Vector3 = q - bite_c
-		var e := Vector2(d.x / float(bite["rx"]), Vector2(d.y, d.z).length() / float(bite["ry"])).length_squared()
-		if bite.has("drill"):
-			# issue 600: on an authored hull the bite is a short shaft into the hull from the hit side, so the plating, its
-			# liner and the decks under it go together (an ellipsoid took the plating and left the liner over the hole)
-			var out: Vector3 = bite["out"]
-			var tdep := d.dot(out)
-			var dp := d - out * tdep
-			e = Vector2(dp.x / float(bite["rx"]), Vector2(dp.y, dp.z).length() / float(bite["ry"])).length_squared()
-			if tdep < -float(bite["drill"]): e = INF
-			elif e < 1.35 and e + _wave_sum(bite_waves, bite_c + dp) < 1.0: e = -1.0   # walls along the shaft
-			else: e = INF
-		if e < 1.35 and e + _wave_sum(bite_waves, q) < 1.0:   # the two waves add at most 0.34
-			var subs: PackedVector3Array = bite["subs"]
-			var best := 0
-			var bd := INF
-			for j in subs.size():
-				var dd := q.distance_squared_to(subs[j])
-				if dd < bd:
-					bd = dd
-					best = j
-			return int(bite["first"]) + best
-	var chips: Dictionary = plan["chips"]
-	var breaks: Array = plan["breaks"]
-	var main := 0
-	for bi in breaks.size():
-		var br: Dictionary = breaks[bi]
-		var f := _break_f(br, q)
-		if f > 0.0 and not br.has("parent"): main += 1
-		if not chips.is_empty() and absf(f) < float(chips["band"]):
-			var seeds: PackedVector3Array = chips["seeds"]
-			var best := -1
-			var bd := INF
-			for j in range(bi * int(chips["per"]), (bi + 1) * int(chips["per"])):
-				var dd := q.distance_squared_to(seeds[j])
-				if dd < bd:
-					bd = dd
-					best = j
-			if best >= 0 and bd < float(chips["reach"]) * float(chips["reach"]): return int(chips["first"]) + best
-	if bool(plan.get("authored", false)):
-		for b: Dictionary in breaks:
-			if b.has("parent") and main == int(b["parent"]) and _break_f(b, q) > 0.0: main = int(b["piece"])
-	return main
+	return PLAN._plan_assign(plan, q)
+
+
+static func _uf_find(root: PackedInt32Array, i: int) -> int:
+	return PLAN._uf_find(root, i)
 
 
 static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
@@ -1569,21 +1414,21 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		# break back by that much so the pieces keep their planned sizes
 		var mean_off := k * (W * 0.25 + zk * zk / W) / maxf(n.x, 0.2)
 		breaks.append({"at": Vector3(x0 + u * L - mean_off, h.c.y, h.c.z), "n": n, "side": side,
-			"zk": zk, "k": k, "waves": _waves(r, L, amp, 3)})
+			"zk": zk, "k": k, "waves": PLAN._waves(r, L, amp, 3)})
 		if not transverse.is_empty():
 			# Authored joints are weaknesses, with an irregular tear close to the authored plane. An added joint
 			# (_breakup_joints) is a plain plane turned a little, kept clear of the machines by its own margin.
 			breaks[-1]["at"] = transverse[i]["at"]
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
-			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			breaks[-1]["waves"] = PLAN._waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
 			if s.faction == "chorus" and i != lance_b:
 				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane: deeper waves
 				# break the flat-plane look of the split edges. Run 7: the waves are twice as long, so the tear is as
 				# deep but no steeper than a plain joint's (each octave's slope is amp * TAU / wavelength). The run 1
 				# fine fourth octave was four times as steep: a liner a few hundredths of the length inside the
 				# plating landed on the other side of the tear (death seam check: B21_11 1, B20_11 6, B22_11 18).
-				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 3, 0.32)
+				breaks[-1]["waves"] = PLAN._waves(r, L, L * 0.022, 3, 0.32)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -1609,7 +1454,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				breaks[-1]["side"] = s_side
 				breaks[-1]["zk"] = zk
 				breaks[-1]["k"] = s_k
-				breaks[-1]["waves"] = _waves(r, L, s_amp, 3, 0.22)
+				breaks[-1]["waves"] = PLAN._waves(r, L, s_amp, 3, 0.22)
 				if s.death_tier == "destroyer":
 					breaks[-1]["skew_end_cap"] = true
 					breaks[-1]["seam_x"] = base_at.x
@@ -1630,7 +1475,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				breaks[-1]["cz"] = h.c.z
 				breaks[-1]["hw"] = maxf(maxf(absf(pp[0].y - h.c.z), absf(pp[pp.size() - 1].y - h.c.z)), W * 0.1)
 				breaks[-1]["k"] = 0.0
-				breaks[-1]["at"] = Vector3(_break_x(breaks[-1], h.c.z), h.c.y, h.c.z)
+				breaks[-1]["at"] = Vector3(PLAN._break_x(breaks[-1], h.c.z), h.c.y, h.c.z)
 	for b in authored:
 		if not b.has("span"): continue
 		# one crack (issue 1077): a strained death keeps no lengthwise joint either. A lengthwise break's plane splits its
@@ -1649,7 +1494,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		seeds.append(Vector3(mid, h.c.y, h.c.z) + normal * H * 0.2)
 		sizes.append(float(sizes[parent]) * 0.5)
 		breaks.append({"at": at, "n": normal, "side": Vector3.FORWARD, "zk": 0.0, "k": 0.08,
-			"waves": _waves(r, L, L * 0.008, 3), "parent": parent, "piece": piece})
+			"waves": PLAN._waves(r, L, L * 0.008, 3), "parent": parent, "piece": piece})
 	# 3. the bite: on the core's break (a capital: the break beside its biggest piece), on the side that was hit
 	var bi := 0
 	if breakup_ok:
@@ -1661,7 +1506,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	var rx: float = L * (0.09 if capital else (0.105 if small_bay and not lance_on else 0.12)) * (0.6 if lance_on else 1.0)
 	# centred a little into the bigger of the two pieces, so the bite eats mostly into it and the small one stays small
 	var bat: Vector3 = (breaks[bi]["at"] as Vector3) + Vector3.RIGHT * rx * 0.5 * (-1.0 if float(sizes[bi]) > float(sizes[bi + 1]) else 1.0)
-	bat.x += _break_x(breaks[bi], h.c.z + zs * W * 0.4) - float((breaks[bi]["at"] as Vector3).x)   # on the path's hit side
+	bat.x += PLAN._break_x(breaks[bi], h.c.z + zs * W * 0.4) - float((breaks[bi]["at"] as Vector3).x)   # on the path's hit side
 	var out_dir := Vector3(0.0, 0.58, zs * 0.81).normalized() if (small_bay and not lance_on) else Vector3(0.0, 0.3, zs).normalized()
 	# the bite's centre is a real hull sample: the one furthest out to the hit side near the break (bench round 3: a ray
 	# toward the hull could hit a mast tip with no plating round it, and the core flash then floated off the hull)
@@ -1693,7 +1538,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			subs.append(bc + Vector3(cos(a) * rx * 0.6, 0.0, 0.0) + (Vector3(0.0, sin(a), 0.0) - out_dir * r.randf_range(0.1, 0.6)) * ry * 0.6)
 	var n_main := sizes.size()
 	# a torn rim, but one bite: two long waves (round 1's three waves holed a capital's deck like lace)
-	var bite := {"c": bc, "rx": rx, "ry": ry, "waves": _waves(r, L, 0.22, 2), "subs": subs, "first": n_main,
+	var bite := {"c": bc, "rx": rx, "ry": ry, "waves": PLAN._waves(r, L, 0.22, 2), "subs": subs, "first": n_main,
 		"out": out_dir}
 	if not authored.is_empty():
 		bite["drill"] = minf(ry * 0.72, H * 0.62) if (small_bay and not lance_on) else ry * 0.8
@@ -1703,7 +1548,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	for b in breaks:
 		for j in per:
 			var cs: Vector3 = (b["at"] as Vector3) + (b["side"] as Vector3) * W * r.randf_range(-0.5, 0.5) * (-zs if j == 0 else zs) + Vector3.UP * H * r.randf_range(-0.4, 0.4)
-			if b.has("path"): cs.x = _break_x(b, cs.z)
+			if b.has("path"): cs.x = PLAN._break_x(b, cs.z)
 			chip_seeds.append(cs)
 	var chips := {"seeds": chip_seeds, "per": per, "band": L * 0.03, "reach": minf(maxf(W, H) * 0.25, L * 0.05), "first": n_main + nsub}
 	if glass_shards: chips = {}
@@ -1712,7 +1557,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	for b in breaks:
 		for side in [-1.0, 1.0]:
 			var p: Vector3 = (b["at"] as Vector3) + (b["side"] as Vector3) * W * 0.3 * side + Vector3.UP * H * 0.2
-			if b.has("path"): p.x = _break_x(b, p.z)
+			if b.has("path"): p.x = PLAN._break_x(b, p.z)
 			scorch.append(Vector4(p.x, p.y, p.z, minf(W, L * 0.12) * 0.5))
 	var n_frag: int = nsub + chip_seeds.size()
 	if (not s.death_big and not (small_bay and not lance_on)) or s.faction == "chorus":
@@ -1737,7 +1582,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		for m in mlist:
 			var bb: AABB = (m["box"] as AABB).grow(L * 0.002)
 			boxes.append(bb)
-			mpiece.append(_plan_main(plan, bb.get_center()))
+			mpiece.append(PLAN._plan_main(plan, bb.get_center()))
 			x0m = minf(x0m, bb.position.x)
 			x1m = maxf(x1m, bb.end.x)
 		var nb := 64
@@ -1840,7 +1685,7 @@ static func _crack_near(s, x0: float, L: float, r: RandomNumberGenerator, cz: fl
 # machine is read at the point's own z (Artoo on fbceb98a: at the centre line a side hit near a kink could pick the
 # other joint).
 static func _joint_gap(b: Dictionary, p: Vector3) -> float:
-	return absf(_break_x(b, p.z) - p.x)
+	return absf(PLAN._break_x(b, p.z) - p.x)
 
 
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on
@@ -1906,7 +1751,7 @@ static func _cut_layout(fx, s, cause: String) -> Dictionary:
 		plan = fracture_plan(fx, s, r)
 		seeds = plan["seeds"]
 	return {"cause": cause, "seeds": seeds, "plan": plan,
-		"warp": _waves(r, s.hull.L, s.hull.L * 0.05, 3) if s.faction == "chorus" else []}
+		"warp": PLAN._waves(r, s.hull.L, s.hull.L * 0.05, 3) if s.faction == "chorus" else []}
 
 
 static func _freeze_label_frames(s, inv: Transform3D) -> void:
@@ -2623,123 +2468,8 @@ static func damage_settled(fx, s) -> void:
 		_prepare_death_cut(fx, s, str(s.get_meta("death_cause", "blast")))
 
 
-class CutWork extends RefCounted:
-	var task := -1
-	var inputs: Dictionary
-	var build_live_meshes := false
-	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
-	var disk_hit := false   # issue 3990: the pieces came from fx_death_cut_cache.gd (an earlier launch's identical cut)
-	var disk_ok := false   # issue 3990: a pristine cover cut (precompute), the only kind the disk reads or keeps
-	var use_helpers := true
-	var split_route := "cut"
-	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
-	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
-	# Optional LOD results are only read after joining the task.
-	var pieces: Array
-	var base_meshes: Array[ArrayMesh]
-	var opening_meshes: Array[ArrayMesh]   # read after join only
-	var lod_meshes: Array[ArrayMesh]
-	var lods: Array
-	var cut_usec := 0
-	# Read after joining. Surface stages sum worker time across overlapping surfaces.
-	var surface_usec := {"refine": 0, "classify": 0, "pack": 0}
-	var envelope_usec := 0
-	var seal_usec := 0
-	var hulls_usec := 0
-	var mesh_usec := 0
-	var _progress_lock := Mutex.new()
-	var _stage := "cut queued"
-	var _base_ready := false
-	var _skip_lods := false
-
-	func skip_lods() -> void:
-		_progress_lock.lock()
-		_skip_lods = true
-		_progress_lock.unlock()
-
-	func lods_skipped() -> bool:
-		_progress_lock.lock()
-		var skipped := _skip_lods
-		_progress_lock.unlock()
-		return skipped
-
-	func note_proxy_surface() -> void:
-		_progress_lock.lock()
-		proxy_surfaces_cut += 1
-		_progress_lock.unlock()
-
-	func note_surface_times(refine: int, classify: int, pack: int) -> void:
-		_progress_lock.lock()
-		surface_usec["refine"] = int(surface_usec["refine"]) + refine
-		surface_usec["classify"] = int(surface_usec["classify"]) + classify
-		surface_usec["pack"] = int(surface_usec["pack"]) + pack
-		_progress_lock.unlock()
-
-	func set_stage(value: String) -> void:
-		_progress_lock.lock()
-		_stage = value
-		_progress_lock.unlock()
-
-	func stage() -> String:
-		_progress_lock.lock()
-		var value := _stage
-		_progress_lock.unlock()
-		return value
-
-	func publish_base(value: Array, meshes: Array[ArrayMesh]) -> void:
-		_progress_lock.lock()
-		pieces = value
-		base_meshes = meshes
-		_base_ready = true
-		_stage = "LOD"
-		_progress_lock.unlock()
-
-	func publish_lods(levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
-		_progress_lock.lock()
-		if not _skip_lods:
-			lods = levels
-			lod_meshes = meshes
-		mesh_usec = elapsed
-		_stage = "cut ready"
-		_progress_lock.unlock()
-
-	func base_ready() -> bool:
-		_progress_lock.lock()
-		var ready := _base_ready
-		_progress_lock.unlock()
-		return ready
-
-
-class CutAbort extends RefCounted:
-	var _lock := Mutex.new()
-	var _cancelled := false
-
-	func cancel() -> void:
-		_lock.lock()
-		_cancelled = true
-		_lock.unlock()
-
-	func cancelled() -> bool:
-		_lock.lock()
-		var stopped := _cancelled
-		_lock.unlock()
-		return stopped
-
-	# A cancellation during the final mesh upload must win before the base becomes visible.
-	func publish_base(work: CutWork, pieces: Array, meshes: Array[ArrayMesh]) -> bool:
-		_lock.lock()
-		var publish := not _cancelled
-		if publish:
-			work.publish_base(pieces, meshes)
-		_lock.unlock()
-		return publish
-
-	# The last LOD upload can outlive cancellation. Keep the published base untouched.
-	func publish_lods(work: CutWork, levels: Array, meshes: Array[ArrayMesh], elapsed: int) -> void:
-		_lock.lock()
-		if not _cancelled:
-			work.publish_lods(levels, meshes, elapsed)
-		_lock.unlock()
+const CutWork := CUT_TYPES.CutWork   # issue 4249: fx_death_cut_types.gd
+const CutAbort := CUT_TYPES.CutAbort
 
 
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
@@ -2756,8 +2486,8 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	if job.has("wreck_skin"):
 		var maps: Vector2 = job["cut_texel_maps"]
 		var job_surfs: Array = job["surfs"]
-		var density := _hull_texel_density(job_surfs, maps.x, abort)
-		job = job.merged({"cut_uv_scale": maxf(_section_texel_scale(float(job["L"])), 1.02 * density / maxf(maps.y, 1.0))})
+		var density := SECTION._hull_texel_density(job_surfs, maps.x, abort)
+		job = job.merged({"cut_uv_scale": maxf(SECTION._section_texel_scale(float(job["L"])), 1.02 * density / maxf(maps.y, 1.0))})
 	var pieces: Array = []
 	if job.has("labels"):
 		pieces = _split_labels(job, abort, work.use_helpers, share_lanes)
@@ -2795,7 +2525,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 				return
 			var pc: Dictionary = pieces[i]
 			var cen: Vector3 = pc["cen"]
-			pc["sec_sites"] = _piece_sites_in(sp, sn, seeds, cen, 5, site_plan, i, off_break)
+			pc["sec_sites"] = SECTION._piece_sites_in(sp, sn, seeds, cen, 5, site_plan, i, off_break)
 	var tm := Time.get_ticks_usec()
 	var base_meshes: Array[ArrayMesh] = []
 	if work.build_live_meshes:
@@ -3558,14 +3288,14 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 				if got == -2:
 					got = -1
 					if l2 >= eps2 and vl.size() - n0 < REFINE_CAP:
-						if vp[ia] == -9: vp[ia] = _piece_at(plan, qa)
-						if vp[ib] == -9: vp[ib] = _piece_at(plan, qb)
+						if vp[ia] == -9: vp[ia] = PLAN._piece_at(plan, qa)
+						if vp[ib] == -9: vp[ib] = PLAN._piece_at(plan, qb)
 						var cut := vp[ia] != vp[ib]
 						if not cut and l2 > sample * sample:
 							# a long edge can pass a tooth, a chip or the bite with both ends on one piece: look between
 							var k := clampi(int(ceil(sqrt(l2) / sample)), 2, 12)
 							for j in range(1, k):
-								if _piece_at(plan, qa.lerp(qb, float(j) / k)) != vp[ia]:
+								if PLAN._piece_at(plan, qa.lerp(qb, float(j) / k)) != vp[ia]:
 									cut = true
 									break
 						if cut:
@@ -3587,8 +3317,8 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 				if got >= 0: marks += 1
 			if marks == 0 and interior and longest >= eps2 and vl.size() - n0 < REFINE_CAP:
 				# a big inside panel whose middle lies on another piece (the bite, a chip): split it anyway
-				if vp[a] == -9: vp[a] = _piece_at(plan, vl[a])
-				if _piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0) != vp[a]:
+				if vp[a] == -9: vp[a] = PLAN._piece_at(plan, vl[a])
+				if PLAN._piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0) != vp[a]:
 					for ei in 3:
 						var ia: int = a if ei == 0 else (b if ei == 1 else c)
 						var ib: int = b if ei == 0 else (c if ei == 1 else a)
@@ -3673,15 +3403,15 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	# union-find over welded corners: one root per closed part
 	var root := PackedInt32Array(range(wpos.size()))
 	for t in range(0, idx.size() - 2, 3):
-		var ra := _uf_find(root, wid[idx[t]])
+		var ra := PLAN._uf_find(root, wid[idx[t]])
 		for k: int in [1, 2]:
-			var rb := _uf_find(root, wid[idx[t + k]])
+			var rb := PLAN._uf_find(root, wid[idx[t + k]])
 			if ra != rb:
 				root[rb] = ra
 	var lo := {}
 	var hi := {}
 	for w in wpos.size():
-		var r := _uf_find(root, w)
+		var r := PLAN._uf_find(root, w)
 		if lo.has(r):
 			lo[r] = (lo[r] as Vector3).min(wpos[w])
 			hi[r] = (hi[r] as Vector3).max(wpos[w])
@@ -3692,21 +3422,21 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	var decided := {}
 	for w in wpos.size():
 		if (w & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return PackedInt32Array()
-		var r := _uf_find(root, w)
+		var r := PLAN._uf_find(root, w)
 		var ext: Vector3 = (hi[r] as Vector3) - (lo[r] as Vector3)
 		if maxf(ext.x, maxf(ext.y, ext.z)) > L * SMALL_PART:
 			continue
-		var pk := _piece_at(plan, wpos[w])
+		var pk := PLAN._piece_at(plan, wpos[w])
 		var got: int = int(decided.get(r, -9))
 		if got == -9:
-			pk = pk if _piece_at(plan, ((lo[r] as Vector3) + (hi[r] as Vector3)) * 0.5) == pk else SMALL_PART_DROP
+			pk = pk if PLAN._piece_at(plan, ((lo[r] as Vector3) + (hi[r] as Vector3)) * 0.5) == pk else SMALL_PART_DROP
 			decided[r] = pk
 		elif got != pk:
 			decided[r] = SMALL_PART_DROP
 	var out := PackedInt32Array()
 	out.resize(idx.size() / 3)
 	for t in range(0, idx.size() - 2, 3):
-		out[t / 3] = int(decided.get(_uf_find(root, wid[idx[t]]), -1))
+		out[t / 3] = int(decided.get(PLAN._uf_find(root, wid[idx[t]]), -1))
 	_whole_quads(plan, calm, vl, idx, wid, wpos, out, abort, pre, proxy_hits)
 	return out
 
@@ -3784,7 +3514,7 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 		for q: int in tri:
 			for j in 3:
 				var w: int = wid[idx[q * 3 + j]]
-				if wp[w] == -9: wp[w] = _piece_at(plan, wpos[w])
+				if wp[w] == -9: wp[w] = PLAN._piece_at(plan, wpos[w])
 				if pk == -9: pk = wp[w]
 				elif wp[w] != pk: whole = false
 		if not whole:
@@ -3798,13 +3528,6 @@ static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Ar
 			out[q] = pk
 
 
-static func _uf_find(root: PackedInt32Array, i: int) -> int:
-	while root[i] != i:
-		root[i] = root[root[i]]
-		i = root[i]
-	return i
-
-
 # Issue 2966 r8 (Neon look r7: five bands of black triangles across the bow's bulkhead): an inside face that lies along
 # the break (a bulkhead or deck the tear runs through edgewise, found on the break's calm surface) crosses the wavy tear
 # again and again, and every small triangle on the tear was dropped, so the wall was left in bands of holes. On such a
@@ -3812,9 +3535,9 @@ static func _uf_find(root: PackedInt32Array, i: int) -> int:
 # the wave, the same as the plating (death_seam_check: no inside triangle outside its piece). -1: drop.
 static func _inside_piece(plan: Dictionary, calm: Dictionary, vl: PackedVector3Array, vp: PackedInt32Array, a: int, b: int, c: int, interior: bool) -> int:
 	if not calm.is_empty() and _along_break(calm, vl[a], vl[b], vl[c]):
-		return _piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
+		return PLAN._piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
 	if interior and _torn(plan, vl, vp, a, b, c): return -1
-	return _piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
+	return PLAN._piece_at(plan, (vl[a] + vl[b] + vl[c]) / 3.0)
 
 
 # Issue 2966 r8: the plan with every break's waves taken out (the torn line's calm course), for faces along the break.
@@ -3842,15 +3565,15 @@ static func _along_break(calm: Dictionary, p0: Vector3, p1: Vector3, p2: Vector3
 	var near := L * 0.03
 	var calm_breaks: Array = calm["breaks"]
 	for b: Dictionary in calm_breaks:
-		var f := absf(_break_f(b, c))
+		var f := absf(PLAN._break_f(b, c))
 		if f < near:
 			near = f
 			best = b
 	if best.is_empty(): return false
 	var h := L * 0.004
-	var g := Vector3(_break_f(best, c + Vector3(h, 0, 0)) - _break_f(best, c - Vector3(h, 0, 0)),
-		_break_f(best, c + Vector3(0, h, 0)) - _break_f(best, c - Vector3(0, h, 0)),
-		_break_f(best, c + Vector3(0, 0, h)) - _break_f(best, c - Vector3(0, 0, h)))
+	var g := Vector3(PLAN._break_f(best, c + Vector3(h, 0, 0)) - PLAN._break_f(best, c - Vector3(h, 0, 0)),
+		PLAN._break_f(best, c + Vector3(0, h, 0)) - PLAN._break_f(best, c - Vector3(0, h, 0)),
+		PLAN._break_f(best, c + Vector3(0, 0, h)) - PLAN._break_f(best, c - Vector3(0, 0, h)))
 	if g.length_squared() < 1e-20: return false
 	return absf(g.normalized().dot(n)) > 0.87
 
@@ -3859,7 +3582,7 @@ static func _along_break(calm: Dictionary, p0: Vector3, p1: Vector3, p2: Vector3
 # runs through is blown away, so no corner of an inside panel stands past its own piece's torn line.
 static func _torn(plan: Dictionary, vl: PackedVector3Array, vp: PackedInt32Array, a: int, b: int, c: int) -> bool:
 	for i: int in [a, b, c]:
-		if vp[i] == -9: vp[i] = _piece_at(plan, vl[i])
+		if vp[i] == -9: vp[i] = PLAN._piece_at(plan, vl[i])
 	return vp[a] != vp[b] or vp[b] != vp[c]
 
 
@@ -4071,7 +3794,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var authored := bool(job.get("authored", false))
 	var overlap := authored and parallel and not has_open_bay_skin and pieces.size() > 1
 	var envelope_start := Time.get_ticks_usec()
-	var envelope: TriangleMesh = _section_envelope(pieces, abort) if authored and not overlap else null
+	var envelope: TriangleMesh = SECTION._section_envelope(pieces, abort) if authored and not overlap else null
 	var seal_start := Time.get_ticks_usec()
 	if not is_same(progress, null):
 		progress.envelope_usec = seal_start - envelope_start
@@ -4097,7 +3820,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				var pfaces := PackedVector3Array()
 				_open_bay_append_skin(pc_item, pfaces, abort)
 				pfaces.append_array(frag_skin)
-				var piece_tm: TriangleMesh = _section_trimesh(pfaces)
+				var piece_tm: TriangleMesh = SECTION._section_trimesh(pfaces)
 				_polish_open_bay_piece(pc_item, plan, piece_tm, abort)
 		else:
 			_run_cut_batch(func(i: int) -> void:
@@ -4105,7 +3828,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				var pfaces := PackedVector3Array()
 				_open_bay_append_skin(pc_item, pfaces, abort)
 				pfaces.append_array(frag_skin)
-				var piece_tm: TriangleMesh = _section_trimesh(pfaces)
+				var piece_tm: TriangleMesh = SECTION._section_trimesh(pfaces)
 				_polish_open_bay_piece(pc_item, plan, piece_tm, abort),
 				polish_pis.size(), polish_lanes, "death cut open-bay polish")
 		if not is_same(abort, null) and abort.cancelled(): return []
@@ -4118,7 +3841,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	lanes = _reserve_cut_lanes(pieces.size(), share_lanes) if parallel and pieces.size() > 1 else 0
 	if lanes == 0:
 		if overlap:
-			envelope = _section_envelope(pieces, abort)
+			envelope = SECTION._section_envelope(pieces, abort)
 		for pc: Dictionary in pieces:
 			if not is_same(abort, null) and abort.cancelled(): return []
 			_seal_edges(pc, abort)
@@ -4132,7 +3855,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		_run_cut_batch(func(i: int) -> void:
 			if i == 0:
 				var start := Time.get_ticks_usec()
-				fitted[0] = _section_envelope(shells, abort)
+				fitted[0] = SECTION._section_envelope(shells, abort)
 				if not is_same(progress, null):
 					progress.envelope_usec = Time.get_ticks_usec() - start
 			else:
@@ -4215,7 +3938,7 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 			"faction": str(job.get("faction", "")), "L": job_L}
 		if ws_val > 0.0:
 			pc["wreck_skin"] = ws_val
-			pc["cut_uv_scale"] = job.get("cut_uv_scale", _section_texel_scale(job_L))
+			pc["cut_uv_scale"] = job.get("cut_uv_scale", SECTION._section_texel_scale(job_L))
 		if bool(job.get("small_open_bay", false)):
 			pc["small_open_bay"] = true
 		pieces.append(pc)
@@ -4421,17 +4144,17 @@ static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: Pac
 		elif not tri_piece.is_empty():
 			best = tri_piece[t / 3]
 			if best == DEFER_PIECE and not labelled:
-				best = _piece_at(plan, (vl[a] + vl[b] + vl[cc]) / 3.0)
+				best = PLAN._piece_at(plan, (vl[a] + vl[b] + vl[cc]) / 3.0)
 			if best < 0: continue
 		elif not plan.is_empty():
 			var pk_pre: int = pre[t / 3] if not pre.is_empty() else -1
 			if pk_pre >= 0:
 				proxy_assigned_tris += 1
-			best = pk_pre if pk_pre >= 0 else _piece_at(plan, q)
+			best = pk_pre if pk_pre >= 0 else PLAN._piece_at(plan, q)
 		else:
 			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
 			var qw: Vector3 = q
-			if not warp.is_empty(): qw = q + Vector3(1.0, 0.4, 0.6) * _wave_sum(warp, q)
+			if not warp.is_empty(): qw = q + Vector3(1.0, 0.4, 0.6) * PLAN._wave_sum(warp, q)
 			for c in ns:
 				var dd := qw.distance_squared_to(seeds[c])
 				if dd < bd:
@@ -4503,7 +4226,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		if sd.has("anchor"):
 			tri_piece.resize(idx.size() / 3)
 			var anchor: Vector3 = sd["anchor"]
-			tri_piece.fill(_piece_at(plan, anchor))
+			tri_piece.fill(PLAN._piece_at(plan, anchor))
 		elif bool(job.get("authored", false)):
 			var inside := bool(sd.get("interior", false))
 			# the plating and the insides follow the tear; a machine's box holds only on the parts surfaces
@@ -4660,8 +4383,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		var fmt := int(sd.get("fmt", 0))
 		if section:
 			var cut_chart := job.has("wreck_skin") and sd.has("joint_face")
-			var scale := float(job.get("cut_uv_scale", _section_texel_scale(float(job.get("L", 1.0))))) if cut_chart else _section_texel_scale(float(job.get("L", 1.0)))
-			if _section_room_charts(na, scale, projected, abort, cut_chart):
+			var scale := float(job.get("cut_uv_scale", SECTION._section_texel_scale(float(job.get("L", 1.0))))) if cut_chart else SECTION._section_texel_scale(float(job.get("L", 1.0)))
+			if SECTION._section_room_charts(na, scale, projected, abort, cut_chart):
 				# Mixed trim charts can have very different ranges. Quantizing
 				# them together can collapse the small triangles we just repaired.
 				fmt &= ~Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
@@ -4707,11 +4430,11 @@ static func _open_bay_bite_eval(bite: Dictionary, q: Vector3) -> Vector2:
 		var dp: Vector3 = d - out_v * tdep
 		var e: float = Vector2(dp.x / rx, Vector2(dp.y, dp.z).length() / ry).length_squared()
 		if e < 1.55:
-			e += _wave_sum(bite_waves, bc + dp)
+			e += PLAN._wave_sum(bite_waves, bc + dp)
 		return Vector2(e, tdep)
 	var e2: float = Vector2(d.x / rx, Vector2(d.y, d.z).length() / ry).length_squared()
 	if e2 < 1.55:
-		e2 += _wave_sum(bite_waves, q)
+		e2 += PLAN._wave_sum(bite_waves, q)
 	return Vector2(e2, 0.0)
 
 
@@ -4859,7 +4582,7 @@ static func _open_bay_append_skin(pc: Dictionary, out: PackedVector3Array, abort
 		var sd: Dictionary = surfs[si]
 		if not bool(sd.get("skin", false)):
 			continue
-		_section_faces(sd, out, abort)
+		SECTION._section_faces(sd, out, abort)
 
 
 static func _open_bay_point_enclosed(tm: TriangleMesh, p: Vector3, tol: float) -> bool:
@@ -4883,24 +4606,62 @@ static func _open_bay_point_enclosed(tm: TriangleMesh, p: Vector3, tol: float) -
 	return false
 
 
+# ---------------------------------------------------------------- issue 4249: Sunward peel facades
+# The Sunward peel and carve geometry lives in fx_death_peel.gd; these keep DEATH._sunward_* for checks.
 static func _sunward_break_dist(br: Dictionary, p: Vector3) -> float:
-	if br.has("waves"):
-		if br.has("path"):
-			if br.has("xmin") and br.has("xmax") and br.has("near") and br.has("cz") and br.has("hw") and br.has("cy"):
-				return _break_f(br, p)
-		elif br.has("at") and br.has("n") and br.has("k") and br.has("side") and br.has("zk"):
-			return _break_f(br, p)
-	var at_v: Variant = br.get("at", Vector3.ZERO)
-	var n_v: Variant = br.get("n", Vector3.RIGHT)
-	var at_p: Vector3 = (at_v as Vector3) if at_v is Vector3 else Vector3.ZERO
-	var n_p: Vector3 = (n_v as Vector3) if n_v is Vector3 else Vector3.RIGHT
-	if br.has("path") and br["path"] is PackedVector2Array and (br["path"] as PackedVector2Array).size() >= 2 and br.has("at") and br["at"] is Vector3:
-		var sign_x: float = -1.0 if n_p.x < 0.0 else 1.0
-		return (p.x - _break_x(br, p.z)) * sign_x
-	var n_len: float = n_p.length()
-	if n_len > 1e-6:
-		return (p - at_p).dot(n_p / n_len)
-	return p.x - at_p.x
+	return PEEL._sunward_break_dist(br, p)
+
+
+static func _sunward_valid_tri(vl: PackedVector3Array, a: int, b: int, c: int) -> bool:
+	return PEEL._sunward_valid_tri(vl, a, b, c)
+
+
+static func _sunward_peel_reach(u: float, side: float) -> float:
+	return PEEL._sunward_peel_reach(u, side)
+
+
+static func _sunward_peel_y_wave(u: float, z_norm: float, side: float, cap_h: float) -> float:
+	return PEEL._sunward_peel_y_wave(u, z_norm, side, cap_h)
+
+
+static func _sunward_peel_field(p: Vector3, peel: Dictionary) -> float:
+	return PEEL._sunward_peel_field(p, peel)
+
+
+static func _sunward_peel_spec(base_pc: Dictionary, cap_pc: Dictionary, br: Dictionary, base_pi: int, cap_pi: int, L: float, abort: CutAbort) -> Dictionary:
+	return PEEL._sunward_peel_spec(base_pc, cap_pc, br, base_pi, cap_pi, L, abort)
+
+
+static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, abort: CutAbort) -> Dictionary:
+	return PEEL._sunward_peel_transfer_skin(arr, peel, L, abort)
+
+
+static func _sunward_compact_raw(arr: Array, keep_idx: PackedInt32Array) -> Array:
+	return PEEL._sunward_compact_raw(arr, keep_idx)
+
+
+static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: bool, L: float, abort: CutAbort) -> void:
+	PEEL._sunward_curl_peel_rim(pc, peel, is_cap, L, abort)
+
+
+static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: float) -> void:
+	PEEL._sunward_jagged_joint_face(pc, peel, L)
+
+
+static func _sunward_peel_blast_sdf(p: Vector3, peel: Dictionary, is_vertical_rib: bool) -> float:
+	return PEEL._sunward_peel_blast_sdf(p, peel, is_vertical_rib)
+
+
+static func _sunward_break_blast_sdf(p: Vector3, plan: Dictionary, L: float, is_vertical_rib: bool, faction: String = "", hbox: AABB = AABB()) -> float:
+	return PEEL._sunward_break_blast_sdf(p, plan, L, is_vertical_rib, faction, hbox)
+
+
+static func _sunward_carve_sdf(p: Vector3, plan: Dictionary, peel_zones: Array, L: float, is_vertical_rib: bool, cut_mode: bool, faction: String = "", hbox: AABB = AABB()) -> float:
+	return PEEL._sunward_carve_sdf(p, plan, peel_zones, L, is_vertical_rib, cut_mode, faction, hbox)
+
+
+static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_zones: Array, hbox: AABB, L: float, cut_mode: bool, abort: CutAbort, faction: String = "") -> Array:
+	return PEEL._sunward_carve_interior_surface(arr, plan, peel_zones, hbox, L, cut_mode, abort, faction)
 
 
 static func _open_bay_near_any_break(plan: Dictionary, p: Vector3, band: float) -> bool:
@@ -4909,7 +4670,7 @@ static func _open_bay_near_any_break(plan: Dictionary, p: Vector3, band: float) 
 		var br: Dictionary = breaks[bi]
 		if br.has("parent"):
 			continue
-		if absf(_sunward_break_dist(br, p)) < band:
+		if absf(PEEL._sunward_break_dist(br, p)) < band:
 			return true
 	return false
 
@@ -4930,7 +4691,7 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		var br: Dictionary = breaks[bi]
 		if br.has("parent") or br.has("span"):
 			continue
-		var f: float = _sunward_break_dist(br, p)
+		var f: float = PEEL._sunward_break_dist(br, p)
 		var af: float = absf(f)
 		if af < best_dist:
 			best_dist = af
@@ -4960,7 +4721,7 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		for frac: float in [1.0, 0.5, 0.25]:
 			var cand: Vector3 = out_p + disp * frac
 			if hbox.has_point(cand) and _open_bay_in_slice(slices, cand, 0.0) and _open_bay_point_enclosed(piece_tm, cand, check_tol):
-				var new_f: float = _sunward_break_dist(br, cand)
+				var new_f: float = PEEL._sunward_break_dist(br, cand)
 				if (best_f >= 0.0 and new_f > 0.0) or (best_f < 0.0 and new_f < 0.0):
 					out_p = cand
 					break
@@ -4981,7 +4742,7 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 		var u_p: float = clampf((out_p.x - x0) / sx, 0.0, 1.0)
 		var hb: float = maxf(float(peel["half_beam"]), L * 0.05)
 		var zn: float = clampf(out_p.z / hb, -1.0, 1.0)
-		var pocket_d: float = _sunward_peel_blast_sdf(out_p, peel, false)
+		var pocket_d: float = PEEL._sunward_peel_blast_sdf(out_p, peel, false)
 		var rim_w: float = clampf(1.0 - maxf(pocket_d, 0.0) / maxf(L * 0.075, 1e-4), 0.0, 1.0)
 		var bw_p: float = top_w * (0.35 + 0.65 * rim_w * rim_w)
 		if bw_p <= 0.02:
@@ -5021,8 +4782,8 @@ static func _open_bay_bend_vertex(plan: Dictionary, p: Vector3, hbox: AABB, slic
 						var br2: Dictionary = breaks[bi2]
 						if br2.has("parent") or br2.has("span"):
 							continue
-						var f0: float = _sunward_break_dist(br2, out_p)
-						var f1: float = _sunward_break_dist(br2, cand_b)
+						var f0: float = PEEL._sunward_break_dist(br2, out_p)
+						var f1: float = PEEL._sunward_break_dist(br2, cand_b)
 						if (f0 >= 0.0 and f1 <= 0.0) or (f0 < 0.0 and f1 >= 0.0):
 							ok_breaks = false
 							break
@@ -5096,7 +4857,7 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 				for bi: int in t_breaks.size():
 					if p.x < t_xlo[bi] or p.x > t_xhi[bi]:
 						continue
-					if absf(_sunward_break_dist(t_breaks[bi], p)) < band:
+					if absf(PEEL._sunward_break_dist(t_breaks[bi], p)) < band:
 						maybe_active = true
 						break
 			if not maybe_active:
@@ -5148,7 +4909,7 @@ static func _open_bay_solve_bends(surf_verts: Array, tris_per_surf: Array, plan:
 				var ia: int = tris[t]
 				var ib: int = tris[t + 1]
 				var ic: int = tris[t + 2]
-				if not _sunward_valid_tri(vs, ia, ib, ic):
+				if not PEEL._sunward_valid_tri(vs, ia, ib, ic):
 					continue
 				var wa: int = bwid[ia]
 				var wb: int = bwid[ib]
@@ -5215,7 +4976,7 @@ static func _open_bay_compact_surface(arr: Array, keep_tris: PackedInt32Array, p
 		var oa: int = keep_tris[t]
 		var ob: int = keep_tris[t + 1]
 		var oc: int = keep_tris[t + 2]
-		if not _sunward_valid_tri(old_v, oa, ob, oc):
+		if not PEEL._sunward_valid_tri(old_v, oa, ob, oc):
 			continue
 		for o: int in [oa, ob, oc]:
 			var m: int = remap[o]
@@ -5426,7 +5187,7 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			continue
 		if not bool(sd.get("fixture_lens", false)):
 			var sd_arr_in: Array = sd["arrays"]
-			sd["arrays"] = _sunward_carve_interior_surface(sd_arr_in, plan, [], hbox, L, true, abort, pc_faction)
+			sd["arrays"] = PEEL._sunward_carve_interior_surface(sd_arr_in, plan, [], hbox, L, true, abort, pc_faction)
 			if not is_same(abort, null) and abort.cancelled():
 				return
 		var is_liner: bool = bool(sd.get("room_finish", false))
@@ -5486,7 +5247,7 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 				for abi: int in active_breaks.size():
 					if q.x < br_xlo[abi] or q.x > br_xhi[abi]:
 						continue
-					if absf(_sunward_break_dist(active_breaks[abi], q)) < edge_band:
+					if absf(PEEL._sunward_break_dist(active_breaks[abi], q)) < edge_band:
 						near_br = true
 						break
 				if near_br:
@@ -5553,11 +5314,11 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 			var kept: PackedInt32Array = kept_per_surf[k]
 			var wid: PackedInt32Array = surf_wid[k]
 			for t: int in range(0, kept.size() - 2, 3):
-				var ra: int = _uf_find(root, wid[kept[t]])
-				var rb: int = _uf_find(root, wid[kept[t + 1]])
+				var ra: int = PLAN._uf_find(root, wid[kept[t]])
+				var rb: int = PLAN._uf_find(root, wid[kept[t + 1]])
 				if ra != rb:
 					root[rb] = ra
-				var rc: int = _uf_find(root, wid[kept[t + 2]])
+				var rc: int = PLAN._uf_find(root, wid[kept[t + 2]])
 				if ra != rc:
 					root[rc] = ra
 		var comp_lo := {}
@@ -5568,7 +5329,7 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 		var w_root := PackedInt32Array()
 		w_root.resize(nw)
 		for w: int in nw:
-			var r: int = _uf_find(root, w)
+			var r: int = PLAN._uf_find(root, w)
 			w_root[w] = r
 			var p: Vector3 = wpos[w]
 			if comp_lo.has(r):
@@ -5634,7 +5395,7 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 		if not kept.is_empty():
 			var wid: PackedInt32Array = surf_wid[k]
 			for t: int in range(0, kept.size() - 2, 3):
-				var r: int = _uf_find(root, wid[kept[t]])
+				var r: int = PLAN._uf_find(root, wid[kept[t]])
 				if drop_comp.has(r):
 					continue
 				final_tris.append(kept[t])
@@ -5687,1020 +5448,6 @@ static func _polish_open_bay_piece(pc: Dictionary, plan: Dictionary, piece_tm: T
 	pc["pts"] = next_pts
 
 
-# Issue 2966 r2: shared Sunward jagged open-bay peel overhangs & violently blasted internal structure
-# (runs cleanly on worker threads for both _split_labels ships like Bastion V17_37 / #3156 and _cut ships like Vigil V16_37).
-static func _sunward_valid_tri(vl: PackedVector3Array, a: int, b: int, c: int) -> bool:
-	var nv: int = vl.size()
-	if a < 0 or b < 0 or c < 0 or a >= nv or b >= nv or c >= nv:
-		return false
-	return vl[a].is_finite() and vl[b].is_finite() and vl[c].is_finite()
-
-
-static func _sunward_peel_reach(u: float, side: float) -> float:
-	if side >= 0.0:
-		return clampf(0.32 + 0.24 * sin(u * 9.8 + 0.6) + 0.15 * sin(u * 21.3 - 1.1) + 0.08 * cos(u * 37.0 + 2.2), 0.03, 0.72)
-	return clampf(0.30 + 0.24 * cos(u * 8.6 - 0.9) + 0.16 * sin(u * 19.7 + 2.0) + 0.08 * sin(u * 34.5 - 0.7), 0.03, 0.70)
-
-
-static func _sunward_peel_y_wave(u: float, z_norm: float, side: float, cap_h: float) -> float:
-	return clampf(0.18 + 0.16 * sin(u * 14.5 + side * 1.4) + 0.12 * cos(u * 29.0 - z_norm * 3.2), 0.0, 0.46) * cap_h
-
-
-# Signed distance in world units for a Sunward jagged peel tear:
-# <= 0 belongs to the base hull (including asymmetric jagged dorsal armor overhangs clinging over the open bay),
-# > 0 peels away with the detached cap piece.
-static func _sunward_peel_field(p: Vector3, peel: Dictionary) -> float:
-	var x0: float = float(peel["x0"])
-	var x1: float = float(peel["x1"])
-	var sx: float = maxf(x1 - x0, 1e-4)
-	var u: float = clampf((p.x - x0) / sx, 0.0, 1.0)
-	var half_beam: float = maxf(float(peel["half_beam"]), 1e-4)
-	var z_norm: float = clampf(p.z / half_beam, -1.0, 1.0)
-	var z_abs: float = absf(z_norm)
-	var side: float = 1.0 if p.z >= 0.0 else -1.0
-	var reach_z: float = _sunward_peel_reach(u, side)
-	var end_aft: float = clampf(0.14 + 0.11 * sin(z_norm * 5.2 + 0.9) + 0.06 * cos(z_norm * 11.4 - 0.5), 0.02, 0.30)
-	var end_fore: float = clampf(0.14 + 0.11 * cos(z_norm * 4.8 - 1.3) + 0.06 * sin(z_norm * 12.1 + 0.7), 0.02, 0.30)
-	var d_flank: float = ((1.0 - reach_z) - z_abs) * half_beam
-	var d_aft: float = (u - end_aft) * sx
-	var d_fore: float = ((1.0 - end_fore) - u) * sx
-	var d_open: float = minf(d_flank, minf(d_aft, d_fore))
-	var at_p: Vector3 = peel["at"]
-	var n_peel: Vector3 = peel["n_peel"]
-	var dy: float = (p - at_p).dot(n_peel)
-	var cap_h: float = maxf(float(peel["cap_h"]), 1e-4)
-	var flank_mask: float = clampf((z_abs - 0.68) / 0.24, 0.0, 1.0)
-	var y_wave: float = _sunward_peel_y_wave(u, z_norm, side, cap_h) * flank_mask
-	var d_vert: float = dy - y_wave
-	return minf(d_vert, d_open)
-
-
-static func _sunward_peel_spec(base_pc: Dictionary, cap_pc: Dictionary, br: Dictionary, base_pi: int, cap_pi: int, L: float, abort: CutAbort) -> Dictionary:
-	var span_raw: Variant = br["span"]
-	var s0: float = 0.0
-	var s1: float = 0.0
-	if span_raw is Array and (span_raw as Array).size() >= 2:
-		var sa: Array = span_raw
-		s0 = float(sa[0])
-		s1 = float(sa[1])
-	elif span_raw is Vector2:
-		var sv: Vector2 = span_raw
-		s0 = sv.x
-		s1 = sv.y
-	else:
-		return {}
-	var x0: float = minf(s0, s1)
-	var x1: float = maxf(s0, s1)
-	var at_raw: Variant = br.get("at", Vector3.INF)
-	var n_raw_v: Variant = br.get("n", Vector3.UP)
-	if not (at_raw is Vector3) or not (at_raw as Vector3).is_finite():
-		return {}
-	var at_p: Vector3 = at_raw
-	var n_raw: Vector3 = (n_raw_v as Vector3).normalized() if (n_raw_v is Vector3 and (n_raw_v as Vector3).length_squared() > 1e-8) else Vector3.UP
-	var cap_sum := Vector3.ZERO
-	var cap_cnt := 0
-	var base_sum := Vector3.ZERO
-	var base_cnt := 0
-	var half_beam: float = 0.0
-	var cap_min_n: float = INF
-	var cap_max_n: float = -INF
-	var base_min_n: float = INF
-	var base_max_n: float = -INF
-	var pad_x: float = L * 0.02
-	for pass_i: int in 2:
-		var pc_cur: Dictionary = cap_pc if pass_i == 0 else base_pc
-		var surfs: Array = pc_cur["surfs"]
-		for si: int in surfs.size():
-			if not is_same(abort, null) and abort.cancelled():
-				return {}
-			var sd: Dictionary = surfs[si]
-			if not bool(sd.get("skin", false)):
-				continue
-			var arr_sp: Array = sd["arrays"]
-			if arr_sp.size() <= Mesh.ARRAY_VERTEX or not (arr_sp[Mesh.ARRAY_VERTEX] is PackedVector3Array):
-				continue
-			var vs: PackedVector3Array = arr_sp[Mesh.ARRAY_VERTEX]
-			var step: int = maxi(1, vs.size() >> 12)
-			for vi: int in range(0, vs.size(), step):
-				var v: Vector3 = vs[vi]
-				if not v.is_finite():
-					continue
-				if v.x >= x0 - pad_x and v.x <= x1 + pad_x:
-					half_beam = maxf(half_beam, absf(v.z))
-					var hn: float = (v - at_p).dot(n_raw)
-					if pass_i == 0:
-						if hn < cap_min_n: cap_min_n = hn
-						if hn > cap_max_n: cap_max_n = hn
-					else:
-						if hn < base_min_n: base_min_n = hn
-						if hn > base_max_n: base_max_n = hn
-				if pass_i == 0:
-					cap_sum += v
-					cap_cnt += 1
-				else:
-					base_sum += v
-					base_cnt += 1
-	if cap_cnt == 0 or base_cnt == 0:
-		return {}
-	var cap_cen: Vector3 = cap_sum / float(cap_cnt)
-	var base_cen: Vector3 = base_sum / float(base_cnt)
-	var flip_n: bool = (cap_cen - base_cen).dot(n_raw) < 0.0
-	var n_peel: Vector3 = -n_raw if flip_n else n_raw
-	var cap_top: float = (-cap_min_n if cap_min_n < INF else -INF) if flip_n else cap_max_n
-	var base_bot: float = (-base_max_n if base_max_n > -INF else INF) if flip_n else base_min_n
-	var cap_h: float = maxf(cap_top if cap_top > 0.0 else L * 0.025, L * 0.015)
-	var bay_depth: float = maxf(-base_bot if base_bot < 0.0 else L * 0.06, L * 0.04)
-	half_beam = maxf(half_beam, L * 0.05)
-	return {
-		"at": at_p,
-		"n_peel": n_peel,
-		"n_in": -n_peel,
-		"x0": x0,
-		"x1": x1,
-		"half_beam": half_beam,
-		"cap_h": cap_h,
-		"bay_depth": bay_depth,
-		"joint_id": int(br.get("label_joint", -1)),
-		"base_pi": base_pi,
-		"cap_pi": cap_pi,
-	}
-
-
-# Subdivide and partition a peeled roof skin surface across the jagged overhang tear field so irregular dorsal armor
-# tongues transfer cleanly onto the base hull while the central cap peels away.
-static func _sunward_peel_transfer_skin(arr: Array, peel: Dictionary, L: float, abort: CutAbort) -> Dictionary:
-	if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
-		return {}
-	var vl: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-	var n0: int = vl.size()
-	var idx_in: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	if n0 == 0 or idx_in.size() < 3:
-		return {}
-	var nrm := PackedVector3Array()
-	if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == n0:
-		nrm = (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
-	var tng := PackedFloat32Array()
-	if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == n0 * 4:
-		tng = (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
-	var uv := PackedVector2Array()
-	if arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == n0:
-		uv = (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).duplicate()
-	var uv2 := PackedVector2Array()
-	if arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).size() == n0:
-		uv2 = (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).duplicate()
-	var col := PackedColorArray()
-	if arr[Mesh.ARRAY_COLOR] is PackedColorArray and (arr[Mesh.ARRAY_COLOR] as PackedColorArray).size() == n0:
-		col = (arr[Mesh.ARRAY_COLOR] as PackedColorArray).duplicate()
-	var vf := PackedFloat32Array()
-	vf.resize(n0)
-	var x0: float = float(peel["x0"]) - L * 0.025
-	var x1: float = float(peel["x1"]) + L * 0.025
-	for i: int in n0:
-		var p: Vector3 = vl[i]
-		vf[i] = _sunward_peel_field(p, peel) if (p.is_finite() and p.x >= x0 and p.x <= x1) else 1.0
-	var eps: float = maxf(L * 0.018, 1e-4)
-	var eps2: float = eps * eps
-	var sample_len: float = maxf(L * 0.040, eps * 2.0)
-	var mids := {}
-	var base_idx := PackedInt32Array()
-	var cap_idx := PackedInt32Array()
-	var stack := PackedInt32Array()
-	var m := PackedInt32Array([-1, -1, -1])
-	var cap_limit: int = 24000
-	var steps := 0
-	for t: int in range(0, idx_in.size() - 2, 3):
-		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled():
-			return {}
-		var a0: int = idx_in[t]
-		var b0: int = idx_in[t + 1]
-		var c0: int = idx_in[t + 2]
-		if not _sunward_valid_tri(vl, a0, b0, c0):
-			continue
-		var pa0: Vector3 = vl[a0]
-		var pb0: Vector3 = vl[b0]
-		var pc0: Vector3 = vl[c0]
-		if maxf(pa0.x, maxf(pb0.x, pc0.x)) < x0 or minf(pa0.x, minf(pb0.x, pc0.x)) > x1:
-			cap_idx.append(a0); cap_idx.append(b0); cap_idx.append(c0)
-			continue
-		var fa0: float = vf[a0]
-		var fb0: float = vf[b0]
-		var fc0: float = vf[c0]
-		if fa0 <= -sample_len and fb0 <= -sample_len and fc0 <= -sample_len:
-			base_idx.append(a0); base_idx.append(b0); base_idx.append(c0)
-			continue
-		if fa0 >= sample_len and fb0 >= sample_len and fc0 >= sample_len:
-			cap_idx.append(a0); cap_idx.append(b0); cap_idx.append(c0)
-			continue
-		var lmax2: float = maxf(pa0.distance_squared_to(pb0), maxf(pb0.distance_squared_to(pc0), pc0.distance_squared_to(pa0)))
-		var sa0: bool = fa0 <= 0.0
-		if sa0 == (fb0 <= 0.0) and sa0 == (fc0 <= 0.0) and lmax2 <= sample_len * sample_len:
-			if sa0:
-				base_idx.append(a0); base_idx.append(b0); base_idx.append(c0)
-			else:
-				cap_idx.append(a0); cap_idx.append(b0); cap_idx.append(c0)
-			continue
-		if lmax2 < eps2:
-			if fa0 + fb0 + fc0 <= 0.0:
-				base_idx.append(a0); base_idx.append(b0); base_idx.append(c0)
-			else:
-				cap_idx.append(a0); cap_idx.append(b0); cap_idx.append(c0)
-			continue
-		stack.append(a0); stack.append(b0); stack.append(c0); stack.append(0)
-		while not stack.is_empty():
-			steps += 1
-			if (steps & 255) == 0 and not is_same(abort, null) and abort.cancelled():
-				return {}
-			var sn: int = stack.size()
-			var a: int = stack[sn - 4]
-			var b: int = stack[sn - 3]
-			var c: int = stack[sn - 2]
-			var depth: int = stack[sn - 1]
-			stack.resize(sn - 4)
-			if depth >= 4:
-				var fm_d: float = _sunward_peel_field((vl[a] + vl[b] + vl[c]) / 3.0, peel)
-				if fm_d <= 0.0:
-					base_idx.append(a); base_idx.append(b); base_idx.append(c)
-				else:
-					cap_idx.append(a); cap_idx.append(b); cap_idx.append(c)
-				continue
-			var marks := 0
-			for ei: int in 3:
-				var ia: int = a if ei == 0 else (b if ei == 1 else c)
-				var ib: int = b if ei == 0 else (c if ei == 1 else a)
-				var qa: Vector3 = vl[ia]
-				var qb: Vector3 = vl[ib]
-				var l2: float = qa.distance_squared_to(qb)
-				var key: int = mini(ia, ib) * 16777216 + maxi(ia, ib)
-				var got: int = int(mids.get(key, -2))
-				if got == -2:
-					got = -1
-					if l2 >= eps2 and vl.size() - n0 < cap_limit:
-						var sa: bool = vf[ia] <= 0.0
-						var sb: bool = vf[ib] <= 0.0
-						var cross: bool = sa != sb
-						if not cross and l2 > sample_len * sample_len:
-							var n_chk: int = clampi(int(ceil(sqrt(l2) / sample_len)), 2, 6)
-							for j: int in range(1, n_chk):
-								if (_sunward_peel_field(qa.lerp(qb, float(j) / float(n_chk)), peel) <= 0.0) != sa:
-									cross = true
-									break
-						if cross:
-							got = vl.size()
-							var mid_p: Vector3 = (qa + qb) * 0.5
-							vl.append(mid_p)
-							vf.append(_sunward_peel_field(mid_p, peel))
-							if not nrm.is_empty():
-								var nn: Vector3 = nrm[ia] + nrm[ib]
-								nrm.append(nn.normalized() if nn.length_squared() > 1e-12 else nrm[ia])
-							if not tng.is_empty():
-								var tv := Vector3(tng[ia * 4] + tng[ib * 4], tng[ia * 4 + 1] + tng[ib * 4 + 1], tng[ia * 4 + 2] + tng[ib * 4 + 2])
-								tv = tv.normalized() if tv.length_squared() > 1e-12 else Vector3(tng[ia * 4], tng[ia * 4 + 1], tng[ia * 4 + 2])
-								tng.append_array(PackedFloat32Array([tv.x, tv.y, tv.z, tng[ia * 4 + 3]]))
-							if not uv.is_empty(): uv.append((uv[ia] + uv[ib]) * 0.5)
-							if not uv2.is_empty(): uv2.append((uv2[ia] + uv2[ib]) * 0.5)
-							if not col.is_empty(): col.append(col[ia].lerp(col[ib], 0.5))
-					mids[key] = got
-				m[ei] = got
-				if got >= 0:
-					marks += 1
-			if marks == 0:
-				var fm_0: float = _sunward_peel_field((vl[a] + vl[b] + vl[c]) / 3.0, peel)
-				if fm_0 <= 0.0:
-					base_idx.append(a); base_idx.append(b); base_idx.append(c)
-				else:
-					cap_idx.append(a); cap_idx.append(b); cap_idx.append(c)
-				continue
-			var mab: int = m[0]
-			var mbc: int = m[1]
-			var mca: int = m[2]
-			var kids: Array
-			if marks == 3:
-				kids = [a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca]
-			elif marks == 1:
-				if mab >= 0: kids = [a, mab, c, mab, b, c]
-				elif mbc >= 0: kids = [a, b, mbc, a, mbc, c]
-				else: kids = [a, b, mca, mca, b, c]
-			elif mca < 0: kids = [mab, b, mbc, a, mab, mbc, a, mbc, c]
-			elif mab < 0: kids = [mbc, c, mca, b, mbc, mca, b, mca, a]
-			else: kids = [mca, a, mab, c, mca, mab, c, mab, b]
-			for ki: int in kids.size():
-				stack.append(int(kids[ki]))
-				if ki % 3 == 2:
-					stack.append(depth + 1)
-	var full_arr := arr.duplicate()
-	full_arr[Mesh.ARRAY_VERTEX] = vl
-	if not nrm.is_empty(): full_arr[Mesh.ARRAY_NORMAL] = nrm
-	if not tng.is_empty(): full_arr[Mesh.ARRAY_TANGENT] = tng
-	if not uv.is_empty(): full_arr[Mesh.ARRAY_TEX_UV] = uv
-	if not uv2.is_empty(): full_arr[Mesh.ARRAY_TEX_UV2] = uv2
-	if not col.is_empty(): full_arr[Mesh.ARRAY_COLOR] = col
-	return {"arr": full_arr, "base_idx": base_idx, "cap_idx": cap_idx}
-
-
-static func _sunward_compact_raw(arr: Array, keep_idx: PackedInt32Array) -> Array:
-	if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
-		return arr
-	var old_v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var nv: int = old_v.size()
-	var remap := PackedInt32Array()
-	remap.resize(nv)
-	remap.fill(-1)
-	var order := PackedInt32Array()
-	var nidx := PackedInt32Array()
-	for t: int in range(0, keep_idx.size() - 2, 3):
-		var oa: int = keep_idx[t]
-		var ob: int = keep_idx[t + 1]
-		var oc: int = keep_idx[t + 2]
-		if not _sunward_valid_tri(old_v, oa, ob, oc):
-			continue
-		for o: int in [oa, ob, oc]:
-			var m: int = remap[o]
-			if m < 0:
-				m = order.size()
-				remap[o] = m
-				order.append(o)
-			nidx.append(m)
-	var n_ord: int = order.size()
-	var na: Array = []
-	na.resize(Mesh.ARRAY_MAX)
-	var pv := PackedVector3Array()
-	pv.resize(n_ord)
-	for i: int in n_ord:
-		pv[i] = old_v[order[i]]
-	na[Mesh.ARRAY_VERTEX] = pv
-	if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == nv:
-		var sn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-		var dn := PackedVector3Array()
-		dn.resize(n_ord)
-		for i: int in n_ord:
-			dn[i] = sn[order[i]]
-		na[Mesh.ARRAY_NORMAL] = dn
-	if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == nv * 4:
-		var st: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
-		var dt := PackedFloat32Array()
-		dt.resize(n_ord * 4)
-		for i: int in n_ord:
-			var o4: int = order[i] * 4
-			dt[i * 4] = st[o4]; dt[i * 4 + 1] = st[o4 + 1]; dt[i * 4 + 2] = st[o4 + 2]; dt[i * 4 + 3] = st[o4 + 3]
-		na[Mesh.ARRAY_TANGENT] = dt
-	if arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == nv:
-		var su: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
-		var du := PackedVector2Array()
-		du.resize(n_ord)
-		for i: int in n_ord:
-			du[i] = su[order[i]]
-		na[Mesh.ARRAY_TEX_UV] = du
-	if arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).size() == nv:
-		var su2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
-		var du2 := PackedVector2Array()
-		du2.resize(n_ord)
-		for i: int in n_ord:
-			du2[i] = su2[order[i]]
-		na[Mesh.ARRAY_TEX_UV2] = du2
-	if arr[Mesh.ARRAY_COLOR] is PackedColorArray and (arr[Mesh.ARRAY_COLOR] as PackedColorArray).size() == nv:
-		var sc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
-		var dc := PackedColorArray()
-		dc.resize(n_ord)
-		for i: int in n_ord:
-			dc[i] = sc[order[i]]
-		na[Mesh.ARRAY_COLOR] = dc
-	na[Mesh.ARRAY_INDEX] = nidx
-	return na
-
-
-# Pry and curl the torn dorsal overhang lip edges upward/outward on welded skin vertices with fold-guard so ripped
-# armor tongues read as blasted steel plates rather than flat CAD cutouts.
-static func _sunward_curl_peel_rim(pc: Dictionary, peel: Dictionary, is_cap: bool, L: float, abort: CutAbort) -> void:
-	var surfs: Array = pc["surfs"]
-	var skin_sis := PackedInt32Array()
-	for si: int in surfs.size():
-		var sd: Dictionary = surfs[si]
-		if bool(sd.get("skin", false)):
-			skin_sis.append(si)
-	if skin_sis.is_empty():
-		return
-	var x0: float = float(peel["x0"]) - L * 0.02
-	var x1: float = float(peel["x1"]) + L * 0.02
-	var sx: float = maxf(float(peel["x1"]) - float(peel["x0"]), 1e-4)
-	var at_p: Vector3 = peel["at"]
-	var n_peel: Vector3 = peel["n_peel"]
-	var half_beam: float = maxf(float(peel["half_beam"]), L * 0.05)
-	var band: float = maxf(L * 0.028, 1e-4)
-	var q_w: float = maxf(L * 0.000001, 1e-6)
-	var weld := {}
-	var orig := PackedVector3Array()
-	var pos := PackedVector3Array()
-	var surf_wid: Array = []
-	var surf_moved := PackedByteArray()
-	surf_moved.resize(skin_sis.size())
-	surf_moved.fill(0)
-	var surf_dirty := PackedByteArray()
-	surf_dirty.resize(skin_sis.size())
-	surf_dirty.fill(0)
-	var any_moved := false
-	var any_dirty := false
-	for k: int in skin_sis.size():
-		if not is_same(abort, null) and abort.cancelled():
-			return
-		var sd: Dictionary = surfs[skin_sis[k]]
-		var arr_k: Array = sd["arrays"]
-		if arr_k.size() <= Mesh.ARRAY_INDEX or not (arr_k[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr_k[Mesh.ARRAY_INDEX] is PackedInt32Array):
-			surf_wid.append(PackedInt32Array())
-			continue
-		var vs: PackedVector3Array = arr_k[Mesh.ARRAY_VERTEX]
-		var idx_k: PackedInt32Array = arr_k[Mesh.ARRAY_INDEX]
-		var dirty_k := false
-		var wid := PackedInt32Array()
-		wid.resize(vs.size())
-		wid.fill(-1)
-		for vi: int in vs.size():
-			var p: Vector3 = vs[vi]
-			if not p.is_finite():
-				dirty_k = true
-				continue
-			if p.x < x0 or p.x > x1:
-				continue
-			var dy: float = (p - at_p).dot(n_peel)
-			if dy < -L * 0.003:
-				continue
-			var fp: float = _sunward_peel_field(p, peel)
-			var dist_rim: float = fp if is_cap else -fp
-			if dist_rim < -L * 0.004 or dist_rim >= band:
-				continue
-			var wk := Vector3i(roundi(p.x / q_w), roundi(p.y / q_w), roundi(p.z / q_w))
-			var w: int = int(weld.get(wk, -1))
-			if w < 0:
-				w = orig.size()
-				weld[wk] = w
-				orig.append(p)
-				var tw: float = clampf(1.0 - maxf(dist_rim, 0.0) / band, 0.0, 1.0)
-				var cw: float = tw * tw
-				var u: float = clampf((p.x - float(peel["x0"])) / sx, 0.0, 1.0)
-				var zn: float = clampf(p.z / half_beam, -1.0, 1.0)
-				var curl_amp: float = L * (0.008 + 0.013 * (0.5 + 0.5 * sin(u * 17.3 + zn * 5.1))) * cw
-				var pry_dir: Vector3 = n_peel if not is_cap else -n_peel * 0.65
-				var out_z: float = (1.0 if p.z >= 0.0 else -1.0) * L * 0.004 * cw
-				pos.append(p + pry_dir * curl_amp + Vector3(0.0, 0.0, out_z))
-				any_moved = true
-			wid[vi] = w
-			surf_moved[k] = 1
-		if not dirty_k:
-			for t: int in range(0, idx_k.size() - 2, 3):
-				if not _sunward_valid_tri(vs, idx_k[t], idx_k[t + 1], idx_k[t + 2]):
-					dirty_k = true
-					break
-		if dirty_k:
-			surf_dirty[k] = 1
-			any_dirty = true
-		surf_wid.append(wid)
-	if not any_moved and not any_dirty:
-		return
-	var converged := false
-	if any_moved:
-		var act_wa := PackedInt32Array()
-		var act_wb := PackedInt32Array()
-		var act_wc := PackedInt32Array()
-		var act_oa := PackedVector3Array()
-		var act_ob := PackedVector3Array()
-		var act_oc := PackedVector3Array()
-		var act_n0 := PackedVector3Array()
-		var act_a0sq := PackedFloat32Array()
-		for k: int in skin_sis.size():
-			if surf_moved[k] == 0:
-				continue
-			var sd: Dictionary = surfs[skin_sis[k]]
-			var arr: Array = sd["arrays"]
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-			var wid: PackedInt32Array = surf_wid[k]
-			for t: int in range(0, idx.size() - 2, 3):
-				var ia: int = idx[t]
-				var ib: int = idx[t + 1]
-				var ic: int = idx[t + 2]
-				if not _sunward_valid_tri(vs, ia, ib, ic):
-					surf_dirty[k] = 1
-					any_dirty = true
-					continue
-				var wa: int = wid[ia]
-				var wb: int = wid[ib]
-				var wc: int = wid[ic]
-				if wa < 0 and wb < 0 and wc < 0:
-					continue
-				var oa: Vector3 = vs[ia]
-				var ob: Vector3 = vs[ib]
-				var oc: Vector3 = vs[ic]
-				var n0: Vector3 = (ob - oa).cross(oc - oa)
-				var a0_sq: float = n0.length_squared()
-				if not is_finite(a0_sq) or a0_sq <= 1e-22:
-					continue
-				act_wa.append(wa); act_wb.append(wb); act_wc.append(wc)
-				act_oa.append(oa); act_ob.append(ob); act_oc.append(oc)
-				act_n0.append(n0); act_a0sq.append(a0_sq)
-		for pass_i: int in 24:
-			var relax := {}
-			for ai: int in act_wa.size():
-				var wa: int = act_wa[ai]
-				var wb: int = act_wb[ai]
-				var wc: int = act_wc[ai]
-				var da: Vector3 = (pos[wa] - orig[wa]) if wa >= 0 else Vector3.ZERO
-				var db: Vector3 = (pos[wb] - orig[wb]) if wb >= 0 else Vector3.ZERO
-				var dc: Vector3 = (pos[wc] - orig[wc]) if wc >= 0 else Vector3.ZERO
-				if da == Vector3.ZERO and db == Vector3.ZERO and dc == Vector3.ZERO:
-					continue
-				var pa: Vector3 = act_oa[ai] + da
-				var pb: Vector3 = act_ob[ai] + db
-				var pc_v: Vector3 = act_oc[ai] + dc
-				var n1: Vector3 = (pb - pa).cross(pc_v - pa)
-				var a1_sq: float = n1.length_squared()
-				var a0_sq: float = act_a0sq[ai]
-				if a1_sq < a0_sq * 0.12 or act_n0[ai].dot(n1) < sqrt(a0_sq * a1_sq) * 0.78:
-					if wa >= 0: relax[wa] = true
-					if wb >= 0: relax[wb] = true
-					if wc >= 0: relax[wc] = true
-			if relax.is_empty():
-				converged = true
-				break
-			for w: int in relax:
-				pos[w] = orig[w] if pass_i >= 4 else orig[w].lerp(pos[w], 0.5)
-	for k: int in skin_sis.size():
-		var apply_move: bool = converged and surf_moved[k] != 0
-		var need_clean: bool = surf_dirty[k] != 0
-		if not apply_move and not need_clean:
-			continue
-		var sd: Dictionary = surfs[skin_sis[k]]
-		var arr: Array = (sd["arrays"] as Array).duplicate()
-		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-		if apply_move:
-			var wid: PackedInt32Array = surf_wid[k]
-			for vi: int in vs.size():
-				var w: int = wid[vi]
-				if w < 0:
-					continue
-				var d: Vector3 = pos[w] - orig[w]
-				if d != Vector3.ZERO:
-					vs[vi] = vs[vi] + d
-			arr[Mesh.ARRAY_VERTEX] = vs
-		if need_clean:
-			var idx_c: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-			var valid_idx := PackedInt32Array()
-			for t: int in range(0, idx_c.size() - 2, 3):
-				var ia: int = idx_c[t]
-				var ib: int = idx_c[t + 1]
-				var ic: int = idx_c[t + 2]
-				if _sunward_valid_tri(vs, ia, ib, ic):
-					valid_idx.append(ia); valid_idx.append(ib); valid_idx.append(ic)
-			arr = _sunward_compact_raw(arr, valid_idx)
-		sd["arrays"] = arr
-
-
-static func _sunward_jagged_joint_face(pc: Dictionary, peel: Dictionary, L: float) -> void:
-	var joint_id: int = int(peel["joint_id"])
-	if joint_id < 0:
-		return
-	var surfs: Array = pc["surfs"]
-	var x0: float = float(peel["x0"])
-	var x1: float = float(peel["x1"])
-	var sx: float = maxf(x1 - x0, 1e-4)
-	var half_beam: float = maxf(float(peel["half_beam"]), L * 0.05)
-	var cap_h: float = maxf(float(peel["cap_h"]), L * 0.015)
-	var n_peel: Vector3 = peel["n_peel"]
-	var skin_w: float = float(pc.get("wreck_skin", 0.011 * L))
-	var rim_band: float = maxf(skin_w * 1.8, L * 0.025)
-	var z_inner: float = maxf(half_beam - rim_band, 0.0)
-	var z_core: float = maxf(half_beam - rim_band * 1.35, 0.0)
-	var x_in0: float = x0 + rim_band
-	var x_in1: float = x1 - rim_band
-	var remove_jf := {}
-	for si: int in surfs.size():
-		var sd: Dictionary = surfs[si]
-		if not sd.has("joint_face") or int(sd.get("joint", -1)) != joint_id:
-			continue
-		var arr: Array = (sd["arrays"] as Array).duplicate()
-		if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
-			continue
-		var vs: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-		var col_raw: Variant = arr[Mesh.ARRAY_COLOR]
-		var cols := PackedColorArray()
-		if col_raw is PackedColorArray and (col_raw as PackedColorArray).size() == vs.size():
-			cols = col_raw
-		var kept := PackedInt32Array()
-		var kept_rim := PackedInt32Array()
-		var dropped_central := false
-		for t: int in range(0, idx.size() - 2, 3):
-			var ia: int = idx[t]
-			var ib: int = idx[t + 1]
-			var ic: int = idx[t + 2]
-			if not _sunward_valid_tri(vs, ia, ib, ic):
-				continue
-			var c: Vector3 = (vs[ia] + vs[ib] + vs[ic]) / 3.0
-			# Issue 2966 r3: hollow out any central joint_face sheet spanning the open room bay so the
-			# solid flat slag tarp never seals shut the authored interior rooms below; keep only the
-			# narrow outer hull-thickness forged rim ring hugging the perimeter.
-			var in_center_x: bool = x_in1 > x_in0 and c.x > x_in0 and c.x < x_in1
-			var has_rim_v: bool = not cols.is_empty() and (cols[ia].g > 0.75 or cols[ib].g > 0.75 or cols[ic].g > 0.75)
-			if in_center_x and z_inner > 0.0 and absf(c.z) < z_inner and not has_rim_v:
-				dropped_central = true
-				continue
-			if in_center_x and z_core > 0.0 and absf(c.z) < z_core:
-				dropped_central = true
-				continue
-			kept_rim.append(ia); kept_rim.append(ib); kept_rim.append(ic)
-			# Drop straight strip faces buried deep inside a kept jagged overhang tongue.
-			if _sunward_peel_field(c, peel) > -L * 0.014:
-				kept.append(ia); kept.append(ib); kept.append(ic)
-		var use_idx: PackedInt32Array = kept
-		if use_idx.size() < maxi(9, kept_rim.size() / 5):
-			use_idx = kept_rim
-		if use_idx.is_empty():
-			if dropped_central:
-				remove_jf[si] = true
-			continue
-		arr = _sunward_compact_raw(arr, use_idx)
-		vs = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-		for vi: int in vs.size():
-			var p: Vector3 = vs[vi]
-			if not p.is_finite():
-				continue
-			var u: float = clampf((p.x - x0) / sx, 0.0, 1.0)
-			var zn: float = clampf(p.z / half_beam, -1.0, 1.0)
-			var side: float = 1.0 if p.z >= 0.0 else -1.0
-			var yw: float = _sunward_peel_y_wave(u, zn, side, cap_h)
-			vs[vi] = p + n_peel * (yw * 0.65)
-		arr[Mesh.ARRAY_VERTEX] = vs
-		sd["arrays"] = arr
-	if not remove_jf.is_empty():
-		var next_surfs: Array = []
-		for si: int in surfs.size():
-			if not remove_jf.has(si):
-				next_surfs.append(surfs[si])
-		pc["surfs"] = next_surfs
-
-
-# Evaluate signed distance to Sunward interior blast craters (upper deck blowouts) and snapped rib gaps inside a peel bay.
-# Negative = blasted away (carved out); positive = surviving structure.
-static func _sunward_peel_blast_sdf(p: Vector3, peel: Dictionary, is_vertical_rib: bool) -> float:
-	var x0: float = float(peel["x0"])
-	var x1: float = float(peel["x1"])
-	var sx: float = maxf(x1 - x0, 1e-4)
-	var half_beam: float = maxf(float(peel["half_beam"]), 1e-4)
-	var bay_d: float = maxf(float(peel["bay_depth"]), 1e-4)
-	if p.x < x0 - sx * 0.04 or p.x > x1 + sx * 0.04:
-		return 1.0
-	var at_p: Vector3 = peel["at"]
-	var n_in: Vector3 = peel["n_in"]
-	var into: float = (p - at_p).dot(n_in)
-	var u: float = clampf((p.x - x0) / sx, 0.0, 1.0)
-	var zn: float = clampf(p.z / half_beam, -1.0, 1.0)
-	var best: float = 1.0
-	if is_vertical_rib:
-		# Snap asymmetric jagged chunks out of the upper 58% of exposed ribs/bulkheads so neighboring ribs break
-		# on opposing sides and leave uneven bent girder stubs instead of intact parallel crossbars.
-		if into < -bay_d * 0.20 or into > bay_d * 0.58:
-			return 1.0
-		var rib_bin: float = floorf(u * 5.0 + 0.35)
-		var z_cen: float = 0.26 * sin(rib_bin * 2.3 + 0.7) * half_beam
-		var z_rad: float = (0.30 + 0.14 * (0.5 + 0.5 * cos(rib_bin * 3.1 - 0.4))) * half_beam
-		var jag_r: float = 0.22 * sin(p.x * 19.0 / maxf(sx, 0.1) + p.y * 17.0 / maxf(bay_d, 0.1)) \
-			+ 0.14 * cos(p.z * 14.0 / maxf(half_beam, 0.1) - p.y * 23.0 / maxf(bay_d, 0.1))
-		var d_z: float = absf(p.z - z_cen) - z_rad * (1.0 + jag_r)
-		var d_depth: float = into - bay_d * (0.46 + 0.12 * sin(u * 13.0 + zn * 4.5))
-		best = maxf(d_z, d_depth)
-		return best
-	# Horizontal/upper deck and room-box lid blowout craters (top 44% of exposed bay depth,
-	# leaving lower sub-decks, magazine racks, gun hoists, and ribs clearly visible beneath).
-	if into < -bay_d * 0.20 or into > bay_d * 0.46:
-		return 1.0
-	var c1_x: float = lerpf(x0, x1, 0.38)
-	var c1_z: float = half_beam * 0.06
-	var rx1: float = sx * 0.31
-	var rz1: float = half_beam * 0.58
-	var dx1: float = (p.x - c1_x) / rx1
-	var dz1: float = (p.z - c1_z) / rz1
-	var ang1: float = atan2(dz1, dx1)
-	var rad1: float = sqrt(dx1 * dx1 + dz1 * dz1)
-	var jag1: float = 1.0 + 0.24 * sin(ang1 * 3.0 + 0.7) + 0.15 * cos(ang1 * 5.0 - 1.2) + 0.08 * sin(ang1 * 8.0 + 2.1)
-	var d1: float = (rad1 - jag1) * minf(rx1, rz1)
-	var c2_x: float = lerpf(x0, x1, 0.75)
-	var c2_z: float = -half_beam * 0.18
-	var rx2: float = sx * 0.24
-	var rz2: float = half_beam * 0.44
-	var dx2: float = (p.x - c2_x) / rx2
-	var dz2: float = (p.z - c2_z) / rz2
-	var ang2: float = atan2(dz2, dx2)
-	var rad2: float = sqrt(dx2 * dx2 + dz2 * dz2)
-	var jag2: float = 1.0 + 0.22 * cos(ang2 * 3.0 - 0.9) + 0.14 * sin(ang2 * 6.0 + 1.4)
-	var d2: float = (rad2 - jag2) * minf(rx2, rz2)
-	var d_xy: float = minf(d1, d2)
-	var d_dep: float = into - bay_d * (0.40 + 0.06 * sin(u * 15.0 - zn * 5.0))
-	return maxf(d_xy, d_dep)
-
-
-# Evaluate jagged blast notches along transverse break edges for exposed decks & upper edge cross-beams,
-# plus a ragged central breach opening through solid transverse bulkheads sitting flush on a split face.
-static func _sunward_break_blast_sdf(p: Vector3, plan: Dictionary, L: float, is_vertical_rib: bool, faction: String = "", hbox: AABB = AABB()) -> float:
-	var breaks: Array = plan.get("breaks", [])
-	var best: float = 1.0
-	var is_meridian: bool = faction == "meridian"
-	var max_reach: float = L * ((0.038 if is_meridian else 0.044) if is_vertical_rib else (0.056 if is_meridian else 0.068))
-	var has_hbox: bool = hbox.size.y > 0.05 and hbox.size.z > 0.05
-	for bi: int in breaks.size():
-		var br: Dictionary = breaks[bi]
-		if br.has("parent") or br.has("span"):
-			continue
-		var f: float = absf(_sunward_break_dist(br, p))
-		if f > max_reach * 1.35:
-			continue
-		if is_vertical_rib and f < L * (0.042 if is_meridian else 0.036):
-			# Issue 2966 r3 / 4103: blow a jagged central aperture through a solid transverse bulkhead sitting
-			# right on the split face while keeping the perimeter structural rib ring and stanchions intact.
-			var ry: float = maxf(L * 0.030, 0.25)
-			var rz: float = maxf(L * 0.056, 0.45)
-			var cy_b: float = L * 0.005
-			var cz_b: float = -L * 0.006 * (1.0 if (bi & 1) == 0 else -1.0)
-			if is_meridian and has_hbox:
-				# Wide Meridian decks/bulkheads scale the central blast aperture to the hull cross-section
-				# while preserving the outer structural stanchion ring and modular frame edges.
-				ry = maxf(ry, hbox.size.y * 0.24)
-				rz = maxf(rz, hbox.size.z * 0.30)
-				cy_b = hbox.get_center().y
-			var dy_b: float = (p.y - cy_b) / ry
-			var dz_b: float = (p.z - cz_b) / rz
-			var ang_b: float = atan2(dz_b, dy_b)
-			var rad_b: float = sqrt(dy_b * dy_b + dz_b * dz_b)
-			var jag_b: float = (1.0 + 0.16 * sin(ang_b * 4.0 + float(bi) * 1.3) + 0.10 * cos(ang_b * 6.0 - 0.8)) if is_meridian \
-				else (1.0 + 0.24 * sin(ang_b * 3.0 + float(bi) * 1.3) + 0.15 * cos(ang_b * 5.0 - 0.8))
-			var d_open_b: float = (rad_b - jag_b) * minf(ry, rz)
-			best = minf(best, maxf(d_open_b, f - L * (0.042 if is_meridian else 0.036)))
-		var k: float = 18.0 / maxf(L, 0.1)
-		var wave: float = 0.5 + 0.5 * sin(p.z * k * 1.1 + p.y * k * 0.9 + float(bi) * 1.7)
-		var wave2: float = 0.5 + 0.5 * cos(p.z * k * 2.3 - p.y * k * 1.4 + 0.6)
-		var notch_gate: float = wave * 0.65 + wave2 * 0.35
-		if notch_gate < 0.58:
-			continue
-		var reach: float = max_reach * clampf((notch_gate - 0.58) / 0.42, 0.0, 1.0)
-		best = minf(best, f - reach)
-	return best
-
-
-static func _sunward_carve_sdf(p: Vector3, plan: Dictionary, peel_zones: Array, L: float, is_vertical_rib: bool, cut_mode: bool, faction: String = "", hbox: AABB = AABB()) -> float:
-	var best: float = 1.0
-	for pi: int in peel_zones.size():
-		var peel_zone: Dictionary = peel_zones[pi]
-		best = minf(best, _sunward_peel_blast_sdf(p, peel_zone, is_vertical_rib))
-	if not cut_mode or peel_zones.is_empty():
-		best = minf(best, _sunward_break_blast_sdf(p, plan, L, is_vertical_rib, faction, hbox))
-	return best
-
-
-# Refine and carve jagged blown-out deck craters and snapped rib gaps on one open-bay interior surface.
-static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_zones: Array, hbox: AABB, L: float, cut_mode: bool, abort: CutAbort, faction: String = "") -> Array:
-	if arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) or not (arr[Mesh.ARRAY_INDEX] is PackedInt32Array):
-		return arr
-	var vl: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
-	var n0: int = vl.size()
-	var idx_in: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	if n0 == 0 or idx_in.size() < 3:
-		return arr
-	var has_peel: bool = not peel_zones.is_empty()
-	var breaks: Array = plan.get("breaks", [])
-	var break_xs := PackedFloat32Array()
-	for bi: int in breaks.size():
-		var br_chk: Dictionary = breaks[bi]
-		if not br_chk.has("parent") and not br_chk.has("span"):
-			var at_chk: Variant = br_chk.get("at", Vector3.INF)
-			if at_chk is Vector3 and (at_chk as Vector3).is_finite():
-				break_xs.append((at_chk as Vector3).x)
-	var has_transverse: bool = not break_xs.is_empty()
-	if not has_peel and not has_transverse:
-		return arr
-	if cut_mode and not has_peel and idx_in.size() < 12:
-		return arr
-	var peel_x0: float = INF
-	var peel_x1: float = -INF
-	for pzi: int in peel_zones.size():
-		var pz: Dictionary = peel_zones[pzi]
-		peel_x0 = minf(peel_x0, float(pz["x0"]) - L * 0.03)
-		peel_x1 = maxf(peel_x1, float(pz["x1"]) + L * 0.03)
-	var break_pad: float = L * 0.14
-	var nrm := PackedVector3Array()
-	if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array and (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == n0:
-		nrm = (arr[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
-	var tng := PackedFloat32Array()
-	if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == n0 * 4:
-		tng = (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).duplicate()
-	var uv := PackedVector2Array()
-	if arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).size() == n0:
-		uv = (arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).duplicate()
-	var uv2 := PackedVector2Array()
-	if arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array and (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).size() == n0:
-		uv2 = (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).duplicate()
-	var col := PackedColorArray()
-	if arr[Mesh.ARRAY_COLOR] is PackedColorArray and (arr[Mesh.ARRAY_COLOR] as PackedColorArray).size() == n0:
-		col = (arr[Mesh.ARRAY_COLOR] as PackedColorArray).duplicate()
-	var eps: float = maxf(L * 0.018, 1e-4)
-	var eps2: float = eps * eps
-	var sample_len: float = maxf(L * 0.040, eps * 2.0)
-	var out_idx := PackedInt32Array()
-	var stack := PackedInt32Array()
-	var m := PackedInt32Array([-1, -1, -1])
-	var cap_limit: int = 18000
-	var carved_any := false
-	var dropped_invalid := false
-	var steps := 0
-	var h_mid_y: float = hbox.get_center().y
-	var cache_deck := PackedFloat32Array()
-	cache_deck.resize(n0)
-	cache_deck.fill(INF)
-	var cache_rib := PackedFloat32Array()
-	cache_rib.resize(n0)
-	cache_rib.fill(INF)
-	for t: int in range(0, idx_in.size() - 2, 3):
-		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled():
-			return arr
-		var a0: int = idx_in[t]
-		var b0: int = idx_in[t + 1]
-		var c0: int = idx_in[t + 2]
-		if not _sunward_valid_tri(vl, a0, b0, c0):
-			dropped_invalid = true
-			continue
-		var pa0: Vector3 = vl[a0]
-		var pb0: Vector3 = vl[b0]
-		var pc0: Vector3 = vl[c0]
-		# Fast X-span reject before normal/SDF math: skip triangles outside every peel bay and break slab.
-		var t_lo_x: float = minf(pa0.x, minf(pb0.x, pc0.x))
-		var t_hi_x: float = maxf(pa0.x, maxf(pb0.x, pc0.x))
-		var active_x: bool = has_peel and t_hi_x >= peel_x0 and t_lo_x <= peel_x1
-		if not active_x and has_transverse:
-			for bxi: int in break_xs.size():
-				var bx: float = break_xs[bxi]
-				if t_hi_x >= bx - break_pad and t_lo_x <= bx + break_pad:
-					active_x = true
-					break
-		if not active_x:
-			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			continue
-		var gn: Vector3 = (pb0 - pa0).cross(pc0 - pa0)
-		var g_len2: float = gn.length_squared()
-		if not is_finite(g_len2) or g_len2 <= 1e-22:
-			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			continue
-		var unit_n: Vector3 = gn / sqrt(g_len2)
-		var is_vert_rib: bool = absf(unit_n.x) > 0.45
-		var is_horiz_deck: bool = absf(unit_n.y) > 0.45
-		if not is_vert_rib and not is_horiz_deck:
-			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			continue
-		# In cut mode (Vigil), only notch upper decks above mid-height so lower decks stay densely packed,
-		# while vertical transverse bulkheads sitting flush on the split plane still open through the center.
-		if cut_mode and not has_peel and not is_vert_rib and ((pa0.y + pb0.y + pc0.y) / 3.0) < h_mid_y - L * 0.015:
-			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			continue
-		var cache: PackedFloat32Array = cache_rib if is_vert_rib else cache_deck
-		var fa: float = cache[a0]
-		if fa == INF:
-			fa = _sunward_carve_sdf(pa0, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-			cache[a0] = fa
-		var fb: float = cache[b0]
-		if fb == INF:
-			fb = _sunward_carve_sdf(pb0, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-			cache[b0] = fb
-		var fc: float = cache[c0]
-		if fc == INF:
-			fc = _sunward_carve_sdf(pc0, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-			cache[c0] = fc
-		var lmax2: float = maxf(pa0.distance_squared_to(pb0), maxf(pb0.distance_squared_to(pc0), pc0.distance_squared_to(pa0)))
-		var sa0_c: bool = fa <= 0.0
-		if sa0_c == (fb <= 0.0) and sa0_c == (fc <= 0.0) and lmax2 <= sample_len * sample_len:
-			if not sa0_c:
-				out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			else:
-				carved_any = true
-			continue
-		if fa > sample_len and fb > sample_len and fc > sample_len and lmax2 < sample_len * sample_len * 4.0:
-			out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			continue
-		if fa < -sample_len and fb < -sample_len and fc < -sample_len and lmax2 < sample_len * sample_len * 4.0:
-			carved_any = true
-			continue
-		if lmax2 < eps2:
-			if fa + fb + fc > 0.0:
-				out_idx.append(a0); out_idx.append(b0); out_idx.append(c0)
-			else:
-				carved_any = true
-			continue
-		stack.append(a0); stack.append(b0); stack.append(c0); stack.append(0)
-		while not stack.is_empty():
-			steps += 1
-			if (steps & 255) == 0 and not is_same(abort, null) and abort.cancelled():
-				return arr
-			var sn: int = stack.size()
-			var a: int = stack[sn - 4]
-			var b: int = stack[sn - 3]
-			var c: int = stack[sn - 2]
-			var depth: int = stack[sn - 1]
-			stack.resize(sn - 4)
-			var qa_c: Vector3 = vl[a]
-			var qb_c: Vector3 = vl[b]
-			var qc_c: Vector3 = vl[c]
-			if depth >= 4:
-				if _sunward_carve_sdf((qa_c + qb_c + qc_c) / 3.0, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox) > 0.0:
-					out_idx.append(a); out_idx.append(b); out_idx.append(c)
-				else:
-					carved_any = true
-				continue
-			var s_a: float = cache[a]
-			if s_a == INF:
-				s_a = _sunward_carve_sdf(qa_c, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-				cache[a] = s_a
-			var s_b: float = cache[b]
-			if s_b == INF:
-				s_b = _sunward_carve_sdf(qb_c, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-				cache[b] = s_b
-			var s_c: float = cache[c]
-			if s_c == INF:
-				s_c = _sunward_carve_sdf(qc_c, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-				cache[c] = s_c
-			var marks := 0
-			for ei: int in 3:
-				var ia: int = a if ei == 0 else (b if ei == 1 else c)
-				var ib: int = b if ei == 0 else (c if ei == 1 else a)
-				var sa: float = s_a if ei == 0 else (s_b if ei == 1 else s_c)
-				var sb: float = s_b if ei == 0 else (s_c if ei == 1 else s_a)
-				var qa: Vector3 = vl[ia]
-				var qb: Vector3 = vl[ib]
-				var l2: float = qa.distance_squared_to(qb)
-				var got: int = -1
-				if l2 >= eps2 and vl.size() - n0 < cap_limit:
-					var cross: bool = (sa <= 0.0) != (sb <= 0.0)
-					var mid_s: float = INF
-					if not cross and l2 > sample_len * sample_len:
-						var n_chk: int = clampi(int(ceil(sqrt(l2) / sample_len)), 2, 6)
-						for j_chk: int in range(1, n_chk):
-							var tj: float = float(j_chk) / float(n_chk)
-							var sj: float = _sunward_carve_sdf(qa.lerp(qb, tj), plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-							if j_chk * 2 == n_chk:
-								mid_s = sj
-							if (sj <= 0.0) != (sa <= 0.0):
-								cross = true
-								break
-					if cross:
-						got = vl.size()
-						var mid_p: Vector3 = (qa + qb) * 0.5
-						vl.append(mid_p)
-						if mid_s == INF:
-							mid_s = _sunward_carve_sdf(mid_p, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-						cache_deck.append(mid_s if not is_vert_rib else INF)
-						cache_rib.append(mid_s if is_vert_rib else INF)
-						if not nrm.is_empty():
-							var nn: Vector3 = nrm[ia] + nrm[ib]
-							nrm.append(nn.normalized() if nn.length_squared() > 1e-12 else nrm[ia])
-						if not tng.is_empty():
-							var tv := Vector3(tng[ia * 4] + tng[ib * 4], tng[ia * 4 + 1] + tng[ib * 4 + 1], tng[ia * 4 + 2] + tng[ib * 4 + 2])
-							tv = tv.normalized() if tv.length_squared() > 1e-12 else Vector3(tng[ia * 4], tng[ia * 4 + 1], tng[ia * 4 + 2])
-							tng.append_array(PackedFloat32Array([tv.x, tv.y, tv.z, tng[ia * 4 + 3]]))
-						if not uv.is_empty(): uv.append((uv[ia] + uv[ib]) * 0.5)
-						if not uv2.is_empty(): uv2.append((uv2[ia] + uv2[ib]) * 0.5)
-						if not col.is_empty(): col.append(col[ia].lerp(col[ib], 0.5))
-				m[ei] = got
-				if got >= 0:
-					marks += 1
-			if marks == 0:
-				var cm_s: float = _sunward_carve_sdf((qa_c + qb_c + qc_c) / 3.0, plan, peel_zones, L, is_vert_rib, cut_mode, faction, hbox)
-				if cm_s > 0.0:
-					out_idx.append(a); out_idx.append(b); out_idx.append(c)
-				else:
-					carved_any = true
-				continue
-			var mab: int = m[0]
-			var mbc: int = m[1]
-			var mca: int = m[2]
-			var kids: Array
-			if marks == 3:
-				kids = [a, mab, mca, mab, b, mbc, mca, mbc, c, mab, mbc, mca]
-			elif marks == 1:
-				if mab >= 0: kids = [a, mab, c, mab, b, c]
-				elif mbc >= 0: kids = [a, b, mbc, a, mbc, c]
-				else: kids = [a, b, mca, mca, b, c]
-			elif mca < 0: kids = [mab, b, mbc, a, mab, mbc, a, mbc, c]
-			elif mab < 0: kids = [mbc, c, mca, b, mbc, mca, b, mca, a]
-			else: kids = [mca, a, mab, c, mca, mab, c, mab, b]
-			for ki: int in kids.size():
-				stack.append(int(kids[ki]))
-				if ki % 3 == 2:
-					stack.append(depth + 1)
-	if not carved_any and not dropped_invalid:
-		return arr
-	var full_arr := arr.duplicate()
-	full_arr[Mesh.ARRAY_VERTEX] = vl
-	if not nrm.is_empty(): full_arr[Mesh.ARRAY_NORMAL] = nrm
-	if not tng.is_empty(): full_arr[Mesh.ARRAY_TANGENT] = tng
-	if not uv.is_empty(): full_arr[Mesh.ARRAY_TEX_UV] = uv
-	if not uv2.is_empty(): full_arr[Mesh.ARRAY_TEX_UV2] = uv2
-	if not col.is_empty(): full_arr[Mesh.ARRAY_COLOR] = col
-	return _sunward_compact_raw(full_arr, out_idx)
-
-
 # Issue 4103: worker-safe Internal End-Cap Breach pass for open-bay pieces carrying real rooms.
 # Some modular hulls (such as Meridian H8_23, H9_23, H10_23) bake closed solid module end-caps or flush
 # inside_skin diaphragms directly on transverse seam joins, hiding real room geometry behind flat opaque walls.
@@ -6711,7 +5458,7 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 # H10_23 twin-rail gap and wedge rail steps) lie outside the shared cross-section and stay untouched.
 static func _end_cap_break_x(br: Dictionary, z: float, bx: float) -> float:
 	if br.has("path"):
-		return _break_x(br, z)
+		return PLAN._break_x(br, z)
 	if not bool(br.get("skew_end_cap", false)):
 		return bx
 	var at: Vector3 = br["at"]
@@ -6829,7 +5576,7 @@ static func _end_cap_carve_surface(arr: Array, specs: Array, L: float, normal_mi
 		var a0: int = idx_in[t]
 		var b0: int = idx_in[t + 1]
 		var c0: int = idx_in[t + 2]
-		if not _sunward_valid_tri(vl, a0, b0, c0):
+		if not PEEL._sunward_valid_tri(vl, a0, b0, c0):
 			continue
 		var pa0: Vector3 = vl[a0]
 		var pb0: Vector3 = vl[b0]
@@ -6853,9 +5600,9 @@ static func _end_cap_carve_surface(arr: Array, specs: Array, L: float, normal_mi
 			var d_br: float = d_bx
 			var in_seam := false
 			if br.has("path"):
-				d_br = (cen0.x - _break_x(br, cen0.z)) * in_s
+				d_br = (cen0.x - PLAN._break_x(br, cen0.z)) * in_s
 			elif bool(br.get("skew_end_cap", false)):
-				d_br = _break_f(br, cen0) * in_s
+				d_br = PLAN._break_f(br, cen0) * in_s
 				if br.has("seam_x"):
 					var d_seam: float = (cen0.x - float(br["seam_x"])) * in_s
 					in_seam = d_seam >= d_lo and d_seam <= d_hi
@@ -6981,7 +5728,7 @@ static func _end_cap_carve_surface(arr: Array, specs: Array, L: float, normal_mi
 	if not uv.is_empty(): full_arr[Mesh.ARRAY_TEX_UV] = uv
 	if not uv2.is_empty(): full_arr[Mesh.ARRAY_TEX_UV2] = uv2
 	if not col.is_empty(): full_arr[Mesh.ARRAY_COLOR] = col
-	return {"changed": true, "arr": _sunward_compact_raw(full_arr, out_idx)}
+	return {"changed": true, "arr": PEEL._sunward_compact_raw(full_arr, out_idx)}
 
 
 static func _end_cap_has_candidate(pc: Dictionary, br: Dictionary, bx: float, inward_sign: float, y_lo: float, y_hi: float, z_lo: float, z_hi: float, L: float) -> bool:
@@ -7011,7 +5758,7 @@ static func _end_cap_has_candidate(pc: Dictionary, br: Dictionary, bx: float, in
 			var pc_v: Vector3 = vl[ic]
 			var cen: Vector3 = (pa + pb + pc_v) / 3.0
 			var d_bx: float = (cen.x - bx) * inward_sign
-			var d_br: float = (cen.x - _break_x(br, cen.z)) * inward_sign if has_path else (_break_f(br, cen) * inward_sign if skew_cap else d_bx)
+			var d_br: float = (cen.x - PLAN._break_x(br, cen.z)) * inward_sign if has_path else (PLAN._break_f(br, cen) * inward_sign if skew_cap else d_bx)
 			var in_seam := false
 			if skew_cap and br.has("seam_x"):
 				var d_seam: float = (cen.x - float(br["seam_x"])) * inward_sign
@@ -7091,7 +5838,7 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 					if maxf(a.x, maxf(b.x, c.x)) < x_lo or minf(a.x, minf(b.x, c.x)) > x_hi:
 						continue
 					faces.append(a); faces.append(b); faces.append(c)
-	return _section_trimesh(faces) if not faces.is_empty() else fallback
+	return SECTION._section_trimesh(faces) if not faces.is_empty() else fallback
 
 
 static func _breach_piece_end_caps(pc: Dictionary, specs: Array, L: float, abort: CutAbort) -> void:
@@ -7367,7 +6114,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 			var cap_pi: int = pb_i if base_pi == pa_i else pa_i
 			var base_pc: Dictionary = pieces[base_pi]
 			var cap_pc: Dictionary = pieces[cap_pi]
-			var peel: Dictionary = _sunward_peel_spec(base_pc, cap_pc, br, base_pi, cap_pi, L, abort)
+			var peel: Dictionary = PEEL._sunward_peel_spec(base_pc, cap_pc, br, base_pi, cap_pi, L, abort)
 			if peel.is_empty():
 				continue
 			peel_joint_ids[int(peel["joint_id"])] = true
@@ -7382,7 +6129,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 				if not bool(sd.get("skin", false)):
 					continue
 				var sd_skin_arr: Array = sd["arrays"]
-				var split_res: Dictionary = _sunward_peel_transfer_skin(sd_skin_arr, peel, L, abort)
+				var split_res: Dictionary = PEEL._sunward_peel_transfer_skin(sd_skin_arr, peel, L, abort)
 				if split_res.is_empty():
 					continue
 				var base_idx: PackedInt32Array = split_res["base_idx"]
@@ -7391,18 +6138,18 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 				if base_idx.size() < 9 or cap_idx.size() < 24:
 					continue
 				var full_arr: Array = split_res["arr"]
-				sd["arrays"] = _sunward_compact_raw(full_arr, cap_idx)
+				sd["arrays"] = PEEL._sunward_compact_raw(full_arr, cap_idx)
 				var overhang_sd: Dictionary = sd.duplicate()
-				overhang_sd["arrays"] = _sunward_compact_raw(full_arr, base_idx)
+				overhang_sd["arrays"] = PEEL._sunward_compact_raw(full_arr, base_idx)
 				base_surfs.append(overhang_sd)
 				moved_any = true
 			if moved_any:
 				shrank_pieces[cap_pi] = true
-				_sunward_curl_peel_rim(base_pc, peel, false, L, abort)
-				_sunward_curl_peel_rim(cap_pc, peel, true, L, abort)
+				PEEL._sunward_curl_peel_rim(base_pc, peel, false, L, abort)
+				PEEL._sunward_curl_peel_rim(cap_pc, peel, true, L, abort)
 			# Always hollow out central peel joint_face tarps on Sunward pieces even when cap skin didn't transfer.
-			_sunward_jagged_joint_face(base_pc, peel, L)
-			_sunward_jagged_joint_face(cap_pc, peel, L)
+			PEEL._sunward_jagged_joint_face(base_pc, peel, L)
+			PEEL._sunward_jagged_joint_face(cap_pc, peel, L)
 	# Phase 2: Hollow transverse joint_faces covering authored rooms, clear open-bay inner liner ceilings,
 	# blast-carve exposed upper decks/room lids, snap selected exposed ribs, and buckle/tilt torn girders.
 	for pi: int in pieces.size():
@@ -7455,7 +6202,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 				var jdropped := false
 				for jt: int in range(0, jidx.size() - 2, 3):
 					var ja: int = jidx[jt]; var jb: int = jidx[jt + 1]; var jc: int = jidx[jt + 2]
-					if not _sunward_valid_tri(jvs, ja, jb, jc):
+					if not PEEL._sunward_valid_tri(jvs, ja, jb, jc):
 						jdropped = true
 						continue
 					var jcen: Vector3 = (jvs[ja] + jvs[jb] + jvs[jc]) / 3.0
@@ -7470,7 +6217,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 					if jkept.is_empty():
 						drop_tjf[si_jf] = true
 					else:
-						sd_jf["arrays"] = _sunward_compact_raw(jarr, jkept)
+						sd_jf["arrays"] = PEEL._sunward_compact_raw(jarr, jkept)
 			if not drop_tjf.is_empty():
 				var cleaned_surfs: Array = []
 				for si_c: int in surfs.size():
@@ -7490,8 +6237,8 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 					for si: int in surfs.size():
 						var sd_f: Dictionary = surfs[si]
 						if bool(sd_f.get("skin", false)) or sd_f.has("joint_face"):
-							_section_faces(sd_f, pfaces, abort)
-					piece_tm = _section_trimesh(pfaces)
+							SECTION._section_faces(sd_f, pfaces, abort)
+					piece_tm = SECTION._section_trimesh(pfaces)
 				var piece_tol: float = L * 0.012
 				var in_sis := PackedInt32Array()
 				var live_verts: Array = []
@@ -7515,7 +6262,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 							var ldropped := false
 							for lt: int in range(0, lidx.size() - 2, 3):
 								var la: int = lidx[lt]; var lb: int = lidx[lt + 1]; var lc: int = lidx[lt + 2]
-								if not _sunward_valid_tri(lvs, la, lb, lc):
+								if not PEEL._sunward_valid_tri(lvs, la, lb, lc):
 									ldropped = true
 									continue
 								var lcen: Vector3 = (lvs[la] + lvs[lb] + lvs[lc]) / 3.0
@@ -7537,10 +6284,10 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 								else:
 									lkept.append(la); lkept.append(lb); lkept.append(lc)
 							if ldropped:
-								sd["arrays"] = _sunward_compact_raw(larr, lkept)
+								sd["arrays"] = PEEL._sunward_compact_raw(larr, lkept)
 					elif not bool(sd.get("fixture_lens", false)):
 						var sd_arr_in: Array = sd["arrays"]
-						sd["arrays"] = _sunward_carve_interior_surface(sd_arr_in, plan, peels, hbox, L, false, abort)
+						sd["arrays"] = PEEL._sunward_carve_interior_surface(sd_arr_in, plan, peels, hbox, L, false, abort)
 					var arr: Array = sd["arrays"]
 					var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 					var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
@@ -7555,7 +6302,7 @@ static func _sunward_jagged_label_damage(pieces: Array, plan: Dictionary, L: flo
 							var ia: int = idx[t]
 							var ib: int = idx[t + 1]
 							var ic: int = idx[t + 2]
-							if not _sunward_valid_tri(vs, ia, ib, ic):
+							if not PEEL._sunward_valid_tri(vs, ia, ib, ic):
 								continue
 							var tri_ok := true
 							for vi_c: int in [ia, ib, ic]:
@@ -7769,7 +6516,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				walk.resize(seen + 1)
 			else: walk.append(next)
 	if int(pc.get("cap_kind", CAP_METAL)) == CAP_FLESH and bool(pc.get("authored", false)) and not is_same(envelope, null):
-		_section_trim_flesh(cap, envelope, float(pc.get("L", 1.0)), abort)
+		SECTION._section_trim_flesh(cap, envelope, float(pc.get("L", 1.0)), abort)
 	if not (cap["v"] as PackedVector3Array).is_empty():
 		# The cut already split the authored rooms. Fitting a seal must not cut them again.
 		var arr := []
@@ -7777,7 +6524,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
 		arr[Mesh.ARRAY_NORMAL] = cap["n"]
 		arr[Mesh.ARRAY_COLOR] = cap["c"]
-		_section_cap_charts(arr, float(pc.get("cut_uv_scale", _section_texel_scale(float(pc.get("L", 1.0))))), abort, pc.has("wreck_skin"))
+		SECTION._section_cap_charts(arr, float(pc.get("cut_uv_scale", SECTION._section_texel_scale(float(pc.get("L", 1.0))))), abort, pc.has("wreck_skin"))
 		if not is_same(abort, null) and abort.cancelled(): return
 		pc["cap"] = arr
 
@@ -7853,7 +6600,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				hi -= 1
 	var kit := false
 	if not open_bay and (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		kit = _section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+		kit = SECTION._section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	if kind == CAP_FLESH and not kit and not is_same(cap.get("envelope"), null):
 		# A sliver may not fit the section kit. Even its shallow seal must hug the cut.
 		var fit := SectionFit.new()
@@ -7862,21 +6609,21 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		fit.y = y
 		for i in inset.size():
 			if (i & 63) == 0 and not is_same(abort, null) and abort.cancelled(): return
-			inset[i] = _inside_rim(fit, outline[i], inset[i])
+			inset[i] = SECTION._inside_rim(fit, outline[i], inset[i])
 	if not open_bay and not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
-			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
+			SECTION._cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
 	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+		SECTION._section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
 	if open_bay and skin_step > 0.0:
 		_forged_lip(cap, outline, centre, inward, depth, skin_step)
 	else:
 		for i in outline.size():
 			var j := (i + 1) % outline.size()
-			_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
-			_cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
+			SECTION._cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
+			SECTION._cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
 	# Only new tears get bent plates or fire sites, not existing kit openings.
 	var ragged := torn and bool(pc.get("ragged", false))
 	if ragged:
@@ -7969,10 +6716,10 @@ static func _forged_lip(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 	var n := outer.size()
 	for i in n:
 		var j := (i + 1) % n
-		_cap_tri(cap, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
-		_cap_tri(cap, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
-		_cap_tri(cap, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
-		_cap_tri(cap, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
+		SECTION._cap_tri(cap, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
+		SECTION._cap_tri(cap, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
+		SECTION._cap_tri(cap, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
+		SECTION._cap_tri(cap, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
 
 
 # Smooth hashed value noise along a rim (0..1): a new value each unit of u, eased between, never periodic.
@@ -7997,7 +6744,7 @@ static func _loop_torn(plan: Dictionary, outline: PackedVector3Array) -> bool:
 		tried += 1
 		var on := false
 		for b: Dictionary in breaks:
-			if absf(_break_f(b, q)) < L * 0.06: on = true
+			if absf(PLAN._break_f(b, q)) < L * 0.06: on = true
 		if not on and not bite.is_empty():
 			var bite_c: Vector3 = bite["c"]
 			var d: Vector3 = q - bite_c
@@ -8059,9 +6806,9 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 				made += 1
 				i += maxi(span, 1)
 				continue
-			_cap_tri(cap, a, b, b2, CAP_LIP_INSET)
-			_cap_tri(cap, a, b2, a2, CAP_LIP_INSET)
-			_cap_tri(cap, a2, b2, tooth, CAP_LIP_INSET)
+			SECTION._cap_tri(cap, a, b, b2, CAP_LIP_INSET)
+			SECTION._cap_tri(cap, a, b2, a2, CAP_LIP_INSET)
+			SECTION._cap_tri(cap, a2, b2, tooth, CAP_LIP_INSET)
 			made += 1
 		i += maxi(span, 1)
 
@@ -8100,612 +6847,151 @@ static func _thick_petal(cap: Dictionary, a: Vector3, b: Vector3, a2: Vector3, b
 		var f0 := fan[fi]
 		var f1 := fan[fi + 1]
 		var f2 := fan[fi + 2]
-		_cap_tri(cap, front[f0], front[f1], front[f2], CAP_LIP_INSET)
-		_cap_tri(cap, back[f0], back[f2], back[f1], CAP_LIP_INSET)
+		SECTION._cap_tri(cap, front[f0], front[f1], front[f2], CAP_LIP_INSET)
+		SECTION._cap_tri(cap, back[f0], back[f2], back[f1], CAP_LIP_INSET)
 	for k in front.size():
 		var j := (k + 1) % front.size()
-		_cap_tri(cap, front[k], back[k], back[j], CAP_LIP_INSET)
-		_cap_tri(cap, front[k], back[j], front[j], CAP_LIP_INSET)
+		SECTION._cap_tri(cap, front[k], back[k], back[j], CAP_LIP_INSET)
+		SECTION._cap_tri(cap, front[k], back[j], front[j], CAP_LIP_INSET)
 
 
-# An opening's fit in the ship frame. Sample the real ragged surface at each kit vertex, then stop short of the
-# first skin hit behind it. Fitting each vertex matters on tapered bows and on the edges of a long oblique seam.
-class SectionFit:
-	var centre: Vector3
-	var x: Vector3
-	var y: Vector3
-	var inward: Vector3
-	var bounds: AABB
-	var opening: TriangleMesh
-	var shell: TriangleMesh
-	var rooms: TriangleMesh
-	var envelope: TriangleMesh
-	var depth: float
-	var quantum: float
-	var samples := {}
-	var enclosed := {}
-
-	func point(p: Vector2, at: float) -> Vector3:
-		if not samples.has(p):
-			var mid := centre + x * p.x + y * p.y
-			var span := bounds.size.length()
-			var h := opening.intersect_segment(mid - inward * span, mid + inward * span)
-			var front: Vector3 = h.get("position", mid)
-			var room := depth
-			for axis in 3:
-				if absf(inward[axis]) < 0.0001: continue
-				var stop := bounds.end[axis] if inward[axis] > 0.0 else bounds.position[axis]
-				room = minf(room, (stop - front[axis]) / inward[axis])
-			room = maxf(0.0, room)
-			# Issue 3499: is_same(..., null) returns static bool, avoiding OPCODE_OPERATOR (`!= null`, `== null`, `not <Object>`) bytecode cache races across worker lanes.
-			if not is_same(shell, null) and room > quantum * 2.0:
-				var hit := shell.intersect_segment(front + inward * quantum * 2.0, front + inward * room)
-				if not hit.is_empty():
-					var hit_pos: Vector3 = hit["position"]
-					room = front.distance_to(hit_pos) * 0.78
-			samples[p] = Vector4(front.x, front.y, front.z, room)
-		var sample: Vector4 = samples[p]
-		return Vector3(sample.x, sample.y, sample.z) + inward * sample.w * at
-
-	func inside(p: Vector3) -> bool:
-		if is_same(envelope, null): return true
-		if not enclosed.has(p):
-			# Require cross-section enclosure (vertical or beam), never bow-to-stern alone:
-			# on open-ring hulls, fore/aft rays cross empty space between spine and arcs.
-			var cross := (not envelope.intersect_ray(p, Vector3.UP).is_empty() and not envelope.intersect_ray(p, Vector3.DOWN).is_empty()
-				or not envelope.intersect_ray(p, Vector3.FORWARD).is_empty() and not envelope.intersect_ray(p, Vector3.BACK).is_empty())
-			enclosed[p] = cross and (not envelope.intersect_ray(p, y).is_empty() and not envelope.intersect_ray(p, -y).is_empty()
-				or not envelope.intersect_ray(p, x).is_empty() and not envelope.intersect_ray(p, -x).is_empty())
-		return enclosed[p]
-
-	func shows_room(footprint: PackedVector2Array, rect: Rect2) -> bool:
-		if is_same(rooms, null): return false
-		# A fitted room is needed only where the opening does not already look into
-		# the ship's own deck or machinery. Count hits in front of this bay's seal.
-		var visible := 0
-		var tried := 0
-		for iy: float in [0.24, 0.43, 0.62, 0.78]:
-			for ix: float in [0.20, 0.40, 0.60, 0.80]:
-				var p := rect.position + rect.size * Vector2(ix, iy)
-				if not Geometry2D.is_point_in_polygon(p, footprint): continue
-				tried += 1
-				var a := point(p, 0.0)
-				var b := point(p, 0.78)
-				if not a.is_equal_approx(b) and not rooms.intersect_segment(a, b).is_empty():
-					visible += 1
-		return visible >= 2 and visible * 3 >= tried
+# ---------------------------------------------------------------- issue 4249: section kit facades
+# The section fit, kit and UV charts live in fx_death_section.gd; these keep DEATH._section_* and the rest for checks.
+const SectionFit := SECTION.SectionFit
+const FleshCapFit := SECTION.FleshCapFit
 
 
 static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
-	var faces := PackedVector3Array()
-	for pc: Dictionary in pieces:
-		var surfs: Array = pc["surfs"]
-		for sd: Dictionary in surfs:
-			if not bool(sd.get("skin", false)): continue
-			_section_faces(sd, faces, abort)
-			if not is_same(abort, null) and abort.cancelled(): return null
-	return _section_trimesh(faces)
-
-
-# A Chorus seal can pass the vertex fit but bridge a hollow in the shell. Sample
-# the face as well as its edges. Only the welded contact gets a numerical margin.
-class FleshCapFit:
-	const AXES := [Vector3.UP, Vector3.BACK, Vector3.RIGHT]
-	var shell: TriangleMesh
-	var weld_epsilon: float
-	var faces := PackedVector3Array()
-	var enclosed := {}
-
-	func _init(outer_skin: TriangleMesh, length: float) -> void:
-		shell = outer_skin
-		weld_epsilon = maxf(length * 0.00001, 0.00001)
-
-	func inside(p: Vector3) -> bool:
-		if enclosed.has(p): return enclosed[p]
-		if faces.is_empty(): faces = shell.get_faces()
-		var fits := _contains(p)
-		enclosed[p] = fits
-		return fits
-
-	func _contains(p: Vector3) -> bool:
-		# From inside, the first hit must leave the skin. Require both rays on
-		# two axes so one bad edge or opening does not decide containment.
-		var inside_axes := 0
-		var weld_squared := weld_epsilon * weld_epsilon
-		for axis: Vector3 in AXES:
-			var exits := 0
-			for dir: Vector3 in [axis, -axis]:
-				# Start just behind the point to pick up a hit at the weld itself.
-				var hit := shell.intersect_ray(p - dir * weld_epsilon, dir)
-				if hit.is_empty(): continue
-				var hit_pos: Vector3 = hit["position"]
-				if p.distance_squared_to(hit_pos) <= weld_squared: return true
-				# Godot faces are clockwise. intersect_ray flips its normal to
-				# oppose the ray, so recover the outward normal from the face.
-				var i := int(hit["face_index"]) * 3
-				var outward := (faces[i + 2] - faces[i]).cross(faces[i + 1] - faces[i])
-				if outward.dot(dir) > 0.0: exits += 1
-			if exits == 2:
-				inside_axes += 1
-				if inside_axes == 2: return true
-		return false
-
-	func face_inside(a: Vector3, b: Vector3, c: Vector3) -> bool:
-		if not inside(a) or not inside(b) or not inside(c): return false
-		var ab := (a + b) * 0.5
-		var bc := (b + c) * 0.5
-		var ca := (c + a) * 0.5
-		return (inside(ab) and inside(bc) and inside(ca) and inside((a + b + c) / 3.0)
-			and inside((a + ab) * 0.5) and inside((b + ab) * 0.5)
-			and inside((b + bc) * 0.5) and inside((c + bc) * 0.5)
-			and inside((c + ca) * 0.5) and inside((a + ca) * 0.5)
-			and inside((a + bc) * 0.5) and inside((b + ca) * 0.5) and inside((c + ab) * 0.5))
+	return SECTION._section_envelope(pieces, abort)
 
 
 static func _section_trim_flesh_face(cap: Dictionary, fit: FleshCapFit, a: Vector3, b: Vector3, c: Vector3,
 		ca: Color, cb: Color, cc: Color, depth: int, abort: CutAbort) -> void:
-	if not is_same(abort, null) and abort.cancelled(): return
-	if fit.face_inside(a, b, c):
-		_cap_tri(cap, a, b, c, ca, cb, cc)
-		return
-	if depth == 0: return
-	var ab := (a + b) * 0.5
-	var bc := (b + c) * 0.5
-	var ac := (c + a) * 0.5
-	var cab := ca.lerp(cb, 0.5)
-	var cbc := cb.lerp(cc, 0.5)
-	var cac := cc.lerp(ca, 0.5)
-	_section_trim_flesh_face(cap, fit, a, ab, ac, ca, cab, cac, depth - 1, abort)
-	_section_trim_flesh_face(cap, fit, ab, b, bc, cab, cb, cbc, depth - 1, abort)
-	_section_trim_flesh_face(cap, fit, ac, bc, c, cac, cbc, cc, depth - 1, abort)
-	_section_trim_flesh_face(cap, fit, ab, bc, ac, cab, cbc, cac, depth - 1, abort)
+	SECTION._section_trim_flesh_face(cap, fit, a, b, c, ca, cb, cc, depth, abort)
 
 
 static func _section_trim_flesh(cap: Dictionary, envelope: TriangleMesh, length: float, abort: CutAbort) -> void:
-	# Fit the complete patch, including the collar and the shallow fallback.
-	# Cut back only the offending portions, to keep the lip and its cut edge
-	# together wherever the cap already fits. Keep the original UV chart space.
-	# Refine suspect faces to eighths. Don't chase the weld down to floating-point
-	# precision: an open crease in the rim can otherwise thrash the cut worker.
-	var fit := FleshCapFit.new(envelope, length)
-	var verts: PackedVector3Array = cap["v"]
-	var colors: PackedColorArray = cap["c"]
-	var n := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
-	for i in range(0, verts.size(), 3):
-		if (i & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return
-		_section_trim_flesh_face(n, fit, verts[i], verts[i + 1], verts[i + 2],
-			colors[i], colors[i + 1], colors[i + 2], 3, abort)
-	for key: String in n: cap[key] = n[key]
+	SECTION._section_trim_flesh(cap, envelope, length, abort)
 
 
 static func _section_faces(sd: Dictionary, faces: PackedVector3Array, abort: CutAbort) -> void:
-	var arr: Array = sd["arrays"]
-	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var nv := verts.size()
-	var tri_count := idx.size() / 3
-	for t in tri_count:
-		if (t & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return
-		var base := t * 3
-		var ia := idx[base]
-		var ib := idx[base + 1]
-		var ic := idx[base + 2]
-		if ia < 0 or ia >= nv or ib < 0 or ib >= nv or ic < 0 or ic >= nv:
-			continue
-		faces.append(verts[ia])
-		faces.append(verts[ib])
-		faces.append(verts[ic])
+	SECTION._section_faces(sd, faces, abort)
 
 
 static func _section_trimesh(faces: PackedVector3Array) -> TriangleMesh:
-	if faces.is_empty(): return null
-	var mesh := TriangleMesh.new()
-	return mesh if mesh.create_from_faces(faces) else null
+	return SECTION._section_trimesh(faces)
 
 
 static func _section_shell(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
-	var surfs: Array = pc["surfs"]
-	var skin_only: bool = surfs.any(func(sd: Dictionary) -> bool: return bool(sd.get("skin", false)))
-	var faces := PackedVector3Array()
-	for sd: Dictionary in surfs:
-		if bool(sd.get("interior", false)) or int(sd.get("tur", -1)) >= 0: continue
-		if skin_only and not bool(sd.get("skin", false)): continue
-		_section_faces(sd, faces, abort)
-		if not is_same(abort, null) and abort.cancelled(): return null
-	return _section_trimesh(faces)
+	return SECTION._section_shell(pc, abort)
 
 
 static func _section_rooms(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
-	var faces := PackedVector3Array()
-	var surfs: Array = pc["surfs"]
-	for sd: Dictionary in surfs:
-		if not bool(sd.get("kit_detail", false)): continue
-		_section_faces(sd, faces, abort)
-		if not is_same(abort, null) and abort.cancelled(): return null
-	return _section_trimesh(faces)
+	return SECTION._section_rooms(pc, abort)
 
 
-# The torn hull keeps the actual kit rooms. Where a break needs a new wall, fit the Interior Kit V2 section
-# profiles (girders, bulkhead pass-through and collared machinery) to the real opening and skin.
 static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, rim: PackedVector3Array, indices: PackedInt32Array,
 		polygon: PackedVector2Array, centre: Vector3, x: Vector3, y: Vector3, inward: Vector3, lip_depth: float,
 		bounds: AABB, quantum: float, abort: CutAbort) -> bool:
-	var rect := Rect2(polygon[0], Vector2.ZERO)
-	for p in polygon: rect = rect.expand(p)
-	var narrow := minf(rect.size.x, rect.size.y)
-	# A slot narrower than three pixels at the battle camera only needs the cold cut face.
-	# Hundreds of hairline plating loops on a high-detail hull otherwise get invisible deck meshes.
-	if narrow <= maxf(quantum * 8.0, STAGING_UNITS_PER_PIXEL * 3.0) or indices.is_empty(): return false
-	var inset := Geometry2D.offset_polygon(polygon, -narrow * 0.04, Geometry2D.JOIN_MITER)
-	if inset.is_empty(): return false
-	var faces := PackedVector3Array()
-	for i in indices: faces.append(outline[i])
-	var fit := SectionFit.new()
-	fit.opening = TriangleMesh.new()
-	if not fit.opening.create_from_faces(faces): return false
-	fit.centre = centre
-	fit.x = x
-	fit.y = y
-	fit.inward = inward
-	fit.bounds = bounds
-	fit.quantum = quantum
-	var authored := bool(pc.get("authored", false))
-	var kind := int(pc.get("cap_kind", CAP_METAL))
-	# Keep the approved Chorus fit and the recessed Glasswright bay. Metal gets a deeper bay, not a slab at the lip.
-	var reach := 6.2 if kind == CAP_METAL else (4.0 if authored else 0.56)
-	fit.depth = minf(lip_depth * reach, narrow * (0.66 if kind == CAP_METAL else 0.52))
-	if authored and kind != CAP_FLESH:
-		if not cap.has("rooms"): cap["rooms"] = _section_rooms(pc, abort)
-		fit.rooms = cap["rooms"]
-		# Let the authored room occupy the mouth. The old depth limit was tied to the
-		# lip, placing a false wall across the first row of kit details on thick hulls.
-		# SectionFit still clamps each vertex to its first real shell hit.
-		var tagged := not is_same(fit.rooms, null)
-		var room_depth := minf(narrow * (1.20 if tagged else 0.85), float(pc.get("L", 1.0)) * (0.17 if tagged else 0.13))
-		fit.depth = maxf(fit.depth, room_depth)
-	fit.envelope = cap.get("envelope")
-	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
-	fit.shell = cap["shell"]
-	var faction := str(pc.get("faction", "sunward"))
-	if faction.is_empty(): faction = "sunward"
-	var interior_cut: Dictionary = RUPTURE.interior_of(faction).get("cut", {})
-	var bend := float(interior_cut.get("bend", 0.0))
-	if not is_same(abort, null) and abort.cancelled(): return false
-	if kind != CAP_FLESH:
-		if not _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort): return false
-		# The seal shrinks toward its backing. Keep freestanding modules away
-		# from its sloping side faces so they cannot share the liner's plane.
-		var inner := Geometry2D.offset_polygon(polygon, -narrow * 0.08, Geometry2D.JOIN_MITER)
-		for footprint in inner:
-			if not is_same(abort, null) and abort.cancelled(): break
-			if fit.shows_room(footprint, rect): continue
-			_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
-		return true
-	if authored:
-		# Keep the ship's own organs and hoops in front of an envelope-fitted seal.
-		return _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort, true)
-	var covered := false
-	for footprint in inset:
-		if not is_same(abort, null) and abort.cancelled(): break
-		covered = true
-		# The old hulls have no authored bone; put two curved struts in the membrane opening.
-		_section_bone(cap, fit, footprint, rect, narrow)
-	return covered
+	return SECTION._section_kit(cap, pc, outline, rim, indices, polygon, centre, x, y, inward, lip_depth, bounds, quantum, abort)
 
 
 static func _inside_rim(fit: SectionFit, edge: Vector3, candidate: Vector3) -> Vector3:
-	if fit.inside(candidate): return candidate
-	for t: float in [0.5, 0.25, 0.125]:
-		var p := edge.lerp(candidate, t)
-		if fit.inside(p): return p
-	return edge
+	return SECTION._inside_rim(fit, edge, candidate)
 
 
-# The rim, liner and backing share the same ordered vertices. The recessed bay closes the cut itself,
-# not just the inset footprint that holds the freestanding modules.
 static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVector3Array, rim: PackedVector3Array,
 		polygon: PackedVector2Array, indices: PackedInt32Array, inset: Array[PackedVector2Array], abort: CutAbort,
 		strict_rim := false) -> bool:
-	var winding := 0.0
-	var scale := 0.90
-	for i in polygon.size():
-		var side := polygon[i].cross(polygon[(i + 1) % polygon.size()])
-		if is_zero_approx(side): continue
-		if winding != 0.0 and side * winding < 0.0:
-			# The centre cannot see every edge. Use the local inset instead of crossing a notch.
-			scale = 1.0
-			break
-		winding = signf(side)
-	var mouth := PackedVector3Array()
-	var back := PackedVector3Array()
-	var has_depth := false
-	for i in polygon.size():
-		if (i & 63) == 0 and not is_same(abort, null) and abort.cancelled(): return false
-		var edge := polygon[i]
-		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
-		var p := fit.point(q, 0.88)
-		# Pull both sides of the liner inside tapered skin before welding it to the lip.
-		var lip_uv := edge.lerp(q, 0.38)
-		var lip := fit.point(lip_uv, 0.13)
-		if not fit.inside(lip):
-			if strict_rim:
-				lip = _inside_rim(fit, outline[i], lip)
-			else:
-				# Pull a rejected corner inward along the opening, never toward the outside point (issue 3374).
-				var rim_in := fit.point(q, 0.0)
-				lip = fit.point(lip_uv, 0.04)
-				if not fit.inside(lip): lip = fit.point(q, 0.04)
-				if not fit.inside(lip): lip = rim_in
-				if not fit.inside(lip): lip = outline[i].move_toward(rim_in, fit.quantum * 4.0)
-				if not fit.inside(lip): return false
-		if not fit.inside(p):
-			# Step back toward the skin at a tight corner without punching a hole in the backing.
-			# The Chorus strict path keeps its accepted depths; the other factions may step to the skin (issue 3374).
-			for depth: float in ([0.66, 0.44, 0.22] if strict_rim else [0.66, 0.44, 0.22, 0.08, 0.0]):
-				p = fit.point(q, depth)
-				if fit.inside(p): break
-			# Where no depth fits, pull inward along the opening instead of stepping toward an outside point.
-			if not fit.inside(p):
-				if strict_rim:
-					p = _inside_rim(fit, outline[i], p)
-				else:
-					var rim_in := fit.point(q, 0.0)
-					p = outline[i].move_toward(rim_in, fit.quantum * 8.0)
-					if not fit.inside(p): p = lip
-					if not fit.inside(p): return false
-		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
-		mouth.append(lip)
-		back.append(p)
-	if not has_depth: return false
-	if not is_same(fit.shell, null):
-		_section_clear_backing(fit, back, mouth, indices, abort)
-	var patch := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
-	var wall := Color(CAP_WALL.r, CAP_WALL.g, 0.88)
-	for i in range(0, indices.size(), 3):
-		_cap_lit_tri(patch, back[indices[i]], back[indices[i + 1]], back[indices[i + 2]], -fit.inward,
-			wall, wall, wall)
-	var near := Color(CAP_WALL.r, CAP_WALL.g, 0.13)
-	var far := Color(CAP_WALL.r, CAP_WALL.g, 0.86)
-	var orientation := -1.0 if Geometry2D.is_polygon_clockwise(polygon) else 1.0
-	for i in mouth.size():
-		var j := (i + 1) % mouth.size()
-		var edge := polygon[j] - polygon[i]
-		var cavity := (fit.x * -edge.y + fit.y * edge.x) * orientation
-		_cap_lit_tri(patch, mouth[i], mouth[j], back[j], cavity, near, near, far)
-		_cap_lit_tri(patch, mouth[i], back[j], back[i], cavity, near, far, far)
-	# If the fit rejected a face, let the caller use the complete shallow seal, never a partial bay.
-	var patch_v: PackedVector3Array = patch["v"]
-	if patch_v.size() != indices.size() + rim.size() * 6: return false
-	for i in rim.size(): rim[i] = mouth[i]
-	var cap_v: PackedVector3Array = cap["v"]
-	cap_v.append_array(patch_v)
-	cap["v"] = cap_v
-	var cap_n: PackedVector3Array = cap["n"]
-	cap_n.append_array(patch["n"] as PackedVector3Array)
-	cap["n"] = cap_n
-	var cap_c: PackedColorArray = cap["c"]
-	cap_c.append_array(patch["c"] as PackedColorArray)
-	cap["c"] = cap_c
-	return true
+	return SECTION._section_recess(cap, fit, outline, rim, polygon, indices, inset, abort, strict_rim)
 
 
 static func _section_clear_backing(fit: SectionFit, back: PackedVector3Array, mouth: PackedVector3Array,
 		indices: PackedInt32Array, abort: CutAbort) -> void:
-	# The tapered skin can run nearly parallel to an interpolated backing
-	# triangle even when its three fit points are inside. Pull that triangle
-	# off the shell together with its shared liner vertices, leaving the lip welded.
-	var gap := clampf(fit.bounds.size.length() * 0.0007, 0.004, 0.016)
-	var close := {}
-	for i in range(0, indices.size(), 3):
-		if (i & 255) == 0 and not is_same(abort, null) and abort.cancelled(): return
-		var a := back[indices[i]]
-		var b := back[indices[i + 1]]
-		var c := back[indices[i + 2]]
-		var n := (b - a).cross(c - a).normalized()
-		if n.is_zero_approx(): continue
-		var p := (a + b + c) / 3.0
-		var h := fit.shell.intersect_segment(p - n * gap, p + n * gap)
-		if h.is_empty(): continue
-		var hit_nrm: Vector3 = h["normal"]
-		if absf(n.dot(hit_nrm)) < 0.90: continue
-		for j in range(i, i + 3): close[indices[j]] = true
-	for i: int in close:
-		var toward := mouth[i] - back[i]
-		# Do not pull a backing across its room to fix a subpixel contact, and never push it outside the envelope.
-		var moved := back[i] + fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
-		if fit.inside(moved): back[i] = moved
+	SECTION._section_clear_backing(fit, back, mouth, indices, abort)
 
 
 static func _section_inset_point(edge: Vector2, inset: Array[PackedVector2Array]) -> Vector2:
-	var nearest := edge
-	var best := INF
-	for footprint in inset:
-		for i in footprint.size():
-			var p := Geometry2D.get_closest_point_to_segment(edge, footprint[i], footprint[(i + 1) % footprint.size()])
-			var d := edge.distance_squared_to(p)
-			if d >= best: continue
-			best = d
-			nearest = p
-	# Retain a little of the original edge so two rim vertices cannot collapse onto one inset corner.
-	return edge.lerp(nearest, 0.90)
+	return SECTION._section_inset_point(edge, inset)
 
 
 static func _section_modules(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, rect: Rect2,
 		narrow: float, glass: bool, faction: String, bend: float) -> void:
-	var left := rect.position.x
-	var floor_y := rect.position.y
-	var w := rect.size.x
-	var h := rect.size.y
-	var t := narrow * (0.076 if glass else 0.043)
-	if glass:
-		var levels := PackedFloat32Array([0.20, 0.49, 0.76])
-		for k in levels.size():
-			var vertical := floor_y + h * levels[k]
-			var deck := Rect2(left, vertical - t, w, 2.0 * t)
-			var front := 0.23 + 0.18 * k
-			_section_members(cap, fit, footprint, deck, front, front + 0.10, CAP_DECK, bend)
-		var across_t := PackedFloat32Array([0.23, 0.54, 0.78])
-		for k in across_t.size():
-			var across := left + w * across_t[k]
-			_section_members(cap, fit, footprint, Rect2(across - t * 0.62, floor_y, t * 1.24, h),
-				0.39 + 0.085 * k, 0.54 + 0.085 * k, CAP_RIB, bend * -0.45)
-	else:
-		# Deck slabs have a deeper run and a separate flange underneath. The rear portal is open,
-		# not a flat bulkhead with a picture of a doorway.
-		for k in 2:
-			var vertical := floor_y + h * (0.24 + 0.42 * k)
-			var front := 0.25 + 0.14 * k
-			var skew := bend * 1.5 * (1.0 if k == 0 else -1.0)
-			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 0.4, w, t * 0.8),
-				front, 0.78, CAP_DECK, skew)
-			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 1.24, w, t * 0.68),
-				front + 0.06, 0.51 + 0.13 * k, CAP_RIB, skew)
-		var portal_w := w * (0.62 if faction == "meridian" else 0.53)
-		var portal := Rect2(Vector2(left + (w - portal_w) * 0.45, floor_y + h * 0.28), Vector2(portal_w, h * 0.36))
-		for edge_x: float in [portal.position.x, portal.end.x]:
-			var skew := (edge_x - portal.get_center().x) * 0.74 if faction == "eclipse" else bend * t * 1.8
-			# Legs terminate below the header. A stacked pair with the same back
-			# plane stamped two triangles across each upper corner.
-			var leg := Rect2(edge_x - t, portal.position.y, 2.0 * t, portal.size.y - t * 0.54)
-			var corners := PackedVector2Array([leg.position, Vector2(leg.end.x, leg.position.y),
-				leg.end - Vector2(skew, 0.0), Vector2(leg.position.x - skew, leg.end.y)])
-			_section_profile(cap, fit, footprint, corners, 0.50, 0.73, CAP_RIB)
-		_section_members(cap, fit, footprint, Rect2(portal.position.x, portal.end.y - t * 0.5, portal.size.x, t),
-			0.51, 0.73, CAP_RIB)
-	# A nested collar and a smaller inset lens/cap are separate solids at the back of one bay.
-	# Use the kit's hexagonal crystal section for glass and octagonal machinery collars for metal.
-	var centre := Vector2(left + w * (0.38 if glass else 0.63), floor_y + h * (0.36 if glass else 0.47))
-	var radius := narrow * (0.11 if glass else 0.12)
-	var sides := 6 if glass else 8
-	var collar := PackedVector2Array()
-	var lens := PackedVector2Array()
-	for i in sides:
-		var radial := Vector2.from_angle(TAU * float(i) / float(sides))
-		collar.append(centre + radial * radius)
-		lens.append(centre + radial * radius * 0.56)
-	_section_profile(cap, fit, footprint, collar, 0.68, 0.84, CAP_MACHINERY)
-	_section_profile(cap, fit, footprint, lens, 0.62, 0.672, CAP_CORE)
+	SECTION._section_modules(cap, fit, footprint, rect, narrow, glass, faction, bend)
 
 
 static func _section_members(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, strip: Rect2,
 		front: float, back: float, role: Color, skew := 0.0) -> void:
-	var corners := PackedVector2Array([strip.position, Vector2(strip.end.x, strip.position.y),
-		strip.end, Vector2(strip.position.x, strip.end.y)])
-	var rise := minf(strip.size.x, strip.size.y) * skew
-	corners[1].y += rise
-	corners[2].y += rise
-	_section_profile(cap, fit, footprint, corners, front, back, role)
+	SECTION._section_members(cap, fit, footprint, strip, front, back, role, skew)
 
 
 static func _section_profile(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, profile: PackedVector2Array,
 		front: float, back: float, role: Color) -> void:
-	for clipped in Geometry2D.intersect_polygons(footprint, profile):
-		_section_loft(cap, fit, clipped, front, back, role, true)
+	SECTION._section_profile(cap, fit, footprint, profile, front, back, role)
 
 
 static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color,
 		whole := false) -> bool:
-	# Godot culls clockwise. Keep the volume's outward normals even if the
-	# source loop or its clipping op returned the opposite winding.
-	if whole and Geometry2D.is_polygon_clockwise(ring) != (fit.x.cross(fit.y).dot(fit.inward) < 0.0):
-		ring = ring.duplicate()
-		ring.reverse()
-	var tris := Geometry2D.triangulate_polygon(ring)
-	if tris.is_empty(): return false
-	var a := PackedVector3Array()
-	var b := PackedVector3Array()
-	for p in ring:
-		a.append(fit.point(p, front))
-		b.append(fit.point(p, back))
-	var cap_v: PackedVector3Array = cap["v"]
-	var first := cap_v.size()
-	for i in range(0, tris.size(), 3):
-		var rev := whole and fit.x.cross(fit.y).dot(fit.inward) < 0.0
-		var j := tris[i + (2 if rev else 1)]
-		var k := tris[i + (1 if rev else 2)]
-		_section_tri(cap, fit, a[tris[i]], a[j], a[k], role, front, front, front)
-		_section_tri(cap, fit, b[tris[i]], b[k], b[j], role, back, back, back)
-	cap_v = cap["v"]
-	if cap_v.size() == first: return false
-	for i in ring.size():
-		var j := (i + 1) % ring.size()
-		_section_tri(cap, fit, a[i], b[i], b[j], role, front, back, back)
-		_section_tri(cap, fit, a[i], b[j], a[j], role, front, back, front)
-	# Keep a fitted module only when all of its faces fit. A clipped face cannot be left open.
-	cap_v = cap["v"]
-	if whole and cap_v.size() - first != (tris.size() + ring.size() * 3) * 2:
-		cap_v.resize(first)
-		cap["v"] = cap_v
-		var cap_n: PackedVector3Array = cap["n"]
-		cap_n.resize(first)
-		cap["n"] = cap_n
-		var cap_c: PackedColorArray = cap["c"]
-		cap_c.resize(first)
-		cap["c"] = cap_c
-		return false
-	return true
+	return SECTION._section_loft(cap, fit, ring, front, back, role, whole)
 
 
 static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3,
 		role: Color, da: float, db: float, dc: float) -> void:
-	if fit.inside(a) and fit.inside(b) and fit.inside(c) and fit.inside((a + b + c) / 3.0):
-		_cap_tri(cap, a, b, c, Color(role.r, role.g, da), Color(role.r, role.g, db), Color(role.r, role.g, dc))
+	SECTION._section_tri(cap, fit, a, b, c, role, da, db, dc)
 
 
 static func _section_bone(cap: Dictionary, fit: SectionFit, polygon: PackedVector2Array, rect: Rect2, narrow: float) -> void:
-	for level: float in [0.32, 0.62]:
-		var h := rect.position.y + rect.size.y * level
-		var crossings := PackedFloat32Array()
-		for i in polygon.size():
-			var a := polygon[i]
-			var b := polygon[(i + 1) % polygon.size()]
-			if (a.y <= h and b.y > h) or (b.y <= h and a.y > h):
-				crossings.append(lerpf(a.x, b.x, (h - a.y) / (b.y - a.y)))
-		crossings.sort()
-		for i in range(0, crossings.size() - 1, 2):
-			var lo := crossings[i]
-			var hi := crossings[i + 1]
-			var wa := minf(narrow * 0.024, minf((hi - lo) * 0.045, fit.depth * 0.08))
-			var a := fit.point(Vector2(lerpf(lo, hi, 0.13), h), 0.65)
-			var m := fit.point(Vector2(lerpf(lo, hi, 0.48), h), 0.38)
-			var b := fit.point(Vector2(lerpf(lo, hi, 0.87), h), 0.72)
-			_cap_bone(cap, a, m, -fit.inward, wa, wa * 1.22)
-			_cap_bone(cap, m, b, -fit.inward, wa * 1.22, wa * 0.64)
+	SECTION._section_bone(cap, fit, polygon, rect, narrow)
 
 
 static func _cap_lit_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, facing: Vector3,
 		ca: Color, cb: Color, cc: Color) -> void:
-	if (c - a).cross(b - a).dot(facing) < 0.0:
-		_cap_tri(cap, a, c, b, ca, cc, cb)
-	else:
-		_cap_tri(cap, a, b, c, ca, cb, cc)
+	SECTION._cap_lit_tri(cap, a, b, c, facing, ca, cb, cc)
 
 
 static func _cap_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, color: Color,
 		color_b := Color.TRANSPARENT, color_c := Color.TRANSPARENT) -> void:
-	var n := (c - a).cross(b - a)   # Godot's front face is clockwise.
-	if not a.is_finite() or not b.is_finite() or not c.is_finite() or n.length_squared() < 1e-20: return
-	n = n.normalized()
-	var cap_v: PackedVector3Array = cap["v"]
-	var cap_n: PackedVector3Array = cap["n"]
-	var cap_c: PackedColorArray = cap["c"]
-	cap_v.append(a)
-	cap_v.append(b)
-	cap_v.append(c)
-	cap_n.append(n)
-	cap_n.append(n)
-	cap_n.append(n)
-	cap_c.append(color)
-	cap_c.append(color if color_b.a == 0.0 else color_b)
-	cap_c.append(color if color_c.a == 0.0 else color_c)
-	cap["v"] = cap_v
-	cap["n"] = cap_n
-	cap["c"] = cap_c
+	SECTION._cap_tri(cap, a, b, c, color, color_b, color_c)
 
 
-# Stage 7's Interior Kit V2 uses one trim repeat per 5.5 percent of hull length.
 static func _section_texel_scale(length: float) -> float:
-	return 1.0 / maxf(length * 0.055, 0.001)
+	return SECTION._section_texel_scale(length)
+
+
+static func _section_chart(n: Vector3) -> Vector2i:
+	return SECTION._section_chart(n)
+
+
+static func _section_frame(n: Vector3, u: Vector3, v: Vector3) -> Vector4:
+	return SECTION._section_frame(n, u, v)
+
+
+static func _section_sliver_uvs(va: Vector3, vb: Vector3, vc: Vector3, ref_n: Vector3, scale: float, out_uv: PackedVector2Array) -> Vector3:
+	return SECTION._section_sliver_uvs(va, vb, vc, ref_n, scale, out_uv)
+
+
+static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact := false) -> void:
+	SECTION._section_cap_charts(arr, scale, abort, exact)
+
+
+static func _section_room_charts(arr: Array, scale: float, project: bool, abort: CutAbort, exact := false) -> bool:
+	return SECTION._section_room_charts(arr, scale, project, abort, exact)
+
+
+static func _hull_texel_density(surfs: Array, pixels: float, abort: CutAbort = null) -> float:
+	return SECTION._hull_texel_density(surfs, pixels, abort)
+
+
+static func _cap_bone(cap: Dictionary, a: Vector3, b: Vector3, n: Vector3, wa: float, wb: float) -> void:
+	SECTION._cap_bone(cap, a, b, n, wa, wb)
+
+
+static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
+	return SECTION._piece_sites_in(sp, sn, seeds, cen, count, plan, index, off_break)
+
+
+static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
+	return SECTION._near_break(plan, q, reach)
 
 
 static func _cut_texel_maps(surfs: Array) -> Vector2:
@@ -8723,359 +7009,6 @@ static func _cut_texel_maps(surfs: Array) -> Vector2:
 	for tex in _section_finish_maps({"surfs": surfs}):
 		if tex != null: trim_pixels = minf(trim_pixels, minf(tex.get_width(), tex.get_height()))
 	return Vector2(hull_pixels, 0.0 if is_inf(trim_pixels) else trim_pixels)
-
-
-# RMS texels per unit over the hull skin's mapped world area. Ignore
-# degenerate triangles but count valid geometry with zero UV area.
-static func _hull_texel_density(surfs: Array, pixels: float, abort: CutAbort = null) -> float:
-	if pixels <= 0.0: return 0.0
-	var area := 0.0
-	var uv_area := 0.0
-	for sd: Dictionary in surfs:
-		if not bool(sd.get("skin", false)): continue
-		var arr: Array = sd["arrays"]
-		if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: continue
-		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
-		var xf: Transform3D = sd.get("xf", Transform3D.IDENTITY)
-		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array(range(v.size()))
-		for i in range(0, idx.size(), 3):
-			if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return 0.0
-			var a := idx[i]
-			var b := idx[i + 1]
-			var c := idx[i + 2]
-			var measure := (xf.basis * (v[b] - v[a])).cross(xf.basis * (v[c] - v[a])).length()
-			if measure <= 1e-12: continue
-			area += measure
-			uv_area += absf((uv[b] - uv[a]).cross(uv[c] - uv[a]))
-	return pixels * sqrt(uv_area / area) if area > 0.0 else 0.0
-
-
-# A dominant-axis chart cannot collapse on the face it describes. Keep the chart
-# in ship space, so neighbouring triangles on a flat deck sample the same trim.
-static func _section_chart(n: Vector3) -> Vector2i:
-	var a := n.abs()
-	if a.x >= maxf(a.y, a.z): return Vector2i(2, 1)
-	return Vector2i(0, 2 if a.y >= a.z else 1)
-
-
-static func _section_frame(n: Vector3, u: Vector3, v: Vector3) -> Vector4:
-	var t := u.slide(n).normalized()
-	if t.length_squared() < 0.5: t = n.cross(v).normalized()
-	return Vector4(t.x, t.y, t.z, -1.0 if n.cross(t).dot(v) < 0.0 else 1.0)
-
-
-# Issue 3599: compute scalar-double longest-edge residual-cancelled UVs for sub-texel and
-# extreme-aspect slivers so 32-bit PackedVector2Array storage keeps ~15 digits of along-edge
-# apex precision (exact double-precision stretch ~1.000000). A bounded 5-entry 1-ULP parity
-# tie-break resolves float32 subtraction ties on 1-ULP triangles without moving away from
-# exact isometry or running on normal slivers.
-static func _section_sliver_uvs(va: Vector3, vb: Vector3, vc: Vector3, ref_n: Vector3, scale: float, out_uv: PackedVector2Array) -> Vector3:
-	var ax: float = float(va.x)
-	var ay: float = float(va.y)
-	var az: float = float(va.z)
-	var bx: float = float(vb.x)
-	var by: float = float(vb.y)
-	var bz: float = float(vb.z)
-	var cx: float = float(vc.x)
-	var cy: float = float(vc.y)
-	var cz: float = float(vc.z)
-	var abx: float = bx - ax
-	var aby: float = by - ay
-	var abz: float = bz - az
-	var acx: float = cx - ax
-	var acy: float = cy - ay
-	var acz: float = cz - az
-	var bcx: float = cx - bx
-	var bcy: float = cy - by
-	var bcz: float = cz - bz
-	var d_ab2: float = abx * abx + aby * aby + abz * abz
-	var d_ac2: float = acx * acx + acy * acy + acz * acz
-	var d_bc2: float = bcx * bcx + bcy * bcy + bcz * bcz
-	var k0: int = 0
-	var k1: int = 1
-	var k2: int = 2
-	var e1x: float = abx
-	var e1y: float = aby
-	var e1z: float = abz
-	var e2x: float = acx
-	var e2y: float = acy
-	var e2z: float = acz
-	var max_e2: float = d_ab2
-	if d_bc2 > max_e2 and d_bc2 >= d_ac2:
-		k0 = 1
-		k1 = 2
-		k2 = 0
-		e1x = bcx
-		e1y = bcy
-		e1z = bcz
-		e2x = -abx
-		e2y = -aby
-		e2z = -abz
-		max_e2 = d_bc2
-	elif d_ac2 > max_e2:
-		k0 = 2
-		k1 = 0
-		k2 = 1
-		e1x = -acx
-		e1y = -acy
-		e1z = -acz
-		e2x = -bcx
-		e2y = -bcy
-		e2z = -bcz
-		max_e2 = d_ac2
-	if max_e2 <= 1e-60:
-		out_uv[0] = Vector2.ZERO
-		out_uv[1] = Vector2.ZERO
-		out_uv[2] = Vector2.ZERO
-		return Vector3.ZERO
-	var run: float = sqrt(max_e2)
-	var ux: float = e1x / run
-	var uy: float = e1y / run
-	var uz: float = e1z / run
-	var d0: float = e2x * ux + e2y * uy + e2z * uz
-	var d1: float = run - d0
-	var alpha: float = d0 / run
-	var rx: float = e1y * e2z - e1z * e2y
-	var ry: float = e1z * e2x - e1x * e2z
-	var rz: float = e1x * e2y - e1y * e2x
-	var rise: float = sqrt(rx * rx + ry * ry + rz * rz) / run
-	var sign_h: float = 1.0 if (rx * float(ref_n.x) + ry * float(ref_n.y) + rz * float(ref_n.z)) >= 0.0 else -1.0
-	var v_apex: float = sign_h * rise * scale
-	var base_uv0: Vector2 = Vector2(-d0 * scale, 0.0)
-	var base_uv1: Vector2 = Vector2(d1 * scale, 0.0)
-	var u0_f32: float = float(base_uv0.x)
-	var u1_f32: float = float(base_uv1.x)
-	var u_apex0: float = (u1_f32 - u0_f32) * alpha + u0_f32
-	var base_uv2: Vector2 = Vector2(u_apex0, v_apex)
-	out_uv[k0] = base_uv0
-	out_uv[k1] = base_uv1
-	out_uv[k2] = base_uv2
-	var ab32: Vector3 = vb - va
-	var ac32: Vector3 = vc - va
-	var area32: float = ab32.cross(ac32).length()
-	if area32 <= 1e-12 or scale <= 0.0:
-		return Vector3(ux, uy, uz)
-	var run32: float = ab32.length()
-	var rise32: float = area32 / run32
-	var inv_run32: float = 1.0 / run32
-	var proj32: float = ac32.dot(ab32 / run32)
-	# 0.75 * 2^-23 lies strictly inside [0.75, 1.5) ULPs for every normal float32 mantissa in [1, 2).
-	var step0: float = absf(u0_f32) * 8.940696716308594e-8
-	var step1: float = absf(u1_f32) * 8.940696716308594e-8
-	var best_r: float = INF
-	var best_uv0: Vector2 = base_uv0
-	var best_uv1: Vector2 = base_uv1
-	var best_uv2: Vector2 = base_uv2
-	for step: int in 5:
-		var cand_uv0: Vector2 = base_uv0
-		var cand_uv1: Vector2 = base_uv1
-		var cand_uv2: Vector2 = base_uv2
-		if step > 0:
-			var s0: float = 0.0
-			var s1: float = 0.0
-			if step == 1: s1 = 1.0
-			elif step == 2: s0 = 1.0
-			elif step == 3: s1 = -1.0
-			else: s0 = -1.0
-			cand_uv0 = Vector2(u0_f32 + s0 * step0, 0.0)
-			cand_uv1 = Vector2(u1_f32 + s1 * step1, 0.0)
-			var cl: float = -float(cand_uv0.x)
-			var cr: float = float(cand_uv1.x)
-			var ca: float = (cl + cr) * alpha - cl
-			cand_uv2 = Vector2(ca, v_apex)
-			out_uv[k0] = cand_uv0
-			out_uv[k1] = cand_uv1
-			out_uv[k2] = cand_uv2
-		var sv: Vector2 = (out_uv[1] - out_uv[0]) * inv_run32
-		var tv: Vector2 = ((out_uv[2] - out_uv[0]) - sv * proj32) / rise32
-		var det: float = absf(sv.cross(tv))
-		var sum_sq: float = sv.length_squared() + tv.length_squared()
-		var best_sq: float = 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
-		var worst: float = det / sqrt(maxf(best_sq, 1e-24))
-		var ratio: float = sqrt(maxf(best_sq, 0.0)) / maxf(worst, 1e-24)
-		if is_finite(worst) and worst >= scale * 0.5 and ratio < best_r:
-			best_r = ratio
-			best_uv0 = cand_uv0
-			best_uv1 = cand_uv1
-			best_uv2 = cand_uv2
-			if best_r <= 1.15 and worst >= scale * 0.90:
-				break
-	out_uv[k0] = best_uv0
-	out_uv[k1] = best_uv1
-	out_uv[k2] = best_uv2
-	return Vector3(ux, uy, uz)
-
-
-static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort, exact := false) -> void:
-	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-	var uv := PackedVector2Array()
-	var tangents := PackedFloat32Array()
-	uv.resize(verts.size())
-	tangents.resize(verts.size() * 4)
-	var sliver_uv := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
-	for i in range(0, verts.size(), 3):
-		if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return
-		var axes := _section_chart(normals[i])
-		var u := Vector3.ZERO
-		var v := Vector3.ZERO
-		u[axes.x] = 1.0
-		v[axes.y] = 1.0
-		var origin := Vector3.ZERO
-		var phase := Vector2.ZERO
-		var local_frame := false
-		if exact:
-			u = u.slide(normals[i]).normalized()
-			v = normals[i].cross(u)
-			origin = verts[i]
-			var ab := verts[i + 1] - origin
-			var ac := verts[i + 2] - origin
-			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (ac - ab).length_squared()))
-			var cross_v := ab.cross(ac)
-			var area_sq := cross_v.length_squared()
-			# Issue 3599: center phase in [-0.5, 0.5) on normal triangles, and project sub-texel or
-			# extreme-aspect slivers onto a scalar-double longest-edge residual-cancelled UV frame so
-			# diagonal long runs never cancel the short altitude or introduce along-edge shear.
-			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8 and area_sq >= max_edge_sq * max_edge_sq * 1e-8:
-				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
-			else:
-				local_frame = true
-				var sliver_u: Vector3 = _section_sliver_uvs(origin, verts[i + 1], verts[i + 2], normals[i], scale, sliver_uv)
-				if sliver_u.length_squared() > 0.5:
-					u = sliver_u
-					var vn := normals[i].cross(u)
-					if vn.length_squared() > 1e-12: v = vn.normalized()
-		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
-		if local_frame:
-			uv[i] = sliver_uv[0]
-			uv[i + 1] = sliver_uv[1]
-			uv[i + 2] = sliver_uv[2]
-			for j in range(i, i + 3):
-				for k in 4: tangents[j * 4 + k] = t[k]
-		else:
-			for j in range(i, i + 3):
-				var p := verts[j] - origin
-				uv[j] = (Vector2(p.dot(u), p.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])) * scale + phase
-				for k in 4: tangents[j * 4 + k] = t[k]
-	arr[Mesh.ARRAY_TEX_UV] = uv
-	arr[Mesh.ARRAY_TANGENT] = tangents
-
-
-# Preserve the artist's trim on good triangles. Legacy exports with all-zero UVs,
-# and individual broken UV faces in newer exports, get a real local chart instead.
-# Split only the corners that need a different frame. Positions and triangle order stay put.
-static func _section_room_charts(arr: Array, scale: float, project: bool, abort: CutAbort, exact := false) -> bool:
-	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var count := verts.size()
-	var indices: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array else PackedVector3Array()
-	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array else PackedVector2Array()
-	var tangents: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT] if arr[Mesh.ARRAY_TANGENT] is PackedFloat32Array else PackedFloat32Array()
-	var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] is PackedColorArray else PackedColorArray()
-	var uv2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2] if arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array else PackedVector2Array()
-	var has_uv := uv.size() == verts.size()
-	var has_tangents := tangents.size() == verts.size() * 4 and normals.size() == verts.size()
-	normals.resize(verts.size())
-	uv.resize(verts.size())
-	tangents.resize(verts.size() * 4)
-	var sliver_uv := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
-	for i in range(0, indices.size(), 3):
-		if (i & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return false
-		var ia := indices[i]
-		var ib := indices[i + 1]
-		var ic := indices[i + 2]
-		var ab := verts[ib] - verts[ia]
-		var ac := verts[ic] - verts[ia]
-		var n := ac.cross(ab).normalized()
-		if n.is_zero_approx(): continue
-		var ub := uv[ib] - uv[ia]
-		var uc := uv[ic] - uv[ia]
-		var det := ub.cross(uc)
-		var chart := project or not has_uv or not is_finite(det) or absf(det) < 1e-10
-		if not chart and has_tangents:
-			var valid := true
-			for id: int in [ia, ib, ic]:
-				var t := Vector3(tangents[id * 4], tangents[id * 4 + 1], tangents[id * 4 + 2])
-				if not t.is_finite() or t.slide(normals[id]).length_squared() < 0.25:
-					valid = false
-					break
-			if valid: continue
-		var axes := _section_chart(n)
-		var u := Vector3.ZERO
-		var v := Vector3.ZERO
-		if chart:
-			u[axes.x] = 1.0
-			v[axes.y] = 1.0
-			if exact:
-				u = u.slide(n).normalized()
-				v = n.cross(u)
-			else:
-				u = v.cross(n) * signf(v.cross(n).dot(u))
-		else:
-			u = (ab * uc.y - ac * ub.y) * signf(det)
-			v = (ac * ub.x - ab * uc.x) * signf(det)
-		var phase := Vector2.ZERO
-		var local_frame := false
-		if exact and chart:
-			var origin := verts[ia]
-			var max_edge_sq := maxf(ab.length_squared(), maxf(ac.length_squared(), (ac - ab).length_squared()))
-			var cross_v := ab.cross(ac)
-			var area_sq := cross_v.length_squared()
-			if area_sq > 0.0 and area_sq * scale * scale >= max_edge_sq * 1e-8 and area_sq >= max_edge_sq * max_edge_sq * 1e-8:
-				phase = Vector2(fposmod(origin.dot(u) * scale + 0.5, 1.0) - 0.5, fposmod(origin.dot(v) * scale + 0.5, 1.0) - 0.5)
-			else:
-				local_frame = true
-				var sliver_u: Vector3 = _section_sliver_uvs(origin, verts[ib], verts[ic], n, scale, sliver_uv)
-				if sliver_u.length_squared() > 0.5:
-					u = sliver_u
-					var vn := n.cross(u)
-					if vn.length_squared() > 1e-12: v = vn.normalized()
-		for j in range(i, i + 3):
-			var id := indices[j]
-			var p := verts[id]
-			var nn := normals[id] if not normals[id].is_zero_approx() else n
-			var t := _section_frame(nn, u, v)
-			indices[j] = verts.size()
-			verts.append(p)
-			normals.append(nn)
-			if local_frame:
-				uv.append(sliver_uv[j - i])
-			else:
-				var q := p - verts[ia]
-				var projected_uv := Vector2(q.dot(u), q.dot(v)) if exact else Vector2(p[axes.x], p[axes.y])
-				uv.append(projected_uv * scale + phase if chart else uv[id])
-			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, t.w]))
-			if not colors.is_empty(): colors.append(colors[id])
-			if not uv2.is_empty(): uv2.append(uv2[id])
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_INDEX] = indices
-	arr[Mesh.ARRAY_NORMAL] = normals
-	arr[Mesh.ARRAY_TEX_UV] = uv
-	arr[Mesh.ARRAY_TANGENT] = tangents
-	if not colors.is_empty(): arr[Mesh.ARRAY_COLOR] = colors
-	if not uv2.is_empty(): arr[Mesh.ARRAY_TEX_UV2] = uv2
-	return verts.size() != count
-
-
-static func _cap_bone(cap: Dictionary, a: Vector3, b: Vector3, n: Vector3, wa: float, wb: float) -> void:
-	if a.distance_squared_to(b) < 1e-12: return
-	var side := (b - a).normalized().cross(n).normalized()
-	var up := side.cross((b - a).normalized())
-	var ra := PackedVector3Array()
-	var rb := PackedVector3Array()
-	var col := CAP_RIB
-	for i in 6:
-		var radial := side * cos(TAU * i / 6.0) + up * sin(TAU * i / 6.0)
-		ra.append(a + radial * wa)
-		rb.append(b + radial * wb)
-	for i in 6:
-		var j := (i + 1) % 6
-		_cap_tri(cap, ra[i], ra[j], rb[j], col)
-		_cap_tri(cap, ra[i], rb[j], rb[i], col)
-	for i in range(1, 5):
-		_cap_tri(cap, ra[0], ra[i + 1], ra[i], col)
-		_cap_tri(cap, rb[0], rb[i], rb[i + 1], col)
 
 
 # ---------------------------------------------------------------- the death
@@ -10549,7 +8482,7 @@ static func _split_gas_lip(pc: Dictionary, joint: Dictionary, bias: Vector3, L: 
 		var limit := L * (0.12 if key == "edge" and not joint.has("waves") else 0.07)
 		for k in range(0, lip.size(), maxi(1, ceili(float(lip.size()) / 128.0))):
 			var p := lip[k]
-			var gap := 0.0 if labelled else absf(_break_f(joint, p) if joint.has("waves") else (p - at).dot(n))
+			var gap := 0.0 if labelled else absf(PLAN._break_f(joint, p) if joint.has("waves") else (p - at).dot(n))
 			if gap > limit: continue
 			var score := (p - at).dot(bias) - gap * 2.0
 			if score > rank:
@@ -11017,7 +8950,7 @@ static func _schedule_secondaries(fx, s, wreck: Dictionary, pieces: Array, seeds
 
 # Up to five sites on one piece's own plating, facing up toward the battle camera, spread apart.
 static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
-	return _piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index, off_break)
+	return SECTION._piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index, off_break)
 
 
 # Issue 2966 r9 (Neon look r8: a pure-white orb in the open stern cavity, clipping hard across the fin). Traced on a
@@ -11029,66 +8962,6 @@ const SUNWARD_SITE_OFF_BREAK := 0.10
 const SUNWARD_SECONDARY_MAX_PX := 100.0
 # The playbook's floor for a wreck secondary's drawn size at the battle camera (issue 484); issue 3887 holds it on the card.
 const SECONDARY_FLOOR_PX := 75.0
-
-
-# The same on plain arrays, so the worker cut can do it ahead of the death (issue 484 profiling: 2.4 ms per big break on
-# the death frame in the sandbox).
-static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
-	var own := 0
-	var best := INF
-	for i in seeds.size():
-		var d := cen.distance_to(seeds[i])
-		if d < best:
-			best = d
-			own = i
-	if not plan.is_empty() and index >= 0: own = index
-	var cand := PackedVector3Array()
-	for i in range(0, sp.size(), maxi(1, sp.size() / 400)):
-		var q: Vector3 = sp[i]
-		if sn[i].y < 0.25: continue
-		var mine := 0
-		if not plan.is_empty():
-			# issue 484: the plan's own pieces; never a site in the bite (that plating is gone)
-			if _plan_assign(plan, q) != _plan_main(plan, q): continue
-			if off_break > 0.0 and _near_break(plan, q, float(plan["L"]) * off_break): continue
-			mine = _plan_main(plan, q)
-		else:
-			var bd := INF
-			for k in seeds.size():
-				var d := q.distance_to(seeds[k])
-				if d < bd:
-					bd = d
-					mine = k
-		if mine == own or seeds.size() < 2: cand.append(q)
-	var out := PackedVector3Array()
-	if cand.is_empty(): return out
-	if plan.is_empty():
-		out.append(cand[cand.size() / 2])
-		while out.size() < count and out.size() < cand.size():
-			var far := cand[0]
-			var fd := -1.0
-			for q in cand:
-				var nd := INF
-				for o in out: nd = minf(nd, q.distance_to(o))
-				if nd > fd:
-					fd = nd
-					far = q
-			out.append(far)
-		return out
-	# issue 484: not spread as far apart as possible (that made an even ring of blasts); random plating, seeded by the
-	# piece, so blasts come in clumps and gaps
-	var r := RandomNumberGenerator.new()
-	r.seed = hash(Vector3i((cen * 100.0).round())) + index
-	while out.size() < count:
-		out.append(cand[r.randi_range(0, cand.size() - 1)])
-	return out
-
-
-static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
-	var breaks: Array = plan["breaks"]
-	for b: Dictionary in breaks:
-		if absf(_break_f(b, q)) < reach: return true
-	return false
 
 
 static func _seam_piece_pairs(br: Dictionary, bi: int) -> Array[Vector2i]:
@@ -11158,7 +9031,7 @@ static func _assign_sunward_seam_sites(s, wreck: Dictionary, pieces: Array, plan
 					var step_v := maxi(1, verts.size() / 96)
 					for vi in range(0, verts.size(), step_v):
 						var v: Vector3 = verts[vi]
-						var gap := absf(_break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
+						var gap := absf(PLAN._break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
 						if v.is_finite() and gap <= seam_tol:
 							matched.append(v)
 				if not matched.is_empty():
@@ -11260,7 +9133,7 @@ static func _sunward_seam_surface_point(s, pc: Dictionary, br: Dictionary, peer 
 		for vi in range(0, verts.size(), step_v):
 			var v: Vector3 = verts[vi]
 			if not v.is_finite(): continue
-			var d := absf(_break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
+			var d := absf(PLAN._break_f(br, v) if br.has("waves") else (v - br_at).dot(br_n))
 			if d < best_d:
 				best_d = d
 				best_v = v

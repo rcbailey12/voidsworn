@@ -6,11 +6,12 @@ extends SceneTree
 ## binary operators race and dereference a null evaluator pointer.
 ##
 ## This check verifies:
-## 1. Verbatim SectionFit and FleshCapFit extracted from fx_death.gd survive cold
+## 1. Verbatim SectionFit and FleshCapFit extracted from fx_death_section.gd survive cold
 ##    multi-thread barrier runs across high-priority WorkerThreadPool threads.
 ## 2. LOOK.table() / RUPTURE.interior_of() survive cold concurrent worker access.
 ## 3. Worker-reachable cut and seal functions contain no `!= null`, `== null`, or
-##    `not <Object>` or unchecked dictionary truthiness regressions.
+##    `not <Object>` or unchecked dictionary truthiness regressions, in fx_death.gd and
+##    the leaves split out of it (issue 4249), and every WORKER_FUNCS name is found.
 ## 4. Cold DEATH._run_cut workers and their helper batches (surfaces, edges,
 ##    seals) match serial output across metal, glass, and flesh hull fixtures.
 
@@ -18,6 +19,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const SECTION_SOURCE := "res://fx/fx_death_section.gd"   # issue 4249: SectionFit and FleshCapFit moved here
 
 const WORKER_FUNCS := [
 	"_piece_hulls", "_piece_reach", "_extreme_points",
@@ -93,8 +95,8 @@ func _extract_class(src: String, header: String) -> String:
 func _test_cold_sectionfit_race(src: String, n_threads: int) -> void:
 	var sf_src := _extract_class(src, "class SectionFit:")
 	var fc_src := _extract_class(src, "class FleshCapFit:")
-	_check(not sf_src.is_empty(), "SectionFit class found in fx_death.gd")
-	_check(not fc_src.is_empty(), "FleshCapFit class found in fx_death.gd")
+	_check(not sf_src.is_empty(), "SectionFit class found in " + SECTION_SOURCE)
+	_check(not fc_src.is_empty(), "FleshCapFit class found in " + SECTION_SOURCE)
 	if sf_src.is_empty() or fc_src.is_empty():
 		return
 
@@ -204,7 +206,7 @@ func _test_cold_faction_look(n_threads: int) -> void:
 	print("WORKER_RACE_3499 cold_faction_look ok")
 
 
-func _test_static_worker_audit(src: String) -> void:
+func _test_static_worker_audit() -> void:
 	var before := failures
 	var re_header := RegEx.new()
 	re_header.compile("^(static func|func|class) ([A-Za-z0-9_]+)")
@@ -217,25 +219,42 @@ func _test_static_worker_audit(src: String) -> void:
 	var re_untyped_size := RegEx.new()
 	re_untyped_size.compile("\\b(cap|patch)\\[\"v\"\\]\\.size\\(\\)")
 
-	var in_func := ""
-	var lines := src.split("\n")
-	for i in lines.size():
-		var line := lines[i]
-		var m := re_header.search(line)
-		if m:
-			var fname := m.get_string(2)
-			in_func = fname if fname in WORKER_FUNCS else ""
-		if in_func.is_empty():
-			continue
-		var code := line.split("#")[0]
-		if re_null_op.search(code):
-			_check(false, "fx_death.gd:%d [%s] uses ==/!= null (emits racy OPCODE_OPERATOR on workers): %s" % [i + 1, in_func, line.strip_edges()])
-		if re_not_obj.search(code):
-			_check(false, "fx_death.gd:%d [%s] uses `not <Object>` (emits racy OPCODE_OPERATOR on workers): %s" % [i + 1, in_func, line.strip_edges()])
-		if re_not_get.search(code):
-			_check(false, "fx_death.gd:%d [%s] uses `not` on an unchecked .get() result: %s" % [i + 1, in_func, line.strip_edges()])
-		if re_untyped_size.search(code):
-			_check(false, "fx_death.gd:%d [%s] calls .size() on untyped dict value (emits racy OPCODE_OPERATOR): %s" % [i + 1, in_func, line.strip_edges()])
+	# Issue 4249: fx_death.gd and the leaf modules split out of it. Worker code may live in any of them.
+	var sources := {
+		"fx_death.gd": FileAccess.get_file_as_string("res://fx/fx_death.gd"),
+		"fx_death_cut_types.gd": FileAccess.get_file_as_string("res://fx/fx_death_cut_types.gd"),
+		"fx_death_plan_math.gd": FileAccess.get_file_as_string("res://fx/fx_death_plan_math.gd"),
+		"fx_death_section.gd": FileAccess.get_file_as_string("res://fx/fx_death_section.gd"),
+		"fx_death_peel.gd": FileAccess.get_file_as_string("res://fx/fx_death_peel.gd"),
+	}
+	var found := {}
+	for file: String in sources:
+		var src: String = sources[file]
+		_check(not src.is_empty(), "worker source %s read" % file)
+		var in_func := ""
+		var lines := src.split("\n")
+		for i in lines.size():
+			var line := lines[i]
+			var m := re_header.search(line)
+			if m:
+				var fname := m.get_string(2)
+				in_func = fname if fname in WORKER_FUNCS else ""
+				if not in_func.is_empty():
+					found[in_func] = true
+			if in_func.is_empty():
+				continue
+			var code := line.split("#")[0]
+			if re_null_op.search(code):
+				_check(false, "%s:%d [%s] uses ==/!= null (emits racy OPCODE_OPERATOR on workers): %s" % [file, i + 1, in_func, line.strip_edges()])
+			if re_not_obj.search(code):
+				_check(false, "%s:%d [%s] uses `not <Object>` (emits racy OPCODE_OPERATOR on workers): %s" % [file, i + 1, in_func, line.strip_edges()])
+			if re_not_get.search(code):
+				_check(false, "%s:%d [%s] uses `not` on an unchecked .get() result: %s" % [file, i + 1, in_func, line.strip_edges()])
+			if re_untyped_size.search(code):
+				_check(false, "%s:%d [%s] calls .size() on untyped dict value (emits racy OPCODE_OPERATOR): %s" % [file, i + 1, in_func, line.strip_edges()])
+	# Issue 4249: a worker function moved to a file this list does not scan would drop out of the audit unseen.
+	for fname: String in WORKER_FUNCS:
+		_check(found.has(fname), "WORKER_FUNCS entry %s is declared in one of the scanned worker sources" % fname)
 
 	var look_src := FileAccess.get_file_as_string("res://fx/faction_look.gd")
 	var look_table := _extract_func(look_src, "static func table() -> Dictionary:")
@@ -422,10 +441,9 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 
 func _run() -> void:
 	var n_threads := _pool_threads()
-	var src := FileAccess.get_file_as_string("res://fx/fx_death.gd")
-	_test_static_worker_audit(src)
+	_test_static_worker_audit()
 	_test_cold_faction_look(n_threads)
-	_test_cold_sectionfit_race(src, n_threads)
+	_test_cold_sectionfit_race(FileAccess.get_file_as_string(SECTION_SOURCE), n_threads)
 	_test_parallel_cut_batches(n_threads)
 
 	OS.remove_logger(sink)
