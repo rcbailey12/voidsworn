@@ -165,6 +165,8 @@ function findGodot() {
   return null;
 }
 
+const NONZERO_FAIL_COUNT = /(?:\bFAIL(?:ED|URES?|S)?\s*[:= ]\s*[1-9]\d*\b|\b[1-9]\d*\s+FAIL(?:ED|URES?|S)?\b(?!\s*[:= ]\s*\d))/i;
+
 // Detect Godot errors and check FAIL lines even when Godot exits 0.
 function hasGodotFailure(output) {
   const text = String(output || '');
@@ -172,6 +174,7 @@ function hasGodotFailure(output) {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
+    if (NONZERO_FAIL_COUNT.test(line)) return true;
     if (/^(?:PASS|ok|SKIP|CI_CHECK_SKIPPED:)\b/i.test(line)) continue;
     if (/^FAIL(?:\b|:)/.test(line)) return true;
     if (/\bFAIL(?:ED)?\b/.test(line) && !/\b0\s+FAIL(?:ED)?\b/i.test(line)) return true;
@@ -187,26 +190,39 @@ function defaultSpawnAsync(command, args, options) {
       windowsHide: options.windowsHide !== false,
       stdio: options.stdio || ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks = [];
+    const stderrChunks = [];
     let settled = false;
     let timer = null;
-    const finish = res => {
+    const finish = (status, error) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      resolve(res);
+      resolve({
+        status,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+        error,
+      });
     };
-    if (child.stdout) child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
-    if (child.stderr) child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+    if (child.stdout) {
+      child.stdout.on('data', chunk => {
+        stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+    }
+    if (child.stderr) {
+      child.stderr.on('data', chunk => {
+        stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+    }
     if (options.timeout && options.timeout > 0) {
       timer = setTimeout(() => {
         try { child.kill(); } catch { /* ignore */ }
-        finish({ status: null, stdout, stderr, error: new Error('timed out after ' + options.timeout + ' ms') });
+        finish(null, new Error('timed out after ' + options.timeout + ' ms'));
       }, options.timeout);
     }
-    child.on('error', error => finish({ status: null, stdout, stderr, error }));
-    child.on('close', status => finish({ status, stdout, stderr, error: null }));
+    child.on('error', error => finish(null, error));
+    child.on('close', status => finish(status, null));
   });
 }
 

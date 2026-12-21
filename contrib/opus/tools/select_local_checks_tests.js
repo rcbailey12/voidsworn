@@ -2,10 +2,14 @@
 // Refs #4221, Refs #4206.
 // Mandatory historical replay self-test and unit suite for tools/ci/select_local_checks.js.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   ROOT,
   buildIndex,
+  extractDiffSignals,
   getGitChanges,
   selectLocalChecks,
   main,
@@ -263,4 +267,76 @@ console.log(
   assert.throws(() => main(['--files', 'godot/fx/fx_breach.gd', '--jobs', '0'], ROOT, () => {}),
     /Invalid --jobs/);
 }
-console.log('PASS direct-test priority, shader invariant anchors, non-game skip, and CLI options');
+
+// 5. Regression tests for strict --budget-sec / --max-checks, unregistered *_check.gd, and escaped literals.
+{
+  // 5a. --budget-sec 1 must NOT silently admit a 12 s check as candidate #1; reports it in skipped with reason "budget".
+  const tightBudget = selectLocalChecks({
+    files: ['godot/fx/thrust_profile.gd'],
+    budgetSec: 1,
+    jobs: 4,
+    index: sharedIndex,
+  });
+  assert(tightBudget.selected.every(x => x.seconds <= 1),
+    `--budget-sec 1 admitted a check > 1 s: ${JSON.stringify(tightBudget.selected)}`);
+  const skippedMove = tightBudget.skipped.find(x => x.name === 'movement_stage2_check');
+  assert(skippedMove, 'movement_stage2_check (12 s) must appear in skipped under --budget-sec 1');
+  assert.equal(skippedMove.reason, 'budget');
+
+  // 5b. --max-checks 1 must cap even when two direct test files are edited; 2nd direct test goes to skipped ("max-checks").
+  const twoDirect = selectLocalChecks({
+    files: [
+      'godot/audio/test/smoke_lifetime_check.gd',
+      'godot/fx/test/lossless_perf_4037_check.gd',
+    ],
+    maxChecks: 1,
+    budgetSec: 60,
+    index: sharedIndex,
+  });
+  assert.equal(twoDirect.selected.length, 1, 'two direct checks must still obey --max-checks 1');
+  const skippedDirect = twoDirect.skipped.find(x => x.direct);
+  assert(skippedDirect, 'second direct check must be reported in skipped');
+  assert.equal(skippedDirect.reason, 'max-checks');
+
+  // 5c. Newly created unregistered godot/**/test/*_check.gd on disk is synthesized as top-priority direct check.
+  const tmpGodot = fs.mkdtempSync(path.join(os.tmpdir(), 'select-unreg-'));
+  try {
+    fs.mkdirSync(path.join(tmpGodot, 'tools/ci'), { recursive: true });
+    fs.mkdirSync(path.join(tmpGodot, 'fx/test'), { recursive: true });
+    fs.writeFileSync(path.join(tmpGodot, 'tools/ci/godot_checks.txt'),
+      'headless|fx/test/existing_check.gd|-|-|fixture\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/existing_check.gd'),
+      'extends SceneTree\nconst X := preload("res://fx/fx_breach.gd")\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/brand_new_unregistered_check.gd'),
+      'extends SceneTree\nfunc _init(): quit(0)\n');
+
+    const unregRes = selectLocalChecks({
+      files: ['godot/fx/test/brand_new_unregistered_check.gd', 'godot/fx/fx_breach.gd'],
+      godotDir: tmpGodot,
+    });
+    assert.equal(unregRes.selected[0].path, 'godot/fx/test/brand_new_unregistered_check.gd');
+    assert.equal(unregRes.selected[0].kind, 'headless');
+    assert.equal(unregRes.selected[0].direct, true);
+    assert.equal(unregRes.selected[0].unregistered, true);
+    assert.equal(unregRes.selected[0].setup, '-');
+    assert.equal(unregRes.selected[0].args, '-');
+    // Deleted / non-existent unregistered *_check.gd must NOT be synthesized.
+    const missingRes = selectLocalChecks({
+      files: ['godot/fx/test/does_not_exist_check.gd'],
+      godotDir: tmpGodot,
+    });
+    assert.equal(missingRes.selected.length, 0);
+  } finally {
+    fs.rmSync(tmpGodot, { recursive: true, force: true });
+  }
+
+  // 5d. Escaped quotes inside string literals are parsed cleanly.
+  const diffWithEscapes = [
+    'diff --git a/godot/fx/fx_hull.gd b/godot/fx/fx_hull.gd',
+    '@@ -1,1 +1,1 @@',
+    '+ var s := "escaped \\"fx_hn_literal\\" token"',
+  ].join('\n');
+  const sig = extractDiffSignals(diffWithEscapes, ['godot/fx/fx_hull.gd']);
+  assert(sig.changedTokens.has('fx_hn_literal'), 'expected token inside escaped-quote literal');
+}
+console.log('PASS direct-test priority, strict budget/max-checks, unregistered *_check.gd, escaped literals, and CLI options');

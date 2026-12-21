@@ -143,6 +143,9 @@ async function runTests() {
   assert.equal(hasGodotFailure('phase5eb_perf_check failures=0\n'), false);
   assert.equal(hasGodotFailure('WEAPON_LAYER_ATLAS PASS: 42 kinds, 0 failures\n'), false);
   assert.equal(hasGodotFailure('PASS 12/12 checks (0 FAIL)\n'), false);
+  assert.equal(hasGodotFailure('PASS (0 failed)\n'), false);
+  assert.equal(hasGodotFailure('PASS 10 checks, 0 failures, 0 failed\n'), false);
+  assert.equal(hasGodotFailure('PASS 9 FAILED 0\n'), false);
   assert.equal(hasGodotFailure('breach_lod_plates_perf_check PASS\n'), false);
   assert.equal(hasGodotFailure('SCRIPT ERROR: bad method\n'), true);
   assert.equal(hasGodotFailure('Parse Error: unexpected token\n'), true);
@@ -150,7 +153,11 @@ async function runTests() {
   assert.equal(hasGodotFailure('  FAIL pilot origin outside silhouette\n'), true);
   assert.equal(hasGodotFailure('STAGE2 FAIL: only the Hullbreakers throw grit\n'), true);
   assert.equal(hasGodotFailure('breach_lod_plates_perf_check FAILED (2)\n'), true);
-  console.log('PASS hasGodotFailure detects SCRIPT ERROR, Parse Error, FAIL and FAILED without false positives');
+  assert.equal(hasGodotFailure('PASS 9 FAILED 1\n'), true);
+  assert.equal(hasGodotFailure('PASS 9, 1 failed\n'), true);
+  assert.equal(hasGodotFailure('ok: 5 passed, failures=2\n'), true);
+  assert.equal(hasGodotFailure('phase5eb_perf_check failures=1\n'), true);
+  console.log('PASS hasGodotFailure detects SCRIPT ERROR, Parse Error, FAIL, FAILED and PASS+nonzero-fail lines without false positives');
 
   // 5. Execution: parallel worker pool (--jobs N), isolated profiles, pre_push_lint hook, and fail-fast on exit 0.
   const onboarding = ui.godot.find(c => c.name === 'onboarding_test');
@@ -270,11 +277,14 @@ async function runTests() {
       { ...ok, stderr: 'Parse Error: fixture' },
       { ...ok, stdout: 'FAIL: assertion failed on exit 0' },
       { ...ok, stderr: 'STAGE2 FAIL: thrust mismatch' },
+      { ...ok, stdout: 'PASS 9 FAILED 1\n' },
       { ...ok, status: 1 },
       { ...ok, error: new Error('timed out') },
     ]) {
       await assert.rejects(() => execute(gameOnly, () => result, locate), /onboarding_test\.gd failed/);
     }
+    await execute(gameOnly, () => ({ ...ok, stdout: 'PASS (0 failed)\n' }), locate,
+      message => assert.match(message, /^PASS /));
 
     await assert.rejects(() => execute(gameOnly, (_, args) => {
       fs.writeFileSync(args[args.indexOf('--log-file') + 1], 'SCRIPT ERROR: log only');

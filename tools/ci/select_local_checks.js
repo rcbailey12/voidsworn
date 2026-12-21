@@ -127,7 +127,8 @@ const REF_PATTERN = new RegExp([
 const TSCN_EXT_PATTERN = /\[ext_resource\b[^\]]*\bpath="([^"]+)"/g;
 const CLASS_NAME_PATTERN = /^\s*class_name\s+([A-Za-z_][A-Za-z0-9_]*)\b/m;
 const IDENT_PATTERN = /\b[A-Za-z_][A-Za-z0-9_]{3,}\b/g;
-const LITERAL_PATTERN = /"([^"\\\r\n]{4,80})"|'([^'\\\r\n]{4,80})'/g;
+const LITERAL_PATTERN = /(?:"((?:\\.|[^"\\\r\n]){3,80})"|'((?:\\.|[^'\\\r\n]){3,80})')/g;
+const UNREGISTERED_CHECK_PATTERN = /^godot\/.+\/test\/[^/]+_check\.gd$/;
 
 function normalizePath(p) {
   return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -525,6 +526,7 @@ function selectLocalChecks({
     return {
       files: normFiles,
       selected: [],
+      skipped: [],
       totalRegistered: N,
       matchedCandidates: 0,
       skippedCount: N,
@@ -538,21 +540,42 @@ function selectLocalChecks({
     };
   }
 
-  const gameFileSet = new Set(gameFiles);
   const diffSignals = extractDiffSignals(diffText, gameFiles);
   const hasDiff = diffSignals.rawByFile.size > 0;
 
   const scores = new Float64Array(N);
   const isDirect = new Uint8Array(N);
   const reasonsByIdx = Array.from({ length: N }, () => []);
+  const unregisteredDirect = [];
 
-  // 1. Direct tests (added or edited registered headless checks).
+  // 1. Direct tests (added or edited registered headless checks, plus newly created unregistered *_check.gd).
   for (const file of gameFiles) {
     const rec = idx.checkByPath.get(file);
     if (rec) {
       isDirect[rec.idx] = 1;
       scores[rec.idx] += 1000;
       reasonsByIdx[rec.idx].push('direct-test:' + file);
+    } else if (UNREGISTERED_CHECK_PATTERN.test(file)) {
+      const script = file.slice('godot/'.length);
+      if (fs.existsSync(path.join(godotDir, script))) {
+        unregisteredDirect.push({
+          rec: {
+            idx: -1,
+            name: path.posix.basename(script, '.gd'),
+            script,
+            path: file,
+            kind: 'headless',
+            setup: '-',
+            args: '-',
+            repoPath: file,
+            seconds: DEFAULT_CHECK_SEC,
+            unregistered: true,
+          },
+          direct: true,
+          score: 1000,
+          reasons: ['direct-test:' + file + ' (unregistered)'],
+        });
+      }
     }
   }
 
@@ -681,7 +704,7 @@ function selectLocalChecks({
   }
 
   // Rank candidates deterministically.
-  const candidates = [];
+  const candidates = [...unregisteredDirect];
   for (const rec of idx.checks) {
     if (scores[rec.idx] <= 0) continue;
     candidates.push({
@@ -699,7 +722,7 @@ function selectLocalChecks({
     return a.rec.name < b.rec.name ? -1 : a.rec.name > b.rec.name ? 1 : 0;
   });
 
-  // Enforce maxChecks and parallel wall-clock budgetSec while keeping direct tests first.
+  // Enforce maxChecks and parallel wall-clock budgetSec strictly from candidate #1 (direct tests sorted first).
   const effJobs = Math.max(1, Number(jobs) || DEFAULT_JOBS);
   const effMax = Math.max(1, Number(maxChecks) || DEFAULT_MAX_CHECKS);
   const effBudget = Number(budgetSec) >= 0 ? Number(budgetSec) : DEFAULT_BUDGET_SEC;
@@ -707,21 +730,38 @@ function selectLocalChecks({
   const singleCap = effBudget > 0 ? effBudget : Infinity;
 
   const selected = [];
+  const skipped = [];
   let cpuSec = 0;
   let maxSingleSec = 0;
 
   for (const cand of candidates) {
-    if (cand.direct) {
-      selected.push(cand);
-      cpuSec += cand.rec.seconds;
-      if (cand.rec.seconds > maxSingleSec) maxSingleSec = cand.rec.seconds;
+    if (selected.length >= effMax) {
+      skipped.push({
+        name: cand.rec.name,
+        script: cand.rec.script,
+        path: 'godot/' + cand.rec.script,
+        kind: cand.rec.kind || 'headless',
+        seconds: cand.rec.seconds,
+        direct: cand.direct,
+        ...(cand.rec.unregistered ? { unregistered: true } : {}),
+        score: cand.score,
+        reason: 'max-checks',
+      });
       continue;
     }
-    if (selected.length >= effMax) break;
-    if (effBudget > 0 && selected.length > 0) {
-      if (cand.rec.seconds > singleCap || cpuSec + cand.rec.seconds > cpuBudget) {
-        continue;
-      }
+    if (effBudget > 0 && (cand.rec.seconds > singleCap || cpuSec + cand.rec.seconds > cpuBudget)) {
+      skipped.push({
+        name: cand.rec.name,
+        script: cand.rec.script,
+        path: 'godot/' + cand.rec.script,
+        kind: cand.rec.kind || 'headless',
+        seconds: cand.rec.seconds,
+        direct: cand.direct,
+        ...(cand.rec.unregistered ? { unregistered: true } : {}),
+        score: cand.score,
+        reason: 'budget',
+      });
+      continue;
     }
     selected.push(cand);
     cpuSec += cand.rec.seconds;
@@ -731,10 +771,13 @@ function selectLocalChecks({
   const outSelected = selected.map(({ rec, direct, score, reasons }) => ({
     name: rec.name,
     script: rec.script,
+    path: 'godot/' + rec.script,
+    kind: rec.kind || 'headless',
     setup: rec.setup,
     args: rec.args,
     seconds: rec.seconds,
     direct,
+    ...(rec.unregistered ? { unregistered: true } : {}),
     score,
     reasons,
   }));
@@ -742,14 +785,16 @@ function selectLocalChecks({
   const estimatedWallSec = outSelected.length
     ? Math.ceil(Math.max(maxSingleSec, cpuSec / effJobs))
     : 0;
+  const selectedRegisteredCount = outSelected.filter(x => !x.unregistered).length;
 
   return {
     files: normFiles,
     selected: outSelected,
+    skipped,
     totalRegistered: N,
     matchedCandidates: candidates.length,
-    skippedCount: N - outSelected.length,
-    skippedCandidates: candidates.length - outSelected.length,
+    skippedCount: N - selectedRegisteredCount,
+    skippedCandidates: skipped.length,
     estimatedCpuSec: Math.round(cpuSec),
     estimatedWallSec,
     maxChecks: effMax,
