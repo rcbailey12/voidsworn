@@ -732,10 +732,9 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 	var px := death_pixels(tier) * beat
 	var vel := Vector3.ZERO
 	# Issue 3887: a body anchored on a wreck piece rides it; the old ship's drift would carry it off the piece.
+	# Issue 4256: half the drift the hull broke with, so a late cut's body does not regain the pre-death drift.
 	if src != null and not is_instance_valid(anchor):
-		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
-		if dv is Vector3:
-			vel = dv * 0.5
+		vel = DEATH.held_velocity(fx, src) * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
 		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling, floor_px)
 

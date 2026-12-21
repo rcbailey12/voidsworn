@@ -18,7 +18,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # (The brief's optional climb trim is left out: the battle's clearance box budgets 1.2 degrees of nod, which the
 # ignition and braking nod already use; Artoo's review on PR 3073.)
 #   godot --headless --path godot --script res://scenes/battle/test/turn_curve_3066_check.gd
-const MOVE_HEX := [560.0, 860.0]
+const MOVE_HEX := [680.0, 860.0]   # issue 4256: battle.gd MOVE_HEX (escort 560 to 680 ms a hex)
 # class, size, drawn length, bank range on a 60 degree bend (degrees)
 const CLASSES := [["Frigate", 0.46, 6.5, Vector2(6.0, 14.0)], ["Cruiser", 0.78, 14.5, Vector2(4.0, 6.0)],
 	["Carrier", 0.9, 20.0, Vector2.ZERO], ["Battleship", 0.97, 21.0, Vector2.ZERO], ["Dreadnought", 1.18, 27.0, Vector2.ZERO]]
@@ -51,6 +51,9 @@ func _init() -> void:
 	SV = load("res://render/ship_view.gd")
 	B = load("res://scenes/battle/battle.gd").new()
 	B.board = load("res://render/board.gd").new()
+	# Issue 4256: this check flies the battle's own pace; a copy that drifts from battle.gd would test an old one
+	if MOVE_HEX != B.MOVE_HEX:
+		fails.append("MOVE_HEX copy %s is not battle.gd's %s" % [str(MOVE_HEX), str(B.MOVE_HEX)])
 	print("class       route        time    min speed  rest pivot  still at start  course ahead of nose  peak turn / in place  bank       swing back  left at stop")
 	for c in CLASSES:
 		var sk := _mass(float(c[1]))

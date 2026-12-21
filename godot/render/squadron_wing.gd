@@ -22,7 +22,9 @@ const BREATH := 0.025
 const CLEARANCE := 0.04 # visible air between swept hull bounds, in craft lengths
 # Parked flight: three pockets around the anchor, each with its own pace and turn direction.
 # A Chorus swarm uses two staggered tiers of the same three pockets.
-const PATROL_PERIODS := [5.2, -6.3, 4.6, -5.8, 4.9, -6.7]
+# Issue 4256 (Playtest 7 note 019, "squadrons fly way too fast"): each loop takes 1.3 times as long as before (5.2 s was
+# the quickest pocket), so a parked wing circles at a craft's weight, not a swarm of flies. Shape and clearance unchanged.
+const PATROL_PERIODS := [6.76, -8.19, 5.98, -7.54, 6.37, -8.71]
 const PATROL_ASPECT := 0.54
 const JINK := 0.26
 const ROLL_SLOT := 3.65

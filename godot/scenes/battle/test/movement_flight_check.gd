@@ -13,8 +13,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   godot --headless --path godot --script res://scenes/battle/test/movement_flight_check.gd
 #   [-- --sv res://path/to/ship_view.gd --json /tmp/out.json]   (measure another ship_view, e.g. main's, without checks)
 const HEX := 18.0
-const MOVE_HEX := [560.0, 860.0]
-const MOVE_ROT := [0.6, 1.1]
+const MOVE_HEX := [680.0, 860.0]   # issue 4256: battle.gd MOVE_HEX (escort 560 to 680 ms a hex)
+const MOVE_ROT := [0.5, 1.1]   # issue 4256: battle.gd MOVE_ROT (escort turn weight 0.6 to 0.5, turns as quick as before)
 const CLASSES := [["Frigate", 0.46, 6.5], ["Cruiser", 0.78, 14.5], ["Battleship", 0.97, 21.0], ["Dreadnought", 1.18, 27.0]]
 
 var fails: Array = []
