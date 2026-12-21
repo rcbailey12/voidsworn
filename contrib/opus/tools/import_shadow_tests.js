@@ -1,12 +1,12 @@
 'use strict';
-// Issue 3975 (Phase 1A): proves the non-required Godot import cache shadow (tools/ci/import_shadow.js and .sh, the
-// godot-import-shadow job in checks.yml) is keyed, isolated and fail-safe, without Godot or the network:
+// Issue 3975 (Phase 1A): proves the retired import cache experiment (tools/ci/import_shadow.js and .sh)
+// is keyed, isolated and fail-safe, without Godot or the network:
 //   1. the import-inputs key ignores .gd-only edits and changes for assets, .import settings, project.godot, the prep
 //      script and the engine (pure rows and a real Git fixture);
 //   2. a modified PNG under a cached key changes the key, a prefix restore reimports it and matches a cold import, a lazy
 //      importer that trusts the stale cache is caught by the byte comparison, and ci-godot-tree == MERGED_TREE stays;
 //   3. a miss, an evicted archive or a damaged archive falls back to the cold import with the same exit and verdict;
-//   4. the job stays outside All checks and never writes Prepare Godot's artifact; select_checks.js names both defaults.
+//   4. the retired job stays absent and Prepare Godot retains its exact cache; select_checks.js names both defaults.
 // Issue 4086 adds: load pass with differing bytes never reads "yes"; missing, extra and incomplete comparisons; the
 // clean-control envelope never hides a stale asset; truncated and marker-less archives fall back to a cold import with no
 // partial godot/.godot debris. Review round 1 adds: only structurally proven glb node_ids differences are within the
@@ -724,37 +724,12 @@ function envelope() {
 
 function workflow() {
   const checks = fs.readFileSync(path.join(root, '.github/workflows/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
-  const job = checks.split('\n  godot-import-shadow:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
   const engine = checks.split('\n  godot-prepare:\n')[1].split('\n  standing-checks:')[0];
   const verdict = checks.split('\n  all-checks:\n')[1];
-  // Not required: continue-on-error, never a dependency of All checks, and its arms cannot fail the job.
-  assert.match(job, /^    continue-on-error: true$/m);
-  assert.match(job, /^    timeout-minutes: 18$/m);
-  // Winner and Loser run in parallel beside the game checks, so the shadow does not hold the run open.
-  assert.match(job, /strategy:\n +fail-fast: false\n +matrix:\n +arm: \[winner, loser\]\n/);
-  assert.match(job, /SHADOW_ARM: \$\{\{ matrix\.arm \}\}/);
-  assert.match(job, /needs: \[changes, prepare, godot-prepare\]\n +if: needs\.changes\.outputs\.run_godot_prepare == 'true' && needs\.prepare\.result == 'success' && needs\.godot-prepare\.result == 'success'/);
   assert.match(verdict, /needs: \[changes, prepare, godot-prepare, standing-checks, godot-parity, rules-safety, godot-game, a16-fixture\]\n/);
   assert.doesNotMatch(verdict, /godot-import-shadow|import_shadow/);
-  assert.match(job, /id: arm\n +continue-on-error: true/);
-  // Only main seeds, only from a validated arm, only on a miss of its exact key.
-  assert.ok(job.includes("if: github.ref == 'refs/heads/main' && steps.arm.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'"));
-  assert.equal((job.match(/uses: actions\/cache\/save@v4/g) || []).length, 1);
-  assert.equal((job.match(/uses: actions\/cache\/restore@v4/g) || []).length, 1);
-  // Each leg restores its own arm: exact key plus exactly one engine-scoped restore-keys line (the Loser's is loser_prefix).
-  assert.match(job, /run: sh tools\/ci\/import_shadow\.sh keys "\$SHADOW_ARM"/);
-  assert.match(job, /path: \$\{\{ runner\.temp \}\}\/shadow-\$\{\{ matrix\.arm \}\}\.tar\n +key: \$\{\{ steps\.keys\.outputs\.key \}\}\n +restore-keys: \$\{\{ steps\.keys\.outputs\.prefix \}\}\n +- name:/);
-  assert.equal((job.match(/restore-keys:/g) || []).length, 1);
-  // The baseline row says whether Prepare Godot itself imported cold. Issue 4086: the import step reports the class, so a
-  // refused exact archive that fell back to a cold import is labeled cold, not as an exact hit.
-  assert.match(engine, /outputs:\n +tree: \$\{\{ steps\.pack\.outputs\.tree \}\}\n(?: +#.*\n)* +cache_hit: \$\{\{ steps\.import\.outputs\.hit == 'exact' \}\}\n +cache_restore: \$\{\{ steps\.import\.outputs\.hit \}\}\n/);
+  assert.match(engine, /outputs:\n +tree: \$\{\{ steps\.pack\.outputs\.tree \}\}\n/);
   assert.match(engine, /- name: Import the game's assets once\n +id: import\n +env:\n +CACHE_HIT: \$\{\{ steps\.assets\.outputs\.cache-hit \}\}\n +run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT"\n/);
-  assert.match(job, /BASELINE_CACHE_HIT: \$\{\{ needs\.godot-prepare\.outputs\.cache_hit \}\}\n +BASELINE_RESTORE: \$\{\{ needs\.godot-prepare\.outputs\.cache_restore \}\}\n +run: node tools\/ci\/import_shadow\.js summary "\$SHADOW_ARM"/);
-  // It reads Prepare Godot's artifact and never writes it, and checks it was made for the same merged tree.
-  assert.doesNotMatch(job, /upload-artifact|> "\$RUNNER_TEMP\/ci-godot-tree"|prepare_godot\.sh|setup-godot/);
-  assert.match(job, /name: ci-prepared-godot\n +path: \$\{\{ runner\.temp \}\}\/shadow-baseline/);
-  assert.match(job, /test "\$\(cat "\$b\/ci-godot-tree"\)" = "\$MERGED_TREE"/);
-  assert.match(job, /test "\$\(git rev-parse 'HEAD\^\{tree\}'\)" = "\$MERGED_TREE"/);
   // Prepare Godot and its consumers are unchanged: exact key, no fallback, the tree hand-off still checked.
   assert.match(engine, /name: Restore only an exact import cache\n +id: assets\n +uses: actions\/cache\/restore@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/ci-import\.tar\n +key: \$\{\{ steps\.asset-key\.outputs\.key \}\}\n +- name:/);
   assert.doesNotMatch(engine, /restore-keys|import_shadow/);
@@ -762,14 +737,14 @@ function workflow() {
   assert.match(verdict, /assert\.equal\(jobs\['godot-prepare'\]\.outputs\.tree, plan\.merged_tree, 'Wrong prepared import'\)/);
   assert.equal((checks.match(/test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/g) || []).length, 5,
     'Prepare Godot pack and its four consumers still check ci-godot-tree against MERGED_TREE');
-  assert.equal((checks.match(/import_shadow/g) || []).length, 3, 'only the shadow job runs the shadow scripts');
+  assert.doesNotMatch(checks, /godot-import-shadow|import_shadow/);
   // The skip list in the key matches the folders prepare_godot.sh hides.
   const prep = fs.readFileSync(path.join(root, 'tools/ci/prepare_godot.sh'), 'utf8');
   const hidden = /for dir in ([^;]+); do/.exec(prep)[1].trim().split(/\s+/).map(d => d + '/');
   assert.deepEqual(hidden, shadow.SKIP_DIRS);
   const script = fs.readFileSync(path.join(root, 'tools/ci/import_shadow.sh'), 'utf8');
   assert.equal(/for dir in ([^;]+); do/.exec(script)[1].trim().split(/\s+/).map(d => d + '/').join(), hidden.join());
-  console.log('PASS workflow: shadow outside All checks, continue-on-error, main-only seeds, one Loser restore-keys line, Prepare Godot unchanged');
+  console.log('PASS workflow: shadow retired, exact Prepare Godot cache and all tree checks intact');
 }
 
 // A comparison result as compareManifests writes it, for the verdict and table fixtures.

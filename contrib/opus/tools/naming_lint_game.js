@@ -16,6 +16,9 @@ const unescapeText = s => s.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r?\n|.)
 // expressions recurse into code, so identifiers and comments there stay out.
 function literals(source, language = 'js') {
   const out = [];
+  // Test the suffix at the opening quote. Searching from byte zero for
+  // every literal was quadratic on large tables. Sticky keeps the position exact.
+  const wordPrefix = /(?<=(?:===|!==|==|!=|\bin|\bcase|\.(?:has|get)\s*\()\s*)/y;
   let i = 0;
   function code(expression = false) {
     let depth = 0;
@@ -39,10 +42,11 @@ function literals(source, language = 'js') {
         function emit(end) {
           const raw = source.slice(start, end);
           // JSON keys have a colon immediately after the closing quote.
-          if (language !== 'json' || !/^\s*:/.test(source.slice(i))) {
+          const key = /^\s*:/.test(source.slice(i));
+          if (language !== 'json' || !key) {
+            wordPrefix.lastIndex = quoteStart;
             out.push({ text: unescapeText(raw), start, raw,
-              wordContext: /^\s*:/.test(source.slice(i)) ||
-                /(?:===|!==|==|!=|\bin|\bcase|\.(?:has|get)\s*\()\s*$/.test(source.slice(0, quoteStart)) });
+              wordContext: key || wordPrefix.test(source) });
           }
         }
         while (i < source.length) {
@@ -145,20 +149,33 @@ function scan(files, pats, allow = {}, root = ROOT) {
   // Explicit noun exceptions: never add the generic plural suffix to warp
   // phrases. In particular, "warps" and "warped" are legal verbs.
   const warpNouns = ['warp', 'the Warp', 'warp drive', 'drop out of warp'];
-  const rules = pats.hard.map(pattern => ({ type: 'HARD', pattern, re: new RegExp(escaped(pattern), 'g') }))
-    .concat(pats.word.map(pattern => ({ type: 'WORD', pattern, re: new RegExp('\\b' + escaped(pattern) + (warpNouns.includes(pattern) ? '' : 's?') + '\\b', 'gi') })));
+  const hard = pats.hard.map(pattern => ({ type: 'HARD', pattern, re: new RegExp(escaped(pattern), 'g') }));
+  const words = pats.word.map(pattern => ({ type: 'WORD', pattern, re: new RegExp('\\b' + escaped(pattern) + (warpNouns.includes(pattern) ? '' : 's?') + '\\b', 'gi') }));
+  // The unions only reject strings with no matches. Individual rules still
+  // report overlapping phrases, repetitions and exceptions in their original order.
+  const anyHard = new RegExp(hard.map(rule => rule.re.source).join('|'));
+  const anyWord = new RegExp(words.map(rule => rule.re.source).join('|'), 'i');
+  const exceptions = Object.entries(allow).filter(([sub]) => sub !== '_phrases')
+    .map(([sub, list]) => [sub.replace(/\\/g, '/'), list]);
   for (const target of files) {
     const file = path.relative(root, target).replace(/\\/g, '/');
+    const allowed = new Set(exceptions.filter(([sub]) => file.includes(sub)).flatMap(([, list]) => list));
+    const html = target.endsWith('.html');
+    function candidates(item) {
+      const checkHard = hard.length && anyHard.test(item.text);
+      const checkWord = words.length && !item.wordContext && (html || !/^[a-z0-9_.-]+$/.test(item.text)) && anyWord.test(item.text);
+      if (checkHard && checkWord) return hard.concat(words);
+      return checkHard ? hard : checkWord ? words : [];
+    }
     const source = fs.readFileSync(target, 'utf8');
     let strings;
-    if (target.endsWith('.html')) {
+    if (html) {
       // Hide comments and non-visible script/style contents without moving offsets.
       const visible = source.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, s => s.replace(/[^\n]/g, ' '));
       strings = [...visible.matchAll(/(?:^|>)([^<]+)/g)].map(m => ({ text: m[1], start: m.index + m[0].length - m[1].length, raw: m[1] }));
     } else strings = literals(source, path.extname(target).slice(1));
-    for (const item of strings) for (const rule of rules) {
-      if (rule.type === 'WORD' && (item.wordContext || (!target.endsWith('.html') && /^[a-z0-9_.-]+$/.test(item.text)))) continue;
-      if (Object.entries(allow).some(([sub, list]) => sub !== '_phrases' && file.includes(sub.replace(/\\/g, '/')) && list.includes(rule.pattern))) continue;
+    for (const item of strings) for (const rule of candidates(item)) {
+      if (allowed.has(rule.pattern)) continue;
       rule.re.lastIndex = 0;
       for (const match of item.text.matchAll(rule.re)) {
         // A whole new phrase that only contains an old name (issue 1650: "Turn of the Knife" holds "the Knife") is allowed
