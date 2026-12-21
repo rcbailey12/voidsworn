@@ -325,7 +325,7 @@ static func core_sparks(fx, s, p: Vector3, capital: bool, cause: String, away: V
 		return
 	var L: float = s.hull.L
 	var r := _rng(p, fx.now, 0xc0e5)
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
+	var inherited: Vector3 = load("res://fx/fx_death.gd").held_velocity(fx, s) * 0.5
 	var many := (40 if capital else 32) if fx.quality == "max" else (20 if capital else 16)
 	# directions: the break's own plane, or a cone away from the impact
 	var dirs := []

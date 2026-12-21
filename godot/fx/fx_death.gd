@@ -4818,6 +4818,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		if glass_origin.is_finite(): s.set_meta("glass_tell_origin", glass_origin)
 	_power_down(fx, s)
 	s.set_meta("death_start", T)
+	s.remove_meta("death_break_rate")
 	var motion: Transform3D = s.hull_motion()
 	s.set_meta("death_hull_motion", motion)
 	if _uses_label_split(s):
@@ -5531,14 +5532,31 @@ static func death_pose_rate(s, age: float) -> float:
 	return exp(-(age - span) / DEATH_POSE_HOLD)
 
 
-# Issue 4256 (Astra review): the hull's pre-death drift as it is at this moment on the pose clock. Before the planned
-# split this is the full death velocity; past it the held pose has slowed, so a late cut's pieces, vents and puffs
-# leave at that slowed rate instead of regaining the full drift.
+# A break this close past its planned split (a frame or so) is on time and keeps the full drift.
+const BREAK_ON_TIME := 0.05
+
+
+# Issue 4256 (Astra review): how much of the pre-death drift the hull still has now. A late cut slows it with the held
+# pose. The break freezes it (_stamp_break_rate): what leaves after the pieces part, such as a core blast 0.28 s later,
+# carries the drift the hull broke with, so an on-time death keeps the full drift throughout.
+static func held_rate(fx, s) -> float:
+	if s.has_meta("death_break_rate"):
+		return float(s.get_meta("death_break_rate", 1.0))
+	if not s.has_meta("death_start"):
+		return 1.0
+	return death_pose_rate(s, maxf(float(fx.now) - float(s.get_meta("death_start", 0.0)), 0.0))
+
+
+static func _stamp_break_rate(fx, s) -> void:
+	if s.has_meta("death_break_rate"):
+		return
+	var on_time: bool = float(fx.now) - float(s.get_meta("death_split", INF)) <= BREAK_ON_TIME
+	s.set_meta("death_break_rate", 1.0 if on_time else held_rate(fx, s))
+
+
+# The pre-death drift every piece, shred, vent and card of this death inherits. Read this, never the raw meta.
 static func held_velocity(fx, s) -> Vector3:
-	var v: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	if v == Vector3.ZERO or not s.has_meta("death_start"):
-		return v
-	return v * death_pose_rate(s, maxf(float(fx.now) - float(s.get_meta("death_start", 0.0)), 0.0))
+	return s.get_meta("death_velocity", Vector3.ZERO) * held_rate(fx, s)
 
 
 # The torch's shove in hull lengths: the authored 0.9 a squared near the start, bounded by TORCH_REACH_MAX.
@@ -7240,6 +7258,7 @@ static func _break_seat(s, plan: Dictionary) -> Vector3:
 
 
 static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) -> void:
+	_stamp_break_rate(fx, s)
 	var T: float = fx.now
 	var h = s.hull
 	var w: int = s.weight
@@ -7276,7 +7295,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		var raw_age: float = maxf(fx.now - float(s.get_meta("death_start")), 0.0)
 		var ta := death_pose_age(s, raw_age)
 		var rot_t := Basis.from_euler(Vector3(ta * 0.4, ta * 2.4, ta * 0.3))
-		var reach_rate := torch_reach_rate(ta) * death_pose_rate(s, raw_age)
+		var reach_rate := torch_reach_rate(ta) * held_rate(fx, s)
 		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * reach_rate)).limit_length(h.L * 1.2)
 	# issue 1077 (prototype): the strained hull's wreck stays grouped where it broke
 	var story: bool = fx.death_story and s.death_big and not organic

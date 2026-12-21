@@ -356,11 +356,10 @@ static func meridian_footprint(src, extent: float, floor_px: float, beat := 1.0,
 
 # One seam's blast card, sized and lit the same way for every faction (issue 4135): what it draws is the caller's asset,
 # card mode and tint. `fp` is seam_footprint's size in world units, its pixel floor and its hull cap.
-static func _seam_card_motion(src, anchor: Node3D) -> Vector3:
+# An unanchored card carries half the drift the hull broke with (issue 4256: the held drift on a late cut).
+static func _seam_card_motion(fx, src, anchor: Node3D) -> Vector3:
 	if is_instance_valid(src) and not is_instance_valid(anchor):
-		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
-		if dv is Vector3:
-			return dv * 0.5
+		return load("res://fx/fx_death.gd").held_velocity(fx, src) * 0.5
 	return Vector3.ZERO
 
 
@@ -394,7 +393,7 @@ static func emit_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, tier: St
 	var slot := maxi(seam_index, 0)
 	var mi := _spawn_card(fx, src, asset, p, at, minf(duration, 0.68), fp.x, fp.y,
 		"fx_death_%s_seam_%d" % [str(spec(asset).get("faction", "ship")), slot], calm, 0.95 if calm else 3.8, frame,
-		_seam_card_motion(src, anchor), anchor, "core", role, false, n, slot, fp.z)
+		_seam_card_motion(fx, src, anchor), anchor, "core", role, false, n, slot, fp.z)
 	return _dress_seam_card(mi, src, tier, beat, at, fp, floor_px, cooling, mode, tint)
 
 
@@ -406,7 +405,7 @@ static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, 
 	var slot := maxi(seam_index, 0)
 	var mi := _spawn_card(fx, src, "death_sunward_core", p, at, minf(duration, 0.68), fp.x, fp.y,
 		"fx_death_sunward_seam_%d" % slot, calm, 0.95 if calm else 3.8, frame,
-		_seam_card_motion(src, anchor), anchor, "core", role, false, n, slot, fp.z)
+		_seam_card_motion(fx, src, anchor), anchor, "core", role, false, n, slot, fp.z)
 	return _dress_seam_card(mi, src, tier, beat, at, fp, floor_px, cooling, float(load("res://fx/layers/core.gd").FLAME),
 		load("res://fx/faction_look.gd").core("sunward"))
 
@@ -419,11 +418,7 @@ static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, 
 	var fp := meridian_footprint(src, extent, floor_px, beat, low)
 	var size := fp.x
 	var cap := fp.z
-	var vel := Vector3.ZERO
-	if is_instance_valid(src) and not is_instance_valid(anchor):
-		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
-		if dv is Vector3:
-			vel = dv * 0.5
+	var vel := _seam_card_motion(fx, src, anchor)
 	var effective_soft := soft or bool(fx.reduce_flashing)
 	var active_pow := (0.95 if effective_soft else maxf(power, 3.8))
 	var mi := _spawn_card(fx, src, "death_meridian_arc_blast", p, at, minf(duration, 0.68), size,
