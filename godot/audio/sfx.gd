@@ -1054,6 +1054,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		if pos is Vector3:
 			var p3 := AudioStreamPlayer3D.new()
 			p3.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+			p3.attenuation_filter_db = 0.0
 			p3.panning_strength = 0.72
 			p3.position = pos
 			p3.stream = st
