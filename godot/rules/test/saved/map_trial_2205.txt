@@ -218,3 +218,9 @@ boss2_rout: 21 / 2 / 0
 boss2_ambush: 16 / 0 / 0
 boss3_rout: 24 / 1 / 0
 boss3_ambush: 24 / 0 / 0
+
+Issue 4267 round 4: match layouts to the route landmark
+
+All 336 inputs and all fleet compositions are unchanged from round 3.
+Filtering the eligible layouts changed 65 placements, including 48 arena
+changes. The changed stops were 43 planet edges and 22 stations.

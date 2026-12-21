@@ -45,13 +45,19 @@ static func _stream(seed: int, channel: int):
 
 
 static func choose(R, enc: String, cfg: Dictionary) -> Dictionary:
+	# R366 keeps both lessons on the open strip, including a split ambush.
+	if R.jt(cfg.get("edgeFeature")):
+		return {"id": "02", "family": "open", "arena": "strip", "axis": "line"}
 	var history: Array = R.RUN.get("mapHistory", [])
+	var place = cfg.get("map")
 	var pool := []
 	for id in R.TB.MAP_ARCHETYPES:
 		var a = R.TB.MAP_ARCHETYPES[id]
 		if not a.encounters.has(enc): continue
 		if id == "12" and (R.RUN.sector < 2 or R.jt(cfg.get("noStar"))): continue
 		for arena in a.arenas:
+			if place == "planet" and (arena == "round" or id == "11"): continue
+			if place == "station" and id in ["11", "12"]: continue
 			if cfg.get("kind") == "boss" and arena == "strip": continue
 			if enc == "break" and arena == "round": continue
 			var axis = a.axis
@@ -67,8 +73,6 @@ static func choose(R, enc: String, cfg: Dictionary) -> Dictionary:
 	# Explicit scenario arenas and scripted teaching fields keep their shape.
 	var fixed = pool.filter(func(a): return a.arena == cfg.get("arena"))
 	if not fixed.is_empty(): pool = fixed
-	if R.jt(cfg.get("edgeFeature")) and enc != "ambush":
-		return {"id": "02", "family": "open", "arena": "strip", "axis": "line"}
 	if cfg.get("map") == "planet" and cfg.get("shape") == "dense":
 		var limb = pool.filter(func(a): return a.arena == "square" and a.id != "05")
 		if not limb.is_empty(): pool = limb
@@ -122,6 +126,12 @@ static func _objective(R, m: Dictionary) -> void:
 		if m.id == "04": site = _offset(7, 13 if m.my > 0 else 8)
 		m.station = _hex(site)
 		m.stationR = 2
+	elif m.attempt == FALLBACK and m.map == "station":
+		# On the last draw reserve the outer corner before forming either
+		# fleet. A full line of carriers can otherwise fill every station site.
+		var bounds = R.boardBounds()
+		m.station = _hex(_offset(bounds.c0 + 2, bounds.r0 + 2))
+		m.stationR = 2
 	if m.enc == "break": m.exitC = R.boardBounds().c1 - 1
 	if m.enc == "intercept": m.exitR = R.boardBounds().r1
 
@@ -135,7 +145,7 @@ static func prepare(R, cfg: Dictionary, enc: String, seed: int, attempt: int) ->
 	var combat = R.rng
 	R.rng = _stream(seed, 1 + attempt * 3)
 	var m := choose(R, enc, cfg)
-	if attempt == FALLBACK:
+	if attempt == FALLBACK and not R.jt(cfg.get("edgeFeature")):
 		# Rectangular, opposing pads, with all optional cuts removed.
 		var id = {"hold": "01", "hunt": "06", "ambush": "08"}.get(enc, "02")
 		m = {"id": id, "family": R.TB.MAP_ARCHETYPES[id].family, "arena": "square" if enc == "ambush" else "strip", "axis": "line"}
@@ -230,7 +240,9 @@ static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ:
 			var bow = p + STEPS[dir] if R._fp2(u) else p
 			if relay and mini(_cloud_distance(p - target), _cloud_distance(bow - target)) < 5: continue
 			if m.enc == "break" and u.side == "player" and absi(p.y - 11) > 2: continue
-			if m.enc == "defend" and mini(_cloud_distance(p - _cell(m.station)), _cloud_distance(bow - _cell(m.station))) < 5: continue
+			if m.has("station"):
+				var gap := 5 if m.enc == "defend" else 7
+				if mini(_cloud_distance(p - _cell(m.station)), _cloud_distance(bow - _cell(m.station))) < gap: continue
 			if m.id == "12" and mini(_cloud_distance(p - CENTER), _cloud_distance(bow - CENTER)) < 7: continue
 			if m.enc == "intercept" and R.jt(u.get("transport")):
 				if absi(p.x + floori(p.y / 2.0) - m.convoy) > 2 or p.y > R.ARENA.mT + 2: continue
@@ -278,7 +290,7 @@ static func _ends(R, m: Dictionary) -> Array:
 
 static func _skill_pad(m: Dictionary, p: Vector2i, origin: Vector2i, taken: Dictionary) -> bool:
 	if _cloud_distance(p - origin) > 3: return false
-	if m.enc == "defend" and _cloud_distance(p - _cell(m.station)) < 6: return false
+	if m.has("station") and _cloud_distance(p - _cell(m.station)) < (6 if m.enc == "defend" else 8): return false
 	if m.enc == "hold" and _cloud_distance(p - _cell(m.relay)) < 6: return false
 	if m.id == "12" and _cloud_distance(p - CENTER) < 8: return false
 	for q in taken:
@@ -358,7 +370,7 @@ static func _reserve(R, m: Dictionary) -> Dictionary:
 	if R.B.has("skillTarget"):
 		for h in R.B.get("skillDeployZone", []):
 			for d in _disk(5): reserved[_cell(h) + d] = true
-	if m.enc == "defend":
+	if m.has("station"):
 		for d in _disk(3): reserved[_cell(m.station) + d] = true
 	if m.enc == "hold":
 		for d in _disk(2): reserved[_cell(m.relay) + d] = true
@@ -449,7 +461,10 @@ static func _island(R, m: Dictionary, reserved: Dictionary, site: Vector2i, kind
 
 static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 	var T = R.B.terrain
-	if R.jt(R.B.cfg.get("edgeFeature")):
+	var lesson = R.jt(R.B.cfg.get("edgeFeature"))
+	var promised = R.B.cfg.get("map") in ["planet", "station"]
+	if m.attempt == FALLBACK and not promised: return
+	if lesson and not promised:
 		if m.enc != "defend":
 			for c in range(14, 17):
 				var p := _offset(c, 4)
@@ -459,7 +474,10 @@ static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 	var sites := _landmarks(m)
 	if m.shape == "compact": sites = [_offset(15, 6), _offset(15, 15)]
 	if m.map == "station" and not m.has("station") and m.id not in ["11", "12"]:
-		for site in [_offset(15, 5), _offset(15, 16), _offset(21, 6), _offset(9, 6)] + sites + [_offset(8, 7), _offset(21, 15)]:
+		# Heavy deployments may cover the usual sites. Try each corner before
+		# rejecting the layout, including on the open fallback.
+		var corners := [_offset(3, 5), _offset(26, 5), _offset(3, 16), _offset(26, 16)]
+		for site in [_offset(15, 5), _offset(15, 16), _offset(21, 6), _offset(9, 6)] + sites + [_offset(8, 7), _offset(21, 15)] + corners:
 			if _island(R, m, reserved, site, "station", 7): break
 	if m.map == "planet" and m.arena != "round" and m.id != "11":
 		var top = m.my > 0
@@ -471,6 +489,7 @@ static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 			if JSM.hypot([p.x - origin.x, p.z - origin.z]) <= R.planetEdge(8) + R.HEX_S * 0.45 and not reserved.has(_cell(h)):
 				T[R.hkey(h.q, h.r)] = "planet"
 				reserved[_cell(h)] = true
+	if lesson or m.attempt == FALLBACK: return
 	var kinds = ["hulk", "moon", "asteroid", "comet", "rock"]
 	var preferred = {"graveyard": "hulk", "planet": "moon", "belt": "rock", "storm": "comet"}
 	for i in sites.size():
@@ -670,6 +689,8 @@ static func separated(R) -> bool:
 
 static func validate(R) -> bool:
 	var m = R.B.map
+	if R.B.cfg.get("map") == "station" and not m.has("station"): return false
+	if R.B.cfg.get("map") == "planet" and m.enc != "defend" and not m.has("planet"): return false
 	if R.B.spawnCleared != 0 or not separated(R) or not _valid_landmarks(R): return false
 	var ring := _disk(2)
 	var occ = R.occMap()
@@ -718,12 +739,12 @@ static func finish(R) -> bool:
 	R.rng = _stream(R.B.seed, 3 + m.attempt * 3)
 	m.holes = []
 	R.B.spawnCleared = 0
-	if m.enc == "defend": _station(R, m)
+	if m.has("station"): _station(R, m)
 	if m.id == "12":
 		m.deadstar = _hex(CENTER)
 		R.B.well = m.deadstar
 		_hole(R, m, "deadstar", _disk(2).map(func(d): return CENTER + d))
-	if m.attempt < FALLBACK: _dress(R, m, pads)
+	_dress(R, m, pads)
 	var valid := _clouds(R, m, pads) and validate(R)
 	R.rng = combat
 	if not valid: return false

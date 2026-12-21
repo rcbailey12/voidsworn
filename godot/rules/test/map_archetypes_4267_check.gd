@@ -58,6 +58,12 @@ func exercise_controller(r: Rules, f: Dictionary) -> void:
 
 func check_opening(r: Rules, label: String) -> void:
 	var m = r.B.map
+	if r.B.cfg.get("edgeFeature") == true:
+		check(r.B.arena == "strip", label + " teaching strip")
+	if r.B.cfg.get("map") == "planet" and m.enc != "defend":
+		check(m.has("planet") and m.arena != "round" and m.id != "11", label + " planet edge")
+	if r.B.cfg.get("map") == "station":
+		check(m.has("station") and r.B.terrain.values().count("station") == 19, label + " station footprint")
 	var gap := 99
 	for a in r.caps("player"):
 		for b in r.caps("enemy"):
@@ -106,9 +112,50 @@ func exercise_retries(r: Rules, fixtures: Array) -> void:
 		if i % 6 != 0: continue
 		r.RUN = f.run.duplicate(true)
 		r.RUN.map = {"cond": "ion"}
+		cfg.map = "station" if i % 12 == 0 or cfg.obj == "defend" else "planet"
 		r._start_on_layout(cfg, false, cfg.seed, MapGen.FALLBACK)
 		check(r.B != null and MapGen.validate(r), label + " fallback")
 		if r.B != null: check_opening(r, label + " fallback")
+
+
+func exercise_campaign(api) -> void:
+	var c := preload("res://campaign/campaign.gd").new()
+	check(c.load_tables() == "", "campaign tables")
+	c.battle_mode = "external"
+	c.battle_setup = func(run, cfg):
+		api.new_battle(run, cfg)
+		return api.R.B
+	var stops := {"planet": 0, "station": 0}
+	for sd in range(1, 43):
+		c.META = c.defaultMeta()
+		c.rng.rnd_seed(sd)
+		c.set_teaching_tips(false)
+		c.newRun("vex", "sunward", {}, false)
+		var first_sector = c.RUN.map
+		for sector in [1, 2, 3]:
+			c.RUN.sector = sector
+			if sector > 1: c.RUN.map = c.genSector(sector)
+			for col in c.RUN.map.cols:
+				for n in col:
+					if n.type not in ["battle", "elite", "boss"] or not stops.has(n.get("map")): continue
+					c.battleScreen({"kind": n.type, "node": n.id, "col": n.col, "fac": c.nodeFaction(n)})
+					var label := "campaign %d sector %d %s %s" % [sd, sector, n.id, n.map]
+					check(c.B != null and c.B.map.has(n.map), label)
+					if c.B == null: continue
+					stops[n.map] += 1
+					check_opening(api.R, label)
+		# Run the real Battle 2 override for both types of named landmark.
+		c.RUN.sector = 1
+		c.RUN.map = first_sector
+		c.RUN.teachingGate = true
+		c.teachingBattle({"node": "0-0", "kind": "battle"})
+		var lesson = c.teachingBattle({"node": "1-0", "col": 1, "kind": "battle", "seed": sd,
+			"obj": "ambush", "map": "planet" if sd % 2 == 0 else "station"})
+		c.start_battle(lesson)
+		check(lesson.get("teachingBattle") == 2 and c.B != null and c.B.arena == "strip", "Battle 2 ambush %d" % sd)
+		if c.B != null: check_opening(api.R, "lesson %d" % sd)
+	check(stops.planet > 0 and stops.station > 0, "campaign landmark coverage")
+	print("4267 campaign stops: ", stops)
 
 
 func exercise_skills(api) -> void:
@@ -161,6 +208,7 @@ func _init() -> void:
 	var api = preload("res://rules/battle_api.gd").new()
 	check(api.load_rules() == "", "Hunter tables")
 	exercise_skills(api)
+	exercise_campaign(api)
 	exercise_retries(r, fixtures)
 	api.new_battle_scenario("s35")
 	check(api.R.B != null and MapGen.validate(api.R), "Hunter raid sanctuaries")
