@@ -1,0 +1,410 @@
+extends SceneTree
+# Issue 4287 (audit PR 4A). What the Windows package is called, what it leaves out, and what a playtest leaves behind:
+#   1. the EXE carries the game's name, version and icon, and the icon files match the crest art they are drawn from;
+#   2. the unused portrait alternates and dev-only scripts stay out of the package, and nothing in it asks for them;
+#   3. an F9 note keeps a copy of this run's engine log beside it;
+#   4. a session that did not close cleanly is named in the next session's log;
+#   5. the package check asks for every HUD icon, H5 frame, portrait and font the game has.
+# Run: godot --headless --path godot --script res://main/test/export_identity_4287_check.gd
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const GRAPH := preload("res://main/ship_export_graph.gd")
+const REACH := preload("res://tools/ci/test/runtime_imports_check.gd")   # its file walk, comment stripper and packed job roots
+const BAKE := preload("res://main/icon/bake_app_icon.gd")
+const Main := preload("res://main/main.gd")
+const PlaytestNotes := preload("res://ui/playtest_notes.gd")
+const OrdersKit := preload("res://ui/theme/orders_kit.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
+
+const ALTS := "res://portraits/alts"
+const PORTRAIT_INDEX := "res://portraits/index.json"
+# Dev-only scripts. The first three are left out of the package. PC jobs start the other two from inside the .pck
+# (REACH.PACK_JOB_ROOTS), so they stay packed, and still no other packed file may use them.
+const LEFT_OUT := ["res://tools/ci/fx_pictures.gd", "res://tools/ci/vertex_probe.gd", "res://main/icon/bake_app_icon.gd"]
+const PACKED_FOR_JOBS := ["res://tools/ci/check_guard.gd", "res://ui/campaign/shipyard_r6_shots.gd"]
+
+
+# The real Main with nothing launched, so only its start and its close run.
+class TestMain extends Main:
+	func _finish_launch(_prefetch := false) -> void:
+		pass
+
+	func _wait_for_first_draw() -> bool:
+		return false
+
+
+class LogLines extends Logger:
+	var _lock := Mutex.new()
+	var _lines := PackedStringArray()
+
+	func _log_message(message: String, _error: bool) -> void:
+		_lock.lock()
+		_lines.append(message)
+		_lock.unlock()
+
+	func take(part: String) -> PackedStringArray:
+		_lock.lock()
+		var out := PackedStringArray()
+		for line in _lines:
+			if line.contains(part):
+				out.append(line)
+		_lines.clear()
+		_lock.unlock()
+		return out
+
+
+var failures := 0
+var _log := LogLines.new()
+var _work := ""
+
+
+func _init() -> void:
+	GUARD.arm(self, "export_identity_4287_check")
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	print("  ok: " if ok else "FAIL: ", what)
+	if not ok:
+		failures += 1
+
+
+func _run() -> void:
+	if not ProjectSettings.globalize_path("user://").replace("\\", "/").contains("/godot_checks/xdg/"):
+		printerr("FAIL: refusing to write a session mark or notes outside the game check sandbox")
+		quit(1)
+		return
+	_work = ProjectSettings.globalize_path("user://export_identity_4287_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(_work)
+	OS.add_logger(_log)
+	var preset := ConfigFile.new()
+	check(preset.load("res://export_presets.cfg") == OK, "export_presets.cfg loads")
+	_check_identity(preset)
+	_check_excludes(preset)
+	_check_gate_lists()
+	await _check_note_logs()
+	await _check_session_mark()
+	await _check_real_quit()
+
+
+# ---------------------------------------------------------------- 1. the EXE's name, version and icon
+
+func _check_identity(preset: ConfigFile) -> void:
+	var opt := func(key: String) -> Variant: return preset.get_value("preset.0.options", "application/" + key, null)
+	var version := str(ProjectSettings.get_setting("application/config/version"))
+	check(opt.call("modify_resources") == true, "the export writes the EXE's own details")
+	check(opt.call("product_name") == ProjectSettings.get_setting("application/config/name") and str(opt.call("file_description")) != "",
+			"the EXE is named after the game (%s)" % opt.call("product_name"))
+	for key in ["file_version", "product_version"]:
+		check(str(opt.call(key)).begins_with(version + "."), "%s %s is the game's version %s" % [key, opt.call(key), version])
+	check(opt.call("icon") == ProjectSettings.get_setting("application/config/windows_native_icon"), "the EXE and the running window use one icon file")
+	var sizes := _ico_sizes(FileAccess.get_file_as_bytes(str(opt.call("icon"))))
+	check(sizes == BAKE.SIZES, "the .ico holds readable pictures at %s (found %s)" % [str(BAKE.SIZES), str(sizes)])
+	check(_ico_sizes("not an icon at all".to_utf8_buffer()).is_empty(), "a file that is not an icon reads as no pictures")
+	var icon := _png(str(ProjectSettings.get_setting("application/config/icon")))
+	check(icon != null and icon.get_size() == Vector2i(256, 256), "config/icon is a 256 px picture")
+	var splash := _png(str(ProjectSettings.get_setting("application/boot_splash/image")))
+	check(splash != null and splash.get_width() == BAKE.SPLASH, "the boot splash is a %d px picture" % BAKE.SPLASH)
+	check(BAKE.crest_rays().size() == BAKE.RAY_COUNT, "the crest still has the %d rays the mark is drawn from" % BAKE.RAY_COUNT)
+	var off := _difference(icon, BAKE.raster(BAKE.icon_svg(256), 256))
+	check(off < 0.01, "the icon matches the crest art it is baked from (average difference %.4f); else run bake_app_icon.gd again" % off)
+
+
+static func _png(path: String) -> Image:
+	var im := Image.new()
+	return im if im.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK else null
+
+
+# The width of each picture in an .ico whose data is where its table says and is that size.
+static func _ico_sizes(b: PackedByteArray) -> Array:
+	var out := []
+	if b.size() < 6 or b.decode_u16(0) != 0 or b.decode_u16(2) != 1:
+		return out
+	for i in b.decode_u16(4):
+		var row := 6 + 16 * i
+		if row + 16 > b.size():
+			return []
+		var px := b[row] if b[row] > 0 else 256
+		var size := b.decode_u32(row + 8)
+		var at := b.decode_u32(row + 12)
+		if size < 40 or at + size > b.size():
+			return []
+		if px == 256:
+			var im := Image.new()
+			if im.load_png_from_buffer(b.slice(at, at + size)) != OK or im.get_width() != px:
+				return []
+		elif b.decode_u32(at) != 40 or b.decode_s32(at + 4) != px or b.decode_s32(at + 8) != px * 2 or b.decode_u16(at + 14) != 32:
+			return []
+		out.append(px)
+	return out
+
+
+static func _difference(a: Image, b: Image) -> float:
+	if a == null or b == null or a.get_size() != b.get_size():
+		return 1.0
+	a.convert(Image.FORMAT_RGBA8)
+	b.convert(Image.FORMAT_RGBA8)
+	var x := a.get_data()
+	var y := b.get_data()
+	var sum := 0
+	for i in x.size():
+		sum += absi(x[i] - y[i])
+	return float(sum) / float(x.size()) / 255.0
+
+
+# ---------------------------------------------------------------- 2. what the package leaves out
+
+func _check_excludes(preset: ConfigFile) -> void:
+	var patterns := str(preset.get_value("preset.0", "exclude_filter", "")).split(",", false)
+	var alts := []
+	for f in DirAccess.get_files_at(ALTS):
+		if not f.ends_with(".import"):
+			alts.append(ALTS.path_join(f))
+	var packed_alts := alts.filter(func(p: String) -> bool: return not GRAPH.excluded(p, patterns))
+	check(alts.size() > 0 and packed_alts.is_empty(), "all %d portrait alternates stay out of the package %s" % [alts.size(), str(packed_alts)])
+	for p in LEFT_OUT:
+		check(FileAccess.file_exists(p) and GRAPH.excluded(p, patterns), "%s stays out of the package" % p.get_file())
+	for p in PACKED_FOR_JOBS:
+		check(REACH.PACK_JOB_ROOTS.has(p) and not GRAPH.excluded(p, patterns), "%s stays packed: a PC job starts it from the .pck" % p.get_file())
+	var files := {}
+	REACH._walk_repo_files("res://", files)
+	var found := _wrong_references(files, patterns)
+	check(found.is_empty(), "no packed file uses a portrait alternate or a dev-only script %s" % str(found))
+	var index: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PORTRAIT_INDEX))
+	var picks := _alts_in_use(index)
+	check(picks.is_empty(), "no portrait in use is an alternate (move a new pick to portraits/painted/ first) %s" % str(picks))
+	# the same two scans on planted mistakes
+	var planted := index.duplicate(true)
+	planted["painted"]["aelith"]["pick"] = "alts/aelith_r7.webp"
+	check(_alts_in_use(planted) == ["painted/aelith/pick"], "a pick pointed at an alternate is caught")
+	var host := "res://main/main.gd"
+	for line in ['var t := load("res://portraits/alts/kora_r7.webp")', 'const G := preload("res://tools/ci/check_guard.gd")',
+			'var p := "res://tools/ci/" + "fx_pictures.gd"', 'load("res://tools/ci/vertex_probe.gd")', 'load("res://ui/campaign/shipyard_r6_shots.gd")']:
+		check(_wrong_references({host: true}, patterns, {host: "extends Node\n" + line + "\n"}).size() == 1, "caught in a packed script: " + line)
+	check(_wrong_references({host: true}, patterns, {host: "extends Node   # see check_guard.gd and portraits/alts/\n"}).is_empty(), "a comment that names one is fine")
+
+
+# "file uses name" for each packed text file that names an alternate or a dev-only script. planted: path -> text to read instead.
+static func _wrong_references(files: Dictionary, patterns: PackedStringArray, planted := {}) -> Array:
+	var names := ["portraits/alts", "\"alts/"]
+	for p: String in LEFT_OUT + PACKED_FOR_JOBS:
+		names.append(p.get_file())
+	var out := []
+	for path: String in files:
+		# the portrait index lists its alternates by name, which _alts_in_use reads properly
+		if not path.get_extension() in ["gd", "tscn", "tres", "json", "gdshader"] or path == PORTRAIT_INDEX or GRAPH.excluded(path, patterns):
+			continue
+		var text: String = planted[path] if planted.has(path) else FileAccess.get_file_as_string(path)
+		var stripped := false
+		for name: String in names:
+			if path.get_file() == name or not text.contains(name):
+				continue
+			if path.ends_with(".gd") and not stripped:
+				text = REACH._strip_gd_comments(text)
+				stripped = true
+			if text.contains(name):
+				out.append("%s uses %s" % [path, name])
+	return out
+
+
+# Every place in the portrait index, other than the lists of alternates, that names a file in alts/.
+static func _alts_in_use(node: Variant, at := "") -> Array:
+	var out := []
+	if node is Dictionary:
+		for key in node:
+			if not key in ["alts", "source", "note"]:
+				out += _alts_in_use(node[key], at + "/" + str(key))
+	elif node is Array:
+		for i in node.size():
+			out += _alts_in_use(node[i], "%s/%d" % [at, i])
+	elif node is String and node.contains("alts/"):
+		out.append(at.trim_prefix("/"))
+	return out
+
+
+# ---------------------------------------------------------------- 5. the package check's lists
+
+func _check_gate_lists() -> void:
+	check(_names(H5.ICON_DIR, "svg") == Main.HUD_ICONS, "the package check asks for every HUD icon on disk")
+	check(_names(H5.THEME_DIR, "svg") == Main.H5_FRAMES, "the package check asks for every H5 frame on disk")
+	var fonts := Main.font_files()
+	for dir: String in OrdersKit.FONT_DIRS:
+		for name in _names(dir, "ttf"):
+			check(fonts.has(dir + name + ".ttf"), "the package check asks for the font %s" % name)
+	var bad := []
+	Main._check_hud(["brace", "no_such_icon"], ["deck_frame", "no_such_frame"], ["NO_SHIP"], bad)
+	check(bad.size() == 4 and str(bad).contains("no_such_icon") and str(bad).contains("no_such_frame") and str(bad).contains("ships_top/NO_SHIP"),
+			"a lost icon, frame and ship picture each fail the package check %s" % str(bad))
+	bad = []
+	Main._check_portraits({"painted": {"a": {"pick": "painted/lost.webp"}}, "nemesis": {}}, {"b": {"file": "crests/lost.svg"}}, {"kinds": {"lost": {}}}, bad)
+	check(bad.size() == 4 and str(bad).contains("painted/lost.webp") and str(bad).contains("crests/lost.svg") and str(bad).contains("scar_lost.png")
+			and str(bad).contains("no nemesis portraits listed"), "a lost painting, crest and scar, and an empty Hunter list, each fail the package check %s" % str(bad))
+
+
+static func _names(dir: String, ext: String) -> Array:
+	var out := []
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension() == ext:
+			out.append(f.get_basename())
+	out.sort()
+	return out
+
+
+# ---------------------------------------------------------------- 3. the engine log beside the notes
+
+func _check_note_logs() -> void:
+	check(ProjectSettings.get_setting_with_override("debug/file_logging/max_log_files") == 50, "Godot keeps the last 50 engine logs")
+	var had := OS.get_environment("PLAYTEST_NOTES_DIR")
+	var notes_root := _work.path_join("notes")
+	OS.set_environment("PLAYTEST_NOTES_DIR", notes_root)
+	var source := _work.path_join("engine.log")
+	var live := FileAccess.open(source, FileAccess.WRITE)   # held open all through, as the engine holds its own log
+	_say(live, "line one")
+	var notes := PlaytestNotes.new()
+	notes.engine_log_override = source
+	notes.capture_image_override = func() -> Image: return Image.create_empty(64, 36, false, Image.FORMAT_RGBA8)
+	root.add_child(notes)
+	await process_frame
+	notes.open_note()
+	notes.cancel_note()
+	check(not DirAccess.dir_exists_absolute(notes_root), "opening and cancelling the note box leaves no folder behind")
+
+	notes.open_note()
+	var saved: Dictionary = notes.save_note()
+	var copy: String = notes.get_session_dir().path_join("godot.log")
+	check(saved.get("ok") == true and FileAccess.get_file_as_string(copy) == "line one\n", "saving a note copies the running engine log into its session folder")
+	var json = JSON.parse_string(FileAccess.get_file_as_string(notes.get_session_dir().path_join("note_001.json")))
+	check(json is Dictionary and json.get("engine_log") == "godot.log", "the note's data names the log")
+	check(FileAccess.get_file_as_string(notes.get_session_dir().path_join("notes.md")).contains("[godot.log](godot.log)"), "notes.md links the log")
+
+	_say(live, "line two")
+	notes.open_note()
+	check(FileAccess.get_file_as_string(copy) == "line one\nline two\n", "opening the box again brings the copy up to date")
+	_say(live, "line three")
+	notes.save_note()
+	check(FileAccess.get_file_as_string(copy).ends_with("line three\n"), "the next save does too")
+
+	notes.engine_log_override = _work.path_join("no_such.log")
+	notes.open_note()
+	saved = notes.save_note()
+	check(saved.get("ok") == true and saved["record"]["engine_log"] == "", "a run with no engine log still saves its note")
+	notes.engine_log_override = source
+	DirAccess.remove_absolute(copy)
+	DirAccess.make_dir_absolute(copy)   # something else has the name
+	notes.open_note()
+	saved = notes.save_note()
+	check(saved.get("ok") == true and saved["record"]["engine_log"] == "" and notes.get_note_count() == 4, "a log that cannot be copied still saves its note")
+	DirAccess.remove_absolute(copy)
+
+	_say(live, "last line")
+	var session: String = notes.get_session_dir()
+	notes.free()
+	check(FileAccess.get_file_as_string(copy).ends_with("last line\n"), "closing the game brings the copy up to the end of the run")
+	check(not FileAccess.file_exists(copy + ".tmp") and DirAccess.get_directories_at(notes_root).size() == 1 and session.begins_with(notes_root.replace("\\", "/")),
+			"one session folder, and no half-written copy left in it")
+	live.close()
+	OS.set_environment("PLAYTEST_NOTES_DIR", had)
+
+
+static func _say(f: FileAccess, line: String) -> void:
+	f.store_string(line + "\n")
+	f.flush()
+
+
+# ---------------------------------------------------------------- 4. the open session's mark
+
+const NOTICE := "PREVIOUS SESSION DID NOT CLOSE CLEANLY"
+
+
+func _start(flags := {}) -> TestMain:
+	var main := TestMain.new()
+	main.args = flags.duplicate()
+	root.add_child(main)
+	return main
+
+
+static func _mark() -> String:
+	return FileAccess.get_file_as_string(Main.SESSION_OPEN_PATH) if FileAccess.file_exists(Main.SESSION_OPEN_PATH) else ""
+
+
+static func _leave_mark(text: String) -> void:
+	var f := FileAccess.open(Main.SESSION_OPEN_PATH, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _check_session_mark() -> void:
+	if _mark() != "":
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SESSION_OPEN_PATH))
+	_log.take(NOTICE)
+	var main := _start()
+	var mine = JSON.parse_string(_mark())
+	check(mine is Dictionary and int(mine["pid"]) == OS.get_process_id() and str(mine["started"]).length() >= 19, "an open session leaves its mark (%s)" % _mark())
+	check(_log.take(NOTICE).is_empty(), "a first start reports no crash")
+	main.free()
+	check(_mark() == "", "a clean close takes the mark away")
+	main = _start()
+	check(_log.take(NOTICE).is_empty(), "the start after a clean close reports no crash")
+	main.free()
+
+	# a session that never closed: its mark is still there, and Godot has put its log aside under its start time
+	var logs := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")).get_base_dir()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(logs))
+	var old := ["godot2098-01-02T03.04.05.log", "godot2099-01-02T03.04.05.log"]
+	for f in old:
+		FileAccess.open(logs.path_join(f), FileAccess.WRITE).close()
+	_leave_mark(JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"}))
+	main = _start()
+	var said := _log.take(NOTICE)
+	check(said.size() == 1 and said[0].contains("2026-12-20T21:15:00") and said[0].contains("4242") and said[0].contains(old[1]),
+			"a session that did not close is reported once, with its start, its process and the newest earlier log")   # never print the notice here: _log would count it
+	check(int(JSON.parse_string(_mark())["pid"]) == OS.get_process_id(), "the new session's mark replaces it")
+	main.free()
+	check(_mark() == "", "and is taken away at its own close")
+	for f in old:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(logs.path_join(f)))
+
+	for damaged in ["", "{\"pid\":", "[1, 2]"]:
+		_leave_mark(damaged)
+		main = _start()
+		said = _log.take(NOTICE)
+		check(said.size() == 1 and said[0].contains("at an unknown time"), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
+		main.free()
+
+	main = _start()
+	var other := JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"})
+	_leave_mark(other)
+	main.free()
+	check(_mark() == other, "closing one copy of the game leaves another copy's mark alone")
+	for flag in ["bot-runs", "check-export", "player-path"]:
+		main = _start({flag: "1"})
+		check(_mark() == other and _log.take(NOTICE).is_empty(), "--%s neither reads nor writes the mark" % flag)
+		main.free()
+		check(_mark() == other, "--%s leaves it at its close" % flag)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SESSION_OPEN_PATH))
+	await process_frame
+
+
+# The game's own way out: the mark stands until the scenes are gone, so a crash on the way out is still reported.
+func _check_real_quit() -> void:
+	var main := _start()
+	await process_frame
+	root.tree_exiting.connect(_at_exit)
+	main.quit_clean(0)
+	check(_mark() != "", "the mark stands while the game is still closing")
+
+
+func _at_exit() -> void:
+	check(_mark() == "", "the game's own quit has taken the mark away by the time the process ends")
+	OS.remove_logger(_log)
+	_remove(_work)
+	print("EXPORT_IDENTITY_4287 failures=%d" % failures)
+	quit(1 if failures else 0)
+
+
+static func _remove(dir: String) -> void:
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		_remove(dir.path_join(d))
+	DirAccess.remove_absolute(dir)

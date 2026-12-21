@@ -27,6 +27,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const FxAtlasStock := preload("res://fx/fx_atlas_stock.gd")   # issue 1542: title-screen common FX atlas prefetch
 const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy F9 playtest note box (not preloaded before title paint)
+const SESSION_OPEN_PATH := "user://session_open.json"   # issue 4287: there while the game is open (see _open_session)
 
 signal battle_done(result: Dictionary)
 
@@ -226,6 +227,54 @@ func _exit_tree() -> void:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
 	_drain_retired_prefetches_blocking(2000)
+	_close_session()
+
+
+# Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
+# start means the last session crashed or was ended from outside, or another copy of the game is open: the log says so
+# and names the log to read. Runs that are not a player's session leave it alone, so they neither hide a crash nor
+# fake one, and the player-path recorder also needs its profile empty (player_path.gd prepare_profile).
+var _session_open := false
+
+
+func _open_session() -> void:
+	if args.has("bot-runs") or args.has("check-export") or args.has("player-path"):
+		return
+	if FileAccess.file_exists(SESSION_OPEN_PATH):
+		var last := _read_session()
+		# printerr reaches the log file at once, where a release build keeps print() lines in memory for a while
+		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. Newest earlier log: %s" % [
+			str(last.get("started", "at an unknown time")), int(last.get("pid", 0)), _newest_earlier_log()])
+	_session_open = _replace_settings(JSON.stringify({"pid": OS.get_process_id(), "started": Time.get_datetime_string_from_system()}), SESSION_OPEN_PATH)
+	if not _session_open:
+		push_warning("main: could not write %s, so a crash in this session will not be reported" % SESSION_OPEN_PATH)
+
+
+func _close_session() -> void:
+	if not _session_open:
+		return
+	_session_open = false
+	# a second copy of the game may have put its own mark there meanwhile
+	if int(_read_session().get("pid", 0)) == OS.get_process_id():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SESSION_OPEN_PATH))
+
+
+static func _read_session() -> Dictionary:
+	var j := JSON.new()
+	if FileAccess.file_exists(SESSION_OPEN_PATH) and j.parse(FileAccess.get_file_as_string(SESSION_OPEN_PATH)) == OK and j.data is Dictionary:
+		return j.data
+	return {}
+
+
+# Godot renames the last run's log to godot<date and time>.log as it starts, so the names sort by age.
+static func _newest_earlier_log() -> String:
+	var path := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path"))
+	var newest := ""
+	if DirAccess.dir_exists_absolute(path.get_base_dir()):
+		for f in DirAccess.get_files_at(path.get_base_dir()):
+			if f.get_extension() == "log" and f != path.get_file() and f > newest:
+				newest = f
+	return ProjectSettings.globalize_path(path.get_base_dir().path_join(newest)) if newest != "" else "none kept"
 
 
 # bot runs: count every engine and script error per run (Godot 4.5+ Logger), since a script error never reaches the run's
@@ -267,6 +316,7 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)   # issue 1434: the close's frame log splits the draw
 	RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
 	_args()
+	_open_session()
 	if args.has("quit-after"):
 		# a hard stop for test jobs, even on the first paint (real time, whatever the clock speed)
 		var lim := float(args["quit-after"])
@@ -544,9 +594,82 @@ static func _check_audio(dir: String, bad: Array) -> void:
 					bad.append("unknown clip set in cue: " + id)
 
 
+# Issue 4287: the battle HUD's drawn icons and frames. A package cannot be asked what it lost, so they are named here;
+# export_identity_4287_check.gd fails when a file in either folder is missing from its list.
+const HUD_ICONS := ["arc_aft", "arc_fore", "arc_port", "arc_stbd", "arc_turret", "brace", "close", "deck_collapse", "deck_expand",
+	"hull_mark", "pin", "shield_mark", "stat_armor", "stat_evasion", "surge", "turn_left", "turn_right", "undo", "warn"]
+const H5_FRAMES := ["badge_los", "breach_hatch", "btn_ember", "btn_ember_hover", "btn_ember_pressed", "btn_raised", "btn_raised_active",
+	"btn_raised_disabled", "btn_raised_hover", "btn_raised_pressed", "card_frame", "chip_stat", "deck_frame", "fleet_slot",
+	"fleet_slot_active", "odds_seg_ember", "odds_seg_empty", "odds_seg_lit", "pip_move_crippled", "pip_move_empty", "pip_move_lit",
+	"reticle_called", "section_plate", "section_tile", "shield_bar_fill", "shield_bar_track", "target_brackets",
+	"target_brackets_fire", "well_recessed"]
+
+
+static func _require_picture(tex: Texture2D, what: String, bad: Array) -> void:
+	if tex == null or tex.get_width() < 2 or tex.get_height() < 2:
+		bad.append("missing or empty picture: " + what)
+
+
+# Through the game's own loaders, so this holds however the files are packed (imported, or kept as they are).
+static func _check_hud(icons: Array, frames: Array, ships: Array, bad: Array) -> void:
+	var h5 = load("res://ui/theme/h5_theme.gd")
+	var glyphs = load("res://ui/battle/icons/keel_icons.gd")
+	if h5 == null or glyphs == null:
+		bad.append("missing battle HUD theme or icon script")
+		return
+	for name in icons:
+		_require_picture(h5.icon_tex(name), h5.ICON_DIR + name, bad)
+	for name in frames:
+		_require_picture(h5.theme_tex(name), h5.THEME_DIR + name, bad)
+	for code in ships:
+		_require_picture(glyphs.silhouette(code), glyphs.DIR + "ships/" + code, bad)
+		_require_asset(glyphs.DIR + "ships_top/" + code + ".png", "Texture2D", bad)
+	h5.clear_static()
+	glyphs.clear_static()
+
+
+# Every face the game can show: each admiral's picked painting and crest, each Hunter with his scars, and the frames.
+static func _check_portraits(index: Dictionary, crests: Dictionary, scars: Dictionary, bad: Array) -> void:
+	var portraits = load("res://portraits/portraits.gd")
+	if portraits == null:
+		bad.append("missing portraits script")
+		return
+	var files := {}
+	for group in ["painted", "nemesis"]:
+		var rows = index.get(group)
+		if not rows is Dictionary or rows.is_empty():
+			bad.append("no %s portraits listed" % group)
+			continue
+		for id in rows:
+			files[str(rows[id].get("pick", ""))] = true
+			for file in rows[id].get("baked", {}).values():
+				files[str(file)] = true
+			for patch in rows[id].get("patch", {}).values():
+				files[str(patch.get("file", ""))] = true
+	for id in crests:
+		files[str(crests[id].get("file", ""))] = true
+	for kind in scars.get("kinds", {}):
+		files["nemesis/scars/scar_%s.png" % kind] = true
+	for fac in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
+		files["crests/faction_%s.svg" % FactionIds.stem(fac)] = true
+		files["nemesis/frame_%s.png" % FactionIds.stem(fac)] = true
+	for file in files:
+		_require_picture(portraits._tex("res://portraits/" + file), "res://portraits/" + file, bad)
+	portraits.clear_static()
+
+
+static func font_files() -> Array:
+	return OrdersKit.FONT_FACES.values() + ["res://ui/theme/fonts/Barlow-Medium.ttf"]   # Barlow's second weight has no Credits row
+
+
 static func check_runtime_assets() -> Array:
 	var bad := []
 	_check_weapons("res://fx/atlases/weapons", bad)
+	_check_hud(HUD_ICONS, H5_FRAMES, _catalog("res://assets/ships/manifest.json", bad).get("ships", {}).keys(), bad)
+	_check_portraits(_catalog("res://portraits/index.json", bad), _catalog("res://portraits/crests/index.json", bad),
+			_catalog("res://portraits/nemesis/scars/scars.json", bad), bad)
+	for path in font_files():
+		_require_asset(path, "Font", bad)
 	var podium = load("res://ui/campaign/flagship_podium.gd")
 	var world = load("res://world/world_living.gd")
 	if podium == null or world == null:
