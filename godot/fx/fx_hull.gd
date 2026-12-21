@@ -758,7 +758,8 @@ float fx_gcraze = 0.0;       // issue 4048: the Glasswright craze web round a br
 		# wins a tie and nothing else moves.
 		soot += "DEPTH = FRAGCOORD.z * (fx_back_face ? %s : 1.0);\n" % BACK_FACE_DEPTH
 	if not fixed_wreck:
-		soot += """for (int i = 0; i < 64; i++) {
+		soot += """vec3 fx_hn = fx_hull_n * inversesqrt(max(dot(fx_hull_n, fx_hull_n), 1e-12));
+for (int i = 0; i < 64; i++) {
 	if (i >= fx_mouth_count) { break; }
 	vec3 d = fx_hull_p - fx_mouths[i].xyz;
 	float R = max(fx_mouths[i].w, 0.0001);
@@ -800,7 +801,7 @@ float fx_gcraze = 0.0;       // issue 4048: the Glasswright craze web round a br
 	// polished bare-iron roughness (0.16) and mirrored the sky. The matte buckle term now covers every face round the
 	// hole; the cut and the soot keep the facing test.
 	fx_buckle = max(fx_buckle, 1.0 - smoothstep(R * 0.9, R * 1.6, max(edge, 0.0)));
-	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(fx_hn, fx_axes[i].xyz)) < 0.25))) { continue; }
 	// Issue 3019 run 9 (Neon look r8: B21_11's pale pod bulge at 7:30): where the skin falls well below the hit plane and
 	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
 	// opened a hole onto the pale surface behind. That skin stays; the bowl's edge is the hull there. Only the outer skin
@@ -813,9 +814,10 @@ float fx_gcraze = 0.0;       // issue 4048: the Glasswright craze web round a br
 	// Run 11b (Artoo on PR 3045): the cut is decided in hull space only (no view term), so skin never pops in and out as the
 	// camera turns: the kept skin must curve off the wound's plane (its normal between the plane and the axis, mostly
 	// outward along the plane), not stand as a wall facing back across it.
-	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
+	float fx_ax = dot(fx_hn, fx_axes[i].xyz);
+	vec3 fx_pd_n = plane_d * inversesqrt(max(dot(plane_d, plane_d), 1e-12));
 	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
-			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
+			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(fx_hn, fx_pd_n) > 0.75
 			&& edge > -R * 0.12 && edge < -R * 0.035;
 	// Run 12 (Neon look r11: dark stripes on the intact back above B16_23 wound 3): only skin the cut would otherwise take
 	// is kept; healthy skin outside the outline never gets the kept lip's dark matte.
@@ -827,7 +829,7 @@ float fx_gcraze = 0.0;       // issue 4048: the Glasswright craze web round a br
 		float fx_seam = 0.0;
 		edge = fx_armour(i, x, y, R, fx_px, fx_seam, fx_lean, fx_gone);
 		// A crack splits plating that faces out along the wound, never a wall standing across it.
-		if (fx_gone && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) > 0.35) { discard; }
+		if (fx_gone && abs(dot(fx_hn, fx_axes[i].xyz)) > 0.35) { discard; }
 		fx_crack = max(fx_crack, fx_seam);
 		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
 	}

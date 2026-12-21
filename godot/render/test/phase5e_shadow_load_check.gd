@@ -9,6 +9,9 @@ const PLATES := preload("res://ui/battle/ship_plate_layer.gd")
 const BENCH := preload("res://bench/perf_24ship_5a.gd")
 const WORK := preload("res://bench/perf_24ship_workload.gd")
 const RECEIPT := preload("res://bench/perf_24ship_receipt.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+const TARGET_CARD := preload("res://ui/battle/target_card.gd")
+const WING := preload("res://render/squadron_wing.gd")
 
 var failures := 0
 
@@ -36,9 +39,17 @@ class Hero extends RefCounted:
 
 class Fleet extends RefCounted:
 	var ships := {}
+	var pieces := {}
 
-	func ship(id: int) -> Hero:
-		return ships[id]
+	func ship(id):
+		return ships.get(id)
+
+	func wreck_pieces(id) -> int:
+		return int(pieces.get(id, 0))
+
+
+class Victim extends Object:
+	var dead := true
 
 
 func _init() -> void:
@@ -57,7 +68,9 @@ func _run() -> void:
 	_shadows()
 	_plates()
 	_breach()
+	_hardening_4209()
 	SV.clear_static()
+	STATIC_CACHES.clear_all()
 	print("phase5e_shadow_load_check failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -102,9 +115,17 @@ func _shadows() -> void:
 			and is_equal_approx(light.directional_shadow_split_2, 0.20)
 			and is_equal_approx(light.directional_shadow_split_3, 0.48)
 			and is_equal_approx(light.directional_shadow_fade_start, 0.95), "close split coverage " + light.name)
-	for radius in [26.0, 60.0, 129.9, 130.0, 170.0, 26.0]:
+	# Issue 4209: hysteresis around 130 (enter 2-split at >= 134.0, return to 4-split at <= 126.0).
+	var zoom_steps := [
+		[26.0, true], [60.0, true], [126.0, true], [130.0, true], [133.9, true],
+		[134.0, false], [170.0, false], [133.9, false], [130.0, false], [126.1, false],
+		[126.0, true], [60.0, true],
+	]
+	for step in zoom_steps:
+		var radius: float = step[0]
+		var close: bool = step[1]
 		cam.r = radius
-		var close := cam.r < 130.0
+		cam.snap()
 		var mode := DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if close else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		key.directional_shadow_max_distance = LOOK.shadow_reach(cam.r, 150.0)
 		LOOK.apply_shadow_zoom(key, cam.r, false)
@@ -114,9 +135,31 @@ func _shadows() -> void:
 				and is_equal_approx(light.directional_shadow_split_1, 0.10 if close else 0.45)
 				and is_equal_approx(light.directional_shadow_max_distance, cam.r + 162.0),
 				"%s zoom %.1f" % [light.name, cam.r])
+	# look_disc_key uses cam.eased_radius() (not raw unsnapped cam.r), and skips _process when hidden or V2 off.
+	cam.r = 170.0   # unsnapped: eased_radius() is still 60.0
+	dk.call("_process", 0.0)
+	check(dk.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "disc key uses eased_radius")
+	cam.snap()
+	var saved_dist := dk.directional_shadow_max_distance
+	key.directional_shadow_max_distance = 555.0
+	dk.visible = false
+	dk.call("_process", 0.0)
+	check(is_equal_approx(dk.directional_shadow_max_distance, saved_dist)
+		and dk.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "hidden disc key skips _process")
+	dk.visible = true
+	LOOK.v2_force = 0
+	dk.call("_process", 0.0)
+	check(is_equal_approx(dk.directional_shadow_max_distance, saved_dist)
+		and dk.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "V2-off disc key skips _process")
+	LOOK.v2_force = 1
+	dk.call("_process", 0.0)
+	check(is_equal_approx(dk.directional_shadow_max_distance, 555.0)
+		and dk.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "V2-on visible disc key updates")
 	LOOK.apply_shadow_zoom(key, 26.0, true)
 	check(key.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "low stays at two")
 	LOOK.landmark_rig(key, {"kind": "deadstar", "disc": disc, "quality": "low"})
+	cam.r = 26.0
+	cam.snap()
 	dk.call("_process", 0.0)
 	check(dk.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "low disc stays at two")
 	LOOK.v2_force = 0
@@ -124,6 +167,21 @@ func _shadows() -> void:
 	check(not key.directional_shadow_blend_splits, "legacy close shadows remain unblended")
 	LOOK.v2_force = -1
 	stage.free()
+
+	# Issue 4209: strike craft MeshInstance3D nodes disable shadow casting.
+	var wing := WING.new()
+	root.add_child(wing)
+	wing.setup("sunward", "fighter", 3.84, 3)
+	var craft_meshes := 0
+	var craft_shadows_off := 0
+	for c_node in wing.craft:
+		for mi in (c_node as Node).find_children("*", "MeshInstance3D", true, false):
+			craft_meshes += 1
+			if (mi as MeshInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				craft_shadows_off += 1
+	check(craft_meshes >= 3 and craft_shadows_off == craft_meshes,
+		"strike craft meshes have cast_shadow OFF (%d/%d)" % [craft_shadows_off, craft_meshes])
+	wing.free()
 
 	var ship := SV.new()
 	ship.hull_pivot = Node3D.new()
@@ -191,3 +249,97 @@ func _breach() -> void:
 	check(not BENCH.breach_done(result, fleet, revisions, [], RECEIPT.FRAMES.breach - 1, 26_000_000), "minimum trace length")
 	check(BENCH.breach_done(result, fleet, revisions, [], RECEIPT.FRAMES.breach, 26_000_000)
 		and result.breach_settled and result.rebuilt.size() == 6 and result.errors.is_empty(), "all six settled")
+
+
+func _hardening_4209() -> void:
+	# 1. target_card.gd is registered in static_caches.gd and clears _trait_cache on clear_all().
+	check("res://ui/battle/target_card.gd" in STATIC_CACHES.SCRIPTS, "target_card registered in static_caches")
+	TARGET_CARD._trait_cache["probe_4209"] = ImageTexture.new()
+	STATIC_CACHES.clear_all()
+	check(TARGET_CARD._trait_cache.is_empty(), "STATIC_CACHES.clear_all clears target_card._trait_cache")
+
+	# 2. perf_24ship_5a teardown calls STATIC_CACHES.clear_all(), verifies real wreck_pieces(id), and supports 5F gate.
+	TARGET_CARD._trait_cache["probe_bench_teardown"] = ImageTexture.new()
+	BENCH.teardown_static_caches()
+	check(TARGET_CARD._trait_cache.is_empty(), "perf_24ship_5a teardown clears all registered static caches")
+	var fleet := Fleet.new()
+	var v_zero := Victim.new()
+	v_zero.set_meta("death_hidden", true)
+	v_zero.set_meta("death_split_route", "cut")
+	var v_none := Victim.new()
+	v_none.set_meta("death_hidden", true)
+	v_none.set_meta("death_split_route", "none")
+	var v_real := Victim.new()
+	v_real.set_meta("death_hidden", true)
+	v_real.set_meta("death_split_route", "cut")
+	fleet.ships["zero"] = v_zero
+	fleet.ships["none"] = v_none
+	fleet.ships["real"] = v_real
+	fleet.pieces["zero"] = 0
+	fleet.pieces["none"] = 2
+	fleet.pieces["real"] = 2
+	var split_res := {"splits": [], "errors": []}
+	check(not BENCH.split_verified(split_res, fleet, "zero") and split_res.splits.is_empty(),
+		"split_verified rejects 0 wreck_pieces even with death_hidden")
+	check(not BENCH.split_verified(split_res, fleet, "none") and split_res.errors.size() == 1,
+		"split_verified fails unexpected none fallback route")
+	check(BENCH.split_verified(split_res, fleet, "real") and split_res.splits == ["real"],
+		"split_verified accepts real wreck pieces")
+	v_zero.free()
+	v_none.free()
+	v_real.free()
+
+	var base_args := PackedStringArray(["--out", OS.get_temp_dir(), "--commit", "b".repeat(40),
+		"--mode", "stress", "--resolution", "1920x1080", "--gate-5f"])
+	var g_opts := RECEIPT.parse(base_args)
+	check(bool(g_opts.get("gate-5f", false)), "RECEIPT.parse accepts --gate-5f flag")
+	var g_off := RECEIPT.parse(base_args + PackedStringArray(["0"]))
+	check(g_off.has("gate-5f") and not bool(g_off["gate-5f"]), "RECEIPT.parse accepts --gate-5f 0")
+	var mk_report := func(gpu_p99: float, wall_p99: float, wall_max: float, misses: int, gated: bool) -> Dictionary:
+		var phases := {}
+		for phase in RECEIPT.FRAMES:
+			var n: int = RECEIPT.FRAMES[phase]
+			phases[phase] = {
+				"frames": n, "elapsed_ms": float(n) * 10.0,
+				"wall_ms": {"n": n, "p99": wall_p99, "max": wall_max, "gt33": 1 if wall_max > 33.33 else 0},
+				"gpu_ms": {"n": n, "p99": gpu_p99, "max": gpu_p99},
+				"render_cpu_ms": {"n": n, "p99": 2.0, "max": 2.0},
+			}
+		var rep := {"errors": [], "options": {"mode": "stress", "gate-5f": gated}, "units": 24,
+			"rebuilt": [1, 2, 3, 4, 5, 6], "breach_settled": true, "waves": {},
+			"deaths": [1, 2, 3, 4], "capital_deaths": 4, "splits": [1, 2, 3, 4],
+			"late": {"count": 0, "names": []}, "bank_misses": misses,
+			"workers": {"remaining": 0}, "phases": phases}
+		for frame in WORK.WAVES:
+			rep.waves[str(frame)] = 6
+		return rep
+	check(RECEIPT.verdict(mk_report.call(8.5, 14.0, 22.0, 0, true)) == 0, "5F gate passes within all budgets")
+	check(RECEIPT.verdict(mk_report.call(8.5, 14.0, 22.0, 1, true)) != 0, "5F gate fails bank_misses > 0")
+	check(RECEIPT.verdict(mk_report.call(11.0, 14.0, 22.0, 0, true)) != 0, "5F gate fails gpu p99 >= 11.0 ms")
+	check(RECEIPT.verdict(mk_report.call(8.5, 16.6, 22.0, 0, true)) != 0, "5F gate fails wall p99 >= 16.6 ms")
+	check(RECEIPT.verdict(mk_report.call(8.5, 14.0, 33.4, 0, true)) != 0, "5F gate fails frame > 33.3 ms")
+	check(RECEIPT.verdict(mk_report.call(12.5, 20.0, 35.0, 2, false)) == 0, "non-gated receipt keeps existing pass behavior")
+
+	# 3. ship_view.gd drain_build() completes draining worker tasks and frees detached instances cleanly.
+	var out_box := [null]
+	var done_flag := [false]
+	var detached := Node3D.new()
+	var tid := WorkerThreadPool.add_task(func() -> void:
+		OS.delay_msec(35)
+		out_box[0] = detached
+		done_flag[0] = true)
+	SV.retire_build([], [{"tid": tid, "out": out_box}])
+	check(SV.retired_build_count() >= 1, "retired build task queued before drain")
+	SV.drain_build()
+	check(SV.retired_build_count() == 0 and done_flag[0] and not is_instance_valid(detached),
+		"drain_build joins live worker task and frees detached instance cleanly")
+
+	# 4. board.gd _exit_tree() guards invalid entries in _station_pending.
+	var board := BOARD.new()
+	root.add_child(board)
+	var stale := Node3D.new()
+	board._station_pending.append(stale)
+	stale.free()
+	root.remove_child(board)
+	check(board._station_pending.is_empty(), "board._exit_tree tolerates already-freed _station_pending node")
+	board.free()
