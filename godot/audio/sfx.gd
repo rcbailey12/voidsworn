@@ -855,23 +855,25 @@ func play(name: String, o := {}) -> void:
 			_impact_pend[imp_volley] = []
 		_impact_pend[imp_volley].append(t)
 	else:
-		var lt := float(last.get(name, -99.0))
+		var gap_tag := str(o.get("gap_key", ""))
+		var cool_key := name if gap_tag.is_empty() else "%s|%s" % [name, gap_tag]
+		var lt := float(last.get(cool_key, -99.0))
 		# A prior shot in this volley keeps its authored timing. A different volley, including a pending
 		# reservation, still gets the normal per-cue gap.
-		var same_muzzle: bool = volley != null and _played_muzzle.get(name) == volley and lt == float(_played.get(name, -INF))
+		var same_muzzle: bool = volley != null and _played_muzzle.get(cool_key) == volley and lt == float(_played.get(cool_key, -INF))
 		if not same_muzzle and gap > 0.0 and t < lt + gap:
 			var nt := lt + gap * (1.0 + randf() * 0.6)
 			if nt - now > float(cue["defer"]):
 				return
 			t = nt
-		last[name] = t
+		last[cool_key] = t
 		# Issue 2034 (Artoo, PR 2071): this is only a reservation. If the sound is then refused (a distant one with no voice to
 		# take), _start hands the slot back, so it cannot block a louder sound for the same cue. Every open reservation is kept
 		# by identity, so refusals in any order leave the cooldown at the newest sound that played or is still waiting.
-		if not _pend.has(name):
-			_pend[name] = []
-		_pend[name].append(t)
-	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley}
+		if not _pend.has(cool_key):
+			_pend[cool_key] = []
+		_pend[cool_key].append(t)
+	var slot := {"t": t, "muzzle_volley": volley, "impact_volley": imp_volley, "cool_key": name if str(o.get("gap_key", "")).is_empty() else "%s|%s" % [name, str(o.get("gap_key", ""))]}
 	# Reserve the stagger now, but enforce voice caps only when it is due.
 	# Otherwise later ships steal delayed players before they have ever started.
 	var generation := _pending_generation
@@ -936,27 +938,28 @@ func _settle_slot(name: String, slot: Dictionary, started: bool) -> void:
 		elif imp_keep < float(_impact_last[imp_volley]):
 			_impact_last[imp_volley] = imp_keep
 		return
-	var pend: Array = _pend.get(name, [])
+	var cool_key := str(slot.get("cool_key", name))
+	var pend: Array = _pend.get(cool_key, [])
 	pend.erase(float(slot.t))
 	if pend.is_empty():
-		_pend.erase(name)
+		_pend.erase(cool_key)
 	if started:
-		if float(slot.t) >= float(_played.get(name, -INF)):
-			_played[name] = float(slot.t)
+		if float(slot.t) >= float(_played.get(cool_key, -INF)):
+			_played[cool_key] = float(slot.t)
 			if slot.get("muzzle_volley") == null:
-				_played_muzzle.erase(name)
+				_played_muzzle.erase(cool_key)
 			else:
-				_played_muzzle[name] = slot.muzzle_volley
+				_played_muzzle[cool_key] = slot.muzzle_volley
 		return
-	if not last.has(name):
+	if not last.has(cool_key):
 		return
-	var keep := float(_played.get(name, -INF))
+	var keep := float(_played.get(cool_key, -INF))
 	for x in pend:
 		keep = maxf(keep, float(x))
 	if keep == -INF:
-		last.erase(name)
-	elif keep < float(last[name]):
-		last[name] = keep
+		last.erase(cool_key)
+	elif keep < float(last[cool_key]):
+		last[cool_key] = keep
 
 
 func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
@@ -1617,8 +1620,10 @@ func boom(s := 1.0, pos = null) -> void:
 func explosion_pending() -> bool:
 	var now := _now()
 	for name in EXPLOSION_CUES:
-		if not _pend.get(name, []).is_empty():
-			return true
+		for k in _pend:
+			var ks := str(k)
+			if (ks == name or ks.begins_with(name + "|")) and not (_pend[k] as Array).is_empty():
+				return true
 		for voice in by_cue.get(name, []):
 			if float(voice.end) > now:
 				return true

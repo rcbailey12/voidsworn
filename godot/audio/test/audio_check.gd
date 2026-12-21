@@ -89,8 +89,13 @@ class AudioBattle extends QuietBattle:
 		pass
 
 class PolishBattle extends QuietBattle:
-	func _float(_id, _text: String, _col: Color, _dy := 0.0) -> void:
-		pass
+	var floats_seen: Array = []
+	func _float(id, text: String, _col: Color, _dy := 0.0) -> void:
+		floats_seen.append([str(id), text])
+	func _play_fire(_e: Dictionary, grp: Array) -> void:
+		for g in grp:
+			if g["t"] == "burning":
+				_play_burning_callout(g)
 
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
@@ -640,6 +645,81 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
 	_ok(log_events.filter(func(x): return x["cue"] == "acid_sizzle").size() == 1,
 		"4281 a new batch plays the ship's tick cue again")
+
+	# Two independent ships taking acid damage ~117 ms apart WITHOUT clearing s.last both play acid_sizzle,
+	# while voice caps remain enforced and a rapid same-ship repeat still respects its own 0.45 s gap.
+	s.stop_all()
+	log_events.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
+	await create_timer(0.117).timeout
+	await b._play_event({"t": "tick", "unit": "p2", "kind": "acid", "hull": 4})
+	var two_ship_acid := log_events.filter(func(x): return x["cue"] == "acid_sizzle")
+	_ok(two_ship_acid.size() == 2 and (s.by_cue.get("acid_sizzle", []) as Array).size() <= int(s.cues["acid_sizzle"]["max"]),
+		"4281 two ships taking acid ticks 117 ms apart without clearing s.last both play acid_sizzle (%d)" % two_ship_acid.size())
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
+	_ok(log_events.filter(func(x): return x["cue"] == "acid_sizzle").size() == 2,
+		"4281 rapid same-ship acid repeat still respects its own 0.45 s cooldown")
+
+	# Unified burning + fire tick audio dedupe across both orders (standalone and grouped) while keeping floats/HP independent.
+	# Order A: standalone burning -> fire tick.
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b.disp["p1"]["hp"] = 40.0
+	b._reset_batch_callouts()
+	await b._play_event({"t": "burning", "unit": "p1"})
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 burning then fire tick in one batch plays one boom_s while keeping damage and both floats")
+
+	# Order B: fire tick -> standalone burning.
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b.disp["p1"]["hp"] = 40.0
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
+	await b._play_event({"t": "burning", "unit": "p1"})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 fire tick then burning in one batch plays one boom_s while keeping damage and both floats")
+
+	# Order C & D: grouped burning (in fire volley) <-> fire tick in the same batch.
+	for grouped_first in [true, false]:
+		s.stop_all()
+		log_events.clear()
+		b.floats_seen.clear()
+		b.disp["p1"]["hp"] = 40.0
+		var evs := [{"t": "fire", "unit": "p2", "target": "p1", "kind": "volley", "name": "Test"}, {"t": "burning", "unit": "p1"}, {"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}] if grouped_first else [{"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}, {"t": "fire", "unit": "p2", "target": "p1", "kind": "volley", "name": "Test"}, {"t": "burning", "unit": "p1"}]
+		await b._play_batch({"events": evs, "view": {"units": []}})
+		_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+			and is_equal_approx(float(b.disp["p1"]["hp"]), 35.0)
+			and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck"),
+			"4281 grouped burning and fire tick in one batch share audio dedupe (grouped_first=%s)" % grouped_first)
+
+	# Safe tick access with omitted kind and normalized label for kind == "burning".
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "hull": 3})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1,
+		"4281 tick with omitted kind does not error and plays fallback boom_s")
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "burning", "hull": 5})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 tick with kind=burning uses normalized Fire label and plays boom_s")
 
 	# 3. Nova audio truth: boom_l + bass_drop using caster's faction variant and NO wreck groan.
 	for spec in [["p1", "chorus", "death_chorus_rupture"], ["p2", "ithar", "boom_l_ithar_j1"]]:
