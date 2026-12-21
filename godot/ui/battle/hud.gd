@@ -702,16 +702,14 @@ func set_target(info: Dictionary) -> void:
 
 # ---------------------------------------------------------------- H6-B hover readout & pinned target card (R570)
 
+# Issue 4269: the pinned card's seat comes from the deck's layout, also while the deck steps aside for a playing event, so
+# the card stays on the baseline from the click to the volley.
 func _sync_target_card_dock() -> void:
-	if target_card == null:
+	if target_card == null or ledger == null:
 		return
-	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing:
-		ledger.ensure_layout()
-		target_card.dock_orders_rect = ledger.orders_r
-		target_card.dock_ship_rect = ledger.ship_r
-	else:
-		target_card.dock_orders_rect = Rect2()
-		target_card.dock_ship_rect = Rect2()
+	ledger.ensure_layout()
+	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
+	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2())
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -798,35 +796,26 @@ func update_target_card_anchors(pinned_at := Vector2.INF, hovered_at := Vector2.
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
 		return
-	# Issue 3999 (hybrid, from Arm B): the card and the hover readout keep off the planned spot too (target_card keep_spot),
-	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
+	# Issue 3999 (hybrid, from Arm B): the hover readout keeps off the planned spot too (target_card keep_spot), so its
+	# ghost and the exposure tag beside it stay in view at every UI scale and deck size.
 	_sync_target_card_dock()
 	target_card.keep_spot = wave_ghost_box()
 	var panels := _target_card_blockers()
 	var vs := root.get_viewport_rect().size
 	target_card.update_anchors(pinned_at, hovered_at, panels, vs, pinned_box, hovered_box)
 	if not is_instance_valid(plates_root): return
-	# Keep the normal dock when clear. Try other hull-safe positions without
-	# feeding every ship through the card's expanding panel candidate list.
+	# Issue 4269: the pinned card is docked and never moves. Only the hover readout tries other hull-safe positions,
+	# without feeding every ship through its expanding panel candidate list.
+	var pill := target_card.hover_rect()
+	if not pill.has_area(): return
 	var avoid := panels.duplicate()
 	plates_root.append_hulls(avoid)
 	if target_card.keep_spot.has_area(): avoid.append(target_card.keep_spot)
 	var bounds := Rect2(Vector2.ZERO, vs).grow(-s(10))
 	var room := float(s(4))
 	var pin := target_card.pinned_rect()
-	if pin.has_area():
-		if _tip_cover(pin.grow(room), avoid) > 0:
-			var at := clear_tip_position(pin.position, pin.size, bounds, avoid, room)
-			if not at.is_finite() and target_card.compact_well():
-				pin = target_card.pinned_rect()
-				at = clear_tip_position(pin.position, pin.size, bounds, avoid, room)
-			if at.is_finite():
-				target_card.pinned_card.position = at
-				pin.position = at
-				target_card._update_leader_endpoints(pin, target_card.pinned_anchor, target_card.pinned_ship_rect)
-		avoid.append(pin)
-	var pill := target_card.hover_rect()
-	if pill.has_area() and _tip_cover(pill.grow(room), avoid) > 0:
+	if pin.has_area(): avoid.append(pin)
+	if _tip_cover(pill.grow(room), avoid) > 0:
 		var at := clear_tip_position(pill.position, pill.size, bounds, avoid, room)
 		if at.is_finite(): target_card.hover_pill.position = at
 
@@ -1636,9 +1625,12 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 	var pad := s(28) if padded else 0
 	var area := get_viewport().get_visible_rect().grow(-pad)
 	var covers: Array[Rect2] = []
-	# Use fixed HUD panels only (not the transient floating H6-B card) so off-screen enemy edge guides
-	# sit at the real board edge instead of sticking to the side of a pinned target card (issue 3350).
+	# Fixed HUD panels only. The pinned enemy card is one of them (issue 4269: it has one seat on the deck's baseline), so
+	# framing keeps ships and guides clear of it; the floating hover readout is not.
 	var panels := _target_card_blockers()
+	var docked := target_card.pinned_rect() if is_instance_valid(target_card) else Rect2()
+	if docked.has_area():
+		panels.append(docked)
 	if reserve_shelf:
 		panels.append(ledger.sheet_r)
 	for rect: Rect2 in panels:

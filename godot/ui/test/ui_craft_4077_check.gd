@@ -17,8 +17,8 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
-const LABELS := ["FIRE", "FIRE 2 GUNS", "FIRE 12 GUNS", "MOVE AND FIRE", "TURN AND FIRE", "BURN AND FIRE", "MOVE HERE",
-	"FIRE OATH LANCE", "FIRE HEAVY PLASMA SIEGE LANCE MARK TWO"]
+const LABELS := ["Fire", "Fire 2 Guns", "Fire 12 Guns", "Move and Fire", "Turn and Fire", "Burn and Fire", "Move Here",
+	"Fire Oath Lance", "Fire Heavy Plasma Siege Lance Mark Two"]
 
 var fails := 0
 
@@ -179,7 +179,7 @@ func _check_card_keycap(h) -> void:
 			tc.set_pinned_ship(_card({"verb": label, "tip": label + " (Enter)"}), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 			if tc.fire_rect.has_area():
 				no_dup = false
-			h.set_card({"name": "Unyielding Oath", "keys": "Enter plays · Esc clears", "say": "",
+			h.set_card({"name": "Unyielding Oath", "planned": true, "say": "",
 				"buttons": [{"text": label + " (Enter)", "act": "confirm", "on": true, "primary": true},
 					{"text": "Clear plan (Esc)", "act": "cancel", "on": true}]})
 			L.layout()
@@ -230,7 +230,7 @@ func _check_fit_action_rounding() -> void:
 			var fp: int = Ledger.font_px(float(fs), sc)
 			check(fp == int(h.ledger.px(float(fs))) and fp == int(h.target_card.px(float(fs))),
 				"fit_action rounding parity at k=%.2f fs=%d (%d)" % [sc, fs, fp])
-		var probe := "FIRE OATH LANCE"
+		var probe := "Fire Oath Lance"
 		var exact_w := f_med.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, Ledger.font_px(19.0, sc)).x
 		var fit := Ledger.fit_action(probe, exact_w, f_med, sc)
 		var drawn_w: float = h.ledger._width(fit.t, f_med, float(fit.fs))

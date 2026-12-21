@@ -14,6 +14,8 @@ const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const STANDARD := [["warden", ""], ["harrow", ""], ["penitent", ""], ["reliquary", "u_carrier"], ["cathedral", "u_battleship"],
 	["ascendant", "u_dread"]]
 const ALWAYS := ["i_song"]       # the Glasswright prism joins their draw whatever the mapping gives
+const POD := "b_brood"           # the Chorus carrier pod: a fleet that flies one is offered a second, unlocked or not
+const POD_CP := 10
 
 const STOCKED := &"stocked"
 const ELSEWHERE := &"elsewhere"  # open to this faction, but not on this shelf
@@ -38,7 +40,7 @@ static func entries(C, stocked: Array) -> Array:
 	var out := []
 	for hull: String in HullAvailability.released_roster(pool, C.HULLS):
 		var unlock: String = "" if hull in ALWAYS else needs.get(hull, "")
-		var open: bool = unlock == "" or C.legacyHullOn(unlock)
+		var open: bool = unlock == "" or C.legacyHullOn(unlock) or (hull == POD and _second_pod(C))
 		var gate := {} if open else {"unlock": str(C.LEGACY[unlock]["n"]), "cost": float(C.LEGACY[unlock]["cost"]), "story": false}
 		out.append(_entry(hull, stocked, gate))
 		for vid: String in HullAvailability.released_roster(C.HULL_VARIANTS.keys(), C.HULLS):
@@ -50,6 +52,10 @@ static func entries(C, stocked: Array) -> Array:
 				own = {"unlock": str(variant["n"]), "cost": float(variant["cost"]), "story": C.jt(variant.get("arc"))}
 			out.append(_entry(vid, stocked, own))
 	return out
+
+
+static func _second_pod(C) -> bool:
+	return C.RUN["fac"] == "chorus" and C.commandCap() >= POD_CP and C.RUN["fleet"].any(func(ship): return ship["tpl"] == POD)
 
 
 static func _entry(id: String, stocked: Array, gate: Dictionary) -> Dictionary:

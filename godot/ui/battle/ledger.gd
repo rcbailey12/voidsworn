@@ -41,6 +41,8 @@ const H8_5_RIGHT_W := 388.0
 const SHELF_H := H8_1_SHIP_H
 const DECK_BOTTOM_PAD := 14.0
 const DECK_GAP := 8.0
+const DOCK_GAP := 10.0         # issue 4269: the pinned enemy card to the Ship Card and the Orders deck beside it
+const DOCK_MIN_W := 345.0      # the least width the card's stacked form reads at
 const COMPACT_MARGIN := 14.0
 const MARGIN := 18.0
 const RAIL_SLOT_H := 54.0
@@ -58,7 +60,10 @@ const ACTION_FS := 21.0       # the action's verb, Barlow Medium (matches Kit.go
 const ACTION_FS_MIN := 17.0   # 17 px floor before falling back to a concise verb
 const TOGGLE_W := 40.0        # the collapse control beside the action
 const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
-const CUE_H := 30.0           # issue 3999: a consequence row under Confirm (the warning shape, its words, H8-5's Undo key)
+const CUE_H := 30.0           # issue 3999: a consequence row above the commit (the warning shape and its words)
+const UNDO_H := 38.0          # issue 4269: H8-5's framed Undo button, on the consequence row or on a row of its own
+const QUIET_CAP_H := 22.0     # issue 4269: the commit button's small key cap, beside its verb
+const TITLE_SMALL := ["a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
 const ICON_GAP := 10.0        # icon to label
@@ -111,6 +116,7 @@ var rail_r := Rect2()
 var turn_r := Rect2()
 var foe_r := Rect2()
 var log_r := Rect2()
+var dock_slot := Rect2()      # issue 4269: the pinned enemy card's seat, on the baseline between the two corners
 var comms_slot := Rect2()
 var blockers: Array[Rect2] = []
 var blockers_rev := 0
@@ -430,8 +436,8 @@ func _action() -> Dictionary:
 		var glyph := "move" if label.begins_with("Move") else "focus"
 		if label.begins_with("Fire "):
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		# The keys select the filled style. Only battle.gd knows the whole plan, including other targets.
-		var planned: bool = not str(card.get("keys", "")).is_empty()
+		# The plan state selects the filled style. Only battle.gd knows the whole plan, including other targets.
+		var planned := bool(card.get("planned", false))
 		var hint: String = str(card.get("hint", ""))
 		var k_confirm := KeyBindings.key_label(&"vs_confirm")
 		return {"label": label, "act": "confirm", "glyph": glyph,
@@ -475,6 +481,7 @@ func _clear_layout() -> void:
 	turn_r = Rect2()
 	foe_r = Rect2()
 	log_r = Rect2()
+	dock_slot = Rect2()
 
 
 func layout() -> void:
@@ -504,7 +511,7 @@ func layout() -> void:
 	# Only widen the compact stack when doing so saves a weapon name at the 17 px floor.
 	var label := str(primary.get("label", ""))
 	if deck_collapsed and label.begins_with("Fire "):
-		var need := _width(label.to_upper(), f_med, ACTION_FS_MIN) + _keycap_width(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
+		var need := _width(title_case(label), f_med, ACTION_FS_MIN) + _quiet_cap_w(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
 		need += 2.0 * (px(PANEL_PAD) + px(BTN_PAD)) + px(TOGGLE_W) + px(BTN_GAP)
 		if need <= px(H8_1_RIGHT_W):
 			want_right_w = maxf(want_right_w, need)
@@ -516,6 +523,11 @@ func layout() -> void:
 	var deck_bottom := vs.y - bottom_pad
 	ship_r = Rect2(pad, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
 	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
+	var right_x := vs.x - pad - want_right_w
+	dock_slot = Rect2(ship_r.end.x + px(DOCK_GAP), ship_r.position.y, right_x - ship_r.end.x - px(DOCK_GAP) * 2.0, ship_r.size.y)
+	if dock_slot.size.x < px(DOCK_MIN_W):
+		# A narrow window at a large UI scale has no room between the corners: the seat moves up onto the Ship Card.
+		dock_slot = Rect2(ship_r.position.x, ship_r.position.y - px(DOCK_GAP) - ship_r.size.y, usable, ship_r.size.y)
 
 	var rail_w := minf(usable * 0.36, clampf(vs.x * (0.22 if compact else 0.16), px(276), px(312)))
 	if ask.get("kind") == "skill_target":
@@ -562,7 +574,6 @@ func layout() -> void:
 			blockers.append(ship_r)
 
 	# Bottom-right stack: Orders panel snapped to bottom edge, Weapons panel stacked cleanly above it.
-	var right_x := vs.x - pad - want_right_w
 	if enemy_turn():
 		_layout_enemy_right_stack(right_x, deck_bottom, want_right_w)
 		var right_top := minf(ship_r.position.y, right_deck_top_raw())
@@ -591,7 +602,7 @@ func layout() -> void:
 		_weapons_panel(weapons_r, weapons)
 		blockers.append(weapons_r)
 
-	# Floating overlays above the split corners (the bottom center stays 100% open).
+	# Floating overlays above the split corners (the bottom centre is the pinned enemy card's: dock_slot).
 	var log_bottom := minf(ship_r.position.y, right_deck_top_raw()) - px(10)
 	_log(vs.x - pad, log_bottom, minf(px(480), usable * 0.52))
 	_ship_losses(ship_r.position.x, ship_r.position.y, ship_r.size.x, usable)
@@ -708,7 +719,7 @@ func _turn_block(r: Rect2) -> Rect2:
 	var obj := plain(str(top.get("objective", "")))
 	if obj != "":
 		var obj_y0 := y
-		y = _paragraph(x, y, obj, w, 2, TEXT2)
+		y = _objective_block(x, y, obj, w)
 		var obj_rule := plain(str(top.get("objective_rule", "")))
 		if obj_rule != "":
 			_hit(Rect2(x, obj_y0, w, maxf(1.0, y - obj_y0)), "", null, obj + "\n" + obj_rule)
@@ -724,6 +735,42 @@ func _turn_block(r: Rect2) -> Rect2:
 	if not ask.is_empty():
 		_prompt(bounds.end.x + px(14), r.position.y, minf(px(380), maxf(r.size.x, px(320))))
 	return bounds
+
+
+# Issue 4269: battle.gd's objective sentence as rows: the goal first, then its counters, then the other way to win.
+# "Objective: hold the relay unopposed 1/3 (them 0/3), or break their fleet" reads
+# "Hold the relay unopposed 1/3" / "Them 0/3" / "Or break their fleet".
+static func objective_rows(obj: String) -> PackedStringArray:
+	var goal := obj.trim_prefix("Objective:").strip_edges()
+	var out := PackedStringArray()
+	var other := ", or break their fleet"
+	var or_break := goal.ends_with(other)
+	if or_break:
+		goal = goal.trim_suffix(other)
+	var counters := ""
+	var at := goal.rfind(" (")
+	if at > 0 and goal.ends_with(")"):
+		counters = goal.substr(at + 2).trim_suffix(")").replace(", ", " \u00b7 ")
+		goal = goal.left(at)
+		if not counters.contains(" "):
+			counters = "Progress " + counters
+	elif goal.contains(" \u00b7 "):
+		counters = goal.substr(goal.find(" \u00b7 ") + 3)
+		goal = goal.left(goal.find(" \u00b7 "))
+	for part: String in [goal, counters, "or break their fleet" if or_break else ""]:
+		if part != "":
+			out.append(part.left(1).to_upper() + part.substr(1))
+	return out
+
+
+# Every row wraps in full: no row of the objective is ever trimmed, whatever the UI scale.
+func _objective_block(x: float, y: float, obj: String, w: float) -> float:
+	var parts := objective_rows(obj)
+	for i in parts.size():
+		for line in _lines(parts[i], f_med if i == 0 else f_body, 17, w):
+			_text(x, y, line, f_med if i == 0 else f_body, 17, TEXT if i == 0 else TEXT2, "objective")
+			y += ceilf(_text_h(f_body, 17)) + px(2)
+	return y
 
 
 func _prompt(x: float, y0: float, w: float) -> void:
@@ -1314,7 +1361,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 #          [ orders in a two-column grid: icon, label, right-aligned keycap; fixed pairs share a row (Turn L / Turn R,
 #            Undo / Clear plan, End ship / Next ship) and a lone order spans both columns, so no cell is ever empty ]
 #          [ the plan's warning line ]
-#          [ the plan's verb (MOVE HERE, FIRE 2 GUNS, MOVE AND FIRE ...) or END SHIP .. Enter ] [ collapse ]
+#          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship [Enter] ] [ collapse ]
 #   H8-5:  the same with icon-only orders in one row (the armed-gun prompt too; the how-to prompt is H8-1 only).
 # The bottom row is what Enter or Space commits; with a plan open End ship steps into the grid as a quiet order.
 
@@ -1366,11 +1413,11 @@ func _order_rows(inner_w: float, orders: Array[Dictionary]) -> Array:
 	return out
 
 
-# The commit block at the bottom: the teaching key line, the plan's warning rows, then the action row.
+# The commit block at the bottom: the plan's consequence rows, then the action row.
 func _commit_h(primary: Dictionary, iw: float) -> float:
-	var h := px(ACTION_H) + _cue_rows(primary, iw).size() * px(CUE_H)
-	if _keys_line(primary, iw) != "":
-		h += ceilf(_text_h(f_body, 17)) + px(4)
+	var h := px(ACTION_H)
+	for cr: Dictionary in _cue_rows(primary, iw):
+		h += _cue_row_h(cr)
 	return h
 
 
@@ -1414,13 +1461,9 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		_paint_orders_grid(Rect2(ix, cur_y, iw, maxf(_cell_h(), commit_y - px(SECTION_GAP) - cur_y)), orders)
 
 	cur_y = commit_y
-	var keys_line := _keys_line(primary, iw)
-	if keys_line != "":
-		_text(roundf(ix + maxf(0.0, (iw - _width(keys_line, f_body, 17)) * 0.5)), cur_y, keys_line, f_body, 17, TEXT2, "keys")
-		cur_y += ceilf(_text_h(f_body, 17)) + px(4)
 	for cr: Dictionary in _cue_rows(primary, iw):
-		_cue_row(Rect2(ix, cur_y, iw, px(CUE_H)), cr)
-		cur_y += px(CUE_H)
+		_cue_row(Rect2(ix, cur_y, iw, _cue_row_h(cr)), cr)
+		cur_y += _cue_row_h(cr)
 
 	var act_h := px(ACTION_H)
 	var tog_w := px(TOGGLE_W)
@@ -1466,60 +1509,57 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	_text(in_x, y2, _trim(hint, f_body, 17, in_r - in_x), f_body, 17, TEXT2, "armed_hint")
 
 
-# The plan's key row (issue 1589 / 3001 UX07): at the 17 px floor; a short form when the full one does not fit.
-# Issue 3370 run 5: only with Teaching tips on; otherwise the Enter, Bksp and Esc keycaps on the buttons teach the keys.
-func _keys_line(primary: Dictionary, room: float) -> String:
-	if str(primary.get("act", "")) != "confirm" or not _teach():
-		return ""
-	var keys := plain(str(card.get("keys", "")))
-	if keys == "" or _width(keys, f_body, 17) <= room:
-		return keys
-	return "%s go · %s undo · Esc clear" % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.key_label(&"vs_undo")]
-
-
-# Issue 3999: the rows under the action row while a plan is open. The plan's consequence cue (the warning shape and its
+# Issue 3999: the rows above the action row while a plan is open: the plan's consequence cue (the warning shape and its
 # words from the battle's card: "Ends movement · Can't undo fire", or only "Can't undo fire" for a Glasswright, which keeps
-# its move after firing, R396), and on H8-5, where the orders are icons, the Undo keycap, so a plan's Enter and Bksp keys
-# both survive the collapse. One row when both fit, else the cue first.
+# its move after firing, R396). On H8-5, where the orders are icons, the plan's one Undo is a framed button here with its
+# key (issue 4269) and leaves the icon row; H8-1 keeps it in the grid. One row when both fit, else the cue first.
 func _cue_rows(primary: Dictionary, iw: float) -> Array:
 	if str(primary.get("act", "")) != "confirm":
 		return []
 	var cue := plain(str(card.get("cue", "")))
-	var undo := deck_collapsed and bool(_button_data("undo").get("on", false))
+	var undo := _undo_in_commit(primary)
 	if cue == "" and not undo:
 		return []
 	var cue_w := (px(T3.MARK_SIZE) + px(8) + _width(cue, f_body, 17)) if cue != "" else 0.0
-	if cue != "" and undo and cue_w + px(ICON_GAP) * 2.0 + _undo_key_w() > iw:
+	if cue != "" and undo and cue_w + px(ICON_GAP) * 2.0 + _undo_w() > iw:
 		return [{"cue": cue, "undo": false}, {"cue": "", "undo": true}]
 	return [{"cue": cue, "undo": undo}]
 
 
-func _undo_key_w() -> float:
-	return _keycap_width(KeyBindings.keycap_for(&"vs_undo")) + px(8) + _width("Undo", f_med, 17)
+func _undo_in_commit(primary: Dictionary) -> bool:
+	return deck_collapsed and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
+
+
+func _cue_row_h(cr: Dictionary) -> float:
+	return px(UNDO_H) + px(6) if bool(cr.get("undo", false)) else px(CUE_H)
+
+
+func _undo_w() -> float:
+	return px(BTN_PAD) * 2.0 + _width("Undo", f_med, 17) + px(8) + _keycap_width(KeyBindings.keycap_for(&"vs_undo"))
 
 
 func _cue_row(r: Rect2, cr: Dictionary) -> void:
-	var cy := r.get_center().y
+	var undo := bool(cr.get("undo", false))
+	var cy := r.position.y + (px(UNDO_H) - px(SHADOW) if undo else r.size.y) * 0.5
 	var cue := str(cr.get("cue", ""))
 	if cue != "":
 		var ws := px(T3.MARK_SIZE)
 		marks.append({"k": "warn", "c": Vector2(roundf(r.position.x + ws * 0.5), roundf(cy))})
 		var tx := r.position.x + ws + px(8)
-		var room := r.size.x - ws - px(8) - (_undo_key_w() + px(ICON_GAP) if bool(cr.get("undo", false)) else 0.0)
+		var room := r.size.x - ws - px(8) - (_undo_w() + px(ICON_GAP) if undo else 0.0)
 		_text(tx, roundf(cy - _text_h(f_body, 17) * 0.5), _trim(cue, f_body, 17, room), f_body, 17, TEXT, "cue")
 		_hit(Rect2(r.position.x, r.position.y, minf(room + ws + px(8), r.size.x), r.size.y), "", null,
 			"%s\nThis plan fires: once it plays, it cannot be taken back%s." % [cue, "" if cue.begins_with("Can't")
 				else ", and the ship cannot move or turn again this activation"])
-	if bool(cr.get("undo", false)):
+	if undo:
 		var ub := _button_data("undo")
-		var uw := _undo_key_w()
-		var ur := Rect2(r.end.x - uw - px(4), r.position.y, uw + px(4), r.size.y)
 		var undo_key := KeyBindings.keycap_for(&"vs_undo")
-		_hit(ur, "undo", null, "%s\n%s" % ["Undo (%s)" % undo_key, str(ub.get("tip", "Take back the plan's last step."))])
-		var word_w := _width("Undo", f_med, 17)
-		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
-		_text(r.end.x - word_w, ty, "Undo", f_med, 17, TEXT, "key_word")
-		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(_fpx(17)), undo_key)
+		var ur := Rect2(r.end.x - _undo_w(), r.position.y, _undo_w(), px(UNDO_H))
+		var hi := _hit(ur, "undo", null, "%s\n%s" % ["Undo (%s)" % undo_key, str(ub.get("tip", "Take back the plan's last step."))])
+		_panel(ur, "btn", false, hi)
+		var ty := _centred_y(cy, f_med, 17, CAP_MED)
+		_text(ur.position.x + px(BTN_PAD), ty, "Undo", f_med, 17, TEXT, "key_word")
+		_keycap(ur.end.x - px(BTN_PAD), ty + f_med.get_ascent(_fpx(17)), undo_key)
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1573,6 +1613,22 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 	return cap_w
 
 
+# Issue 4269 (Ryan's pick 1A): the commit button's key, small and quiet: Barlow on a flat wash with no raised edge, so the
+# verb leads. Returns its rect; `baseline` is the verb's.
+func _quiet_cap(x: float, baseline: float, key: String, on_ember: bool) -> Rect2:
+	var shown: String = T3.KEYCAP_TEXT.get(key, key)
+	var h := px(QUIET_CAP_H)
+	var r := Rect2(roundf(x), roundf(baseline - px(17) * 0.38 - h * 0.5), _quiet_cap_w(key), h)
+	_panel(r, "quiet_cap_ember" if on_ember else "quiet_cap")
+	_text(roundf(r.get_center().x - _width(shown, f_body, 17) * 0.5), baseline - f_body.get_ascent(_fpx(17)), shown, f_body, 17,
+		GS.ON_EMBER if on_ember else TEXT2, "key")
+	return r
+
+
+func _quiet_cap_w(key: String) -> float:
+	return roundf(maxf(px(QUIET_CAP_H), _width(T3.KEYCAP_TEXT.get(key, key), f_body, 17) + px(KEYCAP_PAD) * 2.0))
+
+
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
 	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is the
@@ -1588,33 +1644,39 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 		"cancel": "Esc",
 	}.get(a.act, "")
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
-	var fs := ACTION_FS
-	var lab := str(a.label).to_upper()
 	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
-	# Issue 4077: the label's room ends a gap short of the keycap's drawn (rounded) left edge, and the label's own x is
-	# snapped inside that room, so at no scale do the two meet or clip by a pixel.
-	var right := r.end.x - px(BTN_PAD)
+	# Issue 4077: the key's room comes off first, so at no scale do the verb and its key meet or clip by a pixel.
+	var room := r.end.x - px(BTN_PAD) - left
+	var cap_w := px(ICON_GAP) + _quiet_cap_w(key) if key != "" else 0.0
+	var fit := fit_action(title_case(str(a.label)), room - cap_w, f_med, k)
+	var lab := _trim(str(fit.t), f_med, fit.fs, room - cap_w)
+	var lw := ceilf(_width(lab, f_med, fit.fs))
+	var lx := clampf(roundf(r.get_center().x - (lw + cap_w) * 0.5), left, maxf(left, floorf(left + room - lw - cap_w)))
+	var ly := _centred_y(cy, f_med, fit.fs, CAP_MED)
+	_text(lx, ly, lab, f_med, fit.fs, GS.ON_EMBER if planned else EMBER, "action")
 	if key != "":
-		right = roundf(right - _keycap_width(key)) - px(ICON_GAP)
-		var fit := fit_action(lab, right - left, f_med, k)
-		lab = fit.t
-		fs = fit.fs
-		_keycap(r.end.x - px(BTN_PAD), roundf(cy + px(17) * 0.38), key)
-	lab = _trim(lab, f_med, fs, right - left)
-	var lw := _width(lab, f_med, fs)
-	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(right - lw)))
-	_text(lx, _centred_y(cy, f_med, fs, CAP_MED), lab, f_med, fs, GS.ON_EMBER if planned else EMBER, "action")
+		_quiet_cap(lx + lw + px(ICON_GAP), ly + f_med.get_ascent(_fpx(fit.fs)), key, planned)
 
 
-# Issue 4073, 4077 & 4128: reserve the keycap first, step Barlow Medium down to the 17 px floor so the
-# action verb sits cleanly inside its 9-patch margins without crowding, then fall back to FIRE 1 GUN if still wide.
+# Issue 4269: the commit's verb in Title Case ("Fire Null Cannon", "Move and Fire"). A weapon keeps its own capitals and the
+# small joining words stay lower case.
+static func title_case(s: String) -> String:
+	var words := s.split(" ")
+	for i in words.size():
+		if i == 0 or words[i] not in TITLE_SMALL:
+			words[i] = words[i].left(1).to_upper() + words[i].substr(1)
+	return " ".join(words)
+
+
+# Issue 4073, 4077 & 4128: step Barlow Medium down to the 17 px floor so the action verb sits cleanly inside its 9-patch
+# margins without crowding, then fall back to Fire 1 Gun if one weapon's name is still too wide.
 static func fit_action(label: String, room: float, font: Font, scale_k: float) -> Dictionary:
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
 		if ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px(fs, scale_k)).x) <= floorf(room):
 			return {"t": label, "fs": float(fs)}
-	var upper := label.to_upper()
-	if upper.begins_with("FIRE THE ") or (upper.begins_with("FIRE ") and upper != "FIRE 1 GUN" and not upper.ends_with(" GUNS")):
-		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}
+	var low := label.to_lower()
+	if low.begins_with("fire the ") or (low.begins_with("fire ") and low != "fire 1 gun" and not low.ends_with(" guns")):
+		return {"t": "Fire 1 Gun", "fs": ACTION_FS}
 	return {"t": label, "fs": ACTION_FS_MIN}
 
 
@@ -1678,7 +1740,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": cmd_key,
 		}
 	for id in ["undo", "cancel"]:
-		if id == primary.get("act", ""):
+		if id == primary.get("act", "") or (id == "undo" and _undo_in_commit(primary)):
 			continue
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
@@ -2135,6 +2197,8 @@ func _paint_panel(m: Dictionary) -> void:
 				draw_style_box(T3.cmd_box("cmd", "hover", k), r)
 		"keycap", "keycap_dim":
 			draw_style_box(T3.keycap_box(k, style == "keycap_dim"), r)
+		"quiet_cap", "quiet_cap_ember":
+			draw_rect(r, Color(GS.ON_EMBER, 0.16) if style == "quiet_cap_ember" else Color(TEXT2, 0.12))
 		"shield_track":
 			draw_style_box(H5.shield_bar_track_box(), r)
 		"shield_fill":

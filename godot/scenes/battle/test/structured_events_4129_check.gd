@@ -392,8 +392,8 @@ func _check_stale_esc_copy(b, p_id: String) -> void:
 	b.aims = []
 	var pt: Dictionary = b._plan_text(p_id)
 	var plan_hint := str(pt.get("hint", ""))
-	_check(not plan_hint.contains("Esc closes the card first, then clears the plan")
-		and plan_hint.contains("steps back, and Esc or a quick right-click clears it."),
+	# Issue 4269: the plan's hint says what the plan does; its keys sit on the deck's buttons, never in a sentence here.
+	_check(plan_hint != "" and not plan_hint.contains("Esc") and not plan_hint.contains("steps back") and not plan_hint.contains("plays the whole plan"),
 		"copy fix 2: live _plan_text() copy updated cleanly (%s)" % plan_hint)
 	var tip_body := str(b._tip_body(BattleScript.TIPS[1]))
 	_check(not tip_body.contains("and Esc closes the card.")

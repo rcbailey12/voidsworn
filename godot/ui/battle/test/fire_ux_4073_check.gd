@@ -5,12 +5,13 @@ extends SceneTree
 ##      tracks has_fire_plan() while aimed, keeps the quiet called-shot cue while no section is called (none once one is),
 ##      keeps PROW / MID / ENG and bearing weapon toggle rows clickable, keeps the 17 px floor and 4.5:1 at UI scale 0.9 to
 ##      1.3, and fits the screen clear of the deck and its ship.
-##   2. The deck's commit names its own verb with its Enter keycap (MOVE HERE, TURN HERE, FIRE <GUN>, FIRE 2 GUNS,
-##      MOVE AND FIRE, TURN AND FIRE, BURN AND FIRE, RAM), never CONFIRM PLAN, on H8-1 and H8-5 at UI scales from 0.9 to 1.3.
+##   2. The deck's commit names its own verb in Title Case with a small Enter keycap (issue 4269: Move Here, Turn Here,
+##      Fire <Gun>, Fire 2 Guns, Move and Fire, Turn and Fire, Burn and Fire, Ram), never Confirm plan, on H8-1 and H8-5 at
+##      UI scales from 0.9 to 1.3.
 ##   3. The armed-gun prompt shows over an open plan on both decks with no overlap, its All guns key arms every gun again,
 ##      and it replaces the Teaching tips how-to.
-##   4. Live battle.tscn: an un-aimed pinned enemy unpins on its second click; a Burn and fire target's card says BURN AND
-##      FIRE; the armed prompt shows over a planned move without Teaching tips; a first click aims and pins with no rules
+##   4. Live battle.tscn: an un-aimed pinned enemy unpins on its second click; a Burn and fire target's card says Burn and
+##      Fire; the armed prompt shows over a planned move without Teaching tips; a first click aims and pins with no rules
 ##      change; the second click on the aimed ship fires; the hover verbs and the Firing card tell the truth; plus Track 1C
 ##      regressions (Space guard including busy threat worker, hover lock, Q/E hover_pick lock, RMB cancel, deck weapon toggle,
 ##      FSM mode isolation, ShipPlate suppression, float dedup).
@@ -163,14 +164,17 @@ func _check_card(h) -> void:
 		for m in tc.meters:
 			if str(m.key) == "hull":
 				hull_pill = Rect2(m.pill)
-		check(cue.size() == 1 and str(cue[0].t) in TargetCard.CALL_CUES and str(cue[0].t).contains("optional")
+		check(cue.size() == 1 and str(cue[0].t) == TargetCard.CALL_CUE and str(cue[0].t).contains("optional")
 			and tc._well_rect.encloses(_rect(cue[0])) and not _rect(cue[0]).intersects(hull_pill)
 			and cue[0].col == GS.TEXT2 and tc.call_cue_rect.has_area()
 			and tc.hits.any(func(x): return Rect2(x.r) == tc.call_cue_rect and str(x.tip).contains("Called shots are optional")),
 			"card k=%.2f: no section called, one quiet cue in the frame (%s) says the whole hull is the aim and calling is optional" % [
 				kk, str(cue[0].t) if not cue.is_empty() else "none"])
 		var called_hits: Array = tc.hits.filter(func(x): return str(x.act) == "called")
-		check(called_hits.size() == 3, "card k=%.2f: PROW, MID and ENG stay clickable on the silhouette" % kk)
+		var clickable := func(rects: Dictionary) -> bool: return ["prow", "mid", "eng"].all(func(sec): return rects.has(sec) \
+			and called_hits.any(func(x): return x.arg == sec and Rect2(x.r).intersects(Rect2(rects[sec]))))
+		check(called_hits.size() == 6 and clickable.call(tc.section_rects) and clickable.call(tc.section_chips),
+			"card k=%.2f: PROW, MID and ENG stay clickable on the silhouette and on their buttons" % kk)
 		for label in ["Prow · Fore guns", "Midship · Flanks + shields", "Engines · Speed, turns, evasion"]:
 			check(called_hits.any(func(x): return label in str(x.tip)), "Called section names its systems: " + label)
 		tc.set_pinned_ship(_card(_fire("Fire 2 guns"), true, "mid"), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
@@ -281,7 +285,7 @@ func _verb_card(go: String, planned: bool, armed := {}, teach := false) -> Dicti
 		"steps": [{"n": 1, "label": "Move", "detail": "1 of 4 left", "st": "now"}, {"n": 2, "label": "Fire", "detail": "2 of 2 guns ready", "st": "todo"},
 			{"n": 3, "label": "End ship", "detail": "Space", "st": "todo"}],
 		"hint": "Move 3 hexes, then fire 2 guns.", "say": "Move 3 hexes, then fire 2 guns at the Raider.",
-		"keys": "Enter plays · Backspace undoes · Esc clears" if planned else "", "cue": Battle.plan_cue(false) if planned and go.contains("ire") else "",
+		"planned": planned, "cue": Battle.plan_cue(false) if planned and go.contains("ire") else "",
 		"aim": false, "teach": teach, "armed": armed, "buttons": btns}
 
 
@@ -301,15 +305,15 @@ func _check_deck_verbs(h) -> void:
 	var long_gun := one_gun.duplicate()
 	long_gun["gun"] = "Heavy Plasma Siege Lance Mark Two"
 	var cases := [
-		["Move here (Enter)", true, {}, ["MOVE HERE"]],
-		["Turn here (Enter)", true, {}, ["TURN HERE"]],
-		["Fire Oath lance (Enter)", true, one_gun, ["FIRE OATH LANCE"]],
-		["Fire Heavy Plasma Siege Lance Mark Two (Enter)", true, long_gun, ["FIRE HEAVY PLASMA SIEGE LANCE MARK TWO", "FIRE 1 GUN"]],
-		["Fire 2 guns (Enter)", true, {}, ["FIRE 2 GUNS"]],
-		["Move and fire (Enter)", true, {}, ["MOVE AND FIRE"]],
-		["Turn and fire (Enter)", true, {}, ["TURN AND FIRE"]],
-		["Burn and fire (Enter)", true, {}, ["BURN AND FIRE"]],
-		["Ram (Enter)", false, {}, ["RAM"]],
+		["Move here (Enter)", true, {}, ["Move Here"]],
+		["Turn here (Enter)", true, {}, ["Turn Here"]],
+		["Fire Oath lance (Enter)", true, one_gun, ["Fire Oath Lance"]],
+		["Fire Heavy Plasma Siege Lance Mark Two (Enter)", true, long_gun, ["Fire Heavy Plasma Siege Lance Mark Two", "Fire 1 Gun"]],
+		["Fire 2 guns (Enter)", true, {}, ["Fire 2 Guns"]],
+		["Move and fire (Enter)", true, {}, ["Move and Fire"]],
+		["Turn and fire (Enter)", true, {}, ["Turn and Fire"]],
+		["Burn and fire (Enter)", true, {}, ["Burn and Fire"]],
+		["Ram (Enter)", false, {}, ["Ram"]],
 	]
 	for sc in [0.9, 1.0, 1.15, 1.3]:
 		UiScale.set_player(sc)
@@ -380,8 +384,8 @@ func _check_armed_prompt(h) -> void:
 			var all_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "arm" and orders.encloses(Rect2(x.r)))   # weapon rows arm too
 			check(all_hit.size() == 1 and int(all_hit[0].arg) == 0, "%s: All guns is one hit that re-arms every gun" % tag)
 			var lab: Array = items.filter(func(it): return str(it.role) == "action")
-			check(lab.size() == 1 and str(lab[0].t) == "MOVE HERE" and not head.is_empty() and _rect(head[0]).end.y < _rect(lab[0]).position.y,
-				"%s: the plan's MOVE HERE stays the bottom row under the prompt" % tag)
+			check(lab.size() == 1 and str(lab[0].t) == "Move Here" and not head.is_empty() and _rect(head[0]).end.y < _rect(lab[0]).position.y,
+				"%s: the plan's Move Here stays the bottom row under the prompt" % tag)
 			var min_fs: float = items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
 			check(_overlaps(items) == 0 and min_fs >= 17.0, "%s: zero overlaps, 17 px floor (%d, %.0f)" % [tag, _overlaps(items), min_fs])
 			check(h.ledger.deck_rects().all(func(d): return Rect2(Vector2.ZERO, Vector2(root.size)).encloses(Rect2(d))),
@@ -472,9 +476,9 @@ func _check_split_verb(b, shooter: Dictionary, first: Dictionary, second: Dictio
 		b.hud.ledger.ensure_layout()
 		check(tc.pinned_id == foe.id and tc.pinned_data.bearing == 1
 			and not tc.fire_rect.has_area() and tc.has_fire_plan()
-			and b.hud.ledger.items.any(func(it): return it.role == "action" and it.t == "FIRE 2 GUNS")
+			and b.hud.ledger.items.any(func(it): return it.role == "action" and it.t == "Fire 2 Guns")
 			and b.aims == picks and JSON.stringify(b.api.view()) == before,
-			"live split: pinning either target keeps both picks and consolidated Orders CTA says FIRE 2 GUNS (%s)" % foe.id)
+			"live split: pinning either target keeps both picks and consolidated Orders CTA says Fire 2 Guns (%s)" % foe.id)
 	b._on_key(KEY_ESCAPE)
 	await _wait_idle(b, 5000)
 

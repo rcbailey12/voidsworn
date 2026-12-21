@@ -489,31 +489,30 @@ func _run() -> void:
 	var want_picks: int = b.aims.size()
 	b._refresh_ui()
 	var card_plan = b.hud._last.get("set_card", [{}])[0]
-	var keys_say := str((card_plan as Dictionary).get("keys", "")) if card_plan is Dictionary else ""
-	_check("Enter" in keys_say and "Backspace" in keys_say and "Esc" in keys_say, "the open plan's card names its keys on screen (%s)" % keys_say)
+	var plan_btns := {}
+	if card_plan is Dictionary:
+		for bt in card_plan.get("buttons", []):
+			plan_btns[str(bt.get("act", ""))] = str(bt.get("text", ""))
+	_check(card_plan is Dictionary and bool(card_plan.get("planned", false)) and "Enter" in str(plan_btns.get("confirm", ""))
+		and "Backspace" in str(plan_btns.get("undo", "")) and "Esc" in str(plan_btns.get("cancel", "")),
+		"the open plan's card names its keys on its buttons (%s)" % str(plan_btns))
 	# Artoo on PR 1643: the keys must be drawn, whole and on the sheet, at the compact and the full width
 	var L = b.hud.ledger
 	var keep_size: Vector2 = L.size
 	var keep_teach = L.card.get("teach", false)
 	for sz in [Vector2(1280, 720), Vector2(1920, 1080)]:
 		L.size = sz
-		# Issue 3370 run 5: with Teaching tips on the key row is drawn whole under the action...
-		L.card["teach"] = true
-		L.layout()
-		var shown := false
-		for it in L.items:
-			if str(it.get("role", "")) == "keys" and str(it["t"]) == keys_say and float(it["y"]) + float(it["h"]) <= sz.y:
-				shown = true
-		_check(shown, "at %dx%d the plan's keys are drawn whole under the action (Teaching tips on)" % [int(sz.x), int(sz.y)])
-		# ...and with them off the same keys are keycaps on the plan's buttons, on the sheet.
-		L.card["teach"] = false
-		L.layout()
-		var caps := {}
-		for it in L.items:
-			if str(it.get("role", "")) == "key" and float(it["y"]) + float(it["h"]) <= sz.y:
-				caps[str(it["t"])] = true
-		_check(caps.has("Enter") and caps.has("Bksp") and caps.has("Esc") and not L.items.any(func(it): return str(it.get("role", "")) == "keys"),
-			"at %dx%d the plan's keys are keycaps on its buttons with Teaching tips off (%s)" % [int(sz.x), int(sz.y), str(caps.keys())])
+		# Issue 4269: with Teaching tips on or off the keys are keycaps on the plan's buttons, each once, and never a key row.
+		for teach: bool in [true, false]:
+			L.card["teach"] = teach
+			L.layout()
+			var caps := {}
+			for it in L.items:
+				if str(it.get("role", "")) == "key" and float(it["y"]) + float(it["h"]) <= sz.y:
+					caps[str(it["t"])] = int(caps.get(str(it["t"]), 0)) + 1
+			_check(caps.get("Enter", 0) == 1 and caps.get("Bksp", 0) == 1 and caps.get("Esc", 0) == 1
+				and not L.items.any(func(it): return str(it.get("role", "")) == "keys"),
+				"at %dx%d the plan's keys are keycaps on its buttons, each once (Teaching tips %s: %s)" % [int(sz.x), int(sz.y), "on" if teach else "off", str(caps)])
 	L.card["teach"] = keep_teach
 	L.size = keep_size
 	L.layout()
