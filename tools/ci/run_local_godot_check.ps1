@@ -1,0 +1,166 @@
+# Windows PowerShell 5.1. Run from any directory with a full advertised SHA or a checkout.
+# .\tools\ci\run_local_godot_check.ps1 -Worktree . -Checks res://fx/test/smoke_lighting_check.gd
+[CmdletBinding(DefaultParameterSetName='Worker')]
+param(
+    [Parameter(Mandatory,ParameterSetName='Review')]
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$Head,
+    [Parameter(Mandatory,ParameterSetName='Worker')]
+    [ValidateNotNullOrEmpty()][string]$Worktree,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string[]]$Checks,
+    [string]$GodotExe = "$env:USERPROFILE\Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe",
+    [string]$DonorCache,
+    [ValidateRange(1,64)][int]$Jobs = 1,
+    [ValidateRange(1,86400)][int]$TimeoutSec = 180
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+$repo = (Get-Item -LiteralPath "$PSScriptRoot\..\..").FullName
+
+function Test-WarmCache([string]$Path) {
+    if (!(Test-Path -LiteralPath "$Path\global_script_class_cache.cfg" -PathType Leaf)) { return $false }
+    if (!(Test-Path -LiteralPath "$Path\imported" -PathType Container)) { return $false }
+    return [bool]([IO.Directory]::EnumerateFiles("$Path\imported") | Select-Object -First 1)
+}
+
+function Copy-CheckTree([string]$Source, [string]$Destination) {
+    & robocopy.exe $Source $Destination /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD .git .godot | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Copy failed ($LASTEXITCODE) from $Source" }
+}
+
+function Export-ReviewProject {
+    $pin = & git -C $repo rev-parse --verify "$Head^{commit}"
+    if ($LASTEXITCODE -ne 0 -or $pin -ne $Head) { throw "Invalid commit $Head" }
+    $refs = & git -C $repo ls-remote origin 'refs/heads/*' 'refs/pull/*/head'
+    if ($LASTEXITCODE -ne 0 -or !($refs -match "^$pin\s")) { throw "No live origin pin for $pin" }
+    $archive = "$scratch\project.tar"
+    & git -C $repo -c core.autocrlf=false archive --format=tar "--output=$archive" $pin -- godot
+    if ($LASTEXITCODE -ne 0) { throw "Archive failed for $pin" }
+    & tar.exe -xf $archive -C $scratch
+    if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $pin" }
+    Write-Host "Verified and archived $pin"
+}
+
+function Copy-ImportSidecars {
+    # A warm project also has ignored *.import remaps next to its assets.
+    # Only fill gaps for files in this snapshot. Never replace a tracked remap.
+    $donorProject = Split-Path -Parent $DonorCache
+    foreach ($asset in [IO.Directory]::EnumerateFiles($project, '*', 'AllDirectories')) {
+        $remap = $asset + '.import'
+        $from = $donorProject + $remap.Substring($project.Length)
+        if (![IO.File]::Exists($remap) -and [IO.File]::Exists($from)) {
+            [IO.File]::Copy($from, $remap)
+        }
+    }
+}
+
+function Start-Check([string]$Check, [int]$Index) {
+    $profileDir = "$scratch\godot_checks\xdg\$Index"
+    [void][IO.Directory]::CreateDirectory($profileDir)
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $GodotExe
+    $info.WorkingDirectory = $scratch
+    $info.Arguments = '--headless --path "{0}" --script "{1}" --log-file "{2}\godot.log"' -f $project,$Check,$profileDir
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    foreach ($name in 'APPDATA','LOCALAPPDATA','XDG_DATA_HOME','TEMP','TMP') {
+        $info.EnvironmentVariables[$name] = $profileDir
+    }
+    $process = [Diagnostics.Process]::Start($info)
+    $task = [pscustomobject]@{
+        Name = $Check
+        Process = $process
+        Timer = [Diagnostics.Stopwatch]::StartNew()
+        Stdout = $null
+        Stderr = $null
+    }
+    [void]$active.Add($task)
+    $task.Stdout = $process.StandardOutput.ReadToEndAsync()
+    $task.Stderr = $process.StandardError.ReadToEndAsync()
+}
+
+function Stop-Check($Process) {
+    if (!$Process.HasExited) {
+        # The console launcher can have an engine child. Only target this run's process tree.
+        & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null
+        if (!$Process.WaitForExit(5000)) { $Process.Kill(); $Process.WaitForExit() }
+    }
+    $Process.Dispose()
+}
+
+# Also accept comma-separated values from powershell.exe -File (no array binding there).
+$Checks = @($Checks -split ',')
+foreach ($check in $Checks) {
+    if ($check -cnotmatch '^res://(?:[\w-]+/)*[\w.-]+\.gd$') { throw "Invalid check path $check" }
+}
+$GodotExe = (Get-Item -LiteralPath $GodotExe).FullName
+if (![IO.File]::Exists($GodotExe) -or $GodotExe -notlike '*.exe') { throw 'Expected a Godot executable' }
+if ($Worktree) {
+    $source = (Get-Item -LiteralPath $Worktree).FullName
+    if (Test-Path -LiteralPath "$source\godot\project.godot") { $source = "$source\godot" }
+    if (!(Test-Path -LiteralPath "$source\project.godot" -PathType Leaf)) { throw 'Missing worktree project.godot' }
+}
+if (!$DonorCache) {
+    $candidates = @("$env:USERPROFILE\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot")
+    if ($Worktree) { $candidates = @("$source\.godot") + $candidates }
+    $DonorCache = $candidates | Where-Object { Test-WarmCache $_ } | Select-Object -First 1
+}
+if (!$DonorCache -or !(Test-WarmCache $DonorCache)) { throw 'Missing warm donor cache. Supply -DonorCache.' }
+$DonorCache = (Get-Item -LiteralPath $DonorCache -Force).FullName
+
+$temp = (Get-Item -LiteralPath $env:TEMP).FullName
+$scratch = Join-Path $temp ('vs_local_check_' + [guid]::NewGuid().ToString('N'))
+$project = "$scratch\godot"
+$active = New-Object Collections.ArrayList
+$failed = 0
+[void](New-Item -ItemType Directory -Path $scratch)
+try {
+    Write-Host "Scratch $scratch"
+    if ($Head) { Export-ReviewProject } else { Copy-CheckTree $source $project }
+    foreach ($check in $Checks) {
+        if (!(Test-Path -LiteralPath (Join-Path $project $check.Substring(6)) -PathType Leaf)) {
+            throw "Missing check $check"
+        }
+    }
+    Copy-ImportSidecars
+    Copy-CheckTree $DonorCache "$project\.godot"
+    if (!(Test-WarmCache "$project\.godot")) { throw 'Incomplete cache copy' }
+    $next = 0
+    while ($next -lt $Checks.Count -or $active.Count) {
+        while ($next -lt $Checks.Count -and $active.Count -lt $Jobs) {
+            Start-Check $Checks[$next] $next
+            $next++
+        }
+        foreach ($task in $active.ToArray()) {
+            $proc = $task.Process
+            if (!$proc.HasExited -or !$task.Stdout.IsCompleted -or !$task.Stderr.IsCompleted) {
+                if ($task.Timer.Elapsed.TotalSeconds -lt $TimeoutSec) { continue }
+                throw "Timeout after $TimeoutSec seconds for $($task.Name)"
+            }
+            $log = $task.Stdout.Result + [Environment]::NewLine + $task.Stderr.Result
+            Write-Host $log.Trim()
+            if ($proc.ExitCode -ne 0 -or $log -match 'SCRIPT ERROR|Parse Error' -or $log -cmatch '\bFAIL\b') {
+                Write-Host "FAIL $($task.Name) (exit $($proc.ExitCode))"
+                $failed++
+            } else { Write-Host "PASS $($task.Name)" }
+            $active.Remove($task)
+            $proc.Dispose()
+        }
+        if ($active.Count) { Start-Sleep -Milliseconds 50 }
+    }
+    if ($failed) { throw "$failed Godot check(s) failed" }
+} finally {
+    foreach ($task in $active) {
+        try { Stop-Check $task.Process } catch { Write-Warning $_ }
+    }
+    $owned = Get-Item -LiteralPath $scratch -Force
+    if ($owned.Parent.FullName -ne $temp -or $owned.FullName -ne $scratch -or
+        ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe cleanup path $scratch" }
+    for ($attempt = 0; $attempt -lt 4 -and (Test-Path -LiteralPath $scratch); $attempt++) {
+        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $scratch) { Start-Sleep -Milliseconds 250 }
+    }
+    if (Test-Path -LiteralPath $scratch) { throw "Cleanup failed for $scratch" }
+    Write-Host "Cleaned $scratch"
+}
