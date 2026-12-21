@@ -6,6 +6,15 @@ const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const missingHeadStep = 'Require exact PR head';
 
+// Only these jobs depend on the exact-head condition on Prepare source.
+// All checks also runs on orphans, and skipped jobs appear as completed.
+function startedAfterHeadCheck(job) {
+  if (job.status !== 'in_progress' &&
+      !(job.status === 'completed' && ['success', 'failure'].includes(job.conclusion))) return false;
+  return job.name === 'Prepare source' || job.name === 'Prepare Godot' ||
+    /^(Standing checks|Godot game checks|Godot rules|Rules safety net|A16 death seam) \(/.test(job.name);
+}
+
 async function recover({ repo, branch, sha, prNumber }, api, wait, attempts = 72) {
   const root = 'repos/' + repo;
   const runs = root + '/actions/workflows/checks.yml/runs?' +
@@ -27,6 +36,7 @@ async function recover({ repo, branch, sha, prNumber }, api, wait, attempts = 72
     const { jobs } = api(endpoint + '/attempts/1/jobs?per_page=100');
     const step = jobs.flatMap(job => job.steps || []).find(step => step.name === missingHeadStep);
     if (step?.conclusion === 'success' || step?.conclusion === 'skipped') return 'No late PR retry needed';
+    if (!step?.conclusion && jobs.some(startedAfterHeadCheck)) return 'No late PR retry needed';
     if (run.status !== 'completed') continue;
     if (run.conclusion !== 'failure' || step?.conclusion !== 'failure') return 'No missing PR failure to retry';
 
@@ -99,6 +109,8 @@ async function selfTest() {
   }
 }
 
+module.exports = { recover };
+
 if (require.main === module) {
   const [repo, branch, sha, prNumber] = process.argv.slice(2);
   const api = (path, method = 'GET') => {
@@ -113,7 +125,7 @@ if (require.main === module) {
         !/^[1-9][0-9]*$/.test(prNumber)) {
       throw new Error('Usage: node late_pr_retry.js <repo> <branch> <sha> <pr-number>');
     }
-    // auto_pr.yml sets LATE_PR_ATTEMPTS: the push checks take longer than the 12 minute default on a busy day.
+    // Keep room for a delayed start or a late PR failure on a busy day.
     const attempts = Number(process.env.LATE_PR_ATTEMPTS) || 72;
     console.log(await recover({ repo, branch, sha, prNumber }, api, () => delay(10000), attempts));
   };

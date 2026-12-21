@@ -23,6 +23,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           filter: blob:none
+          # The log checks read guide text, every README, the scenario count
+          # and the seat policy inputs. Path checks use the sparse Git index.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /HANDOFF.md
+            /AGENTS.md
+            /CLAUDE.md
+            /GLOSSARY.md
+            /docs/**/*.md
+            /contrib/opus/**/*.md
+            /contrib/opus/findings/
+            /contrib/opus/loop/
+            /contrib/opus/tools/*.js
+            /tools/ci/
+            README.md
+            /.agents/skills/
+            /.claude/rules/
+            /.claude/skills/*/SKILL.md
+            /.github/ISSUE_TEMPLATE/job.md
+            /.github/workflows/auto_pr.yml
+            /.github/workflows/checks.yml
+            /tools/pc/facts.json
+            /tools/pc/codex_issue.bat
+            /godot/rules/test/scenarios.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
