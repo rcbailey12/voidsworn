@@ -412,7 +412,6 @@ func _build(sig: String) -> void:
 	# Match flagship_podium.gd: scale star angular size to the 36-degree map lens at the map caller so world.gd keeps battle px untouched.
 	if env.sky != null and env.sky.sky_material is ShaderMaterial and is_instance_valid(cam) and cam.fov > 0.0:
 		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("px", deg_to_rad(cam.fov) / 1080.0)
-	env.background_energy_multiplier = BACKDROP_K
 	sys.sector_world = sector_world
 	var hs = sys.hollow_sun(root3, SUN_R, {
 		"quality": quality,

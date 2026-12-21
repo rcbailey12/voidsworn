@@ -658,7 +658,8 @@ vec3 bump_normal(vec3 n, vec3 pos, float h, float k) {
 	vec3 r1 = cross(dpdy, n); vec3 r2 = cross(n, dpdx);
 	float det = dot(dpdx, r1);
 	vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-	return normalize(abs(det) * n - grad * k);
+	vec3 v = abs(det) * n - grad * k;
+	return dot(v, v) > 1e-20 ? normalize(v) : n;   // an edge-on face (det 0) keeps its normal, never NaN into the glow (issue 4282)
 }
 """
 
