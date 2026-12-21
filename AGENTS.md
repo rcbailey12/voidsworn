@@ -96,6 +96,7 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
 Skills for every seat live in `.agents/skills/` (copied to `.claude/skills/` by `node contrib/opus/tools/sync_skills.js`);
 read `.agents/skills/README.md` first, its house notes win over the skill text. Issue tracker: `docs/agents/issue-tracker.md`.
 Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, never ADRs (`docs/agents/domain.md`).
+Fast GDScript navigation and blast-radius queries: `node tools/ci/gd_graph.js <outline|defs|callers|deps|impact>` (read-only, in-memory, supports `--root` and `--json`).
 
 ## Outside contributions (RULEBOOK 2.12)
 
