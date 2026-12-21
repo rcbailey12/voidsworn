@@ -181,10 +181,23 @@ function Initialize-SlotTrackedTree($slot, $repo, $pin) {
 }
 
 function Get-SlotImportKey($repo, $fleet, $godot) {
+  # Issue 4219 Dec 20 cross-review: include engine SHA-256 AND project.godot SHA-256 in the imports.tsv key.
+  # The old key hashed only the fleet manifest plus the engine's FullName, Length and LastWriteTimeUtc.Ticks,
+  # which collides when a planted or rebuilt engine keeps the same size and mtime, or when project.godot's
+  # importer section changes without a Git pin bump. Both producers (slotpayloads imports via Share-SlotPayloads)
+  # and consumers (slotpayloads seedimports via Seed-SlotImports) read the key through this helper, so mismatched
+  # engine/project bytes simply miss the index instead of seeding stale .godot/imported bytes.
   $exe = Get-Item -LiteralPath $godot -Force
   if ($exe -isnot [IO.FileInfo]) { throw 'missing Godot executable for import cache' }
   $pin = Run-Git -C $repo rev-parse HEAD | Select-Object -Last 1
-  return "$pin $(Hash $fleet) $($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks)"
+  $engineHash = Get-ImportEngineHash $godot
+  $engineKey = (Get-Sha256Lines ($engineHash -split "`n")).ToLowerInvariant()
+  if ($engineKey -cnotmatch '\A[0-9a-f]{64}\z') { throw 'slot import key needs an exact engine SHA-256' }
+  $projectFile = Assert-PayloadPath $repo 'godot/project.godot'
+  if (-not [IO.File]::Exists($projectFile)) { throw 'slot import key needs project.godot' }
+  $projectHash = Hash $projectFile
+  if ($projectHash -cnotmatch '\A[0-9a-f]{64}\z') { throw 'slot import key needs an exact project.godot SHA-256' }
+  return "$pin $(Hash $fleet) $($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks) engine=$engineKey project=$projectHash"
 }
 
 function Get-SlotImportBasename($relative) {

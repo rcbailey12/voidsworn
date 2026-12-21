@@ -82,10 +82,13 @@ function Test-SharedExportCheckout($projectFull, $root) {
 }
 
 function Test-SharedGpuSlotCheckout($projectFull, $root) {
-  # Issue 4219 / Issue 4206: let an owned GPU slot checkout (slots/slot_gpu_N/repo/godot) seed from the content-addressed
-  # shared import pool, with the same strict safety guards every other allowed checkout gets (RULEBOOK 3.3 untrusted-path
-  # rejection): the project must live under $root, the slot leaf must be slot_gpu_N, owner.txt must name an unreleased
-  # attempt whose token has a matching holder_$token.txt receipt, and both .git and project.godot must be present.
+  # Issue 4219 / Issue 4206 + Dec 20 cross-review: owner.txt sits in the slot dir (slots/slot_gpu_N/owner.txt), but
+  # slot.txt lives under the ATTEMPT directory that owner.txt names on its 'attempt <path>' line, with content
+  # "<slotDir>|<token>" (opus_job_head.ps1 line 2042). The earlier version read slot.txt from the slot dir and
+  # refused every real PC job. This version reads both files from the places opus_job_head actually writes them
+  # and verifies they agree. The attempt path must sit under $root and pass Assert-PayloadPath, so a planted
+  # owner.txt cannot steer this check at any path outside the PC tree. RULEBOOK 3.3 untrusted-path rejection
+  # (reparse points, '.', '..', unrooted relatives) is enforced on every join.
   if (-not $root) { return $false }
   if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $false }
   $base = Get-Item -LiteralPath $root -Force
@@ -93,9 +96,8 @@ function Test-SharedGpuSlotCheckout($projectFull, $root) {
     throw 'PC root is not a plain folder'
   }
   $rootFull = $base.FullName.TrimEnd('\', '/')
-  if (-not $projectFull.StartsWith($rootFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-    return $false
-  }
+  $sep = [IO.Path]::DirectorySeparatorChar
+  if (-not $projectFull.StartsWith($rootFull + $sep, [StringComparison]::OrdinalIgnoreCase)) { return $false }
   $rel = $projectFull.Substring($rootFull.Length + 1).Replace('\', '/')
   $parts = $rel -split '/'
   if ($parts.Count -ne 4 -or $parts[0] -ine 'slots' -or $parts[1] -cnotmatch '\Aslot_gpu_[0-9]+\z' -or
@@ -109,20 +111,43 @@ function Test-SharedGpuSlotCheckout($projectFull, $root) {
   if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) { return $false }
   $gitDir = Assert-PayloadPath $repo '.git'
   if (-not (Test-Path -LiteralPath $gitDir -PathType Container)) { return $false }
+  $slotItem = Get-Item -LiteralPath $slotDir -Force
+  if ($slotItem -isnot [IO.DirectoryInfo] -or ($slotItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
   $ownerFile = Assert-PayloadPath $slotDir 'owner.txt'
   if (-not (Test-Path -LiteralPath $ownerFile -PathType Leaf)) { return $false }
   $owner = [IO.File]::ReadAllText($ownerFile)
   if ($owner -match '(?m)^released ') { return $false }
   if ($owner -cnotmatch '(?m)^token ([0-9a-f]{32})\r?$') { return $false }
   $token = $Matches[1]
-  if ($owner -cnotmatch '(?m)^attempt [^\r\n]+\r?$') { return $false }
-  $holderFile = Assert-PayloadPath $slotDir "holder_$token.txt"
-  if (-not (Test-Path -LiteralPath $holderFile -PathType Leaf)) { return $false }
-  $slotFile = Assert-PayloadPath $slotDir 'slot.txt'
+  if ($owner -cnotmatch '(?m)^attempt ([^\r\n]+)\r?$') { return $false }
+  $attemptPath = $Matches[1]
+  if (-not [IO.Path]::IsPathRooted($attemptPath)) { return $false }
+  try { $attemptFull = [IO.Path]::GetFullPath($attemptPath).TrimEnd('\', '/') } catch { return $false }
+  if (-not $attemptFull.StartsWith($rootFull + $sep, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+  $attemptRel = $attemptFull.Substring($rootFull.Length + 1).Replace('\', '/')
+  $attemptChecked = $null
+  try { $attemptChecked = Assert-PayloadPath $rootFull $attemptRel } catch { return $false }
+  if ($attemptChecked -ine $attemptFull) { return $false }
+  if (-not (Test-Path -LiteralPath $attemptChecked -PathType Container)) { return $false }
+  $attemptItem = Get-Item -LiteralPath $attemptChecked -Force
+  if ($attemptItem -isnot [IO.DirectoryInfo] -or ($attemptItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  $slotFile = Assert-PayloadPath $attemptChecked 'slot.txt'
   if (-not (Test-Path -LiteralPath $slotFile -PathType Leaf)) { return $false }
   $slotLine = [IO.File]::ReadAllText($slotFile).Trim()
   $slotParts = $slotLine.Split('|')
-  if ($slotParts.Count -ne 2 -or $slotParts[1] -cne $token) { return $false }
+  if ($slotParts.Count -ne 2 -or $slotParts[0] -ine $slotDir -or $slotParts[1] -cne $token) { return $false }
+  $holderFile = Assert-PayloadPath $slotDir "holder_$token.txt"
+  if (-not (Test-Path -LiteralPath $holderFile -PathType Leaf)) { return $false }
+  if ([IO.File]::ReadAllText($holderFile).Trim() -cnotmatch '\Aheld [0-9]+ [0-9]+\z') { return $false }
+  # Active lease probe: a live holder keeps .slot-lease open exclusively. If this process can open it, no
+  # holder is alive for this slot and the match is stale. Mirrors Test-SlotHeld in opus_job_head.ps1.
+  $leaseFile = Assert-PayloadPath $slotDir '.slot-lease'
+  if (-not (Test-Path -LiteralPath $leaseFile -PathType Leaf)) { return $false }
+  try {
+    $probe = [IO.File]::Open($leaseFile, 'OpenOrCreate', 'ReadWrite', 'None')
+    $probe.Dispose()
+    return $false
+  } catch [IO.IOException] { }
   return $true
 }
 

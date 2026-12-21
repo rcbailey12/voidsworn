@@ -941,18 +941,22 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
     # shared pool, so a slot without a warm peer can start from a warm shared seed instead of paying for a 58 minute
     # full --import. Assert-SharedImportScratch enforces the same strict safety checks as every other allowed checkout.
     if ($env:TMO_SHARED_IMPORT -ceq '1' -and $importState -ceq 'cold import, full') {
-      $sharedImport = $null
+      # Issue 4219 Dec 20 cross-review: never assign $sharedImport here. The outer finally (line ~1368) and the
+      # exit-0 Save-SharedGodotSeed call (line ~1191) both key on $sharedImport, and a read-only GPU seed must
+      # not reach either: it has no exclusive lock to publish under, and its own lock was disposed in this
+      # block's finally. Use a dedicated local so the outer branches stay disabled for the GPU seed.
+      $gpuSeed = $null
       try {
         . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
         Assert-SharedImportScratch $slotImportProject $env:TEMP $gpuRoot
         $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
-        $sharedImport = Open-SharedImport $gpuRoot $slotImportProject $slotImportExe $variant -ReadOnlySeed
-        if ($null -ne $sharedImport) {
-          Import-SharedGodotSeed $sharedImport -ReadOnlySeed
-          Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport 'before_import')
-          if ($sharedImport.Assets -gt 0) {
+        $gpuSeed = Open-SharedImport $gpuRoot $slotImportProject $slotImportExe $variant -ReadOnlySeed
+        if ($null -ne $gpuSeed) {
+          Import-SharedGodotSeed $gpuSeed -ReadOnlySeed
+          Write-JobStepEvidence (Format-SharedImportEvidence $gpuSeed 'before_import')
+          if ($gpuSeed.Assets -gt 0) {
             $importState = 'cold import, seeded from shared pool'
-            $note = "shared Godot seed on GPU slot $($sharedImport.Pin): $($sharedImport.Assets) assets, $($sharedImport.Linked) linked bytes"
+            $note = "shared Godot seed on GPU slot $($gpuSeed.Pin): $($gpuSeed.Assets) assets, $($gpuSeed.Linked) linked bytes"
             Write-Output $note
             Write-JobStepEvidence $note
           }
@@ -960,7 +964,8 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
       } catch {
         Write-Output "run_timeout: shared Godot seed skipped on GPU slot: $($_.Exception.Message)"
       } finally {
-        if ($sharedImport -and $sharedImport.Lock) { $sharedImport.Lock.Dispose() }
+        if ($gpuSeed -and $gpuSeed.Lock) { $gpuSeed.Lock.Dispose() }
+        $gpuSeed = $null
       }
     }
     $Seconds = Get-SlotImportCeiling $Seconds $importState
@@ -1366,7 +1371,10 @@ exit 124
 }
 } finally {
   if ($sharedImport) {
-    $sharedImport.Lock.Dispose()
+    # Issue 4219 Dec 20 cross-review: Open-PayloadReadLock can return $null for Lock when pool\.lock is absent
+    # (e.g. corrupt pool); the outer finally used to call Dispose() on a null and throw ahead of GPU claim
+    # release. Guard both the Lock and the Dispose so the GPU claim always releases.
+    if ($sharedImport.Lock) { $sharedImport.Lock.Dispose() }
     Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport 'after_import')
   }
   if (-not $watch -and -not $displayReported) {
