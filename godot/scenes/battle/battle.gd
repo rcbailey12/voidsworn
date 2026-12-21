@@ -44,6 +44,7 @@ const CamRig := preload("res://render/camera_rig.gd")
 const CamDirector := preload("res://render/camera_director.gd")
 const StageIn := preload("res://render/stage_in.gd")   # issue 1434 (LOAD22): new meshes' first draws spread over the load
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
+const Parked := preload("res://render/parked.gd")   # issue 4274: left for good, not just paused by an F9 note
 const LoadClock := preload("res://main/load_clock.gd")   # issue 3010: click to first order, off unless VS_LOAD_CLOCK is set
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: faction colours come from fx/faction_looks.json only
@@ -1446,6 +1447,8 @@ var arrival_warm = null   # issue 1289: the hidden copies of the hulls that arri
 # issue 1434: what the load is doing now (bench/load_1434.gd names the phase of the worst frame under the cover)
 var load_phase := "":
 	set(v):
+		if v != load_phase:
+			last_progress = Time.get_ticks_msec() / 1000.0   # issue 4274: a load that reaches its next phase is moving
 		load_phase = v
 		if LoadClock.on and v != "" and not title_backdrop and not showcase:
 			LoadClock.mark(v)   # issue 3010: each load phase is a stage of the click-to-first-order clock
@@ -3024,7 +3027,7 @@ func _stale(g: int) -> bool:
 # _build_gen on, or the battle is out of the tree, or it is parked switched off in the tree while main.gd frees it in
 # slices behind the title (its awaits still wake there)
 func _left(build_gen: int) -> bool:
-	return build_gen != _build_gen or not is_inside_tree() or not can_process()
+	return build_gen != _build_gen or Parked.is_parked(self)
 
 
 # mark the battle retired before finished goes out: post-await work from it is rejected from here on
@@ -3220,6 +3223,9 @@ func _watch_progress(now: float) -> bool:
 	if not bot and (hold or _battle_modal_open() or not (busy or opening or warming or thinking or _threat_busy or api.phase == "enemy")):
 		last_progress = now
 		return false
+	if warming and _window_held():
+		last_progress = now
+		return false
 	if last_progress <= 0.0 or now - last_progress <= softlock_s:
 		return false
 	var why := "softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(softlock_s), str(api.phase), str(busy), str(V.get("round"))]
@@ -3231,6 +3237,12 @@ func _watch_progress(now: float) -> bool:
 		result = {"result": "softlock", "rounds": int(V.get("round", 0)), "errors": errors.duplicate(), "secs": now - t_start}
 		_finish(result)
 	return true
+
+
+# Issue 4274: a minimised window draws nothing, so a load waiting on frame_post_draw waits for the player, not on a fault.
+# The headless display never draws and never waits on that signal: its battles keep the watchdog.
+func _window_held() -> bool:
+	return DisplayServer.get_name() != "headless" and not DisplayServer.window_can_draw()
 
 
 func recovery_worker_active() -> bool:

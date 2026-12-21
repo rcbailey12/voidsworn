@@ -534,6 +534,28 @@ func _weapon_mix_2465(s: Sfx) -> void:
 	print("2465 runtime weapon mix checked %d routes" % routes)
 
 
+# Issue 4275: positional 3D players handle distance in sfx.gd, so Godot's default 5 kHz attenuation filter must stay off.
+func _positional_filter_4275(s: Sfx) -> void:
+	s.stop_all()
+	for spec in [
+		["gun_shell", {"pos": Vector3(12.0, 0.0, 0.0)}],
+		["hit", {"pos": Vector3(-12.0, 0.0, 0.0)}],
+		["boom_l", {"pos": Vector3(0.0, 0.0, 12.0), "death": true, "variant": "glasswrights"}],
+	]:
+		s.play(spec[0], spec[1])
+	var players_3d: Array = []
+	for v in s.active:
+		for p in v.players:
+			if p is AudioStreamPlayer3D:
+				players_3d.append(p)
+	_ok(players_3d.size() >= 3, "4275 positional cues spawn AudioStreamPlayer3D voices (%d)" % players_3d.size())
+	_ok(players_3d.all(func(p: AudioStreamPlayer3D) -> bool:
+		return p.attenuation_model == AudioStreamPlayer3D.ATTENUATION_DISABLED and is_zero_approx(p.attenuation_filter_db)),
+		"4275 positional 3D players disable attenuation_filter_db (0.0 dB, no 5 kHz muffle)")
+	s.stop_all()
+	heard.clear()
+
+
 func _audio_exits(restart: bool) -> void:
 	var battle := RestartBattle.new()
 	var sound := Sfx.new()
@@ -688,6 +710,7 @@ func _run() -> void:
 	_ok(api.load_rules() == "", "rules data loads")
 	await _move_audio_2465(s, api)
 	_weapon_mix_2465(s)
+	_positional_filter_4275(s)
 	for scenario in ["s7", "s29"]:
 		api.new_battle_scenario(scenario)
 		var events: Array = api.take_events()
