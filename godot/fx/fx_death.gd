@@ -2560,15 +2560,22 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 				job["death_priority"] = true
 				job.get_or_add("paint_next", 0)
 				fx.prioritize_death_pieces(s, job)
-		if not job.get("built", false) and not job.get("death_priority", false):
-			# An arrival or refresh may already be cutting or uploading when the ship dies.
-			job["death_priority"] = true
-			if s.has_meta("cut_work"):
-				var cut: CutWork = s.get_meta("cut_work")
-				cut.skip_lods()
-				_poll_dying_cut(fx, s, job)
-			else:
-				fx.prioritize_death_pieces(s, job)
+		if not job.get("built", false):
+			# Issue 4217: an in-flight post-damage refresh already matches damage_revision, so keep any
+			# already-built prior cut as cut_stale_fallback in case the in-flight recut hits the wall cap.
+			if not _small_open_bay(s) and not s.has_meta("cut_stale_fallback") and s.has_meta("cut_prev"):
+				var prev_fb: Variant = s.get_meta("cut_prev")
+				if prev_fb is Dictionary and _usable_cut_fallback(prev_fb as Dictionary):
+					s.set_meta("cut_stale_fallback", prev_fb as Dictionary)
+			if not job.get("death_priority", false):
+				# An arrival or refresh may already be cutting or uploading when the ship dies.
+				job["death_priority"] = true
+				if s.has_meta("cut_work"):
+					var cut: CutWork = s.get_meta("cut_work")
+					cut.skip_lods()
+					_poll_dying_cut(fx, s, job)
+				else:
+					fx.prioritize_death_pieces(s, job)
 		return
 	# Issue 4217: retain an already-built prior cut as a last-resort fallback ONLY if the fresh
 	# post-damage recut truly times out at the wall clock, so breached capitals break into real
@@ -9836,8 +9843,8 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var current_ready: bool = worker_done and s.cut_matches_damage(job)
 	var split_due: bool = fx.now >= float(s.get_meta("death_split", INF))
 	if current_ready:
-		if split_due and not needs_paint and not job.get("built", false) and job.get("out") is Array:
-			fx.finish_death_pieces_now(s, job, paint_expired)
+		if split_due and not pilot_paint and not job.get("built", false) and job.get("out") is Array:
+			fx.finish_death_pieces_now(s, job)
 		if job.get("built", false) and (not needs_paint or job.get("paint_ready", false)):
 			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job, paint_cap): return
 			if not fx.take_split_turn(s, deadline):
@@ -9856,8 +9863,12 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		return
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
+		# A cut delivered after the grace never had an upload slice before it. Its mesh queue keeps
+		# the original cold-cut deadline. A cut that was ready by the cap can no longer hold the swap.
+		var uploading_at_cap: bool = current_ready and paint_expired and not job.get("built", false) and job.get("out") is Array \
+			and float(job.get("cut_ready_at", -INF)) <= paint_cap
 		var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
-		if fx.now < deadline or _cut_wall_open(waited, cut, job):
+		if not uploading_at_cap and (fx.now < deadline or _cut_wall_open(waited, cut, job)):
 			if current_ready:
 				job["death_priority"] = true
 				fx.prioritize_death_pieces(s, job)
@@ -9870,16 +9881,6 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			var next: float = minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step
 			fx.later(minf(next, paint_cap) if needs_paint else next, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 			return
-		# Issue 4217: never discard a finished cut whose meshes were still uploading when the wall cap hit.
-		# Skip remaining wreck paint and finish installing the real cut pieces instead of falling back to "none".
-		if current_ready and not job.get("built", false) and job.get("out") is Array and not (job.get("out") as Array).is_empty():
-			fx.finish_death_pieces_now(s, job, true)
-			if job.get("built", false):
-				if s.has_meta("cut_stale_fallback"):
-					s.remove_meta("cut_stale_fallback")
-				fx.pend("split:collect_cut", t0)
-				_break_up(fx, s, cause, tint, job)
-				return
 	var stale: Dictionary = s.get_meta("cut_stale_fallback") if s.has_meta("cut_stale_fallback") else {}
 	var use_stale: bool = not prev_ready and _usable_cut_fallback(stale)
 	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))

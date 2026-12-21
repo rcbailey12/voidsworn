@@ -692,6 +692,7 @@ func stop_build() -> void:
 	_retire_hull_analysis()
 	_drop_staged_ship()
 	_drop_warm_arc()
+	_end_ssil_warm()
 	stage.stop()
 	if not _vp_saved.is_empty():
 		var vp := get_viewport()
@@ -938,6 +939,7 @@ func _begin(a) -> void:
 	_drop_staged_ship()
 	_build_gen += 1
 	_drop_warm_arc()
+	_end_ssil_warm()
 	var gen := _build_gen
 	load_phase = "start"
 	warming = true
@@ -1441,6 +1443,8 @@ var load_phase := "":
 var stage := StageIn.new()   # issue 1434 (LOAD22): holds each new mesh's first draw until the load gives it back
 var _staged_ship: ShipView   # not owned by the tree until its final surface materials are warm
 var _warm_arc: MeshInstance3D
+var _ssil_warm_saved: Dictionary = {}
+var _ssil_warm_gen := -1
 
 
 func _drop_staged_ship() -> void:
@@ -1455,6 +1459,15 @@ func _drop_warm_arc() -> void:
 		_warm_arc.hide()
 		_warm_arc.queue_free()
 	_warm_arc = null
+
+
+func _end_ssil_warm() -> void:
+	if _ssil_warm_saved.is_empty():
+		return
+	var saved := _ssil_warm_saved
+	_ssil_warm_saved = {}
+	_ssil_warm_gen = -1
+	LOOK.warm_ssil_end(env, saved)
 
 
 # Issue 3038: where prepare_hulls spent its time, by step (wall ms and frames), one console line per battle
@@ -1609,29 +1622,33 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
 	# Issue 4217: on Max quality, also warm SSIL ON for at least one draw frame under the load cover
 	# and restore it before dropping cover so hot-fracture SSIL ramp compiles zero pipelines mid-combat.
-	var ssil_warm := {}
 	if not title_backdrop:
 		_warm_arc = _make_warm_fan_edge()
 		add_child(_warm_arc)
 		if render_warmup:
-			ssil_warm = LOOK.warm_ssil_begin(env, str(args.get("quality", "max")))
+			_end_ssil_warm()
+			_ssil_warm_saved = LOOK.warm_ssil_begin(env, str(args.get("quality", "max")))
+			if not _ssil_warm_saved.is_empty():
+				_ssil_warm_gen = gen
 	load_phase = "camera_back"
 	for i in 2:
 		await get_tree().process_frame
 		if _left(gen):
+			if gen == _ssil_warm_gen:
+				_end_ssil_warm()
 			# A new build, stop_build(), or _exit_tree() already dropped this arc on a generation change.
 			if gen == _build_gen:
 				_drop_warm_arc()
-				LOOK.warm_ssil_end(env, ssil_warm)
 			return
-	if not ssil_warm.is_empty() and DisplayServer.get_name() != "headless":
+	if not _ssil_warm_saved.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		if _left(gen):
+			if gen == _ssil_warm_gen:
+				_end_ssil_warm()
 			if gen == _build_gen:
 				_drop_warm_arc()
-				LOOK.warm_ssil_end(env, ssil_warm)
 			return
-	LOOK.warm_ssil_end(env, ssil_warm)
+	_end_ssil_warm()
 	_drop_warm_arc()
 	cam.a = keep["a"]
 	cam.b = keep["b"]
@@ -3051,6 +3068,7 @@ func _exit_tree() -> void:
 			restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
+	_end_ssil_warm()
 	var had_stage_paint := stage.paint_prime_active_count() > 0
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
@@ -3171,6 +3189,7 @@ func _show_recovery(message: String, reason: String) -> void:
 	_rules_halt_shown = true
 	_gen += 1  # invalidate any playback and rules reads still awaiting a frame
 	_build_gen += 1
+	_end_ssil_warm()
 	_click_q.clear()
 	_threat_inputs.clear()
 	if is_in_group("battle_loading"): remove_from_group("battle_loading")
@@ -12644,7 +12663,7 @@ func _board_marks(show_up: bool) -> void:
 		var cells := mark.cells
 		var stern := sv.global_position
 		if sv.foot_shift.x > 0.0:
-			var bow: Vector3 = stern + sv.global_basis * sv.foot_shift
+			var bow := sv.to_global(sv.foot_shift * 2.0)
 			if cells.size() != 2 or cells[0] != Vector2(stern.x, stern.z) or cells[1] != Vector2(bow.x, bow.z):
 				cells = sv.mark_cells()
 		elif cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):

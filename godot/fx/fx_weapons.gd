@@ -46,7 +46,12 @@ const SMOKE := preload("res://fx/layers/smoke.gd")
 # Issue 4217: cache cyclic layer scripts per FX instance in dstate instead of calling load() on every hit.
 static func _mod(fx, path: String) -> GDScript:
 	if fx != null and fx.dstate is Dictionary:
-		var mods: Dictionary = fx.dstate.get_or_add("_fxw_mods", {})
+		var mods: Dictionary
+		if fx.dstate.has("_fxw_mods"):
+			mods = fx.dstate["_fxw_mods"]
+		else:
+			mods = {}
+			fx.dstate["_fxw_mods"] = mods
 		if mods.has(path):
 			return mods[path]
 		var sc: GDScript = load(path)

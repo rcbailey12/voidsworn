@@ -23,9 +23,37 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://render/look.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const SV := preload("res://render/ship_view.gd")
+const HT := preload("res://render/hull_table.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 var failures := 0
+
+
+class PhaseFixture extends RefCounted:
+	var phase := "player"
+
+
+class BattleFixture extends "res://scenes/battle/battle.gd":
+	func _ready() -> void:
+		set_process(false)
+		cine = "off"
+		cam = CamRig.new()
+		add_child(cam)
+		cam.set_process(false)
+		cam.position = Vector3(0, 8, 40)
+		cam.look_at(Vector3.ZERO)
+		board = Board.new()
+		add_child(board)
+		hud = HUD.new()
+		add_child(hud)
+		sfx = Sfx.new()
+		add_child(sfx)
+		death_audio = DeathAudio.new()
+		death_audio.sfx = sfx
+		add_child(death_audio)
+		api = PhaseFixture.new()
+		TBL = {"LEGION_HP": 0.35}
 
 
 func _init() -> void:
@@ -75,30 +103,33 @@ func _test_uploading_at_cap_and_paint_expired(world: Node3D) -> void:
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
 	_make_ship(world, fx, "sun_cap", "sunward", "Dreadnought")
 	var s = fx.ship("sun_cap")
+	# Build a complete pristine cut at damage_revision = 0 before the breach.
 	DEATH.precompute(fx, s, "blast", true)
 	while not DEATH.finish_precompute(fx, s):
 		await process_frame
-	# Upload only one surface so the cut is finished on the worker (out is Array) but built == false.
+	var pristine: Dictionary = s.get_meta("cut_job", {})
+	fx.finish_death_pieces_now(s, pristine)
+	# Breach advances damage_revision and death starts a fresh post-damage cut while retaining pristine fallback.
+	s.damage_revision += 1
+	fx.death("sun_cap", "blast")
+	while not DEATH.finish_precompute(fx, s):
+		await process_frame
+	# Upload only one surface so the fresh cut is finished on the worker (out is Array) but built == false.
 	fx._build_death_pieces(0)
 	var job: Dictionary = s.get_meta("cut_job", {})
 	_check(not bool(job.get("built", false)) and job.get("out") is Array and not (job.get("out") as Array).is_empty(),
-		"Sunward capital has finished cut geometry with partial upload before death")
-	fx.death("sun_cap", "blast")
-	# Simulate the exact Order 39 x012 failure: paint_cap expired while meshes were still uploading,
-	# and cut_ready_at <= paint_cap (which previously tripped uploading_at_cap -> split_route = "none").
+		"Sunward capital has finished post-damage cut geometry with partial upload before paint cap")
+	# Simulate the exact Order 39 x012 failure: paint_cap expired while the fresh post-damage cut was
+	# still uploading (cut_ready_at <= paint_cap -> uploading_at_cap == true). It must release at paint_cap
+	# without synchronously draining the stalled upload AND break into real pieces via cut_stale_fallback.
 	var paint_cap: float = DEATH._wreck_paint_deadline(s)
 	job["cut_ready_at"] = paint_cap - 0.1
 	fx.now = paint_cap + 0.05
 	fx.pace = 1
 	DEATH._break_up_when_ready(fx, s, "blast", Color.WHITE, fx.now - 0.01)
-	var guard := 0
-	while not s.has_meta("death_hidden") and guard < 120:
-		fx.step(1.0 / 60.0)
-		await process_frame
-		guard += 1
 	var route := str(s.get_meta("death_split_route", "")) if s.has_meta("death_split_route") else ""
-	_check(s.has_meta("death_hidden") and route != "none" and fx.wreck_pieces("sun_cap") > 0,
-		"Sunward capital finishes partial upload past paint_cap instead of falling back to none (route=%s, pieces=%d)" % [
+	_check(s.has_meta("death_hidden") and not bool(job.get("built", false)) and route != "none" and fx.wreck_pieces("sun_cap") > 0,
+		"breached Sunward capital hitting uploading_at_cap falls back to built prior cut without draining stalled upload (route=%s, pieces=%d)" % [
 			route, fx.wreck_pieces("sun_cap")])
 	fx.release()
 	fx.queue_free()
@@ -140,7 +171,8 @@ func _test_breached_stale_cut_fallback_and_hold(world: Node3D) -> void:
 	_check(fx.hold_speculative_cut(), "hold_speculative_cut blocks living speculative cuts while a dying ship cuts")
 	fx.pace = 0
 	# Advance past the split deadline and cold_cut_wall + PUBLICATION_GRACE.
-	var dl: float = float(s.get_meta("death_start", 0.0)) + float(s.get_meta("death_timeline").end)
+	var tl = s.get_meta("death_timeline", null)
+	var dl: float = float(s.get_meta("death_start", 0.0)) + (float(tl.end) if tl != null else 0.0)
 	fx.now = dl + 0.05
 	s.set_meta("death_wall_usec", Time.get_ticks_usec() - int((DEATH.cold_cut_wall + DEATH.PUBLICATION_GRACE + 0.5) * 1e6))
 	fx.step(1.0 / 60.0)
@@ -152,6 +184,50 @@ func _test_breached_stale_cut_fallback_and_hold(world: Node3D) -> void:
 		"breached capital falls back to built prior cut on fresh recut wall timeout instead of none (route=%s, pieces=%d)" % [
 			route, fx.wreck_pieces("barge")])
 	_check(not s.has_meta("cut_stale_fallback"), "cut_stale_fallback meta is cleaned up after breakup")
+	fx.release()
+	fx.queue_free()
+
+
+func _test_inflight_matching_recut_keeps_cut_prev(world: Node3D) -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
+	_make_ship(world, fx, "barge_inflight", "hullbreakers", "Battle-barge")
+	var s = fx.ship("barge_inflight")
+	# Build a complete pristine cut at damage_revision = 0.
+	DEATH.precompute(fx, s, "blast", true)
+	while not DEATH.finish_precompute(fx, s):
+		await process_frame
+	var pristine: Dictionary = s.get_meta("cut_job", {})
+	fx.finish_death_pieces_now(s, pristine)
+	# Simulate _cut_refresh already launching a post-damage recut at damage_revision = 1 before death,
+	# keeping the built pristine cut in cut_prev while the new matching-revision job is still in flight.
+	s.damage_revision += 1
+	s.set_meta("cut_prev", pristine)
+	var gate := Semaphore.new()
+	var stuck_tid: int = fx.submit_death_cut(func() -> void: gate.wait())
+	var inflight := {"damage_revision": s.damage_revision, "built": false, "cause": "blast", "out": null, "meshes": []}
+	s.set_meta("cut_job", inflight)
+	s.set_meta("cut_task", stuck_tid)
+	s.remove_meta("cut_work")
+	var prev_wall: float = DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 0.15
+	fx.death("barge_inflight", "blast")
+	_check(s.has_meta("cut_stale_fallback") and is_same(s.get_meta("cut_stale_fallback", null), pristine),
+		"_prepare_death_cut stashes built cut_prev into cut_stale_fallback when a matching-revision recut is already in flight")
+	var tl = s.get_meta("death_timeline", null)
+	var dl: float = float(s.get_meta("death_start", 0.0)) + (float(tl.end) if tl != null else 0.0)
+	fx.now = dl + 0.05
+	s.set_meta("death_wall_usec", Time.get_ticks_usec() - int((DEATH.cold_cut_wall + DEATH.PUBLICATION_GRACE + 0.5) * 1e6))
+	fx.step(1.0 / 60.0)
+	await process_frame
+	gate.post()
+	DEATH.cold_cut_wall = prev_wall
+	var route := str(s.get_meta("death_split_route", "")) if s.has_meta("death_split_route") else ""
+	_check(s.has_meta("death_hidden") and route != "none" and fx.wreck_pieces("barge_inflight") > 0,
+		"in-flight matching-revision recut timeout falls back to built cut_prev instead of none (route=%s, pieces=%d)" % [
+			route, fx.wreck_pieces("barge_inflight")])
 	fx.release()
 	fx.queue_free()
 
@@ -193,6 +269,16 @@ func _test_ssil_and_transparent_warmup(world: Node3D) -> void:
 			if is_equal_approx(mi.transparency, 0.999) and mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 				saw_prime = true
 	_check(saw_fade and saw_prime, "_warm_piece_surface builds transparent dissolve (0.5) and depth-prime (0.999) warmup proxies")
+	_make_ship(world, fx, "warm_cap", "hullbreakers", "Dreadnought")
+	var ws = fx.ship("warm_cap")
+	var dtmp := Node3D.new()
+	world.add_child(dtmp)
+	fx._warm_dissolve_meshes(dtmp, ws)
+	var first_dissolve := dtmp.get_child_count()
+	fx._warm_dissolve_meshes(dtmp, ws)
+	_check(first_dissolve > 0 and dtmp.get_child_count() == first_dissolve,
+		"_warm_dissolve_meshes warms transparent dissolve and depth-prime passes once per format (%d draws)" % first_dissolve)
+	dtmp.queue_free()
 	var labels := 0
 	for line in FileAccess.get_file_as_string("res://render/test/shader_bank_manifest.txt").split("\n"):
 		var t := line.strip_edges()
@@ -202,6 +288,60 @@ func _test_ssil_and_transparent_warmup(world: Node3D) -> void:
 	tmp.queue_free()
 	fx.release()
 	fx.queue_free()
+
+
+func _test_battle_ssil_stop_build_and_two_hex_marks(world: Node3D) -> void:
+	var b := BattleFixture.new()
+	world.add_child(b)
+	# 1. stop_build() during in-flight SSIL warmup restores standard Max env settings.
+	b.env = Environment.new()
+	LOOK.apply(b.env, null, null, {"quality": "max", "cinema": false})
+	var base_ssao := b.env.ssao_intensity
+	b._ssil_warm_saved = LOOK.warm_ssil_begin(b.env, "max", false)
+	b._ssil_warm_gen = b._build_gen
+	_check(b.env.ssil_enabled and is_equal_approx(b.env.ssao_intensity, LOOK.SSAO_WITH_SSIL),
+		"battle SSIL warmup activates SSIL and paired SSAO before stop_build")
+	b.stop_build()
+	_check(not b.env.ssil_enabled and is_equal_approx(b.env.ssao_intensity, base_ssao) and b._ssil_warm_saved.is_empty(),
+		"stop_build() restores env.ssil_enabled = false and original env.ssao_intensity")
+
+	# 2. Two-hex _board_marks cache: steady-pose hit and move/rotate invalidation using foot_shift * 2.0.
+	var sv := SV.new()
+	b.add_child(sv)
+	sv.set_process(false)
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
+	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
+	sv._ring()
+	sv.set_marker(false)
+	sv.position = Vector3(12.0, 0.0, -4.0)
+	sv.rotation.y = 0.0
+	b.views["two_hex"] = sv
+	b.VU["two_hex"] = {"id": "two_hex", "side": "player"}
+	b.cam.r = 170.0
+	b.cam.snap()
+	b._board_marks(true)
+	var l0: int = b._mark_layouts
+	var want0 := sv.mark_cells()
+	_check(b._mark_inputs.size() == 1 and b._mark_inputs[0].cells == want0,
+		"two-hex _board_marks populates exact stern and bow cells (foot_shift * 2.0)")
+	b._board_marks(true)
+	_check(b._mark_layouts == l0,
+		"two-hex _board_marks hits cache on steady pose without false misses")
+	sv.rotation.y = PI / 3.0
+	b._board_marks(true)
+	var want1 := sv.mark_cells()
+	_check(b._mark_layouts == l0 + 1 and b._mark_inputs[0].cells == want1 and want1[1] != want0[1],
+		"two-hex _board_marks invalidates cache when rotation moves bow cell")
+	b._board_marks(true)
+	_check(b._mark_layouts == l0 + 1,
+		"two-hex _board_marks hits cache again at rotated steady pose")
+	sv.position += Vector3(6.0, 0.0, -3.0)
+	b._board_marks(true)
+	var want2 := sv.mark_cells()
+	_check(b._mark_layouts == l0 + 2 and b._mark_inputs[0].cells == want2,
+		"two-hex _board_marks invalidates cache when translation moves stern and bow cells")
+	b.queue_free()
 
 
 func _test_cpu_hotspots_and_light_parity(world: Node3D) -> void:
@@ -272,6 +412,28 @@ func _test_cpu_hotspots_and_light_parity(world: Node3D) -> void:
 			parity_ok = false
 	_check(parity_ok and want_n == 4, "_pick_combat_lights upper-bound early-out matches brute-force top-4 lights exactly")
 
+	# 2b. Exact 4th-place tie-breaking parity against original d / reach formula
+	var fx_tie := FX.new()
+	world.add_child(fx_tie)
+	fx_tie.manual = true
+	fx_tie.setup({"quality": "max", "camera": null, "shake": 0.0, "seed": 4218})
+	var tat := Vector3.ZERO
+	var tie_reach := 17.3
+	# First 3 lights are closer and stronger; lights 3 and 4 sit at bit-identical distance/reach/energy.
+	fx_tie.light(Vector3(0.5, 0.0, 0.0), fx_tie.now, 1.0, 6.0, Color.WHITE, 1, tie_reach)
+	fx_tie.light(Vector3(-0.6, 0.0, 0.0), fx_tie.now, 1.0, 5.5, Color.WHITE, 1, tie_reach)
+	fx_tie.light(Vector3(0.0, 0.7, 0.0), fx_tie.now, 1.0, 5.0, Color.WHITE, 1, tie_reach)
+	var pos3 := Vector3(2.5, 1.5, -3.0)
+	var pos4 := Vector3(-2.5, -1.5, 3.0)
+	fx_tie.light(pos3, fx_tie.now, 1.0, 3.0, Color.WHITE, 1, tie_reach)
+	fx_tie.light(pos4, fx_tie.now, 1.0, 3.0, Color.WHITE, 1, tie_reach)
+	fx_tie.step(0.05)
+	var tie_picked := fx_tie.top_combat_lights(tat, 4)
+	_check(tie_picked.size() == 4 and (tie_picked[3]["position"] as Vector3).is_equal_approx(pos3),
+		"_pick_combat_lights keeps exact pool order on 4th-place tie (index 3 beats index 4)")
+	fx_tie.release()
+	fx_tie.queue_free()
+
 	# 3. _picture_stock scaling, _prewarm_picture_pools RNG invariance, and fx_weapons cached _mod
 	var rng_before: int = fx.rng.state
 	fx._prewarm_picture_pools()
@@ -308,7 +470,9 @@ func _run() -> void:
 	root.add_child(world)
 	await _test_uploading_at_cap_and_paint_expired(world)
 	await _test_breached_stale_cut_fallback_and_hold(world)
+	await _test_inflight_matching_recut_keeps_cut_prev(world)
 	_test_ssil_and_transparent_warmup(world)
+	_test_battle_ssil_stop_build_and_two_hex_marks(world)
 	_test_cpu_hotspots_and_light_parity(world)
 	world.queue_free()
 	await process_frame

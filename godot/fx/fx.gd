@@ -303,7 +303,6 @@ var _lit_col := PackedColorArray()
 var _lit_energy := PackedFloat32Array()
 var _lit_range := PackedFloat32Array()
 var _lit_range_sq := PackedFloat32Array()
-var _lit_inv_range_sq := PackedFloat32Array()
 var _lit_atten := PackedFloat32Array()
 var _lit_peak := PackedFloat32Array()
 var _lit_idx := PackedInt32Array()
@@ -2846,7 +2845,6 @@ func _ensure_lit() -> void:
 		_lit_energy.resize(cap)
 		_lit_range.resize(cap)
 		_lit_range_sq.resize(cap)
-		_lit_inv_range_sq.resize(cap)
 		_lit_atten.resize(cap)
 		_lit_peak.resize(cap)
 	_gather_lit(_lpool)
@@ -2866,7 +2864,7 @@ func _pick_combat_lights(at: Vector3, max_count: int) -> int:
 		_lit_idx.resize(room)
 	var lpos := _lit_pos
 	var lrsq := _lit_range_sq
-	var linv := _lit_inv_range_sq
+	var lreach := _lit_range
 	var lpeak := _lit_peak
 	var latten := _lit_atten
 	var n := 0
@@ -2876,14 +2874,17 @@ func _pick_combat_lights(at: Vector3, max_count: int) -> int:
 		if d2 >= lrsq[i]:
 			continue
 		var peak := lpeak[i]
-		if peak <= 0.0:
+		var atten := latten[i]
+		if peak <= 0.0 or (n == room and atten >= 0.0 and peak <= min_score):
 			continue
-		var r2 := d2 * linv[i]
+		var d := sqrt(d2)
+		var ratio := d / lreach[i]
+		var r2 := ratio * ratio
 		var edge := 1.0 - r2 * r2   # Godot's own omni falloff, level inside one unit
 		var upper := peak * edge * edge
-		if upper <= 0.0 or (n == room and upper <= min_score):
+		if upper <= 0.0 or (n == room and atten >= 0.0 and upper <= min_score):
 			continue
-		var score := upper if d2 <= 1.0 else upper * pow(sqrt(d2), -latten[i])
+		var score := upper if d <= 1.0 else upper * pow(d, -atten)
 		if score <= 0.0 or (n == room and score <= min_score):
 			continue
 		var k := n if n < room else n - 1   # a full list drops its weakest
@@ -2931,9 +2932,7 @@ func _gather_lit(pool: Array) -> void:
 		_lit_col[_lit_n] = c
 		_lit_energy[_lit_n] = e
 		_lit_range[_lit_n] = r
-		var rsq := r * r
-		_lit_range_sq[_lit_n] = rsq
-		_lit_inv_range_sq[_lit_n] = 1.0 / rsq if rsq > 0.0 else 0.0
+		_lit_range_sq[_lit_n] = r * r
 		_lit_atten[_lit_n] = l.omni_attenuation
 		_lit_peak[_lit_n] = e * maxf(c.r, maxf(c.g, c.b))
 		_lit_n += 1
@@ -4622,6 +4621,7 @@ func _warm_arrival_mesh(tmp: Node3D, s: SHIP, ref: WeakRef) -> void:
 	if _warm_seen.has(sig):
 		return   # a twin of this mesh came first
 	_warm_hull_mesh(tmp, s, mi, tmp.get_child_count(), sig)
+	_warm_dissolve_mesh(tmp, s, mi)
 	_count_post("meshes")
 
 
@@ -5507,6 +5507,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			continue
 		var ship: SHIP = ships[sid]
 		hk = _warm_hull_meshes(tmp, ship, seen, hk)
+		_warm_dissolve_meshes(tmp, ship)
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -5843,6 +5844,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	for sid in plan.get("ships", []):
 		if ships.has(sid):
 			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+			_warm_dissolve_meshes(tmp, ships[sid])
 	var cards := 0
 	var new_cards: Array = plan.get("cards", [])
 	if not new_cards.is_empty():
@@ -6130,50 +6132,28 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 	var pm := MeshInstance3D.new()
 	dm.mesh = smi.mesh
 	pm.mesh = smi.mesh
-	var depth_slag := DEATH._slag_material({})
 	for si in smi.mesh.get_surface_count():
 		var source := smi.get_active_material(si)
 		var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
 		dm.set_surface_override_material(si, damage)
-		var raw_fmt := 0
-		var fmt := 0
-		var cut_fmt := 0
-		if smi.mesh is ArrayMesh:
-			# Ignore Godot's format version bits when comparing with the full-mesh draws above.
-			raw_fmt = (smi.mesh as ArrayMesh).surface_get_format(si)
-			raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
-			fmt = raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
-			cut_fmt = (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
 		if warm_pieces and sh.hull.authored and HULL.interior_material(smi.mesh.surface_get_material(si)):
-			var dark_mat := dark_interior(source)
-			pm.set_surface_override_material(si, dark_mat)
-			if smi.mesh is ArrayMesh:
-				_warm_piece_surface(tmp, fmt, dark_mat, false, 0.5, true)
-				_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
-				if cut_fmt != fmt:
-					_warm_piece_surface(tmp, cut_fmt, dark_mat, false, 0.5, true)
-					_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+			pm.set_surface_override_material(si, dark_interior(source))
 			continue
 		var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
 		pm.set_surface_override_material(si, power)
 		if warm_pieces and smi.mesh is ArrayMesh:
+			# Ignore Godot's format version bits when comparing with the full-mesh draws above.
+			var raw_fmt := (smi.mesh as ArrayMesh).surface_get_format(si)
+			raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+			var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
 			if cut_fmt != raw_fmt:
 				_warm_piece_surface(tmp, cut_fmt, damage)
 				_warm_piece_surface(tmp, cut_fmt, power)
-			# Issue 4217: warm transparent dissolve + depth-prime passes per cut vertex format under load cover.
-			_warm_piece_surface(tmp, fmt, damage, false, 0.5, true)
-			_warm_piece_surface(tmp, fmt, power, false, 0.5, true)
-			_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
-			if cut_fmt != fmt:
-				_warm_piece_surface(tmp, cut_fmt, damage, false, 0.5, true)
-				_warm_piece_surface(tmp, cut_fmt, power, false, 0.5, true)
-				_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
 			if wreck:
 				_warm_piece_surface(tmp, fmt, power, true)
-				_warm_piece_surface(tmp, fmt, power, true, 0.5, true)
 				if cut_fmt != fmt:
 					_warm_piece_surface(tmp, cut_fmt, power, true)
-					_warm_piece_surface(tmp, cut_fmt, power, true, 0.5, true)
 	var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
 	dm.scale = Vector3.ONE * (0.6 * unit / dext)
 	dm.position = Vector3(0, -2, 1) * unit
@@ -6210,3 +6190,51 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 				tmp.add_child(im_t)
 			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
 	return hk
+
+
+# Issue 4217: warm transparent dissolve (transparency = 0.5) and depth-prime (transparency = 0.999,
+# no shadows) passes per cut vertex format under the load cover without adding extra opaque piece
+# draws to _warm_hull_meshes (lossless_perf_4037_check).
+func _warm_dissolve_meshes(tmp: Node3D, sh: SHIP) -> void:
+	for m in sh.meshes:
+		if not is_instance_valid(m):
+			continue
+		var smi := m as MeshInstance3D
+		if smi == null or smi.mesh == null:
+			continue
+		_warm_dissolve_mesh(tmp, sh, smi)
+
+
+func _warm_dissolve_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D) -> void:
+	if not (smi.mesh is ArrayMesh):
+		return
+	var arr := smi.mesh as ArrayMesh
+	var wreck := DEATH._wreck_depth_copy(sh.faction)
+	var depth_slag := DEATH._slag_material({})
+	for si in arr.get_surface_count():
+		var source := smi.get_active_material(si)
+		var raw_fmt := arr.surface_get_format(si)
+		raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+		var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+		var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+		if sh.hull.authored and HULL.interior_material(arr.surface_get_material(si)):
+			var dark_mat := dark_interior(source)
+			_warm_piece_surface(tmp, fmt, dark_mat, false, 0.5, true)
+			_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
+			if cut_fmt != fmt:
+				_warm_piece_surface(tmp, cut_fmt, dark_mat, false, 0.5, true)
+				_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+			continue
+		var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
+		var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
+		_warm_piece_surface(tmp, fmt, damage, false, 0.5, true)
+		_warm_piece_surface(tmp, fmt, power, false, 0.5, true)
+		_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
+		if cut_fmt != fmt:
+			_warm_piece_surface(tmp, cut_fmt, damage, false, 0.5, true)
+			_warm_piece_surface(tmp, cut_fmt, power, false, 0.5, true)
+			_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+		if wreck:
+			_warm_piece_surface(tmp, fmt, power, true, 0.5, true)
+			if cut_fmt != fmt:
+				_warm_piece_surface(tmp, cut_fmt, power, true, 0.5, true)
