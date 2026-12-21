@@ -11,11 +11,10 @@ const common = path.resolve(__dirname, '../../../tools/pc/runner_common.ps1');
 const janitor = path.join(path.dirname(common), 'janitor.ps1');
 const ownerFile = '.voidsworn-run-owner';
 const root = isMainThread ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'runner-cleanup-proof-'));
-// PR 1813 measured a 2.1x slowdown with overlapping PC lanes. Allow 65 s instead of 30 s per child.
-const childTimeout = 65000;
-// Issue 1739: with overlapping lanes the dry scan was still checking kept folders at 140 s.
-// One janitor dry run took over 65 s on a hosted Linux runner while the slot fixtures ran beside it (main 5f620737).
-const janitorTimeout = windows ? 240000 : 150000;
+// Keep the PC lane and git limits. Hosted pwsh competes with three other standing rows
+// as well as this test's four workers. Janitor scans can also start a nested shell.
+const shellTimeout = windows ? 65000 : 150000;
+const janitorTimeout = 240000;
 const temp = path.join(root, 'temp'), board = path.join(root, 'board');
 const mirror = path.join(root, 'mirror.git'), repo = path.join(board, 'repo');
 const legacyOrigin = path.join(root, 'legacy-origin.git');
@@ -38,7 +37,7 @@ function write(file, value) {
   fs.writeFileSync(file, value);
 }
 function read(file) { return fs.readFileSync(file, 'utf8'); }
-function execute(exe, args, input, extra = {}, timeout = childTimeout, expected = 0) {
+function execute(exe, args, input, extra = {}, timeout = shellTimeout, expected = 0) {
   const merged = { ...env, ...extra };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   // Janitor can start another PowerShell. Its working directory must survive fixture cleanup if its parent times out.
@@ -47,14 +46,15 @@ function execute(exe, args, input, extra = {}, timeout = childTimeout, expected 
     input, cwd: path.dirname(root), env: merged, encoding: 'utf8', windowsHide: true, timeout
   });
   const r = extra.JANITOR_PROOF_SCRIPT ? spawn() : timed(label, spawn);
-  assert.equal(r.status, expected, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
+  assert.equal(r.status, expected, `${exe} ${label} (timeout ${timeout} ms): error=${r.error || 'none'}, signal=${r.signal || 'none'}` +
+    `\nstderr: ${r.stderr || ''}\nstdout: ${r.stdout || ''}\ncommand: ${exe} ${args.join(' ')}`);
   return r.stdout.trim();
 }
-const git = (args, input) => execute('git', args, input);
+const git = (args, input) => execute('git', args, input, {}, 65000);
 function shared(args, scratch = '', issue = '', extra = {}, expected = 0) {
   const scratchEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   execute(windows ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', common, ...args], undefined,
-    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra }, childTimeout, expected);
+    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra }, shellTimeout, expected);
 }
 function start(name, issue = '') {
   const out = path.join(root, name);

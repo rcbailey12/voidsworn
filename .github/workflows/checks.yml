@@ -289,7 +289,7 @@ jobs:
           overwrite: true
           retention-days: 7
   standing-checks:
-    name: Standing checks (rules, text, saves, ${{ matrix.shard }} of 2)
+    name: Standing checks (rules, text, saves, ${{ matrix.shard }} of 4)
     needs: [changes, prepare]
     if: needs.changes.outputs.run_standing == 'true' && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
@@ -297,10 +297,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     outputs:
       suite1: ${{ steps.standing.outputs.suite1 }}
       suite2: ${{ steps.standing.outputs.suite2 }}
+      suite3: ${{ steps.standing.outputs.suite3 }}
+      suite4: ${{ steps.standing.outputs.suite4 }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -742,12 +744,13 @@ jobs:
           const expected = JSON.parse(jobs.prepare.outputs.rows);
           const suites = jobs['standing-checks'].outputs;
           const keys = Object.keys(suites).sort();
-          assert.deepEqual(keys, ['suite1', 'suite2'], 'Unexpected standing suites');
+          assert.deepEqual(keys, ['suite1', 'suite2', 'suite3', 'suite4'], 'Unexpected standing suites');
           const actual = keys.flatMap(key => {
             const rows = JSON.parse(suites[key]);
             assert.ok(Array.isArray(rows) && rows.length, 'Missing standing results for ' + key);
             return rows;
           });
+          assert.equal(new Set(actual.map(([name]) => name)).size, actual.length, 'Duplicate standing row');
           assert.deepEqual(actual.sort(), expected.sort(), 'Standing rows or waivers differ from the plan');
           console.log('Verified', actual.length, 'standing rows exactly once for', plan.merged_tree);
           NODE
