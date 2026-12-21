@@ -88,6 +88,16 @@ class AudioBattle extends QuietBattle:
 	func _enemy_phase(_id: String) -> void:
 		pass
 
+class PolishGfxStub extends Node:
+	var now := 0.0
+	func volley(..._a: Array) -> Dictionary:
+		return {"done": 0.0, "fires": [], "impacts": []}
+
+class PolishBattle extends QuietBattle:
+	var floats_seen: Array = []
+	func _float(id, text: String, _col: Color, _dy := 0.0) -> void:
+		floats_seen.append([str(id), text])
+
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
 	var heard: Array = []
@@ -556,6 +566,264 @@ func _positional_filter_4275(s: Sfx) -> void:
 	heard.clear()
 
 
+# Issue 4281 (Audit PR 3B): burning/tick cues once per ship per batch, 0.25 s / 0.35 s engine loop fades,
+# Nova boom_l + bass_drop with caster faction variant and no wreck groan, and quiet() keeping ui unattenuated.
+func _battle_audio_polish_4281(s: Sfx) -> void:
+	# 1. EVENT_CUES + burning/tick once per ship per batch across fire/burning, acid, storm, and tidal.
+	_ok(QuietBattle.event_cue({"t": "burning"}) == ["boom_s", 0.3, 1.0],
+		"4281 burning maps to boom_s at 0.3 gain")
+	_ok(QuietBattle.event_cue({"t": "tick", "kind": "fire"}) == ["boom_s", 0.3, 1.0],
+		"4281 fire tick maps to boom_s at 0.3 gain")
+	_ok(QuietBattle.event_cue({"t": "tick", "kind": "acid"}) == ["acid_sizzle", 0.5, 1.0],
+		"4281 acid tick maps to acid_sizzle at 0.5 gain")
+	_ok(QuietBattle.event_cue({"t": "tick", "kind": "storm"}) == ["hit_ion", 0.45, 1.0],
+		"4281 ion storm tick maps to hit_ion at 0.45 gain")
+	var tidal_cue: Array = QuietBattle.event_cue({"t": "tick", "kind": "tidal"})
+	_ok(tidal_cue.size() == 3 and str(tidal_cue[0]) == "boom_s" and float(tidal_cue[1]) <= 0.35 and float(tidal_cue[2]) < 1.0,
+		"4281 tidal tick maps to low-pitched boom_s (%s)" % str(tidal_cue))
+
+	var b := PolishBattle.new()
+	b.sfx = s
+	b.board = Board.new()
+	b.add_child(b.board)
+	root.add_child(b)
+	for spec in [["p1", "chorus", Vector3(0.0, 0.0, 0.0)], ["p2", "glasswrights", Vector3(20.0, 0.0, 0.0)]]:
+		var sv := ShipView.new()
+		sv.set_process(false)
+		sv.position = spec[2]
+		sv.hull = Node3D.new()
+		sv.add_child(sv.hull)
+		sv.ring = MeshInstance3D.new()
+		sv.add_child(sv.ring)
+		b.board.add_child(sv)
+		b.views[spec[0]] = sv
+		b.VU[spec[0]] = {"id": spec[0], "fac": spec[1], "side": "player", "name": spec[0],
+			"hp": 40, "maxHp": 40, "sh": [0, 0, 0, 0], "shp": 0, "q": 0, "r": 0, "facing": 0}
+		b.disp[spec[0]] = {"hp": 40.0, "sh": [0, 0, 0, 0], "shp": 0.0}
+
+	var log_events: Array = []
+	var spy := func(n: String, o: Dictionary) -> void:
+		log_events.append({"cue": n, "gain": float(o.get("gain", 1.0)), "rate": float(o.get("rate", 1.0)),
+			"variant": str(o.get("variant", ""))})
+	s.cue_started.connect(spy)
+
+	# Burning deduplicates once per ship per batch (including when status_apply fire follows).
+	s.stop_all()
+	s.last.clear()
+	log_events.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "burning", "unit": "p1"})
+	s.last.clear()
+	await b._play_event({"t": "burning", "unit": "p1"})
+	s.last.clear()
+	await b._play_event({"t": "status_apply", "unit": "p1", "kind": "fire"})
+	s.last.clear()
+	await b._play_event({"t": "burning", "unit": "p2"})
+	var burn_hits := log_events.filter(func(x): return x["cue"] == "boom_s" and is_equal_approx(x["gain"], 0.3))
+	_ok(burn_hits.size() == 2,
+		"4281 burning plays boom_s (0.3) once per ship per batch even with duplicate burning/status_apply (%d)" % burn_hits.size())
+
+	# Tick damage plays once per ship per hazard kind per batch across fire, acid, storm, and tidal.
+	s.stop_all()
+	s.last.clear()
+	log_events.clear()
+	b._reset_batch_callouts()
+	for kind in ["fire", "fire", "acid", "acid", "storm", "storm", "tidal", "tidal"]:
+		s.last.clear()
+		await b._play_event({"t": "tick", "unit": "p1", "kind": kind, "hull": 4 if kind != "storm" else 0})
+	var fire_ticks := log_events.filter(func(x): return x["cue"] == "boom_s" and is_equal_approx(x["gain"], 0.3) and is_equal_approx(x["rate"], 1.0))
+	var acid_ticks := log_events.filter(func(x): return x["cue"] == "acid_sizzle" and is_equal_approx(x["gain"], 0.5))
+	var storm_ticks := log_events.filter(func(x): return x["cue"] == "hit_ion" and is_equal_approx(x["gain"], 0.45))
+	var tidal_ticks := log_events.filter(func(x): return x["cue"] == "boom_s" and x["rate"] < 1.0)
+	_ok(fire_ticks.size() == 1 and acid_ticks.size() == 1 and storm_ticks.size() == 1 and tidal_ticks.size() == 1,
+		"4281 tick plays each hazard cue once per ship per batch (fire=%d acid=%d storm=%d tidal=%d)" % [
+			fire_ticks.size(), acid_ticks.size(), storm_ticks.size(), tidal_ticks.size()])
+
+	# New batch resets deduplication so next turn's tick sounds again.
+	s.last.clear()
+	log_events.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
+	_ok(log_events.filter(func(x): return x["cue"] == "acid_sizzle").size() == 1,
+		"4281 a new batch plays the ship's tick cue again")
+
+	# Two independent ships taking acid damage ~117 ms apart WITHOUT clearing s.last both play acid_sizzle,
+	# while voice caps remain enforced and a rapid same-ship repeat still respects its own 0.45 s gap.
+	s.stop_all()
+	log_events.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
+	await create_timer(0.117).timeout
+	await b._play_event({"t": "tick", "unit": "p2", "kind": "acid", "hull": 4})
+	var two_ship_acid := log_events.filter(func(x): return x["cue"] == "acid_sizzle")
+	_ok(two_ship_acid.size() == 2 and (s.by_cue.get("acid_sizzle", []) as Array).size() <= int(s.cues["acid_sizzle"]["max"]),
+		"4281 two ships taking acid ticks 117 ms apart without clearing s.last both play acid_sizzle (%d)" % two_ship_acid.size())
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "acid", "hull": 4})
+	_ok(log_events.filter(func(x): return x["cue"] == "acid_sizzle").size() == 2,
+		"4281 rapid same-ship acid repeat still respects its own 0.45 s cooldown")
+
+	# Unified burning + fire tick audio dedupe across both orders (standalone and grouped) while keeping floats/HP independent.
+	# Wait 0.3 s before counting so any deferred boom_s duplicate (60 to 96 ms gap) would fire and fail the check.
+	# Order A: standalone burning -> fire tick.
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b.disp["p1"]["hp"] = 40.0
+	b._reset_batch_callouts()
+	await b._play_event({"t": "burning", "unit": "p1"})
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
+	await create_timer(0.3).timeout
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 burning then fire tick in one batch plays one boom_s while keeping damage and both floats")
+
+	# Order B: fire tick -> standalone burning.
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b.disp["p1"]["hp"] = 40.0
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
+	await b._play_event({"t": "burning", "unit": "p1"})
+	await create_timer(0.3).timeout
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 fire tick then burning in one batch plays one boom_s while keeping damage and both floats")
+
+	# Order C & D: real battle.gd _play_fire grouped burning <-> fire tick in the same batch.
+	var gfx_stub := PolishGfxStub.new()
+	b.add_child(gfx_stub)
+	b.bot = true
+	b.cine = "off"
+	b.PACE = {"volley": 1.0}
+	b.gfx = gfx_stub
+	for grouped_first in [true, false]:
+		s.stop_all()
+		log_events.clear()
+		b.floats_seen.clear()
+		b.disp["p1"]["hp"] = 40.0
+		var fire_ev := {"t": "fire", "unit": "p2", "target": "p1", "kind": "battery", "weapon_id": "battery", "name": "Test", "shots": [], "quad": 0}
+		var evs := [fire_ev, {"t": "burning", "unit": "p1"}, {"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}] if grouped_first else [{"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}, fire_ev, {"t": "burning", "unit": "p1"}]
+		await b._play_batch({"events": evs, "view": {"units": []}})
+		await create_timer(0.3).timeout
+		_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+			and is_equal_approx(float(b.disp["p1"]["hp"]), 35.0)
+			and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck"),
+			"4281 grouped burning and fire tick in one batch share audio dedupe (grouped_first=%s)" % grouped_first)
+	b.gfx = null
+	gfx_stub.free()
+
+	# Safe tick access with omitted kind and normalized label for kind == "burning".
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "hull": 3})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1,
+		"4281 tick with omitted kind does not error and plays fallback boom_s")
+	s.stop_all()
+	log_events.clear()
+	b.floats_seen.clear()
+	b._reset_batch_callouts()
+	await b._play_event({"t": "tick", "unit": "p1", "kind": "burning", "hull": 5})
+	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
+		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
+		"4281 tick with kind=burning uses normalized Fire label and plays boom_s")
+
+	# 3. Nova audio truth: boom_l + bass_drop using caster's faction variant and NO wreck groan.
+	for spec in [["p1", "chorus", "death_chorus_rupture"], ["p2", "ithar", "boom_l_ithar_j1"]]:
+		s.stop_all()
+		s.last.clear()
+		log_events.clear()
+		await b._play_event({"t": "ability", "unit": spec[0], "ab": "nova", "hex": {"q": 1, "r": 0}})
+		var booms := log_events.filter(func(x): return x["cue"] == "boom_l")
+		var drops := log_events.filter(func(x): return x["cue"] == "bass_drop")
+		var wrecks := log_events.filter(func(x): return x["cue"] == "wreck")
+		var boom_voices: Array = s.by_cue.get("boom_l", [])
+		var expected_streams: Array = s.clips.get(spec[2], [])
+		var used_fac_stream := not boom_voices.is_empty() and (boom_voices[0]["players"] as Array).any(func(p): return p.stream in expected_streams)
+		_ok(booms.size() == 1 and booms[0]["variant"] == spec[1] and used_fac_stream,
+			"4281 nova plays boom_l with caster faction variant %s (%s)" % [spec[1], str(booms)])
+		_ok(drops.size() == 1, "4281 nova plays bass_drop directly (%d)" % drops.size())
+		_ok(wrecks.is_empty() and (s._pend.get("wreck", []) as Array).is_empty() and (s.by_cue.get("wreck", []) as Array).is_empty(),
+			"4281 nova schedules and plays zero wreck cue over empty space")
+
+	s.cue_started.disconnect(spy)
+	b.free()
+
+	# 2. Smooth engine fade: 0.25 s attack / 0.35 s release for engine loop tags only; non-engine loops stay 40 ms / 60 ms.
+	_ok(is_equal_approx(Sfx.ENGINE_ATTACK_S, 0.25) and is_equal_approx(Sfx.ENGINE_RELEASE_S, 0.35),
+		"4281 engine attack/release constants are 0.25 s / 0.35 s")
+	s.stop_all()
+	var anchor := func() -> Vector3: return Vector3.ZERO
+	s.move_engine("eng_fade_4281", anchor, "sunward", 0.75, false)
+	var eng_voice: Dictionary = (s.by_cue.get("engine", []) as Array)[0]
+	var eng_p: AudioStreamPlayer3D = eng_voice["players"][0]
+	var eng_target_db := linear_to_db(float(eng_voice["base"][0]))
+	var eng_start_db := eng_p.volume_db
+	await create_timer(0.10).timeout
+	_ok(is_instance_valid(eng_p) and eng_p.volume_db > eng_start_db + 1.0 and eng_p.volume_db < eng_target_db - 1.0,
+		"4281 engine attack is still smoothly ramping at 100 ms (%.2f dB between %.2f and %.2f)" % [eng_p.volume_db, eng_start_db, eng_target_db])
+	await create_timer(0.22).timeout
+	_ok(is_instance_valid(eng_p) and is_equal_approx(eng_p.volume_db, eng_target_db),
+		"4281 engine attack settles at target gain by 320 ms (%.2f vs %.2f)" % [eng_p.volume_db, eng_target_db])
+	s.stop_tag("eng_fade_4281", false)
+	await create_timer(0.14).timeout
+	_ok(is_instance_valid(eng_p) and eng_p.playing and eng_p.volume_db < eng_target_db - 1.0 and eng_p.volume_db > -59.0,
+		"4281 engine release is still fading out smoothly at 140 ms (%.2f dB)" % (eng_p.volume_db if is_instance_valid(eng_p) else -999.0))
+	await create_timer(0.28).timeout
+	_ok(not is_instance_valid(eng_p), "4281 engine release retires player after 0.35 s")
+
+	# Non-engine anchored loop keeps fast 40 ms attack / 60 ms release.
+	s.play("death_bed", {"pos": Vector3.ZERO, "anchor": anchor, "tag": "bed_fade_4281", "death": true})
+	var bed_voice: Dictionary = (s.by_cue.get("death_bed", []) as Array)[0]
+	var bed_p: AudioStreamPlayer3D = bed_voice["players"][0]
+	var bed_target_db := linear_to_db(float(bed_voice["base"][0]))
+	await create_timer(0.10).timeout
+	_ok(is_instance_valid(bed_p) and is_equal_approx(bed_p.volume_db, bed_target_db),
+		"4281 non-engine anchored loop keeps 40 ms attack (%.2f vs %.2f)" % [bed_p.volume_db, bed_target_db])
+	s.stop_tag("bed_fade_4281", false)
+	await create_timer(0.12).timeout
+	_ok(not is_instance_valid(bed_p), "4281 non-engine loop keeps 60 ms release")
+
+	# 4. Keep UI clicks audible during capital deaths: quiet() ducks battle_sfx + death + music_duck, leaving sfx + ui untouched.
+	s.stop_all()
+	s.set_on(true)
+	s.set_volume(0.8)
+	s.set_effects_volume(1.0)
+	s.set_tactical_volume(1.0)
+	await _settle()
+	var sfx_idx := AudioServer.get_bus_index("sfx")
+	var battle_idx := AudioServer.get_bus_index("battle_sfx")
+	var death_idx := AudioServer.get_bus_index("death")
+	var ui_idx := AudioServer.get_bus_index("ui")
+	var music_idx := AudioServer.get_bus_index("music_duck")
+	var sfx_base := AudioServer.get_bus_volume_db(sfx_idx)
+	var battle_base := AudioServer.get_bus_volume_db(battle_idx)
+	var death_base := AudioServer.get_bus_volume_db(death_idx)
+	var ui_base := AudioServer.get_bus_volume_db(ui_idx)
+	s.quiet(-26.0, 0.5)
+	await _settle()
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(battle_idx), battle_base - 26.0),
+		"4281 quiet() ducks battle_sfx by 26 dB")
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(death_idx), death_base - 26.0),
+		"4281 quiet() ducks death bus by 26 dB")
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(music_idx), -26.0),
+		"4281 quiet() ducks music_duck by 26 dB")
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(sfx_idx), sfx_base)
+		and is_equal_approx(AudioServer.get_bus_volume_db(ui_idx), ui_base)
+		and is_zero_approx(AudioServer.get_bus_volume_db(ui_idx)),
+		"4281 quiet() leaves sfx and ui buses unattenuated (sfx=%.2f vs %.2f, ui=%.2f dB)" % [
+			AudioServer.get_bus_volume_db(sfx_idx), sfx_base, AudioServer.get_bus_volume_db(ui_idx)])
+	s.stop_all()
+	heard.clear()
+
+
 func _audio_exits(restart: bool) -> void:
 	var battle := RestartBattle.new()
 	var sound := Sfx.new()
@@ -711,6 +979,7 @@ func _run() -> void:
 	await _move_audio_2465(s, api)
 	_weapon_mix_2465(s)
 	_positional_filter_4275(s)
+	await _battle_audio_polish_4281(s)
 	for scenario in ["s7", "s29"]:
 		api.new_battle_scenario(scenario)
 		var events: Array = api.take_events()

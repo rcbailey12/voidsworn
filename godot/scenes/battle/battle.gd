@@ -3743,6 +3743,9 @@ const EVENT_CUES := {
 	"fled": {"": ["ui_map_fleet_jump", 1.0, 1.0]},
 	"command_warning": {"": ["ui_alert", 1.0, 1.0]},
 	"command": {"by": "side", "player": ["ui_command_issue", 1.0, 1.0], "": ["ui_alert", 1.0, 1.0]},
+	"burning": {"": ["boom_s", 0.3, 1.0]},
+	"tick": {"by": "kind", "fire": ["boom_s", 0.3, 1.0], "acid": ["acid_sizzle", 0.5, 1.0],
+		"storm": ["hit_ion", 0.45, 1.0], "tidal": ["boom_s", 0.3, 0.75], "": ["boom_s", 0.3, 1.0]},
 }
 
 
@@ -3755,14 +3758,37 @@ static func event_cue(e: Dictionary) -> Array:
 	return rows[key] if key != "by" and rows.has(key) else rows[""]
 
 
-func _event_sfx(e: Dictionary, pos: Variant = null) -> void:
+func _event_sfx(e: Dictionary, pos: Variant = null, gap_key := "") -> void:
 	var c := event_cue(e)
 	if sfx == null or c.is_empty():
 		return
 	var o := {"gain": c[1], "rate": c[2]}
 	if pos is Vector3:
 		o["pos"] = pos
+	if not gap_key.is_empty():
+		o["gap_key"] = gap_key
 	sfx.play(str(c[0]), o)
+
+
+func _play_hazard_sfx(e: Dictionary, uid: String, norm_hazard: String) -> void:
+	if uid.is_empty() or not is_instance_valid(views.get(uid)):
+		return
+	var hkey := "%s|hazard_sfx|%s" % [uid, norm_hazard]
+	if _batch_callout_seen.has(hkey):
+		return
+	_batch_callout_seen[hkey] = true
+	_event_sfx(e, _pos(uid), uid)
+
+
+func _play_burning_callout(e: Dictionary, batch_view := {}) -> void:
+	var buid := str(e.get("unit", ""))
+	if _is_unit_dead_for_callout(buid, batch_view):
+		return
+	var bkey := "%s|fire" % buid
+	if not _batch_status_seen.has(bkey):
+		_batch_status_seen[bkey] = true
+		_float(buid, "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
+		_play_hazard_sfx(e, buid, "fire")
 
 
 # story hook: every rules event reaches battle voice exactly once, including a volley's fire and its grouped hits,
@@ -4125,22 +4151,22 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"system":
 			_log("%s: %s." % [_name(e["unit"]), str(e["text"])], "e" if _side(e["unit"]) == "player" else "p")
 		"burning":
-			var buid := str(e.get("unit", ""))
-			if not _is_unit_dead_for_callout(buid, batch_view):
-				var bkey := "%s|fire" % buid
-				if not _batch_status_seen.has(bkey):
-					_batch_status_seen[bkey] = true
-					_float(e["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
+			_play_burning_callout(e, batch_view)
 		"tick":
-			var d: Dictionary = disp.get(e["unit"], {})
+			var tuid := str(e.get("unit", ""))
+			var tkind := str(e.get("kind", "")).to_lower().strip_edges()
+			var norm_tk := "fire" if tkind in ["fire", "burning"] else tkind
+			var hull := float(e.get("hull", 0.0))
+			var d: Dictionary = disp.get(tuid, {})
 			if d.has("hp"):
-				d["hp"] = float(d["hp"]) - float(e["hull"])
-			var lbl := {"fire": ["Fire", "#f08a4b"], "acid": ["Acid", "#c8e04a"], "tidal": ["Tidal stress", "#c79bff"], "storm": ["Ion storm", "#9fd4ff"]}.get(str(e["kind"]), ["", "#ffffff"])
-			_float(e["unit"], "%s −%d" % [lbl[0], int(e["hull"])] if float(e["hull"]) > 0 else str(lbl[0]), Color(lbl[1]))
-			if e["kind"] == "storm" and views.has(e["unit"]):
-				_emit_storm_drain(e["unit"], batch_view)
+				d["hp"] = float(d["hp"]) - hull
+			var lbl := {"fire": ["Fire", "#f08a4b"], "acid": ["Acid", "#c8e04a"], "tidal": ["Tidal stress", "#c79bff"], "storm": ["Ion storm", "#9fd4ff"]}.get(norm_tk, ["", "#ffffff"])
+			_float(tuid, "%s −%d" % [lbl[0], int(hull)] if hull > 0.0 else str(lbl[0]), Color(lbl[1]))
+			if norm_tk == "storm" and views.has(tuid):
+				_emit_storm_drain(tuid, batch_view)
 			if gfx != null and gfx.has_method("tick"):
-				gfx.tick(str(e["unit"]), str(e["kind"]))
+				gfx.tick(tuid, norm_tk)
+			_play_hazard_sfx(e, tuid, norm_tk)
 			await wait(120.0)
 		"ability":
 			var ab := str(e["ab"])
@@ -4159,7 +4185,8 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					return
 				_flash(_pos(id) + Vector3(0, 2, 0), 22.0, Color("#ddc4ff"), 0.9)
 			elif ab == "nova" and e.get("hex") != null:
-				sfx.play("charge", {"pos": _pos(id)})
+				if sfx != null:
+					sfx.play("charge", {"pos": _pos(id)})
 				var p: Vector3 = _nova_point(int(e["hex"]["q"]), int(e["hex"]["r"]))
 				var at: float = gfx.nova(id, p, speed) if gfx != null else -1.0
 				if at >= 0.0:
@@ -4171,7 +4198,10 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					if _stale(gen):
 						return
 					_flash(p, 60.0, Color(1, 0.7, 0.4), 0.8)
-				sfx.boom(1.0, p)
+				if sfx != null:
+					var nova_fac := str(VU.get(id, {}).get("fac", ""))
+					sfx.play("boom_l", {"pos": p, "gain": 0.9, "variant": nova_fac})
+					sfx.play("bass_drop", {"pos": p, "gain": 0.75, "variant": nova_fac})
 			else:
 				# Launch has its own event when the wing actually leaves the carrier.
 				if sfx != null:
@@ -5170,12 +5200,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	_comms_section_losses(grp)
 	for g in grp:
 		if g["t"] == "burning":
-			var buid := str(g.get("unit", ""))
-			if not _is_unit_dead_for_callout(buid):
-				var bkey := "%s|fire" % buid
-				if not _batch_status_seen.has(bkey):
-					_batch_status_seen[bkey] = true
-					_float(g["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
+			_play_burning_callout(g)
 		elif g["t"] == "log":
 			hud.add_log(str(g.get("text", "")), str(g.get("kind", "")) if g.get("kind") != null else "")
 		elif g["t"] == "float":

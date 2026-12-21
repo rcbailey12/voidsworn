@@ -5,7 +5,7 @@
 import os, sys, io, contextlib, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'tools', 'blender', 'kits', 'shared'))
-import hardpoints as H, standing, test_check_export_slots
+import hardpoints as H, standing, test_check_export_slots, test_export_map_policy
 
 bad = 0
 
@@ -81,6 +81,9 @@ def main():
 
     slots = unittest.defaultTestLoader.loadTestsFromModule(test_check_export_slots)
     ok(unittest.TextTestRunner().run(slots).wasSuccessful(), 'export slots, turret ownership and hangar mouths')
+
+    map_policy = unittest.defaultTestLoader.loadTestsFromModule(test_export_map_policy)
+    ok(unittest.TextTestRunner().run(map_policy).wasSuccessful(), 'stage 7 map size policy (R411, R555, R592)')
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
