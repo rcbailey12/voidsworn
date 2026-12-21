@@ -8,7 +8,7 @@
 //   1. Both files adhere strictly to the sealed layout written by reseal_tables.gd / table_layout.js.
 //   2. Both files carry valid SHA-256 seals verified by table_layout.js seal().
 //   3. ZERO overlapping table keys exist between tables.json and campaign_tables.json.
-//   4. campaign_tables.json carries the exact 16 expected campaign-only keys and the merged union has 178 unique tables.
+//   4. campaign_tables.json carries the exact 16 expected campaign-only keys and the merged union has 179 unique tables.
 //   5. Synthetic negative self-tests prove duplicate keys, bad seals, missing/extra overlay keys, and bad layouts fail loudly.
 //   node contrib/opus/tools/table_equality_4084_tests.js
 const assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ const { CAMPAIGN_ONLY_KEYS, formatTables, seal, findOverlap, loadMergedTables } 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const RULES = 'godot/rules/data/tables.json';
 const CAMPAIGN = 'godot/campaign/data/campaign_tables.json';
-const EXPECTED_UNION_COUNT = 178;
+const EXPECTED_UNION_COUNT = 179;
 
 const TABLE_HEAD = /^ {4}("(?:[^"\\]|\\.)*"): /;
 
@@ -179,7 +179,7 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const result = checkDisjointTables(read(RULES), read(CAMPAIGN), CAMPAIGN_ONLY_KEYS);
 const failures = [...result.failures];
 
-for (const core of ['HULLS', 'MODULES', 'PERKS', 'BOONS', 'TREE_FX', 'FX_CAPS']) {
+for (const core of ['HULLS', 'MODULES', 'PERKS', 'BOONS', 'TREE_FX', 'FX_CAPS', 'MAP_ARCHETYPES']) {
   if (!Object.hasOwn(result.rulesTables, core)) {
     failures.push(`FAIL ${RULES} is missing canonical core table ${core}`);
   }

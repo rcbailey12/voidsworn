@@ -1,0 +1,124 @@
+extends SceneTree
+
+const Rules = preload("res://rules/rules.gd")
+const MapGen = preload("res://rules/map_gen.gd")
+const Words = preload("res://rules/terrain_words.gd")
+const Guard = preload("res://tools/ci/check_guard.gd")
+const FIT = {
+	"break": ["02", "01", "04", "06", "09", "11"],
+	"hold": ["03", "01", "05", "07", "08"],
+	"defend": ["05", "02", "04"],
+	"intercept": ["11", "04", "06", "02"],
+	"hunt": ["04", "06", "09", "11", "07"],
+	"ambush": ["10", "12", "08"],
+}
+var failed := 0
+
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		if failed < 15: printerr("FAIL ", label)
+		failed += 1
+
+
+func exercise_controller(r: Rules, f: Dictionary) -> void:
+	r.RUN = f.run.duplicate(true)
+	r.RUN.sector = 3
+	var layouts := {}
+	for i in 16:
+		var cfg: Dictionary = f.cfg.duplicate(true)
+		cfg.seed += i
+		cfg.noStar = false
+		var history: Array = r.RUN.get("mapHistory", []).duplicate()
+		r.startBattle(cfg)
+		check(r.B != null, "variety run %d" % i)
+		if r.B == null: return
+		var m: Dictionary = r.B.map
+		check(history.is_empty() or history.back().family != m.family, "family repeat")
+		for prev in history:
+			check(prev.arena != m.arena or prev.axis != m.axis, "arena and axis repeat")
+		layouts[m.id] = true
+		for side in ["player", "enemy"]:
+			var edge = r.edgeHex(side)
+			check(edge != null and r.onBoard(edge.q, edge.r) and r.unitAt(edge.q, edge.r) == null, "entry " + side)
+	check(layouts.size() >= 5, "run variety")
+	# Negative controls ensure the validators can actually reject a bad map.
+	var ship: Dictionary = r.caps("player")[0]
+	var k: String = r.hkey(ship.q, ship.r)
+	r.B.terrain[k] = "storm"
+	check(not MapGen.validate(r), "storm on a spawn pad")
+	r.B.terrain.erase(k)
+	r.B.map.holes.append({"kind": "hulk", "cells": [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]]})
+	check(not MapGen.validate(r), "oversized wreck")
+	r.B.map.holes.pop_back()
+	for h in r.boardHexes():
+		if h.r != 11: r.B.terrain[r.hkey(h.q, h.r)] = "rock"
+	check(not MapGen.capital_routes(r), "one-cell bottleneck")
+
+
+func _init() -> void:
+	Guard.arm(self, "map_archetypes_4267_check")
+	var r := Rules.new()
+	if r.load_tables(Rules.TABLES_PATH) != "":
+		quit(1)
+		return
+	for k in ["moon", "comet", "rock", "asteroid", "station", "hulk", "planet"]:
+		check(Words.hole_does(r.TB, k) == "Blocks movement and line of fire.", k)
+	for k in ["rock", "hulk"]:
+		check(Words.does(r.TB, k).contains("cross for 1 extra movement point"), k)
+	var data := FileAccess.get_file_as_bytes("res://rules/test/map_trial_cases.json.gz")
+	var fixtures: Array = JSON.parse_string(data.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP).get_string_from_utf8())
+	exercise_controller(r, fixtures[0])
+	# Riches adds three raiders after the main deployment. Their edge pads
+	# have to be reserved before the islands are placed too.
+	var api = preload("res://rules/battle_api.gd").new()
+	check(api.load_rules() == "", "Hunter tables")
+	api.new_battle_scenario("s35")
+	check(api.R.B != null and MapGen.validate(api.R), "Hunter raid sanctuaries")
+	var seen := {}
+	var axes := {}
+	var unlocks := {}
+	var attempts := {}
+	var cases := 0
+	var seeds := {}
+	for f in fixtures:
+		if not seeds.has(f.enc): seeds[f.enc] = {}
+		if seeds[f.enc].size() >= 20: continue
+		seeds[f.enc][f.seed] = true
+		for arena in ["strip", "square", "round"]:
+			var cfg: Dictionary = f.cfg.duplicate(true)
+			cfg.arena = arena
+			r.RUN = f.run.duplicate(true)
+			r.startBattle(cfg)
+			var label := "%s/%s/%s" % [f.enc, f.seed, arena]
+			check(r.B != null, label + " " + r.not_ported)
+			if r.B == null: continue
+			var m: Dictionary = r.B.map
+			seen[m.id] = true
+			axes[m.axis] = true
+			unlocks[cfg.obj + "/" + m.arena] = true
+			attempts[m.attempt] = attempts.get(m.attempt, 0) + 1
+			cases += 1
+			check(not FIT.has(cfg.obj) or m.id in FIT[cfg.obj], label + " objective fit")
+			check(m.id != "12" or r.RUN.sector >= 2, label + " sector")
+			check(r.B.spawnCleared == 0 and r.settleAllFeet().is_empty(), label + " pads")
+			check(MapGen.validate(r), label + " lanes and sanctuaries")
+			for u in r.alive():
+				for pad in r.footOf(u):
+					for delta in MapGen._disk(2):
+						var key := r.hkey(pad.q + delta.x, pad.r + delta.y)
+						check(not r.SOLID.has(key) and not r.B.terrain.has(key), label + " unsafe " + key)
+			if cfg.obj == "hold":
+				check(abs(MapGen.relay_cost(r, "player") - MapGen.relay_cost(r, "enemy")) <= 1, label + " relay")
+			for hole in m.holes:
+				var n: int = hole.cells.size()
+				var cap: int = {"hulk": 4, "comet": 3, "deadstar": 19}.get(hole.kind, 7)
+				check(n <= cap and (hole.kind != "hulk" or n >= 2), label + " " + hole.kind)
+				for qr in hole.cells:
+					check(r.SOLID.has(r.hkey(qr[0], qr[1])) and not r.onBoard(qr[0], qr[1]), label + " footprint")
+	for pairing in ["defend/square", "intercept/round", "ambush/round"]:
+		check(unlocks.has(pairing), "missing " + pairing)
+	check(axes.size() == 8, "deployment axes")
+	check(seen.size() == 12 and cases == 840 and seeds.size() == 14, "coverage")
+	print("4267: ", cases, " maps, ", seen.size(), " archetypes, attempts ", attempts, ", failures ", failed)
+	quit(int(failed > 0))

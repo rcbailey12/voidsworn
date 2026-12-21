@@ -26,6 +26,10 @@ static func does(tb: Dictionary, kind: String) -> String:
 	return str(_info(tb, kind).get("fx", ""))
 
 
+static func hole_does(tb: Dictionary, kind: String) -> String:
+	return str(_info(tb, kind).get("hole_fx", ""))
+
+
 # the terrain code a kind counts as (a solid hole's "asteroid" is rock), so mixed blockers of one look count together
 static func canon(tb: Dictionary, kind: String) -> String:
 	return str(tb.get("TERRAIN_ALIAS", {}).get(kind, kind))
