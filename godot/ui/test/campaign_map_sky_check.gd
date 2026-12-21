@@ -977,6 +977,17 @@ func _run() -> void:
 	root.add_child(svc)
 
 	print("=== campaign_map_sky_check (issues #3114, #3539, #1502) ===")
+	var bay_setting := {}
+	for fac in ["sunward", "glasswrights", "meridian", "eclipse", "chorus", "hullbreakers"]:
+		var bay := World.new()
+		root.add_child(bay)
+		var env := Environment.new()
+		bay.build_bay_sky(env, {"sector": 3, "map": {"fac": fac, "biome": {"rock": "iron"}}}, Vector3.UP, 1080)
+		if bay_setting.is_empty():
+			bay_setting = bay.setting.duplicate(true)
+		_check(bay.setting == bay_setting and env.background_energy_multiplier < 0.5
+			and int(bay._sky_mat.get_shader_parameter("hs_stage")) == 3, "dim bay sky independent of %s sector" % fac)
+		bay.free()
 	await _check_live_sectors(svc)
 	await _check_modes_and_compatibility(svc)
 

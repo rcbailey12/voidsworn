@@ -27,9 +27,24 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+# Both title checks write settings. Accept only the CI sandbox or the fresh,
+# per-check profile created by prepush_check.js under the system temp root.
+static func isolated_profile() -> bool:
+	var data := ProjectSettings.globalize_path("user://").replace("\\", "/").simplify_path().trim_suffix("/")
+	if data.contains("/godot_checks/xdg/"):
+		return true
+	var profile := OS.get_environment("APPDATA").replace("\\", "/").simplify_path().trim_suffix("/")
+	var run := profile.get_base_dir()
+	var temp := OS.get_temp_dir().replace("\\", "/").simplify_path().trim_suffix("/")
+	return not temp.is_empty() and run.get_base_dir() == temp and run.get_file().match("voidsworn-onboarding-??????") \
+		and profile.get_file() == "profile" and data.begins_with(profile + "/") \
+		and OS.get_environment("LOCALAPPDATA") == OS.get_environment("APPDATA") \
+		and OS.get_environment("XDG_DATA_HOME") == OS.get_environment("APPDATA")
+
+
 func _run() -> void:
 	# The game check runner supplies this isolated user directory.
-	if not ProjectSettings.globalize_path("user://").replace("\\", "/").contains("/godot_checks/xdg/"):
+	if not isolated_profile():
 		printerr("FAIL: refusing to write settings outside the game check sandbox")
 		quit(1)
 		return
@@ -170,6 +185,11 @@ func _run() -> void:
 	await main._start_showcase()
 	var sc = main.showcase
 	var comfort_ok := _comfort_matches(sc, true, true)
+	var revealed: bool = main.title.returning and main.title._revealed and sc.showcase_ready
+	main.title._reveal_tw.custom_step(0.5)
+	revealed = revealed and is_zero_approx(main.title._bg.modulate.a)
+	print(("PASS" if revealed else "FAIL") + ": returning title reveals a ready battle within half a second")
+	ok = ok and revealed
 	var angle: float = sc.cam.a
 	await process_frame
 	comfort_ok = comfort_ok and is_equal_approx(sc.cam.a, angle)

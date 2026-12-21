@@ -554,6 +554,14 @@ func _is_authored_hull_node(hull: Node3D) -> bool:
 		has_mesh = true
 	return has_mesh
 
+# Different factions keep the three silhouettes distinct even on partial installs.
+const FAR_DERELICTS := [
+	["hullbreakers", 2, 2.6, -0.64],
+	["meridian", 0, 4.1, 0.27],
+	["sunward", 1, 3.4, 1.43],
+]
+
+
 func _resolve_wreck_class(fac: String, tier: int) -> String:
 	var ladder: Array = WRECK_TIER_CLASSES[posmod(tier, WRECK_TIER_CLASSES.size())]
 	for cand in ladder:
@@ -1093,9 +1101,16 @@ func _build_region() -> void:
 					derelict_anchor.queue_free()
 		"deep":
 			landmark.visible = false
-			for i in 3:
-				var dead = Node3D.new(); region_scenery.add_child(dead); dead.position = _region_point(0.2 + i * 0.28, 1, 20)
-				_dead_hull(dead, 3.5)
+			for i in FAR_DERELICTS.size():
+				var spec: Array = FAR_DERELICTS[i]
+				var cls := _resolve_wreck_class(spec[0], spec[1])
+				if cls.is_empty():
+					continue
+				var dead := Node3D.new()
+				region_scenery.add_child(dead)
+				dead.position = _region_point(0.2 + i * 0.28, 1, 20)
+				dead.rotation = Vector3(i * 0.21, spec[3], -0.22 + i * 0.28)
+				_dead_hull(dead, spec[2], false, spec[0], cls)
 				if i == 1:
 					var beacon = props.light(dead, Vector3(0, 0.6, 0), lamp, 0.6, true)
 					props.blinkers.back()[2] = 7.0

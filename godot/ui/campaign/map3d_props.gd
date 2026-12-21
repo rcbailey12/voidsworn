@@ -823,9 +823,11 @@ func hollow_asteroid(parent: Node3D) -> void:
 	truss(parent, Vector3(-4, 6.3, 0), Vector3(5, 6.3, 0), 0.65, hull_mat(Color(0.25, 0.25, 0.26), Color(0.4, 0.35, 0.27), 4, 0))
 
 func storm_core(parent: Node3D) -> void:
-	var bolt = sys.std(Color(0.22, 0.35, 0.65), 0.3, 0, 1)
-	var points = [Vector3(-4, 2, 0), Vector3(-1.5, 2.2, -1), Vector3(-2.2, 2.3, 1), Vector3(1.2, 2.2, 0), Vector3(3, 2, 2)]
-	for i in points.size() - 1: beam(parent, points[i], points[i + 1], 0.08, bolt)
+	# An uneven, diffuse luminous pocket within the gas.
+	sys.glow(parent, Color(0.20, 0.38, 0.78), 11.0, Vector3(-0.8, 1.8, 0), 2.4, 0.55, 0.08)
+	sys.glow(parent, Color(0.48, 0.65, 0.92), 5.5, Vector3(0.7, 2.1, -0.5), 2.8, 0.45, 0.12)
+
+
 # an asteroid field along the sun orbit through a stop, a few big rocks at the stop itself
 func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) -> void:
 	var meshes = rock_meshes(); var m = rock_mat(kind)

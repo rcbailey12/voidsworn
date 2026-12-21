@@ -155,7 +155,31 @@ func _compiles(code: String, defines: String, label: String, errors: ErrorLog) -
 	return ok
 
 
+func _card_light_equivalence() -> void:
+	var view := Basis.from_euler(Vector3(0.7, -1.1, 0.3))
+	var ok := true
+	for delta in [Vector3.ZERO, Vector3.UP * 0.00001, Vector3(0.3, -0.8, 1.1), Vector3.LEFT * 6.0]:
+		for radius in [0.0, 0.0009, 2.0, 8.0]:
+			var lv: Vector3 = view * delta
+			var packed := Vector4.ZERO
+			if radius > 0.001:
+				var dir := lv.normalized() if lv.length() > 0.0001 else Vector3.ZERO
+				var falloff := clampf(1.0 - delta.length() / radius, 0.0, 1.0)
+				packed = Vector4(dir.x, dir.y, dir.z, falloff * falloff)
+			for n in [Vector3.UP, Vector3.RIGHT, Vector3.BACK]:
+				for thin in [0.0, 0.37, 1.0]:
+					var original := 0.0
+					if radius > 0.001:
+						var wrap := clampf((n.dot(lv / lv.length()) + 0.5) / 1.5, 0.0, 1.0) if lv.length() > 0.0001 else 1.0
+						original = pow(clampf(1.0 - delta.length() / radius, 0.0, 1.0), 2) * (wrap + 0.6 * thin)
+					var axis := Vector3(packed.x, packed.y, packed.z)
+					var shaded := 1.0 if axis == Vector3.ZERO else clampf((n.dot(axis) + 0.5) / 1.5, 0.0, 1.0)
+					ok = ok and absf(original - packed.w * (shaded + 0.6 * thin)) < 0.000001
+	_check(ok, "flat card direction and attenuation match per-pixel lighting, including contact and inactive lights")
+
+
 func _shaders() -> void:
+	_card_light_equivalence()
 	_check(not SH.COMMON.contains("smoke_") and SH.SMOKE_LIGHT.contains("uniform vec4 smoke_lpos[4];")
 		and SH.SMOKE_LIGHT.contains("uniform float smoke_dyn_gain = 1.0;"),
 		"SMOKE_LIGHT is its own constant, with its uniforms, and COMMON has none of it")
@@ -172,6 +196,7 @@ func _shaders() -> void:
 	for k in sources:
 		var code: String = sources[k]
 		if code.is_empty() or not code.contains("smoke_wp = centre;") or not code.contains("smoke_light(") \
+				or not code.contains("varying flat vec4 smoke_lights[4]") or not code.contains("smoke_lights[i] = smoke_card_light") \
 				or code.contains(FIXED_SUN):
 			plain = false
 			print("  %s: smoke light missing or the fixed sun kept" % k)
@@ -183,6 +208,8 @@ func _shaders() -> void:
 		for defines in ["", "#define COMPAT\n"]:
 			all_ok = _compiles(sources[k], defines, "%s %s" % [k, "compat" if defines else "forward+"], errors) and all_ok
 	all_ok = _compiles(sources["DEATH_FLIPBOOK"], "#define ROUTE_BAKED\n", "DEATH_FLIPBOOK routed", errors) and all_ok
+	_check(SH.DEATH_PARTICLES.contains("blend_add") and SH.DEATH_PARTICLES.contains("texture(atlas")
+		and _compiles(SH.DEATH_PARTICLES, "", "baked death particles", errors), "banked death particles use the authored flipbook")
 	# Issue 4209: MARK shader NaN guards (snorm on vB.xyz and cross) compile cleanly headless.
 	var mark_before := errors.rows.size()
 	var mark_sh := Shader.new()

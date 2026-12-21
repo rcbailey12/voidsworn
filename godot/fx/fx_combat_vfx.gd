@@ -158,7 +158,11 @@ vec2 cell_uv(vec2 uv, float frame) {
 void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
-	smoke_wp = centre;
+	vec3 smoke_wp = centre;
+	smoke_sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
+	for (int i = 0; i < 4; i++) {
+		smoke_lights[i] = smoke_card_light(smoke_wp, smoke_lpos[i], VIEW_MATRIX);
+	}
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	vec2 axis_v = (VIEW_MATRIX * vec4(axis_world, 0.0)).xy;
@@ -206,7 +210,7 @@ void fragment() {
 	vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);
 	vec4 gas = mix(texture(atlas, ua), texture(atlas, ub), blend);
 	vec3 thick = mix(texture(thickness, ua).rgb, texture(thickness, ub).rgb, blend);
-	vec3 sun = smoke_sun_view(VIEW_MATRIX);   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
+	vec3 sun = smoke_sun;   // issue 4205: the battle sun (SH.SMOKE_LIGHT)
 	vec3 n_view;
 	if (use_normal_map > 0.5) {
 		vec3 nm = mix(texture(normal_atlas, ua).rgb, texture(normal_atlas, ub).rgb, blend) * 2.0 - 1.0;
@@ -222,7 +226,7 @@ void fragment() {
 	float lit = 0.54 + 0.58 * ndotl + 0.16 * rim;
 	float heat = clamp(thick.b, 0.0, 1.0);
 	vec3 base_col = gas.rgb;
-	vec3 smoke_col = base_col * lit * smoke_light(n_view, 1.0 - thick.r, VIEW_MATRIX, live_calm);
+	vec3 smoke_col = base_col * lit * smoke_light(n_view, 1.0 - thick.r);
 	float luma = dot(base_col, vec3(0.2126, 0.7152, 0.0722));
 	vec3 tinted_hot = mix(base_col, tint * max(luma * 1.35, 0.25) + base_col * 0.35, tint_mix);
 	float hot_gain = 1.0 + heat * heat_boost * power * mix(1.0, 0.55, softened);

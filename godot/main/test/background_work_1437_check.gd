@@ -146,7 +146,7 @@ func _run() -> void:
 	_check(float(TITLE.SETTINGS_CHOICES["render_scale"][0][0]) == 1.0 and float(TITLE.SETTINGS_CHOICES["fps_cap"][0][0]) == 0.0, "4: each list starts on today's value")
 	main.free()
 	# 6. launch modes, press save reload, render scale on a viewport
-	if not ProjectSettings.globalize_path("user://").replace("\\", "/").contains("/godot_checks/xdg/"):
+	if not preload("res://main/test/title_settings_test.gd").isolated_profile():
 		_check(false, "6: runs only in the game check sandbox (it writes the settings file)")
 	else:
 		var tm := TestMain.new()
@@ -164,6 +164,7 @@ func _run() -> void:
 		# earlier check saved
 		for k in ["render_scale", "fps_cap", "vsync", "quality", "taa", "battle_aa"]:
 			tm.settings[k] = {"render_scale": 1.0, "fps_cap": 0.0, "vsync": true, "quality": "max", "taa": false, "battle_aa": "default"}[k]
+		root.size = Vector2i(1920, 1080)
 		tm.show_title()
 		tm.title._settings()
 		for i in 3: await process_frame
