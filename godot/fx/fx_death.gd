@@ -9882,12 +9882,22 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, prev)
 		return
+	var stale: Dictionary = s.get_meta("cut_stale_fallback") if s.has_meta("cut_stale_fallback") else {}
+	var use_stale: bool = not prev_ready and _usable_cut_fallback(stale)
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
-		# A cut delivered after the grace never had an upload slice before it. Its mesh queue keeps
-		# the original cold-cut deadline. A cut that was ready by the cap can no longer hold the swap.
+		# Issue 4237: a cut delivered after death_split did not get the full paint-grace upload window,
+		# and an actively uploading cut with no built fallback must finish on budgeted frames under the
+		# cold-cut wall rather than discarding its pieces at paint_cap. Only a cut with a ready built
+		# fallback or one ready by death_split whose upload stalled with zero progress releases at paint_cap.
+		var cut_ready_at: float = float(job.get("cut_ready_at", -INF))
+		var death_split: float = float(s.get_meta("death_split", INF))
+		var upload_started: bool = not (job.get("meshes", []) as Array).is_empty() \
+			or int(job.get("upload_surface", 0)) > 0 or int(job.get("material_surface", 0)) > 0
+		var queued_behind: bool = not fx._piece_builds.is_empty() and fx._piece_builds[0][0] != s
+		var upload_stalled: bool = use_stale or (cut_ready_at <= death_split and not upload_started and not queued_behind)
 		var uploading_at_cap: bool = current_ready and paint_expired and not job.get("built", false) and job.get("out") is Array \
-			and float(job.get("cut_ready_at", -INF)) <= paint_cap
+			and cut_ready_at <= paint_cap and upload_stalled
 		var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
 		if not uploading_at_cap and (fx.now < deadline or _cut_wall_open(waited, cut, job)):
 			if current_ready:
@@ -9902,8 +9912,6 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 			var next: float = minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step
 			fx.later(minf(next, paint_cap) if needs_paint else next, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 			return
-	var stale: Dictionary = s.get_meta("cut_stale_fallback") if s.has_meta("cut_stale_fallback") else {}
-	var use_stale: bool = not prev_ready and _usable_cut_fallback(stale)
 	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))
 	fx.discard_ship_cut(s)
 	fx.pend("split:collect_cut", t0)
