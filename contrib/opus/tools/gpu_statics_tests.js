@@ -129,10 +129,10 @@ function stripOuterParens(expr) {
   return s;
 }
 
-// Split a condition on top-level `and` / `&&`. Returns null if any `or` / `||` appears.
+// Split a condition on top-level `and` / `&&`. Returns null if any `or` / `||` or ternary `if` / `else` appears.
 function splitTopAndConjuncts(cond) {
   const s = stripOuterParens(cond);
-  if (/\bor\b|\|\|/.test(s)) return null;
+  if (/\b(?:or|if|else)\b|\|\|/.test(s)) return null;
   const parts = [];
   let depth = 0, start = 0;
   for (let i = 0; i < s.length; i++) {
@@ -657,6 +657,9 @@ function runSelfTest() {
     /not cleared or reset/);
   expectFail('clear_static while-true size == 0 + 1 arithmetic break fails',
     'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _cache.size() == 0 + 1:\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true ternary if/else precedence bypass fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\tvar x := false\n\twhile true:\n\t\t_reap()\n\t\tif _cache.is_empty() and x if x else true:\n\t\t\tbreak\n',
     /not cleared or reset/);
   if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
     selfFails.push('self-test "clear_static single-key erase body" should be rejected');
