@@ -27,10 +27,11 @@
 # godot/assets/ships/manifest.json.
 # usage: blender -b CELL.blend -P export7.py -- SHIP_JSON OUT_DIR [maps=N] [unbaked=1]
 # Issue 2651: only the private pilot capture uses preview=1, with both paths under its preview root.
-#   maps: by default the R411 band rule is a FLOOR (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024
-#   strike craft, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
-#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096); maps=N resizes every map down to N for a test
-#   or a hand run and the log says so.
+#   maps: by default the R411 band rule is a FLOOR for warships (hardpoints.map_size: 4096 flagships and battleships, 2048
+#   escorts, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
+#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096). R592 (Ryan Dec 21 2026, #4286): Squadron
+#   strike craft are capped at 1024 by default with resize-down enabled. maps=N overrides either default and resizes every
+#   map down to N for a test or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
 #   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
@@ -79,15 +80,14 @@ if not UNBAKED:
     from PIL import Image
 if not GAME: die('the ship json has no "game_ship" (the ship id in data.js)')
 import gamedata
+import export_map_policy
 try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, from the Godot HULLS table
 except ValueError as e: die(str(e))
 CLS = gamedata.ship_attr(GAME, 'cls', default='Cruiser')
-if 'maps' in kw:
-    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line (maps over it are resized down)' % MAPS
-else:
-    MAPS = HP_CONTRACT.map_size(CLS, ship.get('length_world'))
-    MAPS_WHY = 'R411 band floor (R555: larger bakes are kept): %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
-RESIZE_DOWN = 'maps' in kw      # R555: only a hand-given maps=N shrinks a map; the band itself is a floor
+try:
+    MAPS, RESIZE_DOWN, MAPS_WHY = export_map_policy.resolve_map_policy(CLS, ship.get('length_world'), kw)
+except ValueError as e:
+    die(str(e))
 print('[export7] maps %d (%s)' % (MAPS, MAPS_WHY), flush=True)
 FAC = gamedata.ship_attr(GAME, 'fac', default=ship.get('faction'))
 WING = CLS == 'Squadron'
@@ -596,7 +596,7 @@ def resize_atlas(image, role):
     image.update()
 
 
-MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled, and over the band floor kept, R555)
+MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled; warships keep larger bakes per R555, Squadron caps at 1024 per R592)
 if UNBAKED:      # test only: the plain role materials set before the join (<CODE>_hull, <CODE>_parts) so the glb still loads; no maps
     for s in J.material_slots: s.material.use_nodes = True
 else:
