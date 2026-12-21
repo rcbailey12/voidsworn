@@ -44,8 +44,7 @@ function secretPath(target) {
   return target.split(/[\\/]/).some(part => part.split(':').some(name => secretName.test(name.replace(/[. ]+$/, ''))));
 }
 
-// Main seats (the Board and every Opus project thread) get the credential guard and the main-branch guard only.
-// The contrib/<seat>/ fence applies only when a launch names a non-main seat (AGENTS.md "If you are not the main agent").
+// All seats get the safety checks. Only named non-main seats get the additional contrib/<seat>/ fence.
 const mainSeats = new Set(['', 'opus', 'board', 'main', 'claude']);
 
 function seat() {
@@ -88,11 +87,20 @@ function ownsFile(root, target) {
   return Boolean(area && target !== area && inside(area, target) && inside(area, realPath(target)));
 }
 
+const exportDenied = 'Leave the active build/export intact. Write to a separate scratch directory.';
+
+function inExport(target) {
+  const normalized = path.posix.normalize(target.replace(/\\/g, '/'));
+  return /(?:^|\/)build\/export[. ]*(?:\/|$|:)/i.test(normalized);
+}
+
 function protectPath(event, root, input) {
   const target = input.file_path || input.notebook_path || input.path;
   if (target) {
     const resolved = path.resolve(event.cwd || '.', target);
-    if (secretPath(target) || secretPath(realPath(resolved))) {
+    const actual = realPath(resolved);
+    if (fileEdits.has(event.tool_name) && (inExport(resolved) || inExport(actual))) return exportDenied;
+    if (secretPath(target) || secretPath(actual)) {
       return 'Use the masked key installer for credentials. Claude cannot open protected files.';
     }
     if (root && fileEdits.has(event.tool_name) && !ownsFile(root, resolved)) {
@@ -226,11 +234,15 @@ function gitPush(cwd, words, alone) {
   }
   const shortFlag = flag => options.some(option => /^-[quvnfd]+$/.test(option) && option.includes(flag));
   const deleting = shortFlag('d') || options.includes('--delete');
-  const forced = shortFlag('f') || options.some(option => /^--(?:force|force-with-lease(?:=.*)?|force-if-includes)$/.test(option));
+  if (shortFlag('f') || options.includes('--force') || specs.some(spec => spec.startsWith('+'))) {
+    return 'Use fast-forward pushes or a non-main lease. Unconditional force pushes are blocked.';
+  }
+  const forced = options.some(option => option.startsWith('--force-'));
+  if (options.some(option => /^--force-with-lease=(?:refs\/heads\/)?(?:main|master)(?::|$)/i.test(option))) {
+    return 'Main takes fast-forward pushes only. Drop the force flag.';
+  }
   let configured;
-  for (const spec of specs) {
-    const force = forced || spec.startsWith('+');
-    const body = spec.replace(/^\+/, '');
+  for (const body of specs) {
     const colon = body.indexOf(':');
     let source = deleting ? '' : colon < 0 ? body : body.slice(0, colon);
     let destination = colon < 0 ? body : body.slice(colon + 1);
@@ -243,7 +255,7 @@ function gitPush(cwd, words, alone) {
     if (!fullPushRef.test(destination) && !isMain(destination)) return literalPush;
     if (isMain(destination)) {
       if (!source) return 'Main cannot be deleted.';
-      if (force) return 'Main takes fast-forward pushes only. Drop the force flag.';
+      if (forced) return 'Main takes fast-forward pushes only. Drop the force flag.';
       if (!/^(?:refs\/heads\/)?main$/i.test(destination)) return 'Only main has the Board log exception.';
       if (source !== 'HEAD') source = resolvePushSource(cwd, source);
       if (!fullPushRef.test(source) && source !== 'HEAD') return literalPush;
@@ -473,6 +485,90 @@ function ghApiPolicy(segment) {
   }
 }
 
+function hardResetPolicy(cwd, words, changedBranch) {
+  const reason = 'Do not reset --hard on main or to main. Use a separate worktree and a non-main target.';
+  // Resolve -C relative to the last directory. Refuse overrides that could redirect the branch check.
+  let i = 1;
+  while (words[i] !== 'reset') {
+    if (words[i] === '-C' && words[i + 1]) cwd = path.resolve(cwd, words[++i]);
+    else if (!/^--(?:no-pager|paginate|no-optional-locks)$/.test(words[i])) return reason;
+    i++;
+  }
+  const target = /^(?:(?:refs\/)?heads\/|(?:refs\/)?remotes\/origin\/|origin\/)?(?:main|master)(?:$|[~^@])/i;
+  if (changedBranch || words.slice(i + 1).some(word => target.test(word) || /[$\x60]/.test(word))) return reason;
+  if (isMain(git(cwd, ['symbolic-ref', '--quiet', 'HEAD'], [0, 1]).trim())) return reason;
+}
+
+// Inspect literal shell operations. Preserve Windows separators before simpleCommands consumes shell escapes.
+const fileCommands = new Set((
+  'rm rmdir rd del erase unlink move mv ren rename cp copy xcopy robocopy install tee touch truncate mkdir md ln ' +
+  'chmod chown dd sc ac clc ri mi rni cpi ni set-content add-content clear-content remove-item move-item rename-item ' +
+  'copy-item new-item set-item clear-item out-file tee-object expand-archive compress-archive'
+).split(' '));
+
+function exportTarget(cwd, value) {
+  const file = path.resolve(cwd, value.replace(/^(?:[^=]+=|-\w+:)/, ''));
+  if (inExport(file)) return true;
+  // Check existing parent directories too, including junctions to the active export.
+  let parent = file;
+  while (!fs.existsSync(parent)) {
+    const next = path.dirname(parent);
+    if (next === parent) return false;
+    parent = next;
+  }
+  return inExport(fs.realpathSync.native(parent));
+}
+
+function safetyPolicy(cwd, command) {
+  let here = cwd;
+  let changedBranch = false;
+  const script = command.replace(/[\\\x60]\r?\n/g, '').replace(/\\(?=[^\s"'])/g, '/');
+  // PowerShell can pass the path via the pipeline or a static .NET file call instead of a cmdlet argument.
+  if (/(?:^|[/'"\s])build\/export(?:\/|['"\s,)]|$)/i.test(script) &&
+      /(?:\|\s*(?:remove-item|move-item|rename-item|del|rm|ri|mi|rni)\b|\]::(?:write|append|delete|move|copy|create))/i.test(script)) {
+    return exportDenied;
+  }
+  for (const part of simpleCommands(script)) {
+    const words = commandArgs(part);
+    if (!words.length) continue;
+    const program = path.posix.basename(words[0]).replace(/\.exe$/i, '').toLowerCase();
+    const args = words.slice(1);
+    if (/^(?:powershell|pwsh|cmd|bash|sh)$/.test(program)) {
+      const flag = args.findIndex(arg => /^(?:-command|-c|\/c)$/i.test(arg));
+      if (flag >= 0) {
+        const nested = args.slice(flag + 1).join(' ');
+        const reason = safetyPolicy(here, nested) || pushPolicy(here, nested);
+        if (reason) return reason;
+      }
+    }
+    if (/^(?:cd|chdir|set-location|sl|pushd|push-location)$/.test(program)) {
+      const dir = args.find(arg => !arg.startsWith('-'));
+      if (dir) here = path.resolve(here, dir);
+    }
+    if ((program === 'taskkill' && args.some(arg => /^[-/]+im(?:$|:|=)/i.test(arg))) ||
+        (/^(?:stop-process|spps|kill)$/.test(program) && args.some(arg => /^-(?:process)?name(?:$|:|=)/i.test(arg)))) {
+      return 'Stop only a verified PID. Use taskkill /PID or Stop-Process -Id.';
+    }
+    if (program === 'git') {
+      const subcommand = gitSubcommand(words);
+      if (subcommand === 'switch' || subcommand === 'checkout') changedBranch = true;
+      if (subcommand === 'reset' && args.includes('--hard')) {
+        const reason = hardResetPolicy(here, words, changedBranch);
+        if (reason) return reason;
+      }
+    }
+    const writes = fileCommands.has(program) || program.startsWith('export-') ||
+      (program === 'git' && /^(?:clean|rm|mv|restore|checkout)$/.test(gitSubcommand(words))) ||
+      (/^(?:sed|perl)$/.test(program) && args.some(arg => /^(-\w*i|--in-place)/.test(arg))) ||
+      args.some(arg => /^(?:-OutFile|-o|--output|--export-release|--export-debug)(?:$|=)/i.test(arg));
+    if (writes && args.some(arg => exportTarget(here, arg))) return exportDenied;
+    for (let i = 0; i < words.length; i++) {
+      const redirect = />+\|?(.*)$/.exec(words[i]);
+      if (redirect && exportTarget(here, redirect[1] || words[i + 1] || '')) return exportDenied;
+    }
+  }
+}
+
 function shellPolicy(event, root, input) {
   const command = input.command;
   if (typeof command !== 'string') return 'The shell hook needs a command.';
@@ -481,6 +577,8 @@ function shellPolicy(event, root, input) {
       /(?:^|[\s;|&])(?:printenv\b|env\s*(?:$|[;|&])|gh\s+auth\s+token\b|git\s+credential\b|(?:Get-ChildItem|gci|dir|ls)\s+Env:|Get-Item\s+Env:)|(?:\$env:|\$\{?)[\w]*(?:TOKEN|PASSWORD|SECRET|API_KEY)\b/i.test(command)) {
     return 'Use the masked key installer for credentials. Claude cannot read protected files or print credentials.';
   }
+  const unsafe = safetyPolicy(event.cwd || '.', command);
+  if (unsafe) return unsafe;
   const pushReason = pushPolicy(event.cwd || '.', command);
   if (pushReason) return pushReason;
   const apiReason = /\bgh(?:\.exe)?\b/i.test(command) && simpleCommands(command).map(ghApiPolicy).find(Boolean);
@@ -572,6 +670,33 @@ function dirtyGodotFiles(root, head) {
   return dirty;
 }
 
+function runGodotChecks(root, scripts, imported) {
+  const project = path.join(root, 'godot');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-godot-parse-'));
+  const deadline = Date.now() + 90000; // One budget for the entire Stop hook, even with many scripts.
+  try {
+    for (const script of scripts) {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) return { error: 'timeout' };
+      const args = ['--headless', '--path', project];
+      if (!imported) args.push('--check-only');
+      const check = spawnSync(godotCommand(), [...args, '--script', script], {
+        cwd: root, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
+        env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile }
+      });
+      if (check.error) return { error: check.error.code || check.error.message };
+      const output = check.stdout + '\n' + check.stderr;
+      if (check.status !== 0 || /SCRIPT ERROR|Parse Error|load all: FAILED/.test(output) ||
+          (imported && !/^load all: \d+ scripts, \d+ scenes, 0 failed\r?$/m.test(output))) {
+        return { failure: script + '\n' + output.trim().slice(0, 4500) };
+      }
+    }
+    return {};
+  } finally {
+    fs.rmSync(profile, { force: true, recursive: true });
+  }
+}
+
 function godotTurn(event) {
   const { root } = projectCheckout(event.cwd);
   const file = stateFile(process.env.CLAUDE_PROJECT_DIR || root, event.session_id);
@@ -591,28 +716,19 @@ function godotTurn(event) {
   const after = dirtyGodotFiles(root, start);
   if (Object.keys(before).length === Object.keys(after).length &&
       Object.keys(after).every(name => before[name] === after[name])) return;
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-godot-parse-'));
-  let check;
-  try {
-    check = spawnSync(godotCommand(), [
-      '--headless', '--path', path.join(root, 'godot'), '--script', 'res://tools/ci/load_all.gd'
-    ], {
-      cwd: root, encoding: 'utf8', timeout: 90000, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
-      env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile }
-    });
-  } finally {
-    fs.rmSync(profile, { force: true, recursive: true });
-  }
-  if (check.error) {
+  const cache = path.join(root, 'godot', '.godot', 'imported');
+  const imported = fs.existsSync(cache) && fs.readdirSync(cache).length > 0;
+  const scripts = imported ? ['res://tools/ci/load_all.gd'] : Object.keys(after)
+    .filter(name => name.endsWith('.gd') && after[name] && before[name] !== after[name] && fs.existsSync(path.join(root, name)))
+    .map(name => 'res://' + name.slice('godot/'.length));
+  const { error, failure } = runGodotChecks(root, scripts, imported);
+  if (error) {
     // Missing Godot or a loader timeout is a setup problem the model cannot fix by retrying: never block on it.
-    note('Godot parse check skipped: Godot could not run here (' + (check.error.code || check.error.message) +
+    note('Godot parse check skipped: Godot could not run here (' + error +
       '). Set GODOT_EXE or put Godot on PATH. GitHub checks still run the full load.');
     return;
   }
-  const output = check.stdout + '\n' + check.stderr;
-  if (check.status !== 0 || /SCRIPT ERROR|Parse Error|load all: FAILED/.test(output) ||
-      !/^load all: \d+ scripts, \d+ scenes, 0 failed\r?$/m.test(output)) {
-    const failure = output.trim().slice(0, 4500);
+  if (failure) {
     const digest = createHash('sha256').update(failure.replace(/\d+(?:\.\d+)?\s*ms\b/g, '')).digest('hex');
     if (event.stop_hook_active && state.failure === digest) {
       // The model already had one turn to fix this exact failure and nothing changed: stop instead of looping.
@@ -627,7 +743,9 @@ function godotTurn(event) {
     delete state.failure;
     fs.writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   }
-  process.stdout.write('Godot parse check passed.\n');
+  if (imported) process.stdout.write('Godot parse check passed.\n');
+  else note('Godot fresh worktree without .godot/imported: parse-checked ' + scripts.length +
+    ' changed .gd file(s). Full load_all.gd runs once imported or in CI.');
 }
 
 try {

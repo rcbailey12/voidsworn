@@ -7,7 +7,7 @@ with `CLAUDE_CODE_IGNORE_PERSISTED_TRUST=1` may not load them (seen in a nested 
 ## Seats
 
 - **Main seat (default).** No variable to set. The Board and every Opus project thread, and their subagents, are main
-  seats: they edit anywhere and run any shell. Setting `VOIDSWORN_CLAUDE_SEAT` to `opus`, `board`, `main` or `claude`
+  seats. They share the safety checks below. Setting `VOIDSWORN_CLAUDE_SEAT` to `opus`, `board`, `main` or `claude`
   is the same.
 - **Fenced seat.** Set `VOIDSWORN_CLAUDE_SEAT` to another seat name, such as `fable`, at launch. File edits stay under
   `contrib/<seat>/`, shell is limited to `pwd` and a small Git list (status, diff, switch -c to an issue branch,
@@ -21,6 +21,14 @@ Only the Board uses the direct bookkeeping exception in RULEBOOK 2.4 (R102). The
 - **Before a tool call (every seat).** Project read-deny permissions and the credential guard cover named credential
   paths. A non-secret file whose name matches (for example `hotkeys.key`) cannot be read by Claude: rename it so the name
   no longer ends in a credential pattern (`hotkeys_key.txt`), or ask Ryan to open it.
+- **Processes.** Use a verified PID (`taskkill /PID` or `Stop-Process -Id`). Image-name kills with `taskkill /IM`
+  or `-im` and name arguments to `Stop-Process`, `kill` and `spps` are blocked.
+- **Playtest export.** Inspect `build/export` with read-only commands. File edits, shell removals, moves, copies,
+  writes and output redirections there are blocked. Claude Code uses the `Edit` path rule for all file edits.
+  Its doctor may flag the explicit `Write` and `MultiEdit` entries as redundant. The hook checks both and `NotebookEdit`.
+- **Git.** Unconditional force pushes (`--force`, `-f`, combined flags and `+` refspecs) are blocked everywhere.
+  Use `--force-with-lease` only on named non-main branches. A hard reset needs a non-main checkout and target.
+  This includes worktrees selected by `git -C`. Keep branch switches and hard resets in separate commands.
 - **Pushes (every seat).** Use plain `git push` with a remote and named refs. A source-only ref must resolve locally
   and have no configured push mapping. Use an explicit destination such as `HEAD:refs/heads/opus/issue-1660` if Git
   would otherwise infer it. Wildcard and matching refspecs, bulk flags, push
@@ -36,10 +44,9 @@ Only the Board uses the direct bookkeeping exception in RULEBOOK 2.4 (R102). The
   contents or refs, are refused when they target main or name no branch. The direct branch merges endpoint is refused.
 - **After a Claude file edit.** The edited text is checked for em dashes. A warning on the tool result names the fix.
 - **At the end of a turn that changed Godot code.** The hook finds changed GDScript, scenes and project settings since
-  the prompt, and runs Godot's headless loader. A real parse failure blocks once so the model can fix it; if the retry
-  ends with the same failure, the turn ends with a visible note instead of looping. If Godot is not installed or cannot
-  run, the check is skipped with a note and never blocks. Prompt, stop and session-end hooks never block on their own
-  errors.
+  the prompt. A populated `godot/.godot/imported` runs the full headless `load_all.gd`. With a missing or empty cache,
+  headless `--check-only` checks surviving changed scripts. Scene and project checks wait for import or CI.
+  A parse error blocks once. An identical retry, missing engine or timeout ends with a note.
 
 Run `node .claude/hooks/guard.test.cjs` for the planted checks. It uses only a temporary Git repo and local remote, and
-runs the real Godot loader on a small test project.
+runs both headless checks on a small test project when Godot is installed.
