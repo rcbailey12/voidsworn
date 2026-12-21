@@ -305,8 +305,10 @@ The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `t
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
 It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
 It starts a job only with at least 8 GB of free RAM and defaults to 4 active jobs.
-Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
-RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
+Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. The `fast` token is retained for historical
+receipt parsing only: per RULEBOOK 2.7a (R559) no new Codex job gets `fast`, and the dispatcher ignores the token when
+launching a job (`tools/pc/queue_1202.ps1` always sets `CODEX_FAST=` empty). Use `ab` for work that needs lane A or B.
+The issue body supplies the effort (low, medium, high or xhigh)
 and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
 a STARTED entry, the dispatcher logs one REFUSED receipt for that row. Append a new run number. Do not rearrange old rows.
 
@@ -731,13 +733,29 @@ CLI modes: `-Add` (with `-SpecFile`, `-SpecJson`, or flat flags; also dot-source
 
 ### Neon on the PC
 
-The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one thread at a time; under R577 (Dec 12 2026, superseding R563), Neon reviews and supports on top of the Claude Board for visuals, audio, feel and second-opinion audits (building only when the live routing line in LOOP "The seats" says so, R569).
+The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Live seat
+ownership (who the Board Chair is, which models are doing visual and technical reviews, and how many threads each seat
+runs) is in [HANDOFF.md](../../HANDOFF.md) section 0 and `docs/RULEBOOK.md` 2.6; this playbook does not duplicate that
+live state. R577 and R587 govern the standing cross-family rules.
 
-If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
+If a reviewer runs out of quota, the Board or another non-author seat takes the review (R528, R577). Muse stays on
+overall deep dives and audits, and may add an optional outside review of big finished work, above all for design,
+never on PR reviews (R541).
 
-Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
+Post each verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "CODE PASS"
+no-ryan-signoff NOTES_FILE` (R537). The Board and Codex use the same command with `board` or `codex` in place of
+`neon`. Under the two-model cross-review (RULEBOOK 2.10), the Board verifies for itself that both non-author
+`CODE PASS` verdicts (and a visual `PASS` from Neon when visual work is in scope) are in on the current head before
+it authorises `MERGE` or `APPROVE`; a review delivered to the Board through T3 or chat counts toward that
+prerequisite without needing to be reposted on the PR. Use the full SHA you reviewed and a UTF-8 file in TEMP with
+the one-line summary and any findings. The helper adds the verdict line.
 
-Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
+Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts
+only a comment for those PRs and for `FIX FIRST`, `PASS` and `CODE PASS`. Only `MERGE` or `APPROVE` posts a real
+GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). The helper itself enforces Ryan
+holds and Board vetoes on the verdict it is given; the two-review prerequisite is the Board's own check before
+typing `MERGE` or `APPROVE`. GitHub waits for required checks. The Board can turn off auto-merge or request changes
+to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview and remove eligible finished Neon worktrees while T3 Code is open once idle 3 hours (live attachment cleanup still requires T3 Code closed).
 Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`.

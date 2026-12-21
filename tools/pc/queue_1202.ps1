@@ -116,7 +116,9 @@ function Start-CodexQueueJob($Job, $Lane) {
   $n, $run, $model = $Job.Issue, $Job.Run, $Job.Model
   $bat = Join-Path $PcRoot "CODEX_SOL_$($n)Q_$run.bat"
   $log = Join-Path $PcRoot "codex_sol_$($n)q$run.txt"
-  $fastLine = if ($Job.Fast) { 'set "CODEX_FAST=1"' } else { 'set "CODEX_FAST="' }
+  # R559 (RULEBOOK 2.7a): no new Codex job gets fast mode. The queue row's fast token is retained
+  # for historical receipt parsing in Get-CodexQueueRows, but the dispatcher never honours it.
+  $fastLine = 'set "CODEX_FAST="'
   $body = @"
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
@@ -140,7 +142,8 @@ exit /b %RC%
     Write-Dispatch "REFUSED $n r$run could not start lane $name ($($_.Exception.Message)) $($Job.Receipt)"
     return
   }
-  Write-Dispatch "STARTED $n r$run on lane $name ($build, $board\repo), model $model, fast $($Job.Fast), log $([IO.Path]::GetFileName($log)), PID $($child.Id) $($Job.Receipt)"
+  # R559 forces CODEX_FAST="" at launch, so the receipt always logs fast off regardless of the queue row's fast token.
+  Write-Dispatch "STARTED $n r$run on lane $name ($build, $board\repo), model $model, fast off, log $([IO.Path]::GetFileName($log)), PID $($child.Id) $($Job.Receipt)"
   $recent[$name] = [DateTime]::UtcNow
 }
 

@@ -32,7 +32,11 @@ The Board owns the WHOLE board. These duties hold for every Board thread, whatev
 
 ## The seats: who does what and how each is started (rewritten Nov 15 2026 from the Nov 14 update, R250; older seat text is in docs/archive/LOOP_history_2026-11-14.md)
 
-**Live routing (dated; the newest dated line wins, R569):** Dec 12 2026 24:00 UTC (6:00 PM CT) onward (R577, superseding R563 and R574): Claude (Fable or Opus) runs the Board; Opus and Codex Astra (`gpt-6.3-astra`, R573) run worker builds; Neon (Gemini 4) reviews and supports on top for visuals, audio, feel and second-opinion audits. Full cross-family PR review is active (R501, R532): nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon.
+**Live routing (dated; the newest dated line wins, R569):** The live Board Chair and the live seat ownership for every
+seat (Board, worker builds, visual and technical review) live in [HANDOFF.md](../../HANDOFF.md) section 0, so staffing never
+drifts in four places. Standing seat rules and model pins live in RULEBOOK 2.6 and 2.7; the model families that run worker
+builds and reviews are governed by R577 (Dec 12 2026, superseding R563 and R574). Full cross-family PR review is active
+(R501, R532, R577): nobody reviews their own work, and Codex Astra builds are reviewed by Claude/Opus or Neon.
 
 **Live shift and caps:** read [HANDOFF.md](../../HANDOFF.md) section 0 for who runs the board now, current usage/reset status, review lanes, active caps, and what waits on Ryan. Do not duplicate a live seat state table here.
 

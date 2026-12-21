@@ -155,7 +155,21 @@ A tools-only pull request that other jobs wait on may merge on the Board's diff 
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
 
-**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10), or a Neon PASS (R586, issue 3896), reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval (a Neon FIX FIRST is one head-pinned comment on the work PR), and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
+**The Board's merge-authorization verdict starts auto-merge (R533, narrowed by R537; R586 narrowed by issue 4227
+Shift-Left SL-6).** Only the Board posts `MERGE` or `APPROVE`, and only after it has verified for itself that the
+two-model cross-review of 2.10 is complete on the current head (both independent non-author `CODE PASS` verdicts
+present, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
+is posted through `tools/pc/review_verdict.js`, which reads "All checks" at the reviewed commit, posts a real GitHub
+APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The helper
+enforces Ryan holds (via `hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` review from `rcbailey12`
+short-circuits the approval path); it does not itself count prior `CODE PASS` comments, so the Board owns that
+prerequisite. Reviews delivered to the Board through T3 or chat count toward the 2.10 prerequisite without needing
+to be reposted as GitHub comments. `PASS` (visual review) and `CODE PASS` (technical cross-review) go through the
+same helper as comment-only verdicts: they record a reviewer's judgement, never post a GitHub approval and never
+request auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new
+push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval (a
+`FIX FIRST` from any reviewer is one head-pinned comment on the work PR), and pictures and sounds that need Ryan's
+sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
 
 The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, `tools/pc/review_verdict.js` uses the exception because `/ccr/` is unavailable.
 `gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
@@ -336,13 +350,25 @@ sound, effect and screen the same cause reaches (backlog ships and effects inclu
 builder's thread for round 2 when practical. Before the first PR push and every fix push, the builder runs the
 affected area's checks or self-test locally. Catch syntax errors before CI.
 
-**One reviewer per pull request, two rounds at most (R532).** By default, choose a different family from the builder.
-Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code. Artoo's notes
-come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
-the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
-opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
-gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
-checks for the work listed in 3.13.
+**Two reviewers per pull request, two rounds at most (R532, R577 live routing, R586 narrowed; issue 4227 Shift-Left
+SL-6 doc reconciliation; aligns with `HANDOFF.md` section 0).** Every PR gets a blind cross-review from two distinct
+non-author models pinned to the verified live head: both deliver `CODE PASS` (technical correctness and spec) or
+`FIX FIRST`. When visual work is in scope the visual reviewer also delivers `PASS` or `FIX FIRST`.
+Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code.
+Merge authorization (`MERGE` or `APPROVE`) is a separate verdict kind that only the Board posts, after it has
+verified for itself that both `CODE PASS` verdicts (plus visual `PASS` when in scope) are in on the current head;
+reviews delivered through T3 or chat count toward that prerequisite without needing to be reposted as GitHub
+comments. Only `MERGE` or `APPROVE` posts a GitHub approval and requests squash auto-merge (RULEBOOK 2.2). `PASS`
+and `CODE PASS` are head-pinned verdict comments only. `tools/pc/review_verdict.js` enforces Ryan holds and Board
+vetoes on any verdict; it does not itself count prior `CODE PASS` comments, because T3 blind reviews often report
+back to the Board directly. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model reviews,
+`merge.requiredApprovals: 1` for GitHub's own gate. Artoo's notes come on their own and are evidence. A second
+technical reviewer is required for rules or save-format changes. After round 2 only blockers hold the
+merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR,
+no second opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has
+one owner. Muse gives big finished work only optional feedback, above all for design, never on PR reviews (R541).
+Ryan holds and Board vetoes still override any reviewer `PASS` or `CODE PASS` (see `hold-for-ryan` in
+`tools/pc/review_verdict.js` and RULEBOOK 2.2). Use the independent-audit checks for the work listed in 3.13.
 
 With `enforce_max_rounds`, `tools/pc/waiter_loop.ps1` stops for the Board (`escalate_max_rounds`) when distinct full `FIX FIRST` heads
 exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` run raises `escalate_red_stale`
@@ -723,9 +749,11 @@ Set: Ryan (AGENTS.md; R110). Ids: R110b, agents-20, audit-02.
 
 3.9 **Performance has one binding law: the measured scene gate, 12.5 ms of the 16.7 ms frame on the #207 scene** (frame median
 at 1080p, GPU ms at 4K). Triangles, draw calls and surfaces are reported, never capped, and no ship has a triangle budget or target (R553). 60 fps at 4K is the goal, 1440p the
-floor. Why: new content needs a spending limit, Ryan plays at 1440p and 4K (R116); "measurements exist to find where fidelity
-can scale up and where performance forces scale down" (R121). Set: Ryan, Nov 6 to 8 (R111, R113, R116, R121, R122a). Ids:
-R111a, R111b, R113, R116, R121a, R121b.
+floor. The Phase 5F 24-ship stress scene runs a tighter per-frame p99 budget of `GATE_5F_GPU_P99_MS = 11.0` ms
+(`godot/bench/perf_24ship_receipt.gd`), set 1.5 ms below the binding law so a short p99 burst in a worst-case scene
+still clears the 12.5 ms median gate. Why: new content needs a spending limit, Ryan plays at 1440p and 4K (R116);
+"measurements exist to find where fidelity can scale up and where performance forces scale down" (R121). Set: Ryan,
+Nov 6 to 8 (R111, R113, R116, R121, R122a). Ids: R111a, R111b, R113, R116, R121a, R121b.
 
 3.10 **The repo stays public.** Why: the outside tools (Muse and its models) read it without logins (R216). Set: Ryan (R10,
 R216).

@@ -9,6 +9,10 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
+> **Voidsworn override (issue 4227, Shift-Left SL-6, Dec 20 2026).**
+> Line 1 of every PR body in this repo MUST be the literal marker `<!-- kept on refresh: notes and evidence below -->` (R281).
+> When saved results move, add a `Rules change:` line below it. Commits and PR bodies cite `Refs #N` only, never GitHub closing words (RULEBOOK 2.5).
+
 Use this template for writing the PR body:
 
 ```markdown
