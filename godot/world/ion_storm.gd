@@ -39,6 +39,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 %COMBAT_LIGHTS%
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
+uniform sampler2D ceil_tex : filter_linear, repeat_disable;
 uniform sampler2D billow_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D flow_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec4 mask_box;
@@ -46,6 +47,8 @@ uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float gas_time = 0.0;
 uniform float height_scale = 1.0;
+uniform float ceil_min = 10.0;
+uniform float ceil_max = 36.0;
 uniform float gain_a = 1.0;
 uniform float hull_wisp_cap = 0.0;   // issue 3062: a thin wisp over a hull when on (world_living.gd HULL_WISP); 0 keeps the hard cut
 """ + TICK_SHADER + """
@@ -56,7 +59,10 @@ varying vec3 cell_sun;
 void vertex() {
 	cloud = INSTANCE_CUSTOM;
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
-	vec2 q = gas_card_offset(VERTEX.xy, cloud, c, INV_VIEW_MATRIX, height_scale);
+	vec3 c_world = (INV_VIEW_MATRIX * c).xyz;
+	vec2 c_uv = clamp((c_world.xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
+	float v_ceil = mix(ceil_min, ceil_max, textureLod(ceil_tex, c_uv, 0.0).r);
+	vec2 q = gas_card_offset(VERTEX.xy, cloud, c, INV_VIEW_MATRIX, height_scale, v_ceil);
 	disc = VERTEX.xy * 2.0;
 	c.xy += q * cloud.x;
 	card_world = (INV_VIEW_MATRIX * c).xyz;
@@ -68,6 +74,10 @@ vec2 storm_foot(vec2 xz) {
 	vec2 s = texture(mask_tex, uv).rg;
 	float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
 	return s * inside;
+}
+float storm_ceil(vec2 xz) {
+	vec2 uv = clamp((xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
+	return mix(ceil_min, ceil_max, texture(ceil_tex, uv).r);
 }
 // Card-local world units on a 26-unit reference puff. Scale the drift with
 // the card so every size keeps the same 0.52 UV span and billow timing.
@@ -86,8 +96,10 @@ void fragment() {
 	float near_cam = smoothstep(3.0, 10.0, cam_d);
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(cloud.w);
-	float layer = gas_layer(band, world.y / height_scale);
-	if (layer * near_cam * cloud.z < GAS_DENSITY_BOUND) { discard; }
+	float phase = fract(cloud.w);
+	float local_ceil = storm_ceil(world.xz);
+	float layer_bound = gas_layer_ceil(band, world.y, height_scale, local_ceil + 4.5, phase);
+	if (layer_bound * near_cam * cloud.z < GAS_DENSITY_BOUND) { discard; }
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 view_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	vec3 opaque = (INV_VIEW_MATRIX * vec4(view_pos.xyz / view_pos.w, 1.0)).xyz;
@@ -100,7 +112,7 @@ void fragment() {
 	// Vary the silhouette inside the fully transparent border. Adjacent
 	// cards cut different swirls out of the same absorbing dust cell.
 	vec2 cell_uv = disc * 0.5 + 0.5;
-	cell_uv += disc.yx * (1.0 - radius) * (fract(cloud.w) - 0.45) * vec2(0.26, -0.19);
+	cell_uv += disc.yx * (1.0 - radius) * (phase - 0.45) * vec2(0.26, -0.19);
 	vec4 dust = texture(flow_tex, cell_uv);
 	if (dust.a < MIN_GAS_DENSITY) { discard; }
 	// The billow bake packs warped FBM relief in RG, cavity depth in B and
@@ -110,6 +122,9 @@ void fragment() {
 	vec2 wv = (billow.rg - 0.5) * 9.0;
 	vec2 fmask = storm_foot(world.xz + wv);
 	float foot = fmask.g * smoothstep(0.08, 0.56, fmask.r);
+	// Issue 4266 (M3A): uneven cumulus card ceiling eroded by cloud alpha so tops never cut flat.
+	float warped_ceil = storm_ceil(world.xz + wv * 0.5) + (dust.a * 0.65 + billow.a * 0.35 - 0.48) * 5.2;
+	float layer = gas_layer_ceil(band, world.y, height_scale, warped_ceil, phase);
 	float density = dust.a * layer * foot * near_cam * cloud.z;
 	density *= clamp((-view_pos.z / view_pos.w + VERTEX.z) / 5.0, 0.0, 1.0);
 	if (density < MIN_GAS_DENSITY) { discard; }
@@ -173,24 +188,29 @@ shader_type fog;
 %COMBAT_LIGHTS%
 uniform sampler3D noise_tex : filter_linear, repeat_enable;
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
+uniform sampler2D ceil_tex : filter_linear, repeat_disable;
 uniform vec4 mask_box;
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float gas_time = 0.0;
+uniform float ceil_min = 10.0;
+uniform float ceil_max = 36.0;
 uniform float gain_a = 1.0;
 """ + TICK_SHADER + """
 void fog() {
 	DENSITY = 0.0;
 	ALBEDO = vec3(0.0);
 	EMISSION = vec3(0.0);
-	float height = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(22.0, 31.5, WORLD_POSITION.y));
-	// Issue 2035 (run 4): skip 3D noise fetches for froxels outside the rounded storm footprint.
+	// Issue 2035 (run 4) + 4266 (M3A): skip 3D noise fetches outside the rounded storm footprint and uneven cumulus ceiling.
 	vec2 uv0 = (WORLD_POSITION.xz - mask_box.xy) * mask_box.zw;
 	vec2 foot0 = texture(mask_tex, uv0).rg * step(0.0, uv0.x) * step(0.0, uv0.y) * step(uv0.x, 1.0) * step(uv0.y, 1.0);
+	float ceil_h0 = mix(ceil_min, ceil_max, texture(ceil_tex, clamp(uv0, vec2(0.0), vec2(1.0))).r);
+	float ceil_soft0 = max(4.5, (ceil_h0 - ceil_min) * 0.28 + 3.2);
+	float height = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(ceil_h0 - ceil_soft0, ceil_h0 + 7.5, WORLD_POSITION.y));
 	if (height > 0.001 && (foot0.g > 0.001 || foot0.r > 0.002)) {
 		vec3 p = WORLD_POSITION * vec3(0.016, 0.022, 0.016) + vec3(0.0021, 0.00075, 0.0012) * gas_time;
-		// Altitude wind shear separates lower dark storm deck from upper drifting wisps.
-		float alt = clamp((WORLD_POSITION.y + 7.0) / 38.5, 0.0, 1.0);
+		// Altitude wind shear separates lower dark storm deck from upper drifting thunderhead crowns.
+		float alt = clamp((WORLD_POSITION.y + 7.0) / max(ceil_h0 + 7.0, 12.0), 0.0, 1.0);
 		vec3 p_alt = p + vec3(0.06, -0.02, 0.04) * alt + vec3(0.0016, 0.0, 0.0009) * gas_time * (alt - 0.35);
 		float warp = texture(noise_tex, p_alt * 0.55 + 0.31).r;
 		// Compare the same fold toward the sun. Offset each axis differently
@@ -202,16 +222,22 @@ void fog() {
 		vec2 uv = (WORLD_POSITION.xz + wv - mask_box.xy) * mask_box.zw;
 		vec2 foot = texture(mask_tex, uv).rg;
 		foot *= step(vec2(0.0), uv).x * step(vec2(0.0), uv).y * step(uv, vec2(1.0)).x * step(uv, vec2(1.0)).y;
+		float ceil_h = mix(ceil_min, ceil_max, texture(ceil_tex, clamp(uv, vec2(0.0), vec2(1.0))).r);
+		float ceil_y = ceil_h + (n - 0.48) * 5.0;
+		float ceil_fade = max(4.0, (ceil_h - ceil_min) * 0.25 + 3.0);
+		float height_local = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(ceil_y - ceil_fade, ceil_y + 2.5, WORLD_POSITION.y));
 		// Soft multi-deck vertical density profile instead of a uniform extruded box.
 		float strata = 0.78 + 0.22 * cos((alt - 0.28) * 6.28318);
 		float field = smoothstep(0.44, 0.72, n);
-		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height * strata;
+		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height_local * strata;
 		float pocket = smoothstep(0.54, 0.73, n) * smoothstep(0.42, 0.64, n_sun);
 		float ridge = field * (1.0 - smoothstep(0.52, 0.68, n));
 		float sun_rim = smoothstep(0.0, 0.16, n - n_sun);
+		float crown_k = smoothstep(0.55, 1.0, alt) * smoothstep(0.35, 0.90, (ceil_h - ceil_min) / max(ceil_max - ceil_min, 1.0));
 		DENSITY = field * shape * (0.017 + 0.005 * pocket) * gain_a;
 		vec3 rim_tint = mix(vec3(0.025, 0.05, 0.10), sun_col * 0.06, 0.38);
-		ALBEDO = vec3(0.012, 0.022, 0.044) * (1.0 - 0.62 * pocket) + rim_tint * sun_rim * ridge;
+		vec3 crown_silver = vec3(0.036, 0.072, 0.135) * crown_k * sun_rim;
+		ALBEDO = vec3(0.012, 0.022, 0.044) * (1.0 - 0.62 * pocket) + rim_tint * sun_rim * ridge + crown_silver;
 		EMISSION = vec3(0.003, 0.008, 0.018) * ridge * field;
 		float flash = discharge(WORLD_POSITION);
 		vec3 sheet = vec3(0.075, 0.33, 0.72) * smoothstep(0.22, 0.62, flash) * (1.0 - 0.65 * pocket);

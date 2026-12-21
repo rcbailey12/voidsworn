@@ -210,11 +210,19 @@ vec3 combat_scatter_storm(vec3 wp, float density_n) {
 }
 """ % [COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS, COMBAT_LIGHT_SLOTS]
 
+const FOG_BOX_BOTTOM := -7.0
+const FOG_BOX_HEIGHT := 54.0   # issue 4266 (M3A): raised from 38.5 so sculpted peaks reach zero well inside the box
+const CEIL_TEX_SIZE := 64
+const STORM_CEIL_MIN := 10.0
+const STORM_CEIL_MAX := 36.0
+const NEBULA_CEIL_MIN := 8.0
+const NEBULA_CEIL_MAX := 26.0
 const FOG_SHADER := """
 shader_type fog;
 %COMBAT_LIGHTS%
 uniform sampler3D noise_tex : filter_linear, repeat_enable;
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
+uniform sampler2D ceil_tex : filter_linear, repeat_disable;
 uniform vec4 mask_box;
 uniform vec3 c_dark;
 uniform vec3 c_shadow;
@@ -223,20 +231,24 @@ uniform vec3 c_glow;
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float gas_time = 0.0;
+uniform float ceil_min = 8.0;
+uniform float ceil_max = 26.0;
 uniform float gain_a = 1.0;
 uniform float storm = 0.0;
 void fog() {
 	DENSITY = 0.0;
 	ALBEDO = vec3(0.0);
 	EMISSION = vec3(0.0);
-	float height = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(22.0, 31.5, WORLD_POSITION.y));
-	// Issue 2035 (run 4): skip 3D noise fetches for froxels outside the rounded patch footprint.
+	// Issue 2035 (run 4) + 4266 (M3A): skip 3D noise fetches outside the rounded patch footprint and uneven cumulus ceiling.
 	vec2 uv0 = (WORLD_POSITION.xz - mask_box.xy) * mask_box.zw;
 	vec2 foot0 = texture(mask_tex, uv0).rg * step(0.0, uv0.x) * step(0.0, uv0.y) * step(uv0.x, 1.0) * step(uv0.y, 1.0);
+	float ceil_h0 = mix(ceil_min, ceil_max, texture(ceil_tex, clamp(uv0, vec2(0.0), vec2(1.0))).r);
+	float ceil_soft0 = max(4.0, (ceil_h0 - ceil_min) * 0.28 + 3.0);
+	float height = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(ceil_h0 - ceil_soft0, ceil_h0 + 7.0, WORLD_POSITION.y));
 	if (height > 0.001 && (foot0.g > 0.001 || foot0.r > 0.002)) {
 		vec3 p = WORLD_POSITION * 0.012 + vec3(0.0006, 0.0002, 0.00035) * gas_time;
 		// WAKE_SHIFT: issue 1079, world/nebula_wake.gd puts the wake's push here when it is on
-		float alt = clamp((WORLD_POSITION.y + 7.0) / 38.5, 0.0, 1.0);
+		float alt = clamp((WORLD_POSITION.y + 7.0) / max(ceil_h0 + 7.0, 12.0), 0.0, 1.0);
 		vec3 p_alt = p + vec3(0.055, -0.018, 0.038) * alt + vec3(0.0005, 0.0, 0.0003) * gas_time * (alt - 0.35);
 		float warp = texture(noise_tex, p_alt * 0.55 + 0.31).r;
 		float n = texture(noise_tex, p_alt + vec3(warp - 0.5) * 0.16).r;
@@ -245,8 +257,12 @@ void fog() {
 		vec2 uv = (WORLD_POSITION.xz + wv - mask_box.xy) * mask_box.zw;
 		vec2 foot = texture(mask_tex, uv).rg;
 		foot *= step(vec2(0.0), uv).x * step(vec2(0.0), uv).y * step(uv, vec2(1.0)).x * step(uv, vec2(1.0)).y;
+		float ceil_h = mix(ceil_min, ceil_max, texture(ceil_tex, clamp(uv, vec2(0.0), vec2(1.0))).r);
+		float ceil_y = ceil_h + (n - 0.48) * 4.5;
+		float ceil_fade = max(3.6, (ceil_h - ceil_min) * 0.25 + 2.8);
+		float height_local = smoothstep(-7.0, -1.5, WORLD_POSITION.y) * (1.0 - smoothstep(ceil_y - ceil_fade, ceil_y + 2.5, WORLD_POSITION.y));
 		float strata = 0.78 + 0.22 * cos((alt - 0.30) * 6.28318);
-		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height * strata;
+		float shape = foot.g * smoothstep(0.08, 0.62, foot.r) * height_local * strata;
 		float field = smoothstep(0.42, 0.76, n);
 		float sun_rim = clamp(0.45 + (n - n_sun) * 2.4, 0.0, 1.0);
 		DENSITY = field * shape * 0.032 * gain_a;
@@ -288,6 +304,36 @@ const float GAS_DENSITY_BOUND = MIN_GAS_DENSITY * 0.95;
 const float GAS_FLOOR_FADE = 5.0;
 vec2 gas_band(float band) {
 	return band < 0.5 ? vec2(-6.5, 2.2) : (band < 1.5 ? vec2(0.5, 8.5) : (band < 2.5 ? vec2(5.5, 14.2) : vec2(10.5, 18.2)));
+}
+// Issue 4266 (M3A): per-card varied vertical envelope driven by the patch's baked ceiling map instead of a flat global
+// scissor plane. Upper bands rise with interior cumulus peaks and taper down cleanly over perimeter shoulders.
+vec2 gas_band_world(float band, float height_scale, float local_ceil, float card_phase) {
+	vec2 base = gas_band(band) * height_scale;
+	float jitter = (card_phase - 0.45) * 4.2;
+	float top_w = base.y;
+	float bot_w = base.x;
+	if (band < 0.5) {
+		top_w = min(base.y, max(local_ceil * 0.45, 2.5));
+	} else if (band < 1.5) {
+		top_w = min(base.y + jitter * 0.4, max(local_ceil * 0.85, 5.5));
+		bot_w = min(base.x, top_w - 3.5);
+	} else if (band < 2.5) {
+		top_w = max(local_ceil * 0.95 + jitter, 7.5);
+		bot_w = min(base.x * 0.72, top_w - 5.5);
+	} else {
+		top_w = max(local_ceil * 1.06 + jitter, 9.5);
+		bot_w = min(max(local_ceil * 0.42, 4.5), top_w - 5.0);
+	}
+	return vec2(bot_w, max(top_w, bot_w + 2.5));
+}
+float gas_layer_ceil(float band, float world_y, float height_scale, float local_ceil, float card_phase) {
+	vec2 limits = gas_band_world(band, height_scale, local_ceil, card_phase);
+	float lower = (band < 0.5 ? GAS_FLOOR_FADE : 1.5) * height_scale;
+	float span = max(limits.y - limits.x, 1.0);
+	float lo_f = max(lower, span * 0.44);
+	float hi_f = max(3.0, span * 0.44);
+	float edge = smoothstep(limits.x, limits.x + lo_f, world_y) * (1.0 - smoothstep(limits.y - hi_f, limits.y, world_y));
+	return edge * edge * (3.0 - 2.0 * edge);
 }
 float gas_layer(float band, float y) {
 	vec2 limits = gas_band(band);
@@ -371,21 +417,22 @@ vec3 gas_card_sun(float spin_seed, vec3 light_v) {
 	vec2 axis = vec2(cos(angle), sin(angle));
 	return vec3(dot(light_v.xy, axis), dot(light_v.xy, vec2(-axis.y, axis.x)), light_v.z);
 }
-vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale) {
+vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale, float local_ceil) {
 	float angle = card.y * 6.2831;
 	mat2 spin = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
 #ifdef HIGH_GAS_CARDS
-	// The radial falloff fits inside a disc. Bound that disc by its nonzero
-	// height band in the billboard plane before rasterizing the quad.
+	// The radial falloff fits inside a disc. Bound that disc by its per-card
+	// sculpted height envelope (with headroom for alpha erosion) before rasterizing the quad.
 	vec2 up = vec2(inv_view[0].y, inv_view[1].y);
 	float height_per_unit = length(up);
 	if (height_per_unit > 0.0001) {
 		up /= height_per_unit;
 		vec2 across = vec2(up.y, -up.x);
 		float centre_y = (inv_view * centre).y;
-		vec2 limits = (gas_band(floor(card.w)) * height_scale - centre_y) / (height_per_unit * card.x);
+		vec2 band_w = gas_band_world(floor(card.w), height_scale, local_ceil + 6.5, fract(card.w));
+		vec2 limits = (band_w - centre_y) / (height_per_unit * card.x);
 		// Add a small margin for rounding at the height edges. The fragment
-		// shader still applies the original radial and height fades.
+		// shader still applies the original radial and eroded ceiling fades.
 		limits = clamp(limits + vec2(-0.0001, 0.0001), -0.5, 0.5);
 		vec2 offset = across * vertex.x + up * mix(limits.x, limits.y, vertex.y + 0.5);
 		// The soft intersection uses Godot's interpolated VERTEX.z. Keep its
@@ -407,6 +454,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 // r: the round field, g: smooth organic feather of the union boundary, zero outside.
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
+uniform sampler2D ceil_tex : filter_linear, repeat_disable;
 uniform sampler2D billow_a : filter_linear_mipmap, repeat_enable;
 uniform sampler2D billow_b : filter_linear_mipmap, repeat_enable;
 uniform sampler2D billow_c : filter_linear_mipmap, repeat_enable;
@@ -421,6 +469,8 @@ uniform vec3 sun_col = vec3(1.0, 0.78, 0.56);
 uniform float dens = 0.86;
 uniform float gas_time = 0.0;
 uniform float height_scale = 1.0;
+uniform float ceil_min = 8.0;
+uniform float ceil_max = 26.0;
 uniform float glow_from = 0.56;
 uniform float gain_a = 1.0;
 uniform float flat_rates = 0.0;   // #230 NB8 capture variant (VS_GAS_FLAT=1): every layer at the base rate; 0 shipped
@@ -435,7 +485,10 @@ varying vec3 card_sun;
 void vertex() {
 	vI = INSTANCE_CUSTOM; // x size, y spin, z density, floor(w) layer, fract(w) phase
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
-	vec2 q = gas_card_offset(VERTEX.xy, vI, c, INV_VIEW_MATRIX, height_scale);
+	vec3 c_world = (INV_VIEW_MATRIX * c).xyz;
+	vec2 c_uv = clamp((c_world.xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
+	float v_ceil = mix(ceil_min, ceil_max, textureLod(ceil_tex, c_uv, 0.0).r);
+	vec2 q = gas_card_offset(VERTEX.xy, vI, c, INV_VIEW_MATRIX, height_scale, v_ceil);
 	vQ = VERTEX.xy * 2.0;
 	card_sun = gas_card_sun(vI.y, normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz));
 	c.xy += q * vI.x;
@@ -447,6 +500,10 @@ vec2 foot_at(vec2 xz) {
 	vec2 s = texture(mask_tex, uv).rg;
 	float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
 	return s * inside;
+}
+float ceil_at(vec2 xz) {
+	vec2 uv = clamp((xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
+	return mix(ceil_min, ceil_max, texture(ceil_tex, uv).r);
 }
 float hg_phase(float cos_t, float g) {
 	float g2 = g * g;
@@ -463,13 +520,15 @@ void fragment() {
 	float near_cam = smoothstep(5.0, 16.0, cam_d);
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(vI.w);
-	float layer = gas_layer(band, vW.y / height_scale);
+	float phase = fract(vI.w);
+	float local_ceil = ceil_at(vW.xz);
+	float layer_bound = gas_layer_ceil(band, vW.y, height_scale, local_ceil + 4.5, phase);
 	float rs = 1.0 - smoothstep(0.18, 1.0, r);
 	float shape = rs * rs * (3.0 - 2.0 * rs);
 #ifdef HIGH_GAS_CARDS
-	if (shape * layer * near_cam * vI.z < GAS_DENSITY_BOUND) { discard; }
+	if (shape * layer_bound * near_cam * vI.z < GAS_DENSITY_BOUND) { discard; }
 #else
-	if (shape * layer * near_cam * vI.z <= 0.0) { discard; }
+	if (shape * layer_bound * near_cam * vI.z <= 0.0) { discard; }
 #endif
 	float dz = texture(depth_tex, SCREEN_UV).r;
 	vec4 vv = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz, 1.0);
@@ -477,7 +536,6 @@ void fragment() {
 	// All gas layers leave opaque hulls intact (RULEBOOK 10.4); issue 3062's test (off by default): a thin wisp in front.
 	float over_hull = (dz > 0.000001 && opaque_world.y > -20.0) ? 1.0 : 0.0;
 	if (over_hull > 0.5 && hull_wisp_cap <= 0.0) { discard; }
-	float phase = fract(vI.w);
 	// Layer rates and the base drift: contrib/opus/briefs/nebula_motion_spec.md (issue #230, NB8).
 	float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 ? 1.6 : 0.4));
 	if (flat_rates > 0.5) { rate = 1.0; }
@@ -524,6 +582,9 @@ void fragment() {
 		bsample = texture(billow_c, buv * 1.12);
 	}
 	float n_sculpt = clamp(n * 0.54 + bsample.a * 0.56, 0.0, 1.0);
+	// Issue 4266 (M3A): uneven cumulus card ceiling eroded by sculpted cloud alpha so card tops never cut flat.
+	float warped_ceil = ceil_at(vW.xz + wv * 0.5) + (n_sculpt - 0.48) * 5.0;
+	float layer = gas_layer_ceil(band, vW.y, height_scale, warped_ceil, phase);
 	float breath = band > 0.5 && band < 1.5 ? sin(gas_time * 0.785398 + phase) * 0.025 : 0.0;
 	float lo_cut = (band < 0.5 ? 0.16 : (band < 1.5 ? 0.18 : (band < 2.5 ? 0.23 : 0.32))) + breath;
 	float field = smoothstep(lo_cut, lo_cut + 0.34, n_sculpt);
@@ -561,7 +622,7 @@ void fragment() {
 	float phase_rim = clamp((phase_hg - 0.10) * 1.15, 0.0, 1.6);
 	// Multi-height tonal separation inside the faction-neutral rose palette (RULEBOOK 10.9):
 	// dark sculptural dust cushion below ships, ionized rose-lit billows, warm Hollow Sun crests.
-	float alt_k = clamp((vW.y / height_scale + 6.0) / 22.0, 0.0, 1.0);
+	float alt_k = clamp((vW.y + 6.0) / max(local_ceil + 6.0, 14.0), 0.0, 1.0);
 	float stratum_lit = band < 0.5 ? 0.58 : (band < 1.5 ? 0.96 : (band < 2.5 ? 1.08 : 0.92));
 	vec3 crest_col = mix(c_glow, sun_col, 0.26);
 	vec3 col = mix(c_dark, c_shadow, smoothstep(0.02, 0.28, density));
@@ -1032,6 +1093,13 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		dens_k = 0.72 if low else (0.62 if volume else 0.55)
 	const NEBULA_STRATA := [0, 1, 1, 2, 2]
 	const STORM_STRATA := [0, 1, 1, 2]
+	var mk: Array = _mask(ps, 1.5 if storm else 2.0)
+	var cm: Array = _ceiling_map(ps, mk, storm)
+	var ceil_tex: ImageTexture = cm[0]
+	var ceil_img: Image = cm[1]
+	var ceil_min: float = float(cm[2])
+	var ceil_max: float = float(cm[3])
+	var mask_box: Vector4 = mk[1]
 	for p in ps:
 		for k in per:
 			var a := rng.randf() * TAU
@@ -1042,10 +1110,21 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 				layer = k + 1
 			elif expanded and volume and storm:
 				layer = STORM_STRATA[k % 4]
-			var y := rng.randf_range(-3.2, -0.4) if layer == 0 else (rng.randf_range(0.4, 4.4) if layer == 1 else rng.randf_range(5.2, 9.6))
+			var y_raw := rng.randf_range(-3.2, -0.4) if layer == 0 else (rng.randf_range(0.4, 4.4) if layer == 1 else rng.randf_range(5.2, 9.6))
+			var pos_x := (p as Vector3).x + cos(a) * rr
+			var pos_z := (p as Vector3).z + sin(a) * rr
+			var y := y_raw
 			if expanded:
-				y *= GAS_HEIGHT
-			var pos := (p as Vector3) + Vector3(cos(a) * rr, y, sin(a) * rr)
+				var local_ceil := _sample_ceiling(ceil_img, mask_box, Vector2(pos_x, pos_z), ceil_min, ceil_max)
+				var core_k := clampf((local_ceil - ceil_min) / maxf(ceil_max - ceil_min, 1.0), 0.0, 1.0)
+				if layer == 0:
+					y = y_raw * GAS_HEIGHT * lerpf(0.85, 1.05, core_k)
+				elif layer == 1:
+					y = minf(y_raw * GAS_HEIGHT * lerpf(0.74, 1.15, core_k), local_ceil * 0.62)
+				else:
+					var u2 := clampf((y_raw - 5.2) / 4.4, 0.0, 1.0)
+					y = lerpf(ceil_min * 0.58, local_ceil * 0.86, clampf(u2 * (0.50 + 0.50 * core_k) + 0.22 * core_k, 0.0, 1.0))
+			var pos := Vector3(pos_x, (p as Vector3).y + y, pos_z)
 			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 			mm.set_instance_custom_data(i, Color(rng.randf_range(GAS_PUFF_MIN, GAS_PUFF_MAX) * size_k, rng.randf(),
 				rng.randf_range(0.58, 0.88) * dens_k, layer + rng.randf() * 0.9))
@@ -1064,14 +1143,26 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		y_min = minf(y_min, cpos.y)
 		y_max = maxf(y_max, cpos.y)
 		i += 1
+	# Rank patch hexes by baked ceiling height so high canopy veils (band 3) crown tall interior turrets instead of floating over perimeter edges.
+	var peak_hexes := ps.duplicate()
+	peak_hexes.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		return _sample_ceiling(ceil_img, mask_box, Vector2(a.x, a.z), ceil_min, ceil_max) > _sample_ceiling(ceil_img, mask_box, Vector2(b.x, b.z), ceil_min, ceil_max))
 	# One or two broad puffs form the airy sunlit high canopy veil (band 3).
 	for k in n_big:
-		var p: Vector3 = ps[rng.randi() % ps.size()]
+		var pick_idx := rng.randi() % ps.size()
+		var p: Vector3 = peak_hexes[k % mini(3, peak_hexes.size())] if (expanded and k < 2) else ps[pick_idx]
 		var vlayer := 3 if k < 2 else 1
 		var vy := rng.randf_range(12.5, 16.0) if k < 2 else rng.randf_range(2.0, 5.5)
 		var vpos := p + Vector3(rng.randf_range(-4, 4), vy, rng.randf_range(-4, 4))
 		if expanded:
-			vpos.y *= GAS_HEIGHT
+			var vceil := _sample_ceiling(ceil_img, mask_box, Vector2(vpos.x, vpos.z), ceil_min, ceil_max)
+			if vlayer == 3:
+				var u3 := clampf((vy - 12.5) / 3.5, 0.0, 1.0)
+				var hi_y := maxf(vceil * 0.96, 17.5)
+				var lo_y := minf(maxf(vceil * 0.78, 16.5), hi_y)
+				vpos.y = p.y + lerpf(lo_y, hi_y, u3)
+			else:
+				vpos.y = p.y + minf(vy * GAS_HEIGHT, vceil * 0.62)
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, vpos))
 		mm.set_instance_custom_data(i, Color(rng.randf_range(GAS_VEIL_MIN, GAS_VEIL_MAX) * size_k, rng.randf(),
 			rng.randf_range(0.32, 0.44) * dens_k, vlayer + rng.randf() * 0.9))
@@ -1112,9 +1203,11 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		m.set_shader_parameter("flat_rates", 1.0)   # capture variant only (#230 NB8); never set in play
 	if wisps_on():
 		m.set_shader_parameter("hull_wisp_cap", float(HULL_WISP["storm" if storm else "gas"]))   # issue 3062: the wisp test
-	var mk: Array = _mask(ps, 1.5 if storm else 2.0)
 	m.set_shader_parameter("mask_tex", mk[0])
 	m.set_shader_parameter("mask_box", mk[1])
+	m.set_shader_parameter("ceil_tex", ceil_tex)
+	m.set_shader_parameter("ceil_min", ceil_min)
+	m.set_shader_parameter("ceil_max", ceil_max)
 	m.set_shader_parameter("combat_light_count", 0)
 	var g := 1.0
 	var plo: Vector3 = ps[0]
@@ -1127,9 +1220,10 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	pos_arr.resize(COMBAT_LIGHT_SLOTS)
 	col_arr.resize(COMBAT_LIGHT_SLOTS)
 	var patch_rec := {"mat": m, "fog_mat": null, "lo": plo - Vector3(GAS_FEATHER_REACH, 12.0, GAS_FEATHER_REACH),
-		"hi": phi + Vector3(GAS_FEATHER_REACH, 32.0, GAS_FEATHER_REACH), "storm": storm, "lit_count": 0,
+		"hi": phi + Vector3(GAS_FEATHER_REACH, FOG_BOX_HEIGHT, GAS_FEATHER_REACH), "storm": storm, "lit_count": 0,
 		"pos_arr": pos_arr, "col_arr": col_arr, "last_hash": 0,
-		"bands": band_counts, "y_min": y_min, "y_max": y_max}
+		"bands": band_counts, "y_min": y_min, "y_max": y_max,
+		"ceil_img": ceil_img, "ceil_min": ceil_min, "ceil_max": ceil_max, "mask_box": mask_box}
 	_gas_patches.append(patch_rec)
 	if storm:
 		# Issue 3129 S2: isolated dust cell and moving billow normals.
@@ -1158,10 +1252,10 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	mi.extra_cull_margin = GAS_VEIL_MAX * GAS_CLOUD_SCALE * 0.5 + GAS_PUFF_REACH if expanded else 30.0
 	add_child(mi)
 	if volume:
-		_fog_patch(ps, m, mk, storm, patch_rec)
+		_fog_patch(ps, m, mk, cm, storm, patch_rec)
 
 
-func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_rec := {}) -> void:
+func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, cm: Array, storm: bool, patch_rec := {}) -> void:
 	const NOISE_PATH := "res://world/nebula_noise.res"
 	if not ResourceLoader.exists(NOISE_PATH):
 		push_error("Issue 368: bake world/nebula_noise_bake.gd before the fog bench")
@@ -1174,8 +1268,8 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 	var volume := FogVolume.new()
 	volume.name = "StormFog368" if storm else "NebulaFog368"
 	volume.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	volume.size = Vector3(hi.x - lo.x + GAS_FIELD_REACH * 2.0, 38.5, hi.z - lo.z + GAS_FIELD_REACH * 2.0)
-	volume.position = Vector3((hi.x + lo.x) * 0.5, 12.25, (hi.z + lo.z) * 0.5)
+	volume.size = Vector3(hi.x - lo.x + GAS_FIELD_REACH * 2.0, FOG_BOX_HEIGHT, hi.z - lo.z + GAS_FIELD_REACH * 2.0)
+	volume.position = Vector3((hi.x + lo.x) * 0.5, FOG_BOX_BOTTOM + FOG_BOX_HEIGHT * 0.5, (hi.z + lo.z) * 0.5)
 	var mat := ShaderMaterial.new()
 	var code: String = _fog_shader(storm)
 	if _wake != null and not storm:
@@ -1189,6 +1283,9 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 	mat.set_shader_parameter("noise_tex", _fog_noise)
 	mat.set_shader_parameter("mask_tex", mk[0])
 	mat.set_shader_parameter("mask_box", mk[1])
+	mat.set_shader_parameter("ceil_tex", cm[0])
+	mat.set_shader_parameter("ceil_min", float(cm[2]))
+	mat.set_shader_parameter("ceil_max", float(cm[3]))
 	mat.set_shader_parameter("sun_v", gas_sun())
 	mat.set_shader_parameter("sun_col", gas_sun_color())
 	mat.set_shader_parameter("combat_light_count", 0)
@@ -1210,6 +1307,122 @@ func _fog_patch(ps: Array, card: ShaderMaterial, mk: Array, storm: bool, patch_r
 	volume.material = mat
 	fog_mats.append(mat)
 	add_child(volume)
+
+
+# Issue 4266 (M3A): deterministic 2D value noise for CPU-baked 64x64 R8 cumulus ceiling maps.
+static func _ceil_hash(ix: int, iz: int, seed_v: int) -> float:
+	var h: int = (ix * 374761393 + iz * 668265263 + seed_v * 1442695041) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
+	return float((h ^ (h >> 16)) & 0xffff) / 65535.0
+
+
+static func _ceil_vnoise(x: float, z: float, seed_v: int) -> float:
+	var ix := int(floor(x))
+	var iz := int(floor(z))
+	var fx := x - float(ix)
+	var fz := z - float(iz)
+	var ux := fx * fx * (3.0 - 2.0 * fx)
+	var uz := fz * fz * (3.0 - 2.0 * fz)
+	var a := _ceil_hash(ix, iz, seed_v)
+	var b := _ceil_hash(ix + 1, iz, seed_v)
+	var c := _ceil_hash(ix, iz + 1, seed_v)
+	var d := _ceil_hash(ix + 1, iz + 1, seed_v)
+	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uz)
+
+
+static func _ceil_fbm(wx: float, wz: float, seed_v: int) -> float:
+	# Three rotated octaves so no crest aligns with world X/Z axes (zero straight edges).
+	var p0x := wx * 0.036 + wz * 0.015
+	var p0z := -wx * 0.015 + wz * 0.036
+	var o0 := _ceil_vnoise(p0x, p0z, seed_v)
+	var p1x := wx * 0.068 - wz * 0.044 + 17.3
+	var p1z := wx * 0.044 + wz * 0.068 - 11.7
+	var o1 := _ceil_vnoise(p1x, p1z, seed_v + 101)
+	var p2x := wx * 0.125 + wz * 0.072 - 23.1
+	var p2z := -wx * 0.072 + wz * 0.125 + 29.4
+	var o2 := _ceil_vnoise(p2x, p2z, seed_v + 211)
+	return 0.56 * o0 + 0.29 * o1 + 0.15 * o2
+
+
+# Shared deterministic 64x64 R8 height/ceiling map per cloud patch (from patch seed: interior dome profile
+# from foot.r + multi-octave macro crest noise pow(n, 2.2)). Storm: 10..36, Nebula: 8..26.
+# Never draws from self.rng so downstream layout streams stay unchanged.
+func _ceiling_map(ps: Array, mk: Array, storm: bool) -> Array:
+	var mask_box: Vector4 = mk[1]
+	var mask_img: Image = mk[2]
+	var mw := mask_img.get_width()
+	var mh := mask_img.get_height()
+	var ceil_min := STORM_CEIL_MIN if storm else NEBULA_CEIL_MIN
+	var ceil_max := STORM_CEIL_MAX if storm else NEBULA_CEIL_MAX
+	var centroid := Vector2.ZERO
+	for pt in ps:
+		centroid += Vector2((pt as Vector3).x, (pt as Vector3).z)
+	if not ps.is_empty():
+		centroid /= float(ps.size())
+	var base_seed := int(W.setting.get("seed", 7)) if W != null and W.get("setting") is Dictionary else 7
+	var patch_seed: int = absi(hash("ceil|%d|%d|%.1f|%.1f" % [base_seed, 1 if storm else 0, centroid.x, centroid.y])) & 0x7fffffff
+	var raw := PackedFloat32Array()
+	raw.resize(CEIL_TEX_SIZE * CEIL_TEX_SIZE)
+	var domes := PackedFloat32Array()
+	domes.resize(CEIL_TEX_SIZE * CEIL_TEX_SIZE)
+	var n_lo := 1.0
+	var n_hi := 0.0
+	var core_lo := 1.0
+	var core_hi := 0.0
+	for tz in CEIL_TEX_SIZE:
+		var v := (float(tz) + 0.5) / float(CEIL_TEX_SIZE)
+		var wz := mask_box.y + v / mask_box.w
+		var mz := clampi(int(floor(v * float(mh))), 0, mh - 1)
+		for tx in CEIL_TEX_SIZE:
+			var u := (float(tx) + 0.5) / float(CEIL_TEX_SIZE)
+			var wx := mask_box.x + u / mask_box.z
+			var mx := clampi(int(floor(u * float(mw))), 0, mw - 1)
+			var px := mask_img.get_pixel(mx, mz)
+			var dome := clampf(smoothstep(0.08, 1.05, px.r) * (0.35 + 0.65 * px.g), 0.0, 1.0)
+			var idx := tz * CEIL_TEX_SIZE + tx
+			domes[idx] = dome
+			var n := _ceil_fbm(wx, wz, patch_seed)
+			raw[idx] = n
+			if dome > 0.65:
+				core_lo = minf(core_lo, n)
+				core_hi = maxf(core_hi, n)
+			if dome > 0.25:
+				n_lo = minf(n_lo, n)
+				n_hi = maxf(n_hi, n)
+	if core_hi - core_lo >= 0.05:
+		n_lo = core_lo
+		n_hi = core_hi
+	elif n_hi - n_lo < 0.05:
+		n_lo = 0.2
+		n_hi = 0.8
+	var bytes := PackedByteArray()
+	bytes.resize(CEIL_TEX_SIZE * CEIL_TEX_SIZE)
+	var base_dome_k := 0.26 if storm else 0.24
+	for idx in CEIL_TEX_SIZE * CEIL_TEX_SIZE:
+		var n_norm := clampf((raw[idx] - n_lo) / maxf(n_hi - n_lo, 0.05), 0.0, 1.0)
+		var crest := pow(n_norm, 2.2)
+		var h_norm := clampf(domes[idx] * (base_dome_k + (1.0 - base_dome_k) * crest), 0.0, 1.0)
+		bytes[idx] = clampi(int(roundf(h_norm * 255.0)), 0, 255)
+	var img := Image.create_from_data(CEIL_TEX_SIZE, CEIL_TEX_SIZE, false, Image.FORMAT_R8, bytes)
+	return [ImageTexture.create_from_image(img), img, ceil_min, ceil_max]
+
+
+static func _sample_ceiling(img: Image, mask_box: Vector4, xz: Vector2, ceil_min: float, ceil_max: float) -> float:
+	var u := clampf((xz.x - mask_box.x) * mask_box.z, 0.0, 1.0)
+	var v := clampf((xz.y - mask_box.y) * mask_box.w, 0.0, 1.0)
+	var w := img.get_width()
+	var h := img.get_height()
+	var fx := clampf(u * float(w) - 0.5, 0.0, float(w - 1))
+	var fz := clampf(v * float(h) - 0.5, 0.0, float(h - 1))
+	var x0 := int(floor(fx))
+	var z0 := int(floor(fz))
+	var x1 := mini(x0 + 1, w - 1)
+	var z1 := mini(z0 + 1, h - 1)
+	var tx := fx - float(x0)
+	var tz := fz - float(z0)
+	var a := lerpf(img.get_pixel(x0, z0).r, img.get_pixel(x1, z0).r, tx)
+	var b := lerpf(img.get_pixel(x0, z1).r, img.get_pixel(x1, z1).r, tx)
+	return lerpf(ceil_min, ceil_max, lerpf(a, b, tz))
 
 
 # the patch's footprint as a small two-channel float texture over its hexes (one texel per world unit): r the soft
