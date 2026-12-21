@@ -199,10 +199,11 @@ func _screens() -> void:
 		var deadline := Time.get_ticks_msec() + 30000
 		while ui.map3d.loading and Time.get_ticks_msec() < deadline: await process_frame
 		check(not ui.map3d.loading, "the sector chart is ready for the picture")
-	check(words(ui.modal_box).contains("holding the jump gate"), tag + " sector teaching is open on Sector I Intro")
+	check(words(ui.modal_box).contains(" to open the jump gate."), tag + " the objective leads the Sector I briefing")
 	await click(ui.modal_box, "Enemy dossier")
+	check(words(ui.modal_box).contains("holding the jump gate"), tag + " route teaching waits in the Enemy dossier")
 	inspect(ui.modal_box, tag)
-	await click(ui.modal_box, "Enemy dossier")
+	await click(ui.modal_box, "Hide dossier")
 	await shot("02_sector_intro")
 	find_button(ui.modal_box, "Enemy dossier").grab_focus()
 	await key(KEY_TAB)
@@ -310,8 +311,9 @@ func _screens() -> void:
 	c.act("lineage", "vex")
 	await settle()
 	await shot("10_lineage")
-	check(words(ui.page_box).contains("Flank volleys gain +15% damage.") and words(ui.page_box).contains("hold one ship"), tag + " both lineage previews appear")
-	await click(ui.page_box, "Skill details")
+	for node in c.lineageNodes("vex"):
+		var full := str(node["d"]).strip_edges()
+		check(words(ui.page_box).contains(full.left(1).to_upper() + full.substr(1)), tag + " lineage shows the whole effect of " + str(node["n"]))
 	inspect(ui.page_box, tag)
 
 	story.career.P["admirals"]["vex"] = {"runs": 3, "wins": 1, "battles": 14, "kills": 37, "best": 3, "flagships": ["Relentless Ember", "Resolve of the Reach"]}

@@ -200,13 +200,15 @@ func _check_crit(yard: Yard) -> void:
 func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
 	var strip: Rect2 = yard._fleet_scroll.get_global_rect()
+	var dock: Rect2 = yard._fleet_dock.get_global_rect()   # the strip and its one read-out line
 	var bay: Rect2 = yard._stage.get_global_rect()
 	var panels := {"bay": bay, "inspector": yard._inspector_panel.get_global_rect()}
 	if yard._tab_drawer.visible:
 		panels["drawer"] = yard._tab_drawer.get_global_rect()
-	check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, strip, bay])
-	check(absf(bay.end.y - strip.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
-	check(strip.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, strip.size.y, bay.size.y])
+	check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
+	check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
+	check(yard._fleet_scroll.summary.is_visible_in_tree() and yard._fleet_scroll.summary.global_position.y >= strip.end.y, tag + ": its read-out line sits under the cards")
+	check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
 	for a in panels:
 		check(screen.encloses(panels[a]), "%s: the %s fits the window" % [tag, a])
 		for b in panels:
@@ -250,7 +252,8 @@ func _check_offer(card: ShipOfferCard, column: Rect2, tag: String) -> void:
 	check(r.position.x >= column.position.x - 1.0 and r.end.x <= column.end.x + 1.0, tag + ": the row fits its column")
 	var parts: Array = [card.title, card.line, card._well, card.beside, card.body, card.foot].filter(func(c): return c.is_visible_in_tree())
 	_check_apart(parts, tag)
-	_check_apart(card.figures.get_children(), tag + " figures")
+	if card.figures != null:
+		_check_apart(card.figures.get_children(), tag + " figures")
 	for l: Label in card.find_children("*", "Label", true, false):
 		if not l.is_visible_in_tree() or l.text.is_empty():
 			continue
@@ -324,7 +327,7 @@ func _check_retarget() -> void:
 	check(_fits(yard).size() == 3, "a sold offer keeps its row and loses its orders")
 
 
-# ---------------------------------------------------------------- 4: hull offers against the picked ship
+# ---------------------------------------------------------------- 4: hull offers against the picked ship, on the bench
 func _check_hull_offers() -> void:
 	await _resize(Vector2i(1920, 1080), 1.0)
 	var yard := _yard()
@@ -332,20 +335,48 @@ func _check_hull_offers() -> void:
 	await _frames()
 	check(yard.market_scroll.scroll_vertical == 0, "the broker opens at its first offer")
 	check(yard._hull_cards.size() == 5, "three hulls, a captured hull and a mind-stamp are wide rows (%d)" % yard._hull_cards.size())
+	# Issue 4269: the rows carry no figures. Each offer's stats and changes read once, on the bench, while it is inspected.
+	check(yard._hull_cards.all(func(card): return card.figures == null and card.find_children("*", "Label", true, false).all(func(l):
+		return not l.has_meta("offer_figure") and not l.has_meta("offer_delta"))), "no stat or change is repeated on the left")
+	var orders := yard._hull_cards.map(func(card): return card.foot.find_children("*", "Button", true, false)[0])
 	for ship: Dictionary in [C.RUN["fleet"][0], C.RUN["fleet"][1]]:
 		_pick(ship["uid"])
+		await _frames()
 		var was := PreviewOp.compare_stats(C, ship)
-		for card in yard._hull_cards:
+		for i in yard._hull_cards.size():
+			var card: ShipOfferCard = yard._hull_cards[i]
+			if str(orders[i].get_meta("press_act")) != "buyHull":
+				continue
+			card.mouse_entered.emit()
+			check(card.inspected and yard._hull_cards.filter(func(c): return c.inspected).size() == 1, card.title.text + ": pointing at the row lights it alone")
 			var now := PreviewOp.offer_stats(C, card.offer)   # issue 4212: as bought (no offer here takes the flag)
-			for key in ["hull", "shield_pool", "volley", "speed"]:
-				var delta := float(now[key]) - float(was[key])
-				var text := "" if is_zero_approx(delta) else ("+" if delta > 0.0 else "\u2212") + ShipOfferCard.figure_text(C, key, absf(delta))
-				check(_figure(card, "offer_figure", key) == ShipOfferCard.figure_text(C, key, float(now[key])) and _figure(card, "offer_delta", key) == text,
-					"%s %s reads against %s" % [card.title.text, key, ship["name"]])
+			for pair in [["hull", "hull"], ["shield_pool", "shield"], ["volley", "volley"], ["speed", "speed"]]:
+				var track: Dictionary = yard._tracks[pair[1]]
+				var new_text := ShipOfferCard.figure_text(C, pair[0], float(now[pair[0]]))
+				var moved: bool = track["mark"].visible
+				var text := "" if not moved else ("+" if now[pair[0]] > was[pair[0]] else "\u2212") + ShipOfferCard.change_text(C, pair[0], float(was[pair[0]]), float(now[pair[0]]))
+				check((track["now"].text == new_text or pair[0] == "hull" and not moved) and moved == not is_equal_approx(float(now[pair[0]]), float(was[pair[0]]))
+					and (not moved or track["mark"].text == text), "%s %s reads against %s on the bench (%s %s)" % [card.title.text, pair[0], ship["name"], track["now"].text, track["mark"].text])
+			card.mouse_exited.emit()
+			check(not card.inspected and yard._tracks.values().all(func(t): return t["col"].get_meta("track_state") == "rest"), card.title.text + ": leaving the row puts the bench back")
 	yard.toggle_compare()
-	check(yard._hull_cards.all(func(card): return _figure(card, "offer_delta", "hull") == "" and _figure(card, "offer_figure", "hull") != ""),
-		"with C Compare off the figures stand alone")
+	yard._hull_cards[0].mouse_entered.emit()
+	check(yard._tracks.values().all(func(t): return t["col"].get_meta("track_state") == "alone" and not t["mark"].visible), "with C Compare off the figures stand alone")
+	yard._hull_cards[0].mouse_exited.emit()
 	yard.toggle_compare()
+	# A click anywhere on a row picks its offer: the bench keeps it when the pointer moves off, and another order's hover
+	# gives the bench back to it.
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	yard._hull_cards[1].gui_input.emit(click)
+	yard._hull_cards[1].mouse_exited.emit()
+	check(orders[1].has_focus() and yard._hull_cards[1].inspected and yard._preview_args[2] == yard._hull_cards[1].offer["tpl"], "a picked offer stays on the bench")
+	yard._hull_cards[2].mouse_entered.emit()
+	yard._hull_cards[2].mouse_exited.emit()
+	check(yard._hull_cards[1].inspected and not yard._hull_cards[2].inspected, "and returns to it after another row was looked at")
+	orders[1].release_focus()
+	check(yard._preview_args.is_empty(), "leaving the picked offer clears the bench")
 
 
 # ---------------------------------------------------------------- 5: the flag
@@ -381,8 +412,8 @@ func _check_flagship() -> void:
 
 
 # Issue 4212 (Astra on PR 4214): a stand-in Warden flagship under the Bulwark Frame, and a Penitent on offer that would take
-# the flag. The Warden reads with its own Aspect, the Penitent with the Aspect it will fly with, on the plan's rows, the
-# offer row and the bench alike, and none of it changes the run.
+# the flag. The Warden reads with its own Aspect, the Penitent with the Aspect it will fly with, on the plan's rows and the
+# bench alike, and none of it changes the run.
 func _check_flag_offer() -> void:
 	var kept := {"fleet": C.RUN["fleet"], "flagUid": C.RUN.get("flagUid"), "aspect": C.RUN.get("aspect")}
 	var warden: Dictionary = C.newShip("warden")
@@ -410,8 +441,7 @@ func _check_flag_offer() -> void:
 	check(p["takes_flag"] and row.size() == 1 and is_equal_approx(float(row[0]["old"]), was) and is_equal_approx(float(row[0]["new"]), bought),
 		"the plan reads the Warden under today's flag and the Penitent under its own (%s)" % [row])
 	var cards: Array = yard._hull_cards.filter(func(card): return str(card.offer["tpl"]) == "penitent")
-	check(cards.size() == 1 and _figure(cards[0], "offer_figure", "shield_pool") == ShipOfferCard.figure_text(C, "shield_pool", bought),
-		"the offer row shows the Penitent's shields as bought")
+	check(cards.size() == 1, "the broker offers one Penitent")
 	yard._preview("t4212", "buyHull", "penitent", -1, "Penitent", true)
 	check(yard._tracks["shield"]["now"].text == yard._track_text("shield", bought) and yard._tracks["shield"]["col"].get_meta("track_state", "") == "gain",
 		"the bench shield track lands on the Penitent's shields as bought (%s)" % yard._tracks["shield"]["now"].text)

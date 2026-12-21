@@ -26,6 +26,7 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
 const ShipOfferCard := preload("res://ui/campaign/ship_offer_card.gd")
+const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
 const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
@@ -42,7 +43,7 @@ const STAT_NAMES := {
 	"mark": "Mark", "refit_count": "Fitted refits", "command_points": "Command points",
 	"volley": "Volley", "reach": "Reach",
 }
-# Issue 4030 R2: compact labels for the 2-line PreviewTags slot so long names never ellipsize; full STAT_NAMES stay in hover.
+# Compact labels for the one-line PreviewTags strip; full STAT_NAMES stay in its hover.
 const TAG_NAMES := {
 	"shield_regen": "SH regen", "hull_regen": "Hull regen", "crit": "Crit", "weapon_damage_multiplier": "Weapon dmg",
 }
@@ -50,7 +51,6 @@ const WEAPON_NAMES := {"damage": "Damage", "shots": "Shots", "range": "Range", "
 # Issue 4030: preview rows a stat chip, a compare track, the strip or the bench already shows; only the rest become tags.
 const SHOWN_ELSEWHERE := ["hull", "max_hull", "shield_pool", "volley", "speed", "armor", "turns", "command_points", "mark",
 	"refit_count", "reach"]
-const MAX_TAGS := 2              # issue 4030 R2: two short lines in the stat chips' row, never a clipped header line
 const TILES := ["ARMOR", "TURNS", "COMMAND"]   # issue 4030 R2: SPEED reads once, on its compare track
 
 var ui
@@ -69,6 +69,7 @@ var repair_all: Button
 var diagram: Diagram
 var _narrow_scroll: ScrollContainer
 var _fleet_scroll: FleetCardStrip
+var _fleet_dock: VBoxContainer     # the strip with its one-line read-out under it (issue 4269)
 var _roster: BoxContainer
 var _tab_drawer: PanelContainer
 var _broker_box: VBoxContainer
@@ -76,8 +77,7 @@ var _market_box: VBoxContainer
 var _refits: VBoxContainer
 var _market: VBoxContainer
 var _hull_offers: Control
-var _first_offer: VBoxContainer
-var _hull_cards: Array[ShipOfferCard] = []   # issue 4158: each reads against the ship picked in the strip
+var _hull_cards: Array[ShipOfferCard] = []
 var _inspector_panel: PanelContainer
 var _inspector: VBoxContainer
 var _leave_slot: VBoxContainer
@@ -89,7 +89,7 @@ var _bay_status: Label
 var _live_stats: VBoxContainer
 var _full_specs_box: VBoxContainer
 var _damage_cut := PackedStringArray()   # issue 4030 R3: sections lost last battle, shown as the pill in the arc bench's corner
-var _delta_stats: Label            # issue 4030: up to 2 tags for changes no chip or track shows; the full list on hover
+var _delta_stats: Label            # issue 4030: the changes no chip or track shows, on one line; the full list on hover
 var _tiles := {}                  # stat chip caption -> {"value", "mark", "rest"} (issue 4030: inline preview deltas)
 var _details_box: VBoxContainer
 var _tab_buttons := {}
@@ -183,7 +183,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 
 	_tab_drawer = _panel(sy_theme.console_box(k, 14.0, 12.0))
 	if not _compact:
-		_tab_drawer.custom_minimum_size.x = px(500 if available >= 1500 else 390)
+		_tab_drawer.custom_minimum_size.x = px(520 if available >= 1500 else 390)
 		_tab_drawer.size_flags_horizontal = SIZE_FILL
 	_tab_drawer.size_flags_vertical = SIZE_EXPAND_FILL
 	mid_area.add_child(_tab_drawer)
@@ -215,24 +215,31 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	bay_col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bay_host.add_child(bay_col)
 
-	# The fleet strip along the bottom of the bay, on every tab (issue 4158).
+	# The fleet strip along the bottom of the bay, on every tab (issue 4158), and its read-out line under it.
 	_fleet_scroll = FleetCardStrip.new()
 	_fleet_scroll.name = "FleetCardScroll"
 	_fleet_scroll.setup(C, k, sy_theme, _get_card_portrait)
 	_fleet_scroll.ship_picked.connect(_select.bind(true))
 	_roster = _fleet_scroll.row
+	_fleet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
+	_fleet_dock = _column(4)
+	_fleet_dock.name = "FleetDock"
+	_fleet_dock.mouse_filter = MOUSE_FILTER_IGNORE
+	_fleet_dock.add_child(_fleet_scroll)
+	_fleet_dock.add_child(_fleet_scroll.summary)
 	if _compact:
-		_fleet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
-		layout.add_child(_fleet_scroll)
+		layout.add_child(_fleet_dock)
 	else:
-		_fleet_scroll.anchor_right = 1.0
-		_fleet_scroll.anchor_top = 1.0
-		_fleet_scroll.anchor_bottom = 1.0
-		_fleet_scroll.offset_left = px(8)
-		_fleet_scroll.offset_right = -px(8)
-		_fleet_scroll.offset_bottom = -px(8)
-		_fleet_scroll.offset_top = _fleet_scroll.offset_bottom - px(204)
-		bay_host.add_child(_fleet_scroll)
+		# It stands on the bay's bottom edge and grows up with its tallest card.
+		_fleet_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		_fleet_dock.anchor_right = 1.0
+		_fleet_dock.anchor_top = 1.0
+		_fleet_dock.anchor_bottom = 1.0
+		_fleet_dock.offset_left = px(8)
+		_fleet_dock.offset_right = -px(8)
+		_fleet_dock.offset_top = -px(8)
+		_fleet_dock.offset_bottom = -px(8)
+		bay_host.add_child(_fleet_dock)
 
 	# Right Inspector Console (the kit's gunmetal UTILITY console, ~648 px at 1920x1080 matching R6)
 	_inspector_panel = _panel(sy_theme.console_box(k, 14.0, 12.0))
@@ -439,19 +446,7 @@ func _set_tab(tab_id: String) -> void:
 	_apply_tab(tab_id)
 	if not selected.is_empty():
 		_fleet_scroll.reveal(str(selected["uid"]))   # the drawer narrows the strip
-	if tab_id == "broker":
-		_open_first_offer()
-
-
-# Opening the Hull Broker unfolds the first offer's details (main's old New hull link), without buying anything.
-func _open_first_offer() -> void:
-	if not is_instance_valid(_first_offer):
-		return
-	var toggle := _first_offer.get_parent().get_child(_first_offer.get_index() - 1) as Button
-	_first_offer.show()
-	if toggle != null:
-		toggle.set_pressed_no_signal(true)
-	if _narrow_scroll != null:
+	if tab_id == "broker" and _narrow_scroll != null:
 		_narrow_scroll.ensure_control_visible(market_scroll)
 
 
@@ -780,7 +775,7 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	face_well.add_child(_face(cap, 76))
 	row.add_child(face_well)
 
-	var right := _column(6)
+	var right := _column(2)
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	row.add_child(right)
 
@@ -825,17 +820,16 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	var vals := _tile_values(selected)
 	for cap_key in TILES:
 		tiles.add_child(_stat_tile(cap_key, _tile_text(cap_key, vals[cap_key]), tips[cap_key]))
-	# Issue 4030 R2: a preview's other trade-offs (no chip or track shows them), at most two short lines in the chips'
-	# own row, so nothing moves and nothing clips; the hover lists every change.
-	_delta_stats = _line("", SYTheme.TEXT, Kit.mono_font(), true)
+	# A preview's other trade-offs (no chip or track shows them) on their own line under the chips, in room kept for it
+	# (issue 4269: they used to hang at the end of the chips' row). The hover lists every change.
+	_delta_stats = _line("", SYTheme.TEXT, Kit.mono_font())
 	_delta_stats.name = "PreviewTags"
 	_delta_stats.size_flags_horizontal = SIZE_EXPAND_FILL
-	_delta_stats.size_flags_stretch_ratio = 1.6
-	_delta_stats.size_flags_vertical = SIZE_SHRINK_CENTER
-	_delta_stats.max_lines_visible = MAX_TAGS
+	_delta_stats.custom_minimum_size.y = ceilf(Kit.mono_font().get_height(px(17)))
+	_delta_stats.clip_text = true   # its words never widen the inspector; _tag_line keeps them inside it
 	_delta_stats.mouse_filter = MOUSE_FILTER_PASS
 	_delta_stats.modulate.a = 0.0
-	tiles.add_child(_delta_stats)
+	right.add_child(_delta_stats)
 
 
 func _stat_tile(caption: String, value: String, tip: String) -> Control:
@@ -920,7 +914,7 @@ func _set_fleet_cp_tile(cp: float) -> void:
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
 	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
-	well.custom_minimum_size.y = px(280)
+	well.custom_minimum_size.y = px(260)   # the bench gives its spare height to the change line above it (issue 4269)
 	parent.add_child(well)
 
 	var hbox := _row(8)
@@ -933,7 +927,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	diagram.name = "ShipyardArcDiagram"
 	diagram.size_flags_horizontal = SIZE_EXPAND_FILL
 	diagram.size_flags_vertical = SIZE_EXPAND_FILL
-	diagram.custom_minimum_size = Vector2(px(280), px(262))
+	diagram.custom_minimum_size = Vector2(px(280), px(242))
 	var td := _get_topdown_portrait(selected)
 	var td_tex: Texture2D = td["texture"]
 	var flip_sil := false
@@ -983,7 +977,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 		best_speed = maxf(best_speed, float(sd["speed"]))
 	var volley := PreviewOp.volley(d)
 	var steel := T3.colour(&"edge_lit")
-	_add_track(side, "volley", "VOLLEY", C.numstr(snappedf(volley, 0.1)), SYTheme.TEXT, _meter(volley, best_volley, steel, 7, &"edge_lit"),
+	_add_track(side, "volley", "VOLLEY", _track_text("volley", volley), SYTheme.TEXT, _meter(volley, best_volley, steel, 7, &"edge_lit"),
 		best_volley, "Every gun's volley summed (shots x damage). The bar reads against the strongest volley in your fleet.")
 	_add_track(side, "speed", "SPEED", C.numstr(d["speed"]), SYTheme.TEXT, _meter(float(d["speed"]), best_speed, steel, 7, &"edge_lit"),
 		best_speed, "Movement points each activation. The bar reads against the fastest ship in your fleet.")
@@ -1253,34 +1247,36 @@ func _build_broker() -> void:
 	var cmp := _row(10)
 	cmp.name = "CompareRow"
 	cmp.add_child(T3.key_hint("C", "Compare", k, toggle_compare, "quiet"))
-	_compare_words = _line("", SYTheme.TEXT2, null, true)
+	# Two ship names can take two lines: the room is kept, so naming the inspected offer never moves the list.
+	_compare_words = _word("", SYTheme.TEXT2)
 	_compare_words.size_flags_horizontal = SIZE_EXPAND_FILL
-	_compare_words.size_flags_vertical = SIZE_SHRINK_CENTER
+	_compare_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_compare_words.custom_minimum_size.y = ceilf(Kit.body_font().get_height(px(17)) * 2.0)
 	cmp.add_child(_compare_words)
 	_broker_box.add_child(cmp)
-	_hull_offers = _section("Bio-ships to grow" if is_ch else "Hulls for sale")
+	_hull_offers = _section(("Bio-ships to grow (%d)" if is_ch else "Hulls in stock (%d)") % stock["hulls"].size())
 	_broker_box.add_child(_hull_offers)
 	for h: String in stock["hulls"]:
 		_hull_for_sale(h, false, _hull_offers)
 	var captured := _captured()
 	if not captured.is_empty():
 		# R177: the helper sentence moved to this heading's hover and each captured offer's Buy hover
-		var head := _tipped(_section("Captured hulls"), CAPTURED_WORDS)
+		var head := _tipped(_section("Captured hulls (%d)" % captured.size()), CAPTURED_WORDS)
 		_broker_box.add_child(head)
 		for h: String in captured:
 			_hull_for_sale(h, true, head)
 	var cores: Array = C.or_(C.RUN.get("cores"), [])
 	if not cores.is_empty():
-		var head := _tipped(_section("Recovered mind-stamps"), CORE_WORDS)
+		var head := _tipped(_section("Recovered mind-stamps (%d)" % cores.size()), CORE_WORDS)
 		_broker_box.add_child(head)
 		for i in cores.size():
-			var ship: Dictionary = C.incoming_ship(cores[i])
-			var card := _hull_card(ship, head)
-			_offer_words(card, "core:" + str(i))
-			var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i, cores[i])
-			b.tooltip_text += "\n" + CORE_WORDS
+			var card := _hull_card(C.incoming_ship(cores[i]), "core:" + str(i), head)
+			var b := _campaign_button("Rebuild %s cr" % C.numstr(C.coreCost(cores[i])), "restoreCore", i, cores[i])
+			b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+			b.tooltip_text = "Rebuild for %s credits\n%s" % [C.numstr(C.coreCost(cores[i])), CORE_WORDS]
 			var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 			_with_reason(card.foot, b, reason if b.disabled else "")
+	_broker_box.add_child(FactionCatalog.build(C, stock["hulls"] + captured, k))
 
 
 # The Refit Market's offers, for the ship picked in the fleet strip and no other (issue 4158: they used to be built once,
@@ -1346,49 +1342,43 @@ func _add_offer(list: VBoxContainer, card: ShipOfferCard, head: Control) -> void
 	card.foot.set_meta("yard_group", head)
 
 
-func _hull_card(ship: Dictionary, head: Control) -> ShipOfferCard:
+func _hull_card(ship: Dictionary, key: String, head: Control) -> ShipOfferCard:
 	var card := ShipOfferCard.new()
-	card.setup_ship(C, k, ship, sy_theme, _get_card_portrait(ship))
-	var points: float = C.HULLS[ship["tpl"]]["cp"]
+	card.setup_ship(C, k, ship, sy_theme, _get_card_portrait(ship), not _compact and _tab_drawer.custom_minimum_size.x < px(ShipOfferCard.TIGHT_UNDER))
+	var hull: Dictionary = C.HULLS[ship["tpl"]]
+	var points: float = hull["cp"]
 	card.line.mouse_filter = MOUSE_FILTER_PASS
 	card.line.tooltip_text = "Takes %s command point%s of your fleet's limit (%s of %s used now)." % [C.numstr(points), "" if points == 1 else "s", C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
 	_add_offer(_broker_box, card, head)
 	_hull_cards.append(card)
-	return card
-
-
-# An offered hull's ability, slots and weapons, and its details folded under them. Returns the folded box.
-func _offer_words(card: ShipOfferCard, key: String) -> VBoxContainer:
-	var ship := card.offer
-	var hull: Dictionary = C.HULLS[ship["tpl"]]
-	var guns := PackedStringArray()
-	for w in C.derive(ship)["weapons"]:
-		guns.append(str(w["n"]))
-	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
-	var slots := int(hull.get("slots", 0))
-	var summary := card.add_words("Ability: %s / %d %s slot%s" % [ability.get("n", "No ability"), slots, "graft" if C._is_chorus() else "refit", "" if slots == 1 else "s"], SYTheme.TEXT)
-	summary.mouse_filter = MOUSE_FILTER_PASS
-	summary.tooltip_text = str(ability.get("d", ""))
-	card.add_words("Weapons: " + ", ".join(guns))
-	var details := Kit.disclosure(card.body, "Offer details", "Shipyard list", k)
+	# The facts the bench does not hold stay folded under the row: the variant's note, the ability's rule, the captain and
+	# the full specs.
 	if C.jt(hull.get("variant")):
-		Kit.append_text(details, str(C.HULL_VARIANTS[hull["variant"]]["d"]), "Shipyard list", "detail", k)
-	ui._hull_summary(details, ship, key)
-	return details
+		Kit.append_text(card.details, str(C.HULL_VARIANTS[hull["variant"]]["d"]), "Shipyard list", "detail", k)
+	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	if not ability.is_empty():
+		Kit.append_text(card.details, "%s: %s" % [ability["n"], ability["d"]], "Shipyard list", "detail", k)
+	ui._hull_summary(card.details, ship, key)
+	return card
 
 
 func _hull_for_sale(tpl: String, captured: bool, head: Control) -> void:
 	var offer := PreviewOp.plan(C, "buyHull", tpl, -1)
 	var quote: Dictionary = offer["rows"][0]
-	var card := _hull_card(offer["ship"], head)
-	var details := _offer_words(card, ("cap:" if captured else "yard:") + tpl)
-	if _first_offer == null:
-		_first_offer = details
-	var b := _campaign_button(("Grow for " if bool(C._is_chorus()) else "Buy for ") + _price(quote), "buyHull", tpl)
+	var card := _hull_card(offer["ship"], ("cap:" if captured else "yard:") + tpl, head)
+	var verb := "Grow" if bool(C._is_chorus()) else "Buy"
+	var b := _campaign_button("%s %s %s" % [verb, C.numstr(quote["cost"]), "biomass" if quote["currency"] == "bio" else "cr"], "buyHull", tpl)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.tooltip_text = "%s for %s" % [verb, _price(quote)]
 	if captured:
 		b.tooltip_text += "\n" + CAPTURED_WORDS
-	var item := _with_reason(card.foot, b, str(quote["disabled_reason"]))
-	_wire_preview(b, "buyHull", tpl, -1, str(C.HULLS[tpl]["n"]), item)
+	_with_reason(card.foot, b, str(quote["disabled_reason"]))
+	# Pointing anywhere on the row reads the offer on the bench; a click on it picks the offer (its order takes the focus).
+	b.set_meta("offer_card", card)
+	_wire_preview(b, "buyHull", tpl, -1, str(C.HULLS[tpl]["n"]), card)
+	card.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
+			b.grab_focus())
 
 
 # issue 3786: a bought hull's captain belongs to the hull's own faction (campaign.gd incoming_ship), not the run's.
@@ -1410,20 +1400,33 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	var id := "%s:%s:%s:%s" % [action, key, slot, button.get_instance_id()]
 	var show := _preview.bind(id, action, key, slot, label)
 	var hide := _clear_preview.bind(id)
+	var leave := func():
+		if item.get_global_rect().has_point(item.get_global_mouse_position()):
+			return   # onto another part of the same item
+		if not (action == "buyHull" and button.has_focus()):   # a picked offer stays on the bench
+			hide.call()
+			_show_picked_offer()
 	item.mouse_entered.connect(show)
-	item.mouse_exited.connect(hide)
+	item.mouse_exited.connect(leave)
 	button.mouse_entered.connect(show)
-	button.mouse_exited.connect(func():
-		if not item.get_global_rect().has_point(item.get_global_mouse_position()):
-			hide.call())
+	button.mouse_exited.connect(leave)
 	button.focus_entered.connect(show)
 	button.focus_exited.connect(hide)
 	button.set_meta("yard_preview", id)
+	button.set_meta("yard_preview_args", [id, action, key, slot, label])
 	_preview_buttons[id] = button
-	# issue 4000: the inspected candidate wears the bright steel rim (the kit's brackets, drawn over its face)
+	# issue 4000: the inspected candidate wears the bright steel rim (the kit's brackets, drawn over its face). A hull offer
+	# wears it round its whole row (ship_offer_card.gd).
 	button.draw.connect(func():
-		if button == _inspected:
+		if button == _inspected and not button.has_meta("offer_card"):
 			T3.draw_brackets(button, Rect2(Vector2.ZERO, button.size).grow(-float(px(3))), T3.colour(&"edge_lit"), k, 10.0))
+
+
+# Back to the offer picked in the broker, if one holds the focus, once the pointer leaves another order.
+func _show_picked_offer() -> void:
+	var held := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	if held != null and held.has_meta("offer_card") and held.has_meta("yard_preview_args"):
+		_preview.callv(held.get_meta("yard_preview_args"))
 
 
 func _preview(id: String, action: String, key: String, slot: int, label: String, force := false) -> void:
@@ -1448,11 +1451,7 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 			var delta_val := float(row["delta"])
 			var sign_s := "+" if delta_val > 0.0 else "\u2212"
 			tags.append("%s %s%s" % [tag_lbl, sign_s, _fmt(sk, absf(delta_val))])
-	if tags.size() > MAX_TAGS:
-		var extra := tags.size() - (MAX_TAGS - 1)
-		tags = tags.slice(0, MAX_TAGS - 1)
-		tags.append("+%d more" % extra)
-	_delta_stats.text = "\n".join(tags)
+	_delta_stats.text = _tag_line(tags)
 	_delta_stats.tooltip_text = "\n".join(full) if not full.is_empty() else "No stats change."
 	_delta_stats.set_meta("preview_rows", changes.duplicate(true))
 	_delta_stats.modulate.a = 1.0 if not tags.is_empty() else 0.0
@@ -1475,6 +1474,17 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 						projected = entry["after"]
 						break
 			_podium.preview_repair(projected)
+
+
+# As many whole tags as the line holds, then how many more its hover lists. A tag is never cut.
+func _tag_line(tags: PackedStringArray) -> String:
+	var face := _delta_stats.get_theme_font("font")
+	var room := _delta_stats.size.x if _delta_stats.size.x > 1.0 else INF   # not laid out yet
+	for shown in range(tags.size(), 0, -1):
+		var words := " · ".join(tags.slice(0, shown)) + (" · +%d more" % (tags.size() - shown) if shown < tags.size() else "")
+		if face.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, _delta_stats.get_theme_font_size("font_size")).x <= room:
+			return words
+	return "" if tags.is_empty() else "%d more changes" % tags.size()
 
 
 func _preview_model_after(ticket: int, ship: Dictionary) -> void:
@@ -1563,11 +1573,12 @@ func _stat_name(row: Dictionary, plan: Dictionary) -> String:
 
 func _change_text(row: Dictionary) -> String:
 	var stat: String = row["stat_key"]
-	return "%s to %s (%s%s)" % [_fmt(stat, row["old"]), _fmt(stat, row["new"]), "+" if row["delta"] > 0 else "", _fmt(stat, row["delta"])]
+	var step: String = ("" if row["delta"] > 0 else "-") + ShipOfferCard.change_text(C, stat, row["old"], row["new"]) if stat == "volley" else _fmt(stat, row["delta"])
+	return "%s to %s (%s%s)" % [_fmt(stat, row["old"]), _fmt(stat, row["new"]), "+" if row["delta"] > 0 else "", step]
 
 
 func _fmt(stat: String, value: float) -> String:
-	if stat in ["armor", "crit"]:
+	if stat in ["armor", "crit", "volley"]:
 		return ShipOfferCard.figure_text(C, stat, value)
 	return C.numstr(snappedf(value, 0.01))
 
@@ -2011,11 +2022,8 @@ func _word(value: String, tint: Color, size_px := 17, face: Font = null) -> Labe
 	return Kit.label(value, size_px, k, tint, face, true, 58)
 
 
-func _line(value: String, tint: Color, face: Font = null, trim := false) -> Label:
-	var label := Kit.label(value, 17, k, tint, face, false)
-	if trim:
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	return label
+func _line(value: String, tint: Color, face: Font = null) -> Label:
+	return Kit.label(value, 17, k, tint, face, false)
 
 
 func _section(value: String) -> Control:
@@ -2084,16 +2092,13 @@ func toggle_compare() -> void:
 func _sync_compare_words() -> void:
 	if not is_instance_valid(_compare_words):
 		return
-	var baseline: Dictionary = selected if _compare else {}
-	for card in _hull_cards:
-		card.compare_with(baseline)
 	# Issue 4054 B3: the broker strip says what reads against what: the inspected offer (or every offer) and the ship.
 	var offer := "offers"
 	if _preview_args.size() >= 3 and str(_preview_args[1]) == "buyHull" and C.HULLS.has(str(_preview_args[2])):
 		offer = str(C.HULLS[str(_preview_args[2])]["n"])
 	_compare_words.text = ("Comparing %s with %s" % [offer, str(selected["name"])]) if _compare and not selected.is_empty() else "Off: offers alone"
 	_compare_words.mouse_filter = MOUSE_FILTER_PASS
-	_compare_words.tooltip_text = "C Compare: each offer reads against the selected ship (pick another in the fleet strip), or alone."
+	_compare_words.tooltip_text = "C Compare: the offer on the bench reads against the selected ship (pick another in the fleet strip), or alone."
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
@@ -2168,7 +2173,7 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 		return
 	if is_equal_approx(o, n):
 		return
-	mark.set_dir(n > o, n > o, _track_text(key, absf(n - o)))
+	mark.set_dir(n > o, n > o, ShipOfferCard.change_text(C, "volley", o, n) if key == "volley" else _track_text(key, absf(n - o)))
 	mark.show()
 	now.text = _track_text(key, n)
 	now.add_theme_color_override("font_color", bright)
@@ -2182,7 +2187,7 @@ func _track_text(key: String, v: float) -> String:
 		"hull":
 			return C.hull_text(v)
 		"volley":
-			return C.numstr(snappedf(v, 0.1))
+			return ShipOfferCard.figure_text(C, "volley", v)
 	return C.numstr(snappedf(v, 0.01))
 
 
@@ -2247,7 +2252,8 @@ func _fade_damage_pill(hidden: bool) -> void:
 
 # ---------------------------------------------------------------- the consequence strip
 # CP cells (fleet command points against the limit) and the selected ship's refit-slot cells, on one line whose height
-# never changes. The funds left and the one warning line live in the bench (_build_funds_slot) in room kept for them, so
+# never changes. The CP cells carry no numbers: the page head says the total, and an inspected hull's new total and change
+# read on the COMMAND chip (issue 4269, one fact one place). The funds left and the one warning line live in the bench (_build_funds_slot) in room kept for them, so
 # hovering an order never moves the inspector (issue 4000; ui_overflow_3005 at 1280x1024).
 func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	_strip = _column(2)
@@ -2262,6 +2268,7 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	_cp_view = _gauge_group(line, "CP", used, cap,
 		"Command points: your fleet uses %s of %s. A new hull takes its own; each cell is %s." % [C.numstr(used), C.numstr(cap),
 		"one point" if cap <= CP_CELLS_MAX else C.numstr(snappedf(cap / CP_CELLS_MAX, 0.01)) + " points"])
+	_cp_view.get_meta("readout")["now"].hide()
 	var slots := int(C.z0(t.get("slots")))
 	_slot_view = null
 	if slots > 0:
@@ -2273,8 +2280,8 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	parent.add_child(_strip)
 
 
-# Under the four tracks: the funds (today's at rest; was, the shape and what is left while a priced order is inspected)
-# or, in the same kept room, the one warning line when the order cannot be afforded or passes the CP limit.
+# Under the four tracks: what a priced order leaves in the purse while it is inspected or, in the same kept room, the one
+# warning line when the order cannot be afforded or passes the CP limit. Empty at rest: the page head holds today's funds.
 func _build_funds_slot(side: VBoxContainer) -> void:
 	var slot := Control.new()
 	slot.name = "ConsequenceSlot"
@@ -2283,7 +2290,7 @@ func _build_funds_slot(side: VBoxContainer) -> void:
 	_funds_row = _column(4)
 	_funds_row.name = "FundsLeft"
 	_funds_row.mouse_filter = MOUSE_FILTER_PASS
-	_funds_row.tooltip_text = "Your funds now, and what is left after the inspected order."
+	_funds_row.tooltip_text = "What is left after the inspected order, and its price."
 	# Issue 4054 (review polish): a thin divider, then the caption and the figure on one baseline; an inspected order's
 	# price mark joins the figure on that same line, so the funds never stack onto a second line at rest.
 	var rule := ColorRect.new()
@@ -2319,6 +2326,7 @@ func _build_funds_slot(side: VBoxContainer) -> void:
 	_funds = {"mark": fm, "now": fn, "caption": fl, "rest": fn.text}
 	slot.add_child(_funds_row)
 	_funds_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_funds_row.hide()
 	_strip_warn = _warn_word("")
 	_strip_warn.name = "StripWarn"
 	_strip_warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2379,7 +2387,7 @@ func _set_gauge(view: Control, after: float) -> void:
 	var ro: Dictionary = view.get_meta("readout")
 	view.set_meta("after", after)
 	ro["mark"].set_dir(after > used, after <= cap, C.numstr(absf(after - used)))
-	ro["mark"].show()
+	ro["mark"].visible = view != _cp_view
 	ro["now"].text = "%s / %s" % [C.numstr(after), C.numstr(cap)]
 	ro["overlay"].queue_redraw()
 
@@ -2395,7 +2403,7 @@ func _reset_strip() -> void:
 		ro["now"].text = ro["rest"]
 		ro["overlay"].queue_redraw()
 	if is_instance_valid(_funds_row):
-		_funds_row.show()
+		_funds_row.hide()
 		_funds["mark"].hide()
 		_funds["now"].text = _funds["rest"]
 		_funds_row.set_meta("funds_state", "rest")
@@ -2424,6 +2432,7 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 		_funds["mark"].show()
 		_funds["now"].text = C.numstr(left)
 		_funds_row.set_meta("funds_state", "preview")
+		_funds_row.show()
 		if left < 0.0 and warn.is_empty():
 			warn = "Short %s %s" % [C.numstr(-left), "biomass" if purse == "bio" else "credits"]
 	if not warn.is_empty():
@@ -2437,6 +2446,8 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 func _set_inspected(b) -> void:
 	var old = _inspected
 	_inspected = b if (b is Button and is_instance_valid(b)) else null
+	for card in _hull_cards:
+		card.inspected = _inspected != null and _inspected.has_meta("offer_card") and _inspected.get_meta("offer_card") == card
 	if old != null and is_instance_valid(old) and old != _inspected:
 		old.queue_redraw()
 	if _inspected != null:

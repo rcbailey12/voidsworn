@@ -1,13 +1,14 @@
 extends VBoxContainer
-## One wide offer row (issue 4158, Ryan's pick LD-07): the name and a line about it, then the art on the left with the
-## figures beside it, then any more words, then the orders in `foot`. The row has no frame of its own (a frame marks a
-## control, and the drawer already frames the list); the host draws a divider between rows.
-## The figures read as on the shipyard's bench: the new value, then its signed change, green when better and red when worse.
-## The host adds the buttons to `foot` and owns what they do. Refits use refit_offer_card.gd, which is this row with a
-## module on it.
+## One offer row. The row has no frame of its own (a frame marks a control, and the drawer already frames the list); the
+## host draws a divider between rows. The host adds the buttons to `foot` and owns what they do.
+## A hull (issue 4269, Ryan's pick U4A) is one compact row: its portrait, its name, class, cost, slots, guns and ability,
+## then its order. It carries no figures: its stats and changes read once, on the bench, while the row is inspected.
+## A refit (refit_offer_card.gd, issue 4158) is the wide form with a module on it: the art with the figures beside it. The
+## figures read as on the bench: the new value, then its signed change, green when better and red when worse.
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const PreviewOp := preload("res://campaign/preview_op.gd")
 const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
@@ -16,9 +17,9 @@ const FleetCardStrip := preload("res://ui/campaign/fleet_card_strip.gd")
 const ART := Vector2(168, 92)
 const ART_TIGHT := Vector2(128, 92)
 const TIGHT_UNDER := 420.0       # a narrow drawer gives the figures the room
-
-# An offered hull's figures, in the order of the bench's four tracks.
-const HULL_FIGURES := [["hull", "Hull"], ["shield_pool", "Shield"], ["volley", "Volley"], ["speed", "Speed"]]
+const HULL_ART := Vector2(86, 80)
+const ORDER_W := 110.0           # the hull row's order column; a narrow drawer puts the order under the words
+const ROW_PAD := Vector2(4, 8)
 
 var C
 var k := 1.0
@@ -26,29 +27,133 @@ var offer: Dictionary            # the ship on offer, or the ship a refit goes o
 var title: Label
 var line: Label
 var beside: VBoxContainer        # right of the art: the figures, under any words about them
-var figures: GridContainer
+var figures: GridContainer       # a refit's figures; a hull row has none
 var body: VBoxContainer          # full width, under the art
 var foot: VBoxContainer          # the orders
+var details: VBoxContainer       # a hull's folded details...
+var opener: Button               # ...and the link that opens them
+var tag: Label                   # VARIANT, beside a variant hull's name
+var inspected := false:          # its offer is on the bench: the row lights and wears the kit's steel brackets
+	set(on):
+		inspected = on
+		queue_redraw()
 var _well: PanelContainer
+var _words: VBoxContainer
 
 
-## art: the ship's YardPortrait dictionary ({} or no texture: the side silhouette).
-func setup_ship(campaign, scale_k: float, ship: Dictionary, yard_theme: SYTheme, art: Dictionary) -> void:
-	var hull: Dictionary = campaign.HULLS[ship["tpl"]]
-	_build(campaign, scale_k, ship, str(hull["n"]), "%s · %s CP" % [campaign.clsName(hull["cls"]), campaign.numstr(hull["cp"])],
-		yard_theme, art)
+## art: the ship's YardPortrait dictionary ({} or no texture: the side silhouette). tight: a drawer too narrow for the order
+## beside the words.
+func setup_ship(campaign, scale_k: float, ship: Dictionary, yard_theme: SYTheme, art: Dictionary, tight := false) -> void:
+	C = campaign
+	k = scale_k
+	offer = ship
+	var hull: Dictionary = C.HULLS[ship["tpl"]]
+	size_flags_horizontal = SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 0)
+	var inset := MarginContainer.new()
+	for side in ["left", "right"]:
+		inset.add_theme_constant_override("margin_" + side, Kit.px(ROW_PAD.x, k))
+	for side in ["top", "bottom"]:
+		inset.add_theme_constant_override("margin_" + side, Kit.px(ROW_PAD.y, k))
+	inset.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(inset)
+	var column := _column(6)
+	inset.add_child(column)
+	var wide := HBoxContainer.new()
+	wide.mouse_filter = MOUSE_FILTER_IGNORE
+	wide.add_theme_constant_override("separation", Kit.px(8, k))
+	column.add_child(wide)
+	_well = FleetCardStrip.art_well(C, ship, art, yard_theme, k)
+	_well.name = "OfferArt"
+	_well.custom_minimum_size = HULL_ART * k
+	_well.size_flags_vertical = SIZE_SHRINK_CENTER
+	wide.add_child(_well)
+
+	_words = _column(0)
+	_words.size_flags_vertical = SIZE_SHRINK_CENTER
+	wide.add_child(_words)
+	var name_row := HFlowContainer.new()
+	name_row.mouse_filter = MOUSE_FILTER_IGNORE
+	name_row.add_theme_constant_override("h_separation", Kit.px(8, k))
+	name_row.add_theme_constant_override("v_separation", Kit.px(2, k))
+	_words.add_child(name_row)
+	title = Kit.role_label(str(hull["n"]), "Shipyard list", "stock name", k, SYTheme.TEXT, Kit.medium_font())
+	title.add_theme_font_size_override("font_size", Kit.px(18, k))
+	name_row.add_child(title)
+	if C.jt(hull.get("variant")):
+		tag = Kit.label("VARIANT", 17, k, SYTheme.TEXT2, Kit.head_font(), false)
+		tag.name = "VariantTag"
+		tag.size_flags_vertical = SIZE_SHRINK_CENTER
+		tag.tooltip_text = str(C.HULL_VARIANTS[hull["variant"]]["d"])
+		tag.mouse_filter = MOUSE_FILTER_PASS
+		name_row.add_child(tag)
+	var slots := int(hull.get("slots", 0))
+	line = Kit.role_label("%s · %s CP · %d %s slot%s" % [C.clsName(hull["cls"]), C.numstr(hull["cp"]), slots,
+		"graft" if C._is_chorus() else "refit", "" if slots == 1 else "s"], "Shipyard list", "stats", k, SYTheme.TEXT2)
+	_words.add_child(line)
+	beside = _column(0)
+	_words.add_child(beside)
+	var arms := add_words(arms_line(C, ship), SYTheme.TEXT2, beside)
+	arms.name = "OfferArms"
+	arms.mouse_filter = MOUSE_FILTER_PASS
+	arms.tooltip_text = str(C.ABILITIES.get(hull.get("ab"), {}).get("d", ""))
+
+	foot = _column(2)
+	foot.name = "OfferOrders"
+	var order: BoxContainer
+	if tight:
+		order = HBoxContainer.new()
+		order.add_theme_constant_override("separation", Kit.px(10, k))
+		column.add_child(order)
+	else:
+		order = _column(2)
+		order.custom_minimum_size.x = Kit.px(ORDER_W, k)
+		order.size_flags_horizontal = SIZE_SHRINK_END
+		order.size_flags_vertical = SIZE_SHRINK_CENTER
+		wide.add_child(order)
+	order.mouse_filter = MOUSE_FILTER_IGNORE
+
+	body = _column(4)
+	body.hide()
+	column.add_child(body)
+	details = Kit.disclosure(body, "Offer details", "Shipyard list", k)
+	opener = body.get_child(0)
+	body.remove_child(opener)
+	details.set_meta("opener", opener)
+	opener.set_meta("offer_details", true)
+	opener.pressed.connect(func(): body.visible = details.visible)
+	if tight:
+		opener.size_flags_vertical = SIZE_SHRINK_CENTER
+		foot.alignment = BoxContainer.ALIGNMENT_END
+		order.add_child(opener)
+		order.add_child(foot)
+	else:
+		order.add_child(foot)
+		order.add_child(opener)
+	_words.resized.connect(_fit_name)
 
 
-## The offered hull's figures against an owned ship, or alone (against {}).
-func compare_with(baseline: Dictionary) -> void:
-	var now := PreviewOp.offer_stats(C, offer)   # issue 4212: a hull that takes the flag reads under its Aspect
-	var was := PreviewOp.compare_stats(C, baseline) if not baseline.is_empty() else {}
-	var rows := []
-	for pair in HULL_FIGURES:
-		var value := float(now[pair[0]])
-		rows.append(figure(pair[0], "Carapace" if pair[0] == "hull" and C._is_chorus() else pair[1], value,
-			value - float(was[pair[0]]) if not was.is_empty() else 0.0, value > float(was.get(pair[0], 0.0))))
-	show_figures(rows)
+## Its guns, each kind once, then its ability on the next line.
+static func arms_line(campaign, ship: Dictionary) -> String:
+	var guns := PackedStringArray()
+	for w in campaign.derive(ship)["weapons"]:
+		if not guns.has(str(w["n"])):
+			guns.append(str(w["n"]))
+	var ability: Dictionary = campaign.ABILITIES.get(campaign.HULLS[ship["tpl"]].get("ab"), {})
+	return ", ".join(guns) + "\n" + str(ability.get("n", "No ability"))
+
+
+# The name keeps one line, with its tag beside it, wherever it fits; a longer one wraps.
+func _fit_name() -> void:
+	var wants := ceilf(title.get_theme_font("font").get_string_size(title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, title.get_theme_font_size("font_size")).x) + 1.0
+	title.custom_minimum_size.x = minf(wants, _words.size.x)
+
+
+func _draw() -> void:
+	if inspected:
+		var all := Rect2(Vector2.ZERO, size)
+		draw_rect(all, Color(T3.colour(&"edge_lit"), 0.10))
+		T3.draw_brackets(self, all, T3.colour(&"edge_lit"), k, 10.0)
 
 
 func figure(key: String, caption: String, value: float, delta: float, better: bool, tip := "") -> Dictionary:
@@ -72,7 +177,7 @@ func show_figures(rows: Array) -> void:
 		figures.add_child(value)
 		var change := ""
 		if not is_zero_approx(row["delta"]):
-			change = ("+" if row["delta"] > 0.0 else "\u2212") + figure_text(C, row["key"], absf(row["delta"]))
+			change = ("+" if row["delta"] > 0.0 else "\u2212") + change_text(C, row["key"], row["value"] - row["delta"], row["value"])
 		var mark := _number(change, GS.VERD if row["better"] else SYTheme.HULL_LOW_BENCH)
 		mark.set_meta("offer_delta", row["key"])
 		figures.add_child(mark)
@@ -89,8 +194,17 @@ static func figure_text(campaign, key: String, value: float) -> String:
 		"hull", "max_hull":
 			return campaign.hull_text(value)
 		"volley":
-			return campaign.numstr(snappedf(value, 0.1))
+			return campaign.numstr(roundf(value))   # a whole number, as the hull reads (issue 4269: never "95.7")
 	return campaign.numstr(snappedf(value, 0.01))
+
+
+## The size of a change, without its sign. A volley's is the step between its two printed figures, so the sum on the screen
+## adds up; a step too small to show there keeps its decimal.
+static func change_text(campaign, key: String, was: float, now: float) -> String:
+	if key == "volley":
+		var step := absf(roundf(now) - roundf(was))
+		return campaign.numstr(step if step > 0.0 else snappedf(absf(now - was), 0.1))
+	return figure_text(campaign, key, absf(now - was))
 
 
 func add_words(text: String, ink: Color = SYTheme.TEXT2, parent: Container = null) -> Label:

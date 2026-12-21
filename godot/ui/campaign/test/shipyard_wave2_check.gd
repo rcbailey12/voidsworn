@@ -92,10 +92,17 @@ func _check_rest() -> void:
 		"the tracks are unboxed (the engraved groove is the bar)")
 	check(_meter_keys(yard) == ["hull", "shield_pool"], "the hull and shield pool meters keep their keys")
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
-	check(ro["now"].text == "%s / %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
+	var cp_words := "%s / %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
+	check(is_equal_approx(float(yard._cp_view.get_meta("used")), C.fleetCP()) and is_equal_approx(float(yard._cp_view.get_meta("cap")), C.commandCap()),
+		"the CP cells read the fleet's points against the limit")
+	var purse: Control = yard.find_child("PursePlate", true, false)
+	for fact in [cp_words, C.numstr(C.RUN["credits"])]:   # issue 4269: one fact, one place
+		var said: Array = _labels(yard).filter(func(l): return l.is_visible_in_tree() and l.text == fact)
+		check(said.size() == 1 and purse.is_ancestor_of(said[0]), "at rest %s reads once, in the page head (%d)" % [fact, said.size()])
+	check(not ro["now"].visible, "the CP cells carry no second copy of the number")
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
-	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
-		and yard._funds["now"].text == C.numstr(C.RUN["credits"]) and not yard._strip_warn.visible, "at rest the bench shows today's funds and no warning")
+	check(not yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
+		and not yard._strip_warn.visible, "at rest the bench keeps the room for what an order leaves, with no figure and no warning")
 	var slot: Control = yard.find_child("ConsequenceSlot", true, false)
 	check(slot != null and slot.get_parent() == yard.find_child("CompareTracks", true, false), "the funds and warning share one kept slot under the tracks")
 
@@ -133,9 +140,9 @@ func _check_r177() -> void:
 	check(buys.size() == 2 and buys[1].tooltip_text.ends_with(Yard.CAPTURED_WORDS), "R177: the captured offer's Buy hover keeps the sentence")
 	var rebuild: Array = yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "restoreCore")
 	check(rebuild.size() == 1 and rebuild[0].tooltip_text.ends_with(Yard.CORE_WORDS), "R177: Rebuild's hover keeps the mind-stamp sentence")
-	var cp_lines: Array = labels.filter(func(l): return l.text.ends_with(" CP") and l.tooltip_text.begins_with("Takes "))
+	var cp_lines: Array = labels.filter(func(l): return l.text.contains(" CP · ") and l.tooltip_text.begins_with("Takes "))
 	check(cp_lines.size() == 3 and cp_lines.all(func(l): return l.tooltip_text.contains("command point")),
-		"R177: an offer says Class · N CP with the full command point words on hover")
+		"R177: an offer says Class · N CP · slots with the full command point words on hover")
 	for t in ["HULL", "SHIELD", "VOLLEY", "SPEED"]:
 		var col: Control = yard.find_child("Track_" + t.to_lower(), true, false)
 		check(col != null and not col.tooltip_text.is_empty(), "R177: the " + t + " track explains itself on hover")
@@ -177,14 +184,19 @@ func _check_hull_compare() -> void:
 	# three tags on the ARMAMENT line; the stat chips carry their own deltas.
 	check(not _labels(yard).any(func(l): return l.is_visible_in_tree() and l.text.to_upper() == "PREVIEW") and yard._live_stats.is_visible_in_tree(),
 		"the preview shows no PREVIEW list and keeps the armament rows in place")
-	# Issue 4030 R2: the tags sit in the stat chips' row (never on the ARMAMENT line), at most two lines, unclipped.
-	var tag_lines := yard._delta_stats.text.split("\n", false)
+	# Issue 4269: the tags sit on one line of their own under the stat chips (never in the chips' row, never on the ARMAMENT
+	# line), whole.
+	var tags: Label = yard._delta_stats
+	var chips: Control = yard._tiles["ARMOR"]["tile"].get_parent()
 	var arm_well: Control = yard.find_child("ArmamentWell", true, false)
 	var action_well: Control = yard.find_child("ActionWell", true, false)
 	var rail_title: Label = yard.find_child("ActionRailTitle", true, false)
 	var arm_title: Label = yard.find_child("ArmamentTitle", true, false)
-	check(tag_lines.size() <= 2 and yard._delta_stats.get_parent() == yard._tiles["ARMOR"]["tile"].get_parent()
-		and not arm_well.is_ancestor_of(yard._delta_stats), "at most two trade-off tags, beside the stat chips: " + str(tag_lines))
+	check(not tags.text.is_empty() and not tags.text.contains("\n") and not chips.is_ancestor_of(tags) and tags.get_parent() == chips.get_parent()
+		and tags.global_position.y >= chips.get_global_rect().end.y - 0.5 and not arm_well.is_ancestor_of(tags),
+		"the other trade-offs read on their own line under the stat chips: " + tags.text)
+	check(tags.get_theme_font("font").get_string_size(tags.text, HORIZONTAL_ALIGNMENT_LEFT, -1, tags.get_theme_font_size("font_size")).x <= tags.size.x,
+		"and no tag is cut")
 	# Issue 4030 R3 (Option 2B): the Ship Orders sit in a well framed like ARMAMENT, with the same header and divider.
 	check(arm_well != null and action_well != null and rail_title != null and arm_title != null and rail_title.text == "SHIP ORDERS"
 		and arm_well.get_global_rect().end.x <= action_well.get_global_rect().position.x + 1.0
@@ -370,8 +382,9 @@ func _check_warnings() -> void:
 	var over := C.fleetCP() + float(C.HULLS["warden"]["cp"]) - C.commandCap()
 	check(yard._strip_warn.visible and yard._strip_warn.text == "Over the CP limit by " + C.numstr(over)
 		and yard._strip_warn.has_meta("yard_warn") and not yard._funds_row.visible, "one crisp line with the warn shape when the hull would pass the CP limit")
-	check(yard._cp_view.get_meta("readout")["mark"].visible and not yard._cp_view.get_meta("readout")["mark"].get_meta("delta_better"),
-		"the CP delta shape turns hollow past the limit")
+	check(not yard._cp_view.get_meta("readout")["mark"].visible and yard._tiles["COMMAND"]["value"].text == "%s / %s" % [C.numstr(C.fleetCP()
+		+ float(C.HULLS["warden"]["cp"])), C.numstr(C.commandCap())] and not yard._cp_view.get_meta("readout")["mark"].get_meta("delta_better"),
+		"past the limit the COMMAND chip says the total and the change, once")
 	_unhover(buy)
 	C.RUN["cpCap"] = cap_was
 	C.RUN["credits"] = 0
@@ -600,8 +613,10 @@ func _pick(uid: String) -> void:
 	if not matches.is_empty(): matches[0].pressed.emit()
 
 
-func _hover(button: Button) -> void: button.get_parent().mouse_entered.emit()
-func _unhover(button: Button) -> void: button.get_parent().mouse_exited.emit()
+# A hull offer's whole row reads on the bench (issue 4269); any other order reads from its own item.
+func _item(button: Button) -> Control: return button.get_meta("offer_card") if button.has_meta("offer_card") else button.get_parent()
+func _hover(button: Button) -> void: _item(button).mouse_entered.emit()
+func _unhover(button: Button) -> void: _item(button).mouse_exited.emit()
 func _labels(n: Node) -> Array: return n.find_children("*", "Label", true, false)
 # Issue 4030: the full change list is the preview tags' hover (the chips and tracks show the moved figures).
 func _preview_rows(yard: Yard) -> Array: return yard._delta_stats.get_meta("preview_rows", [])

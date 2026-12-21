@@ -387,24 +387,28 @@ func wreck_checks() -> void:
 			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
 				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
 				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
-			# Issue 4054 B6: one line says what the refit does, and the Fit onto buttons follow it with no empty band
-			var gist: Label = top.find_child("RefitEffect", true, false)
+			# Issue 4269: the whole effect shows (it was cut to a 48 letter clause), and the Fit onto buttons follow it with
+			# no empty band
+			var effect: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
 			var fit_btn: Control = null
 			for b in l.find_children("*", "Button", true, false):
 				if str(b.get_meta("press_act", "")) == "fitWreckRefit": fit_btn = b; break
-			check(gist != null and gist.text == l.refit_gist(y["mod"]) and gist.text != "" and not low.visible and fit_btn != null
-				and fit_btn.get_global_rect().position.y - gist.get_global_rect().end.y < float(UiScale.px(30, k)),
-				tag + ": refit: a one-line summary sits right over the Fit onto buttons (issue 4054 B6)")
+			check(effect != null and effect.get_content_height() <= effect.size.y + 1.0 and not low.visible and fit_btn != null
+				and fit_btn.get_global_rect().position.y - effect.get_global_rect().end.y < float(UiScale.px(30, k)),
+				tag + ": refit: the whole effect sits right over the Fit onto buttons (issue 4269)")
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
 			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
-		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
+		var shown: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
+		check(shown != null and shown.is_visible_in_tree() and shown.get_parsed_text() == mod_d and not pick_mod.tooltip_text.contains(mod_d),
+			tag + ": the refit's whole effect is on the dialog, once (issue 4269)")
 		heights["mod"] = l.consequence.size.y
 		heights["fits"] = expect
-		row_audit(top, tag + " refit top", k)
-		if expect == 0: row_audit(low, tag + " refit low", k)   # issue 4054 B6: with Fit onto buttons the low row folds away
+		if expect == 0:   # issue 4054 B6: with Fit onto buttons the hold and fit row folds away
+			row_audit(top, tag + " refit top", k)
+			row_audit(low, tag + " refit low", k)
 		# Strip for credits: the purse projection.
 		check(l.choose("cred"), tag + ": credits can be picked")
 		await frames()
@@ -430,6 +434,8 @@ func wreck_checks() -> void:
 		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
 		check(absf(l.consequence.size.y - heights["cred"]) < 0.5, tag + ": the warning keeps the block's height")
+		var blocked: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
+		check(blocked != null and blocked.is_visible_in_tree() and blocked.get_parsed_text() == mod_d, tag + ": the effect shows even when no ship can mount it (issue 4269)")
 		# RULEBOOK 9.9: pick and hover everything.
 		var before := state()
 		var ear := Ear.new(); var old_sound = Kit.sound; Kit.sound = ear

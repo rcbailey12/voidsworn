@@ -553,8 +553,9 @@ func render() -> void:
 	bg.color = INK
 	var on_map = pg["kind"] == "map" and use_3d_map and C.RUN != null
 	if pg["kind"] != "map" or C.modal_d != null: _overlay = ""   # a slide-over belongs to the open map
-	# in a run, the fleet, shipyard and battle pages sit over the star system, dimmed (R51 panels pass)
-	var behind = (not on_map) and use_3d_map and C.RUN != null and C.RUN.get("map") != null and pg["kind"] in ["fleet", "shipyard", "battle"]
+	# in a run, the fleet and battle pages sit over the star system, dimmed (R51 panels pass). The shipyard is opaque, so
+	# the map behind it only cost frame time (issue 4269).
+	var behind = (not on_map) and use_3d_map and C.RUN != null and C.RUN.get("map") != null and pg["kind"] in ["fleet", "battle"]
 	map3d.visible = on_map or behind; bg.visible = not on_map
 	if behind: bg.color = Color(INK, 0.86)
 	if map3d.visible: map3d.backdrop = behind; map3d.sync()
@@ -831,7 +832,7 @@ func _title() -> Control:
 	var mc = CenterContainer.new(); mc.add_child(menu); v.add_child(mc)
 	if C.has_method("playtestAll"):   # R1 (Ryan, Nov 1): the playtest switch, one plain line and a toggle (not a campaign act, so parity is untouched)
 		var on = C.playtestAll()
-		var pl = lbl("Playtest: everything unlocked (all admirals, carriers, battleships and hull variants). " + ("On." if on else "Off: unlock them with renown."), 18, BONE if on else BONE2)
+		var pl = lbl("Playtest: every admiral and hull variant unlocked, plus the carriers and battleships each faction fields. " + ("On." if on else "Off: unlock them with renown."), 18, BONE if on else BONE2)
 		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(pl)
 		var pb = Button.new(); pb.text = "Switch playtest unlocks " + ("off" if on else "on"); pb.focus_mode = Control.FOCUS_ALL
 		pb.add_theme_font_size_override("font_size", px(17))
@@ -2836,9 +2837,7 @@ func _map_key() -> Control:
 	if is_same(_sector_detail_run, C.RUN) and _sector_detail_number == sector:
 		for line in _sector_extra: Kit.append_text(body, line, "Sector intro", "voice", k)
 	elif _story() != null:
-		var index := sector - 1
-		Kit.append_text(body, _story().said(RN["admiral"]["id"], "sector", C.RUN, index), "Sector intro", "voice", k)
-		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
+		Kit.append_text(body, _story().sector_line(C.RUN), "Sector intro", "voice", k)
 	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy, marked on its row and card.", 17))
 	var cs: Array = []
 	for p in S["cores"]:
@@ -3634,26 +3633,25 @@ func _tree_name(key: String) -> String:
 	if t >= tiers.size(): return key
 	var pair = tiers[t]
 	return str(pair[c2]["n"]) if c2 < pair.size() else key
+# One skill as a card: its name, its whole effect and, at the card's foot, its order or its state. _regrid pairs a tier's
+# cards at one width and height, so the feet share a line. The effect is never trimmed and has no second home (issue 4269:
+# 286 of 288 were cut to one line, with the rest behind a disclosure).
 func _lineage_node(n) -> Control:
 	var chosen = n["state"] == "chosen"; var cv = card(chosen, 300); var col = cv[1]
 	col.add_child(_plain(n["n"], "Lineage", "skill name", BONE, font_semi))
 	var effect := str(n["d"]).strip_edges()
-	var full := effect.left(1).to_upper() + effect.substr(1)
-	var cue: String = {
-		"Chalked Firing Lanes": "Flank volleys gain +15% damage.",
-		"Held on the Roll": "On Command, hold one ship's volley until it moves.",
-	}.get(n["n"], full)
-	var preview := Kit.role_preview(cue, "Lineage", "effect", k, BONE2, "effect")
-	preview.autowrap_mode = TextServer.AUTOWRAP_OFF
-	preview.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	col.add_child(preview)
-	var detail := Kit.disclosure(col, "Skill details", "Lineage", k)
-	Kit.append_text(detail, full, "Lineage", "detail", k)
+	var does := _plain(effect.left(1).to_upper() + effect.substr(1), "Lineage", "detail", BONE2)
+	does.set_meta("lineage_effect", n["key"])
+	col.add_child(does)
 	var labels = {"chosen": "Recorded", "locked": "Locked until reset", "available": "Choose this skill", "future": "Not yet available"}
-	if n["state"] == "available":
-		add(col, abtn(labels[n["state"]], "offerLineage", n["key"], true))
+	var last := hbox(8)
+	var order: Button = abtn(labels[n["state"]], "offerLineage", n["key"], true) if n["state"] == "available" else null
+	if order != null: last.add_child(order)
 	else:
-		col.add_child(_plain(labels[n["state"]], "Lineage", "state", BONE2))
+		var state := _plain(labels[n["state"]], "Lineage", "state", BONE2)
+		state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		last.add_child(state)
+	col.add_child(last)
 	return cv[0]
 func _lineage(id) -> Control:
 	var v = vbox(12); var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var nodes = C.lineageNodes(id); var level = C.masteryLevel(id)
@@ -3728,13 +3726,17 @@ const SectorBriefing = preload("res://ui/campaign/sector_briefing.gd")   # issue
 const RecoveredRefits = preload("res://ui/campaign/recovered_refits.gd")   # issue 4259: the "mod" reward dialog
 const VictorySalvage = preload("res://ui/campaign/victory_salvage.gd")   # issue 4259: the victory and defeat card
 const Killmail = preload("res://ui/campaign/killmail.gd")
+const Dialog = preload("res://ui/campaign/t3_dialog.gd")   # issue 4269: the Tier 3 frame, go button and rows
+const T3_DIALOGS := ["intro", "sector", "mod", "victory", "defeat_report"]   # issue 4269: one Tier 3 frame, no wells
 
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
 	var narrative_modal: bool = md["kind"] in ["intro", "sector", "event", "event_result", "relic_pick"]
 	var view_size := get_viewport().get_visible_rect().size
-	var width := minf(1040.0 if report or md["kind"] == "mod" else (660.0 if narrative_modal else 700.0), maxf(160.0, view_size.x / k - 72.0))
+	var wanted := 1040.0 if report or md["kind"] == "mod" else (660.0 if narrative_modal else 700.0)
+	if md["kind"] in ["intro", "sector"]: wanted = SectorBriefing.WIDTH
+	var width := minf(wanted, maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
 		VictorySalvage.prune_tow_acts(self, d, acts)
 	var dim = ColorRect.new(); dim.color = UiF2.BACKDROP_SHADE; dim.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(dim)
@@ -3743,6 +3745,7 @@ func _modal(md: Dictionary) -> void:
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box = shell_panel(20)   # a dialog: one matte panel (chamfers, scanline, bevel, brackets); its words sit on wells (_well_text)
 	box.name = "CampaignDialog"
+	if md["kind"] in T3_DIALOGS: Dialog.frame(box, k)
 	var stack := vbox(8)
 	box.add_child(stack)
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3766,6 +3769,7 @@ func _modal(md: Dictionary) -> void:
 			var sec_foot: HBoxContainer = SectorBriefing.build(self, v, md, screen)
 			var plot_btn := fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)
 			if plot_btn != null:
+				Dialog.go(plot_btn, "Plot a course", k)
 				plot_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 				sec_foot.add_child(plot_btn)
 			v.add_child(sec_foot)
@@ -3857,9 +3861,7 @@ func _modal(md: Dictionary) -> void:
 					elif rw.get("k") == "mod": next = "Choose a refit"
 				v.add_child(foot([fin(next, "rewardNext" if victory else "closeModal", "", acts)]))
 		"mod":
-			h2.call("Recovered refits")
-			p.call("Pick a ship to compare refits. Fit one or keep it in the hold.")
-			RecoveredRefits.build(self, v, md)
+			RecoveredRefits.build(self, v, md, width)
 		"bought_refit":
 			var m = d["module"]
 			h2.call(C.modName(m) + " purchased"); p.call(C.MODULES[m]["d"], BONE2)
@@ -3950,7 +3952,7 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
-	_well_text(v)
+	if not md["kind"] in T3_DIALOGS: _well_text(v)   # the Tier 3 frame is the backing: no box in a box
 	var actions: Control
 	if md["kind"] == "victory" and not d["wrecks"].is_empty():
 		v.add_child(_wreck_ledger.footer)
@@ -3958,7 +3960,12 @@ func _modal(md: Dictionary) -> void:
 	if last != null and last.has_meta("modal_actions"):
 		actions = last
 		v.remove_child(actions)
-		stack.add_child(actions)
+		if md["kind"] in T3_DIALOGS:   # the footer ends where the rows above it do, clear of the scroll bar's lane
+			var lane := MarginContainer.new()
+			lane.add_theme_constant_override("margin_right", int(sc.get_v_scroll_bar().get_combined_minimum_size().x))
+			lane.add_child(actions)
+			stack.add_child(lane)
+		else: stack.add_child(actions)
 	# Fixed actions stay in reach while story, warnings and choice detail scroll.
 	var fit := func():
 		if not is_instance_valid(sc) or not is_instance_valid(v) or sc.is_queued_for_deletion(): return
@@ -3982,7 +3989,7 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 		if not C.canFitModule(ship, module_id): continue
 		var arg := prefix + str(ship["uid"])
 		C.A(acts, action, arg)
-		ships.add_child(abtn("Fit onto " + str(ship["name"]), action, arg, false, true, acts))
+		ships.add_child(Dialog.order(abtn("Fit onto " + str(ship["name"]), action, arg, false, true, acts), k, action == "fitWreckRefit"))
 	if ships.get_child_count() == 0:
 		ships.free()
 		for ship in C.RUN["fleet"]:   # issue 2029 item 8: say what is in the way, ship by ship

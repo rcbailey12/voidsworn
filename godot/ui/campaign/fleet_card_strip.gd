@@ -3,11 +3,14 @@ extends ScrollContainer
 ## bars, with ACTIVE over the selected ship and FLAGSHIP over the flagship. The shipyard keeps it along the bottom of its
 ## bay on every tab; a screen with no bay can use it as it is (it draws its own portraits unless it is handed some).
 ## It shows ships and says which one was pressed. It never changes the run: the host owns the selection.
+## `summary` is the strip's read-out: one reserved line about the hovered, focused or selected ship (issue 4269). It takes
+## the place of the floating tooltip, which covered whatever sat above the cards. The host puts it right under the strip.
 ##
 ##   var strip := FleetCardStrip.new()
 ##   strip.setup(campaign, k)
 ##   strip.ship_picked.connect(func(ship): ...)
 ##   strip.show_fleet(campaign.RUN["fleet"], selected_uid, campaign.RUN["flagUid"])
+##   column.add_child(strip); column.add_child(strip.summary)
 
 signal ship_picked(ship: Dictionary)
 
@@ -16,23 +19,30 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const YardPortrait := preload("res://ui/campaign/shipyard_portrait.gd")
 const HT := preload("res://render/hull_table.gd")
+const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 
 # design px
 const CARD_W := 252.0
-const CARD_W_MIN := 184.0        # a narrow strip (Larger text beside an open drawer) narrows its cards so two show whole
-const CARD_H := 172.0
+const CARD_W_MIN := 156.0        # four ships fit beside the open broker drawer at 1.0x (issue 4269)
+const CARD_H := 184.0            # the least a card stands; the row grows to its tallest card
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
 const GAP := 12.0
+const FOOT := 4.0                # clear of the sideways scroll bar
 
 var C
 var k := 1.0
 var sy_theme: SYTheme
 var row: HBoxContainer
+var summary: HBoxContainer       # the one-line read-out; its host places it under the strip
 var _art := Callable()           # (ship) -> a YardPortrait dictionary; empty: the strip makes its own
 var _cards := {}                 # uid -> its card button
 var _portraits := {}
 var _reveal_uid := ""
+var _words: Label                # the summary's line
+var _facts := {}                 # uid -> [full line, line without the ability's rule]
+var _selected := ""
+var _shown := ""
 
 
 func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable()) -> void:
@@ -45,7 +55,7 @@ func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	mouse_filter = MOUSE_FILTER_PASS
 	grow_vertical = GROW_DIRECTION_BEGIN   # a name on two lines makes the row taller: up from a bottom edge, never off it
-	custom_minimum_size.y = Kit.px(TAG_H + 2.0 + CARD_H, k)
+	custom_minimum_size.y = Kit.px(TAG_H + 2.0 + CARD_H + FOOT, k)
 	row = HBoxContainer.new()
 	row.name = "FleetCards"
 	row.add_theme_constant_override("separation", Kit.px(GAP, k))
@@ -53,6 +63,15 @@ func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable
 	row.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(row)
 	resized.connect(_fit_width)
+	var read: Array = Dialog.accent(SYTheme.EMBER, k)
+	summary = read[0]
+	summary.name = "FleetSummary"
+	_words = Kit.label("", 17, k, SYTheme.TEXT, null, true, 1200.0)
+	_words.size_flags_horizontal = SIZE_EXPAND_FILL
+	read[1].add_child(_words)
+	summary.resized.connect(_fit_summary)
+	tree_exiting.connect(func():
+		if is_instance_valid(summary) and summary.get_parent() == null: summary.queue_free())
 
 
 func show_fleet(fleet: Array, selected_uid: String, flag_uid: String) -> void:
@@ -60,9 +79,13 @@ func show_fleet(fleet: Array, selected_uid: String, flag_uid: String) -> void:
 		row.remove_child(child)
 		child.queue_free()
 	_cards.clear()
+	_facts.clear()
+	_selected = selected_uid
+	_shown = selected_uid
 	for ship: Dictionary in fleet:
 		row.add_child(_card(ship, str(ship["uid"]) == selected_uid, str(ship["uid"]) == flag_uid))
 	_fit_width()
+	_fit_summary()
 
 
 func card_for(uid: String) -> Button:
@@ -88,12 +111,51 @@ func _reveal_card() -> void:
 		ensure_control_visible(card)
 
 
+# Every ship gets a card, side by side: the whole fleet when it fits, else as many whole cards as do.
 func _fit_width() -> void:
 	var card_w := float(Kit.px(CARD_W, k))
-	if size.x > 0.0:
-		card_w = clampf(floorf((size.x - Kit.px(GAP, k)) / 2.0), Kit.px(CARD_W_MIN, k), card_w)
+	if size.x > 0.0 and not _cards.is_empty():
+		var gap := float(Kit.px(GAP, k))
+		var least := float(Kit.px(CARD_W_MIN, k))
+		var shown := mini(_cards.size(), maxi(2, int(floorf((size.x + gap) / (least + gap)))))
+		card_w = clampf(floorf((size.x - gap * (shown - 1)) / shown), least, card_w)
 	for card: Button in _cards.values():
 		card.custom_minimum_size.x = card_w
+	_fit_height()
+
+
+# One height for the row: its tallest card. The bars at a card's foot are never cut and the cards line up.
+func _fit_height() -> void:
+	var tall := float(Kit.px(CARD_H, k))
+	for card: Button in _cards.values():
+		tall = maxf(tall, ceilf((card.get_child(0) as Control).get_combined_minimum_size().y))
+	for card: Button in _cards.values():
+		card.custom_minimum_size.y = tall
+	custom_minimum_size.y = tall + Kit.px(TAG_H, k) + Kit.px(2, k) * 2 + Kit.px(FOOT, k)
+
+
+## Shows a ship on the summary line; "" goes back to the selected ship.
+func tell(uid: String) -> void:
+	_shown = uid if _facts.has(uid) else _selected
+	_fit_summary()
+
+
+# The same height whichever ship is shown, so nothing under the strip moves as the pointer crosses the cards: one line
+# with the ability's rule where every ship's facts fit, else the ability's name alone, wrapped if it must.
+func _fit_summary() -> void:
+	if _words == null: return
+	summary.visible = not _facts.is_empty()
+	if _facts.is_empty(): return
+	var face := _words.get_theme_font("font")
+	var font_px := _words.get_theme_font_size("font_size")
+	var room := _words.size.x if _words.size.x > 1.0 else 100000.0
+	var one := face.get_height(font_px)
+	var form := 0 if _facts.values().all(func(lines): return face.get_string_size(lines[0], HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x <= room - 2.0) else 1
+	var tall := one
+	for lines: Array in _facts.values():
+		tall = maxf(tall, face.get_multiline_string_size(lines[form], HORIZONTAL_ALIGNMENT_LEFT, room, font_px).y)
+	_words.text = _facts[_shown if _facts.has(_shown) else _facts.keys()[0]][form]
+	_words.custom_minimum_size.y = ceilf(tall)
 
 
 func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
@@ -127,9 +189,18 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	b.custom_minimum_size = Vector2(Kit.px(CARD_W, k), Kit.px(CARD_H, k))
 	b.size_flags_vertical = SIZE_SHRINK_END
 	b.pressed.connect(func(): ship_picked.emit(ship))
-	b.tooltip_text = _tip(ship, d, hull, hull_word)
+	var uid := str(ship["uid"])
+	_facts[uid] = _lines(ship, d, hull, hull_word)
+	b.mouse_entered.connect(tell.bind(uid))
+	b.focus_entered.connect(tell.bind(uid))
+	b.mouse_exited.connect(tell.bind(""))
+	b.focus_exited.connect(tell.bind(""))
 	slot.add_child(b)
-	_cards[str(ship["uid"])] = b
+	var foot := Control.new()
+	foot.custom_minimum_size.y = Kit.px(FOOT, k)
+	foot.mouse_filter = MOUSE_FILTER_IGNORE
+	slot.add_child(foot)
+	_cards[uid] = b
 
 	var inset := MarginContainer.new()
 	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -147,7 +218,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	Kit.fit_words(ship_name, Kit.px(CARD_W_MIN - SIDE_PAD * 2.0, k), k)
 	ship_name.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.add_child(ship_name)
-	col.add_child(Kit.label("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58))
+	col.add_child(Kit.label("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58))
 	var well := art_well(C, ship, _portrait(ship), sy_theme, k)
 	well.custom_minimum_size.y = Kit.px(60, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
@@ -156,27 +227,29 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	col.add_child(_bar("Shield", 1.0 if float(d["shMax"]) > 0.0 else 0.0, SYTheme.GLACIER))
 
 	_ignore_input(inset)
-	# A long name wraps to two lines (issue 3005: wrap, never truncate); the card grows to keep every line inside it.
-	var fit := func():
-		b.custom_minimum_size.y = maxf(float(Kit.px(CARD_H, k)), inset.get_combined_minimum_size().y)
-	inset.minimum_size_changed.connect(fit)
-	inset.resized.connect(fit)
+	# A long name wraps to two lines (issue 3005: wrap, never truncate); the row grows to keep every line inside its card.
+	inset.minimum_size_changed.connect(_fit_height)
+	inset.resized.connect(_fit_height)
 	return slot
 
 
-func _tip(ship: Dictionary, d: Dictionary, hull: Dictionary, hull_word: String) -> String:
-	var lines := PackedStringArray([
-		str(ship["name"]),
-		"%s · Mark %s" % [hull["n"], C.roman(ship["mk"])],
-		"%s %s/%s · Shield %s" % [hull_word, C.hull_text(ship["hp"]), C.hull_text(d["maxHp"]), C.numstr(d["shMax"])],
-	])
+# The summary line for one ship: [with the first sentence of its ability's rule, with the ability's name alone].
+func _lines(ship: Dictionary, d: Dictionary, hull: Dictionary, hull_word: String) -> Array:
+	var facts := "%s · %s Mk %s · %s %s/%s · Shield %s" % [ship["name"], hull["n"], C.roman(ship["mk"]), hull_word,
+		C.hull_text(ship["hp"]), C.hull_text(d["maxHp"]), C.numstr(d["shMax"])]
 	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	var short := facts
 	if not ability.is_empty():
-		lines.append("%s: %s" % [str(ability["n"]), str(ability["d"])])
+		var rule := str(ability["d"])
+		var cut := rule.find(". ")
+		facts += " · %s: %s" % [ability["n"], rule if cut < 0 else rule.left(cut + 1)]
+		short += " · " + str(ability["n"])
 	var honors: String = C.wingHonors(ship)
 	if not honors.is_empty():
-		lines.append(honors)
-	return "\n".join(lines)
+		honors = honors.get_slice("\n", 0)   # each perk is spelled out on the bench and the manifest
+		facts += " · " + honors
+		short += " · " + honors
+	return [facts, short]
 
 
 func _bar(caption: String, share: float, tint: Color) -> HBoxContainer:
