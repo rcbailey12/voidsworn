@@ -92,6 +92,7 @@ uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform bool legacy_debris = false;
 uniform bool living_terrain = false;
 uniform bool scanned = false;
+uniform float crack_k = 1.0;   // issue 4273: a body many hexes wide wears the hairline cracks faintly, or they read as scribbles
 uniform vec3 board_c = vec3(0.0);
 uniform vec2 haze_r = vec2(320.0, 2200.0);
 uniform vec3 haze_col = vec3(0.01, 0.012, 0.02);
@@ -235,7 +236,7 @@ void fragment() {
 	// Issue 1361: crisp hairline cracks (a thin ridge of the noise), faded out where they would shimmer
 	float ncr = texture(detail, p * 1.35 + 0.83).r;
 	float crack_w = clamp(fw * 0.5, 0.0, 1.0);
-	float cracks = smoothstep(0.972, 0.994, 1.0 - abs(ncr * 2.0 - 1.0)) * (1.0 - crack_w);
+	float cracks = smoothstep(0.972, 0.994, 1.0 - abs(ncr * 2.0 - 1.0)) * (1.0 - crack_w) * crack_k;
 	float rough = 0.9;
 	float metal = 0.0;
 	vec3 em = vec3(0.0);
@@ -456,6 +457,54 @@ static func names_for(kind: String) -> Array:
 			if r["family"] == f:
 				out.append(r["name"])
 	return out
+
+
+# Issue 4273 (R492): the authored bodies that fill a solid hole of the map as one piece (tools/blender/rockgen.py --heroes):
+# three cratered moonlets and two dark, pitted comet nuclei. They are never part of a belt or a scatter layer, so no kind
+# lists them and names_for() never returns one.
+const BODIES := {
+	"moon": ["moonlet_00", "moonlet_01", "moonlet_02"],
+	"comet": ["comet_nucleus_00", "comet_nucleus_01"],
+}
+# Airless grey regolith with pale crater rims, on the matte carbon finish. A little of the sector's own rock is mixed in, so
+# a moonlet belongs to its battle without passing for one more boulder of the belt.
+const MOON_BASE := Vector3(0.098, 0.096, 0.094)
+const MOON_FRESH := Vector3(0.27, 0.265, 0.255)
+const MOON_BIOME := 0.25
+
+
+# the library rocks (never scans) of the given families, in rocks.json order
+static func family_names(families: Array) -> Array:
+	var out: Array = []
+	for r in lib().get("rocks", []):
+		if str(r["family"]) in families:
+			out.append(str(r["name"]))
+	return out
+
+
+static func has_mesh(name: String) -> bool:
+	return ResourceLoader.exists(lib_dir + name + ".glb") or FileAccess.file_exists(lib_dir + name + ".glb")
+
+
+# The mesh a rock's footprint is measured on: its light copy when it has one (the same shape at a few percent of the triangles).
+static func footprint_mesh(name: String) -> Mesh:
+	return mesh(name + "_lo") if has_mesh(name + "_lo") else mesh(name)
+
+
+# The material of a solid hole's rock. `body` is "moon", "comet" or "" (the sector's own rock kind). The kind's shape squeeze
+# is off, because a solid hole measures what it draws (blocker_visuals.gd bakes the squeeze into the pose instead). The
+# shader's small craters go on the moonlets and nuclei only; on an asteroid mass's boulders they read as rows of buttons.
+static func body_material(body: String, rock_kind: String, look: Dictionary) -> ShaderMaterial:
+	var m := material("carbon" if body == "moon" else ("crystal" if body == "comet" else rock_kind), look)
+	if body == "moon":
+		var own: Dictionary = KINDS[rock_kind if KINDS.has(rock_kind) else "stone"]
+		m.set_shader_parameter("base", MOON_BASE.lerp(own["base"], MOON_BIOME))
+		m.set_shader_parameter("fresh", MOON_FRESH.lerp((own["fresh"] as Vector3).min(Vector3.ONE * 0.3), MOON_BIOME))
+		m.set_shader_parameter("tint_var", Vector3.ONE)
+	m.set_shader_parameter("shape_k", 0.0)
+	m.set_shader_parameter("scanned", body == "")
+	m.set_shader_parameter("crack_k", 1.0 if body == "" else 0.3)
+	return m
 
 
 static func detail_tex() -> Texture3D:

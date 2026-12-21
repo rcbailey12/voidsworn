@@ -9600,6 +9600,33 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
 # one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
+# Issue 4273 (Playtest 7 #011, #021): the big solid pieces (map.holes) are no terrain, so the key never named them and a
+# moonlet or a dead capital looked as crossable as the loose Asteroids and Wreck hexes. They get their own row and names.
+const HOLE_NAME := {"moon": "Moonlet (solid)", "comet": "Comet nucleus", "asteroid": "Solid asteroid mass", "hulk": "Derelict capital"}
+
+
+# the solid pieces on this board: [names, swatch, what they do] for each different set of words, in the board's order
+func _hole_rows(present: Dictionary) -> Array:
+	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
+	var m = V.get("map")
+	var by_fx := {}
+	for hole in (m.get("holes", []) if m is Dictionary else []):
+		var kind := str(hole.get("kind", "asteroid"))
+		if (hole.get("cells", []) as Array).is_empty() or (present.has(kind) and not HOLE_NAME.has(kind)):
+			continue   # a station that is also terrain already has its row; a dead capital beside loose Wreck hexes needs both
+		var info: Dictionary = TI.get(TERRAIN_WORDS.canon(TBL, kind), {})
+		var word: String = _R().dead_star_name(_R().RUN) if kind == "deadstar" else str(HOLE_NAME.get(kind, info.get("n", kind.capitalize())))
+		# the table's hole words (issue 4267) when it has them, else what the solid station does
+		var fx := str(info.get("hole_fx", TI.get("station", {}).get("fx", "")))
+		var names: Array = by_fx.get_or_add(fx, [])
+		if not names.has(word):
+			names.append(word)
+	var rows: Array = []
+	for fx in by_fx:
+		rows.append([", ".join(by_fx[fx]), Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx])   # the solid outline's colour
+	return rows
+
+
 func _legend() -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
@@ -9629,6 +9656,7 @@ func _legend() -> void:
 			continue
 		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
+	rows.append_array(_hole_rows(present))
 	for fx in blockers:
 		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
 	var o = V.get("obj")
