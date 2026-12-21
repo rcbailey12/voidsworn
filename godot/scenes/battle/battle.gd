@@ -68,6 +68,9 @@ const LIVING := preload("res://world/world_living.gd")
 
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const PlayLog := preload("res://scenes/battle/play_log.gd")
+const FLIGHT := preload("res://scenes/battle/battle_flight.gd")   # issue 4242: flight and glide planning, rest poses
+const ARCS := preload("res://scenes/battle/battle_arc_fans.gd")   # issue 4242: firing-arc fans and reach-cell outlines
+const VOLLEY := preload("res://scenes/battle/battle_volley_math.gd")   # issue 4242: volley arrivals, breaks and echoes
 # F1: move hexes are blue (board.gd REACH_*: a colour no terrain uses); targets red; a target that would bear from the
 # planned hex orange; the targeted enemy white-hot
 const REACH_C := Board.REACH_FILL
@@ -3311,9 +3314,7 @@ func _player_pending() -> int:
 
 var dying := {}               # units that die in the batch being played (their killing volley waits for its impacts)
 var _deaths_left := 0         # issue 1238: death events still to play in this batch, so several kills overlap
-# Foreground actions begin a new resolution. Hits, round ticks and wreck anchors belong to the current one.
-const DEATH_GROUP_BOUNDARIES := ["fire", "round", "side", "activation", "move", "ram", "ability",
-	"blink", "command", "command_warning", "order", "risen", "fled"]
+const DEATH_GROUP_BOUNDARIES := VOLLEY.DEATH_GROUP_BOUNDARIES   # foreground actions begin a new resolution (battle_volley_math.gd)
 var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
 var _fatal_hit_stamps := {}  # exact killing contacts, not every hit on a ship that eventually dies this batch
 var _batch_dead := {}        # units already destroyed during the current playback batch
@@ -4454,7 +4455,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		per = (430.0 if size > 0.8 else 350.0 if size > 0.6 else 280.0) * float(MOVE_PER.get(str(u.get("fac", "")), 1.0))
 		dur = minf((per * maxf(s, 0.001) + 260.0) * (0.72 if charge else 1.0) * float(PACE["move"]), 3600.0) / 1000.0
 		mv_speed = speed
-		sv.play_moves(_move_segments(sv, path, mass, args.has("flip-burn") and str(u.get("cls", "")) in FLIP_CLASSES), dur * mv_speed, {"mass": mass})
+		sv.play_moves(FLIGHT._move_segments(self, sv, path, mass, args.has("flip-burn") and str(u.get("cls", "")) in FLIP_CLASSES), dur * mv_speed, {"mass": mass})
 	else:
 		gopts["time_scale"] = mv_speed
 		if movement == "brisk":
@@ -4475,7 +4476,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
 	var engine_tag := "engine_%s_%s" % [gen, str(id)]
 	var move_sfx := sfx
-	var scrapes := _scrape_points(path)
+	var scrapes := FLIGHT._scrape_points(self, path)
 	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only, wing)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
@@ -4496,7 +4497,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		if par != null:
 			xf_end = par.global_transform * xf_end
 		aim_need = float(gfx.pre_aim(str(id), str(pa["target"]), xf_end, int(pa["slot"]), str(pa["wid"]), int(pa["n"]), false))
-		aim_at = _pre_aim_at(sv)
+		aim_at = FLIGHT._pre_aim_at(sv)
 	_live_cpu_end(live_us, "move.presentation", live_ship)
 	while not _stale(gen) and is_instance_valid(sv) and sv.burning() and not sv.dead:
 		# seconds left in the move as it plays now (a hurried move runs faster)
@@ -4535,42 +4536,54 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		gfx.set_engine(str(id), ENGINE_IDLE if cin else 1.0)
 	burns_live -= 1
 	if not charge and not sv.dead:
-		_nudge_neighbours(sv)   # issue 2471: idle neighbours share the room (their drawn hulls ease aside)
+		FLIGHT._nudge_neighbours(self, sv)   # issue 2471: idle neighbours share the room (their drawn hulls ease aside)
 	if _side(id) == "enemy" and movement != "segments":
 		move_s_round[int(V.get("round", 0))] = float(move_s_round.get(int(V.get("round", 0)), 0.0)) + game_t - t_move
 
 
-# Cinematic moves as segments from rest to rest (ship_view.gd play_moves): consecutive turn steps make one turn about
-# the centre; consecutive translation steps (ahead, sidestep, back off: the heading never changes in them) make one run.
-# Weights share the move's time (the B2 pace is unchanged): a turn step weighs PACE.rot, a heavier hull spending a little
-# more of its time on a turn; a run weighs its steps plus a little for its thrust-up and thrust-down.
 const ENGINE_IDLE := 0.35     # the main drive at rest or coasting: a pilot glow, the full plume only when it pushes
 const ENGINE_COLD := 0.06     # issue 1581: the drive in a flown move while it is off (under fx_ship's 0.12 trail threshold)
 
 
-# issue 1581: an escort's pace factor k at size 0, easing to 1 at battleship size (the size scale sk)
+# Issue 4242: the flight and glide planning (paces, rest poses and bands, obstacles, glide steps) lives in battle_flight.gd.
+# These facades keep the names the checks and benches call on a battle.
 func _escort_k(sk: float, k: float) -> float:
-	return lerpf(k, 1.0, clampf(sk, 0.0, 1.0))
+	return FLIGHT._escort_k(sk, k)
 
-
-# issue 1581: a move flown on thrusters is this many times slower than a burn: 1.6 for an escort (a frigate's two-hex
-# back-off about 25 to 19 units a second) to issue 521's 1.45 from battleship up
 func _slide_pace(sk: float) -> float:
-	return lerpf(SLIDE_PACE_ESCORT, SLIDE_PACE, clampf(sk, 0.0, 1.0))
+	return FLIGHT._slide_pace(sk)
 
+func _flight_half(sv: ShipView, bank_degrees: float, scale := 1.0) -> Vector3:
+	return FLIGHT._flight_half(self, sv, bank_degrees, scale)
 
-# issue 1581: where in a flown move the guns of a Burn and fire start to turn: once the hull is braking for its last
-# stop (from the speed profile: the last time it runs over half its cruise), or at 70 percent of the move when unclear
-func _pre_aim_at(sv) -> float:
-	var ds: PackedFloat32Array = sv.gl_ds
-	if ds.size() < 3 or float(sv.gl_T) <= 0.0:
-		return 0.7
-	var hexd := float(sv.gl_hexd)
-	for i in range(ds.size() - 2, -1, -1):
-		if (ds[i + 1] - ds[i]) / float(sv.gl_dtg) > 0.5 * hexd:
-			var lead: float = sv.gl_clear_lead
-			return clampf((lead + float(sv.gl_tm0) + float(i) * float(sv.gl_dtg)) / (float(sv.gl_T) + 2.0 * lead), 0.3, 0.95)
-	return 0.7
+func _bank_limit(u: Dictionary) -> float:
+	return FLIGHT._bank_limit(self, u)
+
+func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
+	return FLIGHT._hull_obstacles(self, sv, ram_target)
+
+func _rest_crowd(sv: ShipView) -> Array:
+	return FLIGHT._rest_crowd(self, sv)
+
+func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
+	FLIGHT._set_rest_band(self, u, sv)
+
+func _rock_box(q: int, r: int) -> Dictionary:
+	return FLIGHT._rock_box(self, q, r)
+
+func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
+	return FLIGHT._glide_plan_data(self, sv, u, path, charge, ram_target)
+
+func _glide_steps(sv, path: Array, sk: float) -> Array:
+	return FLIGHT._glide_steps(self, sv, path, sk)
+
+func _pass_height(sv: ShipView, ov: float, q: int, r: int) -> float:
+	return FLIGHT._pass_height(self, sv, ov, q, r)
+
+func _nose_first(rsteps: Array, p0: Vector3, yaw0: float, yaw_end: float, sk: float) -> Array:
+	return FLIGHT._nose_first(self, rsteps, p0, yaw0, yaw_end, sk)
+
+const HEX_REACH := FLIGHT.HEX_REACH   # one neighbour step (issue 2471)
 
 
 # the battle's drive level for a flown move. fx_ship.gd reads a level within 0.05 of 1.0 as "moving, no level given"
@@ -4586,445 +4599,10 @@ func _drive_level(thrust: float) -> float:
 const FLIP_CLASSES := ["Cruiser", "Carrier", "Battleship", "Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
 
 
-func _move_segments(sv, path: Array, mass: float, flip_ok := false) -> Array:
-	var out: Array = []
-	var la: float = sv.cur_yaw
-	var pos := Vector3(sv.position.x, 0, sv.position.z)
-	for st in path:
-		var a: float = la + angle_difference(la, ShipView.yaw_of(st["f"]))
-		if _jt(st.get("rot")):
-			if out.is_empty() or out[-1]["kind"] != "turn":
-				out.append({"kind": "turn", "a0": la, "a1": a, "w": 0.0})
-			out[-1]["a1"] = a
-			out[-1]["w"] = float(out[-1]["w"]) + float(PACE["rot"]) * lerpf(0.9, 1.25, mass)
-		else:
-			if out.is_empty() or out[-1]["kind"] != "run":
-				out.append({"kind": "run", "pts": [pos], "yaw": la, "w": 0.35, "fwd": 0, "other": 0})
-			if _jt(st.get("slip")) or _jt(st.get("rev")) or (st.get("over") != null and float(st.get("over")) != 0.0):
-				out[-1]["other"] = int(out[-1]["other"]) + 1
-			else:
-				out[-1]["fwd"] = int(out[-1]["fwd"]) + 1
-			var ov := float(st.get("over", 0)) if st.get("over") != null else 0.0
-			var p: Vector3 = board.hex_world(st["q"], st["r"])
-			p.y = (9.0 if ov > 0 else -7.5) if ov != 0.0 else 0.0
-			out[-1]["pts"].append(p)
-			out[-1]["w"] = float(out[-1]["w"]) + 1.0
-			pos = Vector3(p.x, 0, p.z)
-		la = a
-	# flip and burn (test): a straight run of 3 hexes or more on a cruiser or bigger
-	if flip_ok:
-		for g in out:
-			if g["kind"] == "run" and int(g["other"]) == 0 and int(g["fwd"]) >= 3:
-				g["flip"] = true
-	# a run that ends over or under an obstacle still comes back to the board plane
-	for g in out:
-		if g["kind"] == "run":
-			var last: Vector3 = g["pts"][-1]
-			if absf(last.y) > 0.01:
-				g["pts"].append(Vector3(last.x, 0, last.z))
-	return out
-
-
 func _want_move_follow(u: Dictionary, hexes: int, charge: bool) -> bool:
 	return movement != "brisk" and movement != "segments" and not brisk_camera and not reduce_motion and not charge \
 		and not skip and not bot and not showcase and not opening and cine_saved.is_empty() and cam is CamRig \
 		and u.get("side", "") == "player" and not bool(u.get("squadron", false)) and hexes >= 3
-
-
-func _move_mass(u: Dictionary) -> float:
-	var sk := (float(u.get("size", 0.5)) - 0.5) / 0.45
-	return 0.0 if bool(u.get("squadron", false)) else clampf(sk if sk <= 1.0 else 1.0 + (sk - 1.0) * 0.5, 0.0, MOVE_SK_MAX)
-
-
-func _flight_half(sv: ShipView, bank_degrees: float, scale := 1.0) -> Vector3:
-	# The fitted dimensions come from ShipView's HullTable-sized mesh box, at the drawn rest scale when one is given
-	# (issue 2471: a hull drawn smaller to keep out of a solid hex).
-	var half := sv.flight_half * scale
-	if half == Vector3.ZERO:
-		return half
-	var bank_sin := sin(deg_to_rad(bank_degrees))
-	var nod_sin := sin(deg_to_rad(ShipView.TRIM_LIMIT if not reduce_motion else 0.0))
-	# issue 3157: the idle sway's reach past the rest box (zero unless VS_IDLE_MOTION is on)
-	half += sv.idle_reach() * scale
-	# No wave heave or unmodelled drift. Reserve only the rotations the view can apply.
-	return half + Vector3((half.y + half.z * bank_sin) * nod_sin,
-		half.x * nod_sin + half.z * bank_sin, half.y * bank_sin)
-
-
-func _bank_limit(u: Dictionary) -> float:
-	if bool(u.get("squadron", false)) or reduce_motion:
-		return 0.0
-	var cls := str(u.get("cls", ""))
-	return 0.0 if cls in ALT_BAND.PLANE or cls == "Carrier" else (5.5 if cls == "Cruiser" else 12.0)
-
-
-func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
-	var boxes: Array = []
-	for id in views:
-		var other := views[id] as ShipView
-		if not is_instance_valid(other) or other == sv or other.dead or not other.visible or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
-			continue
-		# issue 2471: each hull where it is drawn at rest (its rest pose), not its rules root
-		boxes.append({"pos": other.rest_position() + Vector3.UP * other.elev, "yaw": other.rest_heading(),
-			"half": _flight_half(other, 0.0, other.rest_scale), "ram_target": id == ram_target})
-	return boxes
-
-
-# Issue 2471 (RULEBOOK 7.10a): the plane obstacles a hull's rest pose must clear: every other hull at its drawn rest pose
-# (soft) and every solid hex (hard: map holes and every BLOCKING terrain cell, read through the board's own blocker
-# inventory, world/blocker_visuals.gd solid_cells). Strike wings patrol above the ships and are left out.
-func _rest_obstacles(sv: ShipView) -> Array:
-	var boxes := _hull_obstacles(sv)
-	if is_instance_valid(board):
-		for cell: Vector2i in BLOCKERS.solid_cells(V, TBL.get("BLOCKING", {})):
-			boxes.append_array(REST_POSE.solid_hex_boxes(board.hex_world(cell.x, cell.y)))
-	return boxes
-
-
-# Issue 2471: the rest pose for a hull standing at pos with the rules facing yaw (its drawn twist and slide).
-func _solve_rest(u: Dictionary, sv: ShipView, pos: Vector3, yaw: float) -> Dictionary:
-	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty() or bool(u.get("squadron", false)):
-		return {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0}
-	# R497: a two-hex hull is centred half a hex ahead of its stern (its rules root); it twists or slides from there
-	var at := pos + Basis(Vector3.UP, yaw) * sv.foot_shift
-	return REST_POSE.solve(Vector3(at.x, 0.0, at.z), yaw, _flight_half(sv, 0.0), _rest_obstacles(sv))
-
-
-# Issue 2471: hulls share the room. Every idle hull near this one whose drawn hull sits too close solves its own rest pose
-# again (it eases there; its rules root and band stay), and takes the new pose when it leaves that hull more room on the
-# plane than its old one without reaching into a solid hex. A few passes let a crowd settle: a turn on every side clears
-# far more than one hull turning alone. Small crowds only, so it stays cheap.
-const SETTLE_PASSES := 4
-const HEX_REACH := 17.33   # one neighbour step
-
-
-func _nudge_neighbours(sv: ShipView) -> void:
-	if title_backdrop or sv.flight_half == Vector3.ZERO or not sv.squad_kind.is_empty():
-		return
-	for pass_i in SETTLE_PASSES:
-		var moved := false
-		for id in _rest_crowd(sv):
-			var other := views[id] as ShipView
-			var now := _rest_score(other)
-			if now[0] >= REST_POSE.MARGIN and now[1] >= 0.0:
-				continue
-			var r := _solve_rest(VU.get(id, {}), other, other.position, other.cur_yaw)
-			var after := [float(r.get("gap", INF)), float(r.get("solid_gap", INF))]
-			if after[1] >= 0.0 and (now[1] < 0.0 or after[0] > now[0] + 0.05):
-				other.set_rest(float(r["yaw"]), r["shift"], float(r.get("scale", 1.0)))   # the target pose; the view eases there
-				moved = true
-		if not moved:
-			return
-
-
-# The idle hulls within reach of sv's drawn hull, sv itself included.
-func _rest_crowd(sv: ShipView) -> Array:
-	var out: Array = []
-	var reach := 2.0 * Vector2(sv.flight_half.x, sv.flight_half.z).length() + 2.0 * REST_POSE.SLIDE_MAX + HEX_REACH
-	var center := sv.footprint_position()
-	for id in views:
-		var other := views[id] as ShipView
-		if not is_instance_valid(other) or other.dead or (other != sv and other.busy()) or not other.visible \
-				or not other.squad_kind.is_empty() or other.flight_half == Vector3.ZERO:
-			continue
-		if other.footprint_position().distance_to(center) <= reach:
-			out.append(id)
-	return out
-
-
-# A hull's worst plane gap at its current rest pose: [to other hulls, to solid hexes].
-func _rest_score(sv: ShipView) -> Array:
-	var half := _flight_half(sv, 0.0, sv.rest_scale)
-	var hulls: Array = []
-	var solids: Array = []
-	for box in _rest_obstacles(sv):
-		(solids if bool(box.get("solid", false)) else hulls).append(box)
-	return [REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), hulls),
-		REST_POSE.worst_gap(sv.rest_position(), half, sv.rest_heading(), solids)]
-
-
-func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
-	var y := ALT_BAND.height(u)
-	var rest := _solve_rest(u, sv, sv.position, sv.cur_yaw)
-	sv.set_rest(float(rest["yaw"]), rest["shift"], float(rest.get("scale", 1.0)))
-	if float(rest.get("gap", INF)) < REST_POSE.MARGIN or float(rest.get("solid_gap", INF)) < 0.0:
-		# not clear on its own: let the idle neighbours turn too, then take the room they leave
-		_nudge_neighbours(sv)
-		rest = _solve_rest(u, sv, sv.position, sv.cur_yaw)
-		sv.set_rest(float(rest["yaw"]), rest["shift"], float(rest.get("scale", 1.0)))
-	if not title_backdrop and y != ALT_BAND.WING and sv.flight_half != Vector3.ZERO:
-		var half := _flight_half(sv, 0.0, sv.rest_scale)
-		var obstacles := _flight_obstacles(sv, [], half) if is_instance_valid(board) else _hull_obstacles(sv)
-		var at := sv.position + sv.rest_offset()
-		y = ALT_BAND.resting_band(at, sv.rest_heading(), half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
-	sv.set_band(y)
-
-
-func _rock_box(q: int, r: int) -> Dictionary:
-	var p: Vector3 = board.hex_world(q, r)
-	var props = board.blocker_visuals
-	var rock = props.visuals.get(board.key(q, r)) if is_instance_valid(props) else null
-	if is_instance_valid(rock) and rock.is_inside_tree() and is_inside_tree():
-		var bounds := AABB()
-		var to_battle := global_transform.affine_inverse()
-		for child in rock.get_children():
-			if child is MeshInstance3D and child.mesh != null:
-				var extent: AABB = (to_battle * child.global_transform) * child.get_aabb()
-				bounds = extent if bounds.size == Vector3.ZERO else bounds.merge(extent)
-		if bounds.size != Vector3.ZERO:
-			return {"pos": bounds.get_center(), "yaw": 0.0, "half": bounds.size * 0.5}
-	if V.get("terrain", {}).get(board.key(q, r)) == "rock":
-		# The terrain renderer batches rotating rocks. Reserve its whole inner-hex footprint.
-		return {"pos": p + Vector3.UP * 2.5, "yaw": 0.0, "half": Vector3(8.7, 8.7, 8.7)}
-	return {"pos": p + Vector3.UP * 1.8, "yaw": 0.0, "half": Vector3(8.7, 6.3, 8.7)}
-
-
-func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := "") -> Array:
-	if half == Vector3.ZERO:
-		return []
-	var lo := sv.position
-	var hi := lo
-	for step in steps:
-		if step["kind"] == "move":
-			lo = lo.min(step["p"])
-			hi = hi.max(step["p"])
-	var radius := Vector2(half.x, half.z).length() + 1.0 + sv.foot_shift.length()   # R497: a two-hex hull is drawn up to half a hex ahead of its stern, all round a pivot
-	var boxes: Array = []
-	for box in _hull_obstacles(sv, ram_target):
-		var ext: Vector3 = box["half"]
-		if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
-			boxes.append(box)
-	for cell: Vector2i in _rock_cells().values():
-		if _near_flight_box(board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
-			boxes.append(_rock_box(cell.x, cell.y))
-	return boxes
-
-
-# The asteroid hexes on the board (rock terrain and asteroid holes; hulks, stations, the dead star and planets are not rock).
-func _rock_cells() -> Dictionary:
-	var rock_cells := {}
-	for hole in V.get("map", {}).get("holes", []):
-		if str(hole.get("kind", "")) in ["hulk", "station", "deadstar", "planet"]:
-			continue
-		for cell in hole.get("cells", []):
-			rock_cells[board.key(cell[0], cell[1])] = Vector2i(cell[0], cell[1])
-	var terrain: Dictionary = V.get("terrain", {})
-	for key in terrain:
-		if terrain[key] == "rock" and not rock_cells.has(key):
-			var qr: PackedStringArray = str(key).split(",")
-			rock_cells[key] = Vector2i(int(qr[0]), int(qr[1]))
-	return rock_cells
-
-
-# issue 3125: the hex centres of the asteroid hexes a move passes over (a ship may fly above or below a rock for +1
-# movement but never end on it), in path order. The glide plays evt_asteroid_scrape as the hull crosses each one.
-func _scrape_points(path: Array) -> Array:
-	var rocks := _rock_cells()
-	var out: Array = []
-	if rocks.is_empty():
-		return out
-	for st in path:
-		if _jt(st.get("rot")) or not st.has("q") or not st.has("r"):
-			continue
-		if rocks.has(board.key(int(st["q"]), int(st["r"]))):
-			out.append(board.hex_world(int(st["q"]), int(st["r"])))
-	return out
-
-
-static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float) -> bool:
-	return p.x >= lo.x - margin and p.x <= hi.x + margin and p.z >= lo.z - margin and p.z <= hi.z + margin
-
-
-# One adapter from the rules route to the rendered preview and the played glide.
-func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ram_target := "") -> Dictionary:
-	var sk := _move_mass(u)
-	var wing := bool(u.get("squadron", false))
-	var cls := str(u.get("cls", ""))
-	var capital := cls in ALT_BAND.PLANE
-	var corner := 0.28 if capital or cls == "Carrier" else (0.48 if cls == "Cruiser" else 0.65)
-	var steps := _glide_steps(sv, path, sk)
-	var bank_degrees := _bank_limit(u) if steps.any(func(step): return step.has("corner_angle")) else 0.0
-	var half := _flight_half(sv, bank_degrees)
-	var last: Dictionary = steps[-1] if not steps.is_empty() else {}
-	var jets_only := bool(last.get("thrusters", false))
-	var pace := lerpf(MOVE_HEX[0], MOVE_HEX[1], sk) * pow(float(MOVE_PER.get(str(u.get("fac", "")), 1.0)), 0.35)
-	pace *= MOVE_SQUAD if wing else 1.0
-	if movement != "brisk":
-		pace *= _escort_k(sk, MOVE_ESCORT_PACE)
-	var unit_s := pace * MOVE_CRUISE * (_slide_pace(sk) if jets_only else 1.0) * (0.72 if charge else 1.0) / 1000.0
-	var obstacles := [] if wing else _flight_obstacles(sv, steps, half, ram_target)
-	var end_band := sv.band_y if charge else ALT_BAND.height(u)
-	var end := sv.position
-	for step in steps:
-		if step["kind"] == "move":
-			end = step["p"]
-	var end_yaw := ShipView.yaw_of(path[-1]["f"])
-	# issue 2471: the drawn rest pose at the end hex, solved before the band so the band sees where the hull is drawn
-	var rest := {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0} if charge else _solve_rest(u, sv, end, end_yaw)
-	if not charge and not obstacles.is_empty():
-		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
-		var end_half := _flight_half(sv, 0.0, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
-		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), end_half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
-	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
-		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"], "rest_scale": float(rest.get("scale", 1.0)),
-		"mass": sk, "cap": MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
-		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
-		"obstacles": obstacles, "charge": charge, "wing": wing}}
-
-
-# One weighted glide step per ruled turn and hex. Runs longer than one hex
-# turn the nose into the course, except a deliberate slide or back-off.
-func _glide_steps(sv, path: Array, sk: float) -> Array:
-	var out: Array = []
-	var la: float = sv.cur_yaw
-	for st in path:
-		var a: float = la + angle_difference(la, ShipView.yaw_of(st["f"]))
-		if _jt(st.get("rot")):
-			out.append({"kind": "turn", "yaw": a, "w": _turn_w(la, a, sk)})
-		else:
-			var ov := float(st.get("over", 0)) if st.get("over") != null else 0.0
-			var p: Vector3 = board.hex_world(st["q"], st["r"])
-			p.y = _pass_height(sv, ov, int(st["q"]), int(st["r"])) if ov != 0.0 and sv.squad_kind.is_empty() else 0.0
-			var step := {"kind": "move", "p": p, "w": 1.0, "slide": _jt(st.get("slip")) or _jt(st.get("rev"))}
-			if ov < 0.0 and sv.squad_kind.is_empty():
-				step["cross"] = true
-			out.append(step)
-		la = a
-	var n_hex := 0
-	for g in out:
-		n_hex += 1 if g["kind"] == "move" else 0
-	if n_hex <= 1:
-		if n_hex == 1:
-			for g in out:
-				if g["kind"] == "move" and bool(g["slide"]):
-					out[-1]["thrusters"] = true
-		return out
-	return _nose_first(out, sv.position, float(sv.cur_yaw), la, sk)
-
-
-func _turn_w(a0: float, a1: float, sk: float) -> float:
-	return lerpf(MOVE_ROT[0], MOVE_ROT[1], sk) * _escort_k(sk, MOVE_ESCORT_TURN) * maxf(absf(angle_difference(a0, a1)) / (PI / 3.0), 0.5)
-
-
-# Preserve the rules' over/under intent at the pass knot, using fitted heights.
-func _pass_height(sv: ShipView, ov: float, q: int, r: int) -> float:
-	var own := sv.band_y + sv.hull_lift
-	var pad := _flight_half(sv, 0.0).y + ALT_BAND.CLEAR_MARGIN
-	if ov > 0.0:
-		var box := _rock_box(q, r)
-		return maxf(0.0, (box["pos"] as Vector3).y + (box["half"] as Vector3).y + pad - own)
-	var depth := 0.0
-	for uu in VU.values():
-		if bool(uu.get("dead", false)) or bool(uu.get("squadron", false)):
-			continue
-		if not (uu.get("foot", [uu]) as Array).any(func(h): return int(h.q) == q and int(h.r) == r):
-			continue
-		var other: ShipView = views.get(uu["id"])
-		if is_instance_valid(other) and other != sv and not other.dead and other.squad_kind.is_empty():
-			depth = minf(depth, other.visual_position().y - _flight_half(other, 0.0, other.rest_scale).y - pad - own)
-	return depth
-
-
-# Issue 521 tuning values (judged by eye on the issue 521 strips; movement_spec.md section 1):
-const LEG_TOL := 0.55        # hex centres within this share of a hex of a straight line fly as one leg (a zigzag of two
-                             # hex directions is one straight diagonal run, not a heading change every hex)
-const LEG_PULL := 0.85       # inside a leg the hull is drawn this share of the way onto the straight line, so it still
-                             # passes inside every hex of the ruled route (issue 1581: was 0.6; the hull came within
-                             # 0.3 hex of each centre and wove 0.2 hex about its line, a 23 degree skid off a held nose;
-                             # now 0.43 from a centre, 0.08 off the line, and the nose follows the rest)
-const ASTERN := 2.1          # radians: a run this far behind both the heading and the final facing is backed on retro jets
-const SLIDE_PACE := 1.45     # a move flown only on thrusters (a one-hex slide, a straight back-off) takes this many times
-                             # the burn's time per hex: visibly slower and gentler than the main engine (battleship up)
-const SLIDE_PACE_ESCORT := 1.6   # issue 1581: an escort's thruster moves, slower still (see _slide_pace)
-
-
-# A move of two hexes or more as the ship would fly it: the route's hex centres are split into straight legs; the nose
-# comes round onto each leg before the burn (a turn before the run, or at a corner), the main engine does the travelling,
-# and the ship turns to the rules' final facing while it brakes (play_glide's trailing turn). A one-hex leg that the
-# rules flew as a sidestep or back-off stays a slide on the heading of the leg before it (the dogleg drift); a run
-# straight astern of both the heading and the final facing is backed on retro jets.
-# Returns the glide steps; "thrusters" in the last step's dict says the whole move is flown on thrusters.
-func _nose_first(rsteps: Array, p0: Vector3, yaw0: float, yaw_end: float, sk: float) -> Array:
-	var pts: Array = [Vector3(p0.x, 0.0, p0.z)]
-	var slide: Array = []
-	var cross: Array = [false]
-	for g in rsteps:
-		if g["kind"] == "move":
-			pts.append(g["p"])
-			slide.append(bool(g.get("slide", false)))
-			cross.append(bool(g.get("cross", false)))
-	var flat: Array = []
-	for q in pts:
-		flat.append(Vector2((q as Vector3).x, (q as Vector3).z))
-	var hexd := 0.0
-	for i in flat.size() - 1:
-		hexd += ((flat[i + 1] as Vector2) - (flat[i] as Vector2)).length()
-	hexd = maxf(hexd / maxf(flat.size() - 1, 1), 1.0)
-	var keep := {0: true, flat.size() - 1: true}
-	_rdp(flat, 0, flat.size() - 1, LEG_TOL * hexd, keep)
-	var idx: Array = keep.keys()
-	idx.sort()
-	var out: Array = []
-	var h := yaw0
-	var engine := false
-	for li in idx.size() - 1:
-		var i0 := int(idx[li])
-		var i1 := int(idx[li + 1])
-		var d: Vector2 = (flat[i1] as Vector2) - (flat[i0] as Vector2)
-		var head := h
-		var powered := false
-		if d.length() > 1e-3 and not (i1 - i0 == 1 and bool(slide[i0])):
-			var tgt := atan2(-d.y, d.x)   # ShipView's yaw: the bow is (cos yaw, 0, -sin yaw)
-			if not (absf(angle_difference(h, tgt)) > ASTERN and absf(angle_difference(yaw_end, tgt)) > ASTERN):
-				head = h + angle_difference(h, tgt)
-				engine = true
-				powered = true
-		if absf(angle_difference(h, head)) > 0.02:
-			out.append({"kind": "turn", "yaw": head, "w": _turn_w(h, head, sk)})
-		h = head
-		var ln := d.normalized() if d.length() > 1e-3 else Vector2.ZERO
-		for i in range(i0 + 1, i1 + 1):
-			var q: Vector3 = pts[i]
-			if i < i1:
-				var rel: Vector2 = (flat[i] as Vector2) - (flat[i0] as Vector2)
-				var on: Vector2 = (flat[i0] as Vector2) + ln * rel.dot(ln)
-				var pulled: Vector2 = (flat[i] as Vector2).lerp(on, LEG_PULL)
-				q = Vector3(pulled.x, q.y, pulled.y)
-			var step := {"kind": "move", "p": q, "w": 1.0, "slide": not powered}
-			if cross[i]:
-				step["cross"] = true
-			if i == i1 and li + 2 < idx.size():
-				# A true leg junction, not the small weave left inside a diagonal leg.
-				var next_leg: Vector2 = (flat[idx[li + 2]] as Vector2) - (flat[i1] as Vector2)
-				step["corner_angle"] = absf(d.angle_to(next_leg))
-			out.append(step)
-	if absf(angle_difference(h, yaw_end)) > 0.02:
-		out.append({"kind": "turn", "yaw": h + angle_difference(h, yaw_end), "w": _turn_w(h, yaw_end, sk)})
-	if not out.is_empty():
-		out[-1]["thrusters"] = not engine
-		out[-1]["nose_first"] = true
-	return out
-
-
-# Ramer-Douglas-Peucker: keep the points that stand more than tol off the straight line between kept points
-func _rdp(flat: Array, i0: int, i1: int, tol: float, keep: Dictionary) -> void:
-	if i1 - i0 < 2:
-		return
-	var a: Vector2 = flat[i0]
-	var b: Vector2 = flat[i1]
-	var ab := b - a
-	var worst := -1.0
-	var wi := -1
-	for i in range(i0 + 1, i1):
-		var p: Vector2 = flat[i]
-		var dev := (p - a).length() if ab.length() < 1e-3 else absf(ab.cross(p - a)) / ab.length()
-		if dev > worst:
-			worst = dev
-			wi = i
-	if worst > tol:
-		keep[wi] = true
-		_rdp(flat, i0, wi, tol, keep)
-		_rdp(flat, wi, i1, tol, keep)
 
 
 # How long a G4 volley holds the battle, as `total` (the caller waits total * sp): the effect's own length scaled by the
@@ -5569,22 +5147,11 @@ func _wait_volley(start: float, target: float, elapsed := 0.0) -> bool:
 	return true
 
 
-# Issue 1211: the arrival time of each hit. The fx returns one time per shot, misses included; the k-th hit rides the
-# k-th shot that hit. A hit with no shot of its own (more hits than true shots) takes the last arrival, or 0.3 s.
+# Issue 1211: the arrival time of each hit (battle_volley_math.gd, issue 4242).
 static func hit_arrivals(shots: Array, impacts: Array, n_hits: int) -> Array:
-	var out: Array = []
-	for i in shots.size():
-		if bool(shots[i]) and out.size() < n_hits:
-			out.append(float(impacts[i]) if i < impacts.size() else 0.3)
-	while out.size() < n_hits:
-		out.append(float(out[-1]) if not out.is_empty() else 0.3)
-	return out
+	return VOLLEY.hit_arrivals(shots, impacts, n_hits)
 
 
-# Issue 1211: the hit that empties the shield. The rules drain one pool (R246) hit by hit, so once it is empty no later
-# hit is absorbed: the last hit with shield damage is the one that broke it (the last hit when none was absorbed).
-# Issue 1481 review: a generator lost mid-volley (section_down, then shield_down, then more hits) breaks the shield on
-# the hit that destroyed it, not on the last hit the shield absorbed. Otherwise the usual pick stands.
 # Issue 1481 review: the notes a mid-volley section loss sends between two hits (its callout over the target, its log line)
 # The volley a fire event at i carries: its hits, systems, fires, section losses and breaks on the target, and the notes a
 # section loss sends between two of its hits (issue 1481 review: so the later hits keep their own impacts). Returns the
@@ -5621,157 +5188,12 @@ static func volley_end(evs: Array, i: int) -> int:
 	return j
 
 
-# Issue 3775: the rules close every volley with its own summary floats (rules.gd landVolley: "−N shield", "Shields down",
-# "−N hull", "Miss" or "Near miss", "Critical"). The scene already drew each of them as the hits landed (_land_hit's
-# running totals, _shield_downs, the Miss in _play_fire), so they would show twice. This returns the indexes of that
-# volley's own summary floats: over its target, in the rules' colour and lane, after its fire event and before the next
-# foreground action or a later hit, at most one of each kind, and a number only when it is this volley's own total.
-# A float from another volley, or a real second hit of the same size, is never touched.
-const VOLLEY_ECHO := {
-	"shield": {"col": ["#62ccff"], "dy": -18.0},
-	"down": {"col": ["#9fe2ff"], "dy": -40.0},
-	"hull": {"col": ["#ffd27a", "#ffae42"], "dy": 0.0},
-	"miss": {"col": ["#9a9384"], "dy": 0.0},
-	"crit": {"col": ["#f0b35a"], "dy": 18.0},
-}
-# Issue 4128 (#003): standalone nova and Spread Pattern (e_spread) hits already float their numbers in _float_hit;
-# rules.gd also emits bare nova/spread floats (including "−0" when shields absorb splash), which duplicate them.
-const HIT_ECHO_EXTRA := {
-	"nova_shield": {"col": ["#7fd6c8"], "dy": -18.0},
-	"nova_hull": {"col": ["#ff7a6e"], "dy": 0.0},
-	"spread_hull": {"col": ["#ff9f3a"], "dy": -20.0},
-}
-
-
+# Issues 3775 and 4128: the rules' summary floats a volley or a lone hit already drew (battle_volley_math.gd, issue 4242).
 static func volley_echoes(evs: Array, i: int, j: int) -> Dictionary:
-	var tgt := str(evs[i].get("target"))
-	var sh := 0.0
-	var hull := 0.0
-	var short_hull := 0.0
-	var n := 0
-	var crit := false
-	var down := false
-	for k in range(i + 1, mini(j, evs.size())):
-		var g: Dictionary = evs[k]
-		if g["t"] == "hit" and str(g.get("target")) == tgt:
-			if g.get("shield_short", false):
-				short_hull += float(g.get("hull", 0.0))
-			else:
-				n += 1
-				sh += float(g.get("shield", 0.0))
-				hull += float(g.get("hull", 0.0))
-				crit = crit or bool(g.get("crit", false))
-		elif g["t"] == "shield_down" and str(g.get("unit")) == tgt:
-			down = true
-	var want := {}
-	if n == 0:
-		want["miss"] = []
-	if sh > 0.0:
-		want["shield"] = [sh]
-	if down:
-		want["down"] = []
-	if hull + short_hull > 0.0:
-		want["hull"] = [hull, hull + short_hull]   # the rules' total also counts an arc short's hull contact
-	if crit:
-		want["crit"] = []
-	var out := {}
-	var k := i + 1
-	while k < evs.size() and not want.is_empty():
-		var g: Dictionary = evs[k]
-		if g["t"] in DEATH_GROUP_BOUNDARIES:
-			break
-		if k >= j and g["t"] == "hit" and not g.get("shield_short", false) and str(g.get("target")) == tgt:
-			break   # a later hit on this ship carries its own numbers (a splash on a neighbour does not end the search:
-			        # Artoo at f0b7f954, Arcs Warm sends the neighbour's hit before the target's summary)
-		if g["t"] == "float" and str(g.get("unit")) == tgt:
-			var kind := _echo_kind(g)
-			if want.has(kind):
-				var totals: Array = want[kind]
-				var ok := totals.is_empty()
-				for v in totals:
-					ok = ok or absf(_echo_value(str(g.get("text", ""))) - float(v)) < 0.01
-				if ok:
-					out[k] = kind
-					want.erase(kind)
-		k += 1
-	return out
+	return VOLLEY.volley_echoes(evs, i, j)
 
-
-# Issue 3775 & Issue 4128 (#003): a hit played on its own (Arcs Warm splash, nova blast, Spread Pattern burst) draws its
-# numbers in _float_hit, and the rules float duplicate summary/boon numbers over that ship right after it. Returns every
-# echo float index for this hit before the next hit or foreground action. A quiet hit ("float": false) draws nothing.
 static func hit_echoes(evs: Array, i: int) -> Array[int]:
-	var out: Array[int] = []
-	var h: Dictionary = evs[i]
-	var sh := float(h.get("shield", 0.0))
-	var hull := float(h.get("hull", 0.0))
-	if not h.get("float", true) or h.get("target") == null or (sh <= 0.0 and hull <= 0.0):
-		return out
-	var tgt := str(h["target"])
-	var claimed := {}
-	for k in range(i + 1, evs.size()):
-		var g: Dictionary = evs[k]
-		if g["t"] == "hit" or g["t"] in DEATH_GROUP_BOUNDARIES:
-			break
-		if g["t"] != "float" or str(g.get("unit")) != tgt:
-			continue
-		var kind := _echo_kind(g)
-		if kind == "" or claimed.has(kind):
-			continue
-		var val := _echo_value(str(g.get("text", "")))
-		if kind == "hull" and hull > 0.0 and absf(val - hull) < 0.01:
-			claimed[kind] = true
-			out.append(k)
-		elif kind == "nova_shield" and sh > 0.0 and absf(val - sh) < 0.01:
-			claimed[kind] = true
-			out.append(k)
-		elif kind in ["nova_hull", "spread_hull"] and absf(val - hull) < 0.01:
-			claimed[kind] = true
-			out.append(k)
-	return out
-
-
-static func hit_echo(evs: Array, i: int) -> int:
-	var all := hit_echoes(evs, i)
-	return all[0] if not all.is_empty() else -1
-
-
-static func _echo_kind(g: Dictionary) -> String:
-	var text := str(g.get("text", ""))
-	var kind := ""
-	if text == "Miss" or text == "Near miss":
-		kind = "miss"
-	elif text == "Shields down":
-		kind = "down"
-	elif text == "Critical":
-		kind = "crit"
-	elif text.begins_with("−") and text.ends_with(" shield"):
-		kind = "shield"
-	elif text.begins_with("−") and text.ends_with(" hull"):
-		kind = "hull"
-	elif text.begins_with("Spread Pattern: "):
-		var tail := text.substr(16)
-		if tail.begins_with("−") or tail.begins_with("-"):
-			kind = "spread_hull"
-	elif (text.begins_with("−") or text.begins_with("-")) and not text.contains(" "):
-		var col_l := str(g.get("color", "")).to_lower()
-		if col_l in HIT_ECHO_EXTRA["nova_shield"]["col"]:
-			kind = "nova_shield"
-		elif col_l in HIT_ECHO_EXTRA["nova_hull"]["col"]:
-			kind = "nova_hull"
-	if kind == "":
-		return ""
-	var sig: Dictionary = VOLLEY_ECHO[kind] if VOLLEY_ECHO.has(kind) else HIT_ECHO_EXTRA[kind]
-	var dy = g.get("dy")
-	if not (str(g.get("color", "")).to_lower() in sig["col"]) or dy == null or absf(float(dy) - float(sig["dy"])) > 0.01:
-		return ""
-	return kind
-
-
-static func _echo_value(text: String) -> float:
-	var body := text.substr(text.find(": ") + 2) if text.contains(": ") else text
-	var num := body.trim_prefix("−").trim_prefix("-").get_slice(" ", 0)
-	return num.to_float() if num.is_valid_float() else -1.0
+	return VOLLEY.hit_echoes(evs, i)
 
 
 static func _volley_own(g: Dictionary, tgt: String) -> bool:
@@ -5782,24 +5204,12 @@ static func volley_note(g: Dictionary, target, by = null) -> bool:
 	return g["t"] == "log" or (g["t"] == "float" and (str(g.get("unit")) == str(target) or (by != null and str(g.get("unit")) == str(by))))
 
 
+# Issues 1211 and 1481: the hit that breaks the shield (battle_volley_math.gd, issue 4242).
 static func section_break_hit(grp: Array, k: int) -> int:
-	var seen := 0
-	for i in grp.size():
-		var g: Dictionary = grp[i]
-		if g["t"] == "hit":
-			seen += 1
-		elif g["t"] == "section_down" and str(g.get("section")) == "mid" and seen > 0 and i + 1 < grp.size() \
-				and grp[i + 1]["t"] == "shield_down" and str(grp[i + 1].get("unit")) == str(g.get("unit")):
-			return seen - 1   # only the break the generator loss itself sent (Artoo at 458f09e8: a prow or engine loss is not one)
-	return k
-
+	return VOLLEY.section_break_hit(grp, k)
 
 static func shield_break_hit(hits: Array) -> int:
-	var k := hits.size() - 1
-	for i in hits.size():
-		if float(hits[i]["shield"]) > 0:
-			k = i
-	return k
+	return VOLLEY.shield_break_hit(hits)
 
 
 # Issue 1211: run f after `at` seconds of the effect clock (the clock the impacts were planned on, which hit pause and
@@ -7296,31 +6706,22 @@ func _burn_summary() -> String:
 	return "%d-hex burn: %d of %d guns" % [hexes, int(atk["n"]), int(atk["of"])]
 
 
-# firing arcs as fans on the board under the selected ship (the game's arc fans): one per ready gun, its range and arc
+# firing arcs as fans on the board under the selected ship (the game's arc fans): one per ready gun, its range and arc.
+# Issue 4242: the fan geometry and the reach-cell outlines are built in battle_arc_fans.gd; the fan nodes, the per-battle
+# caches and the shared edge material stay here, on the battle.
 var fan_root: Node3D
 var fan_for := ""
 var fan_key := ""
 var fan_focus := -1                # issue 3999: the hovered weapon row whose fan shows alone (-1: none)
 var fan_shown: Array = []          # issue 3999: the fans drawn last ({i, dim}; the hovered one adds exact, span, range), for the checks
 var _hover_gun := -1               # issue 3999: the deck weapon row under the pointer (hud weapon_hover)
-const FAN_DIM_ALPHA := 0.16        # issue 3999: the other fans while one weapon row is hovered
 var _fan_edge_mat: StandardMaterial3D   # vertex colours vary by arc, and the material keeps the warm pipeline alive
-const ARC_SPAN := {"F": [-60.5, 60.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
-# Issue 3999 (hybrid, from Arm B): Swivel Arc Mounts (fx chaser, rules chaserArc / _wide_fixed_arc) widen a fixed mount:
-# fore to 90 each side, a flank toward the bow only (its aft edge stays). Only the hovered gun's exact sector uses it;
-# the all-guns overview keeps ARC_SPAN.
-const FOCUS_WIDE := {"F": [-90.5, 90.5], "S": [-0.5, 150.5], "P": [-150.5, 0.5]}
+const ARC_SPAN := ARCS.ARC_SPAN
 
 
-# Issue 3999: the bearings (fan frame: bow 0, starboard +) a hovered gun may fire on, as the rules test them: its arc
-# (inArc), all round for a turret arc, or the wide arc under Swivel Arc Mounts for a fixed (non-turret) mount. [] when the
-# arc is not one the rules know.
+# Issue 3999: the bearings a hovered gun may fire on (battle_arc_fans.gd focus_span).
 static func focus_span(arc: String, kind: String, chaser: bool) -> Array:
-	if arc == "T":
-		return [-180.0, 180.0]
-	if not ARC_SPAN.has(arc):
-		return []
-	return FOCUS_WIDE[arc] if chaser and kind != "turret" else ARC_SPAN[arc]
+	return ARCS.focus_span(arc, kind, chaser)
 
 
 # Whether this ship's fixed mounts take the Swivel Arc Mounts' wide arc (a read-only rules read).
@@ -7340,457 +6741,44 @@ func _make_warm_fan_edge() -> MeshInstance3D:
 
 
 func _fans(id: String, host: Node3D = null) -> void:
-	var ru = VU.get(id) if id != "" else null
-	var k := ""
-	# Issue 3999: the deck's hovered weapon row (_hover_gun) draws its own fan at full strength and dims the others (or
-	# hides them when the arcs toggle is off). It only counts when that gun is a ready, aimable gun. The hovered fan is the
-	# exact legal sector (hybrid, from Arm B): every hex the rules let that gun fire on, outlined along the hex edges from the
-	# ship or its ghost (focus_span, _focused_edge); the dimmed overview fans keep their shape.
-	var focus := -1
-	var span: Array = []
-	if ru != null:
-		k = "%s|%d|%d|%d|%s" % [id, int(ru["q"]), int(ru["r"]), int(ru["facing"]), str(host.get_instance_id()) + str(host.position) + str(host.rotation.y) if host != null else ""]
-		for w in ru["weapons"]:
-			k += "1" if w["ready"] else "0"
-			if int(w.get("i", -2)) == _hover_gun and w["ready"] and w["kind"] != "flak":
-				span = focus_span(str(w["arc"]), str(w["kind"]), _chaser(id))
-				if not span.is_empty():
-					focus = _hover_gun
-		k += "|h%d|%s|%s" % [focus, "a" if arcs_on else "", str(span)]
-	if k == fan_key:
-		return
-	fan_key = k
-	fan_shown = []
-	fan_focus = -1
-	if fan_root != null:
-		if is_instance_valid(fan_root):
-			fan_root.queue_free()
-		fan_root = null
-	if ru == null or not views.has(id):
-		return
-	fan_root = Node3D.new()
-	(host if host != null else views[id]).add_child(fan_root)
-	fan_root.position = Vector3(_foot_x(id), -0.35, 0.0)   # R497: arcs are measured from a two-hex ship's footprint centre
-	var done := {}
-	var order: Array = (ru["weapons"] as Array).duplicate()
-	if focus >= 0:
-		# the hovered gun first, so a gun sharing its arc and range never claims that fan dimmed
-		order.sort_custom(func(a, b) -> bool: return int(a.get("i", -1)) == focus and int(b.get("i", -1)) != focus)
-	fan_focus = focus
-	for w in order:
-		var arc := str(w["arc"])
-		var hovered := focus >= 0 and int(w.get("i", -1)) == focus
-		if not w["ready"] or w["kind"] == "flak" or (not ARC_SPAN.has(arc) and not hovered):
-			continue
-		var dim := focus >= 0 and not hovered
-		if dim and not arcs_on:
-			continue
-		if hovered:
-			# a gun sharing its overview arc and range never adds that fan dimmed under the exact one
-			done["%s%d" % [arc, int(float(w["range"]) * board.HW + 0.5)]] = true
-			fan_shown.append({"i": focus, "dim": false, "exact": true, "span": span, "range": int(w["range"])})
-			fan_root.add_child(_focused_edge(int(w["range"]), _foot_x(id) > 0.0, span))
-			continue
-		var rad: float = float(w["range"]) * board.HW + 0.5
-		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the sides stop at the last legal hex
-		var cells := _cell_rim(_foot_x(id), int(w["range"]))     # R497: the rim runs along the legal cells' outer edges
-		var dk := "%s%d" % [arc, int(rad)]
-		if done.has(dk):
-			continue
-		done[dk] = true
-		fan_shown.append({"i": int(w.get("i", -1)), "dim": dim})
-		var col: Color = {"lance": Color(1.0, 0.45, 0.3), "torp": Color(1.0, 0.75, 0.3), "gauss": Color(0.5, 1.0, 0.6)}.get(str(w["kind"]), Color(1.0, 0.62, 0.3))
-		# F1: the edge only. Even a 4.5% fill washed half the board tan: it blends in linear light over a near-black board,
-		# which the tonemapper lifts to about a quarter brightness. --arc-fill brings the fill back for comparisons.
-		if args.has("arc-fill"):
-			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, cells))
-		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, FAN_DIM_ALPHA if dim else 0.75, null, reach, cells))
+	ARCS._fans(self, id, host)
 
 
-# Issue 1446: the inspected enemy's gun arcs, one quiet bone outline per arc and range (line_style "arc_enemy", R362),
-# under the enemy ship, so you can see which of its sides you would be standing in. A gun counts when it will be ready in
-# the enemy's next turn (the rules clear "fired" and take one off reload and offline when that turn starts), which is
-# what you are planning against. Flak never shows (as your own).
+# Issue 1446: the inspected enemy's gun arcs (battle_arc_fans.gd _enemy_fans).
 var efan_root: Node3D
 var efan_key := ""
 
 
 func _enemy_fans(id: String) -> void:
-	var ru = VU.get(id) if id != "" else null
-	var k := ""
-	if ru != null and views.has(id):
-		k = "%s|%d|%d|%d|" % [id, int(ru["q"]), int(ru["r"]), int(ru["facing"])]
-		for w in ru["weapons"]:
-			k += "1" if _ready_next(w) else "0"
-	if k == efan_key:
-		return
-	efan_key = k
-	if efan_root != null:
-		if is_instance_valid(efan_root):
-			efan_root.queue_free()
-		efan_root = null
-	if k == "":
-		return
-	efan_root = Node3D.new()
-	efan_root.name = "EnemyArcs"
-	views[id].add_child(efan_root)
-	efan_root.position = Vector3(_foot_x(id), -0.36, 0.0)   # R497: from the footprint centre, as the rules measure arcs
-	var col: Color = Board.LS.ROLE["arc_enemy"]
-	var done := {}
-	# the fans stop at the board edge (a long gun's range ran out over open space in the PC pictures)
-	var xf := efan_root.global_transform
-	var keep := func(v: Vector3) -> bool:
-		var h: Vector2i = board.world_hex(xf * v)
-		return board.on_board(h.x, h.y)
-	for w in ru["weapons"]:
-		var arc := str(w["arc"])
-		if not _ready_next(w) or w["kind"] == "flak" or not ARC_SPAN.has(arc):
-			continue
-		var rad: float = float(w["range"]) * board.HW + 0.5
-		var dk := "%s%d" % [arc, int(rad)]
-		if done.has(dk):
-			continue
-		done[dk] = true
-		efan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.4, col.a, keep, _cell_reach(_foot_x(id), int(w["range"])), _cell_rim(_foot_x(id), int(w["range"]))))   # R497: rim along the legal cells' edges
-
-
+	ARCS._enemy_fans(self, id)
 
 
 static func _ready_next(w: Dictionary) -> bool:
-	return float(w["cd"] if w.get("cd") != null else 0) <= 1.0 and float(w["off"] if w.get("off") != null else 0) <= 1.0
+	return ARCS._ready_next(w)
 
 
-# R497 (Artoo and Codex sol on PR 2508): a two-hex ship's guns reach range hexes from the nearer of its stern and bow,
-# counted in hexes as the rules count them. Its fan's rim is the outer edge of those legal cells: along each bearing from
-# the footprint centre (the fan's frame, bow +X) the rim stands where the ray first leaves the cells. The cell edges are
-# traced once per range (Artoo on PR 2508: no marching in the overlay refresh); the hex grid looks the same from every
-# facing, so one outline in the fan's own frame serves every two-hex ship, and each bearing's answer is kept too.
-# One-hex ships (foot 0) keep the plain range circle: an empty Callable.
-const _CELL_DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, -1)]
+# R497 and issue 3999: the reach-cell outlines (battle_arc_fans.gd), kept per battle: by range for the overview fans, by
+# range, footprint and span for a hovered gun's exact sector.
 var _reach_edges := {}   # range -> PackedVector2Array of outline edges (end, end, inward normal), fan frame (x, z)
 var _reach_memo := {}    # range -> {Vector3(bearing, start x, start z): distance}
-
-
-func _cell_reach(foot: float, rng: int) -> Callable:
-	if foot <= 0.0:
-		return Callable()
-	if not _reach_edges.has(rng):
-		_reach_edges[rng] = _cell_outline(rng)
-		_reach_memo[rng] = {}
-	var edges: PackedVector2Array = _reach_edges[rng]
-	var memo: Dictionary = _reach_memo[rng]
-	# off: a start point off the centre (the fan sides run half a hex outside the arc line); the ray runs along t from it
-	return func(t: float, off: Vector3) -> float:
-		var k := Vector3(snappedf(t, 0.00001), off.x, off.z)
-		if memo.has(k):
-			return memo[k]
-		var d := _ray_exit(edges, Vector2(off.x, off.z), Vector2(cos(t), sin(t)))
-		memo[k] = d
-		return d
-
-
-# The outer edges of the cells within rng of a stern at (0,0) or a bow at (1,0), in the fan's frame. Each edge between a
-# legal cell and an illegal neighbour runs between the two corners it shares, a corner being the middle of three cells;
-# the third entry of each triple points from the edge into its legal cell.
-# Sol round 6: a corner is known by the three cells that meet there (sorted), never by its world position, and its point
-# is worked out once from the grid alone (no board offset), so the two edges that share it get the same key and point.
 var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
-
-
-# Issue 3999 (hybrid, from Arm B): the hovered gun's exact legal sector, outlined along hex edges. Its cells are every hex
-# within range (from the nearer footprint hex of a two-hex ship) whose centre bears inside span from the footprint centre,
-# the rules' own range and arc tests (hdist, inArc or chaserArc), joined through the ship's own hexes; the stroke runs all
-# round that outline (no wedge clip, so the sides are hex edges too). Traced once per range, footprint and span; each
-# hover only builds the mesh. wave2a_hud_check holds every cell centre against the rules.
-func _focused_edge(rng: int, two: bool, span: Array) -> MeshInstance3D:
-	var key := Vector4(rng, 1 if two else 0, float(span[0]), float(span[1]))
-	if not _reach_edges.has(key):
-		_reach_edges[key] = _cell_outline(rng, two, span, key)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_cell_rim_tris(st, _reach_edges[key], key, -180.0, 180.0, 0.55, Color(EMBER_3D, 0.75), null)
-	return _edge_mesh(st)
-
-
-# two: a two-hex footprint (stern at the grid origin, bow at (1,0), the frame's origin half way); else one hex at the
-# origin. span: the legal bearings in degrees ([] for every bearing, the overview's range outline). focus_key: the cache key
-# a focused outline is kept under (the overview keeps rng).
-func _cell_outline(rng: int, two := true, span := [], focus_key = null) -> PackedVector2Array:
-	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
-		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
-		return Vector2(p.x - board.HW * 0.5, p.y) if two else p
-	var inside := func(h: Vector2i) -> bool:
-		if h == Vector2i.ZERO or (two and h == Vector2i(1, 0)):
-			return true   # the ship's own hexes join the sector's sides through the footprint
-		if not (_cell_in(h, rng) if two else _hex_steps(h, Vector2i.ZERO) <= rng):
-			return false
-		if span.is_empty() or float(span[1]) - float(span[0]) >= 360.0:
-			return true   # all round: no bearing test (rad_to_deg(PI) can land a hair past 180 and drop the hexes dead astern)
-		var bearing := rad_to_deg((ref.call(h) as Vector2).angle())
-		return bearing >= float(span[0]) and bearing <= float(span[1])
-	var corner_at := {}
-	var keys: Array = []
-	var out := PackedVector2Array()
-	for q in range(-rng - 1, rng + 3):
-		for r in range(-rng - 1, rng + 2):
-			var h := Vector2i(q, r)
-			if not inside.call(h):
-				continue
-			for i in 6:
-				var n: Vector2i = h + _CELL_DIRS[i]
-				if inside.call(n):
-					continue
-				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
-					var trio: Array = [h, n, m]
-					trio.sort()
-					var k := "%s|%s|%s" % trio
-					if not corner_at.has(k):
-						corner_at[k] = (ref.call(trio[0]) + ref.call(trio[1]) + ref.call(trio[2])) / 3.0
-					out.append(corner_at[k])
-					keys.append(k)
-				out.append((ref.call(h) - ref.call(n)).normalized())
-	var key = rng if focus_key == null else focus_key
-	_reach_ckeys[key] = keys
-	_reach_links.erase(key)
-	return out
-
-
-# The outline a two-hex fan's rim is drawn along (empty for a one-hex ship, which keeps the range circle).
-func _cell_rim(foot: float, rng: int) -> PackedVector2Array:
-	if foot <= 0.0:
-		return PackedVector2Array()
-	_cell_reach(foot, rng)
-	return _reach_edges[rng]
-
-
-# The part of edge a-b inside the bearings lo to lo + span (radians, fan frame), or empty. Outline edges are short beside
-# the wedge, so an edge has at most one end outside it.
-static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array:
-	var fa := fposmod(atan2(a.y, a.x) - lo, TAU)
-	var fb := fposmod(atan2(b.y, b.x) - lo, TAU)
-	var ina := fa <= span
-	var inb := fb <= span
-	if ina and inb:
-		return [a, b]
-	if not ina and not inb:
-		return []
-	var f_out := fb if ina else fa
-	var phi := lo if f_out > (span + TAU) * 0.5 else lo + span
-	var dp := Vector2(cos(phi), sin(phi))
-	var ca := dp.cross(a)
-	var cb := dp.cross(b)
-	var cut := a + (b - a) * (ca / (ca - cb))
-	return [a, cut] if ina else [cut, b]
-
-
-# R497 (sol rounds 4 and 5 on PR 2508): a two-hex fan's rim runs along the legal cells' outer edges, a stepped hex rim
-# like the move-range outline, never a chord across a corner. The stroke sits inside the legal cells (from a hair in to w
-# in) as one connected strip: neighbouring edges meet at a shared mitred corner, so there is no gap at an outer corner and
-# no doubled patch at an inner one (the edge line blends additively). Each edge's piece is clipped to the arc's bearings;
-# a piece the board clip drops leaves its gap open, never bridged.
 var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge before it on the outline, [2k + 1] the one after
 
 
-func _cell_links(rng: Variant, cells: PackedVector2Array) -> PackedInt32Array:   # rng: a range, or a focused outline's key
-	if _reach_links.has(rng):
-		return _reach_links[rng]
-	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
-	var starts := {}
-	var ends := {}
-	var n := cells.size() / 3
-	for k in n:
-		starts[keys[2 * k]] = k
-		ends[keys[2 * k + 1]] = k
-	var links := PackedInt32Array()
-	links.resize(n * 2)
-	for k in n:
-		links[2 * k] = int(ends.get(keys[2 * k], k))
-		links[2 * k + 1] = int(starts.get(keys[2 * k + 1], k))
-	_reach_links[rng] = links
-	return links
+func _focused_edge(rng: int, two: bool, span: Array) -> MeshInstance3D:
+	return ARCS._focused_edge(self, rng, two, span)
 
 
-# The mitre at a corner between edges with inward normals n0 and n1: the step that puts a point depth d in from both.
-static func _mitre(n0: Vector2, n1: Vector2) -> Vector2:
-	return (n0 + n1) / (1.0 + n0.dot(n1))
-
-
-# Clip a convex polygon to the side of the line through the origin along d where d.cross(p) * side >= 0.
-static func _clip_half(poly: Array, d: Vector2, side: float) -> Array:
-	var out: Array = []
-	for i in poly.size():
-		var p: Vector2 = poly[i]
-		var q: Vector2 = poly[(i + 1) % poly.size()]
-		var sp := d.cross(p) * side
-		var sq := d.cross(q) * side
-		if sp >= 0.0:
-			out.append(p)
-		if (sp >= 0.0) != (sq >= 0.0):
-			out.append(p + (q - p) * (sp / (sp - sq)))
-	return out
-
-
-func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: Variant, a0: float, a1: float, w: float, c: Color, keep) -> void:
-	var full := a1 - a0 >= 300.0
-	var dlo := Vector2(cos(deg_to_rad(a0)), sin(deg_to_rad(a0)))
-	var dhi := Vector2(cos(deg_to_rad(a1)), sin(deg_to_rad(a1)))
-	var links := _cell_links(rng, cells)
-	for k in cells.size() / 3:
-		var pa: Vector2 = cells[3 * k]
-		var pb: Vector2 = cells[3 * k + 1]
-		var nrm: Vector2 = cells[3 * k + 2]
-		var ma := _mitre(cells[3 * links[2 * k] + 2], nrm)
-		var mb := _mitre(nrm, cells[3 * links[2 * k + 1] + 2])
-		# issue 1446: drop a stretch whose stroke lies off the board, judged at the stroke itself (inset into its legal cell),
-		# never at the shared edge, which can round onto the off-board neighbour (Artoo on PR 2508)
-		var mid := (pa + pb) * 0.5 + nrm * (w * 0.5 + 0.05)
-		if keep != null and not bool(keep.call(Vector3(mid.x, 0.0, mid.y))):
-			continue
-		var poly: Array = [pa + ma * 0.05, pb + mb * 0.05, pb + mb * (w + 0.05), pa + ma * (w + 0.05)]
-		if not full:   # the arc spans under 180 degrees: between its two bearing lines
-			poly = _clip_half(_clip_half(poly, dlo, 1.0), dhi, -1.0)
-		for j in range(1, poly.size() - 1):
-			for v in [poly[0], poly[j], poly[j + 1]]:
-				st.set_color(c)
-				st.add_vertex(Vector3((v as Vector2).x, 0.0, (v as Vector2).y))
-
-
-static func _cell_in(h: Vector2i, rng: int) -> bool:
-	return mini(_hex_steps(h, Vector2i.ZERO), _hex_steps(h, Vector2i(1, 0))) <= rng
-
-
-# Where a ray from o along d first crosses the outline, pulled in a hair so the point stays on the legal cell.
-static func _ray_exit(edges: PackedVector2Array, o: Vector2, d: Vector2) -> float:
-	var best := INF
-	for i in range(0, edges.size(), 3):
-		var e := edges[i + 1] - edges[i]
-		var den := d.cross(e)
-		if absf(den) < 0.000001:
-			continue
-		var w := edges[i] - o
-		var t := w.cross(e) / den
-		var u := w.cross(d) / den
-		if t > 0.0001 and u >= 0.0 and u <= 1.0:
-			best = minf(best, t)
-	return 0.0 if best == INF else maxf(best - 0.05, 0.0)
+func _cell_links(rng: Variant, cells: PackedVector2Array) -> PackedInt32Array:
+	return ARCS._cell_links(self, rng, cells)
 
 
 static func _hex_steps(a: Vector2i, b: Vector2i) -> int:
-	var dq := a.x - b.x
-	var dr := a.y - b.y
-	return (absi(dq) + absi(dr) + absi(dq + dr)) / 2
+	return ARCS._hex_steps(a, b)
 
 
-static func _rim(t: float, rad: float, reach: Callable) -> float:
-	return reach.call(t, Vector3.ZERO) if reach.is_valid() else rad
-
-
-func _fan_mesh(a0: float, a1: float, rad: float, col: Color, cells := PackedVector2Array()) -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 0 if not cells.is_empty() else 28   # R497: a two-hex fill fans out to its clipped cell edges instead (below)
-	if a1 - a0 < 300.0:   # the same range line as _fan_edge: half a hex past the arc's line at full range (issue 1589)
-		var da := rad_to_deg(asin(clampf(board.HW * 0.5 / rad, 0.0, 1.0)))
-		a0 -= da
-		a1 += da
-	for i in n:
-		var t0 := deg_to_rad(lerpf(a0, a1, float(i) / n))
-		var t1 := deg_to_rad(lerpf(a0, a1, float(i + 1) / n))
-		# ship frame: bow +X, starboard +Z (relAng > 0 is starboard)
-		var p0 := Vector3(cos(t0), 0, sin(t0)) * rad
-		var p1 := Vector3(cos(t1), 0, sin(t1)) * rad
-		# F1: a faint fill (the old 0.16 washed half the board tan over the move hexes); the bright edge carries the shape
-		st.set_color(Color(col.r, col.g, col.b, 0.0))
-		st.add_vertex(Vector3.ZERO)
-		st.set_color(Color(col.r, col.g, col.b, 0.045))
-		st.add_vertex(p0)
-		st.add_vertex(p1)
-	var full := a1 - a0 >= 300.0
-	for i in range(0, cells.size(), 3):
-		var seg := [cells[i], cells[i + 1]] if full else _clip_wedge(cells[i], cells[i + 1], deg_to_rad(a0), deg_to_rad(a1 - a0))
-		if seg.is_empty():
-			continue
-		st.set_color(Color(col.r, col.g, col.b, 0.0))
-		st.add_vertex(Vector3.ZERO)
-		st.set_color(Color(col.r, col.g, col.b, 0.045))
-		for e in seg:
-			st.add_vertex(Vector3((e as Vector2).x, 0.0, (e as Vector2).y))
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.no_depth_test = false
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mi
-
-
-# F1: the outline of a firing fan: a bright line along its range and its two sides, so arc and range read at a glance
 func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha := 0.75, keep = null, reach := Callable(), cells := PackedVector2Array()) -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 0 if not cells.is_empty() else 28   # R497: a two-hex rim follows its cell edges instead (below)
-	var c := Color(col.r, col.g, col.b, alpha)
-	var sides := [a0, a1]
-	if a1 - a0 < 300.0:   # the range line meets the sides half a hex outside the arc's line (below)
-		var da := rad_to_deg(asin(clampf(board.HW * 0.5 / rad, 0.0, 1.0)))
-		a0 -= da
-		a1 += da
-	for i in n:
-		var t0 := deg_to_rad(lerpf(a0, a1, float(i) / n))
-		var t1 := deg_to_rad(lerpf(a0, a1, float(i + 1) / n))
-		var r0 := _rim(t0, rad, reach)
-		var r1 := _rim(t1, rad, reach)
-		var o0 := Vector3(cos(t0), 0, sin(t0))
-		var o1 := Vector3(cos(t1), 0, sin(t1))
-		if keep != null and not bool(keep.call((o0 * r0 + o1 * r1) * 0.5)):
-			continue   # issue 1446: this stretch of the rim lies off the board
-		for v in [o0 * r0, o1 * r1, o1 * (r1 - w), o0 * r0, o1 * (r1 - w), o0 * (r0 - w)]:
-			st.set_color(c)
-			st.add_vertex(v)
-	if not cells.is_empty():
-		_cell_rim_tris(st, cells, int(round((rad - 0.5) / board.HW)), a0, a1, w, c, keep)
-	if sides[1] - sides[0] < 300.0:
-		for a in sides:
-			var d := Vector3(cos(deg_to_rad(a)), 0, sin(deg_to_rad(a)))
-			var sd := Vector3(-d.z, 0, d.x) * (w * 0.5)
-			# issue 1589 (Ryan, Nov 22): a ship whose hex sits on the arc's line is in the arc (rules inArc), so each side
-			# runs half a hex outside that line, along the far edge of the hexes on it, never through their middles
-			var out: Vector3 = Vector3(d.z, 0, -d.x) * (board.HW * 0.5) * (1.0 if a == sides[0] else -1.0)
-			var near: Vector3 = d * 6.0 + out
-			var side_r := _rim(deg_to_rad(a), rad, reach)
-			var reach_r := sqrt(maxf(side_r * side_r - board.HW * board.HW * 0.25, 1.0))
-			if reach.is_valid():   # R497: the side stops at the last legal hex along its own line, not at the rim bearing
-				reach_r = maxf(minf(float(reach.call(deg_to_rad(a), out + sd)), float(reach.call(deg_to_rad(a), out - sd))), 6.0)
-			if keep != null:   # issue 1446: stop the side where it leaves the board
-				var full := reach_r
-				reach_r = 6.0
-				while reach_r + 1.0 <= full and bool(keep.call(d * (reach_r + 1.0) + out)):
-					reach_r += 1.0
-			var far: Vector3 = d * reach_r + out
-			for v in [[near - sd, 0.0], [far - sd, 0.5], [far + sd, 0.5], [near - sd, 0.0], [far + sd, 0.5], [near + sd, 0.0]]:
-				st.set_color(Color(col.r, col.g, col.b, v[1] * alpha / 0.75))
-				st.add_vertex(v[0])
-	return _edge_mesh(st)
-
-
-# A fan edge's mesh with the shared additive, unshaded arc material (one material for every fan edge).
-func _edge_mesh(st: SurfaceTool) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	if _fan_edge_mat == null:
-		_fan_edge_mat = StandardMaterial3D.new()
-		_fan_edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_fan_edge_mat.vertex_color_use_as_albedo = true
-		_fan_edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_fan_edge_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_fan_edge_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = _fan_edge_mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mi
+	return ARCS._fan_edge(self, a0, a1, rad, col, w, alpha, keep, reach, cells)
 
 
 var _sync_line: MeshInstance3D
@@ -8060,7 +7048,7 @@ func _preview_flight(u: Dictionary, path: Array, charge: bool, ram_target := "")
 	if segments:
 		var mass := clampf((float(u.get("size", 0.5)) - 0.3) / 0.6, 0.0, 1.0)
 		var flip: bool = args.has("flip-burn") and str(u.get("cls", "")) in FLIP_CLASSES
-		data = {"steps": _move_segments(sv, path, mass, flip), "mass": mass}
+		data = {"steps": FLIGHT._move_segments(self, sv, path, mass, flip), "mass": mass}
 	else:
 		data = _glide_plan_data(sv, u, path, charge, ram_target)
 	# The solver inputs include the actual nearby hull and rock boxes, not just a rules version.

@@ -340,3 +340,31 @@ console.log(
   assert(sig.changedTokens.has('fx_hn_literal'), 'expected token inside escaped-quote literal');
 }
 console.log('PASS direct-test priority, strict budget/max-checks, unregistered *_check.gd, escaped literals, and CLI options');
+
+// 6. Issue 4242: a leaf-only edit to a module split out of battle.gd selects its neighbour checks. battle.gd (the only
+// script that preloads them) is a hub, so the anchors are the only route; before them each edit selected 0 checks.
+{
+  const LEAVES = {
+    'godot/scenes/battle/battle_flight.gd': ['movement_flight_check', 'movement_stage2_check', 'nose_first_check',
+      'movement_playback_check', 'turn_curve_3066_check'],
+    'godot/scenes/battle/battle_arc_fans.gd': ['fan_range_test', 'battle_reads_1446_check', 'wave2a_hud_check'],
+    'godot/scenes/battle/battle_volley_math.gd': ['volley_float_echo_3775_check', 'battle_feedback_1481_check',
+      'hit_timing_check', 'shield_overlap_check', 'miss_on_hit_3111_check', 'fire_ux_4073_check'],
+  };
+  for (const [file, want] of Object.entries(LEAVES)) {
+    assert(fs.existsSync(path.join(ROOT, file)), `${file} must exist`);
+    // the anchor loop skips an unknown name silently, so every one must be a registered check
+    for (const name of want) assert(sharedIndex.checkByName.has(name), `${name} must be a registered check`);
+    const res = selectLocalChecks({ files: [file], index: sharedIndex });
+    const names = new Set(res.selected.map(x => x.name));
+    for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
+    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:battle_'))),
+      `${file} alone selects only its anchored checks`);
+    // the same through the CLI's --files path
+    const lines = [];
+    main(['--files', file, '--json'], ROOT, line => lines.push(line));
+    const cli = new Set(JSON.parse(lines.join('\n')).selected.map(x => x.name));
+    for (const name of want) assert(cli.has(name), `--files ${file} must select ${name}`);
+  }
+}
+console.log('PASS issue 4242: leaf-only edits to battle_flight, battle_arc_fans and battle_volley_math select their neighbour checks');
