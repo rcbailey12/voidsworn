@@ -18,11 +18,17 @@ const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
 
 // Types that are, or own, a GPU resource.
-const GPU_TYPE = /^(Texture\w*|ImageTexture\w*|NoiseTexture\w*|\w*Mesh|MultiMesh|\w*Material\w*|Shader|Font\w*|Sky|Environment)$/;
+const GPU_TYPE_SRC = 'Texture\\w*|ImageTexture\\w*|NoiseTexture\\w*|\\w*Mesh|MultiMesh|MeshInstance3D|\\w*Material\\w*|Shader|Font\\w*|Sky|Environment|StyleBox\\w*|PackedScene|\\w*Viewport|RID';
+const GPU_TYPE = new RegExp('^(?:' + GPU_TYPE_SRC + ')$');
+const GPU_CTOR_RE = new RegExp('\\b(?:' + GPU_TYPE_SRC + ')\\s*\\.\\s*(?:new|create_from_image|create_from_images|create)\\s*\\(');
+const GPU_CAST_RE = new RegExp('\\bas\\s+(?:' + GPU_TYPE_SRC + ')\\b');
+const GPU_ASSET_LOAD_RE = /\b(?:preload|load|ResourceLoader\.load)\s*\(\s*["'][^"']*\.(?:png|webp|exr|tres|res|tscn|scn|glb|gltf|gdshader|ttf|otf|woff2)["']/i;
+const GPU_LOAD_HINT_RE = new RegExp('\\bResourceLoader\\.load\\s*\\([^)]*,\\s*["\'](?:' + GPU_TYPE_SRC + ')["\']');
+const GPU_RID_CALL_RE = /\b(?:RenderingServer\.\w+_create|get_rid)\s*\(/;
 // A script "touches GPU types" when its code names one of these (or loads a resource).
-const GPU_TOKEN = /\b(Texture\w*|ImageTexture|NoiseTexture\w*|\w+Mesh\b|MultiMesh|\w*Material\w*|Shader\b|ShaderMaterial|Font\w*|FontVariation|SurfaceTool|load)\s*[.(\]:)=,]|\bMesh\b/;
+const GPU_TOKEN = /\b(Texture\w*|ImageTexture|NoiseTexture\w*|\w+Mesh\b|MultiMesh|MeshInstance3D|\w*Material\w*|Shader\b|ShaderMaterial|Font\w*|FontVariation|StyleBox\w*|PackedScene|\w*Viewport|Environment|SurfaceTool|load)\s*[.(\]:)=,]|\b(?:Mesh|RID)\b/;
 // Plain declared types that can never hold a resource.
-const PLAIN_TYPE = /^(int|float|bool|String|StringName|NodePath|Color|Vector\w+|Rect2\w*|Transform\w*|Basis|Quaternion|AABB|Plane|Packed\w+Array|Mutex|Semaphore|RID|Callable|Signal|Image)$/;
+const PLAIN_TYPE = /^(int|float|bool|String|StringName|NodePath|Color|Vector\w+|Rect2\w*|Transform\w*|Basis|Quaternion|AABB|Plane|Packed\w+Array|Mutex|Semaphore|Callable|Signal|Image)$/;
 
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -48,17 +54,289 @@ const stripComment = l => {
   return l;
 };
 
-// The body of `static func clear_static()`: the indented lines after its header.
-function clearBody(lines) {
-  const i = lines.findIndex(l => /^static func clear_static\(\)/.test(l));
-  if (i < 0) return null;
-  const body = [];
-  for (let j = i + 1; j < lines.length; j++) {
-    if (lines[j].trim() === '' || /^\s/.test(lines[j])) body.push(lines[j]);
-    else break;
+const stripStrings = l => {
+  let out = '', q = null;
+  for (let i = 0; i < l.length; i++) {
+    const c = l[i];
+    if (q) {
+      if (c === '\\') i++;
+      else if (c === q) { q = null; out += '""'; }
+    } else if (c === '"' || c === "'") {
+      q = c;
+    } else {
+      out += c;
+    }
   }
-  return body.map(stripComment).join('\n');
+  return out;
+};
+
+// Map top-level static function names to their comment-stripped indented body lines.
+function parseStaticFuncs(lines) {
+  const funcs = new Map();
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^static func (\w+)\s*\(/.exec(lines[i]);
+    if (!m) continue;
+    const body = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].trim() === '' || /^\s/.test(lines[j])) body.push(stripComment(lines[j]));
+      else break;
+    }
+    funcs.set(m[1], body);
+  }
+  return funcs;
 }
+
+// Collect lines from clear_static() and any same-script static helpers it calls (BFS, bounded depth).
+function collectClearLines(lines) {
+  const funcs = parseStaticFuncs(lines);
+  if (!funcs.has('clear_static')) return null;
+  const out = [];
+  const visited = new Set(['clear_static']);
+  const queue = [['clear_static', 0]];
+  while (queue.length) {
+    const [fnName, depth] = queue.shift();
+    const body = funcs.get(fnName);
+    for (const l of body) {
+      out.push(l);
+      if (depth >= 3) continue;
+      const clean = stripStrings(l);
+      for (const m of clean.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
+        if (funcs.has(m[1]) && !visited.has(m[1])) {
+          visited.add(m[1]);
+          queue.push([m[1], depth + 1]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function varClearedIn(name, clearLines) {
+  const methodClear = new RegExp('\\b' + name + '\\s*\\.\\s*(?:clear|erase|free|queue_free|clear_static)\\s*\\(');
+  const resetAssign = new RegExp('(?:^|:\\s*)' + name + '\\s*=(?!=)\\s*(?:null\\b|\\{\\}|\\[\\]|Array\\(\\)|Dictionary\\(\\)|Callable\\(\\)|""|\'\'|Vector\\d+\\.ZERO\\b|false\\b|0\\b)');
+  return clearLines.some(raw => {
+    const line = stripStrings(raw).trim();
+    if (!line) return false;
+    return methodClear.test(line) || resetAssign.test(line);
+  });
+}
+
+function clearBodyDoesWork(clearLines) {
+  return clearLines.some(raw => {
+    const line = stripStrings(raw).trim();
+    if (!line || line === 'pass') return false;
+    return /\.\s*(?:clear|erase|free|queue_free|clear_static|disconnect)\s*\(/.test(line) ||
+      /(?:^|:\s*)\w+\s*=(?!=)\s*(?:null\b|\{\}|\[\]|Array\(\)|Dictionary\(\)|Callable\(\)|""|''|Vector\d+\.ZERO\b|false\b|0\b)/.test(line);
+  });
+}
+
+function rhsStoresGpu(rhs, localGpuVars) {
+  const trimmed = rhs.trim();
+  if (!trimmed) return false;
+  const noStr = stripStrings(trimmed);
+  if (/^\s*weakref\s*\(/.test(noStr)) return false;
+  if (GPU_CTOR_RE.test(noStr) || GPU_CAST_RE.test(noStr) || GPU_RID_CALL_RE.test(noStr)) return true;
+  if (GPU_ASSET_LOAD_RE.test(trimmed) || GPU_LOAD_HINT_RE.test(trimmed)) return true;
+  if (localGpuVars && localGpuVars.size) {
+    // Strip function call arguments (such as weakref(tex) or measure_grain(tex)) so only direct
+    // value storage (bare identifier, array/dict literal entry, or ternary branch) counts.
+    let direct = noStr;
+    for (let pass = 0; pass < 6; pass++) {
+      const next = direct.replace(/\b\w+\s*\([^()]*\)/g, '');
+      if (next === direct) break;
+      direct = next;
+    }
+    for (const v of localGpuVars) {
+      // Match direct value storage (not property/method reads like tex.get_size() or tex.resource_path).
+      if (new RegExp('(?:^|[^.\\w])' + v + '\\b(?!\\s*\\.)').test(direct)) return true;
+    }
+  }
+  return false;
+}
+
+// Find any RHS assignment/append to a "# not GPU:" static var that stores a GPU-owned resource.
+function findNotGpuGpuWrite(lines, declLineIdx, name, init) {
+  if (rhsStoresGpu(init, null)) return { line: declLineIdx + 1, code: init };
+  const assignRe = new RegExp('(?:^|[^.\\w])' + name + '(?:\\[[^\\]]*\\])?\\s*=(?!=)\\s*(.+)$');
+  const appendRe = new RegExp('(?:^|[^.\\w])' + name + '\\s*\\.\\s*(?:append|push_back|push_front|set)\\s*\\((.+)\\)\\s*$');
+  const insertRe = new RegExp('(?:^|[^.\\w])' + name + '\\s*\\.\\s*insert\\s*\\([^,]+,\\s*(.+)\\)\\s*$');
+  const localGpuVars = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const raw = stripComment(lines[i]);
+    if (/^(?:static\s+)?func\s+\w+\s*\(/.test(raw)) {
+      localGpuVars.clear();
+      // Track typed GPU parameters in this function.
+      const paren = /\(([^)]*)\)/.exec(raw);
+      if (paren) {
+        for (const param of paren[1].split(',')) {
+          const pm = /^\s*(\w+)\s*:\s*([\w]+)/.exec(param);
+          if (pm && GPU_TYPE.test(pm[2])) localGpuVars.add(pm[1]);
+        }
+      }
+      continue;
+    }
+    if (i === declLineIdx) continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const varDecl = /^var\s+(\w+)\s*(?::\s*([\w]+(?:\[[\w\s,]*\])?))?\s*(?::?=\s*(.*))?$/.exec(trimmed);
+    if (varDecl) {
+      const [, vName, vType, vInit] = varDecl;
+      const vBase = vType ? vType.replace(/\[.*$/, '') : '';
+      const vInner = vType && vType.includes('[') ? vType.slice(vType.indexOf('[') + 1, -1).split(',').map(t => t.trim()) : [];
+      if ((vType && (GPU_TYPE.test(vBase) || vInner.some(t => GPU_TYPE.test(t)))) || (vInit && rhsStoresGpu(vInit, localGpuVars))) {
+        localGpuVars.add(vName);
+      }
+      continue;
+    }
+    const am = assignRe.exec(trimmed) || appendRe.exec(trimmed) || insertRe.exec(trimmed);
+    if (am && rhsStoresGpu(am[1], localGpuVars)) {
+      return { line: i + 1, code: trimmed };
+    }
+  }
+  return null;
+}
+
+function checkScriptSource(rel, resPath, src, listed) {
+  const scriptFails = [];
+  let scriptHolders = 0, scriptTagged = 0;
+  const lines = src.split(/\r?\n/);
+  const code = lines.map(stripComment).join('\n');
+  const touchesGpu = GPU_TOKEN.test(code);
+  const clearLines = collectClearLines(lines);
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    // any indentation (inner classes), typed collections like Dictionary[String, Texture2D], a trailing setter colon
+    const m = /^\s*static var (\w+)\s*(?::\s*([\w]+(?:\[[\w\s,]*\])?))?\s*(?::?=\s*(.*?))?\s*:?$/.exec(stripComment(line).trimEnd());
+    if (!m) continue;
+    const [, name, type, initRaw] = m;
+    const init = (initRaw || '').trim();
+    const baseType = type ? type.replace(/\[.*$/, '') : '';
+    const inner = type && type.includes('[') ? type.slice(type.indexOf('[') + 1, -1).split(',').map(t => t.trim()) : [];
+    const typedGpu = Boolean(type && (GPU_TYPE.test(baseType) || inner.some(t => GPU_TYPE.test(t))));
+    let gpu = false;
+    if (typedGpu) gpu = true;
+    // a static built or loaded where it is declared holds whatever it made (ShaderMaterial.new(), preload, load)
+    else if (/\.new\(|\bpreload\(|\bload\(/.test(init) && !(type && PLAIN_TYPE.test(baseType)) && !PLAIN_TYPE.test((/^(\w+)\.new\(/.exec(init) || [])[1] || '')) gpu = true;
+    else if (type && PLAIN_TYPE.test(baseType)) gpu = false;
+    else {
+      // untyped, Variant, Dictionary, Array or another object type: a holder when it starts empty and its script
+      // touches GPU types (a filled literal is constant data)
+      const empty = init === '' || /^(\{|\[\]?|null|Array\(\)|Dictionary\(\))$/.test(init) || init === '{}';
+      gpu = empty && touchesGpu;
+    }
+    const where = rel + ':' + (n + 1) + ' ' + name;
+    if (/#\s*not GPU:\s*\S/.test(line)) {
+      if (typedGpu) {
+        scriptFails.push(where + ' is typed as a GPU resource but tagged "not GPU"');
+      } else {
+        const badWrite = findNotGpuGpuWrite(lines, n, name, init);
+        if (badWrite) {
+          scriptFails.push(where + ' stores a GPU resource at line ' + badWrite.line + ' but is tagged "not GPU": ' + badWrite.code);
+        }
+      }
+      if (gpu) scriptTagged++;
+      continue;
+    }
+    if (!gpu) continue;
+    scriptHolders++;
+    if (clearLines === null) { scriptFails.push(where + ': its script has no static func clear_static()'); continue; }
+    if (!varClearedIn(name, clearLines)) {
+      scriptFails.push(where + ': not cleared or reset in its script\'s clear_static()');
+    }
+    if (!listed.has(resPath)) {
+      scriptFails.push(where + ': ' + resPath + ' is not on the list in godot/render/static_caches.gd');
+    }
+  }
+  return { fails: scriptFails, holders: scriptHolders, tagged: scriptTagged };
+}
+
+function runSelfTest() {
+  const selfFails = [];
+  const listed = new Set(['res://test_fixture.gd']);
+  const expectFail = (label, src, pattern) => {
+    const { fails: got } = checkScriptSource('test_fixture.gd', 'res://test_fixture.gd', src, listed);
+    const matched = pattern ? got.some(msg => pattern.test(msg)) : got.length > 0;
+    if (!matched) selfFails.push('self-test "' + label + '" did not fail as expected (got: ' + JSON.stringify(got) + ')');
+  };
+  const expectPass = (label, src) => {
+    const { fails: got } = checkScriptSource('test_fixture.gd', 'res://test_fixture.gd', src, listed);
+    if (got.length) selfFails.push('self-test "' + label + '" unexpectedly failed: ' + got.join('; '));
+  };
+
+  // Negative fixtures: # not GPU: hiding GPU types or RHS GPU assignments (Refs #4225).
+  expectFail('not GPU on typed Texture2D', 'static var _t: Texture2D = null # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed Dictionary of Texture2D', 'static var _d: Dictionary[String, Texture2D] = {} # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed StyleBoxFlat', 'static var _b: StyleBoxFlat = null # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed RID', 'static var _r: RID # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed PackedScene', 'static var _s: PackedScene = null # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed SubViewport', 'static var _v: SubViewport = null # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on typed MeshInstance3D', 'static var _m: MeshInstance3D = null # not GPU: lie\n', /typed as a GPU resource/);
+  expectFail('not GPU on ShaderMaterial.new() initializer', 'static var _m := ShaderMaterial.new() # not GPU: lie\n', /stores a GPU resource/);
+  expectFail('not GPU with ImageTexture.create_from_image RHS (target_card class)',
+    'static var _trait_cache := {} # not GPU: trait icons\nfunc load_icon(k, img):\n\t_trait_cache[k] = ImageTexture.create_from_image(img)\n',
+    /stores a GPU resource/);
+  expectFail('not GPU with local Texture2D var assigned into dict',
+    'static var _cache := {} # not GPU: icons\nfunc put(k):\n\tvar tex: Texture2D = load("res://icon.png")\n\t_cache[k] = tex\n',
+    /stores a GPU resource/);
+  expectFail('not GPU with preload png assigned on RHS',
+    'static var _cache := {} # not GPU: icons\nfunc put(k):\n\t_cache[k] = preload("res://ui/icon.png")\n',
+    /stores a GPU resource/);
+  expectFail('not GPU with StyleBoxFlat.new() appended to array',
+    'static var _boxes := [] # not GPU: boxes\nfunc add():\n\t_boxes.append(StyleBoxFlat.new())\n',
+    /stores a GPU resource/);
+  expectFail('not GPU storing Texture2D inside dictionary literal',
+    'static var _cache := {} # not GPU: icons\nfunc put(k, tex: Texture2D):\n\t_cache[k] = {"tex": tex}\n',
+    /stores a GPU resource/);
+  expectFail('not GPU storing RenderingServer RID',
+    'static var _rids := {} # not GPU: handles\nfunc put(k, img):\n\t_rids[k] = RenderingServer.texture_2d_create(img)\n',
+    /stores a GPU resource/);
+  expectFail('not GPU storing FontFile.new()',
+    'static var _fonts := {} # not GPU: fonts\nfunc put(k):\n\t_fonts[k] = FontFile.new()\n',
+    /stores a GPU resource/);
+  expectFail('not GPU storing Environment.new()',
+    'static var _envs := {} # not GPU: envs\nfunc put(k):\n\t_envs[k] = Environment.new()\n',
+    /stores a GPU resource/);
+  expectFail('not GPU storing ArrayMesh.new()',
+    'static var _meshes := {} # not GPU: meshes\nfunc put(k):\n\t_meshes[k] = ArrayMesh.new()\n',
+    /stores a GPU resource/);
+
+  // Negative fixtures: fake clear_static() that only mentions the symbol without clearing it (Refs #4225).
+  expectFail('clear_static mentions var only in comment',
+    'static var _tex: Texture2D = null\nstatic func clear_static() -> void:\n\t# _tex = null\n\tpass\n',
+    /not cleared or reset/);
+  expectFail('clear_static mentions var only in string literal',
+    'static var _tex: Texture2D = null\nstatic func clear_static() -> void:\n\tprint("_tex.clear()")\n',
+    /not cleared or reset/);
+  expectFail('clear_static reads var without clearing',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tif _cache.size() > 0:\n\t\tpass\n',
+    /not cleared or reset/);
+  expectFail('clear_static assigns var to itself (no-op)',
+    'static var _tex: Texture2D = null\nstatic func clear_static() -> void:\n\t_tex = _tex\n',
+    /not cleared or reset/);
+  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\tpass']))) {
+    selfFails.push('self-test "clear_static pass-only body" should be rejected');
+  }
+  if (clearBodyDoesWork(collectClearLines(['static func clear_static() -> void:', '\t# nothing here', '\tprint("done")']))) {
+    selfFails.push('self-test "clear_static print-only body" should be rejected');
+  }
+
+  // Positive fixtures: weakref, plain metadata, and real clear_static / helper clear still pass.
+  expectPass('not GPU with weakref(shader) is allowed',
+    'static var _refs := {} # not GPU: weak references only\nfunc keep(k, shader: Shader):\n\t_refs[k] = weakref(shader)\n');
+  expectPass('not GPU reading property of Texture2D is allowed',
+    'static var _sizes := {} # not GPU: vector sizes only\nfunc put(k, tex: Texture2D):\n\t_sizes[k] = tex.get_size()\n');
+  expectPass('not GPU storing scalar derived from Texture2D helper call is allowed',
+    'static var _means := {} # not GPU: linear mean scalars\nfunc put(k, tex: Texture2D):\n\t_means[k] = measure_grain(tex)\n');
+  expectPass('real clear_static with clear() and null assignment passes',
+    'static var _cache := {}\nstatic var _tex: Texture2D = null\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\t_cache.clear()\n\t_tex = null\n');
+  expectPass('clear_static delegating to same-file helper passes',
+    'static var _tex: Texture2D = null\nstatic func _drop():\n\t_tex = null\nstatic func clear_static() -> void:\n\t_drop()\n');
+
+  return selfFails;
+}
+
+// --- 0. negative and positive self-test fixtures
+for (const msg of runSelfTest()) fails.push(msg);
 
 // --- 1. the list
 const listPath = path.join(GODOT, 'render/static_caches.gd');
@@ -72,49 +350,22 @@ for (const r of listed) {
   const f = path.join(GODOT, r.slice('res://'.length));
   if (!fs.existsSync(f)) { fails.push('listed script missing: ' + r); continue; }
   const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
-  ok(clearBody(lines) !== null, 'listed script has no static func clear_static(): ' + r);
+  const clearLines = collectClearLines(lines);
+  ok(clearLines !== null, 'listed script has no static func clear_static(): ' + r);
+  if (clearLines !== null) {
+    ok(clearBodyDoesWork(clearLines), 'listed script clear_static() performs no clear, reset or delegation: ' + r);
+  }
 }
 
 // --- 2. every GPU-holding static
 let holders = 0, tagged = 0;
 for (const f of walk(GODOT, [])) {
   const src = fs.readFileSync(f, 'utf8');
-  const lines = src.split(/\r?\n/);
-  const code = lines.map(stripComment).join('\n');
-  const touchesGpu = GPU_TOKEN.test(code);
-  const body = clearBody(lines);
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
-    // any indentation (inner classes), typed collections like Dictionary[String, Texture2D], a trailing setter colon
-    const m = /^\s*static var (\w+)\s*(?::\s*([\w]+(?:\[[\w\s,]*\])?))?\s*(?::?=\s*(.*?))?\s*:?$/.exec(stripComment(line).trimEnd());
-    if (!m) continue;
-    const [, name, type, initRaw] = m;
-    const init = (initRaw || '').trim();
-    const baseType = type ? type.replace(/\[.*$/, '') : '';
-    const inner = type && type.includes('[') ? type.slice(type.indexOf('[') + 1, -1).split(',').map(t => t.trim()) : [];
-    let gpu = false;
-    if (type && (GPU_TYPE.test(baseType) || inner.some(t => GPU_TYPE.test(t)))) gpu = true;
-    // a static built or loaded where it is declared holds whatever it made (ShaderMaterial.new(), preload, load)
-    else if (/\.new\(|\bpreload\(|\bload\(/.test(init) && !(type && PLAIN_TYPE.test(baseType)) && !PLAIN_TYPE.test((/^(\w+)\.new\(/.exec(init) || [])[1] || '')) gpu = true;
-    else if (type && PLAIN_TYPE.test(baseType)) gpu = false;
-    else {
-      // untyped, Variant, Dictionary, Array or another object type: a holder when it starts empty and its script
-      // touches GPU types (a filled literal is constant data)
-      const empty = init === '' || /^(\{|\[\]?|null|Array\(\)|Dictionary\(\))$/.test(init) || init === '{}';
-      gpu = empty && touchesGpu;
-    }
-    if (!gpu) continue;
-    const where = path.relative(ROOT, f).replace(/\\/g, '/') + ':' + (n + 1) + ' ' + name;
-    if (/#\s*not GPU:\s*\S/.test(line)) {
-      ok(!(type && GPU_TYPE.test(baseType)), where + ' is typed as a GPU resource but tagged "not GPU"');
-      tagged++;
-      continue;
-    }
-    holders++;
-    if (body === null) { fails.push(where + ': its script has no static func clear_static()'); continue; }
-    ok(new RegExp('\\b' + name + '\\b').test(body), where + ': not cleared in its script\'s clear_static()');
-    ok(listed.has(res(f)), where + ': ' + res(f) + ' is not on the list in godot/render/static_caches.gd');
-  }
+  const rel = path.relative(ROOT, f).replace(/\\/g, '/');
+  const r = checkScriptSource(rel, res(f), src, listed);
+  holders += r.holders;
+  tagged += r.tagged;
+  for (const msg of r.fails) fails.push(msg);
 }
 
 // --- 3. the quit paths and the per-battle clear

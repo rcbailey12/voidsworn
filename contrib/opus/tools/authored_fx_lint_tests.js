@@ -258,6 +258,91 @@ const shaderAllow = [{ file, shader: 'RAW', shapes: { 'inline shader RAW': 1, 's
 assert.deepEqual(overBudget(scan(file, raw), shaderAllow), []);
 assert.deepEqual(overBudget(scan(file, raw.replace('kind == 1', 'kind == 1 || kind == 2')), shaderAllow).map(h => h.shape),
   ['shader kind kind==2']);
+
+// Refs #4225: step() and smoothstep() kind selectors are tracked alongside comparisons.
+const stepRaw = 'const STEP_RAW = "shader_type spatial; void fragment() { float a = step(2.5, jet_kind); float b = smoothstep(0.5, 1.5, kind); float c = step(0.5, UV.x); }"';
+assert.deepEqual(
+  scan(file, stepRaw).map(h => h.shape),
+  ['inline shader STEP_RAW', 'shader kind step(2.5,jet_kind)', 'shader kind smoothstep(0.5,1.5,kind)'],
+);
+const stepAllow = [{
+  file, shader: 'STEP_RAW',
+  shapes: { 'inline shader STEP_RAW': 1, 'shader kind step(2.5,jet_kind)': 1, 'shader kind smoothstep(0.5,1.5,kind)': 1 },
+}];
+assert.deepEqual(overBudget(scan(file, stepRaw), stepAllow), []);
+assert.deepEqual(
+  overBudget(scan(file, stepRaw.replace('UV.x)', 'UV.x); float d = step(3.5, jet_kind)')), stepAllow).map(h => h.shape),
+  ['shader kind step(3.5,jet_kind)'],
+);
+
+// Refs #4225: fx.ring() and fx.spark() call sites are tracked against the baseline allowlist.
+const ringSpark = `func burst(fx):
+\t# fx.ring(ignored)
+\tvar note := "fx.spark(ignored)"
+\tfx.ring(p, n, t, 0.5)
+\tfx.spark(p, t, 0.4)
+`;
+assert.deepEqual(scan(file, ringSpark).map(h => [h.function, h.shape]), [['burst', 'fx.ring'], ['burst', 'fx.spark']]);
+const ringAllow = [{ file, function: 'burst', shapes: { 'fx.ring': 1 } }];
+assert.deepEqual(overBudget(scan(file, ringSpark), ringAllow).map(h => h.shape), ['fx.spark']);
+assert.deepEqual(
+  overBudget(scan(file, 'func burst(fx):\n\tfx.ring(a)\n\tfx.ring(b)\n'), ringAllow).map(h => h.shape),
+  ['fx.ring'],
+);
+
+// Refs #4225: per-branch uber-shader check rejects untextured sibling branches even when one branch samples an authored texture.
+const uberWrap = body => `const UBER := """
+shader_type spatial;
+uniform sampler2D atlas : source_color;
+uniform sampler2D depth_tex : hint_depth_texture;
+uniform int kind = 0;
+void fragment() {
+${body}
+}
+"""
+func make(fx):
+\tvar m := fx.mat(UBER)
+\tm.set_shader_parameter("atlas", load("res://fx/atlases/layer_pilots/sunward/color.png"))
+\treturn m
+`;
+assert.deepEqual(
+  scan(file, uberWrap('if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else if (kind == 1) { ALBEDO = vec3(1.0); }')).map(h => h.shape),
+  ['shader branch kind==1 (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else { ALBEDO = vec3(1.0); }')).map(h => h.shape),
+  ['shader branch else (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('switch (kind) { case 0: ALBEDO = texture(atlas, UV).rgb; break; case 1: ALBEDO = vec3(1.0); break; }')).map(h => h.shape),
+  ['shader branch case 1 (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('if (kind == 1) { ALBEDO = vec3(1.0); return; } ALBEDO = texture(atlas, UV).rgb;')).map(h => h.shape),
+  ['shader branch kind==1 (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('vec3 c = vec3(1.0); if (kind == 0) { c = texture(atlas, UV).rgb; } ALBEDO = c;')).map(h => h.shape),
+  ['shader branch fallthrough (no texture sample)'],
+);
+assert.deepEqual(
+  scan(file, uberWrap('float z = texture(depth_tex, SCREEN_UV).r; if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else { ALBEDO = vec3(z); }')).map(h => h.shape),
+  ['shader branch else (no texture sample)'],
+);
+// Positive uber-shader guards: unconditional sample before branch, all branches sampling, or discard-only guard pass cleanly.
+assert.deepEqual(
+  scan(file, uberWrap('vec3 base = texture(atlas, UV).rgb; if (kind == 0) { ALBEDO = base; } else { ALBEDO = base * 2.0; }')),
+  [],
+);
+assert.deepEqual(
+  scan(file, uberWrap('if (kind == 0) { ALBEDO = texture(atlas, UV).rgb; } else { ALBEDO = texture(atlas, UV * 2.0).rgb; }')),
+  [],
+);
+assert.deepEqual(
+  scan(file, uberWrap('if (UV.x < 0.01) { discard; } ALBEDO = texture(atlas, UV).rgb;')),
+  [],
+);
+
 assert.equal(scan('godot/world/new_sky.gdshader', 'shader_type sky; void sky() { COLOR = vec3(1.0); }').length, 1);
 const audio = 'godot/audio/new_cue.gd';
 const playback = 'func play():\n\tplayer.stream = preload("res://audio/clips/take.ogg")\n\tplayer.pitch_scale += randf()';

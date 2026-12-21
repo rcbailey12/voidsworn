@@ -71,6 +71,15 @@ for (const msg of ['missing', 'Refs #1\nCLOSES: #2', 'Refs #1\nfixed owner/repo#
   checkCommits('abc\0' + msg + '\0', rule => got.push(rule));
   assert.deepEqual(got, msg === 'Refs #1, Refs #2' ? [] : ['COMMIT'], msg);
 }
+// Refs #4225: merge commits skip Refs #N but still fail on GitHub closing keywords.
+{
+  const okMerge = [];
+  checkCommits("abc\0Merge branch 'main' into neon/issue-4225\0", rule => okMerge.push(rule), { requireRefs: false });
+  assert.deepEqual(okMerge, [], 'merge commit without Refs #N should pass when requireRefs is false');
+  const badMerge = [];
+  checkCommits("abc\0Merge branch 'main' into feat\nCloses #42\0", rule => badMerge.push(rule), { requireRefs: false });
+  assert.deepEqual(badMerge, ['COMMIT'], 'merge commit with closing keyword must still fail');
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs gate '));
 const opts = { cwd: tmp, windowsHide: true, encoding: 'utf8' };
@@ -132,6 +141,25 @@ try {
   run([], ['SAVED-RESULTS', 'L1-SHADER-NORM'], 'Rules change: ');
   run(['--include-worktree'], ['SAVED-RESULTS','L1-SHADER-NORM','L1-TEST-USERDIR']);
   run(['--bad'], ['GATE']);
+
+  // Refs #4225: GitHub "Update branch" merge commits without Refs #N pass, while merge commits
+  // containing GitHub closing keywords still fail COMMIT.
+  put(test, '# clean');
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
+  git('checkout', '-qb', 'upstream', 'base');
+  put('upstream_note.txt', 'upstream change\n');
+  git('add', 'upstream_note.txt');
+  git('commit', '-qm', 'Upstream commit (Refs #2)');
+  git('checkout', '-q', branch);
+  git('merge', '--no-ff', '-qm', "Merge branch 'main' into feat", 'upstream');
+  run([], ['L1-SHADER-NORM'], 'Rules change: fixture');
+  git('checkout', '-q', 'upstream');
+  put('upstream_note2.txt', 'upstream change 2\n');
+  git('add', 'upstream_note2.txt');
+  git('commit', '-qm', 'Upstream commit 2 (Refs #3)');
+  git('checkout', '-q', branch);
+  git('merge', '--no-ff', '-qm', "Merge branch 'main' into feat\nCloses #99", 'upstream');
+  run([], ['COMMIT', 'L1-SHADER-NORM'], 'Rules change: fixture');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   assert(!fs.existsSync(tmp));
