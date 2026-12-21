@@ -165,6 +165,14 @@ async function runTests() {
   assert.equal(hasGodotFailure('PASS 12/12 checks (0 FAIL)\n'), false);
   assert.equal(hasGodotFailure('PASS (0 failed)\n'), false);
   assert.equal(hasGodotFailure('pass without script errors'), false);
+  for (const line of ['  ok   a core living 0.8 s: FAIL (expected)',
+    'PASS rejected input: FAIL (expected)', '  SKIP unavailable case: FAIL (expected)']) {
+    assert.equal(hasGodotFailure(line), false, line);
+  }
+  for (const line of ['  FAIL something', '  FAIL: hull is wrong', 'summary: FAIL 1', 'check: FAIL (1)',
+    'SCRIPT ERROR: broken', 'Parse Error: broken']) {
+    assert.equal(hasGodotFailure(line), true, line);
+  }
   assert.equal(hasGodotFailure('PASS 10 checks, 0 failures, 0 failed\n'), false);
   assert.equal(hasGodotFailure('PASS 9 FAILED 0\n'), false);
   assert.equal(hasGodotFailure('breach_lod_plates_perf_check PASS\n'), false);

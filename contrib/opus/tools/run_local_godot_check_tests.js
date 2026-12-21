@@ -190,7 +190,12 @@ try {
   git('init', '--bare', '-q', '../origin.git');
   git('remote', 'add', 'origin', path.join(tmp, 'origin.git'));
   git('push', '-q', 'origin', 'HEAD:refs/heads/main');
-  put(path.join(repo, 'godot/test/good.gd'), 'worktree');
+  // Both fake engines echo the source. flash_verdict_check passes when a bad flash is rejected.
+  const expectedDiagnostics = ['  ok   a core living 0.8 s: FAIL (expected)',
+    'PASS rejected input: FAIL (expected)', '  SKIP unavailable case: FAIL (expected)'];
+  put(path.join(repo, 'godot/test/good.gd'), ['worktree', ...expectedDiagnostics].join('\n'));
+  put(path.join(repo, 'godot/test/plain.gd'), 'worktree\n  FAIL something');
+  put(path.join(repo, 'godot/test/count.gd'), 'worktree\nsummary: FAIL 1');
   const worker = ['-Worktree', repo], review = ['-Head', sha];
   const before = git('status', '--porcelain');
   const out = run(review, 'good,second', 'PASS', ['-Jobs', '2']);
@@ -202,8 +207,11 @@ try {
   run(worker, 'profile,args', 'PASS', ['-UseManifest']);
   assert.equal(before, git('status', '--porcelain'));
   assert.equal(fs.readFileSync(path.join(cache, 'imported/texture'), 'utf8'), 'warm');
-  const verdicts = run(worker, 'script,parse,fail,nonzero,indented,summary,good', '6 Godot check');
-  for (const name of ['indented', 'summary']) assert(verdicts.includes('FAIL res://test/' + name + '.gd (exit 0)'));
+  const verdicts = run(worker, 'script,parse,fail,nonzero,indented,summary,plain,count,good', '8 Godot check');
+  for (const name of ['script', 'parse', 'fail', 'indented', 'summary', 'plain', 'count']) {
+    assert(verdicts.includes('FAIL res://test/' + name + '.gd (exit 0)'), name);
+  }
+  for (const line of expectedDiagnostics) assert(verdicts.includes(line), line);
   assert.match(verdicts, /pass without script errors/);
   assert.match(verdicts, /PASS res:\/\/test\/good\.gd/);
   run(worker, 'script', 'SCRIPT ERROR');

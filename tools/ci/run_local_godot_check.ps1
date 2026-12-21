@@ -250,7 +250,8 @@ try {
             }
             $log = $task.Stdout.Result + [Environment]::NewLine + $task.Stderr.Result
             Write-Host $log.Trim()
-            $failure = '(?m)^\s*FAIL\b|:\s*FAIL\b|SCRIPT ERROR:|Parse Error'
+            # Passing assertions can describe an expected failure, as in flash_verdict_check.
+            $failure = '(?m)^\s*FAIL\b|^(?!\s*(?:ok|PASS|SKIP)\b).*:\s*FAIL\b|SCRIPT ERROR:|Parse Error'
             $hasError = $log -cmatch $failure
             if (!$hasError -and [IO.File]::Exists($task.Log)) {
                 $errors = [IO.File]::ReadAllLines($task.Log) -cmatch $failure
