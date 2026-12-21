@@ -656,9 +656,28 @@ func _map_and_desk() -> void:
 		var img := Image.load_from_file(ProjectSettings.globalize_path("res://ui/battle/icons/ships/%s.png" % code))
 		check(img != null and img.get_width() == 256 and float(img.get_width()) / maxf(1.0, float(img.get_height())) >= 1.5,
 			"B7: the Glasswright %s silhouette is a side profile (%dx%d)" % [code, img.get_width() if img != null else 0, img.get_height() if img != null else 0])
-	var maker := FileAccess.get_file_as_string("res://ui/battle/icons/make_silhouettes.gd")
-	check(maker.contains("box.size.y < box.size.x * 0.13") and not maker.contains("faction == \"ithar\""),
-		"B7: the silhouette maker no longer forces Glasswrights top-down")
+	const HT := preload("res://render/hull_table.gd")
+	const H5 := preload("res://ui/theme/h5_theme.gd")
+	var ships := HT.reviewed_ships()
+	for id in ships:
+		for folder in ["ships", "ships_top"]:
+			var image := Image.load_from_file(ProjectSettings.globalize_path("res://ui/battle/icons/%s/%s.png" % [folder, id]))
+			check(image != null and image.get_width() == 256 and image.get_used_rect().has_area(), "%s covers %s" % [folder, id])
+		var row: Dictionary = ships[id]
+		if row.has("wing_role"):
+			var wing_key := "%s|%s" % [row.faction, row.wing_role]
+			check(H5.Icons.silhouette_id(wing_key) == id and not H5.paper_doll(wing_key).is_empty(),
+				"wing key %s loads its own reviewed craft" % wing_key)
+		if row.has("game_ship") and row.cls not in ["station", "beacon", "transport"]:
+			check(HT.template_code(row.faction, row.cls, row.game_ship, ships) == id, "reviewed model for %s" % id)
+	for tpl in C.HULLS:
+		var data: Dictionary = C.HULLS[tpl]
+		var id := HT.template_code(str(data.get("fac", "craft")), data.cls, tpl, ships)
+		check(ships.has(id) and ships[id].cls == data.cls, "template %s has its own class silhouette" % tpl)
+	var twin := Image.load_from_file(ProjectSettings.globalize_path("res://ui/battle/icons/ships_top/I15_11.png"))
+	check(twin.get_pixel(128, twin.get_height() / 2).a < 0.1 and twin.get_pixel(128, twin.get_height() / 4).a > 0.9
+		and twin.get_pixel(128, 3 * twin.get_height() / 4).a > 0.9, "I15_11 shows two hulls and the gap between them")
+	check(H5.paper_doll("").is_empty() and H5.paper_doll("missing").is_empty(), "unknown ships never borrow a Sunward hull")
 	ui.queue_free()
 	await frames(4)
 

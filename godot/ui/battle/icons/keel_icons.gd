@@ -86,7 +86,18 @@ static func arc(code: String) -> String:
 		_: return "arc_turret"
 
 
+# ShipView keeps a stem|role cache key for wings. Resolve it only at the art boundary.
+static func silhouette_id(id: String) -> String:
+	if not id.contains("|"):
+		return id
+	const HT := preload("res://render/hull_table.gd")
+	return HT.template_code(id.get_slice("|", 0), "Squadron", id.get_slice("|", 1), HT.reviewed_ships())
+
+
 static func silhouette(id: String) -> Texture2D:
+	id = silhouette_id(id)
+	if id.is_empty():
+		return null
 	if not _silhouettes.has(id):
 		var path := DIR + "ships/" + id + ".png"
 		var tex: Texture2D = load(path) if ResourceLoader.exists(path, "Texture2D") else null

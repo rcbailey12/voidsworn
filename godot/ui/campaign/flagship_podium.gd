@@ -358,7 +358,7 @@ func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate
 	var fac: String = C.factionOfTpl(ship["tpl"])
 	var cls := str(C.HULLS[ship["tpl"]].get("cls", "Frigate"))
 	var manifest := Ship.manifest()
-	code = str(ship["tpl"]) if manifest.get("ships", {}).has(ship["tpl"]) else HT.code_for(fac, cls)
+	code = HT.template_code(fac, cls, str(ship["tpl"]), manifest.get("ships", {}))
 	var next_fac := resolve_bay_faction(C, fac)
 	# The map's separate High/Low toggle loses the player's Max preset.
 	var shell := get_node_or_null("/root/Main") if is_inside_tree() else null
@@ -423,12 +423,13 @@ func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate
 
 
 func _bay_sky(world, e: Environment, run: Dictionary) -> void:
-	# The sky's Hollow Sun sits up and to the right of the hull at the resting pitch, behind the open gantry top.
+	# Place the sun relative to the resting bay camera.
 	var tilt := deg_to_rad(_pitch)
 	var forward := -Vector3(0.0, sin(tilt), cos(tilt))
 	var right := forward.cross(Vector3.UP).normalized()
 	var up := right.cross(forward)
-	var sun_dir := (forward + right * 0.2 + up * 0.15).normalized()
+	# Keep the bright disc above the 30 degree lens, with only its limb lighting the opening.
+	var sun_dir := (forward + right * tan(deg_to_rad(18.0)) + up * tan(deg_to_rad(23.0))).normalized()
 	world.build_bay_sky(e, run, sun_dir, 0.0)
 	# Star and sun sizes follow this lens: the sky's pixel angle is set for the battle's 45 degree view, and the bay's
 	# 30 degree view drew every star half again too big (Neon: "snowstorm" stars).

@@ -17,6 +17,7 @@ const T_GILT := Color("#d0a64b")  # The title wordmark keeps its original gold.
 static var _sky_manifest_path := "res://gen/manifest.json"
 
 var main: Node
+var returning := false
 var world_bc7_available := false
 var k := 1.0
 var root: Control
@@ -91,7 +92,7 @@ func _build() -> void:
 	var man = JSON.parse_string(FileAccess.get_file_as_string(_sky_manifest_path)) if FileAccess.file_exists(_sky_manifest_path) else {}
 	var sky_path := str(man.get("sky", "")) if man is Dictionary else ""
 	# Issue 2336: returning to title must not join the battle's retired panorama read.
-	if DisplayServer.get_name() != "headless":
+	if not _revealed and DisplayServer.get_name() != "headless":
 		SKY_READ.prefetch(sky_path, get_tree())
 	bg.texture = SKY_READ.texture_now(sky_path)
 	_sky_wait_path = sky_path if SKY_READ.pending(sky_path) else ""
@@ -1003,6 +1004,9 @@ func reveal_showcase() -> void:
 	if _bg == null or not is_instance_valid(_bg):
 		return
 	_revealed = true
-	_reveal_tw = create_tween().set_parallel(true)
-	_reveal_tw.tween_property(_bg, "modulate:a", 0.0, 2.5)
-	_reveal_tw.tween_property(_shade, "color:a", SHADE_SHOWN, 2.5)
+	if _reveal_tw != null and _reveal_tw.is_valid():
+		_reveal_tw.kill()
+	var duration := 0.45 if returning else 2.5
+	_reveal_tw = create_tween().set_parallel(true).set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_reveal_tw.tween_property(_bg, "modulate:a", 0.0, duration)
+	_reveal_tw.tween_property(_shade, "color:a", SHADE_SHOWN, duration)
