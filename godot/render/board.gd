@@ -2,6 +2,7 @@ extends Node3D
 
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const FACTION_LOOK := preload("res://fx/faction_look.gd")
+const FX_HULL := preload("res://fx/fx_hull.gd")
 const SV := preload("res://render/ship_view.gd")   # issue 1434: retire_build collects a terrain load left running
 const SKEEP := preload("res://render/shader_keep.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
@@ -351,6 +352,7 @@ func reset_encounter() -> void:
 	_wreck_bit_batches.clear()
 	_defer_wreck_bits = false
 	_warm_hulks.clear()
+	_clear_relay_refs()
 	planet_pending = false
 
 
@@ -1250,6 +1252,7 @@ func _process(dt: float) -> void:
 			_hover_shown.visible = fills.visible
 		if _look_layer != null:
 			_look_layer.visible = fills.visible
+	_tick_relay(dt)
 
 
 func toggle_tactical_grid() -> void:
@@ -1772,34 +1775,363 @@ func station_at(point: Vector3) -> Node3D:
 	return nearest
 
 
-# Issue 1536 (Ryan, Nov 22 2026, "Yes"): in a Hold battle the Navy relay beacon O3_11 stands under the hold hex, so the gold hex
-# reads as the relay the fleets fight over. Picture only: the rules place nothing there and ships still end their moves on
-# the hex above it. It sits below the board plane (its top under the grid), so a ship holding the hex floats over it, and its
-# lens is turned toward the player's side of the board and tipped up, so the blue rings read from the battle camera.
+# R591 (issue 4266, superseding issue 1536): in a Hold battle the Navy relay beacon O3_11 stands upright (+Y) strictly
+# centred at (h.x, y, h.z) directly beneath the gold hex with BEACON_TOP = -4.0 (safely below every warship keel at
+# y = 0, zero hull clipping, zero altitude lift, excluded from solid and rest-pose obstacle inventories). Above it,
+# a depth-softened vertical amber-gold collimated signal column (y = -4.0..+13.5) rises through the hex centre into a
+# rotating overhead segmented capture crown (y = +13.2..+15.8, clear of WING = 10 strike craft, steady under Reduce
+# Motion, zero collision box) reflecting Neutral, Player-held, Enemy-held and Contested Hold state, while one unshadowed
+# low-range warm amber-gold OmniLight3D lights the O3_11 dish and occupying hulls without brightening neighbouring hexes.
 const BEACON_SRC_LEN := HT.BEACON_SRC_LEN   # O3's length_world
 static var BEACON_LEN: float = HT.beacon_length()   # through the one size law (below its knee; issue 2471)
-const BEACON_TOP := -0.6      # the highest point of the beacon, just under the grid
-const BEACON_TILT := 35.0     # degrees the lens is tipped up from level
-# Ryan's 1536B look (Nov 22, "Lift it onto the hex"): under the grid, the beacon slid to the near edge of its hex from the
-# battle camera. Its middle now sits on the sightline from the camera's opening (home) eye through the hex centre, so the
-# player sees it centred in the gold hex at the opening view while its top stays under the grid (Artoo on PR 1561: a real
-# perspective sightline, not a fixed z shift, so a hold hex off the camera's axis centres too).
-const BEACON_VIEW_B := 0.98   # camera_rig home_b: the home view's angle from straight up
+const BEACON_TOP := -4.0
+const RELAY_FLOW_TEX := "res://fx/textures/w2_weapon_flow.png"
+const RELAY_BEAM_Y0 := -4.0
+const RELAY_BEAM_Y1 := 13.5
+const RELAY_BEAM_R := 1.45
+const RELAY_CROWN_Y := 14.5
+const RELAY_CROWN_R := 4.4
+const RELAY_CROWN_H := 2.6   # spans y = +13.2..+15.8 (matching R591 / RULEBOOK 6.19, clear of WING = 10)
+const RELAY_CROWN_SPIN := 0.32
+const RELAY_LIGHT_Y := -2.5
+const RELAY_LIGHT_RANGE := 20.0
+const RELAY_LIGHT_ENERGY := 1.45
+const RELAY_CONTESTED_HZ := 0.55   # WCAG 2.3.1 compliant slow breathing pulse (well below 3 Hz, RULEBOOK 6.2)
+const RELAY_STATE_COLORS := {
+	"neutral": Color(1.0, 0.78, 0.349),    # warm gold #ffc759
+	"player": Color(0.54, 0.96, 0.74),     # bright mint-gold upward pulse
+	"enemy": Color(0.84, 0.46, 0.96),      # violet-amber inward pulse
+	"contested": Color(1.0, 0.62, 0.24),   # amber-gold slow breathing pulse
+}
+const RELAY_BEAM_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+uniform sampler2D flow_tex : filter_linear_mipmap, repeat_enable;
+uniform vec3 state_col = vec3(1.0, 0.78, 0.349);
+uniform float flow_dir = 1.0;
+uniform float pulse_gain = 1.0;
+uniform float flow_time = 0.0;
+uniform float mesh_height = 17.5;
+varying float beam_h;
+void vertex() {
+	// Normalized 0.0 (bottom) to 1.0 (top) from local VERTEX.y; CylinderMesh side UV.y runs 0..0.5 top-to-bottom.
+	beam_h = clamp(VERTEX.y / max(mesh_height, 0.001) + 0.5, 0.0, 1.0);
+}
+void fragment() {
+	vec2 uv_a = vec2(UV.x * 2.0, beam_h * 1.35 - flow_time * 0.26 * flow_dir);
+	vec2 uv_b = vec2(UV.x * 3.0 + 0.37, beam_h * 2.2 - flow_time * 0.42 * flow_dir);
+	vec3 fl_a = texture(flow_tex, uv_a).rgb;
+	vec3 fl_b = texture(flow_tex, uv_b).rgb;
+	float stream = 0.52 + 0.32 * fl_a.r + 0.16 * fl_b.g;
+	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
+	float core = facing * facing;
+	float sheath = smoothstep(0.08, 0.72, facing);
+	float v_end = smoothstep(0.0, 0.14, beam_h) * (1.0 - smoothstep(0.86, 1.0, beam_h));
+	float dz = texture(depth_tex, SCREEN_UV).r;
+	float soft_hull = 1.0;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	if (dz < 0.999999) {
+		vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz * 2.0 - 1.0, 1.0);
+		float scene_dist = -vp.z / vp.w;
+		soft_hull = clamp((scene_dist + VERTEX.z) / 3.0, 0.0, 1.0);
+	}
+#else
+	if (dz > 0.000001) {
+		vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz, 1.0);
+		float scene_dist = -vp.z / vp.w;
+		soft_hull = clamp((scene_dist + VERTEX.z) / 3.0, 0.0, 1.0);
+	}
+#endif
+	float energy = (0.34 * sheath + 0.56 * core) * stream * v_end * soft_hull * pulse_gain;
+	vec3 hot = mix(state_col, vec3(1.0, 0.96, 0.86), 0.36 * core);
+	ALBEDO = hot * energy;
+	ALPHA = clamp(energy * 0.62, 0.0, 0.78);
+}
+"""
+const RELAY_CROWN_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform sampler2D flow_tex : filter_linear_mipmap, repeat_enable;
+uniform vec3 state_col = vec3(1.0, 0.78, 0.349);
+uniform float flow_dir = 1.0;
+uniform float pulse_gain = 1.0;
+uniform float flow_time = 0.0;
+uniform float mesh_height = 2.6;
+varying float crown_h;
+void vertex() {
+	// Normalized 0.0 (bottom) to 1.0 (top) from local VERTEX.y so both top and bottom rails render cleanly.
+	crown_h = clamp(VERTEX.y / max(mesh_height, 0.001) + 0.5, 0.0, 1.0);
+}
+void fragment() {
+	vec2 fuv = vec2(UV.x * 3.0 - flow_time * 0.14 * flow_dir, crown_h * 1.2 - flow_time * 0.08 * flow_dir);
+	vec3 fl = texture(flow_tex, fuv).rgb;
+	float seg = fract(UV.x * 6.0);
+	float arc = smoothstep(0.06, 0.13, seg) * (1.0 - smoothstep(0.87, 0.94, seg));
+	float edge_v = smoothstep(0.0, 0.16, crown_h) * (1.0 - smoothstep(0.84, 1.0, crown_h));
+	float rail = (1.0 - smoothstep(0.08, 0.22, crown_h)) + smoothstep(0.78, 0.92, crown_h);
+	float band = 0.55 + 0.45 * (fl.r * 0.65 + fl.b * 0.35);
+	float body = arc * (edge_v * 0.62 + clamp(rail, 0.0, 1.0) * 0.85) * band;
+	if (body <= 0.01) { discard; }
+	vec3 col = mix(state_col, vec3(1.0, 0.95, 0.84), clamp(rail, 0.0, 1.0) * 0.40);
+	ALBEDO = col * (0.95 + 0.35 * fl.g) * pulse_gain;
+	ALPHA = clamp(body * 0.84, 0.0, 0.92);
+}
+"""
 var beacon_node: Node3D = null
+var relay_fx: Node3D = null
+var relay_beam: MeshInstance3D = null
+var relay_crown: MeshInstance3D = null
+var relay_light: OmniLight3D = null
+var relay_state := "neutral"
+var relay_reduce_motion := false
+var relay_reduce_flashing := false
+var _relay_beam_mat: ShaderMaterial = null
+var _relay_crown_mat: ShaderMaterial = null
+var _relay_flow_time := 0.0
+var _relay_pulse_time := 0.0
+var _relay_sync_rev := -1
+
+
+func _clear_relay_refs() -> void:
+	for node in [beacon_node, relay_fx]:
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			if node.get_parent() != null:
+				node.get_parent().remove_child(node)
+			node.queue_free()
+	beacon_node = null
+	relay_fx = null
+	relay_beam = null
+	relay_crown = null
+	relay_light = null
+	_relay_beam_mat = null
+	_relay_crown_mat = null
+	relay_state = "neutral"
+	_relay_flow_time = 0.0
+	_relay_pulse_time = 0.0
+	_relay_sync_rev = -1
+
+
+func _relay_reduce_motion() -> bool:
+	if relay_reduce_motion:
+		return true
+	var p := get_parent()
+	if p == null:
+		return false
+	var v: Variant = p.get("reduce_motion")
+	return v is bool and v
+
+
+func _relay_reduce_flashing() -> bool:
+	if relay_reduce_flashing:
+		return true
+	var p := get_parent()
+	if p == null:
+		return false
+	var v: Variant = p.get("reduce_flashing")
+	return v is bool and v
+
+
+# Live Hold ownership matching rules.gd (non-squadron alive ships within hex distance <= 1 of obj.hex).
+func relay_hold_state(view: Dictionary = {}) -> String:
+	var v: Dictionary = view if not view.is_empty() else VW
+	var o = v.get("obj")
+	if not (o is Dictionary and str(o.get("type", "")) == "hold" and o.get("hex") is Dictionary):
+		return "neutral"
+	var hq := int(o["hex"]["q"])
+	var hr := int(o["hex"]["r"])
+	var has_p := false
+	var has_e := false
+	for u in v.get("units", []):
+		if not (u is Dictionary):
+			continue
+		if bool(u.get("dead", false)) or bool(u.get("isSq", false)) or bool(u.get("squadron", false)):
+			continue
+		if str(u.get("cls", "")) == "Squadron":
+			continue
+		var d := _hdist(int(u.get("q", 0)), int(u.get("r", 0)), hq, hr)
+		var foot = u.get("foot")
+		if foot is Array:
+			for cell in foot:
+				if cell is Dictionary:
+					d = mini(d, _hdist(int(cell.get("q", 0)), int(cell.get("r", 0)), hq, hr))
+		if d <= 1:
+			if str(u.get("side", "")) == "player":
+				has_p = true
+			elif str(u.get("side", "")) == "enemy":
+				has_e = true
+	if has_p and has_e:
+		return "contested"
+	if has_p:
+		return "player"
+	if has_e:
+		return "enemy"
+	return "neutral"
+
+
+# Read the already-displayed battle view from parent (battle.gd updates V and _v_rev only in _sync() after playback
+# finishes, never ahead of _play_batch animation). Falls back to VW when standalone.
+func _displayed_relay_view() -> Dictionary:
+	var p := get_parent()
+	if p != null:
+		var dv: Variant = p.get("V")
+		if dv is Dictionary and not (dv as Dictionary).is_empty():
+			return dv as Dictionary
+	return VW
+
+
+func update_relay_state(state_or_view: Variant = null) -> String:
+	if state_or_view is String and RELAY_STATE_COLORS.has(state_or_view):
+		relay_state = state_or_view
+	elif state_or_view is Dictionary:
+		relay_state = relay_hold_state(state_or_view)
+	else:
+		relay_state = relay_hold_state(_displayed_relay_view())
+	_apply_relay_visuals()
+	return relay_state
+
+
+func _relay_pulse_gain() -> float:
+	if relay_state == "contested":
+		var amp := 0.12 if (_relay_reduce_flashing() or _relay_reduce_motion()) else 0.26
+		return 1.0 + amp * sin(_relay_pulse_time * TAU * RELAY_CONTESTED_HZ)
+	if relay_state == "player":
+		return 1.12
+	if relay_state == "enemy":
+		return 1.06
+	return 1.0
+
+
+func _apply_relay_visuals() -> void:
+	var col: Color = RELAY_STATE_COLORS[relay_state] if RELAY_STATE_COLORS.has(relay_state) else RELAY_STATE_COLORS["neutral"]
+	var col_v := Vector3(col.r, col.g, col.b)
+	var flow_dir := -1.0 if relay_state == "enemy" else 1.0
+	var gain := _relay_pulse_gain()
+	if _relay_beam_mat != null:
+		_relay_beam_mat.set_shader_parameter("state_col", col_v)
+		_relay_beam_mat.set_shader_parameter("flow_dir", flow_dir)
+		_relay_beam_mat.set_shader_parameter("pulse_gain", gain)
+		_relay_beam_mat.set_shader_parameter("flow_time", _relay_flow_time)
+	if _relay_crown_mat != null:
+		_relay_crown_mat.set_shader_parameter("state_col", col_v)
+		_relay_crown_mat.set_shader_parameter("flow_dir", flow_dir)
+		_relay_crown_mat.set_shader_parameter("pulse_gain", gain)
+		_relay_crown_mat.set_shader_parameter("flow_time", _relay_flow_time)
+	if is_instance_valid(relay_light):
+		var light_col: Color = RELAY_STATE_COLORS["neutral"].lerp(col, 0.35)
+		relay_light.light_color = light_col
+		relay_light.light_energy = RELAY_LIGHT_ENERGY * lerpf(0.92, 1.08, clampf((gain - 0.74) / 0.52, 0.0, 1.0))
+
+
+func _tick_relay(dt: float) -> void:
+	if not is_instance_valid(relay_fx):
+		return
+	var p := get_parent()
+	if p != null:
+		var rev_v: Variant = p.get("_v_rev")
+		if rev_v is int and rev_v != _relay_sync_rev:
+			_relay_sync_rev = rev_v
+			var dv: Variant = p.get("V")
+			if dv is Dictionary and not (dv as Dictionary).is_empty():
+				relay_state = relay_hold_state(dv as Dictionary)
+	var calm := _relay_reduce_motion()
+	if not calm:
+		_relay_flow_time += dt
+		if is_instance_valid(relay_crown):
+			relay_crown.rotate_y(RELAY_CROWN_SPIN * dt)
+	_relay_pulse_time += dt
+	_apply_relay_visuals()
+
+
+func _build_relay_fx(h: Vector3) -> void:
+	var root_fx := Node3D.new()
+	root_fx.name = "relay_signal_rig"
+	root_fx.position = Vector3(h.x, 0.0, h.z)
+	props.add_child(root_fx)
+	relay_fx = root_fx
+
+	var beam_mat := ShaderMaterial.new()
+	beam_mat.shader = FX_HULL.shared_shader(RELAY_BEAM_SHADER, "relay signal column")
+	beam_mat.set_shader_parameter("flow_tex", load(RELAY_FLOW_TEX))
+	beam_mat.set_shader_parameter("mesh_height", RELAY_BEAM_Y1 - RELAY_BEAM_Y0)
+	beam_mat.render_priority = 1
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = RELAY_BEAM_R
+	beam_mesh.bottom_radius = RELAY_BEAM_R * 1.15
+	beam_mesh.height = RELAY_BEAM_Y1 - RELAY_BEAM_Y0
+	beam_mesh.radial_segments = 24
+	beam_mesh.rings = 1
+	beam_mesh.cap_top = false
+	beam_mesh.cap_bottom = false
+	var beam := MeshInstance3D.new()
+	beam.name = "relay_signal_column"
+	beam.mesh = beam_mesh
+	beam.material_override = beam_mat
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.position = Vector3(0.0, (RELAY_BEAM_Y0 + RELAY_BEAM_Y1) * 0.5, 0.0)
+	root_fx.add_child(beam)
+	relay_beam = beam
+	_relay_beam_mat = beam_mat
+
+	var crown_mat := ShaderMaterial.new()
+	crown_mat.shader = FX_HULL.shared_shader(RELAY_CROWN_SHADER, "relay capture crown")
+	crown_mat.set_shader_parameter("flow_tex", load(RELAY_FLOW_TEX))
+	crown_mat.set_shader_parameter("mesh_height", RELAY_CROWN_H)
+	crown_mat.render_priority = 2
+	var crown_mesh := CylinderMesh.new()
+	crown_mesh.top_radius = RELAY_CROWN_R
+	crown_mesh.bottom_radius = RELAY_CROWN_R * 0.90
+	crown_mesh.height = RELAY_CROWN_H
+	crown_mesh.radial_segments = 48
+	crown_mesh.rings = 1
+	crown_mesh.cap_top = false
+	crown_mesh.cap_bottom = false
+	var crown := MeshInstance3D.new()
+	crown.name = "relay_capture_crown"
+	crown.mesh = crown_mesh
+	crown.material_override = crown_mat
+	crown.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	crown.position = Vector3(0.0, RELAY_CROWN_Y, 0.0)
+	root_fx.add_child(crown)
+	relay_crown = crown
+	_relay_crown_mat = crown_mat
+
+	var light := OmniLight3D.new()
+	light.name = "relay_light"
+	light.light_color = RELAY_STATE_COLORS["neutral"]
+	light.light_energy = RELAY_LIGHT_ENERGY
+	light.omni_range = RELAY_LIGHT_RANGE
+	light.omni_attenuation = 1.8
+	light.shadow_enabled = false
+	light.light_volumetric_fog_energy = 0.0
+	light.position = Vector3(0.0, RELAY_LIGHT_Y, 0.0)
+	root_fx.add_child(light)
+	relay_light = light
+
+	var p := get_parent()
+	if p != null:
+		var rev_v: Variant = p.get("_v_rev")
+		if rev_v is int:
+			_relay_sync_rev = rev_v
+	relay_state = relay_hold_state(_displayed_relay_view())
+	_apply_relay_visuals()
 
 
 func _beacon() -> void:
-	beacon_node = null
+	_clear_relay_refs()
 	var o = VW.get("obj")
 	if not (o is Dictionary and str(o.get("type", "")) == "hold" and o.get("hex") is Dictionary):
 		return
+	var h := hex_world(float(o["hex"]["q"]), float(o["hex"]["r"]), 0.0)
+	_build_relay_fx(h)
 	var t0 := Time.get_ticks_usec()
 	var n := A4P.beacon(BEACON_LEN)
 	if n == null:
 		return
-	print("[board] relay beacon ready in %.1f ms (threaded prefetch collected, issue 1536)" % ((Time.get_ticks_usec() - t0) / 1000.0))
-	# lens (+x) toward +z (the player's side, where the battle camera starts), then tipped up by BEACON_TILT
-	var basis := Basis(Vector3.RIGHT, -deg_to_rad(BEACON_TILT)) * Basis(Vector3.UP, -PI / 2.0)
+	print("[board] relay beacon ready in %.1f ms (threaded prefetch collected, R591)" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	# R591: stand O3_11 upright (+Y) with its lens (+X) aimed straight up into the signal column,
+	# strictly centred at (h.x, y, h.z) with top at BEACON_TOP = -4.0 below all warship keels.
+	var basis := Basis(Vector3.BACK, PI / 2.0)
 	var box := AABB()
 	var first := true
 	for mi in n.find_children("*", "MeshInstance3D", true, false):
@@ -1807,12 +2139,8 @@ func _beacon() -> void:
 		var bb: AABB = xf * (mi as MeshInstance3D).get_aabb()
 		box = bb if first else box.merge(bb)
 		first = false
-	var drop := BEACON_TOP - box.end.y              # the top just under the grid
-	var depth := -(box.get_center().y + drop)       # how far the beacon's middle sits under the grid
-	var h := hex_world(float(o["hex"]["q"]), float(o["hex"]["r"]), 0.0)
-	var eye := home_eye(VW.get("units", []))
-	var mid := h + (h - eye) * (depth / maxf(eye.y, 1.0))   # on the sightline from the eye through h, depth under the grid
-	n.transform = Transform3D(basis, mid - box.get_center())
+	var drop := BEACON_TOP - box.end.y
+	n.transform = Transform3D(basis, Vector3(h.x - box.get_center().x, drop, h.z - box.get_center().z))
 	props.add_child(n)
 	beacon_node = n
 
@@ -1868,12 +2196,6 @@ func home_view(units: Array) -> Dictionary:
 	var target := pc.lerp(ec, 0.3)
 	target.y = 0.0
 	return {"target": target, "r": clampf(pc.distance_to(ec) * 0.75, 130.0, 210.0)}
-
-
-# the camera's eye at the opening view (camera_rig _apply at a = -PI/2, b = home_b)
-func home_eye(units: Array) -> Vector3:
-	var hv := home_view(units)
-	return (hv["target"] as Vector3) + Vector3(0.0, cos(BEACON_VIEW_B), sin(BEACON_VIEW_B)) * float(hv["r"])
 
 
 # a node's transform relative to an ancestor (before either is in the tree)

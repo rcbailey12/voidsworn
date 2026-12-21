@@ -99,6 +99,19 @@ show where damage landed. Shield coverage may shape the effect in space (6.11), 
 Why: Ryan wanted clearer ship state without bringing back shield facings. Set: Ryan, Nov 24 (R450), "specifically don't go
 back to the shield facing stuff".
 
+6.19 **Hold Relay stands strictly centred beneath the gold hex with a vertical signal column, overhead capture crown and warm local bounce light.**
+Reuses the existing Navy relay beacon `O3_11` standing upright (`+Y`) directly at `(h.x, y, h.z)` with `BEACON_TOP = -4.0`
+(safely below every warship keel at `y = 0`, zero hull clipping, zero altitude lift, excluded from solid and rest-pose
+obstacle inventories). A depth-softened vertical amber-gold collimated signal column (`y = -4.0` to `+13.5`) rises through
+the hex centre into a rotating overhead segmented capture crown (`y = +13.2` to `+15.8`, clear of `WING = 10` strike craft,
+steady under Reduce Motion, zero collision box) reflecting Neutral (warm gold `#ffc759`), Player-held (bright mint-gold),
+Enemy-held (violet-amber) and Contested (slow WCAG 2.3.1 compliant breathing pulse, 6.2) state, paired with one unshadowed
+low-range warm amber-gold `OmniLight3D` (`range ~20`, `y = -2.5`) lighting the dish and occupying hulls without brightening
+neighbouring hexes (6.8). Supersedes issue 1536 (`BEACON_TOP := -0.6` and the `home_eye` perspective offset hack retire).
+Why: Playtest 7 note #023 showed the old sub-grid perspective offset slid the relay off-centre and hid it under the board.
+Set: Ryan, Dec 21 2026 (R591, Pick M2A, issue 4266). Code: `godot/render/board.gd`; check:
+`godot/world/test/relay_atmosphere_4266_check.gd`.
+
 6.9a **Authored, not code-drawn.** Every effect in space (weapon fire, trails, hits, deaths, shields, engines, debris,
 wreck and station dressing) is built from authored assets: Blender meshes and textures, baked sims or flipbooks, on the
 layered effects path, made by per-layer and per-detail agents. Plain code shapes (untextured spheres, quads or particles

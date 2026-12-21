@@ -1,12 +1,13 @@
 extends SceneTree
-# Issue 1536 (Ryan, Nov 22 2026: "Yes" to showing the Relay in Hold battles): in a Hold battle the board stands the Navy relay
-# beacon O3_11 under the hold hex. GitHub has no built ship files, so the check points the props' manifest at a stub box
-# scene (fixtures/beacon) and checks, on a small board:
-#   a Hold battle (two hold hexes, one well off the camera's axis): exactly one relay_beacon node, its middle within 1 px
-#     of the hold hex's centre through the real battle camera at its opening view, no longer than BEACON_LEN and inside its hex,
-#     its top under the board plane (a ship holding the hex floats over it), its lens (+x) turned toward +z and tipped up;
-#   a battle with another objective: no beacon;
-#   a Hold battle on a build without O3_11: no beacon and no error (the gold hex alone, as before);
+# R591 (issue 4266, superseding issue 1536): in a Hold battle the board stands the Navy relay beacon O3_11 upright (+Y)
+# strictly centred beneath the hold hex (BEACON_TOP = -4.0, zero home_eye perspective offset), paired with a vertical
+# signal column, overhead capture crown and warm local bounce light. GitHub has no built ship files, so the check points
+# the props' manifest at a stub box scene (fixtures/beacon) and checks, on a small board:
+#   a Hold battle (two hold hexes, one well off the camera's axis): exactly one relay_beacon node, strictly centred at
+#     (h.x, h.z) with zero horizontal offset, no longer than BEACON_LEN and inside its hex, its top at BEACON_TOP <= -3.5
+#     below all warship keels, its lens (+x) upright (+Y);
+#   a battle with another objective: no beacon and no relay signal rig;
+#   a Hold battle on a build without O3_11: no beacon and no error (relay signal rig and label still build);
 #   a stale manifest row naming a missing file: no beacon, and no load is tried (PR 1561 review);
 #   the threaded prefetch the battle starts (A4P.prefetch_beacon) is collected by the board build, none left pending;
 #   Council item 23 (issue 1403): one RELAY label inside the hold hex, with or without the beacon, none in a Rout battle.
@@ -35,7 +36,6 @@ func _check(ok: bool, message: String) -> void:
 		print("FAIL: ", message)
 
 
-const RIG := preload("res://render/camera_rig.gd")
 const UNITS := [{"id": "p1", "side": "player", "q": 0, "r": 3}, {"id": "p2", "side": "player", "q": 1, "r": 2},
 	{"id": "e1", "side": "enemy", "q": 0, "r": -3}, {"id": "e2", "side": "enemy", "q": -1, "r": -2}]
 
@@ -84,37 +84,26 @@ func _box(n: Node3D) -> AABB:
 	return box
 
 
-# The real battle camera (render/camera_rig.gd) at its opening view, as battle.gd sets it: the beacon's middle and the
-# hold hex's centre must land within 1 pixel of each other on a 1600 x 900 screen (Ryan's "Lift it onto the hex", Nov 22).
+# R591: the beacon stands upright (+Y) strictly centred at (h.x, h.z) directly beneath the gold hex with BEACON_TOP = -4.0,
+# zero horizontal perspective shift, and zero hull clipping.
 func _beacon_checks(board: Node3D, hx: Vector2i) -> void:
 	var found := _beacons(board)
 	_check(found.size() == 1, "a Hold battle at %s draws %d relay beacons, want 1" % [str(hx), found.size()])
 	if found.size() != 1:
 		return
-	var box := _box(found[0] as Node3D)
+	var node := found[0] as Node3D
+	var box := _box(node)
 	var hex: Vector3 = board.hex_world(float(hx.x), float(hx.y))
-	var vp := SubViewport.new()
-	vp.size = Vector2i(1600, 900)
-	root.add_child(vp)
-	var cam: Camera3D = RIG.new()
-	vp.add_child(cam)
-	cam.current = true
-	var hv: Dictionary = board.home_view(UNITS)
-	cam.home = hv["target"]
-	cam.reset_view()
-	cam.home_r = hv["r"]
-	cam.r = cam.home_r
-	cam.snap()
-	var px := cam.unproject_position(box.get_center()).distance_to(cam.unproject_position(hex))
-	_check(px < 1.0, "from the opening camera the beacon's middle is %.1f px off the hold hex %s" % [px, str(hx)])
-	_check(not cam.is_position_behind(hex), "the opening camera does not see the hold hex %s" % str(hx))
-	vp.free()
+	var horiz_off := Vector2(box.get_center().x - hex.x, box.get_center().z - hex.z).length()
+	_check(horiz_off < 0.01, "R591: the beacon's centre is %.3f units off the hold hex %s (want strictly centred)" % [horiz_off, str(hx)])
 	var longest := maxf(box.size.x, maxf(box.size.y, box.size.z))
 	_check(longest <= BOARD.BEACON_LEN + 0.05 and longest > 0.5 * BOARD.BEACON_LEN, "the beacon's longest side is %.2f, want up to %.2f" % [longest, BOARD.BEACON_LEN])
-	_check(box.end.y < 0.0, "the beacon's top is at %.2f, want under the board plane" % box.end.y)
+	_check(box.end.y <= -3.5 and is_equal_approx(box.end.y, BOARD.BEACON_TOP), "R591: the beacon's top is at %.2f, want BEACON_TOP (%.2f)" % [box.end.y, BOARD.BEACON_TOP])
 	_check(maxf(box.size.x, box.size.z) < 2.0 * BOARD.HS, "the beacon (%.2f) is wider than its hex" % maxf(box.size.x, box.size.z))
-	var lens: Vector3 = (found[0] as Node3D).global_transform.basis * Vector3.RIGHT
-	_check(lens.z > 0.5 and lens.y > 0.3, "the lens points %s, want toward +z and tipped up" % str(lens.normalized()))
+	var lens: Vector3 = node.global_transform.basis * Vector3.RIGHT
+	_check(lens.y > 0.99 and Vector2(lens.x, lens.z).length() < 0.01, "R591: the lens points %s, want upright (+Y)" % str(lens.normalized()))
+	_check(board.relay_fx != null and board.relay_beam != null and board.relay_crown != null and board.relay_light != null,
+		"R591: Hold battle builds relay signal column, capture crown and local bounce light")
 
 
 func _run() -> void:
@@ -133,18 +122,21 @@ func _run() -> void:
 	_beacon_checks(board, Vector2i(1, -1))
 	_label_checks(board, Vector2i(1, -1), "a Hold battle")
 	board.free()
-	# Artoo on PR 1561: a hold hex well off the camera's axis (far left, on the enemy side) must read centred too
+	# An off-axis hold hex stays strictly centred at (h.x, h.z) too (zero home_eye shift)
 	var far := {"type": "hold", "hex": {"q": -3, "r": 0}, "score": 0, "escore": 0}
 	board = _board(far)
 	_beacon_checks(board, Vector2i(-3, 0))
 	board.free()
 	board = _board({"type": "rout"})
 	_check(_beacons(board).is_empty(), "a Rout battle draws a relay beacon")
+	_check(board.relay_fx == null and board.relay_beam == null and board.relay_crown == null and board.relay_light == null,
+		"a Rout battle draws no relay signal rig")
 	_check(board.find_children("relay_label", "", true, false).is_empty() and board.relay_label == null, "a Rout battle draws a RELAY label")
 	board.free()
 	A4P._man = {"ships": {}}
 	board = _board(hold)
 	_check(_beacons(board).is_empty(), "a build without O3_11 draws a relay beacon")
+	_check(board.relay_fx != null, "a Hold battle without O3_11 still draws the relay signal rig")
 	_label_checks(board, Vector2i(1, -1), "a Hold battle without O3_11")
 	board.free()
 	A4P._man = {"ships": {"O3_11": {"res": "res://render/test/fixtures/beacon/missing_beacon.scn"}}}
