@@ -511,13 +511,13 @@ never bent to raise it (5.10).
 
 ## Stage 7: the game export (issue 209 round 7; FINDINGS R155, R156)
 
-**Map size by band, a floor (R411, R555; RULEBOOK 5.18; issues 1680, 3069).** Stage 5 bakes at 4096 by default; a ship may bake larger (`bake_res` in its json), since band sizes are minimums (R555). Each ship's length
+**Map size by band, a floor for warships and a 1024 cap for Squadron strike craft (R411, R555, R592; RULEBOOK 5.18; issues 1680, 3069, 4286).** Stage 5 bakes at 4096 by default; a ship may bake larger (`bake_res` in its json), since warship band sizes are minimums (R555). Each ship's length
 band sets its SMALLEST map size: 4096 for length 21 and up (flagships, battleships), 2048 for 6.5 to 16.5 (cruisers,
 carriers, destroyers, frigates), 1024 for strike craft (1.6); a length between bands takes the lower one. The length is
-the ship json's `length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by
-contract_tables_selftest.py); `export7.py` picks it with no per-ship flag and logs `[export7] maps N (...)`. Since R555
-(Ryan, Dec 6 2026: bands are minimums, never ceilings) stage 7 keeps the bake's own size, so a 4096 cruiser bake exports
-at 4096. `EXPORT_MAPS=N` before `7_export.bat` (or `maps=N` to export7.py) resizes every map down to N for a test, and the
+the blend's `r209_length_world` or the ship json's `length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by
+contract_tables_selftest.py); `export7.py` picks it via `export_map_policy.py` with no per-ship flag and logs `[export7] maps N (...)`. Since R555
+(Ryan, Dec 6 2026: bands are minimums, never ceilings) stage 7 keeps the bake's own size for warships, so a 4096 cruiser bake exports
+at 4096. Under R592 (Ryan, Dec 21 2026, #4286, Refs #4255), `Squadron` strike craft default to a 1024 px cap with resize-down enabled across hull, parts and separate engine-glow emission maps (never upscaling smaller glows). `EXPORT_MAPS=N` before `7_export.bat` (or `maps=N` to export7.py) overrides either default and resizes every map down to N for a test, and the
 log says so (issue 1680). Maps are never upscaled: the export report keeps the floor (`maps_target`) apart from what was
 written (`maps`, the smallest hull or parts atlas, and `maps_measured`), and `check_export.py` reads each written map's real
 size and fails a hull or parts map under the floor, so a re-export from an older, smaller bake is never counted as done

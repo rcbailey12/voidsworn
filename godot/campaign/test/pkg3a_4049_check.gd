@@ -970,6 +970,8 @@ func _test_attrition() -> void:
 	_test_win_patch()
 	_test_retreat_window()
 	_test_retreat_clock()
+	_test_win_hunter_order()
+	_test_start_fleet_hull()
 
 
 func _test_win_patch() -> void:
@@ -1071,6 +1073,152 @@ func _test_forced_retreat_clock() -> void:
 		check(str(battle.B.get("campaignResult")) == "retreat", "item 4: %s, the campaign books the withdrawal as a retreat (%s)" % [tag, str(battle.B.get("campaignResult"))])
 		check(float(proj["delta"]) > 0.0 and c.hunterClockGet() == float(proj["value"]) and c.hunterClockGet() > start,
 			"item 4: %s, the forced withdrawal steps the Hunter clock +%s (%s to %s)" % [tag, str(proj["delta"]), str(start), str(c.hunterClockGet())])
+
+
+# Issue 4285: win-path Hunter clock tick runs after battle hull write-back and post-win patch, so Eclipse 6% tithe
+# persists on win, the Hunter's own fight does not tick the clock, and Hullbreaker raids only tow genuinely post-battle
+# surviving crippled ships (never destroyed or full-hull ships).
+func _test_win_hunter_order() -> void:
+	# 1. Eclipse Hunter 6% tithe persists on win (after battle write-back and 11% post-win patch)
+	var e := _campaign(4285)
+	e.hunterMigrate()
+	e.RUN["hunterAssign"][0] = "eclipse"
+	e.hunterActive()
+	e.RUN["hunterClock"] = e.HUNTER_CLOCK - 0.5
+	var eb = _campaign_fight(e, "rout", ["h_dominion", "h_picket"], "battle", {"rw": {"k": "cred"}})
+	var e_caps: Array = eb.caps("player")
+	# Leave one ship slightly bruised and the rest at full hull to test both capped and uncapped post-win patch.
+	e_caps[0]["hp"] = maxf(1.0, float(e_caps[0]["maxHp"]) - 10.0)
+	var want_hp := {}
+	for u in e_caps:
+		var mx := float(e.derive(u["ship"])["maxHp"])
+		var patched := minf(mx, float(e.clampv(JSM.jsround(float(u["hp"])), 1, mx)) + JSM.jsround(mx * e.PKG3A_PATCH))
+		want_hp[u["ship"]["uid"]] = maxf(1.0, patched - JSM.jsround(mx * 0.06))
+	e.toasts.clear()
+	e.finish_battle("win", eb.B)
+	var tithe_ok := e.jt(e.RUN.get("hunterStrike"))
+	for sh in e.RUN["fleet"]:
+		if not is_equal_approx(float(sh["hp"]), float(want_hp[sh["uid"]])): tithe_ok = false
+	check(tithe_ok, "issue 4285: Eclipse 6% tithe persists on win after battle hull write-back and 11% patch")
+	check(e.toasts.any(func(t): return str(t).contains("every ship loses 6% of its hull")),
+		"issue 4285: Eclipse win tithe announces the 6% hull loss")
+
+	# 2. Hunter's own fight does NOT tick the clock on win (not jt(cfg.get("hunter")) guard)
+	var hm := _campaign(4285)
+	hm.hunterMigrate()
+	hm.RUN["hunterAssign"][0] = "eclipse"
+	hm.hunterActive()
+	hm.RUN["hunterClock"] = hm.HUNTER_CLOCK - 0.5
+	var hmb = _campaign_fight(hm, "rout", ["h_dominion", "h_picket"], "elite", {"hunter": hm.hunterBattleCfg(), "rw": {"k": "cred"}})
+	var hm_ship = hmb.caps("player")[0]
+	var hm_mx := float(hm.derive(hm_ship["ship"])["maxHp"])
+	hm.toasts.clear()
+	hm.finish_battle("win", hmb.B)
+	check(is_equal_approx(hm.hunterClockGet(), 0.0) and not hm.jt(hm.RUN.get("hunterStrike")),
+		"issue 4285: winning the Hunter's own fight resets and does not tick the clock (%s)" % str(hm.hunterClockGet()))
+	check(is_equal_approx(float(hm_ship["ship"]["hp"]), hm_mx),
+		"issue 4285: winning the Hunter's own fight does not apply an Eclipse tithe (%s, want %s)" % [str(hm_ship["ship"]["hp"]), str(hm_mx)])
+
+	# 3a. Hullbreaker Hunter NEVER tows a ship destroyed in the battle (even if it entered crippled)
+	var hd := _campaign(4285)
+	hd.hunterMigrate()
+	hd.RUN["hunterAssign"][0] = "hullbreakers"
+	var nhd: Dictionary = hd.hunterActive()
+	hd.RUN["credits"] = 0.0
+	hd.RUN["hunterClock"] = hd.HUNTER_CLOCK - 0.5
+	var dead_ship: Dictionary = hd.RUN["fleet"].filter(func(s): return s["uid"] != hd.RUN["flagUid"])[0]
+	dead_ship["hp"] = 1.0
+	var hdb = _campaign_fight(hd, "rout", ["h_dominion", "h_picket"], "battle", {"rw": {"k": "cred"}})
+	for u in hdb.caps("player"):
+		if u["ship"]["uid"] == dead_ship["uid"]:
+			u["hp"] = 0.0
+			u["dead"] = true
+	hd.toasts.clear()
+	hd.finish_battle("win", hdb.B)
+	check(hd.jt(hd.RUN.get("hunterStrike")) and nhd.get("held") == null,
+		"issue 4285: Hullbreaker never tows a ship destroyed in the battle (held=%s)" % str(nhd.get("held")))
+	check(not hd.RUN["fleet"].any(func(s): return s["uid"] == dead_ship["uid"]),
+		"issue 4285: destroyed ship stays removed from the fleet")
+
+	# 3b. Hullbreaker Hunter NEVER tows a ship that finishes battle at full hull (even if it entered crippled)
+	var hh := _campaign(4285)
+	hh.hunterMigrate()
+	hh.RUN["hunterAssign"][0] = "hullbreakers"
+	var nhh: Dictionary = hh.hunterActive()
+	hh.RUN["credits"] = 0.0
+	hh.RUN["hunterClock"] = hh.HUNTER_CLOCK - 0.5
+	var healed_ship: Dictionary = hh.RUN["fleet"].filter(func(s): return s["uid"] != hh.RUN["flagUid"])[0]
+	healed_ship["hp"] = 1.0
+	var hhb = _campaign_fight(hh, "rout", ["h_dominion", "h_picket"], "battle", {"rw": {"k": "cred"}})
+	for u in hhb.caps("player"):
+		if u["ship"]["uid"] == healed_ship["uid"]:
+			u["hp"] = float(u["maxHp"])
+	hh.toasts.clear()
+	hh.finish_battle("win", hhb.B)
+	check(hh.jt(hh.RUN.get("hunterStrike")) and nhh.get("held") == null,
+		"issue 4285: Hullbreaker never tows a ship that finished battle at full hull (held=%s)" % str(nhh.get("held")))
+	check(hh.RUN["fleet"].any(func(s): return s["uid"] == healed_ship["uid"] and is_equal_approx(float(s["hp"]), float(hh.derive(s)["maxHp"]))),
+		"issue 4285: full-hull survivor stays in the fleet at full hull")
+
+	# 3c. Hullbreaker Hunter DOES tow a genuinely post-battle surviving crippled ship (even if it entered at full hull)
+	var hc := _campaign(4285)
+	hc.hunterMigrate()
+	hc.RUN["hunterAssign"][0] = "hullbreakers"
+	var nhc: Dictionary = hc.hunterActive()
+	hc.RUN["credits"] = 0.0
+	hc.RUN["hunterClock"] = hc.HUNTER_CLOCK - 0.5
+	var crip_ship: Dictionary = hc.RUN["fleet"].filter(func(s): return s["uid"] != hc.RUN["flagUid"])[0]
+	var hcb = _campaign_fight(hc, "rout", ["h_dominion", "h_picket"], "battle", {"rw": {"k": "cred"}})
+	for u in hcb.caps("player"):
+		if u["ship"]["uid"] == crip_ship["uid"]:
+			u["hp"] = 1.0
+	hc.toasts.clear()
+	hc.finish_battle("win", hcb.B)
+	check(hc.jt(hc.RUN.get("hunterStrike")) and nhc.get("held") is Dictionary and nhc["held"]["uid"] == crip_ship["uid"],
+		"issue 4285: Hullbreaker tows a genuinely post-battle surviving crippled ship")
+	check(not hc.RUN["fleet"].any(func(s): return s["uid"] == crip_ship["uid"]) and nhc.get("held") is Dictionary and float(nhc["held"]["hp"]) < float(hc.derive(nhc["held"])["maxHp"]) * 0.25,
+		"issue 4285: towed ship leaves the fleet with its post-battle crippled hull (<25%)")
+
+
+# Issue 4285: starting fleet hulls refill after gift protocols (e.g. Hunger h_carapace) and capstone mastery I raise maxHp.
+func _test_start_fleet_hull() -> void:
+	# 1. Gift protocol raising maxHp (synced Hunger core -> Dense Carapace h_carapace)
+	var saw_carapace := false
+	var all_gift_full := true
+	for seed_val in range(1, 61):
+		var g := _fresh(seed_val)
+		g.META["favour"]["hunger"] = float(g.FAVOUR_TIERS[mini(3, g.FAVOUR_TIERS.size() - 1)]["at"])
+		g.newRun("vex", "sunward")
+		for f in g.RUN["fleet"]:
+			if not is_equal_approx(float(f["hp"]), float(g.derive(f)["maxHp"])):
+				all_gift_full = false
+		if str(g.RUN.get("giftBoon")) == "h_carapace":
+			saw_carapace = true
+			for f in g.RUN["fleet"]:
+				if float(f["hp"]) <= float(g.HULLS[f["tpl"]]["hp"]):
+					all_gift_full = false
+	check(saw_carapace, "issue 4285: synced Hunger core rolls h_carapace across seeded starts")
+	check(all_gift_full, "issue 4285: starting fleet starts at full derive(f).maxHp with gift protocol h_carapace")
+
+	# 2. Capstone Mastery I raising maxHp (Thale MASTERY_I_FX raises hpPct above base admiral fx)
+	var base_run := _fresh(4285)
+	base_run.META["mastery"]["thale"] = float(base_run.LINEAGE_XP[8])
+	base_run.newRun("thale", "sunward")
+	var base_escort: Dictionary = base_run.RUN["fleet"].filter(func(s): return s["uid"] != base_run.RUN["flagUid"])[0]
+	var base_max: float = float(base_run.derive(base_escort)["maxHp"])
+	var cm := _fresh(4285)
+	cm.META["mastery"]["thale"] = cm.capstoneMasteryXP(1)
+	cm.META["lineage"] = {"thale": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
+	check(cm.capstoneMasteryLevel("thale") == 1, "issue 4285: Thale capstone mastery I is active")
+	cm.newRun("thale", "sunward")
+	var cm_escort: Dictionary = cm.RUN["fleet"].filter(func(s): return s["uid"] != cm.RUN["flagUid"])[0]
+	var cm_max: float = float(cm.derive(cm_escort)["maxHp"])
+	var all_cm_full := true
+	for f in cm.RUN["fleet"]:
+		if not is_equal_approx(float(f["hp"]), float(cm.derive(f)["maxHp"])):
+			all_cm_full = false
+	check(cm.RUN["lineage"].get("mastery", 0) == 1 and cm_max > base_max and all_cm_full,
+		"issue 4285: capstone mastery I raises maxHp (%s -> %s) and starting fleet starts at full maxHp" % [str(base_max), str(cm_max)])
 
 
 # ---------------------------------------------------------------- 5. the sims and the text playtest

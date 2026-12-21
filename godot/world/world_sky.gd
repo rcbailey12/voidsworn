@@ -488,6 +488,9 @@ uniform float has_neb = 0.0;
 uniform float neb_gain = 1.0;
 // Issue 4125: battle-only visible backdrop darkening (defaults to 1.0 so campaign map and cubemap IBL stay untouched).
 uniform float space_gain = 1.0;
+// Issue 4282: how bright the finished sky draws on screen. The reflection cubemap ignores it, so metal keeps the whole
+// sky's sheen where the shipyard bay and the campaign map dim the picture behind it.
+uniform float visible_gain = 1.0;
 uniform vec3 map_sun_dir = vec3(0.0, 0.0, -1.0);
 uniform float map_saturation = 1.0;
 uniform float map_heat = 0.0;
@@ -929,7 +932,7 @@ void sky() {
 		col.b += cubemap_probe_rev * 1e-6;
 	}
 #endif
-	COLOR = col;
+	COLOR = col * (AT_CUBEMAP_PASS ? 1.0 : visible_gain);
 }
 """
 
