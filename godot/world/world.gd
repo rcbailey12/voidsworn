@@ -27,6 +27,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 const BL := preload("res://world/board_look.gd")
 const LIV := preload("res://world/world_living.gd")
 const LOOK := preload("res://render/look.gd")
+const Parked := preload("res://render/parked.gd")   # issue 4274: left for good, not just paused by an F9 note
 const BACKDROP_ROCK_ANGLE := 0.05
 # R78 Q18 (the run 5 finale): the board brightens sector by sector as the new sun catches. Six sectors, one per stage of
 # the fight's opening rounds; the last stage is full dawn.
@@ -182,7 +183,7 @@ func _planet_size(moon := false) -> Vector2i:
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
 # behind the title; its awaits still wake there, so a build or wait under way stops as it would out of the tree
 func _parked() -> bool:
-	return not is_inside_tree() or not can_process()
+	return Parked.is_parked(self)
 
 
 func wait_ready() -> void:
