@@ -85,16 +85,27 @@ func _run() -> void:
 	main._load_settings()
 	root.msaa_3d = Viewport.MSAA_4X
 	root.use_taa = true
-	main.show_title()
+	await main.show_title(true)
 	var title_aa_ok := root.msaa_3d == Viewport.MSAA_DISABLED and not root.use_taa
 	print(("PASS" if title_aa_ok else "FAIL") + ": C32 title disables MSAA and TAA before its first draw")
+	var launch_ok: bool = not main.title.returning
+	print(("PASS" if launch_ok else "FAIL") + ": deferred music keeps the cold title fade")
+	# Direct launches can return with no prior title and no pending teardown.
+	for after_draw in [false, true]:
+		var direct := TestMain.new()
+		root.add_child(direct)
+		await direct.show_title(after_draw, true)
+		var returning: bool = direct.title.returning
+		print(("PASS" if returning else "FAIL") + ": direct %s exit uses the return fade" % ("battle" if after_draw else "campaign"))
+		launch_ok = launch_ok and returning
+		direct.free()
 	main.title._settings()
 	for i in 3: await process_frame
 	var sound := _row_button(main.title.settings_panel, "Sound")
 	var quality := _row_button(main.title.settings_panel, "Graphics")
 	var ui_scale := _row_button(main.title.settings_panel, "UI scale")
 	var wake := _row_button(main.title.settings_panel, "Nebula wakes (ships stir the clouds)")
-	var ok := title_aa_ok and sound != null and quality != null and ui_scale != null and wake != null
+	var ok := launch_ok and title_aa_ok and sound != null and quality != null and ui_scale != null and wake != null
 	# Issue 1504 (R355): the nebula wake is on by default and the player can turn it off; the choice survives a restart
 	ok = ok and wake.text == "On"
 	if ok:

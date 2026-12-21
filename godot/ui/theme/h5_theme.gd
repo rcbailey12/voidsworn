@@ -194,6 +194,8 @@ static func _source_silhouette_image(code: String) -> Image:
 		var texture := load(path) as Texture2D
 		if texture != null:
 			im = texture.get_image()
+			if im != null:
+				im = im.duplicate()
 	elif FileAccess.file_exists(path):
 		im = Image.new()
 		if im.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:

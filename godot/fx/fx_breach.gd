@@ -5464,7 +5464,7 @@ static func _dress_point(hull, E: Ent, v: Vector3) -> Vector3:
 	var depth := (v - E.c).dot(E.n)
 	var axis := E.c + E.n * depth
 	for step in 5:
-		var p := v.lerp(axis, step * 0.2)
+		var p := v.lerp(axis, step * 0.25)
 		var roof := _skin_top(hull, E, p, -INF)
 		if is_finite(roof):
 			return p - E.n * maxf(0.0, depth - roof + 0.003)

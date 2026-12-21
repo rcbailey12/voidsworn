@@ -208,7 +208,9 @@ static var _reviewed: Dictionary = {}
 
 static func reviewed_ships() -> Dictionary:
 	if _reviewed.is_empty():
-		_reviewed = JSON.parse_string(FileAccess.get_file_as_string("res://assets/ships/manifest.json"))["ships"]
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string("res://assets/ships/manifest.json"))
+		if parsed is Dictionary and parsed.get("ships") is Dictionary:
+			_reviewed = parsed["ships"]
 	return _reviewed
 
 

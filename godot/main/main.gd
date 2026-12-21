@@ -810,7 +810,9 @@ func _on_battle_option(key: String, value) -> void:
 var _visited_title := false
 
 
-func show_title(music_after_draw := false) -> void:
+# A direct battle or campaign can end before the title has ever been shown.
+# A windowed cold launch also defers music until the first draw.
+func show_title(music_after_draw := false, from_game := false) -> void:
 	# issue 1518 (Artoo on PR 1445, cc4a63ce): the title asks the campaign host whether a run is saved (Continue or New
 	# run), so while the launch's worker still reads the host the title waits for it a frame at a time, the window
 	# drawing and answering a close meanwhile, instead of compiling the host inside the first frame
@@ -845,7 +847,7 @@ func show_title(music_after_draw := false) -> void:
 			music.play_title()
 	title = Title.new()
 	title.main = self
-	title.returning = _visited_title or music_after_draw or retire_pending()
+	title.returning = _visited_title or from_game or retire_pending()
 	_visited_title = true
 	title.world_bc7_available = world_bc7_available()
 	add_child(title)
@@ -1357,7 +1359,7 @@ func new_run(opts := {}) -> void:
 		campaign.C.flush_async_saves()
 		campaign.queue_free()
 		campaign = null
-		await show_title()
+		await show_title(false, true)
 		if title != null and summary.has("message"):
 			title.toast(str(summary["message"]).get_slice("\n", 0)), CONNECT_ONE_SHOT)
 	if player_path != null:
@@ -1584,7 +1586,7 @@ func quick_battle() -> void:
 		else:
 			_retire_battle(b, parts)
 		var t_q := Time.get_ticks_usec()
-		show_title(true)
+		show_title(true, true)
 		parts["title_build"] = Time.get_ticks_usec() - t_q
 		_time_title_return(t_leave, parts), CONNECT_ONE_SHOT)
 	# --title-after S (issue 1435 PC proof): leave the quick battle for the title after S seconds, as the menu's "to title"
