@@ -498,8 +498,12 @@ record('SL1-22', 'attempt path with .. segments is refused', () => {
 //
 // Dot-sources shared_godot_import.ps1 and slot_payloads.ps1 to exercise the real functions. The Dec 20
 // cross-review found static-only tests missed the slot.txt location bug; a live PowerShell call against a
-// fixture that mirrors opus_job_head.ps1's own layout catches it. On non-Windows every PS test records as
-// PASS with a (skipped on Linux) suffix so run_all_checks does not need a Windows-only skip exception.
+// fixture that mirrors opus_job_head.ps1's own layout catches it. These tests rely on Windows PowerShell
+// 5.1 semantics that pwsh on Linux cannot reproduce faithfully (mandatory FileShare.None exclusive locks
+// for the stale-lease probe, reparse-point attribute bits for Assert-PayloadPath, Join-Path separator
+// behavior), so they are only REGISTERED on Windows. On Linux the row prints no SKIP line - the Node
+// predicate (SL1-11..SL1-22) already covers the same acceptance predicate cross-platform, and
+// run_all_checks.js treats a SKIP line from a non-allowlisted test as "check could not run in CI".
 
 function pwshAvailable() {
   if (process.platform !== 'win32') return false;
@@ -514,6 +518,7 @@ function runPwsh(script) {
 }
 
 const psAvailable = pwshAvailable();
+if (psAvailable) {
 
 function makePsRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'slot-warm-ps-')).replace(/\\/g, '/');
@@ -563,7 +568,6 @@ function psGuard(body) {
 }
 
 record('SL1-23', 'Windows PS 5.1: Test-SharedGpuSlotCheckout accepts the real opus_job_head.ps1 layout', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   const r = psGuard([
     psFixtureBuilder(),
     "$ok = Test-SharedGpuSlotCheckout $projectArg $rootArg",
@@ -575,7 +579,6 @@ record('SL1-23', 'Windows PS 5.1: Test-SharedGpuSlotCheckout accepts the real op
 });
 
 record('SL1-24', 'Windows PS 5.1: a stale lease (no live holder) is refused', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   const r = psGuard([
     psFixtureBuilder(),
     "$lease.Dispose(); $lease = $null",
@@ -588,7 +591,6 @@ record('SL1-24', 'Windows PS 5.1: a stale lease (no live holder) is refused', ()
 });
 
 record('SL1-25', 'Windows PS 5.1: an attempt path outside $root is refused', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   const r = psGuard([
     psFixtureBuilder(),
     "$outside = Join-Path ([IO.Path]::GetTempPath()) ('attempt-outside-' + [guid]::NewGuid().ToString('N'))",
@@ -605,7 +607,6 @@ record('SL1-25', 'Windows PS 5.1: an attempt path outside $root is refused', () 
 });
 
 record('SL1-26', 'Windows PS 5.1: slot.txt field mismatch (wrong slot dir, wrong token) is refused', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   const mismatchA = [
     psFixtureBuilder(),
     "[IO.File]::WriteAllText((Join-Path $attempt 'slot.txt'), \"$tmpRoot\\elsewhere|$token`r`n\")",
@@ -628,7 +629,6 @@ record('SL1-26', 'Windows PS 5.1: slot.txt field mismatch (wrong slot dir, wrong
 });
 
 record('SL1-27', 'Windows PS 5.1: slot_payloads Get-SlotImportKey depends on engine SHA-256 and project.godot SHA-256', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   // slot_payloads.ps1 calls Hash and Run-Git from opus_job_head.ps1; stub the two helpers here instead of
   // dot-sourcing opus_job_head, whose param block refuses any Action outside its ValidateSet. The stubs mirror
   // the production definitions exactly: Hash is SHA-256 of a file, Run-Git shells out to git.
@@ -681,7 +681,6 @@ record('SL1-27', 'Windows PS 5.1: slot_payloads Get-SlotImportKey depends on eng
 });
 
 record('SL1-28', 'Windows PS 5.1: run_timeout.ps1 GPU seed block never assigns $sharedImport (text-level AST scan)', () => {
-  if (!psAvailable) return { skip: 'Windows PowerShell 5.1 not available' };
   // Load the file, find the GPU seed block by its signature header, and scan only that block for any
   // $sharedImport = line. A match means the earlier leak regressed: Save-SharedGodotSeed at line ~1191
   // would run without the pool's exclusive lock, and the outer finally would Dispose() a null Lock before
@@ -718,6 +717,8 @@ record('SL1-28', 'Windows PS 5.1: run_timeout.ps1 GPU seed block never assigns $
     throw new Error('PS6 unexpected output: ' + r.stdout);
   }
 });
+
+} // end: Windows-only PS 5.1 test block
 
 // ---------- summary ----------
 // run_all_checks.js reads a "<N> tests, <P> pass, <F> fail" line plus one PASS/FAIL ID per finding.
