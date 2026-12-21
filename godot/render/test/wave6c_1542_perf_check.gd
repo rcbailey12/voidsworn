@@ -53,6 +53,7 @@ const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
 const DEAD_WRECK := preload("res://render/dead_wreck.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const DEATH_BEATS := preload("res://fx/fx_death_beats.gd")
 const MANIFEST := "res://render/test/shader_bank_manifest.txt"
 
 const TEST_ROOT := "user://wave6c_1542_perf_check_tmp"
@@ -141,6 +142,7 @@ func _run() -> void:
 	_test_build_shader_bank_and_parity(bank_dir)
 	_test_runtime_variants_hit_bank(bank_dir)
 	_test_build_assets_cli_if_needed_and_albedo_upgrade()
+	_test_cold_checkout_build_assets_shaders_only()
 	_test_fx_hull_late_watch(bank_dir)
 	_test_blocker_tumble_clock_unmutated(bank_dir)
 	await _test_albedo_mean_and_batched_wreck_warm()
@@ -598,6 +600,71 @@ func _test_build_assets_cli_if_needed_and_albedo_upgrade() -> void:
 		"build_assets.gd --shaders-only verified %d/%d .gdshader files with matching SHA-256" % [only_ok, only_shaders.size()])
 
 
+# Issue 4234: mirror project.godot + non-test scripts/shaders/tables/.import sidecars with NO .godot/imported/ cache,
+# then run build_assets.gd -- --shaders-only in a real subprocess so any compile-time texture preload fails immediately.
+func _copy_cold_project_dir(src_abs: String, dst_abs: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dst_abs)
+	var da := DirAccess.open(src_abs)
+	if da == null:
+		return
+	da.list_dir_begin()
+	var item := da.get_next()
+	while not item.is_empty():
+		if item != "." and item != "..":
+			var src_child := src_abs.path_join(item)
+			var dst_child := dst_abs.path_join(item)
+			if da.current_is_dir():
+				if item != ".godot" and item != "gen" and item != "addons" and item != "test":
+					_copy_cold_project_dir(src_child, dst_child)
+			else:
+				var keep := item == "project.godot" \
+					or item.ends_with(".gd") \
+					or item.ends_with(".gdshader") \
+					or item.ends_with(".gdshaderinc") \
+					or item.ends_with(".tres") \
+					or item.ends_with(".json") \
+					or item.ends_with(".import")
+				if keep:
+					var bytes := FileAccess.get_file_as_bytes(src_child)
+					var wf := FileAccess.open(dst_child, FileAccess.WRITE)
+					if wf != null:
+						wf.store_buffer(bytes)
+						wf.close()
+		item = da.get_next()
+	da.list_dir_end()
+
+
+func _test_cold_checkout_build_assets_shaders_only() -> void:
+	var cold_root := TEST_ROOT.path_join("cold_checkout_4234")
+	var cold_proj := cold_root.path_join("godot")
+	var cold_gen := cold_root.path_join("gen")
+	var cold_proj_abs := ProjectSettings.globalize_path(cold_proj)
+	var cold_gen_abs := ProjectSettings.globalize_path(cold_gen)
+	_copy_cold_project_dir(ProjectSettings.globalize_path("res://"), cold_proj_abs)
+	_check(not DirAccess.dir_exists_absolute(cold_proj_abs.path_join(".godot/imported")),
+		"cold checkout mirror starts with no .godot/imported directory")
+	var out: Array = []
+	var args: Array = [
+		"--headless", "--path", cold_proj_abs,
+		"--script", "res://render/build_assets.gd",
+		"--", "--shaders-only", "--gen", cold_gen_abs,
+	]
+	var rc := OS.execute(OS.get_executable_path(), args, out, true)
+	var log_txt := "\n".join(out)
+	var has_err := ("SCRIPT ERROR" in log_txt) or ("Parse Error" in log_txt) or ("ERROR:" in log_txt)
+	if rc != 0 or has_err:
+		printerr(log_txt)
+	_check(rc == 0 and not has_err,
+		"cold-checkout build_assets.gd --shaders-only exited 0 with zero SCRIPT/Parse ERRORs (rc=%d)" % rc)
+	var idx_path := cold_gen_abs.path_join("shaders/index.json")
+	_check(FileAccess.file_exists(idx_path), "cold-checkout build_assets.gd --shaders-only wrote shaders/index.json")
+	if FileAccess.file_exists(idx_path):
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(idx_path))
+		var cold_shaders: Dictionary = parsed.get("shaders", {}) if parsed is Dictionary else {}
+		_check_manifest(cold_shaders, "cold-checkout build_assets.gd --shaders-only")
+	_rm_tree(cold_root)
+
+
 func _test_fx_hull_late_watch(bank_dir: String) -> void:
 	SKEEP.clear_static()
 	HULL.clear_shader_cache()
@@ -867,6 +934,23 @@ func _test_export_presets_retired_lw_exclusion() -> void:
 	_check(not matches_exclude.call("gen/rocks/rock_a.res"), "gen/rocks/* is NOT excluded")
 	_check(not matches_exclude.call("gen/sky.res"), "gen/sky.res is NOT excluded")
 	_check(not matches_exclude.call("gen/shaders/index.json"), "gen/shaders/* is NOT excluded")
+	# Issue 4234: runtime-loaded death plate and tether textures stay included in the exported .pck and load cleanly.
+	for rel_tex in [
+		"fx/atlases/death/sunward_torn_iron_surface.png",
+		"fx/atlases/death/sunward_torn_iron_normal.png",
+		"assets/fx/parting_loom.png",
+	]:
+		_check(not matches_exclude.call(rel_tex), "export_presets.cfg keeps %s in the exported .pck" % rel_tex)
+		_check(FileAccess.file_exists("res://" + rel_tex), "runtime-loaded texture exists on disk: " + rel_tex)
+	var slag_sun := DEATH._slag_material({"faction": "sunward"})
+	_check(slag_sun.get_shader_parameter("plate_albedo") is Texture2D
+		and slag_sun.get_shader_parameter("plate_normal") is Texture2D,
+		"Sunward slag material loads sunward_torn_iron surface and normal textures at runtime")
+	_check(DEATH_BEATS.loom_texture() is Texture2D,
+		"fx_death_beats.loom_texture() loads parting_loom.png at runtime")
+	STATIC_CACHES.clear_all()
+	_check(DEATH._sunward_plate_albedo == null and DEATH._sunward_plate_normal == null and DEATH_BEATS._loom_tex == null,
+		"StaticCaches.clear_all() releases cached sunward torn iron and parting loom textures")
 
 	# Opus R1 regression: trail.gd kind_for() for torp and rockets must resolve via Stage 2 COMBAT_VFX
 	# wpn_trail_exhaust_plume without relying on the excluded retired lw_trail_exhaust_* folders.

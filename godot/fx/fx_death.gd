@@ -424,6 +424,9 @@ static func route_texture(fx, rel: String, seed_index := -1) -> Texture2D:
 # Three maps with baked colour and heat. The meta tells callers to sample the whole cell and keep the shader define.
 static func route_material(fx, code: String, rel: String, production := false, seed_index := -1) -> ShaderMaterial:
 	var m: ShaderMaterial = fx.mat(code, 2, ("#define COMPAT\n" if fx.compat else "") + "#define ROUTE_BAKED\n", "route " + rel)
+	if rel.is_empty():
+		m.set_meta("route", true)
+		return m
 	if production and seed_index < 0: seed_index = fx.rng.randi_range(0, 2)
 	for key in ["color", "flow", "thickness"]:
 		m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], route_texture(fx, rel + key + ".png", seed_index))
@@ -2065,14 +2068,32 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 # material as its index among the inputs' materials and take the new battle's in its place. The same pieces, LOD-free as
 # every cover cut is, so a wreck looks exactly as a fresh cut would. Kept until the cap (oldest out first) or the quit.
 const SESSION_CUT_LIMIT := 24
+const SUNWARD_TORN_IRON_SURFACE := "res://fx/atlases/death/sunward_torn_iron_surface.png"
+const SUNWARD_TORN_IRON_NORMAL := "res://fx/atlases/death/sunward_torn_iron_normal.png"
+static var _sunward_plate_albedo: Texture2D = null
+static var _sunward_plate_normal: Texture2D = null
 static var _session_cuts: Dictionary = {}   # bucket [faction, L, seeds] -> Array of entries (see _remember_session_cut)
 static var _session_cut_count := 0
 static var session_cut_hits := 0   # not GPU: a count for the load bench and checks
 static var session_cut_off := false   # not GPU: a switch for checks that need a fresh cut every time
 
 
+static func _sunward_torn_iron_albedo() -> Texture2D:
+	if _sunward_plate_albedo == null:
+		_sunward_plate_albedo = ResourceLoader.load(SUNWARD_TORN_IRON_SURFACE, "Texture2D") as Texture2D
+	return _sunward_plate_albedo
+
+
+static func _sunward_torn_iron_normal() -> Texture2D:
+	if _sunward_plate_normal == null:
+		_sunward_plate_normal = ResourceLoader.load(SUNWARD_TORN_IRON_NORMAL, "Texture2D") as Texture2D
+	return _sunward_plate_normal
+
+
 static func clear_static() -> void:
 	CUT_CACHE.flush_writes()
+	_sunward_plate_albedo = null
+	_sunward_plate_normal = null
 	_session_cuts.clear()
 	_session_cut_count = 0
 	_cut_helper_lock.lock()
@@ -3330,8 +3351,8 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 		_bind_chorus_trim(mat, pc)
 	if kind == CAP_METAL and str(pc.get("faction", "")) == "sunward":
 		mat.set_shader_parameter("plate_on", true)
-		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron_surface.png"))
-		mat.set_shader_parameter("plate_normal", preload("res://fx/atlases/death/sunward_torn_iron_normal.png"))
+		mat.set_shader_parameter("plate_albedo", _sunward_torn_iron_albedo())
+		mat.set_shader_parameter("plate_normal", _sunward_torn_iron_normal())
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
 		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))

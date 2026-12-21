@@ -2086,7 +2086,7 @@ static func collect_production_shaders() -> Dictionary:
 		var cb_add_sh: Shader = flip_batch.CombatBatch._cached_shader(fx_inst, combat_vfx.SHADER_EMISSIVE, "add")
 		if cb_add_sh != null:
 			_sb_add(out, cb_add_sh.code, "fx:combat_vfx_batch_add" + csuf)
-		var him: ShaderMaterial = weap_script.hull_impact_material(fx_inst, "death/small/flash_")
+		var him: ShaderMaterial = weap_script.hull_impact_material(fx_inst, "")
 		if him != null and him.shader != null:
 			_sb_add(out, him.shader.code, "fx_weapons:hull_impact" + csuf)
 		fx_inst.free()
@@ -2212,6 +2212,8 @@ static func build_shader_bank(shaders_dir: String) -> Dictionary:
 	if DirAccess.make_dir_recursive_absolute(abs_dir) != OK:
 		return {"ok": false, "error": "cannot create " + shaders_dir, "count": 0}
 	var collected := collect_production_shaders()
+	if collected.is_empty():
+		return {"ok": false, "error": "collected 0 production shaders", "count": 0}
 	var by_id := {}   # s_<sha256_16> -> {sha256, code, source}
 	for code_var in collected:
 		var code := str(code_var)
