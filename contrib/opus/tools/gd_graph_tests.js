@@ -303,6 +303,72 @@ try {
       '',
     ].join('\n'),
 
+    // Regression fixtures for := and : Type = local bindings vs inline suite colons
+    'godot/core/typed_a.gd': [
+      'extends RefCounted',
+      'static func typed_ping() -> int:',
+      '\treturn 10',
+      '',
+      'static func shadow_ping() -> int:',
+      '\treturn 11',
+      '',
+    ].join('\n'),
+
+    'godot/core/typed_b.gd': [
+      'extends RefCounted',
+      'static func typed_ping() -> int:',
+      '\treturn 20',
+      '',
+      'static func shadow_ping() -> int:',
+      '\treturn 22',
+      '',
+    ].join('\n'),
+
+    'godot/core/typed_bindings.gd': [
+      'extends Node',
+      'const BAZ := preload("res://core/typed_b.gd")',
+      'const FOO := preload("res://core/typed_b.gd")',
+      '',
+      'func case1_walrus_var() -> int:',
+      '\tvar FOO := preload("res://core/typed_a.gd")',
+      '\treturn FOO.typed_ping()',
+      '',
+      'func case2_typed_var() -> int:',
+      '\tvar BAR: GDScript = preload("res://core/typed_a.gd")',
+      '\treturn BAR.typed_ping()',
+      '',
+      'func case3_local_const() -> int:',
+      '\tconst FOO := preload("res://core/typed_a.gd")',
+      '\treturn FOO.typed_ping()',
+      '',
+      'func case4_nested_if_walrus(flag: bool) -> int:',
+      '\tvar acc := 0',
+      '\tif flag:',
+      '\t\tvar BAZ := preload("res://core/typed_a.gd")',
+      '\t\tacc += BAZ.typed_ping()',
+      '\telse:',
+      '\t\tacc += BAZ.typed_ping()',
+      '\tacc += BAZ.typed_ping()',
+      '\treturn acc',
+      '',
+      'func case6_inline_if_walrus(flag: bool) -> int:',
+      '\tvar acc := 0',
+      '\tif flag: var FOO := preload("res://core/typed_a.gd"); acc += FOO.typed_ping()',
+      '\tacc += FOO.typed_ping()',
+      '\treturn acc',
+      '',
+    ].join('\n'),
+
+    'godot/core/typed_shadow_only.gd': [
+      'extends Node',
+      'const FOO := preload("res://core/typed_b.gd")',
+      '',
+      'func case5_shadow_override() -> int:',
+      '\tvar FOO := preload("res://core/typed_a.gd")',
+      '\treturn FOO.shadow_ping()',
+      '',
+    ].join('\n'),
+
     // Regression fixture for column-0 comments inside functions and inner classes
     'godot/core/col0_comments.gd': [
       'extends Node',
@@ -523,6 +589,40 @@ try {
       'godot/core/shadow_with_top.gd:16:FOO:godot/core/shadow_b.gd',
       'godot/core/shadow_with_top.gd:24:FOO:godot/core/shadow_b.gd',
     ], 'shadow_b.gd callers must include ONLY calls inside the shadowing local/if blocks');
+
+    // Regression tests for := and : Type = local bindings vs inline suite colons (cases 1 to 6)
+    const cTypedA = runCallers('typed_ping', { root: tmpRoot, file: 'godot/core/typed_a.gd' });
+    assert.deepEqual(
+      cTypedA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`),
+      [
+        'godot/core/typed_bindings.gd:7:FOO:godot/core/typed_a.gd',   // case 1: var FOO := preload(a)
+        'godot/core/typed_bindings.gd:11:BAR:godot/core/typed_a.gd',  // case 2: var BAR: GDScript = preload(a)
+        'godot/core/typed_bindings.gd:15:FOO:godot/core/typed_a.gd',  // case 3: const FOO := preload(a)
+        'godot/core/typed_bindings.gd:21:BAZ:godot/core/typed_a.gd',  // case 4: nested if var BAZ := preload(a)
+        'godot/core/typed_bindings.gd:29:FOO:godot/core/typed_a.gd',  // case 6: inline if flag: var FOO := preload(a); FOO.typed_ping()
+      ],
+      ':= and : Type = local bindings must survive onto following lines in their block, and inline suite must resolve on its line'
+    );
+    const cTypedB = runCallers('typed_ping', { root: tmpRoot, file: 'godot/core/typed_b.gd' });
+    assert.deepEqual(
+      cTypedB.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`),
+      [
+        'godot/core/typed_bindings.gd:23:BAZ:godot/core/typed_b.gd',  // case 4: else branch falls back to file-level BAZ -> b.gd
+        'godot/core/typed_bindings.gd:24:BAZ:godot/core/typed_b.gd',  // case 4: post-if falls back to file-level BAZ -> b.gd
+        'godot/core/typed_bindings.gd:30:FOO:godot/core/typed_b.gd',  // case 6: post-inline-if falls back to file-level FOO -> b.gd
+      ],
+      'else and post-if calls must fall back to file-level typed_b.gd'
+    );
+
+    // Case 5: file-level const FOO := preload(b) shadowed by local var FOO := preload(a) -> 0 hits for b, 1 hit for a
+    const cShadowOnlyB = runCallers('shadow_ping', { root: tmpRoot, file: 'godot/core/typed_b.gd' });
+    assert.equal(cShadowOnlyB.prod.length, 0, 'shadowed file-level b.gd binding must get 0 hits');
+    const cShadowOnlyA = runCallers('shadow_ping', { root: tmpRoot, file: 'godot/core/typed_a.gd' });
+    assert.deepEqual(
+      cShadowOnlyA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`),
+      ['godot/core/typed_shadow_only.gd:6:FOO:godot/core/typed_a.gd'],
+      'local var FOO := preload(a) must shadow file-level const FOO := preload(b) on next line'
+    );
 
     // Column-0 comments inside functions and inner classes (findBlockEnd & findDefsInSource)
     const outCol0 = runOutline('godot/core/col0_comments.gd', { root: tmpRoot });

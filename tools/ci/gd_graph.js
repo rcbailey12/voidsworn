@@ -723,12 +723,20 @@ function collectLexicalScopes(views) {
   return scopes;
 }
 
-function enclosingScopeForBinding(scopes, line, bindIndent, beforeOnLine) {
+function isInlineSuitePrefix(beforeBinding) {
+  if (!beforeBinding || !beforeBinding.includes(':')) return false;
+  const firstStmt = beforeBinding.split(';')[0];
+  if (/:[ \t]*$/.test(firstStmt)) return true;
+  return firstStmt.includes(':') && !/^[ \t]*(?:const|var)\b/.test(firstStmt);
+}
+
+function enclosingScopeForBinding(scopes, line, bindIndent, beforeBinding) {
+  const inlineSuite = isInlineSuitePrefix(beforeBinding);
   let best = scopes[0];
   for (const s of scopes) {
     if (s.start > line || line > s.end) continue;
-    // Inline single-line declaration inside `func f(): var FOO = preload(...)`
-    const inlineInHeader = s.kind !== 'file' && s.start === line && beforeOnLine.includes(':');
+    // Inline single-line declaration inside `func f(): var FOO := preload(...)`
+    const inlineInHeader = s.kind !== 'file' && s.start === line && inlineSuite;
     if (s.kind !== 'file' && s.indent >= bindIndent && !inlineInHeader) continue;
     if (
       s.indent > best.indent ||
@@ -826,16 +834,16 @@ function extractFileImportsAndAliases(repoPath, views) {
   let extendsRaw = null;
   let extendsClass = null;
 
-  const addAlias = (name, target, line, bindIndent, beforeOnLine) => {
+  const addAlias = (name, target, line, bindIndent, beforeBinding) => {
     if (!name || !target) return;
-    const scope = enclosingScopeForBinding(scopes, line, bindIndent, beforeOnLine);
+    const scope = enclosingScopeForBinding(scopes, line, bindIndent, beforeBinding);
     let scopeStart = scope.start;
     let scopeEnd = scope.end;
     let scopeIndent = scope.indent;
     if (scope.kind === 'func') {
       scopeStart = line;
-      if (beforeOnLine.includes(':')) {
-        // Inline suite after `:` (e.g. `func f(): var FOO = ...` or `if flag: var FOO = ...`)
+      if (isInlineSuitePrefix(beforeBinding)) {
+        // Inline suite after `:` (e.g. `func f(): var FOO := ...` or `if flag: var FOO := ...`)
         scopeEnd = line;
         scopeIndent = bindIndent + 1;
       } else if (bindIndent > scope.indent) {
@@ -908,7 +916,8 @@ function extractFileImportsAndAliases(repoPath, views) {
     const isSubMember = /^\.[A-Za-z_][A-Za-z0-9_]*/.test(afterClose) && !/^\.new\s*\(/.test(afterClose);
     const aliasName = bindM ? bindM[1] : null;
     if (aliasName && !isSubMember) {
-      addAlias(aliasName, target, line, lineIndent(rawLines[line - 1]), beforeOnLine);
+      const beforeBinding = beforeOnLine.slice(0, bindM.index);
+      addAlias(aliasName, target, line, lineIndent(rawLines[line - 1]), beforeBinding);
     }
     outbound.push({ target, raw, kind, alias: aliasName, line });
   }
