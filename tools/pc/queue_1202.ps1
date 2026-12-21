@@ -142,7 +142,8 @@ exit /b %RC%
     Write-Dispatch "REFUSED $n r$run could not start lane $name ($($_.Exception.Message)) $($Job.Receipt)"
     return
   }
-  Write-Dispatch "STARTED $n r$run on lane $name ($build, $board\repo), model $model, fast $($Job.Fast), log $([IO.Path]::GetFileName($log)), PID $($child.Id) $($Job.Receipt)"
+  # R559 forces CODEX_FAST="" at launch, so the receipt always logs fast off regardless of the queue row's fast token.
+  Write-Dispatch "STARTED $n r$run on lane $name ($build, $board\repo), model $model, fast off, log $([IO.Path]::GetFileName($log)), PID $($child.Id) $($Job.Receipt)"
   $recent[$name] = [DateTime]::UtcNow
 }
 
