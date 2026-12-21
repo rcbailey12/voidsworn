@@ -17,6 +17,8 @@ const LIVING := preload("res://world/world_living.gd")
 const ROCKS := preload("res://world/world_rocks.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAIN := preload("res://main/main.gd")
+const WING := preload("res://render/squadron_wing.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const HS := 10.0
@@ -113,6 +115,7 @@ func _run() -> void:
 	await _test_board_wreck_bits_and_hulks()
 	await _test_world_living_and_rocks()
 	_test_rock_batch_threshold()
+	_test_chorus_squadron_shadows()
 	await _test_title_backdrop_time_slicing_and_ship_shadows()
 
 	StaticCaches.clear_all()
@@ -369,6 +372,37 @@ static func _collect_ship_hull_meshes(node: Node, out: Array[MeshInstance3D]) ->
 		_collect_ship_hull_meshes(child, out)
 
 
+func _check_craft_shadows(wing: WING, minimum: int) -> void:
+	var meshes: Array[MeshInstance3D] = []
+	# Start at the craft roots so the wing's trail ribbons cannot satisfy the minimum.
+	for craft in wing.craft:
+		if craft is MeshInstance3D and craft.mesh != null and craft.visible:
+			meshes.append(craft)
+		for mi: MeshInstance3D in craft.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh != null and mi.visible:
+				meshes.append(mi)
+	var off := 0
+	for mi in meshes:
+		if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			off += 1
+	_check(meshes.size() >= minimum and off == meshes.size(),
+		"visible squadron craft meshes keep SHADOW_CASTING_SETTING_OFF (%d/%d)" % [off, meshes.size()])
+
+
+func _test_chorus_squadron_shadows() -> void:
+	var before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	var sv := SHIP_VIEW.new()
+	root.add_child(sv)
+	sv.setup({"id": "sq1", "side": "player", "fac": "chorus", "cls": "Squadron",
+		"squadron": true, "q": 0, "r": 0}, Vector3.ZERO)
+	_check(sv.hull is WING, "Chorus Squadron builds a SquadronWing")
+	if sv.hull is WING:
+		_check_craft_shadows(sv.hull, 6)
+	sv.free()
+	_check(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) <= before,
+		"Chorus Squadron leaks zero orphan nodes")
+
+
 func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 	var main := TestMain.new()
 	root.add_child(main)
@@ -400,13 +434,17 @@ func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 			var hull_root: Node = sv.get("hull") as Node
 			if hull_root == null or not is_instance_valid(hull_root):
 				continue
+			if hull_root is WING:
+				_check_craft_shadows(hull_root, 1)
+				continue
 			var hull_meshes: Array[MeshInstance3D] = []
 			_collect_ship_hull_meshes(hull_root, hull_meshes)
 			for m in hull_meshes:
 				ship_meshes += 1
 				if m.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
 					ship_shadows_on += 1
-	_check(ship_meshes >= 5 and ship_shadows_on == ship_meshes,
+	# Two of the six showcase units can be squadrons.
+	_check(ship_meshes >= 4 and ship_shadows_on == ship_meshes,
 		"all ship hull/body/turret meshes keep SHADOW_CASTING_SETTING_ON (%d/%d; UI helpers skipped=%d)" % [ship_shadows_on, ship_meshes, ui_helpers_seen])
 
 	main._clear()
