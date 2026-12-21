@@ -295,14 +295,18 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger)
     try {
       $proof = Get-SlotImportProof (Join-Path $dir 'repo')
       if ($proof.engine -cne $engine -or $proof.config -cne $config -or $proof.pin -cnotmatch '\A[0-9a-f]{40}\z' -or $proof.assets -le 0) { continue }
-      $distance = 0
-      if ($proof.pin -cne $pin) {
-        # Only consider nearby history. The source fingerprint and options still have to match for each copied asset.
-        $refs = @('rev-list', '--count', '--max-count=21', "$pin...$($proof.pin)")
+      # Issue 4219 / Issue 4206: distance to the donor's pin is used only for ranking (nearer history first). The
+      # per-file matching inside Copy-PeerSlotImports already keys every seeded asset on exact source_md5 bytes and
+      # byte-identical .import options, so a far peer with matching assets is still a safe donor; the old 20 commit
+      # cutoff was discarding warm GPU slots that could have skipped a 58 minute cold --import.
+      $distance = [int]::MaxValue
+      if ($proof.pin -ceq $pin) {
+        $distance = 0
+      } else {
+        $refs = @('rev-list', '--count', "$pin...$($proof.pin)")
         $d = Get-PCGitOutput $gitExe (@('--git-dir', $mirror) + $refs)
         if ($d.Code -ne 0) { $d = Get-PCGitOutput $gitExe (@('-C', $repo) + $refs) }
-        if ($d.Code -ne 0 -or $d.Stdout[0] -notmatch '\A\d+\z' -or [int]$d.Stdout[0] -gt 20) { continue }
-        $distance = [int]$d.Stdout[0]
+        if ($d.Code -eq 0 -and $d.Stdout[0] -match '\A\d+\z') { $distance = [int]$d.Stdout[0] }
       }
       @{ Name = $name; Dir = $dir; Proof = $proof; Distance = $distance }
     } catch { Write-Verbose "slot import donor $name not usable: $($_.Exception.Message)" }

@@ -3272,7 +3272,7 @@ function Assert-NoSlotProcess($dir) {
     }
   }
 }
-function Move-SlotHoldEvidence($dir, $file, $owner, $hold, $reason) {
+function Move-SlotHoldEvidence($dir, $file, $owner, $hold, $reason, [switch]$PreserveRepo) {
   Assert-NoSlotProcess $dir
   $dest = Join-Path $dir ('saved-leftovers/' + [guid]::NewGuid().ToString('N'))
   Assert-NoLinks $dest
@@ -3295,14 +3295,35 @@ function Move-SlotHoldEvidence($dir, $file, $owner, $hold, $reason) {
       (Hash $file.FullName) -ne $hashes[$file.Name]) { throw 'slot evidence changed during proof' }
   $repo = Join-Path $dir 'repo'
   Assert-NoLinks $repo
-  if ([IO.Directory]::Exists($repo)) { [IO.Directory]::Move($repo, (Join-Path $dest 'original_repo')) }
+  # Issue 4219: on a clean read-only Failed GPU attempt, keep the warm checkout and its .godot/imported BPTC cache
+  # in place. Only the hold text, owner, last use and ledger are archived so the next lease starts warm.
+  if ($PreserveRepo) {
+    if ([IO.Directory]::Exists($repo)) {
+      Save-SlotReceipt (Join-Path $dest 'preserved_repo.json') @{ path = $repo; reason = 'clean_failed_gpu_attempt' }
+    } elseif (Test-Path -LiteralPath $repo) { throw 'repo is not a folder' }
+  } elseif ([IO.Directory]::Exists($repo)) { [IO.Directory]::Move($repo, (Join-Path $dest 'original_repo')) }
   elseif (Test-Path -LiteralPath $repo) { throw 'repo is not a folder' }
   if ($owner -and $owner -notmatch '(?m)^released ') {
     [IO.File]::AppendAllText($ownerFile, "`r`nreleased $([DateTime]::UtcNow.ToString('o')) ($reason; evidence kept)`r`n")
   }
   [IO.File]::Move($file.FullName, (Join-Path $dest 'released_hold.txt'))
   $name = Split-Path -Leaf $dir
-  Write-SlotHealLog "$(Get-WarmSlotLabel $name) $name released: $reason; evidence kept in $dest"
+  $kept = if ($PreserveRepo) { '; repo kept warm (clean failed GPU attempt)' } else { '' }
+  Write-SlotHealLog "$(Get-WarmSlotLabel $name) $name released: $reason; evidence kept in $dest$kept"
+}
+function Test-CleanFailedGpuRepo($dir) {
+  # Issue 4219 / Issue 4206: a GPU slot whose last job failed read-only (perf gate miss, look check non-zero) has no
+  # unexplained edits and a valid .git checkout; its warm BPTC .godot/imported cache must survive the hold so the
+  # next lease does not pay for a 58 minute cold --import. Any throw, unexplained edit or missing repo keeps the
+  # historical quarantine behavior (evidence moved into saved-leftovers/original_repo).
+  if ((Split-Path -Leaf $dir) -cnotin (Get-SlotNames gpu)) { return $false }
+  $repo = Join-Path $dir 'repo'
+  if (-not [IO.Directory]::Exists($repo)) { return $false }
+  try { Assert-NoLinks $repo } catch { return $false }
+  try {
+    $unexplained = @(Get-SlotWork $repo -CheckRecoveryCopies)
+    return ($unexplained.Count -eq 0)
+  } catch { return $false }
 }
 function Save-DeadSlotHold($dir) {
   Assert-SlotDir $dir
@@ -3328,12 +3349,15 @@ function Save-DeadSlotHold($dir) {
     $capHold = $info.ledger_hold -and $info.reason -match 'could not be saved \((?:slot overflow save failed:|new files (?:subject to the results cap )?total |(?:index|changes)\.patch (?:would exceed the save limit|brings the saved files to))'
     if (Get-LiveSlotOwner $dir) { Write-HoldKept $dir 'slot owner is still running'; return }
     if (-not $aged -and $file.Name -cne 'hold.txt') { Write-HoldKept $dir 'hold review marker is younger than two hours'; return }
+    $preserveRepo = $false
     if ($hold.StartsWith('Failed GPU attempt ', [StringComparison]::Ordinal)) {
       $automatic = Get-AutomaticSlotHold ([IO.File]::ReadAllText($file.FullName)) (Get-SlotLastUse $dir) $owner
       # Audit Dec 8: a failed attempt that no longer matches its owner is released once it is two hours old, like
       # every other unowned hold (evidence kept), instead of holding the slot forever.
       if (-not $automatic.failed -and -not $aged) { Write-HoldKept $dir 'failed attempt does not match the slot owner and last use'; return }
       Assert-DeadSlotOwner $dir $owner $hold $aged
+      # Issue 4219: a clean read-only Failed GPU attempt keeps the warm repo; only the hold evidence is archived.
+      $preserveRepo = Test-CleanFailedGpuRepo $dir
     } elseif (-not $aged) {
       if (-not ($info.ledger_hold -and ($info.old -or $capHold))) {
         Write-HoldKept $dir 'hold is not a failed attempt or an aged write-ledger hold, and is younger than two hours'; return
@@ -3380,7 +3404,8 @@ function Save-DeadSlotHold($dir) {
       }
       $reason = 'only rebuildable or already saved leftovers'
     }
-    Move-SlotHoldEvidence $dir $file $owner $hold $reason
+    if ($preserveRepo) { $reason = "$reason; clean read-only failed GPU attempt" }
+    Move-SlotHoldEvidence $dir $file $owner $hold $reason -PreserveRepo:$preserveRepo
   } catch {
     Write-HoldKept $dir $_.Exception.Message
   } finally { if ($reset) { $reset.Dispose() }; if ($lease) { $lease.Dispose() } }

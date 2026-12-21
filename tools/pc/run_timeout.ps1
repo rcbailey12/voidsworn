@@ -937,6 +937,32 @@ if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
       exit 0
     }
     if ($importState -cnotmatch '\A(?:warm import|cold import, seeded from slot_gpu_[0-9]+)\z') { $importState = 'cold import, full' }
+    # Issue 4219 / Issue 4206: on a cold GPU slot import, also try to hardlink BPTC assets from the content-addressed
+    # shared pool, so a slot without a warm peer can start from a warm shared seed instead of paying for a 58 minute
+    # full --import. Assert-SharedImportScratch enforces the same strict safety checks as every other allowed checkout.
+    if ($env:TMO_SHARED_IMPORT -ceq '1' -and $importState -ceq 'cold import, full') {
+      $sharedImport = $null
+      try {
+        . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
+        Assert-SharedImportScratch $slotImportProject $env:TEMP $gpuRoot
+        $variant = $argLine -replace '(?:^|\s)--path(?:\s+|=)(?:"[^"\r\n]+"|[^\s"]+)', ''
+        $sharedImport = Open-SharedImport $gpuRoot $slotImportProject $slotImportExe $variant -ReadOnlySeed
+        if ($null -ne $sharedImport) {
+          Import-SharedGodotSeed $sharedImport -ReadOnlySeed
+          Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport 'before_import')
+          if ($sharedImport.Assets -gt 0) {
+            $importState = 'cold import, seeded from shared pool'
+            $note = "shared Godot seed on GPU slot $($sharedImport.Pin): $($sharedImport.Assets) assets, $($sharedImport.Linked) linked bytes"
+            Write-Output $note
+            Write-JobStepEvidence $note
+          }
+        }
+      } catch {
+        Write-Output "run_timeout: shared Godot seed skipped on GPU slot: $($_.Exception.Message)"
+      } finally {
+        if ($sharedImport -and $sharedImport.Lock) { $sharedImport.Lock.Dispose() }
+      }
+    }
     $Seconds = Get-SlotImportCeiling $Seconds $importState
     $importNote = "step $stepName`: $importState (ceiling $Seconds s)"
     Write-JobStepEvidence $importNote

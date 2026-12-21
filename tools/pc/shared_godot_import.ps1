@@ -81,12 +81,58 @@ function Test-SharedExportCheckout($projectFull, $root) {
   return $true
 }
 
+function Test-SharedGpuSlotCheckout($projectFull, $root) {
+  # Issue 4219 / Issue 4206: let an owned GPU slot checkout (slots/slot_gpu_N/repo/godot) seed from the content-addressed
+  # shared import pool, with the same strict safety guards every other allowed checkout gets (RULEBOOK 3.3 untrusted-path
+  # rejection): the project must live under $root, the slot leaf must be slot_gpu_N, owner.txt must name an unreleased
+  # attempt whose token has a matching holder_$token.txt receipt, and both .git and project.godot must be present.
+  if (-not $root) { return $false }
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $false }
+  $base = Get-Item -LiteralPath $root -Force
+  if ($base -isnot [IO.DirectoryInfo] -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'PC root is not a plain folder'
+  }
+  $rootFull = $base.FullName.TrimEnd('\', '/')
+  if (-not $projectFull.StartsWith($rootFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    return $false
+  }
+  $rel = $projectFull.Substring($rootFull.Length + 1).Replace('\', '/')
+  $parts = $rel -split '/'
+  if ($parts.Count -ne 4 -or $parts[0] -ine 'slots' -or $parts[1] -cnotmatch '\Aslot_gpu_[0-9]+\z' -or
+      $parts[2] -ine 'repo' -or $parts[3] -ine 'godot') { return $false }
+  $slotDir = Assert-PayloadPath $rootFull "$($parts[0])/$($parts[1])"
+  $repo = Assert-PayloadPath $slotDir 'repo'
+  $expectedProject = Assert-PayloadPath $repo 'godot'
+  if ($projectFull -ine $expectedProject) { return $false }
+  if (-not (Test-Path -LiteralPath $expectedProject -PathType Container)) { return $false }
+  $projectFile = Assert-PayloadPath $expectedProject 'project.godot'
+  if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) { return $false }
+  $gitDir = Assert-PayloadPath $repo '.git'
+  if (-not (Test-Path -LiteralPath $gitDir -PathType Container)) { return $false }
+  $ownerFile = Assert-PayloadPath $slotDir 'owner.txt'
+  if (-not (Test-Path -LiteralPath $ownerFile -PathType Leaf)) { return $false }
+  $owner = [IO.File]::ReadAllText($ownerFile)
+  if ($owner -match '(?m)^released ') { return $false }
+  if ($owner -cnotmatch '(?m)^token ([0-9a-f]{32})\r?$') { return $false }
+  $token = $Matches[1]
+  if ($owner -cnotmatch '(?m)^attempt [^\r\n]+\r?$') { return $false }
+  $holderFile = Assert-PayloadPath $slotDir "holder_$token.txt"
+  if (-not (Test-Path -LiteralPath $holderFile -PathType Leaf)) { return $false }
+  $slotFile = Assert-PayloadPath $slotDir 'slot.txt'
+  if (-not (Test-Path -LiteralPath $slotFile -PathType Leaf)) { return $false }
+  $slotLine = [IO.File]::ReadAllText($slotFile).Trim()
+  $slotParts = $slotLine.Split('|')
+  if ($slotParts.Count -ne 2 -or $slotParts[1] -cne $token) { return $false }
+  return $true
+}
+
 function Assert-SharedImportScratch($project, $scratch, $root = $null) {
   if (-not $project) { throw 'shared import needs a project path' }
   $projectFull = [IO.Path]::GetFullPath($project).TrimEnd('\', '/')
   if (Test-SharedLookBenchScratch $projectFull $scratch) { return }
   if ($root -and (Test-SharedExportCheckout $projectFull $root)) { return }
-  if ($root) { throw 'shared import needs private look bench scratch or an owned OPUS3055_EXE or playtest_export checkout' }
+  if ($root -and (Test-SharedGpuSlotCheckout $projectFull $root)) { return }
+  if ($root) { throw 'shared import needs private look bench scratch, an owned OPUS3055_EXE or playtest_export checkout, or an owned GPU slot checkout' }
   throw 'shared import needs private look bench scratch'
 }
 
