@@ -3930,7 +3930,7 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 	if style == "pulse":
 		alpha = minf(0.68 * k + 0.22, 0.95)
 	elif style == "ripple":
-		alpha = minf(0.85 * k + 0.25, 1.15)
+		alpha = minf(0.62 * k + 0.18, 0.80)
 	var base_life := lerpf(lerpf(0.22, 0.32, mk), 0.28, esc) if use_glide else 0.22
 	var life := base_life * float(prof.get("life", 1.0)) * rough
 	if style == "glint":
