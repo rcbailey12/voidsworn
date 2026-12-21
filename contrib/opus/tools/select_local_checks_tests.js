@@ -247,6 +247,14 @@ console.log(
   const names = new Set(shaders.selected.map(x => x.name));
   assert(names.has('wave6c_1542_perf_check'), 'fx_shaders.gd must select wave6c_1542_perf_check');
   assert(names.has('smoke_lighting_check'), 'fx_shaders.gd must select smoke_lighting_check');
+  assert(names.has('explosion_alignment_4183_check'));
+  const probe = selectLocalChecks({ files: ['godot/tools/ci/vertex_probe.gd'], index: sharedIndex });
+  for (const name of ['wave6c_1542_perf_check', 'smoke_lighting_check', 'explosion_alignment_4183_check']) {
+    assert(probe.selected.find(x => x.name === name)?.reasons.some(r => r.startsWith('anchor:fx_shaders_bank')));
+  }
+  const unrelated = selectLocalChecks({ files: ['godot/unknown.gd'], index: sharedIndex });
+  assert.deepEqual(unrelated.selected.map(x => [x.name, x.setup]).sort(),
+    [['hunter_read_test', '-'], ['map_readonly_test', '-']]);
   assert(shaders.selected.length <= 40, 'fx_shaders.gd must stay bounded');
 
   const docs = selectLocalChecks({ files: ['docs/notes.md', 'tools/pc/runner.ps1'], index: sharedIndex });
@@ -358,7 +366,7 @@ console.log('PASS direct-test priority, strict budget/max-checks, unregistered *
     const res = selectLocalChecks({ files: [file], index: sharedIndex });
     const names = new Set(res.selected.map(x => x.name));
     for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
-    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:battle_'))),
+    assert(res.selected.every(x => x.reasons.some(r => r === 'campaign-read' || r.startsWith('anchor:battle_'))),
       `${file} alone selects only its anchored checks`);
     // the same through the CLI's --files path
     const lines = [];
@@ -389,7 +397,7 @@ console.log('PASS issue 4242: leaf-only edits to battle_flight, battle_arc_fans 
     assert(res.selected.length > 0, `${file} alone must select at least one check`);
     const names = new Set(res.selected.map(x => x.name));
     for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
-    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:fx_death_'))),
+    assert(res.selected.every(x => x.reasons.some(r => r === 'campaign-read' || r.startsWith('anchor:fx_death_'))),
       `${file} alone selects only its anchored checks`);
     assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
     // the same through the CLI's --files path
@@ -417,7 +425,7 @@ console.log('PASS issue 4249: leaf-only edits to fx_death_cut_types, fx_death_pl
     assert(res.selected.length > 0, `${file} alone must select at least one check`);
     const names = new Set(res.selected.map(x => x.name));
     for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
-    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:fx_death_'))),
+    assert(res.selected.every(x => x.reasons.some(r => r === 'campaign-read' || r.startsWith('anchor:fx_death_'))),
       `${file} alone selects only its anchored checks`);
     assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
     const lines = [];

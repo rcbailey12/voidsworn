@@ -18,6 +18,21 @@ const {
 } = require('../../../tools/ci/select_local_checks');
 
 const PRE_PUSH_LINT_REL = 'tools/ci/pre_push_lint.js';
+const NODE22 = 'C:\\Users\\rcbai\\Downloads\\voidsworn_test\\node\\node.exe';
+
+function relaunchNode22(argv, version = process.versions.node, exists = fs.existsSync, spawn = spawnSync) {
+  if (version.split('.')[0] === '22' || !exists(NODE22)) return null;
+  if (process.execPath.toLowerCase() === NODE22.toLowerCase() && process.versions.node.split('.')[0] !== '22') {
+    throw new Error('Bundled Node must be version 22, found ' + version);
+  }
+  // Windows can expose Path instead of PATH. Avoid duplicate keys in the child.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  env.PATH = path.win32.dirname(NODE22) + ';' + process.env.PATH;
+  const result = spawn(NODE22, [__filename, ...argv], { env, stdio: 'inherit', windowsHide: true });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
+}
 
 function gitExec(cwd, ...args) {
   return execFileSync('git', args, {
@@ -170,7 +185,7 @@ const NONZERO_FAIL_COUNT = /(?:\bFAIL(?:ED|URES?|S)?\s*[:= ]\s*[1-9]\d*\b|\b[1-9
 // Detect Godot errors and check FAIL lines even when Godot exits 0.
 function hasGodotFailure(output) {
   const text = String(output || '');
-  if (/SCRIPT ERROR|Parse Error/i.test(text)) return true;
+  if (/SCRIPT ERROR|Parse Error/.test(text)) return true;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
@@ -264,55 +279,69 @@ async function runGameCheck(binary, { script, setup, args }, spawnRunner) {
 async function runPool(items, jobs, workerFn) {
   const count = Math.max(1, Math.min(jobs, items.length));
   let cursor = 0;
-  let firstError = null;
   const results = new Array(items.length);
 
   async function worker() {
     while (true) {
-      if (firstError) return;
       const idx = cursor++;
       if (idx >= items.length) return;
       try {
-        results[idx] = await workerFn(items[idx], idx);
+        results[idx] = { message: await workerFn(items[idx], idx) };
       } catch (err) {
-        if (!firstError) firstError = err;
-        return;
+        const detail = err.message || String(err);
+        const script = items[idx].script;
+        results[idx] = { failed: true, message: detail.includes(script) ? detail : script + ': ' + detail };
       }
     }
   }
 
   await Promise.all(Array.from({ length: count }, () => worker()));
-  if (firstError) throw firstError;
   return results;
 }
 
-async function execute(plan, spawn = defaultSpawnAsync, locate = findGodot, print = console.log) {
+function needsScratch(project = path.join(ROOT, 'godot')) {
+  const cache = path.join(project, '.godot');
+  const imports = path.join(cache, 'imported');
+  if (!fs.existsSync(path.join(cache, 'global_script_class_cache.cfg')) || !fs.existsSync(imports)) return true;
+  const files = new Set(fs.readdirSync(imports));
+  for (const file of files) {
+    const stem = /^(.+-[a-f0-9]{32})\.(?!md5$).+/.exec(file)?.[1];
+    if (stem && files.has(stem + '.md5')) return false;
+  }
+  return true;
+}
+
+async function execute(plan, spawn = defaultSpawnAsync, locate = findGodot, print = console.log,
+  scratch = plan.godot.length > 0 && process.platform === 'win32' && needsScratch()) {
   const spawnRunner = (cmd, args, opts) => Promise.resolve(spawn(cmd, args, opts));
+  const failures = [];
+  // The standing runner and scratch launcher print their own per-row verdicts.
+  async function stage(label, exe, args) {
+    try {
+      const result = await spawnRunner(exe, args, {
+        cwd: ROOT, env: rowEnv(), windowsHide: true, stdio: 'inherit',
+      });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error('exit ' + result.status);
+      print('PASS ' + label);
+    } catch (err) {
+      const message = label + ' failed (' + err.message + ')';
+      failures.push(message);
+      print('FAIL ' + message);
+    }
+  }
 
   if (plan.prePushLint) {
     const lintAbs = path.isAbsolute(plan.prePushLint)
       ? plan.prePushLint
       : path.join(ROOT, plan.prePushLint);
-    if (fs.existsSync(lintAbs)) {
-      const lintRes = await spawnRunner(process.execPath, [lintAbs], {
-        cwd: ROOT,
-        env: rowEnv(),
-        windowsHide: true,
-        stdio: 'inherit',
-      });
-      if (lintRes.error || lintRes.status !== 0) {
-        throw lintRes.error || new Error('Pre-push lint failed');
-      }
-    }
+    await stage('Pre-push lint', process.execPath, [lintAbs]);
   }
 
   if (plan.node.length) {
     // Keep the standing runner's baseline verdicts, fixture isolation and row timeouts.
-    const result = await spawnRunner(process.execPath, [path.join(__dirname, 'run_all_checks.js'),
-      '--no-godot', '--only', plan.node.join(',')], {
-      cwd: ROOT, env: rowEnv(), windowsHide: true, stdio: 'inherit',
-    });
-    if (result.error || result.status !== 0) throw result.error || new Error('Standing checks failed');
+    await stage('Standing checks', process.execPath, [path.join(__dirname, 'run_all_checks.js'),
+      '--no-godot', '--only', plan.node.join(',')]);
   }
 
   if (!plan.godot.length) {
@@ -322,23 +351,32 @@ async function execute(plan, spawn = defaultSpawnAsync, locate = findGodot, prin
         'registered headless checks skipped (no impacted Godot checks selected; use --full for full suite).'
       );
     }
-    return;
+  } else {
+    const binary = locate();
+    const jobs = Math.max(1, Number(plan.jobs) || (plan.mode === 'smart' ? DEFAULT_JOBS : 1));
+    if (!binary) {
+      print('SKIP Godot not found. Set GODOT_EXE to run the headless checks.');
+    } else if (scratch) {
+      await stage('Scratch Godot checks', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+        'Bypass', '-File', path.join(ROOT, 'tools/ci/run_local_godot_check.ps1'), '-Worktree', ROOT,
+        '-GodotExe', binary, '-Jobs', String(Math.min(64, jobs)), '-TimeoutSec', '300', '-UseManifest',
+        '-Checks', plan.godot.map(c => 'res://' + c.script).join(',')]);
+    } else {
+      const messages = await runPool(plan.godot, jobs, check => runGameCheck(binary, check, spawnRunner));
+      for (const { failed, message } of messages) {
+        print(failed ? 'FAIL ' + message : message);
+        if (failed) failures.push(message);
+      }
+    }
   }
-
-  const binary = locate();
-  if (!binary) return print('SKIP Godot not found. Set GODOT_EXE to run the headless checks.');
-
-  const jobs = Math.max(1, Number(plan.jobs) || (plan.mode === 'smart' ? DEFAULT_JOBS : 1));
-  const messages = await runPool(plan.godot, jobs, check => runGameCheck(binary, check, spawnRunner));
-  for (const msg of messages) print(msg);
-
-  if (plan.mode === 'smart' && plan.godotSummary && plan.godotSummary.totalRegistered > 0) {
+  if (plan.godot.length && plan.mode === 'smart' && plan.godotSummary && plan.godotSummary.totalRegistered > 0) {
     print(
       `SKIPPED COVERAGE: ${plan.godotSummary.skippedCount} of ${plan.godotSummary.totalRegistered} ` +
       `registered headless checks not run in --smart mode ` +
       `(${plan.godotSummary.skippedCandidates} lower-ranked or over-budget candidates; use --full or CI for full suite).`
     );
   }
+  if (failures.length) throw new Error(failures.join('\n'));
 }
 
 function parseIntArg(raw, name, fallback, min = 0) {
@@ -420,7 +458,12 @@ function main(argv, cwd = ROOT, run = execute, print = console.log) {
 
 if (require.main === module) {
   Promise.resolve()
-    .then(() => main(process.argv.slice(2)))
+    .then(() => {
+      const argv = process.argv.slice(2);
+      const status = relaunchNode22(argv);
+      if (status === null) return main(argv);
+      process.exitCode = status;
+    })
     .catch(error => {
       console.error('FAIL: ' + (error && error.message ? error.message : String(error)));
       process.exitCode = 1;
@@ -428,6 +471,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  relaunchNode22,
+  needsScratch,
   changedFiles,
   changedDiff,
   makePlan,

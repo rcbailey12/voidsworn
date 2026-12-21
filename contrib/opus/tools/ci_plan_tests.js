@@ -52,7 +52,7 @@ function samples() {
     ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, skippedExcept('seat_facts_tests', 'retired_names_lint')],
     ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, skippedExcept('GPU slots', 'ship export tests', 'naming lint'), true],
     ['tools', 'tools/pc/runner.ps1', 'none', '[]', 0, false,
-      skippedExcept('PC tool tests', 'ephemeral cleanup', 'GPU slots', 'CI fixtures', 'ship job tests', 'VFX bake tests')],
+      skippedExcept('PC tool tests', 'PC Windows fixtures', 'ephemeral cleanup', 'GPU slots', 'CI fixtures', 'ship job tests', 'VFX bake tests')],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true,
       skippedExcept('CI fixtures', 'ship export tests', 'ship job tests', 'naming lint'), true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, skippedExcept('naming lint')],

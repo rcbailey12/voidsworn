@@ -85,6 +85,7 @@ try {
     fs.copyFileSync(path.join(root, file), at('repo/' + file));
   }
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
+  assert.match(texts.get('main_checks.yml'), /^    paths-ignore:\n(?:      - .*\n)*      - 'HANDOFF\.md'$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);
   if (checks.includes('  prepare:\n')) {

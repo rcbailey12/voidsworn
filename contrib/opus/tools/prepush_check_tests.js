@@ -5,17 +5,31 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { changedFiles, makePlan, hasGodotFailure, main, execute } = require('./prepush_check');
+const { changedFiles, makePlan, hasGodotFailure, main, execute: runPlan, needsScratch, relaunchNode22 } = require('./prepush_check');
+// Use the direct engine path in fixtures regardless of the test host's import state.
+const execute = (plan, spawn, locate, log = () => {}) => runPlan(plan, spawn, locate, log, false);
 const { buildChecks } = require('./run_all_checks');
-const { select, checksForShard } = require('../../../tools/ci/select_checks');
+const { select, checksForShard, WIDE_READ_CHECKS } = require('../../../tools/ci/select_checks');
 
 async function runTests() {
+  assert.equal(relaunchNode22([], '22.11.0', () => assert.fail('already on 22')), null);
+  assert.equal(relaunchNode22([], '24.0.0', () => false), null);
+  assert.equal(relaunchNode22(['--smart'], '24.0.0', () => true, (exe, args, opts) => {
+    assert.equal(exe, 'C:\\Users\\rcbai\\Downloads\\voidsworn_test\\node\\node.exe');
+    assert.deepEqual(args, [require.resolve('./prepush_check'), '--smart']);
+    assert.equal(opts.env.PATH, path.win32.dirname(exe) + ';' + process.env.PATH);
+    assert.deepEqual(Object.keys(opts.env).filter(k => /^path$/i.test(k)), ['PATH']);
+    return { status: 1 };
+  }), 1);
   // 1. Legacy full-mode makePlan compatibility (also relied on by select_checks_4083_tests.js).
   function verifyFullPlan(files, shards) {
     const plan = makePlan(files);
     const skips = new Set(select(files, true).skipRows);
     assert.deepEqual(plan.node, buildChecks().map(c => c.name).filter(name => !skips.has(name)));
     const names = shards.flatMap(shard => checksForShard(shard));
+    if (files.some(file => file.startsWith('godot/'))) {
+      names.push(...WIDE_READ_CHECKS.map(script => path.posix.basename(script, '.gd')));
+    }
     assert.deepEqual(plan.godot.map(c => c.name).sort(), [...new Set(names)].sort());
     return plan;
   }
@@ -144,6 +158,7 @@ async function runTests() {
   assert.equal(hasGodotFailure('WEAPON_LAYER_ATLAS PASS: 42 kinds, 0 failures\n'), false);
   assert.equal(hasGodotFailure('PASS 12/12 checks (0 FAIL)\n'), false);
   assert.equal(hasGodotFailure('PASS (0 failed)\n'), false);
+  assert.equal(hasGodotFailure('pass without script errors'), false);
   assert.equal(hasGodotFailure('PASS 10 checks, 0 failures, 0 failed\n'), false);
   assert.equal(hasGodotFailure('PASS 9 FAILED 0\n'), false);
   assert.equal(hasGodotFailure('breach_lod_plates_perf_check PASS\n'), false);
@@ -159,12 +174,12 @@ async function runTests() {
   assert.equal(hasGodotFailure('phase5eb_perf_check failures=1\n'), true);
   console.log('PASS hasGodotFailure detects SCRIPT ERROR, Parse Error, FAIL, FAILED and PASS+nonzero-fail lines without false positives');
 
-  // 5. Execution: parallel worker pool (--jobs N), isolated profiles, pre_push_lint hook, and fail-fast on exit 0.
+  // 5. Execution: parallel workers, isolated profiles and complete reporting even on failures.
   const onboarding = ui.godot.find(c => c.name === 'onboarding_test');
   const ok = { status: 0, stdout: '', stderr: '' };
   const locate = () => 'fake-godot';
 
-  // 5a. Pre-push lint runs first when present on disk, and aborts on failure.
+  // 5a. Lint and Node failures must still leave every Godot verdict visible.
   {
     const tmpLint = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-exec-lint-'));
     try {
@@ -190,10 +205,37 @@ async function runTests() {
       assert(logs.some(l => l.startsWith('PASS ')));
       assert(logs.some(l => l.startsWith('SKIPPED COVERAGE: 485 of 486')));
 
-      await assert.rejects(
-        () => execute(lintPlan, (exe, args) => (args[0] === lintFile ? { status: 1 } : ok), locate, () => {}),
-        /Pre-push lint failed/
-      );
+      const failed = [];
+      const checks = ['first', 'middle', 'last'].map(name => ({ ...onboarding, script: name + '.gd' }));
+      await assert.rejects(execute({ ...lintPlan, jobs: 1, godot: checks }, (exe, args) => {
+        if (args[0] === lintFile) throw new Error('lint unavailable');
+        return args.includes('res://middle.gd') ? ok : { status: 1 };
+      }, locate, line => failed.push(line)), /Pre-push lint failed.*\nStanding checks failed.*\nfirst\.gd failed[\s\S]*last\.gd failed/);
+      assert.deepEqual(failed.map(line => line.split(' ')[0]), ['FAIL', 'FAIL', 'FAIL', 'PASS', 'FAIL', 'SKIPPED']);
+      await assert.rejects(execute({ ...lintPlan, godot: [] }, () => ({ status: 1 }), locate), /Standing checks failed/);
+
+      const imports = path.join(tmpLint, '.godot/imported');
+      assert(needsScratch(tmpLint));
+      fs.mkdirSync(imports, { recursive: true });
+      fs.writeFileSync(path.join(tmpLint, '.godot/global_script_class_cache.cfg'), '');
+      assert(needsScratch(tmpLint));
+      const stem = 'art.png-' + 'a'.repeat(32);
+      fs.writeFileSync(path.join(imports, stem + '.md5'), '');
+      assert(needsScratch(tmpLint));
+      fs.writeFileSync(path.join(imports, stem + '.s3tc.ctex'), 'output');
+      assert(!needsScratch(tmpLint));
+      const calls = [];
+      await assert.rejects(runPlan({ ...lintPlan, godot: checks }, (exe, args) => {
+        calls.push({ exe, args });
+        return { status: 1 };
+      }, locate, () => {}, true), /Standing checks failed.*\nScratch Godot checks failed/);
+      assert.equal(calls.length, 3);
+      const { exe, args } = calls[2];
+      assert.equal(exe, 'powershell.exe');
+      assert.equal(path.basename(args[args.indexOf('-File') + 1]), 'run_local_godot_check.ps1');
+      assert.equal(args[args.indexOf('-Jobs') + 1], '2');
+      assert(args.includes('-UseManifest'));
+      assert.equal(args[args.indexOf('-Checks') + 1], 'res://first.gd,res://middle.gd,res://last.gd');
     } finally {
       fs.rmSync(tmpLint, { recursive: true, force: true });
     }

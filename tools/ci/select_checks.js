@@ -158,12 +158,14 @@ function scriptInputs(script, source) {
   return inputs;
 }
 
-function* headlessRows(list) {
+function* headlessRows(list, includeReads = false) {
   const names = new Set();
   for (const line of list.split(/\r?\n/)) {
     if (!line.startsWith('headless|')) continue;
-    const [, script, setup, args] = line.split('|');
-    if (setup?.startsWith('step:')) continue; // The workflow owns these, not the named runner.
+    const [, script, manifestSetup, args] = line.split('|');
+    // Hosted shards leave step rows to the workflow. Only these reads run standalone locally.
+    const setup = includeReads && WIDE_READ_CHECKS.includes(script) ? '-' : manifestSetup;
+    if (setup?.startsWith('step:')) continue;
     const name = path.posix.basename(script, '.gd');
     if (!setup || !/^[a-zA-Z0-9_-]+$/.test(name) || names.has(name)) {
       throw new Error(`invalid or duplicate headless check name: ${script}`);
@@ -203,7 +205,9 @@ function localGameChecks(paths, dir = GODOT_DIR) {
   const names = plan.gameMode === 'area' && new Set(plan.gameShards.flatMap(shard =>
     groupChecks(list, shard, script => readGodotSource(script, dir))));
   // The manifest owns eligibility. Probes, stress runs and smoke checks have no naming convention.
-  return [...headlessRows(list)].filter(({ name }) => !names || names.has(name));
+  const includeReads = game.some(file => file.startsWith('godot/'));
+  return [...headlessRows(list, includeReads)].filter(({ name, script }) =>
+    !names || names.has(name) || (includeReads && WIDE_READ_CHECKS.includes(script)));
 }
 
 function replay(ref, makePlan) {
@@ -377,6 +381,9 @@ const opusGroup = (what, rows, inputs) => ({ what, rows, inputs: [...inputs, ...
 const ROW_GROUPS = [
   { what: 'PC tool tests', inputs: PC_TOOL_INPUTS,
     rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest'] },
+  opusGroup('PC Windows fixtures', ['bench3374_restore_3532_tests', 'pc_duet_2178_tests', 'ships_snapshot_3504_tests',
+    'issue2320_bats_tests', 'pilot3124_tests', 'runner_stall_tests', 'stop_gpu_job_tests', 'runner_selftest'],
+    ['tools/pc/', 'tools/recipe/']),
   // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
   // book needs this row without pulling in the rest of the PC runner fixtures.
   opusGroup('ephemeral cleanup', ['janitor_ephemeral_tests'],
@@ -460,7 +467,8 @@ function selfTest() {
   // Specify the groups that must run. Also verify the full ordered list of rows waived.
   const pc = 'PC tool tests', ci = 'CI fixtures', ship = 'ship export tests', jobs = 'ship job tests';
   const naming = 'naming lint', seat = 'seat_facts_tests', retired = 'retired_names_lint';
-  const pcGroups = [pc, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
+  const windows = 'PC Windows fixtures';
+  const pcGroups = [pc, windows, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
   const cases = [
     [['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, ['GPU slots', ship, naming]],
     [['godot/audio/cues.json', 'docs/a.md'], false, [naming, retired]],
@@ -472,8 +480,9 @@ function selfTest() {
     [['godot/ui/campaign/map_intel.gd'], false, ['GPU slots', naming]],
     [['godot/project.godot'], true, ['GPU slots', naming]],
     [['tools/pc/runner_common.ps1'], false, pcGroups],
-    [['tools/recipe/kit.py'], false, [ship, jobs]],
-    [['tools/recipe/decimate_hull_glb.py'], false, [ship, jobs, 'hull decimation tests']],
+    [['tools/recipe/kit.py'], false, [windows, ship, jobs]],
+    [['tools/recipe/decimate_hull_glb.py'], false, [windows, ship, jobs, 'hull decimation tests']],
+    [['contrib/opus/tools/runner_stall_tests.js'], false, [windows, ci]],
     [['contrib/opus/tools/memory_lint.js'], false, [ci]],
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/test_teardown.js'], false, [pc, 'ephemeral cleanup', 'GPU slots', ci]],
@@ -589,7 +598,7 @@ function selfTest() {
 
 // Export before the replay CLI loads the planner, which uses this module.
 module.exports = { AREA_SHARD_COUNT: AREA_SHARDS.length, select, checksForShard, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
-  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };
+  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS, headlessRows };
 
 if (require.main === module) {
   const [mode, arg] = process.argv.slice(2);

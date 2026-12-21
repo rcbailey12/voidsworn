@@ -5,12 +5,19 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+function diagnostics({ status, signal, stdout, stderr, error }) {
+  return ['status=' + status, 'signal=' + signal, 'error=' + (error?.stack || error || '<none>'),
+    'stdout=' + (stdout || '<empty>'), 'stderr=' + (stderr || '<empty>')].join('\n');
+}
+assert.match(diagnostics({ status: null, signal: 'SIGKILL', error: 'interrupted' }),
+  /status=null\nsignal=SIGKILL\nerror=interrupted\nstdout=<empty>\nstderr=<empty>/);
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
 const ps = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'Bypass'] : [])];
 const probe = spawnSync(shell, [...ps, '-Command', '$PSVersionTable.PSVersion.ToString()'],
   { encoding: 'utf8', windowsHide: true });
-if (probe.error || probe.status !== 0) throw new Error(shell + ' required: ' + (probe.error || probe.stderr));
+if (probe.error || probe.status !== 0) throw new Error(shell + ' required: ' + diagnostics(probe));
 const root = path.resolve(__dirname, '../../..');
 const inputs = require('./sparse_check_inputs')(root);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs runner '));
@@ -26,22 +33,29 @@ const put = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
+const md5 = value => createHash('md5').update(value).digest('hex');
+const stem = asset => asset + '-' + md5('res://' + asset);
 function makeCache(dir, label) {
   put(path.join(dir, 'global_script_class_cache.cfg'), 'list=[]');
   put(path.join(dir, 'imported/texture'), 'warm');
   put(path.join(dir, 'origin.txt'), label);
   put(path.join(dir, '../art.png.import'), 'remap');
   put(path.join(dir, '../pinned.png.import'), 'wrong');
+  for (const asset of ['art.png', 'pinned.png']) {
+    put(path.join(dir, 'imported', stem(asset) + '.md5'), 'source_md5="' + md5('art') + '"\n');
+    put(path.join(dir, 'imported', stem(asset) + '.ctex'), 'texture');
+  }
 }
 function run(mode, checks, expected, extra = [], donor = cache) {
   const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, ...(donor ? ['-DonorCache', donor] : []),
     '-Checks', checks.split(',').map(c => 'res://test/' + c + '.gd').join(','), ...extra];
   const result = spawnSync(shell, args, opts);
-  if (result.error) throw result.error;
+  const detail = diagnostics(result);
+  if (result.error || result.signal || result.status === null) throw new Error(detail);
   const out = result.stdout + result.stderr;
-  assert.equal(result.status === 0, expected === 'PASS', out);
-  assert.match(out, new RegExp(expected, 'i'), out);
-  assert.deepEqual(fs.readdirSync(scratch).filter(x => x.startsWith('vs_local_check_')), [], out);
+  assert.equal(result.status === 0, expected === 'PASS', detail);
+  assert.match(out, new RegExp(expected, 'i'), detail);
+  assert.deepEqual(fs.readdirSync(scratch).filter(x => x.startsWith('vs_local_check_')), [], detail);
   for (const [, dir] of out.matchAll(/^Scratch (.+)$/gm)) assert(!fs.existsSync(dir.trim()), dir);
   return out;
 }
@@ -73,7 +87,12 @@ public class Engine {
     Console.WriteLine("PROFILE " + profile);
     Console.WriteLine("DONOR " + File.ReadAllText(project + "/.godot/origin.txt"));
     Console.WriteLine("SOURCE " + File.ReadAllText(project + "/" + check.Substring(6)));
+    if (check.EndsWith("good.gd")) Console.WriteLine("pass without script errors (expected FAIL diagnostic)");
+    if (check.EndsWith("profile.gd") && (args.Length != 9 || args[7] != "--" || args[8] != profile)) return 18;
+    if (check.EndsWith("args.gd") && (args.Length != 10 || args[7] != "--" || args[8] != "run" || args[9] != "2")) return 19;
     if (check.EndsWith("script.gd")) Console.Error.WriteLine("SCRIPT ERROR: broken");
+    if (check.EndsWith("log.gd")) File.WriteAllText(args[6], "SCRIPT ERROR: log only");
+    if (check.EndsWith("skip.gd")) Console.WriteLine("CI_CHECK_SKIPPED: no fixture");
     if (check.EndsWith("parse.gd")) Console.WriteLine("Parse Error: broken");
     if (check.EndsWith("fail.gd")) Console.Error.WriteLine("FAIL: broken");
     if (check.EndsWith("nonzero.gd")) return 7;
@@ -106,8 +125,9 @@ try {
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const args = process.argv.slice(2);
 const project = args[2], check = args[4], profile = process.env.APPDATA;
+const extra = check.endsWith('profile.gd') ? ['--', profile] : check.endsWith('args.gd') ? ['--', 'run', '2'] : [];
 assert.deepEqual(args, ['--headless', '--path', path.join(process.cwd(), 'godot'),
-  '--script', check, '--log-file', path.join(profile, 'godot.log')]);
+  '--script', check, '--log-file', path.join(profile, 'godot.log'), ...extra]);
 assert(profile.startsWith(path.join(process.cwd(), 'godot_checks/xdg/')));
 assert.equal(process.env.LOCALAPPDATA, profile);
 assert.equal(process.env.XDG_DATA_HOME, profile);
@@ -119,7 +139,10 @@ fs.writeFileSync(path.join(project, 'created'), 'temp');
 console.log('PROFILE ' + profile);
 console.log('DONOR ' + read('.godot/origin.txt'));
 console.log('SOURCE ' + read(check.slice(6)));
+if (check.endsWith('good.gd')) console.log('pass without script errors (expected FAIL diagnostic)');
 if (check.endsWith('script.gd')) console.error('SCRIPT ERROR: broken');
+if (check.endsWith('log.gd')) fs.writeFileSync(args[6], 'SCRIPT ERROR: log only');
+if (check.endsWith('skip.gd')) console.log('CI_CHECK_SKIPPED: no fixture');
 if (check.endsWith('parse.gd')) console.log('Parse Error: broken');
 if (check.endsWith('fail.gd')) console.error('FAIL: broken');
 if (check.endsWith('nonzero.gd')) process.exitCode = 7;
@@ -138,7 +161,11 @@ try {
   put(path.join(repo, 'godot/art.png'), 'art');
   put(path.join(repo, 'godot/pinned.png'), 'art');
   put(path.join(repo, 'godot/pinned.png.import'), 'tracked');
-  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow'])
+  put(path.join(repo, 'godot/tools/ci/godot_checks.txt'),
+    'headless|test/profile.gd|userdir|-|profile\nheadless|test/args.gd|-|run 2|args\n');
+  put(path.join(repo, 'godot/ignored/.gdignore'), '');
+  put(path.join(repo, 'godot/ignored/no-remap.png'), 'ignored');
+  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow', 'profile', 'args', 'log', 'skip'])
     put(path.join(repo, 'godot/test', name + '.gd'), 'archive');
   if (windows) windowsFixtures();
   else unixFixtures();
@@ -156,20 +183,35 @@ try {
   const before = git('status', '--porcelain');
   const out = run(review, 'good,second', 'PASS', ['-Jobs', '2']);
   assert.match(out, /Verified and archived/);
+  assert.match(out, /missing=0 stale=0/);
   assert.equal(out.match(/SOURCE archive/g)?.length, 2);
   assert.equal(new Set(out.match(/PROFILE .+/g)).size, 2);
   assert.match(run(worker, 'good', 'PASS'), /SOURCE worktree/);
+  run(worker, 'profile,args', 'PASS', ['-UseManifest']);
   assert.equal(before, git('status', '--porcelain'));
   assert.equal(fs.readFileSync(path.join(cache, 'imported/texture'), 'utf8'), 'warm');
   run(worker, 'script,parse,fail,nonzero', '4 Godot check');
   run(worker, 'script', 'SCRIPT ERROR');
   if (windows) {
-    run(worker, 'slow', 'Timeout after', ['-TimeoutSec', '1']);
+    assert.match(run(worker, 'slow,second', 'Timeout after', ['-TimeoutSec', '1']), /PASS res:\/\/test\/second/);
     assert.throws(() => process.kill(Number(fs.readFileSync(opts.env.RECEIPT)), 0), { code: 'ESRCH' });
   }
-  run(worker, 'missing', 'Missing check');
+  const mixed = run(worker, 'missing,log,skip,second', '2 Godot check');
+  assert.match(mixed, /Missing check/);
+  assert.match(mixed, /SCRIPT ERROR: log only/);
+  assert.match(mixed, /SKIP res:\/\/test\/skip/);
+  assert.match(mixed, /PASS res:\/\/test\/second/);
   run(worker, '../bad', 'Invalid check path');
   run(worker, 'good', 'warm donor', [], path.join(tmp, 'empty'));
+  const stale = path.join(tmp, 'stale/.godot');
+  makeCache(stale, 'stale');
+  put(path.join(stale, 'imported', stem('art.png') + '.md5'), 'source_md5="' + md5('old') + '"\n');
+  fs.unlinkSync(path.join(stale, 'imported', stem('pinned.png') + '.md5'));
+  put(path.join(repo, 'godot/new.png'), 'new');
+  assert.doesNotMatch(run(worker, 'good', 'missing=2 stale=1', [], stale), /SOURCE worktree/);
+  fs.unlinkSync(path.join(repo, 'godot/new.png'));
+  put(path.join(stale, 'imported', stem('art.png') + '.md5'), 'source_md5="invalid"');
+  run(worker, 'good', 'missing=1 stale=1', [], stale);
   run(worker, 'good', 'Jobs', ['-Jobs', '0']);
   run(worker, 'good', 'TimeoutSec', ['-TimeoutSec', '0']);
   run([...worker, ...review], 'good', 'parameter set');
@@ -185,6 +227,8 @@ try {
   assert.match(run(worker, 'good', 'PASS', [], null), /DONOR worktree/);
   makeCache(path.join(tmp, 'build/godot/.godot'), 'build');
   assert.match(run(review, 'good', 'PASS', [], null), /DONOR build/);
+  opts.env.VS_DONOR_CACHE = stale;
+  assert.match(run(worker, 'good', 'PASS', [], null), /DONOR build/);
   opts.env.VS_DONOR_CACHE = path.join(tmp, 'env/.godot');
   makeCache(opts.env.VS_DONOR_CACHE, 'environment');
   assert.match(run(worker, 'good', 'PASS', [], null), /DONOR environment/);
