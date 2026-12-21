@@ -964,6 +964,30 @@ static func configure_ssil_quality() -> void:
 	)
 
 
+static func warm_ssil_begin(env: Environment, quality: String, require_forward_plus := true) -> Dictionary:
+	if env == null or quality != "max" or env.ssil_enabled:
+		return {}
+	if require_forward_plus and RenderingServer.get_current_rendering_method() != "forward_plus":
+		return {}
+	var saved := {
+		"ssil_enabled": env.ssil_enabled,
+		"ssil_intensity": env.ssil_intensity,
+		"ssao_intensity": env.ssao_intensity,
+	}
+	env.ssil_enabled = true
+	env.ssil_intensity = SSIL_INTENSITY
+	env.ssao_intensity = SSAO_WITH_SSIL
+	return saved
+
+
+static func warm_ssil_end(env: Environment, saved: Dictionary) -> void:
+	if env == null or saved.is_empty():
+		return
+	env.ssil_enabled = bool(saved.get("ssil_enabled", false))
+	env.ssil_intensity = float(saved.get("ssil_intensity", SSIL_INTENSITY))
+	env.ssao_intensity = float(saved.get("ssao_intensity", 1.0))
+
+
 static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float) -> float:
 	if env == null or quality != "max":
 		if env != null and env.ssil_enabled:

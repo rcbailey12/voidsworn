@@ -40,6 +40,19 @@ const HT := preload("res://render/hull_table.gd")   # issue 2499: attack-run and
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")   # issue 3063: background weapon gas flipbooks, one draw per kind
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")   # issue 3563/3569: Stage 2 RTX 5080 combat VFX flipbooks
 const SUBSTANCE := preload("res://fx/fx_substance.gd")   # issue 4154: what the struck hull is made of
+const SMOKE := preload("res://fx/layers/smoke.gd")
+
+
+# Issue 4217: cache cyclic layer scripts per FX instance in dstate instead of calling load() on every hit.
+static func _mod(fx, path: String) -> GDScript:
+	if fx != null and fx.dstate is Dictionary:
+		var mods: Dictionary = fx.dstate.get_or_add("_fxw_mods", {})
+		if mods.has(path):
+			return mods[path]
+		var sc: GDScript = load(path)
+		mods[path] = sc
+		return sc
+	return load(path)
 
 const LOOK_BY_ID := {
 	"battery": "macro", "hbattery": "macro", "autocannon": "auto", "turret": "las", "laser": "plasma_cannon", "turbo": "plasma",
@@ -1724,7 +1737,7 @@ static func _beam_pose(shooter, from: Vector3, dir: Vector3, target, contact: Di
 
 # The transit light of this weapon's round or beam by its force: [peak, reach] (issue 4194).
 static func _transit_size(fx, base: Array) -> Array:
-	var k := clampf(load("res://fx/layers/book.gd").size(fx), 0.75, 1.5)
+	var k := clampf(_mod(fx, "res://fx/layers/book.gd").size(fx), 0.75, 1.5)
 	return [minf(float(base[0]) * k, HULL_LIGHT), float(base[1]) * sqrt(k)]
 
 
@@ -4227,8 +4240,7 @@ static func _impact_flash(fx, target, p: Vector3, n: Vector3, T: float, k: float
 
 static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int,
 		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO, surface_src = null, surface_frame = null) -> void:
-	var smoke = load("res://fx/layers/smoke.gd")
-	if smoke.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
+	if SMOKE.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
 		if surface_src != null:
 			fx.record_surface_origin(surface_src, "hit puff", p, surface_frame)
 		return
@@ -5012,11 +5024,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if surface:
 		fx.record_surface_origin(Tg, "shield arrival" if shield_only else "hull arrival", p, frame)
 	# Momentum and the ship's electrical response have separate inputs.
+	var ldr := Vector3.ZERO
 	if hull_present:
 		var absorbed := shield_only or (float(hd.get("shield", 0)) > 0.0 and not hull_damage)
 		var imp := _hit_impulse(lk, w, crit and not glance) * (ABSORBED_IMPULSE if absorbed or glance else 1.0)
-		var lhp: Vector3 = tg["lp"] if tg.has("lp") else Tg.xf().affine_inverse() * p
-		var ldr: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
+		var tg_xf: Transform3D = Tg.xf()
+		var lhp: Vector3 = tg["lp"] if tg.has("lp") else tg_xf.affine_inverse() * p
+		ldr = (tg_xf.basis.inverse() * dir).normalized()
 		var ion := lk == "ion"
 		# R412 rule 4 (Neon on PR 1699): a shield block is quiet: no brownout and no engine stutter for an absorbed lance,
 		# ion or crit; only real hull damage, a shield break, a crit or an ion hit that reaches the hull
@@ -5050,7 +5064,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var pop_power: float = (1.35 if torp else 1.05) if shield_only else (2.8 if torp else 1.9)
 		var pop_size: float = size * (0.85 if shield_only else 1.5)
 		var pop_px: float = (10.0 if torp else 6.0) if shield_only else (20.0 if torp else 12.0)
-		load("res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.12 if torp else 0.08, pop_col,
+		_mod(fx, "res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.12 if torp else 0.08, pop_col,
 			pop_power, pop_size, pop_px, Tg)
 	if shield_only:
 		if LAYERS.mod("shield") != null:   # issue 2436 (Astra on PR 2472): the shield layer sizes from the real hit result
@@ -5062,7 +5076,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		return
 	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
 	if hull_damage and hull_present and tg.has("lp"):
-		var ld: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
+		var ld: Vector3 = ldr
 		var lp0: Vector3 = tg["lp"]
 		var ln0: Vector3 = tg["ln"]
 		# Send the null lance's own look in both modes. marks_for keeps R416's three cuts with V2 on
@@ -5112,7 +5126,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	if pilot_surface:
 		if hull_present:
-			var width: float = matter_k * load("res://fx/layers/book.gd").size(fx, hd) * 0.75
+			var width: float = matter_k * _mod(fx, "res://fx/layers/book.gd").size(fx, hd) * 0.75
 			if (not tg.get("pilot_cards", true) or PILOT.draw(fx, PILOT.HIT, "scorch", p, n, T, width, 1.28, 1.0,
 					0.0, false, Tg, Tg._dmg_root, Vector3.ZERO, null, true) == null) and not Tg.dead:
 				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
@@ -5204,7 +5218,7 @@ static func _ricochet(fx, target, p: Vector3, n: Vector3, dir: Vector3, T: float
 	# A soft glint never takes a flash slot from a kill. Issue 4212 (RULEBOOK 6.9a): the baked contact pop, not a drawn glow;
 	# it books no flash and leaves fx.rng where the drawn glow left it.
 	var glint_keep: int = fx.rng.state
-	load("res://fx/layers/book.gd").draw(fx, "lw_muzzle_pop", pos, n, T, 1.2 * k, 0.12, tint, 1.2, Vector3.ZERO, 0.9, 1.0, 22.0)
+	_mod(fx, "res://fx/layers/book.gd").draw(fx, "lw_muzzle_pop", pos, n, T, 1.2 * k, 0.12, tint, 1.2, Vector3.ZERO, 0.9, 1.0, 22.0)
 	_card_spend(fx, glint_keep, 0)
 	_note(fx, "flash", "glance", Vector3.ZERO, n, 0.075, 22.0)
 	var along := dir.slide(n)
@@ -5260,7 +5274,7 @@ static func _penetration_vent(fx, target, contact: Dictionary, T: float, k: floa
 # stays at the last seat once its damage root is gone. Takes no fx.rng draw, as the drawn vent jet took none.
 static func _hull_vent(fx, target, p: Vector3, n: Vector3, T: float, k: float, col: Color, throw: bool) -> void:
 	var keep: int = fx.rng.state
-	var book = load("res://fx/layers/book.gd")
+	var book = _mod(fx, "res://fx/layers/book.gd")
 	var seat: Vector3 = p + n * 0.06 * k * fx.unit
 	if throw:
 		fx.motes(p, n, T, str(target.faction), clampf(1.6 * k, 0.8, 3.0), 0.6, 0.8, Color.TRANSPARENT, n * 0.6 * k * fx.unit)
@@ -5504,7 +5518,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 # Authored Blender branching shield arc replacing legacy sprite kind 13 and ribbon kind 6 (RULEBOOK 6.9a, issue 3323 r2).
 # Routes through BOOK.fit_row + BOOK.draw_flash so the booked disc and duration strictly cover the drawn arc (RULEBOOK 6.2).
 static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col: Color, px: float, count: int, torp: bool, hero := false) -> bool:
-	var book = load("res://fx/layers/book.gd")
+	var book = _mod(fx, "res://fx/layers/book.gd")
 	var kind := "lw_shield_arc_torp" if torp else ("lw_shield_arc_shell" if count >= 4 else "lw_shield_arc_gauss")
 	var lit := 0.606 if torp else (0.462 if count >= 4 else 0.251)
 	var centre := p + n * 0.15 * k
@@ -5937,7 +5951,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			if body:
 				if tight: duration = ORDNANCE_FIRE_LIFE
 				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
-				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
+				_mod(fx, "res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
 					(1.0 if soft else 3.8) * (0.7 if src != null and src.faction == "meridian" else 1.0), contact, energy, flash_px, frame, profile,
 					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor)
 				return
@@ -5968,8 +5982,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			# Include the bloom in the flash booking; the body stays inside that footprint.
 			mat.set_shader_parameter("size_divisor", 1.0 if body else (0.98 if soft else 1.35))
 			# Crop to the baked fireball, rather than stretching its three outer smoke lobes over the ship.
-			if body:
-				mat.set_shader_parameter("atlas_rect", Vector4(0.22, 0.24, 0.56, 0.52))
+			mat.set_shader_parameter("atlas_rect", Vector4(0.22, 0.24, 0.56, 0.52) if body else Vector4(0.0, 0.0, 1.0, 1.0))
 			var calm_power := 1.0 if body else SOFT_FLASH_POWER
 			mat.set_shader_parameter("calm_intensity", calm_power)
 			mat.set_shader_parameter("intensity", (FLASH_LIFT_POWER if lift and not body else calm_power) if soft else (3.8 if body else 5.2))

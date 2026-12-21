@@ -2552,9 +2552,16 @@ func _set_wear(fx, hpf: float) -> void:
 		_list_side = 0.0
 	# a refresh also whenever wear reaches or leaves zero (Sol review: a small last repair left fx_weather at 0.0075)
 	if absf(hull_wear - _wear_shown) > 0.02 or _wear_marks != _marks.size() or ((hull_wear == 0.0) != (_wear_shown == 0.0)):
-		if hull_wear > 0.0:
+		var assigned_now := false
+		if hull_wear > 0.0 and not _damage_surfaces_assigned:
 			ensure_damage_surfaces(fx)   # Neon on PR 1631: spread damage can wear a hull before any section breaches
-		_apply_wear()
+			assigned_now = _damage_surfaces_assigned
+		if assigned_now:
+			# BREACH._inside_overlay already applied hull_wear and wear_patches() to every surface.
+			_wear_shown = hull_wear
+			_wear_marks = _marks.size()
+		else:
+			_apply_wear()
 
 
 # Issue 1587 (Neon on PR 1631): the hull's lights (fx_flick, the wear) live on its damage surfaces, which only a breach used
@@ -2861,7 +2868,8 @@ func _apply_stages(fx, want: Array, marks_changed := false) -> void:
 	if wounds_v2:
 		_refresh_capability(fx)
 		_cap_seen = true
-	_refresh_damage_emitters(fx)
+	# Issue 4217: update engine tier and dead_nozzles BEFORE refreshing damage emitters so a stage jump
+	# that drops an engine tier builds emitters once instead of twice on breach f0.
 	if wounds_v2:
 		var tier := engine_tier_for(int(stage[0]), _want_eng_hit) if not squadron else 0
 		if tier != eng_tier:
@@ -2873,11 +2881,11 @@ func _apply_stages(fx, want: Array, marks_changed := false) -> void:
 			eng_tier = tier
 			_eng_sputter = tier >= 1
 			_build_engines(fx)
-			_refresh_damage_emitters(fx)   # the dead nozzles' bell smoke (the key carries the tier)
 			_wlog(["eng_tier", tier, fx.now])
 	elif (int(stage[0]) >= 3) != _eng_sputter:
 		_eng_sputter = int(stage[0]) >= 3
 		_build_engines(fx)
+	_refresh_damage_emitters(fx)
 	if working_fleet and not squadron:
 		_update_lamp_sections()
 		if idle_on and _lamp_key(fx) != _idle_key:

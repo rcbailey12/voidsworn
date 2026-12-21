@@ -396,11 +396,12 @@ class Pictures:
 	const NAME := "fx_pooled_picture"
 	const KEEP_METAS := {&"pic_key": true, &"pic_bank": true, &"pic_gen": true, &"pic_live": true}
 	# Banks whose callers always write every dynamic uniform on take(), keeping static atlas/spec uniforms intact.
-	const SELF_RESET_KEYS := {"core_body": true}
-	const SELF_RESET_PREFIXES := ["combat_vfx|", "wgas|", "wburst|"]
+	const SELF_RESET_KEYS := {"core_body": true, "split_gas": true}
+	const SELF_RESET_PREFIXES := ["combat_vfx|", "wgas|", "wburst|", "impact|"]
 	var quad: QuadMesh
 	var free_by_key := {}   # key -> Array of hidden MeshInstance3D
 	var uniforms := {}      # Shader -> PackedStringArray of its non-texture uniform names
+	var _self_reset_cache := {}
 	var _live_gens := {}    # instance_id -> pic_gen for every currently checked-out picture
 	var made := 0           # pictures built (new nodes and materials)
 	var reused := 0         # pictures taken back out of the pool
@@ -436,13 +437,17 @@ class Pictures:
 				_live_gens.erase(iid)
 		live = _live_gens.size()
 
-	static func _is_self_reset(key: String) -> bool:
-		if SELF_RESET_KEYS.has(key):
-			return true
-		for prefix in SELF_RESET_PREFIXES:
-			if key.begins_with(prefix):
-				return true
-		return false
+	func _is_self_reset(key: String) -> bool:
+		if _self_reset_cache.has(key):
+			return bool(_self_reset_cache[key])
+		var ok := SELF_RESET_KEYS.has(key)
+		if not ok:
+			for prefix in SELF_RESET_PREFIXES:
+				if key.begins_with(prefix):
+					ok = true
+					break
+		_self_reset_cache[key] = ok
+		return ok
 
 	# Pre-populate a bank under `parent` during warmup so the first combat volley reuses warm nodes instead of allocating.
 	func prewarm(parent: Node, key: String, make: Callable, count: int, variant := "") -> int:
@@ -528,7 +533,7 @@ class Pictures:
 		mi.set_meta("pic_live", false)
 		var base_key: String = str(mi.get_meta("pic_key")) if mi.has_meta("pic_key") else ""
 		var key: String = str(mi.get_meta("pic_bank")) if mi.has_meta("pic_bank") else base_key
-		var free: Array = free_by_key.get(key, [])
+		var free: Array = free_by_key[key] if free_by_key.has(key) else []
 		if free.size() >= KEEP:
 			mi.queue_free()
 			return
@@ -545,14 +550,16 @@ class Pictures:
 		for m in mi.get_meta_list():
 			if not KEEP_METAS.has(m):
 				mi.remove_meta(m)
-		mi.transform = Transform3D.IDENTITY
+		if mi.transform != Transform3D.IDENTITY:
+			mi.transform = Transform3D.IDENTITY
 		if not _is_self_reset(base_key):
 			var mat := mi.material_override as ShaderMaterial
 			if mat != null and mat.shader != null:
 				for u in _names(mat.shader):
 					mat.set_shader_parameter(u, null)
 		free.append(mi)
-		free_by_key[key] = free
+		if not free_by_key.has(key):
+			free_by_key[key] = free
 
 	func _names(sh: Shader) -> PackedStringArray:
 		if not uniforms.has(sh):
