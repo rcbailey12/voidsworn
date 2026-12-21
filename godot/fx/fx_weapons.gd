@@ -1652,11 +1652,22 @@ static func _beam_lenses(fx, from: Vector3, dir: Vector3, length: float, fire: f
 
 static func _harmonics(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, col: Color, k: float, beam: Dictionary) -> void:
 	var travel := life * 0.62
+	# Issue 4212 (RULEBOOK 6.9a): three staggered baked hoops ride down the beam in place of the drawn hex rings; they never
+	# travel past the beam's own contact. fx.rng moves on by the three draws the rings took.
+	var book = load("res://fx/layers/book.gd")
+	var keep: int = fx.rng.state
 	for j in 3:
-		# Three staggered wavefronts never travel past the beam's own contact.
-		fx.ring(from, dir, fire + life * 0.16 * float(j), travel, col, 1.25,
-			3.8 * k, 5.2 * k, SH.RING_HARMONIC, length / travel)
-		fx.pools["rng"].bind_beam(beam, "harmonic")
+		book.draw(fx, "lw_muzzle_ring", from, dir, fire + life * 0.16 * float(j), 5.2 * k, travel, col, 1.25,
+			dir * (length / travel), 0.85, 1.0, 0.0, null, -1.0, beam)
+	_card_spend(fx, keep, 3)
+
+
+# Issue 4212: a baked card that replaced a drawn shape leaves fx.rng where the drawn shape left it (`draws` random numbers on),
+# whether or not the card drew (a missing atlas or a thinned background piece draws none).
+static func _card_spend(fx, keep: int, draws: int) -> void:
+	fx.rng.state = keep
+	for i in draws:
+		fx.rng.randf()
 
 
 # R271 replaces the two-frame/26 px null shot. One head moves at the original
@@ -3585,7 +3596,11 @@ static func _shot_down(fx, p: Dictionary) -> void:
 	var pfac := str(p.get("faction", FLOOK.FALLBACK))
 	var down_col := Color(0.70, 0.86, 0.20) if pfac == "chorus" else (Color(0.72, 0.50, 1.0) if pfac == "eclipse" else PD_TRACER)
 	_burst(fx, pp, -d, now, 0.9 * k, "flash", 0.10, down_col, 4.2, 11.0)
-	fx.ring(pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 0.23, down_col, 0.8, 0.4 * k, 3.6 * k, 3, 0.0, 0.0, 22.0)
+	# Issue 4212 (RULEBOOK 6.9a): the intercepted round's ring is the baked hoop, with the one fx.rng draw the drawn ring took.
+	var ring_keep: int = fx.rng.state
+	load("res://fx/layers/book.gd").draw(fx, "lw_muzzle_ring", pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 3.6 * k, 0.23,
+		down_col, 0.8, Vector3.ZERO, 0.85, 1.0, 22.0)
+	_card_spend(fx, ring_keep, 1)
 	# Small sparks off the intercepted round, in the round's faction colour (Chorus is organic: spore mist, zero metal sparks).
 	if pfac != "chorus":
 		_impact_sparks(fx, pp, -d, now, k * 0.7, pfac, 5, 14.0, fx.SparkRole.WEAPON)
@@ -4174,7 +4189,7 @@ static func _substance_motes(fx, faction: String, p: Vector3, n: Vector3, axis: 
 		var v: Vector3 = _outward(n, fx.rcone(aim, spread), 0.08) * speed * k * fx.unit * 0.55
 		for i in maxi(0, draws - 2):
 			fx.rng.randf()
-		if not drawn:
+		if not drawn and fx.quality != "low":   # issue 4212: Low draws the authored card or nothing, never code embers
 			var state: int = fx.rng.state
 			# A round, cooling point with no elongated mesh or tail. Preserve the hit's normal RNG budget.
 			fx.spr(p, T + j * 0.008, life, fallback_tint, 1.8 * power * (0.68 if fx.reduce_flashing else 1.0), 0.10 * k, 0.06 * k,
@@ -4491,9 +4506,9 @@ static func _norm_aoe_kind(raw: String) -> String:
 			return "ion_pulse"
 		"arcs_warm", "arcswarm", "corona":
 			return "arcs_warm"
-		"nova":
+		"nova", "pyre_nova", "pyrenova":   # issue 4212: Pyre of Stars blasts take the nova recipe
 			return "nova"
-		"station":
+		"station", "station_fire":   # issue 4212: a station's own volley takes the station recipe
 			return "station"
 		_:
 			return ""
@@ -5186,8 +5201,11 @@ static func _ricochet(fx, target, p: Vector3, n: Vector3, dir: Vector3, T: float
 	var faction := _spark_faction(target)
 	var tint := SH.shield_contact_color(faction, FLOOK.shield(faction))
 	var pos := p if surface_frame is Transform3D else p + n * 0.10 * k
-	# A soft glint never takes a flash slot from a kill.
-	fx.spr(p, T, 0.075, tint, 1.2, 1.2 * k, 0.7 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 22.0)
+	# A soft glint never takes a flash slot from a kill. Issue 4212 (RULEBOOK 6.9a): the baked contact pop, not a drawn glow;
+	# it books no flash and leaves fx.rng where the drawn glow left it.
+	var glint_keep: int = fx.rng.state
+	load("res://fx/layers/book.gd").draw(fx, "lw_muzzle_pop", pos, n, T, 1.2 * k, 0.12, tint, 1.2, Vector3.ZERO, 0.9, 1.0, 22.0)
+	_card_spend(fx, glint_keep, 0)
 	_note(fx, "flash", "glance", Vector3.ZERO, n, 0.075, 22.0)
 	var along := dir.slide(n)
 	if along.length_squared() < 0.0025:
@@ -5230,24 +5248,28 @@ static func _penetration_vent(fx, target, contact: Dictionary, T: float, k: floa
 			# The pilot wound uses a ragged ignition instead of the older vent jet.
 			if not fx.reduce_flashing:
 				fx.spr(p, T, 0.16, col, 1.35, 0.32 * k, 0.56 * k, fx.HOT_FLECK_SPRITE, n * 0.44 * k, 4.0)
-		elif light_only:
-			fx.spr(p + n * 0.06 * k, T, HIT_VENT_LIFE, col, 0.9, 0.8 * k, 1.2 * k, 18,
-				n * 0.6 * k, 2.0, 0.0, 0.0, 13.0)
-		elif _surface_hull_present(target) and not target.dead and is_instance_valid(target._dmg_root):
-			var ln: Vector3 = contact["ln"]
-			var lp: Vector3 = (contact["lp"] as Vector3) + ln * 0.06 * k
-			var pool = _heat_pool(fx, target)
-			pool.emit(POOLS.pack(Vector4(lp.x, lp.y, lp.z, T), Vector4(ln.x, ln.y, ln.z, HIT_VENT_LIFE),
-				Vector4(col.r, col.g, col.b, 0.9), Vector4(1.4 * k * fx.unit, 2.3 * k * fx.unit, SH.VENT_JET, 13.31),
-				Vector4(0.0, 0.0, 35.0, 0.0)))
-			pool.flush()
-		elif not fx.reduce_flashing:
-			# There is no damage root left for the vent jet, but the flare still plays at its last seat.
-			fx.spr(p, T, HIT_VENT_LIFE, col, 0.9, 0.8 * k, 1.2 * k, 18,
-				n * 0.6 * k, 2.0, 0.0, 0.0, 13.0)
+		elif light_only or not fx.reduce_flashing or (_surface_hull_present(target) and not target.dead and is_instance_valid(target._dmg_root)):
+			# Issue 4212 (RULEBOOK 6.9a): every metal hull vents the way the Chorus weeps, as baked pieces: the baked heat in
+			# the wound and, on a damaging hit, the hull's own thrown substance. The drawn vent jet and its glow are retired.
+			_hull_vent(fx, target, p, n, T, k, col, not light_only)
 		var sx = fx.sound()
 		if sx != null: sx.play("dmg_breach_vent", {"pos": p, "gain": 0.28})
 		_note(fx, "vent", "penetration", n, n, HIT_VENT_LIFE, 13.0, col))
+
+# Issue 4212: the vent of a metal hull's wound, from baked pieces only. The heat rides the plate while the ship lives and
+# stays at the last seat once its damage root is gone. Takes no fx.rng draw, as the drawn vent jet took none.
+static func _hull_vent(fx, target, p: Vector3, n: Vector3, T: float, k: float, col: Color, throw: bool) -> void:
+	var keep: int = fx.rng.state
+	var book = load("res://fx/layers/book.gd")
+	var seat: Vector3 = p + n * 0.06 * k * fx.unit
+	if throw:
+		fx.motes(p, n, T, str(target.faction), clampf(1.6 * k, 0.8, 3.0), 0.6, 0.8, Color.TRANSPARENT, n * 0.6 * k * fx.unit)
+	if _surface_hull_present(target) and not target.dead and is_instance_valid(target._dmg_root):
+		book.draw_attached(fx, "lw_muzzle_heat", target, seat, n, T, 0.9 * k, HIT_VENT_LIFE, col, 0.9, 0.85, 0.0, 13.0)
+	else:
+		book.draw(fx, "lw_muzzle_heat", seat, n, T, 0.9 * k, HIT_VENT_LIFE, col, 0.9, n * 0.6 * k, 0.85, 0.0, 13.0)
+	_card_spend(fx, keep, 0)
+
 
 # The baked kinetic core on the struck hull. Issue 4197: on Directorate steel it is drawn under its clipping point, so the
 # blue-white core keeps its shape instead of filling in as one white blob.
@@ -5815,6 +5837,12 @@ uniform float impact_peak = 64.0;""")
 const HIT_HEART := {
 	"chorus": [Color(0.72, 0.50, 0.16), 1.1, 0.50],
 	"meridian": [Color(0.58, 0.82, 1.0), 1.9, 0.72],
+	# Issue 4212: the other metal hulls get a bounded heart in their own heat too, so an energy hit stops clipping to a
+	# 64.0 HDR white card. Still near white at the centre (hot), tinted toward each faction's damage glow.
+	"sunward": [Color(1.0, 0.84, 0.62), 2.6, 0.85],
+	"hullbreakers": [Color(1.0, 0.70, 0.46), 2.4, 0.80],
+	"glasswrights": [Color(0.88, 0.94, 1.0), 2.2, 0.78],
+	"eclipse": [Color(0.86, 0.76, 1.0), 2.2, 0.75],
 }
 
 

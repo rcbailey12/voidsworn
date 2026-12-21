@@ -41,7 +41,7 @@ func setup_ship(campaign, scale_k: float, ship: Dictionary, yard_theme: SYTheme,
 
 ## The offered hull's figures against an owned ship, or alone (against {}).
 func compare_with(baseline: Dictionary) -> void:
-	var now := PreviewOp.compare_stats(C, offer)
+	var now := PreviewOp.offer_stats(C, offer)   # issue 4212: a hull that takes the flag reads under its Aspect
 	var was := PreviewOp.compare_stats(C, baseline) if not baseline.is_empty() else {}
 	var rows := []
 	for pair in HULL_FIGURES:

@@ -108,10 +108,13 @@ func _warp() -> void:
 	var view := _fixture("warp", "glasswrights", old)
 	var hull := view.get_node("hull_pivot") as Node3D
 	var t: float = fx.now
+	var rift_rings := _count("rng")   # issue 4212: from here to the warp-out every rift is baked, with no drawn ring
 	var at := fx.rift_in("warp", 1.0, 0.10)
 	_check(not hull.visible and view.position == old, "reinforcement hides its hull before the first draw")
 	_step_to(t + 0.42)
 	_check(not hull.visible, "rift opens before the reinforcement enters")
+	var tear := _baked()
+	_check(tear.has("lw_shield_break_ring") and tear.has("lw_muzzle_ring"), "the arrival rift tears as the baked break and muzzle hoops (issue 4212)")
 	_step_to(t + 0.58)
 	_check(hull.visible and hull.scale.z < 0.95 and hull.position.x < 0.0, "arriving hull slides and resolves")
 	_step_to(at + 0.001)
@@ -176,6 +179,7 @@ func _warp() -> void:
 	_check(hull.visible and hull.scale.z < 0.95 and view.position == next, "warp-out spools then stretches without moving the hex")
 	_step_to(gone + 0.001)
 	_check(not (hull.get_child(0) as MeshInstance3D).visible and fx.ship("warp") == null, "warp-out hides and retires the hull only when the wake is left behind")
+	_check(_count("rng") == rift_rings, "arrival, Blink, Phase and warp-out rifts draw no flat ring (issue 4212)")
 
 	var cancelled := _fixture("cancelled", "sunward", old)
 	at = fx.fold("cancelled", 1.0, func unexpected() -> void: transfers += 100)

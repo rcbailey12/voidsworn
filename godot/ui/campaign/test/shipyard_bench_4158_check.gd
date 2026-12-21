@@ -66,6 +66,7 @@ func _run() -> void:
 		await _check_retarget()
 		await _check_hull_offers()
 		await _check_flagship()
+		await _check_flag_offer()
 		_check_bots()
 		await _check_without_bay()
 	ui.queue_free()
@@ -335,7 +336,7 @@ func _check_hull_offers() -> void:
 		_pick(ship["uid"])
 		var was := PreviewOp.compare_stats(C, ship)
 		for card in yard._hull_cards:
-			var now := PreviewOp.compare_stats(C, card.offer)
+			var now := PreviewOp.offer_stats(C, card.offer)   # issue 4212: as bought (no offer here takes the flag)
 			for key in ["hull", "shield_pool", "volley", "speed"]:
 				var delta := float(now[key]) - float(was[key])
 				var text := "" if is_zero_approx(delta) else ("+" if delta > 0.0 else "\u2212") + ShipOfferCard.figure_text(C, key, absf(delta))
@@ -377,6 +378,49 @@ func _check_flagship() -> void:
 	check(not order.disabled and order.text == "Keep as flagship", "a stand-in flagship can be confirmed")
 	order.pressed.emit()
 	check(C.RUN["flagUid"] == heir["uid"] and not C.RUN.has("flagFallback"), "confirming keeps the flag where it is")
+
+
+# Issue 4212 (Astra on PR 4214): a stand-in Warden flagship under the Bulwark Frame, and a Penitent on offer that would take
+# the flag. The Warden reads with its own Aspect, the Penitent with the Aspect it will fly with, on the plan's rows, the
+# offer row and the bench alike, and none of it changes the run.
+func _check_flag_offer() -> void:
+	var kept := {"fleet": C.RUN["fleet"], "flagUid": C.RUN.get("flagUid"), "aspect": C.RUN.get("aspect")}
+	var warden: Dictionary = C.newShip("warden")
+	C.RUN["fleet"] = [warden]
+	C.RUN["flagUid"] = warden["uid"]
+	C.RUN["flagFallback"] = true
+	C.RUN["aspect"] = "bulwark"
+	warden["hp"] = C.derive(warden)["maxHp"]
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard()
+	_pick(warden["uid"])
+	var incoming: Dictionary = C.incoming_ship("penitent")
+	var was: float = PreviewOp.compare_stats(C, warden)["shield_pool"]
+	var plain: float = PreviewOp.compare_stats(C, incoming)["shield_pool"]
+	var bought: float = PreviewOp.offer_stats(C, incoming)["shield_pool"]
+	C.RUN["flagUid"] = null
+	var bare: float = PreviewOp.compare_stats(C, warden)["shield_pool"]
+	C.RUN["flagUid"] = warden["uid"]
+	check(C.buy_takes_flag(incoming) and was > bare and bought > plain,
+		"the Bulwark lifts the stand-in Warden (%s over %s) and the Penitent once it holds the flag (%s over %s)" % [was, bare, bought, plain])
+	var before := _snapshot()
+	var p := PreviewOp.plan(C, "buyHull", "penitent", -1, warden["uid"])
+	var row: Array = p["rows"].filter(func(r): return r["stat_key"] == "shield_pool")
+	check(p["takes_flag"] and row.size() == 1 and is_equal_approx(float(row[0]["old"]), was) and is_equal_approx(float(row[0]["new"]), bought),
+		"the plan reads the Warden under today's flag and the Penitent under its own (%s)" % [row])
+	var cards: Array = yard._hull_cards.filter(func(card): return str(card.offer["tpl"]) == "penitent")
+	check(cards.size() == 1 and _figure(cards[0], "offer_figure", "shield_pool") == ShipOfferCard.figure_text(C, "shield_pool", bought),
+		"the offer row shows the Penitent's shields as bought")
+	yard._preview("t4212", "buyHull", "penitent", -1, "Penitent", true)
+	check(yard._tracks["shield"]["now"].text == yard._track_text("shield", bought) and yard._tracks["shield"]["col"].get_meta("track_state", "") == "gain",
+		"the bench shield track lands on the Penitent's shields as bought (%s)" % yard._tracks["shield"]["now"].text)
+	check(_snapshot() == before and C.RUN["flagUid"] == warden["uid"], "and reading it changes nothing")
+	C.RUN.erase("flagFallback")
+	for key: String in kept:
+		C.RUN[key] = kept[key]
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
 
 
 func _check_bots() -> void:

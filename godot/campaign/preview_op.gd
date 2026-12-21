@@ -86,7 +86,21 @@ static func plan(c, action: String, key: String, slot: int, baseline_uid := "") 
 			var base = c._ship(baseline_uid) if not baseline_uid.is_empty() else null
 			if base is Dictionary:
 				p["baseline_uid"] = str(base["uid"])
-			_entry(p, c, {}, after, base if base is Dictionary else {})
+			# Issue 4212: a hull that will take the flag (campaign.gd buy_takes_flag, the rule ACT_buyHull follows) is shown
+			# under the Aspect it will fly with (a Bulwark Frame's hull, say). The owned ship it compares with is read first,
+			# under today's flag, so it keeps its own Aspect; the flag is lent to the new hull for its reading only.
+			# after_derive carries that reading to the shipyard's bench tracks.
+			var anchor: Dictionary = base if base is Dictionary else {}
+			var was := compare_stats(c, anchor) if not anchor.is_empty() else {}
+			p["takes_flag"] = c.buy_takes_flag(after)
+			if p["takes_flag"]:
+				_as_flagship(c, after, func() -> void:
+					after["hp"] = c.derive(after)["maxHp"]
+					_entry(p, c, {}, after, anchor, was)
+					p["after_derive"] = c.derive(after))
+			else:
+				_entry(p, c, {}, after, anchor, was)
+				p["after_derive"] = c.derive(after)
 			if not (p["captured"] or stock.get("hulls", []).has(key)): p["reason"] = "This yard does not sell that hull."
 			elif not p["captured"] and c.jt(t.get("unique")) and run["fleet"].any(func(s): return s["tpl"] == key):
 				p["reason"] = "That unique hull is already in the fleet."
@@ -168,12 +182,12 @@ static func fit_changes(c, fit_plan: Dictionary) -> Array:
 	return out
 
 
-static func _entry(p: Dictionary, c, before: Dictionary, after: Dictionary, anchor := {}) -> void:
+static func _entry(p: Dictionary, c, before: Dictionary, after: Dictionary, anchor := {}, anchor_stats := {}) -> void:
 	p["ship"] = after
 	p["entries"].append({"before": before, "after": after})
 	if not anchor.is_empty():
 		# Hull to hull: two different gun decks cannot pair up by index, so the guns compare as one volley and one reach.
-		var was := compare_stats(c, anchor)
+		var was: Dictionary = anchor_stats if not anchor_stats.is_empty() else compare_stats(c, anchor)
 		var now := compare_stats(c, after)
 		for key in now:
 			_row(p, key, was.get(key, 0.0), now[key], after["uid"], key == "command_points")
@@ -198,6 +212,31 @@ static func _stats(c, ship: Dictionary) -> Dictionary:
 		for pair in [["dmg", "damage"], ["shots", "shots"], ["r", "range"], ["opt", "optimal_range"], ["cd", "reload"]]:
 			out["weapon.%d.%s" % [i, pair[1]]] = w.get(pair[0], 0) * (float(d["dmg"]) if pair[0] == "dmg" else 1.0)
 	return out
+
+
+## Issue 4212: runs fn while the incoming hull `ship` holds the flag, so it reads under the Aspect it will fly with once
+## bought. The flag is lent for the reading only, and the run's flagUid is put back (or left absent) as it was.
+static func _as_flagship(c, ship: Dictionary, fn: Callable) -> Variant:
+	var run: Dictionary = c.RUN
+	var had_flag: bool = run.has("flagUid")
+	var kept_flag = run.get("flagUid")
+	run["flagUid"] = ship["uid"]
+	var out = fn.call()
+	if had_flag: run["flagUid"] = kept_flag
+	else: run.erase("flagUid")
+	return out
+
+
+## Issue 4212: an offered hull's compare figures as it will be once bought: under its flagship Aspect, at that Aspect's
+## full hull, when buying it takes the flag (campaign.gd buy_takes_flag). Reads a copy; `ship` and the run never change.
+## ship_offer_card.gd reads these, so the offer row agrees with the plan's rows and the bench.
+static func offer_stats(c, ship: Dictionary) -> Dictionary:
+	if c.RUN == null or not c.buy_takes_flag(ship):
+		return compare_stats(c, ship)
+	var lent: Dictionary = ship.duplicate(true)
+	return _as_flagship(c, lent, func() -> Dictionary:
+		lent["hp"] = c.derive(lent)["maxHp"]
+		return compare_stats(c, lent))
 
 
 # The ship-wide figures of a hull-to-hull compare: _stats without the per-gun rows, plus the whole volley and the reach.

@@ -105,6 +105,11 @@ static var _music_until := 0.0
 static var _quiet_db := 0.0
 static var _quiet_until := 0.0
 static var _ramps := {}         # not GPU: "battle", "music", "quiet" -> [from dB, to dB, start, seconds]
+# Issue 4212: every dip asked for, by channel, with its own end: "duck", "music", "quiet" -> [[dB, until], ...]. The level is
+# the deepest one still running, so a quiet hit that lands inside a loud dip no longer holds the loud depth for its own,
+# longer time.
+static var _dips := {}          # not GPU: plain numbers
+const DIP_KEEP := 16            # dips one channel remembers at most (the shallowest ending soonest goes first)
 static var _clock_lost := 0.0   # seconds the tree has spent paused
 static var _clock_held := -1.0  # wall time the current pause began, -1 while running
 static var _focus_muted := false
@@ -444,10 +449,16 @@ func _apply_mix() -> void:
 	var now := _now()
 	if now >= _duck_until:
 		_duck_db = 0.0
+	elif _dips.has("duck"):
+		_duck_db = _dip_level("duck", now, _duck_db)   # issue 4212: a loud dip that has ended hands back to the quieter one
 	if now >= _music_until:
 		_music_db = 0.0
+	elif _dips.has("music"):
+		_music_db = _dip_level("music", now, _music_db)
 	if now >= _quiet_until:
 		_quiet_db = 0.0
+	elif _dips.has("quiet"):
+		_quiet_db = _dip_level("quiet", now, _quiet_db)
 	var dip := minf(-6.0 if _beat else 0.0, _duck_db)
 	var mix := _slide("battle", dip, now)
 	var music_db := _slide("music", minf(minf(dip, _music_db), _quiet_db), now)
@@ -517,8 +528,9 @@ func music_duck(db: float, seconds: float) -> void:
 	if silent or legacy or db >= 0.0:
 		return
 	var now := _now()
-	_music_db = minf(_music_db, db) if now < _music_until else db
-	_music_until = maxf(_music_until, now + seconds)
+	_push_dip("music", db, now + seconds, now)
+	_music_db = _dip_level("music", now, db)
+	_music_until = _dip_until("music", now + seconds)
 	_apply_mix()
 
 
@@ -526,8 +538,9 @@ func mix_duck(db: float, seconds: float) -> void:
 	if silent or legacy or db >= 0.0:
 		return
 	var now := _now()
-	_duck_db = minf(_duck_db, db) if now < _duck_until else db
-	_duck_until = maxf(_duck_until, now + seconds)
+	_push_dip("duck", db, now + seconds, now)
+	_duck_db = _dip_level("duck", now, db)
+	_duck_until = _dip_until("duck", now + seconds)
 	_apply_mix()
 
 
@@ -535,9 +548,41 @@ func quiet(db: float, seconds: float) -> void:
 	if silent or legacy or db >= 0.0:
 		return
 	var now := _now()
-	_quiet_db = minf(_quiet_db, db) if now < _quiet_until else db
-	_quiet_until = maxf(_quiet_until, now + seconds)
+	_push_dip("quiet", db, now + seconds, now)
+	_quiet_db = _dip_level("quiet", now, db)
+	_quiet_until = _dip_until("quiet", now + seconds)
 	_apply_mix()
+
+
+# Issue 4212: one dip joins its channel's list; the ones that have run out leave it.
+static func _push_dip(key: String, db: float, until: float, now: float) -> void:
+	var list: Array = (_dips.get(key, []) as Array).filter(func(d: Array) -> bool: return float(d[1]) > now)
+	list.append([db, until])
+	if list.size() > DIP_KEEP:
+		list.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]) or (float(a[0]) == float(b[0]) and float(a[1]) > float(b[1])))
+		list.resize(DIP_KEEP)
+	_dips[key] = list
+
+
+# The deepest dip on this channel still running now, or `fallback` when no list has been kept (a level set straight on).
+static func _dip_level(key: String, now: float, fallback: float) -> float:
+	if not _dips.has(key):
+		return fallback
+	var level := 0.0
+	var kept := []
+	for d: Array in _dips[key]:
+		if float(d[1]) > now:
+			kept.append(d)
+			level = minf(level, float(d[0]))
+	_dips[key] = kept
+	return level
+
+
+static func _dip_until(key: String, fallback: float) -> float:
+	var until := fallback
+	for d: Array in _dips.get(key, []):
+		until = maxf(until, float(d[1]))
+	return until
 
 
 func mix_level() -> float:
@@ -672,6 +717,12 @@ static func _now() -> float:
 	return (wall if _clock_held < 0.0 else _clock_held) - _clock_lost
 
 
+# Issue 4212: the menus' own sound node (only != "") keeps playing under an F9 note, so its voices start, end and are freed
+# on wall time; on the held clock a click made during the note was never freed until the note closed.
+func _vnow() -> float:
+	return Time.get_ticks_usec() / 1000000.0 if not only.is_empty() else _now()
+
+
 static func _hold_clock(paused: bool) -> void:
 	if paused == (_clock_held >= 0.0):
 		return
@@ -780,7 +831,7 @@ func play(name: String, o := {}) -> void:
 	if variant != "" and not o.has("duration") and cue.get("variants", {}).get(variant, {}).has("duration"):
 		o = o.duplicate()
 		o["duration"] = float(cue["variants"][variant]["duration"])
-	var now := _now()
+	var now := _vnow()
 	var t := now + float(o.get("delay", 0.0)) + 0.004
 	var gap := float(cue["gap"])
 	var volley: RefCounted = o.get("muzzle_volley")
@@ -908,7 +959,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	if not on or _cancelled_tags.has(o.get("tag", "")):
 		return false
 	var cue: Dictionary = cues[name]
-	var now := _now()
+	var now := _vnow()
 	var t := now
 	var pos = o.get("pos")
 	# issue 2034: the distance factor is kept apart from the gain so a sustained voice can follow the camera while it plays
@@ -1097,7 +1148,7 @@ func _process(delta: float) -> void:
 			if is_instance_valid(p):
 				p.global_position = v.pos
 	var now := _now()
-	_reap(now)
+	_reap(_vnow())
 	if not only.is_empty():
 		if _dipping(now):
 			_apply_mix()   # the menus' own dip; a live battle still owns the buses
@@ -1191,6 +1242,7 @@ func stop_all(parking := false) -> void:
 		_duck_until = 0.0
 		_music_until = 0.0
 		_quiet_until = 0.0
+		_dips.clear()
 		_ramps.clear()   # the battle is over, or a check starts clean: the next one never opens inside an old dip
 	_ambient_duck = 0.0
 	_ambient_duck_until = 0.0

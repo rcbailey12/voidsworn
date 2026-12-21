@@ -304,9 +304,11 @@ func _impact_tiers() -> void:
 			_check(body != null and not log.any(func(e): return e.fam == "glance") and vents.is_empty(),
 				"a killing hit takes the hull or crit look even when the payload reports zero hull damage")
 		else:
-			var pool: POOLS.Pool = fx.dstate.get("heat_pools", {}).get("T")
+			# issue 4212 (RULEBOOK 6.9a): the afterbeat is the baked heat card riding the struck hull's damage root, not the
+			# drawn vent jet in its heat pool
+			var riders: Array = target._dmg_root.get_children().filter(func(n: Node) -> bool: return str(n.get_meta("lw_kind", "")) == "lw_muzzle_heat")
 			var mat := body.material_override as ShaderMaterial if body != null else null
-			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and pool != null and pool.mi.get_parent() == target._dmg_root,
+			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and not riders.is_empty(),
 				"penetration gives one short, outward, hull-local afterbeat")
 			_check(mat != null and mat.get_shader_parameter("soot") == 0.0,
 				"penetrating fire body rejects dark atlas lobes instead of painting an opaque soot cap")

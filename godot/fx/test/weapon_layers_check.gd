@@ -229,12 +229,24 @@ func _ordnance() -> void:
 		var p: Dictionary = fx.dstate["proj"][0]
 		_advance(fx, float(p["dead_at"]) + 0.03)
 		var point := WEAP._down_point(p)
-		var ring_at := fx.rings.any(func(r: Array) -> bool: return r[0].is_equal_approx(point) and r[1] == 3)
+		# Issue 4212 (RULEBOOK 6.9a): the intercept ring is the baked muzzle hoop born at the kill, never a drawn ring.
+		var drawn_ring := fx.rings.any(func(r: Array) -> bool: return r[0].is_equal_approx(point))
+		var ring_at := not drawn_ring and _baked_hoop(fx, float(p["down"]))
 		var flash_at_intercept := fx.flashes.any(func(r: Array) -> bool: return r[0].is_equal_approx(point))
 		var star: Node3D = (p["mesh"] as Node3D).get_node_or_null("corona")
 		_check(fx.streaks.has(WEAP.BOLT_ENERGY) and ring_at and flash_at_intercept and p.has("down")
 			and (star == null or not star.visible), "%s intercept has a layered tracer, counted core and ring before the target" % variant[0])
 		fx.free()
+
+
+# Issue 4212: a visible baked muzzle hoop (book.gd wgas picture) born at or after the given effect time.
+func _baked_hoop(fx: RecordFX, since: float) -> bool:
+	for n in fx.find_children("*", "MeshInstance3D", true, false):
+		if n.visible and str(n.get_meta("pic_key", "")) == "wgas|lw_muzzle_ring":
+			var mat := (n as MeshInstance3D).material_override as ShaderMaterial
+			if mat != null and float(mat.get_shader_parameter("born")) >= since - 0.001:
+				return true
+	return false
 
 
 # Artoo on PR 2461: a round ignites frames after its shot, after other weapons have fired, so it carries its own shared

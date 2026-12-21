@@ -566,7 +566,8 @@ func _smart(list: Array):
 	if C.modal_d == null and kind == "map":
 		var nodes: Array = on.filter(func(x): return x[0] == "enterNode")
 		if nodes.size() > 1 and C.RUN != null:
-			var short: bool = C.RUN.get("fleet", []).size() < 4 or float(C.RUN.get("credits", 0)) >= 300
+			# issue 4212: what buys a hull (biomass for the Chorus, credits for the rest), not always credits
+			var short: bool = C.RUN.get("fleet", []).size() < 4 or float(C.hullFunds()) >= 300
 			var ws: Array = []
 			var tot := 0.0
 			for x in nodes:

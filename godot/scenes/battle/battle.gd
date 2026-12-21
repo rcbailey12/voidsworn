@@ -3443,7 +3443,9 @@ func _play_batch(bt: Dictionary) -> void:
 		await _arrive(arrivals)
 		if _stale(gen):
 			return
-	if cam_director.chain_active and not cine_saved.is_empty():
+	# issue 4212 P0: any cut still held when the activation ends lets go here (not only a chain), so plates and
+	# letterbox never stay locked out; a kill cut-in keeps its own hold and lets go on its timer (6.6)
+	if not cine_saved.is_empty() and kill_hold_until < 0.0:
 		_cine_release()
 	if not bot and not showcase and not _flag_hull_warned:
 		_flag_hull_warned = _flagship_hull_alarm(bt["view"])
@@ -3936,13 +3938,16 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				disp[uid]["hp"] = new_hp
 				if is_instance_valid(hud) and hud is HUD:
 					hud.update_enemy_turn_hull(uid, new_hp, float(disp[uid].get("shp", 0.0)))
-			if gfx != null and gfx.has_method("standalone_hit") and is_instance_valid(views.get(uid)):
+			# issue 4212: Brace counter-fire also sends its own quiet hit (rules.gd _quietHit), which already drew and
+			# sounded the impact; only the mirror reflection plays one here
+			var replayed := rkind == "riposte"
+			if not replayed and gfx != null and gfx.has_method("standalone_hit") and is_instance_valid(views.get(uid)):
 				var from_p := _pos(from_id) if is_instance_valid(views.get(from_id)) else Vector3.INF
 				gfx.standalone_hit(uid, {"target": uid, "unit": from_id, "hull": hull_dmg, "shield": 0.0,
 					"crit": false, "armorFraction": 0.0, "shieldFraction": -1.0,
 					"weapon": rkind, "fx_look": "prism" if rkind == "mirror" else "macro",
 					"faction": str(VU.get(from_id, {}).get("fac", VU.get(uid, {}).get("fac", "sunward")))}, from_p, false)
-			if sfx != null and is_instance_valid(views.get(uid)):
+			if not replayed and sfx != null and is_instance_valid(views.get(uid)):
 				sfx.impact("shell", str(VU.get(uid, {}).get("fac", "")), _pos(uid), WeaponWeight.Severity.SOLID, _at_fx, "", rkind, false)
 			if not uid.is_empty():
 				var rkey := "%s|reflect|%d" % [uid, roundi(hull_dmg)]
@@ -4128,6 +4133,11 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				d["hp"] = float(d["hp"]) - float(e["dmg"])
 			if e.get("sh") is Array and d.has("sh"):
 				d["sh"] = (e["sh"] as Array).duplicate()   # issue 1481: the ram's soak shows on the shield readout too
+			# issue 4212: the shield pool the ram's soak spent (rules.gd ramUnit _spend_shield) comes off the readout too
+			if e.get("soak") != null and float(e["soak"]) > 0.0 and d.has("shp"):
+				d["shp"] = maxf(0.0, float(d["shp"]) - float(e["soak"]))
+			if d.has("hp") and is_instance_valid(hud) and hud is HUD:
+				hud.update_enemy_turn_hull(str(e["target"]), float(d["hp"]), float(d.get("shp", 0.0)))
 			var d2: Dictionary = disp.get(e["unit"], {})
 			if d2.has("hp"):
 				d2["hp"] = float(d2["hp"]) - float(e["recoil"])
@@ -4141,13 +4151,13 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					if not reduce_motion:
 						rammer.elev += old_band - rammer.band_y
 		"command_warning":
-			var C = _command(str(e["id"]))
+			var C = _command(str(e["id"]), _event_unit(e))
 			_log("%s is preparing %s. It strikes next round." % [_name(e["unit"]), str(C.get("n", e["id"]))], "e")
 			hud.banner("%s next round" % str(C.get("n", e["id"])), Color("#ff8a6a"))
 			_event_sfx(e)
 			await wait(float(PACE["banner"]) + 140.0)
 		"command":
-			var C = _command(str(e["id"]))
+			var C = _command(str(e["id"]), _event_unit(e))
 			var command_name := str(C.get("n", e["id"]))
 			var shown := false
 			_event_sfx(e)
@@ -4348,7 +4358,17 @@ func _log(m: String, c: String) -> void:
 		hud.add_log(m, c)
 
 
-func _command(id: String) -> Dictionary:
+# The unit an event names, or "" when it names none (a player command carries a null unit).
+func _event_unit(e: Dictionary) -> String:
+	return str(e["unit"]) if e.get("unit") != null else ""
+
+
+func _command(id: String, unit_id := "") -> Dictionary:
+	# issue 4212: a boss fires its own faction's command (rules.gd BOSS_CMD), whose name wins over an admiral's with the same id
+	if unit_id != "":
+		var bc = TBL.get("BOSS_CMD", {}).get(str(VU.get(unit_id, {}).get("fac", "")))
+		if bc is Dictionary and str(bc.get("id", "")) == id:
+			return bc
 	var adms = TBL.get("ADMIRALS", {})
 	for a in (adms.values() if adms is Dictionary else adms):
 		var c = a.get("cmd") if a is Dictionary else null
@@ -5060,9 +5080,13 @@ func _on_manual_camera() -> void:
 	if not _follow_ship.is_empty():
 		_end_enemy_follow(false)
 	if _routine_shot_cut != "":
-		_cine_release()
+		_cine_release(true, false)
 		if _shot_cut_timer != null:
 			_shot_cut_timer.time_left = 0.0
+	elif not cine_saved.is_empty() and kill_hold_until < 0.0:
+		# issue 4212 P0: the player took the camera mid-cut; plates and letterbox come back now and the
+		# camera stays where the player put it (no snap back to the saved pose)
+		_cine_release(true, false)
 
 
 func _follow_enemy_activation(id) -> void:
@@ -5155,14 +5179,15 @@ func _cine_enter(pose: Dictionary, hold := false) -> void:
 	hud.letterbox(true)
 
 
-func _cine_release(count_cooldown := true) -> void:
+func _cine_release(count_cooldown := true, restore_pose := true) -> void:
 	if _death_dof and cam != null:
 		cam.set_close_dof(false)
 	cam_director.release_cut(game_t, count_cooldown)
 	if cine_saved.is_empty():
 		return
 	_routine_shot_cut = ""
-	cam.return_from_cut(cine_saved)
+	if restore_pose:
+		cam.return_from_cut(cine_saved)
 	cine_saved = {}
 	var victim: ShipView = views.get(_cut_plate_target)
 	if is_instance_valid(victim) and victim.dead:
@@ -9579,7 +9604,7 @@ func _on_click() -> void:
 			and _worker_owns_rules():
 		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
 		var has_cancel := plan != null or target != "" or not aims.is_empty() \
-			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != ""
+			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != "" or mode != "" or wing_sel != ""
 		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
 			_click_q = {
 				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
@@ -9591,8 +9616,11 @@ func _on_click() -> void:
 	if not _can_act() or not _api_join():
 		return
 	if hover.x == 99999:
+		# Issue 4212: a click off the board lets go of an armed ability or wing order first, as Esc and the right button do.
+		if mode != "" or wing_sel != "":
+			_cancel_step("click")
 		# Issue 4054 A1: an empty-space click closes only the pinned card and keeps the planned shot.
-		if _close_pin_only():
+		elif _close_pin_only():
 			pass
 		elif plan != null or target != "" or not aims.is_empty():
 			_cancel("click")
@@ -12086,7 +12114,8 @@ func _process(dt: float) -> void:
 	# ships in view (the fixed 600 spread them over empty space: soft, blocky hull shadows)
 	if key_light != null and board != null and LOOK.ship_look_v2_enabled():
 		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
-		LOOK.apply_shadow_zoom(key_light, float(cam.r), _shadow_low)
+		# issue 4212: the split layout follows the eased pose the player sees, not the radius target
+		LOOK.apply_shadow_zoom(key_light, cam.eased_radius() if cam is CamRig else float(cam.r), _shadow_low)
 	if str(args.get("quality", "max")) == "max":
 		var cinema_on := _cinema_enabled()
 		if cinema_on and cam != null:
