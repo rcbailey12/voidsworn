@@ -1105,7 +1105,8 @@ func _build_region() -> void:
 				var spec: Array = FAR_DERELICTS[i]
 				var cls := _resolve_wreck_class(spec[0], spec[1])
 				if cls.is_empty():
-					continue
+					# The anchors and distress beacon also exist without installed hull meshes.
+					cls = WRECK_TIER_CLASSES[posmod(spec[1], WRECK_TIER_CLASSES.size())][0]
 				var dead := Node3D.new()
 				region_scenery.add_child(dead)
 				dead.position = _region_point(0.2 + i * 0.28, 1, 20)

@@ -18,6 +18,7 @@ extends SceneTree
 # Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const VERTEX_PROBE := preload("res://tools/ci/vertex_probe.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
@@ -178,7 +179,30 @@ func _card_light_equivalence() -> void:
 	_check(ok, "flat card direction and attenuation match per-pixel lighting, including contact and inactive lights")
 
 
+func _vertex_lights() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = SH.DEATH_FLIPBOOK
+	var inputs := {"MODEL_MATRIX": Projection.IDENTITY, "VIEW_MATRIX": Projection.IDENTITY,
+		"PROJECTION_MATRIX": Projection.IDENTITY, "VERTEX": Vector3.ZERO}
+	var globals := {"scene_t": 0.0, "fx_px": 1.0}
+	var dark := VERTEX_PROBE.new(mat, globals)
+	var unlit := dark.run(inputs)
+	var zeros := PackedVector4Array()
+	zeros.resize(4)
+	_check(dark.trouble.is_empty() and unlit.get("smoke_lights") == zeros, "unset vertex light arrays default to zero")
+	mat.set_shader_parameter("smoke_lpos", PackedVector4Array([
+		Vector4(1, 0, 0, 2), Vector4.ZERO, Vector4(0, 0, 0, 1), Vector4(0, -3, 0, 4)]))
+	var lit := VERTEX_PROBE.new(mat, globals)
+	var result := lit.run(inputs)
+	var expected := PackedVector4Array([
+		Vector4(1, 0, 0, 0.25), Vector4.ZERO, Vector4(0, 0, 0, 1), Vector4(0, -1, 0, 0.0625)])
+	_check(lit.trouble.is_empty() and result.get("smoke_lights") == expected,
+		"live vertex loop writes each light including disabled, contact and final slots")
+
+
 func _shaders() -> void:
+	_vertex_lights()
 	_card_light_equivalence()
 	_check(not SH.COMMON.contains("smoke_") and SH.SMOKE_LIGHT.contains("uniform vec4 smoke_lpos[4];")
 		and SH.SMOKE_LIGHT.contains("uniform float smoke_dyn_gain = 1.0;"),
