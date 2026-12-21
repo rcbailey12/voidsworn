@@ -1,5 +1,6 @@
 extends RefCounted
 const SKEEP := preload("res://render/shader_keep.gd")
+const Parked := preload("res://render/parked.gd")   # issue 4274: left for good, not just paused by an F9 note
 # Issue 1434 (LOAD22): a mesh's first draw makes its pipelines ("mesh" pipelines, up to 40 ms each on a cold profile),
 # so a load that adds a station and its 34 debris pieces, or a battle's effect pools, pays all of them in one draw (the
 # title backdrop's 852 ms warm and 1651 ms cold frames). While a sliced load runs, every new mesh under `root` is put on
@@ -339,7 +340,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 				continued = await step_frame.call()
 			else:
 				await tree.process_frame
-			if (not continued or not is_instance_valid(warm) or not is_instance_valid(host) or not host.is_inside_tree() or not host.can_process()
+			if (not continued or not is_instance_valid(warm) or not is_instance_valid(host) or Parked.is_parked(host)
 					or host.is_queued_for_deletion() or (keep_going.is_valid() and not keep_going.call())):
 				if is_instance_valid(cleanup):
 					cleanup.queue_free()

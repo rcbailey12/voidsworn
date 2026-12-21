@@ -2344,6 +2344,8 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 		var pool = BOONS.keys().filter(func(id): return BOONS[id].get("p") == dev and not jt(BOONS[id].get("leg")) and boonUseful(id, fleetKit()))
 		if pool.size() > 0:
 			var id = pick(pool); RUN["boons"].append({"id": id, "r": 1 if favourTier(dev) >= 3 else 0}); RUN["giftBoon"] = id
+	# Issue 4285: refill starting fleet hulls after capstone mastery and gift protocol can raise maxHp.
+	for f in RUN["fleet"]: f["hp"] = derive(f)["maxHp"]
 	RUN["map"] = genSector(1)
 	RUN["flags"] = {}; RUN["hunters"] = {}; RUN["hunterAssign"] = drawHunterAssign(); RUN["hunterClock"] = 0; RUN["hunterStrike"] = false; RUN["hunterEscapes"] = 0; RUN["hunter"] = newHunter(RUN["hunterAssign"][0])   # B4: the first hunter is ready, the rest are created lazily
 	META["stats"]["runs"] = float(META["stats"]["runs"]) + 1
@@ -6011,9 +6013,6 @@ func finishBattle(result: String) -> void:
 		if result == "win" and exploited != null and exploited != "slow" and hunter is Dictionary and hunter["revealed"].has(exploited) and hunter["weak"].has(exploited):
 			summary["hunterExploited"] = exploited
 		summary["hunter"] = hunterAfterBattle(result, fl != null and jt(fl.get("dead")) and not jt(fl.get("fled")), {"found": or_(B.get("hunterFound"), []), "fled": jt(B.get("hunterFled")), "beat": hunterBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null, "myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))})
-	elif result == "win" and jt(hunterActive()):
-		var m = hunterClockAdd(1)
-		if m != "": summary["hunterWarn"] = m
 	var lostN = 0   # R42: a Chorus Hunter grows from your losses
 	for u in B["units"]:
 		if u["side"] == "player" and u.get("ship") != null and jt(u.get("dead")) and not jt(u.get("exited")): lostN += 1
@@ -6079,6 +6078,11 @@ func finishBattle(result: String) -> void:
 			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * PKG3A_PATCH))
 		summary["patched"] = true
 		if jt(B.get("extracted")): summary["extracted"] = true
+		# Issue 4285: tick the Hunter clock after battle hull write-back and post-win patch, so Eclipse tithe sticks
+		# and Hullbreaker raiders only see genuinely post-battle surviving crippled ships.
+		if not jt(cfg.get("hunter")) and jt(hunterActive()):
+			var m = hunterClockAdd(1)
+			if m != "": summary["hunterWarn"] = m
 	elif advance_hunter and jt(hunterActive()):
 		# Issue 4049 Package 3A: a retreat gives the Hunter time. After the hull strain above, so a strike's damage is not copied over.
 		var N = hunterActive()
