@@ -773,6 +773,9 @@ function isInlineSuitePrefix(beforeBinding) {
       start = i + 1;
     }
   }
+  // If `var`/`const` sits inside an unclosed `(`, `[`, or `{` on this line, it is inside an inline lambda suite
+  // (e.g. `consume(func(): var FOO := preload(...); FOO.ping())`).
+  if (depth > 0) return true;
   return segmentHasInlineSuiteColon(beforeBinding.slice(start));
 }
 

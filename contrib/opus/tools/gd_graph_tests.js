@@ -363,8 +363,17 @@ try {
       '\tacc += FOO.typed_ping()',
       '\treturn acc',
       '',
+      'func case9_inline_lambda_arg() -> int:',
+      '\tvar acc := 0',
+      '\tconsume(func(): var FOO := preload("res://core/typed_a.gd"); acc += FOO.typed_ping())',
+      '\tacc += FOO.typed_ping()',
+      '\treturn acc',
+      '',
       'func check(_d: Dictionary) -> bool:',
       '\treturn true',
+      '',
+      'func consume(_cb: Callable) -> void:',
+      '\tpass',
       '',
     ].join('\n'),
 
@@ -379,6 +388,13 @@ try {
       'func case8_dict_print_before_local() -> int:',
       '\tprint({"a": 1}); var FOO := preload("res://core/typed_a.gd")',
       '\treturn FOO.shadow_ping()',
+      '',
+      'func case10_closed_lambda_before_local() -> int:',
+      '\tconsume(func(): return 1); var FOO := preload("res://core/typed_a.gd")',
+      '\treturn FOO.shadow_ping()',
+      '',
+      'func consume(_cb: Callable) -> void:',
+      '\tpass',
       '',
     ].join('\n'),
 
@@ -603,7 +619,7 @@ try {
       'godot/core/shadow_with_top.gd:24:FOO:godot/core/shadow_b.gd',
     ], 'shadow_b.gd callers must include ONLY calls inside the shadowing local/if blocks');
 
-    // Regression tests for := and : Type = local bindings vs inline suite colons (cases 1 to 8)
+    // Regression tests for := and : Type = local bindings vs inline suite colons (cases 1 to 10)
     const cTypedA = runCallers('typed_ping', { root: tmpRoot, file: 'godot/core/typed_a.gd' });
     assert.deepEqual(
       cTypedA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`),
@@ -614,8 +630,9 @@ try {
         'godot/core/typed_bindings.gd:21:BAZ:godot/core/typed_a.gd',  // case 4: nested if var BAZ := preload(a)
         'godot/core/typed_bindings.gd:29:FOO:godot/core/typed_a.gd',  // case 6: inline if flag: var FOO := preload(a); FOO.typed_ping()
         'godot/core/typed_bindings.gd:35:FOO:godot/core/typed_a.gd',  // case 7: inline if check({"a": 1}): var FOO := preload(a); FOO.typed_ping()
+        'godot/core/typed_bindings.gd:41:FOO:godot/core/typed_a.gd',  // case 9: consume(func(): var FOO := preload(a); FOO.typed_ping())
       ],
-      ':= and : Type = local bindings must survive onto following lines in their block, and inline suite must resolve on its line'
+      ':= and : Type = local bindings must survive onto following lines in their block, and inline suite/lambda must resolve on its line'
     );
     const cTypedB = runCallers('typed_ping', { root: tmpRoot, file: 'godot/core/typed_b.gd' });
     assert.deepEqual(
@@ -625,21 +642,23 @@ try {
         'godot/core/typed_bindings.gd:24:BAZ:godot/core/typed_b.gd',  // case 4: post-if falls back to file-level BAZ -> b.gd
         'godot/core/typed_bindings.gd:30:FOO:godot/core/typed_b.gd',  // case 6: post-inline-if falls back to file-level FOO -> b.gd
         'godot/core/typed_bindings.gd:36:FOO:godot/core/typed_b.gd',  // case 7: post-inline-if-with-dict falls back to file-level FOO -> b.gd
+        'godot/core/typed_bindings.gd:42:FOO:godot/core/typed_b.gd',  // case 9: post-inline-lambda falls back to file-level FOO -> b.gd
       ],
-      'else and post-if calls must fall back to file-level typed_b.gd'
+      'else, post-if, and post-inline-lambda calls must fall back to file-level typed_b.gd'
     );
 
-    // Case 5 & 8: file-level const FOO := preload(b) shadowed by local var FOO := preload(a) (incl. after print({"a": 1});) -> 0 hits for b, 2 hits for a
+    // Cases 5, 8, 10: file-level const FOO := preload(b) shadowed by local var FOO := preload(a) (plain, after print({"a": 1});, and after consume(func(): return 1);) -> 0 hits for b, 3 hits for a
     const cShadowOnlyB = runCallers('shadow_ping', { root: tmpRoot, file: 'godot/core/typed_b.gd' });
-    assert.equal(cShadowOnlyB.prod.length, 0, 'shadowed file-level b.gd binding must get 0 hits (including after print({"a": 1});)');
+    assert.equal(cShadowOnlyB.prod.length, 0, 'shadowed file-level b.gd binding must get 0 hits (including after print({"a": 1}); and consume(func(): return 1);)');
     const cShadowOnlyA = runCallers('shadow_ping', { root: tmpRoot, file: 'godot/core/typed_a.gd' });
     assert.deepEqual(
       cShadowOnlyA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`),
       [
         'godot/core/typed_shadow_only.gd:6:FOO:godot/core/typed_a.gd',
         'godot/core/typed_shadow_only.gd:10:FOO:godot/core/typed_a.gd',
+        'godot/core/typed_shadow_only.gd:14:FOO:godot/core/typed_a.gd',
       ],
-      'local var FOO := preload(a) (plain and after print({"a": 1});) must shadow file-level const FOO := preload(b) on next line'
+      'local var FOO := preload(a) (plain, after print({"a": 1});, and after consume(func(): return 1);) must shadow file-level const FOO := preload(b) on next line'
     );
 
     // Column-0 comments inside functions and inner classes (findBlockEnd & findDefsInSource)
