@@ -1,14 +1,18 @@
 'use strict';
-// Exercise the real PS 5.1 launcher, with a temporary console executable and local origin.
+// Exercise the tracked launcher with a temporary engine and local origin on PS 5.1 and pwsh.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-if (process.platform !== 'win32') {
-  console.log('SKIP Windows PowerShell 5.1 Godot runner tests on ' + process.platform);
-  process.exit(0);
-}
+const windows = process.platform === 'win32';
+const shell = windows ? 'powershell.exe' : 'pwsh';
+const ps = ['-NoProfile', '-NonInteractive', ...(windows ? ['-ExecutionPolicy', 'Bypass'] : [])];
+const probe = spawnSync(shell, [...ps, '-Command', '$PSVersionTable.PSVersion.ToString()'],
+  { encoding: 'utf8', windowsHide: true });
+if (probe.error || probe.status !== 0) throw new Error(shell + ' required: ' + (probe.error || probe.stderr));
+const root = path.resolve(__dirname, '../../..');
+const inputs = require('./sparse_check_inputs')(root);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs runner '));
 const repo = path.join(tmp, 'repo');
 const runner = 'tools/ci/run_local_godot_check.ps1';
@@ -16,13 +20,8 @@ const fake = path.join(tmp, 'Fake Godot.exe');
 const cache = path.join(tmp, 'donor/.godot');
 const scratch = path.join(tmp, 'scratch');
 const opts = { cwd: repo, windowsHide: true, encoding: 'utf8', timeout: 30000,
-  env: { ...process.env, TEMP: scratch, TMP: scratch, VS_DONOR_CACHE: '', RECEIPT: path.join(tmp, 'receipt') } };
-// Reproduce a shell where Git for Windows shadows the system tar.
-const gitBin = path.join(process.env.ProgramFiles, 'Git/usr/bin');
-const pathKey = Object.keys(opts.env).find(k => k.toUpperCase() === 'PATH');
-if (fs.existsSync(path.join(gitBin, 'tar.exe'))) opts.env[pathKey] = gitBin + ';' + opts.env[pathKey];
+  env: { ...process.env, TEMP: scratch, TMP: scratch, NO_COLOR: '1', VS_DONOR_CACHE: '', RECEIPT: path.join(tmp, 'receipt') } };
 const git = (...args) => execFileSync('git', args, opts).trim();
-const ps = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
 const put = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
@@ -37,7 +36,7 @@ function makeCache(dir, label) {
 function run(mode, checks, expected, extra = [], donor = cache) {
   const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, ...(donor ? ['-DonorCache', donor] : []),
     '-Checks', checks.split(',').map(c => 'res://test/' + c + '.gd').join(','), ...extra];
-  const result = spawnSync('powershell.exe', args, opts);
+  const result = spawnSync(shell, args, opts);
   if (result.error) throw result.error;
   const out = result.stdout + result.stderr;
   assert.equal(result.status === 0, expected === 'PASS', out);
@@ -47,16 +46,11 @@ function run(mode, checks, expected, extra = [], donor = cache) {
   return out;
 }
 
-try {
-  fs.mkdirSync(scratch);
-  put(path.join(repo, runner), fs.readFileSync(path.resolve(__dirname, '../../..', runner)));
-  makeCache(cache, 'explicit');
-  put(path.join(repo, 'godot/project.godot'), 'project');
-  put(path.join(repo, 'godot/art.png'), 'art');
-  put(path.join(repo, 'godot/pinned.png'), 'art');
-  put(path.join(repo, 'godot/pinned.png.import'), 'tracked');
-  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow'])
-    put(path.join(repo, 'godot/test', name + '.gd'), 'archive');
+function windowsFixtures() {
+  // Reproduce a shell where Git for Windows shadows the system tar.
+  const gitBin = path.join(process.env.ProgramFiles, 'Git/usr/bin');
+  const pathKey = Object.keys(opts.env).find(k => k.toUpperCase() === 'PATH');
+  if (fs.existsSync(path.join(gitBin, 'tar.exe'))) opts.env[pathKey] = gitBin + ';' + opts.env[pathKey];
 
   // The fake engine checks the CMD quoting, remaps, profile and project isolation itself.
   put(path.join(tmp, 'fake.cs'), String.raw`
@@ -90,8 +84,64 @@ public class Engine {
     return 0;
   }
 }`);
-  execFileSync('powershell.exe', [...ps, '-Command',
+  execFileSync(shell, [...ps, '-Command',
     'Add-Type -Path ../fake.cs -OutputAssembly "../Fake Godot.exe" -OutputType ConsoleApplication'], opts);
+}
+
+function unixFixtures() {
+  // Only replace the Windows copy utility and the engine. Git, tar, pwsh,
+  // profile creation, log classification and cleanup run as in the launcher.
+  opts.env.PATH = tmp + path.delimiter + opts.env.PATH;
+  const copy = path.join(tmp, 'robocopy.exe');
+  put(copy, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const [src, dest, ...args] = process.argv.slice(2);
+const excluded = args.slice(args.indexOf('/XD') + 1);
+try {
+  fs.cpSync(src, dest, { recursive: true, filter: p => p === src ||
+    (!excluded.includes(path.basename(p)) && !fs.lstatSync(p).isSymbolicLink()) });
+} catch (e) { console.error(e); process.exit(8); }
+`);
+  put(fake, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const args = process.argv.slice(2);
+const project = args[2], check = args[4], profile = process.env.APPDATA;
+assert.deepEqual(args, ['--headless', '--path', path.join(process.cwd(), 'godot'),
+  '--script', check, '--log-file', path.join(profile, 'godot.log')]);
+assert(profile.startsWith(path.join(process.cwd(), 'godot_checks/xdg/')));
+assert.equal(process.env.LOCALAPPDATA, profile);
+assert.equal(process.env.XDG_DATA_HOME, profile);
+const read = file => fs.readFileSync(path.join(project, file), 'utf8');
+assert.equal(read('.godot/imported/texture'), 'warm');
+assert.equal(read('art.png.import'), 'remap');
+assert.equal(read('pinned.png.import'), 'tracked');
+fs.writeFileSync(path.join(project, 'created'), 'temp');
+console.log('PROFILE ' + profile);
+console.log('DONOR ' + read('.godot/origin.txt'));
+console.log('SOURCE ' + read(check.slice(6)));
+if (check.endsWith('script.gd')) console.error('SCRIPT ERROR: broken');
+if (check.endsWith('parse.gd')) console.log('Parse Error: broken');
+if (check.endsWith('fail.gd')) console.error('FAIL: broken');
+if (check.endsWith('nonzero.gd')) process.exitCode = 7;
+`);
+  for (const file of [copy, fake]) fs.chmodSync(file, 0o755);
+}
+
+try {
+  fs.mkdirSync(scratch);
+  put(path.join(repo, runner), inputs.read(path.join(root, runner)));
+  execFileSync(shell, [...ps, '-Command',
+    '$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile(' +
+    '(Resolve-Path "' + runner + '").Path, [ref]$null, [ref]$errors); if ($errors) { throw ($errors -join "`n") }'], opts);
+  makeCache(cache, 'explicit');
+  put(path.join(repo, 'godot/project.godot'), 'project');
+  put(path.join(repo, 'godot/art.png'), 'art');
+  put(path.join(repo, 'godot/pinned.png'), 'art');
+  put(path.join(repo, 'godot/pinned.png.import'), 'tracked');
+  for (const name of ['good', 'second', 'script', 'parse', 'fail', 'nonzero', 'slow'])
+    put(path.join(repo, 'godot/test', name + '.gd'), 'archive');
+  if (windows) windowsFixtures();
+  else unixFixtures();
   git('init', '-q');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'Fixture');
@@ -113,8 +163,10 @@ public class Engine {
   assert.equal(fs.readFileSync(path.join(cache, 'imported/texture'), 'utf8'), 'warm');
   run(worker, 'script,parse,fail,nonzero', '4 Godot check');
   run(worker, 'script', 'SCRIPT ERROR');
-  run(worker, 'slow', 'Timeout after', ['-TimeoutSec', '1']);
-  assert.throws(() => process.kill(Number(fs.readFileSync(opts.env.RECEIPT)), 0), { code: 'ESRCH' });
+  if (windows) {
+    run(worker, 'slow', 'Timeout after', ['-TimeoutSec', '1']);
+    assert.throws(() => process.kill(Number(fs.readFileSync(opts.env.RECEIPT)), 0), { code: 'ESRCH' });
+  }
   run(worker, 'missing', 'Missing check');
   run(worker, '../bad', 'Invalid check path');
   run(worker, 'good', 'warm donor', [], path.join(tmp, 'empty'));
@@ -141,4 +193,5 @@ public class Engine {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   assert(!fs.existsSync(tmp));
 }
-console.log('PASS run_local_godot_check_tests: archive, worker, profiles, logs, timeout, validation and cleanup');
+console.log('PASS run_local_godot_check_tests: parse, archive, worker, donors, profiles, logs, validation and cleanup (' +
+  shell + ' ' + probe.stdout.trim() + (windows ? ', timeout' : '') + ')');

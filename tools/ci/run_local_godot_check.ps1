@@ -14,12 +14,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-$repo = (Get-Item -LiteralPath "$PSScriptRoot\..\..").FullName
+$repo = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../..')).FullName
 
 function Test-WarmCache([string]$Path) {
-    if (!(Test-Path -LiteralPath "$Path\global_script_class_cache.cfg" -PathType Leaf)) { return $false }
-    if (!(Test-Path -LiteralPath "$Path\imported" -PathType Container)) { return $false }
-    return [bool]([IO.Directory]::EnumerateFiles("$Path\imported") | Select-Object -First 1)
+    $imported = Join-Path $Path 'imported'
+    if (!(Test-Path -LiteralPath (Join-Path $Path 'global_script_class_cache.cfg') -PathType Leaf)) { return $false }
+    if (!(Test-Path -LiteralPath $imported -PathType Container)) { return $false }
+    return [bool]([IO.Directory]::EnumerateFiles($imported) | Select-Object -First 1)
 }
 
 function Copy-CheckTree([string]$Source, [string]$Destination) {
@@ -36,12 +37,15 @@ function Resolve-ReviewPin {
 }
 
 function Export-ReviewProject([string]$Pin) {
-    $archive = "$scratch\project.tar"
+    $archive = Join-Path $scratch 'project.tar'
     & git -C $repo -c core.autocrlf=false archive --format=tar "--output=$archive" $Pin -- godot
     if ($LASTEXITCODE -ne 0) { throw "Archive failed for $Pin" }
     # Git for Windows can put GNU tar first on PATH. It treats drive letters as hosts.
-    $tarExe = Join-Path $env:WINDIR 'System32\tar.exe'
-    if (!(Test-Path -LiteralPath $tarExe -PathType Leaf)) { $tarExe = 'tar.exe' }
+    $tarExe = 'tar'
+    if ($env:WINDIR) {
+        $tarExe = Join-Path $env:WINDIR 'System32\tar.exe'
+        if (!(Test-Path -LiteralPath $tarExe -PathType Leaf)) { $tarExe = 'tar.exe' }
+    }
     & $tarExe -xf $archive -C $scratch
     if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $Pin" }
     Write-Host "Verified and archived $Pin"
@@ -61,12 +65,12 @@ function Copy-ImportSidecars {
 }
 
 function Start-Check([string]$Check, [int]$Index) {
-    $profileDir = "$scratch\godot_checks\xdg\$Index"
+    $profileDir = Join-Path $scratch "godot_checks/xdg/$Index"
     [void][IO.Directory]::CreateDirectory($profileDir)
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $GodotExe
     $info.WorkingDirectory = $scratch
-    $info.Arguments = '--headless --path "{0}" --script "{1}" --log-file "{2}\godot.log"' -f $project,$Check,$profileDir
+    $info.Arguments = '--headless --path "{0}" --script "{1}" --log-file "{2}"' -f $project,$Check,(Join-Path $profileDir 'godot.log')
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -105,18 +109,18 @@ $GodotExe = (Get-Item -LiteralPath $GodotExe).FullName
 if (![IO.File]::Exists($GodotExe) -or $GodotExe -notlike '*.exe') { throw 'Expected a Godot executable' }
 if ($Worktree) {
     $source = (Get-Item -LiteralPath $Worktree).FullName
-    if (Test-Path -LiteralPath "$source\godot\project.godot") { $source = "$source\godot" }
-    if (!(Test-Path -LiteralPath "$source\project.godot" -PathType Leaf)) { throw 'Missing worktree project.godot' }
+    if (Test-Path -LiteralPath (Join-Path $source 'godot/project.godot')) { $source = Join-Path $source 'godot' }
+    if (!(Test-Path -LiteralPath (Join-Path $source 'project.godot') -PathType Leaf)) { throw 'Missing worktree project.godot' }
 }
 if (!$DonorCache) {
-    $projectRoot = "$repo\godot"
+    $projectRoot = Join-Path $repo 'godot'
     if ($Worktree) { $projectRoot = $source }
     $checkout = Split-Path -Parent $projectRoot
     $candidates = @(
         $env:VS_DONOR_CACHE
-        "$checkout\..\build\godot\.godot"
-        "$checkout\build\godot\.godot"
-        "$projectRoot\.godot"
+        Join-Path $checkout '../build/godot/.godot'
+        Join-Path $checkout 'build/godot/.godot'
+        Join-Path $projectRoot '.godot'
         "$env:USERPROFILE\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot"
     )
     foreach ($candidate in $candidates) {
@@ -137,7 +141,7 @@ try {
     if ($Head) { $pin = Resolve-ReviewPin }
     $target = Join-Path $temp ('vs_local_check_' + [guid]::NewGuid().ToString('N'))
     $scratch = (New-Item -ItemType Directory -Path $target).FullName
-    $project = "$scratch\godot"
+    $project = Join-Path $scratch 'godot'
     Write-Host "Scratch $scratch"
     if ($Head) { Export-ReviewProject $pin } else { Copy-CheckTree $source $project }
     foreach ($check in $Checks) {
@@ -146,8 +150,9 @@ try {
         }
     }
     Copy-ImportSidecars
-    Copy-CheckTree $DonorCache "$project\.godot"
-    if (!(Test-WarmCache "$project\.godot")) { throw 'Incomplete cache copy' }
+    $cache = Join-Path $project '.godot'
+    Copy-CheckTree $DonorCache $cache
+    if (!(Test-WarmCache $cache)) { throw 'Incomplete cache copy' }
     $next = 0
     while ($next -lt $Checks.Count -or $active.Count) {
         while ($next -lt $Checks.Count -and $active.Count -lt $Jobs) {
