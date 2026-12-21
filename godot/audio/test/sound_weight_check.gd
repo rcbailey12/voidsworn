@@ -190,7 +190,10 @@ func _run() -> void:
 	fx.now = float(tl.cut) + float(tl.core_delay) + 0.95
 	d._process(0.0)
 	await _settle()
-	_ok(_bus_db("sfx") <= -20.0, "a capital death leaves a beat of near-silence (sfx %.1f dB)" % _bus_db("sfx"))
+	_ok(_bus_db("battle_sfx") - Sfx.EFFECTS_LIFT_DB <= -20.0 and _bus_db("death") - Sfx.EFFECTS_LIFT_DB <= -20.0
+		and is_zero_approx(_bus_db("ui")),
+		"a capital death leaves a beat of near-silence on battle_sfx/death without muting ui (battle %.1f, death %.1f, ui %.1f dB)" % [
+			_bus_db("battle_sfx") - Sfx.EFFECTS_LIFT_DB, _bus_db("death") - Sfx.EFFECTS_LIFT_DB, _bus_db("ui")])
 
 	# A cruiser gets the bed but no quiet beat (only a capital or flagship does).
 	s.stop_all()
@@ -211,7 +214,9 @@ func _run() -> void:
 	fx.now = float(tl2.cut) + float(tl2.core_delay) + 0.95
 	d._process(0.0)
 	await create_timer(0.03).timeout
-	_ok(_bus_db("sfx") > -20.0, "a cruiser death leaves no near-silence beat (sfx %.1f dB)" % _bus_db("sfx"))
+	_ok(_bus_db("battle_sfx") - Sfx.EFFECTS_LIFT_DB > -20.0 and _bus_db("death") - Sfx.EFFECTS_LIFT_DB > -20.0,
+		"a cruiser death leaves no near-silence beat (battle %.1f, death %.1f dB)" % [
+			_bus_db("battle_sfx") - Sfx.EFFECTS_LIFT_DB, _bus_db("death") - Sfx.EFFECTS_LIFT_DB])
 
 	# Let the playback objects go before shutdown.
 	s.stop_all()

@@ -39,6 +39,9 @@ const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
 # asked for it; the release is long enough that the music is never heard to snap back.
 const MIX_ATTACK := 0.04
 const MIX_RELEASE := 0.25
+const ENGINE_ATTACK_S := 0.25
+const ENGINE_RELEASE_S := 0.35
+const STEAL_FADE_S := 0.06
 # Issue 4153: cues that clear room for themselves, as [music dB, battle effects dB, hold seconds], scaled by the cue's gain.
 # Every way a ship can die starts one of the first five, so every death dips the score, deeper for a heavier one, at the
 # moment its own sound starts. Only the two warnings also lean on the battle effects: a small death never hides gunfire.
@@ -434,9 +437,10 @@ func set_tactical_volume(v: float) -> void:
 	_apply_mix()
 
 
-# Issue 771. The beat, the core-flash duck and the near-silence hold are layers on the same buses, so the
-# lowest one wins. Only death voices stay out of the beat and the core duck. The near-silence rides the parent
-# sfx bus, so it still takes all battle sounds. All values are dB; zero means no duck.
+# Issue 771 + Issue 4281. The beat, the core-flash duck and the near-silence hold are layers on the same buses,
+# so the lowest one wins. Only death voices stay out of the beat and the core duck. The near-silence rides
+# battle_sfx, death and music_duck (never sfx), so tactical UI clicks stay audible during capital deaths.
+# All values are dB; zero means no duck.
 func _apply_mix() -> void:
 	if silent:
 		return
@@ -460,7 +464,7 @@ func _apply_mix() -> void:
 	elif _dips.has("quiet"):
 		_quiet_db = _dip_level("quiet", now, _quiet_db)
 	var dip := minf(-6.0 if _beat else 0.0, _duck_db)
-	var mix := _slide("battle", dip, now)
+	var mix := _slide("battle", minf(dip, _quiet_db), now)
 	var music_db := _slide("music", minf(minf(dip, _music_db), _quiet_db), now)
 	var quiet_db := _slide("quiet", _quiet_db, now)
 	var eg := channel_gain(effects_vol)
@@ -473,10 +477,10 @@ func _apply_mix() -> void:
 			AudioServer.set_bus_volume_db(i, music_db if b == "music_duck" else mix + effects_db)
 			if b == "battle_sfx":
 				AudioServer.set_bus_mute(i, effects_vol <= 0.001)
-	# The death bus bypasses battle_sfx and takes Effects directly.
+	# The death bus bypasses battle_sfx and takes Effects and near-silence directly.
 	var death := AudioServer.get_bus_index("death")
 	if death >= 0:
-		AudioServer.set_bus_volume_db(death, effects_db)
+		AudioServer.set_bus_volume_db(death, effects_db + quiet_db)
 		AudioServer.set_bus_mute(death, effects_vol <= 0.001)
 	# Tactical cues: the ui bus keeps its own base level (BUSES) under the slider
 	var ui := AudioServer.get_bus_index("ui")
@@ -486,7 +490,7 @@ func _apply_mix() -> void:
 	var si := AudioServer.get_bus_index("sfx")
 	if si >= 0:
 		AudioServer.set_bus_mute(si, not on or vol <= 0.001)
-		AudioServer.set_bus_volume_db(si, _base_sfx_db + quiet_db)
+		AudioServer.set_bus_volume_db(si, _base_sfx_db)
 
 
 # A parked stage (its process mode disabled) has given up the mix. A paused one has not: can_process() is false for both,
@@ -800,7 +804,7 @@ func _follow_camera(now: float, elapsed: float) -> void:
 	if cam == null:
 		return
 	for v in active + by_cue.get("engine", []):
-		if not bool(v.follow) or now >= float(v.fade_at):
+		if not bool(v.follow) or now >= float(v.fade_at) or now < float(v.get("attack_until", 0.0)):
 			continue
 		var target := _near_factor(v.pos)
 		var dk := move_toward(float(v.dk), target, FOLLOW_RATE * elapsed)
@@ -1077,10 +1081,15 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 		var start := t + float(L.d) - now
 		var body_span := float(L.get("span", 0.0))
 		var layer_fade_at := INF
+		var engine_tag := engine and not str(o.get("tag", "")).is_empty()
 		if o.has("anchor"):
 			var level: float = p.volume_db
+			var attack_s := ENGINE_ATTACK_S if engine_tag else 0.04
 			p.volume_db = level - 24.0
-			p.create_tween().tween_property(p, "volume_db", level, 0.04)
+			var fade_in := p.create_tween()
+			fade_in.tween_property(p, "volume_db", level, attack_s)
+			p.set_meta("_fade_tw", fade_in)
+			v["attack_until"] = maxf(float(v.get("attack_until", 0.0)), t + attack_s)
 		if limit > 0.0:
 			var envelope := p.create_tween()
 			envelope.tween_interval(maxf(0.0, limit - 0.06))
@@ -1205,10 +1214,15 @@ func _stop_voice(v: Dictionary) -> void:
 
 func _steal(v: Dictionary) -> void:
 	_drop(v)
+	var fade_s := ENGINE_RELEASE_S if v.name == "engine" and not str(v.get("tag", "")).is_empty() else STEAL_FADE_S
 	for p in v.players:
 		if is_instance_valid(p):
+			if p.has_meta("_fade_tw"):
+				var prev_tw: Variant = p.get_meta("_fade_tw")
+				if prev_tw is Tween and (prev_tw as Tween).is_valid():
+					(prev_tw as Tween).kill()
 			var tw: Tween = p.create_tween()
-			tw.tween_property(p, "volume_db", -60.0, 0.06)
+			tw.tween_property(p, "volume_db", -60.0, fade_s)
 			tw.tween_callback(p.queue_free)
 
 
