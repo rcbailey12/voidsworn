@@ -38,6 +38,7 @@ const A16_HASHED_INPUTS = [
   'tools/blender/kits/shared/hardpoints.py',
   'tools/blender/kits/shared/turrets.py',
   'tools/recipe/gamedata.py',
+  'tools/recipe/export_map_policy.py',
   'tools/recipe/paint_guard.py',
   'tools/blender/kits/shared/contrast_pilot.py',
 ];

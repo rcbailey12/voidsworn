@@ -59,10 +59,10 @@ if /i "%ARM%"=="deepseekpro" set "MODEL=deepseek/deepseek-v4-pro"
 if /i "%ARM%"=="kimi" set "MODEL=moonshotai/kimi-k3.1-pro"
 rem kimicode: the Kimi Code plan (Ryan, Nov 12, issue 597); its key only works on api.kimi.com/coding/v1 (work\opencode.json)
 if /i "%ARM%"=="kimicode" set "MODEL=kimicode/k3.1-pro"
-rem sonnet: Claude Sonnet 5.5 on the Max plan's monthly API credits (Ryan, Nov 12, issue 614); key VOIDSWORN_CLAUDE_API_KEY, never ANTHROPIC_API_KEY, which would switch Ryan's own Claude Code to API billing
-if /i "%ARM%"=="sonnet" set "MODEL=anthropic/claude-sonnet-5-5"
-rem opus: Claude Opus 5.5 on the same credits (Ryan, Nov 12 16:15: "why not use it as another opus worker")
-if /i "%ARM%"=="opus" set "MODEL=anthropic/claude-opus-5-5"
+rem sonnet: Claude Sonnet 5.6 on the Max plan's monthly API credits (Ryan, Nov 12, issue 614); key VOIDSWORN_CLAUDE_API_KEY, never ANTHROPIC_API_KEY, which would switch Ryan's own Claude Code to API billing
+if /i "%ARM%"=="sonnet" set "MODEL=anthropic/claude-sonnet-5-6"
+rem opus: Claude Opus 5.6 on the same credits (Ryan, Nov 12 16:15: "why not use it as another opus worker")
+if /i "%ARM%"=="opus" set "MODEL=anthropic/claude-opus-5-6"
 if /i "%ARM%"=="openai" set "MODEL=openai/gpt-6.2-sol"
 if not defined MODEL (echo usage: work_issue.bat issue-number deepseek-deepseekpro-kimi-kimicode-sonnet-opus-or-openai [dryrun] & exit /b 2)
 for %%A in (deepseek deepseekpro kimi kimicode sonnet opus openai) do if /i "%ARM%"=="%%A" set "ARM=%%A"
@@ -71,19 +71,22 @@ set "DEFAULT_MODEL=%MODEL%"
 rem WORK_MODEL overrides the model only within the arm's own provider (Board, Nov 13: a q_ file set WORK_MODEL=kimicode/k3 in the
 rem queue watcher's window, and three later opus-arm runs ran on Kimi and stopped on its quota); one from another provider is ignored
 if defined WORK_MODEL for /f "tokens=1 delims=/" %%P in ("%MODEL%") do for /f "tokens=1 delims=/" %%Q in ("%WORK_MODEL%") do if /i "%%P"=="%%Q" (set "MODEL=%WORK_MODEL%") else (echo WORK_MODEL %WORK_MODEL% ignored: arm %ARM% runs on %%P)
-rem OpenAI defaults to high. Legacy kimicode OpenCode dry runs keep the issue 656 variants.
+rem OpenAI, opus and sonnet default to high (issue 4276: Claude 5.6 itself defaults to medium).
+rem Legacy kimicode OpenCode dry runs keep the issue 656 variants.
 rem Other arms ignore WORK_EFFORT so a setting left in the queue watcher's window cannot change them.
 set "EFFORT="
 set "EFFORT_LEVELS="
 if /i "%ARM%"=="kimicode" set "EFFORT_LEVELS=low high max"
 if /i "%ARM%"=="openai" set "EFFORT_LEVELS=low medium high max"
+if /i "%ARM%"=="opus" set "EFFORT_LEVELS=low medium high xhigh max"
+if /i "%ARM%"=="sonnet" set "EFFORT_LEVELS=low medium high xhigh max"
 if not defined WORK_EFFORT goto :effortset
-if not defined EFFORT_LEVELS (echo WORK_EFFORT ignored: only openai and legacy kimicode take an effort & goto :effortset)
+if not defined EFFORT_LEVELS (echo WORK_EFFORT ignored: only openai, opus, sonnet and legacy kimicode take an effort & goto :effortset)
 rem OpenCode variant names are case sensitive. Stamp and pass the same lowercase value.
 for %%L in (%EFFORT_LEVELS%) do if /i "%WORK_EFFORT%"=="%%L" set "EFFORT=%%L"
 if not defined EFFORT echo WORK_EFFORT ignored: use one of %EFFORT_LEVELS%
 :effortset
-if /i "%ARM%"=="openai" if not defined EFFORT set "EFFORT=high"
+for %%A in (openai opus sonnet) do if /i "%ARM%"=="%%A" if not defined EFFORT set "EFFORT=high"
 set "VARIANT="
 if defined EFFORT set "VARIANT=--variant %EFFORT%"
 rem The repo's bundled Node 22 first: the shell's Node 24 gives a false 4,048 pow differences in the parity math sweep (#217 trial)
@@ -207,11 +210,12 @@ if defined TLV (
 )
 rem (722) Stamp the resolved model before the wait so every later state of the run names it.
 %COMMON% model "%O%" "%RESOLVED%" "%DEFAULT_MODEL%"
-if /i "%ARM%"=="openai" (
+rem kimicode is left out: its live CLI takes no effort flag, so a stamp there would be wrong.
+if defined EFFORT if /i not "%ARM%"=="kimicode" (
   %COMMON% effort "%O%" "%EFFORT%"
   if errorlevel 1 goto :setupfail
-  echo %MODEL% %VARIANT%> "%O%\model.txt"
 )
+if /i "%ARM%"=="openai" echo %MODEL% %VARIANT%> "%O%\model.txt"
 %COMMON% wait "%O%"
 if errorlevel 1 exit /b 14
 rem Refuse unpriced models and spent budgets before checkout or any paid probe. Dry runs never touch the ledger.
@@ -242,6 +246,9 @@ rem Keep OpenCode's bundled ChatGPT OAuth plugin from replacing this arm's expli
 if /i "%ARM%"=="openai" set "OPENCODE_DISABLE_DEFAULT_PLUGINS=1"
 rem one shell command may run 30 minutes (parity takes several; the default is 2 minutes)
 set "OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=1800000"
+rem Claude 5.6 (issue 4276): OpenCode caps replies at 32000 tokens unless this is raised to the 128000 in its config.
+rem The config's input limit of 188000 keeps compaction near 168000 tokens; without it the larger cap would move it to 72000.
+for %%A in (opus sonnet) do if /i "%ARM%"=="%%A" set "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX=128000"
 set "OPENCODE_CONFIG=%T%work\opencode.json"
 rem kimicode: its own config with no helper agents (issue 597: five parallel helpers spent the plan's 5-hour window in 9 minutes); sonnet uses it too, to keep API credit spend linear
 if /i "%ARM%"=="kimicode" set "OPENCODE_CONFIG=%T%work\opencode_lean.json"
