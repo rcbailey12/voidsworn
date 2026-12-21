@@ -15,7 +15,8 @@ const SCRIPTS := [
 	"res://render/sky_read.gd",
 	"res://scenes/battle/fx_stub.gd",
 	"res://fx/fx.gd",
-	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh)
+	"res://fx/fx_death.gd",   # issue 3038: the session's kept load-cover cuts (their pieces hold the seam tell mesh) and Sunward torn iron maps
+	"res://fx/fx_death_beats.gd",   # issue 4234: cached Hullbreaker parting loom texture
 	"res://fx/fx_hull.gd",
 	"res://fx/fx_idle.gd",   # issue 4175: the window cell meshes and their material copies
 	"res://fx/terrain_scorch.gd",

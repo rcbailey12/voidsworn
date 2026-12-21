@@ -25,7 +25,19 @@ const BOOK := preload("res://fx/layers/book.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 # The Hullbreaker tether's braided strand (issue 3887). The editable SVG master sits beside its double-resolution texture.
-const LOOM := preload("res://assets/fx/parting_loom.png")
+# Loaded at runtime (not compile-time preload) so cold-checkout shader bank builds need no .godot/imported/ cache (issue 4234).
+const LOOM_PATH := "res://assets/fx/parting_loom.png"
+static var _loom_tex: Texture2D = null
+
+
+static func loom_texture() -> Texture2D:
+	if _loom_tex == null:
+		_loom_tex = ResourceLoader.load(LOOM_PATH, "Texture2D") as Texture2D
+	return _loom_tex
+
+
+static func clear_static() -> void:
+	_loom_tex = null
 
 # ---------------------------------------------------------------- authored pieces (issue 3887, RULEBOOK 6.9a, R492)
 # Every thrown spark, mote, cable, glow and late arc that a death draws (this file and fx_death.gd) is an authored Blender
@@ -279,7 +291,7 @@ void fragment() {
 
 static func loom_material(fx) -> ShaderMaterial:
 	var mat: ShaderMaterial = fx.mat(LOOM_SHADER, 2)
-	mat.set_shader_parameter("artwork", LOOM)
+	mat.set_shader_parameter("artwork", loom_texture())
 	mat.set_shader_parameter("lifetime", 0.01)
 	return mat
 
@@ -293,7 +305,7 @@ static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color,
 	pic.extra_cull_margin = width * 2.0 + span.length() + lift
 	pic.set_meta("fx_picture_kind", "loom")
 	var mat := pic.material_override as ShaderMaterial
-	mat.set_shader_parameter("artwork", LOOM)
+	mat.set_shader_parameter("artwork", loom_texture())
 	mat.set_shader_parameter("span", span)
 	mat.set_shader_parameter("sizes", Vector2(width, width * 0.72))
 	mat.set_shader_parameter("born", at)

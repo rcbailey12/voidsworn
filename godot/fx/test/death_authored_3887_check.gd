@@ -129,10 +129,11 @@ func _masks() -> void:
 	var fx = wf[1]
 	var seam_tex: Texture2D = load(FX.SEAM_ART)
 	var hair_tex: Texture2D = load(FX.HAIR_ART)
-	check(seam_tex != null and hair_tex != null and BEATS.LOOM != null, "the torn-seam, stress-crack and loom masks load")
+	var loom_tex: Texture2D = BEATS.loom_texture()
+	check(seam_tex != null and hair_tex != null and loom_tex != null, "the torn-seam, stress-crack and loom masks load")
 	for row in [[fx.mat(SH.TEAR, 1), "seam_art", seam_tex], [fx.mat(strain, 1), "hair_art", hair_tex],
 			[fx.mat(strain, 1), "seam_art", seam_tex], [fx.mat(PILOT.SEAM_TELL, 1), "seam_art", seam_tex],
-			[BEATS.loom_material(fx), "artwork", BEATS.LOOM]]:
+			[BEATS.loom_material(fx), "artwork", loom_tex]]:
 		var m: ShaderMaterial = row[0]
 		var names: Array = m.shader.get_shader_uniform_list().map(func(u): return str(u["name"]))
 		check(names.has(row[1]) and m.get_shader_parameter(row[1]) == row[2],
@@ -406,7 +407,7 @@ func _tether() -> void:
 		var card := (link["pic"] as WeakRef).get_ref() as MeshInstance3D
 		var mat := card.material_override as ShaderMaterial
 		if not (card.global_position.is_equal_approx((p + q) * 0.5) and (mat.get_shader_parameter("span") as Vector3).is_equal_approx(q - p)
-				and mat.get_shader_parameter("artwork") == BEATS.LOOM and _on_site(a, p) and _on_site(b, q)):
+				and mat.get_shader_parameter("artwork") == BEATS.loom_texture() and _on_site(a, p) and _on_site(b, q)):
 			follows = false
 	check(follows, "tether: each braid spans its two real sockets as both pieces move (material span and centre)")
 	BEATS._cables(fx, s, {}, tether, true)
@@ -610,7 +611,7 @@ func _real_tether(path: String, length: float, labelled: bool) -> void:
 		var span: Vector3 = mat.get_shader_parameter("span")
 		spans.append(snappedf(span.length() / W, 0.001))
 		if not (bool(card.get_meta("pic_live", false)) and span.length() > 0.02 * W and span.length() <= cap + EPS
-				and mat.get_shader_parameter("artwork") == BEATS.LOOM
+				and mat.get_shader_parameter("artwork") == BEATS.loom_texture()
 				and is_equal_approx(float(mat.get_shader_parameter("lift")), W * BEATS.LOOM_LIFT_SHARE)
 				and is_equal_approx(float(mat.get_shader_parameter("min_px")), BEATS.LOOM_MIN_PX)
 				and (mat.get_shader_parameter("tint") as Color).a > 1.0
