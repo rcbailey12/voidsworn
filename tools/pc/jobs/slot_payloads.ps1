@@ -181,10 +181,23 @@ function Initialize-SlotTrackedTree($slot, $repo, $pin) {
 }
 
 function Get-SlotImportKey($repo, $fleet, $godot) {
+  # Issue 4219 Dec 20 cross-review: include engine SHA-256 AND project.godot SHA-256 in the imports.tsv key.
+  # The old key hashed only the fleet manifest plus the engine's FullName, Length and LastWriteTimeUtc.Ticks,
+  # which collides when a planted or rebuilt engine keeps the same size and mtime, or when project.godot's
+  # importer section changes without a Git pin bump. Both producers (slotpayloads imports via Share-SlotPayloads)
+  # and consumers (slotpayloads seedimports via Seed-SlotImports) read the key through this helper, so mismatched
+  # engine/project bytes simply miss the index instead of seeding stale .godot/imported bytes.
   $exe = Get-Item -LiteralPath $godot -Force
   if ($exe -isnot [IO.FileInfo]) { throw 'missing Godot executable for import cache' }
   $pin = Run-Git -C $repo rev-parse HEAD | Select-Object -Last 1
-  return "$pin $(Hash $fleet) $($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks)"
+  $engineHash = Get-ImportEngineHash $godot
+  $engineKey = (Get-Sha256Lines ($engineHash -split "`n")).ToLowerInvariant()
+  if ($engineKey -cnotmatch '\A[0-9a-f]{64}\z') { throw 'slot import key needs an exact engine SHA-256' }
+  $projectFile = Assert-PayloadPath $repo 'godot/project.godot'
+  if (-not [IO.File]::Exists($projectFile)) { throw 'slot import key needs project.godot' }
+  $projectHash = Hash $projectFile
+  if ($projectHash -cnotmatch '\A[0-9a-f]{64}\z') { throw 'slot import key needs an exact project.godot SHA-256' }
+  return "$pin $(Hash $fleet) $($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks) engine=$engineKey project=$projectHash"
 }
 
 function Get-SlotImportBasename($relative) {
@@ -295,14 +308,18 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger)
     try {
       $proof = Get-SlotImportProof (Join-Path $dir 'repo')
       if ($proof.engine -cne $engine -or $proof.config -cne $config -or $proof.pin -cnotmatch '\A[0-9a-f]{40}\z' -or $proof.assets -le 0) { continue }
-      $distance = 0
-      if ($proof.pin -cne $pin) {
-        # Only consider nearby history. The source fingerprint and options still have to match for each copied asset.
-        $refs = @('rev-list', '--count', '--max-count=21', "$pin...$($proof.pin)")
+      # Issue 4219 / Issue 4206: distance to the donor's pin is used only for ranking (nearer history first). The
+      # per-file matching inside Copy-PeerSlotImports already keys every seeded asset on exact source_md5 bytes and
+      # byte-identical .import options, so a far peer with matching assets is still a safe donor; the old 20 commit
+      # cutoff was discarding warm GPU slots that could have skipped a 58 minute cold --import.
+      $distance = [int]::MaxValue
+      if ($proof.pin -ceq $pin) {
+        $distance = 0
+      } else {
+        $refs = @('rev-list', '--count', "$pin...$($proof.pin)")
         $d = Get-PCGitOutput $gitExe (@('--git-dir', $mirror) + $refs)
         if ($d.Code -ne 0) { $d = Get-PCGitOutput $gitExe (@('-C', $repo) + $refs) }
-        if ($d.Code -ne 0 -or $d.Stdout[0] -notmatch '\A\d+\z' -or [int]$d.Stdout[0] -gt 20) { continue }
-        $distance = [int]$d.Stdout[0]
+        if ($d.Code -eq 0 -and $d.Stdout[0] -match '\A\d+\z') { $distance = [int]$d.Stdout[0] }
       }
       @{ Name = $name; Dir = $dir; Proof = $proof; Distance = $distance }
     } catch { Write-Verbose "slot import donor $name not usable: $($_.Exception.Message)" }
