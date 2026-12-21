@@ -4,9 +4,11 @@
 // Runs purely in memory against temp dirs and the live checkout; zero SKIP lines, zero disk writes to repo.
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const CLI_PATH = path.resolve(__dirname, '../../../tools/ci/gd_graph.js');
 const {
   DEFAULT_ROOT,
   scanGdScript,
@@ -239,6 +241,70 @@ try {
       "const checked = 'core/widget.gd';",
       '',
     ].join('\n'),
+
+    // Regression fixtures for lexical alias scoping (shadowed preload/load aliases across functions/scopes)
+    'godot/core/shadow_a.gd': [
+      'extends RefCounted',
+      'static func ping() -> int:',
+      '\treturn 1',
+      '',
+    ].join('\n'),
+
+    'godot/core/shadow_b.gd': [
+      'extends RefCounted',
+      'static func ping() -> int:',
+      '\treturn 2',
+      '',
+    ].join('\n'),
+
+    'godot/core/shadow_local_only.gd': [
+      'extends Node',
+      'func f1() -> int:',
+      '\tvar FOO = preload("res://core/shadow_a.gd")',
+      '\treturn FOO.ping()',
+      '',
+      'func f2() -> int:',
+      '\tvar FOO = preload("res://core/shadow_b.gd")',
+      '\treturn FOO.ping()',
+      '',
+      'func f3(): var BAR = preload("res://core/shadow_a.gd"); return BAR.ping()',
+      'func f4(): var BAR = preload("res://core/shadow_b.gd"); return BAR.ping()',
+      '',
+    ].join('\n'),
+
+    'godot/core/shadow_with_top.gd': [
+      'extends Node',
+      'const FOO := preload("res://core/shadow_a.gd")',
+      '',
+      'func use_top() -> int:',
+      '\treturn FOO.ping()',
+      '',
+      'func override_local() -> int:',
+      '\tvar FOO = preload("res://core/shadow_b.gd")',
+      '\treturn FOO.ping()',
+      '',
+    ].join('\n'),
+
+    // Regression fixture for column-0 comments inside functions and inner classes
+    'godot/core/col0_comments.gd': [
+      'extends Node',
+      'func with_col0_comment() -> int:',
+      '\tvar x := 1',
+      '# column-0 comment inside function must not terminate block',
+      '\treturn x + 41',
+      '',
+      '# column-0 doc comment before next class must not extend previous function',
+      'class InnerWithCol0:',
+      '\tfunc first_inner() -> void:',
+      '\t\tpass',
+      '# column-0 comment inside inner class must not pop classStack or terminate class',
+      '\tfunc second_inner() -> int:',
+      '\t\treturn 7',
+      '',
+      'func after_inner_top() -> void:',
+      '\tpass',
+      '',
+    ].join('\n'),
   });
 
   const beforeFiles = listTreeFiles(tmpRoot);
@@ -415,10 +481,75 @@ try {
     assert.equal(parsed.buildAssetsShaders.discovered, true);
   }
 
-  // --- 2f. CLI validation & read-only invariant ---
+  // --- 2f. CLI validation, fail-closed root, lexical alias scoping, col-0 comments, read-only invariant ---
   {
+    // Lexical alias scoping: shadowed local aliases FOO / BAR across functions and top-level fallback
+    const cPingA = runCallers('ping', { root: tmpRoot, file: 'godot/core/shadow_a.gd' });
+    const aHits = cPingA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`);
+    assert.deepEqual(aHits, [
+      'godot/core/shadow_local_only.gd:4:FOO:godot/core/shadow_a.gd',
+      'godot/core/shadow_local_only.gd:10:BAR:godot/core/shadow_a.gd',
+      'godot/core/shadow_with_top.gd:5:FOO:godot/core/shadow_a.gd',
+    ], 'shadow_a.gd callers must include ONLY calls whose active lexical alias resolves to shadow_a.gd');
+
+    const cPingB = runCallers('ping', { root: tmpRoot, file: 'godot/core/shadow_b.gd' });
+    const bHits = cPingB.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`);
+    assert.deepEqual(bHits, [
+      'godot/core/shadow_local_only.gd:8:FOO:godot/core/shadow_b.gd',
+      'godot/core/shadow_local_only.gd:11:BAR:godot/core/shadow_b.gd',
+      'godot/core/shadow_with_top.gd:9:FOO:godot/core/shadow_b.gd',
+    ], 'shadow_b.gd callers must include ONLY calls whose active lexical alias resolves to shadow_b.gd');
+
+    // Column-0 comments inside functions and inner classes (findBlockEnd & findDefsInSource)
+    const outCol0 = runOutline('godot/core/col0_comments.gd', { root: tmpRoot });
+    const col0ByName = new Map(outCol0.items.map(it => [it.name, it]));
+    assert.equal(col0ByName.get('with_col0_comment')?.start, 2);
+    assert.equal(col0ByName.get('with_col0_comment')?.end, 5,
+      'column-0 comment inside function must not truncate end line, and trailing doc comment must not extend it');
+    assert.equal(col0ByName.get('InnerWithCol0')?.start, 8);
+    assert.equal(col0ByName.get('InnerWithCol0')?.end, 13,
+      'column-0 comment inside inner class must not truncate class range');
+
+    const defSecond = runDefs('second_inner', { root: tmpRoot });
+    assert.equal(defSecond.prod.length, 1);
+    assert.equal(defSecond.prod[0].enclosingClass, 'InnerWithCol0',
+      'column-0 comment inside inner class must not pop classStack in findDefsInSource');
+    const defAfter = runDefs('after_inner_top', { root: tmpRoot });
+    assert.equal(defAfter.prod.length, 1);
+    assert.equal(defAfter.prod[0].enclosingClass, null,
+      'top-level func after inner class must have enclosingClass === null');
+
+    // Strict CLI arg & option validation (in-process + child process exit codes)
     assert.throws(() => main(['bogus_cmd', 'foo', '--root', tmpRoot], () => {}), /Unknown command/);
     assert.throws(() => main(['outline', 'godot/does_not_exist.gd', '--root', tmpRoot], () => {}), /File not found/);
+    assert.throws(() => main(['deps', 'godot/core/widget.gd', 'junk', '--root', tmpRoot], () => {}), /Unexpected extra positional/);
+    assert.throws(() => main(['outline', 'godot/core/widget.gd', '--file', 'godot/core/helper.gd', '--root', tmpRoot], () => {}), /Option --file is only supported for "callers"/);
+    assert.throws(() => main(['deps', 'godot/core/widget.gd', '--file', 'godot/core/helper.gd', '--root', tmpRoot], () => {}), /Option --file is only supported for "callers"/);
+    assert.throws(() => main(['outline', '--root', tmpRoot], () => {}), /Missing target argument/);
+
+    // Fail closed on missing --root and missing <root>/godot directory
+    const missingRoot = path.join(tmpRoot, 'does_not_exist_root');
+    const emptyNoGodotRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gd-graph-nogodot-'));
+    try {
+      assert.throws(() => runDefs('do_work', { root: missingRoot }), /Root directory not found/);
+      assert.throws(() => runCallers('do_work', { root: missingRoot }), /Root directory not found/);
+      assert.throws(() => runDefs('do_work', { root: emptyNoGodotRoot }), /Godot directory not found under root/);
+      assert.throws(() => runCallers('do_work', { root: emptyNoGodotRoot }), /Godot directory not found under root/);
+
+      for (const badArgs of [
+        ['deps', 'godot/core/widget.gd', 'junk', '--root', tmpRoot],
+        ['outline', 'godot/core/widget.gd', '--file', 'godot/core/helper.gd', '--root', tmpRoot],
+        ['defs', 'do_work', '--root', missingRoot],
+        ['callers', 'do_work', '--root', emptyNoGodotRoot],
+      ]) {
+        const res = spawnSync(process.execPath, [CLI_PATH, ...badArgs], { encoding: 'utf8', windowsHide: true });
+        assert.notEqual(res.status, 0, `CLI must exit non-zero for: ${badArgs.join(' ')}`);
+        assert.match(res.stderr, /^FAIL:/, `CLI stderr must start with FAIL: for: ${badArgs.join(' ')}`);
+      }
+    } finally {
+      fs.rmSync(emptyNoGodotRoot, { recursive: true, force: true, maxRetries: 3 });
+    }
+
     const helpLines = [];
     main(['--help'], line => helpLines.push(line));
     assert(helpLines.join('\n').includes('outline <file>'));

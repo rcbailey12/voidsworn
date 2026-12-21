@@ -272,6 +272,29 @@ function parenDelta(maskedLine) {
   return delta;
 }
 
+function requireGodotDir(root) {
+  let rootStat;
+  try {
+    rootStat = fs.statSync(root);
+  } catch {
+    throw new Error('Root directory not found: ' + root);
+  }
+  if (!rootStat.isDirectory()) {
+    throw new Error('Root path is not a directory: ' + root);
+  }
+  const godotDir = path.join(root, 'godot');
+  let godotStat;
+  try {
+    godotStat = fs.statSync(godotDir);
+  } catch {
+    throw new Error('Godot directory not found under root: ' + godotDir);
+  }
+  if (!godotStat.isDirectory()) {
+    throw new Error('Godot path is not a directory: ' + godotDir);
+  }
+  return godotDir;
+}
+
 function walkGodotFiles(godotDir, exts) {
   const out = [];
   if (!fs.existsSync(godotDir)) return out;
@@ -373,14 +396,13 @@ function findBlockEnd(rawLines, maskedLines, lineInString, startIdx, declIndent,
 
   for (let k = headerEnd + 1; k < n; k++) {
     const inCont = bodyDepth > 0 || bodyContinued || lineInString[k] === 1;
-    const rawTrim = rawLines[k].trim();
     if (inCont) {
-      if (rawTrim !== '' || lineInString[k] === 1) lastBodyIdx = k;
+      if (rawLines[k].trim() !== '' || lineInString[k] === 1) lastBodyIdx = k;
       bodyDepth = Math.max(0, bodyDepth + parenDelta(maskedLines[k]));
       bodyContinued = maskedLines[k].trimEnd().endsWith('\\');
       continue;
     }
-    if (rawTrim === '') continue;
+    if (maskedLines[k].trim() === '') continue;
     const ind = lineIndent(rawLines[k]);
     if (ind > declIndent) {
       lastBodyIdx = k;
@@ -511,6 +533,7 @@ function parseOutlineData(repoPath, text) {
 // =========================================================================
 function runOutline(fileArg, { root = DEFAULT_ROOT } = {}) {
   const t0 = Date.now();
+  requireGodotDir(root);
   const repoPath = normalizeGodotFileArg(fileArg, root);
   const absPath = path.join(root, repoPath);
   if (!fs.existsSync(absPath)) {
@@ -575,36 +598,33 @@ function findDefsInSource(repoPath, text, symbol) {
     const inCont = depth > 0 || continued || views.lineInString[i] === 1;
     const mLine = maskedLines[i];
     if (!inCont) {
-      const rawTrim = rawLines[i].trim();
-      if (rawTrim !== '') {
+      const trimmed = mLine.trim();
+      if (trimmed !== '') {
         const ind = lineIndent(rawLines[i]);
         while (classStack.length && classStack[classStack.length - 1].indent >= ind) {
           classStack.pop();
         }
-        const trimmed = mLine.trim();
-        if (trimmed) {
-          const decl = matchDeclaration(trimmed);
-          if (decl) {
-            if (decl.name === symbol) {
-              const { headerEnd, endIdx } = findBlockEnd(rawLines, maskedLines, views.lineInString, i, ind, decl);
-              const start = i + 1;
-              const end = endIdx + 1;
-              const sigCode = codeLines.slice(i, headerEnd + 1).join(' ').replace(/\s+/g, ' ').trim();
-              defs.push({
-                file: repoPath,
-                scope: isTestFile(repoPath) ? 'test' : 'prod',
-                kind: decl.kind,
-                name: decl.name,
-                start,
-                end,
-                lines: end - start + 1,
-                enclosingClass: classStack.length ? classStack.map(c => c.name).join('.') : null,
-                signature: sigCode,
-              });
-            }
-            if (decl.kind === 'class') {
-              classStack.push({ name: decl.name, indent: ind });
-            }
+        const decl = matchDeclaration(trimmed);
+        if (decl) {
+          if (decl.name === symbol) {
+            const { headerEnd, endIdx } = findBlockEnd(rawLines, maskedLines, views.lineInString, i, ind, decl);
+            const start = i + 1;
+            const end = endIdx + 1;
+            const sigCode = codeLines.slice(i, headerEnd + 1).join(' ').replace(/\s+/g, ' ').trim();
+            defs.push({
+              file: repoPath,
+              scope: isTestFile(repoPath) ? 'test' : 'prod',
+              kind: decl.kind,
+              name: decl.name,
+              start,
+              end,
+              lines: end - start + 1,
+              enclosingClass: classStack.length ? classStack.map(c => c.name).join('.') : null,
+              signature: sigCode,
+            });
+          }
+          if (decl.kind === 'class') {
+            classStack.push({ name: decl.name, indent: ind });
           }
         }
       }
@@ -620,7 +640,7 @@ function runDefs(symbol, { root = DEFAULT_ROOT } = {}) {
   if (!symbol || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(symbol)) {
     throw new Error('Invalid symbol name: ' + String(symbol || ''));
   }
-  const godotDir = path.join(root, 'godot');
+  const godotDir = requireGodotDir(root);
   const files = walkGodotFiles(godotDir, new Set(['.gd']));
   const defs = [];
   for (const rel of files) {
@@ -671,26 +691,119 @@ function formatDefs(res) {
 // =========================================================================
 // Reference & Alias Extraction (shared by callers and deps)
 // =========================================================================
+function collectLexicalScopes(views) {
+  const rawLines = views.src.split('\n');
+  const maskedLines = views.masked.split('\n');
+  const scopes = [{ kind: 'file', start: 1, end: rawLines.length, indent: -1 }];
+  let depth = 0;
+  let continued = false;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const inCont = depth > 0 || continued || views.lineInString[i] === 1;
+    const mLine = maskedLines[i];
+    if (!inCont) {
+      const trimmed = mLine.trim();
+      if (trimmed !== '') {
+        const decl = matchDeclaration(trimmed);
+        if (decl && (decl.kind === 'class' || decl.kind === 'func' || decl.kind === 'static func')) {
+          const ind = lineIndent(rawLines[i]);
+          const { endIdx } = findBlockEnd(rawLines, maskedLines, views.lineInString, i, ind, decl);
+          scopes.push({
+            kind: decl.kind === 'class' ? 'class' : 'func',
+            start: i + 1,
+            end: endIdx + 1,
+            indent: ind,
+          });
+        }
+      }
+    }
+    depth = Math.max(0, depth + parenDelta(mLine));
+    continued = mLine.trimEnd().endsWith('\\');
+  }
+  return scopes;
+}
+
+function enclosingScopeForBinding(scopes, line, bindIndent, beforeOnLine) {
+  let best = scopes[0];
+  for (const s of scopes) {
+    if (s.start > line || line > s.end) continue;
+    // Inline single-line declaration inside `func f(): var FOO = preload(...)`
+    const inlineInHeader = s.kind !== 'file' && s.start === line && beforeOnLine.includes(':');
+    if (s.kind !== 'file' && s.indent >= bindIndent && !inlineInHeader) continue;
+    if (
+      s.indent > best.indent ||
+      (s.indent === best.indent && (s.end - s.start) < (best.end - best.start))
+    ) {
+      best = s;
+    }
+  }
+  return best;
+}
+
+function resolveAliasAtLine(aliasBindings, name, line) {
+  const list = aliasBindings.get(name);
+  if (!list || !list.length) return null;
+  let best = null;
+  for (const b of list) {
+    if (line < b.scopeStart || line > b.scopeEnd) continue;
+    // Local bindings inside functions are only active from their declaration line onward.
+    if (b.scopeKind === 'func' && b.line > line) continue;
+    if (!best) {
+      best = b;
+      continue;
+    }
+    if (b.scopeIndent !== best.scopeIndent) {
+      if (b.scopeIndent > best.scopeIndent) best = b;
+      continue;
+    }
+    const bSpan = b.scopeEnd - b.scopeStart;
+    const bestSpan = best.scopeEnd - best.scopeStart;
+    if (bSpan !== bestSpan) {
+      if (bSpan < bestSpan) best = b;
+      continue;
+    }
+    // Same scope: prefer the latest declaration at or before `line`, else earliest forward class/file const.
+    const bBefore = b.line <= line;
+    const bestBefore = best.line <= line;
+    if (bBefore !== bestBefore) {
+      if (bBefore) best = b;
+    } else if (bBefore ? b.line > best.line : b.line < best.line) {
+      best = b;
+    }
+  }
+  return best ? best.target : null;
+}
+
 function extractFileImportsAndAliases(repoPath, views) {
   const scriptRel = repoPath.startsWith('godot/') ? repoPath.slice('godot/'.length) : repoPath;
   const code = views.code;
   const masked = views.masked;
   const lineStarts = views.lineStarts;
+  const rawLines = views.src.split('\n');
+  const scopes = collectLexicalScopes(views);
 
-  const aliases = new Map(); // ident -> Set<repoPath>
+  const aliasBindings = new Map(); // ident -> Array<{ target, line, scopeStart, scopeEnd, scopeIndent, scopeKind }>
   const outbound = []; // { target, raw, kind, alias, line }
   let extendsTarget = null;
   let extendsRaw = null;
   let extendsClass = null;
 
-  const addAlias = (name, target) => {
+  const addAlias = (name, target, line, bindIndent, beforeOnLine) => {
     if (!name || !target) return;
-    let set = aliases.get(name);
-    if (!set) {
-      set = new Set();
-      aliases.set(name, set);
+    const scope = enclosingScopeForBinding(scopes, line, bindIndent, beforeOnLine);
+    let list = aliasBindings.get(name);
+    if (!list) {
+      list = [];
+      aliasBindings.set(name, list);
     }
-    set.add(target);
+    list.push({
+      target,
+      line,
+      scopeStart: scope.start,
+      scopeEnd: scope.end,
+      scopeIndent: scope.indent,
+      scopeKind: scope.kind,
+    });
   };
 
   // 1. extends (file path or class_name)
@@ -742,13 +855,13 @@ function extractFileImportsAndAliases(repoPath, views) {
     const isSubMember = /^\.[A-Za-z_][A-Za-z0-9_]*/.test(afterClose) && !/^\.new\s*\(/.test(afterClose);
     const aliasName = bindM ? bindM[1] : null;
     if (aliasName && !isSubMember) {
-      addAlias(aliasName, target);
+      addAlias(aliasName, target, line, lineIndent(rawLines[line - 1]), beforeOnLine);
     }
     outbound.push({ target, raw, kind, alias: aliasName, line });
   }
 
   return {
-    aliases,
+    aliasBindings,
     outbound,
     extendsTarget,
     extendsRaw,
@@ -894,7 +1007,7 @@ function runCallers(symbol, { root = DEFAULT_ROOT, file = null } = {}) {
   if (!symbol || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(symbol)) {
     throw new Error('Invalid symbol name: ' + String(symbol || ''));
   }
-  const godotDir = path.join(root, 'godot');
+  const godotDir = requireGodotDir(root);
   const defFile = file ? normalizeGodotFileArg(file, root) : null;
   if (defFile && !fs.existsSync(path.join(root, defFile))) {
     throw new Error('File not found: ' + defFile);
@@ -1033,13 +1146,10 @@ function runCallers(symbol, { root = DEFAULT_ROOT, file = null } = {}) {
           const recM = /([A-Za-z_][A-Za-z0-9_]*)[ \t]*$/.exec(beforeDot);
           if (recM) {
             receiver = recM[1];
-            const aliasTargets = imports.aliases.get(receiver);
-            if (aliasTargets && aliasTargets.size === 1) {
+            const aliasTarget = resolveAliasAtLine(imports.aliasBindings, receiver, line);
+            if (aliasTarget) {
               viaAlias = receiver;
-              resolvedFile = [...aliasTargets][0];
-            } else if (aliasTargets && aliasTargets.size > 1 && defFile && aliasTargets.has(defFile)) {
-              viaAlias = receiver;
-              resolvedFile = defFile;
+              resolvedFile = aliasTarget;
             } else if (receiver === 'self') {
               resolvedFile = repoPath;
             } else if (classToFile.has(receiver)) {
@@ -1122,10 +1232,10 @@ function runCallers(symbol, { root = DEFAULT_ROOT, file = null } = {}) {
       let viaAlias = null;
       let resolvedFile = null;
       if (receiver) {
-        const aliasTargets = imports.aliases.get(receiver);
-        if (aliasTargets && aliasTargets.size === 1) {
+        const aliasTarget = resolveAliasAtLine(imports.aliasBindings, receiver, line);
+        if (aliasTarget) {
           viaAlias = receiver;
-          resolvedFile = [...aliasTargets][0];
+          resolvedFile = aliasTarget;
         } else if (receiver === 'self') {
           resolvedFile = repoPath;
         } else if (classToFile.has(receiver)) {
@@ -1211,7 +1321,7 @@ function formatCallers(res) {
 // Subcommand 4: deps <file>
 // =========================================================================
 function computeDeps(repoPath, root, { collectSources = false } = {}) {
-  const godotDir = path.join(root, 'godot');
+  const godotDir = requireGodotDir(root);
   const absPath = path.join(root, repoPath);
   if (!fs.existsSync(absPath)) {
     throw new Error('File not found: ' + repoPath);
@@ -1749,13 +1859,13 @@ function inspectBuildAssetsShaders(root, targetRepoPath) {
 
 function runImpact(fileArg, { root = DEFAULT_ROOT, selectIndex = null } = {}) {
   const t0 = Date.now();
+  const godotDir = requireGodotDir(root);
   const repoPath = normalizeGodotFileArg(fileArg, root);
   const absPath = path.join(root, repoPath);
   if (!fs.existsSync(absPath)) {
     throw new Error('File not found: ' + repoPath);
   }
 
-  const godotDir = path.join(root, 'godot');
   const hasChecksList = fs.existsSync(path.join(godotDir, 'tools/ci/godot_checks.txt'));
   const depsData = computeDeps(repoPath, root, { collectSources: hasChecksList && !selectIndex });
 
@@ -1902,12 +2012,36 @@ function main(argv = process.argv.slice(2), print = console.log) {
     },
   });
 
-  if (values.help || !positionals.length) {
+  if (values.help || !argv.length) {
     print(usage());
     return null;
   }
 
-  const [cmd, target] = positionals;
+  if (!positionals.length) {
+    throw new Error('Missing command. Expected one of: outline, defs, callers, deps, impact');
+  }
+
+  const [cmd, target, ...extra] = positionals;
+  const validCommands = new Set(['outline', 'defs', 'callers', 'deps', 'impact']);
+  if (!validCommands.has(cmd)) {
+    throw new Error(`Unknown command "${cmd}". Expected one of: outline, defs, callers, deps, impact`);
+  }
+  if (!target) {
+    throw new Error(`Missing target argument for "${cmd}". See --help.`);
+  }
+  if (extra.length) {
+    throw new Error(`Unexpected extra positional argument(s) for "${cmd}": ${extra.join(' ')}`);
+  }
+  if (values.file !== undefined && cmd !== 'callers') {
+    throw new Error(`Option --file is only supported for "callers", not "${cmd}"`);
+  }
+  if (values.file !== undefined && !values.file.trim()) {
+    throw new Error('Option --file requires a non-empty path');
+  }
+  if (values.root !== undefined && !values.root.trim()) {
+    throw new Error('Option --root requires a non-empty directory path');
+  }
+
   const root = values.root ? path.resolve(values.root) : DEFAULT_ROOT;
   let result;
   let formatted;
@@ -1933,8 +2067,6 @@ function main(argv = process.argv.slice(2), print = console.log) {
       result = runImpact(target, { root });
       formatted = formatImpact(result);
       break;
-    default:
-      throw new Error(`Unknown command "${cmd}". Expected one of: outline, defs, callers, deps, impact`);
   }
 
   if (values.json) print(JSON.stringify(result, null, 2));
