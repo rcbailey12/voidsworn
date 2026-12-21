@@ -1,0 +1,342 @@
+'use strict';
+// Refs #4221, Refs #4206.
+// Mandatory historical replay self-test and unit suite for tools/ci/select_local_checks.js.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const {
+  ROOT,
+  buildIndex,
+  extractDiffSignals,
+  getGitChanges,
+  selectLocalChecks,
+  main,
+} = require('../../../tools/ci/select_local_checks');
+
+// Exact production-only file lists and real diff hunks from the 5 late-caught historical PRs
+// so the replay runs deterministically even on shallow fetch-depth=1 CI checkouts.
+const HISTORICAL_FIXTURES = [
+  {
+    pr: '#4200',
+    sha: '5424b4859',
+    files: [
+      'godot/fx/fx_damage_plume.gd',
+      'godot/fx/fx_hull.gd',
+      'godot/fx/fx_shaders.gd',
+      'godot/fx/fx_ship.gd',
+      'godot/fx/layers/debris.gd',
+      'godot/fx/thrust_profile.gd',
+      'godot/render/ship_view.gd',
+    ],
+    diffText: [
+      'diff --git a/godot/fx/thrust_profile.gd b/godot/fx/thrust_profile.gd',
+      '@@ -25,11 +25,11 @@ const TABLE := {',
+      '- "meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.6, "spread": 3.0,',
+      '+ "meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.95, "spread": 3.0,',
+      '- "speed": 1.35, "sparks": 3, "jitter": 0.35},',
+      '+ "speed": 1.35, "sparks": 0, "jitter": 0.35},',
+    ].join('\n'),
+    mustSelect: ['godot/scenes/battle/test/movement_stage2_check.gd'],
+  },
+  {
+    pr: '#4203',
+    sha: '8f38771b0',
+    files: [
+      'godot/fx/fx_breach.gd',
+      'godot/fx/fx_destruct_proxy.gd',
+      'godot/fx/fx_hull.gd',
+      'godot/fx/fx_ship.gd',
+    ],
+    diffText: [
+      'diff --git a/godot/fx/fx_breach.gd b/godot/fx/fx_breach.gd',
+      '@@ -183,6 +183,8 @@ class Ent:',
+      '+ var pending_spec := {}',
+      '@@ -1436,10 +1438,38 @@ static func _edge_key(a: Vector3, b: Vector3, q: float) -> Array:',
+      '- static func _edge_key(a: Vector3, b: Vector3, q: float) -> Array:',
+      '+ static func _filter_surface_lods(out_lods: Array, kept_tris: PackedInt32Array) -> Array:',
+      'diff --git a/godot/fx/fx_destruct_proxy.gd b/godot/fx/fx_destruct_proxy.gd',
+      '@@ -12,4 +12,4 @@',
+      '- const MIN_TRIS := 1024',
+      '+ const MIN_TRIS := 4096',
+    ].join('\n'),
+    mustSelect: ['godot/fx/test/breach_lod_plates_perf_check.gd'],
+  },
+  {
+    pr: '#4213',
+    sha: '062b41a1b',
+    files: [
+      'godot/fx/fx.gd',
+      'godot/fx/fx_hull.gd',
+      'godot/fx/fx_shaders.gd',
+      'godot/fx/fx_ship.gd',
+      'godot/render/board.gd',
+      'godot/render/look.gd',
+      'godot/render/look_disc_key.gd',
+      'godot/render/ship_view.gd',
+      'godot/render/squadron_wing.gd',
+      'godot/render/static_caches.gd',
+      'godot/ui/battle/target_card.gd',
+    ],
+    diffText: [
+      'diff --git a/godot/fx/fx_hull.gd b/godot/fx/fx_hull.gd',
+      '@@ -758,7 +758,8 @@',
+      '+ vec3 fx_hn = fx_hull_n * inversesqrt(max(dot(fx_hull_n, fx_hull_n), 1e-12));',
+      '- float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);',
+      '+ float fx_ax = dot(fx_hn, fx_axes[i].xyz);',
+      '+ vec3 fx_pd_n = plane_d * inversesqrt(max(dot(plane_d, plane_d), 1e-12));',
+      '- && fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75',
+      '+ && fx_ax < 0.2 && fx_ax > -0.2 && dot(fx_hn, fx_pd_n) > 0.75',
+      '- if (fx_gone && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) > 0.35) { discard; }',
+      '+ if (fx_gone && abs(dot(fx_hn, fx_axes[i].xyz)) > 0.35) { discard; }',
+    ].join('\n'),
+    mustSelect: ['godot/fx/test/chorus_rupture_check.gd'],
+  },
+  {
+    pr: '#4214',
+    sha: '8ba6c99c1',
+    files: [
+      'godot/audio/cues.json',
+      'godot/audio/sfx.gd',
+      'godot/campaign/campaign.gd',
+      'godot/campaign/preview_op.gd',
+      'godot/fx/fx_combat_vfx.gd',
+      'godot/fx/fx_death_vfx.gd',
+      'godot/fx/fx_special.gd',
+      'godot/fx/fx_weapons.gd',
+      'godot/fx/layers/book.gd',
+      'godot/fx/layers/debris.gd',
+      'godot/fx/layers/pilot.gd',
+      'godot/main/campaign_host.gd',
+      'godot/music/music_player.gd',
+      'godot/scenes/battle/battle.gd',
+      'godot/ui/campaign/ship_offer_card.gd',
+      'godot/ui/campaign/shipyard.gd',
+    ],
+    diffText: [
+      'diff --git a/godot/fx/fx_weapons.gd b/godot/fx/fx_weapons.gd',
+      '@@ -1652,11 +1652,22 @@ static func _harmonics(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, col: Color, k: float, beam: Dictionary) -> void:',
+      '+ book.draw(fx, "lw_muzzle_ring", from, dir, fire + life * 0.16 * float(j), 5.2 * k, travel, col, 1.25,',
+      '@@ -3585,7 +3596,11 @@ static func _shot_down(fx, p: Dictionary) -> void:',
+      '- fx.ring(pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 0.23, down_col, 0.8, 0.4 * k, 3.6 * k, 3, 0.0, 0.0, 22.0)',
+      '+ load("res://fx/layers/book.gd").draw(fx, "lw_muzzle_ring", pp, -d, now, 3.6 * k, 0.23, down_col, 0.8)',
+      'diff --git a/godot/scenes/battle/battle.gd b/godot/scenes/battle/battle.gd',
+      '@@ -12086,7 +12114,8 @@ func _process(dt: float) -> void:',
+      '- LOOK.apply_shadow_zoom(key_light, float(cam.r), _shadow_low)',
+      '+ LOOK.apply_shadow_zoom(key_light, cam.eased_radius() if cam is CamRig else float(cam.r), _shadow_low)',
+    ].join('\n'),
+    mustSelect: [
+      'godot/fx/test/weapon_layers_check.gd',
+      'godot/render/test/phase5eb_perf_check.gd',
+    ],
+  },
+  {
+    pr: '#4218',
+    sha: 'edcb72c56',
+    files: [
+      'godot/fx/fx.gd',
+      'godot/fx/fx_death.gd',
+      'godot/fx/fx_pool.gd',
+      'godot/fx/fx_ship.gd',
+      'godot/fx/fx_weapons.gd',
+      'godot/render/look.gd',
+      'godot/scenes/battle/battle.gd',
+    ],
+    diffText: [
+      'diff --git a/godot/fx/fx.gd b/godot/fx/fx.gd',
+      '@@ -755,6 +758,8 @@ func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:',
+      '+ if s.has_meta("cut_stale_fallback"):',
+      '+   keep.append(s.get_meta("cut_stale_fallback"))',
+      'diff --git a/godot/fx/fx_death.gd b/godot/fx/fx_death.gd',
+      '@@ -2869,7 +2898,7 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:',
+      '- static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:',
+      '+ static func build_pieces(fx, s, job: Dictionary, deadline: int, skip_paint := false) -> bool:',
+      '- if job["built"] and s.dead and _keep_wreck_paint(s.faction) and fx.now < _wreck_paint_deadline(s):',
+      '+ if job["built"] and not skip_paint and s.dead and _keep_wreck_paint(s.faction) and fx.now < _wreck_paint_deadline(s):',
+      '@@ -9804,8 +9833,8 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: float) -> void:',
+      '+ var stale: Dictionary = s.get_meta("cut_stale_fallback") if s.has_meta("cut_stale_fallback") else {}',
+    ].join('\n'),
+    mustSelect: [
+      'godot/fx/test/lossless_perf_4037_check.gd',
+      'godot/fx/test/weapon_layer_atlas_check.gd',
+    ],
+  },
+];
+
+function hasLocalCommit(sha) {
+  try {
+    execFileSync('git', ['cat-file', '-e', sha + '^{commit}'], {
+      cwd: ROOT,
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function assertReplay(label, result, mustSelect, elapsedMs) {
+  assert(result.totalRegistered >= 400, `${label}: expected >= 400 registered checks, got ${result.totalRegistered}`);
+  assert(result.selected.length > 0 && result.selected.length <= 40,
+    `${label}: expected 1..40 bounded checks, got ${result.selected.length}`);
+  assert(elapsedMs < 2000, `${label}: selector took ${elapsedMs} ms (must be < 2000 ms)`);
+  const selectedPaths = new Set(result.selected.map(item => 'godot/' + item.script));
+  for (const want of mustSelect) {
+    assert(selectedPaths.has(want),
+      `${label}: missing required late-caught neighbor check ${want}; selected: ${[...selectedPaths].join(', ')}`);
+  }
+  for (const item of result.selected) {
+    assert(item.reasons.length > 0, `${label}: selected check ${item.name} missing selection reasons`);
+  }
+  assert.equal(result.skippedCount, result.totalRegistered - result.selected.length,
+    `${label}: skippedCount accounting mismatch`);
+}
+
+// 1. Cold index timing & historical fixture replay (runs everywhere, including shallow CI clones).
+const coldStart = Date.now();
+const sharedIndex = buildIndex();
+const coldBuildMs = Date.now() - coldStart;
+assert(coldBuildMs < 2000, `cold index build took ${coldBuildMs} ms (must be < 2000 ms)`);
+
+let liveCommitsChecked = 0;
+for (const fx of HISTORICAL_FIXTURES) {
+  // Cold selector call (includes fresh index build) to prove < 2 s end-to-end resolution.
+  const t0 = Date.now();
+  const res = selectLocalChecks({ files: fx.files, diffText: fx.diffText });
+  const elapsed = Date.now() - t0;
+  assertReplay(`fixture ${fx.pr} (${fx.sha})`, res, fx.mustSelect, elapsed);
+
+  // Determinism check: identical inputs produce identical ordered list.
+  const res2 = selectLocalChecks({ files: fx.files, diffText: fx.diffText, index: sharedIndex });
+  assert.deepEqual(res.selected.map(x => x.name), res2.selected.map(x => x.name),
+    `fixture ${fx.pr}: non-deterministic selection order`);
+
+  // Also replay against the REAL git commit when present in local git history (production-only subset).
+  if (hasLocalCommit(fx.sha)) {
+    const gitData = getGitChanges({ diffCommit: fx.sha });
+    const prodOnly = gitData.files.filter(f => !f.includes('/test/'));
+    const tLive = Date.now();
+    const liveRes = selectLocalChecks({ files: prodOnly, diffText: gitData.diffText });
+    const liveMs = Date.now() - tLive;
+    assertReplay(`real-git ${fx.pr} (${fx.sha})`, liveRes, fx.mustSelect, liveMs);
+    liveCommitsChecked++;
+  }
+}
+console.log(
+  `PASS 5 historical PR replays (#4200, #4203, #4213, #4214, #4218) selected all 7 late-caught neighbor checks ` +
+  `(bounded <= 40 checks, cold index ${coldBuildMs} ms, ${liveCommitsChecked} live git replays)`
+);
+
+// 2. Direct edited test files ALWAYS come first.
+{
+  const direct = selectLocalChecks({
+    files: ['godot/fx/fx_breach.gd', 'godot/audio/test/smoke_lifetime_check.gd'],
+    index: sharedIndex,
+  });
+  assert.equal(direct.selected[0].script, 'audio/test/smoke_lifetime_check.gd');
+  assert.equal(direct.selected[0].direct, true);
+  assert(direct.selected[0].reasons[0].startsWith('direct-test:'));
+}
+
+// 3. Cross-cutting shader invariant anchor + non-game skips.
+{
+  const shaders = selectLocalChecks({ files: ['godot/fx/fx_shaders.gd'], index: sharedIndex });
+  const names = new Set(shaders.selected.map(x => x.name));
+  assert(names.has('wave6c_1542_perf_check'), 'fx_shaders.gd must select wave6c_1542_perf_check');
+  assert(names.has('smoke_lighting_check'), 'fx_shaders.gd must select smoke_lighting_check');
+  assert(shaders.selected.length <= 40, 'fx_shaders.gd must stay bounded');
+
+  const docs = selectLocalChecks({ files: ['docs/notes.md', 'tools/pc/runner.ps1'], index: sharedIndex });
+  assert.equal(docs.selected.length, 0);
+  assert.equal(docs.skippedCount, docs.totalRegistered);
+}
+
+// 4. CLI flags (--files, --max-checks, --budget-sec, --json) and validation.
+{
+  const lines = [];
+  main(['--files', 'godot/fx/thrust_profile.gd', '--max-checks', '12', '--budget-sec', '60', '--json'],
+    ROOT, line => lines.push(line));
+  const parsed = JSON.parse(lines.join('\n'));
+  assert(parsed.selected.length > 0 && parsed.selected.length <= 12);
+  assert(parsed.selected.some(x => x.script === 'scenes/battle/test/movement_stage2_check.gd'));
+  assert.throws(() => main(['--files', 'godot/fx/fx_breach.gd', '--max-checks', '0'], ROOT, () => {}),
+    /Invalid --max-checks/);
+  assert.throws(() => main(['--files', 'godot/fx/fx_breach.gd', '--jobs', '0'], ROOT, () => {}),
+    /Invalid --jobs/);
+}
+
+// 5. Regression tests for strict --budget-sec / --max-checks, unregistered *_check.gd, and escaped literals.
+{
+  // 5a. --budget-sec 1 must NOT silently admit a 12 s check as candidate #1; reports it in skipped with reason "budget".
+  const tightBudget = selectLocalChecks({
+    files: ['godot/fx/thrust_profile.gd'],
+    budgetSec: 1,
+    jobs: 4,
+    index: sharedIndex,
+  });
+  assert(tightBudget.selected.every(x => x.seconds <= 1),
+    `--budget-sec 1 admitted a check > 1 s: ${JSON.stringify(tightBudget.selected)}`);
+  const skippedMove = tightBudget.skipped.find(x => x.name === 'movement_stage2_check');
+  assert(skippedMove, 'movement_stage2_check (12 s) must appear in skipped under --budget-sec 1');
+  assert.equal(skippedMove.reason, 'budget');
+
+  // 5b. --max-checks 1 must cap even when two direct test files are edited; 2nd direct test goes to skipped ("max-checks").
+  const twoDirect = selectLocalChecks({
+    files: [
+      'godot/audio/test/smoke_lifetime_check.gd',
+      'godot/fx/test/lossless_perf_4037_check.gd',
+    ],
+    maxChecks: 1,
+    budgetSec: 60,
+    index: sharedIndex,
+  });
+  assert.equal(twoDirect.selected.length, 1, 'two direct checks must still obey --max-checks 1');
+  const skippedDirect = twoDirect.skipped.find(x => x.direct);
+  assert(skippedDirect, 'second direct check must be reported in skipped');
+  assert.equal(skippedDirect.reason, 'max-checks');
+
+  // 5c. Newly created unregistered godot/**/test/*_check.gd on disk is synthesized as top-priority direct check.
+  const tmpGodot = fs.mkdtempSync(path.join(os.tmpdir(), 'select-unreg-'));
+  try {
+    fs.mkdirSync(path.join(tmpGodot, 'tools/ci'), { recursive: true });
+    fs.mkdirSync(path.join(tmpGodot, 'fx/test'), { recursive: true });
+    fs.writeFileSync(path.join(tmpGodot, 'tools/ci/godot_checks.txt'),
+      'headless|fx/test/existing_check.gd|-|-|fixture\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/existing_check.gd'),
+      'extends SceneTree\nconst X := preload("res://fx/fx_breach.gd")\n');
+    fs.writeFileSync(path.join(tmpGodot, 'fx/test/brand_new_unregistered_check.gd'),
+      'extends SceneTree\nfunc _init(): quit(0)\n');
+
+    const unregRes = selectLocalChecks({
+      files: ['godot/fx/test/brand_new_unregistered_check.gd', 'godot/fx/fx_breach.gd'],
+      godotDir: tmpGodot,
+    });
+    assert.equal(unregRes.selected[0].path, 'godot/fx/test/brand_new_unregistered_check.gd');
+    assert.equal(unregRes.selected[0].kind, 'headless');
+    assert.equal(unregRes.selected[0].direct, true);
+    assert.equal(unregRes.selected[0].unregistered, true);
+    assert.equal(unregRes.selected[0].setup, '-');
+    assert.equal(unregRes.selected[0].args, '-');
+    // Deleted / non-existent unregistered *_check.gd must NOT be synthesized.
+    const missingRes = selectLocalChecks({
+      files: ['godot/fx/test/does_not_exist_check.gd'],
+      godotDir: tmpGodot,
+    });
+    assert.equal(missingRes.selected.length, 0);
+  } finally {
+    fs.rmSync(tmpGodot, { recursive: true, force: true });
+  }
+
+  // 5d. Escaped quotes inside string literals are parsed cleanly.
+  const diffWithEscapes = [
+    'diff --git a/godot/fx/fx_hull.gd b/godot/fx/fx_hull.gd',
+    '@@ -1,1 +1,1 @@',
+    '+ var s := "escaped \\"fx_hn_literal\\" token"',
+  ].join('\n');
+  const sig = extractDiffSignals(diffWithEscapes, ['godot/fx/fx_hull.gd']);
+  assert(sig.changedTokens.has('fx_hn_literal'), 'expected token inside escaped-quote literal');
+}
+console.log('PASS direct-test priority, strict budget/max-checks, unregistered *_check.gd, escaped literals, and CLI options');
