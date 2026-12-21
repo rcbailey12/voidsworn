@@ -322,9 +322,20 @@ vec2 gas_band_world(float band, float height_scale, float local_ceil, float card
 		bot_w = min(base.x * 0.72, top_w - 5.5);
 	} else {
 		top_w = max(local_ceil * 1.06 + jitter, 9.5);
-		bot_w = min(max(local_ceil * 0.42, 4.5), top_w - 5.0);
+		bot_w = min(min(base.x * 0.55, 10.0), top_w - 5.0);
 	}
 	return vec2(bot_w, max(top_w, bot_w + 2.5));
+}
+// Conservative vertical crop envelope across a wide card's full footprint (ceil_lo..ceil_hi) so cards spanning
+// a low valley and a tall crest never clip the crest top or raise band-3's floor on High/Max.
+vec2 gas_band_crop(float band, float height_scale, float ceil_lo, float ceil_hi, float card_phase) {
+	vec2 lo_b = gas_band_world(band, height_scale, ceil_lo, card_phase);
+	vec2 hi_b = gas_band_world(band, height_scale, ceil_hi, card_phase);
+	return vec2(min(lo_b.x, hi_b.x), max(lo_b.y, hi_b.y));
+}
+float gas_layer_bound(float band, float world_y, float height_scale, float ceil_lo, float ceil_hi, float card_phase) {
+	vec2 limits = gas_band_crop(band, height_scale, ceil_lo, ceil_hi, card_phase);
+	return step(limits.x, world_y) * step(world_y, limits.y);
 }
 float gas_layer_ceil(float band, float world_y, float height_scale, float local_ceil, float card_phase) {
 	vec2 limits = gas_band_world(band, height_scale, local_ceil, card_phase);
@@ -417,19 +428,20 @@ vec3 gas_card_sun(float spin_seed, vec3 light_v) {
 	vec2 axis = vec2(cos(angle), sin(angle));
 	return vec3(dot(light_v.xy, axis), dot(light_v.xy, vec2(-axis.y, axis.x)), light_v.z);
 }
-vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale, float local_ceil) {
+vec2 gas_card_offset(inout vec2 vertex, vec4 card, vec4 centre, mat4 inv_view, float height_scale, float ceil_lo, float ceil_hi) {
 	float angle = card.y * 6.2831;
 	mat2 spin = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
 #ifdef HIGH_GAS_CARDS
-	// The radial falloff fits inside a disc. Bound that disc by its per-card
-	// sculpted height envelope (with headroom for alpha erosion) before rasterizing the quad.
+	// The radial falloff fits inside a disc. Bound that disc conservatively across
+	// the full patch ceiling range (ceil_lo..ceil_hi) so wide cards spanning a valley
+	// and a tall crest never clip the crest top or raise band-3's floor.
 	vec2 up = vec2(inv_view[0].y, inv_view[1].y);
 	float height_per_unit = length(up);
 	if (height_per_unit > 0.0001) {
 		up /= height_per_unit;
 		vec2 across = vec2(up.y, -up.x);
 		float centre_y = (inv_view * centre).y;
-		vec2 band_w = gas_band_world(floor(card.w), height_scale, local_ceil + 6.5, fract(card.w));
+		vec2 band_w = gas_band_crop(floor(card.w), height_scale, ceil_lo - 3.0, ceil_hi + 7.5, fract(card.w));
 		vec2 limits = (band_w - centre_y) / (height_per_unit * card.x);
 		// Add a small margin for rounding at the height edges. The fragment
 		// shader still applies the original radial and eroded ceiling fades.
@@ -485,10 +497,7 @@ varying vec3 card_sun;
 void vertex() {
 	vI = INSTANCE_CUSTOM; // x size, y spin, z density, floor(w) layer, fract(w) phase
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
-	vec3 c_world = (INV_VIEW_MATRIX * c).xyz;
-	vec2 c_uv = clamp((c_world.xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
-	float v_ceil = mix(ceil_min, ceil_max, textureLod(ceil_tex, c_uv, 0.0).r);
-	vec2 q = gas_card_offset(VERTEX.xy, vI, c, INV_VIEW_MATRIX, height_scale, v_ceil);
+	vec2 q = gas_card_offset(VERTEX.xy, vI, c, INV_VIEW_MATRIX, height_scale, ceil_min, ceil_max);
 	vQ = VERTEX.xy * 2.0;
 	card_sun = gas_card_sun(vI.y, normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz));
 	c.xy += q * vI.x;
@@ -522,7 +531,7 @@ void fragment() {
 	float band = floor(vI.w);
 	float phase = fract(vI.w);
 	float local_ceil = ceil_at(vW.xz);
-	float layer_bound = gas_layer_ceil(band, vW.y, height_scale, local_ceil + 4.5, phase);
+	float layer_bound = gas_layer_bound(band, vW.y, height_scale, ceil_min - 3.0, ceil_max + 4.0, phase);
 	float rs = 1.0 - smoothstep(0.18, 1.0, r);
 	float shape = rs * rs * (3.0 - 2.0 * rs);
 #ifdef HIGH_GAS_CARDS
@@ -1423,6 +1432,33 @@ static func _sample_ceiling(img: Image, mask_box: Vector4, xz: Vector2, ceil_min
 	var a := lerpf(img.get_pixel(x0, z0).r, img.get_pixel(x1, z0).r, tx)
 	var b := lerpf(img.get_pixel(x0, z1).r, img.get_pixel(x1, z1).r, tx)
 	return lerpf(ceil_min, ceil_max, lerpf(a, b, tz))
+
+
+# CPU mirror of GAS_CARD_SUPPORT's gas_band_world and gas_band_crop for regression verification.
+static func gas_band_world_cpu(band: float, height_scale: float, local_ceil: float, card_phase: float) -> Vector2:
+	var base := Vector2(-6.5, 2.2) if band < 0.5 else (Vector2(0.5, 8.5) if band < 1.5 else (Vector2(5.5, 14.2) if band < 2.5 else Vector2(10.5, 18.2)))
+	base *= height_scale
+	var jitter := (card_phase - 0.45) * 4.2
+	var top_w := base.y
+	var bot_w := base.x
+	if band < 0.5:
+		top_w = minf(base.y, maxf(local_ceil * 0.45, 2.5))
+	elif band < 1.5:
+		top_w = minf(base.y + jitter * 0.4, maxf(local_ceil * 0.85, 5.5))
+		bot_w = minf(base.x, top_w - 3.5)
+	elif band < 2.5:
+		top_w = maxf(local_ceil * 0.95 + jitter, 7.5)
+		bot_w = minf(base.x * 0.72, top_w - 5.5)
+	else:
+		top_w = maxf(local_ceil * 1.06 + jitter, 9.5)
+		bot_w = minf(minf(base.x * 0.55, 10.0), top_w - 5.0)
+	return Vector2(bot_w, maxf(top_w, bot_w + 2.5))
+
+
+static func gas_band_crop_cpu(band: float, height_scale: float, ceil_lo: float, ceil_hi: float, card_phase: float) -> Vector2:
+	var lo_b := gas_band_world_cpu(band, height_scale, ceil_lo - 3.0, card_phase)
+	var hi_b := gas_band_world_cpu(band, height_scale, ceil_hi + 7.5, card_phase)
+	return Vector2(minf(lo_b.x, hi_b.x), maxf(lo_b.y, hi_b.y))
 
 
 # the patch's footprint as a small two-channel float texture over its hexes (one texel per world unit): r the soft

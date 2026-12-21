@@ -1791,7 +1791,7 @@ const RELAY_BEAM_Y1 := 13.5
 const RELAY_BEAM_R := 1.45
 const RELAY_CROWN_Y := 14.5
 const RELAY_CROWN_R := 4.4
-const RELAY_CROWN_H := 2.4
+const RELAY_CROWN_H := 2.6   # spans y = +13.2..+15.8 (matching R591 / RULEBOOK 6.19, clear of WING = 10)
 const RELAY_CROWN_SPIN := 0.32
 const RELAY_LIGHT_Y := -2.5
 const RELAY_LIGHT_RANGE := 20.0
@@ -1812,23 +1812,37 @@ uniform vec3 state_col = vec3(1.0, 0.78, 0.349);
 uniform float flow_dir = 1.0;
 uniform float pulse_gain = 1.0;
 uniform float flow_time = 0.0;
+uniform float mesh_height = 17.5;
+varying float beam_h;
+void vertex() {
+	// Normalized 0.0 (bottom) to 1.0 (top) from local VERTEX.y; CylinderMesh side UV.y runs 0..0.5 top-to-bottom.
+	beam_h = clamp(VERTEX.y / max(mesh_height, 0.001) + 0.5, 0.0, 1.0);
+}
 void fragment() {
-	vec2 uv_a = vec2(UV.x * 2.0, UV.y * 1.35 - flow_time * 0.26 * flow_dir);
-	vec2 uv_b = vec2(UV.x * 3.0 + 0.37, UV.y * 2.2 - flow_time * 0.42 * flow_dir);
+	vec2 uv_a = vec2(UV.x * 2.0, beam_h * 1.35 - flow_time * 0.26 * flow_dir);
+	vec2 uv_b = vec2(UV.x * 3.0 + 0.37, beam_h * 2.2 - flow_time * 0.42 * flow_dir);
 	vec3 fl_a = texture(flow_tex, uv_a).rgb;
 	vec3 fl_b = texture(flow_tex, uv_b).rgb;
 	float stream = 0.52 + 0.32 * fl_a.r + 0.16 * fl_b.g;
 	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float core = facing * facing;
 	float sheath = smoothstep(0.08, 0.72, facing);
-	float v_end = smoothstep(0.0, 0.14, UV.y) * (1.0 - smoothstep(0.86, 1.0, UV.y));
+	float v_end = smoothstep(0.0, 0.14, beam_h) * (1.0 - smoothstep(0.86, 1.0, beam_h));
 	float dz = texture(depth_tex, SCREEN_UV).r;
 	float soft_hull = 1.0;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	if (dz < 0.999999) {
+		vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz * 2.0 - 1.0, 1.0);
+		float scene_dist = -vp.z / vp.w;
+		soft_hull = clamp((scene_dist + VERTEX.z) / 3.0, 0.0, 1.0);
+	}
+#else
 	if (dz > 0.000001) {
 		vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz, 1.0);
 		float scene_dist = -vp.z / vp.w;
 		soft_hull = clamp((scene_dist + VERTEX.z) / 3.0, 0.0, 1.0);
 	}
+#endif
 	float energy = (0.34 * sheath + 0.56 * core) * stream * v_end * soft_hull * pulse_gain;
 	vec3 hot = mix(state_col, vec3(1.0, 0.96, 0.86), 0.36 * core);
 	ALBEDO = hot * energy;
@@ -1843,13 +1857,19 @@ uniform vec3 state_col = vec3(1.0, 0.78, 0.349);
 uniform float flow_dir = 1.0;
 uniform float pulse_gain = 1.0;
 uniform float flow_time = 0.0;
+uniform float mesh_height = 2.6;
+varying float crown_h;
+void vertex() {
+	// Normalized 0.0 (bottom) to 1.0 (top) from local VERTEX.y so both top and bottom rails render cleanly.
+	crown_h = clamp(VERTEX.y / max(mesh_height, 0.001) + 0.5, 0.0, 1.0);
+}
 void fragment() {
-	vec2 fuv = vec2(UV.x * 3.0 - flow_time * 0.14 * flow_dir, UV.y * 1.2 + flow_time * 0.08 * flow_dir);
+	vec2 fuv = vec2(UV.x * 3.0 - flow_time * 0.14 * flow_dir, crown_h * 1.2 - flow_time * 0.08 * flow_dir);
 	vec3 fl = texture(flow_tex, fuv).rgb;
 	float seg = fract(UV.x * 6.0);
 	float arc = smoothstep(0.06, 0.13, seg) * (1.0 - smoothstep(0.87, 0.94, seg));
-	float edge_v = smoothstep(0.0, 0.16, UV.y) * (1.0 - smoothstep(0.84, 1.0, UV.y));
-	float rail = (1.0 - smoothstep(0.08, 0.22, UV.y)) + smoothstep(0.78, 0.92, UV.y);
+	float edge_v = smoothstep(0.0, 0.16, crown_h) * (1.0 - smoothstep(0.84, 1.0, crown_h));
+	float rail = (1.0 - smoothstep(0.08, 0.22, crown_h)) + smoothstep(0.78, 0.92, crown_h);
 	float band = 0.55 + 0.45 * (fl.r * 0.65 + fl.b * 0.35);
 	float body = arc * (edge_v * 0.62 + clamp(rail, 0.0, 1.0) * 0.85) * band;
 	if (body <= 0.01) { discard; }
@@ -1870,10 +1890,15 @@ var _relay_beam_mat: ShaderMaterial = null
 var _relay_crown_mat: ShaderMaterial = null
 var _relay_flow_time := 0.0
 var _relay_pulse_time := 0.0
-var _relay_api_ver := -1
+var _relay_sync_rev := -1
 
 
 func _clear_relay_refs() -> void:
+	for node in [beacon_node, relay_fx]:
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			if node.get_parent() != null:
+				node.get_parent().remove_child(node)
+			node.queue_free()
 	beacon_node = null
 	relay_fx = null
 	relay_beam = null
@@ -1884,7 +1909,7 @@ func _clear_relay_refs() -> void:
 	relay_state = "neutral"
 	_relay_flow_time = 0.0
 	_relay_pulse_time = 0.0
-	_relay_api_ver = -1
+	_relay_sync_rev = -1
 
 
 func _relay_reduce_motion() -> bool:
@@ -1944,16 +1969,24 @@ func relay_hold_state(view: Dictionary = {}) -> String:
 	return "neutral"
 
 
+# Read the already-displayed battle view from parent (battle.gd updates V and _v_rev only in _sync() after playback
+# finishes, never ahead of _play_batch animation). Falls back to VW when standalone.
+func _displayed_relay_view() -> Dictionary:
+	var p := get_parent()
+	if p != null:
+		var dv: Variant = p.get("V")
+		if dv is Dictionary and not (dv as Dictionary).is_empty():
+			return dv as Dictionary
+	return VW
+
+
 func update_relay_state(state_or_view: Variant = null) -> String:
 	if state_or_view is String and RELAY_STATE_COLORS.has(state_or_view):
 		relay_state = state_or_view
 	elif state_or_view is Dictionary:
 		relay_state = relay_hold_state(state_or_view)
-	elif api != null and api.has_method("view"):
-		var v: Dictionary = api.view()
-		relay_state = relay_hold_state(v)
 	else:
-		relay_state = relay_hold_state(VW)
+		relay_state = relay_hold_state(_displayed_relay_view())
 	_apply_relay_visuals()
 	return relay_state
 
@@ -1993,11 +2026,14 @@ func _apply_relay_visuals() -> void:
 func _tick_relay(dt: float) -> void:
 	if not is_instance_valid(relay_fx):
 		return
-	if api != null and api.get("version") != null:
-		var ver := int(api.get("version"))
-		if ver != _relay_api_ver:
-			_relay_api_ver = ver
-			relay_state = relay_hold_state(api.view())
+	var p := get_parent()
+	if p != null:
+		var rev_v: Variant = p.get("_v_rev")
+		if rev_v is int and rev_v != _relay_sync_rev:
+			_relay_sync_rev = rev_v
+			var dv: Variant = p.get("V")
+			if dv is Dictionary and not (dv as Dictionary).is_empty():
+				relay_state = relay_hold_state(dv as Dictionary)
 	var calm := _relay_reduce_motion()
 	if not calm:
 		_relay_flow_time += dt
@@ -2017,6 +2053,7 @@ func _build_relay_fx(h: Vector3) -> void:
 	var beam_mat := ShaderMaterial.new()
 	beam_mat.shader = FX_HULL.shared_shader(RELAY_BEAM_SHADER, "relay signal column")
 	beam_mat.set_shader_parameter("flow_tex", load(RELAY_FLOW_TEX))
+	beam_mat.set_shader_parameter("mesh_height", RELAY_BEAM_Y1 - RELAY_BEAM_Y0)
 	beam_mat.render_priority = 1
 	var beam_mesh := CylinderMesh.new()
 	beam_mesh.top_radius = RELAY_BEAM_R
@@ -2039,6 +2076,7 @@ func _build_relay_fx(h: Vector3) -> void:
 	var crown_mat := ShaderMaterial.new()
 	crown_mat.shader = FX_HULL.shared_shader(RELAY_CROWN_SHADER, "relay capture crown")
 	crown_mat.set_shader_parameter("flow_tex", load(RELAY_FLOW_TEX))
+	crown_mat.set_shader_parameter("mesh_height", RELAY_CROWN_H)
 	crown_mat.render_priority = 2
 	var crown_mesh := CylinderMesh.new()
 	crown_mesh.top_radius = RELAY_CROWN_R
@@ -2070,9 +2108,12 @@ func _build_relay_fx(h: Vector3) -> void:
 	root_fx.add_child(light)
 	relay_light = light
 
-	if api != null and api.get("version") != null:
-		_relay_api_ver = int(api.get("version"))
-	relay_state = relay_hold_state(VW)
+	var p := get_parent()
+	if p != null:
+		var rev_v: Variant = p.get("_v_rev")
+		if rev_v is int:
+			_relay_sync_rev = rev_v
+	relay_state = relay_hold_state(_displayed_relay_view())
 	_apply_relay_visuals()
 
 

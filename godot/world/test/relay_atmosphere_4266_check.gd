@@ -30,6 +30,12 @@ class StubRules extends RefCounted:
 	func view() -> Dictionary:
 		return v
 
+class StubBattleHost extends Node3D:
+	var V := {}
+	var _v_rev := 0
+	var reduce_motion := false
+	var reduce_flashing := false
+
 class _ShaderErrorLogger extends Logger:
 	var count := 0
 	var lines: Array[String] = []
@@ -135,11 +141,35 @@ func _check_hold_relay() -> void:
 				"M2A (%s): signal column depth-softens against occupying/passing hulls" % str(hx))
 
 			var crown_box := _box(board.relay_crown)
-			_check(crown_box.position.y >= 13.0 and crown_box.position.y > ALT.WING + 2.5 and crown_box.end.y <= 16.0,
-				"M2A (%s): overhead crown spans y=%.2f..%.2f (clear of WING=%.1f)" % [str(hx), crown_box.position.y, crown_box.end.y, ALT.WING])
+			var crown_mat := board.relay_crown.material_override as ShaderMaterial
+			_check(is_equal_approx(crown_box.position.y, 13.2) and is_equal_approx(crown_box.end.y, 15.8) and crown_box.position.y > ALT.WING + 2.5,
+				"M2A (%s): overhead crown spans y=%.2f..%.2f (exact 13.2..15.8, clear of WING=%.1f)" % [str(hx), crown_box.position.y, crown_box.end.y, ALT.WING])
+			# CylinderMesh local VERTEX.y spans [-height/2, +height/2] -> normalized beam_h / crown_h spans 0.0..1.0
+			for pair in [["beam", board.relay_beam, beam_mat, "beam_h"], ["crown", board.relay_crown, crown_mat, "crown_h"]]:
+				var label_p: String = pair[0]
+				var mi_p: MeshInstance3D = pair[1]
+				var mat_p: ShaderMaterial = pair[2]
+				var var_p: String = pair[3]
+				var mh: float = float(mat_p.get_shader_parameter("mesh_height"))
+				var verts: PackedVector3Array = mi_p.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				var h_lo := INF
+				var h_hi := -INF
+				for v3 in verts:
+					var nh := clampf(v3.y / maxf(mh, 0.001) + 0.5, 0.0, 1.0)
+					h_lo = minf(h_lo, nh)
+					h_hi = maxf(h_hi, nh)
+				_check(h_lo <= 0.001 and h_hi >= 0.999 and mat_p.shader.code.contains("varying float %s;" % var_p)
+					and mat_p.shader.code.contains("VERTEX.y / max(mesh_height"),
+					"M2A (%s): %s normalizes local VERTEX.y to %.2f..%.2f via %s (no CylinderMesh UV.y 0..0.5 bug)" % [str(hx), label_p, h_lo, h_hi, var_p])
+			_check(beam_mat.shader.code.contains("CURRENT_RENDERER == RENDERER_COMPATIBILITY")
+				and beam_mat.shader.code.contains("dz * 2.0 - 1.0"),
+				"M2A (%s): signal column remaps depth Z for Compatibility/GLES3 renderer" % str(hx))
+			_check(beam_mat.shader.code.contains("beam_h * 1.35 - flow_time * 0.26 * flow_dir")
+				and crown_mat.shader.code.contains("smoothstep(0.78, 0.92, crown_h)")
+				and crown_mat.shader.code.contains("smoothstep(0.08, 0.22, crown_h)"),
+				"M2A (%s): Player-held flow scrolls +Y upward and both crown rails sit on 0..1 crown_h" % str(hx))
 			var crown_off := Vector2(crown_box.get_center().x - hex_pos.x, crown_box.get_center().z - hex_pos.z).length()
 			_check(crown_off < 0.01, "M2A (%s): overhead crown centred on hex (err=%.4f)" % [str(hx), crown_off])
-			var crown_mat := board.relay_crown.material_override as ShaderMaterial
 			var crown_tex: Variant = crown_mat.get_shader_parameter("flow_tex")
 			_check(crown_tex is Texture2D and (crown_tex as Texture2D).resource_path.ends_with("w2_weapon_flow.png"),
 				"M2A (%s): capture crown uses authored w2_weapon_flow.png" % str(hx))
@@ -170,6 +200,34 @@ func _check_hold_relay() -> void:
 
 			# 5. Live 4 Hold states (Neutral, Player-held, Enemy-held, Contested) + 2-hex footprint + squadron exclusion
 			if hx == Vector2i(0, 0):
+				# Delayed-batch anti-spoiler check: advancing api ahead of displayed host sync must NOT flip the crown early.
+				var host_sync := StubBattleHost.new()
+				root.add_child(host_sync)
+				host_sync.V = rules.v.duplicate(true)
+				host_sync._v_rev = 1
+				var delayed_board: Node3D = BOARD.new()
+				host_sync.add_child(delayed_board)
+				delayed_board.build(rules)
+				_check(delayed_board.relay_state == "neutral", "M2A delayed-sync: starts neutral")
+				# Rules engine advances immediately (as during _play_batch before _sync)
+				rules.v["units"] = [{"id": "e_cap", "side": "enemy", "q": 0, "r": 0, "cls": "Cruiser"}]
+				rules.version += 1
+				delayed_board._process(0.1)
+				_check(delayed_board.relay_state == "neutral",
+					"M2A delayed-sync: api advancing ahead of displayed _sync() does NOT flip crown early (state='%s')" % delayed_board.relay_state)
+				# Now battle.gd finishes playback and calls _sync(bt["view"]) -> V + _v_rev update
+				host_sync.V = rules.v.duplicate(true)
+				host_sync._v_rev += 1
+				delayed_board._process(0.05)
+				_check(delayed_board.relay_state == "enemy",
+					"M2A delayed-sync: crown flips to 'enemy' once displayed _sync() updates host V and _v_rev (got '%s')" % delayed_board.relay_state)
+				# Repeated _beacon() call cleans up old nodes without leaking
+				delayed_board._beacon()
+				_check(delayed_board.props.find_children("relay_signal_rig", "", false, false).size() == 1
+					and delayed_board.props.find_children("relay_beacon", "", false, false).size() == 1,
+					"M2A teardown: repeated _beacon() frees prior relay nodes cleanly without leaks")
+				host_sync.free()
+
 				var state_cols := {}
 				var cases := [
 					["neutral", [{"id": "sq", "side": "player", "q": 0, "r": 0, "isSq": true}, {"id": "deadp", "side": "player", "q": 0, "r": 0, "dead": true}]],
@@ -179,9 +237,9 @@ func _check_hold_relay() -> void:
 				]
 				for row in cases:
 					var expect_state: String = row[0]
-					rules.v["units"] = row[1]
-					rules.version += 1
-					board._process(0.05)
+					var next_v: Dictionary = rules.v.duplicate(true)
+					next_v["units"] = row[1]
+					board.update_relay_state(next_v)
 					_check(board.relay_state == expect_state,
 						"M2A hold state: expected '%s', got '%s'" % [expect_state, board.relay_state])
 					var c_col: Vector3 = crown_mat.get_shader_parameter("state_col")
@@ -232,6 +290,24 @@ func _check_cumulus_ceilings() -> void:
 		and ION.CARDS.contains("ceil_tex") and LIVING.GAS_SHADER.contains("ceil_tex"),
 		"M3A: both fog and card shaders sample shared ceil_tex")
 	_check(is_equal_approx(LIVING.FOG_BOX_HEIGHT, 54.0), "M3A: FOG_BOX_HEIGHT raised to 54.0")
+	# High/Max wide-card conservative crop check: a 102-unit card centred over a valley (10.0) spanning a tall
+	# storm crest (36.0) + max alpha erosion (+2.7) must NEVER crop below the crest pixel ceiling or raise band-3's floor.
+	for cfg in [["Storm", LIVING.STORM_CEIL_MIN, LIVING.STORM_CEIL_MAX], ["Nebula", LIVING.NEBULA_CEIL_MIN, LIVING.NEBULA_CEIL_MAX]]:
+		var cname: String = cfg[0]
+		var c_lo: float = float(cfg[1])
+		var c_hi: float = float(cfg[2])
+		var crop_ok := true
+		for band in [0.0, 1.0, 2.0, 3.0]:
+			for phase in [0.0, 0.45, 0.9]:
+				var crop: Vector2 = LIVING.gas_band_crop_cpu(band, LIVING.GAS_HEIGHT, c_lo, c_hi, phase)
+				for sample_ceil in [c_lo - 2.5, c_lo, (c_lo + c_hi) * 0.5, c_hi, c_hi + 2.7]:
+					var actual: Vector2 = LIVING.gas_band_world_cpu(band, LIVING.GAS_HEIGHT, sample_ceil, phase)
+					if crop.x > actual.x + 1e-4 or crop.y < actual.y - 1e-4:
+						crop_ok = false
+		_check(crop_ok, "M3A (%s): wide High/Max card vertex crop strictly encloses every valley-to-crest pixel envelope and band-3 floor" % cname)
+	_check(LIVING.GAS_CARD_OFFSET.contains("gas_band_crop(") and LIVING.GAS_CARD_SUPPORT.contains("float gas_layer_bound(")
+		and not LIVING.GAS_SHADER.contains("textureLod(ceil_tex") and not ION.CARDS.contains("textureLod(ceil_tex"),
+		"M3A: High/Max card vertex crop uses patch ceiling bounds instead of valley-centre sampling")
 	for pair in [
 		["GAS_SHADER high", LIVING._gas_card_shader(false, true, true)],
 		["GAS_SHADER low", LIVING._gas_card_shader(false, false, false)],

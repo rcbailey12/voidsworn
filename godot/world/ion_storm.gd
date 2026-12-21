@@ -59,10 +59,7 @@ varying vec3 cell_sun;
 void vertex() {
 	cloud = INSTANCE_CUSTOM;
 	vec4 c = MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
-	vec3 c_world = (INV_VIEW_MATRIX * c).xyz;
-	vec2 c_uv = clamp((c_world.xz - mask_box.xy) * mask_box.zw, vec2(0.0), vec2(1.0));
-	float v_ceil = mix(ceil_min, ceil_max, textureLod(ceil_tex, c_uv, 0.0).r);
-	vec2 q = gas_card_offset(VERTEX.xy, cloud, c, INV_VIEW_MATRIX, height_scale, v_ceil);
+	vec2 q = gas_card_offset(VERTEX.xy, cloud, c, INV_VIEW_MATRIX, height_scale, ceil_min, ceil_max);
 	disc = VERTEX.xy * 2.0;
 	c.xy += q * cloud.x;
 	card_world = (INV_VIEW_MATRIX * c).xyz;
@@ -97,8 +94,7 @@ void fragment() {
 	if (near_cam <= 0.001) { discard; }
 	float band = floor(cloud.w);
 	float phase = fract(cloud.w);
-	float local_ceil = storm_ceil(world.xz);
-	float layer_bound = gas_layer_ceil(band, world.y, height_scale, local_ceil + 4.5, phase);
+	float layer_bound = gas_layer_bound(band, world.y, height_scale, ceil_min - 3.0, ceil_max + 4.0, phase);
 	if (layer_bound * near_cam * cloud.z < GAS_DENSITY_BOUND) { discard; }
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 view_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
