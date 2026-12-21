@@ -134,8 +134,8 @@ try {
   permit(shell('echo changed > README.md', main));
   console.log('PASS main seat: edits in godot/, tools/ and docs/, and ordinary shell, all allowed with no seat set');
 
+  assert.deepEqual(settings.permissions.deny.filter(rule => rule.includes('build/export')), ['Edit(//**/build/export/**)']);
   for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) {
-    if (tool !== 'NotebookEdit') assert.ok(settings.permissions.deny.includes(tool + '(//**/build/export/**)'));
     const key = tool === 'NotebookEdit' ? 'notebook_path' : 'file_path';
     for (const target of ['build/export/state.txt', 'BUILD\\EXPORT\\game.pck', path.join(work, 'build/export/new.txt'),
       'build/other/../export/a.ipynb']) {
@@ -151,6 +151,11 @@ try {
   deny(pre('Write', { file_path: 'linked-export/new.txt' }), /build\/export/);
   deny(shell('echo changed > linked-export/new.txt'), /build\/export/);
   fs.unlinkSync(linkedExport);
+  const linkedBuild = path.join(work, 'linked-build');
+  fs.symlinkSync(path.dirname(exportDir), linkedBuild, process.platform === 'win32' ? 'junction' : 'dir');
+  deny(shell('mv linked-build elsewhere'), /build\/export/);
+  fs.unlinkSync(linkedBuild);
+  fs.mkdirSync(path.join(work, 'scratch'));
   for (const tool of ['Bash', 'PowerShell']) {
     const run = (command, options) => pre(tool, { command }, options);
     for (const rule of ['taskkill */IM *', 'git push *--force *', 'git push *-f *',
@@ -160,11 +165,23 @@ try {
     for (const command of ['taskkill /IM Godot.exe', 'taskkill.exe /F /im godot*', 'taskkill -im game.exe',
       'echo harmless && TASKKILL /iM *', 'Stop-Process -Force -Name godot', 'kill -ProcessName:game',
       'spps -nAmE game', 'Get-Process | Stop-Process -ProcessName game', 'cmd /c taskkill /im game.exe',
-      'powershell.exe -NoProfile -Command "Stop-Process -Name game"']) {
+      'powershell.exe -NoProfile -Command "Stop-Process -Name game"',
+      'Stop-Process godot', 'Stop-Process -Force godot', 'spps godot', 'kill godot',
+      'Stop-Process -N godot', 'spps -na:godot', 'kill -nam=godot', 'Stop-Process -Name:1234',
+      'Stop-Process -p godot', 'spps -ProcessN:1234', 'kill -ProcessName=1234',
+      'Get-Process godot | Stop-Process', 'Get-Process -Name godot | Stop-Process -Force',
+      'ps godot | spps', 'ps godot | kill 1234', 'Get-Process godot |\n Stop-Process',
+      'taskkill /FI "IMAGENAME eq godot.exe"', 'taskkill.exe -fi "ImageName ne game.exe" /f']) {
       deny(run(command), /verified PID/);
     }
     for (const command of ['taskkill /F /PID 1234', 'Stop-Process -Id 1234', 'kill -Id 1234', 'spps -Id 1234',
-      'kill -9 1234', 'git grep "taskkill /IM"', 'Get-Content build/export/state.txt',
+      'kill -9 1234', 'kill 1234', 'spps 1234', 'Stop-Process 1234', 'Stop-Process -Id 1234 -Force',
+      'Stop-Process -Force -Id:1234', 'Get-Process -Name godot', 'Get-Process | Stop-Process -Id 1234',
+      'taskkill /FI "PID eq 1234" /PID 1234', 'git grep "taskkill /IM"', 'Get-Content build/export/state.txt',
+      'Get-Content build/log', 'ls build', 'Test-Path build', 'git status -- build build/export',
+      'git clean -ndfx', 'git clean --dry-run -f -- build', 'git clean -fdx -- scratch',
+      'git -C scratch clean -fdx', 'git clean -fdx -e build/export/', 'git clean -fdx --exclude=build/export -- build',
+      'rm -rf scratch', 'mv build_old build_backup', 'Remove-Item -Recurse build/tmp',
       'Test-Path build/export/Voidsworn.exe', 'ls build/export', 'Get-ChildItem .\\build\\export',
       'rm -rf build/export-old', 'cat build/export/state.txt > scratch.txt', 'echo ok > build/scratch']) {
       permit(run(command));
@@ -176,7 +193,13 @@ try {
       'echo ok >build/export/state.txt', 'echo ok 2>> "build/export/log.txt"', 'echo ok | tee build/export/log',
       'ls | Out-File build/export/list', 'cd build && rm -r export', 'cd build/export; del game.pck',
       'Get-ChildItem build/export | Remove-Item', '[IO.File]::WriteAllText("build/export/state", "ok")',
-      'git clean -fd -- build/export', 'sed -i s/a/b/ build/export/state.txt', 'bash -c "rm -rf build/export"']) {
+      'Get-Item build | Remove-Item -Recurse', 'Remove-Item build\\export\\ -Recurse', 'rm build/export/a=b',
+      'Remove-Item "build\\export\\"', 'Remove-Item "build\\export\\" -Recurse', 'Remove-Item -Recurse -Force build',
+      'rm -rf build', 'rm -rf build/*', 'rmdir /s /q build', 'mv build build_old', 'Rename-Item build build_old',
+      'git clean -fd -- build/export', 'git clean -fdx', 'git clean -f', 'git clean -df -- build',
+      'git clean --force build/', 'git clean -fx -e scratch', 'git clean -fdxe scratch', 'git -C build clean -fdx',
+      'git clean -fdX -e build/export/', 'git clean -fdx -- .',
+      'sed -i s/a/b/ build/export/state.txt', 'bash -c "rm -rf build/export"']) {
       deny(run(command), /build\/export/);
     }
     deny(run('rm game.exe', { cwd: path.join(work, 'build/export') }), /build\/export/);
@@ -393,6 +416,9 @@ try {
   freshPass('Stop', 0);
   write('godot/first.gd', 'extends Node\n');
   freshPass('SubagentStop', 1);
+  write('godot/.godot/imported', 'not a directory\n');
+  freshPass('Stop', 1);
+  fs.unlinkSync(cache);
   fs.mkdirSync(cache, { recursive: true });
   write('godot/sub/second.gd', 'extends Node\nfunc unfinished(\n');
   deny(hook('Stop'), /res:\/\/sub\/second\.gd[\s\S]*Parse Error/);

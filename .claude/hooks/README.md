@@ -21,11 +21,13 @@ Only the Board uses the direct bookkeeping exception in RULEBOOK 2.4 (R102). The
 - **Before a tool call (every seat).** Project read-deny permissions and the credential guard cover named credential
   paths. A non-secret file whose name matches (for example `hotkeys.key`) cannot be read by Claude: rename it so the name
   no longer ends in a credential pattern (`hotkeys_key.txt`), or ask Ryan to open it.
-- **Processes.** Use a verified PID (`taskkill /PID` or `Stop-Process -Id`). Image-name kills with `taskkill /IM`
-  or `-im` and name arguments to `Stop-Process`, `kill` and `spps` are blocked.
+- **Processes.** Use a verified numeric PID (`taskkill /PID` or `Stop-Process -Id`). The hook blocks `taskkill`
+  image names and `IMAGENAME` filters. `Stop-Process`, `kill` and `spps` reject names, including abbreviated flags
+  and positional names. A piped stop requires an explicit `-Id`.
 - **Playtest export.** Inspect `build/export` with read-only commands. File edits, shell removals, moves, copies,
-  writes and output redirections there are blocked. Claude Code uses the `Edit` path rule for all file edits.
-  Its doctor may flag the explicit `Write` and `MultiEdit` entries as redundant. The hook checks both and `NotebookEdit`.
+  writes and output redirections there are blocked. Keep parent directories intact too. Limit `git clean` to a
+  scratch path, use a dry run or exclude the export with `-e build/export/`. Claude Code uses the `Edit` rule for
+  all file edits. The hook also checks `Edit`, `Write`, `MultiEdit` and `NotebookEdit` directly.
 - **Git.** Unconditional force pushes (`--force`, `-f`, combined flags and `+` refspecs) are blocked everywhere.
   Use `--force-with-lease` only on named non-main branches. A hard reset needs a non-main checkout and target.
   This includes worktrees selected by `git -C`. Keep branch switches and hard resets in separate commands.
@@ -44,7 +46,7 @@ Only the Board uses the direct bookkeeping exception in RULEBOOK 2.4 (R102). The
   contents or refs, are refused when they target main or name no branch. The direct branch merges endpoint is refused.
 - **After a Claude file edit.** The edited text is checked for em dashes. A warning on the tool result names the fix.
 - **At the end of a turn that changed Godot code.** The hook finds changed GDScript, scenes and project settings since
-  the prompt. A populated `godot/.godot/imported` runs the full headless `load_all.gd`. With a missing or empty cache,
+  the prompt. A populated `godot/.godot/imported` directory runs the full headless `load_all.gd`. Otherwise,
   headless `--check-only` checks surviving changed scripts. Scene and project checks wait for import or CI.
   A parse error blocks once. An identical retry, missing engine or timeout ends with a note.
 

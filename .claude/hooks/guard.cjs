@@ -294,21 +294,27 @@ const gitBuiltins = new Set((
 ).split(' '));
 
 function simpleCommands(script) {
+  return commandParts(script).map(part => part.words);
+}
+
+function commandParts(script) {
   // Break only at unquoted separators and join quoted parts of words, such as
   // --raw-field=body="the /merges endpoint". This is not a shell interpreter.
-  const token = /(?:[^ \t\r\n'"\\;&|()]+|'[^']*'|"(?:\\.|[^"\\])*"|\\.)+|[;&|()\r\n]/g;
+  const token = /(?:[^ \t\r\n'"\\;&|()]+|'[^']*'|"(?:\\.|[^"\\])*"|\\.)+|\|\||[;&|()\r\n]/g;
   const commands = [];
   let words = [];
+  let piped = false;
   for (const raw of script.matchAll(token)) {
-    if (/^[;&|()\r\n]$/.test(raw[0])) {
-      if (words.length) commands.push(words);
+    if (/^(?:[;&|()\r\n]|\|\|)$/.test(raw[0])) {
+      if (words.length) commands.push({ words, piped });
+      if (words.length || !/^[\r\n]$/.test(raw[0])) piped = raw[0] === '|';
       words = [];
     } else {
       words.push(raw[0].replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_, single, double, escaped) =>
         single ?? double ?? escaped));
     }
   }
-  if (words.length) commands.push(words);
+  if (words.length) commands.push({ words, piped });
   return commands;
 }
 
@@ -506,30 +512,82 @@ const fileCommands = new Set((
   'copy-item new-item set-item clear-item out-file tee-object expand-archive compress-archive'
 ).split(' '));
 
-function exportTarget(cwd, value) {
-  const file = path.resolve(cwd, value.replace(/^(?:[^=]+=|-\w+:)/, ''));
-  if (inExport(file)) return true;
-  // Check existing parent directories too, including junctions to the active export.
-  let parent = file;
-  while (!fs.existsSync(parent)) {
-    const next = path.dirname(parent);
-    if (next === parent) return false;
-    parent = next;
+function unsafeKill(program, args, piped) {
+  if (program === 'taskkill') {
+    return args.some((arg, i) => /^[-/]+im(?:$|:|=)/i.test(arg) ||
+      (/^[-/]+fi(?:$|:|=)/i.test(arg) && /\bimagename\b/i.test(arg + ' ' + args[i + 1])));
   }
-  return inExport(fs.realpathSync.native(parent));
+  if (!/^(?:stop-process|spps|kill)$/.test(program)) return false;
+  // Accept only literal PIDs. Name prefixes, positional names and pipeline input can select many processes.
+  let hasId = false;
+  let hasPid = false;
+  for (let i = 0; i < args.length; i++) {
+    let arg = args[i];
+    if (/^-id(?:$|[:=])/i.test(arg)) {
+      hasId = true;
+      arg = arg.length === 3 ? args[++i] : arg.slice(4);
+    } else if (/^-(?:force|whatif|confirm|passthru|verbose)(?::\$(?:true|false))?$/i.test(arg) ||
+               (program === 'kill' && i === 0 && /^-(?:\d+|(?:SIG)?(?:TERM|KILL|INT|HUP))$/i.test(arg))) {
+      continue;
+    }
+    if (!/^[1-9]\d*$/.test(arg)) return true;
+    hasPid = true;
+  }
+  return !hasPid || (piped && !hasId);
+}
+
+function exportTarget(cwd, value, ancestors = false) {
+  const target = value.replace(/^(?:[\w-]+=|-\w+:)/, '');
+  const file = path.resolve(cwd, target.replace(/(^|\/)\*+$/, '$1'));
+  const protectedPath = name => inExport(name) || (ancestors &&
+    (/^build[. ]*$/i.test(path.basename(name)) || inside(name, process.env.CLAUDE_PROJECT_DIR || process.cwd()) ||
+     fs.existsSync(path.join(name, '.git')) ||
+     fs.existsSync(path.join(name, 'build', 'export'))));
+  return protectedPath(file) || protectedPath(realPath(file));
+}
+
+function cleanPolicy(cwd, words) {
+  let i = 1;
+  while (words[i] !== 'clean') {
+    if (words[i] === '-C' && words[i + 1]) cwd = path.resolve(cwd, words[++i]);
+    else if (!/^--(?:no-pager|paginate|no-optional-locks)$/.test(words[i])) return exportDenied;
+    i++;
+  }
+  const paths = [];
+  const exclusions = [];
+  let ignoredOnly = false;
+  for (i++; i < words.length; i++) {
+    const word = words[i];
+    if (word === '--') { paths.push(...words.slice(i + 1)); break; }
+    if (!word.startsWith('-')) { paths.push(word); continue; }
+    if (word === '--dry-run') return;
+    if (word === '--exclude') { exclusions.push(words[++i]); continue; }
+    if (word.startsWith('--exclude=')) { exclusions.push(word.slice('--exclude='.length)); continue; }
+    if (/^--(?:force|quiet|interactive)$/.test(word)) continue;
+    const flags = /^-([dfinqxX]*)(e.*)?$/.exec(word);
+    if (!flags) return exportDenied;
+    if (flags[1].includes('n')) return;
+    if (flags[1].includes('X')) ignoredOnly = true;
+    if (flags[2]) exclusions.push(flags[2].slice(1) || words[++i]);
+  }
+  // Git reads -e patterns from the repository root. With -X it removes ignored files instead.
+  if (!ignoredOnly && exclusions.length === 1 && /^\/?build\/export\/?$/.test(exclusions[0])) return;
+  if (!paths.length) paths.push('.');
+  if (paths.some(p => /^:|[*?\[]/.test(p) || exportTarget(cwd, p, true))) return exportDenied;
 }
 
 function safetyPolicy(cwd, command) {
   let here = cwd;
   let changedBranch = false;
-  const script = command.replace(/[\\\x60]\r?\n/g, '').replace(/\\(?=[^\s"'])/g, '/');
+  // A final backslash in a quoted Windows directory is a separator, not an escaped closing quote.
+  const script = command.replace(/[\\\x60]\r?\n/g, '').replace(/\\/g, '/');
   // PowerShell can pass the path via the pipeline or a static .NET file call instead of a cmdlet argument.
-  if (/(?:^|[/'"\s])build\/export(?:\/|['"\s,)]|$)/i.test(script) &&
+  if (/(?:^|[/'"\s])build(?:\/export\/|(?:\/export)?\/?(?=['"\s,)|]|$))/i.test(script) &&
       /(?:\|\s*(?:remove-item|move-item|rename-item|del|rm|ri|mi|rni)\b|\]::(?:write|append|delete|move|copy|create))/i.test(script)) {
     return exportDenied;
   }
-  for (const part of simpleCommands(script)) {
-    const words = commandArgs(part);
+  for (const part of commandParts(script)) {
+    const words = commandArgs(part.words);
     if (!words.length) continue;
     const program = path.posix.basename(words[0]).replace(/\.exe$/i, '').toLowerCase();
     const args = words.slice(1);
@@ -545,12 +603,12 @@ function safetyPolicy(cwd, command) {
       const dir = args.find(arg => !arg.startsWith('-'));
       if (dir) here = path.resolve(here, dir);
     }
-    if ((program === 'taskkill' && args.some(arg => /^[-/]+im(?:$|:|=)/i.test(arg))) ||
-        (/^(?:stop-process|spps|kill)$/.test(program) && args.some(arg => /^-(?:process)?name(?:$|:|=)/i.test(arg)))) {
+    if (unsafeKill(program, args, part.piped)) {
       return 'Stop only a verified PID. Use taskkill /PID or Stop-Process -Id.';
     }
-    if (program === 'git') {
-      const subcommand = gitSubcommand(words);
+    const subcommand = program === 'git' ? gitSubcommand(words) : '';
+    if (subcommand) {
+      if (subcommand === 'clean' && cleanPolicy(here, words)) return exportDenied;
       if (subcommand === 'switch' || subcommand === 'checkout') changedBranch = true;
       if (subcommand === 'reset' && args.includes('--hard')) {
         const reason = hardResetPolicy(here, words, changedBranch);
@@ -558,10 +616,12 @@ function safetyPolicy(cwd, command) {
       }
     }
     const writes = fileCommands.has(program) || program.startsWith('export-') ||
-      (program === 'git' && /^(?:clean|rm|mv|restore|checkout)$/.test(gitSubcommand(words))) ||
+      /^(?:rm|mv|restore|checkout)$/.test(subcommand) ||
       (/^(?:sed|perl)$/.test(program) && args.some(arg => /^(-\w*i|--in-place)/.test(arg))) ||
       args.some(arg => /^(?:-OutFile|-o|--output|--export-release|--export-debug)(?:$|=)/i.test(arg));
-    if (writes && args.some(arg => exportTarget(here, arg))) return exportDenied;
+    const ancestors = /^(?:rm|rmdir|rd|del|erase|move|mv|ren|rename|ri|mi|rni|(?:remove|move|rename)-item)$/.test(program) ||
+      /^(?:rm|mv)$/.test(subcommand);
+    if (writes && args.some(arg => exportTarget(here, arg, ancestors))) return exportDenied;
     for (let i = 0; i < words.length; i++) {
       const redirect = />+\|?(.*)$/.exec(words[i]);
       if (redirect && exportTarget(here, redirect[1] || words[i + 1] || '')) return exportDenied;
@@ -682,7 +742,8 @@ function runGodotChecks(root, scripts, imported) {
       if (!imported) args.push('--check-only');
       const check = spawnSync(godotCommand(), [...args, '--script', script], {
         cwd: root, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true,
-        env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile }
+        env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile,
+          XDG_DATA_HOME: profile, XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: profile }
       });
       if (check.error) return { error: check.error.code || check.error.message };
       const output = check.stdout + '\n' + check.stderr;
@@ -717,7 +778,7 @@ function godotTurn(event) {
   if (Object.keys(before).length === Object.keys(after).length &&
       Object.keys(after).every(name => before[name] === after[name])) return;
   const cache = path.join(root, 'godot', '.godot', 'imported');
-  const imported = fs.existsSync(cache) && fs.readdirSync(cache).length > 0;
+  const imported = fs.statSync(cache, { throwIfNoEntry: false })?.isDirectory() && fs.readdirSync(cache).length > 0;
   const scripts = imported ? ['res://tools/ci/load_all.gd'] : Object.keys(after)
     .filter(name => name.endsWith('.gd') && after[name] && before[name] !== after[name] && fs.existsSync(path.join(root, name)))
     .map(name => 'res://' + name.slice('godot/'.length));
