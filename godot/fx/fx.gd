@@ -483,12 +483,15 @@ func release(wait := true) -> void:
 			keep.append(s.get_meta("cut_job"))
 		if s.has_meta("cut_prev"):
 			keep.append(s.get_meta("cut_prev"))
+		if s.has_meta("cut_stale_fallback"):
+			keep.append(s.get_meta("cut_stale_fallback"))
 		s.remove_meta("cut_task")
 		if s.has_meta("pilot_scrap_paint"):
 			s.remove_meta("pilot_scrap_paint")
 		s.remove_meta("cut_work")
 		s.remove_meta("cut_job")
 		s.remove_meta("cut_prev")
+		s.remove_meta("cut_stale_fallback")
 	if not tids.is_empty():
 		_retire(tids, keep)
 		print("[fx] left with %d jobs still running: retired, not waited for (%.1f ms)" % [tids.size(), float(Time.get_ticks_usec() - t_rel) / 1000.0])
@@ -755,6 +758,8 @@ func track_attached_pic(mi: MeshInstance3D, gen: int, anchor: Node3D) -> void:
 # This node is never the one being emptied. The picture is free again, and the next take() moves it. An anchor elsewhere
 # (a ship's damage root) leaves fx free to take its pictures straight back.
 var _pic_shelf: Node = null
+var _attached_pics_dirty := false
+var _in_later := false
 
 
 # Bring home every picture riding `anchor` or a node under it, before the anchor is freed.
@@ -766,6 +771,7 @@ func release_attached(anchor: Node) -> void:
 		var mi := (entry["mi"] as WeakRef).get_ref() as MeshInstance3D
 		if is_instance_valid(anc) and is_instance_valid(mi) and (anc == anchor or anchor.is_ancestor_of(anc)):
 			(dstate["pics"] as POOLS.Pictures).give(mi, int(entry["gen"]), self)
+	_attached_pics_dirty = false
 	_prune_attached_pics()
 
 
@@ -918,10 +924,10 @@ func _drop_encounter(deadline: int) -> void:
 			tids.append(sh._dmg_task)
 			keep.append(sh._dmg_job)
 			sh._dmg_task = -1
-		for m in ["cut_job", "cut_prev"]:
+		for m in ["cut_job", "cut_prev", "cut_stale_fallback"]:
 			if sh.has_meta(m):
 				keep.append(sh.get_meta(m))
-		for m in ["cut_task", "cut_work", "cut_job", "cut_prev"]:
+		for m in ["cut_task", "cut_work", "cut_job", "cut_prev", "cut_stale_fallback"]:
 			sh.remove_meta(m)
 		if sh.has_meta("pilot_scrap_paint"):
 			sh.remove_meta("pilot_scrap_paint")
@@ -1554,17 +1560,27 @@ func free_picture(ref: WeakRef, gen: int) -> void:
 	if not is_instance_valid(node):
 		if dstate.has("pics"):
 			(dstate["pics"] as POOLS.Pictures).prune_dead()
-		_prune_attached_pics()
+		_mark_attached_pics_dirty()
 		return
 	if dstate.has("pics") and node.has_meta("pic_key"):
 		(dstate["pics"] as POOLS.Pictures).give(node, gen, self)
 	else:
 		node.queue_free()
-	_prune_attached_pics()
+	_mark_attached_pics_dirty()
+
+
+func _mark_attached_pics_dirty() -> void:
+	if not dstate.has("core_attached_pics") or (dstate["core_attached_pics"] as Array).is_empty():
+		return
+	if _in_later:
+		_attached_pics_dirty = true
+	else:
+		_prune_attached_pics()
 
 
 func _run_later() -> void:
 	var cutoff: float = now
+	_in_later = true
 	while not _later.is_empty() and float(_later[0][0]) <= cutoff:
 		var e := _pop_later()
 		if e.size() > 3:
@@ -1572,6 +1588,10 @@ func _run_later() -> void:
 		else:
 			_call_later(e[1])
 	_drain_soft()
+	_in_later = false
+	if _attached_pics_dirty:
+		_attached_pics_dirty = false
+		_prune_attached_pics()
 
 
 func _call_later(f: Callable) -> int:
@@ -1684,13 +1704,26 @@ var _spec_cuts := {}              # worker task -> true: speculative cuts still 
 var _volleys_until := -INF        # effect time the last volley in flight has played out
 
 
+func _has_dying_cut() -> bool:
+	for s: SHIP in ships.values():
+		if s.gone or not s.dead or s.has_meta("death_hidden"):
+			continue
+		if s.has_meta("cut_task") or s.damage_pending():
+			return true
+		if s.has_meta("cut_job"):
+			var job: Variant = s.get_meta("cut_job")
+			if job is Dictionary and not bool((job as Dictionary).get("built", false)):
+				return true
+	return false
+
+
 func hold_speculative_cut() -> bool:
 	if not paced():
 		return false
 	for tid in _spec_cuts.keys():
 		if not _death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid):
 			_spec_cuts.erase(tid)
-	return now < _volleys_until or breach_busy() or _spec_cuts.size() >= spec_cut_limit()
+	return now < _volleys_until or breach_busy() or _has_dying_cut() or _spec_cuts.size() >= spec_cut_limit()
 
 
 func breach_busy() -> bool:
@@ -2537,25 +2570,38 @@ func _update_lights() -> void:
 		var l: OmniLight3D = _lpool[k]
 		if k < n and float(_ev[k][1]) > 0.03:
 			var ev_k: Array = _ev[k]
-			l.position = ev_k[0]
-			l.light_energy = float(ev_k[1]) * LIGHT_K
-			l.light_color = ev_k[2]
-			l.omni_range = (float(ev_k[3]) if float(ev_k[3]) > 0.0 else LIGHT_REACH) * unit
-			l.omni_attenuation = REACH_ATTEN if float(ev_k[3]) > 0.0 and not ev_k[4] else LIGHT_ATTEN
+			var pos: Vector3 = ev_k[0]
+			if l.position != pos:
+				l.position = pos
+			var energy := float(ev_k[1]) * LIGHT_K
+			if l.light_energy != energy:
+				l.light_energy = energy
+			var col: Color = ev_k[2]
+			if l.light_color != col:
+				l.light_color = col
+			var reach_v: float = float(ev_k[3])
+			var want_range: float = (reach_v if reach_v > 0.0 else LIGHT_REACH) * float(unit)
+			if l.omni_range != want_range:
+				l.omni_range = want_range
+			var want_atten: float = REACH_ATTEN if reach_v > 0.0 and not bool(ev_k[4]) else LIGHT_ATTEN
+			if l.omni_attenuation != want_atten:
+				l.omni_attenuation = want_atten
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
-			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
+			var want_fog := 1.0 if scatters else 0.0
+			if l.light_volumetric_fog_energy != want_fog:
+				l.light_volumetric_fog_energy = want_fog
 			var want_shadow := bool(ev_k[5])
 			if l.shadow_enabled != want_shadow:
 				l.shadow_enabled = want_shadow
-			_cube_group(l)
+				_cube_group(l)
 			if not l.visible:
 				l.visible = true
 			any_on = true
 		else:
 			if l.shadow_enabled:
 				l.shadow_enabled = false
-			_cube_group(l)
+				_cube_group(l)
 			if l.visible:
 				l.visible = false
 	var transit_on := _update_transit(cp)
@@ -2805,7 +2851,8 @@ func _ensure_lit() -> void:
 	_gather_lit(_tpool)
 
 
-# Issue 4209: packed-array top-N combat light selector with squared-distance early-out before sqrt/pow.
+# Issue 4209 / 4217: packed-array top-N combat light selector with squared-distance and upper-bound
+# early-outs before sqrt/pow (preserves exact Godot omni falloff scores and pool tie-break order).
 func _pick_combat_lights(at: Vector3, max_count: int) -> int:
 	_ensure_lit()
 	var room := mini(max_count, _lit_n)
@@ -2815,21 +2862,30 @@ func _pick_combat_lights(at: Vector3, max_count: int) -> int:
 		_lit_scores.resize(room)
 	if _lit_idx.size() < room:
 		_lit_idx.resize(room)
+	var lpos := _lit_pos
+	var lrsq := _lit_range_sq
+	var lreach := _lit_range
+	var lpeak := _lit_peak
+	var latten := _lit_atten
 	var n := 0
+	var min_score := 0.0
 	for i in _lit_n:
-		var d2 := at.distance_squared_to(_lit_pos[i])
-		if d2 >= _lit_range_sq[i]:
+		var d2 := at.distance_squared_to(lpos[i])
+		if d2 >= lrsq[i]:
 			continue
-		var peak := _lit_peak[i]
-		if peak <= 0.0:
+		var peak := lpeak[i]
+		var atten := latten[i]
+		if peak <= 0.0 or (n == room and atten >= 0.0 and peak <= min_score):
 			continue
-		var reach := _lit_range[i]
 		var d := sqrt(d2)
-		var ratio := d / reach
+		var ratio := d / lreach[i]
 		var r2 := ratio * ratio
 		var edge := 1.0 - r2 * r2   # Godot's own omni falloff, level inside one unit
-		var score := peak * edge * edge * pow(maxf(d, 1.0), -_lit_atten[i])
-		if score <= 0.0 or (n == room and score <= _lit_scores[n - 1]):
+		var upper := peak * edge * edge
+		if upper <= 0.0 or (n == room and atten >= 0.0 and upper <= min_score):
+			continue
+		var score := upper if d <= 1.0 else upper * pow(d, -atten)
+		if score <= 0.0 or (n == room and score <= min_score):
 			continue
 		var k := n if n < room else n - 1   # a full list drops its weakest
 		n = mini(n + 1, room)
@@ -2839,6 +2895,8 @@ func _pick_combat_lights(at: Vector3, max_count: int) -> int:
 			k -= 1
 		_lit_scores[k] = score
 		_lit_idx[k] = i
+		if n == room:
+			min_score = _lit_scores[room - 1]
 	return n
 
 
@@ -3064,9 +3122,12 @@ func _smoke_batches() -> void:
 
 func _smoke_live(i: int) -> bool:
 	var mi = _smoke_nodes[i]
-	if not is_instance_valid(mi) or (mi as Node).is_queued_for_deletion() or not (mi as Node3D).is_inside_tree():
+	if not is_instance_valid(mi):
 		return false
-	if not (mi as Node3D).visible or (mi as GeometryInstance3D).material_override != _smoke_mats[i]:
+	var nd := mi as Node3D
+	if not nd.visible or nd.is_queued_for_deletion() or not nd.is_inside_tree():
+		return false
+	if (mi as GeometryInstance3D).material_override != _smoke_mats[i]:
 		return false
 	var gen := _smoke_gens[i]
 	if gen < 0:
@@ -3587,11 +3648,12 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 
 
 # The split is due: put this ship's pieces first. Off the live clock, and under the load cover, they all finish here. In a
-# played battle they get what is left of the frame's shared budget, at least one piece, and the split polls again next frame.
-func finish_death_pieces_now(ship: SHIP, job: Dictionary) -> void:
+# played battle they get at least LIVE_MESH_BUDGET (or complete immediately when forced at the wall/paint cap) so a
+# finished cut is never discarded while uploading.
+func finish_death_pieces_now(ship: SHIP, job: Dictionary, force := false) -> void:
 	var t0 := Time.get_ticks_usec()
-	var deadline := -1 if defer_initial_cuts or not paced() else t0 + maxi(work_left(), 0)
-	var done := DEATH.build_pieces(self, ship, job, deadline)
+	var deadline := -1 if force or defer_initial_cuts or not paced() else t0 + maxi(work_left(), LIVE_MESH_BUDGET)
+	var done := DEATH.build_pieces(self, ship, job, deadline, force)
 	work_done(Time.get_ticks_usec() - t0)
 	if not done:
 		return
@@ -3860,6 +3922,9 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		if gather_now:
 			ship._orig = BREACH.gather(ship)
 			ship._orig_prepared = true
+		# Issue 4217: pre-cache turret and door footprints under the load cover so breach f0 never walks the scene tree.
+		ship.turret_feet()
+		ship.door_boxes()
 		for mesh in ship.meshes:
 			var mi := mesh as MeshInstance3D
 			if not is_instance_valid(mi) or mi.mesh == null:
@@ -4032,6 +4097,8 @@ func discard_ship_cut(s: SHIP) -> void:
 	s.remove_meta("cut_work")
 	s.remove_meta("cut_job")
 	s.remove_meta("cut_prev")
+	if s.has_meta("cut_stale_fallback"):
+		s.remove_meta("cut_stale_fallback")
 
 
 func add_ship(id: String, root: Node3D, info := {}) -> void:
@@ -4554,6 +4621,7 @@ func _warm_arrival_mesh(tmp: Node3D, s: SHIP, ref: WeakRef) -> void:
 	if _warm_seen.has(sig):
 		return   # a twin of this mesh came first
 	_warm_hull_mesh(tmp, s, mi, tmp.get_child_count(), sig)
+	_warm_dissolve_mesh(tmp, s, mi)
 	_count_post("meshes")
 
 
@@ -5389,12 +5457,30 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var cap_mi := MeshInstance3D.new()
 	cap_mi.name = "DeathWarmCap"
 	cap_mi.mesh = cap_mesh
-	var slag := mat(DEATH.SLAG, 0)
+	var slag := DEATH._slag_material({})
 	cap_mi.material_override = slag
 	tmp.add_child(cap_mi)
+	# Issue 4217: warm the transparent dissolve and depth-prime passes of SLAG under the load cover so
+	# clear-wreck fade (_age_clear_wrecks -> _depth_prime / _fade_part) compiles zero pipelines mid-combat.
+	var cap_prime := MeshInstance3D.new()
+	cap_prime.name = "DeathWarmCapPrime"
+	cap_prime.mesh = cap_mesh
+	cap_prime.material_override = slag
+	cap_prime.transparency = 0.999
+	cap_prime.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tmp.add_child(cap_prime)
+	var cap_fade := MeshInstance3D.new()
+	cap_fade.name = "DeathWarmCapFade"
+	cap_fade.mesh = cap_mesh
+	cap_fade.material_override = slag
+	cap_fade.transparency = 0.5
+	tmp.add_child(cap_fade)
 	if SHIP.lossless_perf_enabled():
 		var cap_fmt := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_COLOR
-		_warm_piece_surface(tmp, cap_fmt | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TANGENT, slag)
+		var cap_uv_fmt := cap_fmt | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TANGENT
+		_warm_piece_surface(tmp, cap_uv_fmt, slag)
+		_warm_piece_surface(tmp, cap_uv_fmt, slag, false, 0.5, true)
+		_warm_piece_surface(tmp, cap_uv_fmt, slag, false, 0.999, false)
 	# The approved pilots also run with the experimental layer switch off.
 	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
@@ -5421,15 +5507,36 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			continue
 		var ship: SHIP = ships[sid]
 		hk = _warm_hull_meshes(tmp, ship, seen, hk)
+		_warm_dissolve_meshes(tmp, ship)
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	if dstate.has("debris_meshes"):
+		var db_mesh: Mesh = dstate["debris_meshes"][0][0]
 		var db = MeshInstance3D.new()
-		db.mesh = dstate["debris_meshes"][0][0]
+		db.mesh = db_mesh
 		db.material_override = dstate["debris_mat"]
 		STAGE_IN.add_visible_layer(db, RENDER_LOOK.FRONT_LAYER)
 		tmp.add_child(db)
+		# Issue 4217: warm both the debris plate shader on its real vertex format and transparent dissolve passes.
+		var db_fade := MeshInstance3D.new()
+		db_fade.mesh = db_mesh
+		db_fade.material_override = dstate["debris_mat"]
+		db_fade.transparency = 0.5
+		db_fade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		STAGE_IN.add_visible_layer(db_fade, RENDER_LOOK.FRONT_LAYER)
+		tmp.add_child(db_fade)
+		var plate_mat: ShaderMaterial = shared_debris.plate_material()
+		if plate_mat != null:
+			for ptrans in [0.0, 0.5]:
+				var db_plate := MeshInstance3D.new()
+				db_plate.mesh = db_mesh
+				db_plate.material_override = plate_mat
+				db_plate.transparency = ptrans
+				if ptrans > 0.0:
+					db_plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				STAGE_IN.add_visible_layer(db_plate, RENDER_LOOK.FRONT_LAYER)
+				tmp.add_child(db_plate)
 	# F3 perf (first-use stalls): an omni light over all of the above, so every material here also draws once lit by a
 	# point light (on the Compatibility renderer each lit material compiles its omni-light pass the first time a light
 	# touches it: the first big death light did that mid-fight); and the physics a death first uses, a wreck piece's
@@ -5525,8 +5632,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		HULL.start_late_watch()
 
 
-# Issue 4109 (Wave 6A): pre-populate hot combat picture banks under the load cover so the first volley
-# reuses warm pooled nodes and materials instead of paying MeshInstance3D + ShaderMaterial + add_child spikes.
+# Issue 4109 (Wave 6A) / Issue 4217: pre-populate hot combat picture banks under the load cover so burst
+# volleys and simultaneous capital deaths reuse warm pooled nodes instead of mid-combat node/material churn.
 func _prewarm_picture_pools() -> void:
 	var pics := pictures()
 	var each := _picture_stock()
@@ -5535,9 +5642,15 @@ func _prewarm_picture_pools() -> void:
 		pics.prewarm(self, "wburst|" + bkind, func() -> ShaderMaterial: return WEAP._weapon_burst_material(self, bkind), maxi(int(row[1]), each))
 	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
 		pics.prewarm(self, "wgas|" + wkind, func() -> ShaderMaterial: return WEAP._weapon_gas_material(self, wkind), each)
+	for lw_kind in ["lw_muzzle_heat", "lw_muzzle_ring", "lw_impact_threads_macro", "lw_impact_threads_lance", "lw_impact_embers"]:
+		if LW_BOOK.has(lw_kind):
+			pics.prewarm(self, "wgas|" + lw_kind, func() -> ShaderMaterial: return WEAP._weapon_gas_material(self, lw_kind), mini(each, 16))
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_"]:
+		pics.prewarm(self, "impact|" + rel, func() -> ShaderMaterial: return WEAP.hull_impact_material(self, rel), mini(each, 16))
 	var shared_core = load("res://fx/layers/core.gd")
-	pics.prewarm(self, "core_body", func() -> ShaderMaterial: return shared_core._material(self, "sunward_hit"), 8, "sunward_hit")
-	pics.prewarm(self, "shared_gas", DAMAGE_PLUME.material.bind(self), 4)
+	pics.prewarm(self, "core_body", func() -> ShaderMaterial: return shared_core._material(self, "sunward_hit"), each, "sunward_hit")
+	pics.prewarm(self, "shared_gas", DAMAGE_PLUME.material.bind(self), 8)
+	pics.prewarm(self, "split_gas", DAMAGE_PLUME.material.bind(self), 8)
 	if quality != "low":
 		var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 		for aid in combat_vfx.wanted_assets(self):
@@ -5546,10 +5659,9 @@ func _prewarm_picture_pools() -> void:
 				pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), each)
 
 
-# Issue 4171: cards made ready per kind. Six ran out when a whole fleet fired together, and the rest were made in the
-# fight, a node and a material each.
+# Issue 4171 / 4217: cards made ready per kind. Sized for full-fleet simultaneous volleys (24 ships -> 32).
 func _picture_stock() -> int:
-	return clampi(6 + ships.size() / 3, 6, 16)
+	return clampi(8 + ships.size(), 8, 32)
 
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
@@ -5732,6 +5844,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	for sid in plan.get("ships", []):
 		if ships.has(sid):
 			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+			_warm_dissolve_meshes(tmp, ships[sid])
 	var cards := 0
 	var new_cards: Array = plan.get("cards", [])
 	if not new_cards.is_empty():
@@ -5893,18 +6006,26 @@ const CUT_FORMAT := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.A
 
 
 # One tiny draw per shader and vertex layout, shared by all hulls and later arrivals.
-func _warm_piece_surface(tmp: Node3D, fmt: int, paint: ShaderMaterial, wreck := false) -> void:
-	var key := "piece_%d_%d_%d" % [paint.shader.get_instance_id(), fmt, int(wreck)]
+func _warm_piece_surface(tmp: Node3D, fmt: int, paint: Material, wreck := false, trans := 0.0, shadow_on := true) -> void:
+	if paint == null:
+		return
+	var mat_key := str((paint as ShaderMaterial).shader.get_instance_id()) if (paint is ShaderMaterial and (paint as ShaderMaterial).shader != null) else _paint_kind(paint)
+	var key := "piece_%s_%d_%d_%d_%d" % [mat_key, fmt, int(wreck), int(trans > 0.0), int(shadow_on)]
 	if _warm_seen.has(key): return
 	var triangle := STAGE_IN._triangle(fmt)
 	if triangle == null: return
 	_warm_seen[key] = true
-	if wreck:
-		paint = paint.duplicate()
-		paint.shader = HULL.wreck_copy_shader(paint.shader)
+	if wreck and paint is ShaderMaterial:
+		var sm := paint.duplicate() as ShaderMaterial
+		sm.shader = HULL.wreck_copy_shader(sm.shader)
+		paint = sm
 	var proxy := MeshInstance3D.new()
 	proxy.mesh = triangle
 	proxy.material_override = paint
+	if trans > 0.0:
+		proxy.transparency = trans
+	if not shadow_on:
+		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	proxy.position = Vector3(0, -1, 1) * unit
 	proxy.scale = Vector3.ONE * (unit * 0.6)
 	tmp.add_child(proxy)
@@ -6058,5 +6179,62 @@ func _warm_hull_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D, hk: int, sig: S
 			im.scale = dm.scale
 			im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
 			tmp.add_child(im)
+			if count < 0:
+				# Issue 4217: warm the wreck interior's transparent dissolve pass under the load cover too.
+				var im_t := MeshInstance3D.new()
+				im_t.mesh = smi.mesh
+				im_t.material_override = im.material_override
+				im_t.transparency = 0.5
+				im_t.scale = im.scale
+				im_t.position = im.position + Vector3.UP * unit * 0.5
+				tmp.add_child(im_t)
 			stats["interior_warm_draws"] = int(stats.get("interior_warm_draws", 0)) + 1
 	return hk
+
+
+# Issue 4217: warm transparent dissolve (transparency = 0.5) and depth-prime (transparency = 0.999,
+# no shadows) passes per cut vertex format under the load cover without adding extra opaque piece
+# draws to _warm_hull_meshes (lossless_perf_4037_check).
+func _warm_dissolve_meshes(tmp: Node3D, sh: SHIP) -> void:
+	for m in sh.meshes:
+		if not is_instance_valid(m):
+			continue
+		var smi := m as MeshInstance3D
+		if smi == null or smi.mesh == null:
+			continue
+		_warm_dissolve_mesh(tmp, sh, smi)
+
+
+func _warm_dissolve_mesh(tmp: Node3D, sh: SHIP, smi: MeshInstance3D) -> void:
+	if not (smi.mesh is ArrayMesh):
+		return
+	var arr := smi.mesh as ArrayMesh
+	var wreck := DEATH._wreck_depth_copy(sh.faction)
+	var depth_slag := DEATH._slag_material({})
+	for si in arr.get_surface_count():
+		var source := smi.get_active_material(si)
+		var raw_fmt := arr.surface_get_format(si)
+		raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+		var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+		var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+		if sh.hull.authored and HULL.interior_material(arr.surface_get_material(si)):
+			var dark_mat := dark_interior(source)
+			_warm_piece_surface(tmp, fmt, dark_mat, false, 0.5, true)
+			_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
+			if cut_fmt != fmt:
+				_warm_piece_surface(tmp, cut_fmt, dark_mat, false, 0.5, true)
+				_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+			continue
+		var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
+		var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
+		_warm_piece_surface(tmp, fmt, damage, false, 0.5, true)
+		_warm_piece_surface(tmp, fmt, power, false, 0.5, true)
+		_warm_piece_surface(tmp, fmt, depth_slag, false, 0.999, false)
+		if cut_fmt != fmt:
+			_warm_piece_surface(tmp, cut_fmt, damage, false, 0.5, true)
+			_warm_piece_surface(tmp, cut_fmt, power, false, 0.5, true)
+			_warm_piece_surface(tmp, cut_fmt, depth_slag, false, 0.999, false)
+		if wreck:
+			_warm_piece_surface(tmp, fmt, power, true, 0.5, true)
+			if cut_fmt != fmt:
+				_warm_piece_surface(tmp, cut_fmt, power, true, 0.5, true)

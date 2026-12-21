@@ -692,6 +692,7 @@ func stop_build() -> void:
 	_retire_hull_analysis()
 	_drop_staged_ship()
 	_drop_warm_arc()
+	_end_ssil_warm()
 	stage.stop()
 	if not _vp_saved.is_empty():
 		var vp := get_viewport()
@@ -938,6 +939,7 @@ func _begin(a) -> void:
 	_drop_staged_ship()
 	_build_gen += 1
 	_drop_warm_arc()
+	_end_ssil_warm()
 	var gen := _build_gen
 	load_phase = "start"
 	warming = true
@@ -1441,6 +1443,8 @@ var load_phase := "":
 var stage := StageIn.new()   # issue 1434 (LOAD22): holds each new mesh's first draw until the load gives it back
 var _staged_ship: ShipView   # not owned by the tree until its final surface materials are warm
 var _warm_arc: MeshInstance3D
+var _ssil_warm_saved: Dictionary = {}
+var _ssil_warm_gen := -1
 
 
 func _drop_staged_ship() -> void:
@@ -1455,6 +1459,15 @@ func _drop_warm_arc() -> void:
 		_warm_arc.hide()
 		_warm_arc.queue_free()
 	_warm_arc = null
+
+
+func _end_ssil_warm() -> void:
+	if _ssil_warm_saved.is_empty():
+		return
+	var saved := _ssil_warm_saved
+	_ssil_warm_saved = {}
+	_ssil_warm_gen = -1
+	LOOK.warm_ssil_end(env, saved)
 
 
 # Issue 3038: where prepare_hulls spent its time, by step (wall ms and frames), one console line per battle
@@ -1607,17 +1620,35 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
+	# Issue 4217: on Max quality, also warm SSIL ON for at least one draw frame under the load cover
+	# and restore it before dropping cover so hot-fracture SSIL ramp compiles zero pipelines mid-combat.
 	if not title_backdrop:
 		_warm_arc = _make_warm_fan_edge()
 		add_child(_warm_arc)
+		if render_warmup:
+			_end_ssil_warm()
+			_ssil_warm_saved = LOOK.warm_ssil_begin(env, str(args.get("quality", "max")))
+			if not _ssil_warm_saved.is_empty():
+				_ssil_warm_gen = gen
 	load_phase = "camera_back"
 	for i in 2:
 		await get_tree().process_frame
 		if _left(gen):
+			if gen == _ssil_warm_gen:
+				_end_ssil_warm()
 			# A new build, stop_build(), or _exit_tree() already dropped this arc on a generation change.
 			if gen == _build_gen:
 				_drop_warm_arc()
 			return
+	if not _ssil_warm_saved.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if _left(gen):
+			if gen == _ssil_warm_gen:
+				_end_ssil_warm()
+			if gen == _build_gen:
+				_drop_warm_arc()
+			return
+	_end_ssil_warm()
 	_drop_warm_arc()
 	cam.a = keep["a"]
 	cam.b = keep["b"]
@@ -1692,6 +1723,8 @@ func _index_view() -> void:
 	_plate_state.clear()
 	_plate_proj_cache.clear()
 	_mark_inputs.clear()
+	_mark_death_excl.clear()
+	_mark_death_sig.clear()
 	var can_read_rules: bool = api != null and _api_join() and api.has_method("unit")
 	var rules_obj = _R() if can_read_rules else null
 	for u in V["units"]:
@@ -3035,6 +3068,7 @@ func _exit_tree() -> void:
 			restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
+	_end_ssil_warm()
 	var had_stage_paint := stage.paint_prime_active_count() > 0
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
@@ -3155,6 +3189,7 @@ func _show_recovery(message: String, reason: String) -> void:
 	_rules_halt_shown = true
 	_gen += 1  # invalidate any playback and rules reads still awaiting a frame
 	_build_gen += 1
+	_end_ssil_warm()
 	_click_q.clear()
 	_threat_inputs.clear()
 	if is_in_group("battle_loading"): remove_from_group("battle_loading")
@@ -12212,6 +12247,8 @@ class BoardMark:
 var _mark_inputs: Array[BoardMark] = []
 var _marks_sort_cb := Callable(self, "_sort_board_marks")
 var _marks_had_death := false
+var _mark_death_excl: Array[BoardMark] = []
+var _mark_death_sig: Array = []
 var _mark_layouts := 0
 var _visible_frame := {}
 var _frame_scale := -1.0
@@ -12566,8 +12603,9 @@ func _sort_board_marks(a: BoardMark, b: BoardMark) -> bool:
 
 func _board_marks(show_up: bool) -> void:
 	var shown: Array[BoardMark] = []
-	var dirty := _marks_had_death
-	_marks_had_death = false
+	var dirty := false
+	var death_sig: Array = []
+	var death_count := 0
 	var count := 0
 	var pulse: BoardMark
 	var old_radius := 0.0
@@ -12595,12 +12633,17 @@ func _board_marks(show_up: bool) -> void:
 					# Keep the footprint clear through the split and pending core, even when the live mesh is hidden.
 					var center: Vector3 = dying.to_world(dying.hull.c)
 					var half_span := 0.5 * Vector3(dying.hull.L, dying.hull.H, dying.hull.W).length()
-					var exclusion := BoardMark.new()
-					exclusion.cells = sv.mark_cells() if sv.foot_shift.x > 0.0 else PackedVector2Array([Vector2(center.x, center.z)])
+					if death_count == _mark_death_excl.size():
+						_mark_death_excl.append(BoardMark.new())
+					var exclusion := _mark_death_excl[death_count]
+					death_count += 1
+					var dcells := sv.mark_cells() if sv.foot_shift.x > 0.0 else PackedVector2Array([Vector2(center.x, center.z)])
+					exclusion.cells = dcells
 					exclusion.radius = half_span
 					shown.append(exclusion)
-					_marks_had_death = true
-					dirty = true
+					death_sig.append(sid)
+					death_sig.append(dcells)
+					death_sig.append(half_span)
 			continue
 		_breathe_ring(sv, show_up and id == sel and not player_firing)
 		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
@@ -12616,10 +12659,14 @@ func _board_marks(show_up: bool) -> void:
 			_mark_inputs.append(BoardMark.new())
 		var mark := _mark_inputs[count]
 		count += 1
-		# A one-hex mark only follows the root. Avoid building a packed array every idle frame.
+		# Avoid building a packed array every idle frame when the ship root and heading have not moved.
 		var cells := mark.cells
 		var stern := sv.global_position
-		if sv.foot_shift.x > 0.0 or cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
+		if sv.foot_shift.x > 0.0:
+			var bow := sv.to_global(sv.foot_shift * 2.0)
+			if cells.size() != 2 or cells[0] != Vector2(stern.x, stern.z) or cells[1] != Vector2(bow.x, bow.z):
+				cells = sv.mark_cells()
+		elif cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
 			cells = sv.mark_cells()
 		if mark.view != sv or mark.id != sid or mark.rank != rank or mark.highlight != highlight \
 				or mark.footprint != footprint or mark.cells != cells:
@@ -12636,6 +12683,10 @@ func _board_marks(show_up: bool) -> void:
 			pulse = mark
 			old_radius = mark.radius
 			mark.radius = radius
+	if death_sig != _mark_death_sig:
+		_mark_death_sig = death_sig
+		dirty = true
+	_marks_had_death = death_count > 0
 	if count != _mark_inputs.size():
 		_mark_inputs.resize(count)
 		dirty = true
