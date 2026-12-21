@@ -11,7 +11,8 @@ extends SceneTree
 ## 2. LOOK.table() / RUPTURE.interior_of() survive cold concurrent worker access.
 ## 3. Worker-reachable cut and seal functions contain no `!= null`, `== null`, or
 ##    `not <Object>` or unchecked dictionary truthiness regressions, in fx_death.gd and
-##    the leaves split out of it (issue 4249), and every WORKER_FUNCS name is found.
+##    the leaves split out of it (issue 4249, issue 4253), and every WORKER_FUNCS name has a real body (or class) in
+##    a scanned source: a one-line forwarding facade such as `return CAPS._seal_piece(...)` does not count (issue 4253).
 ## 4. Cold DEATH._run_cut workers and their helper batches (surfaces, edges,
 ##    seals) match serial output across metal, glass, and flesh hull fixtures.
 
@@ -35,6 +36,8 @@ const WORKER_FUNCS := [
 	"_sunward_peel_transfer_skin", "_sunward_compact_raw", "_sunward_curl_peel_rim", "_sunward_jagged_joint_face",
 	"_sunward_peel_blast_sdf", "_sunward_break_blast_sdf", "_sunward_carve_sdf",
 	"_sunward_carve_interior_surface", "_sunward_jagged_label_damage",
+	"_end_cap_break_x", "_end_cap_outer_clearance", "_end_cap_breach_sdf", "_end_cap_carve_surface",   # issue 4103 end caps
+	"_end_cap_has_candidate", "_end_cap_break_slab_tm", "_breach_piece_end_caps", "_breach_internal_end_caps",
 	"_seal_piece", "_seal_edges", "_seal_loops", "_cap_outline", "_loop_torn", "_rand01", "_cap_petals",
 	"_carries_rooms", "_forged_lip", "_wander", "_thick_petal",
 	"SectionFit", "_section_envelope", "FleshCapFit", "_section_trim_flesh_face", "_section_trim_flesh",
@@ -218,6 +221,8 @@ func _test_static_worker_audit() -> void:
 	re_not_get.compile("\\bnot\\s+[A-Za-z_][A-Za-z0-9_]*\\.get\\s*\\(")
 	var re_untyped_size := RegEx.new()
 	re_untyped_size.compile("\\b(cap|patch)\\[\"v\"\\]\\.size\\(\\)")
+	var re_facade := RegEx.new()
+	re_facade.compile("^\\t(return )?[A-Z][A-Z0-9_]*\\.[A-Za-z0-9_]+\\(.*\\)\\s*$")
 
 	# Issue 4249: fx_death.gd and the leaf modules split out of it. Worker code may live in any of them.
 	var sources := {
@@ -226,6 +231,8 @@ func _test_static_worker_audit() -> void:
 		"fx_death_plan_math.gd": FileAccess.get_file_as_string("res://fx/fx_death_plan_math.gd"),
 		"fx_death_section.gd": FileAccess.get_file_as_string("res://fx/fx_death_section.gd"),
 		"fx_death_peel.gd": FileAccess.get_file_as_string("res://fx/fx_death_peel.gd"),
+		"fx_death_tears.gd": FileAccess.get_file_as_string("res://fx/fx_death_tears.gd"),   # issue 4253
+		"fx_death_caps.gd": FileAccess.get_file_as_string("res://fx/fx_death_caps.gd"),   # issue 4253
 	}
 	var found := {}
 	for file: String in sources:
@@ -239,7 +246,8 @@ func _test_static_worker_audit() -> void:
 			if m:
 				var fname := m.get_string(2)
 				in_func = fname if fname in WORKER_FUNCS else ""
-				if not in_func.is_empty():
+				# Issue 4253: a facade left in fx_death.gd only forwards to a leaf; the leaf must hold the scanned body.
+				if not in_func.is_empty() and (m.get_string(1) == "class" or not _is_facade(lines, i, re_facade)):
 					found[in_func] = true
 			if in_func.is_empty():
 				continue
@@ -253,8 +261,9 @@ func _test_static_worker_audit() -> void:
 			if re_untyped_size.search(code):
 				_check(false, "%s:%d [%s] calls .size() on untyped dict value (emits racy OPCODE_OPERATOR): %s" % [file, i + 1, in_func, line.strip_edges()])
 	# Issue 4249: a worker function moved to a file this list does not scan would drop out of the audit unseen.
+	# Issue 4253: its fx_death.gd facade alone no longer hides that; the real body must be in a scanned source.
 	for fname: String in WORKER_FUNCS:
-		_check(found.has(fname), "WORKER_FUNCS entry %s is declared in one of the scanned worker sources" % fname)
+		_check(found.has(fname), "WORKER_FUNCS entry %s has a real (non-facade) body in one of the scanned worker sources" % fname)
 
 	var look_src := FileAccess.get_file_as_string("res://fx/faction_look.gd")
 	var look_table := _extract_func(look_src, "static func table() -> Dictionary:")
@@ -264,6 +273,30 @@ func _test_static_worker_audit() -> void:
 	_check(not labels_tris.is_empty() and not re_null_op.search(labels_tris), "fx_destruct_labels.triangles() has no ==/!= null")
 	if failures == before:
 		print("WORKER_RACE_3499 static_audit ok")
+
+
+# Issue 4253: true when the function whose header is lines[at] is a one-line forwarding facade, such as
+# `return CAPS._carries_rooms(pc)` or `CAPS._seal_edges(pc, abort)`: past its header (which may wrap), its only code
+# line is one call on a preloaded script constant. A body of more than one code line, or any other line, is real code.
+func _is_facade(lines: PackedStringArray, at: int, re_facade: RegEx) -> bool:
+	var depth := 0
+	var i := at
+	while i < lines.size():
+		var head := lines[i].split("#")[0]
+		depth += head.count("(") - head.count(")")
+		i += 1
+		if depth <= 0:
+			break
+	var code := PackedStringArray()
+	while i < lines.size():
+		var l := lines[i]
+		if l != "" and not l.begins_with("\t") and not l.begins_with("#"):
+			break
+		var body := l.split("#")[0]
+		if not body.strip_edges().is_empty():
+			code.append(body)
+		i += 1
+	return code.size() == 1 and re_facade.search(code[0]) != null
 
 
 func _extract_func(src: String, prefix: String) -> String:

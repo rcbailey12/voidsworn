@@ -141,6 +141,26 @@ const INVARIANT_ANCHORS = [
     checks: ['death_interiors_check', 'death_cut_worker_race_3499_check'],
     reason: 'Sunward peel overhangs and interior carve',
   },
+  // Issue 4253: the last three leaves split out of fx_death.gd (Wave B3 of 4239), anchored the same way.
+  {
+    id: 'fx_death_tears_leaf',
+    files: ['godot/fx/fx_death_tears.gd'],
+    checks: ['death_interiors_check', 'meridian_death_4103_check', 'death_cut_worker_race_3499_check'],
+    reason: 'open-bay polish, end-cap breach and Sunward label tear geometry',
+  },
+  {
+    id: 'fx_death_caps_leaf',
+    files: ['godot/fx/fx_death_caps.gd'],
+    checks: ['death_interiors_check', 'death_authored_check', 'authored_interiors_check', 'destruction_steps_check',
+      'death_cut_worker_race_3499_check'],
+    reason: 'death cut seal loops, cap outlines, forged lips and petals',
+  },
+  {
+    id: 'fx_death_leash_leaf',
+    files: ['godot/fx/fx_death_leash.gd'],
+    checks: ['wreck_contact_check', 'wreck_hex_check', 'death_cost_check'],
+    reason: 'wreck leash: anchored pieces brake, steer and rest inside their hex',
+  },
 ];
 
 const STOP_WORDS = new Set([
