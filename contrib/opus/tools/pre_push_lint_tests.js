@@ -113,10 +113,11 @@ try {
   put('godot/fx/bad.gd', 'static var tex: Texture2D\nfunc make():\n  var q = QuadMesh.new()');
   put('godot/rules/test/saved/results.json', '{}');
   put('bad.md', String.fromCodePoint(0x2014));
-  put('stray.bin', Buffer.alloc(2097153));
+  const stray = process.platform === 'win32' ? 'stray file.bin' : 'stray\nfile.bin';
+  put(stray, Buffer.alloc(2097153));
   git('add', '.');
   put('bad.md', 'clean');
-  put('stray.bin', 'clean');
+  put(stray, 'clean');
   run(['--staged'], ['EM-DASH','WIRED','GPU-STATICS','AUTHORED-FX','SAVED-RESULTS','BIG-FILE',
     'L1-EAGER-GET','L1-TEST-USERDIR','SHADER-POW']);
   put('godot/tools/ci/godot_checks.txt', 'headless|fx/test/new.gd|-|-|fixture\n');

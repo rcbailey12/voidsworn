@@ -16,15 +16,26 @@ const fake = path.join(tmp, 'Fake Godot.exe');
 const cache = path.join(tmp, 'donor/.godot');
 const scratch = path.join(tmp, 'scratch');
 const opts = { cwd: repo, windowsHide: true, encoding: 'utf8', timeout: 30000,
-  env: { ...process.env, TEMP: scratch, TMP: scratch, RECEIPT: path.join(tmp, 'receipt') } };
+  env: { ...process.env, TEMP: scratch, TMP: scratch, VS_DONOR_CACHE: '', RECEIPT: path.join(tmp, 'receipt') } };
+// Reproduce a shell where Git for Windows shadows the system tar.
+const gitBin = path.join(process.env.ProgramFiles, 'Git/usr/bin');
+const pathKey = Object.keys(opts.env).find(k => k.toUpperCase() === 'PATH');
+if (fs.existsSync(path.join(gitBin, 'tar.exe'))) opts.env[pathKey] = gitBin + ';' + opts.env[pathKey];
 const git = (...args) => execFileSync('git', args, opts).trim();
 const ps = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
 const put = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
+function makeCache(dir, label) {
+  put(path.join(dir, 'global_script_class_cache.cfg'), 'list=[]');
+  put(path.join(dir, 'imported/texture'), 'warm');
+  put(path.join(dir, 'origin.txt'), label);
+  put(path.join(dir, '../art.png.import'), 'remap');
+  put(path.join(dir, '../pinned.png.import'), 'wrong');
+}
 function run(mode, checks, expected, extra = [], donor = cache) {
-  const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, '-DonorCache', donor,
+  const args = [...ps, '-File', runner, ...mode, '-GodotExe', fake, ...(donor ? ['-DonorCache', donor] : []),
     '-Checks', checks.split(',').map(c => 'res://test/' + c + '.gd').join(','), ...extra];
   const result = spawnSync('powershell.exe', args, opts);
   if (result.error) throw result.error;
@@ -39,10 +50,7 @@ function run(mode, checks, expected, extra = [], donor = cache) {
 try {
   fs.mkdirSync(scratch);
   put(path.join(repo, runner), fs.readFileSync(path.resolve(__dirname, '../../..', runner)));
-  put(path.join(cache, 'global_script_class_cache.cfg'), 'list=[]');
-  put(path.join(cache, 'imported/texture'), 'warm');
-  put(path.join(tmp, 'donor/art.png.import'), 'remap');
-  put(path.join(tmp, 'donor/pinned.png.import'), 'wrong');
+  makeCache(cache, 'explicit');
   put(path.join(repo, 'godot/project.godot'), 'project');
   put(path.join(repo, 'godot/art.png'), 'art');
   put(path.join(repo, 'godot/pinned.png'), 'art');
@@ -69,6 +77,7 @@ public class Engine {
     File.WriteAllText(project + "/.godot/imported/texture", "warm");
     File.WriteAllText(project + "/created", "temp");
     Console.WriteLine("PROFILE " + profile);
+    Console.WriteLine("DONOR " + File.ReadAllText(project + "/.godot/origin.txt"));
     Console.WriteLine("SOURCE " + File.ReadAllText(project + "/" + check.Substring(6)));
     if (check.EndsWith("script.gd")) Console.Error.WriteLine("SCRIPT ERROR: broken");
     if (check.EndsWith("parse.gd")) Console.WriteLine("Parse Error: broken");
@@ -114,7 +123,20 @@ public class Engine {
   run([...worker, ...review], 'good', 'parameter set');
   run(['-Head', 'HEAD'], 'good', 'pattern');
   git('commit', '--allow-empty', '-qm', 'Unpublished');
-  run(['-Head', git('rev-parse', 'HEAD')], 'good', 'No live origin pin');
+  const rejected = run(['-Head', git('rev-parse', 'HEAD')], 'good', 'No live origin pin');
+  assert.doesNotMatch(rejected, /^Scratch |Get-Item|Cleanup failed/im);
+
+  // Only the temporary repository and its sibling are eligible in these cases.
+  const local = path.join(repo, 'godot/.godot');
+  makeCache(local, 'worktree');
+  put(path.join(repo, 'godot/pinned.png.import'), 'tracked');
+  assert.match(run(worker, 'good', 'PASS', [], null), /DONOR worktree/);
+  makeCache(path.join(tmp, 'build/godot/.godot'), 'build');
+  assert.match(run(review, 'good', 'PASS', [], null), /DONOR build/);
+  opts.env.VS_DONOR_CACHE = path.join(tmp, 'env/.godot');
+  makeCache(opts.env.VS_DONOR_CACHE, 'environment');
+  assert.match(run(worker, 'good', 'PASS', [], null), /DONOR environment/);
+  assert.match(run(worker, 'good', 'PASS'), /DONOR explicit/);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   assert(!fs.existsSync(tmp));

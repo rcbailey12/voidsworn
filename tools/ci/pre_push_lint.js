@@ -288,16 +288,21 @@ function run(options, tmp, report, pending) {
     git(['add', '-A'], { env });
     tree = git(['write-tree'], { env }).trim();
   }
-  const pairs = nul(git(['diff', '--name-status', '-z', '-M', base, tree, '--']));
-  const changed = new Map(), renamed = new Map();
-  for (let i = 0; i < pairs.length;) {
-    const status = pairs[i++], file = pairs[i++];
+  // Keep filenames NUL-delimited. Only object IDs go to the line-based
+  // cat-file batch protocol, even for a path containing a newline.
+  const raw = nul(git(['diff', '--raw', '--no-abbrev', '-z', '-M', base, tree, '--']));
+  const changed = new Map(), renamed = new Map(), blobs = new Map();
+  for (let i = 0; i < raw.length;) {
+    const [, mode, , oid, status] = raw[i++].split(' ');
+    const file = raw[i++];
+    let target = file;
     if (status.startsWith('R')) {
-      const target = pairs[i++];
+      target = raw[i++];
       changed.set(file, 'D');
       changed.set(target, 'A');
       renamed.set(target, file);
     } else changed.set(file, status);
+    if (mode.startsWith('100') && !big.isExempt(target)) blobs.set(target, oid);
   }
   pending.push(checkCli('EM-DASH', path.join(tools, 'check_em_dashes.js'), [base + '..' + tree]));
   checkCommits(git(['log', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report);
@@ -307,16 +312,13 @@ function run(options, tmp, report, pending) {
 
   // Same allowlist and ceiling as big_files --include-worktree. Also check exact
   // index blob sizes and non-ignored new files, which its filesystem scan skips.
-  if (tree !== 'HEAD') {
+  if (tree !== 'HEAD' && blobs.size) {
     const allow = big.loadAllowlist();
-    const names = paths.filter(f => !big.isExempt(f) && changed.get(f) !== 'D');
-    if (names.length) {
-      const bytes = git(['cat-file', '--batch-check=%(objectsize)', '-Z'],
-        { input: names.map(f => tree + ':' + f + '\0').join('') }).split('\0');
-      const entries = names.map((file, i) => ({ path: file, bytes: Number(bytes[i]) }));
-      if (entries.some(e => !Number.isFinite(e.bytes))) throw new Error('Cannot verify snapshot sizes');
-      for (const v of big.findViolations(entries, allow.files, allow.limitBytes)) report('BIG-FILE', 0, big.failLine(v));
-    }
+    const bytes = git(['cat-file', '--batch-check=%(objectsize)'],
+      { input: [...blobs.values()].join('\n') + '\n' }).trimEnd().split(/\r?\n/);
+    if (bytes.length !== blobs.size || bytes.some(n => !/^\d+$/.test(n))) throw new Error('Cannot verify snapshot sizes');
+    const entries = [...blobs.keys()].map((file, i) => ({ path: file, bytes: Number(bytes[i]) }));
+    for (const v of big.findViolations(entries, allow.files, allow.limitBytes)) report('BIG-FILE', 0, big.failLine(v));
   }
   if (paths.some(f => f.startsWith('godot/'))) checkGodot(tmp, tree, base, changed, renamed, report, pending);
 }

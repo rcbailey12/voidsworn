@@ -27,17 +27,24 @@ function Copy-CheckTree([string]$Source, [string]$Destination) {
     if ($LASTEXITCODE -ge 8) { throw "Copy failed ($LASTEXITCODE) from $Source" }
 }
 
-function Export-ReviewProject {
+function Resolve-ReviewPin {
     $pin = & git -C $repo rev-parse --verify "$Head^{commit}"
     if ($LASTEXITCODE -ne 0 -or $pin -ne $Head) { throw "Invalid commit $Head" }
     $refs = & git -C $repo ls-remote origin 'refs/heads/*' 'refs/pull/*/head'
     if ($LASTEXITCODE -ne 0 -or !($refs -match "^$pin\s")) { throw "No live origin pin for $pin" }
+    return $pin
+}
+
+function Export-ReviewProject([string]$Pin) {
     $archive = "$scratch\project.tar"
-    & git -C $repo -c core.autocrlf=false archive --format=tar "--output=$archive" $pin -- godot
-    if ($LASTEXITCODE -ne 0) { throw "Archive failed for $pin" }
-    & tar.exe -xf $archive -C $scratch
-    if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $pin" }
-    Write-Host "Verified and archived $pin"
+    & git -C $repo -c core.autocrlf=false archive --format=tar "--output=$archive" $Pin -- godot
+    if ($LASTEXITCODE -ne 0) { throw "Archive failed for $Pin" }
+    # Git for Windows can put GNU tar first on PATH. It treats drive letters as hosts.
+    $tarExe = Join-Path $env:WINDIR 'System32\tar.exe'
+    if (!(Test-Path -LiteralPath $tarExe -PathType Leaf)) { $tarExe = 'tar.exe' }
+    & $tarExe -xf $archive -C $scratch
+    if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $Pin" }
+    Write-Host "Verified and archived $Pin"
 }
 
 function Copy-ImportSidecars {
@@ -102,22 +109,37 @@ if ($Worktree) {
     if (!(Test-Path -LiteralPath "$source\project.godot" -PathType Leaf)) { throw 'Missing worktree project.godot' }
 }
 if (!$DonorCache) {
-    $candidates = @("$env:USERPROFILE\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot")
-    if ($Worktree) { $candidates = @("$source\.godot") + $candidates }
-    $DonorCache = $candidates | Where-Object { Test-WarmCache $_ } | Select-Object -First 1
+    $projectRoot = "$repo\godot"
+    if ($Worktree) { $projectRoot = $source }
+    $checkout = Split-Path -Parent $projectRoot
+    $candidates = @(
+        $env:VS_DONOR_CACHE
+        "$checkout\..\build\godot\.godot"
+        "$checkout\build\godot\.godot"
+        "$projectRoot\.godot"
+        "$env:USERPROFILE\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot"
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-WarmCache $candidate)) {
+            $DonorCache = $candidate
+            break
+        }
+    }
 }
 if (!$DonorCache -or !(Test-WarmCache $DonorCache)) { throw 'Missing warm donor cache. Supply -DonorCache.' }
 $DonorCache = (Get-Item -LiteralPath $DonorCache -Force).FullName
 
 $temp = (Get-Item -LiteralPath $env:TEMP).FullName
-$scratch = Join-Path $temp ('vs_local_check_' + [guid]::NewGuid().ToString('N'))
-$project = "$scratch\godot"
+$scratch = $null
 $active = New-Object Collections.ArrayList
 $failed = 0
-[void](New-Item -ItemType Directory -Path $scratch)
 try {
+    if ($Head) { $pin = Resolve-ReviewPin }
+    $target = Join-Path $temp ('vs_local_check_' + [guid]::NewGuid().ToString('N'))
+    $scratch = (New-Item -ItemType Directory -Path $target).FullName
+    $project = "$scratch\godot"
     Write-Host "Scratch $scratch"
-    if ($Head) { Export-ReviewProject } else { Copy-CheckTree $source $project }
+    if ($Head) { Export-ReviewProject $pin } else { Copy-CheckTree $source $project }
     foreach ($check in $Checks) {
         if (!(Test-Path -LiteralPath (Join-Path $project $check.Substring(6)) -PathType Leaf)) {
             throw "Missing check $check"
@@ -154,13 +176,15 @@ try {
     foreach ($task in $active) {
         try { Stop-Check $task.Process } catch { Write-Warning $_ }
     }
-    $owned = Get-Item -LiteralPath $scratch -Force
-    if ($owned.Parent.FullName -ne $temp -or $owned.FullName -ne $scratch -or
-        ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe cleanup path $scratch" }
-    for ($attempt = 0; $attempt -lt 4 -and (Test-Path -LiteralPath $scratch); $attempt++) {
-        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $scratch) { Start-Sleep -Milliseconds 250 }
+    if ($scratch -and (Test-Path -LiteralPath $scratch)) {
+        $owned = Get-Item -LiteralPath $scratch -Force
+        if ($owned.Parent.FullName -ne $temp -or $owned.FullName -ne $scratch -or
+            ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe cleanup path $scratch" }
+        for ($attempt = 0; $attempt -lt 4 -and (Test-Path -LiteralPath $scratch); $attempt++) {
+            Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $scratch) { Start-Sleep -Milliseconds 250 }
+        }
+        if (Test-Path -LiteralPath $scratch) { throw "Cleanup failed for $scratch" }
+        Write-Host "Cleaned $scratch"
     }
-    if (Test-Path -LiteralPath $scratch) { throw "Cleanup failed for $scratch" }
-    Write-Host "Cleaned $scratch"
 }
