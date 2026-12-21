@@ -23,6 +23,7 @@ const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
+const CORE := preload("res://fx/layers/core.gd")
 const SV := preload("res://render/ship_view.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const KEYS := preload("res://ui/theme/key_bindings.gd")
@@ -644,6 +645,17 @@ func _late_drift() -> void:
 	DEATH.cold_cut_wall = keep_wall
 
 
+# The drift on the card core.death_body draws (the shader's velocity), or INF when it draws none.
+func _death_body_velocity(fx, ship, anchor: Node3D) -> Vector3:
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		mi.remove_meta("death_core_tier")
+	CORE.death_body(fx, ship, ship.to_world(ship.hull.c), Vector3.UP, fx.now, "small", false, null, 1.0, 0.27, ship.faction, false, anchor)
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if mi.has_meta("death_core_tier"):
+			return (mi.material_override as ShaderMaterial).get_shader_parameter("velocity")
+	return Vector3.INF
+
+
 # 10b. A frigate that snaps mid-move. Its shreds (BEATS.on_break, the shared plate pool) take the drift it broke with: the
 # held drift on a late cut, the full drift on time. What fires after the break inherits the same.
 func _snap_shreds(late: bool) -> void:
@@ -700,6 +712,12 @@ func _snap_shreds(late: bool) -> void:
 	_check((after.length() < 0.01 * v.length()) if late else after.is_equal_approx(v),
 		"%s: 0.28 s after the break a core still inherits the drift the hull broke with (%.2f L/s)" % [label, after.length() / L])
 	_check(card.is_equal_approx(after * 0.5), "%s: an unanchored seam card carries half of it" % label)
+	var body: Vector3 = _death_body_velocity(fx, ship, null)
+	_check((body.length() < 0.005 * v.length()) if late else body.is_equal_approx(v * 0.5),
+		"%s: an unanchored death body carries half of it (%.2f L/s)" % [label, body.length() / L])
+	var piece := Node3D.new()
+	world.add_child(piece)
+	_check(_death_body_velocity(fx, ship, piece) == Vector3.ZERO, "%s: a death body on a wreck piece rides the piece alone" % label)
 	world.queue_free()
 	await process_frame
 	DEATH.cold_cut_wall = keep_wall
