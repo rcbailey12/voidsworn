@@ -139,6 +139,7 @@ var VU := {}               # id -> unit in V
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
 var views := {}            # id -> ShipView
+var _wing_due := {}        # wing id -> the effect-clock time its first craft reaches its hex (_step_wing_arrivals)
 var wrecked := {}
 var wreck_bows := {}
 # Only the deaths of the action that set a mark take its look: any next action clears the marks (Artoo on PR 1666: a ram
@@ -1033,6 +1034,7 @@ func _begin(a) -> void:
 	for id in views:
 		(views[id] as Node).queue_free()
 	views.clear()
+	_wing_due.clear()
 	wrecked.clear()
 	wreck_bows.clear()
 	disp.clear()
@@ -2640,10 +2642,48 @@ func _sync(v: Dictionary) -> void:
 		if not bool(u["squadron"]):
 			continue
 		var wing: ShipView = views[u["id"]]
-		var carrier: Dictionary = VU.get(u.get("wing_parent", ""), {})
-		wing.guard_carrier = views.get(carrier.get("id")) if carrier.get("side") == u["side"] and not bool(carrier.get("dead", false)) else null
+		_link_guard(wing, u)
 		var wing_target: Dictionary = VU.get(u.get("wing_target", ""), {})
 		wing.guard_has_target = not wing_target.is_empty() and not bool(wing_target.get("dead", false))
+
+
+# A wing still on its way (_wing_due) has no carrier to circle yet: its craft are flying to its own hex.
+func _link_guard(wing: ShipView, u: Dictionary) -> void:
+	var carrier: Dictionary = VU.get(u.get("wing_parent", ""), {})
+	var circles: bool = not _wing_due.has(str(u["id"])) and carrier.get("side") == u["side"] and not bool(carrier.get("dead", false))
+	wing.guard_carrier = views.get(carrier.get("id")) if circles else null
+
+
+# ---------------------------------------------------------------- issue 4283: a launched wing arrives with its craft
+# The wing's own models stay hidden until the first craft from the bay reaches its hex. A hidden wing has no marker or
+# plate, and _unit_at skips it, so the player never clicks or shoots a hex that looks empty (issue 2499).
+
+func _launch_wing(carrier_id: String, wing_id: String, hex: Vector3) -> void:
+	gfx.launch(carrier_id, wing_id)
+	var carrier = gfx.ship(carrier_id) if gfx.has_method("ship") else null
+	var run: Dictionary = carrier.get_meta("launch_run", {}) if carrier is Object else {}
+	if run.is_empty():   # no bay to leave from, so no craft fly: the wing shows at once
+		sfx.play("launch", {"pos": hex})
+		return
+	_wing_due[wing_id] = float(run["arrive"])
+	(views[wing_id] as ShipView).visible = false
+	_at_fx(float(run["leave"]) - float(gfx.now), func() -> void: sfx.play("launch", {"pos": run["p"]}))
+
+
+func _step_wing_arrivals() -> void:
+	for id: String in _wing_due.keys():
+		if gfx == null or float(gfx.now) >= float(_wing_due[id]):
+			_show_wing(id)
+
+
+# Also called early, when the wing moves, fires or is hit before its craft have landed.
+func _show_wing(id: String) -> void:
+	if not _wing_due.erase(id) or not is_instance_valid(views.get(id)):
+		return
+	var wing: ShipView = views[id]
+	wing.visible = true
+	if VU.has(id):
+		_link_guard(wing, VU[id])
 
 
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
@@ -3412,6 +3452,9 @@ func _play_batch(bt: Dictionary) -> void:
 			_voice_event(e)
 			i += 1
 			continue
+		if e["t"] in ["fire", "hit", "death", "fled"]:
+			_show_wing(str(e.get("unit", "")))
+			_show_wing(str(e.get("target", "")))
 		if e["t"] == "activation" and str(e.get("side", "")) == "player" and _is_wing(e["unit"]) and not args.has("wings-apart"):
 			await _wings_together(evs, i, pre)
 			if _stale(gen):
@@ -3817,11 +3860,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var wu := {"id": e["unit"], "side": par.get("side", "enemy"), "fac": par.get("fac", "meridian"), "cls": "Squadron", "tpl": str(e.get("kind", "fighter")),
 					"q": int(e["q"]), "r": int(e["r"]), "facing": int(par.get("facing", 0)), "hp": 1, "maxHp": 1, "sh": [0, 0, 0, 0], "shMax": 0, "size": 0.2, "squadron": true, "flagship": false, "name": ""}
 				_make_view(wu)
+				var wing_hex: Vector3 = board.hex_world(int(e["q"]), int(e["r"]))
 				if gfx != null and gfx.has_method("launch") and e.get("parent") != null:
-					gfx.launch(str(e["parent"]), str(e["unit"]))
+					_launch_wing(str(e["parent"]), str(e["unit"]), wing_hex)
 				else:
 					_flash(board.hex_world(int(e["q"]), int(e["r"]), 2.0), 10.0, Color(1, 0.8, 0.5), 0.4)
-				sfx.play("launch", {"pos": board.hex_world(int(e["q"]), int(e["r"]))})
+					sfx.play("launch", {"pos": wing_hex})
 				_live_cpu_end(live_us, "wing.launch", e["unit"])
 			await wait(220.0)
 		"risen":
@@ -4167,7 +4211,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
 				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
-					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
+					"hits": [{"shield": float(_z0(e.get("soak"))), "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
 						"fatal": _fatal_hit_stamps.has(e.get("hit_stamp"))}]})   # issue 2436 (Artoo on PR 2461): a killing ram is the KILL tier
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
 				if rammed:
@@ -4437,6 +4481,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	var sv = views.get(id)
 	if sv == null or path.is_empty():
 		return
+	_show_wing(str(id))
 	var u: Dictionary = VU.get(id, {})
 	var s := 0.0
 	var size := float(u.get("size", 0.5))
@@ -4812,7 +4857,7 @@ func _cine_enter(pose: Dictionary, hold := false) -> void:
 
 func _cine_release(count_cooldown := true, restore_pose := true) -> void:
 	if _death_dof and cam != null:
-		cam.set_close_dof(false)
+		cam.set_close_dof(false, 0.0, true)   # issue 4283: the blur eases out as the camera flies back
 	cam_director.release_cut(game_t, count_cooldown)
 	if cine_saved.is_empty():
 		return
@@ -7870,7 +7915,7 @@ func _relay_line(q: int, r: int) -> String:
 
 func _unit_at(q: int, r: int) -> Dictionary:
 	for u in V.get("units", []):
-		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r:
+		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r and not _wing_due.has(str(u["id"])):
 			return u
 	for u in V.get("units", []):   # R497: a two-hex ship is picked, aimed at and shot from either of its hexes
 		if not u["dead"] and bool(u.get("two_hex", false)):
@@ -11254,6 +11299,7 @@ func _process(dt: float) -> void:
 		world.step(dt)
 		_live_cpu_end(live_us, "world.step")
 	_step_cut_overlays(dt)
+	_step_wing_arrivals()
 	if api == null:
 		return
 	if not quitting and _show_rules_halt() and not bot:
