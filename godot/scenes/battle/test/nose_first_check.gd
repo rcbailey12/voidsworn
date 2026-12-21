@@ -19,7 +19,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #     state ShipView hands the battle, which feeds fx ENGINE_COLD from it).
 # Prints, per class and route, the move time and the time to reach speed.
 #   godot --headless --path godot --script res://scenes/battle/test/nose_first_check.gd
-const MOVE_HEX := [560.0, 860.0]
+const MOVE_HEX := [680.0, 860.0]   # issue 4256: battle.gd MOVE_HEX (escort 560 to 680 ms a hex)
 const CLASSES := [["Frigate", 0.46, 6.5], ["Cruiser", 0.78, 14.5], ["Dreadnought", 1.18, 27.0]]
 const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
 # A route from facing 0 at hex (0, 0): "A" ahead, "S" slip to starboard (facing + 1), "P" slip to port (facing - 1),
@@ -46,6 +46,9 @@ func _init() -> void:
 	SV = load("res://render/ship_view.gd")
 	B = load("res://scenes/battle/battle.gd").new()
 	B.board = load("res://render/board.gd").new()
+	# Issue 4256: this check flies the battle's own pace; a copy that drifts from battle.gd would test an old one
+	if MOVE_HEX != B.MOVE_HEX:
+		fails.append("MOVE_HEX copy %s is not battle.gd's %s" % [str(MOVE_HEX), str(B.MOVE_HEX)])
 	for c in CLASSES:
 		var sk := (float(c[1]) - 0.5) / 0.45
 		sk = clampf(sk if sk <= 1.0 else 1.0 + (sk - 1.0) * 0.5, 0.0, 1.4)

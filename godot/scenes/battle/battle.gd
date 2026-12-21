@@ -90,11 +90,17 @@ const MOVE_PER := {"sunward": 1.25, "meridian": 0.75, "hullbreakers": 0.85, "cho
 # F2 move pace (R64, Nov 1: about twice as slow, one ship at a time): ms per hex for an escort and for a battleship or
 # bigger (in between by size; the faction factor above enters as its square root), the build-and-bleed allowance, the cap
 # on one move, the weight of a 60 degree turn in hexes (escort, battleship), strike craft against a hull their size
-const MOVE_HEX := [560.0, 860.0]
+# Issue 4256 (Playtest 7 notes 019 "squadrons fly way too fast" and 026 "movement just feels really fast in general
+# still for small ships"): an escort's hex time 560 to 680 ms (an Eclipse frigate about 534 to 648 ms a hex), easing
+# to nothing at battleship size, and strike craft 0.35 to 0.6 of it (a wing about 187 to 389 ms a hex, still the
+# quickest thing on the board, RULEBOOK 7.8). An escort's turn weight 0.6 to 0.5 keeps its turns as quick as before
+# (680 x 0.5 is about 560 x 0.6, "quick turns, short burns"), so only its travel is heavier. Tuning values chosen by
+# eye (7.7); rules results unchanged (7.4).
+const MOVE_HEX := [680.0, 860.0]
 const MOVE_LEAD := [250.0, 450.0]
 const MOVE_CAP := 7000.0
-const MOVE_ROT := [0.6, 1.1]
-const MOVE_SQUAD := 0.35
+const MOVE_ROT := [0.5, 1.1]
+const MOVE_SQUAD := 0.6
 const MOVE_SK_MAX := 1.4     # the size scale runs past battleship at half slope (dreadnought 1.25, bosses up to 1.4), by eye
 const MOVE_CRUISE := 0.8      # a hull cruises a hex in this share of its hex time; building and bleeding speed fill the rest
 # Issue 1581 (Nov 21 outside motion audit: frigates "snappy and weightless beside capitals"): an escort flies a little
@@ -5775,6 +5781,11 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 # with no core flash, the old 1.6 s at the battle's pace stays.
 const KILL_AFTER := 0.35      # seconds the cut-in stays on the wreck after the flash (and after the beat, when it plays)
 const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital or flagship wreck part and settle in frame
+# Issue 4256: how long the kill camera waits on a core that is late because its cut is not ready. Effect seconds past the
+# planned core, and a game-clock ceiling on the whole wait (the death's own cold-cut wall can run 5 s plus a 2 s grace).
+const KILL_CORE_LATE := 1.5
+const KILL_CORE_WAIT_MAX := 4.0
+var kill_core_capped := 0     # issue 4256: kill holds let go because a core ran late (checks read it)
 var move_aim := {}            # issue 1581: unit id -> its next volley's target, slot, weapon id and shots (Burn and fire)
 var shot_at := {}             # issue 1581: unit id -> effect-clock time of its last volley's first muzzle (captures read it)
 var reduce_motion := false    # settings key reduce_motion (ui_spec.md 7.6; the switch sits in Settings and this menu)
@@ -5886,10 +5897,18 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 		var dying_ship = gfx.ship(core_id)
 		var focus_has_core: bool = dying_ship != null and dying_ship.death_core_pending
 		if focus_has_core or _group_core_pending(group_ids):
-			# Wait on the FX clock, including any cut delay, then keep the same real-time tail.
-			kill_hold_until = INF
+			# Wait on the FX clock, including any cut delay, then keep the same real-time tail. Issue 4256 (Playtest 7
+			# note 008: the camera zoomed in on a Glasswright and paused a few seconds): the wait is capped. It lets go
+			# KILL_CORE_LATE effect seconds past the latest planned core, and never holds past KILL_CORE_WAIT_MAX.
+			kill_hold_until = game_t + KILL_CORE_WAIT_MAX
+			var late_at := _kill_core_late_at(core_id if focus_has_core else "", group_ids)
 			while is_inside_tree() and n == _kill_hold_n and (
 					(focus_has_core and gfx.ship(core_id) == dying_ship and dying_ship.death_core_pending) or _group_core_pending(group_ids)):
+				if game_t >= kill_hold_until or float(gfx.now) >= late_at:
+					# A cold or stale cut: the camera comes back now and the death plays on in the open
+					kill_core_capped += 1
+					_kill_let_go()
+					return
 				await get_tree().process_frame
 			if not is_inside_tree() or n != _kill_hold_n:
 				return
@@ -5904,6 +5923,29 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 	get_tree().create_timer(hold, false).timeout.connect(func() -> void:
 		if n == _kill_hold_n and not _stale(gen):
 			_kill_let_go())
+
+
+# Issue 4256: the effect-clock time past which the kill camera stops waiting on a late core: KILL_CORE_LATE after the
+# latest planned core among the focus ship and the group. INF when no death has a planned split (the game_t cap holds).
+func _kill_core_late_at(core_id: String, group_ids: Array[String]) -> float:
+	var latest := -INF
+	var ids: Array[String] = group_ids.duplicate()
+	if core_id != "" and core_id not in ids:
+		ids.append(core_id)
+	for id in ids:
+		var ship = gfx.ship(id)
+		if ship == null or not ship.death_core_pending:
+			continue
+		latest = maxf(latest, planned_core_at(ship))
+	return latest + KILL_CORE_LATE if is_finite(latest) else INF
+
+
+# The effect-clock time a dying ship's core was planned to go off: its split plus its timeline's core delay.
+static func planned_core_at(ship) -> float:
+	if ship == null or not ship.has_meta("death_split"):
+		return INF
+	var tl = ship.get_meta("death_timeline", null)
+	return float(ship.get_meta("death_split")) + (float(tl.core_delay) if tl != null else 0.0)
 
 
 func _group_core_pending(ids: Array[String]) -> bool:
@@ -6004,8 +6046,9 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 	var focus_id := str(focus.get("unit", ""))
 	var cined := _open_kill_cut(focus, group)
 	if cined:
-		# Let the skip key release the cut even before the focus hull's tell has started.
-		kill_hold_until = INF
+		# Let the skip key release the cut even before the focus hull's tell has started. Issue 4256: a finite mark (the
+		# stagger span and the core wait ceiling); _kill_hold sets the real one once every tell has started.
+		kill_hold_until = game_t + DEATH_STAGGER_SPAN_S + KILL_CORE_WAIT_MAX
 	var hold_n := _kill_hold_n
 	var ids: Array[String] = []
 	# Start the tells in event order, not at the same instant. Each retains its own core timing
@@ -6132,7 +6175,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		disp[id]["hp"] = 0.0
 	var L: float = sv.L
 	var p: Vector3 = sv.visual_position() + Vector3(0, 2, 0)
-	var big := L >= 14.0
+	var big := death_reads_big(gfx, str(id), VU.get(id, {}), L)
 	if gfx != null and gfx.has_method("death"):
 		if "kill_slowmo" in gfx:
 			gfx.kill_slowmo = slow and not reduce_motion
@@ -6207,6 +6250,17 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 		if not _stale(gen) and is_instance_valid(sv) and sv.dead and not wrecked.has(id):
 			_park_dead_view(sv))
 	return hold
+
+
+# Issue 4256 (roadmap 4255 item 1): whether a death gets the big hull's hold. It was the drawn length (L >= 14), so a
+# small-death frigate drawn long held the camera like a cruiser, and a short cruiser with the big staged death did not.
+# The effects' own class rule decides now (fx_ship.gd death_big: flagship, or a cruiser or capital band), with the same
+# class band from the size table when there is no effects ship.
+static func death_reads_big(fx, id: String, unit: Dictionary, length: float) -> bool:
+	var ship = fx.ship(id) if fx != null and fx.has_method("ship") else null
+	if ship != null:
+		return bool(ship.death_big)
+	return bool(unit.get("flagship", false)) or HT.fx_band(str(unit.get("cls", "")), length) in ["cruiser", "capital"]
 
 
 func _death_can_rise(id: String, unit: Dictionary, batch_view: Dictionary) -> bool:
@@ -8018,11 +8072,10 @@ func _on_key_event(e: InputEventKey) -> void:
 				board.toggle_tactical_grid()
 		return
 	if is_instance_valid(hud.get("ask_panel")):
-		# issue 529: a tree prompt is open; 1 to 3 answer it, nothing else acts until it is answered
+		# issue 529: a tree prompt is open; its number keys answer it, nothing else acts until it is answered
 		var a: Dictionary = V.get("ask") if V.get("ask") is Dictionary else {}
 		var opts: Array = a.get("opts", [])
-		var i := [KEY_1, KEY_2, KEY_3].find(k)
-		if i < 0: i = [KEY_KP_1, KEY_KP_2, KEY_KP_3].find(k)
+		var i := ask_option_index(e)
 		if i >= 0 and i < opts.size():
 			_on_action("ask", str(opts[i].get("id", "")))
 		return
@@ -8038,6 +8091,27 @@ func _on_key_event(e: InputEventKey) -> void:
 		var act := KeyBindings.match_pressed(e, KeyBindings.BATTLE_ORDER_ACTIONS)
 		if act != &"":
 			_on_battle_action(act)
+
+
+# Issue 4256 (Playtest 7 note 006, roadmap 4255 item 10): which prompt option a key picks, or -1. The sheet numbers every
+# option (ledger.gd), but only the raw 1 to 3 keys answered. Option N now takes the player's key for Weapon N (Key
+# Bindings, 1 to 6 by default), and the printed number 1 to 9 on the row or keypad picks it when no weapon key holds it.
+const ASK_DIGITS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
+const ASK_PAD := [KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9]
+static func ask_option_index(e: InputEventKey) -> int:
+	if e == null or not e.pressed or e.echo:
+		return -1
+	var act := KeyBindings.match_pressed(e, KeyBindings.WEAPON_ACTIONS)
+	if act != &"":
+		return KeyBindings.WEAPON_ACTIONS.find(act)
+	if e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
+		return -1
+	var k := int(e.keycode) if e.keycode != KEY_NONE else int(e.physical_keycode)
+	var bound := KeyBindings.action_for_key(k)
+	if bound in KeyBindings.WEAPON_ACTIONS:
+		return KeyBindings.WEAPON_ACTIONS.find(bound)   # a weapon key: its own option, never the printed digit's
+	var i := ASK_DIGITS.find(k)
+	return i if i >= 0 else ASK_PAD.find(k)
 
 
 # Esc, quick right-click and Cancel cleanly drop targeting modes or open plans (no invisible armed fire left behind).

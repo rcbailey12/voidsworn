@@ -13,6 +13,9 @@ const DEAD := preload("res://render/dead_wreck.gd")
 static var HULK_HOLE_MAX_LEN: float = HT.hulk_hole_max_len()   # issue 2471: the size table owns it (a capital at most)
 static var _wreck_mat: ShaderMaterial
 static var _faction_wreck_mats: Dictionary[String, ShaderMaterial] = {}
+# Issue 4256: hole hulk cuts made together for the board being built (hull code -> chunks); empty outside build()
+static var _hulk_cuts: Dictionary = {}
+static var hulk_batch_codes := 0   # how many distinct hulls the last build cut in one batch (checks read it)
 var visuals := {}   # hex key -> actual solid node, used by the coverage check
 
 
@@ -20,6 +23,7 @@ var visuals := {}   # hex key -> actual solid node, used by the coverage check
 static func clear_static() -> void:
 	_wreck_mat = null
 	_faction_wreck_mats.clear()
+	_hulk_cuts.clear()
 
 # Review-only station footprint, read from the real view. No live asset swap here:
 # issue 373 requires the build sheet, scene gate and Ryan's look first. The main
@@ -84,6 +88,7 @@ func build(view: Dictionary, hw: Callable) -> void:
 	var rock_mat := WR.material(rock_kind, {"haze_max": 0.0})
 	rock_mat.set_shader_parameter("lift", 1.2)
 	rock_mat.set_shader_parameter("amb", 0.65)
+	prefetch_hulk_cuts(view, hw, info, battle_factions(board))
 	for hole in view.get("map", {}).get("holes", []):
 		var kind := str(hole.get("kind", "asteroid"))
 		var cells: Array = hole.get("cells", [])
@@ -128,6 +133,7 @@ func build(view: Dictionary, hw: Callable) -> void:
 		if kind == "station" and not solid_at(get_parent(), p):
 			station_fallback(self, p)
 		visuals[key] = outline(self, p, Color(0.48, 0.30, 0.13), 0.25, kind != "station")
+	_hulk_cuts.clear()
 
 # issue 2459: the hole's core, the hexes every step from its deepest hex (the one furthest from open space, ties to
 # the one nearest the hole's middle, then the lowest key). Returns {"centre": [q, r], "depth": rings to open space,
@@ -235,18 +241,18 @@ const HULK_TILT := 0.30      # the most a piece has turned from the ship's own l
 # exported gen/wreck pieces. The cut is the same every time for a hull, so the cutter's cache serves every later hole
 # and battle; only the drift comes from `rng`.
 static func broken_hulk(code: String, rng: RandomNumberGenerator) -> Node3D:
-	var whole := A4P.hulk(code)
-	if whole == null:
-		return null
+	var chunks: Array = _hulk_cuts.get(code, [])
+	if not _hulk_cuts.has(code):
+		var source := hulk_source(code)
+		if source.is_empty():
+			return null
+		chunks = _cut_hulk(source)
 	var fac := A4P.hulk_faction(code)
 	var length := HULK_HOLE_MAX_LEN
-	var source := {"faction": fac, "surfs": _hull_surfaces(whole, length), "placeholder": false,
-		"seeds": PackedVector3Array(HULK_SEEDS), "warp": _tear_waves(code)}
-	whole.free()
 	var root := Node3D.new()
 	root.set_meta("hulk_faction", fac)
 	DEAD.tag(root)
-	for chunk: Dictionary in _cut_hulk(source):
+	for chunk: Dictionary in chunks:
 		var mesh := HD.build_mesh(chunk, DEAD.hulk_band(fac), 1.0)
 		if mesh.get_surface_count() == 0:
 			continue
@@ -266,6 +272,53 @@ static func broken_hulk(code: String, rng: RandomNumberGenerator) -> Node3D:
 		root.free()
 		return null
 	return root
+
+
+# The cutter's input for one hull code at hole size, or {} when the hull is not built.
+static func hulk_source(code: String) -> Dictionary:
+	var whole := A4P.hulk(code)
+	if whole == null:
+		return {}
+	var source := {"faction": A4P.hulk_faction(code), "surfs": _hull_surfaces(whole, HULK_HOLE_MAX_LEN), "placeholder": false,
+		"seeds": PackedVector3Array(HULK_SEEDS), "warp": _tear_waves(code)}
+	whole.free()
+	return source
+
+
+# Issue 4256 (Playtest 7 note 003, "preparing the battle took a loooong time to load"): a board with hulk holes of two
+# or more hulls cut them one after another, each a blocking pool task of a second or two on a cold cache. They are cut
+# together now, one batch over the cut lanes, before the holes are placed. The chunks are the same as each hull's own
+# cut (same source, same cutter and cache); only the wait is shared. One hull keeps its single pool task below.
+static func prefetch_hulk_cuts(view: Dictionary, hw: Callable, info: Dictionary, local: Array) -> void:
+	_hulk_cuts.clear()
+	hulk_batch_codes = 0
+	var codes: Array[String] = []
+	var sources: Array = []
+	for hole in view.get("map", {}).get("holes", []):
+		var cells: Array = hole.get("cells", [])
+		if str(hole.get("kind", "")) != "hulk" or cells.size() <= 1:
+			continue
+		var code := hole_hulk_code(cells, hw, info, local)
+		if code == "" or code in codes:
+			continue
+		var source := hulk_source(code)
+		if source.is_empty():
+			continue
+		codes.append(code)
+		sources.append(source)
+	if sources.size() < 2:
+		return
+	var outs: Array = []
+	for i in sources.size():
+		outs.append([])
+	load("res://fx/fx.gd")._watch_retired()   # the cut's owner arms the helper reaper first, as _cut_hulk does
+	var run := func(i: int) -> void: (outs[i] as Array).append_array(HD.cut_source(sources[i], null, true))
+	var task := WorkerThreadPool.add_task(func() -> void: HD.DEATH.run_load_batch(run, sources.size(), "hole hulk cut"),
+		true, "hole hulk cuts")
+	WorkerThreadPool.wait_for_task_completion(task)
+	for i in codes.size():
+		_hulk_cuts[codes[i]] = outs[i]
+	hulk_batch_codes = codes.size()
 
 
 # The cut itself. A dense hull's first cut takes a second or two on one thread, so it runs as a pool task: only there does

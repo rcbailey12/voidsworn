@@ -183,6 +183,7 @@ uniform vec3 cap_albedo = vec3(0.32);
 uniform vec3 cap_bone;
 uniform bool chorus_rupture = false;
 uniform bool cold_debris = false;
+uniform bool cap_shade = false; // issue 4256: Eclipse shade composite, not metal
 uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
@@ -287,6 +288,8 @@ void fragment() {
 		ROUGHNESS = mix(min(1.0, interior_roughness + 0.20), interior_roughness * 0.70, finish.y);
 		SPECULAR = (backing ? 0.10 : mix(0.18, 0.36, finish.y)) * AO;
 		METALLIC = backing ? 0.0 : (lip ? 0.56 : 0.32);
+		// Issue 4256: an Eclipse torn face is its shade composite: dull, almost no metal sheen
+		if (cap_shade) { METALLIC *= 0.15; ROUGHNESS = mix(ROUGHNESS, 0.84, 0.4); }
 		if (cap_kind == 1) {
 			if (!backing && !core) { ALBEDO = mix(ALBEDO, cap_albedo * (0.18 + 0.43 * AO), 0.24); }
 			ALBEDO *= section_prism(grain_p, depth, finish.y, interior_prism);
@@ -3076,6 +3079,8 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	RUPTURE.bind_interior(mat, profile)
 	if pc.get("faction", "") == "hullbreakers":
 		mat.set_shader_parameter("cold_soot", true)
+	# Issue 4256: Eclipse keeps the metal cap's torn geometry (and its cached cuts) but not its metal finish
+	mat.set_shader_parameter("cap_shade", shade_cap(pc))
 	if kind == CAP_GLASS:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("glasswrights", "glass", Vector3(0.32, 0.32, 0.32)))
 	elif kind == CAP_FLESH:
@@ -3098,6 +3103,12 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	if kind == CAP_METAL and edge["ember"] is Color:
 		mat.set_shader_parameter("heat_cool", edge["ember"])
 	return mat
+
+
+# Issue 4256 (Playtest 7 roadmap 4255, item 1): an Eclipse hull's torn faces took the metal cap's sheen (metallic 0.56 on
+# the lip). Its plating is a shade composite, so its cap material drops the metal finish and keeps its violet heat.
+static func shade_cap(pc: Dictionary) -> bool:
+	return str(pc.get("faction", "")) == "eclipse" and int(pc.get("cap_kind", CAP_METAL)) == CAP_METAL
 
 
 # Stage 7 shares a tileable flesh trim across the Chorus rooms. Use its three
@@ -5440,18 +5451,20 @@ static func _update_dying(fx, s) -> void:
 			return
 	if bool(s.get_meta("death_hulk", false)): return
 	var velocity: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	var rot := Basis.IDENTITY if s.death_big else Basis.from_euler(Vector3(age * 0.65, age * 0.38, age * 0.54))
+	# Issue 4256: the tell's pose runs on its own bounded clock, so a late cut holds the hull near its split pose.
+	var pose_age := death_pose_age(s, age)
+	var rot := Basis.IDENTITY if s.death_big else Basis.from_euler(Vector3(pose_age * 0.65, pose_age * 0.38, pose_age * 0.54))
 	var push := Vector3.ZERO
 	var pivot: Vector3 = s.hull.c
 	var capital_calm: bool = s.death_tier == "capital" and fx.reduce_motion
 	match -1 if capital_calm else int(s.get_meta("death_arch", -1)):
 		BEATS.ARCH_TORCH:
 			# issue 1586: the over-flaring drive shoves the hull forward into an arcing spiral
-			rot = Basis.from_euler(Vector3(age * 0.4, age * 2.4, age * 0.3))
-			push = rot * Vector3(1, 0, 0) * s.hull.L * 0.9 * age * age
+			rot = Basis.from_euler(Vector3(pose_age * 0.4, pose_age * 2.4, pose_age * 0.3))
+			push = rot * Vector3(1, 0, 0) * s.hull.L * torch_reach(pose_age)
 		BEATS.ARCH_ROLL:
 			# a hard roll about the long axis, then a dead tumble
-			rot = Basis.from_euler(Vector3(age * 3.4, age * 0.15, age * 0.12))
+			rot = Basis.from_euler(Vector3(pose_age * 3.4, pose_age * 0.15, pose_age * 0.12))
 	if s.death_tier == "capital" and not capital_calm:
 		var tl: DeathTimeline = s.get_meta("death_timeline", null)
 		if tl != null:
@@ -5469,7 +5482,7 @@ static func _update_dying(fx, s) -> void:
 			if since >= 0.0 and progress < 1.0:
 				var amp: float = s.hull.L * 0.006 * strain * exp(-since / 0.18) * (1.0 - smoothstep(0.82, 1.0, progress))
 				push += Vector3(sin(since * 19.0), sin(since * 24.0) * 0.5, sin(since * 21.0)) * amp
-	var motion := Transform3D(rot, s.root.global_basis.inverse() * velocity * age + pivot - rot * pivot + push)
+	var motion := Transform3D(rot, s.root.global_basis.inverse() * velocity * pose_age + pivot - rot * pivot + push)
 	s.set_meta("death_motion", motion)
 	if not s.death_big: _small_trail(fx, s, age, motion)
 	for pose in s.get_meta("death_poses", []):
@@ -5481,6 +5494,48 @@ static func _update_dying(fx, s) -> void:
 		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)
 		var tell := s.get_meta("death_tell_mesh", null) as MeshInstance3D if s.has_meta("death_tell_mesh") else null
 		if is_instance_valid(tell): tell.global_transform = _death_pose(s, motion)
+
+
+# Issue 4256 (Playtest 7 notes 017, 020 and 025): a dying hull's pose is authored for its planned split. A late cut (the
+# open-bay cut of Meridian's H8_23, or any cold cut) kept the pose running on the raw death age until the cold-cut wall:
+# the torch's push grew with age squared, the tumble and the inherited drift kept going, and a destroyer floated several
+# lengths before it broke. Past the planned split the pose clock eases to a stop within DEATH_POSE_HOLD seconds. Its rate
+# is continuous there, so nothing jerks, and the hull waits for its cut close to the pose it was meant to break in.
+const DEATH_POSE_HOLD := 0.18
+# The torch's forward shove saturates at this share of the hull's length, at any age (it was 0.9 L age squared).
+const TORCH_REACH_MAX := 0.7
+
+
+static func death_pose_age(s, age: float) -> float:
+	var span := float(s.get_meta("death_split", INF)) - float(s.get_meta("death_start", 0.0))
+	if not is_finite(span) or span < 0.0 or age <= span:
+		return age
+	return span + DEATH_POSE_HOLD * (1.0 - exp(-(age - span) / DEATH_POSE_HOLD))
+
+
+# How fast the pose clock runs at this death age: 1 before the planned split, then dying away.
+static func death_pose_rate(s, age: float) -> float:
+	var span := float(s.get_meta("death_split", INF)) - float(s.get_meta("death_start", 0.0))
+	if not is_finite(span) or span < 0.0 or age <= span:
+		return 1.0
+	return exp(-(age - span) / DEATH_POSE_HOLD)
+
+
+# The torch's shove in hull lengths: the authored 0.9 a squared near the start, bounded by TORCH_REACH_MAX.
+static func torch_reach(a: float) -> float:
+	return TORCH_REACH_MAX * tanh(0.9 * a * a / TORCH_REACH_MAX)
+
+
+# The shove's rate in hull lengths a second, on the pose clock.
+static func torch_reach_rate(a: float) -> float:
+	var th := tanh(0.9 * a * a / TORCH_REACH_MAX)
+	return 1.8 * a * (1.0 - th * th)
+
+
+# Issue 4256: whether a hull's split parts its pieces on the damped strained-death path (slow, settling, mostly turning
+# about the vertical). Every metal hull with the strained death on, and a small Chorus hull too.
+static func calm_split(fx, s, organic: bool) -> bool:
+	return fx.death_story and (not organic or not s.death_big)
 
 
 static func _legacy_organic_tell(fx, s) -> void:
@@ -7197,16 +7252,21 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	if int(s.get_meta("death_arch", -1)) == BEATS.ARCH_TORCH and s.has_meta("death_start"):
 		# issue 1586 (Neon on PR 1666): the torch's pieces keep the spiral's forward speed (the push's rate), capped
-		var ta: float = maxf(fx.now - float(s.get_meta("death_start")), 0.0)
+		# Issue 4256: on the bounded pose clock, so a late cut's pieces leave at the held pose's slowed rate
+		var raw_age: float = maxf(fx.now - float(s.get_meta("death_start")), 0.0)
+		var ta := death_pose_age(s, raw_age)
 		var rot_t := Basis.from_euler(Vector3(ta * 0.4, ta * 2.4, ta * 0.3))
-		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * 1.8 * ta)).limit_length(h.L * 1.2)
+		var reach_rate := torch_reach_rate(ta) * death_pose_rate(s, raw_age)
+		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * reach_rate)).limit_length(h.L * 1.2)
 	# issue 1077 (prototype): the strained hull's wreck stays grouped where it broke
 	var story: bool = fx.death_story and s.death_big and not organic
 	var opening_kick: bool = story and _sunward_tear(s) and not s.has_meta("death_spin") and cause != "tidal"
 	# Ryan, Nov 21 2026 (in game): frigates and destroyers still broke apart wildly and their pieces spun off very far.
 	# With the strained death on, a small metal hull's pieces part the same calm way as a big one's: slow, damped to rest
 	# about a fifth of a length apart, turning mostly about the vertical, no shoving from each other
-	var calm: bool = fx.death_story and not organic
+	# Issue 4256 (Playtest 7 note 017, "ship deaths are kinda weightless, they just spin off randomly", a Chorus battle):
+	# a small Chorus hull's halves part the same damped way. Only a big Chorus hull keeps its own rupture and leash.
+	var calm: bool = calm_split(fx, s, organic)
 	if organic:
 		pass
 	elif calm:
@@ -7401,7 +7461,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		vel.y = 0.0
 		# issue 484: the biggest piece of a big hull turns slowly, so it stays readable as the ship's main wreck
 		var ang: Vector3 = fx.rdir() * ((0.14 if is_main else 0.35) if s.death_big or calm else (1.1 if is_main else 1.6))
-		if (s.death_big or calm) and not organic:
+		# Issue 4256: a small Chorus hull's calm halves turn the same weighted way, never tumbling on a random axis
+		if (s.death_big and not organic) or calm:
 			# Issue 461 (Board, on 484's cruiser at 6.0 s: "the big bow piece reads dim"): the main pieces tumbled on a
 			# random axis and by 6 s showed the key light their dark bellies. They now turn mostly about the vertical, with
 			# a slight roll and pitch, so their plated tops stay lit while they drift and turn.
