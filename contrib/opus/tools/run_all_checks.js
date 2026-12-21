@@ -97,10 +97,26 @@ function classifyFindings(run, baseline) {
   return { result: 'PASS', detail: 'PASS: all ' + summary.total + ' gated findings tests pass' };
 }
 
+const ENGINE_ERROR = /^(?:\x1b\[[0-9;]*m)*\s*(?:(?:ERROR:\s*)?(?:SCRIPT ERROR|Parse Error)\b|res:\/\/[^\r\n]*\bParse Error\b)/;
+
+function engineErrorLine(output) {
+  return String(output || '').split(/\r?\n/).map(l => l.trim()).find(l => ENGINE_ERROR.test(l)) || '';
+}
+
 function classifyPack(run, baseline) {
   const out = String(run.output || '');
-  const m = /SUMMARY:\s*(\d+)\s+FAIL,\s*(\d+)\s+CHECK/.exec(out);
-  if (!m) return { result: 'FAIL', detail: 'FAIL: missing check pack summary' };
+  const summaries = [...out.matchAll(/SUMMARY:\s*(\d+)\s+FAIL,\s*(\d+)\s+CHECK/g)];
+  if (!summaries.length) return { result: 'FAIL', detail: 'FAIL: missing check pack summary' };
+  const errLine = engineErrorLine(out);
+  if (errLine) return { result: 'FAIL', detail: 'FAIL: ' + errLine };
+  if (summaries.length > 1) {
+    const worstFail = summaries.find(m => +m[1] > 0);
+    const detail = worstFail
+      ? 'FAIL: multiple check pack summaries (' + summaries.length + ', reported ' + worstFail[1] + ' FAIL, ' + worstFail[2] + ' CHECK)'
+      : 'FAIL: multiple check pack summaries (' + summaries.length + ')';
+    return { result: 'FAIL', detail };
+  }
+  const m = summaries[0];
   const fails = +m[1], checks = +m[2];
   const failLines = (out.match(/^FAIL\b/gm) || []).length;
   const ceiling = Number.isFinite(baseline.checksCeiling) ? baseline.checksCeiling : 0;
@@ -114,8 +130,15 @@ function classifyPack(run, baseline) {
 }
 
 function classifyNaming(run, baseline) {
-  const m = /naming_lint_game: (\d+) hard, (\d+) word/.exec(String(run.output || ''));
-  if (!m) return { result: 'FAIL', detail: 'FAIL: missing naming summary' };
+  const out = String(run.output || '');
+  const summaries = [...out.matchAll(/naming_lint_game: (\d+) hard, (\d+) word/g)];
+  if (!summaries.length) return { result: 'FAIL', detail: 'FAIL: missing naming summary' };
+  const errLine = engineErrorLine(out);
+  if (errLine) return { result: 'FAIL', detail: 'FAIL: ' + errLine };
+  if (summaries.length > 1) {
+    return { result: 'FAIL', detail: 'FAIL: multiple naming summaries (' + summaries.length + ')' };
+  }
+  const m = summaries[0];
   const hard = +m[1], word = +m[2];
   const ceiling = Number.isFinite(baseline.namingHardHits) ? baseline.namingHardHits : 0;
   if (![0, 1].includes(run.code) || hard > ceiling) {
@@ -124,16 +147,21 @@ function classifyNaming(run, baseline) {
   return { result: 'PASS', detail: 'PASS: naming lint within the baseline' };
 }
 
-function classifyGeneric(run) {
+function classifyGeneric(run, { allowEmpty = false } = {}) {
   const out = String(run.output || '');
-  const failLine = out.split(/\r?\n/).map(l => l.trim()).find(l => /^FAIL\b/.test(l)) || '';
+  const lines = out.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const failLine = lines.find(l => /^FAIL\b/.test(l)) || '';
+  const errLine = engineErrorLine(out);
   const v = verdictLine(out);
-  if (run.code !== 0 || failLine) {
-    return { result: 'FAIL', detail: failLine || (v && /^FAIL\b/.test(v) ? v : 'FAIL: exit ' + run.code) };
+  if (run.code !== 0 || failLine || errLine) {
+    return { result: 'FAIL', detail: failLine || (errLine ? 'FAIL: ' + errLine : (v && /^FAIL\b/.test(v) ? v : 'FAIL: exit ' + run.code)) };
+  }
+  if (!lines.length && !allowEmpty) {
+    return { result: 'FAIL', detail: 'FAIL: exit 0 with empty output' };
   }
   const skip = skipLines(out)[0];
   if (skip) return { result: 'SKIP', detail: skip };
-  return { result: 'PASS', detail: v && /^PASS\b/.test(v) ? v : 'PASS: exit 0' };
+  return { result: 'PASS', detail: v && /^PASS\b/.test(v) ? v : (lines.length ? 'PASS: exit 0' : 'PASS: exit 0 (silent)') };
 }
 
 const skipLines = out => out.split(/\r?\n/).map(line => line.trim()).filter(line => /^SKIP\b/.test(line));
@@ -224,7 +252,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   // suite, then timed out at 600 s on c9248d20 and a5de1247 although it takes about 130 s on a quiet Linux box).
   // Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
-    'janitor_r455_tests.js': 600,
+    'janitor_r455_tests.js': 900,
     'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 900,
@@ -472,7 +500,7 @@ async function execute(c, baseline) {
     else if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
     else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
-    else verdict = classifyGeneric(run);
+    else verdict = classifyGeneric(run, { allowEmpty: Boolean(c.allowEmpty) });
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
     // GitHub's Ubuntu runner includes pwsh. Require the live suite's final verdict in CI.
     if (c.name === 'opus_job_head_tests' && process.env.CI && verdict.result === 'PASS' && !/^PASS ps1 fixtures:/m.test(run.output)) {

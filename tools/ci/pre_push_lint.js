@@ -178,11 +178,11 @@ const opts = { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windows
 const git = (args, extra = {}) => execFileSync('git', args, { ...opts, stdio: ['pipe','pipe','pipe'], ...extra });
 const nul = s => s.split('\0').filter(Boolean);
 
-function checkCommits(log, report) {
+function checkCommits(log, report, { requireRefs = true } = {}) {
   const fields = log.split('\0');
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const sha = fields[i], message = fields[i + 1];
-    if (!/\bRefs #\d+\b/.test(message)) report('COMMIT', 0, sha + ' needs Refs #N');
+    if (requireRefs && !/\bRefs #\d+\b/.test(message)) report('COMMIT', 0, sha + ' needs Refs #N');
     // Apply the standing-issue matcher to every issue, including qualified references.
     const repos = new Set(['rcbailey12/voidsworn']);
     for (const m of message.matchAll(/([\w.-]+\/[\w.-]+)(?=#\d|\/issues\/\d)/g)) repos.add(m[1]);
@@ -305,7 +305,10 @@ function run(options, tmp, report, pending) {
     if (mode.startsWith('100') && !big.isExempt(target)) blobs.set(target, oid);
   }
   pending.push(checkCli('EM-DASH', path.join(tools, 'check_em_dashes.js'), [base + '..' + tree]));
-  checkCommits(git(['log', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report);
+  // Refs #4225: GitHub "Update branch" merge commits do not carry Refs #N, so skip merges for
+  // the Refs #N check while still checking every commit (including merges) for closing words.
+  checkCommits(git(['log', '--no-merges', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report, { requireRefs: true });
+  checkCommits(git(['log', '--merges', '-z', '--format=%h%x00%B', ref + '..HEAD', '--']), report, { requireRefs: false });
   const paths = [...changed.keys()];
   if (notes.savedResultsChanged(paths) && !notes.hasRulesChange(process.env.PR_BODY || ''))
     report('SAVED-RESULTS', 0, 'Add a nonempty Rules change: line to the PR body', 'warning');
