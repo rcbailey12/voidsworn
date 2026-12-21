@@ -910,8 +910,8 @@ R540: Each metal faction keeps its own surface language and none uses another fa
 Fine detail follows those surfaces. Sunward uses seated weld beads, edge and rib rivets, and repair laps. Meridian cuts secondary seams, flush fastener seats, vents and stamped access markings into its module fields. Eclipse keeps its fittings and smooth coat, with finer tool cuts, recessed service covers and sensor seats in the bands. Baked tooling shares a shaped profile across normal, AO and roughness.
 Fit each course to its own face and split the space between frames evenly. Check for untiled strips and sliver plates separately from cut seams and fitting clearances. On the Vigil, lower and stern courses carry Hammer-style welds, stepped laps and recessed service fittings. The installed Hammer's finish is the control, not a shared paint change.
 
-1. **Maps by size band, as minimums (R555).** Stage 7 exports at least 4096 for flagships and battleships (length 21 and up), at least 2048 for cruisers,
-   carriers, destroyers and frigates (6.5 to 16.5; 4096 allowed), at least 1024 for strike craft (1.6); the trim sheet pilot on V16_37 and I15_11 may differ (R554). The export reads the band from
+1. **Maps by size band, as minimums for warships and a 1024 cap for Squadron strike craft (R555, R592).** Stage 7 exports at least 4096 for flagships and battleships (length 21 and up), at least 2048 for cruisers,
+   carriers, destroyers and frigates (6.5 to 16.5; 4096 allowed), and caps `Squadron` strike craft (1.6) at 1024 px by default with resize-down enabled, including separate engine-glow maps without upscaling smaller glows (R592, #4286, Refs #4255; explicit `maps=N` still overrides); the trim sheet pilot on V16_37 and I15_11 may differ (R554). The export reads the band from
    `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
    export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
    manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception

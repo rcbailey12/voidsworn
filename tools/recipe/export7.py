@@ -84,10 +84,13 @@ import export_map_policy
 try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, from the Godot HULLS table
 except ValueError as e: die(str(e))
 CLS = gamedata.ship_attr(GAME, 'cls', default='Cruiser')
+_scene_len = sc.get('r209_length_world')
+_map_length = _scene_len if _scene_len else ship.get('length_world')
 try:
-    MAPS, RESIZE_DOWN, MAPS_WHY = export_map_policy.resolve_map_policy(CLS, ship.get('length_world'), kw)
+    MAP_POLICY = export_map_policy.resolve_map_policy(CLS, _map_length, kw)
 except ValueError as e:
     die(str(e))
+MAPS, RESIZE_DOWN, MAPS_WHY = MAP_POLICY
 print('[export7] maps %d (%s)' % (MAPS, MAPS_WHY), flush=True)
 FAC = gamedata.ship_attr(GAME, 'fac', default=ship.get('faction'))
 WING = CLS == 'Squadron'
@@ -576,11 +579,12 @@ def occlusion_group():
         ng.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
     return ng
 
-def resize_atlas(image, role):
-    image.scale(MAPS, MAPS)
+def resize_atlas(image, role, target=None):
+    tw, th = target if target is not None else (MAPS, MAPS)
+    image.scale(tw, th)
     # Scaling a packed Blender image does not mark it dirty. Set the pixels so
     # the glTF exporter encodes the resized buffer from memory.
-    pixels = np.empty(MAPS * MAPS * 4, dtype=np.float32)
+    pixels = np.empty(tw * th * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
     if role == 'normal':
         vectors = pixels.reshape(-1, 4)[:, :3]
@@ -615,12 +619,19 @@ else:
         if nm is not None: role['normal'] = nm.inputs['Color'].links[0].from_node.image
         em = bs.inputs['Emission Color'].links      # issue 1183: a stack's hull emission atlas goes to the same map size
         if em and em[0].from_node.type == 'TEX_IMAGE': role['emission'] = em[0].from_node.image
+        export_map_policy.apply_map_cap(role.items(), MAP_POLICY, resize_atlas)
         for r, im in role.items():
-            if RESIZE_DOWN and max(im.size) > MAPS:
-                resize_atlas(im, r)
             MAP_SIZES[f'{pre}_{r}'] = int(max(im.size))     # Artoo on PR 1724: what is written, never only the target
-    glow = next((s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')), None)
-    if glow: glow.name = CODE + '_glow'
+    glow_mats = [s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')]
+    if glow_mats:
+        # R592: cap separate engine-glow emission maps alongside hull/parts atlases, while keeping
+        # smaller glows untouched and outside MAP_SIZES (the hull/parts minimum floor check).
+        export_map_policy.apply_map_cap(
+            (('emission', export_map_policy.material_emission_image(gm)) for gm in glow_mats),
+            MAP_POLICY,
+            resize_atlas,
+        )
+        glow_mats[0].name = CODE + '_glow'
 
 # ---------------------------------------------------------------------------------------------------------------- hard points
 def empty(name, p, fwd, up, extras):
