@@ -635,7 +635,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 
 # The six gantries supply their own faction light. Keep one cool, dim sky
 # behind them, independent of the enemy and biome. The sun still follows campaign progress.
-const BAY_SKY_ENERGY := 0.32
+const BAY_SKY_GAIN := 0.32
 
 
 func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float) -> void:
@@ -645,9 +645,17 @@ func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
-	env.background_energy_multiplier = BAY_SKY_ENERGY
+	_dim_visible_sky(env, BAY_SKY_GAIN)
 	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
 		"viewport_height": viewport_height, "force_on_deadstar": true})
+
+
+# Issue 4282: dim the sky on screen only. Environment.background_energy_multiplier would dim the hulls' reflections twice
+# (Godot applies it to the cubemap, then again where a surface reads it: 0.32 left the bay's metal 10% of its sheen).
+func _dim_visible_sky(env: Environment, gain: float) -> void:
+	env.background_energy_multiplier = 1.0
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("visible_gain", gain)
 
 
 ## Issue 3114: the 3D campaign sector map uses the live SKY-C battle sky (shared sector RGBA16F/RGBA8 bake
@@ -732,7 +740,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 		if raw_sun_dir is Vector3 and (raw_sun_dir as Vector3).length_squared() > 1e-6:
 			_sky_mat.set_shader_parameter("map_sun_dir", (raw_sun_dir as Vector3).normalized())
 	if env != null and opts.has("backdrop_k"):
-		env.background_energy_multiplier = float(opts["backdrop_k"])
+		_dim_visible_sky(env, float(opts["backdrop_k"]))
 	if bool(opts.get("prime_planet", true)):
 		surface_material(LOOK.sky_sun_direction())
 	return lm
@@ -932,7 +940,7 @@ func _sync_sky_viewport_scale(override_height := 0.0) -> void:
 
 
 const SKY_BASE_PARAMS := [
-	"neb_tex", "has_neb", "neb_gain", "space_gain", "lobe_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
+	"neb_tex", "has_neb", "neb_gain", "space_gain", "visible_gain", "lobe_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
 	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir",

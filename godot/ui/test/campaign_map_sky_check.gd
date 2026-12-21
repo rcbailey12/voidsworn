@@ -4,7 +4,7 @@ extends SceneTree
 # fallback on gl_compatibility and VS_SKY_HDR_BAKE=0, R517 P1 spiral galaxy framed inside
 # the map camera cone, ST-B pinpoint stars scaled to the 36-degree map lens, SKY-C stage
 # 1/2/3 matching sector, and zero duplicate sky bakes between map and battle in the same
-# sector), keeps BACKDROP_K = 0.5 dimming, _tier_lights layers, _debris animation, and
+# sector), dims the visible sky by BACKDROP_K with full reflections (issue 4282), keeps _tier_lights, _debris and
 # shares world.gd's lensed Hollow Sun core/disc/haze/lens shaders at map scale (SUN_R).
 # Run: godot --headless --path godot --script res://ui/test/campaign_map_sky_check.gd
 
@@ -18,6 +18,7 @@ const World := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
 const PL := preload("res://world/world_planet.gd")
 const WS := preload("res://world/world_shaders.gd")
+const WR := preload("res://world/world_rocks.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
@@ -280,8 +281,8 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		var sw = chart.sector_world
 		var smat: ShaderMaterial = chart.env.sky.sky_material as ShaderMaterial if chart.env.sky != null else null
 		_check(chart.env.background_mode == Environment.BG_SKY
-			and is_equal_approx(chart.env.background_energy_multiplier, Map3D.BACKDROP_K),
-			"sector %d keeps BG_SKY and BACKDROP_K = 0.5 dimming (%.3f)" % [sector, chart.env.background_energy_multiplier])
+			and _dims_visible_sky(chart.env, Map3D.BACKDROP_K),
+			"sector %d keeps BG_SKY, dims the visible sky to BACKDROP_K and keeps reflections whole (energy %.3f)" % [sector, chart.env.background_energy_multiplier])
 		_check(sw.has_player_sky() and smat != null and smat == sw._sky_mat
 			and smat.shader == SKEEP.of(SKY.SKY_PREVIEW),
 			"sector %d binds shared SKY-C battle sky shader via world.gd" % sector)
@@ -763,8 +764,10 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and bat_w.sky_bake_format == Image.FORMAT_RGBA8
 		and map_w.sky_bake_key == bat_w.sky_bake_key
 		and svc.sky_raster_calls == compat_bakes_before
-		and is_equal_approx(env_c.background_energy_multiplier, Map3D.BACKDROP_K),
+		and _dims_visible_sky(env_c, Map3D.BACKDROP_K),
 		"gl_compatibility falls back to RGBA8 and shares cache key between map and battle with 0 duplicate bakes")
+	_check(bat_w._sky_mat != null and bat_w._sky_mat.get_shader_parameter("visible_gain") == null,
+		"a battle never sets visible_gain, so its sky keeps the shader's 1.0")
 	map_w.queue_free()
 	bat_w.queue_free()
 	await process_frame
@@ -958,6 +961,42 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 		and PL.SPHERE.contains("cloud_diff"),
 		"battle map planet shaders (BAKE_BODY, BOARD_SURFACE, SPHERE) replace quantized dot static with integrated scatter and cloud occlusion")
 
+	_check_graphics_guards_4282()
+
+
+# Issue 4282: the dim touches only the picture. background_energy_multiplier would take the reflections down twice over.
+func _dims_visible_sky(env: Environment, gain: float) -> bool:
+	var mat := env.sky.sky_material as ShaderMaterial if env.sky != null else null
+	var set_gain: Variant = mat.get_shader_parameter("visible_gain") if mat != null else null
+	return set_gain != null and is_equal_approx(float(set_gain), gain) and is_equal_approx(env.background_energy_multiplier, 1.0)
+
+
+# A shader that does not compile lists no uniforms here, and its error also fails the logged error check at the end.
+func _check_graphics_guards_4282() -> void:
+	var skies := {"SKY": SKY.SKY, "SKY_PREVIEW": SKY.SKY_PREVIEW}
+	for sky_name: String in skies:
+		var code: String = skies[sky_name]
+		_check(_uniform_names(code).has("visible_gain") and code.contains("uniform float visible_gain = 1.0;")
+			and code.count("COLOR = ") == 1 and code.contains("COLOR = col * (AT_CUBEMAP_PASS ? 1.0 : visible_gain);"),
+			"%s compiles and applies visible_gain to the picture, never the reflection cubemap" % sky_name)
+	var guard := "return dot(v, v) > 1e-20 ? normalize(v) : n;"
+	var bumps := {"world rock": WR.ROCK_SHADER, "backdrop rock": WS.ROCK, "map hull": MapShaders.HULL,
+		"map radiator": MapShaders.RADIATOR, "map rock": MapShaders.ROCK_HI}
+	for bump_name: String in bumps:
+		var code: String = bumps[bump_name]
+		_check(not _uniform_names(code).is_empty() and code.count("vec3 bump_normal(") == 1 and code.contains(guard),
+			"%s shader compiles and an edge-on face keeps its normal instead of a NaN" % bump_name)
+	for lens_code: String in [WS.LENS, HS.shared_lens_shader(WS.LENS)]:
+		_check(_uniform_names(lens_code).has("disc_basis") and not lens_code.contains("normalize(cross(")
+			and lens_code.contains("A = length(A) > 1e-4 ? normalize(A) : normalize(disc_basis[0]);"),
+			"the dead star lens compiles and keeps a real axis when seen straight down the disc's axis")
+
+
+func _uniform_names(code: String) -> Array:
+	var sh := Shader.new()
+	sh.code = code
+	return sh.get_shader_uniform_list().map(func(u: Dictionary) -> String: return str(u["name"]))
+
 
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
@@ -985,8 +1024,8 @@ func _run() -> void:
 		bay.build_bay_sky(env, {"sector": 3, "map": {"fac": fac, "biome": {"rock": "iron"}}}, Vector3.UP, 1080)
 		if bay_setting.is_empty():
 			bay_setting = bay.setting.duplicate(true)
-		_check(bay.setting == bay_setting and env.background_energy_multiplier < 0.5
-			and int(bay._sky_mat.get_shader_parameter("hs_stage")) == 3, "dim bay sky independent of %s sector" % fac)
+		_check(bay.setting == bay_setting and World.BAY_SKY_GAIN < 0.5 and _dims_visible_sky(env, World.BAY_SKY_GAIN)
+			and int(bay._sky_mat.get_shader_parameter("hs_stage")) == 3, "dim bay sky with full reflections, independent of %s sector" % fac)
 		bay.free()
 	await _check_live_sectors(svc)
 	await _check_modes_and_compatibility(svc)
