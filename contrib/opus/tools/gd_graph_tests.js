@@ -283,6 +283,24 @@ try {
       '\tvar FOO = preload("res://core/shadow_b.gd")',
       '\treturn FOO.ping()',
       '',
+      'func nested_if_block(flag: bool) -> int:',
+      '\tvar acc := 0',
+      '\tif flag:',
+      '\t\tvar FOO = preload("res://core/shadow_b.gd")',
+      '# column-0 comment inside if branch must not end the if-local binding',
+      '\t\tacc += FOO.ping()',
+      '\telse:',
+      '\t\tacc += FOO.ping()',
+      '\tacc += FOO.ping()',
+      '\treturn acc',
+      '',
+      'func inline_if_block(flag: bool) -> int:',
+      '\tvar acc := 0',
+      '\tif flag: var FOO = preload("res://core/shadow_b.gd"); acc += FOO.ping()',
+      '\telse: acc += FOO.ping()',
+      '\tacc += FOO.ping()',
+      '\treturn acc',
+      '',
     ].join('\n'),
 
     // Regression fixture for column-0 comments inside functions and inner classes
@@ -483,14 +501,18 @@ try {
 
   // --- 2f. CLI validation, fail-closed root, lexical alias scoping, col-0 comments, read-only invariant ---
   {
-    // Lexical alias scoping: shadowed local aliases FOO / BAR across functions and top-level fallback
+    // Lexical alias scoping: shadowed local aliases FOO / BAR across functions, nested if/else blocks, and top-level fallback
     const cPingA = runCallers('ping', { root: tmpRoot, file: 'godot/core/shadow_a.gd' });
     const aHits = cPingA.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`);
     assert.deepEqual(aHits, [
       'godot/core/shadow_local_only.gd:4:FOO:godot/core/shadow_a.gd',
       'godot/core/shadow_local_only.gd:10:BAR:godot/core/shadow_a.gd',
       'godot/core/shadow_with_top.gd:5:FOO:godot/core/shadow_a.gd',
-    ], 'shadow_a.gd callers must include ONLY calls whose active lexical alias resolves to shadow_a.gd');
+      'godot/core/shadow_with_top.gd:18:FOO:godot/core/shadow_a.gd',
+      'godot/core/shadow_with_top.gd:19:FOO:godot/core/shadow_a.gd',
+      'godot/core/shadow_with_top.gd:25:FOO:godot/core/shadow_a.gd',
+      'godot/core/shadow_with_top.gd:26:FOO:godot/core/shadow_a.gd',
+    ], 'shadow_a.gd callers must include ONLY calls whose active lexical alias resolves to shadow_a.gd (including else and post-if calls)');
 
     const cPingB = runCallers('ping', { root: tmpRoot, file: 'godot/core/shadow_b.gd' });
     const bHits = cPingB.prod.map(c => `${c.file}:${c.line}:${c.viaAlias}:${c.resolvedFile}`);
@@ -498,7 +520,9 @@ try {
       'godot/core/shadow_local_only.gd:8:FOO:godot/core/shadow_b.gd',
       'godot/core/shadow_local_only.gd:11:BAR:godot/core/shadow_b.gd',
       'godot/core/shadow_with_top.gd:9:FOO:godot/core/shadow_b.gd',
-    ], 'shadow_b.gd callers must include ONLY calls whose active lexical alias resolves to shadow_b.gd');
+      'godot/core/shadow_with_top.gd:16:FOO:godot/core/shadow_b.gd',
+      'godot/core/shadow_with_top.gd:24:FOO:godot/core/shadow_b.gd',
+    ], 'shadow_b.gd callers must include ONLY calls inside the shadowing local/if blocks');
 
     // Column-0 comments inside functions and inner classes (findBlockEnd & findDefsInSource)
     const outCol0 = runOutline('godot/core/col0_comments.gd', { root: tmpRoot });

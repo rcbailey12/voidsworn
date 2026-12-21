@@ -774,12 +774,50 @@ function resolveAliasAtLine(aliasBindings, name, line) {
   return best ? best.target : null;
 }
 
+function findIndentBlockEnd(rawLines, maskedLines, lineInString, startIdx, blockIndent, maxEndLine) {
+  const limit = Math.min(rawLines.length, maxEndLine);
+  let j = startIdx;
+  let depth = parenDelta(maskedLines[j]);
+  let continued = maskedLines[j].trimEnd().endsWith('\\');
+
+  while (j + 1 < limit && (depth > 0 || continued || lineInString[j + 1] === 1)) {
+    j++;
+    depth = Math.max(0, depth + parenDelta(maskedLines[j]));
+    continued = maskedLines[j].trimEnd().endsWith('\\');
+  }
+
+  let lastIdx = j;
+  let bodyDepth = 0;
+  let bodyContinued = false;
+
+  for (let k = j + 1; k < limit; k++) {
+    const inCont = bodyDepth > 0 || bodyContinued || lineInString[k] === 1;
+    if (inCont) {
+      if (rawLines[k].trim() !== '' || lineInString[k] === 1) lastIdx = k;
+      bodyDepth = Math.max(0, bodyDepth + parenDelta(maskedLines[k]));
+      bodyContinued = maskedLines[k].trimEnd().endsWith('\\');
+      continue;
+    }
+    if (maskedLines[k].trim() === '') continue;
+    const ind = lineIndent(rawLines[k]);
+    if (ind >= blockIndent) {
+      lastIdx = k;
+      bodyDepth = Math.max(0, bodyDepth + parenDelta(maskedLines[k]));
+      bodyContinued = maskedLines[k].trimEnd().endsWith('\\');
+    } else {
+      break;
+    }
+  }
+  return lastIdx + 1; // 1-indexed
+}
+
 function extractFileImportsAndAliases(repoPath, views) {
   const scriptRel = repoPath.startsWith('godot/') ? repoPath.slice('godot/'.length) : repoPath;
   const code = views.code;
   const masked = views.masked;
   const lineStarts = views.lineStarts;
   const rawLines = views.src.split('\n');
+  const maskedLines = masked.split('\n');
   const scopes = collectLexicalScopes(views);
 
   const aliasBindings = new Map(); // ident -> Array<{ target, line, scopeStart, scopeEnd, scopeIndent, scopeKind }>
@@ -791,6 +829,21 @@ function extractFileImportsAndAliases(repoPath, views) {
   const addAlias = (name, target, line, bindIndent, beforeOnLine) => {
     if (!name || !target) return;
     const scope = enclosingScopeForBinding(scopes, line, bindIndent, beforeOnLine);
+    let scopeStart = scope.start;
+    let scopeEnd = scope.end;
+    let scopeIndent = scope.indent;
+    if (scope.kind === 'func') {
+      scopeStart = line;
+      if (beforeOnLine.includes(':')) {
+        // Inline suite after `:` (e.g. `func f(): var FOO = ...` or `if flag: var FOO = ...`)
+        scopeEnd = line;
+        scopeIndent = bindIndent + 1;
+      } else if (bindIndent > scope.indent) {
+        // Bound local var/const to its indentation block (handles if/elif/else/for/while/match)
+        scopeEnd = findIndentBlockEnd(rawLines, maskedLines, views.lineInString, line - 1, bindIndent, scope.end);
+        scopeIndent = bindIndent;
+      }
+    }
     let list = aliasBindings.get(name);
     if (!list) {
       list = [];
@@ -799,9 +852,9 @@ function extractFileImportsAndAliases(repoPath, views) {
     list.push({
       target,
       line,
-      scopeStart: scope.start,
-      scopeEnd: scope.end,
-      scopeIndent: scope.indent,
+      scopeStart,
+      scopeEnd,
+      scopeIndent,
       scopeKind: scope.kind,
     });
   };
