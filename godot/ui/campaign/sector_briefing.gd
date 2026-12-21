@@ -25,7 +25,8 @@ static func build(ui, v: VBoxContainer, md: Dictionary, screen: String) -> HBoxC
 	var F = C.FACTIONS[d["fac"]]
 	var intro: bool = md["kind"] == "intro"
 	var is_ch_run: bool = str(R.get("fac", "")) == "chorus"
-	var region := str(d.get("region", R["map"].get("region", "")))
+	var map_region = R["map"].get("region", "")   # the fallback, read first as before (GDScript evaluates it eagerly)
+	var region := str(d.get("region", map_region))
 	var region_name := str(C.REGIONS.get(region, {}).get("n", ""))
 	var sec_hdr: VBoxContainer = ui.vbox(4); sec_hdr.set_meta("keep", true); sec_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sec_kicker: String = ("SECTOR " + str(C.roman(R["sector"])) + (" · SECTOR BRIEFING" if intro else " · JUMP COMPLETE")) if region_name != "" else ("SECTOR BRIEFING" if intro else "JUMP COMPLETE")
