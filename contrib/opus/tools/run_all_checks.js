@@ -337,10 +337,12 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
+const shardCount = 4;
+
 // Issue 4091: median recorded seconds from four green full-main runs, with green PR results for newer rows.
 // Use one second for new or previously skipped rows until they have a measured time.
-// Assign the longest remaining row to the lighter runner. Equal times keep table
-// order, equal loads favor shard 1, and waived rows stay in the log at zero cost.
+// Assign the longest remaining row to the lightest runner. Equal times keep table
+// order, equal loads favor the lowest index, and waived rows stay in the log at zero cost.
 function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
   if (!seconds || typeof seconds !== 'object' || Array.isArray(seconds)) throw Error('Invalid standing timings');
   for (const [id, time] of Object.entries(seconds)) {
@@ -357,10 +359,10 @@ function standingShards(checks, skips, seconds = require('../../../tools/ci/stan
     const time = Object.hasOwn(seconds, id) ? seconds[id] : 1;
     return { check, cost: skips.has(id) ? 0 : Math.round(time * 100) };
   });
-  const shardLoads = [0, 0];
-  const shards = [[], []];
+  const shardLoads = Array(shardCount).fill(0);
+  const shards = Array.from({ length: shardCount }, () => []);
   for (const { check, cost } of weighted.sort((a, b) => b.cost - a.cost)) {
-    const shard = shardLoads[0] <= shardLoads[1] ? 0 : 1;
+    const shard = shardLoads.indexOf(Math.min(...shardLoads));
     shards[shard].push(check);
     shardLoads[shard] += cost;
   }
@@ -534,10 +536,12 @@ async function main() {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
-    else if (args[i] === '--standing-shard' && !shard && /^[12]$/.test(args[i + 1])) shard = Number(args[++i]);
+    else if (['--standing-shard', '--shard'].includes(args[i]) && !shard &&
+        /^[1-9]\d*$/.test(args[i + 1]) && Number(args[i + 1]) <= shardCount) shard = Number(args[++i]);
     else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
-    else if (!['--json', '--fast', '--dry-run', '--no-godot'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--no-godot] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard <1|2>]'); process.exit(1); }
+    else if (!['--json', '--fast', '--dry-run', '--no-godot'].includes(args[i])) { console.error(`Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--no-godot] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard|--shard <1-${shardCount}>]`); process.exit(1); }
   }
+  if (shard && args.includes('--dry-run') && !args.includes('--jobs')) jobs = 4;
   if (shard && (only || args.includes('--fast') || jobs !== 4)) throw new Error('Standing shards need --jobs 4 without --fast or --only');
   const checks = buildChecks(undefined, { noGodot: args.includes('--no-godot') });
   const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
