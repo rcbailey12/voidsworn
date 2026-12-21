@@ -691,8 +691,8 @@ func _mixed_layers(name: String, cue: Dictionary, variant: String, force := 0.0,
 				var top := 0.0
 				for layer in layers:
 					top = maxf(top, float(layer.g))
-				var body := {"g": top * float(shape.body), "r": WeaponMix.BODY_RATE, "d": WeaponMix.BODY_DELAY, "pj": 0.0,
-					"span": float(shape.duration)}
+				var body := {"g": top * float(shape.body) * WeaponMix.body_gain_scale(body_set), "r": WeaponMix.BODY_RATE,
+					"d": WeaponMix.BODY_DELAY, "pj": 0.0, "span": float(shape.duration)}
 				if not _take_layer(_clip_index.get(body_set, []), "res://audio/clips/", take, body):
 					continue
 				layers.append(body)
@@ -1040,6 +1040,7 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var sting_owner: Node = o.get("sting_owner")
 	# A bed sets the whole voice length (issue 771), so a short looped clip can last the death picture.
 	var limit := float(o.get("duration", cue.get("duration", 0.0)))
+	var bus_name := "death" if o.get("death", false) else (str(o["bus"]) if o.has("bus") else str(cue["bus"]))
 	for L in lay:
 		var rate := maxf(0.25, float(o.get("rate", 1.0)) * float(L.r) * (1.0 + u * float(L.pj)))
 		var st: AudioStream = L.st
@@ -1059,14 +1060,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			p3.stream = st
 			p3.pitch_scale = rate
 			p3.volume_db = linear_to_db(maxf(gain * dk * float(L.g), 1e-5))
-			p3.bus = "death" if o.get("death", false) else cue["bus"]
+			p3.bus = bus_name
 			p = p3
 		else:
 			var p2 := AudioStreamPlayer.new()
 			p2.stream = st
 			p2.pitch_scale = rate
 			p2.volume_db = linear_to_db(maxf(gain * float(L.g), 1e-5))
-			p2.bus = "death" if o.get("death", false) else cue["bus"]
+			p2.bus = bus_name
 			p = p2
 		if is_instance_valid(sting_owner):
 			sting_owner.add_child(p)
@@ -1522,6 +1523,7 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
 	var force := Weight.hit(Weight.fire(wid), Weight.Severity.GRAZE)
+	var canon_target := FactionIds.canon(target_fac)
 	var glance: Dictionary = cues.get("hit_glance", {})
 	var route: Dictionary = glance.get("variants", {}).get(FactionIds.stem(target_fac), glance)
 	var layers: Array = route.get("layers", [])
@@ -1533,11 +1535,18 @@ func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter
 		var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
 		play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley(name, pos)})
-	if not HIT_BY_TARGET.has(target_fac):
+	if not HIT_BY_TARGET.has(canon_target):
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30, "weight": force}))
+	else:
+		# Wave 4A (#4260, #3549): non-metal grazes get a soft material skip aftermath matching patter_hull level.
+		var mat_cue := str(HIT_BY_TARGET[canon_target])
+		sched.call(CRIT_BEAT, func() -> void: play(mat_cue, {
+			"pos": pos, "gain": 0.16, "rate": 1.18, "duration": 0.45, "weight": force, "body_fac": target_fac,
+		}))
 
 
 func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+	var canon_target := FactionIds.canon(target_fac)
 	var name := "shield" if shield_only else impact_cue(fam, target_fac, tier, shooter)
 	var force := Weight.hit(Weight.fire(wid), tier)
 	var bite := weapon_variant("hit_acid", shooter, wid)
@@ -1553,19 +1562,28 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 			"impact_volley": _impact_volley("hit_acid", pos), "impact_kill": is_kill})
 	if shield_only:
 		return
-	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(target_fac):
-		# Issue 1238 (F5.4): the heavy tail under a Chorus or Glasswright hit keeps the target's material (its variant)
+	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(canon_target):
+		# Issue 1238 (F5.4) + Wave 4A (#4260, #3549): heavy tail plus material debris aftermath on impacts bus.
 		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac, "weight": force}))
+		var debris_gain := 1.0 if canon_target == "chorus" else 0.78
+		sched.call(CRIT_BEAT + 0.23, func() -> void: play("chunk_cool", {
+			"pos": pos, "gain": debris_gain, "variant": target_fac, "duration": 0.9, "bus": "impacts",
+		}))
 	elif Weight.has_heavy_contact(tier) and shooter != "chorus" and fam in ["shell", "rail", "gauss"]:
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42, "weight": force}))
 
 
-# Issue 1752: fac is the shielded ship's faction (the Glasswright prismatic barrier has its own break).
+# Issue 1752 + Wave 4A (#4260, #3549): fac is the shielded ship's faction (Glasswrights prismatic barrier gets its
+# own break plus a crystalline shimmer aftermath instead of silently dropping patter_shield).
 func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
+	var canon_fac := FactionIds.canon(fac)
 	var cue_name := "shield_break" if big else "shield"
 	play(cue_name, {"pos": pos, "variant": fac, "weight": force, "impact_volley": _impact_volley(cue_name, pos)})
-	if big and not HIT_BY_TARGET.has(fac):
+	if big and not HIT_BY_TARGET.has(canon_fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
+	elif big and canon_fac == "glasswrights":
+		play("hit_glass", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.24, "rate": 1.25, "duration": 0.65,
+			"weight": force, "body_fac": fac})
 
 
 # Issue 2366: a pool below one point is down. Only the transition back online sounds, not every refill.

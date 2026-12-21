@@ -75,7 +75,7 @@ const MUST_INCLUDE := [
 	"res://music/tracks/boss_final.ogg",
 	"res://audio/cues.json",
 	"res://audio/clips/index.json",
-	"res://audio/clips/boomBig_0.ogg",
+	"res://audio/clips/boom_medium_metal_0.ogg",
 	"res://world/gas_hash_lattice.res",
 	"res://world/nebula_noise.res",
 	"res://render/shaders/board_fill.gdshader",
@@ -455,7 +455,7 @@ static func _excluded_reachable(closure: Dictionary, patterns: PackedStringArray
 
 func _check_imports() -> int:
 	var errors := 0
-	for path in ["res://audio/clips/boomBig_0.ogg", "res://music/tracks/boss_final.ogg", "res://portraits/painted/aelith.webp"]:
+	for path in ["res://audio/clips/boom_medium_metal_0.ogg", "res://music/tracks/boss_final.ogg", "res://portraits/painted/aelith.webp"]:
 		var resource := ResourceLoader.load(path) if ResourceLoader.exists(path) else null
 		var valid := resource is AudioStreamOggVorbis if path.ends_with(".ogg") else resource is Texture2D
 		if not valid:
@@ -557,7 +557,7 @@ func _check_export_reachability() -> int:
 	errors += _check_negative_exclude(closure, patterns, "tools/ci/*", "res://tools/ci/check_guard.gd")
 	errors += _check_negative_exclude(closure, patterns, "tools/ci/check_guard.gd", "res://tools/ci/check_guard.gd")
 	errors += _check_negative_exclude(closure, patterns, "music/tracks/boss_final.ogg", "res://music/tracks/boss_final.ogg")
-	errors += _check_negative_exclude(closure, patterns, "audio/clips/boomBig_0.ogg", "res://audio/clips/boomBig_0.ogg")
+	errors += _check_negative_exclude(closure, patterns, "audio/clips/boom_medium_metal_0.ogg", "res://audio/clips/boom_medium_metal_0.ogg")
 	errors += _check_negative_exclude(closure, patterns, "portraits/painted/aelith.webp", "res://portraits/painted/aelith.webp")
 
 	# 6. Negative self-test: redirecting a portrait manifest pick into excluded portraits/sheets/* must fail loudly.

@@ -9,6 +9,8 @@ const BODY_SET := "boom_small_metal"
 # game id up through FactionIds.stem().
 const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapon_body_crystal_waveh",
 	"deathless": "weapon_body_obsidian_waveh"}
+# Wave 4A (#4260, #3549): RMS parity lift (dB) so non-metal weapon bodies match boom_small_metal low-end weight.
+const BODY_GAIN_DB := {"weapon_body_organic_waveh": 2.9, "weapon_body_crystal_waveh": 5.1, "weapon_body_obsidian_waveh": 7.7}
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
 	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50
@@ -72,6 +74,10 @@ static func body_set(cue: String, variant: String, faction: String) -> String:
 	elif kind in ["hit", "block", "break"] and variant != "" and not variant.contains("."):
 		faction = variant
 	return BODY_BY_FACTION.get(FactionIds.stem(faction), BODY_SET)
+
+
+static func body_gain_scale(bset: String) -> float:
+	return db_to_linear(float(BODY_GAIN_DB.get(bset, 0.0)))
 
 
 static func body_sets(cue: String, variant: String) -> Array:

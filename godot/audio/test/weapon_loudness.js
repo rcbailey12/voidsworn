@@ -14,8 +14,10 @@ const cueText = fs.readFileSync(cuePath, "utf8");
 const cues = JSON.parse(cueText);
 const clipIndex = JSON.parse(fs.readFileSync(path.join(audio, "clips/index.json"), "utf8"));
 const sfx = fs.readFileSync(path.join(audio, "sfx.gd"), "utf8");
+const weaponMix = fs.readFileSync(path.join(audio, "weapon_mix.gd"), "utf8");
 const reprise = JSON.parse(sfx.match(/^const TAKE_REPRISE_RATES := (.+)$/m)[1]);
 const busGain = JSON.parse(sfx.match(/^const BUSES := (.+)$/m)[1]);
+const bodyGainDb = JSON.parse(weaponMix.match(/^const BODY_GAIN_DB := (.+)$/m)[1]);
 const sfxGain = 0.62 * 0.8 ** 1.6 * 10 ** (2 / 20); // set_volume(0.8), Effects 1.0, no duck
 const sr = 48000;
 const windowFrames = sr * 0.25;
@@ -130,7 +132,8 @@ function spec(job, take, pitch) {
   const { gain, duration, shape, bodySet } = job;
   let { layers } = job;
   if (shape.body > 0) {
-    const g = Math.max(...layers.map(l => l.g)) * shape.body;
+    const bodyScale = 10 ** ((bodyGainDb[bodySet] ?? 0) / 20);
+    const g = Math.max(...layers.map(l => l.g)) * shape.body * bodyScale;
     layers = [...layers, { files: clipIndex[bodySet].map(f => "clips/" + f), g,
       r: mixPlan.body_rate, d: mixPlan.body_delay, pj: 0, span: shape.duration }];
   }
