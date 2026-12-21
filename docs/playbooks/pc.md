@@ -305,8 +305,10 @@ The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `t
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
 It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
 It starts a job only with at least 8 GB of free RAM and defaults to 4 active jobs.
-Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
-RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
+Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. The `fast` token is retained for historical
+receipt parsing only: per RULEBOOK 2.7a (R559) no new Codex job gets `fast`, and the dispatcher ignores the token when
+launching a job (`tools/pc/queue_1202.ps1` always sets `CODEX_FAST=` empty). Use `ab` for work that needs lane A or B.
+The issue body supplies the effort (low, medium, high or xhigh)
 and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
 a STARTED entry, the dispatcher logs one REFUSED receipt for that row. Append a new run number. Do not rearrange old rows.
 

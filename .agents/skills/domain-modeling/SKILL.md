@@ -3,6 +3,10 @@ name: domain-modeling
 description: Build and sharpen a project's domain model. Use when discussing codebase terminology, writing or editing a GLOSSARY.md, or recording or editing an ADR.
 ---
 
+<!-- Voidsworn override (issue 4227, Shift-Left SL-6, Dec 20 2026). -->
+<!-- No docs/adr/ ADRs in this repo: decisions are RULEBOOK rules and FINDINGS rows (see docs/agents/domain.md and R214). -->
+<!-- Propose; the Board merges. Skip GLOSSARY-MAP.md (single context) and the upstream ADR offer flow. -->
+
 # Domain Modeling
 
 Actively build and sharpen the project's domain model as you design. This is the *active* discipline: challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* `GLOSSARY.md` for vocabulary is not this skill: that's a one-line habit any skill can do. This skill is for when you're changing the model, not just consuming it.)

@@ -116,7 +116,9 @@ function Start-CodexQueueJob($Job, $Lane) {
   $n, $run, $model = $Job.Issue, $Job.Run, $Job.Model
   $bat = Join-Path $PcRoot "CODEX_SOL_$($n)Q_$run.bat"
   $log = Join-Path $PcRoot "codex_sol_$($n)q$run.txt"
-  $fastLine = if ($Job.Fast) { 'set "CODEX_FAST=1"' } else { 'set "CODEX_FAST="' }
+  # R559 (RULEBOOK 2.7a): no new Codex job gets fast mode. The queue row's fast token is retained
+  # for historical receipt parsing in Get-CodexQueueRows, but the dispatcher never honours it.
+  $fastLine = 'set "CODEX_FAST="'
   $body = @"
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion

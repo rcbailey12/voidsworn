@@ -336,13 +336,20 @@ sound, effect and screen the same cause reaches (backlog ships and effects inclu
 builder's thread for round 2 when practical. Before the first PR push and every fix push, the builder runs the
 affected area's checks or self-test locally. Catch syntax errors before CI.
 
-**One reviewer per pull request, two rounds at most (R532).** By default, choose a different family from the builder.
-Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code. Artoo's notes
-come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
-the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
-opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
-gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
-checks for the work listed in 3.13.
+**Two reviewers per pull request, two rounds at most (R532, R577 live routing, Shift-Left SL-6 Dec 20 2026 doc
+reconciliation; issue 4227).** Every PR gets a blind cross-review from two distinct non-author models pinned to the
+verified live head: one visual review and one technical cross-review.
+Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code.
+The visual reviewer posts `PASS` or `FIX FIRST`; the technical reviewer posts `CODE PASS` or `FIX FIRST`. Merge
+authorization (`MERGE` or `APPROVE`) is a separate step from the two model reviews, and GitHub's required approval
+count stays at 1 even though two model reviews are required (`tools/pc/facts.json` holds both:
+`review.defaultCount: 2` for model reviews, `merge.requiredApprovals: 1` for GitHub). Artoo's notes come on their
+own and are evidence. A second technical reviewer is required for rules or save-format changes. After round 2 only
+blockers hold the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of
+a reviewed PR, no second opinion of an audit): an outside audit becomes one fix job with its list, and each research
+topic has one owner. Muse gives big finished work only optional feedback, above all for design, never on PR reviews
+(R541). Ryan holds and Board vetoes still override any reviewer `PASS` or `CODE PASS` (see `hold-for-ryan` in
+`tools/pc/review_verdict.js` and RULEBOOK 2.2). Use the independent-audit checks for the work listed in 3.13.
 
 With `enforce_max_rounds`, `tools/pc/waiter_loop.ps1` stops for the Board (`escalate_max_rounds`) when distinct full `FIX FIRST` heads
 exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` run raises `escalate_red_stale`

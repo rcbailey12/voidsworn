@@ -42,8 +42,14 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes }, run = gh) {
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
+  // R588 verdict kinds (RULEBOOK 2.10, REVIEW_PROTOCOL section 5): PASS is Neon's visual sign-off;
+  // CODE PASS is a non-author technical cross-review (Board or Codex); MERGE/APPROVE authorize the squash merge.
+  // All three post a GitHub approval at the reviewed head through this helper. GitHub still requires one approval
+  // (facts.json merge.requiredApprovals); the two-model policy is enforced through facts.json review.defaultCount.
   // Keep Neon's exact verdict in the first line for the waiting-work list.
-  const approves = ['MERGE', 'APPROVE'].includes(verdict) || (reviewer === 'neon' && verdict === 'PASS');
+  const approves = ['MERGE', 'APPROVE'].includes(verdict) ||
+    (reviewer === 'neon' && verdict === 'PASS') ||
+    (reviewer !== 'neon' && verdict === 'CODE PASS');
   if (!approves) {
     const result = comment('Verdict posted without approval.');
     if (verdict === 'FIX FIRST' && info.auto_merge) {

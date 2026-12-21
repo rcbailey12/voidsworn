@@ -36,7 +36,7 @@
       "allowSelfReview": false
     },
     "visualFallback": "Board (Opus)",
-    "defaultCount": 1,
+    "defaultCount": 2,
     "maxRounds": 2
   },
   "merge": { "owner": "Board", "requiredApprovals": 1, "autoOnGreen": true, "method": "squash" },
