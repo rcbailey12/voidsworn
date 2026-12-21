@@ -134,6 +134,83 @@ try {
   permit(shell('echo changed > README.md', main));
   console.log('PASS main seat: edits in godot/, tools/ and docs/, and ordinary shell, all allowed with no seat set');
 
+  assert.deepEqual(settings.permissions.deny.filter(rule => rule.includes('build/export')), ['Edit(//**/build/export/**)']);
+  for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) {
+    const key = tool === 'NotebookEdit' ? 'notebook_path' : 'file_path';
+    for (const target of ['build/export/state.txt', 'BUILD\\EXPORT\\game.pck', path.join(work, 'build/export/new.txt'),
+      'build/other/../export/a.ipynb']) {
+      deny(pre(tool, { [key]: target }), /build\/export/);
+    }
+    permit(pre(tool, { [key]: 'build/export-scratch/game.pck' }));
+  }
+  permit(pre('Read', { file_path: 'build/export/state.txt' }));
+  const exportDir = path.join(work, 'build/export');
+  const linkedExport = path.join(work, 'linked-export');
+  fs.mkdirSync(exportDir, { recursive: true });
+  fs.symlinkSync(exportDir, linkedExport, process.platform === 'win32' ? 'junction' : 'dir');
+  deny(pre('Write', { file_path: 'linked-export/new.txt' }), /build\/export/);
+  deny(shell('echo changed > linked-export/new.txt'), /build\/export/);
+  fs.unlinkSync(linkedExport);
+  const linkedBuild = path.join(work, 'linked-build');
+  fs.symlinkSync(path.dirname(exportDir), linkedBuild, process.platform === 'win32' ? 'junction' : 'dir');
+  deny(shell('mv linked-build elsewhere'), /build\/export/);
+  fs.unlinkSync(linkedBuild);
+  fs.mkdirSync(path.join(work, 'scratch'));
+  for (const tool of ['Bash', 'PowerShell']) {
+    const run = (command, options) => pre(tool, { command }, options);
+    for (const rule of ['taskkill */IM *', 'git push *--force *', 'git push *-f *',
+      'git push *--force-with-lease* main', 'git reset *--hard origin/main']) {
+      assert.ok(settings.permissions.deny.includes(tool + '(' + rule + ')'));
+    }
+    for (const command of ['taskkill /IM Godot.exe', 'taskkill.exe /F /im godot*', 'taskkill -im game.exe',
+      'echo harmless && TASKKILL /iM *', 'Stop-Process -Force -Name godot', 'kill -ProcessName:game',
+      'spps -nAmE game', 'Get-Process | Stop-Process -ProcessName game', 'cmd /c taskkill /im game.exe',
+      'powershell.exe -NoProfile -Command "Stop-Process -Name game"',
+      'Stop-Process godot', 'Stop-Process -Force godot', 'spps godot', 'kill godot',
+      'Stop-Process -N godot', 'spps -na:godot', 'kill -nam=godot', 'Stop-Process -Name:1234',
+      'Stop-Process -p godot', 'spps -ProcessN:1234', 'kill -ProcessName=1234',
+      'Get-Process godot | Stop-Process', 'Get-Process -Name godot | Stop-Process -Force',
+      'ps godot | spps', 'ps godot | kill 1234', 'Get-Process godot |\n Stop-Process',
+      'taskkill /FI "IMAGENAME eq godot.exe"', 'taskkill.exe -fi "ImageName ne game.exe" /f']) {
+      deny(run(command), /verified PID/);
+    }
+    for (const command of ['taskkill /F /PID 1234', 'Stop-Process -Id 1234', 'kill -Id 1234', 'spps -Id 1234',
+      'kill -9 1234', 'kill 1234', 'spps 1234', 'Stop-Process 1234', 'Stop-Process -Id 1234 -Force',
+      'Stop-Process -Force -Id:1234', 'Get-Process -Name godot', 'Get-Process | Stop-Process -Id 1234',
+      'taskkill /FI "PID eq 1234" /PID 1234', 'git grep "taskkill /IM"', 'Get-Content build/export/state.txt',
+      'Get-Content build/log', 'ls build', 'Test-Path build', 'git status -- build build/export',
+      'git clean -ndfx', 'git clean --dry-run -f -- build', 'git clean -fdx -- scratch',
+      'git -C scratch clean -fdx', 'git clean -fdx -e build/export/', 'git clean -fdx --exclude=build/export -- build',
+      'rm -rf scratch', 'mv build_old build_backup', 'Remove-Item -Recurse build/tmp',
+      'Test-Path build/export/Voidsworn.exe', 'ls build/export', 'Get-ChildItem .\\build\\export',
+      'rm -rf build/export-old', 'cat build/export/state.txt > scratch.txt', 'echo ok > build/scratch']) {
+      permit(run(command));
+    }
+    for (const command of ['rm -rf build/export', 'Remove-Item -Force .\\build\\export\\Voidsworn.exe',
+      'mv build/export/Voidsworn.pck old', 'Move-Item game "C:\\Game folder\\BUILD\\EXPORT\\game.exe"',
+      'cp game build/export/', 'Copy-Item -Destination build/export game', 'touch build/export/state',
+      'Rename-Item build/export old', 'echo ok; Set-Content -LiteralPath build/export/state.txt ok',
+      'echo ok >build/export/state.txt', 'echo ok 2>> "build/export/log.txt"', 'echo ok | tee build/export/log',
+      'ls | Out-File build/export/list', 'cd build && rm -r export', 'cd build/export; del game.pck',
+      'Get-ChildItem build/export | Remove-Item', '[IO.File]::WriteAllText("build/export/state", "ok")',
+      'Get-Item build | Remove-Item -Recurse', 'Remove-Item build\\export\\ -Recurse', 'rm build/export/a=b',
+      'Remove-Item "build\\export\\"', 'Remove-Item "build\\export\\" -Recurse', 'Remove-Item -Recurse -Force build',
+      'rm -rf build', 'rm -rf build/*', 'rmdir /s /q build', 'mv build build_old', 'Rename-Item build build_old',
+      'git clean -fd -- build/export', 'git clean -fdx', 'git clean -f', 'git clean -df -- build',
+      'git clean --force build/', 'git clean -fx -e scratch', 'git clean -fdxe scratch', 'git -C build clean -fdx',
+      'git clean -fdX -e build/export/', 'git clean -fdx -- .',
+      'sed -i s/a/b/ build/export/state.txt', 'bash -c "rm -rf build/export"']) {
+      deny(run(command), /build\/export/);
+    }
+    deny(run('rm game.exe', { cwd: path.join(work, 'build/export') }), /build\/export/);
+    deny(run('git reset --hard'), /reset --hard/);
+    deny(run('git reset --hard HEAD~1'), /reset --hard/);
+    permit(run('git reset --soft HEAD~1'));
+  }
+  assert.ok(settings.permissions.deny.includes('PowerShell(Stop-Process *-Name *)'));
+  assert.ok(settings.permissions.deny.includes('PowerShell(Stop-Process *-ProcessName *)'));
+  console.log('PASS process, export and main reset guards on both shells and all file edit tools');
+
   deny(pre('Edit', { file_path: 'README.md' }, fence), /edits only under contrib\/fable/);
   deny(pre('Write', { file_path: 'contrib/muse/notes.md' }, fence), /contrib\/fable/);
   deny(pre('NotebookEdit', { notebook_path: 'contrib/fable/../../README.md' }, fence), /contrib\/fable/);
@@ -152,6 +229,22 @@ try {
   permit(shell('git push -u origin HEAD:refs/heads/opus/issue-1660', main));
   permit(shell('git push origin A:refs/heads/board/pin-a B:refs/heads/board/pin-b', main));
   permit(shell('git push --force-with-lease origin opus/issue-1660', main));
+  permit(shell('git reset --hard'));
+  permit(shell('git reset --hard origin/opus/issue-1660'));
+  permit(shell('git reset --hard feature/main-menu'));
+  permit(shell('git push --force-with-lease=refs/heads/opus/issue-1660 origin opus/issue-1660'));
+  for (const flag of ['--force', '-f', '-uf', '--force-with-lease -f']) {
+    deny(shell('git push ' + flag + ' origin opus/issue-1660'), /force pushes/);
+  }
+  deny(shell('git push origin +HEAD:refs/heads/opus/issue-1660'), /force pushes/);
+  deny(shell('git push --force-with-lease origin HEAD:refs/heads/main'), /fast-forward/);
+  deny(shell('git push --force-with-lease=main origin opus/issue-1660'), /fast-forward/);
+  deny(pre('PowerShell', { command: 'git push origin opus/issue-1660 --force' }), /force pushes/);
+  for (const ref of ['main', 'origin/main', 'refs/heads/main', 'refs/remotes/origin/main~1']) {
+    deny(shell('git status && git reset --hard ' + ref), /reset --hard/);
+  }
+  deny(shell('git switch main && git reset --hard'), /reset --hard/);
+  deny(shell('pwsh -Command "git push -f origin opus/issue-1660"'), /force pushes/);
   permit(shell('cd ' + work + ' && git push -u origin opus/issue-1660', main));
   permit(shell('for i in 1 2 3; do git push -u origin opus/issue-1660 && break; sleep 2; done', main));
   deny(shell('git push origin', main), /explicit remote/);
@@ -272,6 +365,9 @@ try {
   const boardWorktree = path.join(temp, 'board-worktree');
   git('worktree', 'add', '-b', 'board-log-fixture', boardWorktree, 'origin/main');
   assert.ok(fs.statSync(path.join(boardWorktree, '.git')).isFile());
+  permit(shell('git -C "' + boardWorktree + '" reset --hard HEAD'));
+  deny(shell('git -C "' + work + '" reset --hard HEAD', { cwd: boardWorktree }), /reset --hard/);
+  permit(shell('git reset --hard HEAD', { cwd: boardWorktree }));
   for (const file of [ruling, latest, loop]) {
     fs.appendFileSync(path.join(boardWorktree, file), 'Board worktree update\n');
     git('-C', boardWorktree, 'add', file);
@@ -303,6 +399,42 @@ try {
   assert.equal(version.status, 0, version.stderr);
   const loaderPath = 'godot/tools/ci/load_all.gd';
   const loader = fs.readFileSync(path.join(work, loaderPath), 'utf8');
+  const cache = path.join(work, 'godot/.godot/imported');
+  const freshPass = (event, count) => {
+    const result = hook(event);
+    permit(result);
+    const note = JSON.parse(result.stdout).systemMessage;
+    assert.match(note, /fresh worktree without \.godot\/imported/);
+    assert.ok(note.includes('parse-checked ' + count + ' changed .gd file(s)'));
+    assert.match(note, /load_all\.gd runs once imported or in CI/);
+  };
+  write('godot/unrelated.gd', 'extends Node\nconst IMAGE = preload("res://unimported.png")\n');
+  permit(hook('UserPromptSubmit'));
+  assert.ok(!fs.existsSync(cache));
+  write('godot/scene.tscn', '[gd_scene format=3]\n[node name="Test" type="Node"]\n');
+  write('godot/project.godot', 'config_version=5\n; changed\n');
+  freshPass('Stop', 0);
+  write('godot/first.gd', 'extends Node\n');
+  freshPass('SubagentStop', 1);
+  write('godot/.godot/imported', 'not a directory\n');
+  freshPass('Stop', 1);
+  fs.unlinkSync(cache);
+  fs.mkdirSync(cache, { recursive: true });
+  write('godot/sub/second.gd', 'extends Node\nfunc unfinished(\n');
+  deny(hook('Stop'), /res:\/\/sub\/second\.gd[\s\S]*Parse Error/);
+  const retry = hook('Stop', undefined, undefined, { stop_hook_active: true });
+  permit(retry);
+  assert.match(JSON.parse(retry.stdout).systemMessage, /still fails after one retry/);
+  write('godot/sub/second.gd', 'extends Node\n');
+  freshPass('Stop', 2);
+  fs.unlinkSync(path.join(work, 'godot/first.gd'));
+  freshPass('Stop', 1);
+  // Same changes, now imported: the full loader must see the unrelated missing preload.
+  write('godot/.godot/imported/fixture', 'populated\n');
+  deny(hook('Stop'), /load all: FAILED res:\/\/unrelated\.gd/);
+  fs.unlinkSync(path.join(work, 'godot/unrelated.gd'));
+  console.log('PASS fresh Godot hook: missing/empty cache, scene-only, unrelated preload, real syntax failure and retry');
+
   write(loaderPath, loader + '\n# Earlier edit\n');
   write('godot/probe.gd', 'extends Node\nfunc unfinished(\n');
   permit(hook('UserPromptSubmit'));
