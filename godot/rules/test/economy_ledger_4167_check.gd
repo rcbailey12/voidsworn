@@ -326,7 +326,11 @@ func _check_slips(refund: bool, kinds: Array) -> void:
 	var honest := campaign
 	var caught := {}
 	var what := "refund" if refund else "stray sum"
-	for case in [["hullbreakers", "gambler"], ["hullbreakers", "shark"], ["eclipse", "baseline"], ["chorus", "baseline"]]:
+	# Pin the retreat cadence independently of the earlier ledger campaigns.
+	var quick: QuickBattle = battle
+	for case in [["hullbreakers", "gambler"], ["hullbreakers", "shark"], ["eclipse", "baseline"], ["chorus", "baseline"],
+			["glasswrights", "gambler"], ["meridian", "baseline"], ["sunward", "baseline"]]:
+		quick.fights = 0
 		var crooked := Crooked.new()
 		crooked.load_tables()
 		crooked.refund = refund

@@ -1,1532 +1,1532 @@
-Saved manifest before: 4bbe4296d98ea176931535acf9952d54c65ab32c2438b18cf4c8aa537629f353
-Saved manifest after: 4e799b83ce3198947eedb37980102cb64c2125389f07a737b2b5514a95ea3dd7
+Saved manifest before: 4e799b83ce3198947eedb37980102cb64c2125389f07a737b2b5514a95ea3dd7
+Saved manifest after: 920ba0328346f72279dd83303e7e71d7d6e20134012b908b1879d12c513aeafc
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s1
   turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].q: 1 -> 0
-  later changed records: 121; total records: 122 -> 107
+  state.units[0].q: 0 -> 5
+  later changed records: 106; total records: 107 -> 104
 FAIL battle s2
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 4 -> 5
-  later changed records: 127; total records: 128 -> 93
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.holes[0].cells[0][0]: 16 -> 13
+  later changed records: 92; total records: 93 -> 93
 FAIL battle s3
-  turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].facing: 1 -> 5
-  later changed records: 167; total records: 168 -> 126
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 125; total records: 126 -> 109
 FAIL battle s4
-  turn 0, round 1, after tick player; unit x011 (player cathedral)
-  state.units[0].facing: 5 -> 3
-  later changed records: 352; total records: 353 -> 221
+  turn 0, round 1, after tick player; unit x017 (player warden)
+  state.units[6].q: 12 -> 11
+  later changed records: 273; total records: 221 -> 274
 FAIL battle s5
-  turn 0, round 1, after tick player; unit x011 (player cathedral)
-  state.units[0].facing: 1 -> 2
-  later changed records: 361; total records: 362 -> 260
+  turn 0, round 1, after tick player; unit x016 (player harrow)
+  state.units[5].q: 12 -> 11
+  later changed records: 292; total records: 260 -> 293
 FAIL battle s6
-  turn 0, round 1, after tick player; unit x06 (player reliquary)
-  state.units[0].facing: 1 -> 2
-  later changed records: 227; total records: 201 -> 228
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 227; total records: 228 -> 228
 FAIL battle s7
-  turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].facing: 5 -> 3
-  later changed records: 405; total records: 296 -> 406
+  turn 0, round 1, after tick player; unit x014 (enemy h_picket)
+  state.units[9].q: 0 -> -1
+  later changed records: 405; total records: 406 -> 369
 FAIL battle s8
   turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 1 -> 5
-  later changed records: 163; total records: 98 -> 164
+  state.units[0].facing: 5 -> 0
+  later changed records: 163; total records: 164 -> 117
 FAIL battle s9
-  turn 0, round 1, after tick player; unit x05 (player ascendant)
-  state.units[0].facing: 1 -> 5
-  later changed records: 330; total records: 331 -> 261
+  turn 0, round 1, after tick player; unit x010 (enemy d_jackal)
+  state.units[5].r: 6 -> 7
+  later changed records: 435; total records: 261 -> 436
 FAIL battle s10
-  turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].q: 14 -> 17
-  later changed records: 188; total records: 189 -> 147
+  turn 0, round 1, after tick player; unit x012 (enemy b_drone)
+  state.units[7].r: 13 -> 12
+  later changed records: 250; total records: 147 -> 251
 FAIL battle s11
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 1 -> 6
-  later changed records: 133; total records: 126 -> 134
+  state.units[0].q: 6 -> 7
+  later changed records: 172; total records: 134 -> 173
 FAIL battle s12
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].r: 11 -> 9
-  later changed records: 186; total records: 187 -> 176
+  state.units[0].r: 9 -> 11
+  later changed records: 175; total records: 176 -> 155
 FAIL battle s13
   turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].q: 1 -> 0
-  later changed records: 216; total records: 217 -> 117
+  state.units[0].facing: 0 -> 3
+  later changed records: 177; total records: 117 -> 178
 FAIL battle s14
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 6 -> 1
-  later changed records: 172; total records: 129 -> 173
+  state.units[0].q: 1 -> 6
+  later changed records: 172; total records: 173 -> 123
 FAIL battle s15
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 3 -> 2
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
   later changed records: 139; total records: 140 -> 140
 FAIL battle s16
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 1 -> 5
-  later changed records: 253; total records: 254 -> 216
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 215; total records: 216 -> 216
 FAIL battle s17
   turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].facing: 0 -> 1
-  later changed records: 103; total records: 104 -> 75
+  state.units[0].facing: 1 -> 5
+  later changed records: 124; total records: 75 -> 125
 FAIL battle s18
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 1 -> 3
-  later changed records: 249; total records: 250 -> 208
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 207; total records: 208 -> 208
 FAIL battle s19
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 3 -> 4
-  later changed records: 190; total records: 191 -> 82
+  turn 0, round 1, after tick player; unit x06 (player penitent)
+  state.units[1].facing: 4 -> 3
+  later changed records: 134; total records: 82 -> 135
 FAIL battle s20
-  turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].facing: 5 -> 2
-  later changed records: 69; total records: 53 -> 70
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.holes[0].cells[0][0]: 3 -> 4
+  later changed records: 69; total records: 70 -> 70
 FAIL battle s21
-  turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].facing: 4 -> 0
-  later changed records: 238; total records: 239 -> 194
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 193; total records: 194 -> 194
 FAIL battle s22
   turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].facing: 2 -> 5
-  later changed records: 106; total records: 107 -> 61
+  state.units[0].facing: 5 -> 0
+  later changed records: 76; total records: 61 -> 77
 FAIL battle s23
-  turn 0, round 1, after tick player; unit x011 (player reliquary)
-  state.units[0].facing: 0 -> 1
-  later changed records: 590; total records: 570 -> 591
+  turn 0, round 1, after tick player; unit x016 (player harrow)
+  state.units[5].q: 11 -> 10
+  later changed records: 595; total records: 591 -> 596
 FAIL battle s24
-  turn 0, round 1, after tick player; unit x07 (player reliquary)
-  state.units[0].facing: 0 -> 1
-  later changed records: 538; total records: 539 -> 464
+  turn 0, round 1, after tick player; unit x016 (enemy h_picket)
+  state.units[9].q: 17 -> 19
+  later changed records: 463; total records: 464 -> 429
 FAIL battle s25
-  turn 0, round 1, after tick player; unit x06 (player c_hulk)
-  state.units[0].facing: 2 -> 3
-  later changed records: 404; total records: 391 -> 405
+  turn 0, round 1, after tick player; unit x016 (enemy h_picket)
+  state.units[10].q: -1 -> 1
+  later changed records: 420; total records: 405 -> 421
 FAIL battle s26
   turn 0, round 1, after tick player; unit x06 (player h_vanguard)
-  state.units[0].facing: 2 -> 3
-  later changed records: 247; total records: 111 -> 248
+  state.units[0].facing: 3 -> 0
+  later changed records: 247; total records: 248 -> 103
 FAIL battle s27
-  turn 0, round 1, after tick player; unit x06 (player i_carrier)
-  state.units[0].facing: 3 -> 5
-  later changed records: 222; total records: 179 -> 223
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 222; total records: 223 -> 223
 FAIL battle s28
   turn 0, round 1, after tick player; unit x07 (player d_harvester)
-  state.units[0].facing: 5 -> 1
-  later changed records: 250; total records: 233 -> 251
+  state.units[0].facing: 1 -> 0
+  later changed records: 250; total records: 251 -> 171
 FAIL battle s29
   turn 0, round 1, after tick player; unit x06 (player cathedral)
-  state.units[0].facing: 1 -> 2
-  later changed records: 152; total records: 153 -> 88
+  state.units[0].facing: 2 -> 0
+  later changed records: 100; total records: 88 -> 101
 FAIL battle s30
   turn 0, round 1, after tick player; unit x06 (player reliquary)
-  state.units[0].facing: 1 -> 0
-  later changed records: 259; total records: 219 -> 260
+  state.units[0].r: 7 -> 12
+  later changed records: 259; total records: 260 -> 164
 FAIL battle s31
   turn 0, round 1, after tick player; unit x06 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 223; total records: 224 -> 85
+  state.units[0].facing: 2 -> 0
+  later changed records: 123; total records: 85 -> 124
 FAIL battle s32
-  turn 0, round 1, after tick player; unit x04 (player warden)
-  state.units[0].facing: 1 -> 2
-  later changed records: 141; total records: 116 -> 142
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 141; total records: 142 -> 103
 FAIL battle s33
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].r: 11 -> 8
-  later changed records: 169; total records: 153 -> 170
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 169; total records: 170 -> 164
 FAIL battle s34
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 0 -> 5
-  later changed records: 203; total records: 204 -> 152
+  turn 0, round 1, after tick player; unit x06 (player penitent)
+  state.units[1].facing: 5 -> 4
+  later changed records: 165; total records: 152 -> 166
 FAIL battle s35
-  turn 0, round 1, after tick player; unit x06 (player cathedral)
-  state.units[0].facing: 4 -> 3
-  later changed records: 262; total records: 172 -> 263
+  turn 0, round 1, after tick player; unit x014 (enemy c_reaver)
+  state.units[8].q: 0 -> 2
+  later changed records: 262; total records: 263 -> 252
 FAIL battle s36
-  turn 0, round 1, after tick player; unit x07 (player cathedral)
-  state.units[0].facing: 0 -> 5
-  later changed records: 219; total records: 144 -> 220
+  turn 0, round 1, after tick player; unit x08 (player penitent)
+  state.units[1].q: 11 -> 9
+  later changed records: 369; total records: 220 -> 370
 FAIL battle s37
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 5 -> 2
-  later changed records: 287; total records: 288 -> 224
+  turn 0, round 1, after tick player; unit x09 (enemy warden)
+  state.units[4].r: 20 -> 21
+  later changed records: 223; total records: 224 -> 216
 FAIL battle s38
-  turn 0, round 1, after tick player; unit x06 (player cathedral)
-  state.units[0].facing: 1 -> 5
-  later changed records: 160; total records: 95 -> 161
+  turn 0, round 1, after tick player; unit x07 (player penitent)
+  state.units[1].facing: 5 -> 4
+  later changed records: 160; total records: 161 -> 125
 FAIL battle s39
-  turn 0, round 1, after tick player; unit x07 (player cathedral)
-  state.units[0].facing: 1 -> 5
-  later changed records: 553; total records: 554 -> 314
+  turn 0, round 1, after tick player; unit x08 (player penitent)
+  state.units[1].q: 11 -> 9
+  later changed records: 473; total records: 314 -> 474
 FAIL battle s40
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 0 -> 5
-  later changed records: 281; total records: 216 -> 282
+  turn 0, round 1, after tick player; unit x06 (player reliquary)
+  state.units[1].facing: 5 -> 4
+  later changed records: 281; total records: 282 -> 281
 FAIL battle s41
-  turn 0, round 1, after tick player; unit x05 (player cathedral)
-  state.units[0].facing: 1 -> 0
-  later changed records: 328; total records: 329 -> 157
+  turn 0, round 1, after tick player; unit x06 (player penitent)
+  state.units[1].facing: 0 -> 5
+  later changed records: 184; total records: 157 -> 185
 FAIL battle s42
-  turn 0, round 1, after tick player; unit x05 (player h_vanguard)
-  state.units[0].facing: 2 -> 1
-  later changed records: 94; total records: 95 -> 94
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 93; total records: 94 -> 94
 FAIL battle s43
-  turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].q: 1 -> 3
-  later changed records: 103; total records: 104 -> 71
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 70; total records: 71 -> 71
 FAIL battle s44
-  turn 0, round 1, after tick player; unit x04 (player c_marauder_g)
-  state.units[0].facing: 0 -> 5
-  later changed records: 115; total records: 98 -> 116
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 115; total records: 116 -> 116
 FAIL battle s45
   turn 0, round 1, after tick player; unit x04 (player b_razor_e)
-  state.units[0].facing: 2 -> 3
-  later changed records: 132; total records: 112 -> 133
+  state.units[0].facing: 3 -> 0
+  later changed records: 132; total records: 133 -> 119
 FAIL battle s46
-  turn 0, round 1, after tick player; unit x04 (player vs_penitent_l)
-  state.units[0].facing: 1 -> 3
-  later changed records: 125; total records: 126 -> 118
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.holes[1].cells[0][1]: 5 -> 4
+  later changed records: 117; total records: 118 -> 96
 FAIL battle s47
-  turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 3
-  later changed records: 115; total records: 84 -> 116
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 115; total records: 116 -> 116
 FAIL battle s48
-  turn 0, round 1, after tick player; unit x05 (player c_reaver)
-  state.units[0].facing: 1 -> 3
-  later changed records: 127; total records: 108 -> 128
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 139; total records: 128 -> 140
 FAIL battle s49
-  turn 0, round 1, after tick player; unit x04 (player warden)
-  state.units[1].q: 4 -> 5
-  later changed records: 75; total records: 56 -> 76
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 75; total records: 76 -> 76
 FAIL battle s50
-  turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 3
-  later changed records: 36; total records: 26 -> 37
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 36; total records: 37 -> 37
 FAIL battle s51
   turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].r: 9 -> 12
-  later changed records: 103; total records: 104 -> 94
+  state.units[0].facing: 3 -> 0
+  later changed records: 93; total records: 94 -> 65
 FAIL battle s52
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].q: 16 -> 18
-  later changed records: 119; total records: 120 -> 86
+  state.units[0].facing: 3 -> 0
+  later changed records: 85; total records: 86 -> 69
 FAIL battle s53
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 61; total records: 62 -> 49
+  state.units[0].facing: 5 -> 0
+  later changed records: 48; total records: 49 -> 47
 FAIL battle s54
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 65; total records: 52 -> 66
+  state.units[0].facing: 2 -> 0
+  later changed records: 65; total records: 66 -> 49
 FAIL battle s55
   turn 0, round 1, after tick player; unit x04 (player i_carrier)
-  state.units[0].facing: 0 -> 3
-  later changed records: 246; total records: 152 -> 247
+  state.units[0].facing: 3 -> 0
+  later changed records: 246; total records: 247 -> 161
 FAIL battle s56
   turn 0, round 1, after tick player; unit x04 (player i_carrier)
-  state.units[0].facing: 0 -> 3
-  later changed records: 158; total records: 134 -> 159
+  state.units[0].facing: 3 -> 0
+  later changed records: 158; total records: 159 -> 127
 FAIL battle s57
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 1 -> 0
-  later changed records: 124; total records: 85 -> 125
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 124; total records: 125 -> 125
 FAIL battle t_casttwice
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 2
-  later changed records: 83; total records: 84 -> 78
+  state.units[0].facing: 2 -> 0
+  later changed records: 84; total records: 78 -> 85
 FAIL battle t_flakskip
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 5
-  later changed records: 82; total records: 83 -> 68
+  state.units[0].facing: 5 -> 0
+  later changed records: 75; total records: 68 -> 76
 FAIL battle t_lensaloft
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 5
-  later changed records: 56; total records: 57 -> 42
+  state.units[0].facing: 5 -> 0
+  later changed records: 41; total records: 42 -> 36
 FAIL battle t_longfocus
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].q: 8 -> 18
-  later changed records: 64; total records: 43 -> 65
+  state.units[0].facing: 3 -> 0
+  later changed records: 64; total records: 65 -> 38
 FAIL battle t_recordedangle
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 53; total records: 53 -> 54
+  state.units[0].facing: 3 -> 0
+  later changed records: 54; total records: 54 -> 55
 FAIL battle t_burnflaw
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].q: 19 -> 17
-  later changed records: 43; total records: 29 -> 44
+  state.units[0].facing: 3 -> 0
+  later changed records: 43; total records: 44 -> 29
 FAIL battle t_longlight
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 0
-  later changed records: 55; total records: 37 -> 56
+  state.units[0].q: 0 -> 4
+  later changed records: 55; total records: 56 -> 30
 FAIL battle t_flawforever
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 48; total records: 49 -> 49
+  state.units[0].facing: 3 -> 0
+  later changed records: 52; total records: 49 -> 53
 FAIL battle t_twoimages
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 62; total records: 63 -> 57
+  state.units[0].facing: 2 -> 0
+  later changed records: 61; total records: 57 -> 62
 FAIL battle t_angles
   turn 0, round 1, after tick player; unit x04 (player i_wisp)
-  state.units[0].facing: 5 -> 0
-  later changed records: 82; total records: 83 -> 71
+  state.units[0].q: 0 -> 3
+  later changed records: 76; total records: 71 -> 77
 FAIL battle t_refraction
   turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].facing: 0 -> 2
-  later changed records: 60; total records: 61 -> 38
+  state.units[0].facing: 2 -> 0
+  later changed records: 37; total records: 38 -> 25
 FAIL battle t_mirrorturns
   turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].facing: 0 -> 3
-  later changed records: 39; total records: 40 -> 40
+  state.units[0].facing: 3 -> 0
+  later changed records: 39; total records: 40 -> 38
 FAIL battle t_falsehulls
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 64; total records: 65 -> 65
+  state.units[0].facing: 3 -> 0
+  later changed records: 89; total records: 65 -> 90
 FAIL battle t_rechargelit
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 0
-  later changed records: 36; total records: 25 -> 37
+  state.units[0].q: 0 -> 4
+  later changed records: 36; total records: 37 -> 19
 FAIL battle t_glasscorrected
   turn 0, round 1, after tick player; unit x03 (player i_wisp)
-  state.units[0].facing: 0 -> 3
-  later changed records: 51; total records: 49 -> 52
+  state.units[0].facing: 3 -> 0
+  later changed records: 71; total records: 52 -> 72
 FAIL battle t_hardlight
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 2
-  later changed records: 64; total records: 63 -> 65
+  state.units[0].q: 2 -> 4
+  later changed records: 64; total records: 65 -> 42
 FAIL battle t_wardglass
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 69; total records: 70 -> 46
+  state.units[0].facing: 2 -> 0
+  later changed records: 82; total records: 46 -> 83
 FAIL battle t_deployread
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 4
-  later changed records: 24; total records: 23 -> 25
+  state.units[0].facing: 4 -> 0
+  later changed records: 24; total records: 25 -> 25
 FAIL battle t_castcorrected
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 23; total records: 24 -> 23
+  state.units[0].facing: 3 -> 0
+  later changed records: 22; total records: 23 -> 18
 FAIL battle t_flagshiplens
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 4
-  later changed records: 52; total records: 36 -> 53
+  state.units[0].facing: 4 -> 0
+  later changed records: 52; total records: 53 -> 26
 FAIL battle t_firstlight
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 0
-  later changed records: 40; total records: 41 -> 38
+  state.units[0].q: 0 -> 6
+  later changed records: 37; total records: 38 -> 29
 FAIL battle t_heldaccount
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 3
-  later changed records: 69; total records: 47 -> 70
+  state.units[0].facing: 3 -> 0
+  later changed records: 69; total records: 70 -> 40
 FAIL battle t_namedledger
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 46; total records: 47 -> 25
+  state.units[0].facing: 2 -> 0
+  later changed records: 24; total records: 25 -> 25
 FAIL battle t_inheritedaim
   turn 0, round 1, after tick player; unit x02 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 68; total records: 66 -> 69
+  state.units[0].facing: 2 -> 0
+  later changed records: 68; total records: 69 -> 68
 FAIL battle t_everygun
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 1
-  later changed records: 58; total records: 59 -> 56
+  state.units[0].facing: 1 -> 0
+  later changed records: 55; total records: 56 -> 55
 FAIL battle t_sworndeploy
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 25; total records: 26 -> 19
+  state.units[0].facing: 2 -> 0
+  later changed records: 35; total records: 19 -> 36
 FAIL battle t_debtsreserve
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 5
-  later changed records: 39; total records: 40 -> 26
+  state.units[0].facing: 5 -> 0
+  later changed records: 28; total records: 26 -> 29
 FAIL battle t_flagshipLedger
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 37; total records: 35 -> 38
+  state.units[0].facing: 2 -> 0
+  later changed records: 37; total records: 38 -> 21
 FAIL battle t_standardreroll
   turn 0, round 1, after tick player; unit x02 (player penitent)
-  state.units[0].facing: 0 -> 1
-  later changed records: 74; total records: 75 -> 47
+  state.units[0].facing: 1 -> 0
+  later changed records: 46; total records: 47 -> 39
 FAIL battle t_preyname
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 1
-  later changed records: 58; total records: 38 -> 59
+  state.units[0].facing: 1 -> 0
+  later changed records: 58; total records: 59 -> 52
 FAIL battle t_salvotwohands
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 1
-  later changed records: 71; total records: 72 -> 72
+  state.units[0].facing: 1 -> 0
+  later changed records: 71; total records: 72 -> 65
 FAIL battle t_debthunts
   turn 0, round 1, after tick player; unit x02 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 84; total records: 85 -> 45
+  state.units[0].facing: 2 -> 0
+  later changed records: 44; total records: 45 -> 27
 FAIL battle t_twosalvos
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].q: 1 -> 2
-  later changed records: 66; total records: 62 -> 67
+  state.units[0].q: 2 -> 6
+  later changed records: 67; total records: 67 -> 68
 FAIL battle t_namedprey
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].r: 11 -> 13
-  later changed records: 65; total records: 66 -> 38
+  state.units[0].q: 1 -> 6
+  later changed records: 57; total records: 38 -> 58
 FAIL battle t_escortname
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 2
-  later changed records: 57; total records: 58 -> 28
+  state.units[0].facing: 2 -> 0
+  later changed records: 31; total records: 28 -> 32
 FAIL battle t_firstwave
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 2
-  later changed records: 75; total records: 76 -> 28
+  state.units[0].facing: 2 -> 0
+  later changed records: 30; total records: 28 -> 31
 FAIL battle t_wingreserve
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 5
-  later changed records: 54; total records: 55 -> 28
+  state.units[0].facing: 5 -> 0
+  later changed records: 31; total records: 28 -> 32
 FAIL battle t_generation
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].q: 1 -> -2
-  later changed records: 63; total records: 48 -> 64
+  state.units[0].name: "Burning Spire" -> "Oath Flame"
+  later changed records: 63; total records: 64 -> 32
 FAIL battle t_wingsdebt
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].q: 1 -> 0
-  later changed records: 108; total records: 93 -> 109
+  state.units[0].name: "Pale Sentinel" -> "Edge of Winter"
+  later changed records: 108; total records: 109 -> 56
 FAIL battle t_rollwings
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 5
-  later changed records: 68; total records: 67 -> 69
+  state.units[0].facing: 5 -> 0
+  later changed records: 68; total records: 69 -> 48
 FAIL battle t_oathwings
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 1
-  later changed records: 159; total records: 79 -> 160
+  state.units[0].facing: 1 -> 0
+  later changed records: 159; total records: 160 -> 72
 FAIL battle t_holdcounted
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 4
-  later changed records: 51; total records: 52 -> 35
+  state.units[0].facing: 4 -> 0
+  later changed records: 34; total records: 35 -> 35
 FAIL battle t_oathstillness
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 1
-  later changed records: 35; total records: 36 -> 32
+  state.units[0].facing: 1 -> 0
+  later changed records: 38; total records: 32 -> 39
 FAIL battle t_unpaid
   turn 0, round 1, after tick player; unit x04 (player warden)
-  state.units[0].q: 2 -> 3
-  later changed records: 132; total records: 128 -> 133
+  state.units[0].name: "Thorn of the Reach" -> "Debt of Vesper"
+  later changed records: 132; total records: 133 -> 108
 FAIL battle t_wallanswers
   turn 0, round 1, after tick player; unit x03 (player warden)
-  state.units[0].q: 1 -> 0
-  later changed records: 70; total records: 71 -> 68
+  state.units[0].name: "Merciless Frost" -> "Ashen Vigil"
+  later changed records: 73; total records: 68 -> 74
 FAIL battle t_irontestament
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 5
-  later changed records: 56; total records: 57 -> 36
+  state.units[0].facing: 5 -> 0
+  later changed records: 38; total records: 36 -> 39
 FAIL battle t_ecl_restoreninth
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 4
-  later changed records: 87; total records: 88 -> 83
+  state.units[0].facing: 4 -> 0
+  later changed records: 82; total records: 83 -> 67
 FAIL battle t_ecl_restoredbeyond
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 5 -> 3
-  later changed records: 130; total records: 131 -> 129
+  state.units[0].facing: 3 -> 0
+  later changed records: 128; total records: 129 -> 94
 FAIL battle t_ecl_copiescontribute
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 5 -> 4
-  later changed records: 74; total records: 75 -> 50
+  state.units[0].facing: 4 -> 0
+  later changed records: 49; total records: 50 -> 42
 FAIL battle t_ecl_tenthframe
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 3 -> 2
-  later changed records: 114; total records: 105 -> 115
+  state.units[0].facing: 2 -> 0
+  later changed records: 114; total records: 115 -> 110
 FAIL battle t_ecl_earliercopy
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].q: -2 -> 7
-  later changed records: 86; total records: 87 -> 61
+  state.units[0].facing: 5 -> 0
+  later changed records: 60; total records: 61 -> 55
 FAIL battle t_ecl_arcswarm
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 76; total records: 55 -> 77
+  state.units[0].facing: 5 -> 0
+  later changed records: 76; total records: 77 -> 56
 FAIL battle t_ecl_noonchoice
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 103; total records: 65 -> 104
+  state.units[0].facing: 5 -> 0
+  later changed records: 103; total records: 104 -> 58
 FAIL battle t_ecl_copyfires
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 2
-  later changed records: 77; total records: 73 -> 78
+  state.units[0].facing: 2 -> 0
+  later changed records: 77; total records: 78 -> 51
 FAIL battle t_ecl_coronashadow
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 49; total records: 50 -> 50
+  state.units[0].name: "The Unbroken" -> "Long Noon"
+  later changed records: 55; total records: 50 -> 56
 FAIL battle t_ecl_everyframe
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 53; total records: 54 -> 50
+  state.units[0].facing: 3 -> 0
+  later changed records: 57; total records: 50 -> 58
 FAIL battle t_ecl_noonrepeat
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 4 -> 3
-  later changed records: 71; total records: 64 -> 72
+  state.units[0].facing: 3 -> 0
+  later changed records: 71; total records: 72 -> 68
 FAIL battle t_ecl_onesuncopy
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 2
-  later changed records: 64; total records: 65 -> 42
+  state.units[0].facing: 2 -> 0
+  later changed records: 41; total records: 42 -> 36
 FAIL battle t_ecl_copiedbehind
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 4
-  later changed records: 72; total records: 53 -> 73
+  state.units[0].facing: 4 -> 0
+  later changed records: 72; total records: 73 -> 36
 FAIL battle t_ecl_unseenarchive
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 2
-  later changed records: 67; total records: 68 -> 60
+  state.units[0].facing: 2 -> 0
+  later changed records: 59; total records: 60 -> 45
 FAIL battle t_ecl_uncopiedtarget
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 2
-  later changed records: 67; total records: 68 -> 60
+  state.units[0].facing: 2 -> 0
+  later changed records: 59; total records: 60 -> 38
 FAIL battle t_ecl_iterationkill
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].q: 1 -> 0
-  later changed records: 115; total records: 116 -> 84
+  state.units[0].name: "The Unbroken" -> "Long Night"
+  later changed records: 83; total records: 84 -> 35
 FAIL battle t_ecl_silentarchive
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 68; total records: 69 -> 57
+  state.units[0].facing: 5 -> 0
+  later changed records: 56; total records: 57 -> 37
 FAIL battle t_ecl_outshadow
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 4 -> 3
-  later changed records: 82; total records: 50 -> 83
+  state.units[0].facing: 3 -> 0
+  later changed records: 82; total records: 83 -> 65
 FAIL battle t_ecl_longcopy
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 66; total records: 60 -> 67
+  state.units[0].facing: 3 -> 0
+  later changed records: 66; total records: 67 -> 43
 FAIL battle t_ecl_platesshadow
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].q: 1 -> 4
-  later changed records: 89; total records: 90 -> 60
+  state.units[0].q: 4 -> 3
+  later changed records: 92; total records: 60 -> 93
 FAIL battle t_ecl_twicerestored
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 5 -> 0
-  later changed records: 96; total records: 96 -> 97
+  state.units[0].r: 18 -> 12
+  later changed records: 113; total records: 97 -> 114
 FAIL battle t_ecl_layersshift
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 5 -> 1
-  later changed records: 77; total records: 78 -> 74
+  state.units[0].facing: 1 -> 0
+  later changed records: 73; total records: 74 -> 65
 FAIL battle t_ecl_nolayer
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 104; total records: 105 -> 99
+  state.units[0].facing: 5 -> 0
+  later changed records: 109; total records: 99 -> 110
 FAIL battle t_ecl_stillness
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 1 -> 3
-  later changed records: 147; total records: 119 -> 148
+  state.units[0].facing: 3 -> 0
+  later changed records: 147; total records: 148 -> 73
 FAIL battle t_ecl_tenthousand
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].q: 1 -> 3
-  later changed records: 152; total records: 153 -> 150
+  state.units[0].r: 18 -> 12
+  later changed records: 158; total records: 150 -> 159
 FAIL battle t_ecl_restoredfleet
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 100; total records: 101 -> 99
+  state.units[0].facing: 3 -> 0
+  later changed records: 98; total records: 99 -> 93
 FAIL battle t_ecl_iterationswap
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 2
-  later changed records: 52; total records: 52 -> 53
+  state.units[0].facing: 2 -> 0
+  later changed records: 52; total records: 53 -> 32
 FAIL battle t_ecl_flagshipindex
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 1
-  later changed records: 52; total records: 53 -> 50
+  state.units[0].facing: 1 -> 0
+  later changed records: 63; total records: 50 -> 64
 FAIL battle t_ecl_framezero
   turn 0, round 1, after tick player; unit x04 (player d_scythe)
-  state.units[0].facing: 5 -> 1
-  later changed records: 84; total records: 85 -> 59
+  state.units[0].facing: 1 -> 0
+  later changed records: 58; total records: 59 -> 55
 FAIL battle t_choosebrood
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 5
-  later changed records: 80; total records: 81 -> 54
+  state.units[0].facing: 5 -> 0
+  later changed records: 53; total records: 54 -> 47
 FAIL battle t_sporetide
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].q: 1 -> 0
-  later changed records: 96; total records: 48 -> 97
+  state.units[0].q: 0 -> 4
+  later changed records: 96; total records: 97 -> 52
 FAIL battle t_everythroat
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 4
-  later changed records: 52; total records: 53 -> 42
+  state.units[0].facing: 4 -> 0
+  later changed records: 48; total records: 42 -> 49
 FAIL battle t_secondthroat
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].q: 1 -> -2
-  later changed records: 106; total records: 107 -> 104
+  state.units[0].q: -2 -> 3
+  later changed records: 103; total records: 104 -> 77
 FAIL battle t_rundown
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].q: 1 -> -3
-  later changed records: 86; total records: 45 -> 87
+  state.units[0].q: -3 -> 4
+  later changed records: 89; total records: 87 -> 90
 FAIL battle t_razorprey
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 70; total records: 55 -> 71
+  state.units[0].facing: 2 -> 0
+  later changed records: 70; total records: 71 -> 60
 FAIL battle t_frenzyfeeds
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 94; total records: 95 -> 78
+  state.units[0].facing: 5 -> 0
+  later changed records: 114; total records: 78 -> 115
 FAIL battle t_breathbite
-  turn 0, round 1, after tick player; unit x06 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 82; total records: 83 -> 79
+  turn 0, round 1, after tick player; unit x08 (player b_razor)
+  state.units[0].facing: 2 -> 0
+  later changed records: 104; total records: 79 -> 105
 FAIL battle t_throatred
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 47; total records: 48 -> 37
+  state.units[0].facing: 5 -> 0
+  later changed records: 53; total records: 37 -> 54
 FAIL battle t_preyeverymouth
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 62; total records: 63 -> 62
+  state.units[0].facing: 3 -> 0
+  later changed records: 61; total records: 62 -> 47
 FAIL battle t_growhurts
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 68; total records: 58 -> 69
+  state.units[0].facing: 2 -> 0
+  later changed records: 68; total records: 69 -> 53
 FAIL battle t_skinthick
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 45; total records: 46 -> 35
+  state.units[0].facing: 2 -> 0
+  later changed records: 34; total records: 35 -> 34
 FAIL battle t_fleshknit
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 4
-  later changed records: 33; total records: 33 -> 34
+  state.units[0].facing: 4 -> 0
+  later changed records: 33; total records: 34 -> 25
 FAIL battle t_refuseholes
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[0].q: 1 -> 4
-  later changed records: 69; total records: 70 -> 69
+  state.units[0].q: 4 -> 2
+  later changed records: 68; total records: 69 -> 62
 FAIL battle t_tideend
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 33; total records: 33 -> 34
+  state.units[0].facing: 3 -> 0
+  later changed records: 33; total records: 34 -> 19
 FAIL battle t_tornback
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[0].q: 3 -> 0
-  later changed records: 70; total records: 71 -> 54
+  state.units[0].q: 0 -> 4
+  later changed records: 55; total records: 54 -> 56
 FAIL battle t_acidbeforeaim
   turn 0, round 1, after tick player; unit x04 (player b_spitter)
-  state.units[0].q: 1 -> 4
-  later changed records: 48; total records: 43 -> 49
+  state.units[0].name: "Sour Spine" -> "Spine Gullet"
+  later changed records: 48; total records: 49 -> 49
 FAIL battle t_throatspits
-  turn 0, round 1, after tick player; unit x03 (enemy h_dominion)
-  state.units[1].q: 17 -> 19
-  later changed records: 136; total records: 136 -> 137
+  turn 0, round 1, after tick player; unit x02 (player b_brood)
+  state.units[0].q: 1 -> 6
+  later changed records: 136; total records: 137 -> 109
 FAIL battle t_burnstays
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].facing: 0 -> 5
-  later changed records: 57; total records: 58 -> 42
+  state.units[0].facing: 5 -> 0
+  later changed records: 41; total records: 42 -> 41
 FAIL battle t_acidseams
   turn 0, round 1, after tick player; unit x04 (player b_spitter)
-  state.units[0].facing: 0 -> 4
-  later changed records: 45; total records: 43 -> 46
+  state.units[0].facing: 4 -> 0
+  later changed records: 51; total records: 46 -> 52
 FAIL battle t_manymouths
   turn 0, round 1, after tick player; unit x05 (player b_spitter)
-  state.units[0].facing: 0 -> 5
-  later changed records: 107; total records: 108 -> 94
+  state.units[0].facing: 5 -> 0
+  later changed records: 93; total records: 94 -> 93
 FAIL battle t_volleygrows
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].q: 1 -> 0
-  later changed records: 36; total records: 37 -> 36
+  state.units[0].name: "Cloud of Teeth" -> "Shrieker"
+  later changed records: 43; total records: 36 -> 44
 FAIL battle t_mouthdeep
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].facing: 0 -> 2
-  later changed records: 56; total records: 57 -> 52
+  state.units[0].facing: 2 -> 0
+  later changed records: 51; total records: 52 -> 29
 FAIL battle t_broodreserve
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 4
-  later changed records: 62; total records: 44 -> 63
+  state.units[0].facing: 4 -> 0
+  later changed records: 64; total records: 63 -> 65
 FAIL battle t_firstthroat
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 54; total records: 51 -> 55
+  state.units[0].facing: 3 -> 0
+  later changed records: 54; total records: 55 -> 39
 FAIL battle t_throatdeep
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].q: 1 -> 3
-  later changed records: 29; total records: 30 -> 25
+  state.units[0].q: 3 -> 6
+  later changed records: 24; total records: 25 -> 22
 FAIL battle t_hb_runbigger
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].q: 1 -> 3
-  later changed records: 53; total records: 54 -> 38
+  state.units[0].name: "Scrapjaw" -> "Forty Captains"
+  later changed records: 37; total records: 38 -> 33
 FAIL battle t_hb_fullthrottle
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 1
-  later changed records: 27; total records: 28 -> 18
+  state.units[0].facing: 1 -> 0
+  later changed records: 17; total records: 18 -> 17
 FAIL battle t_hb_packcloses
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 4
-  later changed records: 70; total records: 42 -> 71
+  state.units[0].facing: 4 -> 0
+  later changed records: 70; total records: 71 -> 41
 FAIL battle t_hb_closebarrage
   turn 0, round 1, after tick player; unit x04 (player c_raider)
-  state.units[0].facing: 0 -> 3
-  later changed records: 79; total records: 75 -> 80
+  state.units[0].facing: 3 -> 0
+  later changed records: 79; total records: 80 -> 78
 FAIL battle t_hb_allscars
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 2
-  later changed records: 50; total records: 45 -> 51
+  state.units[0].facing: 2 -> 0
+  later changed records: 50; total records: 51 -> 33
 FAIL battle t_hb_mawopens
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 2
-  later changed records: 56; total records: 39 -> 57
+  state.units[0].facing: 2 -> 0
+  later changed records: 56; total records: 57 -> 40
 FAIL battle t_hb_burncarry
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 4
-  later changed records: 43; total records: 44 -> 26
+  state.units[0].facing: 4 -> 0
+  later changed records: 35; total records: 26 -> 36
 FAIL battle t_hb_warlordrun
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 3
-  later changed records: 35; total records: 36 -> 20
+  state.units[0].facing: 3 -> 0
+  later changed records: 37; total records: 20 -> 38
 FAIL battle t_hb_knifeback
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 1
-  later changed records: 40; total records: 41 -> 39
+  state.units[0].facing: 1 -> 0
+  later changed records: 38; total records: 39 -> 38
 FAIL battle t_hb_darktorps
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 5
-  later changed records: 64; total records: 65 -> 34
+  state.units[0].facing: 5 -> 0
+  later changed records: 33; total records: 34 -> 33
 FAIL battle t_hb_cutturn
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].q: 1 -> 0
-  later changed records: 56; total records: 49 -> 57
+  state.units[0].q: 0 -> 3
+  later changed records: 56; total records: 57 -> 31
 FAIL battle t_hb_secondknife
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].q: 1 -> 0
-  later changed records: 61; total records: 62 -> 47
+  state.units[0].name: "Cinder Wolf" -> "Rust Maw"
+  later changed records: 55; total records: 47 -> 56
 FAIL battle t_hb_smilecut
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 4
-  later changed records: 37; total records: 38 -> 33
+  state.units[0].facing: 4 -> 0
+  later changed records: 32; total records: 33 -> 32
 FAIL battle t_hb_everyknife
   turn 0, round 1, after tick player; unit x05 (player c_raider)
-  state.units[0].facing: 2 -> 3
-  later changed records: 40; total records: 38 -> 41
+  state.units[0].facing: 3 -> 0
+  later changed records: 40; total records: 41 -> 39
 FAIL battle t_hb_darkknives
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 3
-  later changed records: 64; total records: 65 -> 63
+  state.units[0].facing: 3 -> 0
+  later changed records: 62; total records: 63 -> 50
 FAIL battle t_hb_cutfeeds
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].q: 1 -> 4
-  later changed records: 53; total records: 51 -> 54
+  state.units[0].r: 7 -> 11
+  later changed records: 53; total records: 54 -> 49
 FAIL battle t_hb_patchedwing
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 58; total records: 52 -> 59
+  state.units[0].facing: 3 -> 0
+  later changed records: 58; total records: 59 -> 31
 FAIL battle t_hb_hulkmore
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 5
-  later changed records: 31; total records: 32 -> 30
+  state.units[0].facing: 5 -> 0
+  later changed records: 31; total records: 30 -> 32
 FAIL battle t_hb_retasked
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 2
-  later changed records: 106; total records: 107 -> 38
+  state.units[0].facing: 2 -> 0
+  later changed records: 138; total records: 38 -> 139
 FAIL battle t_hb_wreckline
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 44; total records: 28 -> 45
+  state.units[0].facing: 3 -> 0
+  later changed records: 44; total records: 45 -> 32
 FAIL battle t_hb_wholeyard
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 58; total records: 59 -> 51
+  state.units[0].facing: 3 -> 0
+  later changed records: 50; total records: 51 -> 29
 FAIL battle t_hb_screaming
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 1
-  later changed records: 135; total records: 136 -> 57
+  state.units[0].facing: 1 -> 0
+  later changed records: 57; total records: 57 -> 58
 FAIL battle t_hb_swarmscrap
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 2
-  later changed records: 64; total records: 65 -> 59
+  state.units[0].facing: 2 -> 0
+  later changed records: 58; total records: 59 -> 33
 FAIL battle t_hb_privatewing
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].q: 1 -> 3
-  later changed records: 56; total records: 57 -> 49
+  state.units[0].name: "Salvage Right" -> "Second Death"
+  later changed records: 48; total records: 49 -> 29
 FAIL battle t_hb_weldmatters
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 5
-  later changed records: 130; total records: 107 -> 131
+  state.units[0].facing: 5 -> 0
+  later changed records: 130; total records: 131 -> 87
 FAIL battle t_hb_patchguns
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 2
-  later changed records: 84; total records: 85 -> 80
+  state.units[0].facing: 2 -> 0
+  later changed records: 79; total records: 80 -> 76
 FAIL battle t_hb_scrapfront
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 2
-  later changed records: 104; total records: 105 -> 93
+  state.units[0].facing: 2 -> 0
+  later changed records: 92; total records: 93 -> 77
 FAIL battle t_hb_weldedfight
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].q: 1 -> 2
-  later changed records: 137; total records: 125 -> 138
+  state.units[0].name: "Ashen Grin" -> "Rust Maw"
+  later changed records: 137; total records: 138 -> 107
 FAIL battle t_hb_doublebolted
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 111; total records: 112 -> 96
+  state.units[0].facing: 3 -> 0
+  later changed records: 95; total records: 96 -> 91
 FAIL battle t_hb_packbites
   turn 0, round 1, after tick player; unit x03 (player c_reaver)
-  state.units[0].q: 1 -> 3
-  later changed records: 112; total records: 82 -> 113
+  state.units[0].q: 3 -> 4
+  later changed records: 112; total records: 113 -> 99
 FAIL battle t_hb_weldedwhole
   turn 0, round 1, after tick player; unit x03 (player c_reaver)
-  state.units[0].facing: 0 -> 3
-  later changed records: 105; total records: 89 -> 106
+  state.units[0].facing: 3 -> 0
+  later changed records: 105; total records: 106 -> 82
 FAIL battle t_hb_nothingbroken
   turn 0, round 1, after tick player; unit x03 (player c_raider)
-  state.units[0].facing: 0 -> 3
-  later changed records: 99; total records: 78 -> 100
+  state.units[0].facing: 3 -> 0
+  later changed records: 99; total records: 100 -> 85
 FAIL battle t_hb_preyscent
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 0 -> 1
-  later changed records: 62; total records: 63 -> 31
+  state.units[0].facing: 1 -> 0
+  later changed records: 35; total records: 31 -> 36
 FAIL battle t_hb_loosepack
   turn 0, round 1, after tick player; unit x02 (player c_raider)
-  state.units[0].sh[0]: 5 -> 13
-  later changed records: 52; total records: 32 -> 53
+  state.units[0].q: 1 -> 4
+  later changed records: 52; total records: 53 -> 39
 FAIL battle t_hb_firstscar
-  turn 0, round 1, after tick player; unit x07 (enemy h_dominion)
-  state.units[3].q: 14 -> 13
-  later changed records: 69; total records: 70 -> 51
+  turn 0, round 1, after tick player; unit x04 (player c_raider)
+  state.units[0].name: "Ashen Grin" -> "Cold Trail"
+  later changed records: 52; total records: 51 -> 53
 FAIL battle t_hb_trophystandard
   turn 0, round 1, after tick player; unit x02 (player c_marauder)
-  state.units[0].facing: 0 -> 3
-  later changed records: 34; total records: 17 -> 35
+  state.units[0].facing: 3 -> 0
+  later changed records: 34; total records: 35 -> 18
 FAIL battle t_heg_widenet
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 65; total records: 66 -> 42
+  state.units[0].facing: 2 -> 0
+  later changed records: 41; total records: 42 -> 32
 FAIL battle t_heg_secondvolley
   turn 0, round 1, after tick player; unit x04 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 79; total records: 80 -> 72
+  state.units[0].facing: 5 -> 0
+  later changed records: 71; total records: 72 -> 52
 FAIL battle t_heg_sharedsolution
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].r: 11 -> 10
-  later changed records: 55; total records: 43 -> 56
+  state.units[0].q: 1 -> 5
+  later changed records: 55; total records: 56 -> 42
 FAIL battle t_heg_colddrill
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 43; total records: 44 -> 43
+  state.units[0].facing: 5 -> 0
+  later changed records: 42; total records: 43 -> 43
 FAIL battle t_heg_rollingfire
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 64; total records: 65 -> 55
+  state.units[0].facing: 3 -> 0
+  later changed records: 54; total records: 55 -> 47
 FAIL battle t_heg_irontempo
   turn 0, round 1, after tick player; unit x04 (player h_picket)
-  state.units[0].facing: 0 -> 2
-  later changed records: 137; total records: 130 -> 138
+  state.units[0].facing: 2 -> 0
+  later changed records: 137; total records: 138 -> 117
 FAIL battle t_heg_livingrelay
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 72; total records: 59 -> 73
+  state.units[0].facing: 5 -> 0
+  later changed records: 72; total records: 73 -> 44
 FAIL battle t_heg_onevoice
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 74; total records: 75 -> 60
+  state.units[0].facing: 3 -> 0
+  later changed records: 59; total records: 60 -> 45
 FAIL battle t_heg_formation
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].q: 1 -> 3
-  later changed records: 57; total records: 58 -> 54
+  state.units[0].q: 3 -> 4
+  later changed records: 53; total records: 54 -> 40
 FAIL battle t_heg_drill
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].q: 1 -> -2
-  later changed records: 79; total records: 48 -> 80
+  state.units[0].q: -2 -> 3
+  later changed records: 79; total records: 80 -> 44
 FAIL battle t_heg_beacon
-  turn 0, round 1, after tick player; unit x06 (player h_vanguard)
-  state.units[1].q: 2 -> 0
-  later changed records: 56; total records: 57 -> 56
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].q: 1 -> 5
+  later changed records: 55; total records: 56 -> 43
 FAIL battle t_heg_stdforward
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 50; total records: 51 -> 42
+  state.units[0].facing: 5 -> 0
+  later changed records: 43; total records: 42 -> 44
 FAIL battle t_heg_filedtriplicate
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 56; total records: 49 -> 57
+  state.units[0].facing: 3 -> 0
+  later changed records: 56; total records: 57 -> 37
 FAIL battle t_heg_strikebook
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 63; total records: 64 -> 57
+  state.units[0].facing: 3 -> 0
+  later changed records: 56; total records: 57 -> 45
 FAIL battle t_heg_crossfire
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 54; total records: 55 -> 41
+  state.units[0].facing: 2 -> 0
+  later changed records: 40; total records: 41 -> 40
 FAIL battle t_heg_filedbefore
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].q: 1 -> 0
-  later changed records: 53; total records: 54 -> 53
+  state.units[0].name: "MDV Ascendancy" -> "MDV Optimal"
+  later changed records: 55; total records: 53 -> 56
 FAIL battle t_heg_totalinterdiction
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 4
-  later changed records: 60; total records: 61 -> 57
+  state.units[0].facing: 4 -> 0
+  later changed records: 76; total records: 57 -> 77
 FAIL battle t_heg_sevenbreach
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 75; total records: 55 -> 76
+  state.units[0].facing: 3 -> 0
+  later changed records: 75; total records: 76 -> 46
 FAIL battle t_heg_permanentfile
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 78; total records: 67 -> 79
+  state.units[0].facing: 5 -> 2
+  later changed records: 78; total records: 79 -> 47
 FAIL battle t_heg_oneorder
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 53; total records: 54 -> 53
+  state.units[0].facing: 3 -> 0
+  later changed records: 52; total records: 53 -> 43
 FAIL battle t_heg_cruisers
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 3
-  later changed records: 96; total records: 72 -> 97
+  state.units[0].facing: 3 -> 0
+  later changed records: 96; total records: 97 -> 44
 FAIL battle t_heg_launchorder
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 5
-  later changed records: 59; total records: 44 -> 60
+  state.units[0].facing: 5 -> 0
+  later changed records: 59; total records: 60 -> 43
 FAIL battle t_heg_secondwave
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 4
-  later changed records: 76; total records: 77 -> 73
+  state.units[0].facing: 4 -> 0
+  later changed records: 72; total records: 73 -> 67
 FAIL battle t_heg_rehearsed
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 3
-  later changed records: 69; total records: 52 -> 70
+  state.units[0].facing: 3 -> 0
+  later changed records: 69; total records: 70 -> 54
 FAIL battle t_heg_fullgroup
   turn 0, round 1, after tick player; unit x02 (player h_vanguard)
-  state.units[0].facing: 0 -> 2
-  later changed records: 116; total records: 117 -> 94
+  state.units[0].facing: 2 -> 0
+  later changed records: 93; total records: 94 -> 91
 FAIL battle t_heg_escorts
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 1
-  later changed records: 83; total records: 84 -> 69
+  state.units[0].facing: 1 -> 0
+  later changed records: 68; total records: 69 -> 67
 FAIL battle t_heg_onetarget
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].q: 2 -> 0
-  later changed records: 89; total records: 43 -> 90
+  state.units[0].q: 0 -> 4
+  later changed records: 89; total records: 90 -> 44
 FAIL battle t_heg_standinggroup
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 0 -> 3
-  later changed records: 74; total records: 65 -> 75
+  state.units[0].facing: 3 -> 5
+  later changed records: 74; total records: 75 -> 58
 FAIL battle t_heg_columnstraight
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 1
-  later changed records: 112; total records: 113 -> 111
+  state.units[0].facing: 1 -> 0
+  later changed records: 110; total records: 111 -> 88
 FAIL battle t_heg_overflow
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 137; total records: 138 -> 107
+  state.units[0].facing: 3 -> 0
+  later changed records: 106; total records: 107 -> 75
 FAIL battle t_heg_bell
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 114; total records: 115 -> 101
+  state.units[0].facing: 2 -> 0
+  later changed records: 100; total records: 101 -> 71
 FAIL battle t_heg_rotation
   turn 0, round 1, after tick player; unit x06 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 127; total records: 128 -> 75
+  state.units[0].facing: 2 -> 0
+  later changed records: 82; total records: 75 -> 83
 FAIL battle t_heg_columnendures
   turn 0, round 1, after tick player; unit x05 (player h_picket)
-  state.units[0].q: 2 -> -2
-  later changed records: 93; total records: 94 -> 67
+  state.units[0].name: "MDV Comptroller" -> "MDV Arbiter"
+  later changed records: 66; total records: 67 -> 66
 FAIL battle t_heg_filedarmor
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 119; total records: 120 -> 99
+  state.units[0].facing: 2 -> 0
+  later changed records: 98; total records: 99 -> 79
 FAIL battle t_heg_standardcovers
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].q: 2 -> 1
-  later changed records: 114; total records: 115 -> 91
+  state.units[0].q: 1 -> 6
+  later changed records: 90; total records: 91 -> 65
 FAIL battle t_heg_flagshipstandard
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 108; total records: 109 -> 97
+  state.units[0].facing: 2 -> 0
+  later changed records: 96; total records: 97 -> 84
 FAIL battle t7a_flightpaths
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 1
-  later changed records: 87; total records: 88 -> 81
+  state.units[0].facing: 1 -> 0
+  later changed records: 87; total records: 81 -> 88
 FAIL battle t7a_replay
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 3
-  later changed records: 96; total records: 91 -> 97
+  state.units[0].facing: 3 -> 0
+  later changed records: 96; total records: 97 -> 80
 FAIL battle t7a_starlings
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 5
-  later changed records: 97; total records: 98 -> 86
+  state.units[0].facing: 5 -> 0
+  later changed records: 90; total records: 86 -> 91
 FAIL battle t7a_flightcast
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 1
-  later changed records: 72; total records: 73 -> 70
+  state.units[0].facing: 1 -> 0
+  later changed records: 75; total records: 70 -> 76
 FAIL battle t7a_forgeahead
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 1
-  later changed records: 96; total records: 95 -> 97
+  state.units[0].facing: 1 -> 0
+  later changed records: 98; total records: 97 -> 99
 FAIL battle t7a_onelens
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 3 -> 0
-  later changed records: 50; total records: 40 -> 51
+  state.units[0].q: 3 -> 6
+  later changed records: 50; total records: 51 -> 36
 FAIL battle t7a_lighttogether
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 5 -> 0
-  later changed records: 42; total records: 30 -> 43
+  state.units[0].name: "Clear Whisper" -> "Last Reflection"
+  later changed records: 42; total records: 43 -> 31
 FAIL battle t7a_sunlens
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 5 -> 2
-  later changed records: 46; total records: 47 -> 33
+  state.units[0].facing: 2 -> 0
+  later changed records: 35; total records: 33 -> 36
 FAIL battle t7a_mirroraside
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].r: 11 -> 13
-  later changed records: 73; total records: 65 -> 74
+  state.units[0].name: "Glass Heron" -> "Last Reflection"
+  later changed records: 73; total records: 74 -> 45
 FAIL battle t7a_splitthree
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 0
-  later changed records: 64; total records: 65 -> 64
+  state.units[0].q: 0 -> 6
+  later changed records: 63; total records: 64 -> 45
 FAIL battle t7a_fleetelsewhere
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 1
-  later changed records: 70; total records: 71 -> 70
+  state.units[0].facing: 1 -> 0
+  later changed records: 69; total records: 70 -> 47
 FAIL battle t7a_weakside
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 37; total records: 38 -> 37
+  state.units[0].facing: 2 -> 0
+  later changed records: 36; total records: 37 -> 26
 FAIL battle t7a_prismsface
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 37; total records: 38 -> 37
+  state.units[0].facing: 3 -> 0
+  later changed records: 36; total records: 37 -> 27
 FAIL battle t7a_lensrotates
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 4
-  later changed records: 36; total records: 37 -> 35
+  state.units[0].facing: 4 -> 0
+  later changed records: 34; total records: 35 -> 27
 FAIL battle t7a_facetlit
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 37; total records: 25 -> 38
+  state.units[0].facing: 2 -> 0
+  later changed records: 37; total records: 38 -> 27
 FAIL battle t7a_ledgerarcs
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 5
-  later changed records: 40; total records: 35 -> 41
+  state.units[0].facing: 5 -> 0
+  later changed records: 40; total records: 41 -> 41
 FAIL battle t7a_debtdue
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 54; total records: 54 -> 55
+  state.units[0].facing: 2 -> 0
+  later changed records: 54; total records: 55 -> 48
 FAIL battle t7a_grandledger
-  turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[1].q: 3 -> 0
-  later changed records: 51; total records: 52 -> 35
+  turn 0, round 1, after tick player; unit x03 (player penitent)
+  state.units[0].name: "Vigilant Ash" -> "Iron Dusk"
+  later changed records: 54; total records: 35 -> 55
 FAIL battle t7a_lastaccount
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 5
-  later changed records: 37; total records: 38 -> 38
+  state.units[0].facing: 5 -> 0
+  later changed records: 111; total records: 38 -> 112
 FAIL battle t7a_torpfirst
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 3
-  later changed records: 62; total records: 62 -> 63
+  state.units[0].facing: 3 -> 0
+  later changed records: 62; total records: 63 -> 57
 FAIL battle t7a_rearreckoning
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 5
-  later changed records: 68; total records: 57 -> 69
+  state.units[0].facing: 5 -> 0
+  later changed records: 68; total records: 69 -> 69
 FAIL battle t7a_salvoend
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 0 -> 3
-  later changed records: 78; total records: 79 -> 56
+  state.units[0].facing: 3 -> 0
+  later changed records: 80; total records: 56 -> 81
 FAIL battle t7a_accountsplits
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 3
-  later changed records: 84; total records: 85 -> 68
+  state.units[0].facing: 3 -> 0
+  later changed records: 67; total records: 68 -> 50
 FAIL battle t7a_screensshift
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 1
-  later changed records: 48; total records: 35 -> 49
+  state.units[0].facing: 1 -> 0
+  later changed records: 48; total records: 49 -> 26
 FAIL battle t7a_wallearly
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 3
-  later changed records: 48; total records: 49 -> 36
+  state.units[0].facing: 3 -> 0
+  later changed records: 35; total records: 36 -> 26
 FAIL battle t7a_wallmoves
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 3
-  later changed records: 51; total records: 52 -> 35
+  state.units[0].facing: 3 -> 0
+  later changed records: 34; total records: 35 -> 27
 FAIL battle t7b_ecl_formation_a
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 100; total records: 101 -> 71
+  state.units[0].facing: 3 -> 0
+  later changed records: 70; total records: 71 -> 69
 FAIL battle t7b_ecl_formation_b
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 1
-  later changed records: 95; total records: 96 -> 38
+  state.units[0].facing: 1 -> 4
+  later changed records: 62; total records: 38 -> 63
 FAIL battle t7b_ecl_formation_c
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 82; total records: 83 -> 48
+  state.units[0].facing: 3 -> 0
+  later changed records: 47; total records: 48 -> 42
 FAIL battle t7b_ecl_formation_d
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 1 -> 4
-  later changed records: 57; total records: 42 -> 58
+  state.units[0].facing: 4 -> 0
+  later changed records: 60; total records: 58 -> 61
 FAIL battle t7b_ecl_shadow
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 5 -> 0
-  later changed records: 71; total records: 64 -> 72
+  state.units[0].name: "The Unsleeping" -> "Sunless Hours"
+  later changed records: 71; total records: 72 -> 55
 FAIL battle t7b_ecl_wall
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 4 -> 3
-  later changed records: 97; total records: 75 -> 98
+  state.units[0].facing: 3 -> 0
+  later changed records: 110; total records: 98 -> 111
 FAIL battle t7b_ecl_archive
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 5 -> 0
-  later changed records: 109; total records: 110 -> 59
+  state.units[0].q: 0 -> 4
+  later changed records: 58; total records: 59 -> 56
 FAIL battle t7b_ecl_iterfire
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 90; total records: 91 -> 55
+  state.units[0].facing: 3 -> 0
+  later changed records: 56; total records: 55 -> 57
 FAIL battle r1423_totality_escort
   turn 0, round 1, after tick player; unit x06 (player ascendant)
-  state.units[0].facing: 4 -> 3
-  later changed records: 213; total records: 214 -> 198
+  state.units[0].facing: 3 -> 0
+  later changed records: 197; total records: 198 -> 193
 FAIL battle t7b_ecl_triage
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 104; total records: 105 -> 84
+  state.units[0].facing: 5 -> 0
+  later changed records: 105; total records: 84 -> 106
 FAIL battle t7b_ch_broodsplits
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 2
-  later changed records: 81; total records: 82 -> 80
+  state.units[0].facing: 2 -> 0
+  later changed records: 79; total records: 80 -> 50
 FAIL battle t7b_ch_nine
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].q: 1 -> 2
-  later changed records: 83; total records: 62 -> 84
+  state.units[0].q: 2 -> 6
+  later changed records: 83; total records: 84 -> 44
 FAIL battle t7b_ch_teeth
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 87; total records: 80 -> 88
+  state.units[0].facing: 3 -> 0
+  later changed records: 87; total records: 88 -> 68
 FAIL battle t7b_ch_tideearly
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[0].facing: 5 -> 2
-  later changed records: 65; total records: 54 -> 66
+  state.units[0].facing: 2 -> 0
+  later changed records: 65; total records: 66 -> 48
 FAIL battle t7b_ch_growth
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 2
-  later changed records: 90; total records: 91 -> 80
+  state.units[0].facing: 2 -> 0
+  later changed records: 79; total records: 80 -> 67
 FAIL battle t7b_ch_spat
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].q: 1 -> -3
-  later changed records: 79; total records: 61 -> 80
+  state.units[0].name: "Crawling Maw" -> "Gnawing Cyst"
+  later changed records: 79; total records: 80 -> 50
 FAIL battle t7b_ecl_targetarchived
-  turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 5
-  later changed records: 55; total records: 56 -> 26
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].facing: 5 -> 0
+  later changed records: 45; total records: 26 -> 46
 FAIL battle t529_roles_strike
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 2
-  later changed records: 80; total records: 63 -> 81
+  state.units[0].facing: 2 -> 0
+  later changed records: 80; total records: 81 -> 76
 FAIL battle t529_roles_screen
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 71; total records: 70 -> 72
+  state.units[0].facing: 3 -> 0
+  later changed records: 71; total records: 72 -> 68
 FAIL battle t529_roles_mend
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].r: 11 -> 10
-  later changed records: 72; total records: 67 -> 73
+  state.units[0].q: 1 -> 4
+  later changed records: 72; total records: 73 -> 58
 FAIL battle t529_roles_change
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 1
-  later changed records: 80; total records: 76 -> 81
+  state.units[0].facing: 1 -> 0
+  later changed records: 80; total records: 81 -> 77
 FAIL battle t529_spawned
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].facing: 0 -> 2
-  later changed records: 99; total records: 100 -> 47
+  state.units[0].facing: 2 -> 0
+  later changed records: 46; total records: 47 -> 36
 FAIL battle t529_nostop
   turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].facing: 0 -> 5
-  later changed records: 115; total records: 116 -> 44
+  state.units[0].facing: 5 -> 0
+  later changed records: 92; total records: 44 -> 93
 FAIL battle t529_scent
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 5 -> 3
-  later changed records: 43; total records: 41 -> 44
+  state.units[0].facing: 3 -> 0
+  later changed records: 43; total records: 44 -> 43
 FAIL battle t529_may_debt_no
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 5
-  later changed records: 53; total records: 40 -> 54
+  state.units[0].facing: 5 -> 0
+  later changed records: 53; total records: 54 -> 44
 FAIL battle t529_may_grow_no
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 1
-  later changed records: 64; total records: 65 -> 50
+  state.units[0].facing: 1 -> 0
+  later changed records: 50; total records: 50 -> 51
 FAIL battle s983_station_defend
-  turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 1 -> 10
-  later changed records: 142; total records: 119 -> 143
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 142; total records: 143 -> 143
 FAIL battle s983_station_plain
   turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].facing: 2 -> 1
-  later changed records: 164; total records: 89 -> 165
+  state.units[0].facing: 1 -> 5
+  later changed records: 164; total records: 165 -> 75
 FAIL battle s983_teaching_station_defend
   turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].q: 1 -> 6
-  later changed records: 93; total records: 66 -> 94
+  state.units[0].q: 6 -> 7
+  later changed records: 100; total records: 94 -> 101
 FAIL battle s1450_undo
   turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[0].q: 1 -> 0
-  later changed records: 201; total records: 202 -> 183
+  state.units[0].q: 0 -> 5
+  later changed records: 185; total records: 183 -> 186
 FAIL battle s1450_undo_chorus
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 99; total records: 99 -> 100
+  state.units[0].facing: 5 -> 0
+  later changed records: 99; total records: 100 -> 93
 FAIL battle s1450_undo_classic
-  turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].facing: 4 -> 0
-  later changed records: 320; total records: 316 -> 321
+  turn 0, round 1, after tick player; unit none (battle state)
+  state.b.map.line: <missing> -> false
+  later changed records: 320; total records: 321 -> 321
 FAIL battle s1447_ion_pulse
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 1 -> 0
-  later changed records: 134; total records: 135 -> 115
+  state.units[0].q: 0 -> 5
+  later changed records: 114; total records: 115 -> 96
 FAIL battle s1480
-  turn 0, round 1, after tick player; unit x06 (player cathedral)
-  state.units[0].gravAssist: <missing> -> false
-  later changed records: 218; total records: 219 -> 128
+  turn 0, round 1, after tick player; unit x07 (player penitent)
+  state.units[1].facing: 1 -> 0
+  later changed records: 245; total records: 128 -> 246
 FAIL battle r1653_gunnery
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 2 -> 3
-  later changed records: 186; total records: 165 -> 187
+  state.units[0].facing: 3 -> 0
+  later changed records: 186; total records: 187 -> 152
 FAIL battle r1653_afterburn
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 10 -> 3
-  later changed records: 166; total records: 155 -> 167
+  state.units[0].q: 3 -> 5
+  later changed records: 166; total records: 167 -> 137
 FAIL battle r1653_flankmark
   turn 0, round 1, after tick player; unit x05 (player c_marauder)
-  state.units[0].facing: 0 -> 2
-  later changed records: 147; total records: 148 -> 113
+  state.units[0].facing: 2 -> 0
+  later changed records: 121; total records: 113 -> 122
 FAIL battle r1653_spotter
   turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].facing: 0 -> 2
-  later changed records: 195; total records: 196 -> 105
+  state.units[0].facing: 2 -> 0
+  later changed records: 104; total records: 105 -> 100
 FAIL battle r1653_lastlight
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 4 -> 6
-  later changed records: 195; total records: 196 -> 171
+  state.units[0].facing: 5 -> 0
+  later changed records: 170; total records: 171 -> 118
 FAIL battle r1653_coolant
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 137; total records: 113 -> 138
+  state.units[0].facing: 3 -> 0
+  later changed records: 137; total records: 138 -> 138
 FAIL battle r1653_spare
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: -1 -> 3
-  later changed records: 195; total records: 196 -> 143
+  state.units[0].facing: 5 -> 0
+  later changed records: 142; total records: 143 -> 98
 FAIL battle r1653_ram
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 5 -> 4
-  later changed records: 168; total records: 169 -> 104
+  state.units[0].facing: 4 -> 0
+  later changed records: 168; total records: 104 -> 169
 FAIL battle r1653_mirror
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 1 -> 5
-  later changed records: 139; total records: 140 -> 133
+  state.units[0].facing: 5 -> 2
+  later changed records: 150; total records: 133 -> 151
 FAIL battle r1653_beacon
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 5 -> 1
-  later changed records: 188; total records: 128 -> 189
+  state.units[0].facing: 1 -> 0
+  later changed records: 188; total records: 189 -> 79
 FAIL battle r1653_quiet
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 0 -> 3
-  later changed records: 172; total records: 159 -> 173
+  state.units[0].facing: 3 -> 0
+  later changed records: 172; total records: 173 -> 162
 FAIL battle r1653_impact_bracing
   turn 0, round 1, after tick player; unit x04 (player c_hulk)
-  state.units[0].facing: 1 -> 3
-  later changed records: 156; total records: 157 -> 146
+  state.units[0].facing: 3 -> 0
+  later changed records: 145; total records: 146 -> 137
 FAIL battle r1653_chaser
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].facing: 0 -> 5
-  later changed records: 178; total records: 179 -> 130
+  state.units[0].facing: 5 -> 0
+  later changed records: 130; total records: 130 -> 131
 FAIL battle r1653_spill
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].q: 5 -> 3
-  later changed records: 114; total records: 115 -> 74
+  state.units[0].facing: 1 -> 0
+  later changed records: 73; total records: 74 -> 52
 FAIL battle r1653_relay
   turn 0, round 1, after tick player; unit x05 (player penitent)
-  state.units[0].q: 5 -> 3
-  later changed records: 136; total records: 137 -> 120
+  state.units[0].facing: 1 -> 0
+  later changed records: 140; total records: 120 -> 141
 FAIL battle s1649_fold
   turn 0, round 1, after tick player; unit x05 (player d_jackal)
-  state.units[0].facing: 2 -> 5
-  later changed records: 151; total records: 152 -> 135
+  state.units[0].facing: 5 -> 0
+  later changed records: 161; total records: 135 -> 162
 FAIL battle s1649_frenzy
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 2 -> 3
-  later changed records: 103; total records: 104 -> 58
+  state.units[0].facing: 3 -> 0
+  later changed records: 91; total records: 58 -> 92
 FAIL battle t7a_flightcast_m3
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 1
-  later changed records: 72; total records: 73 -> 70
+  state.units[0].facing: 1 -> 0
+  later changed records: 75; total records: 70 -> 76
 FAIL battle t7a_forgeahead_m3
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 2
-  later changed records: 85; total records: 79 -> 86
+  state.units[0].facing: 2 -> 0
+  later changed records: 90; total records: 86 -> 91
 FAIL battle t_ecl_outshadow_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 1 -> 4
-  later changed records: 42; total records: 33 -> 43
+  state.units[0].facing: 4 -> 0
+  later changed records: 43; total records: 43 -> 44
 FAIL battle t_ecl_longcopy_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 61; total records: 60 -> 62
+  state.units[0].facing: 3 -> 0
+  later changed records: 61; total records: 62 -> 43
 FAIL battle t_rollwings_m3
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 5
-  later changed records: 73; total records: 74 -> 70
+  state.units[0].facing: 5 -> 0
+  later changed records: 69; total records: 70 -> 40
 FAIL battle t_oathwings_m3
   turn 0, round 1, after tick player; unit x03 (player reliquary)
-  state.units[0].facing: 0 -> 3
-  later changed records: 113; total records: 91 -> 114
+  state.units[0].facing: 3 -> 0
+  later changed records: 113; total records: 114 -> 51
 FAIL battle t_hb_burncarry_m3
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].q: 1 -> -2
-  later changed records: 39; total records: 38 -> 40
+  state.units[0].q: -2 -> 5
+  later changed records: 39; total records: 40 -> 26
 FAIL battle t_hb_warlordrun_m3
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].r: 11 -> 10
-  later changed records: 38; total records: 36 -> 39
+  state.units[0].q: 1 -> 3
+  later changed records: 38; total records: 39 -> 25
 FAIL battle t_heg_livingrelay_m3
   turn 0, round 1, after tick player; unit x09 (player h_dominion)
-  state.units[0].facing: 0 -> 5
-  later changed records: 75; total records: 76 -> 74
+  state.units[0].facing: 5 -> 0
+  later changed records: 75; total records: 74 -> 76
 FAIL battle t_heg_onevoice_m3
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 3
-  later changed records: 81; total records: 68 -> 82
+  state.units[0].facing: 3 -> 0
+  later changed records: 81; total records: 82 -> 45
 FAIL battle t_ecl_tenthousand_m3
   turn 0, round 1, after tick player; unit x05 (player d_harvester)
-  state.units[0].facing: 0 -> 4
-  later changed records: 160; total records: 143 -> 161
+  state.units[0].facing: 4 -> 0
+  later changed records: 160; total records: 161 -> 159
 FAIL battle t_ecl_restoredfleet_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 100; total records: 101 -> 99
+  state.units[0].facing: 3 -> 0
+  later changed records: 98; total records: 99 -> 85
 FAIL battle t7a_salvoend_m3
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].facing: 5 -> 3
-  later changed records: 93; total records: 94 -> 85
+  state.units[0].q: 17 -> 18
+  later changed records: 89; total records: 85 -> 90
 FAIL battle t_namedprey_m3
   turn 0, round 1, after tick player; unit x03 (player harrow)
-  state.units[0].r: 11 -> 13
-  later changed records: 64; total records: 46 -> 65
+  state.units[0].q: 1 -> 6
+  later changed records: 64; total records: 65 -> 55
 FAIL battle t_heg_standardcovers_m3
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].q: 2 -> 1
-  later changed records: 142; total records: 111 -> 143
+  state.units[0].q: 1 -> 6
+  later changed records: 142; total records: 143 -> 75
 FAIL battle t_heg_flagshipstandard_m3
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 125; total records: 115 -> 126
+  state.units[0].facing: 2 -> 0
+  later changed records: 125; total records: 126 -> 89
 FAIL battle t7b_ch_nine_m3
   turn 0, round 1, after tick player; unit x03 (player b_brood)
-  state.units[0].q: 1 -> 2
-  later changed records: 114; total records: 115 -> 97
+  state.units[0].q: 2 -> 6
+  later changed records: 96; total records: 97 -> 40
 FAIL battle t529_nostop_m3
   turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].q: -1 -> 0
-  later changed records: 101; total records: 102 -> 96
+  state.units[0].facing: 5 -> 0
+  later changed records: 95; total records: 96 -> 58
 FAIL battle t_tideend_m3
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 35; total records: 35 -> 36
+  state.units[0].facing: 3 -> 0
+  later changed records: 35; total records: 36 -> 27
 FAIL battle t_tornback_m3
   turn 0, round 1, after tick player; unit x04 (player b_drone)
-  state.units[0].q: 3 -> 0
-  later changed records: 70; total records: 71 -> 54
+  state.units[0].q: 0 -> 4
+  later changed records: 55; total records: 54 -> 56
 FAIL battle t_wardglass_m3
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 69; total records: 70 -> 46
+  state.units[0].facing: 2 -> 0
+  later changed records: 82; total records: 46 -> 83
 FAIL battle t7a_facetlit_m3
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 2
-  later changed records: 37; total records: 25 -> 38
+  state.units[0].facing: 2 -> 0
+  later changed records: 37; total records: 38 -> 27
 FAIL battle t_hb_swarmscrap_m3
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].q: 1 -> 0
-  later changed records: 72; total records: 64 -> 73
+  state.units[0].q: 0 -> 5
+  later changed records: 72; total records: 73 -> 32
 FAIL battle t_hb_privatewing_m3
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].q: 1 -> 0
-  later changed records: 117; total records: 118 -> 87
+  state.units[0].q: 0 -> 5
+  later changed records: 86; total records: 87 -> 61
 FAIL battle t_ecl_tenthframe_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 3 -> 2
-  later changed records: 114; total records: 104 -> 115
+  state.units[0].facing: 2 -> 0
+  later changed records: 114; total records: 115 -> 110
 FAIL battle t_ecl_earliercopy_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].q: -2 -> 7
-  later changed records: 86; total records: 87 -> 61
+  state.units[0].facing: 5 -> 0
+  later changed records: 60; total records: 61 -> 57
 FAIL battle t_throatred_m3
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 0 -> 5
-  later changed records: 46; total records: 47 -> 37
+  state.units[0].facing: 5 -> 0
+  later changed records: 36; total records: 37 -> 32
 FAIL battle t_preyeverymouth_m3
   turn 0, round 1, after tick player; unit x06 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 85; total records: 86 -> 83
+  state.units[0].facing: 3 -> 0
+  later changed records: 82; total records: 83 -> 60
 FAIL battle t_heg_onetarget_m3
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].q: 2 -> 0
-  later changed records: 72; total records: 42 -> 73
+  state.units[0].q: 0 -> 4
+  later changed records: 72; total records: 73 -> 42
 FAIL battle t_heg_standinggroup_m3
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].q: 2 -> 0
-  later changed records: 89; total records: 84 -> 90
+  state.units[0].q: 0 -> 5
+  later changed records: 89; total records: 90 -> 51
 FAIL battle t_hb_darkknives_m3
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].facing: 0 -> 3
-  later changed records: 55; total records: 49 -> 56
+  state.units[0].facing: 3 -> 0
+  later changed records: 55; total records: 56 -> 43
 FAIL battle t_hb_cutfeeds_m3
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
-  state.units[0].q: 1 -> 4
-  later changed records: 46; total records: 35 -> 47
+  state.units[0].r: 7 -> 11
+  later changed records: 46; total records: 47 -> 37
 FAIL battle t_ecl_noonrepeat_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 4 -> 3
-  later changed records: 72; total records: 67 -> 73
+  state.units[0].facing: 3 -> 0
+  later changed records: 78; total records: 73 -> 79
 FAIL battle t_ecl_onesuncopy_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 0 -> 3
-  later changed records: 49; total records: 47 -> 50
+  state.units[0].facing: 3 -> 0
+  later changed records: 49; total records: 50 -> 40
 FAIL battle t_irontestament_m3
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 5
-  later changed records: 56; total records: 57 -> 36
+  state.units[0].facing: 5 -> 0
+  later changed records: 35; total records: 36 -> 24
 FAIL battle t7a_wallmoves_m3
   turn 0, round 1, after tick player; unit x03 (player cathedral)
-  state.units[0].facing: 0 -> 3
-  later changed records: 51; total records: 52 -> 35
+  state.units[0].facing: 3 -> 0
+  later changed records: 34; total records: 35 -> 27
 FAIL battle t7a_fleetelsewhere_m3
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 1
-  later changed records: 70; total records: 71 -> 71
+  state.units[0].facing: 1 -> 0
+  later changed records: 70; total records: 71 -> 47
 FAIL battle t_falsehulls_m3
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 111; total records: 112 -> 107
+  state.units[0].facing: 3 -> 0
+  later changed records: 120; total records: 107 -> 121
 FAIL battle t7a_sunlens_m3
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 5 -> 2
-  later changed records: 45; total records: 46 -> 33
+  state.units[0].facing: 2 -> 0
+  later changed records: 36; total records: 33 -> 37
 FAIL battle t_flawforever_m3
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 0 -> 3
-  later changed records: 48; total records: 49 -> 48
+  state.units[0].facing: 3 -> 0
+  later changed records: 47; total records: 48 -> 47
 FAIL battle t_hb_weldedwhole_m3
   turn 0, round 1, after tick player; unit x03 (player c_reaver)
-  state.units[0].q: 1 -> 0
-  later changed records: 89; total records: 74 -> 90
+  state.units[0].q: 0 -> 5
+  later changed records: 89; total records: 90 -> 63
 FAIL battle t_hb_nothingbroken_m3
   turn 0, round 1, after tick player; unit x03 (player c_raider)
-  state.units[0].facing: 0 -> 3
-  later changed records: 100; total records: 101 -> 99
+  state.units[0].facing: 3 -> 0
+  later changed records: 98; total records: 99 -> 98
 FAIL battle t7a_grandledger_m3
-  turn 0, round 1, after tick player; unit x04 (player harrow)
-  state.units[1].q: 3 -> 0
-  later changed records: 51; total records: 52 -> 35
+  turn 0, round 1, after tick player; unit x03 (player penitent)
+  state.units[0].q: 1 -> 6
+  later changed records: 34; total records: 35 -> 32
 FAIL battle t7a_lastaccount_m3
   turn 0, round 1, after tick player; unit x03 (player penitent)
-  state.units[0].facing: 0 -> 2
-  later changed records: 94; total records: 95 -> 88
+  state.units[0].facing: 2 -> 0
+  later changed records: 87; total records: 88 -> 79
 FAIL battle t_volleygrows_m3
-  turn 0, round 1, after tick player; unit x05 (enemy h_dominion)
-  state.units[2].q: 17 -> 19
-  later changed records: 73; total records: 74 -> 72
+  turn 0, round 1, after tick player; unit x03 (player b_spitter)
+  state.units[0].q: 1 -> 4
+  later changed records: 71; total records: 72 -> 26
 FAIL battle t_mouthdeep_m3
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
-  state.units[0].facing: 0 -> 2
-  later changed records: 54; total records: 55 -> 45
+  state.units[0].facing: 2 -> 0
+  later changed records: 44; total records: 45 -> 27
 FAIL battle t_heg_permanentfile_m3
-  turn 0, round 1, after tick player; unit x06 (player h_interdictor)
-  state.units[1].q: 2 -> -1
-  later changed records: 162; total records: 122 -> 163
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].q: 0 -> 3
+  later changed records: 162; total records: 163 -> 76
 FAIL battle t_heg_oneorder_m3
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
-  state.units[0].r: 11 -> 8
-  later changed records: 138; total records: 118 -> 139
+  state.units[0].q: 1 -> 6
+  later changed records: 138; total records: 139 -> 71
 FAIL battle r1651_vex
   turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].r: 11 -> 10
-  later changed records: 102; total records: 103 -> 79
+  state.units[0].q: 1 -> 6
+  later changed records: 78; total records: 79 -> 52
 FAIL battle r1651_malek
   turn 0, round 1, after tick player; unit x05 (player harrow)
-  state.units[0].facing: 1 -> 2
-  later changed records: 84; total records: 85 -> 65
+  state.units[0].facing: 2 -> 0
+  later changed records: 64; total records: 65 -> 62
 FAIL battle r1651_ashgrove
   turn 0, round 1, after tick player; unit x05 (player reliquary)
-  state.units[0].facing: 4 -> 5
-  later changed records: 121; total records: 94 -> 122
+  state.units[0].facing: 5 -> 0
+  later changed records: 121; total records: 122 -> 74
 FAIL battle r1651_thale
   turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].q: 14 -> 6
-  later changed records: 142; total records: 74 -> 143
+  state.units[0].facing: 1 -> 0
+  later changed records: 142; total records: 143 -> 103
 FAIL battle r1651_kassar
   turn 0, round 1, after tick player; unit x03 (player h_vanguard)
-  state.units[0].facing: 0 -> 3
-  later changed records: 117; total records: 100 -> 118
+  state.units[0].facing: 3 -> 0
+  later changed records: 117; total records: 118 -> 79
 FAIL battle r1651_vorn
   turn 0, round 1, after tick player; unit x05 (player h_interdictor)
-  state.units[0].facing: 4 -> 0
-  later changed records: 64; total records: 62 -> 65
+  state.units[0].q: 1 -> 5
+  later changed records: 64; total records: 65 -> 39
 FAIL battle r1651_reyes
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
-  state.units[0].facing: 1 -> 2
-  later changed records: 164; total records: 113 -> 165
+  state.units[0].facing: 2 -> 0
+  later changed records: 164; total records: 165 -> 73
 FAIL battle r1651_maren
   turn 0, round 1, after tick player; unit x03 (player h_dominion)
-  state.units[0].facing: 0 -> 2
-  later changed records: 111; total records: 102 -> 112
+  state.units[0].facing: 2 -> 0
+  later changed records: 131; total records: 112 -> 132
 FAIL battle r1651_grax
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
-  state.units[0].facing: 3 -> 1
-  later changed records: 133; total records: 134 -> 115
+  state.units[0].facing: 1 -> 0
+  later changed records: 114; total records: 115 -> 109
 FAIL battle r1651_sable
   turn 0, round 1, after tick player; unit x05 (player c_reaver)
-  state.units[0].facing: 0 -> 2
-  later changed records: 121; total records: 122 -> 65
+  state.units[0].facing: 2 -> 0
+  later changed records: 64; total records: 65 -> 46
 FAIL battle r1651_mott
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].q: 1 -> 0
-  later changed records: 91; total records: 88 -> 92
+  state.units[0].q: 0 -> 6
+  later changed records: 93; total records: 92 -> 94
 FAIL battle r1651_vesh
   turn 0, round 1, after tick player; unit x03 (player c_hulk)
-  state.units[0].facing: 0 -> 3
-  later changed records: 169; total records: 170 -> 124
+  state.units[0].facing: 3 -> 0
+  later changed records: 126; total records: 124 -> 127
 FAIL battle r1651_matriarch
   turn 0, round 1, after tick player; unit x04 (player b_brood)
-  state.units[0].q: 8 -> -1
-  later changed records: 151; total records: 51 -> 152
+  state.units[0].facing: 5 -> 0
+  later changed records: 151; total records: 152 -> 64
 FAIL battle r1651_razormaw
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 1 -> 4
-  later changed records: 73; total records: 74 -> 68
+  state.units[0].facing: 4 -> 0
+  later changed records: 77; total records: 68 -> 78
 FAIL battle r1651_mending
   turn 0, round 1, after tick player; unit x03 (player b_razor)
-  state.units[0].facing: 0 -> 3
-  later changed records: 81; total records: 62 -> 82
+  state.units[0].facing: 3 -> 0
+  later changed records: 86; total records: 82 -> 87
 FAIL battle r1651_voice
   turn 0, round 1, after tick player; unit x04 (player b_razor)
-  state.units[0].facing: 1 -> 3
-  later changed records: 122; total records: 42 -> 123
+  state.units[0].facing: 3 -> 0
+  later changed records: 122; total records: 123 -> 50
 FAIL battle r1651_aelith
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
-  state.units[0].facing: 0 -> 5
-  later changed records: 129; total records: 130 -> 70
+  state.units[0].facing: 5 -> 0
+  later changed records: 69; total records: 70 -> 70
 FAIL battle r1651_vaelen
   turn 0, round 1, after tick player; unit x03 (player i_song)
-  state.units[0].q: 1 -> 3
-  later changed records: 82; total records: 83 -> 68
+  state.units[0].r: 9 -> 12
+  later changed records: 79; total records: 68 -> 80
 FAIL battle r1651_thorne
   turn 0, round 1, after tick player; unit x05 (player i_blade)
-  state.units[0].facing: 1 -> 0
-  later changed records: 158; total records: 159 -> 127
+  state.units[0].q: 0 -> 4
+  later changed records: 126; total records: 127 -> 105
 FAIL battle r1651_mirelle
   turn 0, round 1, after tick player; unit x04 (player i_song)
-  state.units[0].facing: 1 -> 3
-  later changed records: 118; total records: 119 -> 79
+  state.units[0].facing: 3 -> 0
+  later changed records: 78; total records: 79 -> 67
 FAIL battle r1651_nekhet
   turn 0, round 1, after tick player; unit x03 (player d_harvester)
-  state.units[0].q: 1 -> 3
-  later changed records: 67; total records: 66 -> 68
+  state.units[0].q: 3 -> 4
+  later changed records: 67; total records: 68 -> 48
 FAIL battle r1651_sekhmar
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
-  state.units[0].facing: 2 -> 5
-  later changed records: 55; total records: 40 -> 56
+  state.units[0].facing: 5 -> 0
+  later changed records: 81; total records: 56 -> 82
 FAIL battle r1651_anuket
   turn 0, round 1, after tick player; unit x05 (player d_jackal)
-  state.units[0].facing: 1 -> 2
-  later changed records: 101; total records: 102 -> 78
+  state.units[0].facing: 2 -> 0
+  later changed records: 77; total records: 78 -> 39
 FAIL battle r1651_khepra
   turn 0, round 1, after tick player; unit x04 (player d_jackal)
-  state.units[0].facing: 1 -> 0
-  later changed records: 62; total records: 58 -> 63
+  state.units[0].q: 1 -> 4
+  later changed records: 62; total records: 63 -> 61
 FAIL battle r1651_cmdoverride
   turn 0, round 1, after tick player; unit x04 (player penitent)
-  state.units[0].facing: 1 -> 5
-  later changed records: 57; total records: 51 -> 58
+  state.units[0].facing: 5 -> 0
+  later changed records: 78; total records: 58 -> 79
 FAIL file threat_s4.json
-  map.1.-1,10: "407e03d70a3d70a4" -> <missing>
+  map.1.10,0: "40328f5c28f5c28f" -> <missing>
 FAIL file threat_s19.json
-  map.1.-1,10: "405e733333333332" -> <missing>
+  map.1.-1,13: <missing> -> "40593ae147ae147a"
 FAIL file threat_s23.json
-  map.1.-1,11: <missing> -> "4058f0a3d70a3d71"
-FAIL: saved Godot results; 380 battles checked, 380 changed, 3 other files changed, 383 failures; 58.437 s
+  map.1.-1,10: <missing> -> "40328f5c28f5c28f"
+FAIL: saved Godot results; 380 battles checked, 380 changed, 3 other files changed, 383 failures; 70.548 s

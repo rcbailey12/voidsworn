@@ -56,6 +56,93 @@ func exercise_controller(r: Rules, f: Dictionary) -> void:
 	check(not MapGen.capital_routes(r), "one-cell bottleneck")
 
 
+func check_opening(r: Rules, label: String) -> void:
+	var m = r.B.map
+	var gap := 99
+	for a in r.caps("player"):
+		for b in r.caps("enemy"):
+			for p in r.footOf(a):
+				for q in r.footOf(b): gap = mini(gap, int(r.hdist(p, q)))
+	check(gap >= 4, label + " fleets %d" % gap)
+	var terrain = r.B.terrain.values()
+	var required = r.g(r.sectorCond(), "terr")
+	if required != null: check(required in terrain, label + " missing " + required)
+	if m.map == "storm": check("storm" in terrain, label + " no storm")
+	if m.id == "04" and m.map == "planet" and m.mx < 0:
+		check(m.planet.q + floori(m.planet.r / 2.0) == 29 - m.slide, label + " mirrored bay")
+	if m.enc == "hunt":
+		var quarry = r.caps("enemy").filter(func(u): return r.jt(u.get("flagship")))[0]
+		var distance := 99
+		for ship in r.caps("player"): distance = mini(distance, int(r.hdist(ship, quarry)))
+		check(distance >= 4 and distance <= 7, label + " quarry %d" % distance)
+		if r.RUN.get("mapTrial") == true:
+			var goal = r.B.mapTrialBearing
+			check(goal.q + floori(goal.r / 2.0) > quarry.q + floori(quarry.r / 2.0) + 5, label + " hunt escape")
+	if m.enc == "ambush" and r.caps("enemy").size() > 1:
+		var ends = MapGen._ends(r, m)
+		for side in [1, 2]:
+			check(r.caps("enemy").any(func(u): return MapGen._cloud_distance(MapGen._cell(u) - ends[side]) <= 3), label + " ambush group")
+	if m.enc == "break" and r.caps("enemy").size() >= 3:
+		check(r.caps("enemy").any(func(u): return u.q + floori(u.r / 2.0) < 8), label + " rear pursuit")
+	if m.enc == "defend": check(terrain.count("station") == 19, label + " guard body")
+
+
+func exercise_retries(r: Rules, fixtures: Array) -> void:
+	for i in fixtures.size():
+		var f = fixtures[i]
+		var cfg = f.cfg.duplicate(true)
+		cfg.seed += 71000
+		cfg.erase("enemies")
+		cfg.map = "planet" if i % 2 == 0 else "storm"
+		if cfg.obj == "ambush" and i % 3 == 0: cfg.edgeFeature = true
+		r.RUN = f.run.duplicate(true)
+		r.RUN.map = {"cond": ["ion", "wreck", "dark"][i % 3]}
+		r.RUN.mapTrial = true
+		var label := "generated %s %d" % [f.enc, cfg.seed]
+		r.startBattle(cfg)
+		check(r.B != null, label + " " + r.not_ported)
+		if r.B == null: continue
+		check_opening(r, label)
+		if i % 6 != 0: continue
+		r.RUN = f.run.duplicate(true)
+		r.RUN.map = {"cond": "ion"}
+		r._start_on_layout(cfg, false, cfg.seed, MapGen.FALLBACK)
+		check(r.B != null and MapGen.validate(r), label + " fallback")
+		if r.B != null: check_opening(r, label + " fallback")
+
+
+func exercise_skills(api) -> void:
+	var scenarios = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
+	for name in ["t_sworndeploy", "t_deployread"]:
+		for objective in ["hold", "defend"]:
+			var sc = scenarios[name].duplicate(true)
+			sc.obj = objective
+			sc.arena = "square"
+			for interactive in [false, true]:
+				api.interactive_deployment = interactive
+				api.new_battle_scenario(sc)
+				var r = api.R
+				check(r.B != null, name + " " + objective)
+				if r.B == null: continue
+				if interactive:
+					check(r.B.has("skillTarget"), name + " targeting")
+					var focus = r.B.map.station if objective == "defend" else r.B.map.relay
+					for h in r.B.get("skillDeployZone", []):
+						check(r.hdist(h, focus) >= 6, name + " objective guard")
+				check(MapGen.validate(r), name + " pads")
+	api.interactive_deployment = false
+	var chase = scenarios.t_sworndeploy.duplicate(true)
+	chase.obj = "hold"
+	chase.fleet = ["warden"]
+	chase.enemies = ["ascendant"]
+	api.new_battle_scenario(chase)
+	check(api.R.B != null and MapGen.validate(api.R), "one-hex relay lead against a two-hex bow")
+	var compact = scenarios.s1.duplicate(true)
+	compact.shape = "compact"
+	api.new_battle_scenario(compact)
+	check(api.R.B != null and api.R.B.shape == "compact" and api.R.boardBounds().c0 == 6 and api.R.boardBounds().c1 == 23, "compact strip")
+
+
 func _init() -> void:
 	Guard.arm(self, "map_archetypes_4267_check")
 	var r := Rules.new()
@@ -73,6 +160,8 @@ func _init() -> void:
 	# have to be reserved before the islands are placed too.
 	var api = preload("res://rules/battle_api.gd").new()
 	check(api.load_rules() == "", "Hunter tables")
+	exercise_skills(api)
+	exercise_retries(r, fixtures)
 	api.new_battle_scenario("s35")
 	check(api.R.B != null and MapGen.validate(api.R), "Hunter raid sanctuaries")
 	var seen := {}
@@ -99,6 +188,7 @@ func _init() -> void:
 			unlocks[cfg.obj + "/" + m.arena] = true
 			attempts[m.attempt] = attempts.get(m.attempt, 0) + 1
 			cases += 1
+			check_opening(r, label)
 			check(not FIT.has(cfg.obj) or m.id in FIT[cfg.obj], label + " objective fit")
 			check(m.id != "12" or r.RUN.sector >= 2, label + " sector")
 			check(r.B.spawnCleared == 0 and r.settleAllFeet().is_empty(), label + " pads")
@@ -109,7 +199,7 @@ func _init() -> void:
 						var key := r.hkey(pad.q + delta.x, pad.r + delta.y)
 						check(not r.SOLID.has(key) and not r.B.terrain.has(key), label + " unsafe " + key)
 			if cfg.obj == "hold":
-				check(abs(MapGen.relay_cost(r, "player") - MapGen.relay_cost(r, "enemy")) <= 1, label + " relay")
+				check(absi(MapGen.relay_cost(r, "player") - MapGen.relay_cost(r, "enemy")) <= 1, label + " relay")
 			for hole in m.holes:
 				var n: int = hole.cells.size()
 				var cap: int = {"hulk": 4, "comet": 3, "deadstar": 19}.get(hole.kind, 7)

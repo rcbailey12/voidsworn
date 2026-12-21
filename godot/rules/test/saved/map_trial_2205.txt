@@ -196,3 +196,25 @@ boss2_rout: 24 / 10 / 24
 boss2_ambush: 24 / 24 / 24
 boss3_rout: 24 / 10 / 24
 boss3_ambush: 24 / 24 / 24
+
+Issue 4267 round 2: opening distance and objective placement
+
+The same 336 inputs now include a forward Hunt quarry, a far escape
+bearing, two ambush groups, rear pursuit, and opposing Relay pads.
+Retries rebuild the whole layout. 290 placements changed since round 1.
+
+Encounter: changed / arena changed / fleet composition changed
+rout: 22 / 2 / 0
+ambush: 15 / 0 / 0
+defend: 24 / 0 / 0
+hunt: 24 / 0 / 0
+intercept: 21 / 0 / 0
+break: 24 / 0 / 0
+hold: 22 / 0 / 0
+flagship: 22 / 2 / 0
+boss1_rout: 15 / 0 / 0
+boss1_ambush: 16 / 1 / 0
+boss2_rout: 21 / 2 / 0
+boss2_ambush: 16 / 0 / 0
+boss3_rout: 24 / 1 / 0
+boss3_ambush: 24 / 0 / 0

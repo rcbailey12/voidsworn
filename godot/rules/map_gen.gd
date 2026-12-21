@@ -6,6 +6,8 @@ extends RefCounted
 const JSM = preload("res://rules/jsm.gd")
 const MAP_TRIAL_ENCOUNTERS := ["rout", "ambush", "defend", "hunt", "intercept", "break", "hold", "flagship"]
 const MAP_TRIAL_HUNT_GAP := 5
+const MIN_GAP := 4
+const FALLBACK := 7
 const BIOMES := ["belt", "station", "planet", "storm", "graveyard"]
 const CAPITAL := {"cls": "Dreadnought"}
 const CENTER := Vector2i(10, 11)
@@ -56,23 +58,29 @@ static func choose(R, enc: String, cfg: Dictionary) -> Dictionary:
 			if enc == "break" and id == "01": axis = "line"
 			if enc == "defend" and id == "05": axis = "arc"
 			pool.append({"id": id, "family": a.family, "arena": arena, "axis": axis})
+	# A requested compact board has short, parallel deployment lines.
+	var parallel = cfg.get("map") == "open" and cfg.get("dep") == "line" and cfg.get("arena", "strip") == "strip"
+	var small = R.B0small(cfg) and not cfg.has("arena")
+	var authored = cfg.get("shape") == "open" and cfg.has("enemies") and (parallel or small)
+	if enc == "rout" and (cfg.get("shape") == "compact" or authored):
+		return {"id": "02", "family": "open", "arena": "strip", "axis": "line"}
 	# Explicit scenario arenas and scripted teaching fields keep their shape.
 	var fixed = pool.filter(func(a): return a.arena == cfg.get("arena"))
 	if not fixed.is_empty(): pool = fixed
-	if R.jt(cfg.get("edgeFeature")):
+	if R.jt(cfg.get("edgeFeature")) and enc != "ambush":
 		return {"id": "02", "family": "open", "arena": "strip", "axis": "line"}
-	if not history.is_empty():
-		var fresh = pool.filter(func(a): return a.family != history.back().family)
-		if not fresh.is_empty(): pool = fresh
-		var unused = pool.filter(func(a):
-			return not history.any(func(b): return a.axis == b.axis and a.arena == b.arena))
-		if not unused.is_empty(): pool = unused
 	if cfg.get("map") == "planet" and cfg.get("shape") == "dense":
 		var limb = pool.filter(func(a): return a.arena == "square" and a.id != "05")
 		if not limb.is_empty(): pool = limb
 	if cfg.get("shape") == "deadstar":
 		for a in pool:
 			if a.id == "12": return a
+	if not history.is_empty():
+		var fresh = pool.filter(func(a): return a.family != history.back().family)
+		if not fresh.is_empty(): pool = fresh
+		var unused = pool.filter(func(a):
+			return not history.any(func(b): return a.axis == b.axis and a.arena == b.arena))
+		if not unused.is_empty(): pool = unused
 	return R.pick(pool)
 
 
@@ -94,11 +102,13 @@ static func _outline(R, m: Dictionary) -> void:
 				"04":
 					# The convoy crosses on the open side of the bay.
 					var limb = 5 - floori(pow((x - m.slide) / 3.0, 2))
-					out = out or (y < 3 + limb and (m.enc != "intercept" or abs(c - m.convoy) > 2))
-				"05": out = out or x > (22 if m.enc == "defend" else 20) + floori(pow((y - m.mouth) / 2.0, 2))
-				"07": out = out or abs((x - 4) - y) > 14
+					out = out or (y < 3 + limb and (m.enc != "intercept" or absi(c - m.convoy) > 2))
+				"05": out = out or x > (24 if m.enc == "defend" else 20) + floori(pow((y - m.mouth) / 2.0, 2))
+				"07": out = out or absi((x - 4) - y) > 14
 				"09": out = out or x < 1 + maxi(0, 9 - y) or x > 28 - maxi(0, y - 13)
 				"11": out = out or (x < 8 and (y < 5 or y > 16))
+			if m.shape == "compact":
+				out = out or c < 4 + R.CX or c > R.BW - 5 - R.CX or r < 2 + A.mT or r > R.BH - 3 - A.mB
 			if out: R.CUT[_key(R, p)] = true
 
 
@@ -108,23 +118,28 @@ static func _objective(R, m: Dictionary) -> void:
 		m.relay = _hex(mouth if m.id == "05" else CENTER)
 	if m.enc == "defend":
 		var site := _offset(6, 11)
-		if m.id == "05": site = _offset(20 if m.mx > 0 else 9, mouth.y)
+		if m.id == "05": site = _offset(21 if m.mx > 0 else 8, mouth.y)
 		if m.id == "04": site = _offset(7, 13 if m.my > 0 else 8)
 		m.station = _hex(site)
-		m.stationR = 1
+		m.stationR = 2
 	if m.enc == "break": m.exitC = R.boardBounds().c1 - 1
 	if m.enc == "intercept": m.exitR = R.boardBounds().r1
 
 
 static func _station(R, m: Dictionary) -> void:
-	for d in _disk(1):
+	for d in _disk(m.stationR):
 		R.B.terrain[_key(R, _cell(m.station) + d)] = "station"
 
 
-static func prepare(R, cfg: Dictionary, enc: String, seed: int) -> Dictionary:
+static func prepare(R, cfg: Dictionary, enc: String, seed: int, attempt: int) -> Dictionary:
 	var combat = R.rng
-	R.rng = _stream(seed, 1)
+	R.rng = _stream(seed, 1 + attempt * 3)
 	var m := choose(R, enc, cfg)
+	if attempt == FALLBACK:
+		# Rectangular, opposing pads, with all optional cuts removed.
+		var id = {"hold": "01", "hunt": "06", "ambush": "08"}.get(enc, "02")
+		m = {"id": id, "family": R.TB.MAP_ARCHETYPES[id].family, "arena": "square" if enc == "ambush" else "strip", "axis": "line"}
+	m.attempt = attempt
 	m.enc = enc
 	m.mx = 1 if R.jt(cfg.get("edgeFeature")) or enc in ["break", "hunt"] or R.rnd() < 0.5 else -1
 	m.my = 1 if R.rnd() < 0.5 else -1
@@ -138,6 +153,12 @@ static func prepare(R, cfg: Dictionary, enc: String, seed: int) -> Dictionary:
 	if m.map not in BIOMES:
 		m.map = R.pick(R.FAC_MAP[cfg.fac] if R.FAC_MAP.has(cfg.fac) and R.rnd() < 0.55 else BIOMES)
 	m.shape = "deadstar" if m.id == "12" else "open"
+	if enc == "rout" and cfg.get("shape") == "compact": m.shape = "compact"
+	m.line = enc == "rout" and cfg.get("map") == "open" and m.id == "02" and cfg.get("dep") == "line"
+	if attempt == FALLBACK:
+		m.mx = 1
+		m.my = 1
+		m.shift = 0
 	R.ARENA = R.ARENAS[m.arena].duplicate()
 	R.ARENA.kind = m.arena
 	_outline(R, m)
@@ -160,8 +181,10 @@ static func _bearings(m: Dictionary) -> Array:
 			var d = m.bearing
 			var start = CENTER - STEPS[d] * 7
 			if m.axis == "arc": return [start, CENTER + STEPS[d] * 7]
-			var spread = 2 if m.axis == "outward" else 1
-			return [start, CENTER + STEPS[(d + spread) % 6] * 8, CENTER + STEPS[(d + 6 - spread) % 6] * 8]
+			# Both horns stay on the far side of the star. The outer rim
+			# leaves room for the boss escort to turn around its core.
+			var radius := 9 if m.axis == "outward" else 8
+			return [start, CENTER + STEPS[(d + 1) % 6] * radius, CENTER + STEPS[(d + 5) % 6] * radius]
 	var result := []
 	for v in ends:
 		result.append(_offset(15 + v.x * m.mx, 11 + v.y * m.my + m.shift))
@@ -170,6 +193,13 @@ static func _bearings(m: Dictionary) -> Array:
 
 # Lead ships set the front. Each subsequent ship looks for a free full
 # footprint near its place in line, including the bow on its final heading.
+static func _separated(u, p: Vector2i, bow: Vector2i, occ: Dictionary) -> bool:
+	for h in occ:
+		if occ[h].side == u.side: continue
+		if mini(_cloud_distance(p - h), _cloud_distance(bow - h)) < MIN_GAP: return false
+	return true
+
+
 static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ: Dictionary, occupied: Dictionary) -> bool:
 	var m = R.B.map
 	var facing := _deployFacing(R, _hex(anchor), _hex(target))
@@ -179,13 +209,16 @@ static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ:
 		facing = _deployFacing(R, _hex(anchor), m.relay)
 		anchor = target - STEPS[facing] * 6
 	var spread = STEPS[(facing + 2) % 6] - STEPS[(facing + 4) % 6]
-	var slots = _disk(5)
+	var slots = _disk(6)
 	slots.sort_custom(func(a, b): return _cloud_distance(a) < _cloud_distance(b))
 	for i in ships.size():
 		var u = ships[i]
-		var row = ceili(i / 2.0) * (1 if i % 2 else -1)
+		var row = ceili(i / 2.0) * (1 if i % 2 != 0 else -1)
 		var goal = anchor + spread * row
-		if m.axis == "echelon": goal += STEPS[facing] * row
+		if m.shape == "compact" or m.line:
+			# Stagger the close line so the screen can cover the flagship.
+			goal = anchor + spread * row * m.my + STEPS[facing] * int(R.ri(-1, 1))
+		if m.axis == "echelon" and m.enc != "break": goal += STEPS[facing] * row
 		if m.axis in ["arc", "pincer", "outward"]: goal += STEPS[facing] * absi(row)
 		var best := -INF
 		var spot
@@ -196,13 +229,15 @@ static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ:
 			var dir = facing if relay or m.enc == "break" else _deployFacing(R, _hex(p), _hex(target))
 			var bow = p + STEPS[dir] if R._fp2(u) else p
 			if relay and mini(_cloud_distance(p - target), _cloud_distance(bow - target)) < 5: continue
+			if m.enc == "break" and u.side == "player" and absi(p.y - 11) > 2: continue
 			if m.enc == "defend" and mini(_cloud_distance(p - _cell(m.station)), _cloud_distance(bow - _cell(m.station))) < 5: continue
 			if m.id == "12" and mini(_cloud_distance(p - CENTER), _cloud_distance(bow - CENTER)) < 7: continue
 			if m.enc == "intercept" and R.jt(u.get("transport")):
-				if abs(p.x + floori(p.y / 2.0) - m.convoy) > 2 or p.y > R.ARENA.mT + 2: continue
+				if absi(p.x + floori(p.y / 2.0) - m.convoy) > 2 or p.y > R.ARENA.mT + 2: continue
 				dir = 1 if p.x + floori(p.y / 2.0) <= m.convoy else 2
 			var score = -4 * _cloud_distance(p - goal) - _cloud_distance(delta) + R.rnd()
 			if score <= best or not R.footFits(u, p.x, p.y, dir, occ): continue
+			if not _separated(u, p, bow, occupied): continue
 			best = score
 			spot = p
 			f = dir
@@ -212,24 +247,63 @@ static func _formation(R, ships: Array, anchor: Vector2i, target: Vector2i, occ:
 		u.facing = f
 		for h in R.footOf(u):
 			occ[R.hkey(h.q, h.r)] = u
-			occupied[_cell(h)] = true
+			occupied[_cell(h)] = u
+	return true
+
+
+static func _ends(R, m: Dictionary) -> Array:
+	var ends := _bearings(m)
+	if m.line: return [_offset(10, 11 + m.shift), _offset(19, 11 - m.shift)]
+	if m.shape == "compact" or R.B.deployMode == "close_line":
+		return [_offset(11, 11), _offset(18, 11)]
+	match m.enc:
+		"hold":
+			var goal := _cell(m.relay)
+			var d := _deployFacing(R, _hex(ends[0]), m.relay)
+			if m.id == "05": d = 1 if m.my > 0 else 4
+			return [goal - STEPS[d] * 6, goal + STEPS[d] * 6]
+		"defend":
+			var west: bool = m.id == "05" and m.mx > 0
+			return [_cell(m.station) + STEPS[3 if west else 0] * 6, _offset(6 if west else 23, 11)]
+		"intercept":
+			if m.id == "04":
+				return [_offset(7 if m.convoy > 15 else 22, 12), _offset(m.convoy, 11)]
+		"break":
+			return [_offset(11, 11), _offset(21, 11 + m.shift), _offset(3, 11)]
+		"ambush":
+			if ends.size() == 2:
+				return [_offset(9, 11), _offset(19, 4), _offset(19, 17)]
+	return ends
+
+
+static func _skill_pad(m: Dictionary, p: Vector2i, origin: Vector2i, taken: Dictionary) -> bool:
+	if _cloud_distance(p - origin) > 3: return false
+	if m.enc == "defend" and _cloud_distance(p - _cell(m.station)) < 6: return false
+	if m.enc == "hold" and _cloud_distance(p - _cell(m.relay)) < 6: return false
+	if m.id == "12" and _cloud_distance(p - CENTER) < 8: return false
+	for q in taken:
+		if taken[q].side == "enemy" and _cloud_distance(p - q) <= MIN_GAP: return false
 	return true
 
 
 static func place(R) -> bool:
 	var m = R.B.map
-	var ends := _bearings(m)
-	if R.B.deployMode == "close_line": ends = [_offset(11, 11), _offset(18, 11)]
+	var ends := _ends(R, m)
 	var players = R.caps("player")
 	var enemies = R.caps("enemy").filter(func(u): return not R.jt(u.get("transport")))
 	var transports = R.caps("enemy").filter(func(u): return R.jt(u.get("transport")))
 	var occ := {}
 	var taken := {}
-	if m.enc == "defend":
-		ends[0] = _cell(m.station) + STEPS[3 if m.id == "05" and m.mx > 0 else 0] * 5
-		if m.id != "05": ends[1] = _offset(24, 10)
 	if m.enc == "intercept":
 		if not _formation(R, transports, _offset(m.convoy, R.ARENA.mT + 1), _offset(m.convoy, 20), occ, taken): return false
+	if m.enc == "hunt":
+		# The quarry starts within pursuit range. Its screen waits farther down the escape line.
+		ends = [_offset(8, 11), _offset(20, 11 + m.shift)]
+		JSM.ssort(enemies, Callable(R, "_byCpHp"))
+		if enemies.is_empty(): return false
+		var quarry = enemies.pop_front()
+		if not _formation(R, [quarry], _offset(8 + MAP_TRIAL_HUNT_GAP + int(R._fp2(quarry)), 11), ends[0], occ, taken): return false
+		if R.RUN.get("mapTrial") == true: R.B.mapTrialQuarry = quarry
 	for fleet in [players, enemies]:
 		JSM.ssort(fleet, func(a, b): return b.size - a.size)
 	if not _formation(R, players, ends[0], ends[1], occ, taken): return false
@@ -237,16 +311,13 @@ static func place(R) -> bool:
 	for i in (2 if split else 1):
 		var group := []
 		for j in enemies.size():
-			if not split or j % 2 == i: group.append(enemies[j])
+			var rear: bool = j % 3 == 2 if m.enc == "break" else j % 2 == 1
+			if not split or int(rear) == i: group.append(enemies[j])
 		if not _formation(R, group, ends[i + 1], ends[0], occ, taken): return false
 	if R._deploy_move_skill() != "":
-		R.B.skillDeployZone = R.boardHexes().filter(func(h): return _cloud_distance(_cell(h) - ends[0]) <= 3)
-	if m.enc == "hunt" and not enemies.is_empty():
-		JSM.ssort(enemies, Callable(R, "_byCpHp"))
-		if R.RUN.get("mapTrial") == true:
-			R.B.mapTrialQuarry = enemies[0]
-			R.B.mapTrialBearing = _hex(ends[0])
-			for u in enemies.slice(1): u.mapTrialStart = {"q": u.q, "r": u.r}
+		R.B.skillDeployZone = R.boardHexes().filter(func(h): return _skill_pad(m, _cell(h), ends[0], taken))
+	if R.B.has("mapTrialQuarry"):
+		for u in enemies: u.mapTrialStart = {"q": u.q, "r": u.r}
 	return true
 
 
@@ -288,7 +359,7 @@ static func _reserve(R, m: Dictionary) -> Dictionary:
 		for h in R.B.get("skillDeployZone", []):
 			for d in _disk(5): reserved[_cell(h) + d] = true
 	if m.enc == "defend":
-		for d in _disk(2): reserved[_cell(m.station) + d] = true
+		for d in _disk(3): reserved[_cell(m.station) + d] = true
 	if m.enc == "hold":
 		for d in _disk(2): reserved[_cell(m.relay) + d] = true
 		for side in ["player", "enemy"]:
@@ -359,11 +430,12 @@ static func _island(R, m: Dictionary, reserved: Dictionary, site: Vector2i, kind
 		for i in range(1, n):
 			var step = STEPS[(turn + i - 1) % 6]
 			cells.append(p + step)
+		if kind == "station": cells = _disk(2).map(func(d): return p + d)
 		if kind == "hulk" and n == 4: cells[3] = p - STEPS[turn]
 		if cells.any(func(h): return reserved.has(h) or not R.onBoard(h.x, h.y)): continue
 		if kind == "station":
 			m.station = _hex(p)
-			m.stationR = 1
+			m.stationR = 2
 			_station(R, m)
 		elif kind == "rock":
 			for h in cells: R.B.terrain[_key(R, h)] = "rock"
@@ -379,15 +451,19 @@ static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 	var T = R.B.terrain
 	if R.jt(R.B.cfg.get("edgeFeature")):
 		if m.enc != "defend":
-			for c in range(14, 17): T[_key(R, _offset(c, 4))] = "rock"
+			for c in range(14, 17):
+				var p := _offset(c, 4)
+				if R.onBoard(p.x, p.y) and not reserved.has(p): T[_key(R, p)] = "rock"
 		return
+	if m.line: return
 	var sites := _landmarks(m)
+	if m.shape == "compact": sites = [_offset(15, 6), _offset(15, 15)]
 	if m.map == "station" and not m.has("station") and m.id not in ["11", "12"]:
-		for site in sites + [_offset(8, 7), _offset(21, 15)]:
+		for site in [_offset(15, 5), _offset(15, 16), _offset(21, 6), _offset(9, 6)] + sites + [_offset(8, 7), _offset(21, 15)]:
 			if _island(R, m, reserved, site, "station", 7): break
 	if m.map == "planet" and m.arena != "round" and m.id != "11":
 		var top = m.my > 0
-		var core = R.offToAx(m.slide, -5 if top else 26)
+		var core = R.offToAx(m.slide if m.mx > 0 else 29 - m.slide, -5 if top else 26)
 		var origin = R.hexXZ(core)
 		m.planet = {"q": core.q, "r": core.r, "R": 8, "top": top}
 		for h in R.boardHexes():
@@ -403,24 +479,39 @@ static func _dress(R, m: Dictionary, reserved: Dictionary) -> void:
 		if m.id in ["03", "05"]: kind = "moon" if i == 0 or m.id == "05" else R.pick(["moon", "hulk", "comet"])
 		var n = int(R.ri(2, 4 if i == 0 else 3)) if kind == "hulk" else (3 if kind == "comet" else int(R.ri(3, 7)))
 		_island(R, m, reserved, sites[i], kind, n)
-	var cond = R.sectorCond() if R.B.cfg.get("kind") != "boss" else null
-	var cloud = R.g(cond, "terr")
-	if cloud not in ["storm", "neb"]: cloud = "storm" if m.map == "storm" else "neb"
-	if m.id != "11" and m.map not in ["belt", "storm"] and R.g(cond, "terr") == null and R.rnd() < 0.6: return
+
+
+# Sector promises stack with the biome. Reserve and grow each cloud once,
+# using a fresh map stream on retries. The open fallback uses the outer rim.
+static func _clouds(R, m: Dictionary, reserved: Dictionary) -> bool:
+	var wanted := []
+	var cond = R.g(R.sectorCond(), "terr")
+	if cond != null: wanted.append(cond)
+	if m.map == "storm" and not wanted.has("storm"): wanted.append("storm")
+	if m.map in ["belt", "graveyard"] and not wanted.has("debris"): wanted.append("debris")
+	if m.id == "11" or (wanted.is_empty() and R.rnd() < 0.4):
+		if not wanted.has("neb"): wanted.append("neb")
 	var available := {}
-	var seed = _offset(m.slide, 5 if m.my > 0 else 16)
-	var closest = INF
-	var start
 	for h in R.boardHexes():
 		var p := _cell(h)
-		if reserved.has(p) or (m.id == "11" and (p.y - 11) * m.my >= 0): continue
-		available[p] = _key(R, p)
-		var dist := _cloud_distance(p - seed)
-		if dist < closest:
-			start = p
-			closest = dist
-	if start != null:
-		for p in _grow_cloud(R, available, start, int(R.ri(16, 22))): T[available[p]] = cloud
+		if m.attempt == FALLBACK and absi(p.y - 11) <= 3: continue
+		if not reserved.has(p) and R.terr(h.q, h.r) == null: available[p] = _key(R, p)
+	for kind in wanted:
+		if available.is_empty(): return false
+		var seed := _offset(int(R.ri(6, 23)), 3 if R.rnd() < 0.5 else 18)
+		if m.id == "11": seed = _offset(m.slide, 3 if m.my > 0 else 18)
+		var closest := INF
+		var start
+		for p in available:
+			var dist := _cloud_distance(p - seed)
+			if dist < closest:
+				start = p
+				closest = dist
+		var n = int(R.ri(16, 22)) if m.attempt < FALLBACK else 4
+		for p in _grow_cloud(R, available, start, n):
+			R.B.terrain[available[p]] = kind
+			available.erase(p)
+	return true
 
 
 # Independent terrain samples used by the cloud renderer and benchmarks.
@@ -520,11 +611,11 @@ static func capital_routes(R) -> bool:
 
 # A front ship pointed directly at the relay attains the hex-distance
 # lower bound using only 1 MP forward steps. Either footprint counts.
-static func relay_cost(R, side: String) -> int:
+static func relay_cost(R, side: String, moving = null, pad = null) -> int:
 	var goal := _cell(R.B.map.relay)
 	var cost := 999
 	for u in R.caps(side):
-		var p := _cell(u)
+		var p := _cell(pad if is_same(u, moving) else u)
 		var d = STEPS[int(u.facing)]
 		for mp in 12:
 			if not R.footFits(u, p.x, p.y, u.facing, {}): break
@@ -566,9 +657,20 @@ static func _valid_landmarks(R) -> bool:
 	return seen.size() == R.SOLID.size()
 
 
+static func separated(R) -> bool:
+	var enemy := []
+	for u in R.caps("enemy"):
+		for h in R.footOf(u): enemy.append(_cell(h))
+	for u in R.caps("player"):
+		for h in R.footOf(u):
+			for p in enemy:
+				if _cloud_distance(p - _cell(h)) < MIN_GAP: return false
+	return true
+
+
 static func validate(R) -> bool:
 	var m = R.B.map
-	if R.B.spawnCleared != 0 or not _valid_landmarks(R): return false
+	if R.B.spawnCleared != 0 or not separated(R) or not _valid_landmarks(R): return false
 	var ring := _disk(2)
 	var occ = R.occMap()
 	for u in R.alive():
@@ -590,8 +692,11 @@ static func validate(R) -> bool:
 			var b := relay_cost(R, "enemy")
 			if maxi(a, b) == 999 or absi(a - b) > 1: return false
 		"defend":
-			for d in ring:
-				if _cloud_distance(d) == 2 and not _clear(R, _cell(m.station) + d): return false
+			for d in _disk(3):
+				var p = _cell(m.station) + d
+				if _cloud_distance(d) == 3:
+					if not _clear(R, p): return false
+				elif not R.onBoard(p.x, p.y) or R.terr(p.x, p.y) != "station": return false
 		"break":
 			for c in range(int(m.exitC), int(m.exitC) + 2):
 				for r in range(9, 14):
@@ -604,39 +709,33 @@ static func validate(R) -> bool:
 
 
 static func finish(R) -> bool:
-	var base = R.B.map
-	base.rims = {}
+	var m = R.B.map
+	m.rims = {}
 	for side in ["player", "enemy"]:
-		base.rims[side] = R.caps(side).filter(func(u): return not R.jt(u.get("transport"))).map(func(u): return _hex(_cell(u)))
+		m.rims[side] = R.caps(side).filter(func(u): return not R.jt(u.get("transport"))).map(func(u): return _hex(_cell(u)))
+	var pads := _reserve(R, m)
 	var combat = R.rng
-	var outline = R.CUT.duplicate()
-	var pads = _reserve(R, base)
-	for attempt in 8: # first draw, six retries, then the same gates on open ground
-		R.rng = _stream(R.B.seed, 3 + attempt)
-		var m = base.duplicate(true)
-		m.attempt = attempt
-		m.holes = []
-		R.B.map = m
-		R.TERRAIN_META = m
-		R.CUT = outline.duplicate()
-		R.SOLID = {}
-		R._ob.clear()
-		R.B.terrain = {}
-		R.B.spawnCleared = 0
-		if m.enc == "defend": _station(R, m)
-		if m.id == "12":
-			m.deadstar = _hex(CENTER)
-			R.B.well = m.deadstar
-			_hole(R, m, "deadstar", _disk(2).map(func(d): return CENTER + d))
-		if attempt < 7: _dress(R, m, pads.duplicate())
-		if validate(R):
-			R.rng = combat
-			var history: Array = R.RUN.get("mapHistory", [])
-			history.append({"arena": m.arena, "axis": m.axis, "family": m.family})
-			R.RUN.mapHistory = history.slice(-3)
-			return true
+	R.rng = _stream(R.B.seed, 3 + m.attempt * 3)
+	m.holes = []
+	R.B.spawnCleared = 0
+	if m.enc == "defend": _station(R, m)
+	if m.id == "12":
+		m.deadstar = _hex(CENTER)
+		R.B.well = m.deadstar
+		_hole(R, m, "deadstar", _disk(2).map(func(d): return CENTER + d))
+	if m.attempt < FALLBACK: _dress(R, m, pads)
+	var valid := _clouds(R, m, pads) and validate(R)
 	R.rng = combat
-	return false
+	if not valid: return false
+	if R.B.has("mapTrialQuarry"):
+		var aim := _offset(R.boardBounds().c1, R.boardBounds().r0)
+		var open = R.boardHexes().filter(func(h): return not R.blocks(R.terr(h.q, h.r)))
+		open.sort_custom(func(a, b): return _cloud_distance(_cell(a) - aim) < _cloud_distance(_cell(b) - aim))
+		R.B.mapTrialBearing = open[0]
+	var history: Array = R.RUN.get("mapHistory", [])
+	history.append({"arena": m.arena, "axis": m.axis, "family": m.family})
+	R.RUN.mapHistory = history.slice(-3)
+	return true
 
 
 static func terrainConnected(R, T: Dictionary) -> bool:

@@ -33,8 +33,8 @@ const TURN_MP_COST := 1             # one 60-degree turn in place spends this mu
 const ARC_USAGE_KEY := {"F": "Prow", "P": "Port flank", "S": "Starboard flank", "T": "Turret (all arcs)", "R": "Rear"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
 var WPN; var ARC_NAME; var FAC_WNAMES; var FAC_WTRAIT; var HULLS; var MOVE_RULES; var FACTIONS; var ABILITIES; var ORDERS; var MODULES; var PERKS
 var RANK_XP; var RELICS; var ADMIRALS; var SHIP_NAMES; var CAPTAINS; var MORE_SHIP_NAMES; var SECTOR_CONDS; var RARITY; var ASPECTS
-var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var ENC_ARENA; var FAC_MAP; var ENCOUNTERS; var RAM_FAC
-var BOSS_FAC; var BOSS_SCALE; var BOSS_DMG; var RAMP; var ARENAS; var AXIS_SHAPES; var MOVE_BASE; var SEC_OF_QUAD; var CMD_POW; var BOSS_CMD; var FACTION_AI
+var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var FAC_MAP; var ENCOUNTERS; var RAM_FAC
+var BOSS_FAC; var BOSS_SCALE; var BOSS_DMG; var RAMP; var ARENAS; var MOVE_BASE; var SEC_OF_QUAD; var CMD_POW; var BOSS_CMD; var FACTION_AI
 var ROCK_KINDS; var REGION_BIOME; var SEC_NAME; var QUAD_NAME; var FNAMES; var LINEAGE_TREES; var TREE_FX
 var BW = 30; var BH = 22; var CX = 2; var HEX_S = 10.0; var HEX_W = 0.0; var ENC_ROUNDS = 6
 var WELL_RIM = 3; var WELL_PULL = 5; var WELL_ASSIST = 6; var WELL_DMG = 7
@@ -214,8 +214,8 @@ func _bind_tables(tables: Dictionary) -> bool:
 	ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
 	ADMIRALS = TB.ADMIRALS; SHIP_NAMES = TB.SHIP_NAMES; CAPTAINS = TB.CAPTAINS; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; SECTOR_CONDS = TB.SECTOR_CONDS
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; DIRS = TB.DIRS; PACE = TB.PACE; BLOCKING = TB.BLOCKING; SHAPES = TB.SHAPES; BEVENTS = TB.BEVENTS
-	ENC_ARENA = TB.ENC_ARENA; FAC_MAP = TB.FAC_MAP; ENCOUNTERS = TB.ENCOUNTERS; RAM_FAC = TB.RAM_FAC
-	BOSS_FAC = TB.BOSS_FAC; BOSS_SCALE = TB.BOSS_SCALE; BOSS_DMG = TB.BOSS_DMG; RAMP = TB.RAMP; ARENAS = TB.ARENAS; AXIS_SHAPES = TB.AXIS_SHAPES
+	FAC_MAP = TB.FAC_MAP; ENCOUNTERS = TB.ENCOUNTERS; RAM_FAC = TB.RAM_FAC
+	BOSS_FAC = TB.BOSS_FAC; BOSS_SCALE = TB.BOSS_SCALE; BOSS_DMG = TB.BOSS_DMG; RAMP = TB.RAMP; ARENAS = TB.ARENAS
 	MOVE_BASE = TB.MOVE_BASE; SEC_OF_QUAD = TB.SEC_OF_QUAD; CMD_POW = TB.CMD_POW; BOSS_CMD = TB.BOSS_CMD; FACTION_AI = TB.FACTION_AI
 	ROCK_KINDS = TB.ROCK_KINDS; REGION_BIOME = TB.REGION_BIOME; SEC_NAME = TB.SEC_NAME; QUAD_NAME = TB.QUAD_NAME; FNAMES = TB.get("FNAMES", {})
 	LINEAGE_TREES = TB.get("LINEAGE_TREES", {}); TREE_FX = TB.get("TREE_FX", {})
@@ -888,9 +888,23 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		not_ported = "Battle setup requires an integer seed"
 		return
 	var seed := int(word) & 0xFFFFFFFF
+	# Recreate the same fleets and skill choices on each new outline. Only
+	# layout, formation and dressing streams change with the attempt number.
+	var uid = UID
+	var event_count := events.size()
+	var prior = not_ported
+	for attempt in MapGen.FALLBACK + 1:
+		not_ported = prior
+		events.resize(event_count)
+		UID = uid
+		_start_on_layout(cfg, pick_skills, seed, attempt)
+		if B != null: return
+
+
+func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: int) -> void:
 	rng.rnd_seed(seed)
 	var enc = cfg["obj"] if ENCOUNTERS.has(cfg.get("obj")) else "rout"
-	TERRAIN_META = MapGen.prepare(self, cfg, enc, seed)
+	TERRAIN_META = MapGen.prepare(self, cfg, enc, seed, attempt)
 	var biome = cfg["biome"] if jt(cfg.get("biome")) else (RUN["map"]["biome"] if RUN != null and jt(RUN.get("map")) and jt(RUN["map"].get("biome")) else rollBiome(null))
 	var depm = "ambush" if enc == "ambush" else ("line" if ["defend", "hunt", "intercept", "break"].has(enc) else (cfg["dep"] if jt(cfg.get("dep")) else "line"))
 	end_cause = ""
@@ -988,7 +1002,7 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 			u["transport"] = true; u["weapons"] = []; u["ab"] = null; u["speed"] = min(u["speed"], 3); u["hp"] = JSM.jsround(u["maxHp"] * 1.5); u["maxHp"] = u["hp"]
 			u["name"] = "Transport " + ["Aurum", "Bastion", "Cinder"][i]; B["units"].append(u)
 	var combat = rng
-	rng = MapGen._stream(seed, 2)
+	rng = MapGen._stream(seed, 2 + attempt * 3)
 	var placed := MapGen.place(self)
 	rng = combat
 	if not placed:
@@ -1013,7 +1027,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 		B = null
 		return
 	deployWings()
-	if not B.map.has("attempt") and not MapGen.finish(self):
+	if not B.map.has("rims") and not MapGen.finish(self):
 		not_ported = "No valid map for seed %d" % int(B.seed)
 		B = null
 		return
@@ -5865,12 +5879,17 @@ func _deploy_move(who: Dictionary, kind: String, q: int, r: int) -> void:
 	who["q"] = q; who["r"] = r; settleFoot(who)   # R497
 	treeFx(who, kind, "redeployed from the shards" if kind == "deployRead" else "sworn into place")
 
-func _auto_deploy_move(kind: String, choices: Array) -> void:
+func _auto_deploy_move(kind: String) -> void:
 	var who = treeChoice("ship")
 	if who == null or not JSM.has_same(caps("player"), who): return
 	var best: Dictionary = {}; var distance := INF
-	for h in choices:
+	var opponent := MapGen.relay_cost(self, "enemy") if B.enc == "hold" else 0
+	for h in _deploy_choices(who):
 		if not h.open: continue
+		if B.enc == "hold":
+			# A one-hex lead ship can already trail a two-hex bow by 1 MP.
+			var cost := MapGen.relay_cost(self, "player", who, h)
+			if cost == 999 or absi(cost - opponent) > 1: continue
 		var d := float(hdist(h, who))
 		if d < distance:
 			best = h; distance = d
@@ -5884,7 +5903,7 @@ func treeBattleStart(pick_skills := false) -> void:
 		if pick_skills and not caps("player").is_empty() and choices.any(func(h): return h.open):
 			B["skillTarget"] = {"first": "", "move": true, "kind": move_kind}
 		else:
-			_auto_deploy_move(move_kind, choices)
+			_auto_deploy_move(move_kind)
 	var swap_kind := "castCorrected" if treeSkill("castCorrected") != null else "iterationSwap"
 	if treeSkill(swap_kind) != null and not B.has("skillTarget"):
 		var ships := caps("player")
