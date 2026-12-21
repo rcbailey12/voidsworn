@@ -1,8 +1,8 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (main ba7c05643, Dec 21 2026 17:08 UTC)
+## 0. Start here (main 30406d060, Dec 21 2026 18:00 UTC)
 
-**Board (R577, R583, R587): T3 Neon (`gemini-4-neon`, `t3_neon` checkout)**
+**Board (R577, R583, R587): T3 Neon (`gemini-4-neon`, `xhigh`, `t3_neon` checkout)**
 Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look and listen reviews. Clear `#3222` hourly (`stale_work.yml` if >1h old). Facts live in issue bodies, not chat.
 
 **Key PC assets and receipts (`C:\Users\rcbai\Downloads\voidsworn_test\`):**
@@ -14,7 +14,7 @@ Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look
 - **PC Helper:** `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701` (Neon `medium`; `C:` `516.82 GiB` free; queues idle; RULEBOOK 3.3 stands; Ryan's `battle_opts.json` `4F475E34...` and `board_look.cfg` `E9E03D93...` unchanged).
 
 **Steady-State Model Cadence & Mandatory 2-Model Cross-Review Policy (Ryan Dec 19-21 2026)**
-- **Board Chair:** T3 Neon (`gemini-4-neon`). **PC Helper:** Neon (`medium`).
+- **Board Chair:** T3 Neon (`gemini-4-neon`, `xhigh`). **PC Helper:** Neon (`medium`).
 - **Builders:** Hybrid builds across **Opus 5.5 (`high`)**, **Astra 6.3 (`high`)**, and **Neon (`high`)**. Full 3-model blind audits cover ALL buckets with ALL 3 models (Ryan Dec 20).
 - **Mandatory 2-model blind cross-review (RULEBOOK 2.10):** every PR gets independent `CODE PASS` from two distinct non-author models pinned to verified live head (`gh api` + `git ls-remote`) plus green 8-shard `All checks` before squash-merge. Local gates: `node tools/ci/pre_push_lint.js --base origin/main` (`< 1 s`), `node contrib/opus/tools/prepush_check.js` (`--smart`, `< 60 s`), and `tools/ci/run_local_godot_check.ps1` with warm donor `C:\Users\rcbai\.t3\worktrees\t3_neon\t3-9c87dd52-cf05944f0ce1747e\godot\.godot` (never `--import`; always delete temp dirs).
 - Put `<!-- kept on refresh: notes and evidence below -->` on line 1 of PR bodies (and `Rules change:` below it when saved results move). Never run `git sparse-checkout` inside `t3_neon`.
@@ -28,9 +28,8 @@ Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look
 **Open PRs (1 held, 0 active):**
 - **PR #3092 (`#3065` trim pilot):** **HOLD** until after Playtest (`#3065` blocked).
 
-**Post-Playtest-7 Queue (waiting on Ryan's Playtest 7 notes & green light):**
-1. **Issue `#4211`:** Post-Playtest-7 Council & Order 39 follow-ups (4 `rules.gd` edge cases kept out to preserve verified `49.17%` Standard and `25.00%` Veteran balance, `weapon_layers_check.gd:234` hoop-position assertion tightening, moving-ship engine `TRAIL` texture, 1-take audio additions, `SMOKE_LIGHT` vertex hoisting, `x022` opening-cut priority, `_lit_scores` float64 exact-tie precision).
-2. **Issue `#4240` (Option C held items):** historical `docs/shots/` & `contrib/` image cleanup (~1 GB off full checkouts) held for Ryan's explicit yes.
-3. **Open Visual, Listen, & Long-Term Trackers:** `#4103` (`H8_23` look check), `#4122` (escort look check), `#3549` (battle audio listen), `#3525` Part 3 (Lyria 4 vs. ElevenLabs side by side listen gate), `#1941` (Hullbreaker optional scrap twist), `#3820`, held R554 (`#3065`, `#3068`, `#3077`, `#3245`), standing (`#256`, `#906`, `#3222`, `#3865`, `#3978`).
+**Active Campaign (Ryan approved Dec 21 2026: `1A 2A 3A 4A`):**
+- **Issue `#4255` (Playtest 7 -> Export 5 / Playtest 8 Master Roadmap):** full 27-row Playtest 7 note ledger (`playtest_notes\20261221_104836\notes.md`), 14 reconciled systemic sibling bugs (3-model blind audit: Neon + Astra 6.3 + Opus 5.5), unified `rules.gd -> map_gen.gd` (Wave 2A/2B) and `campaign_ui.gd` (Wave 3A/3B) splits, `#4211`'s 5 `rules.gd` fixes (Wave 2C), 6-faction audio parity (`#3549`, `#3525`, Wave 4), and CI/check trap checklist. Start by binding a fresh hourly `#3222` cron and launching Wave 1A + 1B + Wave 2/4 prep.
+- **Open Visual, Listen, & Long-Term Trackers:** `#4211` (post-Playtest-7 follow-ups folded into `#4255`), `#4240` (Option C historical `docs/shots/` deletion skipped for now), `#4103` (`H8_23` look check), `#4122` (escort look check), `#3549` (battle audio listen), `#3525` Part 3 (Lyria 4 vs. ElevenLabs side by side listen gate), `#1941` (Hullbreaker optional scrap twist), `#3820`, held R554 (`#3065`, `#3068`, `#3077`, `#3245`), standing (`#256`, `#906`, `#3222`, `#3865`, `#3978`).
 
 **Guardrails:** Never `taskkill /IM`; isolate scratch `APPDATA` and `LOCALAPPDATA` (Godot 4.7.2 stable); never touch `.import` or live `build\godot\`; inside `Voidsworn.pck` use `ResourceLoader.exists(..., "Texture2D")` instead of `FileAccess.file_exists()`; single-line `Rules change:` below `<!-- kept on refresh: notes and evidence below -->`; `has_meta(k)` before `get_meta(k)`; `gh api` REST only; commits `Refs #N`; zero em or en dashes; zero human-hour estimates.
