@@ -186,46 +186,26 @@ static func _hatch() -> Image:
 
 
 static func _source_silhouette_image(code: String) -> Image:
-	var use_code := code if code != "" else "V15_37"
-	# Prefer top-down silhouettes (H5/H6-B paper-doll) so ships never show side profiles.
-	var top_candidates := [
-		Icons.DIR + "ships_top/" + use_code + ".png",
-		Icons.DIR + "ships_top/V15_37.png",
-	]
-	for p: String in top_candidates:
-		if FileAccess.file_exists(p):
-			var raw := Image.new()
-			if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(p)) == OK and not raw.is_empty():
-				raw.convert(Image.FORMAT_RGBA8)
-				return raw
-		if ResourceLoader.exists(p, "Texture2D"):
-			var loaded = load(p)
-			if loaded is Texture2D:
-				var im := (loaded as Texture2D).get_image()
-				if im != null and not im.is_empty():
-					im = im.duplicate()
-					if im.is_compressed():
-						im.decompress()
-					im.convert(Image.FORMAT_RGBA8)
-					return im
-	var tex := Icons.silhouette(use_code)
-	if tex != null:
-		var im := tex.get_image()
-		if im != null and not im.is_empty():
-			im = im.duplicate()
-			if im.is_compressed():
-				im.decompress()
-			im.convert(Image.FORMAT_RGBA8)
-			return im
-	var png_path := Icons.DIR + "ships/" + use_code + ".png"
-	if not FileAccess.file_exists(png_path):
-		png_path = Icons.DIR + "ships/V15_37.png"
-	if FileAccess.file_exists(png_path):
-		var raw := Image.new()
-		if raw.load_png_from_buffer(FileAccess.get_file_as_bytes(png_path)) == OK:
-			raw.convert(Image.FORMAT_RGBA8)
-			return raw
-	return null
+	if code.is_empty():
+		return null
+	var path := Icons.DIR + "ships_top/" + code + ".png"
+	var im: Image
+	if ResourceLoader.exists(path, "Texture2D"):
+		var texture := load(path) as Texture2D
+		if texture != null:
+			im = texture.get_image()
+			if im != null:
+				im = im.duplicate()
+	elif FileAccess.file_exists(path):
+		im = Image.new()
+		if im.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) != OK:
+			return null
+	if im == null or im.is_empty():
+		return null
+	if im.is_compressed() and im.decompress() != OK:
+		return null
+	im.convert(Image.FORMAT_RGBA8)
+	return im
 
 
 ## Builds cached silhouette-accurate textures for a ship paper-doll (zero circles or shield halos):
@@ -233,7 +213,7 @@ static func _source_silhouette_image(code: String) -> Image:
 ## - broken: {"prow", "mid", "eng"} authored breach-hatch fill with crimson edge
 ## - aspect: width / height of the padded image
 static func paper_doll(code: String) -> Dictionary:
-	var key := code if code != "" else "V15_37"
+	var key := Icons.silhouette_id(code)
 	if _dolls.has(key):
 		return _dolls[key]
 	var src := _source_silhouette_image(key)

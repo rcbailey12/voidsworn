@@ -632,16 +632,19 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 	dead_star(center, scale_factor)
 
 
-## Issue 3136 r2 (Neon look r1): the shipyard bay's sky is the battle sky (the sector's baked nebula, the P1 galaxy and
-## ST-B pinpoint stars at the bay's own pixel size), with the sky's Hollow Sun set where the bay camera sees it. No 3D dead
-## star: its lens quad, sized for a wide battle view, hung into the narrow bay from off screen and smeared the gantry.
+# The six gantries supply their own faction light. Keep one cool, dim sky
+# behind them, independent of the enemy and biome. The sun still follows campaign progress.
+const BAY_SKY_ENERGY := 0.32
+
+
 func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float) -> void:
 	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
-	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "sunward", "open", false, 7)
+	setting = SKY.setting({}, "meridian", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
+	env.background_energy_multiplier = BAY_SKY_ENERGY
 	_configure_sky({"stage": sky_stage(run.get("sector", 1)), "companion": "P1", "star_style": "STB", "quality": quality, "hs_dir_world": sun_dir,
 		"viewport_height": viewport_height, "force_on_deadstar": true})
 

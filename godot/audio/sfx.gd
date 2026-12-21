@@ -691,8 +691,8 @@ func _mixed_layers(name: String, cue: Dictionary, variant: String, force := 0.0,
 				var top := 0.0
 				for layer in layers:
 					top = maxf(top, float(layer.g))
-				var body := {"g": top * float(shape.body), "r": WeaponMix.BODY_RATE, "d": WeaponMix.BODY_DELAY, "pj": 0.0,
-					"span": float(shape.duration)}
+				var body := {"g": top * float(shape.body) * WeaponMix.body_gain_scale(body_set, band), "r": WeaponMix.BODY_RATE,
+					"d": WeaponMix.BODY_DELAY, "pj": 0.0, "span": float(shape.duration)}
 				if not _take_layer(_clip_index.get(body_set, []), "res://audio/clips/", take, body):
 					continue
 				layers.append(body)
@@ -1522,6 +1522,7 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
 	var force := Weight.hit(Weight.fire(wid), Weight.Severity.GRAZE)
+	var canon_target := FactionIds.canon(target_fac)
 	var glance: Dictionary = cues.get("hit_glance", {})
 	var route: Dictionary = glance.get("variants", {}).get(FactionIds.stem(target_fac), glance)
 	var layers: Array = route.get("layers", [])
@@ -1533,11 +1534,17 @@ func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter
 		var variant := weapon_variant(name, shooter, wid) if name == "hit_acid" else ""
 		play(name, {"pos": pos, "gain": 0.5, "variant": variant, "weight": force, "body_fac": target_fac,
 			"impact_volley": _impact_volley(name, pos)})
-	if not HIT_BY_TARGET.has(target_fac):
+	if not HIT_BY_TARGET.has(canon_target):
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.30, "weight": force}))
+	else:
+		# Wave 4A (#4260, #3549): non-metal grazes play dedicated hit_debris_settle aftermath on impacts bus.
+		sched.call(CRIT_BEAT, func() -> void: play("hit_debris_settle", {
+			"pos": pos, "gain": 0.30, "variant": target_fac, "duration": 0.45, "weight": force,
+		}))
 
 
 func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: Callable, shooter := "", wid := "", shield_only := false) -> void:
+	var canon_target := FactionIds.canon(target_fac)
 	var name := "shield" if shield_only else impact_cue(fam, target_fac, tier, shooter)
 	var force := Weight.hit(Weight.fire(wid), tier)
 	var bite := weapon_variant("hit_acid", shooter, wid)
@@ -1553,18 +1560,25 @@ func impact(fam: String, target_fac: String, pos, tier: Weight.Severity, sched: 
 			"impact_volley": _impact_volley("hit_acid", pos), "impact_kill": is_kill})
 	if shield_only:
 		return
-	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(target_fac):
-		# Issue 1238 (F5.4): the heavy tail under a Chorus or Glasswright hit keeps the target's material (its variant)
+	if Weight.has_heavy_contact(tier) and HIT_BY_TARGET.has(canon_target):
+		# Issue 1238 (F5.4) + Wave 4A (#4260, #3549): heavy tail plus dedicated impacts-bus debris aftermath.
+		# Skip on killing blows so death_audio's own chunk_cool/wreck is the sole debris layer.
 		sched.call(CRIT_BEAT, func() -> void: play("hit_heavy", {"pos": pos, "gain": 0.55, "variant": target_fac, "weight": force}))
+		if not is_kill:
+			sched.call(CRIT_BEAT + 0.23, func() -> void: play("hit_debris_settle", {
+				"pos": pos, "gain": 0.42, "variant": target_fac, "weight": force,
+			}))
 	elif Weight.has_heavy_contact(tier) and shooter != "chorus" and fam in ["shell", "rail", "gauss"]:
 		sched.call(CRIT_BEAT, func() -> void: play("patter_hull", {"pos": pos, "gain": 0.42, "weight": force}))
 
 
-# Issue 1752: fac is the shielded ship's faction (the Glasswright prismatic barrier has its own break).
+# Issue 1752 + Wave 4A (#4260, #3549): fac is the shielded ship's faction (Glasswrights prismatic barrier
+# carries its crystalline shimmer follow-up inside shield_break:ithar so shield breaks never emit a hull hit cue).
 func shield(pos = null, big := false, fac := "", force := 0.0) -> void:
+	var canon_fac := FactionIds.canon(fac)
 	var cue_name := "shield_break" if big else "shield"
 	play(cue_name, {"pos": pos, "variant": fac, "weight": force, "impact_volley": _impact_volley(cue_name, pos)})
-	if big and not HIT_BY_TARGET.has(fac):
+	if big and not HIT_BY_TARGET.has(canon_fac):
 		play("patter_shield", {"pos": pos, "delay": CRIT_BEAT, "gain": 0.35, "weight": force})
 
 

@@ -14,8 +14,12 @@ const cueText = fs.readFileSync(cuePath, "utf8");
 const cues = JSON.parse(cueText);
 const clipIndex = JSON.parse(fs.readFileSync(path.join(audio, "clips/index.json"), "utf8"));
 const sfx = fs.readFileSync(path.join(audio, "sfx.gd"), "utf8");
+const weaponMix = fs.readFileSync(path.join(audio, "weapon_mix.gd"), "utf8");
 const reprise = JSON.parse(sfx.match(/^const TAKE_REPRISE_RATES := (.+)$/m)[1]);
 const busGain = JSON.parse(sfx.match(/^const BUSES := (.+)$/m)[1]);
+const bodyGainDb = JSON.parse(weaponMix.match(/^const BODY_GAIN_DB := (.+)$/m)[1]);
+const bodyTime = JSON.parse(weaponMix.match(/^const BODY_TIME := (.+)$/m)[1]);
+const bodyMetalSet = JSON.parse(weaponMix.match(/^const BODY_SET := (.+)$/m)[1]);
 const sfxGain = 0.62 * 0.8 ** 1.6 * 10 ** (2 / 20); // set_volume(0.8), Effects 1.0, no duck
 const sr = 48000;
 const windowFrames = sr * 0.25;
@@ -130,7 +134,10 @@ function spec(job, take, pitch) {
   const { gain, duration, shape, bodySet } = job;
   let { layers } = job;
   if (shape.body > 0) {
-    const g = Math.max(...layers.map(l => l.g)) * shape.body;
+    const bodyRow = bodyGainDb[bodySet];
+    const bodyDb = Array.isArray(bodyRow) ? (bodyRow[Number(job.band)] ?? 0) : (bodyRow ?? 0);
+    const bodyScale = 10 ** (bodyDb / 20);
+    const g = Math.max(...layers.map(l => l.g)) * shape.body * bodyScale;
     layers = [...layers, { files: clipIndex[bodySet].map(f => "clips/" + f), g,
       r: mixPlan.body_rate, d: mixPlan.body_delay, pj: 0, span: shape.duration }];
   }
@@ -326,6 +333,36 @@ for (let band = 1; band < fireBands.length; band++) {
 }
 above("weakest shield break over loudest capital shot", shieldBreaks, fireBands.at(-1));
 above("weakest shield break over loudest shield hit", shieldBreaks, shieldHits);
+
+// Wave 4A (#4260, #3549): isolated weapon body runtime parity check at BODY_RATE + BODY_TIME/BODY_FADE
+// envelope with reprise rates so non-metal bodies stay within +/-1.0 dB of boom_small_metal across all bands.
+function renderIsolatedBody(setName, band) {
+  const files = clipIndex[setName].map(f => "clips/" + f);
+  decodeFiles(files);
+  const row = bodyGainDb[setName];
+  const db = Array.isArray(row) ? (row[band] ?? 0) : (row ?? 0);
+  const g = 10 ** (db / 20);
+  const span = bodyTime[band];
+  let sum = 0;
+  for (let take = 0; take < 4; take++) {
+    const file = files[take % files.length];
+    const rate = Math.max(0.25, mixPlan.body_rate * reprise[Math.floor(take / files.length) % reprise.length]);
+    const plan = [{ file, rate, at: Math.round(mixPlan.body_delay * sr), g, span }];
+    sum += render({ duration: 0, plan, key: `iso:${setName}:${band}:${take}` }).loudness;
+  }
+  return sum / 4;
+}
+for (let band = 0; band < bodyTime.length; band++) {
+  const metalRms = renderIsolatedBody(bodyMetalSet, band);
+  for (const bset of Object.keys(bodyGainDb)) {
+    const rms = renderIsolatedBody(bset, band);
+    const delta = rms - metalRms;
+    if (!Number.isFinite(delta) || Math.abs(delta) > 1.0) {
+      failures++;
+      console.error(`FAIL isolated body parity ${bset} band ${band} (${bodyTime[band]} s): ${fmt(delta)} dB vs ${bodyMetalSet} (needs within +/-1.0 dB)`);
+    }
+  }
+}
 const summary = "Weapon loudness " + (failures ? "FAIL" : "PASS") + ". " + authoredTakes + " takes across " + routes +
   " cue routes, " + total + " take/profile pairs across " + profiles + " profiles. " + failures +
   " failures, worst error " + fmt(worst) + " dB, highest peak " + fmt(topPeak) + " dBTP.";

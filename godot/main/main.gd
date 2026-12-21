@@ -807,7 +807,12 @@ func _on_battle_option(key: String, value) -> void:
 
 # ---------------------------------------------------------------- screens
 
-func show_title(music_after_draw := false) -> void:
+var _visited_title := false
+
+
+# A direct battle or campaign can end before the title has ever been shown.
+# A windowed cold launch also defers music until the first draw.
+func show_title(music_after_draw := false, from_game := false) -> void:
 	# issue 1518 (Artoo on PR 1445, cc4a63ce): the title asks the campaign host whether a run is saved (Continue or New
 	# run), so while the launch's worker still reads the host the title waits for it a frame at a time, the window
 	# drawing and answering a close meanwhile, instead of compiling the host inside the first frame
@@ -842,6 +847,8 @@ func show_title(music_after_draw := false) -> void:
 			music.play_title()
 	title = Title.new()
 	title.main = self
+	title.returning = _visited_title or from_game or retire_pending()
+	_visited_title = true
 	title.world_bc7_available = world_bc7_available()
 	add_child(title)
 	if _host_unavailable:
@@ -857,7 +864,10 @@ func show_title(music_after_draw := false) -> void:
 	# the decorative battle behind the menu, built once the title has painted, then faded in over the sky picture
 	if _showcase_wanted():
 		var arm_gen := _showcase_gen
-		get_tree().create_timer(0.5).timeout.connect(_showcase_timer_due.bind(arm_gen))
+		if title.returning:
+			_showcase_timer_due.call_deferred(arm_gen)
+		else:
+			get_tree().create_timer(0.5, true, false, true).timeout.connect(_showcase_timer_due.bind(arm_gen))
 	if args.has("career-shot"):
 		_career_shot.call_deferred(str(args["career-shot"]))
 
@@ -959,7 +969,7 @@ func _showcase_timer_due(gen: int) -> void:
 
 
 func _showcase_alive(gen: int, t0_id: int) -> bool:
-	return not quitting and gen == _showcase_gen and title != null and is_instance_valid(title) and title.get_instance_id() == t0_id and _showcase_wanted() and battle == null and campaign == null
+	return not quitting and gen == _showcase_gen and _title_up() and title.get_instance_id() == t0_id and _showcase_wanted()
 
 
 func _retire_prefetch_path(path: String) -> void:
@@ -1151,18 +1161,19 @@ func _start_showcase() -> void:
 	var gen := _showcase_gen
 	var t0_id := title.get_instance_id()
 	showcase_stage_slices = 0
+	# The title owns this request until it leaves or a newer request replaces it.
+	# The outgoing host can still be unwinding when the title first paints.
+	while retire_pending() or is_instance_valid(battle) or is_instance_valid(campaign):
+		await get_tree().process_frame
+		if not _showcase_alive(gen, t0_id) or showcase != null or _staging_showcase != null:
+			return
 	if _fx_reading or _scene_reading:
 		if not await battle_parts_ready():
+			if _showcase_alive(gen, t0_id) and (_fx_reading or _scene_reading):
+				_arm_rebuild(gen)
 			return
 		if not _showcase_alive(gen, t0_id) or showcase != null or _staging_showcase != null:
 			return   # the title was left, a backdrop started, or Low was selected meanwhile
-	# issue 1519: a battle just left is still being freed in slices behind this title: the backdrop's build waits for
-	# that to end, so the two never share a frame and the 3D is back on (off while the old battle is parked)
-	if retire_pending():
-		while not quitting and retire_pending():
-			await get_tree().process_frame
-		if not _showcase_alive(gen, t0_id) or showcase != null or _staging_showcase != null:
-			return
 	# Issue 4107 (Wave 5C): threaded-prefetch uncached backdrop scripts/scene 1 per frame before instantiation
 	# so script compilation and resource deserialization never block the title menu in a single >1 s freeze.
 	if DisplayServer.get_name() != "headless":
@@ -1258,9 +1269,9 @@ func _start_showcase() -> void:
 			sc.begin_with(api_inst)
 	# issue 1434: the backdrop builds a few ships per frame behind the live menu; this wait belongs to this title and this
 	# backdrop only (leaving the menu calls stop_build in _clear, and a later title starts its own)
-	while is_instance_valid(sc) and sc == showcase and not sc.showcase_ready:
+	while _showcase_alive(gen, t0_id) and is_instance_valid(sc) and sc == showcase and not sc.showcase_ready:
 		await get_tree().process_frame
-	if not is_instance_valid(sc) or sc != showcase or title == null or not is_instance_valid(title) or title.get_instance_id() != t0_id or gen != _showcase_gen or quitting:
+	if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
 		return
 	_showcase_kept.clear()
 	if title != null and is_instance_valid(title) and title.has_method("reveal_showcase"):
@@ -1298,7 +1309,7 @@ func restart_showcase() -> void:
 
 
 func _arm_rebuild(gen: int) -> void:
-	get_tree().create_timer(0.3).timeout.connect(_rebuild_due.bind(gen))
+	get_tree().create_timer(0.3, true, false, true).timeout.connect(_rebuild_due.bind(gen))
 
 
 # a quicker press (say on to Low) since this was asked for wins: only the newest request, still wanted, builds
@@ -1348,7 +1359,7 @@ func new_run(opts := {}) -> void:
 		campaign.C.flush_async_saves()
 		campaign.queue_free()
 		campaign = null
-		await show_title()
+		await show_title(false, true)
 		if title != null and summary.has("message"):
 			title.toast(str(summary["message"]).get_slice("\n", 0)), CONNECT_ONE_SHOT)
 	if player_path != null:
@@ -1575,7 +1586,7 @@ func quick_battle() -> void:
 		else:
 			_retire_battle(b, parts)
 		var t_q := Time.get_ticks_usec()
-		show_title(true)
+		show_title(true, true)
 		parts["title_build"] = Time.get_ticks_usec() - t_q
 		_time_title_return(t_leave, parts), CONNECT_ONE_SHOT)
 	# --title-after S (issue 1435 PC proof): leave the quick battle for the title after S seconds, as the menu's "to title"

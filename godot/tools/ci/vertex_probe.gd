@@ -2,7 +2,7 @@ extends RefCounted
 
 # Issue 4183: runs the vertex() text of a live shader on the CPU, so a headless check can ask where a picture's vertex is
 # really drawn instead of keeping its own copy of the maths. It covers the GLSL the flipbook shaders use: floats, bools,
-# vec2 to vec4, mat3 and mat4, swizzles, calls to the shader's own functions, #define names, if and else, and ?:.
+# vec2 to vec4, mat3 and mat4, swizzles, fixed vec4 arrays, counted loops, shader functions, #define names, if and else, and ?:.
 # Anything else lands in `trouble`, which a check must treat as a failure.
 
 const TYPES := ["float", "bool", "vec2", "vec3", "vec4", "mat3", "mat4"]
@@ -14,7 +14,6 @@ var trouble := ""
 var env := {}         # every name the running code can see
 var _defines := {}
 var _funcs := {}
-var _uniforms := {}
 var _body := PackedStringArray()
 var _t := PackedStringArray()   # the tokens being run, and the place in them
 var _i := 0
@@ -32,6 +31,12 @@ func _init(mat: ShaderMaterial, globals: Dictionary) -> void:
 	for name: String in p["uniforms"]:
 		var v = mat.get_shader_parameter(name)
 		env[name] = v if v != null else _value(p["uniforms"][name])
+	for name: String in p["arrays"]:
+		var decl: Dictionary = p["arrays"][name]
+		var supplied = mat.get_shader_parameter(name) if decl["uniform"] else null
+		var values := PackedVector4Array(supplied) if supplied != null else PackedVector4Array()
+		values.resize(decl["size"])
+		env[name] = values
 	env.merge(globals, true)
 
 
@@ -44,11 +49,14 @@ static func _tokens(text: String) -> PackedStringArray:
 
 static func _parse(code: String) -> Dictionary:
 	code = RegEx.create_from_string("//[^\\n]*").sub(code, "", true)
-	var out := {"defines": {}, "uniforms": {}, "funcs": {}, "body": PackedStringArray()}
+	var out := {"defines": {}, "uniforms": {}, "arrays": {}, "funcs": {}, "body": PackedStringArray()}
 	for m in RegEx.create_from_string("(?m)^#define (\\w+) (.+)$").search_all(code):
 		out["defines"][m.get_string(1)] = _tokens(m.get_string(2))
 	for m in RegEx.create_from_string("(?m)^\\s*uniform (?:float|bool|vec[234])\\s+(\\w+)[^=;]*=([^;]+);").search_all(code):
 		out["uniforms"][m.get_string(1)] = _tokens(m.get_string(2))
+	var arrays := RegEx.create_from_string("(?m)^\\s*(uniform|varying(?:\\s+flat)?)\\s+vec4\\s+(\\w+)\\s*\\[\\s*(\\d+)\\s*\\]\\s*;")
+	for m in arrays.search_all(code):
+		out["arrays"][m.get_string(2)] = {"uniform": m.get_string(1) == "uniform", "size": int(m.get_string(3))}
 	for m in RegEx.create_from_string("(?m)^\\s*(?:void|float|bool|vec[234]) (\\w+)\\(([^)]*)\\)\\s*\\{").search_all(code):
 		var depth := 1
 		var at := m.get_end()
@@ -96,10 +104,49 @@ func _block(live: bool) -> void:
 		return
 	_next()
 	while _peek() != "}" and _i < _t.size(): _statement(live)
+	if env.has("return"): return   # An early return has already consumed the rest of the function.
 	_eat("}")
 
 
+# Only accept a literal upper bound and a unit increment. Never run an unbounded shader loop.
+func _counted_loop(live: bool) -> void:
+	_eat("for")
+	_eat("(")
+	_eat("int")
+	var index := _next()
+	_eat("=")
+	_eat("0")
+	_eat(";")
+	_eat(index)
+	_eat("<")
+	var bound := _next()
+	_eat(";")
+	_eat(index)
+	_eat("+")
+	_eat("+")
+	_eat(")")
+	if not trouble.is_empty(): return
+	if not bound.is_valid_int() or int(bound) > 256:
+		_fail("unsupported loop bound")
+		return
+	if not live or int(bound) == 0:
+		_block(false)
+		return
+	var start := _i
+	var saved = env.get(index)
+	for k in int(bound):
+		env[index] = k
+		_i = start
+		_block(true)
+		if not trouble.is_empty() or env.has("return"): break
+	if saved == null: env.erase(index)
+	else: env[index] = saved
+
+
 func _statement(live: bool) -> void:
+	if _peek() == "for":
+		_counted_loop(live)
+		return
 	if _peek() == "if":
 		_next()
 		_eat("(")
@@ -122,6 +169,18 @@ func _statement(live: bool) -> void:
 		return
 	if _peek() in TYPES: _next()
 	var name := _next()
+	if _peek() == "[":
+		_next()
+		var k := int(_expr())
+		_eat("]")
+		_eat("=")
+		var item = _expr()
+		_eat(";")
+		if not env.get(name) is PackedVector4Array or k < 0 or k >= env[name].size() or not item is Vector4:
+			_fail("invalid vec4 array write to " + name)
+			return
+		env[name][k] = item
+		return
 	var part := ""
 	if _peek() == ".":
 		_next()
@@ -213,6 +272,7 @@ func _unary() -> Variant:
 		else:
 			var k := int(_expr())
 			_eat("]")
+			if v is PackedVector4Array and (k < 0 or k >= v.size()): return _fail("vec4 array index out of range")
 			v = v[k]
 	return v
 

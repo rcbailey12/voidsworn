@@ -290,6 +290,24 @@ func _check_mouth() -> void:
 		"curved convex plating (radius 2R): %d/%d populated mouths (incl. seed 519), zero protrusions (%d), nonzero tris (%d bad), nrm-winding (%d bad), seam-opening (%d bad)"
 		% [curved_tested, curved_seeds.size(), curved_protrusions, curved_bad_tris, curved_bad_nrm, curved_bad_seam])
 
+	for fac in ["chorus", "eclipse"]:
+		for thin in [false, true]:
+			var wound := BREACH.place_hole(curved, Vector3.ZERO, Vector3.UP, 1.0, 17.0, fac)
+			wound.thin_shear = thin
+			var dressing := BREACH.Part.new()
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 4257
+			BREACH.dress(curved, dressing, wound, rng)
+			var inside := not dressing.pos.is_empty()
+			for i in dressing.pos.size():
+				var v := dressing.pos[i]
+				inside = inside and v.y <= sqrt(maxf(0.0, 4.0 - v.z * v.z)) - 2.0 + 0.001
+				if thin:
+					inside = inside and is_equal_approx(dressing.col[i].b, 0.5 if fac == "chorus" else 1.0)
+			_check(inside, "%s dressing follows curved skin with faction backing (thin=%s)" % [fac, thin])
+	_check(SH.HOLE.contains("if (wound_v2 == 3) {\n\t\t\tmetal = 0.0;\n\t\t\trough = max(rough, 0.42);"),
+		"Chorus dressing stays nonmetallic and rough across all part tags")
+
 	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) and stay between outer & inner faces of a curved 2R shell (thickness 0.30).
 	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "glasswrights")
 	thin_e.thin_shear = true

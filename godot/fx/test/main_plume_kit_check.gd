@@ -64,6 +64,11 @@ func _run() -> void:
 		_check(s._eng_rib_mat.get_shader_parameter("engine_plume") == true
 			and (s._sick_rib_mat == null or s._sick_rib_mat.get_shader_parameter("engine_plume") == true),
 			"H1: %s keeps its main and damaged engines on the layered plume path" % fac)
+		_check(not s._trails.is_empty(), "%s builds moving trails with the engines" % fac)
+		var trail_mat: ShaderMaterial = s._trails[0].mi.material_override
+		_check(trail_mat.shader.code.contains("texture(plume_fields,")
+			and trail_mat.get_shader_parameter("plume_fields") == s._eng_rib_mat.get_shader_parameter("plume_fields"),
+			"%s moving trail samples its drive atlas" % fac)
 		var st := int(roundf(float(s._eng_rib_mat.get_shader_parameter("plume_style"))))
 		var ramp: PackedVector4Array = s._eng_rib_mat.get_shader_parameter("plume_ramp")
 		styles[fac] = st

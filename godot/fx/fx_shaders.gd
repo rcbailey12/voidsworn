@@ -92,8 +92,8 @@ const HIDE := "POSITION = vec4(2.0, 2.0, 2.0, 1.0);"
 # direction and colour, fx.set_sun_light), the sector's ambient fill, silver translucency on thin edges when the sun is
 # behind the card, and up to four live combat lights near it (fx.top_combat_lights, uploaded once a step by fx.gd). The
 # hot emissive cores never pass through it. Its own constant, never part of COMMON: only the three smoke shaders
-# (DEATH_FLIPBOOK, fx_combat_vfx SHADER_VOLUMETRIC, layers/core.gd CORE_FLIPBOOK) carry it, and their vertex writes
-# smoke_wp, the card's centre in world space. The defaults draw the old fixed sun, so a card fx.gd has not reached yet
+# (DEATH_FLIPBOOK, fx_combat_vfx SHADER_VOLUMETRIC, layers/core.gd CORE_FLIPBOOK) carry it, and their vertices pack
+# the sun and four light directions at the card centre. The defaults draw the old fixed sun, so a card fx.gd has not reached yet
 # looks as before. smoke_lpos: xyz the light (world), w its reach (0: off); smoke_lcol: rgb its colour times energy.
 # smoke_dyn_gain is 0 on Low and the Compatibility renderer (no dynamic light at all) and halved under Reduce Flashing.
 const SMOKE_LIGHT := """
@@ -103,13 +103,20 @@ uniform vec3 smoke_amb_col = vec3(0.14, 0.12, 0.20);
 uniform vec4 smoke_lpos[4];
 uniform vec4 smoke_lcol[4];
 uniform float smoke_dyn_gain = 1.0;
-varying vec3 smoke_wp;
-vec3 smoke_sun_view(mat4 view) {
-	return normalize((view * vec4(smoke_sun_dir, 0.0)).xyz);
+varying flat vec3 smoke_sun;
+varying flat vec4 smoke_lights[4];
+// xyz is a view-space direction (zero for an omnidirectional hit), w is squared falloff.
+vec4 smoke_card_light(vec3 smoke_wp, vec4 lp, mat4 view) {
+	if (smoke_dyn_gain <= 0.01 || lp.w <= 0.001) { return vec4(0.0); }
+	vec3 to_l = lp.xyz - smoke_wp;
+	float f = clamp(1.0 - length(to_l) / lp.w, 0.0, 1.0);
+	vec3 lv = (view * vec4(to_l, 0.0)).xyz;
+	float lv_len = length(lv);
+	return vec4(lv_len > 0.0001 ? lv / lv_len : vec3(0.0), f * f);
 }
-// What the smoke's shaded value is multiplied by. n: the texel's view-space normal; thin: 0 dense to 1 thin; calm: fx_calm.
-vec3 smoke_light(vec3 n, float thin, mat4 view, float calm) {
-	vec3 sun = smoke_sun_view(view);
+// What the smoke's shaded value is multiplied by. n: the texel's view-space normal; thin: 0 dense to 1 thin.
+vec3 smoke_light(vec3 n, float thin) {
+	vec3 sun = smoke_sun;
 	thin = clamp(thin, 0.0, 1.0);
 	// sun share and ambient fill, neutral at the defaults
 	vec3 rgb = smoke_sun_col * 0.8 + smoke_amb_col * 1.43;
@@ -119,18 +126,10 @@ vec3 smoke_light(vec3 n, float thin, mat4 view, float calm) {
 	if (smoke_dyn_gain > 0.01) {
 		vec3 dyn = vec3(0.0);
 		for (int i = 0; i < 4; i++) {
-			vec4 lp = smoke_lpos[i];
-			if (lp.w > 0.001) {
-				vec3 to_l = lp.xyz - smoke_wp;
-				float d = length(to_l);
-				float f = clamp(1.0 - d / lp.w, 0.0, 1.0);
-				f *= f;
-				// a light on the card itself (a hit's flash at its own contact, frame 0) lights it from every side: no
-				// normalize of a zero vector, which is NaN under the HDR bloom
-				vec3 lv = (view * vec4(to_l, 0.0)).xyz;
-				float lv_len = length(lv);
-				float wrap = lv_len > 0.0001 ? clamp((dot(n, lv / lv_len) + 0.5) / 1.5, 0.0, 1.0) : 1.0;
-				dyn += smoke_lcol[i].rgb * f * (wrap + 0.6 * thin);
+			vec4 light = smoke_lights[i];
+			if (light.w > 0.0) {
+				float wrap = all(equal(light.xyz, vec3(0.0))) ? 1.0 : clamp((dot(n, light.xyz) + 0.5) / 1.5, 0.0, 1.0);
+				dyn += smoke_lcol[i].rgb * light.w * (wrap + 0.6 * thin);
 			}
 		}
 		// Issue 4209: smoke_dyn_gain already applies Reduce Flashing (0.5) and Low/Compat (0.0); apply once here.
@@ -201,7 +200,11 @@ vec3 prism_edge(vec3 colour, float lum, vec2 uv) {
 void vertex() {
 	elapsed = max(scene_t - born, 0.0);
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * elapsed;
-	smoke_wp = centre;
+	vec3 smoke_wp = centre;
+	smoke_sun = normalize((VIEW_MATRIX * vec4(smoke_sun_dir, 0.0)).xyz);
+	for (int i = 0; i < 4; i++) {
+		smoke_lights[i] = smoke_card_light(smoke_wp, smoke_lpos[i], VIEW_MATRIX);
+	}
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
@@ -253,9 +256,9 @@ void fragment() {
 	float dx = texture(thickness, ua + e.xy).r - texture(thickness, ua - e.xy).r;
 	float dy = texture(thickness, ua + e.yx).r - texture(thickness, ua - e.yx).r;
 	vec3 normal = normalize(vec3(-dx * 26.0, dy * 26.0, 0.5));
-	vec3 sun = smoke_sun_view(VIEW_MATRIX);
+	vec3 sun = smoke_sun;
 	float lit = 0.25 + 0.55 * max(dot(normal, sun), 0.0) + thick.g * 0.2;
-	vec3 smoke_rgb = smoke_light(normal, 1.0 - thick.r, VIEW_MATRIX, fx_calm);
+	vec3 smoke_rgb = smoke_light(normal, 1.0 - thick.r);
 	vec3 smoke = mix(vec3(0.12, 0.085, 0.18), vec3(0.42, 0.36, 0.50), lit);
 	smoke *= smoke_rgb;
 	vec3 core = mix(vec3(0.65, 0.76, 0.93), vec3(0.9, 0.83, 0.68), age);
@@ -461,32 +464,10 @@ void fragment() {
 }
 """
 
-const DEATH_PARTICLES := """
-shader_type particles;
-uniform vec3 axis = vec3(0.0, 1.0, 0.0);
-uniform vec3 inherited = vec3(0.0);
-uniform float spread = 0.3;
-uniform float speed = 4.0;
-uniform float size = 0.05;
-uniform vec4 tint : source_color = vec4(0.9, 0.6, 0.2, 1.0);
-uniform float seed_value = 1.0;
-float random_v(float n) { return fract(sin(n * 127.1 + seed_value) * 43758.5453); }
-void start() {
-	float id = float(NUMBER) + 1.0;
-	vec3 jitter = vec3(random_v(id), random_v(id + 3.0), random_v(id + 7.0)) * 2.0 - 1.0;
-	VELOCITY = normalize(axis + jitter * spread) * speed * (0.6 + random_v(id + 13.0) * 0.4) + inherited;
-	TRANSFORM = EMISSION_TRANSFORM;
-	TRANSFORM[0].xyz *= size;
-	TRANSFORM[1].xyz *= size;
-	TRANSFORM[2].xyz *= size;
-	COLOR = tint;
-	CUSTOM.y = 0.0;
-}
-void process() {
-	CUSTOM.y += DELTA / LIFETIME;
-	COLOR.a = tint.a * (1.0 - smoothstep(0.1, 1.0, CUSTOM.y));
-}
-"""
+# The export bank still requests fx:death_particles. Retire the unused procedural
+# emitter and keep this slot for additive, atlas-backed death debris cards.
+static var DEATH_PARTICLES := DEATH_FLIPBOOK.replace("render_mode unshaded,", "render_mode unshaded, blend_add,")
+
 
 # Camera-facing sprites. See SpriteKind in fx.gd (the kind registry, issue 2176): 29 is the wet, non-emissive bio contact
 # glob (fx.SpriteKind.BIO_CONTACT_GLOB, issue 1693), tinted to match the struck hull.
@@ -2036,6 +2017,7 @@ uniform float anchor_head = 0.0;
 uniform vec3 head_world = vec3(0.0);
 uniform vec3 head_dir = vec3(-1.0, 0.0, 0.0);
 uniform float use_strip_taper = 0.0;
+uniform sampler2D plume_fields : filter_linear_mipmap, repeat_disable;
 uniform vec3 trail_ember = vec3(0.0);
 varying vec4 vCol;
 varying vec4 vInfo;
@@ -2088,6 +2070,16 @@ void fragment() {
 		root = anchor_head > 0.5 ? smoothstep(0.0, 0.05, along) : smoothstep(0.0, 0.18, along);
 		vec3 core_col = st == 3 ? vec3(1.0) : vec3(1.0, 0.97, 0.92);
 		hot = mix(vCol.rgb, core_col, 0.55) * core_across * (0.65 * (1.0 - 0.55 * s));
+		// Continue the nozzle's authored body into the wake. Keep the faint tail beyond the burn.
+		vec2 uv = clamp(vec2(0.5 + vInfo.y * 0.5, along), vec2(0.004), vec2(0.996));
+		float frame = fract(scene_t * 1.9 + seed * 7.13) * 16.0;
+		float a = floor(frame);
+		float b = mod(a + 1.0, 16.0);
+		vec3 fields = mix(texture(plume_fields, (vec2(mod(a, 4.0), floor(a / 4.0)) + uv) * 0.25).rgb,
+			texture(plume_fields, (vec2(mod(b, 4.0), floor(b / 4.0)) + uv) * 0.25).rgb, fract(frame));
+		fields *= fields;
+		m *= 0.55 + 0.45 * max(fields.g, fields.b);
+		hot *= 0.55 + 0.45 * fields.r;
 		col_gain = 1.45;
 	}
 	if (st == 1) {
@@ -3002,13 +2994,17 @@ void fragment() {
 		rough = v2_rough;
 		metal = metalk ? 0.55 : (wound_v2 == 5 ? 0.6 : 0.0);
 		if (part > 0.95) { base = v2_rim_metal * (0.75 + 0.35 * n2); rough = metalk ? 0.38 : (wound_v2 == 5 ? 0.44 : 0.2); metal = metalk ? 0.85 : (wound_v2 == 5 ? 0.5 : 0.1); ao = 1.0; }
-		if (dress > 0.2 && dress < 0.3) { base = v2_rim_metal * (0.35 + 0.3 * vC.g); metal = wound_v2 == 5 ? 0.5 : 0.75; rough = 0.45; ao = 0.9; }
+		if (wound_v2 != 3 && dress > 0.2 && dress < 0.3) { base = v2_rim_metal * (0.35 + 0.3 * vC.g); metal = wound_v2 == 5 ? 0.5 : 0.75; rough = 0.45; ao = 0.9; }
 		if (part > 0.8 && part < 0.9) {
 			// R420: wet crimson-umber tendon; dry weathered ochre-ivory bone (0.14 to 0.18 linear, no glow)
 			base = dress > 0.4 ? v2_organ * (0.8 + 0.4 * n2) : v2_bone * (0.85 + 0.2 * n2);
-			rough = dress > 0.4 ? 0.2 : 0.5; metal = 0.0; ao = 1.0;
+			rough = dress > 0.4 ? 0.42 : 0.5; metal = 0.0; ao = 1.0;
 		}
 		if (dress > 0.7 && dress < 0.8) { base = min(v2_rim_metal * 0.2, vec3(0.18)); rough = 0.05; metal = 0.25; ao = 1.0; }
+		if (wound_v2 == 3) {
+			metal = 0.0;
+			rough = max(rough, 0.42);
+		}
 		float v2hot = metalk ? hot : 0.0;
 		em = v2_interior_accent * (lam * fall * 0.45 * (0.6 + 0.4 * fl) * (0.3 + 0.7 * smoothstep(0.1, 0.8, deep)));
 		em_hdr += gc * emb * 0.5 * (0.6 + 0.4 * fl) * (1.0 - smoothstep(0.3, 1.4, dist)) * v2hot;

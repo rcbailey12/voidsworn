@@ -74,7 +74,10 @@ class Rec extends Node3D:
 
 
 class FakeHud extends CanvasLayer:
-	pass
+	var revealed := false
+
+	func reveal_showcase() -> void:
+		revealed = true
 
 
 func _check(ok: bool, message: String) -> void:
@@ -140,7 +143,8 @@ func _run() -> void:
 	# 2. the backdrop asked for now waits for the old battle
 	m.backdrop_wanted = true
 	StubShow.built_while_pending = -1
-	m._start_showcase()
+	m.campaign = Node.new()
+	m._showcase_timer_due(m._showcase_gen)
 	_check(m.showcase == null, "the backdrop is not built while the old battle is being freed")
 	var frames := 0
 	while res[0] == null and frames < 200:
@@ -162,9 +166,14 @@ func _run() -> void:
 	_check(Rec.log.size() == total and str(Rec.log.back()[0]) == "BattleA", "the battle node goes last")
 	_check(parts.has("battle_walk") and parts.has("battle_free"), "the [main] parts line gets the walk and the free time")
 	m._retired = null   # _free_after_title_draws clears it after the slices
+	await process_frame
+	_check(m.showcase == null, "a returning title waits for the outgoing campaign")
+	m.campaign.free()
+	m.campaign = null
 	for i in 3:
 		await process_frame
 	_check(m.showcase != null and StubShow.built_while_pending == 0, "the backdrop is built once the old battle is gone")
+	_check(m.title.revealed, "the same title reveals the ready backdrop after both owners retire")
 	m.backdrop_wanted = false
 	if m.showcase != null:
 		m.showcase.free()

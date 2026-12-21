@@ -151,7 +151,7 @@ func _row(i: int) -> Control:
 	var tpl: String = str(w.get("tpl", ""))
 	var cls: String = str(w.get("cls", C.HULLS.get(tpl, {}).get("cls", "")))
 	var fac: String = str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
-	var tex: Texture2D = Kit.silhouette(HT.code_for(fac, cls)) if cls != "" else null
+	var tex: Texture2D = Kit.silhouette(HT.template_code(fac, cls, tpl, HT.reviewed_ships())) if cls != "" else null
 	var art := TextureRect.new()
 	art.name = "Hull"
 	art.texture = tex

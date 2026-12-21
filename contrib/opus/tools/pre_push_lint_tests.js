@@ -169,7 +169,7 @@ const start = Date.now();
 const self = execFileSync(process.execPath, [gate, '--base', 'HEAD', '--json'], { ...opts, cwd: root });
 const elapsed = Date.now() - start;
 assert.deepEqual(JSON.parse(self).findings, []);
-// Issue 4256: a busy hosted Linux runner (Standing shard 3/4) can take far longer than this PC; the local bound stays.
-const cleanHeadLimit = process.env.CI ? 30000 : 5000;
-assert(elapsed < cleanHeadLimit, 'Clean HEAD took ' + elapsed + ' ms (limit ' + cleanHeadLimit + ' ms)');
+// Hosted runners take 13 to 19.2 s on this call, so CI gets a wider budget (Refs #4271).
+const budget = process.env.CI ? 60000 : 5000;
+assert(elapsed < budget, 'Clean HEAD took ' + elapsed + ' ms (limit ' + budget + ' ms)');
 console.log('PASS pre_push_lint_tests: rules, CLI snapshots and clean HEAD (' + elapsed + ' ms)');

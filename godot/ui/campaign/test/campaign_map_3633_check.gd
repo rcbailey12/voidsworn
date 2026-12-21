@@ -710,6 +710,19 @@ func _check_map_performance() -> void:
 	system.rng = RandomNumberGenerator.new()
 	system.set_sector(1)
 	chart.sys = system
+	var storm := Node3D.new()
+	Props.new(system).storm_core(storm)
+	var atmospheric := storm.get_child_count() > 0
+	for node in storm.get_children():
+		atmospheric = atmospheric and node.mesh is QuadMesh and node.material_override is ShaderMaterial
+	_check(atmospheric, "storm core uses only diffuse glow cards")
+	storm.free()
+	var unique := {}
+	for row in Map3D.FAR_DERELICTS:
+		var code := HT.code_for(row[0], Map3D.WRECK_TIER_CLASSES[row[1]][0])
+		if not code.is_empty():
+			unique[code] = true
+	_check(unique.size() == 3, "far derelicts use three distinct hulls")
 	_check_shaders(chart, system)
 	_check_routes(chart, system)
 	for quality in [1.0, 0.0]:
