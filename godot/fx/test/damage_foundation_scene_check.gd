@@ -13,7 +13,20 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SCENE := preload("res://fx/test/damage_foundation_scene.tscn")
 const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
+
+
+class LateCutFX extends FX:
+	var gate := Semaphore.new()
+	var hold_cuts := false
+
+	func submit_death_cut(work: Callable) -> int:
+		if not hold_cuts:
+			return super.submit_death_cut(work)
+		return super.submit_death_cut(func() -> void:
+			gate.wait()
+			work.call())
 
 
 class ErrorSink extends Logger:
@@ -97,6 +110,10 @@ func _run() -> void:
 	# and must reject + include in the wound-ray test any extra unexpected live WreckHull surface.
 	_verify_strict_live_wreck_guards(scene)
 
+	# Issue 4237 regression probe: v2 label splits on pilot-paint factions (Sunward, Glasswrights)
+	# finishing right before paint_cap must finish budgeted piece uploads instead of discarding to "none".
+	await _verify_late_pilot_cut_upload(scene)
+
 	await scene.teardown_stage()
 	root.remove_child(scene)
 	scene.queue_free()
@@ -144,6 +161,7 @@ func _run() -> void:
 func _verify_strict_live_wreck_guards(scene: Node) -> void:
 	var saved_failures: int = int(scene.failures)
 	var saved_msgs: Array = scene.failure_messages.duplicate()
+	scene._quiet_checks = true
 	var tri_arr := []
 	tri_arr.resize(Mesh.ARRAY_MAX)
 	tri_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([
@@ -252,5 +270,72 @@ func _verify_strict_live_wreck_guards(scene: Node) -> void:
 	n1.free()
 	n_match.free()
 	n_bad_ns.free()
+	scene._quiet_checks = false
 	scene.failures = saved_failures
 	scene.failure_messages = saved_msgs
+
+
+func _verify_late_pilot_cut_upload(scene: Node) -> void:
+	for spec in [
+		["late_sunward_1f", "sunward", -0.016],
+		["late_sunward_3f", "sunward", -0.05],
+		["late_glass_1f", "glasswrights", -0.016],
+	]:
+		var label: String = spec[0]
+		var fac: String = spec[1]
+		var offset: float = spec[2]
+		var world := Node3D.new()
+		world.name = "Battle_" + label
+		scene.battle_stage.add_child(world)
+		var fx := LateCutFX.new()
+		fx.name = "FX_" + label
+		world.add_child(fx)
+		fx.manual = true
+		fx.async_shield_skins = true
+		fx.setup({
+			"quality": "high",
+			"camera": scene.stage_camera if is_instance_valid(scene.stage_camera) else null,
+			"shake": 0.0,
+			"reduce_flashing": false,
+			"seed": 35502900,
+		})
+		var s = scene._spawn_v2_ship(fx, world, scene.V2_FIXTURE, label, Vector3.ZERO, fac, "Cruiser")
+		_check(s != null, "%s: spawned v2 ship for late pilot upload regression probe" % label)
+		if s == null:
+			await scene._teardown_battle({"world": world, "fx": fx}, [label])
+			continue
+		for _i in 2:
+			fx.step(1.0 / 60.0)
+			await process_frame
+		var j0: Dictionary = s.hull.seams[0]
+		var p_j0: Vector3 = j0["at"]
+		p_j0.z += s.hull.W * 0.25
+		p_j0.x = DEATH._break_x(j0, p_j0.z)
+		var winfo: Dictionary = scene._wound_ship_at(fx, s, p_j0, 0.09, true, label)
+		s.set_meta("last_hit", [winfo["hit"]["p"], Vector3.DOWN, fx.now])
+		fx.hold_cuts = true
+		fx.death(s.id, "cut", {"weapon": "lance"})
+		var job: Dictionary = s.get_meta("cut_job", {})
+		var paint_cap: float = DEATH._wreck_paint_deadline(s)
+		var release_at: float = paint_cap + offset
+		var released := false
+		var deadline := Time.get_ticks_msec() + 15000
+		while Time.get_ticks_msec() < deadline and not s.has_meta("death_hidden"):
+			if not released and fx.now + (1.0 / 60.0) >= release_at:
+				released = true
+				fx.gate.post()
+				while s.has_meta("cut_task") and not WorkerThreadPool.is_task_completed(int(s.get_meta("cut_task"))):
+					OS.delay_msec(1)
+			fx.step(1.0 / 60.0)
+			await process_frame
+		if not released:
+			fx.gate.post()
+		var route := String(s.get_meta("death_split_route", ""))
+		var pieces: Array = job.get("out", []) if job.get("out") is Array else []
+		var got_groups: Array = pieces.map(func(pc: Dictionary) -> Array: return pc.get("segments", []))
+		_check(s.has_meta("death_hidden"), "%s: late pilot cut finished breakup" % label)
+		_check(route == "labels", "%s: late pilot cut kept v2 labels route (got '%s', cut_ready_at=%.4f, paint_cap=%.4f, fb='%s')" % [
+			label, route, float(job.get("cut_ready_at", -1.0)), paint_cap, String(s.get_meta("death_cut_fallback_stage", ""))])
+		_check(got_groups == [[2, 3], [0, 1]], "%s: late pilot cut preserved exact segment groups (got %s)" % [label, str(got_groups)])
+		_check(fx.wreck_pieces(s.id) == 2, "%s: late pilot cut spawned 2 live wreck pieces (got %d)" % [label, fx.wreck_pieces(s.id)])
+		await scene._teardown_battle({"world": world, "fx": fx}, [s.id])

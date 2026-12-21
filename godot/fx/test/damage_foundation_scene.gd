@@ -33,6 +33,7 @@ const SEED_BASE := 35502026
 
 var failures := 0
 var failure_messages: Array[String] = []
+var _quiet_checks := false
 var kill_records: Array[Dictionary] = []
 var overlap_records: Array[Dictionary] = []
 var peak_step_ms := 0.0
@@ -91,7 +92,8 @@ func _check(ok: bool, msg: String) -> void:
 	if not ok:
 		failures += 1
 		failure_messages.append(msg)
-		printerr("damage_foundation_scene FAIL: ", msg)
+		if not _quiet_checks:
+			printerr("damage_foundation_scene FAIL: ", msg)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -795,7 +797,9 @@ func _run_wounded_kills_pass(glb_path: String, out_dir: String, is_default_fixtu
 		var jid: int = int(sp[5])
 		var clip_joint: bool = bool(sp[6])
 		var combo_name: String = String(sp[7])
-		_check(s.get_meta("death_split_route", "") == "labels", "%s: broke via v2 labels" % s.id)
+		var route := String(s.get_meta("death_split_route", ""))
+		_check(route == "labels", "%s: broke via v2 labels (got '%s', fallback='%s')" % [
+			s.id, route, String(s.get_meta("death_cut_fallback_stage", ""))])
 		var job: Dictionary = s.get_meta("cut_job", {})
 		var pieces: Array = job.get("out", []) if job.get("out") is Array else []
 		_verify_v2_label_pieces(pieces, groups, faces, s.id, is_default_fixture)
