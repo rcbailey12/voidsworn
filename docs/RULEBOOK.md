@@ -988,8 +988,10 @@ Routing and skips are code; each line names its enforcer, which wins over any co
 - `tools/ci/docs_only.js`: a docs and pictures push runs the standing checks and skips the Godot shards and rules jobs. Main needs
   a proved diff from its previous SHA or runs everything, and always runs A16 (audit GH-03, issues 1487 and 2787). Real-hull
   coverage reports skipped when the hulls are absent.
-- `tools/ci/select_checks.js`: on a verified PR the merge-base diff picks the rules jobs, standing rows and game areas. No base, a
-  non-main base or a .github/ change runs the full Godot checks; `GODOT_CHANGED_AREA_CHECKS=0` runs every shard (issue 2383).
+- `tools/ci/select_checks.js`: on a verified PR, `tools/ci/plan.js` joins the merge-base diff with the paths the merged tree
+  changes, and that set picks the rules jobs, standing rows and game areas. A change under `.github/`, `tools/ci/` or
+  `contrib/opus/tools/run_all_checks.js` runs every check. A manual dispatch with no base, a non-main base or an unreadable
+  diff runs the full Godot checks; `GODOT_CHANGED_AREA_CHECKS=0` runs every shard (issue 2383).
 - `claude_pr_checks.yml`: `checks.yml` skips `claude/` pushes; opening or pushing a PR from one starts its checks, and `All checks`
   shows as expected, never passed, until it reports (issue 3050). Do not start checks by hand for such a PR.
 - "Take main first" (R552): a branch whose `checks.yml` or `auto_pr.yml` differs from pinned main without changing it fails. A PR
