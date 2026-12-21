@@ -42,8 +42,15 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes }, run = gh) {
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
-  // Keep Neon's exact verdict in the first line for the waiting-work list.
-  const approves = ['MERGE', 'APPROVE'].includes(verdict) || (reviewer === 'neon' && verdict === 'PASS');
+  // Verdict kinds (RULEBOOK 2.10 and 2.2, REVIEW_PROTOCOL section 5, issue 4227 Shift-Left SL-6
+  // reconciliation): PASS is a visual review verdict (Neon on visuals, audio and effects); CODE PASS is
+  // a technical cross-review verdict from any assigned non-author reviewer (Board or Codex, and Neon when
+  // a code-only PR has no visual work); MERGE and APPROVE are the separate merge-authorization verdicts.
+  // ONLY MERGE and APPROVE post a GitHub approval through this helper and request squash auto-merge.
+  // PASS and CODE PASS post head-pinned verdict comments on the PR without approval, so a single reviewer
+  // cannot merge a PR before the two-model cross-review (facts.json review.defaultCount: 2) completes.
+  // Keep the reviewer's exact verdict in the first line for the waiting-work list.
+  const approves = ['MERGE', 'APPROVE'].includes(verdict);
   if (!approves) {
     const result = comment('Verdict posted without approval.');
     if (verdict === 'FIX FIRST' && info.auto_merge) {

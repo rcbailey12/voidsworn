@@ -854,7 +854,7 @@ results, and every change made to the sheet. A build pull request without it com
 
 The Board assigns the Blender build and recipe run under RULEBOOK 2.6. Keep the Blender specialization and
 existing assignments. Follow the dated routing in contrib/opus/LOOP.md "The seats" for new tasks, including
-tool repairs and captures. Codex makes concept pictures. Muse supplies written design, research and optional
+tool repairs and captures. Neon makes concept pictures (R581, Dec 2026, superseding the R451 drawing clause). Muse supplies written design, research and optional
 feedback on finished work (R451, drawing half superseded by R581; R541). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
 puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
 a pass on the numbers is not a pass on the look.

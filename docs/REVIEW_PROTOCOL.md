@@ -34,11 +34,26 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - Assigned PC reviewers use `tools/pc/review_verdict.js` as shown in [Neon on the PC](playbooks/pc.md#neon-on-the-pc)
   (R537). Supply notes without a header. The helper adds reviewer, verdict and full commit. Stop if the PR closes
   or the head changes. Review the new head before posting. Never duplicate the verdict in a separate comment.
-- Only `MERGE` and `APPROVE` can post a GitHub approval pinned to the reviewed head of a ready, same-repo PR into
-  main. The helper checks "All checks" and requests squash auto-merge under RULEBOOK 2.2, the sole PC GraphQL
-  exception to REST. GitHub requires green and the Board can veto.
-- `APPROVE WITH CHANGES`, `REQUEST CHANGES` and other verdicts are comment-only. So are drafts, forks, other bases,
-  a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
+- Verdict vocabulary (RULEBOOK 2.10 and 2.2; issue 4227 Shift-Left SL-6 doc reconciliation; aligns with
+  `HANDOFF.md` section 0): there are three separate kinds of outcome.
+  - Visual review (Neon on visuals, audio and effects, RULEBOOK 3.13): deliver `PASS` for a clean look or listen, or
+    `FIX FIRST` to hold. `PASS` is comment-only: posted through `tools/pc/review_verdict.js` it never triggers a
+    GitHub `APPROVE` and never requests auto-merge.
+  - Technical cross-review from any assigned non-author reviewer (Board (Opus) for Codex and DeepSeek code, Codex
+    Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
+    correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
+  - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the two
+    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, plus a visual `PASS`
+    when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
+    RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
+    keeps the verdict a comment, and the Board can veto.
+- `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
+  other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
+- Two model reviews are required per PR (`tools/pc/facts.json` `review.defaultCount: 2`, RULEBOOK 2.10 and 3.13).
+  GitHub's required approval count stays at 1 (`merge.requiredApprovals: 1`). The two-review prerequisite is a Board
+  policy and the Board owns the check before authorising `MERGE` or `APPROVE`; `tools/pc/review_verdict.js` enforces
+  Ryan holds and Board vetoes on every verdict but does not itself count prior `CODE PASS` comments, because T3
+  blind reviews often report back to the Board directly instead of posting on the PR.
 
 ## Tips for whoever starts the review
 - One system per run (battle rules, then AI, then menus...), not "the whole game".

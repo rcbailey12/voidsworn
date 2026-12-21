@@ -3,6 +3,10 @@ name: screenshot-verdict
 description: Use for visual and teaching changes in Embers of the Hollow Sun. Record Battles 1 to 3 on the shared installed build with the player defaults, then use the look bench for fixed-camera comparisons.
 ---
 
+<!-- Voidsworn override (issue 4227, Shift-Left SL-6, Dec 20 2026). -->
+<!-- Fleet roster count is read live from godot/render/hull_table.gd AI_HULLS; do not hard-code a slot count here. -->
+<!-- Shoot against the full AI_HULLS roster (ships, craft and objects) on the live manifest, not a frozen number. -->
+
 # Screenshot verdict: record the player path and compare the look bench
 
 The product is the Godot game in `godot/`. Acceptance is Ryan's eye plus automatic checks (FINDINGS R6). RULEBOOK 12.6
@@ -32,7 +36,7 @@ What it draws, on a fixed seed and a frame-locked clock:
 - the moments sheet: every row of `godot/bench/look_moments.json` (each weapon on a hull and on a shield, shield hit, low and
   break, every death class, one weapon on every weight, the eight PR 327 looks) at the three real cameras: 170 (the battle
   camera, 1 to 1 pixels), 60 and 26 (the closest the game allows), as 30 frames a second strips;
-- the fleet sheet: the 36 AI_HULLS roster slots at the battle camera at true pixel size over the darkest sky, the brightest sky and a storm map;
+- the fleet sheet: every AI_HULLS roster slot (ships, craft and objects, read live from `godot/render/hull_table.gd`) at the battle camera at true pixel size over the darkest sky, the brightest sky and a storm map;
 - before and after: every still side by side with one difference number (mean absolute difference, 0 to 255 levels).
 
 ## Procedure

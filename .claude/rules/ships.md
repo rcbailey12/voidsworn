@@ -81,8 +81,8 @@ object, takes guns from the hull's Godot rules table slots as batteries that mak
 picture shows, and lists every change on the sheet. Why: "Use it to guide, not the very final exact design" (R207); "The guns
 look randomly placed and don't make sense... the builds look like square blocks basically" and "The concept should inform and
 guide but it's not a final play by play guide" (R213). Set: Ryan, Nov 11. Ids: R25 (concepts are inspiration), R207, R213. The silhouette and look follow the concept; structure and logic are the builder's (R337: "very far from the concepts... looks pretty bad"; settled R569).
-The Board is the final designer and director (R233). Muse supplies written design and research; Codex makes concept pictures
-(R451). Between an accepted concept and the build the Board makes
+The Board is the final designer and director (R233). Muse supplies written design and research; Neon makes concept pictures
+(R581, Dec 2026, superseding the R451 drawing clause; see docs/playbooks/ships.md section 0). Between an accepted concept and the build the Board makes
 the design calls, family distinctness included (a class that reads as a small copy of another class from above is changed in
 the build), lists them on the sheet and shows Ryan the result instead of asking first. Ryan's picks of concepts and his
 verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451). The Board decides how; Ryan sees the final look of every ship before its rebake (R547), and docs/RYANS_BAR.md says what good means (R569).
