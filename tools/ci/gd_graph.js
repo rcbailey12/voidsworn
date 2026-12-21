@@ -723,11 +723,57 @@ function collectLexicalScopes(views) {
   return scopes;
 }
 
+function segmentHasInlineSuiteColon(seg) {
+  if (!seg || !seg.includes(':')) return false;
+  const startsWithDecl = /^[ \t]*(?:static[ \t]+)?(?:const|var)\b/.test(seg);
+  let seenDeclEq = false;
+  let depth = 0;
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg.charCodeAt(i);
+    if (c === 40 || c === 91 || c === 123) {
+      depth++;
+      continue;
+    }
+    if (c === 41 || c === 93 || c === 125) {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth !== 0) continue;
+    if (c === 61) { // '='
+      seenDeclEq = true;
+      continue;
+    }
+    if (c === 58) { // ':'
+      if (seg.charCodeAt(i + 1) === 61) { // ':='
+        seenDeclEq = true;
+        i++;
+        continue;
+      }
+      if (startsWithDecl && !seenDeclEq) {
+        // Leading `var x: Type = ...` or `const X: Type = ...` type annotation
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 function isInlineSuitePrefix(beforeBinding) {
   if (!beforeBinding || !beforeBinding.includes(':')) return false;
-  const firstStmt = beforeBinding.split(';')[0];
-  if (/:[ \t]*$/.test(firstStmt)) return true;
-  return firstStmt.includes(':') && !/^[ \t]*(?:const|var)\b/.test(firstStmt);
+  // Split at depth-0 `;` so colons inside nested `()`, `[]`, `{}` (e.g. `print({"a": 1});`) never trigger suite detection.
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < beforeBinding.length; i++) {
+    const c = beforeBinding.charCodeAt(i);
+    if (c === 40 || c === 91 || c === 123) depth++;
+    else if (c === 41 || c === 93 || c === 125) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && c === 59) { // ';'
+      if (segmentHasInlineSuiteColon(beforeBinding.slice(start, i))) return true;
+      start = i + 1;
+    }
+  }
+  return segmentHasInlineSuiteColon(beforeBinding.slice(start));
 }
 
 function enclosingScopeForBinding(scopes, line, bindIndent, beforeBinding) {
