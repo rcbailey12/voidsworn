@@ -154,11 +154,11 @@ write(timings, JSON.stringify(seconds));
 git('add', 'contrib/opus/tools', 'tools/ci');
 git('commit', '-qm', 'declare new explicit row');
 
-// Exercise both hosted CLI invocations and pass their outputs through the
+// Exercise all four hosted CLI invocations and pass their outputs through the
 // workflow's actual inventory and verifier, including the pinned waiver.
 const suites = [];
 const reports = {};
-for (const shard of ['1', '2']) {
+for (const shard of ['1', '2', '3', '4']) {
   const output = path.join(root, 'suite' + shard);
   const args = ['--jobs', '4', '--standing-shard', shard, '--skip-rows', failName, '--json'];
   const result = run(args, false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName, GITHUB_OUTPUT: output });
@@ -166,6 +166,10 @@ for (const shard of ['1', '2']) {
   const rows = JSON.parse(fs.readFileSync(path.join(root, 'checks_report.json'), 'utf8'));
   assert(rows.length);
   const proof = rows.map(r => [r.check, r.result === 'SKIP']);
+  const preview = run(['--shard', shard, '--no-godot', '--dry-run', '--skip-rows', failName],
+    false, true, { GITHUB_ACTIONS: 'true', SKIP_ROWS: failName });
+  assert.equal(preview.status, 0, preview.output);
+  assert.deepEqual(preview.output.trim().split(/\r?\n/).map(line => line.split(' | ')[0]), rows.map(r => r.check));
   reports['suite' + shard] = proof;
   for (const row of rows.filter(r => r.check === 'new_explicit')) assert.equal(row.result, 'PASS');
   assert.equal(fs.readFileSync(output, 'utf8').trim(), 'suite' + shard + '=' + JSON.stringify(proof));
@@ -228,7 +232,7 @@ git('rm', '-q', 'contrib/opus/tools/workflow_config_tests.js');
 git('commit', '-qam', 'drop existing test and timing together');
 coverage('workflow_config_tests', false);
 console.log('PASS: explicit addition runs once, undeclared addition and deleted baseline test fail coverage');
-for (const options of [['3'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2']]) {
+for (const options of [['0'], ['5'], ['1', '--fast'], ['2', '--only', nextName], ['1', '--standing-shard', '2'], ['4', '--shard', '1']]) {
   assert.equal(run(['--dry-run', '--jobs', '4', '--standing-shard', ...options]).status, 1);
 }
 

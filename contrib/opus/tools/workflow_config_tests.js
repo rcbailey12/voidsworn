@@ -168,7 +168,11 @@ if (duet) {
   assert.match(engine, /uses: actions\/upload-artifact@v4\n +with:\n +name: ci-prepared-godot/);
   assert.doesNotMatch(engine, /outputs\.run_game\b|restore-keys/);
   assert.match(standing, /needs: \[changes, prepare\]/);
-  assert.match(standing, /fail-fast: false\n +matrix:\n +shard: \[1, 2\]/);
+  assert.match(standing, /fail-fast: false\n +matrix:\n +shard: \[1, 2, 3, 4\]/);
+  assert.ok(standing.includes('name: Standing checks (rules, text, saves, ${{ matrix.shard }} of 4)'));
+  for (const i of [1, 2, 3, 4]) {
+    assert.ok(standing.includes('suite' + i + ': ${{ steps.standing.outputs.suite' + i + ' }}'));
+  }
   assert.equal(standing.match(/if: matrix.shard == 1/g).length, 2);
   assert.match(standing, /!cancelled\(\) && steps.prepared.outcome == 'success'/);
   assert.equal((checks.match(/uses: \.\/\.github\/actions\/setup-godot/g) || []).length, 1);

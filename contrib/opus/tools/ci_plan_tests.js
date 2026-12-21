@@ -161,11 +161,12 @@ function toolPlans() {
   }
   for (const file of ['HANDOFF.md', 'contrib/neon/reviews/look.md']) {
     const skipped = selectionSkips(checks, plan([file]).skip_rows);
-    // The two jobs run in parallel. Count all rows, including the newly timed PC fixtures, on their actual runner.
+    // Count all rows, including the timed PC fixtures, on their actual runner.
     const loads = standingShards(checks, skipped, seconds).map(shard =>
       shard.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0));
     assert.ok(Math.max(...loads) < 200, file + ' recorded standing seconds by runner: ' + loads);
-    assert.ok(Math.abs(loads[0] - loads[1]) <= 1, file + ' unbalanced runners: ' + loads);
+    assert.equal(loads.length, 4);
+    assert.ok(Math.max(...loads) - Math.min(...loads) <= 1, file + ' unbalanced runners: ' + loads);
     for (const row of checks.filter(c => c.gate)) assert.ok(!skipped.has(row.name), row.name);
   }
   const scars = plan(['godot/portraits/nemesis/scars/scars.json']).skip_rows.split(',');
@@ -281,11 +282,11 @@ function standingCoverage() {
   const names = new Set(checks.map(c => c.name));
   for (const { name } of buildChecks([])) assert.ok(Object.hasOwn(seconds, name), 'Undeclared standing row: ' + name);
   for (const name of Object.keys(seconds)) assert.ok(names.has(name), 'Unregistered standing row: ' + name);
-  // A balanced final total can hide a skewed start. With the first two nearly
-  // tied, the second runner should take the third row and the first the fourth.
-  const sample = { first: 336, second: 335, third: 318, fourth: 213 };
-  const split = standingShards(Object.keys(sample).reverse().map(name => ({ name })), new Map(), sample);
-  assert.deepEqual(split.map(rows => rows.map(c => c.name)), [['first', 'fourth'], ['second', 'third']]);
+  // Equal times keep table order. After the two lightest runners catch up,
+  // the waived row costs zero and lands on the first of four tied runners.
+  const sample = { waived: 100, small: 2, z: 8, a: 8, fourth: 5, third: 6, medium: 3 };
+  const split = standingShards(Object.keys(sample).map(name => ({ name })), new Set(['waived']), sample);
+  assert.deepEqual(split.map(rows => rows.map(c => c.name)), [['z', 'waived'], ['a'], ['third', 'small'], ['fourth', 'medium']]);
   const tree = 'c'.repeat(40);
   const script = runBlock(workflow, 'Verify prepared trees and exact standing coverage', 10);
   const verifyCoverage = (results, pass) => {
@@ -300,40 +301,43 @@ function standingCoverage() {
     const plan = makePlan({ paths: [file], pin: 'a'.repeat(40), prHead: 'b'.repeat(40), prepare: true, tree }).outputs;
     const skips = selectionSkips(checks, plan.skip_rows, plan.skip_rows);
     const shards = standingShards(checks, skips);
+    assert.equal(shards.length, 4);
     assert.deepEqual(standingShards(checks, skips), shards);
     const proof = rows => JSON.stringify(rows.map(c => [c.name, skips.has(c.name)]));
-    const [a, b] = shards;
+    const outputs = Object.fromEntries(shards.map((rows, i) => ['suite' + (i + 1), proof(rows)]));
     const results = {
       changes: { outputs: { merged_tree: tree, run_godot_prepare: String(plan.run_godot_prepare) } },
       prepare: { outputs: { tree, rows: proof(checks) } },
       'godot-prepare': { outputs: plan.run_godot_prepare ? { tree } : {} },
-      'standing-checks': { outputs: { suite1: proof(a), suite2: proof(b) } },
+      'standing-checks': { outputs },
     };
     verifyCoverage(results, true);
     const cost = rows => rows.reduce((sum, c) => sum + (skips.has(c.name) ? 0 : seconds[c.name] || 1), 0);
-    // R1's recorded time still includes a second naming scan. On browser changes
-    // this one row can outweigh all other selected rows combined. Require the
-    // optimal split in that case, and the original one-second tolerance otherwise.
+    // A single row can outweigh a fair share of the work on browser changes.
+    // Check the remaining runners still balance when that row runs alone.
+    const loads = shards.map(cost).sort((a, b) => b - a);
     const longest = Math.max(...checks.map(c => cost([c])));
-    if (longest > (cost(a) + cost(b)) / 2) {
-      assert.equal(Math.max(cost(a), cost(b)), longest, 'the longest row must have its own runner');
-    } else {
-      assert.ok(Math.abs(cost(a) - cost(b)) <= 1, 'standing loads differ by over one second for ' + file);
+    if (longest > cost(checks) / shards.length) {
+      assert.equal(loads.shift(), longest, 'the longest row must have its own runner');
     }
+    assert.ok(Math.max(...loads) - Math.min(...loads) <= 1, 'standing loads differ by over one second for ' + file);
     if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
     const heavy = new Set(['opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests',
       'relay_push_tests', 'opus_job_head_tests', 'waiter_loop_tests']);
     for (const rows of shards) {
       assert.ok(rows.slice(0, 4).filter(c => heavy.has(c.name)).length <= 3, 'four heavy fixtures start together');
     }
-    const badSuite = suite2 => verifyCoverage({ ...results, 'standing-checks': { outputs: { suite1: proof(a), suite2 } } }, false);
-    badSuite(undefined);
-    badSuite(proof([]));
-    badSuite(proof(b.slice(1)));
-    badSuite(proof([...b, a[0]]));
-    badSuite(proof([{ name: 'unplanned' }, ...b.slice(1)]));
-    badSuite(JSON.stringify([[b[0].name, true], ...JSON.parse(proof(b.slice(1)))]));
-    verifyCoverage({ ...results, 'standing-checks': { outputs: { ...results['standing-checks'].outputs, suite3: proof(a) } } }, false);
+    const badSuites = overrides => verifyCoverage({ ...results, 'standing-checks': { outputs: { ...outputs, ...overrides } } }, false);
+    for (const key of Object.keys(outputs)) badSuites({ [key]: undefined });
+    const last = shards[3];
+    badSuites({ suite4: proof([]) });
+    badSuites({ suite4: proof(last.slice(1)) });
+    badSuites({ suite4: proof([shards[0][0], ...last.slice(1)]) });
+    badSuites({ suite4: proof([{ name: 'unplanned' }, ...last.slice(1)]) });
+    const wrongWaiver = JSON.parse(outputs.suite4);
+    wrongWaiver[0][1] = !wrongWaiver[0][1];
+    badSuites({ suite4: JSON.stringify(wrongWaiver) });
+    badSuites({ suite5: outputs.suite1 });
     for (const job of ['prepare', 'godot-prepare']) {
       verifyCoverage({ ...results, [job]: { outputs: { ...results[job].outputs, tree: 'd'.repeat(40) } } }, false);
     }
