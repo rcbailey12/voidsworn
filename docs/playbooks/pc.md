@@ -744,15 +744,18 @@ never on PR reviews (R541).
 
 Post each verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "CODE PASS"
 no-ryan-signoff NOTES_FILE` (R537). The Board and Codex use the same command with `board` or `codex` in place of
-`neon`. Under the two-model cross-review (RULEBOOK 2.10), both assigned non-author reviewers post `CODE PASS` as
-head-pinned verdict comments before merge authorization; a visual `PASS` from Neon is a head-pinned verdict comment
-in the same way when visual work is in scope. Use the full SHA you reviewed and a UTF-8 file in TEMP with the
-one-line summary and any findings. The helper adds the verdict line.
+`neon`. Under the two-model cross-review (RULEBOOK 2.10), the Board verifies for itself that both non-author
+`CODE PASS` verdicts (and a visual `PASS` from Neon when visual work is in scope) are in on the current head before
+it authorises `MERGE` or `APPROVE`; a review delivered to the Board through T3 or chat counts toward that
+prerequisite without needing to be reposted on the PR. Use the full SHA you reviewed and a UTF-8 file in TEMP with
+the one-line summary and any findings. The helper adds the verdict line.
 
 Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts
 only a comment for those PRs and for `FIX FIRST`, `PASS` and `CODE PASS`. Only `MERGE` or `APPROVE` posts a real
-GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). GitHub waits for required checks.
-The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
+GitHub approval and requests squash auto-merge at the reviewed SHA (RULEBOOK 2.2). The helper itself enforces Ryan
+holds and Board vetoes on the verdict it is given; the two-review prerequisite is the Board's own check before
+typing `MERGE` or `APPROVE`. GitHub waits for required checks. The Board can turn off auto-merge or request changes
+to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview and remove eligible finished Neon worktrees while T3 Code is open once idle 3 hours (live attachment cleanup still requires T3 Code closed).
 Managed Neon worktree cleanup matches T3's real folder names under `.t3\worktrees\t3_neon` (truncated stems, renamed branches and 8 to 32 hex suffixes) while refusing any path outside that root or unregistered by `git worktree list`.

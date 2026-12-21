@@ -155,16 +155,21 @@ A tools-only pull request that other jobs wait on may merge on the Board's diff 
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
 
-**The reviewer's merge-authorization verdict starts auto-merge (R533, narrowed by R537; R586 narrowed by issue 4227
-Shift-Left SL-6).** Only an eligible `MERGE` or `APPROVE` verdict from an assigned reviewer (2.10) reads "All checks"
-at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and
-turns on squash auto-merge. `PASS` (visual review) and `CODE PASS` (technical cross-review) are head-pinned verdict
-comments only: they record a reviewer's judgement without authorising merge, so the two-model cross-review (2.10)
-cannot be collapsed to a single reviewer. The ruleset "main: All checks green" waits for green and dismisses stale
-approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post
-approval (a `FIX FIRST` from any reviewer is one head-pinned comment on the work PR), and pictures and sounds that
-need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting
-changes.
+**The Board's merge-authorization verdict starts auto-merge (R533, narrowed by R537; R586 narrowed by issue 4227
+Shift-Left SL-6).** Only the Board posts `MERGE` or `APPROVE`, and only after it has verified for itself that the
+two-model cross-review of 2.10 is complete on the current head (both independent non-author `CODE PASS` verdicts
+present, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
+is posted through `tools/pc/review_verdict.js`, which reads "All checks" at the reviewed commit, posts a real GitHub
+APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The helper
+enforces Ryan holds (via `hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` review from `rcbailey12`
+short-circuits the approval path); it does not itself count prior `CODE PASS` comments, so the Board owns that
+prerequisite. Reviews delivered to the Board through T3 or chat count toward the 2.10 prerequisite without needing
+to be reposted as GitHub comments. `PASS` (visual review) and `CODE PASS` (technical cross-review) go through the
+same helper as comment-only verdicts: they record a reviewer's judgement, never post a GitHub approval and never
+request auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new
+push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval (a
+`FIX FIRST` from any reviewer is one head-pinned comment on the work PR), and pictures and sounds that need Ryan's
+sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
 
 The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, `tools/pc/review_verdict.js` uses the exception because `/ccr/` is unavailable.
 `gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
@@ -347,15 +352,18 @@ affected area's checks or self-test locally. Catch syntax errors before CI.
 
 **Two reviewers per pull request, two rounds at most (R532, R577 live routing, R586 narrowed; issue 4227 Shift-Left
 SL-6 doc reconciliation; aligns with `HANDOFF.md` section 0).** Every PR gets a blind cross-review from two distinct
-non-author models pinned to the verified live head: both post `CODE PASS` (technical correctness and spec) or
-`FIX FIRST`. When visual work is in scope the visual reviewer also posts `PASS` or `FIX FIRST`.
+non-author models pinned to the verified live head: both deliver `CODE PASS` (technical correctness and spec) or
+`FIX FIRST`. When visual work is in scope the visual reviewer also delivers `PASS` or `FIX FIRST`.
 Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code.
-Merge authorization (`MERGE` or `APPROVE`) is a separate verdict kind from the two model reviews: only `MERGE` or
-`APPROVE` posts a GitHub approval and requests squash auto-merge (RULEBOOK 2.2). `PASS` and `CODE PASS` post
-head-pinned verdict comments on the PR without approval, so a single reviewer cannot auto-merge a PR before the
-two-model cross-review completes. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model
-reviews, `merge.requiredApprovals: 1` for GitHub's own gate. Artoo's notes come on their own and are evidence.
-A second technical reviewer is required for rules or save-format changes. After round 2 only blockers hold the
+Merge authorization (`MERGE` or `APPROVE`) is a separate verdict kind that only the Board posts, after it has
+verified for itself that both `CODE PASS` verdicts (plus visual `PASS` when in scope) are in on the current head;
+reviews delivered through T3 or chat count toward that prerequisite without needing to be reposted as GitHub
+comments. Only `MERGE` or `APPROVE` posts a GitHub approval and requests squash auto-merge (RULEBOOK 2.2). `PASS`
+and `CODE PASS` are head-pinned verdict comments only. `tools/pc/review_verdict.js` enforces Ryan holds and Board
+vetoes on any verdict; it does not itself count prior `CODE PASS` comments, because T3 blind reviews often report
+back to the Board directly. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model reviews,
+`merge.requiredApprovals: 1` for GitHub's own gate. Artoo's notes come on their own and are evidence. A second
+technical reviewer is required for rules or save-format changes. After round 2 only blockers hold the
 merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR,
 no second opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has
 one owner. Muse gives big finished work only optional feedback, above all for design, never on PR reviews (R541).
