@@ -96,13 +96,62 @@ function lineIndent(raw) {
   return n;
 }
 
-// Find helpers called inside a `while true:` loop whose exit break is guarded by a zero/empty check
-// (e.g. drain_retired() -> reap_retired() and drain_build() -> reap_build()).
+// Return the set of static collection names directly measured by a count helper function
+// (e.g. `return _a.size() + _b.size()`, `return _a.is_empty()`, or summing over `for e in _a:`).
+function countHelperCollections(fnBody) {
+  const colls = new Set();
+  const joined = fnBody.map(stripStrings).join('\n');
+  if (!/\breturn\b/.test(joined)) return colls;
+  for (const raw of fnBody) {
+    const t = stripStrings(raw).trim();
+    if (!t) continue;
+    for (const m of t.matchAll(/\b(\w+)\s*\.\s*(?:size|is_empty)\s*\(\s*\)/g)) colls.add(m[1]);
+    const fm = /^for\s+\w+(?:\s*:\s*\w+)?\s+in\s+(\w+)(?:\s*\.\s*(?:duplicate|keys)\s*\(\s*\))?\s*:/.exec(t);
+    if (fm) colls.add(fm[1]);
+  }
+  return colls;
+}
+
+// Extract the set of collections proven empty by a single `if <cond>:` break guard.
+function guardExhaustedCollections(cond, localCallSources, funcs) {
+  const colls = new Set();
+  // Reject compound `or` conditions that could break without proving collection exhaustion.
+  if (/\bor\b|\|\|/.test(cond)) return colls;
+  for (const m of cond.matchAll(/\b(\w+)\s*\.\s*is_empty\s*\(\s*\)/g)) colls.add(m[1]);
+  for (const m of cond.matchAll(/\b(\w+)\s*\.\s*size\s*\(\s*\)\s*(?:==|<=)\s*0\b/g)) colls.add(m[1]);
+  for (const m of cond.matchAll(/(?:^|[^.\w])(\w+)\s*\(\s*\)\s*(?:==|<=)\s*0\b/g)) {
+    if (funcs.has(m[1])) {
+      for (const c of countHelperCollections(funcs.get(m[1]))) colls.add(c);
+    }
+  }
+  for (const m of cond.matchAll(/\b(\w+)\s*(?:==|<=)\s*0\b/g)) {
+    const srcFn = localCallSources.get(m[1]);
+    if (srcFn && funcs.has(srcFn)) {
+      for (const c of countHelperCollections(funcs.get(srcFn))) colls.add(c);
+    }
+  }
+  return colls;
+}
+
+// Find helpers called inside a polling drain loop and map each helper to the specific collections
+// proven exhausted by that loop's exit condition:
+//   - `while not <coll>.is_empty():` / `while <coll>.size() > 0:` (with no `break` or `return`)
+//   - `while true:` whose ONLY `break`(s) (and zero `return`s) are guarded by verified exhaustion of `<coll>`
+//     (e.g. `<coll>.is_empty()`, `<coll>.size() == 0`, or a count helper directly measuring `<coll>`).
 function drainWhileCalls(body, funcs) {
-  const called = new Set();
+  const helperTargets = new Map();
+  const addTargets = (fnName, colls) => {
+    if (!colls.size) return;
+    if (!helperTargets.has(fnName)) helperTargets.set(fnName, new Set());
+    const set = helperTargets.get(fnName);
+    for (const c of colls) set.add(c);
+  };
   for (let i = 0; i < body.length; i++) {
     const clean = stripStrings(body[i]);
-    if (clean.trim() !== 'while true:') continue;
+    const header = clean.trim();
+    const isWhileTrue = header === 'while true:';
+    const directWhile = /^while\s+(?:(?:not\s+|!)(\w+)\s*\.\s*is_empty\s*\(\s*\)|(\w+)\s*\.\s*size\s*\(\s*\)\s*>\s*0)\s*:$/.exec(header);
+    if (!isWhileTrue && !directWhile) continue;
     const whileIndent = lineIndent(clean);
     const block = [];
     for (let j = i + 1; j < body.length; j++) {
@@ -111,24 +160,51 @@ function drainWhileCalls(body, funcs) {
       if (lineIndent(c) <= whileIndent) break;
       block.push({ indent: lineIndent(c), text: c.trim() });
     }
-    const hasEmptyBreak = block.some((row, idx) => {
-      if (!/\bbreak\b/.test(row.text)) return false;
-      if (/^if\b.*(?:==\s*0\b|\.is_empty\(\)).*:\s*break\b/.test(row.text)) return true;
-      for (let k = idx - 1; k >= 0; k--) {
-        if (block[k].indent < row.indent) {
-          return /^if\b.*(?:==\s*0\b|\.is_empty\(\))\s*:$/.test(block[k].text);
+    if (!block.length) continue;
+    // Any `return` inside the drain loop can exit before collection exhaustion.
+    if (block.some(r => /\breturn\b/.test(r.text))) continue;
+    let provenColls = null;
+    if (directWhile) {
+      if (block.some(r => /\bbreak\b/.test(r.text))) continue;
+      provenColls = new Set([directWhile[1] || directWhile[2]]);
+    } else {
+      const localCallSources = new Map();
+      const breakGuards = [];
+      let unsafeBreak = false;
+      for (let idx = 0; idx < block.length; idx++) {
+        const row = block[idx];
+        const assignCall = /^(?:var\s+)?(\w+)\s*(?::\s*\w+)?\s*:?=\s*(\w+)\s*\(/.exec(row.text);
+        if (assignCall && funcs.has(assignCall[2])) localCallSources.set(assignCall[1], assignCall[2]);
+        if (!/\bbreak\b/.test(row.text)) continue;
+        let cond = null;
+        const inlineIf = /^if\s+(.+?)\s*:\s*break\b/.exec(row.text);
+        if (inlineIf) {
+          cond = inlineIf[1];
+        } else {
+          for (let k = idx - 1; k >= 0; k--) {
+            if (block[k].indent < row.indent) {
+              const headerIf = /^if\s+(.+?)\s*:$/.exec(block[k].text);
+              if (headerIf) cond = headerIf[1];
+              break;
+            }
+          }
         }
+        const colls = cond ? guardExhaustedCollections(cond, localCallSources, funcs) : new Set();
+        if (!colls.size) { unsafeBreak = true; break; }
+        breakGuards.push(colls);
       }
-      return false;
-    });
-    if (!hasEmptyBreak) continue;
+      if (unsafeBreak || !breakGuards.length) continue;
+      // Intersect across all breaks in the while true loop: every exit path must prove the collection empty.
+      provenColls = new Set([...breakGuards[0]].filter(c => breakGuards.every(s => s.has(c))));
+    }
+    if (!provenColls || !provenColls.size) continue;
     for (const row of block) {
       for (const m of row.text.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
-        if (funcs.has(m[1])) called.add(m[1]);
+        if (funcs.has(m[1])) addTargets(m[1], provenColls);
       }
     }
   }
-  return called;
+  return helperTargets;
 }
 
 // Collect lines from clear_static() and any same-script static helpers it calls (BFS, bounded depth).
@@ -138,11 +214,11 @@ function collectClearInfo(lines) {
   const allLines = [];
   const groups = [];
   const visited = new Set(['clear_static']);
-  const queue = [['clear_static', 0, false]];
+  const queue = [['clear_static', 0, new Set()]];
   while (queue.length) {
-    const [fnName, depth, inDrainWhile] = queue.shift();
+    const [fnName, depth, drainTargets] = queue.shift();
     const body = funcs.get(fnName);
-    groups.push({ lines: body, inDrainWhile });
+    groups.push({ lines: body, drainTargets });
     const whileHelpers = drainWhileCalls(body, funcs);
     for (const l of body) {
       allLines.push(l);
@@ -151,7 +227,10 @@ function collectClearInfo(lines) {
       for (const m of clean.matchAll(/(?:^|[^.\w])(\w+)\s*\(/g)) {
         if (funcs.has(m[1]) && !visited.has(m[1])) {
           visited.add(m[1]);
-          queue.push([m[1], depth + 1, inDrainWhile || whileHelpers.has(m[1])]);
+          const nextTargets = new Set(drainTargets);
+          const extra = whileHelpers.get(m[1]);
+          if (extra) for (const c of extra) nextTargets.add(c);
+          queue.push([m[1], depth + 1, nextTargets]);
         }
       }
     }
@@ -169,12 +248,12 @@ function isDirectEraseStmt(stmt, coll, iterVar) {
 // - Must iterate `.keys()` or `.duplicate()` (never bare mutating `for e in coll:`).
 // - Supports both inline (`for k in c.keys(): c.erase(k)`) and indented bodies.
 // - Rejects `break`/`return` anywhere in the loop body.
-// - Outside a `while true:` until-empty drain helper, rejects `continue` and requires an unguarded
-//   direct `coll.erase(iterVar)` at the loop's direct body indentation (not inside an `if`).
+// - Outside a polling drain helper whose caller proves exhaustion of `coll`, rejects `continue`
+//   and requires an unguarded direct `coll.erase(iterVar)` at the loop's direct body indentation.
 function hasCompleteDrainLoop(targetName, clearInfo) {
   const collPat = targetName ? '(' + targetName + ')' : '(\\w+)';
   const loopRe = new RegExp('^for\\s+(\\w+)(?:\\s*:\\s*\\w+)?\\s+in\\s+' + collPat + '\\s*\\.\\s*(?:duplicate|keys)\\s*\\(\\s*\\)\\s*:(.*)$');
-  for (const { lines, inDrainWhile } of clearInfo.groups) {
+  for (const { lines, drainTargets } of clearInfo.groups) {
     for (let i = 0; i < lines.length; i++) {
       const clean = stripStrings(lines[i]);
       const trimmed = clean.trim();
@@ -201,7 +280,7 @@ function hasCompleteDrainLoop(targetName, clearInfo) {
       }
       if (!bodyRows.length) continue;
       if (bodyRows.some(r => /\b(?:break|return)\b/.test(r.text))) continue;
-      if (inDrainWhile) {
+      if (drainTargets.has(coll)) {
         const anyErase = new RegExp('\\b' + coll + '\\s*\\.\\s*erase\\s*\\(\\s*' + iterVar + '\\s*\\)');
         if (bodyRows.some(r => anyErase.test(r.text))) return true;
         continue;
@@ -506,6 +585,15 @@ function runSelfTest() {
   expectFail('clear_static bare mutating drain loop without keys() or duplicate() fails',
     'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func clear_static() -> void:\n\tfor e in _cache:\n\t\t_cache.erase(e)\n',
     /not cleared or reset/);
+  expectFail('clear_static while-true retry counter break does not prove collection exhaustion',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\tvar retries := 3\n\twhile true:\n\t\t_reap()\n\t\tretries -= 1\n\t\tif retries == 0:\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true with secondary retry break alongside is_empty fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\tvar retries := 3\n\twhile true:\n\t\t_reap()\n\t\tif _cache.is_empty():\n\t\t\tbreak\n\t\tretries -= 1\n\t\tif retries == 0:\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true checking unrelated collection is_empty fails',
+    'static var _cache: Dictionary = {}\nstatic var _other: Array = [] # not GPU: plain list\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _other.is_empty():\n\t\t\tbreak\n',
+    /not cleared or reset/);
   if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
     selfFails.push('self-test "clear_static single-key erase body" should be rejected');
   }
@@ -542,6 +630,10 @@ function runSelfTest() {
     'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func clear_static() -> void:\n\tfor k in _cache.keys():\n\t\t_cache.erase(k)\n');
   expectPass('clear_static draining loop over collection duplicate passes',
     'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func clear_static() -> void:\n\tfor e in _cache.duplicate():\n\t\t_cache.erase(e)\n');
+  expectPass('clear_static while not is_empty polling drain helper passes',
+    'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func _reap() -> void:\n\tfor e in _cache.duplicate():\n\t\tif e != null:\n\t\t\t_cache.erase(e)\nstatic func clear_static() -> void:\n\twhile not _cache.is_empty():\n\t\t_reap()\n');
+  expectPass('clear_static while-true with verified size == 0 break passes',
+    'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func _reap() -> void:\n\tfor e in _cache.duplicate():\n\t\tif e != null:\n\t\t\t_cache.erase(e)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _cache.size() == 0:\n\t\t\tbreak\n');
 
   return selfFails;
 }
