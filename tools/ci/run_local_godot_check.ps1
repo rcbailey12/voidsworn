@@ -154,12 +154,22 @@ function Start-Check([string]$Check, [int]$Index) {
 }
 
 function Stop-Check($Process) {
-    if (!$Process.HasExited) {
+    try {
+        if ($Process.HasExited) { return }
         # The console launcher can have an engine child. Only target this run's process tree.
-        & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null
-        if (!$Process.WaitForExit(5000)) { $Process.Kill(); $Process.WaitForExit() }
+        # PS 5.1 can throw on redirected stderr when the PID exits before taskkill sees it.
+        try { & taskkill.exe /PID $Process.Id /T /F 2>$null | Out-Null }
+        catch { if (!$Process.HasExited) { Write-Warning $_ } }
+        if (!$Process.WaitForExit(5000)) {
+            $Process.Kill()
+            if (!$Process.WaitForExit(5000)) { Write-Warning "Check PID $($Process.Id) did not exit" }
+        }
+    } catch {
+        # A late exit can also race Kill(). Preserve the timeout and continue the batch.
+        Write-Warning $_
+    } finally {
+        try { $Process.Dispose() } catch { Write-Warning $_ }
     }
-    $Process.Dispose()
 }
 
 # Also accept comma-separated values from powershell.exe -File (no array binding there).
@@ -271,9 +281,7 @@ try {
     }
     if ($failed) { throw "$failed Godot check(s) failed" }
 } finally {
-    foreach ($task in $active) {
-        try { Stop-Check $task.Process } catch { Write-Warning $_ }
-    }
+    foreach ($task in $active) { Stop-Check $task.Process }
     if ($scratch -and (Test-Path -LiteralPath $scratch)) {
         $owned = Get-Item -LiteralPath $scratch -Force
         if ($owned.Parent.FullName -ne $temp -or $owned.FullName -ne $scratch -or

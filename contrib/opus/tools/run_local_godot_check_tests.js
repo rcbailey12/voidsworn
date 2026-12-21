@@ -73,6 +73,17 @@ using System.IO;
 using System.Threading;
 public class Engine {
   public static int Main(string[] args) {
+    string receipt = Environment.GetEnvironmentVariable("RECEIPT");
+    // When invoked as the test's taskkill.exe, let the fake engine exit first.
+    if (args[0] == "/PID") {
+      using (var child = System.Diagnostics.Process.GetProcessById(int.Parse(args[1]))) {
+        File.WriteAllText(receipt + ".release", args[1]);
+        if (!child.WaitForExit(5000)) return 2;
+      }
+      File.WriteAllText(receipt + ".exited", args[1]);
+      Console.Error.WriteLine("ERROR: The process was not found.");
+      return 128;
+    }
     string project = args[2], check = args[4], profile = Environment.GetEnvironmentVariable("APPDATA");
     string temp = Environment.GetEnvironmentVariable("TEMP");
     if (Environment.GetEnvironmentVariable("TMP") != temp ||
@@ -103,8 +114,8 @@ public class Engine {
     if (check.EndsWith("summary.gd")) Console.WriteLine("check: FAIL (1)");
     if (check.EndsWith("nonzero.gd")) return 7;
     if (check.EndsWith("slow.gd")) {
-      File.WriteAllText(Environment.GetEnvironmentVariable("RECEIPT"), System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
-      Thread.Sleep(20000);
+      File.WriteAllText(receipt, System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+      for (int i = 0; i < 400 && !File.Exists(receipt + ".release"); ++i) Thread.Sleep(50);
     }
     return 0;
   }
@@ -216,8 +227,20 @@ try {
   assert.match(verdicts, /PASS res:\/\/test\/good\.gd/);
   run(worker, 'script', 'SCRIPT ERROR');
   if (windows) {
-    assert.match(run(worker, 'slow,second', 'Timeout after', ['-TimeoutSec', '1']), /PASS res:\/\/test\/second/);
+    assert.match(run(worker, 'slow,second', 'Timeout after', ['-TimeoutSec', '5']), /PASS res:\/\/test\/second/);
     assert.throws(() => process.kill(Number(fs.readFileSync(opts.env.RECEIPT)), 0), { code: 'ESRCH' });
+
+    // PS 5.1 can throw on native stderr even with 2>$null. Force the exit race without relying on timing.
+    fs.copyFileSync(fake, path.join(tmp, 'taskkill.exe'));
+    const key = Object.keys(opts.env).find(k => k.toUpperCase() === 'PATH');
+    const saved = opts.env[key];
+    try {
+      opts.env[key] = tmp + path.delimiter + saved;
+      const race = run(worker, 'slow,second', '1 Godot check', ['-TimeoutSec', '5']);
+      assert.equal(fs.readFileSync(opts.env.RECEIPT + '.exited', 'utf8'), fs.readFileSync(opts.env.RECEIPT, 'utf8'));
+      assert.match(race, /FAIL res:\/\/test\/slow\.gd Timeout after 5 seconds/);
+      assert.match(race, /PASS res:\/\/test\/second\.gd/);
+    } finally { opts.env[key] = saved; }
   }
   const mixed = run(worker, 'missing,log,skip,second', '2 Godot check');
   assert.match(mixed, /Missing check/);
@@ -261,4 +284,4 @@ try {
   assert(!fs.existsSync(tmp));
 }
 console.log('PASS run_local_godot_check_tests: parse, archive, worker, donors, profiles, logs, validation and cleanup (' +
-  shell + ' ' + probe.stdout.trim() + (windows ? ', timeout' : '') + ')');
+  shell + ' ' + probe.stdout.trim() + (windows ? ', timeout and exit race' : '') + ')');
