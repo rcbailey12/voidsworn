@@ -772,13 +772,17 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 			"death_crack:%s plays %s without metal steel crack leak" % [stem, own_set])
 
 	# Non-metal weapon body parity scaling in WeaponMix and runtime _mixed_layers().
-	_check(is_equal_approx(WeaponMix.body_gain_scale(WeaponMix.BODY_SET), 1.0),
-		"metal weapon body scale stays 1.0")
-	var org_s := WeaponMix.body_gain_scale("weapon_body_organic_waveh")
-	var cry_s := WeaponMix.body_gain_scale("weapon_body_crystal_waveh")
-	var obs_s := WeaponMix.body_gain_scale("weapon_body_obsidian_waveh")
-	_check(org_s > 1.0 and cry_s > org_s and obs_s > cry_s,
-		"non-metal weapon body scales lift organic < crystal < obsidian (%.2f, %.2f, %.2f)" % [org_s, cry_s, obs_s])
+	for band in Weight.BAND_COUNT:
+		_check(is_equal_approx(WeaponMix.body_gain_scale(WeaponMix.BODY_SET, band), 1.0),
+			"metal weapon body scale stays 1.0 at band %d" % band)
+		for bset in ["weapon_body_organic_waveh", "weapon_body_crystal_waveh", "weapon_body_obsidian_waveh"]:
+			_check(WeaponMix.body_gain_scale(bset, band) > 0.0,
+				"%s body scale stays positive at band %d" % [bset, band])
+	var org_b5 := WeaponMix.body_gain_scale("weapon_body_organic_waveh", 5)
+	var cry_b5 := WeaponMix.body_gain_scale("weapon_body_crystal_waveh", 5)
+	var obs_b5 := WeaponMix.body_gain_scale("weapon_body_obsidian_waveh", 5)
+	_check(org_b5 > 1.0 and cry_b5 > org_b5 and obs_b5 > cry_b5,
+		"band-5 capital non-metal body scales lift organic < crystal < obsidian (%.2f, %.2f, %.2f)" % [org_b5, cry_b5, obs_b5])
 	for row in [
 		["gun_spine", "chorus.bioplasma", "chorus", "weapon_body_organic_waveh"],
 		["lance_choir", "ithar.pulsar", "glasswrights", "weapon_body_crystal_waveh"],
@@ -796,16 +800,21 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 		for i in range(played.size() - 1):
 			top_g = maxf(top_g, float(played[i]["g"]))
 		var body_g := float(played[-1]["g"])
-		var expected_g := top_g * float(shape.body) * WeaponMix.body_gain_scale(bset)
+		var expected_g := top_g * float(shape.body) * WeaponMix.body_gain_scale(bset, band)
 		_check(played[-1]["st"] in s.clips[bset] and is_equal_approx(body_g, expected_g),
-			"%s:%s applies %s body parity gain (%.4f vs %.4f)" % [cname, vkey, bset, body_g, expected_g])
+			"%s:%s applies %s band-%d body parity gain (%.4f vs %.4f)" % [cname, vkey, bset, band, body_g, expected_g])
 
-	# Material-appropriate non-metal hit follow-ups: armor_glance, heavy impact, and Glasswrights shield_break.
+	# Material-appropriate non-metal hit follow-ups: dedicated hit_debris_settle (never occupying chunk_cool),
+	# kill guard (a non-metal kill never double-triggers debris), and Glasswrights shield_break shimmer.
+	var debris_cue: Dictionary = s.cues.get("hit_debris_settle", {})
+	_check(not debris_cue.is_empty() and str(debris_cue.get("bus", "")) == "impacts",
+		"dedicated hit_debris_settle cue exists on impacts bus")
 	var fired := []
 	var on_started := func(cname: String, opts: Dictionary) -> void:
-		fired.append({"cue": cname, "variant": str(opts.get("variant", "")), "bus": str(opts.get("bus", ""))})
+		fired.append({"cue": cname, "variant": str(opts.get("variant", ""))})
 	s.cue_started.connect(on_started)
 	for fac in ["glasswrights", "chorus", "eclipse"]:
+		var expected_stem := FactionIds.stem(fac)
 		s.stop_all()
 		s.last.clear()
 		fired.clear()
@@ -814,10 +823,10 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 		s.armor_glance("gauss", fac, Vector3.ZERO, sched, "meridian", "laser")
 		for item in sched_calls:
 			(item[1] as Callable).call()
-		var mat_cue := str(Sfx.HIT_BY_TARGET[fac])
-		_check(fired.any(func(e): return e["cue"] == mat_cue)
-			and not fired.any(func(e): return e["cue"] == "patter_hull"),
-			"%s armor_glance fires material follow-up %s instead of patter_hull" % [fac, mat_cue])
+		_check(fired.any(func(e): return e["cue"] == "hit_debris_settle" and e["variant"] == expected_stem)
+			and not fired.any(func(e): return e["cue"] == "patter_hull")
+			and (s.by_cue.get("chunk_cool", []) as Array).is_empty(),
+			"%s armor_glance fires hit_debris_settle without patter_hull or chunk_cool" % fac)
 
 		s.stop_all()
 		s.last.clear()
@@ -826,10 +835,26 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 		s.impact("shell", fac, Vector3.ZERO, Weight.Severity.HEAVY, sched, "sunward", "hbattery")
 		for item in sched_calls:
 			(item[1] as Callable).call()
-		var expected_stem := FactionIds.stem(fac)
+		var debris_voices: Array = s.by_cue.get("hit_debris_settle", [])
 		_check(fired.any(func(e): return e["cue"] == "hit_heavy" and e["variant"] == expected_stem)
-			and fired.any(func(e): return e["cue"] == "chunk_cool" and e["variant"] == expected_stem and e["bus"] == "impacts"),
-			"%s heavy impact fires hit_heavy and impacts-bus chunk_cool aftermath" % fac)
+			and fired.any(func(e): return e["cue"] == "hit_debris_settle" and e["variant"] == expected_stem)
+			and not debris_voices.is_empty()
+			and (debris_voices[0]["players"][0] as AudioStreamPlayer3D).bus == &"impacts"
+			and (s.by_cue.get("chunk_cool", []) as Array).is_empty(),
+			"%s heavy impact fires hit_heavy and impacts-bus hit_debris_settle without occupying by_cue[chunk_cool]" % fac)
+
+		# Killing blow on non-metal ship skips hit_debris_settle so death_audio's chunk_cool is the sole debris sound.
+		s.stop_all()
+		s.last.clear()
+		fired.clear()
+		sched_calls.clear()
+		s.impact("shell", fac, Vector3.ZERO, Weight.Severity.KILL, sched, "sunward", "hbattery")
+		for item in sched_calls:
+			(item[1] as Callable).call()
+		s.play("chunk_cool", {"pos": Vector3.ZERO, "variant": fac})
+		var kill_debris_count: int = fired.filter(func(e): return e["cue"] in ["hit_debris_settle", "chunk_cool"]).size()
+		_check(not fired.any(func(e): return e["cue"] == "hit_debris_settle") and kill_debris_count == 1,
+			"%s killing blow skips hit_debris_settle so death plays only one debris sound (%d)" % [fac, kill_debris_count])
 
 	s.stop_all()
 	s.last.clear()
