@@ -88,14 +88,15 @@ class AudioBattle extends QuietBattle:
 	func _enemy_phase(_id: String) -> void:
 		pass
 
+class PolishGfxStub extends Node:
+	var now := 0.0
+	func volley(..._a: Array) -> Dictionary:
+		return {"done": 0.0, "fires": [], "impacts": []}
+
 class PolishBattle extends QuietBattle:
 	var floats_seen: Array = []
 	func _float(id, text: String, _col: Color, _dy := 0.0) -> void:
 		floats_seen.append([str(id), text])
-	func _play_fire(_e: Dictionary, grp: Array) -> void:
-		for g in grp:
-			if g["t"] == "burning":
-				_play_burning_callout(g)
 
 # issue 1448: the ui cue sink (OrdersKit.sound) and a music player that records what the battle asked of it
 class UiEar extends Node:
@@ -663,6 +664,7 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 		"4281 rapid same-ship acid repeat still respects its own 0.45 s cooldown")
 
 	# Unified burning + fire tick audio dedupe across both orders (standalone and grouped) while keeping floats/HP independent.
+	# Wait 0.3 s before counting so any deferred boom_s duplicate (60 to 96 ms gap) would fire and fail the check.
 	# Order A: standalone burning -> fire tick.
 	s.stop_all()
 	log_events.clear()
@@ -671,6 +673,7 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	b._reset_batch_callouts()
 	await b._play_event({"t": "burning", "unit": "p1"})
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
+	await create_timer(0.3).timeout
 	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
 		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
@@ -685,24 +688,35 @@ func _battle_audio_polish_4281(s: Sfx) -> void:
 	b._reset_batch_callouts()
 	await b._play_event({"t": "tick", "unit": "p1", "kind": "fire", "hull": 6})
 	await b._play_event({"t": "burning", "unit": "p1"})
+	await create_timer(0.3).timeout
 	_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
 		and is_equal_approx(float(b.disp["p1"]["hp"]), 34.0)
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck")
 		and b.floats_seen.any(func(f): return f[0] == "p1" and f[1].begins_with("Fire ")),
 		"4281 fire tick then burning in one batch plays one boom_s while keeping damage and both floats")
 
-	# Order C & D: grouped burning (in fire volley) <-> fire tick in the same batch.
+	# Order C & D: real battle.gd _play_fire grouped burning <-> fire tick in the same batch.
+	var gfx_stub := PolishGfxStub.new()
+	b.add_child(gfx_stub)
+	b.bot = true
+	b.cine = "off"
+	b.PACE = {"volley": 1.0}
+	b.gfx = gfx_stub
 	for grouped_first in [true, false]:
 		s.stop_all()
 		log_events.clear()
 		b.floats_seen.clear()
 		b.disp["p1"]["hp"] = 40.0
-		var evs := [{"t": "fire", "unit": "p2", "target": "p1", "kind": "volley", "name": "Test"}, {"t": "burning", "unit": "p1"}, {"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}] if grouped_first else [{"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}, {"t": "fire", "unit": "p2", "target": "p1", "kind": "volley", "name": "Test"}, {"t": "burning", "unit": "p1"}]
+		var fire_ev := {"t": "fire", "unit": "p2", "target": "p1", "kind": "battery", "weapon_id": "battery", "name": "Test", "shots": [], "quad": 0}
+		var evs := [fire_ev, {"t": "burning", "unit": "p1"}, {"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}] if grouped_first else [{"t": "tick", "unit": "p1", "kind": "fire", "hull": 5}, fire_ev, {"t": "burning", "unit": "p1"}]
 		await b._play_batch({"events": evs, "view": {"units": []}})
+		await create_timer(0.3).timeout
 		_ok(log_events.filter(func(x): return x["cue"] == "boom_s").size() == 1
 			and is_equal_approx(float(b.disp["p1"]["hp"]), 35.0)
 			and b.floats_seen.any(func(f): return f[0] == "p1" and f[1] == "Fire on deck"),
 			"4281 grouped burning and fire tick in one batch share audio dedupe (grouped_first=%s)" % grouped_first)
+	b.gfx = null
+	gfx_stub.free()
 
 	# Safe tick access with omitted kind and normalized label for kind == "burning".
 	s.stop_all()
