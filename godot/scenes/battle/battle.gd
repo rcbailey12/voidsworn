@@ -5902,22 +5902,36 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 			# KILL_CORE_LATE effect seconds past the latest planned core, and never holds past KILL_CORE_WAIT_MAX.
 			kill_hold_until = game_t + KILL_CORE_WAIT_MAX
 			var late_at := _kill_core_late_at(core_id if focus_has_core else "", group_ids)
+			# Issue 4256 (Astra review): the focus core is tracked on its own. When only a group peer's cut stalls past
+			# the cap, the focus flash has already played, so its slow beat and tail still run from when it fired.
+			var focus_fired_t := -INF
+			var peer_capped := false
+			# read now: the focus wreck's effects ship can be retired while a stalled peer still holds the camera
+			var tail := KILL_CAPITAL_AFTER if focus_has_core and (dying_ship.death_tier == "capital" or dying_ship.flagship) else KILL_AFTER
 			while is_inside_tree() and n == _kill_hold_n and (
 					(focus_has_core and gfx.ship(core_id) == dying_ship and dying_ship.death_core_pending) or _group_core_pending(group_ids)):
+				if focus_has_core and not is_finite(focus_fired_t) and gfx.ship(core_id) == dying_ship and not dying_ship.death_core_pending \
+						and gfx.death_core_at(core_id) >= 0.0:
+					focus_fired_t = game_t
 				if game_t >= kill_hold_until or float(gfx.now) >= late_at:
-					# A cold or stale cut: the camera comes back now and the death plays on in the open
 					kill_core_capped += 1
+					if is_finite(focus_fired_t):
+						peer_capped = true
+						break
+					# A cold or stale cut on the focus: the camera comes back now and the death plays on in the open
 					_kill_let_go()
 					return
 				await get_tree().process_frame
 			if not is_inside_tree() or n != _kill_hold_n:
 				return
 			if focus_has_core:
-				if gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0:
+				if not is_finite(focus_fired_t) and (gfx.ship(core_id) != dying_ship or gfx.death_core_at(core_id) < 0.0):
 					_kill_let_go()
 					return
-				var tail := KILL_CAPITAL_AFTER if dying_ship.death_tier == "capital" or dying_ship.flagship else KILL_AFTER
 				hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
+				if peer_capped:
+					# the hold ends where the focus tail would have, not a full tail after the stalled peer's cap
+					hold = maxf(hold - (game_t - focus_fired_t), 0.0)
 	kill_hold_until = game_t + hold
 	var gen := _gen   # Duet on PR 3079: a hold from a battle the kept stage has left never lets go of the next one's
 	get_tree().create_timer(hold, false).timeout.connect(func() -> void:

@@ -11,8 +11,12 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   5. An Eclipse torn face drops the metal cap finish (cap_shade); other factions keep theirs.
 #   6. Prompt keys: options 4 to 9 answer, keypad too, and a rebound Weapon key answers its own option.
 #   7. The combat light scratch is 64-bit; a capital or flagship opening cut queues ahead of smaller hulls.
-#   8. Hole hulks of two hulls cut in one batch give the same chunks as each hull's own cut (skipped when fewer than two
-#      hulk hulls are built on this machine).
+#   8. Hole hulks: two generated hull sources cut in one batch give the same chunks as each one cut alone with the cutter's
+#      caches bypassed, and a one-hull board builds no batch (its surfaces are extracted once, in broken_hulk).
+#   9. A mixed group (a flagship focus whose core fires, a peer whose cut is blocked) keeps the focus's slow beat and tail
+#      when the peer's wait is capped: the hold ends where the focus tail would have.
+#  10. A late cut's pieces leave at the held pose's slowed drift, not the full pre-death velocity.
+#  11. Loose plates tumble by size: a big slab turns slower than a small shard.
 #   godot --headless --path godot --script res://fx/test/death_weight_4256_check.gd
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -22,7 +26,6 @@ const SV := preload("res://render/ship_view.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const KEYS := preload("res://ui/theme/key_bindings.gd")
 const BV := preload("res://world/blocker_visuals.gd")
-const A4P := preload("res://assets/ships/a4_props.gd")
 var failures := 0
 
 
@@ -40,6 +43,7 @@ class TestHud extends CanvasLayer:
 
 
 class TestDeathAudio extends Node:
+	var deaths: Array = []
 	var fx
 	func watch(_id: String, _pos: Vector3) -> void:
 		pass
@@ -57,7 +61,7 @@ func _check(ok: bool, message: String) -> void:
 	print("  %s %s" % ["ok  " if ok else "FAIL", message])
 
 
-func _ship(parent: Node, fx, id: String, faction: String, cls: String, size: float, r: Node3D = null) -> void:
+func _ship(parent: Node, fx, id: String, faction: String, cls: String, size: float, r: Node3D = null, extra := {}) -> void:
 	if r == null:
 		r = Node3D.new()
 		parent.add_child(r)
@@ -69,7 +73,9 @@ func _ship(parent: Node, fx, id: String, faction: String, cls: String, size: flo
 	bm.subdivide_depth = 3
 	mi.mesh = bm
 	r.add_child(mi)
-	fx.add_ship(id, r, {"faction": faction, "cls": cls, "size": size, "meshes": [mi]})
+	var info := {"faction": faction, "cls": cls, "size": size, "meshes": [mi]}
+	info.merge(extra, true)
+	fx.add_ship(id, r, info)
 
 
 func _fx(world: Node) -> Node:
@@ -91,6 +97,9 @@ func _run() -> void:
 	_prompt_keys()
 	_lit_and_opening()
 	_hulk_batch()
+	await _group_hold()
+	await _late_drift()
+	await _plate_spin()
 	print("%s death_weight_4256_check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(1 if failures else 0)
 
@@ -349,39 +358,232 @@ func _lit_and_opening() -> void:
 	fx.free()
 
 
-# 8. Two hulls' hole hulks in one batch.
+# 8. Hole hulks in one batch: two small generated hulls, so a machine without the hulk GLBs still runs it.
+func _fixture_source(code: String, faction: String, dims: Vector3) -> Dictionary:
+	var whole := Node3D.new()
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = dims
+	bm.subdivide_width = 9
+	bm.subdivide_height = 2
+	bm.subdivide_depth = 3
+	mi.mesh = bm
+	whole.add_child(mi)
+	var nose := MeshInstance3D.new()
+	var pm := PrismMesh.new()
+	pm.size = Vector3(dims.z, dims.y, dims.z)
+	nose.mesh = pm
+	nose.position = Vector3(dims.x * 0.5 + dims.z * 0.4, 0.0, 0.0)
+	whole.add_child(nose)
+	var source := {"faction": faction, "surfs": BV._hull_surfaces(whole, BV.HULK_HOLE_MAX_LEN), "placeholder": false,
+		"seeds": PackedVector3Array(BV.HULK_SEEDS), "warp": BV._tear_waves(code)}
+	whole.free()
+	return source
+
+
+func _chunks_match(a: Array, b: Array) -> bool:
+	if a.size() != b.size() or a.size() < BV.HULK_PIECES_MIN:
+		return false
+	for k in a.size():
+		if (a[k] as Dictionary).hash() != (b[k] as Dictionary).hash():
+			return false
+	return true
+
+
 func _hulk_batch() -> void:
-	var hw := func(q: int, r: int) -> Vector3: return Vector3(q * 18.0 + r * 9.0, 0.0, r * 15.588)
-	var info := {"seed": 4256}
-	var holes: Array = []
-	var codes: Array[String] = []
-	for i in 40:
-		var q := i * 6
-		var cells := [[q, 0], [q + 1, 0], [q - 1, 0], [q, 1], [q, -1], [q + 1, -1], [q - 1, 1]]
-		var code := BV.hole_hulk_code(cells, hw, info, [])
-		if code == "" or code in codes:
-			continue
-		var whole := A4P.hulk(code)
-		if whole == null:
-			continue
-		whole.free()
-		codes.append(code)
-		holes.append({"kind": "hulk", "cells": cells})
-		if codes.size() == 2:
-			break
-	if codes.size() < 2:
-		print("  SKIP hole hulk batch: fewer than two hulk hulls are built here (%s)" % str(codes))
-		return
+	var sources := [_fixture_source("fixture_a", "sunward", Vector3(1.0, 0.18, 0.3)),
+		_fixture_source("fixture_b", "hullbreakers", Vector3(0.8, 0.24, 0.36))]
+	BV.HD.clear_static()
 	var t0 := Time.get_ticks_msec()
-	BV.prefetch_hulk_cuts({"map": {"holes": holes}}, hw, info, [])
+	var batch: Array = BV.cut_sources_batch(sources)
 	var batch_ms := Time.get_ticks_msec() - t0
-	_check(BV.hulk_batch_codes == 2, "two hulk hulls %s are cut in one batch (%d ms)" % [str(codes), batch_ms])
-	var same := true
-	for code in codes:
-		var batch: Array = BV._hulk_cuts.get(code, [])
-		var alone: Array = BV._cut_hulk(BV.hulk_source(code))
-		same = same and batch.size() >= BV.HULK_PIECES_MIN and batch.size() == alone.size()
-		for k in mini(batch.size(), alone.size()):
-			same = same and (batch[k] as Dictionary).hash() == (alone[k] as Dictionary).hash()
-	_check(same, "each hull's batched chunks are its own cut's chunks")
+	# The serial reference never reads a cache: the in-memory one is emptied after the batch, and a placeholder source
+	# turns reuse off in the cutter (no memory or disk entry is read or matched).
+	BV.HD.clear_static()
+	var same := batch.size() == 2
+	var counts: Array[int] = []
+	for i in sources.size():
+		var alone_src: Dictionary = (sources[i] as Dictionary).duplicate()
+		alone_src["placeholder"] = true
+		var alone: Array = BV.HD.cut_source(alone_src, null, false)
+		counts.append(alone.size())
+		same = same and _chunks_match(batch[i] if i < batch.size() else [], alone)
+	_check(same, "two generated hulls cut in one batch (%d ms) give each hull's own uncached serial chunks (%s pieces)" % [batch_ms, str(counts)])
+	BV.HD.clear_static()
+	# A one-hull board: no batch, nothing cut ahead (broken_hulk extracts and cuts it once).
+	var hw := func(q: int, r: int) -> Vector3: return Vector3(q * 18.0 + r * 9.0, 0.0, r * 15.588)
+	var cells := [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]]
+	if BV.hole_hulk_code(cells, hw, {"seed": 4256}, []) != "":
+		BV.prefetch_hulk_cuts({"map": {"holes": [{"kind": "hulk", "cells": cells}]}}, hw, {"seed": 4256}, [])
+		_check(BV.hulk_batch_codes == 0 and BV._hulk_cuts.is_empty(), "a one-hull board builds no batch and cuts nothing ahead")
 	BV._hulk_cuts.clear()
+
+
+func _battle_fixture() -> Node:
+	var battle := BattleFixture.new()
+	root.add_child(battle)
+	battle.cam = battle.CamRig.new()
+	battle.add_child(battle.cam)
+	battle.hud = TestHud.new()
+	battle.add_child(battle.hud)
+	battle.death_audio = TestDeathAudio.new()
+	battle.add_child(battle.death_audio)
+	var fx = FX.new()
+	battle.gfx = fx
+	battle.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "low"})
+	return battle
+
+
+func _battle_ship(battle: Node, id: String, faction: String, cls: String, flagship: bool) -> Object:
+	var sv := SV.new()
+	battle.add_child(sv)
+	sv.set_process(false)
+	sv.ring = MeshInstance3D.new()
+	sv.add_child(sv.ring)
+	_ship(battle, battle.gfx, id, faction, cls, 0.76, sv, {"flagship": flagship})
+	sv.position = Vector3(40.0 if id == "stuck" else 0.0, 0.0, 0.0)
+	battle.views[id] = sv
+	battle.VU[id] = {"name": id, "side": "enemy", "size": 0.76, "cls": cls, "flagship": flagship}
+	return battle.gfx.ship(id)
+
+
+# 9. A mixed group: the focus flagship's core fires, the peer's cut stalls. The cap expires on the peer only.
+func _group_hold() -> void:
+	var keep_wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var battle := _battle_fixture()
+	var fx = battle.gfx
+	var flag = _battle_ship(battle, "flag", "sunward", "Cruiser", true)
+	var peer = _battle_ship(battle, "stuck", "glasswrights", "Cruiser", false)
+	for s in [flag, peer]:
+		DEATH.precompute(fx, s)
+		while not DEATH.finish_precompute(fx, s):
+			await process_frame
+	var gate := Semaphore.new()
+	var tid: int = fx.submit_death_cut(func() -> void: gate.wait())
+	peer.set_meta("cut_task", tid)
+	var opened: bool = battle._open_kill_cut({"unit": "flag"})
+	battle._start_death({"unit": "flag"}, {}, true)
+	battle._start_death({"unit": "stuck"}, {}, true)
+	var ids: Array[String] = ["flag", "stuck"]
+	battle._kill_hold("flag", ids)
+	var fired_t := -1.0
+	var capped_t := -1.0
+	var tail: float = BATTLE.KILL_CAPITAL_AFTER + float(fx.DEATH_SLOW_S)
+	var until: float = fx.now + 8.0
+	while fx.now < until and battle.kill_core_capped == 0:
+		fx.step(1.0 / 60.0)
+		battle.game_t += 1.0 / 60.0
+		if fired_t < 0.0 and not flag.death_core_pending:
+			fired_t = battle.game_t
+		await process_frame
+	capped_t = battle.game_t
+	var hold_left: float = battle.kill_hold_until - battle.game_t
+	print("  group: focus fired at game %.2f, peer capped at %.2f, hold left %.2f s (focus tail %.2f s)" % [fired_t, capped_t, hold_left, tail])
+	_check(opened and fired_t >= 0.0 and peer.death_core_pending and battle.kill_core_capped == 1,
+		"the focus flagship's core fired and the peer's blocked cut was capped (capped %d)" % battle.kill_core_capped)
+	_check(not battle.cine_saved.is_empty() and hold_left > 0.0 and absf(battle.kill_hold_until - (fired_t + tail)) < 0.05,
+		"capping the stalled peer keeps the focus tail: the hold ends %.2f s after the focus flash (wanted %.2f)" % [
+			battle.kill_hold_until - fired_t, tail])
+	# Let the real-time tail run out so its timer never reaches a freed battle
+	var deadline := Time.get_ticks_msec() + int((hold_left + 1.5) * 1000.0)
+	while battle.kill_hold_until >= 0.0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(battle.kill_hold_until < 0.0 and battle.cine_saved.is_empty(), "the focus tail then lets the camera go")
+	gate.post()
+	while not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	battle.free()
+	await process_frame
+	DEATH.cold_cut_wall = keep_wall
+
+
+class Clock:
+	var now := 0.0
+
+
+# 10. A torch frigate killed mid-move, its cut blocked: the pieces leave at the held pose's drift.
+func _late_drift() -> void:
+	var s := RefCounted.new()
+	s.set_meta("death_start", 10.0)
+	s.set_meta("death_split", 10.72)
+	s.set_meta("death_velocity", Vector3(30.0, 0.0, 0.0))
+	var c := Clock.new()
+	c.now = 10.5
+	var before := DEATH.held_velocity(c, s)
+	c.now = 16.0
+	var after := DEATH.held_velocity(c, s)
+	_check(before.is_equal_approx(Vector3(30.0, 0.0, 0.0)) and after.length() < 0.01,
+		"the held drift is the full velocity before the split (%.2f) and has died away on a late cut (%.4f)" % [before.length(), after.length()])
+	var keep_wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world)
+	_ship(world, fx, "M", "hullbreakers", "Frigate", 0.46)
+	var ship = fx.ship("M")
+	DEATH.precompute(fx, ship)
+	while not DEATH.finish_precompute(fx, ship):
+		await process_frame
+	ship.set_meta("death_arch_force", BEATS.ARCH_TORCH)
+	var gate := Semaphore.new()
+	var tid: int = fx.submit_death_cut(func() -> void: gate.wait())
+	ship.set_meta("cut_task", tid)
+	fx.death("M", "blast")
+	var L: float = ship.hull.L
+	var v := Vector3(20.0 * L, 0.0, 0.0)
+	ship.set_meta("death_velocity", v)
+	var split := float(ship.get_meta("death_split", INF))
+	while fx.now < split + 4.0:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	gate.post()
+	while not WorkerThreadPool.is_task_completed(tid):
+		await process_frame
+	var until: float = fx.now + 3.0
+	while not ship.has_meta("death_hidden") and fx.now < until:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	var along := -INF
+	var n := 0
+	for w in fx.dstate["wrecks"]:
+		if str(w.get("id", "")) != "M":
+			continue
+		for f in w.get("fires", []):
+			along = maxf(along, (f["vel"] as Vector3).dot(v.normalized()) / L)
+			n += 1
+	print("  late drift: %d pieces, fastest along the old drift %.3f L/s (pre-death drift %.1f L/s)" % [n, along, v.length() / L])
+	_check(n > 0 and along < 1.0, "a late cut's pieces do not regain the pre-death drift (%.3f L/s of %.1f)" % [along, v.length() / L])
+	world.queue_free()
+	await process_frame
+	DEATH.cold_cut_wall = keep_wall
+
+
+# 11. A big slab tumbles slower than a small shard (same draws, scaled by size class).
+func _plate_spin() -> void:
+	_check(DEATH.plate_spin(0) == 1.0 and DEATH.plate_spin(0) > DEATH.plate_spin(1) and DEATH.plate_spin(1) > DEATH.plate_spin(2),
+		"the plate tumble falls with size (%.2f, %.2f, %.2f)" % [DEATH.plate_spin(0), DEATH.plate_spin(1), DEATH.plate_spin(2)])
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "medium"})
+	var pool: Array = fx.dstate.get("debris", [])
+	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 24, 0.1 * fx.unit, 1.0)
+	var mid: int = pool.size()
+	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 24, 0.9 * fx.unit, 1.0)
+	var small := 0.0
+	var big := 0.0
+	for i in pool.size():
+		var b := pool[i] as RigidBody3D
+		if i < mid: small += b.angular_velocity.length()
+		else: big += b.angular_velocity.length()
+	small /= maxf(mid, 1)
+	big /= maxf(pool.size() - mid, 1)
+	_check(mid == 24 and pool.size() == 48 and big < small * 0.6,
+		"a slab's mean tumble (%.2f rad/s) is well under a shard's (%.2f rad/s)" % [big, small])
+	world.queue_free()
+	await process_frame

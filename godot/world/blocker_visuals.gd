@@ -293,32 +293,46 @@ static func prefetch_hulk_cuts(view: Dictionary, hw: Callable, info: Dictionary,
 	_hulk_cuts.clear()
 	hulk_batch_codes = 0
 	var codes: Array[String] = []
-	var sources: Array = []
 	for hole in view.get("map", {}).get("holes", []):
 		var cells: Array = hole.get("cells", [])
 		if str(hole.get("kind", "")) != "hulk" or cells.size() <= 1:
 			continue
 		var code := hole_hulk_code(cells, hw, info, local)
-		if code == "" or code in codes:
-			continue
+		if code != "" and code not in codes:
+			codes.append(code)
+	# Astra review: count the hulls before building any surfaces, so a one-hull board extracts its source once (in
+	# broken_hulk) instead of here and again there.
+	if codes.size() < 2:
+		return
+	var kept: Array[String] = []
+	var sources: Array = []
+	for code in codes:
 		var source := hulk_source(code)
 		if source.is_empty():
 			continue
-		codes.append(code)
+		kept.append(code)
 		sources.append(source)
-	if sources.size() < 2:
-		return
+	# A hull whose source failed drops out; any built source is still cut here, so none is extracted twice.
+	var outs := cut_sources_batch(sources)
+	for i in kept.size():
+		_hulk_cuts[kept[i]] = outs[i]
+	hulk_batch_codes = kept.size()
+
+
+# The cut of several hull sources as one pool task over the cut lanes: out[i] is sources[i]'s chunks, the same chunks
+# HD.cut_source gives that source alone.
+static func cut_sources_batch(sources: Array) -> Array:
 	var outs: Array = []
 	for i in sources.size():
 		outs.append([])
+	if sources.is_empty():
+		return outs
 	load("res://fx/fx.gd")._watch_retired()   # the cut's owner arms the helper reaper first, as _cut_hulk does
 	var run := func(i: int) -> void: (outs[i] as Array).append_array(HD.cut_source(sources[i], null, true))
 	var task := WorkerThreadPool.add_task(func() -> void: HD.DEATH.run_load_batch(run, sources.size(), "hole hulk cut"),
 		true, "hole hulk cuts")
 	WorkerThreadPool.wait_for_task_completion(task)
-	for i in codes.size():
-		_hulk_cuts[codes[i]] = outs[i]
-	hulk_batch_codes = codes.size()
+	return outs
 
 
 # The cut itself. A dense hull's first cut takes a second or two on one thread, so it runs as a pool task: only there does

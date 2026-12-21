@@ -813,6 +813,15 @@ static func _debris_rim(piece: Dictionary) -> Color:
 	return rim if rim is Color else FLOOK_W.core(str(piece.get("faction", FLOOK_W.FALLBACK)))
 
 
+# Issue 4256 (Astra review): the loose plate's tumble rate by size class (0 shard, 1 plate, 2 slab). The shard keeps the
+# old snap; the bigger, heavier plates (mass 0.3, 0.7, 1.1) turn slower so they read as weight, not confetti.
+const PLATE_SPIN := [1.0, 0.6, 0.35]
+
+
+static func plate_spin(sc: int) -> float:
+	return float(PLATE_SPIN[clampi(sc, 0, PLATE_SPIN.size() - 1)])
+
+
 static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, piece: Dictionary) -> void:
 	var st: Dictionary = fx.dstate
 	if not bool(st.get("physics_on", false)) or count <= 0:
@@ -884,7 +893,8 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.set_meta("debris_spd", spd)   # the clock speed this plate's motion is at (_debris_speed)
 		b.linear_velocity = (vel + d * (2.0 + fx.rng.randf() * 4.0) * fx.unit) * spd
 		b.linear_velocity.y = 0.0
-		b.angular_velocity = Vector3(fx.rng.randf_range(-6, 6), fx.rng.randf_range(-6, 6), fx.rng.randf_range(-6, 6)) * spd
+		# Issue 4256 (Astra review): a big plate tumbles slower than a small shard (same three draws, so the seed holds)
+		b.angular_velocity = Vector3(fx.rng.randf_range(-6, 6), fx.rng.randf_range(-6, 6), fx.rng.randf_range(-6, 6)) * spd * plate_spin(sc)
 		b.linear_damp = damp
 		b.angular_damp = damp * 0.5
 		# A reused plate takes this throw's leash and rim, even after the live hull is gone.
@@ -5044,7 +5054,7 @@ static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
 	var pose := _death_pose(s, motion)
 	var p: Vector3 = pose * (site[0] as Vector3)
 	var n: Vector3 = (pose.basis * (site[1] as Vector3)).normalized()
-	var vel: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) + n * s.hull.L * 0.35
+	var vel: Vector3 = held_velocity(fx, s) + n * s.hull.L * 0.35
 	gas_puff(fx, s, p, n, fx.now, s.hull.L * 0.36, 0.50, vel, pose)
 
 
@@ -5364,7 +5374,7 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	s.set_meta("death_vent_style", "glass_edge_light" if s.faction == "glasswrights" else "directional_jet")
 	var ignited: bool = fx.flash_at(p, fx.now, s.hull.L * 0.55, 44.0, 0.10)
 	if ignited:
@@ -5521,6 +5531,16 @@ static func death_pose_rate(s, age: float) -> float:
 	return exp(-(age - span) / DEATH_POSE_HOLD)
 
 
+# Issue 4256 (Astra review): the hull's pre-death drift as it is at this moment on the pose clock. Before the planned
+# split this is the full death velocity; past it the held pose has slowed, so a late cut's pieces, vents and puffs
+# leave at that slowed rate instead of regaining the full drift.
+static func held_velocity(fx, s) -> Vector3:
+	var v: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	if v == Vector3.ZERO or not s.has_meta("death_start"):
+		return v
+	return v * death_pose_rate(s, maxf(float(fx.now) - float(s.get_meta("death_start", 0.0)), 0.0))
+
+
 # The torch's shove in hull lengths: the authored 0.9 a squared near the start, bounded by TORCH_REACH_MAX.
 static func torch_reach(a: float) -> float:
 	return TORCH_REACH_MAX * tanh(0.9 * a * a / TORCH_REACH_MAX)
@@ -5543,7 +5563,7 @@ static func _legacy_organic_tell(fx, s) -> void:
 	if point.is_empty(): return
 	# Issue 3887 (RULEBOOK 6.9a): the leak is the authored Chorus ichor vent on the hide (was a pooled mist sprite).
 	DEATH_VFX.emit_chorus_ichor(fx, s, s.to_world(point.p), s.dir_world(point.n), fx.now, s.hull.L * 0.13, 0.84,
-		s.get_meta("death_velocity", Vector3.ZERO), null, s.xf())
+		held_velocity(fx, s), null, s.xf())
 	fx.rng.randf()   # the old sprite's seed
 
 
@@ -5940,7 +5960,7 @@ static func _groan(fx, s, i: int) -> void:
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var nw: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # direction, life, speed
 	if i % 2 == 1:
@@ -6073,7 +6093,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	_blast(fx, s, p, n, 100.0 if s.death_tier == "cruiser" else 84.0, boom_col(s, "spark", FLOOK_W.core(s.faction)), pose)
 	# The pilot's short soot release grows from the crack. Do not send a detached wisp out ahead of it.
 	if fx.quality != "low":
-		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+		var inherited: Vector3 = held_velocity(fx, s)
 		if MERIDIAN.active(s):
 			MERIDIAN.chain_sparks(fx, s, p, n, inherited)   # issue 3139 r4: no white cotton puff
 			fx.rng.randf()   # the puff's draw, so the shared sequence stays as it was
@@ -6491,13 +6511,13 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	# Strained and capital wrecks do not get the old broad gas veil.
 	if needs_body and not capital and not fx.death_story and fx.quality != "low":
 		fx.later(fx.now + CORE_VEIL_DELAY, _core_gas_veil.bind(fx, s, node_ref, local,
-			s.get_meta("death_velocity", Vector3.ZERO) * 0.5))
+			held_velocity(fx, s) * 0.5))
 	if fx.quality != "low":
 		# The split already throws real chips and plates. An unvented core adds only two pieces, not a fan of lines.
 		_burn_split_sparks(fx, 22 if capital else 16)
 		if gas_vents == 0:
 			var L: float = s.hull.L
-			var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+			var inherited: Vector3 = held_velocity(fx, s)
 			var drift := away_w * L * (0.12 if cause in ["big", "ram"] else 0.06)
 			_spawn_ship_debris(fx, s, p, inherited + drift, 2, L * 0.012, STORY_DEBRIS_DAMP, false, frame)
 	# The old Glasswright dust used five draws per sprite. Keep downstream timings and scatter seeded.
@@ -6508,7 +6528,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 
 static func _queue_body_puff(fx, s, p: Vector3, frame: Transform3D, px: float, node: Node3D = null) -> void:
 	if dsmoke(s) <= 0.0: return
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	var seat := _puff_seat(s, p, frame, node)
 	fx.later(fx.now + 0.12, _seated_puff.bind(fx, s, seat, px, 1.0, inherited * 0.5, {"seed": 0}))
 
@@ -6569,7 +6589,7 @@ static func _fac_pop_inner(fx, s, p: Vector3, L: float, gas_vents: int) -> void:
 	if fx.quality == "low": return
 	_burn_split_sparks(fx, 18)
 	if gas_vents == 0:
-		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+		var inherited: Vector3 = held_velocity(fx, s)
 		_spawn_ship_debris(fx, s, p, inherited, 1, L * 0.015, STORY_DEBRIS_DAMP)
 
 
@@ -6601,7 +6621,7 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var pw: Vector3 = pose * hit["p"]
 	var nw: Vector3 = (pose.basis * (hit.get("n", Vector3(0.0, 0.0, side)) as Vector3)).normalized()
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	# issue 1752: one magazine pulse per accepted pop (a hidden hull or a missed ray above plays nothing)
 	var sx = fx.sound() if fx.has_method("sound") else null
 	if sx != null:
@@ -6636,7 +6656,7 @@ static func _patch_plate(fx, s) -> void:
 	if hit.is_empty(): return
 	var pw: Vector3 = s.to_world(hit["p"])
 	var nw: Vector3 = (s.xf().basis * (hit.get("n", Vector3.UP) as Vector3)).normalized()
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	_spawn_ship_debris(fx, s, pw + nw * h.L * 0.01, inherited + (nw + fx.rdir() * 0.4).normalized() * h.L * 0.09, 1, h.L * 0.035, STORY_DEBRIS_DAMP)
 
 
@@ -6718,7 +6738,7 @@ static func _peel_band(fx, s, b: int, bands: int) -> void:
 	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
 	var h = s.hull
 	var x: float = h.box.position.x + h.L * (float(b) + 0.5) / float(bands)
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	for k in 2:
 		var z: float = h.c.z + (1.0 if k == 0 else -1.0) * h.W * fx.rng.randf_range(0.1, 0.4)
 		var hit: Dictionary = h.ray(Vector3(x, h.c.y + h.L, z), Vector3.DOWN)
@@ -7249,7 +7269,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	_hide_ship(fx, s)
 	fx.pend("split:hide_hull", hide_start)
 	var R: float = h.L * 0.16
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	if int(s.get_meta("death_arch", -1)) == BEATS.ARCH_TORCH and s.has_meta("death_start"):
 		# issue 1586 (Neon on PR 1666): the torch's pieces keep the spiral's forward speed (the push's rate), capped
 		# Issue 4256: on the bounded pose clock, so a late cut's pieces leave at the held pose's slowed rate
@@ -7779,7 +7799,7 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	var bc: Vector3 = bite["c"]
 	var out_l: Vector3 = bite["out"]
 	var L: float = s.hull.L
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
+	var inherited: Vector3 = held_velocity(fx, s)
 	var held := int(s.get_meta("death_glued_break", -1))
 	var glass_shards := _glass_shard_death(s)
 	var frags: Array = (wreck["frags"] as Array).duplicate()
