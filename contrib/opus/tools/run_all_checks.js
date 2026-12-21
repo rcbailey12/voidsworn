@@ -252,7 +252,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   // suite, then timed out at 600 s on c9248d20 and a5de1247 although it takes about 130 s on a quiet Linux box).
   // Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
-    'janitor_r455_tests.js': 600,
+    'janitor_r455_tests.js': 900,
     'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 900,

@@ -112,22 +112,74 @@ function countHelperCollections(fnBody) {
   return colls;
 }
 
+function stripOuterParens(expr) {
+  let s = expr.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0, wraps = true;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '(') depth++;
+      else if (s[i] === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) { wraps = false; break; }
+      }
+    }
+    if (!wraps || depth !== 0) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+// Split a condition on top-level `and` / `&&`. Returns null if any `or` / `||` appears.
+function splitTopAndConjuncts(cond) {
+  const s = stripOuterParens(cond);
+  if (/\bor\b|\|\|/.test(s)) return null;
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if ('([{'.includes(c)) { depth++; continue; }
+    if (')]}'.includes(c)) { depth--; continue; }
+    if (depth !== 0) continue;
+    if (c === '&' && s[i + 1] === '&') {
+      parts.push(s.slice(start, i).trim());
+      start = i + 2;
+      i++;
+    } else if (c === 'a' && s.slice(i, i + 3) === 'and' &&
+        (i === 0 || !/\w/.test(s[i - 1])) &&
+        (i + 3 >= s.length || !/\w/.test(s[i + 3]))) {
+      parts.push(s.slice(start, i).trim());
+      start = i + 3;
+      i += 2;
+    }
+  }
+  parts.push(s.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
 // Extract the set of collections proven empty by a single `if <cond>:` break guard.
 function guardExhaustedCollections(cond, localCallSources, funcs) {
   const colls = new Set();
-  // Reject compound `or` conditions that could break without proving collection exhaustion.
-  if (/\bor\b|\|\|/.test(cond)) return colls;
-  for (const m of cond.matchAll(/\b(\w+)\s*\.\s*is_empty\s*\(\s*\)/g)) colls.add(m[1]);
-  for (const m of cond.matchAll(/\b(\w+)\s*\.\s*size\s*\(\s*\)\s*(?:==|<=)\s*0\b/g)) colls.add(m[1]);
-  for (const m of cond.matchAll(/(?:^|[^.\w])(\w+)\s*\(\s*\)\s*(?:==|<=)\s*0\b/g)) {
-    if (funcs.has(m[1])) {
-      for (const c of countHelperCollections(funcs.get(m[1]))) colls.add(c);
-    }
-  }
-  for (const m of cond.matchAll(/\b(\w+)\s*(?:==|<=)\s*0\b/g)) {
-    const srcFn = localCallSources.get(m[1]);
-    if (srcFn && funcs.has(srcFn)) {
-      for (const c of countHelperCollections(funcs.get(srcFn))) colls.add(c);
+  const conjuncts = splitTopAndConjuncts(cond);
+  if (!conjuncts) return colls;
+  for (const rawPart of conjuncts) {
+    const part = stripOuterParens(rawPart);
+    let m;
+    if ((m = /^(\w+)\s*\.\s*is_empty\s*\(\s*\)(?:\s*==\s*true)?$/.exec(part))) {
+      colls.add(m[1]);
+    } else if ((m = /^(\w+)\s*\.\s*size\s*\(\s*\)\s*(?:==|<=)\s*0$/.exec(part)) ||
+               (m = /^0\s*(?:==|>=)\s*(\w+)\s*\.\s*size\s*\(\s*\)$/.exec(part))) {
+      colls.add(m[1]);
+    } else if ((m = /^(\w+)\s*\([^()]*\)\s*(?:==|<=)\s*0$/.exec(part)) ||
+               (m = /^0\s*(?:==|>=)\s*(\w+)\s*\([^()]*\)$/.exec(part))) {
+      if (funcs.has(m[1])) {
+        for (const c of countHelperCollections(funcs.get(m[1]))) colls.add(c);
+      }
+    } else if ((m = /^(\w+)\s*(?:==|<=)\s*0$/.exec(part)) ||
+               (m = /^0\s*(?:==|>=)\s*(\w+)$/.exec(part))) {
+      const srcFn = localCallSources.get(m[1]);
+      if (srcFn && funcs.has(srcFn)) {
+        for (const c of countHelperCollections(funcs.get(srcFn))) colls.add(c);
+      }
     }
   }
   return colls;
@@ -594,6 +646,18 @@ function runSelfTest() {
   expectFail('clear_static while-true checking unrelated collection is_empty fails',
     'static var _cache: Dictionary = {}\nstatic var _other: Array = [] # not GPU: plain list\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _other.is_empty():\n\t\t\tbreak\n',
     /not cleared or reset/);
+  expectFail('clear_static while-true negated not is_empty break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif not _cache.is_empty():\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true negated !is_empty break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif !_cache.is_empty():\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true is_empty == false break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _cache.is_empty() == false:\n\t\t\tbreak\n',
+    /not cleared or reset/);
+  expectFail('clear_static while-true size == 0 + 1 arithmetic break fails',
+    'static var _cache: Dictionary = {}\nfunc make():\n\t_cache["a"] = ShaderMaterial.new()\nstatic func _reap() -> void:\n\tfor k in _cache.keys():\n\t\tif k == "x":\n\t\t\t_cache.erase(k)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _cache.size() == 0 + 1:\n\t\t\tbreak\n',
+    /not cleared or reset/);
   if (clearBodyDoesWork(collectClearInfo(['static func clear_static() -> void:', '\t_cache.erase("never")']))) {
     selfFails.push('self-test "clear_static single-key erase body" should be rejected');
   }
@@ -634,6 +698,8 @@ function runSelfTest() {
     'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func _reap() -> void:\n\tfor e in _cache.duplicate():\n\t\tif e != null:\n\t\t\t_cache.erase(e)\nstatic func clear_static() -> void:\n\twhile not _cache.is_empty():\n\t\t_reap()\n');
   expectPass('clear_static while-true with verified size == 0 break passes',
     'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func _reap() -> void:\n\tfor e in _cache.duplicate():\n\t\tif e != null:\n\t\t\t_cache.erase(e)\nstatic func clear_static() -> void:\n\twhile true:\n\t\t_reap()\n\t\tif _cache.size() == 0:\n\t\t\tbreak\n');
+  expectPass('clear_static while-true with is_empty and extra conjunct passes',
+    'static var _cache: Array = []\nfunc make():\n\t_cache.append(ShaderMaterial.new())\nstatic func _reap() -> void:\n\tfor e in _cache.duplicate():\n\t\tif e != null:\n\t\t\t_cache.erase(e)\nstatic func clear_static() -> void:\n\tvar x := true\n\twhile true:\n\t\t_reap()\n\t\tif _cache.is_empty() and x:\n\t\t\tbreak\n');
 
   return selfFails;
 }
