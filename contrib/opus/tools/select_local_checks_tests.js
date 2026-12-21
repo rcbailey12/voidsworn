@@ -400,3 +400,30 @@ console.log('PASS issue 4242: leaf-only edits to battle_flight, battle_arc_fans 
   }
 }
 console.log('PASS issue 4249: leaf-only edits to fx_death_cut_types, fx_death_plan_math, fx_death_section and fx_death_peel select their checks');
+
+// 8. Issue 4253: the same for the last three leaves split out of fx_death.gd (Wave B3 of 4239). Each leaf-only edit selects
+// the checks that drive it (open bays and end caps, seals and caps, the wreck leash) and nothing else, inside the budget.
+{
+  const LEAVES = {
+    'godot/fx/fx_death_tears.gd': ['death_interiors_check', 'meridian_death_4103_check', 'death_cut_worker_race_3499_check'],
+    'godot/fx/fx_death_caps.gd': ['death_interiors_check', 'death_authored_check', 'authored_interiors_check',
+      'destruction_steps_check', 'death_cut_worker_race_3499_check'],
+    'godot/fx/fx_death_leash.gd': ['wreck_contact_check', 'wreck_hex_check', 'death_cost_check'],
+  };
+  for (const [file, want] of Object.entries(LEAVES)) {
+    assert(fs.existsSync(path.join(ROOT, file)), `${file} must exist`);
+    for (const name of want) assert(sharedIndex.checkByName.has(name), `${name} must be a registered check`);
+    const res = selectLocalChecks({ files: [file], index: sharedIndex });
+    assert(res.selected.length > 0, `${file} alone must select at least one check`);
+    const names = new Set(res.selected.map(x => x.name));
+    for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
+    assert(res.selected.every(x => x.reasons.some(r => r.startsWith('anchor:fx_death_'))),
+      `${file} alone selects only its anchored checks`);
+    assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
+    const lines = [];
+    main(['--files', file, '--json'], ROOT, line => lines.push(line));
+    const cli = new Set(JSON.parse(lines.join('\n')).selected.map(x => x.name));
+    for (const name of want) assert(cli.has(name), `--files ${file} must select ${name}`);
+  }
+}
+console.log('PASS issue 4253: leaf-only edits to fx_death_tears, fx_death_caps and fx_death_leash select their checks');

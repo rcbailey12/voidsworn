@@ -11,7 +11,8 @@ extends SceneTree
 ## 2. LOOK.table() / RUPTURE.interior_of() survive cold concurrent worker access.
 ## 3. Worker-reachable cut and seal functions contain no `!= null`, `== null`, or
 ##    `not <Object>` or unchecked dictionary truthiness regressions, in fx_death.gd and
-##    the leaves split out of it (issue 4249), and every WORKER_FUNCS name is found.
+##    the leaves split out of it (issue 4249, issue 4253), and every WORKER_FUNCS name has a real body (or class) in
+##    a scanned source: a one-line forwarding facade such as `return CAPS._seal_piece(...)` does not count (issue 4253).
 ## 4. Cold DEATH._run_cut workers and their helper batches (surfaces, edges,
 ##    seals) match serial output across metal, glass, and flesh hull fixtures.
 
@@ -35,6 +36,8 @@ const WORKER_FUNCS := [
 	"_sunward_peel_transfer_skin", "_sunward_compact_raw", "_sunward_curl_peel_rim", "_sunward_jagged_joint_face",
 	"_sunward_peel_blast_sdf", "_sunward_break_blast_sdf", "_sunward_carve_sdf",
 	"_sunward_carve_interior_surface", "_sunward_jagged_label_damage",
+	"_end_cap_break_x", "_end_cap_outer_clearance", "_end_cap_breach_sdf", "_end_cap_carve_surface",   # issue 4103 end caps
+	"_end_cap_has_candidate", "_end_cap_break_slab_tm", "_breach_piece_end_caps", "_breach_internal_end_caps",
 	"_seal_piece", "_seal_edges", "_seal_loops", "_cap_outline", "_loop_torn", "_rand01", "_cap_petals",
 	"_carries_rooms", "_forged_lip", "_wander", "_thick_petal",
 	"SectionFit", "_section_envelope", "FleshCapFit", "_section_trim_flesh_face", "_section_trim_flesh",
@@ -218,6 +221,7 @@ func _test_static_worker_audit() -> void:
 	re_not_get.compile("\\bnot\\s+[A-Za-z_][A-Za-z0-9_]*\\.get\\s*\\(")
 	var re_untyped_size := RegEx.new()
 	re_untyped_size.compile("\\b(cap|patch)\\[\"v\"\\]\\.size\\(\\)")
+	var re_facade := _facade_regex()
 
 	# Issue 4249: fx_death.gd and the leaf modules split out of it. Worker code may live in any of them.
 	var sources := {
@@ -226,6 +230,8 @@ func _test_static_worker_audit() -> void:
 		"fx_death_plan_math.gd": FileAccess.get_file_as_string("res://fx/fx_death_plan_math.gd"),
 		"fx_death_section.gd": FileAccess.get_file_as_string("res://fx/fx_death_section.gd"),
 		"fx_death_peel.gd": FileAccess.get_file_as_string("res://fx/fx_death_peel.gd"),
+		"fx_death_tears.gd": FileAccess.get_file_as_string("res://fx/fx_death_tears.gd"),   # issue 4253
+		"fx_death_caps.gd": FileAccess.get_file_as_string("res://fx/fx_death_caps.gd"),   # issue 4253
 	}
 	var found := {}
 	for file: String in sources:
@@ -239,7 +245,8 @@ func _test_static_worker_audit() -> void:
 			if m:
 				var fname := m.get_string(2)
 				in_func = fname if fname in WORKER_FUNCS else ""
-				if not in_func.is_empty():
+				# Issue 4253: a facade left in fx_death.gd only forwards to a leaf; the leaf must hold the scanned body.
+				if not in_func.is_empty() and (m.get_string(1) == "class" or not _is_facade(lines, i, re_facade)):
 					found[in_func] = true
 			if in_func.is_empty():
 				continue
@@ -253,8 +260,9 @@ func _test_static_worker_audit() -> void:
 			if re_untyped_size.search(code):
 				_check(false, "%s:%d [%s] calls .size() on untyped dict value (emits racy OPCODE_OPERATOR): %s" % [file, i + 1, in_func, line.strip_edges()])
 	# Issue 4249: a worker function moved to a file this list does not scan would drop out of the audit unseen.
+	# Issue 4253: its fx_death.gd facade alone no longer hides that; the real body must be in a scanned source.
 	for fname: String in WORKER_FUNCS:
-		_check(found.has(fname), "WORKER_FUNCS entry %s is declared in one of the scanned worker sources" % fname)
+		_check(found.has(fname), "WORKER_FUNCS entry %s has a real (non-facade) body in one of the scanned worker sources" % fname)
 
 	var look_src := FileAccess.get_file_as_string("res://fx/faction_look.gd")
 	var look_table := _extract_func(look_src, "static func table() -> Dictionary:")
@@ -264,6 +272,140 @@ func _test_static_worker_audit() -> void:
 	_check(not labels_tris.is_empty() and not re_null_op.search(labels_tris), "fx_destruct_labels.triangles() has no ==/!= null")
 	if failures == before:
 		print("WORKER_RACE_3499 static_audit ok")
+
+
+# Issue 4253: one forwarding call on a preloaded script constant, the whole statement: `return CAPS._carries_rooms(pc)`
+# or `TEARS._x(a, b)`, never a call with anything after it.
+func _facade_regex() -> RegEx:
+	var re := RegEx.new()
+	re.compile("^(return\\s+)?[A-Z][A-Z0-9_]*\\.[A-Za-z0-9_]+\\(.*\\)$")
+	return re
+
+
+# Issue 4253 Round 3 review: one line's code with its comment cut off and every character inside a '...' or "..." string
+# (escapes included) masked to "_", so a `#`, `;`, `\` or bracket inside a string never reads as code. The quotes stay.
+func _mask_code(line: String) -> String:
+	var out := ""
+	var quote := ""
+	var k := 0
+	while k < line.length():
+		var c := line[k]
+		if not quote.is_empty():
+			if c == "\\":
+				out += "__" if k + 1 < line.length() else "_"
+				k += 2
+				continue
+			out += c if c == quote else "_"
+			if c == quote:
+				quote = ""
+		elif c == "#":
+			break
+		else:
+			if c == "\"" or c == "'":
+				quote = c
+			out += c
+		k += 1
+	return out
+
+
+# Bracket depth change of masked code (_mask_code).
+func _bracket_delta(code: String) -> int:
+	var d := 0
+	for ch in code:
+		if ch in "([{":
+			d += 1
+		elif ch in ")]}":
+			d -= 1
+	return d
+
+
+# Issue 4253: true when the function whose header is lines[at] is a forwarding facade: past its header (which may wrap),
+# its body is one statement, one call on a preloaded script constant, which may itself wrap across lines (Round 1
+# review). Lines are joined while a ( [ or { is open or after a trailing `\` (Round 3); any other line begins a new
+# statement. Strings and comments are masked first (_mask_code). Two statements, a `;`, anything after the call's closing
+# paren, or any other body is real code.
+func _is_facade(lines: PackedStringArray, at: int, re_facade: RegEx) -> bool:
+	var depth := 0
+	var i := at
+	while i < lines.size():
+		var head := _mask_code(lines[i]).strip_edges()
+		depth += _bracket_delta(head)
+		i += 1
+		if depth <= 0 and not head.ends_with("\\"):
+			break
+	var statements := PackedStringArray()
+	depth = 0
+	var joined := false   # the line before ended with `\`
+	while i < lines.size():
+		var l := lines[i]
+		if l != "" and not l.begins_with("\t") and not l.begins_with("#"):
+			break
+		var body := _mask_code(l).strip_edges()
+		i += 1
+		if body.is_empty():
+			continue
+		var cont := body.ends_with("\\")
+		if cont:
+			body = body.left(body.length() - 1).strip_edges()
+		if depth == 0 and not joined:
+			statements.append(body)
+		else:
+			statements[statements.size() - 1] += " " + body
+		depth += _bracket_delta(body)
+		joined = cont
+	if depth != 0 or joined or statements.size() != 1:
+		return false
+	var stmt := statements[0].strip_edges()
+	if stmt.contains(";") or re_facade.search(stmt) == null:
+		return false
+	# The call's own ( must close on the statement's last character: `TEARS._a(x) + CAPS._b(y)` is not a facade.
+	var open := stmt.find("(")
+	var d := 0
+	for k in range(open, stmt.length()):
+		var c := stmt[k]
+		if c == "(":
+			d += 1
+		elif c == ")":
+			d -= 1
+			if d == 0:
+				return k == stmt.length() - 1
+	return false
+
+
+# Issue 4253 Round 1 review: _is_facade must see a forwarding call on one line or wrapped, void or returning, and must
+# never take a body with a second statement, a trailing expression or ordinary code for a facade.
+func _test_facade_detector() -> void:
+	var before := failures
+	var re := _facade_regex()
+	var cases := [
+		["static func a(x) -> int:\n\treturn TEARS._a(x)", true, "single-line return facade"],
+		["static func b(x) -> void:\n\tCAPS._b(x)", true, "single-line void facade"],
+		["static func c(x, y) -> int:\n\treturn TEARS._c(x,\n\t\ty)", true, "wrapped return facade"],
+		["static func d(x, y) -> void:\n\tTEARS._d(\n\t\tx, y)", true, "wrapped void facade"],
+		["static func e(x,\n\t\ty) -> void:\n\tCAPS._e(x, [y,\n\t\t\t1])", true, "wrapped header and wrapped array argument"],
+		["static func j(x) -> int:\n\treturn TEARS._j(x)   # forwards\n\n\nstatic func k() -> void:\n\tpass", true, "facade followed by the next function"],
+		["static func f(x) -> void:\n\tvar y := x + 1\n\tTEARS._f(y)", false, "a real statement then a forwarding call"],
+		["static func g(x) -> void:\n\tTEARS._g(x)\n\tCAPS._g(x)", false, "two forwarding calls"],
+		["static func g2(x) -> void:\n\tTEARS._g(x,\n\t\tx)\n\tCAPS._g(x)", false, "a wrapped call then a second statement"],
+		["static func h(x) -> int:\n\tif x > 0:\n\t\treturn x\n\treturn 0", false, "an ordinary body"],
+		["static func i(x) -> int:\n\treturn TEARS._i(x) + 1", false, "a call with an expression after it"],
+		["static func i2(x) -> int:\n\treturn TEARS._i(x) + CAPS._i(x)", false, "two calls in one expression"],
+		["static func m(a, b) -> int:\n\treturn mini(a, b)", false, "a call on a lowercase name"],
+		["static func n(x) -> void:\n\tTEARS._n(x); CAPS._n(x)", false, "two statements on one line"],
+		["static func o(x) -> void:\n\tTEARS._o(x,", false, "an unclosed call"],
+		# Round 3 review: `\` continuations and brackets, `#` and `;` inside strings.
+		["static func p(x) -> int:\n\treturn \\\n\t\tTEARS._a(x)", true, "a return joined to its call by a backslash"],
+		["static func q(x) -> int:\n\treturn TEARS._a(\n\t\t[x, \")\", \"#\", \";\"])", true, "brackets, # and ; inside strings"],
+		["static func r(x) -> int:\n\treturn TEARS._a('it\\'s (', \"a \\\"q\\\" )\")", true, "escaped quotes inside strings"],
+		["static func s(x) -> void:\n\tTEARS._a(\";\"); CAPS._b(x)", false, "a top-level ; after a string holding one"],
+		["static func t(x) -> int:\n\treturn \\\n\t\tTEARS._a(x)\n\tCAPS._b(x)", false, "a backslash-joined call then a second statement"],
+		["static func u(x) -> void:\n\tTEARS._a(x) \\", false, "a dangling backslash"],
+	]
+	for c: Array in cases:
+		var got := _is_facade(String(c[0]).split("\n"), 0, re)
+		_check(got == bool(c[1]), "_is_facade on %s returns %s" % [c[2], str(c[1])])
+	if failures == before:
+		print("WORKER_RACE_3499 facade_detector ok cases=%d" % cases.size())
 
 
 func _extract_func(src: String, prefix: String) -> String:
@@ -441,6 +583,7 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 
 func _run() -> void:
 	var n_threads := _pool_threads()
+	_test_facade_detector()
 	_test_static_worker_audit()
 	_test_cold_faction_look(n_threads)
 	_test_cold_sectionfit_race(FileAccess.get_file_as_string(SECTION_SOURCE), n_threads)
