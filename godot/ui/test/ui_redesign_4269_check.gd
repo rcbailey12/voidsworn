@@ -251,7 +251,7 @@ func _check_briefing(tag: String) -> void:
 			return p.is_visible_in_tree() and not p.get_theme_stylebox("panel") is StyleBoxEmpty and not _on_button(p))
 		check(boxed.is_empty(), "%s: one frame, no box in a box (%s)" % [at, str(boxed.map(func(p): return str(box.get_path_to(p))))])
 		var go := _with_meta(box, "go_text")
-		check(go.size() == 1 and go[0].get_meta("go_text") == "Plot a course" and go[0].is_visible_in_tree(), at + ": one go order, Plot a course")
+		check(go.size() == 1 and go[0].get_meta("go_text", "") == "Plot a course" and go[0].is_visible_in_tree(), at + ": one go order, Plot a course")
 		if lore.size() == 1 and toggle.size() == 1:
 			toggle[0].pressed.emit()
 			await _frames()
@@ -313,7 +313,7 @@ func _check_lineage(tag: String) -> void:
 			want[node["key"]] = str(node["d"]).strip_edges()
 		var page: Control = ui.page_box.get_children().filter(func(n): return not n.is_queued_for_deletion())[0]
 		for l: Label in _with_meta(page, "lineage_effect"):
-			var key: String = l.get_meta("lineage_effect")
+			var key: String = l.get_meta("lineage_effect", "")
 			var full: String = want.get(key, "")
 			want.erase(key)
 			var ok := l.is_visible_in_tree() and full != "" and l.text == full.left(1).to_upper() + full.substr(1) and _whole_label(l) \
@@ -359,8 +359,8 @@ func _check_refits(tag: String) -> void:
 		var orders := _with_meta(offers, "press_act")
 		# Screen order: down the rows, then left to right along one.
 		orders.sort_custom(_reads_before)
-		var fits := orders.filter(func(b): return b.get_meta("press_act") == "fitRewardRefit")
-		var keeps := orders.filter(func(b): return b.get_meta("press_act") == "takeMod")
+		var fits := orders.filter(func(b): return b.get_meta("press_act", "") == "fitRewardRefit")
+		var keeps := orders.filter(func(b): return b.get_meta("press_act", "") == "takeMod")
 		var blocks := _with_meta(offers, "fit_block")
 		var legal := opts.filter(func(m): return C.canFitModule(ship, m))
 		refused += blocks.size()
@@ -368,9 +368,9 @@ func _check_refits(tag: String) -> void:
 			"%s: each refit has Keep, and Fit or the reason it cannot go on (%d, %d, %d)" % [at, keeps.size(), fits.size(), blocks.size()])
 		var keys := orders.map(func(b): return (b.get_node("keycap") as Label).text)
 		check(keys == range(1, orders.size() + 1).map(func(n): return str(n)), "%s: the number keys run 1 to N down the rows (%s)" % [at, str(keys)])
-		check(orders.map(func(b): return [b.get_meta("press_act"), str(b.get_meta("press_arg"))])
+		check(orders.map(func(b): return [b.get_meta("press_act", ""), str(b.get_meta("press_arg", ""))])
 			== ui._modal_acts.slice(0, orders.size()).map(func(a): return [a[0], str(a[1])]), at + ": each key does what the order beside it says")
-		check(fits.all(func(b): return str(b.get_meta("press_arg")).ends_with(":" + str(ship["uid"]))), at + ": every Fit is for the picked ship")
+		check(fits.all(func(b): return str(b.get_meta("press_arg", "")).ends_with(":" + str(ship["uid"]))), at + ": every Fit is for the picked ship")
 		check(_in_one_column(fits + blocks) and _in_one_column(keeps), at + ": Fit and Keep stand in two columns")
 		check(blocks.all(func(l): return l.is_visible_in_tree() and l.text != ""), at + ": a refit that cannot go on says why")
 		var effects := offers.find_children("RefitEffect", "RichTextLabel", true, false).map(func(l): return l.get_parsed_text())
@@ -422,7 +422,7 @@ func _check_broker(tag: String) -> void:
 	if catalog != null:
 		var listed := _with_meta(catalog, "catalog")
 		check(catalog.get_global_rect().position.y >= rows[-1].end.y - 1.0, at + ": it stands under the hulls in stock")
-		check(listed.size() + hulls.size() == FactionCatalog.entries(C, hulls).size() and listed.all(func(r): return not r.get_meta("catalog")["id"] in hulls),
+		check(listed.size() + hulls.size() == FactionCatalog.entries(C, hulls).size() and listed.all(func(r): return not r.get_meta("catalog", {})["id"] in hulls),
 			"%s: the shelf and the catalog name each hull once (%d and %d)" % [at, hulls.size(), listed.size()])
 		check(catalog.find_children("*", "BaseButton", true, false).is_empty() and listed.all(func(r): return r.focus_mode == Control.FOCUS_NONE),
 			at + ": it offers nothing to press")
@@ -445,7 +445,7 @@ func _check_catalog() -> void:
 			var built := FactionCatalog.build(C, [], 1.0)
 			check(_state() == before, tag + ": reading it draws nothing from the random stream and saves nothing")
 			var ids: Array = all.map(func(e): return e["id"])
-			check(_with_meta(built, "catalog").map(func(r): return r.get_meta("catalog")["id"]) == ids and ids.all(func(id): return ids.count(id) == 1),
+			check(_with_meta(built, "catalog").map(func(r): return r.get_meta("catalog", {})["id"]) == ids and ids.all(func(id): return ids.count(id) == 1),
 				"%s: one row for each hull (%d)" % [tag, ids.size()])
 			built.free()
 			check(not ids.has(UNRELEASED) and ids.all(func(id): return HullAvailability.is_released(C.HULLS[id])), tag + ": no unreleased hull, in a row or in the count")

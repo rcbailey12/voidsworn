@@ -241,9 +241,11 @@ func _screens() -> void:
 		await shot("03_shipyard_list")
 		await click(ui.page_box, "Offer details")
 	inspect(ui.page_box, tag)
+	await click(ui.page_box, "HULL BROKER")   # issue 4269: a row takes its width from the open drawer, so read it there
+	inspect(ui.page_box, tag)
 	if root.size == Vector2i(1920, 1080):
 		for n in ui.page_box.find_children("*", "Label", true, false):
-			if n.text != "Daybreak-class dreadnought" or n.get_meta("text_role", "") != "stock name": continue
+			if not n.is_visible_in_tree() or n.text != "Daybreak-class dreadnought" or n.get_meta("text_role", "") != "stock name": continue
 			var live: String = n.text
 			var face: Font = n.get_theme_font("font")
 			var size: int = n.get_theme_font_size("font_size")
@@ -252,6 +254,7 @@ func _screens() -> void:
 			injected = Kit.text_issue(n.text, n.get_meta("text_screen"), n.get_meta("text_role"), face, size, n.size.x)
 			n.text = live
 			break
+	await click(ui.page_box, "DRY DOCK")
 	await shot("04_shipyard_summary")
 	await click(ui.page_box, "Shipyard details")
 	check(words(ui.page_box).contains("rounded up"), tag + " shop detail keeps rate")

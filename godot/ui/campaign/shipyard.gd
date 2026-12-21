@@ -2268,7 +2268,7 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	_cp_view = _gauge_group(line, "CP", used, cap,
 		"Command points: your fleet uses %s of %s. A new hull takes its own; each cell is %s." % [C.numstr(used), C.numstr(cap),
 		"one point" if cap <= CP_CELLS_MAX else C.numstr(snappedf(cap / CP_CELLS_MAX, 0.01)) + " points"])
-	_cp_view.get_meta("readout")["now"].hide()
+	_cp_view.get_meta("readout", {})["now"].hide()
 	var slots := int(C.z0(t.get("slots")))
 	_slot_view = null
 	if slots > 0:

@@ -10,7 +10,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 
 const LABEL_W := 132.0   # design px: the label column every row shares, so the bodies line up
 const GO_INK := Color("#100c08")   # the kit's ink on filled ember
-static var _drawback: RegEx = null   # a signed loss ("-20% damage"); a shorter reload ("reload time -1 turn") is a gain
+const DRAWBACK := "(?<![0-9A-Za-z])[-\\x{2212}][0-9]+%?(?! ?turn)( [a-z]+)?"   # a signed loss ("-20% damage"); a shorter reload ("reload time -1 turn") is a gain
 
 
 # The dialog's one frame.
@@ -103,11 +103,9 @@ static func words(parent: Control, text: String, screen: String, role: String, k
 
 # What a refit or skill does, always whole: it wraps and is never cut, and a drawback inside it takes the warning tint.
 static func effect(text: String, k: float, col: Color, size := 18.0) -> RichTextLabel:
-	if _drawback == null:
-		_drawback = RegEx.create_from_string("(?<![0-9A-Za-z])[-\\x{2212}][0-9]+%?(?! ?turn)( [a-z]+)?")
 	var marked := ""
 	var at := 0
-	for m in _drawback.search_all(text):
+	for m in RegEx.create_from_string(DRAWBACK).search_all(text):
 		marked += text.substr(at, m.get_start() - at).replace("[", "[lb]")
 		marked += "[color=#%s]%s[/color]" % [T3.colour(&"danger").to_html(false), m.get_string()]
 		at = m.get_end()

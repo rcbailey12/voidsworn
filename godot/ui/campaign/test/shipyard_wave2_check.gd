@@ -93,7 +93,7 @@ func _check_rest() -> void:
 	check(_meter_keys(yard) == ["hull", "shield_pool"], "the hull and shield pool meters keep their keys")
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
 	var cp_words := "%s / %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
-	check(is_equal_approx(float(yard._cp_view.get_meta("used")), C.fleetCP()) and is_equal_approx(float(yard._cp_view.get_meta("cap")), C.commandCap()),
+	check(is_equal_approx(float(yard._cp_view.get_meta("used", -1.0)), C.fleetCP()) and is_equal_approx(float(yard._cp_view.get_meta("cap", -1.0)), C.commandCap()),
 		"the CP cells read the fleet's points against the limit")
 	var purse: Control = yard.find_child("PursePlate", true, false)
 	for fact in [cp_words, C.numstr(C.RUN["credits"])]:   # issue 4269: one fact, one place
@@ -382,8 +382,8 @@ func _check_warnings() -> void:
 	var over := C.fleetCP() + float(C.HULLS["warden"]["cp"]) - C.commandCap()
 	check(yard._strip_warn.visible and yard._strip_warn.text == "Over the CP limit by " + C.numstr(over)
 		and yard._strip_warn.has_meta("yard_warn") and not yard._funds_row.visible, "one crisp line with the warn shape when the hull would pass the CP limit")
-	check(not yard._cp_view.get_meta("readout")["mark"].visible and yard._tiles["COMMAND"]["value"].text == "%s / %s" % [C.numstr(C.fleetCP()
-		+ float(C.HULLS["warden"]["cp"])), C.numstr(C.commandCap())] and not yard._cp_view.get_meta("readout")["mark"].get_meta("delta_better"),
+	check(not yard._cp_view.get_meta("readout", {})["mark"].visible and yard._tiles["COMMAND"]["value"].text == "%s / %s" % [C.numstr(C.fleetCP()
+		+ float(C.HULLS["warden"]["cp"])), C.numstr(C.commandCap())] and not yard._cp_view.get_meta("readout", {})["mark"].get_meta("delta_better", true),
 		"past the limit the COMMAND chip says the total and the change, once")
 	_unhover(buy)
 	C.RUN["cpCap"] = cap_was

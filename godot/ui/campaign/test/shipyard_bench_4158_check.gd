@@ -345,7 +345,7 @@ func _check_hull_offers() -> void:
 		var was := PreviewOp.compare_stats(C, ship)
 		for i in yard._hull_cards.size():
 			var card: ShipOfferCard = yard._hull_cards[i]
-			if str(orders[i].get_meta("press_act")) != "buyHull":
+			if str(orders[i].get_meta("press_act", "")) != "buyHull":
 				continue
 			card.mouse_entered.emit()
 			check(card.inspected and yard._hull_cards.filter(func(c): return c.inspected).size() == 1, card.title.text + ": pointing at the row lights it alone")
@@ -358,10 +358,10 @@ func _check_hull_offers() -> void:
 				check((track["now"].text == new_text or pair[0] == "hull" and not moved) and moved == not is_equal_approx(float(now[pair[0]]), float(was[pair[0]]))
 					and (not moved or track["mark"].text == text), "%s %s reads against %s on the bench (%s %s)" % [card.title.text, pair[0], ship["name"], track["now"].text, track["mark"].text])
 			card.mouse_exited.emit()
-			check(not card.inspected and yard._tracks.values().all(func(t): return t["col"].get_meta("track_state") == "rest"), card.title.text + ": leaving the row puts the bench back")
+			check(not card.inspected and yard._tracks.values().all(func(t): return t["col"].get_meta("track_state", "") == "rest"), card.title.text + ": leaving the row puts the bench back")
 	yard.toggle_compare()
 	yard._hull_cards[0].mouse_entered.emit()
-	check(yard._tracks.values().all(func(t): return t["col"].get_meta("track_state") == "alone" and not t["mark"].visible), "with C Compare off the figures stand alone")
+	check(yard._tracks.values().all(func(t): return t["col"].get_meta("track_state", "") == "alone" and not t["mark"].visible), "with C Compare off the figures stand alone")
 	yard._hull_cards[0].mouse_exited.emit()
 	yard.toggle_compare()
 	# A click anywhere on a row picks its offer: the bench keeps it when the pointer moves off, and another order's hover

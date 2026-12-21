@@ -18,7 +18,7 @@ const ART := Vector2(168, 92)
 const ART_TIGHT := Vector2(128, 92)
 const TIGHT_UNDER := 420.0       # a narrow drawer gives the figures the room
 const HULL_ART := Vector2(86, 80)
-const ORDER_W := 110.0           # the hull row's order column; a narrow drawer puts the order under the words
+const ORDER_W := 130.0           # the hull row's order column ("command points." on one line); a narrow drawer puts the order under the words
 const ROW_PAD := Vector2(4, 8)
 
 var C
@@ -152,7 +152,7 @@ func _fit_name() -> void:
 func _draw() -> void:
 	if inspected:
 		var all := Rect2(Vector2.ZERO, size)
-		draw_rect(all, Color(T3.colour(&"edge_lit"), 0.10))
+		draw_style_box(GS.flat(Color(T3.colour(&"edge_lit"), 0.10)), all)
 		T3.draw_brackets(self, all, T3.colour(&"edge_lit"), k, 10.0)
 
 
