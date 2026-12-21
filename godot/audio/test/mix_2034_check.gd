@@ -44,6 +44,8 @@ func _mixer_owners(ui_first: bool) -> void:
 	battle.set_volume(0.6)
 	var base := _db("sfx")
 	var effects := _db("battle_sfx")
+	var death_base := _db("death")
+	var ui_base := _db("ui")
 	battle.death_beat(true)
 	ui.set_volume(0.3)
 	await _settle()
@@ -57,9 +59,10 @@ func _mixer_owners(ui_first: bool) -> void:
 	await _settle()
 	for i in 4:
 		await process_frame
-		_ok(is_equal_approx(_db("battle_sfx"), effects - 9.0) and is_equal_approx(_db("music_duck"), -26.0)
-			and is_equal_approx(_db("sfx"), base - 26.0) and _db("ambient") < linear_to_db(Sfx.BUSES.ambient) - 10.0,
-			"core, quiet and terrain dips survive both controllers, UI first = %s" % ui_first)
+		_ok(is_equal_approx(_db("battle_sfx"), effects - 26.0) and is_equal_approx(_db("death"), death_base - 26.0)
+			and is_equal_approx(_db("music_duck"), -26.0) and is_equal_approx(_db("sfx"), base)
+			and is_equal_approx(_db("ui"), ui_base) and _db("ambient") < linear_to_db(Sfx.BUSES.ambient) - 10.0,
+			"core, quiet and terrain dips survive both controllers without muting ui, UI first = %s" % ui_first)
 	battle.stop_all(true)
 	battle.process_mode = Node.PROCESS_MODE_DISABLED
 	ui.set_volume(0.3)
