@@ -118,8 +118,20 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 static var _finish_cache := {}   # not GPU: weak references to shared materials
 
 
+static func _disable_craft_shadows(root: Node) -> void:
+	if root == null:
+		return
+	if root is MeshInstance3D:
+		(root as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 static func finish(root: Node, fac: String) -> void:
-	if root == null or not ResourceLoader.exists("res://render/look.gd"):
+	if root == null:
+		return
+	_disable_craft_shadows(root)
+	if not ResourceLoader.exists("res://render/look.gd"):
 		return
 	var LOOK = load("res://render/look.gd")
 	for n in root.find_children("*", "MeshInstance3D", true, false):

@@ -14,8 +14,12 @@ var low := false
 
 
 func _process(_dt: float) -> void:
-	if visible and is_instance_valid(key):
-		directional_shadow_max_distance = key.directional_shadow_max_distance
-		var cam := get_viewport().get_camera_3d() as CamRig if is_inside_tree() else null
-		if cam != null:
-			LOOK.apply_shadow_zoom(self, cam.r, low)
+	if not visible or not LOOK.ship_look_v2_enabled() or not is_instance_valid(key):
+		return
+	var reach := key.directional_shadow_max_distance
+	if not is_equal_approx(directional_shadow_max_distance, reach):
+		directional_shadow_max_distance = reach
+	var cam := get_viewport().get_camera_3d() as CamRig if is_inside_tree() else null
+	if cam != null:
+		var radius: float = cam.eased_radius() if cam.has_method("eased_radius") else cam.r
+		LOOK.apply_shadow_zoom(self, radius, low)

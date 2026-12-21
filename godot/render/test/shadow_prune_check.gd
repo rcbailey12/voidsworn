@@ -444,8 +444,8 @@ func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 	ResourceSaver.save(res_b, fix_b)
 	res_a = null
 	res_b = null
-	var req_a_ok := ResourceLoader.load_threaded_request(fix_a, "", true, ResourceLoader.CACHE_MODE_IGNORE) == OK
-	var req_b_ok := ResourceLoader.load_threaded_request(fix_b, "", true, ResourceLoader.CACHE_MODE_IGNORE) == OK
+	var req_a_ok := ResourceLoader.load_threaded_request(fix_a, "", false, ResourceLoader.CACHE_MODE_IGNORE) == OK
+	var req_b_ok := ResourceLoader.load_threaded_request(fix_b, "", false, ResourceLoader.CACHE_MODE_IGNORE) == OK
 	if req_a_ok:
 		main._showcase_prefetches.append(fix_a)
 	if req_b_ok:

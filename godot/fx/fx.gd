@@ -297,7 +297,15 @@ var _lev: Array = []        # [pos, t0, life, peak, col, shape, reach, started]
 var _lsrc: Array = []       # persistent: {node, off, col, base, flick, seed}
 var _tpool: Array = []      # issue 4194: the transit OmniLight3D nodes, made once in setup
 var _transit: Array = []    # issue 4194: live rows, each a round's path, a torpedo's record or a beam's pose
-var _lit: Array = []        # issue 4194: one row a drawn light, refilled in place on the first top_combat_lights call of a step
+var _lit: Array = []        # issue 4194: one row a drawn light, refilled lazily on top_combat_lights
+var _lit_pos := PackedVector3Array()
+var _lit_col := PackedColorArray()
+var _lit_energy := PackedFloat32Array()
+var _lit_range := PackedFloat32Array()
+var _lit_range_sq := PackedFloat32Array()
+var _lit_atten := PackedFloat32Array()
+var _lit_peak := PackedFloat32Array()
+var _lit_idx := PackedInt32Array()
 var _lit_n := 0             # how many of them are live now
 var _lit_scores := PackedFloat32Array()   # its scratch, kept between calls
 var _lit_step := -1
@@ -1317,7 +1325,7 @@ func step(delta: float) -> void:
 	WEAP.update(self, dt)
 	DEATH.update(self, dt)
 	t0 = pend("weap_death", t0)
-	_flush_held_syncs()
+	_flush_held_dmg()
 	_update_lights()
 	_update_smoke()   # issue 4205: lit smoke reads the lights just drawn
 	for k in pools:
@@ -1686,21 +1694,21 @@ func hold_speculative_cut() -> bool:
 
 
 func breach_busy() -> bool:
+	if not _dmg_held.is_empty():
+		return true
 	for s: SHIP in ships.values():
 		if s.damage_pending() and not s.gone:
 			return true
 	return false
 
 
-# Issue 4205 (Neon deep perf audit target 6): at most BREACH_REBUILD_CAP hulls rebuild their wounds on the workers at once,
-# so live combat keeps worker headroom. A ship already rebuilding folds new damage into its next pass (fx_ship _dmg_dirty)
-# and never counts twice. A section update (sync_ship) that could start a fourth rebuild waits, newest values kept, and the
-# held updates go oldest first, one only while fewer than BREACH_REBUILD_CAP hulls rebuild, however long they waited
-# (Astra, PR 4208 round 1: a timeout let four go at once, seven rebuilds). Paced battles only, like the rest of the pacing
-# (VS_FX_PACE=0 turns it off).
+# Issue 4205 / 4209 (Neon deep perf audit target 6): at most BREACH_REBUILD_CAP hulls rebuild their wounds on the workers
+# at once, so live combat keeps worker headroom. Gating lives inside fx_ship._dmg_request so add_mark, hunter scars,
+# repairs, deferred stages, and sync_ship all honor the cap while normal sync_ship updates (shields/plates/wear) never stall.
+# Dead ships are exempt. Held ships wait in FIFO insertion order and drain oldest first as lanes free.
 const BREACH_REBUILD_CAP := 3
-var _sync_held := {}          # ship id -> [its newest view, effect time it was first held]
-var breach_holds := 0         # checks: section updates held for a free rebuild lane
+var _dmg_held := {}           # ship id -> SHIP waiting for a free rebuild lane (FIFO deduplicated)
+var breach_holds := 0         # checks: rebuild requests held for a free rebuild lane
 var spec_piece_holds := 0     # checks: steps speculative wreck pieces waited for a breach
 
 
@@ -1714,24 +1722,35 @@ func breach_rebuilds() -> int:
 
 # True when `s` may start a hull rebuild now.
 func breach_room(s: SHIP = null) -> bool:
-	if not paced() or (s != null and s.damage_pending()):
+	if not paced() or (s != null and (s.dead or s.damage_pending())):
 		return true
 	return breach_rebuilds() < BREACH_REBUILD_CAP
 
 
-func _flush_held_syncs() -> void:
-	if _sync_held.is_empty():
+# Called by fx_ship._dmg_request right before worker submission. Returns true if the ship was queued to wait.
+func hold_damage_rebuild(s: SHIP) -> bool:
+	if s == null or s.dead or s.gone or not paced():
+		return false
+	if breach_room(s) and _dmg_held.is_empty():
+		return false
+	if not _dmg_held.has(s.id):
+		_dmg_held[s.id] = s
+		breach_holds += 1
+	return true
+
+
+func _flush_held_dmg() -> void:
+	if _dmg_held.is_empty():
 		return
-	# Oldest first (a Dictionary keeps insertion order). A ship already rebuilding takes its update at once: it folds into
-	# its own pass. Any other goes only while the count, taken again after each one, is under the cap.
-	for id in _sync_held.keys():
-		var held: Array = _sync_held[id]
+	# Oldest first (a Dictionary keeps insertion order). A dead ship or one already rebuilding goes at once;
+	# any other goes only while the live rebuild count, taken again after each one, is under the cap.
+	for id in _dmg_held.keys():
 		var s: SHIP = ships.get(id)
 		if s == null or s.gone:
-			_sync_held.erase(id)
-		elif breach_room(s):
-			_sync_held.erase(id)
-			s.sync(self, held[0])
+			_dmg_held.erase(id)
+		elif s.dead or breach_room(s):
+			_dmg_held.erase(id)
+			s._dmg_request(self, true)
 
 
 static func spec_cut_limit() -> int:
@@ -1766,7 +1785,7 @@ func _clear_paced() -> void:
 	_mesh_waits = 0
 	_spec_cuts.clear()
 	_volleys_until = -INF
-	_sync_held.clear()
+	_dmg_held.clear()
 
 
 # ---------------------------------------------------------------- emit helpers (t = absolute effect-clock time)
@@ -2768,42 +2787,79 @@ func transit_lights() -> int:
 # attenuation}, as drawn now; equal lights keep their pool order. Pass the same `out` every time and a call makes no new
 # Array: it is refilled, cut to the lights found, and returned. The rows are shared by every call and refilled in place on
 # later steps, so read them at once; never write or keep them.
-func top_combat_lights(at: Vector3, max_count := 4, out: Array = []) -> Array:
-	if closed or max_count <= 0:
-		out.clear()
-		return out
-	if _lit_step != step_count:
-		_lit_step = step_count
-		_lit_n = 0
-		_gather_lit(_lpool)
-		_gather_lit(_tpool)
+func _ensure_lit() -> void:
+	if _lit_step == step_count:
+		return
+	_lit_step = step_count
+	_lit_n = 0
+	var cap := _lpool.size() + _tpool.size()
+	if _lit_pos.size() < cap:
+		_lit_pos.resize(cap)
+		_lit_col.resize(cap)
+		_lit_energy.resize(cap)
+		_lit_range.resize(cap)
+		_lit_range_sq.resize(cap)
+		_lit_atten.resize(cap)
+		_lit_peak.resize(cap)
+	_gather_lit(_lpool)
+	_gather_lit(_tpool)
+
+
+# Issue 4209: packed-array top-N combat light selector with squared-distance early-out before sqrt/pow.
+func _pick_combat_lights(at: Vector3, max_count: int) -> int:
+	_ensure_lit()
 	var room := mini(max_count, _lit_n)
-	if out.size() < room:
-		out.resize(room)
+	if room <= 0:
+		return 0
 	if _lit_scores.size() < room:
 		_lit_scores.resize(room)
+	if _lit_idx.size() < room:
+		_lit_idx.resize(room)
 	var n := 0
 	for i in _lit_n:
-		var row: Dictionary = _lit[i]
-		var d := at.distance_to(row["position"])
-		var reach: float = row["range"]
-		if d >= reach:
+		var d2 := at.distance_squared_to(_lit_pos[i])
+		if d2 >= _lit_range_sq[i]:
 			continue
-		var edge := 1.0 - pow(d / reach, 4.0)   # Godot's own omni falloff, level inside one unit
-		var c: Color = row["color"]
-		var score: float = float(row["energy"]) * maxf(c.r, maxf(c.g, c.b)) * edge * edge * pow(maxf(d, 1.0), -float(row["attenuation"]))
+		var peak := _lit_peak[i]
+		if peak <= 0.0:
+			continue
+		var reach := _lit_range[i]
+		var d := sqrt(d2)
+		var ratio := d / reach
+		var r2 := ratio * ratio
+		var edge := 1.0 - r2 * r2   # Godot's own omni falloff, level inside one unit
+		var score := peak * edge * edge * pow(maxf(d, 1.0), -_lit_atten[i])
 		if score <= 0.0 or (n == room and score <= _lit_scores[n - 1]):
 			continue
 		var k := n if n < room else n - 1   # a full list drops its weakest
 		n = mini(n + 1, room)
 		while k > 0 and score > _lit_scores[k - 1]:
 			_lit_scores[k] = _lit_scores[k - 1]
-			out[k] = out[k - 1]
+			_lit_idx[k] = _lit_idx[k - 1]
 			k -= 1
 		_lit_scores[k] = score
-		out[k] = row
+		_lit_idx[k] = i
+	return n
+
+
+func top_combat_lights(at: Vector3, max_count := 4, out: Array = []) -> Array:
+	if closed or max_count <= 0:
+		out.clear()
+		return out
+	var n := _pick_combat_lights(at, max_count)
 	if out.size() != n:
 		out.resize(n)
+	while _lit.size() < _lit_n:
+		_lit.append({})
+	for k in n:
+		var idx := _lit_idx[k]
+		var row: Dictionary = _lit[idx]
+		row["position"] = _lit_pos[idx]
+		row["color"] = _lit_col[idx]
+		row["energy"] = _lit_energy[idx]
+		row["range"] = _lit_range[idx]
+		row["attenuation"] = _lit_atten[idx]
+		out[k] = row
 	return out
 
 
@@ -2811,14 +2867,16 @@ func _gather_lit(pool: Array) -> void:
 	for l: OmniLight3D in pool:
 		if not l.visible or l.light_energy <= 0.0:
 			continue
-		if _lit_n == _lit.size():
-			_lit.append({})
-		var row: Dictionary = _lit[_lit_n]
-		row["position"] = l.position
-		row["color"] = l.light_color
-		row["energy"] = l.light_energy
-		row["range"] = l.omni_range
-		row["attenuation"] = l.omni_attenuation
+		var c := l.light_color
+		var e := l.light_energy
+		var r := l.omni_range
+		_lit_pos[_lit_n] = l.position
+		_lit_col[_lit_n] = c
+		_lit_energy[_lit_n] = e
+		_lit_range[_lit_n] = r
+		_lit_range_sq[_lit_n] = r * r
+		_lit_atten[_lit_n] = l.omni_attenuation
+		_lit_peak[_lit_n] = e * maxf(c.r, maxf(c.g, c.b))
 		_lit_n += 1
 
 
@@ -2846,6 +2904,11 @@ var _smoke_gens := PackedInt32Array()      # its picture use (pic_gen), -1 for a
 var _smoke_revs := PackedInt32Array()      # the sun it last took
 var _smoke_held := PackedByteArray()       # 1 while it holds live lights
 var _smoke_iids := PackedInt64Array()      # its instance id
+var _smoke_vel := PackedVector3Array()     # issue 4209: cached velocity (no per-frame get_shader_parameter)
+var _smoke_born := PackedFloat32Array()    # issue 4209: cached born time
+var _smoke_cached := PackedByteArray()     # 0 until velocity/born/plasma read on first step
+var _smoke_last_lpos := PackedVector4Array()   # last uploaded smoke_lpos (SMOKE_LIGHTS per card)
+var _smoke_last_lcol := PackedVector4Array()   # last uploaded smoke_lcol (SMOKE_LIGHTS per card)
 var _smoke_ids := {}                       # instance id -> true for every card listed
 var _smoke_light_buf: Array = []           # top_combat_lights' kept answer
 var _smoke_lpos := PackedVector4Array()
@@ -2879,13 +2942,61 @@ func is_lit_smoke(m: Material) -> bool:
 	return bool(_smoke_shaders[sh])
 
 
+# Issue 4209: pure-emissive non-routed cards (plasma >= 0.999) multiply smoke by 0, so skip dynamic smoke lighting.
+static func _smoke_is_emissive_only(m: ShaderMaterial) -> bool:
+	if m.has_meta("route"):
+		return false
+	var pl: Variant = m.get_shader_parameter(&"plasma")
+	return (pl is float or pl is int) and float(pl) >= 0.999
+
+
+func _smoke_remove_at(at: int) -> void:
+	var last := _smoke_nodes.size() - 1
+	if at < 0 or at > last:
+		return
+	_smoke_ids.erase(_smoke_iids[at])
+	if at != last:
+		_smoke_nodes[at] = _smoke_nodes[last]
+		_smoke_mats[at] = _smoke_mats[last]
+		_smoke_gens[at] = _smoke_gens[last]
+		_smoke_revs[at] = _smoke_revs[last]
+		_smoke_held[at] = _smoke_held[last]
+		_smoke_iids[at] = _smoke_iids[last]
+		_smoke_vel[at] = _smoke_vel[last]
+		_smoke_born[at] = _smoke_born[last]
+		_smoke_cached[at] = _smoke_cached[last]
+		var dst_base := at * SMOKE_LIGHTS
+		var src_base := last * SMOKE_LIGHTS
+		for k in SMOKE_LIGHTS:
+			_smoke_last_lpos[dst_base + k] = _smoke_last_lpos[src_base + k]
+			_smoke_last_lcol[dst_base + k] = _smoke_last_lcol[src_base + k]
+	_smoke_nodes.resize(last)
+	_smoke_mats.resize(last)
+	_smoke_gens.resize(last)
+	_smoke_revs.resize(last)
+	_smoke_held.resize(last)
+	_smoke_iids.resize(last)
+	_smoke_vel.resize(last)
+	_smoke_born.resize(last)
+	_smoke_cached.resize(last)
+	_smoke_last_lpos.resize(last * SMOKE_LIGHTS)
+	_smoke_last_lcol.resize(last * SMOKE_LIGHTS)
+
+
 # A card made outside picture() (an anchored card, a core body) joins here. Safe to call twice and on any card.
 func lit_smoke(mi: GeometryInstance3D) -> void:
 	if not is_instance_valid(mi) or not is_lit_smoke(mi.material_override):
 		return
 	var m := mi.material_override as ShaderMaterial
-	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else -1
 	var iid := mi.get_instance_id()
+	if _smoke_is_emissive_only(m):
+		_smoke_sun(m)
+		m.set_shader_parameter(&"smoke_dyn_gain", 0.0)
+		_smoke_clear(m)
+		if _smoke_ids.has(iid):
+			_smoke_remove_at(_smoke_iids.find(iid))
+		return
+	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else -1
 	_smoke_sun(m)
 	_smoke_clear(m)
 	if _smoke_ids.has(iid):   # taken again before its last use was dropped: the same row, the new use
@@ -2894,6 +3005,13 @@ func lit_smoke(mi: GeometryInstance3D) -> void:
 		_smoke_gens[at] = gen
 		_smoke_revs[at] = _smoke_rev
 		_smoke_held[at] = 0
+		_smoke_vel[at] = Vector3.ZERO
+		_smoke_born[at] = 0.0
+		_smoke_cached[at] = 0
+		var base := at * SMOKE_LIGHTS
+		for k in SMOKE_LIGHTS:
+			_smoke_last_lpos[base + k] = Vector4.ZERO
+			_smoke_last_lcol[base + k] = Vector4.ZERO
 		return
 	_smoke_ids[iid] = true
 	_smoke_iids.append(iid)
@@ -2902,6 +3020,12 @@ func lit_smoke(mi: GeometryInstance3D) -> void:
 	_smoke_gens.append(gen)
 	_smoke_revs.append(_smoke_rev)
 	_smoke_held.append(0)
+	_smoke_vel.append(Vector3.ZERO)
+	_smoke_born.append(0.0)
+	_smoke_cached.append(0)
+	for k in SMOKE_LIGHTS:
+		_smoke_last_lpos.append(Vector4.ZERO)
+		_smoke_last_lcol.append(Vector4.ZERO)
 
 
 func lit_smoke_count() -> int:
@@ -2927,12 +3051,15 @@ func _smoke_clear(m: ShaderMaterial) -> void:
 
 
 # The batched background flipbooks share one material a kind: they take the sun, never per-card lights.
+# Issue 4209: force smoke_dyn_gain = 0.0 so batched flipbooks skip the dynamic light loop on GPU.
 func _smoke_batches() -> void:
 	_smoke_batch_n = flip_batches.size()
 	for k in flip_batches:
 		var b = flip_batches[k]
 		if b != null and b.ok and is_instance_valid(b.node) and is_lit_smoke(b.node.material_override):
-			_smoke_sun(b.node.material_override as ShaderMaterial)
+			var bm := b.node.material_override as ShaderMaterial
+			_smoke_sun(bm)
+			bm.set_shader_parameter(&"smoke_dyn_gain", 0.0)
 
 
 func _smoke_live(i: int) -> bool:
@@ -2947,18 +3074,6 @@ func _smoke_live(i: int) -> bool:
 	if not mi.has_meta("pic_gen") or int(mi.get_meta("pic_gen")) != gen:
 		return false
 	return not mi.has_meta("pic_live") or bool(mi.get_meta("pic_live"))
-
-
-# Where the card is drawn now: every smoke shader moves its centre by velocity * (scene_t - born) (Astra, PR 4208 round 1:
-# a drifting card was lit from where it was born). Unset parameters read as the shaders' defaults (no drift).
-func _smoke_centre(mi: Node3D, m: ShaderMaterial) -> Vector3:
-	var at := mi.global_position
-	var vel: Variant = m.get_shader_parameter(&"velocity")
-	if vel is Vector3 and not (vel as Vector3).is_zero_approx():
-		var born: Variant = m.get_shader_parameter(&"born")
-		var t0 := float(born) if born is float or born is int else 0.0
-		at += (vel as Vector3) * maxf(now - t0, 0.0)
-	return at
 
 
 # Once a step, after the lights: drop cards that ended, give the rest a changed sun, and their nearest lights.
@@ -2985,36 +3100,72 @@ func _update_smoke() -> void:
 		var mi: Node3D = _smoke_nodes[i]
 		var m: ShaderMaterial = _smoke_mats[i]
 		var held := _smoke_held[i]
+		if _smoke_cached[i] == 0:
+			if _smoke_is_emissive_only(m):
+				m.set_shader_parameter(&"smoke_dyn_gain", 0.0)
+				if held != 0:
+					_smoke_clear(m)
+				_smoke_ids.erase(_smoke_iids[i])
+				continue
+			var vel_v: Variant = m.get_shader_parameter(&"velocity")
+			_smoke_vel[i] = vel_v if vel_v is Vector3 else Vector3.ZERO
+			var born_v: Variant = m.get_shader_parameter(&"born")
+			_smoke_born[i] = float(born_v) if (born_v is float or born_v is int) else 0.0
+			_smoke_cached[i] = 1
 		if _smoke_revs[i] != _smoke_rev:
 			_smoke_sun(m)
 			_smoke_revs[i] = _smoke_rev
+		var src_base := i * SMOKE_LIGHTS
 		if dyn:
-			var lights := top_combat_lights(_smoke_centre(mi, m), SMOKE_LIGHTS, _smoke_light_buf)
-			if not lights.is_empty() or held != 0:
+			var at := mi.global_position
+			var vel := _smoke_vel[i]
+			if not vel.is_zero_approx():
+				at += vel * maxf(now - _smoke_born[i], 0.0)
+			var picked := _pick_combat_lights(at, SMOKE_LIGHTS)
+			if picked > 0 or held != 0:
+				var changed := false
 				for k in SMOKE_LIGHTS:
-					if k < lights.size():
-						var row: Dictionary = lights[k]
-						var p: Vector3 = row["position"]
-						var c: Color = row["color"]
-						var e: float = row["energy"]
-						_smoke_lpos[k] = Vector4(p.x, p.y, p.z, float(row["range"]))
-						_smoke_lcol[k] = Vector4(c.r * e, c.g * e, c.b * e, 1.0)
-					else:
-						_smoke_lpos[k] = Vector4.ZERO
-						_smoke_lcol[k] = Vector4.ZERO
-				m.set_shader_parameter(&"smoke_lpos", _smoke_lpos)
-				m.set_shader_parameter(&"smoke_lcol", _smoke_lcol)
-				smoke_uploads += 1
-				held = 1 if not lights.is_empty() else 0
+					var lp := Vector4.ZERO
+					var lc := Vector4.ZERO
+					if k < picked:
+						var idx := _lit_idx[k]
+						var p := _lit_pos[idx]
+						var c := _lit_col[idx]
+						var e := _lit_energy[idx]
+						lp = Vector4(p.x, p.y, p.z, _lit_range[idx])
+						lc = Vector4(c.r * e, c.g * e, c.b * e, 1.0)
+					_smoke_lpos[k] = lp
+					_smoke_lcol[k] = lc
+					if lp != _smoke_last_lpos[src_base + k] or lc != _smoke_last_lcol[src_base + k]:
+						changed = true
+				if changed:
+					for k in SMOKE_LIGHTS:
+						_smoke_last_lpos[src_base + k] = _smoke_lpos[k]
+						_smoke_last_lcol[src_base + k] = _smoke_lcol[k]
+					m.set_shader_parameter(&"smoke_lpos", _smoke_lpos)
+					m.set_shader_parameter(&"smoke_lcol", _smoke_lcol)
+					smoke_uploads += 1
+				held = 1 if picked > 0 else 0
 		elif held != 0:
 			_smoke_clear(m)
+			for k in SMOKE_LIGHTS:
+				_smoke_last_lpos[src_base + k] = Vector4.ZERO
+				_smoke_last_lcol[src_base + k] = Vector4.ZERO
 			held = 0
-		_smoke_nodes[w] = mi
-		_smoke_mats[w] = m
-		_smoke_gens[w] = _smoke_gens[i]
-		_smoke_revs[w] = _smoke_revs[i]
+		if w != i:
+			_smoke_nodes[w] = mi
+			_smoke_mats[w] = m
+			_smoke_gens[w] = _smoke_gens[i]
+			_smoke_revs[w] = _smoke_revs[i]
+			_smoke_iids[w] = _smoke_iids[i]
+			_smoke_vel[w] = _smoke_vel[i]
+			_smoke_born[w] = _smoke_born[i]
+			_smoke_cached[w] = _smoke_cached[i]
+			var dst_base := w * SMOKE_LIGHTS
+			for k in SMOKE_LIGHTS:
+				_smoke_last_lpos[dst_base + k] = _smoke_last_lpos[src_base + k]
+				_smoke_last_lcol[dst_base + k] = _smoke_last_lcol[src_base + k]
 		_smoke_held[w] = held
-		_smoke_iids[w] = _smoke_iids[i]
 		w += 1
 	if w != n:
 		_smoke_nodes.resize(w)
@@ -3023,6 +3174,11 @@ func _update_smoke() -> void:
 		_smoke_revs.resize(w)
 		_smoke_held.resize(w)
 		_smoke_iids.resize(w)
+		_smoke_vel.resize(w)
+		_smoke_born.resize(w)
+		_smoke_cached.resize(w)
+		_smoke_last_lpos.resize(w * SMOKE_LIGHTS)
+		_smoke_last_lcol.resize(w * SMOKE_LIGHTS)
 
 
 func _clear_smoke() -> void:
@@ -3032,6 +3188,11 @@ func _clear_smoke() -> void:
 	_smoke_revs.resize(0)
 	_smoke_held.resize(0)
 	_smoke_iids.resize(0)
+	_smoke_vel.resize(0)
+	_smoke_born.resize(0)
+	_smoke_cached.resize(0)
+	_smoke_last_lpos.resize(0)
+	_smoke_last_lcol.resize(0)
 	_smoke_batch_n = -1
 	_smoke_ids.clear()
 	_smoke_light_buf.clear()
@@ -3208,24 +3369,26 @@ func punch_now() -> float:
 
 
 func _update_feel() -> void:
-	var cp = camera.global_position if camera != null else Vector3.ZERO
-	var keep: Array = []
-	for s in _shakes:
-		if float(s[0]) <= now:
-			var d = (s[2] as Vector3).distance_to(cp)
-			_trauma = minf(1.0, _trauma + float(s[1]) / (1.0 + d / (120.0 * unit)))
-		else:
-			keep.append(s)
-	_shakes = keep
-	keep = []
-	for p in _pauses:
-		if float(p[0]) <= now:
-			var dur = float(p[1]) / 60.0
-			_pause_left = maxf(_pause_left, dur)
-			_pause_depth = 0.08
-		else:
-			keep.append(p)
-	_pauses = keep
+	if not _shakes.is_empty():
+		var cp = camera.global_position if camera != null else Vector3.ZERO
+		var keep: Array = []
+		for s in _shakes:
+			if float(s[0]) <= now:
+				var d = (s[2] as Vector3).distance_to(cp)
+				_trauma = minf(1.0, _trauma + float(s[1]) / (1.0 + d / (120.0 * unit)))
+			else:
+				keep.append(s)
+		_shakes = keep
+	if not _pauses.is_empty():
+		var keep: Array = []
+		for p in _pauses:
+			if float(p[0]) <= now:
+				var dur = float(p[1]) / 60.0
+				_pause_left = maxf(_pause_left, dur)
+				_pause_depth = 0.08
+			else:
+				keep.append(p)
+		_pauses = keep
 	_update_punch()
 	# trauma decays in about 0.3 s from a normal hit, about 0.45 s from the heaviest (A5 ranges)
 	_trauma = maxf(0.0, _trauma - dt * 2.4)
@@ -3246,17 +3409,18 @@ func _update_feel() -> void:
 
 func _update_punch() -> void:
 	var k := 0.0
-	var keep: Array = []
-	for p in _punches:
-		var a: float = now - float(p[0])
-		if a > 0.6:
-			continue
-		keep.append(p)
-		if a < 0.0:
-			continue
-		var env: float = smoothstep(0.0, 0.05, a) * (1.0 - smoothstep(0.05, 0.6, a))
-		k += float(p[1]) * env
-	_punches = keep
+	if not _punches.is_empty():
+		var keep: Array = []
+		for p in _punches:
+			var a: float = now - float(p[0])
+			if a > 0.6:
+				continue
+			keep.append(p)
+			if a < 0.0:
+				continue
+			var env: float = smoothstep(0.0, 0.05, a) * (1.0 - smoothstep(0.05, 0.6, a))
+			k += float(p[1]) * env
+		_punches = keep
 	k = minf(k * shake_scale * (0.5 if reduce_flashing else 1.0), 0.06)
 	_kick = k
 	if not apply_shake or camera == null or not is_instance_valid(camera):
@@ -4490,6 +4654,7 @@ func remove_ship(id: String, wait_for_damage := false) -> void:
 		s._dmg_task = -1
 		s._dmg_job = {}
 	s.teardown(self)
+	_dmg_held.erase(id)
 	ships.erase(id)
 
 
@@ -4528,16 +4693,7 @@ func pre_aim(id: String, target_id: String, xf_end: Transform3D, slot: int, weap
 func sync_ship(id: String, u: Dictionary) -> void:
 	if not ships.has(id):
 		return
-	var s: SHIP = ships[id]
-	if _sync_held.has(id):
-		(_sync_held[id] as Array)[0] = u   # the newest values wait in its place
-		return
-	# behind any update already waiting, so a newcomer never takes a freed lane before the oldest
-	if not breach_room(s) or (paced() and not s.damage_pending() and not _sync_held.is_empty()):
-		_sync_held[id] = [u, now]
-		breach_holds += 1
-		return
-	s.sync(self, u)
+	(ships[id] as SHIP).sync(self, u)
 
 
 func hull_point(id: String, section: String, toward: Vector3) -> Dictionary:
@@ -4910,7 +5066,7 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
 		else:
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self, facs, loadout))
-		_merge_atlas_paths(out, SPECIAL.warm_paths_for(facs))   # issue 4197: the ability cues' own cards
+	_merge_atlas_paths(out, SPECIAL.warm_paths_for(facs))   # issue 4197 / 4209: prewarm ability/nova cards on Low too
 	_merge_atlas_paths(out, SHIP_VIEW.THRUST.warm_paths_for(facs))
 	if include_common:
 		_merge_atlas_paths(out, _common_fx_atlas_paths())

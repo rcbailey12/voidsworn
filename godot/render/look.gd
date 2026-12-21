@@ -304,9 +304,15 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 	return maxf(cam_r + board_far + float(k[1]), float(k[0]))
 
 
+# Issue 4209: hysteresis around 130 so hovering near the threshold never thrashes shadow cascades.
+const SHADOW_ZOOM_OVERVIEW_R := 134.0
+const SHADOW_ZOOM_CLOSE_R := 126.0
+
+
 # Reach also includes board extent, so only the camera radius decides the cascade budget.
 static func apply_shadow_zoom(light: DirectionalLight3D, cam_r: float, low: bool) -> void:
-	var overview := cam_r >= 130.0
+	var was_two := light.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	var overview := cam_r > SHADOW_ZOOM_CLOSE_R if was_two else cam_r >= SHADOW_ZOOM_OVERVIEW_R
 	var two := low or overview
 	var mode := DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if two else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	var blend := not overview and ship_look_v2_enabled()

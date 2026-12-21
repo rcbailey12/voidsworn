@@ -4,16 +4,38 @@ const WORK := preload("res://bench/perf_24ship_workload.gd")
 const SIZES := ["1920x1080", "2560x1440"]
 const FRAMES := {"intact": 120, "breach": 30, "wounded": 120, "combat": 240}
 const GATES := ["max-frame-ms", "max-breach-ms", "max-combat-p99-ms"]
+const GATE_5F_GPU_P99_MS := 11.0
+const GATE_5F_WALL_P99_MS := 16.6
+const GATE_5F_MAX_FRAME_MS := 33.3
 
 
 static func parse(args: PackedStringArray) -> Dictionary:
 	var opts := {}
-	if args.size() % 2 != 0:
-		return {}
-	for i in range(0, args.size(), 2):
+	var i := 0
+	while i < args.size():
+		if not args[i].begins_with("--"):
+			return {}
 		var key := args[i].trim_prefix("--")
+		if opts.has(key):
+			return {}
+		if key == "gate-5f":
+			if i + 1 < args.size() and not args[i + 1].begins_with("--"):
+				var raw := args[i + 1].to_lower()
+				if raw in ["1", "true"]:
+					opts[key] = true
+				elif raw in ["0", "false"]:
+					opts[key] = false
+				else:
+					return {}
+				i += 2
+			else:
+				opts[key] = true
+				i += 1
+			continue
+		if i + 1 >= args.size():
+			return {}
 		var value := args[i + 1]
-		if not args[i].begins_with("--") or opts.has(key) or value.is_empty() or value.begins_with("--"):
+		if value.is_empty() or value.begins_with("--"):
 			return {}
 		if key in GATES:
 			if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float() <= 0:
@@ -23,6 +45,9 @@ static func parse(args: PackedStringArray) -> Dictionary:
 			opts[key] = value
 		else:
 			return {}
+		i += 2
+	if not opts.has("gate-5f") and OS.get_environment("VS_PERF_5F_GATE") == "1":
+		opts["gate-5f"] = true
 	var sha: String = opts.get("commit", "")
 	if sha.length() != 40 or not sha.is_valid_hex_number(false) or not opts.has("out"):
 		return {}
@@ -66,6 +91,7 @@ static func verdict(report: Dictionary) -> int:
 	var errors: Array = report.errors
 	var opts: Dictionary = report.options
 	var phases: Dictionary = report.phases
+	var gate_5f := bool(opts.get("gate-5f", false)) or (not opts.has("gate-5f") and OS.get_environment("VS_PERF_5F_GATE") == "1")
 	for phase in FRAMES.keys() + (["tail"] if phases.has("tail") else []):
 		var n: int = phases.get(phase, {}).get("frames", 0)
 		if n < FRAMES.get(phase, 1) or (phase not in ["breach", "tail"] and n != FRAMES[phase]):
@@ -80,6 +106,13 @@ static func verdict(report: Dictionary) -> int:
 			errors.append("breach exceeded max-breach-ms")
 		if data.gpu_ms.max <= 0 or data.render_cpu_ms.max <= 0:
 			errors.append("%s has no render timing" % phase)
+		if gate_5f:
+			if float(data.gpu_ms.p99) >= GATE_5F_GPU_P99_MS:
+				errors.append("%s gpu p99 %.2f >= %.1f ms (5F gate)" % [phase, float(data.gpu_ms.p99), GATE_5F_GPU_P99_MS])
+			if float(data.wall_ms.p99) >= GATE_5F_WALL_P99_MS:
+				errors.append("%s wall p99 %.2f >= %.1f ms (5F gate)" % [phase, float(data.wall_ms.p99), GATE_5F_WALL_P99_MS])
+			if float(data.wall_ms.max) > GATE_5F_MAX_FRAME_MS or int(data.wall_ms.gt33) > 0:
+				errors.append("%s frame %.2f > %.1f ms (5F gate)" % [phase, float(data.wall_ms.max), GATE_5F_MAX_FRAME_MS])
 	if report.units != 24 or report.rebuilt.size() != 6 or not report.breach_settled:
 		errors.append("expected 24 units and six completed rebuilds")
 	if report.deaths.size() != 4 or report.splits.size() != 4 or (opts.mode == "stress" and report.capital_deaths != 4):
@@ -89,6 +122,8 @@ static func verdict(report: Dictionary) -> int:
 			errors.append("incomplete volley wave at %d" % frame)
 	if report.late.count != 0 or not report.late.names.is_empty():
 		errors.append("unexpected late shaders")
+	if gate_5f and (not report.has("bank_misses") or int(report.bank_misses) != 0):
+		errors.append("shader bank misses %s (5F gate)" % [report.get("bank_misses", "missing")])
 	if report.workers.remaining != 0:
 		errors.append("workers outstanding after drain")
 	report.exit_code = 0 if errors.is_empty() else 1
