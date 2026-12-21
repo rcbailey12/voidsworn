@@ -45,7 +45,7 @@ builds and reviews are governed by R577 (Dec 12 2026, superseding R563 and R574)
 - Codex PC lanes (up to twelve local lanes A to L, C to L code only, `gpt-6.3-astra` by default unless `CODEX_MODEL` is set in the environment, see `tools/pc/codex_issue.bat`, results under `board\issue-N\`): [PC playbook](../../docs/playbooks/pc.md#codex-lanes).
 - Shared PC harness and Board operating notes for all seats: `.claude/rules/pc-harness.md` and `docs/playbooks/pc.md`.
 - Dispatch (issue 880, RULEBOOK 2.4). Check for merged work first (R288). Stop and tell the Board about a duplicate claim or a branch already present on first dispatch. Only assigned same-prefix resumes go through the runner's 2.4 checks for foreign branches, Base and merged work. Set and verify `running` and one owned status comment before starting. Keep the brief in the body (R281). Artoo's general technical sweeps go on issue 906 (R295).
-- Muse's watcher checks the `muse` label every two minutes. No concept pictures (R451) or PR reviews (R541). Check `branches.autoPr` and `branches.checks` in `tools/pc/facts.json` separately. See `tools/ci/plan.js` for routing and RULEBOOK 2.4 for Claude dispatch and duplicate matching.
+- Muse's watcher checks the `muse` label every two minutes. No concept pictures (R581, superseding R451) or PR reviews (R541). Check `branches.autoPr` and `branches.checks` in `tools/pc/facts.json` separately. See `tools/ci/plan.js` for routing and RULEBOOK 2.4 for Claude dispatch and duplicate matching.
 - PC chores are the Board's own (no heavy job while Ryan is playing; deletes follow RULEBOOK 3.3 and `HANDOFF.md` section 0).
 
 Seat history: Nov 13 to Nov 28 in `docs/archive/LOOP_history_2026-11-30.md`; Dec 6 to Dec 9 seat table, older seat bullets, older Nov traps, and appended handoff lines in `docs/archive/LOOP_history_2026-12-09.md`.
@@ -71,7 +71,7 @@ Pre-split history is in `docs/archive/loop/` and `contrib/opus/LOOP_LOG.md`.
 
 ## Waiting on Ryan
 
-Live items waiting on Ryan live in `HANDOFF.md` section 0. Older answered items are in `docs/archive/LOOP_history_2026-11-14.md` (R254 to R268) and `docs/archive/LOOP_history_2026-12-09.md`.
+Live items waiting on Ryan live in `HANDOFF.md` section 0. Older answered items are in `docs/archive/LOOP_history_2026-11-14.md` and `docs/archive/LOOP_history_2026-12-09.md`.
 
 ## Known traps
 - Shared PC Board operating notes (publish overlap rule, never pull a queued `.bat`, CRLF labels, 40-hex relay SHA check via `git ls-remote`, WMI launch outside the session, `staged` vs `shared` vs `solo`, `JW_STEP` no parens, `6.9a` first in effects briefs, read back PC writes, never change effort or model mid-thread) live in `.claude/rules/pc-harness.md`. Retired Nov 7 to Nov 19 bridge and one-off traps were archived to `docs/archive/LOOP_history_2026-12-09.md`.

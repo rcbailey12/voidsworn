@@ -85,7 +85,7 @@ The Board is the final designer and director (R233). Muse supplies written desig
 (R581, Dec 2026, superseding the R451 drawing clause; see docs/playbooks/ships.md section 0). Between an accepted concept and the build the Board makes
 the design calls, family distinctness included (a class that reads as a small copy of another class from above is changed in
 the build), lists them on the sheet and shows Ryan the result instead of asking first. Ryan's picks of concepts and his
-verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Nov 24 (R451). The Board decides how; Ryan sees the final look of every ship before its rebake (R547), and docs/RYANS_BAR.md says what good means (R569).
+verdicts on pictures stand. Why: "You're the final designer and director" (R233). Set: Ryan, Nov 12, with picture ownership updated Dec 2026 (R581, superseding R451). The Board decides how; Ryan sees the final look of every ship before its rebake (R547), and docs/RYANS_BAR.md says what good means (R569).
 
 5.3 **The settled build method is binding** (docs/playbooks/ships.md section 0; docs/ship_pipeline/RECIPE.md): the hull designed
 on the approved build sheet (5.1, 5.2), which the recipe builds as it is and never traces again (issue 592), with the stage 2
