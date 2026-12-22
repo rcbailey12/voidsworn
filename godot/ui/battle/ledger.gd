@@ -86,7 +86,7 @@ const WEAPON_ROW_H := 38.0
 const WEAPON_ROW_H_MICRO := 32.0
 
 # Issue 4302: the orders in two groups: what the ship does to the fight, then how you turn it and shape or end its turn.
-# In H8-1 each list's orders share rows two at a time, so Turn L / Turn R, Undo / Clear Plan and End Ship / Next Ship stay
+# In H8-1 each list's orders share rows two at a time, so Turn Left / Turn Right, Undo / Clear Plan and End Ship / Next Ship stay
 # pairs (issue 4030). H8-5 sets the same groups as icons with a hairline between them.
 const ORDER_GROUPS := [
 	{"name": "Tactical", "rows": [["brace", "ability", "command", "ram", "strike", "screen", "hunt", "role"]]},
@@ -1503,7 +1503,7 @@ static func gun_sides(weapons: Array) -> PackedStringArray:
 #          [ Tactical orders in a two-column grid: icon, label; a lone order spans both columns, so no
 #            cell is ever empty ]
 #          [ a rule named Turn / Plan (issue 4302) ]
-#          [ Turn L / Turn R, Undo / Clear Plan, End Ship / Next Ship: each pair shares a row ]
+#          [ Turn Left / Turn Right, Undo / Clear Plan, End Ship / Next Ship: each pair shares a row ]
 #          [ the plan's warning line ]
 #          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship ]
 #   H8-5:  the same with icon-only orders (the armed-gun prompt too): the two groups share a
@@ -1866,10 +1866,10 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			elif key == "reload":
 				label = "Reload"
 			elif id == "rotl":
-				label = "Turn L"
+				label = "Turn Left"
 				key = "turn_left"
 			elif id == "rotr":
-				label = "Turn R"
+				label = "Turn Right"
 				key = "turn_right"
 			var tip_head := original
 			var order_key := _order_key(id)

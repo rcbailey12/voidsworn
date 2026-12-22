@@ -653,7 +653,7 @@ func _check_grid(h, tag: String) -> void:
 		"%s: Move and fire is the deck's bottom row, under every order" % tag)
 	check(by_act.has("undo") and by_act.has("cancel") and is_equal_approx(by_act.undo.position.y, by_act.cancel.position.y)
 		and is_equal_approx(by_act.end.position.y, by_act.next.position.y) and is_equal_approx(by_act.rotl.position.y, by_act.rotr.position.y),
-		"%s: Undo | Clear plan, End ship | Next ship and Turn L | Turn R each share a row" % tag)
+		"%s: Undo | Clear plan, End ship | Next ship and Turn Left | Turn Right each share a row" % tag)
 	var rows := {}
 	for r in grid:
 		var ky := int(roundf(Rect2(r).position.y))

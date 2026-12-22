@@ -441,9 +441,10 @@ func _wait_idle(ms := 30000) -> void:
 
 
 # Ship to ship: the last enemy stands `distance` hexes ahead of the first ship, which is up.
+# A new battle drops an order that is still held, so no volley is left in the air behind it.
 func _face_off(distance := 2) -> String:
-	b.hold = false
 	b.start_default()
+	b.hold = false
 	await _wait_idle()
 	var R = b.api.R
 	var ship = R.caps("player")[0]
@@ -454,9 +455,9 @@ func _face_off(distance := 2) -> String:
 	var dir: Array = R.DIRS[int(ship.facing)]
 	foes[0].q = ship.q + distance * dir[0]
 	foes[0].r = ship.r + distance * dir[1]
+	b.api.version += 1   # the ships moved: nothing worked out before this is true now
 	b.V = b.api.view()
 	b._index_view()
-	b._ui_cache.clear()   # the moved ships changed no rules version
 	b.select(ship.id, "roster")
 	await _wait_idle()
 	b.handed_t = -1.0
@@ -506,6 +507,8 @@ func _check_console(tag: String) -> void:
 				check(str(hit.tip).contains(pair[1]), "%s: %s keeps its key on the hover (%s)" % [at, pair[0], hit.tip])
 		var pills: Array = L.items.filter(func(it): return str(it.role) == "key").map(func(it): return str(it.t))
 		check(pills == ([str(b.armed + 1)] if b.armed >= 0 and b._card_info().get("armed", {}) != {} else []), "%s: an armed gun shows its number, and only that (%s)" % [at, str(pills)])
+		if not small:
+			check(["Turn Left", "Turn Right"].all(func(w): return L.items.any(func(it): return str(it.t) == w)) or b.VU[b.sel].get("squadron", false), at + ": the turn orders read as whole words, never as a letter")
 	b.hud.set_deck_collapsed(false)
 
 
@@ -574,8 +577,6 @@ func _check_battle() -> void:
 		await _check_console("a shot planned")
 		events = await _order(key)
 		check(events.any(func(e): return e.t == "fire") and not bool(b.api.unit(ship).get("dead", false)), at + ": it fires the planned shot")
-		b.hold = false
-		await _wait_idle()
 
 		# a ram
 		foe = await _face_off(2)
@@ -586,8 +587,6 @@ func _check_battle() -> void:
 			check(b.mode == "ram", at + ": X arms the ram (%s)" % b.mode)
 			events = await _order(key)
 			check(events.any(func(e): return str(e.t).contains("ram")), "%s: it rams (%s)" % [at, str(events.map(func(e): return e.t))])
-			b.hold = false
-			await _wait_idle()
 		else:
 			check(false, at + ": the fixture has a ram to give")
 
