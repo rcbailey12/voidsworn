@@ -22,9 +22,9 @@
   "codexDefaultModel": "gpt-6.3-astra",
   "codexEffort": ["low", "medium", "high", "xhigh"],
   "review": {
-    "codexAndDeepSeekCode": "Board (Opus)",
+    "codexAndDeepSeekCode": "Active Board seat",
     "visualAudioFx": "Neon",
-    "boardCode": "Codex Astra",
+    "boardCode": "non-author family",
     "differentFamilyByDefault": true,
     "opusQuotaException": {
       "approved": "2026-12-11T20:04:00-06:00",
@@ -35,7 +35,7 @@
       "boardCrossCheckRequired": true,
       "allowSelfReview": false
     },
-    "visualFallback": "Board (Opus)",
+    "visualFallback": "active Board seat",
     "defaultCount": 2,
     "maxRounds": 2
   },

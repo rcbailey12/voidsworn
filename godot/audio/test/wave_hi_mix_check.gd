@@ -98,7 +98,7 @@ func _run() -> void:
 	_check_music_2485_and_bus(m, pre_music_db)
 	await _check_bus_priority_and_ducking(s, m)
 	await process_frame
-	await create_timer(0.15).timeout
+	await create_timer(Sfx.ENGINE_RELEASE_S + 0.08).timeout
 	_check(s.get_children().all(func(p): return not p is AudioStreamPlayer3D),
 		"battle stop frees every engine and one-shot player after the fade")
 	await _check_live_mix(s, m)
@@ -965,14 +965,22 @@ func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 				_check(p.pitch_scale >= lo and p.pitch_scale <= hi,
 					"engine:%s applies faction rate %.2f (got %.3f)" % [vname, base_rate, p.pitch_scale])
 	await process_frame
-	await create_timer(0.12).timeout
+	await create_timer(0.10).timeout
+	for start in starts:
+		var player: AudioStreamPlayer3D = start[0]
+		_check(player.playing and player.volume_db > start[1] + 0.5 and player.volume_db < start[3] - 0.5,
+			start[2] + " ramps smoothly during 0.25 s engine attack")
+	await create_timer(Sfx.ENGINE_ATTACK_S).timeout
 	for start in starts:
 		var player: AudioStreamPlayer3D = start[0]
 		_check(player.playing and is_equal_approx(player.volume_db, start[3])
 			and is_equal_approx(player.volume_db - start[1], 24.0), start[2] + " fades to its gain once")
 		s.stop_tag(start[2], false) # battle._play_move releases a burn with a fade
 		_check(player.playing and not player.is_queued_for_deletion(), start[2] + " avoids a hard cut")
-	await create_timer(0.12).timeout
+	await create_timer(0.14).timeout
+	_check(starts.all(func(row): return is_instance_valid(row[0]) and row[0].playing),
+		"all 12 engine fades stay active mid-release during 0.35 s fade")
+	await create_timer(Sfx.ENGINE_RELEASE_S).timeout
 	_check(starts.size() == 12 and starts.all(func(row): return not is_instance_valid(row[0]))
 		and s.by_cue.get("engine", []).is_empty(), "all 12 fades retire their players")
 
@@ -1173,7 +1181,7 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 		"stop_all restores ambient bus after explosion duck")
 
 	# Core-flash ducking lowers battle_sfx and music_duck while keeping death and ui buses clear;
-	# capital quiet hold lowers both sfx and music_duck.
+	# capital quiet hold lowers battle_sfx, death, and music_duck while leaving sfx and ui unattenuated.
 	var battle_base := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx"))
 	var death_base := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("death"))
 	var ui_base := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("ui"))
@@ -1189,9 +1197,12 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 		"core-flash duck leaves death and ui buses clear")
 	s.quiet(-26.0, 0.35)
 	await _settle()
-	_check(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("sfx")), sfx_base - 26.0)
-		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -26.0),
-		"capital quiet hold ducks both sfx and music_duck by 26 dB")
+	_check(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx")), battle_base - 26.0)
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("death")), death_base - 26.0)
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -26.0)
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("sfx")), sfx_base)
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("ui")), ui_base),
+		"capital quiet hold ducks battle_sfx, death, and music_duck by 26 dB while leaving sfx and ui clear")
 	s.stop_all()
 
 	# Heavy fire saturation: all 12 faction+craft engine loops survive a full 34-voice gun/explosion storm,

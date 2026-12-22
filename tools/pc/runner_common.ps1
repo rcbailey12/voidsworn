@@ -2752,25 +2752,32 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     $spool = Join-Path (Get-ScratchParent) ('mirror-git-' + [guid]::NewGuid().ToString('N'))
     $stdout = "$spool.stdout"
     $stderr = "$spool.stderr"
-    $tree = [RunnerStep]::new($command, (Get-Location).Path, $stdout, $stderr, $null, $MemoryLimitBytes)
-    $proc = $null
     try {
-      $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
-      $null = $proc.Handle
-      $clock = [Diagnostics.Stopwatch]::StartNew()
-      $tree.Resume()
-      while ($tree.ReadUsage().Active -and $clock.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 50 }
-    } finally {
+      $tree = [RunnerStep]::new($command, (Get-Location).Path, $stdout, $stderr, $null, $MemoryLimitBytes)
+      $proc = $null
       try {
-        $stopped = [bool]$tree.ReadUsage().Active
-        if ($stopped) { Stop-StepTree $tree "$spool.kill" $step | ForEach-Object { Write-Host $_ } }
-        $code = if ($stopped) { 124 } else { $proc.ExitCode }
+        $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
+        $null = $proc.Handle
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $tree.Resume()
+        while ($tree.ReadUsage().Active -and $clock.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 50 }
       } finally {
-        $tree.Dispose()
-        if ($proc) { $proc.Dispose() }
+        try {
+          $stopped = [bool]$tree.ReadUsage().Active
+          if ($stopped) { Stop-StepTree $tree "$spool.kill" $step | ForEach-Object { Write-Host $_ } }
+          $code = if ($stopped) { 124 } else { $proc.ExitCode }
+        } finally {
+          $tree.Dispose()
+          if ($proc) { $proc.Dispose() }
+        }
       }
+      $lines = @(Get-Content -LiteralPath $stdout, $stderr)
+    } finally {
+      # Issue 4276: these three files used to stay in TEMP after every call. The kill lines are already on the host.
+      # Best effort, so a file still held by a scanner never replaces Git's own result or error.
+      Remove-Item -LiteralPath $stdout, $stderr, "$spool.kill" -Force -ErrorAction SilentlyContinue
     }
-    return @{ Code = $code; Lines = @(Get-Content -LiteralPath $stdout, $stderr) }
+    return @{ Code = $code; Lines = $lines }
   }
   $start = New-Object Diagnostics.ProcessStartInfo
   $start.FileName = $exe; $start.Arguments = $argLine; $start.UseShellExecute = $false

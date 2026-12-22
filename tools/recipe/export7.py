@@ -27,10 +27,11 @@
 # godot/assets/ships/manifest.json.
 # usage: blender -b CELL.blend -P export7.py -- SHIP_JSON OUT_DIR [maps=N] [unbaked=1]
 # Issue 2651: only the private pilot capture uses preview=1, with both paths under its preview root.
-#   maps: by default the R411 band rule is a FLOOR (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024
-#   strike craft, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
-#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096); maps=N resizes every map down to N for a test
-#   or a hand run and the log says so.
+#   maps: by default the R411 band rule is a FLOOR for warships (hardpoints.map_size: 4096 flagships and battleships, 2048
+#   escorts, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
+#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096). R592 (Ryan Dec 21 2026, #4286): Squadron
+#   strike craft are capped at 1024 by default with resize-down enabled. maps=N overrides either default and resizes every
+#   map down to N for a test or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
 #   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
@@ -79,15 +80,17 @@ if not UNBAKED:
     from PIL import Image
 if not GAME: die('the ship json has no "game_ship" (the ship id in data.js)')
 import gamedata
+import export_map_policy
 try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, from the Godot HULLS table
 except ValueError as e: die(str(e))
 CLS = gamedata.ship_attr(GAME, 'cls', default='Cruiser')
-if 'maps' in kw:
-    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line (maps over it are resized down)' % MAPS
-else:
-    MAPS = HP_CONTRACT.map_size(CLS, ship.get('length_world'))
-    MAPS_WHY = 'R411 band floor (R555: larger bakes are kept): %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
-RESIZE_DOWN = 'maps' in kw      # R555: only a hand-given maps=N shrinks a map; the band itself is a floor
+_scene_len = sc.get('r209_length_world')
+_map_length = _scene_len if _scene_len else ship.get('length_world')
+try:
+    MAP_POLICY = export_map_policy.resolve_map_policy(CLS, _map_length, kw)
+except ValueError as e:
+    die(str(e))
+MAPS, RESIZE_DOWN, MAPS_WHY = MAP_POLICY
 print('[export7] maps %d (%s)' % (MAPS, MAPS_WHY), flush=True)
 FAC = gamedata.ship_attr(GAME, 'fac', default=ship.get('faction'))
 WING = CLS == 'Squadron'
@@ -576,11 +579,12 @@ def occlusion_group():
         ng.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
     return ng
 
-def resize_atlas(image, role):
-    image.scale(MAPS, MAPS)
+def resize_atlas(image, role, target=None):
+    tw, th = target if target is not None else (MAPS, MAPS)
+    image.scale(tw, th)
     # Scaling a packed Blender image does not mark it dirty. Set the pixels so
     # the glTF exporter encodes the resized buffer from memory.
-    pixels = np.empty(MAPS * MAPS * 4, dtype=np.float32)
+    pixels = np.empty(tw * th * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
     if role == 'normal':
         vectors = pixels.reshape(-1, 4)[:, :3]
@@ -596,7 +600,7 @@ def resize_atlas(image, role):
     image.update()
 
 
-MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled, and over the band floor kept, R555)
+MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled; warships keep larger bakes per R555, Squadron caps at 1024 per R592)
 if UNBAKED:      # test only: the plain role materials set before the join (<CODE>_hull, <CODE>_parts) so the glb still loads; no maps
     for s in J.material_slots: s.material.use_nodes = True
 else:
@@ -615,12 +619,19 @@ else:
         if nm is not None: role['normal'] = nm.inputs['Color'].links[0].from_node.image
         em = bs.inputs['Emission Color'].links      # issue 1183: a stack's hull emission atlas goes to the same map size
         if em and em[0].from_node.type == 'TEX_IMAGE': role['emission'] = em[0].from_node.image
+        export_map_policy.apply_map_cap(role.items(), MAP_POLICY, resize_atlas)
         for r, im in role.items():
-            if RESIZE_DOWN and max(im.size) > MAPS:
-                resize_atlas(im, r)
             MAP_SIZES[f'{pre}_{r}'] = int(max(im.size))     # Artoo on PR 1724: what is written, never only the target
-    glow = next((s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')), None)
-    if glow: glow.name = CODE + '_glow'
+    glow_mats = [s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')]
+    if glow_mats:
+        # R592: cap separate engine-glow emission maps alongside hull/parts atlases, while keeping
+        # smaller glows untouched and outside MAP_SIZES (the hull/parts minimum floor check).
+        export_map_policy.apply_map_cap(
+            (('emission', export_map_policy.material_emission_image(gm)) for gm in glow_mats),
+            MAP_POLICY,
+            resize_atlas,
+        )
+        glow_mats[0].name = CODE + '_glow'
 
 # ---------------------------------------------------------------------------------------------------------------- hard points
 def empty(name, p, fwd, up, extras):

@@ -7,6 +7,7 @@ const Loading := preload("res://main/load_screen.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const TablesLoader := preload("res://rules/tables_loader.gd")
+const LOOK := preload("res://render/look.gd")
 
 class TestMain extends Main:
 	var force_showcase := false
@@ -21,6 +22,13 @@ class TestMain extends Main:
 	func save_settings() -> void:
 		saves += 1
 		super.save_settings()
+	# Issue 4282: a stand-in window. The headless one always reads as minimized, so every wrong mode change shows up here.
+	var mock_window := false
+	var window_modes: Array = []
+	func _has_window() -> bool:
+		return mock_window or super._has_window()
+	func _set_window_mode(mode: DisplayServer.WindowMode) -> void:
+		window_modes.append(mode)
 
 
 func _initialize() -> void:
@@ -83,11 +91,11 @@ func _run() -> void:
 	main.mock_bc7_available = true   # The headless renderer cannot sample BC7.
 	root.add_child(main)
 	main._load_settings()
-	root.msaa_3d = Viewport.MSAA_4X
+	root.msaa_3d = Viewport.MSAA_DISABLED
 	root.use_taa = true
 	await main.show_title(true)
-	var title_aa_ok := root.msaa_3d == Viewport.MSAA_DISABLED and not root.use_taa
-	print(("PASS" if title_aa_ok else "FAIL") + ": C32 title disables MSAA and TAA before its first draw")
+	var title_aa_ok := root.msaa_3d == Viewport.MSAA_4X and not root.use_taa
+	print(("PASS" if title_aa_ok else "FAIL") + ": C32 the Max title has 4x MSAA and no TAA before its first draw (issue 4282)")
 	var launch_ok: bool = not main.title.returning
 	print(("PASS" if launch_ok else "FAIL") + ": deferred music keeps the cold title fade")
 	# Direct launches can return with no prior title and no pending teardown.
@@ -99,6 +107,19 @@ func _run() -> void:
 		print(("PASS" if returning else "FAIL") + ": direct %s exit uses the return fade" % ("battle" if after_draw else "campaign"))
 		launch_ok = launch_ok and returning
 		direct.free()
+	# Issue 4282: whatever the last screen left on the shared viewport, the title takes the Graphics choice's own MSAA.
+	var tiers := {"low": Viewport.MSAA_DISABLED, "high": Viewport.MSAA_2X, "max": Viewport.MSAA_4X}
+	for tier: String in tiers:
+		var shell := TestMain.new()
+		root.add_child(shell)
+		shell.settings["quality"] = tier
+		root.msaa_3d = Viewport.MSAA_8X
+		root.use_taa = true
+		await shell.show_title(true, true)
+		var tier_ok: bool = root.msaa_3d == tiers[tier] and LOOK.msaa_for_quality(tier) == tiers[tier] and not root.use_taa
+		print(("PASS" if tier_ok else "FAIL") + ": the %s title takes that tier's MSAA before its first draw (%d)" % [tier, root.msaa_3d])
+		title_aa_ok = title_aa_ok and tier_ok
+		shell.free()
 	main.title._settings()
 	for i in 3: await process_frame
 	var sound := _row_button(main.title.settings_panel, "Sound")
@@ -247,11 +268,37 @@ func _run() -> void:
 	restore.close()
 	print(("PASS" if fail_ok else "FAIL") + ": a failed settings write keeps the old file and shows a toast; a damaged file loads the last good copy")
 	ok = ok and fail_ok
+	var window_ok := _check_window_mode()
+	print(("PASS" if window_ok else "FAIL") + ": the window mode changes at launch and with Full screen only, never with another option (issue 4282)")
+	ok = ok and window_ok
 	for i in 3: await process_frame  # Let the title and its rebuild finish their layout reports.
 	main.free()
 	if ok: print("PASS: title settings update their labels, save each press, and apply UI scale live; an old nebula_wake false no longer keeps the wake off; the Nebula wakes toggle starts on and its Off survives a restart")
 	else: printerr("FAIL: a title setting did not update, save, or apply on press")
 	quit(0 if ok else 1)
+
+
+# Issue 4282: with Full screen off, each option changed in a battle maximised a window the player had sized by hand.
+func _check_window_mode() -> bool:
+	var shell := TestMain.new()
+	shell.mock_window = true
+	root.add_child(shell)
+	shell.settings["fullscreen"] = false
+	shell._apply_settings()   # launch
+	var want := [DisplayServer.WINDOW_MODE_MAXIMIZED]
+	var good: bool = shell.window_modes == want
+	for option in [["speed", 2.0], ["follow", false], ["battle_deck_collapsed", true], ["fullscreen", false]]:
+		shell._on_battle_option(option[0], option[1])
+		good = good and shell.window_modes == want
+	for full in [true, false]:
+		shell.settings["fullscreen"] = full
+		shell.save_settings()
+		want.append(DisplayServer.WINDOW_MODE_FULLSCREEN if full else DisplayServer.WINDOW_MODE_MAXIMIZED)
+		shell._on_battle_option("speed", 1.0)
+		good = good and shell.window_modes == want
+	if not good: printerr("  window modes asked for %s, wanted %s" % [shell.window_modes, want])
+	shell.free()
+	return good
 
 
 class Shell extends Node:
