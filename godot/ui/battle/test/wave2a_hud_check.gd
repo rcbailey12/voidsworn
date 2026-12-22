@@ -590,7 +590,7 @@ func _check_deck(h) -> void:
 			items = _deck_items(h)
 			var prompt: Array = items.filter(func(it): return it.role in ["armed", "armed_hint"])
 			check(prompt.map(func(it): return it.t) == ["Heavy sear flank battery armed", "Click a red-ringed enemy to aim it"]
-				and not items.any(func(it): return it.role == "key") and _overlaps(_text_rects(items)) == 0
+				and items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"] and _overlaps(_text_rects(items)) == 0
 				and _text_rects(prompt).all(func(r): return h.ledger.orders_r.encloses(r) and not h.ledger.weapons_r.intersects(r)),
 				"%s: the armed gun and aim prompt fit above the open plan and clear of every weapon" % tag)
 			c.buttons[0].text = "Move and fire (Enter)"

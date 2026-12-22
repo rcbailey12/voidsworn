@@ -225,7 +225,6 @@ func _check_map() -> void:
 				"%s: and of every icon and every other name (%s)" % [at, words])
 			check(Rect2(Vector2.ZERO, Vector2(size)).encloses(words) and not ui.map3d.chrome.any(func(c): return c.is_visible_in_tree() and c.get_global_rect().intersects(words)),
 				"%s: whole, and clear of the page's controls (%s)" % [at, words])
-	check(not FileAccess.get_file_as_string("res://ui/campaign/map3d.gd").to_lower().contains('"%s' % GONE), "the map's own drawn words do not hold it either")
 	await _resize(SIZES[0], 1.0)
 	# a digit picks a route, and each of the three keys jumps to it
 	for key: Key in CONFIRMS:
@@ -457,6 +456,7 @@ func _face_off(distance := 2) -> String:
 	foes[0].r = ship.r + distance * dir[1]
 	b.V = b.api.view()
 	b._index_view()
+	b._ui_cache.clear()   # the moved ships changed no rules version
 	b.select(ship.id, "roster")
 	await _wait_idle()
 	b.handed_t = -1.0

@@ -8414,7 +8414,7 @@ func _on_key_event(e: InputEventKey) -> void:
 # armed, as Enter does, and ends the ship only when nothing is. What it does is settled here, at the press: an order still
 # waiting on the threat worker counts as planned, so a queued Space can never turn into an End ship on replay.
 func _on_smart_space() -> void:
-	if KeyBindings.is_typing(get_viewport()):
+	if KeyBindings.is_typing(self):
 		return
 	var state := _sync_input_state()
 	if state == InputState.MODE_TARGETING and mode != "ram" and not busy and api.phase == "player":

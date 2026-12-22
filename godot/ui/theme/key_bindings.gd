@@ -622,8 +622,8 @@ static func is_menu_confirm(code: int) -> bool:
 
 
 # A box the player types in has the keyboard, so Space is a letter there and never a confirm.
-static func is_typing(view: Viewport) -> bool:
-	var owner := view.gui_get_focus_owner() if view != null else null
+static func is_typing(from: Node) -> bool:
+	var owner: Control = from.get_viewport().gui_get_focus_owner() if from.is_inside_tree() else null
 	return owner is LineEdit or owner is TextEdit
 
 

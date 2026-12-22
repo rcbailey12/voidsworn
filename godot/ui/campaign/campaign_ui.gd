@@ -4595,7 +4595,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if C == null or not root.visible or not (e is InputEventKey) or not e.pressed or e.echo: return
 	if ModalFocus.covered(self): return   # issue 1559 item 5: Career (or another overlay) over the page has the keys
 	if ModalFocus.top_panel() is Killmail: return
-	if KeyBindings.is_typing(get_viewport()): return   # issue 4320: a name or a note being typed keeps its Space and Enter
+	if KeyBindings.is_typing(self): return   # issue 4320: a name or a note being typed keeps its Space and Enter
 	# A modal action can replace the offer before its new controls have been drawn.
 	if not is_same(C.modal_d, _shown_modal):
 		get_viewport().set_input_as_handled()

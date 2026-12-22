@@ -654,7 +654,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
 		and b._plan_text(b.sel).go == "Move and fire (Enter or Space)"
 		and h.ledger.items.any(func(it): return it.role == "action" and it.t == "Move and Fire" and it.col == GS.ON_EMBER)
-		and not h.ledger.items.any(func(it): return it.role == "key"),
+		and h.ledger.items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"],   # only the armed gun's number
 		"production planned _card_info highlights Move and fire")
 	b.plan = null
 	b.aims = []
