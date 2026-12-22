@@ -5,6 +5,7 @@ extends SceneTree
 ## 1. Whole battles are played twice, once as shipped and once with VS_NO_MEMO=1 (nothing remembered, every pose finished),
 ##    and every activation must leave the same ships, board, dice and events. One-hex fleets and two-hex bosses.
 ## 2. Terrain and set pieces changed in the middle of a battle are seen by the next reach and scoring window.
+##    Keys far off the board, too big for a packed hex, never stand in for a hex on it.
 ## 3. SOLID keeps its "q,r" text keys, through a saved and restored round too.
 ## 4. Two-hex distance and sight match their plain definitions, each way.
 ## 5. The move read out of the Overburn search is the move a search of its own finds.
@@ -37,6 +38,8 @@ func _initialize() -> void:
 		var battle = BATTLES[name][0]
 		_same_battle(name, shipped[battle] if battle is String else battle, BATTLES[name][1])
 	_terrain_changes()
+	_far_keys()
+	_reset_inside_window()
 	_set_pieces()
 	_saved_round()
 	_two_hex_geometry()
@@ -174,6 +177,49 @@ func _window_los(r: Rules, a: Dictionary, b: Dictionary) -> bool:
 	var clear := r.los(a, b)
 	r.eval_end()
 	return clear
+
+
+## A packed hex holds -512 to 511 on each axis. Past that, a key would land on some other hex: (0, 1032) on (1, 8).
+func _far_keys() -> void:
+	var r: Rules = _skirmish("hullbreakers", ["c_reaver"]).R
+	var u: Dictionary = r.caps("enemy")[0]
+	var p: Dictionary = r.caps("player")[0]
+	u.merge({"q": -2.0, "r": 8.0, "facing": 0, "mp": 4, "turnsLeft": 2}, true)
+	p.merge({"q": 4.0, "r": 8.0, "facing": 3}, true)
+	r.B["terrain"] = {}
+	r.SOLID = null
+	for key: String in ["0,1032", "2,-1016", "1536,8", "-1023,8", "512,8", "-513,520", "1,512", "2,-513"]:
+		r.B["terrain"] = {key: "rock"}
+		_check(_sees_board(r, u, u) and _window_los(r, u, p) and r.B["terrain"] == {key: "rock"}, "terrain at %s stays off the board" % key)
+		r.B["terrain"] = {}
+		r.SOLID = {key: true}
+		_check(_sees_board(r, u, u) and _window_los(r, u, p) and r.SOLID == {key: true}, "a set piece at %s stays off the board" % key)
+		r.SOLID = null
+	r.B["terrain"] = {"0,1032": "rock", "1,8": "rock"}
+	_check(_sees_board(r, u, u) and not _window_los(r, u, p), "beside a far key, a real rock in the lane still blocks it")
+	r.B["terrain"] = {"511,511": "rock", "-512,-512": "hulk"}
+	r.eval_begin()
+	_check(r.terr(511, 511) == "rock" and r.terr(-512, -512) == "hulk", "the outermost packed hexes are still read")
+	r.eval_end()
+
+
+## Tests empty _tc after editing terrain. Inside a scoring window that reads the board again at once.
+func _reset_inside_window() -> void:
+	var r: Rules = _skirmish("hullbreakers", ["c_reaver"]).R
+	var u: Dictionary = r.caps("enemy")[0]
+	var p: Dictionary = r.caps("player")[0]
+	u.merge({"q": 6.0, "r": 8.0, "facing": 0}, true)
+	p.merge({"q": 12.0, "r": 8.0, "facing": 3}, true)
+	r.B["terrain"] = {r.hkey(8, 8): "storm"}
+	r.eval_begin()
+	var before: bool = r.terr(8, 8) == "storm" and r.los(u, p)
+	r._tc = {}
+	_check(before and r.terr(8, 8) == "storm" and r.los(u, p), "emptying _tc inside a window keeps the terrain that is there")
+	r.B["terrain"][r.hkey(9, 8)] = "rock"
+	r._tc = {}
+	_check(r.terr(9, 8) == "rock" and not r.los(u, p), "and picks up terrain laid since the window opened")
+	r.eval_end()
+	_check(r.terr(9, 8) == "rock" and not _window_los(r, u, p), "the next window agrees")
 
 
 # ---------------- 3. set pieces and saves ----------------

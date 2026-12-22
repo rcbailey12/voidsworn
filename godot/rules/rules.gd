@@ -386,9 +386,10 @@ var _ang2 := {}    # the same for a two-hex ship's centre
 var _evc := false
 var _los := {}
 var _guard := {}
-var _tc := {}:     # B.terrain by hexId (_sync_board). Tests that edit terrain put {} here: the next window mirrors it again.
+var _tc := {}:     # B.terrain by hexId (_sync_board). Tests that edit terrain put {} here: it is mirrored again, at once inside a window.
 	set(value):
 		_tc = value; _ter_was = null
+		if _evc and B != null: _sync_board()
 var _walls := {}   # hexId of every hex that stops sight: blocking terrain, or a set piece in SOLID
 var _ter_was = null     # B.terrain and SOLID as last mirrored
 var _solid_was = null
@@ -430,11 +431,13 @@ func _sync_board() -> void:
 		for key in SOLID:
 			var id := _key_id(key)
 			if id >= 0: _walls[id] = true
-# hexId of a "q,r" key, or -1 for text hkey never writes (so no lookup could find it)
+# hexId of a "q,r" key, or -1 to leave it out: text hkey never writes, so no lookup could find it, or a hex past the -512 to
+# 511 that hexId has room for, which would land on another hex's number. Nothing asks about a hex that far off the board.
 func _key_id(key) -> int:
 	var at := String(key).split(",")
 	if at.size() != 2 or hkey(at[0], at[1]) != key: return -1
-	return hexId(at[0], at[1])
+	var q := int(at[0]); var r := int(at[1])
+	return hexId(q, r) if q >= -512 and q < 512 and r >= -512 and r < 512 else -1
 func angTo(a, b) -> float:
 	if (TWO_HEX_CLS.has(a.get("cls")) and not jt(a.get("isSq"))) or (TWO_HEX_CLS.has(b.get("cls")) and not jt(b.get("isSq"))):   # _fp2, spelled out as in hdist. R497: bearings between ship centres
 		# footCentre, without building it. A centre can sit half way between hexes, so this key counts in half hexes.
