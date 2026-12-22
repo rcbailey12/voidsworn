@@ -982,7 +982,8 @@ func _begin(a) -> void:
 		if "async_shield_skins" in gfx:
 			gfx.async_shield_skins = bot and not sliced   # issue 3197: no shield skin bake on the main thread in a bot run
 		if "warmup_batch" in gfx:
-			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
+			# issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s cold); _warmup raises it while draws stay quick
+			gfx.warmup_batch = StageIn.WARM_BATCH if gfx.defer_initial_cuts else 0
 	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
 	# ahead of this battle's board planet; drop them before the frames below let the bake worker take one
 	if ResourceLoader.exists("res://world/world_bake.gd"):
@@ -1507,6 +1508,34 @@ func _print_prep_clock() -> void:
 func _sliced() -> bool:
 	return DisplayServer.get_name() != "headless" or args.has("sliced-load")
 var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
+const SETTLE_HOME_FRAMES := 4   # issue 4312: the opening view draws at least this often before the cover drops
+
+
+# Wait for the effect warm-up until done[0], at most 20 s: one that never returns must never hold the battle (Opus
+# review, Nov 3). False when the battle was left meanwhile (parked in the tree, or out of it).
+# Issue 4312: the reveal showed two meshes a frame however quick its frames were. It reads this count live, so follow
+# what each frame that showed some took. The setup frames before it show none and say nothing.
+func _pace_warmup(gen: int, done: Array) -> bool:
+	var t0 := Time.get_ticks_msec()
+	var frame_at := Time.get_ticks_usec()
+	var showed := false
+	while not done[0] and Time.get_ticks_msec() - t0 < 20000:
+		await get_tree().process_frame
+		if _left(gen):
+			return false
+		var now := Time.get_ticks_usec()
+		if showed:
+			gfx.warmup_batch = StageIn.next_warm_batch(gfx.warmup_batch, (now - frame_at) / 1000.0)
+		frame_at = now
+		showed = not gfx._warm_parked.is_empty()
+	gfx.warmup_batch = StageIn.WARM_BATCH
+	return true
+
+
+# Issue 4312: the quiet the cover waits for, counted while other covered frames draw. done[0] turns true at its end.
+static func _settle_into(tree: SceneTree, warmed_new: bool, done: Array) -> void:
+	await load("res://main/load_screen.gd").settle_for(tree, warmed_new)
+	done[0] = true
 
 
 func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
@@ -1553,6 +1582,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	var render_warmup := DisplayServer.get_name() != "headless"
 	var prep := []
 	var preparing := false
+	var quiet := []
 	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
 		if render_warmup and not arrivals.is_empty():
@@ -1599,7 +1629,6 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			# warms in full as before
 			var delta := stage_warm_delta
 			load_phase = "fx_warmup_delta" if not delta.is_empty() else "fx_warmup"
-			# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
 			var done := [false, -1]   # done, new items the delta drew (-1: the full warm-up)
 			var run := func() -> void:
 				if delta.is_empty():
@@ -1608,10 +1637,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 					done[1] = await gfx.warmup_delta(cam, delta)
 				done[0] = true
 			run.call()
-			var t0 := Time.get_ticks_msec()
-			while not done[0] and Time.get_ticks_msec() - t0 < 20000:
-				await get_tree().process_frame
-				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if not await _pace_warmup(gen, done): return   # issues 1434 and 1519: a left battle stops here
 			# only a delta that finished and drew nothing new takes the short quiet below
 			stage_warmed_new = delta.is_empty() or not done[0] or int(done[1]) != 0
 			if not delta.is_empty():
@@ -1620,6 +1646,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 					LoadClock.note("stage_warm_delta", (gfx.stage_warm.last as Dictionary).duplicate())
 		if arrival_warm != null:
 			arrival_warm.park()
+		# Issue 4312: start the settle wait now, under the wreck and camera frames below. A new pipeline or a slow frame in
+		# any of them starts its count over, exactly as it would after them.
+		quiet = [false]
+		_settle_into(get_tree(), stage_warmed_new, quiet)
 		load_phase = "wreck_hulk_warm"
 		await board.warm_wreck_hulks(cam, func() -> bool: return not _left(gen))
 		if _left(gen): return
@@ -1676,7 +1706,15 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	# issue 3055: with nothing new warmed on the stage, the cover still waits for a quiet pipeline count, a few frames
 	# instead of half a second (a compile still resets the count and holds the cover as before). Issue 3990: a delta
 	# warm-up that drew anything new waits the full quiet (load_screen.gd settle_for).
-	await load("res://main/load_screen.gd").settle_for(get_tree(), stage_warmed_new)
+	if quiet.is_empty() or quiet[0]:
+		# No early count, or it ended before the opening view drew: that view still needs a whole one.
+		await load("res://main/load_screen.gd").settle_for(get_tree(), stage_warmed_new)
+	else:
+		var shown := 0
+		while not quiet[0] or shown < SETTLE_HOME_FRAMES:
+			await get_tree().process_frame
+			if _left(gen): return
+			shown += 1
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = ""
 	pipe_base = _pipe_count()
@@ -2087,6 +2125,8 @@ func _ls_yield(gen: int, force := false) -> bool:
 	_ls_t = Time.get_ticks_usec()
 	var waits: Dictionary = _ls.get_or_add("frame_wait_us", {})
 	waits[_ls_step] = int(waits.get(_ls_step, 0)) + _ls_t - now
+	var turns: Dictionary = _ls.get_or_add("frame_wait_n", {})
+	turns[_ls_step] = int(turns.get(_ls_step, 0)) + 1
 	_ls_step_at = _ls_t
 	_ls_steps.clear()
 	return true
@@ -2160,6 +2200,9 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 	var u: Dictionary = install.unit
 	var sv: ShipView = install.view
 	var pm_was: Node.ProcessMode = install.mode
+	# Every later ship waits on the front one, so its analysis starts here even with the other workers busy.
+	if install.has("twin") and not await _start_hull_analysis(gen, install):
+		return false
 	var analysis: Dictionary = install.get("analysis", {})
 	load_ship_code = sv.code
 	if not analysis.is_empty():
@@ -2196,18 +2239,125 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 						parts[k] = d
 		_ls["worst_fx_parts"] = parts
 	hud.loading_count(install.count, total)
-	return await _ls_yield(gen, true)
+	if not await _start_twins(gen):
+		return false
+	# Issue 4312: small ships share a frame. A registration that filled the slice still ends it.
+	return await _ls_yield(gen)
 
 
 func _drain_ready_hull_analyses(gen: int, total: int) -> bool:
 	while not _hull_analyses.is_empty():
 		var front: Dictionary = _hull_analyses[0]
+		if front.has("twin"):
+			if not await _start_twins(gen):
+				return false
+			if front.has("twin"):
+				break   # no worker is free for it yet
 		var analysis: Dictionary = front.get("analysis", {})
 		var tid := int(analysis.get("geometry", {}).get("tid", -1))
 		if tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
 			break
 		if not await _install_ship(gen, front, total):
 			return false
+	return true
+
+
+# Issue 4312: a finished analysis waits its turn to register (roster order) but holds no worker. Only running ones count
+# against the cap, so one slow hull at the front no longer idles the others.
+func _running_hull_analyses() -> int:
+	var n := 0
+	for entry: Dictionary in _hull_analyses:
+		var tid := int(entry.get("analysis", {}).get("geometry", {}).get("tid", -1))
+		if tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
+			n += 1
+	return n
+
+
+# Slice this ship's renderer readbacks, then leave its geometry and sampling to a worker. The hull holds its fitted pose
+# until it registers, so a twin (another ship on a hull still being built) can start as late as the first one's result.
+func _start_hull_analysis(gen: int, install: Dictionary) -> bool:
+	install.erase("twin")
+	var u: Dictionary = install.unit
+	var sv: ShipView = install.view
+	var was_code := load_ship_code
+	load_ship_code = sv.code
+	var geo_time := [Time.get_ticks_usec(), 0]
+	_ls_mark("hull geometry snapshot", geo_time[0])
+	var ms_list: Array = sv.meshes if not sv.a4 else []
+	var squad := bool(u["squadron"]) or str(u["cls"]) == "Squadron"
+	var checkpoint := func() -> bool:
+		geo_time[1] += Time.get_ticks_usec() - int(geo_time[0])
+		var keep := true
+		if Time.get_ticks_usec() - _ls_t >= LOAD_GEOMETRY_SLICE_US:
+			keep = await _ls_yield(gen, true)
+		geo_time[0] = Time.get_ticks_usec()
+		return keep
+	var analysis: Dictionary = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
+	if analysis.is_empty():
+		return false
+	install.analysis = analysis
+	install.deadline = Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+	var geometry: Dictionary = analysis["geometry"]
+	# Issue 3722: FxHull._join_geometry caches faces and the collision tree
+	# only for a keyed build. Reuse existing stage hits, but keep new title
+	# geometry local to this ship's registration.
+	if title_backdrop:
+		geometry.erase("key")
+	if geometry.has("key") and int(geometry["tid"]) >= 0:
+		install.building_tag = install.hull_tag
+	var g_us := int(geo_time[1]) + Time.get_ticks_usec() - int(geo_time[0])
+	_ls["geo"] = int(_ls.get("geo", 0)) + g_us
+	if g_us > int(_ls.get("worst_geo", 0)):
+		_ls["worst_geo"] = g_us
+		_ls["worst_geo_code"] = sv.code
+	load_ship_code = was_code
+	return true
+
+
+# An earlier ship is still building this hull's geometry. Its twin waits for that result in FxHull's shared cache.
+func _hull_in_build(hull_tag: String) -> bool:
+	if hull_tag.is_empty():
+		return false
+	for entry: Dictionary in _hull_analyses:
+		if str(entry.get("building_tag", "")) == hull_tag:
+			return true
+	return false
+
+
+# Start the twins whose hull has just registered, oldest first. They only sample a finished tree, so a couple may run
+# beside the full builds instead of waiting for one to end.
+const TWIN_WORKERS := 2
+
+
+func _start_twins(gen: int) -> bool:
+	for entry: Dictionary in _hull_analyses.duplicate():
+		if not entry.has("twin") or _hull_in_build(entry.hull_tag):
+			continue
+		if _running_hull_analyses() >= _max_hull_analyses() + TWIN_WORKERS:
+			break
+		if not await _start_hull_analysis(gen, entry):
+			return false
+	return true
+
+
+# Wait until one more analysis may start. Ships ready at the front register meanwhile and their twins go first; with
+# neither, the cover draws.
+func _free_hull_worker(gen: int, total: int) -> bool:
+	while _running_hull_analyses() >= _max_hull_analyses():
+		if not await _drain_ready_hull_analyses(gen, total) or not await _start_twins(gen):
+			return false
+		if _running_hull_analyses() < _max_hull_analyses():
+			break
+		var front: Dictionary = _hull_analyses[0]
+		load_ship_code = (front.view as ShipView).code
+		if Time.get_ticks_msec() >= int(front.deadline):
+			_load_worker_timeout("hull analysis " + load_ship_code)
+			return false
+		var wait_at := Time.get_ticks_usec()
+		_ls_mark("hull worker poll", wait_at)
+		if not await _ls_yield(gen, true):
+			return false
+		_ls["wait"] += Time.get_ticks_usec() - wait_at
 	return true
 
 
@@ -2421,9 +2571,9 @@ func _make_views_sliced(gen: int) -> bool:
 		ok = await _ls_yield(gen)
 		if not ok:
 			return false
-		var analysis := {}
-		var rest_ready := false
-		var building_tag := ""
+		var install := {"unit": u, "view": sv, "mode": pm_was, "count": i + 1,
+			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS,
+			"analysis": {}, "rest_ready": false, "building_tag": "", "hull_tag": ""}
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
 			# The altitude band moves the hull in its root frame. Set it before keying the BVH,
 			# just as for effect registration, or registration rebuilds the geometry at the new pose.
@@ -2442,57 +2592,21 @@ func _make_views_sliced(gen: int) -> bool:
 				await world.queue_ship_debris_faction_sliced(sv, early_debris_check, debris_reader)
 				if gen != _build_gen or not is_inside_tree():
 					return false
-			# If an earlier in-flight job is building the same hull geometry key, finish up to it in roster order
-			# so this ship hits FxHull's shared BVH cache instead of building the same BVH twice.
-			var hull_tag := "%s|%s" % [sv.code, sv.hull_res] if not sv.hull_res.is_empty() else ""
-			if not hull_tag.is_empty():
-				var dup_idx := -1
-				for qi in _hull_analyses.size():
-					if str(_hull_analyses[qi].get("building_tag", "")) == hull_tag:
-						dup_idx = qi
-				if dup_idx >= 0:
-					for _k in dup_idx + 1:
-						if not await _install_ship(gen, _hull_analyses[0], total):
-							return false
-			while _hull_analyses.size() >= _max_hull_analyses():
-				if not await _install_ship(gen, _hull_analyses[0], total):
+			# If an earlier in-flight job is building the same hull geometry key, start after it registers, so this ship
+			# hits FxHull's shared BVH cache instead of building the same BVH twice. The ships behind it go on meanwhile.
+			install.hull_tag = "%s|%s" % [sv.code, sv.hull_res] if not sv.hull_res.is_empty() else ""
+			if _hull_in_build(install.hull_tag):
+				install.twin = true
+			else:
+				if not await _free_hull_worker(gen, total) or not await _start_hull_analysis(gen, install):
 					return false
-			load_ship_code = sv.code
-			var geo_time := [Time.get_ticks_usec(), 0]
-			_ls_mark("hull geometry snapshot", geo_time[0])
-			var ms_list: Array = sv.meshes if not sv.a4 else []
-			var squad := bool(u["squadron"]) or str(u["cls"]) == "Squadron"
-			var checkpoint := func() -> bool:
-				geo_time[1] += Time.get_ticks_usec() - int(geo_time[0])
-				var keep := true
-				if Time.get_ticks_usec() - _ls_t >= LOAD_GEOMETRY_SLICE_US:
-					keep = await _ls_yield(gen, true)
-				geo_time[0] = Time.get_ticks_usec()
-				return keep
-			analysis = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
-			if analysis.is_empty():
-				return false
-			# Issue 3722: FxHull._join_geometry caches faces and the collision tree
-			# only for a keyed build. Reuse existing stage hits, but keep new title
-			# geometry local to this ship's registration.
-			if title_backdrop:
-				(analysis["geometry"] as Dictionary).erase("key")
-			if not hull_tag.is_empty() and (analysis["geometry"] as Dictionary).has("key") and int(analysis["geometry"]["tid"]) >= 0:
-				building_tag = hull_tag
 			# Keep registration's second clearance solve in roster order, before a new neighbour enters views.
 			if fast:
 				_set_rest_band(u, sv)
-				rest_ready = true
-			var g_us := int(geo_time[1]) + Time.get_ticks_usec() - int(geo_time[0])
-			_ls["geo"] = int(_ls.get("geo", 0)) + g_us
-			if g_us > int(_ls.get("worst_geo", 0)):
-				_ls["worst_geo"] = g_us
-				_ls["worst_geo_code"] = sv.code
-		var install := {"unit": u, "view": sv, "mode": pm_was, "count": i + 1,
-			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS,
-			"analysis": analysis, "rest_ready": rest_ready, "building_tag": building_tag}
-		var has_async_tid := not analysis.is_empty() and int(analysis.geometry.tid) >= 0
-		if has_async_tid or not _hull_analyses.is_empty():
+				install.rest_ready = true
+			load_ship_code = sv.code
+		var waits: bool = install.has("twin") or (not install.analysis.is_empty() and int(install.analysis.geometry.tid) >= 0)
+		if waits or not _hull_analyses.is_empty():
 			_hull_analyses.append(install)
 			if fast and not await _drain_ready_hull_analyses(gen, total):
 				return false
@@ -8776,16 +8890,14 @@ func _drawn_hull_hex(p: Vector2, plate_hover := false) -> Vector2i:
 		if not is_instance_valid(sv) or sv.dead or not sv.is_visible_in_tree() or not VU.has(id):
 			continue
 		var u: Dictionary = VU[id]
-		var c := sv.visual_position()
 		# The plate pass repeats this pick even for a stationary pointer. Reuse only
 		# clear misses on the same projection. Clicks and close calls stay exact.
 		var pc: PlateProjection = _plate_proj_cache.get(id) if plate_hover else null
 		var wing := bool(u.get("squadron", false))
-		if pc != null and pc.miss == p and pc.wing == wing:
-			var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
-			if pc.matches(sv, c, sv.global_basis, pivot, _plate_cam_gen):
-				pc.checked_pass = _plate_pass
-				continue
+		if pc != null and pc.miss == p and pc.wing == wing and pc.current(sv, _plate_cam_gen):
+			pc.checked_pass = _plate_pass
+			continue
+		var c := sv.visual_position()
 		if cam.is_position_behind(c):
 			continue
 		var sc: Vector2 = cam.unproject_position(c)
@@ -11474,18 +11586,29 @@ var showcase_ready := false
 
 
 # Issue 1777: how far the farthest board hex lies from a point (the shadow reach must cover the whole board at any zoom)
-var _board_cells_xz := PackedVector2Array()
+# Issue 4312: the farthest hex from anywhere is a corner of the board's outline, so only the outline is measured, and only
+# when the camera's target moves.
+var _board_rim := PackedVector2Array()
+var _board_rim_cells := -1
+var _board_far_from := Vector2.INF
+var _board_far_reach := 0.0
 func _board_far(p: Vector3) -> float:
-	if _board_cells_xz.size() != board.cells.size():
-		_board_cells_xz.clear()
+	var p2 := Vector2(p.x, p.z)
+	if _board_rim_cells != board.cells.size():
+		_board_rim_cells = board.cells.size()
+		var cells := PackedVector2Array()
 		for c in board.cells:
 			var w: Vector3 = board.hex_world(float(c["q"]), float(c["r"]))
-			_board_cells_xz.append(Vector2(w.x, w.z))
+			cells.append(Vector2(w.x, w.z))
+		_board_rim = Geometry2D.convex_hull(cells) if cells.size() > 2 else cells
+	elif p2 == _board_far_from:
+		return _board_far_reach
 	var far := 0.0
-	var p2 := Vector2(p.x, p.z)
-	for c in _board_cells_xz:
+	for c in _board_rim:
 		far = maxf(far, p2.distance_squared_to(c))
-	return sqrt(far)
+	_board_far_from = p2
+	_board_far_reach = sqrt(far)
+	return _board_far_reach
 
 
 func _process(dt: float) -> void:
@@ -11561,6 +11684,8 @@ var _plate_cam_vs := Vector2(-1.0, -1.0)
 var _plate_cam_gen := 0
 var _plate_pass := 0
 var _plate_projections := 0
+var _full_plates := 0   # issue 4312: full plates the last pass showed; only those answer a hover
+var _plate_look := []
 
 
 class PlateProjection:
@@ -11580,6 +11705,80 @@ class PlateProjection:
 	var lifted: Vector2
 	var box: Rect2
 	var box_ready: bool
+	# Issue 4312: the exact pose the last check saw. While it has not changed at all, that check's answer still holds.
+	var view: ShipView
+	var held_root: Transform3D
+	var held_tilt: Basis
+	var held_slide: Vector3
+	var held_guard: Vector3
+	var held_lift: float
+	# What the plate was last built from. quiet: a compact plate, or none because the ship is out of view (away).
+	var quiet := false
+	var away := false
+	var plate: Plate
+	var unit: Dictionary
+	var base: Dictionary
+	var parts: Array
+	var hp: Variant
+	var shp: Variant
+	var regen_lock: Variant
+	var generator_lost: Variant
+	var urgent: Variant
+	var pd: Variant
+	var sync: Variant
+	var odds: int
+
+	func note(u: Dictionary, d: Dictionary, from: Dictionary, chance: int, shown: Plate, out_of_view: bool) -> void:
+		quiet = true
+		away = out_of_view
+		plate = shown
+		unit = u
+		base = from
+		parts = from["sections"]
+		hp = d.get("hp")
+		shp = d.get("shp")
+		regen_lock = d.get("regenLock")
+		generator_lost = from["generator_lost"]
+		urgent = from.get("urgent")
+		pd = from.get("pd")
+		sync = from.get("sync")
+		odds = chance
+
+	# The rules give a changed ship a new row and a hit gives it a new section list; the rest is written in place.
+	func unchanged(u: Dictionary, d: Dictionary, from: Dictionary, chance: int, shown: Plate) -> bool:
+		if not is_same(u, unit) or not is_same(from, base) or shown != plate:
+			return false
+		if away:
+			return shown == null or not (shown.wanted or shown.visible)
+		return shown != null and shown.wanted and hp == d.get("hp") and shp == d.get("shp") and regen_lock == d.get("regenLock") \
+			and is_same(from["sections"], parts) and generator_lost == from["generator_lost"] and odds == chance \
+			and urgent == from.get("urgent") and pd == from.get("pd") and sync == from.get("sync")
+
+	# The battle holds every ship directly, so a ship's own transform moves whenever its drawn one does.
+	func still(sv: ShipView, gen: int) -> bool:
+		return generation == gen and sv == view and sv._guard_local_offset == held_guard and sv.path_dur <= 0.0 \
+			and sv._rest_s + sv.foot_shift == held_slide and yaw == sv._rest_y and scale == sv._rest_k \
+			and size == Vector3(sv.L, sv.half_w, sv.half_h) \
+			and sv.hull_lift + sv.band_y == held_lift and sv.transform == held_root \
+			and (sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY) == held_tilt
+
+	func hold(sv: ShipView) -> void:
+		view = sv
+		held_root = sv.transform
+		held_tilt = sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+		held_slide = sv._rest_s + sv.foot_shift
+		held_guard = sv._guard_local_offset
+		held_lift = sv.hull_lift + sv.band_y
+
+	# true while the last projection still stands for this pose: untouched, or drifted less than a plate would show
+	func current(sv: ShipView, gen: int) -> bool:
+		if still(sv, gen):
+			return true
+		var tilt := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+		if not matches(sv, sv.visual_position(), sv.global_basis, tilt, gen):
+			return false
+		hold(sv)
+		return true
 
 	# Measure accumulated drift since the last projection. A flown path,
 	# root turn, rest-pose change or camera change always gets its exact projection.
@@ -11604,6 +11803,11 @@ class BoardMark:
 	var footprint: bool
 	var highlight: bool
 	var blocked: bool
+	var root: Transform3D      # issue 4312: the pose, footprint mark, length and shift the cells and radius were read from
+	var length: float
+	var drawn: MeshInstance3D
+	var shift: Vector3
+	var picked: bool
 
 
 var _mark_inputs: Array[BoardMark] = []
@@ -11612,11 +11816,78 @@ var _marks_had_death := false
 var _mark_death_excl: Array[BoardMark] = []
 var _mark_death_sig: Array = []
 var _mark_layouts := 0
+var _mark_look := []
 var _visible_frame := {}
 var _frame_scale := -1.0
 var _frame_area := Rect2()
 var _frame_regions: Array[Rect2] = []
 var _visible_regions: Array[Rect2] = []
+# Issue 4312: the same clear space without the regions that lie inside another one, for the edge guides. A point is in the
+# full set exactly when it is in this one, and a ray leaves both at the same place. A layout still on the move uses the
+# full set; the short one is made once a layout has held for a frame.
+var _guide_regions: Array[Rect2] = []
+var _guide_visible: Array[Rect2] = []
+var _guide_rev := 0
+var _guide_short := false
+var _guide_new := true
+var _relay_seat := []
+
+
+# One subject's edge guide, kept while the subject, the camera and the clear space are the same.
+class GuideMemo:
+	var unit: Dictionary
+	var id: String
+	var at: Vector3
+	var gen := -1
+	var rev := -1
+	var guide := {}
+
+
+var _guide_foes: Array[GuideMemo] = []
+var _guide_units: Array = []
+var _guide_count := -1
+var _guide_goal := GuideMemo.new()
+
+
+static func _widest_regions(regions: Array[Rect2]) -> Array[Rect2]:
+	var by_size := regions.duplicate()
+	by_size.sort_custom(func(a: Rect2, b: Rect2) -> bool: return a.get_area() > b.get_area())
+	var out: Array[Rect2] = []
+	for r: Rect2 in by_size:
+		var inside := false
+		for wide in out:
+			if wide.encloses(r):
+				inside = true
+				break
+		if not inside:
+			out.append(r)
+	return out
+
+
+# Empty while the subject shows in clear space.
+func _edge_guide(memo: GuideMemo, at: Vector3) -> Dictionary:
+	if memo.gen == _plate_cam_gen and memo.rev == _guide_rev and memo.at == at:
+		return memo.guide
+	if not _guide_short and not _guide_new:
+		_guide_short = true
+		_guide_regions = _widest_regions(_frame_regions)
+		_guide_visible = _widest_regions(_visible_regions)
+	memo.gen = _plate_cam_gen
+	memo.rev = _guide_rev
+	memo.at = at
+	memo.guide = {} if cam.sees_clear(at, _guide_visible) else cam.edge_guide(at, _frame_area, _guide_regions)
+	return memo.guide
+
+
+# The camera's pose, lens and window as one number, so a frame can tell that none of them moved.
+func _mark_camera(vs: Vector2) -> void:
+	var cam_xf := cam.get_camera_transform()
+	var cam_proj := cam.get_camera_projection()
+	if cam_xf != _plate_cam_xf or cam_proj != _plate_cam_proj or vs != _plate_cam_vs:
+		_plate_cam_xf = cam_xf
+		_plate_cam_proj = cam_proj
+		_plate_cam_vs = vs
+		_plate_cam_gen += 1
 
 
 func _step_battle_framing() -> void:
@@ -11634,37 +11905,57 @@ func _step_battle_framing() -> void:
 		var frame: Dictionary = hud.battle_frame()
 		_frame_area = frame.area
 		_frame_regions = CamRig.clear_regions(frame.area, frame.covers)
-	if not showcase:
-		board.place_relay_label(cam, visible.covers)
+		_guide_regions = _frame_regions
+		_guide_visible = _visible_regions
+		_guide_rev += 1
+		_guide_short = false
+		_guide_new = true
+	else:
+		_guide_new = false
+	_mark_camera(_plate_cam_vs)
+	if not showcase and is_instance_valid(board.relay_label):
+		var seat := [board.relay_label, _plate_cam_gen, _guide_rev]
+		if seat != _relay_seat:
+			_relay_seat = seat
+			board.place_relay_label(cam, visible.covers)
 	var regions := _frame_regions
 	if not opening and _follow_ship != "" and cam_director.can_follow(game_t) and not (cam is CamRig and cam.manual_camera_active()) and is_instance_valid(views.get(_follow_ship)) and not views[_follow_ship].dead:
 		var victim := str(aim.get("t", "")) if aim.get("a", "") == _follow_ship else ""
 		var victim_hidden: bool = is_instance_valid(views.get(victim)) and not views[victim].dead and not cam.sees_clear(_pos(victim), regions)
 		if victim_hidden or not cam.sees_clear(_pos(_follow_ship), regions):
 			_frame_pair(_follow_ship, victim, regions)
-	var visible_regions := _visible_regions
 	var objective_id := _moving_objective_id()
 	var goal := _fixed_objective
 	if is_instance_valid(views.get(objective_id)) and not views[objective_id].dead:
 		goal = _pos(objective_id)
-	if goal != Vector3.INF and not cam.sees_clear(goal, visible_regions):
-		var guide: Dictionary = cam.edge_guide(goal, _frame_area, regions)
+	if goal != Vector3.INF:
+		# The HUD keeps the guides it is given and compares the next set with them, so each frame hands over its own copies.
+		var guide := _edge_guide(_guide_goal, goal).duplicate()
 		if not guide.is_empty():
 			guide["objective"] = true
 			guide["count"] = 0
 			guides.append(guide)
-	for u in V.get("units", []):
-		var id := str(u["id"])
-		if u["side"] != "enemy" or u["dead"] or u["squadron"] or id == objective_id:
+	var units: Array = V.get("units", [])
+	if not is_same(units, _guide_units) or units.size() != _guide_count:
+		_guide_units = units
+		_guide_count = units.size()
+		_guide_foes.clear()
+		for u in units:
+			if u["side"] == "enemy" and not u["squadron"]:
+				var memo := GuideMemo.new()
+				memo.unit = u
+				memo.id = str(u["id"])
+				_guide_foes.append(memo)
+	for memo in _guide_foes:
+		if memo.unit["dead"] or memo.id == objective_id:
 			continue
-		if not is_instance_valid(views.get(id)) or views[id].dead or not views[id].visible:
+		var foe = views.get(memo.id)
+		if not is_instance_valid(foe) or foe.dead or not foe.visible:
 			continue
-		var p := _pos(id)
-		if cam.sees_clear(p, visible_regions):
-			continue
-		var guide: Dictionary = cam.edge_guide(p, _frame_area, regions)
+		var guide := _edge_guide(memo, (foe as ShipView).visual_position())
 		if guide.is_empty():
 			continue
+		guide = guide.duplicate()
 		var grouped := false
 		for g in guides:
 			if g.get("objective", false):
@@ -11681,13 +11972,7 @@ func _step_battle_framing() -> void:
 
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	_plate_pass += 1
-	var cam_xf := cam.get_camera_transform()
-	var cam_proj := cam.get_camera_projection()
-	if cam_xf != _plate_cam_xf or cam_proj != _plate_cam_proj or vs != _plate_cam_vs:
-		_plate_cam_xf = cam_xf
-		_plate_cam_proj = cam_proj
-		_plate_cam_vs = vs
-		_plate_cam_gen += 1
+	_mark_camera(vs)
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
 	var screen := Rect2(Vector2.ZERO, vs)
@@ -11696,7 +11981,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	if not cutting and screen.has_point(mouse) and not hud.over_ui(mouse):
 		var h := _ray_hex(mouse, true)
 		hover_id = str(_unit_at(h.x, h.y).get("id", ""))
-		if hover_id.is_empty():
+		if hover_id.is_empty() and _full_plates > 0:
 			hover_id = hud.plates_root.hovered_ship(mouse)
 	var target_box := Rect2()
 	var bracket_id := ""
@@ -11721,17 +12006,32 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	var deck_id := ""
 	if not cutting and hud.ledger != null and not hud.ledger.playing and hud.ledger.is_visible_in_tree():
 		deck_id = str(hud.ledger.ship.get("id", ""))
+	var layer: HUD.PlateLayer = hud.plates_root
+	var shown_plates: Dictionary = layer.plates
+	var k: float = hud.k
+	# Issue 4312: everything the plates share. While it holds, a compact plate whose ship, readout and place have not
+	# changed is left as it stands.
+	var look := [sel, hover_id, target, aim_tid, pinned_target_id, card_hover_id, deck_id, show_up, k]
+	var steady: bool = not cutting and aims.is_empty() and look == _plate_look
+	_plate_look = look
+	_full_plates = 0
 	for id in views:
 		var sv: ShipView = views[id]
 		var sid := str(id)
-		var u: Dictionary = VU[id] if VU.has(id) else _EMPTY_PLATE_DICT
+		var u: Dictionary = VU.get(id, _EMPTY_PLATE_DICT)
+		var pc: PlateProjection = _plate_proj_cache.get(id)
+		if pc != null:
+			if steady and pc.quiet and sid != bracket_id and not sv.dead and sv.visible \
+					and (pc.checked_pass == _plate_pass or pc.current(sv, _plate_cam_gen)) \
+					and pc.unchanged(u, disp.get(id, _EMPTY_PLATE_DICT), _plate_state[id], plate_odds.get(sid, -1), shown_plates.get(sid)):
+				continue
+			pc.quiet = false
 		var cut_target: bool = kill_cut and id == _cut_plate_target
 		var in_cut: bool = cut_target or (kill_cut and id == _cut_plate_attacker)
 		var cut_hidden := (kill_cut and not in_cut) or (cutting and not kill_cut and _cut_overlay_alpha <= 0.0)
 		if u.is_empty() or (not cut_target and (sv.dead or not sv.visible)) or cut_hidden:
 			_plate_proj_cache.erase(id)
-			hud.plates_root.set_ship_live(sid, Vector2.ZERO, _EMPTY_PLATE_DICT, false, false, false, false,
-				0.0, 0.0, -1, false, cam.r, hud.k, 0)
+			_put_plate_away(layer, sid)
 			continue
 		var aimed: bool = _aimed(id) or sid == aim_tid
 		var pinned_here: bool = not cutting and pinned_target_id == sid
@@ -11743,14 +12043,12 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			and (id == sel or id == hover_id or id == target or aimed))
 		var flags := int(id == sel) | (int(id == hover_id) << 1) | (int(aimed) << 2) | (int(full) << 3) \
 			| (int(sv.dead) << 4) | (int(in_cut) << 5) | (int(hovered_by_card) << 6) | (int(pinned_here) << 7)
-		var pc: PlateProjection = _plate_proj_cache.get(id)
 		if pc == null:
 			pc = PlateProjection.new()
 			_plate_proj_cache[id] = pc
 		var refresh := pc.state != flags
 		if not refresh and pc.checked_pass != _plate_pass:
-			var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
-			refresh = not pc.matches(sv, sv.visual_position(), sv.global_basis, pivot, _plate_cam_gen)
+			refresh = not pc.current(sv, _plate_cam_gen)
 		if refresh:
 			var position_3d := sv.visual_position()
 			_plate_projections += 1
@@ -11763,6 +12061,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			pc.scale = sv._rest_k
 			pc.size = Vector3(sv.L, sv.half_w, sv.half_h)
 			pc.state = flags
+			pc.hold(sv)
 			pc.behind = cam.is_position_behind(position_3d)
 			pc.anchor = Vector2.INF
 			pc.box = Rect2()
@@ -11779,8 +12078,9 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var sp: Vector2
 		if behind or not screen_pad.has_point(ship_sp):
 			if not in_cut:
-				hud.plates_root.set_ship_live(sid, Vector2.ZERO, _EMPTY_PLATE_DICT, false, false, false, false,
-					0.0, 0.0, -1, false, cam.r, hud.k, 0)
+				_put_plate_away(layer, sid)
+				if not cutting:
+					pc.note(u, _EMPTY_PLATE_DICT, _plate_state[id], -1, shown_plates.get(sid), true)
 				continue
 			# A kill camera can frame only the wreck. Give the off-camera attacker an edge anchor.
 			var edge_sp := ship_sp
@@ -11792,7 +12092,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 				pc.box_ready = true
 			sp = edge_sp.clamp(Vector2.ZERO, vs)
 		else:
-			sp = ship_sp + (pc.lifted - ship_sp).limit_length((36.0 if full else 15.0) * hud.k)
+			sp = ship_sp + (pc.lifted - ship_sp).limit_length((36.0 if full else 15.0) * k)
 		var base_state: Dictionary = _plate_state[id]
 		var friend: bool = bool(base_state["friend"])
 		var d: Dictionary = disp[id] if disp.has(id) else _EMPTY_PLATE_DICT
@@ -11811,8 +12111,12 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var odds: int = int(plate_odds.get(sid, -1)) if not friend else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority: int = 4 if cut_target else (3 if in_cut or sid == sel else (2 if full else 0))
 		# issue 4054 A8: every plate gets its hull box, so compact pips keep off the ship models too
-		hud.plates_root.set_ship_live(sid, sp, base_state, up, disabled, crippled, spent, shield, hull_fraction, odds,
-			full, cam.r, hud.k, priority, hull_box if not behind else Rect2())
+		layer.set_ship_live(sid, sp, base_state, up, disabled, crippled, spent, shield, hull_fraction, odds,
+			full, cam.r, k, priority, hull_box if not behind else Rect2())
+		if full:
+			_full_plates += 1
+		elif not cutting:
+			pc.note(u, d, base_state, plate_odds.get(sid, -1), shown_plates.get(sid), false)
 		if sid == bracket_id and not kill_cut and not friend:
 			target_box = _ship_target_box(sv, vs)
 	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
@@ -11829,6 +12133,14 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		blockers = blockers.duplicate()
 		blockers.append(keep)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing, -1 if keep.has_area() else hud.label_blockers_rev())
+
+
+# A ship with nothing to show: its plate leaves the board. Most frames it already has.
+func _put_plate_away(layer: HUD.PlateLayer, id: String) -> void:
+	var plate: Plate = layer.plates.get(id)
+	if plate != null and (plate.wanted or plate.visible):
+		layer.set_ship_live(id, Vector2.ZERO, _EMPTY_PLATE_DICT, false, false, false, false,
+			0.0, 0.0, -1, false, cam.r, hud.k, 0)
 
 
 # Issue 3102: the hull's fitted box (length, beam and height, turrets included) on screen, so a full plate sits clear
@@ -11987,10 +12299,15 @@ func _board_marks(show_up: bool) -> void:
 		fan_root.visible = zoom_alpha > 0.001
 	if is_instance_valid(efan_root):
 		efan_root.visible = zoom_alpha > 0.001
+	# Issue 4312: everything the marks share. While it holds, a ship that has not moved or been picked keeps its row.
+	var look := [sel, target, aim_tid, fire_tid, _pinned_uid, hud_vis, player_firing]
+	var steady := look == _mark_look
+	_mark_look = look
 	for id in views:
 		var sv: ShipView = views[id]
 		var sid := str(id)
-		sv.step_board_mark_alpha(game_t, zoom_alpha)
+		if sv.dead or zoom_alpha <= 0.0 or sv._board_mark_alpha != zoom_alpha:
+			sv.step_board_mark_alpha(game_t, zoom_alpha)
 		if sv.dead:
 			_retire_dead_plate(sid, sv)
 			if zoom_alpha > 0.0 and sv.visible and gfx != null:
@@ -12011,29 +12328,48 @@ func _board_marks(show_up: bool) -> void:
 					death_sig.append(dcells)
 					death_sig.append(half_span)
 			continue
-		_breathe_ring(sv, show_up and id == sel and not player_firing)
+		var is_up: bool = show_up and id == sel and not player_firing
+		if is_up or (sv.ring != null and sv.ring.scale.x != 1.0):
+			_breathe_ring(sv, is_up)
 		if showcase or warming or not sv.visible or sv.marker == null or sv.ring == null:
 			continue
+		if steady and count < _mark_inputs.size():
+			var kept := _mark_inputs[count]
+			if kept.view == sv and kept.drawn == sv.marker and not kept.highlight and kept.picked == sv._drop_sel \
+					and kept.shift == sv.foot_shift and kept.length == sv.L and sv.global_transform == kept.root:
+				count += 1
+				continue
 		var selected := sv.has_highlight()
 		var rank: int = 3 if aim_tid == sid else (2 if sid == sel else int(selected))
 		var highlight := not player_firing and selected
 		var pinned_enemy := sid == _pinned_uid and VU.has(sid) and str(VU[sid].get("side", "")) == "enemy"
 		var hide_target_foot := (sid == target or sid == fire_tid or pinned_enemy) and hud_vis
 		var footprint := not player_firing and not highlight and not hide_target_foot
-		var radius := sv.mark_radius(highlight)
 		if count == _mark_inputs.size():
 			_mark_inputs.append(BoardMark.new())
 		var mark := _mark_inputs[count]
 		count += 1
-		# Avoid building a packed array every idle frame when the ship root and heading have not moved.
+		# A ship that has not moved keeps its cells and its footprint's size. Only the highlight ring breathes.
+		var root_xf := sv.global_transform
+		var moved: bool = mark.view != sv or root_xf != mark.root or sv.marker != mark.drawn or sv.foot_shift != mark.shift or sv.L != mark.length
+		var radius := mark.radius
+		if moved or highlight or mark.highlight:
+			radius = sv.mark_radius(highlight)
 		var cells := mark.cells
-		var stern := sv.global_position
-		if sv.foot_shift.x > 0.0:
-			var bow := sv.to_global(sv.foot_shift * 2.0)
-			if cells.size() != 2 or cells[0] != Vector2(stern.x, stern.z) or cells[1] != Vector2(bow.x, bow.z):
+		mark.picked = selected
+		if moved:
+			mark.root = root_xf
+			mark.drawn = sv.marker
+			mark.shift = sv.foot_shift
+			mark.length = sv.L
+			# Avoid building a packed array when the ship root and heading have not moved.
+			var stern := root_xf.origin
+			if sv.foot_shift.x > 0.0:
+				var bow := sv.to_global(sv.foot_shift * 2.0)
+				if cells.size() != 2 or cells[0] != Vector2(stern.x, stern.z) or cells[1] != Vector2(bow.x, bow.z):
+					cells = sv.mark_cells()
+			elif cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
 				cells = sv.mark_cells()
-		elif cells.size() != 1 or cells[0] != Vector2(stern.x, stern.z):
-			cells = sv.mark_cells()
 		if mark.view != sv or mark.id != sid or mark.rank != rank or mark.highlight != highlight \
 				or mark.footprint != footprint or mark.cells != cells:
 			dirty = true

@@ -85,6 +85,252 @@ var dtip_text: RichTextLabel
 var aichip: Label
 const PlateLayer = preload("res://ui/battle/ship_plate_layer.gd")
 var plates_root: PlateLayer
+
+
+# Issue 4312: ship_plate_layer.gd's packing, worked out with less searching and the same answer to the bit
+# (scenes/battle/test/battle_perf_4312_check.gd packs both side by side). Two things are saved. A plate keeps its seat while
+# nothing changed inside the part of the screen its last search looked at. And a slot stops sliding once it is already
+# further from the ship than the best one found, since a slide only ever moves away.
+class PlatePack extends PlateLayer:
+	const EVERYWHERE := Rect2(-1.0e7, -1.0e7, 2.0e7, 2.0e7)
+	var _ranked: Array[Plate] = []          # the plates in packing order, with the seats and hulls of the last pass
+	var _ranked_seats: Array[Rect2] = []
+	var _ranked_hulls: Array[Rect2] = []
+	var _stirred: Array[Rect2] = []         # where something appeared, moved or left since the last pass
+	var _near: Array[Rect2] = []
+	var _pack_area := Rect2()
+	var _pack_gap := -1.0
+	var _ranked_band := -1.0
+
+	func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(),
+			target_firing := false, blockers_rev := -1) -> void:
+		if not _layout_dirty and viewport_size == _last_vs and k == _last_k and target_box == _last_target_box:
+			var blockers_same := (blockers_rev >= 0 and blockers_rev == _last_blockers_rev and is_same(blockers, _last_blockers_ref)) \
+				or _blockers_equal(blockers, _last_blockers)
+			if blockers_same:
+				_show_target(target_box, target_firing)
+				skipped_passes += 1
+				return
+		layout_passes += 1
+		_layout_dirty = false
+		var gap := maxf(3.0, 5.0 * k)
+		var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
+		var afresh := area != _pack_area or gap != _pack_gap
+		_pack_area = area
+		_pack_gap = gap
+		_stirred.clear()
+		for r in _last_blockers:
+			if not blockers.has(r):
+				_stirred.append(r)
+		for r: Rect2 in blockers:
+			if not _last_blockers.has(r):
+				_stirred.append(r)
+		if target_box != _last_target_box:
+			_stir(_last_target_box)
+			_stir(target_box)
+		_last_vs = viewport_size
+		_last_k = k
+		_last_target_box = target_box
+		_copy_blockers(blockers)
+		_last_blockers_rev = blockers_rev
+		_last_blockers_ref = blockers if blockers_rev >= 0 else null
+		_taken.clear()
+		for b in blockers:
+			_taken.append(b as Rect2)
+		if target_box.has_area():
+			_taken.append(target_box)
+		_rank_plates(12.0 * k)
+		_ranked_seats.resize(_ranked.size())
+		hidden_count = 0
+		for i in _ranked.size():
+			var p := _ranked[i]
+			var held := p._placed_seated and not afresh and p.anchor == p._placed_anchor and p.size == p._placed_size
+			if held:
+				for r in _stirred:
+					if p._placed_reach.intersects(r):
+						held = false
+						break
+			p._placed_anchor = p.anchor
+			p._placed_size = p.size
+			if not held:
+				var before := p._placed_rect
+				p._placed_rect = _find_seat(p, area, gap)
+				p._placed_seated = true
+				if p._placed_rect != before:
+					_stir(before)
+					_stir(p._placed_rect)
+			var rect := p._placed_rect
+			_ranked_seats[i] = rect
+			if rect.has_area():
+				if not held or not p.visible or p.position != rect.position:
+					p.position = rect.position
+					p.show()
+				_taken.append(rect)
+			else:
+				p.hide()
+				hidden_count += 1
+		_show_target(target_box, target_firing)
+
+	func _show_target(box: Rect2, firing: bool) -> void:
+		if _target != box or _target_firing != firing:
+			_target = box
+			_target_firing = firing
+			queue_redraw()
+
+	func _stir(r: Rect2) -> void:
+		if r.has_area():
+			_stirred.append(r)
+
+	# The layer's order (priority, then rows from the bottom up, then the name), starting from the last pass's: it is
+	# nearly always still sorted. A plate whose place in the order changed looks for its seat again.
+	func _rank_plates(band: float) -> void:
+		if band == _ranked_band and _same_ranking(band):
+			return
+		_ranked_band = band
+		for p: Plate in plates.values():
+			p._placed_turn = layout_passes if p.wanted else -1
+		var kept: Array[Plate] = []
+		for i in _ranked.size():
+			var p = _ranked[i]
+			if is_instance_valid(p) and p._placed_turn == layout_passes:
+				kept.append(p)
+				p._placed_turn = -2
+				continue
+			_stir(_ranked_seats[i])
+			_stir(_ranked_hulls[i])
+			if is_instance_valid(p):
+				p._placed_seated = false
+		for id: String in plates:
+			var p: Plate = plates[id]
+			if p._placed_turn == layout_passes:
+				p._placed_id = id
+				p._placed_seated = false
+				p._placed_rect = Rect2()    # its seat and hull are new to the others, wherever they were last
+				p._placed_avoid = Rect2()
+				kept.append(p)
+		_ranked = kept.duplicate()
+		_ranked_hulls.resize(kept.size())
+		_hulls.clear()
+		for i in kept.size():
+			var p := kept[i]
+			var row := roundi(p.anchor.y / band)
+			p._placed_row = row
+			p._placed_priority = p.priority
+			var j := i
+			while j > 0:
+				var q := _ranked[j - 1]
+				if q.priority > p.priority or (q.priority == p.priority and (q._placed_row > row
+						or (q._placed_row == row and q._placed_id.naturalnocasecmp_to(p._placed_id) < 0))):
+					break
+				_ranked[j] = q
+				j -= 1
+			_ranked[j] = p
+		# Every plate inside the reordered span may have other plates ahead of it now, even one still at its old index.
+		var first := 0
+		var last := kept.size() - 1
+		while first <= last and _ranked[first] == kept[first]:
+			first += 1
+		while last > first and _ranked[last] == kept[last]:
+			last -= 1
+		for i in kept.size():
+			var p := _ranked[i]
+			if i >= first and i <= last:
+				p._placed_seated = false
+			if p.avoid != p._placed_avoid:
+				_stir(p._placed_avoid)
+				_stir(p.avoid)
+				p._placed_avoid = p.avoid
+			_ranked_hulls[i] = p.avoid
+			if p.avoid.has_area():
+				_hulls.append(p.avoid)
+
+	# The usual pass: the same plates in the same rows. Only the hulls that moved are noted.
+	func _same_ranking(band: float) -> bool:
+		var count := 0
+		for p: Plate in plates.values():
+			if p.wanted:
+				count += 1
+		if count != _ranked.size():
+			return false
+		for i in count:
+			var p = _ranked[i]
+			if not is_instance_valid(p) or not p.wanted or plates.get(p._placed_id) != p or p.priority != p._placed_priority \
+					or (p.anchor != p._placed_anchor and roundi(p.anchor.y / band) != p._placed_row):
+				return false
+		_hulls.clear()
+		for i in count:
+			var p := _ranked[i]
+			var hull := p.avoid
+			if hull != p._placed_avoid:
+				_stir(p._placed_avoid)
+				_stir(hull)
+				p._placed_avoid = hull
+				_ranked_hulls[i] = hull
+			if hull.has_area():
+				_hulls.append(hull)
+		return true
+
+	# ship_plate_layer.gd _nearby() and _slide(): outward from the ship on four sides, three offsets each.
+	func _find_seat(p: Plate, area: Rect2, gap: float) -> Rect2:
+		var size := p.size
+		var anchor := p.anchor
+		var home := Rect2(anchor - size * 0.5, size)
+		p._placed_reach = home
+		if size.x > area.size.x or size.y > area.size.y:
+			return Rect2()
+		# Only what stands near the ship can be in the way, unless a slot slides out of this window.
+		var window := (home.merge(p.avoid) if p.avoid.has_area() else home).grow_individual(
+			size.x + gap * 4.0, size.y + gap * 4.0, size.x + gap * 4.0, size.y + gap * 4.0)
+		_near.clear()
+		for r in _taken:
+			if window.intersects(r):
+				_near.append(r)
+		for r in _hulls:
+			if window.intersects(r):
+				_near.append(r)
+		var reach := home
+		var best := Rect2()
+		var best_cost := INF
+		for side in 4:
+			var axis := 1 if side < 2 else 0
+			var across := 1 - axis
+			var sign_dir := _DIRS[side][axis]
+			for offset: float in _OFFSETS:
+				var at := home.position
+				at[axis] += sign_dir * (size[axis] * 0.5 + gap)
+				at[across] += offset * size[across]
+				at = at.clamp(area.position, area.end - size)
+				var r := Rect2(at, size)
+				var cost := INF
+				while area.encloses(r):
+					cost = (anchor - anchor.clamp(r.position, r.end)).length() + absf(r.get_center()[across] - anchor[across]) * 0.25
+					if cost >= best_cost:
+						break
+					var padded := r.grow(gap - 0.01)
+					if not window.encloses(padded):
+						window = EVERYWHERE
+						_near.assign(_taken)
+						_near.append_array(_hulls)
+					reach = reach.merge(padded)
+					var edge := r.position[axis]
+					for other in _near:
+						if padded.intersects(other):
+							if sign_dir < 0.0:
+								edge = minf(edge, other.position[axis] - r.size[axis] - gap)
+							else:
+								edge = maxf(edge, other.end[axis] + gap)
+					if edge == r.position[axis]:
+						best = r
+						best_cost = cost
+						break
+					r.position[axis] = edge
+				if side == 0 and offset == 0.0 and best.has_area() and best.position.is_equal_approx(at):
+					p._placed_reach = reach.grow(1.0)
+					return best
+		p._placed_reach = reach.grow(1.0)
+		return best
+
+
 var floats_root: Control
 var plates: Dictionary:
 	get:
@@ -222,7 +468,7 @@ func _build_all() -> void:
 	root.add_child(_wave_layer)
 	_wave_layer.draw.connect(_draw_wave_marks)
 	if plates_root == null:
-		plates_root = PlateLayer.new()
+		plates_root = PlatePack.new()
 	root.add_child(plates_root)
 	if floats_root == null:
 		floats_root = Control.new()

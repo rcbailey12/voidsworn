@@ -1,0 +1,444 @@
+extends SceneTree
+# Issue 4312: the battle marks, plates and edge guides skip work for ships that did not change, and the ship build keeps
+# its hull workers busy. Two 24-ship battles run side by side: this code, and the bodies it replaced (before_4312.gd).
+# 1. Load: the same ships, order, random state, poses and hull geometry; every worker rule held.
+# 2. Reveal: the effect warm-up brings every warm mesh into the tree, at most 16 a frame, in far fewer frames.
+# 3. Fight: 380 frames of zoom, pan, turn, hover, selection, aim, damage, statuses, hidden ships, a cut, an open log and
+#    moving ships. Every plate, mark, guide and layout count matches the code before, frame by frame.
+# 4. Packer: hud.gd PlatePack against ship_plate_layer.gd place() on random boards.
+# 5. CPU: battle.marks_and_plates before and after, in milliseconds, on alternating frames of one process.
+#    godot --headless --path godot --script res://scenes/battle/test/battle_perf_4312_check.gd
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const BATTLE := preload("res://scenes/battle/battle.gd")
+const BEFORE := preload("res://scenes/battle/test/before_4312.gd")
+const WORK := preload("res://bench/perf_24ship_workload.gd")
+const HUD := preload("res://ui/battle/hud.gd")
+const LAYER := preload("res://ui/battle/ship_plate_layer.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const STAGE_IN := preload("res://render/stage_in.gd")
+const FRAMES := 380
+const WINDOW := Vector2i(2560, 1440)
+var fails := 0
+
+
+class Clock extends Node:
+	var step_count := 0
+	var now := 500.0
+	var dt := 0.0
+
+	func tick() -> void:
+		dt = 0.01
+		now += dt
+		step_count += 1
+
+
+func _init() -> void:
+	GUARD.arm(self, "battle_perf_4312_check", 300.0)
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		fails += 1
+
+
+func _run() -> void:
+	root.size = WINDOW
+	_packer()
+	# The new code loads first, so the files it reads are cached for the old: any gain below is on top of that.
+	var after := await _load_battle(BATTLE)
+	var before := await _load_battle(BEFORE)
+	if not after.is_empty() and not before.is_empty():
+		_loads(before, after)
+		var pair := [before.battle, after.battle]
+		# The opening tip card takes its place a few frames after a load, and plates keep clear of it.
+		for i in 20:
+			await process_frame
+		# A plate's stored size carries the rounding of its past seats, so both sides start from an empty packer.
+		_fresh_packer(before.battle, LAYER.new())
+		_fresh_packer(after.battle, HUD.PlatePack.new())
+		_fight(pair)
+		await _reveal(after.battle)
+	for side: Dictionary in [before, after]:
+		if side.has("battle"):
+			side.battle.queue_free()
+	for i in 6:
+		await process_frame
+	print("battle_perf_4312_check: %s" % ("all good" if fails == 0 else "%d FAILED" % fails))
+	quit(1 if fails else 0)
+
+
+# ---- 1. load
+
+func _load_battle(script: GDScript) -> Dictionary:
+	HULL.clear_static()
+	var b: Node = script.new()
+	b.args.merge({"quiet": true, "quality": "max", "sliced-load": true}, true)
+	b.tips_off = true
+	b.external = true
+	root.add_child(b)
+	seed(4312)
+	b.start_scenario(WORK.scenario())
+	var most := 0
+	var facts := []
+	var t0 := Time.get_ticks_msec()
+	while b.warming or b.busy or b.api == null or b.views.is_empty():
+		if Time.get_ticks_msec() - t0 > 120000:
+			_check(false, "the battle loads (stuck in %s)" % b.load_phase)
+			b.queue_free()
+			return {}
+		await process_frame
+		most = maxi(most, _running(b))
+		if facts.is_empty() and b.load_phase == "after_ships":
+			facts = _facts(b)
+	b.opening = false
+	return {"battle": b, "facts": facts, "most": most, "ms": int(b.load_stats.ms), "frames": int(b.load_stats.frames)}
+
+
+func _running(b: Node) -> int:
+	var n := 0
+	for entry: Dictionary in b._hull_analyses:
+		var tid := int(entry.get("analysis", {}).get("geometry", {}).get("tid", -1))
+		if tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
+			n += 1
+	return n
+
+
+# What a load decides for each ship. A wing's craft circle on the clock, so their mesh points are left to the render check.
+func _facts(b: Node) -> Array:
+	var trees := {}
+	var out := [b.gfx.ships.keys(), b.views.keys(), b.gfx.rng.state]
+	for id in b.views:
+		var sv = b.views[id]
+		var hull = b.gfx.ships[id].hull
+		var row := [id, sv.code, sv.transform, sv.band_y, sv.rest_yaw, sv.rest_shift, sv.rest_scale, sv.meshes.size(), sv.process_mode, hull.tri_count]
+		if hull.tm != null:
+			trees[hull.tm.get_instance_id()] = true
+			if sv.squad_kind.is_empty():
+				row.append_array([hull.box, hull.core, hull.bow, hull.sp, hull.sn, hull.ssec, hash(hull.tm.get_faces())])
+		out.append(row)
+	out.append(trees.size())
+	return out
+
+
+func _loads(before: Dictionary, after: Dictionary) -> void:
+	for i in mini(before.facts.size(), after.facts.size()):
+		if before.facts[i] != after.facts[i]:
+			print("load differs: %s\n         now: %s" % [str(before.facts[i]).left(600), str(after.facts[i]).left(600)])
+	_check(before.facts.size() == 28 and before.facts == after.facts, "24 ships load the same: order, random state, rest poses, hull boxes, samples, collision faces and %s shared trees" % str(after.facts[-1]))
+	var cap: int = BATTLE._max_hull_analyses() + BATTLE.TWIN_WORKERS
+	_check(after.most <= cap, "at most %d hull analyses ran at once (limit %d)" % [after.most, cap])
+	# Printed, not held: both follow how busy the machine's other cores are. _window() holds the rule itself.
+	print("ship build, 24 ships: before %d ms over %d frames, after %d ms over %d frames" % [before.ms, before.frames, after.ms, after.frames])
+	_window()
+
+
+# A slow hull at the front holds one worker, not the whole window: with three finished ships behind it, the next starts now.
+func _window() -> void:
+	var gate := Semaphore.new()
+	var b: Node = BATTLE.new()
+	var tids := [WorkerThreadPool.add_task(func() -> void: gate.wait())]
+	for i in 3:
+		tids.append(WorkerThreadPool.add_task(func() -> void: pass))
+	while not tids.slice(1).all(func(t: int) -> bool: return WorkerThreadPool.is_task_completed(t)):
+		OS.delay_msec(1)
+	for tid: int in tids:
+		b._hull_analyses.append({"analysis": {"geometry": {"tid": tid}}, "building_tag": "A" if tid == tids[0] else ""})
+	_check(b._running_hull_analyses() == 1, "one slow hull and three finished ones count as one running")
+	_check(b._hull_in_build("A") and not b._hull_in_build("B") and not b._hull_in_build(""), "a twin waits only for its own hull")
+	b._hull_analyses.clear()
+	gate.post()
+	for tid: int in tids:
+		WorkerThreadPool.wait_for_task_completion(tid)
+	b.free()
+
+
+# ---- 2. reveal
+
+# Headless draws nothing, so this plays the drawn frames itself while battle.gd paces the real warm-up.
+func _reveal(b: Node) -> void:
+	b.gfx.warmup_batch = STAGE_IN.WARM_BATCH
+	var done := [false]
+	var warm := func() -> void:
+		await b.gfx.warmup(b.cam)
+		done[0] = true
+	warm.call()
+	var paced := [0]
+	var pace := func() -> void:
+		paced[0] = 1 if await b._pace_warmup(b._build_gen, done) else -1
+	pace.call()
+	var parked := []
+	var frames := 0
+	var shown := 0
+	var most := 0
+	var t0 := Time.get_ticks_msec()
+	while paced[0] == 0 and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+		if parked.is_empty():
+			parked = b.gfx._warm_parked.duplicate()
+		var now := parked.filter(func(row: Array) -> bool: return is_instance_valid(row[0]) and (row[0] as Node).is_inside_tree()).size() if frames < 400 and not parked.is_empty() and shown < parked.size() else shown
+		if now > shown:
+			frames += 1
+			most = maxi(most, now - shown)
+			shown = now
+		RenderingServer.frame_post_draw.emit()
+	_check(paced[0] == 1 and done[0] and parked.size() > 100 and shown == parked.size(), "every warm mesh enters the tree (%d of %d)" % [shown, parked.size()])
+	_check(most <= STAGE_IN.MAX_STEP and b.gfx.warmup_batch == STAGE_IN.WARM_BATCH, "at most %d in a frame, and the count is back at two" % most)
+	print("effect reveal, %d meshes: before %d frames, after %d frames" % [parked.size(), parked.size() / 2, frames])
+	_check(frames < parked.size() / 2, "the reveal takes fewer frames than two a frame")
+
+
+# ---- 3. fight
+
+func _fresh_packer(b: Node, layer: Control) -> void:
+	var was: Control = b.hud.plates_root
+	was.get_parent().add_child(layer)
+	was.get_parent().move_child(layer, was.get_index())
+	b.hud.plates_root = layer
+	was.free()
+
+
+func _hold_still(b: Node, clock: Node) -> void:
+	for node: Node in [b, b.gfx, b.cam, b.hud]:
+		node.set_process(false)
+	b.game_t = 50.0
+	b.cam.r = 170.0
+	b.cam.b = 0.98
+	b.cam.snap()
+	var i := 0
+	for id in _ids(b):
+		var sv = b.views[id]
+		sv.set_process(false)
+		sv.fx_clock = clock
+		sv.bob_seed = i * 0.41
+		sv._bob_time = clock.now
+		sv._sway_mix = 1.0
+		sv._sway_last = {}
+		sv._sway_v = Vector3.ZERO
+		sv._motion_fx_step = -1
+		sv._ease_rest(100.0)
+		sv._ease_rest(100.0)
+		for puff: Dictionary in sv.puffs:
+			puff.t = 1e6
+		if not sv.squad_kind.is_empty():
+			sv.hull.clock = 40.0
+			sv.hull.sample_t = 0.0
+			sv.hull._attitudes.clear()
+			sv.hull._patrol_blend = sv.hull.patrol_target
+			sv.hull.step(0.0)
+			sv._guard_mix = 1.0 if is_instance_valid(sv.guard_carrier) else 0.0
+		i += 1
+	b._plate_proj_cache.clear()
+	b._mark_inputs.clear()
+	b.hud.plates_root._layout_dirty = true
+
+
+func _ids(b: Node) -> Array:
+	var ids: Array = b.views.keys()
+	ids.sort()
+	return ids
+
+
+# One scripted frame. Returns the pointer.
+func _direct(b: Node, f: int) -> Vector2:
+	var ids := _ids(b)
+	var foes := ids.filter(func(id: String) -> bool: return b.VU[id]["side"] == "enemy")
+	var mine := ids.filter(func(id: String) -> bool: return b.VU[id]["side"] == "player" and not b.VU[id]["squadron"])
+	var c = b.cam
+	match f:
+		60: b.sel = mine[2]
+		90: c.r = 90.0; c.snap()
+		115: c.r = 26.0; c.snap()
+		130: c.r = 64.0; c.snap()
+		140: c.r = 170.0; c.t = Vector3(20, 0, -15); c.snap()
+		180: b.target = foes[1]
+		190: b.target = ""; b.aim = {"t": foes[2], "a": b.sel}
+		200: b.aim = {}
+		205: b.disp[foes[0]]["hp"] *= 0.4; b.disp[mine[1]]["shp"] = 0.0
+		210: b._plate_state[foes[3]].sync = 30; b._plate_state[foes[3]].pd = 1
+		215: b.plate_odds = {foes[0]: 72, foes[4]: 55}
+		225: b.plate_odds = {}
+		230: b.views[foes[5]].visible = false
+		238: b.views[foes[5]].visible = true
+		242: b.disp[mine[0]]["regenLock"] = true
+		245: b.views[foes[1]].L *= 3.0; b.views[mine[4]].half_h *= 4.0
+		249: b.views[foes[1]].L /= 3.0; b.views[mine[4]].half_h /= 4.0
+		250, 262: b.hud.log_panel.visible = not b.hud.log_panel.visible
+		300: b.cine_saved = {"x": 1}; b._cut_plate_target = foes[1]; b._cut_plate_attacker = mine[0]
+		308: b.cine_saved = {}; b._cut_plate_target = ""; b._cut_plate_attacker = ""
+		350: c.t = Vector3(120, 0, 60); c.snap()
+	if f in [60, 180, 290]:
+		for id in ids:
+			b.views[id].set_selected(id == b.sel)
+	if f > 90 and f < 115:
+		c.a += 0.02
+		c.snap()
+	if f > 150 and f < 178:
+		c.t += Vector3(1.1, 0, 0.6)
+		c.snap()
+	if f >= 250 and f < 285:
+		b.views[mine[3]].position += Vector3(0.7, 0, 0.3)
+		b.views[foes[6]].rotation.y += 0.02
+	if f >= 275 and f < 295:
+		b.views[foes[7]].hull_pivot.rotation.z = 0.05 * sin(f * 0.6)
+	if f >= 318 and f < 348:
+		return Vector2(200 + (f - 318) * 60, 300 + (f - 318) * 26)
+	return Vector2(900, 500) if f >= 20 and f < 318 else Vector2(-10, -10)
+
+
+func _pass(b: Node, vs: Vector2, pointer: Vector2) -> int:
+	var t := Time.get_ticks_usec()
+	b._board_marks(true)
+	b._wave_marks(vs)
+	b._ship_plates(vs, pointer, true)
+	b.hud.place_wave_tag()
+	b._step_battle_framing()
+	return Time.get_ticks_usec() - t
+
+
+func _seen(b: Node) -> Dictionary:
+	var out := {"hidden": b.hud.plates_root.hidden_count, "layouts": b.hud.plates_root.layout_passes, "far": b._board_far(b.cam.t)}
+	for r in b.hud.plates_root._last_blockers:
+		out["panel %s" % r] = true
+	for i in b.hud._edge_guides.size():
+		out["guide %d" % i] = b.hud._edge_guides[i]
+	for id in b.views:
+		var p = b.hud.plates_root.plates.get(id)
+		out["plate " + id] = [p.position, p.size, p.full, p.state] if p != null and p.visible else []
+		var sv = b.views[id]
+		out["mark " + id] = [sv.marker.visible, sv.ring.visible, sv.ring.scale, sv._board_mark_alpha]
+	return out
+
+
+# Every step is called by hand and no engine frame runs in between: the two battles opened seconds apart, and their panels
+# still refresh on real time.
+func _fight(pair: Array) -> void:
+	var clock := Clock.new()
+	root.add_child(clock)
+	for b in pair:
+		_hold_still(b, clock)
+	var vs := root.get_visible_rect().size
+	var wrong := []
+	var spent := [[], []]
+	var plates := 0
+	var layouts := [0, 0]
+	for side in 2:
+		layouts[side] = -int(pair[side].hud.plates_root.layout_passes)
+	for f in FRAMES:
+		clock.tick()
+		var seen := []
+		for side in 2:
+			var b: Node = pair[side]
+			b.game_t += 0.01
+			var pointer := _direct(b, f)
+			for id in b.views:
+				seed(f)
+				b.views[id]._process(0.01)
+			_pass(b, vs, pointer)
+			var row := _seen(b)
+			row.layouts += layouts[side]
+			seen.append(row)
+		if f > 0:
+			for key in seen[0]:
+				if seen[0][key] != seen[1].get(key) and wrong.size() < 8:
+					wrong.append("frame %d %s: %s, now %s" % [f, key, str(seen[0][key]).left(90), str(seen[1].get(key)).left(90)])
+		plates += pair[1].hud.plates_root.visible_rects().size()
+	_check(wrong.is_empty() and plates > 2000, "%d frames show the same plates, marks and guides (%d plates seen) %s" % [FRAMES, plates, "\n".join(wrong)])
+	# A held camera over a living fleet: ships sway and the wings circle, as they do while the player thinks.
+	for b in pair:
+		b.cam.t = b.cam.home
+		b.cam.snap()
+	for f in 260:
+		clock.tick()
+		for side in ([0, 1] if f % 2 else [1, 0]):
+			var b: Node = pair[side]
+			b.game_t += 0.01
+			for id in b.views:
+				b.views[id]._process(0.01)
+			var us := _pass(b, vs, Vector2(900, 500))
+			if f >= 20:
+				spent[side].append(us)
+	for row: Array in spent:
+		row.sort()
+	var mid := [spent[0][120], spent[1][120]]
+	print("battle.marks_and_plates, 24 ships, median: before %.3f ms, after %.3f ms a frame; mean %.3f and %.3f ms" % [mid[0] / 1000.0, mid[1] / 1000.0, _mean(spent[0]), _mean(spent[1])])
+	# Measured at 57 to 69 percent. The limit leaves room for another machine's noise.
+	_check(mid[1] < mid[0] * 0.85, "marks and plates cost clearly less than before (%.0f%%)" % (100.0 * mid[1] / mid[0]))
+	clock.queue_free()
+
+
+func _mean(us: Array) -> float:
+	var sum := 0.0
+	for v in us:
+		sum += v
+	return sum / us.size() / 1000.0
+
+
+# ---- 4. packer
+
+func _packer() -> void:
+	var rng := RandomNumberGenerator.new()
+	var wrong := 0
+	var passes := 0
+	var spent := [0, 0]
+	for trial in 36:
+		rng.seed = 4312 + trial
+		var layers: Array[Control] = [LAYER.new(), HUD.PlatePack.new()]
+		for layer in layers:
+			root.add_child(layer)
+		var vs := Vector2(WINDOW) if trial % 3 else Vector2(1600, 900)
+		var k: float = vs.y / 1080.0
+		var spread := rng.randf_range(0.25, 0.9)
+		var ships := []
+		for i in rng.randi_range(8, 30):
+			var parts: Array[Dictionary] = []
+			ships.append({"id": "x%03d" % i if i % 2 else "p%d" % i, "size": Vector2(rng.randf_range(20, 160), rng.randf_range(14, 90)),
+				"at": vs * 0.5 + Vector2(rng.randf_range(-0.5, 0.5) * vs.x, rng.randf_range(-0.5, 0.5) * vs.y) * spread,
+				"full": i == 1 or i == 7, "rank": 3 if i == 0 else (2 if i == 7 or i == 1 else 0), "on": true, "lost": i % 5 == 0,
+				"base": {"name": "Ship %d" % i, "friend": i % 2 == 0, "sections": parts, "hunter": false, "shield_max": 10.0, "generator_lost": false},
+				"v": Vector2(rng.randf_range(-2, 2), rng.randf_range(-2, 2)) if i % 6 == 0 else Vector2.ZERO})
+		var blockers := []
+		for i in 12:
+			blockers.append(Rect2(Vector2(rng.randf() * vs.x, rng.randf() * vs.y), Vector2(rng.randf_range(60, 420), rng.randf_range(30, 200))))
+		var target := Rect2()
+		for f in 70:
+			var s: Dictionary = ships[rng.randi() % ships.size()]
+			match rng.randi() % 24:
+				0: blockers = blockers.duplicate(); blockers[rng.randi() % blockers.size()].position += Vector2(30, 10)
+				1: target = Rect2() if target.has_area() else Rect2(ships[0].at - Vector2(50, 40), Vector2(100, 80))
+				2: s.on = not s.on
+				3: s.rank = rng.randi() % 4
+				4:
+					for other in ships: other.at += Vector2(7.3, -3.1)
+				5: s.full = not s.full
+				6: s.lost = not s.lost
+				7:
+					for layer in layers: layer.remove_ship(s.id)
+				8:
+					if blockers.size() > 6: blockers = blockers.slice(0, -1)
+				9: k *= 1.02
+			for ship in ships:
+				ship.at += ship.v
+				for layer in layers:
+					if ship.on:
+						layer.set_ship_live(ship.id, ship.at, ship.base, false, false, ship.lost, false, 5.0, 0.5, -1, ship.full, 170.0, k, ship.rank, Rect2(ship.at - ship.size * 0.5 + Vector2(0, 6), ship.size))
+					else:
+						layer.set_ship_live(ship.id, Vector2.ZERO, {}, false, false, false, false, 0.0, 0.0, -1, false, 170.0, k, 0)
+			var was: int = layers[0].layout_passes
+			for side in 2:
+				var t := Time.get_ticks_usec()
+				layers[side].place(blockers, vs, k, target, false)
+				spent[side] += Time.get_ticks_usec() - t
+			passes += int(layers[0].layout_passes > was)
+			if layers[0].layout_passes != layers[1].layout_passes or layers[0].hidden_count != layers[1].hidden_count:
+				wrong += 1
+			for id in layers[0].plates:
+				var p = layers[0].plates[id]
+				var q = layers[1].plates.get(id)
+				if q == null or p.visible != q.visible or p.size != q.size or (p.visible and p.position != q.position):
+					wrong += 1
+		for layer in layers:
+			layer.free()
+	print("plate packing, %d layouts: before %.0f us, after %.0f us each" % [passes, spent[0] / float(passes), spent[1] / float(passes)])
+	_check(wrong == 0 and passes > 1000, "%d random layouts seat every plate the same (%d differ)" % [passes, wrong])

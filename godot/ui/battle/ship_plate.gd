@@ -31,6 +31,14 @@ var _num: Font = GS.num()
 var _placed_anchor := Vector2(INF, INF)
 var _placed_avoid := Rect2()
 var _placed_size := Vector2(-1.0, -1.0)
+# Issue 4312: the seat that packing gave this plate, the screen it searched for it, and its place in the order (hud.gd PlatePack).
+var _placed_seated := false
+var _placed_rect := Rect2()
+var _placed_reach := Rect2()
+var _placed_id := ""
+var _placed_row := 0
+var _placed_priority := 0
+var _placed_turn := -1
 # Live presentation cache for allocation-free per-frame updates from battle.gd (avoids state == data alias trap).
 var redraw_count := 0
 var _live_init := false

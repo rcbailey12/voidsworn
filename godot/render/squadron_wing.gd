@@ -30,6 +30,11 @@ const JINK := 0.26
 const ROLL_SLOT := 3.65
 const ROLL_TIME := 1.45
 const TURN_SAMPLE := 0.06
+# Issue 4312: the parked loop is a fixed curve in time, so it is sampled on this grid and read back as a cubic. One turn
+# sample is a whole number of steps, so the points before, at and after a craft all share one weight.
+const PATH_TURN := 3    # grid steps in one TURN_SAMPLE
+const PATH_STEP := TURN_SAMPLE / PATH_TURN
+const PATH_POINTS := 2 * PATH_TURN + 4   # from one turn sample back to one ahead, plus the cubic's end points
 var craft: Array = []
 var trails: Array = []
 var rests: Array = []
@@ -47,8 +52,13 @@ var _patrol_tier := 0.0
 var _patrol_axes: Array[Vector3] = []
 var _attitudes: Array[Quaternion] = []
 var _patrol_blend := 0.0
+var _paths: Array[PackedVector3Array] = []   # per craft: PATH_POINTS of its loop, the first at grid step _path_k
+var _path_k := 0
+var _path_ready := false
+var _spare_rows: Array = []   # retired trail samples, written again instead of a new one per sample
 var sample_t := 0.0
 var trail_mat: ShaderMaterial
+var _trail_col := Color.WHITE   # the faction's engine colour, read once at setup
 const TRAIL_LIFE := 0.65
 const TRAIL_LIFE_CHORUS := 0.2
 var trail_life := TRAIL_LIFE
@@ -69,6 +79,8 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	faction = fac
 	length = size
 	phase = seed_value
+	var engine_col: Color = LOOK.of(fac).engine
+	_trail_col = Color(engine_col.r, engine_col.g, engine_col.b, 1.0)
 	trail_mat = TRAIL_MAT.duplicate() as ShaderMaterial
 	trail_mat.render_priority = 1
 	if ResourceLoader.exists(FLOW_TEX_PATH):
@@ -388,6 +400,7 @@ func _fit_patrol(radii: Array[Vector3]) -> void:
 		else:
 			hi = span
 	_patrol_span = lo
+	_path_ready = false
 	_patrol_axes.clear()
 	for i in rests.size():
 		var angle := -TAU * float(i % 3) / 3.0 + (PI / 3.0 if i >= 3 else 0.0)
@@ -420,15 +433,33 @@ func _patrol_position(i: int, t: float) -> Vector3:
 	return axis * radial + axis.cross(Vector3.UP) * (span * spread * sin(a)) + Vector3.UP * y
 
 
-func _patrol_attitude(i: int, pos: Vector3) -> Quaternion:
-	var enter := (pos - _patrol_position(i, clock - TURN_SAMPLE)).normalized()
-	var leave := (_patrol_position(i, clock + TURN_SAMPLE) - pos).normalized()
+# Keep each craft's grid of loop points around the clock. A frame usually needs none, or one new point per craft; a jump
+# in the clock samples the whole span again.
+func _follow_paths(first: int) -> void:
+	var moved := first - _path_k
+	var keep := maxi(0, PATH_POINTS - moved) if _path_ready and moved >= 0 and _paths.size() == craft.size() else 0
+	_paths.resize(craft.size())
+	for i in craft.size():
+		var path := _paths[i]
+		path.resize(PATH_POINTS)
+		for j in keep:
+			path[j] = path[j + moved]
+		for j in range(keep, PATH_POINTS):
+			path[j] = _patrol_position(i, float(first + j) * PATH_STEP)
+		_paths[i] = path
+	_path_k = first
+	_path_ready = true
+
+
+func _patrol_attitude(i: int, before: Vector3, pos: Vector3, after: Vector3) -> Quaternion:
+	var enter := (pos - before).normalized()
+	var leave := (after - pos).normalized()
 	# Bow along the flight path; use signed curvature for the ordinary bank.
 	var bow := (enter + leave).normalized()
 	var side := bow.cross(Vector3.UP).normalized()
 	var bank := clampf(-enter.cross(leave).y * 4.5, -0.68, 0.68)
 	var roll := TAU * _roll_progress(i, clock) * (1.0 if i % 2 == 0 else -1.0)
-	return (Basis(bow, side.cross(bow), side) * Basis(Vector3.RIGHT, bank + roll)).get_rotation_quaternion()
+	return Quaternion(Basis(bow, side.cross(bow), side)) * Quaternion(Vector3.RIGHT, bank + roll)
 
 func _process(dt: float) -> void:
 	step(dt)
@@ -442,29 +473,56 @@ func step(dt: float) -> void:
 	var pose_dt := minf(dt, 1.0 / 30.0)
 	var sample := sample_t >= 1.0 / 30.0
 	if sample: sample_t = 0.0
-	trail_mat.set_shader_parameter("clock_now", clock)
+	trail_mat.set_shader_parameter(&"clock_now", clock)
 	var gain := 0.0
 	if active and _patrol_span > 0.0:
 		_patrol_blend = maxf(patrol_target, _patrol_blend - 2.0 * dt)
 		gain = smoothstep(0.0, 1.0, _patrol_blend)
+	var chorus := faction == "chorus"
+	var ease := 1.0 - exp(-24.0 * pose_dt)
+	var path_w := 0.0
+	if gain > 0.0:
+		var at := clock / PATH_STEP
+		var first := floori(at) - PATH_TURN - 1
+		path_w = at - floorf(at)
+		if not _path_ready or first != _path_k or _paths.size() != craft.size():
+			_follow_paths(first)
+	var far := length * 8.0
+	var placed := is_inside_tree()
+	var home := global_transform if placed else Transform3D.IDENTITY
 	for i in craft.size():
 		var n: Node3D = craft[i]
+		var pose: Transform3D
 		if active:
-			var t := clock * (1.8 if faction == "chorus" else 1.25) + phase + i * 1.73
-			var sway := SPORE_SWAY if faction == "chorus" else WEAVE.z
-			var pos: Vector3 = rests[i] + length * Vector3(sin(t * 0.77) * WEAVE.x, sin(t * 1.19) * WEAVE.y, sin(t) * sway)
-			# Bow follows the weave; roll anticipates the next turn.
-			var bank := Vector3(-cos(t) * (SPORE_BANK if faction == "chorus" else BANK.x), -cos(t) * BANK.y, cos(t * 1.19) * BANK.z)
-			var facing := Basis.from_euler(bank)
-			var attitude := facing.get_rotation_quaternion() if _patrol_span > 0.0 else Quaternion.IDENTITY
+			var t := clock * (1.8 if chorus else 1.25) + phase + i * 1.73
+			var pos := Vector3.ZERO
+			var facing := Basis.IDENTITY
+			var attitude := Quaternion.IDENTITY
+			# A parked wing flies the loop alone, so the travel weave is only worked out while some of it shows.
+			if gain < 1.0:
+				var sway := SPORE_SWAY if chorus else WEAVE.z
+				pos = rests[i] + length * Vector3(sin(t * 0.77) * WEAVE.x, sin(t * 1.19) * WEAVE.y, sin(t) * sway)
+				# Bow follows the weave; roll anticipates the next turn.
+				var bank := Vector3(-cos(t) * (SPORE_BANK if chorus else BANK.x), -cos(t) * BANK.y, cos(t * 1.19) * BANK.z)
+				facing = Basis.from_euler(bank)
+				if _patrol_span > 0.0:
+					attitude = facing.get_rotation_quaternion()
 			if gain > 0.0:
-				var parked := _patrol_position(i, clock)
-				pos = pos.lerp(parked, gain)
-				attitude = attitude.slerp(_patrol_attitude(i, parked), gain)
+				var path := _paths[i]
+				var before := path[1].cubic_interpolate(path[2], path[0], path[3], path_w)
+				var parked := path[PATH_TURN + 1].cubic_interpolate(path[PATH_TURN + 2], path[PATH_TURN], path[PATH_TURN + 3], path_w)
+				var after := path[PATH_POINTS - 3].cubic_interpolate(path[PATH_POINTS - 2], path[PATH_POINTS - 4], path[PATH_POINTS - 1], path_w)
+				var flown := _patrol_attitude(i, before, parked, after)
+				if gain < 1.0:
+					pos = pos.lerp(parked, gain)
+					attitude = attitude.slerp(flown, gain)
+				else:
+					pos = parked
+					attitude = flown
 				# Filter the hand-off when a craft turns through the travel pose's back side.
 				if pose_dt > 0.0:
 					var last := _attitudes[i]
-					var weight := 1.0 - exp(-24.0 * pose_dt)
+					var weight := ease
 					if gain < 1.0:
 						var turn := 2.0 * acos(clampf(absf(last.dot(attitude)), 0.0, 1.0))
 						weight = minf(weight, 12.0 * pose_dt / maxf(turn, 0.001))
@@ -473,57 +531,64 @@ func step(dt: float) -> void:
 			if _patrol_span > 0.0:
 				if i == _attitudes.size(): _attitudes.append(attitude)
 				else: _attitudes[i] = attitude
-			var size := length * ((0.83 if i % 2 else 1.0) * (1.0 + BREATH * sin(t * 2.0)) if faction == "chorus" else 1.0)
-			n.transform = Transform3D(facing.scaled(Vector3.ONE * size), pos)
+			var size := length * ((0.83 if i % 2 else 1.0) * (1.0 + BREATH * sin(t * 2.0)) if chorus else 1.0)
+			pose = Transform3D(facing.scaled(Vector3.ONE * size), pos)
+			n.transform = pose
+		else:
+			pose = n.transform
 		var tr: Dictionary = trails[i]
 		var hist: Array = tr.hist
-		var stern := n.to_global(_stern) if n.is_inside_tree() else Vector3.ZERO
+		var stern := home * (pose * _stern) if placed else Vector3.ZERO
 		var changed := false
-		if not hist.is_empty() and stern.distance_to(hist[0][0]) > length * 8.0:
+		if not hist.is_empty() and stern.distance_to(hist[0][0]) > far:
 			hist.clear()
 			changed = true
 		if active and sample:
-			hist.push_front([stern, clock, -n.global_basis.x.normalized()])
+			var wake := -(home.basis * pose.basis.x).normalized()
+			if _spare_rows.is_empty():
+				_spare_rows.append([stern, clock, wake])
+			var row: Array = _spare_rows.pop_back()
+			row[0] = stern
+			row[1] = clock
+			row[2] = wake
+			hist.push_front(row)
 			changed = true
 		# issue 1558 item 9: drop old samples on the same 30 Hz step that adds one, so the mesh is rebuilt once per sample,
 		# not on the frames between (the oldest sample lingers at most 1/30 s past its life, where the shader has faded it)
-		while not hist.is_empty() and (sample or not active) and (clock - float(hist[-1][1]) > trail_life or hist.size() > 20):
-			hist.pop_back()
-			changed = true
+		if sample or not active:
+			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 20):
+				_spare_rows.append(hist.pop_back())
+				changed = true
 		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial
 		if mat != null:
-			mat.set_shader_parameter("clock_now", clock)
-			mat.set_shader_parameter("head_world", stern)
-			if not hist.is_empty():
-				mat.set_shader_parameter("newest_birth", float(hist[0][1]))
-				mat.set_shader_parameter("anchor_ready", 1.0)
-			else:
-				mat.set_shader_parameter("anchor_ready", 0.0)
+			mat.set_shader_parameter(&"clock_now", clock)
+			mat.set_shader_parameter(&"head_world", stern)
+			# These two follow the newest sample, so they only move when the samples do.
+			if changed or tr.get("told") != mat:
+				tr["told"] = mat
+				if not hist.is_empty():
+					mat.set_shader_parameter(&"newest_birth", float(hist[0][1]))
+				mat.set_shader_parameter(&"anchor_ready", 0.0 if hist.is_empty() else 1.0)
 		# issue 221: the shader ages the ribbon; the mesh only changes with its samples
 		if changed or not tr.get("built", false):
 			_draw_trail(tr)
 
+# Each sample is a pair of vertices: the stern point, its wake direction and birth time; the vertex shader drifts, widens
+# and fades them. A surface setting holds until it is set again, so vertices that share one set it once (issue 4312).
 func _draw_trail(tr: Dictionary) -> void:
 	tr["built"] = true
 	var mesh: ImmediateMesh = tr.node.mesh
 	mesh.clear_surfaces()
 	var hist: Array = tr.hist
 	if hist.size() < 2: return
-	var col: Color = LOOK.of(faction).engine
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	for j in hist.size():
-		# the sample's stern point, its wake direction and birth time; the vertex shader drifts, widens and fades it
-		var p: Vector3 = hist[j][0]
-		var back: Vector3 = hist[j][2]
-		var born := float(hist[j][1])
-		mesh.surface_set_color(Color(col.r, col.g, col.b, 1.0))
-		mesh.surface_set_normal(back)
-		mesh.surface_set_uv(Vector2(0, 0))
-		mesh.surface_set_uv2(Vector2(born, 0))
+	mesh.surface_set_color(_trail_col)
+	for row: Array in hist:
+		var p: Vector3 = row[0]
+		mesh.surface_set_normal(row[2])
+		mesh.surface_set_uv2(Vector2(row[1], 0.0))
+		mesh.surface_set_uv(Vector2(0.0, 0.0))
 		mesh.surface_add_vertex(p)
-		mesh.surface_set_color(Color(col.r, col.g, col.b, 1.0))
-		mesh.surface_set_normal(back)
-		mesh.surface_set_uv(Vector2(0, 1))
-		mesh.surface_set_uv2(Vector2(born, 0))
+		mesh.surface_set_uv(Vector2(0.0, 1.0))
 		mesh.surface_add_vertex(p)
 	mesh.surface_end()
