@@ -184,30 +184,20 @@ func _run() -> void:
 	check(bad_loads.is_empty(),
 		"Zero keep-imported SVGs are passed to load()/preload()/ResourceLoader.load() or scene ext_resource (found: %s)" % ", ".join(bad_loads))
 
-	# Verify h5_theme.gd and keel_icons.gd execute the raw SVG path directly with no Texture2D load() fallback on SVGs.
-	var h5_src := _strip_gd_comments(FileAccess.get_file_as_string("res://ui/theme/h5_theme.gd"))
-	var ki_src := _strip_gd_comments(FileAccess.get_file_as_string("res://ui/battle/icons/keel_icons.gd"))
-	var h5_svg_fn := h5_src.substr(h5_src.find("static func _load_svg"), h5_src.find("static func _box") - h5_src.find("static func _load_svg"))
-	var h5_hatch_fn := h5_src.substr(h5_src.find("static func _load_hatch_image"), h5_src.find("static func _hatch") - h5_src.find("static func _load_hatch_image"))
-	var ki_glyph_fn := ki_src.substr(ki_src.find("static func _load_authored_glyph"), ki_src.find("static func glyph(") - ki_src.find("static func _load_authored_glyph"))
-	check(not h5_svg_fn.contains("ResourceLoader") and not h5_svg_fn.contains("load(")
-			and not h5_hatch_fn.contains("ResourceLoader") and not h5_hatch_fn.contains("load(")
-			and not ki_glyph_fn.contains("ResourceLoader") and not ki_glyph_fn.contains("load("),
-		"h5_theme.gd and keel_icons.gd read raw H5 SVGs directly without silent low-res Texture2D fallback")
-
 	# 5. Runtime crisp 2x rasterization proof across all 48 HUD SVGs.
+	# Behavioral check: every H5 texture must be an ImageTexture rasterized directly from SVG bytes (never a CompressedTexture2D).
 	var bad_theme_tex: Array[String] = []
 	for p in theme_svgs:
 		var stem := p.get_file().trim_suffix(".svg")
 		var base_sz := _svg_declared_size(p)
 		var tex := H5.theme_tex(stem, 2.0, false)
 		var img := tex.get_image() if tex != null else null
-		if base_sz == Vector2i.ZERO or tex == null or img == null or img.is_empty() \
+		if base_sz == Vector2i.ZERO or not (tex is ImageTexture) or img == null or img.is_empty() \
 				or tex.get_width() != base_sz.x * 2 or tex.get_height() != base_sz.y * 2 \
 				or img.has_mipmaps():
 			bad_theme_tex.append("%s (base %s, got %s)" % [stem, str(base_sz), str(tex.get_size()) if tex != null else "null"])
 	check(bad_theme_tex.is_empty(),
-		"All %d H5 theme SVGs rasterize at crisp 2x without mipmaps (bad: %s)" % [theme_svgs.size(), ", ".join(bad_theme_tex)])
+		"All %d H5 theme SVGs rasterize as ImageTexture at crisp 2x without mipmaps (bad: %s)" % [theme_svgs.size(), ", ".join(bad_theme_tex)])
 
 	var bad_icon_tex: Array[String] = []
 	for p in icon_svgs:
@@ -217,13 +207,13 @@ func _run() -> void:
 		var t2 := Icons.glyph(stem)
 		var i1 := t1.get_image() if t1 != null else null
 		var i2 := t2.get_image() if t2 != null else null
-		if base_sz == Vector2i.ZERO or t1 == null or t2 == null or i1 == null or i2 == null \
+		if base_sz == Vector2i.ZERO or not (t1 is ImageTexture) or not (t2 is ImageTexture) or i1 == null or i2 == null \
 				or t1.get_width() != base_sz.x * 2 or t1.get_height() != base_sz.y * 2 \
 				or t2.get_width() != base_sz.x * 2 or t2.get_height() != base_sz.y * 2 \
 				or not i1.has_mipmaps() or not i2.has_mipmaps():
 			bad_icon_tex.append(stem)
 	check(bad_icon_tex.is_empty(),
-		"All %d H5 icon SVGs rasterize at crisp 2x with mipmaps via both H5.icon_tex and Icons.glyph (bad: %s)" % [icon_svgs.size(), ", ".join(bad_icon_tex)])
+		"All %d H5 icon SVGs rasterize as ImageTexture at crisp 2x with mipmaps via both H5.icon_tex and Icons.glyph (bad: %s)" % [icon_svgs.size(), ", ".join(bad_icon_tex)])
 
 	# Spot-check key StyleBoxTexture frames and hatch image dimensions.
 	var card_t := H5.card_box().texture
