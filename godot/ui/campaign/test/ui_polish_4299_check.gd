@@ -12,7 +12,8 @@ extends SceneTree
 ##      A digit pressed from Reroll, Keep or Back brings the keyboard to its option, so Enter takes that and nothing else.
 ##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
 ##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
-##      The words at your fleet stand clear of every bracket, the sun, the page's controls and the window's edge, zoomed in too.
+##      The words at your fleet stand clear of every bracket, stop icon, the sun, the page's controls and the window's edge,
+##      also zoomed in and with the stop panned to, and half over, every side of the window.
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
 ##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
@@ -41,6 +42,8 @@ const UNRELEASED := "d_totality"
 const EMBER := Color("#ff8a3a")
 const SOLD := ["buyHull", "restoreCore", "buyFitMod", "buyMod", "lateBuy"]   # everything the yard sells
 const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
+const EDGE_POSES := [   # sector seed, column, zoom, pan: where the words at the fleet once ran off the window or over a mark (1080p at 1.3)
+	[104, 4, 0.38, Vector3(35.70832, 0, 12.99677)], [19, 1, 0.681472, Vector3(-28.5, 0, -52)], [19, 1, 1.0, Vector3(35.35332, 0, 42.13245)]]
 const CROWDED := [   # window, scale, sector seed, column: where a name once stood on a Hunter's diamond
 	[Vector2i(1920, 1080), 1.3, 19, 1], [Vector2i(1920, 1080), 1.3, 27, 1],
 	[Vector2i(1920, 1080), 1.0, 2, 2], [Vector2i(1920, 1080), 1.0, 4, 3], [Vector2i(1920, 1080), 1.0, 10, 2]]
@@ -112,6 +115,7 @@ func _run() -> void:
 		for scale: float in SCALES:
 			await _resize(size, scale)
 			await _check_map("%dx%d at %.2f, map" % [size.x, size.y, scale])
+			await _check_edges("%dx%d at %.2f, map" % [size.x, size.y, scale])
 	await _check_crowded()
 	await _close_ui()
 	UiScale.set_player(1.0)
@@ -924,6 +928,52 @@ func _stand_at(col: int, at: String) -> void:
 	check(not ui.map3d.loading, at + ": the map loads")
 
 
+# Issue 4311: the camera anywhere the player can put it. Astra's three poses, then each stop aimed at a grid of spots from
+# one side of the map's room to the other, so its brackets are whole, cut by the window's edge or gone.
+func _check_edges(tag: String) -> void:
+	var map = ui.map3d
+	map.reduce_motion = true   # the camera goes straight to each pose
+	for pose: Array in EDGE_POSES:
+		_new_run(pose[0])
+		await _stand_at(pose[1], tag)
+		await _pose(pose[2], pose[3])
+		_check_here("%s %d after column %d, zoom %.2f, pan %s" % [tag, pose[0], pose[1], pose[2], pose[3]])
+	var window := Rect2(Vector2.ZERO, Vector2(root.size))
+	var cut := 0
+	var whole := 0
+	for stand: Array in [[104, 4], [19, 1]]:
+		_new_run(stand[0])
+		await _stand_at(stand[1], tag)
+		for zoom: float in [0.38, 0.681472, 1.0]:
+			await _pose(zoom, Vector3.ZERO)
+			var from: Vector3 = map._ground(map.place_marks["here"].get_center())
+			var aims := {}   # spot in the window -> the pan that brings the stop there
+			for across in 5:
+				for down in 5:
+					var aim := Vector2(lerpf(ui.px(Map3D.COL_W) + 20.0, window.end.x, across / 4.0), lerpf(0.0, window.end.y, down / 4.0))
+					aims[aim] = from - map._ground(aim)
+			for aim: Vector2 in aims:
+				await _pose(zoom, aims[aim])
+				var held: Rect2 = map.place_marks["here"]
+				if held.position.x < ui.px(Map3D.COL_W) + 8.0 * ui.k:
+					pass   # under the briefing column
+				elif window.encloses(held):
+					whole += 1
+				elif window.intersects(held):
+					cut += 1
+				_check_here("%s %d after column %d, zoom %.2f, aimed at %s" % [tag, stand[0], stand[1], zoom, aim])
+	check(cut >= 30 and whole >= 30, "%s: the sweep saw stops cut by the window's edge and whole ones (%d, %d)" % [tag, cut, whole])
+	map.reset_view()
+	map.reduce_motion = false
+
+
+func _pose(zoom: float, pan: Vector3) -> void:
+	ui.map3d.reset_view()
+	ui.map3d.zoom_by(zoom)
+	ui.map3d.pan_by(pan)
+	await _frames(2)
+
+
 # A stop's hover box takes in the Hunter's diamond over its icon, so names keep off that too.
 func _check_crowded() -> void:
 	for spot: Array in CROWDED:
@@ -942,10 +992,19 @@ func _check_here(at: String) -> void:
 	var map = ui.map3d
 	var words: Rect2 = map.here_caption_rect
 	var held: Rect2 = map.place_marks.get("here", Rect2())
+	var window := Rect2(Vector2.ZERO, Vector2(root.size))
+	var drawn := held.position.x >= ui.px(Map3D.COL_W) + 8.0 * ui.k   # a stop partly under the briefing column wears no brackets
+	if held.has_area() and not (drawn and window.intersects(held)) and not words.has_area():
+		return   # the stop is out of sight and its words with it
 	check(words.has_area() and held.has_area(), "%s: the brackets and the words at your fleet show (%s, %s)" % [at, held, words])
 	check(not words.intersects(held), "%s: the words at your fleet stand outside their brackets (%s, %s)" % [at, words, held])
 	check(not map.mark_corners(ui.k).any(func(q): return q.intersects(words)), "%s: they keep off the corners of every bracket (%s)" % [at, words])
-	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(words), "%s: they are whole in the window (%s)" % [at, words])
+	check(window.encloses(words) and words.position.x >= ui.px(Map3D.COL_W), "%s: they are whole in the map's part of the window (%s)" % [at, words])
+	var near: Vector2 = held.get_center().clamp(words.position, words.end)
+	var off := near.distance_to(near.clamp(held.position, held.end))
+	check((map.here_lead.size() == 2) == (off > 20.0 * ui.k), "%s: a thin line ties them to their stop when they stand off it (%.0f px, %s)" % [at, off, map.here_lead])
+	var iconed: Array = map._icon_hits.keys().filter(func(id): return map._icon_hits[id].intersects(words))
+	check(iconed.is_empty(), "%s: they cover no stop's icon (%s under %s)" % [at, str(iconed), words])
 	check(not words.intersects(map._sun_rect()), "%s: they keep off the sun (%s)" % [at, words])
 	check(not map.chrome.any(func(c): return c.is_visible_in_tree() and c.get_global_rect().intersects(words)), "%s: they keep off the page's controls (%s)" % [at, words])
 

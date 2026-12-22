@@ -1912,33 +1912,59 @@ func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: 
 	return at
 
 # Issue 4311: where the words at your fleet go. Under the brackets round your stop, or under the sun if that is in the way;
-# with no clear room there (the foot of the window, the page's controls), over the brackets or beside them.
+# with no clear room there (the foot of the window, the page's controls), over the brackets or beside them, and then the
+# nearest clear spot round them. They never cover a bracket, a stop's icon, the sun or a control, and never leave the window.
 const HERE_GAP := 6.0            # design px between the brackets and the words
-var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying)
+const HERE_RINGS := [0.0, 28.0, 64.0, 112.0, 176.0, 260.0, 370.0, 500.0]   # design px further out, nearest first
+var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying, or with your stop out of sight)
+var here_lead := PackedVector2Array()   # the thin line back to the brackets when the words stand off them, as a next jump's name has
 var _here_slot := 0              # the spot it held last frame: the camera's slow drift must not make it hop
 func _here_caption_at(natural: Vector2, box: Vector2, id: String, hulls: Rect2, sun_rect: Rect2, left: float, s: float) -> Vector2:
 	var gap := HERE_GAP * s
 	var page := Rect2(left, 8.0 * s, size.x - 8.0 * s - left, size.y - 16.0 * s)
+	if page.size.x < box.x or page.size.y < box.y: return Vector2.INF   # no room on the map at all (it has no size before its first layout)
 	var held: Rect2 = place_marks.get("here", Rect2(natural, Vector2(box.x, 0.0)))
-	if not page.intersects(held): return natural   # panned out of sight: its words leave with it
+	if not Rect2(Vector2.ZERO, size).intersects(held.merge(hulls)): return Vector2.INF   # panned out of sight: its words leave with it
 	var x := clampf(natural.x, left, maxf(left, page.end.x - box.x))
 	var under := maxf(natural.y, held.end.y + gap) if place_marks.has("here") else natural.y
-	var cands: Array[Vector2] = [Vector2(x, under), Vector2(x, maxf(under, sun_rect.end.y + gap)), Vector2(x, held.position.y - gap - box.y),
+	var past_sun := maxf(under, sun_rect.end.y + gap) if Rect2(Vector2(x, under), box).intersects(sun_rect) else under
+	var cands: Array[Vector2] = [Vector2(x, under), Vector2(x, past_sun), Vector2(x, held.position.y - gap - box.y),
 		Vector2(held.end.x + gap, held.get_center().y - box.y * 0.5), Vector2(held.position.x - gap - box.x, held.get_center().y - box.y * 0.5)]
 	var fixed: Array = [sun_rect, hulls] + mark_corners(s)
+	if place_marks.has("here"): fixed.append(held)
 	for c in chrome:
 		if is_instance_valid(c) and c.is_visible_in_tree(): fixed.append((c as Control).get_global_rect())
-	var stops: Array = _icon_hits.values()
+	for other in _icon_hits:
+		if other != id: fixed.append(_icon_hits[other])
+	var models: Array = []
 	for other in _body_hits:
-		if other != id: stops.append(_body_hits[other])
-	for avoid: Array in [fixed + stops, fixed]:   # words may stand on another stop's model before they leave the window
-		for ci in cands.size():
-			var r := Rect2(cands[ci], box)
-			var room := r if ci == _here_slot else r.grow(2.0 * s)
-			if page.encloses(r) and not avoid.any(func(t): return room.intersects(t)):
-				_here_slot = ci
-				return cands[ci]
-	return cands[0]
+		if other != id: models.append(_body_hits[other])
+	var at := _here_clear(cands, 0, box, page, fixed + models, s)
+	if at.is_finite(): return at
+	var near := cands.size()
+	var inner := page.position; var outer := (page.end - box).max(inner)   # every spot further out is slid inside the window
+	for ring: float in HERE_RINGS:
+		var o := held.grow(gap + ring * s)
+		var mid := o.get_center() - box * 0.5
+		for y in [o.end.y, o.position.y - box.y]:
+			for x2 in [mid.x, held.position.x, held.end.x - box.x, o.position.x - box.x, o.end.x]: cands.append(Vector2(x2, y).clamp(inner, outer))
+		for x2 in [o.end.x, o.position.x - box.x]:
+			for y in [mid.y, held.position.y, held.end.y - box.y]: cands.append(Vector2(x2, y).clamp(inner, outer))
+	at = _here_clear(cands.slice(0, near + 48), near, box, page, fixed + models, s)   # the three nearest rings, 16 spots each
+	# Words may stand on another stop's model before they go further off, but never on its icon.
+	if not at.is_finite(): at = _here_clear(cands, 0, box, page, fixed, s)
+	return at   # still none: no words this frame, rather than words over something
+
+# The first spot from a list that keeps off every box, or INF. The spot held last frame needs no room to spare.
+func _here_clear(cands: Array[Vector2], first: int, box: Vector2, page: Rect2, avoid: Array, s: float) -> Vector2:
+	for ci in range(first, cands.size()):
+		var r := Rect2(cands[ci], box)
+		if not page.encloses(r): continue
+		var room := r if ci == _here_slot else r.grow(2.0 * s)
+		if avoid.any(func(t): return room.intersects(t)): continue
+		_here_slot = ci
+		return cands[ci]
+	return Vector2.INF
 
 # The four arms of each bracket drawn this frame, as boxes.
 func mark_corners(s: float) -> Array:
@@ -2089,7 +2115,7 @@ func _draw_overlay() -> void:
 			var held: Rect2 = place_marks[mark]
 			if held.position.x >= left: Frames.T3.draw_brackets(overlay, held, GS.TEXT if mark == "here" else GS.MAP_EMBER, s)
 	# where your fleet is
-	here_caption_rect = Rect2()
+	here_caption_rect = Rect2(); here_lead.clear()
 	var f18: Font = GS.sheet_medium(); var f14: Font = GS.sheet_body()
 	if not _flying:
 		var here = Vector2.ZERO; var nm = ""
@@ -2097,7 +2123,7 @@ func _draw_overlay() -> void:
 		elif pos == null and token != null: here = _screen(Vector3(token.position.x, 0.0, token.position.z))
 		if here != Vector2.ZERO and here.x > left:
 			var y = here.y + 44.0 * s
-			var hulls := Rect2()
+			var hulls := Rect2(here, Vector2.ZERO)
 			if token != null:   # under the fleet's hulls: the flagship and the two escorts off its quarters
 				hulls = Rect2(_screen(token.position), Vector2.ZERO)
 				for off in [Vector3.ZERO, Vector3(-3.8, -0.4, 3.0), Vector3(-3.8, -0.4, -3.0)]:
@@ -2111,13 +2137,20 @@ func _draw_overlay() -> void:
 			var rise: float = f18.get_ascent(int(21 * s)) if nm != "" else f14.get_ascent(int(17 * s))   # box top to the first baseline
 			var box := Vector2(maxf(w, w2), rise + (22.0 * s if nm != "" else 0.0) + f14.get_descent(int(17 * s)))
 			var at := _here_caption_at(Vector2(here.x - box.x * 0.5, y - rise), box, str(pos), hulls, sun_rect, left, s)
-			here_caption_rect = Rect2(at, box)
-			here.x = at.x + box.x * 0.5; y = at.y + rise
-			if nm != "":
-				GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
-				taken.append(Rect2(here.x - w * 0.5, y - 18.0 * s, w, 24.0 * s)); _words.append(taken.back()); y += 22.0 * s
-			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
-			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
+			if at.is_finite():
+				here_caption_rect = Rect2(at, box)
+				if place_marks.has("here"):
+					var held: Rect2 = place_marks["here"]
+					var start: Vector2 = held.get_center().clamp(at, here_caption_rect.end)
+					if _gap(held, start) > 20.0 * s:
+						here_lead = PackedVector2Array([start, start.clamp(held.position, held.end)])
+						GS.leader(overlay, here_lead[0], here_lead[1], s)
+				here.x = at.x + box.x * 0.5; y = at.y + rise
+				if nm != "":
+					GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
+					y += 22.0 * s
+				GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
+				taken.append(here_caption_rect); _words.append(here_caption_rect)
 	# the next jumps: marker and name as one caption, beside the model unless something is in the way
 	var f20: Font = GS.sheet_medium(); var fs = int(21 * s); var m = 34.0 * s; var gp = 14.0 * s
 	for i in av.size():
