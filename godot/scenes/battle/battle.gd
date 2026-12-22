@@ -2118,6 +2118,7 @@ func _retire_hull_analysis() -> void:
 
 
 func _start_inst(units: Array, from: int) -> void:
+	stage.pump_prefetched_scenes()
 	for j in range(from, mini(from + INST_AHEAD, units.size())):
 		if _inst_tasks.has(j):
 			continue
@@ -2432,12 +2433,14 @@ func _make_views_sliced(gen: int) -> bool:
 		_start_inst(units, i)
 		if p == "":
 			p = ShipView.wing_res(u)   # issue 1434: wait for a wing's model on the worker, never load it here
+		if _preload.has(p) and _preload[p] == null:
+			ShipView.promote_prefetched_scene(p)
 		load_ship_code = p.get_file().get_basename()
 		var tw := Time.get_ticks_usec()
 		_ls_mark("hull handoff", tw)
 		var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 		# the hull file, then its worker instance (the cover keeps drawing while either is still running)
-		while (_preload.has(p) and _preload[p] == null and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS) \
+		while (_preload.has(p) and _preload[p] == null and ShipView.is_prefetch_pending(p)) \
 				or (_inst_tasks.has(i) and not WorkerThreadPool.is_task_completed(int(_inst_tasks[i]["tid"]))):
 			if Time.get_ticks_msec() >= deadline:
 				_load_worker_timeout("hull load " + p)
@@ -2445,6 +2448,8 @@ func _make_views_sliced(gen: int) -> bool:
 			ok = await _ls_yield(gen, true)
 			if not ok:
 				return false
+			if _preload.has(p) and _preload[p] == null:
+				ShipView.promote_prefetched_scene(p)
 			_start_inst(units, i)
 		if _preload.has(p) and _preload[p] == null:
 			_preload[p] = ShipView.collect_prefetched(p)   # held until the views are built, so setup's load() is a cache hit
@@ -11686,6 +11691,8 @@ func _board_far(p: Vector3) -> float:
 
 
 func _process(dt: float) -> void:
+	if warming and not _preload.is_empty():
+		stage.pump_prefetched_scenes()
 	_watch_modals()
 	if _deployment_api != null:
 		return

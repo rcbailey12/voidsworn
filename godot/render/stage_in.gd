@@ -227,13 +227,17 @@ func cancel_paint_primes() -> void:
 		load("res://render/ship_view.gd").retire_build([], retired)
 
 
-# Issue 4108: start ResourceLoader.load_threaded_request() for all distinct ship .scn paths queued for staging.
+# Issue 4108 / 4332: enqueue distinct ship .scn paths for bounded threaded prefetching.
 func prefetch_ship_scenes(paths: Array) -> Array[String]:
 	var started: Array[String] = load("res://render/ship_view.gd").prefetch_ship_scenes(paths)
 	for p in started:
 		if not _prefetched_scenes.has(p):
 			_prefetched_scenes.append(p)
 	return started
+
+
+func pump_prefetched_scenes() -> int:
+	return load("res://render/ship_view.gd").pump_prefetched_scenes()
 
 
 func forget_prefetched_scenes(paths: Array) -> void:
@@ -819,6 +823,8 @@ func _on_pre() -> void:
 
 
 func _on_post() -> void:
+	if not _prefetched_scenes.is_empty():
+		pump_prefetched_scenes()
 	if _pre_us > 0:
 		_draw_ms = (Time.get_ticks_usec() - _pre_us) / 1000.0
 	# only a draw that showed new materials says what the next ones may cost
