@@ -51,6 +51,10 @@ class Slots extends RefCounted:
 	var ends := PackedFloat64Array()      # effect time each flipbook ends
 	var next_end := INF
 	var reload := false                   # the rows moved: the next flush sends them in one call
+	# Issue 4308: rows a full batch has given up since the last flush. They leave the lists together then, not with a copy
+	# of the whole batch for each emit (VS_LOSSLESS_PERF4=0 turns gather off).
+	var gather := true
+	var gone := 0
 
 	func _init(batch: MultiMesh, holder: MultiMeshInstance3D) -> void:
 		mm = batch
@@ -67,8 +71,9 @@ class Slots extends RefCounted:
 	func emit(xf: Transform3D, look: Color, clock: Color, end_t: float) -> void:
 		if count >= cap:
 			# full: the oldest gives way, as the ring this replaced did
-			rows = rows.slice(FLOATS)
-			ends = ends.slice(1)
+			gone += 1
+			if not gather:
+				_close_gone()
 			count -= 1
 			reload = true
 		var b := xf.basis
@@ -86,9 +91,16 @@ class Slots extends RefCounted:
 		emitted += 1
 		node.visible = true
 
+	func _close_gone() -> void:
+		if gone > 0:
+			rows = rows.slice(gone * FLOATS)
+			ends = ends.slice(gone)
+			gone = 0
+
 	func flush(now: float, grace: float) -> void:
 		if count == 0 or not is_instance_valid(node):
 			return
+		_close_gone()
 		if now > next_end + grace:
 			_drop_ended(now - grace)
 		if reload:
@@ -128,6 +140,7 @@ class Slots extends RefCounted:
 		rows.clear()
 		ends.clear()
 		count = 0
+		gone = 0
 		next_end = INF
 		reload = false
 		if is_instance_valid(node):
@@ -135,6 +148,7 @@ class Slots extends RefCounted:
 			node.visible = false
 
 	func live(now: float) -> int:
+		_close_gone()
 		var n := 0
 		for end_t in ends:
 			if now <= end_t:
@@ -174,6 +188,7 @@ func _init(fx, flip_kind: String, capacity: int, src: String, material: ShaderMa
 	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.extra_cull_margin = 16384.0
 	slots = Slots.new(mm, node)
+	slots.gather = fx.get("perf4") != false
 	fx.add_child(node)
 	if fx.has_method("keep_stage_child"):
 		fx.keep_stage_child(node)
@@ -356,6 +371,7 @@ varying flat vec3 f_tint;
 		node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		node.extra_cull_margin = 16384.0
 		slots = Slots.new(mm, node)
+		slots.gather = fx.get("perf4") != false
 		fx.add_child(node)
 		if fx.has_method("keep_stage_child"):
 			fx.keep_stage_child(node)

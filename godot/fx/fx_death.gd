@@ -5496,10 +5496,11 @@ static func _update_dying(fx, s) -> void:
 	var motion := Transform3D(rot, s.root.global_basis.inverse() * velocity * pose_age + pivot - rot * pivot + push)
 	s.set_meta("death_motion", motion)
 	if not s.death_big: _small_trail(fx, s, age, motion)
+	var hull_frame: Transform3D = s.root.global_transform * motion   # issue 4308: the same for every piece of this hull
 	for pose in s.get_meta("death_poses", []):
 		var mi := pose["mi"] as Node3D
 		if is_instance_valid(mi) and mi.is_inside_tree():
-			mi.global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
+			mi.global_transform = hull_frame * (pose["pose"] as Transform3D)
 	if s.has_meta("death_exact_tell"):
 		var job: Dictionary = s.get_meta("cut_job", {})
 		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)

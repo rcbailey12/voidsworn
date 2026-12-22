@@ -535,9 +535,16 @@ class Pool:
 	var _material: ShaderMaterial
 	var _dirty := false
 	var _next_end := INF
+	# Issue 4308 (false under VS_LOSSLESS_PERF4=0): the uploaded rows are kept, so while every piece still flies a new one only
+	# adds its own row; the whole table is written again only after a piece leaves it.
+	var keep_rows := true
+	var _rows := PackedFloat32Array()   # the first _packed particles, in order
+	var _packed := 0
+	var _ended_inside := false          # a piece that ended sits between two living ones until the next emission
 
 	func _init(capacity: int, material: ShaderMaterial, slots: int, parent: Node3D, shape: Array, meshes: Texture2D) -> void:
 		cap = capacity
+		keep_rows = parent.get("perf4") != false
 		_material = material
 		_slots.resize(slots)
 		_until.resize(slots)
@@ -601,11 +608,13 @@ class Pool:
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
 			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, float(finish.get("interior", 0))]))
-		if particles.size() == cap:
+		if particles.size() == cap and (not keep_rows or _ended_inside or _next_end <= _now):
 			_drop_expired(_now)
 		if particles.size() == cap:
 			particles.pop_front()
+			_repack()
 		particles.append(particle)
+		_next_end = minf(_next_end, particle[7] + particle[11])
 		emitted += 1
 		_dirty = true
 
@@ -621,10 +630,21 @@ class Pool:
 			if particle[7] + particle[11] > now:
 				live.append(particle)
 		particles = live
+		_ended_inside = false
+		_repack()
+
+	func _repack() -> void:
+		_rows.clear()
+		_packed = 0
 
 	func flush(now: float) -> void:
 		_now = now
 		if not _dirty and now < _next_end:
+			return
+		if _dirty and keep_rows and not _ended_inside and now < _next_end:
+			_dirty = false
+			mi.multimesh.visible_instance_count = particles.size()
+			_send_rows()
 			return
 		if _dirty:
 			_drop_expired(now)
@@ -635,17 +655,36 @@ class Pool:
 		_dirty = false
 		_next_end = INF
 		var last_live := -1
+		var living := 0
 		for i in particles.size():
 			var expires := particles[i][7] + particles[i][11]
 			if expires > now:
 				last_live = i
+				living += 1
 				_next_end = minf(_next_end, expires)
 		particles.resize(last_live + 1)
+		_ended_inside = living < particles.size()
+		if _packed > particles.size():
+			_packed = particles.size()
+			_rows.resize(_packed * DATA_COLUMNS * 4)
 		mi.multimesh.visible_instance_count = particles.size()
-		if upload and not particles.is_empty():
+		if upload and keep_rows and not particles.is_empty():
+			_send_rows()
+		elif upload and not particles.is_empty():
 			var data := PackedFloat32Array()
 			for particle in particles:
 				data.append_array(particle)
 			data.resize(cap * DATA_COLUMNS * 4)
-			_data.update(Image.create_from_data(DATA_COLUMNS, cap, false, Image.FORMAT_RGBAF, data.to_byte_array()))
-			uploads += 1
+			_send(data.to_byte_array())
+
+	func _send_rows() -> void:
+		for i in range(_packed, particles.size()):
+			_rows.append_array(particles[i])
+		_packed = particles.size()
+		_rows.resize(cap * DATA_COLUMNS * 4)   # zeros past the last piece
+		_send(_rows.to_byte_array())
+		_rows.resize(_packed * DATA_COLUMNS * 4)
+
+	func _send(table: PackedByteArray) -> void:
+		_data.update(Image.create_from_data(DATA_COLUMNS, cap, false, Image.FORMAT_RGBAF, table))
+		uploads += 1

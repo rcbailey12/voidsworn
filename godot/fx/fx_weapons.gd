@@ -180,6 +180,11 @@ static func lossless_perf3() -> bool:
 	return OS.get_environment("VS_LOSSLESS_PERF3") != "0"
 
 
+# Issue 4308: fx.gd reads this once, in setup, into fx.perf4.
+static func lossless_perf4() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF4") != "0"
+
+
 # Closest facing plate under a scatter or crawl hint. No random draws, so a
 # heavy beam cannot move the next contact.
 static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := Vector3.INF) -> Dictionary:
@@ -3176,22 +3181,42 @@ static func _projectile_pose(p: Dictionary, e: float) -> Transform3D:
 	return Transform3D(pose, _projectile_contact_pos(p, pos, pose, e))
 
 
+# Issue 4308: the wings among fx.ships, in its order. Asking all 24 hulls what they are cost more than drawing the few
+# wings; now the list is rebuilt only when the fleet itself differs, however it was changed.
+static func _wings(fx) -> Array:
+	var fleet: Array = fx.ships.values()
+	var known: Dictionary = fx.dstate.get("wing_list", {})
+	if known.is_empty() or known["fleet"] != fleet or not fx.perf4:
+		var wings: Array = []
+		for ship in fleet:
+			if is_instance_valid(ship.root):
+				var squad = ship.root.get("squad_kind")
+				if squad != null and not String(squad).is_empty():
+					wings.append(ship)
+		known = {"fleet": fleet, "wings": wings}
+		fx.dstate["wing_list"] = known
+	return known["wings"]
+
+
+# Issue 4308: fx.hold_poses marks the stretches in which no hull moves (only the wings' craft step in between).
+# The lists below close up in place, in order, instead of filling a new array every step.
 static func update(fx, dt: float) -> void:
+	fx.hold_poses()
 	_update_round_tracks(fx)
+	fx.free_poses()
 	_craft_update(fx, dt)
+	fx.hold_poses()
 	THORN.update(fx, dt)
 	_update_w2_rounds(fx, dt)
 	_update_beam_poses(fx)
 	_update_w2_beams(fx)
 	_update_w2_petals(fx)
 	COMBAT_VFX.update_surface_followers(fx)
-	for ship in fx.ships.values():
+	for ship in _wings(fx):
 		if is_instance_valid(ship.root):
-			var squad = ship.root.get("squad_kind")
-			if squad != null and not String(squad).is_empty():
-				_wing_trail_update(fx, ship.root.get("hull"))
-	var list: Array = fx.dstate.get("proj", [])
-	var keep: Array = []
+			_wing_trail_update(fx, ship.root.get("hull"))
+	var list: Array = fx.dstate.get_or_add("proj", [])
+	var kept := 0
 	for p in list:
 		var t0: float = p["t0"]
 		var t1: float = p["t1"]
@@ -3222,7 +3247,8 @@ static func update(fx, dt: float) -> void:
 		if now < t0:
 			if p.has("lt") and now >= float(p["lt"]):
 				_launch_step(fx, p, now)
-			keep.append(p)
+			list[kept] = p
+			kept += 1
 			continue
 		if p.has("lt") and not p.has("lit"):
 			p["lit"] = true
@@ -3235,7 +3261,8 @@ static func update(fx, dt: float) -> void:
 				p["down"] = now
 				_shot_down(fx, p)
 			if _shot_down_step(fx, p, now, dt):
-				keep.append(p)
+				list[kept] = p
+				kept += 1
 				continue
 			_projectile_free(fx, p)
 			continue
@@ -3244,7 +3271,8 @@ static func update(fx, dt: float) -> void:
 				(p["mesh"] as Node3D).global_transform = _projectile_pose(p, 1.0)
 			_projectile_free(fx, p)
 			continue
-		keep.append(p)
+		list[kept] = p
+		kept += 1
 		var u := clampf((now-t0) / maxf(t1-t0, 0.001), 0.0, 1.0)
 		var e := _flight_e(p, u)
 		var d := Vector3.RIGHT
@@ -3266,8 +3294,9 @@ static func update(fx, dt: float) -> void:
 			_projectile_exhaust(fx, p, d)
 		elif p["lk"] == "torp" and not attached_wake and not p.has("baked_wake"):
 			_combat_torp_exhaust(fx, p, d)
-	fx.dstate["proj"] = keep
+	list.resize(kept)
 	_kit_trails_update(fx)
+	fx.free_poses()
 # Sample the actual curved path at fixed intervals. Cap catch-up after a hitch,
 # and let each short puff cool independently. There is no persistent hot ribbon.
 # Issue 1467: "last" walks the fixed puff grid, so the part of an interval a frame leaves over carries to the next
@@ -3610,7 +3639,10 @@ static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 
 static func _shot_down(fx, p: Dictionary) -> void:
 	var pp := _down_point(p)
+	var held: bool = fx.free_poses()   # a listener runs inside the emit and may move a hull
 	fx.torpedo_shot_down.emit(pp)
+	if held:
+		fx.hold_poses()
 	var now: float = fx.now
 	var k: float = p["k"]
 	var d: Vector3 = ((p["c"] as Vector3) - (p["a"] as Vector3)).normalized()
@@ -4934,7 +4966,9 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
 		return
 	fx.later(arrival, func l_surface_impact() -> void:
+		var refresh_us: int = Time.get_ticks_usec() if fx.time_impacts else 0
 		_refresh_surface_contact(Tg, tg)
+		fx.impact_part("impact:refresh", refresh_us)
 		# Restore the caller's context when several volleys arrive in the same frame.
 		var previous: Dictionary = fx.dstate.get("lw_force", {})
 		var previous_impact: Dictionary = fx.dstate.get("impact_layer_ctx", {})
@@ -5015,8 +5049,11 @@ static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO
 	fx._queue_later([t, ask, fx._later_serial])
 
 
+# Issue 4308: for the bench (fx.time_impacts), fx.prof splits it into "impact:" parts (react, pop, shield, glance, mark, the
+# family's own look, layer, crit), which add up to it, so a slow l_surface_impact names the part that was slow.
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
 		k: float, sustain: float, hero_torp: bool, LI0, pose := {}) -> void:
+	var part_us: int = Time.get_ticks_usec() if fx.time_impacts else 0
 	if LI0 != null:
 		LI0.begin(fx, lk, w, hd)
 	var p: Vector3 = tg["p"]
@@ -5077,6 +5114,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				sp.append([lhp, fx.now, normal])
 				while sp.size() > MELT_SPOTS: sp.pop_front()
 				Tg.set_meta("acid_spots", sp))
+	part_us = fx.impact_part("impact:react", part_us)
 	var fraction := 0.0 if breaking else float(hd.get("shieldFraction", -1.0))
 	if not glance and lk == "tendril":
 		THORN.impact(fx, tg, T, col, k, Tg, not organic.is_empty())
@@ -5091,13 +5129,16 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var pop_px: float = (10.0 if torp else 6.0) if shield_only else (20.0 if torp else 12.0)
 		_mod(fx, "res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.12 if torp else 0.08, pop_col,
 			pop_power, pop_size, pop_px, Tg)
+	part_us = fx.impact_part("impact:pop", part_us)
 	if shield_only:
 		if LAYERS.mod("shield") != null:   # issue 2436 (Astra on PR 2472): the shield layer sizes from the real hit result
 			tg["hd"] = hd
 		_shield_impact(fx, lk, w, Tg, tg, T, dir, k, sustain, torp, beam, bio, light, col, fraction, hero_torp, pose)
+		fx.impact_part("impact:shield", part_us)
 		return
 	if glance and organic.is_empty():
 		_ricochet(fx, Tg, p, n, dir, T, k, frame)
+		fx.impact_part("impact:glance", part_us)
 		return
 	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
 	if hull_damage and hull_present and tg.has("lp"):
@@ -5118,6 +5159,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present:
 		_hit_stop(fx, T, 1, 0.004, p)
+	part_us = fx.impact_part("impact:mark", part_us)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
@@ -5132,21 +5174,29 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				fx.shake(T + CRIT_BEAT, 0.15, p)
 				_hit_stop(fx, T + CRIT_BEAT, 2)
 				fx.punch(T + CRIT_BEAT, 0.006, p)
+		fx.impact_part("impact:rupture", part_us)
 		return
+	var look_part := "impact:shell"
 	if beam:
+		look_part = "impact:beam"
 		_beam_burn(fx, lk, Tg, tg, T, sustain, col, matter_k, w, dir, pose)
 	elif bio:
+		look_part = "impact:bio"
 		_bio_splat(fx, Tg, tg, T, matter_k, lk == "tendril", w)
 	elif lk == "gauss":
+		look_part = "impact:gauss"
 		_gauss_punch(fx, Tg, tg, T, dir, col, matter_k, w)
 	elif torp:
+		look_part = "impact:ordnance"
 		_big_hit(fx, Tg, tg, T, matter_k * (1.5 if lk == "ram" else (0.65 if lk == "rockets" else 1.0)), col, lk == "star", lk, hero_torp, hd)
 	elif _old_look(fx):
 		_impact_old(fx, lk, w, Tg, tg, T, col, dir, k, light)
 	elif lk in ["mflak", "gsentry"] or family_of(lk) == "energy":
+		look_part = "impact:energy"
 		_energy_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	else:
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
+	part_us = fx.impact_part(look_part, part_us)
 	if pilot_surface:
 		if hull_present:
 			var width: float = matter_k * _mod(fx, "res://fx/layers/book.gd").size(fx, hd) * 0.75
@@ -5155,6 +5205,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
 	elif LI0 != null:   # issue 2436: the optional contact core and gauss exit wound
 		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
+	part_us = fx.impact_part("impact:layer", part_us)
 	if crit:
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
@@ -5175,6 +5226,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				fx.dstate["lw_force"] = previous)
 		else:
 			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w)
+		fx.impact_part("impact:crit", part_us)
 
 
 static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k: float, lk: String,
@@ -6431,7 +6483,7 @@ static func _update_w2_beams(fx) -> void:
 	var beams: Array = fx.dstate.get("w2_beams", [])
 	if beams.is_empty():
 		return
-	var keep: Array = []
+	var kept := 0
 	var pool: Array = fx.dstate.get_or_add("w2_beam_pool", [])
 	for entry in beams:
 		var mi = entry["mi"]
@@ -6452,8 +6504,9 @@ static func _update_w2_beams(fx) -> void:
 		if length != float(entry["sent_len"]):
 			entry["sent_len"] = length
 			mi.material_override.set_shader_parameter("beam_len", length)
-		keep.append(entry)
-	fx.dstate["w2_beams"] = keep
+		beams[kept] = entry
+		kept += 1
+	beams.resize(kept)
 
 
 static func spawn_w2_muzzle_petals(fx, p: Vector3, dir: Vector3, t: float, col: Color, size: float,
@@ -6504,7 +6557,7 @@ static func _update_w2_petals(fx) -> void:
 	var petals: Array = fx.dstate.get("w2_petals", [])
 	if petals.is_empty():
 		return
-	var keep: Array = []
+	var kept := 0
 	var pool: Array = fx.dstate.get_or_add("w2_petal_pool", [])
 	for entry in petals:
 		var mi = entry["mi"]
@@ -6522,8 +6575,9 @@ static func _update_w2_petals(fx) -> void:
 			var axis: Vector3 = pose["dir"]
 			mi.global_transform = Transform3D(_w2_basis(axis, entry["roll"]).scaled_local(Vector3.ONE * float(entry["scale"])),
 				pose["from"] + axis * float(entry["offset"]))
-		keep.append(entry)
-	fx.dstate["w2_petals"] = keep
+		petals[kept] = entry
+		kept += 1
+	petals.resize(kept)
 
 
 static func _spawn_w2_round(fx, lk: String, faction: String, from: Vector3, vel: Vector3, t0: float,
@@ -6594,7 +6648,7 @@ static func _update_w2_rounds(fx, _dt: float) -> void:
 	var rounds: Array = fx.dstate.get("w2_rounds", [])
 	if rounds.is_empty():
 		return
-	var keep: Array = []
+	var kept := 0
 	var pools: Dictionary = fx.dstate.get_or_add("w2_round_pool", {})
 	var now: float = fx.now
 	for r in rounds:
@@ -6614,7 +6668,8 @@ static func _update_w2_rounds(fx, _dt: float) -> void:
 			continue
 		if now < t0:
 			n3.visible = false
-			keep.append(r)
+			rounds[kept] = r
+			kept += 1
 			continue
 		var age := now - t0
 		var pos: Vector3 = (r["from"] as Vector3) + (r["vel"] as Vector3) * age
@@ -6631,8 +6686,9 @@ static func _update_w2_rounds(fx, _dt: float) -> void:
 			b = b * Basis(Vector3.UP, sin(age * 11.0 + float(r["seed"]) * TAU) * 0.24)
 		n3.global_transform = Transform3D(b.scaled_local(Vector3(sx, syz, syz)), pos)
 		n3.visible = true
-		keep.append(r)
-	fx.dstate["w2_rounds"] = keep
+		rounds[kept] = r
+		kept += 1
+	rounds.resize(kept)
 
 
 static func _release_w2(fx) -> void:

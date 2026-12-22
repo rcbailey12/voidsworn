@@ -103,6 +103,7 @@ static func _leash(fx, dt: float) -> void:
 	# brakes early only on an anchored wreck. Unanchored pieces and hulks keep their parting or drift before braking.
 	var brake := exp(-MAIN_BRAKE * dt)
 	var abrake := exp(-MAIN_BRAKE * 0.5 * dt)   # Artoo on PR 1737: the halves stop turning too, a little slower
+	var linked: bool = fx.get("perf4") != false
 	for w in fx.dstate["wrecks"]:
 		if w.get("settled", false): continue
 		var an = anchors.get(w["id"])
@@ -117,7 +118,15 @@ static func _leash(fx, dt: float) -> void:
 				var fa: Vector3 = f.get("ang", Vector3.ZERO)
 				f["ang"] = Vector3(fa.x * abrake, st[1], fa.z * abrake)
 				continue
-			if w["nodes"].has(f["node"]):
+			# Issue 4308: a wreck lists its main pieces before any of them drifts, so whether this entry moves one of them
+			# is settled the first time it is asked and kept on the entry, not searched for every step.
+			var main: bool
+			if linked and f.has("main"):
+				main = f["main"]
+			else:
+				main = w["nodes"].has(f["node"])
+				if linked: f["main"] = main
+			if main:
 				if not braking: continue
 				f["vel"] = (f["vel"] as Vector3) * brake
 				if f.has("ang"): f["ang"] = (f["ang"] as Vector3) * abrake

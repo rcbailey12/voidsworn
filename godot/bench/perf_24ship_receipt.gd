@@ -3,6 +3,7 @@ extends RefCounted
 const WORK := preload("res://bench/perf_24ship_workload.gd")
 const SIZES := ["1920x1080", "2560x1440"]
 const FRAMES := {"intact": 120, "breach": 30, "wounded": 120, "combat": 240}
+const SWITCHES := ["gate-5f", "probe-sync"]   # on alone, or with 1, true, 0 or false after it
 const GATES := ["max-frame-ms", "max-breach-ms", "max-combat-p99-ms"]
 const GATE_5F_GPU_P99_MS := 11.0
 const GATE_5F_WALL_P99_MS := 16.6
@@ -18,7 +19,7 @@ static func parse(args: PackedStringArray) -> Dictionary:
 		var key := args[i].trim_prefix("--")
 		if opts.has(key):
 			return {}
-		if key == "gate-5f":
+		if key in SWITCHES:
 			if i + 1 < args.size() and not args[i + 1].begins_with("--"):
 				var raw := args[i + 1].to_lower()
 				if raw in ["1", "true"]:
@@ -76,13 +77,17 @@ static func summarize(rows: Array) -> Dictionary:
 		var samples := rows.filter(func(row): return row.phase == phase)
 		if samples.is_empty():
 			continue
-		var result := {"frames": samples.size(), "elapsed_ms": 0.0, "fx_usec": {}}
+		var result := {"frames": samples.size(), "elapsed_ms": 0.0, "fx_usec": {}, "cpu_usec": {}}
 		for key in ["wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "marks_and_plates_usec"]:
 			result[key] = stats(samples.map(func(row): return row[key]))
 		for row in samples:
 			result.elapsed_ms += row.wall_ms
 			for key in row.fx_usec:
 				result.fx_usec[key] = result.fx_usec.get(key, 0) + row.fx_usec[key]
+			# The trace keeps each ship's own span ("ship.idle[id/code]"); the totals add one kind together.
+			for key: String in row.get("cpu_usec", {}):
+				var kind := key.get_slice("[", 0)
+				result.cpu_usec[kind] = result.cpu_usec.get(kind, 0) + row.cpu_usec[key]
 		phases[phase] = result
 	return phases
 

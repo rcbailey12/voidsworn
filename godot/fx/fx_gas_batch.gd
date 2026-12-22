@@ -42,6 +42,8 @@ var emitted := 0
 var _ends := PackedFloat64Array()   # effect time each slot's puff ends (live counts)
 var _held := 0                      # slots not parked; the node hides at 0, so an idle batch costs no draw call or scan
 var _dirty := false
+var _early := true                  # issue 4308: false under VS_LOSSLESS_PERF4=0
+var _next_end := INF                # no slot held ends before this (it may be early, never late)
 
 
 func _init(fx, capacity: int) -> void:
@@ -49,6 +51,7 @@ func _init(fx, capacity: int) -> void:
 	if code.is_empty():
 		return
 	cap = capacity
+	_early = fx.get("perf4") != false
 	mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -134,18 +137,25 @@ func emit(faction: String, p: Vector3, axis: Vector3, at: float, length: float, 
 	mm.set_instance_color(i, Color(tint.r, tint.g, tint.b, -maxf(d, 1e-4) if heated else d))
 	mm.set_instance_custom_data(i, Color(at, life, reach * width, reach))
 	_ends[i] = at + life
+	_next_end = minf(_next_end, _ends[i])
 	_dirty = true
 
 
 # Once a frame: slots whose puff has ended are parked, so a reused ring never redraws an old puff.
 func flush(now: float) -> void:
-	if _held <= 0:
+	if _held <= 0 or (_early and now <= _next_end + 0.05):
 		return
+	_next_end = INF
 	for i in cap:
-		if _ends[i] >= 0.0 and now > _ends[i] + 0.05:
+		var ends := _ends[i]
+		if ends < 0.0:
+			continue
+		if now > ends + 0.05:
 			_park(i)
 			_ends[i] = -1.0
 			_held -= 1
+		else:
+			_next_end = minf(_next_end, ends)
 	if _held <= 0 and is_instance_valid(node) and node.visible:
 		node.visible = false
 
@@ -157,6 +167,7 @@ func clear() -> void:
 		_ends[i] = -1.0
 	head = 0
 	_held = 0
+	_next_end = INF
 	if is_instance_valid(node):
 		node.visible = false
 

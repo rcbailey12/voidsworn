@@ -232,6 +232,12 @@ var _dip_start := 0.0
 var _dip_duration := 0.0
 var _ref_mi: MeshInstance3D = null
 var _ref0 := Transform3D.IDENTITY
+var _ref0_inv := Transform3D.IDENTITY   # its inverse, set with it
+# Issue 4308: while fx.gd holds a pose window open, no hull moves, so each ship works its pose out once for that window.
+# 0 outside a window: xf() then always reads the live nodes.
+static var pose_window := 0
+var _pose_at := 0
+var _pose := Transform3D.IDENTITY
 var _cover_visual: Node3D
 var _cover_pose := Transform3D.IDENTITY
 # Issue 1685 (R411): the faction's one idle motion (fx_idle.gd), behind VS_IDLE_MOTION or rendering/effects/idle_motion,
@@ -252,7 +258,7 @@ var _idle_epoch := -INF
 func hull_motion() -> Transform3D:
 	if _ref_mi == null or not is_instance_valid(_ref_mi) or not _ref_mi.is_inside_tree():
 		return Transform3D.IDENTITY
-	return (root.global_transform.affine_inverse() * _ref_mi.global_transform) * _ref0.affine_inverse()
+	return (root.global_transform.affine_inverse() * _ref_mi.global_transform) * _ref0_inv
 
 
 # The covered build runs across many frames. By the time it reaches shields and cuts, ShipView
@@ -391,6 +397,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			break
 	if _ref_mi != null:
 		_ref0 = root.global_transform.affine_inverse() * _ref_mi.global_transform
+		_ref0_inv = _ref0.affine_inverse()
 		if fx.stage_hull_stock and r is SHIP_VIEW and is_instance_valid(r.hull_pivot) and is_instance_valid(r.hull) and r.hull.is_ancestor_of(_ref_mi):
 			_cover_visual = r.hull
 			_cover_pose = r.hull_pivot.transform * r.hull.transform
@@ -665,7 +672,12 @@ static func _live_mesh(node) -> bool:
 
 func xf() -> Transform3D:
 	# the hull's own frame now: the root, plus ShipView's bob and bank since the ship was added
-	return root.global_transform * hull_motion()
+	if pose_window == 0:
+		return root.global_transform * hull_motion()
+	if _pose_at != pose_window:
+		_pose = root.global_transform * hull_motion()
+		_pose_at = pose_window
+	return _pose
 
 
 func to_world(p: Vector3) -> Vector3:
@@ -908,6 +920,7 @@ func _motion_position() -> Vector3:
 
 
 func update(fx, dt: float) -> void:
+	_pose_at = 0   # it is about to move
 	if gone or death_fx_done or not is_instance_valid(root):
 		return
 	if dead and has_meta("death_hidden"):

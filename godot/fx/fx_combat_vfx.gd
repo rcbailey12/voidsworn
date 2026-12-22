@@ -781,8 +781,9 @@ static func _register_attached_follower(fx, mi: MeshInstance3D, gen: int, anchor
 static func update_surface_followers(fx) -> void:
 	var now: float = fx.now
 	var followers: Array = fx.dstate.get("shield_surface_followers", [])
+	# Issue 4308: both lists close up in place, in order, instead of filling a new array every step.
 	if not followers.is_empty():
-		var keep: Array = []
+		var kept := 0
 		for entry in followers:
 			var mi = entry["mi"]
 			if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
@@ -802,11 +803,12 @@ static func update_surface_followers(fx) -> void:
 			(mi as MeshInstance3D).global_transform = Transform3D(Basis(wt1, wt2, wn), wp)
 			mi.set_meta("shield_surface_normal", wn)
 			mi.set_meta("shield_surface_pos", wp)
-			keep.append(entry)
-		fx.dstate["shield_surface_followers"] = keep
+			followers[kept] = entry
+			kept += 1
+		followers.resize(kept)
 	var attached: Array = fx.dstate.get("combat_attached_followers", [])
 	if not attached.is_empty():
-		var keep_a: Array = []
+		var kept_a := 0
 		var pics = fx.dstate.get("pics")
 		for entry in attached:
 			var mi = entry["mi"]
@@ -826,8 +828,9 @@ static func update_surface_followers(fx) -> void:
 			var m := (mi as MeshInstance3D).material_override as ShaderMaterial
 			if m != null:
 				m.set_shader_parameter("axis_world", (axf.basis * (entry["la"] as Vector3)).normalized())
-			keep_a.append(entry)
-		fx.dstate["combat_attached_followers"] = keep_a
+			attached[kept_a] = entry
+			kept_a += 1
+		attached.resize(kept_a)
 
 
 static func release_surface_followers(fx) -> void:
