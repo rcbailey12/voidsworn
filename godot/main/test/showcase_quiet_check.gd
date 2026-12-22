@@ -5,7 +5,8 @@ extends SceneTree
 # 2. Item 10: the backdrop is capped at High, and stop_build() (main.gd, leaving the title) puts the menu's viewport
 #    settings back and stops a build still under way.
 # 3. Item 2: the sliced build (the windowed path, forced here with --sliced-load) builds every ship, counts them on the
-#    cover, and a stop part way builds nothing more.
+#    cover, and a stop part way builds nothing more. A quick PC may build them all inside a frame or two, so the count and
+#    the stop are held on a build whose every step is a frame (Sliced, issue 4312).
 # 4. LOAD39: behind the live menu the wreck kit stays in place, without the painted hull chunk work that can stall a draw.
 
 const BattleScene := preload("res://scenes/battle/battle.tscn")
@@ -14,6 +15,13 @@ const SV := preload("res://render/ship_view.gd")
 const BOARD_LOOK := preload("res://world/board_look.gd")
 
 var fails := 0
+
+
+# The slowest build there is: every slice is over at once, so each step takes its own frame on any PC. It waits for frames,
+# never for the clock.
+class Sliced extends "res://scenes/battle/battle.gd":
+	func _ls_yield(gen: int, _force := false) -> bool:
+		return await super(gen, true)
 
 
 func _initialize() -> void:
@@ -61,6 +69,50 @@ func _check_debris() -> void:
 		sc.stop_build()
 		sc.queue_free()
 		await process_frame
+
+
+func _sliced_battle() -> Node:
+	var b := Sliced.new()
+	b.args["sliced-load"] = true
+	b.args["noworld"] = true
+	b.args["nofx"] = true   # this fixture measures hull staging, not the cost of building battle shields
+	b.args["seed"] = 7
+	b.bot = true
+	root.add_child(b)
+	return b
+
+
+# C34: the count on the cover, frame by frame, and a stop between two ships.
+func _check_counts(units: int) -> void:
+	var b := _sliced_battle()
+	var seen: Array[String] = []
+	var t0 := Time.get_ticks_msec()
+	while b.load_stats.is_empty() and Time.get_ticks_msec() - t0 < 20000:
+		await process_frame
+		var count: Label = b.hud.load_count
+		if is_instance_valid(count) and count.text != "" and (seen.is_empty() or seen[-1] != count.text):
+			seen.append(count.text)
+	var want: Array[String] = []
+	for n in units + 1:
+		want.append("SHIPS READY %d / %d" % [n, units])
+	_check(units > 1 and seen == want, "C34 a build that takes a frame a step counts every ship on the cover, in order (%s)" % str(seen))
+	b.stop_build()
+	b.queue_free()
+	await process_frame
+	b = _sliced_battle()
+	t0 = Time.get_ticks_msec()
+	var said := ""
+	while not said.begins_with("SHIPS READY 2 ") and Time.get_ticks_msec() - t0 < 20000:
+		await process_frame
+		said = b.hud.load_count.text if is_instance_valid(b.hud.load_count) else ""
+	var made: int = b.views.size()
+	b.stop_build()
+	for i in 12:
+		await process_frame
+	_check(said == "SHIPS READY 2 / %d" % units and made >= 2 and made < units and b.views.size() == made and b.load_stats.is_empty(),
+		"C34 a stop part way builds nothing more (%d of %d ships at '%s', %d after 12 more frames)" % [made, units, said, b.views.size()])
+	b.queue_free()
+	await process_frame
 
 
 func _run() -> void:
@@ -133,14 +185,10 @@ func _run() -> void:
 	root.add_child(b)
 	var units: int = (b.api.view()["units"] as Array).size() if b.api != null else -1
 	var t0 := Time.get_ticks_msec()
-	var steps := {}
-	while b.views.size() < units and Time.get_ticks_msec() - t0 < 20000:
+	while (b.views.size() < units or b.load_stats.is_empty()) and Time.get_ticks_msec() - t0 < 20000:   # load_stats: the build's end
 		await process_frame
-		var count: Label = b.hud.load_count
-		if is_instance_valid(count) and count.text.begins_with("SHIPS READY "):
-			steps[count.text] = true
-	_check(units > 0 and b.views.size() == units, "sliced build made every ship (%d of %d)" % [b.views.size(), units])
-	_check(steps.size() > 1, "C34 the cover reports more than one ship count while the build yields across frames")
+	_check(units > 0 and b.views.size() == units and int(b.load_stats.get("ships", 0)) == units,
+		"sliced build ran to its end with the whole roster, however few frames it took (%d of %d ships, %d in its report)" % [b.views.size(), units, int(b.load_stats.get("ships", 0))])
 	# the same fight with every hull a kit ship (a stand-in scene): threaded load, worker instances, setup in two steps
 	var codes := {}
 	var hulls_n := 0
@@ -152,6 +200,7 @@ func _run() -> void:
 	b.stop_build()
 	b.queue_free()
 	await process_frame
+	await _check_counts(units)
 	var fixture := "user://showcase_quiet_hull_%d.tscn" % OS.get_process_id()
 	var hull := Node3D.new()
 	var part := MeshInstance3D.new()

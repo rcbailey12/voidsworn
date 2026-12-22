@@ -873,8 +873,24 @@ func rest_heading() -> float:
 	return cur_yaw + rest_yaw
 
 
+# Issue 4312: a ship at rest asks for the same pose every frame, so the last one is kept with the five values it came from.
+var _rest_pose := Transform3D.IDENTITY
+var _rest_pose_y := NAN
+var _rest_pose_k := 1.0
+var _rest_pose_c := 0.0
+var _rest_pose_s := Vector3.ZERO
+
+
 func _rest_xf() -> Transform3D:
-	return rest_xf(_rest_y, _rest_s + foot_shift, _rest_k, hull_lift + band_y)   # R497: foot_shift puts a two-hex hull half a hex ahead of its stern
+	var shift := _rest_s + foot_shift   # R497: foot_shift puts a two-hex hull half a hex ahead of its stern
+	var centre := hull_lift + band_y
+	if _rest_y != _rest_pose_y or _rest_k != _rest_pose_k or centre != _rest_pose_c or shift != _rest_pose_s:
+		_rest_pose_y = _rest_y
+		_rest_pose_k = _rest_k
+		_rest_pose_c = centre
+		_rest_pose_s = shift
+		_rest_pose = rest_xf(_rest_y, shift, _rest_k, centre)
+	return _rest_pose
 
 
 # Issue 2471: the drawn rest pose as a transform in the hull pivot's frame: a turn about the hull's own centre (on the
@@ -912,6 +928,8 @@ func _ease_rest(dt: float) -> void:
 		_rest_s = r[1]
 		_rest_k = float(r[2])
 		return
+	if path_dur <= 0.0 and _rest_y == rest_yaw and _rest_k == rest_scale and _rest_s == rest_shift:
+		return   # already there
 	var ty := 0.0 if busy() else rest_yaw
 	var ts := Vector3.ZERO if busy() else rest_shift
 	var tk := 1.0 if busy() else rest_scale
@@ -1099,6 +1117,8 @@ func _drop_col(a: float) -> Color:
 func _drop_step(dt: float) -> void:
 	if drop == null:
 		return
+	if drop_hot == 0.0 and drop_hot_target == 0.0 and not drop.visible and not drop_dot.visible and not LINE_STYLE.always_drop:
+		return   # at rest and already hidden
 	drop_hot = move_toward(drop_hot, drop_hot_target, dt * 5.0) if dt > 0.0 else drop_hot_target
 	_draw_drop()
 
@@ -1298,6 +1318,7 @@ func _engines() -> void:
 
 # The campaign token flies as a parent formation and feeds its burn here directly.
 func set_fallback_drive(burn: float) -> void:
+	_drive_drawn = not fx_engines
 	var b := clampf(burn, 0.0, 1.0)
 	var level := lerpf(PILOT_GLOW, 1.0, b)
 	# Issue 3140: hulls with authored hp_eng* bells hide detached floating fallback stern dots and instead light the
@@ -1769,6 +1790,57 @@ var _sway_last := {}
 var _sway_v := Vector3.ZERO
 var _trim_cool := 0.0
 var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
+var _station: Station         # issue 4312: this hull's own terms of the sway
+var _drive_drawn := true      # false once the fallback glows were set while G4 draws the engines: they stay hidden
+
+
+# Issue 4312: IDLE_MOTION.sway() for one hull, with its per-hull terms worked out once and only the parts a parked ship
+# draws (the slide along and across, the yaw and the breath). Each term multiplies in sway()'s own order, so the numbers
+# are the same ones; render/test/perf_4312_check.gd holds the two together.
+class Station:
+	var fac: String
+	var seed_v: float
+	var length: float
+	var trim: float
+	var off := Vector3.ZERO   # no heave: battle stations stay level (issue 4025)
+	var yaw := 0.0
+	var breath := 1.0
+	var _w: float
+	var _ph: float
+	var _rough: float
+	var _surge: float
+	var _drift: float
+	var _yaw: float
+	var _ang: float
+	var _breath: float
+
+	func _init(faction: String, seed_value: float, drawn: float) -> void:
+		fac = faction
+		seed_v = seed_value
+		length = drawn
+		var m := IDLE_MOTION.sway_of(faction)
+		var big := clampf((drawn - IDLE_MOTION.SIZE_SMALL) / (IDLE_MOTION.SIZE_BIG - IDLE_MOTION.SIZE_SMALL), 0.0, 1.0)
+		_ang = lerpf(1.0, IDLE_MOTION.CAPITAL_K, big)
+		_w = TAU / (float(m["period"]) * lerpf(1.0, IDLE_MOTION.CAPITAL_SLOW, big))
+		_ph = seed_value * 1.618
+		_rough = float(m["rough"])
+		_surge = float(m["surge"])
+		_drift = float(m["drift"])
+		_yaw = float(m["yaw"])
+		_breath = float(m["breath"])
+		trim = float(m["trim"])
+
+	func solve(t: float) -> void:
+		var a := t * _w
+		var drift := sin(a + _ph)
+		var turn := sin(a * 0.47 + _ph * 2.1)
+		if _rough != 0.0:
+			drift += _rough * 0.35 * sin(a * 3.1 + _ph * 2.3)
+			turn += _rough * 0.3 * sin(a * 1.9 + _ph)
+		off = Vector3(sin(a * 0.61 + _ph * 2.9) * _surge * length, 0.0, drift * _drift * length)
+		yaw = deg_to_rad(turn * _yaw * _ang)
+		if _breath != 0.0:
+			breath = 1.0 + _breath * sin(a * 0.9 + _ph * 0.5)
 
 
 static func _drift_gain(level: bool) -> float:
@@ -4189,32 +4261,35 @@ func _process(dt: float) -> void:
 # move uses) at the faction's trim strength, only from authored hp_rcs nozzles (Neon r3: ray fallbacks put jets through
 # decks and turrets). An aim with no authored nozzle at its own end takes the nearest one on its side (run 6), and each
 # nozzle fires once a burst. The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
-func _sway_trims(sw: Dictionary, step: float) -> void:
+func _sway_trims(station: Station, step: float) -> void:
 	_trim_cool = maxf(_trim_cool - step, 0.0)
 	if _sway_last.is_empty():
-		_sway_last = sw
+		_sway_last["off"] = station.off
+		_sway_last["yaw"] = station.yaw
 		return
 	if step <= 0.0:
 		return
-	var o: Vector3 = sw["off"]
 	var o0: Vector3 = _sway_last["off"]
-	var v := Vector3(o.z - o0.z, 0.0, float(sw["yaw"]) - float(_sway_last["yaw"]))
-	_sway_last = sw
-	var k := float(IDLE_MOTION.sway_of(fac)["trim"]) * _sway_mix
-	for axis in 3:
-		var was := _sway_v[axis]
-		var now := v[axis]
-		if absf(now) < 1e-7:
-			continue
-		if was != 0.0 and signf(was) != signf(now) and _trim_cool <= 0.0:
+	var v := Vector3(station.off.z - o0.z, 0.0, station.yaw - float(_sway_last["yaw"]))
+	_sway_last["off"] = station.off
+	_sway_last["yaw"] = station.yaw
+	# x is the slide across the beam, z the yaw
+	if absf(v.x) >= 1e-7:
+		if _sway_v.x != 0.0 and signf(_sway_v.x) != signf(v.x) and _trim_cool <= 0.0:
 			_jets_hp_only = true
 			_trim_burst.clear()
-			match axis:
-				0: _side_puffs(signf(now), k)
-				2: _couple_puffs(signf(now), k)
+			_side_puffs(signf(v.x), station.trim * _sway_mix)
 			_jets_hp_only = false
 			_trim_cool = IDLE_MOTION.TRIM_GAP
-		_sway_v[axis] = now
+		_sway_v.x = v.x
+	if absf(v.z) >= 1e-7:
+		if _sway_v.z != 0.0 and signf(_sway_v.z) != signf(v.z) and _trim_cool <= 0.0:
+			_jets_hp_only = true
+			_trim_burst.clear()
+			_couple_puffs(signf(v.z), station.trim * _sway_mix)
+			_jets_hp_only = false
+			_trim_cool = IDLE_MOTION.TRIM_GAP
+		_sway_v.z = v.z
 
 
 func _trace_motion_cpu(start_us: int, flying: bool) -> void:
@@ -4223,12 +4298,13 @@ func _trace_motion_cpu(start_us: int, flying: bool) -> void:
 
 
 func _step_motion(dt: float) -> void:
+	var warship := squad_kind.is_empty()
 	if dead:
 		path_dur = 0.0
 		glide = false
 		thrust = 0.0
 		bank = 0.0
-	if not squad_kind.is_empty():
+	if not warship:
 		hull.active = not dead and visible
 	if path_dur > 0.0 and glide:
 		_glide_step(dt)
@@ -4261,7 +4337,7 @@ func _step_motion(dt: float) -> void:
 		if path_t >= 1.0:
 			path_dur = 0.0
 			thrust = 0.0
-	if not squad_kind.is_empty() and hull.patrol_limit > 0.0:
+	if not warship and hull.patrol_limit > 0.0:
 		# Tuck the wing back into its hex before the travel pose stops.
 		var progress := gl_p if glide else path_t
 		hull.patrol_target = 0.0 if fleeing > 0.0 else (smoothstep(0.72, 1.0, progress) if path_dur > 0.0 else 1.0)
@@ -4276,10 +4352,10 @@ func _step_motion(dt: float) -> void:
 	var prior_bob_time := _bob_time
 	_bob_time = float(fx_clock.now) if is_instance_valid(fx_clock) else _bob_time + dt
 	var fx_dt := maxf(_bob_time - prior_bob_time, 0.0)
-	if not squad_kind.is_empty() and (is_instance_valid(guard_carrier) or _guard_mix > 0.0):
+	if not warship and (is_instance_valid(guard_carrier) or _guard_mix > 0.0):
 		_step_guard_orbit(fx_dt)
 	# Let a battle ship settle before it vents a small pair. Each ship has its own cadence.
-	if not idle_sway and not campaign_map and not dead and visible and path_dur <= 0.0 and squad_kind.is_empty():
+	if not idle_sway and not campaign_map and not dead and visible and path_dur <= 0.0 and warship:
 		_idle_time += fx_dt
 		if _idle_time >= lerpf(8.0, 15.0, bob_seed * 0.1):
 			var phase := _bob_time + bob_seed
@@ -4294,50 +4370,57 @@ func _step_motion(dt: float) -> void:
 	if campaign_map and not calm and _guard_mix <= 0.0:
 		bob.y = sin(tt * 0.6 + bob_seed) * 0.25
 	# Keep the faction's lateral drift, yaw, breathing and trim jets on the effect clock.
-	var sw := {}
-	if idle_sway and squad_kind.is_empty() and not campaign_map:
+	var swaying := false
+	if idle_sway and warship and not campaign_map:
 		var want := 0.0 if calm or dead or path_dur > 0.0 or not visible else 1.0
 		_sway_mix = move_toward(_sway_mix, want, fx_dt / (3.0 if want > _sway_mix else 0.5))
 		if _sway_mix > 0.0:
+			swaying = true
 			if _sway_level < 0:
 				var cls := str(u.get("cls", ""))
 				_sway_level = 1 if cls in ALT_BAND.PLANE or cls == "Carrier" else 0
-			sw = IDLE_MOTION.sway(fac, tt * 0.72, bob_seed, L, _sway_level == 1)
-			var drift: Vector3 = sw["off"]
-			bob += Vector3(drift.x, 0.0, drift.z) * _sway_mix * _drift_gain(_sway_level == 1)
+			if _station == null or _station.seed_v != bob_seed or _station.length != L or _station.fac != fac:
+				_station = Station.new(fac, bob_seed, L)
+			_station.solve(tt * 0.72)
+			bob += _station.off * _sway_mix * _drift_gain(_sway_level == 1)
 			if want > 0.0:
-				_sway_trims(sw, fx_dt)
+				_sway_trims(_station, fx_dt)
 		else:
-			_sway_last = {}
+			_sway_last.clear()
 			_sway_v = Vector3.ZERO
 	# a ramming ship trims its height toward its target's hull before impact (issue 1581 item 4)
 	# issue 4137: the trim never takes the hull below band 0, whatever height the target or a ram left it at
 	var trim_floor := minf(ALT_BAND.FLOOR_BAND - band_y, 0.0)
-	elev = maxf(lerpf(elev, maxf(elev_target, trim_floor), 1.0 - exp(-dt * 2.2)), trim_floor)
+	var trim_to := maxf(elev_target, trim_floor)
+	if elev != trim_to:
+		elev = maxf(lerpf(elev, trim_to, 1.0 - exp(-dt * 2.2)), trim_floor)
 	bob.y += elev
 	if not dead:
-		if squad_kind.is_empty():
-			_ease_rest(dt)
-		if squad_kind.is_empty() and not calm and (absf(nod) > 0.0 or absf(bank) > 0.0 or not sw.is_empty()):
-			# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
-			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
-			if not sw.is_empty():
-				var m := _sway_mix
-				nb = Basis(Vector3.UP, float(sw["yaw"]) * m) * Basis(Vector3(0, 0, 1), nod) \
-					* Basis(Vector3.RIGHT, bank) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
-			var centre := Vector3.UP * (hull_lift + band_y)
-			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
-		elif squad_kind.is_empty():
-			# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
-			hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
-		else:
+		if not warship:
 			hull.position = hull_base + bob + _guard_local_offset
-		_sync_rest_followers()
+		else:
+			_ease_rest(dt)
+			var leaning := nod != 0.0 or bank != 0.0
+			if not calm and (leaning or swaying):
+				# Trim is local to the hull. The parent pivot carries hit reactions for the hull and its attachments.
+				# The order is yaw, nod, bank, breath; a part that is still is left out, since it turns nothing.
+				var nb := Basis(Vector3.UP, _station.yaw * _sway_mix) if swaying else Basis.IDENTITY
+				if leaning:
+					nb = nb * Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
+				if swaying and _station.breath != 1.0:
+					nb = nb * Basis.from_scale(Vector3.ONE * lerpf(1.0, _station.breath, _sway_mix))
+				var centre := Vector3.UP * (hull_lift + band_y)
+				hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
+			else:
+				# issue 2471: the rest pose turns the drawn hull about its own centre (hull_base centres it) and slides it
+				hull.transform = _rest_xf() * Transform3D(hull_basis, hull_base + bob + _guard_local_offset)
+		if not _rest_followers.is_empty():
+			_sync_rest_followers()
 	if not puffs.is_empty():
 		_puffs_step(dt)
-	if glide and path_dur > 0.0 and squad_kind.is_empty():
+	if glide and path_dur > 0.0 and warship:
 		_emit_glide_jets()
-	if not campaign_map:
+	if not campaign_map and (_drive_drawn or not fx_engines):
 		set_fallback_drive(thrust)
 	if drop != null:
 		_drop_step(dt)
