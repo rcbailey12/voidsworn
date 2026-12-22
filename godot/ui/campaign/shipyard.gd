@@ -1320,7 +1320,7 @@ func _build_broker() -> void:
 	_compare_words = _word("", SYTheme.TEXT2)
 	_compare_words.size_flags_horizontal = SIZE_EXPAND_FILL
 	_compare_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_compare_words.custom_minimum_size.y = ceilf(Kit.body_font().get_height(px(17)) * 2.0)
+	_compare_words.custom_minimum_size.y = ceilf(Kit.body_font().get_height(px(17)) * 2.0) + _compare_words.get_theme_constant("line_spacing")
 	_compare_words.resized.connect(_fit_compare_words)   # it is first written before it has a width
 	cmp.add_child(_compare_words)
 	_broker_box.add_child(cmp)
