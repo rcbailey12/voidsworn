@@ -93,14 +93,15 @@ func _check(name: String) -> void:
 			if a.grow(-1.0).intersects(c.grow(-1.0)):
 				bad.append("%s %s overlaps %s %s" % [parts[i][0], _r(a), parts[j][0], _r(c)])
 	var h = b.hud
-	# H6-B (issue 3350): when a card is pinned it must not cover its target ship/brackets, and the leader line must show.
+	# H6-B (issue 3350): when a card is pinned it must not cover its target ship/brackets, and it sits on the deck's
+	# baseline between the two corners (issue 4269).
 	if h.target_card != null and h.target_card.is_visible_in_tree() and h.target_card.is_pinned():
 		var pr: Rect2 = h.target_card.pinned_rect()
 		var sr: Rect2 = h.target_card.pinned_ship_rect
 		if sr.has_area() and pr.grow(-1.0).intersects(sr.grow(-1.0)):
 			bad.append("H6-B pinned card %s covers its own target ship %s" % [_r(pr), _r(sr)])
-		if h.target_card.leader_from.distance_to(h.target_card.leader_to) < 2.0:
-			bad.append("H6-B pinned card leader line is missing")
+		if h.ledger != null and absf(pr.end.y - h.ledger.dock_slot.end.y) > 1.0:
+			bad.append("H6-B pinned card %s left the deck's baseline" % _r(pr))
 		if h.tip != null and h.tip.visible and pr.grow(-1.0).intersects(h.tip.get_global_rect().grow(-1.0)):
 			bad.append("KEEL hover tip overlaps H6-B pinned card")
 	# The fleet strip keeps more than one ship visible when paging is needed.

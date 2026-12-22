@@ -13,7 +13,12 @@ class Replay extends "res://scenes/battle/battle.gd":
 
 	func _args() -> void:
 		args = {"bot": true, "fac": "hullbreakers", "obj": "ambush", "map": "open",
-			"seed": 161, "movement": "brisk", "no-tips": true, "noworld": true}
+			"seed": 5, "movement": "brisk", "no-tips": true, "noworld": true}
+
+	# Keep the enemy torpedo mounts fixed as campaign fleet rolls change.
+	func start_scenario(sc: Dictionary) -> void:
+		sc.enemies = ["c_hulk", "c_marauder", "c_reaver", "c_reaver"]
+		super.start_scenario(sc)
 
 	func _bot_step() -> void:
 		var round4 := int(V.get("round", 0)) == 4
@@ -62,7 +67,8 @@ func _run() -> void:
 	# #4181: seed 25 ends in round 4. Seed 30 reaches round 5 with both salvos.
 	# #4184: seed 30 ends in round 3. Seed 69 keeps both salvos and reaches round 5.
 	# #4189: seed 69 ends in round 4. Seed 161 keeps both exact salvos through round 5.
-	var expected := {"x05": ["x09", 1, 0], "x08": ["x05", 3, 0]}
+	# #4267: two ambush groups. Seed 5 keeps both salvos and one interception.
+	var expected := {"x010": ["x04", 3, 0], "x05": ["x07", 1, 1]}
 	var on_worker := battle.round4_steps > 0 and battle.round4_steps == battle.round4_worker_steps and battle.round4_sync_commands == 0
 	var reached_round5 := battle.errors.is_empty() and int(battle.V.get("round", 0)) >= 5
 	var ok := on_worker and reached_round5 and battle.salvos == expected

@@ -84,12 +84,14 @@ func _run() -> void:
 	check(yard.selected["uid"] == uid, "flagship selected on entry")
 	check(_labels(yard).any(func(l): return l.text == s["cap"]["callsign"].to_upper()), "inspector reads the saved captain callsign")
 	check(_meter_keys(yard) == ["hull", "shield_pool"], "one hull meter and one shield pool meter in inspector")
-	# Shipyard R6 (issue 3352): the HULL BROKER tab replaces the old New hull link and opens the first offer.
+	# Shipyard R6 (issue 3352): the HULL BROKER tab replaces the old New hull link and opens at the first offer, its details
+	# folded (issue 4269).
 	var broker: Button = yard._tab_buttons.get("broker")
-	check(broker != null and not yard._first_offer.is_visible_in_tree(), "the first offer waits behind the Hull Broker tab")
+	check(broker != null and not yard._hull_cards[0].is_visible_in_tree(), "the first offer waits behind the Hull Broker tab")
 	if broker != null:
 		broker.pressed.emit()
-		check(yard._first_offer.is_visible_in_tree() and _snapshot() == before, "Hull Broker opens the first offer without a purchase")
+		check(yard._hull_cards[0].is_visible_in_tree() and yard._hull_cards.all(func(card): return not card.details.is_visible_in_tree())
+			and _snapshot() == before, "Hull Broker shows the first offer, every offer folded, without a purchase")
 		yard._tab_buttons["drydock"].pressed.emit()
 	var rows := yard._inspector.find_children("*", "HBoxContainer", true, false).filter(func(row): return row.has_meta("weapon_row"))
 	check(rows.size() > 1 and rows.all(func(row): return row.get_child_count() == 4), "Full specs shares the weapon table")
@@ -2256,8 +2258,10 @@ func _pick(uid: String) -> void:
 	if not matches.is_empty(): matches[0].pressed.emit()
 
 
-func _hover(button: Button) -> void: button.get_parent().mouse_entered.emit()
-func _unhover(button: Button) -> void: button.get_parent().mouse_exited.emit()
+# A hull offer's whole row reads on the bench (issue 4269); any other order reads from its own item.
+func _item(button: Button) -> Control: return button.get_meta("offer_card") if button.has_meta("offer_card") else button.get_parent()
+func _hover(button: Button) -> void: _item(button).mouse_entered.emit()
+func _unhover(button: Button) -> void: _item(button).mouse_exited.emit()
 func _labels(n: Node) -> Array: return n.find_children("*", "Label", true, false)
 # Issue 4030: the full change list is the preview tags' hover (the chips and tracks show the moved figures).
 func _preview_rows(yard: Yard) -> Array: return yard._delta_stats.get_meta("preview_rows", [])

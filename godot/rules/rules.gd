@@ -33,8 +33,8 @@ const TURN_MP_COST := 1             # one 60-degree turn in place spends this mu
 const ARC_USAGE_KEY := {"F": "Prow", "P": "Port flank", "S": "Starboard flank", "T": "Turret (all arcs)", "R": "Rear"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
 var WPN; var ARC_NAME; var FAC_WNAMES; var FAC_WTRAIT; var HULLS; var MOVE_RULES; var FACTIONS; var ABILITIES; var ORDERS; var MODULES; var PERKS
 var RANK_XP; var RELICS; var ADMIRALS; var SHIP_NAMES; var CAPTAINS; var MORE_SHIP_NAMES; var SECTOR_CONDS; var RARITY; var ASPECTS
-var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var ENC_ARENA; var FAC_MAP; var ENCOUNTERS; var RAM_FAC
-var BOSS_FAC; var BOSS_SCALE; var BOSS_DMG; var RAMP; var ARENAS; var AXIS_SHAPES; var MOVE_BASE; var SEC_OF_QUAD; var CMD_POW; var BOSS_CMD; var FACTION_AI
+var DIRS; var PACE; var BLOCKING; var SHAPES; var BEVENTS; var FAC_MAP; var ENCOUNTERS; var RAM_FAC
+var BOSS_FAC; var BOSS_SCALE; var BOSS_DMG; var RAMP; var ARENAS; var MOVE_BASE; var SEC_OF_QUAD; var CMD_POW; var BOSS_CMD; var FACTION_AI
 var ROCK_KINDS; var REGION_BIOME; var SEC_NAME; var QUAD_NAME; var FNAMES; var LINEAGE_TREES; var TREE_FX
 var BW = 30; var BH = 22; var CX = 2; var HEX_S = 10.0; var HEX_W = 0.0; var ENC_ROUNDS = 6
 var WELL_RIM = 3; var WELL_PULL = 5; var WELL_ASSIST = 6; var WELL_DMG = 7
@@ -214,8 +214,8 @@ func _bind_tables(tables: Dictionary) -> bool:
 	ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
 	ADMIRALS = TB.ADMIRALS; SHIP_NAMES = TB.SHIP_NAMES; CAPTAINS = TB.CAPTAINS; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; SECTOR_CONDS = TB.SECTOR_CONDS
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; DIRS = TB.DIRS; PACE = TB.PACE; BLOCKING = TB.BLOCKING; SHAPES = TB.SHAPES; BEVENTS = TB.BEVENTS
-	ENC_ARENA = TB.ENC_ARENA; FAC_MAP = TB.FAC_MAP; ENCOUNTERS = TB.ENCOUNTERS; RAM_FAC = TB.RAM_FAC
-	BOSS_FAC = TB.BOSS_FAC; BOSS_SCALE = TB.BOSS_SCALE; BOSS_DMG = TB.BOSS_DMG; RAMP = TB.RAMP; ARENAS = TB.ARENAS; AXIS_SHAPES = TB.AXIS_SHAPES
+	FAC_MAP = TB.FAC_MAP; ENCOUNTERS = TB.ENCOUNTERS; RAM_FAC = TB.RAM_FAC
+	BOSS_FAC = TB.BOSS_FAC; BOSS_SCALE = TB.BOSS_SCALE; BOSS_DMG = TB.BOSS_DMG; RAMP = TB.RAMP; ARENAS = TB.ARENAS
 	MOVE_BASE = TB.MOVE_BASE; SEC_OF_QUAD = TB.SEC_OF_QUAD; CMD_POW = TB.CMD_POW; BOSS_CMD = TB.BOSS_CMD; FACTION_AI = TB.FACTION_AI
 	ROCK_KINDS = TB.ROCK_KINDS; REGION_BIOME = TB.REGION_BIOME; SEC_NAME = TB.SEC_NAME; QUAD_NAME = TB.QUAD_NAME; FNAMES = TB.get("FNAMES", {})
 	LINEAGE_TREES = TB.get("LINEAGE_TREES", {}); TREE_FX = TB.get("TREE_FX", {})
@@ -757,9 +757,6 @@ func genTerrain(map, shape, opt) -> Dictionary:
 func _cloud_blob(T: Dictionary, type: String, target_n: int, c0: int, c1: int, r0: int, r1: int) -> void:
 	MapGen._cloud_blob(self, T, type, target_n, c0, c1, r0, r1)
 
-func deploy(units: Array, side, zoneFn = null) -> void:
-	MapGen.deploy(self, units, side, zoneFn)
-
 # Issue 1050: the optional map package from contrib/codex/map_eval_1118/sim.js and trial_rules.js.
 const MAP_TRIAL_ENCOUNTERS := MapGen.MAP_TRIAL_ENCOUNTERS
 const MAP_TRIAL_HUNT_GAP := MapGen.MAP_TRIAL_HUNT_GAP
@@ -770,9 +767,6 @@ func _map_trial_scale(value: float) -> float:
 func _map_trial_scale_unit(u: Dictionary) -> void:
 	u["speed"] = _map_trial_scale(u["speed"])
 	for w in u["weapons"]: w["r"] = _map_trial_scale(w["r"])
-
-func approachDeploy() -> void:
-	MapGen.approachDeploy(self)
 
 func wellTick(u, dq) -> Variant:
 	var W = B.get("well") if B != null else null
@@ -894,70 +888,28 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		not_ported = "Battle setup requires an integer seed"
 		return
 	var seed := int(word) & 0xFFFFFFFF
+	# Recreate the same fleets and skill choices on each new outline. Only
+	# layout, formation and dressing streams change with the attempt number.
+	var uid = UID
+	var event_count := events.size()
+	var prior = not_ported
+	for attempt in MapGen.FALLBACK + 1:
+		not_ported = prior
+		events.resize(event_count)
+		UID = uid
+		_start_on_layout(cfg, pick_skills, seed, attempt)
+		if B != null: return
+
+
+func _start_on_layout(cfg: Dictionary, pick_skills: bool, seed: int, attempt: int) -> void:
 	rng.rnd_seed(seed)
-	var enc = cfg["obj"] if ENCOUNTERS.has(cfg.get("obj")) else "rout"; var midR = floori(BH / 2.0)
-	var shape = cfg["shape"] if SHAPES.has(cfg.get("shape")) else "open"; var map = "station" if enc == "defend" else cfg.get("map")
-	var map_trial: bool = RUN.get("mapTrial") == true
-	if not ["belt", "station", "planet", "storm", "graveyard"].has(map) and FAC_MAP.has(cfg.get("fac")) and rnd() < 0.55: map = pick(FAC_MAP[cfg["fac"]])
-	var is_boss_fight: bool = cfg.get("kind") == "boss"
-	var trial_shape: bool = map_trial and not jt(cfg.get("edgeFeature"))
-	if trial_shape: shape = MapGen._map_trial_shape(self, enc, map, is_boss_fight, jt(cfg.get("noStar")) or RUN["sector"] == 1, seed)
-	if is_boss_fight and not jt(cfg.get("keepShape")) and shape in ["hourglass", "corridor", "compact"]:
-		shape = pick(["open", "ring", "archipelago", "shoals"])
-	if shape == "open" and not jt(cfg.get("edgeFeature")) and not is_boss_fight and B0small(cfg) and ["rout", "hunt", "ambush"].has(enc): shape = "compact"
-	if (shape == "lanes" or shape == "ring") and map == "belt": map = pick(["station", "planet", "storm", "graveyard"])
-	var axisFree: bool = ["rout", "hold", "flagship"].has(enc) and shape != "compact" and not (cfg.get("dep") == "ambush")
-	var wpick = func(l: Array):
-		var tot = 0.0
-		for e in l: tot += e[1]
-		var x = rnd() * tot
-		for e in l:
-			x -= e[1]
-			if x <= 0: return e[0]
-		return l[0][0]
-	var ak = "strip" if trial_shape and shape in ["hourglass", "corridor"] else cfg.get("arena")
-	if not ARENAS.has(ak):
-		if axisFree and is_boss_fight: ak = wpick.call([["square", 0.55], ["round", 0.45]])
-		elif axisFree and ENC_ARENA.has(enc): ak = wpick.call(ENC_ARENA[enc])
-		else: ak = "strip"
-	ARENA = {"kind": ak}
-	for k in ARENAS[ak].keys(): ARENA[k] = ARENAS[ak][k]
-	if shape == "deadstar" and (jt(cfg.get("noStar")) or ["belt", "station", "planet"].has(map)) and not jt(cfg.get("keepShape")):   # R1: cfg.noStar (campaign sector 1) never fields the dead star
-		var sh = []
-		for x in (ENCOUNTERS[enc] if ENCOUNTERS.has(enc) else ENCOUNTERS["rout"])["shapes"]:
-			if x != "deadstar": sh.append(x)
-		shape = pick(sh if sh.size() > 0 else ["open"])
-	if ak != "strip" and AXIS_SHAPES.has(shape): shape = pick(["open", "dense", "shoals", "archipelago", "colossus", "ring"] if jt(cfg.get("noStar")) else ["open", "dense", "deadstar", "shoals", "archipelago", "colossus", "ring"])
-	var approach: Variant = null
-	if ak == "square": approach = {"k": "diagonal" if rnd() < 0.6 else "cross"}
-	elif ak == "round":
-		if rnd() < 0.4: approach = {"k": "headon"}
-		else: approach = {"k": "cross" if rnd() < 0.5 else "pincer"}
-	if approach != null:
-		if ak == "square":
-			if approach["k"] == "diagonal":
-				var sgn = 1.0 if rnd() < 0.5 else -1.0; approach["th"] = sgn * (PI / 4.0 + (rnd() - 0.5) * 0.35)
-			else:
-				var a = 0.0 if rnd() < 0.5 else PI / 2.0; approach["th"] = a * (1.0 if rnd() < 0.5 else -1.0)
-		else: approach["th"] = rnd() * PI * 2.0
-		if jt(cfg.get("approach")): approach["k"] = cfg["approach"]
-	var pieces_by = {"belt": ["asteroid", "asteroid", "comet", "station"], "graveyard": ["hulk", "hulk", "station", "asteroid"], "planet": ["moon", "moon", "asteroid", "station"], "station": ["station", "station", "hulk", "asteroid"], "storm": ["comet", "asteroid", "asteroid", "moon"]}
-	var topt = {"edgeFeature": jt(cfg.get("edgeFeature")), "boss": is_boss_fight, "cond": null if is_boss_fight else sectorCond(), "stationAt": offToAx(9 + CX, midR) if enc == "defend" else null, "enc": enc, "pieces": pieces_by.get(map) if pieces_by.has(map) else null}
-	var T: Variant = null
-	for k in range(6):
-		T = genTerrain(map, shape, topt)
-		if terrainConnected(T): break
-		T = null
-	if T == null:
-		shape = "open"; T = genTerrain(map, "open", topt)
-	if is_boss_fight:
-		for k in _sorted_keys(T):
-			if T[k] == "rock" and rnd() < 0.55: T.erase(k)
+	var enc = cfg["obj"] if ENCOUNTERS.has(cfg.get("obj")) else "rout"
+	TERRAIN_META = MapGen.prepare(self, cfg, enc, seed, attempt)
 	var biome = cfg["biome"] if jt(cfg.get("biome")) else (RUN["map"]["biome"] if RUN != null and jt(RUN.get("map")) and jt(RUN["map"].get("biome")) else rollBiome(null))
-	var well = {"q": TERRAIN_META.deadstar.q, "r": TERRAIN_META.deadstar.r} if shape == "deadstar" and TERRAIN_META.has("deadstar") else null
 	var depm = "ambush" if enc == "ambush" else ("line" if ["defend", "hunt", "intercept", "break"].has(enc) else (cfg["dep"] if jt(cfg.get("dep")) else "line"))
 	end_cause = ""
-	B = {"seed": seed, "units": [], "terrain": T, "map": TERRAIN_META, "shape": shape, "enc": enc, "arena": ARENA["kind"], "biome": biome, "approach": approach, "well": well, "deployMode": depm,
+	B = {"seed": seed, "units": [], "terrain": {}, "map": TERRAIN_META, "shape": TERRAIN_META.shape, "enc": enc, "arena": ARENA["kind"], "biome": biome,
+		"approach": {"k": TERRAIN_META.axis}, "well": null, "deployMode": depm,
 		"round": 1, "side": "player", "sel": null, "armed": null, "mode": null, "hover": null, "reach": null,
 		"busy": false, "log": [], "fx": [], "cfg": cfg, "over": false, "reviveUsed": false, "inspect": null, "showArcs": true, "showThreat": false, "called": null, "wingSel": null, "activeUnit": null, "sector": RUN["sector"]}
 	var scd = sectorCond(); B["cond"] = RUN["map"]["cond"] if jt(scd) and RUN != null and jt(RUN.get("map")) else null; B["condRegen"] = scd["regen"] if jt(scd) and jt(scd.get("regen")) else 1
@@ -1049,75 +1001,36 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 			var u = makeUnit("enemy", ros[0] if ros.size() > 0 else FACTIONS[cfg["fac"]]["roster"][0], {"scale": sc * 1.3, "dmg": dm, "fac": cfg["fac"]})
 			u["transport"] = true; u["weapons"] = []; u["ab"] = null; u["speed"] = min(u["speed"], 3); u["hp"] = JSM.jsround(u["maxHp"] * 1.5); u["maxHp"] = u["hp"]
 			u["name"] = "Transport " + ["Aurum", "Bastion", "Cinder"][i]; B["units"].append(u)
-	if enc == "break":
-		var bb0 = boardBounds(); var mr = floori((bb0.r0 + bb0.r1) / 2.0)
-		var pl0 = []
-		for u in B["units"]:
-			if u["side"] == "player": pl0.append(u)
-		deploy(pl0, "player", func(h): return h.c >= 8 + CX and h.c <= 10 + CX and absf(h.r - mr) <= 4)
-		var es = []
-		for u in B["units"]:
-			if u["side"] == "enemy" and not jt(u.get("isSq")): es.append(u)
-		JSM.ssort(es, func(a, b): return b["size"] - a["size"])
-		var back = []; var front = []
-		for i in range(es.size()):
-			if i % 3 == 2: back.append(es[i])
-		for u in es:
-			if not JSM.has_same(back, u): front.append(u)
-		deploy(front, "enemy", func(h): return h.c >= 16 + CX and h.c <= 20 + CX and absf(h.r - mr) <= 6)
-		if back.size() > 0: deploy(back, "enemy", func(h): return h.c >= bb0.c0 and h.c <= bb0.c0 + 3 and absf(h.r - mr) <= 5)
-	elif enc == "hunt" and map_trial:
-		MapGen._map_trial_hunt(self, caps("player"), caps("enemy"))
-	elif enc == "hunt":
-		var bb0 = boardBounds(); var mr = floori((bb0.r0 + bb0.r1) / 2.0); var es = []
-		for u in B["units"]:
-			if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("transport")): es.append(u)
-		JSM.ssort(es, func(a, c):
-			var d = (c["t"]["cp"] if jt(c["t"].get("cp")) else 1) - (a["t"]["cp"] if jt(a["t"].get("cp")) else 1)
-			return d if d != 0 else c["maxHp"] - a["maxHp"])
-		var pl0 = []
-		for u in B["units"]:
-			if u["side"] == "player": pl0.append(u)
-		deploy(pl0, "player", func(h): return h.c >= 5 + CX and h.c <= 8 + CX and absf(h.r - mr) <= 5)
-		deploy(es.slice(0, 1), "enemy", func(h): return h.c >= 12 + CX and h.c <= 14 + CX and absf(h.r - mr) <= 3)
-		if es.size() > 1: deploy(es.slice(1), "enemy")
-	elif B.get("approach") != null: approachDeploy()
-	else:
-		var pl = []
-		for u in B["units"]:
-			if u["side"] == "player": pl.append(u)
-		deploy(pl, "player")
-		if boss_grade and B["deployMode"] == "line":
-			var bl = []; var esc = []
-			for u in B["units"]:
-				if u["side"] == "enemy" and jt(u["t"].get("boss")): bl.append(u)
-				if u["side"] == "enemy" and not jt(u.get("transport")) and not jt(u["t"].get("boss")): esc.append(u)
-			deploy(bl, "enemy", func(h): return h.c >= BW - ARENA.mR - 10 and h.c <= BW - ARENA.mR - 8 and absf(h.r - midR) <= 5)
-			deploy(esc, "enemy")
-		else:
-			var el = []
-			for u in B["units"]:
-				if u["side"] == "enemy" and not jt(u.get("transport")): el.append(u)
-			deploy(el, "enemy")
-	if enc == "intercept":
-		var bb = boardBounds(); var tr = []
-		for u in B["units"]:
-			if jt(u.get("transport")): tr.append(u)
-		deploy(tr, "enemy", func(h): return h.r <= bb.r0 + 1 and h.c >= 13 + CX and h.c <= 18 + CX)
-	if map_trial and enc == "ambush": MapGen._map_trial_ambush(self, caps("player"), caps("enemy"))
-	if map_trial and enc == "rout" and boss_grade: MapGen._map_trial_screen_boss(self, caps("player"), caps("enemy"))
-	clearSpawns()
+	var combat = rng
+	rng = MapGen._stream(seed, 2 + attempt * 3)
+	var placed := MapGen.place(self)
+	rng = combat
+	if not placed:
+		not_ported = "No legal deployment for seed %d" % seed
+		B = null
+		return
 	treeBattleStart(pick_skills)
 	if B.has("skillTarget"):
 		B["skillTarget"]["enemyCount"] = eList.size()
+		if not MapGen.finish(self):
+			not_ported = "No valid deployment map for seed %d" % seed
+			B = null
 	else:
 		_finishBattleSetup(eList.size())
 
 func _finishBattleSetup(enemy_count: int) -> void:
 	var cfg: Dictionary = B["cfg"]
 	B.erase("skillDeployZone")
-	settleAllFeet()   # R497: every two-hex ship's bow is open before the wings launch around it
+	var blocked := settleAllFeet()
+	if not blocked.is_empty():
+		not_ported = "No room for %s at deployment" % str(blocked.get("id"))
+		B = null
+		return
 	deployWings()
+	if not B.map.has("rims") and not MapGen.finish(self):
+		not_ported = "No valid map for seed %d" % int(B.seed)
+		B = null
+		return
 	B["cp0"] = {"player": sideCP("player"), "enemy": sideCP("enemy")}
 	B["usage"] = {"fire": {}, "aim": 0, "ab": {}, "ord": {}, "cmd": 0, "moves": 0, "cant": {}}
 	setupObjective(cfg.get("obj"))
@@ -2160,6 +2073,10 @@ static func hunter_entry_name(table: Dictionary, key, fac) -> String:
 	return str(entry.get("n", key)) if entry is Dictionary else str(key)
 
 func hunterWeak(k) -> bool: return B != null and B.get("hunter") != null and B["hunter"].get("weak") != null and B["hunter"]["weak"].has(k)
+func hunterRaiders(N: Dictionary) -> int:
+	var behavior = TB.HUNTER_FAC.get(N.get("fac"), {}).get("beh", {})
+	return (int(z0(N.get("riches"))) if behavior.get("strike") == "raid" else 0) + int(jt(N.get("adapt")) and N.adapt.has("riches"))
+
 func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, faction behaviour, duel fleet, honed, riches, artillery line, memory lines)
 	B["hunter"] = N; var es = []
 	for u in B["units"]:
@@ -2201,8 +2118,7 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 			u["aim"] = u["aim"] + 3 * h
 			if u["shMax"] > 0:
 				u["shMax"] = JSM.jsround(u["shMax"] * (1.0 + 0.1 * h)); u["shp"] = u["shMax"]; syncShields(u)
-	var nr = (z0(N.get("riches")) if beh.get("strike") == "raid" else 0) + (1 if ad.has("riches") else 0) # R42 Corsair riches (R49: only a Corsair)
-	for _i in range(int(nr)):
+	for _i in hunterRaiders(N):
 		var hx = edgeHex("enemy")
 		if hx == null: break
 		var sct = B["sector"] if jt(B.get("sector")) else 1
@@ -4598,15 +4514,7 @@ func setupObjective(type) -> void:
 		if l.size() > 0: l[0]["flagship"] = true
 		else: o.type = "rout"
 	if o.type == "hold":
-		var c = offToAx(floori(BW / 2.0), floori(BH / 2.0)); var best = null; var bd = 1e9
-		for h in boardHexes():
-			if blocks(terr(h.q, h.r)) or unitAt(h.q, h.r) != null: continue
-			var d = hdist(h, c)
-			if d < bd:
-				bd = d; best = h
-		o["hex"] = {"q": best.q, "r": best.r}
-		for h in boardHexes():
-			if hdist(h, o.hex) <= 1 and blocks(terr(h.q, h.r)): B["terrain"].erase(hkey(h.q, h.r))
+		o["hex"] = B["map"].get("relay", offToAx(floori(BW / 2.0), floori(BH / 2.0)))
 	B["obj"] = o
 # ---------------- issue 4049 Package 3A: objectives and boss openings ----------------
 func _pkg3aGuardFlagship() -> void:
@@ -5971,12 +5879,17 @@ func _deploy_move(who: Dictionary, kind: String, q: int, r: int) -> void:
 	who["q"] = q; who["r"] = r; settleFoot(who)   # R497
 	treeFx(who, kind, "redeployed from the shards" if kind == "deployRead" else "sworn into place")
 
-func _auto_deploy_move(kind: String, choices: Array) -> void:
+func _auto_deploy_move(kind: String) -> void:
 	var who = treeChoice("ship")
 	if who == null or not JSM.has_same(caps("player"), who): return
 	var best: Dictionary = {}; var distance := INF
-	for h in choices:
+	var opponent := MapGen.relay_cost(self, "enemy") if B.enc == "hold" else 0
+	for h in _deploy_choices(who):
 		if not h.open: continue
+		if B.enc == "hold":
+			# A one-hex lead ship can already trail a two-hex bow by 1 MP.
+			var cost := MapGen.relay_cost(self, "player", who, h)
+			if cost == 999 or absi(cost - opponent) > 1: continue
 		var d := float(hdist(h, who))
 		if d < distance:
 			best = h; distance = d
@@ -5990,7 +5903,7 @@ func treeBattleStart(pick_skills := false) -> void:
 		if pick_skills and not caps("player").is_empty() and choices.any(func(h): return h.open):
 			B["skillTarget"] = {"first": "", "move": true, "kind": move_kind}
 		else:
-			_auto_deploy_move(move_kind, choices)
+			_auto_deploy_move(move_kind)
 	var swap_kind := "castCorrected" if treeSkill("castCorrected") != null else "iterationSwap"
 	if treeSkill(swap_kind) != null and not B.has("skillTarget"):
 		var ships := caps("player")

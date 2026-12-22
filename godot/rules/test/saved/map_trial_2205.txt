@@ -173,3 +173,54 @@ boss2_rout (11): 1000, 1001, 1002, 1010, 1011, 1012, 1016, 1017, 1020, 1021, 102
 boss2_ambush (9): 1001, 1002, 1004, 1006, 1007, 1009, 1011, 1017, 1018
 boss3_rout (12): 1000, 1004, 1010, 1011, 1012, 1015, 1016, 1017, 1019, 1020, 1022, 1023
 boss3_ambush (11): 1001, 1002, 1004, 1007, 1008, 1010, 1011, 1016, 1018, 1019, 1022
+
+Issue 4267: M1-V2A placement and terrain
+
+All 14 encounters, seeds 1000 through 1023. The map stream now owns
+layout, deployment and cover. Combat draws no longer depend on retries.
+The changed starting pads also move launched wings. The saved inputs are
+unchanged. Counts below compare the prior and current Godot snapshots.
+
+Encounter: changed / arena changed / fleet composition changed
+rout: 24 / 13 / 0
+ambush: 24 / 24 / 0
+defend: 24 / 6 / 0
+hunt: 24 / 10 / 3
+intercept: 24 / 2 / 0
+break: 24 / 2 / 0
+hold: 24 / 23 / 0
+flagship: 24 / 14 / 0
+boss1_rout: 24 / 13 / 20
+boss1_ambush: 24 / 24 / 21
+boss2_rout: 24 / 10 / 24
+boss2_ambush: 24 / 24 / 24
+boss3_rout: 24 / 10 / 24
+boss3_ambush: 24 / 24 / 24
+
+Issue 4267 round 2: opening distance and objective placement
+
+The same 336 inputs now include a forward Hunt quarry, a far escape
+bearing, two ambush groups, rear pursuit, and opposing Relay pads.
+Retries rebuild the whole layout. 290 placements changed since round 1.
+
+Encounter: changed / arena changed / fleet composition changed
+rout: 22 / 2 / 0
+ambush: 15 / 0 / 0
+defend: 24 / 0 / 0
+hunt: 24 / 0 / 0
+intercept: 21 / 0 / 0
+break: 24 / 0 / 0
+hold: 22 / 0 / 0
+flagship: 22 / 2 / 0
+boss1_rout: 15 / 0 / 0
+boss1_ambush: 16 / 1 / 0
+boss2_rout: 21 / 2 / 0
+boss2_ambush: 16 / 0 / 0
+boss3_rout: 24 / 1 / 0
+boss3_ambush: 24 / 0 / 0
+
+Issue 4267 round 4: match layouts to the route landmark
+
+All 336 inputs and all fleet compositions are unchanged from round 3.
+Filtering the eligible layouts changed 65 placements, including 48 arena
+changes. The changed stops were 43 planet edges and 22 stations.
