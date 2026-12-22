@@ -24,7 +24,7 @@ const S_TEXT := GS.TEXT
 const S_TEXT2 := GS.TEXT2
 const S_TEXT3 := GS.TEXT3
 const S_GLACIER := GS.GLACIER
-const S_HAIR := GS.SHEET_HAIR
+const S_HAIR := Kit.MEANING[&"edge"]
 
 const INK := GS.INK
 const IRON := GS.IRON
@@ -281,6 +281,7 @@ func _build_target_card() -> void:
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
 	target_card.weapon_toggled.connect(func(wi: int) -> void: action.emit("toggle_weapon", wi))
+	target_card.weapon_hover.connect(func(wi: int) -> void: weapon_hover.emit(wi))
 	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", target_card.pinned_id))
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pinned_card.mouse_entered.connect(func() -> void: ui_hover_entered.emit())
@@ -363,6 +364,7 @@ func _rebuild() -> void:
 	if _last.has("show_menu"):
 		var sm: Array = _last["show_menu"]
 		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "", str(sm[3]) if sm.size() > 3 else "")
+	_hold_card()   # the pause menu lives outside this root: it is still up after the rebuild
 	if had_kb:
 		open_key_bindings(kb_rm, kb_changed, kb_close)
 	if _last.has("show_ask"):
@@ -442,9 +444,14 @@ func _theme() -> Theme:
 	return th
 
 
-# Authored UI-F2 tooltip plate for hover tips and the full log.
+# Hover tips, the full log, the terrain key and the tip card: the console's own steel frame (issue 4302).
 func _tipbox(pad_x := 14.0, pad_y := 10.0) -> StyleBox:
-	return UiF2.tooltip_box(k, pad_x, pad_y)
+	var box := Kit.frame_box(Kit.UTILITY, k)
+	box.content_margin_left = s(pad_x)
+	box.content_margin_right = s(pad_x)
+	box.content_margin_top = s(pad_y)
+	box.content_margin_bottom = s(pad_y)
+	return box
 
 
 # the HUD's palette translation: the battle still writes some of its words in the previous build's colours (bbcode and
@@ -710,12 +717,15 @@ func _sync_target_card_dock() -> void:
 	ledger.ensure_layout()
 	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
 	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
-	# A card on the raised seat stands in the fleet rail's column, so the rail ends above it. The seat never depends on
-	# the card's height, so one more layout settles it.
-	if ledger.dock_raised and target_card.is_pinned() and target_card.pinned_card.size.y != ledger.dock_card_h:
+	# The deck makes room for the card: the fleet rail ends above one on the raised seat, the Log clears its top, the seams
+	# beside it are backed, and the wide form's own gun rows replace the deck's (issue 4302). The seat never depends on
+	# the card's height or form, so one more layout settles it.
+	if target_card.is_pinned() and (target_card.pinned_card.size.y != ledger.dock_card_h or target_card.wide != ledger.target_wide):
 		ledger.dock_card_h = target_card.pinned_card.size.y
+		ledger.target_wide = target_card.wide
 		ledger.mark()
 		ledger.ensure_layout()
+		target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -1648,44 +1658,107 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 
 
 func set_edge_guides(guides: Array[Dictionary]) -> void:
-	var card := target_card.pinned_rect() if target_card != null and is_instance_valid(target_card) else Rect2()
-	if guides == _edge_guides and card == _edge_card_rect:
+	var keep: Array[Rect2] = []
+	var limit := 0.0
+	if not guides.is_empty():
+		keep = edge_keep_outs()
+		limit = edge_floor()
+	if guides == _edge_guides and keep == _edge_keep and limit == _edge_limit:
 		return
 	_edge_guides = guides
-	_edge_card_rect = card
+	_edge_keep = keep
+	_edge_limit = limit
 	_edge_layer.queue_redraw()
 
 
-# Issue 4054 A8: where each off-screen marker was drawn last (centres; empty when a marker had no clear spot), for the
-# headless check. A marker never sits on the pinned target card, stays EDGE_GAP apart from the others, and keeps its
-# count inside its own disc; an enemy marker carries the FOE ring (the enemy role colour: red is the Hunter's, R575).
+# Issue 4054 A8 and issue 4302 (3A): where each off-screen marker was drawn last (centres; empty when a marker had no
+# clear spot), for the headless check. A marker never sits on a HUD panel, stays EDGE_GAP apart from the others and above
+# the bottom dock, and keeps its count inside its own disc. Every enemy marker carries one hostile red ring and the
+# objective one gold ring with a diamond, so the two never read alike and no faction colour reaches the HUD (9.6).
 var edge_guide_spots: Array[Vector2] = []
-var _edge_card_rect := Rect2()
+var _edge_keep: Array[Rect2] = []
+var _edge_limit := 0.0
 const EDGE_R := 18.0     # design px: a marker disc's radius
 const EDGE_GAP := 44.0   # design px: the least distance between two marker centres
+const EDGE_PAD := 6.0    # design px: the least air between a marker and a HUD panel
+const EDGE_FOE := Kit.MEANING[&"danger"]
+const EDGE_GOAL := Color("#ffc759")   # the relay beacon's gold
 
 
-func edge_guide_layout(guides: Array[Dictionary], card: Rect2, view: Rect2) -> Array[Vector2]:
+# The panels a marker keeps off: every fixed HUD panel on show, the pinned target card, and the hover readout.
+func edge_keep_outs() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if ledger != null and is_instance_valid(ledger):
+		ledger.ensure_layout()
+	for r: Rect2 in hud_blockers():
+		if r.has_area() and not out.has(r):
+			out.append(r)
+	var card := target_card.pinned_rect() if target_card != null and is_instance_valid(target_card) else Rect2()
+	if card.has_area() and not out.has(card):
+		out.append(card)
+	return out
+
+
+# The lowest a marker's disc may reach: one line just above the Ship Card and the pinned enemy card beside it, whichever
+# stands higher. The taller guns and orders column at the right is a keep-out like any other panel, so it never lifts the
+# whole line into the middle of the board. With the dock out of the way the screen's own edge is the limit.
+func edge_floor() -> float:
+	var bottom := get_viewport().get_visible_rect().size.y
+	var top := bottom
+	if ledger.ship_r in ledger.blockers:
+		top = ledger.ship_r.position.y
+	var card := target_card.pinned_rect() if target_card != null and is_instance_valid(target_card) else Rect2()
+	if card.has_area():
+		top = minf(top, card.position.y)
+	return maxf(top - float(s(EDGE_PAD)), bottom * 0.4) if top < bottom else bottom
+
+
+func edge_guide_layout(guides: Array[Dictionary], keep_outs: Array[Rect2], view: Rect2) -> Array[Vector2]:
 	var out: Array[Vector2] = []
 	var r := float(s(EDGE_R))
-	var keep := card.grow(float(s(6))) if card.has_area() else Rect2()
+	var gap := float(s(EDGE_GAP))
+	var pads: Array[Rect2] = []
+	for keep in keep_outs:
+		if keep.has_area():
+			pads.append(keep.grow(float(s(EDGE_PAD))))
 	var inside := view.grow(-r)
 	for guide in guides:
-		var at: Vector2 = guide.at
-		var side: Vector2 = (guide.dir as Vector2).orthogonal()
+		var at: Vector2 = (guide.at as Vector2).clamp(inside.position, inside.end)
+		var dir: Vector2 = guide.dir
+		var side := dir.orthogonal()
 		var spot := Vector2.INF
-		for i in 13:
-			var step := float(int((i + 1) / 2.0)) * float(s(EDGE_GAP)) * (1.0 if i % 2 == 1 else -1.0)
-			var c := at + side * step
-			if i > 0 and not inside.has_point(c):
-				continue
-			if keep.has_area() and keep.intersects(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)):
-				continue
-			if out.any(func(o: Vector2) -> bool: return o.is_finite() and o.distance_to(c) < float(s(EDGE_GAP))):
-				continue
-			spot = c
-			break
+		# slide along the edge first, then step inward and slide again
+		for depth in 7:
+			for i in 13:
+				var c := at - dir * gap * float(depth) + side * float(int((i + 1) / 2.0)) * gap * (1.0 if i % 2 == 1 else -1.0)
+				if not inside.grow(0.5).has_point(c):
+					continue
+				var box := Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
+				if pads.any(func(p: Rect2) -> bool: return p.intersects(box)):
+					continue
+				if out.any(func(o: Vector2) -> bool: return o.is_finite() and o.distance_to(c) < gap):
+					continue
+				spot = c
+				break
+			if spot.is_finite():
+				break
 		out.append(spot)
+	return out
+
+
+# One marker's marks around its centre, in screen pixels: the chevron on the rim pointing out, the objective's diamond
+# behind it with clear air between, and the middle of the count. Pure, so the check can measure it.
+func edge_glyph(at: Vector2, dir: Vector2, objective: bool, counted: bool) -> Dictionary:
+	var side := dir.orthogonal()
+	var rim := objective or counted
+	var tip := at + dir * float(s(12.5 if rim else 7.0))   # 2 px of dark between the stroke and the ring
+	var wing := float(s(4.5 if rim else 6.0))
+	var back := tip - dir * float(s(4.5 if rim else 8.0))
+	var out := {"chevron": PackedVector2Array([back - side * wing, tip, back + side * wing]), "count": at - dir * float(s(4)), "icon": PackedVector2Array()}
+	if objective:
+		var c := at - dir * float(s(4))
+		var d := float(s(6))
+		out["icon"] = PackedVector2Array([c + dir * d, c + side * d, c - dir * d, c - side * d])
 	return out
 
 
@@ -1716,36 +1789,32 @@ func edge_guide_counts(guides: Array[Dictionary], spots: Array[Vector2]) -> Arra
 
 func _draw_edge_guides() -> void:
 	var view := Rect2(Vector2.ZERO, _edge_layer.size) if _edge_layer.size.x > 0.0 else get_viewport().get_visible_rect()
-	edge_guide_spots = edge_guide_layout(_edge_guides, _edge_card_rect, view)
+	if _edge_limit > 0.0:
+		view.end.y = minf(view.end.y, _edge_limit)
+	edge_guide_spots = edge_guide_layout(_edge_guides, _edge_keep, view)
 	var counts := edge_guide_counts(_edge_guides, edge_guide_spots)
 	for gi in _edge_guides.size():
 		var guide: Dictionary = _edge_guides[gi]
 		var at: Vector2 = edge_guide_spots[gi]
 		if not at.is_finite():
-			continue   # no clear spot beside the card or the other markers: its ships join the nearest marker's count
-		var dir: Vector2 = guide.dir
+			continue   # no clear spot beside the panels or the other markers: its ships join the nearest marker's count
 		var objective: bool = guide.get("objective", false)
 		var count: int = counts[gi]
-		var side := dir.orthogonal()
-		var col := S_EMBER if objective else S_TEXT
+		var counted := not objective and count > 1
+		var ring := EDGE_GOAL if objective else EDGE_FOE
+		var glyph := edge_glyph(at, guide.dir, objective, counted)
 		_edge_layer.draw_circle(at, s(EDGE_R), Color(GS.INK, 0.94), true, -1.0, true)
-		if not objective:
-			_edge_layer.draw_arc(at, float(s(EDGE_R)) - 1.0, 0.0, TAU, 40, FOE_RING, maxf(1.5, float(s(2))), true)
-		var counted := count > (0 if objective else 1)
-		# with a count the arrow moves to the rim, pointing out, and the count sits in the disc's middle
-		var tip := at + dir * (float(s(15)) if counted else float(s(7)))
-		var back := tip - dir * float(s(8))
-		_edge_layer.draw_polyline(PackedVector2Array([back - side * s(6 if not counted else 5), tip, back + side * s(6 if not counted else 5)]), col, s(2), true)
-		if objective and not counted:
-			var p := at - dir * s(6)
-			_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
+		_edge_layer.draw_arc(at, float(s(EDGE_R)) - 1.0, 0.0, TAU, 40, ring, maxf(1.5, float(s(2))), true)
+		_edge_layer.draw_polyline(glyph.chevron, ring, maxf(1.5, float(s(2.5))), true)
+		if objective:
+			_edge_layer.draw_colored_polygon(glyph.icon, ring)
 		if counted:
 			var fs := s(17)
 			var label := str(count)
-			var c := at - dir * float(s(3))
+			var c: Vector2 = glyph.count
 			var p := Vector2(c.x - font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5,
 				c.y + (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5)
-			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
 
 
 # ---------------------------------------------------------------- Issue 3999: world consequence marks (Wave 2A)
@@ -1923,13 +1992,86 @@ func plate_names_under_panels() -> int:
 	return n
 
 
+# Issue 4302 (B7): a combat callout says what happened by its colour and how much it matters by its size. Shields are
+# Glacier, hull knocked off an enemy is gold, hull you lost is the kit's danger orange, a gain is green (Eclipse keeps its
+# own violet: no green on Eclipse, issue 1641) and every other word is plain ivory. An enemy's section loss keeps the foe
+# ring violet it was given (issue 4054 A7).
+const FLOAT_SIZE: Array[int] = [19, 24, 30]   # light, solid, heavy
+const FLOAT_SOLID := 10   # damage from which a callout is solid
+const FLOAT_HEAVY := 25   # and heavy
+const FLOAT_DEALT := Color("#ffd27a")
+const FLOAT_TAKEN := Kit.MEANING[&"danger"]
+const FLOAT_GAIN := Color("#a8f5b8")
+const FLOAT_ECLIPSE := Color("#ddc4ff")
+const FLOAT_GAIN_INKS: Array[Color] = [Color("#8ff0a0"), Color("#7dff9b"), Color("#ddc4ff")]   # the rules' own gain colours
+
+
+# The biggest signed number a callout carries ("Critical −31 hull" is 31), 0 when it carries none.
+static func float_amount(text: String) -> int:
+	var best := 0
+	for i in text.length():
+		if text[i] in ["−", "-", "+"]:
+			var word := text.substr(i + 1).get_slice("\n", 0).get_slice(" ", 0)
+			if word.is_valid_int():
+				best = maxi(best, word.to_int())
+	return best
+
+
+# shield, dealt, taken, gain or note, plus foe_loss for an enemy's lost section. ours: the struck ship is the player's.
+static func float_role(text: String, col: Color, ours: bool) -> StringName:
+	if text.to_lower().contains("shield") and not text.ends_with(" destroyed"):
+		return &"shield"
+	if text.ends_with(" destroyed"):
+		return &"taken" if ours else &"foe_loss"
+	if FLOAT_GAIN_INKS.any(func(ink: Color) -> bool: return ink.is_equal_approx(col)):
+		return &"gain"
+	if float_amount(text) > 0 and not text.contains("%"):
+		if text.contains("+"):
+			return &"gain"
+		return &"taken" if ours else &"dealt"
+	if text.begins_with("Critical"):
+		return &"taken" if ours else &"dealt"
+	return &"note"
+
+
+static func float_tier(text: String, role: StringName) -> int:
+	if role == &"note":
+		return 0
+	var amount := float_amount(text)
+	if role == &"foe_loss" or text.ends_with(" destroyed") or (text.begins_with("Critical") and amount > 0):
+		return 2
+	var tier := 2 if amount >= FLOAT_HEAVY else 1 if amount >= FLOAT_SOLID else 0
+	if role == &"gain":
+		return mini(tier, 1)   # a repair never outshouts a hit
+	return maxi(tier, 1) if text.begins_with("Shields down") or text.begins_with("Critical") else tier
+
+
+static func float_colour(role: StringName, col: Color) -> Color:
+	match role:
+		&"shield": return GS.GLACIER
+		&"dealt": return FLOAT_DEALT
+		&"taken": return FLOAT_TAKEN
+		&"gain": return FLOAT_ECLIPSE if col.is_equal_approx(FLOAT_ECLIPSE) else FLOAT_GAIN
+		&"foe_loss": return col_of(col)
+	return S_TEXT
+
+
 # a floating callout over a ship ("-12 shield", "Miss", "Critical"); the battle scene moves and fades it
-func make_float(text: String, col: Color) -> Label:
-	var l := _label(text, 19, col_of(col), font_semi)
+func make_float(text: String, col: Color, ours := false) -> Label:
+	var l := _label(text, FLOAT_SIZE[0], S_TEXT, font_semi)
 	_halo(l)
 	floats_root.add_child(l)
-	l.reset_size()
+	style_float(l, text, col, ours)
 	return l
+
+
+# A running total grows as its volley lands, so its words, colour and size are set together each time.
+func style_float(l: Label, text: String, col: Color, ours: bool) -> void:
+	var role := float_role(text, col, ours)
+	l.text = text
+	l.add_theme_font_size_override("font_size", s(FLOAT_SIZE[float_tier(text, role)]))
+	l.add_theme_color_override("font_color", float_colour(role, col))
+	l.reset_size()
 
 
 func remove_plate(id: String) -> void:
@@ -1973,7 +2115,7 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", s(12))
 	row.add_child(_button("Got it", "tip_ok", id, true))
-	var off := _button("Disable tips", "tip_off")   # issue 3999 (R177, from Arm B): the full words moved to its tip
+	var off := _button("Disable Tips", "tip_off")   # issue 3999 (R177, from Arm B): the full words moved to its tip
 	off.tooltip_text = "Turn off all teaching tips."
 	off.add_theme_color_override("font_color", S_TEXT2)
 	row.add_child(off)
@@ -2020,28 +2162,55 @@ func _modal(pad_x: float, pad_y: float) -> Array:
 	return [p, p]
 
 
+# Issue 4302 (A6): a won campaign battle's result is a slim strip over the upper board, words left and the way on at the
+# right, because its prize screen follows at once. Every other result keeps the centred card.
+var end_brief := false
+const END_BRIEF_W := 560.0   # design px of the strip's words
+const END_BRIEF_Y := 0.24    # the strip's centre, as a share of the window height
+
+
+# The width a centred strip has between the turn and fleet blocks on the left and the enemy's block on the right.
+func _brief_room() -> float:
+	var vs := get_viewport().get_visible_rect().size
+	var half := vs.x * 0.5
+	if ledger != null:
+		half = minf(half, vs.x * 0.5 - maxf(ledger.turn_r.end.x, ledger.rail_r.end.x))
+		if ledger.foe_r.has_area():
+			half = minf(half, ledger.foe_r.position.x - vs.x * 0.5)
+	return maxf(half - float(s(10)), 0.0) * 2.0
+
+
 func show_end(title: String, body: String, win: bool, external := false, continue_label := "Continue") -> void:
 	hide_end()
 	_last["show_end"] = [title, body, win, external, continue_label]
 	end_block = ModalFocus.blocker(root)
 	end_block.mouse_force_pass_scroll_events = false
-	var mw := _modal(40, 30)
+	var brief := end_brief and win and external
+	var mw := _modal(26, 16) if brief else _modal(40, 30)
 	endcard = mw[0]
+	if brief:
+		endcard.anchor_top = END_BRIEF_Y
+		endcard.anchor_bottom = END_BRIEF_Y
 	for c in [menu_block, menu]:
-		if is_instance_valid(c):
+		if is_instance_valid(c) and root.is_ancestor_of(c):
 			c.move_to_front()
 	_sync_tipcard()
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", s(14))
+	var v: BoxContainer = HBoxContainer.new() if brief else VBoxContainer.new()
+	v.add_theme_constant_override("separation", s(28 if brief else 14))
 	(mw[1] as Control).add_child(v)
-	var t := _label(title.to_upper(), 56, S_EMBER if win else S_TEXT, font_name)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(t)
-	var b := _label(body, 19, S_TEXT2)
-	b.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var words := v
+	if brief:
+		words = VBoxContainer.new()
+		words.add_theme_constant_override("separation", s(4))
+		v.add_child(words)
+	var t := _label(title.to_upper(), 30 if brief else 56, S_EMBER if win else S_TEXT, font_name)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if brief else HORIZONTAL_ALIGNMENT_CENTER
+	words.add_child(t)
+	var b := _label(body.replace("\n\n", "\n") if brief else body, 18 if brief else 19, S_TEXT2)
+	b.horizontal_alignment = t.horizontal_alignment
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b.custom_minimum_size = Vector2(s(520), 0)
-	v.add_child(b)
+	b.custom_minimum_size = Vector2(s(END_BRIEF_W if brief else 520.0), 0)
+	words.add_child(b)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", s(14))
@@ -2055,6 +2224,9 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 	for c in row.get_children():
 		(c as Button).custom_minimum_size = Vector2(s(180), s(56))
 	v.add_child(row)
+	if brief:
+		row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.custom_minimum_size.x = maxf(b.custom_minimum_size.x - maxf(endcard.get_combined_minimum_size().x - _brief_room(), 0.0), float(s(300)))
 	# keyboard focus on the first button, after a beat: a Space still held down to hurry the last enemy turn must not
 	# press Continue the moment the card appears (the battle's own 0.5 s guard on Space, battle.gd _on_key)
 	var first := row.get_child(0) as Button
@@ -2067,6 +2239,10 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 var menu: PanelContainer
 var menu_block: Control = null   # issue 1559 item 1: the clear sheet under the menu that keeps clicks off the board
 var menu_tag := ""
+# Issue 4302 (B1): under main.gd the battle's menu is the game's one pause menu (ui/pause_menu.gd), on its own layer.
+# While it is up its card stands in as `menu`, so every "is the menu up" gate (orders, camera keys, Retreat, a playtest
+# note's screen name) holds without a second flag.
+var menu_host: CanvasLayer = null
 var key_bindings_drawer: Control = null
 var _kb_rm := false
 var _kb_on_changed := Callable()
@@ -2334,9 +2510,31 @@ func menu_row() -> int:
 	return -1
 
 
+func hold_menu(host: CanvasLayer) -> void:
+	hide_menu()
+	if host == null:
+		return
+	menu_host = host
+	menu = host.card
+	host.closed.connect(hide_menu, CONNECT_ONE_SHOT)
+	host.rebuilt.connect(_hold_card)
+	if plates_root != null and is_instance_valid(plates_root):
+		plates_root.visible = false
+
+
+func _hold_card() -> void:
+	if is_instance_valid(menu_host) and not menu_host.is_queued_for_deletion():
+		menu = menu_host.card
+
+
 func hide_menu() -> void:
 	_last.erase("show_menu")
 	menu_tag = ""
+	var host := menu_host
+	menu_host = null
+	if is_instance_valid(host):
+		menu = null
+		host.close()
 	if menu != null:
 		menu.queue_free()
 		menu = null
@@ -2389,6 +2587,27 @@ func _process(dt: float) -> void:
 		_layout()
 
 
+# Issue 4302: at the larger UI scales the deck fills the right side up to the enemy's block, so the terrain key or a tip
+# card under that block would cover the folded Log, the gun list or the orders. It then stands left of the corner blocks,
+# and a card too tall for that stands left of the deck, at the top, where the ship you picked seldom is. The full Log,
+# while open, covers that whole side by design.
+func _clear_of_deck(at: Vector2, size: Vector2, also: Rect2) -> Vector2:
+	if _full_log_visible():
+		return at.round()
+	var deck: Array[Rect2] = [ledger.weapons_r, ledger.orders_r, ledger.log_r, also]
+	deck = deck.filter(func(r: Rect2) -> bool: return r.has_area())
+	var corner := minf(ledger.foe_r.position.x if ledger.foe_r.has_area() else at.x + size.x,
+		ledger.menu_r.position.x if ledger.menu_r.has_area() else at.x + size.x)
+	var side := corner
+	for r in deck:
+		side = minf(side, r.position.x)
+	var gap := float(s(10))
+	for spot: Vector2 in [at, Vector2(corner - size.x - gap, ledger.menu_r.position.y), Vector2(side - size.x - gap, ledger.menu_r.position.y)]:
+		if spot.x >= 0.0 and not deck.any(func(r: Rect2) -> bool: return r.intersects(Rect2(spot, size))):
+			return spot.round()
+	return at.round()
+
+
 # Every frame: keep each part in its region (see the top of this file). Cheap: a handful of rects.
 
 
@@ -2408,14 +2627,16 @@ func _layout() -> void:
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
 		_refit(legend)
-		legend.position = Vector2(right - legend.size.x, below).round()
-		below = legend.position.y + legend.size.y + s(10)
+		legend.position = _clear_of_deck(Vector2(right - legend.size.x, below), legend.size, Rect2())
+		if legend.position.y >= below - 1.0:
+			below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
 		_refit(aichip)
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), s(40)).round()
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
-		tipcard.position = Vector2(right - tipcard.size.x, below + s(6)).round()
+		tipcard.position = _clear_of_deck(Vector2(right - tipcard.size.x, below + s(6)), tipcard.size,
+			Rect2(legend.position, legend.size) if legend != null and legend.visible else Rect2())
 		if _full_log_visible() and log_panel != null and tipcard.get_global_rect().intersects(log_panel.get_global_rect()):
 			tipcard.position.x = roundf(maxf(col.x, log_panel.get_global_rect().position.x - tipcard.size.x - s(16)))   # item 10
 		elif not _full_log_visible() and ledger != null and ledger.log_r.has_area() and tipcard.get_global_rect().intersects(ledger.log_r):

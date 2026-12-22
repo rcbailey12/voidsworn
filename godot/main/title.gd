@@ -8,7 +8,7 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: a save written before Wave 3.2 names factions by their old ids
 const TablesLoader := preload("res://rules/tables_loader.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
-const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3892: the Tier 3 kit's frame and settings controls (ST-4)
+const PauseMenu := preload("res://ui/pause_menu.gd")   # issue 4302: the Settings drawer the title shares with the pause menu
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")   # issue 1454 KEY-1: InputMap keybindings
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")   # issue 1454 KEY-1: Controls rebinding drawer
 const SKY_READ := preload("res://render/sky_read.gd")
@@ -467,8 +467,8 @@ const SETTINGS_CHOICES := {
 	"ui_scale": [[0.9, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Larger"]],
 	"shake": [[1.0, "Full"], [0.5, "Reduced"], [0.0, "Off"]],
 	# issue 3067 (Neon on PR 3084): the drop-line under a raised hull, hover only (today) or always
-	"height_lines_always": [[false, "On hover"], [true, "Always"]],
-	"cine": [["key", "Key moments"], ["all", "Every attack"], ["off", "Off"]],
+	"height_lines_always": [[false, "On Hover"], [true, "Always"]],
+	"cine": [["key", "Key Moments"], ["all", "Every Attack"], ["off", "Off"]],
 	"quality": [["max", "Max"], ["high", "High"], ["low", "Low"]],
 	"world_bc7": [[false, "Off"], [true, "BC7"]],
 	# issue 1437: performance options, today's game first (full scale, no cap)
@@ -479,15 +479,9 @@ const SETTINGS_CHOICES := {
 	"battle_deck_collapsed": [[false, "Full"], [true, "Compact"]],
 }
 const SLIDER_DEFAULTS := {"effects_volume": 1.0, "tactical_volume": 1.0}   # issue 2034: the mix as it was; the others start at 0.7
-const KEY_BINDINGS_TEXT := "Configure"   # issue 1454 KEY-1: opens the Key bindings rebinding drawer
+const BC7_MISSING := "BC7 is not available in this build or on this graphics device."
+var _settings_ui: PauseMenu.SettingsDrawer   # issue 4302: the shared Settings component (ui/pause_menu.gd)
 var _settings_focus := ""   # the setting whose control takes focus when the panel is rebuilt (the UI scale row)
-var _ctrl_w := 0.0
-# ST-4 rows are evenly spaced: the mock's 47 design px, closed up only as far as a window's height needs (Larger at 1080
-# needs about 36), never under a control and its hairline
-const ROW_PITCH_MIN := 35.0
-const SECTION_GAP := 16.0     # design px between one section's last row and the next section's head
-var _row_pitch := T3.ROW_PITCH
-var _setting_rows: Array = []
 
 
 # Settings and Credits are drawers (phase 2): an opaque sheet on the right edge, full height, over a light dim, so the menu
@@ -522,152 +516,29 @@ func _settings() -> void:
 		settings_panel.queue_free()
 	# the title dims behind the panel (a modal over the menu, not a window into it), and the panel itself is opaque
 	_ensure_dim()
-	var texts: Array = ["On", "Off", KEY_BINDINGS_TEXT]
-	for key in SETTINGS_CHOICES:
-		for o in SETTINGS_CHOICES[key]:
-			texts.append(o[1])
-	# every value box is one width: the widest value with the chevron's room kept clear at both sides (centred text)
-	var widest := 0.0
-	for t in texts:
-		widest = maxf(widest, GS.sheet_medium().get_string_size(str(t), HORIZONTAL_ALIGNMENT_LEFT, -1, s(18)).x)
-	_ctrl_w = maxf(ceilf(widest) + 2.0 * s(T3.CHEVRON_ROOM) + s(4), float(s(205)))
-	var vs := get_viewport().get_visible_rect().size
-	var dw := minf(float(s(1080)), vs.x - float(s(24)))
-	var opening := _settings_focus == ""   # a rebuild for a new UI scale does not lock in again
-	settings_panel = _drawer(dw, false)
-	var frame := T3.frame_box(T3.UTILITY, k)   # 60-degree hex chamfers and one quiet steel edge (Tier 3 utility)
-	frame.content_margin_left = s(36)
-	frame.content_margin_top = s(20)
-	frame.content_margin_right = s(40)
-	frame.content_margin_bottom = s(16)
-	settings_panel.add_theme_stylebox_override("panel", frame)
-	settings_panel.set_meta("t3_style", T3.UTILITY)
-	if opening:
-		Kit.play(Kit.OPEN_CUE)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 0)
-	settings_panel.add_child(v)
-	v.add_child(Kit.heading("Settings", 34, k))
-	v.add_child(_gap(4))
-	v.add_child(T3.tick_divider(k, T3.UTILITY, true))
-	v.add_child(_gap(10))
-	# the columns scroll only if a window's shape leaves no room (a very narrow or very short window); the heading and
-	# the footer stay put
-	var sc := ScrollContainer.new()
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(sc)
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", s(48))
-	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(cols)
-	var two := dw >= float(s(1000))   # a narrow window stacks the sections in one column
-	var col_a := _settings_column()
-	cols.add_child(col_a)
-	var col_b := col_a
-	if two:
-		col_b = _settings_column()
-		cols.add_child(col_b)
-	_setting_rows.clear()
-	for i in SETTINGS_LAYOUT.size():
-		var sec: Array = SETTINGS_LAYOUT[i]
-		var col := col_a if int(sec[1]) == 0 else col_b
-		if col.get_child_count() > 0:
-			col.add_child(_gap(SECTION_GAP))
-		col.add_child(T3.section_head(sec[0], k))
-		col.add_child(_gap(2))
-		var items: Array = sec[2]
-		for j in items.size():
-			var item: Array = items[j]
-			var line := j < items.size() - 1   # the last row of a section has no hairline under it
-			var row: Control
-			match str(item[0]):
-				"toggle": row = _toggle(item[1], item[2], line)
-				"slider": row = _slider(item[1], item[2], 0.0, 1.0, line)
-				"choice": row = _choice(item[1], item[2], SETTINGS_CHOICES[item[2]], line)
-				"nav": row = _key_bindings(item[1], item[2], line)
-			col.add_child(row)
-			_setting_rows.append(row)
-	var fill := Control.new()
-	fill.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(fill)
-	v.add_child(_gap(8))
-	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	v.add_child(_gap(10))
-	# the footer: Esc as its own keycap beside Back (a click does what the key does), the one ember action at the right
-	var back := T3.key_hint("Esc", "Back", k, func() -> void: _close_settings(), "back")
-	var done := Button.new()
-	done.text = "Done"
-	T3.primary(done, k, 19)
-	done.custom_minimum_size.x = s(104)
-	Kit.wire_sound(done, "primary")
-	done.pressed.connect(func() -> void: _close_settings())
-	v.add_child(Kit.action_bar(k, [back], done))
-	_size_settings_list(sc, cols)
-	_fit_settings.call_deferred(sc, cols)
-	if opening:
-		var drawer: WeakRef = weakref(settings_panel)
-		get_tree().process_frame.connect(func() -> void:
-			var panel := drawer.get_ref() as PanelContainer
-			if panel != null and panel == settings_panel:
-				T3.enter(panel, k, bool(main.settings.get("reduce_motion", false))), CONNECT_ONE_SHOT)
-	if _settings_focus != "":
-		for c in settings_panel.find_children("*", "Control", true, false):
-			if str(c.get_meta("setting_key", "")) == _settings_focus:
-				(c as Control).grab_focus.call_deferred()
-				break
-		_settings_focus = ""
-	else:
-		_focus_first(settings_panel, true)   # the keyboard starts on Sound; its ring shows once the player navigates
+	_settings_ui = PauseMenu.SettingsDrawer.new()
+	_settings_ui.main = main
+	_settings_ui.root = root
+	_settings_ui.k = k
+	_settings_ui.layout = SETTINGS_LAYOUT
+	_settings_ui.choices = SETTINGS_CHOICES
+	_settings_ui.defaults = SLIDER_DEFAULTS
+	if not world_bc7_available:
+		_settings_ui.locked = {"world_bc7": ["Off", BC7_MISSING]}
+	_settings_ui.on_change = _setting_changed
+	_settings_ui.on_close = _close_settings
+	_settings_ui.on_keys = open_key_bindings
+	settings_panel = _settings_ui.open(_settings_focus)
+	_settings_focus = ""
 
 
-func _gap(h: float) -> Control:
-	var g := Control.new()
-	g.custom_minimum_size.y = s(h)
-	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return g
-
-
-func _settings_column() -> VBoxContainer:
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 0)
-	col.custom_minimum_size.x = s(440)
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	return col
-
-
-# after layout (wrapped names know their height only then): the scroll area is exactly as tall as the columns, or the
-# window's room if that is less
-func _fit_settings(sc: ScrollContainer, cols: Control) -> void:
-	await get_tree().process_frame
-	if not is_instance_valid(sc) or not is_instance_valid(cols):
-		return
-	_size_settings_list(sc, cols)
-
-
-func _size_settings_list(sc: ScrollContainer, cols: Control) -> void:
-	var body := sc.get_parent() as VBoxContainer
-	var drawer := body.get_parent() as PanelContainer
-	var chrome := body.get_combined_minimum_size().y - sc.get_combined_minimum_size().y
-	chrome += drawer.get_theme_stylebox("panel").get_minimum_size().y
-	var room := get_viewport().get_visible_rect().size.y - chrome
-	# the rows keep the mock's spacing when the window has room, and close up evenly (never under a control and its
-	# hairline) when it does not, so Larger at 1080 still needs no scrolling
-	var pitch := T3.ROW_PITCH
-	while true:
-		_set_row_pitch(pitch)
-		if cols.get_combined_minimum_size().y <= room or pitch <= ROW_PITCH_MIN:
-			break
-		pitch -= 1.0
-	sc.custom_minimum_size.y = minf(cols.get_combined_minimum_size().y, maxf(0, room))
-
-
-func _set_row_pitch(pitch: float) -> void:
-	_row_pitch = pitch
-	for r in _setting_rows:
-		if is_instance_valid(r):
-			(r as Control).custom_minimum_size.y = s(pitch)
+# A setting was saved: the title itself follows Graphics (the battle behind the menu) and the UI scale (this screen).
+func _setting_changed(key: String) -> void:
+	if key == "quality" and main.has_method("restart_showcase"):
+		main.restart_showcase()   # issue 1437: the battle behind the menu takes the new Graphics at once
+	if key == "ui_scale":
+		_settings_focus = key   # the rebuilt panel puts focus back on this row, not on Sound
+		_rebuild()
 
 
 func _close_settings() -> void:
@@ -679,7 +550,6 @@ func _close_settings() -> void:
 	main.save_settings()
 	settings_panel.queue_free()
 	settings_panel = null
-	_setting_rows.clear()
 	if settings_dim != null:
 		settings_dim.queue_free()
 		settings_dim = null
@@ -789,101 +659,6 @@ func _focus_first(n: Node, hide_ring := false) -> void:
 			return
 
 
-# A switch row (ST-4): the kit's recessed slide switch with On or Off beside it; the whole control clicks.
-func _toggle(t: String, key: String, line := true) -> Control:
-	if key == "tips": main.settings["tips"] = not load("res://ui/campaign/campaign_tips.gd").is_off()
-	if not main.settings.has(key):
-		main.settings[key] = key not in ["brisk_camera", "colorblind"]
-	var b := T3.toggle_switch(bool(main.settings[key]), k, 18)
-	b.set_meta("setting_key", key)
-	b.pressed.connect(func() -> void:
-		main.settings[key] = not bool(main.settings[key])
-		if key == "tips": load("res://ui/campaign/campaign_tips.gd").set_off(not main.settings[key])
-		T3.set_switch(b, bool(main.settings[key]))
-		main.save_settings())
-	return T3.setting_row(t, b, k, _ctrl_w, null, _row_pitch, line)
-
-
-# A choice row (ST-4): the kit's chamfered value box; one forward step per press, including the wrap back to the first.
-func _choice(t: String, key: String, opts: Array, line := true) -> Control:
-	if key == "world_bc7" and not world_bc7_available:
-		var off := Button.new()
-		off.text = "Off"
-		T3.value(off, k, 18)
-		off.set_meta("setting_key", key)
-		off.disabled = true
-		off.focus_mode = Control.FOCUS_NONE
-		off.mouse_default_cursor_shape = Control.CURSOR_ARROW
-		off.tooltip_text = "BC7 is not available in this build or on this graphics device."
-		return T3.setting_row(t, off, k, _ctrl_w, null, _row_pitch, line)
-	if not main.settings.has(key):
-		main.settings[key] = opts[0][0]   # a settings file from before this row reads as the list's first value
-	var label_of := func() -> String:
-		for o in opts:
-			if str(o[0]) == str(main.settings[key]):
-				return o[1]
-		return str(opts[0][1])
-	var b := Button.new()
-	b.text = label_of.call()
-	T3.value(b, k, 18)
-	b.set_meta("setting_key", key)
-	b.pressed.connect(func() -> void:
-		var i := 0
-		for j in opts.size():
-			if str(opts[j][0]) == str(main.settings[key]):
-				i = j
-		main.settings[key] = opts[(i + 1) % opts.size()][0]
-		if key == "battle_aa":
-			main.settings["taa"] = main.settings[key] == "taa"   # the old key stays readable by older builds and the showcase
-		b.text = label_of.call()
-		main.save_settings()
-		if key == "quality" and main.has_method("restart_showcase"):
-			main.restart_showcase()   # issue 1437: the battle behind the menu takes the new Graphics at once
-		if key == "ui_scale":
-			_settings_focus = key   # the rebuilt panel puts focus back on this row, not on Sound
-			_rebuild())
-	return T3.setting_row(t, b, k, _ctrl_w, null, _row_pitch, line)
-
-
-# A level row (ST-4): the kit's recessed slider with ticks along its ember fill and a steel thumb, its percentage in the
-# monospace readout before the track.
-func _slider(t: String, key: String, lo: float, hi: float, line := true) -> Control:
-	var sl := T3.slider(k, lo, hi, 0.05)
-	sl.set_meta("setting_key", key)
-	if not main.settings.has(key):
-		main.settings[key] = float(SLIDER_DEFAULTS.get(key, 0.7))
-	sl.value = float(main.settings[key])
-	var value := Kit.label("%d%%" % roundi(sl.value * 100), 18, k, GS.TEXT, Kit.mono_font(), false)
-	value.name = "VolumeValue"
-	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	value.custom_minimum_size.x = ceilf(Kit.mono_font().get_string_size("100%", HORIZONTAL_ALIGNMENT_LEFT, -1, s(18)).x)
-	var row := T3.setting_row(t, sl, k, _ctrl_w, value, _row_pitch, line)
-	# issue 1559 item 23: a drag sets the volume live and saves once when it ends; a key or controller step saves at once
-	var dragging := [false]
-	sl.drag_started.connect(func() -> void: dragging[0] = true)
-	sl.drag_ended.connect(func(_changed: bool) -> void:
-		dragging[0] = false
-		main.save_settings())
-	sl.value_changed.connect(func(x: float) -> void:
-		value.text = "%d%%" % roundi(x * 100)
-		main.settings[key] = x
-		if dragging[0]:
-			main.apply_volumes()
-		else:
-			main.save_settings())
-	return row
-
-
-# Key bindings (ST-4 + #1454 KEY-1, at the foot of Battle): opens the Tier 3 Key bindings rebinding drawer.
-func _key_bindings(t: String, key: String, line := true) -> Control:
-	var b := Button.new()
-	b.text = KEY_BINDINGS_TEXT
-	T3.value(b, k, 18)
-	b.set_meta("setting_key", key)
-	b.pressed.connect(open_key_bindings)
-	return T3.setting_row(t, b, k, _ctrl_w, null, _row_pitch, line)
-
-
 func open_key_bindings() -> void:
 	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
 		return
@@ -907,10 +682,7 @@ func _close_key_bindings() -> void:
 func _on_key_bindings_closed() -> void:
 	key_bindings_drawer = null
 	if settings_panel != null and is_instance_valid(settings_panel):
-		for c in settings_panel.find_children("*", "Button", true, false):
-			if str(c.get_meta("setting_key", "")) == "key_bindings":
-				(c as Button).grab_focus.call_deferred()
-				break
+		_settings_ui.focus_row("key_bindings")
 	elif settings_dim != null and (credits_panel == null or not is_instance_valid(credits_panel)):
 		settings_dim.queue_free()
 		settings_dim = null

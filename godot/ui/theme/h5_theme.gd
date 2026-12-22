@@ -1,21 +1,27 @@
 extends RefCounted
 ## Authored H8/H5 battle HUD deck & H6-B target card theme assets, 9-patch beveled frames,
 ## tactical icons, and real-silhouette paper-doll compositor (R570, issues 3350 & 3370).
+## Issue 4302 (Ryan's pick 1A): the battle HUD is the same gunmetal console as the Shipyard, the Map and the modals. Its
+## panels are the Tier 3 kit's utility frame and recessed key (console_box, recess_box), and the authored parts drawn on
+## them (rows, pips, plates) have their warm iron inks turned to the kit's steel as they load (gunmetal).
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 
 const THEME_DIR := "res://ui/theme/h5/"
 const ICON_DIR := "res://ui/battle/icons/h5/"
 
-# Warm iron-charcoal H5/H6-B surface and section-damage palette (aligned with glass_shell.gd).
-const DECK_BASE := Color("#141210")
-const WELL_BASE := Color("#0a0908")
+# The console's own surfaces, for words and plates drawn on it: the lit top of the kit's utility face (the brightest ground
+# a word sits on, so contrast is measured against the worst case) and the floor of its recessed key.
+const DECK_BASE := Color("#1f232b")
+const WELL_BASE := Color("#101318")
+# The section damage palette: ivory plate, scorched amber, breach red.
 const SEC_INTACT := Color("#e8e1d3")
 const SEC_DAMAGED := Color("#d89448")
 const SEC_DAMAGED_BG := Color("#6a4a27")
 const SEC_BROKEN_EDGE := Color("#a83e33")
-const SEC_INK := Color("#120f0d")
+const SEC_INK := Color("#0f1216")
 const LOS_BG := Color("#46231e")
 
 static var _tex := {}
@@ -55,6 +61,7 @@ static func arc_icon(arc: String) -> Texture2D:
 
 # 9-patch frames load with mipmaps off: a stretched frame samples a smaller mip and its thin bevel edges wash out.
 # Issue 4297: all H5 HUD SVGs use importer="keep", so both checkouts and exported .pck rasterize raw SVG bytes at svg_scale.
+# Issue 4302: the theme parts pass through gunmetal() on the way, so the art files stay as authored.
 static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Texture2D:
 	var key := "%s@%.1f%s" % [path, svg_scale, "" if mipmaps else ":nomip"]
 	if _tex.has(key):
@@ -62,12 +69,42 @@ static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Textur
 	var tex: Texture2D = null
 	if FileAccess.file_exists(path):
 		var im := Image.new()
-		if im.load_svg_from_string(FileAccess.get_file_as_string(path), svg_scale) == OK and not im.is_empty():
+		var svg := FileAccess.get_file_as_string(path)
+		if path.begins_with(THEME_DIR):
+			svg = gunmetal(svg)
+		if im.load_svg_from_string(svg, svg_scale) == OK and not im.is_empty():
 			if mipmaps:
 				im.generate_mipmaps()
 			tex = ImageTexture.create_from_image(im)
 	_tex[key] = tex
 	return tex
+
+
+# Turns every warm iron ink in an SVG's text to the kit's steel and leaves the inks that carry a meaning: ivory (too light),
+# ember, scorched amber and breach red (too strong a colour) and Glacier (cool already).
+static func gunmetal(svg: String) -> String:
+	var out := svg
+	var done := {}
+	for hit in RegEx.create_from_string("#[0-9a-fA-F]{6}\\b").search_all(svg):
+		var ink := hit.get_string()
+		if done.has(ink):
+			continue
+		done[ink] = true
+		var c := Color(ink)
+		if c.v > 0.54 or c.s > 0.36 or c.s < 0.02 or c.h > 0.2:
+			continue
+		out = out.replace(ink, "#" + Color.from_hsv(0.595, lerpf(0.36, 0.17, c.v / 0.54), minf(c.v * 1.16, 1.0)).to_html(false))
+	return out
+
+
+## The console panel every battle HUD block sits on, at UI scale k: the utility frame the other screens use.
+static func console_box(k: float) -> StyleBoxTexture:
+	return T3.shared_box("t3_frame_utility", k)
+
+
+## A well cut into that panel (the ship frame, a prompt).
+static func recess_box(k: float) -> StyleBoxTexture:
+	return T3.shared_box("t3_key_normal", k)
 
 
 static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_scale := 2.0, draw_center := true) -> StyleBoxTexture:

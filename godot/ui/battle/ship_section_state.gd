@@ -4,6 +4,7 @@ extends RefCounted
 const KEYS := ["prow", "mid", "eng"]
 const NAMES := ["Prow", "Mid", "Engines"]
 const CELLS := ["PROW", "MID", "ENG"]
+const Words := preload("res://rules/words.gd")   # hull_text: the hull figure every screen prints
 
 
 static func read(unit: Dictionary, just_lost := "") -> Array[Dictionary]:
@@ -51,8 +52,69 @@ static func read(unit: Dictionary, just_lost := "") -> Array[Dictionary]:
 				line = "%s lost." % NAMES[i]
 		sections.append({"fraction": fraction, "lost": lost, "cell": short if lost else CELLS[i], "label": CELLS[i],
 			"disabled_systems": disabled_systems, "loss": line,
-			"hp": 0 if impact else int(round(float(part["hp"]))), "max": int(round(float(part["max"])))})
-	return sections
+			"hp": 0 if impact else int(round(float(part["hp"]))), "max": int(round(float(part["max"]))),
+			"pool": 0 if lost else ceili(float(part["hp"]))})
+	return to_total(sections, unit.get("hp"), unit.get("maxHp")) if just_lost == "" else sections
+
+
+## Issue 4302: the section figures always add up to the hull figure printed beside them (never 49 + 40 + 0 beside 88).
+## The rules round each section alone, and damage past a broken section reaches only the hull, so the three can drift.
+## Each standing section shows its share of the hull that is left, by largest remainder; a lost one stays 0. "pool" keeps
+## the damage that section itself still takes to break. hull and hull_max: the raw values, or null to leave a list alone.
+static func to_total(sections: Array, hull: Variant, hull_max: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	out.assign(sections)
+	if hull == null or hull_max == null or not out.all(func(part: Dictionary) -> bool: return part.has("hp") and part.has("max")):
+		return out
+	var now := PackedFloat64Array()
+	var top := PackedFloat64Array()
+	for part in out:
+		now.append(0.0 if bool(part.get("lost", false)) else float(part["hp"]))
+		top.append(float(part["max"]))
+	var hp := share(now, int(Words.hull_text(hull)))
+	var most := share(top, int(Words.hull_text(hull_max)))
+	for i in out.size():
+		out[i] = out[i].duplicate()
+		out[i]["hp"] = hp[i]
+		out[i]["max"] = maxi(most[i], hp[i])
+	return out
+
+
+## Whole shares of total in proportion to weights, adding up to it exactly: the floors first, then one each to the largest
+## remainders. A weight over zero never shows 0 while there is enough to go round. All-zero weights share nothing.
+static func share(weights: PackedFloat64Array, total: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(weights.size())
+	var sum := 0.0
+	var live := 0
+	for w in weights:
+		sum += maxf(w, 0.0)
+		live += 1 if w > 0.0 else 0
+	if sum <= 0.0 or total <= 0:
+		return out
+	var rest := PackedFloat64Array()
+	var left := total
+	for i in weights.size():
+		var part := maxf(weights[i], 0.0) * float(total) / sum
+		out[i] = floori(part + 1e-9)
+		if out[i] == 0 and weights[i] > 0.0 and total >= live:
+			out[i] = 1
+		rest.append(part - float(out[i]) if weights[i] > 0.0 else -INF)
+		left -= out[i]
+	while left != 0:
+		var step := 1 if left > 0 else -1
+		var best := -1
+		for i in out.size():
+			if weights[i] <= 0.0 or (step < 0 and out[i] <= 1):
+				continue
+			if best < 0 or (rest[i] - rest[best]) * float(step) > 0.0:
+				best = i
+		if best < 0:
+			break
+		out[best] += step
+		rest[best] -= float(step)
+		left -= step
+	return out
 
 
 static func losses(sections: Array[Dictionary]) -> PackedStringArray:

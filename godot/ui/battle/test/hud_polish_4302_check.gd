@@ -1,0 +1,557 @@
+extends SceneTree
+## Issue 4302 (Post-Wave-3B UI Polish A): the battle HUD's invariants, driven through the real HUD and a live battle at
+## 1920x1080 and 2560x1440, each at 1.0, 1.15 and 1.3 UI scale (the pause menu has ui/test/pause_menu_4302_check.gd).
+##   1. One gunmetal material: the console panels are the kit's own frame, and a warm H5 ink turns to steel on load.
+##   2. The bottom dock is flush: Ship Card, target card and orders share their edges with a dark strip behind each joint.
+##   3. The gun list steps aside for the wide target card and stays beside the stacked one; twin guns read Port and Stbd.
+##   4. The enemy's regen tag shows whole at every scale, in the warning tint; the section figures add up to the hull.
+##   5. Menu has its own plate; no Threat figure; SH names the shield bar; hull and shield figures share one spacing.
+##   6. Orders come in Tactical and Turn / Plan groups, in Title Case, with the chevron in the panel's top right corner.
+##   7. The enemy strength bar replaces the CP sentence and marks where the fleet breaks.
+##   8. Off-screen markers keep off every panel, above the dock and apart; enemies are red, the objective gold, and the
+##      chevron clears both the ring and the diamond.
+##   9. Callouts: five roles by colour, three sizes, and what you take never looks like what you deal.
+##  10. The terrain key and a tip card never cover the deck.
+##      The open log drops its oldest lines before it touches a carrier's taller deck.
+##  11. Live battle: guns that cannot bear on the pinned enemy fade; the objective never joins the enemy count; the relay
+##      hex stays in the clear while a target is planned; the RELAY name never runs under a panel; the storm's swatch is
+##      blue and debris is not the asteroids' colour; a won campaign battle ends on a slim strip, not a second full card.
+## Run: godot --headless --path godot --script res://ui/battle/test/hud_polish_4302_check.gd
+
+const Guard := preload("res://tools/ci/check_guard.gd")
+const HUD := preload("res://ui/battle/hud.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
+const Plate := preload("res://ui/battle/ship_plate.gd")
+const Sections := preload("res://ui/battle/ship_section_state.gd")
+const Board := preload("res://render/board.gd")
+const CamRig := preload("res://render/camera_rig.gd")
+const BattleScene := preload("res://scenes/battle/battle.tscn")
+const UiScale := preload("res://ui/ui_scale.gd")
+
+const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const SCALES: Array[float] = [1.0, 1.15, 1.3]
+const MINOR_WORDS := ["and", "for", "of", "the", "to", "a"]
+
+var fails := 0
+var passed := 0
+
+
+func _init() -> void:
+	Guard.arm(self, "hud_polish_4302_check", 150.0)
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	if ok:
+		passed += 1
+	else:
+		fails += 1
+		print("FAIL: " + what)
+
+
+func _frames(n := 2) -> void:
+	for _i in n:
+		await process_frame
+
+
+func _run() -> void:
+	_check_material()
+	_check_sections()
+	_check_float_rules()
+	for size in SIZES:
+		for scale in SCALES:
+			await _check_hud(size, scale)
+	await _check_live()
+	UiScale.set_player(1.0)
+	print("hud_polish_4302_check: %d passed, %d failed" % [passed, fails])
+	quit(1 if fails > 0 else 0)
+
+
+# ---------------------------------------------------------------- pure rules
+
+func _check_material() -> void:
+	for k in [1.0, 1.3]:
+		check(H5.console_box(k) == Kit.shared_box("t3_frame_utility", k), "material: a console panel is the kit's utility frame at k %.2f" % k)
+	for base: Color in [H5.DECK_BASE, H5.WELL_BASE, H5.SEC_INK]:
+		check(base.b >= base.r, "material: %s is a cool gunmetal, not the old brown" % base.to_html(false))
+	var before := "<svg><path fill=\"#161311\"/><path fill=\"#ff8a3a\"/><path fill=\"#92b8e8\"/><path fill=\"#f0eade\"/></svg>"
+	var after := H5.gunmetal(before)
+	check(not after.contains("#161311"), "material: a warm dark ink is recoloured as an H5 part loads")
+	for kept in ["#ff8a3a", "#92b8e8", "#f0eade"]:
+		check(after.contains(kept), "material: ember, Glacier and ivory are left alone (%s)" % kept)
+
+
+func _check_sections() -> void:
+	# the reported case first: 49 + 40 + 0 beside a hull of 88
+	for c in [[[49.0, 40.0, 0.0], 88.0, 120.0], [[21.4, 33.3, 33.3], 88.0, 117.0], [[0.0, 0.0, 12.6], 12.6, 90.0], [[30.0, 30.0, 30.0], 89.5, 90.0]]:
+		var list: Array = []
+		for v: float in c[0]:
+			list.append({"hp": roundi(v), "max": 50, "pool": ceili(v), "lost": v <= 0.0, "fraction": v / 50.0})
+		var out := Sections.to_total(list, c[1], c[2])
+		var sum := 0
+		for s in out:
+			sum += int(s.hp)
+		check(str(sum) == str(Sections.Words.hull_text(c[1])), "sections: %s add up to the hull figure %s (%d)" % [str(c[0]), Sections.Words.hull_text(c[1]), sum])
+		check(range(3).all(func(i: int) -> bool: return not bool(list[i].lost) or int(out[i].hp) == 0), "sections: a lost section stays 0")
+
+
+func _check_float_rules() -> void:
+	var cases := [
+		["−12 shield", "#92b8e8", false, &"shield"], ["Shields down\n−12 shield", "#9fe2ff", true, &"shield"],
+		["−9 hull", "#ffad3b", false, &"dealt"], ["−9 hull", "#ffad3b", true, &"taken"],
+		["Critical −31 hull", "#ffd27a", false, &"dealt"], ["Critical −31 hull", "#ffd27a", true, &"taken"],
+		["Fire −5", "#f08a4b", true, &"taken"], ["Repair +8 hull", "#8ff0a0", true, &"gain"], ["Regen +4 hull", "#ddc4ff", false, &"gain"],
+		["Bloodied +15%", "#ff9f3a", false, &"note"], ["Miss", "#9a9384", false, &"note"], ["Braced", "#9fd4ff", true, &"note"],
+		["Engines destroyed", "#a06bff", false, &"foe_loss"], ["Engines destroyed", "#f0b35a", true, &"taken"]]
+	for c in cases:
+		check(HUD.float_role(c[0], Color(c[1]), c[2]) == c[3], "callouts: \"%s\" on %s ship is %s (%s)" % [str(c[0]).replace("\n", " / "), "your" if c[2] else "an enemy",
+			c[3], HUD.float_role(c[0], Color(c[1]), c[2])])
+	var inks := {}
+	for role in [&"shield", &"dealt", &"taken", &"gain", &"note"]:
+		inks[HUD.float_colour(role, Color.WHITE).to_html(false)] = true
+	check(inks.size() == 5, "callouts: the five roles have five colours")
+	check(HUD.float_colour(&"shield", Color.WHITE) == GS.GLACIER and HUD.float_colour(&"dealt", Color.WHITE) != GS.GLACIER,
+		"callouts: Glacier is for shields only")
+	check(not HUD.float_colour(&"taken", Color.WHITE).is_equal_approx(GS.HUNTER), "callouts: damage taken is not the Hunter's red")
+	check(HUD.float_colour(&"gain", Color("#ddc4ff")).is_equal_approx(Color("#ddc4ff")), "callouts: Eclipse mends in its own violet, never green (issue 1641)")
+	var tiers := ["−3 hull", "−12 hull", "−31 hull"].map(func(t: String) -> int: return HUD.float_tier(t, &"dealt"))
+	check(tiers == [0, 1, 2] and HUD.FLOAT_SIZE.size() == 3 and HUD.FLOAT_SIZE[0] < HUD.FLOAT_SIZE[1] and HUD.FLOAT_SIZE[1] < HUD.FLOAT_SIZE[2],
+		"callouts: 3, 12 and 31 damage take the three sizes (%s)" % str(tiers))
+	check(HUD.float_tier("Critical −4 hull", &"dealt") == 2 and HUD.float_tier("Miss", &"note") == 0 and HUD.float_tier("Repair +40 hull", &"gain") == 1,
+		"callouts: a critical is the largest, a note the smallest, a repair never outshouts a hit")
+
+
+# ---------------------------------------------------------------- the HUD at one size and scale
+
+func _secs() -> Array:
+	return Sections.to_total([{"label": "PROW", "fraction": 1.0, "lost": false, "hp": 49, "max": 49, "pool": 49},
+		{"label": "MID", "fraction": 0.8, "lost": false, "hp": 40, "max": 50, "pool": 40},
+		{"label": "ENG", "fraction": 0.0, "lost": true, "hp": 0, "max": 40, "pool": 0}], 88.0, 139.0)
+
+
+func _foe() -> Dictionary:
+	return {"id": "e0", "name": "Sepulchre of the Ninth Vigil", "side": "enemy", "cls": "Cruiser", "code": "C13s_23", "hunter": false,
+		"hp": 88.0, "maxHp": 139.0, "sh": [9, 4, 2, 4], "shp": 9.0, "shMax": 40.0, "arm": 20, "ev": 10, "sections": _secs(),
+		"hull_regen": 3, "reassembly": true, "regen_tag": "+3/rd · RISES", "damage_summary": "", "quad": 0, "fire": {"verb": "Fire 2 guns"},
+		"can_call": true, "called": {"sec": "", "crit": 15, "aim": 10, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": false}]},
+		"weapon_odds": [
+			{"i": 0, "name": "Heavy sear battery", "arc": "P", "ready_fire": true, "hit": 82, "dmg": 14, "shots": 1, "dmg_mult": 14, "why": "",
+				"armed": false, "best": true, "sh_take": 6.0, "hl_take": 8.0, "sh_mark": &"full", "arm_mark": &"full", "sh_tip": "", "arm_tip": ""},
+			{"i": 1, "name": "Heavy sear battery", "arc": "S", "ready_fire": true, "hit": 68, "dmg": 9, "shots": 3, "dmg_mult": 3, "why": "",
+				"armed": false, "best": false, "sh_take": 3.0, "hl_take": 6.0, "sh_mark": &"part", "arm_mark": &"stop", "sh_tip": "", "arm_tip": ""}],
+		"bearing": 2, "hit": 82, "exp_shields": 9, "exp_hull": 14, "los_blocked": false, "los_text": "", "line": "", "defenses": "",
+		"returns": {"wi": 0, "gun": "Flank battery", "hit": 52, "dmg": 18, "guns": 2}}
+
+
+func _feed(h) -> void:
+	h.set_info({"foe_name": "Eclipse", "foe_ships": 4, "heat": 0, "heat_tip": "Threat 0 of 9.", "strength": {"now": 14, "start": 20, "breaks": 7}})
+	h.set_command("Fire for effect", true)
+	h.set_top(1, "Your turn (3 ready)", "Break fleet · 14 CP now · 7 CP or less", "End ship (Space)", true, false, false, "Win: cut the enemy fleet to 7 CP or less.")
+	h.set_roster([{"id": "p0", "name": "Unyielding Oath", "cls": "Cruiser", "code": "V15_37", "hp": 135, "maxHp": 135, "shMax": 55, "shp": 40,
+		"status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 0}])
+	h.set_panel({"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [12, 15, 20, 11],
+		"shMax": 40, "shp": 40, "code": "V15_37", "sections": [{"label": "PROW", "fraction": 1.0, "lost": false}, {"label": "MID", "fraction": 1.0, "lost": false},
+			{"label": "ENG", "fraction": 1.0, "lost": false}], "stats": "", "captain": "", "move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "",
+		"weapons": [{"i": 0, "name": "Heavy sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4, "hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": ""},
+			{"i": 1, "name": "Heavy sear battery", "arc": "S", "kind": "battery", "range": 5, "distance": 4, "hit": 68, "why": "", "ready": true, "dmg": 9, "cost": "free", "desc": ""},
+			{"i": 2, "name": "Oath lance", "arc": "F", "kind": "lance", "range": 7, "distance": 4, "hit": -1, "why": "out of arc", "ready": true, "dmg": 0, "cost": "CD 2", "desc": ""}],
+		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": ""}, {"text": "Ram (X)", "act": "ram", "on": true, "tip": ""},
+			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
+	h.set_target({})
+	h.set_card({"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": true,
+		"cue": "Ends movement · Can't undo fire", "aim": true, "teach": false,
+		"buttons": [{"text": "Fire 2 guns (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
+			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true},
+			{"text": "Step back (Backspace)", "act": "undo", "on": true, "tip": ""}]})
+	h.set_phase("player", "", -1.0, {})
+	h.set_legend("Relay", "", [["Relay (gold hex)", "#ffc759", ""], ["Ion storm", "#2e8ff5", ""], ["Debris", "#dbc48f", ""], ["Asteroids, Wreck", "#f28f3d", ""], ["Moonlet (solid)", "#f28f3d", ""]])
+
+
+func _words(items: Array) -> Array:
+	return items.map(func(it) -> String: return str(it.t))
+
+
+func _of(items: Array, role: String) -> Array:
+	return items.filter(func(it) -> bool: return str(it.role) == role)
+
+
+func _title_case(text: String) -> bool:
+	var parts := text.split(" ", false)
+	for i in parts.size():
+		var w := parts[i]
+		if not (i > 0 and w in MINOR_WORDS) and w.left(1) != w.left(1).to_upper():
+			return false
+	return true
+
+
+func _check_hud(size: Vector2i, scale: float) -> void:
+	var tag := "%dx%d at %.2f" % [size.x, size.y, scale]
+	root.size = size
+	UiScale.set_player(scale)
+	var h = HUD.new()
+	root.add_child(h)
+	await _frames(3)
+	_feed(h)
+	h.ledger.ensure_layout()
+	var L = h.ledger
+	var k: float = h.k
+
+	# before a pin: the deck's own gun list, twin guns told apart
+	check(L.weapons_r.has_area() and _words(_of(L.items, "gun_side")) == ["Port", "Stbd"], "%s: the deck lists the guns and names the twins Port and Stbd (%s)" % [tag, str(_words(_of(L.items, "gun_side")))])
+	check(absf(L.weapons_r.end.y - L.orders_r.position.y) <= 1.0, "%s: the gun list stands flush on the orders" % tag)
+
+	# pinned: one flush dock
+	h.pin_target(_foe(), Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(80, 60)))
+	await _frames(3)
+	L.ensure_layout()
+	var tc = h.target_card
+	var card: Rect2 = tc.pinned_rect()
+	check(card.has_area() and absf(card.position.x - L.ship_r.end.x) <= 1.0 and absf(card.end.x - L.orders_r.position.x) <= 1.0,
+		"%s: the target card closes the dock on both sides (%.0f and %.0f px)" % [tag, card.position.x - L.ship_r.end.x, L.orders_r.position.x - card.end.x])
+	check(absf(card.end.y - L.ship_r.end.y) <= 1.0 and absf(L.orders_r.end.y - L.ship_r.end.y) <= 1.0, "%s: the dock has one baseline" % tag)
+	for joint: float in [L.ship_r.end.x, L.orders_r.position.x]:
+		var at := Vector2(joint, L.ship_r.get_center().y)
+		check(L.marks.any(func(m) -> bool: return str(m.k) == "rect" and Rect2(m.r).has_point(at) and (m.col as Color).a >= 1.0),
+			"%s: a solid strip stands behind the joint at x %.0f, so nothing on the board shows through" % [tag, joint])
+	if tc.wide:
+		check(not L.weapons_r.has_area() and _words(_of(tc.items, "gun_side")) == ["Port", "Stbd"], "%s: the wide card has the guns, so the deck's list steps aside" % tag)
+	else:
+		check(L.weapons_r.has_area(), "%s: the stacked card has no gun rows, so the deck keeps its list" % tag)
+	if size.x == 1920:
+		check(tc.wide == (scale < 1.1), "%s: the card is wide at 100%% and stacked at 115%% and 130%%" % tag)
+
+	# the regen tag and the section figures
+	var badge := _of(tc.items, "regen_badge")
+	check(badge.size() == 1 and str(badge[0].t) == "+3/rd · RISES" and Rect2(Vector2.ZERO, card.size).encloses(tc.regen_badge), "%s: the regen tag shows whole on the card" % tag)
+	check(badge.size() == 1 and badge[0].col == Plate.REGEN_COL and badge[0].col != Plate.FRIEND_REGEN_COL and (badge[0].col as Color).r > (badge[0].col as Color).g,
+		"%s: an enemy's repair reads as a warning, not friendly green" % tag)
+	var names := _of(tc.items, "name")
+	check(not names.is_empty() and names.all(func(n) -> bool: return not Rect2(n.x, n.y, n.w, n.h).grow(-1.0).intersects(tc.regen_badge)), "%s: the tag keeps off the name" % tag)
+	var sum := 0
+	for it in _of(tc.items, "section_hp"):
+		sum += str(it.t).get_slice("/", 0).to_int()
+	check(sum == 88, "%s: the section figures add up to the hull beside them (%d of 88)" % [tag, sum])
+
+	# the corner plates
+	var words := _words(L.items)
+	check(L.menu_r.has_area() and L.foe_r.has_area() and not L.menu_r.intersects(L.foe_r) and L.menu_r.end.y <= L.foe_r.position.y
+		and L.hits.any(func(x) -> bool: return x.act == "menu" and L.menu_r.encloses(Rect2(x.r))), "%s: Menu stands on its own plate over the enemy's block" % tag)
+	check(not words.any(func(t: String) -> bool: return t.begins_with("Threat")), "%s: no threat figure in the enemy's block" % tag)
+	check(_of(L.items, "menu_key").is_empty(), "%s: with a plan open Esc belongs to Clear Plan, so Menu does not claim it" % tag)
+
+	# the ship card
+	var sh := _of(L.items, "shield_label")
+	check(sh.size() == 1 and str(sh[0].t) == "SH" and L.ship_r.has_point(Vector2(sh[0].x, sh[0].y)), "%s: SH names the shield bar" % tag)
+	var figs: Array = words.filter(func(t: String) -> bool: return t.replace(" ", "") in ["135/135", "40/40"])
+	check(figs.size() == 2 and figs[0].contains(" ") == figs[1].contains(" "), "%s: hull and shield figures share one spacing (%s)" % [tag, str(figs)])
+
+	# the orders
+	check(_words(_of(L.items, "orders_group")) == ["Tactical", "Turn / Plan"], "%s: orders come in two named groups (%s)" % [tag, str(_words(_of(L.items, "orders_group")))])
+	check(L.toggle_r.get_center().x > L.orders_r.end.x - 40.0 * k and L.toggle_r.get_center().y < L.orders_r.position.y + 44.0 * k, "%s: the chevron sits in the panel's top right corner" % tag)
+	for it in _of(L.items, "order") + _of(L.items, "action") + _of(L.items, "orders_group"):
+		check(_title_case(str(it.t)), "%s: \"%s\" is in Title Case" % [tag, it.t])
+
+	# the strength bar
+	var bars: Array = L.marks.filter(func(m) -> bool: return str(m.k) == "strength")
+	check(bars.size() == 1 and L.strength_r.has_area() and L.strength_r.size.x > 200.0 * k and is_equal_approx(float(bars[0].breaks) / float(bars[0].start), 0.35)
+		and float(bars[0].now) == 14.0, "%s: the enemy strength bar shows 14 of 20 and breaks at 7" % tag)
+	check(not words.any(func(t: String) -> bool: return t.contains(" CP")) and words.has("Break their fleet"), "%s: the objective says what to do, with no CP figures" % tag)
+
+	# the log's veil, the floor under every word
+	check(L.dark_at(L.log_r.get_center()) >= 0.7, "%s: the log's veil is dark enough to read over a firing arc (%.2f)" % [tag, L.dark_at(L.log_r.get_center())])
+	check(L.items.all(func(it) -> bool: return float(it.size) >= 17.0) and tc.items.all(func(it) -> bool: return float(it.size) >= 17.0), "%s: no word is under 17 px" % tag)
+
+	_check_markers(h, tag, card)
+	await _check_corner_cards(h, tag)
+	await _check_float_sizes(h, tag)
+
+	# the icon deck keeps the corner chevron and one hairline between the groups
+	h.unpin_target()
+	h.set_deck_collapsed(true)
+	await _frames(2)
+	L.ensure_layout()
+	check(L.toggle_r.get_center().x > L.orders_r.end.x - 40.0 * k and L.orders_r.encloses(L.toggle_r), "%s: the icon deck's chevron is in the same corner" % tag)
+	h.set_deck_collapsed(false)
+	h.set_card({"name": "Unyielding Oath", "buttons": [{"text": "End ship (Space)", "act": "end", "on": true, "big": true}]})
+	L.ensure_layout()
+	check(_words(_of(L.items, "menu_key")) == ["Esc"], "%s: with nothing to step back from, Menu shows its Esc key" % tag)
+	await _check_tall_deck(h, tag)
+	h.end_brief = true
+	h.show_end("Victory", "3 enemy ships destroyed, 0 of yours lost, in 6 rounds.\n\nAdmiral Roderic Vex: \"Three rounds and the lane's wide open! Keep that momentum rolling into the next jump!\"", true, true, "Continue to battle rewards")
+	await _frames(3)
+	var strip: Rect2 = h.endcard.get_global_rect()
+	for r: Rect2 in [L.turn_r, L.rail_r, L.foe_r, L.menu_r]:
+		check(not strip.intersects(r), "%s: the victory strip keeps off the panel at %s (strip %s)" % [tag, str(r), str(strip)])
+	check(h._end_first.size.y <= 64.0 * k and strip.encloses(h._end_first.get_global_rect()), "%s: its button keeps a button's height inside the strip (%.0f)" % [tag, h._end_first.size.y])
+	h.queue_free()
+	await _frames(2)
+
+
+# A carrier with every order and an open three-line log: the log gives up its oldest lines before it touches the deck.
+func _check_tall_deck(h, tag: String) -> void:
+	h.set_log_preferences(true, false)
+	for line in ["Scouts report your carriers.", "The enemy bolted on extra point defense.", "Contact: Eclipse. 4 ships on the scanners, and one of them is a carrier with all her wings out."]:
+		h.add_log(line, "x")
+	var orders: Array = [{"text": "Brace (B)", "act": "brace", "on": true, "tip": ""}, {"text": "Focus (H)", "act": "ability", "on": true, "tip": ""}]
+	for stance in ["strike", "screen", "hunt"]:
+		orders.append({"text": "Wings: " + stance, "act": "stance", "arg": stance, "spares": 1, "active": stance == "strike", "on": true, "tip": ""})
+	orders.append_array([{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}])
+	var guns: Array = []
+	for i in 4:
+		guns.append({"i": i, "name": "Sear battery", "arc": ["P", "S", "F", "T"][i], "kind": "battery", "range": 5, "distance": 4, "hit": -1, "why": "", "ready": true, "dmg": 0, "cost": "free", "desc": ""})
+	h.set_panel({"name": "Wrath of Vesper", "cls": "Carrier", "side": "player", "flag": true, "hp": 135, "maxHp": 135, "sh": [10, 10, 10, 10], "shMax": 40, "shp": 40,
+		"code": "V15_37", "sections": [], "stats": "", "captain": "", "move": [4, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 0, "flags": "", "weapons": guns, "orders": orders})
+	h.set_card({"name": "Wrath of Vesper", "cls": "Carrier", "flag": true, "tag": "ACTING", "more": "", "steps": [], "hint": "", "say": "", "planned": false, "cue": "",
+		"aim": false, "teach": true, "buttons": [{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true},
+			{"text": "End ship (Space)", "act": "end", "on": true, "big": true, "primary": true}]})
+	await _frames(2)
+	var L = h.ledger
+	L.ensure_layout()
+	var log_words := _of(L.items, "log")
+	check(L.log_r.has_area() and log_words.size() >= 2 and str(log_words[1].t) != "", "%s: the log still shows its latest line over a carrier's deck" % tag)
+	for r: Rect2 in [L.weapons_r, L.orders_r, L.foe_r, L.menu_r]:
+		check(not L.log_r.intersects(r), "%s: the open log keeps off the panel at %s (log %s)" % [tag, str(r), str(L.log_r)])
+	for it in log_words:
+		check(L.log_r.grow(1.0).encloses(Rect2(it.x, it.y, it.w, it.h)), "%s: \"%s\" is inside the log" % [tag, it.t])
+
+
+func _check_markers(h, tag: String, card: Rect2) -> void:
+	var view := Rect2(Vector2.ZERO, Vector2(root.size))
+	var floor_y: float = h.edge_floor()
+	view.end.y = floor_y
+	check(floor_y <= minf(card.position.y, h.ledger.ship_r.position.y), "%s: markers stand above the Ship Card and the target card" % tag)
+	var guides: Array[Dictionary] = [{"at": Vector2(card.get_center().x, root.size.y - 30.0), "dir": Vector2.DOWN, "count": 0, "objective": true}]
+	for x in [h.ledger.ship_r.get_center().x, card.position.x + 40.0, card.get_center().x + 6.0, h.ledger.orders_r.get_center().x]:
+		guides.append({"at": Vector2(x, root.size.y - 20.0), "dir": Vector2(0.2, 1.0).normalized(), "count": 1, "objective": false})
+	guides.append({"at": Vector2(root.size.x - 12.0, h.ledger.orders_r.get_center().y), "dir": Vector2.RIGHT, "count": 2, "objective": false})
+	var keep: Array[Rect2] = h.edge_keep_outs()
+	for r: Rect2 in [h.ledger.ship_r, h.ledger.orders_r, h.ledger.rail_r, card]:
+		check(keep.any(func(q: Rect2) -> bool: return q.encloses(r.grow(-1.0))), "%s: the markers know the panel at %s" % [tag, str(r.position)])
+	var spots: Array[Vector2] = h.edge_guide_layout(guides, keep, view)
+	var r_px: float = h.s(HUD.EDGE_R)
+	for i in spots.size():
+		if not spots[i].is_finite():
+			continue
+		var disc := Rect2(spots[i] - Vector2.ONE * r_px, Vector2.ONE * r_px * 2.0)
+		check(not keep.any(func(q: Rect2) -> bool: return q.intersects(disc)) and disc.end.y <= floor_y + 1.0, "%s: marker %d keeps off every panel" % [tag, i])
+		for j in range(i + 1, spots.size()):
+			check(not spots[j].is_finite() or spots[i].distance_to(spots[j]) >= h.s(HUD.EDGE_GAP) - 1.0, "%s: markers %d and %d stand apart" % [tag, i, j])
+	check(spots[0].is_finite(), "%s: the objective always has its marker" % tag)
+	var shown := 0
+	var counts: Array = h.edge_guide_counts(guides, spots)
+	for i in range(1, counts.size()):
+		shown += counts[i]
+	check(shown == 6 and counts[0] == 0, "%s: all 6 ships are counted on enemy markers and none on the objective's (%s)" % [tag, str(counts)])
+	# colour and glyph
+	check(HUD.EDGE_FOE.r > 0.85 and HUD.EDGE_FOE.b < 0.4 and absf(HUD.EDGE_FOE.h - HUD.EDGE_GOAL.h) > 0.06 and not HUD.EDGE_FOE.is_equal_approx(GS.FOE_RING),
+		"%s: enemy markers are hostile red, never purple, and clear of the objective's gold" % tag)
+	for dir: Vector2 in [Vector2.LEFT, Vector2.DOWN, Vector2(1, 1).normalized()]:
+		var goal: Dictionary = h.edge_glyph(Vector2(200, 200), dir, true, false)
+		var tip_gap := INF
+		for a: Vector2 in goal.chevron:
+			for b: Vector2 in goal.icon:
+				tip_gap = minf(tip_gap, a.distance_to(b))
+			check(a.distance_to(Vector2(200, 200)) <= r_px - 2.0 * h.k, "%s: the chevron stays inside the ring" % tag)
+		check(goal.icon.size() == 4 and tip_gap >= 2.0 * h.k, "%s: the objective's diamond and its chevron have air between them (%.1f px)" % [tag, tip_gap])
+
+
+# The terrain key, closed and open, and a tip card keep off the Log line, the gun list and the orders.
+func _check_corner_cards(h, tag: String) -> void:
+	h.show_tipcard("move", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit.")
+	for open in [false, true]:
+		h.legend_open = open
+		h._draw_legend()
+		h._layout()
+		await _frames(2)
+		h._layout()
+		var key: Rect2 = h.legend.get_global_rect()
+		var tip: Rect2 = h.tipcard.get_global_rect()
+		var deck: Array = [h.ledger.log_r, h.ledger.weapons_r, h.ledger.orders_r].filter(func(r: Rect2) -> bool: return r.has_area())
+		check(not deck.any(func(r: Rect2) -> bool: return r.intersects(key.grow(-1.0))), "%s: the %s terrain key keeps off the deck" % [tag, "open" if open else "closed"])
+		check(not deck.any(func(r: Rect2) -> bool: return r.intersects(tip.grow(-1.0))) and not tip.grow(-1.0).intersects(key), "%s: a tip card keeps off the deck and the %s key" % [tag, "open" if open else "closed"])
+		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(key) and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(tip), "%s: both are whole on screen" % tag)
+	h.legend_open = false
+	h._draw_legend()
+	h.hide_tipcard()
+
+
+func _check_float_sizes(h, tag: String) -> void:
+	var made: Array = []
+	for t in ["−3 hull", "−12 hull", "−31 hull"]:
+		made.append(h.make_float(t, Color("#ffad3b")))
+	var px: Array = made.map(func(l: Label) -> int: return l.get_theme_font_size("font_size"))
+	check(px[0] >= 17 and px[0] < px[1] and px[1] < px[2] and px[2] == h.s(HUD.FLOAT_SIZE[2]), "%s: three callout sizes (%s px)" % [tag, str(px)])
+	h.style_float(made[0], "−31 hull", Color("#ffad3b"), true)
+	check(made[0].get_theme_font_size("font_size") == px[2] and made[0].get_theme_color("font_color") == HUD.FLOAT_TAKEN and made[2].get_theme_color("font_color") == HUD.FLOAT_DEALT,
+		"%s: a running total grows with its volley, and taken is not dealt" % tag)
+	for l: Label in made:
+		l.queue_free()
+	await _frames(1)
+
+
+# ---------------------------------------------------------------- the live battle
+
+func _check_live() -> void:
+	root.size = SIZES[0]
+	UiScale.set_player(1.0)
+	var b = BattleScene.instantiate()
+	b.external = true
+	b.tips_off = true
+	b.args.merge({"seed": 1404, "quality": "low", "noworld": true, "no-tips": true})
+	root.add_child(b)
+	var api = b.API.new()
+	var err: String = api.load_rules()
+	if err != "":
+		check(false, "live: the rules load (%s)" % err)
+		return
+	api.interactive_deployment = false
+	var cfg := {"seed": 1404, "sector": 2, "admiral": "vex", "fleet": ["cathedral", "penitent", "harrow"], "fac": "chorus", "obj": "hold",
+		"shape": "open", "map": "storm", "dep": "line", "kind": "battle", "undo": true}
+	api.new_battle_scenario(cfg, 1404)
+	b.battle_cfg = cfg
+	b.begin_with(api)
+	while b.warming or b.busy or not b.batches.is_empty():
+		await process_frame
+	b._end_opening()
+	b.cine = "off"
+	b.follow = false
+	await _frames(3)
+
+	# the terrain key
+	b._legend()
+	var rows: Array = b.hud._legend.rows
+	var storm: Array = rows.filter(func(r) -> bool: return str(r[0]) == "Ion storm")
+	check(storm.size() == 1 and Color(storm[0][1]).b > 0.7 and Color(storm[0][1]).b > Color(storm[0][1]).r * 2.0, "live: the storm's swatch is the blue of its lightning (%s)" % str(storm))
+	var kept: Dictionary = b.V["terrain"]
+	b.V["terrain"] = {"0,0": "debris", "1,0": "rock"}
+	b._legend()
+	var tones := {}
+	for r in b.hud._legend.rows:
+		tones[str(r[0])] = Color(r[1])
+	b.V["terrain"] = kept
+	b._legend()
+	var debris: Color = tones.get("Debris", Color.BLACK)
+	var rock: Color = tones.get("Asteroids", Color.BLACK)
+	check(debris.is_equal_approx(Color(Color(Board.EDGE_C["debris"], 1.0).to_html(false))) and rock.is_equal_approx(Color(Color(Board.SOLID_EDGE_C, 1.0).to_html(false))),
+		"live: debris and asteroids take the colours the board outlines them in")
+	check(Vector3(debris.r - rock.r, debris.g - rock.g, debris.b - rock.b).length() > 0.25, "live: debris and asteroids are clearly different tones")
+	var strength: Dictionary = b._battle_info().get("strength", {})
+	check(int(strength.get("start", 0)) > 0 and int(strength.now) == int(b.V["enemy_cp"]) and int(strength.breaks) == floori(int(strength.start) * 0.35), "live: the strength bar reads the rules' CP and its 35%% break (%s)" % str(strength))
+
+	# an enemy abeam, so some guns bear and some do not
+	var me: Dictionary = b.V["units"].filter(func(u) -> bool: return str(u["id"]) == b.sel)[0] if b.sel != "" else {}
+	check(not me.is_empty(), "live: a ship of yours is up")
+	if me.is_empty():
+		return
+	var ru: Dictionary = api.unit(b.sel)
+	var foe: Dictionary = api.R.caps("enemy")[0]
+	var ahead: Array = api.R.DIRS[int(ru["facing"])]
+	api.R.B["terrain"].clear()
+	foe["q"] = int(ru["q"]) + 3 * int(ahead[0])
+	foe["r"] = int(ru["r"]) + 3 * int(ahead[1])
+	b.V = api.view()
+	b._index_view()
+	b._sync(b.V)
+	b._refresh_ui()
+	b._pinned_uid = ""
+	b._overlay()
+	check(not b.fan_shown.is_empty() and b.fan_shown.all(func(f) -> bool: return not bool(f.dim)), "live: with no target every ready gun's arc is at full strength")
+	b._pinned_uid = str(foe["id"])
+	b._overlay()
+	var wrong := []
+	var dims := 0
+	for f in b.fan_shown:
+		var w: Dictionary = ru["weapons"][int(f.i)]
+		var bears: bool = api.R.inArc(ru, foe, w["arc"]) or api.R.chaserArc(ru, w, foe)
+		dims += int(bool(f.dim))
+		if bool(f.dim) == bears:
+			wrong.append(int(f.i))
+	check(wrong.is_empty() and dims > 0 and dims < b.fan_shown.size(), "live: exactly the guns that cannot bear on the pinned enemy fade (%d of %d; wrong %s)" % [dims, b.fan_shown.size(), str(wrong)])
+	b._pinned_uid = ""
+	b._overlay()
+	check(b.fan_shown.all(func(f) -> bool: return not bool(f.dim)), "live: they come back when the pin goes")
+
+	var position := JSON.stringify(api.view())
+	var dice := int(api.R.rng.rng_s)
+	for size in SIZES:
+		for scale in SCALES:
+			await _check_live_view(b, "live %dx%d at %.2f" % [size.x, size.y, scale], size, scale, str(foe["id"]))
+	check(JSON.stringify(api.view()) == position and int(api.R.rng.rng_s) == dice, "live: pinning, framing and panning changed neither the position nor the dice (RULEBOOK 9.9)")
+
+	# a won campaign battle: a slim strip, then the campaign's one prize screen
+	root.size = SIZES[0]
+	UiScale.set_player(1.0)
+	b.hud._rebuild()
+	b.hud.end_brief = true
+	b.hud.show_end("Victory", "The enemy fleet breaks.", true, true, "Continue")
+	await _frames(3)
+	var strip: Rect2 = b.hud.endcard.get_global_rect()
+	check(strip.size.y < root.size.y * 0.25 and not strip.has_point(Vector2(root.size) * 0.5), "live: a won campaign battle ends on a slim strip clear of the middle (%s)" % str(strip))
+	b.hud.end_brief = false
+	b.hud.show_end("Defeat", "The fleet is lost.", false, true, "Continue")
+	await _frames(3)
+	check(b.hud.endcard.get_global_rect().size.y > strip.size.y, "live: every other result keeps its full card")
+	b.queue_free()
+	await _frames(3)
+
+
+func _check_live_view(b, tag: String, size: Vector2i, scale: float, foe: String) -> void:
+	root.size = size
+	UiScale.set_player(scale)
+	b.hud._rebuild()
+	await _frames(3)
+	# aim at the enemy: the plan's framing keeps ship, target and the whole relay hex in the clear when they fit
+	b.target = foe
+	b._pinned_uid = foe
+	b._hud_pin_target(b._ship_card_info(foe), Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(80, 60)))
+	await _frames(2)
+	b._frame_planning()
+	b.cam.snap()
+	b._step_battle_framing()
+	var frame: Dictionary = b.hud.battle_frame(true)
+	var regions: Array[Rect2] = CamRig.clear_regions(frame.area, frame.covers)
+	var goal: Vector3 = b._fixed_objective
+	check(b.cam.sees_clear(b._pos(b.sel), regions), "%s: your ship is in the clear" % tag)
+	var goal_clear: bool = b.cam.sees_clear(goal, regions)
+	var marked: bool = b.hud._edge_guides.any(func(g) -> bool: return bool(g.get("objective", false)))
+	check(goal_clear or marked, "%s: the relay hex is in the clear, or its gold marker points to it" % tag)
+	check(goal_clear, "%s: the relay hex is in the clear while a target is planned" % tag)
+
+	# pan the relay under each panel in turn: its name never runs under one, and its marker takes over
+	var panels: Array = [b.hud.ledger.ship_r, b.hud.ledger.orders_r, b.hud.target_card.pinned_rect(), b.hud.ledger.rail_r]
+	for r: Rect2 in panels:
+		if not r.has_area():
+			continue
+		for _i in 8:
+			var at: Vector2 = b.cam.unproject_position(goal)
+			var there: Vector3 = b.cam.project_position(r.get_center(), 100.0)
+			var ray: Vector3 = (there - b.cam.global_position).normalized()
+			var hit: Vector3 = b.cam.global_position + ray * ((goal.y - b.cam.global_position.y) / ray.y)
+			b.cam.t += goal - hit
+			b.cam.snap()
+			if at.distance_to(r.get_center()) < 2.0:
+				break
+		b._step_battle_framing()
+		var box: Rect2 = b.board.relay_label_rect(b.cam)
+		var covers: Array = b.hud.battle_frame(false, false).covers
+		check(not b.board.relay_label.visible or not covers.any(func(c: Rect2) -> bool: return c.intersects(box)), "%s: the RELAY name never runs under the panel at %s" % [tag, str(r.position)])
+		if r.has_point(b.cam.unproject_position(goal)):
+			check(b.hud._edge_guides.any(func(g) -> bool: return bool(g.get("objective", false))), "%s: with the relay under a panel its gold marker shows" % tag)
+		# the count: every enemy that is not in the clear is on an enemy marker, and none on the objective's
+		var hidden := 0
+		for u in b.V["units"]:
+			var id := str(u["id"])
+			if u["side"] == "enemy" and not u["dead"] and not u["squadron"] and b.views.has(id) and b.views[id].visible and not b.cam.sees_clear(b._pos(id), b._visible_regions):
+				hidden += 1
+		var counted := 0
+		for g in b.hud._edge_guides:
+			if bool(g.get("objective", false)):
+				check(int(g.count) == 0, "%s: the objective's marker never counts ships" % tag)
+			else:
+				counted += int(g.count)
+		check(counted == hidden, "%s: off-screen enemies are counted true (%d of %d)" % [tag, counted, hidden])
+	b.target = ""
+	b._hud_unpin_target()
+	b._pinned_uid = ""

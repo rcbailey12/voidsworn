@@ -33,6 +33,7 @@ extends Control
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
 signal weapon_toggled(wi: int) # issue 4128: clicking a weapon row toggles that gun in/out of the aimed volley
+signal weapon_hover(wi: int)    # issue 4302: the gun row under the pointer (-1 for none), as on the deck this card stands in for
 signal hover_tip(bb: String, at: Vector2)
 signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is pinned
 signal confirm_requested()     # legacy signal kept for API stability; primary Fire lives in bottom-right Orders deck
@@ -54,8 +55,7 @@ const TEXT3 := GS.TEXT3
 const HUNTER := GS.HUNTER
 const GLACIER := GS.GLACIER
 const DMG := GS.HULL_LOW
-const REGEN_COL := Color("#a8f5b8")
-const REASSEMBLE_COL := Color("#ddc4ff")
+const Plate := preload("res://ui/battle/ship_plate.gd")   # the regen and reassembly colours by side (issue 4302)
 const QUAD_WORDS := ["Prow", "Starboard", "Rear", "Port"]
 
 var k := 1.0
@@ -97,6 +97,7 @@ var fire_rect := Rect2()          # issue 4073: the Fire button, card local (Rec
 var fire_key_rect := Rect2()      # issue 4073: its Enter keycap
 var call_cue_rect := Rect2()      # issue 4073: the quiet "called shot optional" line while no section is called
 var regen_badge := Rect2()        # issue 4129 (#020): terse hull-regen / Eclipse-reassembly badge in header
+var tag_row := false              # issue 4302: that badge has its own row under the name
 var wide := false                 # issue 4269: the wide form (guns in their own column), else the stacked one
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters (issue 4030 R3: {"key", "meaning",
 # "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield), the warning shapes (centres) and
@@ -105,16 +106,16 @@ var meters: Array[Dictionary] = []
 var warns: Array[Vector2] = []
 var forecast := {}
 
-const WIDE_W := 948.0         # design px: the wide form, the whole slot at UI scale 1.0
-const WIDE_MIN := 900.0       # design px: a narrower slot takes the stacked form
-const STACK_W := 505.0        # design px: the stacked form; at UI scale 1.3 the slot is 505
+const WIDE_MIN := 900.0       # design px: a narrower slot takes the stacked form. Either form fills its slot (issue 4302)
 const DOLL_W := 172.0         # design px: the silhouette's frame
 const DOLL_MIN_FACTS := 280.0 # design px: the name, pills and section buttons need this beside the frame, else no frame
+const FACTS_W := 318.0        # design px: the facts beside the frame in the wide form
 const IDENT_H := 144.0        # design px: the least height of the ship block (frame and facts)
 const COL_GAP := 12.0         # design px: the frame to the facts
 const BLOCK_GAP := 26.0       # design px: the ship block to the guns, a thin rule in the middle
 const CLOSE_SZ := 32.0
 const NAME_H := 40.0          # design px: the name's row
+const TAG_ROW_H := 32.0       # design px: issue 4302, the regen tag's own row, when the name needs the whole head row
 const CHIP_H := 34.0          # design px: a PROW | MID | ENG button
 const ROW_H := 26.0           # design px: a weapon row, the volley row and the returns row
 const FIG := 20.0             # design px: a decision figure in the right-hand column (post-volley, hit chance, volley)
@@ -161,6 +162,7 @@ func _ready() -> void:
 	pinned_card.mouse_exited.connect(func() -> void:
 		_pointer_over_card = false
 		_hover_hit = -1
+		_set_weapon_hover(-1)
 		_pressed_act = ""
 		pinned_card.mouse_default_cursor_shape = Control.CURSOR_ARROW
 		pinned_card.queue_redraw()
@@ -232,7 +234,9 @@ func set_pinned_ship(data: Dictionary, anchor: Vector2, ship_box := Rect2()) -> 
 		unpin()
 		return
 	var was := pinned_id
-	pinned_data = data
+	pinned_data = data.duplicate()
+	if data.get("sections") is Array:   # issue 4302: PROW + MID + ENG add up to the hull this card prints
+		pinned_data["sections"] = Sections.to_total(data["sections"], data.get("hp"), data.get("maxHp"))
 	pinned_id = str(data.get("id", ""))
 	if was == "":
 		pin_changed.emit(true)
@@ -269,6 +273,7 @@ func unpin() -> void:
 	hovered_ship_rect = Rect2()
 	_pointer_over_card = false
 	_hover_hit = -1
+	_set_weapon_hover(-1)
 	_pressed_act = ""
 	items.clear()
 	hits.clear()
@@ -713,7 +718,7 @@ func _draw_hover_pill() -> void:
 	if hover_data.is_empty():
 		return
 	var r := Rect2(Vector2.ZERO, hover_pill.size)
-	hover_pill.draw_style_box(H5.card_box(), r)
+	hover_pill.draw_style_box(H5.console_box(k), r)
 	var segs := _hover_segments()
 	var sep := "  ·  "
 	var sep_w := _width(sep, f_body, 17.0)
@@ -991,7 +996,7 @@ func _layout_pinned_card() -> void:
 	var room := _slot().size.x
 	var guns := _gun_rows()
 	wide = room >= px(WIDE_MIN) and is_enemy and not guns.is_empty()
-	var w := minf(room, px(WIDE_W if wide else STACK_W))
+	var w := minf(room, px(Ledger.DOCK_CARD_MAX))
 	var inner_w := w - pad * 2.0
 	close_rect = Rect2(w - pad - px(CLOSE_SZ), pad, px(CLOSE_SZ), px(CLOSE_SZ))
 	var close_tip := "Close the card and clear its aim (X, Esc or quick right-click)." if has_fire_plan() \
@@ -999,19 +1004,23 @@ func _layout_pinned_card() -> void:
 	hits.append({"r": close_rect, "act": "close", "arg": pinned_id, "tip": close_tip})
 
 	var bottom: float
+	var head_x := pad + (px(DOLL_W + COL_GAP) if (inner_w if not wide else px(DOLL_W + COL_GAP + FACTS_W)) - px(DOLL_W + COL_GAP) >= px(DOLL_MIN_FACTS) else 0.0)
+	var head_end := pad + px(DOLL_W + COL_GAP + FACTS_W) if wide else close_rect.position.x - px(10)
+	tag_row = regen_needs_row(head_end - head_x)
+	var ident_h := px(IDENT_H + (TAG_ROW_H if tag_row else 0.0))
 	if wide:
-		var ident_w := px(DOLL_W + COL_GAP + 318.0)
+		var ident_w := px(DOLL_W + COL_GAP + FACTS_W)
 		var gx := pad + ident_w + px(BLOCK_GAP)
 		var gun_r := Rect2(gx, pad, close_rect.position.x - px(10) - gx, 0.0)
-		var block_h := maxf(_gun_column_h(guns), maxf(px(IDENT_H), _slot().size.y - pad * 2.0) if dock_slot.has_area() else px(IDENT_H))
+		var block_h := maxf(_gun_column_h(guns), maxf(ident_h, _slot().size.y - pad * 2.0) if dock_slot.has_area() else ident_h)
 		_layout_ident(Rect2(pad, pad, ident_w, block_h), pad + ident_w)
 		gun_r.position.y += floorf((block_h - _gun_column_h(guns)) * 0.5)
 		_layout_gun_column(gun_r, guns)
 		rules.append(Rect2(roundf(gx - px(BLOCK_GAP) * 0.5), pad, maxf(1.0, px(1)), block_h))
 		bottom = pad + block_h
 	else:
-		_layout_ident(Rect2(pad, pad, inner_w, px(IDENT_H)), close_rect.position.x - px(10))
-		bottom = pad + px(IDENT_H)
+		_layout_ident(Rect2(pad, pad, inner_w, ident_h), close_rect.position.x - px(10))
+		bottom = pad + ident_h
 		if is_enemy:
 			bottom = _layout_outcome_strip(Rect2(pad, bottom, inner_w, 0.0))
 	# Issue 4128 (#007): the one Fire button lives in the bottom-right Orders deck (ledger.gd), never here.
@@ -1028,12 +1037,13 @@ func _layout_ident(r: Rect2, head_right: float) -> void:
 	var fx := r.position.x + (px(DOLL_W + COL_GAP) if framed else 0.0)
 	var fw := r.end.x - fx
 	_layout_name(fx, r.position.y, head_right)
+	var head_h := px(NAME_H + (TAG_ROW_H if tag_row else 0.0))
 
 	var pills := ["sh", "hull"] if sh_max > 0.0 else ["hull"]
 	var chip_y := r.end.y - px(CHIP_H)
-	var free := chip_y - (r.position.y + px(NAME_H)) - _pill_h() * pills.size()
+	var free := chip_y - (r.position.y + head_h) - _pill_h() * pills.size()
 	var step := floorf(free / float(pills.size() + 1))
-	var y := r.position.y + px(NAME_H) + step
+	var y := r.position.y + head_h + step
 	for key: String in pills:
 		_layout_stat_pill(key, Vector2(fx, y), fw, hp, mx, sh_max)
 		y += _pill_h() + step
@@ -1051,19 +1061,39 @@ func _layout_ident(r: Rect2, head_right: float) -> void:
 		_doll_rect = Rect2()
 
 
+# Issue 4302: the tag is never dropped. It shares the name's row only when the name still fits there at its full size;
+# otherwise (long names, and 115% or 130% UI scale) it takes a row of its own under the name.
+func regen_needs_row(row_w: float) -> bool:
+	var tag := str(pinned_data.get("regen_tag", ""))
+	return tag != "" and _width(str(pinned_data.get("name", "")).to_upper(), f_name, 28.0) > row_w - _regen_w(tag) - px(10)
+
+
+func _regen_w(tag: String) -> float:
+	return ceilf(_width(tag, f_num, 17.0) + px(PILL_PAD) * 2.0)
+
+
+# An enemy that mends or rises again is a warning; your own ship's is good news (ship_plate.gd holds the four colours).
+func regen_col() -> Color:
+	var rises := bool(pinned_data.get("reassembly", false)) and int(pinned_data.get("hull_regen", 0)) <= 0
+	if str(pinned_data.get("side", "enemy")) == "enemy":
+		return Plate.REASSEMBLE_COL if rises else Plate.REGEN_COL
+	return Plate.FRIEND_REASSEMBLE_COL if rises else Plate.FRIEND_REGEN_COL
+
+
 func _layout_name(x: float, y: float, right: float) -> void:
 	var regen_tag := str(pinned_data.get("regen_tag", ""))
 	if regen_tag != "":
-		var rcol := REASSEMBLE_COL if bool(pinned_data.get("reassembly", false)) and int(pinned_data.get("hull_regen", 0)) <= 0 else REGEN_COL
 		var rb_h := _pill_h()
-		var rb_w := ceilf(_width(regen_tag, f_num, 17.0) + px(PILL_PAD) * 2.0)
-		if right - rb_w - x - px(10) >= px(120):
+		var rb_w := _regen_w(regen_tag)
+		if tag_row:
+			regen_badge = Rect2(x, roundf(y + px(NAME_H)), rb_w, rb_h)
+		else:
 			regen_badge = Rect2(floorf(right - rb_w), roundf(y + (px(36) - rb_h) * 0.5), rb_w, rb_h)
-			_add_item(regen_badge.position.x + px(PILL_PAD), regen_badge.position.y + roundf((rb_h - _text_h(f_num, 17.0)) * 0.5),
-				regen_tag, f_num, 17.0, rcol, "regen_badge")
-			var rtip := str(pinned_data.get("regen_tip", ""))
-			hits.append({"r": regen_badge, "act": "", "arg": null, "tip": rtip if rtip != "" else regen_tag})
 			right = regen_badge.position.x - px(10)
+		_add_item(regen_badge.position.x + px(PILL_PAD), regen_badge.position.y + roundf((rb_h - _text_h(f_num, 17.0)) * 0.5),
+			regen_tag, f_num, 17.0, regen_col(), "regen_badge")
+		var rtip := str(pinned_data.get("regen_tip", ""))
+		hits.append({"r": regen_badge, "act": "", "arg": null, "tip": rtip if rtip != "" else regen_tag})
 	var name_w := right - x
 	var raw_nm := str(pinned_data.get("name", ""))
 	var nm := raw_nm.to_upper()
@@ -1320,8 +1350,12 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 	if _layout_burn_line(r, y + word_y):
 		y += row_h
 	var icon_sz := px(T3.MARK_SIZE)
+	var all_guns: Array = pinned_data.get("weapon_odds", [])
+	var sides := Ledger.gun_sides(all_guns)
 	for wo: Dictionary in guns:
 		var nm := str(wo.get("name", ""))
+		var side := sides[all_guns.find(wo)]   # issue 4302: Port or Stbd after the name of a twin gun
+		var side_w := _width(side, f_med, 17.0) + px(8) if side != "" else 0.0
 		var wi := int(wo.get("i", -1))
 		var row := Rect2(r.position.x, y, r.size.x, row_h)
 		var folded := bool(wo.get("folded", false))
@@ -1329,9 +1363,10 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 			var word := HudModel.FOLD_NOTE if folded and not _gun_excluded(wo) else "OFF"
 			var role := "weapon_off" if word == "OFF" else "weapon"
 			var col := TEXT2 if word == "OFF" else TEXT
-			_add_item(row.position.x, y + word_y, _trim(nm, f_med, 17.0, row.size.x - _width(word, f_med, 17.0) - px(12)), f_med, 17.0, col, role)
+			var off_w := _add_item(row.position.x, y + word_y, _trim(nm, f_med, 17.0, row.size.x - _width(word, f_med, 17.0) - px(12) - side_w), f_med, 17.0, col, role)
+			_add_item(row.position.x + off_w + px(8), y + word_y, side, f_med, 17.0, TEXT2, "gun_side")
 			_add_right(row.end.x, y + word_y, word, f_med, 17.0, col, role if word == "OFF" else "weapon_pct")
-			hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() else "", "arg": wi, "tip": _gun_tip(wo)})
+			hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() else "", "arg": wi, "wrow": wi, "tip": _gun_tip(wo)})
 			y += row_h
 			continue
 		var pct := "%d%%" % int(wo.get("hit", 0))
@@ -1341,10 +1376,11 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 		if StringName(str(wo.get("arm_mark", ""))) == T3.MARK_FULL and int(pinned_data.get("arm", 0)) >= 20:
 			traits.append({"kind": "armor_pierce", "word": "Ignores armour", "why": str(wo.get("arm_tip", ""))})
 		var icons_w := (px(10) + traits.size() * icon_sz + (traits.size() - 1) * px(4)) if not traits.is_empty() else 0.0
-		var name_room := row.size.x - _width(pct, f_num, FIG) - px(14) - icons_w
+		var name_room := row.size.x - _width(pct, f_num, FIG) - px(14) - icons_w - side_w
 		var nw := _add_item(row.position.x, y + word_y, _trim(nm, f_med, 17.0, name_room), f_med, 17.0, TEXT, "weapon")
+		nw += side_w if _add_item(row.position.x + nw + px(8), y + word_y, side, f_med, 17.0, TEXT2, "gun_side") > 0.0 else 0.0
 		_add_right(row.end.x, y + fig_y, pct, f_num, FIG, EMBER if bool(wo.get("best", false)) or bool(wo.get("armed", false)) else TEXT, "weapon_pct")
-		hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() and wi >= 0 else "", "arg": wi, "tip": _gun_tip(wo)})
+		hits.append({"r": row, "act": "toggle_weapon" if _can_toggle() and wi >= 0 else "", "arg": wi, "wrow": wi, "tip": _gun_tip(wo)})
 		var ix := row.position.x + nw + px(10)
 		for tr: Dictionary in traits:
 			var ir := Rect2(roundf(ix), roundf(y + (row_h - icon_sz) * 0.5), icon_sz, icon_sz)
@@ -1471,7 +1507,7 @@ func _draw_pinned_card() -> void:
 	if pinned_data.is_empty():
 		return
 	var r := Rect2(Vector2.ZERO, pinned_card.size)
-	pinned_card.draw_style_box(H5.card_box(), r)
+	pinned_card.draw_style_box(H5.console_box(k), r)
 
 	# Visible Close button: the Tier 3 kit's ST-3 command button (issue 3370 run 5) + X icon on its face.
 	var hovered := str(hits[_hover_hit].act) if _hover_hit >= 0 and _hover_hit < hits.size() else ""
@@ -1487,7 +1523,7 @@ func _draw_pinned_card() -> void:
 	# Issue 4030 R3: the one ship frame. Silhouette and section damage, the shield curve over it, then the SH and HULL
 	# pills, the section buttons and the crit badge.
 	if _well_rect.has_area():
-		pinned_card.draw_style_box(H5.well_box(), _well_rect)
+		pinned_card.draw_style_box(H5.recess_box(k), _well_rect)
 		_draw_paper_doll()
 	_draw_chips()
 	for m: Dictionary in meters:
@@ -1503,8 +1539,7 @@ func _draw_pinned_card() -> void:
 	if crit_badge.has_area():
 		_draw_plate(crit_badge, EMBER)
 	if regen_badge.has_area():
-		var rcol := REASSEMBLE_COL if bool(pinned_data.get("reassembly", false)) and int(pinned_data.get("hull_regen", 0)) <= 0 else REGEN_COL
-		_draw_plate(regen_badge, Color(rcol, 0.72))
+		_draw_plate(regen_badge, Color(regen_col(), 0.72))
 
 	# Weapon trait icons beside the gun's name (issue 4030 R3: the icon stays, its words are the tip).
 	for ti: Dictionary in trait_icons:
@@ -1552,7 +1587,7 @@ func _draw_chips() -> void:
 # Issue 4030 R3: a stat pill's or the crit badge's square dark plate with a one pixel edge in its meaning's colour (never a
 # rounded pill button, rule 9.2).
 func _draw_plate(r: Rect2, edge: Color) -> void:
-	pinned_card.draw_rect(r, H5.DECK_BASE, true)
+	pinned_card.draw_rect(r, H5.WELL_BASE, true)
 	pinned_card.draw_rect(r.grow(-0.5), edge, false, maxf(1.0, px(1)))
 
 
@@ -1677,6 +1712,16 @@ func _draw_paper_doll() -> void:
 		pinned_card.draw_texture_rect(ret, sr.grow(px(2)), false, EMBER)
 
 
+var _weapon_hover := -1
+
+
+func _set_weapon_hover(wi: int) -> void:
+	if wi == _weapon_hover:
+		return
+	_weapon_hover = wi
+	weapon_hover.emit(wi)
+
+
 func _on_pinned_gui_input(ev: InputEvent) -> void:
 	if not pinned_card.visible:
 		return
@@ -1686,6 +1731,7 @@ func _on_pinned_gui_input(ev: InputEvent) -> void:
 			_hover_hit = idx
 			var h: Dictionary = hits[idx] if idx >= 0 else {}
 			pinned_card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if str(h.get("act", "")) != "" else Control.CURSOR_ARROW
+			_set_weapon_hover(int(h.get("wrow", -1)))
 			var tip_txt := str(h.get("tip", ""))
 			hover_tip.emit(tip_txt, pinned_card.position + Rect2(h.get("r", Rect2())).position if tip_txt != "" else Vector2.ZERO)
 			pinned_card.queue_redraw()
@@ -1752,7 +1798,11 @@ func _section_tip(zk: String, sinfo: Dictionary, called: Dictionary, ok: bool) -
 		return "%s: already destroyed.%s" % [nice, (" " + loss) if loss != "" else ""]
 	var hp_line := ""
 	if sinfo.has("hp") and sinfo.has("max"):
-		hp_line = " (%d / %d hull)" % [int(sinfo["hp"]), int(sinfo["max"])]
+		var hp := int(sinfo["hp"])
+		var pool := int(sinfo.get("pool", hp))
+		hp_line = " (%d / %d hull)" % [hp, int(sinfo["max"])]
+		if pool > hp + 1:
+			hp_line += ", breaks after %d damage" % pool
 	if called.is_empty() or not ok:
 		return "%s%s." % [nice, hp_line]
 	if called.get("sec") == zk:

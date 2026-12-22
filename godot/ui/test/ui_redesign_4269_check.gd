@@ -769,7 +769,9 @@ func _check_commit(h: HUD, order: String, want: String, tag: String) -> void:
 	var undos := L.hits.filter(func(x): return x.act == "undo")
 	check(undos.size() == int(planned) and L.items.filter(func(it): return it.t == "Bksp").size() == int(planned) and L.items.filter(func(it): return it.t == "Undo").size() == int(planned),
 		"%s: Undo shows once, with its key (%d)" % [tag, undos.size()])
-	check(L.items.filter(func(it): return it.t in ["Enter", "Esc"]).size() == int(planned) * (1 if L.deck_collapsed else 2), tag + ": no key row repeats the buttons' keys")
+	# issue 4302: the Menu button names Esc too, but only while no open plan has it
+	check(L.items.filter(func(it): return it.t in ["Enter", "Esc"] and it.role != "menu_key").size() == int(planned) * (1 if L.deck_collapsed else 2), tag + ": no key row repeats the buttons' keys")
+	check(L.items.filter(func(it): return it.role == "menu_key" and it.t == "Esc").size() == int(not planned), tag + ": Esc is on the Menu button only while no plan would take it")
 
 
 # Ryan's pick 2A: the pinned enemy card between the two decks, on their baseline, wherever its ship is, with no wire.
@@ -851,7 +853,9 @@ func _check_narrow(size: Vector2i, scale: float, tag: String) -> void:
 	h.pin_target(long, Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(100, 80) * h.k))
 	await _frames(3)
 	var line := tc.items.filter(func(it): return str(it.t).begins_with("12-hex burn"))
-	check(line.size() == 1 and line[0].x + line[0].w <= tc.pinned_card.size.x - tc.px(12) + 1.0 and tc.hits.any(func(x): return x.tip == long["burn_line"]),
+	# issue 4302: the card now fills its dock slot, so a wide one can show the whole line
+	check(line.size() == 1 and line[0].x + line[0].w <= tc.pinned_card.size.x - tc.px(12) + 1.0
+		and (str(line[0].t) == str(long["burn_line"]) or tc.hits.any(func(x): return x.tip == long["burn_line"])),
 		tag + ": a burn line too long for the card is cut to it and whole on hover")
 	h.queue_free()
 	await _frames()

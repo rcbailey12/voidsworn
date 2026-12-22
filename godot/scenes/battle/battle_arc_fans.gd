@@ -49,6 +49,10 @@ static func _fans(b, id: String, host: Node3D = null) -> void:
 				if not span.is_empty():
 					focus = b._hover_gun
 		k += "|h%d|%s|%s" % [focus, "a" if b.arcs_on else "", str(span)]
+	# Issue 4302: with an enemy pinned, the guns that cannot bear on it from here fade to the same 0.16 as the overview fans
+	# behind a hovered gun. A hovered gun still leads: then every other fan is dim already.
+	var quiet: Array = b._guns_off_pinned(id) if ru != null and focus < 0 else []
+	k += "|q%s" % str(quiet)
 	if k == b.fan_key:
 		return
 	b.fan_key = k
@@ -68,13 +72,16 @@ static func _fans(b, id: String, host: Node3D = null) -> void:
 	if focus >= 0:
 		# the hovered gun first, so a gun sharing its arc and range never claims that fan dimmed
 		order.sort_custom(func(a, b) -> bool: return int(a.get("i", -1)) == focus and int(b.get("i", -1)) != focus)
+	elif not quiet.is_empty():
+		# a gun that bears first, so one sharing its arc and range never claims that fan dimmed
+		order.sort_custom(func(a, b) -> bool: return not quiet.has(int(a.get("i", -1))) and quiet.has(int(b.get("i", -1))))
 	b.fan_focus = focus
 	for w in order:
 		var arc := str(w["arc"])
 		var hovered := focus >= 0 and int(w.get("i", -1)) == focus
 		if not w["ready"] or w["kind"] == "flak" or (not ARC_SPAN.has(arc) and not hovered):
 			continue
-		var dim := focus >= 0 and not hovered
+		var dim := (focus >= 0 and not hovered) or quiet.has(int(w.get("i", -1)))
 		if dim and not b.arcs_on:
 			continue
 		if hovered:

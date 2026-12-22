@@ -2150,11 +2150,40 @@ func _relay_label() -> void:
 	l.double_sided = true
 	l.modulate = RELAY_LABEL_COL
 	l.outline_modulate = Color(0.05, 0.04, 0.02, 0.85)
-	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	l.render_priority = 2
-	l.position = hex_world(float(o["hex"]["q"]), float(o["hex"]["r"]), 0.4) + Vector3(0.0, 0.0, -HS * 0.55)
-	props.add_child(l)
 	relay_label = l
+	_seat_relay_label(true)
+	props.add_child(l)
+
+
+# The name stands on the hex's far edge, or hangs from its near edge.
+func _seat_relay_label(far: bool) -> void:
+	var h: Dictionary = VW["obj"]["hex"]
+	relay_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if far else VERTICAL_ALIGNMENT_TOP
+	relay_label.position = hex_world(float(h["q"]), float(h["r"]), 0.4) + Vector3(0.0, 0.0, HS * (-0.55 if far else 0.55))
+
+
+# Issue 4302: the RELAY name never runs under a HUD panel. It stands on the hex's far edge, moves to the near edge when a
+# panel covers the far one, and steps aside when neither is clear (the gold edge marker then points to the hex).
+func place_relay_label(cam: Camera3D, covers: Array[Rect2]) -> void:
+	if not is_instance_valid(relay_label):
+		return
+	for far in [true, false]:
+		_seat_relay_label(far)
+		var box := relay_label_rect(cam)
+		if not covers.any(func(r: Rect2) -> bool: return r.intersects(box)):
+			relay_label.visible = true
+			return
+	_seat_relay_label(true)
+	relay_label.visible = false
+
+
+# The name's rectangle on screen. A fixed-size label keeps the size it would have one unit from the camera.
+func relay_label_rect(cam: Camera3D) -> Rect2:
+	var per_unit := cam.get_viewport().get_visible_rect().size.y / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	var box := relay_label.get_aabb()
+	var at := cam.unproject_position(relay_label.global_position)
+	return Rect2(at.x + box.position.x * per_unit, at.y - box.end.y * per_unit, box.size.x * per_unit, box.size.y * per_unit)
 
 
 # The battle camera's opening view (scenes/battle/battle.gd _begin uses this): it looks at a point 30% of the way from the

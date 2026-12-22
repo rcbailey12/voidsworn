@@ -379,7 +379,7 @@ func _check_armed_prompt(h) -> void:
 				"%s: over an open move plan the prompt says the gun is armed and to click a red-ringed enemy (%s / %s)" % [
 					tag, str(head[0].t) if not head.is_empty() else "none", str(line[0].t) if not line.is_empty() else "none"])
 			check(not head.is_empty() and not line.is_empty() and orders.encloses(_rect(head[0])) and orders.encloses(_rect(line[0]))
-				and items.any(func(it): return str(it.role) == "key" and str(it.t) == "1") and items.any(func(it): return str(it.t) == "All guns"),
+				and items.any(func(it): return str(it.role) == "key" and str(it.t) == "1") and items.any(func(it): return str(it.t) == "All Guns"),
 				"%s: inside the orders panel, with the gun's key 1 and All guns" % tag)
 			var all_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "arm" and orders.encloses(Rect2(x.r)))   # weapon rows arm too
 			check(all_hit.size() == 1 and int(all_hit[0].arg) == 0, "%s: All guns is one hit that re-arms every gun" % tag)
@@ -401,7 +401,7 @@ func _check_armed_prompt(h) -> void:
 			var reset: Array = h.ledger.hits.filter(func(x): return x.act == "arm" and h.ledger.orders_r.encloses(x.r))
 			check(h.ledger.items.any(func(it): return it.t == "Aft battery armed")
 				and h.ledger.items.any(func(it): return it.t == "Click a red-ringed enemy to aim it")
-				and h.ledger.items.any(func(it): return it.t == "All guns")
+				and h.ledger.items.any(func(it): return it.t == "All Guns")
 				and not h.ledger.items.any(func(it): return it.role == "key" and it.t == "7")
 				and reset.size() == 1 and reset[0].arg == 6 and "7" not in reset[0].tip,
 				"%s: slot seven has All guns and no invented shortcut" % tag)
@@ -441,6 +441,24 @@ func _wait_idle(b, ms: int) -> void:
 	while stable < 6 and Time.get_ticks_msec() - t0 < ms:
 		await process_frame
 		stable = stable + 1 if _battle_idle(b) else 0
+
+
+# Issue 4302: a gun has one row on show, on the wide target card while that is pinned, else on the deck.
+func _gun_rows(b, wi: int) -> Array:
+	var mine := func(x) -> bool: return int(x.get("wrow", -1)) == wi
+	return b.hud.ledger.hits.filter(mine) + (b.hud.target_card.hits.filter(mine) if b.hud.target_card.is_pinned() else [])
+
+
+func _click_gun_row(b, wi: int) -> void:
+	var rows := _gun_rows(b, wi)
+	if rows.size() != 1:
+		return
+	var at: Vector2 = Rect2(rows[0].r).get_center()
+	for pressed in [true, false]:
+		if b.hud.ledger.hits.has(rows[0]):
+			b.hud.ledger._gui_input(_click(at, pressed))
+		else:
+			b.hud.target_card._on_pinned_gui_input(_click(at, pressed))
 
 
 func _click_hex(b, q: int, r: int) -> void:
@@ -837,29 +855,23 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		if init_guns.size() >= 2:
 			var drop_wi: int = int(init_guns[0])
 			b.hud.ledger.ensure_layout()
-			var deck_hits: Array = b.hud.ledger.hits.filter(func(x): return int(x.get("wrow", -1)) == drop_wi)
-			check(deck_hits.size() == 1 and str(deck_hits[0].act) == "toggle_weapon",
-				"4128: deck weapon row for aimed gun exposes toggle_weapon action (%s)" % (str(deck_hits[0].act) if deck_hits.size() == 1 else "none"))
-			if deck_hits.size() == 1:
-				var dc: Vector2 = Rect2(deck_hits[0].r).get_center()
-				b.hud.ledger._gui_input(_click(dc, true))
-				b.hud.ledger._gui_input(_click(dc, false))
+			var gun_hits := _gun_rows(b, drop_wi)
+			check(gun_hits.size() == 1 and str(gun_hits[0].act) == "toggle_weapon",
+				"4128: the one weapon row for an aimed gun exposes toggle_weapon action (%s)" % (str(gun_hits[0].act) if gun_hits.size() == 1 else "none"))
+			_click_gun_row(b, drop_wi)
 			await _frames(2)
 			var after_drop: Array = b.aims[0]["guns"]
 			var tc_off: Array = b.hud.target_card.items.filter(func(it): return str(it.role) == "weapon_off" and str(it.t) == "OFF")
 			check(after_drop.size() == init_guns.size() - 1 and not (drop_wi in after_drop) and not tc_off.is_empty(),
-				"4128: clicking deck weapon row removes that gun from the aimed volley and shows OFF row")
+				"4128: clicking a weapon row removes that gun from the aimed volley and shows OFF row")
 			b.hud.ledger.ensure_layout()
-			var deck_hits_off: Array = b.hud.ledger.hits.filter(func(x): return int(x.get("wrow", -1)) == drop_wi)
-			check(deck_hits_off.size() == 1 and str(deck_hits_off[0].act) == "toggle_weapon",
-				"4128: excluded deck weapon row keeps toggle_weapon action")
-			if deck_hits_off.size() == 1:
-				var dc2: Vector2 = Rect2(deck_hits_off[0].r).get_center()
-				b.hud.ledger._gui_input(_click(dc2, true))
-				b.hud.ledger._gui_input(_click(dc2, false))
+			var gun_hits_off := _gun_rows(b, drop_wi)
+			check(gun_hits_off.size() == 1 and str(gun_hits_off[0].act) == "toggle_weapon",
+				"4128: an excluded weapon row keeps toggle_weapon action")
+			_click_gun_row(b, drop_wi)
 			await _frames(2)
 			check((b.aims[0]["guns"] as Array).size() == init_guns.size() and (drop_wi in b.aims[0]["guns"]),
-				"4128: clicking the OFF deck weapon row adds that gun back into the volley")
+				"4128: clicking the OFF weapon row adds that gun back into the volley")
 			b._on_key(KEY_BACKSPACE)
 			b._on_key(KEY_BACKSPACE)
 			await _frames(2)
