@@ -54,6 +54,7 @@ static func arc_icon(arc: String) -> Texture2D:
 
 
 # 9-patch frames load with mipmaps off: a stretched frame samples a smaller mip and its thin bevel edges wash out.
+# Issue 4297: all H5 HUD SVGs use importer="keep", so both checkouts and exported .pck rasterize raw SVG bytes at svg_scale.
 static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Texture2D:
 	var key := "%s@%.1f%s" % [path, svg_scale, "" if mipmaps else ":nomip"]
 	if _tex.has(key):
@@ -61,14 +62,10 @@ static func _load_svg(path: String, svg_scale := 2.0, mipmaps := true) -> Textur
 	var tex: Texture2D = null
 	if FileAccess.file_exists(path):
 		var im := Image.new()
-		if im.load_svg_from_string(FileAccess.get_file_as_string(path), svg_scale) == OK:
+		if im.load_svg_from_string(FileAccess.get_file_as_string(path), svg_scale) == OK and not im.is_empty():
 			if mipmaps:
 				im.generate_mipmaps()
 			tex = ImageTexture.create_from_image(im)
-	if tex == null and ResourceLoader.exists(path, "Texture2D"):
-		var loaded = load(path)
-		if loaded is Texture2D:
-			tex = loaded
 	_tex[key] = tex
 	return tex
 
@@ -158,22 +155,13 @@ static func section_plate_box() -> StyleBoxTexture:
 	return _box("section_plate", 4.0)
 
 
-static func _load_hatch_image(allow_raw_file := true) -> Image:
+static func _load_hatch_image() -> Image:
 	var p := THEME_DIR + "breach_hatch.svg"
-	if allow_raw_file and FileAccess.file_exists(p):
+	if FileAccess.file_exists(p):
 		var im := Image.new()
 		if im.load_svg_from_string(FileAccess.get_file_as_string(p), 1.0) == OK and not im.is_empty():
 			im.convert(Image.FORMAT_RGBA8)
 			return im
-	if ResourceLoader.exists(p, "Texture2D"):
-		var loaded = load(p)
-		if loaded is Texture2D:
-			var tex_img := (loaded as Texture2D).get_image()
-			if tex_img != null and not tex_img.is_empty():
-				tex_img = tex_img.duplicate()
-				if not tex_img.is_compressed() or tex_img.decompress() == OK:
-					tex_img.convert(Image.FORMAT_RGBA8)
-					return tex_img
 	var fallback := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	fallback.fill(Color("#260e0d"))
 	return fallback
@@ -181,7 +169,7 @@ static func _load_hatch_image(allow_raw_file := true) -> Image:
 
 static func _hatch() -> Image:
 	if _hatch_img == null:
-		_hatch_img = _load_hatch_image(true)
+		_hatch_img = _load_hatch_image()
 	return _hatch_img
 
 

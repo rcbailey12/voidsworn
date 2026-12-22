@@ -662,9 +662,19 @@ static func _image_has_pattern(im: Image) -> bool:
 	return false
 
 
+func _has_keep_import(svg_path: String) -> bool:
+	var imp_path := svg_path + ".import"
+	if not FileAccess.file_exists(imp_path):
+		return false
+	var cfg := ConfigFile.new()
+	if cfg.load(imp_path) != OK:
+		return false
+	return str(cfg.get_value("remap", "importer", "")) == "keep" and not cfg.has_section_key("deps", "dest_files")
+
+
 func _verify_packaged_h5_assets() -> void:
-	# Issue 4118: authored H5 icons and breach_hatch.svg must load in both raw-file checkouts and packaged Voidsworn.pck
-	# (where raw .svg files are absent and Godot packs imported Texture2D resources).
+	# Issue 4118 / Issue 4297: authored H5 icons and theme SVGs use tracked importer="keep" sidecars so both
+	# checkouts and exported Voidsworn.pck pack raw SVG bytes and rasterize crisp 2x textures via FileAccess.
 	const H5_ICON_IDS := [
 		"arc_aft", "arc_fore", "arc_port", "arc_stbd", "arc_turret",
 		"brace", "close", "deck_collapse", "deck_expand", "hull_mark",
@@ -682,20 +692,30 @@ func _verify_packaged_h5_assets() -> void:
 			var expected_ids := PackedStringArray(H5_ICON_IDS)
 			expected_ids.sort()
 			check(disk_ids == expected_ids,
-				"Issue 4118: H5_ICON_IDS covers every authored SVG in ui/battle/icons/h5/ (%d vs %d)" % [disk_ids.size(), expected_ids.size()])
+				"Issue 4297: H5_ICON_IDS covers every authored SVG in ui/battle/icons/h5/ (%d vs %d)" % [disk_ids.size(), expected_ids.size()])
 	var missing_raw := PackedStringArray()
-	var missing_pkg := PackedStringArray()
+	var missing_keep := PackedStringArray()
+	var bad_scale := PackedStringArray()
 	for id: String in H5_ICON_IDS:
+		var svg_path := Icons.DIR + "h5/" + id + ".svg"
+		if not _has_keep_import(svg_path):
+			missing_keep.append(id)
 		var raw_tex := Icons.glyph(id)
-		if raw_tex == null or raw_tex.get_width() <= 0 or raw_tex.get_height() <= 0:
+		var theme_ic := H5.icon_tex(id)
+		if raw_tex == null or raw_tex.get_width() <= 0 or raw_tex.get_height() <= 0 or theme_ic == null:
 			missing_raw.append(id)
-		var pkg_tex := Icons._load_authored_glyph(id, false)
-		if pkg_tex == null or pkg_tex.get_width() <= 0 or pkg_tex.get_height() <= 0:
-			missing_pkg.append(id)
+		else:
+			var base_im := Image.new()
+			if base_im.load_svg_from_string(FileAccess.get_file_as_string(svg_path), 1.0) != OK \
+					or raw_tex.get_width() != base_im.get_width() * 2 or raw_tex.get_height() != base_im.get_height() * 2 \
+					or theme_ic.get_width() != base_im.get_width() * 2 or theme_ic.get_height() != base_im.get_height() * 2:
+				bad_scale.append(id)
 	check(missing_raw.is_empty(),
-		"Issue 4118: all %d authored H5 icons load via Icons.glyph() (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_raw)])
-	check(missing_pkg.is_empty(),
-		"Issue 4118: all %d authored H5 icons load via packaged ResourceLoader path (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_pkg)])
+		"Issue 4297: all %d authored H5 icons load via Icons.glyph() and H5.icon_tex() (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_raw)])
+	check(missing_keep.is_empty(),
+		"Issue 4297: all %d authored H5 icons have importer='keep' sidecars (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_keep)])
+	check(bad_scale.is_empty(),
+		"Issue 4297: all %d authored H5 icons rasterize at crisp 2x resolution (bad: %s)" % [H5_ICON_IDS.size(), ", ".join(bad_scale)])
 	var proc_tex := Icons.glyph("battery")
 	check(proc_tex != null and proc_tex.get_width() > 0 and proc_tex.get_height() > 0,
 		"Issue 4118: procedural PATHS glyph ('battery') still loads cleanly")
@@ -703,15 +723,17 @@ func _verify_packaged_h5_assets() -> void:
 	var unknown_tex_2 := Icons.glyph("nonexistent_test_glyph")
 	check(unknown_tex != null and unknown_tex.get_width() >= 1 and unknown_tex.get_height() >= 1 and unknown_tex == unknown_tex_2,
 		"Issue 4118: unknown glyph id returns a cached safe non-null Texture2D without crashing")
-	var raw_hatch := H5._load_hatch_image(true)
+	var raw_hatch := H5._load_hatch_image()
 	var cached_hatch := H5._hatch()
-	var pkg_hatch := H5._load_hatch_image(false)
+	check(_has_keep_import(H5.THEME_DIR + "breach_hatch.svg"),
+		"Issue 4297: breach_hatch.svg has an importer='keep' sidecar")
 	check(raw_hatch != null and raw_hatch.get_format() == Image.FORMAT_RGBA8 and not raw_hatch.is_compressed() and _image_has_pattern(raw_hatch),
-		"Issue 4118: H5Theme raw breach_hatch loads a non-flat RGBA8 hatch image")
+		"Issue 4297: H5Theme raw breach_hatch loads a non-flat RGBA8 hatch image")
 	check(cached_hatch != null and cached_hatch.get_format() == Image.FORMAT_RGBA8 and _image_has_pattern(cached_hatch),
-		"Issue 4118: H5Theme._hatch() returns a non-flat RGBA8 hatch image")
-	check(pkg_hatch != null and pkg_hatch.get_format() == Image.FORMAT_RGBA8 and not pkg_hatch.is_compressed() and _image_has_pattern(pkg_hatch),
-		"Issue 4118: H5Theme packaged ResourceLoader breach_hatch loads a non-flat decompressed RGBA8 hatch image")
+		"Issue 4297: H5Theme._hatch() returns a non-flat RGBA8 hatch image")
+	var card_tex := H5.card_box().texture
+	check(_has_keep_import(H5.THEME_DIR + "card_frame.svg") and card_tex != null and card_tex.get_width() == 192 and card_tex.get_height() == 192,
+		"Issue 4297: card_frame.svg keeps raw SVG bytes and rasterizes at 2x (192x192)")
 
 
 func _verify_deck_settings_persistence() -> void:
