@@ -10,6 +10,16 @@ const TITLE_LOOP := "title_hollow_sun_3525"
 const YARD_LOOP := "yard_loop_3525"
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590
 
+# A player whose `broken` tracks are there but do not load.
+class BrokenPlayer extends "res://music/music_player.gd":
+	var broken: Array = []
+	func _stream(id: String, loop: bool) -> AudioStream:
+		if id in broken:
+			_streams[id] = null
+			return null
+		return super(id, loop)
+
+
 var fails: Array = []
 
 
@@ -150,6 +160,7 @@ func _run() -> void:
 	_check_2485(m)
 	_check_3525()
 	_check_4321(m)
+	_check_4325()
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -612,3 +623,40 @@ func _check_4321(m: Node) -> void:
 		"Battle -> Shipyard stops battle stems cleanly with no stuck loops")
 	f.call("release")
 	f.free()
+
+
+# Issue 4325: a battle decodes only the pair it plays, falls back when that pair does not load, and still never repeats.
+func _check_4325() -> void:
+	for fac in ["sunward", "hullbreakers", "chorus"]:
+		var f := BrokenPlayer.new()
+		root.add_child(f)
+		var key := FactionIds.stem(fac)
+		var pairs := Player._normalize_pairs(f._stem_pairs.get(key))
+		var stems := {}
+		for entry in f._stem_pairs.values():
+			for pair in Player._normalize_pairs(entry):
+				for id in pair:
+					stems[String(id)] = true
+		f.play_battle("sunward", fac)
+		var played: Array = f._last_pair[key]
+		var decoded := stems.keys().filter(func(id: String) -> bool: return f._streams.has(id))
+		_ok(decoded.size() == 2 and played[0] in decoded and played[1] in decoded,
+			"%s battle decodes only its chosen pair (played %s, decoded %s)" % [fac, str(played), str(decoded)])
+		_ok((f.get("_calm") as AudioStreamPlayer).stream == f._streams[played[0]]
+			and (f.get("_hot") as AudioStreamPlayer).stream == f._streams[played[1]], fac + " battle plays the pair it decoded")
+
+		# the other pair is due next, but one of its stems does not load: the first pair plays again and stays the last played
+		var other: Array = pairs.filter(func(pair: Array) -> bool: return pair != played)[0]
+		f.broken = [other[1]]
+		f.play_battle("sunward", fac)
+		_ok(bool(f.get("_stem_pair")) and f._last_pair[key] == played and (f.get("_calm") as AudioStreamPlayer).stream == f._streams[played[0]],
+			"%s battle falls back to the pair that loads (last %s)" % [fac, str(f._last_pair.get(key))])
+		_ok(f._playable_pairs(f._stem_pairs.get(key)) == [played], fac + " drops the pair that failed from later battles")
+
+		# neither pair loads: no pair is remembered, and the battle takes the unpaired path it always had
+		f.release()
+		f.broken = [pairs[0][0], pairs[1][0]]
+		f.play_battle("sunward", fac)
+		_ok(not bool(f.get("_stem_pair")) and not f._last_pair.has(key), fac + " battle with no loadable pair plays unpaired")
+		f.release()
+		f.free()

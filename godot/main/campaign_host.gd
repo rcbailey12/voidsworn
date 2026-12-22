@@ -210,6 +210,8 @@ func _on_changed() -> void:
 		_music_page = key
 		if key.begins_with("map:"):
 			main.music.play_map(int(key.substr(4)))
+			if C.RUN.get("map") is Dictionary:
+				main.hulks_ahead([str(C.RUN.get("fac", "")), str(C.RUN["map"].get("fac", ""))])   # issue 4325: this sector's wrecks
 		elif key.begins_with("yard"):
 			var sector := int(key.substr(5)) if key.begins_with("yard:") else 1
 			if main.music.has_method("play_yard"):

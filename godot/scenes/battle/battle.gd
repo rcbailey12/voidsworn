@@ -706,6 +706,12 @@ func stop_build() -> void:
 	_drop_warm_arc()
 	_end_ssil_warm()
 	stage.stop()
+	# Issue 4325: a left battle stays in the tree (park_stage, and main.gd _retire_battle until its slices), so nothing
+	# else stops these before it is freed or used again.
+	if is_instance_valid(board):
+		board.retire_in_flight()
+	if is_instance_valid(world) and world.has_method("stop_ship_debris"):
+		world.stop_ship_debris()
 	if not _vp_saved.is_empty():
 		var vp := get_viewport()
 		if vp != null:
@@ -1236,9 +1242,9 @@ func _begin(a) -> void:
 	if ResourceLoader.exists("res://portraits/portraits.gd") and adm != "":
 		var A = TBL.get("ADMIRALS", {}).get(adm, {})
 		hud.set_crest(load("res://portraits/portraits.gd").crest(adm), str(A.get("n", adm)) if A is Dictionary else adm)
-	# The opening board is already final. On a repeat, let the threat worker use the cover time instead of
-	# starting after the round banner. Fetch the other rules data first so loading does not join that worker.
-	var prefetch_threat := stage_mode and stage_battles > 1 and not bot and not showcase and not title_backdrop
+	# The opening board is already final. Let the threat worker use the cover time instead of starting after the round
+	# banner (issue 4325: the stage's first battle too). Fetch the other rules data first so loading does not join that worker.
+	var prefetch_threat := stage_mode and not bot and not showcase and not title_backdrop
 	var arrivals: Array = []
 	if DisplayServer.get_name() != "headless" and not title_backdrop and api.has_method("arrival_previews"):
 		arrivals = api.arrival_previews()
@@ -1542,6 +1548,44 @@ func _home_quiet(gen: int, early: Array, built: int) -> bool:
 	return true
 
 
+const COVERED_WORK_MS := 15000
+const COVERED_FRAME_MS := 100   # the most one frame counts: a cold shader compile holds a frame for seconds
+var covered_work_ms := COVERED_WORK_MS   # a check shortens it
+
+
+# Issue 4325: the hull debris and the opening threat map run on workers while the hulls and effects are warmed, so the load
+# waits for them only here. Both end before the camera comes back. LOAD29 (7 chunks joined after the drain stopped
+# watching: 83 pipelines and 7 s in one frame) still holds: world_living.gd warms new chunks off screen and joins them one
+# a frame, and the last of them draws in the two pulled-back frames that follow, before the quiet the cover waits for.
+# A threat map still running past the cover would hold a visible frame at the first read of the rules, and its worker owns
+# them, so the battle cannot go on without it either. Work that never ends stops the load; the cover never drops over it.
+func _covered_work(gen: int, threat: bool) -> void:
+	if world != null and world.has_method("ship_debris_pending"):
+		await _covered_wait(gen, "hull_debris", "hull debris", func() -> bool: return world.ship_debris_pending())
+		if _left(gen): return
+	if threat:
+		await _covered_wait(gen, "opening_threat_wait", "opening threat map", func() -> bool: return _threat_tid >= 0)
+
+
+# Each wait has its own limit. A window that cannot draw holds the debris warm-up, not a fault (issue 4274).
+func _covered_wait(gen: int, phase: String, what: String, pending: Callable) -> void:
+	if not pending.call():
+		return
+	load_phase = phase
+	var waited := 0
+	var last := Time.get_ticks_msec()
+	while pending.call():
+		if waited >= covered_work_ms:
+			_load_worker_timeout(what)
+			return
+		await get_tree().process_frame
+		if _left(gen): return
+		var now := Time.get_ticks_msec()
+		if not _window_held():
+			waited += mini(now - last, COVERED_FRAME_MS)
+		last = now
+
+
 func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	stage_warm_skipped = false
 	stage_warm_delta = {}
@@ -1570,15 +1614,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	# issue 1434 (LOAD22): with the whole board in view, the meshes held back since the load began get their first draw a
 	# few new materials a frame (render/stage_in.gd); the effect warm-up below spreads its own
-	# issue 1434 (LOAD29 cold s25: 7 hull-debris chunks installed during prepare_hulls, after the drain stopped watching,
-	# drew 83 pipelines and 7 s in one frame): the chunks are cut on a worker, so wait for them here (at most 15 s) and the
-	# drain below stages them in with the rest
-	if world != null and world.has_method("ship_debris_pending") and world.ship_debris_pending():
-		load_phase = "hull_debris"
-		var td := Time.get_ticks_msec()
-		while world.ship_debris_pending() and Time.get_ticks_msec() - td < 15000:
-			await get_tree().process_frame
-			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	# (hull debris still being cut joins later, warmed by its own stager: _covered_work waits for it before the cover drops)
 	load_phase = "stage_in"
 	await stage.drain(get_tree())
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -1671,6 +1707,8 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		if not prep[0]:
 			_load_worker_timeout("effects prep: " + gfx.prep_step)
 			return
+	await _covered_work(gen, prefetch_threat)
+	if _left(gen): return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
 	# Issue 4217: on Max quality, also warm SSIL ON for at least one draw frame under the load cover

@@ -82,8 +82,97 @@ func _frame_parts() -> String:
 	return parts + (", bake handed back " + back if back != "" else "")
 
 
+# Issue 4325: the burnt hulls a first battle cuts and warms are read while the title or the campaign map is quiet, one at a
+# time. Holding a file is enough: the battle's own request for it then finishes at once. A battle never waits for this.
+const A4_PROPS := "res://assets/ships/a4_props.gd"
+const TITLE_HULK_FACTIONS := ["sunward", "meridian", "hullbreakers"]   # the fleets of battle.gd start_default
+const AHEAD_KEEP := 4        # files held at once, the oldest dropped first
+const AHEAD_GAP_MS := 400    # quiet before each read, so the page's own reads and its music come first
+var ahead_headless := false  # a check drives this with plain files (the dummy renderer cannot load textures on a worker)
+var _ahead_factions: Array = []
+var _ahead_todo: Array[String] = []
+var _ahead_loading := ""
+var _ahead_kept := {}        # path -> the loaded file
+var _ahead_from := 0         # no read before this time
+
+
+# The factions the next battle may draw wrecks of. Their files are looked up once the battle's scripts are in.
+func hulks_ahead(factions: Array) -> void:
+	_ahead_factions = factions
+	_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
+
+
+func load_ahead(paths: Array) -> void:
+	_ahead_todo.clear()
+	for path: String in paths:
+		if _ahead_todo.size() >= AHEAD_KEEP:
+			return
+		if path != _ahead_loading and not _ahead_kept.has(path) and not _ahead_todo.has(path) and ResourceLoader.exists(path):
+			_ahead_todo.append(path)
+
+
+func _ahead_quiet() -> bool:
+	if quitting or bot_mode or _launch_battle_pending or retire_pending() or is_instance_valid(battle) or is_instance_valid(_staging_showcase):
+		return false
+	if DisplayServer.get_name() == "headless" and not ahead_headless:
+		return false
+	for path in [BATTLE_SCENE, FX_SCRIPT, HOST_SCRIPT]:
+		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return false
+	if not _showcase_prefetches.is_empty() or (_fx_common_prefetched and FxAtlasStock.pending_count() > 0):
+		return false
+	if _title_up():
+		return showcase.get("showcase_ready") == true if is_instance_valid(showcase) else not _showcase_wanted()
+	return is_instance_valid(campaign)
+
+
+func _step_ahead() -> void:
+	if _ahead_loading != "":
+		var status := ResourceLoader.load_threaded_get_status(_ahead_loading)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return
+		var res := _collect_prefetch(_ahead_loading, status)
+		if res != null:
+			if _ahead_kept.size() >= AHEAD_KEEP:
+				_ahead_kept.erase(_ahead_kept.keys()[0])
+			_ahead_kept[_ahead_loading] = res
+		_ahead_loading = ""
+		_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
+		return
+	if _ahead_todo.is_empty() and _ahead_factions.is_empty():
+		return
+	if not _ahead_quiet():
+		_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
+		return
+	if Time.get_ticks_msec() < _ahead_from:
+		return
+	if not _ahead_factions.is_empty():
+		if not ResourceLoader.has_cached(A4_PROPS):
+			return   # read with the battle's scripts, never compiled here in a menu frame
+		var props: GDScript = load(A4_PROPS)
+		var paths := []
+		for faction in _ahead_factions:
+			for code: String in props.HULKS.get(faction, []):
+				paths.append(props._res(code))
+		_ahead_factions = []
+		load_ahead(paths)
+		return
+	var path: String = _ahead_todo.pop_front()
+	if ResourceLoader.load_threaded_request(path, "", false) == OK:
+		_ahead_loading = path
+
+
+func _drop_ahead() -> void:
+	_ahead_factions = []
+	_ahead_todo.clear()
+	_ahead_kept.clear()
+	_retire_prefetch_path(_ahead_loading)
+	_ahead_loading = ""
+
+
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
+	_step_ahead()
 	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
 		FxAtlasStock.settle_ready(1000)
 	var now := Time.get_ticks_usec()
@@ -177,6 +266,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
+	_drop_ahead()
 	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
@@ -230,6 +320,7 @@ func _exit_tree() -> void:
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
+	_drop_ahead()
 	_drain_retired_prefetches_blocking(2000)
 	_close_session()
 
@@ -1089,6 +1180,7 @@ func show_title(music_after_draw := false, from_game := false) -> void:
 	_visited_title = true
 	title.world_bc7_available = world_bc7_available()
 	add_child(title)
+	hulks_ahead(TITLE_HULK_FACTIONS)
 	if _host_unavailable:
 		title.toast("The campaign could not load. You can still play a quick battle.")
 		if _host_reading:
@@ -1210,18 +1302,24 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 	return not quitting and gen == _showcase_gen and _title_up() and title.get_instance_id() == t0_id and _showcase_wanted()
 
 
+# Take a request that has ended off the loader. A failed read stays registered until it is collected too (issue 4325);
+# THREAD_LOAD_INVALID_RESOURCE means nothing is registered, so there is nothing to collect.
+func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
+	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		return null
+	return ResourceLoader.load_threaded_get(path)
+
+
 func _retire_prefetch_path(path: String) -> void:
 	if path.is_empty():
 		return
 	var st := ResourceLoader.load_threaded_get_status(path)
-	if st == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(path)
-		_retired_prefetches.erase(path)
-	elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		if not (path in _retired_prefetches):
 			_retired_prefetches.append(path)
-	else:
-		_retired_prefetches.erase(path)
+		return
+	_collect_prefetch(path, st)
+	_retired_prefetches.erase(path)
 
 
 func _reap_retired_prefetches() -> void:
@@ -1232,8 +1330,8 @@ func _reap_retired_prefetches() -> void:
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			still_loading.append(p)
-		elif st == ResourceLoader.THREAD_LOAD_LOADED:
-			ResourceLoader.load_threaded_get(p)
+		else:
+			_collect_prefetch(p, st)
 	_retired_prefetches = still_loading
 
 
