@@ -37,6 +37,7 @@ const DAWN_COL := Color(1.0, 0.76, 0.46)
 var quality := "max"
 var cinema := false
 var notes: PackedStringArray = []
+var comet_tails: Array[Dictionary] = []   # each comet's {"head", "length", "scale", "away"} (issue 4273: read by checks)
 var comet_spots: Array = []   # each comet's nucleus moved a third of the way down its tail (the bench aims its wide comet frame here)
 var setting := {}
 var nebula_wake := false   # issue 1079 prototype, off by default (world_living.gd, nebula_wake.gd)
@@ -1974,93 +1975,125 @@ func fields(mk: String, kind: String) -> void:
 
 # ---------------------------------------------------------------- comets (the "crystal" kind's look since Nov 22)
 
-# Issue 1361 (Ryan, Nov 22: scrap the crystals, "like an ice comet"; then "be careful with the glowing core"): two or
-# three big icy nuclei off the board's far edge and sides, each trailing a soft gas tail straight away from the sun. The
-# tail is the gas wisps' style (the same noise texture, additive, unshaded, faint), stretched along the anti-sun line and
-# fading out along its length; the nucleus is an ordinary rock of the kind (world_rocks.gd's comet ice). There is no
-# separate glowing coma: the tail is only a little brighter at its root.
+# Issue 1361 (Ryan, Nov 22: scrap the crystals, "like an ice comet"; then "be careful with the glowing core"): a big icy
+# nucleus off the board's far edge with a faint tail away from the sun and no glowing coma. Issue 4273 (Playtest 7 #004):
+# one comet, now and then two, well clear of the board; the nucleus is one of the authored comet nuclei (WR.BODIES) and its
+# tail is new. The old one was one long flat card of noise streaks, which read as parallel scratches across the sky. A comet
+# has two short tails now, each a soft ribbon that turns to face the camera: a dust fan that widens and bends off the
+# anti-sun line, and a thin, straight, blue ion wisp. Both fall off as a bell across and are gone within a few nucleus
+# widths. The noise only mottles the dust; it is never stretched along the tail.
 const TAIL_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, world_vertex_coords;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
-uniform vec3 tail_col = vec3(0.55, 0.7, 0.9);
-uniform float gain = 0.22;
+uniform vec3 dust_col = vec3(0.80, 0.77, 0.70);
+uniform vec3 ion_col = vec3(0.42, 0.64, 1.0);
+uniform float dust_gain = 0.13;
+uniform float ion_gain = 0.12;
+uniform float bend = 0.24;    // how far the dust leaves the anti-sun line by its end, as a share of its length
 varying vec2 vQ;
 varying float vSeed;
 varying float vFade;
+varying float vWide;
+varying flat float vIon;
 void vertex() {
-	// INSTANCE_CUSTOM: x tail length, y width at the root, z width at the end, w seed. The instance's Y axis is the tail.
+	// INSTANCE_CUSTOM: x length, y width at the root, z width at the end, w seed (below zero: the ion wisp). The instance's
+	// Y axis is the anti-sun line and its X axis is the way the dust bends.
+	vIon = step(INSTANCE_CUSTOM.w, 0.0);
 	vec3 head = MODEL_MATRIX[3].xyz;
-	vec3 axis = normalize(MODEL_MATRIX[1].xyz);
-	// world_vertex_coords: VERTEX arrives already in world space, so the quad's own corners come from its UV
+	vec3 axis = MODEL_MATRIX[1].xyz / max(length(MODEL_MATRIX[1].xyz), 1e-4);
+	vec3 curl = MODEL_MATRIX[0].xyz * bend * (1.0 - vIon);
+	// world_vertex_coords: VERTEX arrives already in world space, so the card's own corners come from its UV
 	float t = 1.0 - UV.y;
-	vec3 along = head + axis * t * INSTANCE_CUSTOM.x;
+	vec3 along = head + (axis * t + curl * t * t) * INSTANCE_CUSTOM.x;
 	vec3 eye = INV_VIEW_MATRIX[3].xyz;
-	// Artoo on PR 1782: seen straight down the tail the cross product is zero; fall back to a fixed side (the card is
-	// faded out there anyway, below) so the corners never get an undefined direction
-	vec3 c = cross(axis, along - eye);
+	// One side for the whole ribbon. Turned to the camera step by step, the bent dust twisted into a pinched, streaky fan
+	// where it ran close to the line of sight. Straight down the tail the cross product is zero: a fixed side then, and the
+	// card is faded out there (below).
+	vec3 c = cross(axis, head - eye);
 	vec3 side = dot(c, c) > 1e-8 ? normalize(c) : normalize(cross(axis, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 	vec3 to_head = head - eye;
 	vFade = 1.0 - smoothstep(0.82, 0.97, abs(dot(axis, to_head)) / max(length(to_head), 1e-3));
-	VERTEX = along + side * (UV.x - 0.5) * mix(INSTANCE_CUSTOM.y, INSTANCE_CUSTOM.z, sqrt(t));
+	float wide = mix(INSTANCE_CUSTOM.y, INSTANCE_CUSTOM.z, t);
+	VERTEX = along + side * (UV.x - 0.5) * wide;
 	vQ = vec2(UV.x * 2.0 - 1.0, t);
-	vSeed = INSTANCE_CUSTOM.w;
+	vWide = wide / max(INSTANCE_CUSTOM.x, 1e-3);
+	vSeed = abs(INSTANCE_CUSTOM.w);
 }
 void fragment() {
-	float u = abs(vQ.x);
 	float t = vQ.y;
-	// streamers along the tail: noise stretched along its length, drifting slowly outward
-	vec2 uv = vec2(vQ.x * 0.9 + vSeed * 5.0, t * 0.18 - TIME * 0.002 + vSeed * 3.0);
-	float n = texture(noise, uv).r;
-	float m = texture(noise, uv * vec2(2.7, 1.3) + n * 0.2 + 0.4).r;
-	float streak = 0.55 + 0.75 * smoothstep(0.35, 0.8, n * 0.6 + m * 0.4);
-	float across = 1.0 - smoothstep(0.15, 1.0, u);
-	float along = smoothstep(0.0, 0.04, t) * exp(-t * 2.6) * (1.0 + 0.6 * exp(-t * 18.0));
-	ALBEDO = tail_col * across * along * streak * gain * vFade;
+	// the root is a parabola round the nucleus, not the card's straight edge, and the falloff starts at the rock's lee side
+	float u = abs(vQ.x) / max(sqrt(clamp(t / 0.16, 0.0, 1.0)), 1e-3);
+	float bell = pow(max(1.0 - u, 0.0), 2.2);
+	float along = smoothstep(0.0, 0.08, t) * exp(-max(t - 0.1, 0.0) * 5.5) * (1.0 - smoothstep(0.7, 1.0, t));
+	// the same distance across and along is the same step in the noise, so a clump of dust is round and never a streak
+	float n = texture(noise, vec2(vQ.x * vWide * 0.5, t) * 0.34 + vec2(vSeed * 5.0, vSeed * 3.0 - TIME * 0.0015)).r;
+	float clump = mix(0.72 + 0.56 * n, 1.0, vIon);
+	ALBEDO = mix(dust_col * dust_gain, ion_col * ion_gain, vIon) * bell * along * clump * vFade;
 }
 """
+const COMET_MAX := 2
+const COMET_SECOND := 0.25        # how often a sky has the second one
+const COMET_MARGIN := 130.0       # no part of a comet or its tail comes nearer the board's edge than this
+const COMET_APART := 260.0
+const COMET_TAIL_K := Vector2(5.0, 8.0)   # tail length, in nucleus radii
+const COMET_TAIL_MAX := 120.0
 
 
 func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	if quality == "low":
 		return
-	var mat := _mat("crystal")
+	if not _mats.has("comet"):   # the nucleus has its own pits, as on the board; the belt's crystal look hid them
+		_mats["comet"] = WR.body_material("comet", "crystal", _look)
+		_sky_into(_mats["comet"])
+	var mat: ShaderMaterial = _mats["comet"]
 	var sun := LOOK.sky_sun_direction()
 	var away := Vector3(-sun.x, -sun.y * 0.35, -sun.z).normalized()
-	var want := r.randi_range(2, 3)
-	var mm := _quad_mm(want)
-	var i := 0
+	var want := COMET_MAX if r.randf() < COMET_SECOND else 1
+	var mm := _quad_mm(want * 2)   # a dust fan and an ion wisp each
+	(mm.mesh as QuadMesh).subdivide_depth = 12   # the fan bends
+	var names: Array = WR.BODIES["comet"]
+	var first := r.randi() % names.size()
+	var heads: Array[Vector3] = []
 	var tries := 0
-	while i < want and tries < 200:
+	while heads.size() < want and tries < 300:
 		tries += 1
 		# beyond the far edge, inside the battle camera's view, a little above the board's plane, against the sky
-		var p := _center + Vector3(r.randf_range(-1.2, 1.4) * ext.x, r.randf_range(5.0, 70.0), -ext.z - r.randf_range(70.0, 320.0))
-		if _seen_on_board(p, 60.0) or _on_planet(p, 0.06):
+		var p := _center + Vector3(r.randf_range(-1.2, 1.4) * ext.x, r.randf_range(8.0, 70.0), -ext.z - r.randf_range(COMET_MARGIN + 15.0, 340.0))
+		if _seen_on_board(p, COMET_MARGIN) or _on_planet(p, 0.06):
 			continue
-		var nm := _pick("crystal", r)
-		var s := _backdrop_scale(nm, r.randf_range(5.0, 14.0), p, 30.0)
-		var length := s * r.randf_range(26.0, 40.0)
+		var nm := str(names[(first + heads.size()) % names.size()])
+		var s := _backdrop_scale(nm, r.randf_range(9.0, 15.0), p, 30.0)
+		var length := minf(s * r.randf_range(COMET_TAIL_K.x, COMET_TAIL_K.y), COMET_TAIL_MAX)
 		var clear := true
 		for f in [0.25, 0.5, 0.75, 1.0]:
 			var q := p + away * length * float(f)
-			if _seen_on_board(q, 40.0) or _through_board(q, 20.0):
+			if _seen_on_board(q, COMET_MARGIN) or _through_board(q, 20.0):
 				clear = false
 		# keep them apart, so they never read as a formation flying in line
-		for j in i:
-			if mm.get_instance_transform(j).origin.distance_to(p) < 140.0:
+		for at in heads:
+			if at.distance_to(p) < COMET_APART:
 				clear = false
 		if not clear:
 			continue
 		_batch.add(nm, mat, true, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.002, 0.006), r.randf())
-		var b := Basis(away.cross(Vector3.FORWARD).normalized(), away, away.cross(away.cross(Vector3.FORWARD)).normalized())
-		mm.set_instance_transform(i, Transform3D(b, p))
-		mm.set_instance_custom_data(i, Color(length, s * 2.2, s * 9.0, r.randf()))
+		# the dust bends across the view, either way, never at the camera
+		var curl := away.cross(Vector3.UP).normalized() * (1.0 if r.randf() < 0.5 else -1.0)
+		var pose := Transform3D(Basis(curl, away, curl.cross(away)), p)
+		var i := heads.size() * 2
+		var seed_v := r.randf_range(0.05, 1.0)
+		mm.set_instance_transform(i, pose)
+		mm.set_instance_custom_data(i, Color(length * 0.88, s * 2.6, s * 5.4, seed_v))
+		mm.set_instance_transform(i + 1, pose)
+		mm.set_instance_custom_data(i + 1, Color(length, s * 0.7, s * 1.0, -seed_v))
 		comet_spots.append(p + away * length / 3.0)
-		i += 1
-	mm.visible_instance_count = i
-	if i == 0:
+		comet_tails.append({"head": p, "length": length, "scale": s, "away": away})
+		heads.append(p)
+	mm.visible_instance_count = heads.size() * 2
+	if heads.is_empty():
 		return
 	var mi := MultiMeshInstance3D.new()
+	mi.name = "CometTails"
 	mi.multimesh = mm
 	var m := ShaderMaterial.new()
 	m.shader = SKEEP.of(TAIL_SHADER)   # issue 1780: kept for the session
@@ -2070,7 +2103,7 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 2000.0
 	add_child(mi)
-	notes.append("comets: %d with tails" % i)
+	notes.append("comets: %d with tails" % heads.size())
 
 
 # ---------------------------------------------------------------- gas wisps (depth and parallax)
