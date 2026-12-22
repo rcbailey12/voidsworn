@@ -2583,7 +2583,7 @@ void fragment() {
 		contact += core * fade * s_cap * (1.0 - smoothstep(0.07, 0.18, age));
 		I += rg * mask * (0.65 + 0.35 * s_cap) * ripple_fade * s_cap + glow_all * min(S, 1.3);
 		if (hitw[i].w > 0.5) {
-			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
+			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 16.0), 2.0);   // 2.5 a second, under WCAG 2.3.1's three (issue 4283)
 			float side = smoothstep(0.45, 0.8, dot(snorm(vL), snorm(h.xyz / rad)));
 			strain = max(strain, side * mask * fade * mix(beat, 0.55, fx_calm));
 		}

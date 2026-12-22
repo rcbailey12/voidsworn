@@ -51,10 +51,13 @@ var _cut_return_elapsed := CUT_RETURN_S
 
 var _close_dof := false
 var _dof_room := 0.0
+var _dof_ease := DOF_RELEASE_S   # seconds into a close-up's eased release; DOF_RELEASE_S when none is running
+var _dof_ease_from := 0.0        # the blur it started from
 var cinema_zoom_dof := false
 var front_fill_distance := false
 const DOF_AMOUNT := 0.075
 const DOF_ENTER_S := 0.55
+const DOF_RELEASE_S := 0.4
 const DOF_CLOSE_LIMIT := 105.0
 const ZOOM_DOF_AMOUNT := 0.045
 const ZOOM_DOF_NEAR_R := 34.0
@@ -70,9 +73,13 @@ static func far_dof(focus_depth: float, subject_margin: float) -> CameraAttribut
 	var lens := CameraAttributesPractical.new()
 	lens.dof_blur_near_enabled = false
 	lens.dof_blur_far_distance = focus_depth + subject_margin
-	lens.dof_blur_far_transition = maxf(40.0, 2.0 * subject_margin)
+	lens.dof_blur_far_transition = far_transition(subject_margin)
 	lens.dof_blur_amount = 0.0
 	return lens
+
+
+static func far_transition(subject_margin: float) -> float:
+	return maxf(40.0, 2.0 * subject_margin)
 
 
 static func zoom_dof_amount(radius: float) -> float:
@@ -83,18 +90,37 @@ func eased_radius() -> float:
 	return _cr
 
 
-func set_close_dof(active: bool, subject_length := 0.0) -> void:
+# Off is instant, for a battle that is leaving. Issue 4283: ease_out lets the blur go over DOF_RELEASE_S instead, while the
+# kill cut-in's camera flies back to the board.
+func set_close_dof(active: bool, subject_length := 0.0, ease_out := false) -> void:
+	var was_close := _close_dof
 	_close_dof = active
+	var lens := attributes as CameraAttributesPractical
 	if active:
+		_dof_ease = DOF_RELEASE_S
 		_dof_room = maxf(10.0, subject_length * 1.2)
-		if attributes == null:
+		if lens == null:
 			attributes = far_dof(_cr, _dof_room)
-	elif attributes is CameraAttributesPractical:
-		attributes.dof_blur_far_enabled = false
-		attributes.dof_blur_amount = 0.0
+		else:
+			lens.dof_blur_far_transition = far_transition(_dof_room)   # issue 4283: this ship's falloff, not the first kill's
+		return
+	if lens == null:
+		return
+	if ease_out and not was_close:
+		return   # a second release: the first one's ease, or the zoom blur, already owns the lens
+	if ease_out and lens.dof_blur_far_enabled:
+		_dof_ease = 0.0
+		_dof_ease_from = lens.dof_blur_amount
+		return
+	_dof_ease = DOF_RELEASE_S
+	lens.dof_blur_far_enabled = false
+	lens.dof_blur_amount = 0.0
 
 
 func _step_close_dof(dt: float) -> void:
+	if not _close_dof and _dof_ease < DOF_RELEASE_S and attributes is CameraAttributesPractical:
+		_step_dof_release(dt)
+		return
 	if not _close_dof:
 		if not cinema_zoom_dof:
 			return
@@ -105,7 +131,7 @@ func _step_close_dof(dt: float) -> void:
 			var zoom_lens := attributes as CameraAttributesPractical
 			zoom_lens.dof_blur_near_enabled = false
 			zoom_lens.dof_blur_far_distance = _cr + ZOOM_DOF_ROOM
-			zoom_lens.dof_blur_far_transition = maxf(40.0, 2.0 * ZOOM_DOF_ROOM)
+			zoom_lens.dof_blur_far_transition = far_transition(ZOOM_DOF_ROOM)
 			zoom_lens.dof_blur_amount = amt
 			zoom_lens.dof_blur_far_enabled = true
 		elif attributes is CameraAttributesPractical:
@@ -121,6 +147,19 @@ func _step_close_dof(dt: float) -> void:
 	var near_shot := 1.0 - smoothstep(r * 1.15, r * 1.65, _cr)
 	lens.dof_blur_far_distance = _cr + _dof_room
 	lens.dof_blur_amount = move_toward(lens.dof_blur_amount, DOF_AMOUNT * near_shot, DOF_AMOUNT * dt / DOF_ENTER_S)
+	lens.dof_blur_far_enabled = lens.dof_blur_amount > 0.0001
+
+
+# The kill cut-in's blur going out while the camera pulls back. It lands on the zoom blur's own amount, room and falloff
+# (none past ZOOM_DOF_FAR_R), so the handover shows no step.
+func _step_dof_release(dt: float) -> void:
+	var lens := attributes as CameraAttributesPractical
+	_dof_ease = minf(_dof_ease + dt, DOF_RELEASE_S)
+	var k := smoothstep(0.0, DOF_RELEASE_S, _dof_ease)
+	var room := lerpf(_dof_room, ZOOM_DOF_ROOM, k) if cinema_zoom_dof else _dof_room
+	lens.dof_blur_far_distance = _cr + room
+	lens.dof_blur_far_transition = far_transition(room)
+	lens.dof_blur_amount = lerpf(_dof_ease_from, zoom_dof_amount(_cr) if cinema_zoom_dof else 0.0, k)
 	lens.dof_blur_far_enabled = lens.dof_blur_amount > 0.0001
 
 
@@ -300,6 +339,18 @@ func _manual_camera() -> void:
 	_manual_until = _clock + 2.5
 	if manual_input.has_connections():
 		manual_input.emit()
+
+
+# A held drag ends without its release: the window lost focus, or a modal took the mouse (issue 4283). Otherwise the drag
+# would hold off the camera follow until the pointer next moved over the board.
+func cancel_drag() -> void:
+	_drag = 0
+	_drag_moved = 0.0
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_drag()
 
 
 func manual_camera_active() -> bool:
@@ -567,6 +618,11 @@ func handle_input(e: InputEvent) -> bool:
 				return was > 6.0
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
+		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
+		# longer carries the held button. Let the drag go instead of following a free pointer. The battle sees that motion
+		# first and drops its pending clicks with the drag (battle.gd _press_lost).
+		if _drag != 0 and not mm.button_mask & (MOUSE_BUTTON_MASK_RIGHT if _drag == 2 else MOUSE_BUTTON_MASK_LEFT):
+			cancel_drag()
 		if _drag == 2:
 			orbit(mm.relative.x, mm.relative.y)
 			_drag_moved += mm.relative.length()
