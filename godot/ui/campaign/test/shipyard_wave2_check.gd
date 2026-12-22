@@ -97,9 +97,9 @@ func _check_rest() -> void:
 		"the CP cells read the fleet's points against the limit")
 	var purse: Control = yard.find_child("PursePlate", true, false)
 	for fact in [cp_words, C.numstr(C.RUN["credits"])]:   # issue 4269: one fact, one place
-		var said: Array = _labels(yard).filter(func(l): return l.is_visible_in_tree() and l.text == fact)
+		var said: Array = _labels(yard).filter(func(l): return l.is_visible_in_tree() and l.text == fact and l != ro["now"])
 		check(said.size() == 1 and purse.is_ancestor_of(said[0]), "at rest %s reads once, in the page head (%d)" % [fact, said.size()])
-	check(not ro["now"].visible, "the CP cells carry no second copy of the number")
+	check(ro["now"].visible and ro["now"].text == cp_words, "the CP bar stands beside its own figure (issue 4299: %s)" % ro["now"].text)
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
 	check(not yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
 		and not yard._strip_warn.visible, "at rest the bench keeps the room for what an order leaves, with no figure and no warning")
@@ -252,7 +252,7 @@ func _check_compare_toggle() -> void:
 	key.pressed = true
 	yard._unhandled_key_input(key)
 	check(not yard._compare and yard.compare_baseline("buyHull") == "", "C turns the compare off")
-	check(yard._compare_words.text == "Off: offers alone", "the key hint's words say the offer stands alone")
+	check(yard._compare_words.text == "Offers stand alone" and yard._compare_pill.get_node("Hint/Words").text == "Compare: Off", "the toggle and its words say the offer stands alone")
 	check(yard._tracks.keys().all(func(k): return yard._tracks[k]["col"].get_meta("track_state") == "alone"), "with compare off each track shows the offer alone")
 	var geo: Dictionary = yard.diagram.get_delta_geometry()
 	check(not geo.get("compare", true) and geo["gained_cells"].is_empty() and geo["lost_cells"].is_empty(), "with compare off the bench drops the ghost")
@@ -394,7 +394,7 @@ func _check_warnings() -> void:
 	buy = _button("buyHull", "warden")
 	_hover(buy)
 	var price := float(PreviewOp.plan(C, "buyHull", "warden", -1)["price"])
-	check(yard._strip_warn.visible and yard._strip_warn.text == "Short %s credits" % C.numstr(price) and not yard._funds_row.visible,
+	check(yard._strip_warn.visible and yard._strip_warn.text == "Short %s cr" % C.numstr(price) and not yard._funds_row.visible,
 		"one crisp line, in the funds' room, when the hull cannot be afforded")
 	check(yard._funds["now"].text == C.numstr(-price), "the funds line shows the shortfall")
 	var reason: Label = buy.get_parent().get_child(buy.get_index() - 1) if buy.get_index() > 0 else null

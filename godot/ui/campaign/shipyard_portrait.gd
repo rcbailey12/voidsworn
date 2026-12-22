@@ -269,7 +269,9 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	world.add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	camera.size = view.L * 0.44
+	# The whole ship at any shape of picture: a wide strip keeps the close framing, a squarer one pulls back until the
+	# bow and the engines are both in (issue 4299: the offers cut them off).
+	camera.size = maxf(view.L * 0.44, view.L * 1.08 * float(pixels.y) / float(pixels.x))
 	var center := view.visual_position()
 	camera.look_at_from_position(center + Vector3(view.L * 0.42, view.L * 0.62, view.L * 0.88), center)
 	camera.current = true
@@ -278,8 +280,8 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	return art
 
 
-## True top-down orthographic render of the installed ship with bow pointing LEFT (-X on screen),
-## Starboard UP, and Port DOWN, matching Shipyard R6's tactical diagram.
+## True top-down orthographic render of the installed ship with its bow to the RIGHT, port UP and starboard DOWN, as the
+## arc bench draws its cones (shipyard_diagram.gd BOW_SCREEN_RAD, issue 4299).
 static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, target: Object = null) -> Dictionary:
 	var info := _resolve_installed(C, ship)
 	if not info["installed"] or DisplayServer.get_name() == "headless":
@@ -328,8 +330,8 @@ static func make_topdown(parent: Node, C, ship: Dictionary, pixels: Vector2i, ta
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.size = view.L * 1.03
 	var center := view.visual_position()
-	# Looking down -Y with up = +Z maps world +X (bow) to screen LEFT, +Z (starboard) to UP.
-	camera.look_at_from_position(center + Vector3(0.0, maxf(10.0, view.L * 2.2), 0.0), center, Vector3.BACK)
+	# Looking down -Y with up = -Z maps world +X (bow) to screen RIGHT, +Z (starboard) to DOWN.
+	camera.look_at_from_position(center + Vector3(0.0, maxf(10.0, view.L * 2.2), 0.0), center, Vector3.FORWARD)
 	camera.current = true
 	var art := {"code": info["code"], "installed": true, "texture": vp.get_texture(), "viewport": vp, "cached": false}
 	_schedule_snapshot(ckey, vp, art, target)

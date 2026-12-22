@@ -15,7 +15,7 @@
 #       the pick;
 #   B1  arc words carry the degree sign and a true minus; spaced "a / b" readouts;
 #   B2  the engine section reads ENG HIT and the called shot names PROW, MID and ENG;
-#   B3  shipyard sentence case, steady tabs, repair words with the price unit, the TURNS hover under the stat row,
+#   B3  shipyard Title Case (issue 4299), steady tabs, repair words with the price unit, the TURNS hover under the stat row,
 #       the owned DamagePill fading out while a broker offer is compared;
 #   B4  the battle menu's 50% scrim hides the ship plates and its dividers never take focus; H is the ship ability;
 #       Brace is a shield glyph;
@@ -550,8 +550,8 @@ func _shipyard_and_manifest() -> void:
 	var yard: Yard = ui.page_box.find_children("*", "MarginContainer", true, false).filter(func(n): return n is Yard)[0]
 	var tab_x_full: float = (yard._tab_buttons["drydock"] as Button).global_position.x
 	var texts: Array = yard.find_children("*", "Button", true, false).map(func(x): return (x as Button).text)
-	check(texts.has("Fit refit") and texts.has("Full specs") and texts.any(func(t): return str(t).begins_with("Refit hold")),
-		"B3: ship orders and header buttons use sentence case")
+	check(texts.has("Fit Refit") and texts.has("Full Specs") and texts.any(func(t): return str(t).begins_with("Refit Hold")),
+		"A2 (issue 4299): ship orders and header buttons use Title Case")
 	flag["hp"] = floor(float(C.derive(flag)["maxHp"]) * 0.25)
 	C.shipyardScreen(stop)
 	ui.render()
@@ -560,7 +560,7 @@ func _shipyard_and_manifest() -> void:
 	var tab_x_dmg: float = (yard._tab_buttons["drydock"] as Button).global_position.x
 	check(absf(tab_x_full - tab_x_dmg) < 1.0, "A2: the shipyard tabs keep their x when the ship is damaged (%.1f vs %.1f)" % [tab_x_full, tab_x_dmg])
 	var repairs: Array = yard.find_children("*", "Button", true, false).filter(func(x): return x.get_meta("press_act", "") == "repair")
-	check(not repairs.is_empty() and not (repairs[0] as Button).disabled and (repairs[0] as Button).text.contains(" hull · ")
+	check(not repairs.is_empty() and not (repairs[0] as Button).disabled and (repairs[0] as Button).text.contains(" Hull · ")
 		and (repairs[0] as Button).text.ends_with(" cr"), "B3: the damaged ship's repair is open and names the hull and the price unit (%s)" % ((repairs[0] as Button).text if not repairs.is_empty() else "none"))
 	check(yard.repair_all.text.begins_with("Repair entire fleet for "), "B3: the fleet repair keeps its truth_pass label (%s)" % yard.repair_all.text)
 	# B3: the owned DamagePill fades out (alpha only) while a broker offer is compared
@@ -573,7 +573,7 @@ func _shipyard_and_manifest() -> void:
 		await frames(2)
 		check(pill.modulate.a < 0.05 and pill.mouse_filter == Control.MOUSE_FILTER_IGNORE, "B3: the DamagePill fades out while a broker offer is previewed")
 		check(not is_instance_valid(yard._inspector_panel) or absf(yard._inspector_panel.size.y - insp_h) < 1.0, "B3: the fade keeps the inspector's height")
-		check(yard._compare_words.text.begins_with("Comparing ") or yard._compare_words.text.begins_with("Off: "),
+		check(yard._compare_words.text.begins_with("Comparing ") or yard._compare_words.text.begins_with("Offers stand alone"),
 			"B3: the broker strip says what reads against what (%s)" % yard._compare_words.text)
 		(buys[0] as Button).mouse_exited.emit()
 		await frames(2)
@@ -790,11 +790,11 @@ func _debrief_and_wreck() -> void:
 		wl.choose("tow")
 		await frames(2)
 		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
-		check(wl.confirm.text == "TOW IT HOME" and wl.confirm.get_meta("t3_style", &"") == &"command"
+		check(wl.confirm.get_meta("go_text", "") == "Tow It Home" and wl.confirm.get_meta("t3_style", &"") == &"command"
 			and wl.confirm.get_theme_color("font_color").is_equal_approx(Color("#100c08"))
 			and wl.confirm.get_theme_stylebox("normal") == (wl.confirm.get_meta("t3_boxes", {}) as Dictionary).get("normal"),
-			"B1/B6: the confirm is the ember primary naming the tow, TOW IT HOME (issue 4077) (%s)" % wl.confirm.text)
-		var enter: Control = wl.confirm.find_child("EnterKeycap", true, false)
+			"B1/B6: the confirm is the ember primary naming the tow, Tow It Home (%s)" % wl.confirm.get_meta("go_text", ""))
+		var enter: Control = wl.confirm.find_child("T3Keycap", true, false)
 		check(enter != null and wl.confirm.get_global_rect().encloses(enter.get_global_rect()),
 			"B1/B6: the Enter keycap sits strictly inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])
 		if wl.choose("mod"):

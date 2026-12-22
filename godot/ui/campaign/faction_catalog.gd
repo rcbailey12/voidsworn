@@ -1,12 +1,14 @@
 extends RefCounted
 ## The broker's read-only FACTION CATALOG (issue 4269, Ryan's pick 2A): every released hull this faction's yards can sell
-## that is not on this shelf, and why. It reads the tables, the unlocks and the shelf it is handed. It never rolls stock,
-## so the yard's random stream stays as it was (campaign.gd shipyardStock, which decides the shelf, is not called here).
+## that is not on this shelf, and why, folded under one quiet line so the offers you can buy lead (issue 4299). It reads
+## the tables, the unlocks and the shelf it is handed. It never rolls stock, so the yard's random stream stays as it was
+## (campaign.gd shipyardStock, which decides the shelf, is not called here).
 ## An unreleased hull never appears, in a row or in the count.
 
 const HullAvailability := preload("res://rules/hull_availability.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 
 # The six standard hulls a yard draws from, each with the unlock it needs, cheapest first (campaign.gd shipyardStock).
@@ -63,8 +65,9 @@ static func _entry(id: String, stocked: Array, gate: Dictionary) -> Dictionary:
 	return {"id": id, "state": state, "unlock": gate.get("unlock", ""), "cost": gate.get("cost", 0.0), "story": gate.get("story", false)}
 
 
-## The section under the offers: a row for each hull not on this shelf, or one closing line when they all are.
-static func build(C, stocked: Array, k: float) -> VBoxContainer:
+## Under the offers: "Faction Catalog (4)", folded, with a plain row for each hull not on this shelf, or one closing line
+## when they all are. memory: the yard's page state, so a redraw after a purchase keeps the list as the player left it.
+static func build(C, stocked: Array, k: float, memory := {}) -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.name = "FactionCatalog"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -77,9 +80,17 @@ static func build(C, stocked: Array, k: float) -> VBoxContainer:
 		line.name = "CatalogFull"
 		box.add_child(line)
 		return box
-	box.add_child(Kit.section("Faction catalog", k))
+	var rows := Dialog.fold(box, "Faction Catalog (%d)" % absent.size(), "Shipyard list", k)
+	rows.name = "CatalogRows"
+	rows.add_theme_constant_override("separation", T3.px(8, k))
+	var toggle := box.get_child(0) as Button
+	toggle.name = "CatalogToggle"
+	toggle.tooltip_text = "Every released hull of this faction that is not on this shelf."
 	for e: Dictionary in absent:
-		box.add_child(_row(C, e, k))
+		rows.add_child(_row(C, e, k))
+	rows.visible = bool(memory.get("catalog_open", false))
+	toggle.set_pressed_no_signal(rows.visible)
+	toggle.pressed.connect(func(): memory["catalog_open"] = rows.visible)
 	return box
 
 
@@ -101,7 +112,7 @@ static func _short_name(C) -> String:
 	return SYTheme.faction_display_name(C, C.RUN["fac"]).trim_prefix("The ")
 
 
-# A quiet dashed slot: nothing here is an order, so it takes no button art, no focus and no hover light.
+# A plain row: nothing here is an order, so it takes no frame, no button art, no focus and no hover light.
 static func _row(C, e: Dictionary, k: float) -> Control:
 	var hull: Dictionary = C.HULLS[e["id"]]
 	var said := words(C, e)
@@ -110,11 +121,7 @@ static func _row(C, e: Dictionary, k: float) -> Control:
 	slot.set_meta("catalog", e)
 	slot.mouse_filter = Control.MOUSE_FILTER_PASS
 	slot.tooltip_text = str(C.HULL_VARIANTS[e["id"]]["d"]) if C.HULL_VARIANTS.has(e["id"]) else ""
-	for side in ["left", "right"]:
-		slot.add_theme_constant_override("margin_" + side, T3.px(10, k))
-	for side in ["top", "bottom"]:
-		slot.add_theme_constant_override("margin_" + side, T3.px(5, k))
-	slot.draw.connect(func(): _draw_slot(slot, k))
+	slot.add_theme_constant_override("margin_right", T3.px(4, k))
 	var column := VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 0)
@@ -127,22 +134,11 @@ static func _row(C, e: Dictionary, k: float) -> Control:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	top.add_child(name_label)
-	var state := Kit.label(said[0], 17, k, SYTheme.TEXT2 if e["state"] == LOCKED else SYTheme.TEXT3, null, false)
+	var state := Kit.label(said[0], 17, k, SYTheme.TEXT2 if e["state"] == LOCKED else T3.colour(&"text_dim"), null, false)
 	state.name = "CatalogState"
 	state.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	top.add_child(state)
-	var about := Kit.label("%s%s · %s CP · %s" % [C.clsName(hull["cls"]), " variant" if C.HULL_VARIANTS.has(e["id"]) else "", C.numstr(hull["cp"]), said[1]], 17, k, SYTheme.TEXT3, null, true, 90)
+	var about := Kit.label("%s%s · %s CP · %s" % [C.clsName(hull["cls"]), " variant" if C.HULL_VARIANTS.has(e["id"]) else "", C.numstr(hull["cp"]), said[1]], 17, k, T3.colour(&"text_dim"), null, true, 90)
 	about.name = "CatalogWhy"
 	column.add_child(about)
 	return slot
-
-
-static func _draw_slot(slot: Control, k: float) -> void:
-	var r := Rect2(Vector2.ZERO, slot.size).grow(-0.5)
-	var ink := Color(T3.colour(&"edge_lit"), 0.35)
-	var dash := 4.0 * k
-	var hair := maxf(1.0, roundf(T3.HAIRLINE * k))
-	slot.draw_dashed_line(r.position, Vector2(r.end.x, r.position.y), ink, hair, dash)
-	slot.draw_dashed_line(Vector2(r.end.x, r.position.y), r.end, ink, hair, dash)
-	slot.draw_dashed_line(r.end, Vector2(r.position.x, r.end.y), ink, hair, dash)
-	slot.draw_dashed_line(Vector2(r.position.x, r.end.y), r.position, ink, hair, dash)

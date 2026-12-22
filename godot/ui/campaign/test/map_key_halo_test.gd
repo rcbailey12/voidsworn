@@ -1,16 +1,15 @@
 extends SceneTree
-# Issue 678: the campaign map's plain words (Map key, Save and quit) sit straight on the chart, so they must read 4.5 to 1
-# or better whatever star, glow or planet is behind them (RULEBOOK 9.4). The PC capture measured Map key at 2.68 to 1 at 1440.
-# The words carry the map's dark halo (glass_shell.gd HALO) as a font outline. This check builds the real campaign map page
-# at 1080 and 1440 and tests the property:
-#   1. the Map key and Save and quit buttons on the page have an opaque HALO outline wide enough to cover the glyph;
-#   2. their words, drawn over that halo, are 4.5 to 1 or better (the halo is the worst backdrop under a letter);
-#   3. the same words in the briefing column and the slide-overs are left as they were (no halo, nothing else changed).
+# Issue 678: Map Key and Save and Quit must read 4.5 to 1 or better whatever star, glow or planet is behind them (RULEBOOK
+# 9.4). The PC capture measured Map Key at 2.68 to 1 at 1440 when the words sat straight on the chart, so they were given a
+# dark halo. Issue 4299 frames both as the kit's quiet buttons instead. This check builds the real campaign map page at
+# 1080 and 1440 and tests the property:
+#   1. both links are framed buttons whose own face, not the chart, is behind the words;
+#   2. their words are 4.5 to 1 or better on the brightest part of that face, in every state;
+#   3. neither is the ember go button: Jump is the one ember action on the map.
 # Run: godot --headless --path godot --script res://ui/campaign/test/map_key_halo_test.gd
 
 const CampaignScript = preload("res://campaign/campaign.gd")
 const UIScript = preload("res://ui/campaign/campaign_ui.gd")
-const GS = preload("res://ui/theme/glass_shell.gd")
 const JSM = preload("res://rules/battle_api.gd").JSM
 
 var fails := 0
@@ -37,6 +36,29 @@ static func contrast(a: Color, b: Color) -> float:
 
 func _initialize() -> void:
 	_run.call_deferred()
+
+
+# The brightest and the least opaque a button's face gets inside its rim, as one colour.
+static func face_of(box: StyleBox) -> Color:
+	if box is StyleBoxFlat: return (box as StyleBoxFlat).bg_color
+	if not box is StyleBoxTexture: return Color(0, 0, 0, 0)
+	var tex := box as StyleBoxTexture
+	var img := tex.texture.get_image()
+	if img.is_compressed(): img.decompress()
+	var out := Color(0, 0, 0, 1)
+	var inner := Rect2i(Vector2i.ZERO, img.get_size()).grow(-int(minf(img.get_width(), img.get_height()) * 0.3))
+	for y in range(inner.position.y, inner.end.y, 2):
+		for x in range(inner.position.x, inner.end.x, 2):
+			var p := img.get_pixel(x, y) * tex.modulate_color
+			var a := minf(out.a, p.a)
+			if lum(p) > lum(out): out = p
+			out.a = a
+	return out
+
+
+static func box_art(b: Button) -> Texture2D:
+	var box := b.get_theme_stylebox("normal") as StyleBoxTexture
+	return box.texture if box != null else null
 
 
 func buttons(n: Node, out: Dictionary) -> void:
@@ -87,23 +109,18 @@ func _run() -> void:
 		var tag := "%dx%d" % [sz.x, sz.y]
 		var found := {}
 		buttons(ui, found)
-		for word in ["Map key", "Save and quit"]:
+		var go: Button = ui._jump_btn
+		for word in ["Map Key", "Save and Quit"]:
 			check(found.has(word), "%s: the map page has '%s'" % [tag, word])
 			if not found.has(word):
 				continue
 			var b: Button = found[word]
-			var oc := b.get_theme_color("font_outline_color")
-			var os := b.get_theme_constant("outline_size")
-			check(is_equal_approx(oc.a, 1.0) and oc.is_equal_approx(Color(GS.HALO, 1.0)), "%s: '%s' has an opaque HALO outline (%s)" % [tag, word, oc.to_html(true)])
-			check(os >= int(round(6.0 * ui.k)), "%s: '%s' outline is %d px, wide enough to cover the glyph (6 px at 1080 or more)" % [tag, word, os])
-			for cn in ["font_color", "font_hover_color", "font_focus_color"]:
-				var c := contrast(b.get_theme_color(cn), Color(GS.HALO, 1.0))
-				check(c >= 4.5, "%s: '%s' %s over the halo is %.2f to 1 (4.5 or more)" % [tag, word, cn, c])
-		# the same kind of button off the chart keeps its old look
-		var plain = ui.tbtn("Dossier", 17, 22, func(): pass)
-		var pb: Button = plain.get_meta("button")
-		check(not pb.has_theme_color_override("font_outline_color") and not pb.has_theme_constant_override("outline_size"), "%s: a text button off the chart (default) has no halo" % tag)
-		plain.free()
+			for state in [["normal", "font_color"], ["hover", "font_hover_color"], ["pressed", "font_pressed_color"], ["normal", "font_focus_color"]]:
+				var face := face_of(b.get_theme_stylebox(state[0]))
+				check(face.a >= 0.9, "%s: '%s' has its own face when %s (alpha %.2f)" % [tag, word, state[0], face.a])
+				var c := contrast(b.get_theme_color(state[1]), Color(face, 1.0))
+				check(c >= 4.5, "%s: '%s' %s on its face is %.2f to 1 (4.5 or more)" % [tag, word, state[1], c])
+			check(go != null and box_art(b) != null and box_art(b) != box_art(go), "%s: '%s' does not wear the go button's ember face" % [tag, word])
 		ui.queue_free()
 		await process_frame
 	print("Map key halo: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
