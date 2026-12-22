@@ -5,6 +5,7 @@ extends SceneTree
 ##      loss record, Career, rename dialog, pause menu, Settings, the F9 note and the battle console, both decks. The number
 ##      keys stay: 1 up on the choices and the armed gun's own. The keys are still on the hovers.
 ##   2. Outside battle Enter, the number pad's Enter and Space each jump, buy and take a choice.
+##      In the shipyard only the order the keyboard holds names Enter or Space on its hover, also on a hover already open.
 ##   3. Space typed in a name or a note is a letter there: it confirms nothing and ends no ship.
 ##   4. The stop's name stands alone on the map, at 1920x1080 and 2560x1440, at 1.0, 1.15 and 1.3.
 ##   5. In battle each key plays a planned move, a shot, a ram and an armed Command, and hurries an enemy turn. With nothing
@@ -256,15 +257,19 @@ func _check_yard() -> void:
 	check(yard != null, "the shipyard opens")
 	if yard == null:
 		return
-	for tab: String in ["broker", "refits", "armory"]:
-		if yard.has_method("_set_tab"):
-			yard._set_tab(tab)
-			await _frames(6)
-		for o in _buttons(yard).filter(func(n): return n.get_meta("press_act", "") in Yard.PURCHASES and not n.disabled).slice(0, 2):
+	for tab: String in ["broker", "market"]:
+		yard._set_tab(tab)
+		await _frames(6)
+		var orders := _buttons(yard).filter(func(n): return n.get_meta("press_act", "") in Yard.PURCHASES and not n.disabled)
+		check(orders.size() >= 2, "shipyard, %s: orders are on sale (%d)" % [tab, orders.size()])
+		for o in orders.slice(0, 2):
 			o.grab_focus()
 			await _frames(2)
 			_bare(yard, "shipyard, %s, an order picked" % tab)
+			var named := _buttons(yard).filter(func(n): return n.tooltip_text.contains("Enter or Space"))
+			check(named == [o] and o.tooltip_text.contains(" for "), "shipyard, %s: only the picked order's hover names Enter and Space (%s)" % [tab, str(named.map(func(n): return n.tooltip_text))])
 	_bare(ui, "shipyard", 6)
+	await _check_open_hover(yard)
 	for key: Key in CONFIRMS:
 		_new_run()
 		C.RUN["cpCap"] = 90
@@ -279,6 +284,48 @@ func _check_yard() -> void:
 		orders[0].grab_focus()
 		await _tap(key)
 		check(C.RUN["fleet"].size() == ships + 1 and int(C.RUN["credits"]) < 999, "shipyard: %s buys the picked hull, once (%d ships, was %d)" % [_name(key), C.RUN["fleet"].size(), ships])
+
+
+# The hover on screen, as drawn. When the keyboard leaves its order, a hover already open closes instead of naming keys that
+# would now buy another one, and the next move of the mouse opens it with the right words.
+func _check_open_hover(yard: Yard) -> void:
+	yard._set_tab("broker")
+	await _frames(6)
+	var hulls := _buttons(yard).filter(func(n): return n.get_meta("press_act", "") == "buyHull" and not n.disabled)
+	check(hulls.size() >= 2, "shipyard hover: two hulls are on sale (%d)" % hulls.size())
+	if hulls.size() < 2:
+		return
+	var delay := float(ProjectSettings.get_setting("gui/timers/tooltip_delay_sec", 0.5)) + 0.3
+	for held: int in [0, 1]:   # the pointer on the first hull, the keyboard on it and then on the other
+		var told := "shipyard hover, the keyboard %s the order pointed at" % ("on" if held == 0 else "off")
+		await _hover(Vector2(2, 2))
+		hulls[held].grab_focus()
+		await _hover(hulls[0].get_global_rect().get_center())
+		await create_timer(delay).timeout
+		check(_open_words(hulls[0]) == [hulls[0].tooltip_text] and hulls[0].tooltip_text.contains("Enter or Space") == (held == 0), "%s: it reads %s" % [told, str(_open_words(hulls[0]))])
+		hulls[1 - held].grab_focus()
+		await _frames(3)
+		check(_open_words(hulls[0]).is_empty(), "%s: moving the keyboard closes the old words (%s)" % [told, str(_open_words(hulls[0]))])
+		await _hover(hulls[0].get_global_rect().get_center() + Vector2(4, 2))
+		await create_timer(delay).timeout
+		check(_open_words(hulls[0]) == [hulls[0].tooltip_text] and hulls[0].tooltip_text.contains("Enter or Space") == (held == 1), "%s: then it reads %s" % [told, str(_open_words(hulls[0]))])
+	await _hover(Vector2(2, 2))
+
+
+func _open_words(b: Button) -> Array:
+	var words := []
+	for up in b.get_children(true):
+		if up is Popup and up.visible:
+			words.append_array(up.find_children("*", "Label", true, false).map(func(l): return l.text))
+	return words
+
+
+func _hover(at: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	root.push_input(e, true)
+	await _frames(3)
 
 
 func _dialog() -> Control:

@@ -17,6 +17,7 @@ extends SceneTree
 ##      ivory brackets or a hull of the fleet can be seen on the map, is one line, and is absent before the first jump (4320).
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears no key (issue 4320): its words stay whole and centred, and picking it
 ##      moves nothing. It keeps the keyboard wherever the pointer goes, and Enter or Space buys it, whatever offer is lit.
+##      Its hover alone names those keys, with the price and any detail as before; so do a captured hull's and the paid repairs'.
 ##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
 ##  11. The Jump button's words stay on one centred line in the button for every stop, and queued under the cover.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
@@ -348,6 +349,7 @@ func _check_yard(tag: String) -> void:
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
 	await _check_orders(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
+	await _check_paid_hovers(tag)
 	await _check_repair_price(tag)
 	await _check_enter_target(tag)
 	await _check_ask_twice(tag)
@@ -412,8 +414,10 @@ func _check_orders(yard: Yard, wanted: Array, at: String) -> void:
 			await _frames(3)
 			var spots := orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y)   # in the list, however it scrolls
 			var sizes := orders.map(func(o): return o.size)
+			var tips := orders.map(func(o): return o.tooltip_text)
 			b.grab_focus()
 			await _frames(3)
+			_check_hovers(orders, tips, b, said)
 			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
 				said + ": picking it moves no order")
 			_check_face(b, said)
@@ -427,6 +431,49 @@ func _check_orders(yard: Yard, wanted: Array, at: String) -> void:
 # The yard's orders in sight that Enter or Space can buy.
 func _orders(yard: Yard) -> Array:
 	return _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD and not b.disabled)
+
+
+# Only the order the keyboard holds says Enter or Space on its hover, once, on the first line. Every other word stays.
+func _check_hovers(orders: Array, before: Array, held: Button, said: String) -> void:
+	for i in orders.size():
+		var tip: String = orders[i].tooltip_text
+		var wants := 1 if orders[i] == held else 0
+		check(not str(before[i]).is_empty() and not str(before[i]).contains("Enter"), "%s: unpicked, \"%s\" names no key (%s)" % [said, orders[i].text, before[i]])
+		check(tip.count(Yard.KEYS_SAID) == wants and tip.get_slice("\n", 0).count(Yard.KEYS_SAID) == wants, "%s: the hover of \"%s\" names the keys %d times (%s)" % [said, orders[i].text, wants, tip])
+		check(tip.replace(Yard.KEYS_SAID, "") == before[i], "%s: the hover of \"%s\" keeps its words (%s)" % [said, orders[i].text, tip])
+
+
+# A captured hull beside a stock one, a mind-stamp, a short purse and the paid work on a hurt ship.
+func _check_paid_hovers(tag: String) -> void:
+	for purse: int in [999, 0]:
+		_new_run()
+		C.RUN["credits"] = purse
+		C.RUN["cpCap"] = 40
+		C.RUN["cores"] = ["harrow"]
+		C.RUN["fleet"][0]["hp"] = float(C.derive(C.RUN["fleet"][0])["maxHp"]) - 4.0
+		var yard: Yard = await _yard({"id": "SY-H%d" % purse, "type": "shipyard", "stock": {"hulls": ["harrow"], "cap": ["penitent"], "mods": [], "sold": []}})
+		yard._set_tab("broker")
+		await _frames(6)
+		var paid := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in Yard.PAID_ORDERS)
+		var acts := paid.map(func(b): return b.get_meta("press_act", ""))
+		acts.sort()
+		check(acts == ["buyHull", "buyHull", "repair", "repairAll", "restoreCore", "upgradeMk"], "%s, purse %d: every paid order is in sight (%s)" % [tag, purse, str(acts)])
+		root.gui_release_focus()
+		await _frames(3)
+		var tips := paid.map(func(b): return b.tooltip_text)
+		for b: Button in paid:
+			var said := "%s, purse %d, \"%s\"" % [tag, purse, b.text.replace("\n", " ")]
+			check(b.disabled == (purse == 0), said + ": it can be bought only with money")
+			var other: Button = paid[(paid.find(b) + 1) % paid.size()]
+			b.grab_focus()
+			await _point(other.get_global_rect().get_center())   # the pointer on its neighbour changes nothing
+			_check_hovers(paid, tips, null if b.disabled else b, said)
+		var captured: Array = paid.filter(func(b): return b.tooltip_text.contains(Yard.CAPTURED_WORDS))
+		check(captured.size() == 1 and captured[0].get_meta("press_arg", "") == "penitent", "%s, purse %d: the captured hull's hover keeps its line" % [tag, purse])
+		root.gui_release_focus()
+		await _frames(3)
+		check(paid.map(func(b): return b.tooltip_text) == tips, "%s, purse %d: with nothing picked no hover names a key" % [tag, purse])
+	await _point(Vector2(2, 2))
 
 
 func _check_face(b: Button, said: String) -> void:
@@ -466,7 +513,9 @@ func _check_enter_target(tag: String) -> void:
 		var others := orders.filter(func(b): return b != held)
 		var said := "%s, \"%s\" held" % [tag, held.text]
 		check(others.size() == {"buyHull": 1, "buyFitMod": 3, "buyMod": 3, "lateBuy": 2}[act], "%s: its neighbours are all on sale (%d)" % [said, others.size()])
+		root.gui_release_focus()
 		await _point(held.get_global_rect().get_center())
+		var tips := orders.map(func(b): return b.tooltip_text)
 		held.grab_focus()
 		await _frames(3)
 		var stops := others + [null, held, null]
@@ -479,6 +528,7 @@ func _check_enter_target(tag: String) -> void:
 			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else (held if at == null and act == "buyHull" else null)   # a picked hull goes back on the bench
 			check(yard._inspected == lit, where + ": the bench reads the offer pointed at")
 			check(held.has_focus(), "%s: the held order keeps the keyboard" % where)
+			_check_hovers(orders, tips, held, where)
 			_check_face(held, where)
 		var what := str(held.get_meta("press_arg", ""))
 		var priced: Button = held if act != "buyFitMod" else orders.filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]

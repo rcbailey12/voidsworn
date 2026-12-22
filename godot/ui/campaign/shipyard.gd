@@ -36,6 +36,8 @@ const TRACKS := ["hull", "shield", "volley", "speed"]
 const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const LEAD_ORDERS := ["buyHull", "restoreCore", "buyFitMod"]   # the offer on the bench lights its order: the yard's one ember
 const PURCHASES := LEAD_ORDERS + ["buyMod", "lateBuy"]   # all the yard sells: each is centred
+const PAID_ORDERS := PURCHASES + ["repair", "repairAll", "upgradeMk"]   # all that spend: each names its keys on its hover while picked
+const KEYS_SAID := " (Enter or Space)"
 const PLAIN_ORDERS := ["repairAll", "buyFitMod"]   # their words stay as checks outside the UI's own files read them
 const CP_CELLS_MAX := 12         # one cell per command point up to this many; past it one continuous bar (issue 4299)
 const CP_BAR_W := 140.0          # design px: that bar
@@ -1741,7 +1743,23 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.tooltip_text = b.text
 	if action in PURCHASES:
 		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if action in PAID_ORDERS:
+		b.focus_entered.connect(_say_keys.bind(b, true))
+		b.focus_exited.connect(_say_keys.bind(b, false))
 	return b
+
+
+# Enter and Space buy what the keyboard holds, not what the pointer is on, so only the picked order's hover names them:
+# after its first line, before any detail or reason under it.
+func _say_keys(b: Button, on: bool) -> void:
+	var lines := b.tooltip_text.replace(KEYS_SAID, "").split("\n")
+	if on and not b.disabled:
+		var stop := "." if lines[0].ends_with(".") else ""
+		lines[0] = lines[0].trim_suffix(".") + KEYS_SAID + stop
+	b.tooltip_text = "\n".join(lines)
+	for up in b.get_children(true):   # a hover already open still shows the old words: it closes, and the next move opens it anew
+		if up is Popup:
+			up.hide()
 
 
 func _disabled_input(event: InputEvent) -> void:
