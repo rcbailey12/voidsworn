@@ -63,12 +63,12 @@ func _bow(alt: bool) -> void:
 	var ally: Dictionary = r.caps("enemy")[1]
 	ally.merge({"q": 12, "r": 8}, true)
 	var plan := r._ai_approach(u, [], [p], false)
-	_check(plan.nova_centres.is_empty(), "no bonus for blasting an escort")
+	_check(r._ai_bow_score(u, plan) == 0, "no bonus for blasting an escort")
 	ally.q = 14
 	plan = r._ai_approach(u, [], [p], false)
-	_check(r._ai_bow_score(u, [], [], plan.nova_centres) > 0, "safe spinal shot from the two-hex bow")
+	_check(r._ai_bow_score(u, plan) > 0, "safe spinal shot from the two-hex bow")
 	u.facing = 3
-	_check(r._ai_bow_score(u, [], [], plan.nova_centres) == 0, "no spinal bonus astern")
+	_check(r._ai_bow_score(u, plan) == 0, "no spinal bonus astern")
 
 
 func _spacing(alt: bool) -> void:

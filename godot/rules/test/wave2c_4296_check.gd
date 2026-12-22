@@ -130,16 +130,39 @@ func _spinal() -> void:
 	u.merge({"ab": "nova", "abCd": 0, "dmg": 1.0}, true)
 	second.merge({"q": 12, "r": 8, "weapons": [], "hp": 15, "shp": 0, "sh": [0, 0, 0, 0]}, true)
 	p.hp = 15
-	var centres: Array = r._ai_approach(u, [], [p, second], false).nova_centres
-	_check(r._ai_nova_hex(u) != null and centres.any(func(h): return h.q == p.q and h.r == p.r),
-		"two weak ships in one blast are worth turning for")
+	_check(r._ai_nova_hex(u) != null and _drawn([p, second]), "two weak ships in one blast are worth turning for")
 	second.q = 20
-	_check(r._ai_nova_hex(u) == null and r._ai_approach(u, [], [p, second], false).nova_centres.is_empty(),
-		"one weak ship is not")
+	_check(r._ai_nova_hex(u) == null and not _drawn([p, second]), "one weak ship is not")
 	p.merge({"hp": 10, "shp": 20, "cov": [0.5, 0.5, 0.5, 0.5]}, true)
 	r.syncShields(p)
-	_check(r._ai_nova_hex(u) == null and r._ai_approach(u, [], [p, second], false).nova_centres.is_empty(),
-		"only the shield on the struck side counts")
+	_check(r._ai_nova_hex(u) == null and not _drawn([p, second]), "only the shield on the struck side counts")
+	# The blast hits the thick front shield from (6, 8), worth 24, and the thin side from (5, 9), worth 18.
+	for alt in [false, true]:
+		_setup(alt, ["ascendant"])
+		u.merge({"q": 5, "r": 8, "ab": "nova", "abCd": 0, "dmg": 0.952, "mp": 4, "weapons": []}, true)
+		p.merge({"q": 14, "r": 10, "facing": 4, "hp": 5, "shp": 20}, true)
+		r.syncShields(p)
+		var plan := r._ai_approach(u, [], [p], false)
+		var pose := u.duplicate()
+		pose.merge({"q": 5, "r": 9}, true)
+		_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) == 0, "no pull toward a hex whose shot falls short")
+		pose.merge({"q": 6, "r": 8}, true)
+		_check(r.hdist(pose, p) == 9 and r._ai_bow_score(pose, plan) > 0, "a pull toward the hex whose shot is worth firing")
+		r.aiUnit(u)
+		_check(p.dead and u.abCd > 0, "it flies to a hex where it fires and kills")
+	# The ship's own old hex is empty by the time it fires.
+	_setup(true, ["ascendant"])
+	u.merge({"ab": "nova", "abCd": 0, "dmg": 1.0}, true)
+	p.q = 9
+	var plan := r._ai_approach(u, [], [p], false)
+	var back := u.duplicate()
+	back.q = 4
+	_check(r.hdist(u, p) == 1 and r.hdist(back, p) >= 3 and r._ai_bow_score(back, plan) > 0, "backing off to fire is not blasting itself")
+
+
+# Whether the blast pulls the ship toward the pose it holds now.
+func _drawn(targets: Array) -> bool:
+	return r._ai_bow_score(u, r._ai_approach(u, [], targets, false)) > 0
 
 
 func _setup_shield(pool: float, skill := "", mastery := 0, boons := []) -> void:
@@ -256,6 +279,25 @@ func _boss_and_hunter() -> void:
 	ships[0].hunterFlag = true
 	r.hunterBreak()
 	_check(not r.jt(r.B.get("hunterBroken")) and not ships[1].dead and not ships[2].dead, "a boss cannot set off the Hunter's rout")
+	# The revived Eclipse rival's last fight: he falls, then the boss reaches half hull before the wreck can rise.
+	var scenarios: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/test/scenarios.json"))
+	for boss_hull in [1.0, 0.5]:
+		api.new_battle_scenario(scenarios.s1480)
+		r = api.R
+		var hunter: Dictionary = r.caps("enemy").filter(func(x): return r.jt(x.get("hunterFlag")))[0]
+		var boss: Dictionary = r.caps("enemy").filter(func(x): return r.jt(x.get("boss")))[0]
+		var escort: Dictionary = r.caps("enemy").filter(func(x): return not is_same(x, hunter) and not is_same(x, boss))[0]
+		r.killUnit(hunter, null)
+		r.killUnit(escort, null)
+		escort.riseAt = hunter.riseAt
+		_check(hunter.dead and hunter.riseAt == r.B.round + 1, "the fallen Hunter is due back next round")
+		boss.hp = boss.maxHp * boss_hull
+		r.startSideTurn("enemy")
+		_check(r.jt(r.B.get("escortsFled")) == (boss_hull == 0.5), "escorts and a boss at %d%% hull" % roundi(boss_hull * 100))
+		r.B.round += 1
+		r.startSideTurn("enemy")
+		_check(not hunter.dead and hunter.hp > 0, "the Hunter rises beside his boss")
+		_check(escort.dead == (boss_hull == 0.5), "an escort's wreck rises only if the escorts held")
 
 
 func _fingerprint() -> void:

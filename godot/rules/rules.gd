@@ -1263,6 +1263,7 @@ func escortsBreak() -> void:
 # issue 1560: escorts that break and flee take their wrecks with them, so a Deathless escort killed earlier no longer reassembles
 func fleeRisers(keep) -> void:
 	for u in B["units"]:
+		if jt(u.get("hunterFlag")): continue   # issue 4296: a fallen Hunter still rises beside his boss
 		if jt(u.get("dead")) and u["side"] == "enemy" and not is_same(u, keep) and not jt(u.get("isSq")) and not jt(u.get("transport")) and u.get("riseAt") != null and not jt(u.get("fled")): u["riseAt"] = null
 func startSideTurn(side) -> int:
 	var deaths = []
@@ -8498,11 +8499,11 @@ func _ai_overburn(u, foes: Array) -> bool:
 # Two full wings or a solid capital hit justify a charge.
 const AI_NOVA_MIN := 24.0
 
-# What a spinal blast on this hex is worth. Any ally in the blast rules it out.
+# What a spinal blast on this hex is worth, fired from where u stands. Any ally in the blast rules it out.
 func _ai_nova_value(u, h, units: Array) -> float:
 	var value := 0.0
 	for x in units:
-		if is_same(x, u) or hdist(x, h) > 1: continue
+		if hdist(x, h) > 1: continue
 		if x["side"] == u["side"]: return 0.0
 		var damage := novaDamage(u, x, h)
 		var effective := minf(damage, x["hp"] + x["sh"][shieldQuad(x, u)])
@@ -8612,6 +8613,7 @@ class AiApproach:
 	var bow_guns := []
 	var bow_targets := []
 	var nova_centres := []
+	var nova_units := []   # every ship but the mover, whose old hex empties before it fires
 	var lanes := {}
 	var spacing_occ := {}
 
@@ -8622,13 +8624,11 @@ func _ai_approach(u, ready: Array, pff: Array, runner: bool) -> AiApproach:
 			plan.bow_guns.append(w)
 	var nova_ready: bool = u.get("ab") == "nova" and canAbility(u)
 	if nova_ready or not plan.bow_guns.is_empty():
-		var units := alive()
+		if nova_ready: plan.nova_units = alive().filter(func(x): return not is_same(x, u))
 		for t in pff:
 			if not jt(t.get("pflag")) and not jt(t.get("boss")) and z0(t.t.get("cp")) < 3: continue
 			if not plan.bow_guns.is_empty(): plan.bow_targets.append(t)
-			if nova_ready:
-				for h in footOf(t):
-					if _ai_nova_value(u, h, units) >= AI_NOVA_MIN: plan.nova_centres.append(h)
+			if nova_ready: plan.nova_centres.append_array(footOf(t))
 	if not runner:
 		for ally in caps(u.side):
 			if is_same(ally, u) or not _fp2(ally): continue
@@ -8641,19 +8641,21 @@ func _ai_approach(u, ready: Array, pff: Array, runner: bool) -> AiApproach:
 
 # Issue 4189: a small preference among reachable poses. Never stack the
 # bonus per gun or per target. A spinal blast needs a safe centre, too.
-func _ai_bow_score(v, guns: Array, targets: Array, nova_centres: Array) -> float:
+func _ai_bow_score(v, plan: AiApproach) -> float:
 	var best := 0.0
-	for t in targets:
+	for t in plan.bow_targets:
 		var angle := absf(relAng(v, t))
 		if angle > 60.5: continue
-		for w in guns:
+		for w in plan.bow_guns:
 			if hdist(v, t) <= w.opt and inReach(v, w, t):
 				best = maxf(best, 3.0 - angle / 30.0)
 				break
-	for h in nova_centres:
+	for h in plan.nova_centres:
 		var d := hdist(v, h)
-		if d >= 3 and d <= 9 and inArc(v, h, "F"):
-			best = maxf(best, 5.0 - absf(relAng(v, h)) / 30.0)
+		if d < 3 or d > 9 or not inArc(v, h, "F"): continue
+		var aim := 5.0 - absf(relAng(v, h)) / 30.0
+		# The struck shield side depends on the firing hex, so each pose values its own shot.
+		if aim > best and _ai_nova_value(v, h, plan.nova_units) >= AI_NOVA_MIN: best = aim
 	return best
 
 # The three hexes a two-hex ship's bow can enter next, straight or
@@ -8781,7 +8783,7 @@ func aiUnit(u) -> void:
 		var score: float = off - threat * tw
 		if vet and threat >= u["hp"]: score -= cliff
 		if threat < u.hp and (not approach.bow_targets.is_empty() or not approach.nova_centres.is_empty()):
-			score += _ai_bow_score(candidate, approach.bow_guns, approach.bow_targets, approach.nova_centres)
+			score += _ai_bow_score(candidate, approach)
 		if not approach.spacing_occ.is_empty() or not approach.lanes.is_empty():
 			score -= _ai_spacing_cost(candidate, approach.spacing_occ, approach.lanes)
 		var hd := _mind(candidate, pff, 99) if score_range or off <= 0 or unloaded else 99.0
