@@ -25,14 +25,14 @@ update their decision, or is it just there for the sake of being there?" Name th
   the plan's commit at the bottom of the orders deck), and Back left, primary right on start pages and action bars
   (9.15). One primary per screen: `Kit.primary`, or `Kit.go` for the filled go action; every other order is `Kit.button`.
 - **A control looks pressable; a readout never does.** Every control wears kit command art with its hover, pressed, focus
-  and disabled states (`Kit.button`, `primary`, `go`, `value`, `wire_pick`, `key_hint`; a drawn control uses
+  and disabled states (`Kit.button`, `primary`, `go`, `value`, `wire_pick`; a drawn control uses
   `Kit.cmd_box`). Readouts sit as bare type or in a `Kit.recess` trough, with no rim, chevron or hover change. An order
   that cannot be given now stays in place, muted, with its cooldown where it applies.
 - **One gesture, one meaning, on every screen.** A second click on what you just picked commits it (the planned hex or a
-  picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter presses the focused
-  control (9.16, `front_end_test.gd`), and Enter plays the primary only on a screen that binds it, as battle does for the
-  commit; Esc steps back one layer (the pinned card closes before the plan clears, issue 4054). An order's key and its
-  click do the same thing, and the key shows as a keycap pill beside its words (`Kit.keycap`, `Kit.key_hint`). The game
+  picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter or Space presses the
+  focused control (9.16, `front_end_test.gd`), and both play the primary only on a screen that binds it, as battle does for
+  the commit (9.3a); Esc steps back one layer (the pinned card closes before the plan clears, issue 4054). An order's key and its
+  click do the same thing, and the button's hover names the key. Only a number shows on a button (9.3a, R593). The game
   is mouse and keyboard only (9.16).
 
 ## Say less, show more
@@ -93,7 +93,7 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
    - **P2, medium**: uneven margins or edges; figures not right-aligned in the figure face; a size off the screen's
      scale or a stray weight; a decorative icon; a noisy secondary label.
    - **P3, polish**: hover and press clarity; a crisp focus ring on every focusable control (`UiF2.focus_box`, built
-     into the kit buttons); keycaps on one line; balanced space.
+     into the kit buttons); number pills on one line; balanced space.
 3. **Fix** inside your job's Deliver to only; a read-only brief fixes nothing (RULEBOOK 2.12). Fix every in-scope P0 and
    P1 in this PR, fix the in-scope P2 and P3 items, and list the rest in the PR body. A P0 or P1 outside your scope goes
    to the Board as a blocker, not into your diff.

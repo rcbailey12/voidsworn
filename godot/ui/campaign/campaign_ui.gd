@@ -16,6 +16,7 @@ const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const ExplainChip := preload("res://ui/campaign/explain_chip.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
 const FactionIds = preload("res://rules/faction_ids.gd")   # R590: asset data (scars.json kinds) keeps the old faction ids
 const CaptainFace := preload("res://ui/captain_face.gd")
@@ -362,8 +363,8 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
 	return b
 
-# The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button, with the
-# Enter keycap after its words in a dialog (ui_style.md 7). It sits at the bottom right of its screen or dialog.
+# The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button.
+# It sits at the bottom right of its screen or dialog.
 func fin(text: String, act: String, arg = "", list = null) -> Button:
 	if act in ["abandonRun", "sellConfirm"]:
 		var danger := abtn(text, act, arg, false, false, list)
@@ -372,8 +373,8 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var b = Button.new(); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
-	# Issue 4299 (A2): one commit button everywhere, the battle HUD's: Title Case on the kit's ember face with a quiet Enter
-	# keycap. A dialog that opens on its safe answer (Keep It, Back) shows no cap, for Enter does not press this one there.
+	# Issue 4299 (A2): one commit button everywhere, the battle HUD's: Title Case on the kit's ember face. A dialog that opens
+	# on its safe answer (Keep It, Back) names no key on the hover, for Enter and Space do not press this one there.
 	var enters: bool = list != null and C.modal_d != null and not C.modal_d["kind"] in SAFE_FIRST
 	Dialog.go(b, T3.title_case(text), k, "Enter" if enters else "")
 	var aa = found[1]
@@ -1607,7 +1608,7 @@ func _desk_drawer(host: Control) -> void:
 func _drawer_footer(close: Callable) -> Control:
 	var footer := vbox(12)
 	footer.add_child(T3.tick_divider(k, T3.UTILITY))
-	var back := T3.key_hint("Esc", "Back", k, close)
+	var back := KeyBindingsDrawer.make_back(k, close)
 	var done := Button.new()
 	done.text = "Done"
 	T3.primary(done, k, 19)
@@ -1704,7 +1705,7 @@ func _run_options() -> Control:
 	trial.toggled.connect(func(on): C.act("optMapTrial", "1" if on else "0"))
 	trial.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(trial)
-	var explanation := lbl("A test setting, not the tuned game. Try new battle maps, faster ships and longer gun ranges for this run.", 17, BONE2)
+	var explanation := lbl("Not the tuned game: new battle maps, faster ships and longer gun ranges.", 17, BONE2)
 	explanation.name = "TrialExplanation"
 	v.add_child(explanation)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer
@@ -1727,7 +1728,7 @@ func _run_options() -> Control:
 		var hl = C.heatLevel(C.run_opt["heat"]); var best = float(C.z0(C.META["heatBest"].get(C.picked_faction)))
 		var cv3 = card(false, 420)
 		cv3[1].add_child(rich("[b]Threat " + C.numstr(hl) + "[/b] " + c("+" + C.numstr(hl * 10) + "% renown" + ((" \u00b7 best win with this faction: Threat " + C.numstr(best)) if best > 0 else ""), BONE3), 19))
-		cv3[1].add_child(lbl("Optional rules that make the run harder. Pick any.", 17, BONE3))
+		cv3[1].add_child(lbl("Optional rules that make the run harder.", 17, BONE3))
 		for kk in C.HEAT.keys():
 			var h = C.HEAT[kk]
 			var option := choice(h["n"] + "  +" + C.numstr(h["w"]), h["d"], "optHeat", kk, null, null, "", BONE2, C.run_opt["heat"].has(kk))
@@ -2598,20 +2599,21 @@ func _jump_button() -> Button:
 	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
 	_jump_lbl = _plain(text, "Campaign map", "title", ink, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jump_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_jump_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	h.add_child(_jump_lbl)
-	var cap := T3.keycap("Enter", k, b.disabled); cap.name = "JumpKey"; cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(cap)   # issue 4299 (A2)
+	b.tooltip_text = "Jump (Enter or Space)"
 	var lbl: Label = _jump_lbl
-	# Issue 4317: one line beside its key, as large as the button's real width allows. It is measured from the live layout
-	# (the key's width is only right once it is in the tree) and again when the words change (map3d.fly_to queues a Jump).
+	# Issue 4317: one line, as large as the button's real width allows. It is measured from the live layout and again when the
+	# words change (map3d.fly_to queues a Jump).
 	var full := lbl.get_theme_font_size("font_size")
 	var fit := func():
-		var room: float = b.size.x - h.offset_left + h.offset_right - h.get_theme_constant("separation") - cap.get_combined_minimum_size().x
+		var room: float = b.size.x - h.offset_left + h.offset_right
 		var fs := full
 		while fs > px(UiScale.MIN_TEXT) and ceilf(GS.sheet_name().get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) > room: fs -= 1
 		if lbl.get_theme_font_size("font_size") != fs: lbl.add_theme_font_size_override("font_size", fs)
-	b.resized.connect(fit); lbl.minimum_size_changed.connect(fit); cap.minimum_size_changed.connect(fit)
+	b.resized.connect(fit); lbl.minimum_size_changed.connect(fit)
 	var paint := func():
 		var want: Color = ink_off if b.disabled else ink
 		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
@@ -2910,7 +2912,7 @@ func _map_key() -> Control:
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
 		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.HUNTER, GS.sheet_medium(), true))
 		nrow.add_child(tbtn("Dossier", 17, 28, func(): _open_overlay("dossier"))); body.add_child(nrow)
-	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card: what it is, its danger, its reward and the route on from it.", 17))
+	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card.", 17))
 	head.call("Stops")
 	var _ch_map: bool = C._is_chorus()
 	for icon_kind in GS.STOP_ICONS:
@@ -2928,7 +2930,7 @@ func _map_key() -> Control:
 	for i in 4:
 		var it = row0(8); it.add_child(GS.pips(k, float(i + 1))); it.add_child(tl(Map3D.Intel.BANDS[i][1], 17, 24, GS.TEXT)); dr.add_child(it)
 	body.add_child(dr)
-	body.add_child(_over_text("An estimate of the enemy's strength against the fleet you have now. It moves as your fleet is hurt or grows.", 17))
+	body.add_child(_over_text("An estimate of the enemy's strength against the fleet you have now.", 17))
 	head.call("This sector")
 	body.add_child(_over_text("[b]" + esc(S["holder"]) + "[/b] hold it. " + esc(S["holder_blurb"]), 17))
 	if S["cond_n"] != "": body.add_child(_over_text("[b]" + esc(S["cond_n"]) + "[/b] " + esc(S["cond_d"]), 17))
@@ -3336,8 +3338,8 @@ const HELP := [
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Click a blue hex to plan a move, {turn_left}/{turn_right} to turn, or an enemy to aim. Click the planned hex again to move. With the card open, click the aimed enemy again or choose Fire. Esc cancels the plan and closes the card. Click empty space to hide the card while keeping your aim. Click the aimed enemy to reopen its card, then click again to fire. {confirm} plays the whole plan even with the card closed."],
-	["", "{end_ship} ends the ship (the whole turn in Classic). {next_ship} picks the next ship, {weapons} arm one gun, {brace} braces and {firing_arcs} shows firing arcs. {command} opens Command, {ability} uses an ability, {ram} arms a ram. {undo} undoes the last step or, with no plan, the last move before firing."],
-	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog and 1 to 9 pick its choices."]]
+	["", "With nothing planned, {end_ship} ends the ship (the whole turn in Classic). {next_ship} picks the next ship, {weapons} arm one gun, {brace} braces and {firing_arcs} shows firing arcs. {command} opens Command, {ability} uses an ability, {ram} arms a ram. {undo} undoes the last step or, with no plan, the last move before firing."],
+	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter or Space presses, Esc closes a dialog and 1 to 9 pick its choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
 
@@ -3348,6 +3350,8 @@ func _help_bindings() -> Dictionary:
 	var keys := {"weapons": KeyBindings.weapon_keys_plain(), "pan": KeyBindings.pan_keys_summary()}
 	for action in ["turn_left", "turn_right", "confirm", "end_ship", "next_ship", "undo", "brace", "firing_arcs", "command", "ability", "ram"]:
 		keys[action] = KeyBindings.key_label("vs_" + action)
+	keys["confirm"] = KeyBindings.confirm_keys()
+	keys["end_ship"] = KeyBindings.end_ship_keys()
 	return keys
 
 func _help_topics(keys: Dictionary) -> Dictionary:
@@ -3427,9 +3431,9 @@ func _select_help(topic: String) -> void:
 func _help_keys(v: VBoxContainer, keys: Dictionary, details: Array) -> void:
 	for group in [
 		["Battle", [["Turn the ghost", "{turn_left} / {turn_right}"], ["Play the plan", "{confirm}"], ["Cancel plan and close card", "Esc"], ["End the ship (Classic: end the turn)", "{end_ship}"], ["Take back the last step", "{undo}"]]],
-		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
-		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "{pan} / right drag"], ["Reset view", "Home"]]],
-		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],
+		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter / Space"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
+		["Map", [["Pick a route", "1 to 9 / click"], ["Jump", "Enter / Space / double-click"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "{pan} / right drag"], ["Reset view", "Home"]]],
+		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter / Space"], ["Back", "Esc"]]],
 		["Debrief and Career", [["Core sync / Hunter lesson", "S / L"], ["The record / spend renown", "R / P"], ["Full receipt / hull rewards", "B / V"], ["Admiral line / fleet", "A / F"], ["Switch Career tabs", "1 to 5"]]],
 	]:
 		v.add_child(_plain(group[0].to_upper(), "Help", "heading", BONE2, font_caps, "label"))
@@ -3445,7 +3449,6 @@ func _help_keys(v: VBoxContainer, keys: Dictionary, details: Array) -> void:
 	var battle := Dialog.fold(v, "More battle controls", "Help", k)
 	for paragraph in details:
 		Kit.append_text(battle, paragraph, "Help", "detail", k)
-	Kit.append_text(v, "Click a route to select it and double-click to jump. Point at any stop to preview it, or open Route details for the selected stop.", "Help", "detail", k)
 	var tips := Dialog.fold(v, "First-use tips", "Help", k)
 	for tip in CampaignTips.cards_for(C._is_chorus()):
 		tips.add_child(_plain(tip[1], "Help", "heading", BONE, font_caps, "label"))
@@ -4061,7 +4064,7 @@ func _modal(md: Dictionary) -> void:
 			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 26, T3.text_safe(pc), font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
 			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
 			hd.add_child(hv); v.add_child(hd)
-			if d.get("hunter") == true: p.call("Hunter weakness exploited. Choose a bonus protocol.", VERD)
+			if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
 			else: p.call("“" + str(P["quote"]) + "”", BONE2)
 			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
 			if not reroll.is_empty():
@@ -4112,11 +4115,11 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")
-			v.add_child(rich(esc(s["cap"]["full_name"]) + " of the [i]" + esc(s["name"]) + "[/i] is now " + esc(C.rankName(s["cap"])) + ". Choose one perk.", 17)); p.call(str(C.REWARD_DEF["promotion"]), quiet)
+			v.add_child(rich(esc(s["cap"]["full_name"]) + " of the [i]" + esc(s["name"]) + "[/i] is now " + esc(C.rankName(s["cap"])) + ".", 17)); p.call(str(C.REWARD_DEF["promotion"]), quiet)
 			for pk in s["cap"]["offer"]: add(v, _perk_card(s, pk, acts))
 			v.add_child(foot([]))
 		"promotions":   # issue 4049 Package 2A: every promotion, after a battle or not, resolves on this one screen
-			h2.call("Promotions"); p.call("Choose a perk for each captain.", BONE2)
+			h2.call("Promotions")
 			p.call(str(C.REWARD_DEF["promotion"]), quiet)
 			for s in d["ships"]:
 				v.add_child(T3.tick_divider(k, T3.UTILITY, true))
@@ -4558,9 +4561,9 @@ func cue_role(act: String, fallback: String) -> String:
 	if act in REWARD_ACTS or act == "upgradeMk": return "reward"
 	if act in BACK_ACTS: return "back"
 	return fallback
-# The cue for a key that did a screen's job (issue 1448): Esc sounds like Back, Enter like the finishing action.
+# The cue for a key that did a screen's job (issue 1448): Esc sounds like Back, Enter or Space like the finishing action.
 func _key_cue(e: InputEventKey) -> void:
-	Kit.play("ui_cancel" if e.keycode == KEY_ESCAPE else ("ui_confirm" if e.keycode in [KEY_ENTER, KEY_KP_ENTER] else "ui_click"))
+	Kit.play("ui_cancel" if e.keycode == KEY_ESCAPE else ("ui_confirm" if KeyBindings.is_menu_confirm(e.keycode) else "ui_click"))
 const ESC_BACK := {"admiral": [["title", ""]], "aspect": [["backToSetup", ""]], "legacy": [["title", ""]], "help": [["title", ""]], "lineage": [["progTab", "mastery"]]}
 func esc_back() -> bool:
 	if C == null or C.modal_d != null: return false
@@ -4592,6 +4595,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if C == null or not root.visible or not (e is InputEventKey) or not e.pressed or e.echo: return
 	if ModalFocus.covered(self): return   # issue 1559 item 5: Career (or another overlay) over the page has the keys
 	if ModalFocus.top_panel() is Killmail: return
+	if KeyBindings.is_typing(get_viewport()): return   # issue 4320: a name or a note being typed keeps its Space and Enter
 	# A modal action can replace the offer before its new controls have been drawn.
 	if not is_same(C.modal_d, _shown_modal):
 		get_viewport().set_input_as_handled()
@@ -4613,21 +4617,21 @@ func _unhandled_input(e: InputEvent) -> void:
 			if str(_routes[rn]["id"]) != picked: Kit.play(Kit.HOVER_CUE)
 			map3d.clear_keyboard_preview()
 			pick_route(str(_routes[rn]["id"])); get_viewport().set_input_as_handled(); return
-		if e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if KeyBindings.is_menu_confirm(e.keycode):
 			_confirm_map_jump(); get_viewport().set_input_as_handled(); return
-	if C.modal_d == null and C.page.get("kind") == "lineage" and is_instance_valid(_page_pick):   # a digit picks a skill, Enter records it
+	if C.modal_d == null and C.page.get("kind") == "lineage" and is_instance_valid(_page_pick):   # a digit picks a skill, Enter or Space records it
 		var ln = e.keycode - KEY_1
 		if ln < 0 or ln >= 9: ln = e.keycode - KEY_KP_1
 		if ln >= 0 and ln < 9 and _page_pick.select_by_key(ln): get_viewport().set_input_as_handled(); return
-		if e.keycode in [KEY_ENTER, KEY_KP_ENTER] and _page_pick.at >= 0 and not RewardPick.enter_is_spoken_for(get_viewport()):
+		if KeyBindings.is_menu_confirm(e.keycode) and _page_pick.at >= 0 and not RewardPick.enter_is_spoken_for(get_viewport()):
 			_page_pick.confirm(); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "end" and is_instance_valid(debrief):
 		if debrief.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
-	if C.modal_d != null and e.keycode in [KEY_ENTER, KEY_KP_ENTER] and RewardPick.enter_is_spoken_for(get_viewport()): return
+	if C.modal_d != null and KeyBindings.is_menu_confirm(e.keycode) and RewardPick.enter_is_spoken_for(get_viewport()): return
 	if C.modal_d != null and is_instance_valid(_wreck_ledger) and _wreck_ledger.is_visible_in_tree():
 		if _wreck_ledger.handle_key(e):
 			# Enter takes the salvage, so it chimes like the reward it takes (issue 1448); picking keys only click.
-			if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: Kit.play(Kit.press_cue(cue_role("takeSalvage", "quiet")))
+			if KeyBindings.is_menu_confirm(e.keycode): Kit.play(Kit.press_cue(cue_role("takeSalvage", "quiet")))
 			else: _key_cue(e)
 			get_viewport().set_input_as_handled(); return
 	if C.modal_d != null:
@@ -4646,7 +4650,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			for a in acts:
 				if a[2] == 1 and a[0] == "boonReroll":
 					Kit.play(Kit.press_cue("quiet")); _campaign_action(a[0], a[1]); get_viewport().set_input_as_handled(); return
-		if e.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		if KeyBindings.is_menu_confirm(e.keycode):
 			if is_instance_valid(_pick): _pick.confirm()
 			elif not C.modal_d["kind"] in SAFE_FIRST:
 				var finish := _dialog_finish(modal_box)

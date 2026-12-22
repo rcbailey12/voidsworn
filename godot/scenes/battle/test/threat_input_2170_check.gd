@@ -132,7 +132,7 @@ func _run() -> void:
 			"E": b._on_key(KEY_E)
 			"Backspace": b._on_key(KEY_BACKSPACE)
 			"retired key then X":
-				b._on_key(KEY_G)
+				b._on_key(KEY_U)
 				b._on_key(KEY_X)
 			"Enter": b._on_key(KEY_ENTER)
 			"Space": b._on_key(KEY_SPACE)

@@ -241,7 +241,7 @@ func handle_key(e: InputEventKey) -> bool:
 		KEY_H:
 			if not keep.disabled: keep.pressed.emit()
 			return true
-		KEY_ENTER, KEY_KP_ENTER:
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			confirm()
 			return true
 	return false

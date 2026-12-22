@@ -1,9 +1,8 @@
 extends SceneTree
-# Issue 1559 items 7 and 26 (menus audit): in a campaign dialog the number keys 1 to 9 pick its enabled actions in order, so every
-# one of those actions must show its key cap. The boon offer ran Reroll on 4 and Decline on 5 with no cap shown (issue 4049
-# Package 2A later cut Decline, so Reroll is the one footer action). Opens the boon offer (as boon_fleet_test stages it) and checks, for each number key the dialog takes,
-# that a control in the dialog for that action carries a cap with that number. Then presses the Reroll key and checks it
-# rerolled (the key matches the cap).
+# Issue 1559 items 7 and 26 (menus audit): in a campaign dialog the number keys 1 to 9 pick its choices in order, so every
+# choice shows its digit. Issue 4320 (R593): no button wears a letter or a named key, so Reroll's R shows on its hover.
+# Opens the boon offer (as boon_fleet_test stages it) and checks that each choice carries its digit and Reroll no cap at
+# all, then presses R and checks it rerolled.
 # Prints PASS or FAIL lines; exit 0 when all pass.
 # Pictures: add -- --shots DIR, with a renderer.
 # Run: godot --headless --path godot --script res://ui/campaign/test/dialog_keycaps_test.gd
@@ -32,7 +31,7 @@ func _caps_for(n: Node, act: String, arg: String, out: Array) -> void:
 		if ch.has_meta("press_act") and str(ch.get_meta("press_act")) == act and str(ch.get_meta("press_arg")) == arg:
 			for l in _labels(ch):
 				out.append(l.text)
-			# a reward card's digit (reward_card.gd) and the kit's own keycap (T3.keycap), which the Reroll order wears
+			# a reward card's digit (reward_card.gd), and any kit keycap (T3.keycap)
 			for cap in ch.find_children("keycap", "PanelContainer", true, false) + ch.find_children("T3Keycap*", "PanelContainer", true, false):
 				for l in cap.find_children("*", "Label", true, false): out.append(l.text)
 		_caps_for(ch, act, arg, out)
@@ -52,13 +51,11 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 		var button := node as Button
 		var act := str(button.get_meta("press_act", ""))
 		if act != "boonReroll": continue
-		# Issue 4299: the footer's quiet order, dressed as Keep in Hold is: its words, then its key on a keycap.
+		# Issue 4299: the footer's quiet order, dressed as Keep in Hold is: its words alone, the key on the hover.
 		var words := button.find_children("*", "Label", true, false)
-		_ok(words.size() == 2 and words[0].text.begins_with("Reroll the Offer (") and words[1].text == "R", "B1 %s says what it does and its key (%s)" % [act, str(words.map(func(l): return l.text))])
-		if words.size() != 2: continue
-		var room := button.get_global_rect()
-		_ok(words.all(func(l): return room.encloses(l.get_global_rect())) and words[0].get_global_rect().end.x < words[1].get_global_rect().position.x,
-			"B1 %s keeps its words and its key apart, inside the button" % act)
+		_ok(words.size() == 1 and words[0].text.begins_with("Reroll the Offer (") and button.tooltip_text.ends_with("(R)"), "B1 %s says what it does, its key on the hover (%s; %s)" % [act, str(words.map(func(l): return l.text)), button.tooltip_text])
+		if words.size() != 1: continue
+		_ok(button.get_global_rect().encloses(words[0].get_global_rect()), "B1 %s keeps its words inside the button" % act)
 		_ok(button.get_theme_stylebox("normal") is StyleBoxTexture and button.size.y >= ui.px(44), "B1 %s is a framed kit button" % act)
 
 
@@ -123,11 +120,11 @@ func _run() -> void:
 	for i in range(mini(9, on.size())):
 		var caps := []
 		_caps_for(ui.modal_box, str(on[i][0]), str(on[i][1]), caps)
-		# Issue 4299 (A5): the digits belong to the protocols, and the reroll has a letter of its own.
-		var want := "R" if on[i][0] == "boonReroll" else str(i + 1)
-		_ok(caps.has(want), "key %s (%s) shows its cap in the dialog (caps %s)" % [want, on[i][0], str(caps)])
 		if on[i][0] == "boonReroll":
 			reroll_key = i
+			_ok(caps.is_empty(), "Reroll wears no key (%s)" % str(caps))
+		else:
+			_ok(caps == [str(i + 1)], "digit %d (%s) shows on its choice, alone (%s)" % [i + 1, on[i][0], str(caps)])
 	_ok(reroll_key >= 0, "Reroll is offered")
 	_ok(not on.any(func(a): return a[0] == "boonDecline"), "issue 4049 Package 2A: the boon offer has no Decline")
 	if reroll_key >= 0:

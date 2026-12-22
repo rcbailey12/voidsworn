@@ -332,8 +332,8 @@ func _live_battle() -> void:
 		if n.has_meta("menu_divider"): divs += 1
 		elif n is Button:
 			if (n as Button).text == "UI scale: normal": scale_word = true
-			if (n as Button).text.begins_with("Top-down view: off (T)"): top_word = true
-	check(divs >= 2 and scale_word and top_word, "B4: the pause menu has %d dividers, 'UI scale: normal' and 'Top-down view: off (T)'" % divs)
+			if (n as Button).text == "Top-down view: off": top_word = true
+	check(divs >= 2 and scale_word and top_word, "B4: the pause menu has %d dividers, 'UI scale: normal' and 'Top-down view: off'" % divs)
 	b.hud.hide_menu()
 	await frames(2)
 	check(b.hud.plates_root.visible, "B4: closing the pause menu brings the plates back")
@@ -791,14 +791,13 @@ func _debrief_and_wreck() -> void:
 			"B6: the tow shows the hull she arrives with (%s)" % (stats.text if stats != null else "none"))
 		wl.choose("tow")
 		await frames(2)
-		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
+		# B1/B6 (review): the confirm is the solid ember primary with display caps, and wears no key (issue 4320)
 		check(wl.confirm.get_meta("go_text", "") == "Tow It Home" and wl.confirm.get_meta("t3_style", &"") == &"command"
 			and wl.confirm.get_theme_color("font_color").is_equal_approx(Color("#100c08"))
 			and wl.confirm.get_theme_stylebox("normal") == (wl.confirm.get_meta("t3_boxes", {}) as Dictionary).get("normal"),
 			"B1/B6: the confirm is the ember primary naming the tow, Tow It Home (%s)" % wl.confirm.get_meta("go_text", ""))
-		var enter: Control = wl.confirm.find_child("T3Keycap", true, false)
-		check(enter != null and wl.confirm.get_global_rect().encloses(enter.get_global_rect()),
-			"B1/B6: the Enter keycap sits strictly inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])
+		check(wl.confirm.find_child("T3Keycap*", true, false) == null and wl.confirm.tooltip_text == "Tow It Home (Enter or Space)",
+			"B1/B6: the confirm wears no key and names both on its hover (%s)" % wl.confirm.tooltip_text)
 		if wl.choose("mod"):
 			await frames(3)
 			var eff: RichTextLabel = wl.consequence.find_child("RefitEffect", true, false)

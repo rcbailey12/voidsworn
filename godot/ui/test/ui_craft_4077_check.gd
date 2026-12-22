@@ -164,13 +164,14 @@ func _check_rounding(h) -> void:
 
 
 # Issue 4128 (#007): the single consolidated Fire CTA lives in the bottom-right Orders deck (never duplicated on
-# target_card). Across Normal (1.0), Larger (1.3) and the scale ends, its verb always ends clear of its Enter keycap.
-func _check_card_keycap(h) -> void:
+# target_card). Across Normal (1.0), Larger (1.3) and the scale ends, its verb always stands whole and centred in the button (issue 4320: no key beside it).
+func _check_card_verb(h) -> void:
 	var tc = h.target_card
 	var L = h.ledger
 	var worst := 99999.0
 	var tag := ""
 	var no_dup := true
+	var no_keys := true
 	h.set_top(1, "Your turn (2 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
 	for kk in [0.6, 0.9, 1.0, 1.17, 1.3, 1.6, 2.2]:
 		tc.set_scale_k(kk)
@@ -184,12 +185,13 @@ func _check_card_keycap(h) -> void:
 					{"text": "Clear plan (Esc)", "act": "cancel", "on": true}]})
 			L.layout()
 			var verb: Array = L.items.filter(func(it): return str(it.role) == "action")
-			var keys: Array = L.items.filter(func(it): return str(it.role) == "key" and str(it.t) == "Enter")
-			if verb.is_empty() or keys.is_empty():
+			var button := Rect2(L.hits.filter(func(x): return x.act == "confirm")[0].r)
+			no_keys = no_keys and not L.items.any(func(it): return str(it.role) == "key")
+			if verb.is_empty():
 				worst = -1.0
-				tag = "%s at k=%.2f: missing Orders Fire CTA or Enter keycap" % [label, kk]
+				tag = "%s at k=%.2f: missing Orders Fire CTA" % [label, kk]
 				continue
-			var gap: float = float(keys[0].x) - _rect(verb[0]).end.x
+			var gap: float = minf(_rect(verb[0]).position.x - button.position.x, button.end.x - _rect(verb[0]).end.x)
 			if gap < worst:
 				worst = gap
 				tag = "%s at k=%.2f" % [label, kk]
@@ -197,7 +199,7 @@ func _check_card_keycap(h) -> void:
 	tc.set_scale_k(1.0)
 	L.k = 1.0
 	check(no_dup, "card: target_card never renders a duplicate floating Fire button across scales 0.6 to 2.2")
-	check(worst >= 1.0, "deck: the single Fire verb never touches its Enter keycap (closest %.1f px, %s)" % [worst, tag])
+	check(worst >= 1.0 and no_keys, "deck: the single Fire verb stays inside its button with no key beside it (closest %.1f px, %s)" % [worst, tag])
 
 
 func _card(fire: Dictionary) -> Dictionary:
@@ -221,7 +223,7 @@ func _check_fit_action_rounding() -> void:
 	root.add_child(h)
 	await _frames(2)
 	_check_rounding(h)
-	await _check_card_keycap(h)
+	await _check_card_verb(h)
 	var f_med: Font = h.ledger.f_med
 	for sc in [0.9, 1.0, 1.15, 1.25, 1.3]:
 		h.ledger.k = sc
@@ -250,8 +252,8 @@ func _check_verbs_help_and_hud_rm() -> void:
 	root.add_child(h)
 	await _frames(2)
 	var kt := h.keys_text(false)
-	check(kt.contains("bottom-right") and kt.contains("quick right-click cancel / clear plan"),
-		"HUD keys_text documents consolidated bottom-right Fire button and Esc / right-click cancel")
+	check(kt.contains("[b]Enter or Space[/b] plays the plan") and kt.contains("quick right-click clear plan"),
+		"HUD keys_text says what plays the plan and what clears it")
 	# Reduce Motion on HUD banner and toast
 	h.comms_still = true
 	h.banner("ROUND 2", HUD.BONE, 0.5)
@@ -311,7 +313,7 @@ func _check_campaign_ui_and_debrief() -> void:
 		ui.render()
 		await _frames(5)
 		var dr: PanelContainer = ui.page_box.find_child("RunOptionsDrawer", true, false)
-		var esc_hint: Button = dr.find_child("KeyHint_Esc", true, false) if dr != null else null
+		var esc_hint: Button = dr.find_child("BackButton", true, false) if dr != null else null
 		var done_btn: Button = null
 		if dr != null:
 			for b in dr.find_children("*", "Button", true, false):
@@ -344,7 +346,7 @@ func _check_campaign_ui_and_debrief() -> void:
 		var panel := overlay.get_child(1) as PanelContainer
 		check(panel.has_meta("t3_style") and panel.get_meta("t3_style") == T3.UTILITY and panel.has_meta("t3_state") and panel.get_meta("t3_state") == &"entered"
 			and root.get_visible_rect().grow(1.0).encloses(panel.get_global_rect())
-			and panel.find_child("KeyHint_Esc", true, false) != null
+			and panel.find_child("BackButton", true, false) != null
 			and panel.find_children("*", "Button", true, false).any(func(btn): return btn.text == "Done"),
 			"map drawer uses utility frame, Back and Done with instant entry at %.1fx" % sc)
 		overlay.queue_free()
@@ -437,7 +439,7 @@ func _check_cancel(b, label: String) -> void:
 	var orders: Array = b.hud.ledger._collect_orders(action)
 	check(action.get("label") == label and action.get("act") == "cancel"
 		and not orders.any(func(o): return o.act == "cancel")
-		and orders.any(func(o): return o.act == "end" and o.key == "Space"),
+		and orders.any(func(o): return o.act == "end" and o.tip.begins_with("End ship (Space or G)")),
 		label + " owns Esc once and End ship keeps Space")
 
 

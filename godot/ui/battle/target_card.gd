@@ -94,7 +94,6 @@ var crit_badge := Rect2()         # issue 4030 R3: the called shot's crit badge,
 var crit_stem := PackedVector2Array()   # issue 4030 R3: the line from the bracket down to its badge
 var trait_icons: Array[Dictionary] = []   # issue 4030 R3: {"r": Rect2, "kind": "shield_pierce" | "armor_pierce"}
 var fire_rect := Rect2()          # issue 4073: the Fire button, card local (Rect2() when hidden)
-var fire_key_rect := Rect2()      # issue 4073: its Enter keycap
 var call_cue_rect := Rect2()      # issue 4073: the quiet "called shot optional" line while no section is called
 var regen_badge := Rect2()        # issue 4129 (#020): terse hull-regen / Eclipse-reassembly badge in header
 var tag_row := false              # issue 4302: that badge has its own row under the name
@@ -285,7 +284,6 @@ func unpin() -> void:
 	close_rect = Rect2()
 	crit_badge = Rect2()
 	fire_rect = Rect2()
-	fire_key_rect = Rect2()
 	call_cue_rect = Rect2()
 	regen_badge = Rect2()
 	section_rects.clear()
@@ -980,7 +978,6 @@ func _layout_pinned_card() -> void:
 	crit_badge = Rect2()
 	crit_stem = PackedVector2Array()
 	fire_rect = Rect2()
-	fire_key_rect = Rect2()
 	call_cue_rect = Rect2()
 	regen_badge = Rect2()
 	paper_doll_hull_rect = Rect2()

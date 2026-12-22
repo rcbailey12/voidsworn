@@ -140,7 +140,7 @@ func run() -> void:
 	var tg: CheckBox = dr.find_child("MapTrialToggle", true, false)
 	var drawer_text: String = _texts(dr)
 	check(tg != null and tg.text.begins_with("Experimental mode"), "the test switch is labelled Experimental mode (%s)" % (tg.text if tg != null else "none"))
-	check(drawer_text.contains("test setting, not the tuned game"), "the drawer says in plain words what it is")
+	check(drawer_text.contains("Not the tuned game"), "the drawer says in plain words what it is")
 	var before: bool = C.map_trial_choice
 	tg.button_pressed = not before; await frames(3)
 	check(C.map_trial_choice == (not before), "the switch still turns the trial on and off")

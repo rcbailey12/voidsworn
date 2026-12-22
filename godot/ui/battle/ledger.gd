@@ -35,7 +35,7 @@ const DMG := GS.HULL_LOW
 # RULEBOOK 9.4's 17 px text floor and 20 px glyph floor with the entire bottom center unobstructed.
 const H8_1_SHIP_W := 428.0
 const H8_1_SHIP_H := 174.0
-const H8_1_RIGHT_W := 488.0   # issue 3370 run 5: room for two columns of padded orders with keycaps
+const H8_1_RIGHT_W := 488.0   # issue 3370 run 5: room for two columns of padded orders
 const H8_5_SHIP_W := 382.0
 const H8_5_SHIP_H := 148.0
 const H8_5_RIGHT_W := 388.0
@@ -73,13 +73,12 @@ const TOGGLE_W := 32.0        # the collapse control, in the Orders deck's top r
 const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
 const CUE_H := 30.0           # issue 3999: a consequence row above the commit (the warning shape and its words)
 const UNDO_H := 38.0          # issue 4269: H8-5's framed Undo button, on the consequence row or on a row of its own
-const QUIET_CAP_H := 22.0     # issue 4269: the commit button's small key cap, beside its verb
 const TITLE_SMALL := ["a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
 const ICON_GAP := 10.0        # icon to label
 const KEYCAP_H := 26.0
-const KEYCAP_PAD := 6.0       # keycap text to its sides
+const KEYCAP_PAD := 6.0       # its digit to its sides
 const SHADOW := 2.0           # the raised art's drop shadow at the bottom of its rect
 const CAP_MED := 0.68         # cap height over font size (Barlow Medium), to centre words optically in a face
 const CAP_NAME := 0.78        # Big Shoulders
@@ -462,25 +461,30 @@ func _action() -> Dictionary:
 		# The plan state selects the filled style. Only battle.gd knows the whole plan, including other targets.
 		var planned := bool(card.get("planned", false))
 		var hint: String = str(card.get("hint", ""))
-		var k_confirm := KeyBindings.key_label(&"vs_confirm")
 		return {"label": label, "act": "confirm", "glyph": glyph,
-			"planned": planned, "tip": "%s (%s)\n%s" % [label, k_confirm, hint] if planned else hint + "\nEsc cancels."}
+			"planned": planned, "tip": "%s (%s)\n%s" % [label, KeyBindings.confirm_keys(), hint]}
 	# While a targeting mode owns the click, do not replace Fire with End ship under the pointer.
 	var cancel := _button_data("cancel")
 	if bool(cancel.get("on", false)) and bool(cancel.get("primary", false)):
 		return {"label": _without_key(str(cancel.text)), "act": "cancel", "glyph": "cancel",
-			"tip": str(cancel.get("tip", "Esc cancels."))}
+			"tip": _titled(str(cancel.text), "Esc", str(cancel.get("tip", "")))}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
-			"tip": str(end_b.get("tip", "Finish this ship's turn (%s)." % KeyBindings.key_label(&"vs_end_ship")))}
+			"tip": _titled(str(end_b.get("text", "End ship")), KeyBindings.end_ship_keys(), str(end_b.get("tip", "")))}
 	if card.is_empty() and bool(top.get("end_on", false)) and top.get("end_text", "") == "End turn":
-		return {"label": "End turn", "act": "end", "glyph": "end", "tip": "End your turn; the enemy moves."}
+		return {"label": "End turn", "act": "end", "glyph": "end", "tip": _titled("End turn", KeyBindings.end_ship_keys(), "The enemy moves.")}
 	var next_b := _button_data("next")
 	if ship.is_empty() and bool(next_b.get("on", false)):
 		return {"label": _without_key(str(next_b.get("text", "Next ship"))), "act": "next", "glyph": "next",
-			"tip": str(next_b.get("tip", "Jump to the next ready ship (%s)." % KeyBindings.key_label(&"vs_next_ship")))}
+			"tip": _titled(str(next_b.get("text", "Next ship")), KeyBindings.key_label(&"vs_next_ship"), str(next_b.get("tip", "")))}
 	return {}
+
+
+# The bottom button's hover: its verb and its keys, then what it does (R593: the button wears no key, so this names it).
+static func _titled(words: String, keys: String, tip: String) -> String:
+	return "%s (%s)" % [_without_key(words), keys] + ("
+" + tip if tip != "" else "")
 
 
 func ensure_layout() -> void:
@@ -564,7 +568,7 @@ func _lay_out() -> void:
 	# Only widen the compact stack when doing so saves a weapon name at the 17 px floor.
 	var label := str(primary.get("label", ""))
 	if deck_collapsed and label.begins_with("Fire "):
-		var need := _width(title_case(label), f_med, ACTION_FS_MIN) + _quiet_cap_w(KeyBindings.keycap_for(&"vs_confirm")) + px(ICON_GAP)
+		var need := _width(title_case(label), f_med, ACTION_FS_MIN)
 		need += 2.0 * (px(PANEL_PAD) + px(BTN_PAD)) + px(TOGGLE_W) + px(BTN_GAP)
 		if need <= px(H8_1_RIGHT_W):
 			want_right_w = maxf(want_right_w, need)
@@ -797,7 +801,7 @@ func _turn_block(r: Rect2) -> Rect2:
 		var seg := plain(str(phase.get("text", ""))).split("  %s  " % char(183))
 		if seg.size() > 1:
 			count = seg[2] if seg.size() >= 4 else seg[1]
-			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\n%s or %s hurries the enemy's turn." % [KeyBindings.key_label(&"vs_confirm"), KeyBindings.key_label(&"vs_end_ship")]
+			tip = count + (" (%s)" % seg[3] if seg.size() >= 5 else "") + "\n%s hurries the enemy's turn." % KeyBindings.confirm_keys()
 	if count != "":
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
@@ -941,15 +945,14 @@ func _top_right(r: Rect2) -> Rect2:
 		y += ceilf(_text_h(f_med, 17)) + px(4)
 
 	if not hunter.is_empty():
-		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(10)
 		var nw := _width("Hunter", f_med, 18) + px(8)
 		var nm := str(hunter.get("name", ""))
 		if str(hunter.get("state", "")) != "":
 			nm += " (%s)" % str(hunter.state)
-		var avail := maxf(px(60), r.size.x - pad * 2.0 - dw - nw)
-		var used := _right(xr - dw, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
-		_right(xr - dw - used - px(8), y, "Hunter", f_med, 18, HUNTER)
-		_hit(Rect2(xr - dw - used - nw, y - px(2), dw + used + nw + px(4), px(26)), "", null, _hunter_tip())
+		var avail := maxf(px(60), r.size.x - pad * 2.0 - nw)
+		var used := _right(xr, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
+		_right(xr - used - px(8), y, "Hunter", f_med, 18, HUNTER)
+		_hit(Rect2(xr - used - nw, y - px(2), used + nw + px(4), px(26)), "", null, _hunter_tip())
 		y += ceilf(_text_h(f_med, 18)) + px(4)
 
 	var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
@@ -972,7 +975,7 @@ func _foe_tip(faction: String) -> String:
 	return "\n".join(lines)
 
 
-# The utility plate in the corner of the screen: [ Retreat ] [ Menu  Esc ], kit command buttons with their words centred on
+# The utility plate in the corner of the screen: [ Retreat ] [ Menu ], kit command buttons with their words centred on
 # the face (issue 3370 run 5).
 func _menu_plate(r: Rect2) -> Rect2:
 	var pad := px(7)
@@ -982,22 +985,18 @@ func _menu_plate(r: Rect2) -> Rect2:
 	var box_mark := marks.size()
 	_panel(Rect2(), "card")
 	var word_w := _width("Menu", f_med, 18)
-	var menu_w := px(BTN_PAD) + word_w + px(ICON_GAP) + _keycap_width("Esc") + px(7)
+	var menu_w := word_w + px(BTN_PAD) * 2.0
 	var menu_btn := Rect2(r.end.x - pad - menu_w, y, menu_w, btn_h)
-	var hi := _hit(menu_btn, "menu", null, "Settings, how to play, view options, retreat and quit.")
+	# Esc steps back through an open plan or an armed gun before it opens the menu, so the hover names it only when it does.
+	var hi := _hit(menu_btn, "menu", null, "Menu" if _esc_steps_back() else "Menu (Esc)")
 	_panel(menu_btn, "btn", false, hi)
-	# Esc steps back through an open plan or an armed gun before it opens the menu, so the button names it only when it does.
-	if _esc_steps_back():
-		_text(roundf(menu_btn.get_center().x - word_w * 0.5), word_y, "Menu", f_med, 18, TEXT)
-	else:
-		_text(menu_btn.position.x + px(BTN_PAD), word_y, "Menu", f_med, 18, TEXT)
-		_keycap(menu_btn.end.x - px(7), word_y + f_med.get_ascent(_fpx(18)), "Esc", false, "menu_key")
+	_text(menu_btn.position.x + px(BTN_PAD), word_y, "Menu", f_med, 18, TEXT)
 	var left := menu_btn.position.x
 	if bool(retreat.get("on", false)):
 		var disabled := bool(retreat.get("off", false))
 		var ret_w := _width("Retreat", f_med, 18) + px(BTN_PAD) * 2.0
 		var ret_r := Rect2(left - px(BTN_GAP) - ret_w, y, ret_w, btn_h)
-		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
+		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Shows the cost first.")
 		_panel(ret_r, "btn_disabled" if disabled else "btn", false, ret_hi)
 		_text(ret_r.position.x + px(BTN_PAD), word_y, "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
 		left = ret_r.position.x
@@ -1121,7 +1120,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	if bool(row.get("flag", false)):
 		tip += "\nYour flagship."
 	var pickable: bool = st != "Lost" and not enemy_turn() and (ask.get("kind") != "skill_target" or not row.get("sel", false))
-	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
+	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip)
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
 	var ix := r.position.x + px(FLEET_ROW_INSET)   # issue 4054 A8: clear of the orange selection stripe
@@ -1501,27 +1500,19 @@ static func gun_sides(weapons: Array) -> PackedStringArray:
 # Issue 4030 (Ryan Dec 15: visual clarity): one structure on both decks, read top to bottom, the commit last.
 #   H8-1:  [ the first group's name                                                              collapse chevron ]
 #          [ the armed-gun prompt while one gun is armed (issue 4073, plan or not), else the Teaching tips prompt with no plan ]
-#          [ Tactical orders in a two-column grid: icon, label, right-aligned keycap; a lone order spans both columns, so no
+#          [ Tactical orders in a two-column grid: icon, label; a lone order spans both columns, so no
 #            cell is ever empty ]
 #          [ a rule named Turn / Plan (issue 4302) ]
 #          [ Turn L / Turn R, Undo / Clear Plan, End Ship / Next Ship: each pair shares a row ]
 #          [ the plan's warning line ]
-#          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship [Enter] ]
-#   H8-5:  the same with icon-only orders (the armed-gun prompt too; the how-to prompt is H8-1 only): the two groups share a
+#          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship ]
+#   H8-5:  the same with icon-only orders (the armed-gun prompt too): the two groups share a
 #          row with a hairline between them, or take a row each when one is too short; the chevron ends the first row.
 # The bottom row is what Enter or Space commits; with a plan open End Ship steps into the grid as a quiet order.
 
-func _teach() -> bool:
-	return bool(card.get("teach", false))
-
-
-func _prompt_row(primary: Dictionary) -> bool:
-	return not deck_collapsed and _teach() and mine_turn() and ask.is_empty() and str(primary.get("act", "")) != "confirm"
-
-
 # Issue 4073 (Ryan's Playtest 4, Dec 17 2026: a weapon row armed one gun with no word on screen): the gun armed from its
-# row or keys 1 to 6 (battle.gd _card_info "armed"), {} when none. Its prompt shows on both decks, with or without
-# Teaching tips and over an open plan, until the gun is aimed.
+# row or keys 1 to 6 (battle.gd _card_info "armed"), {} when none. Its prompt shows on both decks, over an open plan
+# too, until the gun is aimed.
 func _armed() -> Dictionary:
 	if not mine_turn() or not ask.is_empty():
 		return {}
@@ -1533,11 +1524,9 @@ static func _weapon_key(index: int) -> String:
 	return KeyBindings.keycap_for(act) if act != &"" else ""
 
 
-# The orders panel's top row: the armed-gun prompt, else the Teaching tips how-to, else none.
-func _prompt_h(primary: Dictionary) -> float:
-	if not _armed().is_empty():
-		return px(ARMED_H) + px(SECTION_GAP)
-	return px(ACTION_H) + px(SECTION_GAP) if _prompt_row(primary) else 0.0
+# The orders panel's top row: the armed-gun prompt, else none.
+func _prompt_h() -> float:
+	return 0.0 if _armed().is_empty() else px(ARMED_H) + px(SECTION_GAP)
 
 
 func _cell_h() -> float:
@@ -1605,7 +1594,7 @@ func _commit_h(primary: Dictionary, iw: float) -> float:
 func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[Dictionary]) -> float:
 	var pad := px(PANEL_PAD)
 	var iw := panel_w - pad * 2.0
-	var total := pad * 2.0 + _commit_h(primary, iw) + _prompt_h(primary)
+	var total := pad * 2.0 + _commit_h(primary, iw) + _prompt_h()
 	if not deck_collapsed:
 		total += px(HEAD_H) + px(4)
 	var rws := _order_rows(_grid_first_w(iw), orders)
@@ -1642,14 +1631,6 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	if not armed_p.is_empty():
 		_armed_row(Rect2(ix, cur_y, iw, px(ARMED_H)), armed_p)
 		cur_y += px(ARMED_H) + px(SECTION_GAP)
-	elif _prompt_row(primary):
-		# Teaching tips only (issue 3370 run 5): a recessed well with the one-line how-to; keycaps teach the rest.
-		var pr := Rect2(ix, cur_y, iw, px(ACTION_H))
-		_panel(pr, "well")
-		var sl := _trim("Click a hex to move, an enemy to aim", f_body, 17, iw - px(24))
-		_text(roundf(pr.get_center().x - _width(sl, f_body, 17) * 0.5), roundf(pr.get_center().y - _text_h(f_body, 17) * 0.5),
-			sl, f_body, 17, TEXT2, "action_hint")
-		cur_y += px(ACTION_H) + px(SECTION_GAP)
 
 	var commit_y := r.end.y - pad - _commit_h(primary, iw)
 	if deck_collapsed and not bare:
@@ -1667,8 +1648,8 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, act_h)
 	if not primary.is_empty():
 		_action_box(Rect2(ix, cur_y, iw - (tog_w + gap if bare else 0.0), act_h), primary)
-	var tog_tip := "Expand deck\nLabelled orders and the full ship diagram. Saved in settings." if deck_collapsed else \
-		"Compact deck\nIcon-only orders: names and keys on hover. Saved in settings."
+	var tog_tip := "Full deck" if deck_collapsed else \
+		"Compact deck"
 	var tog_hi := _hit(toggle_r, "deck_collapse", null, tog_tip)
 	_panel(toggle_r, "row", false, tog_hi)   # quiet at rest; it lifts into a button under the pointer
 	var tog_ic := 20.0
@@ -1677,8 +1658,8 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT2)
 
 
-# Issue 4073: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's own key and "All
-# Guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
+# Issue 4073: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's number and
+# "All Guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
 # it". Never "click again": a second click on an aimed enemy fires.
 func _armed_row(r: Rect2, a: Dictionary) -> void:
 	_panel(r, "well")
@@ -1689,16 +1670,16 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	var y1 := roundf(r.position.y + (r.size.y - lh * 2.0 - gap) * 0.5)
 	var y2 := y1 + lh + gap
 	var hint := "Click a red-ringed enemy to aim it"
-	_hit(r, "", null, "%s armed. %s alone. Click its row again or choose All Guns to reset." % [a.name, hint])
+	_hit(r, "", null, "%s fires alone. All Guns resets." % a.name)
 	var word := "All Guns"
 	var word_w := _width(word, f_med, 17)
 	var key := _weapon_key(int(a.i))
-	var cap_w := _keycap_width(key) if key != "" else 0.0
-	var group_w := (cap_w + px(8) if key != "" else 0.0) + word_w
+	var badge := key.is_valid_int()   # the gun's number shows (R593); a gun the player put on a letter says it on the hover
+	var group_w := word_w + (px(8) + px(KEYCAP_H) if badge else 0.0)
 	_hit(Rect2(in_r - group_w - px(4), r.position.y, group_w + px(8), r.size.y * 0.5 + px(2)), "arm", int(a.get("i", -1)),
 		"All Guns%s\nAim with every free gun that bears on the next target." % ((" (%s)" % key) if key != "" else ""))
 	_text(in_r - word_w, y1, word, f_med, 17, TEXT, "key_word")
-	if key != "":
+	if badge:
 		_keycap(in_r - word_w - px(8), y1 + f_med.get_ascent(_fpx(17)), key)
 	var head_room := in_r - group_w - px(ICON_GAP) - in_x
 	var gun := _trim(str(a.name), f_med, 17, head_room - _width(" armed", f_med, 17))
@@ -1708,8 +1689,8 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 
 # Issue 3999: the rows above the action row while a plan is open: the plan's consequence cue (the warning shape and its
 # words from the battle's card: "Ends movement · Can't undo fire", or only "Can't undo fire" for a Glasswright, which keeps
-# its move after firing, R396). On H8-5, where the orders are icons, the plan's one Undo is a framed button here with its
-# key (issue 4269) and leaves the icon row; H8-1 keeps it in the grid. One row when both fit, else the cue first.
+# its move after firing, R396). On H8-5, where the orders are icons, the plan's one Undo is a framed button here (issue
+# 4269) and leaves the icon row; H8-1 keeps it in the grid. One row when both fit, else the cue first.
 func _cue_rows(primary: Dictionary, iw: float) -> Array:
 	if str(primary.get("act", "")) != "confirm":
 		return []
@@ -1732,7 +1713,7 @@ func _cue_row_h(cr: Dictionary) -> float:
 
 
 func _undo_w() -> float:
-	return px(BTN_PAD) * 2.0 + _width("Undo", f_med, 17) + px(8) + _keycap_width(KeyBindings.keycap_for(&"vs_undo"))
+	return px(BTN_PAD) * 2.0 + _width("Undo", f_med, 17)
 
 
 func _cue_row(r: Rect2, cr: Dictionary) -> void:
@@ -1750,13 +1731,12 @@ func _cue_row(r: Rect2, cr: Dictionary) -> void:
 				else ", and the ship cannot move or turn again this activation"])
 	if undo:
 		var ub := _button_data("undo")
-		var undo_key := KeyBindings.keycap_for(&"vs_undo")
+		var undo_key := KeyBindings.key_label(&"vs_undo")
 		var ur := Rect2(r.end.x - _undo_w(), r.position.y, _undo_w(), px(UNDO_H))
 		var hi := _hit(ur, "undo", null, "%s\n%s" % ["Undo (%s)" % undo_key, str(ub.get("tip", "Take back the plan's last step."))])
 		_panel(ur, "btn", false, hi)
 		var ty := _centred_y(cy, f_med, 17, CAP_MED)
 		_text(ur.position.x + px(BTN_PAD), ty, "Undo", f_med, 17, TEXT, "key_word")
-		_keycap(ur.end.x - px(BTN_PAD), ty + f_med.get_ascent(_fpx(17)), undo_key)
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1776,7 +1756,7 @@ func _paint_orders_grid(r: Rect2, orders: Array[Dictionary], first_w := -1.0) ->
 	var rules_n := rws.count([])
 	var row_h := minf(_cell_h(), floorf((r.size.y - gap * float(rws.size() - 1) - px(HEAD_H) * rules_n) / float(rws.size() - rules_n)))
 	var y := r.position.y
-	# H8-1 cells share one column width, so a lone order spans the row and every keycap lines up on the right edge.
+	# H8-1 cells share one column width, so a lone order spans the row.
 	for row_i in rws.size():
 		var row: Array = rws[row_i]
 		if row.is_empty():
@@ -1817,42 +1797,18 @@ func _centred_y(cy: float, f: Font, fs: float, cap: float) -> float:
 	return roundf(cy + px(fs) * cap * 0.5 - f.get_ascent(_fpx(fs)))
 
 
-func _keycap_width(key: String) -> float:
-	var shown: String = T3.KEYCAP_TEXT.get(key, key)
-	return maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
-
-
-# A keycap pill whose right edge is at x_right, its key's baseline on `baseline` (issue 3737: the key shares its label's
-# baseline). Returns the pill's width. A dim cap marks a key whose order is unavailable.
-func _keycap(x_right: float, baseline: float, key: String, dim := false, role := "key") -> float:
-	var shown: String = T3.KEYCAP_TEXT.get(key, key)
-	var tw := _width(shown, f_num, 17)
+# A numeral pill whose right edge is at x_right, its digit's baseline on `baseline` (issue 3737: it shares its label's
+# baseline). Numbers only (R593): a prompt's answers and the armed gun's own. No button wears a letter or a named key; its hover says it.
+func _keycap(x_right: float, baseline: float, digit: String) -> void:
+	var tw := _width(digit, f_num, 17)
 	var cap_h := px(KEYCAP_H)
-	var cap_w := _keycap_width(key)
-	# the face (above the 3.6 px front lip) centres on the key's capitals
+	var cap_w := maxf(px(KEYCAP_H), tw + px(KEYCAP_PAD) * 2.0)
+	# the face (above the 3.6 px front lip) centres on the digit
 	var cap_mid := baseline - px(17) * 0.38
 	var face_h := cap_h - px(3)
 	var cap_r := Rect2(roundf(x_right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
-	_panel(cap_r, "keycap_dim" if dim else "keycap")
-	var asc := f_num.get_ascent(_fpx(17))
-	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - asc, shown, f_num, 17, TEXT3 if dim else TEXT2, "join" if dim else role)
-	return cap_w
-
-
-# Issue 4269 (Ryan's pick 1A): the commit button's key, small and quiet: Barlow on a flat wash with no raised edge, so the
-# verb leads. Returns its rect; `baseline` is the verb's.
-func _quiet_cap(x: float, baseline: float, key: String, on_ember: bool) -> Rect2:
-	var shown: String = T3.KEYCAP_TEXT.get(key, key)
-	var h := px(QUIET_CAP_H)
-	var r := Rect2(roundf(x), roundf(baseline - px(17) * 0.38 - h * 0.5), _quiet_cap_w(key), h)
-	_panel(r, "quiet_cap_ember" if on_ember else "quiet_cap")
-	_text(roundf(r.get_center().x - _width(shown, f_body, 17) * 0.5), baseline - f_body.get_ascent(_fpx(17)), shown, f_body, 17,
-		GS.ON_EMBER if on_ember else TEXT2, "key")
-	return r
-
-
-func _quiet_cap_w(key: String) -> float:
-	return roundf(maxf(px(QUIET_CAP_H), _width(T3.KEYCAP_TEXT.get(key, key), f_body, 17) + px(KEYCAP_PAD) * 2.0))
+	_panel(cap_r, "keycap")
+	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - f_num.get_ascent(_fpx(17)), digit, f_num, 17, TEXT2, "key")
 
 
 func _action_box(r: Rect2, a: Dictionary) -> void:
@@ -1863,25 +1819,14 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
 	_panel(r, "ember" if planned else "primary", false, hi)
-	var key: String = {
-		"confirm": KeyBindings.keycap_for(&"vs_confirm"),
-		"end": KeyBindings.keycap_for(&"vs_end_ship"),
-		"next": KeyBindings.keycap_for(&"vs_next_ship"),
-		"cancel": "Esc",
-	}.get(a.act, "")
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
-	# Issue 4077: the key's room comes off first, so at no scale do the verb and its key meet or clip by a pixel.
 	var room := r.end.x - px(BTN_PAD) - left
-	var cap_w := px(ICON_GAP) + _quiet_cap_w(key) if key != "" else 0.0
-	var fit := fit_action(title_case(str(a.label)), room - cap_w, f_med, k)
-	var lab := _trim(str(fit.t), f_med, fit.fs, room - cap_w)
+	var fit := fit_action(title_case(str(a.label)), room, f_med, k)
+	var lab := _trim(str(fit.t), f_med, fit.fs, room)
 	var lw := ceilf(_width(lab, f_med, fit.fs))
-	var lx := clampf(roundf(r.get_center().x - (lw + cap_w) * 0.5), left, maxf(left, floorf(left + room - lw - cap_w)))
-	var ly := _centred_y(cy, f_med, fit.fs, CAP_MED)
-	_text(lx, ly, lab, f_med, fit.fs, GS.ON_EMBER if planned else EMBER, "action")
-	if key != "":
-		_quiet_cap(lx + lw + px(ICON_GAP), ly + f_med.get_ascent(_fpx(fit.fs)), key, planned)
+	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(left + room - lw)))
+	_text(lx, _centred_y(cy, f_med, fit.fs, CAP_MED), lab, f_med, fit.fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
 # Issue 4269: the commit's verb in Title Case ("Fire Null Cannon", "Move and Fire"). A weapon keeps its own capitals and the
@@ -1959,7 +1904,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 		if details != "":
 			tip += "\n" + details
 		if cmd.get("ready", false):
-			tip += "\nPress the order twice to give it (click or use %s)." % cmd_key
+			tip += "\nPress it twice to give the order."
 		by_slot["command"] = {
 			"act": "command", "label": cmd_name,
 			"on": bool(cmd.get("ready", false)), "glyph": Icons.order(str(cmd.get("id", "command"))),
@@ -1970,12 +1915,12 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			continue
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
-			var raw := str(b.text)
-			var hk := KeyBindings.keycap_for(&"vs_undo") if id == "undo" else "Esc"
-			var head := raw if "(" in raw else "%s (%s)" % [raw, hk]
+			var label := "Undo" if id == "undo" else _without_key(str(b.text))
+			var hk := KeyBindings.key_label(&"vs_undo") if id == "undo" else "Esc"
+			var head := "%s (%s)" % [label, hk]
 			var body := str(b.get("tip", "Take back the last step." if id == "undo" else "Cancel the current plan."))
 			by_slot[id] = {
-				"act": id, "label": "Undo" if id == "undo" else _without_key(raw), "on": true, "glyph": id,
+				"act": id, "label": label, "on": true, "glyph": id,
 				"tip": head + ("\n" + body if body != "" else ""), "active": false, "cooldown": 0, "key": hk,
 			}
 	var p_act := str(primary.get("act", ""))
@@ -1986,7 +1931,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 		if bool(b.get("on", false)):
 			var raw := str(b.text)
 			var hk := KeyBindings.keycap_for(&"vs_end_ship") if id == "end" else KeyBindings.keycap_for(&"vs_next_ship")
-			var head := raw if "(" in raw else "%s (%s)" % [raw, hk]
+			var head := "%s (%s)" % [_without_key(raw), KeyBindings.end_ship_keys() if id == "end" else hk]
 			var body := str(b.get("tip", ""))
 			by_slot[id] = {
 				"act": id, "label": _without_key(raw), "on": true, "glyph": id,
@@ -2002,7 +1947,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 	return out
 
 
-# Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
+# Every order that has a key names it on its hover, on both decks (R593).
 const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X"}   # issue 4054 B4: H, never F (camera focus)
 const ORDER_ACTIONS := {
 	"brace": &"vs_brace",
@@ -2047,14 +1992,6 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 	var ty := _centred_y(cy, f_med, 18, CAP_MED)
 	var baseline := ty + f_med.get_ascent(_fpx(18))
 	var right := r.end.x - px(8)
-	var key := str(o.get("key", "")) if cooldown <= 0 else ""
-	if key != "":
-		var shown: String = T3.KEYCAP_TEXT.get(key, key)
-		var cap_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
-		# The keycap goes only where the label still reads whole beside it (the tip always names the key).
-		if _width(label, f_med, 18) + px(ICON_GAP) + cap_w <= right - tx:
-			_keycap(right, baseline, key, not enabled)
-			right -= cap_w + px(ICON_GAP)
 	var spare := str(o.get("spare", ""))
 	if spare != "":
 		var sw := _width(spare, f_num, 17)
@@ -2451,10 +2388,8 @@ func _paint_panel(m: Dictionary) -> void:
 				draw_style_box(T3.cmd_box("cmd", "active", k), r)
 			elif live and is_hov:
 				draw_style_box(T3.cmd_box("cmd", "hover", k), r)
-		"keycap", "keycap_dim":
-			draw_style_box(T3.keycap_box(k, style == "keycap_dim"), r)
-		"quiet_cap", "quiet_cap_ember":
-			draw_rect(r, Color(GS.ON_EMBER, 0.16) if style == "quiet_cap_ember" else Color(TEXT2, 0.12))
+		"keycap":
+			draw_style_box(T3.keycap_box(k), r)
 		"shield_track":
 			draw_style_box(H5.shield_bar_track_box(), r)
 		"shield_fill":

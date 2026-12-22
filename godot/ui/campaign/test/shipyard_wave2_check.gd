@@ -252,19 +252,19 @@ func _check_compare_toggle() -> void:
 	key.pressed = true
 	yard._unhandled_key_input(key)
 	check(not yard._compare and yard.compare_baseline("buyHull") == "", "C turns the compare off")
-	check(yard._compare_words.text == "Offers stand alone" and yard._compare_pill.get_node("Hint/Words").text == "Compare: Off", "the toggle and its words say the offer stands alone")
+	check(yard._compare_words.text == "Offers stand alone" and yard._compare_pill.text == "Compare: Off", "the toggle and its words say the offer stands alone")
 	check(yard._tracks.keys().all(func(k): return yard._tracks[k]["col"].get_meta("track_state") == "alone"), "with compare off each track shows the offer alone")
 	var geo: Dictionary = yard.diagram.get_delta_geometry()
 	check(not geo.get("compare", true) and geo["gained_cells"].is_empty() and geo["lost_cells"].is_empty(), "with compare off the bench drops the ghost")
 	var alone := PreviewOp.plan(C, "buyHull", "warden", -1)
 	var shown := _preview_rows(yard)
 	check(shown == alone["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "with compare off the change list is the offer's own rows")
-	var hint: Button = yard.find_child("KeyHint_C", true, false)
-	check(hint != null, "the Hull Broker shows the [C] Compare key hint")
+	var hint: Button = yard.find_child("CompareToggle", true, false)
+	check(hint != null and hint.get_child_count() == 0 and hint.tooltip_text.ends_with("(C)"), "the Hull Broker's Compare toggle wears no key and names C on its hover")
 	if hint != null:
 		hint.pressed.emit()
 	check(yard._compare and yard.compare_baseline("buyHull") == flag_uid and yard._compare_words.text.begins_with("Comparing ") and yard._compare_words.text.ends_with(" with " + str(yard.selected["name"])),   # issue 4054 B3
-		"the key hint turns the compare back on against the selected ship")
+		"the toggle turns the compare back on against the selected ship")
 	var shift := InputEventKey.new()
 	shift.keycode = KEY_C
 	shift.pressed = true

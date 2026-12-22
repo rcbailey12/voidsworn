@@ -211,7 +211,7 @@ func _check_command() -> void:
 	_free(b6)
 	# The confirm toast names the real button.
 	var toast: String = Battle._command_confirm_toast("Fire for effect")
-	check(toast.contains("Fire for effect [C]") and not toast.contains("Click Command again"), "2: the confirm toast names the Command button: " + toast)
+	check(toast == "Press Fire for effect again to give the order." and not toast.contains("Click Command again"), "2: the confirm toast names the Command button: " + toast)
 	var src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
 	check(not src.contains("Click Command again"), "2: no 'Click Command again' toast is left in battle.gd")
 

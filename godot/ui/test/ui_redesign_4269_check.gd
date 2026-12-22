@@ -748,7 +748,7 @@ func _check_battle(size: Vector2i, scale: float, tag: String) -> void:
 	await _frames()
 
 
-# Ryan's pick 1A: the commit in Title Case, one small quiet key cap on its baseline, one Undo.
+# Ryan's pick 1A: the commit in Title Case, centred, one Undo. Issue 4320 (R593): no button on the console wears a key.
 func _check_commit(h: HUD, order: String, want: String, tag: String) -> void:
 	var L: Ledger = h.ledger
 	_feed(h, OBJECTIVES.keys()[0], order)
@@ -756,28 +756,17 @@ func _check_commit(h: HUD, order: String, want: String, tag: String) -> void:
 	L.ensure_layout()
 	_audit_items(L.items, Rect2(Vector2.ZERO, Vector2(root.size)), tag)
 	var planned := order != ""
-	var key := "Enter" if planned else "Space"
 	var verb := L.items.filter(func(it): return it.role == "action")
-	var caps := L.marks.filter(func(m): return m.k == "panel" and str(m.style).begins_with("quiet_cap"))
-	var keys := L.items.filter(func(it): return it.role == "key" and it.t == key)
 	check(verb.size() == 1 and verb[0].t == want, "%s: the commit reads in Title Case (%s)" % [tag, str(verb.map(func(it): return it.t))])
-	check(caps.size() == 1 and keys.size() == 1, "%s: one quiet cap and one %s (%d, %d)" % [tag, key, caps.size(), keys.size()])
-	if verb.size() == 1 and caps.size() == 1 and keys.size() == 1:
-		var cap := Rect2(caps[0].r)
+	var keys := L.items.filter(func(it): return it.role == "key" or it.t in ["Enter", "Space", "Esc", "Bksp", "Tab"])
+	check(keys.is_empty() and not L.marks.any(func(m): return m.k == "panel" and str(m.style).contains("cap")), "%s: no key on any button (%s)" % [tag, str(keys.map(func(it): return it.t))])
+	if verb.size() == 1:
 		var words: Rect2 = L.item_rect(verb[0])
 		var button := Rect2(L.hits.filter(func(x): return x.act == ("confirm" if planned else "end"))[0].r)
-		check(button.encloses(cap) and cap.grow(0.5).encloses(L.item_rect(keys[0])) and absf((keys[0].y + keys[0].asc) - (verb[0].y + verb[0].asc)) <= 1.0,
-			"%s: the key sits in its cap, inside the button, on the verb's baseline" % tag)
-		check(cap.position.x >= words.end.x and cap.position.x - words.end.x <= L.px(20), "%s: right beside the verb (%.0f px)" % [tag, cap.position.x - words.end.x])
-		check(cap.size.y <= button.size.y * 0.6 and float(keys[0].size) <= float(verb[0].size) and keys[0].f != verb[0].f,
-			"%s: smaller and lighter than the verb (%.0f of %.0f px)" % [tag, cap.size.y, button.size.y])
-		check(not planned or keys[0].col == GS.ON_EMBER, tag + ": dark on the filled ember")
+		check(button.encloses(words) and absf(words.get_center().x - button.get_center().x) <= L.px(4), "%s: the verb is centred in its button (%s in %s)" % [tag, words, button])
 	var undos := L.hits.filter(func(x): return x.act == "undo")
-	check(undos.size() == int(planned) and L.items.filter(func(it): return it.t == "Bksp").size() == int(planned) and L.items.filter(func(it): return it.t == "Undo").size() == int(planned),
-		"%s: Undo shows once, with its key (%d)" % [tag, undos.size()])
-	# issue 4302: the Menu button names Esc too, but only while no open plan has it
-	check(L.items.filter(func(it): return it.t in ["Enter", "Esc"] and it.role != "menu_key").size() == int(planned) * (1 if L.deck_collapsed else 2), tag + ": no key row repeats the buttons' keys")
-	check(L.items.filter(func(it): return it.role == "menu_key" and it.t == "Esc").size() == int(not planned), tag + ": Esc is on the Menu button only while no plan would take it")
+	check(undos.size() == int(planned) and L.items.filter(func(it): return it.t == "Undo").size() == int(planned) and undos.all(func(x): return str(x.tip).begins_with("Undo (")),
+		"%s: Undo shows once, its key on the hover (%d)" % [tag, undos.size()])
 
 
 # Ryan's pick 2A: the pinned enemy card between the two decks, on their baseline, wherever its ship is, with no wire.

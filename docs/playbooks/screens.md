@@ -27,14 +27,15 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 - **Three faces, one job each**: Big Shoulders Display for names in capitals (never under 28 px at 1080, never a sentence),
   Barlow for every sentence and joining word, Azeret Mono for figures and keys.
 - **No panels.** Words sit on a smooth darkening of the scene (about 94% black, full strength under the words, fading to
-  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows (superseded by R585: every screen now takes the Tier 3 kit's keycap pills and baked bevel art, see "Tier 3 UI checks" below).
+  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows (superseded by R585: every screen now takes the Tier 3 kit's baked bevel art, with number keys only on buttons, R593, see "Tier 3 UI checks" below).
 - **One box per screen**: the action, a 2 px square ember outline 56 px tall with its key on the right, filled ember under the
   pointer. Dialogs (the menu, the end card) and hover tips are near-black squares with a hairline edge.
 - **Width follows the decision (R218).** Sheet and panel widths are set by the decision the screen holds, not by how much
   data exists, and the scene keeps most of the screen. When Ryan rules a width on one screen, it is written here as the rule
   for every sheet. Ryan, Nov 11 2026: "the side left panel takes up a ton of the screen. It's like 30-40% of the screen and
   blocking a lot that's going on."
-- **Keys after words**, in the figure face and the second strength: "Brace B", "End ship Space". No key caps (superseded by R585: keys are keycap pills from the Tier 3 kit, see "Tier 3 UI checks" below).
+- **Keys on the hover (R593, issue 4320).** A button wears no letter and no named key: its hover reads "Brace (B)" or "End ship (Space or G)", and Key Bindings lists them all. Only numbers show: 1 up on choices and routes, and a gun's own 1 to 6.
+- **Enter and Space both confirm (R593).** Take the keys from `KeyBindings.is_menu_confirm` outside battle, and name them with `KeyBindings.confirm_keys()` and `end_ship_keys()`. A page that hears keys itself stops at `KeyBindings.is_typing` first.
 - **Say less (R177).** Only what the screen's decision needs is on it; the rest is one hover or one key away, and the pull
   request lists every moved item and how it is reached. Nothing is deleted from the game.
 - **Readability, checked by a test**: nothing under 17 px at 1080, three strengths, 4.5 to 1 over the brightest and darkest
@@ -80,7 +81,7 @@ the full target card beside it (paper-doll with latest damage, armour and evasio
 by clicking a section on the silhouette, no circle or ring round the target). One card at a time. Every number comes from godot/rules.
 
 In planning (issue 4073, Ryan's Playtest 4, Dec 17 2026), the hover readout changes from "Click to aim" to "Click again to fire".
-An aimed card ends in the deck's filled ember button and Enter keycap. Both buttons name the whole plan, including every
+An aimed card ends in the deck's filled ember button. Both buttons name the whole plan, including every
 gun in a split volley. "Hull aimed · called shot optional" sits beside HULL until a section is called.
 X, Esc or a click on empty space closes the card and keeps the aim. Clicking the aimed ship reopens the card.
 A second click on an enemy with no shot planned only closes its card.
@@ -137,15 +138,14 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
 - The ghost is the see-through hull with a bright outline (an inverted shell, `GHOST_EDGE`); picked enemies wear the lock
   ring; the card lists the move, each pick with its expected damage from the ghost, and the free guns left.
 - Moving or turning the ghost keeps the picks whose guns still bear and says which fell away.
-- Commit with Enter, the deck button, the target card's Fire button, or a second click on the planned hex or an aimed
+- Commit with Enter or Space, the deck button, the target card's Fire button, or a second click on the planned hex or an aimed
   enemy whose card is open. One `_cmd` sends `api.move`
   (or `api.rotate` for a turn in place) and then each pick's `api.fire`, so the batch plays move then fire as one event, and issue 1581's look-ahead turns the
   guns while the hull brakes. A pick the move made impossible is dropped with a toast.
-- Backspace pops one step. With no plan open it is the rules' undo of a played move (9.17). Esc closes the card first,
+- With nothing planned, Space or G ends the ship (issue 4320). Backspace pops one step. With no plan open it is the rules' undo of a played move (9.17). Esc closes the card first,
   then clears the whole plan. Any rules command clears the plan.
-- While a plan is open the card's status line says what the plan does, ahead of the ship's flags (they move to its tip),
-  and its keys ("Enter plays · Backspace undoes · Esc clears") get their own row under the action button, so no odds
-  height pushes them off the sheet (Artoo on PR 1643): Ryan wants every action clearly understood (Nov 22). Enemies a click would aim at wear the red ring; the target block shows each gun's hit chance from the ghost.
+- While a plan is open the card's status line says what the plan does, ahead of the ship's flags (they move to its tip).
+  Its keys are on the buttons' hovers (R593): Ryan wants every action clearly understood (Nov 22). Enemies a click would aim at wear the red ring; the target block shows each gun's hit chance from the ghost.
 - While any event plays (a commit, an enemy turn) the whole bottom sheet steps aside: ship, guns, odds, orders and the
   fleet strip (`hud.set_playing(busy)`, ledger `playing`); the log stays. It pops back when the event ends (issue 1708,
   Ryan Nov 22: "hide the card during the scene and then pop it back up").
@@ -174,9 +174,9 @@ and a loss mark for a battle with losses. Its hover gives the counts. Older logs
 the order from aggregate totals.
 
 The only ember box is Confirm heir (since issue 3894, R585: the Tier 3 kit's filled go button; the heir crests are kit
-command buttons with the named heir on the active art; keyed routes are kit key hints, a keycap pill plus words; the exits
+command buttons with the named heir on the active art; keyed routes are plain words with their key on the hover, R593; the exits
 are kit command buttons; meters use the kit slider's recessed track and ember fill; the detail view is a kit utility frame
-with an Esc Close key hint). The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
+with a Close button). The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
 a different crest is local until confirmation. Confirm once, then the box becomes Play as the suggested faction (or Pick
 the next faction). Pick a faction and Title screen stay inert until confirmation. Opening doctrine, hull rewards or the
 lineage tree carries a Back to ledger route, including after a purchase, so those screens cannot bypass the heir decision.
@@ -206,14 +206,14 @@ Every moved item and its route:
 | Overflow XP, banked shadow XP and Heat XP | admiral line A |
 | Core protocol counts, next sync tier and every crossed-tier sentence | Core sync S, with meters |
 | Hunter lessons, adaptations, raids, deaths, and no-meeting/no-weakness cases | Hunter lesson L |
-| Current heir, candidate ranks, standing shadow XP, keep current and confirm | crest cards; current heir preselected; Confirm heir Enter |
+| Current heir, candidate ranks, standing shadow XP, keep current and confirm | crest cards; current heir preselected; Confirm heir (Enter or Space) |
 | Exact standout sentence, complete surviving roster, captain ranks and ship figures | flagship-name and picture hovers; full fleet F |
 | Captains lost | foot strip, loss-figure hover, and full fleet F |
 | Next faction description | next-faction name hover |
 | Next run, Pick a faction, Title screen | one action box and exit words, gated by heir confirmation |
 
 R was drawn twice in DB1. The record keeps R; Spend renown uses P. B opens the full receipt, A the admiral details, and F the
-fleet. Esc closes a detail view. Keys 1 to 3 select an heir; Enter confirms once, then advances. The browser template and the
+fleet. Esc closes a detail view. Keys 1 to 3 select an heir; Enter or Space confirms once, then advances. The browser template and the
 campaign payout, progression and save functions stay unchanged.
 
 Check: godot --headless --path godot --script res://ui/campaign/test/debrief_ledger_test.gd. It builds the real UI, tests
@@ -240,7 +240,7 @@ battle rewards. See [the seeded check and picture list](../shots/after_win_1177/
 
 ### Pre-playtest Tier 1 and 2 UI polish (Dec 12 2026, PRs #3742, #3743, #3744, #3745)
 
-- **Battle HUD on KEEL (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware `Space` wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
+- **Battle HUD on KEEL (`#3737`, PR `#3744`):** committed-volley forecasts total the saved firing set consistently; Controls and ship details state mode-aware End ship wording (end ship in Alternating, end fleet turn in Classic); hover detail tooltips scroll via wheel while yielding wheel input over a multipage fleet strip and refit cleanly on width-only resizes.
 - **Title, Loading and Career (`#3738`, PR `#3742`):** Continue suppresses broken or empty-fleet previews while keeping recovery reachable; Title ember accent tracks one active hovered or focused row; Career guards malformed or null profile and story fields across both Service Record and Medals at 90% to 130% scale.
 - **Core loop and Campaign screens (`#3733`, `#3739`, PRs `#3743`, `#3745`):** Sector 3 victory awards persistent meta progression (40 Renown, 12 Admiral Mastery XP, or 18 Shadow XP) instead of dead-end captain promotions; Debrief spotlights earned distinctions, unlock effects and targets; genuine combat defeats grant a participation floor (8 Renown / 2 XP, zero on Abandon); Admiral selection uses a dossier desk, and Fleet/Manifest/Event screens guard exhausted intel outcomes and 130% scale wrapping.
 
@@ -251,7 +251,7 @@ debrief, admiral desk (AD-4, 3891) and Settings (ST-4, 3892). **It covers every 
 UTC: "Make sure that style of UI carries through across all UI, not just those screens"):** title and menus, between-fight
 cards, event modals, help, the rules page, key bindings, career and the market all move to the kit's frames, wells and one
 button and control language. That language is ST-3's formatting as built in ST-4: recessed slide switches, ticked sliders,
-chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action per screen. A screen
+chamfered value boxes with thin chevrons, and one ember-edged primary action per screen. A screen
 keeps no one-off buttons of its own. A screen goes into the playtest build once Ryan OKs its pictures before the export; otherwise it follows the
 playtest, and it never holds it. Every Tier 3 screen passes these five checks alongside R570 and the rest of this playbook:
 
@@ -286,19 +286,19 @@ and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex c
 accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
 bench and the sector jump map. Buttons use the ST-3 command button Ryan picked (Dec 13, issue 3370 run 5): on a `Button`,
 `Kit.button(b, k)` for any order or command, `Kit.primary(b, k)` for the one main action on a screen (the ember bar on its
-left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (the battle plan's commit, such as Move and fire), and `Kit.keycap("Esc", k)` for a key as
-its own small pill beside its label, never letters jammed against a button edge; a custom-drawn control (the battle deck)
+left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (the battle plan's commit, such as Move and fire), and `Kit.keycap("1", k)` for a choice's
+number as its own small pill beside its label, never a letter or a named key (R593); a custom-drawn control (the battle deck)
 draws the same art with `Kit.cmd_box(kind, state, k)` and `Kit.keycap_box(k)`. Give every label real inner padding (the
 boxes carry it) so no word or icon touches an edge. Settings controls (issue 3892, ST-4, R585) come from the same kit, on
 every screen that offers them: `Kit.value(b, k)` for a choice that steps on each press (the command button face, value
 centred, a thin right chevron, hidden when disabled), `Kit.toggle_switch(on, k)` and `Kit.set_switch(b, on)` for On/Off
 (a recessed slot with an ember or steel knob, the word beside it), `Kit.slider(k)` for a level (recessed track, ember fill
-with engraved ticks, machined steel thumb; all theme art), `Kit.key_hint("Esc", "Back", k, cb)` for a key and its words as
-one button, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
+with engraved ticks, machined steel thumb; all theme art), `KeyBindingsDrawer.make_back(k, cb)` for the Back
+button with its key on the hover, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
 disabled) and `Kit.section_head(text, k)` for a heading over a fine engraved tick rule (`Kit.tick_divider(k, style, true)`).
 Settings (ST-4, issue 3892) is built from them in `godot/main/title.gd`: today's right-edge two-column drawer in the
 utility frame, no rail and no tray, the four groups in their order, rows at the mock's 47 design px that close up evenly
-(never under 35) so the drawer fits at Larger, `Esc Back` beside the ember Done, and Key bindings (View keys) at the foot of
+(never under 35) so the drawer fits at Larger, Back beside the ember Done, and Key bindings (View keys) at the foot of
 Battle. Until #1454 KEY-1 builds the rebinding screen, View keys opens How to play straight on its Keys topic
 (`title.gd` `open_key_bindings()` and the label, which KEY-1 replaces). It locks in with `Kit.enter`, instant under Reduce motion.
 Progress toward an unlock (admiral mastery, issue 3891 run 2) is `Kit.level_gauge(k, cells, fill)`: one recessed,
@@ -345,7 +345,7 @@ The hero grid has three columns and grows by rows. A fourth served admiral start
 reference profile fits on one page; the current six-faction, 24-admiral roster and longer careers scroll below the fixed
 heading, word tabs and lifetime band. No admiral or faction is dropped. Tabs use 1 to 5; since issue 3894 (R585) they are
 Tier 3 kit command buttons, the open tab on the kit's active (ember-rimmed) art, and Close is the kit's one ember-barred
-primary with an Esc keycap on its right. The service record sits in the kit's identity frame, earned medals, titles,
+primary, with Esc on its hover. The service record sits in the kit's identity frame, earned medals, titles,
 history rows and told stories in its utility frame (unearned ones unframed), rules are tick dividers, and the three text
 strengths are the kit's text, text_quiet and text_dim. The other four tabs retain their existing content and actions in the
 same neutral orders-sheet frame. The scale is 17 detail and keys, 18 links and unserved names, 28 section heads and honours,

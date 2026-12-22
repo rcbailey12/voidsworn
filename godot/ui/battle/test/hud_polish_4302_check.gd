@@ -250,7 +250,7 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	check(L.menu_r.has_area() and L.foe_r.has_area() and not L.menu_r.intersects(L.foe_r) and L.menu_r.end.y <= L.foe_r.position.y
 		and L.hits.any(func(x) -> bool: return x.act == "menu" and L.menu_r.encloses(Rect2(x.r))), "%s: Menu stands on its own plate over the enemy's block" % tag)
 	check(not words.any(func(t: String) -> bool: return t.begins_with("Threat")), "%s: no threat figure in the enemy's block" % tag)
-	check(_of(L.items, "menu_key").is_empty(), "%s: with a plan open Esc belongs to Clear Plan, so Menu does not claim it" % tag)
+	check(_menu_tip(L) == "Menu", "%s: with a plan open Esc belongs to Clear Plan, so Menu's hover does not claim it" % tag)
 
 	# the ship card
 	var sh := _of(L.items, "shield_label")
@@ -287,7 +287,7 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	h.set_deck_collapsed(false)
 	h.set_card({"name": "Unyielding Oath", "buttons": [{"text": "End ship (Space)", "act": "end", "on": true, "big": true}]})
 	L.ensure_layout()
-	check(_words(_of(L.items, "menu_key")) == ["Esc"], "%s: with nothing to step back from, Menu shows its Esc key" % tag)
+	check(_menu_tip(L) == "Menu (Esc)" and not _words(L.items).has("Esc"), "%s: with nothing to step back from, Menu's hover names Esc and its face does not" % tag)
 	await _check_tall_deck(h, tag)
 	h.end_brief = true
 	h.show_end("Victory", "3 enemy ships destroyed, 0 of yours lost, in 6 rounds.\n\nAdmiral Roderic Vex: \"Three rounds and the lane's wide open! Keep that momentum rolling into the next jump!\"", true, true, "Continue to battle rewards")
@@ -372,7 +372,7 @@ func _check_markers(h, tag: String, card: Rect2) -> void:
 
 # The terrain key, closed and open, and a tip card keep off the Log line, the gun list and the orders.
 func _check_corner_cards(h, tag: String) -> void:
-	h.show_tipcard("move", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit.")
+	h.show_tipcard("move", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter or Space to confirm. Moving 3 or more hexes makes you harder to hit.")
 	for open in [false, true]:
 		h.legend_open = open
 		h._draw_legend()
@@ -581,3 +581,7 @@ func _check_live_view(b, tag: String, size: Vector2i, scale: float, foe: String)
 	b.target = ""
 	b._hud_unpin_target()
 	b._pinned_uid = ""
+
+
+func _menu_tip(L) -> String:
+	return str(L.hits.filter(func(x) -> bool: return x.act == "menu")[0].tip)

@@ -18,8 +18,8 @@ static func frame(box: PanelContainer, k: float) -> void:
 	T3.frame(box, T3.IDENTITY, k)
 
 
-# A finishing button from the host's fin() as the kit's filled ember go button: its own words, then a quiet Enter keycap
-# (the dialog opens with this button focused, so Enter presses it).
+# A finishing button from the host's fin() as the kit's filled ember go button: its own words, centred. The dialog opens
+# with this button focused, so Enter or Space presses it; `key` names that on the hover, never on the face (R593).
 static func go(b: Button, text: String, k: float, key := "Enter") -> Button:
 	return _dress(b, text, k, key, "ember", T3.colour(&"disabled") if b != null and b.disabled else GO_INK)
 
@@ -29,13 +29,13 @@ static func quiet(b: Button, text: String, k: float) -> Button:
 	return _dress(b, text, k, "", "cmd", T3.colour(&"text_quiet"))
 
 
-# A second order beside the go button, at its height, with a letter key of its own.
+# A second order beside the go button, at its height. Its letter key shows on the hover.
 static func order_words(b: Button, text: String, k: float, key := "") -> Button:
 	return _dress(b, text, k, key, "cmd", T3.colour(&"disabled") if b != null and b.disabled else T3.colour(&"text"))
 
 
-# One face, one line of words and at most one keycap. Dressing a button again changes all three in place, so a footer
-# button keeps its focus while its words follow the pick.
+# One face and one line of words. Dressing a button again changes both in place, so a footer button keeps its
+# focus while its words follow the pick.
 static func _dress(b: Button, text: String, k: float, key: String, kind: String, ink: Color) -> Button:
 	if b == null:
 		return null
@@ -49,6 +49,7 @@ static func _dress(b: Button, text: String, k: float, key: String, kind: String,
 	b.text = ""
 	b.set_meta("go_text", text)
 	b.set_meta("go_key", key)
+	b.tooltip_text = "%s (%s)" % [text, "Enter or Space" if key == "Enter" else key] if key != "" else ""
 	b.set_meta("go_kind", kind)
 	var row := HBoxContainer.new()
 	row.name = "GoWords"
@@ -59,10 +60,6 @@ static func _dress(b: Button, text: String, k: float, key: String, kind: String,
 	var l := Kit.label(text, 20, k, ink, GS.sheet_medium(), false)
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)
-	if key != "":
-		var cap := T3.keycap(key, k, b.disabled)
-		cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(cap)
 	b.add_child(row)
 	# A label has no true size until its theme is live, so the button follows its words.
 	var fit := func(): b.custom_minimum_size = Vector2(row.get_combined_minimum_size().x + T3.px(36, k), T3.px(46, k))

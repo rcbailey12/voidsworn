@@ -143,8 +143,8 @@ class SettingsDrawer extends RefCounted:
 		v.add_child(gap(8, k))
 		v.add_child(T3.tick_divider(k, T3.UTILITY))
 		v.add_child(gap(10, k))
-		# the footer: Esc as its own keycap beside Back (a click does what the key does), the one ember action at the right
-		var back := T3.key_hint("Esc", "Back", k, func() -> void: on_close.call(), "back")
+		# the footer: Back at the left (Esc does the same), the one ember action at the right
+		var back := KeyBindingsDrawer.make_back(k, func() -> void: on_close.call())
 		var done := Button.new()
 		done.text = "Done"
 		T3.primary(done, k, 19)
@@ -476,12 +476,7 @@ func _show_menu(fresh: bool) -> void:
 	v.add_child(Kit.heading("Menu", 34, k))
 	v.add_child(T3.tick_divider(k, T3.UTILITY, true))
 	var resume := _button("Resume", close, "Resume", true)
-	var cap := T3.keycap("Esc", k)
-	resume.add_child(cap)
-	cap.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	cap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	cap.grow_vertical = Control.GROW_DIRECTION_BOTH
-	cap.offset_right = -s(14)
+	resume.tooltip_text = "Resume (Esc)"
 	v.add_child(resume)
 	v.add_child(_button("Settings", open_settings.bind(""), "Settings"))
 	v.add_child(_button("How to Play", open_help.bind(""), "HowToPlay"))
@@ -681,7 +676,7 @@ func open_help(topic := "") -> void:
 	done.custom_minimum_size.x = s(104)
 	Kit.wire_sound(done, "primary")
 	done.pressed.connect(close_help)
-	v.add_child(Kit.action_bar(k, [T3.key_hint("Esc", "Back", k, close_help, "back")], done))
+	v.add_child(Kit.action_bar(k, [KeyBindingsDrawer.make_back(k, close_help)], done))
 	_show_topic(help_topic)
 	T3.enter_drawer(help_panel, k, _reduce_motion())
 	(_help_tabs[help_topic] as Button).grab_focus.call_deferred(true)

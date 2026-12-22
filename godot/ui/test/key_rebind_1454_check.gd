@@ -116,6 +116,7 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	KeyBindings.reset_all()
 	_check_defaults()
+	_check_smart_space()
 	await _check_camera_rebinding()
 	await _check_battle_rebinding()
 	await _check_title_drawer_and_layout()
@@ -132,7 +133,7 @@ func _check_defaults() -> void:
 	_check(specs.size() == 32, "32 canonical rebindable actions registered (got %d)" % specs.size())
 	var expected := {
 		&"vs_confirm": KEY_ENTER,
-		&"vs_end_ship": KEY_SPACE,
+		&"vs_end_ship": KEY_G,
 		&"vs_next_ship": KEY_TAB,
 		&"vs_undo": KEY_BACKSPACE,
 		&"vs_turn_left": KEY_Q,
@@ -202,6 +203,30 @@ func _check_defaults() -> void:
 	InputMap.erase_action(&"vs_confirm")
 	_check(KeyBindings.current_key(&"vs_confirm") == KEY_ENTER and InputMap.has_action(&"vs_confirm"),
 		"KeyBindings recovers cleanly if InputMap action is erased externally")
+
+
+# Issue 4320 (R593): Space confirms or ends the ship and End ship has its own key, G. Saves from before keep their keys.
+func _check_smart_space() -> void:
+	var cases := [
+		["no save", {}, KEY_G, KEY_R, true],
+		["an unrelated change", {"vs_brace": "N"}, KEY_G, KEY_R, true],
+		["G already on another order", {"vs_threat_map": "G"}, KEY_SPACE, KEY_G, true],
+		["Space swapped to another order", {"vs_threat_map": "Space", "vs_end_ship": "R"}, KEY_R, KEY_SPACE, false],
+		["End ship on a key of its own", {"vs_end_ship": "J"}, KEY_J, KEY_R, true],
+		["End ship put back on Space", {"vs_end_ship": "Space"}, KEY_SPACE, KEY_R, true]]
+	for case: Array in cases:
+		var kept := KeyBindings.apply(case[1])
+		var keys := KeyBindings.resolve_map(case[1]).values()
+		_check(KeyBindings.current_key(&"vs_end_ship") == case[2] and KeyBindings.current_key(&"vs_threat_map") == case[3],
+			"a save with %s: End ship is on %s" % [case[0], KeyBindings.key_label(&"vs_end_ship")])
+		_check(KeyBindings.space_is_smart() == case[4], "a save with %s: Space %s" % [case[0], "confirms or ends the ship" if case[4] else "belongs to that order alone"])
+		_check(keys.all(func(k): return keys.count(k) == 1), "a save with %s: no key does two things" % case[0])
+		_check(KeyBindings.resolve_map(kept) == KeyBindings.resolve_map(case[1]), "a save with %s: it reads back the same" % case[0])
+	KeyBindings.reset_all()
+	_check(KeyBindings.confirm_keys() == "Enter or Space" and KeyBindings.end_ship_keys() == "Space or G", "the hovers name both keys (%s, %s)" % [KeyBindings.confirm_keys(), KeyBindings.end_ship_keys()])
+	KeyBindings.set_binding(&"vs_threat_map", KEY_SPACE)
+	_check(KeyBindings.confirm_keys() == "Enter" and KeyBindings.end_ship_keys() == "G", "with Space bound elsewhere they name one each (%s, %s)" % [KeyBindings.confirm_keys(), KeyBindings.end_ship_keys()])
+	KeyBindings.reset_all()
 
 
 func _check_camera_rebinding() -> void:
@@ -389,8 +414,8 @@ func _check_battle_rebinding() -> void:
 			controls_btn = bt
 		elif bt.text.begins_with("Tactical grid"):
 			grid_btn = bt
-	_check(grid_btn != null and grid_btn.text == "Tactical grid: off (P)" and controls_btn != null,
-		"in-battle pause menu shows rebound grid key (P) and Controls entry")
+	_check(grid_btn != null and grid_btn.text == "Tactical grid: off" and controls_btn != null,
+		"in-battle pause menu shows the grid switch with no key on it, and the Controls entry")
 	if controls_btn != null:
 		controls_btn.pressed.emit()
 		await _frames(4)
@@ -761,7 +786,7 @@ func _check_persistence_temp_file() -> void:
 		and KeyBindings.current_key(&"vs_threat_map") == KEY_M
 		and KeyBindings.current_key(&"vs_brace") == KEY_B
 		and KeyBindings.current_key(&"vs_confirm") == KEY_ENTER
-		and KeyBindings.current_key(&"vs_end_ship") == KEY_SPACE
+		and KeyBindings.current_key(&"vs_end_ship") == KEY_G
 		and KeyBindings.current_key(&"vs_ram") == KEY_X
 		and KeyBindings.current_key(&"vs_ram") == KEY_X
 		and KeyBindings.current_key(&"vs_firing_arcs") == KEY_V,

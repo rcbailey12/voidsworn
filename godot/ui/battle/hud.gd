@@ -910,9 +910,9 @@ func _is_classic() -> bool:
 func keys_text(classic_mode: Variant = null) -> String:
 	# Inherit the current font size so a Controls page restored after resize scales with the menu.
 	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
-	var space_action: String = "end turn" if is_classic else "end ship"
-	var k_confirm := KeyBindings.key_label(&"vs_confirm")
-	var k_end := KeyBindings.key_label(&"vs_end_ship")
+	var end_action: String = "end turn" if is_classic else "end ship"
+	var k_confirm := KeyBindings.confirm_keys()
+	var k_end := KeyBindings.end_ship_keys()
 	var k_next := KeyBindings.key_label(&"vs_next_ship")
 	var k_undo := KeyBindings.key_label(&"vs_undo")
 	var k_tl := KeyBindings.key_label(&"vs_turn_left")
@@ -932,13 +932,12 @@ func keys_text(classic_mode: Variant = null) -> String:
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
-		"Click the aimed enemy again, press [b]%s[/b], or use the bottom-right [b]Fire[/b] button." % k_confirm,
+		"[b]%s[/b] plays the plan. So does clicking the planned hex or the aimed enemy again." % k_confirm,
 		"Click weapon rows to toggle individual guns in the volley. Click [b]PROW[/b], [b]MID[/b] or [b]ENG[/b] to call a shot.",
 		"[b]%s[/b] / [b]%s[/b] turn    %s pick a weapon    [b]%s[/b] Command" % [k_tl, k_tr, KeyBindings.weapon_keys_bbcode(), k_cmd],
 		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram" % [k_brace, k_ab, k_ram],
-		"[b]%s[/b] plays the plan. Clicking the planned hex again also works." % k_confirm,
 		"[b]%s[/b] undo a step or the last move or turn before firing." % k_undo,
-		"[b]Esc[/b] or quick right-click cancel / clear plan    [b]%s[/b] %s    [b]%s[/b] next ship" % [k_end, space_action, k_next],
+		"[b]Esc[/b] or quick right-click clear plan    [b]%s[/b] %s when nothing is planned    [b]%s[/b] next ship" % [k_end, end_action, k_next],
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]%s[/b] or left-drag pan    Right-drag orbit    Wheel zoom" % KeyBindings.pan_keys_summary(),
@@ -947,7 +946,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"",
 		"[b][color=#ff8a3a]Utility[/color][/b]",
 		"[b]%s[/b] threat map    [b]%s[/b] firing arcs    [b]%s[/b] tactical grid    [b]%s[/b] full log" % [k_threat, k_arcs, k_grid, k_log],
-		"[b]%s[/b] or [b]%s[/b] speed up the enemy turn." % [k_confirm, k_end]
+		"[b]%s[/b] speed up the enemy turn." % k_confirm
 	])
 
 
@@ -1800,7 +1799,6 @@ func _draw_legend() -> void:
 		t.custom_minimum_size.x = s(356)
 		h.add_child(t)
 		v.add_child(h)
-	v.add_child(_label("Click to close", 17, S_TEXT2))
 	legend.add_child(v)
 	legend.size = Vector2.ZERO
 	legend.reset_size()

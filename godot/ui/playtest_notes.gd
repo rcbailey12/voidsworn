@@ -651,7 +651,8 @@ func _build_modal_ui(vs: Vector2) -> void:
 
 	_cancel_btn = Button.new()
 	_cancel_btn.name = "CancelButton"
-	_cancel_btn.text = "Cancel (Esc)"
+	_cancel_btn.text = "Cancel"
+	_cancel_btn.tooltip_text = "Cancel (Esc)"
 	T3.button(_cancel_btn, _k, "cmd", 18.0)
 	_cancel_btn.pressed.connect(cancel_note)
 	footer.add_child(_cancel_btn)
@@ -663,7 +664,8 @@ func _build_modal_ui(vs: Vector2) -> void:
 
 	_save_btn = Button.new()
 	_save_btn.name = "SaveButton"
-	_save_btn.text = "Save Note (Ctrl+Enter)"
+	_save_btn.text = "Save Note"
+	_save_btn.tooltip_text = "Save Note (Ctrl+Enter)"
 	T3.go(_save_btn, _k, 18.0)
 	_save_btn.pressed.connect(save_note)
 	footer.add_child(_save_btn)

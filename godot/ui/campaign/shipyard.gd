@@ -35,8 +35,7 @@ const TRACK_W := 176.0           # design px: the compare tracks' column beside 
 const TRACKS := ["hull", "shield", "volley", "speed"]
 const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const LEAD_ORDERS := ["buyHull", "restoreCore", "buyFitMod"]   # the offer on the bench lights its order: the yard's one ember
-const PURCHASES := LEAD_ORDERS + ["buyMod", "lateBuy"]   # all the yard sells: each is centred and shows its Enter key while picked
-const ENTER_GAP := 10.0   # between an order's words and its Enter key
+const PURCHASES := LEAD_ORDERS + ["buyMod", "lateBuy"]   # all the yard sells: each is centred
 const PLAIN_ORDERS := ["repairAll", "buyFitMod"]   # their words stay as checks outside the UI's own files read them
 const CP_CELLS_MAX := 12         # one cell per command point up to this many; past it one continuous bar (issue 4299)
 const CP_BAR_W := 140.0          # design px: that bar
@@ -193,7 +192,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 
 	_tab_drawer = _panel(sy_theme.console_box(k, 14.0, 12.0))
 	if not _compact:
-		_tab_drawer.custom_minimum_size.x = px(574 if available >= 1500 else 390)   # 574: a hull row keeps its words on four lines beside its order and Enter key
+		_tab_drawer.custom_minimum_size.x = px(574 if available >= 1500 else 390)   # 574: a hull row keeps its words on four lines beside its order
 		_tab_drawer.size_flags_horizontal = SIZE_FILL
 	_tab_drawer.size_flags_vertical = SIZE_EXPAND_FILL
 	mid_area.add_child(_tab_drawer)
@@ -1312,15 +1311,10 @@ func _build_broker() -> void:
 	# issue 4000: C Compare. An offer compares against the selected owned ship (the default) or stands alone.
 	var cmp := _row(10)
 	cmp.name = "CompareRow"
-	_compare_pill = T3.key_hint("C", "Compare: Off", k, toggle_compare, "quiet")
+	_compare_pill = Button.new()
+	_compare_pill.name = "CompareToggle"
+	_compare_pill.pressed.connect(toggle_compare)
 	_compare_pill.set_meta("toggle", true)
-	var hint := _compare_pill.get_node("Hint")
-	for at in [0, -1]:   # clear of the pick face's sides
-		var side := Control.new()
-		side.custom_minimum_size.x = px(4)
-		side.mouse_filter = MOUSE_FILTER_IGNORE
-		hint.add_child(side)
-		hint.move_child(side, at)
 	cmp.add_child(_compare_pill)
 	# Two ship names can take two lines: the room is kept, so naming the inspected offer never moves the list.
 	_compare_words = _word("", SYTheme.TEXT2)
@@ -1747,7 +1741,6 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.tooltip_text = b.text
 	if action in PURCHASES:
 		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_add_enter_cap(b)
 	return b
 
 
@@ -2206,8 +2199,6 @@ func _sync_compare_words() -> void:
 		return
 	_dress_compare()
 	_fit_compare_words()
-	_compare_words.mouse_filter = MOUSE_FILTER_PASS
-	_compare_words.tooltip_text = "C Compare: the offer on the bench reads against the selected ship (pick another in the fleet strip), or alone."
 
 
 # Issue 4054 B3: the broker strip says what reads against what: the inspected offer (or every offer) and the ship. Two lines
@@ -2227,12 +2218,11 @@ func _fit_compare_words() -> void:
 
 # The toggle says its own state, and keeps one width for both words so nothing beside it moves.
 func _dress_compare() -> void:
-	var words := _compare_pill.get_node("Hint/Words") as Label
+	_compare_pill.text = "Compare: Off"
 	T3.wire_pick(_compare_pill, _compare, k)
-	words.text = "Compare: On" if _compare else "Compare: Off"
-	var face := words.get_theme_font("font")
-	var fs := words.get_theme_font_size("font_size")
-	words.custom_minimum_size.x = ceilf(face.get_string_size("Compare: Off", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	_compare_pill.custom_minimum_size = Vector2(maxf(_compare_pill.custom_minimum_size.x, _compare_pill.get_combined_minimum_size().x), px(T3.CONTROL_H))
+	_compare_pill.text = "Compare: On" if _compare else "Compare: Off"
+	_compare_pill.tooltip_text = "Compare the offer on the bench with the selected ship (C)"
 	Kit.wire_sound(_compare_pill, "quiet")
 
 
@@ -2594,49 +2584,13 @@ func _set_inspected(b) -> void:
 		_inspected.queue_redraw()
 
 
-# The offer on the bench lights its own Buy, the yard's one ember. The bench follows the pointer; the Enter key does not: it
-# stays on the order the keyboard holds, for that is the one Enter buys (_sync_enter_cap).
+# The offer on the bench lights its own Buy, the yard's one ember. The bench follows the pointer; the focus ring does not: it
+# stays on the order the keyboard holds, for that is the one Enter or Space buys.
 func _light_order(b: Button, on: bool) -> void:
 	var args: Array = b.get_meta("yard_preview_args", [])
 	if args.size() < 2 or not (args[1] in LEAD_ORDERS) or b.disabled:
 		return
 	T3.button(b, k, "ember" if on else "cmd", 17.0)
-	b.set_meta("enter_room", 0.0)   # new boxes: no room taken from them yet
-	_sync_enter_cap(b)
-
-
-func _add_enter_cap(b: Button) -> void:
-	var cap := T3.keycap("Enter", k)
-	cap.name = "EnterCap"
-	cap.hide()
-	b.add_child(cap)
-	for moved: Signal in [b.resized, b.focus_entered, b.focus_exited]:
-		moved.connect(_sync_enter_cap.bind(b))
-
-
-# The key shows while the order has the keyboard, wherever the pointer is. It stands beside the words, and the two are
-# centred as one group. The key's room comes out of the button's own right margin, so the words move over for it, and wrap
-# on a long order, but never run under it. An order that wraps then ("Grow 265 Biomass") keeps its second line's height
-# from the start, so picking it moves no row.
-func _sync_enter_cap(b: Button) -> void:
-	var cap := b.get_node("EnterCap") as Control
-	cap.visible = b.has_focus() and not b.disabled
-	cap.size = cap.get_combined_minimum_size()
-	var room := cap.size.x + float(px(ENTER_GAP))
-	var had := float(b.get_meta("enter_room", 0.0))
-	var takes := room if cap.visible else 0.0
-	if takes != had:
-		b.set_meta("enter_room", takes)
-		var boxes: Dictionary = b.get_meta("t3_boxes", {})
-		for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
-			boxes[state].content_margin_right += takes - had
-	var box := b.get_theme_stylebox("normal")
-	var left := box.get_margin(SIDE_LEFT)
-	var free := b.size.x - left - box.get_margin(SIDE_RIGHT) + takes - room   # what the words have beside the key
-	var words := b.get_theme_font("font").get_multiline_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, maxf(free, 1.0), b.get_theme_font_size("font_size"))
-	b.custom_minimum_size.y = maxf(ceilf(words.y + box.get_margin(SIDE_TOP) + box.get_margin(SIDE_BOTTOM)), cap.size.y + float(px(14)))   # and air over the key
-	var at := left + maxf(free - words.x, 0.0) * 0.5 + words.x + float(px(ENTER_GAP))
-	cap.position = Vector2(at, (b.size.y - cap.size.y) * 0.5).round()
 
 
 func _light_row(idx: int) -> void:

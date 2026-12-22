@@ -46,7 +46,8 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	var title := Kit.label("LOSS RECORD", 28, k, GS.TEXT, GS.sheet_name(), false)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
-	var close := Kit.button("Close  Esc", k, "quiet", _close, 17)
+	var close := Kit.button("Close", k, "quiet", _close, 17)
+	close.tooltip_text = "Close (Esc)"
 	close.name = "CloseKillmail"
 	heading.add_child(close)
 

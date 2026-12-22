@@ -176,10 +176,8 @@ func _build() -> Button:
 	close.name = "Close"
 	Kit.set_text_role(close, "Career", "action", k)
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.tooltip_text = "Close (Esc)"
 	head.add_child(close)
-	var esc := T3.keycap("Esc", k)
-	esc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	head.add_child(esc)
 	v.add_child(head)
 	tab_row = HFlowContainer.new() if _layout_size.x / k < 860 else HBoxContainer.new()
 	tab_row.add_theme_constant_override("h_separation" if tab_row is HFlowContainer else "separation", px(18))
@@ -290,7 +288,7 @@ func _service_record() -> PanelContainer:
 	detail.add_theme_constant_override("separation", 0)
 	row.add_child(detail)
 	if leader.is_empty() or story == null:
-		detail.add_child(lbl("Your first service record will appear here after battle.", 19, BONE2))
+		detail.add_child(lbl("No service records yet.", 19, BONE2))
 	else:
 		var fac: String = story.admiral_fac(leader)
 		var fac_entry = story.FAC.get(fac)
@@ -574,7 +572,7 @@ func _history() -> void:
 	var raw: Variant = _P().get("history")
 	var h: Array = raw.filter(preload("res://story/career.gd").valid_history_row) if raw is Array else []
 	if h.is_empty():
-		body.add_child(lbl("No runs recorded yet. Every run you finish, won or lost, is written here.", 17, BONE3))
+		body.add_child(lbl("No runs recorded yet.", 17, BONE3))
 		return
 	for i in range(h.size() - 1, -1, -1):
 		var r: Dictionary = h[i]
@@ -607,7 +605,7 @@ func _history() -> void:
 
 func _chronicle() -> void:
 	var ch: Array = _P().get("chronicle", [])
-	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Hunter. Finished stories are recorded here with the choices you made.", 17, BONE2))
+	body.add_child(lbl("Each faction tells its own story across a run's three sectors, settled against your Hunter.", 17, BONE2))
 	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))

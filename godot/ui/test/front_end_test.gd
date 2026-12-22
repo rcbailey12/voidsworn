@@ -430,13 +430,13 @@ func title_checks(snd: FakeSound) -> void:
 	var esc_back: Button = null
 	for c in t.settings_panel.find_children("*", "Button", true, false):
 		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
-		if c.name == "KeyHint_Esc": esc_back = c
+		if c.name == "BackButton": esc_back = c
 	check(keys_btn != null and keys_btn.text == "Configure" and keys_btn.get_node_or_null("NextChoice") != null, "Key bindings reads Configure with its chevron")
-	check(esc_back != null and esc_back.find_child("T3Keycap", true, false) != null, "the footer has the Esc keycap beside Back")
+	check(esc_back != null and esc_back.text == "Back" and esc_back.get_child_count() == 0 and esc_back.tooltip_text == "Back (Esc)", "the footer's Back wears no key and names Esc on its hover")
 	if esc_back != null:
 		var s0 := m.saves
 		esc_back.pressed.emit(); await frames()
-		check(t.settings_panel == null and m.saves == s0 + 1, "Esc Back closes Settings and saves, like the Esc key")
+		check(t.settings_panel == null and m.saves == s0 + 1, "Back closes Settings and saves, like the Esc key")
 	t._settings(); await frames(4)
 	for c in t.settings_panel.find_children("*", "Button", true, false):
 		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c

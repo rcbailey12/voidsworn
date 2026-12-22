@@ -3,6 +3,8 @@ extends Control
 # All changes still go through the campaign's existing equip, unequip and verb actions.
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const KeyBindings = preload("res://ui/theme/key_bindings.gd")
+const RewardPick = preload("res://ui/campaign/reward_pick.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")
@@ -249,7 +251,7 @@ func refresh() -> void:
 		var source = C._ship(state["held"]["uid"])
 		if source != null and int(state["held"]["slot"]) < source["mods"].size():
 			v.add_child(body("Moving " + T3.title_case(C.modName(source["mods"][state["held"]["slot"]])), 18, GS.MAP_EMBER))
-		v.add_child(body(state.get("move_error", "Choose a ship with a free compatible slot. Esc cancels."), 18, GS.TEXT))
+		v.add_child(body(state.get("move_error", "Choose a ship with a free compatible slot."), 18, GS.TEXT))
 		var cancel := Button.new()
 		cancel.text = "Cancel Move"
 		cancel.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -276,7 +278,7 @@ func refresh() -> void:
 				slot.add_theme_color_override(st, GS.MAP_EMBER)
 		slot.draw.connect(func(): slot.draw_rect(Rect2(Vector2(1, 4) * k, Vector2(24, 24) * k), GS.MAP_EMBER if held_here else GS.TEXT2, false, maxf(1, k)))
 		slot.set_meta("slot", i); slot.set_meta("uid", ship["uid"]); slot.custom_minimum_size.y = ui.px(32)
-		slot.tooltip_text = str(C.MODULES[ship["mods"][i]]["d"]) + "\nClick, then choose a ship to move this refit." if filled else "Choose a refit from the hold."
+		slot.tooltip_text = str(C.MODULES[ship["mods"][i]]["d"]) + "\nClick to move it to another ship, free." if filled else "Choose a refit from the hold."
 		slot.pressed.connect(func():
 			if filled: state["held"] = {"uid": ship["uid"], "slot": i}; state.erase("move_error"); refresh()
 			else: mode("hold"))
@@ -285,7 +287,6 @@ func refresh() -> void:
 			var remove = Button.new(); remove.text = "Remove"; style_link(remove)
 			remove.set_meta("remove_slot", i); remove.pressed.connect(func(): state["held"] = {}; C.act("unequip", ship["uid"] + ":" + str(i))); line.add_child(remove)
 	if int(C.z0(hull.get("slots"))) == 0: v.add_child(body("This hull has no refit slots."))
-	v.add_child(body("Refits move between ships freely."))
 	var hold_button = Button.new(); hold_button.text = "In the Hold  " + str(C.RUN["inventory"].size()); style_link(hold_button); hold_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	hold_button.pressed.connect(func(): mode("hold")); v.add_child(hold_button)
 
@@ -335,7 +336,6 @@ func specification(ship: Dictionary) -> void:
 	if C.jt(cap.get("pending")):
 		var promote = Button.new(); promote.text = "Choose Promotion Perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
-	v.add_child(body("Repairs happen at shipyards and repair docks; Mark upgrades at shipyards.", 17))
 	_spec_bottom_fade(sc)
 
 
@@ -452,7 +452,7 @@ static func preview_ship(c, tpl: String, ripped := false, nth := 0) -> Dictionar
 
 func chooser(title: String) -> VBoxContainer:
 	head(title, Rect2(0, 0, middle_w, 60), 32, workspace)
-	link("Back  Esc", Rect2(0, 66, middle_w, 36), func(): mode(""), workspace)
+	link("Back", Rect2(0, 66, middle_w, 36), func(): mode(""), workspace, "Back (Esc)")
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	at(sc, Rect2(0, 120, middle_w, height - 460), workspace)
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(16)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
@@ -461,8 +461,7 @@ func chooser(title: String) -> VBoxContainer:
 func hold(ship: Dictionary) -> void:
 	var v = chooser("In the hold")
 	v.add_child(body("Fit to " + str(ship["name"]), 20, GS.TEXT))
-	v.add_child(body("Refits move between ships freely."))
-	if C.RUN["inventory"].is_empty(): v.add_child(body("No refits in the hold. Select a fitted refit to move it to another ship."))
+	if C.RUN["inventory"].is_empty(): v.add_child(body("No refits in the hold."))
 	for i in C.RUN["inventory"].size():
 		var m = C.RUN["inventory"][i]
 		v.add_child(body(T3.title_case(C.modName(m)), 20, GS.TEXT, GS.sheet_medium())); v.add_child(body(C.MODULES[m]["d"]))
@@ -490,5 +489,7 @@ func handle_key(e: InputEventKey) -> bool:
 		if state["mode"] != "" or not state["held"].is_empty(): mode("")
 		else: done()
 		return true
-	if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: done(); return true
+	if KeyBindings.is_menu_confirm(e.keycode):
+		if e.keycode == KEY_SPACE and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Space presses the highlighted button
+		done(); return true
 	return false
