@@ -21,6 +21,10 @@ const WING := preload("res://render/squadron_wing.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
+# The pinned title backdrop: this enemy at this battle seed brings three ships against your three.
+const SHOWCASE_FAC := "hullbreakers"
+const SHOWCASE_SEED := 4311
+
 const HS := 10.0
 const HW := 17.320508
 
@@ -51,6 +55,15 @@ class FailingApi extends RefCounted:
 class TestMain extends MAIN:
 	var allow_showcase := false
 	var fail_rules := false
+	# Issue 4311: the live title rolls its enemy, map and fleet, and some enemy fleets are smaller. Pin all three rolls.
+	func _instantiate_battle(backdrop := false) -> Node:
+		var sc := super._instantiate_battle(backdrop)
+		if sc != null and backdrop:
+			var facs := showcase_factions()
+			_showcase_i = facs.find(SHOWCASE_FAC) + facs.size() - 1   # next_showcase_fac steps on by one
+			seed(SHOWCASE_SEED)
+			sc.args["seed"] = SHOWCASE_SEED
+		return sc
 	func _ready() -> void:
 		pass
 	func _showcase_wanted() -> bool:
@@ -416,8 +429,10 @@ func _test_title_backdrop_time_slicing_and_ship_shadows() -> void:
 	var sc = main.showcase
 	_check(main.showcase_stage_slices >= 4,
 		"title 6-ship backdrop stages across multiple frame slices (slices=%d)" % main.showcase_stage_slices)
-	_check(sc != null and is_instance_valid(sc) and sc.showcase_ready and sc.views.size() >= 5,
-		"title backdrop finishes ready with full fleet (views=%d)" % (sc.views.size() if is_instance_valid(sc) else 0))
+	var fleet: int = sc.api.view()["units"].size() if is_instance_valid(sc) and sc.api != null else 0
+	_check(fleet == 6 and str(sc.args["fac"]) == SHOWCASE_FAC, "the pinned title battle has six ships (%d)" % fleet)
+	_check(sc != null and is_instance_valid(sc) and sc.showcase_ready and sc.views.size() == fleet,
+		"title backdrop finishes ready with full fleet (views=%d of %d)" % [sc.views.size() if is_instance_valid(sc) else 0, fleet])
 
 	# Verify 100% of actual ship hull / body / turret meshes (including CI placeholder hulls) keep
 	# SHADOW_CASTING_SETTING_ON, excluding ShipView's non-hull UI drop-line, ring, and marker helpers.
