@@ -1917,14 +1917,16 @@ func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: 
 const HERE_GAP := 6.0            # design px between the brackets and the words
 const HERE_RINGS := [0.0, 28.0, 64.0, 112.0, 176.0, 260.0, 370.0, 500.0]   # design px further out, nearest first
 var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying, or with your stop out of sight)
-var here_lead := PackedVector2Array()   # the thin line back to the brackets when the words stand off them, as a next jump's name has
+var here_lead := PackedVector2Array()   # the thin line back to the brackets when the words stand off them, if one can be drawn clear
 var _here_slot := 0              # the spot it held last frame: the camera's slow drift must not make it hop
 func _here_caption_at(natural: Vector2, box: Vector2, id: String, hulls: Rect2, sun_rect: Rect2, left: float, s: float) -> Vector2:
 	var gap := HERE_GAP * s
 	var page := Rect2(left, 8.0 * s, size.x - 8.0 * s - left, size.y - 16.0 * s)
 	if page.size.x < box.x or page.size.y < box.y: return Vector2.INF   # no room on the map at all (it has no size before its first layout)
 	var held: Rect2 = place_marks.get("here", Rect2(natural, Vector2(box.x, 0.0)))
-	if not Rect2(Vector2.ZERO, size).intersects(held.merge(hulls)): return Vector2.INF   # panned out of sight: its words leave with it
+	var view := Rect2(Vector2.ZERO, size)
+	if not view.intersects(held) and not (token != null and view.has_point(_screen(token.position))):
+		return Vector2.INF   # the stop and the flagship are both out of sight: the words leave with them
 	var x := clampf(natural.x, left, maxf(left, page.end.x - box.x))
 	var under := maxf(natural.y, held.end.y + gap) if place_marks.has("here") else natural.y
 	var past_sun := maxf(under, sun_rect.end.y + gap) if Rect2(Vector2(x, under), box).intersects(sun_rect) else under
@@ -1965,6 +1967,37 @@ func _here_clear(cands: Array[Vector2], first: int, box: Vector2, page: Rect2, a
 		_here_slot = ci
 		return cands[ci]
 	return Vector2.INF
+
+# The thin line from the words at your fleet to their brackets, or nothing: when they stand close, when no part of the brackets
+# is in sight, or when every way there crosses a stop's icon, a name, a mark or a control. The straight way comes first,
+# then the shortest clear one from another side of the words or to another corner.
+func _here_lead_line(id: String, left: float, s: float) -> PackedVector2Array:
+	var words := here_caption_rect
+	if not words.has_area() or not place_marks.has("here"): return PackedVector2Array()
+	var held: Rect2 = place_marks["here"]
+	var mid := words.get_center()
+	var near := held.get_center().clamp(words.position, words.end)
+	if _gap(held, near) <= 20.0 * s: return PackedVector2Array()
+	var seen := held.intersection(Rect2(left, 4.0 * s, size.x - 4.0 * s - left, size.y - 8.0 * s))   # room for the dot at its end
+	if not seen.has_area(): return PackedVector2Array()
+	var over: Array = _caption_hits.values()
+	for other in _icon_hits:
+		if other != id: over.append(_icon_hits[other])
+	for mark: Vector2 in hunter_ghost_marks.values() + warn_marks.values(): over.append(Rect2(mark, Vector2.ZERO).grow(10.0 * s))
+	for c in chrome:
+		if is_instance_valid(c) and c.is_visible_in_tree(): over.append((c as Control).get_global_rect())
+	var reach := words.merge(seen).grow(4.0 * s)
+	over = over.map(func(q): return q.grow(4.0 * s)).filter(func(q): return q.intersects(reach))
+	over.append(words.grow(-1.0))
+	over.append(seen.grow(-0.25 * minf(minf(seen.size.x, seen.size.y), 4.0 * s)))   # it stops at the brackets, not across the fleet
+	var best := PackedVector2Array(); var least := INF
+	for from: Vector2 in [near, Vector2(mid.x, words.end.y), Vector2(mid.x, words.position.y), Vector2(words.position.x, mid.y), Vector2(words.end.x, mid.y)]:
+		for to: Vector2 in [from.clamp(seen.position, seen.end), seen.position, Vector2(seen.end.x, seen.position.y), seen.end, Vector2(seen.position.x, seen.end.y)]:
+			var line := PackedVector2Array([from, to]); var length := from.distance_to(to)
+			if length >= least or over.any(func(q): return crosses(line, q)): continue
+			if least == INF and from == near and to == from.clamp(seen.position, seen.end): return line
+			best = line; least = length
+	return best
 
 # The four arms of each bracket drawn this frame, as boxes.
 func mark_corners(s: float) -> Array:
@@ -2139,12 +2172,6 @@ func _draw_overlay() -> void:
 			var at := _here_caption_at(Vector2(here.x - box.x * 0.5, y - rise), box, str(pos), hulls, sun_rect, left, s)
 			if at.is_finite():
 				here_caption_rect = Rect2(at, box)
-				if place_marks.has("here"):
-					var held: Rect2 = place_marks["here"]
-					var start: Vector2 = held.get_center().clamp(at, here_caption_rect.end)
-					if _gap(held, start) > 20.0 * s:
-						here_lead = PackedVector2Array([start, start.clamp(held.position, held.end)])
-						GS.leader(overlay, here_lead[0], here_lead[1], s)
 				here.x = at.x + box.x * 0.5; y = at.y + rise
 				if nm != "":
 					GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
@@ -2177,6 +2204,8 @@ func _draw_overlay() -> void:
 			var wc := Vector2(at.x + cw + Frames.T3.MARK_SIZE * s * 0.5 + 6.0 * s, at.y + m * 0.5)
 			Frames.T3.draw_warn(overlay, wc, s)
 			warn_marks[id] = wc
+	here_lead = _here_lead_line(str(pos), left, s)   # after every name is placed, so it can keep off them
+	if here_lead.size() == 2: GS.leader(overlay, here_lead[0], here_lead[1], s)
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)

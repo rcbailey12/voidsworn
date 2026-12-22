@@ -13,7 +13,8 @@ extends SceneTree
 ##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
 ##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
 ##      The words at your fleet stand clear of every bracket, stop icon, the sun, the page's controls and the window's edge,
-##      also zoomed in and with the stop panned to, and half over, every side of the window.
+##      also zoomed in and with the stop panned to, and half over, every side of the window. The thin line that ties far words
+##      to their stop ends in sight and crosses no icon, name or control.
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
 ##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
@@ -43,7 +44,8 @@ const EMBER := Color("#ff8a3a")
 const SOLD := ["buyHull", "restoreCore", "buyFitMod", "buyMod", "lateBuy"]   # everything the yard sells
 const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
 const EDGE_POSES := [   # sector seed, column, zoom, pan: where the words at the fleet once ran off the window or over a mark (1080p at 1.3)
-	[104, 4, 0.38, Vector3(35.70832, 0, 12.99677)], [19, 1, 0.681472, Vector3(-28.5, 0, -52)], [19, 1, 1.0, Vector3(35.35332, 0, 42.13245)]]
+	[104, 4, 0.38, Vector3(35.70832, 0, 12.99677)], [19, 1, 0.681472, Vector3(-28.5, 0, -52)], [19, 1, 1.0, Vector3(35.35332, 0, 42.13245)],
+	[19, 1, 1.0, Vector3(12.8, 0, 52.92114)], [19, 1, 0.38, Vector3(-59.04529, 0, 33.4118)]]   # these two: where their thin line did
 const CROWDED := [   # window, scale, sector seed, column: where a name once stood on a Hunter's diamond
 	[Vector2i(1920, 1080), 1.3, 19, 1], [Vector2i(1920, 1080), 1.3, 27, 1],
 	[Vector2i(1920, 1080), 1.0, 2, 2], [Vector2i(1920, 1080), 1.0, 4, 3], [Vector2i(1920, 1080), 1.0, 10, 2]]
@@ -52,6 +54,7 @@ var C: Campaign
 var ui: CampaignUI
 var story: Node
 var checks := 0
+var leads := 0   # poses that drew the thin line
 var fails := 0
 
 
@@ -963,6 +966,8 @@ func _check_edges(tag: String) -> void:
 					cut += 1
 				_check_here("%s %d after column %d, zoom %.2f, aimed at %s" % [tag, stand[0], stand[1], zoom, aim])
 	check(cut >= 30 and whole >= 30, "%s: the sweep saw stops cut by the window's edge and whole ones (%d, %d)" % [tag, cut, whole])
+	check(leads >= 5, "%s: the sweep saw thin lines (%d)" % [tag, leads])
+	leads = 0
 	map.reset_view()
 	map.reduce_motion = false
 
@@ -996,17 +1001,50 @@ func _check_here(at: String) -> void:
 	var drawn := held.position.x >= ui.px(Map3D.COL_W) + 8.0 * ui.k   # a stop partly under the briefing column wears no brackets
 	if held.has_area() and not (drawn and window.intersects(held)) and not words.has_area():
 		return   # the stop is out of sight and its words with it
+	check(window.intersects(held) or window.has_point(map._screen(map.token.position)), "%s: the words show only with their brackets or the flagship in sight (%s)" % [at, held])
 	check(words.has_area() and held.has_area(), "%s: the brackets and the words at your fleet show (%s, %s)" % [at, held, words])
 	check(not words.intersects(held), "%s: the words at your fleet stand outside their brackets (%s, %s)" % [at, words, held])
 	check(not map.mark_corners(ui.k).any(func(q): return q.intersects(words)), "%s: they keep off the corners of every bracket (%s)" % [at, words])
 	check(window.encloses(words) and words.position.x >= ui.px(Map3D.COL_W), "%s: they are whole in the map's part of the window (%s)" % [at, words])
-	var near: Vector2 = held.get_center().clamp(words.position, words.end)
-	var off := near.distance_to(near.clamp(held.position, held.end))
-	check((map.here_lead.size() == 2) == (off > 20.0 * ui.k), "%s: a thin line ties them to their stop when they stand off it (%.0f px, %s)" % [at, off, map.here_lead])
+	_check_lead(at, words, held)
 	var iconed: Array = map._icon_hits.keys().filter(func(id): return map._icon_hits[id].intersects(words))
 	check(iconed.is_empty(), "%s: they cover no stop's icon (%s under %s)" % [at, str(iconed), words])
 	check(not words.intersects(map._sun_rect()), "%s: they keep off the sun (%s)" % [at, words])
 	check(not map.chrome.any(func(c): return c.is_visible_in_tree() and c.get_global_rect().intersects(words)), "%s: they keep off the page's controls (%s)" % [at, words])
+
+
+# The thin line from words that stand off their stop: seen whole, over nothing, and there whenever the straight way is clear.
+func _check_lead(at: String, words: Rect2, held: Rect2) -> void:
+	var map = ui.map3d
+	var lead: PackedVector2Array = map.here_lead
+	var near: Vector2 = held.get_center().clamp(words.position, words.end)
+	var off := near.distance_to(near.clamp(held.position, held.end))
+	var left: float = ui.px(Map3D.COL_W) + 8.0 * ui.k
+	var seen := held.intersection(Rect2(left, 4.0 * ui.k, root.size.x - 4.0 * ui.k - left, root.size.y - 8.0 * ui.k))
+	var over := {}   # what the line must not cross
+	for id: String in map._icon_hits:
+		if id != C.RUN["pos"]:
+			over["icon " + id] = map._icon_hits[id]
+	for id: String in map._caption_hits:
+		over["name " + id] = map._caption_hits[id]
+	for c: Control in map.chrome:
+		if c.is_visible_in_tree():
+			over["control " + str(c.name)] = c.get_global_rect()
+	if lead.size() == 2:
+		leads += 1
+		var window := Rect2(Vector2.ZERO, Vector2(root.size))
+		check(off > 20.0 * ui.k, "%s: words beside their stop need no line (%.0f px)" % [at, off])
+		check(window.has_point(lead[0]) and window.has_point(lead[1]) and lead[1].x >= left - 0.5, "%s: both ends of the thin line are in sight (%s)" % [at, lead])
+		check(words.grow(1.0).has_point(lead[0]) and held.grow(1.0).has_point(lead[1]), "%s: it runs from the words to their brackets (%s, %s, %s)" % [at, lead, words, held])
+		check(not Map3D.crosses(lead, words.grow(-1.5)), "%s: it does not cross its own words (%s, %s)" % [at, lead, words])
+		var hit := over.keys().filter(func(what): return Map3D.crosses(lead, over[what]))
+		check(hit.is_empty(), "%s: the thin line crosses no icon, name or control (%s crosses %s)" % [at, lead, str(hit)])
+	elif off > 20.0 * ui.k and seen.has_area():
+		var straight := PackedVector2Array([near, near.clamp(seen.position, seen.end)])
+		var blocked := over.values().any(func(q): return Map3D.crosses(straight, q.grow(6.0 * ui.k)))
+		for mark: Vector2 in map.hunter_ghost_marks.values() + map.warn_marks.values():
+			blocked = blocked or Map3D.crosses(straight, Rect2(mark, Vector2.ZERO).grow(20.0 * ui.k))
+		check(blocked, "%s: a thin line ties them to their stop when the way is clear (%.0f px, %s)" % [at, off, straight])
 
 
 func _check_captions(at: String) -> void:
