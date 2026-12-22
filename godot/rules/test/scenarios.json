@@ -2563,7 +2563,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 31501,
+  "seed": 31500,
   "admiral": "vex",
   "fleet": [
    "penitent",
@@ -2594,7 +2594,7 @@
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31502,
+  "seed": 31503,
   "admiral": "vex",
   "fleet": [
    "penitent",
@@ -3216,7 +3216,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37196,
+  "seed": 37197,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -4064,7 +4064,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37243,
+  "seed": 37242,
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -5639,7 +5639,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33354,
+  "seed": 33356,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -6467,7 +6467,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37206,
+  "seed": 37208,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -6992,7 +6992,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31541,
+  "seed": 31551,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7908,7 +7908,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex Ledger of Arcs (vex:A:0:0) pays a broadside volley",
-  "seed": 1860000000017,
+  "seed": 1860000000019,
   "lineage": {
    "id": "vex",
    "picks": [
@@ -7939,7 +7939,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex Debt Comes Due (vex:A:2:1) delays the volley and pays +20%",
-  "seed": 1860000000023,
+  "seed": 1860000000022,
   "lineage": {
    "id": "vex",
    "picks": [
