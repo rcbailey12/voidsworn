@@ -40,17 +40,14 @@ static func clear_static() -> void:
 	_silhouettes.clear()
 
 
-static func _load_authored_glyph(id: String, allow_raw_file := true) -> Texture2D:
+# Issue 4297: authored H5 icons use importer="keep" so checkouts and exported .pck both rasterize raw SVG bytes at 2x.
+static func _load_authored_glyph(id: String) -> Texture2D:
 	var authored := DIR + "h5/" + id + ".svg"
-	if allow_raw_file and FileAccess.file_exists(authored):
+	if FileAccess.file_exists(authored):
 		var img := Image.new()
 		if img.load_svg_from_string(FileAccess.get_file_as_string(authored), 2.0) == OK and not img.is_empty():
 			img.generate_mipmaps()
 			return ImageTexture.create_from_image(img)
-	if ResourceLoader.exists(authored, "Texture2D"):
-		var loaded = load(authored)
-		if loaded is Texture2D:
-			return loaded
 	return null
 
 
