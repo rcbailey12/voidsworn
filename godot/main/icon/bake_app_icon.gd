@@ -168,5 +168,4 @@ func _write(file: String, bytes: PackedByteArray) -> bool:
 		printerr("bake_app_icon: could not write %s" % file)
 		return false
 	f.store_buffer(bytes)
-	f.close()
-	return true
+	return not bytes.is_empty() and f.get_error() == OK

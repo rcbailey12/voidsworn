@@ -233,8 +233,9 @@ func _exit_tree() -> void:
 
 # Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
 # start means the last session crashed or was ended from outside, or another copy of the game is open: the log says so
-# and names the log to read. Only the player's own launch reads or writes it (player_launch): a headless run or a job run
-# on the same profile would otherwise take away the mark of a real crash before the player's next start could report it.
+# and names that session's log, known by the line each session writes into its own. Only the player's own launch reads or
+# writes the mark (player_launch): a headless run or a job run on the same profile would otherwise take away the mark of
+# a real crash before the player's next start could report it.
 var _session_open := false
 
 
@@ -244,10 +245,13 @@ func _open_session() -> void:
 	if FileAccess.file_exists(SESSION_OPEN_PATH):
 		var last := _read_session()
 		# printerr reaches the log file at once, where a release build keeps print() lines in memory for a while
-		var started := str(last.get("started")) if last.get("started") is String else ""
-		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. Its log: %s" % [
-			started if started != "" else "at an unknown time", _session_pid(last), _session_log(started)])
-	_session_open = _replace_settings(JSON.stringify({"pid": OS.get_process_id(), "started": Time.get_datetime_string_from_system()}), SESSION_OPEN_PATH)
+		var kept := _session_log(str(last.get("id")) if last.get("id") is String else "")
+		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. %s" % [
+			str(last.get("started")) if last.get("started") is String else "at an unknown time", _session_pid(last),
+			"Its log: " + kept if kept != "" else "No log of it was found."])
+	var id := Crypto.new().generate_random_bytes(8).hex_encode()   # not randi(), which would move the game's own dice
+	printerr(_session_line(id))
+	_session_open = _replace_settings(JSON.stringify({"id": id, "pid": OS.get_process_id(), "started": Time.get_datetime_string_from_system()}), SESSION_OPEN_PATH)
 	if not _session_open:
 		push_warning("main: could not write %s, so a crash in this session will not be reported" % SESSION_OPEN_PATH)
 
@@ -273,28 +277,33 @@ static func _session_pid(session: Dictionary) -> int:
 	return int(pid) if pid is float or pid is int or (pid is String and pid.is_valid_int()) else 0
 
 
-# As each run starts, Godot renames the log of the run before it to <name><date and time>.log. So the log of a session is
-# the first one renamed after that session started, even when other runs came in between. With no start time: the newest.
-static func _session_log(started: String) -> String:
+# The line that marks a log as one session's own.
+static func _session_line(id: String) -> String:
+	return "[session] this log belongs to session %s." % id
+
+
+# The kept log that holds the session's own line, or "". Names and times cannot tell: another run may have been renamed in
+# the same second, and a session can log elsewhere (--log-file) or not at all. Godot renames a log as the next run starts,
+# to <name><date and time>.log. The line is one of the first a session writes, so the start of each log is enough.
+static func _session_log(id: String) -> String:
+	if id == "":
+		return ""
 	var path := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path"))
-	var stem := path.get_file().get_basename()
-	var stamp := RegEx.create_from_string("^\\d{4}-\\d\\d-\\d\\dT\\d\\d\\.\\d\\d\\.\\d\\d$")
-	var after := started.replace(":", ".")
-	var stamps := PackedStringArray()
-	if DirAccess.dir_exists_absolute(path.get_base_dir()):
-		for f in DirAccess.get_files_at(path.get_base_dir()):
-			var s := f.get_basename().trim_prefix(stem)
-			if f == stem + s + "." + path.get_extension() and stamp.search(s) != null:
-				stamps.append(s)
-	stamps.sort()
-	var known := stamp.search(after) != null
-	var found := ""
-	for s in stamps:
-		if not known or s > after:
-			found = s
-			if known:
-				break
-	return ProjectSettings.globalize_path(path.get_basename() + found + "." + path.get_extension()) if found != "" else "none kept"
+	var dir := path.get_base_dir()
+	var ext := "." + path.get_extension()
+	var stem := path.get_file().trim_suffix(ext)
+	var stamp := RegEx.create_from_string("^(\\d{4}-\\d\\d-\\d\\dT\\d\\d\\.\\d\\d\\.\\d\\d)?$")   # none: the last run's log, not renamed yet
+	var line := _session_line(id).to_utf8_buffer().hex_encode()   # compared as bytes: a cut through a letter would not decode
+	var files := DirAccess.get_files_at(dir) if DirAccess.dir_exists_absolute(dir) else PackedStringArray()
+	files.sort()
+	files.reverse()   # the newest first: it is nearly always the one
+	for file in files:
+		if not file.begins_with(stem) or not file.ends_with(ext) or stamp.search(file.trim_prefix(stem).trim_suffix(ext)) == null:
+			continue
+		var f := FileAccess.open(dir.path_join(file), FileAccess.READ)
+		if f != null and f.get_buffer(262144).hex_encode().contains(line):
+			return ProjectSettings.globalize_path(dir.path_join(file))
+	return ""
 
 
 # bot runs: count every engine and script error per run (Godot 4.5+ Logger), since a script error never reaches the run's

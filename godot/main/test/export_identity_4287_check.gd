@@ -80,6 +80,8 @@ func _init() -> void:
 	GUARD.arm(self, "export_identity_4287_check")
 	if OS.get_cmdline_user_args().has("--note-child"):
 		_note_child.call_deferred()
+	elif OS.get_cmdline_args().has("crash-child"):   # an engine argument: a user one would make this a job run
+		_crash_child.call_deferred()
 	else:
 		_run.call_deferred()
 
@@ -107,6 +109,7 @@ func _run() -> void:
 	_check_real_engine_logs()
 	await _check_session_mark()
 	_check_real_headless_run()
+	_check_real_crash_logs()
 	await _check_real_quit()
 
 
@@ -405,6 +408,7 @@ func _note_child() -> void:
 # ---------------------------------------------------------------- 4. the open session's mark
 
 const NOTICE := "PREVIOUS SESSION DID NOT CLOSE CLEANLY"
+const NO_LOG := "No log of it was found."
 
 
 func _start(flags := {}, windowed := true) -> TestMain:
@@ -425,52 +429,64 @@ static func _leave_mark(text: String) -> void:
 	f.close()
 
 
+# The one report of a start that finds this mark and these kept logs, "" for none or more than one. The start replaces the
+# mark with its own, and its close takes that away.
+func _report(mark: String, logs: Dictionary) -> String:
+	var dir := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")).get_base_dir()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join(f)))
+	for f: String in logs:
+		FileAccess.open(dir.path_join(f), FileAccess.WRITE).store_string(logs[f])
+	_leave_mark(mark)
+	return _start_and_close()
+
+
+func _start_and_close() -> String:
+	_log.take(NOTICE)
+	var main := _start()
+	var said := _log.take(NOTICE)
+	var ours := int(JSON.parse_string(_mark())["pid"]) == OS.get_process_id()
+	main.free()
+	return said[0] if said.size() == 1 and ours and _mark() == "" else ""
+
+
 func _check_session_mark() -> void:
 	if _mark() != "":
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Main.SESSION_OPEN_PATH))
 	_log.take(NOTICE)
 	var main := _start()
 	var mine = JSON.parse_string(_mark())
-	check(mine is Dictionary and int(mine["pid"]) == OS.get_process_id() and str(mine["started"]).length() >= 19, "an open session leaves its mark (%s)" % _mark())
-	check(_log.take(NOTICE).is_empty(), "a first start reports no crash")
+	check(mine is Dictionary and int(mine["pid"]) == OS.get_process_id() and str(mine["started"]).length() >= 19 and str(mine["id"]).length() == 16,
+			"an open session leaves its mark (%s)" % _mark())
+	check(_log.take("[session]") == PackedStringArray([Main._session_line(mine["id"]) + "\n"]), "a first start writes its own line into its log, and reports no crash")
 	main.free()
 	check(_mark() == "", "a clean close takes the mark away")
 	main = _start()
+	check(JSON.parse_string(_mark())["id"] != mine["id"], "each session has its own id")
 	check(_log.take(NOTICE).is_empty(), "the start after a clean close reports no crash")
 	main.free()
 
-	# a session that never closed: its mark is still there, and Godot has put its log aside under its start time
-	var logs := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")).get_base_dir()
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(logs))
-	# the first of these was renamed as the lost session started, the second at the start after it, the third by a later
-	# tool run; the others only look like logs of the game
-	var old := ["godot2026-12-20T21.15.00.log", "godot2026-12-20T22.40.10.log", "godot2099-01-02T03.04.05.log",
-			"unrelated.log", "zz2026-12-20T22.00.00.log", "godot_notes.log", "godot2026-12-20T22.00.00.txt", "godot2026-12-20T21.30.00-copy.log"]
-	for f in old:
-		FileAccess.open(logs.path_join(f), FileAccess.WRITE).close()
-	_leave_mark(JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"}))
-	main = _start()
-	var said := _log.take(NOTICE)
-	check(said.size() == 1 and said[0].contains("2026-12-20T21:15:00") and said[0].contains("4242") and said[0].contains("/" + old[1]),
+	# a session that never closed: its mark is still there, and its log is among the kept ones. Astra on PR 4293: the times
+	# prove nothing. Here a tool run was renamed two seconds from the lost session, both in or after its first second.
+	var id := "00c0ffee00c0ffee"
+	var its := "engine start\n" + Main._session_line(id) + "\nRUN_crash\n"
+	var tool := "engine start\nRUN_tool\n"
+	var other_player := "engine start\n" + Main._session_line("00c0ffee00c0ffe0") + "\nRUN_other\n"
+	var left := JSON.stringify({"id": id, "pid": 4242, "started": "2026-12-20T18:51:03"})
+	var said := _report(left, {"godot2026-12-20T18.51.03.log": its, "godot2026-12-20T18.51.05.log": tool, "godot2099-01-02T03.04.05.log": other_player})
+	check(said.contains("2026-12-20T18:51:03, process 4242.") and said.contains("/godot2026-12-20T18.51.03.log"),
 			"a session that did not close is reported once, with its start, its process and its own log")   # never print the notice here: _log would count it
-	check(int(JSON.parse_string(_mark())["pid"]) == OS.get_process_id(), "the new session's mark replaces it")
-	main.free()
-	check(_mark() == "", "and is taken away at its own close")
-	_leave_mark(JSON.stringify({"pid": 4242, "started": "2099-06-01T00:00:00"}))
-	main = _start()
-	said = _log.take(NOTICE)
-	check(said.size() == 1 and said[0].contains("none kept"), "a session with no log of its own is not given an older one")
-	main.free()
-
-	for damaged in ["", "{\"pid\":", "[1, 2]", "{\"pid\":null,\"started\":null}", "{\"pid\":[7],\"started\":7}", "{\"pid\":\"x\"}"]:
-		_leave_mark(damaged)
-		main = _start()
-		said = _log.take(NOTICE)
-		check(said.size() == 1 and said[0].contains("at an unknown time, process 0.") and said[0].contains("/" + old[2]), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
-		main.free()
-
-	for f in old:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(logs.path_join(f)))
+	check(_report(left, {"godot2026-12-20T18.51.03.log": tool, "godot2026-12-20T18.51.05.log": its}).contains("/godot2026-12-20T18.51.05.log"), "its log is found by its line, whichever was renamed first")
+	check(_report(left, {"godot.log": its, "godot2026-12-20T18.51.05.log": tool}).contains("/godot.log"), "a log Godot has not renamed yet is found too")
+	check(_report(left, {"godot2026-12-20T18.51.05.log": tool, "godot2099-01-02T03.04.05.log": other_player}).contains(NO_LOG), "no other run's log is ever named for it")
+	check(_report(left, {}).contains(NO_LOG), "with no logs at all there is none to name")
+	check(_report(left, {"unrelated.log": its, "zz2026-12-20T18.51.03.log": its, "godot_notes.log": its, "godot2026-12-20T18.51.03.txt": its,
+			"godot2026-12-20T18.51.03-copy.log": its}).contains(NO_LOG), "only files with Godot's own log names are read")
+	for damaged in ["", "{\"pid\":", "[1, 2]", "{\"id\":null,\"pid\":null,\"started\":null}", "{\"id\":7,\"pid\":[7],\"started\":7}", "{\"id\":\"\",\"pid\":\"x\"}",
+			"{\"id\":\"00c0ffee\"}"]:
+		said = _report(damaged, {"godot2026-12-20T18.51.03.log": its})
+		check(said.contains("at an unknown time, process 0.") and said.contains(NO_LOG), "a damaged mark (%s) is still reported, and the game starts" % (damaged if damaged != "" else "empty"))
 
 	main = _start()
 	var other := JSON.stringify({"pid": 4242, "started": "2026-12-20T21:15:00"})
@@ -487,6 +503,29 @@ func _check_session_mark() -> void:
 		main.free()
 		check(_mark() == other, "--%s leaves it at its close" % flag)
 	await process_frame
+
+
+# Both of Astra's cases with real engine logs: a second Godot opens a session and is killed in it.
+func _check_real_crash_logs() -> void:
+	var me: String = (get_script() as Script).resource_path
+	_godot(["--script", me, "crash-child"])
+	var tool := ["--script", "res://tools/ci/print_temp_dir.gd"]   # any other run: its start puts the last run's log aside
+	_godot(tool)
+	var said := _start_and_close()
+	var named := said.get_slice("Its log: ", 1).strip_edges()
+	check(said.contains("Its log: ") and FileAccess.get_file_as_string(named).contains("RUN_crash"), "a killed session's own log is named after a tool ran in between (%s)" % named.get_file())
+	var elsewhere := _work.path_join("crash_elsewhere.log")
+	_godot(["--log-file", elsewhere, "--script", me, "crash-child"])
+	check(_mark() != "" and FileAccess.get_file_as_string(elsewhere).contains("RUN_crash"), "a killed session with --log-file leaves its mark, and its log elsewhere")
+	_godot(tool)
+	check(_start_and_close().contains(NO_LOG), "that session is not given one of the logs kept at the usual place")
+
+
+func _crash_child() -> void:
+	var main := TestMain.new()
+	root.add_child(main)
+	printerr("RUN_crash")
+	OS.kill(OS.get_process_id())
 
 
 # The whole game started headless and closed by the engine, with the mark of a crash still waiting for the player.
