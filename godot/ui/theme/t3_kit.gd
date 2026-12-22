@@ -30,6 +30,7 @@ extends RefCounted
 ##                            head over a fine engraved tick rule.
 ##   wire_pick(b, picked, k)  a command button resting on the ember-rimmed active art while picked (a tab, a tile).
 ##   recess(panel, k)         a non-button recessed trough that holds read-outs (a Command line, a fleet strip).
+##   console_backdrop(k)      the opaque room behind a full-page console: a pool of gunmetal light over engraved hexes.
 ##   hex_floor(k)             a dark floor of engraved board hexes, repeating, to lay inside a recess.
 ##   calibration_edge(k, h)   a short vertical ladder of calibration ticks for the inner edge of a recess.
 ##
@@ -134,11 +135,11 @@ const MEANING := {
 	&"act_core": UiF2.EMBER_CORE,   # the hot centre of an ember line
 	&"shield": UiF2.SHIELD_GLACIER, # shields and nothing else (RULEBOOK 9.5)
 	&"hull": UiF2.HULL_FILL,        # hull
-	&"danger": UiF2.HULL_LOW,       # low hull, losses, the scar on a hull bar
+	&"danger": Color("#ff7f70"),    # low hull, losses, drawbacks: red enough to warn, 5:1 as words on gunmetal (issue 4299)
 	&"hunter": UiF2.ALERT_HUNTER,     # the Hunter and nothing else
 	&"text": UiF2.TEXT_PRIMARY,
 	&"text_quiet": UiF2.TEXT_SECONDARY,
-	&"text_dim": UiF2.TEXT_MUTED,
+	&"text_dim": Color("#a2aab6"),  # the quietest words that must still be read: 5:1 on gunmetal (issue 4299)
 	&"disabled": UiF2.TEXT_DISABLED,
 	&"edge": UiF2.STEEL_BORDER,     # engraved rules, ticks at rest
 	&"edge_lit": UiF2.STEEL_LIGHT,  # the lit lip of a groove
@@ -150,6 +151,68 @@ const MEANING := {
 
 static func colour(meaning: StringName) -> Color:
 	return MEANING.get(meaning, UiF2.TEXT_PRIMARY)
+
+
+# ---------------------------------------------------------------- Title Case (issue 4299)
+# Buttons and item names print in Title Case whatever case the tables hold them in ("Reinforced fore plating"). A word that
+# already carries a capital or a figure is left alone, and so are the short joining words inside a name and the currency after a price.
+const SMALL_WORDS := ["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "onto", "or", "per", "the", "to", "with", "vs", "cr", "bio", "biomass"]
+
+static func title_case(text: String) -> String:
+	var words := text.split(" ")
+	for i in words.size():
+		var word := words[i]
+		if word.rstrip(").,") in SMALL_WORDS and i > 0 and not words[i - 1].ends_with(":"):
+			continue
+		var parts := word.split("-")
+		for j in parts.size():
+			parts[j] = _capital(parts[j])
+		words[i] = "-".join(parts)
+	return " ".join(words)
+
+
+static func _capital(word: String) -> String:
+	for i in word.length():
+		var ch := word[i]
+		if ch.to_upper() != ch.to_lower():
+			# A figure's own unit ("2x", "40cr") keeps its case.
+			return word if i > 0 and word[i - 1].is_valid_int() else word.left(i) + ch.to_upper() + word.substr(i + 1)
+	return word
+
+
+# ---------------------------------------------------------------- words that stay readable (issue 4299, RULEBOOK 9.4)
+const GUNMETAL := Color("#282e37")   # the identity frame's face as the eye averages it: what words on a dialog sit on
+
+static func contrast(a: Color, b: Color) -> float:
+	var la := a.srgb_to_linear().get_luminance()
+	var lb := b.srgb_to_linear().get_luminance()
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+# A tint (a faction's purple, say) lifted toward the primary text colour until its words read on gunmetal.
+static func text_safe(col: Color, want := 5.2, on := GUNMETAL) -> Color:
+	var out := Color(col, 1.0)
+	for i in 20:
+		if contrast(out, on) >= want:
+			return out
+		out = Color(col, 1.0).lerp(UiF2.TEXT_PRIMARY, (i + 1) * 0.05)
+	return UiF2.TEXT_PRIMARY
+
+
+# The dark plate behind words that lie over a live scene (the shipyard's gantry): 7:1 for the kit's text colours whatever
+# is behind it.
+const SCRIM := Color(0.024, 0.031, 0.040, 0.92)
+
+static func scrim_box(k: float, pad_x := 10.0, pad_y := 4.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = SCRIM
+	s.set_corner_radius_all(0)
+	s.anti_aliasing = false
+	for side in [SIDE_LEFT, SIDE_RIGHT]:
+		s.set_content_margin(side, px(pad_x, k))
+	for side in [SIDE_TOP, SIDE_BOTTOM]:
+		s.set_content_margin(side, px(pad_y, k))
+	return s
 
 
 static func px(v: float, k: float) -> int:
@@ -960,6 +1023,102 @@ static func recess(panel: PanelContainer, k := 1.0) -> PanelContainer:
 	return panel
 
 
+# Refit slots as compact pips: a filled one is fitted, an outlined one is open. The caller prints "1/2" beside them.
+static func slot_pips(k: float, used: int, total: int, side := 9.0, gap := 4.0) -> Control:
+	var c := Control.new()
+	c.name = "SlotPips"
+	var s := float(px(side, k))
+	var g := float(px(gap, k))
+	c.custom_minimum_size = Vector2(s * total + g * maxi(0, total - 1), s)
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.set_meta("slots_used", used)
+	c.set_meta("slots_total", total)
+	c.draw.connect(func() -> void:
+		var lw := float(maxi(1, px(1.4, k)))
+		for i in total:
+			var r := Rect2(Vector2(i * (s + g), 0), Vector2(s, s))
+			if i < used: c.draw_rect(r, colour(&"text_quiet"))
+			else: c.draw_rect(r.grow(-lw * 0.5), colour(&"text_quiet"), false, lw))
+	return c
+
+
+# What kind of reward a card offers, as one solid mark: a sealed crate for salvage, rank chevrons for a perk and a socketed
+# plate for a refit (issue 4299 A4).
+static func reward_mark(kind: String, k: float, col: Color) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(px(26, k), px(26, k))
+	c.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.set_meta("reward_mark", kind)
+	c.draw.connect(_draw_reward_mark.bind(c, kind, col))
+	return c
+
+
+static func _draw_reward_mark(c: Control, kind: String, col: Color) -> void:
+	var o := c.size * 0.5
+	var u := minf(c.size.x, c.size.y) / 24.0
+	var lw := maxf(1.5, 2.0 * u)
+	var at := func(points: Array) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		for p in points: out.append(o + Vector2(p[0], p[1]) * u)
+		return out
+	match kind:
+		"salvage":
+			c.draw_polyline(at.call([[0, -10], [9, -5], [9, 5], [0, 10], [-9, 5], [-9, -5], [0, -10]]), col, lw)
+			c.draw_polyline(at.call([[-9, -5], [0, 0], [9, -5]]), col, lw)
+			c.draw_line(o, o + Vector2(0, 10) * u, col, lw)
+		"perk":
+			for y in [-7.0, 0.0, 7.0]:
+				c.draw_colored_polygon(at.call([[-9, y + 3.0], [0, y - 4.0], [9, y + 3.0], [9, y + 6.0], [0, y - 1.0], [-9, y + 6.0]]), col)
+		_:
+			c.draw_polyline(at.call([[-9, -5], [-5, -9], [9, -9], [9, 5], [5, 9], [-9, 9], [-9, -5]]), col, lw)
+			c.draw_rect(Rect2(o - Vector2(4, 4) * u, Vector2(8, 8) * u), col)
+			for p in [[-9.0, 0.0, -12.0, 0.0], [9.0, 0.0, 12.0, 0.0], [0.0, -9.0, 0.0, -12.0], [0.0, 9.0, 0.0, 12.0]]:
+				c.draw_line(o + Vector2(p[0], p[1]) * u, o + Vector2(p[2], p[3]) * u, col, lw)
+
+
+# A small command button with the kit's step chevron, for a row that scrolls: dir -1 points left, 1 points right.
+static func step_button(k: float, dir: int, cb := Callable()) -> Button:
+	var b := button(Button.new(), k)
+	b.name = "StepBack" if dir < 0 else "StepOn"
+	b.custom_minimum_size = Vector2(px(34, k), px(28, k))
+	var chev := TextureRect.new()
+	chev.name = "Chevron"
+	chev.texture = art_texture("t3_chevron", k)
+	chev.flip_h = dir < 0
+	chev.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	chev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chev.set_anchors_preset(Control.PRESET_FULL_RECT)
+	b.add_child(chev)
+	b.draw.connect(func() -> void: chev.modulate = colour(&"disabled") if b.disabled else colour(&"text"))
+	_kit_text().wire_sound(b, "quiet")
+	if cb.is_valid():
+		b.pressed.connect(cb)
+	return b
+
+
+# One unbroken progress trough for a pool too large to count in cells (a 24 point command limit), with an optional
+# preview reach in the kit's pale steel. value and preview are 0..1 of the whole.
+static func smooth_gauge(k: float, value: float, preview := 0.0, h := 14.0) -> Control:
+	var slot := Panel.new()
+	slot.name = "SmoothGauge"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.custom_minimum_size = Vector2(px(60, k), px(h, k))
+	slot.add_theme_stylebox_override("panel", art_box("t3_gauge_slot", k))
+	slot.set_meta("t3_fill", clampf(value, 0.0, 1.0))
+	slot.set_meta("t3_preview", clampf(preview, 0.0, 1.0))
+	slot.draw.connect(func() -> void:
+		var inset := float(maxi(1, px(2, k)))
+		var room := Rect2(Vector2(inset, inset), slot.size - Vector2(inset, inset) * 2.0)
+		var reach := clampf(float(slot.get_meta("t3_preview", 0.0)), 0.0, 1.0)
+		if reach > 0.0:
+			slot.draw_rect(Rect2(room.position, Vector2(room.size.x * reach, room.size.y)), Color(colour(&"text_quiet"), 0.55))
+		slot.draw_rect(Rect2(room.position, Vector2(room.size.x * clampf(float(slot.get_meta("t3_fill", 0.0)), 0.0, 1.0), room.size.y)), colour(&"progress")))
+	return slot
+
+
 # A dark floor of engraved board hexes (pointy-top, the board's own), repeating at the design size times k.
 static func hex_floor(k := 1.0) -> TextureRect:
 	var tr := TextureRect.new()
@@ -970,6 +1129,37 @@ static func hex_floor(k := 1.0) -> TextureRect:
 	tr.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
+
+
+# The room a full-page console stands in (issue 4299): a pool of gunmetal light that falls off to the corners, over the
+# board's own engraved hexes. It is opaque, so nothing behind the page is ever plain black.
+static func console_backdrop(k := 1.0) -> Control:
+	var room := Control.new()
+	room.name = "T3Backdrop"
+	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	room.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var fall := Gradient.new()
+	fall.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	fall.colors = PackedColorArray([Color("#232a33"), Color("#171c23"), Color("#0d1015")])
+	var light := GradientTexture2D.new()
+	light.gradient = fall
+	light.width = 512
+	light.height = 288
+	light.fill = GradientTexture2D.FILL_RADIAL
+	light.fill_from = Vector2(0.5, 0.3)
+	light.fill_to = Vector2(1.05, 0.95)
+	var pool := TextureRect.new()
+	pool.texture = light
+	pool.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pool.stretch_mode = TextureRect.STRETCH_SCALE
+	pool.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pool.set_anchors_preset(Control.PRESET_FULL_RECT)
+	room.add_child(pool)
+	var tiles := hex_floor(k)
+	tiles.modulate = Color(1.0, 1.0, 1.0, 0.4)
+	tiles.set_anchors_preset(Control.PRESET_FULL_RECT)
+	room.add_child(tiles)
+	return room
 
 
 # A short vertical ladder of calibration ticks for a recess's inner edge (UI geometry, like the divider's ticks).

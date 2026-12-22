@@ -385,17 +385,21 @@ func wreck_checks() -> void:
 		if expect > 0:
 			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
 			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
-				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
-				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
-			# Issue 4269: the whole effect shows (it was cut to a 48 letter clause), and the Fit onto buttons follow it with
-			# no empty band
+				and l.dest_cards.size() == expect + 1 and l.dest_cards.values().all(func(b): return b.is_visible_in_tree()),
+				tag + ": refit: with the ships shown, no hold or fit count clutter (R3)")
+			# Issue 4299: every ship's card says how many of its slots are open, so a slot is never filled blind.
+			for uid in l.dest_cards:
+				if uid != "":
+					var slot_words := visible_words(l.dest_cards[uid])
+					var hull_slots := int(C.HULLS[C._ship(uid)["tpl"]]["slots"])
+					check(slot_words.contains("%d/%d" % [C._ship(uid)["mods"].size(), hull_slots]), tag + ": %s shows its slots (%s)" % [C._ship(uid)["name"], slot_words])
+			# Issue 4269: the whole effect shows (it was cut to a 48 letter clause), and the ships follow it with no empty band
 			var effect: RichTextLabel = l.consequence.find_child("RefitEffect", true, false)
 			var fit_btn: Control = null
-			for b in l.find_children("*", "Button", true, false):
-				if str(b.get_meta("press_act", "")) == "fitWreckRefit": fit_btn = b; break
+			fit_btn = l.detail.find_child("WreckDestinations", true, false)
 			check(effect != null and effect.get_content_height() <= effect.size.y + 1.0 and not low.visible and fit_btn != null
 				and fit_btn.get_global_rect().position.y - effect.get_global_rect().end.y < float(UiScale.px(30, k)),
-				tag + ": refit: the whole effect sits right over the Fit onto buttons (issue 4269)")
+				tag + ": refit: the whole effect sits right over the ships (issue 4269)")
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
 			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
@@ -524,7 +528,7 @@ func chorus_checks() -> void:
 		var card_words := visible_words(ui.modal_box)
 		var vdata: Dictionary = C.RUN["reward"]["victory"]
 		var pay := float(vdata["econ"]["bio"] if fac == "chorus" else vdata["credits"])
-		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + " " + unit + "."
+		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + " " + unit
 		check(tally != null and tally.get_parsed_text().contains(want_total)
 			and not card_words.contains("Spoils: +") and not card_words.contains("Vault spoils: +")
 			and card_words.contains("Vault refit:")

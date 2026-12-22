@@ -340,12 +340,15 @@ func _progression_checks() -> void:
 		await frames(8)
 		var text := all_text(ui.modal_box)
 		check(text.contains("VICTORY PAYOFF") and not text.contains("Battle pay"), "only the one permanent payoff")
-		for reward in C.VICTORY_REWARDS.values(): check(text.contains(reward.n), "choice visible " + str(reward.n))
+		for reward in C.VICTORY_REWARDS.values(): check(text.containsn(reward.n), "choice visible " + str(reward.n))
 		var box = ui.modal_box.find_child("CampaignDialog", true, false)
 		check(box != null and root.get_visible_rect().grow(1).encloses(box.get_global_rect()), "reward dialog fits at %s" % scale_val)
 		for label in ui.modal_box.find_children("*", "Label", true, false):
 			check(label.size.y >= label.get_combined_minimum_size().y - 1 and label.size.x > 0, "reward label fits " + label.text)
 	key(KEY_1)   # issue 4049 Package 2A: the one victory payoff is the only choice
+	await frames()
+	check(C.modal_d != null, "a digit selects the payoff and takes nothing (issue 4299)")
+	key(KEY_ENTER)
 	await frames()
 	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.sunward]
 	var command: Dictionary = C.altCommand("vex")
@@ -554,7 +557,7 @@ func run() -> void:
 		check(text.contains(expected[code]), "moved receipt reachable " + str(code))
 		var run_data = C.page["data"]["run"]; var paid = run_data["carry"]["inheritance"]
 		if code == KEY_B:
-			for part in ["from battles", "from elites", "from flagships", "from kills", "sectors reached", "View hull rewards", "admirals"]: check(text.contains(part), "renown route keeps " + part)
+			for part in ["from battles", "from elites", "from flagships", "from kills", "sectors reached", "View Hull Rewards", "Admirals"]: check(text.contains(part), "renown route keeps " + part)
 		if code == KEY_A:
 			check(text.contains(str(C.ADMIRALS[run_data["admiral"]]["n"])), "lineage keeps flown admiral")
 			for row in paid["shadow"]:

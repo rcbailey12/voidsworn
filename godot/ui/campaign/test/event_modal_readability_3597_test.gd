@@ -134,6 +134,9 @@ func _inspect_modal(ui: CanvasLayer, tag: String, expect_choices := true, strict
 			else:
 				# Beat 3 choice labels in campaign_tables.json are parity-locked; enforce <= 2 lines and width fit.
 				check(para.get_line_count() <= 2, "%s: beat3 choice fits in <= 2 lines (got %d)" % [tag, para.get_line_count()])
+	# Issue 4299: the confirm button stands under the scrolling words, so a scrolled label counts only where it is drawn.
+	for i in range(labels.size()):
+		if sc != null and sc.is_ancestor_of(labels[i]): label_rects[i] = label_rects[i].intersection(sc_rect)
 	for i in range(labels.size()):
 		for j in range(i + 1, labels.size()):
 			check(not label_rects[i].intersects(label_rects[j]),
@@ -141,6 +144,8 @@ func _inspect_modal(ui: CanvasLayer, tag: String, expect_choices := true, strict
 					tag, (labels[i] as Label).text.left(28), str(label_rects[i]), (labels[j] as Label).text.left(28), str(label_rects[j])])
 	if expect_choices:
 		check(choice_titles >= 2, "%s: renders at least two choice titles (got %d)" % [tag, choice_titles])
+		check(ui._pick != null and ui._pick.commit.is_visible_in_tree() and drect.encloses(ui._pick.commit.get_global_rect()) and not sc.is_ancestor_of(ui._pick.commit),
+			tag + ": the confirm button stays in reach while the story scrolls")
 		for node in dlg.find_children("*", "PanelContainer", true, false):
 			if node.get_script() != ChoiceScript:
 				continue

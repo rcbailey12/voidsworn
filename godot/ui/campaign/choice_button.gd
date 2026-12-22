@@ -2,14 +2,20 @@ extends PanelContainer
 # A choice button (the browser's .choice): a bold line, a small line under it, sized by its text. Mouse click, or Enter / Space
 # when focused. Emits pressed. Disabled choices ignore input; the caller dims their words and marks them (a LOCKED tag), never
 # the backing (ui_style.md 3, MN12: the old 50% fade of the whole choice is gone). Focus draws the shared ring (ring).
+# In a dialog (selecting, issue 4299 A5) a click or the keyboard's focus only selects the card and emits chosen; Enter on
+# the selected card, or the dialog's own button, fires it.
 
 signal pressed
+signal chosen
 
 var disabled := false
 var sb_normal: StyleBox
 var sb_hover: StyleBox
 var sb_selected: StyleBox
 var sb_pressed: StyleBox
+var selecting := false
+var on_confirm := Callable()   # what Enter on the selected card does, when that is more than the card's own action
+var selected := false
 var _hover := false
 var _mouse_down := false
 var ring: StyleBox = null   # the focus ring (glass_shell.gd focus_ring), drawn round the choice while it has focus
@@ -23,13 +29,23 @@ func setup(normal: StyleBox, hover: StyleBox, down: StyleBox, is_disabled: bool)
 		preload("res://ui/theme/orders_kit.gd").wire_feedback(self, hover)
 	mouse_entered.connect(func(): _hover = true; _style())
 	mouse_exited.connect(func(): _hover = false; _style())
-	focus_entered.connect(_style); focus_exited.connect(_style)
+	focus_entered.connect(func() -> void:
+		if selecting and not disabled: chosen.emit()
+		_style())
+	focus_exited.connect(_style)
 	_style()
+
+func set_selected(on: bool) -> void:
+	selected = on
+	_style()
+
+func fire() -> void:
+	if not disabled: _fire()
 
 func _style() -> void:
 	var s = sb_normal
 	if not disabled and _mouse_down and _hover: s = sb_pressed
-	elif not disabled and has_focus() and sb_selected != null: s = sb_selected
+	elif not disabled and sb_selected != null and (selected or (has_focus() and not selecting)): s = sb_selected
 	elif not disabled and (_hover or has_focus()): s = sb_hover
 	add_theme_stylebox_override("panel", s)
 	queue_redraw()
@@ -50,10 +66,16 @@ func _gui_input(e: InputEvent) -> void:
 		else:
 			var fire := _mouse_down and inside
 			_mouse_down = false
-			if fire: _fire()
+			if fire and selecting:
+				chosen.emit()
+				_style()
+			elif fire: _fire()
 			else: _style()
 	elif e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
-		accept_event(); _fire()
+		accept_event()
+		if selecting and not selected: chosen.emit()
+		elif on_confirm.is_valid(): on_confirm.call()
+		else: _fire()
 
 func _fire() -> void:
 	disabled = true

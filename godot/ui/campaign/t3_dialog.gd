@@ -21,31 +21,53 @@ static func frame(box: PanelContainer, k: float) -> void:
 # A finishing button from the host's fin() as the kit's filled ember go button: its own words, then a quiet Enter keycap
 # (the dialog opens with this button focused, so Enter presses it).
 static func go(b: Button, text: String, k: float, key := "Enter") -> Button:
+	return _dress(b, text, k, key, "ember", T3.colour(&"disabled") if b != null and b.disabled else GO_INK)
+
+
+# The same footer button while there is nothing to confirm yet: the kit's plain command face and quiet words, no ember.
+static func quiet(b: Button, text: String, k: float) -> Button:
+	return _dress(b, text, k, "", "cmd", T3.colour(&"text_quiet"))
+
+
+# A second order beside the go button, at its height, with a letter key of its own.
+static func order_words(b: Button, text: String, k: float, key := "") -> Button:
+	return _dress(b, text, k, key, "cmd", T3.colour(&"disabled") if b != null and b.disabled else T3.colour(&"text"))
+
+
+# One face, one line of words and at most one keycap. Dressing a button again changes all three in place, so a footer
+# button keeps its focus while its words follow the pick.
+static func _dress(b: Button, text: String, k: float, key: String, kind: String, ink: Color) -> Button:
 	if b == null:
 		return null
+	var worn := b.get_node_or_null("GoWords")
+	if worn != null and b.has_meta("go_fit"):
+		worn.minimum_size_changed.disconnect(b.get_meta("go_fit"))
 	for ch in b.get_children():
 		b.remove_child(ch)
 		ch.queue_free()
-	T3.go(b, k, 20.0)
+	T3.button(b, k, kind, 20.0)
 	b.text = ""
 	b.set_meta("go_text", text)
+	b.set_meta("go_key", key)
+	b.set_meta("go_kind", kind)
 	var row := HBoxContainer.new()
 	row.name = "GoWords"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", T3.px(10, k))
 	row.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l := Kit.label(text, 20, k, T3.colour(&"disabled") if b.disabled else GO_INK, GS.sheet_medium(), false)
+	var l := Kit.label(text, 20, k, ink, GS.sheet_medium(), false)
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(l)
 	if key != "":
-		var cap := T3.keycap(key, k)
+		var cap := T3.keycap(key, k, b.disabled)
 		cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(cap)
 	b.add_child(row)
 	# A label has no true size until its theme is live, so the button follows its words.
 	var fit := func(): b.custom_minimum_size = Vector2(row.get_combined_minimum_size().x + T3.px(36, k), T3.px(46, k))
 	row.minimum_size_changed.connect(fit)
+	b.set_meta("go_fit", fit)
 	fit.call()
 	return b
 
@@ -102,12 +124,32 @@ static func words(parent: Control, text: String, screen: String, role: String, k
 
 
 # What a refit or skill does, always whole: it wraps and is never cut, and a drawback inside it takes the warning tint.
+# A drawback's figure and its word stay on one line ("-20% damage"), so no line is a lone red word (issue 4299).
+# A sentence the rules wrote ("Slot taken by Reinforced fore plating."), with each refit named as its own card names it.
+static func refit_names(C, text: String) -> String:
+	for id in C.MODULES:
+		var said: String = C.modName(id)
+		if said != "" and text.contains(said): text = text.replace(said, T3.title_case(said))
+	return text
+
+
+# A kit disclosure whose link reads in Title Case like every other button; its meta keeps the plain title.
+static func fold(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
+	var box := Kit.disclosure(parent, title, screen, k)
+	(parent.get_child(box.get_index() - 1) as Button).text = T3.title_case(title)
+	return box
+
+
+static func has_drawback(text: String) -> bool:
+	return RegEx.create_from_string(DRAWBACK).search(text) != null
+
+
 static func effect(text: String, k: float, col: Color, size := 18.0) -> RichTextLabel:
 	var marked := ""
 	var at := 0
 	for m in RegEx.create_from_string(DRAWBACK).search_all(text):
 		marked += text.substr(at, m.get_start() - at).replace("[", "[lb]")
-		marked += "[color=#%s]%s[/color]" % [T3.colour(&"danger").to_html(false), m.get_string()]
+		marked += "[color=#%s]%s[/color]" % [T3.colour(&"danger").to_html(false), m.get_string().replace(" ", "\u00a0")]
 		at = m.get_end()
 	marked += text.substr(at).replace("[", "[lb]")
 	var r := RichTextLabel.new()

@@ -62,8 +62,12 @@ const LIGHT_LIFT := 1.35
 # brighter rim reach only the stops and the fleet (render layer 1 and the two tier layers), never the scenery, so every
 # miniature reads off dark space while the nebula, the planets and the Hollow Sun's black core keep their own light.
 # The sector's cool fill (_fill) shares the same mask; the scenery keeps its own LAYER_SCENERY fill (_build_region).
-const MINI_KEY := 1.15        # the miniatures' key light, from the camera side and above
-const MINI_RIM := 1.1         # the back rim on the miniatures (was the shared 0.6 rim)
+const MINI_KEY := 1.35        # the miniatures' key light, from the camera side and above (issue 4299: was 1.15)
+const MINI_RIM := 1.5         # the back rim on the miniatures, so a dark hull keeps its edge on black space (issue 4299: was 1.1)
+# Issue 4299: a low pool of slate light behind each stop's model, so a dark hull has something to stand out from. It is
+# dimmer than any lane, sits behind the model (the model covers it) and follows the stop's tier like its other lights.
+const BACKPLATE := Color(0.30, 0.37, 0.47)
+const BACKPLATE_GAIN := 0.34
 const MINI_MASK := 1 | LAYER_AHEAD | LAYER_BEHIND
 const LANE_AHEAD := 0.45      # issue 4030 R3: a route you cannot take yet reads crisp, well above GS.PALE (0.25) on dark space
 const LANE_LIT := 0.62        # the routes through the stop pointed at
@@ -78,7 +82,6 @@ var sys                       # map3d_system.gd
 var props                     # map3d_props.gd (stations, gantries, dock frames, drones, asteroids at full finish)
 var _wreck_assets := {}       # code, manifest section and path -> validated resource or null
 var _prefetched_fleet_scenes: Array[String] = []   # issue 1542: speculative player fleet scene prefetches
-var _lane_samples := {}       # one current world-space curve per destination
 var _text_widths := {}
 var _drones: Array = []       # [node, center, radius, speed, phase, height]
 var vpc: SubViewportContainer
@@ -170,7 +173,6 @@ func _exit_tree() -> void:
 	_retire_fleet_prefetches()
 	_dead_hull_shaders.clear()
 	_wreck_assets.clear()
-	_lane_samples.clear()
 	_text_widths.clear()
 
 func _ready() -> void:
@@ -375,7 +377,7 @@ func _build(sig: String) -> void:
 	if root3 != null: root3.queue_free()
 	root3 = Node3D.new(); vp.add_child(root3)
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
-	_wreck_assets.clear(); _lane_samples.clear(); _text_widths.clear()
+	_wreck_assets.clear(); _caption_slot.clear(); _text_widths.clear()
 	_jump_gate = null; _jump_gate_inner = null
 	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
 	var base_sig = str(C.RUN["sector"]) + "|" + FactionIds.stem(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed (R590: stem)
@@ -1293,6 +1295,8 @@ func _add_node(n: Dictionary) -> void:
 		fl.light_energy *= float(sys.approach["local_fill"]); ky.light_energy *= float(sys.approach["local_fill"])
 	# no ring, halo or hover glow under a stop (the Briefing build): the list and the map's words say what you can do there
 	var big = RING_R * (1.55 if t == "boss" else 1.0)
+	var plate: MeshInstance3D = sys.glow(obj, BACKPLATE, big * 5.0, Vector3(0, top * 0.45, 0) - CAM_DIR * 4.0, 1.4, BACKPLATE_GAIN)
+	plate.name = "Backplate"
 	var rival = null
 	if t == "battle" and C.RUN.get("foes") != null:
 		var f = C.nodeFaction(n)
@@ -1349,17 +1353,17 @@ func for_screen(want: Color) -> Color:
 	var out = Color(_srgb(best.x), _srgb(best.y), _srgb(best.z))   # the shader reads the colour as sRGB (source_color)
 	_shown_cache[key] = out
 	return Color(out, want.a)
-# A pale line: the sage at a share of its strength as the eye reads it on the dark chart. The line blends in linear light,
+# A pale line: the route ink at a share of its strength as the eye reads it on the dark chart. The line blends in linear light,
 # where an alpha of 0.2 shows as about half strength (the first PC capture did), so the alpha is found from the tone map.
 static var _pale_cache := {}   # not GPU: alpha values
 func pale(share: float) -> Color:
-	var base = for_screen(Color(GS.BONE, 1.0))
+	var base = for_screen(Color(GS.LANE, 1.0))
 	if _pale_cache.has(share): return Color(base, _pale_cache[share])
 	var ex = env.tonemap_exposure if env != null else 1.0; var wh = env.tonemap_white if env != null else 6.0
 	var co = env.adjustment_contrast if env != null else 1.0; var sa = env.adjustment_saturation if env != null else 1.0
 	var lin = Vector3(_lin(base.r), _lin(base.g), _lin(base.b))
 	var zero = _shown(Vector3.ZERO, ex, wh, co, sa)   # what black shows as (the contrast setting moves it a little)
-	var want = (GS.BONE.r + GS.BONE.g + GS.BONE.b) / 3.0 * share
+	var want = (GS.LANE.r + GS.LANE.g + GS.LANE.b) / 3.0 * share
 	var lo = 0.0; var hi = 1.0
 	for i in 24:
 		var mid = (lo + hi) * 0.5; var o = _shown(lin * mid, ex, wh, co, sa) - zero
@@ -1373,7 +1377,7 @@ func _add_lane(a: String, b: String) -> void:
 	var A = _nodes[a]["pos"]; var B = _nodes[b]["pos"]
 	var curve: Curve3D = sys.lane_curve(A, B); var L := curve.get_baked_length()
 	var trim_a = _nodes[a]["ring_r"] * 1.05; var trim_b = _nodes[b]["ring_r"] * 1.05
-	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": LANE_W})
+	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.LANE, GS.PALE), "px": LANE_W})
 	var mi = sys.mi(sys.route_ribbon(curve, 1.6, trim_a, trim_b), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 	root3.add_child(mi)
 	_lanes[a + ">" + b] = {"a": a, "b": b, "mi": mi, "mat": mat}
@@ -1823,18 +1827,102 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 # ---------------- labels, intel chips, route totals and the hover card ----------------
 func _screen(p: Vector3) -> Vector2: return cam.unproject_position(p)
 
-func _route_samples(id: String, start: Vector3, end: Vector3) -> PackedVector3Array:
-	# Rebuilds clear the table. During travel only the latest endpoints for each stop matter.
-	var cached: Dictionary = _lane_samples.get(id, {})
-	var bend: float = sys.approach["bend"]
-	if not cached.is_empty() and cached.start == start and cached.end == end and cached.sun == sys.sun_pos and cached.bend == bend:
-		return cached.points
-	var curve: Curve3D = sys.lane_curve(start, end)
-	var length := curve.get_baked_length()
-	var points := PackedVector3Array()
-	for j in 25: points.append(curve.sample_baked(length * float(j) / 24.0))
-	_lane_samples[id] = {"start": start, "end": end, "sun": sys.sun_pos, "bend": bend, "points": points}
-	return points
+# Issue 4299 (B3): every route the map shows right now, as lines on the screen. near keeps only the ones that could reach it.
+const LANE_STEPS := 12
+func lane_lines(near := Rect2()) -> Array:
+	var out: Array = []
+	for key in _lanes:
+		var L: Dictionary = _lanes[key]
+		if not L.has("mi") or not L["mi"].visible: continue
+		var pts: PackedVector3Array = L.get("line", PackedVector3Array())
+		if pts.is_empty():   # a route never moves, so its curve is walked once
+			var curve: Curve3D = sys.lane_curve(_entry_pos() if L["a"] == "@" else _nodes[L["a"]]["pos"], _nodes[L["b"]]["pos"])
+			var length := curve.get_baked_length()
+			for j in LANE_STEPS + 1: pts.append(curve.sample_baked(length * float(j) / LANE_STEPS))
+			L["line"] = pts
+		if near.has_area():
+			var reach := Rect2(_screen(pts[0]), Vector2.ZERO).expand(_screen(pts[LANE_STEPS / 2])).expand(_screen(pts[LANE_STEPS]))
+			if not reach.grow(40.0 * float(ui.k)).intersects(near): continue
+		if cam.is_position_behind(pts[0]) or cam.is_position_behind(pts[LANE_STEPS]): continue
+		var line := PackedVector2Array()
+		for p in pts: line.append(_screen(p))
+		out.append(line)
+	return out
+
+# Whether a line on the screen passes through a box: it does when one of its pieces ends inside, or cuts a diagonal.
+static func crosses(line: PackedVector2Array, r: Rect2) -> bool:
+	for i in line.size() - 1:
+		var a := line[i]; var b := line[i + 1]
+		if maxf(a.x, b.x) < r.position.x or minf(a.x, b.x) > r.end.x or maxf(a.y, b.y) < r.position.y or minf(a.y, b.y) > r.end.y: continue
+		if r.has_point(a) or r.has_point(b): return true
+		if Geometry2D.segment_intersects_segment(a, b, r.position, r.end) != null: return true
+		if Geometry2D.segment_intersects_segment(a, b, Vector2(r.end.x, r.position.y), Vector2(r.position.x, r.end.y)) != null: return true
+	return false
+
+# Where a next jump's name goes. The nearest spot that is clear of the sun, the page's own controls, every model, icon and
+# word, and every route on show; a name never stands nearer to another stop than to its own. Spots further out cost a
+# little more, so a crowded stop gets a leader line rather than words over a route.
+var _caption_slot := {}      # id -> the spot it held last frame: the camera's slow drift must not make a name hop
+func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: float, s: float) -> Vector2:
+	var body: Rect2 = _body_hits[id]; var c := body.get_center(); var cy := c.y - box.y * 0.5
+	var g := 8.0 * s
+	# beside the model first (as the mockup sets a name beside its marker), then under it, over it, and the four corners
+	var cands: Array[Vector2] = [Vector2(body.end.x + g, cy), Vector2(body.position.x - g - box.x, cy),
+		Vector2(c.x - box.x * 0.5, body.end.y + 6.0 * s), Vector2(c.x - box.x * 0.5, body.position.y - 6.0 * s - box.y),
+		Vector2(body.end.x + 4.0 * s, body.end.y + 2.0 * s), Vector2(body.position.x - 4.0 * s - box.x, body.end.y + 2.0 * s),
+		Vector2(body.end.x + 4.0 * s, body.position.y - 2.0 * s - box.y), Vector2(body.position.x - 4.0 * s - box.x, body.position.y - 2.0 * s - box.y)]
+	# Full-size fleets can fill all eight nearby spots. Search farther before covering an icon, a route or another model.
+	for dy in [-64.0, 64.0, -128.0, 128.0, -192.0, 192.0]:
+		cands.append(Vector2(body.end.x + g, cy + dy * s))
+		cands.append(Vector2(body.position.x - g - box.x, cy + dy * s))
+	for dy in [-40.0, 40.0, -96.0, 96.0]:   # further out still, on both sides
+		cands.append(Vector2(body.end.x + 72.0 * s, cy + dy * s))
+		cands.append(Vector2(body.position.x - 72.0 * s - box.x, cy + dy * s))
+	for dy in [44.0, 92.0]:
+		cands.append(Vector2(c.x - box.x * 0.5, body.end.y + dy * s))
+		cands.append(Vector2(c.x - box.x * 0.5, body.position.y - dy * s - box.y))
+	var near := body.grow_individual(box.x + 80.0 * s, 230.0 * s, box.x + 80.0 * s, 230.0 * s)
+	var lines := lane_lines(near)
+	var boxes := taken.filter(func(t): return near.intersects(t))
+	var others: Array[Vector2] = []
+	for o in _body_hits:
+		if o != id and near.grow(120.0 * s).has_point(_body_hits[o].get_center()): others.append(_body_hits[o].get_center())
+	var corners := mark_corners(s)
+	var held := int(_caption_slot.get(id, -1))
+	var at := cands[0]; var best := INF; var pick := 0
+	for ci in cands.size():
+		var r := Rect2(cands[ci], box); var cost := float(ci) - (6.0 if ci == held else 0.0)
+		if cost >= best: continue
+		if r.intersects(sun_rect): cost += 1000000.0
+		if r.position.x < left or r.end.x > size.x - 8.0 * s or r.position.y < 8.0 * s or r.end.y > size.y - 8.0 * s: cost += 100000.0
+		for t in boxes:
+			if r.intersects(t): cost += 2000.0   # another model, or words already placed
+		var open := r.grow(4.0 * s)
+		for line in lines:
+			if crosses(line, open): cost += 600.0
+		if corners.any(func(q): return r.intersects(q)): cost += 300.0   # a bracket's arm; a clear route still matters more
+		var own := _gap(r, c)
+		if others.any(func(o): return _gap(r, o) < own): cost += 250.0   # its leader line can still tell them apart, so a clear route matters more
+		if cost < best: best = cost; at = cands[ci]; pick = ci
+	_caption_slot[id] = pick
+	# A zoomed view can leave every nearby candidate on the disc. Place the caption in clear map space instead.
+	if Rect2(at, box).intersects(sun_rect):
+		at.x = maxf(left, sun_rect.position.x - box.x - 12.0 * s)
+		if Rect2(at, box).intersects(sun_rect): at.y = sun_rect.end.y + 12.0 * s
+	return at
+
+# The four arms of each bracket drawn this frame, as boxes.
+func mark_corners(s: float) -> Array:
+	var out := []
+	for held: Rect2 in place_marks.values():
+		var arm := Vector2.ONE * minf(Frames.T3.BRACKET_ARM * s, minf(held.size.x, held.size.y) * 0.4)
+		for q in [held.position, Vector2(held.end.x - arm.x, held.position.y), held.end - arm, Vector2(held.position.x, held.end.y - arm.y)]:
+			out.append(Rect2(q, arm).grow(3.0 * s))
+	return out
+
+# How far a point is from a box (0 inside it).
+static func _gap(r: Rect2, p: Vector2) -> float:
+	return p.distance_to(p.clamp(r.position, r.end))
 
 func _text_width(font: Font, px: int, text: String) -> float:
 	var key := [font, px, text]
@@ -1905,6 +1993,10 @@ func _draw_overlay() -> void:
 	var taken: Array = []   # icons, star, models and captions all share the same exclusion list
 	var sun_rect := _sun_rect()
 	taken.append(sun_rect); _words.append(sun_rect)
+	caption_leads.clear()
+	for c in chrome:   # the page's own controls over the chart (campaign_ui.gd _map)
+		if is_instance_valid(c) and c.is_visible_in_tree():
+			taken.append((c as Control).get_global_rect()); _words.append(taken.back())
 	for id in _nodes:   # type glyphs over each model; the Hunter stays above its glyph
 		var d = _nodes[id]
 		if cam.is_position_behind(d["pos"]): continue
@@ -1976,13 +2068,17 @@ func _draw_overlay() -> void:
 			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
 			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
 			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
-	# the next jumps: marker and name as one caption, under the model unless something is in the way
+	# Issue 4299: two standing marks, drawn under the words. Ivory brackets hold the stop you are at; ember ones hold the
+	# jump that is picked, the same ember as its lane and the Jump button.
+	place_marks.clear()
+	if not _flying:
+		if pos != null and _body_hits.has(pos): place_marks["here"] = _stop_frame(pos, s).grow(6.0 * s)
+		if av.has(str(ui.picked)) and _body_hits.has(str(ui.picked)): place_marks["picked"] = _stop_frame(str(ui.picked), s).grow(6.0 * s)
+		for mark in place_marks:
+			var held: Rect2 = place_marks[mark]
+			if held.position.x >= left: Frames.T3.draw_brackets(overlay, held, GS.TEXT if mark == "here" else GS.MAP_EMBER, s)
+	# the next jumps: marker and name as one caption, beside the model unless something is in the way
 	var f20: Font = GS.sheet_medium(); var fs = int(21 * s); var m = 34.0 * s; var gp = 14.0 * s
-	var lane_pts: Array = []   # points along the lime routes: a caption sits off them when it can
-	var from = _nodes[pos]["pos"] if (pos != null and _nodes.has(pos)) else (Vector3(token.position.x, 0.0, token.position.z) if token != null else Vector3.ZERO)
-	for id in av:
-		if not _nodes.has(id): continue
-		for point in _route_samples(id, from, _nodes[id]["pos"]): lane_pts.append(_screen(point))
 	for i in av.size():
 		var id = av[i]
 		if not _nodes.has(id) or cam.is_position_behind(_nodes[id]["pos"]): continue
@@ -1991,33 +2087,14 @@ func _draw_overlay() -> void:
 		var nm = View.stop_name(C, _nodes[id]["n"])
 		var tw = _text_width(f20, fs, nm)
 		var cw = m + gp + tw
-		var body: Rect2 = _body_hits[id]
-		var cy = body.get_center().y - m * 0.5
-		# beside the model first (as the mockup sets a name beside its marker), then under it, over it, and the four corners
-		var cands = [Vector2(body.end.x + 8.0 * s, cy), Vector2(body.position.x - 8.0 * s - cw, cy),
-			Vector2(base.x - cw * 0.5, body.end.y + 6.0 * s), Vector2(base.x - cw * 0.5, body.position.y - 6.0 * s - m),
-			Vector2(body.end.x + 4.0 * s, body.end.y + 2.0 * s), Vector2(body.position.x - 4.0 * s - cw, body.end.y + 2.0 * s),
-			Vector2(body.end.x + 4.0 * s, body.position.y - 2.0 * s - m), Vector2(body.position.x - 4.0 * s - cw, body.position.y - 2.0 * s - m)]
-		# Full-size fleets can fill all eight nearby slots. Search farther before covering an icon or another model.
-		for dy in [-64.0, 64.0, -128.0, 128.0]:
-			cands.append(Vector2(body.end.x + 8.0 * s, cy + dy * s))
-			cands.append(Vector2(body.position.x - 8.0 * s - cw, cy + dy * s))
-		var at: Vector2 = cands[0]; var best = 1e9
-		for ci in cands.size():
-			var r = Rect2(cands[ci], Vector2(cw, m)); var cost = float(ci)
-			if r.intersects(sun_rect): cost += 1000000.0
-			if r.position.x < left or r.end.x > size.x - 8.0 * s or r.position.y < 8.0 * s or r.end.y > size.y - 8.0 * s: cost += 1000.0
-			for t in taken:
-				if r.intersects(t): cost += 200.0   # another model, or words already placed
-			var rg = r.grow(5.0 * s)
-			for lp in lane_pts:
-				if rg.has_point(lp): cost += 12.0   # a lime route under the words
-			if cost < best: best = cost; at = cands[ci]
-		# A zoomed view can leave every nearby candidate on the disc. Place the caption in clear map space instead.
-		if Rect2(at, Vector2(cw, m)).intersects(sun_rect):
-			at.x = maxf(left, sun_rect.position.x - cw - 12.0 * s)
-			if Rect2(at, Vector2(cw, m)).intersects(sun_rect): at.y = sun_rect.end.y + 12.0 * s
+		var at := _caption_at(id, Vector2(cw, m), taken, sun_rect, left, s)
 		taken.append(Rect2(at, Vector2(cw, m))); _words.append(taken.back())
+		var stop_box: Rect2 = _body_hits[id]
+		var start: Vector2 = stop_box.get_center().clamp(taken.back().position, taken.back().end)
+		if _gap(stop_box, start) > 20.0 * s:   # it stands off its stop: a thin line ties them together
+			var end := start.clamp(stop_box.position, stop_box.end)
+			GS.leader(overlay, start, end, s)
+			caption_leads[id] = PackedVector2Array([start, end])
 		_caption_hits[id] = taken.back()
 		var num = int(ui.route_num(id)) if ui.has_method("route_num") else i + 1   # the same number as its row
 		Frames.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
@@ -2073,14 +2150,19 @@ func _draw_hunter_callout(s: float, left: float, sun_rect: Rect2) -> void:
 # the orange box never slices the marker. hover_frame_rect keeps the last frame drawn for the headless check.
 const GHOST_DIAMOND_R := 9.0
 var hover_frame_rect := Rect2()
+var place_marks := {}        # "here" and "picked" -> the box their brackets stood round last frame (issue 4299)
+var caption_leads := {}      # id -> the leader line its name drew last frame, if any
+var chrome: Array = []       # the page's controls over the chart, which the map's words keep off (campaign_ui.gd _map)
 func hover_frame(id: String, s: float) -> Rect2:
+	hover_frame_rect = _stop_frame(id, s)
+	return hover_frame_rect
+func _stop_frame(id: String, s: float) -> Rect2:
 	var r: Rect2 = _body_hits.get(id, Rect2())
 	if _icon_hits.has(id): r = r.merge(_icon_hits[id])
 	for marks in [_hunter_marks, hunter_ghost_marks]:
 		if marks.has(id):
 			var half := (GHOST_DIAMOND_R + 3.0) * s
 			r = r.merge(Rect2(marks[id] - Vector2(half, half), Vector2(half, half) * 2.0))
-	hover_frame_rect = r
 	return r
 func _sun_rect() -> Rect2:
 	var r = sys.sun_core_radius(SUN_R) * float(sys.approach["disc_outer"])

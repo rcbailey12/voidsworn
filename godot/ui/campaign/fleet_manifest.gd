@@ -4,6 +4,8 @@ extends Control
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
+const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const View = preload("res://campaign/campaign_view.gd")
 const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
@@ -95,9 +97,9 @@ func build() -> void:
 	head("Fleet", Rect2(72, 38, 400, 78), 52)
 	var damaged = C.RUN["fleet"].filter(func(s): return float(s["hp"]) < float(C.derive(s)["maxHp"]))
 	words(str(C.RUN["fleet"].size()), Rect2(middle_x + middle_w * 0.2, 48, 150, 56), 40, GS.TEXT, GS.num_bold())
-	words("SHIPS", Rect2(middle_x + middle_w * 0.2, 108, 150, 26), 17, GS.TEXT3)
+	words("SHIPS", Rect2(middle_x + middle_w * 0.2, 108, 150, 26), 17, GS.TEXT_DIM)
 	words(str(damaged.size()), Rect2(middle_x + middle_w * 0.55, 48, 150, 56), 40, GS.TEXT, GS.num_bold())
-	words("DAMAGED", Rect2(middle_x + middle_w * 0.55, 108, 160, 26), 17, GS.TEXT3)
+	words("DAMAGED", Rect2(middle_x + middle_w * 0.55, 108, 160, 26), 17, GS.TEXT_DIM)
 	var rule_y := 184.0
 	var fa = View.faction_action(C)
 	if not fa.is_empty():
@@ -220,7 +222,7 @@ func select_ship(uid: String) -> void:
 		if source != null and target != null and int(held["slot"]) < source["mods"].size():
 			var m = source["mods"][held["slot"]]
 			if not C.canFitModule(target, m):
-				state["move_error"] = str(target["name"]) + ": " + C.fitBlock(target, m)
+				state["move_error"] = str(target["name"]) + ": " + Dialog.refit_names(C, C.fitBlock(target, m))
 				refresh()
 				return
 			var inventory_index = C.RUN["inventory"].size()
@@ -246,10 +248,10 @@ func refresh() -> void:
 	if not state["held"].is_empty():
 		var source = C._ship(state["held"]["uid"])
 		if source != null and int(state["held"]["slot"]) < source["mods"].size():
-			v.add_child(body("Moving " + C.modName(source["mods"][state["held"]["slot"]]), 18, GS.MAP_EMBER))
+			v.add_child(body("Moving " + T3.title_case(C.modName(source["mods"][state["held"]["slot"]])), 18, GS.MAP_EMBER))
 		v.add_child(body(state.get("move_error", "Choose a ship with a free compatible slot. Esc cancels."), 18, GS.TEXT))
 		var cancel := Button.new()
-		cancel.text = "Cancel move"
+		cancel.text = "Cancel Move"
 		cancel.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		style_link(cancel)
 		cancel.pressed.connect(func(): mode(""))
@@ -258,11 +260,11 @@ func refresh() -> void:
 	picture(ship, Rect2(0, 0, middle_w, middle_w * 0.54), art)
 	v.add_child(ui.gap(16))
 	var hull = C.HULLS[ship["tpl"]]
-	v.add_child(body("REFITS", 17, GS.TEXT3, GS.medium()))
+	v.add_child(body("REFITS", 17, GS.TEXT_DIM, GS.medium()))
 	for i in int(C.z0(hull.get("slots"))):
 		var line = HBoxContainer.new(); line.add_theme_constant_override("separation", ui.px(16)); v.add_child(line)
 		var filled = i < ship["mods"].size() and C.jt(ship["mods"][i])
-		var t = C.modName(ship["mods"][i]) if filled else "Empty refit slot"
+		var t = T3.title_case(C.modName(ship["mods"][i])) if filled else "Empty Refit Slot"
 		var slot = Button.new(); slot.text = t; style_link(slot); slot.alignment = HORIZONTAL_ALIGNMENT_LEFT; slot.size_flags_horizontal = SIZE_EXPAND_FILL
 		for st in ["normal", "hover", "pressed", "disabled", "focus"]:
 			var box := slot.get_theme_stylebox(st).duplicate() as StyleBox
@@ -284,7 +286,7 @@ func refresh() -> void:
 			remove.set_meta("remove_slot", i); remove.pressed.connect(func(): state["held"] = {}; C.act("unequip", ship["uid"] + ":" + str(i))); line.add_child(remove)
 	if int(C.z0(hull.get("slots"))) == 0: v.add_child(body("This hull has no refit slots."))
 	v.add_child(body("Refits move between ships freely."))
-	var hold_button = Button.new(); hold_button.text = "In the hold  " + str(C.RUN["inventory"].size()); style_link(hold_button); hold_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var hold_button = Button.new(); hold_button.text = "In the Hold  " + str(C.RUN["inventory"].size()); style_link(hold_button); hold_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	hold_button.pressed.connect(func(): mode("hold")); v.add_child(hold_button)
 
 func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
@@ -305,7 +307,7 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
 	var st = ui._story()
 	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
-		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
+		var rename = Button.new(); rename.text = "Rename Flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Recovered hull, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
 	# issue 4054 A10: the large hull bar takes the same low-hull warning colour as the figures above it
@@ -314,7 +316,7 @@ func specification(ship: Dictionary) -> void:
 	append_specs(v, C, ship, k)
 	var wing_honors: String = C.wingHonors(ship)
 	if not wing_honors.is_empty():
-		v.add_child(body("WING HONORS", 17, GS.TEXT3, GS.medium()))
+		v.add_child(body("WING HONORS", 17, GS.TEXT_DIM, GS.medium()))
 		v.add_child(body(wing_honors.trim_prefix("Wing honors: "), 17))
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
@@ -331,7 +333,7 @@ func specification(ship: Dictionary) -> void:
 	for p in cap["perks"]:
 		v.add_child(body(str(C.PERKS[p]["n"]) + ". " + str(C.PERKS[p]["d"]), 17))
 	if C.jt(cap.get("pending")):
-		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
+		var promote = Button.new(); promote.text = "Choose Promotion Perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
 	v.add_child(body("Repairs happen at shipyards and repair docks; Mark upgrades at shipyards.", 17))
 	_spec_bottom_fade(sc)
@@ -407,7 +409,7 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 	parent.add_child(row)
 	for i in values.size():
 		var face := GS.medium() if header or i == 0 or values.size() == 2 else GS.num()
-		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
+		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT_DIM if header else GS.TEXT2, face, false)
 		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
 		# Issue 4054 A10: a wider arc column, and every four-column row (header too) reserves the longest arc name, so
@@ -463,8 +465,8 @@ func hold(ship: Dictionary) -> void:
 	if C.RUN["inventory"].is_empty(): v.add_child(body("No refits in the hold. Select a fitted refit to move it to another ship."))
 	for i in C.RUN["inventory"].size():
 		var m = C.RUN["inventory"][i]
-		v.add_child(body(C.modName(m), 20, GS.TEXT, GS.sheet_medium())); v.add_child(body(C.MODULES[m]["d"]))
-		var b = Button.new(); b.text = "Fit refit" if C.canFitModule(ship, m) else C.fitBlock(ship, m)
+		v.add_child(body(T3.title_case(C.modName(m)), 20, GS.TEXT, GS.sheet_medium())); v.add_child(body(C.MODULES[m]["d"]))
+		var b = Button.new(); b.text = "Fit Refit" if C.canFitModule(ship, m) else Dialog.refit_names(C, C.fitBlock(ship, m))
 		b.disabled = not C.canFitModule(ship, m); style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.set_meta("inventory_index", i)
 		b.pressed.connect(func(): state["mode"] = ""; C.act("equip", str(i) + ":" + ship["uid"])); v.add_child(b)
 
@@ -474,7 +476,7 @@ func doctrine() -> void:
 	v.add_child(body(str(fa["n"]).to_upper(), 32, GS.TEXT, GS.sheet_name())); v.add_child(body(fa["d"]))
 	v.add_child(body(fa["cost"], 18, GS.TEXT))
 	if fa["armed"]: v.add_child(body("Armed for the next battle."))
-	var b = Button.new(); b.text = "Used this sector" if fa["used"] else "Use doctrine"
+	var b = Button.new(); b.text = "Used This Sector" if fa["used"] else "Use Doctrine"
 	b.disabled = not C.verbCanUse(); style_link(b); b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.set_meta("faction_action", true)
 	b.pressed.connect(func(): state["mode"] = ""; C.act("factionVerb", "")); v.add_child(b)
 

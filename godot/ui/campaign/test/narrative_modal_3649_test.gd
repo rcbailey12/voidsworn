@@ -202,8 +202,16 @@ func _run() -> void:
 				if label.get_meta("text_role", "") == "consequence":
 					check(flow.get_index() < label.get_index(), "outcome precedes supporting prose")
 		var ev_txt := _all_text(dlg)
-		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("HUNTER CLOCK +1") and ev_txt.contains("+100 CREDITS"),
-			sz[0] + ": Ember Shard renders VAULT SALVAGE, HUNTER CLOCK +1, and +100 CREDITS chips")
+		check(ev_txt.contains("VAULT SALVAGE") and ev_txt.contains("DRAWS THE HUNTER") and ev_txt.contains("+100 CREDITS"),
+			sz[0] + ": Ember Shard renders VAULT SALVAGE, DRAWS THE HUNTER, and +100 CREDITS chips")
+		# Issue 4299 B8: the Hunter's clock is taught after the first battle, so no figure on it is shown before then.
+		check(not ev_txt.contains("HUNTER CLOCK +1"), sz[0] + ": no Hunter clock figure before the first battle")
+		var fought: float = c.RUN["stats"]["battles"]
+		c.RUN["stats"]["battles"] = 1.0
+		c.show_event(b1)
+		await settle()
+		check(_all_text(ui.modal_box).contains("HUNTER CLOCK +1"), sz[0] + ": after a battle the same choice gives the clock's figure")
+		c.RUN["stats"]["battles"] = fought
 		check(not ev_txt.contains("+100 credits"),
 			sz[0] + ": Ember Shard sell sublabel does not duplicate +100 credits chip")
 		check(not ev_txt.contains(", hunting this sector,") and not ev_txt.contains("Then belt wardens hail:"),
@@ -263,10 +271,10 @@ func _run() -> void:
 	ui.render()
 	await settle()
 	var cradle_txt := _all_text(ui.page_box)
-	check(cradle_txt.contains("GROWTH CRADLE") and cradle_txt.contains("LEAVE GROWTH CRADLE"),
-		"Chorus shipyard screen shows GROWTH CRADLE and LEAVE GROWTH CRADLE")
+	check(cradle_txt.contains("GROWTH CRADLE") and cradle_txt.contains("Leave Growth Cradle"),
+		"Chorus shipyard screen shows GROWTH CRADLE and Leave Growth Cradle")
 	# Shipyard R6 (issue 3352): the fleet sits on Growth Bay cards and the offers on the Bio-ship Broker tab.
-	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("Fit graft"),
+	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("Fit Graft"),
 		"Chorus Growth Cradle tabs and orders use bio-ship, graft and regrowth terminology")
 	var cradle_yard: Node = null
 	for ch in ui.page_box.get_children():
@@ -348,8 +356,8 @@ func _run() -> void:
 	ui.render()
 	await settle()
 	var vs_yard_txt := _all_text(ui.page_box)
-	check(vs_yard_txt.contains("SHIPYARD") and vs_yard_txt.contains("LEAVE SHIPYARD"),
-		"Non-Chorus faction keeps SHIPYARD and LEAVE SHIPYARD")
+	check(vs_yard_txt.contains("SHIPYARD") and vs_yard_txt.contains("Leave Shipyard"),
+		"Non-Chorus faction keeps SHIPYARD and Leave Shipyard")
 
 	# 5. Incoming sector transit repair rate readout (issue 3649 Artoo follow-up: campaign.gd:1055-1057, 4524-4528)
 	var find_sector2_seed := func(fac: String, adm: String, want_scarce: bool) -> int:
@@ -600,6 +608,7 @@ func _run() -> void:
 	c.rng.rnd_seed(3649)
 	c.newRun("nekhet", "eclipse")
 	c.RUN["flags"] = {"dd_patient": 1}
+	c.RUN["stats"]["battles"] = 1.0   # the clock's figure waits for the first battle (issue 4299 B8)
 	c.RUN["cpCap"] = c.fleetCP()
 	c.show_event(story.arc_beat(2))
 	await settle()

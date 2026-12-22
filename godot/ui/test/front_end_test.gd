@@ -719,6 +719,12 @@ func campaign_checks(snd: FakeSound) -> void:
 
 func progression_scroll_checks(C, ui, tree_id: String) -> void:
 	C.META["renown"] = 10000
+	var playtest: bool = C.playtestAll()
+	C.act("progTab", "variants"); await frames()
+	if playtest:   # issue 4299 B9: playtest mode owns every variant, so nothing asks for renown
+		check(ui.page_box.find_children("*", "Button", true, false).all(func(b): return b.get_meta("press_act", "") != "buyVariant"),
+			"a variant playtest mode already opened is never for sale")
+	C.set_playtest_all(false)
 	C.act("progTab", "variants"); await frames()
 	var buy = C.page["acts"].filter(func(a): return a[0] == "buyVariant" and a[2] == 1)[-1]
 	var sc := ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
@@ -727,15 +733,17 @@ func progression_scroll_checks(C, ui, tree_id: String) -> void:
 	button.pressed.emit(); await frames(5)
 	sc = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	check(C.META["variants"].get(buy[1], false) and scrolled(sc, saved), "buying a variant keeps Progression scroll")
+	C.set_playtest_all(playtest)
 	C.act("lineage", tree_id); await frames()
 	sc = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	saved = set_scroll(sc)
 	var choice = C.page["acts"].filter(func(a): return a[0] == "offerLineage" and a[2] == 1)[-1]
-	button = action(ui.page_box, choice[0], choice[1])
-	button.grab_focus()
+	var skill := action(ui.page_box, choice[0], choice[1])   # issue 4299: a skill card is picked, then the one button in the bar records it
+	skill.grab_focus()
 	await frames(2)
 	saved = sc.scroll_vertical
-	button.pressed.emit(); await frames()
+	check(C.modal_d == null and skill.selected, "focusing a Lineage skill picks it and asks nothing yet")
+	ui._page_pick.commit.pressed.emit(); await frames()
 	var confirm := action(ui.modal_box, "confirmLineage", choice[1]) as Button
 	confirm.pressed.emit(); await frames(5)
 	sc = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
@@ -750,7 +758,7 @@ func reward_checks(C, ui) -> void:
 	C.W["modOffer"] = ["prow"]
 	C.show_modal("mod", {"opts": ["prow"]}, [["takeMod", "prow", 1]])
 	await frames()
-	var keep := action(ui.modal_box, "takeMod", "prow")   # issue 4269: a refit's orders are buttons, pressed with a real click
+	var keep: Button = ui.modal_box.find_child("KeepRefit", true, false)   # issue 4299: one Fit and Keep pair, pressed with a real click
 	for down in [true, false]:
 		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT
 		click.position = keep.get_global_rect().get_center(); click.global_position = click.position; click.pressed = down
