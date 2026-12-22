@@ -236,7 +236,8 @@ static func _rock_boxes(b, q: int, r: int) -> Array:
 	if is_instance_valid(rock) and rock.is_inside_tree() and b.is_inside_tree():
 		var bounds := AABB()
 		var to_battle: Transform3D = b.global_transform.affine_inverse()
-		var drawn: Array = props.flight_boxes.get(b.board.key(q, r), [])
+		var solid = props.get("flight_boxes")   # null on a check's bare stand-in
+		var drawn: Array = solid.get(b.board.key(q, r), []) if solid is Dictionary else []
 		if not drawn.is_empty():
 			var to: Transform3D = to_battle * props.global_transform
 			return drawn.map(func(box: Dictionary) -> Dictionary: return {"pos": to * (box["pos"] as Vector3), "yaw": box["yaw"], "half": box["half"]})

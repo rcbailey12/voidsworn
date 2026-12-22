@@ -32,6 +32,8 @@ const HULL := "res://world/test/m4a_stand_in_hull.tscn"   # never on disk: a sce
 const BODY_BYTES := 560000
 const LO_BYTES := 70000
 const RING := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
+const SEEDS := [4273, 77, 1905]
+const HERO_SEEDS := [125, 168]   # two hero boulders whose outermost vertices a thinned count of their points missed
 const SKIES := 240
 const COMET_MARGIN := 130.0
 
@@ -168,7 +170,7 @@ func _holes() -> void:
 	var worst := {}
 	for kind: String in HOLES:
 		for cells: Array in HOLES[kind]:
-			for battle_seed in [4273, 77, 1905]:
+			for battle_seed: int in SEEDS + (HERO_SEEDS if kind == "asteroid" else []):
 				var what := "%s hole of %d (seed %d)" % [kind, cells.size(), battle_seed]
 				var info := Info.new()
 				info.WI = {"seed": battle_seed, "biome": {"rock": ["stone", "ice", "carbon"][battle_seed % 3]}}
@@ -231,8 +233,13 @@ func _clearance(what: String, kind: String, cells: Array, info: Info, node: Node
 		for box: AABB in _ends(small[-1]):
 			var far := maxf(maxf(box.end.x - c.x, c.x - box.position.x), maxf(box.end.z - c.z, c.z - box.position.z))
 			_check(far <= FLIGHT.ROCK_REACH, "%s: hex %s has a box %.1f from its middle; the flight broadphase looks %.1f out" % [what, str(cell), far, FLIGHT.ROCK_REACH])
-	var out := 0
+	var all: Array = []
+	for list: Array in small:
+		all.append_array(list)
+	var out := 0          # outside its own hex's box, and how far
 	var deep := 0.0
+	var loose := 0        # outside every box the solver tests, and how far from the nearest
+	var loose_deep := 0.0
 	var home := {}
 	for mi: MeshInstance3D in meshes:
 		if not _points.has(mi.mesh):
@@ -250,15 +257,15 @@ func _clearance(what: String, kind: String, cells: Array, info: Info, node: Node
 			if not (one[i] as AABB).has_point(p):
 				out += 1
 				deep = maxf(deep, p.distance_to(p.clamp(one[i].position, one[i].end)))
-			elif not _in_some(small[i], p) and not small.any(func(s: Array) -> bool: return _in_some(s, p)):
-				out += 1
-				deep = maxf(deep, 0.001)
-	_check(out == 0, "%s: %d drawn vertices outside the box a ship clears, by up to %.2f" % [what, out, deep])
+			if _gap(small[i], p) > 0.0:
+				var gap := _gap(all, p)
+				loose += int(gap > 0.0)
+				loose_deep = maxf(loose_deep, gap)
+	_check(out == 0, "%s: %d drawn vertices outside their hex's _rock_box, by up to %.5f" % [what, out, deep])
+	_check(loose == 0, "%s: %d drawn vertices outside every box of _rock_boxes, by up to %.5f" % [what, loose, loose_deep])
 	var solids: Array = []
-	var boxes: Array = []
-	for i in cells.size():
-		solids.append_array(REST.solid_hex_boxes(info.hw(cells[i][0], cells[i][1])))
-		boxes.append_array(small[i])
+	for cell in cells:
+		solids.append_array(REST.solid_hex_boxes(info.hw(cell[0], cell[1])))
 	for cell in _beside(cells):
 		for cls: String in ["Frigate", "Destroyer", "Cruiser", "Battleship"]:
 			var long: float = HT.drawn_length(HT.code_for("sunward", cls), cls)
@@ -267,7 +274,7 @@ func _clearance(what: String, kind: String, cells: Array, info: Info, node: Node
 				var yaw := facing * PI / 3.0
 				var at := info.hw(cell[0], cell[1])
 				var pose := REST.solve(at, yaw, half, solids)
-				var band := ALT.resting_band(at + Basis(Vector3.UP, yaw) * (pose["shift"] as Vector3), yaw + float(pose["yaw"]), half * float(pose["scale"]), 0.0, 0.0, boxes, false)
+				var band := ALT.resting_band(at + Basis(Vector3.UP, yaw) * (pose["shift"] as Vector3), yaw + float(pose["yaw"]), half * float(pose["scale"]), 0.0, 0.0, all, false)
 				_parked[kind] = _parked.get(kind, 0) + 1
 				_lifted[kind] = _lifted.get(kind, 0) + int(band > 0.01)
 	b.free()
@@ -277,12 +284,15 @@ func _ends(boxes: Array) -> Array:
 	return boxes.map(func(box: Dictionary) -> AABB: return Transform3D(Basis(Vector3.UP, box["yaw"]), box["pos"]) * AABB(-box["half"], box["half"] * 2.0))
 
 
-func _in_some(boxes: Array, p: Vector3) -> bool:
+# how far a point is from the nearest of these boxes; 0 inside one
+func _gap(boxes: Array, p: Vector3) -> float:
+	var best := INF
 	for box in boxes:
 		var off: Vector3 = (p - (box["pos"] as Vector3)).rotated(Vector3.UP, -float(box["yaw"])).abs() - (box["half"] as Vector3)
 		if off.x <= 0.0 and off.y <= 0.0 and off.z <= 0.0:
-			return true
-	return false
+			return 0.0
+		best = minf(best, off.max(Vector3.ZERO).length())
+	return best
 
 
 func _nearest(p: Vector3, cells: Array, info: Info) -> int:

@@ -32,6 +32,7 @@ static func clear_static() -> void:
 	_hulk_cuts.clear()
 	Cover.dense.clear()
 	Cover.skins.clear()
+	Cover.patches.clear()
 	hulk_stock.clear()
 
 # Review-only station footprint, read from the real view. No live asset swap here:
@@ -604,24 +605,17 @@ class Cover:
 	# at rest keeps out of the hexagon, so it is lifted only by rock that is there. One upright box a hex put its corners in
 	# the open hexes and lifted up to 58 of 100 parked ships.
 	const EDGE := 8.660254   # the middle of a hex to its side
-	const ACROSS: Array[Vector2] = [Vector2(1.0, 0.0), Vector2(0.5, 0.8660254), Vector2(-0.5, 0.8660254)]   # x and z: a hex's ways across, side to side
 	const DEEP := -6.5       # no hull's keel reaches this far under the plane
 	const KEEL := -2.5       # and only a cruiser's or a bigger ship's reaches this far
-	# how a rock is measured: [points at most, how far the drawn rock may stand past them; twice that upward, where it is free]
-	const EVERY := [1 << 20, 0.06]   # the moonlet or the nucleus, every vertex
-	const HERO := [5000, 0.2]        # a hero boulder, off the mesh as drawn
-	const LIGHT := [1600, 0.5]       # a smaller one, off its light mesh, whose thin tips fall short
-	static var skins: Dictionary[String, PackedVector3Array] = {}   # rock and count -> its points
-	var top := PackedFloat32Array()   # by hex
-	# by hex * 12 + side * 2 + (1 under KEEL), what leans out there: how far, how far to either hand, how low and how high
-	var far := PackedFloat32Array()
-	var left := PackedFloat32Array()
-	var right := PackedFloat32Array()
-	var low := PackedFloat32Array()
-	var high := PackedFloat32Array()
-	var open_side := PackedByteArray()   # by hex * 6 + side: 1 where the next hex is no part of the hole
-	var inside: Dictionary[Vector2i, int] = {}   # a unit square of the board -> the hex it lies well inside, or -1
-	var round_about: Dictionary[Vector2i, PackedInt32Array] = {}   # and where that is -1, the hexes a point there may be in
+	const AIR := 0.02        # round what leans out, which is measured by every vertex drawn
+	const SEAM := 0.0005     # round the hexagon itself: a vertex right on a side is a rounding away from being in neither box
+	const AIR_UP := 1.5      # over what stands inside, measured by the light mesh: its thin tips fall short, and height is free there
+	const PATCHES := 5.0     # along each side of a rock: only the patches that reach past a side are read point by point
+	static var skins: Dictionary[String, PackedVector3Array] = {}   # a light mesh -> its vertices
+	static var patches: Dictionary[String, Array] = {}              # a rock as drawn -> [the box of a patch, its vertices]
+	var top := PackedFloat32Array()                              # by hex
+	var hexes_at: Dictionary[Vector2i, PackedInt32Array] = {}    # a unit square of the board -> the hexes a point there may be in
+	var sides: Array = []    # the hole's open sides: {"hex", "side", "to" its own space, "rivals" there, "parts" [up, deep] AABBs}
 
 	func _init(cells: Array, hw: Callable) -> void:
 		for cell in cells:
@@ -745,81 +739,74 @@ class Cover:
 				n += maxi((mesh as ArrayMesh).surface_get_array_index_len(i), (mesh as ArrayMesh).surface_get_array_len(i)) / 3
 		return n
 
-	# One rock's points in this node's space, for the boxes a ship clears.
-	func add_skin(points: PackedVector3Array, spare: float) -> void:
-		var centres := PackedVector3Array(at.values())
+	# Every side of a hole hex with an open hex past it, each with a space of its own: x out through the side from the hex's
+	# middle, z along it. `rivals` are the hole's other hexes beside the same open hex, which may be the nearer to a point there.
+	func _find_sides() -> void:
+		var centres: Array = at.values()
+		top.resize(centres.size())
+		top.fill(-INF)
+		for hex in centres.size():
+			for side in 6:
+				var pose := Transform3D(Basis(Vector3.UP, _side_yaw(side)), centres[hex])
+				var past := pose * Vector3(EDGE * 2.0, 0.0, 0.0)
+				if centres.any(func(c: Vector3) -> bool: return c.distance_to(past) < EDGE):
+					continue
+				var to := pose.affine_inverse()
+				var rivals := PackedVector3Array()
+				for c: Vector3 in centres:
+					if c != centres[hex] and c.distance_to(past) < EDGE * 2.5:
+						rivals.append(to * c)
+				sides.append({"hex": hex, "side": side, "to": to, "rivals": rivals, "parts": [null, null]})
+
+	# One rock as it stands, for the boxes a ship clears: `light` are the points that say how high it goes over each hex,
+	# `drawn` every vertex of it in patches and `box` its mesh box, all in the mesh's own space.
+	func add_rock(pose: Transform3D, box: AABB, light: PackedVector3Array, drawn: Array) -> void:
 		if top.is_empty():
-			top.resize(centres.size())
-			top.fill(-INF)
-			for list: PackedFloat32Array in [far, left, right, low, high]:
-				list.resize(centres.size() * 12)
-				list.fill(-INF)
-			left.fill(INF)
-			low.fill(INF)
-			for c in centres:
-				for side in 6:
-					var beside := c + Basis(Vector3.UP, _side_yaw(side)) * Vector3(EDGE * 2.0, 0.0, 0.0)
-					open_side.append(int(beside.distance_to(centres[_nearest(centres, beside.x, beside.z)]) > EDGE))
-		for p in points:
-			if p.y < DEEP:
-				continue
+			_find_sides()
+		for p in pose * light:
 			var square := Vector2i(floori(p.x), floori(p.z))
-			if not inside.has(square):
-				_place_square(centres, square)
-			var hex: int = inside[square]
-			var up := p.y + spare * 2.0
-			if hex >= 0:
-				if up > top[hex]:
-					top[hex] = up
+			if not hexes_at.has(square):
+				hexes_at[square] = _hexes_at(square)
+			for i in hexes_at[square]:
+				if p.y > top[i]:
+					top[i] = p.y
+		for s: Dictionary in sides:
+			var there: Transform3D = s["to"] * pose
+			if not _is_past(there * box):
 				continue
-			var near := INF
-			for i in round_about[square]:   # rock at the line between two hexes counts for both
-				top[i] = maxf(top[i], up)
-				var d := Vector2(centres[i].x - p.x, centres[i].z - p.z).length_squared()
-				if d < near:
-					near = d
-					hex = i
-			var x: float = p.x - centres[hex].x
-			var z: float = p.z - centres[hex].z
-			for way in 3:   # past a corner of the hex, two sides
-				var lean := x * ACROSS[way].x + z * ACROSS[way].y
-				if absf(lean) <= EDGE - spare:
+			for patch in drawn:
+				if not _is_past(there * (patch[0] as AABB)):
 					continue
-				var side := way * 2 + int(lean < 0.0)
-				if not open_side[hex * 6 + side]:
-					continue
-				var hand := (z * ACROSS[way].x - x * ACROSS[way].y) * signf(lean)
-				var i := hex * 12 + side * 2 + int(p.y < KEEL)
-				far[i] = maxf(far[i], absf(lean) + spare)
-				left[i] = minf(left[i], hand - spare)
-				right[i] = maxf(right[i], hand + spare)
-				low[i] = minf(low[i], p.y - spare)
-				high[i] = maxf(high[i], up)
+				for p: Vector3 in there * (patch[1] as PackedVector3Array):
+					if p.x > EDGE and p.y > DEEP and absf(p.z) <= p.x * 0.57736 and _is_own(p, s["rivals"]):
+						var part := int(p.y < KEEL)
+						s["parts"][part] = AABB(p, Vector3.ZERO) if s["parts"][part] == null else (s["parts"][part] as AABB).expand(p)
 
-	static func _nearest(centres: PackedVector3Array, x: float, z: float) -> int:
-		var best := 0
+	# whether anything in a box, in a side's own space, could stand past that side and between its two corners' rays
+	static func _is_past(box: AABB) -> bool:
+		var wide := box.end.x * 0.57736
+		return box.end.x > EDGE and box.position.z <= wide and box.end.z >= -wide
+
+	# as near this hex's middle as any other's, or as good as
+	static func _is_own(p: Vector3, rivals: PackedVector3Array) -> bool:
+		for c in rivals:
+			if Vector2(p.x - c.x, p.z - c.z).length_squared() < p.x * p.x + p.z * p.z - 0.01:
+				return false
+		return true
+
+	# rock at the line between two hexes counts for both
+	func _hexes_at(square: Vector2i) -> PackedInt32Array:
+		var middle := Vector3(square.x + 0.5, 0.0, square.y + 0.5)
 		var near := INF
-		for i in centres.size():
-			var d := Vector2(centres[i].x - x, centres[i].z - z).length_squared()
-			if d < near:
-				near = d
-				best = i
-		return best
-
-	func _place_square(centres: PackedVector3Array, square: Vector2i) -> void:
-		var hex := _nearest(centres, square.x + 0.5, square.y + 0.5)
-		var most := 0.0
-		for i in 4:
-			for way: Vector2 in ACROSS:
-				most = maxf(most, absf(Vector2(square.x + (i & 1) - centres[hex].x, square.y + (i >> 1) - centres[hex].z).dot(way)))
-		inside[square] = hex if most <= EDGE - LIGHT[1] else -1
-		if most > EDGE - LIGHT[1]:
-			var middle := Vector3(square.x + 0.5, 0.0, square.y + 0.5)
-			var beside := PackedInt32Array()
-			for i in centres.size():
-				if centres[i].distance_to(middle) < centres[hex].distance_to(middle) + 1.5:   # more than a square across
-					beside.append(i)
-			round_about[square] = beside
+		for c: Vector3 in at.values():
+			near = minf(near, c.distance_to(middle))
+		var out := PackedInt32Array()
+		var i := 0
+		for c: Vector3 in at.values():
+			if c.distance_to(middle) < near + 1.5:   # more than a square across
+				out.append(i)
+			i += 1
+		return out
 
 	func flight_boxes(key: String) -> Array:
 		var out: Array = []
@@ -827,35 +814,46 @@ class Cover:
 		if top.is_empty() or is_inf(top[hex]):
 			return out
 		for i in 3:
-			out.append(_flight_box(at[key], i * 2, Vector2(-EDGE, EDGE), Vector2(-5.0, 5.0), Vector2(DEEP, top[hex])))
-		for i in 12:
-			var k := hex * 12 + i
-			if far[k] > 0.0:
-				out.append(_flight_box(at[key], i / 2, Vector2(EDGE, far[k]), Vector2(left[k], right[k]), Vector2(low[k], high[k] if i % 2 == 0 else KEEL)))
+			out.append(_flight_box(at[key], i * 2, AABB(Vector3(-EDGE, DEEP, -5.0), Vector3(EDGE * 2.0, top[hex] + AIR_UP - DEEP, 10.0)).grow(SEAM)))
+		for s: Dictionary in sides:
+			for part in s["parts"]:
+				if s["hex"] == hex and part != null:
+					out.append(_flight_box(at[key], s["side"], (part as AABB).grow(AIR)))
 		return out
 
 	# the turn that runs a box's own x out to a side of the hex
 	static func _side_yaw(side: int) -> float:
 		return -PI / 3.0 * (side / 2) + PI * (side % 2)
 
-	# a box from the hex's middle towards one side: its span out, its span to hand and its span up
-	static func _flight_box(middle: Vector3, side: int, out: Vector2, hand: Vector2, up: Vector2) -> Dictionary:
+	static func _flight_box(middle: Vector3, side: int, box: AABB) -> Dictionary:
 		var yaw := _side_yaw(side)
-		return {"pos": middle + Basis(Vector3.UP, yaw) * Vector3(out.x + out.y, up.x + up.y, hand.x + hand.y) * 0.5, "yaw": yaw,
-			"half": Vector3(out.y - out.x, up.y - up.x, hand.y - hand.x) * 0.5}
+		return {"pos": middle + Basis(Vector3.UP, yaw) * box.get_center(), "yaw": yaw, "half": box.size * 0.5}
 
-	# Points spread over a rock as drawn, at most about `most` of them. Read back once a session.
-	static func skin_of(mesh: Mesh, mesh_name: String, most: int) -> PackedVector3Array:
-		var key := "%s/%d" % [mesh_name, most]
-		if not skins.has(key):
-			var all := PackedVector3Array()
-			for i in mesh.get_surface_count():
-				all.append_array(mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
-			var out := PackedVector3Array()
-			for i in range(0, all.size(), maxi(1, all.size() / most)):
-				out.append(all[i])
-			skins[key] = out
-		return skins[key]
+	static func _vertices(mesh: Mesh) -> PackedVector3Array:
+		var all := PackedVector3Array()
+		for i in mesh.get_surface_count():
+			all.append_array(mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+		return all
+
+	# Both are read back once a session.
+	static func skin_of(mesh_name: String) -> PackedVector3Array:
+		if not skins.has(mesh_name):
+			skins[mesh_name] = _vertices(WR.mesh(mesh_name))
+		return skins[mesh_name]
+
+	static func patches_of(mesh_name: String) -> Array:
+		if not patches.has(mesh_name):
+			var box: AABB = WR.mesh(mesh_name).get_aabb()
+			var step := box.size / PATCHES
+			var by_place: Dictionary[Vector3i, PackedVector3Array] = {}
+			for p in _vertices(WR.mesh(mesh_name)):
+				var place := Vector3i((p - box.position) / step)
+				if not by_place.has(place):
+					by_place[place] = PackedVector3Array()
+				by_place[place].append(p)
+			patches[mesh_name] = by_place.keys().map(func(place: Vector3i) -> Array:
+				return [AABB(box.position + step * Vector3(place), step).grow(0.001), by_place[place]])
+		return patches[mesh_name]
 
 	# how large a round piece at `p` may be before it leans past the hole
 	func room(p: Vector3) -> float:
@@ -926,10 +924,9 @@ func rock_hole(cells: Array, kind: String, hw: Callable, rock_kind: String, info
 	# last, when every rock is where it stays: a hero boulder is sunk after it is stood, and a later hex's rock leans over an earlier one
 	for rock in cover.rocks:
 		var mi: MeshInstance3D = rock[0]
-		var big := mi.get_parent() == self   # the moonlet, the nucleus or a hero boulder: measured on the drawn mesh
-		var pose := mi.transform if big else (mi.get_parent() as Node3D).transform * mi.transform
-		var how: Array = Cover.LIGHT if not big else Cover.EVERY if body != "" else Cover.HERO
-		cover.add_skin(pose * Cover.skin_of(mi.mesh if big else WR.footprint_mesh(rock[1]), rock[1], how[0]), how[1])
+		var pose := mi.transform if mi.get_parent() == self else (mi.get_parent() as Node3D).transform * mi.transform
+		var light: String = rock[1] + "_lo"
+		cover.add_rock(pose, mi.mesh.get_aabb(), Cover.skin_of(light) if WR.has_mesh(light) else Cover._dense_points(mi.mesh), Cover.patches_of(rock[1]))
 	for key in cover.at:
 		flight_boxes[key] = cover.flight_boxes(key)
 
