@@ -996,8 +996,8 @@ func _layout_pinned_card() -> void:
 	var w := minf(room, px(Ledger.DOCK_CARD_MAX))
 	var inner_w := w - pad * 2.0
 	close_rect = Rect2(w - pad - px(CLOSE_SZ), pad, px(CLOSE_SZ), px(CLOSE_SZ))
-	var close_tip := "Close the card and clear its aim (X, Esc or quick right-click)." if has_fire_plan() \
-		else "Close the card (X, Esc or quick right-click)."
+	var close_tip := "Close the card and clear its aim (Esc or quick right-click)." if has_fire_plan() \
+		else "Close the card (Esc, quick right-click or click empty space)."
 	hits.append({"r": close_rect, "act": "close", "arg": pinned_id, "tip": close_tip})
 
 	var bottom: float

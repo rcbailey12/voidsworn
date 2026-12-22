@@ -2631,6 +2631,9 @@ func pick_route(id: String) -> void:
 	if map3d != null and bool(map3d.get("_flying")): return
 	# item 25: with the Dossier or the Map key open, a route on the rail still works: it shuts the slide-over first
 	if _overlay != "": _close_overlay()
+	# Issue 4328: the next Enter flies the route just picked, never the button that had the keyboard before it.
+	var held := get_viewport().gui_get_focus_owner()
+	if RewardPick.enter_is_spoken_for(get_viewport()) and not _rows.any(func(r): return r["id"] == id and r["btn"] == held): held.release_focus()
 	if id == picked or not _routes.any(func(r): return r["id"] == id): return
 	# A new pick is only a selection: it cancels a Jump queued under the loading cover, so the player confirms again (issue 1448).
 	if map3d != null and map3d.has_method("cancel_queued_jump"): map3d.cancel_queued_jump()
@@ -4617,7 +4620,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			if str(_routes[rn]["id"]) != picked: Kit.play(Kit.HOVER_CUE)
 			map3d.clear_keyboard_preview()
 			pick_route(str(_routes[rn]["id"])); get_viewport().set_input_as_handled(); return
-		if KeyBindings.is_menu_confirm(e.keycode):
+		# Issue 4328: a highlighted toolbar button (Map Key, Refits, Save and Quit) takes its own Enter or Space, never a Jump
+		if KeyBindings.is_menu_confirm(e.keycode) and not RewardPick.enter_is_spoken_for(get_viewport()):
 			_confirm_map_jump(); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "lineage" and is_instance_valid(_page_pick):   # a digit picks a skill, Enter or Space records it
 		var ln = e.keycode - KEY_1

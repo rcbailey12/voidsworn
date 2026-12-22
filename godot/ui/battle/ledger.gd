@@ -49,6 +49,9 @@ const LOG_GAP := 10.0          # the floating log to whatever stands under or be
 const LOG_FEATHER := 16.0      # the log's veil fades out over this much, past the words
 const DOCK_MIN_W := 345.0      # the least width the card's stacked form reads at
 const DOCK_CARD_MAX := 1280.0  # the card fills its seat up to here; a wider window (ultrawide) keeps it centred
+const COMMS_W := 400.0         # the comms banner's slot
+const COMMS_H := 124.0
+const COMMS_BESIDE_Y := 200.0  # under a two-line toast, when the slot stands beside the fleet list
 const COMPACT_MARGIN := 14.0
 const MARGIN := 18.0
 const RAIL_SLOT_H := 54.0
@@ -738,15 +741,26 @@ func _left_strip_reserve(ship_w: float) -> float:
 
 
 func _place_comms_slot(pad: float, top_y: float, rail_w: float, left_bottom: float, vs: Vector2) -> void:
+	# Issue 4328: the full 400 px, tall enough for three lines, so every admiral's name and hail shows whole.
 	var below_y := (rail_r.end.y if rail_r.has_area() else turn_r.end.y) + px(10)
-	var slot_h := px(80)
-	if below_y + slot_h + px(8) <= left_bottom:
-		comms_slot = Rect2(pad, below_y, minf(px(400), maxf(rail_w, px(300))), slot_h)
-	else:
-		var beside_x := pad + rail_w + px(14)
-		var beside_w := minf(px(400), maxf(px(220), foe_r.position.x - beside_x - px(14)))
-		if beside_x + beside_w < vs.x and top_y + slot_h < left_bottom:
-			comms_slot = Rect2(beside_x, top_y, beside_w, slot_h)
+	var slot := Rect2(pad, below_y, minf(px(COMMS_W), vs.x - 2.0 * pad), px(COMMS_H))
+	if slot.end.y + px(8) <= _comms_floor(slot, left_bottom):
+		comms_slot = slot
+		return
+	# A long fleet list fills the column, so the banner stands beside the list, under the toasts and the round banner.
+	slot.position.x = pad + rail_w + px(14)
+	slot.size.x = minf(px(COMMS_W), maxf(px(220), foe_r.position.x - slot.position.x - px(14)))
+	slot.position.y = minf(maxf(turn_r.end.y + px(8), px(COMMS_BESIDE_Y)), _comms_floor(slot, left_bottom) - slot.size.y - px(8))
+	if slot.end.x < vs.x and slot.position.y >= top_y:
+		comms_slot = slot
+
+
+# How low the comms banner may reach: the strips over the Ship Card, or a docked enemy card taller than it.
+func _comms_floor(slot: Rect2, left_bottom: float) -> float:
+	var card := docked_card()
+	if card.has_area() and card.position.x < slot.end.x and card.end.x > slot.position.x:
+		return minf(left_bottom, card.position.y)
+	return left_bottom
 
 
 # ---------------------------------------------------------------- Corner Plates

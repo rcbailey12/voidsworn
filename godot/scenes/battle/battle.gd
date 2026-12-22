@@ -8459,6 +8459,13 @@ func _on_smart_space() -> void:
 		_blocked_by_open_plan()   # a blast, a jump or a wing order still needs its hex or ship: say so
 	elif busy or api.phase == "enemy" or state != InputState.IDLE or armed >= 0 or _command_armed() or not _threat_inputs.is_empty():
 		_on_battle_action(&"vs_confirm")
+	elif _command_lapsed():
+		# Issue 4328: this Space was meant for the Command, a moment too late. It says so and gives no order. The hand-over
+		# clock starts here as well, so a double tap cannot end the ship either.
+		cmd_armed_t = -9.0
+		handed_t = Time.get_ticks_msec() / 1000.0
+		hud.toast("%s was not given in time. Press %s to ready it again." % [_command_label(), KeyBindings.key_label(&"vs_command")])
+		_refresh_ui()
 	else:
 		_on_battle_action(&"vs_end_ship")
 
@@ -8467,25 +8474,27 @@ func _command_armed() -> bool:
 	return Time.get_ticks_msec() / 1000.0 - cmd_armed_t <= 3.0 and api != null and api.has_method("can_command") and api.can_command()
 
 
+# Armed, never given and never cancelled, and its 3 seconds are up. select() and every cancel clear cmd_armed_t.
+func _command_lapsed() -> bool:
+	return cmd_armed_t > -8.0 and not _command_armed() and api != null and api.has_method("can_command") and api.can_command()
+
+
 # Issue 4256 (Playtest 7 note 006, roadmap 4255 item 10): which prompt option a key picks, or -1. The sheet numbers every
-# option (ledger.gd), but only the raw 1 to 3 keys answered. Option N now takes the player's key for Weapon N (Key
-# Bindings, 1 to 6 by default), and the printed number 1 to 9 on the row or keypad picks it when no weapon key holds it.
+# option (ledger.gd), but only the raw 1 to 3 keys answered. Issue 4328: the printed number always wins, on the row or the
+# keypad, whatever the player has bound to it. Any other key bound to Weapon N (Key Bindings) still picks option N.
 const ASK_DIGITS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
 const ASK_PAD := [KEY_KP_1, KEY_KP_2, KEY_KP_3, KEY_KP_4, KEY_KP_5, KEY_KP_6, KEY_KP_7, KEY_KP_8, KEY_KP_9]
 static func ask_option_index(e: InputEventKey) -> int:
 	if e == null or not e.pressed or e.echo:
 		return -1
-	var act := KeyBindings.match_pressed(e, KeyBindings.WEAPON_ACTIONS)
-	if act != &"":
-		return KeyBindings.WEAPON_ACTIONS.find(act)
 	if e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
 		return -1
 	var k := int(e.keycode) if e.keycode != KEY_NONE else int(e.physical_keycode)
-	var bound := KeyBindings.action_for_key(k)
-	if bound in KeyBindings.WEAPON_ACTIONS:
-		return KeyBindings.WEAPON_ACTIONS.find(bound)   # a weapon key: its own option, never the printed digit's
-	var i := ASK_DIGITS.find(k)
-	return i if i >= 0 else ASK_PAD.find(k)
+	var i := maxi(ASK_DIGITS.find(k), ASK_PAD.find(k))
+	if i >= 0:
+		return i
+	var act := KeyBindings.match_pressed(e, KeyBindings.WEAPON_ACTIONS)
+	return KeyBindings.WEAPON_ACTIONS.find(act if act != &"" else KeyBindings.action_for_key(k))
 
 
 # Esc, quick right-click and Cancel cleanly drop targeting modes or open plans (no invisible armed fire left behind).
@@ -8535,6 +8544,8 @@ func _on_battle_action(action: StringName) -> void:
 	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
 		return   # a targeting prompt cannot queue the underlying plan
 	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_ability"]:
+		if action != &"vs_end_ship" and _command_lapsed():
+			cmd_armed_t = -9.0   # issue 4328: another order since, so the next Space is about this ship again
 		# Keep the handover guard and open-plan guard at keypress time, so an early or blocked End ship never queues or replays.
 		if action == &"vs_end_ship":
 			if Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
