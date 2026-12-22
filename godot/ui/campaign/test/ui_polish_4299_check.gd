@@ -37,6 +37,7 @@ const SCALES := [1.0, 1.15, 1.3]
 const LONG := "Sunward Martyr of the Ninth Pyre"
 const UNRELEASED := "d_totality"
 const EMBER := Color("#ff8a3a")
+const SOLD := ["buyHull", "restoreCore", "buyFitMod", "buyMod", "lateBuy"]   # everything the yard sells
 const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
 const CROWDED := [   # window, scale, sector seed, column: where a name once stood on a Hunter's diamond
 	[Vector2i(1920, 1080), 1.3, 19, 1], [Vector2i(1920, 1080), 1.3, 27, 1],
@@ -289,6 +290,10 @@ func _yard(stop: Dictionary) -> Yard:
 	C.shipyardScreen(stop)
 	ui.render()
 	await _frames(8)
+	return _yard_now()
+
+
+func _yard_now() -> Yard:
 	for child in ui.page_box.get_children():
 		if child is Yard and not child.is_queued_for_deletion():
 			return child
@@ -320,13 +325,15 @@ func _check_yard(tag: String) -> void:
 			_check_scrims(yard, at)
 			_check_build_strip(yard, at)
 			await _check_catalog(yard, hulls, at)
-			await _check_enter_keys(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod"], at)
+			await _check_enter_keys(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod", "buyMod"], at)
 		_check_points(yard, at)
 	_new_chorus_run()
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
-	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": []}})
-	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "buyFitMod"], tag + ", growth cradle")
+	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
+	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
 	await _check_enter_target(tag)
+	await _check_ask_twice(tag)
+	await _check_no_money(tag)
 
 
 # Biomass orders have the longest words ("Grow 265 biomass").
@@ -361,22 +368,32 @@ func _check_enter_keys(yard: Yard, wanted: Array, at: String) -> void:
 			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
 				said + ": picking it moves no order")
 			_check_key_face(b, said)
-		var bought := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod", "buyMod"])
+		var list: Control = yard._broker_box if tab == "broker" else yard._market
+		var bought := _shown(list, "Button").filter(func(b): return b.has_meta("press_act"))
+		check(not bought.is_empty() and bought.all(func(b): return b.get_meta("press_act", "") in SOLD), "%s, %s: no order on sale is missing from this check (%s)" % [at, tab, str(bought.map(func(b): return b.get_meta("press_act", "")))])
 		check(bought.all(func(b): return b.alignment == HORIZONTAL_ALIGNMENT_CENTER), "%s, %s: every purchase is centred on its button" % [at, tab])
 	check(seen == wanted, "%s: every order that Enter can press was read (%s)" % [at, str(seen)])
 
 
 # The yard's orders in sight that Enter can buy, and those of them that show the Enter key.
 func _orders(yard: Yard) -> Array:
-	return _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod"] and not b.disabled)
+	return _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD and not b.disabled)
 
 
 func _keyed(yard: Yard) -> Array:
-	return _orders(yard).filter(func(b): return _named(b, "EnterCap").is_visible_in_tree())
+	return _orders(yard).filter(_key_shows)
+
+
+func _key_shows(b: Button) -> bool:
+	var cap := _named(b, "EnterCap")
+	return cap != null and cap.is_visible_in_tree()
 
 
 func _check_key_face(b: Button, said: String) -> void:
 	var cap := _named(b, "EnterCap")
+	if cap == null:
+		check(false, said + ": it has an Enter key")
+		return
 	check(" ".join(_shown(cap).map(func(l): return l.text)) == "Enter", said + ": the key says Enter")
 	var face := b.get_global_rect().grow(-ui.px(3))
 	var key := cap.get_global_rect()
@@ -395,42 +412,104 @@ func _point(at: Vector2) -> void:
 	await _frames(3)
 
 
-# The bench follows the pointer, but Enter buys what the keyboard holds: the key must say so before the money goes.
+# The bench follows the pointer, but Enter buys what the keyboard holds: the key must say so before the money goes. One
+# order of each kind is held while the pointer visits every other order in the list, and then Enter is pressed.
 func _check_enter_target(tag: String) -> void:
-	for act: String in ["buyHull", "buyFitMod"]:
+	for act: String in ["buyHull", "buyFitMod", "buyMod", "lateBuy"]:
 		_new_run()
 		C.RUN["credits"] = 999
 		C.RUN["cpCap"] = 40
-		var yard: Yard = await _yard({"id": "SY-" + act, "type": "shipyard", "stock": {"hulls": ["harrow", "penitent"], "cap": [], "mods": ["prow", "cogitator"], "sold": []}})
+		var stock := {"hulls": ["harrow", "penitent"], "cap": [], "mods": ["prow", "cogitator"], "sold": []}
+		if act == "lateBuy":
+			stock["mods"] = []
+			stock["late"] = C.lateStock({"col": 3})
+		var yard: Yard = await _yard({"id": "SY-" + act, "type": "shipyard", "stock": stock})
 		yard._set_tab("broker" if act == "buyHull" else "market")
 		await _frames(6)
 		var orders := _orders(yard)
-		var held: Button = orders[0]
+		var held: Button = orders.filter(func(b): return b.get_meta("press_act", "") == act)[0]
+		var others := orders.filter(func(b): return b != held)
 		var said := "%s, \"%s\" held" % [tag, held.text]
-		check(orders.size() == 2 and held.get_meta("press_act", "") == act, said + ": two offers of a kind")
+		check(others.size() == {"buyHull": 1, "buyFitMod": 3, "buyMod": 3, "lateBuy": 2}[act], "%s: its neighbours are all on sale (%d)" % [said, others.size()])
 		await _point(held.get_global_rect().get_center())
 		held.grab_focus()
 		await _frames(3)
-		for stop: Array in [["the pointer on the other offer", orders[1]], ["the pointer off every offer", null], ["the pointer back on its own", held], ["the pointer off again", null], ["the pointer on the other again", orders[1]]]:
-			if act == "buyFitMod" and stop[0] == "the pointer on the other again":
-				continue   # this one is bought with the pointer off it, the hull with the pointer on its neighbour
-			await _point(stop[1].get_global_rect().get_center() if stop[1] != null else Vector2(2, 2))
-			var lit = stop[1] if stop[1] != null else (held if act == "buyHull" else null)   # a picked hull goes back on the bench
-			check(yard._inspected == lit, "%s, %s: the bench reads the offer pointed at" % [said, stop[0]])
-			check(held.has_focus() and _keyed(yard) == [held], "%s, %s: it alone keeps the Enter key (%s)" % [said, stop[0], str(_keyed(yard).map(func(b): return b.text))])
-			_check_key_face(held, "%s, %s" % [said, stop[0]])
+		var stops := others + [null, held, null]
+		if act == "buyHull":
+			stops.append(others[0])   # a hull is bought with the pointer on its neighbour, the rest with it off every order
+		for at: Button in stops:
+			var where := "%s, the pointer %s" % [said, "off every order" if at == null else "on \"%s\"" % at.text]
+			await _point(at.get_global_rect().get_center() if at != null else Vector2(2, 2))
+			check(at == null or at.is_hovered(), where + ": it is there")
+			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else (held if at == null and act == "buyHull" else null)   # a picked hull goes back on the bench
+			check(yard._inspected == lit, where + ": the bench reads the offer pointed at")
+			check(held.has_focus() and _keyed(yard) == [held], "%s: the held order alone keeps the Enter key (%s)" % [where, str(_keyed(yard).map(func(b): return b.text))])
+			_check_key_face(held, where)
 		var what := str(held.get_meta("press_arg", ""))
-		var priced: Button = held if act == "buyHull" else _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]
+		var priced: Button = held if act != "buyFitMod" else orders.filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]
 		var price := int(priced.text)   # the figure in "Buy 90 cr"
 		var ships: int = C.RUN["fleet"].size()
 		await _tap(KEY_ENTER)
-		if act == "buyHull":
-			check(C.RUN["fleet"].size() == ships + 1 and C.RUN["fleet"][-1]["tpl"] == what and what == "harrow", "%s: Enter buys that hull (%s)" % [said, C.RUN["fleet"][-1]["tpl"]])
-		else:
-			check(C._ship(what.get_slice(":", 1))["mods"] == ["prow"], "%s: Enter fits that refit (%s)" % [said, str(C._ship(what.get_slice(":", 1))["mods"])])
+		match act:
+			"buyHull":
+				check(C.RUN["fleet"].size() == ships + 1 and C.RUN["fleet"][-1]["tpl"] == what and what == "harrow", "%s: Enter buys that hull (%s)" % [said, C.RUN["fleet"][-1]["tpl"]])
+			"buyFitMod":
+				check(C._ship(what.get_slice(":", 1))["mods"] == ["prow"], "%s: Enter fits that refit (%s)" % [said, str(C._ship(what.get_slice(":", 1))["mods"])])
+			"buyMod":
+				check(C.RUN["inventory"] == ["prow"] and C.RUN["fleet"].all(func(s): return not s["mods"].has("prow")), "%s: Enter puts that refit in the hold (%s)" % [said, str(C.RUN["inventory"])])
+			"lateBuy":
+				check(what.begins_with("relic:") and C.RUN["relics"].has(what.trim_prefix("relic:")), "%s: Enter buys that relic (%s)" % [said, str(C.RUN["relics"])])
 		check(price > 0 and int(C.RUN["credits"]) == 999 - price, "%s: for the price beside the key (%d, %s left)" % [said, price, C.RUN["credits"]])
 		C.modal_d = null
 	await _point(Vector2(2, 2))
+
+
+# A late command point that this fleet cannot use asks twice. The key stands on the order for both presses, and only the
+# second one pays.
+func _check_ask_twice(tag: String) -> void:
+	_new_run()
+	C.RUN["credits"] = 999
+	C.RUN["cpCap"] = 40
+	var yard: Yard = await _yard({"id": "SY-TWICE", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": [], "sold": [], "late": {"relics": [], "bought": [], "cp": false}}})
+	yard._set_tab("market")
+	await _frames(6)
+	_orders(yard)[0].grab_focus()
+	await _frames(3)
+	for asks: String in ["Buy for", "Buy Anyway for"]:
+		yard = _yard_now()
+		var orders := _orders(yard)
+		var said := "%s, late command point, \"%s\"" % [tag, orders[0].text]
+		check(orders.size() == 1 and orders[0].text.to_lower().begins_with(asks.to_lower()), said + ": the one order on sale")
+		check(int(C.RUN["credits"]) == 999 and int(C.RUN["cpCap"]) == 40, said + ": nothing is paid yet")
+		check(orders[0].has_focus() and _keyed(yard) == orders, said + ": it has the keyboard and its key")
+		_check_key_face(orders[0], said)
+		var price := int(orders[0].text)
+		await _tap(KEY_ENTER)
+		await _frames(8)
+		if asks != "Buy for":
+			check(price > 0 and int(C.RUN["credits"]) == 999 - price and int(C.RUN["cpCap"]) == 41, "%s: the second Enter buys it for that price (%s left, %s points)" % [said, C.RUN["credits"], C.RUN["cpCap"]])
+	C.modal_d = null
+
+
+# With nothing to spend, Enter can buy nothing, so no order shows the key even while it holds the keyboard.
+func _check_no_money(tag: String) -> void:
+	_new_run()
+	C.RUN["credits"] = 0
+	C.RUN["cpCap"] = 40
+	C.RUN["cores"] = ["harrow"]
+	var yard: Yard = await _yard({"id": "SY-NONE", "type": "shipyard", "stock": {"hulls": ["harrow"], "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
+	var read := []
+	for tab: String in ["broker", "market"]:
+		yard._set_tab(tab)
+		await _frames(6)
+		for b: Button in _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD):
+			var act: String = b.get_meta("press_act", "")
+			if not act in read:
+				read.append(act)
+			b.grab_focus()
+			await _frames(3)
+			check(b.disabled and not _key_shows(b), "%s, no money, \"%s\": no key on an order that Enter cannot buy" % [tag, b.text])
+	check(read == SOLD.slice(0, 2) + ["lateBuy", "buyFitMod", "buyMod"], "%s, no money: every kind of order was read (%s)" % [tag, str(read)])
 
 
 # Where a button draws its words: set in what its own margins leave.

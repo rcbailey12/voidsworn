@@ -35,6 +35,7 @@ const TRACK_W := 176.0           # design px: the compare tracks' column beside 
 const TRACKS := ["hull", "shield", "volley", "speed"]
 const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const LEAD_ORDERS := ["buyHull", "restoreCore", "buyFitMod"]   # the offer on the bench lights its order: the yard's one ember
+const PURCHASES := LEAD_ORDERS + ["buyMod", "lateBuy"]   # all the yard sells: each is centred and shows its Enter key while picked
 const ENTER_GAP := 10.0   # between an order's words and its Enter key
 const PLAIN_ORDERS := ["repairAll", "buyFitMod"]   # their words stay as checks outside the UI's own files read them
 const CP_CELLS_MAX := 12         # one cell per command point up to this many; past it one continuous bar (issue 4299)
@@ -1347,7 +1348,6 @@ func _build_broker() -> void:
 		for i in cores.size():
 			var card := _hull_card(C.incoming_ship(cores[i]), "core:" + str(i), head)
 			var b := _campaign_button("Rebuild %s cr" % C.numstr(C.coreCost(cores[i])), "restoreCore", i, cores[i])
-			b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 			b.tooltip_text = "Rebuild for %s cr\n%s" % [C.numstr(C.coreCost(cores[i])), CORE_WORDS]
 			_with_reason(card.foot, b, _core_block(cores[i]))
 			_wire_offer(card, b, "restoreCore", cores[i], i)
@@ -1401,13 +1401,11 @@ func _refit_for_sale(i: int, head: Control) -> void:
 	var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 	var verb := "Grow & graft on " if is_ch else "Buy & fit on "
 	var b := _campaign_button(verb + str(selected["name"]), "buyFitMod", "%d:%s" % [i, uid], mod)
-	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if str(fit["reason"]).is_empty():
 		b.tooltip_text = "%s%s for %s in one click." % [verb, str(selected["name"]), _price(quote)]
 	var item := _with_reason(card.foot, b, str(fit["reason"]))
 	_wire_preview(b, "buyFitMod", uid, i, T3.title_case(C.modName(mod)), item)
 	var stow := _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod)
-	stow.alignment = HORIZONTAL_ALIGNMENT_CENTER   # as the order over it
 	_with_reason(card.foot, stow, str(quote["disabled_reason"]))
 
 
@@ -1446,7 +1444,6 @@ func _hull_for_sale(tpl: String, captured: bool, head: Control) -> void:
 	var card := _hull_card(offer["ship"], ("cap:" if captured else "yard:") + tpl, head)
 	var verb := "Grow" if bool(C._is_chorus()) else "Buy"
 	var b := _campaign_button("%s %s %s" % [verb, C.numstr(quote["cost"]), "biomass" if quote["currency"] == "bio" else "cr"], "buyHull", tpl)
-	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.tooltip_text = "%s for %s" % [verb, _price(quote)]
 	if captured:
 		b.tooltip_text += "\n" + CAPTURED_WORDS
@@ -1520,8 +1517,6 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	button.focus_exited.connect(hide)
 	button.set_meta("yard_preview", id)
 	button.set_meta("yard_preview_args", [id, action, key, slot, label])
-	if action in LEAD_ORDERS:
-		_add_enter_cap(button)
 	_preview_buttons[id] = button
 	# issue 4000: the inspected candidate wears the bright steel rim (the kit's brackets, drawn over its face). A hull offer
 	# wears it round its whole row (ship_offer_card.gd).
@@ -1750,6 +1745,9 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.tooltip_text = b.text
+	if action in PURCHASES:
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_add_enter_cap(b)
 	return b
 
 
