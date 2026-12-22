@@ -573,6 +573,7 @@ func release(wait := true) -> void:
 	_end_transit()
 	_clear_smoke()
 	_shaders.clear()
+	_mat_given.clear()
 	_reclaim_attached_pics()
 	WEAP.release_projectiles(self)
 	dstate.clear()
@@ -3189,6 +3190,7 @@ func _show_transit(cp: Vector3) -> bool:
 			l.visible = false
 	for i in n:
 		_want_rows[i][2] = null
+	_pass_rows.clear()
 	return any_on
 
 
@@ -4717,12 +4719,11 @@ func submit_death_cut(work: Callable) -> int:
 		var plain := WorkerThreadPool.add_task(work)
 		_death_cut_tasks[plain] = true
 		return plain
-	var full := ship.dead and _cuts_running() >= DEATH.low_lanes()
 	var turn := CutTurn.new(work)
 	var tid := WorkerThreadPool.add_task(turn.run)
 	_death_cut_tasks[tid] = true
 	_cut_turns[tid] = turn
-	return hurry_death_cut(tid) if full else tid
+	return hurry_death_cut(tid) if ship.dead else tid
 
 
 # Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
@@ -4734,6 +4735,7 @@ var rushed_cuts := 0         # checks: how many moved to a helper lane
 # One cut that waits for a low-priority lane. Whoever claims it first makes it: that lane, or a helper lane the main thread
 # found free sooner. A task that comes too late does nothing.
 class CutTurn extends RefCounted:
+	var since := Time.get_ticks_msec()
 	var _work: Callable
 	var _lock := Mutex.new()
 	var _taken := false
@@ -4759,15 +4761,20 @@ class CutTurn extends RefCounted:
 			_work.call()
 
 
+const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
+
 # Issue 4326: a dying ship's cut that still waits for a low-priority lane goes to a helper lane, when the shared budget has
 # one. Returns the task that makes the cut from here on. Asked again each frame until the cut has started
-# (fx_death.gd finish_precompute), so a lane that frees up a moment after the kill still counts.
+# (fx_death.gd finish_precompute), so a lane that frees up a moment after the kill still counts. A cut with a free lane
+# ahead of it stays where it is.
 func hurry_death_cut(tid: int) -> int:
 	var turn: CutTurn = _cut_turns.get(tid)
 	if turn == null:
 		return tid
 	if not turn.waits():
 		_cut_turns.erase(tid)
+		return tid
+	if _cuts_running() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
 		return tid
 	if not DEATH.take_cut_lane():
 		return tid

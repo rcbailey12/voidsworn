@@ -699,7 +699,7 @@ func _check_live_deaths() -> void:
 		var left := Time.get_ticks_msec() - from
 		var done := _asleep_until("every worker of a battle %s let go" % how, func() -> bool:
 			return GATE.take_counts()["waiting"] == 0 and _retired_done())
-		_check(held and done and tasks.size() == 3 + moved and moved == maxi(cuts - _cut_workers(), 0) and not DEATH.live_fight == not GATE.live(),
+		_check(held and done and tasks.size() == 3 + moved and moved >= cuts - _cut_workers() and not DEATH.live_fight == not GATE.live(),
 			"a battle %s with %d uploads waiting lets every worker go, the queued cut's too (%d ms on the main thread)" % [how, 1 + cuts, left])
 		_free_gate()
 		await _end_hulls(side)
