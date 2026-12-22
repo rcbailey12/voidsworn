@@ -51,6 +51,7 @@ func setup(cards: Array, card_names: Array, act: String, k: float, keep := "") -
 	for i in options.size():
 		var card: Control = options[i]
 		card.selecting = true
+		card.on_confirm = confirm   # Enter or Space on the lit card is the footer button: one latch, never a second chime
 		card.chosen.connect(select.bind(i))
 		if keep != "" and key_of(card) == keep:
 			at = i
@@ -84,21 +85,21 @@ func select(i: int) -> void:
 	picked.emit(picked_key())
 
 
-# A digit moves the highlight, and the keyboard with it when it already stood on a card.
+# A digit moves the highlight and always brings the keyboard with it, even from Reroll or Back: the next Enter must take
+# what the digit just lit, never the button that had the focus before it.
 func select_by_key(i: int) -> bool:
 	if i < 0 or i >= options.size(): return false
-	var owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 	select(i)
-	if owner in options or owner == null: options[i].grab_focus()
+	if options[i].is_inside_tree(): options[i].grab_focus()
 	return true
 
 
 func confirm() -> void:
 	if at < 0:
 		if options.is_empty(): return
+		# This moves the focus off the button too: it presses again when the same Enter comes up, and that must not take
+		# what this one selected.
 		select_by_key(0)
-		# Off the button: it presses again when the same Enter comes up, and that must not take what this one selected.
-		if options[0].is_inside_tree(): options[0].grab_focus()
 		return
 	if not is_instance_valid(options[at]) or options[at].disabled: return
 	if _chimed: options[at].set_meta("kit_sound", "primary")   # taken: the confirm latch, not a second chime

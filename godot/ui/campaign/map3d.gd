@@ -2044,6 +2044,7 @@ func _draw_overlay() -> void:
 				if not _icon_hits.has(id) or not _icon_hits[id].has_point(tp + Vector2(0, -20.0 * s)):   # the diamond itself opens the callout too
 					var dbox = Rect2(tp + Vector2(-9.0, -29.0) * s, Vector2(18.0, 18.0) * s)
 					_icon_hits[id] = _icon_hits[id].merge(dbox) if _icon_hits.has(id) else dbox
+					taken.append(_icon_hits[id])   # his diamond too, or a name could stand on it and take its hover
 	for id in _nodes:   # larger enemy groups also keep captions off models farther on
 		if cam.is_position_behind(_nodes[id]["pos"]): continue
 		_body_hits[id] = _body_rect(id, s)

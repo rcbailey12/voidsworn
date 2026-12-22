@@ -9,8 +9,10 @@ extends SceneTree
 ##      folded with its count, draws nothing from the random stream and never names an unreleased hull.
 ##   6. Lineage: the head never scrolls, no box holds the last tier, one Record button; playtest mode owns every variant.
 ##   7. Choices (A5): real keys. A digit or a first Enter only selects; the next Enter takes it; Enter on Reroll only rerolls.
-##   8. Map, in 3D: names keep off every visible route, long ship names are whole, and the build strip, the legend, the
-##      framed links and the Enter key are there.
+##      A digit pressed from Reroll, Keep or Back brings the keyboard to its option, so Enter takes that and nothing else.
+##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
+##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
+##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -34,6 +36,10 @@ const SCALES := [1.0, 1.15, 1.3]
 const LONG := "Sunward Martyr of the Ninth Pyre"
 const UNRELEASED := "d_totality"
 const EMBER := Color("#ff8a3a")
+const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
+const CROWDED := [   # window, scale, sector seed, column: where a name once stood on a Hunter's diamond
+	[Vector2i(1920, 1080), 1.3, 19, 1], [Vector2i(1920, 1080), 1.3, 27, 1],
+	[Vector2i(1920, 1080), 1.0, 2, 2], [Vector2i(1920, 1080), 1.0, 4, 3], [Vector2i(1920, 1080), 1.0, 10, 2]]
 
 var C: Campaign
 var ui: CampaignUI
@@ -43,8 +49,20 @@ var fails := 0
 
 
 func _init() -> void:
+	CampaignUI.prefs_path = SCRATCH_PREFS
+	_drop_prefs()
 	Guard.arm(self, "ui_polish_4299_check", 900.0)
 	_run.call_deferred()
+
+
+func _drop_prefs() -> void:
+	if FileAccess.file_exists(SCRATCH_PREFS):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SCRATCH_PREFS))
+
+
+# However the run ends, its map choices go with it.
+func _finalize() -> void:
+	_drop_prefs()
 
 
 func check(ok: bool, what: String) -> void:
@@ -90,6 +108,7 @@ func _run() -> void:
 		for scale: float in SCALES:
 			await _resize(size, scale)
 			await _check_map("%dx%d at %.2f, map" % [size.x, size.y, scale])
+	await _check_crowded()
 	await _close_ui()
 	UiScale.set_player(1.0)
 	StaticCaches.clear_all()
@@ -284,6 +303,7 @@ func _check_yard(tag: String) -> void:
 		C.RUN["fleet"][i]["name"] = [LONG, "Ash", "Noon Kept", LONG, "Vigil"][i]
 	C.RUN["fleet"][1]["mods"] = ["prow"]
 	C.RUN["credits"] = 340
+	C.RUN["cores"] = ["harrow"]
 	C.RUN["boons"] = [{"id": C.BOONS.keys()[0], "r": 0}, {"id": C.BOONS.keys()[5], "r": 1}]
 	C.RUN["relics"] = C.RELICS.keys().slice(0, 2)
 	var hulls := ["harrow", "penitent"]
@@ -299,7 +319,67 @@ func _check_yard(tag: String) -> void:
 			_check_scrims(yard, at)
 			_check_build_strip(yard, at)
 			await _check_catalog(yard, hulls, at)
+			await _check_enter_keys(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod"], at)
 		_check_points(yard, at)
+	_new_chorus_run()
+	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
+	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": []}})
+	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "buyFitMod"], tag + ", growth cradle")
+
+
+# Biomass orders have the longest words ("Grow 265 biomass").
+func _new_chorus_run() -> void:
+	_new_run()
+	C.newRun(C.ADMIRALS.keys().filter(func(a): return C.ADMIRALS[a].get("fac", "") == "chorus")[0], "chorus")
+	C.modal_d = null
+	C.RUN["fleet"][0]["name"] = LONG
+	C.RUN["bio"] = 999
+	C.RUN["credits"] = 999
+	C.RUN["cpCap"] = 40
+
+
+# The order that Enter would press shows its key: whole, inside the button, beside the words, the two centred as one group.
+func _check_enter_keys(yard: Yard, wanted: Array, at: String) -> void:
+	var seen := []
+	for tab: String in ["broker", "market"]:
+		yard._set_tab(tab)
+		await _frames(6)
+		var orders := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod"] and not b.disabled)
+		var keys := func(): return orders.filter(func(b): return _named(b, "EnterCap").is_visible_in_tree())
+		for b: Button in orders:
+			seen.append(b.get_meta("press_act", ""))
+			var said := "%s, \"%s\"" % [at, b.text]
+			root.gui_release_focus()
+			await _frames(3)
+			check(keys.call().is_empty(), said + ": no key while nothing is focused")
+			var spots := orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y)   # in the list, however it scrolls
+			var sizes := orders.map(func(o): return o.size)
+			b.grab_focus()
+			await _frames(3)
+			check(keys.call() == [b], "%s: focused, it alone wears the Enter key" % said)
+			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
+				said + ": picking it moves no order")
+			var cap := _named(b, "EnterCap")
+			check(" ".join(_shown(cap).map(func(l): return l.text)) == "Enter", said + ": the key says Enter")
+			var face := b.get_global_rect().grow(-ui.px(3))
+			var key := cap.get_global_rect()
+			check(face.encloses(key) and cap.size.x >= cap.get_combined_minimum_size().x, "%s: the key is whole inside the button (%s in %s)" % [said, key, face])
+			var words := _words_rect(b)
+			check(face.encloses(words), "%s: the words are whole inside the button (%s in %s)" % [said, words, face])
+			check(key.position.x - words.end.x >= ui.px(6), "%s: the key stands clear of the words (%.1f px)" % [said, key.position.x - words.end.x])
+			if b.alignment == HORIZONTAL_ALIGNMENT_CENTER:
+				check(absf((words.position.x - face.position.x) - (face.end.x - key.end.x)) <= 3.0, "%s: the words and the key are centred together (%.1f and %.1f)" % [said, words.position.x - face.position.x, face.end.x - key.end.x])
+	check(seen == wanted, "%s: every order that Enter can press was read (%s)" % [at, str(seen)])
+
+
+# Where a button draws its words: set in what its own margins leave.
+func _words_rect(b: Button) -> Rect2:
+	var box := b.get_theme_stylebox("normal")
+	var room := Rect2(b.global_position + Vector2(box.get_margin(SIDE_LEFT), box.get_margin(SIDE_TOP)),
+		b.size - Vector2(box.get_margin(SIDE_LEFT) + box.get_margin(SIDE_RIGHT), box.get_margin(SIDE_TOP) + box.get_margin(SIDE_BOTTOM)))
+	var said := b.get_theme_font("font").get_multiline_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, room.size.x, b.get_theme_font_size("font_size"))
+	var spare := (room.size - said) * 0.5
+	return Rect2(room.position + Vector2(spare.x if b.alignment == HORIZONTAL_ALIGNMENT_CENTER else 0.0, spare.y), said)
 
 
 func _check_strip(yard: Yard, at: String) -> void:
@@ -460,9 +540,13 @@ func _check_lineage(tag: String) -> void:
 	check(pick.at == 1 and C.modal_d == null and _state() == before, at + ": a digit only selects a skill")
 	await _tap(KEY_1)
 	check(pick.at == 0 and C.modal_d == null and _state() == before, at + ": another digit moves the pick")
-	pick.commit.pressed.emit()
-	await _frames(6)
-	check(C.modal_d != null and C.modal_d["kind"] == "lineagePick", at + ": Record asks once before it is written")
+	var others := _shown(ui.page_box, "Button").filter(func(b): return not b.disabled and b != pick.commit and b.focus_mode == Control.FOCUS_ALL)
+	check(not others.is_empty(), at + ": the page has other buttons")
+	others[0].grab_focus()
+	await _tap(KEY_2)
+	check(pick.at == 1 and pick.options[1].has_focus(), "%s: a digit pressed from \"%s\" brings the keyboard to its skill" % [at, others[0].text])
+	await _tap(KEY_ENTER)
+	check(C.modal_d != null and C.modal_d["kind"] == "lineagePick" and _state() == before, at + ": then Enter asks about that skill, once, before it is written")
 	C.modal_d = null
 
 
@@ -588,7 +672,48 @@ func _check_choices(tag: String) -> void:
 		await _tap(KEY_ENTER)
 		check(C.modal_d != null and C.modal_d["kind"] == "boon" and C.RUN["boons"].size() == had, tag + ": Enter on Reroll takes no protocol")
 		check(C.modal_d != null and str(C.modal_d["data"].get("offer")) != offer and _lit() == -1, tag + ": it rerolls, and the new offer opens with nothing picked")
+	await _check_from_other_buttons(tag)
 	C.modal_d = null
+
+
+# A digit pressed while another button has the keyboard: the next Enter takes the option it lit, and nothing else.
+func _check_from_other_buttons(tag: String) -> void:
+	for confirm: Key in [KEY_ENTER, KEY_SPACE]:
+		var at := "%s, Reroll then 2 then %s" % [tag, OS.get_keycode_string(confirm)]
+		await _fresh(_open_protocols)
+		var had: int = C.RUN["boons"].size()
+		var second := str(C.modal_d["data"]["offer"][1]["id"])
+		var card: Control = ui._pick.options[1]
+		for i in 12:
+			var on := root.gui_get_focus_owner()
+			if on != null and on.get_meta("press_act", "") == "boonReroll":
+				break
+			await _tap(KEY_TAB)
+		var from := root.gui_get_focus_owner()
+		check(from != null and from.get_meta("press_act", "") == "boonReroll", at + ": Tab reaches Reroll")
+		await _tap(KEY_2)
+		check(_lit() == 1 and card.has_focus(), at + ": the digit lights its protocol and brings the keyboard to it")
+		check(C.RUN["credits"] == 999 and C.RUN["boons"].size() == had, at + ": it takes nothing yet")
+		var cues := []
+		card.pressed.connect(func(): cues.append(card.get_meta("kit_sound", "")))
+		await _tap(confirm)
+		check(C.RUN["boons"].size() == had + 1 and str(C.RUN["boons"][-1]["id"]) == second, "%s: that protocol is granted (%s, wanted %s)" % [at, str(C.RUN["boons"].slice(had)), second])
+		check(C.RUN["credits"] == 999, "%s: no credits go on a reroll (%s left)" % [at, C.RUN["credits"]])
+		check(cues == ["primary"], "%s: it is taken once, with the confirm latch (%s)" % [at, str(cues)])
+	for from: String in ["KeepRefit", "FitRefit"]:
+		var at := "%s, %s then 2 then Enter" % [tag, from]
+		await _fresh(_open_refits)
+		await _tap(KEY_1)   # Keep takes the keyboard only once a refit is picked
+		var pick = _dialog().find_child("RefitPick", true, false)
+		var uid := str(pick.target["uid"])
+		check(C.canFitModule(pick.target, "cogitator"), at + ": the picked ship can take the second refit")
+		_named(_dialog(), from).grab_focus()
+		await _tap(KEY_2)
+		check(pick.module == "cogitator" and pick.cards["cogitator"].has_focus(), at + ": the digit lights its refit and brings the keyboard to it")
+		await _tap(KEY_ENTER)
+		check("cogitator" in C._ship(uid)["mods"] and not "cogitator" in C.RUN["inventory"] and not "prow" in C._ship(uid)["mods"],
+			"%s: it is fitted, not stowed (ship %s, hold %s)" % [at, str(C._ship(uid)["mods"]), str(C.RUN["inventory"])])
+		check(C.RUN["credits"] == 999, at + ": the credits stay as they were")
 
 
 # ---------------------------------------------------------------- 8: the 3D map
@@ -601,21 +726,39 @@ func _check_map(tag: String) -> void:
 		C.RUN["fleet"][0]["name"] = LONG
 		for col: int in [0, 2, 4]:
 			var at := "%s %d after column %d" % [tag, run_seed, col]
-			var stop: Dictionary = C.RUN["map"]["cols"][col][0]
-			C.RUN["pos"] = stop["id"]
-			stop["done"] = 1
-			C.mapScreen()
-			ui.render()
-			await _frames()
-			var t0 := Time.get_ticks_msec()
-			while ui.map3d.loading and Time.get_ticks_msec() - t0 < 60000:
-				await process_frame
-			ui.map3d._settle_arrival()
-			await _frames(8)
-			check(not ui.map3d.loading, at + ": the map loads")
+			await _stand_at(col, at)
 			_check_captions(at)
 			if col == 0:
 				_check_map_page(at)
+
+
+# The fleet stands at a column's first stop, with that stop done.
+func _stand_at(col: int, at: String) -> void:
+	var stop: Dictionary = C.RUN["map"]["cols"][col][0]
+	C.RUN["pos"] = stop["id"]
+	stop["done"] = 1
+	C.mapScreen()
+	ui.render()
+	await _frames()
+	var t0 := Time.get_ticks_msec()
+	while ui.map3d.loading and Time.get_ticks_msec() - t0 < 60000:
+		await process_frame
+	ui.map3d._settle_arrival()
+	await _frames(8)
+	check(not ui.map3d.loading, at + ": the map loads")
+
+
+# A stop's hover box takes in the Hunter's diamond over its icon, so names keep off that too.
+func _check_crowded() -> void:
+	for spot: Array in CROWDED:
+		var at := "%dx%d at %.2f, map %d after column %d" % [spot[0].x, spot[0].y, spot[1], spot[2], spot[3]]
+		if root.size != spot[0] or UiScale.player != spot[1]:
+			await _resize(spot[0], spot[1])
+		_new_run(spot[2])
+		await _stand_at(spot[3], at)
+		var marks: Dictionary = ui.map3d._hunter_marks
+		check(not marks.is_empty() and marks.keys().all(func(id): return ui.map3d._icon_hits[id].has_point(marks[id])), at + ": the Hunter's stops show, each hover box with his diamond in it")
+		_check_captions(at)
 
 
 func _check_captions(at: String) -> void:

@@ -18,7 +18,7 @@ const ART := Vector2(168, 92)
 const ART_TIGHT := Vector2(128, 92)
 const TIGHT_UNDER := 420.0       # a narrow drawer gives the figures the room
 const HULL_ART := Vector2(124, 62)   # the shape of the portrait it holds, so a hull shows bow to stern (issue 4299)
-const ORDER_W := 130.0           # the hull row's order column ("command points." on one line); a narrow drawer puts the order under the words
+const ORDER_W := 184.0           # the hull row's order column: "Buy 140 cr" and its Enter key on one line; a narrow drawer puts the order under the words
 const ROW_PAD := Vector2(4, 8)
 
 var C

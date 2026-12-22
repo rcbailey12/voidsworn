@@ -233,10 +233,9 @@ func handle_key(e: InputEventKey) -> bool:
 	if n < 0 or n >= 9: n = e.keycode - KEY_KP_1
 	if n >= 0 and n < 9:
 		if n < opts.size():
-			var owner := get_viewport().gui_get_focus_owner()
 			pick_refit(n)
 			Kit.play("ui_click")
-			if owner in cards.values(): cards[str(opts[n])].grab_focus()
+			cards[str(opts[n])].grab_focus()   # off Keep or Fit: the next Enter does what the footer now says (reward_pick.gd)
 		return true
 	match e.keycode:
 		KEY_H:
