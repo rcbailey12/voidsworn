@@ -18,6 +18,7 @@ extends SceneTree
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
 ##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
+##  11. The Jump button's words stay on one line in the button, clear of its Enter key, for every stop, and queued under the cover.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -26,6 +27,7 @@ const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Story := preload("res://story/story.gd")
 const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const Map3D := preload("res://ui/campaign/map3d.gd")
+const View := preload("res://campaign/campaign_view.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const Diagram := preload("res://ui/theme/shipyard_diagram.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
@@ -43,6 +45,7 @@ const UNRELEASED := "d_totality"
 const EMBER := Color("#ff8a3a")
 const SOLD := ["buyHull", "restoreCore", "buyFitMod", "buyMod", "lateBuy"]   # everything the yard sells
 const SCRATCH_PREFS := "user://campaign_map_4299_check.json"   # never the player's own map choices (a folded fleet, the detail)
+const JUMP_WORDS := ["HOLD THE STATION", "GROWTH CRADLE", "COMMAND SIGNAL", "DECAPITATION", "REPAIR BAY"]   # issue 4317's named stops
 const EDGE_POSES := [   # sector seed, column, zoom, pan: where the words at the fleet once ran off the window or over a mark (1080p at 1.3)
 	[104, 4, 0.38, Vector3(35.70832, 0, 12.99677)], [19, 1, 0.681472, Vector3(-28.5, 0, -52)], [19, 1, 1.0, Vector3(35.35332, 0, 42.13245)],
 	[19, 1, 1.0, Vector3(12.8, 0, 52.92114)], [19, 1, 0.38, Vector3(-59.04529, 0, 33.4118)]]   # and two more edge poses from review
@@ -122,6 +125,7 @@ func _run() -> void:
 			await _resize(size, scale)
 			await _check_map("%dx%d at %.2f, map" % [size.x, size.y, scale])
 			await _check_edges("%dx%d at %.2f, map" % [size.x, size.y, scale])
+			await _check_jump_words("%dx%d at %.2f, jump" % [size.x, size.y, scale])
 	await _check_crowded()
 	await _check_sight()
 	await _close_ui()
@@ -1085,6 +1089,70 @@ func _check_captions(at: String) -> void:
 			check(other == id or not map._icon_hits[other].intersects(r), "%s: the name of %s keeps off the icon of %s" % [at, id, other])
 		for other: String in map._caption_hits:
 			check(other == id or not map._caption_hits[other].intersects(r), "%s: the names of %s and %s stand apart" % [at, id, other])
+
+
+# Issue 4317: the Jump button's words stay on one line inside the button, clear of its Enter key, for every stop a run can
+# meet (each fight, each quiet stop, the flagship, and the Chorus's own names) and for a Jump queued under the loading cover.
+func _check_jump_words(tag: String) -> void:
+	var stops: Array = C.ENCOUNTERS.keys().map(func(e): return ["battle", e])
+	stops.append_array(["boss", "event", "shipyard", "drydock"].map(func(t): return [t, null]))
+	for chorus: bool in [false, true]:
+		if chorus: _new_chorus_run()
+		else: _new_run()
+		await _stand_at(0, tag)
+		var node: Dictionary = C.findNode(ui.picked)
+		for stop: Array in stops:
+			node["type"] = stop[0]
+			node["enc"] = stop[1]
+			ui._routes = View.routes(C)
+			ui._rebuild_rail()
+			await _frames(3)
+			var said := "JUMP TO " + View.stop_name(C, node).to_upper()
+			check(ui._jump_lbl.text == said, "%s: the button names the stop (%s, not %s)" % [tag, said, ui._jump_lbl.text])
+			_check_jump_line(tag)
+	# the named words themselves, then short and long in turn on one button: the size follows the words, down and back up
+	for words: String in JUMP_WORDS:
+		ui._jump_lbl.text = "JUMP TO " + words
+		await _frames(3)
+		_check_jump_line(tag)
+	ui._jump_lbl.text = "JUMP TO HUNT"
+	await _frames(3)
+	_check_jump_line(tag)
+	var full: int = ui._jump_lbl.get_theme_font_size("font_size")
+	# the live path: a Jump pressed under the loading cover changes the words on the standing button
+	ui.map3d.loading = true
+	ui.map3d.fly_to(ui.picked)
+	await _frames(3)
+	check(ui._jump_lbl.text == "JUMPING WHEN READY", tag + ": a Jump under the cover says it will jump when ready")
+	_check_jump_line(tag)
+	ui._rebuild_rail()   # and a rail rebuilt meanwhile says the same
+	await _frames(3)
+	check(ui._jump_lbl.text == "JUMPING WHEN READY", tag + ": a rebuilt rail still says it")
+	_check_jump_line(tag)
+	ui.map3d.cancel_queued_jump()
+	ui.map3d.loading = false
+	ui._jump_lbl.text = "JUMP TO HUNT"
+	await _frames(3)
+	check(ui._jump_lbl.get_theme_font_size("font_size") == full and full == ui.px(34), "%s: short words keep the full size (%d, %d)" % [tag, full, ui._jump_lbl.get_theme_font_size("font_size")])
+
+
+func _check_jump_line(tag: String) -> void:
+	var jump := _named(ui._rail_host, "JumpAction")
+	var cap := _named(jump, "JumpKey")
+	var l: Label = ui._jump_lbl
+	var at := "%s, \"%s\"" % [tag, l.text]
+	var fs := l.get_theme_font_size("font_size")
+	var button := jump.get_global_rect()
+	var words := l.get_global_rect()
+	var wide := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	check(l.get_line_count() == 1 and l.autowrap_mode == TextServer.AUTOWRAP_OFF, "%s: one line (%d)" % [at, l.get_line_count()])
+	check(l.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and not l.clip_text, at + ": no letter is cut")
+	check(button.encloses(words) and button.encloses(cap.get_global_rect()), "%s: the words and the key are inside the button (%s, %s in %s)" % [at, words, cap.get_global_rect(), button])
+	check(not words.intersects(cap.get_global_rect()), at + ": the key stands clear of the words")
+	check(wide <= l.size.x, "%s: the words fit their room (%.1f of %.1f px at size %d)" % [at, wide, l.size.x, fs])
+	check(absf(words.get_center().y - button.get_center().y) <= 1.0, at + ": the line is centred in the button's height")
+	check(fs >= ui.px(UiScale.MIN_TEXT), "%s: %d px is no smaller than 17 design px" % [at, fs])
+	check(_named(ui._rail_host, "OrdersSheet").size.x <= ui.px(CampaignUI.COL_W) + 1.0, at + ": the words do not push the column wider")
 
 
 func _check_map_page(at: String) -> void:
