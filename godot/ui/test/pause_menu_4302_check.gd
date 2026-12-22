@@ -10,7 +10,9 @@ extends SceneTree
 ##   6. Esc steps back one layer: Key bindings, Settings, menu, game.
 ##   7. In a battle the menu really pauses: from End ship, and again with an enemy volley in the air, no enemy action, shot,
 ##      effect or rules step happens behind the menu, Settings, How to Play or an F9 note, and the turn plays on after it.
-##   8. Save and Quit from a battle returns to the title with the run saved.
+##   8. An F9 note that is already up keeps the menu shut, and whichever of the two goes first the game gets back the pause
+##      it had before both.
+##   9. Save and Quit from a battle returns to the title with the run saved.
 ## Run: godot --headless --path godot --script res://ui/test/pause_menu_4302_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -136,6 +138,7 @@ func _run() -> void:
 
 	await _place("map", c, false)
 	await _dialog_first()
+	await _note_first("map")
 	var yard: Dictionary = c.RUN["map"]["cols"][0][0].duplicate(true)
 	yard["type"] = "shipyard"
 	yard.erase("stock")
@@ -163,6 +166,8 @@ func _run() -> void:
 	await _frames(3)
 	await _place("battle", c, true)
 	await _enemy_turn(main.battle)
+	await _note_first("battle")
+	await _note_over_a_closing_menu()
 	await _save_and_quit()
 	_done()
 
@@ -382,6 +387,44 @@ func _enemy_turn(b: HeardBattle) -> void:
 	main.open_pause_menu()
 	main.close_pause_menu()
 	check(paused, "a game already paused when the menu opens is still paused when it closes")
+	paused = false
+
+
+# Astra on PR 4306: a menu opened over an F9 note gave the pause back in the wrong order, and two Escs left the game stopped
+# with nothing open. Run once in a moving game and once in one something else had already paused.
+func _note_first(where: String) -> void:
+	main._mount_playtest_notes()
+	for prior: bool in [false, true]:
+		var tag := "%s, %s before the note" % [where, "paused" if prior else "running"]
+		paused = prior
+		_key(KEY_F9)
+		await _frames(2)
+		check(main.playtest_notes.is_modal_open() and paused, "%s: F9 opens its note and stops the game" % tag)
+		check(main.open_pause_menu() == null and _menu() == null, "%s: no menu opens over the note" % tag)
+		if is_instance_valid(main.battle):
+			main.battle._open_menu()
+			check(_menu() == null and not is_instance_valid(main.battle.hud.menu), "%s: nor by the battle's own way in" % tag)
+		await _esc()
+		check(not main.playtest_notes.is_modal_open() and _menu() == null, "%s: one Esc closes the note and leaves nothing open" % tag)
+		check(paused == prior, "%s: the game is %s again" % [tag, "paused" if prior else "running"])
+	paused = false
+	# with a "Saved" toast on screen the note stops the game one drawn frame before it shows
+	main.playtest_notes._opening = true
+	check(main.open_pause_menu() == null and _menu() == null, "%s: no menu opens in the frame before a note shows" % where)
+	main.playtest_notes._opening = false
+
+
+# The other way round: the menu goes while a note is still up over it, as when the game leaves the screen by itself.
+func _note_over_a_closing_menu() -> void:
+	main.open_pause_menu()
+	_key(KEY_F9)
+	await _frames(2)
+	check(_menu() != null and main.playtest_notes.is_modal_open(), "a note is up over the menu")
+	main.close_pause_menu()
+	await _frames(2)
+	if main.playtest_notes.is_modal_open():
+		await _esc()
+	check(_menu() == null and not main.playtest_notes.is_modal_open() and not paused, "closing the menu under a note leaves the game running")
 	paused = false
 
 

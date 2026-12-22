@@ -970,10 +970,13 @@ func _on_battle_option(key: String, value) -> void:
 # ---------------------------------------------------------------- the pause menu (issue 4302, B1)
 
 # The one way in, for Esc and for any screen's Menu button: over a battle, or over an idle campaign map or shipyard.
-# Returns the open menu, or null when nothing here can pause (the title, a jump in flight, another dialog on top).
+# Returns the open menu, or null when nothing here can pause (the title, a jump in flight, another dialog or an F9 note on
+# top).
 func open_pause_menu() -> CanvasLayer:
 	if _pause_open():
 		return pause_menu
+	if _note_up():
+		return null
 	if is_instance_valid(battle):
 		battle._open_menu()   # saves the round first, then calls back into _pause_over with its own exits and view aids
 		return pause_menu if _pause_open() else null
@@ -988,12 +991,22 @@ func _pause_open() -> bool:
 
 func _pause_over(context: Dictionary) -> CanvasLayer:
 	if not _pause_open():
+		if _note_up():
+			return null
 		pause_menu = PauseMenu.open(self, context)
 	return pause_menu
 
 
+# An F9 note is up, or one drawn frame from it. The note and the menu each put back the pause they found, so the last one
+# opened has to close first: out of order, the game is left stopped with nothing open.
+func _note_up() -> bool:
+	return is_instance_valid(playtest_notes) and (playtest_notes.is_modal_open() or playtest_notes.get("_opening") == true)
+
+
 func close_pause_menu() -> void:
 	if _pause_open():
+		if _note_up():
+			playtest_notes.cancel_note()   # the note over the menu goes first
 		pause_menu.close()
 	pause_menu = null
 
