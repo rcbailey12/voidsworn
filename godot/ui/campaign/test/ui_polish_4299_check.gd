@@ -13,6 +13,7 @@ extends SceneTree
 ##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
 ##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
+##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -325,6 +326,7 @@ func _check_yard(tag: String) -> void:
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": []}})
 	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "buyFitMod"], tag + ", growth cradle")
+	await _check_enter_target(tag)
 
 
 # Biomass orders have the longest words ("Grow 265 biomass").
@@ -344,32 +346,91 @@ func _check_enter_keys(yard: Yard, wanted: Array, at: String) -> void:
 	for tab: String in ["broker", "market"]:
 		yard._set_tab(tab)
 		await _frames(6)
-		var orders := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod"] and not b.disabled)
-		var keys := func(): return orders.filter(func(b): return _named(b, "EnterCap").is_visible_in_tree())
+		var orders := _orders(yard)
 		for b: Button in orders:
 			seen.append(b.get_meta("press_act", ""))
 			var said := "%s, \"%s\"" % [at, b.text]
 			root.gui_release_focus()
 			await _frames(3)
-			check(keys.call().is_empty(), said + ": no key while nothing is focused")
+			check(_keyed(yard).is_empty(), said + ": no key while nothing is focused")
 			var spots := orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y)   # in the list, however it scrolls
 			var sizes := orders.map(func(o): return o.size)
 			b.grab_focus()
 			await _frames(3)
-			check(keys.call() == [b], "%s: focused, it alone wears the Enter key" % said)
+			check(_keyed(yard) == [b], "%s: focused, it alone wears the Enter key" % said)
 			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
 				said + ": picking it moves no order")
-			var cap := _named(b, "EnterCap")
-			check(" ".join(_shown(cap).map(func(l): return l.text)) == "Enter", said + ": the key says Enter")
-			var face := b.get_global_rect().grow(-ui.px(3))
-			var key := cap.get_global_rect()
-			check(face.encloses(key) and cap.size.x >= cap.get_combined_minimum_size().x, "%s: the key is whole inside the button (%s in %s)" % [said, key, face])
-			var words := _words_rect(b)
-			check(face.encloses(words), "%s: the words are whole inside the button (%s in %s)" % [said, words, face])
-			check(key.position.x - words.end.x >= ui.px(6), "%s: the key stands clear of the words (%.1f px)" % [said, key.position.x - words.end.x])
-			if b.alignment == HORIZONTAL_ALIGNMENT_CENTER:
-				check(absf((words.position.x - face.position.x) - (face.end.x - key.end.x)) <= 3.0, "%s: the words and the key are centred together (%.1f and %.1f)" % [said, words.position.x - face.position.x, face.end.x - key.end.x])
+			_check_key_face(b, said)
+		var bought := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod", "buyMod"])
+		check(bought.all(func(b): return b.alignment == HORIZONTAL_ALIGNMENT_CENTER), "%s, %s: every purchase is centred on its button" % [at, tab])
 	check(seen == wanted, "%s: every order that Enter can press was read (%s)" % [at, str(seen)])
+
+
+# The yard's orders in sight that Enter can buy, and those of them that show the Enter key.
+func _orders(yard: Yard) -> Array:
+	return _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in ["buyHull", "restoreCore", "buyFitMod"] and not b.disabled)
+
+
+func _keyed(yard: Yard) -> Array:
+	return _orders(yard).filter(func(b): return _named(b, "EnterCap").is_visible_in_tree())
+
+
+func _check_key_face(b: Button, said: String) -> void:
+	var cap := _named(b, "EnterCap")
+	check(" ".join(_shown(cap).map(func(l): return l.text)) == "Enter", said + ": the key says Enter")
+	var face := b.get_global_rect().grow(-ui.px(3))
+	var key := cap.get_global_rect()
+	check(face.encloses(key) and cap.size.x >= cap.get_combined_minimum_size().x, "%s: the key is whole inside the button (%s in %s)" % [said, key, face])
+	var words := _words_rect(b)
+	check(face.encloses(words), "%s: the words are whole inside the button (%s in %s)" % [said, words, face])
+	check(key.position.x - words.end.x >= ui.px(6), "%s: the key stands clear of the words (%.1f px)" % [said, key.position.x - words.end.x])
+	check(absf((words.position.x - face.position.x) - (face.end.x - key.end.x)) <= 3.0, "%s: the words and the key are centred together (%.1f and %.1f)" % [said, words.position.x - face.position.x, face.end.x - key.end.x])
+
+
+func _point(at: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	root.push_input(e, true)
+	await _frames(3)
+
+
+# The bench follows the pointer, but Enter buys what the keyboard holds: the key must say so before the money goes.
+func _check_enter_target(tag: String) -> void:
+	for act: String in ["buyHull", "buyFitMod"]:
+		_new_run()
+		C.RUN["credits"] = 999
+		C.RUN["cpCap"] = 40
+		var yard: Yard = await _yard({"id": "SY-" + act, "type": "shipyard", "stock": {"hulls": ["harrow", "penitent"], "cap": [], "mods": ["prow", "cogitator"], "sold": []}})
+		yard._set_tab("broker" if act == "buyHull" else "market")
+		await _frames(6)
+		var orders := _orders(yard)
+		var held: Button = orders[0]
+		var said := "%s, \"%s\" held" % [tag, held.text]
+		check(orders.size() == 2 and held.get_meta("press_act", "") == act, said + ": two offers of a kind")
+		await _point(held.get_global_rect().get_center())
+		held.grab_focus()
+		await _frames(3)
+		for stop: Array in [["the pointer on the other offer", orders[1]], ["the pointer off every offer", null], ["the pointer back on its own", held], ["the pointer off again", null], ["the pointer on the other again", orders[1]]]:
+			if act == "buyFitMod" and stop[0] == "the pointer on the other again":
+				continue   # this one is bought with the pointer off it, the hull with the pointer on its neighbour
+			await _point(stop[1].get_global_rect().get_center() if stop[1] != null else Vector2(2, 2))
+			var lit = stop[1] if stop[1] != null else (held if act == "buyHull" else null)   # a picked hull goes back on the bench
+			check(yard._inspected == lit, "%s, %s: the bench reads the offer pointed at" % [said, stop[0]])
+			check(held.has_focus() and _keyed(yard) == [held], "%s, %s: it alone keeps the Enter key (%s)" % [said, stop[0], str(_keyed(yard).map(func(b): return b.text))])
+			_check_key_face(held, "%s, %s" % [said, stop[0]])
+		var what := str(held.get_meta("press_arg", ""))
+		var priced: Button = held if act == "buyHull" else _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]
+		var price := int(priced.text)   # the figure in "Buy 90 cr"
+		var ships: int = C.RUN["fleet"].size()
+		await _tap(KEY_ENTER)
+		if act == "buyHull":
+			check(C.RUN["fleet"].size() == ships + 1 and C.RUN["fleet"][-1]["tpl"] == what and what == "harrow", "%s: Enter buys that hull (%s)" % [said, C.RUN["fleet"][-1]["tpl"]])
+		else:
+			check(C._ship(what.get_slice(":", 1))["mods"] == ["prow"], "%s: Enter fits that refit (%s)" % [said, str(C._ship(what.get_slice(":", 1))["mods"])])
+		check(price > 0 and int(C.RUN["credits"]) == 999 - price, "%s: for the price beside the key (%d, %s left)" % [said, price, C.RUN["credits"]])
+		C.modal_d = null
+	await _point(Vector2(2, 2))
 
 
 # Where a button draws its words: set in what its own margins leave.

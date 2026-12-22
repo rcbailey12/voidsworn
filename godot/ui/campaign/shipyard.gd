@@ -1401,11 +1401,14 @@ func _refit_for_sale(i: int, head: Control) -> void:
 	var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 	var verb := "Grow & graft on " if is_ch else "Buy & fit on "
 	var b := _campaign_button(verb + str(selected["name"]), "buyFitMod", "%d:%s" % [i, uid], mod)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if str(fit["reason"]).is_empty():
 		b.tooltip_text = "%s%s for %s in one click." % [verb, str(selected["name"]), _price(quote)]
 	var item := _with_reason(card.foot, b, str(fit["reason"]))
 	_wire_preview(b, "buyFitMod", uid, i, T3.title_case(C.modName(mod)), item)
-	_with_reason(card.foot, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
+	var stow := _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod)
+	stow.alignment = HORIZONTAL_ALIGNMENT_CENTER   # as the order over it
+	_with_reason(card.foot, stow, str(quote["disabled_reason"]))
 
 
 # Puts a wide offer row in a list, with the kit's divider between it and the row above. Its orders share the heading's
@@ -2593,14 +2596,14 @@ func _set_inspected(b) -> void:
 		_inspected.queue_redraw()
 
 
-# The offer on the bench lights its own Buy, the yard's one ember, and wears the Enter cap while Enter would press it.
+# The offer on the bench lights its own Buy, the yard's one ember. The bench follows the pointer; the Enter key does not: it
+# stays on the order the keyboard holds, for that is the one Enter buys (_sync_enter_cap).
 func _light_order(b: Button, on: bool) -> void:
 	var args: Array = b.get_meta("yard_preview_args", [])
 	if args.size() < 2 or not (args[1] in LEAD_ORDERS) or b.disabled:
 		return
 	T3.button(b, k, "ember" if on else "cmd", 17.0)
 	b.set_meta("enter_room", 0.0)   # new boxes: no room taken from them yet
-	b.set_meta("lead", on)
 	_sync_enter_cap(b)
 
 
@@ -2613,12 +2616,13 @@ func _add_enter_cap(b: Button) -> void:
 		moved.connect(_sync_enter_cap.bind(b))
 
 
-# The key stands beside the words, and the two are centred (or start at the left) as one group. The key's room comes out
-# of the button's own right margin, so the words move over for it, and wrap on a long order, but never run under it. An
-# order that wraps then ("Grow 265 Biomass") keeps its second line's height from the start, so picking it moves no row.
+# The key shows while the order has the keyboard, wherever the pointer is. It stands beside the words, and the two are
+# centred as one group. The key's room comes out of the button's own right margin, so the words move over for it, and wrap
+# on a long order, but never run under it. An order that wraps then ("Grow 265 Biomass") keeps its second line's height
+# from the start, so picking it moves no row.
 func _sync_enter_cap(b: Button) -> void:
 	var cap := b.get_node("EnterCap") as Control
-	cap.visible = b.has_focus() and bool(b.get_meta("lead", false))
+	cap.visible = b.has_focus() and not b.disabled
 	cap.size = cap.get_combined_minimum_size()
 	var room := cap.size.x + float(px(ENTER_GAP))
 	var had := float(b.get_meta("enter_room", 0.0))
@@ -2633,9 +2637,7 @@ func _sync_enter_cap(b: Button) -> void:
 	var free := b.size.x - left - box.get_margin(SIDE_RIGHT) + takes - room   # what the words have beside the key
 	var words := b.get_theme_font("font").get_multiline_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, maxf(free, 1.0), b.get_theme_font_size("font_size"))
 	b.custom_minimum_size.y = maxf(ceilf(words.y + box.get_margin(SIDE_TOP) + box.get_margin(SIDE_BOTTOM)), cap.size.y + float(px(14)))   # and air over the key
-	var at := left + words.x + float(px(ENTER_GAP))
-	if b.alignment == HORIZONTAL_ALIGNMENT_CENTER:
-		at += maxf(free - words.x, 0.0) * 0.5
+	var at := left + maxf(free - words.x, 0.0) * 0.5 + words.x + float(px(ENTER_GAP))
 	cap.position = Vector2(at, (b.size.y - cap.size.y) * 0.5).round()
 
 
