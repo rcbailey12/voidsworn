@@ -242,6 +242,10 @@ renderer/rendering_method="gl_compatibility"
         (project / dep).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / 'godot' / dep, project / dep)
     shutil.copyfile(ROOT / 'godot/export_presets.cfg', project / 'export_presets.cfg')
+    # issue 4287: the preset names the EXE's icon, and Godot refuses the export when that file is missing
+    for icon in re.findall(r'^application/\w*icon="res://([^"]+)"', (ROOT / 'godot/export_presets.cfg').read_text(encoding='utf-8'), re.M):
+        (project / icon).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / 'godot' / icon, project / icon)
     (project / 'test.tscn').write_text('''[gd_scene load_steps=2 format=3]
 [ext_resource type="Script" path="res://test.gd" id="1"]
 [node name="PictureStampTest" type="Node"]

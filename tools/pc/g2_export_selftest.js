@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 if (process.platform !== 'win32') {
   console.log('SKIP: playtest export fixture needs Windows cmd.exe');
@@ -66,6 +66,12 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'if errorlevel 1 exit /b 54',
   'if "%FIXTURE_FAILURE%"=="package" exit /b 52',
   'if "%FIXTURE_FAILURE%"=="package-crash" exit /b -1073741819',
+  // Issue 4287: a resource the package lost is only an ERROR line, and the check still exits 0.
+  'if "%FIXTURE_FAILURE%"=="package-load" echo ERROR: Failed loading resource: res://ui/theme/h5/card_frame.svg.',
+  'if "%FIXTURE_FAILURE%"=="package-parse" echo SCRIPT ERROR: Parse Error: Could not preload resource file',
+  'if not "%FIXTURE_FAILURE%"=="package-locked" exit /b 0',
+  'echo ERROR: Failed loading resource: res://ui/theme/h5/card_frame.svg.',
+  'call :lock "%CHECK_OUT%"',
   'exit /b 0',
   ':smoke',
   'echo fixture smoke check gpu_mode=%PC_GPU_MODE%',
@@ -78,6 +84,8 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'echo fixture smoke report path %~nx1',
   'echo ok the asset builder ran without script errors',
   'if "%FIXTURE_FAILURE%"=="parse" echo SCRIPT ERROR: Parse Error: Expected end of statement',
+  ...['smoke-load', 'smoke-locked'].map(f =>
+    `if "%FIXTURE_FAILURE%"=="${f}" echo \x1b[1;31mERROR:\x1b[0;91m Failed loading resource: res://portraits/painted/aelith.webp.`),
   'if "%FIXTURE_FAILURE%"=="no-report" exit /b 0',
   // copy keeps the old write time, like a report some earlier run left behind
   'if "%FIXTURE_FAILURE%"=="stale-report" (',
@@ -91,6 +99,13 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   'set "FIXTURE_SOFTLOCKS=0"',
   'if "%FIXTURE_FAILURE%"=="softlocks" set "FIXTURE_SOFTLOCKS=1"',
   '>"%~1" echo {"runs":[%FIXTURE_RUNS%],"errors":%FIXTURE_ERRORS%,"softlocks":%FIXTURE_SOFTLOCKS%}',
+  'if "%FIXTURE_FAILURE%"=="smoke-locked" call :lock "%SMOKE_OUT%"',
+  'exit /b 0',
+  // Asks the helper further down to lock this step's own output file, and goes on only once the lock is held.
+  ':lock',
+  '>"%FIXTURE_LOCK%.want" echo %~1',
+  ':lock_wait',
+  'if not exist "%FIXTURE_LOCK%.got" (ping -n 2 127.0.0.1 >nul & goto lock_wait)',
   'exit /b 0',
   ':check',
   'set /p "CHECK_CANDIDATE="<"%~1"',
@@ -236,9 +251,45 @@ assertLiveUntouched('ships-stamp-refresh');
 fs.rmSync(shipsManifest, { force: true });
 console.log('PASS: negative exit codes, missing gen/manifest.json, and installed ship stamp refreshes are enforced');
 
+// Astra on PR 4293: another program holds the output file while the step's exit code and report are both good. The output
+// names a lost resource that nobody can read, so the gate has to stop because the read itself failed.
+const lockHelper = [
+  '$f = $env:FIXTURE_LOCK; $p = $null',
+  'while (-not $p) { Start-Sleep -Milliseconds 50; if (Test-Path -LiteralPath "$f.want") { try { $p = [IO.File]::ReadAllText("$f.want").Trim() } catch { } } }',
+  '$h = New-Object IO.FileStream($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]"ReadWrite, Delete")',
+  '$h.Lock(0, [long]::MaxValue)',
+  '[IO.File]::WriteAllText("$f.got", "locked")',
+  'Start-Sleep -Seconds 60',
+].join('\n');
+for (const [failure, message] of [
+  ['package-locked', /^FAIL: the package check printed a load or script error, or its output could not be read/m],
+  ['smoke-locked', /^FAIL: smoke output could not be read: /m],
+]) {
+  const lock = path.join(root, `lock ${failure}`);
+  const env = cleanEnv({ FIXTURE_FAILURE: failure, FIXTURE_LOCK: lock });
+  const helper = spawn('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(`$ErrorActionPreference = "Stop"\n${lockHelper}`, 'utf16le').toString('base64')],
+    { env, stdio: 'ignore', windowsHide: true });
+  try {
+    const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${job}"`], {
+      cwd: build, windowsVerbatimArguments: true, windowsHide: true, timeout: 45000, encoding: 'utf8', env,
+    });
+    const text = read(log);
+    assert.ok(fs.existsSync(`${lock}.got`), `${failure}: the output file was never locked, so this case proved nothing\n${text}`);
+    assert.equal(r.status, 1, `${failure}: ${r.error || ''}\n${text}\n${r.stderr}`);
+    assert.match(text, message, `${failure}: ${text}`);
+    assert.doesNotMatch(text, /^OK/m, text);
+    assertLiveUntouched(failure);
+  } finally {
+    helper.kill();
+  }
+}
+console.log('PASS: a package check or smoke output that cannot be read stops the export');
+
 // Report-level failures: the smoke exits 0, so only the report and output checks can stop the promotion (issue 1365).
-const reportFailures = ['no-report', 'stale-report', 'one-run', 'errors', 'softlocks', 'parse'];
-for (const failure of ['export', 'package', 'smoke', ...reportFailures, 'promotion', '']) {
+const reportFailures = ['no-report', 'stale-report', 'one-run', 'errors', 'softlocks', 'parse', 'smoke-load'];
+const packageFailures = ['package', 'package-load', 'package-parse'];   // the last two exit 0 (issue 4287)
+const shotsLeft = pattern => fs.readdirSync(path.dirname(smokeReport)).filter(n => pattern.test(n));
+for (const failure of ['export', ...packageFailures, 'smoke', ...reportFailures, 'promotion', '']) {
   // A good report from an earlier run is on disk before every case; it must never count for this one.
   put(smokeReport, '{"runs":[{},{}],"errors":0,"softlocks":0}');
   // Each case starts several PowerShell checks. A loaded lane ran past 15 s during the import and smoke cases.
@@ -258,22 +309,28 @@ for (const failure of ['export', 'package', 'smoke', ...reportFailures, 'promoti
   if (!failure) assert.deepEqual(fs.readFileSync(playBat), fs.readFileSync(path.join(__dirname, playName)));
   if (!failure) assert.ok(!fs.readFileSync(playBat, 'utf8').includes('gl_compatibility'), 'the normal launcher never forces the low graphics renderer');
   assert.equal(text.includes('fixture package check'), failure !== 'export');
-  assert.equal(text.includes('fixture smoke check'), !['export', 'package'].includes(failure), text);
+  assert.equal(text.includes('fixture smoke check'), !['export', ...packageFailures].includes(failure), text);
+  assert.equal(/^FAIL: the package check printed a load or script error/m.test(text), ['package-load', 'package-parse'].includes(failure), text);
+  if (failure === 'package-load') assert.match(text, /^ERROR: Failed loading resource: res:\/\/ui\/theme\/h5\/card_frame\.svg\./m, text);
+  assert.equal(/^package check output: no load or script errors/m.test(text), !['export', ...packageFailures].includes(failure), text);
+  assert.deepEqual(shotsLeft(/^g2_export_check.*[0-9a-f]{12}\./), [], `${failure}: per-run package check output left behind`);
+  if (failure !== 'export') assert.ok(fs.existsSync(path.join(root, 'shots/g2_export_check_output.txt')), `${failure}: the latest package check output for people`);
   assert.equal(/^OK:/m.test(text), !failure);
   if (reportFailures.includes(failure)) assert.match(text, /^FAIL: (?:the smoke|smoke)/m, `${failure}: ${text}`);
   // Artoo on PR 1366: the gate reads only this candidate's own report and output, never the fixed-name copies
-  if (!['export', 'package', 'smoke'].includes(failure)) {
+  if (!['export', ...packageFailures, 'smoke'].includes(failure)) {
     assert.match(text, /^fixture smoke report path g2_export_smoke_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/m, text);
-    assert.deepEqual(fs.readdirSync(path.dirname(smokeReport)).filter(n => /^g2_export_smoke.*[0-9a-f]{12}\./.test(n)), [], `${failure}: per-run smoke files left behind`);
+    assert.deepEqual(shotsLeft(/^g2_export_smoke.*[0-9a-f]{12}\./), [], `${failure}: per-run smoke files left behind`);
     assert.ok(fs.existsSync(path.join(root, 'shots/g2_export_smoke_output.txt')), `${failure}: the latest smoke output for people`);
   }
   if (failure === 'no-report') assert.ok(!fs.existsSync(smokeReport), 'the old fixed-name report is gone when this run wrote none');
-  if (['stale-report', 'one-run', 'errors', 'softlocks', 'parse', ''].includes(failure)) assert.ok(fs.existsSync(smokeReport), `${failure}: the latest report for people`);
+  if (['stale-report', 'one-run', 'errors', 'softlocks', 'parse', 'smoke-load', ''].includes(failure)) assert.ok(fs.existsSync(smokeReport), `${failure}: the latest report for people`);
   if (failure === 'stale-report') assert.match(text, /older than this run/, text);
-  if (failure === 'parse') assert.match(text, /has a script error: SCRIPT ERROR: Parse Error/, text);
+  if (failure === 'parse') assert.match(text, /smoke output has a load or script error: SCRIPT ERROR: Parse Error/, text);
+  if (failure === 'smoke-load') assert.match(text, /smoke output has a load or script error: .*Failed loading resource: res:\/\/portraits/, text);
   if (!failure) assert.match(text, /smoke report checked: 2 runs, 0 errors, 0 softlocks/);
 }
-console.log('PASS: export, check, smoke report (missing, stale, short, errors, softlocks, parse error) and promotion failures keep the live build; a clean run promotes all companions together');
+console.log('PASS: export, check, smoke report (missing, stale, short, errors, softlocks, parse error, lost resource) and promotion failures keep the live build; a clean run promotes all companions together');
 
 // Test the shipped batch in a standalone folder. A tiny native probe captures
 // the argv and CWD Godot would receive, without opening a window or using a GPU.

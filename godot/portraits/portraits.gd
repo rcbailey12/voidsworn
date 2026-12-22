@@ -11,6 +11,8 @@ extends RefCounted
 
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: portrait ids, crests, frames and index.json keep the old faction ids (stems)
 const INDEX := "res://portraits/index.json"
+const CREST_INDEX := "res://portraits/crests/index.json"
+const SCAR_INDEX := "res://portraits/nemesis/scars/scars.json"
 static var _idx := {}
 static var _cache := {}
 
@@ -374,6 +376,28 @@ static func _img(p: String) -> Image:
 	if img != null and img.is_compressed():
 		img.decompress()
 	return img
+
+
+# Every picture the functions above can ask for: each admiral's painting and crest, each Hunter with the painted scars,
+# the loose scars, and each faction's crest and frame. The package check loads them all (issue 4287, main.gd).
+static func shown_files() -> Array:
+	var files := {}
+	var rows: Array = _index().get("painted", {}).values() + _index().get("nemesis", {}).values()
+	for row: Dictionary in rows:
+		files["res://portraits/" + str(row.get("pick", ""))] = true
+		for file in row.get("baked", {}).values():
+			files["res://portraits/" + str(file)] = true
+		for patch: Dictionary in row.get("patch", {}).values():
+			files["res://portraits/" + str(patch.get("file", ""))] = true
+	var crests = JSON.parse_string(FileAccess.get_file_as_string(CREST_INDEX))
+	for id in crests if crests is Dictionary else {}:
+		files["res://portraits/crests/" + id + ".svg"] = true
+	for kind in _scars().get("kinds", {}):
+		files["res://portraits/nemesis/scars/scar_%s.png" % kind] = true
+	for fac in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
+		files["res://portraits/crests/faction_%s.svg" % FactionIds.stem(fac)] = true
+		files["res://portraits/nemesis/frame_%s.png" % FactionIds.stem(fac)] = true
+	return files.keys()
 
 
 static func clear_static() -> void:

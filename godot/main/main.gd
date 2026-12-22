@@ -28,6 +28,7 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const FxAtlasStock := preload("res://fx/fx_atlas_stock.gd")   # issue 1542: title-screen common FX atlas prefetch
 const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy F9 playtest note box (not preloaded before title paint)
+const SESSION_OPEN_PATH := "user://session_open.json"   # issue 4287: there while the game is open (see _open_session)
 
 signal battle_done(result: Dictionary)
 
@@ -227,6 +228,82 @@ func _exit_tree() -> void:
 		_fx_common_prefetched = false
 		FxAtlasStock.drain_pending()
 	_drain_retired_prefetches_blocking(2000)
+	_close_session()
+
+
+# Issue 4287: a small file in user:// marks an open session, and a clean exit takes it away. One still there at the next
+# start means the last session crashed or was ended from outside, or another copy of the game is open: the log says so
+# and names that session's log, known by the line each session writes into its own. Only the player's own launch reads or
+# writes the mark (player_launch): a headless run or a job run on the same profile would otherwise take away the mark of
+# a real crash before the player's next start could report it.
+var _session_open := false
+
+
+func _open_session() -> void:
+	if not player_launch():
+		return
+	if FileAccess.file_exists(SESSION_OPEN_PATH):
+		var last := _read_session()
+		# printerr reaches the log file at once, where a release build keeps print() lines in memory for a while
+		var kept := _session_log(str(last.get("id")) if last.get("id") is String else "")
+		printerr("[session] PREVIOUS SESSION DID NOT CLOSE CLEANLY: started %s, process %d. It crashed, was ended from outside, or is still open. %s" % [
+			str(last.get("started")) if last.get("started") is String else "at an unknown time", _session_pid(last),
+			"Its log: " + kept if kept != "" else "No log of it was found."])
+	var id := Crypto.new().generate_random_bytes(8).hex_encode()   # not randi(), which would move the game's own dice
+	printerr(_session_line(id))
+	_session_open = _replace_settings(JSON.stringify({"id": id, "pid": OS.get_process_id(), "started": Time.get_datetime_string_from_system()}), SESSION_OPEN_PATH)
+	if not _session_open:
+		push_warning("main: could not write %s, so a crash in this session will not be reported" % SESSION_OPEN_PATH)
+
+
+func _close_session() -> void:
+	if not _session_open:
+		return
+	_session_open = false
+	# a second copy of the game may have put its own mark there meanwhile
+	if _session_pid(_read_session()) == OS.get_process_id():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SESSION_OPEN_PATH))
+
+
+static func _read_session() -> Dictionary:
+	var j := JSON.new()
+	if FileAccess.file_exists(SESSION_OPEN_PATH) and j.parse(FileAccess.get_file_as_string(SESSION_OPEN_PATH)) == OK and j.data is Dictionary:
+		return j.data
+	return {}
+
+
+static func _session_pid(session: Dictionary) -> int:
+	var pid = session.get("pid")
+	return int(pid) if pid is float or pid is int or (pid is String and pid.is_valid_int()) else 0
+
+
+# The line that marks a log as one session's own.
+static func _session_line(id: String) -> String:
+	return "[session] this log belongs to session %s." % id
+
+
+# The kept log that holds the session's own line, or "". Names and times cannot tell: another run may have been renamed in
+# the same second, and a session can log elsewhere (--log-file) or not at all. Godot renames a log as the next run starts,
+# to <name><date and time>.log. The line is one of the first a session writes, so the start of each log is enough.
+static func _session_log(id: String) -> String:
+	if id == "":
+		return ""
+	var path := str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path"))
+	var dir := path.get_base_dir()
+	var ext := "." + path.get_extension()
+	var stem := path.get_file().trim_suffix(ext)
+	var stamp := RegEx.create_from_string("^(\\d{4}-\\d\\d-\\d\\dT\\d\\d\\.\\d\\d\\.\\d\\d)?$")   # none: the last run's log, not renamed yet
+	var line := _session_line(id).to_utf8_buffer().hex_encode()   # compared as bytes: a cut through a letter would not decode
+	var files := DirAccess.get_files_at(dir) if DirAccess.dir_exists_absolute(dir) else PackedStringArray()
+	files.sort()
+	files.reverse()   # the newest first: it is nearly always the one
+	for file in files:
+		if not file.begins_with(stem) or not file.ends_with(ext) or stamp.search(file.trim_prefix(stem).trim_suffix(ext)) == null:
+			continue
+		var f := FileAccess.open(dir.path_join(file), FileAccess.READ)
+		if f != null and f.get_buffer(262144).hex_encode().contains(line):
+			return ProjectSettings.globalize_path(dir.path_join(file))
+	return ""
 
 
 # bot runs: count every engine and script error per run (Godot 4.5+ Logger), since a script error never reaches the run's
@@ -268,6 +345,7 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_on_frame_pre_draw)   # issue 1434: the close's frame log splits the draw
 	RenderingServer.frame_post_draw.connect(_on_frame_post_draw)
 	_args()
+	_open_session()
 	if args.has("quit-after"):
 		# a hard stop for test jobs, even on the first paint (real time, whatever the clock speed)
 		var lim := float(args["quit-after"])
@@ -545,9 +623,68 @@ static func _check_audio(dir: String, bad: Array) -> void:
 					bad.append("unknown clip set in cue: " + id)
 
 
+# Issue 4287: the battle HUD's drawn icons and frames. A package cannot be asked what it lost, so they are named here;
+# export_identity_4287_check.gd fails when a file in either folder is missing from its list.
+const HUD_ICONS := ["arc_aft", "arc_fore", "arc_port", "arc_stbd", "arc_turret", "brace", "close", "deck_collapse", "deck_expand",
+	"hull_mark", "pin", "shield_mark", "stat_armor", "stat_evasion", "surge", "turn_left", "turn_right", "undo", "warn"]
+const H5_FRAMES := ["badge_los", "breach_hatch", "btn_ember", "btn_ember_hover", "btn_ember_pressed", "btn_raised", "btn_raised_active",
+	"btn_raised_disabled", "btn_raised_hover", "btn_raised_pressed", "card_frame", "chip_stat", "deck_frame", "fleet_slot",
+	"fleet_slot_active", "odds_seg_ember", "odds_seg_empty", "odds_seg_lit", "pip_move_crippled", "pip_move_empty", "pip_move_lit",
+	"reticle_called", "section_plate", "section_tile", "shield_bar_fill", "shield_bar_track", "target_brackets",
+	"target_brackets_fire", "well_recessed"]
+
+
+static func _require_picture(tex: Texture2D, what: String, bad: Array) -> void:
+	if tex == null or tex.get_width() < 2 or tex.get_height() < 2:
+		bad.append("missing or empty picture: " + what)
+
+
+# Through the game's own loaders, so this holds however the files are packed (imported, or kept as they are).
+static func _check_hud(icons: Array, frames: Array, ships: Array, bad: Array) -> void:
+	var h5 = load("res://ui/theme/h5_theme.gd")
+	var glyphs = load("res://ui/battle/icons/keel_icons.gd")
+	if h5 == null or glyphs == null:
+		bad.append("missing battle HUD theme or icon script")
+		return
+	for name in icons:
+		_require_picture(h5.icon_tex(name), h5.ICON_DIR + name, bad)
+	for name in frames:
+		_require_picture(h5.theme_tex(name), h5.THEME_DIR + name, bad)
+	for code in ships:
+		_require_picture(glyphs.silhouette(code), glyphs.DIR + "ships/" + code, bad)
+		_require_asset(glyphs.DIR + "ships_top/" + code + ".png", "Texture2D", bad)
+	h5.clear_static()
+	glyphs.clear_static()
+
+
+# Every face the game can show, as portraits.gd lists them. A list that came out short is caught too.
+static func _check_portraits(bad: Array) -> void:
+	var portraits = load("res://portraits/portraits.gd")
+	if portraits == null:
+		bad.append("missing portraits script")
+		return
+	for path in [portraits.INDEX, portraits.CREST_INDEX, portraits.SCAR_INDEX]:
+		_catalog(path, bad)
+	for fac in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
+		var hunters: Array = portraits.hunter_ids(fac)
+		if hunters.is_empty() or portraits.captain_pool(fac).size() <= hunters.size():
+			bad.append("no admiral or no Hunter portraits listed for " + fac)
+	for file in portraits.shown_files():
+		_require_picture(portraits._tex(file), file, bad)
+	portraits.clear_static()
+
+
+static func font_files() -> Array:
+	return OrdersKit.FONT_FACES.values() + ["res://ui/theme/fonts/Barlow-Medium.ttf"]   # Barlow's second weight has no Credits row
+
+
 static func check_runtime_assets() -> Array:
 	var bad := []
 	_check_weapons("res://fx/atlases/weapons", bad)
+	_check_hud(HUD_ICONS, H5_FRAMES, _catalog("res://assets/ships/manifest.json", bad).get("ships", {}).keys(), bad)
+	_check_portraits(bad)
+	for path in font_files():
+		_require_asset(path, "Font", bad)
 	var podium = load("res://ui/campaign/flagship_podium.gd")
 	var world = load("res://world/world_living.gd")
 	if podium == null or world == null:
@@ -779,7 +916,7 @@ static func apply_render_scale(vp: Viewport, rs: float) -> void:
 # the player starts the game. Any command-line job flag (bot runs, a quick battle, a scenario, every capture or timing
 # flag, a player path recording) keeps the engine defaults, so measurements never pick up the player's display settings.
 func player_launch() -> bool:
-	return args.is_empty() and player_path == null and not bot_mode and DisplayServer.get_name() != "headless"
+	return args.is_empty() and player_path == null and not bot_mode and _has_window()
 
 
 func _settings_to_ui_sound() -> void:

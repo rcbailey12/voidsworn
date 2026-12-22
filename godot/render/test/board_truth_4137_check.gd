@@ -349,21 +349,21 @@ func _stub_board() -> void:
 	var hulk_hole: Array = []
 	for q in range(-6, -1):
 		hulk_hole.append([q, 3])
+	var star_hole: Array = [[2, 3], [3, 3], [2, 4]]
 	var rules := StubRules.new()
 	rules.v = {"hexes": hexes, "terrain": {"4,3": "rock", "-4,-2": "debris", "0,-3": "neb"},
-		"map": {"holes": [{"kind": "hulk", "cells": hulk_hole}, {"kind": "asteroid", "cells": [[5, -2], [6, -2]]}]}}
+		"map": {"holes": [{"kind": "hulk", "cells": hulk_hole}, {"kind": "asteroid", "cells": [[5, -2], [6, -2]]},
+			{"kind": "deadstar", "cells": star_hole}]}}
 	var board: Node3D = BOARD.new()
 	root.add_child(board)
 	board.build(rules)
 	for k in ["4,3", "-4,-2", "0,-3", "5,-2", "6,-2", "0,0"]:
 		_check(not board.hatch_keys.has(k), "stub: %s is hatched, but it is open or something stands on it" % k)
-	var bare := 0
+	# issue 4273: the wreck now fills its whole hole, so the hatch is left to the dead star and the planet's collar
 	for cell in hulk_hole:
-		var k := "%d,%d" % [cell[0], cell[1]]
-		if not board.blocker_visuals.visuals[k].has_meta("hole_piece"):
-			bare += 1
-			_check(board.hatch_keys.has(k), "stub: %s of the hulk's hole holds only loose scraps and is not hatched" % k)
-	_check(bare >= 2, "fixture: the hulk's hole has %d bare hexes" % bare)
+		_check(not board.hatch_keys.has("%d,%d" % [cell[0], cell[1]]), "stub: %s of the hulk's hole is hatched, but wreckage covers it" % str(cell))
+	for cell in star_hole:
+		_check(board.hatch_keys.has("%d,%d" % [cell[0], cell[1]]), "stub: the dead star's %s is not hatched" % str(cell))
 	_hatch_checks(board, "stub")
 	_arrivals(board)
 	board.free()

@@ -90,14 +90,15 @@ const INVARIANT_ANCHORS = [
     checks: ['audio_check', 'wave_hi_mix_check', 'music_check'],
     reason: 'audio cue and music routing invariant',
   },
-  // Issue 4242: the leaf modules split out of battle.gd. No check references them directly and battle.gd, the only
-  // script that preloads them, is a hub past HUB_FANOUT_LIMIT, so without these a leaf-only edit selects nothing.
-  // Each lists the checks that drive that module through its battle.gd facades.
+  // Issue 4242: the leaf modules split out of battle.gd. battle.gd, the only game script that preloads them, is a hub past
+  // HUB_FANOUT_LIMIT, so without these a leaf-only edit selects next to nothing. Each lists the checks that drive that
+  // module through its battle.gd facades, and any that loads it directly (issue 4273: m4a_blockers_comets_check calls
+  // battle_flight.gd _rock_box and _rock_boxes on the drawn rocks).
   {
     id: 'battle_flight_leaf',
     files: ['godot/scenes/battle/battle_flight.gd'],
     checks: ['movement_flight_check', 'movement_stage2_check', 'nose_first_check', 'movement_playback_check',
-      'turn_curve_3066_check'],
+      'turn_curve_3066_check', 'm4a_blockers_comets_check'],
     reason: 'battle flight and glide planning, rest poses and bands',
   },
   {
