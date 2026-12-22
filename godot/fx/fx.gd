@@ -450,7 +450,32 @@ static func worker_ready_before(tid: int, deadline_ms: int) -> bool:
 var released := false   # Unlike a parked encounter, a released stage has no effects pools.
 
 
+# Issue 4319: a mesh node lets go of its own surface materials before the renderer lets go of the node, so a wreck or
+# stand-in holding the last ref leaves a drawn instance pointing at freed materials ("material is null" in a headless
+# run, one per surface). Its metadata goes last, so a ref there outlives the instance. As issue 3171 does for stations.
+static func keep_surface_paint(top: Node) -> void:
+	var meshes := top.find_children("*", "MeshInstance3D", true, false)
+	if top is MeshInstance3D:
+		meshes.append(top)
+	for mi: MeshInstance3D in meshes:
+		var paint: Array[Material] = []
+		for i in mi.get_surface_override_material_count():
+			var own := mi.get_surface_override_material(i)
+			if own != null:
+				paint.append(own)
+		if not paint.is_empty():
+			mi.set_meta("fx_surface_paint", paint)
+
+
+# A node leaving to be deleted, during the battle or by main once the stage is parked (freed at once there, never queued).
+# One only moving in a battle (a pooled picture) keeps nothing extra.
+func _on_child_leaving(node: Node) -> void:
+	if stage_parked or node.is_queued_for_deletion():
+		keep_surface_paint(node)
+
+
 func release(wait := true) -> void:
+	keep_surface_paint(self)   # the whole battle is about to be deleted
 	released = true
 	var t_rel := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
@@ -1261,6 +1286,8 @@ func setup(opts := {}) -> void:
 	phys_root = Node3D.new()
 	phys_root.name = "fx_physics"
 	add_child(phys_root)
+	child_exiting_tree.connect(_on_child_leaving)
+	phys_root.child_exiting_tree.connect(_on_child_leaving)
 	_phys_check_ms = 0
 	DEATH.setup_physics(self)
 	notes.append("fx: quality %s, %d lights in the event pool" % [quality, _lpool.size()])

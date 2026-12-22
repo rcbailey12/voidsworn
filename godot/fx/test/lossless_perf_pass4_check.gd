@@ -4,7 +4,8 @@ extends SceneTree
 # renderer takes from them is compared after every step. The same is done for each buffer on its own, with timings (printed,
 # never judged: this PC's load is not the check's business). Then the empty pools: drawn as themselves through every
 # warm-up, at rest once empty, themselves again the moment something is emitted, and given back when the battle is parked.
-# Last, the bench's new spans.
+# Then the bench's new spans. All through, the renderer never meets a freed material (issue 4319): not from a pool
+# changing its material, and not from a wreck or stand-in deleted with the last ref to its own paint.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -36,6 +37,7 @@ const ENCOUNTER_LISTS := ["proj", "w2_beams", "w2_petals", "w2_rounds", "shield_
 	"beam_poses", "round_tracks"]
 
 var failures := 0
+var renderer_log := RendererLog.new()
 var world: Node3D
 var cam: Camera3D
 
@@ -46,6 +48,18 @@ class Fleet extends RefCounted:
 	var place: Node3D
 	var bodies: Array[Node3D] = []
 	var rests: Array[Vector3] = []
+
+
+# Issue 4319: counts the engine's own error for a drawn instance whose material is gone.
+class RendererLog extends Logger:
+	var null_materials := 0
+	var _lock := Mutex.new()
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _editor: bool, _type: int, _traces: Array) -> void:
+		if (code + rationale).contains("Parameter \"material\" is null"):
+			_lock.lock()
+			null_materials += 1
+			_lock.unlock()
 
 
 # The headless renderer keeps no texture, so this fragment pool keeps the table it sends.
@@ -59,6 +73,7 @@ class SentPool extends FRAGMENTS.Pool:
 
 func _init() -> void:
 	GUARD.arm(self, "lossless_perf_pass4_check")
+	OS.add_logger(renderer_log)
 	_run.call_deferred()
 
 
@@ -92,11 +107,15 @@ func _run() -> void:
 		side.place.queue_free()
 	await process_frame
 	await _check_pools()
+	await _check_pool_swaps()
+	await _check_paint_outlives()
 	_check_bench()
 	world.queue_free()
 	await process_frame
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
+	_check(renderer_log.null_materials == 0, "the renderer met no freed material in the whole check (%d)" % renderer_log.null_materials)
+	OS.remove_logger(renderer_log)
 	print("LOSSLESS_PERF_PASS4 failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -776,6 +795,99 @@ func _check_pools() -> void:
 	before.release(false)
 	before_place.queue_free()
 	HULL.pause_late_watch()
+
+
+# ---------------------------------------------------------------- the renderer never meets a freed material (issue 4319)
+
+# Rest, wake, park and reset, with the renderer taking every change in between.
+func _check_pool_swaps() -> void:
+	var before := renderer_log.null_materials
+	var place := Node3D.new()
+	world.add_child(place)
+	var fx = _effects("", 9, place)
+	await process_frame
+	var swaps := 0
+	for i in 4:
+		for key in fx.pools:
+			if fx.pools[key] is FX.RestPool:
+				fx.pools[key].rest(fx.now + 1000.0)
+				swaps += int(fx.pools[key].resting)
+		await process_frame
+		if i % 2 == 0:
+			fx._wake_pools()
+		else:
+			fx.park_encounter()
+			fx.reset_encounter()
+		await process_frame
+	_check(swaps == 24 and renderer_log.null_materials == before, "%d pool rests, woken, parked and reset, meet no freed material" % swaps)
+	fx.release(false)
+	place.queue_free()
+	await process_frame
+
+
+# A node holding the only ref to its surface paint, as a wreck's rooms and a warm-up's stand-ins do. The mesh lives on,
+# as theirs do in the caches: with the mesh gone too the renderer has no surface to ask about.
+func _painted(parent: Node, mesh: Mesh) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	parent.add_child(mi)
+	mi.set_surface_override_material(0, StandardMaterial3D.new())
+	return mi
+
+
+# In a call of its own: a caller's leftover temporary would hold the paint and hide the fault.
+func _paint_of(mi: MeshInstance3D) -> WeakRef:
+	return weakref(mi.get_surface_override_material(0))
+
+
+# Each delete is a frame's only one: any other instance freed first would settle the renderer's list and hide the fault.
+func _check_paint_outlives() -> void:
+	var place := Node3D.new()
+	world.add_child(place)
+	var fx = _effects("", 9, place)
+	var mesh := BoxMesh.new()
+	var hulk := Node3D.new()
+	fx.phys_root.add_child(hulk)
+	_painted(hulk, mesh)
+	var stand_ins := Node3D.new()
+	fx.add_child(stand_ins)
+	_painted(stand_ins, mesh)
+	await process_frame
+	var before := renderer_log.null_materials
+	hulk.queue_free()
+	await process_frame
+	await process_frame
+	_check(renderer_log.null_materials == before, "a wreck deleted during the battle takes its paint after its instance")
+	before = renderer_log.null_materials
+	stand_ins.queue_free()
+	await process_frame
+	await process_frame
+	_check(renderer_log.null_materials == before, "a warm-up's stand-in does too")
+	var gone := _painted(fx, mesh)
+	var paint := _paint_of(gone)
+	before = renderer_log.null_materials
+	gone.queue_free()
+	await process_frame
+	await process_frame
+	_check(renderer_log.null_materials == before and paint.get_ref() == null, "a mesh straight under the effects does too, and its paint is not kept past it")
+	var moved := _painted(fx, mesh)
+	fx.remove_child(moved)
+	_check(not moved.has_meta("fx_surface_paint"), "a node only moving keeps nothing extra")
+	fx.phys_root.add_child(moved)
+	await process_frame
+	before = renderer_log.null_materials
+	fx.park_encounter()
+	moved.free()   # as main clears a kept stage
+	await process_frame
+	_check(renderer_log.null_materials == before, "a wreck cleared from a parked stage does too")
+	fx.reset_encounter()
+	_painted(fx, mesh)
+	await process_frame
+	before = renderer_log.null_materials
+	place.queue_free()   # as a battle leaves: the effects node releases itself on the way out
+	await process_frame
+	await process_frame
+	_check(renderer_log.null_materials == before, "a battle that leaves with wrecks in it does too")
 
 
 # ---------------------------------------------------------------- the 24-ship bench
