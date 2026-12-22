@@ -1903,7 +1903,7 @@ static func _update_held_beams(fx) -> void:
 			if now >= pic["end"]:
 				continue
 			var mi := pic["mi"] as MeshInstance3D
-			if is_instance_valid(mi) and mi.get_meta("pic_gen") == pic["gen"]:
+			if is_instance_valid(mi) and mi.get_meta("pic_gen", -1) == pic["gen"]:
 				var tip: bool = pic["tip_lift"] >= 0.0
 				var normal: Vector3 = contact["n"] if tip else axis
 				mi.global_position = tip_at + normal * pic["tip_lift"] if tip else origin + axis * float(pic["offset"])
