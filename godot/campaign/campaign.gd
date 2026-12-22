@@ -2780,7 +2780,7 @@ func legacyScreen() -> void:
 			for vid in HULL_VARIANTS.keys():
 				var v = HULL_VARIANTS[vid]
 				if HULLS[v["base"]].get("fac") != f: continue
-				if not jt(META["variants"].get(vid)) and not jt(v.get("arc")): A(acts, "buyVariant", vid, float(z0(META.get("renown"))) >= float(v["cost"]))   # R41: arc variants are earned, never bought
+				if not variantOwned(vid) and not jt(v.get("arc")): A(acts, "buyVariant", vid, float(z0(META.get("renown"))) >= float(v["cost"]))   # R41: arc variants are earned, never bought
 	if prog_tab == "mastery":
 		for f in favFirst():
 			for id in ADMIRALS.keys():
@@ -2805,7 +2805,7 @@ func ACT_buyAdmiral(id: String) -> void:   # R1 (PROG-2): bought on the admiral 
 	tel("admiral_buy", {"id": id, "cost": a["cost"]}); persist_save(true); act("pickAdmiral", id)
 func ACT_buyVariant(id: String) -> void:
 	var v = HULL_VARIANTS.get(id); META["variants"] = or_(META.get("variants"), {})
-	if v == null or jt(v.get("arc")) or jt(META["variants"].get(id)) or float(z0(META.get("renown"))) < float(v["cost"]): return   # R41: arc variants are earned, never bought
+	if v == null or jt(v.get("arc")) or variantOwned(id) or float(z0(META.get("renown"))) < float(v["cost"]): return   # R41: arc variants are earned, never bought
 	META["renown"] = float(META["renown"]) - float(v["cost"]); META["variants"][id] = true
 	tel("variant_buy", {"id": id}); persist_save(true); legacyScreen()
 func helpScreen() -> void:

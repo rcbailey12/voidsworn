@@ -1911,6 +1911,35 @@ func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: 
 		if Rect2(at, box).intersects(sun_rect): at.y = sun_rect.end.y + 12.0 * s
 	return at
 
+# Issue 4311: where the words at your fleet go. Under the brackets round your stop, or under the sun if that is in the way;
+# with no clear room there (the foot of the window, the page's controls), over the brackets or beside them.
+const HERE_GAP := 6.0            # design px between the brackets and the words
+var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying)
+var _here_slot := 0              # the spot it held last frame: the camera's slow drift must not make it hop
+func _here_caption_at(natural: Vector2, box: Vector2, id: String, hulls: Rect2, sun_rect: Rect2, left: float, s: float) -> Vector2:
+	var gap := HERE_GAP * s
+	var page := Rect2(left, 8.0 * s, size.x - 8.0 * s - left, size.y - 16.0 * s)
+	var held: Rect2 = place_marks.get("here", Rect2(natural, Vector2(box.x, 0.0)))
+	if not page.intersects(held): return natural   # panned out of sight: its words leave with it
+	var x := clampf(natural.x, left, maxf(left, page.end.x - box.x))
+	var under := maxf(natural.y, held.end.y + gap) if place_marks.has("here") else natural.y
+	var cands: Array[Vector2] = [Vector2(x, under), Vector2(x, maxf(under, sun_rect.end.y + gap)), Vector2(x, held.position.y - gap - box.y),
+		Vector2(held.end.x + gap, held.get_center().y - box.y * 0.5), Vector2(held.position.x - gap - box.x, held.get_center().y - box.y * 0.5)]
+	var fixed: Array = [sun_rect, hulls] + mark_corners(s)
+	for c in chrome:
+		if is_instance_valid(c) and c.is_visible_in_tree(): fixed.append((c as Control).get_global_rect())
+	var stops: Array = _icon_hits.values()
+	for other in _body_hits:
+		if other != id: stops.append(_body_hits[other])
+	for avoid: Array in [fixed + stops, fixed]:   # words may stand on another stop's model before they leave the window
+		for ci in cands.size():
+			var r := Rect2(cands[ci], box)
+			var room := r if ci == _here_slot else r.grow(2.0 * s)
+			if page.encloses(r) and not avoid.any(func(t): return room.intersects(t)):
+				_here_slot = ci
+				return cands[ci]
+	return cands[0]
+
 # The four arms of each bracket drawn this frame, as boxes.
 func mark_corners(s: float) -> Array:
 	var out := []
@@ -2049,28 +2078,9 @@ func _draw_overlay() -> void:
 		if cam.is_position_behind(_nodes[id]["pos"]): continue
 		_body_hits[id] = _body_rect(id, s)
 		taken.append(_body_hits[id])
-	# where your fleet is
-	var f18: Font = GS.sheet_medium(); var f14: Font = GS.sheet_body()
-	if not _flying:
-		var here = Vector2.ZERO; var nm = ""
-		if pos != null and _nodes.has(pos): here = _screen(_nodes[pos]["pos"]); nm = View.here_name(C)
-		elif pos == null and token != null: here = _screen(Vector3(token.position.x, 0.0, token.position.z))
-		if here != Vector2.ZERO and here.x > left:
-			var y = here.y + 44.0 * s
-			if token != null:   # under the fleet's hulls: the flagship and the two escorts off its quarters
-				for off in [Vector3.ZERO, Vector3(-3.8, -0.4, 3.0), Vector3(-3.8, -0.4, -3.0)]: y = max(y, _screen(token.position + off).y + 34.0 * s)
-				here.x = lerp(here.x, _screen(token.position).x, 0.5)
-				taken.append(Rect2(_screen(token.position) - Vector2(60.0, 40.0) * s, Vector2(120.0, 80.0) * s))
-			if nm != "":
-				var w = _text_width(f18, int(21 * s), nm)
-				if Rect2(here.x - w * 0.5, y - 18.0 * s, w, 46.0 * s).intersects(sun_rect): y = sun_rect.end.y + 24.0 * s
-				GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
-				taken.append(Rect2(here.x - w * 0.5, y - 18.0 * s, w, 24.0 * s)); _words.append(taken.back()); y += 22.0 * s
-			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
-			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
-			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
 	# Issue 4299: two standing marks, drawn under the words. Ivory brackets hold the stop you are at; ember ones hold the
-	# jump that is picked, the same ember as its lane and the Jump button.
+	# jump that is picked, the same ember as its lane and the Jump button. Issue 4311: they come before every caption, so
+	# the words at your fleet are placed clear of them.
 	place_marks.clear()
 	if not _flying:
 		if pos != null and _body_hits.has(pos): place_marks["here"] = _stop_frame(pos, s).grow(6.0 * s)
@@ -2078,6 +2088,36 @@ func _draw_overlay() -> void:
 		for mark in place_marks:
 			var held: Rect2 = place_marks[mark]
 			if held.position.x >= left: Frames.T3.draw_brackets(overlay, held, GS.TEXT if mark == "here" else GS.MAP_EMBER, s)
+	# where your fleet is
+	here_caption_rect = Rect2()
+	var f18: Font = GS.sheet_medium(); var f14: Font = GS.sheet_body()
+	if not _flying:
+		var here = Vector2.ZERO; var nm = ""
+		if pos != null and _nodes.has(pos): here = _screen(_nodes[pos]["pos"]); nm = View.here_name(C)
+		elif pos == null and token != null: here = _screen(Vector3(token.position.x, 0.0, token.position.z))
+		if here != Vector2.ZERO and here.x > left:
+			var y = here.y + 44.0 * s
+			var hulls := Rect2()
+			if token != null:   # under the fleet's hulls: the flagship and the two escorts off its quarters
+				hulls = Rect2(_screen(token.position), Vector2.ZERO)
+				for off in [Vector3.ZERO, Vector3(-3.8, -0.4, 3.0), Vector3(-3.8, -0.4, -3.0)]:
+					var at_hull := _screen(token.position + off)
+					y = max(y, at_hull.y + 34.0 * s); hulls = hulls.expand(at_hull)
+				hulls = hulls.grow_individual(24.0 * s, 10.0 * s, 24.0 * s, 10.0 * s)
+				here.x = lerp(here.x, _screen(token.position).x, 0.5)
+				taken.append(Rect2(_screen(token.position) - Vector2(60.0, 40.0) * s, Vector2(120.0, 80.0) * s))
+			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
+			var w = _text_width(f18, int(21 * s), nm) if nm != "" else 0.0
+			var rise: float = f18.get_ascent(int(21 * s)) if nm != "" else f14.get_ascent(int(17 * s))   # box top to the first baseline
+			var box := Vector2(maxf(w, w2), rise + (22.0 * s if nm != "" else 0.0) + f14.get_descent(int(17 * s)))
+			var at := _here_caption_at(Vector2(here.x - box.x * 0.5, y - rise), box, str(pos), hulls, sun_rect, left, s)
+			here_caption_rect = Rect2(at, box)
+			here.x = at.x + box.x * 0.5; y = at.y + rise
+			if nm != "":
+				GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
+				taken.append(Rect2(here.x - w * 0.5, y - 18.0 * s, w, 24.0 * s)); _words.append(taken.back()); y += 22.0 * s
+			GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
+			taken.append(Rect2(here.x - w2 * 0.5, y - 14.0 * s, w2, 18.0 * s))
 	# the next jumps: marker and name as one caption, beside the model unless something is in the way
 	var f20: Font = GS.sheet_medium(); var fs = int(21 * s); var m = 34.0 * s; var gp = 14.0 * s
 	for i in av.size():

@@ -12,8 +12,10 @@ extends SceneTree
 ##      A digit pressed from Reroll, Keep or Back brings the keyboard to its option, so Enter takes that and nothing else.
 ##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
 ##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
+##      The words at your fleet stand clear of every bracket, the sun, the page's controls and the window's edge, zoomed in too.
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
+##  10. The whole-fleet repair names its price in cr, shows whole, and keeps one width for a small bill, a big one or none.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -331,9 +333,41 @@ func _check_yard(tag: String) -> void:
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
 	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
+	await _check_repair_price(tag)
 	await _check_enter_target(tag)
 	await _check_ask_twice(tag)
 	await _check_no_money(tag)
+
+
+# Issue 4311: the whole-fleet repair button at no bill, a small one and one of four digits.
+func _check_repair_price(tag: String) -> void:
+	for bio: bool in [false, true]:
+		if bio:
+			_new_chorus_run()
+		else:
+			_new_run()
+		var ship: Dictionary = C.RUN["fleet"][0]
+		var full := float(C.derive(ship)["maxHp"])
+		var widths := []
+		for hurt: float in [0.0, 4.0, 3000.0]:
+			ship["hp"] = full - hurt
+			var yard: Yard = await _yard({"id": "SY-R%d" % int(hurt), "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": [], "sold": []}})
+			await _frames(4)
+			var b: Button = yard.repair_all
+			var bill := str(C.numstr(C.preview_op("repairAll")[0]["cost"]))
+			var said := "%s, \"%s\"" % [tag, b.text]
+			var want := "%s %s cr" % ["Regrow entire bio-fleet for" if bio else "Repair entire fleet for", bill]
+			if hurt == 0.0:
+				want = "Bio-fleet fully regrown" if bio else "Fleet fully repaired"
+			check(b.text == want, "%s: it reads \"%s\"" % [said, want])
+			check(hurt < 3000.0 or bill.length() == 4, "%s: the big bill has four digits" % said)
+			var words := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+			var box := b.get_theme_stylebox("normal")
+			var room := b.size.x - box.get_margin(SIDE_LEFT) - box.get_margin(SIDE_RIGHT)
+			check(words <= room + 0.5, "%s: the words are whole inside the button (%.1f in %.1f)" % [said, words, room])
+			check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(b.get_global_rect()), said + ": the button is in the window")
+			widths.append(b.size.x)
+		check(_same(widths, 0.5), "%s: the repair button keeps one width (%s)" % [tag, str(widths)])
 
 
 # Biomass orders have the longest words ("Grow 265 biomass").
@@ -901,8 +935,22 @@ func _check_crowded() -> void:
 		_check_captions(at)
 
 
+# Issue 4311: the stop's name and "Your fleet is here" never touch a bracket, their own stop's above all.
+func _check_here(at: String) -> void:
+	var map = ui.map3d
+	var words: Rect2 = map.here_caption_rect
+	var held: Rect2 = map.place_marks.get("here", Rect2())
+	check(words.has_area() and held.has_area(), "%s: the brackets and the words at your fleet show (%s, %s)" % [at, held, words])
+	check(not words.intersects(held), "%s: the words at your fleet stand outside their brackets (%s, %s)" % [at, words, held])
+	check(not map.mark_corners(ui.k).any(func(q): return q.intersects(words)), "%s: they keep off the corners of every bracket (%s)" % [at, words])
+	check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(words), "%s: they are whole in the window (%s)" % [at, words])
+	check(not words.intersects(map._sun_rect()), "%s: they keep off the sun (%s)" % [at, words])
+	check(not map.chrome.any(func(c): return c.is_visible_in_tree() and c.get_global_rect().intersects(words)), "%s: they keep off the page's controls (%s)" % [at, words])
+
+
 func _check_captions(at: String) -> void:
 	var map = ui.map3d
+	_check_here(at)
 	var lines: Array = map.lane_lines()
 	var ways := _with_meta(ui.page_box, "route_id").size()
 	check(lines.size() >= 5 and not map._caption_hits.is_empty(), "%s: routes and names are on show (%d, %d, %d rows)" % [at, lines.size(), map._caption_hits.size(), ways])
