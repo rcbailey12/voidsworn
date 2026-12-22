@@ -407,12 +407,15 @@ var _warm_off_tree: Node = null
 var _warm_parked: Array = []   # [mesh, its parent]
 
 
+# Out of the tree no exit signal or release() walk reaches these, so each keeps its paint here (keep_surface_paint).
 func _free_warm_parked() -> void:
 	for pk in _warm_parked:
 		if is_instance_valid(pk[0]) and not (pk[0] as Node).is_inside_tree():
+			keep_surface_paint(pk[0])
 			(pk[0] as Node).free()
 	_warm_parked = []
 	if is_instance_valid(_warm_off_tree) and not _warm_off_tree.is_inside_tree():
+		keep_surface_paint(_warm_off_tree)
 		_warm_off_tree.free()
 	_warm_off_tree = null
 

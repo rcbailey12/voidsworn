@@ -888,6 +888,32 @@ func _check_paint_outlives() -> void:
 	await process_frame
 	await process_frame
 	_check(renderer_log.null_materials == before, "a battle that leaves with wrecks in it does too")
+	await _check_warm_cut_short(mesh, true)
+	await _check_warm_cut_short(mesh, false)
+
+
+# A battle left in the middle of its warm-up: draws still out of the tree, in a wreck's dark paint that parking lets go of.
+func _check_warm_cut_short(mesh: Mesh, waiting: bool) -> void:
+	var place := Node3D.new()
+	world.add_child(place)
+	var fx = _effects("", 9, place)
+	var off := Node3D.new()
+	var draw := _painted(off, mesh)
+	draw.set_surface_override_material(0, fx.dark_interior(StandardMaterial3D.new()))
+	if waiting:
+		off.remove_child(draw)
+		off.free()
+		fx._warm_parked = [[draw, place]]
+	else:
+		fx._warm_off_tree = off
+	fx.park_encounter()
+	await process_frame
+	var before := renderer_log.null_materials
+	place.queue_free()
+	await process_frame
+	await process_frame
+	_check(renderer_log.null_materials == before and not is_instance_valid(draw),
+		"a battle left mid warm-up does too, its draw %s" % ("waiting to enter the tree" if waiting else "under the unfinished root"))
 
 
 # ---------------------------------------------------------------- the 24-ship bench
