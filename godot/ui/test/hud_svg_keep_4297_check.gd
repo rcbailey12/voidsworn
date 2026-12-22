@@ -130,7 +130,7 @@ static func _make_scan_regexes() -> Dictionary:
 	var assign_re := RegEx.new()
 	assign_re.compile("^\\s*(const|var)?\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(?::\\s*[A-Za-z_][A-Za-z0-9_]*\\s*)?:?=\\s*(.+)$")
 	var load_re := RegEx.new()
-	load_re.compile("\\b(?:ResourceLoader\\s*\\.\\s*)?(?:pre)?load\\s*\\(")
+	load_re.compile("\\b(?:ResourceLoader\\s*\\.\\s*(?:load_threaded_request|load)|(?:pre)?load)\\s*\\(")
 	return {"dir": dir_re, "id": id_re, "func": func_re, "assign": assign_re, "load": load_re}
 
 
@@ -145,30 +145,35 @@ static func _scan_gd_keep_svg_loads(raw_text: String, keep_svgs: Dictionary, kee
 	var assign_re: RegEx = rx["assign"]
 	var load_re: RegEx = rx["load"]
 
-	for line in txt.split("\n"):
-		if func_re.search(line) != null:
+	var lines := txt.split("\n")
+	var line_offset := 0
+	for i in lines.size():
+		var line := lines[i]
+		var is_func := func_re.search(line) != null
+		if is_func:
 			tainted_vars.clear()
-			continue
-		var am := assign_re.search(line)
-		if am != null:
-			var kind := am.get_string(1)
-			var var_name := am.get_string(2)
-			var rhs := am.get_string(3)
-			var is_tainted := _expr_refs_keep_svg(rhs, keep_svgs, keep_names, tainted_consts, tainted_vars, dir_re, id_re)
-			if kind == "const":
-				if is_tainted:
-					tainted_consts[var_name] = true
-			elif is_tainted:
-				tainted_vars[var_name] = true
-			elif tainted_vars.has(var_name):
-				tainted_vars.erase(var_name)
+		if not is_func:
+			var am := assign_re.search(line)
+			if am != null:
+				var kind := am.get_string(1)
+				var var_name := am.get_string(2)
+				var rhs := am.get_string(3)
+				var is_tainted := _expr_refs_keep_svg(rhs, keep_svgs, keep_names, tainted_consts, tainted_vars, dir_re, id_re)
+				if kind == "const":
+					if is_tainted:
+						tainted_consts[var_name] = true
+				elif is_tainted:
+					tainted_vars[var_name] = true
+				elif tainted_vars.has(var_name):
+					tainted_vars.erase(var_name)
 		for lm in load_re.search_all(line):
-			var open_idx := lm.get_end() - 1
-			var arg_expr := _extract_call_args(line, open_idx)
+			var abs_open_idx := line_offset + lm.get_end() - 1
+			var arg_expr := _extract_call_args(txt, abs_open_idx)
 			if arg_expr.is_empty():
 				continue
 			if _expr_refs_keep_svg(arg_expr, keep_svgs, keep_names, tainted_consts, tainted_vars, dir_re, id_re):
 				hits.append(line.strip_edges())
+		line_offset += line.length() + 1
 	return hits
 
 
@@ -281,8 +286,9 @@ func _run() -> void:
 	check(bad_loads.is_empty(),
 		"Zero keep-imported SVGs are passed to load()/preload()/ResourceLoader.load() or scene ext_resource (found: %s)" % ", ".join(bad_loads))
 
-	# 4b. Negative self-tests proving the scanner rejects direct, dir-constant, and local-var keep SVG loads
-	# while allowing non-keep portrait crest SVG loads.
+	# 4b. Negative self-tests proving the scanner rejects direct, dir-constant, local-var,
+	# one-line func, multiline call, and load_threaded_request keep SVG loads while allowing
+	# non-keep portrait crest SVG loads.
 	var neg_cases := [
 		["direct H5.THEME_DIR concat", 'var t = load(H5.THEME_DIR + "card_frame.svg")'],
 		["direct ICON_DIR concat", 'var t = ResourceLoader.load(ICON_DIR + "brace.svg")'],
@@ -290,6 +296,11 @@ func _run() -> void:
 		["local var from Icons.DIR + h5/", "var p := Icons.DIR + \"h5/\" + id + \".svg\"\nvar t = ResourceLoader.load(p)"],
 		["chained dir const + local var", "const D := \"res://ui/theme/h5/\"\nvar p := D + \"btn_raised.svg\"\nvar t = load(p)"],
 		["preload literal keep SVG", 'const T := preload("res://ui/battle/icons/h5/brace.svg")'],
+		["one-line func literal keep SVG", 'static func f() -> Texture2D: return load("res://ui/theme/h5/card_frame.svg")'],
+		["one-line func H5.THEME_DIR concat", 'func f(): return load(H5.THEME_DIR + "card_frame.svg")'],
+		["multiline load H5.THEME_DIR", "var t = load(\n\tH5.THEME_DIR + \"card_frame.svg\"\n)"],
+		["multiline load local var", "var p := H5.THEME_DIR + \"card_frame.svg\"\nvar t = load(\n\tp\n)"],
+		["multiline load_threaded_request", "ResourceLoader.load_threaded_request(\n\t\"res://ui/battle/icons/h5/brace.svg\"\n)"],
 	]
 	var missed_neg: Array[String] = []
 	for nc in neg_cases:

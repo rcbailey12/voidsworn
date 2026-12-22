@@ -30,6 +30,20 @@ function Get-ImportSources([string]$Directory) {
     }
 }
 
+function Test-KeepImport([string]$ImportPath) {
+    if (![IO.File]::Exists($ImportPath)) { return $false }
+    $inRemap = $false
+    foreach ($line in [IO.File]::ReadAllLines($ImportPath)) {
+        $trimmed = $line.Trim()
+        if ($trimmed -match '^\[(.+)\]$') {
+            $inRemap = ($Matches[1] -ceq 'remap')
+            continue
+        }
+        if ($inRemap -and $trimmed -ceq 'importer="keep"') { return $true }
+    }
+    return $false
+}
+
 function Test-WarmCache([string]$Path, [string]$Project, [string[]]$Assets) {
     $imported = Join-Path $Path 'imported'
     if (!(Test-Path -LiteralPath (Join-Path $Path 'global_script_class_cache.cfg') -PathType Leaf)) { return $false }
@@ -45,8 +59,7 @@ function Test-WarmCache([string]$Path, [string]$Project, [string[]]$Assets) {
     $md5 = [System.Security.Cryptography.MD5]::Create()
     try {
         foreach ($asset in $assets) {
-            if ([IO.File]::Exists("$asset.import") -and
-                [IO.File]::ReadAllText("$asset.import") -cmatch '(?m)^importer="keep"\r?$') {
+            if (Test-KeepImport "$asset.import") {
                 continue
             }
             $relative = $asset.Substring($project.Length + 1).Replace('\','/')
