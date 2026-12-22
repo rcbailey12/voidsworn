@@ -61,7 +61,6 @@ const BASELINE = {
   'godot/ui/campaign/test/campaign_map_polish_3614_check.gd': ['ui/campaign/map3d_shaders.gd'],
   'godot/ui/campaign/test/desk_wave2_check.gd': ['ui/campaign/campaign_ui.gd', 'ui/campaign/desk_diagram.gd'],
   'godot/ui/test/campaign_map_sky_check.gd': ['ui/campaign/map3d.gd', 'ui/campaign/map3d_system.gd', 'world/world.gd'],
-  'godot/ui/test/rules_reference_1454_check.gd': ['rules/rules.gd'],
   'godot/world/test/backdrop_clip_check.gd': ['world/world_rocks.gd'],
   'godot/world/test/cold_load_pass4_4051_check.gd': ['fx/fx_death_cut_cache.gd'],
   'godot/world/test/debris_scraps_1362_check.gd': ['world/world_living.gd'],

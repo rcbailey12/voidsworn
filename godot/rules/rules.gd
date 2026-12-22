@@ -208,7 +208,7 @@ func _bind_cached_tables(cache: TableCache) -> String:
 	return "cannot bind cached rules tables"
 
 func _bind_tables(tables: Dictionary) -> bool:
-	TB = tables
+	TB = tables; _ter_was = null   # BLOCKING may differ, so mirror the board again
 	WPN = TB.W; ARC_NAME = TB.ARC_NAME; FAC_WNAMES = TB.FAC_WNAMES; FAC_WTRAIT = TB.FAC_WTRAIT; HULLS = TB.HULLS; MOVE_RULES = TB.MOVE_RULES
 	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
 	ABILITIES = TB.ABILITIES; ORDERS = TB.ORDERS; MODULES = TB.MODULES; PERKS = TB.PERKS; RANK_XP = TB.RANK_XP; RELICS = TB.RELICS
@@ -286,7 +286,8 @@ func nameWeapons(fac, list: Array) -> Array:
 # ======================= core.js =======================
 func hkey(q, r) -> String: return str(int(q)) + "," + str(int(r))
 func hdist(a, b) -> float:
-	if _fp2(a) or _fp2(b): return _foot_dist(a, b)
+	# _fp2, spelled out: this is the most called rule in an enemy turn
+	if (TWO_HEX_CLS.has(a.get("cls")) and not jt(a.get("isSq"))) or (TWO_HEX_CLS.has(b.get("cls")) and not jt(b.get("isSq"))): return _foot_dist(a, b)
 	var dq = float(a["q"]) - float(b["q"]); var dr = float(a["r"]) - float(b["r"])
 	return (absf(dq) + absf(dr) + absf(dq + dr)) / 2.0
 # ---------------- R497 (Ryan, Nov 30 2026, issue 2501): top-tier ships take two hexes ----------------
@@ -309,10 +310,20 @@ func bowOf(u) -> Dictionary: return footOf(u)[footOf(u).size() - 1]
 func _hd(aq: float, ar: float, bq: float, br: float) -> float:
 	var dq = aq - bq; var dr = ar - br
 	return (absf(dq) + absf(dr) + absf(dq + dr)) / 2.0
+# The nearest pair of hexes, in footOf's order (stern then bow, a's hexes outside b's), without building the footprints.
 func _foot_dist(a, b) -> float:
-	var best = 1e9
-	for x in footOf(a):
-		for y in footOf(b): best = min(best, _hd(x.q, x.r, y.q, y.r))
+	var aq := float(a["q"]); var ar := float(a["r"]); var bq := float(b["q"]); var br := float(b["r"])
+	var best := minf(1e9, _hd(aq, ar, bq, br))
+	var two_b := _fp2(b); var cq := bq; var cr := br
+	if two_b:
+		var d: Array = DIRS[posmod(int(z0(b.get("facing"))), 6)]
+		cq += d[0]; cr += d[1]
+		best = minf(best, _hd(aq, ar, cq, cr))
+	if _fp2(a):
+		var d: Array = DIRS[posmod(int(z0(a.get("facing"))), 6)]
+		aq += d[0]; ar += d[1]
+		best = minf(best, _hd(aq, ar, bq, br))
+		if two_b: best = minf(best, _hd(aq, ar, cq, cr))
 	return best
 func posView(u, q, r, f = null) -> Dictionary:   # a ship's footprint moved to q, r (and facing f), for distance checks; a plain hex for one-hex ships
 	if not _fp2(u): return {"q": q, "r": r}
@@ -365,36 +376,86 @@ func settleAllFeet() -> Dictionary:
 func axPx(q, r) -> Dictionary: return {"x": SQRT3 * (float(q) + float(r) / 2.0), "y": 1.5 * float(r)}
 # Speed (A3 timing, Oct 25): caches that cannot change a result.
 #  - angTo is a pure function of the two hexes, so it is memoised for the whole run.
-#  - While the AI (or the bot) only scores positions, nothing on the board changes, so line of sight and the guard multiplier
-#    are memoised inside those scoring loops only (eval_begin / eval_end) and dropped afterwards.
+#  - While the AI (or the bot) only scores positions, nothing on the board changes, so the guard multiplier is memoised
+#    inside those scoring loops only (eval_begin / eval_end) and dropped afterwards.
+#  - Terrain and set pieces are mirrored under whole-number hex ids (_sync_board). Sight lines read nothing else, so they
+#    are kept, each way on its own, until either one changes.
 #  - runFx reads relics and unlocks, which do not change during a battle.
 var _ang := {}
+var _ang2 := {}    # the same for a two-hex ship's centre
 var _evc := false
 var _los := {}
 var _guard := {}
-var _tc := {}      # terrain by packed hex, inside a scoring window (terrain cannot change there)
+var _tc := {}:     # B.terrain by hexId (_sync_board). Tests that edit terrain put {} here: it is mirrored again, at once inside a window.
+	set(value):
+		_tc = value; _ter_was = null
+		if _evc and B != null: _sync_board()
+var _walls := {}   # hexId of every hex that stops sight: blocking terrain, or a set piece in SOLID
+var _ter_was = null     # B.terrain and SOLID as last mirrored
+var _solid_was = null
 var _ob := {}      # onBoard by packed hex, for the whole battle (the board and its cut-outs are fixed at setup)
 var _mr := {}      # moveRules by faction (read-only tables)
 var _hc := {}      # hitChance inside a scoring window, keyed by both ships' positions and hexes moved (and the shooter's facing under Silent Archive)
 var _slot := {}    # unit id -> small number, for the packed cache keys
 var _tree_skills := {}
+var _hubs := {}    # syncAnchor by side
+var _auras := {}   # side -> the ships whose guardAura covers a neighbour
 var _runfx = null
 func eval_begin() -> void:
-	_evc = OS.get_environment("VS_NO_MEMO") != "1"; _los.clear(); _guard.clear(); _tc.clear(); _hc.clear(); _slot.clear(); _ev.clear()
-	_tree_skills.clear()
+	_evc = _memo_on(); _guard.clear(); _hc.clear(); _slot.clear(); _ev.clear()
+	_tree_skills.clear(); _hubs.clear(); _auras.clear()
 	if B != null:
+		if _evc: _sync_board()
 		for i in range(B["units"].size()): _slot[B["units"][i]["id"]] = i
 		if _evc and B.get("tree") != null:
 			for skill in B["tree"]:
 				if not _tree_skills.has(skill.get("k")): _tree_skills[skill.get("k")] = skill
 func eval_end() -> void:
-	_evc = false; _los.clear(); _guard.clear(); _tc.clear(); _hc.clear(); _slot.clear(); _ev.clear()
-	_tree_skills.clear()
+	_evc = false; _guard.clear(); _hc.clear(); _slot.clear(); _ev.clear()
+	_tree_skills.clear(); _hubs.clear(); _auras.clear()
+func _memo_on() -> bool: return OS.get_environment("VS_NO_MEMO") != "1"
+# Bring the hexId mirrors up to date before a scoring window or a reach search reads them. B.terrain and SOLID keep their
+# "q,r" text keys: saves, the screens and the tests read and write those directly, and a restored round or a planned turn
+# swaps in a copy of B. So the mirror is checked against the real contents (about 4 microseconds), never assumed fresh.
+func _sync_board() -> void:
+	var terrain: Dictionary = B["terrain"]
+	if _ter_was != null and _ter_was == terrain and typeof(_solid_was) == typeof(SOLID) and _solid_was == SOLID: return
+	_ter_was = terrain.duplicate(); _solid_was = SOLID.duplicate() if SOLID != null else null
+	_tc.clear(); _walls.clear(); _los.clear()
+	for key in terrain:
+		var id := _key_id(key)
+		if id < 0: continue
+		_tc[id] = terrain[key]
+		if blocks(terrain[key]): _walls[id] = true
+	if SOLID != null:
+		for key in SOLID:
+			var id := _key_id(key)
+			if id >= 0: _walls[id] = true
+# hexId of a "q,r" key, or -1 to leave it out: text hkey never writes, so no lookup could find it, or a hex hexId has no room
+# for (_packs), which is looked up by its text.
+func _key_id(key) -> int:
+	var at := String(key).split(",")
+	if at.size() != 2 or hkey(at[0], at[1]) != key: return -1
+	return hexId(at[0], at[1]) if _packs(at[0], at[1]) else -1
 func angTo(a, b) -> float:
-	if _fp2(a) or _fp2(b):   # R497: bearings between ship centres
-		var ca = footCentre(a); var cb = footCentre(b)
-		var qa = axPx(ca.q, ca.r); var qb = axPx(cb.q, cb.r)
-		return JSM.atan2(qb.y - qa.y, qb.x - qa.x) * 180.0 / PI
+	if (TWO_HEX_CLS.has(a.get("cls")) and not jt(a.get("isSq"))) or (TWO_HEX_CLS.has(b.get("cls")) and not jt(b.get("isSq"))):   # _fp2, spelled out as in hdist. R497: bearings between ship centres
+		# footCentre, without building it. A centre can sit half way between hexes, so this key counts in half hexes.
+		var aq := float(a["q"]); var ar := float(a["r"]); var bq := float(b["q"]); var br := float(b["r"])
+		if _fp2(a):
+			var d: Array = DIRS[posmod(int(z0(a.get("facing"))), 6)]
+			aq += d[0] * 0.5; ar += d[1] * 0.5
+		if _fp2(b):
+			var d: Array = DIRS[posmod(int(z0(b.get("facing"))), 6)]
+			bq += d[0] * 0.5; br += d[1] * 0.5
+		var ka := int(aq * 2.0) + 1024; var kb := int(ar * 2.0) + 1024; var kc := int(bq * 2.0) + 1024; var kd := int(br * 2.0) + 1024
+		var packed := (ka | kb | kc | kd) & ~2047 == 0   # _packs, in half hexes
+		var k2 := ((ka * 2048 + kb) * 2048 + kc) * 2048 + kd
+		var seen = _ang2.get(k2) if packed else null
+		if seen != null: return seen
+		var qa = axPx(aq, ar); var qb = axPx(bq, br)
+		var v2: float = JSM.atan2(qb.y - qa.y, qb.x - qa.x) * 180.0 / PI
+		if packed: _ang2[k2] = v2
+		return v2
 	var k = ((int(a["q"]) + 64) * 128 + int(a["r"]) + 64) * 16384 + (int(b["q"]) + 64) * 128 + int(b["r"]) + 64
 	var c = _ang.get(k)
 	if c != null: return c
@@ -417,8 +478,17 @@ func _in_arc_angle(a: float, arc) -> bool:
 	if arc == "S": return a >= 29.5 and a <= 150.5
 	if arc == "P": return a <= -29.5 and a >= -150.5
 	return false
-func shieldQuad(t, att) -> int:
-	var b = relAng(t, att); var A = absf(b)
+# _in_arc_angle for every arc at once: a gun bears when its ARC_BIT is set.
+const ARC_BIT := {"T": 1, "F": 2, "S": 4, "P": 8}
+func _arc_bits(a: float) -> int:
+	var bits := 1
+	if absf(a) <= 60.5: bits |= 2
+	if a >= 29.5 and a <= 150.5: bits |= 4
+	elif a <= -29.5 and a >= -150.5: bits |= 8
+	return bits
+func shieldQuad(t, att) -> int: return _quad_at(relAng(t, att))
+func _quad_at(b: float) -> int:   # the side a bearing off the bow strikes
+	var A := absf(b)
 	if A < 50: return 0
 	if A > 130: return 2
 	return 1 if b > 0 else 3
@@ -619,6 +689,11 @@ func _onBoard_raw(q, r) -> bool:
 	if r < 0 or r >= BH: return false
 	var c = float(q) + floor(float(r) / 2.0)
 	return c >= 0 and c < BW and not (CUT != null and CUT.has(hkey(q, r)))
+const BOARD_LIST := "board"   # text, so no hex's number can meet it
+func _board_list() -> Array:   # boardHexes for reading only. It sits in _ob, so whatever starts a new board clears both.
+	if not _memo_on(): return boardHexes()
+	if not _ob.has(BOARD_LIST): _ob[BOARD_LIST] = boardHexes()
+	return _ob[BOARD_LIST]
 func boardHexes() -> Array:
 	var o = []
 	for r in range(BH):
@@ -659,6 +734,15 @@ func occMap() -> Dictionary:
 				var b = bowOf(u)
 				if not m.has(hkey(b.q, b.r)): m[hkey(b.q, b.r)] = u
 	return m
+func _occ_ids() -> Dictionary:   # occMap under _hex_key, with the same ship kept where two share a hex
+	var m := {}
+	for u in B["units"]:
+		if not jt(u.get("dead")) and not jt(u.get("treeOff")):
+			m[_hex_key(u["q"], u["r"])] = u
+			if _fp2(u):
+				var b = bowOf(u); var k = _hex_key(b.q, b.r)
+				if not m.has(k): m[k] = u
+	return m
 # Issue 4161: unitAt's answer for every occupied hex, for scans made while no ship moves. The first living unit in battle
 # order keeps its pivot hex, then the first two-hex bow. occMap keeps the last pivot instead, so it can name another unit.
 func unitMap() -> Dictionary:
@@ -673,11 +757,16 @@ func unitMap() -> Dictionary:
 			if not m.has(k): m[k] = u
 	return m
 func hexId(q, r) -> int: return (int(q) + 512) * 1024 + int(r) + 512
+# Whether hexId has room for a hex: -512 to 511 each way. Past that it gives two hexes one number, (0, 1032) and (1, 8) for
+# one. No battle comes near the edge, but a lookup there must still read its own hex, so it goes by text or is not kept.
+func _packs(q, r) -> bool: return ((int(q) + 512) | (int(r) + 512)) & ~1023 == 0
+func _hex_key(q, r) -> Variant:   # hexId, or the text of a hex it has no room for
+	var x := int(q) + 512; var y := int(r) + 512
+	return x * 1024 + y if (x | y) & ~1023 == 0 else hkey(q, r)
 func terr(q, r):
 	if _evc:
-		var k = (int(q) + 512) * 1024 + int(r) + 512
-		if _tc.has(k): return _tc[k]
-		var v = B["terrain"].get(hkey(q, r)); _tc[k] = v; return v
+		var x := int(q) + 512; var y := int(r) + 512
+		if (x | y) & ~1023 == 0: return _tc.get(x * 1024 + y)   # _packs, spelled out
 	return B["terrain"].get(hkey(q, r))
 # R525: use the live or proposed ship pose. A hazard is present once even if both cells contain it.
 func _foot_has_terrain(u, kind: String) -> bool:
@@ -1440,31 +1529,51 @@ func _reachAllowed(s, u, baseMP, mb, scar, loose, toward_flag) -> bool:
 # Keep the original reach search and state order. A route node only adds the other
 # equal-cost parents, so route preferences cannot add moves or change their price.
 class ReachRoutes:
-	# Each edge is [parent queue index, step, travel direction (-1 for a pivot), allied ship hex entered].
-	var first: Array[Array] = [[]]
+	# An edge is one whole number: the parent's queue index * EDGE, plus EdgeBit flags for how the ship flew it. The step
+	# itself is only built for a route that is used (_reach_step).
+	const EDGE := 512
+	var first := PackedInt64Array([0])
 	var ties := {}
+	var nodes: Array[Dictionary] = []   # the search's queue: where each edge ends
+	var steps := {}
 	var flag_limits := {} # queue index -> WITHIN if the bonus is required, OUTSIDE if outside the radius
 	var choices := {}
 	var courses := {}
 	var memo := {}
 	var start: Vector2i
 
-	func add(slot: int, parent: int, step: Dictionary, heading: int, ally: bool) -> void:
-		var edge := [parent, step, heading, int(ally)]
+	func add(slot: int, edge: int) -> void:
 		if slot < 0: first.append(edge)
 		elif ties.has(slot): ties[slot].append(edge)
 		else: ties[slot] = [first[slot], edge]
 
-func _reach_route_slot(seen: Dictionary, queue: Array[Dictionary], key, cost) -> int:
-	var i: int = seen.get(key, -1)
-	if i < 0 or cost < queue[i].cost: return -1 # new best
-	return i if cost == queue[i].cost else -2 # tie or worse
+# The low bits of an edge: travel heading plus one (0 for a pivot), then these.
+enum EdgeBit { HEADING = 7, ALLY = 8, SLIP = 16, REV = 32, ROCK = 64, FOE = 128, DIVED = 256 }
 
 func _reach_route_has_choice(routes: ReachRoutes, i: int) -> bool:
 	if i == 0: return false
 	if not routes.choices.has(i):
-		routes.choices[i] = routes.ties.has(i) or _reach_route_has_choice(routes, routes.first[i][0])
+		routes.choices[i] = routes.ties.has(i) or _reach_route_has_choice(routes, routes.first[i] / ReachRoutes.EDGE)
 	return routes.choices[i]
+
+# The step an edge stands for, as moveUnit and the screens read it. One dictionary per edge, shared by every route on it.
+func _reach_step(routes: ReachRoutes, i: int, edge: int) -> Dictionary:
+	var key := edge * 1048576 + i
+	var step = routes.steps.get(key)
+	if step != null: return step
+	var node := routes.nodes[i]
+	step = {"q": node.q, "r": node.r, "f": node.f}
+	var heading := (edge & EdgeBit.HEADING) - 1
+	if heading < 0: step["rot"] = true
+	if edge & EdgeBit.SLIP:
+		step["slip"] = 1
+		step["side"] = 1 if heading == (int(node.f) + 1) % 6 else -1
+	if edge & EdgeBit.REV: step["rev"] = 1
+	if edge & EdgeBit.ROCK: step["over"] = 1
+	if edge & EdgeBit.FOE: step["over"] = -1
+	if edge & EdgeBit.DIVED: step["dived"] = 1
+	routes.steps[key] = step
+	return step
 
 func _reach_cross(a: Vector2i, b: Vector2i) -> int:
 	return a.x * b.y - a.y * b.x
@@ -1491,17 +1600,20 @@ func _rank_reach_route(routes: ReachRoutes, i: int, bearing: Vector2i, course: A
 		if flag == ReachFlag.WITHIN: return []
 		flag = ReachFlag.ANY
 	if i == 0:
-		return [] if flag == ReachFlag.OUTSIDE else [Vector3i.ZERO, {}, []]
+		return [] if flag == ReachFlag.OUTSIDE else [Vector3i.ZERO, 0, []]
 	# Pack node, outgoing direction (-1 through 5), and flag mode beside the
 	# bearing. Collinear destinations share scores because line error scales uniformly.
 	var key := Vector3i(bearing.x, bearing.y, i * 21 + (next_heading + 1) * 3 + flag)
 	if routes.memo.has(key): return routes.memo[key]
 	var best: Array = []
 	var score := Vector3i.ZERO
-	for edge in routes.ties.get(i, [routes.first[i]]):
-		var heading: int = edge[2]
+	var area := _reach_cross(bearing, Vector2i(int(routes.nodes[i].q), int(routes.nodes[i].r)) - routes.start)
+	var edges = routes.ties.get(i)
+	if edges == null: edges = [routes.first[i]]
+	for edge: int in edges:
+		var heading := (edge & EdgeBit.HEADING) - 1
 		var moves := heading >= 0
-		var prefix := _rank_reach_route(routes, edge[0], bearing, course, heading if moves else next_heading, flag)
+		var prefix := _rank_reach_route(routes, edge / ReachRoutes.EDGE, bearing, course, heading if moves else next_heading, flag)
 		if prefix.is_empty(): continue
 		var candidate: Vector3i = prefix[0]
 		if moves:
@@ -1509,12 +1621,10 @@ func _rank_reach_route(routes: ReachRoutes, i: int, bearing: Vector2i, course: A
 			if next_heading >= 0 and course[heading] != course[next_heading]:
 				var angle := absi(heading - next_heading)
 				bend = mini(angle, 6 - angle)
-			var step: Dictionary = edge[1]
-			var area := _reach_cross(bearing, Vector2i(int(step.q), int(step.r)) - routes.start)
-			candidate += Vector3i(edge[3], bend * bend, area * area)
+			candidate += Vector3i(int(edge & EdgeBit.ALLY != 0), bend * bend, area * area)
 		if best.is_empty() or candidate < score:
 			score = candidate
-			best = [score, edge[1], prefix]
+			best = [score, edge, prefix]
 	routes.memo[key] = best
 	return best
 
@@ -1539,14 +1649,16 @@ func resolveReachRoute(reach: Dictionary, s: Dictionary) -> Dictionary:
 		var flag_mode := ReachFlag.ANY
 		if s.has("toward_flag"): flag_mode = ReachFlag.WITHIN if s.toward_flag else ReachFlag.OUTSIDE
 		var route := _rank_reach_route(routes, i, bearing, routes.courses[bearing], -1, flag_mode)
+		var at := i
 		while not route.is_empty() and not route[2].is_empty():
-			path.append(route[1])
+			path.append(_reach_step(routes, at, route[1]))
+			at = route[1] / ReachRoutes.EDGE
 			route = route[2]
 	if path.is_empty():
 		while i > 0:
 			var edge := routes.first[i]
-			path.append(edge[1])
-			i = edge[0]
+			path.append(_reach_step(routes, i, edge))
+			i = edge / ReachRoutes.EDGE
 	path.reverse()
 	s.path = path
 	s.erase("route_index")
@@ -1562,24 +1674,59 @@ func resolveReachRoute(reach: Dictionary, s: Dictionary) -> Dictionary:
 		s.slips = slips; s.revs = revs; s.overs = overs; s.dived = dived
 	return s
 
-func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> Dictionary:
+# What one ship meets on one hex. A reach search asks about the same hex from every side and facing, so it works each
+# hex out once and keeps the answer, under hexId, for that search only. Nothing outlives the call, so nothing can go stale.
+enum ReachHex {
+	ON = 1,      # on the board; without this no other bit is set
+	OVER = 2,    # rock or hulk: may be crossed at a price
+	SHUT = 4,    # any other blocking terrain
+	FOE = 8,     # held by the other side
+	ALLY = 16,   # held by another friendly ship (wings do not count)
+	BOW = 32,    # a two-hex ship's bow may pass through (_bowOpen)
+	FREE = 64,   # the ship may stop here (canEnd, footFits)
+}
+func _reach_hex(u, q, r, occ: Dictionary) -> int:
+	if not onBoard(q, r): return 0
+	var bits: int = ReachHex.ON
+	var kind = terr(q, r)
+	var shut := blocks(kind)
+	if shut: bits |= ReachHex.OVER if kind == "rock" or kind == "hulk" else ReachHex.SHUT
+	var o = occ.get(_hex_key(q, r))
+	if o == null: return bits if shut else bits | ReachHex.BOW | ReachHex.FREE
+	var mine := is_same(o, u)
+	if o["side"] != u["side"]: bits |= ReachHex.FOE
+	elif not mine and not jt(o.get("isSq")): bits |= ReachHex.ALLY
+	if not shut:
+		if mine or o["side"] == u["side"]: bits |= ReachHex.BOW
+		if mine or (u.get("id") != null and o.get("id") == u.get("id")): bits |= ReachHex.FREE
+	return bits
+
+func computeReach(u, states_only: bool = false, defer_routes: bool = false, extra_mp = 0) -> Dictionary:
 	var map = {}; var states = []
-	var baseMP = postFireMp(u); var mb = treeMoveBonus(u)   # Razormaw T2a: +1 movement only for a move that ends closer to the named prey
+	var baseMP = postFireMp(u) + extra_mp; var mb = treeMoveBonus(u)   # Razormaw T2a: +1 movement only for a move that ends closer to the named prey
 	var scar = treeSkill("allScars") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge")   # Grax T3a
 	var loose = treeSkill("loosePack") != null and u["side"] == "player" and not jt(u.get("isSq"))   # Hullbreakers shared B1b
 	var flag = treeFlagUnit() if treeSkill("standardForward") != null and u["side"] == "player" and not jt(u.get("isSq")) else null   # Hegemony shared C1b
 	var fwd := flag != null
 	var flag_distance = hdist(u, flag) if fwd else 0
 	var dive = treeSkill("mirrorAside") != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeDiveUsed"))   # Vell T2a
-	var occ = occMap(); var R = moveRules(u); var MP = baseMP + mb + (2.0 if scar else 0.0) + (1.0 if loose else 0.0) + (1.0 if fwd else 0.0); var noOver = jt(u.get("postFire"))
+	var occ = _occ_ids(); var R = moveRules(u); var MP = baseMP + mb + (2.0 if scar else 0.0) + (1.0 if loose else 0.0) + (1.0 if fwd else 0.0); var noOver = jt(u.get("postFire"))
 	var start = {"q": u["q"], "r": u["r"], "f": u["facing"], "t": 0, "cost": 0, "move_hexes": 0, "passed": ([] if scar else null)}
 	if fwd: start.toward_flag = true
-	var start_key = _sk(start) if scar else Vector4i(int(start.q), int(start.r), int(start.f), 0)
-	var seen = {start_key: 0}
+	# A state's key: hexId, facing, then turns made plus 64 once the free dive is spent. Only the scar's list of passed
+	# ships still needs text (_sk).
+	var start_key = _sk(start) if scar else (hexId(start.q, start.r) * 8 + int(start.f)) * 65536
+	var seen := {start_key: 0}
 	var queue: Array[Dictionary] = [start]
 	var keys: Array = [start_key]
+	var costs: Array = [start.cost]   # queue[i].cost, for the tie check on every step
+	var places: Array[int] = [hexId(start.q, start.r)]   # queue[i]'s hexId
+	var hexes := {}   # hexId -> ReachHex bits
+	var memo := _memo_on()
+	var step_ids: Array[int] = []   # hexId change for one step along each heading
+	for d in DIRS: step_ids.append(int(d[0]) * 1024 + int(d[1]))
 	var routes := ReachRoutes.new() if not states_only or defer_routes else null
-	if routes != null: routes.start = Vector2i(int(start.q), int(start.r))
+	if routes != null: routes.start = Vector2i(int(start.q), int(start.r)); routes.nodes = queue
 	var qi := 0
 	var pivotFree: bool = jt(R.get("pivot")) and not jt(u.get("pivotUsed"))
 	var sq := jt(u.get("isSq"))
@@ -1591,12 +1738,13 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 	var move_options: Array[Array] = []
 	if not sq:
 		for f in range(6):
-			move_options.append([[f, 1, null], [(f + 1) % 6, R["slip"], "slip"], [(f + 5) % 6, R["slip"], "slip"], [(f + 3) % 6, R["rev"], "rev"]])
+			move_options.append([[f, 1, 0], [(f + 1) % 6, R["slip"], EdgeBit.SLIP], [(f + 5) % 6, R["slip"], EdgeBit.SLIP], [(f + 3) % 6, R["rev"], EdgeBit.REV]])
 	while qi < queue.size():
 		var parent := qi
 		var s := queue[qi]; var key = keys[qi]; qi += 1
 		if seen[key] != parent: continue
-		if s.cost > MP: continue
+		var scost = costs[parent]
+		if scost > MP: continue
 		if limited:
 			var within: bool = fwd and s.toward_flag
 			var allowed := _reachAllowed(s, u, baseMP, mb, scar, loose, false)
@@ -1605,75 +1753,99 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 				if not allowed: routes.flag_limits[parent] = ReachFlag.WITHIN
 				elif hdist(posView(u, s.q, s.r, s.f), flag) > flag_distance: routes.flag_limits[parent] = ReachFlag.OUTSIDE
 		states.append(parent)
-		if s.cost >= MP and not (pivotFree and not noOver and int(s.t) == 0 and can_turn and s.t < turns): continue   # issue 1560: the free pivot is still offered with no movement left (not after firing, R396)
+		if scost >= MP and not (pivotFree and not noOver and int(s.t) == 0 and can_turn and s.t < turns): continue   # issue 1560: the free pivot is still offered with no movement left (not after firing, R396)
+		var hex := places[parent]; var st_t := int(s.t)
 		if sq:
 			for f in range(6):
+				var at: int = hex + step_ids[f]
+				var k := (at * 8 + f) * 65536 + st_t
+				var cost = scost + 1
+				var slot: int = seen.get(k, -1)
+				if slot >= 0:
+					if cost < costs[slot]: slot = -1
+					elif routes == null or cost != costs[slot]: continue
 				var d = DIRS[f]; var nq = s.q + d[0]; var nr = s.r + d[1]
-				var k := Vector4i(int(nq), int(nr), f, int(s.t))
-				var cost = s.cost + 1
-				var slot := _reach_route_slot(seen, queue, k, cost)
-				if slot == -2 or (slot >= 0 and routes == null) or not passable(u, nq, nr, occ): continue
-				if routes != null:
-					var ally = occ.get(hkey(nq, nr))
-					routes.add(slot, parent, {"q": nq, "r": nr, "f": f}, f, ally != null and ally["side"] == side and not jt(ally.get("isSq")))
+				var bits = hexes.get(at)
+				if bits == null:
+					bits = _reach_hex(u, nq, nr, occ)
+					if memo: hexes[at] = bits
+				if not (bits & ReachHex.ON) or bits & (ReachHex.OVER | ReachHex.SHUT): continue   # passable, for a wing
+				if routes != null: routes.add(slot, parent * ReachRoutes.EDGE + f + 1 + (EdgeBit.ALLY if bits & ReachHex.ALLY else 0))
 				if slot >= 0: continue
-				seen[k] = queue.size(); keys.append(k)
+				seen[k] = queue.size(); keys.append(k); costs.append(cost); places.append(at)
 				queue.append({"q": nq, "r": nr, "f": f, "t": s.t, "cost": cost, "move_hexes": s.move_hexes + 1})
 		else:
-			var sf = int(s.f)
+			var sf = int(s.f); var spent_dive: bool = dive and z0(s.get("dived")) > 0
 			for o3 in move_options[sf]:
-				var df: int = o3[0]; var c0 = o3[1]; var kind = o3[2]
-				var d = DIRS[df]; var nq = s.q + d[0]; var nr = s.r + d[1]
-				if not onBoard(nq, nr): continue
-				var c = min(c0, MP) if (kind != null and s.cost == 0 and MP > 0) else c0
-				var over = 0; var tt = terr(nq, nr)
-				if blocks(tt):
-					if tt != "rock" and tt != "hulk": continue
-					over = 1
-				if two and not _bowOpen(u, nq, nr, sf, occ): continue
-				var o = occ.get(hkey(nq, nr))
-				if o != null and o["side"] != side: over = over if over != 0 else -1
+				var kind: int = o3[2]
+				var c = o3[1]
+				if kind != 0 and scost == 0 and MP > 0: c = min(c, MP)
+				var cost = scost + c
+				if cost > MP: continue
+				var df: int = o3[0]
+				var at: int = hex + step_ids[df]
+				var bits = hexes.get(at)
+				if bits == null:
+					bits = _reach_hex(u, s.q + DIRS[df][0], s.r + DIRS[df][1], occ)
+					if memo: hexes[at] = bits
+				if not (bits & ReachHex.ON) or bits & ReachHex.SHUT: continue
+				var over := 1 if bits & ReachHex.OVER else (-1 if bits & ReachHex.FOE else 0)
+				if over != 0 and noOver: continue
+				if two:
+					var bow: int = at + step_ids[sf]
+					var ahead = hexes.get(bow)
+					if ahead == null:
+						ahead = _reach_hex(u, s.q + DIRS[df][0] + DIRS[sf][0], s.r + DIRS[df][1] + DIRS[sf][1], occ)
+						if memo: hexes[bow] = ahead
+					if not (ahead & ReachHex.BOW): continue
 				var dived = false
 				if over != 0:
-					if noOver: continue
-					if over < 0 and dive and z0(s.get("dived")) == 0: dived = true
-					else: c += R["over"]
-				var cost = s.cost + c
-				if cost > MP: continue
-				var passed = _passAdd(u, s, nq, nr) if scar else null
-				var dv := 1 if dive and (z0(s.get("dived")) > 0 or dived) else 0   # issue 1560: a state that has used its free dive is not the same as one that still has it
-				var k = _sk({"q": nq, "r": nr, "f": s.f, "t": s.t, "passed": passed, "dv": dv}) if scar else Vector4i(int(nq), int(nr), sf, int(s.t) + 64 * dv)
-				var slot := _reach_route_slot(seen, queue, k, cost)
-				if slot == -2: continue
+					if over < 0 and dive and not spent_dive: dived = true
+					else:
+						cost = scost + (c + R["over"])
+						if cost > MP: continue
+				var dv := 1 if spent_dive or dived else 0   # issue 1560: a state that has used its free dive is not the same as one that still has it
+				var passed = null; var k
+				if scar:
+					passed = _passAdd(u, s, s.q + DIRS[df][0], s.r + DIRS[df][1])
+					k = _sk({"q": s.q + DIRS[df][0], "r": s.r + DIRS[df][1], "f": s.f, "t": s.t, "passed": passed, "dv": dv})
+				else: k = (at * 8 + sf) * 65536 + st_t + 64 * dv
+				var slot: int = seen.get(k, -1)
+				if slot >= 0:
+					if cost < costs[slot]: slot = -1
+					elif routes == null or cost != costs[slot]: continue
+				var nq = s.q + DIRS[df][0]; var nr = s.r + DIRS[df][1]
 				if routes != null:
-					var st := {"q": nq, "r": nr, "f": s.f}
-					if kind != null: st[kind] = 1
-					if kind == "slip": st["side"] = 1 if df == (sf + 1) % 6 else -1
-					if over != 0: st["over"] = over
-					if dived: st["dived"] = 1
-					routes.add(slot, parent, st, df, o != null and o["side"] == side and not is_same(o, u) and not jt(o.get("isSq")))
+					var flown := parent * ReachRoutes.EDGE + df + 1 + kind
+					if bits & ReachHex.ALLY: flown += EdgeBit.ALLY
+					if over != 0: flown += EdgeBit.ROCK if over > 0 else EdgeBit.FOE
+					if dived: flown += EdgeBit.DIVED
+					routes.add(slot, flown)
 				if slot >= 0: continue
-				seen[k] = queue.size(); keys.append(k)
+				seen[k] = queue.size(); keys.append(k); costs.append(cost); places.append(at)
+				var slips = s.get("slips"); var revs = s.get("revs"); var overs = s.get("overs")   # unset at the start
 				var next := {"q": nq, "r": nr, "f": s.f, "t": s.t, "cost": cost, "move_hexes": s.move_hexes + 1,
-					"slips": z0(s.get("slips")) + int(kind == "slip"), "revs": z0(s.get("revs")) + int(kind == "rev"),
-					"overs": z0(s.get("overs")) + int(over != 0), "dived": dv, "passed": passed}
+					"slips": (slips if slips else 0) + int(kind == EdgeBit.SLIP), "revs": (revs if revs else 0) + int(kind == EdgeBit.REV),
+					"overs": (overs if overs else 0) + int(over != 0), "dived": dv, "passed": passed}
 				if fwd: next.toward_flag = s.toward_flag and hdist(posView(u, nq, nr, s.f), flag) <= flag_distance
 				queue.append(next)
 		if can_turn and s.t < turns:
 			var tc = 0 if (pivotFree and s.t == 0) else 1
-			if s.cost + tc <= MP or tc == 0:
+			if scost + tc <= MP or tc == 0:
 				for dd in [1, -1]:
 					var f = (int(s.f) + dd + 6) % 6
-					if two and not footFits(u, s.q, s.r, f, occ): continue   # R497: a pivot in a planned route needs the same room as a direct turn (turnRoom)
+					if two and not _reach_fits(u, s, f, occ, hexes, hex, hex + step_ids[f], memo): continue   # R497: a pivot in a planned route needs the same room as a direct turn (turnRoom)
 					var t = s.t + 1
-					var cost = s.cost + tc
+					var cost = scost + tc
 					var dv := 1 if dive and z0(s.get("dived")) > 0 else 0
-					var k = _sk({"q": s.q, "r": s.r, "f": f, "t": t, "passed": s.passed, "dv": dv}) if scar else Vector4i(int(s.q), int(s.r), f, int(t) + 64 * dv)
-					var slot := _reach_route_slot(seen, queue, k, cost)
-					if slot == -2: continue
-					if routes != null: routes.add(slot, parent, {"q": s.q, "r": s.r, "f": f, "rot": true}, -1, false)
+					var k = _sk({"q": s.q, "r": s.r, "f": f, "t": t, "passed": s.passed, "dv": dv}) if scar else (hex * 8 + f) * 65536 + int(t) + 64 * dv
+					var slot: int = seen.get(k, -1)
+					if slot >= 0:
+						if cost < costs[slot]: slot = -1
+						elif routes == null or cost != costs[slot]: continue
+					if routes != null: routes.add(slot, parent * ReachRoutes.EDGE)
 					if slot >= 0: continue
-					seen[k] = queue.size(); keys.append(k)
+					seen[k] = queue.size(); keys.append(k); costs.append(cost); places.append(hex)
 					var next := {"q": s.q, "r": s.r, "f": f, "t": t, "cost": cost, "move_hexes": s.move_hexes,
 						"slips": s.get("slips"), "revs": s.get("revs"), "overs": s.get("overs"), "dived": dv, "passed": s.get("passed")}
 					if fwd: next.toward_flag = s.toward_flag
@@ -1684,18 +1856,35 @@ func computeReach(u, states_only: bool = false, defer_routes: bool = false) -> D
 	if routes != null: reach.routes = routes
 	for i in states:
 		var s := queue[i]
-		if seen[keys[i]] != i or not (footFits(u, s.q, s.r, s.f, occ) if two else canEnd(u, s.q, s.r, occ)) or (prey != null and s.cost > baseMP and hdist(posView(u, s.q, s.r, s.f), prey) >= hdist(u, prey)): continue
+		if seen[keys[i]] != i: continue
+		var hex := places[i]
+		if not _reach_fits(u, s, s.f, occ, hexes, hex, hex + step_ids[posmod(int(s.f), 6)] if two else -1, memo) or (prey != null and s.cost > baseMP and hdist(posView(u, s.q, s.r, s.f), prey) >= hdist(u, prey)): continue
 		# The FIFO's first path at this cost and turn count has the fewest
 		# travel steps. Keep that count even if an equal-cost route flies farther.
 		if routes != null: s.route_index = i
 		if not states_only: resolveReachRoute(reach, s)
 		ok.append(s)
 	if states_only: return reach
+	var best := {}   # map, under hexId
 	for s in ok:
 		if s.q == u["q"] and s.r == u["r"]: continue
-		var k = hkey(s.q, s.r); var c = map.get(k)
-		if c == null or s.cost < c.cost or (s.cost == c.cost and s.t < c.t): map[k] = s
+		var hex := hexId(s.q, s.r); var c = best.get(hex)
+		if c == null or s.cost < c.cost or (s.cost == c.cost and s.t < c.t): best[hex] = s; map[hkey(s.q, s.r)] = s
 	return {"map": map, "states": ok}
+# footFits (canEnd for a one-hex ship, bow -1) for a pose in a reach search, read from the search's own hexes
+func _reach_fits(u, s: Dictionary, f, occ: Dictionary, hexes: Dictionary, hex: int, bow: int, memo: bool) -> bool:
+	var bits = hexes.get(hex)
+	if bits == null:
+		bits = _reach_hex(u, s.q, s.r, occ)
+		if memo: hexes[hex] = bits
+	if not (bits & ReachHex.FREE): return false
+	if bow < 0: return true
+	bits = hexes.get(bow)
+	if bits == null:
+		var d = DIRS[posmod(int(f), 6)]
+		bits = _reach_hex(u, s.q + d[0], s.r + d[1], occ)
+		if memo: hexes[bow] = bits
+	return bits & ReachHex.FREE != 0
 func _commit(u, state, ctx: Dictionary) -> void:
 	if ctx.committed: return
 	ctx.committed = true
@@ -1925,6 +2114,10 @@ func setupFactionRules() -> void:
 		if treeSkill("wideNet") != null: treeFx(fgH, "wideNet", "the net reaches one hex further")
 		if treeSkill("livingRelay") != null: treeFx(fgH, "livingRelay", "the relay doubles the radius")
 func syncAnchor(side):
+	if not _evc: return _sync_anchor_raw(side)
+	if not _hubs.has(side): _hubs[side] = _sync_anchor_raw(side)
+	return _hubs[side]
+func _sync_anchor_raw(side):
 	if B == null or B.get("syncMark") == null or (B.get("syncLost") != null and jt(B["syncLost"].get(side))): return null
 	for u in B["units"]:
 		if jt(u.get("anchor")) and u["side"] == side and not jt(u.get("dead")): return u
@@ -1949,11 +2142,11 @@ func m3Relay(a) -> Variant:
 		if d <= syncR("player") and d > bd: bd = d; best = x
 	return best
 func syncOn(u, t) -> bool:
-	if not inSync(u) or t == null: return false
-	var m = B["syncMark"][u["side"]].get(t["id"])
+	if u == null or t == null or u.get("fac") != "meridian" or B == null or B.get("syncMark") == null: return false
+	var m = g(B["syncMark"].get(u["side"]), t.get("id"))
 	if m == null or m["r"] != B["round"]: return false
 	for id in m["ids"]:
-		if id != u["id"]: return true
+		if id != u["id"]: return inSync(u)
 	return false
 func syncMarkShot(u, t) -> void:
 	if not inSync(u) or t == null: return
@@ -2591,31 +2784,54 @@ func roundStartBoth() -> void: # alternating round start: player ticks, enemy ti
 # ======================= combat math =======================
 func sightBlocked(q, r) -> bool: return blocks(terr(q, r)) or (SOLID != null and SOLID.has(hkey(q, r)))
 func los(a, b) -> bool:
-	if _fp2(a) or _fp2(b):   # R497: clear if any hex of one sees any hex of the other
-		for x in footOf(a):
-			for y in footOf(b):
-				if _los_raw(x, y): return true
-		return false
-	if _evc:
-		var k = ((int(a["q"]) + 64) * 128 + int(a["r"]) + 64) * 16384 + (int(b["q"]) + 64) * 128 + int(b["r"]) + 64
-		var c = _los.get(k)
-		if c == null:
-			c = _los_raw(a, b); _los[k] = c
-		return c
-	return _los_raw(a, b)
-func _los_raw(a, b) -> bool:
-	var distance := hdist(a, b)
-	var aq := float(a["q"]); var ar := float(a["r"])
-	var dq := float(b["q"]) - aq; var dr := float(b["r"]) - ar
+	var aq := float(a["q"]); var ar := float(a["r"]); var bq := float(b["q"]); var br := float(b["r"])
+	if _sight(aq, ar, bq, br): return true
+	# R497: clear if any hex of one sees any hex of the other, tried in footOf's order
+	var two_b := _fp2(b); var cq := bq; var cr := br
+	if two_b:
+		var d: Array = DIRS[posmod(int(z0(b.get("facing"))), 6)]
+		cq += d[0]; cr += d[1]
+		if _sight(aq, ar, cq, cr): return true
+	if _fp2(a):
+		var d: Array = DIRS[posmod(int(z0(a.get("facing"))), 6)]
+		aq += d[0]; ar += d[1]
+		if _sight(aq, ar, bq, br): return true
+		if two_b and _sight(aq, ar, cq, cr): return true
+	return false
+func _los_raw(a, b) -> bool: return _sight_walk(float(a["q"]), float(a["r"]), float(b["q"]), float(b["r"]))
+# One hex to one hex, kept for each way asked. Nothing here promises that a line rounds the same on the way back.
+func _sight(aq: float, ar: float, bq: float, br: float) -> bool:
+	if not _evc: return _sight_walk(aq, ar, bq, br)
+	var x := int(aq) + 512; var y := int(ar) + 512; var z := int(bq) + 512; var w := int(br) + 512
+	if (x | y | z | w) & ~1023 != 0: return _sight_walk(aq, ar, bq, br)   # _packs, for both ends
+	var k := ((x * 1024 + y) << 20) | (z * 1024 + w)
+	var c = _los.get(k)
+	if c == null:
+		c = _sight_walk(aq, ar, bq, br); _los[k] = c
+	return c
+# Every hex strictly between the two, rounded exactly as cubeRound does (JSM.jsround written out).
+func _sight_walk(aq: float, ar: float, bq: float, br: float) -> bool:
+	var distance := _hd(aq, ar, bq, br)
+	var dq := bq - aq; var dr := br - ar
+	var packed := _evc and _packs(aq, ar) and _packs(bq, br)   # then every hex between them packs too
 	for i in range(1, int(distance)):
 		var t := float(i) / distance
-		var hex := cubeRound(aq + dq * t + 1e-6, ar + dr * t + 1e-6)
-		if sightBlocked(hex.q, hex.r): return false
+		var x := aq + dq * t + 1e-6; var z := ar + dr * t + 1e-6; var y := -x - z
+		var rx := ceilf(x); var rz := ceilf(z); var ry := ceilf(y)
+		if rx - 0.5 > x: rx -= 1.0
+		if rz - 0.5 > z: rz -= 1.0
+		if ry - 0.5 > y: ry -= 1.0
+		var dx := absf(rx - x); var dy := absf(ry - y); var dz := absf(rz - z)
+		if dx > dy and dx > dz: rx = -ry - rz
+		elif dy <= dz: rz = -rx - ry
+		if packed:
+			if _walls.has((int(rx) + 512) * 1024 + int(rz) + 512): return false
+		elif sightBlocked(rx, rz): return false
 	return true
 func barrageAim(u, t) -> float:
-	if u["side"] != "player" or jt(u.get("isSq")) or jt(t.get("isSq")) or hdist(u, t) != 1: return 0.0
+	if u["side"] != "player" or jt(u.get("isSq")) or jt(t.get("isSq")): return 0.0
 	var skill = treeSkill("closeBarrage")
-	return treeAddVal(u, "aim", skill["n"]) if skill != null and cmdActive("player", "surge") else 0.0
+	return treeAddVal(u, "aim", skill["n"]) if skill != null and hdist(u, t) == 1 and cmdActive("player", "surge") else 0.0
 
 func unitDisarmed(u) -> bool:
 	if u == null: return false
@@ -2725,7 +2941,8 @@ func _hitChance_raw(u, w, t) -> float:
 	c += targetSizeHit(t) + pointBlankHit(u, w, t, d) + shooterAimHit(u)
 	if u.get("riderAimDown") != null and B != null and B["round"] <= int(u["riderAimDown"]): c -= riderN("sekhmar")   # issue 1651 Sekhmar rider
 	if jt(t.get("isSq")) and w["k"] != "flak" and w["k"] != "sq": c -= 15
-	var noShadow = treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
+	var tree := _any_skill()
+	var noShadow = tree and treeSkill("coronaShadow") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]   # Umbra T3a
 	if not noShadow:
 		c -= _cover_penalty_vs(t, d)
 		if _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")): c -= 10
@@ -2740,57 +2957,59 @@ func _hitChance_raw(u, w, t) -> float:
 			if not jt(x.get("dead")) and x["id"] != t.get("id") and x["side"] == t["side"] and not jt(x.get("isSq")) and hdist(x, t) == 1:   # issue 1560: by id, so a planned position never counts the ship itself
 				c -= t["fx"]["lineEv"]; break
 	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): c += float(B["mark"][u["side"]].get("aim", 10.0))
-	var tl = treeSkill("flagshipLens")
-	if tl != null and w["k"] == "lance" and u["side"] == "player" and B != null and B.get("treeLens") != null and B["treeLens"]["r"] == B["round"] and B["treeLens"]["id"] == t.get("id"): c += treeAddVal(u, "aim", tl["n"])
-	var f1 = treeSkill("firstLight")
-	if f1 != null and B != null and B.get("tr") != null and B["tr"].get("firstLight") == u.get("id") and t["side"] == "player": c -= float(f1["n"])
-	var ef = treeSkill("everyFrame")
-	if ef != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and z0(u.get("hexMoved")) == 0: c += treeAddVal(u, "aim", ef["a"])   # Umbra T3b
-	var sa = treeSkill("silentArchive")
-	if sa != null and u["side"] == "enemy" and t["side"] == "player" and not jt(t.get("isSq")) and cmdActive("player", "hunt") and not inArc(u, t, "F"): c -= float(sa["n"])   # Ostrel T3b
-	var td = treeSkill("throatDeep")
-	if td != null and u["side"] == "player" and not jt(u.get("isSq")):
-		var fgT = u if jt(u.get("pflag")) else null
-		if fgT == null and B != null:
-			for x in B["units"]:
-				if jt(x.get("pflag")) and not jt(x.get("dead")): fgT = x; break
-		if fgT != null and hdist(u, fgT) <= 2: c += treeAddVal(u, "aim", td["n"])   # Chorus shared C1b
-	var bb = treeSkill("breathBite")
-	if bb != null and u["side"] == "enemy" and cmdActive("player", "surge"):
-		var adj = 0
-		for x in alive("player"):
-			if not jt(x.get("isSq")) and hdist(x, u) == 1: adj += 1
-		if adj >= 2: c -= float(bb["n"])   # Razormaw T3b
+	if tree:
+		var tl = treeSkill("flagshipLens")
+		if tl != null and w["k"] == "lance" and u["side"] == "player" and B != null and B.get("treeLens") != null and B["treeLens"]["r"] == B["round"] and B["treeLens"]["id"] == t.get("id"): c += treeAddVal(u, "aim", tl["n"])
+		var f1 = treeSkill("firstLight")
+		if f1 != null and B != null and B.get("tr") != null and B["tr"].get("firstLight") == u.get("id") and t["side"] == "player": c -= float(f1["n"])
+		var ef = treeSkill("everyFrame")
+		if ef != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and z0(u.get("hexMoved")) == 0: c += treeAddVal(u, "aim", ef["a"])   # Umbra T3b
+		var sa = treeSkill("silentArchive")
+		if sa != null and u["side"] == "enemy" and t["side"] == "player" and not jt(t.get("isSq")) and cmdActive("player", "hunt") and not inArc(u, t, "F"): c -= float(sa["n"])   # Ostrel T3b
+		var td = treeSkill("throatDeep")
+		if td != null and u["side"] == "player" and not jt(u.get("isSq")):
+			var fgT = u if jt(u.get("pflag")) else null
+			if fgT == null and B != null:
+				for x in B["units"]:
+					if jt(x.get("pflag")) and not jt(x.get("dead")): fgT = x; break
+			if fgT != null and hdist(u, fgT) <= 2: c += treeAddVal(u, "aim", td["n"])   # Chorus shared C1b
+		var bb = treeSkill("breathBite")
+		if bb != null and u["side"] == "enemy" and cmdActive("player", "surge"):
+			var adj = 0
+			for x in alive("player"):
+				if not jt(x.get("isSq")) and hdist(x, u) == 1: adj += 1
+			if adj >= 2: c -= float(bb["n"])   # Razormaw T3b
 	if u["side"] == "enemy" and jt(u.get("treeAcidAim")): c -= 20   # Voice T3b
-	var rlH = treeSkill("roles")
-	if rlH != null and treeRole(u) == "strike": c += treeAddVal(u, "aim", rlH["n"])   # Chorus shared B1a: the strike role
-	c += treeScentAim(u, t)   # Razormaw T2b
-	var pcP = treeSkill("packCloses")
-	if pcP != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge"):
-		for x in alive("player"):
-			if x["id"] != u.get("id") and not jt(x.get("isSq")) and hdist(x, u) == 1: c += treeAddVal(u, "aim", pcP["n"]); break   # Grax T2a
-	var pgP = treeSkill("patchGuns")
-	if pgP != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(u.get("treeAimGuns")): c += treeAddVal(u, "aim", u["treeAimGuns"])   # Vesh T1b
-	var psP = treeSkill("preyScent")
-	if psP != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("scent") == t.get("id"): c += treeAddVal(u, "aim", psP["n"])   # Hullbreakers shared B1a
-	var ssH = treeSkill("sharedSolution")
-	if ssH != null and u["side"] == "player" and not jt(u.get("isSq")) and inSync(u):
-		var bestA = float(u["aim"])
-		for xS in alive("player"):
-			if not is_same(xS, u) and not jt(xS.get("isSq")) and inSync(xS): bestA = max(bestA, float(xS["aim"]))
-		if bestA > float(u["aim"]): c += treeAddVal(u, "aim", bestA - float(u["aim"]))   # Kassar T2a
-	var cdH = treeSkill("coldDrill")
-	if cdH != null and u["side"] == "player" and not jt(u.get("isSq")) and inSync(u) and z0(u.get("hexMoved")) == 0: c += treeAddVal(u, "aim", cdH["n"])   # Kassar T2b
-	var prH = treeSkill("rehearsed")
-	if prH != null and jt(u.get("isSq")) and u["side"] == "player" and jt(u.get("extra")) and cmdActive("player", "scramble"): c += treeAddVal(u, "aim", prH["n"])   # Reyes T2b
-	var bcH = treeSkill("beacon")
-	if bcH != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("beacon") != null and B["tr"]["beacon"]["r"] == B["round"] and B["tr"]["beacon"]["id"] == t.get("id"): c += treeAddVal(u, "aim", bcH["n"])   # Hegemony shared C1a
-	var fmH = treeSkill("formation")
-	if fmH != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(u.get("treeFormation")): c += treeAddVal(u, "aim", fmH["n"])   # Hegemony shared B1a
-	var taH = treeSkill("targetArchived")
-	if taH != null and u.get("treeAimTgt") != null and t["id"] == u["treeAimTgt"]: c += treeAddVal(u, "aim", taH["n"])   # Umbra T2b: a target no other ship chose
-	var ekP = treeSkill("everyKnife")
-	if ekP != null and u["side"] == "enemy" and u.get("treeKnifeRound") == B["round"]: c -= float(ekP["n"])   # Sable T3b
+	if tree:
+		var rlH = treeSkill("roles")
+		if rlH != null and treeRole(u) == "strike": c += treeAddVal(u, "aim", rlH["n"])   # Chorus shared B1a: the strike role
+		c += treeScentAim(u, t)   # Razormaw T2b
+		var pcP = treeSkill("packCloses")
+		if pcP != null and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge"):
+			for x in alive("player"):
+				if x["id"] != u.get("id") and not jt(x.get("isSq")) and hdist(x, u) == 1: c += treeAddVal(u, "aim", pcP["n"]); break   # Grax T2a
+		var pgP = treeSkill("patchGuns")
+		if pgP != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(u.get("treeAimGuns")): c += treeAddVal(u, "aim", u["treeAimGuns"])   # Vesh T1b
+		var psP = treeSkill("preyScent")
+		if psP != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("scent") == t.get("id"): c += treeAddVal(u, "aim", psP["n"])   # Hullbreakers shared B1a
+		var ssH = treeSkill("sharedSolution")
+		if ssH != null and u["side"] == "player" and not jt(u.get("isSq")) and inSync(u):
+			var bestA = float(u["aim"])
+			for xS in alive("player"):
+				if not is_same(xS, u) and not jt(xS.get("isSq")) and inSync(xS): bestA = max(bestA, float(xS["aim"]))
+			if bestA > float(u["aim"]): c += treeAddVal(u, "aim", bestA - float(u["aim"]))   # Kassar T2a
+		var cdH = treeSkill("coldDrill")
+		if cdH != null and u["side"] == "player" and not jt(u.get("isSq")) and inSync(u) and z0(u.get("hexMoved")) == 0: c += treeAddVal(u, "aim", cdH["n"])   # Kassar T2b
+		var prH = treeSkill("rehearsed")
+		if prH != null and jt(u.get("isSq")) and u["side"] == "player" and jt(u.get("extra")) and cmdActive("player", "scramble"): c += treeAddVal(u, "aim", prH["n"])   # Reyes T2b
+		var bcH = treeSkill("beacon")
+		if bcH != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("beacon") != null and B["tr"]["beacon"]["r"] == B["round"] and B["tr"]["beacon"]["id"] == t.get("id"): c += treeAddVal(u, "aim", bcH["n"])   # Hegemony shared C1a
+		var fmH = treeSkill("formation")
+		if fmH != null and u["side"] == "player" and not jt(u.get("isSq")) and jt(u.get("treeFormation")): c += treeAddVal(u, "aim", fmH["n"])   # Hegemony shared B1a
+		var taH = treeSkill("targetArchived")
+		if taH != null and u.get("treeAimTgt") != null and t["id"] == u["treeAimTgt"]: c += treeAddVal(u, "aim", taH["n"])   # Umbra T2b: a target no other ship chose
+		var ekP = treeSkill("everyKnife")
+		if ekP != null and u["side"] == "enemy" and u.get("treeKnifeRound") == B["round"]: c -= float(ekP["n"])   # Sable T3b
 	var surge = cmdActive(t["side"], "surge") or (t["side"] == "player" and t.get("burnCarry") != null)
 	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): return HIT_CAP - 20.0 if surge else HIT_CAP
 	if u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): return HIT_CAP - 20.0 if surge else HIT_CAP
@@ -2885,21 +3104,34 @@ func ownerFx(u) -> Dictionary:
 	return u["fx"] if jt(u.get("fx")) else {}
 func guardMul(t) -> float:
 	if _evc:
-		var k = String(t["id"]) + "," + str(int(t["q"])) + "," + str(int(t["r"])) + ("v" if t.has("__view") else "") + ("," + str(int(t["facing"])) if _fp2(t) else "")
+		var slot = _slot.get(t["id"])
+		var x := int(t["q"]) + 512; var y := int(t["r"]) + 512
+		if slot == null or (x | y) & ~1023 != 0: return _guard_raw(t)
+		var k: int = ((int(slot) * 2 + int(t.has("__view"))) * 8 + (int(t["facing"]) if _fp2(t) else 7)) * 1048576 + x * 1024 + y
 		var c = _guard.get(k)
 		if c == null:
 			c = _guard_raw(t); _guard[k] = c
 		return c
 	return _guard_raw(t)
+# With no line guard of its own, only a neighbour with an aura changes a ship's guard.
+func _aura_ships(side) -> Array:
+	var ships = _auras.get(side)
+	if ships == null:
+		ships = B["units"].filter(func(x): return x["side"] == side and float(z0(g(x.get("fx"), "guardAura"))) > 0.0)
+		_auras[side] = ships
+	return ships
 func _guard_raw(t) -> float:
 	if B == null or jt(t.get("isSq")): return 1.0
-	var m = 1.0; var near = []
-	for x in B["units"]:
-		if not jt(x.get("dead")) and x["id"] != t.get("id") and x["side"] == t["side"] and not jt(x.get("isSq")) and hdist(x, t) == 1: near.append(x)   # issue 1560: by id, so a planned position never counts the ship itself
-	if near.size() == 0: return 1.0
-	if jt(t.get("fx")) and jt(t["fx"].get("lineGuard")): m *= 1.0 - min(0.5, t["fx"]["lineGuard"])
-	var aura = 0.0
-	for x in near: aura = max(aura, float(z0(g(x.get("fx"), "guardAura"))))
+	var line = z0(g(t.get("fx"), "lineGuard")); var aura := 0.0; var near := false
+	for x in (_aura_ships(t["side"]) if _evc and not jt(line) else B["units"]):
+		if jt(x.get("dead")) or x["id"] == t.get("id") or x["side"] != t["side"] or jt(x.get("isSq")): continue   # issue 1560: by id, so a planned position never counts the ship itself
+		var theirs := float(z0(g(x.get("fx"), "guardAura")))
+		if theirs <= aura and (near or not jt(line)): continue   # next to us or not, this ship changes nothing
+		if hdist(x, t) != 1: continue
+		near = true; aura = maxf(aura, theirs)
+	if not near: return 1.0
+	var m = 1.0
+	if jt(line): m *= 1.0 - min(0.5, line)
 	if aura != 0.0: m *= 1.0 - aura
 	return m
 func ionOf(att, w) -> float:
@@ -2909,75 +3141,83 @@ func teethThroatReady(u, rear) -> bool:
 	return rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "surge") and not jt(u.get("treeTeethUsed"))
 func darkKnivesReady(u, rear) -> bool:
 	return rear and u["side"] == "player" and not jt(u.get("isSq")) and B != null and u.get("treeHuntRearNext") != null and u["treeHuntRearNext"]["r"] == B["round"]
+# dmgMult reads range only as "next to it" (zeal, Scent) and "past half the gun's range" (longFocus). The AI keys a gun's damage
+# by these; a new range input to dmgMult belongs here too. (Swivel arcs read the bearing: keyed apart.)
+func _damage_span(w, d: float) -> int: return int(d == 1.0) + 2 * int(d > float(w["r"]) / 2.0)
 func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	var m: float = u["dmg"]
-	var fx = u["fx"]
-	var lf = treeSkill("longFocus")
-	if lf != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: m += treeAddVal(u, "dmgPct", lf["n"])
-	var ff = treeSkill("flawForever")
-	if ff != null and (w["k"] == "lance" or capM3("flawForever")) and B != null and B.get("treeFlaw") != null and t["id"] == B["treeFlaw"]: m += treeAddVal(u, "dmgPct", ff["n"])
-	var ia = treeSkill("inheritedAim")
-	if ia != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ia["n"])   # Vex T2b
-	var np = treeSkill("namedPrey")
-	if np != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: m += treeAddVal(u, "dmgPct", np["n"])   # Malek capstone 2
-	elif np != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] - 1 and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"] and capM3("namedPrey"): m += treeAddVal(u, "dmgPct", float(np["n"]) * 0.5)   # issue 1650 Debt Carried Forward
-	var nc = treeSkill("noonChoice")
-	if nc != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("treeNoon")) and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]: m += treeAddVal(u, "dmgPct", nc["n"])   # Umbra T1b
-	var ef = treeSkill("everyFrame")
-	if ef != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ef["n"])   # Umbra T3b
-	var fi = treeSkill("flagshipIndex")
-	if fi != null and u["side"] == "player" and jt(u.get("pflag")) and B != null and B.get("tr") != null and B["tr"].get("indexTarget") != null and t["id"] == B["tr"]["indexTarget"]["id"]: m += treeAddVal(u, "dmgPct", fi["n"])   # Eclipse shared C1a
-	var cb = treeSkill("copiedBehind")
-	if cb != null and jt(rear) and u["side"] == "player" and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", cb["n"])   # Ostrel T1a
-	var ua = treeSkill("unseenArchive")
-	if ua != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and not jt(B["tr"]["targetedLast"].get(u["id"])): m += treeAddVal(u, "dmgPct", ua["n"])   # Ostrel T1b
-	var uc = treeSkill("uncopiedTarget")
-	if uc != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(t.get("treeHitBattle")): m += treeAddVal(u, "dmgPct", uc["n"])   # Ostrel T2b
-	var laD = treeSkill("ledgerArcs")
-	if laD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and (w["arc"] == "P" or w["arc"] == "S"): m += treeAddVal(u, "broadPct", laD["n"])   # Vex T1a
-	var olD = treeSkill("oneLens")
-	if olD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("oneLens") != null and u["id"] == B["tr"]["oneLens"]["ship"] and t["id"] == B["tr"]["oneLens"]["tgt"] and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]: m += treeAddVal(u, "dmgPct", olD["n"])   # Saro T1b
-	var ltD = treeSkill("lightTogether")
-	if ltD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]:
-		var arrLT = B["tr"]["lightTgt"].get(t["id"]) if (B.get("tr") != null and B["tr"].get("lightTgt") != null) else null
-		if arrLT is Array:
-			for idLT in arrLT:
-				if idLT != u["id"]: m += treeAddVal(u, "dmgPct", ltD["n"]); break
-	var ddD = treeSkill("debtDue")
-	if ddD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("treeDebtDue")): m += treeAddVal(u, "dmgPct", ddD["n"])   # Vex T3b
+	var fx = u["fx"]; var tree := _any_skill(); var player: bool = u["side"] == "player"
+	if tree:
+		var lf = treeSkill("longFocus")
+		if lf != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and hdist(u, t) > float(w["r"]) / 2.0: m += treeAddVal(u, "dmgPct", lf["n"])
+		var ff = treeSkill("flawForever")
+		if ff != null and (w["k"] == "lance" or capM3("flawForever")) and B != null and B.get("treeFlaw") != null and t["id"] == B["treeFlaw"]: m += treeAddVal(u, "dmgPct", ff["n"])
+		var ia = treeSkill("inheritedAim")
+		if ia != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and not jt(u.get("isSq")) and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ia["n"])   # Vex T2b
+	if tree and player:
+		var np = treeSkill("namedPrey")
+		if np != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"]: m += treeAddVal(u, "dmgPct", np["n"])   # Malek capstone 2
+		elif np != null and B != null and B.get("treeNamedPrey") != null and B["treeNamedPrey"]["r"] == B["round"] - 1 and u["side"] == "player" and t["id"] == B["treeNamedPrey"]["id"] and capM3("namedPrey"): m += treeAddVal(u, "dmgPct", float(np["n"]) * 0.5)   # issue 1650 Debt Carried Forward
+		var nc = treeSkill("noonChoice")
+		if nc != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("treeNoon")) and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]: m += treeAddVal(u, "dmgPct", nc["n"])   # Umbra T1b
+		var ef = treeSkill("everyFrame")
+		if ef != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and z0(u.get("hexMoved")) == 0: m += treeAddVal(u, "dmgPct", ef["n"])   # Umbra T3b
+		var fi = treeSkill("flagshipIndex")
+		if fi != null and u["side"] == "player" and jt(u.get("pflag")) and B != null and B.get("tr") != null and B["tr"].get("indexTarget") != null and t["id"] == B["tr"]["indexTarget"]["id"]: m += treeAddVal(u, "dmgPct", fi["n"])   # Eclipse shared C1a
+		var cb = treeSkill("copiedBehind")
+		if cb != null and jt(rear) and u["side"] == "player" and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", cb["n"])   # Ostrel T1a
+		var ua = treeSkill("unseenArchive")
+		if ua != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and not jt(B["tr"]["targetedLast"].get(u["id"])): m += treeAddVal(u, "dmgPct", ua["n"])   # Ostrel T1b
+		var uc = treeSkill("uncopiedTarget")
+		if uc != null and u["side"] == "player" and cmdActive(u["side"], "hunt") and not jt(t.get("treeHitBattle")): m += treeAddVal(u, "dmgPct", uc["n"])   # Ostrel T2b
+		var laD = treeSkill("ledgerArcs")
+		if laD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"] and (w["arc"] == "P" or w["arc"] == "S"): m += treeAddVal(u, "broadPct", laD["n"])   # Vex T1a
+		var olD = treeSkill("oneLens")
+		if olD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and B.get("tr") != null and B["tr"].get("oneLens") != null and u["id"] == B["tr"]["oneLens"]["ship"] and t["id"] == B["tr"]["oneLens"]["tgt"] and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]: m += treeAddVal(u, "dmgPct", olD["n"])   # Saro T1b
+		var ltD = treeSkill("lightTogether")
+		if ltD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == u["side"]:
+			var arrLT = B["tr"]["lightTgt"].get(t["id"]) if (B.get("tr") != null and B["tr"].get("lightTgt") != null) else null
+			if arrLT is Array:
+				for idLT in arrLT:
+					if idLT != u["id"]: m += treeAddVal(u, "dmgPct", ltD["n"]); break
+		var ddD = treeSkill("debtDue")
+		if ddD != null and u["side"] == "player" and not jt(u.get("isSq")) and B != null and jt(B.get("treeDebtDue")): m += treeAddVal(u, "dmgPct", ddD["n"])   # Vex T3b
 	if u["side"] == "player" and not jt(u.get("isSq")):
 		var add = 0.0
-		var throttle = treeSkill("fullThrottle")
-		if throttle != null and jt(w.get("rockets")) and cmdActive("player", "surge") and z0(u.get("hexMoved")) >= 4:
-			add += float(throttle["n"])
-		var rd = treeSkill("runDown")
-		if rd != null and cmdActive(u["side"], "surge") and float(t["speed"]) < float(u["speed"]): add += float(rd["n"])   # Razormaw T1a
-		var trd = treeSkill("throatRed")
-		if trd != null and jt(u.get("treeRedFirst")): add += float(trd["n"])   # Razormaw capstone 1
-		if u["side"] == "player" and not jt(u.get("isSq")) and treeSkill("preyEveryMouth") != null and B.get("treeRazorPrey") != null and B["treeRazorPrey"]["r"] == B["round"] and B["treeRazorPrey"]["id"] == t["id"] and hdist(u, t) == 1 and capM3("preyEveryMouth"): add += 0.15   # issue 1650 Scent of the Pack
-		var rB = treeSkill("runBigger")
-		if rB != null and cmdActive(u["side"], "surge") and u.get("treeBigStart") != null and B != null and B.get("tr") != null and B["tr"].get("bigId") != null:
-			var bigB = null
-			for x in B["units"]:
-				if x["id"] == B["tr"]["bigId"] and not jt(x.get("dead")): bigB = x; break
-			if bigB != null and z0(u.get("hexMoved")) > 0 and hdist(u, bigB) < float(u["treeBigStart"]): add += float(rB["n"])   # Grax T1a
-		var smB = treeSkill("smileCut")
-		if smB != null and jt(u.get("treeSmile")): add += float(smB["n"])   # Sable T3a
-		var pbB = treeSkill("packBites")
-		if pbB != null and u.get("treeDmgCarry") != null and u["treeDmgCarry"]["r"] == B["round"]: add += float(pbB["n"])   # Vesh T3b
+		if tree:
+			var throttle = treeSkill("fullThrottle")
+			if throttle != null and jt(w.get("rockets")) and cmdActive("player", "surge") and z0(u.get("hexMoved")) >= 4:
+				add += float(throttle["n"])
+			var rd = treeSkill("runDown")
+			if rd != null and cmdActive(u["side"], "surge") and float(t["speed"]) < float(u["speed"]): add += float(rd["n"])   # Razormaw T1a
+			var trd = treeSkill("throatRed")
+			if trd != null and jt(u.get("treeRedFirst")): add += float(trd["n"])   # Razormaw capstone 1
+			if u["side"] == "player" and not jt(u.get("isSq")) and treeSkill("preyEveryMouth") != null and B.get("treeRazorPrey") != null and B["treeRazorPrey"]["r"] == B["round"] and B["treeRazorPrey"]["id"] == t["id"] and hdist(u, t) == 1 and capM3("preyEveryMouth"): add += 0.15   # issue 1650 Scent of the Pack
+			var rB = treeSkill("runBigger")
+			if rB != null and cmdActive(u["side"], "surge") and u.get("treeBigStart") != null and B != null and B.get("tr") != null and B["tr"].get("bigId") != null:
+				var bigB = null
+				for x in B["units"]:
+					if x["id"] == B["tr"]["bigId"] and not jt(x.get("dead")): bigB = x; break
+				if bigB != null and z0(u.get("hexMoved")) > 0 and hdist(u, bigB) < float(u["treeBigStart"]): add += float(rB["n"])   # Grax T1a
+			var smB = treeSkill("smileCut")
+			if smB != null and jt(u.get("treeSmile")): add += float(smB["n"])   # Sable T3a
+			var pbB = treeSkill("packBites")
+			if pbB != null and u.get("treeDmgCarry") != null and u["treeDmgCarry"]["r"] == B["round"]: add += float(pbB["n"])   # Vesh T3b
 		if first_rear and darkKnivesReady(u, rear): add += float(u["treeHuntRearNext"]["n"])   # Sable capstone 1
 		if jt(u.get("treeDmgNext")): add += float(u["treeDmgNext"])   # Mending T3a
-		var spD = treeSkill("shadowPos")
-		if spD != null and jt(u.get("treeShadowPos")) and cmdActive(u["side"], "hunt"): add += float(spD["n"])   # Ostrel T2a
+		if tree:
+			var spD = treeSkill("shadowPos")
+			if spD != null and jt(u.get("treeShadowPos")) and cmdActive(u["side"], "hunt"): add += float(spD["n"])   # Ostrel T2a
 		if jt(u.get("treeIterFire")): add += float(u["treeIterFire"])   # Nadir T2a
-		var sbH = treeSkill("strikeBook")
-		if sbH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and B["tr"].get("strikeSpeed") != null and float(u["speed"]) >= float(B["tr"]["strikeSpeed"]): add += float(sbH["n"])   # Vorn T1b
-		var cfH = treeSkill("crossFire")
-		if cfH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and z0(B["tr"]["crossHits"].get(t["id"])) >= 1: add += float(cfH["n"])   # Vorn T2a
-		var tiH = treeSkill("totalInterdiction")
-		if tiH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and B["tr"]["totalShips"].get(t["id"]) is Dictionary and B["tr"]["totalShips"][t["id"]].size() >= 3: add += float(tiH["n"])   # Vorn T3a
-		var pfH = treeSkill("permanentFile")
-		if pfH != null and B != null and B.get("treePermFile") != null and B["treePermFile"]["r"] == B["round"] and jt(B["treePermFile"]["ids"].get(t["id"])): add += float(B["treePermFile"]["m"])   # Vorn capstone 1
+		if tree:
+			var sbH = treeSkill("strikeBook")
+			if sbH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and B["tr"].get("strikeSpeed") != null and float(u["speed"]) >= float(B["tr"]["strikeSpeed"]): add += float(sbH["n"])   # Vorn T1b
+			var cfH = treeSkill("crossFire")
+			if cfH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and z0(B["tr"]["crossHits"].get(t["id"])) >= 1: add += float(cfH["n"])   # Vorn T2a
+			var tiH = treeSkill("totalInterdiction")
+			if tiH != null and cmdActive(u["side"], "hunt") and B != null and B.get("tr") != null and B["tr"]["totalShips"].get(t["id"]) is Dictionary and B["tr"]["totalShips"][t["id"]].size() >= 3: add += float(tiH["n"])   # Vorn T3a
+			var pfH = treeSkill("permanentFile")
+			if pfH != null and B != null and B.get("treePermFile") != null and B["treePermFile"]["r"] == B["round"] and jt(B["treePermFile"]["ids"].get(t["id"])): add += float(B["treePermFile"]["m"])   # Vorn capstone 1
 		if add != 0.0: m += treeAddVal(u, "dmgPct", add)
 	if trace != null: trace["skill"] = m - float(u["dmg"])
 	if w["arc"] == "P" or w["arc"] == "S": m += z0(fx.get("broadPct"))
@@ -2987,8 +3227,9 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 	if w["k"] == "torp": m += z0(fx.get("torpPct"))
 	if jt(u.get("isSq")): m += z0(u.get("sqPct"))
 	if jt(u.get("isSq")) and jt(u.get("treeBonus")): m += treeAddVal(u, "sqPct", float(u["treeBonus"]))   # Ashgrove T1b
-	var otH = treeSkill("oneTarget")
-	if otH != null and jt(u.get("isSq")) and u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("wingFiled") != null and B["tr"]["wingFiled"]["r"] == B["round"] and B["tr"]["wingFiled"]["id"] == t.get("id"): m += treeAddVal(u, "sqPct", otH["n"])   # Reyes capstone 1
+	if tree:
+		var otH = treeSkill("oneTarget")
+		if otH != null and jt(u.get("isSq")) and u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("wingFiled") != null and B["tr"]["wingFiled"]["r"] == B["round"] and B["tr"]["wingFiled"]["id"] == t.get("id"): m += treeAddVal(u, "sqPct", otH["n"])   # Reyes capstone 1
 	if jt(u.get("isSq")) and u["side"] == "player" and B != null and B.get("tr") != null:
 		var rtB = treeSkill("reTasked")
 		if rtB != null and jt(u.get("extra")) and not jt(B["tr"]["wingStruck"].get(t["id"])): m += treeAddVal(u, "sqPct", rtB["n"])   # Mott T2a
@@ -3015,12 +3256,13 @@ func dmgMult(u, w, t, rear, first_rear := true, trace = null) -> float:
 		if ntW != null and B["tr"].get("swarmHunger") is Dictionary and z0(B["tr"]["swarmHunger"].get("r")) == B["round"] and B["tr"]["swarmHunger"].get("id") == t["id"]: m += treeAddVal(u, "sqPct", ntW["n"])   # Matriarch capstone 1
 	if trace != null: trace["before_rear"] = m
 	if rear: m += z0(fx.get("rearPct"))
-	var ttR = treeSkill("teethThroat")
-	if ttR != null and first_rear and teethThroatReady(u, rear): m += treeAddVal(u, "rearPct", ttR["n"])   # Razormaw T1b
-	var rrB = treeSkill("rearReckoning")
-	if rrB != null and rear and u["side"] == "player" and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", rrB["n"])   # Malek T2b
-	var kbB = treeSkill("knifeBack")
-	if kbB != null and rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", kbB["n"])   # Sable T1a
+	if tree and player:
+		var ttR = treeSkill("teethThroat")
+		if ttR != null and first_rear and teethThroatReady(u, rear): m += treeAddVal(u, "rearPct", ttR["n"])   # Razormaw T1b
+		var rrB = treeSkill("rearReckoning")
+		if rrB != null and rear and u["side"] == "player" and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", rrB["n"])   # Malek T2b
+		var kbB = treeSkill("knifeBack")
+		if kbB != null and rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", kbB["n"])   # Sable T1a
 	if rear and jt(t.get("hunter")) and hunterWeak("flank"): m += 0.25
 	if trace != null: trace["rear"] = m - trace.before_rear
 	if B != null and jt(B.get("hunterChallenge")) and ((jt(u.get("hunterFlag")) and js_eq(t.get("id"), B.get("hunterDuel"))) or (js_eq(u.get("id"), B.get("hunterDuel")) and jt(t.get("hunterFlag")))): m += 0.2   # R42 Voidsworn Hunter: the flagship duel
@@ -4476,6 +4718,7 @@ func _layDeathWreck(t) -> void:
 		var k = hkey(h.q, h.r)
 		if not onBoard(h.q, h.r) or blocks(B["terrain"].get(k)): continue
 		B["terrain"][k] = "hulk"
+		_ter_was = null   # the hexId mirrors rebuild before they are read again
 		cells.append(h)
 	if cells.is_empty(): return
 	t["hulk"] = true
@@ -5006,6 +5249,10 @@ func treeSkill(k) -> Variant:
 		if s.get("k") == k: return s
 	return null
 func treeHas(k) -> bool: return treeSkill(k) != null
+# False when every treeSkill call would answer null, so a rule can skip a run of them at once.
+func _any_skill() -> bool:
+	if _evc: return not _tree_skills.is_empty()
+	return B != null and B.get("tree") != null and not B["tree"].is_empty()
 func treeName(key) -> String:
 	var p = str(key).split(":"); var id = p[0]; var b = p[1]
 	var tree = LINEAGE_TREES.get(id)
@@ -6262,6 +6509,7 @@ func cmdTaken(t) -> float:
 	if cmdActive(t["side"], "iron"): cut = cmdPow("iron", null, t["side"])
 	elif t["side"] == "player" and B != null and B.get("treeIronExtra") != null and B["treeIronExtra"]["r"] == B["round"]: cut = z0(B["treeIronExtra"].get("pow"))
 	elif t["side"] == "player": cut = z0(t.get("ironCarry"))
+	if t["side"] != "player": return max(0.05, 1.0 - cut) if cut > 0 else 1.0   # every rule below needs one of your ships
 	var wc = t.get("treeWallCarry")
 	if wc != null and (wc["r"] == B["round"] or wc.get("r2") == B["round"]) and t["side"] == "player": cut = max(cut, float(wc["pow"]))   # Seveth capstone 2 (r2: issue 1650 Enduring Shade Wall)
 	var ps = treeSkill("platesShadow")
@@ -7507,19 +7755,31 @@ func canAbility(u) -> bool:
 # screen's forecast both use it (battle.js novaDamage)
 func novaDamage(u, x, c) -> float:
 	return (40.0 if hdist(x, c) == 0 else 20.0) * u["dmg"] * (1.5 if jt(x.get("isSq")) else 1.0) * storyDamageMult(u)
-func novaTargets(u) -> Array:
+func novaTargets(u) -> Array: return _nova_targets(u, _board_list())
+func _nova_targets(u, hexes: Array) -> Array:
 	var o = []
-	for h in boardHexes():
+	for h in hexes:
 		var d = hdist(u, h)
-		if d >= 3 and d <= 9 and inArc(u, h, "F"): o.append(h)
+		if d >= 3 and d <= 9 and inArc(u, h, "F"): o.append(h.duplicate())
 	return o
+# The novaTargets whose blast takes one of these ships. The rest are worth nothing, so their range and bearing go unasked.
+func _nova_hits(u, foes: Array) -> Array:
+	if not _memo_on(): return novaTargets(u).filter(func(h): return foes.any(func(t): return hdist(t, h) <= 1))
+	var blast := {}
+	for t in foes:
+		for at in footOf(t):
+			if not _packs(at.q, at.r): continue
+			var id := hexId(at.q, at.r)
+			blast[id] = true
+			for d in DIRS: blast[id + int(d[0]) * 1024 + int(d[1])] = true
+	return _nova_targets(u, _board_list().filter(func(h): return blast.has(hexId(h.q, h.r))))
 func blinkHexes(u) -> Array:
 	var occ = occMap(); var out = []
-	for h in boardHexes():
+	for h in _board_list():
 		var d = hdist(u, h)
 		if d < 1 or d > 3 or blocks(terr(h.q, h.r)) or occ.has(hkey(h.q, h.r)): continue
 		if _fp2(u) and not footFits(u, h.q, h.r, u["facing"], occ): continue   # R497
-		out.append(h)
+		out.append(h.duplicate())
 	return out
 func autoBlink(u):
 	var hs = blinkHexes(u); var foes = []
@@ -7778,8 +8038,11 @@ func aiCalledSec(u, w, t) -> Variant:   # Veteran only: engines on a runner, wea
 	return sec if (sec != null and calledOk(t, sec)) else null
 class AiThreatGun:
 	var weapon: Dictionary
+	var arc: int      # ARC_BIT
+	var wide: bool    # Swivel Arc Mounts on a fixed gun (chaserArc)
 	var ion: float
 	var pierce: float
+	var armor: float
 	var hits := {}
 	var damage := {}
 
@@ -7787,12 +8050,14 @@ class AiThreatSource:
 	var attacker: Dictionary
 	var weight: float
 	var move_range: float
+	var far := 0.0   # past this distance none of its guns counts, moving first or not
 	var can_turn: bool
 	var guns: Array[AiThreatGun] = []
 
 class AiThreatArc:
 	var attacker: Dictionary
 	var distance: int
+	var bearing: float   # from the target's centre to the attacker
 	var cover_penalty: int
 	var guns: Array[AiThreatGun] = []
 	var weights := PackedFloat64Array()
@@ -7829,6 +8094,10 @@ func _ai_threat_guns(foes: Array, target: Dictionary) -> Array[AiThreatSource]:
 				gun.weapon = w
 				gun.pierce = _expected_pierce(p, w)
 				gun.ion = ionVs(p, w, target)
+				gun.armor = hitArmor(p, w, target)
+				gun.arc = ARC_BIT.get(w["arc"], 0)
+				gun.wide = w["arc"] != "T" and jt(g(p.get("fx"), "chaser"))
+				source.far = maxf(source.far, w["r"] + source.move_range)
 				source.guns.append(gun)
 		if not source.guns.is_empty():
 			result.append(source)
@@ -7842,21 +8111,22 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 	for foe in foes:
 		var p := foe.attacker
 		var d := hdist(p, v)
-		if d > 13: continue
+		if d > 13 or d > foe.far: continue
 		var bearing := angTo(p, v)
 		var facing := int(p["facing"])
 		var angle := _relative_bearing(bearing, float(facing))
-		var left := _relative_bearing(bearing, float((facing + 1) % 6)) if foe.can_turn else 0.0
-		var right := _relative_bearing(bearing, float((facing + 5) % 6)) if foe.can_turn else 0.0
+		var bears := _arc_bits(angle)
+		var turned := 0
+		if foe.can_turn: turned = _arc_bits(_relative_bearing(bearing, float((facing + 1) % 6))) | _arc_bits(_relative_bearing(bearing, float((facing + 5) % 6)))
 		var ls: Variant = null
 		var arc: AiThreatArc = null
 		for gun in foe.guns:
 			var w := gun.weapon
-			var in_arc := _in_arc_angle(angle, w["arc"]) or chaserArc(p, w, v)   # issue 1653 Swivel Arc Mounts
+			var in_arc := gun.arc & bears != 0 or (gun.wide and _wide_fixed_arc(angle, w["arc"]))   # issue 1653 Swivel Arc Mounts
 			var weight: float
 			if d <= w["r"] and in_arc:
 				weight = 1.0
-			elif d <= w["r"] + foe.move_range and (in_arc or (foe.can_turn and (_in_arc_angle(left, w["arc"]) or _in_arc_angle(right, w["arc"])))):
+			elif d <= w["r"] + foe.move_range and (in_arc or gun.arc & turned != 0):
 				if ls == null: ls = los(p, v)
 				if not ls: continue
 				weight = AI_REACH_W
@@ -7866,6 +8136,7 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 				arc = AiThreatArc.new()
 				arc.attacker = p
 				arc.distance = int(d)
+				arc.bearing = angTo(v, p)
 				arc.cover_penalty = _cover_penalty_vs(v, d)
 				cell.arcs.append(arc)
 			arc.guns.append(gun)
@@ -7890,22 +8161,20 @@ func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary
 	var pose := motion * 6 + int(v["facing"])
 	var cached: Variant = cell.totals.get(pose)
 	if cached != null: return cached + cell.storm
-	var tot := 0.0
+	var tot := 0.0; var facing := float(v["facing"])
 	for arc in cell.arcs:
-		# For a fixed attacker and hex, target facing affects the estimate through the shield quadrant.
-		var quad := shieldQuad(v, arc.attacker)
+		# For a fixed attacker and hex, target facing affects the estimate through the shield quadrant (shieldQuad).
+		var quad := _quad_at(_relative_bearing(arc.bearing, facing))
 		var key := motion * 4 + quad
 		var values = arc.estimates.get(key)
 		if values == null:
 			var rear := treeIsRear(arc.attacker, v, quad)
 			# For a fixed shooter and target, range and rear status drive damage changes.
 			# Aim also reads movement, terrain and the line-evasion adjacency check.
-			var damage_key := arc.distance * 2 + int(rear)
-			var swivel := jt(g(arc.attacker.get("fx"), "chaser"))   # issue 1653: Swivel Arc Mounts' damage depends on the bearing, so it keys by hex
-			if swivel: damage_key = ((hex.x + 512) * 1024 + hex.y + 512) * 64 + damage_key
+			var swivel := 0   # issue 1653: Swivel Arc Mounts' damage depends on the bearing, so it keys by hex and, for a two-hex target, facing
+			if jt(g(arc.attacker.get("fx"), "chaser")): swivel = (hexId(hex.x, hex.y) * 8 + (1 + int(v["facing"]) if _fp2(v) else 0)) * 8
 			var aim_key := Vector4i(hex.x, hex.y, motion, 1) if line_evade else Vector4i(arc.distance, arc.cover_penalty, motion, 0)
 			if _fp2(v):   # R497 (sol review on PR 2508): a two-hex target's facing moves its bow, so the shared per-gun keys carry it
-				damage_key = damage_key * 8 + 1 + int(v["facing"])
 				aim_key.w += 2 * (1 + int(v["facing"]))
 			var estimates := PackedFloat64Array()
 			for i in range(arc.guns.size()):
@@ -7914,13 +8183,14 @@ func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary
 				if hit == null:
 					hit = _hitChance_raw(arc.attacker, gun.weapon, v) / 100.0
 					if _evc: gun.hits[aim_key] = hit
+				var damage_key := swivel + _damage_span(gun.weapon, arc.distance) * 2 + int(rear)
 				var damage = gun.damage.get(damage_key)
 				if damage == null:
 					damage = dmgMult(arc.attacker, gun.weapon, v, rear)
 					if _evc: gun.damage[damage_key] = damage
 				var raw: float = damage * gun.weapon["shots"] * hit
 				var absorbed := _expected_absorbed(raw, gun.pierce, v["sh"][quad], gun.ion)
-				var hull := _expected_hull(raw, absorbed, hitArmor(arc.attacker, gun.weapon, v), rear, cell.brace_factor, cell.guard_factor)
+				var hull := _expected_hull(raw, absorbed, gun.armor, rear, cell.brace_factor, cell.guard_factor)
 				estimates.append((hull + absorbed * gun.ion * 0.2) * arc.weights[i])
 			values = estimates
 			if _evc: arc.estimates[key] = values
@@ -7966,10 +8236,14 @@ func ramSetup(v, u, left = null, occ = null) -> float:
 	var d = DIRS[int(v["facing"])]; var q = v["q"]; var r = v["r"]
 	var lead := 1.0 if _fp2(u) else 0.0   # R497: the same bow-led scan as ramInfo (sol review on PR 2508)
 	var i = 0
+	var step := int(d[0]) * 1024 + int(d[1]); var at := hexId(q, r) + step * int(lead)
+	var packed := _evc and occ != null and _packs(q, r)
 	while i <= left:
-		var nq = q + d[0] * (1.0 + lead); var nr = r + d[1] * (1.0 + lead)
-		if not onBoard(nq, nr) or blocks(terr(nq, nr)): return 0.0
-		var o = unitAt(nq, nr) if occ == null else occ.get(hexId(nq, nr))
+		at += step
+		if not packed or _ob.get(at) != true or _tc.has(at):   # else open board: only a ship can be here
+			var nq = q + d[0] * (1.0 + lead); var nr = r + d[1] * (1.0 + lead)
+			if not onBoard(nq, nr) or blocks(terr(nq, nr)): return 0.0
+		var o = unitAt(q + d[0] * (1.0 + lead), r + d[1] * (1.0 + lead)) if occ == null else occ.get(at)
 		if o != null and not is_same(o, u):
 			if o["side"] != u["side"] and not jt(o.get("isSq")) and i >= 2:
 				var hit := ramContactEstimate(u, o, q, r, v["facing"], i)
@@ -8025,54 +8299,140 @@ func evalOffenseVet(a, ready: Array, targets: Array, focus) -> float:
 		tot += best
 	return tot
 
+# One ready gun of the moving enemy ship against one target. Everything the ship's pose cannot change is worked out once per
+# activation. Its hit chance and damage are kept by what is left: see _ai_offense.
+class AiOffenseGun:
+	var index: int   # its place in the ready list
+	var weapon: Dictionary
+	var arc: int      # ARC_BIT
+	var wide: bool    # Swivel Arc Mounts on a fixed gun (chaserArc)
+	var ion: float
+	var pierce: float
+	var armor: float
+	var hits := {}
+	var damage := {}
+
 class AiOffenseTarget:
 	var target: Dictionary
+	var brace_factor: float
+	var guard_factor: float
+	var far := 0.0   # past this distance no gun reaches
+	var guns: Array[AiOffenseGun] = []
+
+# What one candidate hex offers against one target (for a two-hex ship, one hex and facing).
+class AiOffenseShot:
+	var aim: AiOffenseTarget
+	var distance: int
 	var bearing: float
-	var guns := PackedInt32Array()
+	var quad: int
+	var rear: bool
+	var guns: Array[AiOffenseGun] = []
 	var scores: Array[Dictionary] = []
 
-func _ai_offense_targets(v: Dictionary, ready: Array, foes: Array) -> Array[AiOffenseTarget]:
-	var targets: Array[AiOffenseTarget] = []
+class AiOffenseCell:
+	var ground: int
+	var shots: Array[AiOffenseShot] = []
+
+func _ai_offense_plan(u, ready: Array, foes: Array) -> Array[AiOffenseTarget]:
+	var plan: Array[AiOffenseTarget] = []
 	for t in foes:
-		var distance := hdist(v, t)
-		if distance < 1 or treeDeepBlocks(v, t) or quietBlocks(v, t): continue   # mirrors inReach (issue 1653 Cold-Hull Dampener)
-		var guns := PackedInt32Array()
+		var aim := AiOffenseTarget.new()
+		aim.target = t
+		aim.brace_factor = braceMul(t)
+		aim.guard_factor = cmdTaken(t) * guardMul(t)
 		for i in range(ready.size()):
-			if ready[i]["k"] != "flak" and not (distance > ready[i]["r"]): guns.append(i)
-		if guns.is_empty() or not los(v, t): continue
-		var entry := AiOffenseTarget.new()
-		entry.target = t
-		entry.bearing = angTo(v, t)
-		entry.guns = guns
-		for i in guns: entry.scores.append({})
-		targets.append(entry)
-	return targets
+			if ready[i]["k"] == "flak": continue
+			var gun := AiOffenseGun.new()
+			gun.index = i
+			gun.weapon = ready[i]
+			gun.arc = ARC_BIT.get(ready[i]["arc"], 0)
+			gun.wide = ready[i]["arc"] != "T" and jt(g(u.get("fx"), "chaser"))
+			gun.ion = ionVs(u, ready[i], t)
+			gun.pierce = _expected_pierce(u, ready[i])
+			gun.armor = hitArmor(u, ready[i], t)
+			aim.far = maxf(aim.far, gun.weapon["r"])
+			aim.guns.append(gun)
+		plan.append(aim)
+	return plan
+
+func _ai_offense_cell(v: Dictionary, plan: Array[AiOffenseTarget]) -> AiOffenseCell:
+	var cell := AiOffenseCell.new()
+	# The ship's own ground, as aim and damage read it: an ion storm, the Registry net, and prey close on both sides (Razormaw T3b).
+	cell.ground = int(_foot_has_terrain(v, "storm")) + 2 * int(inSync(v))
+	if treeSkill("breathBite") != null:
+		var adj := 0
+		for x in alive("player"):
+			if not jt(x.get("isSq")) and hdist(x, v) == 1: adj += 1
+		if adj >= 2: cell.ground += 4
+	for aim in plan:
+		var t := aim.target
+		var distance := hdist(v, t)
+		if distance < 1 or distance > aim.far or treeDeepBlocks(v, t) or quietBlocks(v, t): continue   # mirrors inReach (issue 1653 Cold-Hull Dampener)
+		var guns: Array[AiOffenseGun] = []
+		for gun in aim.guns:
+			if not (distance > gun.weapon["r"]): guns.append(gun)
+		if not los(v, t): continue
+		var shot := AiOffenseShot.new()
+		shot.aim = aim
+		shot.distance = int(distance)
+		shot.bearing = angTo(v, t)
+		shot.quad = shieldQuad(t, v)
+		shot.rear = treeIsRear(v, t, shot.quad)
+		shot.guns = guns
+		for gun in guns: shot.scores.append({})
+		cell.shots.append(shot)
+	return cell
 
 # Keep each weapon's best target and sum those values in weapon order, as in evalOffenseVet.
-func _ai_offense(v: Dictionary, ready: Array, foes: Array, cells: Dictionary, best: PackedFloat64Array, pose: Vector2i, vet: bool, focus) -> float:
-	var hex: Variant = Vector3i(int(v["q"]), int(v["r"]), int(v["facing"])) if _fp2(v) else Vector2i(int(v["q"]), int(v["r"]))   # R497: a two-hex hull reaches from both hexes, so its facing is part of the cell
-	if not cells.has(hex): cells[hex] = _ai_offense_targets(v, ready, foes)
+# While positions are scored, the pose of a moving enemy warship reaches the two rules only through these:
+#  - hitChance: the distance, its ground (AiOffenseCell), whether it has moved, and, under Silent Archive, whether the target
+#    is off its bow
+#  - dmgMult: _damage_span, a rear hit, the Registry net, and the hexes it moved (damage_motion: up to four when its own gear
+#    reads them, else whether it moved at all when inheritedAim is held, else nothing)
+# Those are the two keys below. A new pose input to either rule belongs here too.
+func _ai_offense(v: Dictionary, plan: Array[AiOffenseTarget], cells: Dictionary, key: int, best: PackedFloat64Array, damage_motion: int, off_bow: bool, vet: bool, focus) -> float:
+	var cell: AiOffenseCell = cells.get(key)
+	if cell == null:
+		cell = _ai_offense_cell(v, plan)
+		cells[key] = cell
 	best.fill(0.0)
-	var targets: Array[AiOffenseTarget] = cells[hex]
-	for entry in targets:
-		var angle := _relative_bearing(entry.bearing, float(v["facing"]))
-		var t := entry.target
-		for i in range(entry.guns.size()):
-			var wi := entry.guns[i]
-			var w = ready[wi]
-			if not _in_arc_angle(angle, w["arc"]) and not chaserArc(v, w, t): continue   # mirrors inReach (issue 1653 Swivel Arc Mounts)
-			var scores := entry.scores[i]
-			var score = scores.get(pose)
+	var still := mini(int(v["hexMoved"]), 1)
+	var moved := mini(int(v["hexMoved"]), damage_motion)
+	var facing := float(v["facing"])
+	for shot in cell.shots:
+		var angle := _relative_bearing(shot.bearing, facing)
+		var t := shot.aim.target
+		var bears := _arc_bits(angle)
+		var archived := int(off_bow and not (bears & 2))
+		var pose := maxi(still, moved) * 2 + archived
+		for i in range(shot.guns.size()):
+			var gun := shot.guns[i]
+			if not (gun.arc & bears) and not (gun.wide and _wide_fixed_arc(angle, gun.weapon["arc"])): continue   # mirrors inReach (issue 1653 Swivel Arc Mounts)
+			var score = shot.scores[i].get(pose)
 			if score == null:
-				var e := _expectedVs_raw(v, w, t)
-				score = e.hull + e.shield * 0.3
-				if e.hull >= t["hp"]: score += 15.0 + t["maxHp"] * 0.1
+				var w := gun.weapon
+				var aim_key := (shot.distance * 8 + cell.ground) * 4 + still * 2 + archived
+				var hit = gun.hits.get(aim_key)
+				if hit == null:
+					hit = hitChance(v, w, t) / 100.0
+					gun.hits[aim_key] = hit
+				var damage_key := (_damage_span(w, shot.distance) * 8 + moved) * 4 + (cell.ground & 2) + int(shot.rear)
+				var damage = gun.damage.get(damage_key)
+				if damage == null:
+					damage = dmgMult(v, w, t, shot.rear)
+					gun.damage[damage_key] = damage
+				# _expectedVs_raw from here
+				var raw: float = damage * w["shots"] * hit
+				var absorbed := _expected_absorbed(raw, gun.pierce, t["sh"][shot.quad], gun.ion)
+				var hull := _expected_hull(raw, absorbed, gun.armor, shot.rear, shot.aim.brace_factor, shot.aim.guard_factor)
+				score = hull + absorbed * gun.ion * 0.3
+				if hull >= t["hp"]: score += 15.0 + t["maxHp"] * 0.1
 				if jt(t.get("isSq")) and not jt(w.get("vsSq")): score *= 0.5
 				if vet:
 					if focus != null and is_same(t, focus): score *= 1.3
-					if e.rear: score *= 1.1
-				scores[pose] = score
-			if score > best[wi]: best[wi] = score
+					if shot.rear: score *= 1.1
+				shot.scores[i][pose] = score
+			if score > best[gun.index]: best[gun.index] = score
 	var tot := 0.0
 	for value in best: tot += value
 	return tot
@@ -8186,24 +8546,31 @@ func aiVolley(u, live: Callable) -> Variant:
 			fireWeapon(u, wi, bt, {"called": aiCalledSec(u, w, bt)}); fired = true   # issue 2033: Veteran calls a section; Standard never does
 			if not live.call(): return null
 	return fired
+# Steps to the nearest target around blocking terrain, by _hex_key. Read it with fieldDist.
 func pathField(targets: Array) -> Dictionary:
 	var D := {}
-	var queue: Array[Vector2i] = []
+	var queue: Array[int] = []
+	var steps: Array[Vector2i] = []
+	for d in DIRS: steps.append(Vector2i(int(d[0]), int(d[1])))
+	var memo := _memo_on()
+	if memo: _sync_board()
 	for t in targets:
-		var hex := Vector2i(int(t["q"]), int(t["r"]))
-		if not D.has(hex):
-			D[hex] = 0; queue.append(hex)
-	var i = 0
+		var id = _hex_key(t["q"], t["r"])
+		if not D.has(id):
+			D[id] = 0
+			if id is int: queue.append(id)
+	var i := 0
 	while i < queue.size():
-		var hex := queue[i]; var d: int = D[hex]
-		for dd in DIRS:
-			var n := hex + Vector2i(int(dd[0]), int(dd[1]))
-			if D.has(n) or not onBoard(n.x, n.y) or blocks(terr(n.x, n.y)): continue
-			D[n] = d + 1; queue.append(n)
+		var id := queue[i]; var next: int = D[id] + 1
+		var q := (id >> 10) - 512; var r := (id & 1023) - 512
+		for d in steps:
+			var at := id + d.x * 1024 + d.y
+			if D.has(at) or not onBoard(q + d.x, r + d.y) or blocks(_tc.get(at) if memo else terr(q + d.x, r + d.y)): continue
+			D[at] = next; queue.append(at)
 		i += 1
 	return D
 func fieldDist(D: Dictionary, v, fallback) -> float:
-	var d = D.get(Vector2i(int(v["q"]), int(v["r"])))
+	var d = D.get(_hex_key(v["q"], v["r"]))
 	return fallback + 6.0 if d == null else float(d)
 func isFinalHoldRound() -> bool:
 	if B == null or jt(B.get("over")): return false
@@ -8242,16 +8609,21 @@ func abilityUseful(u) -> bool:
 		var foes := alive("enemy" if u["side"] == "player" else "player")
 		return u["weapons"].any(func(w): return foes.any(func(t): return canFire(u, w, t)))
 	if ab == "nova":
-		var foes := alive("enemy" if u["side"] == "player" else "player")
-		for h in novaTargets(u):
-			if foes.any(func(t): return hdist(t, h) <= 1): return true
-		return false
+		return not _nova_hits(u, alive("enemy" if u["side"] == "player" else "player")).is_empty()
 	if ab == "overburn": return _overburnOpens(u)
 	return true
 
 # Overburn only adds movement and ram weight. Count a new destination, a shot unlocked by turning, or a new or stronger
 # ram. In a rock box with no such gain, adding movement still does nothing. A query: the unit is restored.
-func _overburnOpens(u) -> bool:
+func _overburnOpens(u, burn = null) -> bool:
+	if burn != null:   # the shared search nearly always settles it: a hex past the normal movement
+		var near := {}
+		for st in burn.states:
+			if st.cost <= u["mp"]: near[hexId(st.q, st.r)] = true
+		var here := hexId(u["q"], u["r"])
+		for st in burn.states:
+			var hex := hexId(st.q, st.r)
+			if hex != here and not near.has(hex): return true
 	var before := _moveOptions(u)
 	var keep := {"mp": u.get("mp"), "postMp": u.get("postMp"), "ramBoost": u.get("ramBoost")}
 	if jt(u.get("postFire")): u["postMp"] = z0(u.get("postMp")) + 3
@@ -8292,8 +8664,8 @@ func _moveOptions(u, known = null) -> Dictionary:
 func novaHex(u) -> Variant:
 	var foes := alive("enemy" if u["side"] == "player" else "player")
 	var allies := alive(u["side"])
-	for h in novaTargets(u):
-		if foes.any(func(t): return hdist(t, h) <= 1) and not allies.any(func(t): return hdist(t, h) <= 1): return h
+	for h in _nova_hits(u, foes):
+		if not allies.any(func(t): return hdist(t, h) <= 1): return h
 	return null
 
 # Issue 2463: true while the acting ship can still do something this activation: a move to another hex (post-fire moves
@@ -8466,23 +8838,72 @@ func _ai_ram_burn(u, boosted, normal, ram) -> bool:
 	var hit := ramRunEstimate(boosted, ram)
 	return base.dmg < normal.t["hp"] and (hit.dmg > base.dmg or hit.soak > base.soak)
 
-func _ai_overburn(u, foes: Array) -> bool:
+# One reach search, with Overburn's movement added, answers all an Overburn ship asks: whether the burn opens a new hex, whether
+# it opens a shot, and then where to move. With no admiral tree rule in play, its states that cost no more than the ship's
+# own movement are the ship's normal reach, in the same order and with the same routes: a step never costs less than
+# nothing, so every state on the way to them is one of them. That fails after firing (a separate budget), and when the ship
+# has less movement than a slip or a reverse costs (a first step is cut to what is left), so those cases answer null and each
+# question runs its own search.
+const BURN_MP := 3
+var _burn = null   # [ship, its movement before the burn, _reach_stamp, reach], from aiAbilities to aiUnit's move
+func _burn_reach(u) -> Variant:
+	var R := moveRules(u)
+	_burn = null
+	if not _memo_on() or u["side"] == "player" or jt(u.get("isSq")) or jt(u.get("postFire")): return null
+	if R["slip"] < 1 or R["rev"] < 1 or u["mp"] < maxf(R["slip"], R["rev"]): return null
+	var reach := computeReach(u, true, true, BURN_MP)
+	_burn = [u, u["mp"], _reach_stamp(u), reach]
+	return reach
+# Everything but movement points that a reach search of an enemy ship reads. A ram, a death or a wreck in between changes it.
+func _reach_stamp(u) -> Array:
+	_sync_board()
+	var stamp := [_ter_was, u.get("turnsLeft"), u.get("noTurn"), u.get("pivotUsed"), u.get("postFire")]
+	for x in B["units"]: stamp.append_array([x["q"], x["r"], x.get("facing"), x["side"], x.get("dead"), x.get("treeOff")])
+	return stamp
+# The ship's reach for its move: the Overburn search again if nothing it read has changed, else a new one.
+func _ai_move_reach(u) -> Dictionary:
+	var kept = _burn
+	_burn = null
+	if kept == null or not is_same(kept[0], u): return computeReach(u, true, true)
+	var burned: bool = u["mp"] == kept[1] + BURN_MP
+	var stamp := _reach_stamp(u)
+	if not (burned or u["mp"] == kept[1]) or not is_same(stamp[0], kept[2][0]) or stamp != kept[2]: return computeReach(u, true, true)
+	var reach: Dictionary = kept[3]
+	return reach if burned else {"states": reach.states.filter(func(st): return st.cost <= u["mp"]), "routes": reach.routes}
+
+# What Overburn is worth before any search: true for a ram it makes better, false when a gun already bears, else null.
+func _ai_burn_now(u, foes: Array) -> Variant:
 	var boosted := dup(u)
-	boosted["mp"] += 3
+	boosted["mp"] += BURN_MP
 	boosted["ramBoost"] = 1.5
 	if not _ai_runner(u) and not _ai_on_relay(u) and _ai_ram_burn(u, boosted, ramInfo(u), ramInfo(boosted)): return true
-	var guns := readyList(u)
-	for w in guns:
+	for w in readyList(u):
 		if w.k == "flak": continue
 		for t in foes:
 			if inReach(u, w, t): return false
+	return null
+
+# abilityUseful and _ai_overburn for a ship that may use Overburn. Both only ask, so the cheap answer can come first.
+func _ai_burns(u, foes: Array) -> bool:
+	if not _memo_on(): return abilityUseful(u) and _ai_overburn(u, foes)
+	var now = _ai_burn_now(u, foes)
+	if now == false: return false
+	var burn = _burn_reach(u)
+	return _overburnOpens(u, burn) and (now == true or _ai_burn_gains(u, foes, burn))
+
+func _ai_overburn(u, foes: Array) -> bool:
+	var now = _ai_burn_now(u, foes)
+	return now if now != null else _ai_burn_gains(u, foes)
+
+func _ai_burn_gains(u, foes: Array, burn = null) -> bool:
+	var guns := readyList(u)
 	# A normal move that already brings guns to bear saves the cooldown.
 	# Compare the extra destinations with the normal ones in one reach search.
 	var normal_dist := _mind(u, foes)
 	var burn_dist := normal_dist
 	var opens_shot := false
 	var view := dup(u)
-	for s in computeReach(boosted, true).states:
+	for s in (computeReach(u, true, false, BURN_MP) if burn == null else burn).states:
 		_update_state_view(view, s, u.get("hexMoved"), false)
 		var extra: bool = s.cost > u["mp"]
 		if extra: burn_dist = _mind(view, foes, burn_dist)
@@ -8514,7 +8935,7 @@ func _ai_nova_hex(u) -> Variant:
 	var units := alive()
 	var best = null
 	var best_value := 0.0
-	for h in novaTargets(u):
+	for h in _nova_hits(u, units.filter(func(x): return x["side"] != u["side"])):
 		var value := _ai_nova_value(u, h, units)
 		if value > best_value:
 			best_value = value
@@ -8569,7 +8990,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 		for t in foes:
 			if not jt(t.get("isSq")) and hdist(t, u) <= 4: tot += float(z0(t.get("shp")))
 		if tot >= 30: useAbility(u)
-	if pre and u.get("ab") == "overburn" and nearF != null and abilityUseful(u) and _ai_overburn(u, caps("player")): useAbility(u)
+	if pre and u.get("ab") == "overburn" and nearF != null and canAbility(u) and _ai_burns(u, caps("player")): useAbility(u)
 	if u.get("ab") == "blink" and abilityUseful(u) and nearF != null:
 		var go = false
 		if pre:
@@ -8668,6 +9089,31 @@ func _ai_bow_exits(v) -> Array:
 		exits.append({"q": v.q + d[0] * steps, "r": v.r + d[1] * steps})
 	return exits
 
+# _ai_bow_score, reading what the hex already settles. A bow gun's arc is the forward arc, so at an angle inside it the rest of
+# inReach does not depend on the facing.
+func _ai_bow_cell(v, plan: AiApproach, cell: AiCell) -> void:
+	for t in plan.bow_targets:
+		var d := hdist(v, t)
+		if d < 1 or treeDeepBlocks(v, t) or quietBlocks(v, t): continue
+		if plan.bow_guns.any(func(w): return d <= w.opt and d <= w["r"]) and los(v, t): cell.bow_aims.append(angTo(v, t))
+	for h in plan.nova_centres:
+		var d := hdist(v, h)
+		if d < 3 or d > 9: continue
+		cell.nova_aims.append(angTo(v, h)); cell.nova_hexes.append(h)
+	cell.nova_worth.resize(cell.nova_hexes.size())
+func _ai_bow_score_at(v, plan: AiApproach, cell: AiCell) -> float:
+	var best := 0.0; var facing := float(v["facing"])
+	for bearing in cell.bow_aims:
+		var angle := absf(_relative_bearing(bearing, facing))
+		if angle <= 60.5: best = maxf(best, 3.0 - angle / 30.0)
+	for i in range(cell.nova_aims.size()):
+		var angle := absf(_relative_bearing(cell.nova_aims[i], facing))
+		var aim := 5.0 - angle / 30.0
+		if angle > 60.5 or not (aim > best): continue
+		if cell.nova_worth[i] == 0: cell.nova_worth[i] = 1 if _ai_nova_value(v, cell.nova_hexes[i], plan.nova_units) >= AI_NOVA_MIN else 2
+		if cell.nova_worth[i] == 1: best = aim
+	return best
+
 func _ai_spacing_cost(v, occ: Dictionary, lanes: Dictionary) -> float:
 	var cost := 0.0
 	if _fp2(v):
@@ -8680,6 +9126,22 @@ func _ai_spacing_cost(v, occ: Dictionary, lanes: Dictionary) -> float:
 		for h in footOf(v):
 			cost = maxf(cost, lanes.get(hexId(h.q, h.r), 0.0))
 	return cost
+
+# What every pose on one hex shares while a move is chosen (for a two-hex ship, one hex and facing).
+class AiCell:
+	var near := 0.0         # nearest foe
+	var relay := false
+	var flat := 0.0         # the sum of spacing, range_cost, escort and last
+	var spacing := 0.0
+	var range_cost := 0.0   # for standing off the range its doctrine wants
+	var walk := -1.0        # for the way to a target, once a pose with no shot asks
+	var push := 0.0         # the same for a boss pressing forward
+	var escort := PackedFloat64Array()   # score terms for staying by the flagship
+	var last := PackedFloat64Array()     # score terms added last: the sync net, the objective, the gravity well
+	var bow_aims := PackedFloat64Array()
+	var nova_aims := PackedFloat64Array()
+	var nova_hexes := []
+	var nova_worth := PackedByteArray()  # 0 not asked, 1 worth it, 2 not
 
 func aiUnit(u) -> void:
 	if jt(u.get("isSq")):
@@ -8699,6 +9161,7 @@ func aiUnit(u) -> void:
 	if jt(B.get("over")) or jt(u.get("dead")) or u["side"] != "enemy": return
 	u["_calledUsed"] = false
 	B["aiActive"] = u
+	_burn = null
 	if not live.call(): return
 	var foes = alive("player")
 	if foes.size() == 0: return
@@ -8708,7 +9171,8 @@ func aiUnit(u) -> void:
 	if may_ram: tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return
 	var ready = readyList(u)
-	var reach := computeReach(u, true, true)
+	eval_begin()   # to eval_end below nothing moves, fires or draws a die
+	var reach := _ai_move_reach(u)
 	var states: Array = reach.states
 	var minR = INF
 	for w in ready:
@@ -8722,7 +9186,7 @@ func aiUnit(u) -> void:
 	var pff = []
 	for f in foes:
 		if not jt(f.get("isSq")) or jt(u.get("isSq")): pff.append(f)
-	var PF = pathField(pff)
+	var PF: Variant = pathField(pff) if unloaded else null   # else built by the first pose with no shot
 	var startDist = fieldDist(PF, u, _mind(u, pff, 99)) if unloaded else 0.0
 	var vet = aiVet(); var focus = aiRefreshFocus() if vet else null
 	var cliff = 25.0 + 3.0 * (clampf(z0(u["t"].get("cp")), 1.0, 7.0) - 3.0)
@@ -8760,56 +9224,109 @@ func aiUnit(u) -> void:
 	var move_rules := moveRules(u)
 	var burn_evade := jt(g(u.get("fx"), "burnEv"))
 	var line_evade := jt(g(u.get("fx"), "lineEv"))
-	var offense_uses_motion := jt(g(u.get("fx"), "stillPct")) or jt(g(u.get("fx"), "momPct")) or jt(move_rules["rake"])
-	var offense_uses_facing := (treeSkill("silentArchive") != null and cmdActive("player", "hunt")) or jt(g(u.get("fx"), "chaser")) or _fp2(u)   # issue 1653 Swivel Arc Mounts
+	var damage_motion := 1 if treeSkill("inheritedAim") != null else 0
+	if jt(g(u.get("fx"), "stillPct")) or jt(g(u.get("fx"), "momPct")) or jt(move_rules["rake"]): damage_motion = 4
+	var offense_off_bow := treeSkill("silentArchive") != null and cmdActive("player", "hunt")
+	var two := _fp2(u)   # R497: a two-hex hull reaches from both hexes, so its facing is part of the cell
 	var candidate = dup(u)
 	var start_moved = u.get("hexMoved")
 	# Issue 4161: no ship moves until the best state is picked, so these two hold for every candidate
 	var obj_pre: AiObjPrep = null if states.is_empty() else _aiObjPrep(u)
 	var ram_occ: Variant = unitMap() if score_ram and not states.is_empty() else null
 	var approach := _ai_approach(u, ready, pff, runner)
-	eval_begin()
+	var cells := {}   # AiCell by hex
+	var hub = syncAnchor(u["side"]) if u.get("fac") == "meridian" and not jt(u.get("anchor")) else null   # syncPull, with the net's centre looked up once
+	var hub_reach = syncR(u["side"]) if hub != null else 0
+	var offense_plan: Array[AiOffenseTarget] = []
+	if _evc: offense_plan = _ai_offense_plan(u, ready, foes)
+	# Scored in two passes. Threat is the dearest term and can only lower a score, so the first pass works out everything else
+	# and the second finishes the poses best first, dropping one that already trails before its threat is known. The pick is
+	# the one a single pass in order makes: the highest score and, on a tie, the earliest pose.
+	var offs := PackedFloat64Array()
+	var bows := PackedFloat64Array()
+	var rams := PackedFloat64Array()
+	var rears := PackedFloat64Array()
+	var tops := PackedFloat64Array()   # the score with no threat
+	var order := PackedInt64Array()
+	var homes: Array[AiCell] = []
+	var has_bow: bool = not approach.bow_targets.is_empty() or not approach.nova_centres.is_empty()
+	var has_spacing: bool = not approach.spacing_occ.is_empty() or not approach.lanes.is_empty()
+	var walks := not is_same(u, B.get("mapTrialQuarry"))
+	var moved0 = z0(start_moved)
 	for s in states:
-		_update_state_view(candidate, s, start_moved, false)
+		candidate["q"] = s.q; candidate["r"] = s.r; candidate["facing"] = s.f; candidate["hexMoved"] = moved0 + s.move_hexes   # _update_state_view
+		var cell_key := hexId(s.q, s.r) * 8 + (int(s.f) if two else 0)
 		var off := 0.0
 		if _evc:
-			# These are the moving enemy shooter's motion and aim inputs in dmgMult and hitChance.
-			var pose_motion := int(candidate["hexMoved"]) if offense_uses_motion else (0 if int(candidate["hexMoved"]) == 0 else 1)
-			var pose := Vector2i(pose_motion, int(candidate["facing"]) if offense_uses_facing else 0)
-			off = _ai_offense(candidate, ready, foes, offense_cells, offense_best, pose, vet, focus)
+			off = _ai_offense(candidate, offense_plan, offense_cells, cell_key, offense_best, damage_motion, offense_off_bow, vet, focus)
 		else:
 			off = evalOffenseVet(candidate, ready, foes, focus) if vet else evalOffense(candidate, ready, foes)
-		var threat = evalThreatVet(candidate, threat_guns, threat_cells, move_rules, burn_evade, line_evade) if vet else evalThreat(candidate, foes, true)
-		var score: float = off - threat * tw
-		if vet and threat >= u["hp"]: score -= cliff
-		if threat < u.hp and (not approach.bow_targets.is_empty() or not approach.nova_centres.is_empty()):
-			score += _ai_bow_score(candidate, approach)
-		if not approach.spacing_occ.is_empty() or not approach.lanes.is_empty():
-			score -= _ai_spacing_cost(candidate, approach.spacing_occ, approach.lanes)
-		var hd := _mind(candidate, pff, 99) if score_range or off <= 0 or unloaded else 99.0
-		if score_range:
-			if prof["range"] > 0: score -= max(0, prof["range"] - hd) * prof["rw"]
-			else: score -= max(0, hd + prof["range"]) * prof["rw"]
-		var ram_damage := 0.0
-		if score_ram and u.mp - s.cost >= 2 and not _ai_on_relay(candidate):
-			ram_damage = ramSetup(candidate, u, min(ram_budget, u.mp - s.cost), ram_occ)
-			score += ram_damage * ram_weight
+		var cell: AiCell = cells.get(cell_key)
+		if cell == null:
+			cell = AiCell.new()
+			if _evc: cells[cell_key] = cell
+			if has_spacing: cell.spacing = _ai_spacing_cost(candidate, approach.spacing_occ, approach.lanes)
+			cell.near = _mind(candidate, pff, 99)
+			if score_range: cell.range_cost = (max(0, prof["range"] - cell.near) if prof["range"] > 0 else max(0, cell.near + prof["range"])) * prof["rw"]
+			cell.relay = score_ram and _ai_on_relay(candidate)
+			if flE != null:
+				var dv = hdist(candidate, flE); cell.escort.append(-(max(0, dv - 3) * (0.6 if escIn >= 2 else 2.0)))
+				if dv <= 3:
+					for x in escO:
+						if hdist(x, candidate) == 1: cell.escort.append(-1.0)
+			if hub != null: cell.last.append(-(max(0, hdist(candidate, hub) - hub_reach) * formation_weight * hunter_formation_weight))
+			cell.last.append(aiObjScore(u, candidate, obj_pre)); cell.last.append(aiWellScore(u, candidate))
+			if has_bow and _evc: _ai_bow_cell(candidate, approach, cell)
+			cell.flat = -cell.spacing - cell.range_cost
+			for term in cell.escort: cell.flat += term
+			for term in cell.last: cell.flat += term
+		var top: float = off + cell.flat - s.cost * 0.05
+		if has_bow:
+			var bow := _ai_bow_score_at(candidate, approach, cell) if _evc else _ai_bow_score(candidate, approach)
+			bows.append(bow); top += bow
+		if score_ram:
+			var ram_damage := 0.0
+			if u.mp - s.cost >= 2 and not cell.relay: ram_damage = ramSetup(candidate, u, min(ram_budget, u.mp - s.cost), ram_occ)
+			rams.append(ram_damage); top += ram_damage * ram_weight
 		if rear_w != 0.0:   # issue 1160: a persona with the rear flag (Cunning) works round to your flanks
-			score += aiRearScore(candidate, ready, foes) * rear_w
-		if flE != null:
-			var dv = hdist(candidate, flE); score -= max(0, dv - 3) * (0.6 if escIn >= 2 else 2.0)
-			if dv <= 3:
-				for x in escO:
-					if hdist(x, candidate) == 1: score -= 1
-		if not is_same(u, B.get("mapTrialQuarry")) and (off <= 0 or unloaded):
-			var nd = fieldDist(PF, candidate, hd)
-			score -= max(0, startDist - nd if unloaded else nd - minR) * 4.0
-			if pkg3a_push and not unloaded: score -= nd * 1.5
+			var rear := aiRearScore(candidate, ready, foes) * rear_w
+			rears.append(rear); top += rear
+		if walks and (off <= 0 or unloaded):
+			if cell.walk < 0.0:
+				if PF == null: PF = pathField(pff)
+				var nd := fieldDist(PF, candidate, cell.near)
+				cell.walk = max(0, startDist - nd if unloaded else nd - minR) * 4.0
+				if pkg3a_push and not unloaded: cell.push = nd * 1.5
+			top -= cell.walk + cell.push
+		order.append(int(-top * 1024.0) * 1048576 + offs.size())
+		offs.append(off); tops.append(top); homes.append(cell)
+	var drop: bool = _evc and tw >= 0.0
+	if drop: order.sort()
+	var best_i := -1
+	for packed in order:
+		var i := packed & 1048575
+		if drop and tops[i] + 0.000001 < bestScore: continue   # the margin is far above any rounding between the two sums
+		var s: Dictionary = states[i]
+		_update_state_view(candidate, s, start_moved, false)
+		var threat = evalThreatVet(candidate, threat_guns, threat_cells, move_rules, burn_evade, line_evade) if vet else evalThreat(candidate, foes, true)
+		# The one order of addition: the last digits decide ties.
+		var cell := homes[i]
+		var score: float = offs[i] - threat * tw
+		if vet and threat >= u["hp"]: score -= cliff
+		if has_bow and threat < u.hp: score += bows[i]
+		score -= cell.spacing
+		score -= cell.range_cost
+		if score_ram: score += rams[i] * ram_weight
+		if rear_w != 0.0: score += rears[i]
+		for term in cell.escort: score += term
+		if walks and (offs[i] <= 0 or unloaded):
+			score -= cell.walk
+			score -= cell.push
 		score -= s.cost * 0.05
-		score -= syncPull(u, candidate) * formation_weight * hunter_formation_weight
-		score += aiObjScore(u, candidate, obj_pre); score += aiWellScore(u, candidate)
-		if score > bestScore:
-			bestScore = score; best = s; best_ram = ram_damage > 0
+		for term in cell.last: score += term
+		if score > bestScore or (score == bestScore and i < best_i):
+			bestScore = score; best_i = i
+	if best_i >= 0: best = states[best_i]; best_ram = score_ram and rams[best_i] > 0
 	eval_end()
 	var vctx = {"started": false, "result": null, "brace": false}
 	if best != null and (best.move_hexes > 0 or best.t > 0):

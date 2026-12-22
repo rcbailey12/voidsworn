@@ -8,16 +8,17 @@
 #    example recomputed here and by the rules' nearRangeCost; both follow a changed table.
 # 2d. Issue 1454 run 2 item 4: the Terrain and Movement rows agree. The kinds the movement rule lets a ship cross (rules.gd
 #    reach: rock and hulk) say so with MOVE_BASE.over in their words and never "Blocks movement"; the other blockers still
-#    say they block movement; every blocker blocks line of fire.
+#    say they block movement; every blocker blocks line of fire. Which kinds may be crossed is found by moving a ship at each.
 # 3. The page builds as Controls (each faction group folded behind a disclosure) with every text inside the Help caps.
 extends SceneTree
 
 const RR := preload("res://ui/theme/rules_reference.gd")
 const Rules := preload("res://rules/rules.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
+const API := preload("res://rules/battle_api.gd")
 
 var fails := 0
-const CROSSABLE := ["rock", "hulk"]   # rules.gd reach: blocks(tt) and tt is rock or hulk -> cross for MOVE_BASE.over
+const CROSSABLE := ["rock", "hulk"]   # what a ship may cross for MOVE_BASE.over; _crossing_faults holds the rules to it
 
 
 func _check(ok: bool, what: String) -> void:
@@ -64,6 +65,51 @@ static func _near_ok(r: RefCounted, secs: Array) -> bool:
 				and str(row[2]).contains("%s at %d hexes: %s - %s = %s." % [w["n"], best + 1, RR._n(by_hand), RR._n(w["fall"]), RR._n(far_hand)]):
 			far_row = true
 	return near_row and far_row
+
+
+# Where the move rules disagree with CROSSABLE. One cruiser that cannot turn faces one hex of each blocking kind. Straight
+# over it is two steps plus MOVE_BASE.over; round it by two slips is dearer, so the price of the far side tells which it did.
+static func _crossing_faults() -> Array:
+	var api := API.new()
+	var error: String = api.load_rules()
+	if error != "": return [error]
+	api.new_battle_scenario({"seed": 1454, "admiral": "vex", "fleet": ["penitent"], "fac": "sunward", "enemies": ["penitent"],
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
+	var r: RefCounted = api.R
+	var ship: Dictionary = r.caps("player")[0]
+	var ahead: Array = r.DIRS[0]
+	ship.merge({"q": 6.0, "r": 8.0, "facing": 0, "turnsLeft": 0}, true)
+	r.caps("enemy")[0].merge({"q": 14.0, "r": 8.0}, true)
+	r.SOLID = null
+	var at: String = r.hkey(6 + ahead[0], 8 + ahead[1])
+	var beyond: String = r.hkey(6 + 2 * ahead[0], 8 + 2 * ahead[1])
+	var over := float(r.moveRules(ship)["over"])
+	var round_it := 2.0 * float(r.moveRules(ship)["slip"]) + 1.0
+	var faults := []
+	if over <= 0.0 or 2.0 + over >= round_it: faults.append("the test ship pays %s to cross, too near the %s way round" % [over, round_it])
+	r.B["terrain"] = {}
+	if _reach_cost(r, ship, 12, beyond) != 2.0: faults.append("an open lane should cost 2")
+	for kind: String in r.TB.BLOCKING:
+		if not r.jt(r.TB.BLOCKING[kind]): continue   # the table itself, so a rule that forgets a kind is caught
+		r.B["terrain"] = {at: kind}
+		var cross: bool = kind in CROSSABLE
+		var cost := _reach_cost(r, ship, 12, beyond)
+		if cost != (2.0 + over if cross else round_it): faults.append("%s: the far side costs %s" % [kind, cost])
+		if _reach_cost(r, ship, 2.0 + over, beyond) != (2.0 + over if cross else INF): faults.append("%s: wrong with just enough movement to cross" % kind)
+		if _reach_cost(r, ship, 1.0 + over, beyond) != INF: faults.append("%s: crossed without paying" % kind)
+		ship["mp"] = 12
+		var reach: Dictionary = r.computeReach(ship)
+		if reach.map.has(at) or reach.states.any(func(s: Dictionary) -> bool: return r.hkey(s.q, s.r) == at): faults.append("%s: a move ends on it" % kind)
+		var flown: bool = reach.states.any(func(s: Dictionary) -> bool: return s.path.any(func(step: Dictionary) -> bool: return r.hkey(step.q, step.r) == at))
+		if flown != cross: faults.append("%s: %s" % [kind, "a route flies through it" if flown else "no route flies through it"])
+	return faults
+
+
+# The least movement that takes the ship to a hex, INF if it cannot get there.
+static func _reach_cost(r: RefCounted, ship: Dictionary, mp: float, hex: String) -> float:
+	ship["mp"] = mp
+	var found = r.computeReach(ship).map.get(hex)
+	return INF if found == null else float(found.cost)
 
 
 func _init() -> void:
@@ -121,8 +167,8 @@ func _init() -> void:
 	var ex1: Dictionary = RR.near_range_example(r, 1)
 	print("      worked examples: %s aim %d, best %d: %d at %d hexes, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"]), int(ex1["aim"]), int(ex1["d"])])
 	# 2d. Terrain and Movement agree
-	var rsrc := FileAccess.get_file_as_string("res://rules/rules.gd")
-	_check(rsrc.contains('if tt != "rock" and tt != "hulk": continue'), "rules.gd reach still lets a ship cross only rock and hulk (update CROSSABLE here if not)")
+	var faults := _crossing_faults()
+	_check(faults.is_empty(), "a ship crosses only %s, for the extra movement, and never stops on one (update CROSSABLE here if not) (%s)" % [CROSSABLE, faults])
 	var terr_bad: Array = []
 	var over_words := "%s extra movement point" % RR._n(r.MOVE_BASE["over"])
 	for k in r.TB.TERRAIN_INFO:
