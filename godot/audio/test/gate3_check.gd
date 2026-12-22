@@ -146,12 +146,14 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 		for source in row.sources:
 			if is_superseded:
 				# Wave 4B (#3549, #4255, #4211): misplaced Chorus-named shield hits replaced by dedicated Wave 4B picks.
+				var rep := str(superseded_waveh[key])
 				_check(not (source.file in files) and not FileAccess.file_exists("res://audio/clips/" + str(source.file))
-					and superseded_waveh[key] in files,
-					source.file + " superseded by " + str(superseded_waveh[key]))
+					and rep in files and not taken.has(rep),
+					source.file + " superseded by " + rep)
+				taken[rep] = true
 			else:
 				_check(source.file in files and not taken.has(source.file), source.file + " is indexed exactly once in Wave H")
-			taken[source.file] = true
+				taken[source.file] = true
 		if row.action == "body":
 			_check(Mix.body_set("hit", "", row.faction) == key, key + " belongs to its struck faction")
 			continue

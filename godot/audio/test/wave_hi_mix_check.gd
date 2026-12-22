@@ -256,6 +256,7 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 		"shield_hit_sunward_waveh": "shield_hit_sunward_w4b_t3.ogg",
 		"shield_hit_glasswright_waveh": "shield_hit_glasswright_w4b_t4.ogg",
 	}
+	var superseded_files := {}
 	var live_files := {}
 	for row in live["wires"]:
 		var key := str(row.get("set", ""))
@@ -274,12 +275,14 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 					"Wave 4B shield replacement live under %s: %s" % [key, rep])
 				var rep_st: AudioStream = Sfx._load(rep_path)
 				_check(rep_st != null and rep_st.get_length() > 0.05, "Wave 4B shield stream loads: " + rep)
+				superseded_files[fname] = rep
+				live_files[rep] = true
 			else:
 				_check(FileAccess.file_exists(path), "Wave H file exists on disk: " + fname)
 				_check(fname in indexed, "Wave H file indexed under %s: %s" % [key, fname])
 				var st: AudioStream = Sfx._load(path)
 				_check(st != null and st.get_length() > 0.05, "Wave H stream loads with positive length: " + fname)
-			live_files[fname] = true
+				live_files[fname] = true
 	_check(live_files.size() == 91, "wiring_waveh_live.json accounts for all 91 approved files (%d)" % live_files.size())
 
 	# Later rounds fill the gaps left by the first round.
@@ -290,7 +293,9 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 			var pick := str(picks[id].get("pick", "none"))
 			if pick != "none":
 				approved += 1
-				_check(live_files.has("%s_%s.ogg" % [id, pick]), "approved take stays live: " + id)
+				var pick_file := "%s_%s.ogg" % [id, pick]
+				var expected_live: String = str(superseded_files.get(pick_file, pick_file))
+				_check(live_files.has(expected_live), "approved take stays live: " + id)
 		_check(approved == (63 if path == WAVE_H_1201 else 25), "all approved picks checked in " + path)
 
 	var critical := {

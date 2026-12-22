@@ -1556,11 +1556,11 @@
    },
    "deathless": {
     "0": { "weapon_body_obsidian_waveh": [-1.68, -1.79, -1.53, -1.94] },
-    "1": { "weapon_body_obsidian_waveh": [-0.55, -0.68, -0.42, -0.83] },
-    "2": { "weapon_body_obsidian_waveh": [0.55, 0.23, 0.6, 0.1] },
-    "3": { "weapon_body_obsidian_waveh": [1.48, 0.85, 1.44, 0.74] },
-    "4": { "weapon_body_obsidian_waveh": [2.07, 0.94, 1.93, 0.82] },
-    "5": { "weapon_body_obsidian_waveh": [5.24, 3.6, 5.02, 3.48] }
+    "1": { "weapon_body_obsidian_waveh": [-0.56, -0.68, -0.41, -0.83] },
+    "2": { "weapon_body_obsidian_waveh": [0.5, 0.38, 0.64, 0.23] },
+    "3": { "weapon_body_obsidian_waveh": [1.31, 1.2, 1.45, 1.04] },
+    "4": { "weapon_body_obsidian_waveh": [1.69, 1.57, 1.84, 1.4] },
+    "5": { "weapon_body_obsidian_waveh": [4.63, 4.5, 4.77, 4.33] }
    }
   }
  },
@@ -4662,12 +4662,12 @@
     "5": { "boom_small_metal": [2.7, 2.62, 2.59, 2.53], "weapon_body_organic_waveh": [2.82, 1.72, 2.67, 1.6], "weapon_body_crystal_waveh": [2.99, 1.35, 2.83, 1.2], "weapon_body_obsidian_waveh": [4.39, 0.48, 4.24, 0.32] }
    },
    "ithar": {
-    "0": { "weapon_body_crystal_waveh": [-0.56, -0.13, 0.16, -0.35] },
-    "1": { "weapon_body_crystal_waveh": [0.63, 1.03, 1.3, 0.8] },
-    "2": { "weapon_body_crystal_waveh": [1.67, 2, 2.27, 1.75] },
-    "3": { "weapon_body_crystal_waveh": [2.4, 2.54, 2.86, 2.29] },
-    "4": { "weapon_body_crystal_waveh": [2.5, 2.27, 2.73, 2.02] },
-    "5": { "weapon_body_crystal_waveh": [5, 4.46, 5.05, 4.23] }
+    "0": { "weapon_body_crystal_waveh": [-0.56, -0.14, 0.16, -0.35] },
+    "1": { "weapon_body_crystal_waveh": [0.62, 1.05, 1.34, 0.83] },
+    "2": { "weapon_body_crystal_waveh": [1.65, 2.05, 2.34, 1.84] },
+    "3": { "weapon_body_crystal_waveh": [2.33, 2.66, 2.96, 2.45] },
+    "4": { "weapon_body_crystal_waveh": [2.31, 2.51, 2.81, 2.29] },
+    "5": { "weapon_body_crystal_waveh": [4.68, 4.76, 5.06, 4.54] }
    },
    "chorus": {
     "0": { "weapon_body_organic_waveh": [-4.48, -2.32, -4.19, -2.4] },
