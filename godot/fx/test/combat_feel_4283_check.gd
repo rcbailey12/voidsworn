@@ -2,14 +2,16 @@ extends SceneTree
 # godot --headless --path godot --script res://fx/test/combat_feel_4283_check.gd
 # Issue 4283 (Refs 4255, audit PR 3A): eight combat feel fixes, each on the path the game plays.
 # 1. A held beam's shield rings carry the hit's own shield level, never a spent shield's.
-# 2. Rockets, Chorus wounds and crits share one hit-stop every 0.3 s; shake and punch stay with each hit.
-# 3. A launched wing hides until its first craft arrives, its hex cannot be clicked before that, the bay sends the wing's
-#    real craft count, and the launch cue plays at the bay as the first craft leaves.
+# 2. Rockets, Chorus wounds and crits share one hit-stop every 0.3 s; shake and punch stay with each hit. A crit's later
+#    beat never holds the gate against a hit that lands before it.
+# 3. A launched wing hides until its first craft arrives, also when its carrier moves first. Its hex cannot be clicked and
+#    draws no red ring before that, the bay sends the wing's real craft count, and the launch cue plays at the bay as the
+#    first craft leaves.
 # 4. A ram throws the rammer back off its own bow, and the target's shield soak reaches the hit.
 # 5. The strained shield pulse stays under WCAG 2.3.1's three a second in both shield shaders.
 # 6. A near miss draws no shield glint on a shield that broke in the same volley.
 # 7. Each close-up sets its own blur falloff, and the kill cut-in's blur eases out; every other release stays instant.
-# 8. Motion without the held button ends a camera drag.
+# 8. Lost focus, a pause, a modal or motion without the held button ends a camera drag and any half-finished board click.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -23,12 +25,22 @@ var failures := 0
 
 
 class BattleFixture extends "res://scenes/battle/battle.gd":
-	var mute := false   # the batch loop runs, its events draw nothing
+	var mute := false      # the batch loop runs, its events draw nothing
+	var my_turn := false   # the player may act, and one gun bears on every enemy
+	var refreshes := 0
 	func _ready() -> void:
 		set_process(false)
 	func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void:
 		if not mute:
 			await super._play_event(e, batch_view, breaking_hit)
+	func _can_act() -> bool:
+		return my_turn
+	func _usable(_u: Dictionary) -> bool:
+		return my_turn
+	func _firing_set(_id: String, _free_only := true, _pick = null) -> Array:
+		return [0]
+	func _refresh_ui() -> void:
+		refreshes += 1
 
 
 class TestBoard extends Node3D:
@@ -37,6 +49,9 @@ class TestBoard extends Node3D:
 
 
 class TestHud extends CanvasLayer:
+	var menu: Control = null
+	var ask_panel: Control = null
+	var endcard: Control = null
 	func letterbox(_on: bool) -> void:
 		pass
 	func add_log(_m: String, _c: String) -> void:
@@ -196,6 +211,26 @@ func _gap(stops: Array) -> float:
 	return least
 
 
+# A bioplasma crit lands at 0, its crit beat is due at 0.12, and a torpedo lands between the two. [[seconds in, frames]]
+func _crit_then_torpedo(faction: String) -> Array:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := _fx(world)
+	fx.rng.seed = 4283
+	var ship = _hull(fx, "b", Vector3(0, 0, 60), faction, false)
+	var at: float = fx.now + 0.1
+	# The crit is a medium gun's: a heavy one stops the clock on its own landing, before either beat.
+	for row in [["spine", at, true, 2], ["torp", at + 0.05, false, 3]]:
+		var hd := {"shield": 0, "hull": 6, "section": "mid", "crit": row[2]}
+		var contact: Dictionary = WEAP._target(fx, ship, ship.to_world(ship.hull.core), Vector3.ZERO, true, hd, 0, 1.0)
+		WEAP._impact(fx, row[0], row[3], ship, contact, row[1], Color.WHITE, Vector3(0, 0, 1), hd, 1.0, 0.0)
+	_step_to(fx, at + 0.6)
+	var out := fx.stops.map(func(s): return [s[0] - at, s[1]])
+	fx.release()
+	world.free()
+	return out
+
+
 func _hit_stops() -> void:
 	print("-- 2 hit-stops")
 	for faction in ["sunward", "chorus"]:
@@ -213,6 +248,10 @@ func _hit_stops() -> void:
 			var world := fx.get_parent()
 			fx.release()
 			world.free()
+	for faction in ["sunward", "chorus"]:
+		var stops := _crit_then_torpedo(faction)
+		_check(stops.size() == 1 and stops[0][1] == 4 and absf(stops[0][0] - 0.05) < 0.001,
+			"a bioplasma crit's later beat leaves the stop to the torpedo that lands first (%s target: %s)" % [faction, str(stops)])
 	var pair := _volley("sunward", "torp", 2, false)
 	_check(pair.stops.size() == 2 and pair.stops.all(func(s): return s[1] == 4),
 		"a torpedo pair still stops the clock twice, four frames each (%s)" % str(pair.stops))
@@ -340,6 +379,16 @@ func _camera() -> void:
 		_check([rig.a, rig.b, rig.t] == held and rig._drag == 0, "motion without the %s button ends the drag" % drag[2])
 		_motion(rig, Vector2(40, 12), drag[1])
 		_check([rig.a, rig.b, rig.t] == held, "the ended %s drag stays ended until the next press" % drag[2])
+		for lost in [0, Node.NOTIFICATION_APPLICATION_FOCUS_OUT, Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
+			_press(rig, drag[0])
+			_motion(rig, Vector2(40, 12), drag[1])
+			if lost != 0:
+				rig.notification(lost)
+			for i in 40:
+				rig._process(0.1)
+			_check(rig.manual_camera_active() == (lost == 0), ("a still, held %s drag keeps the camera after four idle seconds" if lost == 0
+				else "losing focus gives the camera back without any motion (%s drag)") % drag[2])
+			rig.cancel_drag()
 	rig.free()
 
 
@@ -414,6 +463,10 @@ func _battle() -> void:
 	battle.mute = false
 	_check(hidden and battle.views["w3"].visible, "a wing shot at before its craft land shows before the hit plays")
 
+	await _moving_carrier(battle, fx, sfx)
+	_enemy_wing(battle)
+	_gestures(battle)
+
 	print("-- 4 ram")
 	fx.orders.clear()
 	await battle._play_event({"t": "ram", "unit": "a", "target": "b", "path": [], "dmg": 9, "recoil": 3, "soak": 5, "section": "mid"})
@@ -449,3 +502,76 @@ func _battle() -> void:
 	fx.release()
 	battle.queue_free()
 	await process_frame
+
+
+# The carrier drifts between the order and the first craft leaving: the reveal and the cue follow the real departure.
+func _moving_carrier(battle: BattleFixture, fx: RecFX, sfx: TestSfx) -> void:
+	_step_to(fx, fx.now + 3.0)   # the earlier launches have flown out
+	sfx.plays.clear()
+	await battle._play_event({"t": "wing", "unit": "w4", "parent": "a", "kind": "fighter", "q": 3, "r": 0})
+	battle.V = {"units": [{"id": "w4", "side": "player", "q": 3, "r": 0, "dead": false}]}
+	var run: Dictionary = fx.ship("a").get_meta("launch_run", {})
+	var planned: float = run["arrive"]
+	var bay: Vector3 = run["p"]
+	battle.views["a"].position += Vector3(-9, 0, 0)
+	_step_to(fx, float(run["leave"]) + 0.02)
+	var lead: Dictionary = fx.dstate.craft_runs[0]
+	var lands: float = lead.t0 + lead.life
+	_check(is_equal_approx(run["arrive"], lands) and lands > planned + 0.1, "a carrier that moved 9 units off lands its first craft later (%.3f, planned %.3f)" % [lands, planned])
+	var cue := sfx.of("launch")
+	_check(cue.size() == 1 and cue[0][1] == lead.a and (cue[0][1] as Vector3).distance_to(bay) > 5.0, "the launch cue plays where the bay is now (%s, was %s)" % [str(cue), str(bay)])
+	_step_to(fx, lands - 0.03)
+	battle._step_wing_arrivals()
+	_check(not battle.views["w4"].visible and battle._unit_at(3, 0).is_empty(), "the wing stays hidden and unclickable past the planned time")
+	_step_to(fx, lands)
+	battle._step_wing_arrivals()
+	_check(battle.views["w4"].visible and battle._unit_at(3, 0).get("id") == "w4", "and shows as the craft really lands")
+	battle.views["a"].position += Vector3(9, 0, 0)
+	await battle._play_event({"t": "wing", "unit": "w5", "parent": "a", "kind": "fighter", "q": 3, "r": 1})
+	fx.remove_ship("a")
+	_step_to(fx, fx.now + 3.0)
+	battle._step_wing_arrivals()
+	_check(battle.views["w5"].visible, "a wing still shows when its carrier is gone before the craft leave")
+	var body: Node3D = battle.views["a"]
+	fx.add_ship("a", body, {"faction": "sunward", "cls": "Carrier", "size": 0.8, "meshes": body.find_children("*", "MeshInstance3D", false, false).slice(1), "shielded": true})
+
+
+func _enemy_wing(battle: BattleFixture) -> void:
+	var foe := {"id": "w4", "side": "enemy", "q": 3, "r": 0, "dead": false, "squadron": true, "wing_parent": "b"}
+	battle.VU["w4"] = foe
+	battle.V = {"units": [foe]}
+	battle.my_turn = true
+	battle._wing_due["w4"] = {"arrive": INF}
+	battle.views["w4"].visible = false
+	battle.refreshes = 0
+	_check(battle._red_ring_targets().is_empty() and battle._red_ring_guns() == 0, "no red ring or gun count on a hidden enemy wing's empty hex")
+	battle._wing_due["w4"]["arrive"] = -INF
+	battle._step_wing_arrivals()
+	_check(battle._red_ring_targets().has("w4") and battle.refreshes == 1, "its red ring is drawn as it arrives")
+	battle.my_turn = false
+
+
+func _gestures(battle: BattleFixture) -> void:
+	print("-- 8 battle gestures")
+	var cam = battle.cam
+	var menu := Control.new()
+	battle.add_child(menu)
+	battle._watch_modals()
+	for row in [
+		["losing focus", func() -> void: battle.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)],
+		["a pause (F9)", func() -> void: battle.notification(Node.NOTIFICATION_PAUSED)],
+		["opening a modal", func() -> void:
+			battle.hud.menu = menu
+			battle._watch_modals()],
+		["closing a modal", func() -> void:
+			battle.hud.menu = null
+			battle._watch_modals()],
+	]:
+		_press(cam, MOUSE_BUTTON_LEFT)
+		battle._board_press = true
+		battle._rmb_press = true
+		battle._watch_modals()
+		var held: bool = cam.manual_camera_active() and battle._board_press
+		row[1].call()
+		_check(held and not cam.manual_camera_active() and not battle._board_press and not battle._rmb_press,
+			"%s ends the camera drag and the half-finished clicks at once" % row[0])

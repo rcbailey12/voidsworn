@@ -341,6 +341,18 @@ func _manual_camera() -> void:
 		manual_input.emit()
 
 
+# A held drag ends without its release: the window lost focus, or a modal took the mouse (issue 4283). Otherwise the drag
+# would hold off the camera follow until the pointer next moved over the board.
+func cancel_drag() -> void:
+	_drag = 0
+	_drag_moved = 0.0
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		cancel_drag()
+
+
 func manual_camera_active() -> bool:
 	return _drag != 0 or _clock < _manual_until
 
@@ -606,11 +618,10 @@ func handle_input(e: InputEvent) -> bool:
 				return was > 6.0
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
-		# Issue 4283: a release this rig never saw (the window lost focus, a modal or F9 took it) shows in the next motion,
-		# which no longer carries the held button. Let the drag go instead of following a free pointer.
+		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
+		# longer carries the held button. Let the drag go instead of following a free pointer.
 		if _drag != 0 and not mm.button_mask & (MOUSE_BUTTON_MASK_RIGHT if _drag == 2 else MOUSE_BUTTON_MASK_LEFT):
-			_drag = 0
-			_drag_moved = 0.0
+			cancel_drag()
 		if _drag == 2:
 			orbit(mm.relative.x, mm.relative.y)
 			_drag_moved += mm.relative.length()

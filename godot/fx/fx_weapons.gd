@@ -5000,13 +5000,16 @@ static func _contact_frame(target) -> Transform3D:
 
 # Issue 4283: every impact that stops the clock (a heavy shell, a torpedo, a rocket, a Chorus wound, a crit) goes through the
 # one gate issue 4032 gave heavy shells. The first one in PEN_STOP_GAP holds the frame, so eight rockets land as one beat
-# and never a stutter. Shake and punch stay with each hit. True when this hit took the stop.
-static func _hit_stop(fx, t: float, frames: int) -> bool:
-	if t < float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
-		return false
-	fx.dstate["pen_stop_at"] = t
-	fx.hit_pause(t, frames)
-	return true
+# and never a stutter. Shake and punch stay with each hit; `kick` is a camera punch that only comes with the stop. A beat
+# still to come (a crit's) asks at its own time, so it never holds the gate against a hit that lands before it.
+static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO) -> void:
+	fx.later(t, func l_hit_stop() -> void:
+		if t < float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
+			return
+		fx.dstate["pen_stop_at"] = t
+		fx.hit_pause(t, frames)
+		if kick > 0.0:
+			fx.punch(t, kick, at))
 
 
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
@@ -5110,8 +5113,8 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt) * (1.25 if heavy_pen else 1.0), vent_col,
 				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
-	if heavy_pen and hull_present and _hit_stop(fx, T, 1):
-		fx.punch(T, 0.004, p)
+	if heavy_pen and hull_present:
+		_hit_stop(fx, T, 1, 0.004, p)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
@@ -6192,7 +6195,8 @@ static func _wing_craft(S) -> int:
 
 
 # The carrier's "launch_run" meta says what the battle needs to time the wing by: "p" the bay's mouth, "leave" and "arrive"
-# the first craft's times on the effect clock. Empty when nothing left a bay.
+# the first craft's times on the effect clock. Empty when nothing left a bay. The carrier may move before that craft
+# leaves, so its departure writes the real "p" and "arrive" into the same Dictionary; hold it, never copy from it.
 static func launch(fx, cid: String, sid: String) -> void:
 	var C = fx.ship(cid)
 	if C == null:
@@ -6220,7 +6224,8 @@ static func launch(fx, cid: String, sid: String) -> void:
 	SPECIAL.bay(fx, C, from, mouth["n"], (to - from).normalized(), T, mouth)
 	var kind: String = str(S.root.get("squad_kind")) if S != null and S.root.get("squad_kind") != null else CRAFT.DEFAULT_KIND.get(C.faction, "fighter")
 	var flight := from.distance_to(to) / LAUNCH_SPEED
-	C.set_meta("launch_run", {"p": from, "leave": T + LAUNCH_LEAD, "arrive": T + LAUNCH_LEAD + flight})
+	var first := {"p": from, "leave": T + LAUNCH_LEAD, "arrive": T + LAUNCH_LEAD + flight}
+	C.set_meta("launch_run", first)
 	for i in craft:
 		var t0 := T + LAUNCH_LEAD + i * LAUNCH_GAP
 		# Prepare the hidden model now. Its pose and flight are set before its first visible frame.
@@ -6238,6 +6243,9 @@ static func launch(fx, cid: String, sid: String) -> void:
 			run["a"] = start
 			run["b"] = end + off
 			run["life"] = life
+			if i == 0:
+				first["p"] = start
+				first["arrive"] = t0 + life
 			SPECIAL.bay_ignite(fx, C.faction, start, axis, t0, k))
 
 

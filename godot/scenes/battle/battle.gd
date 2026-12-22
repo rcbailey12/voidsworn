@@ -139,7 +139,7 @@ var VU := {}               # id -> unit in V
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
 var views := {}            # id -> ShipView
-var _wing_due := {}        # wing id -> the effect-clock time its first craft reaches its hex (_step_wing_arrivals)
+var _wing_due := {}        # wing id -> its launch_run while its first craft is still flying in (_step_wing_arrivals)
 var wrecked := {}
 var wreck_bows := {}
 # Only the deaths of the action that set a mark take its look: any next action clears the marks (Artoo on PR 1666: a ram
@@ -2665,14 +2665,15 @@ func _launch_wing(carrier_id: String, wing_id: String, hex: Vector3) -> void:
 	if run.is_empty():   # no bay to leave from, so no craft fly: the wing shows at once
 		sfx.play("launch", {"pos": hex})
 		return
-	_wing_due[wing_id] = float(run["arrive"])
+	_wing_due[wing_id] = run   # shared, not copied: the first craft's departure writes its real bay point and arrival
 	(views[wing_id] as ShipView).visible = false
-	_at_fx(float(run["leave"]) - float(gfx.now), func() -> void: sfx.play("launch", {"pos": run["p"]}))
+	# A hair after the craft leaves, so the cue reads the bay where that departure found it.
+	_at_fx(float(run["leave"]) - float(gfx.now) + 0.001, func() -> void: sfx.play("launch", {"pos": run["p"]}))
 
 
 func _step_wing_arrivals() -> void:
 	for id: String in _wing_due.keys():
-		if gfx == null or float(gfx.now) >= float(_wing_due[id]):
+		if gfx == null or float(gfx.now) >= float(_wing_due[id]["arrive"]):
 			_show_wing(id)
 
 
@@ -2682,8 +2683,11 @@ func _show_wing(id: String) -> void:
 		return
 	var wing: ShipView = views[id]
 	wing.visible = true
-	if VU.has(id):
-		_link_guard(wing, VU[id])
+	if not VU.has(id):
+		return
+	_link_guard(wing, VU[id])
+	if VU[id].get("side") == "enemy" and _can_act():
+		_refresh_ui()   # its red ring and the guns that bear on it were held back while it was hidden
 
 
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
@@ -6783,7 +6787,7 @@ func _red_ring_targets() -> Dictionary:
 		return targets
 	for e in V["units"]:
 		var tid := str(e["id"])
-		if e["side"] == "enemy" and not e["dead"] and tid != target and not _aimed(tid):
+		if e["side"] == "enemy" and not e["dead"] and tid != target and not _aimed(tid) and not _wing_due.has(tid):
 			var firing := _firing_set(tid)
 			if not firing.is_empty():
 				targets[tid] = firing
@@ -7958,6 +7962,25 @@ var _board_release := false
 var _rmb_press := false
 var _rmb_start := Vector2.ZERO
 var _rmb_max_drag := 0.0
+var _modal_up := false
+
+
+# Issue 4283: a press whose release may never come back (focus lost, the game paused, a modal opened or closed) ends here:
+# no stuck camera drag, no board click and no right-click cancel out of a half-finished gesture.
+func _cancel_gesture() -> void:
+	_board_press = false
+	_board_release = false
+	_rmb_press = false
+	_rmb_max_drag = 0.0
+	if is_instance_valid(cam) and cam is CamRig:
+		cam.cancel_drag()
+
+
+func _watch_modals() -> void:
+	var up := _deployment_api != null or ModalFocus.any_open() or _battle_modal_open()
+	if up != _modal_up:
+		_modal_up = up
+		_cancel_gesture()
 
 
 func _sync_input_state() -> InputState:
@@ -11287,6 +11310,7 @@ func _board_far(p: Vector3) -> float:
 
 
 func _process(dt: float) -> void:
+	_watch_modals()
 	if _deployment_api != null:
 		return
 	if LoadClock.active and not title_backdrop and not showcase and not warming and _ready_for_input():
@@ -12652,6 +12676,8 @@ func park_stage() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_UNPAUSED:
 		last_progress = Time.get_ticks_msec() / 1000.0
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_PAUSED:
+		_cancel_gesture()
 	if what == NOTIFICATION_PREDELETE and _world_environment != null and is_instance_valid(_world_environment) \
 			and _world_environment.get_parent() == null:
 		_world_environment.free()
