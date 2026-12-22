@@ -25,6 +25,7 @@ var plan := {}
 var rows := []
 var previous_pipes := {}
 var marks_usec := -1
+var spans := {}   # issue 4308: this frame's main-thread spans, name -> microseconds (a span inside another counts in both)
 var report := {"errors": [], "units": 0, "rebuilt": [], "breach_settled": false, "waves": {},
 	"deaths": [], "capital_deaths": 0, "splits": [], "late": {"count": 0, "names": []}}
 
@@ -33,7 +34,7 @@ func _init() -> void:
 	GUARD.arm(self, "perf_24ship_5a", 1200)
 	report.options = RECEIPT.parse(OS.get_cmdline_user_args())
 	if report.options.is_empty() or DisplayServer.get_name() == "headless":
-		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT [--gate-5f]")
+		printerr("Expected a rendered run with --out DIR --commit SHA --mode historical|stress --resolution WIDTHxHEIGHT [--gate-5f] [--probe-sync]")
 		quit(2)
 		return
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -169,6 +170,11 @@ func _measure() -> void:
 	report.pipelines_before = pipelines()
 	previous_pipes = report.pipelines_before
 	b.live_cpu_trace = _live_cpu
+	for view in b.views.values():
+		view.live_cpu_trace = _live_cpu
+	# The probe waits for the render thread at the start of every effects step, so its own runs are slower: off by default.
+	b.gfx.probe_sync = bool(report.options.get("probe-sync", false))
+	b.gfx.time_impacts = true
 	b.gfx.prof_take()
 	for phase in RECEIPT.FRAMES:
 		await _phase(phase)
@@ -181,6 +187,7 @@ func _measure() -> void:
 
 
 func _live_cpu(action: String, start: int, end: int) -> void:
+	spans[action] = int(spans.get(action, 0)) + end - start
 	if action == "battle.marks_and_plates":
 		marks_usec = end - start
 
@@ -239,6 +246,7 @@ func _phase(phase: String) -> void:
 		var i := frames
 		frames += 1
 		marks_usec = -1
+		spans = {}
 		await process_frame
 		var events := {}
 		if breach and i == 0:
@@ -265,7 +273,7 @@ func _phase(phase: String) -> void:
 				if id not in report.splits and split_verified(report, b.gfx, id):
 					events.get_or_add("splits", []).append(id)
 		var row := sample(vp, b.gfx, previous_pipes, "tail" if tail else phase, i,
-			(stamp - last) / 1000.0, pending, events, marks_usec)
+			(stamp - last) / 1000.0, pending, events, marks_usec, spans)
 		rows.append(row)
 		previous_pipes = row.pipelines
 		last = stamp
@@ -285,7 +293,7 @@ func _phase(phase: String) -> void:
 
 
 static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wall: float,
-		pending: Array, events: Dictionary, marks: int) -> Dictionary:
+		pending: Array, events: Dictionary, marks: int, cpu := {}) -> Dictionary:
 	var pipes := pipelines()
 	var changes := {}
 	for key in pipes:
@@ -301,7 +309,7 @@ static func sample(view: RID, gfx, before: Dictionary, phase: String, i: int, wa
 		"shadow_primitives": RenderingServer.viewport_get_render_info(view, 1, 1),
 		"vram_bytes": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),
 		"active_lights": gfx.active_lights(), "shadow_lights": gfx.shadowed_lights(),
-		"marks_and_plates_usec": marks, "fx_usec": gfx.prof_take(), "pipelines": pipes, "pipeline_delta": changes,
+		"marks_and_plates_usec": marks, "fx_usec": gfx.prof_take(), "cpu_usec": cpu, "pipelines": pipes, "pipeline_delta": changes,
 		"late_count": gfx.late_shader_count(), "damage_pending": pending,
 		"retired_fx": FX.retired_count(), "events": events}
 

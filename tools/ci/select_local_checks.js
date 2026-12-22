@@ -104,7 +104,7 @@ const INVARIANT_ANCHORS = [
   {
     id: 'battle_arc_fans_leaf',
     files: ['godot/scenes/battle/battle_arc_fans.gd'],
-    checks: ['fan_range_test', 'battle_reads_1446_check', 'wave2a_hud_check'],
+    checks: ['fan_range_test', 'battle_reads_1446_check', 'wave2a_hud_check', 'hud_polish_4302_check'],
     reason: 'battle firing-arc fans and reach-cell outlines',
   },
   {

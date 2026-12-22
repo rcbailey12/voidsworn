@@ -2,16 +2,19 @@ extends Control
 ## A draw-only ship readout. At rest it shows a team glyph and pips, with no text.
 
 const GS = preload("res://ui/theme/glass_shell.gd")
-const PANEL := Color(0.064, 0.042, 0.032, 0.96)
+const PANEL := Color(0.063, 0.078, 0.098, 0.96)   # issue 4302: the console's gunmetal, as the deck's wells
 const LOW := Color("#ffab75")
 const LOST := Color("#ffb4a3")
 const LOST_TRACK := Color("#74382f")
 const GAP := 4.0
 const PIP_COUNT := 4
-const MARKER_INK := Color("#161411")
-const PIP_TRACK := Color("#655e54")
-const REGEN_COL := Color("#a8f5b8")
-const REASSEMBLE_COL := Color("#ddc4ff")
+const MARKER_INK := Color("#11151b")
+const PIP_TRACK := Color("#59616c")
+# Issue 4302: an enemy that mends or rises again is a warning, so its tag is amber; your own ships keep repair green.
+const REGEN_COL := Color("#ffb380")
+const REASSEMBLE_COL := REGEN_COL
+const FRIEND_REGEN_COL := Color("#a8f5b8")
+const FRIEND_REASSEMBLE_COL := Color("#ddc4ff")
 
 var anchor := Vector2.ZERO
 var avoid := Rect2()   # issue 3102: the ship's own hull on screen, kept clear by its plate (compact too since issue 4054 A8)
@@ -225,11 +228,19 @@ func _regen_tag() -> String:
 
 
 func _regen_color() -> Color:
-	return REASSEMBLE_COL if bool(state.get("reassembly", false)) and int(state.get("hull_regen", 0)) <= 0 else REGEN_COL
+	return _rise_col() if bool(state.get("reassembly", false)) and int(state.get("hull_regen", 0)) <= 0 else _mend_col()
+
+
+func _mend_col() -> Color:
+	return FRIEND_REGEN_COL if bool(state.get("friend", false)) else REGEN_COL
+
+
+func _rise_col() -> Color:
+	return FRIEND_REASSEMBLE_COL if bool(state.get("friend", false)) else REASSEMBLE_COL
 
 
 # Right-aligned header segments as [text, Color] pairs so shield counts stay glacier cyan,
-# hull regeneration reads in hull-repair green, and Eclipse RISES always shows even with shields.
+# hull regeneration takes its side's colour (_mend_col), and Eclipse RISES always shows even with shields.
 func _header_segments() -> Array:
 	var segs: Array = []
 	var cap: float = float(state.get("shield_max", 0.0))
@@ -239,17 +250,17 @@ func _header_segments() -> Array:
 		segs.append(["%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)], GS.GLACIER])
 		if hr > 0:
 			segs.append([" · ", GS.TEXT2])
-			segs.append(["+%d" % hr, REGEN_COL])
+			segs.append(["+%d" % hr, _mend_col()])
 		if re:
 			segs.append([" · ", GS.TEXT2])
-			segs.append(["RISES", REASSEMBLE_COL])
+			segs.append(["RISES", _rise_col()])
 	else:
 		if hr > 0:
-			segs.append(["+%d/rd" % hr, REGEN_COL])
+			segs.append(["+%d/rd" % hr, _mend_col()])
 		if re:
 			if hr > 0:
 				segs.append([" · ", GS.TEXT2])
-			segs.append(["RISES", REASSEMBLE_COL])
+			segs.append(["RISES", _rise_col()])
 	return segs
 
 

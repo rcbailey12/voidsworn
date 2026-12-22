@@ -281,6 +281,11 @@ var _death_hurry_until = -1.0
 
 # --- storage
 var pools = {}
+# Issue 4308: false under VS_LOSSLESS_PERF4=0, which runs the older, slower paths that draw the same battle (setup reads it).
+var perf4 := true
+var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
+var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
+var _pose_windows := 0
 var ships = {}
 var wrecks: Array = []
 var phys_root: Node3D
@@ -688,7 +693,7 @@ const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_pro
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
 	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
-	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap"]   # plate materials hold the last battle's hull textures
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces", "shield_refract", "round_tracks", "pilot_spare_scrap", "wing_list"]   # plate materials hold the last battle's hull textures
 
 
 func register_scrap_task(tid: int, work: RefCounted) -> void:
@@ -953,6 +958,7 @@ func _drop_encounter(deadline: int) -> void:
 	_surface_warm.clear()
 	_later.clear()
 	_clear_paced()
+	_wake_pools()
 	for k in pools:
 		if pools[k] is POOLS.Pool:
 			(pools[k] as POOLS.Pool).drop_moves()
@@ -1079,8 +1085,90 @@ static func clear_static() -> void:
 	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
 
+# Issue 4308: a pool that knows when its last particle ends, so an empty one stops costing. While the distortion pool draws,
+# even with every particle hidden, the frame is resolved, copied and blurred down for it to read, and the big pools run
+# their whole vertex shader over particles long gone.
+# A blended pool is never hidden: the engine's sort of the blended draws is not stable, and these pools all sort at one
+# depth, so one draw fewer shuffles which of the others is on top (WARP pictures: thousands of pixels). An empty one stays
+# in the list, at its own priority, under the ring shader: that hides the same dead particles by the same slots, reads no
+# screen, and is warm from the ring pool, whose mesh has the same format. The opaque chips have no order to keep: they
+# leave the draw by their layers.
+class RestPool extends POOLS.Pool:
+	const SLACK := 0.05       # far more than the shader's 32-bit clock can be behind
+	var ends := -INF          # effect time the last particle ends; a looping one never does
+	var loop := 0             # the packet slot that makes a particle loop when it is above zero
+	var resting := false
+	var _idle: ShaderMaterial = null   # null: opaque
+	var _own: Material = null
+	var _layers := 1
+
+	func idle_as(ring_mat: ShaderMaterial) -> RestPool:
+		_idle = ring_mat
+		_idle.render_priority = mi.material_override.render_priority
+		return self
+
+	func emit(p: PackedFloat32Array) -> void:
+		ends = maxf(ends, INF if p[loop] > 0.0 else p[7] + p[11])
+		if resting:
+			wake()
+		super.emit(p)
+
+	func rest(now: float) -> void:
+		if resting or now <= ends + SLACK:
+			return
+		resting = true
+		if _idle != null:
+			_own = mi.material_override
+			mi.material_override = _idle
+		else:
+			_layers = mi.layers
+			mi.layers = 0
+
+	func wake() -> void:
+		if not resting:
+			return
+		resting = false
+		if _idle != null:
+			mi.material_override = _own
+		else:
+			mi.layers = _layers
+
+
+# Empty pools rest only in a battle whose warm-up is over, so each draws as itself through every one and none meets its
+# pipelines late. The cover's and a kept stage's pause the late shader watch until they end. An arrival's puts it back on
+# for the frames that draw its stand-ins, so that one is asked for by name.
+func _rest_pools() -> void:
+	if not (perf4 and warmed and _cover_warm_done and HULL.late_watch and not _arrival_running and not stage_parked):
+		_wake_pools()
+		return
+	for k in pools:
+		if pools[k] is RestPool:
+			(pools[k] as RestPool).rest(now)
+
+
+func _wake_pools() -> void:
+	for k in pools:
+		if pools[k] is RestPool:
+			(pools[k] as RestPool).wake()
+
+
+# While a window is open no hull moves, so each ship works out its frame (SHIP.xf) once in it, not once per round that asks.
+func hold_poses() -> void:
+	if perf4:
+		_pose_windows += 1
+		SHIP.pose_window = _pose_windows
+
+
+# True: a window was open.
+func free_poses() -> bool:
+	var open := SHIP.pose_window != 0
+	SHIP.pose_window = 0
+	return open
+
+
 func setup(opts := {}) -> void:
 	register_globals()
+	perf4 = WEAP.lossless_perf4()
 	rng.seed = int(opts.get("seed", 20261026))
 	quality = String(opts.get("quality", "max"))
 	# safe mode (G2's play_godot_safe.bat, the Compatibility renderer): no Decals, volumes, distortion or depth-reading
@@ -1110,23 +1198,24 @@ func setup(opts := {}) -> void:
 	var rich = quality != "low"
 	var soft = "#define SOFT\n" if rich else ""
 	var big = quality == "max"
-	pools["smk"] = POOLS.Pool.new(12288 if big else 6144, _mat(SH.SPRITE, -1, soft), self, "fx_smoke", POOLS.quad_shape())
-	pools["spr"] = POOLS.Pool.new(16384 if big else 8192, _mat(SH.SPRITE, 1, soft), self, "fx_glow", POOLS.quad_shape())
-	pools["stk"] = POOLS.Pool.new(16384 if big else 8192, _mat(SH.STREAK, 1), self, "fx_streaks", POOLS.streak_shape())
+	pools["smk"] = RestPool.new(12288 if big else 6144, _mat(SH.SPRITE, -1, soft), self, "fx_smoke", POOLS.quad_shape()).idle_as(_mat(SH.RING))
+	pools["spr"] = RestPool.new(16384 if big else 8192, _mat(SH.SPRITE, 1, soft), self, "fx_glow", POOLS.quad_shape()).idle_as(_mat(SH.RING))
+	pools["stk"] = RestPool.new(16384 if big else 8192, _mat(SH.STREAK, 1), self, "fx_streaks", POOLS.streak_shape()).idle_as(_mat(SH.RING))
 	pools["rng"] = POOLS.Pool.new(2048, _mat(SH.RING, 0), self, "fx_rings", POOLS.quad_shape())
 	pools["rib"] = POOLS.Pool.new(192, _mat(SH.RIBBON, 1), self, "fx_ribbons", POOLS.ribbon_shape(32))
 	pools["arc"] = POOLS.Pool.new(64, _mat(SH.ECLIPSE_ARC, 0), self, "fx_eclipse_arcs", POOLS.ribbon_shape(96))
 	pools["nlance"] = POOLS.Pool.new(96, _mat(SH.null_lance_code(), 1, "#define NULL_LANCE\n", "null lance"), self, "fx_null_lances", POOLS.ribbon_shape(32))
-	pools["null"] = POOLS.Pool.new(192, _mat(SH.NULL_SLUG, 1), self, "fx_null_slugs", POOLS.streak_shape())
+	pools["null"] = RestPool.new(192, _mat(SH.NULL_SLUG, 1), self, "fx_null_slugs", POOLS.streak_shape()).idle_as(_mat(SH.RING))
 	var srng = RandomNumberGenerator.new()
 	srng.seed = 991
-	pools["shd"] = POOLS.Pool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
+	pools["shd"] = RestPool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
+	pools["shd"].loop = 17   # its first slot is the heat
 	var finish_slots := FRAGMENTS.COMPAT_FINISH_SLOTS if compat else FRAGMENTS.FINISH_SLOTS
 	var fragment_mat := _mat(SH.hit_fragment_code(finish_slots), 0, "", "hit fragments")
 	FRAGMENTS.bind_interiors(fragment_mat)
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
-		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
+		pools["dst"] = RestPool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape()).idle_as(_mat(SH.RING))
 	director = DIRECTOR.new()
 	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
 	director.blast_shadows = bool(opts.get("blast_shadows", OS.get_environment("VS_FX_BLAST_SHADOWS") != "off"))
@@ -1285,8 +1374,13 @@ static func _eased(a: float, b: float, t: float) -> float:
 
 
 func step(delta: float) -> void:
+	if probe_sync:
+		var sync_us := Time.get_ticks_usec()
+		RenderingServer.force_sync()
+		pend("force_sync", sync_us)
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
+	free_poses()   # a script error inside a window must not leave it open
 	_soft_spent = 0
 	if not _stray_bodies.is_empty():
 		_take_ready_body(_stray_bodies)
@@ -1332,11 +1426,16 @@ func step(delta: float) -> void:
 	event_paths.step(now)
 	t0 = pend("ships", t0)
 	WEAP.update(self, dt)
+	free_poses()
 	DEATH.update(self, dt)
 	t0 = pend("weap_death", t0)
 	_flush_held_dmg()
+	hold_poses()
 	_update_lights()
+	free_poses()
+	t0 = pend("lights", t0)
 	_update_smoke()   # issue 4205: lit smoke reads the lights just drawn
+	t0 = pend("smoke", t0)
 	for k in pools:
 		if k == "plate":
 			(pools[k] as FRAGMENTS.Pool).flush(now)
@@ -1347,7 +1446,8 @@ func step(delta: float) -> void:
 	for k in flip_batches:
 		if flip_batches[k].ok:
 			flip_batches[k].flush(now)
-	pend("lights_pools", t0)
+	_rest_pools()
+	pend("pools", t0)
 	if manual:
 		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
@@ -1456,6 +1556,11 @@ func pend(name: String, t0: int) -> int:
 	var t1 := Time.get_ticks_usec()
 	prof[name] = int(prof.get(name, 0)) + (t1 - t0)
 	return t1
+
+
+# One part of an impact, timed only while the bench asks: normal play never reads the clock for it.
+func impact_part(name: String, t0: int) -> int:
+	return pend(name, t0) if time_impacts else 0
 
 
 func prof_take() -> Dictionary:
@@ -2975,6 +3080,7 @@ var _smoke_light_buf: Array = []           # top_combat_lights' kept answer
 var _smoke_lpos := PackedVector4Array()
 var _smoke_lcol := PackedVector4Array()
 var _smoke_shaders := {}                   # Shader -> whether it carries SMOKE_LIGHT
+var _smoke_at := {}                        # issue 4308: this step's picks, card position -> Vector2i(its row now, lights found)
 
 
 # The battle's sun: `dir` toward it (world), its colour and the sector's ambient fill (the dead star's board dims and tints it).
@@ -3123,6 +3229,9 @@ func _smoke_batches() -> void:
 			bm.set_shader_parameter(&"smoke_dyn_gain", 0.0)
 
 
+var _smoke_pics: POOLS.Pictures = null   # the picture pool, looked up once a step
+
+
 func _smoke_live(i: int) -> bool:
 	var mi = _smoke_nodes[i]
 	if not is_instance_valid(mi):
@@ -3134,6 +3243,9 @@ func _smoke_live(i: int) -> bool:
 		return false
 	var gen := _smoke_gens[i]
 	if gen < 0:
+		return true
+	# Issue 4308: the picture pool's own table of what is out says the same as the metas below, in one look.
+	if perf4 and _smoke_pics != null and _smoke_pics._live_gens.get(_smoke_iids[i], -1) == gen:
 		return true
 	if not mi.has_meta("pic_gen") or int(mi.get_meta("pic_gen")) != gen:
 		return false
@@ -3156,6 +3268,10 @@ func _update_smoke() -> void:
 		_smoke_lpos.resize(SMOKE_LIGHTS)
 		_smoke_lcol.resize(SMOKE_LIGHTS)
 	var dyn := gain > 0.0 and not _lights_dark
+	_smoke_pics = dstate.get("pics")
+	_smoke_at.clear()
+	if dyn:
+		_ensure_lit()
 	var w := 0
 	for i in n:
 		if not _smoke_live(i):
@@ -3180,18 +3296,32 @@ func _update_smoke() -> void:
 			_smoke_sun(m)
 			_smoke_revs[i] = _smoke_rev
 		var src_base := i * SMOKE_LIGHTS
-		if dyn:
+		if dyn and (_lit_n > 0 or held != 0 or not perf4):
 			var at := mi.global_position
 			var vel := _smoke_vel[i]
 			if not vel.is_zero_approx():
 				at += vel * maxf(now - _smoke_born[i], 0.0)
-			var picked := _pick_combat_lights(at, SMOKE_LIGHTS)
+			# Issue 4308: cards stacked on one point share the first one's pick. Its row already holds what it was given, and
+			# rows only ever close up behind this card, so nothing below overwrites it.
+			var picked := 0
+			var from := -1
+			if perf4 and _smoke_at.has(at):
+				var shared: Vector2i = _smoke_at[at]
+				from = shared.x * SMOKE_LIGHTS
+				picked = shared.y
+			else:
+				picked = _pick_combat_lights(at, SMOKE_LIGHTS)
+				if perf4:
+					_smoke_at[at] = Vector2i(w, picked)
 			if picked > 0 or held != 0:
 				var changed := false
 				for k in SMOKE_LIGHTS:
 					var lp := Vector4.ZERO
 					var lc := Vector4.ZERO
-					if k < picked:
+					if from >= 0:
+						lp = _smoke_last_lpos[from + k]
+						lc = _smoke_last_lcol[from + k]
+					elif k < picked:
 						var idx := _lit_idx[k]
 						var p := _lit_pos[idx]
 						var c := _lit_col[idx]
@@ -3260,6 +3390,8 @@ func _clear_smoke() -> void:
 	_smoke_batch_n = -1
 	_smoke_ids.clear()
 	_smoke_light_buf.clear()
+	_smoke_at.clear()
+	_smoke_pics = null
 	_smoke_shaders.clear()
 
 
@@ -4294,6 +4426,7 @@ func warm_arrival(s: SHIP) -> void:
 	if _arrival_running:
 		return
 	_arrival_running = true
+	_wake_pools()
 	var gen := _arrival_gen
 	while gen == _arrival_gen and not _arrival_queue.is_empty():
 		var next: SHIP = _arrival_queue.pop_front()
@@ -5216,6 +5349,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# Issue 376: rebuilds under the load cover are expected. Start the late watch
 	# once the warm objects have drawn.
 	HULL.pause_late_watch()
+	_wake_pools()
 	_set_warm_phase("cover")
 	# ShipView sets its paint just after adding the meshes. Let the deferred mesh
 	# watcher apply the nebula's fog policy before deriving shaders from that paint.
@@ -5780,6 +5914,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return 0
 	HULL.pause_late_watch()
+	_wake_pools()
 	_set_warm_phase("stage_delta")
 	await get_tree().process_frame   # ShipView sets its paint just after adding the meshes (as warmup)
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():

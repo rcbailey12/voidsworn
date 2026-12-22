@@ -17,6 +17,8 @@ const HOST_SCRIPT := "res://main/campaign_host.gd"
 const Sfx := preload("res://audio/sfx.gd")   # light: its sound prefetch at launch
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the ship manifest keeps the old stems
 const Title := preload("res://main/title.gd")
+const PauseMenu := preload("res://ui/pause_menu.gd")   # issue 4302 (B1): the one pause menu (title.gd reads it too)
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
 const PlayerSettings := preload("res://main/player_settings.gd")
@@ -40,6 +42,7 @@ var campaign: Node
 var bot_mode := false
 var player_path: Node
 var playtest_notes: CanvasLayer = null
+var pause_menu: CanvasLayer = null   # issue 4302 (B1): the open pause menu, or null (open_pause_menu)
 
 
 # every quit goes through here: free what statics hold first, then quit (see ShipView.clear_static).
@@ -948,6 +951,7 @@ func _settings_to_battle(b: Node) -> void:
 	if not args.has("movement"):
 		b.movement = str(settings.get("movement", "cinematic"))
 	b.ai_level = str(settings["ai"])
+	b.pause_cb = _pause_over if is_inside_tree() and not bot_mode else Callable()   # the card needs a screen to stand on
 	b.follow = bool(settings.get("follow", true))
 	b.cine = str(settings.get("cine", "key"))
 	b.brisk_camera = bool(settings.get("brisk_camera", false))
@@ -961,6 +965,80 @@ func _settings_to_battle(b: Node) -> void:
 func _on_battle_option(key: String, value) -> void:
 	settings[key] = value
 	save_settings()
+
+
+# ---------------------------------------------------------------- the pause menu (issue 4302, B1)
+
+# The one way in, for Esc and for any screen's Menu button: over a battle, or over an idle campaign map or shipyard.
+# Returns the open menu, or null when nothing here can pause (the title, a jump in flight, another dialog or an F9 note on
+# top).
+func open_pause_menu() -> CanvasLayer:
+	if _pause_open():
+		return pause_menu
+	if _note_up():
+		return null
+	if is_instance_valid(battle):
+		battle._open_menu()   # saves the round first, then calls back into _pause_over with its own exits and view aids
+		return pause_menu if _pause_open() else null
+	if not _campaign_idle():
+		return null
+	return _pause_over({"exits": [["Save and Quit", "", _campaign_save_quit]], "on_change": _campaign_setting_changed})
+
+
+func _pause_open() -> bool:
+	return is_instance_valid(pause_menu) and not pause_menu.is_queued_for_deletion()
+
+
+func _pause_over(context: Dictionary) -> CanvasLayer:
+	if not _pause_open():
+		if _note_up():
+			return null
+		pause_menu = PauseMenu.open(self, context)
+	return pause_menu
+
+
+# An F9 note is up, or one drawn frame from it. The note and the menu each put back the pause they found, so the last one
+# opened has to close first: out of order, the game is left stopped with nothing open.
+func _note_up() -> bool:
+	return is_instance_valid(playtest_notes) and (playtest_notes.is_modal_open() or playtest_notes.get("_opening") == true)
+
+
+func close_pause_menu() -> void:
+	if _pause_open():
+		pause_menu.close()
+	pause_menu = null
+
+
+# The campaign map or shipyard with nothing over it: no reward or story card, no slide-over, no jump or sector load.
+func _campaign_idle() -> bool:
+	if bot_mode or quitting or not is_instance_valid(campaign) or campaign.C == null or campaign.in_battle or is_instance_valid(battle):
+		return false
+	if ModalFocus.any_open() or campaign.C.modal_d != null or not str(campaign.C.page.get("kind", "")) in ["map", "shipyard"]:
+		return false
+	var map: Variant = campaign.ui.get("map3d") if is_instance_valid(campaign.ui) else null
+	return not is_instance_valid(map) or (map.get("loading") != true and map.get("_flying") != true)
+
+
+# The campaign's own Save and quit: it saves, says so if the disk refused, then hands back to the title.
+func _campaign_save_quit() -> void:
+	if is_instance_valid(campaign) and campaign.C != null:
+		campaign.C.act("saveQuit")
+
+
+# The map's danger bands follow Enemy AI (issue 1336). Every other setting is applied by save_settings, and the campaign
+# screens watch the UI scale themselves.
+func _campaign_setting_changed(key: String) -> void:
+	if key == "ai" and is_instance_valid(campaign) and is_instance_valid(campaign.ui):
+		campaign.ui.ai_level = campaign.ai_level()
+		campaign.C.changed.emit()
+
+
+# Esc that no screen wanted: only an idle map or shipyard leaves it unhandled (a battle opens its own menu, and every
+# other page and dialog uses Esc for Back).
+func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("ui_cancel") and _campaign_idle():
+		get_viewport().set_input_as_handled()
+		open_pause_menu()
 
 
 # ---------------------------------------------------------------- screens
@@ -1489,6 +1567,7 @@ func _host_still_reading() -> bool:
 
 func _clear() -> void:
 	_title_wait += 1   # a title still waiting on the host read is not shown over the new screen
+	close_pause_menu()
 	_cancel_showcase_staging()
 	if title != null and is_instance_valid(title):
 		title.queue_free()
@@ -2051,6 +2130,7 @@ func play_api(a, opts := {}) -> Dictionary:
 		player_path.watch_battle(b, a, campaign)
 	b.begin_with(a)
 	var r: Dictionary = await b.finished
+	close_pause_menu()
 	battle = null
 	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
 		_drop_stage_if(b)
