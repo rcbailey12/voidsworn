@@ -9,9 +9,9 @@ const BODY_SET := "boom_small_metal"
 # game id up through FactionIds.stem().
 const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapon_body_crystal_waveh",
 	"deathless": "weapon_body_obsidian_waveh"}
-# Wave 4A (#4260, #3549): per-band RMS parity trim (dB) at runtime BODY_RATE (0.50) and BODY_TIME/BODY_FADE
-# envelope so non-metal weapon bodies match boom_small_metal within +/-1.0 dB across all 6 weight bands.
-const BODY_GAIN_DB := {"weapon_body_organic_waveh": [-12.8, -5.8, -3.6, -1.7, 0.3, 0.8], "weapon_body_crystal_waveh": [-14.3, -5.2, -1.9, 0.4, 2.5, 3.0], "weapon_body_obsidian_waveh": [-6.9, -2.7, 0.7, 3.1, 5.2, 5.6]}
+# Wave 4A/4B (#4260, #3549): per-band RMS parity trim (dB) at runtime BODY_RATE (0.50) and BODY_TIME/BODY_FADE
+# envelope so non-metal weapon bodies match boom_small_metal within +/-0.05 dB across all 6 weight bands.
+const BODY_GAIN_DB := {"weapon_body_organic_waveh": [-16.84, -5.76, -3.32, -1.58, 0.29, 0.74], "weapon_body_crystal_waveh": [-17.29, -5.39, -2.29, -0.08, 1.98, 2.43], "weapon_body_obsidian_waveh": [-6.15, -3.79, -0.87, 1.39, 3.45, 3.89]}
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
 	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50

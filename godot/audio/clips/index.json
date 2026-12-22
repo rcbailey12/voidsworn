@@ -159,7 +159,8 @@
 "wep_chorus_spore_cloud_more_0.ogg"
 ],
 "wep_eclipse_gsentry": [
-"wep_eclipse_gsentry_0.ogg"
+"wep_eclipse_gsentry_0.ogg",
+"wep_eclipse_gsentry_w4b_t1.ogg"
 ],
 "wep_hullbreaker_junk_gun": [
 "wep_hullbreaker_junk_gun_0.ogg",
@@ -278,7 +279,8 @@
 "death_metal_break_waveh_more_t1.ogg"
 ],
 "death_chorus_rupture": [
-"death_chorus_rupture_0.ogg"
+"death_chorus_rupture_0.ogg",
+"boom_l_chorus_w4b_t1.ogg"
 ],
 "death_hullbreaker_snap": [
 "death_hullbreaker_snap_0.ogg"
@@ -315,10 +317,12 @@
 "dmg_breach_shear_metal_0.ogg"
 ],
 "dmg_turret_knockout": [
-"dmg_turret_knockout_0.ogg"
+"dmg_turret_knockout_0.ogg",
+"dmg_turret_knockout_w4b_t1.ogg"
 ],
 "dmg_shield_burnout": [
-"dmg_shield_burnout_0.ogg"
+"dmg_shield_burnout_0.ogg",
+"dmg_shield_burnout_w4b_t2.ogg"
 ],
 "imp_acid_on_metal": [
 "imp_acid_on_metal_0.ogg"
@@ -343,10 +347,12 @@
 "imp_ion_disrupt_1.ogg"
 ],
 "imp_patter_hull": [
-"imp_patter_hull_0.ogg"
+"imp_patter_hull_0.ogg",
+"imp_patter_hull_w4b_t1.ogg"
 ],
 "imp_patter_shield": [
-"imp_patter_shield_0.ogg"
+"imp_patter_shield_0.ogg",
+"imp_patter_shield_w4b_t1.ogg"
 ],
 "boom_pop_metal": [
 "boom_pop_metal_0.ogg",
@@ -504,7 +510,8 @@
 "ship_thruster_puff_f3_0.ogg"
 ],
 "wep_eclipse_gsentry_more_f3": [
-"wep_eclipse_gsentry_more_f3_0.ogg"
+"wep_eclipse_gsentry_more_f3_0.ogg",
+"wep_eclipse_gsentry_w4b_t2.ogg"
 ],
 "wep_chorus_thorn": [
 "wep_chorus_thorn_0.ogg",
@@ -526,7 +533,8 @@
 "wreck_bio_waveh_t4.ogg"
 ],
 "salvo_tail_waveh": [
-"salvo_tail_waveh_reroll_t4.ogg"
+"salvo_tail_waveh_reroll_t4.ogg",
+"salvo_tail_w4b_t1.ogg"
 ],
 "lance_charge_directorate_waveh": [
 "lance_charge_directorate_waveh_reroll3_t4.ogg"
@@ -538,34 +546,42 @@
 "torp_charge_rocket_waveh_reroll3_t4.ogg"
 ],
 "torp_charge_heavy_rocket_waveh": [
-"torp_charge_heavy_rocket_waveh_t4.ogg"
+"torp_charge_heavy_rocket_waveh_t4.ogg",
+"torp_charge_heavy_rocket_w4b_t2.ogg"
 ],
 "torp_charge_star_waveh": [
-"torp_charge_star_waveh_t3.ogg"
+"torp_charge_star_waveh_t3.ogg",
+"torp_charge_star_w4b_t3.ogg"
 ],
 "hit_heavy_bio_waveh": [
-"hit_heavy_bio_waveh_t3.ogg"
+"hit_heavy_bio_waveh_t3.ogg",
+"hit_heavy_bio_w4b_t2.ogg"
 ],
 "hit_heavy_glass_waveh": [
-"hit_heavy_glass_waveh_t4.ogg"
+"hit_heavy_glass_waveh_t4.ogg",
+"hit_heavy_glass_w4b_t1.ogg"
 ],
 "death_bed_waveh": [
 "death_bed_waveh_reroll_t3.ogg"
 ],
 "hit_glance_metal_waveh": [
-"hit_glance_metal_waveh_reroll_t4.ogg"
+"hit_glance_metal_waveh_reroll_t4.ogg",
+"hit_glance_metal_w4b_t3.ogg"
 ],
 "hit_glance_glass_waveh": [
 "hit_glance_glass_waveh_t1.ogg"
 ],
 "hit_glance_bio_waveh": [
-"hit_glance_bio_waveh_t4.ogg"
+"hit_glance_bio_waveh_t4.ogg",
+"hit_glance_bio_w4b_t2.ogg"
 ],
 "hit_glance_obsidian_waveh": [
-"hit_glance_obsidian_waveh_reroll_t2.ogg"
+"hit_glance_obsidian_waveh_reroll_t2.ogg",
+"hit_glance_obsidian_w4b_t3.ogg"
 ],
 "wep_ithar_pulsar_waveh_more": [
-"wep_ithar_pulsar_waveh_more_reroll_t4.ogg"
+"wep_ithar_pulsar_waveh_more_reroll_t4.ogg",
+"wep_ithar_pulsar_w4b_t2.ogg"
 ],
 "death_tail_sunward_waveh": [
 "death_tail_sunward_waveh_t4.ogg"
@@ -623,30 +639,36 @@
 "hulk_vent_eclipse_waveh_reroll3_t2.ogg"
 ],
 "boom_s_sunward_waveh": [
-"boom_s_sunward_waveh_t4.ogg"
+"boom_s_sunward_waveh_t4.ogg",
+"boom_s_sunward_w4b_t1.ogg"
 ],
 "boom_s_directorate_waveh": [
-"boom_s_directorate_waveh_t4.ogg"
+"boom_s_directorate_waveh_t4.ogg",
+"boom_s_directorate_w4b_t1.ogg"
 ],
 "boom_s_hullbreaker_waveh": [
-"boom_s_hullbreaker_waveh_t1.ogg"
+"boom_s_hullbreaker_waveh_t1.ogg",
+"boom_s_hullbreaker_w4b_t2.ogg"
 ],
 "boom_s_eclipse_waveh": [
 "boom_s_eclipse_waveh_t1.ogg",
 "boom_s_eclipse_waveh_topup_t3.ogg"
 ],
 "boom_l_sunward_waveh": [
-"boom_l_sunward_waveh_t1.ogg"
+"boom_l_sunward_waveh_t1.ogg",
+"boom_l_sunward_w4b_t1.ogg"
 ],
 "boom_l_directorate_waveh": [
 "boom_l_directorate_waveh_t2.ogg",
 "boom_l_directorate_waveh_topup_t1.ogg"
 ],
 "boom_l_hullbreaker_waveh": [
-"boom_l_hullbreaker_waveh_t2.ogg"
+"boom_l_hullbreaker_waveh_t2.ogg",
+"boom_l_hullbreaker_w4b_t3.ogg"
 ],
 "boom_l_eclipse_waveh": [
-"boom_l_eclipse_waveh_t4.ogg"
+"boom_l_eclipse_waveh_t4.ogg",
+"boom_l_eclipse_w4b_t1.ogg"
 ],
 "death_crack_sunward_waveh": [
 "death_crack_sunward_waveh_t4.ogg"
@@ -661,16 +683,18 @@
 "death_powerdown_eclipse_waveh_t1.ogg"
 ],
 "shield_hit_sunward_waveh": [
-"shield_hit_chorus_waveh_t1.ogg"
+"shield_hit_sunward_w4b_t3.ogg"
 ],
 "shield_hit_directorate_waveh": [
-"shield_hit_directorate_waveh_t4.ogg"
+"shield_hit_directorate_waveh_t4.ogg",
+"shield_hit_directorate_w4b_t1.ogg"
 ],
 "shield_hit_hullbreaker_waveh": [
-"shield_hit_hullbreaker_waveh_t2.ogg"
+"shield_hit_hullbreaker_waveh_t2.ogg",
+"shield_hit_hullbreaker_w4b_t2.ogg"
 ],
 "shield_hit_glasswright_waveh": [
-"shield_hit_chorus_waveh_t4.ogg"
+"shield_hit_glasswright_w4b_t4.ogg"
 ],
 "ship_engine_sunward_waveh": [
 "ship_engine_sunward_waveh_t1.ogg"
@@ -712,13 +736,16 @@
 "craft_engine_eclipse_waveh_t2.ogg"
 ],
 "weapon_body_organic_waveh": [
-"weapon_body_organic_waveh_reroll_t3.ogg"
+"weapon_body_organic_waveh_reroll_t3.ogg",
+"weapon_body_organic_w4b_t1.ogg"
 ],
 "weapon_body_crystal_waveh": [
-"weapon_body_crystal_waveh_reroll_t1.ogg"
+"weapon_body_crystal_waveh_reroll_t1.ogg",
+"weapon_body_crystal_w4b_t1.ogg"
 ],
 "weapon_body_obsidian_waveh": [
-"weapon_body_obsidian_waveh_reroll_t4.ogg"
+"weapon_body_obsidian_waveh_reroll_t4.ogg",
+"weapon_body_obsidian_w4b_t1.ogg"
 ],
 "chunk_cool_eclipse_waveh": [
 "chunk_cool_eclipse_waveh_reroll4_t4.ogg"
@@ -727,7 +754,8 @@
 "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg"
 ],
 "boom_s_chorus_j1": [
-"boom_s_chorus_wavei_t4.ogg"
+"boom_s_chorus_wavei_t4.ogg",
+"boom_s_chorus_w4b_t1.ogg"
 ],
 "death_tail_chorus_j1": [
 "death_tail_chorus_j1r2_t4.ogg"
@@ -752,10 +780,12 @@
 "death_powerdown_chorus_wavei_t1.ogg"
 ],
 "boom_s_ithar_j1": [
-"boom_s_ithar_wavei_t3.ogg"
+"boom_s_ithar_wavei_t3.ogg",
+"boom_s_ithar_w4b_t2.ogg"
 ],
 "boom_l_ithar_j1": [
-"boom_l_ithar_wavei_t4.ogg"
+"boom_l_ithar_wavei_t4.ogg",
+"boom_l_ithar_w4b_t1.ogg"
 ],
 "death_tail_ithar_j1": [
 "death_tail_ithar_wavei_t4.ogg"
@@ -807,5 +837,15 @@
 ],
 "evt_asteroid_scrape_r3": [
 "evt_asteroid_scrape_3125r2_t1.ogg"
+],
+"boom_m_ithar_w4b": [
+"boom_m_ithar_w4b_t1.ogg"
+],
+"boom_m_chorus_w4b": [
+"boom_m_chorus_w4b_t1.ogg"
+],
+"wep_hullbreaker_turret_w4b": [
+"wep_hullbreaker_turret_w4b_t3.ogg",
+"wep_hullbreaker_turret_w4b_t4.ogg"
 ]
 }

@@ -121,3 +121,11 @@ Acid Thorns (issue 1877, picks Nov 29 2026):
 Sound J1 (issue 3147, Ryan's picks Dec 7 2026): the 20 clip sets ending `_j1` were generated with ElevenLabs on the owner's
 paid account (same terms). Takes and mastering: `contrib/opus/sound/keepers_j1.json`; prompts: `elevenlabs_wavei.json`,
 `elevenlabs_j1_reroll.json`, `elevenlabs_j1_reroll3.json` there.
+
+Wave 4B (issues 3549, 4255, 4211; Ryan's picks Dec 21 2026): 36 mastered ElevenLabs takes (`*_w4b_t*.ogg`) across 34
+approved rows were generated on the owner's paid account under the same commercial SFX terms (no attribution required)
+and mastered to 44.1 kHz mono Ogg Vorbis (`<= -1.0 dBFS`, `<= -1.0 dBTP`). Three new dedicated sets (`boom_m_ithar_w4b`,
+`boom_m_chorus_w4b`, `wep_hullbreaker_turret_w4b`), two replacement shield sets (`shield_hit_sunward_waveh` and
+`shield_hit_glasswright_waveh`, removing the misplaced `shield_hit_chorus_waveh_t1/t4.ogg` takes), and 29 multi-take
+variety top-ups across weapon bodies, faction deaths, weapons, impacts, shield hits, torpedo charges, glancing hits, and
+subsystem damage cues. The remaining 13 audited rows stayed on their existing keepers untouched.

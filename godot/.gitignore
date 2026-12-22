@@ -16,5 +16,8 @@ assets/ships/*/
 # Issue 3531: UI-F2 9-patch chrome PNGs require lossless compression and mipmaps disabled for crisp borders.
 !ui/theme/ui_f2/*.png.import
 !ui/theme/t3/*.png.import
+# Issue 4297: H5 battle HUD SVGs keep raw SVG bytes in exported .pck so runtime 2x rasterization matches checkouts.
+!ui/theme/h5/*.svg.import
+!ui/battle/icons/h5/*.svg.import
 # Godot 4 regenerates .uid files; the repo does not track new ones.
 *.uid

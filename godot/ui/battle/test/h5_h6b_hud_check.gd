@@ -262,7 +262,7 @@ func _run() -> void:
 	check(h8_5_ship.get_area() < h8_1_ship.get_area() and h8_5_weapons.size.y < h8_1_weapons.size.y
 		and h8_5_orders.size.y < h8_1_orders.size.y and open_center_5 > open_center_1,
 		"H8-5 micro corners shrink ship, weapons, and orders while widening open center (%.0f -> %.0f px)" % [open_center_1, open_center_5])
-	# H8-5 orders above END SHIP (the commit row, issue 4030) are icon-only on one row, with full name and hotkey in hover tips.
+	# H8-5 orders above End Ship (the commit row, issue 4030) are icon-only on one row, with full name and hotkey in hover tips.
 	var order_acts := ["brace", "ability", "rotl", "rotr", "command", "undo", "next"]
 	var h8_5_order_hits: Array = h.ledger.hits.filter(func(hit): return str(hit.act) in order_acts)
 	var h8_5_ys := {}
@@ -284,7 +284,7 @@ func _run() -> void:
 			if hr.grow(-1.0).intersects(h.ledger.item_rect(it)):
 				h8_5_icon_only = false
 	check(h8_5_order_hits.size() >= 5 and h8_5_ys.size() == 1,
-		"H8-5 places orders on a single horizontal row above END SHIP (%d buttons, %d row(s))" % [h8_5_order_hits.size(), h8_5_ys.size()])
+		"H8-5 places orders on a single horizontal row above End Ship (%d buttons, %d row(s))" % [h8_5_order_hits.size(), h8_5_ys.size()])
 	check(h8_5_icon_only, "H8-5 order row is icon-only with zero text clutter on the buttons")
 	check(h8_5_tips_ok, "H8-5 icon-only order buttons expose full name and hotkey on hover")
 
@@ -361,6 +361,8 @@ func _run() -> void:
 	check(h.target_card.hover_pill.visible and not h.is_target_pinned(), "H6-B Stage 1: hovering a ship shows floating hover readout without pinning")
 	check(not h.tip.visible, "H6-B Stage 1: opening hover readout hides old KEEL hover tip")
 	check(h.target_card.hover_pill.mouse_filter == Control.MOUSE_FILTER_IGNORE, "H6-B Stage 1: hover readout never consumes board clicks")
+	await process_frame
+	check(h.target_card.leader.size() == 2, "H6-B Stage 1: the floating hover readout ties to its ship with one short line")
 	var hov_texts := PackedStringArray()
 	for sg in h.target_card._hover_segments():
 		hov_texts.append(str(sg.get("t", "")))
@@ -372,16 +374,21 @@ func _run() -> void:
 	var actions_seen: Array = []
 	h.action.connect(func(n: String, arg: Variant) -> void: actions_seen.append([n, arg]))
 
-	# Place ship near the far right edge (reproducing Run 1's 04_3_enemy_clicked.png) to prove card flips clear of ship!
+	# A ship near the far right edge (Run 1's 04_3_enemy_clicked.png): the docked card stays clear of it on its own baseline.
 	var right_edge_ship := Rect2(1720, 420, 140, 84)
 	check(h.click_ship(e0_card, right_edge_ship.get_center(), right_edge_ship), "H6-B Stage 2: clicking enemy 0 pins full target card")
 	await process_frame
 	check(h.is_target_pinned() and h.pinned_target_id() == e0_id and h.target_card.pinned_card.visible, "Pinned card is visible for enemy 0")
 	check(not h.target_card.hover_pill.visible and not h.tip.visible, "Hover readout and KEEL tip hide when ship is pinned")
 	check(not h.target_card.pinned_rect().intersects(right_edge_ship),
-		"Pinned card near right edge flips clear of its own target ship box (%s vs %s)" % [str(h.target_card.pinned_rect()), str(right_edge_ship)])
-	check(h.target_card.leader_from.distance_to(h.target_card.leader_to) >= 6.0,
-		"Pinned card keeps a visible leader line to its ship")
+		"Docked card stays clear of a target ship box at the right edge (%s vs %s)" % [str(h.target_card.pinned_rect()), str(right_edge_ship)])
+	# Issue 4269 (Ryan's pick 2A): one seat on the deck's shared baseline, and no wire across the board.
+	check(is_equal_approx(h.target_card.pinned_rect().end.y, h.ledger.orders_r.end.y) and is_equal_approx(h.target_card.pinned_rect().end.y, h.ledger.ship_r.end.y),
+		"Docked card shares the bottom baseline of the Ship Card and the Orders deck")
+	h.target_card.queue_redraw()
+	await process_frame
+	await process_frame
+	check(h.target_card.leader.is_empty(), "Docked card draws no leader wire to its ship")
 	# Even if a terrain/move tip opens near the pinned card, KEEL tip must never overlap the pinned card!
 	h.show_tip("Move here\n4 movement.", h.target_card.pinned_rect().get_center())
 	await process_frame
@@ -410,15 +417,16 @@ func _run() -> void:
 		and H5.shield_bar_track_box().texture != null and H5.shield_bar_fill_box().texture != null,
 		"Authored SVG textures load for angular corner brackets and Glacier shield bar")
 
-	# Verify header figures and ARM/EVD chips are explicitly labelled, and PROW/MID/ENG sit strictly inside the hull outline.
+	# Verify header figures are explicitly labelled, and PROW/MID/ENG (issue 4269: on their buttons) sit inside their chips.
 	var labels_seen := {}
 	var section_overhang := false
 	var doll_hull_r: Rect2 = h.target_card.paper_doll_hull_rect
+	var chips: Dictionary = h.target_card.section_chips
 	for it in h.target_card.items:
 		labels_seen[str(it.t)] = true
 		if str(it.role) == "section":
 			var sr_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
-			if sr_item.position.x < doll_hull_r.position.x - 1.0 or sr_item.end.x > doll_hull_r.end.x + 1.0:
+			if not Rect2(chips.get(str(it.t).to_lower(), Rect2())).encloses(sr_item):
 				section_overhang = true
 	# The live defense figures are on the hull meter.
 	var hull_tip := str(h.target_card._meter_tip("hull", 40, 80))
@@ -427,17 +435,20 @@ func _run() -> void:
 		"Pinned card labels HULL and SH; armour and evasion live in the hull tip")
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
-	check(doll_hull_r.has_area() and not section_overhang,
-		"Top-down paper-doll PROW/MID/ENG labels sit strictly inside the hull outline (no overhang)")
+	check(doll_hull_r.has_area() and h.target_card._well_rect.encloses(doll_hull_r) and chips.size() == 3 and not section_overhang,
+		"PROW/MID/ENG labels sit strictly inside their buttons and the hull outline inside its frame (no overhang)")
 
-	# Click PROW, MID, and broken ENG on the pinned target paper-doll silhouette.
-	for sec in ["prow", "mid", "eng"]:
-		var sr: Rect2 = h.target_card.section_rects.get(sec, Rect2())
-		check(sr.has_area(), "Target paper-doll exposes clickable rect for %s" % sec.to_upper())
-		h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), true))
-		h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), false))
-	var called_emitted := actions_seen.filter(func(a): return a[0] == "called").map(func(a): return a[1])
-	check(called_emitted == ["prow", "mid"], "Clicking PROW and MID emits called shots; broken ENG cannot be called (%s)" % str(called_emitted))
+	# Click PROW, MID, and broken ENG on the pinned target's silhouette (RULEBOOK 9.5), then on their buttons.
+	for rects: Dictionary in [h.target_card.section_rects, chips]:
+		actions_seen.clear()
+		var where := "button" if rects == chips else "paper-doll"
+		for sec in ["prow", "mid", "eng"]:
+			var sr: Rect2 = rects.get(sec, Rect2())
+			check(sr.has_area(), "Target %s exposes clickable rect for %s" % [where, sec.to_upper()])
+			h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), true))
+			h.target_card._on_pinned_gui_input(_click_event(sr.get_center(), false))
+		var called_emitted := actions_seen.filter(func(a): return a[0] == "called").map(func(a): return a[1])
+		check(called_emitted == ["prow", "mid"], "Clicking PROW and MID on the %s emits called shots; broken ENG cannot be called (%s)" % [where, str(called_emitted)])
 
 	# Verify pinned card text floor >= 17 px, contrast >= 4.5:1 (against actual drawn bg), and zero internal text overlap.
 	var card_items: Array = h.target_card.items
@@ -651,9 +662,19 @@ static func _image_has_pattern(im: Image) -> bool:
 	return false
 
 
+func _has_keep_import(svg_path: String) -> bool:
+	var imp_path := svg_path + ".import"
+	if not FileAccess.file_exists(imp_path):
+		return false
+	var cfg := ConfigFile.new()
+	if cfg.load(imp_path) != OK:
+		return false
+	return str(cfg.get_value("remap", "importer", "")) == "keep" and not cfg.has_section_key("deps", "dest_files")
+
+
 func _verify_packaged_h5_assets() -> void:
-	# Issue 4118: authored H5 icons and breach_hatch.svg must load in both raw-file checkouts and packaged Voidsworn.pck
-	# (where raw .svg files are absent and Godot packs imported Texture2D resources).
+	# Issue 4118 / Issue 4297: authored H5 icons and theme SVGs use tracked importer="keep" sidecars so both
+	# checkouts and exported Voidsworn.pck pack raw SVG bytes and rasterize crisp 2x textures via FileAccess.
 	const H5_ICON_IDS := [
 		"arc_aft", "arc_fore", "arc_port", "arc_stbd", "arc_turret",
 		"brace", "close", "deck_collapse", "deck_expand", "hull_mark",
@@ -671,20 +692,30 @@ func _verify_packaged_h5_assets() -> void:
 			var expected_ids := PackedStringArray(H5_ICON_IDS)
 			expected_ids.sort()
 			check(disk_ids == expected_ids,
-				"Issue 4118: H5_ICON_IDS covers every authored SVG in ui/battle/icons/h5/ (%d vs %d)" % [disk_ids.size(), expected_ids.size()])
+				"Issue 4297: H5_ICON_IDS covers every authored SVG in ui/battle/icons/h5/ (%d vs %d)" % [disk_ids.size(), expected_ids.size()])
 	var missing_raw := PackedStringArray()
-	var missing_pkg := PackedStringArray()
+	var missing_keep := PackedStringArray()
+	var bad_scale := PackedStringArray()
 	for id: String in H5_ICON_IDS:
+		var svg_path := Icons.DIR + "h5/" + id + ".svg"
+		if not _has_keep_import(svg_path):
+			missing_keep.append(id)
 		var raw_tex := Icons.glyph(id)
-		if raw_tex == null or raw_tex.get_width() <= 0 or raw_tex.get_height() <= 0:
+		var theme_ic := H5.icon_tex(id)
+		if raw_tex == null or raw_tex.get_width() <= 0 or raw_tex.get_height() <= 0 or theme_ic == null:
 			missing_raw.append(id)
-		var pkg_tex := Icons._load_authored_glyph(id, false)
-		if pkg_tex == null or pkg_tex.get_width() <= 0 or pkg_tex.get_height() <= 0:
-			missing_pkg.append(id)
+		else:
+			var base_im := Image.new()
+			if base_im.load_svg_from_string(FileAccess.get_file_as_string(svg_path), 1.0) != OK \
+					or raw_tex.get_width() != base_im.get_width() * 2 or raw_tex.get_height() != base_im.get_height() * 2 \
+					or theme_ic.get_width() != base_im.get_width() * 2 or theme_ic.get_height() != base_im.get_height() * 2:
+				bad_scale.append(id)
 	check(missing_raw.is_empty(),
-		"Issue 4118: all %d authored H5 icons load via Icons.glyph() (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_raw)])
-	check(missing_pkg.is_empty(),
-		"Issue 4118: all %d authored H5 icons load via packaged ResourceLoader path (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_pkg)])
+		"Issue 4297: all %d authored H5 icons load via Icons.glyph() and H5.icon_tex() (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_raw)])
+	check(missing_keep.is_empty(),
+		"Issue 4297: all %d authored H5 icons have importer='keep' sidecars (missing: %s)" % [H5_ICON_IDS.size(), ", ".join(missing_keep)])
+	check(bad_scale.is_empty(),
+		"Issue 4297: all %d authored H5 icons rasterize at crisp 2x resolution (bad: %s)" % [H5_ICON_IDS.size(), ", ".join(bad_scale)])
 	var proc_tex := Icons.glyph("battery")
 	check(proc_tex != null and proc_tex.get_width() > 0 and proc_tex.get_height() > 0,
 		"Issue 4118: procedural PATHS glyph ('battery') still loads cleanly")
@@ -692,15 +723,17 @@ func _verify_packaged_h5_assets() -> void:
 	var unknown_tex_2 := Icons.glyph("nonexistent_test_glyph")
 	check(unknown_tex != null and unknown_tex.get_width() >= 1 and unknown_tex.get_height() >= 1 and unknown_tex == unknown_tex_2,
 		"Issue 4118: unknown glyph id returns a cached safe non-null Texture2D without crashing")
-	var raw_hatch := H5._load_hatch_image(true)
+	var raw_hatch := H5._load_hatch_image()
 	var cached_hatch := H5._hatch()
-	var pkg_hatch := H5._load_hatch_image(false)
+	check(_has_keep_import(H5.THEME_DIR + "breach_hatch.svg"),
+		"Issue 4297: breach_hatch.svg has an importer='keep' sidecar")
 	check(raw_hatch != null and raw_hatch.get_format() == Image.FORMAT_RGBA8 and not raw_hatch.is_compressed() and _image_has_pattern(raw_hatch),
-		"Issue 4118: H5Theme raw breach_hatch loads a non-flat RGBA8 hatch image")
+		"Issue 4297: H5Theme raw breach_hatch loads a non-flat RGBA8 hatch image")
 	check(cached_hatch != null and cached_hatch.get_format() == Image.FORMAT_RGBA8 and _image_has_pattern(cached_hatch),
-		"Issue 4118: H5Theme._hatch() returns a non-flat RGBA8 hatch image")
-	check(pkg_hatch != null and pkg_hatch.get_format() == Image.FORMAT_RGBA8 and not pkg_hatch.is_compressed() and _image_has_pattern(pkg_hatch),
-		"Issue 4118: H5Theme packaged ResourceLoader breach_hatch loads a non-flat decompressed RGBA8 hatch image")
+		"Issue 4297: H5Theme._hatch() returns a non-flat RGBA8 hatch image")
+	var card_tex := H5.card_box().texture
+	check(_has_keep_import(H5.THEME_DIR + "card_frame.svg") and card_tex != null and card_tex.get_width() == 192 and card_tex.get_height() == 192,
+		"Issue 4297: card_frame.svg keeps raw SVG bytes and rasterizes at 2x (192x192)")
 
 
 func _verify_deck_settings_persistence() -> void:
@@ -895,8 +928,8 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Live battle: clicking in-range enemy pins H6-B card without KEEL tip overlap")
 	check(not b.hud.target_card.pinned_rect().intersects(b.hud.target_card.pinned_ship_rect),
 		"Live battle: pinned card stays clear of its own target ship and corner brackets")
-	check(b.hud.target_card.leader_from.distance_to(b.hud.target_card.leader_to) >= 6.0,
-		"Live battle: pinned card displays visible leader line to its ship")
+	check(is_equal_approx(b.hud.target_card.pinned_rect().end.y, b.hud.ledger.orders_r.end.y),
+		"Live battle: pinned card sits on the Orders deck's baseline")
 	check(b.board.ring_over.has(foe_key), "Live battle: pinned/aimed enemy shows hex highlight")
 	check(b.hud.plates_root.target_bracket_rect().has_area(), "Live battle: pinned/aimed enemy shows authored angular corner brackets")
 	var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
@@ -939,7 +972,7 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Live: reopening an aimed card shows the odds again without firing")
 	check(b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area()
 		and b._aim_sec(foe_id) == "" and b._click_verb(foe_id) == "Fire"
-		and b.hud.ledger.items.any(func(it): return it.role == "action" and "FIRE" in it.t),
+		and b.hud.ledger.items.any(func(it): return it.role == "action" and str(it.t).begins_with("Fire")),
 		"Live: the aimed hull shot offers ONE Fire CTA in bottom-right Orders deck without choosing a section")
 	b._on_hover(b._ship_screen_pos(foe_id))
 	check(b.hud.target_card.hover_pill.visible and b.hud.target_card._hover_segments().any(func(s): return s.t == "Click again to fire"),

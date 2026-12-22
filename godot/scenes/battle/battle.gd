@@ -139,6 +139,7 @@ var VU := {}               # id -> unit in V
 var disp := {}             # id -> {hp, sh} as drawn (changes as hits land)
 var regen_unlocks := {}    # id -> number of lock expiries played, so a late hit cannot restore an expired lock
 var views := {}            # id -> ShipView
+var _wing_due := {}        # wing id -> its launch_run while its first craft is still flying in (_step_wing_arrivals)
 var wrecked := {}
 var wreck_bows := {}
 # Only the deaths of the action that set a mark take its look: any next action clears the marks (Artoo on PR 1666: a ram
@@ -1033,6 +1034,7 @@ func _begin(a) -> void:
 	for id in views:
 		(views[id] as Node).queue_free()
 	views.clear()
+	_wing_due.clear()
 	wrecked.clear()
 	wreck_bows.clear()
 	disp.clear()
@@ -2640,10 +2642,52 @@ func _sync(v: Dictionary) -> void:
 		if not bool(u["squadron"]):
 			continue
 		var wing: ShipView = views[u["id"]]
-		var carrier: Dictionary = VU.get(u.get("wing_parent", ""), {})
-		wing.guard_carrier = views.get(carrier.get("id")) if carrier.get("side") == u["side"] and not bool(carrier.get("dead", false)) else null
+		_link_guard(wing, u)
 		var wing_target: Dictionary = VU.get(u.get("wing_target", ""), {})
 		wing.guard_has_target = not wing_target.is_empty() and not bool(wing_target.get("dead", false))
+
+
+# A wing still on its way (_wing_due) has no carrier to circle yet: its craft are flying to its own hex.
+func _link_guard(wing: ShipView, u: Dictionary) -> void:
+	var carrier: Dictionary = VU.get(u.get("wing_parent", ""), {})
+	var circles: bool = not _wing_due.has(str(u["id"])) and carrier.get("side") == u["side"] and not bool(carrier.get("dead", false))
+	wing.guard_carrier = views.get(carrier.get("id")) if circles else null
+
+
+# ---------------------------------------------------------------- issue 4283: a launched wing arrives with its craft
+# The wing's own models stay hidden until the first craft from the bay reaches its hex. A hidden wing has no marker or
+# plate, and _unit_at skips it, so the player never clicks or shoots a hex that looks empty (issue 2499).
+
+func _launch_wing(carrier_id: String, wing_id: String, hex: Vector3) -> void:
+	gfx.launch(carrier_id, wing_id)
+	var carrier = gfx.ship(carrier_id) if gfx.has_method("ship") else null
+	var run: Dictionary = carrier.get_meta("launch_run", {}) if carrier is Object else {}
+	if run.is_empty():   # no bay to leave from, so no craft fly: the wing shows at once
+		sfx.play("launch", {"pos": hex})
+		return
+	_wing_due[wing_id] = run   # shared, not copied: the first craft's departure writes its real bay point and arrival
+	(views[wing_id] as ShipView).visible = false
+	# A hair after the craft leaves, so the cue reads the bay where that departure found it.
+	_at_fx(float(run["leave"]) - float(gfx.now) + 0.001, func() -> void: sfx.play("launch", {"pos": run["p"]}))
+
+
+func _step_wing_arrivals() -> void:
+	for id: String in _wing_due.keys():
+		if gfx == null or float(gfx.now) >= float(_wing_due[id]["arrive"]):
+			_show_wing(id)
+
+
+# Also called early, when the wing moves, fires or is hit before its craft have landed.
+func _show_wing(id: String) -> void:
+	if not _wing_due.erase(id) or not is_instance_valid(views.get(id)):
+		return
+	var wing: ShipView = views[id]
+	wing.visible = true
+	if not VU.has(id):
+		return
+	_link_guard(wing, VU[id])
+	if VU[id].get("side") == "enemy" and _can_act():
+		_refresh_ui()   # its red ring and the guns that bear on it were held back while it was hidden
 
 
 # ---------------------------------------------------------------- the player loop: play batches, let the enemy think
@@ -3412,6 +3456,9 @@ func _play_batch(bt: Dictionary) -> void:
 			_voice_event(e)
 			i += 1
 			continue
+		if e["t"] in ["fire", "hit", "death", "fled"]:
+			_show_wing(str(e.get("unit", "")))
+			_show_wing(str(e.get("target", "")))
 		if e["t"] == "activation" and str(e.get("side", "")) == "player" and _is_wing(e["unit"]) and not args.has("wings-apart"):
 			await _wings_together(evs, i, pre)
 			if _stale(gen):
@@ -3843,11 +3890,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var wu := {"id": e["unit"], "side": par.get("side", "enemy"), "fac": par.get("fac", "meridian"), "cls": "Squadron", "tpl": str(e.get("kind", "fighter")),
 					"q": int(e["q"]), "r": int(e["r"]), "facing": int(par.get("facing", 0)), "hp": 1, "maxHp": 1, "sh": [0, 0, 0, 0], "shMax": 0, "size": 0.2, "squadron": true, "flagship": false, "name": ""}
 				_make_view(wu)
+				var wing_hex: Vector3 = board.hex_world(int(e["q"]), int(e["r"]))
 				if gfx != null and gfx.has_method("launch") and e.get("parent") != null:
-					gfx.launch(str(e["parent"]), str(e["unit"]))
+					_launch_wing(str(e["parent"]), str(e["unit"]), wing_hex)
 				else:
 					_flash(board.hex_world(int(e["q"]), int(e["r"]), 2.0), 10.0, Color(1, 0.8, 0.5), 0.4)
-				sfx.play("launch", {"pos": board.hex_world(int(e["q"]), int(e["r"]))})
+					sfx.play("launch", {"pos": wing_hex})
 				_live_cpu_end(live_us, "wing.launch", e["unit"])
 			await wait(220.0)
 		"risen":
@@ -4197,7 +4245,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				var target_fx = gfx.ship(target_id) if dying.has(target_id) and gfx.has_method("ship") else null
 				var hull_inverse: Transform3D = target_fx.xf().affine_inverse() if target_fx != null else Transform3D.IDENTITY
 				var rr: Dictionary = gfx.volley(str(e["unit"]), "torp", str(e["target"]), {"weapon_id": "ram", "shots": [true],
-					"hits": [{"shield": 0, "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
+					"hits": [{"shield": float(_z0(e.get("soak"))), "hull": int(e["dmg"]), "section": str(e["section"]), "crit": false,
 						"fatal": _fatal_hit_stamps.has(e.get("hit_stamp"))}]})   # issue 2436 (Artoo on PR 2461): a killing ram is the KILL tier
 				rammed = not (rr.get("impacts", []) as Array).is_empty()
 				if rammed:
@@ -4467,6 +4515,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 	var sv = views.get(id)
 	if sv == null or path.is_empty():
 		return
+	_show_wing(str(id))
 	var u: Dictionary = VU.get(id, {})
 	var s := 0.0
 	var size := float(u.get("size", 0.5))
@@ -4842,7 +4891,7 @@ func _cine_enter(pose: Dictionary, hold := false) -> void:
 
 func _cine_release(count_cooldown := true, restore_pose := true) -> void:
 	if _death_dof and cam != null:
-		cam.set_close_dof(false)
+		cam.set_close_dof(false, 0.0, true)   # issue 4283: the blur eases out as the camera flies back
 	cam_director.release_cut(game_t, count_cooldown)
 	if cine_saved.is_empty():
 		return
@@ -6738,7 +6787,7 @@ func _red_ring_targets() -> Dictionary:
 		return targets
 	for e in V["units"]:
 		var tid := str(e["id"])
-		if e["side"] == "enemy" and not e["dead"] and tid != target and not _aimed(tid):
+		if e["side"] == "enemy" and not e["dead"] and tid != target and not _aimed(tid) and not _wing_due.has(tid):
 			var firing := _firing_set(tid)
 			if not firing.is_empty():
 				targets[tid] = firing
@@ -7895,7 +7944,7 @@ func _relay_line(q: int, r: int) -> String:
 
 func _unit_at(q: int, r: int) -> Dictionary:
 	for u in V.get("units", []):
-		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r:
+		if not u["dead"] and int(u["q"]) == q and int(u["r"]) == r and not _wing_due.has(str(u["id"])):
 			return u
 	for u in V.get("units", []):   # R497: a two-hex ship is picked, aimed at and shot from either of its hexes
 		if not u["dead"] and bool(u.get("two_hex", false)):
@@ -7913,6 +7962,32 @@ var _board_release := false
 var _rmb_press := false
 var _rmb_start := Vector2.ZERO
 var _rmb_max_drag := 0.0
+var _modal_up := false
+
+
+# Issue 4283: a press whose release may never come back (focus lost, the game paused, a modal opened or closed) ends here:
+# no stuck camera drag, no board click and no right-click cancel out of a half-finished gesture.
+func _cancel_gesture() -> void:
+	_board_press = false
+	_board_release = false
+	_rmb_press = false
+	_rmb_max_drag = 0.0
+	if is_instance_valid(cam) and cam is CamRig:
+		cam.cancel_drag()
+
+
+# Motion that no longer carries a pressed button: its release went somewhere else. A late one must not click the board
+# under the pointer or cancel an order.
+func _press_lost(motion: InputEventMouseMotion) -> bool:
+	return (_board_press and not motion.button_mask & MOUSE_BUTTON_MASK_LEFT) \
+		or (_rmb_press and not motion.button_mask & MOUSE_BUTTON_MASK_RIGHT)
+
+
+func _watch_modals() -> void:
+	var up := _deployment_api != null or ModalFocus.any_open() or _battle_modal_open()
+	if up != _modal_up:
+		_modal_up = up
+		_cancel_gesture()
 
 
 func _sync_input_state() -> InputState:
@@ -8009,6 +8084,8 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if e is InputEventMouseMotion:
+		if _press_lost(e):
+			_cancel_gesture()
 		if _rmb_press:
 			_rmb_max_drag = maxf(_rmb_max_drag, e.position.distance_to(_rmb_start))
 		return
@@ -9625,6 +9702,31 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
 # one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
+# Issue 4273 (Playtest 7 #011, #021): the big solid pieces (map.holes) are no terrain, so the key never named them and a
+# moonlet or a dead capital looked as crossable as the loose Asteroids and Wreck hexes. Each kind gets a row and a name.
+const HOLE_NAME := {"moon": "Moonlet (solid)", "comet": "Comet nucleus", "asteroid": "Solid asteroid mass", "hulk": "Derelict capital"}
+
+
+# the solid pieces on this board: [name, swatch, what it does], one row for each kind, in the board's order
+func _hole_rows(present: Dictionary) -> Array:
+	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
+	var m = V.get("map")
+	var rows: Array = []
+	var named := {}
+	for hole in (m.get("holes", []) if m is Dictionary else []):
+		var kind := str(hole.get("kind", "asteroid"))
+		if (hole.get("cells", []) as Array).is_empty() or (present.has(kind) and not HOLE_NAME.has(kind)):
+			continue   # a station that is also terrain already has its row; a dead capital beside loose Wreck hexes needs both
+		var info: Dictionary = TI.get(TERRAIN_WORDS.canon(TBL, kind), {})
+		var word: String = _R().dead_star_name(_R().RUN) if kind == "deadstar" else str(HOLE_NAME.get(kind, info.get("n", kind.capitalize())))
+		# the table's hole words (issue 4267) when it has them, else what the solid station does
+		var fx := str(info.get("hole_fx", TI.get("station", {}).get("fx", "")))
+		if not named.has(word):
+			named[word] = true
+			rows.append([word, Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx])   # the solid outline's colour
+	return rows
+
+
 func _legend() -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
@@ -9654,6 +9756,7 @@ func _legend() -> void:
 			continue
 		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
+	rows.append_array(_hole_rows(present))
 	for fx in blockers:
 		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
 	var o = V.get("obj")
@@ -10490,10 +10593,7 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s. Click a highlighted enemy to assign %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	var k_confirm := KeyBindings.key_label(&"vs_confirm")
-	var k_undo := KeyBindings.key_label(&"vs_undo")
-	rows.append("[b]%s plays the whole plan.[/b] %s steps back, and Esc or a quick right-click clears it." % [k_confirm, k_undo])
-	var go := "%s (%s)" % [_plan_verb(), k_confirm]
+	var go := "%s (%s)" % [_plan_verb(), KeyBindings.key_label(&"vs_confirm")]
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
 
 
@@ -10578,7 +10678,7 @@ func _card_info() -> Dictionary:
 		{"n": 3, "label": "End ship", "detail": k_end, "st": en_st}]
 	var hint := ""
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
-	var keys := ""   # issue 1589 (Ryan, Nov 22): the keys of an open plan, always on screen beside what it does
+	var planned := false   # issue 4269: a plan is open and Confirm plays it, so the deck fills its commit button
 	var btns: Array = []
 	var clear_plan := {"text": "Clear plan (Esc)", "act": "cancel", "on": true,
 		"tip": "Clear the current plan (Esc or quick right-click)."}
@@ -10607,7 +10707,7 @@ func _card_info() -> Dictionary:
 		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press %s to burn and fire.[/b] Esc or right-click cancels." % [int(atk["st"].cost), k_confirm]
 		btns.append({"text": "%s (%s)" % [_plan_verb(), k_confirm], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s goes · %s undoes · Esc clears" % [k_confirm, k_undo]
+		planned = true
 	elif plan != null or not aims.is_empty():
 		# issue 1589: the open plan, step by step; the commit plays all of it as one event
 		var pt := _plan_text(id)
@@ -10615,7 +10715,7 @@ func _card_info() -> Dictionary:
 		say = pt["say"]
 		btns.append({"text": pt["go"], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s plays · %s undoes · Esc clears" % [k_confirm, k_undo]
+		planned = true
 	elif fired and bear > 0:
 		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (%s)." % [bear, "" if bear == 1 else "s", k_end]
 		say = "%d gun%s still ready: pick another target, or end the ship." % [bear, "" if bear == 1 else "s"]
@@ -10659,9 +10759,9 @@ func _card_info() -> Dictionary:
 	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
 		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
-		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
+		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "planned": planned, "buttons": btns, "aim": target != "" and plan == null,
 		"cue": cue, "armed": armed_info,
-		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
+		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt shows only with Teaching tips on
 
 
 # Issue 3999: the cue beside Confirm when a plan fires. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
@@ -11242,6 +11342,7 @@ func _board_far(p: Vector3) -> float:
 
 
 func _process(dt: float) -> void:
+	_watch_modals()
 	if _deployment_api != null:
 		return
 	if LoadClock.active and not title_backdrop and not showcase and not warming and _ready_for_input():
@@ -11279,6 +11380,7 @@ func _process(dt: float) -> void:
 		world.step(dt)
 		_live_cpu_end(live_us, "world.step")
 	_step_cut_overlays(dt)
+	_step_wing_arrivals()
 	if api == null:
 		return
 	if not quitting and _show_rules_halt() and not bot:
@@ -12606,6 +12708,8 @@ func park_stage() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_UNPAUSED:
 		last_progress = Time.get_ticks_msec() / 1000.0
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_PAUSED:
+		_cancel_gesture()
 	if what == NOTIFICATION_PREDELETE and _world_environment != null and is_instance_valid(_world_environment) \
 			and _world_environment.get_parent() == null:
 		_world_environment.free()

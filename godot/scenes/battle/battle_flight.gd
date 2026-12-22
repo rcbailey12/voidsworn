@@ -213,25 +213,47 @@ static func _set_rest_band(b, u: Dictionary, sv: ShipView) -> void:
 	sv.set_band(y)
 
 
+# What a ship clears over one hex, as one box: the box round _rock_boxes.
 static func _rock_box(b, q: int, r: int) -> Dictionary:
+	var boxes := _rock_boxes(b, q, r)
+	if boxes.size() == 1:
+		return boxes[0]
+	var lo := Vector3.INF
+	var hi := -Vector3.INF
+	for box in boxes:
+		var ends: AABB = Transform3D(Basis(Vector3.UP, float(box["yaw"])), box["pos"]) * AABB(-box["half"], box["half"] * 2.0)
+		lo = lo.min(ends.position)
+		hi = hi.max(ends.end)
+	return {"pos": (lo + hi) * 0.5, "yaw": 0.0, "half": (hi - lo) * 0.5}
+
+
+# The same in the pieces the solver tests: a solid rock hole's hex gives a box out to each of its sides, as far as the
+# drawn rock goes (issue 4273, blocker_visuals.gd flight_boxes); any other hex gives one box.
+static func _rock_boxes(b, q: int, r: int) -> Array:
 	var p: Vector3 = b.board.hex_world(q, r)
 	var props = b.board.blocker_visuals
 	var rock = props.visuals.get(b.board.key(q, r)) if is_instance_valid(props) else null
 	if is_instance_valid(rock) and rock.is_inside_tree() and b.is_inside_tree():
 		var bounds := AABB()
 		var to_battle: Transform3D = b.global_transform.affine_inverse()
+		var solid = props.get("flight_boxes")   # null on a check's bare stand-in
+		var drawn: Array = solid.get(b.board.key(q, r), []) if solid is Dictionary else []
+		if not drawn.is_empty():
+			var to: Transform3D = to_battle * props.global_transform
+			return drawn.map(func(box: Dictionary) -> Dictionary: return {"pos": to * (box["pos"] as Vector3), "yaw": box["yaw"], "half": box["half"]})
 		for child in rock.get_children():
 			if child is MeshInstance3D and child.mesh != null:
 				var extent: AABB = (to_battle * child.global_transform) * child.get_aabb()
 				bounds = extent if bounds.size == Vector3.ZERO else bounds.merge(extent)
 		if bounds.size != Vector3.ZERO:
-			return {"pos": bounds.get_center(), "yaw": 0.0, "half": bounds.size * 0.5}
+			return [{"pos": bounds.get_center(), "yaw": 0.0, "half": bounds.size * 0.5}]
 	if b.V.get("terrain", {}).get(b.board.key(q, r)) == "rock":
 		# The terrain renderer batches rotating rocks. Reserve its whole inner-hex footprint.
-		return {"pos": p + Vector3.UP * 2.5, "yaw": 0.0, "half": Vector3(8.7, 8.7, 8.7)}
-	return {"pos": p + Vector3.UP * 1.8, "yaw": 0.0, "half": Vector3(8.7, 6.3, 8.7)}
+		return [{"pos": p + Vector3.UP * 2.5, "yaw": 0.0, "half": Vector3(8.7, 8.7, 8.7)}]
+	return [{"pos": p + Vector3.UP * 1.8, "yaw": 0.0, "half": Vector3(8.7, 6.3, 8.7)}]
 
 
+const ROCK_REACH := 14.5   # the furthest a hex's rock boxes go from its middle (m4a_blockers_comets_check)
 static func _flight_obstacles(b, sv: ShipView, steps: Array, half: Vector3, ram_target := "") -> Array:
 	if half == Vector3.ZERO:
 		return []
@@ -248,8 +270,12 @@ static func _flight_obstacles(b, sv: ShipView, steps: Array, half: Vector3, ram_
 		if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
 			boxes.append(box)
 	for cell: Vector2i in _rock_cells(b).values():
-		if _near_flight_box(b.board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
-			boxes.append(_rock_box(b, cell.x, cell.y))
+		if not _near_flight_box(b.board.hex_world(cell.x, cell.y), lo, hi, radius + ROCK_REACH):
+			continue
+		for box in _rock_boxes(b, cell.x, cell.y):
+			var ext: Vector3 = box["half"]
+			if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
+				boxes.append(box)
 	return boxes
 
 

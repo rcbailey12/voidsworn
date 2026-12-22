@@ -617,7 +617,8 @@ func _copy_cold_project_dir(src_abs: String, dst_abs: String) -> void:
 				if item != ".godot" and item != "gen" and item != "addons" and item != "test":
 					_copy_cold_project_dir(src_child, dst_child)
 			else:
-				var keep := item == "project.godot" \
+				# issue 4287: project.godot names the boot splash, and the engine reads that picture straight from disk
+				var keep := item == "project.godot" or item == "boot_splash.png" \
 					or item.ends_with(".gd") \
 					or item.ends_with(".gdshader") \
 					or item.ends_with(".gdshaderinc") \

@@ -170,31 +170,37 @@ func said(admiral_id: String, moment: String, run = null, seed := 0) -> String:
 	return "%s: \"%s\"" % [admiral_name(admiral_id), t] if t != "" else ""
 
 
-func sector_cond_line(run) -> String:
-	if not (run is Dictionary) or SIT.is_empty():
+# Issue 4269 (Playtest 7 note 001, "generic quote ignores the gate fleet"): your admiral on this sector as it is. They speak to the
+# faction holding the gate (situations.json by_enemy), then to the sector's condition (by_cond), as one quote. A run whose
+# matchup has no line keeps the admiral's own sector line.
+func sector_line(run) -> String:
+	if not (run is Dictionary):
 		return ""
 	var fac := str(run.get("fac", ""))
-	var cond := str(run.get("map", {}).get("cond", "")) if run.get("map") is Dictionary else ""
-	if fac == "" or cond == "":
-		return ""
-	var t := str(SIT.get("by_cond", {}).get(fac, {}).get(cond, ""))
-	return "%s: \"%s\"" % [admiral_name(str(run.get("admiral", ""))), _fill(t, run)] if t != "" else ""
+	var map: Dictionary = run["map"] if run.get("map") is Dictionary else {}
+	var pick := maxi(0, int(run.get("sector", 1)) - 1)
+	var said_here := PackedStringArray()
+	var pool = Voice.player_pool(SIT.get("by_enemy", {}).get(fac, {}), run.get("flags"), str(map.get("fac", "")))
+	if pool is Array and not pool.is_empty():
+		said_here.append(_fill(str(pool[pick % pool.size()]), run))
+	var cond = map.get("cond")
+	var on_cond := str(SIT.get("by_cond", {}).get(fac, {}).get(cond, "")) if cond is String else ""
+	if on_cond != "":
+		said_here.append(_fill(on_cond, run))
+	if said_here.is_empty():
+		return said(str(run.get("admiral", "")), "sector", run, pick)
+	return "%s: \"%s\"" % [admiral_name(str(run.get("admiral", ""))), " ".join(said_here)]
 
 
 # One line for the campaign screen the UI is drawing now ("" when none):
 #   page "admiral"          the picked admiral's pick line
-#   modal "intro"/"sector"  your admiral's sector line (and sector condition flavor on sector transitions)
+#   modal "intro"/"sector"  your admiral on the faction holding this gate and on the sector's condition
 #   page "end"              your admiral's win or loss line, then the title earned this run
 func campaign_line() -> String:
 	if C == null:
 		return ""
 	if C.modal_d is Dictionary and C.modal_d.get("kind", "") in ["intro", "sector"] and C.RUN is Dictionary:
-		var sec_idx := maxi(0, int(C.RUN.get("sector", 1)) - 1)
-		var base := said(str(C.RUN.get("admiral", "")), "sector", C.RUN, sec_idx)
-		var cond_note := sector_cond_line(C.RUN)
-		if cond_note != "" and str(C.modal_d.get("kind", "")) == "sector":
-			return base + "\n" + cond_note
-		return base
+		return sector_line(C.RUN)
 	var kind: String = str(C.page.get("kind", ""))
 	if kind == "admiral":
 		return said(str(C.picked_admiral), "pick")

@@ -354,7 +354,7 @@ console.log('PASS direct-test priority, strict budget/max-checks, unregistered *
 {
   const LEAVES = {
     'godot/scenes/battle/battle_flight.gd': ['movement_flight_check', 'movement_stage2_check', 'nose_first_check',
-      'movement_playback_check', 'turn_curve_3066_check'],
+      'movement_playback_check', 'turn_curve_3066_check', 'm4a_blockers_comets_check'],
     'godot/scenes/battle/battle_arc_fans.gd': ['fan_range_test', 'battle_reads_1446_check', 'wave2a_hud_check'],
     'godot/scenes/battle/battle_volley_math.gd': ['volley_float_echo_3775_check', 'battle_feedback_1481_check',
       'hit_timing_check', 'shield_overlap_check', 'miss_on_hit_3111_check', 'fire_ux_4073_check'],

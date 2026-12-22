@@ -71,7 +71,7 @@ func _run() -> void:
 	check(stock["hulls"] == ["warden"] and stock["cap"] == ["d_scythe"], "the missing id is dropped from offers and captures, valid ones stay: %s" % str(stock))
 	yard._set_tab("broker")
 	await _frames()
-	var buys := yard._broker_box.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree() and str(b.text).begins_with("Buy for "))
+	var buys := yard._broker_box.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree() and str(b.text).begins_with("Buy ") and b.get_meta("press_act", "") == "buyHull")
 	check(buys.size() == 2, "the Hull Broker shows a buy button for the valid offer and the valid capture (%d)" % buys.size())
 	var names := yard._broker_box.find_children("*", "Label", true, false).map(func(l): return str(l.text))
 	check(names.has(str(C.HULLS["warden"]["n"])) and not names.any(func(t): return t.contains(MISSING)), "the valid hull is listed by name and the missing id never shows")

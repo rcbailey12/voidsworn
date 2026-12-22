@@ -197,6 +197,51 @@
     0.817,
     0.677
    ]
+  },
+  {
+   "name": "moonlet_00",
+   "family": "moonlet",
+   "ext": [
+    2.0,
+    1.655,
+    1.803
+   ]
+  },
+  {
+   "name": "moonlet_01",
+   "family": "moonlet",
+   "ext": [
+    2.0,
+    1.439,
+    1.545
+   ]
+  },
+  {
+   "name": "moonlet_02",
+   "family": "moonlet",
+   "ext": [
+    2.0,
+    1.622,
+    1.74
+   ]
+  },
+  {
+   "name": "comet_nucleus_00",
+   "family": "nucleus",
+   "ext": [
+    2.0,
+    1.269,
+    1.298
+   ]
+  },
+  {
+   "name": "comet_nucleus_01",
+   "family": "nucleus",
+   "ext": [
+    2.0,
+    1.031,
+    1.058
+   ]
   }
  ],
  "crystals": [],

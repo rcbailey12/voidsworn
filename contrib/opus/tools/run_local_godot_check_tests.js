@@ -249,6 +249,32 @@ try {
   assert.match(mixed, /PASS res:\/\/test\/second/);
   run(worker, '../bad', 'Invalid check path');
   run(worker, 'good', 'warm donor', [], path.join(tmp, 'empty'));
+  // Issue 4297: importer="keep" under [remap] intentionally produces zero .godot/imported/ outputs;
+  // Test-WarmCache must accept a fresh donor cache without them while still rejecting missing non-keep assets
+  // and files where importer="keep" appears only outside [remap] (such as under [params]).
+  put(path.join(repo, 'godot/hud_keep.svg'), '<svg/>');
+  put(path.join(repo, 'godot/hud_keep.svg.import'), '[remap]\n\nimporter="keep"\n');
+  try {
+    const keepOut = run(worker, 'good', 'PASS');
+    assert.match(keepOut, /missing=0 stale=0/, keepOut);
+    put(path.join(repo, 'godot/missing_normal.svg'), '<svg/>');
+    try {
+      assert.doesNotMatch(run(worker, 'good', 'missing=1 stale=0'), /SOURCE worktree/);
+    } finally {
+      fs.unlinkSync(path.join(repo, 'godot/missing_normal.svg'));
+    }
+    put(path.join(repo, 'godot/params_keep.svg'), '<svg/>');
+    put(path.join(repo, 'godot/params_keep.svg.import'), '[remap]\nimporter="texture"\n[params]\nimporter="keep"\n');
+    try {
+      assert.doesNotMatch(run(worker, 'good', 'missing=1 stale=0'), /SOURCE worktree/);
+    } finally {
+      fs.unlinkSync(path.join(repo, 'godot/params_keep.svg'));
+      fs.unlinkSync(path.join(repo, 'godot/params_keep.svg.import'));
+    }
+  } finally {
+    fs.unlinkSync(path.join(repo, 'godot/hud_keep.svg'));
+    fs.unlinkSync(path.join(repo, 'godot/hud_keep.svg.import'));
+  }
   const stale = path.join(tmp, 'stale/.godot');
   makeCache(stale, 'stale');
   put(path.join(stale, 'imported', stem('art.png') + '.md5'), 'source_md5="' + md5('old') + '"\n');

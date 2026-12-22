@@ -161,10 +161,9 @@ func _open_specs(key: String) -> bool:
 	for spec: Button in ui.find_children("*", "Button", true, false):
 		if spec.get_meta("spec_key", "") != key: continue
 		if not spec.is_visible_in_tree():
-			# The shop card nests Full specs inside the Offer details disclosure.
+			# The shop card nests Full specs inside the Offer details disclosure, whose link sits by the order.
 			var summary := spec.get_parent()
-			if summary.get_index() == 0: return false
-			var offer := summary.get_parent().get_child(summary.get_index() - 1) as Button
+			var offer := summary.get_meta("opener", null) as Button
 			if offer == null or offer.get_meta("disclosure", "") != "Offer details" or not offer.is_visible_in_tree(): return false
 			offer.pressed.emit()
 		if not spec.is_visible_in_tree() or not spec.text.begins_with("Full specs"): return false
@@ -193,7 +192,7 @@ func _page(must: String, code: String, scales: String, spec_key := "") -> bool:
 		if not _visible_text(must):
 			_fail((code if code != "" else "page") + ": the screen does not show \"" + must + "\""); return false
 		if headless or code == "": continue
-		if code.begins_with("SHIP-1"): await _scroll_to("Buy for")
+		if code.begins_with("SHIP-1"): await _scroll_to("Buy ")
 		for i in range(3): await process_frame
 		await RenderingServer.frame_post_draw
 		var img := root.get_texture().get_image()
