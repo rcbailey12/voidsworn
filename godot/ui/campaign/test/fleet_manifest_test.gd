@@ -152,8 +152,8 @@ func run() -> void:
 	for i in int(C.HULLS[filled_target["tpl"]]["slots"]): filled_target["mods"].append("prow")
 	before = snap(); page().select_ship(filled_target["uid"])
 	check(snap() == before and not page().state["held"].is_empty(), "full target leaves source and held refit intact")
-	check(page().state["uid"] == source["uid"] and text(page().workspace).contains(str(filled_target["name"]) + ": Slot") and text(page().workspace).contains("taken by " + C.modName("prow")), "failed move names the item that fills the slot, without changing ships")
-	var cancel = page().workspace.find_children("*", "Button", true, false).filter(func(b): return b.text == "Cancel move")
+	check(page().state["uid"] == source["uid"] and text(page().workspace).contains(str(filled_target["name"]) + ": Slot") and text(page().workspace).contains("taken by " + ui.T3.title_case(C.modName("prow"))), "failed move names the item that fills the slot, without changing ships")
+	var cancel = page().workspace.find_children("*", "Button", true, false).filter(func(b): return b.text == "Cancel Move")
 	check(cancel.size() == 1, "failed move offers a mouse Cancel")
 	if cancel.size() == 1: cancel[0].pressed.emit()
 	else: page().select_ship(source["uid"]); key(KEY_ESCAPE)
@@ -178,7 +178,7 @@ func run() -> void:
 	await capture("hold"); key(KEY_ESCAPE)
 	# Pending promotions stay on the selected ship's sheet; issue 4049 Package 2A opens them on the one batched card, this ship first.
 	target["cap"]["pending"] = 1; C.fleetScreen(""); await frames()
-	var promotion = page().detail.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose promotion perk")
+	var promotion = page().detail.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose Promotion Perk")
 	check(not promotion.is_empty(), "promotion remains reachable")
 	if not promotion.is_empty():
 		promotion[0].pressed.emit(); await frames(); check(C.modal_d != null and C.modal_d["kind"] == "promotions" and C.modal_d["data"]["ships"][0]["uid"] == target["uid"], "real promotion card opens with this ship first")

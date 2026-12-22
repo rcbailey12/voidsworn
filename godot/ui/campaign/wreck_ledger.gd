@@ -1,8 +1,9 @@
 extends VBoxContainer
 ## Issue 1402, reward card layout A "Wreck ledger list" (Ryan's pick, Nov 29 2026; mock-up PR 2259).
-## One row per wreck (hull outline, name, class, what it can give, its number key), then the picked wreck's
-## cause and its choices, then Confirm salvage. Picking is preview only: nothing is taken until Confirm (or Enter).
-## Keys: 1 to 9 pick a wreck, R refit, C credits, T tow, Enter confirms. Fit onto a ship stays a one-press action.
+## One row per wreck (ship picture, name, class, its refit and its credits, its number key), then the picked wreck's
+## cause and its choices, then one button that names the pick. Picking is preview only: nothing is taken until that
+## button (or Enter). Keys: 1 to 9 pick a wreck, R refit, C credits, T tow, F the ship it goes on, Enter confirms.
+## Issue 4299: a refit's destination (the hold, or a ship with a slot for it) is a pick too, so the footer keeps one button.
 ## Wave 2D (issue 4015): before Confirm, the picked wreck and choice show what they do to the fleet (consequence()):
 ## a tow's command points, a refit's hold and the ships that can mount it now, a strip's purse. Read only, like picking.
 
@@ -14,7 +15,11 @@ const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")
-const PICK_WORDS := {"mod": "Strip for refit", "cred": "Strip for credits", "tow": "Tow it home"}
+const FleetCardStrip = preload("res://ui/campaign/fleet_card_strip.gd")
+const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
+const YardPortrait = preload("res://ui/campaign/shipyard_portrait.gd")
+const PICK_WORDS := {"mod": "Strip for Refit", "cred": "Strip for Credits", "tow": "Tow It Home"}
+const NAME_LIMIT := 30   # a longer ship name would push the footer past the dialog, so the button says "Fit on This Ship"
 
 var ui
 var C
@@ -25,6 +30,10 @@ var pick := ""
 var rows: Array = []
 var detail: VBoxContainer
 var confirm: Button
+var said: Label
+var dest := ""             # the picked refit's destination: a ship's uid, or "" for the hold
+var dest_cards := {}       # uid (or "") -> its card
+var yard_theme := SYTheme.new()
 var footer := HBoxContainer.new()
 var consequence: VBoxContainer
 const CONSEQ_H := 58.0     # design px: the refit's effect and one row under it, in every pick, so R, C and T never move the card
@@ -54,6 +63,7 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	detail = ui.vbox(10)
 	detail.name = "WreckDetail"
 	add_child(detail)
+	_build_footer()
 	select(0)
 
 
@@ -68,20 +78,19 @@ func options(i: int) -> Array:
 	return out
 
 
-func availability(i: int) -> String:
+# What the wreck holds, as a row says it: [the refit's own name, the credits and the tow]. "" where it has none.
+func offers(i: int) -> Array:
 	var kinds: Array = options(i)
-	if kinds.is_empty(): return "Unavailable"
-	var words := []
-	if "mod" in kinds: words.append("Refit")
-	if "cred" in kinds: words.append(C.hullWord())
-	if "tow" in kinds: words.append("tow")
-	if words.size() == 1: return words[0].capitalize() + " only"
-	var text: String = ", ".join(PackedStringArray(words.slice(0, words.size() - 1))) + " or " + words.back()
-	return text.substr(0, 1).to_upper() + text.substr(1)
+	var y: Dictionary = wrecks[i]["yield"]
+	var rest := PackedStringArray()
+	if "cred" in kinds: rest.append("+%s %s" % [C.numstr(y["cred"]), C.hullWord()])
+	if "tow" in kinds: rest.append("Tow")
+	return [T3.title_case(C.modName(y["mod"])) if "mod" in kinds else "", " \u00b7 ".join(rest)]
 
 
 func select(i: int) -> void:
 	if i < 0 or i >= wrecks.size(): return
+	if i != selected: dest = ""
 	selected = i
 	var kinds: Array = options(i)
 	pick = kinds[0] if not kinds.is_empty() else ""
@@ -99,7 +108,29 @@ func choose(kind: String) -> bool:
 
 func confirm_pick() -> bool:
 	if pick == "": return false
-	ui._campaign_action("takeSalvage", str(selected) + ":" + pick)
+	var act := commit_act()
+	ui._campaign_action(act[0], act[1])
+	return true
+
+
+# The action Enter and the button take: the fit when the refit goes on a ship, else the salvage itself.
+func commit_act() -> Array:
+	if pick == "mod" and dest != "": return ["fitWreckRefit", str(selected) + ":" + dest]
+	return ["takeSalvage", str(selected) + ":" + pick]
+
+
+# Where the picked refit goes. A preview, like every pick here.
+func send_to(uid: String) -> void:
+	if not dest_cards.has(uid): return
+	dest = uid
+	for id in dest_cards: dest_cards[id].set_selected(id == uid)
+	_dress_confirm()
+
+
+func _next_dest() -> bool:
+	if pick != "mod" or dest_cards.size() < 2: return false
+	var order := dest_cards.keys()
+	send_to(order[(order.find(dest) + 1) % order.size()])
 	return true
 
 
@@ -114,6 +145,7 @@ func handle_key(e: InputEventKey) -> bool:
 		KEY_R: return choose("mod")
 		KEY_C: return choose("cred")
 		KEY_T: return choose("tow")
+		KEY_F: return _next_dest()
 		KEY_ENTER, KEY_KP_ENTER: return confirm_pick()
 	return false
 
@@ -121,12 +153,14 @@ func handle_key(e: InputEventKey) -> bool:
 # Issue 4077: the commit's words for a pick, from the choice row's own title (pick_words).
 func confirm_words(kind: String) -> String:
 	if kind == "mod":
-		return "KEEP IN HOLD"
-	return pick_words(kind).to_upper() if kind != "" else "CHOOSE SALVAGE"   # disabled: the summary says why
+		var ship = C._ship(dest) if dest != "" else null
+		if ship == null: return "Keep in Hold"
+		return "Fit on " + (str(ship["name"]) if str(ship["name"]).length() <= NAME_LIMIT else "This Ship")
+	return pick_words(kind) if kind != "" else "Choose Salvage"   # disabled: the summary says why
 
 
 func pick_words(kind: String) -> String:
-	return "Digest for biomass" if (kind == "cred" and C._is_chorus()) else str(PICK_WORDS.get(kind, ""))
+	return "Digest for Biomass" if (kind == "cred" and C._is_chorus()) else str(PICK_WORDS.get(kind, ""))
 
 
 func summary() -> String:
@@ -152,30 +186,42 @@ func _row(i: int) -> Control:
 	var tpl: String = str(w.get("tpl", ""))
 	var cls: String = str(w.get("cls", C.HULLS.get(tpl, {}).get("cls", "")))
 	var fac: String = str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
-	var tex: Texture2D = Kit.silhouette(HT.template_code(fac, cls, tpl, HT.reviewed_ships())) if cls != "" else null
-	var art := TextureRect.new()
-	art.name = "Hull"
-	art.texture = tex
-	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	art.custom_minimum_size = Vector2(ui.px(96), ui.px(30))
-	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(art)
+	if cls != "": row.add_child(_picture(fac, cls, tpl))
 	var who := ui.vbox(2) as VBoxContainer
 	who.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.add_child(ui.lbl(str(w["name"]), 18, ui.BONE, ui.font_semi, false))
 	who.add_child(ui.lbl(C.clsName(cls), 17, ui.BONE2, null, false))
 	row.add_child(who)
-	var can := ui.lbl(availability(i), 17, ui.BONE2, null, false) as Label
-	can.name = "Availability"
-	can.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(can)
+	var gives := ui.vbox(2) as VBoxContainer
+	gives.name = "WreckGives"
+	gives.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gives.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var holds: Array = offers(i)
+	if holds[0] == "" and holds[1] == "": holds[1] = "Nothing to salvage"
+	for n in holds.size():
+		if holds[n] == "": continue
+		var l := (ui.lbl(holds[n], 17, ui.BONE, ui.font_semi, false) if n == 0 else ui.lbl(holds[n], 17, ui.BONE2, null, false)) as Label
+		l.name = ["WreckRefit", "WreckPays"][n]
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		gives.add_child(l)
+	row.add_child(gives)
 	if i < 9: row.add_child(Dialog.cap(ui.keycap(str(i + 1)), ui.k))
 	b.add_child(row)
 	b.pressed.connect(select.bind(i))
 	return b
+
+
+# The wreck as she looks in the yard: her 3/4 render, or her side outline in the yard's tint while no model is installed.
+func _picture(fac: String, cls: String, tpl: String) -> Control:
+	var ship := {"tpl": tpl, "uid": "wreck-" + tpl}
+	var art := YardPortrait.make_card_portrait(self, C, ship, Vector2i(ui.px(280), ui.px(80))) if C.HULLS.has(tpl) else {}
+	var outline: Texture2D = Kit.silhouette(HT.template_code(fac, cls, tpl, HT.reviewed_ships()))
+	var well := FleetCardStrip.art_well(C, ship, art, yard_theme, ui.k, outline)
+	well.get_child(0).name = "Hull"
+	well.custom_minimum_size = Vector2(ui.px(140), ui.px(44))
+	well.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return well
 
 
 func _style_row(b, on: bool) -> void:
@@ -215,7 +261,9 @@ func _cause(w: Dictionary) -> String:
 		cause = cause.replace("Hollow Sun", Rules.dead_star_name(C.RUN, true))
 	cause = cause.substr(0, 1).to_upper() + cause.substr(1)
 	var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
-	return cause + by + "." + (" No refit recoverable." if y.get("mod") == null else "")
+	# "Destroyed." alone tells a player nothing they did not see (issue 4299): only a cause or a killer earns the line.
+	var said_cause := cause + by + "." if by != "" or cause.to_lower() != "destroyed" else ""
+	return (said_cause + (" No refit recoverable." if y.get("mod") == null else "")).strip_edges()
 
 
 func _draw_detail() -> void:
@@ -226,9 +274,11 @@ func _draw_detail() -> void:
 	var title := ui.lbl(str(w["name"]), 20, ui.BONE, ui.font_semi) as Label
 	title.name = "WreckTitle"
 	detail.add_child(title)
-	var cause := ui.lbl(_cause(w), 17, ui.BONE2) as Label
-	cause.name = "WreckCause"
-	detail.add_child(cause)
+	var why := _cause(w)
+	if why != "":
+		var cause := ui.lbl(why, 17, ui.BONE2) as Label
+		cause.name = "WreckCause"
+		detail.add_child(cause)
 	if C.jt(y.get("tow")) and C.wreck_tow_over_cap(w):
 		detail.add_child(_tow_blocked(w))
 	var choices := ui.flow(8) as HFlowContainer
@@ -238,62 +288,88 @@ func _draw_detail() -> void:
 		choices.add_child(_option(kind, w, y))
 	consequence = _consequence(w, y)
 	detail.add_child(consequence)
+	dest_cards = {}
 	if pick == "mod" and C.jt(y.get("mod")) and not fit_ships(y["mod"]).is_empty():
-		# Fit buttons belong only to this preview. Never append them to the modal shortcuts. When no ship can take the
+		# The destinations belong only to this preview, never to the dialog's own shortcuts. When no ship can take the
 		# refit, the reasons ship by ship are the consequence row's hover (R177), not a line per ship.
-		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts.duplicate())
-	for child in footer.get_children():
-		footer.remove_child(child)
-		child.queue_free()
-	var said := ui.lbl(summary(), 17, ui.BONE, null) as Label
-	said.name = "WreckSummary"
-	said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(said)
-	confirm = Button.new()
-	confirm.name = "ConfirmSalvage"
-	# Issue 4054 B1/B6: the kit's solid ember commit in display caps, as the debrief's CONFIRM PRIORITY (issue 4030 R3 words).
-	# Issue 4077 (the label is the verb): it names the picked salvage, as its choice row does (KEEP IN HOLD for a refit, whose
-	# Fit on buttons above fit it straight onto a ship), never a bare CONFIRM SALVAGE.
-	confirm.text = confirm_words(pick)
-	confirm.disabled = pick == ""
-	T3.go(confirm, ui.k, UiF2.CTA_SIZE)
-	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "primary"))
-	# Issue 4054 B1/B6: the Enter keycap rides inside the primary button, at its right end, not beside it.
-	var enter := ui.keycap("Enter", not confirm.disabled) as Label
-	enter.name = "EnterKeycap"
-	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var inset := float(ui.px(10))
-	# The kit's own state boxes (T3 builds fresh ones per button, and its press hold swaps between them), so the room
-	# kept for the keycap survives every state.
-	var boxes: Dictionary = confirm.get_meta("t3_boxes", {})
-	var base_margin := {}
-	for st in boxes:
-		if st != "focus" and boxes[st] is StyleBox:
-			base_margin[st] = maxf((boxes[st] as StyleBox).content_margin_right, 0.0)
-	# The keycap's true size is known only once it sits in the tree with its theme, so the button's right margin and
-	# width follow it whenever it changes, and the keycap grows leftward from the inset: it never spills past the edge.
-	var fit_keycap := func() -> void:
-		var kw := enter.get_combined_minimum_size()
-		for st in base_margin:
-			(boxes[st] as StyleBox).content_margin_right = float(base_margin[st]) + kw.x + inset
-		confirm.custom_minimum_size = Vector2(ui.px(236) + kw.x + inset, ui.px(44))
-		enter.offset_left = -kw.x - inset; enter.offset_right = -inset
-		enter.offset_top = -kw.y * 0.5; enter.offset_bottom = kw.y * 0.5
-	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
-	confirm.pressed.connect(confirm_pick)
-	footer.add_child(confirm)
-	confirm.add_child(enter)
-	enter.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	enter.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	enter.grow_vertical = Control.GROW_DIRECTION_BOTH
-	fit_keycap.call()
-	enter.minimum_size_changed.connect(fit_keycap)
+		detail.add_child(_destinations(fit_ships(y["mod"])))
+	if not dest_cards.has(dest): dest = ""
+	said.text = summary()
+	_dress_confirm()
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
 	if not confirm.disabled: _focus_confirm.call_deferred()
 
 
+# The hold first (nothing to decide), then every ship with a slot for the refit, her open slots on her card.
+func _destinations(ships: Array) -> Control:
+	var box := ui.vbox(6) as VBoxContainer
+	box.name = "WreckDestinations"
+	var head := ui.hbox(8) as HBoxContainer
+	var caption := ui.lbl("WHERE IT GOES", 17, ui.BONE2, GS.sheet_medium(), false) as Label
+	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(caption)
+	head.add_child(Dialog.cap(ui.keycap("F"), ui.k))
+	box.add_child(head)
+	var row := ui.flow(8) as HFlowContainer
+	box.add_child(row)
+	row.add_child(_dest_card("", "Hold", ui.lbl("Fit it later", 17, ui.BONE2, null, false)))
+	for ship in ships:
+		row.add_child(_dest_card(str(ship["uid"]), str(ship["name"]), FleetCardStrip.slot_row(C, ship, ui.k, ui.BONE2)))
+	return box
+
+
+func _dest_card(uid: String, title: String, under: Control) -> Control:
+	var b = ChoiceScript.new()
+	b.name = "Dest_" + (uid if uid != "" else "hold")
+	var plain := Dialog.pick_boxes(false, ui.k, 14.0, 8.0)
+	b.setup(plain["normal"], plain["hover"], plain["pressed"], false)
+	b.sb_selected = Dialog.pick_boxes(true, ui.k, 14.0, 8.0)["normal"]
+	b.ring = GS.focus_ring(ui.k)
+	b.selecting = true
+	b.on_confirm = confirm_pick
+	b.chosen.connect(send_to.bind(uid))
+	b.set_meta("dest", uid)
+	if uid != "":
+		ui.press_tag(b, "fitWreckRefit", str(selected) + ":" + uid)
+		b.pressed.connect(ui._campaign_action.bind("fitWreckRefit", str(selected) + ":" + uid))
+	Kit.wire_sound(b, ui.cue_role("fitWreckRefit", "quiet"))
+	var words := ui.vbox(3) as VBoxContainer
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	words.custom_minimum_size.x = ui.px(150)
+	words.add_child(ui.lbl(title, 18, ui.BONE, ui.font_semi, false))
+	words.add_child(under)
+	b.add_child(words)
+	dest_cards[uid] = b
+	b.set_selected(uid == dest)
+	return b
+
+
+func _build_footer() -> void:
+	said = ui.lbl("", 17, ui.BONE, null) as Label
+	said.name = "WreckSummary"
+	said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	said.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	footer.add_child(said)
+	confirm = Button.new()
+	confirm.name = "ConfirmSalvage"
+	confirm.set_meta("commit", true)
+	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "primary"))
+	confirm.pressed.connect(confirm_pick)
+	footer.add_child(confirm)
+
+
+# The one commit names exactly what Enter does (issues 4077, 4299): the kit's ember go button with its quiet Enter keycap.
+func _dress_confirm() -> void:
+	confirm.disabled = pick == ""
+	if pick == "": Dialog.quiet(confirm, confirm_words(pick), ui.k)
+	else:
+		Dialog.go(confirm, confirm_words(pick), ui.k)
+		var act := commit_act()
+		ui.press_tag(confirm, act[0], act[1])
+
+
 func _focus_confirm() -> void:
-	# Two picks in one frame can detach the first button before deferred focus runs.
+	# The dialog can close before the deferred focus runs.
 	if is_instance_valid(confirm) and confirm.is_visible_in_tree() and not confirm.disabled:
 		confirm.grab_focus()
 
@@ -319,7 +395,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 		# R177 (issue 4015): the tow's terms are the choice's hover; the face keeps the name. The refit's effect is on
 		# the dialog in full (issue 4269), so its hover keeps only the hold and fit counts.
 		"mod":
-			value = C.modName(y["mod"])
+			value = T3.title_case(C.modName(y["mod"]))
 			# Issue 4030 R3: the hold count and the ships that can mount it now are this choice's hover too (the consequence
 			# row drops them when the Fit on buttons already show the choice).
 			var hold: int = C.RUN["inventory"].size()
@@ -422,7 +498,9 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	var used: float = C.fleetCP()
 	var cap: float = C.commandCap()
 	_projection(top, "Command points", C.numstr(used), C.numstr(used + cp) + " / " + C.numstr(cap))
-	var gauge := T3.level_gauge(ui.k, cp_cells(cap), (used + cp) / maxf(1.0, cap), 12.0, 3.0)
+	# One cell per point while the cap is small; past that one smooth bar, since a tenth of 24 points is no true cell (4299).
+	var share := (used + cp) / maxf(1.0, cap)
+	var gauge: Control = T3.level_gauge(ui.k, cp_cells(cap), share, 12.0, 3.0) if cap <= CP_ONE_CELL_MAX else T3.smooth_gauge(ui.k, share, 0.0, 12.0)
 	gauge.name = "CpGauge"
 	gauge.custom_minimum_size.x = ui.px(150)
 	gauge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -466,11 +544,11 @@ func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	low.set_meta("fits", fits.size()); low.set_meta("free", free.size())
 	var lines := PackedStringArray()
 	for ship in fleet:
-		var why: String = C.fitBlock(ship, mod)
+		var why: String = Dialog.refit_names(C, C.fitBlock(ship, mod))
 		lines.append(str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why))
 	low.tooltip_text = "\n".join(lines) + ("\nIt waits in the hold until a slot frees up." if fits.is_empty() else "")
-	# Issue 4030 R3: when a ship can mount it, the Fit on <Ship> buttons and Keep in hold already make the choice clear,
-	# so the hold count and the fit count stay in the choice's hover, and the buttons sit right under the effect.
+	# Issue 4030 R3: when a ship can mount it, the destination cards already make the choice clear, so the hold count and
+	# the fit count stay in the choice's hover, and the cards sit right under the effect.
 	if not fits.is_empty():
 		top.set_meta("trimmed", true)
 		low.visible = false

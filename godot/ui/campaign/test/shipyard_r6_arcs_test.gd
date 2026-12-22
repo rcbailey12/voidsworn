@@ -214,8 +214,8 @@ func _run() -> void:
 		if b.get_meta("press_act", "") == "upgradeMk":
 			mk_btn = b
 			break
-	check(mk_btn != null and mk_btn.text.contains("Hull to Mk II") and mk_btn.text.contains("credits"),
-		"Upgrade Mark button names hull upgrade and credits unit (%s)" % (mk_btn.text.replace("\n", " ") if mk_btn != null else "null"))
+	check(mk_btn != null and mk_btn.text.contains("Hull to Mk II") and mk_btn.text.ends_with(" cr"),
+		"Upgrade Mark button names hull upgrade and its price in cr (%s)" % (mk_btn.text.replace("\n", " ") if mk_btn != null else "null"))
 	var active_card_btn: Button = null
 	for b: Button in yard._roster.find_children("*", "Button", true, false):
 		if b.get_meta("yard_ship", "") == C.RUN["fleet"][0]["uid"]:

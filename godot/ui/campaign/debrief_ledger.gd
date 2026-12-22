@@ -10,6 +10,9 @@ const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
 const HT = preload("res://render/hull_table.gd")
+const FleetCardStrip = preload("res://ui/campaign/fleet_card_strip.gd")
+const YardPortrait = preload("res://ui/campaign/shipyard_portrait.gd")
+const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
 const TXT := UiF2.TEXT_PRIMARY     # T3 meaning "text"
 const TXT2 := UiF2.TEXT_SECONDARY  # T3 meaning "text_quiet"
 const TXT3 := UiF2.TEXT_MUTED      # T3 meaning "text_dim"
@@ -232,6 +235,26 @@ func _empty_fleet() -> String:
 func _outcome() -> String:
 	if d["victory"]: return "Flagship defeated. Sector " + C.roman(R["sector"]) + " secured."
 	if d["abandoned"]: return "The fleet stands down. Its deeds are recorded."
+	var killed := _killed_by(_last_loss())
+	return killed if killed != "" else _last_words()
+
+# Issue 4299 (B6): a defeat names what ended it. The run's last lost ship, from her own saved record ({} without one).
+func _last_loss() -> Dictionary:
+	if d["victory"] or d["abandoned"]: return {}
+	var records := _saved_losses()
+	return records.back() if not records.is_empty() else {}
+
+func _killed_by(record: Dictionary) -> String:
+	if record.is_empty(): return ""
+	var hazard := str(record["hazard_name"]).strip_edges()   # a hazard's kill is the hazard's, as on her loss record (killmail.gd)
+	var killer := str(record["killer_ship_name"]).strip_edges()
+	var weapon := str(record["weapon_name"]).strip_edges()
+	var by := hazard if hazard != "" else killer
+	if by == "": return ""
+	if hazard == "" and weapon != "": by += " with " + weapon
+	return "Killed by %s, Battle %d, Round %d" % [by, int(record["battle"]), int(record["round"])]
+
+func _last_words() -> String:
 	if _lossless_defeat(): return "The expedition ends in Sector " + C.roman(R["sector"]) + "."
 	return ("The last bio-ship falls silent in Sector " if R.get("fac") == "chorus" else "The last hull goes dark in Sector ") + C.roman(R["sector"]) + "."
 
@@ -279,7 +302,11 @@ func _build() -> void:
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
 	var header := _vbox(4.0)
-	page.add_child(header)
+	var top := _hbox(24.0)
+	top.name = "DebriefHeader"
+	top.add_child(header)
+	page.add_child(top)
+	_lost_ship(top, _last_loss())
 	var first := _first_loss()
 	if first != "":
 		_words_in(header, first, 17, TXT2)
@@ -292,6 +319,7 @@ func _build() -> void:
 	hover(h, context)
 	var outcome := _words_in(header, _outcome(), 22, TXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
+	if outcome.text != _last_words() and not d["victory"] and not d["abandoned"]: hover(outcome, _last_words())
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "":
 		var end_lbl := _words_in(header, ending, 18, TXT2)
@@ -336,6 +364,20 @@ func _build() -> void:
 	# 4. Fleet record + Next run + Exits.
 	page.add_child(T3.tick_divider(k, T3.UTILITY))
 	_build_fleet(page, two_col)
+
+# The ship the headline is about, in the yard's own picture, at the header's right: no taller than the words beside it.
+func _lost_ship(row: Control, record: Dictionary) -> void:
+	var tpl := str(record.get("ship_template", ""))
+	if not C.HULLS.has(tpl): return
+	var ship := {"tpl": tpl, "uid": "lost-" + tpl}
+	var art := YardPortrait.make_card_portrait(self, C, ship, Vector2i(px(280), px(80)))
+	var well := FleetCardStrip.art_well(C, ship, art, SYTheme.new(), k)
+	well.name = "LostShip"
+	well.custom_minimum_size = Vector2(px(252), px(72))
+	well.size_flags_vertical = SIZE_SHRINK_CENTER
+	hover(well, _spot_tip(_spot_from_record(record)))
+	_spot_click(well, record)
+	row.add_child(well)
 
 func _enable_scroll_follow_focus() -> void:
 	for _i in 2:
@@ -779,7 +821,7 @@ func _perks(badges: Array, line: Dictionary, gain: float) -> void:
 			var plan: Dictionary = C.altFleetPlan(id, R.fac)
 			var ships := PackedStringArray()
 			for tpl in plan.fleet: ships.append(C.HULLS[tpl].n)
-			if plan.mod != null: ships.append(C.MODULES[plan.mod].n)
+			if plan.mod != null: ships.append(T3.title_case(C.MODULES[plan.mod].n))
 			effect += " " + ", ".join(ships) + "."
 		elif level == 3:
 			var cmd = C.altCommand(id)

@@ -34,7 +34,7 @@ const IRON2 := GS.IRON2
 const IRON3 := GS.IRON3
 const BONE := GS.TEXT
 const BONE2 := GS.TEXT2
-const BONE3 := GS.TEXT3
+const BONE3 := GS.TEXT_DIM
 const VERD := GS.VERD
 const BLOOD := GS.BLOOD
 const EMBER := GS.EMBER
@@ -299,18 +299,31 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 	for x in list:
 		if x[0] == act: return x[1]
 	return ""
-# These dialogs require a button press. Keep the hints and dispatch on the same rule.
-const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "saveFailed", "sell", "lineagePick", "lineageRespec",
-	"retreat", "eatCore", "relic_pick"]
+# Issue 4299 (A5): a number key only ever selects one of these options; Enter or the dialog's own button confirms it
+# (reward_pick.gd). Everything else in a dialog (Back, Reroll, Continue) has its own button, so no digit commits anything.
+# Keep the hints and dispatch on the same rule.
+const PICK_ACTS := ["takeBoon", "takePerk", "takeRelic", "eatCore", "eventChoice", "repairStop"]
+const RewardPick = preload("res://ui/campaign/reward_pick.gd")
+const RewardCard = preload("res://ui/campaign/reward_card.gd")
+var _pick: RewardPick = null
+var _pick_cards: Array = []      # [card, its name] in digit order, gathered while a dialog builds
+var _pick_kept := ["", null]     # the option selected before a rebuild of the same dialog (a resize must not lose it)
+
+func _is_pick(act: String, arg) -> bool:
+	return act in PICK_ACTS or (act == "rewardNext" and str(arg) == str(C.VICTORY_REWARD_ID))
 
 func _number_actions(list: Array) -> Array:
-	if C.modal_d == null or C.modal_d["kind"] in NO_NUMBER_KEYS: return []
-	if C.modal_d["kind"] == "victory" and not C.modal_d["data"]["wrecks"].is_empty(): return []
-	return list.filter(func(a): return a[2] == 1)
+	if C.modal_d == null: return []
+	return list.filter(func(a): return a[2] == 1 and _is_pick(str(a[0]), a[1]))
+
+# A choice in the open dialog becomes one of its options.
+func _offer_pick(card: Control, act: String, arg, title: String, list) -> void:
+	if C.modal_d != null and is_same(list, _modal_acts) and _is_pick(act, arg) and not card.disabled: _pick_cards.append([card, title])
 
 # The number key that picks this action in a dialog (1 to 9 pick the numbered actions in order).
 func _key_for(list, act: String, arg) -> String:
 	if list == null or C.modal_d == null or list != _modal_acts: return ""
+	if act == "boonReroll": return "R"
 	var on := _number_actions(list)
 	var a0 = "" if arg == null else str(arg)
 	for i in range(min(9, on.size())):
@@ -320,7 +333,7 @@ func _key_for(list, act: String, arg) -> String:
 func abtn(text: String, act: String, arg = "", primary: bool = false, small: bool = false, list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
-	var b = Button.new(); b.text = "Back to ledger" if _end_return and act == "title" else text; b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL
+	var b = Button.new(); b.text = T3.title_case("Back to ledger" if _end_return and act == "title" else text); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL
 	GS.button_pointer(b)
 	if small: b.add_theme_font_size_override("font_size", px(17))
 	if primary:
@@ -329,8 +342,7 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 	# issue 1559 item 7: in a dialog its number key shows after the label, as on the choices and the finishing action (a
 	# boon's Reroll ran with no cap shown; Decline was cut in issue 4049 Package 2A)
 	var kk = _key_for(list, act, arg)
-	if kk != "" and act == "boonReroll":
-		_boon_shortcut(b, kk)
+	if act == "boonReroll": Dialog.order_words(b, b.text, k, kk)   # the footer's quiet order, as Keep in Hold is
 	elif kk != "":
 		var cap = keycap(kk); cap.mouse_filter = Control.MOUSE_FILTER_IGNORE; cap.name = "keycap"
 		cap.anchor_left = 1.0; cap.anchor_right = 1.0; cap.anchor_top = 0.5; cap.anchor_bottom = 0.5
@@ -350,26 +362,8 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 	Kit.wire_sound(b, cue_role(act, "primary" if primary and not act in ["pickFaction", "pickAdmiral", "progTab"] else "quiet"))
 	return b
 
-func _boon_shortcut(b: Button, key: String) -> void:
-	var hint := lbl(key, 17, BONE2, font_num_b, false)
-	hint.name = "ShortcutHint"
-	hint.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	hint.offset_left = -px(10)
-	hint.offset_right = -px(10)
-	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	hint.grow_vertical = Control.GROW_DIRECTION_BOTH
-	b.add_child(hint)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.theme = theme_main
-	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
-		if not b.has_theme_stylebox(state): continue
-		var box := b.get_theme_stylebox(state).duplicate() as StyleBox
-		box.set_content_margin(SIDE_RIGHT, maxf(box.get_margin(SIDE_RIGHT), hint.get_minimum_size().x + px(20)))
-		b.add_theme_stylebox_override(state, box)
-	GS.bind_sheet_label(b, hint, BONE2)
-
-# The screen's finishing action (Continue, Confirm, Plot a course, Done, Leave shipyard): the filled ember button, its label
-# in action caps, its key cap after the label in a dialog (ui_style.md 7). It sits at the bottom right of its screen or dialog.
+# The screen's finishing action (Continue, Confirm, Plot a Course, Done, Leave Shipyard): the filled ember button, with the
+# Enter keycap after its words in a dialog (ui_style.md 7). It sits at the bottom right of its screen or dialog.
 func fin(text: String, act: String, arg = "", list = null) -> Button:
 	if act in ["abandonRun", "sellConfirm"]:
 		var danger := abtn(text, act, arg, false, false, list)
@@ -378,21 +372,16 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var b = Button.new(); b.disabled = found[2] == 0; b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
-	UiF2.style_button(b, "cta", k, UiF2.CTA_SIZE, cue_role(act, "primary"))
-	var h = hbox(10); h.alignment = BoxContainer.ALIGNMENT_CENTER; h.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var l = lbl(text.to_upper(), UiF2.CTA_SIZE, UiF2.TEXT_DISABLED if b.disabled else UiF2.TEXT_BRIGHT, font_act, false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
-	var kk = _key_for(list, act, arg)
-	if kk != "": h.add_child(keycap(kk, false))
-	b.add_child(h)
-	# Width clears both symmetric dual-cap CTA margins (34 px each at 1080p).
-	var tw = font_act.get_string_size(text.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, px(UiF2.CTA_SIZE)).x
-	if kk != "": tw += font_num_b.get_string_size(kk, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(30)
-	b.custom_minimum_size = Vector2(ceil(tw) + px(72), px(48))
+	# Issue 4299 (A2): one commit button everywhere, the battle HUD's: Title Case on the kit's ember face with a quiet Enter
+	# keycap. A dialog that opens on its safe answer (Keep It, Back) shows no cap, for Enter does not press this one there.
+	var enters: bool = list != null and C.modal_d != null and not C.modal_d["kind"] in SAFE_FIRST
+	Dialog.go(b, T3.title_case(text), k, "Enter" if enters else "")
 	var aa = found[1]
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "primary"))
 	return b
+const SAFE_FIRST := ["abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]   # these open on their safe answer
 # A footer row: the other buttons on the left of the finishing action, the finishing action last, at the right edge.
 func foot(buttons: Array) -> HBoxContainer:
 	var r = hbox(10); r.add_child(spacer())
@@ -403,7 +392,7 @@ func foot(buttons: Array) -> HBoxContainer:
 # A choice (the browser's .choice): a bold line and a small line under it on a well. The selected one is lit; an accent
 # (a core's colour, BLUE for a requirement you meet) is the well's left bar; in a dialog its number key shows on the right.
 # Disabled (MN12): the words dim and a LOCKED tag says so; the backing keeps its alpha (ui_style.md 3), no 50% fade.
-func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, fleet_fit := "", chips: Array = []) -> Control:
+func choice(title: String, small: String, act: String, arg = "", list = null, accent = null, tag_t: String = "", tagcol: Color = BONE2, sel: bool = false, chips: Array = []) -> Control:
 	var found = _find(list if list != null else _acts, act, arg)
 	if found.is_empty(): return null
 	var off = found[2] == 0
@@ -414,14 +403,14 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	var pad_y := 12.0
 	var cb := UiF2.button_boxes(role, k, pad_x, pad_y)
 	b.setup(cb["disabled"] if off else cb["normal"], cb["hover"], cb["pressed"], off)
-	if act == "takeBoon" and not off:
+	if _is_pick(act, arg) and not off:
 		b.sb_selected = UiF2.button_boxes("tab_active", k, pad_x, pad_y)["normal"]
 	b.ring = GS.focus_ring(k)
 	var row = hbox(12); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(6); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, GS.medium(), "hint"))
 	var title_col := BONE3 if off else UiF2.TEXT_BRIGHT
-	v.add_child(_plain(title, screen, "choice", title_col, font_semi))
+	v.add_child(_plain(title if act in ["repairStop", "eventChoice"] else T3.title_case(title), screen, "choice", title_col, font_semi))   # these are sentences: they print as the rules write them
 	if not chips.is_empty():
 		var chip_row := flow(6)
 		chip_row.add_theme_constant_override("v_separation", px(6))
@@ -433,11 +422,7 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 			chip_row.add_child(_tactical_chip(str(ch[0]), c_col, t_col, ch[3]))
 		v.add_child(chip_row)
 	var detail_col := BONE3 if off else BONE2
-	if act == "takeBoon":
-		# Keep the complete effect and the read-only fleet fit in separate roles.
-		v.add_child(_plain(small, screen, "detail", detail_col, null, "body"))
-		if not fleet_fit.is_empty(): v.add_child(_plain(fleet_fit, screen, "fleet fit", BONE, GS.medium(), "body"))
-	elif small != "":
+	if small != "":
 		var c_role := "consequence"
 		if screen == "Modals":
 			for block in Kit.text_blocks(small, Kit.text_cap(screen, c_role)[0]):
@@ -453,12 +438,26 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	if off: row.add_child(tagl("Locked", BONE3))
 	else:
 		var kk = _key_for(list, act, arg)
-		if kk != "": row.add_child(keycap(kk))
+		if kk != "": row.add_child(RewardCard.digit(kk, k))
 	b.add_child(row)
 	var aa = found[1]
 	press_tag(b, act, aa)
 	b.pressed.connect(func(): _campaign_action(act, aa))
 	Kit.wire_sound(b, cue_role(act, "quiet"))
+	_offer_pick(b, act, aa, title, list)
+	return b
+# One reward to choose (a protocol, a piece of salvage, a perk) on the shared card (reward_card.gd, issue 4299 A4).
+func reward_card(act: String, arg, list: Array, spec: Dictionary) -> Control:
+	var found = _find(list, act, arg)
+	if found.is_empty(): return null
+	spec["off"] = found[2] == 0
+	spec["key"] = _key_for(list, act, arg)
+	var b := RewardCard.make(k, spec)
+	var aa = found[1]
+	press_tag(b, act, aa)
+	b.pressed.connect(func(): _campaign_action(act, aa))
+	Kit.wire_sound(b, cue_role(act, "quiet"))
+	_offer_pick(b, act, aa, str(spec["name"]), list)
 	return b
 func add(parent: Node, child) -> void:
 	if child != null: parent.add_child(child)
@@ -529,7 +528,8 @@ func render() -> void:
 	var modal_scroll := 0
 	var modal_focus_key := ""
 	var modal_focus_point := Vector2.INF
-	if modal_kind == _modal_kind and is_instance_valid(_modal_scroll):
+	# Only the same offer keeps its place: focus carried to a new one of its kind (a reroll) would pick from it unasked.
+	if modal_kind == _modal_kind and is_same(_shown_modal, C.modal_d) and is_instance_valid(_modal_scroll):
 		modal_scroll = _modal_scroll.scroll_vertical
 		if focus != null and modal_box.is_ancestor_of(focus):
 			modal_focus_key = ModalFocus.focus_key(focus)
@@ -571,7 +571,7 @@ func render() -> void:
 		"battle":   # the test battle's panel; a dialog over the battle (the rewards) shows over the scene alone, as in the game shell
 			body = _battle_stub(pg["data"]) if (C.modal_d == null or C.modal_d["kind"] == "retreat") else Control.new()
 		"legacy": body = _kit_page(_legacy(), 1440, [kbtn("Back", "title", "", "back")])
-		"lineage": body = _kit_page(_lineage(pg["data"]["id"]), 1440, [kbtn("Back", "progTab", "mastery", "back"), kbtn("Reset line: " + C.numstr(C.lineageRespecCost(pg["data"]["id"])) + " renown", "offerRespec", pg["data"]["id"], "quiet")])
+		"lineage": body = _lineage_page(pg["data"]["id"])
 		"help": body = _kit_page(_help(), 1120, [kbtn("Back", "title", "", "back")], false)
 		"end": body = _end(pg["data"])
 		_: body = lbl("")
@@ -595,7 +595,9 @@ func _restore_view(body: Control, page_scroll: int, modal_scroll: int, sc: Scrol
 	_focus_first(key, sc, point)
 	# ScrollContainer follows focus during keyboard travel. A render restores the
 	# old placement as well as focus, including when a bought choice is now disabled.
-	if page_scroll > 0 and is_instance_valid(_page_scroll): _page_scroll.set_deferred("scroll_vertical", page_scroll)
+	# A long page also opens at its top: focus lands on its first button before the words above have wrapped (issue 4299).
+	if (page_scroll > 0 or C.page.get("kind") in ["legacy", "lineage"]) and is_instance_valid(_page_scroll):
+		_page_scroll.set_deferred("scroll_vertical", page_scroll)
 	if modal_scroll > 0 and is_instance_valid(_modal_scroll): _modal_scroll.set_deferred("scroll_vertical", modal_scroll)
 func _teaching_screen() -> void:
 	var kind := str(C.page.get("kind", ""))
@@ -729,31 +731,56 @@ func _first_button(n: Node) -> Control:
 # row, actions pinned to the card's foot.
 # scroll false (How to play, issue 1454 run 1b): the page does not scroll as a whole; inner fills the space above the bar and
 # scrolls its own content column (it sets _page_scroll itself), so its header and topic rail stay put.
-func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true) -> Control:
+# head (Lineage, issue 4299): the page stands on a Tier 3 console over the kit's backdrop, and head stays above the scroll
+# view, so a long page never cuts through its own title. finish is the page's one commit button, at the bar's right.
+# The scroll bar runs down the content's own edge on every page.
+func _kit_page(inner: Control, maxw: float, left_btns: Array, scroll := true, head: Control = null, finish: Control = null) -> Control:
 	var vs = get_viewport().get_visible_rect().size
 	var host = Control.new(); host.set_anchors_preset(Control.PRESET_FULL_RECT); host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host.theme = Kit.theme(k)
-	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
-	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
+	if head != null: host.add_child(T3.console_backdrop(k))
+	else:
+		var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+		veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
 	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(maxw)))
 	var left = (vs.x - cw) * 0.5
 	if scroll:
+		var lane := float(px(SCROLL_LANE))
 		var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.follow_focus = true
-		sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(28); sc.offset_bottom = -px(96)
-		host.add_child(sc); _page_scroll = sc
-		var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
-		var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
-		inner.custom_minimum_size.x = cw; row.add_child(inner)
+		_page_scroll = sc
+		var frame: Control = sc
+		var out := Vector2(0, lane)   # how far the frame stands past the content on the left and on the right
+		if head != null:
+			var console := PanelContainer.new(); console.name = "PageConsole"
+			T3.frame(console, T3.IDENTITY, k)
+			var edge := console.get_theme_stylebox("panel")
+			out = Vector2(edge.get_margin(SIDE_LEFT), edge.get_margin(SIDE_RIGHT) + lane)
+			var spare: float = left - px(16) - maxf(out.x, out.y)
+			if spare < 0.0: cw += spare * 2.0; left -= spare   # a narrow window: the frame keeps 16 px of the room round it
+			var stack := vbox(12); console.add_child(stack)
+			head.custom_minimum_size.x = cw; head.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; stack.add_child(head)
+			stack.add_child(T3.tick_divider(k))
+			sc.size_flags_vertical = Control.SIZE_EXPAND_FILL; stack.add_child(sc)
+			frame = console
+		frame.anchor_right = 1.0; frame.anchor_bottom = 1.0; frame.offset_top = px(28); frame.offset_bottom = -px(96)
+		frame.offset_left = left - out.x; frame.offset_right = -(left - out.y)
+		host.add_child(frame)
+		inner.custom_minimum_size.x = cw; inner.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; sc.add_child(inner)
+		host.mouse_filter = Control.MOUSE_FILTER_STOP   # the wheel still turns the page from the margins beside it
+		host.gui_input.connect(func(e: InputEvent):
+			if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				sc.scroll_vertical += int(sc.size.y / 8.0) * (1 if e.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1))
 	else:
 		inner.anchor_right = 1.0; inner.anchor_bottom = 1.0
 		inner.offset_left = left; inner.offset_right = -left; inner.offset_top = px(28); inner.offset_bottom = -px(96)
 		host.add_child(inner)
 	_regrid(inner, cw)
-	var bar = Kit.action_bar(k, left_btns)
+	var bar = Kit.action_bar(k, left_btns, finish)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
 	bar.offset_left = left; bar.offset_right = -left; bar.offset_top = -px(80); bar.offset_bottom = -px(24)
 	host.add_child(bar)
 	return host
+const SCROLL_LANE := 20.0   # the room a page's scroll bar takes beside its content
 # Turns the page's card flows into kit grids. A flow of cards becomes a Kit.card_grid; a flow of columns (Lineage's trunk
 # and branches) becomes equal columns whose cards take the column's width. width is the room the node has.
 func _regrid(node: Node, width: float) -> void:
@@ -834,7 +861,7 @@ func _title() -> Control:
 		var on = C.playtestAll()
 		var pl = lbl("Playtest: every admiral and hull variant unlocked, plus the carriers and battleships each faction fields. " + ("On." if on else "Off: unlock them with renown."), 18, BONE if on else BONE2)
 		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(pl)
-		var pb = Button.new(); pb.text = "Switch playtest unlocks " + ("off" if on else "on"); pb.focus_mode = Control.FOCUS_ALL
+		var pb = Button.new(); pb.text = "Switch Playtest Unlocks " + ("Off" if on else "On"); pb.focus_mode = Control.FOCUS_ALL
 		pb.add_theme_font_size_override("font_size", px(17))
 		pb.pressed.connect(func(): C.set_playtest_all(not C.playtestAll()); C.titleScreen())
 		var pc = CenterContainer.new(); pc.add_child(pb); v.add_child(pc)
@@ -868,7 +895,8 @@ var _desk_entered := ""             # the faction:admiral the dossier last locke
 func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: float = 18) -> Button:   # a kit button for an allowed action
 	var found = _find(_acts, act, arg)
 	if found.is_empty(): return null
-	var b = Kit.link(text, k, Callable(), size) if role == "link" else Kit.button(text, k, role, Callable(), size)
+	var said := T3.title_case(text)
+	var b = Kit.link(said, k, Callable(), size) if role == "link" else Kit.button(said, k, role, Callable(), size)
 	b.disabled = found[2] == 0
 	var aa = found[1]
 	press_tag(b, act, aa)
@@ -930,7 +958,7 @@ func _desk() -> Control:
 	var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
 	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(5 if cmp else 22)); row.add_child(v)
 	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
-	v.add_child(Kit.label("FACTION", 17, k, GS.TEXT3, Kit.medium_font(), false))
+	v.add_child(Kit.label("FACTION", 17, k, BONE3, Kit.medium_font(), false))
 	var tab_gap := 10 if cmp else 16
 	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
 	var tab_w = (cw - px(tab_gap) * 5) / 6.0
@@ -955,7 +983,7 @@ func _desk() -> Control:
 	rule_row.add_child(_desk_diagram(fac))   # Wave 2E (issue 4019): the rule in one beat, its glyph
 	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
-	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
+	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, BONE3, Kit.medium_font(), false))
 	var rl = Kit.label(desk_words(str(FR.get("d", ""))), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
 	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
@@ -1246,7 +1274,7 @@ func _desk_mastery(id, info_w := INF) -> Control:
 	var bench := hbox(14)
 	bench.name = "BenchRow"
 	bench.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bl := Kit.label(bench_text, 18, k, GS.TEXT3)
+	var bl := Kit.label(bench_text, 18, k, BONE3)
 	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bench.add_child(bl)
 	if inline: bench.add_child(ro)
@@ -1411,7 +1439,7 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 		lane.add_child(cell)
 		_desk_flagship(cell, flag_hid)
 		# Issue 4054 B7: the live hull is named for what it is, and a hairline parts it from the line of silhouettes
-		var tag := Kit.label("FLAGSHIP", 17, k, GS.TEXT3, Kit.medium_font(), false)
+		var tag := Kit.label("FLAGSHIP", 17, k, BONE3, Kit.medium_font(), false)
 		tag.name = "FlagshipTag"
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tag.position = Vector2(px(6), px(2))
@@ -1651,7 +1679,7 @@ func _mastery_state(id) -> Dictionary:
 	elif gate: right = "Evolution available in Lineage" if tree else "mastered"
 	else: right = "fully mastered"
 	var f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
-	return {"label": "Mastery " + str(l) + "/" + str(thresholds.size() - 1), "right": right, "f": f, "cells": thresholds.size() - 1, "done": l}
+	return {"label": "Mastery " + str(l) + "/" + str(thresholds.size() - 1), "right": right, "f": f, "share": minf(1.0, float(x) / float(nx)) if nx != null else 1.0, "cells": thresholds.size() - 1, "done": l}
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
 	# Issue 4054 B7: says who earns what, in a sentence
 	return "Benched admirals earn %d%% XP" % int(round(C.BENCH_SHARE * 100.0))   # issue 4049 Package 2A: one flat share, no heir
@@ -1887,15 +1915,12 @@ func padded(ctl: Control, side: float = COL_PAD) -> MarginContainer:
 func row0(sep: float = 0) -> HBoxContainer:   # a row whose parts keep the mouse off themselves (the row's owner takes it)
 	var h = hbox(sep); h.mouse_filter = Control.MOUSE_FILTER_IGNORE; return h
 # a plain text button in a fixed line box (GS.plain_button): words only
-# over_map: the words sit straight on the chart (Map key, Save and quit), so they carry the map's dark halo (issue 678: the
-# Map key read 2.68 to 1 over a bright star); the same words on the briefing column or a slide-over need none.
-func tbtn(text: String, size: float, lh: float, cb: Callable, tip_t: String = "", over_map: bool = false) -> Control:
+func tbtn(text: String, size: float, lh: float, cb: Callable, tip_t: String = "") -> Control:
 	var w = Control.new()
+	text = T3.title_case(text)
 	var b = Button.new(); b.text = text; b.alignment = HORIZONTAL_ALIGNMENT_LEFT; GS.plain_button(b, k, maxf(17, size), GS.sheet_body())
 	b.name = text.replace(" ", "_").validate_node_name()
 	b.add_theme_color_override("font_color", GS.TEXT2); b.add_theme_color_override("font_hover_color", GS.TEXT); b.add_theme_color_override("font_focus_color", GS.TEXT)
-	if over_map:
-		b.add_theme_color_override("font_outline_color", Color(GS.HALO, 1.0)); b.add_theme_constant_override("outline_size", maxi(6, px(10)))
 	w.custom_minimum_size = Vector2(ceil(GS.sheet_body().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x) + 2.0 + px(GS.LINK_CHEVRON_W), px(lh))
 	GS.link_cue(b, k, true)   # issue 4054 B5: a quiet link that opens a page: chevron, and an underline on hover
 	if tip_t != "": b.tooltip_text = tip_t
@@ -1924,11 +1949,12 @@ func _map() -> Control:
 	_routes = View.routes(C)
 	for r in _routes: r["danger"] = danger_of(C.findNode(r["id"]))
 	if not _routes.any(func(r): return r["id"] == picked): picked = str(_routes[0]["id"]) if _routes.size() > 0 else ""
-	# the right side: plain text buttons top right, the purse bottom right (the chart itself is map3d.gd, under this page)
-	var top = row0(36); top.anchor_left = 1.0; top.anchor_right = 1.0; top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	top.offset_right = -px(48); top.offset_top = px(44)
-	top.add_child(tbtn("Map key", 17, 24, func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls.", true))
-	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(tbtn("Save and quit", 17, 24, func(): C.act("saveQuit", ""), "", true))
+	# the right side (the chart itself is map3d.gd, under this page): the legend and the page's own buttons across the top,
+	# what the run has built and the purse across the foot
+	var top = row0(10); top.name = "MapLinks"; top.anchor_left = 1.0; top.anchor_right = 1.0; top.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	top.offset_right = -px(MAP_EDGE); top.offset_top = px(32)
+	top.add_child(_chrome_button("Map Key", func(): _open_overlay("key"), "What the marks mean, this sector, your run, the controls."))
+	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(_chrome_button("Save and Quit", func(): C.act("saveQuit", "")))
 	wrap.add_child(top)
 	var P = View.purse(C)
 	# Issue 4049 hides the Chorus credits (it trades in biomass); issue 4054 A6 writes "a / b" everywhere.
@@ -1938,6 +1964,7 @@ func _map() -> Control:
 	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
 	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
 	wrap.add_child(purse)
+	wrap.ready.connect(_map_chrome.bind(wrap, top, purse), CONNECT_ONE_SHOT)
 	_rail_host = Control.new(); _rail_host.set_anchors_preset(Control.PRESET_FULL_RECT); _rail_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(_rail_host); _rail_host.add_child(_briefing_column())
 	_map_overlay_panel = null
@@ -1947,6 +1974,61 @@ func _map() -> Control:
 	wrap.add_child(_map_overlay_host)
 	_show_map_overlay()
 	return wrap
+const BuildStrip = preload("res://ui/campaign/build_strip.gd")
+const MAP_EDGE := 48.0   # design px between the map page's controls and the window's right edge
+# A page control over the chart (issue 4299): the kit's quiet command button, so it reads over a bright star or black space.
+func _chrome_button(text: String, cb: Callable, tip_t := "") -> Button:
+	var b := Button.new(); b.name = text.replace(" ", ""); b.text = text; b.tooltip_text = tip_t; b.focus_mode = Control.FOCUS_ALL
+	T3.button(b, k, "cmd", 17)
+	b.pressed.connect(cb); Kit.wire_sound(b, "quiet")
+	return b
+# The legend along the top of the chart and the build strip along its foot, each in the room its neighbour leaves. Built
+# once the page is in the tree, because words have no true size before that.
+func _map_chrome(wrap: Control, top: Control, purse: Control) -> void:
+	var left := float(px(COL_W + 24))   # clear of the briefing column
+	var right := get_viewport().get_visible_rect().size.x - px(MAP_EDGE) - px(24)
+	var legend := _stop_legend(); wrap.add_child(legend); wrap.move_child(legend, 0)
+	legend.position = Vector2(left, px(32))
+	if left + legend.get_combined_minimum_size().x > right - top.get_combined_minimum_size().x:   # too narrow for one line
+		var row: Container = legend.get_child(0); var grid := GridContainer.new(); grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		grid.columns = ceili(row.get_child_count() * 0.5)
+		grid.add_theme_constant_override("h_separation", px(16)); grid.add_theme_constant_override("v_separation", 0)
+		legend.remove_child(row); legend.add_child(grid)
+		for cell in row.get_children(): cell.reparent(grid, false)
+		row.free()
+		legend.position.y = px(16)
+	legend.reset_size()
+	# Issue 4299 (B2): the protocols and salvage the run carries, always in sight; fewer badges show where the foot is short.
+	var strip: Control = null
+	for shown in [8, 6, 4, 3, 2]:
+		if strip != null: wrap.remove_child(strip); strip.free()
+		strip = BuildStrip.make(C, k, true, shown)
+		if strip == null: break
+		wrap.add_child(strip); wrap.move_child(strip, 1)
+		if left + strip.get_combined_minimum_size().x <= right - purse.custom_minimum_size.x: break
+	if strip != null:
+		var tall := strip.get_combined_minimum_size()
+		strip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		strip.offset_left = left; strip.offset_right = left + tall.x
+		strip.offset_bottom = purse.offset_bottom + (tall.y - purse.custom_minimum_size.y) * 0.5; strip.offset_top = strip.offset_bottom - tall.y
+	if map3d != null: map3d.chrome = [top, legend, purse, strip].filter(func(c): return c != null)
+# Issue 4299 (B4): what the stop icons and the Hunter's red diamond mean.
+func _stop_legend() -> Control:
+	var plate := PanelContainer.new(); plate.name = "StopLegend"; plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_theme_stylebox_override("panel", T3.scrim_box(k, 10.0, 4.0))
+	var row := row0(16); plate.add_child(row)
+	for kind in GS.STOP_WORDS:
+		var said := str(GS.STOP_WORDS[kind])
+		if C._is_chorus(): said = str(View.CHORUS_STOPS.get(kind, said))
+		row.add_child(_legend_cell(GS.stop_key(kind, k), said))
+	var dm := Control.new(); dm.custom_minimum_size = Vector2(px(20), px(26)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.HUNTER))
+	row.add_child(_legend_cell(dm, "Hunter"))
+	return plate
+func _legend_cell(mark: Control, words: String) -> Control:
+	var h := row0(4); mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(mark)
+	var l := Kit.label(words, 17, k, GS.TEXT, GS.sheet_body(), false); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(l)
+	return h
 # several pieces of text on one baseline (a small label beside a big number): parts are [text, font, size, colour] or [gap]
 func _baseline_row(parts: Array, lh: float, right := false) -> Control:
 	var c = Control.new(); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1987,8 +2069,10 @@ func _approach_strip(H: Dictionary) -> Control:
 	var h = row0(16)
 	for i in 3:
 		var v = vbox(4); var on = i + 1 == H["sector"]
-		var bar = ColorRect.new(); bar.color = GS.TEXT if on else GS.TEXT3; bar.custom_minimum_size = Vector2(px(52), px(4 if on else 1)); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		v.add_child(bar); v.add_child(tl(["I", "II", "III"][i], 17, 22, GS.TEXT if on else GS.TEXT2, font_num))
+		var slot = Control.new(); slot.custom_minimum_size = Vector2(px(52), px(4)); slot.mouse_filter = Control.MOUSE_FILTER_IGNORE   # one height, so I, II and III share a line
+		var bar = ColorRect.new(); bar.color = GS.TEXT if on else GS.TEXT3; bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; slot.add_child(bar)
+		bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE); bar.offset_top = -px(4 if on else 1)
+		v.add_child(slot); v.add_child(tl(["I", "II", "III"][i], 17, 22, GS.TEXT if on else GS.TEXT2, font_num))
 		h.add_child(v)
 	h.add_child(spacer())
 	var jl = _plain(("Jump %d of %d" % [H["jump"], H["jumps"]]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
@@ -2045,9 +2129,9 @@ func _briefing_column() -> Control:
 	var upper = vbox(0); upper.mouse_filter = Control.MOUSE_FILTER_IGNORE; head.add_child(upper)
 	upper.add_child(_approach_strip(H)); upper.add_child(gap(6))
 	var region_line = row0(12)
-	var region_name = _plain(H["region"] if H["region"] != "" else "Sector " + H["sector_roman"], "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
+	var region_name = _plain(H["region"].to_upper() if H["region"] != "" else "SECTOR " + str(H["sector_roman"]), "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
 	region_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL; region_line.add_child(region_name)
-	region_line.add_child(GS.region_emblem(_region_key(H["region"]), k)); upper.add_child(region_line)
+	region_line.add_child(GS.region_emblem(_region_key(H["region"]), k, _region_tip(_region_key(H["region"])))); upper.add_child(region_line)
 	var _holder := str(S["holder"])
 	upper.add_child(_plain("Held by the " + _holder.trim_prefix("The "), "Campaign map", "label", GS.TEXT))
 	if H["map_trial"]:   # issue 1175: the issue 1050 trial label shows only while the trial is on
@@ -2081,7 +2165,7 @@ func _briefing_column() -> Control:
 	var refit = tbtn("Promote" if pend else "Refits", 17, 30, func(): C.act("fleetScreen", ""), _wrap_words(("Promote captains and refit. " if pend else "Fleet and refits. ") + fleet_tip))
 	refit.name = "FleetRefits"; refit.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fh.add_child(refit)
 	var fleet_scroll_ref := [null]
-	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show fleet" if hidden else "Hide fleet"
+	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show Fleet" if hidden else "Hide Fleet"
 	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hide_b.tooltip_text = "Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice."
 	var on_hide := func():   # the choice saves on the click; the kit's shutter on the rows is presentation only
@@ -2139,7 +2223,7 @@ func _briefing_column() -> Control:
 	# hidden; their sentences are the Route details button's hover, and the route overlay keeps the full figures.
 	_look_ui["details"] = det
 	var look := padded(_lookahead_strip(), 6); look.name = "LookAheadHost"; look.visible = false
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(look); rv.add_child(_jump_button())
+	rv.add_child(rh); rv.add_child(sc); rv.add_child(look); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -2516,16 +2600,16 @@ func _jump_button() -> Button:
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, ink, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	var cap := T3.keycap("Enter", k, b.disabled); cap.name = "JumpKey"; cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(cap)   # issue 4299 (A2)
+	var room: float = px(COL_W - COL_PAD * 2.0 - 44.0 - 64.0 - 12.0) - cap.get_combined_minimum_size().x   # the panel's pads, the button's and the gap
+	var fs := _jump_lbl.get_theme_font_size("font_size")
+	while fs > px(20) and GS.sheet_name().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room: fs -= 1   # one line beside its key
+	_jump_lbl.add_theme_font_size_override("font_size", fs)
 	var lbl: Label = _jump_lbl
 	var paint := func():
 		var want: Color = ink_off if b.disabled else ink
 		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
 	paint.call(); b.draw.connect(paint)
-	b.draw.connect(arrow.queue_redraw)
-	arrow.draw.connect(func():
-		var col: Color = ink_off if b.disabled else ink
-		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
 	return b
@@ -2642,8 +2726,21 @@ func _fleet_line(s: Dictionary, rh: float, fig_w := 0.0) -> Control:
 	h.add_child(sil)
 	var hw := _hull_fig_w(C.hull_text(s["hp"]), C.hull_text(s["max_hp"]))
 	var nm = _plain(str(s["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
-	nm.add_theme_font_size_override("font_size", px(24))
-	nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.name = "FleetName"
+	# Issue 4299: a long name takes a smaller size, then two lines in the same row; only a name too long even for that trims.
+	var name_w: float = px(COL_W - COL_PAD * 2.0 - 44.0 - sil_w - 64.0 - 36.0 - 10.0) - maxf(hw, fig_w)
+	var whole := 0
+	for size in [24, 22, 20]:
+		if whole == 0 and GS.sheet_name().get_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x <= name_w: whole = px(size)
+	nm.autowrap_mode = TextServer.AUTOWRAP_OFF if whole > 0 else TextServer.AUTOWRAP_WORD_SMART
+	if whole == 0:
+		nm.add_theme_constant_override("line_spacing", -px(4))
+		for size in [19, 18, 17]:
+			var line_h := GS.sheet_name().get_height(px(size))
+			var two := GS.sheet_name().get_multiline_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT, name_w, px(size)).y
+			if whole == 0 and two <= line_h * 2.0 + 0.5 and (line_h * 2.0 - px(4) <= px(rh) or size == 17): whole = px(size)
+		if whole == 0: whole = px(17); nm.max_lines_visible = 2; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.add_theme_font_size_override("font_size", whole)
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; h.add_child(nm)
 	var bar: Control = Frames.hull_bar(k, float(s["frac"]), 64, 6)
 	bar.name = "FleetHullBar"
@@ -2795,11 +2892,8 @@ func _map_key() -> Control:
 	var HH = View.header(C)
 	var region = _region_key(HH["region"])
 	if C.REGIONS.has(region):
-		var place = row0(12); place.add_child(GS.region_emblem(region, k)); place.add_child(tl(C.REGIONS[region]["n"], 22, 40, GS.TEXT, GS.sheet_medium())); body.add_child(place)
-		var places: Array = []; var names = {"graveyard": "wreck fields", "belt": "asteroid belts", "storm": "ion storms", "station": "stations", "planet": "planets"}
-		for route in C.REGIONS[region]["route"]:
-			if not places.has(names[route]): places.append(names[route])
-		body.add_child(_over_text("Battles take place among " + ", ".join(PackedStringArray(places)) + ".", 17))
+		var place = row0(12); place.add_child(GS.region_emblem(region, k, _region_tip(region))); place.add_child(tl(C.REGIONS[region]["n"], 22, 40, GS.TEXT, GS.sheet_medium())); body.add_child(place)
+		body.add_child(_over_text("Battles take place among " + _region_places(C.REGIONS[region]["route"]) + ".", 17))
 	body.add_child(tl("On the map", 17, 24, GS.TEXT2, GS.sheet_medium()))
 	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled ivory one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
@@ -2863,7 +2957,7 @@ func _map_key() -> Control:
 		for r in RN["relics"]: body.add_child(_over_text("[b]" + esc(r["n"]) + "[/b] " + esc(r["d"]), 17))
 	else: body.add_child(_over_text("[b]" + term("relics", true) + "[/b] None yet. Elite fleets and flagships carry it.", 17))
 	if RN["hold"] > 0: body.add_child(_over_text(str(RN["hold"]) + " refit" + ("s" if RN["hold"] > 1 else "") + " in the hold.", 17))
-	var controls := Kit.disclosure(body, "Controls", "Help", k)
+	var controls := Dialog.fold(body, "Controls", "Help", k)
 	var bindings := _help_bindings()
 	_help_keys(controls, bindings, _help_topics(bindings)["Keys"])
 	head.call("Settings")
@@ -2874,6 +2968,13 @@ func _map_key() -> Control:
 	body.add_child(sr)
 	v.add_child(_over_scroll(body))
 	return v
+func _region_places(route: Array) -> String:
+	var places := PackedStringArray(); var names = {"graveyard": "wreck fields", "belt": "asteroid belts", "storm": "ion storms", "station": "stations", "planet": "planets"}
+	for stop in route:
+		if not places.has(names[stop]): places.append(names[stop])
+	return ", ".join(places)
+func _region_tip(region: String) -> String:   # what the emblem beside the region's name stands for
+	return _wrap_words("%s: battles take place among %s." % [C.REGIONS[region]["n"], _region_places(C.REGIONS[region]["route"])]) if C.REGIONS.has(region) else ""
 func _region_key(region_name: String) -> String:
 	for key in C.REGIONS:
 		if C.REGIONS[key]["n"] == region_name: return key
@@ -3059,7 +3160,7 @@ func _legacy() -> Control:
 	match C.prog_tab:
 		"variants":
 			v.add_child(_plain("Spend renown to unlock hull variants in your faction's shipyards.", "Progression", "lead", BONE2))
-			var renown := Kit.disclosure(v, "How renown works", "Progression", k)
+			var renown := Dialog.fold(v, "How renown works", "Progression", k)
 			Kit.append_text(renown, "Renown comes from every run: battles, elites, flagships and sectors reached, plus 10% per Threat level.", "Progression", "detail", k)
 			Kit.append_text(renown, "Earn 2 per win, 4 extra per elite, 15 extra per flagship, 1 per 4 kills, and 5 per sector reached after the first.", "Progression", "detail", k)
 			Kit.append_text(renown, "A variant sits beside the standard hull whenever that hull is in stock.", "Progression", "detail", k)
@@ -3071,8 +3172,8 @@ func _legacy() -> Control:
 				v.add_child(Kit.section(str(C.FACTIONS[f]["n"]), k))
 				var cards = flow()
 				for vid in vs:
-					var hv = C.HULL_VARIANTS[vid]; var own = C.jt(M["variants"].get(vid)); var t = C.HULLS[vid]
-					var cv = card(own, 320)
+					var hv = C.HULL_VARIANTS[vid]; var own: bool = C.variantOwned(vid); var t = C.HULLS[vid]   # playtest mode owns them all (issue 4299, B9)
+					var cv = card(false, 320)   # its own words say it is owned; a ring of ember on each would point at nothing
 					cv[1].add_child(_plain(hv["n"], "Progression", "card name", BONE, font_semi))
 					cv[1].add_child(_plain("Variant of the " + str(C.HULLS[hv["base"]]["n"]), "Progression", "subtype", BONE3))
 					var effect := str(hv["d"])
@@ -3100,7 +3201,7 @@ func _legacy() -> Control:
 			var lc = flow()
 			for id in C.LEGACY.keys():
 				var u = C.LEGACY[id]; var own = C.jt(M["unlocked"].get(id)); var lock = C.jt(u.get("req")) and not C.jt(M["unlocked"].get(u["req"]))
-				var cv = card(own, 300)
+				var cv = card(false, 300)
 				cv[1].add_child(_plain(u["n"], "Progression", "card name", BONE, font_semi))
 				cv[1].add_child(_plain(u.get("group", ""), "Progression", "subtype", BONE3))
 				_progression_effect(cv[1], u["d"])
@@ -3335,11 +3436,11 @@ func _help_keys(v: VBoxContainer, keys: Dictionary, details: Array) -> void:
 			key.autowrap_mode = TextServer.AUTOWRAP_OFF
 			row.add_child(key)
 			v.add_child(row)
-	var battle := Kit.disclosure(v, "More battle controls", "Help", k)
+	var battle := Dialog.fold(v, "More battle controls", "Help", k)
 	for paragraph in details:
 		Kit.append_text(battle, paragraph, "Help", "detail", k)
 	Kit.append_text(v, "Click a route to select it and double-click to jump. Point at any stop to preview it, or open Route details for the selected stop.", "Help", "detail", k)
-	var tips := Kit.disclosure(v, "First-use tips", "Help", k)
+	var tips := Dialog.fold(v, "First-use tips", "Help", k)
 	for tip in CampaignTips.cards_for(C._is_chorus()):
 		tips.add_child(_plain(tip[1], "Help", "heading", BONE, font_caps, "label"))
 		Kit.append_text(tips, tip[2], "Help", "body", k)
@@ -3530,7 +3631,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View doctrine", "progTab", "legacy"))
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "variants" else "View hull rewards", "progTab", "variants"))
 		# Admiral rewards share the receipt view.
-		var admirals = Button.new(); admirals.text = "View admirals" if C.playtestAll() else "Unlock admirals"
+		var admirals = Button.new(); admirals.text = "View Admirals" if C.playtestAll() else "Unlock Admirals"
 		admirals.pressed.connect(func(): debrief.open_detail("admirals"))
 		spend.add_child(admirals)
 		r1.add_child(spend)
@@ -3542,7 +3643,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			if C.admiralOwned(id):
 				v.add_child(lbl("Unlocked", 17, GS.TEXT2))
 			else:
-				var buy = Button.new(); buy.text = "Unlock for " + C.numstr(adm["cost"]) + " renown"
+				var buy = Button.new(); buy.text = "Unlock for " + C.numstr(adm["cost"]) + " Renown"
 				buy.disabled = float(C.META.get("renown", 0)) < float(adm["cost"])
 				buy.pressed.connect(func(): _campaign_action("buyAdmiral", id)); v.add_child(buy)
 	if section == "lineage":
@@ -3633,36 +3734,101 @@ func _tree_name(key: String) -> String:
 	if t >= tiers.size(): return key
 	var pair = tiers[t]
 	return str(pair[c2]["n"]) if c2 < pair.size() else key
-# One skill as a card: its name, its whole effect and, at the card's foot, its order or its state. _regrid pairs a tier's
-# cards at one width and height, so the feet share a line. The effect is never trimmed and has no second home (issue 4269:
-# 286 of 288 were cut to one line, with the rest behind a disclosure).
-func _lineage_node(n) -> Control:
-	var chosen = n["state"] == "chosen"; var cv = card(chosen, 300); var col = cv[1]
-	col.add_child(_plain(n["n"], "Lineage", "skill name", BONE, font_semi))
+# One skill as a card: its name, its whole effect and, at the card's foot, its state. _regrid pairs a tier's cards at one
+# width and height, so the feet share a line. The effect is never trimmed and has no second home (issue 4269: 286 of 288
+# were cut to one line, with the rest behind a disclosure).
+# Issue 4299: a skill that is open is a quiet card a click or its digit picks (reward_pick.gd, as in every reward dialog);
+# the one ember button in the page's bar records it. The rest say what they are: recorded, locked, or what opens them.
+func _lineage_node(n, waits := "") -> Control:
+	var state := str(n["state"])
+	var found = _find(_acts, "offerLineage", n["key"])
+	var open: bool = state == "available" and not found.is_empty() and found[2] != 0
+	var b = ChoiceScript.new(); b.name = "LineageSkill"; b.custom_minimum_size.x = px(300)
+	var plain := Dialog.pick_boxes(false, k, 16.0, 12.0)
+	b.setup(plain["normal"], plain["hover"], plain["pressed"], not open)
+	b.ring = GS.focus_ring(k)
+	b.set_meta("lineage_state", state)
+	var col := vbox(6); col.mouse_filter = Control.MOUSE_FILTER_IGNORE; b.add_child(col)
+	col.add_child(_plain(T3.title_case(str(n["n"])), "Lineage", "skill name", BONE if open or state == "chosen" else BONE2, font_semi))
 	var effect := str(n["d"]).strip_edges()
 	var does := _plain(effect.left(1).to_upper() + effect.substr(1), "Lineage", "detail", BONE2)
 	does.set_meta("lineage_effect", n["key"])
 	col.add_child(does)
-	var labels = {"chosen": "Recorded", "locked": "Locked until reset", "available": "Choose this skill", "future": "Not yet available"}
-	var last := hbox(8)
-	var order: Button = abtn(labels[n["state"]], "offerLineage", n["key"], true) if n["state"] == "available" else null
-	if order != null: last.add_child(order)
+	var last := hbox(8); last.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if open:
+		b.sb_selected = Dialog.pick_boxes(true, k, 16.0, 12.0)["normal"]
+		press_tag(b, "offerLineage", n["key"])
+		b.pressed.connect(func(): _campaign_action("offerLineage", n["key"]))
+		Kit.wire_sound(b, "quiet")
+		_page_cards.append([b, str(n["n"])])
+		if _page_cards.size() <= 9: last.add_child(RewardCard.digit(str(_page_cards.size()), k))
+		var go := _plain("Ready to record", "Lineage", "state", BONE2)
+		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL; go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		last.add_child(go)
+	elif state == "chosen": last.add_child(tagl("Recorded", VERD))
 	else:
-		var state := _plain(labels[n["state"]], "Lineage", "state", BONE2)
-		state.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		last.add_child(state)
+		if state == "locked": last.add_child(tagl("Locked", BONE3))
+		var why := "Until you reset" if state == "locked" else waits
+		if state == "available": why = "Finish your run first"
+		var words := _plain(why, "Lineage", "state", BONE3)
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		last.add_child(words)
 	col.add_child(last)
-	return cv[0]
+	return b
+# What a skill that is not open yet is waiting for.
+func _lineage_waits(n, picks: Array, reach: int) -> String:
+	if n["branch"] == "cap": return "Opens at level %d" % C.CAPSTONE_LEVEL if reach < C.CAPSTONE_LEVEL else "Needs all three picks"
+	if picks.size() >= 3: return "All three picks made"
+	var taken := picks.filter(func(p): return str(p).begins_with(str(n["branch"]) + ":")).size()
+	return "Needs tier %d first" % (int(n["tier"]) - 1) if int(n["tier"]) > taken + 1 else "Opens at level %d" % (5 + picks.size())
+# The level the line's picks go by. Playtest mode opens every one, as campaign.gd lineageNodes does.
+func _lineage_reach(id) -> int:
+	return int(C.CAPSTONE_LEVEL) if C.playtestAll() else mini(int(C.CAPSTONE_LEVEL), C.masteryLevel(id))
+var _page_pick: RewardPick = null   # the Lineage page's own pick (issue 4299): cards, digits and the one Record button
+var _page_cards: Array = []
+var _page_kept := ""                # the skill picked before a redraw (a resize, or Back from the question)
+func _lineage_page(id) -> Control:
+	_page_cards = []; _page_pick = null
+	var inner := _lineage(id)
+	if not _page_cards.is_empty():
+		_page_pick = RewardPick.new()
+		_page_pick.setup(_page_cards.map(func(p): return p[0]), _page_cards.map(func(p): return p[1]), "offerLineage", k, _page_kept)
+		_page_pick.picked.connect(func(key: String): _page_kept = key)
+		inner.add_child(_page_pick)
+	return _kit_page(inner, 1440, [kbtn("Back", "progTab", "mastery", "back"),
+		kbtn("Reset line: " + C.numstr(C.lineageRespecCost(id)) + " renown", "offerRespec", id, "quiet")], true, _lineage_head(id),
+		_page_pick.commit if _page_pick != null else null)
+# The sticky head: who, what level, how far to the next one and how many picks wait. It never scrolls.
+func _lineage_head(id) -> Control:
+	var head := vbox(6); head.name = "LineageHead"; head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var line := HFlowContainer.new(); line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("h_separation", px(20)); line.add_theme_constant_override("v_separation", px(2))
+	head.add_child(line)
+	var who := _plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font())
+	who.name = "LineageAdmiral"; who.autowrap_mode = TextServer.AUTOWRAP_OFF; who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(who)
+	var m := _mastery_state(id)
+	var level := lbl("LEVEL %d" % int(m.done), 22, BONE, GS.medium(), false); level.name = "LineageLevel"; level.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(level)
+	var ready := lbl(_lineage_ready(id), 22, BONE, GS.medium(), false); ready.name = "LineageReady"; ready.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(ready)
+	var bar := T3.smooth_gauge(k, m.share); bar.name = "LineageXP"   # the share its own words give: 80 of 115
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(bar)
+	var gate: bool = int(m.done) >= int(C.CAPSTONE_LEVEL) and C.lineageBuild(id)["capstone"] == null
+	head.add_child(lbl("Choose a Command evolution to go on" if gate else str(m.right).left(1).to_upper() + str(m.right).substr(1), 17, BONE2))
+	return head
+func _lineage_ready(id) -> String:
+	var build = C.lineageBuild(id); var reach := _lineage_reach(id)
+	var n := maxi(0, mini(3, reach - 4) - (build["picks"] as Array).size())
+	if n == 0 and reach >= int(C.CAPSTONE_LEVEL) and build["capstone"] == null: return "Evolution Ready"
+	return "No Picks Ready" if n == 0 else ("%d Pick%s Ready" % [n, "" if n == 1 else "s"])
 func _lineage(id) -> Control:
 	var v = vbox(12); var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var nodes = C.lineageNodes(id); var level = C.masteryLevel(id)
-	v.add_child(Kit.section("Lineage", k))
-	v.add_child(_plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font()))
 	var _lin_lead: String = {"sunward": "Chalked into Vesper's fleet doctrine.", "meridian": "Logged into Meridian command doctrine.", "hullbreakers": "Passed down through the Ashfall dens.", "chorus": "The next bio-fleet keeps the taste in its neural sacs.", "glasswrights": "Recorded in optical glass.", "eclipse": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
 	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7. Its partner locks until you reset this line.", "Lineage", "body", BONE2))
-	v.add_child(_mastery_bar(id))
-	v.add_child(_plain(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", "Lineage", "hint", BONE2))
-	var rules := Kit.disclosure(v, "Lineage details", "Lineage", k)
-	Kit.append_text(rules, _lin_lead + " Command skills and capstones use " + str(C.ADMIRALS[id]["cmd"]["n"]) + ", the primary Command. Fleet and flagship branches open their first tier.", "Lineage", "detail", k)
+	var rules := Dialog.fold(v, "Lineage details", "Lineage", k)
+	Kit.append_text(rules, _lin_lead + " Command skills and capstones use " + str(C.ADMIRALS[id]["cmd"]["n"]) + ", the primary Command. Fleet and flagship branches open their first tier. The capstone opens at level " + C.numstr(C.CAPSTONE_LEVEL) + " (" + C.numstr(C.LINEAGE_XP[C.CAPSTONE_LEVEL]) + " XP). " + _bench_line(id) + ".", "Lineage", "detail", k)
 	if not C.lineageBetweenRuns(): v.add_child(lbl("Finish or abandon your saved run before changing this line.", 17, BLOOD))
 	for b in tree["branches"].keys():
 		var glyph = {"A": "Command", "B": "Fleet", "C": "Flagship and line"}
@@ -3672,14 +3838,17 @@ func _lineage(id) -> Control:
 			v.add_child(_plain("Tier " + str(t + 1), "Lineage", "state", BONE2))
 			var pair := flow(12)
 			for n in nodes:
-				if n["branch"] == b and n["tier"] == t + 1: pair.add_child(_lineage_node(n))
+				if n["branch"] == b and n["tier"] == t + 1: pair.add_child(_lineage_node(n, _lineage_waits(n, build["picks"], _lineage_reach(id))))
 			v.add_child(pair)
-	var cap = panel(BONE3, IRON, 16); var capv = vbox(8); cap.add_child(capv)
-	capv.add_child(lbl("Level 8: Command evolution", 23, BONE, font_goth)); var capnodes = flow()
+	# Issue 4299: a rule and a heading open the last tier, not a box round boxes.
+	v.add_child(T3.tick_divider(k))
+	var evolution := _plain(("Level %d: Command evolution" % int(C.CAPSTONE_LEVEL)).to_upper(), "Lineage", "heading", BONE, Kit.head_font())
+	evolution.name = "LineageEvolution"; v.add_child(evolution)
+	var capnodes = flow(12)
 	for n in nodes:
-		if n["branch"] == "cap": capnodes.add_child(_lineage_node(n))
-	capv.add_child(capnodes); capv.add_child(_capstone_mastery(id)); v.add_child(cap)
-	var trunk := Kit.disclosure(v, "Trunk: levels 1 to 4", "Lineage", k)
+		if n["branch"] == "cap": capnodes.add_child(_lineage_node(n, _lineage_waits(n, build["picks"], _lineage_reach(id))))
+	v.add_child(capnodes); v.add_child(_capstone_mastery(id)); v.add_child(T3.tick_divider(k))
+	var trunk := Dialog.fold(v, "Trunk: levels 1 to 4", "Lineage", k)
 	for i in range(1, C.MASTERY_PERKS.size()):
 		var perk: Dictionary = C.MASTERY_PERKS[i]
 		trunk.add_child(_plain(str(i) + ". " + str(perk["n"]), "Lineage", "skill name", BONE, font_semi))
@@ -3709,14 +3878,13 @@ func _capstone_mastery(id) -> Control:
 	v.add_child(lbl((C.numstr(xp) + " XP. This evolution is at full mastery.") if nx == null else (C.numstr(xp) + " / " + C.numstr(nx) + " XP. " + C.numstr(float(nx) - xp) + " XP to capstone mastery " + C.roman(l + 1) + "."), 17, BONE3))
 	var row = flow(10)
 	for i in range(C.CAPSTONE_MASTERY_PERKS.size()):
-		var earned = l > i; var cv = card(earned, 300)
-		cv[1].add_child(lbl("Mastery " + C.roman(i + 1) + ": " + str(C.CAPSTONE_MASTERY_PERKS[i].get("n", "")) + (" (earned)" if earned else ""), 18, BONE, font_semi))
+		var earned = l > i; var cv = card(false, 300)
+		cv[1].add_child(lbl("Mastery " + C.roman(i + 1) + ": " + str(C.CAPSTONE_MASTERY_PERKS[i].get("n", "")) + (" (earned)" if earned else ""), 18, BONE if earned else BONE2, font_semi))
 		var effect := _capstone_effect(i)
 		var sig = C.capstoneSignature(id) if i == 2 else null   # issue 1650: Mastery III names the chosen capstone's own signature
 		if sig is Dictionary: effect = str(sig["n"]) + ". " + str(sig["d"])
 		if not effect.is_empty(): cv[1].add_child(lbl(effect, 17, BONE2))
 		cv[1].add_child(lbl(C.numstr(C.capstoneMasteryXP(i + 1)) + " XP", 17, BONE3))
-		if not earned: cv[0].modulate.a = 0.55
 		row.add_child(cv[0])
 	v.add_child(row)
 	return v
@@ -3727,14 +3895,19 @@ const RecoveredRefits = preload("res://ui/campaign/recovered_refits.gd")   # iss
 const VictorySalvage = preload("res://ui/campaign/victory_salvage.gd")   # issue 4259: the victory and defeat card
 const Killmail = preload("res://ui/campaign/killmail.gd")
 const Dialog = preload("res://ui/campaign/t3_dialog.gd")   # issue 4269: the Tier 3 frame, go button and rows
-const T3_DIALOGS := ["intro", "sector", "mod", "victory", "defeat_report"]   # issue 4269: one Tier 3 frame, no wells
+# Issue 4269, 4299: every dialog sits on the one Tier 3 frame, its words straight on the face (no box in a box).
+const T3_DIALOGS := ["intro", "sector", "mod", "victory", "defeat_report", "lineagePick", "lineageRespec", "saveFailed", "abandon",
+	"brokenRun", "sell", "repair_stop", "event", "relic_pick", "event_result", "bought_refit", "boon", "eatCore", "relic", "promote",
+	"promotions", "retreat"]
 
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
+	_pick = null; _pick_cards = []; _dialog_keys = null
+	var quiet: Color = T3.colour(&"text_dim")
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
 	var narrative_modal: bool = md["kind"] in ["intro", "sector", "event", "event_result", "relic_pick"]
 	var view_size := get_viewport().get_visible_rect().size
-	var wanted := 1040.0 if report or md["kind"] == "mod" else (660.0 if narrative_modal else 700.0)
+	var wanted := 1040.0 if report or md["kind"] in ["mod", "bought_refit"] else (736.0 if narrative_modal else (820.0 if md["kind"] in REWARD_DIALOGS else 700.0))
 	if md["kind"] in ["intro", "sector"]: wanted = SectorBriefing.WIDTH
 	var width := minf(wanted, maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
@@ -3752,24 +3925,29 @@ func _modal(md: Dictionary) -> void:
 	sc.follow_focus = true
 	_modal_scroll = sc
 	var v = vbox(12 if narrative_modal else 8); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); stack.add_child(sc); cc.add_child(box)
-	sc.custom_minimum_size.x = px(width)
+	# The scroll bar's lane lies in the frame's own right margin, so the words sit dead centre and keep one width whether
+	# the bar shows or not. A width that followed the bar could wrap the words, drop the bar and start over without end.
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
+	var bar_lane := sc.get_v_scroll_bar().get_combined_minimum_size().x
+	sc.custom_minimum_size.x = px(width) + bar_lane
+	var edge: StyleBox = box.get_theme_stylebox("panel").duplicate()
+	edge.content_margin_right = maxf(0.0, edge.get_margin(SIDE_RIGHT) - bar_lane)
+	box.add_theme_stylebox_override("panel", edge)
 	var screen := "Sector intro" if md["kind"] in ["intro", "sector"] else "Modals"
 	var h2 = func(t: String): v.add_child(_plain(t.to_upper(), screen, "title", BONE, font_goth, "display"))
 	var p = func(t: String, col: Color = BONE): Kit.append_text(v, t, screen, "story" if md["kind"] == "event" else "body", k, col)
 	var R = C.RUN
 	match md["kind"]:
 		"lineagePick":
-			h2.call("Record " + str(d["n"]) + "?"); p.call(d["d"]); p.call("The other skill at this tier locks until you pay to reset this line.", BONE3)
+			h2.call("Record " + str(d["n"]) + "?"); p.call(str(d["d"]).strip_edges().left(1).to_upper() + str(d["d"]).strip_edges().substr(1)); p.call("The other skill at this tier locks until you pay to reset this line.", quiet)
 			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Record skill", "confirmLineage", d["key"], acts)]))
 		"lineageRespec":
 			h2.call("Reset " + str(C.ADMIRALS[d["id"]]["n"]) + "?"); p.call("Spend " + C.numstr(d["cost"]) + " renown to clear every branch pick and the capstone. Keep all XP and trunk perks.")
 			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Reset for " + C.numstr(d["cost"]) + " renown", "confirmRespec", d["id"], acts)]))
 		"intro", "sector":
 			var sec_foot: HBoxContainer = SectorBriefing.build(self, v, md, screen)
-			var plot_btn := fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)
+			var plot_btn := fin("Plot a Course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)
 			if plot_btn != null:
-				Dialog.go(plot_btn, "Plot a course", k)
 				plot_btn.size_flags_vertical = Control.SIZE_SHRINK_END
 				sec_foot.add_child(plot_btn)
 			v.add_child(sec_foot)
@@ -3799,6 +3977,7 @@ func _modal(md: Dictionary) -> void:
 			for opt in d["options"]:
 				var order := View.repair_order(C, opt)
 				add(v, choice(order.title, order.detail, "repairStop", opt["order"], acts))
+			v.add_child(foot([]))
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
@@ -3830,8 +4009,9 @@ func _modal(md: Dictionary) -> void:
 					if cost > C.hullFunds():
 						detail += " (not enough " + C.hullWord() + ")"
 				var blue = C.jt(o.get("need"))   # B4 blue options: the requirement in plain words, shown either way
-				add(choices, choice(label, detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, "", _event_outcome_chips(o)))
+				add(choices, choice(label, detail, "eventChoice", i, acts, BLUE if blue else null, ("[" + C.needText(o["need"]) + "]") if blue else "", BLUE, false, _taught_chips(o)))
 			v.add_child(choices)
+			v.add_child(foot([]))
 		"relic_pick":   # issue 1449: the player picks which piece of salvage a trade takes
 			v.add_child(_event_header(d["ev"], screen, false))
 			v.add_child(_event_story_well("Which piece of salvage do you give up?", screen))
@@ -3851,7 +4031,7 @@ func _modal(md: Dictionary) -> void:
 			var victory: bool = md["kind"] == "victory"
 			var finale: bool = d.get("finale", false)
 			if finale:
-				v.add_child(foot([Kit.button("Save and quit", k, "quiet", _campaign_action.bind("saveQuit"))]))
+				v.add_child(foot([T3.button(Kit.button("Save and Quit", k, "quiet", _campaign_action.bind("saveQuit")), k)]))
 			elif not victory or d["wrecks"].is_empty():
 				var next := "Continue to run debrief"
 				if victory:
@@ -3864,17 +4044,16 @@ func _modal(md: Dictionary) -> void:
 			RecoveredRefits.build(self, v, md, width)
 		"bought_refit":
 			var m = d["module"]
-			h2.call(C.modName(m) + " purchased"); p.call(C.MODULES[m]["d"], BONE2)
-			_refit_fit_choices(v, m, "fitBoughtRefit", "", acts)
-			v.add_child(foot([fin("Keep in hold", "keepBoughtRefit", "", acts)]))
+			h2.call(C.modName(m) + " purchased")
+			RecoveredRefits.build_bought(self, v, md, m)
 		"boon":
 			var P = C.PATRONS[d["patron"]]; var pc = Color(P["col"])
-			var hd = hbox(12); var sg = lbl(P["glyph"], 26, INK, font_semi, false); var sgp = panel(pc, pc, 6); sgp.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; sgp.add_child(sg); hd.add_child(sgp)
+			var hd = hbox(16); hd.add_child(RewardCard.badge("core", k, pc, str(P["glyph"])))
 			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
 			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
 			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
-			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
-			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, BONE3))
+			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 26, T3.text_safe(pc), font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
+			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
 			hd.add_child(hv); v.add_child(hd)
 			if d.get("hunter") == true: p.call("Hunter weakness exploited. Choose a bonus protocol.", VERD)
 			else: p.call("“" + str(P["quote"]) + "”", BONE2)
@@ -3882,7 +4061,7 @@ func _modal(md: Dictionary) -> void:
 			if not reroll.is_empty():
 				var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
 				p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
-			else: p.call(str(C.REWARD_DEF["boon"]), BONE3)
+			else: p.call(str(C.REWARD_DEF["boon"]), quiet)
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
@@ -3904,8 +4083,9 @@ func _modal(md: Dictionary) -> void:
 						fleet_line = "Affects %d of %d ships: %s" % [gaining.size(), total, names]
 				elif not fleet_line.begins_with("Affects "):
 					tag += "  ·  0 eligible ships"
-				add(v, choice(b["n"], detail, "takeBoon", i, acts, null,
-					tag, EMBER if C.jt(duo) else Color(R0["col"]), false, fleet_line))
+				var glyphs := str(P["glyph"]) if not C.jt(duo) else "".join(PackedStringArray(duo.map(func(q): return str(C.PATRONS[q]["glyph"]))))
+				add(v, reward_card("takeBoon", i, acts, {"name": b["n"], "effect": detail, "who": fleet_line, "tag": tag,
+					"tag_col": BONE if C.jt(duo) else Color(R0["col"]), "mark": RewardCard.badge("core", k, pc, glyphs)}))
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
@@ -3915,28 +4095,28 @@ func _modal(md: Dictionary) -> void:
 				var e_sync: float = C.favourOf(core); var e_tier: int = C.favourTier(core)
 				var e_next = C.FAVOUR_TIERS[e_tier + 1] if e_tier + 1 < C.FAVOUR_TIERS.size() else null
 				var e_tag := "%s · %s (%s%s)" % [str(P["glyph"]), str(C.FAVOUR_TIERS[e_tier]["n"]), C.numstr(e_sync), ("/" + C.numstr(e_next["at"])) if e_next != null else ""]
-				add(v, choice("Eat " + str(P["n"]), C.coreEatText(core), "eatCore", core, acts, pc, e_tag))
+				add(v, reward_card("eatCore", core, acts, {"name": "Eat " + str(P["n"]), "effect": C.coreEatText(core), "tag": e_tag, "tag_col": pc,
+					"mark": RewardCard.badge("core", k, pc, str(P["glyph"])), "who": "Every bio-ship in the fleet.", "figure": ""}))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
-			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")
-			for r in d["opts"]: add(v, choice(C.relicName(r), C.relicText(r), "takeRelic", r, acts))
+			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
+			for r in d["opts"]:
+				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicText(r), "who": "Your fleet, for the rest of this run.",
+					"mark": RewardCard.badge("salvage", k, HULL)}))
+			v.add_child(foot([]))
 		"promote":
 			var s = d["ship"]; h2.call("Promotion")
-			v.add_child(rich(esc(s["cap"]["full_name"]) + " of the [i]" + esc(s["name"]) + "[/i] is now " + esc(C.rankName(s["cap"])) + ". Choose one perk.", 17)); p.call(str(C.REWARD_DEF["promotion"]), BONE3)
-			for pk in s["cap"]["offer"]: add(v, choice(C.PERKS[pk]["n"], C.PERKS[pk]["d"], "takePerk", s["uid"] + ":" + pk, acts))
+			v.add_child(rich(esc(s["cap"]["full_name"]) + " of the [i]" + esc(s["name"]) + "[/i] is now " + esc(C.rankName(s["cap"])) + ". Choose one perk.", 17)); p.call(str(C.REWARD_DEF["promotion"]), quiet)
+			for pk in s["cap"]["offer"]: add(v, _perk_card(s, pk, acts))
+			v.add_child(foot([]))
 		"promotions":   # issue 4049 Package 2A: every promotion, after a battle or not, resolves on this one screen
 			h2.call("Promotions"); p.call("Choose a perk for each captain.", BONE2)
-			p.call(str(C.REWARD_DEF["promotion"]), BONE3)
+			p.call(str(C.REWARD_DEF["promotion"]), quiet)
 			for s in d["ships"]:
-				var pp := panel(IRON3, IRON2, 10); var pv := vbox(6); pp.add_child(pv)
-				pv.add_child(rich("[b]" + esc(s["cap"]["full_name"]) + "[/b]  " + c(esc(C.rankName(s["cap"])), VERD) + "  " + esc(s["name"]), 18))
-				var options := hbox(8)
-				for perk in s["cap"]["offer"]:
-					var button = choice(C.PERKS[perk]["n"], C.PERKS[perk]["d"], "takePerk", s["uid"] + ":" + perk, acts)
-					if button == null: continue
-					button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					options.add_child(button)
-				pv.add_child(options); v.add_child(pp)
+				v.add_child(T3.tick_divider(k, T3.UTILITY, true))
+				v.add_child(rich("[b]" + esc(s["cap"]["full_name"]) + "[/b]  " + c(esc(C.rankName(s["cap"])), VERD) + "  " + esc(s["name"]), 18))
+				for perk in s["cap"]["offer"]: add(v, _perk_card(s, perk, acts))
+			v.add_child(foot([]))
 		"retreat":
 			# R381: a retreat goes back to the last stop and the fight stays on the map (this used to say the stop counts as cleared)
 			var cost := "Carapace -10%" if C._is_chorus() else "Hull -10%"
@@ -3952,7 +4132,8 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
-	if not md["kind"] in T3_DIALOGS: _well_text(v)   # the Tier 3 frame is the backing: no box in a box
+	if not md["kind"] in T3_DIALOGS: _well_text(v)   # an unlisted dialog keeps the older wells
+	if not _pick_cards.is_empty(): _offer_commit(box, v)
 	var actions: Control
 	if md["kind"] == "victory" and not d["wrecks"].is_empty():
 		v.add_child(_wreck_ledger.footer)
@@ -3960,17 +4141,18 @@ func _modal(md: Dictionary) -> void:
 	if last != null and last.has_meta("modal_actions"):
 		actions = last
 		v.remove_child(actions)
-		if md["kind"] in T3_DIALOGS:   # the footer ends where the rows above it do, clear of the scroll bar's lane
-			var lane := MarginContainer.new()
-			lane.add_theme_constant_override("margin_right", int(sc.get_v_scroll_bar().get_combined_minimum_size().x))
-			lane.add_child(actions)
-			stack.add_child(lane)
-		else: stack.add_child(actions)
+		var lane := MarginContainer.new()   # the footer ends where the rows above it do
+		lane.name = "FooterLane"
+		lane.add_theme_constant_override("margin_right", int(bar_lane))
+		lane.add_child(actions)
+		stack.add_child(lane)
 	# Fixed actions stay in reach while story, warnings and choice detail scroll.
 	var fit := func():
 		if not is_instance_valid(sc) or not is_instance_valid(v) or sc.is_queued_for_deletion(): return
 		var reserved := (actions.get_combined_minimum_size().y + px(8)) if is_instance_valid(actions) else 0.0
-		sc.custom_minimum_size.y = minf(maxf(px(48), view_size.y * 0.9 - px(48) - reserved), v.get_combined_minimum_size().y + px(8))
+		var tall := v.get_combined_minimum_size().y + px(8)
+		if sc.has_meta("held_height"): tall = float(sc.get_meta("held_height"))   # an open dossier keeps the briefing's size (issue 4299)
+		sc.custom_minimum_size.y = minf(maxf(px(48), view_size.y * (0.93 if narrative_modal else 0.9) - px(48) - reserved), tall)
 	if is_instance_valid(actions): actions.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	v.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	fit.call()
@@ -3980,24 +4162,35 @@ func _modal(md: Dictionary) -> void:
 	if is_instance_valid(actions) and (paid or md["kind"] in ["intro", "sector", "saveFailed", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]):
 		first = _finish_button(actions) if paid or md["kind"] in ["intro", "sector", "saveFailed"] else ModalFocus.first_focusable(actions)
 		if first == null: first = ModalFocus.first_focusable(actions)
+	if _pick != null: first = _pick.commit   # nothing is selected yet, so the keyboard starts on the button that says so
+	elif is_instance_valid(_dialog_keys) and _dialog_keys.has_method("first_focus"): first = _dialog_keys.first_focus()
 	ModalFocus.attach(box, first)
+
+const REWARD_DIALOGS := ["boon", "relic", "promote", "promotions", "eatCore"]   # wide enough for a mark, the words and the figure
+var _dialog_keys: Node = null   # a dialog with keys of its own (the refit picker): handle_key(e) gets them first
+
+# The select-then-confirm button joins the dialog's footer, last, where every commit sits.
+func _offer_commit(box: Control, v: VBoxContainer) -> void:
+	var act := str(_pick_cards[0][0].get_meta("press_act", ""))
+	_pick = RewardPick.new()
+	box.add_child(_pick)
+	_pick.setup(_pick_cards.map(func(p): return p[0]), _pick_cards.map(func(p): return p[1]), act, k,
+		_pick_kept[0] if is_same(_pick_kept[1], C.modal_d) else "")
+	_pick_kept = [_pick.picked_key(), C.modal_d]
+	_pick.picked.connect(func(key: String): _pick_kept[0] = key)
+	var row := v.get_child(-1) as Control
+	if row == null or not row.has_meta("modal_actions"):
+		row = foot([])
+		v.add_child(row)
+	_pick.commit.size_flags_vertical = Control.SIZE_SHRINK_END
+	row.add_child(_pick.commit)
+
+func _perk_card(ship: Dictionary, perk: String, acts: Array) -> Control:
+	return reward_card("takePerk", str(ship["uid"]) + ":" + perk, acts, {"name": C.PERKS[perk]["n"], "effect": C.PERKS[perk]["d"],
+		"who": "%s on %s." % [ship["cap"]["full_name"], C.ship_with_article(str(ship["name"]))], "mark": RewardCard.badge("perk", k, VERD)})
 
 func _report_killmail(record: Dictionary) -> void:
 	Killmail.open(modal_box, record, k, C.clsName, true)
-
-func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: String, acts: Array) -> void:
-	var ships := flow(6)
-	for ship in C.RUN["fleet"]:
-		if not C.canFitModule(ship, module_id): continue
-		var arg := prefix + str(ship["uid"])
-		C.A(acts, action, arg)
-		ships.add_child(Dialog.order(abtn("Fit onto " + str(ship["name"]), action, arg, false, true, acts), k, action == "fitWreckRefit"))
-	if ships.get_child_count() == 0:
-		ships.free()
-		for ship in C.RUN["fleet"]:   # issue 2029 item 8: say what is in the way, ship by ship
-			v.add_child(lbl(str(ship["name"]) + ": " + C.fitBlock(ship, module_id), 17, BONE3))
-	else:
-		v.add_child(ships)
 
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list, built by victory_salvage.gd. The key input, the footer hook
 # and audio_check.gd read it here.
@@ -4091,6 +4284,16 @@ func _upgrade_one_gains_mk() -> bool:
 func _sector_conditions_strip(enemy_fac: String, F: Dictionary, cond, intro: bool, is_ch: bool) -> PanelContainer:
 	return SectorBriefing.conditions_strip(self, enemy_fac, F, cond, intro, is_ch)
 
+# Issue 4299 (B8): the Hunter clock is taught after the first battle. Until then a choice says what it means, with no figure.
+func _taught_chips(o) -> Array:
+	var chips := _event_outcome_chips(o)
+	if int(C.RUN.get("stats", {}).get("battles", 0)) >= 1: return chips
+	var out := []
+	for chip in chips:
+		if not str(chip[0]).begins_with("Hunter clock"): out.append(chip)
+		elif str(chip[0]).begins_with("Hunter clock +"):
+			out.append(["Draws the Hunter", BLOOD, BLOOD, "A hunter is tracking this fleet. This choice brings them closer. The map shows how close after your first battle."])
+	return out
 func _event_outcome_chips(o: Dictionary) -> Array:
 	var out: Array = []
 	var is_ch: bool = C != null and bool(C._is_chorus())
@@ -4133,7 +4336,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				out.append(["Full regrowth (Mk III)" if is_ch else "Full repair (Mk III)", VERD, VERD, "The most damaged ship is already at the highest Mark."])
 		if C.jt(r.get("gamble")): out.append(["50% +30% " + ("regrowth" if is_ch else "repair"), EMBER, EMBER, "If the gamble fails, no ship recovers damage."])
 		if C.jt(r.get("mod")): out.append(["+1 Refit", VERD, VERD, "A random refit goes into the hold. Fit it later from Fleet and refits."])
-		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + C.modName(r["modId"]), VERD, VERD, str(C.MODULES[r["modId"]]["d"])])
+		if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): out.append(["Refit: " + T3.title_case(C.modName(r["modId"])), VERD, VERD, str(C.MODULES[r["modId"]]["d"])])
 		if C.jt(r.get("relic")):
 			if _has_available_relic():
 				out.append(["Vault salvage", VERD, VERD, "You gain a random piece of salvage for the rest of this run."])
@@ -4210,7 +4413,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 
 func _exhausted_intel_detail(o: Dictionary) -> String:
 	var other := PackedStringArray()
-	for ch in _event_outcome_chips(o):
+	for ch in _taught_chips(o):
 		var label := str(ch[0])
 		if label != "No new intel" and label != "Hunter weakness":
 			other.append(label)
@@ -4406,8 +4609,15 @@ func _unhandled_input(e: InputEvent) -> void:
 			pick_route(str(_routes[rn]["id"])); get_viewport().set_input_as_handled(); return
 		if e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			_confirm_map_jump(); get_viewport().set_input_as_handled(); return
+	if C.modal_d == null and C.page.get("kind") == "lineage" and is_instance_valid(_page_pick):   # a digit picks a skill, Enter records it
+		var ln = e.keycode - KEY_1
+		if ln < 0 or ln >= 9: ln = e.keycode - KEY_KP_1
+		if ln >= 0 and ln < 9 and _page_pick.select_by_key(ln): get_viewport().set_input_as_handled(); return
+		if e.keycode in [KEY_ENTER, KEY_KP_ENTER] and _page_pick.at >= 0 and not RewardPick.enter_is_spoken_for(get_viewport()):
+			_page_pick.confirm(); get_viewport().set_input_as_handled(); return
 	if C.modal_d == null and C.page.get("kind") == "end" and is_instance_valid(debrief):
 		if debrief.handle_key(e): _key_cue(e); get_viewport().set_input_as_handled(); return
+	if C.modal_d != null and e.keycode in [KEY_ENTER, KEY_KP_ENTER] and RewardPick.enter_is_spoken_for(get_viewport()): return
 	if C.modal_d != null and is_instance_valid(_wreck_ledger) and _wreck_ledger.is_visible_in_tree():
 		if _wreck_ledger.handle_key(e):
 			# Enter takes the salvage, so it chimes like the reward it takes (issue 1448); picking keys only click.
@@ -4420,9 +4630,28 @@ func _unhandled_input(e: InputEvent) -> void:
 			for a in acts:   # issue 1559 item 26: the relic pick's Back (eventBack) answers Esc too
 				if a[2] == 1 and a[0] in ["closeModal", "c3retreatNo", "eventBack", "keepBoughtRefit"]:
 					Kit.play("ui_cancel"); C.act(a[0], a[1]); get_viewport().set_input_as_handled(); return
+		if is_instance_valid(_dialog_keys) and _dialog_keys.handle_key(e): get_viewport().set_input_as_handled(); return
 		var n = e.keycode - KEY_1
 		if n < 0 or n >= 9: n = e.keycode - KEY_KP_1   # the keypad's digits too, as on the map (item 26)
-		if n >= 0 and n < 9:
-			var on := _number_actions(acts)
-			if n < on.size():
-				Kit.play(Kit.press_cue(cue_role(str(on[n][0]), "quiet"))); C.act(on[n][0], on[n][1]); get_viewport().set_input_as_handled()
+		if n >= 0 and n < 9 and is_instance_valid(_pick):   # issue 4299 (A5): a digit selects, Enter confirms
+			_pick.select_by_key(n)
+			get_viewport().set_input_as_handled(); return
+		if e.keycode == KEY_R:
+			for a in acts:
+				if a[2] == 1 and a[0] == "boonReroll":
+					Kit.play(Kit.press_cue("quiet")); _campaign_action(a[0], a[1]); get_viewport().set_input_as_handled(); return
+		if e.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+			if is_instance_valid(_pick): _pick.confirm()
+			elif not C.modal_d["kind"] in SAFE_FIRST:
+				var finish := _dialog_finish(modal_box)
+				if finish != null: finish.pressed.emit()
+			get_viewport().set_input_as_handled()
+
+# The open dialog's own commit button, wherever its footer put it.
+func _dialog_finish(n: Node) -> Button:
+	if n.is_queued_for_deletion(): return null
+	if n is Button and n.has_meta("finish") and n.get_meta("finish") and not n.disabled and n.is_visible_in_tree(): return n
+	for ch in n.get_children():
+		var found := _dialog_finish(ch)
+		if found != null: return found
+	return null

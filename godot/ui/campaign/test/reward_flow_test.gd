@@ -100,6 +100,10 @@ func take(kind: String, i := 0) -> bool:
 	check(l.choose(kind), "the ledger offers " + kind)
 	return click("takeSalvage", str(i) + ":" + kind)
 
+# Issue 4299: one Fit and Keep pair for the refit and the ship picked above it.
+func refit_pick() -> Control:
+	return ui.modal_box.find_child("RefitPick", true, false)
+
 func words() -> String:
 	var lines := PackedStringArray()
 	for node in ui.modal_box.find_children("*", "Label", true, false):
@@ -356,14 +360,27 @@ func won_checks() -> void:
 	take("cred")
 	await frames()
 	check(kind() == "mod" and C.RUN["inventory"].is_empty(), "the won offer opens without a grant")
-	check(control("fitRewardRefit", "hangar:" + uid) == null, "incompatible hulls are excluded even with a free slot")
+	refit_pick().pick_refit(1)
+	check(control("fitRewardRefit", "hangar:" + uid) == null and refit_pick().fit.disabled and refit_pick().why.text == C.fitBlock(ship, "hangar"),
+		"incompatible hulls are excluded even with a free slot, and the footer says why")
+	refit_pick().confirm()   # Enter on a refit she cannot take keeps it, never fits it
+	check(C.RUN["fleet"][0]["mods"].is_empty(), "Enter never fits a refit the ship cannot take")
+	fixture()
+	ship = C.RUN["fleet"][0]; uid = ship["uid"]
+	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
+	C.RUN["reward"]["modOffer"] = [REFIT, "hangar"]
+	await frames()
+	take("cred")
+	await frames()
 	C.W["relicChoice"] = ["compass"]
 	C.RUN["reward"]["relics"] = ["compass"]
 	C.saveRun()
 	await reload()
 	check(kind() == "mod" and C.modal_d["data"]["opts"] == [REFIT, "hangar"], "cold Continue reopens the same won offer")
+	refit_pick().confirm()   # the first Enter only selects
+	check(kind() == "mod" and refit_pick().module == REFIT and C.RUN["fleet"][0]["mods"].is_empty(), "the first Enter selects a refit and claims nothing")
 	var fit := control("fitRewardRefit", REFIT + ":" + uid) as Button
-	check(fit != null and fit.text == "Fit onto Quiet Resolve", "the real reward card names the compatible ship")
+	check(fit != null and fit.get_meta("go_text", "") == "Fit on Quiet Resolve", "the real reward button names the compatible ship")
 	if fit == null: return
 	fit.pressed.emit()
 	check(kind() == "relic" and C.RUN["reward"].get("modOffer") == null, "quick-fit clears the saved offer before the next reward")
@@ -401,6 +418,11 @@ func wreck_refit_check() -> void:
 	victory(wreck, {"k": "cred"})
 	await frames()
 	check(offers() == ["mod", "cred"], "an intact wreck still offers its refit")
+	var l := ledger()
+	l.select(0); l.choose("mod")
+	l.dest_cards[uid].chosen.emit()
+	await frames()
+	check(ledger() == l and l.dest == uid and C.RUN["fleet"][0]["mods"].is_empty(), "a click on a ship says where the refit goes and fits nothing")
 	click("fitWreckRefit", "0:" + uid)
 	C.act("fitWreckRefit", "0:" + uid)
 	await reload()
@@ -416,7 +438,7 @@ func full_reward_check() -> void:
 	C.RUN["reward"]["modOffer"] = [REFIT]
 	C.act("takeSalvage", "0:cred")
 	await frames()
-	check(control("fitRewardRefit", REFIT + ":" + uid) == null and words().contains(C.fitBlock(ship, REFIT)) and C.fitBlock(ship, REFIT).contains("taken by"), "a full fleet sees why it cannot fit a won refit (names what fills the slot)")
+	check(control("fitRewardRefit", REFIT + ":" + uid) == null and words().containsn(C.fitBlock(ship, REFIT)) and C.fitBlock(ship, REFIT).contains("taken by"), "a full fleet sees why it cannot fit a won refit (names what fills the slot)")
 	C.act("fitRewardRefit", REFIT + ":" + uid)
 	check(kind() == "mod" and C.W["modOffer"] == [REFIT] and C.RUN["inventory"].is_empty(), "a rejected fit leaves the offer available")
 	await reload()
@@ -450,7 +472,7 @@ func bought_checks() -> void:
 		var fitted: int = ship["mods"].size()
 		check(kind() == "bought_refit" and C.RUN["inventory"] == [REFIT, REFIT], "Continue restores the paid refit card and one new copy")
 		if keep:
-			check(control("fitBoughtRefit", uid) == null and words().contains(C.fitBlock(ship, REFIT)), "a full fleet can keep the purchased module and sees what fills the slot")
+			check(control("fitBoughtRefit", uid) == null and words().containsn(C.fitBlock(ship, REFIT)), "a full fleet can keep the purchased module and sees what fills the slot")
 			C.act("fitBoughtRefit", uid)
 			check(kind() == "bought_refit" and ship["mods"].size() == fitted, "a full slot cannot consume the purchase")
 			var escape := InputEventKey.new()

@@ -140,8 +140,12 @@ func run() -> void:
 	var words := texts(list)
 	for name in ["Cordon destroyer", "Meridian picket", "Vanguard cruiser", "Dominion battleship"]:
 		check(words.contains(name), "the ledger lists the " + name)
-	check(words.contains("Refit or credits"), "each row says what its wreck can give")
 	for i in 4:
+		# Issue 4299: a row names its own refit and its own pay, so two wrecks can be compared without opening either.
+		var yields: Dictionary = l.wrecks[i]["yield"]
+		var row_words := texts(list.get_child(i))
+		check(row_words.contains(l.T3.title_case(C.modName(yields["mod"]))) and row_words.contains("+%s credits" % C.numstr(yields["cred"])),
+			"row %d names its refit and its credits (%s)" % [i + 1, row_words.replace("\n", " / ")])
 		var art: TextureRect = list.get_child(i).find_child("Hull", true, false)
 		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
@@ -153,11 +157,11 @@ func run() -> void:
 		"battle pay and the node's spoils read as one total, the split on hover (%s)" % (tally.tooltip_text if tally != null else "none"))
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
 	var keep: Button = l.footer.find_child("ConfirmSalvage", true, false)
-	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.text == "KEEP IN HOLD",
-		"the confirm says where the refit goes (KEEP IN HOLD, issue 4077: the label is the verb); no extra hold line (R3)")
+	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.get_meta("go_text", "") == "Keep in Hold" and keep.get_meta("go_key", "") == "Enter",
+		"the confirm says where the refit goes (Keep in Hold, issue 4077: the label is the verb); no extra hold line (R3)")
 	var faction = C.RUN["fac"]
 	C.RUN["fac"] = "chorus"
-	check(l.confirm_words("cred") == "DIGEST FOR BIOMASS", "the Chorus confirm names the actual resource")
+	check(l.confirm_words("cred") == "Digest for Biomass", "the Chorus confirm names the actual resource")
 	C.RUN["fac"] = faction
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
@@ -173,8 +177,8 @@ func run() -> void:
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
 	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
-	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.text == "STRIP FOR CREDITS",
-		"the confirm names the pick (STRIP FOR CREDITS) and takes exactly that pick")
+	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.get_meta("go_text", "") == "Strip for Credits",
+		"the confirm names the pick (Strip for Credits) and takes exactly that pick")
 	key(KEY_ENTER)
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")
@@ -244,7 +248,7 @@ func missing_row_check() -> void:
 	var before := JSON.stringify(C.RUN)
 	var l := ledger()
 	check(l != null and l.pick == "mod" and l.options(0) == ["mod", "cred"]
-		and l.detail.find_children("*", "Button", true, false).any(func(b): return b.get_meta("press_act", "") == "fitWreckRefit"),
+		and l.dest_cards.values().any(func(b): return b.get_meta("press_act", "") == "fitWreckRefit"),
 		"the single wreck has both choices and a compatible ship")
 	if l == null: return
 	for code in [KEY_2, KEY_KP_2]:

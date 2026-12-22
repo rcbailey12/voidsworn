@@ -261,12 +261,13 @@ func _check_briefing(tag: String) -> void:
 		check(lore.size() == 1 and toggle.size() == 1 and not lore[0].is_visible_in_tree(), at + ": the lore is folded away at first")
 		var bar: ScrollBar = ui._modal_scroll.get_v_scroll_bar()
 		check(bar.max_value <= bar.page + 1.0, at + ": the briefing reads without scrolling")
-		# A drawn panel inside the frame, other than the key cap on an order (hover-only details are hidden until asked for).
+		# A drawn panel inside the frame, other than the key cap on an order (hover-only details are hidden until asked for)
+		# and the gate flagship's picture (issue 4299).
 		var boxed := box.find_children("*", "PanelContainer", true, false).filter(func(p):
-			return p.is_visible_in_tree() and not p.get_theme_stylebox("panel") is StyleBoxEmpty and not _on_button(p))
+			return p.is_visible_in_tree() and not p.get_theme_stylebox("panel") is StyleBoxEmpty and not _on_button(p) and p.name != "GateFlagship")
 		check(boxed.is_empty(), "%s: one frame, no box in a box (%s)" % [at, str(boxed.map(func(p): return str(box.get_path_to(p))))])
 		var go := _with_meta(box, "go_text")
-		check(go.size() == 1 and go[0].get_meta("go_text", "") == "Plot a course" and go[0].is_visible_in_tree(), at + ": one go order, Plot a course")
+		check(go.size() == 1 and go[0].get_meta("go_text", "") == "Plot a Course" and go[0].is_visible_in_tree(), at + ": one go order, Plot a Course")
 		if lore.size() == 1 and toggle.size() == 1:
 			toggle[0].pressed.emit()
 			await _frames()
@@ -298,7 +299,7 @@ func _check_salvage(tag: String) -> void:
 		ledger.choose("mod")
 		await _frames(3)
 		var effect: RichTextLabel = ledger.consequence.find_child("RefitEffect", true, false)
-		var full: bool = effect != null and effect.is_visible_in_tree() and effect.get_parsed_text() == str(C.MODULES[module]["d"]) \
+		var full: bool = effect != null and effect.is_visible_in_tree() and _plain(effect) == str(C.MODULES[module]["d"]) \
 			and effect.get_content_height() <= effect.size.y + 1.0 and effect.visible_ratio == 1.0
 		check(full, "%s: the salvage card shows the whole effect of %s" % [tag, module])
 		whole += int(full)
@@ -352,6 +353,11 @@ func _check_empty_victory(tag: String) -> void:
 	C.close_modal()
 
 
+# A drawback is held on one line by no-break spaces (issue 4299): the words are the table's own.
+func _plain(l: RichTextLabel) -> String:
+	return l.get_parsed_text().replace("\u00a0", " ")
+
+
 func _shown_words(top: Node) -> String:
 	var out := PackedStringArray()
 	for n in top.find_children("*", "Control", true, false):
@@ -392,16 +398,6 @@ func _check_lineage(tag: String) -> void:
 
 # ---------------------------------------------------------------- 3: recovered refits
 
-func _in_one_column(list: Array) -> bool:
-	return list.all(func(c): return absf(c.global_position.x - list[0].global_position.x) <= 1.0)
-
-
-func _reads_before(a: Control, b: Control) -> bool:
-	var ca := a.get_global_rect().get_center()
-	var cb := b.get_global_rect().get_center()
-	return ca.x < cb.x if absf(ca.y - cb.y) <= 2.0 else ca.y < cb.y
-
-
 func _check_refits(tag: String) -> void:
 	_new_run()
 	C.RUN["fleet"].append(C.newShip("penitent"))
@@ -415,29 +411,32 @@ func _check_refits(tag: String) -> void:
 	var refused := 0
 	for ship: Dictionary in C.RUN["fleet"]:
 		var at := "%s, refits for %s" % [tag, ship["name"]]
-		_with_meta(_dialog(), "t3_picked")[C.RUN["fleet"].find(ship)].pressed.emit()
+		var pick = _dialog().find_child("RefitPick", true, false)
+		pick.strip.card_for(str(ship["uid"])).pressed.emit()
 		await _frames(6)
 		_check_dialog(at)
-		var offers: Control = _dialog().find_child("RefitOffers", true, false)
-		var orders := _with_meta(offers, "press_act")
-		# Screen order: down the rows, then left to right along one.
-		orders.sort_custom(_reads_before)
-		var fits := orders.filter(func(b): return b.get_meta("press_act", "") == "fitRewardRefit")
-		var keeps := orders.filter(func(b): return b.get_meta("press_act", "") == "takeMod")
-		var blocks := _with_meta(offers, "fit_block")
-		var legal := opts.filter(func(m): return C.canFitModule(ship, m))
-		refused += blocks.size()
-		check(keeps.size() == opts.size() and fits.size() == legal.size() and blocks.size() == opts.size() - legal.size(),
-			"%s: each refit has Keep, and Fit or the reason it cannot go on (%d, %d, %d)" % [at, keeps.size(), fits.size(), blocks.size()])
-		var keys := orders.map(func(b): return (b.get_node("keycap") as Label).text)
-		check(keys == range(1, orders.size() + 1).map(func(n): return str(n)), "%s: the number keys run 1 to N down the rows (%s)" % [at, str(keys)])
-		check(orders.map(func(b): return [b.get_meta("press_act", ""), str(b.get_meta("press_arg", ""))])
-			== ui._modal_acts.slice(0, orders.size()).map(func(a): return [a[0], str(a[1])]), at + ": each key does what the order beside it says")
-		check(fits.all(func(b): return str(b.get_meta("press_arg", "")).ends_with(":" + str(ship["uid"]))), at + ": every Fit is for the picked ship")
-		check(_in_one_column(fits + blocks) and _in_one_column(keeps), at + ": Fit and Keep stand in two columns")
-		check(blocks.all(func(l): return l.is_visible_in_tree() and l.text != ""), at + ": a refit that cannot go on says why")
-		var effects := offers.find_children("RefitEffect", "RichTextLabel", true, false).map(func(l): return l.get_parsed_text())
-		check(effects == opts.map(func(m): return str(C.MODULES[m]["d"])), "%s: each row says its whole effect (%s)" % [at, str(effects)])
+		# Issue 4299 (A5): the refits are cards with a digit each, and one Fit and Keep pair answers for the pair picked.
+		var cards: Array = opts.map(func(m): return pick.cards[m])
+		check(cards.map(func(b): return b.find_child("keycap", true, false).get_child(0).text) == ["1", "2", "3"], at + ": the digits run 1 to 3 down the cards")
+		check(cards.all(func(b): return absf(b.global_position.x - cards[0].global_position.x) <= 1.0), at + ": the cards stand in one column")
+		var orders := _with_meta(_dialog(), "go_text").filter(func(b): return b.is_visible_in_tree())
+		check(orders.size() == 2 and pick.fit in orders and pick.keep in orders, "%s: one Fit and Keep pair (%d orders)" % [at, orders.size()])
+		var effects: Array = cards.map(func(b):
+			var l: Control = b.find_child("RewardEffect", true, false)
+			return _plain(l) if l is RichTextLabel else l.text)
+		check(effects == opts.map(func(m): return str(C.MODULES[m]["d"])), "%s: each card says its whole effect (%s)" % [at, str(effects)])
+		for m: String in opts:
+			pick.pick_refit(opts.find(m))
+			await _frames(3)
+			var legal: bool = C.canFitModule(ship, m)
+			var blocks := _with_meta(pick.cards[m], "fit_block")
+			refused += blocks.size()
+			check(pick.fit.disabled == not legal and blocks.size() == int(not legal) and blocks.all(func(l): return l.is_visible_in_tree() and l.text != ""),
+				"%s: %s fits, or its card says why not" % [at, m])
+			check(pick.keep.get_meta("press_act", "") == "takeMod" and pick.keep.get_meta("press_arg", "") == m and not pick.keep.disabled, "%s: Keep takes %s" % [at, m])
+			if legal:
+				check(pick.fit.get_meta("press_act", "") == "fitRewardRefit" and pick.fit.get_meta("press_arg", "") == m + ":" + str(ship["uid"]), "%s: Fit is for the picked ship and %s" % [at, m])
+			check((pick.fit if legal else pick.keep).get_meta("go_key", "") == "Enter", "%s: Enter stands on the order it presses (%s)" % [at, m])
 	check(refused >= 2, "%s: the fixture has refits that cannot go on (%d)" % [tag, refused])
 	C.close_modal()
 
@@ -487,8 +486,15 @@ func _check_broker(tag: String) -> void:
 		check(catalog.get_global_rect().position.y >= rows[-1].end.y - 1.0, at + ": it stands under the hulls in stock")
 		check(listed.size() + hulls.size() == FactionCatalog.entries(C, hulls).size() and listed.all(func(r): return not r.get_meta("catalog", {})["id"] in hulls),
 			"%s: the shelf and the catalog name each hull once (%d and %d)" % [at, hulls.size(), listed.size()])
-		check(catalog.find_children("*", "BaseButton", true, false).is_empty() and listed.all(func(r): return r.focus_mode == Control.FOCUS_NONE),
-			at + ": it offers nothing to press")
+		# Issue 4299 (pick 2A): its one button folds the list, closed at first; the rows themselves are only to read.
+		var fold := catalog.find_child("CatalogToggle", true, false) as Button
+		check(catalog.find_children("*", "BaseButton", true, false) == [fold] and listed.all(func(r): return r.focus_mode == Control.FOCUS_NONE),
+			at + ": it offers nothing to buy")
+		check(listed.all(func(r): return not r.is_visible_in_tree()), at + ": the list is folded away at first")
+		fold.pressed.emit()
+		await _frames(6)
+		check(listed.all(func(r): return r.is_visible_in_tree()), at + ": one press opens all of it")
+		_audit(yard._tab_drawer, at + ", catalog open")
 	check(_state() == before and str(stop["stock"]) == shelf, at + ": opening it changes no save, stock or random draw")
 
 
