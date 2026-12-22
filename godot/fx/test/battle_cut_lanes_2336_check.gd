@@ -1,6 +1,8 @@
 extends SceneTree
 ## Run real speculative and fatal cuts in one wounded fleet. Count task entry and exit on the workers so a nested
 ## low-priority task cannot slip between main-thread frames. High-priority helpers are deliberately not counted.
+## Issue 4326: a dying ship's cut that would wait for a low-priority lane runs on one of those helpers' lanes instead. The
+## count cannot tell the two apart, so each such move raises the cap by one, and never by more than the shared helper budget.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
@@ -141,8 +143,9 @@ func _run() -> void:
 	while fx.probe.sample().y < fx.submitted:
 		await process_frame
 	var counts := fx.probe.sample()
-	print("CUT_LANES_2336 threads=%d cap=%d peak=%d tasks=%d" % [threads, cap, counts.x, counts.y])
-	_check(counts.x > 0 and counts.x <= cap, "low-priority FX cut peak %d exceeds pool cap %d (or no task ran)" % [counts.x, cap])
+	print("CUT_LANES_2336 threads=%d cap=%d peak=%d tasks=%d moved=%d" % [threads, cap, counts.x, counts.y, fx.rushed_cuts])
+	_check(counts.x > 0 and counts.x <= cap + fx.rushed_cuts, "low-priority FX cut peak %d exceeds pool cap %d and %d moved cuts (or no task ran)" % [counts.x, cap, fx.rushed_cuts])
+	_check(fx.rushed_cuts <= mini(fatal.size(), DEATH._cut_lane_budget()), "only fatal cuts move to a helper lane, inside its budget (%d)" % fx.rushed_cuts)
 	for cut in speculative:
 		_check(cut != null and cut.lods_skipped() and cut.lods.is_empty(), "speculative cuts leave out LOD work")
 	for cut in fatal:

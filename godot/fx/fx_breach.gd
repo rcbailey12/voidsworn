@@ -428,6 +428,583 @@ class Ent:
 		return kind == K_HOLE
 
 
+# Issue 4326: one list of entries laid out flat, for the loops that ask about it at every vertex and triangle. Godot looks
+# an object up behind one lock the whole process shares, so workers reading E.c, E.n and E.R millions of times made every
+# other thread queue, the main thread most of all: with six of them at it an object read went from 0.03 to 0.9 us for
+# everyone. A method reads its own fields without that look-up. Each method below is the function it names, with the same
+# sums in the same order, so its answers are the same to the bit (fx/test/lossless_perf_pass6_check.gd compares them).
+static var perf6 := OS.get_environment("VS_LOSSLESS_PERF6") != "0"
+
+
+class Marks:
+	var ents: Array
+	var n := 0
+	var kind := PackedInt32Array()
+	var style := PackedInt32Array()
+	var v2 := PackedInt32Array()
+	var c := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	var t1 := PackedVector3Array()
+	var t2 := PackedVector3Array()
+	var inf2 := PackedFloat64Array()
+	var cutr2 := PackedFloat64Array()
+	var R := PackedFloat64Array()
+	var w := PackedFloat64Array()
+	var bend := PackedFloat64Array()
+	var buckle := PackedFloat64Array()
+	var depth := PackedFloat64Array()
+	var th := PackedFloat64Array()
+	var cut := PackedFloat64Array()
+	var tess := PackedFloat64Array()
+	var ov := PackedFloat64Array()
+	var hl := PackedFloat64Array()
+	var dx := PackedFloat64Array()
+	var dy := PackedFloat64Array()
+	var dir := PackedVector3Array()
+	var step := PackedFloat64Array()       # how far beside a vertex its new normal is measured
+	var p3 := PackedFloat64Array()
+	var nz_k := PackedFloat64Array()       # the buckle noise: scale and offset
+	var nz_o := PackedVector3Array()
+	var tw_k := PackedFloat64Array()       # the forged petals' twist noise
+	var tw_o := PackedVector3Array()
+	var fours := PackedByteArray()
+	var paned := PackedByteArray()
+	var holes := PackedInt32Array()        # the entries that cut
+	var way := PackedVector3Array()        # _displace_at's way_cache
+	# _want_split: every point an edge is measured to, seven along a slot, else the entry's centre
+	var sp_p := PackedVector3Array()
+	var sp_tl := PackedFloat64Array()
+	var sp_tl2 := PackedFloat64Array()
+	var sp_r2 := PackedFloat64Array()
+	var sp_rule := PackedByteArray()       # 0 split, 1 a forged hole's grading, 2 a paned hole's
+	var sp_e := PackedInt32Array()
+
+	func _init(list: Array) -> void:
+		ents = list
+		n = list.size()
+		way.resize(n)
+		for i in n:
+			var E: Ent = list[i]
+			kind.append(E.kind)
+			style.append(E.style)
+			v2.append(E.v2)
+			c.append(E.c)
+			nrm.append(E.n)
+			t1.append(E.t1)
+			t2.append(E.t2)
+			inf2.append(E.inf2)
+			cutr2.append(E.cutr2)
+			R.append(E.R)
+			w.append(E.w)
+			bend.append(E.bend)
+			buckle.append(E.buckle)
+			depth.append(E.depth)
+			th.append(E.th)
+			cut.append(E.cut)
+			tess.append(E.tess)
+			ov.append(E.ov)
+			hl.append(E.hl)
+			dx.append(E.dx)
+			dy.append(E.dy)
+			dir.append(E.dir)
+			step.append((E.w if E.kind == K_CLUSTER else E.R) * 0.04)
+			var p := E.p
+			var has_p := p.size() >= 8
+			p3.append(p[3] if has_p else 0.0)
+			nz_k.append(4.0 / E.R)
+			nz_o.append(Vector3(p[6], p[7], p[0]) if has_p else Vector3.ZERO)
+			tw_k.append(7.0 / maxf(E.R, 1e-3))
+			tw_o.append(Vector3(p[2], p[4], p[6]) if has_p else Vector3.ZERO)
+			fours.append(0 if E.fours.is_empty() else 1)
+			paned.append(0 if E.panes.is_empty() else 1)
+			if E.kind == K_HOLE:
+				holes.append(i)
+
+	func ready_to_split(tess_min: float) -> void:
+		for i in n:
+			if tess[i] <= 0.0:
+				continue
+			var E: Ent = ents[i]
+			var tl := maxf(E.tess, tess_min)
+			var pts := PackedVector3Array()
+			if E.kind == K_SLOT:
+				for k in 7:
+					pts.append(E.c + E.dir * E.hl * (float(k) / 3.0 - 1.0))
+			else:
+				pts.append(E.c)
+			var rule := 0
+			if E.kind != K_SLOT:
+				rule = 1 if E.v2 == 0 and E.kind == K_HOLE else (0 if E.panes.is_empty() else 2)
+			for q in pts:
+				sp_p.append(q)
+				sp_tl.append(tl)
+				sp_tl2.append(tl * tl)
+				sp_r2.append(E.treach * E.treach)
+				sp_rule.append(rule)
+				sp_e.append(i)
+
+	# _want_split for a triangle's three edges at once: bit 0 for p0 p1, bit 1 for p1 p2, bit 2 for p2 p0.
+	func split_mask(p0: Vector3, p1: Vector3, p2: Vector3, lmin2: float) -> int:
+		var mask := 0
+		var pts := sp_p.size()
+		for e in 3:
+			var pa := p0 if e == 0 else (p1 if e == 1 else p2)
+			var pb := p1 if e == 0 else (p2 if e == 1 else p0)
+			var l2 := pa.distance_squared_to(pb)
+			if l2 <= lmin2:
+				continue
+			var ab := pb - pa
+			var den := maxf(ab.length_squared(), 1e-20)
+			for j in pts:
+				if l2 <= sp_tl2[j]:
+					continue
+				var q := sp_p[j]
+				var t := clampf((q - pa).dot(ab) / den, 0.0, 1.0)
+				if (pa + ab * t - q).length_squared() < sp_r2[j] and (sp_rule[j] == 0 or _graded(j, pa, pb, l2)):
+					mask |= 1 << e
+					break
+		return mask
+
+	# The part of _want_split that grades the mesh round a hole.
+	func _graded(j: int, pa: Vector3, pb: Vector3, l2: float) -> bool:
+		var i := sp_e[j]
+		var r := R[i]
+		var da: Vector3 = pa - c[i]
+		var db: Vector3 = pb - c[i]
+		var nda: float = da.dot(nrm[i])
+		var ndb: float = db.dot(nrm[i])
+		var cut_lo: float = -maxf(cut[i], r * 0.6) - r * 0.15
+		var cut_hi: float = r * 0.85 + depth[i]
+		if maxf(nda, ndb) < cut_lo or minf(nda, ndb) > cut_hi:
+			return false
+		var E: Ent = ents[i]
+		if sp_rule[j] == 2:
+			var m: Vector3 = (da + db) * 0.5
+			return not (l2 <= r * r * 0.16 and absf(E.near_edge(m.dot(t1[i]), m.dot(t2[i]))) > r * 0.15)
+		var tl := sp_tl[j]
+		var ew := w[i]
+		var d: Vector3 = (da + db) * 0.5
+		var nd: float = (nda + ndb) * 0.5
+		var e: float = E.edge(d.dot(t1[i]), d.dot(t2[i]))
+		var tl_sw: float = maxf(tl, r * 0.42)
+		if nd >= -r * 0.50 and nd <= r * 0.85:
+			if e >= -r * 0.22 and e <= ew * 0.60:
+				tl_sw = tl
+			elif e > ew * 0.60 and e <= ew * 1.10:
+				var frac: float = clampf((e - ew * 0.60) / maxf(ew * 0.50, 1e-4), 0.0, 1.0)
+				tl_sw = maxf(tl, lerpf(tess[i], r * 0.32, frac))
+		elif e >= -r * 0.22 and e <= r * 0.25:
+			tl_sw = maxf(tl, r * 0.24)
+		return not (l2 <= tl_sw * tl_sw)
+
+	# removed_by
+	func removed_by(q: Vector3) -> int:
+		for i in holes:
+			var d := q - c[i]
+			if d.length_squared() > cutr2[i]:
+				continue
+			var h := d.dot(nrm[i])
+			if h < -cut[i] or h > R[i] * 0.8 + depth[i]:
+				continue
+			var lx := d.dot(t1[i])
+			var ly := d.dot(t2[i])
+			var E: Ent = ents[i]
+			var e := E.edge(lx, ly)
+			if e < 0.0:
+				return i
+			if bend[i] > 0.3:
+				var tw := maxf(w[i] * (0.48 if v2[i] == 0 else 0.85), 1e-4)
+				var tear_lim := (0.065 * (1.0 - e / tw) + 0.008) if v2[i] == 0 else (0.1 * (1.0 - e / tw) + 0.01)
+				if e < tw and E.tear(atan2(ly, lx)) < tear_lim:
+					return i
+		return -1
+
+	# removed_by of a triangle's middle and its three corners: does any of them lie in a cut?
+	func removes_any(q: Vector3, a: Vector3, b: Vector3, cc: Vector3) -> bool:
+		for i in holes:
+			var at := c[i]
+			var r2 := cutr2[i]
+			if (q - at).length_squared() > r2 and (a - at).length_squared() > r2 and (b - at).length_squared() > r2 \
+					and (cc - at).length_squared() > r2:
+				continue
+			return removed_by(q) >= 0 or removed_by(a) >= 0 or removed_by(b) >= 0 or removed_by(cc) >= 0
+		return false
+
+	# owner_of
+	func owner_of(p: Vector3) -> int:
+		var best := -1
+		var bv := 1e9
+		for i in holes:
+			var d := p - c[i]
+			if d.length_squared() > cutr2[i]:
+				continue
+			var v := (ents[i] as Ent).edge(d.dot(t1[i]), d.dot(t2[i])) / maxf(w[i], 1e-4)
+			if v < bv:
+				bv = v
+				best = i
+		return best
+
+	# The entries whose overlay skin this triangle takes, into `hits`, in list order: the overlay loop of _tris_chunk with
+	# _tri_in_overlay. q is its middle, trr its farthest corner from there, tn its summed vertex normals, rel the stand-in's
+	# answers for the patch (empty: test everything).
+	func overlays(a: Vector3, b: Vector3, cc: Vector3, q: Vector3, trr: float, tn: Vector3, rel: PackedByteArray, hits: PackedInt32Array) -> void:
+		hits.clear()
+		var ask := rel.is_empty()
+		var tn_unit := Vector3.ZERO
+		var turned := false
+		for i in n:
+			var o := ov[i]
+			if o <= 0.0:
+				continue
+			var known := PROXY.O_PART if ask else rel[i]
+			if known == PROXY.O_OUT:
+				continue
+			var at := c[i]
+			var reach := o + hl[i] + trr
+			if q.distance_squared_to(at) > reach * reach:
+				continue
+			if known == PROXY.O_IN:
+				hits.append(i)
+				continue
+			# _tri_in_overlay from here
+			var ni := nrm[i]
+			if v2[i] >= 0 and tn != Vector3.ZERO:
+				if not turned:
+					turned = true
+					tn_unit = tn.normalized()
+				if tn_unit.dot(ni) < 0.35:
+					continue
+			var slot := kind[i] == K_SLOT
+			var thick := o * 0.6 + depth[i]
+			var slab := maxf(maxf(R[i] * 0.35, depth[i] + th[i] * 3.0), o * 0.22) if v2[i] >= 0 else INF
+			var o2 := o * o
+			var tests := 4
+			var asked := 0
+			var hit := false
+			while asked < tests:
+				var pt := q
+				if asked == 1: pt = a
+				elif asked == 2: pt = b
+				elif asked == 3: pt = cc
+				elif asked == 4:
+					var span := o + hl[i]
+					var r2 := span * span
+					if (a - at).length_squared() > r2 * 16.0 and (b - at).length_squared() > r2 * 16.0 and (cc - at).length_squared() > r2 * 16.0:
+						# a cheap reject unless the triangle is big enough to span the mark
+						var ext := maxf((b - a).length(), maxf((cc - b).length(), (a - cc).length()))
+						if ext < span * 2.0:
+							break
+					pt = closest_on_tri(at, a, b, cc)
+				elif asked == 5: pt = closest_on_tri(at + dir[i] * hl[i], a, b, cc)
+				elif asked == 6: pt = closest_on_tri(at - dir[i] * hl[i], a, b, cc)
+				asked += 1
+				if asked == 4:
+					tests = 7 if slot else 5
+				# _in_overlay
+				var d := pt - at
+				var h := absf(d.dot(ni))
+				if h > thick or h > slab:
+					continue
+				var lx := d.dot(t1[i])
+				var ly := d.dot(t2[i])
+				if slot:
+					var al := clampf(lx * dx[i] + ly * dy[i], -hl[i], hl[i])
+					lx = lx - dx[i] * al
+					ly = ly - dy[i] * al
+				if lx * lx + ly * ly < o2:
+					hit = true
+					break
+			if hit:
+				hits.append(i)
+
+	# One vertex of _verts_chunk: its level (0: no mark reaches it, 1 dented, 2 by a cut), plus 4 when it moved and 8 when
+	# it took a new normal. res gets how the peel moved it, where it went and its normal in the root's frame.
+	func move(p: Vector3, own: Vector3, has_n: bool, nb: Basis, res: PackedVector3Array) -> int:
+		var lvl := 0
+		var eps := 1e9
+		for i in n:
+			if kind[i] == K_SURFACE:
+				continue
+			var d2 := (p - c[i]).length_squared()
+			if d2 < inf2[i]:
+				if lvl == 0:
+					lvl = 1
+				eps = minf(eps, step[i])
+				if kind[i] == K_HOLE and d2 < cutr2[i]:
+					lvl = 2
+		if lvl == 0:
+			return 0
+		var nr := (nb * own).normalized() if has_n else Vector3.UP
+		res[0] = Vector3.ZERO
+		res[1] = p
+		res[2] = nr
+		var dp := p
+		var ta := Vector3.ZERO
+		var tb := Vector3.ZERO
+		var at := p
+		var pa := Vector3.ZERO
+		# _displace_at at the vertex, then at a step to either side of it
+		for tap in 3:
+			var pout := Vector3.ZERO
+			var bout := Vector3.ZERO
+			var deep_hole := false
+			for i in n:
+				if tap == 0:
+					way[i] = Vector3.ZERO
+				var ek := kind[i]
+				if ek == K_SURFACE:
+					continue
+				var d := at - c[i]
+				var d2 := d.length_squared()
+				if d2 > inf2[i] and (ek != K_HOLE or d2 > cutr2[i]):
+					continue
+				var ni := nrm[i]
+				var h := d.dot(ni)
+				var r0 := R[i]
+				if ek != K_HOLE:
+					if style[i] != S_RAM and (h < -r0 * 0.6 - depth[i] or h > r0 * 0.6 + depth[i]):
+						continue
+					bout = _bump(i, at, d, h, bout)
+					continue
+				var want_peel := absf(bend[i]) >= 0.05 and d2 <= cutr2[i] and h >= -r0 * 0.45 and h <= r0 * 0.8
+				var want_buckle := d2 <= inf2[i] and h >= -r0 * 0.6 - depth[i] and h <= r0 * 0.6 + depth[i]
+				if not want_peel and not want_buckle:
+					continue
+				var lx := d.dot(t1[i])
+				var ly := d.dot(t2[i])
+				var E: Ent = ents[i]
+				var e := E.edge(lx, ly) if fours[i] == 0 else E.near_edge(lx, ly)
+				var deep := tess[i] > 0.0 and e < -tess[i] * 1.5
+				if deep and d2 <= cutr2[i] and h >= -cut[i] and h <= r0 * 0.8 + depth[i]:
+					deep_hole = true
+				var ew := w[i]
+				if want_peel and e < ew:
+					var r := sqrt(lx * lx + ly * ly)
+					if r >= 1e-6:
+						var a := atan2(ly, lx)
+						var s := clampf(ew - e, 0.0, ew * 1.25)
+						var rad := (t1[i] * lx + t2[i] * ly) / r
+						if v2[i] == 0:
+							var u0 := clampf(s / maxf(ew, 1e-4), 0.0, 1.25)
+							var curl := u0 * (0.30 + 0.70 * u0)
+							var z := at * tw_k[i] + tw_o[i]
+							var twist := 0.88 + 0.24 * (sin(z.x + 1.7 * sin(z.y * 0.8 + 0.3)) * sin(z.y * 1.13 + 1.3 * sin(z.z * 0.9 + 1.1)) * sin(z.z * 0.97 + 1.5 * sin(z.x * 0.7 + 2.3)))
+							var ang0 := clampf(bend[i] * E.petal(a) * curl * twist, -1.35, 1.35)
+							var lip_roll := maxf(0.0, u0 - 0.65) * th[i] * 0.35
+							pout += ni * (s * sin(ang0) * 0.82 + lip_roll) + rad * (s * (1.0 - cos(ang0)) * 0.65)
+						else:
+							if paned[i] != 0:
+								if tap > 0:
+									var cached := way[i]
+									if cached != Vector3.ZERO:
+										rad = cached
+									elif not deep:
+										var wo := E.way_out(lx, ly)
+										rad = t1[i] * wo.x + t2[i] * wo.y
+								elif not deep:
+									var wo := E.way_out(lx, ly)
+									rad = t1[i] * wo.x + t2[i] * wo.y
+									way[i] = rad
+							var ang := bend[i] * E.petal(a) * (s / ew)
+							pout += ni * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
+				if want_buckle:
+					var eb := maxf(e, 0.0)
+					var ub := eb / (r0 * 1.4)
+					if ub < 1.0:
+						var z := at * nz_k[i] + nz_o[i]
+						var nzv := sin(z.x + 1.7 * sin(z.y * 0.8 + 0.3)) * sin(z.y * 1.13 + 1.3 * sin(z.z * 0.9 + 1.1)) * sin(z.z * 0.97 + 1.5 * sin(z.x * 0.7 + 2.3))
+						var amp := buckle[i] * r0 * (1.0 - ub) * (1.0 - ub) * (0.6 + 0.4 * nzv) * (0.3 + 0.7 * smoothstep(0.0, ew, eb))
+						amp += buckle[i] * r0 * 0.2 * sin(ub * 11.0 + nzv * 2.5) * (1.0 - ub)
+						bout -= ni * amp
+			var moved := pout + bout
+			if tap == 0:
+				res[0] = pout
+				if moved.length_squared() < 1e-12:
+					return lvl
+				dp = p + moved
+				res[1] = dp
+				if deep_hole:
+					return lvl | 4
+				ta = nr.cross(Vector3.UP if absf(nr.y) < 0.9 else Vector3.RIGHT).normalized()
+				tb = nr.cross(ta)
+				at = p + ta * eps
+			elif tap == 1:
+				pa = at + moved
+				at = p + tb * eps
+			else:
+				var cr := (pa - dp).cross(at + moved - dp)
+				if cr.length_squared() > 1e-20:
+					res[2] = cr.normalized()
+					return lvl | 12
+		return lvl | 4
+
+	# _displace_at for every kind but a hole: the running buckle with this entry's added. p, at d from its centre and h over it.
+	func _bump(i: int, p: Vector3, d: Vector3, h: float, so_far: Vector3) -> Vector3:
+		var bout := so_far
+		var r0 := R[i]
+		var dep := depth[i]
+		var ni := nrm[i]
+		var lx := d.dot(t1[i])
+		var ly := d.dot(t2[i])
+		var r := sqrt(lx * lx + ly * ly)
+		var z := p * nz_k[i] + nz_o[i]
+		var nzv := sin(z.x + 1.7 * sin(z.y * 0.8 + 0.3)) * sin(z.y * 1.13 + 1.3 * sin(z.z * 0.9 + 1.1)) * sin(z.z * 0.97 + 1.5 * sin(z.x * 0.7 + 2.3))
+		match kind[i]:
+			K_DENT:
+				if style[i] == S_RAM:
+					var u3 := d.length() / r0
+					if u3 >= 1.0:
+						return bout
+					var f3 := 1.0 - u3 * u3
+					var rad_r := d - ni * h
+					var rl := rad_r.length()
+					if rl > 1e-5:
+						bout += (rad_r / rl) * dep * 0.8 * sin(h / r0 * 9.0 + nzv * 2.2) * f3 * minf(rl / (r0 * 0.12), 1.0)
+					bout -= ni * dep * f3 * f3 * (0.9 + 0.3 * nzv)
+					bout += t1[i] * dep * 0.9 * f3 * f3 * f3 * (0.5 + 0.5 * sin(p3[i]))
+					bout -= ni * dep * 0.2 * sin(lx / r0 * 11.0 + nzv * 1.5) * f3
+					return bout
+				var u := r / r0
+				if u >= 1.0:
+					return bout
+				var f := 1.0 - u * u
+				var amp := dep * (f * f * (0.65 + 0.35 * nzv) + 0.22 * sin(u * 13.0 + nzv * 3.0) * (1.0 - u))
+				bout -= ni * amp
+			K_SLOT:
+				var raw_e := (ents[i] as Ent).edge(lx, ly)
+				var es := maxf(raw_e, 0.0)
+				var u := es / w[i]
+				if u >= 2.5:
+					return bout
+				var lip := -r0 * 0.22 if raw_e < 0.0 else r0 * 0.45 * exp(-u * u * 3.0) * (0.75 + 0.25 * nzv)
+				var sag := r0 * 0.12 * smoothstep(0.4, 1.2, u) * (1.0 - smoothstep(1.2, 2.5, u))
+				bout += ni * (lip - sag)
+			K_CRATER:
+				var u := r / r0
+				if u >= 1.6:
+					return bout
+				var bowl := 0.0
+				if u < 1.0:
+					var f := 1.0 - u * u
+					bowl = dep * f * f * (0.8 + 0.2 * nzv)
+					if (ents[i] as Ent).wound_kind == 2:
+						bowl = floorf(bowl / maxf(dep, 0.001) * 4.0) * dep * 0.25
+				var rim := dep * 0.42 * exp(-pow((u - 1.0) / 0.2, 2.0)) * (0.7 + 0.5 * maxf(nzv, 0.0))
+				var splash := dep * 0.15 * sin(atan2(ly, lx) * 7.0 + p3[i]) * exp(-pow((u - 1.15) / 0.3, 2.0))
+				bout -= ni * (bowl - rim - splash)
+			K_CLUSTER:
+				for s in (ents[i] as Ent).subs:
+					var ex := lx - s.x
+					var ey := ly - s.y
+					var pr := absf(s.z)
+					var u := sqrt(ex * ex + ey * ey) / (pr * 1.6)
+					if u >= 1.0:
+						continue
+					var f := 1.0 - u * u
+					var amp := dep * f * f * (pr / maxf(dep * 2.0, 1e-4))
+					if style[i] == S_ACID:
+						amp -= pr * 0.18 * (0.5 + 0.5 * nzv) * f
+					bout -= ni * amp
+		return bout
+
+	# Closest point to p on triangle abc (Ericson, Real-Time Collision Detection 5.1.5).
+	static func closest_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+		var ab := b - a
+		var ac := c - a
+		var ap := p - a
+		var d1 := ab.dot(ap)
+		var d2 := ac.dot(ap)
+		if d1 <= 0.0 and d2 <= 0.0:
+			return a
+		var bp := p - b
+		var d3 := ab.dot(bp)
+		var d4 := ac.dot(bp)
+		if d3 >= 0.0 and d4 <= d3:
+			return b
+		var vc := d1 * d4 - d3 * d2
+		if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+			return a + ab * (d1 / (d1 - d3))
+		var cp := p - c
+		var d5 := ab.dot(cp)
+		var d6 := ac.dot(cp)
+		if d6 >= 0.0 and d5 <= d6:
+			return c
+		var vb := d5 * d2 - d1 * d6
+		if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+			return a + ac * (d2 / (d2 - d6))
+		var va := d3 * d6 - d5 * d4
+		if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+			return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))
+		var den := 1.0 / maxf(va + vb + vc, 1e-30)
+		return a + ab * (vb * den) + ac * (vc * den)
+
+
+# The packed form of lists[li], made the first time a pass asks for it.
+static func _marks_of(packs: Array, lists: Array, li: int) -> Marks:
+	if packs[li] is Marks:
+		return packs[li] as Marks
+	var made := Marks.new(lists[li])
+	packs[li] = made
+	return made
+
+
+static func _packs_of(cx: Dictionary) -> Array:
+	if cx.has("packs"):
+		return cx["packs"]
+	var own: Array = []
+	own.resize((cx["lists"] as Array).size())
+	return own
+
+
+# Issue 4326: _otri's triangles, held by entry until the pass is over, so each costs one object look-up instead of nine.
+# Nothing else writes a part's overlay meanwhile, and each entry keeps its own order.
+class Overlays:
+	var who: Array = []
+	var pos: Array[PackedVector3Array] = []
+	var nrm: Array[PackedVector3Array] = []
+
+	func _init(count: int) -> void:
+		who.resize(count)
+		pos.resize(count)
+		nrm.resize(count)
+
+	func add(ei: int, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, want: Vector3, mark: Ent) -> void:
+		who[ei] = mark
+		var p := pos[ei]
+		var q := nrm[ei]
+		p.append(a)
+		q.append(na)
+		if (b - a).cross(c - a).dot(want) > 0.0:
+			p.append(c)
+			p.append(b)
+			q.append(nc)
+			q.append(nb)
+		else:
+			p.append(b)
+			p.append(c)
+			q.append(nb)
+			q.append(nc)
+
+	func add_all(ei: int, soup_pos: PackedVector3Array, soup_nrm: PackedVector3Array, mark: Ent) -> void:
+		who[ei] = mark
+		pos[ei].append_array(soup_pos)
+		nrm[ei].append_array(soup_nrm)
+
+
+static func _give_overlays(skins: Overlays, parts: Array) -> void:
+	for ei in skins.pos.size():
+		var pos := skins.pos[ei]
+		if pos.is_empty():
+			continue
+		var pt := _part_of(parts, ei)
+		var col := PackedColorArray()
+		col.resize(pos.size())
+		col.fill(Color(float((skins.who[ei] as Ent).style) / 32.0, 0, 0, 1))   # styles to 31 (the MARK shader reads the exact style from CUSTOM2.w)
+		pt.opos.append_array(pos)
+		pt.onrm.append_array(skins.nrm[ei])
+		pt.ocol.append_array(col)
+
+
 static func _phases(seed_v: float) -> PackedFloat32Array:
 	var r := RandomNumberGenerator.new()
 	r.seed = int(seed_v * 7919.0) + 17
@@ -1060,43 +1637,15 @@ static func _tri_in_overlay(a: Vector3, b: Vector3, c: Vector3, Q: Vector3, E: E
 		var ext := maxf((b - a).length(), maxf((c - b).length(), (a - c).length()))
 		if ext < reach * 2.0:
 			return false
-	if _in_overlay(_closest_on_tri(E.c, a, b, c), E):
+	if _in_overlay(Marks.closest_on_tri(E.c, a, b, c), E):
 		return true
 	if E.kind == K_SLOT:
-		return _in_overlay(_closest_on_tri(E.c + E.dir * E.hl, a, b, c), E) or _in_overlay(_closest_on_tri(E.c - E.dir * E.hl, a, b, c), E)
+		return _in_overlay(Marks.closest_on_tri(E.c + E.dir * E.hl, a, b, c), E) or _in_overlay(Marks.closest_on_tri(E.c - E.dir * E.hl, a, b, c), E)
 	return false
 
 
-# Closest point to p on triangle abc (Ericson, Real-Time Collision Detection 5.1.5).
-static func _closest_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
-	var ab := b - a
-	var ac := c - a
-	var ap := p - a
-	var d1 := ab.dot(ap)
-	var d2 := ac.dot(ap)
-	if d1 <= 0.0 and d2 <= 0.0:
-		return a
-	var bp := p - b
-	var d3 := ab.dot(bp)
-	var d4 := ac.dot(bp)
-	if d3 >= 0.0 and d4 <= d3:
-		return b
-	var vc := d1 * d4 - d3 * d2
-	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
-		return a + ab * (d1 / (d1 - d3))
-	var cp := p - c
-	var d5 := ab.dot(cp)
-	var d6 := ac.dot(cp)
-	if d6 >= 0.0 and d5 <= d6:
-		return c
-	var vb := d5 * d2 - d1 * d6
-	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
-		return a + ac * (d2 / (d2 - d6))
-	var va := d3 * d6 - d5 * d4
-	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
-		return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))
-	var den := 1.0 / maxf(va + vb + vc, 1e-30)
-	return a + ab * (vb * den) + ac * (vc * den)
+static func _closest_on_tri(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:   # for checks
+	return Marks.closest_on_tri(p, a, b, c)
 
 
 static func _seg_pt_d2(p: Vector3, a: Vector3, b: Vector3) -> float:
@@ -1200,6 +1749,9 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 	for t: int in cand:
 		queue.append(t)
 	var added := 0
+	var packed := perf6
+	var marks := Marks.new(ents if packed else [])
+	marks.ready_to_split(tess_min)
 	for pass_i in REFINE_PASSES:
 		if _cancelled(cancel):
 			return {}
@@ -1214,9 +1766,20 @@ static func _refine(arr: Array, P: PackedVector3Array, idx: PackedInt32Array, ca
 			var i2 := I2[t * 3 + 2]
 			if i0 == i1 or i1 == i2 or i0 == i2:
 				continue
-			var s01 := _want_split(P2[i0], P2[i1], ents, tess_min, lmin2)
-			var s12 := _want_split(P2[i1], P2[i2], ents, tess_min, lmin2)
-			var s20 := _want_split(P2[i2], P2[i0], ents, tess_min, lmin2)
+			var s01: bool
+			var s12: bool
+			var s20: bool
+			if packed:
+				var mask := marks.split_mask(P2[i0], P2[i1], P2[i2], lmin2)
+				if mask == 0:
+					continue
+				s01 = (mask & 1) != 0
+				s12 = (mask & 2) != 0
+				s20 = (mask & 4) != 0
+			else:
+				s01 = _want_split(P2[i0], P2[i1], ents, tess_min, lmin2)
+				s12 = _want_split(P2[i1], P2[i2], ents, tess_min, lmin2)
+				s20 = _want_split(P2[i2], P2[i0], ents, tess_min, lmin2)
 			var ns := int(s01) + int(s12) + int(s20)
 			if ns == 0:
 				continue
@@ -2715,6 +3278,10 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		"lists": lists, "maps": maps, "lin": lin, "ents": ents, "q": q, "ovl": ovl, "cancel": cancel,
 		"authored": bool(sd.get("authored", false)), "tbase": tbase}
 	var nch := PROXY.chunks(cand.size()) if PROXY.lanes_on() and not PROXY.serial else 1
+	var packs: Array = []   # each mark list's Marks; slices that run side by side make their own
+	packs.resize(lists.size())
+	if nch == 1:
+		cx["packs"] = packs
 	var outs: Array = []
 	for k in nch:
 		outs.append({})
@@ -2755,7 +3322,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		var i2: int = idx[t * 3 + 2]
 		if near[i0] == 2 or near[i1] == 2 or near[i2] == 2:
 			var lents: Array = lists[tl[t]]
-			var ri: int = removed_by((P[i0] + P[i1] + P[i2]) / 3.0, lents)
+			var mid := (P[i0] + P[i1] + P[i2]) / 3.0
+			var ri: int = _marks_of(packs, lists, tl[t]).removed_by(mid) if perf6 else removed_by(mid, lents)
 			var lmap_t: PackedInt32Array = maps[tl[t]]
 			tri_ri[ci] = lmap_t[ri] if ri >= 0 else -1
 		else:
@@ -2946,6 +3514,8 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 		elif pv.z > chz: code |= 32
 		vmask[vi] = code
 	var n_cuts := cut_ents.size()
+	var packed := perf6
+	var marks := Marks.new(cut_ents if packed else [])
 	var clip_a: Array[float] = []
 	var clip_b: Array[float] = []
 	var clip_c: Array[float] = []
@@ -2978,7 +3548,7 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			var b := P[i1]
 			var c := P[i2]
 			var Q := (a + b + c) * (1.0 / 3.0)
-			if removed_by(Q, cut_ents) >= 0:
+			if (marks.removed_by(Q) if packed else removed_by(Q, cut_ents)) >= 0:
 				continue
 			var tmin := a.min(b).min(c)
 			var tmax := a.max(b).max(c)
@@ -3468,12 +4038,36 @@ static func _verts_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 	var way_cache := PackedVector3Array()
 	var disp_out := [Vector3.ZERO, Vector3.ZERO, false]
 	var tap_out := [Vector3.ZERO, Vector3.ZERO, false]
+	var packed := perf6
+	var packs := _packs_of(cx)
+	var moved := PackedVector3Array()
+	moved.resize(3)
 	for ci in range(sl.x, sl.y):
 		if (ci & 1023) == 0 and _cancelled(cancel):
 			break
 		var t := cand[ci]
 		# issue 3080: no mark's influence reaches this triangle's patch, so its vertices keep their own normals
 		if not tf.is_empty() and (tf[t] & PROXY.F_NEAR) == 0:
+			continue
+		if packed:
+			var marks := _marks_of(packs, lists, tl[t])
+			for j in 3:
+				var i := idx[t * 3 + j]
+				if seen[i] == 1:
+					continue
+				seen[i] = 1
+				var own := N[i] if has_n else Vector3.ZERO
+				var got := marks.move(P[i], own, has_n, nb, moved)
+				if got == 0:
+					continue
+				changed = changed or (got & 4) != 0
+				vid.append(i)
+				lv.append(got & 3)
+				pmv.append(moved[0].length())
+				dpv.append(moved[1])
+				nrv.append(moved[2])
+				if has_n:
+					n2v.append((back * moved[2]).normalized() if (got & 8) != 0 else own)
 			continue
 		var lents: Array = lists[tl[t]]
 		if lents.size() > way_cache.size():
@@ -3582,6 +4176,10 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 	var tri_i := PackedInt32Array([0, 0, 0])
 	var has_n := not N.is_empty()
 	var qk := {}   # per-slice vertex quantized key cache (only cut-zone vertices)
+	var packed := perf6
+	var packs := _packs_of(cx)
+	var hits := PackedInt32Array()
+	var skins := Overlays.new(ents.size() if packed else 0)
 	for ci in range(sl.x, sl.y):
 		if (ci & 1023) == 0 and _cancelled(cancel):
 			break
@@ -3635,7 +4233,13 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 		var trr := sqrt(tr2)
 		# issue 3080: the stand-in already knows which overlays miss this patch and which cover it whole
 		var rel: PackedByteArray = lin[tl[t]] if not lin.is_empty() else PackedByteArray()
-		for lj in lents.size():
+		var marks: Marks = _marks_of(packs, lists, tl[t]) if packed else null
+		if packed:
+			var nsum3 := n0 + n1 + n2
+			marks.overlays(a, b, c, Q, trr, nsum3, rel, hits)
+			for lj in hits:
+				skins.add(lmap[lj], Dp[i0] + n0 * ovl, Dp[i1] + n1 * ovl, Dp[i2] + n2 * ovl, n0, n1, n2, nsum3, lents[lj])
+		for lj in 0 if packed else lents.size():
 			var Em: Ent = lents[lj]
 			if Em.ov <= 0.0:
 				continue
@@ -3676,13 +4280,13 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 					ed["kc"] = DQ
 			else:
 				edges[key] = {"k": 1, "kt": tbase + t, "a": Dp[ia], "b": Dp[ib], "na": na_e, "nb": nb_e, "kc": DQ}
-		var ow := owner_of(Q, lents)
+		var ow := marks.owner_of(Q) if packed else owner_of(Q, lents)
 		if ow < 0:
 			# A boundary kept triangle with a vertex inside cutr2 can have centroid Q just outside cutr2;
 			# for Sunward (v2 == 0), still emit its PART_SKIN backing so every inner bevel join meets skin.
 			for vi_ow: int in tri_i:
 				if near[vi_ow] == 2:
-					var ow_v: int = owner_of(P[vi_ow], lents)
+					var ow_v: int = marks.owner_of(P[vi_ow]) if packed else owner_of(P[vi_ow], lents)
 					if ow_v >= 0 and (ents[lmap[ow_v]] as Ent).v2 == 0:
 						ow = ow_v
 						break
@@ -3713,6 +4317,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not authored:
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
+	_give_overlays(skins, parts)
 	out["parts"] = parts
 	out["edges"] = edges
 	out["rem"] = rem
@@ -3723,6 +4328,10 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 static func _still_overlays(stand: PROXY.Stand, still: PackedInt32Array, lists: Array, maps: Array, lin: Array, parts: Array,
 		P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, ovl: float, pose := Transform3D()) -> void:
 	var has_n := N.size() == P.size()
+	var packed := perf6
+	var ones := {}   # entry index -> its Marks
+	var hits := PackedInt32Array()
+	var skins := Overlays.new(parts.size() if packed else 0)
 	for k in range(0, still.size(), 2):
 		var l := still[k]
 		var li := still[k + 1]
@@ -3739,6 +4348,9 @@ static func _still_overlays(stand: PROXY.Stand, still: PackedInt32Array, lists: 
 				var soup: Array = PROXY.lifted(stand, l, P, idx, N, nb, ovl, pose)
 				var spos: PackedVector3Array = soup[0]
 				var snrm: PackedVector3Array = soup[1]
+				if packed:
+					skins.add_all(lmap[lj], spos, snrm, Em)
+					continue
 				var cnt := spos.size()
 				pt.opos.append_array(spos)
 				pt.onrm.append_array(snrm)
@@ -3748,6 +4360,35 @@ static func _still_overlays(stand: PROXY.Stand, still: PackedInt32Array, lists: 
 				pt.ocol.append_array(cc)
 				continue
 			var s0 := l * PROXY.LEAF
+			if packed:
+				var ei := lmap[lj]
+				if not ones.has(ei):
+					ones[ei] = Marks.new([Em])
+				var one: Marks = ones[ei]
+				var order := stand.order
+				var far := Em.ov + Em.hl
+				var at := Em.c
+				for kk in range(s0, mini(s0 + PROXY.LEAF, stand.tris)):
+					var t: int = order[kk]
+					var i0 := idx[t * 3]
+					var i1 := idx[t * 3 + 1]
+					var i2 := idx[t * 3 + 2]
+					var a := P[i0]
+					var b := P[i1]
+					var c := P[i2]
+					var Q := (a + b + c) / 3.0
+					var trr := sqrt(maxf(Q.distance_squared_to(a), maxf(Q.distance_squared_to(b), Q.distance_squared_to(c))))
+					var reach := far + trr
+					if Q.distance_squared_to(at) > reach * reach:
+						continue
+					var n0 := (nb * N[i0]).normalized() if has_n else Vector3.UP
+					var n1 := (nb * N[i1]).normalized() if has_n else Vector3.UP
+					var n2 := (nb * N[i2]).normalized() if has_n else Vector3.UP
+					var nsum := n0 + n1 + n2
+					one.overlays(a, b, c, Q, trr, nsum, PackedByteArray(), hits)
+					if not hits.is_empty():
+						skins.add(ei, a + n0 * ovl, b + n1 * ovl, c + n2 * ovl, n0, n1, n2, nsum, Em)
+				continue
 			for kk in range(s0, mini(s0 + PROXY.LEAF, stand.tris)):
 				var t: int = stand.order[kk]
 				var i0 := idx[t * 3]
@@ -3766,6 +4407,7 @@ static func _still_overlays(stand: PROXY.Stand, still: PackedInt32Array, lists: 
 				var n2 := (nb * N[i2]).normalized() if has_n else Vector3.UP
 				if _tri_in_overlay(a, b, c, Q, Em, n0 + n1 + n2):
 					_otri(pt, a + n0 * ovl, b + n1 * ovl, c + n2 * ovl, n0, n1, n2, n0 + n1 + n2, col)
+	_give_overlays(skins, parts)
 
 
 static func _cup_tri(pt: Part, E: Ent, ents: Array, a: Vector3, b: Vector3, c: Vector3, nsum: Vector3) -> void:

@@ -191,6 +191,11 @@ static func lossless_perf5() -> bool:
 	return OS.get_environment("VS_LOSSLESS_PERF5") != "0"
 
 
+# Issue 4326: as above, into fx.perf6. The workers' share of it is fx_breach.gd and fx_death_plan_math.gd `perf6`.
+static func lossless_perf6() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF6") != "0"
+
+
 # Closest facing plate under a scatter or crawl hint. No random draws, so a
 # heavy beam cannot move the next contact.
 static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := Vector3.INF) -> Dictionary:
@@ -1609,14 +1614,51 @@ static func _track_part(track: Dictionary, part: Dictionary, from: Vector3, end:
 	track["parts"].append(part)
 
 
+# Issue 4326: one row a ship for the pass that asks: [the ship or null, its contact frame, that frame's normals]. No hull moves
+# while it lasts, so each ship is asked once and not once for every round, beam and light on it: each question to
+# another object takes a lock that the worker threads hold most of the time in a busy fight. A row without a frame (a hull
+# off the board, a pose that cannot be used) sends its contacts the long way.
+static func _held_row(held: Dictionary, ship) -> Array:
+	var row := [ship]
+	if _surface_hull_present(ship):
+		var pose := _contact_frame(ship)
+		row = [ship, pose, pose.basis.inverse().transposed(), pose.is_finite() and not is_zero_approx(pose.basis.determinant())]
+	if ship != null:
+		held[ship.get_instance_id()] = row
+	return row
+
+
+static func _refresh_held_contact(row: Array, tg: Dictionary) -> void:
+	if row.size() < 4 or not row[3] or not tg.has("surface_frame") or tg.has("sac"):
+		_refresh_surface_contact(row[0], tg)
+		return
+	var pose: Transform3D = row[1]
+	var normals: Basis = row[2]
+	var lp: Vector3 = tg["lp"]
+	var ln: Vector3 = tg["ln"]
+	tg["surface_frame"] = pose
+	tg["p"] = pose * lp
+	tg["n"] = (normals * ln).normalized()
+
+
 static func _update_round_tracks(fx) -> void:
 	var tracks: Array = fx.dstate.get("round_tracks", [])
+	var fast: bool = fx.perf6
+	var held := {}
 	for i in range(tracks.size() - 1, -1, -1):
 		var track: Dictionary = tracks[i]
 		if fx.now >= float(track["until"]):
 			tracks.remove_at(i)
 			continue
-		_refresh_surface_contact(track["ship"], track["aim"])
+		if fast:
+			var ship = track["ship"]
+			var id: int = track.get("ship_id", 0)
+			if id == 0 and ship != null:
+				id = ship.get_instance_id()
+				track["ship_id"] = id
+			_refresh_held_contact(held[id] if held.has(id) else _held_row(held, ship), track["aim"])
+		else:
+			_refresh_surface_contact(track["ship"], track["aim"])
 		var live: Vector3 = track["aim"]["p"]
 		if not live.is_finite():
 			continue
@@ -1799,7 +1841,79 @@ static func _refresh_beam(beam: Dictionary) -> void:
 		beam["dir"] = path.normalized()
 
 
+# _refresh_beam with each ship asked once a pass (_held_row).
+static func _beam_row(held: Dictionary, beam: Dictionary, end: String, key: String) -> Array:
+	var id: int = beam.get(key, 0)
+	if held.has(id):
+		return held[id]
+	var ref: WeakRef = beam[end]
+	var ship = ref.get_ref() if ref != null else null
+	if ship != null and id == 0:
+		beam[key] = ship.get_instance_id()
+	return held[beam[key]] if ship != null and held.has(beam[key]) else _held_row(held, ship)
+
+
+static func _update_held_beams(fx) -> void:
+	if not fx.dstate.has("beam_poses"):
+		return
+	var poses: Array = fx.dstate["beam_poses"]
+	var now: float = fx.now
+	var only_seen: bool = fx.perf5
+	var held := {}
+	for i in range(poses.size() - 1, -1, -1):
+		var beam: Dictionary = poses[i]
+		if now >= beam["end"]:
+			poses.remove_at(i)
+			continue
+		var from_row := _beam_row(held, beam, "shooter", "shooter_id")
+		if from_row.size() > 1:
+			var frame: Transform3D = from_row[1]
+			beam["from"] = frame * Vector3(beam["local_from"])
+			beam["normal"] = frame.basis * Vector3(beam["local_normal"])
+			beam["dir"] = (frame.basis * Vector3(beam["local_dir"])).normalized()
+		var to_row := _beam_row(held, beam, "target", "target_id")
+		var contact: Dictionary = beam["contact"]
+		_refresh_held_contact(to_row, contact)
+		var origin: Vector3 = beam["from"]
+		var path: Vector3 = contact["p"] - origin
+		var length := path.length()
+		beam["length"] = length
+		if not path.is_zero_approx():
+			beam["dir"] = path.normalized()
+		var axis: Vector3 = beam["dir"]
+		for light: Dictionary in beam["lights"]:
+			if light.has("site"):
+				# Shield entry can be distinct from the final hull contact.
+				var site: Dictionary = light["site"]
+				_refresh_held_contact(to_row, site)
+				light["event"][0] = site["p"] + site["n"] * light["lift"]
+			else:
+				light["event"][0] = origin + _light_offset(axis, beam["normal"], light["distance"], light["charge"])
+		var tip_at: Vector3 = contact["p"]
+		for part: Dictionary in beam["particles"]:
+			if only_seen and (now < part["seen_from"] or now > part["seen_to"]):
+				part["pool"].hold_beam(part)
+				continue
+			var role: String = part["role"]
+			var p := tip_at if role == "tip" else origin + axis * float(part["offset"])
+			if role == "lens" and part["fraction"] >= 0.0:
+				p = origin.lerp(tip_at, part["fraction"])
+			part["pool"].move_beam(part, p, axis, length)
+		for pic: Dictionary in beam["pictures"]:
+			if now >= pic["end"]:
+				continue
+			var mi := pic["mi"] as MeshInstance3D
+			if is_instance_valid(mi) and mi.get_meta("pic_gen", -1) == pic["gen"]:
+				var tip: bool = pic["tip_lift"] >= 0.0
+				var normal: Vector3 = contact["n"] if tip else axis
+				mi.global_position = tip_at + normal * pic["tip_lift"] if tip else origin + axis * float(pic["offset"])
+				(mi.material_override as ShaderMaterial).set_shader_parameter("tear_normal", normal)
+
+
 static func _update_beam_poses(fx) -> void:
+	if fx.perf6:
+		_update_held_beams(fx)
+		return
 	var poses: Array = fx.dstate.get("beam_poses", [])
 	var only_seen: bool = fx.perf5
 	for i in range(poses.size() - 1, -1, -1):

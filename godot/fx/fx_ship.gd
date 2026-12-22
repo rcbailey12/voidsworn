@@ -2418,15 +2418,26 @@ func _rcs(fx) -> void:
 	var W: float = hull.W
 	var H: float = hull.H
 	var best: Array = []
-	for sx in [-0.32, 0.32]:
-		for sy in [-0.45, 0.45]:
-			for sz in [-0.5, 0.5]:
-				var rp: Vector3 = hull.c + Vector3(sx * L, sy * H, sz * W)
-				for t in [Vector3(0, -signf(sy), 0), Vector3(0, 0, -signf(sz))]:
+	var quick: bool = fx.get("perf6") != false
+	var mid: Vector3 = hull.c
+	for sx: float in [-0.32, 0.32]:
+		for sy: float in [-0.45, 0.45]:
+			for sz: float in [-0.5, 0.5]:
+				var rp := mid + Vector3(sx * L, sy * H, sz * W)
+				for t: Vector3 in [Vector3(0, -signf(sy), 0), Vector3(0, 0, -signf(sz))]:
 					# thrust t at rp: torque (rp - c) x t must oppose the spin; force t must oppose the drift
-					var score: float = ((rp - hull.c) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0
-					best.append([score, rp, t])
-	best.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+					var score: float = ((rp - mid) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0
+					if not quick or best.size() < 2:
+						best.append([score, rp, t])
+						if quick and best.size() == 2 and score < float(best[0][0]):
+							best.reverse()
+					elif score < float(best[1][0]):
+						# Issue 4326: only the two lowest fire, so only they are kept; of equals the first stays first
+						best[1] = [score, rp, t]
+						if score < float(best[0][0]):
+							best.reverse()
+	if not quick:
+		best.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 	for j in 2:
 		if float(best[j][0]) >= 0.0:
 			break

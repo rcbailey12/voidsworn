@@ -881,8 +881,10 @@ static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> S
 
 # Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:
 # those triangles still ask piece_at themselves. piece_at is fx_death._piece_at. Optional margin inflates leaf radii
-# when a caller welds vertices before testing (fx_death._whole_quads).
-static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable, margin: float = 0.0) -> PackedInt32Array:
+# when a caller welds vertices before testing (fx_death._whole_quads). pts: the plan laid out flat (issue 4326, the plan
+# math's Points; not named as a type, so this script needs no link to that leaf), or null.
+static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable, margin: float = 0.0,
+		pts: RefCounted = null) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if plan.is_empty() or not wants(idx.size() / 3):
 		return out
@@ -892,12 +894,13 @@ static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dic
 	out.resize(st.tris)
 	out.fill(-1)
 	var pad := maxf(margin, 0.0)
+	var fast := not is_same(pts, null)
 	for l in st.nleaf:
 		var c := st.leaf_cen[l]
 		var r := st.leaf_rad[l] + pad
 		if not plan_decided(plan, c, r):
 			continue
-		var p: int = int(piece_at.call(plan, c))
+		var p := int(pts.piece_at(c) if fast else piece_at.call(plan, c))
 		for k in range(l * LEAF, mini((l + 1) * LEAF, st.tris)):
 			out[st.order[k]] = p
 	return out

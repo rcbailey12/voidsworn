@@ -468,6 +468,33 @@ func is_key(p: Vector3) -> bool:
 	return false
 
 
+# Issue 4326: is_key for the first `n` points in one call: 1 for a key point, 0 for the rest.
+func keys_of(points: PackedVector3Array, n: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(n)
+	if idle():
+		out.fill(1)
+		return out
+	if _stale and _fx_ref != null and _fx_ref.get_ref() != null:
+		_rebuild(_fx_ref.get_ref())
+	for s: Array in _spheres:
+		var c: Vector3 = s[0]
+		var r2 := float(s[1]) * float(s[1])
+		for i in n:
+			if points[i].distance_squared_to(c) <= r2:
+				out[i] = 1
+	var m := LINE_MARGIN * _unit
+	var m2 := m * m
+	for l: Array in _lines:
+		var a: Vector3 = l[0]
+		var e: Vector3 = (l[1] as Vector3) - a
+		var len2 := maxf(e.length_squared(), 1e-6)
+		for i in n:
+			if out[i] == 0 and points[i].distance_squared_to(a + e * clampf((points[i] - a).dot(e) / len2, 0.0, 1.0)) <= m2:
+				out[i] = 1
+	return out
+
+
 # How thinned the background is at p, 0 (all of it) to 1 (FLOOR of it). Always 0 on the key shot.
 func thin_at(p: Vector3) -> float:
 	if strain <= 0.0 or is_key(p):

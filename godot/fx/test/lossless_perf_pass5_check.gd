@@ -8,7 +8,8 @@ extends "res://fx/test/lossless_perf_pass4_check.gd"
 # under way and an opening cut, each held at a full gate while its ship is hit, killed, cancelled or given up; two capitals
 # killed at once on a live clock, with every worker lane and with one; and a first battle's load cover, which must never
 # close it. A pool of 2 to 4 threads (the hosted runners) has one low-priority lane, so a second cut there is not at the
-# gate but queued behind the first. Every wait here ends by the clock, and one that ran out is a failure.
+# gate but queued behind the first. Since issue 4326 a dying hull's cut takes a helper lane then, if the pool has one: 4
+# threads do, 2 do not. Every wait here ends by the clock, and one that ran out is a failure.
 
 const GATE := preload("res://fx/fx_upload_gate.gd")
 const PACE := preload("res://fx/fx_warm_pace.gd")
@@ -675,8 +676,10 @@ func _check_live_deaths() -> void:
 			"two capitals killed at once queue for their uploads, and no limit forces one through (%s)" % name)
 		_check(new["broke"].size() == 2 and [new["broke"], new["pieces"], new["route"], new["late"]] == [old["broke"], old["pieces"], old["route"], []],
 			"and still break up on the older path's step into the same pieces, with no late shader (%s)" % name)
-	# The battle left, or the game quit, while a live wound and both wrecks wait there, or as many of them as have a lane.
-	var cuts := mini(_cut_workers(), 2)
+	# The battle left, or the game quit, while a live wound and both wrecks wait there, or as many of them as have a lane. A cut
+	# that moved to a helper lane (issue 4326) leaves an empty turn in the queue, one more task to let go. The older paths
+	# (VS_LOSSLESS_PERF6=0) move none.
+	var cuts := mini(_cut_workers() + (DEATH._cut_lane_budget() if WEAP.lossless_perf6() else 0), 2)
 	for how: String in ["parked", "released"]:
 		var side := _hulls("", 17, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"], ["hit", "meridian", "Cruiser"]])
 		var fx = side.fx
@@ -688,6 +691,7 @@ func _check_live_deaths() -> void:
 			fx.death(id, "blast")
 		var held := _until_counts(1 + cuts, cuts)
 		var tasks: Array = fx._death_cut_tasks.keys() + [fx.ship("hit")._dmg_task]
+		var moved: int = fx.rushed_cuts
 		var from := Time.get_ticks_msec()
 		if how == "parked":
 			fx.park_encounter()
@@ -696,7 +700,7 @@ func _check_live_deaths() -> void:
 		var left := Time.get_ticks_msec() - from
 		var done := _asleep_until("every worker of a battle %s let go" % how, func() -> bool:
 			return GATE.take_counts()["waiting"] == 0 and _retired_done())
-		_check(held and done and tasks.size() == 3 and not DEATH.live_fight == not GATE.live(),
+		_check(held and done and tasks.size() == 3 + moved and moved >= cuts - _cut_workers() and not DEATH.live_fight == not GATE.live(),
 			"a battle %s with %d uploads waiting lets every worker go, the queued cut's too (%d ms on the main thread)" % [how, 1 + cuts, left])
 		_free_gate()
 		await _end_hulls(side)

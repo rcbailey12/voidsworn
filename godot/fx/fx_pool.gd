@@ -434,6 +434,9 @@ class Pictures:
 	var made := 0           # pictures built (new nodes and materials)
 	var reused := 0         # pictures taken back out of the pool
 	var live := 0
+	# Issue 4326: a returned picture's own name instead of the shared one. A name that is taken makes Godot count up through
+	# its siblings for a free one: 20 us a picture beside 300 others.
+	var own_names := false
 
 	func _init() -> void:
 		quad = QuadMesh.new()
@@ -488,7 +491,7 @@ class Pictures:
 		while free.size() < target:
 			made += 1
 			var mi := MeshInstance3D.new()
-			mi.name = NAME
+			mi.name = _free_name(mi)
 			mi.mesh = quad
 			mi.visible = false
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -572,7 +575,7 @@ class Pictures:
 					cur_parent.remove_child(mi)
 				home_parent.add_child(mi)
 		mi.visible = false
-		mi.name = NAME
+		mi.name = _free_name(mi)
 		if mi.mesh != quad:
 			mi.mesh = quad
 		for m in mi.get_meta_list():
@@ -588,6 +591,9 @@ class Pictures:
 		free.append(mi)
 		if not free_by_key.has(key):
 			free_by_key[key] = free
+
+	func _free_name(mi: MeshInstance3D) -> String:
+		return NAME + "_%d" % mi.get_instance_id() if own_names else NAME
 
 	func _names(sh: Shader) -> PackedStringArray:
 		if not uniforms.has(sh):

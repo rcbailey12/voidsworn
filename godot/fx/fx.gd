@@ -294,6 +294,7 @@ var pools = {}
 # Issue 4308: false under VS_LOSSLESS_PERF4=0, which runs the older, slower paths that draw the same battle (setup reads it).
 var perf4 := true
 var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
+var perf6 := true   # issue 4326: VS_LOSSLESS_PERF6=0 likewise
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
 var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
 var _pose_windows := 0
@@ -500,6 +501,7 @@ func release(wait := true) -> void:
 		if not join_death_cut(tid, deadline):
 			tids.append(tid)
 	_death_cut_tasks.clear()
+	_cut_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -571,6 +573,7 @@ func release(wait := true) -> void:
 	_end_transit()
 	_clear_smoke()
 	_shaders.clear()
+	_mat_given.clear()
 	_reclaim_attached_pics()
 	WEAP.release_projectiles(self)
 	dstate.clear()
@@ -709,6 +712,7 @@ func reset_encounter() -> void:
 	_end_arrivals()
 	_cover_dropped = false
 	_set_warm_phase("cover")   # issue 4174: until the next battle's warm-up or cover drop, loads are hidden ones
+	_row_step = -2
 	for l in _lpool:
 		if is_instance_valid(l):
 			l.light_energy = 0.0
@@ -948,6 +952,7 @@ func _drop_encounter(deadline: int) -> void:
 		if not join_death_cut(tid, deadline):
 			tids.append(tid)
 	_death_cut_tasks.clear()
+	_cut_turns.clear()
 	for job in _shield_jobs.values():
 		if worker_ready_before(job["task"], deadline):
 			WorkerThreadPool.wait_for_task_completion(job["task"])
@@ -1212,6 +1217,7 @@ func setup(opts := {}) -> void:
 	register_globals()
 	perf4 = WEAP.lossless_perf4()
 	perf5 = WEAP.lossless_perf5()
+	perf6 = WEAP.lossless_perf6()
 	rng.seed = int(opts.get("seed", 20261026))
 	quality = String(opts.get("quality", "max"))
 	# safe mode (G2's play_godot_safe.bat, the Compatibility renderer): no Decals, volumes, distortion or depth-reading
@@ -1342,49 +1348,64 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 	var m = ShaderMaterial.new()
 	m.shader = s
 	m.render_priority = prio
+	var given: Array = _mat_given[key] if perf6 and _mat_given.has(key) else _mat_uniforms(code, defines)
+	if perf6:
+		_mat_given[key] = given
+	for row: Array in given:
+		m.set_shader_parameter(row[0], row[1])
+	return m
+
+
+# Issue 4326: what every material of one shader starts with, by the shader's key: [uniform, value] rows. Finding them reads the
+# whole source 16 times (0.8 ms for a weapon card), and a busy fight makes a material most frames.
+var _mat_given := {}
+
+
+func _mat_uniforms(code: String, defines: String) -> Array:
+	var out := []
 	var eclipse_uniforms := not code.contains("#ifdef NULL_LANCE") or defines.contains("NULL_LANCE")
 	if eclipse_uniforms and code.contains("uniform vec3 eclipse_sheath"):
 		var shade: Color = faction_info("eclipse")["weapon_sheath"]
-		m.set_shader_parameter("eclipse_sheath", Vector3(shade.r, shade.g, shade.b))
+		out.append(["eclipse_sheath", Vector3(shade.r, shade.g, shade.b)])
 	if eclipse_uniforms and code.contains("uniform vec3 eclipse_core"):
 		var core: Color = faction_info("eclipse")["weapon_core"]
-		m.set_shader_parameter("eclipse_core", Vector3(core.r, core.g, core.b))
+		out.append(["eclipse_core", Vector3(core.r, core.g, core.b)])
 	# Shared materials reuse the same imported masks, including attached
 	# engine batches. No textures are created per shot.
 	if code.contains("uniform sampler2D kit_flow"):
-		m.set_shader_parameter("kit_flow", load("res://fx/textures/beam_flow.png"))
+		out.append(["kit_flow", load("res://fx/textures/beam_flow.png")])
 	if code.contains("uniform sampler2D kit_tail"):
-		m.set_shader_parameter("kit_tail", load("res://fx/textures/hot_tail.png"))
+		out.append(["kit_tail", load("res://fx/textures/hot_tail.png")])
 	if code.contains("uniform sampler2D kit_flake"):
-		m.set_shader_parameter("kit_flake", load("res://fx/textures/lit_flake.png"))
+		out.append(["kit_flake", load("res://fx/textures/lit_flake.png")])
 	# Issue 3130: authored pure-CPU Blender 4-channel weapon flow texture (braided cores, sheaths, wakes, shimmer)
 	if code.contains("uniform sampler2D w2_flow"):
-		m.set_shader_parameter("w2_flow", load("res://fx/textures/w2_weapon_flow.png"))
+		out.append(["w2_flow", load("res://fx/textures/w2_weapon_flow.png")])
 	# Issue 3140 (RULEBOOK 6.9a): authored RTX 5080 Cycles/Mantaflow atlases for Sunward furnace throat & cruise plume.
 	if code.contains("uniform sampler2D throat_atlas"):
-		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+		out.append(["throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png")])
 	if code.contains("uniform sampler2D throat_thick"):
-		m.set_shader_parameter("throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png"))
+		out.append(["throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png")])
 	# Issue 3904: the main drive burns one authored, seamlessly looping Cycles volume plume (all six factions); the
 	# one-shot torpedo puff it used to loop (lw_trail_exhaust_torp) stays on torpedo trails only.
 	if code.contains("uniform sampler2D plume_fields"):
-		m.set_shader_parameter("plume_fields", load(DRIVE_PLUME_FIELDS))
+		out.append(["plume_fields", load(DRIVE_PLUME_FIELDS)])
 	# Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for faction running lights (SH.IDLE_MOTION).
 	if code.contains("uniform sampler2D lamp_atlas"):
-		m.set_shader_parameter("lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"))
+		out.append(["lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png")])
 	if code.contains("uniform sampler2D lamp_thick"):
-		m.set_shader_parameter("lamp_thick", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png"))
+		out.append(["lamp_thick", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_thickness.png")])
 	if code.contains("uniform sampler2D heat_atlas"):
-		m.set_shader_parameter("heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
+		out.append(["heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png")])
 	if code.contains("uniform sampler2D ring_atlas"):
-		m.set_shader_parameter("ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"))
+		out.append(["ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png")])
 	# Issue 3887 (RULEBOOK 6.9a): the death tear line, the Sunward cut tell's seam ribbon and the strain hairlines are
 	# authored painted masks (assets/fx, SVG masters beside them), not code-drawn lines.
 	if code.contains("uniform sampler2D seam_art"):
-		m.set_shader_parameter("seam_art", load(SEAM_ART))
+		out.append(["seam_art", load(SEAM_ART)])
 	if code.contains("uniform sampler2D hair_art"):
-		m.set_shader_parameter("hair_art", load(HAIR_ART))
-	return m
+		out.append(["hair_art", load(HAIR_ART)])
+	return out
 
 
 func mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial:
@@ -1679,6 +1700,19 @@ func _queue_later(entry: Array) -> void:
 	_later_serial += 1
 	var i := _later.size()
 	_later.append(entry)
+	if perf6:
+		# Issue 4326: _later_before written out, here and in _pop_later. A new entry's serial is the highest, so of equal
+		# times the one already waiting goes first.
+		var t: float = entry[0]
+		while i > 0:
+			var up := (i - 1) >> 1
+			var above: Array = _later[up]
+			if t > above[0] or (t == above[0] and entry[2] >= above[2]):
+				break
+			_later[i] = above
+			i = up
+		_later[i] = entry
+		return
 	while i > 0:
 		var parent := (i - 1) >> 1
 		if not _later_before(entry, _later[parent]):
@@ -1700,6 +1734,26 @@ func _pop_later() -> Array:
 		return first
 	var i := 0
 	var child := 1
+	if perf6:
+		var t: float = last[0]
+		var serial: int = last[2]
+		while child < size:
+			var next: Array = _later[child]
+			var at: float = next[0]
+			if child + 1 < size:
+				var other: Array = _later[child + 1]
+				var other_at: float = other[0]
+				if other_at < at or (other_at == at and other[2] < next[2]):
+					child += 1
+					next = other
+					at = other_at
+			if at > t or (at == t and next[2] >= serial):
+				break
+			_later[i] = next
+			i = child
+			child = 2 * i + 1
+		_later[i] = last
+		return first
 	while child < size:
 		if child + 1 < size and _later_before(_later[child + 1], _later[child]):
 			child += 1
@@ -1727,7 +1781,10 @@ func picture(key: String, make: Callable, node_name: String) -> MeshInstance3D:
 
 
 func pictures() -> POOLS.Pictures:
-	if not dstate.has("pics"): dstate["pics"] = POOLS.Pictures.new()
+	if not dstate.has("pics"):
+		var pics := POOLS.Pictures.new()
+		pics.own_names = perf6
+		dstate["pics"] = pics
 	return dstate["pics"]
 
 
@@ -2605,6 +2662,21 @@ var _scan_id: Array = []             # and its id
 var _gone: Array = []                # hulls a beam no longer passes
 var _ev_cmp := Callable()
 var _want_cmp := Callable()
+# Issue 4326: what each event light and then each transit light was last given, so an update compares and _ensure_lit reads
+# here and never asks the 88 light nodes, each question a trip through a lock the workers share. The rows hold only for the
+# step that wrote them and the next one: after anything else the nodes themselves are read again.
+var _row_step := -2
+var _row_pos := PackedVector3Array()
+var _row_col := PackedColorArray()
+var _row_energy := PackedFloat32Array()   # 32 bits, as the node keeps them
+var _row_range := PackedFloat32Array()
+var _row_atten := PackedFloat32Array()
+var _row_fog := PackedFloat32Array()
+var _row_on := PackedByteArray()          # 1: visible, 2: casts a shadow
+var _row_new := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])   # this light's new energy, range, falloff and fog, at 32 bits
+var _rank := PackedFloat64Array()
+var _rank_at := PackedVector3Array()
+var _pass_rows := {}                      # ship id -> its keel for this update's beams (_pass_row)
 var _lights_dark := false            # every pool and transit light was off after the last full update
 var idle_light_steps := 0            # checks: steps the update returned at once
 
@@ -2725,6 +2797,9 @@ func _update_lights() -> void:
 		row[5] = false
 		n += 1
 	_lsrc.resize(w)
+	if perf6:
+		_show_lights(n, cp)
+		return
 	# brightest first, nearer lights count more when the pool is short
 	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
 	_ev.resize(n)
@@ -2784,6 +2859,134 @@ func _update_lights() -> void:
 	var transit_on := _update_transit(cp)
 	_lights_dark = not any_on and not transit_on
 	_lit_step = -1   # a top_combat_lights call from before this update must not answer for after it
+
+
+# The rest of _update_lights under perf6: the same ranks, order and values, from the kept rows (_row_step).
+func _show_lights(n: int, cp: Vector3) -> void:
+	if _row_step != step_count and _row_step != step_count - 1:
+		_read_rows()
+	if _rank_at.size() < n:
+		_rank_at.resize(n)
+	for i in n:
+		_rank_at[i] = _ev_rows[i][0]
+	var keys := PackedByteArray() if director.idle() else director.keys_of(_rank_at, n)
+	var keyed := not keys.is_empty()
+	var reach_k: float = 200.0 * unit
+	_rank.resize(n)
+	for i in n:
+		var e: Array = _ev_rows[i]
+		var rank: float = float(e[1]) / (1.0 + _rank_at[i].distance_to(cp) / reach_k)
+		if keyed and keys[i] != 0:
+			rank *= 4.0
+		e[6] = rank + (1e6 if e[5] else 0.0)
+		_rank[i] = e[6]
+	_ev.resize(n)
+	if not _order_by_rank(_ev, _ev_rows, n):
+		for i in n:
+			_ev[i] = _ev_rows[i]
+		_ev.sort_custom(_ev_cmp)
+	var fog_rank := 0
+	var any_on := false
+	var unit_f := float(unit)
+	for k in _lpool.size():
+		if k >= n:
+			if _row_on[k] == 0:
+				continue
+			_light_off(k)
+			continue
+		var ev_k: Array = _ev[k]
+		var scatters := false
+		if not ev_k[4]:
+			scatters = fog_rank < 2
+			fog_rank += 1
+		var power := float(ev_k[1])
+		if power <= 0.03 or is_nan(power):
+			if _row_on[k] != 0:
+				_light_off(k)
+			continue
+		any_on = true
+		var reach_v := float(ev_k[3])
+		_row_new[0] = power * LIGHT_K
+		_row_new[1] = (reach_v if reach_v > 0.0 else LIGHT_REACH) * unit_f
+		_row_new[2] = REACH_ATTEN if reach_v > 0.0 and not bool(ev_k[4]) else LIGHT_ATTEN
+		_row_new[3] = 1.0 if scatters else 0.0   # issue 1237: as below, only the two strongest scatter into the fog
+		_light_on(k, _lpool[k], ev_k[0], ev_k[2])
+		var shadow := bool(ev_k[5])
+		if shadow != (_row_on[k] > 1):
+			var l: OmniLight3D = _lpool[k]
+			l.shadow_enabled = shadow
+			_cube_group(l)
+			_row_on[k] = 3 if shadow else 1
+	var transit_on := _show_transit(cp)
+	_lights_dark = not any_on and not transit_on
+	_lit_step = -1
+	_row_step = step_count
+
+
+# Fills `out` with the first n of `rows`, highest rank first. False when two ranks tie (or one is no number): then only the
+# old sort gives the old order. Rows of rank 0 are dark wherever they stand, so their order does not count.
+func _order_by_rank(out: Array, rows: Array, n: int) -> bool:
+	var sorted := _rank.duplicate()
+	sorted.sort()
+	var last := INF
+	for k in n:
+		var rank := sorted[n - 1 - k]
+		if not (rank < last or (rank == 0.0 and last == 0.0)) or rank < 0.0:
+			return false
+		last = rank
+		out[k] = rows[_rank.find(rank)]
+	return true
+
+
+func _light_on(k: int, l: OmniLight3D, pos: Vector3, col: Color) -> void:
+	if _row_pos[k] != pos:
+		_row_pos[k] = pos
+		l.position = pos
+	if _row_energy[k] != _row_new[0]:
+		_row_energy[k] = _row_new[0]
+		l.light_energy = _row_new[0]
+	if _row_col[k] != col:
+		_row_col[k] = col
+		l.light_color = col
+	if _row_range[k] != _row_new[1]:
+		_row_range[k] = _row_new[1]
+		l.omni_range = _row_new[1]
+	if _row_atten[k] != _row_new[2]:
+		_row_atten[k] = _row_new[2]
+		l.omni_attenuation = _row_new[2]
+	if _row_fog[k] != _row_new[3]:
+		_row_fog[k] = _row_new[3]
+		l.light_volumetric_fog_energy = _row_new[3]
+	if (_row_on[k] & 1) == 0:
+		_row_on[k] |= 1
+		l.visible = true
+
+
+func _light_off(k: int) -> void:
+	var l: OmniLight3D = _lpool[k]
+	if _row_on[k] > 1:
+		l.shadow_enabled = false
+		_cube_group(l)
+	_row_on[k] = 0
+	l.visible = false
+
+
+func _read_rows() -> void:
+	var n := _lpool.size() + _tpool.size()
+	_row_pos.resize(n)
+	_row_col.resize(n)
+	for row: PackedFloat32Array in [_row_energy, _row_range, _row_atten, _row_fog]:
+		row.resize(n)
+	_row_on.resize(n)
+	for k in n:
+		var l: OmniLight3D = _lpool[k] if k < _lpool.size() else _tpool[k - _lpool.size()]
+		_row_pos[k] = l.position
+		_row_col[k] = l.light_color
+		_row_energy[k] = l.light_energy
+		_row_range[k] = l.omni_range
+		_row_atten[k] = l.omni_attenuation
+		_row_fog[k] = l.light_volumetric_fog_energy
+		_row_on[k] = int(l.visible) + (2 if l.shadow_enabled else 0)
 
 
 # ---------------------------------------------------------------- transit lights (issue 4194, LD-13)
@@ -2896,6 +3099,199 @@ func _update_transit(cp: Vector3) -> bool:
 	return any_on
 
 
+# _update_transit under perf6, from the kept rows. A light that is off keeps the pose it had, at no power, as before.
+func _show_transit(cp: Vector3) -> bool:
+	var first := _lpool.size()
+	var pool := _tpool.size()
+	var cap := mini(transit_cap(), pool)
+	var kept := 0
+	var n := 0
+	_lit_hulls.clear()
+	_pass_rows.clear()
+	for i in _transit.size():
+		var row: Dictionary = _transit[i]
+		if now >= float(row["t1"]):
+			continue
+		var shot: Dictionary = {}
+		if row.has("shot"):
+			shot = row["shot"]
+			if not shot.is_empty() and (shot.has("down") or not is_instance_valid(shot.get("mesh"))):
+				continue
+		_transit[kept] = row
+		kept += 1
+		var age: float = now - float(row["t0"])
+		if age < 0.0 or cap <= 0:
+			continue
+		var e: float = float(row["peak"]) * smoothstep(0.0, 0.15 if reduce_flashing else 0.05, age)
+		if reduce_flashing:
+			e *= 0.45
+		if row.has("beam"):
+			var beam: Dictionary = row["beam"]
+			if beam.has("length"):
+				_beam_pass_rows(row, beam, TRANSIT_BEAM_MAX - _lit_hulls.size())
+				for at: Vector3 in _pass_pts:
+					n = _want_add(n, at, e, row)
+		elif shot.is_empty():
+			n = _want_add(n, (row["from"] as Vector3) + (row["vel"] as Vector3) * age, e, row)
+		elif shot.has("pos"):
+			n = _want_add(n, shot["pos"], e, row)
+	_transit.resize(kept)
+	if kept == 0 and n == 0:
+		var dark := true
+		for k in range(first, first + pool):
+			if _row_on[k] != 0:
+				dark = false
+		if dark:
+			return false
+	if not _want_cmp.is_valid():
+		_want_cmp = _want_before
+	if _rank_at.size() < n:
+		_rank_at.resize(n)
+	for i in n:
+		_rank_at[i] = _want_rows[i][0]
+	var keys := PackedByteArray() if director.idle() else director.keys_of(_rank_at, n)
+	var keyed := not keys.is_empty()
+	var reach_k: float = 200.0 * unit
+	_rank.resize(n)
+	for i in n:
+		var w: Array = _want_rows[i]
+		var rank: float = float(w[1]) / (1.0 + _rank_at[i].distance_to(cp) / reach_k)
+		if keyed and keys[i] != 0:
+			rank *= 4.0
+		if bool(w[2]["lit"]):
+			rank *= TRANSIT_HOLD
+		w[3] = rank
+		_rank[i] = rank
+	_want.resize(n)
+	if not _order_by_rank(_want, _want_rows, n):
+		for i in n:
+			_want[i] = _want_rows[i]
+		_want.sort_custom(_want_cmp)
+	for row: Dictionary in _transit:
+		row["lit"] = false
+	var any_on := false
+	var most := mini(n, cap)
+	for j in pool:
+		var k := first + j
+		if j < most and float(_want[j][1]) > 0.03:
+			var row: Dictionary = _want[j][2]
+			row["lit"] = true
+			_row_new[0] = float(_want[j][1]) * LIGHT_K
+			_row_new[1] = float(row["reach"]) * unit
+			_row_new[2] = _row_atten[k]
+			_row_new[3] = _row_fog[k]
+			_light_on(k, _tpool[j], _want[j][0], row["col"])
+			any_on = true
+		elif _row_on[k] != 0 or _row_energy[k] != 0.0:
+			var l: OmniLight3D = _tpool[j]
+			_row_energy[k] = 0.0
+			_row_on[k] = 0
+			l.light_energy = 0.0
+			l.visible = false
+	for i in n:
+		_want_rows[i][2] = null
+	_pass_rows.clear()
+	return any_on
+
+
+# A hull's keel for this update: [ship, its two ends, how far its side is from it, its frame, the box a light stays out of].
+# Empty for a hull that takes no beam's light.
+func _pass_row(id: Variant) -> Array:
+	var s: SHIP = ships.get(id)
+	var row := []
+	if s != null and not (s.dead or s.squadron or s.hull == null) and WEAP._surface_hull_present(s):
+		var frame := s.xf()
+		var box := s.hull.box
+		var mid := box.get_center()
+		var half := Vector3(box.size.x * 0.5, 0.0, 0.0)
+		row = [s, frame * (mid - half), frame * (mid + half), maxf(box.size.y, box.size.z) * 0.5, frame, box.grow(1.2 * unit)]
+	_pass_rows[id] = row
+	return row
+
+
+# _beam_pass_points, asking each hull once an update and the beam once a call.
+func _beam_pass_rows(row: Dictionary, beam: Dictionary, room: int) -> void:
+	_pass_pts.resize(0)
+	if room <= 0:
+		return
+	var near: Array = row["near"]
+	var scan: bool = now >= float(row["scan"])
+	if not scan and near.is_empty():
+		return
+	var from: Vector3 = beam["from"]
+	var dir: Vector3 = beam["dir"]
+	var length: float = beam["length"]
+	var ends: float = TRANSIT_BEAM_END * unit
+	var open := length > ends * 2.0
+	var a := from + dir * ends
+	var b := from + dir * (length - ends)
+	var ref: WeakRef = beam.get("shooter")
+	var shooter = ref.get_ref() if ref != null else null
+	ref = beam.get("target")
+	var target = null
+	if ref != null and not (beam.has("contact") and bool(beam["contact"].get("miss", false))):
+		target = ref.get_ref()
+	if scan:
+		row["scan"] = now + TRANSIT_SCAN
+		_scan_d.resize(0)
+		_scan_id.clear()
+		if open:
+			for id in ships:
+				if near.has(id) or _lit_hulls.has(id):
+					continue
+				var keel: Array = _pass_rows[id] if _pass_rows.has(id) else _pass_row(id)
+				if keel.is_empty() or is_same(keel[0], shooter) or is_same(keel[0], target):
+					continue
+				var pass_at := _keel_pass(a, b, keel)
+				if pass_at.is_finite():
+					# nearest first, equal gaps by id
+					var k := _scan_d.size()
+					_scan_d.append(pass_at.w)
+					_scan_id.append(id)
+					while k > 0 and (pass_at.w < _scan_d[k - 1] or (pass_at.w == _scan_d[k - 1] and str(id) < str(_scan_id[k - 1]))):
+						_scan_d[k] = _scan_d[k - 1]
+						_scan_id[k] = _scan_id[k - 1]
+						k -= 1
+					_scan_d[k] = pass_at.w
+					_scan_id[k] = id
+		near.append_array(_scan_id)
+		_scan_id.clear()
+	_gone.clear()
+	for id in near:
+		if _pass_pts.size() >= room:
+			break
+		if _lit_hulls.has(id):
+			continue
+		var keel: Array = _pass_rows[id] if _pass_rows.has(id) else _pass_row(id)
+		var pass_at := Vector4.INF
+		if open and not (keel.is_empty() or is_same(keel[0], shooter) or is_same(keel[0], target)):
+			pass_at = _keel_pass(a, b, keel)
+		if not pass_at.is_finite():
+			_gone.append(id)
+			continue
+		_lit_hulls[id] = true
+		_pass_pts.append(Vector3(pass_at.x, pass_at.y, pass_at.z))
+	for id in _gone:
+		near.erase(id)
+	_gone.clear()
+
+
+# The end of _beam_pass, for a beam from a to b.
+func _keel_pass(a: Vector3, b: Vector3, keel: Array) -> Vector4:
+	var pair := Geometry3D.get_closest_points_between_segments(a, b, keel[1], keel[2])
+	var p := pair[0]
+	var gap := p.distance_to(pair[1]) - float(keel[3])
+	if gap > TRANSIT_PASS_REACH * unit:
+		return Vector4.INF
+	# A beam drawn through a hull lights it from just over the deck: a light inside the shell would light nothing.
+	var frame: Transform3D = keel[4]
+	var skin: AABB = keel[5]
+	var local := frame.affine_inverse() * p
+	if skin.has_point(local):
+		p = frame * Vector3(local.x, skin.end.y, local.z)
+	return Vector4(p.x, p.y, p.z, gap)
+
+
 func _tpool_dark() -> bool:
 	for l: OmniLight3D in _tpool:
 		if l.visible:
@@ -2988,6 +3384,7 @@ func _beam_pass(beam: Dictionary, s: SHIP) -> Vector4:
 
 func _end_transit() -> void:
 	_transit.clear()
+	_row_step = -2         # the lights change below, out of the rows' sight
 	_lights_dark = false   # the next update looks at every pool light again
 	for l in _tpool:
 		if is_instance_valid(l):
@@ -3024,6 +3421,22 @@ func _ensure_lit() -> void:
 		_lit_range_sq.resize(cap)
 		_lit_atten.resize(cap)
 		_lit_peak.resize(cap)
+	if perf6 and _row_step == step_count:
+		for k in cap:
+			var e: float = _row_energy[k]
+			if _row_on[k] & 1 == 0 or e <= 0.0:
+				continue
+			var c := _row_col[k]
+			var r: float = _row_range[k]
+			_lit_pos[_lit_n] = _row_pos[k]
+			_lit_col[_lit_n] = c
+			_lit_energy[_lit_n] = e
+			_lit_range[_lit_n] = r
+			_lit_range_sq[_lit_n] = r * r
+			_lit_atten[_lit_n] = _row_atten[k]
+			_lit_peak[_lit_n] = e * maxf(c.r, maxf(c.g, c.b))
+			_lit_n += 1
+		return
 	_gather_lit(_lpool)
 	_gather_lit(_tpool)
 
@@ -4300,9 +4713,88 @@ var shield_keys := {}   # issue 1289: each fitted shield skin's cache key by mes
 
 func submit_death_cut(work: Callable) -> int:
 	_watch_retired()
-	var tid := WorkerThreadPool.add_task(work)
+	var ship := next_cut_for
+	next_cut_for = null
+	if ship == null:
+		var plain := WorkerThreadPool.add_task(work)
+		_death_cut_tasks[plain] = true
+		return plain
+	var turn := CutTurn.new(work)
+	var tid := WorkerThreadPool.add_task(turn.run)
 	_death_cut_tasks[tid] = true
-	return tid
+	_cut_turns[tid] = turn
+	return hurry_death_cut(tid) if ship.dead else tid
+
+
+# Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
+var next_cut_for: SHIP = null
+var _cut_turns := {}         # task id -> its CutTurn, until the task is joined or the cut moves
+var rushed_cuts := 0         # checks: how many moved to a helper lane
+
+
+# One cut that waits for a low-priority lane. Whoever claims it first makes it: that lane, or a helper lane the main thread
+# found free sooner. A task that comes too late does nothing.
+class CutTurn extends RefCounted:
+	var since := Time.get_ticks_msec()
+	var _work: Callable
+	var _lock := Mutex.new()
+	var _taken := false
+
+	func _init(work: Callable) -> void:
+		_work = work
+
+	func claim() -> bool:
+		_lock.lock()
+		var mine := not _taken
+		_taken = true
+		_lock.unlock()
+		return mine
+
+	func waits() -> bool:
+		_lock.lock()
+		var free := not _taken
+		_lock.unlock()
+		return free
+
+	func run() -> void:
+		if claim():
+			_work.call()
+
+
+const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
+
+# Issue 4326: a dying ship's cut that still waits for a low-priority lane goes to a helper lane, when the shared budget has
+# one. Returns the task that makes the cut from here on. Asked again each frame until the cut has started
+# (fx_death.gd finish_precompute), so a lane that frees up a moment after the kill still counts. A cut with a free lane
+# ahead of it stays where it is.
+func hurry_death_cut(tid: int) -> int:
+	var turn: CutTurn = _cut_turns.get(tid)
+	if turn == null:
+		return tid
+	if not turn.waits():
+		_cut_turns.erase(tid)
+		return tid
+	if _cuts_running() <= DEATH.low_lanes() and Time.get_ticks_msec() - turn.since < TURN_MS:
+		return tid
+	if not DEATH.take_cut_lane():
+		return tid
+	_cut_turns.erase(tid)
+	if not turn.claim():
+		DEATH.free_cut_lane()
+		return tid
+	var fast := WorkerThreadPool.add_task(DEATH.run_on_cut_lane.bind(turn._work), true, "dying cut")
+	_death_cut_tasks[fast] = true
+	rushed_cuts += 1
+	collect_death_cut(tid)   # the empty turn it leaves in the line
+	return fast
+
+
+func _cuts_running() -> int:
+	var n := 0
+	for tid: int in _death_cut_tasks:
+		if not WorkerThreadPool.is_task_completed(tid):
+			n += 1
+	return n
 
 
 func join_death_cut(tid: int, deadline := -1) -> bool:
@@ -4312,6 +4804,7 @@ func join_death_cut(tid: int, deadline := -1) -> bool:
 		deadline = Time.get_ticks_msec() + WORKER_DRAIN_MS
 	if worker_ready_before(tid, deadline) and WorkerThreadPool.wait_for_task_completion(tid) == OK:
 		_death_cut_tasks.erase(tid)
+		_cut_turns.erase(tid)
 		return true
 	return false
 
@@ -4328,12 +4821,21 @@ func collect_death_cut(tid: int) -> void:
 		later(now + 0.25, collect_death_cut.bind(tid))
 
 
+# Issue 4326: a cut its ship gave up. One that no thread has begun is not made at all: its turn comes, and it does nothing.
+func drop_death_cut(tid: int) -> void:
+	var turn: CutTurn = _cut_turns.get(tid)
+	if turn != null:
+		turn.claim()
+		_cut_turns.erase(tid)
+	collect_death_cut(tid)
+
+
 func discard_ship_cut(s: SHIP) -> void:
 	DEATH.drop_cut_meshes(self, s)
 	if s.has_meta("cut_task"):
 		var tid := int(s.get_meta("cut_task"))
 		s.remove_meta("cut_task")
-		collect_death_cut(tid)
+		drop_death_cut(tid)
 	s.remove_meta("cut_work")
 	s.remove_meta("cut_job")
 	s.remove_meta("cut_prev")
