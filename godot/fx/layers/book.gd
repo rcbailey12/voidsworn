@@ -419,7 +419,14 @@ const ATTACHED_RING := 16
 static func _attached_node(fx, src, kind: String) -> MeshInstance3D:
 	var rings: Dictionary = fx.dstate.get("lw_attached", {})
 	var key := "%s|%s" % [str(src.id), kind]
-	var ring: Array = (rings.get(key, []) as Array).filter(func(n): return is_instance_valid(n) and n.get_parent() == src._dmg_root)
+	var ring: Array = []
+	if fx.get("perf6") != false:
+		var wounds: Node3D = src._dmg_root
+		for n in rings.get(key, []):
+			if is_instance_valid(n) and n.get_parent() == wounds:
+				ring.append(n)
+	else:
+		ring = (rings.get(key, []) as Array).filter(func(n): return is_instance_valid(n) and n.get_parent() == src._dmg_root)
 	var mi: MeshInstance3D = null
 	for n in ring:
 		if not n.visible:
