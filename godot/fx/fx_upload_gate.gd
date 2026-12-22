@@ -11,6 +11,9 @@ extends RefCounted
 ##             drop the surface, because no frame's share was charged for it
 ##   stale     no step for stale_us (a paused tree, a stalled main thread): let through, and counted as forced
 ##   max wait  one surface never waits longer than max_wait_us: likewise
+##   crowded   max_held workers wait already, half the pool's threads: likewise. A wound's rebuild and a cut wait on
+##             different lanes, so on a small pool they could hold every thread between them, and the main thread stops for
+##             some of that pool's work (culling, a hole's cut) before the step that would let them go
 ## A dying hull's surfaces go before every other waiting one, also when it dies while they wait. Workers call this, so it
 ## keeps to typed operators (issue 3499).
 
@@ -23,6 +26,7 @@ const MAX_DEBT := 3   # frames of share one overdraft can cost the surfaces behi
 static var frame_bytes := FRAME_BYTES   # the checks lower it, and lengthen both waits so a loaded PC cannot open the gate
 static var stale_us := STALE_US
 static var max_wait_us := MAX_WAIT_US
+static var max_held := held_limit()
 static var _lock := Mutex.new()
 static var _owner := 0      # the instance id of the fx whose steps refill the frame, 0 when closed
 static var _left := 0
@@ -33,7 +37,15 @@ static var _surfaces := 0
 static var _bytes := 0
 static var _waits := 0
 static var _waited_us := 0
-static var _forced := 0     # let through with no room, by one of the two limits
+static var _forced := 0     # let through with no room, by one of the three limits
+
+
+# 8 of 16 threads, one more than a fight can bring here (4 cut lanes and BREACH_REBUILD_CAP wounds). 2 of 4.
+static func held_limit() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads < 0:
+		threads = OS.get_processor_count()
+	return maxi(threads / 2, 1)
 
 
 # One step of the live fight: this frame may take FRAME_BYTES more. An overdraft (one surface may pass the line, so a big
@@ -76,7 +88,8 @@ static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> boo
 		var t := Time.get_ticks_usec()
 		var room := _owner == 0 or (_left > 0 and (first or _dying == 0))
 		var late := t - _stamp > stale_us or t - from > max_wait_us
-		if halt or room or late:
+		var crowded := not waiting and _waiting >= max_held
+		if halt or room or late or crowded:
 			if waiting:
 				_waiting -= 1
 				_dying -= int(ahead)

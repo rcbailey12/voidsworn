@@ -6,7 +6,9 @@ extends "res://fx/test/lossless_perf_pass4_check.gd"
 # longer load in the fight, the upload gate, the worker lanes, the power-down text, the warm-up's pace and what it draws,
 # and the shield colliders. Then the gate with the game's own workers at it (reviews of PR 4315): a wound's rebuild, a cut
 # under way and an opening cut, each held at a full gate while its ship is hit, killed, cancelled or given up; two capitals
-# killed at once on a live clock; and a first battle's load cover, which must never close it.
+# killed at once on a live clock, with every worker lane and with one; and a first battle's load cover, which must never
+# close it. A pool of 2 to 4 threads (the hosted runners) has one low-priority lane, so a second cut there is not at the
+# gate but queued behind the first. Every wait here ends by the clock, and one that ran out is a failure.
 
 const GATE := preload("res://fx/fx_upload_gate.gd")
 const PACE := preload("res://fx/fx_warm_pace.gd")
@@ -21,9 +23,11 @@ const LAYER_FILES := ["layers/flash.gd", "layers/core.gd", "layers/debris.gd", "
 
 const HOLD_US := 600_000_000   # how long a full gate holds a worker here: only the check lets it go, on however busy a PC
 const HOLDER := 4313   # whose live fight the held gate is
+const PATIENCE_MS := 20_000   # for workers to get somewhere. The first wait to run out has failed the check: the rest get 1 s
 
 var beam_seen := 0
 var beam_stale := 0
+var patience := PATIENCE_MS
 
 
 func _run() -> void:
@@ -37,6 +41,7 @@ func _run() -> void:
 	_check_resident()
 	_check_pace()
 	await _check_gate()
+	_check_crowd()
 	_check_lanes()
 	_check_shields()
 	await _check_breach_worker()
@@ -165,15 +170,12 @@ func _start(lane: Lane, name: String, bytes: int, dying := false) -> Thread:
 	return thread
 
 
-# Until the lane passed `count` surfaces. The bound is far past every wait of the gate, so a loaded PC cannot fail it.
+# Until the lane passed `count` surfaces.
 func _until(lane: Lane, count: int) -> void:
-	for i in 5000:
-		if lane.passed().size() >= count:
-			return
-		OS.delay_msec(1)
+	_asleep_until(func() -> bool: return lane.passed().size() >= count)
 
 
-# Until so many surfaces wait, so many of them dying hulls'. False after 20 s.
+# Until so many surfaces wait, so many of them dying hulls'.
 func _until_counts(waiting: int, dying: int) -> bool:
 	return _asleep_until(func() -> bool:
 		GATE._lock.lock()
@@ -183,28 +185,38 @@ func _until_counts(waiting: int, dying: int) -> bool:
 
 
 # The main thread only sleeps here, never touches the renderer: the headless one cannot make meshes on two threads at once.
-func _asleep_until(ready: Callable, ms := 20000) -> bool:
-	for i in ms:
-		if ready.call():
-			return true
+# The limit is far past what any of it takes on a loaded PC. Whatever runs into it fails the check, by name in the log.
+func _asleep_until(ready: Callable) -> bool:
+	var from := Time.get_ticks_msec()
+	while not ready.call():
+		if Time.get_ticks_msec() - from >= patience:
+			_check(false, "the workers got there within %d ms (gate %s)" % [patience, _gate_now()])
+			patience = 1000
+			return false
 		OS.delay_msec(1)
-	return false
+	return true
+
+
+func _gate_now() -> String:
+	GATE._lock.lock()
+	var now := "owner %d, left %d, waiting %d, dying %d" % [GATE._owner, GATE._left, GATE._waiting, GATE._dying]
+	GATE._lock.unlock()
+	return now
 
 
 func _until_waiting(dying: int) -> void:
-	for i in 5000:
+	_asleep_until(func() -> bool:
 		GATE._lock.lock()
 		var now: int = GATE._dying
 		GATE._lock.unlock()
-		if now == dying:
-			return
-		OS.delay_msec(1)
+		return now == dying)
 
 
 func _check_gate() -> void:
 	var never := func() -> bool: return false
 	GATE.take_counts()
 	GATE.frame_bytes = 1000
+	GATE.max_held = 8   # these lanes are threads of their own, not the pool's
 	var lane := Lane.new()
 	var threads: Array[Thread] = [_start(lane, "a", 1 << 30), _start(lane, "b", 1 << 30)]
 	_until(lane, 2)
@@ -286,6 +298,7 @@ func _check_gate() -> void:
 			"a waiting worker is let go by %s, and a limit's work is counted" % ("the wait's own limit" if how == "another battle's end" else how))
 		GATE.open(79)
 	GATE.frame_bytes = GATE.FRAME_BYTES
+	GATE.max_held = GATE.held_limit()
 	GATE.take_counts()
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
@@ -299,13 +312,50 @@ func _join(threads: Array[Thread]) -> void:
 		thread.wait_to_finish()
 
 
+# A surface on every thread of the pool, at a full gate. Half of them wait and the others go through, so work the main thread
+# stops for still finds a thread: with all of them asleep there, only the step that never comes could wake them.
+func _check_crowd() -> void:
+	_hold_gate()
+	GATE.max_held = GATE.held_limit()
+	var threads := _pool_threads()
+	var tasks: Array[int] = []
+	for i in threads:
+		tasks.append(WorkerThreadPool.add_task(func() -> void: GATE.enter(10), true))
+	var others := WorkerThreadPool.add_group_task(func(_i: int) -> void: pass, threads, -1, true)
+	var held: int = GATE.held_limit()
+	var free := _asleep_until(func() -> bool:
+		GATE._lock.lock()
+		var settled: bool = GATE._waiting == held and GATE._forced == threads - held
+		GATE._lock.unlock()
+		return settled and WorkerThreadPool.is_group_task_completed(others))
+	GATE.open(HOLDER)
+	for task in tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
+	WorkerThreadPool.wait_for_group_task_completion(others)
+	_check(free and held < threads, "a full gate holds %d of the pool's %d threads and leaves the rest to other work" % [held, threads])
+	_free_gate()
+
+
 # ---------------------------------------------------------------- the game's own workers at the gate
+
+func _pool_threads() -> int:
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	return OS.get_processor_count() if threads < 0 else threads
+
+
+# How many cuts the pool runs at once: Godot keeps low-priority work to this share of its threads. 4 of 16, 1 of 4 or 2.
+func _cut_workers() -> int:
+	var threads := _pool_threads()
+	var share := float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3))
+	return clampi(int(threads * share), 1, maxi(threads - 1, 1))
+
 
 # A live fight's frame with nothing left in it, and `room` bytes of the next: whatever a worker wants to hand over waits.
 func _hold_gate(room := 0) -> void:
 	GATE.frame_bytes = 1
 	GATE.stale_us = HOLD_US
 	GATE.max_wait_us = HOLD_US
+	GATE.max_held = _pool_threads()   # nothing here stops for other work of the pool. _check_crowd has the real limit
 	GATE.refill(HOLDER)
 	GATE._lock.lock()
 	GATE._left = room
@@ -319,6 +369,7 @@ func _free_gate() -> void:
 	GATE.frame_bytes = GATE.FRAME_BYTES
 	GATE.stale_us = GATE.STALE_US
 	GATE.max_wait_us = GATE.MAX_WAIT_US
+	GATE.max_held = GATE.held_limit()
 
 
 # A few unshielded box hulls whose workers make their meshes, as they do on a screen.
@@ -405,7 +456,7 @@ func _check_breach_worker() -> void:
 		held = _until_counts(1, 0)
 		var passed: int = GATE.take_counts()["surfaces"]
 		ship.cancel_damage()
-		var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(again), 5000)
+		var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(again))
 		counts = GATE.take_counts()
 		_check(held and ended and passed == (size[0] if at == "walls" else 0) and counts["surfaces"] == 0 and seen.out.is_empty()
 			and not seen.seen.has("meshes") and seen.seen.get("inside") == null and seen.seen.get("skin") == null,
@@ -426,7 +477,7 @@ func _check_killed_at_the_gate() -> void:
 	var task: int = ship._dmg_task
 	var held := _until_counts(1, 0)
 	fx.death("wounded", "blast")
-	var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task), 5000)
+	var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task))
 	var counts := GATE.take_counts()
 	_check(held and ended and counts["surfaces"] == 0 and counts["waiting"] == 0 and not work.out.is_empty() and not work.out.has("meshes"),
 		"a ship killed while its wound waits at a full gate frees the worker, with the wound's arrays and no mesh")
@@ -455,7 +506,7 @@ func _check_killed_at_the_gate() -> void:
 	var lost: int = ship.get_meta("cut_task", -1)
 	before = _until_counts(1, 0)
 	fx.discard_ship_cut(ship)
-	ended = _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(lost), 5000)
+	ended = _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(lost))
 	_check(before and ended and GATE.take_counts()["surfaces"] == 0, "a cut the ship gave up makes no more meshes")
 	_free_gate()
 	await _end_hulls(side)
@@ -465,22 +516,40 @@ func _check_killed_at_the_gate() -> void:
 func _finish_death(fx, ship) -> String:
 	var job: Dictionary = ship.get_meta("cut_job", {})
 	for i in 600:
-		if ship.has_meta("death_hidden"):
+		if ship.has_meta("death_hidden") or not _asleep_until(func() -> bool: return _workers_rest(fx)):
 			break
-		_asleep_until(func() -> bool: return _workers_rest(fx))
 		fx.step(DT)
 	return str(job.get("split_route", "")) if ship.has_meta("death_hidden") and job.get("built", false) else "never"
 
 
-# Every cut is done, or waits at a gate with nothing left for it this frame.
-func _workers_rest(fx) -> bool:
-	var running := 0
+# Every cut is done, or waits at a gate with nothing left for it this frame, or is queued behind those that do. Counting the
+# queued ones as if they could be at the gate slept out every step's whole limit on a pool with one lane for cuts.
+func _workers_rest(fx, lanes := _cut_workers()) -> bool:
+	var left := 0
 	for tid: int in fx._death_cut_tasks:
-		running += int(not WorkerThreadPool.is_task_completed(tid))
+		left += int(not WorkerThreadPool.is_task_completed(tid))
 	GATE._lock.lock()
-	var stuck: bool = GATE._owner != 0 and GATE._left <= 0 and GATE._waiting >= running
+	var stuck: bool = GATE._owner != 0 and GATE._left <= 0 and GATE._waiting >= mini(left, lanes)
 	GATE._lock.unlock()
-	return running == 0 or stuck
+	return left == 0 or stuck
+
+
+# Low-priority tasks that keep so many of the cuts' lanes until they are told to leave. The pool starts them before any cut
+# submitted after them.
+class LaneHog extends RefCounted:
+	var tasks: Array[int] = []
+	var _gone := Semaphore.new()
+
+	func _init(count: int) -> void:
+		for i in count:
+			tasks.append(WorkerThreadPool.add_task(_gone.wait))
+
+	func leave() -> void:
+		for task in tasks:
+			_gone.post()
+		for task in tasks:
+			WorkerThreadPool.wait_for_task_completion(task)
+		tasks.clear()
 
 
 # The opening cut goes to its worker as the cover leaves, and the ship is killed while that worker waits to hand over its
@@ -531,10 +600,15 @@ func _apart(work: Callable) -> void:
 	GATE._lock.unlock()
 
 
-# Two capitals killed in one step of a paced fight, the gate live and its frame so small that a wreck takes many.
+# Two capitals killed in one step of a paced fight, the gate live and its frame so small that a wreck takes many: on the
+# older path, then on the default with every lane this pool gives cuts, then with one, where the second cut can only start
+# when the first has handed everything over.
 func _check_live_deaths() -> void:
 	var seen := {}
-	for flag: String in ["0", ""]:
+	for arm: Array in [["before", "0", _cut_workers()], ["after", "", _cut_workers()], ["one lane", "", 1]]:
+		var flag: String = arm[1]
+		var lanes: int = arm[2]
+		var hog := LaneHog.new(_cut_workers() - lanes)
 		var side := _hulls(flag, 14, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"]])
 		var fx = side.fx
 		fx.pace = 1
@@ -551,7 +625,8 @@ func _check_live_deaths() -> void:
 			for id in ["one", "two"]:
 				fx.death(id, "blast"))
 		for step in 600:
-			_asleep_until(func() -> bool: return _workers_rest(fx))
+			if not _asleep_until(func() -> bool: return _workers_rest(fx, lanes)):
+				break
 			_apart(fx.step.bind(DT))
 			for id: String in ["one", "two"]:
 				var ship = fx.ship(id)
@@ -566,16 +641,21 @@ func _check_live_deaths() -> void:
 				break
 		row["late"] = HULL.late_shader_names()
 		row["gate"] = GATE.take_counts()
-		seen[flag] = [live, row]
+		seen[arm[0]] = [live, row]
 		_free_gate()
+		hog.leave()
 		await _end_hulls(side)
-	var old: Dictionary = seen["0"][1]
-	var new: Dictionary = seen[""][1]
-	print("DEATHS at once: before %s; after %s" % [old, new])
-	_check(not seen["0"][0] and seen[""][0] and new["gate"]["waits"] > 4 and new["gate"]["forced"] == 0, "two capitals killed at once queue for their uploads, and no limit forces one through")
-	_check(new["broke"].size() == 2 and [new["broke"], new["pieces"], new["route"], new["late"]] == [old["broke"], old["pieces"], old["route"], []],
-		"and still break up on the older path's step into the same pieces, with no late shader")
-	# The battle left, or the game quit, while both wrecks and a live wound wait there.
+	print("DEATHS at once: %s" % [seen])
+	var old: Dictionary = seen["before"][1]
+	_check(not seen["before"][0], "the older path has no gate")
+	for name: String in ["after", "one lane"]:
+		var new: Dictionary = seen[name][1]
+		_check(seen[name][0] and new["gate"]["waits"] > 4 and new["gate"]["forced"] == 0,
+			"two capitals killed at once queue for their uploads, and no limit forces one through (%s)" % name)
+		_check(new["broke"].size() == 2 and [new["broke"], new["pieces"], new["route"], new["late"]] == [old["broke"], old["pieces"], old["route"], []],
+			"and still break up on the older path's step into the same pieces, with no late shader (%s)" % name)
+	# The battle left, or the game quit, while a live wound and both wrecks wait there, or as many of them as have a lane.
+	var cuts := mini(_cut_workers(), 2)
 	for how: String in ["parked", "released"]:
 		var side := _hulls("", 17, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"], ["hit", "meridian", "Cruiser"]])
 		var fx = side.fx
@@ -585,7 +665,7 @@ func _check_live_deaths() -> void:
 		_hurt(side, "hit")
 		for id in ["one", "two"]:
 			fx.death(id, "blast")
-		var held := _until_counts(3, 2)
+		var held := _until_counts(1 + cuts, cuts)
 		var tasks: Array = fx._death_cut_tasks.keys() + [fx.ship("hit")._dmg_task]
 		var from := Time.get_ticks_msec()
 		if how == "parked":
@@ -593,12 +673,18 @@ func _check_live_deaths() -> void:
 		else:
 			fx.release(true)
 		var left := Time.get_ticks_msec() - from
-		var done := _asleep_until(func() -> bool: return GATE.take_counts()["waiting"] == 0, 5000)
+		var done := _asleep_until(func() -> bool: return GATE.take_counts()["waiting"] == 0 and _retired_done())
 		_check(held and done and tasks.size() == 3 and not DEATH.live_fight == not GATE.live(),
-			"a battle %s with three uploads waiting lets every worker go (%d ms on the main thread)" % [how, left])
+			"a battle %s with %d uploads waiting lets every worker go, the queued cut's too (%d ms on the main thread)" % [how, 1 + cuts, left])
 		_free_gate()
 		await _end_hulls(side)
 		FX.drain_retired()
+
+
+# Every job an ended battle left to the reaper. The ones it joined itself have no task left to ask about.
+func _retired_done() -> bool:
+	return FX._retired.all(func(entry: Dictionary) -> bool:
+		return entry["tids"].all(func(tid: int) -> bool: return WorkerThreadPool.is_task_completed(tid)))
 
 
 # ---------------------------------------------------------------- the load cover
@@ -638,6 +724,11 @@ func _check_cover() -> void:
 	fx.warmed = true
 	fx.step(DT)
 	_check(GATE.live() and DEATH.live_fight, "and its fight has both")
+	fx.reset_encounter()
+	_check(not GATE.live() and not DEATH.live_fight, "a stage reset for its next battle, never parked, gives both back at once")
+	fx._cover_warm_done = true
+	fx.step(DT)
+	_check(GATE.live() and DEATH.live_fight, "and has them again in that fight")
 	# another battle's fight starts before this one is let go: the lanes follow the gate, not whoever spoke last
 	var next := _hulls("", 16, [["second", "sunward", "Frigate"]])
 	next.fx.pace = 1

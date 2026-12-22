@@ -631,6 +631,7 @@ func encounter_nodes() -> Array:
 # The next battle on the stage: the effect clock moves past every live particle, pooled pictures still out come back,
 # and the per-battle state is as setup left it. Call after encounter_nodes are freed (battle.gd reset_encounter).
 func reset_encounter() -> void:
+	_pace_workers(false)   # a reset without a park leaves no gate behind for the next battle's cover
 	_drop_encounter(0)
 	cut_abort = DEATH.CutAbort.new()
 	closed = false
