@@ -2599,13 +2599,19 @@ func _jump_button() -> Button:
 	_jump_lbl = _plain(text, "Campaign map", "title", ink, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_jump_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	h.add_child(_jump_lbl)
 	var cap := T3.keycap("Enter", k, b.disabled); cap.name = "JumpKey"; cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(cap)   # issue 4299 (A2)
-	var room: float = px(COL_W - COL_PAD * 2.0 - 44.0 - 64.0 - 12.0) - cap.get_combined_minimum_size().x   # the panel's pads, the button's and the gap
-	var fs := _jump_lbl.get_theme_font_size("font_size")
-	while fs > px(20) and GS.sheet_name().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room: fs -= 1   # one line beside its key
-	_jump_lbl.add_theme_font_size_override("font_size", fs)
 	var lbl: Label = _jump_lbl
+	# Issue 4317: one line beside its key, as large as the button's real width allows. It is measured from the live layout
+	# (the key's width is only right once it is in the tree) and again when the words change (map3d.fly_to queues a Jump).
+	var full := lbl.get_theme_font_size("font_size")
+	var fit := func():
+		var room: float = b.size.x - h.offset_left + h.offset_right - h.get_theme_constant("separation") - cap.get_combined_minimum_size().x
+		var fs := full
+		while fs > px(UiScale.MIN_TEXT) and ceilf(GS.sheet_name().get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) > room: fs -= 1
+		if lbl.get_theme_font_size("font_size") != fs: lbl.add_theme_font_size_override("font_size", fs)
+	b.resized.connect(fit); lbl.minimum_size_changed.connect(fit); cap.minimum_size_changed.connect(fit)
 	var paint := func():
 		var want: Color = ink_off if b.disabled else ink
 		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
