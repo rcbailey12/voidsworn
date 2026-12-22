@@ -35,6 +35,7 @@ const TURN_SAMPLE := 0.06
 const PATH_TURN := 3    # grid steps in one TURN_SAMPLE
 const PATH_STEP := TURN_SAMPLE / PATH_TURN
 const PATH_POINTS := 2 * PATH_TURN + 4   # from one turn sample back to one ahead, plus the cubic's end points
+const WIDE_TURN := 0.7   # a quaternion dot: poses over about 90 degrees apart
 var craft: Array = []
 var trails: Array = []
 var rests: Array = []
@@ -459,7 +460,7 @@ func _patrol_attitude(i: int, before: Vector3, pos: Vector3, after: Vector3) -> 
 	var side := bow.cross(Vector3.UP).normalized()
 	var bank := clampf(-enter.cross(leave).y * 4.5, -0.68, 0.68)
 	var roll := TAU * _roll_progress(i, clock) * (1.0 if i % 2 == 0 else -1.0)
-	return Quaternion(Basis(bow, side.cross(bow), side)) * Quaternion(Vector3.RIGHT, bank + roll)
+	return (Basis(bow, side.cross(bow), side) * Basis(Vector3.RIGHT, bank + roll)).get_rotation_quaternion()
 
 func _process(dt: float) -> void:
 	step(dt)
@@ -481,7 +482,7 @@ func step(dt: float) -> void:
 	var chorus := faction == "chorus"
 	var ease := 1.0 - exp(-24.0 * pose_dt)
 	var path_w := 0.0
-	if gain > 0.0:
+	if gain == 1.0:
 		var at := clock / PATH_STEP
 		var first := floori(at) - PATH_TURN - 1
 		path_w = at - floorf(at)
@@ -508,11 +509,21 @@ func step(dt: float) -> void:
 				if _patrol_span > 0.0:
 					attitude = facing.get_rotation_quaternion()
 			if gain > 0.0:
-				var path := _paths[i]
-				var before := path[1].cubic_interpolate(path[2], path[0], path[3], path_w)
-				var parked := path[PATH_TURN + 1].cubic_interpolate(path[PATH_TURN + 2], path[PATH_TURN], path[PATH_TURN + 3], path_w)
-				var after := path[PATH_POINTS - 3].cubic_interpolate(path[PATH_POINTS - 2], path[PATH_POINTS - 4], path[PATH_POINTS - 1], path_w)
-				var flown := _patrol_attitude(i, before, parked, after)
+				var parked := Vector3.ZERO
+				var flown := Quaternion.IDENTITY
+				var exact := gain < 1.0
+				if not exact:
+					var path := _paths[i]
+					var before := path[1].cubic_interpolate(path[2], path[0], path[3], path_w)
+					parked = path[PATH_TURN + 1].cubic_interpolate(path[PATH_TURN + 2], path[PATH_TURN], path[PATH_TURN + 3], path_w)
+					var after := path[PATH_POINTS - 3].cubic_interpolate(path[PATH_POINTS - 2], path[PATH_POINTS - 4], path[PATH_POINTS - 1], path_w)
+					flown = _patrol_attitude(i, before, parked, after)
+					exact = pose_dt > 0.0 and absf(_attitudes[i].dot(flown)) < WIDE_TURN
+				# The slerps below go the shorter way round. Half a turn apart, the grid's rounding could pick the other way, so a
+				# hand-off, and any other wide turn, flies the loop's own points.
+				if exact:
+					parked = _patrol_position(i, clock)
+					flown = _patrol_attitude(i, _patrol_position(i, clock - TURN_SAMPLE), parked, _patrol_position(i, clock + TURN_SAMPLE))
 				if gain < 1.0:
 					pos = pos.lerp(parked, gain)
 					attitude = attitude.slerp(flown, gain)

@@ -5,15 +5,16 @@ extends SceneTree
 #    a hot drop line, death and revival.
 # 2. Wings: every craft within 0.0001 units and 0.001 rad on the patrol loop, the same trail samples, and the same surface
 #    format, vertex count and order as the ImmediateMesh ribbon.
-# 3. The effect warm-up's batch rule (stage_in.gd next_warm_batch).
+# 3. Hand-offs: as a wing leaves its loop or comes back to it, every craft turns the same way round as before.
 # 4. CPU: 20 warships and 4 wings, before against after in one process. It prints the milliseconds and asks for a third off.
 #    godot --headless --path godot --script res://render/test/perf_4312_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const WING := preload("res://render/squadron_wing.gd")
-const STAGE_IN := preload("res://render/stage_in.gd")
 const HT := preload("res://render/hull_table.gd")
 const FRAMES := 2400
+const HANDOFFS := 80     # random ones for each of four wings
+const HALF_TURNS := 4   # and this many half turns for each craft
 const ROWS := [["sunward", "Destroyer"], ["sunward", "Battleship"], ["meridian", "Cruiser"], ["meridian", "Carrier"],
 	["chorus", "Destroyer"], ["chorus", "Cruiser"], ["glasswrights", "Cruiser"], ["eclipse", "Cruiser"],
 	["eclipse", "Dreadnought"], ["hullbreakers", "Destroyer"], ["hullbreakers", "Cruiser"], ["hullbreakers", "Battleship"]]
@@ -212,6 +213,14 @@ class OldWing extends WING:
 		return (Basis(bow, side.cross(bow), side) * Basis(Vector3.RIGHT, bank + roll)).get_rotation_quaternion()
 
 
+	# The travel pose against the loop pose at this time. Through zero, the shorter way from one to the other changes side.
+	func _pose_dot(i: int, at: float) -> float:
+		clock = at
+		var t := clock * (1.8 if faction == "chorus" else 1.25) + phase + i * 1.73
+		var bank := Vector3(-cos(t) * (SPORE_BANK if faction == "chorus" else BANK.x), -cos(t) * BANK.y, cos(t * 1.19) * BANK.z)
+		return Basis.from_euler(bank).get_rotation_quaternion().dot(_old_attitude(i, _patrol_position(i, clock)))
+
+
 	func step(dt: float) -> void:
 		clock += dt
 		sample_t += dt
@@ -320,8 +329,8 @@ func _run() -> void:
 	root.add_child(cam)
 	cam.position = Vector3(0, 140, 90)
 	cam.current = true
-	_batch_rule()
 	_wings()
+	_handoffs()
 	_wing_cost()
 	_ships(clock)
 	_ship_cost(clock)
@@ -333,39 +342,13 @@ func _run() -> void:
 	quit(1 if fails else 0)
 
 
-func _batch_rule() -> void:
-	var quick := []
-	var b := STAGE_IN.WARM_BATCH
-	for i in 5:
-		b = STAGE_IN.next_warm_batch(b, 6.0)
-		quick.append(b)
-	_check(quick == [4, 8, 16, 16, 16], "quick frames double the batch up to 16 %s" % str(quick))
-	_check(STAGE_IN.next_warm_batch(8, 60.0) == 8, "a frame inside the budget holds it")
-	_check(STAGE_IN.next_warm_batch(16, 120.0) == 8 and STAGE_IN.next_warm_batch(2, 120.0) == 2, "an over-budget frame halves it, never under two")
-	_check(STAGE_IN.next_warm_batch(16, 400.0) == 2, "a compile stall goes straight back to two")
-	# 466 meshes is the 24-ship battle's reveal. Its loop waits on every mesh whose number the batch divides.
-	for cost in [6.0, 17.0, 300.0]:
-		var frames := 0
-		var most := 0
-		var since := 0
-		b = STAGE_IN.WARM_BATCH
-		for i in 466:
-			since += 1
-			if (i + 1) % b == 0:
-				frames += 1
-				most = maxi(most, since)
-				since = 0
-				b = STAGE_IN.next_warm_batch(b, cost)
-		_check(most <= STAGE_IN.MAX_STEP and frames <= (40 if cost < 40.0 else 233), "466 meshes at %.0f ms a frame: %d frames, at most %d a frame (233 before)" % [cost, frames, most])
-
-
-func _wing(script: GDScript, fac: String, kind: String, count: int, seed_value: float) -> Node3D:
+func _wing(script: GDScript, fac: String, kind: String, count: int, seed_value: float, size := 3.0) -> Node3D:
 	var w: Node3D = script.new()
 	w.patrol_limit = HT.wing_reach()
 	w.patrol_target = 1.0
 	w.max_span = HT.wing_span()
 	root.add_child(w)
-	w.setup(fac, kind, 3.0, count, seed_value)
+	w.setup(fac, kind, size, count, seed_value)
 	return w
 
 
@@ -416,6 +399,111 @@ func _wings() -> void:
 	_check(worst_p < 0.0001 and worst_a < 0.001 and worst_head < 0.0001,
 		"wings fly the same loop: %.7f units, %.6f rad, trail head %.7f units apart at worst" % [worst_p, worst_a, worst_head])
 	_check(bad == 0 and surfaces > 100, "the same trail samples and uniforms every frame, the same surface format and attributes on %d ribbons (%d differ)" % [surfaces, bad])
+
+
+# How far apart two wings are: the widest craft angle in radians, and trail head.
+func _apart(a: Node3D, b: Node3D) -> Vector2:
+	var out := Vector2.ZERO
+	for i in a.craft.size():
+		var p: Quaternion = a.craft[i].basis.orthonormalized().get_rotation_quaternion()
+		var q: Quaternion = b.craft[i].basis.orthonormalized().get_rotation_quaternion()
+		# The chord, not the dot: the arc cosine near one cannot see an angle under 0.0005.
+		out.x = maxf(out.x, 4.0 * asin(minf(1.0, 0.5 * minf((p - q).length(), (p + q).length()))))
+		out.y = maxf(out.y, (a.trails[i].mat.get_shader_parameter(&"head_world") as Vector3).distance_to(b.trails[i].mat.get_shader_parameter(&"head_world")))
+	return out
+
+
+func _step_both(ws: Array, dt: float) -> Vector2:
+	for w in ws:
+		w.step(dt)
+	return _apart(ws[0], ws[1])
+
+
+# One hand-off from the loop to the travel pose, half way in 15 steps, and back. Returns the widest gap.
+func _hand_off(pair: Array, at: float, dt: float, back: int) -> Vector2:
+	for w in pair:
+		w.clock = at
+		w.patrol_target = 1.0
+		w._patrol_blend = 1.0
+	var most := _step_both(pair, 0.0)
+	for w in pair:
+		w.patrol_target = 0.0
+	for f in ceili(0.5 / dt):
+		most = most.max(_step_both(pair, dt))
+		if f % 5 == 4:
+			most = most.max(_step_both(pair, 0.0))
+	for f in 12:
+		for w in pair:
+			w.patrol_target = smoothstep(0.0, 1.0, f / 11.0) if back == 0 else 1.0   # a glide's end, or a move cut short
+		most = most.max(_step_both(pair, dt))
+	return most
+
+
+# Astra on PR 4316: between the loop and the travel pose a craft turns the shorter way round. Half a turn apart, a rounding
+# error in the loop's points picks the other way: craft 1 of this Chorus wing ended up half a turn off.
+func _handoffs() -> void:
+	const DT := 1.0 / 60.0
+	var size := HT.craft_length()
+	var pair := [_wing(OldWing, "chorus", "spore", 6, 0.017, size), _wing(WING, "chorus", "spore", 6, 0.017, size)]
+	for w in pair:
+		w.clock = 33.5857
+	_step_both(pair, 0.0)
+	for w in pair:
+		w.patrol_target = 0.0
+	var worst := Vector2.ZERO
+	for f in 15:
+		worst = worst.max(_step_both(pair, DT))
+	var rest := _step_both(pair, 0.0)
+	_check(worst.x < 0.001 and rest.x < 0.001 and maxf(worst.y, rest.y) < 0.001,
+		"the reported Chorus wing leaves its loop the same way round: %.6f rad in flight, then %.6f rad and trail heads %.6f units apart" % [worst.x, rest.x, rest.y])
+	for w in pair:
+		w.free()
+	# The moment itself moves with the craft's mesh, so find it: the clock where the two poses stand half a turn apart, then
+	# hand off so that the wing passes it half way. Random times and rates follow.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4312
+	worst = Vector2.ZERO
+	var flips := []
+	var turns := 0
+	var runs := 0
+	for row in [["chorus", "spore", 6, 0.017], ["sunward", "bomber", 3, 4.31], ["meridian", "fighter", 3, 7.9], ["eclipse", "fighter", 3, 2.6]]:
+		pair = [_wing(OldWing, row[0], row[1], row[2], row[3], size), _wing(WING, row[0], row[1], row[2], row[3], size)]
+		var starts := []
+		for i: int in row[2]:
+			var was: float = pair[0]._pose_dot(i, 0.0)
+			var found := 0
+			for k in range(1, 3000):
+				if found == HALF_TURNS:
+					break
+				var dot: float = pair[0]._pose_dot(i, k * 0.05)
+				if signf(dot) != signf(was):
+					var lo := (k - 1) * 0.05
+					var hi := k * 0.05
+					for halving in 40:
+						var mid := (lo + hi) * 0.5
+						if signf(pair[0]._pose_dot(i, mid)) == signf(was):
+							lo = mid
+						else:
+							hi = mid
+					if absf(pair[0]._pose_dot(i, lo)) < 0.0001:   # not where the quaternion only changes its sign
+						found += 1
+						turns += 1
+						for off: float in [-1e-4, -3e-5, -1e-5, -1e-6, 0.0, 1e-6, 1e-5, 3e-5, 1e-4]:
+							starts.append([lo + off - 15.0 * DT, DT])
+							starts.append([lo + off - 0.5, DT])
+				was = dot
+		for trial in HANDOFFS:
+			starts.append([rng.randf() * 900.0, rng.randf_range(0.007, 0.034)])
+		for start: Array in starts:
+			var most := _hand_off(pair, start[0], start[1], runs % 2)
+			runs += 1
+			worst = worst.max(most)
+			if most.x >= 0.001 and flips.size() < 6:
+				flips.append("%s at clock %.5f, step %.4f: %.4f rad" % [row[0], start[0], start[1], most.x])
+		for w in pair:
+			w.free()
+	_check(flips.is_empty() and turns > 10 and worst.y < 0.001,
+		"%d hand-offs match, %d half turns among them: %.6f rad, trail heads %.6f units apart at worst %s" % [runs, turns, worst.x, worst.y, "\n".join(flips)])
 
 
 func _wing_cost() -> void:

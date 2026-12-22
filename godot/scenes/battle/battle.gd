@@ -982,8 +982,7 @@ func _begin(a) -> void:
 		if "async_shield_skins" in gfx:
 			gfx.async_shield_skins = bot and not sliced   # issue 3197: no shield skin bake on the main thread in a bot run
 		if "warmup_batch" in gfx:
-			# issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s cold); _warmup raises it while draws stay quick
-			gfx.warmup_batch = StageIn.WARM_BATCH if gfx.defer_initial_cuts else 0
+			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
 	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
 	# ahead of this battle's board planet; drop them before the frames below let the bake worker take one
 	if ResourceLoader.exists("res://world/world_bake.gd"):
@@ -1432,6 +1431,11 @@ func _pipe_count() -> int:
 	return n
 
 
+# What load_screen.gd pipelines() counts: these and the 2D ones.
+func _cover_pipes() -> int:
+	return _pipe_count() + int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_CANVAS))
+
+
 func _pipe_surface_mesh_count() -> int:
 	var n := 0
 	for m in ["PIPELINE_COMPILATIONS_SURFACE", "PIPELINE_COMPILATIONS_MESH"]:
@@ -1509,33 +1513,33 @@ func _sliced() -> bool:
 	return DisplayServer.get_name() != "headless" or args.has("sliced-load")
 var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process step): _begin's parts before the board's frame
 const SETTLE_HOME_FRAMES := 4   # issue 4312: the opening view draws at least this often before the cover drops
-
-
-# Wait for the effect warm-up until done[0], at most 20 s: one that never returns must never hold the battle (Opus
-# review, Nov 3). False when the battle was left meanwhile (parked in the tree, or out of it).
-# Issue 4312: the reveal showed two meshes a frame however quick its frames were. It reads this count live, so follow
-# what each frame that showed some took. The setup frames before it show none and say nothing.
-func _pace_warmup(gen: int, done: Array) -> bool:
-	var t0 := Time.get_ticks_msec()
-	var frame_at := Time.get_ticks_usec()
-	var showed := false
-	while not done[0] and Time.get_ticks_msec() - t0 < 20000:
-		await get_tree().process_frame
-		if _left(gen):
-			return false
-		var now := Time.get_ticks_usec()
-		if showed:
-			gfx.warmup_batch = StageIn.next_warm_batch(gfx.warmup_batch, (now - frame_at) / 1000.0)
-		frame_at = now
-		showed = not gfx._warm_parked.is_empty()
-	gfx.warmup_batch = StageIn.WARM_BATCH
-	return true
+const SETTLE_SLOW_MS := 100   # main/load_screen.gd settle(): a frame this long starts the quiet over
 
 
 # Issue 4312: the quiet the cover waits for, counted while other covered frames draw. done[0] turns true at its end.
 static func _settle_into(tree: SceneTree, warmed_new: bool, done: Array) -> void:
 	await load("res://main/load_screen.gd").settle_for(tree, warmed_new)
 	done[0] = true
+
+
+# True when that early count is enough: it ended after the opening view came up, and at least SETTLE_HOME_FRAMES of that
+# view's own frames drew with no new pipeline (built: the count before the first of them) and none slow. False at the first
+# one that was not, or when there is no count to go on: _warmup then waits for the whole quiet from there.
+func _home_quiet(gen: int, early: Array, built: int) -> bool:
+	if early.is_empty() or early[0]:
+		return false
+	var last := Time.get_ticks_msec()
+	var shown := 0
+	while not early[0] or shown < SETTLE_HOME_FRAMES:
+		await get_tree().process_frame
+		if _left(gen):
+			return true   # no cover left to hold
+		var now := Time.get_ticks_msec()
+		if _cover_pipes() != built or now - last >= SETTLE_SLOW_MS:
+			return false
+		last = now
+		shown += 1
+	return true
 
 
 func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
@@ -1629,6 +1633,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			# warms in full as before
 			var delta := stage_warm_delta
 			load_phase = "fx_warmup_delta" if not delta.is_empty() else "fx_warmup"
+			# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
 			var done := [false, -1]   # done, new items the delta drew (-1: the full warm-up)
 			var run := func() -> void:
 				if delta.is_empty():
@@ -1637,7 +1642,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 					done[1] = await gfx.warmup_delta(cam, delta)
 				done[0] = true
 			run.call()
-			if not await _pace_warmup(gen, done): return   # issues 1434 and 1519: a left battle stops here
+			var t0 := Time.get_ticks_msec()
+			while not done[0] and Time.get_ticks_msec() - t0 < 20000:
+				await get_tree().process_frame
+				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 			# only a delta that finished and drew nothing new takes the short quiet below
 			stage_warmed_new = delta.is_empty() or not done[0] or int(done[1]) != 0
 			if not delta.is_empty():
@@ -1700,21 +1708,15 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	cam.r = keep["r"]
 	cam.t = keep["t"]
 	cam.snap()
+	var built := _cover_pipes()
 	await get_tree().process_frame
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = "settle"
 	# issue 3055: with nothing new warmed on the stage, the cover still waits for a quiet pipeline count, a few frames
 	# instead of half a second (a compile still resets the count and holds the cover as before). Issue 3990: a delta
 	# warm-up that drew anything new waits the full quiet (load_screen.gd settle_for).
-	if quiet.is_empty() or quiet[0]:
-		# No early count, or it ended before the opening view drew: that view still needs a whole one.
+	if not await _home_quiet(gen, quiet, built):
 		await load("res://main/load_screen.gd").settle_for(get_tree(), stage_warmed_new)
-	else:
-		var shown := 0
-		while not quiet[0] or shown < SETTLE_HOME_FRAMES:
-			await get_tree().process_frame
-			if _left(gen): return
-			shown += 1
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = ""
 	pipe_base = _pipe_count()
@@ -11846,7 +11848,7 @@ class GuideMemo:
 var _guide_foes: Array[GuideMemo] = []
 var _guide_units: Array = []
 var _guide_count := -1
-var _guide_goal := GuideMemo.new()
+var _guide_goal: GuideMemo = null   # made on first use: the stage puts back a battle's objects by reference, not empty
 
 
 static func _widest_regions(regions: Array[Rect2]) -> Array[Rect2]:
@@ -11929,6 +11931,8 @@ func _step_battle_framing() -> void:
 	if is_instance_valid(views.get(objective_id)) and not views[objective_id].dead:
 		goal = _pos(objective_id)
 	if goal != Vector3.INF:
+		if _guide_goal == null:
+			_guide_goal = GuideMemo.new()
 		# The HUD keeps the guides it is given and compares the next set with them, so each frame hands over its own copies.
 		var guide := _edge_guide(_guide_goal, goal).duplicate()
 		if not guide.is_empty():

@@ -102,6 +102,18 @@ class PlatePack extends PlateLayer:
 	var _pack_gap := -1.0
 	var _ranked_band := -1.0
 
+	# A parked stage waits a whole map visit for its next battle, so it lets go of this one's plates now.
+	func reset_encounter() -> void:
+		super()
+		_ranked.clear()
+		_ranked_seats.clear()
+		_ranked_hulls.clear()
+		_stirred.clear()
+		_near.clear()
+		_pack_area = Rect2()
+		_pack_gap = -1.0
+		_ranked_band = -1.0
+
 	func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(),
 			target_firing := false, blockers_rev := -1) -> void:
 		if not _layout_dirty and viewport_size == _last_vs and k == _last_k and target_box == _last_target_box:

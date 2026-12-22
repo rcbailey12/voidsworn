@@ -2,11 +2,12 @@ extends SceneTree
 # Issue 4312: the battle marks, plates and edge guides skip work for ships that did not change, and the ship build keeps
 # its hull workers busy. Two 24-ship battles run side by side: this code, and the bodies it replaced (before_4312.gd).
 # 1. Load: the same ships, order, random state, poses and hull geometry; every worker rule held.
-# 2. Reveal: the effect warm-up brings every warm mesh into the tree, at most 16 a frame, in far fewer frames.
+# 2. Cover: it drops on the count started early only if the opening view then drew with no new pipeline and no slow frame.
 # 3. Fight: 380 frames of zoom, pan, turn, hover, selection, aim, damage, statuses, hidden ships, a cut, an open log and
 #    moving ships. Every plate, mark, guide and layout count matches the code before, frame by frame.
 # 4. Packer: hud.gd PlatePack against ship_plate_layer.gd place() on random boards.
-# 5. CPU: battle.marks_and_plates before and after, in milliseconds, on alternating frames of one process.
+# 5. Stage: a second battle on a parked and reset stage starts with no edge guide and no plate of the first.
+# 6. CPU: battle.marks_and_plates before and after, in milliseconds, on alternating frames of one process.
 #    godot --headless --path godot --script res://scenes/battle/test/battle_perf_4312_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
@@ -15,7 +16,6 @@ const WORK := preload("res://bench/perf_24ship_workload.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const LAYER := preload("res://ui/battle/ship_plate_layer.gd")
 const HULL := preload("res://fx/fx_hull.gd")
-const STAGE_IN := preload("res://render/stage_in.gd")
 const FRAMES := 380
 const WINDOW := Vector2i(2560, 1440)
 var fails := 0
@@ -32,6 +32,20 @@ class Clock extends Node:
 		step_count += 1
 
 
+# A battle with nothing in it, whose pipeline count the check sets.
+class Cover extends BATTLE:
+	var built := 0
+
+	func _ready() -> void:
+		pass
+
+	func _process(_dt: float) -> void:
+		pass
+
+	func _pipe_count() -> int:
+		return built
+
+
 func _init() -> void:
 	GUARD.arm(self, "battle_perf_4312_check", 300.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
@@ -46,6 +60,8 @@ func _check(ok: bool, what: String) -> void:
 func _run() -> void:
 	root.size = WINDOW
 	_packer()
+	await _cover()
+	await _stage()
 	# The new code loads first, so the files it reads are cached for the old: any gain below is on top of that.
 	var after := await _load_battle(BATTLE)
 	var before := await _load_battle(BEFORE)
@@ -59,7 +75,6 @@ func _run() -> void:
 		_fresh_packer(before.battle, LAYER.new())
 		_fresh_packer(after.battle, HUD.PlatePack.new())
 		_fight(pair)
-		await _reveal(after.battle)
 	for side: Dictionary in [before, after]:
 		if side.has("battle"):
 			side.battle.queue_free()
@@ -71,15 +86,24 @@ func _run() -> void:
 
 # ---- 1. load
 
-func _load_battle(script: GDScript) -> Dictionary:
-	HULL.clear_static()
+func _battle_node(script: GDScript, stage := false) -> Node:
 	var b: Node = script.new()
 	b.args.merge({"quiet": true, "quality": "max", "sliced-load": true}, true)
+	b.stage_mode = stage
 	b.tips_off = true
 	b.external = true
 	root.add_child(b)
+	return b
+
+
+func _load_battle(script: GDScript) -> Dictionary:
+	HULL.clear_static()
+	return await _begin(_battle_node(script), WORK.scenario())
+
+
+func _begin(b: Node, scenario: Dictionary) -> Dictionary:
 	seed(4312)
-	b.start_scenario(WORK.scenario())
+	b.start_scenario(scenario)
 	var most := 0
 	var facts := []
 	var t0 := Time.get_ticks_msec()
@@ -154,39 +178,108 @@ func _window() -> void:
 	b.free()
 
 
-# ---- 2. reveal
+# ---- 2. cover
 
-# Headless draws nothing, so this plays the drawn frames itself while battle.gd paces the real warm-up.
-func _reveal(b: Node) -> void:
-	b.gfx.warmup_batch = STAGE_IN.WARM_BATCH
-	var done := [false]
-	var warm := func() -> void:
-		await b.gfx.warmup(b.cam)
-		done[0] = true
-	warm.call()
-	var paced := [0]
-	var pace := func() -> void:
-		paced[0] = 1 if await b._pace_warmup(b._build_gen, done) else -1
-	pace.call()
-	var parked := []
-	var frames := 0
-	var shown := 0
-	var most := 0
-	var t0 := Time.get_ticks_msec()
-	while paced[0] == 0 and Time.get_ticks_msec() - t0 < 60000:
+# Astra on PR 4316: the count started under the wreck and camera frames could end on the opening view's second draw, and
+# nothing watched the two draws after it. A pipeline built on draw 4 still dropped the cover on draw 4.
+func _cover() -> void:
+	var b := Cover.new()
+	root.add_child(b)
+	# what happens, the draw the early count ends on, the draw that builds a pipeline, the slow draw, may the cover drop
+	for row: Array in [["nothing new is drawn", 2, 0, 0, true], ["the early count ends on draw 9", 9, 0, 0, true],
+			["draw 4 builds a pipeline", 2, 4, 0, false], ["draw 3 builds a pipeline", 2, 3, 0, false],
+			["draw 1 builds a pipeline", 2, 1, 0, false], ["draw 4 is slow", 2, 0, 4, false],
+			["draw 6 builds a pipeline before the early count ends", 9, 6, 0, false],
+			["the early count ended before the opening view", 0, 0, 0, false]]:
+		var quiet := []
+		var draws := 0
+		for attempt in 3:
+			b.built = 7
+			quiet = []
+			draws = 0
+			var early := [row[1] == 0]
+			var wait := func() -> void:
+				quiet.append(await b._home_quiet(b._build_gen, early, 7))
+			wait.call()
+			while quiet.is_empty() and draws < 40:
+				draws += 1
+				if draws == row[1]:
+					early[0] = true
+				if draws == row[2]:
+					b.built += 1
+				if draws == row[3]:
+					OS.delay_msec(130)
+				await process_frame
+			if quiet == [row[4]] or not row[4]:
+				break   # another program can slow a quiet draw, so only a quiet row is tried again
+		_check(quiet == [row[4]] and (draws >= maxi(BATTLE.SETTLE_HOME_FRAMES, row[1]) if row[4] else true),
+			"%s: the cover %s (draw %d)" % [row[0], "drops" if row[4] else "waits for the whole quiet again", draws])
+	b.queue_free()
+
+
+# ---- 5. stage
+
+func _objective_guide(b: Node) -> Dictionary:
+	for guide: Dictionary in b.hud._edge_guides:
+		if guide.get("objective", false):
+			return guide
+	return {}
+
+
+# Turn the camera and re-read the panels until the two counts an edge guide is filed under reach these.
+func _count_to(b: Node, vs: Vector2, counts: Vector2i) -> void:
+	while b._guide_rev < counts.y:
+		b._visible_frame = {}
+		b._step_battle_framing()
+	while b._plate_cam_gen < counts.x:
+		b.cam.a += 0.0001
+		b.cam.snap()
+		b._mark_camera(vs)
+
+
+# Astra on PR 4316: the stage puts a battle's fields back by reference, so the objective's kept guide lived on while the
+# counts it is filed under went back to zero. When the next battle first looked at its objective on the same counts, it
+# got the last battle's arrow, on an objective in plain sight.
+func _stage() -> void:
+	const COUNTS := Vector2i(9000, 600)   # far past an opening's own, which was (36, 18)
+	var goal := Vector3(90, 0, 45)
+	var small := WORK.scenario()
+	small.fleet = ["penitent", "harrow", "warden"]
+	small.enemies = ["c_raider", "h_picket", "b_drone"]
+	var b := _battle_node(BATTLE, true)
+	var vs := root.get_visible_rect().size
+	for battle in [1, 2]:
+		if (await _begin(b, small)).is_empty():
+			return
+		b.cam.r = 170.0
+		b.cam.t = b.cam.home
+		b.cam.snap()
+		_pass(b, vs, Vector2(-10, -10))
+		var packer = b.hud.plates_root
+		_check(b._fixed_objective == Vector3.INF and packer._ranked.size() >= 4, "battle %d seats its %d plates" % [battle, packer._ranked.size()])
+		_count_to(b, vs, COUNTS)
+		# Battle 1 looks away from its objective, battle 2 straight at it.
+		b.cam.r = 45.0
+		b.cam.t = -goal if battle == 1 else goal
+		b.cam.snap()
+		b._fixed_objective = goal
+		b._step_battle_framing()
+		var guide := _objective_guide(b)
+		_check(Vector2i(b._plate_cam_gen, b._guide_rev) == COUNTS + Vector2i(1, 0), "battle %d first looks at its objective on the same counts" % battle)
+		if battle == 1:
+			_check(not guide.is_empty(), "battle 1 has an arrow to its hidden objective")
+			b.park_stage()
+			for i in 3:
+				await process_frame
+			_check(b.reset_encounter(), "the stage resets")
+			_check(packer == b.hud.plates_root and packer._ranked.is_empty() and packer._ranked_seats.is_empty() and packer._ranked_hulls.is_empty()
+				and packer._stirred.is_empty() and packer._near.is_empty(), "the packer keeps no plate, seat or hull of battle 1")
+			b.unpark_stage()
+		else:
+			_check(guide.is_empty() and b.cam.sees_clear(goal, b._visible_regions), "battle 2 sees its objective and draws no arrow %s" % str(guide))
+	b.queue_free()
+	for i in 6:
 		await process_frame
-		if parked.is_empty():
-			parked = b.gfx._warm_parked.duplicate()
-		var now := parked.filter(func(row: Array) -> bool: return is_instance_valid(row[0]) and (row[0] as Node).is_inside_tree()).size() if frames < 400 and not parked.is_empty() and shown < parked.size() else shown
-		if now > shown:
-			frames += 1
-			most = maxi(most, now - shown)
-			shown = now
-		RenderingServer.frame_post_draw.emit()
-	_check(paced[0] == 1 and done[0] and parked.size() > 100 and shown == parked.size(), "every warm mesh enters the tree (%d of %d)" % [shown, parked.size()])
-	_check(most <= STAGE_IN.MAX_STEP and b.gfx.warmup_batch == STAGE_IN.WARM_BATCH, "at most %d in a frame, and the count is back at two" % most)
-	print("effect reveal, %d meshes: before %d frames, after %d frames" % [parked.size(), parked.size() / 2, frames])
-	_check(frames < parked.size() / 2, "the reveal takes fewer frames than two a frame")
 
 
 # ---- 3. fight

@@ -17,10 +17,6 @@ const META := &"stage_in_layers"
 const MAX_STEP := 16          # most new-material meshes given back in one frame
 const SLOW_MS := 200.0        # a draw that showed new meshes and took longer than this drops the count back to one
 const QUICK_MS := 60.0        # a draw that showed new meshes and took less than this raises it by one
-# Issue 4312: the effect warm-up's own reveal (fx/fx.gd warmup, paced by scenes/battle/battle.gd).
-const WARM_BATCH := 2         # its old fixed count and now the least, so a cold load never takes more frames than before
-const WARM_GROW_MS := 40.0    # a frame that showed meshes this fast may be followed by twice as many
-const WARM_SHRINK_MS := 80.0  # over this, half as many; over SLOW_MS, back to the least
 
 var root: Node = null
 var active := false
@@ -58,16 +54,6 @@ var paint_prime_worker := Callable()   # optional test hook overriding _bake_one
 
 static func ship_warm_enabled() -> bool:
 	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus"
-
-
-# How many warm effect meshes the next covered frame may show, from what the last frame that showed some took. Doubling
-# and halving keep the counts powers of two, so the reveal's wait on every nth mesh stays in step as n changes.
-static func next_warm_batch(batch: int, frame_ms: float) -> int:
-	if frame_ms > SLOW_MS:
-		return WARM_BATCH
-	if frame_ms > WARM_SHRINK_MS:
-		return maxi(WARM_BATCH, batch >> 1)
-	return mini(MAX_STEP, batch << 1) if frame_ms <= WARM_GROW_MS else batch
 
 
 static func paint_prime_concurrency() -> int:
