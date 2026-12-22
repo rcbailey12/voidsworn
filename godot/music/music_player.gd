@@ -260,15 +260,45 @@ static func _normalize_pairs(entry) -> Array:
 	return []
 
 
+# The pairs whose files are there. Nothing is decoded here: a battle plays one pair, so only that one is loaded
+# (issue 4325, _pick_battle_pair).
 func _playable_pairs(entry) -> Array:
 	var out: Array = []
 	for pair in _normalize_pairs(entry):
 		if pair is Array and (pair as Array).size() == 2:
 			var calm_id := String(pair[0])
 			var full_id := String(pair[1])
-			if _stream(calm_id, true) != null and _stream(full_id, true) != null:
+			if _has_file(calm_id) and _has_file(full_id):
 				out.append([calm_id, full_id])
 	return out
+
+
+# Whether _stream could play this track. A track tried before keeps the answer it gave.
+func _has_file(id: String) -> bool:
+	if _streams.has(id):
+		return _streams[id] != null
+	var t := _track(id)
+	if t.is_empty():
+		return false
+	var p := "res://music/tracks/" + String(t.get("file", ""))
+	return _imported_ok(p) or FileAccess.file_exists(p)
+
+
+# This battle's pair with both stems loaded, or [] when none plays. A pair whose file is there but does not load leaves
+# the pool, and the pair the last battle really played stays the one to avoid.
+func _pick_battle_pair(key: String, entry) -> Array:
+	var candidates := _playable_pairs(entry)
+	while not candidates.is_empty():
+		var before = _last_pair.get(key)
+		var picked := _pick_pair_non_repeating(key, candidates)
+		if _stream(String(picked[0]), true) != null and _stream(String(picked[1]), true) != null:
+			return picked
+		candidates.erase(picked)
+		if before == null:
+			_last_pair.erase(key)
+		else:
+			_last_pair[key] = before
+	return []
 
 
 func _pick_pair_non_repeating(key: String, candidates: Array) -> Array:
@@ -527,9 +557,8 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_stem_pair = false
 	# Issue 2485 / 3525: pick a playable stem pair (supporting flat objects and non-repeating arrays for Loop B).
 	var pair_key := "boss" if boss else fac
-	var candidates := _playable_pairs(_stem_pairs.get(pair_key))
-	if not candidates.is_empty():
-		var picked := _pick_pair_non_repeating(pair_key, candidates)
+	var picked := _pick_battle_pair(pair_key, _stem_pairs.get(pair_key))
+	if not picked.is_empty():
 		calm_id = String(picked[0])
 		hot_id = String(picked[1])
 		_stem_pair = true
