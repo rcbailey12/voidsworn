@@ -1005,8 +1005,6 @@ func _note_up() -> bool:
 
 func close_pause_menu() -> void:
 	if _pause_open():
-		if _note_up():
-			playtest_notes.cancel_note()   # the note over the menu goes first
 		pause_menu.close()
 	pause_menu = null
 

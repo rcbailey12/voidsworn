@@ -10,8 +10,8 @@ extends SceneTree
 ##   6. Esc steps back one layer: Key bindings, Settings, menu, game.
 ##   7. In a battle the menu really pauses: from End ship, and again with an enemy volley in the air, no enemy action, shot,
 ##      effect or rules step happens behind the menu, Settings, How to Play or an F9 note, and the turn plays on after it.
-##   8. An F9 note that is already up keeps the menu shut, and whichever of the two goes first the game gets back the pause
-##      it had before both.
+##   8. An F9 note that is already up keeps the menu shut. Asking for the menu again leaves the one that is up alone, with
+##      or without a note over it. Whichever of the two goes first, the game gets back the pause it had before both.
 ##   9. Save and Quit from a battle returns to the title with the run saved.
 ## Run: godot --headless --path godot --script res://ui/test/pause_menu_4302_check.gd
 
@@ -55,6 +55,15 @@ class TestMain extends Main:
 		if node != null and not backdrop:
 			node.set_script(HeardBattle)
 		return node
+
+# the first engine error while it listens: a signal connected twice is one, and it stops nothing by itself
+class ErrorLog extends Logger:
+	var first := ""
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool,
+			error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type != ERROR_TYPE_WARNING and first == "":
+			first = rationale if rationale != "" else code
 
 var main: TestMain
 var fails := 0
@@ -167,7 +176,7 @@ func _run() -> void:
 	await _place("battle", c, true)
 	await _enemy_turn(main.battle)
 	await _note_first("battle")
-	await _note_over_a_closing_menu()
+	await _menu_asked_again(main.battle)
 	await _save_and_quit()
 	_done()
 
@@ -414,18 +423,66 @@ func _note_first(where: String) -> void:
 	main.playtest_notes._opening = false
 
 
-# The other way round: the menu goes while a note is still up over it, as when the game leaves the screen by itself.
-func _note_over_a_closing_menu() -> void:
-	main.open_pause_menu()
+# The menu opened first, with everything that can happen to it after that, in a running game and in one already paused.
+# Astra on PR 4306: asking for the menu again closed it (the HUD hid the menu it was about to hold), which let the fight run
+# behind an open note and then left the game stopped with nothing open.
+func _menu_asked_again(b: HeardBattle) -> void:
+	var log := ErrorLog.new()
+	OS.add_logger(log)
+	for prior: bool in [false, true]:
+		var was := "paused" if prior else "running"
+		paused = prior
+		var m := main.open_pause_menu()
+		for _i in 2:
+			b._open_menu()
+		await _frames(2)
+		check(_held(b, m) and main.open_pause_menu() == m, "%s, asked again: the same menu stays up" % was)
+		await _esc()
+		check(_all_gone(b) and paused == prior, "%s, asked again: one Esc closes it and the game is %s" % [was, was])
+
+		m = main.open_pause_menu()
+		await _note_over(b, m)
+		await _look(b, _picture(b), "%s, asked again under a note" % was)
+		check(_held(b, m) and main.playtest_notes.is_modal_open(), "%s, asked again under a note: the menu and the note both stay up" % was)
+		await _esc()
+		check(_held(b, m) and not main.playtest_notes.is_modal_open(), "%s, asked again under a note: the first Esc closes the note only" % was)
+		await _esc()
+		check(_all_gone(b) and paused == prior, "%s, asked again under a note: the second closes the menu and the game is %s" % [was, was])
+
+		# whatever closes the menu from code, the note over it goes too
+		for way: Array in [["close_pause_menu", main.close_pause_menu], ["the HUD", b.hud.hide_menu], ["the menu itself", func() -> void: main.pause_menu.close()]]:
+			m = main.open_pause_menu()
+			await _note_over(b, m)
+			way[1].call()
+			await _frames(2)
+			check(_all_gone(b) and paused == prior, "%s, closed by %s under a note: nothing is left open and the game is %s" % [was, way[0], was])
+			await _esc()   # opens the menu again in a running fight; a paused one hears no key
+			await _esc()
+			check(_all_gone(b) and paused == prior, "%s, closed by %s under a note: Esc works as before" % [was, way[0]])
+			main.playtest_notes.cancel_note()
+			main.close_pause_menu()
+			paused = prior
+	paused = false
+	OS.remove_logger(log)
+	check(log.first == "", "asked again: no engine error (%s)" % log.first)
+
+
+# m stays untyped in these two: with the fault it is already freed, and the check has to say so rather than stop
+func _note_over(b: HeardBattle, m) -> void:
 	_key(KEY_F9)
 	await _frames(2)
-	check(_menu() != null and main.playtest_notes.is_modal_open(), "a note is up over the menu")
-	main.close_pause_menu()
+	b._open_menu()
+	check(main.open_pause_menu() == m, "a note over the menu: asking again returns the menu already open")
 	await _frames(2)
-	if main.playtest_notes.is_modal_open():
-		await _esc()
-	check(_menu() == null and not main.playtest_notes.is_modal_open() and not paused, "closing the menu under a note leaves the game running")
-	paused = false
+
+
+func _held(b: HeardBattle, m) -> bool:
+	return is_instance_valid(m) and _menu() == m and b.hud.menu_host == m and is_instance_valid(b.hud.menu) and paused
+
+
+func _all_gone(b: HeardBattle) -> bool:
+	return _menu() == null and not is_instance_valid(b.hud.menu) and not main.playtest_notes.is_modal_open() and not ModalFocus.any_open() \
+		and b.hud.plates_root.visible
 
 
 # Esc, Settings, How to Play and back, with an F9 note on the way: nothing in the fight may move.

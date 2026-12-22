@@ -394,6 +394,8 @@ func _let_go() -> void:
 	if not _holding:
 		return
 	_holding = false
+	if main._note_up():   # a note opened over this menu goes first, or it would put this menu's pause back later
+		main.playtest_notes.cancel_note()
 	get_tree().paused = _was_paused
 
 

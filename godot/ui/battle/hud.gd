@@ -2510,10 +2510,11 @@ func menu_row() -> int:
 	return -1
 
 
+# Null means no menu may open now, and the host already held needs nothing: hiding first would close the very menu asked for.
 func hold_menu(host: CanvasLayer) -> void:
-	hide_menu()
-	if host == null:
+	if host == null or (is_instance_valid(menu_host) and host == menu_host):
 		return
+	hide_menu()
 	menu_host = host
 	menu = host.card
 	host.closed.connect(hide_menu, CONNECT_ONE_SHOT)
