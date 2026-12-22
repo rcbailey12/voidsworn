@@ -105,6 +105,27 @@ func _check_stations(dir: String, good: Dictionary, tex: String) -> void:
 		"unknown station and ship rows fail: " + str(r.fails))
 
 
+# Issue 4328: every looped music key the player reads (music_player.gd) must name a track the package has.
+func _check_music(dir: String) -> void:
+	var at := dir + "/music_refs"
+	DirAccess.make_dir_recursive_absolute(at + "/music")
+	var row := {"file": "zz.ogg"}
+	_write(at + "/music/music.json", JSON.stringify({"tracks": {"zz": row}, "title": "zz", "map": "zz", "battle": "zz", "stings": "zz", "factions": "zz"}))
+	var good := {"tracks": {"zz": row}, "pairs": {"a": ["zz", "zz"]}, "map_loops": {"1": "zz"}, "title_loop": "zz", "yard_loop": ["zz"]}
+	for key in ["", "pairs", "map_loops", "title_loop", "yard_loop"]:
+		var stems := good.duplicate(true)
+		if key != "":
+			stems[key] = "no_such_track"
+		_write(at + "/music/stem_pairs.json", JSON.stringify(stems))
+		var bad := []
+		Main._check_audio(at, bad)
+		var refs := bad.filter(func(s): return str(s).begins_with("invalid music track reference"))
+		if key == "":
+			check(refs.is_empty(), "sound music references pass: " + str(refs))
+		else:
+			check(refs == ["invalid music track reference: no_such_track"], "a %s naming a track that is not there fails: %s" % [key, str(refs)])
+
+
 func _run() -> void:
 	check(GRAPH.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
 		"res://assets/ships/A16_23/A16_23_base.jpg", "dep_path reads the path out of a uid dependency")
@@ -300,6 +321,8 @@ func _run() -> void:
 	Main._check_audio(dir, missing)
 	for file in ["muzzle_flow.png", "impact_thickness.png", "music/music.json", "stem_pairs.json", "cues.json", "clips/index.json"]:
 		check(_has(missing, file), "missing runtime asset fails: " + file)
+
+	_check_music(dir)
 
 	print("EXPORT_SHIP_CHECK " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)

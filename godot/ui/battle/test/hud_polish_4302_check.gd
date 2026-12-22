@@ -11,6 +11,8 @@ extends SceneTree
 ##   8. Off-screen markers keep off every panel, above the dock and apart; enemies are red, the objective gold, and the
 ##      chevron clears both the ring and the diamond.
 ##   9. Callouts: five roles by colour, three sizes, and what you take never looks like what you deal.
+##   -  Issue 4328: the comms banner shows all 24 admirals' names and the longest hails whole, clear of every panel, with a
+##      short fleet, a full one, a raised or docked enemy card and the compact deck.
 ##  10. The terrain key and a tip card never cover the deck.
 ##      The open log drops its oldest lines before it touches a carrier's taller deck.
 ##  11. Live battle: guns that cannot bear on the pinned enemy fade; the objective never joins the enemy count; the relay
@@ -29,6 +31,7 @@ const Board := preload("res://render/board.gd")
 const CamRig := preload("res://render/camera_rig.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const UiScale := preload("res://ui/ui_scale.gd")
+const Comms := preload("res://ui/battle/comms_banner.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
@@ -233,6 +236,8 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	if size.x == 1920:
 		check(tc.wide == (scale < 1.1), "%s: the card is wide at 100%% and stacked at 115%% and 130%%" % tag)
 
+	await _check_comms(h, tag)
+
 	# the regen tag and the section figures
 	var badge := _of(tc.items, "regen_badge")
 	check(badge.size() == 1 and str(badge[0].t) == "+3/rd · RISES" and Rect2(Vector2.ZERO, card.size).encloses(tc.regen_badge), "%s: the regen tag shows whole on the card" % tag)
@@ -298,6 +303,108 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 	check(h._end_first.size.y <= 64.0 * k and strip.encloses(h._end_first.get_global_rect()), "%s: its button keeps a button's height inside the strip (%.0f)" % [tag, h._end_first.size.y])
 	h.queue_free()
 	await _frames(2)
+
+
+func _roster(n: int) -> Array:
+	return range(n).map(func(i: int) -> Dictionary: return {"id": "p%d" % i, "name": "Unyielding Oath", "cls": "Cruiser", "code": "V15_37", "hp": 135, "maxHp": 135,
+		"shMax": 55, "shp": 40, "status": "Up", "sel": i == 0, "done": false, "flag": i == 0, "new": false, "danger": 0})
+
+
+# Every line an admiral can say as a battle opens (battle_voice.gd opening()), longest first.
+func _hails() -> Array:
+	var out: Array = []
+	var voices: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://story/data/voices.json"))
+	var said: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://story/data/situations.json"))
+	for id in voices["admirals"]:
+		for moment in ["start", "boss", "hunter"]:
+			_lines_in(voices["admirals"][id].get(moment), out)
+	_lines_in(said["by_enemy"], out)
+	_lines_in(said["by_objective"], out)
+	for fac in said["events"]:
+		_lines_in(said["events"][fac].get("deadstar"), out)
+	out.sort_custom(func(a: String, b: String) -> bool: return a.length() > b.length())
+	return out
+
+
+func _lines_in(v: Variant, out: Array) -> void:
+	if v is Dictionary:
+		for key in v:
+			_lines_in(v[key], out)
+	elif v is Array:
+		for part in v:
+			_lines_in(part, out)
+	elif v is String:
+		out.append(v.replace("{flagship}", "Unyielding Oath"))
+
+
+# Issue 4328. Nothing in the banner is cut, and the banner stands clear of every panel, wherever the fleet list leaves it.
+func _check_comms(h, tag: String) -> void:
+	var banner: Comms = h.comms
+	var L = h.ledger
+	var admirals: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["ADMIRALS"]
+	var names: Array = admirals.values().map(func(a) -> String: return str(a["n"]))
+	var hails := _hails()
+	check(names.size() == 24 and hails.size() > 300 and str(hails[0]).length() > 100, "%s: comms: 24 admirals and their opening lines are read (%d, %d)" % [tag, names.size(), hails.size()])
+	banner.set_process(false)
+	for case: Array in [[1, false, false], [1, true, false], [5, true, true], [8, false, false], [12, true, false]]:
+		var at := "%s: comms, %d ships%s%s" % [tag, case[0], ", enemy card up" if case[1] else "", ", compact deck" if case[2] else ""]
+		h.set_roster(_roster(case[0]))
+		h.set_deck_collapsed(case[2])
+		if not case[1]:
+			h.unpin_target()
+		elif not h.target_card.pinned_rect().has_area():
+			h.pin_target(_foe(), Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
+		await _frames(3)
+		banner.clear()
+		banner.enqueue(Comms.Kind.HAIL, {"id": "adm", "name": names[0]}, hails[0])
+		h._layout()
+		h.comms_still = true
+		banner._process(0.0)
+		h._layout()
+		check(banner.visible and L.comms_slot.size.x >= roundf(400.0 * h.k) - 1.0, "%s: it shows in its full 400 px slot (%s)" % [at, L.comms_slot])
+		var cut: Array = []
+		for name: String in names:
+			banner.current["identity"]["name"] = name
+			banner._show_message()
+			var label: Label = banner._speaker
+			var font_px := label.get_theme_font_size("font_size")
+			if label.get_theme_font("font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x > label.size.x or font_px < roundi(26.0 * h.k):
+				cut.append(name)
+		check(cut.is_empty(), "%s: every admiral's name is whole at 26 px or more (cut: %s)" % [at, str(cut)])
+		cut = []
+		var tall := 0.0
+		for line: String in hails + ["The lane is clear and the guns are warm. Hold formation and stay close now."]:
+			banner.current["line"] = line
+			banner._show_message()
+			var label: Label = banner._line
+			if label.get_visible_line_count() < label.get_line_count() or label.get_theme_font_size("font_size") < roundi(17.0 * h.k) or not Rect2(Vector2.ZERO, banner.size).encloses(label.get_rect()):
+				cut.append(line)
+			tall = maxf(tall, banner.size.y)
+		check(cut.is_empty(), "%s: every opening line is whole (%d cut, first: %s)" % [at, cut.size(), cut.slice(0, 1)])
+		check(banner._line.get_line_count() == 2 and banner._line.get_visible_line_count() == 2, "%s: a 75 character hail takes two lines (%d)" % [at, banner._line.get_line_count()])
+		check(banner._speaker.get_rect().end.y <= banner._line.position.y + 1.0 and banner._tag.get_rect().end.y <= banner._speaker.position.y + 1.0 * h.k,
+			"%s: tag, name and line keep to their own rows" % at)
+		check(tall <= L.comms_slot.size.y + 0.5, "%s: the tallest message fits the slot (%.0f of %.0f)" % [at, tall, L.comms_slot.size.y])
+		var room: Rect2 = L.comms_slot
+		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(room), "%s: the slot is on screen" % at)
+		var panels: Array = L.blockers.duplicate()
+		panels.append_array([L.turn_r, L.rail_r, L.ship_r, L.weapons_r, L.orders_r, L.foe_r, L.menu_r, L.log_r, h.target_card.pinned_rect(), h.legend.get_global_rect()])
+		var hit: Array = panels.filter(func(r: Rect2) -> bool: return r.has_area() and r.intersects(room.grow(-0.5)))
+		check(hit.is_empty(), "%s: clear of every panel (slot %s, under %s)" % [at, room, str(hit)])
+		# a two-line notice at the top of the screen
+		h.toast("A long notice: reinforcements jump in at the far edge of the field next round, and a solar flare will knock every shield offline.")
+		await _frames(3)
+		var notice: Rect2 = h.toast_lbl.get_global_rect()
+		check(notice.has_area() and not notice.intersects(room), "%s: and of a long notice (%s, slot %s)" % [at, notice, room])
+		h.toast("")
+	banner.clear()
+	banner.set_process(true)
+	h.set_deck_collapsed(false)
+	h.set_roster(_roster(1))
+	if not h.target_card.pinned_rect().has_area():
+		h.pin_target(_foe(), Vector2(root.size) * 0.5, Rect2(Vector2(root.size) * 0.5, Vector2(80, 60)))
+	await _frames(3)
+	L.ensure_layout()
 
 
 # A carrier with every order and an open three-line log: the log gives up its oldest lines before it touches the deck.

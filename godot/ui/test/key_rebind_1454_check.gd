@@ -438,7 +438,9 @@ func _check_battle_rebinding() -> void:
 				"Esc closes in-battle KeyBindingsDrawer back to the Controls menu")
 	b._threat_inputs.clear()
 	b.hud.hide_menu()
-	await _frames(4)
+	# Issue 4328: on a loaded PC a threat worker or a playback can outlast four frames, and the HUD is only current after it.
+	await _wait_idle(b)
+	_check(_idle(b), "the battle is ready again after the menu and Key bindings close")
 	_check(not queued_plan.is_empty() and b.plan != null and b.plan_k == queued_plan_k
 		and int(b.plan.get("q", -999)) == int(queued_plan.get("q", -998))
 		and int(b.plan.get("r", -999)) == int(queued_plan.get("r", -998)),
@@ -450,13 +452,15 @@ func _check_battle_rebinding() -> void:
 	await _frames(2)
 	var move_hint: String = str(b._plan_text(ship).get("hint", ""))
 	b._plan_clear()
-	var rot_t0 := Time.get_ticks_msec()
-	while (not b._can_act() or b.sel != ship) and Time.get_ticks_msec() - rot_t0 < 10000:
-		if b.sel != ship and b._can_act():
-			b.select(ship, "roster")
-		await process_frame
+	# A turn given while the threat worker runs is only queued, so there would be no plan to read yet: wait for the worker.
+	await _wait_idle(b)
+	if b.sel != ship:
+		b.select(ship, "roster")
+		await _wait_idle(b)
+	_check(_idle(b) and b._can_act() and b.sel == ship, "the ship is up and ready before it plans a turn with the new key")
 	b.hover = Vector2i(99999, 99999)
 	b._rotate(1)
+	b._refresh_ui()
 	await _frames(2)
 	var turn_hint: String = str(b._plan_text(ship).get("hint", ""))
 	b._plan_clear()

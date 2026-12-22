@@ -10,6 +10,8 @@ extends SceneTree
 ##   4. The stop's name stands alone on the map, at 1920x1080 and 2560x1440, at 1.0, 1.15 and 1.3.
 ##   5. In battle each key plays a planned move, a shot, a ram and an armed Command, and hurries an enemy turn. With nothing
 ##      planned Space and G end the ship and Enter does not. A second Space within half a second never ends the next one.
+##   6. Issue 4328: a highlighted map button takes its own Enter and Space and never jumps; a numbered battle choice follows
+##      the number it prints, whatever the weapon keys are; Space just after an armed Command runs out ends no ship.
 ## Run: godot --headless --path godot --script res://ui/test/keycap_trim_4320_check.gd -- map|screens|battle  (none: all three)
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -239,6 +241,66 @@ func _check_map() -> void:
 		check(ui.map3d._flight_id == to or ui.map3d._queued_jump or str(C.RUN.get("pos")) == to or str(C.RUN.get("curNode")) == to or C.modal_d != null, "map: %s jumps to it (%s)" % [_name(key), to])
 		await _tap(KEY_SPACE)   # Space also skips the flight
 		await _frames(10)
+	await _check_map_focus()
+
+
+func _jumping() -> bool:
+	return ui.map3d._flight_id != "" or ui.map3d._queued_jump or bool(ui.map3d.get("_flying")) or C.RUN.get("curNode") != null or C.modal_d != null
+
+
+func _map_button(named: String) -> Button:
+	var found := ui.find_child(named, true, false)
+	var b: Button = found if found is Button else (found.get_meta("button", null) if found != null else null)
+	check(b != null and b.is_visible_in_tree() and not b.disabled, "map: %s is there to press" % named)
+	if b != null:
+		b.grab_focus()
+	return b
+
+
+# Issue 4328: what the keyboard has highlighted is what Enter and Space press.
+func _check_map_focus() -> void:
+	for key: Key in CONFIRMS:
+		var at := "map, %s on a highlighted" % _name(key)
+		for named: String in ["MapKey", "FleetRefits", "HideFleet"]:
+			_new_run(101)
+			await _stand_at(1)
+			await _tap(KEY_1)
+			var fold: bool = ui.fleet_hidden
+			check(not _jumping() and ui.picked != "", "%s %s: a route is picked and nothing flies yet" % [at, named])
+			if _map_button(named) == null:
+				continue
+			await _tap(key, 8)
+			check(not _jumping(), "%s %s: it does not jump" % [at, named])
+			match named:
+				"MapKey":
+					check(ui._overlay == "key", "%s Map Key opens the map key (%s)" % [at, ui._overlay])
+					ui._close_overlay()
+				"FleetRefits":
+					check(C.page.get("kind") == "fleet", "%s Refits opens the fleet (%s)" % [at, C.page.get("kind")])
+				"HideFleet":
+					check(ui.fleet_hidden != fold, "%s Hide Fleet folds the fleet" % at)
+					ui._store_fleet_hidden(fold)
+		# the Jump button and a route's own row still fly
+		for named: String in ["JumpAction", "Route1"]:
+			_new_run(101)
+			await _stand_at(1)
+			await _tap(KEY_1)
+			if _map_button(named) == null:
+				continue
+			await _tap(key)
+			check(_jumping(), "%s %s: it jumps" % [at, named])
+			await _tap(KEY_SPACE)
+	# a number pressed after a toolbar button takes the keyboard with it, also for the route already picked
+	for again: bool in [false, true]:
+		_new_run(101)
+		await _stand_at(1)
+		if again:
+			await _tap(KEY_1)
+		if _map_button("MapKey") != null:
+			await _tap(KEY_1)
+			await _tap(KEY_ENTER)
+			check(ui._overlay == "" and _jumping(), "map: Map Key highlighted, then 1, then Enter flies route 1 (%s)" % ("picked before" if again else "a new pick"))
+		await _tap(KEY_SPACE)
 
 
 func _yard() -> Yard:
@@ -588,6 +650,9 @@ func _check_battle() -> void:
 		b.hold = false
 		await _wait_idle()
 
+	_check_choice_digits()
+	await _check_late_command()
+
 	# just handed over, a second tap of the same key is not an order
 	await _face_off(6)
 	ship = b.sel
@@ -676,6 +741,74 @@ func _check_battle() -> void:
 	await _tap(KEY_SPACE)
 	check(not KeyBindings.space_is_smart() and b.threat_on != threat and not bool(b.api.unit(ship).get("activated", false)), "battle: Space bound to the threat map only opens the threat map")
 	KeyBindings.reset_all()
+
+
+func _press(code: Key) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = true
+	root.push_input(e, true)
+
+
+func _option(code: Key) -> int:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = true
+	return b.ask_option_index(e)
+
+
+# Issue 4328: the prompt prints 1, 2, 3, so those keys mean those rows even when they now belong to other guns.
+func _check_choice_digits() -> void:
+	KeyBindings.reset_all()
+	KeyBindings.set_binding(&"vs_weapon_2", KEY_1)
+	KeyBindings.set_binding(&"vs_weapon_1", KEY_2)
+	check(KeyBindings.current_key(&"vs_weapon_1") == KEY_2 and KeyBindings.current_key(&"vs_weapon_2") == KEY_1, "choices: the first two weapon keys are swapped")
+	var got := [KEY_1, KEY_KP_1, KEY_2, KEY_KP_2, KEY_3].map(func(k): return _option(k))
+	check(got == [0, 0, 1, 1, 2], "choices: with them swapped 1 still picks the row marked 1, and 2 the row marked 2 (%s)" % str(got))
+	KeyBindings.reset_all()
+	KeyBindings.set_binding(&"vs_weapon_2", KEY_J)
+	check(_option(KEY_J) == 1 and _option(KEY_2) == 1, "choices: a letter bound to the second gun picks the second row, beside the 2")
+	KeyBindings.reset_all()
+
+
+# Issue 4328: the armed Command runs out after 3 seconds. Space at 2.8 gives it; Space at 3.1 says it is too late.
+func _check_late_command() -> void:
+	for late: bool in [false, true]:
+		var at := "battle, Space %s seconds after C" % ("3.1" if late else "2.8")
+		await _face_off(6)
+		var ship: String = b.sel
+		await _tap(KEY_C)
+		check(b.cmd_armed_t > 0.0 and b.api.can_command(), at + ": the Command is armed")
+		b.handed_t = -1.0
+		b.hud.toast("")
+		b.cmd_armed_t = Time.get_ticks_msec() / 1000.0 - (3.1 if late else 2.8)
+		_press(KEY_SPACE)   # in the same frame, so a busy PC cannot move the clock
+		if not late:
+			await _wait_idle()
+			check(not b.api.can_command() and not bool(b.api.unit(ship).get("activated", false)), at + ": it gives the Command and ends no ship")
+			continue
+		check(b.hud.toast_lbl.text.contains("not given in time") and b.hud.toast_lbl.text.contains("Press C"), "%s: it says so (%s)" % [at, b.hud.toast_lbl.text])
+		_press(KEY_SPACE)   # the same key, tapped twice
+		await _frames(6)
+		check(b.api.can_command() and b.batches.is_empty() and not b.busy and b.sel == ship and not bool(b.api.unit(ship).get("activated", false)), at + ": no Command, and the ship is not ended, on a double tap either")
+		b.handed_t = -1.0
+		await _order(KEY_SPACE)
+		check(bool(b.api.unit(ship).get("activated", false)), at + ": the next Space, with nothing armed, ends the ship")
+		b.hold = false
+		await _wait_idle()
+	# another order in between: the old Command no longer stands in the way of Space
+	await _face_off(6)
+	var up: String = b.sel
+	b.cmd_armed_t = Time.get_ticks_msec() / 1000.0 - 5.0
+	var spot := _step()
+	_click(spot.x, spot.y)
+	await _wait_idle()
+	var events := await _order(KEY_SPACE)
+	check(events.any(func(e): return e.t == "move" and e.unit == up) and b.cmd_armed_t < 0.0, "battle: a Command long run out never keeps Space from playing a planned move")
+	b.hold = false
+	await _wait_idle()
 
 
 func _run() -> void:

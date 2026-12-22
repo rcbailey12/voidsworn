@@ -690,7 +690,7 @@ static func _check_audio(dir: String, bad: Array) -> void:
 				bad.append("invalid track: " + id)
 				continue
 			_require_asset(dir.path_join("music/tracks/" + row["file"]), "AudioStream", bad)
-		for key in (["title", "map", "battle", "stings", "factions"] if name == "music" else ["pairs", "map_loops"]):
+		for key in (["title", "map", "battle", "stings", "factions"] if name == "music" else ["pairs", "map_loops", "title_loop", "yard_loop"]):
 			_check_track_refs(catalog.get(key), tracks, bad)
 	var clips := _catalog(dir.path_join("audio/clips/index.json"), bad)
 	for id in clips:

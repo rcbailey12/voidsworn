@@ -601,6 +601,8 @@ func _help_topics() -> Dictionary:
 	var keys := {"weapons": KeyBindings.weapon_keys_plain(), "pan": KeyBindings.pan_keys_summary()}
 	for action in ["turn_left", "turn_right", "confirm", "end_ship", "next_ship", "undo", "brace", "firing_arcs", "command", "ability", "ram"]:
 		keys[action] = KeyBindings.key_label("vs_" + action)
+	keys["confirm"] = KeyBindings.confirm_keys()
+	keys["end_ship"] = KeyBindings.end_ship_keys()
 	var topic := RUN_TOPIC
 	out[topic] = []
 	for entry in load("res://ui/campaign/campaign_ui.gd").HELP:

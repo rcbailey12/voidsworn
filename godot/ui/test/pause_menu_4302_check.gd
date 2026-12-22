@@ -22,6 +22,7 @@ const Parked := preload("res://render/parked.gd")
 const Title := preload("res://main/title.gd")
 const PauseMenu := preload("res://ui/pause_menu.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
@@ -234,6 +235,7 @@ func _place(where: String, c, in_battle: bool) -> void:
 			_check_card(m, tag, in_battle)
 			await _check_settings(m, tag, in_battle)
 			await _check_help(m, tag, in_battle)
+			_check_help_rebinds(m)
 			await _esc()
 			check(_menu() == null and not ModalFocus.any_open() and not paused, "%s: Esc on the menu returns to the game" % tag)
 	await _window(SIZES[0], 1.0)
@@ -324,15 +326,34 @@ func _check_help(m: PauseMenu, tag: String, in_battle: bool) -> void:
 	var tabs := m.help_panel.find_child("HelpTopics", true, false).find_children("*", "Button", true, false)
 	check(tabs.size() >= 5, "%s: the help topics are listed (%d)" % [tag, tabs.size()])
 	var body := m.help_panel.find_child("HelpBody", true, false) as Control
+	var said := {}
 	for t: Button in tabs:
 		t.pressed.emit()
+		said[t.text] = " ".join(body.find_children("*", "Label", true, false).filter(func(l): return not l.is_queued_for_deletion()).map(func(l): return l.text))
 		check(body.get_child_count() >= 2, "%s: the topic %s has words" % [tag, t.text])
 		check(_title_case(t.text), "%s: the topic button \"%s\" is in Title Case" % [tag, t.text])
 		if t.text != "Rules Reference" and m.help_topic != PauseMenu.BATTLE_TOPIC:
 			for l: Label in body.get_children().slice(1):
 				check(l.text.right(1) in [".", ")"], "%s: a %s paragraph ends with its sentence" % [tag, t.text])
+	# Issue 4328: the same keys the battle's own list names. Enter or Space plays a plan; Space or G ends the ship.
+	check(str(said.get("Your Turn", "")).contains("press Enter or Space to play the plan"), "%s: Your Turn says Enter or Space plays the plan" % tag)
+	check(str(said.get("Keys", "")).contains("Enter or Space plays the whole plan") and str(said.get("Keys", "")).contains("Space or G ends the ship"), "%s: Keys names Enter or Space, and Space or G (%s)" % [tag, said.keys()])
 	await _esc()
 	check(not is_instance_valid(m.help_panel) and m.card.visible and _menu() == m, "%s: Esc steps from How to Play to the menu" % tag)
+
+
+# Issue 4328: How to Play follows the player's own keys, and drops Space where Space is another order's.
+func _check_help_rebinds(m: PauseMenu) -> void:
+	KeyBindings.reset_all()
+	KeyBindings.set_binding(&"vs_confirm", KEY_J)
+	KeyBindings.set_binding(&"vs_end_ship", KEY_K)
+	var topics := m._help_topics()
+	check(str(topics["Your turn"]).contains("press J or Space to play the plan"), "help: Your turn follows a new Confirm key")
+	check(str(topics["Keys"]).contains("J or Space plays the whole plan") and str(topics["Keys"]).contains("Space or K ends the ship"), "help: Keys follows new Confirm and End ship keys")
+	KeyBindings.set_binding(&"vs_threat_map", KEY_SPACE)
+	topics = m._help_topics()
+	check(str(topics["Keys"]).contains("J plays the whole plan") and str(topics["Keys"]).contains(", K ends the ship"), "help: with Space bound to another order, Keys no longer offers it")
+	KeyBindings.reset_all()
 
 
 # The UI scale row rebuilds the menu at once, on the same row, and saves the choice.
