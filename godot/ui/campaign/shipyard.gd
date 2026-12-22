@@ -433,17 +433,17 @@ func _build_head(page: VBoxContainer) -> void:
 	right_col.add_child(quick_row)
 	var repairs: Array = C.preview_op("repairAll")
 	var hurt := repairs.any(func(row): return row["delta"] > 0)
-	var rep_text: String = ("Regrow entire bio-fleet for " + C.numstr(repairs[0]["cost"]) if hurt else "Bio-fleet fully regrown") if is_ch else ("Repair entire fleet for " + C.numstr(repairs[0]["cost"]) if hurt else "Fleet fully repaired")
+	var rep_text: String = ("Regrow entire bio-fleet for " + _price(repairs[0]) if hurt else "Bio-fleet fully regrown") if is_ch else ("Repair entire fleet for " + _price(repairs[0]) if hurt else "Fleet fully repaired")
 	repair_all = _campaign_button(rep_text, "repairAll")
 	repair_all.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	repair_all.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var all_box := _with_reason(quick_row, repair_all, str(repairs[0]["disabled_reason"]), hurt)
 	all_box.size_flags_horizontal = SIZE_FILL
 	# Issue 4054 A2: size the button for its widest wording (a four-digit repair bill), repaired or not, so the column
-	# keeps one width.
-	var widest: String = "Regrow entire bio-fleet for 8888" if is_ch else "Repair entire fleet for 8888"
-	var rep_w := Kit.medium_font().get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36)
-	rep_w = maxf(rep_w, Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36))
+	# keeps one width. Issue 4311: 4 is the widest digit in this face, and the side room matches _with_reason.
+	var widest: String = "Regrow entire bio-fleet for 4444 biomass" if is_ch else "Repair entire fleet for 4444 cr"
+	var rep_w := Kit.medium_font().get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44)
+	rep_w = maxf(rep_w, Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44))
 	all_box.custom_minimum_size.x = minf(px(360), maxf(all_box.custom_minimum_size.x, rep_w))
 	if hurt:
 		_wire_preview(repair_all, "repairAll", "", -1, "Regrow bio-fleet" if is_ch else "Repair fleet", all_box)
