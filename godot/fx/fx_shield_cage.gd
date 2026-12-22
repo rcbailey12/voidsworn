@@ -658,7 +658,7 @@ void fragment() {
 		lit = max(lit, m * fade);
 		weak_most = max(weak_most, weak * m);
 		if (hitw[i].w > 0.5) {
-			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 28.0), 2.0);
+			float beat = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(age * 16.0), 2.0);   // 2.5 a second, under WCAG 2.3.1's three (issue 4283)
 			strain = max(strain, m * fade * mix(beat, 0.55, fx_calm));
 		}
 	}
