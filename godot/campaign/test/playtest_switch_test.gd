@@ -14,7 +14,23 @@ func _initialize() -> void:
 	C.playtest_default = true
 	if not (C.playtestAll() and C.admiralOwned("malek") and C.admiralOwned("khepra") and C.legacyHullOn("u_carrier") and C.legacyHullOn("u_dread") and C.variantOwned("vs_penitent_l")): bad.append("on: every admiral, hull unlock and variant owned")
 	if C.legacyHullOn("chest1"): bad.append("on: only the hull unlocks, not war chests")
+	# Issue 4311: a variant the switch already owns is not for sale, on the Variants page or by a direct purchase.
+	C.META.renown = 1000
+	C.prog_tab = "variants"
+	var before = JSON.stringify(C.META)
+	for id in C.HULL_VARIANTS: C.ACT_buyVariant(id)
+	if JSON.stringify(C.META) != before: bad.append("on: buying a variant must spend no renown and record nothing")
+	C.legacyScreen()
+	if C.page["acts"].any(func(a): return a[0] == "buyVariant"): bad.append("on: the Variants page must offer no purchase")
 	C.set_playtest_all(false)
+	C.legacyScreen()
+	if not C.page["acts"].any(func(a): return a[0] == "buyVariant" and a[1] == "vs_harrow_t"): bad.append("off: the Variants page must offer the unowned variant again")
+	C.ACT_buyVariant("vs_harrow_t")
+	if float(C.META.renown) != 1000.0 - float(C.HULL_VARIANTS["vs_harrow_t"].cost) or not C.variantOwned("vs_harrow_t"): bad.append("off: a variant costs its renown once and is then owned")
+	C.ACT_buyVariant("vs_harrow_t")
+	if float(C.META.renown) != 1000.0 - float(C.HULL_VARIANTS["vs_harrow_t"].cost): bad.append("off: an owned variant must not be bought twice")
+	C.META.variants.erase("vs_harrow_t")
+	C.META.renown = 0
 	if C.playtestAll() or C.admiralOwned("malek"): bad.append("the player's off choice must override the default")
 	if C.META["admirals"].size() != 1 or C.META["unlocked"].size() != 0 or float(C.META["renown"]) != 0.0: bad.append("META underneath must be untouched")
 	C.seed_rng(3730)

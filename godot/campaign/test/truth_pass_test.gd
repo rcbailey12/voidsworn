@@ -143,7 +143,7 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 	c.shipyardScreen(yard)
 	ui._acts = c.page["acts"]
 	var panel: Control = ui._shipyard()
-	_check("Repairs cost 1.25 credits per 2 hull, rounded up" in _text(panel) and ui._yard_bar.text == "Repair entire fleet for 7",
+	_check("Repairs cost 1.25 credits per 2 hull, rounded up" in _text(panel) and ui._yard_bar.text == "Repair entire fleet for 7 cr",
 		"Lean coffers changes both the shipyard rate and the quoted repair bill")
 	panel.free()
 	c.act("repairAll")
