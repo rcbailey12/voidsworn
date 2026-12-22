@@ -28,6 +28,7 @@ const PATIENCE_MS := 20_000   # for workers to get somewhere. The first wait to 
 var beam_seen := 0
 var beam_stale := 0
 var patience := PATIENCE_MS
+var crew: Node3D   # the effects node whose workers are waited for, for the log
 
 
 func _run() -> void:
@@ -172,12 +173,12 @@ func _start(lane: Lane, name: String, bytes: int, dying := false) -> Thread:
 
 # Until the lane passed `count` surfaces.
 func _until(lane: Lane, count: int) -> void:
-	_asleep_until(func() -> bool: return lane.passed().size() >= count)
+	_asleep_until("%d surfaces through the gate" % count, func() -> bool: return lane.passed().size() >= count)
 
 
 # Until so many surfaces wait, so many of them dying hulls'.
 func _until_counts(waiting: int, dying: int) -> bool:
-	return _asleep_until(func() -> bool:
+	return _asleep_until("%d at the gate, %d of them dying" % [waiting, dying], func() -> bool:
 		GATE._lock.lock()
 		var now := GATE._waiting == waiting and GATE._dying == dying
 		GATE._lock.unlock()
@@ -185,12 +186,14 @@ func _until_counts(waiting: int, dying: int) -> bool:
 
 
 # The main thread only sleeps here, never touches the renderer: the headless one cannot make meshes on two threads at once.
-# The limit is far past what any of it takes on a loaded PC. Whatever runs into it fails the check, by name in the log.
-func _asleep_until(ready: Callable) -> bool:
+# The limit is far past what any of it takes on a loaded PC. Whatever runs into it fails the check, with what it waited for
+# and where the gate and every cut and wound stood.
+func _asleep_until(what: String, ready: Callable) -> bool:
 	var from := Time.get_ticks_msec()
 	while not ready.call():
 		if Time.get_ticks_msec() - from >= patience:
-			_check(false, "the workers got there within %d ms (gate %s)" % [patience, _gate_now()])
+			_check(false, "%s within %d ms (gate: %s; work: %s; %d of %d pool threads take cuts)"
+				% [what, patience, _gate_now(), _work_now(), _cut_workers(), _pool_threads()])
 			patience = 1000
 			return false
 		OS.delay_msec(1)
@@ -199,13 +202,27 @@ func _asleep_until(ready: Callable) -> bool:
 
 func _gate_now() -> String:
 	GATE._lock.lock()
-	var now := "owner %d, left %d, waiting %d, dying %d" % [GATE._owner, GATE._left, GATE._waiting, GATE._dying]
+	var now := "owner %d, left %d, waiting %d, dying %d, passed %d, forced %d" % [GATE._owner, GATE._left, GATE._waiting,
+		GATE._dying, GATE._surfaces, GATE._forced]
 	GATE._lock.unlock()
 	return now
 
 
+func _work_now() -> String:
+	var rows: Array[String] = []
+	if is_instance_valid(crew):
+		for id: String in crew.ships:
+			var ship = crew.ships[id]
+			var cut: DEATH.CutWork = ship.get_meta("cut_work", null)
+			if cut != null:
+				rows.append("%s's cut, task %d, at '%s'" % [id, cut.task, cut.stage()])
+			if ship.damage_pending():
+				rows.append("%s's wound, task %d" % [id, ship._dmg_task])
+	return ", ".join(rows) if not rows.is_empty() else "none"
+
+
 func _until_waiting(dying: int) -> void:
-	_asleep_until(func() -> bool:
+	_asleep_until("%d dying at the gate" % dying, func() -> bool:
 		GATE._lock.lock()
 		var now: int = GATE._dying
 		GATE._lock.unlock()
@@ -323,7 +340,7 @@ func _check_crowd() -> void:
 		tasks.append(WorkerThreadPool.add_task(func() -> void: GATE.enter(10), true))
 	var others := WorkerThreadPool.add_group_task(func(_i: int) -> void: pass, threads, -1, true)
 	var held: int = GATE.held_limit()
-	var free := _asleep_until(func() -> bool:
+	var free := _asleep_until("half the pool at the gate and other work done", func() -> bool:
 		GATE._lock.lock()
 		var settled: bool = GATE._waiting == held and GATE._forced == threads - held
 		GATE._lock.unlock()
@@ -363,8 +380,9 @@ func _hold_gate(room := 0) -> void:
 	GATE.take_counts()
 
 
+# Whoever holds it, the check or a battle whose deaths stalled: nothing is torn down with a worker still held.
 func _free_gate() -> void:
-	GATE.open(HOLDER)
+	GATE.open(GATE._owner)
 	DEATH.live_fight = GATE.live()   # a battle that ended while the check held its gate left it to the holder
 	GATE.frame_bytes = GATE.FRAME_BYTES
 	GATE.stale_us = GATE.STALE_US
@@ -380,6 +398,7 @@ func _hulls(flag: String, seed: int, rows: Array) -> Fleet:
 	side.fx = _effects(flag, seed, side.place)
 	side.fx.warmed = true
 	side.fx.worker_meshes = true
+	crew = side.fx
 	for i in rows.size():
 		_add(side, _hull(side, rows[i][0], rows[i][1], rows[i][2]), Vector3(i * 30.0, 0, 0))
 	return side
@@ -436,7 +455,7 @@ func _check_breach_worker() -> void:
 	var held := _until_counts(1, 0)
 	_check(held and GATE.take_counts()["surfaces"] == 0 and not WorkerThreadPool.is_task_completed(task), "a wound's rebuild waits at a full gate on its worker")
 	GATE.open(HOLDER)
-	_asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task))
+	_asleep_until("the freed rebuild done", func() -> bool: return WorkerThreadPool.is_task_completed(task))
 	var counts := GATE.take_counts()
 	var size := _rebuild_size(work.out)
 	_check(size[2] == size[0] + 2 and work.out["inside"] != null and work.out["skin"] != null and [counts["surfaces"], counts["bytes"]] == [size[2], size[3]],
@@ -456,7 +475,7 @@ func _check_breach_worker() -> void:
 		held = _until_counts(1, 0)
 		var passed: int = GATE.take_counts()["surfaces"]
 		ship.cancel_damage()
-		var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(again))
+		var ended := _asleep_until("the rebuild cancelled at its %s done" % at, func() -> bool: return WorkerThreadPool.is_task_completed(again))
 		counts = GATE.take_counts()
 		_check(held and ended and passed == (size[0] if at == "walls" else 0) and counts["surfaces"] == 0 and seen.out.is_empty()
 			and not seen.seen.has("meshes") and seen.seen.get("inside") == null and seen.seen.get("skin") == null,
@@ -477,7 +496,7 @@ func _check_killed_at_the_gate() -> void:
 	var task: int = ship._dmg_task
 	var held := _until_counts(1, 0)
 	fx.death("wounded", "blast")
-	var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task))
+	var ended := _asleep_until("the dead ship's rebuild done", func() -> bool: return WorkerThreadPool.is_task_completed(task))
 	var counts := GATE.take_counts()
 	_check(held and ended and counts["surfaces"] == 0 and counts["waiting"] == 0 and not work.out.is_empty() and not work.out.has("meshes"),
 		"a ship killed while its wound waits at a full gate frees the worker, with the wound's arrays and no mesh")
@@ -506,7 +525,7 @@ func _check_killed_at_the_gate() -> void:
 	var lost: int = ship.get_meta("cut_task", -1)
 	before = _until_counts(1, 0)
 	fx.discard_ship_cut(ship)
-	ended = _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(lost))
+	ended = _asleep_until("the given up cut done", func() -> bool: return WorkerThreadPool.is_task_completed(lost))
 	_check(before and ended and GATE.take_counts()["surfaces"] == 0, "a cut the ship gave up makes no more meshes")
 	_free_gate()
 	await _end_hulls(side)
@@ -516,7 +535,8 @@ func _check_killed_at_the_gate() -> void:
 func _finish_death(fx, ship) -> String:
 	var job: Dictionary = ship.get_meta("cut_job", {})
 	for i in 600:
-		if ship.has_meta("death_hidden") or not _asleep_until(func() -> bool: return _workers_rest(fx)):
+		if ship.has_meta("death_hidden") or not _asleep_until("%s's cut done or at the gate, step %d of its death" % [ship.id, i],
+			func() -> bool: return _workers_rest(fx)):
 			break
 		fx.step(DT)
 	return str(job.get("split_route", "")) if ship.has_meta("death_hidden") and job.get("built", false) else "never"
@@ -573,7 +593,7 @@ func _check_opening_cut() -> void:
 	_check(held and moved and built_early == 0, "a ship killed while its opening cut waits at the gate builds no piece on the main thread (%s)" % [[held, moved, built_early]])
 	GATE.open(HOLDER)
 	var route := _finish_death(fx, ship)
-	_asleep_until(func() -> bool: return _workers_rest(fx))
+	_asleep_until("the opening cut done", func() -> bool: return _workers_rest(fx))
 	var surfaces := 0
 	for piece: Dictionary in cut.pieces:
 		surfaces += DEATH._piece_surface_count(piece)
@@ -625,7 +645,8 @@ func _check_live_deaths() -> void:
 			for id in ["one", "two"]:
 				fx.death(id, "blast"))
 		for step in 600:
-			if not _asleep_until(func() -> bool: return _workers_rest(fx, lanes)):
+			if not _asleep_until("both cuts done, at the gate or queued, step %d of two deaths (%s)" % [step, arm[0]],
+				func() -> bool: return _workers_rest(fx, lanes)):
 				break
 			_apart(fx.step.bind(DT))
 			for id: String in ["one", "two"]:
@@ -673,7 +694,8 @@ func _check_live_deaths() -> void:
 		else:
 			fx.release(true)
 		var left := Time.get_ticks_msec() - from
-		var done := _asleep_until(func() -> bool: return GATE.take_counts()["waiting"] == 0 and _retired_done())
+		var done := _asleep_until("every worker of a battle %s let go" % how, func() -> bool:
+			return GATE.take_counts()["waiting"] == 0 and _retired_done())
 		_check(held and done and tasks.size() == 3 and not DEATH.live_fight == not GATE.live(),
 			"a battle %s with %d uploads waiting lets every worker go, the queued cut's too (%d ms on the main thread)" % [how, 1 + cuts, left])
 		_free_gate()
