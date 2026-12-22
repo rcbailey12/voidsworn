@@ -781,6 +781,7 @@ func _check_late_command() -> void:
 		var ship: String = b.sel
 		await _tap(KEY_C)
 		check(b.cmd_armed_t > 0.0 and b.api.can_command(), at + ": the Command is armed")
+		await _wait_idle()   # an order given while the threat worker runs is only queued, and would be seen too late below
 		b.handed_t = -1.0
 		b.hud.toast("")
 		b.cmd_armed_t = Time.get_ticks_msec() / 1000.0 - (3.1 if late else 2.8)
@@ -791,7 +792,7 @@ func _check_late_command() -> void:
 			continue
 		check(b.hud.toast_lbl.text.contains("not given in time") and b.hud.toast_lbl.text.contains("Press C"), "%s: it says so (%s)" % [at, b.hud.toast_lbl.text])
 		_press(KEY_SPACE)   # the same key, tapped twice
-		await _frames(6)
+		await _wait_idle()
 		check(b.api.can_command() and b.batches.is_empty() and not b.busy and b.sel == ship and not bool(b.api.unit(ship).get("activated", false)), at + ": no Command, and the ship is not ended, on a double tap either")
 		b.handed_t = -1.0
 		await _order(KEY_SPACE)
