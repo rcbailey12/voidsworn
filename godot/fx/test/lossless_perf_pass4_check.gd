@@ -232,10 +232,10 @@ func _fight(old: Fleet, new: Fleet) -> void:
 		and new.fx.smoke_uploads > 0, "the fight reaches lit smoke, flipbooks, wreck fires and hull fragments %s" % seen)
 	_check(seen["linked"] > 0, "a wreck's fires keep whether they move one of its main pieces")
 	for key in ["weap_death", "lights", "smoke", "pools"]:
-		_time(key, spent["old"][key], spent["new"][key], STEPS)
+		# the middle frame, not the average: whichever fight reaches a shared cache first pays to fill it for both
 		each["old"][key].sort()
 		each["new"][key].sort()
-		print("TIME %-12s middle frame %5d us before, %5d after" % ["", each["old"][key][STEPS / 2], each["new"][key][STEPS / 2]])
+		_time(key, each["old"][key][STEPS / 2], each["new"][key][STEPS / 2], 1)
 	var prof: Dictionary = spent["new"]
 	_check(prof.has("lights") and prof.has("smoke") and prof.has("pools") and not prof.has("lights_pools"),
 		"the step times lights, smoke and pools apart")
