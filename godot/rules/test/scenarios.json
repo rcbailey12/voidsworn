@@ -1889,14 +1889,14 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
   "note": "Tree fixture: Tamsa Cast Twice in Light (aelith:A:0:1) repeats an extra wing strike at half damage",
-  "seed": 37100,
+  "seed": 37101,
   "admiral": "aelith",
   "fleet": [
    "i_carrier",
@@ -2023,14 +2023,14 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
   "note": "Tree fixture: Saro The Recorded Angle (vaelen:A:1:1) turns a ship before the volley",
-  "seed": 31205,
+  "seed": 31206,
   "admiral": "vaelen",
   "fleet": [
    "i_song",
@@ -2121,14 +2121,14 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
   "note": "Tree fixture: Saro The Flaw, Corrected Forever (vaelen:cap:1) keeps +15% lance damage on the volley target",
-  "seed": 31208,
+  "seed": 31209,
   "admiral": "vaelen",
   "fleet": [
    "i_song",
@@ -2624,7 +2624,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31505,
+  "seed": 31506,
   "admiral": "vex",
   "fleet": [
    "penitent"
@@ -2942,13 +2942,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31514,
+  "seed": 31520,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3002,13 +3002,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31516,
+  "seed": 31519,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3032,13 +3032,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31517,
+  "seed": 31520,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3068,7 +3068,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 31221,
+  "seed": 31226,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3126,7 +3126,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 37103,
+  "seed": 37117,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3151,12 +3151,12 @@
   "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
-  "map": "open",
+  "map": "belt",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31521,
+  "seed": 31547,
   "admiral": "thale",
   "fleet": [
    "cathedral",
@@ -3166,7 +3166,7 @@
   "enemies": [
    "h_interdictor"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "lineage": {
    "id": "thale",
    "picks": [
@@ -3180,13 +3180,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31522,
+  "seed": 31526,
   "admiral": "thale",
   "fleet": [
    "cathedral",
@@ -3210,13 +3210,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37194,
+  "seed": 37196,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3249,7 +3249,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37120,
+  "seed": 37122,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3273,13 +3273,13 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 4,
   "bot": "full",
-  "seed": 31525,
+  "seed": 31526,
   "admiral": "thale",
   "fleet": [
    "cathedral",
@@ -3469,7 +3469,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37204,
+  "seed": 37213,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -3505,7 +3505,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31807,
+  "seed": 31811,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -3538,7 +3538,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31505,
+  "seed": 31554,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -3548,11 +3548,14 @@
   ],
   "enemies": [
    "h_picket",
-   "h_interdictor",
-   "h_interdictor"
+   "h_picket",
+   "h_picket",
+   "h_picket",
+   "h_picket",
+   "h_picket"
   ],
   "rounds": 5,
-  "cmdRound": 3,
+  "cmdRound": 2,
   "lineage": {
    "id": "sekhmar",
    "picks": [
@@ -3560,19 +3563,20 @@
    ],
    "capstone": null
   },
-  "note": "Eclipse: Umbra The Copy Fires Again (sekhmar:A:1:0) fires one weapon at a new target after a volley kill"
+  "note": "Eclipse: Umbra The Copy Fires Again (sekhmar:A:1:0) fires one weapon at a new target after a volley kill",
+  "cmdAfterMove": true
  },
  "t_ecl_coronashadow": {
   "sector": 1,
   "fac": "meridian",
   "fac_player": "eclipse",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "storm",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31809,
+  "seed": 31811,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -3700,7 +3704,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31838,
+  "seed": 31839,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -3794,12 +3798,12 @@
   "fac": "meridian",
   "fac_player": "eclipse",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31843,
+  "seed": 31845,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -3988,12 +3992,12 @@
   "fac": "meridian",
   "fac_player": "eclipse",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31822,
+  "seed": 31826,
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -4055,12 +4059,12 @@
   "fac": "meridian",
   "fac_player": "eclipse",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37242,
+  "seed": 37243,
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -4189,12 +4193,12 @@
   "fac": "meridian",
   "fac_player": "eclipse",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31829,
+  "seed": 31830,
   "admiral": "nekhet",
   "fleet": [
    "d_harvester",
@@ -4476,11 +4480,13 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37251,
+  "seed": 37295,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
    "b_razor",
+   "b_razor",
+   "b_drone",
    "b_drone",
    "b_drone",
    "b_drone"
@@ -4488,9 +4494,9 @@
   "fac": "meridian",
   "enemies": [
    "h_dominion",
-   "h_picket"
+   "h_dominion"
   ],
-  "cmdRound": 3,
+  "cmdRound": 2,
   "lineage": {
    "id": "razormaw",
    "picks": [
@@ -4510,7 +4516,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31709,
+  "seed": 31710,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -4744,13 +4750,13 @@
   "sector": 1,
   "fac_player": "chorus",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 31720,
+  "seed": 31721,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4791,7 +4797,7 @@
   "enemies": [
    "h_dominion"
   ],
-  "cmdRound": 6,
+  "cmdRound": 1,
   "lineage": {
    "id": "voice",
    "picks": [
@@ -4799,7 +4805,8 @@
    ],
    "capstone": null
   },
-  "note": "Chorus: Voice Every Throat Spits (voice:A:0:1) spits when no gun can bear"
+  "note": "Chorus: Voice Every Throat Spits (voice:A:0:1) spits when no gun can bear",
+  "require_oblique_volley": true
  },
  "t_burnstays": {
   "sector": 1,
@@ -4835,13 +4842,13 @@
   "sector": 1,
   "fac_player": "chorus",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 31724,
+  "seed": 31726,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4873,7 +4880,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31640,
+  "seed": 31653,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4905,7 +4912,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 31224,
+  "seed": 31225,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -5052,7 +5059,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33002,
+  "seed": 33006,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5112,13 +5119,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33003,
+  "seed": 33005,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5185,7 +5192,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33005,
+  "seed": 33006,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5218,7 +5225,7 @@
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 33006,
+  "seed": 33010,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5245,13 +5252,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33007,
+  "seed": 33009,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5282,7 +5289,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33008,
+  "seed": 33012,
   "admiral": "grax",
   "fleet": [
    "c_marauder",
@@ -5307,13 +5314,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 37103,
+  "seed": 37105,
   "admiral": "sable",
   "fleet": [
    "c_reaver",
@@ -5406,13 +5413,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 7,
   "bot": "full",
-  "seed": 33012,
+  "seed": 33017,
   "admiral": "sable",
   "fleet": [
    "c_reaver",
@@ -5438,13 +5445,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33013,
+  "seed": 33015,
   "admiral": "sable",
   "fleet": [
    "c_marauder",
@@ -5570,7 +5577,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33017,
+  "seed": 33018,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5626,13 +5633,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
-  "map": "open",
+  "shape": "open",
+  "map": "belt",
   "dep": "line",
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33323,
+  "seed": 33354,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5641,7 +5648,8 @@
   "fac": "meridian",
   "enemies": [
    "h_interdictor",
-   "h_picket"
+   "h_picket",
+   "h_vanguard"
   ],
   "cmdRound": 2,
   "treeChoices": {},
@@ -5695,7 +5703,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33021,
+  "seed": 33025,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5757,7 +5765,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33026,
+  "seed": 33052,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5767,7 +5775,7 @@
   "enemies": [
    "h_interdictor"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "mott",
@@ -5786,7 +5794,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33024,
+  "seed": 33025,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5809,13 +5817,13 @@
   "sector": 1,
   "fac_player": "hullbreakers",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 33025,
+  "seed": 33027,
   "admiral": "vesh",
   "fleet": [
    "c_hulk",
@@ -5878,7 +5886,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 33026,
+  "seed": 33027,
   "admiral": "vesh",
   "fleet": [
    "c_hulk",
@@ -5909,7 +5917,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 33029,
+  "seed": 33032,
   "admiral": "vesh",
   "fleet": [
    "c_hulk",
@@ -6002,7 +6010,7 @@
   "kind": "battle",
   "rounds": 10,
   "bot": "full",
-  "seed": 41003,
+  "seed": 41006,
   "admiral": "vesh",
   "fleet": [
    "c_reaver",
@@ -6124,7 +6132,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37502,
+  "seed": 37503,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6599,7 +6607,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33213,
+  "seed": 33214,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6628,13 +6636,13 @@
   "sector": 1,
   "fac_player": "meridian",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33214,
+  "seed": 33216,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6704,7 +6712,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33216,
+  "seed": 33217,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6744,7 +6752,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33219,
+  "seed": 33226,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6810,13 +6818,13 @@
   "sector": 1,
   "fac_player": "meridian",
   "obj": "rout",
-  "shape": "compact",
-  "map": "open",
+  "shape": "open",
+  "map": "belt",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 15855,
+  "seed": 15883,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6830,7 +6838,7 @@
    "c_raider",
    "c_reaver"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "vorn",
@@ -6944,13 +6952,13 @@
   "sector": 1,
   "fac_player": "meridian",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 7919,
+  "seed": 7933,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -6984,7 +6992,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31520,
+  "seed": 31541,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7108,13 +7116,13 @@
   "sector": 1,
   "fac_player": "meridian",
   "obj": "rout",
-  "shape": "compact",
-  "map": "open",
+  "shape": "open",
+  "map": "belt",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33208,
+  "seed": 33234,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7127,7 +7135,7 @@
    "c_raider",
    "c_reaver"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "treeChoices": {},
   "lineage": {
    "id": "reyes",
@@ -7287,7 +7295,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 7920,
+  "seed": 7932,
   "admiral": "maren",
   "fleet": [
    "h_picket",
@@ -7322,7 +7330,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31505,
+  "seed": 31509,
   "admiral": "maren",
   "fleet": [
    "h_dominion",
@@ -7384,13 +7392,13 @@
   "sector": 1,
   "fac_player": "meridian",
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33251,
+  "seed": 33253,
   "admiral": "maren",
   "fleet": [
    "h_dominion",
@@ -7417,7 +7425,7 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -7438,7 +7446,7 @@
    "enemy": "x05"
   },
   "note": "Tree fixture: Tamsa Flight Paths in the Glass (aelith:A:0:0) pays a wing on its carrier last target",
-  "seed": 1860000000001,
+  "seed": 1860000000002,
   "lineage": {
    "id": "aelith",
    "picks": [
@@ -7572,7 +7580,7 @@
    "enemy": "x05"
   },
   "note": "Tree fixture: Tamsa The Forge Casts Ahead (aelith:cap:1) strikes again next round",
-  "seed": 41001,
+  "seed": 41006,
   "lineage": {
    "id": "aelith",
    "picks": [],
@@ -7615,7 +7623,7 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -7633,7 +7641,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Saro Light Arrives Together (vaelen:A:1:0) pays shots on a target hit this round",
-  "seed": 19,
+  "seed": 26,
   "lineage": {
    "id": "vaelen",
    "picks": [
@@ -7676,7 +7684,7 @@
   "sector": 1,
   "fac_player": "glasswrights",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -7693,7 +7701,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Vell The Mirror Steps Aside (thorne:A:1:0) dives under one enemy hex free",
-  "seed": 9,
+  "seed": 10,
   "lineage": {
    "id": "thorne",
    "picks": [
@@ -7913,7 +7921,7 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -7931,7 +7939,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex Debt Comes Due (vex:A:2:1) delays the volley and pays +20%",
-  "seed": 1860000000019,
+  "seed": 1860000000023,
   "lineage": {
    "id": "vex",
    "picks": [
@@ -7944,7 +7952,7 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -7962,7 +7970,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex The Grand Ledger (vex:cap:0) concentrates fire, shields stop first",
-  "seed": 1860000000018,
+  "seed": 1860000000019,
   "lineage": {
    "id": "vex",
    "picks": [],
@@ -7987,16 +7995,20 @@
   "fac": "meridian",
   "enemies": [
    "h_picket",
+   "h_picket",
+   "h_picket",
+   "h_picket",
    "h_picket"
   ],
-  "cmdRound": 3,
+  "cmdRound": 2,
   "note": "Tree fixture: Vex The Last Account (vex:cap:1) fires again on a kill",
-  "seed": 31516,
+  "seed": 31558,
   "lineage": {
    "id": "vex",
    "picks": [],
    "capstone": 1
-  }
+  },
+  "cmdAfterMove": true
  },
  "t7a_torpfirst": {
   "sector": 1,
@@ -8062,7 +8074,7 @@
   "sector": 1,
   "fac_player": "sunward",
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8080,7 +8092,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Malek Salvo Without End (malek:cap:0) fires a second torpedo at half",
-  "seed": 1860000000022,
+  "seed": 1860000000023,
   "lineage": {
    "id": "malek",
    "picks": [],
@@ -8109,7 +8121,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Ashgrove The Account Splits (ashgrove:A:1:0) pays a wing on a different target",
-  "seed": 41026,
+  "seed": 41031,
   "lineage": {
    "id": "ashgrove",
    "picks": [
@@ -8230,7 +8242,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38208,
+  "seed": 38210,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8244,7 +8256,7 @@
   "sector": 1,
   "obj": "rout",
   "shape": "open",
-  "map": "open",
+  "map": "belt",
   "dep": "line",
   "kind": "battle",
   "bot": "full",
@@ -8262,9 +8274,9 @@
    "h_picket",
    "h_picket"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "rounds": 4,
-  "seed": 37107,
+  "seed": 37135,
   "lineage": {
    "id": "sekhmar",
    "picks": [
@@ -8277,7 +8289,7 @@
  "t7b_ecl_formation_c": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8298,7 +8310,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38208,
+  "seed": 38212,
   "lineage": {
    "id": "anuket",
    "picks": [
@@ -8345,7 +8357,7 @@
  "t7b_ecl_shadow": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8365,7 +8377,7 @@
   ],
   "cmdRound": 2,
   "rounds": 7,
-  "seed": 37209,
+  "seed": 37210,
   "lineage": {
    "id": "anuket",
    "picks": [
@@ -8411,7 +8423,7 @@
  "t7b_ecl_archive": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8431,7 +8443,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 37421,
+  "seed": 37427,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8507,7 +8519,7 @@
  "t7b_ecl_triage": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8527,7 +8539,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 38227,
+  "seed": 38228,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8558,7 +8570,7 @@
   ],
   "cmdRound": 1,
   "rounds": 5,
-  "seed": 37412,
+  "seed": 37414,
   "lineage": {
    "id": "matriarch",
    "picks": [
@@ -8696,7 +8708,7 @@
  "t7b_ch_spat": {
   "sector": 1,
   "obj": "rout",
-  "shape": "compact",
+  "shape": "open",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8714,7 +8726,7 @@
   ],
   "cmdRound": 2,
   "rounds": 5,
-  "seed": 38207,
+  "seed": 38215,
   "lineage": {
    "id": "voice",
    "picks": [
@@ -8727,7 +8739,7 @@
  "t7b_ecl_targetarchived": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8737,16 +8749,19 @@
   "fleet": [
    "d_harvester",
    "d_jackal",
-   "d_jackal"
+   "d_jackal",
+   "d_harvester"
   ],
   "fac": "meridian",
   "enemies": [
    "h_interdictor",
+   "h_picket",
+   "h_picket",
    "h_picket"
   ],
-  "cmdRound": 2,
+  "cmdRound": 1,
   "rounds": 4,
-  "seed": 38227,
+  "seed": 38268,
   "lineage": {
    "id": "sekhmar",
    "picks": [
@@ -8754,7 +8769,8 @@
    ],
    "capstone": null
   },
-  "note": "Eclipse Umbra Target Archived Mid-Flight (sekhmar:A:1:1): a target no other ship chose pays +10 aim"
+  "note": "Eclipse Umbra Target Archived Mid-Flight (sekhmar:A:1:1): a target no other ship chose pays +10 aim",
+  "cmdAfterMove": true
  },
  "t529_roles_strike": {
   "sector": 1,
@@ -8925,7 +8941,7 @@
  "t529_nostop": {
   "sector": 1,
   "obj": "rout",
-  "shape": "open",
+  "shape": "compact",
   "map": "open",
   "dep": "line",
   "kind": "battle",
@@ -8941,11 +8957,12 @@
   "enemies": [
    "h_picket",
    "h_picket",
+   "h_picket",
    "h_picket"
   ],
   "rounds": 6,
-  "cmdRound": 2,
-  "seed": 53175,
+  "cmdRound": 1,
+  "seed": 53238,
   "note": "Issue 529: Matriarch The Brood Does Not Stop (matriarch:cap:1): an extra swarm that destroys its target strikes another enemy at half damage",
   "lineage": {
    "id": "matriarch",
@@ -9090,6 +9107,7 @@
  "s983_station_plain": {
   "note": "R314 station footprint: a plain station battle with the 19-hex station body blocking movement and line of fire, and the debris ring moved out to distance 3 and 4",
   "seed": 98322,
+  "arena": "square",
   "sector": 2,
   "admiral": "vex",
   "obj": "rout",

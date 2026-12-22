@@ -217,6 +217,17 @@ func scenario(name: String, out: String, seed_override: int = -1, file: String =
 			ships[i]["hp"] = maxi(1, floori(ships[i]["maxHp"] * fraction))
 		R.treeRoundStart()
 		R.hook("damaged fleet fixture")
+	if S.get("require_oblique_volley") == true:
+		# Voice's forward mount reaches four hexes. Put the target 74 degrees
+		# off the bow, outside normal fire and inside the skill's wider arc.
+		var shooter: Dictionary = R.caps("player")[0]
+		var foe: Dictionary = R.caps("enemy")[0]
+		foe.merge({"q": shooter.q - 1, "r": shooter.r + 4, "facing": 3}, true)
+		var gun: Dictionary = shooter.weapons[0]
+		if R.canFire(shooter, gun, foe) or not R.treeArcLegal(shooter, gun, foe):
+			printerr("FAIL: expected only the wider tree arc to bear in ", name)
+			return 1
+		R.hook("oblique volley fixture")
 	if S.get("require_player_ram") == true:
 		# Put a light escort three hexes ahead of the rammer on an open run-up.
 		var rammer: Dictionary = R.caps("player")[0]

@@ -18,7 +18,7 @@ extends SceneTree
 const API = preload("res://rules/battle_api.gd")
 const JSM = API.JSM
 const Campaign = preload("res://campaign/campaign.gd")
-const BOSS_FOOTPRINT_SEED := 30  # Sector I Sunward boss with a shipyard-bought Ascendant and a Reliquary wing.
+const BOSS_FOOTPRINT_SEED := 60  # Sector I Sunward boss with a shipyard-bought Ascendant and a Reliquary wing.
 const BOSS_FOOTPRINT_ROUND := 2  # Earliest round to reload once the wing and the Ascendant are adjacent.
 
 var api = null
