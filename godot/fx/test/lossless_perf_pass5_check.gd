@@ -677,8 +677,9 @@ func _check_live_deaths() -> void:
 		_check(new["broke"].size() == 2 and [new["broke"], new["pieces"], new["route"], new["late"]] == [old["broke"], old["pieces"], old["route"], []],
 			"and still break up on the older path's step into the same pieces, with no late shader (%s)" % name)
 	# The battle left, or the game quit, while a live wound and both wrecks wait there, or as many of them as have a lane. A cut
-	# that moved to a helper lane (issue 4326) leaves an empty turn in the queue, one more task to let go.
-	var cuts := mini(_cut_workers() + DEATH._cut_lane_budget(), 2)
+	# that moved to a helper lane (issue 4326) leaves an empty turn in the queue, one more task to let go. The older paths
+	# (VS_LOSSLESS_PERF6=0) move none.
+	var cuts := mini(_cut_workers() + (DEATH._cut_lane_budget() if WEAP.lossless_perf6() else 0), 2)
 	for how: String in ["parked", "released"]:
 		var side := _hulls("", 17, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"], ["hit", "meridian", "Cruiser"]])
 		var fx = side.fx

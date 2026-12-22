@@ -9,7 +9,6 @@ extends "res://fx/test/lossless_perf_pass5_check.gd"
 # Last the timings, old and new in turn while worker threads rebuild wounds beside them, as they do in the bench: printed,
 # never judged. Every wait goes by the clock and lets frames pass, so a pool of 2 or 4 threads is never blocked.
 
-const PLAN := preload("res://fx/fx_death_plan_math.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
 const CANON := preload("res://bench/destruct_canon.gd")
 const SWITCH6 := "VS_LOSSLESS_PERF6"
@@ -36,7 +35,7 @@ func _run() -> void:
 	world.add_child(cam)
 	cam.look_at(Vector3.ZERO)
 	cam.current = true
-	_check(BREACH.perf6 and PLAN.perf6, "the worker's part is on by default")
+	_check(BREACH.perf6 and DEATH.PLAN.perf6, "the worker's part is on by default")
 	DEATH.session_cut_off = true   # neither side may take the other's cut
 	var old := _side("0", 4326)
 	var new := _side("", 4326)
@@ -46,12 +45,14 @@ func _run() -> void:
 	_check_first_uniforms(old.fx, new.fx)
 	await _check_fight6(old, new)
 	_check_keys(new.fx)
+	_check_dark_shadow(new.fx)
 	for side: Fleet in [old, new]:
 		side.fx.release(false)
 		side.place.queue_free()
 	await process_frame
 	await _check_workers()
 	await _check_dying_cut()
+	await _check_lance_recut()
 	await _time_fight()
 	_worker_paths(true)
 	DEATH.session_cut_off = false
@@ -80,7 +81,7 @@ func _effects(flag: String, seed: int, place: Node3D) -> Node3D:
 # The worker's code reads one switch for the whole game, so it changes only while no worker runs.
 func _worker_paths(new: bool) -> void:
 	BREACH.perf6 = new
-	PLAN.perf6 = new
+	DEATH.PLAN.perf6 = new
 
 
 func _awhile(what: String, ready: Callable, limit := WAIT_MS) -> bool:
@@ -436,6 +437,16 @@ func _check_workers() -> void:
 		print("TIME %-12s before %8.1f ms a job, after %8.1f" % [row[0], row[1][0] / 6000.0, row[1][1] / 6000.0])
 
 
+# A light met dark with its shadow left on comes up when its turn comes, and its row still knows about the shadow.
+func _check_dark_shadow(fx) -> void:
+	var light: OmniLight3D = fx._lpool[0]
+	light.visible = false
+	light.shadow_enabled = true
+	fx._read_rows()
+	fx._light_on(0, light, light.position, light.light_color)
+	_check(light.visible and fx._row_on[0] == 3, "a dark light with its shadow on lights up, and its row keeps both (%s, %d)" % [light.visible, fx._row_on[0]])
+
+
 # ---------------------------------------------------------------- the dying hull's cut
 
 # Living ships' cuts hold every low-priority lane, one more of them waits, and a hull dies. The older path queues its cut
@@ -495,6 +506,46 @@ func _check_dying_cut() -> void:
 		_check(seen[name] == ([true, true, 1, true, "cut", 0] if spare else [true, true, 0, false]),
 			"now it breaks up while they still hold their lanes, at once or when a helper is done, where the pool has a lane to spare (%s, %d) %s" % [name, budget, seen[name]])
 	_check(DEATH._lanes_in_use == 0, "and every lane is given back (%d)" % DEATH._lanes_in_use)
+
+
+# A lance kills a hull whose last damage refresh is still in the line. The death gives that cut up and cuts again along the
+# beam. With one helper lane free, the lance cut gets it, never the cut nobody will draw, and that one is not made at all
+# once its turn comes. Without a lane to spare (2 threads) the lance cut is the next one in the line.
+func _check_lance_recut() -> void:
+	var side := _hulls("", 23, [["lanced", "hullbreakers", "Battleship"]])
+	var fx = side.fx
+	fx.worker_meshes = false
+	var ship = fx.ship("lanced")
+	var wall := DEATH.cold_cut_wall
+	DEATH.cold_cut_wall = 60.0
+	var hog := LaneHog.new(DEATH.low_lanes())
+	for tid in hog.tasks:
+		fx._death_cut_tasks[tid] = true
+	DEATH.precompute(fx, ship, "blast")
+	var refresh: DEATH.CutWork = ship.get_meta("cut_work", null)
+	var taken := 0
+	while DEATH._lanes_in_use < DEATH._cut_lane_budget() - 1 and DEATH.take_cut_lane():
+		taken += 1
+	var spare := DEATH._lanes_in_use < DEATH._cut_lane_budget()
+	fx.death("lanced", "cut")
+	var lance: DEATH.CutWork = ship.get_meta("cut_work", null)
+	var fresh: bool = refresh != null and lance != null and not is_same(refresh, lance)
+	_check(fresh and fx.rushed_cuts == int(spare) and fx._cut_turns.has(lance.task) == not spare,
+		"a lance kill moves its own cut to the free helper lane, not the refresh it gives up (moved %d, a lane free %s)" % [fx.rushed_cuts, spare])
+	if spare:
+		await _awhile("the lance cut's pieces", func() -> bool: return lance.base_ready())
+		_check(hog.tasks.all(func(tid): return not WorkerThreadPool.is_task_completed(tid)), "and it is made while living ships' cuts hold every low lane")
+	for i in taken:
+		DEATH.free_cut_lane()
+	for tid in hog.tasks:
+		fx._death_cut_tasks.erase(tid)
+	hog.leave()
+	await _awhile("the lance kill's cuts done", _idle.bind(fx))
+	_check(fresh and lance.base_ready() and refresh.stage() == "cut queued", "the refresh is never made, before or after (%s)" % ("none" if refresh == null else refresh.stage()))
+	DEATH.cold_cut_wall = wall
+	await _end_hulls(side)
+	FX.drain_retired()
+	_check(DEATH._lanes_in_use == 0, "and every lane is given back once more (%d)" % DEATH._lanes_in_use)
 
 
 # ---------------------------------------------------------------- the timings

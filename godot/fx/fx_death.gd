@@ -1761,12 +1761,12 @@ static func _lance_recut(fx, s) -> void:
 		# a damage refresh of the cut is still running (bench round 1: a damaged ship nearly always has one): leave it to
 		# finish on its own and start the lance cut beside it. The split checks the damage revision of any fallback.
 		var tid: int = s.get_meta("cut_task")
-		if not finish_precompute(fx, s):
+		# Issue 4326: only a look. The refresh is given up here, so it takes no helper lane from the lance cut below.
+		if not finish_precompute(fx, s, false):
 			drop_cut_meshes(fx, s)
 			s.remove_meta("cut_job")  # the detached worker still owns this result
 			s.remove_meta("cut_work")
-			tid = s.get_meta("cut_task")   # looking may have moved it to a faster lane (issue 4326)
-			fx.collect_death_cut(tid)
+			fx.drop_death_cut(tid)
 			s.remove_meta("cut_task")
 	_remember_lance(fx, s)
 	var small_open_bay := _small_open_bay(s)
@@ -2672,14 +2672,15 @@ static func _poll_dying_cut(fx, s, job: Dictionary) -> void:
 	fx.later(fx.now + 0.000001, _poll_dying_cut.bind(fx, s, job))
 
 
-static func finish_precompute(fx, s) -> bool:
+# `hurry` moves a dying ship's cut that still waits for a lane (fx.gd hurry_death_cut).
+static func finish_precompute(fx, s, hurry := true) -> bool:
 	if not s.has_meta("cut_task") or s.has_meta("death_hidden"):
 		return true
 	var tid: int = s.get_meta("cut_task")
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
 	var worker_done: bool = fx.finish_death_cut(tid)
-	if not worker_done and s.dead and cut != null and fx.get("perf6") == true:
+	if hurry and not worker_done and s.dead and cut != null and fx.get("perf6") == true:
 		cut.task = fx.hurry_death_cut(tid)
 		if cut.task != tid:
 			tid = cut.task

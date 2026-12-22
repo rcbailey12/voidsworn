@@ -2957,8 +2957,8 @@ func _light_on(k: int, l: OmniLight3D, pos: Vector3, col: Color) -> void:
 	if _row_fog[k] != _row_new[3]:
 		_row_fog[k] = _row_new[3]
 		l.light_volumetric_fog_energy = _row_new[3]
-	if _row_on[k] == 0:
-		_row_on[k] = 1
+	if (_row_on[k] & 1) == 0:
+		_row_on[k] |= 1
 		l.visible = true
 
 
@@ -4821,12 +4821,21 @@ func collect_death_cut(tid: int) -> void:
 		later(now + 0.25, collect_death_cut.bind(tid))
 
 
+# Issue 4326: a cut its ship gave up. One that no thread has begun is not made at all: its turn comes, and it does nothing.
+func drop_death_cut(tid: int) -> void:
+	var turn: CutTurn = _cut_turns.get(tid)
+	if turn != null:
+		turn.claim()
+		_cut_turns.erase(tid)
+	collect_death_cut(tid)
+
+
 func discard_ship_cut(s: SHIP) -> void:
 	DEATH.drop_cut_meshes(self, s)
 	if s.has_meta("cut_task"):
 		var tid := int(s.get_meta("cut_task"))
 		s.remove_meta("cut_task")
-		collect_death_cut(tid)
+		drop_death_cut(tid)
 	s.remove_meta("cut_work")
 	s.remove_meta("cut_job")
 	s.remove_meta("cut_prev")
