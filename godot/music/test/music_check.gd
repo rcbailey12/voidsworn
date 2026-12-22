@@ -7,6 +7,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 
 const Player := preload("res://music/music_player.gd")
 const TITLE_LOOP := "title_hollow_sun_3525"
+const YARD_LOOP := "yard_loop_3525"
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590
 
 var fails: Array = []
@@ -148,6 +149,7 @@ func _run() -> void:
 		_ok(sp.stream == m.call("_stream", vb, false), "boss victory plays the champion sting")
 	_check_2485(m)
 	_check_3525()
+	_check_4321(m)
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -508,5 +510,105 @@ func _check_3525() -> void:
 	var end_full := (f.get("_single") as AudioStreamPlayer).volume_db - float(f.get("_single_db"))
 	_ok(absf(end_full) < 0.1, "END bed reaches full target gain after 3.0 s (got %.2f dB)" % end_full)
 
+	f.call("release")
+	f.free()
+
+
+# Issue 4321 (Wave 4C): verify Ryan's 7 approved tracks (1 Shipyard loop + 6 faction Loop B stem pairs = 13 OGGs),
+# exact calm/full duration parity, non-repeating Loop A/B rotation on the live manifest, and clean Map/Shipyard/Battle
+# transitions without stuck loops or duplicate players.
+func _check_4321(m: Node) -> void:
+	var man: Dictionary = m.get("man")
+	var tracks: Dictionary = man.get("tracks", {})
+	var stem_pairs: Dictionary = m.get("_stem_pairs")
+	_ok(String(m.get("_yard_loop")) == YARD_LOOP, "yard_loop is wired to " + YARD_LOOP)
+
+	var wave4c_ids := [
+		YARD_LOOP,
+		"voidsworn_loop_b_3525_calm", "voidsworn_loop_b_3525_full",
+		"corsair_loop_b_3525_calm", "corsair_loop_b_3525_full",
+		"ithar_loop_b_3525_calm", "ithar_loop_b_3525_full",
+		"deathless_loop_b_3525_calm", "deathless_loop_b_3525_full",
+		"chorus_loop_b_3525_calm", "chorus_loop_b_3525_full",
+		"hegemony_loop_b_3525_calm", "hegemony_loop_b_3525_full",
+	]
+	for id in wave4c_ids:
+		_ok(tracks.has(id), "Wave 4C track metadata present: " + id)
+		var meta: Dictionary = tracks.get(id, {})
+		var path := "res://music/tracks/" + String(meta.get("file", ""))
+		_ok(FileAccess.file_exists(path), "Wave 4C file exists: " + path)
+		var st := m.call("_stream", id, true) as AudioStreamOggVorbis
+		var sec := float(meta.get("sec", 0.0))
+		_ok(st != null and st.loop and is_zero_approx(st.loop_offset) and absf(st.get_length() - sec) < 1.0 / 48000.0,
+			"Wave 4C stream loads and loops on exact sample grid: " + id)
+		_ok(is_zero_approx(float(meta.get("gain_db", -99.0))), "Wave 4C track plays at mastered 0.0 dB gain: " + id)
+
+	# All 6 factions have 2 valid pairs (Loop A + Loop B) with < 50 ms (exact sample) calm/full parity
+	# and non-repeating Loop A/B rotation across consecutive battles.
+	var expected_pairs := {
+		"voidsworn": [["sunward_stemloop_calm", "sunward_stemloop_full"], ["voidsworn_loop_b_3525_calm", "voidsworn_loop_b_3525_full"]],
+		"corsair": [["hullbreaker_2485_calm", "hullbreaker_2485_full"], ["corsair_loop_b_3525_calm", "corsair_loop_b_3525_full"]],
+		"ithar": [["glasswright_combo2_calm", "glasswright_combo2_full"], ["ithar_loop_b_3525_calm", "ithar_loop_b_3525_full"]],
+		"deathless": [["eclipse_2485_calm", "eclipse_2485_full"], ["deathless_loop_b_3525_calm", "deathless_loop_b_3525_full"]],
+		"chorus": [["chorus_loop_a_calm", "chorus_loop_a_full"], ["chorus_loop_b_3525_calm", "chorus_loop_b_3525_full"]],
+		"hegemony": [["directorate_2485_calm", "directorate_2485_full"], ["hegemony_loop_b_3525_calm", "hegemony_loop_b_3525_full"]],
+	}
+	var f: Node = Player.new()
+	root.add_child(f)
+	for fac in expected_pairs:
+		var want: Array = expected_pairs[fac]
+		var got := Player._normalize_pairs(stem_pairs.get(fac))
+		_ok(got.size() == 2 and got[0] == want[0] and got[1] == want[1],
+			fac + " has Loop A and Loop B wired in stem_pairs.json")
+		for pair in got:
+			var calm_st := f.call("_stream", String(pair[0]), true) as AudioStreamOggVorbis
+			var full_st := f.call("_stream", String(pair[1]), true) as AudioStreamOggVorbis
+			_ok(calm_st != null and full_st != null and absf(calm_st.get_length() - full_st.get_length()) < 0.05,
+				fac + " pair calm/full duration matches within 50 ms: " + String(pair[0]))
+		var prev_calm: AudioStream = null
+		var seen := {}
+		var repeats := 0
+		for _i in range(8):
+			f.call("play_battle", "sunward", fac)
+			var cur_calm: AudioStream = (f.get("_calm") as AudioStreamPlayer).stream
+			var cur_hot: AudioStream = (f.get("_hot") as AudioStreamPlayer).stream
+			_ok(bool(f.get("_stem_pair")) and cur_calm != null and cur_hot != null,
+				fac + " live battle plays a valid paired stem")
+			if prev_calm != null and cur_calm == prev_calm:
+				repeats += 1
+			prev_calm = cur_calm
+			seen[cur_calm] = true
+		_ok(repeats == 0 and seen.size() == 2,
+			"%s rotates cleanly between Loop A and Loop B with zero repeats (repeats=%d unique=%d)" % [fac, repeats, seen.size()])
+
+	# Live Map -> Shipyard (yard_loop_3525) -> Map (parked resume) -> Battle (Loop A/B) -> Shipyard transitions.
+	f.call("play_map", 1)
+	_step(f, 5.0)
+	var parked_pos := float(f.call("state")["single_pos"])
+	f.call("play_yard", 1)
+	_step(f, 2.5)
+	_check_single(f, "yard", YARD_LOOP)
+	_ok(is_zero_approx(float(f.get("_single_db"))), "yard_loop plays at mastered 0.0 dB gain")
+	_ok((f.get("_old") as Array).is_empty(), "Map -> Shipyard crossfade retires the old map player")
+	f.call("play_map", 1)
+	_step(f, 2.5)
+	_check_single(f, "map", "map_s1_2485")
+	_ok(absf(float(f.call("state")["single_pos"]) - (parked_pos + 2.5)) < 0.35,
+		"Shipyard -> Map resumes parked map position cleanly")
+	_ok((f.get("_old") as Array).is_empty(), "Shipyard -> Map crossfade retires the yard player")
+	f.call("play_yard", 2)
+	_step(f, 2.5)
+	_check_single(f, "yard", YARD_LOOP)
+	f.call("play_battle", "sunward", "meridian")
+	_step(f, 3.0)
+	_ok(String(f.call("state")["mode"]) == "battle" and f.get("_single") == null and (f.get("_old") as Array).is_empty()
+		and (f.get("_calm") as AudioStreamPlayer).playing and (f.get("_hot") as AudioStreamPlayer).playing,
+		"Shipyard -> Battle fades out yard_loop cleanly and starts battle stems")
+	f.call("play_yard", 2)
+	_step(f, 3.0)
+	_check_single(f, "yard", YARD_LOOP)
+	_ok(not (f.get("_calm") as AudioStreamPlayer).playing and not (f.get("_hot") as AudioStreamPlayer).playing
+		and (f.get("_old") as Array).is_empty(),
+		"Battle -> Shipyard stops battle stems cleanly with no stuck loops")
 	f.call("release")
 	f.free()

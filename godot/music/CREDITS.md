@@ -333,3 +333,20 @@ Spring Spring fanfares including `sting_fanfare` were removed). All three come f
 Ryan picked Take A, `title_hollow_sun_anthem_t1`, from the ElevenLabs `music_v2` title themes.
 `title_hollow_sun_3525.ogg` is the 73.364 s, 48 kHz stereo Vorbis master with an equal-power loop seam.
 It plays at -21 LUFS with no extra gain. War Theme (ver 2) remains the fallback.
+
+## Issue 4321 Wave 4C Shipyard loop and faction battle Loop B pairs (Dec 22 2026)
+
+Generated with ElevenLabs Music (`music_v2`) for Embers of the Hollow Sun on the owner's paid self-serve plan
+(4 Round 1 keepers and 3 Round 2 re-rolls approved by Ryan on Dec 22 2026; Refs #3525, #4255, #4321).
+All 13 mastered files are 48 kHz stereo Ogg Vorbis quality 8 loops with a 0.5 s equal-power wrap fold,
+sample-locked calm/full alignment (`sample_diff = 0`), and loudness mastered directly to target
+(-21.0 LUFS for full/yard, -23.5 LUFS for calm, true peak below -1.0 dBTP, `gain_db: 0.0`).
+- `yard_loop_3525.ogg` (source `yard_loop_t1`): Shipyard / Dry Dock orbital refit bay loop, 16 bars at 80 BPM, 47.96 s, -20.9 LUFS.
+- `voidsworn_loop_b_3525_calm.ogg` and `voidsworn_loop_b_3525_full.ogg` (source `voidsworn_b_t1`): Sunward Crusade battle Loop B, 24 bars at 92 BPM, 62.609 s, -23.5 / -21.1 LUFS.
+- `corsair_loop_b_3525_calm.ogg` and `corsair_loop_b_3525_full.ogg` (source `corsair_b_t1`): Ashfall Hullbreakers battle Loop B, 28 bars at 110 BPM, 60.851 s, -23.5 / -21.1 LUFS.
+- `ithar_loop_b_3525_calm.ogg` and `ithar_loop_b_3525_full.ogg` (source `ithar_b_r2_t1`): the Glasswrights battle Loop B, 16 bars at 90 BPM, 42.647 s, -23.6 / -21.0 LUFS.
+- `deathless_loop_b_3525_calm.ogg` and `deathless_loop_b_3525_full.ogg` (source `deathless_b_t1`): Eclipse battle Loop B, 24 bars at 90 BPM, 64.0 s, -23.5 / -21.1 LUFS.
+- `chorus_loop_b_3525_calm.ogg` and `chorus_loop_b_3525_full.ogg` (source `chorus_b_r3_t1`): the Chorus battle Loop B, 28 bars at 84 BPM, 79.92 s, -23.6 / -21.0 LUFS.
+- `hegemony_loop_b_3525_calm.ogg` and `hegemony_loop_b_3525_full.ogg` (source `hegemony_b_r2_t1`): Meridian Directorate battle Loop B, 28 bars at 92 BPM, 73.063 s, -23.6 / -21.0 LUFS.
+
+The same ElevenLabs paid self-serve indie game music terms apply. No attribution is required.
