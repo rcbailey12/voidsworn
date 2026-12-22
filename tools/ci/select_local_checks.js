@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { execFileSync } = require('node:child_process');
+const { headlessRows, WIDE_READ_CHECKS } = require('./select_checks');
 
 const ROOT = path.resolve(__dirname, '../..');
 const GODOT_DIR = path.join(ROOT, 'godot');
@@ -30,8 +31,9 @@ const INVARIANT_ANCHORS = [
       'godot/fx/fx_shaders.gd',
       'godot/gen/shaders/shader_bank_manifest.txt',
       'godot/render/shader_bank.gd',
+      'godot/tools/ci/vertex_probe.gd',
     ],
-    checks: ['wave6c_1542_perf_check', 'smoke_lighting_check'],
+    checks: ['wave6c_1542_perf_check', 'smoke_lighting_check', 'explosion_alignment_4183_check'],
     reason: 'shader bank and smoke shader contract',
   },
   {
@@ -227,21 +229,7 @@ function resolveRef(scriptRel, ref) {
 function parseHeadlessChecks(godotDir = GODOT_DIR) {
   const listPath = path.join(godotDir, 'tools/ci/godot_checks.txt');
   const raw = fs.readFileSync(listPath, 'utf8');
-  const checks = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.startsWith('headless|')) continue;
-    const [, script, setup, args] = line.split('|');
-    if (!script || !setup || setup.startsWith('step:')) continue;
-    const name = path.posix.basename(script, '.gd');
-    checks.push({
-      name,
-      script,
-      setup,
-      args: args || '-',
-      repoPath: 'godot/' + script,
-    });
-  }
-  return checks;
+  return [...headlessRows(raw, true)].map(row => ({ ...row, repoPath: 'godot/' + row.script }));
 }
 
 function parseCheckTimes(godotDir = GODOT_DIR) {
@@ -776,6 +764,16 @@ function selectLocalChecks({
     }
   }
 
+  // Put the workflow's campaign reads after edited tests, ahead of ranked neighbours.
+  if (gameFiles.some(file => file.startsWith('godot/'))) {
+    for (const script of WIDE_READ_CHECKS) {
+      const rec = idx.checkByPath.get('godot/' + script);
+      if (!rec) continue;
+      scores[rec.idx] += 500;
+      reasonsByIdx[rec.idx].push('campaign-read');
+    }
+  }
+
   // Rank candidates deterministically.
   const candidates = [...unregisteredDirect];
   for (const rec of idx.checks) {
@@ -974,6 +972,8 @@ module.exports = {
   DEFAULT_BUDGET_SEC,
   DEFAULT_JOBS,
   INVARIANT_ANCHORS,
+  parseHeadlessChecks,
+  parseCheckTimes,
   buildIndex,
   extractDiffSignals,
   getGitChanges,

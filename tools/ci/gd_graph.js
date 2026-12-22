@@ -1577,29 +1577,8 @@ function computeDeps(repoPath, root, { collectSources = false } = {}) {
 // Build a file-only index compatible with select_local_checks.selectLocalChecks() using already-read sources
 // (skips unused diff-hunk tokenization and avoids a redundant second walk of godot/).
 function buildFileOnlyCheckIndex(godotDir, scriptSources, sceneToScripts, classToFile) {
-  const listPath = path.join(godotDir, 'tools/ci/godot_checks.txt');
-  const raw = fs.readFileSync(listPath, 'utf8');
-  const checks = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.startsWith('headless|')) continue;
-    const [, script, setup, args] = line.split('|');
-    if (!script || !setup || setup.startsWith('step:')) continue;
-    checks.push({
-      name: path.posix.basename(script, '.gd'),
-      script,
-      setup,
-      args: args || '-',
-      repoPath: 'godot/' + script,
-    });
-  }
-  const times = new Map();
-  const timesPath = path.join(godotDir, 'tools/ci/godot_check_times.txt');
-  if (fs.existsSync(timesPath)) {
-    for (const line of fs.readFileSync(timesPath, 'utf8').split(/\r?\n/)) {
-      const m = /^([a-zA-Z0-9_-]+)\s+(\d+(?:\.\d+)?)\s*$/.exec(line.trim());
-      if (m) times.set(m[1], Number(m[2]));
-    }
-  }
+  const checks = selectChecks.parseHeadlessChecks(godotDir);
+  const times = selectChecks.parseCheckTimes(godotDir);
 
   const refsCache = new Map();
   const getRefs = repoPath => {
