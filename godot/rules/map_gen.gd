@@ -510,6 +510,9 @@ static func _clouds(R, m: Dictionary, reserved: Dictionary) -> bool:
 	if m.map in ["belt", "graveyard"] and not wanted.has("debris"): wanted.append("debris")
 	if m.id == "11" or (wanted.is_empty() and R.rnd() < 0.4):
 		if not wanted.has("neb"): wanted.append("neb")
+	# R366: the first two battles teach on open ground, so no ion storm there.
+	# Drop it last. A lost storm must not make room for a nebula.
+	if R.jt(R.B.cfg.get("edgeFeature")): wanted.erase("storm")
 	var available := {}
 	for h in R.boardHexes():
 		var p := _cell(h)
