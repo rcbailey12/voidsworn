@@ -1,5 +1,5 @@
 {
-  "sha256": "b5c38470fce7df4eee0b284b08e882b48cef5e2ba279d1db8be9bc418b8095b8",
+  "sha256": "ffcae84a79a1b17671b49af89a13941f5d4c13d4d9fa2ce652d18d0226692de3",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -329,8 +329,8 @@
       "khepra": {"fac":"eclipse","n":"Seveth, Twice-Restored","doc":"Counterfire","d":"All ships gain 15% hull. Ship weapons deal 10% more damage. Brace cuts hull damage by an extra 15%. A braced ship that survives a direct volley hit returns 28 hull damage.","fx":{"bracePlus":"#d:3fc3333333333333","riposte":28,"hpPct":"#d:3fc3333333333333","dmgPct":"#d:3fb999999999999a"},"start":["d_jackal","d_jackal","d_jackal","d_scythe"],"cost":80,"cmd":{"id":"iron","n":"Sunshade wall","d":"Your ships take 40% less hull damage this round. Waiting increases this to 50%, then 60%."}}
     },
     "LEGACY": {
-      "u_carrier": {"n":"Carrier hulls","d":"Carrier hulls appear in shipyards.","cost":30,"group":"Shipyards"},
-      "u_battleship": {"n":"Battleship hulls","d":"Battleship-class hulls appear in shipyards.","cost":60,"group":"Shipyards"},
+      "u_carrier": {"n":"Carrier hulls","d":"Shipyards can offer carriers to Sunward, Hullbreaker, Chorus and Glasswright fleets.","cost":30,"group":"Shipyards"},
+      "u_battleship": {"n":"Battleship hulls","d":"Shipyards can offer battleships to Sunward and Meridian fleets, and carriers to Hullbreaker, Chorus and Glasswright fleets.","cost":60,"group":"Shipyards"},
       "u_dread": {"n":"Dreadnought hulls","d":"Sunward Crusade fleets may take one Daybreak-class dreadnought.","cost":120,"group":"Shipyards","req":"u_battleship"},
       "chest1": {"n":"War chest","d":"+150 starting credits.","cost":40,"group":"Supply"},
       "cmd1": {"n":"Command authority I","d":"+2 fleet command points.","cost":35,"group":"Command"},

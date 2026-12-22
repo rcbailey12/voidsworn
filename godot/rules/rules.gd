@@ -442,6 +442,11 @@ func syncShields(t) -> void:
 		var c: float = min(float(TB.SHIELD_COV_MAX), float(cov[i]))
 		sh.append(JSM.jsround(pool * c))
 	t["sh"] = sh
+# Issue 4296: every recharge fills the pool to its cap. A pool already above the cap (overshield) is kept, never cut down.
+func _refill_shield(u, amount) -> float:
+	var before := float(z0(u.get("shp")))
+	u["shp"] = max(before, min(u["shMax"], before + amount)); syncShields(u)
+	return float(u["shp"]) - before
 func cubeRound(x: float, z: float) -> Dictionary:
 	var y = -x - z; var rx = JSM.jsround(x); var rz = JSM.jsround(z); var ry = JSM.jsround(y)
 	var dx = absf(rx - x); var dy = absf(ry - y); var dz = absf(rz - z)
@@ -770,7 +775,7 @@ func _map_trial_scale_unit(u: Dictionary) -> void:
 
 func wellTick(u, dq) -> Variant:
 	var W = B.get("well") if B != null else null
-	if not jt(W) or jt(u.get("isSq")) or jt(u.get("dead")): return null
+	if not jt(W) or jt(u.get("isSq")) or jt(u.get("dead")) or jt(u.get("treeOff")): return null
 	var d = hdist(u, W); u["gravAssist"] = false
 	if d <= WELL_ASSIST:
 		u["mp"] = u["mp"] + 1; u["gravAssist"] = true
@@ -1247,7 +1252,7 @@ func escortsBreak() -> void:
 	if boss == null or boss["hp"] > boss["maxHp"] * 0.5: return
 	var esc = []
 	for u in alive("enemy"):
-		if not is_same(u, boss) and not jt(u.get("isSq")): esc.append(u)
+		if not is_same(u, boss) and not jt(u.get("isSq")) and not jt(u.get("hunterFlag")): esc.append(u)   # issue 4296: the Hunter stays in his own boss fight
 	B["escortsFled"] = true
 	for e in esc:
 		e["dead"] = true; e["fled"] = true; emit({"t": "fled", "unit": e["id"]})
@@ -1307,19 +1312,19 @@ func startSideTurn(side) -> int:
 			var rg = u["regen"] * (B["condRegen"] if B != null and jt(B.get("condRegen")) else 1)
 			if float(z0(u.get("chainCut"))) > 0: rg = JSM.jsround(rg * (1.0 - float(u["chainCut"])))   # Chain Lightning (R246 pool): the broken shield's next recharge is cut
 			if not jt(u.get("regenLock")):
-				var shOld = float(z0(u.get("shp")))
-				u["shp"] = min(u["shMax"], shOld + rg)
-				if side == "player" and shOld > float(u["shMax"]) and capM3("flagshipStandard") and treeFlagUnit() != null and jt(treeFlagUnit().get("pflag")): u["shp"] = shOld; m3Fx(u, "flagshipStandard", "the overshield holds while the flagship lives")   # issue 1650 Unbroken Standard
-				if float(u["shp"]) > shOld: _emit_shield_regen(u, float(u["shp"]) - shOld, "turn_regen")
+				if float(z0(u.get("shp"))) > float(u["shMax"]):
+					if side == "player" and capM3("flagshipStandard") and treeFlagUnit() != null and jt(treeFlagUnit().get("pflag")): m3Fx(u, "flagshipStandard", "the overshield holds while the flagship lives")   # issue 1650 Unbroken Standard
+					else: u["shp"] = u["shMax"]   # any other overshield ends here
+				var gained := _refill_shield(u, rg)
+				if gained > 0: _emit_shield_regen(u, gained, "turn_regen")
 			syncShields(u)
 		ithChargeTurn(u)
 		if jt(u.get("fx")) and jt(u["fx"].get("stormRegen")) and u["shMax"] > 0 and not (z0(u["st"].get("shieldOff")) > 0) and not jt(u.get("regenLock")):
 			var srg = JSM.jsround(u["shMax"] * u["fx"]["stormRegen"])
 			if float(z0(u.get("chainCut"))) > 0: srg = JSM.jsround(srg * (1.0 - float(u["chainCut"])))
 			if srg > 0:
-				var shS0 = float(z0(u.get("shp")))
-				u["shp"] = min(u["shMax"], shS0 + srg); syncShields(u)
-				if float(u["shp"]) > shS0: _emit_shield_regen(u, float(u["shp"]) - shS0, "storm_regen")
+				var gained := _refill_shield(u, srg)
+				if gained > 0: _emit_shield_regen(u, gained, "storm_regen")
 		if jt(u.get("regenLock")):
 			emit({"t": "regen_unlock", "unit": u["id"]})
 		u["regenLock"] = null; u["chainCut"] = 0
@@ -1351,7 +1356,7 @@ func startSideTurn(side) -> int:
 		u["hexMoved"] = 0
 		u["intercepts"] = max(0, PD_INTERCEPTS - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 		u.erase("treeWarlord"); u["rammed"] = false; u["emerg"] = false
-		if not jt(u.get("isSq")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")):
+		if not jt(u.get("isSq")) and not jt(u.get("treeOff")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm") and not jt(g(u.get("fx"), "stormWard")):   # issue 4296: a reserve off the board takes no hazard
 			var shS = float(z0(u.get("shp"))); u["shp"] = max(0, shS - 10); syncShields(u)
 			emit({"t": "tick", "unit": u["id"], "kind": "storm", "hull": 0}); flt(u, "Ion storm", "#9fb8ff", -24)
 			shieldDrained(u, shS)   # issue 1481
@@ -1360,7 +1365,7 @@ func startSideTurn(side) -> int:
 	var ev = B.get("event")
 	if jt(ev) and ev["k"] == "flare" and B["round"] == ev["r"] and jt(ev.get("done")):
 		for u in B["units"]:
-			if not jt(u.get("dead")) and u["side"] == side and u["shMax"] > 0:
+			if not jt(u.get("dead")) and not jt(u.get("treeOff")) and u["side"] == side and u["shMax"] > 0:
 				var shF = float(z0(u.get("shp"))); u["shp"] = 0; syncShields(u); shieldDrained(u, shF)   # issue 1481: the flare plays its break
 				if shF > 0: CombatRecords.hit(B, _combat_source(null, {}, "Solar flare"), u, shF, 0.0)
 	for u in risen:
@@ -2303,11 +2308,11 @@ func hunterBreak() -> void:
 	if B == null or B.get("hunter") == null or jt(B.get("hunterBroken")) or not hunterWeak("anchor"): return
 	var f = null
 	for u in B["units"]:
-		if jt(u.get("hunterFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
+		if jt(u.get("hunterFlag")) and not jt(u.get("boss")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
 	if f == null or f["hp"] > f["maxHp"] * 0.6: return
 	B["hunterBroken"] = true; hunterTrip("anchor"); var esc = []
 	for u in alive("enemy"):
-		if not is_same(u, f) and not jt(u.get("isSq")) and not jt(u.get("transport")): esc.append(u)
+		if not is_same(u, f) and not jt(u.get("isSq")) and not jt(u.get("transport")) and not jt(u.get("boss")): esc.append(u)   # issue 4296: a boss never flees with the escorts
 	for e in esc:
 		e["dead"] = true; e["fled"] = true; emit({"t": "fled", "unit": e["id"]})
 	fleeRisers(f)
@@ -4207,6 +4212,7 @@ func ramUnit(u) -> bool:
 	for p in info.path:
 		u["q"] = p.q; u["r"] = p.r
 	u["facing"] = info.path[info.path.size() - 1].f
+	u["hexMoved"] = z0(u.get("hexMoved")) + info.path.size()   # issue 4296: the run in is movement, so later guns lose the still-ship aim
 	u["mp"] = 0; u["turnsLeft"] = 0; u["rammed"] = true
 	var e = ramEstimate(u, t, info.path.size())   # price the first ram before spending The Maw Opens
 	if mawPre: u["treeMawUsed"] = 1; treeFx(u, "mawOpens", "the maw opens")   # Grax T3b: the first ram of the burn
@@ -4279,11 +4285,15 @@ func ramUnit(u) -> bool:
 			boonFx(u, "d_jugg", "braced", -40)
 		objAfterMove(u)
 	checkEnd(); return true
+# Issue 4296: the two saves killUnit always grants. The Legion rise is a real loss and the reassemble roll can fail.
+func _death_save_ready(t) -> bool:
+	if jt(g(t.get("fx"), "lastStand")) and not jt(t.get("usedLastStand")): return true
+	return t["side"] == "player" and not jt(t.get("isSq")) and jt(runFx().get("revive")) and not jt(B.get("reviveUsed"))
 func _ai_ram_worthwhile(u, target, hit: Dictionary) -> bool:
 	# Issue 4189: price the same contact for setup, Overburn and the final decision.
 	if hit.recoil >= u.hp:
 		if jt(u.get("boss")) or jt(u.t.get("boss")) or jt(u.get("flagship")): return false
-		return hit.dmg >= target.hp and target.t.cp > u.t.cp
+		return hit.dmg >= target.hp and not _death_save_ready(target) and _cpOf(target.tpl) > _cpOf(u.tpl)
 	return hit.dmg >= target["hp"] * (0.3 if jt(RAM_FAC.get(u["fac"])) else 0.45)
 
 func _ai_would_ram(u, info) -> bool:
@@ -4938,9 +4948,8 @@ func _giveOrder_raw(u, o) -> void:
 		for w in u["weapons"]: w["fired"] = true
 		braceCover(u); relayCover(u)   # issue 1653 Brace Shield Relay
 		if jt(u["fx"].get("bastion")) and u["shMax"] > 0:
-			var shB0 = float(z0(u.get("shp")))
-			u["shp"] = u["shMax"]; syncShields(u); boonFx(u, "d_bastion", "shields full", -44)
-			if float(u["shp"]) > shB0: _emit_shield_regen(u, float(u["shp"]) - shB0, "bastion")
+			var gained := _refill_shield(u, u["shMax"]); boonFx(u, "d_bastion", "shields full", -44)
+			if gained > 0: _emit_shield_regen(u, gained, "bastion")
 	logm(String(u["name"]) + ": " + String(ORDERS[o]["n"]) + ".", pp(u))
 func abilityCd(u) -> float: return max(1, ABILITIES[u["ab"]]["cd"] - z0(u["fx"].get("cdMod")) - (1 if (u.get("side") == "player" and u["ab"] != "launch" and rfx("coolant") > 0) else 0))   # issue 1653 Cracked Coolant Manifold
 func liveFrom(u) -> Callable:
@@ -5617,7 +5626,7 @@ func treeRoundStart() -> void:
 				for u in alive("player"):
 					if jt(u.get("isSq")) or not jt(u.get("shMax")): continue
 					if z0(u["st"].get("shieldOff")) >= 99: continue
-					u["shp"] = min(u["shMax"], float(z0(u.get("shp"))) + u["regen"]); syncShields(u)
+					_refill_shield(u, u["regen"])
 					any = true
 				if any and s != null: treeFx(_treeFlag(), "rechargeLit", "shields recharge a second time")
 			if p["k"] == "holdCounted":
@@ -5627,13 +5636,13 @@ func treeRoundStart() -> void:
 			if p["k"] == "oathStillness":
 				for u in alive("player"):
 					if not jt(u.get("isSq")) and jt(u.get("shMax")) and z0(u.get("hexMoved")) == 0:
-						u["shp"] = min(u["shMax"], float(z0(u.get("shp"))) + JSM.jsround(u["shMax"] * 0.5)); syncShields(u)
+						_refill_shield(u, JSM.jsround(u["shMax"] * 0.5))
 				treeFx(_treeFlag(), "oathStillness", "the stillness recharges the wall")
 			if p["k"] == "ironTestament":
 				B["treeIronExtra"] = {"r": B["round"], "pow": z0(p.get("pow"))}
 				for u in alive("player"):
 					if not jt(u.get("isSq")) and jt(u.get("shMax")):
-						u["shp"] = min(u["shMax"], float(z0(u.get("shp"))) + JSM.jsround(u["shMax"] * 0.5)); syncShields(u)
+						_refill_shield(u, JSM.jsround(u["shMax"] * 0.5))
 				treeFx(_treeFlag(), "ironTestament", "the wall stands a second round")
 				if capM3("ironTestament"): keep.append({"k": "m3IronThird", "r": B["round"], "pow": z0(p.get("pow")) * 0.5})   # issue 1650 Third Watch Standing
 			if p["k"] == "m3IronThird":
@@ -6738,9 +6747,8 @@ func runCommand(side, c, tier) -> bool:
 			B["treePending"].append({"k": "rechargeLit", "r": B["round"]})
 		for u in alive(side):
 			if jt(u.get("shMax")):
-				var shI0 = float(z0(u.get("shp")))
-				u["shp"] = u["shMax"]; syncShields(u)
-				if float(u["shp"]) > shI0: _emit_shield_regen(u, float(u["shp"]) - shI0, "cmd_iron")
+				var gained := _refill_shield(u, u["shMax"])
+				if gained > 0: _emit_shield_regen(u, gained, "cmd_iron")
 		if side == "player":
 			for uIP in caps("player"):
 				var ovIP = treeSkill("overflow")
@@ -7667,9 +7675,8 @@ func _useAbility_raw(u, arg = null) -> bool:
 			u["abCd"] = abilityCd(u); return false
 		flt(u, "Phase jump", "#9fe3ff", -24); objAfterMove(u)
 	if a == "surge":
-		var shSg0 = float(z0(u.get("shp")))
-		u["shp"] = u["shMax"]; syncShields(u)
-		if float(u["shp"]) > shSg0: _emit_shield_regen(u, float(u["shp"]) - shSg0, "surge")
+		var gained := _refill_shield(u, u["shMax"])
+		if gained > 0: _emit_shield_regen(u, gained, "surge")
 		flt(u, "Shields surge", "#7fd6c8", -24)
 		if u["st"]["shieldOff"] < 99: u["st"]["shieldOff"] = 0
 	if a == "launch":
@@ -7759,11 +7766,11 @@ func aiCalledSec(u, w, t) -> Variant:   # Veteran only: engines on a runner, wea
 	if not aiVet() or t == null or t["side"] != "player" or jt(t.get("isSq")): return null
 	var e := expectedVs(u, w, t)
 	if e.hull >= t["hp"]: return null
-	# Each gun chooses again after the previous volley. Price the aim penalty
-	# against the shield catch on this side, including ion and piercing.
+	# Each gun chooses again after the previous volley. With the aim penalty paid, some
+	# damage has to reach the hull: by breaking this side's shield or by piercing it.
 	if t.sh[e.quad] > 0:
 		var raw: float = e.dmgMult * w.shots * maxf(0.05, e.hit - calledAim() / 100.0)
-		if raw * (1.0 - _expected_pierce(u, w)) * ionVs(u, w, t) <= t.sh[e.quad]: return null
+		if raw - _expected_absorbed(raw, _expected_pierce(u, w), t.sh[e.quad], ionVs(u, w, t)) <= 0: return null
 	var sec = null
 	if aiRunning(t): sec = "eng"
 	elif is_same(t, aiTopThreat()): sec = "prow"
@@ -8488,25 +8495,30 @@ func _ai_overburn(u, foes: Array) -> bool:
 				opens_shot = true
 	return opens_shot or burn_dist < normal_dist
 
+# Two full wings or a solid capital hit justify a charge.
+const AI_NOVA_MIN := 24.0
+
+# What a spinal blast on this hex is worth. Any ally in the blast rules it out.
+func _ai_nova_value(u, h, units: Array) -> float:
+	var value := 0.0
+	for x in units:
+		if is_same(x, u) or hdist(x, h) > 1: continue
+		if x["side"] == u["side"]: return 0.0
+		var damage := novaDamage(u, x, h)
+		var effective := minf(damage, x["hp"] + x["sh"][shieldQuad(x, u)])
+		value += minf(12.0, effective) if jt(x.get("isSq")) else effective
+	return value
+
 func _ai_nova_hex(u) -> Variant:
 	var units := alive()
 	var best = null
 	var best_value := 0.0
 	for h in novaTargets(u):
-		var value := 0.0
-		for x in units:
-			if hdist(x, h) > 1: continue
-			if x["side"] == u["side"]:
-				value = 0.0
-				break
-			var damage := novaDamage(u, x, h)
-			var effective := minf(damage, x["hp"] + x["sh"][shieldQuad(x, u)])
-			# Two full wings or a solid capital hit justify a charge.
-			value += minf(12.0, effective) if jt(x.get("isSq")) else effective
+		var value := _ai_nova_value(u, h, units)
 		if value > best_value:
 			best_value = value
 			best = h
-	return best if best_value >= 24.0 else null
+	return best if best_value >= AI_NOVA_MIN else null
 
 func aiAbilities(u, live: Callable, mode) -> bool:
 	var foes = alive("player")
@@ -8610,17 +8622,13 @@ func _ai_approach(u, ready: Array, pff: Array, runner: bool) -> AiApproach:
 			plan.bow_guns.append(w)
 	var nova_ready: bool = u.get("ab") == "nova" and canAbility(u)
 	if nova_ready or not plan.bow_guns.is_empty():
+		var units := alive()
 		for t in pff:
 			if not jt(t.get("pflag")) and not jt(t.get("boss")) and z0(t.t.get("cp")) < 3: continue
 			if not plan.bow_guns.is_empty(): plan.bow_targets.append(t)
 			if nova_ready:
 				for h in footOf(t):
-					var clear := true
-					for ally in alive(u.side):
-						if not is_same(ally, u) and hdist(ally, h) <= 1:
-							clear = false
-							break
-					if clear and minf(novaDamage(u, t, h), t.hp + t.shp) >= 24: plan.nova_centres.append(h)
+					if _ai_nova_value(u, h, units) >= AI_NOVA_MIN: plan.nova_centres.append(h)
 	if not runner:
 		for ally in caps(u.side):
 			if is_same(ally, u) or not _fp2(ally): continue

@@ -72,8 +72,11 @@ func check_opening(r: Rules, label: String) -> void:
 	check(gap >= 4, label + " fleets %d" % gap)
 	var terrain = r.B.terrain.values()
 	var required = r.g(r.sectorCond(), "terr")
+	if r.B.cfg.get("edgeFeature") == true:
+		check(not "storm" in terrain, label + " storm on a teaching strip")
+		if required == "storm": required = null
+	elif m.map == "storm": check("storm" in terrain, label + " no storm")
 	if required != null: check(required in terrain, label + " missing " + required)
-	if m.map == "storm": check("storm" in terrain, label + " no storm")
 	if m.id == "04" and m.map == "planet" and m.mx < 0:
 		check(m.planet.q + floori(m.planet.r / 2.0) == 29 - m.slide, label + " mirrored bay")
 	if m.enc == "hunt":

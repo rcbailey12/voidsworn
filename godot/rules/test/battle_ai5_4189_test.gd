@@ -119,6 +119,7 @@ func _rams(alt: bool) -> void:
 	_check(not r.tacticRam(u) and not u.dead and u.q == 7, "even a winning trade cannot sacrifice a boss")
 	u.boss = false
 	u.t = p.t
+	u.tpl = p.tpl
 	_check(not r.tacticRam(u), "equal value cannot justify fatal recoil")
 	u.hp += 1
 	_check(r._ai_would_ram(u, info), "one hull left is enough to ram")
