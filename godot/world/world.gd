@@ -1998,10 +1998,11 @@ void vertex() {
 	// world_vertex_coords: VERTEX arrives already in world space, so the card's own corners come from its UV
 	float t = 1.0 - UV.y;
 	vec3 along = head + (axis * t + curl * t * t) * INSTANCE_CUSTOM.x;
-	vec3 way = axis + curl * 2.0 * t;
 	vec3 eye = INV_VIEW_MATRIX[3].xyz;
-	// seen straight down the tail the cross product is zero: a fixed side then, and the card is faded out there (below)
-	vec3 c = cross(way, along - eye);
+	// One side for the whole ribbon. Turned to the camera step by step, the bent dust twisted into a pinched, streaky fan
+	// where it ran close to the line of sight. Straight down the tail the cross product is zero: a fixed side then, and the
+	// card is faded out there (below).
+	vec3 c = cross(axis, head - eye);
 	vec3 side = dot(c, c) > 1e-8 ? normalize(c) : normalize(cross(axis, abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 	vec3 to_head = head - eye;
 	vFade = 1.0 - smoothstep(0.82, 0.97, abs(dot(axis, to_head)) / max(length(to_head), 1e-3));
@@ -2034,7 +2035,10 @@ const COMET_TAIL_MAX := 120.0
 func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	if quality == "low":
 		return
-	var mat := _mat("crystal")
+	if not _mats.has("comet"):   # the nucleus has its own pits, as on the board; the belt's crystal look hid them
+		_mats["comet"] = WR.body_material("comet", "crystal", _look)
+		_sky_into(_mats["comet"])
+	var mat: ShaderMaterial = _mats["comet"]
 	var sun := LOOK.sky_sun_direction()
 	var away := Vector3(-sun.x, -sun.y * 0.35, -sun.z).normalized()
 	var want := COMET_MAX if r.randf() < COMET_SECOND else 1

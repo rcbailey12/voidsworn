@@ -3,6 +3,8 @@ extends SceneTree
 #   bodies: three cratered moonlets and two dark comet nuclei are in the rock library, light, with no texture inside.
 #   holes: a moon, comet, asteroid, hulk or station hole has something standing over at least 55 percent of every one of its
 #     hexes, seen from straight above, and leaves the hexes round it open. An asteroid mass is no ring of rocks.
+#   clearance: no drawn vertex of a moonlet, a nucleus or an asteroid mass, above the plane, is outside the box a ship clears over
+#     its hex (battle_flight.gd _rock_box), and those boxes lift no more parked ships than the old rock piles did.
 #   hatching: only the dead star (and the planet's collar, board_truth_4137_check) is hatched.
 #   comets: one, at most two, 130 clear of the board, with a short soft tail.
 #   terrain key: each solid piece is named apart from the Asteroids and Wreck hexes a ship can cross.
@@ -10,11 +12,15 @@ extends SceneTree
 # GitHub has no built ships: the station is a box of T2's size and every hulk code is one long stand-in hull.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const ALT := preload("res://render/altitude_band.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const API := preload("res://rules/battle_api.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const BOARD := preload("res://render/board.gd")
 const BV := preload("res://world/blocker_visuals.gd")
+const FLIGHT := preload("res://scenes/battle/battle_flight.gd")
+const HT := preload("res://render/hull_table.gd")
+const REST := preload("res://render/rest_pose.gd")
 const WORLD := preload("res://world/world.gd")
 const WR := preload("res://world/world_rocks.gd")
 
@@ -42,6 +48,18 @@ class Info extends RefCounted:
 	var WI := {}
 	func hw(q: float, r: float) -> Vector3:
 		return Vector3(HW * (q + r / 2.0), 0.0, 1.5 * HS * r)
+
+class FlyBoard extends RefCounted:
+	var blocker_visuals: Node3D
+	var at: Callable
+	func hex_world(q: int, r: int) -> Vector3:
+		return at.call(q, r)
+	func key(q: int, r: int) -> String:
+		return "%d,%d" % [q, r]
+
+class Flyer extends Node3D:   # what battle_flight.gd reads of the battle
+	var board := FlyBoard.new()
+	var V := {}
 
 class StubTables extends RefCounted:
 	var BLOCKING := {"rock": 1, "hulk": 1, "planet": 1, "station": 1}
@@ -166,14 +184,113 @@ func _holes() -> void:
 				for cell in _beside(cells):
 					_check(_share(meshes, info.hw(cell[0], cell[1]), 0.3) == 0.0, "%s: something stands on the middle of the open hex %s" % [what, str(cell)])
 				var bodies: Array = meshes.filter(func(m: MeshInstance3D) -> bool: return m.has_meta("hole_body"))
+				if kind in ["moon", "comet", "asteroid"]:
+					_clearance(what, kind, cells, info, node, meshes)
 				if kind in ["moon", "comet"]:
 					_check(bodies.size() == 1 and str(bodies[0].name) in WR.BODIES[kind], "%s: %d bodies %s" % [what, bodies.size(), str(bodies.map(func(m): return m.name))])
 				elif kind == "asteroid":
 					_asteroids(what, cells, info, meshes, bodies)
 				elif kind == "hulk":
 					_hulk(what, cells, info, node)
+				# wreck paint is shared by weak references (dead_wreck.gd _shared): held here until the meshes that wear it are gone
+				var paint: Array = []
+				for mi: MeshInstance3D in meshes:
+					for i in mi.mesh.get_surface_count():
+						paint.append(mi.get_active_material(i))
 				node.free()
+				paint.clear()
+	for body in WR.BODIES:   # six hexes round an open one: the body stands on the hole, not on its middle
+		var info := Info.new()
+		var fit: Dictionary = BV._fit_ellipse(BV.Cover.new(RING, info.hw), 0.7, 1.0)
+		_check(is_finite(fit["a"]) and fit["a"] > 5.0 and is_finite(fit["b"]) and (fit["at"] as Vector3).length() > 6.6 + fit["b"] * 0.5,
+			"%s: in a ring of six hexes the body is %s" % [body, str(fit)])
 	print("least cover of one hex: ", worst)
+	print("drawn vertices above the plane: ", _seen, ", parked poses lifted: ", _lifted, " of ", _parked)
+	for kind: String in _parked:
+		_check(_lifted.get(kind, 0) * 4 <= _parked[kind], "clearance: a %s hole lifts %d of %d parked ships; the old piles lifted 24 in 100" % [kind, _lifted.get(kind, 0), _parked[kind]])
+
+
+# What the battle flies round. Every vertex drawn over a hex is inside that hex's box, and inside one of the small boxes the
+# solver tests; and a ship at rest on the open hexes beside the hole is lifted only by rock that is there.
+var _seen := {}
+var _parked := {}
+var _lifted := {}
+var _points := {}
+func _clearance(what: String, kind: String, cells: Array, info: Info, node: Node3D, meshes: Array) -> void:
+	var b := Flyer.new()
+	b.board.blocker_visuals = node
+	b.board.at = info.hw
+	root.add_child(b)
+	var one: Array = []
+	var small: Array = []
+	var middles: Array = cells.map(func(c: Array) -> Vector3: return info.hw(c[0], c[1]))
+	for cell in cells:
+		var c := info.hw(cell[0], cell[1])
+		one.append(_ends([FLIGHT._rock_box(b, cell[0], cell[1])])[0])
+		small.append(FLIGHT._rock_boxes(b, cell[0], cell[1]))
+		for box: AABB in _ends(small[-1]):
+			var far := maxf(maxf(box.end.x - c.x, c.x - box.position.x), maxf(box.end.z - c.z, c.z - box.position.z))
+			_check(far <= FLIGHT.ROCK_REACH, "%s: hex %s has a box %.1f from its middle; the flight broadphase looks %.1f out" % [what, str(cell), far, FLIGHT.ROCK_REACH])
+	var out := 0
+	var deep := 0.0
+	var home := {}
+	for mi: MeshInstance3D in meshes:
+		if not _points.has(mi.mesh):
+			_points[mi.mesh] = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for p: Vector3 in mi.global_transform * (_points[mi.mesh] as PackedVector3Array):
+			if p.y <= 0.0:
+				continue
+			_seen[kind] = _seen.get(kind, 0) + 1
+			var spot := Vector2i(roundi(p.x), roundi(p.z))
+			if not home.has(spot):
+				home[spot] = _nearest(Vector3(spot.x, 0.0, spot.y), cells, info)
+			var i: int = home[spot]
+			if Vector2(p.x - middles[i].x, p.z - middles[i].z).length() > 8.6:   # it may be the next hex's
+				i = _nearest(Vector3(p.x, 0.0, p.z), cells, info)
+			if not (one[i] as AABB).has_point(p):
+				out += 1
+				deep = maxf(deep, p.distance_to(p.clamp(one[i].position, one[i].end)))
+			elif not _in_some(small[i], p) and not small.any(func(s: Array) -> bool: return _in_some(s, p)):
+				out += 1
+				deep = maxf(deep, 0.001)
+	_check(out == 0, "%s: %d drawn vertices outside the box a ship clears, by up to %.2f" % [what, out, deep])
+	var solids: Array = []
+	var boxes: Array = []
+	for i in cells.size():
+		solids.append_array(REST.solid_hex_boxes(info.hw(cells[i][0], cells[i][1])))
+		boxes.append_array(small[i])
+	for cell in _beside(cells):
+		for cls: String in ["Frigate", "Destroyer", "Cruiser", "Battleship"]:
+			var long: float = HT.drawn_length(HT.code_for("sunward", cls), cls)
+			var half := Vector3(long * 0.5, long * 0.125, long * 0.175)
+			for facing in 6:
+				var yaw := facing * PI / 3.0
+				var at := info.hw(cell[0], cell[1])
+				var pose := REST.solve(at, yaw, half, solids)
+				var band := ALT.resting_band(at + Basis(Vector3.UP, yaw) * (pose["shift"] as Vector3), yaw + float(pose["yaw"]), half * float(pose["scale"]), 0.0, 0.0, boxes, false)
+				_parked[kind] = _parked.get(kind, 0) + 1
+				_lifted[kind] = _lifted.get(kind, 0) + int(band > 0.01)
+	b.free()
+
+
+func _ends(boxes: Array) -> Array:
+	return boxes.map(func(box: Dictionary) -> AABB: return Transform3D(Basis(Vector3.UP, box["yaw"]), box["pos"]) * AABB(-box["half"], box["half"] * 2.0))
+
+
+func _in_some(boxes: Array, p: Vector3) -> bool:
+	for box in boxes:
+		var off: Vector3 = (p - (box["pos"] as Vector3)).rotated(Vector3.UP, -float(box["yaw"])).abs() - (box["half"] as Vector3)
+		if off.x <= 0.0 and off.y <= 0.0 and off.z <= 0.0:
+			return true
+	return false
+
+
+func _nearest(p: Vector3, cells: Array, info: Info) -> int:
+	var best := 0
+	for i in cells.size():
+		if p.distance_squared_to(info.hw(cells[i][0], cells[i][1])) < p.distance_squared_to(info.hw(cells[best][0], cells[best][1])):
+			best = i
+	return best
 
 
 func _meshes(node: Node3D) -> Array:
@@ -322,6 +439,7 @@ func _comets() -> void:
 		pairs += int(n == 2)
 		_check(n >= 1 and n <= 2, "comets: sky %d has %d" % [i, n])
 		var drawn: Array = w._batch.groups.values().map(func(g: Dictionary) -> String: return g["mesh"])
+		_check(w._batch.groups.values().all(func(g: Dictionary) -> bool: return g["mat"].get_shader_parameter("scanned") == false), "comets: sky %d hides the nucleus's own pits" % i)
 		_check(not drawn.is_empty() and drawn.all(func(m: String) -> bool: return m in WR.BODIES["comet"]), "comets: sky %d draws %s" % [i, str(drawn)])
 		var cards := w.find_child("CometTails", true, false) as MultiMeshInstance3D
 		_check(cards != null and cards.multimesh.visible_instance_count == n * 2, "comets: sky %d does not draw a dust fan and an ion wisp each" % i)
@@ -344,6 +462,7 @@ func _comets() -> void:
 		var m := RegEx.create_from_string("uniform float %s = ([0-9.]+);" % word).search(code)
 		_check(m != null and float(m.get_string(1)) >= 0.09 and float(m.get_string(1)) <= 0.13, "comets: %s is outside 0.09 to 0.13" % word)
 	_check(code.contains("2.2)") and code.contains("* 5.5)"), "comets: the tail lost its soft sides or its short fade")
+	_check(code.contains("cross(axis, head - eye)"), "comets: the tail turns to the camera step by step again; its bend twists into a streaky fan")
 
 
 # ---------------------------------------------------------------- the terrain key
@@ -378,10 +497,14 @@ func _terrain_key() -> void:
 			var rows := _key_rows(b, hud)
 			_check(rows.get(said[kind], "") == blocks, "key: a %s hole reads %s" % [kind, str(rows)])
 			_check(rows.get("Asteroids", "") == cross and rows.get("Wreck", "") == cross, "key: with a %s hole the crossable hexes read %s" % [kind, str(rows)])
-		b.V.map = {"holes": said.keys().map(func(k: String) -> Dictionary: return {"kind": k, "cells": [[7, 7]]})}
+		# all four at once, two of them twice: a row for each kind, no kind on another's row and none said again
+		b.V.map = {"holes": (said.keys() + ["moon", "asteroid"]).map(func(k: String) -> Dictionary: return {"kind": k, "cells": [[7, 7]]})}
 		var all := _key_rows(b, hud)
 		_check(said.values().all(func(n: String) -> bool: return all.get(n, "") == blocks), "key: every solid piece at once reads %s" % str(all))
-		_check(hud.rows.size() == 2, "key: the solid pieces share one row, apart from the crossable one (%d rows)" % hud.rows.size())
+		var firsts: Array = hud.rows.map(func(row: Array) -> String: return str(row[0]))
+		for kind in said:
+			_check(firsts.count(said[kind]) == 1, "key: a %s hole has %d rows of its own in %s" % [kind, firsts.count(said[kind]), str(firsts)])
+		_check(hud.rows.size() == said.size() + 1, "key: %d rows for %d solid kinds and the crossable row: %s" % [hud.rows.size(), said.size(), str(firsts)])
 	for kind in info:
 		info[kind].erase("hole_fx")
 	b.V.map = {"holes": []}

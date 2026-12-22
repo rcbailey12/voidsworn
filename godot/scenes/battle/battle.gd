@@ -9601,15 +9601,16 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 # the terrain legend (ui3d.js refreshLegend): the encounter, the zones and the terrain kinds on this board; blockers share
 # one row ("Asteroids, Station: Blocks movement and line of fire.", the blockers' shared fx words from TERRAIN_INFO)
 # Issue 4273 (Playtest 7 #011, #021): the big solid pieces (map.holes) are no terrain, so the key never named them and a
-# moonlet or a dead capital looked as crossable as the loose Asteroids and Wreck hexes. They get their own row and names.
+# moonlet or a dead capital looked as crossable as the loose Asteroids and Wreck hexes. Each kind gets a row and a name.
 const HOLE_NAME := {"moon": "Moonlet (solid)", "comet": "Comet nucleus", "asteroid": "Solid asteroid mass", "hulk": "Derelict capital"}
 
 
-# the solid pieces on this board: [names, swatch, what they do] for each different set of words, in the board's order
+# the solid pieces on this board: [name, swatch, what it does], one row for each kind, in the board's order
 func _hole_rows(present: Dictionary) -> Array:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var m = V.get("map")
-	var by_fx := {}
+	var rows: Array = []
+	var named := {}
 	for hole in (m.get("holes", []) if m is Dictionary else []):
 		var kind := str(hole.get("kind", "asteroid"))
 		if (hole.get("cells", []) as Array).is_empty() or (present.has(kind) and not HOLE_NAME.has(kind)):
@@ -9618,12 +9619,9 @@ func _hole_rows(present: Dictionary) -> Array:
 		var word: String = _R().dead_star_name(_R().RUN) if kind == "deadstar" else str(HOLE_NAME.get(kind, info.get("n", kind.capitalize())))
 		# the table's hole words (issue 4267) when it has them, else what the solid station does
 		var fx := str(info.get("hole_fx", TI.get("station", {}).get("fx", "")))
-		var names: Array = by_fx.get_or_add(fx, [])
-		if not names.has(word):
-			names.append(word)
-	var rows: Array = []
-	for fx in by_fx:
-		rows.append([", ".join(by_fx[fx]), Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx])   # the solid outline's colour
+		if not named.has(word):
+			named[word] = true
+			rows.append([word, Color(Board.SOLID_EDGE_C, 1.0).to_html(false), fx])   # the solid outline's colour
 	return rows
 
 
