@@ -7,14 +7,16 @@ extends RefCounted
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
+const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const AfterAction = preload("res://ui/campaign/after_action_report.gd")
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")
 const BONE := UiF2.TEXT_PRIMARY     # the kit's text, text_quiet, text_dim, progress and danger (T3.MEANING)
 const BONE2 := UiF2.TEXT_SECONDARY
-const BONE3 := UiF2.TEXT_MUTED
+const BONE3: Color = T3.MEANING[&"text_dim"]
 const VERD := GS.VERD
-const BLOOD := UiF2.HULL_LOW
+const BLOOD: Color = T3.MEANING[&"danger"]
 
 
 # A tow the fleet's command cap cannot take is not offered.
@@ -60,13 +62,14 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 			var spoils: float = split[0]
 			extra_line = split[1]
 			var spoil_parts: Array = split[2]
-			tally = ui.c("+", VERD) + ui.n_(C.numstr(pay + spoils), VERD) + ui.c(unit + ".", VERD)
+			# The pay is what a player looks for, so it leads the card in plain bright text; green means progress, never money.
+			tally = ui.n_("+" + C.numstr(pay + spoils), UiF2.TEXT_BRIGHT) + ui.c(unit, UiF2.TEXT_BRIGHT)
 			var tip_bits := PackedStringArray(["Battle pay +" + C.numstr(pay)])
 			for sp in spoil_parts:
 				tip_bits.append(str(sp["label"]) + " +" + C.numstr(float(sp["amount"])))
 			pay_tip = " · ".join(tip_bits) + unit + "."
 		if not tally.is_empty():
-			var tally_lbl: RichTextLabel = ui.rich(tally, 17)
+			var tally_lbl: RichTextLabel = ui.rich(tally, 26 if victory else 17)
 			tally_lbl.name = "VictoryTally"
 			tally_lbl.tooltip_text = pay_tip
 			v.add_child(tally_lbl)
@@ -97,11 +100,9 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 		var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
 		if not rows.is_empty():
 			var best := AfterAction.mvp(AfterAction.with_fleet_facts(rows, C))
-			var summary: Label = ui.lbl("MVP  %s  ·  %s  |  Losses  %d" % [best.ship_name, best.captain.full_name, lost.size()], 18, BONE, GS.medium())
-			summary.name = "SalvageSummary"
-			v.add_child(summary)
+			v.add_child(_summary_row(ui, "%s, %s" % [best.ship_name, best.captain.full_name], lost.size()))
 		if no_protocol or not rows.is_empty():
-			report_host = Kit.disclosure(v, "Full battle report", "Modals", ui.k)
+			report_host = Dialog.fold(v, "Full battle report", "Modals", ui.k)
 			report_host.name = "BattleReportDetails"
 	var has_table := AfterAction.append(ui, report_host, report_data, width, ui._report_killmail)
 	if no_protocol:
@@ -117,6 +118,19 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	if d.get("flagName", "") != "": p.call("The admiral transfers the flag to " + C.ship_with_article(str(d["flagName"])) + ". Its refit goes with it.", VERD)
 	if not has_table:
 		for x in sm.get("xp", []): v.add_child(ui.rich("• " + ui.esc(x["cap"]["full_name"]) + " (" + ui.esc(x["ship"]) + "): +" + C.numstr(x["xp"]) + " experience" + ((" " + ui.c("promoted to " + str(C.RANKS[int(x["cap"]["rank"])]), VERD)) if x["up"] else ""), 18))
+
+
+# Two facts on one line, each a quiet caps label with its answer beside it: who fought best and how many ships were lost.
+static func _summary_row(ui, mvp: String, losses: int) -> HFlowContainer:
+	var row: HFlowContainer = ui.flow(8)
+	row.name = "SalvageSummary"
+	row.add_theme_constant_override("h_separation", ui.px(28))
+	for fact in [["MVP", mvp, BONE], ["LOSSES", "None" if losses == 0 else str(losses), BONE if losses == 0 else BLOOD]]:
+		var pair: HBoxContainer = ui.hbox(8)
+		pair.add_child(ui.lbl(fact[0], 17, BONE3, GS.sheet_medium(), false))
+		pair.add_child(ui.lbl(fact[1], 18, fact[2], GS.medium(), false))
+		row.add_child(pair)
+	return row
 
 
 # Issue 4030 R3: fold the node's "Spoils: +N <unit>." and any "Vault spoils: +N <unit>." clauses (campaign.gd winBattle)
@@ -150,6 +164,11 @@ static func spoils_split(extra: String, unit: String) -> Array:
 
 # Sets the host's _wreck_ledger: the host's key input, its footer hook and the audio check read it there.
 static func salvage_choices(ui, v: VBoxContainer, wrecks: Array, acts: Array) -> void:
+	var air := Control.new()   # the salvage is its own decision: room above its heading, apart from the battle's report
+	air.name = "SalvageAir"
+	air.custom_minimum_size.y = ui.px(10)
+	air.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(air)
 	ui._wreck_ledger = WreckLedger.new()
 	v.add_child(ui._wreck_ledger)
 	ui._wreck_ledger.build(ui, wrecks, acts)

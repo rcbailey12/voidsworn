@@ -676,7 +676,10 @@ func _audit_shipyard() -> void:
 						var lbl_r := l as Label
 						if lbl_r.text == "●":
 							continue
-						check(lbl_r.autowrap_mode != TextServer.AUTOWRAP_OFF,
+						# A one-line label (the tags, a slot figure; issue 4299) is as wide as its words, so it is never cut either.
+						var whole := lbl_r.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and lbl_r.get_theme_font("font").get_string_size(
+							lbl_r.text, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_r.get_theme_font_size("font_size")).x <= lbl_r.size.x + 1.0
+						check(lbl_r.autowrap_mode != TextServer.AUTOWRAP_OFF or whole,
 							tag + ": shipyard roster label wraps instead of truncating: " + lbl_r.text)
 						check(row_rect.grow(2.0).encloses(lbl_r.get_global_rect()),
 							tag + ": shipyard roster label fits inside row button: " + lbl_r.text)

@@ -8,13 +8,12 @@ const FIGURE_NAMES := {"max_hull": "Max hull", "shield_pool": "Shield", "volley"
 	"hangar": "Hangar", "hull_regen": "Hull repair", "reload": "Reload", "range": "Range"}
 const CHORUS_NAMES := {"max_hull": "Max carapace", "hull_regen": "Regrowth"}
 const MAX_FIGURES := 4
-const Dialog := preload("res://ui/campaign/t3_dialog.gd")
 
 
 ## ship: the owned ship the refit is for. fit_plan: {} when there is nothing to project (already sold).
 func setup_refit(campaign, scale_k: float, module: String, ship: Dictionary, fit_plan: Dictionary, yard_theme: SYTheme,
 		art: Dictionary) -> void:
-	_build(campaign, scale_k, ship, campaign.modName(module), "", yard_theme, art)
+	_build(campaign, scale_k, ship, T3.title_case(campaign.modName(module)), "", yard_theme, art)
 	_well.tooltip_text = str(ship["name"])
 	_well.mouse_filter = MOUSE_FILTER_PASS
 	var words := add_words(str(C.MODULES[module]["d"]), SYTheme.TEXT2, beside)
@@ -23,40 +22,24 @@ func setup_refit(campaign, scale_k: float, module: String, ship: Dictionary, fit
 		show_fit(fit_plan)
 
 
-## A reward row (issue 4269): the refit, what it does and what it changes on the left, the host's order columns (`foot`) on
-## the right. No ship picture: the fleet strip above already shows the picked ship, and three rows must fit the screen.
-func setup_reward(campaign, scale_k: float, module: String, ship: Dictionary, fit_plan: Dictionary) -> void:
+## Only what a refit changes on one ship, two figures to a line, for a card that already names the refit (refit_pick.gd).
+func setup_changes(campaign, scale_k: float, ship: Dictionary, fit_plan: Dictionary) -> void:
 	C = campaign
 	k = scale_k
 	offer = ship
 	size_flags_horizontal = SIZE_EXPAND_FILL
-	var wide := HBoxContainer.new()
-	wide.add_theme_constant_override("separation", Kit.px(20, k))
-	add_child(wide)
-	beside = _column(2)
-	beside.size_flags_vertical = SIZE_SHRINK_CENTER
-	wide.add_child(beside)
-	title = Kit.role_label(campaign.modName(module), "Shipyard list", "stock name", k, SYTheme.TEXT, Kit.medium_font())
-	beside.add_child(title)
-	var does := Dialog.effect(str(C.MODULES[module]["d"]), k, SYTheme.TEXT2, 17.0)
-	does.name = "RefitEffect"
-	beside.add_child(does)
+	mouse_filter = MOUSE_FILTER_IGNORE
 	figures = GridContainer.new()
 	figures.name = "OfferFigures"
-	figures.columns = 6   # two figures to a line
+	figures.columns = 6
+	figures.mouse_filter = MOUSE_FILTER_IGNORE
 	figures.add_theme_constant_override("h_separation", Kit.px(8, k))
 	figures.add_theme_constant_override("v_separation", 0)
-	figures.hide()
-	beside.add_child(figures)
-	foot = _column(0)
-	foot.size_flags_horizontal = SIZE_SHRINK_END
-	foot.size_flags_vertical = SIZE_SHRINK_CENTER
-	wide.add_child(foot)
-	if not fit_plan.is_empty():
-		show_fit(fit_plan)
-		for part: Label in figures.get_children():
-			part.size_flags_horizontal = SIZE_SHRINK_BEGIN
-			part.autowrap_mode = TextServer.AUTOWRAP_OFF
+	add_child(figures)
+	show_fit(fit_plan)
+	for part: Label in figures.get_children():
+		part.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		part.autowrap_mode = TextServer.AUTOWRAP_OFF
 
 
 func show_fit(fit_plan: Dictionary) -> void:

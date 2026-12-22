@@ -46,7 +46,7 @@ func key(code: Key) -> void:
 
 func find_button(host: Node, title: String) -> Button:
 	for n in host.find_children("*", "Button", true, false):
-		if n.is_visible_in_tree() and (n.text == title or n.get_meta("disclosure", "") == title or n.get_meta("link_text", "") == title):   # link_text: a kit key hint (issue 3894)
+		if n.is_visible_in_tree() and (n.text == title or n.get_meta("disclosure", "") == title or n.get_meta("link_text", "") == title or n.get_meta("go_text", "") == title):   # link_text: a kit key hint (issue 3894); go_text: a dialog button (issue 4299)
 			return n
 	return null
 
@@ -203,7 +203,7 @@ func _screens() -> void:
 	await click(ui.modal_box, "Enemy dossier")
 	check(words(ui.modal_box).contains("holding the jump gate"), tag + " route teaching waits in the Enemy dossier")
 	inspect(ui.modal_box, tag)
-	await click(ui.modal_box, "Hide dossier")
+	await click(ui.modal_box, "Enemy dossier")   # the one toggle: it reads Hide Dossier now
 	await shot("02_sector_intro")
 	find_button(ui.modal_box, "Enemy dossier").grab_focus()
 	await key(KEY_TAB)
@@ -217,14 +217,14 @@ func _screens() -> void:
 	inspect(ui.page_box, tag)
 	check(root.get_visible_rect().encloses(ui._jump_btn.get_global_rect()), tag + " Jump stays within the window")
 	var map_before := c.save_text()
-	await click(ui.page_box, "Route details")
+	await click(ui.page_box, "Route Details")
 	check(Focus.top_panel() != null and words(Focus.top_panel()).contains("Pays"), tag + " route payoff is in the drawer")
 	if Focus.top_panel() != null: inspect(Focus.top_panel(), tag)
 	await key(KEY_ESCAPE)
 	await settle()
-	check(root.gui_get_focus_owner() == find_button(ui.page_box, "Route details"),
+	check(root.gui_get_focus_owner() == find_button(ui.page_box, "Route Details"),
 		tag + " route drawer gives back focus (open %s, focus %s)" % [ui._overlay, root.gui_get_focus_owner()])
-	await click(ui.page_box, "Map key")
+	await click(ui.page_box, "Map Key")
 	var map_key := Focus.top_panel()
 	await click(map_key, "Controls")
 	inspect(map_key, tag)
@@ -341,6 +341,6 @@ func _screens() -> void:
 	await settle()
 	await shot("13_modals")
 	inspect(ui.modal_box, tag)
-	check(root.gui_get_focus_owner() == find_button(ui.modal_box, "Keep it"), tag + " destructive modal focuses Keep it")
+	check(root.gui_get_focus_owner() == find_button(ui.modal_box, "Keep It"), tag + " destructive modal focuses Keep It")
 	await key(KEY_ESCAPE)
 	check(c.modal_d == null, tag + " Escape keeps the run")

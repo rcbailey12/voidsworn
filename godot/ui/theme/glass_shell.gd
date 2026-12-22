@@ -25,7 +25,7 @@ const GILT_HOVER := Color("#d9ff5c")
 const VERD := Color("#59d6a8")
 const BLOOD := Color("#ff8a72")
 const ALERT := Color("#ff4433")        # reserved red: the Hunter and danger, nothing else
-const EMBER := Color("#ffb23e")
+const EMBER := Color("#ff8a3a")         # the ruled ember (RULEBOOK 9.1); the old amber is retired (issue 4299)
 const SHIELD := Color("#4fc4ff")
 const HULL := Color("#ffad3b")
 const HULL_LOW := Color("#ff5530")
@@ -51,6 +51,7 @@ const HAIR := Color("#1c241c")         # the column's quiet edge and the rules i
 const ROW_LIT := Color("#161c16")      # the picked route row: a slightly lighter fill
 const ROW_HOVER := Color("#111611")    # a route row under the pointer
 const HALO := Color("#070907")         # the dark halo under plain words on the map
+const LANE := Color("#dfe3ea")         # route lines (issue 4299): a cool neutral, so a thin route never reads as olive on black
 const PALE := 0.25                     # a route you cannot take yet: one thin sage line at this share of full strength, as the eye reads it
 const PALE_CUT := 0.10                 # a route that is cut off or already flown
 const GRID := 8.0                      # the spacing grid of the Briefing layout, at 1080
@@ -69,6 +70,7 @@ const MAP_EMBER := Color("#ff8a3a")
 const TEXT := Color("#f0eade")
 const TEXT2 := Color("#c4beb0")
 const TEXT3 := Color("#969084")
+const TEXT_DIM := Color("#a8a294")     # TEXT3 as words on gunmetal: 5.3:1 where TEXT3 is 4.3:1 (issue 4299)
 const HUNTER := Color("#ff6050")
 const ON_EMBER := Color("#100c08")
 const SHEET_HAIR := Color("#48443c")
@@ -702,41 +704,95 @@ static func diamond(ci: CanvasItem, center: Vector2, r: float, col: Color) -> vo
 	ci.draw_colored_polygon(PackedVector2Array([center + Vector2(0, -r), center + Vector2(r, 0), center + Vector2(0, r), center + Vector2(-r, 0)]), col)
 
 
-# The same 16-unit paths as ui_map_design/mockup_gen.py glyph(), shared by the map and its key.
+# Solid pictographs on a 16-unit canvas, shared by the map, its legend and its key (issue 4299 B4): crossed blades for a
+# fight, a skull for an elite one, a hull in its gantry for the shipyard, a wrench, a question mark and a crown.
 const STOP_ICON_PX := 24.0
 const STOP_ICON_GAP := 7.0
 const STOP_ICON_FADED := 0.5
 const STOP_ICONS := {"battle": "Fight", "elite": "Elite fight", "shipyard": "Shipyard", "repair": "Repairs", "event": "Event", "boss": "Sector flagship"}
 
+# Each kind's solid shapes ("fill", closed), thick strokes ("line", [points, width]), holes and dots, in 16-unit space.
+static func _stop_shapes(kind: String) -> Dictionary:
+	var fill: Array = []
+	var line: Array = []
+	var hole: Array = []
+	var dot: Array = []
+	match kind:
+		"battle":
+			for side in [-1.0, 1.0]:
+				fill.append(_mirrored([[-7.0, -7.0], [-4.4, -6.4], [3.4, 1.6], [1.6, 3.4], [-6.4, -4.4]], side))
+				line.append([_mirrored([[0.0, 5.0], [5.0, 0.0]], side), 1.9])
+				line.append([_mirrored([[3.2, 3.2], [6.2, 6.2]], side), 2.3])
+		"elite":
+			fill.append(PackedVector2Array([Vector2(-4.0, -6.4), Vector2(4.0, -6.4), Vector2(6.6, -3.2), Vector2(6.4, 0.8), Vector2(4.0, 3.2),
+				Vector2(3.6, 6.6), Vector2(-3.6, 6.6), Vector2(-4.0, 3.2), Vector2(-6.4, 0.8), Vector2(-6.6, -3.2)]))
+			for side in [-1.0, 1.0]:
+				hole.append(_mirrored([[1.2, -1.6], [4.6, -2.6], [4.4, 0.8], [1.8, 1.0]], side))
+				hole.append(_mirrored([[0.8, 4.2], [1.7, 4.2], [1.7, 6.7], [0.8, 6.7]], side))
+		"shipyard":
+			line.append([PackedVector2Array([Vector2(-6.4, 6.6), Vector2(-6.4, -6.0), Vector2(6.4, -6.0), Vector2(6.4, 6.6)]), 1.9])
+			fill.append(PackedVector2Array([Vector2(0, -3.8), Vector2(2.5, -0.4), Vector2(3.4, 5.6), Vector2(1.4, 4.7), Vector2(0, 6.2),
+				Vector2(-1.4, 4.7), Vector2(-3.4, 5.6), Vector2(-2.5, -0.4)]))
+		"repair":
+			line.append([PackedVector2Array([Vector2(-5.6, 5.6), Vector2(1.6, -1.6)]), 3.2])
+			var jaw := PackedVector2Array()
+			for i in 13:
+				var a := deg_to_rad(5.0 + 260.0 * i / 12.0)
+				jaw.append(Vector2(3.5, -3.5) + Vector2(cos(a), sin(a)) * 2.9)
+			line.append([jaw, 2.4])
+		"event":
+			var hook := PackedVector2Array()
+			for i in 11:
+				var a := deg_to_rad(-190.0 + 240.0 * i / 10.0)
+				hook.append(Vector2(0, -3.0) + Vector2(cos(a), sin(a)) * 3.6)
+			hook.append(Vector2(0.0, 1.4)); hook.append(Vector2(0.0, 2.8))
+			line.append([hook, 2.3])
+			dot.append([Vector2(0, 5.9), 1.5])
+		"boss":
+			fill.append(PackedVector2Array([Vector2(-7.0, -3.8), Vector2(-3.4, -0.4), Vector2(0, -6.4), Vector2(3.4, -0.4), Vector2(7.0, -3.8),
+				Vector2(5.4, 3.0), Vector2(-5.4, 3.0)]))
+			line.append([PackedVector2Array([Vector2(-5.4, 5.6), Vector2(5.4, 5.6)]), 2.0])
+	return {"fill": fill, "line": line, "hole": hole, "dot": dot}
+
+static func _mirrored(points: Array, side: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in points: out.append(Vector2(float(p[0]) * side, float(p[1])))
+	return out
+
 static func stop_icon(ci: CanvasItem, center: Vector2, kind: String, k: float, opacity := 1.0) -> void:
 	if kind == "drydock": kind = "repair"   # issue 4049 Package 2A: one repair stop
-	var paths: Array = []
-	var dot := 0.0
-	match kind:
-		"battle", "elite", "boss":
-			var r := 7.0 if kind == "boss" else 6.5
-			paths.append(PackedVector2Array([Vector2(0, -r), Vector2(r, 0), Vector2(0, r), Vector2(-r, 0), Vector2(0, -r)]))
-			if kind == "elite": dot = 2.8
-			if kind == "boss": paths.append(PackedVector2Array([Vector2(-3.6, 0), Vector2(3.6, 0)])); paths.append(PackedVector2Array([Vector2(0, -3.6), Vector2(0, 3.6)]))
-		"shipyard": paths.append(PackedVector2Array([Vector2(-5.5, -5.5), Vector2(5.5, -5.5), Vector2(5.5, 5.5), Vector2(-5.5, 5.5), Vector2(-5.5, -5.5)]))
-		"repair", "event":
-			var circle := PackedVector2Array()
-			for i in 33: circle.append(Vector2(cos(TAU * i / 32.0), sin(TAU * i / 32.0)) * 6.2)
-			paths.append(circle)
-			if kind == "repair": paths.append(PackedVector2Array([Vector2(-3.2, 0), Vector2(3.2, 0)])); paths.append(PackedVector2Array([Vector2(0, -3.2), Vector2(0, 3.2)]))
-			else: dot = 1.4
+	var shapes := _stop_shapes(kind)
 	var unit := STOP_ICON_PX / 16.0 * k
+	var at := func(path: PackedVector2Array) -> PackedVector2Array:
+		var points := PackedVector2Array()
+		for point in path: points.append(center + point * unit)
+		return points
 	for pass_i in 2:
 		var col := Color(HALO, 0.95 * opacity) if pass_i == 0 else Color(BONE, opacity)
-		var width := (5.5 if pass_i == 0 else 1.5) * unit
-		for path in paths:
-			var points := PackedVector2Array()
-			for point in path: points.append(center + point * unit)
-			# Solid strokes keep the retained briefing column visible in Windows Forward+.
-			ci.draw_polyline(points, col, width, false)
-		if dot > 0.0:
-			if kind == "elite": diamond(ci, center, dot * unit, col)
-			else: ci.draw_circle(center, dot * unit, col, true, -1.0, false)
+		var grow := 3.0 if pass_i == 0 else 0.0
+		# Solid strokes keep the retained briefing column visible in Windows Forward+.
+		for path in shapes["fill"]:
+			var points: PackedVector2Array = at.call(path)
+			if pass_i == 0:
+				points.append(points[0])
+				ci.draw_polyline(points, col, grow * unit, false)
+			else: ci.draw_colored_polygon(points, col)
+		for stroke in shapes["line"]: ci.draw_polyline(at.call(stroke[0]), col, (float(stroke[1]) + grow) * unit, false)
+		for spot in shapes["dot"]: ci.draw_circle(center + spot[0] * unit, (float(spot[1]) + grow * 0.5) * unit, col, true, -1.0, false)
+	for path in shapes["hole"]: ci.draw_colored_polygon(at.call(path), Color(HALO, opacity))
+
+# The legend's words, short enough for one line over the map (issue 4299 B4); the Map Key keeps each stop's full name.
+const STOP_WORDS := {"battle": "Fight", "elite": "Elite", "shipyard": "Shipyard", "repair": "Repairs", "event": "Event", "boss": "Flagship"}
+
+# A thin line from a name on the map to its stop, when the name had to stand off (issue 4299 B3): crisp ivory over a dark
+# edge, with a small square where it meets the stop.
+static func leader(ci: CanvasItem, from: Vector2, to: Vector2, k: float) -> void:
+	var dot := float(px(5, k))
+	for pass_i in 2:
+		var col := Color(HALO, 0.85) if pass_i == 0 else Color(TEXT, 0.8)
+		var grow := float(px(1, k)) if pass_i == 0 else 0.0
+		ci.draw_line(from, to, col, float(maxi(1, px(1.25, k))) + grow * 2.0, false)
+		ci.draw_rect(Rect2(to - Vector2.ONE * dot * 0.5, Vector2.ONE * dot).grow(grow), col)
 
 static func stop_key(kind: String, k: float) -> Control:
 	var c := Control.new(); c.custom_minimum_size = Vector2(px(34, k), px(26, k)); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -745,9 +801,10 @@ static func stop_key(kind: String, k: float) -> Control:
 
 # Region emblems share the stop icons' simple outlines. Coordinates use a 40 px canvas.
 const REGION_EMBLEMS := ["boneyard", "nebula", "world", "frontier", "deep"]
-static func region_emblem(kind: String, k: float) -> Control:
+static func region_emblem(kind: String, k: float, words := "") -> Control:
 	var c := Control.new(); c.name = "RegionEmblem"; c.custom_minimum_size = Vector2(px(40, k), px(40, k))
-	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER; c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER; c.mouse_filter = Control.MOUSE_FILTER_PASS
+	c.tooltip_text = words   # what the emblem means, on hover (issue 4299)
 	c.set_meta("region", kind)
 	c.draw.connect(func(): draw_region_emblem(c, c.size * 0.5, kind, k))
 	return c
