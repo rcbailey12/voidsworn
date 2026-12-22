@@ -960,7 +960,10 @@ static func _plates_by_gen(fx) -> Dictionary:
 		return out
 	for b in fx.dstate["debris"]:
 		if is_instance_valid(b) and b.visible:
-			var gen := int(b.get_meta("debris_piece")["gen"]) if b.has_meta("debris_piece") and b.get_meta("debris_piece").has("gen") else -1
+			var gen := -1
+			if b.has_meta("debris_piece"):
+				var piece: Dictionary = b.get_meta("debris_piece")
+				gen = int(piece.get("gen", -1))
 			if out.has(gen): out[gen].append(b)
 			else: out[gen] = [b]
 	return out
