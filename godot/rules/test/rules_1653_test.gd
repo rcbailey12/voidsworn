@@ -4,6 +4,7 @@
 extends SceneTree
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unused_variable", "return_value_discarded")
 const API = preload("res://rules/battle_api.gd")
+const MapGen = preload("res://rules/map_gen.gd")
 var api
 var R
 var B: Dictionary
@@ -377,13 +378,21 @@ func c_4126_accuracy_boss_arena() -> Array:
 	# Hulk terrain description stays truthful to rules.gd movement rule (+1 extra MP, blocks line of fire).
 	var hulk_fx := str(R.TB.TERRAIN_INFO["hulk"]["fx"])
 	var hulk_ok = hulk_fx.contains("Ships can cross for 1 extra movement point") and hulk_fx.contains("Blocks line of fire")
-	# Boss arena width and station size in boss rout fight.
+	# The old central station shrank to leave room for the boss. Check that
+	# the full station now sits outside the central lanes and both routes fit.
 	api.new_battle_scenario({"seed": 4126, "admiral": "vex", "fac_player": "sunward", "fleet": ["cathedral", "penitent"], "fac": "hullbreakers", "enemies": ["c_boss", "c_raider"], "obj": "rout", "shape": "hourglass", "map": "station", "dep": "line", "kind": "boss", "sector": 1})
-	var boss_arena_ok = R.B["arena"] in ["square", "round"] and R.B["shape"] != "hourglass" and int(R.B["map"].get("stationR", 0)) == 1
+	var arena = R.B["map"]
+	var station_ok = arena.get("stationR") == 2 and R.B.terrain.values().count("station") == 19
+	if station_ok:
+		for d in MapGen._disk(2):
+			station_ok = station_ok and R.terr(arena.station.q + d.x, arena.station.r + d.y) == "station"
+	var center_clear = MapGen._disk(3).all(func(d): return MapGen._clear(R, MapGen.CENTER + d))
+	var routes_ok = MapGen.capital_routes(R)
+	var boss_arena_ok = R.B["arena"] in ["square", "round"] and R.B["shape"] != "hourglass" and station_ok and center_clear and routes_ok
 	var c_boss_u = R.caps("enemy").filter(func(x): return R.jt(x.get("boss")))[0]
 	var c_boss_hp_ok = float(c_boss_u["maxHp"]) <= 350.0 and float(c_boss_u["maxHp"]) >= 160.0
 	var ok = pb_ok and both_debris_ok and hulk_ok and boss_arena_ok and c_boss_hp_ok
-	return [ok, "pb=%.0f both_deb=%s hulk=%s arena=%s/%s/r%s cboss_hp=%s" % [hc_pb, both_debris_ok, hulk_ok, R.B["arena"], R.B["shape"], str(R.B["map"].get("stationR")), str(c_boss_u["maxHp"])]]
+	return [ok, "pb=%.0f both_deb=%s hulk=%s arena=%s/%s/r%s station=%s center=%s routes=%s cboss_hp=%s" % [hc_pb, both_debris_ok, hulk_ok, R.B["arena"], R.B["shape"], arena.get("stationR"), station_ok, center_clear, routes_ok, c_boss_u["maxHp"]]]
 
 func c_4126_flagship_and_events() -> Array:
 	# 1. Player flagship reports flagship=true in battle_api view().

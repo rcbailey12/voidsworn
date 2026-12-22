@@ -886,8 +886,11 @@ func _check_seeded_hud() -> void:
 	_check(load_error.is_empty(), "layout fixture loads the real battle rules")
 	if not load_error.is_empty():
 		return
-	api.new_battle_scenario(SHOTS._preview_scenario(2662, "eclipse",
-		["d_harvester", "d_jackal", "d_scythe"], "storm"), 2662)
+	# Keep the clearance sweep on a fixed board as the campaign rotates arenas.
+	var field := SHOTS._preview_scenario(2662, "eclipse",
+		["d_harvester", "d_jackal", "d_scythe"], "storm")
+	field.arena = "round"
+	api.new_battle_scenario(field, 2662)
 	var fixture := LayoutBattle.new()
 	fixture.board = _layout_board(api.view())
 	var outline := SHOTS._board_outline(fixture.board)

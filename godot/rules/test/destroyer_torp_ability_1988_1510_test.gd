@@ -184,8 +184,8 @@ func _check_sim_torp_firing(R) -> void:
 		if shooter == null or target == null:
 			continue
 		# Position target directly ahead of shooter at range 4 in forward arc (facing 0 = +q).
-		shooter["q"] = 4; shooter["r"] = 6; shooter["f"] = 0
-		target["q"] = 8; target["r"] = 6; target["f"] = 3
+		shooter["q"] = 4; shooter["r"] = 6; shooter["facing"] = 0
+		target["q"] = 8; target["r"] = 6; target["facing"] = 3
 		R.B["terrain"].clear()
 		var torp_idx := -1
 		for wi in range(shooter["weapons"].size()):

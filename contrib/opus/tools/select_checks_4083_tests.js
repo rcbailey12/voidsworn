@@ -23,7 +23,7 @@ assert.deepEqual(full.map(c => c.script), manifest.map(row => row[1]).filter(scr
   distributed.includes(script) || WIDE_READ_CHECKS.includes(script)));
 assert.equal(full.length, distributed.length + 2);
 for (const script of WIDE_READ_CHECKS) assert.equal(full.find(c => c.script === script).setup, '-');
-assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 30');
+assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 60');
 console.log('PASS full main and local coverage: ' + distributed.length + ' distributed, 8 separate workflow steps');
 
 const windowsRows = ['bench3374_restore_3532_tests', 'pc_duet_2178_tests', 'ships_snapshot_3504_tests',

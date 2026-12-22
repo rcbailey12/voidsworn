@@ -1,6 +1,6 @@
 {
-  "sha256": "9cb9e2d3b9320ffdf71087ce80c49dfc4f603749a5d8dc123f722322daa34069",
-  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
+  "sha256": "b5c38470fce7df4eee0b284b08e882b48cef5e2ba279d1db8be9bc418b8095b8",
+  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
       "vex": {"cmd":"barrage","line":"Flank guns in the free volley deal +10% damage.","n":"#d:3fb999999999999a"},
@@ -1378,13 +1378,15 @@
       "asteroid": "rock"
     },
     "TERRAIN_INFO": {
-      "rock": {"n":"Asteroids","col":"#bda088","one":"asteroid","many":"asteroids","fx":"Ships can cross for 1 extra movement point. Blocks line of fire."},
-      "hulk": {"n":"Wreck","col":"#bda088","one":"wreck","many":"wrecks","look":"A dead hulk.","fx":"Ships can cross for 1 extra movement point. Blocks line of fire."},
-      "station": {"n":"Station","col":"#9a948a","one":"station","many":"stations","fx":"Blocks movement and line of fire."},
-      "planet": {"n":"Planet","col":"#9a948a","one":"planet","many":"planets","fx":"Blocks movement and line of fire."},
+      "rock": {"n":"Asteroids","col":"#bda088","one":"asteroid","many":"asteroids","fx":"Ships can cross for 1 extra movement point. Blocks line of fire.","hole_fx":"Blocks movement and line of fire."},
+      "hulk": {"n":"Wreck","col":"#bda088","one":"wreck","many":"wrecks","look":"A dead hulk.","fx":"Ships can cross for 1 extra movement point. Blocks line of fire.","hole_fx":"Blocks movement and line of fire."},
+      "station": {"n":"Station","col":"#9a948a","one":"station","many":"stations","fx":"Blocks movement and line of fire.","hole_fx":"Blocks movement and line of fire."},
+      "planet": {"n":"Planet","col":"#9a948a","one":"planet","many":"planets","fx":"Blocks movement and line of fire.","hole_fx":"Blocks movement and line of fire."},
       "neb": {"n":"Nebula","col":"#b07cff","fx":"Ships inside are 15 points harder to hit."},
       "debris": {"n":"Debris","col":"#d4bf86","fx":"Ships inside are 10 points harder to hit."},
-      "storm": {"n":"Ion storm","col":"#ffe866","fx":"Ships inside lose 10 shield each turn and aim 10 points worse."}
+      "storm": {"n":"Ion storm","col":"#ffe866","fx":"Ships inside lose 10 shield each turn and aim 10 points worse."},
+      "moon": {"n":"Moonlet","col":"#9a948a","one":"moonlet","many":"moonlets","fx":"Blocks movement and line of fire.","hole_fx":"Blocks movement and line of fire."},
+      "comet": {"n":"Comet","col":"#9a948a","one":"comet","many":"comets","fx":"Blocks movement and line of fire.","hole_fx":"Blocks movement and line of fire."}
     },
     "SHAPES": {
       "open": "Open void",
@@ -1734,6 +1736,20 @@
     "CALLED_SHOT": {
       "aim": 10,
       "crit": 15
+    },
+    "MAP_ARCHETYPES": {
+      "10": {"name":"Hunting Horns","family":"envelopment","axis":"pincer","arenas":["round"],"encounters":["rout","flagship","ambush"],"center":3},
+      "11": {"name":"Running the Tide","family":"envelopment","axis":"line","arenas":["strip"],"encounters":["rout","flagship","break","intercept","hunt"],"center":0},
+      "12": {"name":"The Hollow Sun","family":"envelopment","axis":"outward","arenas":["round"],"encounters":["rout","flagship","ambush"],"center":0},
+      "01": {"name":"Broadside Basin","family":"open","axis":"broadside","arenas":["square","strip"],"encounters":["rout","flagship","break","hold"],"center":3},
+      "02": {"name":"The Long Reach","family":"open","axis":"line","arenas":["strip"],"encounters":["rout","flagship","break","defend","intercept"],"center":5},
+      "03": {"name":"Crown of Ice","family":"open","axis":"arc","arenas":["round"],"encounters":["rout","flagship","hold"],"center":6},
+      "04": {"name":"The Bite","family":"offset","axis":"echelon","arenas":["strip"],"encounters":["rout","flagship","break","defend","intercept","hunt"],"center":0},
+      "05": {"name":"The Cove","family":"offset","axis":"broadside","arenas":["square"],"encounters":["rout","flagship","hold","defend"],"center":3},
+      "06": {"name":"Stepping Stones","family":"offset","axis":"echelon","arenas":["strip","round"],"encounters":["rout","flagship","break","intercept","hunt"],"center":3},
+      "07": {"name":"The Long Slash","family":"angled","axis":"diagonal","arenas":["square"],"encounters":["rout","flagship","hold","hunt"],"center":3},
+      "08": {"name":"Crossing Wakes","family":"angled","axis":"cross","arenas":["square"],"encounters":["rout","flagship","hold","ambush"],"center":3},
+      "09": {"name":"Slant Rail","family":"angled","axis":"diagonal","arenas":["strip"],"encounters":["rout","flagship","break","hunt"],"center":3}
     }
   }
 }

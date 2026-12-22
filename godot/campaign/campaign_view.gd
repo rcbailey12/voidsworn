@@ -331,10 +331,6 @@ static func stop_name(C, n) -> String:
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
-static func _shape_name(C, shape: String) -> String:
-	return Rules.dead_star_name(C.RUN) if shape == "deadstar" else str(C.SHAPES[shape])
-
-
 # One stop in words, for a route row or the map's hover tip. Everything the old fight card and the old hover card said
 # about the stop itself is here; the screen decides what sits on the row and what waits one hover away.
 #   kind: the stop's type; kind_word: "Fight", "Elite fight", "Flagship fight", "Event", "Shipyard", ...
@@ -373,7 +369,6 @@ static func stop(C, n) -> Dictionary:
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 			var d := str(C.ENCOUNTERS[n["enc"]]["d"]); row["boss_enc"] = str(C.ENCOUNTERS[n["enc"]]["n"])
 			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Destroying the command ship also ends it."
-			if _jt(n.get("shape")) and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
 	elif not (t in ["battle", "elite"]):
@@ -392,7 +387,6 @@ static func stop(C, n) -> Dictionary:
 			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"])
 			var md_d := str(C.NODE_MODS[n["mod"]]["d"])
 			row["mod_d"] = md_d.replace("credits", C.hullWord()) if is_ch else md_d
-		if _jt(n.get("shape")) and n["shape"] != "open" and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["hunter"]:
@@ -404,7 +398,6 @@ static func stop(C, n) -> Dictionary:
 	else:
 		row["what"] = row["kind_word"] + " against " + who
 	if row["rival"] and not row["hunter"]: row["what"] += " (rival raiders)"
-	if t == "boss" and row["shape"] != "": row["what"] += ", board: " + str(row["shape"])   # issue 1175
 	var rw = n.get("rw")
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")

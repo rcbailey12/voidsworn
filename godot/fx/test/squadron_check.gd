@@ -126,7 +126,7 @@ func _run() -> void:
 			fx.step(1.1)
 			check(fx.dstate.craft_runs.is_empty(), "launch craft released")
 			fx.launch(unit.id, unit.id)
-			check(fx.dstate.craft_runs.size() == 6, "launch event streams six faction craft")
+			check(fx.dstate.craft_runs.size() == sv.hull.craft.size(), "launch event streams the wing's own craft")
 			check(fx.dstate.craft_runs[0].node.faction == faction, "launch keeps carrier faction")
 			check(fx.dstate.craft_runs[0].node.craft[0].get_child(0).name == model, "launch uses the same model as the wing")
 			fx.step(4.0)

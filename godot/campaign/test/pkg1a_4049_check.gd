@@ -702,7 +702,10 @@ func _test_group4_shipyard_and_tooltips() -> void:
 		for l in yard._broker_box.find_children("*", "Label", true, false):
 			if (l as Label).is_visible_in_tree(): vis_txt.append((l as Label).text)
 		var joined := "\n".join(vis_txt)
-		check(joined.contains("Weapons:") and joined.contains("Ability:") and joined.contains("refit slot"),
+		var offered: Dictionary = yard._hull_cards[0].offer
+		var guns: Array = c.derive(offered)["weapons"]
+		var ability: Dictionary = c.ABILITIES[c.HULLS[offered["tpl"]]["ab"]]
+		check(not guns.is_empty() and guns.all(func(w): return joined.contains(str(w["n"]))) and joined.contains(str(ability["n"])) and joined.contains("refit slot"),
 			"Group 4: Buyable hull shows weapons, ability, and refit slot count before opening Offer details")
 
 		# Direct 1-click buy & fit refit onto a compatible ship

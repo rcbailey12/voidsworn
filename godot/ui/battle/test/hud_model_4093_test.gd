@@ -399,6 +399,14 @@ func _forecast() -> void:
 	for sc in SCENARIOS:
 		api.new_battle_scenario(sc, 4093)
 		R = api.R
+		# Set one controlled obstruction as well as sampling natural cover.
+		# The open deployment lanes no longer guarantee a blocked shot in range.
+		if sc == "s1":
+			var gunner = R.caps("player")[0]
+			var foe = R.caps("enemy")[0]
+			gunner.merge({"q": 6, "r": 11, "facing": 0}, true)
+			foe.merge({"q": 10, "r": 11, "facing": 3}, true)
+			R.B.terrain[R.hkey(9, 11)] = "rock"
 		var VU := _vu()
 		var plan: Array = []   # [ship, gun, target, state]
 		for u in R.alive("player"):

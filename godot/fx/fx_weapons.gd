@@ -84,7 +84,7 @@ const SHOOTER_RECOIL := {"macro": 0.16, "gauss": 0.16, "torp": 0.22, "rockets": 
 # Issue 4032: a beam or energy hit that reaches the hull rings the structure this hard (fx_ship.hit_react ring, impulse
 # units) at weight 2, without the shove; light energy guns (las, prism) ring at half
 const ENERGY_RING := 1.0
-const PEN_STOP_GAP := 0.3   # seconds between two heavy-penetration hit-stops (issue 4032)
+const PEN_STOP_GAP := 0.3   # seconds between two impact hit-stops, whatever the weapon (issues 4032 and 4283)
 const ABSORBED_IMPULSE := 0.12
 const PLASMA_HOT := Color(0.86, 0.95, 1.0)
 # Projectile and muzzle profiles consumed by the shared STREAK and SPRITE masks.
@@ -1448,9 +1448,12 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			if lk == "ram":
 				ti = T0
 				tend = T0
-				# the rammer's own bow folds as well (a smaller crumple, no glow)
+				# the rammer's own bow folds as well (a smaller crumple, no glow), and the same shove throws it back (issue 4283)
 				if A != null and hd.size() > 0:
-					fx.later(T0, func l_ram_mark() -> void: A.add_mark(fx, "ram_self", 2, A.hull.bow, Vector3(1, 0, 0), Vector3(-1, 0, 0)))
+					var kickback := _hit_impulse(lk, w, false)
+					fx.later(T0, func l_ram_mark() -> void:
+						A.add_mark(fx, "ram_self", 2, A.hull.bow, Vector3(1, 0, 0), Vector3(-1, 0, 0))
+						A.hit_react(fx, kickback, A.hull.bow, Vector3(-1, 0, 0), "hull"))
 			else:
 				var slide_room := 0.30 if lk == "torp" and not _old_launch else 0.0   # torp: room for the 0.7 s slide after the order (the old arm keeps main's timing)
 				var vent = 0.45 + slide_room + beat * (0.35 if lk == "torp" else 0.12)
@@ -4995,6 +4998,23 @@ static func _contact_frame(target) -> Transform3D:
 	return target.xf()
 
 
+# Issue 4283: every impact that stops the clock (a heavy shell, a torpedo, a rocket, a Chorus wound, a crit) goes through the
+# one gate issue 4032 gave heavy shells. The first one in PEN_STOP_GAP holds the frame, so eight rockets land as one beat
+# and never a stutter. Shake and punch stay with each hit; `kick` is a camera punch that only comes with the stop.
+# Every stop asks from the clock's own queue, in time order, so a crit's beat never holds the gate against a hit that lands
+# before it. fx.later would run a beat that is already due at once, ahead of an earlier hit still queued in the same long
+# frame. Queued, it still counts in this step, or in the next one when asked between steps: where hit_pause is read anyway.
+static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO) -> void:
+	var ask := func l_hit_stop() -> void:
+		if t < float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
+			return
+		fx.dstate["pen_stop_at"] = t
+		fx.hit_pause(t, frames)
+		if kick > 0.0:
+			fx.punch(t, kick, at)
+	fx._queue_later([t, ask, fx._later_serial])
+
+
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
 		k: float, sustain: float, hero_torp: bool, LI0, pose := {}) -> void:
 	if LI0 != null:
@@ -5096,23 +5116,21 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt) * (1.25 if heavy_pen else 1.0), vent_col,
 				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
-	if heavy_pen and hull_present and T >= float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
-		fx.dstate["pen_stop_at"] = T   # one stop per volley's worth of shells, never a stutter
-		fx.hit_pause(T, 1)
-		fx.punch(T, 0.004, p)
+	if heavy_pen and hull_present:
+		_hit_stop(fx, T, 1, 0.004, p)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
 			_rupture_hit(fx, Tg, tg, T, dir, matter_k, lk, organic, severity, WW.hit(force, severity))
 			if torp:
 				fx.shake(T, 0.4, p)
-				fx.hit_pause(T, 4)
+				_hit_stop(fx, T, 4)
 				fx.punch(T, 0.012, p)
 			elif beam:
 				fx.shake(T, 0.1, p)
 			if crit:
 				fx.shake(T + CRIT_BEAT, 0.15, p)
-				fx.hit_pause(T + CRIT_BEAT, 2)
+				_hit_stop(fx, T + CRIT_BEAT, 2)
 				fx.punch(T + CRIT_BEAT, 0.006, p)
 		return
 	if beam:
@@ -5141,7 +5159,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
 			fx.shake(T + CRIT_BEAT, 0.15, p)
-			fx.hit_pause(T + CRIT_BEAT, 2)
+			_hit_stop(fx, T + CRIT_BEAT, 2)
 			fx.punch(T + CRIT_BEAT, 0.006, p)
 		elif surface:
 			var at := T + CRIT_BEAT
@@ -5453,10 +5471,12 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 	if _surface_hull_present(Tg):
 		Tg.shield_hit(fx, tg["local"], T, strength, spread, life, fraction)
 		if beam and sustain > 0.3:
-			# slow rings while the beam holds (one per 0.35 s), not counted flashes
+			# slow rings while the beam holds (one per 0.35 s), not counted flashes. Issue 4283: they carry the hit's own shield
+			# level (they passed 0, so a full shield drew spent under every beam), held at a quarter so only the hit itself strains.
+			var level := fraction if fraction < 0.0 else maxf(fraction, 0.25)
 			var t = T + 0.35
 			while t < T + sustain:
-				Tg.shield_hit(fx, tg["local"], t, 0.6, spread * 0.8, 0.6, 0.0)
+				Tg.shield_hit(fx, tg["local"], t, 0.6, spread * 0.8, 0.6, level)
 				t += 0.35
 	# The short contact and forks contrast with the faction-coloured ripple racing along the bubble, so a shield hit reads from the
 	# battle camera as that ship's shield. Issue 461: a torpedo on a shield is the ladder's torpedo-on-a-shield row (a
@@ -6064,7 +6084,7 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.10 if layered else 0.28)
 	if not hero_torp:
 		light.call(false)
-	fx.shake(T,0.4,p); fx.hit_pause(T,4); fx.punch(T,0.012,p)
+	fx.shake(T,0.4,p); _hit_stop(fx, T, 4); fx.punch(T,0.012,p)
 
 
 static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2, with_sparks := true) -> void:
@@ -6098,7 +6118,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
 	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0)
-	fx.shake(T,0.15,p); fx.hit_pause(T,2); fx.punch(T,0.006,p)
+	fx.shake(T,0.15,p); _hit_stop(fx, T, 2); fx.punch(T,0.006,p)
 
 
 const TURRET_LIGHT_KICK := 0.14   # a turreted gun outside SHOOTER_RECOIL: its barrel stroke (heavy guns 0.30 to 0.42)
@@ -6140,7 +6160,8 @@ static func _miss_fade(fx, lk: String, Tg, tg: Dictionary, from: Vector3, fire_a
 
 
 static func _shield_graze(fx, Tg, from: Vector3, dir: Vector3, at: float, k: float) -> void:
-	if Tg.dead or Tg.gone or Tg._shield_mat == null or Tg._last_sh == 0.0:
+	# Issue 4283: _last_sh only follows the rules view, so a shield that broke in this volley reads empty from its fraction.
+	if Tg.dead or Tg.gone or Tg._shield_mat == null or Tg._last_sh == 0.0 or Tg._shield_fraction == 0.0:
 		return
 	var centre: Vector3 = Tg.to_world(Tg.hull.shield_centre())
 	var along := (centre - from).dot(dir)
@@ -6163,10 +6184,27 @@ static func _shield_graze(fx, Tg, from: Vector3, dir: Vector3, at: float, k: flo
 
 # ---------------------------------------------------------------- carriers
 
+const LAUNCH_LEAD := 0.3    # seconds from the order to the first craft leaving the bay
+const LAUNCH_GAP := 0.25    # seconds between two craft
+const LAUNCH_SPEED := 60.0  # the craft's run from the bay to the wing's hex
+
+
+# Issue 4283: the craft the wing really flies (three, or a Chorus swarm's six), so the bay sends out what arrives. With no
+# wing on screen the bay still sends six.
+static func _wing_craft(S) -> int:
+	var flock = S.root.get("hull") if S != null else null
+	var craft = flock.get("craft") if is_instance_valid(flock) else null
+	return craft.size() if craft is Array and not craft.is_empty() else 6
+
+
+# The carrier's "launch_run" meta says what the battle needs to time the wing by: "p" the bay's mouth, "leave" and "arrive"
+# the first craft's times on the effect clock. Empty when nothing left a bay. The carrier may move before that craft
+# leaves, so its departure writes the real "p" and "arrive" into the same Dictionary; hold it, never copy from it.
 static func launch(fx, cid: String, sid: String) -> void:
 	var C = fx.ship(cid)
 	if C == null:
 		return
+	C.set_meta("launch_run", {})
 	var S = fx.ship(sid)
 	var T: float = fx.now
 	# issue 370: craft leave from a hangar mouth (hp_bay), else from the plating facing up and toward the wing, and fly
@@ -6176,10 +6214,11 @@ static func launch(fx, cid: String, sid: String) -> void:
 	C.set_meta("launches", int(C.get_meta("launches", 0)) + 1)
 	if bay.is_empty():
 		return
-	# issue 1543: the mouth's flesh door eases open before the first craft leaves (T + 0.3), holds while the six leave, and
+	# issue 1543: the mouth's flesh door eases open before the first craft leaves (T + 0.3), holds while they all leave, and
 	# shuts once the last is clear of the lip
+	var craft := _wing_craft(S)
 	if bay.has("bay"):
-		C.hull.door_cycle(int(bay["bay"]), T, T + 0.3 + 5 * 0.25 + 0.35)
+		C.hull.door_cycle(int(bay["bay"]), T, T + LAUNCH_LEAD + (craft - 1) * LAUNCH_GAP + 0.35)
 	var mouth := {"lp": bay["p"], "ln": bay["n"]}
 	_set_surface_contact_frame(mouth, _contact_frame(C))
 	var from: Vector3 = mouth["p"]
@@ -6187,10 +6226,13 @@ static func launch(fx, cid: String, sid: String) -> void:
 	var to: Vector3 = S.to_world(S.hull.core) if S != null else from + C.dir_world(Vector3.RIGHT) * 20.0
 	SPECIAL.bay(fx, C, from, mouth["n"], (to - from).normalized(), T, mouth)
 	var kind: String = str(S.root.get("squad_kind")) if S != null and S.root.get("squad_kind") != null else CRAFT.DEFAULT_KIND.get(C.faction, "fighter")
-	for i in 6:
-		var t0 := T + 0.3 + i * 0.25
+	var flight := from.distance_to(to) / LAUNCH_SPEED
+	var first := {"p": from, "leave": T + LAUNCH_LEAD, "arrive": T + LAUNCH_LEAD + flight}
+	C.set_meta("launch_run", first)
+	for i in craft:
+		var t0 := T + LAUNCH_LEAD + i * LAUNCH_GAP
 		# Prepare the hidden model now. Its pose and flight are set before its first visible frame.
-		var run := _craft_run(fx, C.faction, kind, from, to, t0, from.distance_to(to) / 60.0, HT.craft_length())
+		var run := _craft_run(fx, C.faction, kind, from, to, t0, flight, HT.craft_length())
 		fx.later(t0, func l_bay_departure() -> void:
 			_refresh_surface_contact(C, mouth)
 			var frame: Transform3D = mouth["surface_frame"]
@@ -6198,12 +6240,15 @@ static func launch(fx, cid: String, sid: String) -> void:
 			var end: Vector3 = S.to_world(S.hull.core) if _surface_hull_present(S) else start + frame.basis.x.normalized() * 20.0
 			var d := end - start
 			var axis: Vector3 = d.normalized() if not d.is_zero_approx() else mouth["n"]
-			var life := maxf(d.length() / 60.0, 0.05)
+			var life := maxf(d.length() / LAUNCH_SPEED, 0.05)
 			# Wing spacing develops after clearing the lip. Every craft actually leaves through the opening.
 			var off := frame.basis * Vector3(0, (i % 2) * 0.3, (i % 3 - 1) * 0.65)
 			run["a"] = start
 			run["b"] = end + off
 			run["life"] = life
+			if i == 0:
+				first["p"] = start
+				first["arrive"] = t0 + life
 			SPECIAL.bay_ignite(fx, C.faction, start, axis, t0, k))
 
 

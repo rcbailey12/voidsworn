@@ -67,7 +67,7 @@ func _run() -> void:
 		_check(false, error)
 		_done()
 		return
-	api.new_battle_scenario("s1", 3775)
+	api.new_battle_scenario("s1", 3776)
 	api.R.B["terrain"].clear()
 	var me: Dictionary = api.R.alive("player")[0]
 	var foe: Dictionary = api.R.alive("enemy")[0]

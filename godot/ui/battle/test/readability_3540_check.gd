@@ -38,20 +38,22 @@ func _run() -> void:
 			"orders": [{"text": "Brace (B)", "act": "brace", "on": true}, {"text": "Focus fire", "act": "ability", "ability": "focus", "on": true},
 				{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
 		h.set_target({"name": "Cordon destroyer", "bearing": 1, "hit": 68, "exp_shields": 5, "exp_hull": 7, "gun": "Oath lance", "kind": "lance", "gun_index": 0})
-		h.set_card({"name": "Dawn of Cinders", "tag": "UP", "keys": "Enter plays · Backspace undoes · Esc clears", "say": "1 gun aimed.", "teach": true,
+		h.set_card({"name": "Dawn of Cinders", "tag": "UP", "planned": true, "say": "1 gun aimed.", "teach": true,
 			"buttons": [{"text": "Fire the Oath lance (Enter)", "act": "confirm", "on": true, "primary": true},
 				{"text": "Step back (Backspace)", "act": "undo", "on": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
 				{"text": "End ship (Space)", "act": "end", "on": true}, {"text": "Next ship (Tab)", "act": "next", "on": true}]})
 		h.ledger.layout()
-		var key_items: Array = h.ledger.items.filter(func(it): return it.role == "keys")
-		_check(key_items.size() == 1, "%dx%d: plan keys line laid out" % [sz.x, sz.y])
-		if key_items.size() == 1:
-			var kr: Rect2 = h.ledger.item_rect(key_items[0])
-			var hit_gap := 999.0
-			for it in h.ledger.items:
-				if it.y > kr.position.y and it.x >= kr.position.x - 40.0 and it.x <= kr.end.x + 40.0:
-					hit_gap = minf(hit_gap, float(it.y) - kr.end.y)
-			_check(hit_gap >= 1.5, "%dx%d: plan keys line clears first order row (gap %.1f px)" % [sz.x, sz.y, hit_gap])
+		# Issue 4269: the plan's keys live on their buttons, one each, so no key line can touch the first order row.
+		_check(not h.ledger.items.any(func(it): return it.role == "keys"), "%dx%d: no separate plan keys line" % [sz.x, sz.y])
+		for pair in [["confirm", "Enter"], ["undo", "Bksp"], ["cancel", "Esc"]]:
+			var btn: Array = h.ledger.hits.filter(func(x): return x.act == pair[0])
+			var caps: Array = h.ledger.items.filter(func(it): return it.role == "key" and it.t == pair[1])
+			var gap := -1.0
+			if btn.size() == 1 and caps.size() == 1:
+				var br: Rect2 = btn[0].r
+				var cr: Rect2 = h.ledger.item_rect(caps[0])
+				gap = minf(minf(cr.position.x - br.position.x, br.end.x - cr.end.x), minf(cr.position.y - br.position.y, br.end.y - cr.end.y))
+			_check(gap >= 1.5, "%dx%d: the %s key sits whole on its own button (gap %.1f px)" % [sz.x, sz.y, pair[1], gap])
 		# 3. label_blockers() covers top-corner veil margin up to y=0 (labels only; hud_blockers() stays the real panels).
 		var blockers := h.label_blockers()
 		var covers_top_right: bool = blockers.any(func(r: Rect2): return r.position.y <= 0.5 and r.end.x > float(sz.x) * 0.85)

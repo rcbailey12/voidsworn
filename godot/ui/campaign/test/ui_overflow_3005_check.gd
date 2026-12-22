@@ -545,7 +545,6 @@ func _audit_progression_lineage_help() -> void:
 				ui.render()
 				await settle()
 				_click_disclosure(ui.page_box, "Lineage details")
-				_click_all_disclosures(ui.page_box, "Skill details", 2)
 				_click_disclosure(ui.page_box, "Trunk: levels 1 to 4")
 				await settle(3)
 				_audit_tree(ui.page_box, "Lineage/%s %s" % [adm_id, base_tag], ui.k, true)

@@ -187,9 +187,13 @@ func _run() -> void:
 		"the approach eases in a far-only kernel past the subject")
 	b.cine_saved = {"a": rig.a, "b": rig.b, "r": 170.0, "t": rig.t}
 	b._death_dof = true
+	var held := attributes.dof_blur_amount
 	b._kill_let_go()
-	_check(rig.r == 170.0 and not attributes.dof_blur_far_enabled and attributes.dof_blur_amount == 0.0,
-		"release disables DoF immediately while the camera eases back")
+	rig._step_close_dof(0.2)
+	_check(rig.r == 170.0 and attributes.dof_blur_far_enabled and attributes.dof_blur_amount > 0.0 and attributes.dof_blur_amount < held,
+		"release eases DoF out while the camera flies back (issue 4283)")
+	rig._step_close_dof(0.21)
+	_check(not attributes.dof_blur_far_enabled and attributes.dof_blur_amount == 0.0, "and clears it within 0.41 s")
 	b.queue_free()
 	await process_frame
 	print("Battle post-FX headless check: %d failure(s)" % failures)

@@ -145,16 +145,21 @@ func _run() -> void:
 		var stories := _find_meta(dlg, "story_block")
 		check(stories.size() == 1, sz[0] + ": Sector Intro has dedicated story_block")
 		if not stories.is_empty():
+			check(not stories[0].is_visible_in_tree(), sz[0] + ": the lore waits in the Enemy dossier (issue 4269)")
+			var toggle := _find_meta(dlg, "dossier_footer_btn")[0] as Button
+			toggle.pressed.emit()
+			await settle()
 			var s_txt := _all_text(stories[0])
 			check(not s_txt.contains("%"), sz[0] + ": story block keeps raw % modifiers out of prose")
 			check(s_txt.contains("holding the jump gate"), sz[0] + ": story block keeps jump gate guidance")
+			toggle.pressed.emit()
+			await settle()
 		var strips := _find_meta(dlg, "conditions_strip")
 		check(strips.size() == 1, sz[0] + ": Sector Intro has dedicated conditions_strip")
 		if not strips.is_empty():
 			var c_txt := _all_text(strips[0])
-			var chips := _find_meta(strips[0], "tactical_chip")
-			check(chips.size() == 1, sz[0] + ": Scarcity keeps only the holder chip (got %d)" % chips.size())
-			check(c_txt.contains("HELD BY ") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
+			check(_find_meta(strips[0], "tactical_chip").is_empty(), sz[0] + ": the intel rows carry no boxed chips (issue 4269)")
+			check(c_txt.contains("GATE FLEET") and c_txt.contains(" the gate") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
 				sz[0] + ": Scarcity groups all modifiers in one line")
 		var comms := _find_meta(dlg, "comms_box")
 		check(comms.size() >= 1, sz[0] + ": Sector Intro separates commander quote into comms_box")
@@ -277,7 +282,7 @@ func _run() -> void:
 		market_txt = _all_text(ui.page_box)
 		cradle_yard._set_tab("drydock")
 		await settle()
-	check(broker_txt.contains("BIO-SHIPS TO GROW") and broker_txt.contains("Grow for "),
+	check(broker_txt.contains("BIO-SHIPS TO GROW") and broker_txt.contains("Grow "),
 		"Chorus Bio-ship Broker lists BIO-SHIPS TO GROW with Grow orders")
 	for pair in [[cradle_txt, "Growth Bay"], [broker_txt, "Bio-ship Broker"], [market_txt, "Graft Market"]]:
 		var low := str(pair[0]).to_lower()
@@ -368,12 +373,12 @@ func _run() -> void:
 		"Found deterministic seeds for normal (%d), Scarcity (%d), and Chorus Scarcity (%d) Sector II transitions" % [seed_vs_normal, seed_vs_scarce, seed_ch_scarce])
 
 	var transit_cases := [
-		["vs_normal", "sunward", "vex", seed_vs_normal, [], "TRANSIT REPAIRS +40%", "TRANSIT REPAIRS +30%"],
-		["vs_scarce", "sunward", "vex", seed_vs_scarce, [], "TRANSIT REPAIRS +30%", "TRANSIT REPAIRS +40%"],
-		["vs_normal_heat", "sunward", "vex", seed_vs_normal, ["h_repair"], "TRANSIT REPAIRS +20%", "TRANSIT REPAIRS +40%"],
-		["vs_scarce_heat", "sunward", "vex", seed_vs_scarce, ["h_repair"], "TRANSIT REPAIRS +15%", "TRANSIT REPAIRS +40%"],
-		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "REGROWTH +30%", "REGROWTH +40%"],
-		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "REGROWTH +15%", "REGROWTH +40%"],
+		["vs_normal", "sunward", "vex", seed_vs_normal, [], "Transit repairs +40%", "Transit repairs +30%"],
+		["vs_scarce", "sunward", "vex", seed_vs_scarce, [], "Transit repairs +30%", "Transit repairs +40%"],
+		["vs_normal_heat", "sunward", "vex", seed_vs_normal, ["h_repair"], "Transit repairs +20%", "Transit repairs +40%"],
+		["vs_scarce_heat", "sunward", "vex", seed_vs_scarce, ["h_repair"], "Transit repairs +15%", "Transit repairs +40%"],
+		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "Regrowth +30%", "Regrowth +40%"],
+		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "Regrowth +15%", "Regrowth +40%"],
 	]
 	for tc in transit_cases:
 		var t_tag: String = tc[0]
@@ -439,7 +444,7 @@ func _run() -> void:
 	host.add_child(preview_strip)
 	await settle()
 	var prev_txt := _all_text(preview_strip)
-	check(prev_txt.contains("TRANSIT REPAIRS +30%") and not prev_txt.contains("TRANSIT REPAIRS +40%"),
+	check(prev_txt.contains("Transit repairs +30%") and not prev_txt.contains("Transit repairs +40%"),
 		"Incoming Scarcity preview computes +30% without installing Scarcity on RUN.map")
 	check(c.RUN["map"].get("cond") == pre_cond and is_equal_approx(float(c.RUN["fleet"][0]["hp"]), pre_hp)
 		and is_equal_approx(float(c.RUN["credits"]), pre_cred) and is_equal_approx(float(c.RUN["cpCap"]), pre_cap),

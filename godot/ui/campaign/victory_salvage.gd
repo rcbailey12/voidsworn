@@ -1,19 +1,20 @@
 extends RefCounted
 ## Victory Salvage: the "victory" and "defeat_report" card above its footer, the tow cap prune, the spoils fold and
-## the wreck ledger hook. Moved out of campaign_ui.gd unchanged (issue 4259). Every node goes straight onto the host's
-## dialog column. Killmail, the captain escape words, the finishing footer, _wreck_ledger and the ledger footer hook
+## the wreck ledger hook. Moved out of campaign_ui.gd by issue 4259. Every node goes straight onto the host's dialog
+## column, on the one Tier 3 frame, in the kit's colours (issue 4269). Killmail, the captain escape words, the finishing footer, _wreck_ledger and the ledger footer hook
 ## stay on the host.
 
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const AfterAction = preload("res://ui/campaign/after_action_report.gd")
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")
-const BONE := GS.TEXT
-const BONE2 := GS.TEXT2
-const BONE3 := GS.TEXT3
+const BONE := UiF2.TEXT_PRIMARY     # the kit's text, text_quiet, text_dim, progress and danger (T3.MEANING)
+const BONE2 := UiF2.TEXT_SECONDARY
+const BONE3 := UiF2.TEXT_MUTED
 const VERD := GS.VERD
-const BLOOD := GS.BLOOD
+const BLOOD := UiF2.HULL_LOW
 
 
 # A tow the fleet's command cap cannot take is not offered.
@@ -35,7 +36,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	var sm: Dictionary = d.get("summary", {})
 	var victory: bool = md["kind"] == "victory"
 	var title := "Defeat" if not victory else ("Victory / Flagship destroyed" if d["kind"] == "boss" else "Victory")
-	v.add_child(Kit.label(title.to_upper(), 40, ui.k, GS.TEXT, GS.sheet_name()))
+	v.add_child(Kit.label(title.to_upper(), 40, ui.k, UiF2.TEXT_BRIGHT, GS.sheet_name()))
 	if str(d.get("beat3Debrief", "")) != "": p.call(d["beat3Debrief"], VERD)
 	var finale: bool = d.get("finale", false)
 	if finale:
@@ -88,20 +89,26 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 	var report_data := AfterAction.source(sm, R)
 	var report_host: VBoxContainer = v
-	if victory and not d["wrecks"].is_empty():
+	# Every victory, with or without a wreck to pick, reads the same: one MVP and losses line, then the whole report and
+	# its quiet facts behind one link, never between the player and the reward (issue 4269).
+	var no_protocol: bool = victory and not finale and not sm.is_empty() and not (R.get("boons") as Array).is_empty() \
+		and (sm.get("boonStats", {}) as Dictionary).is_empty()
+	if victory:
 		var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
 		if not rows.is_empty():
 			var best := AfterAction.mvp(AfterAction.with_fleet_facts(rows, C))
 			var summary: Label = ui.lbl("MVP  %s  ·  %s  |  Losses  %d" % [best.ship_name, best.captain.full_name, lost.size()], 18, BONE, GS.medium())
 			summary.name = "SalvageSummary"
 			v.add_child(summary)
+		if no_protocol or not rows.is_empty():
 			report_host = Kit.disclosure(v, "Full battle report", "Modals", ui.k)
 			report_host.name = "BattleReportDetails"
 	var has_table := AfterAction.append(ui, report_host, report_data, width, ui._report_killmail)
+	if no_protocol:
+		Kit.append_text(report_host, "No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", screen, "body", ui.k, BONE3)
 	if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 	for line in fates: p.call(line, BONE2)
 	if victory and not d["wrecks"].is_empty(): salvage_choices(ui, v, d["wrecks"], acts)
-	if victory and not finale and not sm.is_empty() and (R.get("boons") as Array).size() > 0 and (sm.get("boonStats", {}) as Dictionary).is_empty(): p.call("No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", BONE3)
 	var tstats: Dictionary = sm.get("treeStats", {}) if sm.get("treeStats") is Dictionary else {}
 	if not tstats.is_empty():
 		var tks = tstats.keys(); tks.sort(); var tls = []
