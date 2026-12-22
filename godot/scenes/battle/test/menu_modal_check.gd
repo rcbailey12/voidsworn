@@ -308,14 +308,14 @@ func _grid_shortcut() -> void:
 	b._open_menu()
 	await _frames(4)
 	var row := _grid_row()
-	_check(row != null and row.text == "Tactical grid: off (Z)", "D3: the cinematic menu offers the grid before Z is pressed")
+	_check(row != null and row.text == "Tactical grid: off", "D3: the cinematic menu offers the grid before Z is pressed")
 	await _key(KEY_Z)
 	_check(not BL.tactical, "D3: Z does nothing while the modal menu is open")
 	if row != null:
 		row.grab_focus()
 		await _key(KEY_ENTER)
 		row = _grid_row()
-		_check(BL.tactical and row != null and row.text == "Tactical grid: on (Z)", "D3: the menu toggles the grid and reflects its state")
+		_check(BL.tactical and row != null and row.text == "Tactical grid: on", "D3: the menu toggles the grid and reflects its state")
 	await _key(KEY_ESCAPE)
 	var was := BL.tactical
 	await _key(KEY_Z)

@@ -229,7 +229,7 @@ func _help() -> void:
 			words.append(label.text)
 		var text := " ".join(words)
 		if topic == "Keys":
-			_check("I / E" in text and "Y/A/S/D" in text and "J plays" in text and "U/2/3" in text, "rebound keys in controls and disclosure")
+			_check("I / E" in text and "Y/A/S/D" in text and "J or Space plays" in text and "U/2/3" in text, "rebound keys in controls and disclosure")
 		elif topic == "Your turn":
 			_check("I or E" in text and "press J" in text, "rebound turn and confirm in prose")
 		else:

@@ -5,6 +5,9 @@ extends Control
 const GS = preload("res://ui/theme/glass_shell.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
+const KeyBindings = preload("res://ui/theme/key_bindings.gd")
+const KeyBindingsDrawer = preload("res://ui/theme/key_bindings_drawer.gd")
+const RewardPick = preload("res://ui/campaign/reward_pick.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
@@ -90,23 +93,13 @@ func _words_in(parent: Control, t: String, size_px := 18, col := TXT2, face: Fon
 func _heading_in(parent: Control, t: String, size_px := 30, wrap := true, record_ink := true) -> Label:
 	return _words_in(parent, t.to_upper(), size_px, TXT, GS.sheet_name(), wrap, record_ink)
 
-# A link that has a key is the kit's key hint: the keycap pill teaches the key, the words say what it opens ("S  Core
-# sync"). A link with no key stays plain words. The words are what the readability check measures.
+# A link in plain words. One with a key ("Core sync S") names it on the hover only (R593). The words are what the
+# readability check measures.
 func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink := true) -> Button:
 	var parts := t.strip_edges().rsplit(" ", true, 1)
 	if parts.size() == 2 and parts[1] in LINK_KEYS:
-		var words := parts[0].strip_edges()
-		var hint := T3.key_hint(parts[1], words, k, cb, "link")
-		hint.tooltip_text = tip
-		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
-		hint.set_meta("link_text", words)
-		var w := hint.get_node("Hint/Words") as Label
-		w.add_theme_font_size_override("font_size", _font_px(18))
-		w.add_theme_color_override("font_color", TXT2)
-		parent.add_child(hint)
-		if record_ink:
-			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
-		return hint
+		t = parts[0].strip_edges()
+		tip = "%s (%s)" % [tip if tip != "" else t, parts[1]]
 	var b := Button.new()
 	b.text = t
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -679,7 +672,6 @@ func _spot_tip(e: Dictionary) -> String:
 	if e["captain"] != "": lines.append("Captain " + str(e["captain"]))
 	lines.append(str(e["when"]))
 	if e["cause"] != "": lines.append(str(e["cause"]))
-	if not e["record"].is_empty(): lines.append("Click for the loss record.")
 	return "\n".join(PackedStringArray(lines))
 
 func _spot_text_w(t: String) -> float:
@@ -1186,7 +1178,7 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	col.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.size_flags_vertical = SIZE_EXPAND_FILL
 	panel.add_child(col)
-	var close := T3.key_hint("Esc", "Close", k, close_detail)
+	var close := KeyBindingsDrawer.make_back(k, close_detail, "Close")
 	close.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	col.add_child(close)
 	var titles := {"cores": "Core sync", "hunter": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
@@ -1221,5 +1213,8 @@ func handle_key(e: InputEventKey) -> bool:
 		close_detail()
 		return true
 	if KEYS.has(e.keycode): open_detail(KEYS[e.keycode]); return true
-	if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: advance(); return true
+	if KeyBindings.is_menu_confirm(e.keycode):
+		var owner := get_viewport().gui_get_focus_owner()
+		if e.keycode == KEY_SPACE and owner != primary and RewardPick.enter_is_spoken_for(get_viewport()): return false   # Space presses the highlighted button
+		advance(); return true
 	return false

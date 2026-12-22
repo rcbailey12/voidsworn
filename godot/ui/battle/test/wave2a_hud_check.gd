@@ -544,8 +544,8 @@ func _check_deck(h) -> void:
 			# Issue 4128 (#007): redundant floating _status_strip plan summary is removed when Orders already shows the plan.
 			check(not words.any(func(t): return str(t).begins_with("Move 3 hexes")),
 				"%s: no redundant floating plan-summary strip above the ship card" % tag)
-			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Move and Fire" in words and "Enter" in words,
-				"%s: Move and fire keeps its Enter keycap" % tag)
+			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Move and Fire" in words and not "Enter" in words,
+				"%s: Move and fire wears no key" % tag)
 			if not collapsed:
 				_check_grid(h, tag)
 			else:
@@ -554,8 +554,8 @@ func _check_deck(h) -> void:
 				check(h5_secs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"]
 					and not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
 					"%s: compact deck merges PROW | MID | ENG onto the silhouette with zero duplicate tiles" % tag)
-			check(h.ledger.hits.any(func(x): return x.act == "undo") and (not collapsed or ("Bksp" in words and "Undo" in words)),
-				"%s: Undo keeps its Bksp keycap (H8-5: beside the cue)" % tag)
+			check(h.ledger.hits.any(func(x): return x.act == "undo") and not "Bksp" in words and (not collapsed or "Undo" in words),
+				"%s: Undo wears no key (H8-5: beside the cue)" % tag)
 			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
 			check(float(min_fs) >= 17.0, "%s: deck text meets the 17 px floor (%.0f)" % [tag, float(min_fs)])
 			var cue_r: Array = _text_rects(items.filter(func(it): return str(it.role) in ["cue", "key_word", "key"]))
@@ -570,10 +570,10 @@ func _check_deck(h) -> void:
 			_feed(h, "")
 			await _frames(1)
 			items = _deck_items(h)
-			check(not items.any(func(it): return str(it.role) == "cue") and (not collapsed or items.any(func(it): return str(it.t) == "Bksp")),
-				"%s: a move-only plan shows no fire cue%s" % [tag, " but keeps the Bksp key" if collapsed else ""])
+			check(not items.any(func(it): return str(it.role) == "cue") and (not collapsed or items.any(func(it): return str(it.t) == "Undo")),
+				"%s: a move-only plan shows no fire cue%s" % [tag, " but keeps Undo" if collapsed else ""])
 			var c := _plan_card("")
-			# Issue 4269: Title Case with the small key beside it. A weapon keeps its own name; joining words stay small.
+			# Issue 4269: Title Case. A weapon keeps its own name; joining words stay small.
 			var titled := {"Move here": "Move Here", "Turn here": "Turn Here", "Fire 2 guns": "Fire 2 Guns",
 				"Fire the Heavy sear flank battery": "Fire the Heavy Sear Flank Battery", "Turn and fire": "Turn and Fire",
 				"Burn and fire": "Burn and Fire", "Ram": "Ram"}
@@ -582,15 +582,15 @@ func _check_deck(h) -> void:
 				h.set_card(c.duplicate(true))
 				items = _deck_items(h)
 				check(items.any(func(it): return it.role == "action" and it.t == titled[label])
-					and items.any(func(it): return it.role == "key" and it.t == "Enter") and _overlaps(_text_rects(items)) == 0,
-					"%s: %s and Enter fit together without overlap" % [tag, label])
+					and not items.any(func(it): return it.role == "key") and _overlaps(_text_rects(items)) == 0,
+					"%s: %s stands alone without overlap" % [tag, label])
 			c.buttons[0].text = "Move here (Enter)"
 			c["armed"] = {"i": 5, "name": "Heavy sear flank battery"}
 			h.set_card(c)
 			items = _deck_items(h)
 			var prompt: Array = items.filter(func(it): return it.role in ["armed", "armed_hint"])
 			check(prompt.map(func(it): return it.t) == ["Heavy sear flank battery armed", "Click a red-ringed enemy to aim it"]
-				and items.any(func(it): return it.role == "key" and it.t == "6") and _overlaps(_text_rects(items)) == 0
+				and items.filter(func(it): return it.role == "key").map(func(it): return it.t) == ["6"] and _overlaps(_text_rects(items)) == 0
 				and _text_rects(prompt).all(func(r): return h.ledger.orders_r.encloses(r) and not h.ledger.weapons_r.intersects(r)),
 				"%s: the armed gun and aim prompt fit above the open plan and clear of every weapon" % tag)
 			c.buttons[0].text = "Move and fire (Enter)"
@@ -653,7 +653,7 @@ func _check_grid(h, tag: String) -> void:
 		"%s: Move and fire is the deck's bottom row, under every order" % tag)
 	check(by_act.has("undo") and by_act.has("cancel") and is_equal_approx(by_act.undo.position.y, by_act.cancel.position.y)
 		and is_equal_approx(by_act.end.position.y, by_act.next.position.y) and is_equal_approx(by_act.rotl.position.y, by_act.rotr.position.y),
-		"%s: Undo | Clear plan, End ship | Next ship and Turn L | Turn R each share a row" % tag)
+		"%s: Undo | Clear plan, End ship | Next ship and Turn Left | Turn Right each share a row" % tag)
 	var rows := {}
 	for r in grid:
 		var ky := int(roundf(Rect2(r).position.y))
@@ -1008,8 +1008,8 @@ func _check_live_battle() -> void:
 	b.hud.action.emit("arm", gun)
 	var prompt: Array = _deck_items(b.hud).filter(func(it): return it.role in ["armed", "armed_hint"]).map(func(it): return it.t)
 	check(b.armed == gun and b.plan == plan_before and prompt == [str(gw.name) + " armed", "Click a red-ringed enemy to aim it"]
-		and _deck_items(b.hud).any(func(it): return it.role == "key" and it.t == str(gun + 1)),
-		"live: arming a row over a move shows the gun, aim instruction and reset key even with tips off")
+		and _deck_items(b.hud).filter(func(it): return it.role == "key").map(func(it): return it.t) == [str(gun + 1)],
+		"live: arming a row over a move shows the gun, its number and the aim instruction, even with tips off")
 	b._on_key(KEY_1 + gun)
 	check(b.armed == -1 and not _deck_items(b.hud).any(func(it): return it.role in ["armed", "armed_hint"]),
 		"live: the same gun's number restores all guns and clears the prompt")

@@ -8,17 +8,18 @@ extends SceneTree
 ##   5. Shipyard: the command point bar is true past 12 points, bow points right on the radar, and the Faction Catalog waits
 ##      folded with its count, draws nothing from the random stream and never names an unreleased hull.
 ##   6. Lineage: the head never scrolls, no box holds the last tier, one Record button; playtest mode owns every variant.
-##   7. Choices (A5): real keys. A digit or a first Enter only selects; the next Enter takes it; Enter on Reroll only rerolls.
+##   7. Choices (A5): real keys. A digit or a first Enter or Space only selects; the next takes it; on Reroll it only rerolls.
 ##      A digit pressed from Reroll, Keep or Back brings the keyboard to its option, so Enter takes that and nothing else.
 ##   8. Map, in 3D: names keep off every visible route and every stop's icon with its Hunter diamond (five crowded sectors
-##      too), long ship names are whole, and the build strip, the legend, the framed links and the Enter key are there.
-##      The words at your fleet stand clear of every bracket, stop icon, the sun, the page's controls and the window's edge,
-##      also zoomed in and with the stop panned to, and half over, every side of the window. They show exactly while the
-##      ivory brackets or a hull of the fleet can be seen on the map, before the first jump too.
-##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
-##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
+##      too), long ship names are whole, and the build strip, the legend and the framed links are there.
+##      The name of your stop stands clear of every bracket, stop icon, the sun, the page's controls and the window's edge,
+##      also zoomed in and with the stop panned to, and half over, every side of the window. It shows exactly while the
+##      ivory brackets or a hull of the fleet can be seen on the map, is one line, and is absent before the first jump (4320).
+##   9. A focused Buy, Rebuild, Grow or Buy & fit wears no key (issue 4320): its words stay whole and centred, and picking it
+##      moves nothing. It keeps the keyboard wherever the pointer goes, and Enter or Space buys it, whatever offer is lit.
+##      Its hover alone names those keys, with the price and any detail as before; so do a captured hull's and the paid repairs'.
 ##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
-##  11. The Jump button's words stay on one line in the button, clear of its Enter key, for every stop, and queued under the cover.
+##  11. The Jump button's words stay on one centred line in the button for every stop, and queued under the cover.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -342,12 +343,13 @@ func _check_yard(tag: String) -> void:
 			_check_scrims(yard, at)
 			_check_build_strip(yard, at)
 			await _check_catalog(yard, hulls, at)
-			await _check_enter_keys(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod", "buyMod"], at)
+			await _check_orders(yard, ["buyHull", "buyHull", "restoreCore", "buyFitMod", "buyMod"], at)
 		_check_points(yard, at)
 	_new_chorus_run()
 	var grown: Array = C.HULLS.keys().filter(func(h): return C.factionOfTpl(h) == "chorus" and C.jt(C.HULLS[h].get("cost"))).slice(0, 3)
 	var cradle: Yard = await _yard({"id": "SY-CH", "type": "shipyard", "stock": {"hulls": grown, "cap": [], "mods": ["prow"], "sold": [], "late": C.lateStock({"col": 3})}})
-	await _check_enter_keys(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
+	await _check_orders(cradle, ["buyHull", "buyHull", "buyHull", "lateBuy", "lateBuy", "lateBuy", "buyFitMod", "buyMod"], tag + ", growth cradle")
+	await _check_paid_hovers(tag)
 	await _check_repair_price(tag)
 	await _check_enter_target(tag)
 	await _check_ask_twice(tag)
@@ -398,8 +400,8 @@ func _new_chorus_run() -> void:
 	C.RUN["cpCap"] = 40
 
 
-# The order that Enter would press shows its key: whole, inside the button, beside the words, the two centred as one group.
-func _check_enter_keys(yard: Yard, wanted: Array, at: String) -> void:
+# A picked order wears no key: its words stay whole and centred, and nothing moves.
+func _check_orders(yard: Yard, wanted: Array, at: String) -> void:
 	var seen := []
 	for tab: String in ["broker", "market"]:
 		yard._set_tab(tab)
@@ -410,49 +412,76 @@ func _check_enter_keys(yard: Yard, wanted: Array, at: String) -> void:
 			var said := "%s, \"%s\"" % [at, b.text]
 			root.gui_release_focus()
 			await _frames(3)
-			check(_keyed(yard).is_empty(), said + ": no key while nothing is focused")
 			var spots := orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y)   # in the list, however it scrolls
 			var sizes := orders.map(func(o): return o.size)
+			var tips := orders.map(func(o): return o.tooltip_text)
 			b.grab_focus()
 			await _frames(3)
-			check(_keyed(yard) == [b], "%s: focused, it alone wears the Enter key" % said)
+			_check_hovers(orders, tips, b, said)
 			check(orders.map(func(o): return o.global_position.y - yard._broker_box.get_parent().global_position.y) == spots and orders.map(func(o): return o.size) == sizes,
 				said + ": picking it moves no order")
-			_check_key_face(b, said)
+			_check_face(b, said)
 		var list: Control = yard._broker_box if tab == "broker" else yard._market
 		var bought := _shown(list, "Button").filter(func(b): return b.has_meta("press_act"))
 		check(not bought.is_empty() and bought.all(func(b): return b.get_meta("press_act", "") in SOLD), "%s, %s: no order on sale is missing from this check (%s)" % [at, tab, str(bought.map(func(b): return b.get_meta("press_act", "")))])
 		check(bought.all(func(b): return b.alignment == HORIZONTAL_ALIGNMENT_CENTER), "%s, %s: every purchase is centred on its button" % [at, tab])
-	check(seen == wanted, "%s: every order that Enter can press was read (%s)" % [at, str(seen)])
+	check(seen == wanted, "%s: every order on sale was read (%s)" % [at, str(seen)])
 
 
-# The yard's orders in sight that Enter can buy, and those of them that show the Enter key.
+# The yard's orders in sight that Enter or Space can buy.
 func _orders(yard: Yard) -> Array:
 	return _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in SOLD and not b.disabled)
 
 
-func _keyed(yard: Yard) -> Array:
-	return _orders(yard).filter(_key_shows)
+# Only the order the keyboard holds says Enter or Space on its hover, once, on the first line. Every other word stays.
+func _check_hovers(orders: Array, before: Array, held: Button, said: String) -> void:
+	for i in orders.size():
+		var tip: String = orders[i].tooltip_text
+		var wants := 1 if orders[i] == held else 0
+		check(not str(before[i]).is_empty() and not str(before[i]).contains("Enter"), "%s: unpicked, \"%s\" names no key (%s)" % [said, orders[i].text, before[i]])
+		check(tip.count(Yard.KEYS_SAID) == wants and tip.get_slice("\n", 0).count(Yard.KEYS_SAID) == wants, "%s: the hover of \"%s\" names the keys %d times (%s)" % [said, orders[i].text, wants, tip])
+		check(tip.replace(Yard.KEYS_SAID, "") == before[i], "%s: the hover of \"%s\" keeps its words (%s)" % [said, orders[i].text, tip])
 
 
-func _key_shows(b: Button) -> bool:
-	var cap := _named(b, "EnterCap")
-	return cap != null and cap.is_visible_in_tree()
+# A captured hull beside a stock one, a mind-stamp, a short purse and the paid work on a hurt ship.
+func _check_paid_hovers(tag: String) -> void:
+	for purse: int in [999, 0]:
+		_new_run()
+		C.RUN["credits"] = purse
+		C.RUN["cpCap"] = 40
+		C.RUN["cores"] = ["harrow"]
+		C.RUN["fleet"][0]["hp"] = float(C.derive(C.RUN["fleet"][0])["maxHp"]) - 4.0
+		var yard: Yard = await _yard({"id": "SY-H%d" % purse, "type": "shipyard", "stock": {"hulls": ["harrow"], "cap": ["penitent"], "mods": [], "sold": []}})
+		yard._set_tab("broker")
+		await _frames(6)
+		var paid := _shown(yard, "Button").filter(func(b): return b.get_meta("press_act", "") in Yard.PAID_ORDERS)
+		var acts := paid.map(func(b): return b.get_meta("press_act", ""))
+		acts.sort()
+		check(acts == ["buyHull", "buyHull", "repair", "repairAll", "restoreCore", "upgradeMk"], "%s, purse %d: every paid order is in sight (%s)" % [tag, purse, str(acts)])
+		root.gui_release_focus()
+		await _frames(3)
+		var tips := paid.map(func(b): return b.tooltip_text)
+		for b: Button in paid:
+			var said := "%s, purse %d, \"%s\"" % [tag, purse, b.text.replace("\n", " ")]
+			check(b.disabled == (purse == 0), said + ": it can be bought only with money")
+			var other: Button = paid[(paid.find(b) + 1) % paid.size()]
+			b.grab_focus()
+			await _point(other.get_global_rect().get_center())   # the pointer on its neighbour changes nothing
+			_check_hovers(paid, tips, null if b.disabled else b, said)
+		var captured: Array = paid.filter(func(b): return b.tooltip_text.contains(Yard.CAPTURED_WORDS))
+		check(captured.size() == 1 and captured[0].get_meta("press_arg", "") == "penitent", "%s, purse %d: the captured hull's hover keeps its line" % [tag, purse])
+		root.gui_release_focus()
+		await _frames(3)
+		check(paid.map(func(b): return b.tooltip_text) == tips, "%s, purse %d: with nothing picked no hover names a key" % [tag, purse])
+	await _point(Vector2(2, 2))
 
 
-func _check_key_face(b: Button, said: String) -> void:
-	var cap := _named(b, "EnterCap")
-	if cap == null:
-		check(false, said + ": it has an Enter key")
-		return
-	check(" ".join(_shown(cap).map(func(l): return l.text)) == "Enter", said + ": the key says Enter")
+func _check_face(b: Button, said: String) -> void:
+	check(_shown(b).is_empty(), "%s: no key is drawn on it (%s)" % [said, str(_shown(b).map(func(l): return l.text))])
 	var face := b.get_global_rect().grow(-ui.px(3))
-	var key := cap.get_global_rect()
-	check(face.encloses(key) and cap.size.x >= cap.get_combined_minimum_size().x, "%s: the key is whole inside the button (%s in %s)" % [said, key, face])
 	var words := _words_rect(b)
 	check(face.encloses(words), "%s: the words are whole inside the button (%s in %s)" % [said, words, face])
-	check(key.position.x - words.end.x >= ui.px(6), "%s: the key stands clear of the words (%.1f px)" % [said, key.position.x - words.end.x])
-	check(absf((words.position.x - face.position.x) - (face.end.x - key.end.x)) <= 3.0, "%s: the words and the key are centred together (%.1f and %.1f)" % [said, words.position.x - face.position.x, face.end.x - key.end.x])
+	check(absf(words.get_center().x - face.get_center().x) <= 3.0, "%s: the words are centred (%.1f and %.1f)" % [said, words.get_center().x, face.get_center().x])
 
 
 func _point(at: Vector2) -> void:
@@ -463,10 +492,12 @@ func _point(at: Vector2) -> void:
 	await _frames(3)
 
 
-# The bench follows the pointer, but Enter buys what the keyboard holds: the key must say so before the money goes. One
-# order of each kind is held while the pointer visits every other order in the list, and then Enter is pressed.
+# The bench follows the pointer, but Enter and Space buy what the keyboard holds. One order of each kind is held while the
+# pointer visits every other order in the list, and then one of the two is pressed: over the scales each kind meets both.
 func _check_enter_target(tag: String) -> void:
-	for act: String in ["buyHull", "buyFitMod", "buyMod", "lateBuy"]:
+	var kinds := ["buyHull", "buyFitMod", "buyMod", "lateBuy"]
+	for act: String in kinds:
+		var key: Key = [KEY_ENTER, KEY_SPACE][(kinds.find(act) + SCALES.find(UiScale.player)) % 2]
 		_new_run()
 		C.RUN["credits"] = 999
 		C.RUN["cpCap"] = 40
@@ -482,7 +513,9 @@ func _check_enter_target(tag: String) -> void:
 		var others := orders.filter(func(b): return b != held)
 		var said := "%s, \"%s\" held" % [tag, held.text]
 		check(others.size() == {"buyHull": 1, "buyFitMod": 3, "buyMod": 3, "lateBuy": 2}[act], "%s: its neighbours are all on sale (%d)" % [said, others.size()])
+		root.gui_release_focus()
 		await _point(held.get_global_rect().get_center())
+		var tips := orders.map(func(b): return b.tooltip_text)
 		held.grab_focus()
 		await _frames(3)
 		var stops := others + [null, held, null]
@@ -494,29 +527,31 @@ func _check_enter_target(tag: String) -> void:
 			check(at == null or at.is_hovered(), where + ": it is there")
 			var lit: Button = at if at != null and at.has_meta("yard_preview_args") else (held if at == null and act == "buyHull" else null)   # a picked hull goes back on the bench
 			check(yard._inspected == lit, where + ": the bench reads the offer pointed at")
-			check(held.has_focus() and _keyed(yard) == [held], "%s: the held order alone keeps the Enter key (%s)" % [where, str(_keyed(yard).map(func(b): return b.text))])
-			_check_key_face(held, where)
+			check(held.has_focus(), "%s: the held order keeps the keyboard" % where)
+			_check_hovers(orders, tips, held, where)
+			_check_face(held, where)
 		var what := str(held.get_meta("press_arg", ""))
 		var priced: Button = held if act != "buyFitMod" else orders.filter(func(b): return b.get_meta("press_act", "") == "buyMod")[0]
 		var price := int(priced.text)   # the figure in "Buy 90 cr"
 		var ships: int = C.RUN["fleet"].size()
-		await _tap(KEY_ENTER)
+		said += ", " + OS.get_keycode_string(key)
+		await _tap(key)
 		match act:
 			"buyHull":
-				check(C.RUN["fleet"].size() == ships + 1 and C.RUN["fleet"][-1]["tpl"] == what and what == "harrow", "%s: Enter buys that hull (%s)" % [said, C.RUN["fleet"][-1]["tpl"]])
+				check(C.RUN["fleet"].size() == ships + 1 and C.RUN["fleet"][-1]["tpl"] == what and what == "harrow", "%s: it buys that hull (%s)" % [said, C.RUN["fleet"][-1]["tpl"]])
 			"buyFitMod":
-				check(C._ship(what.get_slice(":", 1))["mods"] == ["prow"], "%s: Enter fits that refit (%s)" % [said, str(C._ship(what.get_slice(":", 1))["mods"])])
+				check(C._ship(what.get_slice(":", 1))["mods"] == ["prow"], "%s: it fits that refit (%s)" % [said, str(C._ship(what.get_slice(":", 1))["mods"])])
 			"buyMod":
-				check(C.RUN["inventory"] == ["prow"] and C.RUN["fleet"].all(func(s): return not s["mods"].has("prow")), "%s: Enter puts that refit in the hold (%s)" % [said, str(C.RUN["inventory"])])
+				check(C.RUN["inventory"] == ["prow"] and C.RUN["fleet"].all(func(s): return not s["mods"].has("prow")), "%s: it puts that refit in the hold (%s)" % [said, str(C.RUN["inventory"])])
 			"lateBuy":
-				check(what.begins_with("relic:") and C.RUN["relics"].has(what.trim_prefix("relic:")), "%s: Enter buys that relic (%s)" % [said, str(C.RUN["relics"])])
-		check(price > 0 and int(C.RUN["credits"]) == 999 - price, "%s: for the price beside the key (%d, %s left)" % [said, price, C.RUN["credits"]])
+				check(what.begins_with("relic:") and C.RUN["relics"].has(what.trim_prefix("relic:")), "%s: it buys that relic (%s)" % [said, str(C.RUN["relics"])])
+		check(price > 0 and int(C.RUN["credits"]) == 999 - price, "%s: for the price on the button (%d, %s left)" % [said, price, C.RUN["credits"]])
 		C.modal_d = null
 	await _point(Vector2(2, 2))
 
 
-# A late command point that this fleet cannot use asks twice. The key stands on the order for both presses, and only the
-# second one pays.
+# A late command point that this fleet cannot use asks twice. The order keeps the keyboard for both presses, and only
+# the second one pays.
 func _check_ask_twice(tag: String) -> void:
 	_new_run()
 	C.RUN["credits"] = 999
@@ -532,17 +567,17 @@ func _check_ask_twice(tag: String) -> void:
 		var said := "%s, late command point, \"%s\"" % [tag, orders[0].text]
 		check(orders.size() == 1 and orders[0].text.to_lower().begins_with(asks.to_lower()), said + ": the one order on sale")
 		check(int(C.RUN["credits"]) == 999 and int(C.RUN["cpCap"]) == 40, said + ": nothing is paid yet")
-		check(orders[0].has_focus() and _keyed(yard) == orders, said + ": it has the keyboard and its key")
-		_check_key_face(orders[0], said)
+		check(orders[0].has_focus(), said + ": it has the keyboard")
+		_check_face(orders[0], said)
 		var price := int(orders[0].text)
-		await _tap(KEY_ENTER)
+		await _tap(KEY_SPACE)
 		await _frames(8)
 		if asks != "Buy for":
-			check(price > 0 and int(C.RUN["credits"]) == 999 - price and int(C.RUN["cpCap"]) == 41, "%s: the second Enter buys it for that price (%s left, %s points)" % [said, C.RUN["credits"], C.RUN["cpCap"]])
+			check(price > 0 and int(C.RUN["credits"]) == 999 - price and int(C.RUN["cpCap"]) == 41, "%s: the second Space buys it for that price (%s left, %s points)" % [said, C.RUN["credits"], C.RUN["cpCap"]])
 	C.modal_d = null
 
 
-# With nothing to spend, Enter can buy nothing, so no order shows the key even while it holds the keyboard.
+# With nothing to spend, no order can be bought, by Enter or by Space.
 func _check_no_money(tag: String) -> void:
 	_new_run()
 	C.RUN["credits"] = 0
@@ -559,7 +594,7 @@ func _check_no_money(tag: String) -> void:
 				read.append(act)
 			b.grab_focus()
 			await _frames(3)
-			check(b.disabled and not _key_shows(b), "%s, no money, \"%s\": no key on an order that Enter cannot buy" % [tag, b.text])
+			check(b.disabled and _shown(b).is_empty(), "%s, no money, \"%s\": it is off and wears no key" % [tag, b.text])
 	check(read == SOLD.slice(0, 2) + ["lateBuy", "buyFitMod", "buyMod"], "%s, no money: every kind of order was read (%s)" % [tag, str(read)])
 
 
@@ -828,6 +863,8 @@ func _fresh(open: Callable) -> Dictionary:
 
 
 func _check_choices(tag: String) -> void:
+	var key: Key = KEY_SPACE if UiScale.player > 1.2 else KEY_ENTER   # issue 4320: the two do the same
+	var said_key := OS.get_keycode_string(key)
 	for choice: Array in [["event", _open_event], ["protocols", _open_protocols], ["refits", _open_refits], ["promotions", _open_perks], ["salvage", _open_salvage]]:
 		var at := "%s, %s" % [tag, choice[0]]
 		var opened: Dictionary = await _fresh(choice[1])
@@ -839,18 +876,18 @@ func _check_choices(tag: String) -> void:
 			await _tap(step[0])
 			check(is_same(C.modal_d, opened) and _state() == before, "%s: digit %d takes nothing" % [at, step[1] + 1])
 			check(_lit() == step[1], "%s: digit %d lights its option (%d)" % [at, step[1] + 1, _lit()])
-		await _tap(KEY_ENTER)
-		check(not is_same(C.modal_d, opened) and _state() != before, at + ": Enter takes the one that is lit")
+		await _tap(key)
+		check(not is_same(C.modal_d, opened) and _state() != before, "%s: %s takes the one that is lit" % [at, said_key])
 		if choice[0] == "salvage":   # its first wreck is lit from the start, so there Enter is already the second step
 			continue
 		# A held-over Enter from the last dialog: one whole tap lights the first option and takes nothing.
 		opened = await _fresh(choice[1])
 		before = _state()
 		check(_lit() == -1, at + ": it opens with nothing picked")
-		await _tap(KEY_ENTER)
-		check(is_same(C.modal_d, opened) and _state() == before and _lit() == 0, "%s: a first Enter only lights the first option (%d)" % [at, _lit() if is_same(C.modal_d, opened) else -9])
-		await _tap(KEY_ENTER)
-		check(not is_same(C.modal_d, opened) and _state() != before, at + ": the next Enter takes it")
+		await _tap(key)
+		check(is_same(C.modal_d, opened) and _state() == before and _lit() == 0, "%s: a first %s only lights the first option (%d)" % [at, said_key, _lit() if is_same(C.modal_d, opened) else -9])
+		await _tap(key)
+		check(not is_same(C.modal_d, opened) and _state() != before, "%s: the next %s takes it" % [at, said_key])
 	# Enter on another button belongs to that button.
 	await _fresh(_open_protocols)
 	await _tap(KEY_1)
@@ -860,8 +897,8 @@ func _check_choices(tag: String) -> void:
 	check(reroll.size() == 1, tag + ": the protocols can be rerolled")
 	if reroll.size() == 1:
 		reroll[0].grab_focus()
-		await _tap(KEY_ENTER)
-		check(C.modal_d != null and C.modal_d["kind"] == "boon" and C.RUN["boons"].size() == had, tag + ": Enter on Reroll takes no protocol")
+		await _tap(key)
+		check(C.modal_d != null and C.modal_d["kind"] == "boon" and C.RUN["boons"].size() == had, "%s: %s on Reroll takes no protocol" % [tag, said_key])
 		check(C.modal_d != null and str(C.modal_d["data"].get("offer")) != offer and _lit() == -1, tag + ": it rerolls, and the new offer opens with nothing picked")
 	await _check_from_other_buttons(tag)
 	C.modal_d = null
@@ -1051,7 +1088,7 @@ func _check_crowded() -> void:
 		_check_captions(at)
 
 
-# Issue 4311: the stop's name and "Your fleet is here" never touch a bracket, their own stop's above all.
+# Issue 4311: the stop's name never touches a bracket, its own stop's above all. Issue 4320: it is the name alone, one line.
 func _check_here(at: String) -> void:
 	var map = ui.map3d
 	var words: Rect2 = map.here_caption_rect
@@ -1059,12 +1096,17 @@ func _check_here(at: String) -> void:
 	var window := Rect2(Vector2.ZERO, Vector2(root.size))
 	var arms := _arms_seen(held)
 	var reach := _hulls_seen()
+	if not C.RUN.get("pos") is String:
+		check(words == Rect2(), "%s: before the first jump there is no stop to name (%s)" % [at, words])
+		return
 	if words.has_area():
+		var line := GS.sheet_medium().get_string_size(View.here_name(C), HORIZONTAL_ALIGNMENT_LEFT, -1, int(21 * ui.k))
+		check(absf(words.size.x - line.x) <= 2.0 and words.size.y <= line.y + 1.0, "%s: the caption is the stop's name alone, on one line (%s for %s)" % [at, words, line])
 		check(arms or reach > -1.0, "%s: the words show only while the brackets or a hull can be seen (%s, %.0f px)" % [at, held, reach])
 	else:
 		check(not arms and reach < 1.0, "%s: the words show while the brackets or a hull can be seen (%s, %.0f px)" % [at, held, reach])
 		return
-	check(not C.RUN.get("pos") is String or held.has_area(), "%s: the stop has its brackets (%s)" % [at, held])
+	check(held.has_area(), "%s: the stop has its brackets (%s)" % [at, held])
 	check(not words.intersects(held), "%s: the words at your fleet stand outside their brackets (%s, %s)" % [at, words, held])
 	check(not map.mark_corners(ui.k).any(func(q): return q.intersects(words)), "%s: they keep off the corners of every bracket (%s)" % [at, words])
 	check(window.encloses(words) and words.position.x >= ui.px(Map3D.COL_W), "%s: they are whole in the map's part of the window (%s)" % [at, words])
@@ -1138,7 +1180,6 @@ func _check_jump_words(tag: String) -> void:
 
 func _check_jump_line(tag: String) -> void:
 	var jump := _named(ui._rail_host, "JumpAction")
-	var cap := _named(jump, "JumpKey")
 	var l: Label = ui._jump_lbl
 	var at := "%s, \"%s\"" % [tag, l.text]
 	var fs := l.get_theme_font_size("font_size")
@@ -1147,8 +1188,9 @@ func _check_jump_line(tag: String) -> void:
 	var wide := l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	check(l.get_line_count() == 1 and l.autowrap_mode == TextServer.AUTOWRAP_OFF, "%s: one line (%d)" % [at, l.get_line_count()])
 	check(l.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and not l.clip_text, at + ": no letter is cut")
-	check(button.encloses(words) and button.encloses(cap.get_global_rect()), "%s: the words and the key are inside the button (%s, %s in %s)" % [at, words, cap.get_global_rect(), button])
-	check(not words.intersects(cap.get_global_rect()), at + ": the key stands clear of the words")
+	check(button.encloses(words), "%s: the words are inside the button (%s in %s)" % [at, words, button])
+	check(_shown(jump) == [l], "%s: the button holds its words and no key (%s)" % [at, str(_shown(jump).map(func(n): return n.text))])
+	check(l.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and absf(words.get_center().x - button.get_center().x) <= 1.0, at + ": the words are centred")
 	check(wide <= l.size.x, "%s: the words fit their room (%.1f of %.1f px at size %d)" % [at, wide, l.size.x, fs])
 	check(absf(words.get_center().y - button.get_center().y) <= 1.0, at + ": the line is centred in the button's height")
 	check(fs >= ui.px(UiScale.MIN_TEXT), "%s: %d px is no smaller than 17 design px" % [at, fs])
@@ -1176,10 +1218,7 @@ func _check_map_page(at: String) -> void:
 	check(buttons.size() >= 2 and buttons.all(func(b): return window.encloses(b.get_global_rect()) and b.has_theme_stylebox_override("normal") and not b.get_theme_stylebox("normal") is StyleBoxEmpty),
 		"%s: the %d map links are framed buttons in the window" % [at, buttons.size()])
 	var jump := _named(page, "JumpAction")
-	var cap := _named(jump, "JumpKey") if jump != null else null
-	check(cap != null and cap.is_visible_in_tree() and " ".join(_shown(cap).map(func(l): return l.text)).to_lower() == "enter", at + ": the Jump button wears its Enter key")
-	if cap != null:
-		check(jump.get_global_rect().encloses(cap.get_global_rect()) and not ui._jump_lbl.get_global_rect().intersects(cap.get_global_rect()), at + ": the key stands clear of the words")
+	check(jump != null and _shown(jump) == [ui._jump_lbl], at + ": the Jump button wears its words and no key")
 	var blocks: Array = [legend, links, _named(page, "BuildStrip")].filter(func(b): return b != null).map(func(b): return b.get_global_rect())
 	for i in blocks.size():
 		for j in range(i + 1, blocks.size()):

@@ -4,11 +4,11 @@ const HUD_SCRIPT := "res://ui/battle/hud.gd"   # issue 1518: loaded when a tip i
 const OPTS := "user://battle_opts.json"
 const ACTION_IDS := ["select", "target", "fired", "close"]
 const CARDS := [
-	["c_map", "The sector map", "Press a route's number to pick it, then Enter to jump. Point at a route or a stop to see the way on."],
+	["c_map", "The sector map", "Pick a route, then jump. Point at a stop to see the way on."],
 	["c_clock", "The Hunter clock", "Each win ticks the Hunter clock. A hollow diamond marks where he meets you on the way you point at."],
 	["c_reward", "Rewards", "Winning pays credits and can offer protocols or refit modules. Choose one wreck for scrap or a refit."],
-	["c_shipyard", "Repair and refit", "Spend credits here to repair hull damage, upgrade ships or buy new ones. Use Refits to swap modules between ships or move them to and from the hold."],
-	["c_loss", "The next run", "The run is over, and that is expected. Losing teaches your faction: renown, core progress, and what your admiral learned all carry into the next run. Your ships and credits do not."],
+	["c_shipyard", "Repair and refit", "Credits repair hulls, upgrade ships and buy new ones. Refits move freely between your ships and the hold."],
+	["c_loss", "The next run", "Renown, core progress and your admiral's lessons carry over. Your ships and credits do not."],
 ]
 
 # Issue 4012 (R177 Say Less): the cards keep the decision; the longer words they carried live on the map's hovers (the NEXT
@@ -22,7 +22,7 @@ static func cards_for(chorus: bool) -> Array:
 	for card in CARDS:
 		match card[0]:
 			"c_reward": cards.append([card[0], "Rewards", "Victories yield biomass, protocols and refits. Choose a wreck for biomass or a refit."])
-			"c_shipyard": cards.append([card[0], "Growth Cradle", "Spend biomass on carapace regrowth, upgrades and new bio-ships. Use Refits to move grafts between bio-ships and the hold."])
+			"c_shipyard": cards.append([card[0], "Growth Cradle", "Biomass regrows carapace, upgrades bio-ships and grows new ones. Grafts move freely between bio-ships and the hold."])
 			"c_loss": cards.append([card[0], card[1], "Renown, core progress and your admiral's lessons carry over. Your bio-ships and biomass do not."])
 			_: cards.append(card)
 	return cards

@@ -146,7 +146,7 @@ func handle_key(e: InputEventKey) -> bool:
 		KEY_C: return choose("cred")
 		KEY_T: return choose("tow")
 		KEY_F: return _next_dest()
-		KEY_ENTER, KEY_KP_ENTER: return confirm_pick()
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE: return confirm_pick()
 	return false
 
 
@@ -308,7 +308,6 @@ func _destinations(ships: Array) -> Control:
 	var caption := ui.lbl("WHERE IT GOES", 17, ui.BONE2, GS.sheet_medium(), false) as Label
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(caption)
-	head.add_child(Dialog.cap(ui.keycap("F"), ui.k))
 	box.add_child(head)
 	var row := ui.flow(8) as HFlowContainer
 	box.add_child(row)
@@ -329,6 +328,7 @@ func _dest_card(uid: String, title: String, under: Control) -> Control:
 	b.on_confirm = confirm_pick
 	b.chosen.connect(send_to.bind(uid))
 	b.set_meta("dest", uid)
+	b.tooltip_text = "%s (F for the next)" % title
 	if uid != "":
 		ui.press_tag(b, "fitWreckRefit", str(selected) + ":" + uid)
 		b.pressed.connect(ui._campaign_action.bind("fitWreckRefit", str(selected) + ":" + uid))
@@ -358,7 +358,7 @@ func _build_footer() -> void:
 	footer.add_child(confirm)
 
 
-# The one commit names exactly what Enter does (issues 4077, 4299): the kit's ember go button with its quiet Enter keycap.
+# The one commit names exactly what Enter does (issues 4077, 4299): the kit's ember go button.
 func _dress_confirm() -> void:
 	confirm.disabled = pick == ""
 	if pick == "": Dialog.quiet(confirm, confirm_words(pick), ui.k)
@@ -413,7 +413,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	small.custom_minimum_size.x = ui.px(200)
 	words.add_child(small)
 	row.add_child(words)
-	row.add_child(Dialog.cap(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]), ui.k))
+	b.tooltip_text = ("%s (%s). %s" % [pick_title, {"mod": "R", "cred": "C", "tow": "T"}[kind], b.tooltip_text]).strip_edges()
 	b.add_child(row)
 	b.pressed.connect(choose.bind(kind))
 	return b

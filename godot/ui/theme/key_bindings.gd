@@ -2,6 +2,8 @@ extends RefCounted
 # Issue 1454 KEY-1: canonical InputMap keybindings, validation, conflict swapping and formatting.
 # Pure data and InputMap helpers (no GPU resources).
 # Escape stays fixed for Back, Cancel and Pause so the player can never lock themselves out.
+# Space is the smart key (issue 4320): it confirms what is planned, else ends the ship. It is no action's own key by
+# default, so it works beside the Confirm and End ship keys until the player binds it to something else.
 
 const ACTION_PREFIX := "vs_"
 
@@ -11,7 +13,7 @@ const ACTION_PREFIX := "vs_"
 const GROUPS := [
 	["Planning and orders", 0, [
 		[&"vs_confirm", "Confirm plan / fire", KEY_ENTER],
-		[&"vs_end_ship", "End ship / turn", KEY_SPACE],
+		[&"vs_end_ship", "End ship / turn", KEY_G],
 		[&"vs_next_ship", "Next ready ship", KEY_TAB],
 		[&"vs_undo", "Undo step / move", KEY_BACKSPACE],
 		[&"vs_turn_left", "Turn left", KEY_Q],
@@ -97,6 +99,12 @@ const BATTLE_ORDER_ACTIONS := [
 	&"vs_tactical_grid",
 	&"vs_battle_log",
 ]
+
+const SMART_KEY := KEY_SPACE
+const SMART_OWNERS := [&"", &"vs_confirm", &"vs_end_ship"]   # Space stays smart while one of these (or nothing) holds it
+
+# Outside battle Enter (either one) and Space all confirm (issue 4320). These are fixed, as the menus' keys are.
+const MENU_CONFIRM_KEYS := [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
 
 const RESERVED_KEYS := [
 	KEY_NONE,
@@ -373,6 +381,10 @@ static func resolve_map(raw: Variant) -> Dictionary:
 		if clash != "":
 			resolved[clash] = prev
 		locked[name] = true
+	# Issue 4320: End ship moved from Space to G. A save made before that and already using G for another order keeps End
+	# ship on Space, exactly as that player had it, instead of on whatever key the swap above left over.
+	if not locked.has("vs_end_ship") and int(resolved["vs_end_ship"]) != default_key(&"vs_end_ship") and not resolved.values().has(SMART_KEY):
+		resolved["vs_end_ship"] = SMART_KEY
 	return resolved
 
 
@@ -591,6 +603,42 @@ static func event_matches(e: InputEventKey, action: StringName) -> bool:
 	if e == null or e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
 		return false
 	return InputMap.has_action(action) and InputMap.event_is_action(e, action, false)
+
+
+# Issue 4320: true while Space is free to be the smart key.
+static func space_is_smart() -> bool:
+	return action_for_key(SMART_KEY) in SMART_OWNERS
+
+
+static func is_smart_space(e: InputEventKey) -> bool:
+	if e == null or not e.pressed or e.echo or e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
+		return false
+	var code := e.keycode if e.keycode != KEY_NONE else e.physical_keycode
+	return code == SMART_KEY and space_is_smart()
+
+
+static func is_menu_confirm(code: int) -> bool:
+	return code in MENU_CONFIRM_KEYS
+
+
+# A box the player types in has the keyboard, so Space is a letter there and never a confirm.
+static func is_typing(from: Node) -> bool:
+	var owner: Control = from.get_viewport().gui_get_focus_owner() if from.is_inside_tree() else null
+	return owner is LineEdit or owner is TextEdit
+
+
+# Every key that confirms or ends the ship, for a hover or a help page: "Enter or Space", "Space or G".
+static func confirm_keys() -> String:
+	return _with_space(&"vs_confirm", "%s or Space")
+
+
+static func end_ship_keys() -> String:
+	return _with_space(&"vs_end_ship", "Space or %s")
+
+
+static func _with_space(action: StringName, pair: String) -> String:
+	var key := key_label(action)
+	return pair % key if space_is_smart() and current_key(action) != SMART_KEY else key
 
 
 static func pan_keys_summary() -> String:

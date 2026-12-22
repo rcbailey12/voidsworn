@@ -9,7 +9,8 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
-const IDLE_STATUS := "Click a key, then press its new key. Esc stays fixed for Back and Pause."
+const IDLE_STATUS := "Click a key, then press its new key. Esc stays fixed."
+const SPACE_STATUS := " Space confirms a plan, or ends the ship when nothing is planned."
 const ROW_H := 44.0
 const BIND_BTN_W := 136.0
 const RESET_BTN_W := 76.0
@@ -75,6 +76,23 @@ static func open(parent: Control, scale_k: float, rm := false, with_dim := false
 	return drawer
 
 
+# Issue 4320 (R593): a footer's way back is a plain kit button. Esc does the same and shows on its hover, never on its face.
+static func make_back(scale_k: float, cb: Callable, words := "Back") -> Button:
+	var b := Button.new()
+	b.name = "BackButton"
+	b.text = words
+	b.tooltip_text = "%s (Esc)" % words
+	T3.button(b, scale_k, "cmd", 18.0)
+	Kit.wire_sound(b, "back")
+	b.pressed.connect(cb)
+	return b
+
+
+# What the drawer says at rest. Space is named only while it is the smart key.
+static func idle_status() -> String:
+	return IDLE_STATUS + (SPACE_STATUS if KeyBindings.space_is_smart() else "")
+
+
 func _ready() -> void:
 	k = maxf(k, 0.1)
 	KeyBindings.ensure_defaults()
@@ -126,7 +144,7 @@ func _build() -> void:
 	v.add_child(T3.tick_divider(k, T3.UTILITY, true))
 	v.add_child(_gap(8))
 
-	status_lbl = Kit.label(IDLE_STATUS, 17, k, GS.TEXT2, GS.sheet_body(), true, inner_w / maxf(k, 0.1))
+	status_lbl = Kit.label(idle_status(), 17, k, GS.TEXT2, GS.sheet_body(), true, inner_w / maxf(k, 0.1))
 	status_lbl.name = "StatusLabel"
 	status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(status_lbl)
@@ -173,7 +191,7 @@ func _build() -> void:
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	v.add_child(_gap(10))
 
-	_back_btn = T3.key_hint("Esc", "Back", k, _on_back_pressed, "back")
+	_back_btn = make_back(k, _on_back_pressed)
 	_reset_all_btn = Button.new()
 	_reset_all_btn.name = "ResetDefaultsButton"
 	_reset_all_btn.text = "Reset defaults"
@@ -371,7 +389,7 @@ func cancel_listen(msg := "Rebind cancelled. Esc is reserved for Back and Pause.
 	var prev := _listening
 	_listening = &""
 	_refresh_all()
-	_set_status(msg if msg != "" else IDLE_STATUS, false)
+	_set_status(msg if msg != "" else idle_status(), false)
 	var b := bind_button(prev)
 	if b != null and is_instance_valid(b) and b.is_inside_tree():
 		b.grab_focus()
@@ -379,7 +397,7 @@ func cancel_listen(msg := "Rebind cancelled. Esc is reserved for Back and Pause.
 
 func _on_bind_pressed(action: StringName) -> void:
 	if _listening == action:
-		cancel_listen(IDLE_STATUS)
+		cancel_listen(idle_status())
 		return
 	start_listen(action)
 

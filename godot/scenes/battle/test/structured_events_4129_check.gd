@@ -385,7 +385,7 @@ func _check_readouts(b, p_id: String) -> void:
 
 
 func _check_stale_esc_copy(b, p_id: String) -> void:
-	var expected_firing := "Click an enemy on a red hex to aim, then click again, press Enter or choose Fire. Keys 1 to 6 arm one gun, and Esc or a quick right-click clears the plan."
+	var expected_firing := "Click an enemy on a red hex to aim, then click it again or press Enter or Space to fire. Keys 1 to 6 arm one gun, and Esc clears the plan."
 	_check(str(BattleScript.TIPS[1][2]) == expected_firing, "copy fix 1: TIPS Firing card updated cleanly")
 	b.sel = p_id
 	b.plan = null
@@ -397,5 +397,5 @@ func _check_stale_esc_copy(b, p_id: String) -> void:
 		"copy fix 2: live _plan_text() copy updated cleanly (%s)" % plan_hint)
 	var tip_body := str(b._tip_body(BattleScript.TIPS[1]))
 	_check(not tip_body.contains("and Esc closes the card.")
-		and tip_body.contains("and Esc or a quick right-click clears the plan."),
+		and tip_body.contains("and Esc clears the plan."),
 		"copy fix 3: live _tip_body() Firing card updated cleanly (%s)" % tip_body)

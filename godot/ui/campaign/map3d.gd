@@ -1916,7 +1916,7 @@ func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: 
 # nearest clear spot round them. They never cover a bracket, a stop's icon, the sun or a control, and never leave the window.
 const HERE_GAP := 6.0            # design px between the brackets and the words
 const HERE_RINGS := [0.0, 28.0, 64.0, 112.0, 176.0, 260.0, 370.0, 500.0]   # design px further out, nearest first
-var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying, or with your fleet out of sight)
+var here_caption_rect := Rect2() # the box the name took last frame (empty while flying, before the first jump, or with your fleet out of sight)
 var _here_slot := 0              # the spot it held last frame: the camera's slow drift must not make it hop
 func _here_caption_at(natural: Vector2, box: Vector2, id: String, hulls: Rect2, sun_rect: Rect2, left: float, s: float) -> Vector2:
 	var gap := HERE_GAP * s
@@ -2168,19 +2168,17 @@ func _draw_overlay() -> void:
 				hulls = hulls.grow_individual(24.0 * s, 10.0 * s, 24.0 * s, 10.0 * s)
 				here.x = lerp(here.x, _screen(token.position).x, 0.5)
 				taken.append(Rect2(_screen(token.position) - Vector2(60.0, 40.0) * s, Vector2(120.0, 80.0) * s))
-			var sub = "Your fleet is here"; var w2 = _text_width(f14, int(17 * s), sub)
-			var w = _text_width(f18, int(21 * s), nm) if nm != "" else 0.0
-			var rise: float = f18.get_ascent(int(21 * s)) if nm != "" else f14.get_ascent(int(17 * s))   # box top to the first baseline
-			var box := Vector2(maxf(w, w2), rise + (22.0 * s if nm != "" else 0.0) + f14.get_descent(int(17 * s)))
-			var at := _here_caption_at(Vector2(here.x - box.x * 0.5, y - rise), box, str(pos), hulls, sun_rect, left, s)
-			if at.is_finite():
-				here_caption_rect = Rect2(at, box)
-				here.x = at.x + box.x * 0.5; y = at.y + rise
-				if nm != "":
-					GS.halo_text(overlay, f18, Vector2(here.x - w * 0.5, y), nm, int(21 * s), GS.TEXT, s)
-					y += 22.0 * s
-				GS.halo_text(overlay, f14, Vector2(here.x - w2 * 0.5, y), sub, int(17 * s), GS.TEXT2, s)
-				taken.append(here_caption_rect); _words.append(here_caption_rect)
+			# The stop's name alone: the ships and the ivory brackets already say it is yours (issue 4320). Before the first
+			# jump there is no stop, so there is nothing to write.
+			if nm != "":
+				var w := _text_width(f18, int(21 * s), nm)
+				var rise := f18.get_ascent(int(21 * s))   # box top to the baseline
+				var box := Vector2(w, rise + f18.get_descent(int(21 * s)))
+				var at := _here_caption_at(Vector2(here.x - w * 0.5, y - rise), box, str(pos), hulls, sun_rect, left, s)
+				if at.is_finite():
+					here_caption_rect = Rect2(at, box)
+					GS.halo_text(overlay, f18, Vector2(at.x, at.y + rise), nm, int(21 * s), GS.TEXT, s)
+					taken.append(here_caption_rect); _words.append(here_caption_rect)
 	# the next jumps: marker and name as one caption, beside the model unless something is in the way
 	var f20: Font = GS.sheet_medium(); var fs = int(21 * s); var m = 34.0 * s; var gp = 14.0 * s
 	for i in av.size():
@@ -2208,7 +2206,7 @@ func _draw_overlay() -> void:
 			Frames.T3.draw_warn(overlay, wc, s)
 			warn_marks[id] = wc
 	if _flying:
-		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
+		var t2 = "Space or click to skip"; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
 	_draw_hunter_callout(s, left, sun_rect)

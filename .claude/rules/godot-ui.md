@@ -13,7 +13,7 @@ Read the [screens playbook](../../docs/playbooks/screens.md) for layouts and pic
 Settings, admiral desk, campaign map, shipyard, debrief, between-fight cards, modals, help, the rules page, key bindings and the
 battle HUD) uses `godot/ui/theme/t3_kit.gd`: real depth, 60-degree chamfered frames, recessed wells and one button and control
 language. That language is the ST-3 formatting Ryan liked, built as ST-4 (#3892): recessed slide switches, ticked sliders,
-chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action. One accent (ember
+chamfered value boxes with thin chevrons, and one ember-edged primary action. No button wears a letter or a named key (9.3a). One accent (ember
 #ff8a3a) marks the next action, and Hunter red is for the Hunter only (internal constant `HUNTER`, R575 and R589). Utility screens stay quick
 and familiar, and bespoke craft goes to the identity screens (screens.md, Tier 3 check 5). Why: "Make sure that style of UI
 carries through across all UI, not just those screens." (R585, Dec 13 2026); built UI needs "real depth" and is "never flat"
@@ -34,6 +34,16 @@ still" (R164); his list (R174). Set: Ryan. Ids: R164c, R174c.
 game, and the pull request lists every moved item. Why: "We don't need to over explain EVERYTHING in this one UI." (R177).
 Set: Ryan. Ids: R177, screens-06, briefing-05, rail-05.
 
+9.3a **Numbers are the only keys on a button; Enter and Space both confirm.** No button prints Enter, Space, Backspace, Esc,
+Tab or a letter. Only 1 up on choices and routes, and a gun's own 1 to 6, stay. The key is on the button's hover and in Key
+Bindings, and still works. Outside battle Enter, the number pad's Enter and Space confirm what is picked. In battle either
+one plays what is planned, aimed or armed, and Space ends the ship only when nothing is; End ship keeps its own rebindable
+key (G). Space bound to another order is that order's key alone, and in a text box it is a letter. A line that repeats what
+the screen already shows goes ("Your fleet is here"); numbers, costs, status and lore stay. Why: "We don't need enter or
+backspace or others on the UI button. Every word and explanation should be fighting for their life"; "it should be enter or
+space to confirm, look at how key bindings are used for these types of games." Set: Ryan, Dec 22 2026 (R593, issue 4320),
+replacing R585's keycap pills on buttons. Check: `godot/ui/test/keycap_trim_4320_check.gd`.
+
 9.4 **Readable: nothing read below 17 px at 1080, 4.5 to 1 contrast over the brightest and darkest board, no overlaps among
 the plates shown at any fleet size.** One floor, 17 (the old 12 px floor is retired). Why: Ryan asked for a readability pass (R176); text overlapped
 the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispec-02, R136b.
@@ -48,7 +58,7 @@ click on empty space closes the card and keeps the plan (Ryan, Dec 8 09:05 UTC: 
 also be a way to click to close"). No circle or ring around the target (09:15 UTC).
 While a pinned enemy is aimed, its card ends in a Fire button. Clicking that ship again commits the whole plan (9.17a).
 Clicking an aimed ship with its card closed reopens it. A second click on an enemy with no shot planned closes its card.
-The card and deck name the same action with an Enter keycap. Both deck sizes show an armed gun's name, how to aim it
+The card and deck name the same action, with no key on either (9.3a). Both deck sizes show an armed gun's name, how to aim it
 and an All guns control (Ryan, Dec 17 2026, Playtest 4, issue 4073). The bottom deck (your active
 ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
 The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures. KEEL stays in the game until PR 3379 merges.
@@ -107,7 +117,7 @@ an ability, leaves by an exit edge, or ends its activation). Why: a misclick in 
 
 9.17a **A player ship's turn is planned on its ghost, then committed, and plays out as one event.** Clicking a blue hex moves
 the ghost there, Q and E turn it, and clicking an enemy aims every free gun that bears from the ghost (a second enemy takes
-the guns still free). Commit with Enter, the deck button, the target card's Fire button, or a second click on the planned
+the guns still free). Commit with Enter or Space, the deck button, the target card's Fire button, or a second click on the planned
 hex or an aimed ship with its card open. Only then do the move and every planned volley reach the rules as one command.
 They play as one event, with the guns turning onto the first target while
 the hull brakes (issue 1581). Backspace takes back the plan's last step; with no plan open it still undoes a move already

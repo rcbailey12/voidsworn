@@ -7,7 +7,7 @@ signal closed
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: the shared ui cues
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
-const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3894: the Tier 3 frame, buttons and keycap (R585)
+const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3894: the Tier 3 frame and buttons (R585)
 const INK := UiF2.TROUGH_BG
 const IRON := UiF2.OBSIDIAN_BG
 const IRON3 := UiF2.STEEL_BORDER
@@ -129,7 +129,7 @@ func _build(name_text: String) -> void:
 		"glasswrights": "Your flagship carries your family's optical standard toward Ardent. Confirm the name etched into its forward crystal spine.",
 		"eclipse": "This chassis leads the Homecoming and holds your command uplink. Register its vessel name in the Archive."
 	}
-	v.add_child(Kit.role_label(_rename_sub.get(crest.fac, "This hull carries your Command into every battle this run. Confirm its flagship name before jump."), "Modals", "rename prompt", k, BONE2, regular, "hint"))
+	v.add_child(Kit.role_label(_rename_sub.get(crest.fac, "This hull carries your Command into every battle this run."), "Modals", "rename prompt", k, BONE2, regular, "hint"))
 	edit = LineEdit.new()
 	edit.text = name_text
 	edit.max_length = Kit.text_cap("Modals", "field")[0]
@@ -145,10 +145,8 @@ func _build(name_text: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", px(10))
 	row.alignment = BoxContainer.ALIGNMENT_END
-	var esc := T3.keycap("Esc", k)
-	esc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(esc)
 	var keep := _btn("Keep the name", _close, semi, false)
+	keep.tooltip_text = "Keep the name (Esc)"
 	Kit.wire_sound(keep, "back")
 	row.add_child(keep)
 	var save := _btn("Rename", _save, semi, true)
@@ -157,7 +155,7 @@ func _build(name_text: String) -> void:
 	v.add_child(row)
 
 
-# Keep the name is a kit command button (Esc's keycap beside it); Rename is the dialog's one ember-barred primary.
+# Keep the name is a kit command button (Esc on its hover); Rename is the dialog's one ember-barred primary.
 func _btn(txt: String, cb: Callable, _f: Font, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = txt

@@ -83,7 +83,7 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	root.content_scale_size = Vector2i.ZERO
 	await process_frame
-	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click again, press Enter or choose Fire"),
+	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click it again or press Enter or Space to fire"),
 		"tip: the Firing card says a second click fires (%s)" % str(Battle.TIPS[1][2]))
 	check(TargetCard.click_phrase("Aim") == "Click to aim" and TargetCard.click_phrase("Fire") == "Click again to fire"
 		and TargetCard.click_phrase("Unpin") == "Click to unpin" and TargetCard.click_phrase("") == "",
@@ -187,7 +187,7 @@ func _check_card(h) -> void:
 				[_card({}, false), "an out-of-range enemy"]]:
 			tc.set_pinned_ship(hid[0], Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 			await _frames(1)
-			check(not tc.has_fire_plan() and not tc.fire_rect.has_area() and not tc.fire_key_rect.has_area()
+			check(not tc.has_fire_plan() and not tc.fire_rect.has_area()
 				and not tc.items.any(func(it): return str(it.role) in ["fire", "fire_key"])
 				and not tc.hits.any(func(x): return str(x.act) == "fire"),
 				"card k=%.2f: no Fire plan on %s" % [kk, hid[1]])
@@ -218,7 +218,7 @@ func _check_card(h) -> void:
 
 
 func _card_layout_ok(tc, tag: String, aimed: bool) -> void:
-	check(tc.has_fire_plan() == aimed and not tc.fire_rect.has_area() and not tc.fire_key_rect.has_area()
+	check(tc.has_fire_plan() == aimed and not tc.fire_rect.has_area()
 		and not tc.items.any(func(it): return str(it.role) in ["fire", "fire_key"])
 		and not tc.hits.any(func(x): return str(x.act) == "fire"),
 		"%s: target_card stays clean with zero duplicate floating Fire button (has_fire_plan=%s)" % [tag, str(tc.has_fire_plan())])
@@ -330,14 +330,13 @@ func _check_deck_verbs(h) -> void:
 				var conf: Array = h.ledger.hits.filter(func(x): return str(x.act) == "confirm" and bool(x.get("primary", false)))
 				var ar: Rect2 = Rect2(conf[0].r) if not conf.is_empty() else Rect2()
 				var lab: Array = items.filter(func(it): return str(it.role) == "action")
-				var key: Array = items.filter(func(it): return str(it.role) == "key" and str(it.t) == "Enter" and ar.grow(1.0).encloses(_rect(it)))
+				var key: Array = items.filter(func(it): return str(it.role) == "key" and ar.grow(1.0).intersects(_rect(it)))
 				var planned: bool = bool(cs[1])
 				check(lab.size() == 1 and str(lab[0].t) in cs[3] and not str(lab[0].t).ends_with("...")
 					and lab[0].col == (GS.ON_EMBER if planned else GS.MAP_EMBER) and ar.encloses(_rect(lab[0])) and float(lab[0].size) >= HUD.Ledger.ACTION_FS_MIN,
 					"%s: the commit says its own verb whole (%s, %.0f px)" % [tag, str(lab[0].t) if not lab.is_empty() else "none",
 						float(lab[0].size) if not lab.is_empty() else 0.0])
-				check(key.size() == 1 and (lab.is_empty() or not _rect(lab[0]).intersects(_rect(key[0]))),
-					"%s: with its Enter keycap beside it" % tag)
+				check(key.is_empty(), "%s: with no key on it (issue 4320)" % tag)
 				check(not items.any(func(it): return str(it.t).to_upper() == "CONFIRM PLAN"), "%s: never CONFIRM PLAN" % tag)
 				check(h.ledger.marks.any(func(m): return m.k == "action" and bool(m.planned) == planned),
 					"%s: %s" % [tag, "the filled ember go button (a plan)" if planned else "the ember-barred primary (no plan)"])
@@ -379,8 +378,8 @@ func _check_armed_prompt(h) -> void:
 				"%s: over an open move plan the prompt says the gun is armed and to click a red-ringed enemy (%s / %s)" % [
 					tag, str(head[0].t) if not head.is_empty() else "none", str(line[0].t) if not line.is_empty() else "none"])
 			check(not head.is_empty() and not line.is_empty() and orders.encloses(_rect(head[0])) and orders.encloses(_rect(line[0]))
-				and items.any(func(it): return str(it.role) == "key" and str(it.t) == "1") and items.any(func(it): return str(it.t) == "All Guns"),
-				"%s: inside the orders panel, with the gun's key 1 and All guns" % tag)
+				and items.filter(func(it): return str(it.role) == "key").map(func(it): return str(it.t)) == ["1"] and items.any(func(it): return str(it.t) == "All Guns"),
+				"%s: inside the orders panel, with the gun's number 1 and All guns" % tag)
 			var all_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "arm" and orders.encloses(Rect2(x.r)))   # weapon rows arm too
 			check(all_hit.size() == 1 and int(all_hit[0].arg) == 0, "%s: All guns is one hit that re-arms every gun" % tag)
 			var lab: Array = items.filter(func(it): return str(it.role) == "action")
@@ -410,21 +409,17 @@ func _check_armed_prompt(h) -> void:
 				h.ledger._gui_input(_click(reset[0].r.get_center()))
 				h.ledger._gui_input(_click(reset[0].r.get_center(), false))
 				check(acts == [["arm", 6]], "%s: All guns resets the seventh slot" % tag)
-	# with Teaching tips on and no plan, the armed prompt takes the how-to's place (one prompt row, never two)
+	# issue 4320: the armed prompt is the console's only prompt; with nothing armed no how-to row stands in for it
 	h.set_deck_collapsed(false)
 	UiScale.set_player(1.0)
 	h._rebuild()
 	await _frames(1)
-	_feed(h, _verb_card("", false, _armed(), true), {})
-	await _frames(1)
-	h.ledger.ensure_layout()
-	check(h.ledger.items.any(func(it): return str(it.role) == "armed") and not h.ledger.items.any(func(it): return str(it.role) == "action_hint"),
-		"armed: with Teaching tips on and no plan the armed prompt replaces the how-to row")
-	_feed(h, _verb_card("", false, {}, true), {})
-	await _frames(1)
-	h.ledger.ensure_layout()
-	check(not h.ledger.items.any(func(it): return str(it.role) == "armed") and h.ledger.items.any(func(it): return str(it.role) == "action_hint"),
-		"armed: with nothing armed the how-to row comes back")
+	for armed_now: Dictionary in [_armed(), {}]:
+		_feed(h, _verb_card("", false, armed_now), {})
+		await _frames(1)
+		h.ledger.ensure_layout()
+		var prompts: Array = h.ledger.items.filter(func(it): return str(it.role) in ["armed", "action_hint"]).map(func(it): return str(it.role))
+		check(prompts == ([] if armed_now.is_empty() else ["armed"]), "armed: only an armed gun opens a prompt (%s)" % str(prompts))
 	h.action.disconnect(record)
 
 
@@ -626,7 +621,7 @@ func _check_live() -> void:
 		var arm_info: Dictionary = b._card_info().get("armed", {})
 		var deck_items: Array = b.hud.ledger.items
 		check(b.plan != null and b.armed == gun_i and str(arm_info.get("name", "")) == gun_n and int(arm_info.get("i", -1)) == gun_i
-			and deck_items.any(func(it): return it.role == "key" and it.t == str(gun_i + 1))
+			and deck_items.filter(func(it): return it.role == "key").map(func(it): return it.t) == [str(gun_i + 1)]
 			and deck_items.any(func(it): return str(it.role) == "armed" and str(it.t).begins_with(gun_n.left(6)))
 			and deck_items.any(func(it): return str(it.role) == "armed_hint"),
 			"live armed: with a move planned and Teaching tips off, arming %s shows its prompt on the deck" % gun_n)
@@ -788,16 +783,16 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 	if open_hex.x != 99999:
 		_click_hex(b, open_hex.x, open_hex.y)
 		await _wait_idle(b, 5000)
-		b._on_key(KEY_SPACE)
+		b._on_key(KEY_G)
 		await _frames(2)
 		check(b.sel == sid and b.plan != null and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before
-			and b.hud.toast_lbl.text.contains("Confirm") and b.hud.toast_lbl.text.contains("Cancel"),
-			"4128 #009: Space is blocked during MOVE_PLANNED and displays a clear confirm/cancel hint")
+			and b.hud.toast_lbl.text == "Confirm (Enter or Space) or cancel (Esc) first.",
+			"4128 #009: End ship (G) is blocked during MOVE_PLANNED and displays a clear confirm/cancel hint")
 
-		# 2b. Queued Space while threat worker is busy + open plan must NOT queue or replay after Esc cancel
+		# 2b. Queued End ship while threat worker is busy + open plan must NOT queue or replay after Esc cancel
 		b._threat_inputs.clear()
 		b._threat_busy = true
-		b._on_key(KEY_SPACE)
+		b._on_key(KEY_G)
 		var queued_during_busy: bool = not b._threat_inputs.is_empty()
 		b._threat_busy = false
 		b._on_key(KEY_ESCAPE)
@@ -805,7 +800,7 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		await _frames(2)
 		check(not queued_during_busy and b.sel == sid and b.plan == null and b.batches.is_empty()
 			and JSON.stringify(b.api.view()) == rules_before,
-			"4128 #009: Space while threat worker busy with open plan does not queue or replay after Esc cancel")
+			"4128 #009: End ship while threat worker busy with open plan does not queue or replay after Esc cancel")
 
 		# 3. Hover move-ghost lock during AIM_CONFIRMED & over HUD UI (#011)
 		await _wait_idle(b, 5000)
@@ -825,11 +820,11 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 			and card_rect_before == card_rect_after,
 			"4128 #011: hovering reachable board hexes during AIM_CONFIRMED freezes move-ghost and stops target card dodging")
 
-		# Space blocked during AIM_CONFIRMED
-		b._on_key(KEY_SPACE)
+		# End ship blocked during AIM_CONFIRMED (Space confirms there: keycap_trim_4320_check.gd)
+		b._on_key(KEY_G)
 		await _frames(2)
 		check(b.sel == sid and b._aimed(foe_id) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
-			"4128 #009: Space is blocked during AIM_CONFIRMED and never skips ship turn")
+			"4128 #009: End ship is blocked during AIM_CONFIRMED and never skips ship turn")
 
 		# 3b. Q/E over a blue hex while _move_hover_locked() must NOT mutate hover_pick
 		var alt_hex := open_hex
@@ -902,7 +897,7 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		check(b.aims.is_empty() and b.target == "" and b._pinned_uid == "" and not b.hud.is_target_pinned(),
 			"4128 RMB: quick right-click (<= 6 px) cleanly cancels aim and closes card")
 
-		# 6. FSM mode isolation: Q/E, B, 1-6, Backspace, Space gated during MODE_TARGETING; ram off-target returns; cmd_armed_t reset
+		# 6. FSM mode isolation: Q/E, B, 1-6, Backspace, End ship gated during MODE_TARGETING; ram off-target returns; cmd_armed_t reset
 		b.cmd_armed_t = Time.get_ticks_msec() / 1000.0
 		_click_hex(b, open_hex.x, open_hex.y)
 		await _wait_idle(b, 5000)
@@ -918,10 +913,10 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 		b._on_key(KEY_B)
 		b._on_key(KEY_1)
 		b._on_key(KEY_BACKSPACE)
-		b._on_key(KEY_SPACE)
+		b._on_key(KEY_G)
 		await _frames(2)
 		check(b.mode == "ram" and b.plan == null and b.armed == -1 and b.sel == sid and b.batches.is_empty(),
-			"4128 FSM: Q/E, B, 1-6, Backspace and Space are gated during MODE_TARGETING")
+			"4128 FSM: Q/E, B, 1-6, Backspace and End ship are gated during MODE_TARGETING")
 		# Off-target click during ram cancels ram AND returns (does NOT fall through to plan a move on open_hex!)
 		_click_hex(b, open_hex.x, open_hex.y)
 		await _frames(2)

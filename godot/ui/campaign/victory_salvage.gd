@@ -44,7 +44,6 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	if finale:
 		# Issue 4049 Package 2A: one combined payoff replaces the old three-way pick
 		h2.call("Victory payoff")
-		p.call("The campaign win pays once, into the run debrief.")
 		var option: Dictionary = C.VICTORY_REWARDS[C.VICTORY_REWARD_ID]
 		ui.add(v, ui.choice(option.n, option.d, "rewardNext", C.VICTORY_REWARD_ID, acts))
 		v.add_child(ui._modal_rule())
@@ -106,7 +105,7 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 			report_host.name = "BattleReportDetails"
 	var has_table := AfterAction.append(ui, report_host, report_data, width, ui._report_killmail)
 	if no_protocol:
-		Kit.append_text(report_host, "No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", screen, "body", ui.k, BONE3)
+		Kit.append_text(report_host, "No protocol triggered this battle.", screen, "body", ui.k, BONE3)
 	if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 	for line in fates: p.call(line, BONE2)
 	if victory and not d["wrecks"].is_empty(): salvage_choices(ui, v, d["wrecks"], acts)
