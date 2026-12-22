@@ -956,10 +956,11 @@ static func _plates_of(fx, gen: int) -> Array:
 # Issue 4326: _plates_of for every generation at once, as wrecks that dissolve together each looked through all the plates.
 static func _plates_by_gen(fx) -> Dictionary:
 	var out := {}
-	for b in fx.dstate.get("debris", []):
+	if not fx.dstate.has("debris"):
+		return out
+	for b in fx.dstate["debris"]:
 		if is_instance_valid(b) and b.visible:
-			var piece: Dictionary = b.get_meta("debris_piece", {})
-			var gen := int(piece.get("gen", -1))
+			var gen := int(b.get_meta("debris_piece")["gen"]) if b.has_meta("debris_piece") and b.get_meta("debris_piece").has("gen") else -1
 			if out.has(gen): out[gen].append(b)
 			else: out[gen] = [b]
 	return out

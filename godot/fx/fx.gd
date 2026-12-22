@@ -3226,7 +3226,9 @@ func _beam_pass_rows(row: Dictionary, beam: Dictionary, room: int) -> void:
 	var ref: WeakRef = beam.get("shooter")
 	var shooter = ref.get_ref() if ref != null else null
 	ref = beam.get("target")
-	var target = ref.get_ref() if ref != null and not bool(beam.get("contact", {}).get("miss", false)) else null
+	var target = null
+	if ref != null and not (beam.has("contact") and bool(beam["contact"].get("miss", false))):
+		target = ref.get_ref()
 	if scan:
 		row["scan"] = now + TRANSIT_SCAN
 		_scan_d.resize(0)

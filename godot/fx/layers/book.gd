@@ -422,9 +422,10 @@ static func _attached_node(fx, src, kind: String) -> MeshInstance3D:
 	var ring: Array = []
 	if fx.get("perf6") != false:
 		var wounds: Node3D = src._dmg_root
-		for n in rings.get(key, []):
-			if is_instance_valid(n) and n.get_parent() == wounds:
-				ring.append(n)
+		if rings.has(key):
+			for n in rings[key]:
+				if is_instance_valid(n) and n.get_parent() == wounds:
+					ring.append(n)
 	else:
 		ring = (rings.get(key, []) as Array).filter(func(n): return is_instance_valid(n) and n.get_parent() == src._dmg_root)
 	var mi: MeshInstance3D = null

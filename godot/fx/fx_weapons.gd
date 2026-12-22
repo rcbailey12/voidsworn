@@ -1854,9 +1854,9 @@ static func _beam_row(held: Dictionary, beam: Dictionary, end: String, key: Stri
 
 
 static func _update_held_beams(fx) -> void:
-	var poses: Array = fx.dstate.get("beam_poses", [])
-	if poses.is_empty():
+	if not fx.dstate.has("beam_poses"):
 		return
+	var poses: Array = fx.dstate["beam_poses"]
 	var now: float = fx.now
 	var only_seen: bool = fx.perf5
 	var held := {}
