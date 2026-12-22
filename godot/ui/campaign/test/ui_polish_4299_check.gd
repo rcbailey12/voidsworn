@@ -15,7 +15,7 @@ extends SceneTree
 ##      The words at your fleet stand clear of every bracket, the sun, the page's controls and the window's edge, zoomed in too.
 ##   9. A focused Buy, Rebuild, Grow or Buy & fit wears its Enter key beside its words, whole, and picking it moves nothing.
 ##      The key stays on it wherever the pointer goes, and Enter buys that order, whatever offer the pointer lit.
-##  10. The whole-fleet repair names its price in cr, shows whole, and keeps one width for a small bill, a big one or none.
+##  10. The whole-fleet repair names its price (cr, or biomass for the Chorus), shows whole, and keeps one width for a small bill, a big one or none.
 ## Run: godot --headless --path godot --script res://ui/campaign/test/ui_polish_4299_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -356,12 +356,14 @@ func _check_repair_price(tag: String) -> void:
 			var b: Button = yard.repair_all
 			var bill := str(C.numstr(C.preview_op("repairAll")[0]["cost"]))
 			var said := "%s, \"%s\"" % [tag, b.text]
-			var want := "%s %s cr" % ["Regrow entire bio-fleet for" if bio else "Repair entire fleet for", bill]
+			var want := ("Regrow entire bio-fleet for %s biomass" if bio else "Repair entire fleet for %s cr") % bill
 			if hurt == 0.0:
 				want = "Bio-fleet fully regrown" if bio else "Fleet fully repaired"
 			check(b.text == want, "%s: it reads \"%s\"" % [said, want])
 			check(hurt < 3000.0 or bill.length() == 4, "%s: the big bill has four digits" % said)
-			var words := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+			var widest := "Regrow entire bio-fleet for 4444 biomass" if bio else "Repair entire fleet for 4444 cr"   # 4 is the widest digit
+			var face := b.get_theme_font("font")
+			var words := [b.text, widest].map(func(t): return face.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x).max() as float
 			var box := b.get_theme_stylebox("normal")
 			var room := b.size.x - box.get_margin(SIDE_LEFT) - box.get_margin(SIDE_RIGHT)
 			check(words <= room + 0.5, "%s: the words are whole inside the button (%.1f in %.1f)" % [said, words, room])
