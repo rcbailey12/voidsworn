@@ -894,10 +894,11 @@ func _terrain_edges() -> void:
 
 
 # ---------------------------------------------------------------- issue 4137: blocked hexes that look empty
-# Ryan's playtest (#005, #017): the hexes round a planet, over a dead star and in the bare part of a big hole are solid
-# in the rules, but nothing stands on them, so they read as open space. Those hexes, and only those, carry a quiet dark
-# plate with diagonal hatching and an amber rim (the solid ground colour) in every board look. A rock, a wreck or a
-# station that stands on its hex already says it.
+# Ryan's playtest (#005, #017): the hexes round a planet and over a dead star are solid in the rules, but nothing stands on
+# them, so they read as open space. Those hexes, and only those, carry a quiet dark plate with diagonal hatching and an
+# amber rim (the solid ground colour) in every board look. Issue 4273 (Playtest 7 #021): the bare part of a big hole had it
+# too and read as empty orange hatching. A moon, comet, asteroid, wreck or station now covers every hex of its hole
+# (world/blocker_visuals.gd COVER_MIN), so none of those is ever hatched.
 const HATCH_FILL := Color(0.008, 0.011, 0.017, 0.5)
 const HATCH_FILL_STAR := 0.2        # the plate over the dead star stays thin: the star is the landmark
 const HATCH_LINE := 0.2             # the hatch lines' strength, in SOLID_EDGE_C
@@ -982,7 +983,7 @@ static func _corner(i: int) -> Vector3:
 	return Vector3(cos(an), 0.0, sin(an))
 
 
-# does something the player can see stand on this blocked hex, above the plane?
+# does something the player can see stand on this blocked hex, above the plane? (every solid but the dead star and the planet's collar)
 func _reads_solid(k: String, hole: Dictionary) -> bool:
 	var qr := k.split(",")
 	var c := hex_world(int(qr[0]), int(qr[1]))
@@ -997,29 +998,7 @@ func _reads_solid(k: String, hole: Dictionary) -> bool:
 		var at := planet_node.position
 		var cap := sqrt(maxf(rad * rad - at.y * at.y, 0.0))
 		return Vector2(c.x - at.x, c.z - at.z).length() + HS <= cap
-	if kind in ["station", "hulk"] and (hole.get("cells", []) as Array).size() > 1:
-		# one piece for the whole hole (issue 2459): its other hexes hold loose scraps, as passable debris does
-		var piece = blocker_visuals.visuals.get(k) if is_instance_valid(blocker_visuals) else null
-		return is_instance_valid(piece) and (piece as Node3D).has_meta("hole_piece") and _stands_over(piece, c)
 	return true
-
-
-# whether a set piece covers most of the hex at c: its meshes' own boxes, tried at the middle and six points round it
-func _stands_over(piece: Node3D, c: Vector3) -> bool:
-	var meshes: Array = piece.find_children("*", "MeshInstance3D", true, false)
-	if piece is MeshInstance3D:
-		meshes.append(piece)
-	var hits := 0
-	for i in 7:
-		var p := c if i == 0 else c + _corner(i) * HS * 0.5
-		for node: MeshInstance3D in meshes:
-			if node.mesh == null:
-				continue
-			var inv := _rel_to(node, self).affine_inverse()
-			if node.mesh.get_aabb().intersects_segment(inv * (p + Vector3.UP * 0.5), inv * (p + Vector3.UP * 40.0)) != null:
-				hits += 1
-				break
-	return hits >= 4
 
 
 # connected groups of hex keys (six neighbours)
