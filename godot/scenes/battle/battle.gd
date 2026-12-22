@@ -250,6 +250,7 @@ var in_campaign := false   # a campaign battle (no quit to title: the run decide
 var can_retreat := false   # campaign battles (not against a sector flagship): the top bar offers Retreat
 var round_save_cb: Callable = Callable()   # issue 1451: campaign battles save each round start once it has settled (main.play_api)
 var round_status_cb: Callable = Callable() # durable_round(wait) for the asynchronous campaign writer
+var pause_cb := Callable()   # issue 4302 (B1): main.gd's pause menu over this battle; a bare battle keeps its own list
 var _round_pending := false
 var round_saved := 0                       # the newest round handed to round_save_cb
 var round_on_disk := 0                     # the newest confirmed write (0: only the pre-fight save)
@@ -4840,7 +4841,35 @@ func _frame_pair(first: String, second := "", regions: Array[Rect2] = []) -> voi
 		var frame: Dictionary = hud.battle_frame(true)
 		regions = CamRig.clear_regions(frame.area, frame.covers)
 	var other := _pos(second) if is_instance_valid(views.get(second)) and not views[second].dead else Vector3.INF
+	# Issue 4302: the objective hex stays in the clear part of the board too, whenever it fits at today's zoom. The ship
+	# and its target go last each time, so they always win; two rounds settle the three together.
+	var goal := _objective_hex_point()
+	if goal != Vector3.INF:
+		var whole := _hex_regions(goal, regions)
+		cam.keep_clear(_pos(first), goal, whole)
+		if other != Vector3.INF:
+			cam.keep_clear(_pos(first), other, regions)
+			cam.keep_clear(_pos(first), goal, whole)
 	cam.keep_clear(_pos(first), other, regions)
+
+
+# The clear regions, each drawn in by a hex's reach on screen, so a centre inside one has its whole hex in view.
+func _hex_regions(at: Vector3, regions: Array[Rect2]) -> Array[Rect2]:
+	if cam.is_position_behind(at):
+		return regions
+	var reach := cam.unproject_position(at).distance_to(cam.unproject_position(at + Vector3(board.HS, 0.0, 0.0)))
+	var out: Array[Rect2] = []
+	for r in regions:
+		if minf(r.size.x, r.size.y) > reach * 2.5:
+			out.append(r.grow(-reach))
+	return regions if out.is_empty() else out
+
+
+# The board point of an objective that is one hex (the relay, the station), INF for the others: an exit edge is a whole
+# side of the board, and a flagship or a transport moves.
+func _objective_hex_point() -> Vector3:
+	var o = V.get("obj")
+	return _fixed_objective if o is Dictionary and o.get("hex") is Dictionary else Vector3.INF
 
 
 func _frame_planning() -> void:
@@ -5385,9 +5414,7 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	if f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion():
 		var lbl: Label = f["lbl"]
-		lbl.text = text
-		lbl.add_theme_color_override("font_color", hud.col_of(col))
-		lbl.reset_size()
+		hud.style_float(lbl, text, col, _side(id) == "player")
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
 		if bool(f.get("quiet", false)) and not quiet:
 			f["rise_from"] = f["t"]   # it rises on from where it settled
@@ -6607,7 +6634,24 @@ func _end_flow() -> void:
 	# A Withdrawal or Defeat keeps its banner (run_resume_test reads "Withdrawal" from it).
 	if win:
 		hud.banner("", Color("#ff8a3a"), 0.0)
+	# Issue 4302 (A6): a won campaign battle goes straight on to its one prize screen (RULEBOOK 9.13), so the result is a
+	# slim strip that moves on by itself once it has been read, never a second VICTORY card to dismiss.
+	var brief := in_campaign and win
+	hud.set("end_brief", brief)
 	hud.show_end(heading, body, win, external, _continue_label(outcome))
+	if brief and pause_cb.is_valid():
+		_continue_when_read(g, clampf(2.5 + 0.03 * body.length(), 4.5, 7.0))
+
+
+# Counts only time the strip can be read: an open menu or a paused tree (a playtest note) holds it.
+func _continue_when_read(g: int, secs: float) -> void:
+	while secs > 0.0:
+		await get_tree().process_frame
+		if _stale(g) or quitting or not is_inside_tree() or not is_instance_valid(hud) or not is_instance_valid(hud.endcard):
+			return
+		if not is_instance_valid(hud.menu) and not get_tree().paused:
+			secs -= get_process_delta_time()
+	_on_action("continue", null)
 
 
 # ---------------------------------------------------------------- selection, overlays, tips
@@ -6858,6 +6902,33 @@ func _burn_summary() -> String:
 		if not bool(step.get("rot", false)):
 			hexes += 1
 	return "%d-hex burn: %d of %d guns" % [hexes, int(atk["n"]), int(atk["of"])]
+
+
+# Issue 4302: the selected ship's guns whose arc misses the pinned enemy, from the ghost when a move is planned (the arc
+# tests _cant_fire_reason reads; range is left to the fan's own rim). Empty with no enemy pinned. While a worker owns the
+# rules the last answer stands, so the fans never flicker.
+var _off_pinned: Array = []
+
+
+func _guns_off_pinned(id: String) -> Array:
+	var foe := _pinned_uid
+	if id != sel or foe == "" or str(VU.get(foe, {}).get("side", "")) != "enemy" or VU[foe]["dead"]:
+		_off_pinned = []
+		return _off_pinned
+	if not _api_join():
+		return _off_pinned
+	var ru = api.unit(id)
+	var tu = api.unit(foe)
+	if ru == null or tu == null:
+		return _off_pinned
+	var pose = _shot_state(foe)
+	var src = ru if pose == null else _R().stateView(ru, pose)
+	_off_pinned = []
+	for i in ru["weapons"].size():
+		var w = ru["weapons"][i]
+		if not (_R().inArc(src, tu, w["arc"]) or _R().chaserArc(src, w, tu)):
+			_off_pinned.append(i)
+	return _off_pinned
 
 
 # firing arcs as fans on the board under the selected ship (the game's arc fans): one per ready gun, its range and arc.
@@ -9727,6 +9798,14 @@ func _hole_rows(present: Dictionary) -> Array:
 	return rows
 
 
+# Issue 4302 (B10): a swatch is the colour the board shows. The storm is its own blue lightning (the key said yellow), solid
+# ground its amber rim and debris its sand rim, so debris and asteroids no longer share one tan.
+func _key_swatch(kind: String, info: Dictionary) -> String:
+	if kind == "storm":
+		return Color(Board.LS.ROLE["bolt_corona"], 1.0).to_html(false)
+	return Color(Board.EDGE_C[kind], 1.0).to_html(false) if Board.ZONE_TINT.has(kind) else str(info.get("col", "#888888"))
+
+
 func _legend() -> void:
 	var TI: Dictionary = TBL.get("TERRAIN_INFO", {})
 	var BL: Dictionary = TBL.get("BLOCKING", {})
@@ -9751,10 +9830,10 @@ func _legend() -> void:
 			# All block fire, but only some block movement. Share a row for identical rules.
 			var fx := str(info.get("fx", ""))
 			if not blockers.has(fx):
-				blockers[fx] = {"names": [], "col": str(info.get("col", "#bda088"))}
+				blockers[fx] = {"names": [], "col": Color(Board.SOLID_EDGE_C, 1.0).to_html(false)}
 			blockers[fx].names.append(str(info.get("n", k)))
 			continue
-		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
+		var swatch := _key_swatch(str(k), info)
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
 	rows.append_array(_hole_rows(present))
 	for fx in blockers:
@@ -9949,7 +10028,8 @@ func _on_action(name: String, arg) -> void:
 	if name == "end":
 		_end_ship("button")
 		return
-	if sfx != null:
+	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
+	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
 		sfx.play("ui_click")
 	match name:
 		"undo":
@@ -10086,8 +10166,7 @@ func _on_action(name: String, arg) -> void:
 		"key_bindings":
 			_open_key_bindings()
 		"log_setting":
-			hud.set_log_preferences(not hud.log_enabled, hud.log_collapsed)
-			option_changed.emit("battle_log_enabled", hud.log_enabled)
+			_flip_log()
 			_open_controls()
 		"log_collapse":
 			hud.set_log_preferences(hud.log_enabled, not hud.log_collapsed)
@@ -10290,9 +10369,77 @@ func _check_round_write(wait := false) -> void:
 			hud.toast("This computer could not save the game (is the disk full?).")
 
 
+# Issue 4302 (B1): what the one pause menu needs from a battle: to stop the fight while it is open, the exits it really
+# has, its own view aids, the settings it cannot change mid-fight and the battle's key list.
+func pause_context() -> Dictionary:
+	var view: Array = [
+		["switch", "Threat map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
+		["switch", "Reach hatching", "battle_danger", func() -> bool: return danger_on, _apply_opt.bind("danger")],
+		["switch", "Firing arcs", "battle_arcs", func() -> bool: return arcs_on, _apply_opt.bind("arcs")],
+		["switch", "Top-down view", "battle_top", func() -> bool: return cam != null and "topdown" in cam and bool(cam.topdown), func() -> void: cam.toggle_top()],
+	]
+	if board != null and BL.current() == "cine":
+		view.append(["switch", "Tactical grid", "battle_grid", func() -> bool: return BL.tactical, func() -> void: board.toggle_tactical_grid()])
+	view.append(["switch", "Floating battle log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
+	return {
+		"pause": true,
+		"exits": _pause_exits(),
+		"sections": [["Battle view", 1, view]],
+		"locked": {"ai": ["", "Set before a battle starts."]},
+		"note": "Enemy AI is fixed for this battle. Graphics, Cinema lighting, Battle AA and Nebula wakes change with the next one.",
+		"on_change": _pause_setting_changed,
+		"battle_keys": func() -> String: return hud.keys_text(_classic()),
+	}
+
+
+# Where this battle may leave to: "to_title", "save_quit", "save_quit_older" (this round's save is not on disk),
+# "restart", or "" when a campaign battle has no save to come back to yet.
+func _exit_kind() -> String:
+	if external and not in_campaign:
+		return "to_title"
+	if in_campaign and round_save_cb.is_valid() and round_saved > 0:
+		return "save_quit" if round_on_disk == round_saved else "save_quit_older"
+	return "" if external else "restart"
+
+
+func _older_start() -> String:
+	return "Continue starts %s" % (("at round %d" % round_on_disk) if round_on_disk > 0 else "from the last checkpoint")
+
+
+func _pause_exits() -> Array:
+	var rows: Array = []
+	match _exit_kind():
+		"to_title": rows.append(["Return to Title", "", _on_action.bind("to_title", null)])
+		"save_quit": rows.append(["Save and Quit", "", _on_action.bind("save_quit", null)])
+		"save_quit_older": rows.append(["Quit to Title", _older_start() + ".", _on_action.bind("save_quit_older", null)])
+		"restart": rows.append(["Fight Again", "", _on_action.bind("restart", null)])
+	rows.append(["Copy Problem Report", "", _on_action.bind("report", null)])
+	rows.append(["Quit the Game", "", _on_action.bind("quit", null)])
+	return rows
+
+
+# main.gd has already saved the setting and handed it to this battle (_settings_to_battle); this is what only the battle
+# can bring up to date.
+func _pause_setting_changed(key: String) -> void:
+	match key:
+		"ui_scale": hud._rebuild()
+		"tips": if tips_off: _tip_dismiss("off")
+		"follow": if not follow: _end_enemy_follow()
+		"speed": _save_opts()
+	_refresh_ui()
+
+
+func _flip_log() -> void:
+	hud.set_log_preferences(not hud.log_enabled, hud.log_collapsed)
+	option_changed.emit("battle_log_enabled", hud.log_enabled)
+
+
 func _open_menu(row := -1) -> void:
 	_submit_round_snapshot(true)
 	_check_round_write(true)
+	if pause_cb.is_valid():
+		hud.hold_menu(pause_cb.call(pause_context()))
+		return
 	var items: Array = [["Resume", "menu_close"]]
 	items.append(["", "---"])   # issue 4054 B4: two quiet dividers split Resume, the settings and the exits
 	items.append(["Sound: %s" % ("on" if sfx.on else "off"), "opt", "sound"])
@@ -10319,17 +10466,13 @@ func _open_menu(row := -1) -> void:
 		items.append(["Tactical grid: %s (%s)" % ["on" if BL.tactical else "off", KeyBindings.key_label(&"vs_tactical_grid")], "grid"])
 	items.append(["Controls", "keys"])
 	items.append(["", "---"])
-	if external and not in_campaign:
-		items.append(["Quit to title", "to_title"])
-	elif in_campaign and round_save_cb.is_valid() and round_saved > 0:
-		# issue 1451: back here at the start of this round. Artoo on PR 1486: when this round's save did not reach the disk, say
-		# what Continue will really load instead of promising this round
-		if round_on_disk == round_saved:
-			items.append(["Save and quit to title", "save_quit"])
-		else:
-			items.append(["Quit to title (Continue starts %s)" % (("at round %d" % round_on_disk) if round_on_disk > 0 else "from the last checkpoint"), "save_quit_older"])
-	elif not external:
-		items.append(["Fight again", "restart"])
+	# issue 1451: back here at the start of this round. Artoo on PR 1486: when this round's save did not reach the disk, say
+	# what Continue will really load instead of promising this round
+	match _exit_kind():
+		"to_title": items.append(["Quit to title", "to_title"])
+		"save_quit": items.append(["Save and quit to title", "save_quit"])
+		"save_quit_older": items.append(["Quit to title (%s)" % _older_start(), "save_quit_older"])
+		"restart": items.append(["Fight again", "restart"])
 	items.append(["Copy a problem report", "report"])
 	items.append(["Quit the game", "quit"])
 	hud.show_menu("Menu", items, row)
@@ -10372,6 +10515,11 @@ func _ui_scale_name() -> String:
 func _toggle_opt(k: String) -> void:
 	# issue 1559 item 18: the menu comes back on the row that was toggled, even after a UI scale rebuild threw it away
 	var keep_row: int = hud.menu_row() if hud != null and is_instance_valid(hud) else -1
+	_apply_opt(k)
+	_open_menu(keep_row)
+
+
+func _apply_opt(k: String) -> void:
 	match k:
 		"sound":
 			sfx.set_on(not sfx.on)
@@ -10423,7 +10571,6 @@ func _toggle_opt(k: String) -> void:
 			arcs_on = not arcs_on
 	_save_opts()
 	_refresh_ui()
-	_open_menu(keep_row)
 
 
 # ---------------------------------------------------------------- HUD refresh
@@ -11487,6 +11634,8 @@ func _step_battle_framing() -> void:
 		var frame: Dictionary = hud.battle_frame()
 		_frame_area = frame.area
 		_frame_regions = CamRig.clear_regions(frame.area, frame.covers)
+	if not showcase:
+		board.place_relay_label(cam, visible.covers)
 	var regions := _frame_regions
 	if not opening and _follow_ship != "" and cam_director.can_follow(game_t) and not (cam is CamRig and cam.manual_camera_active()) and is_instance_valid(views.get(_follow_ship)) and not views[_follow_ship].dead:
 		var victim := str(aim.get("t", "")) if aim.get("a", "") == _follow_ship else ""
@@ -11518,6 +11667,8 @@ func _step_battle_framing() -> void:
 			continue
 		var grouped := false
 		for g in guides:
+			if g.get("objective", false):
+				continue   # issue 4302: a ship never adds itself to the objective's marker, whose count is not drawn
 			if (g.at as Vector2).distance_to(guide.at) < hud.s(49):
 				g["count"] += 1
 				grouped = true
@@ -12021,6 +12172,8 @@ func _float(id, text: String, col: Color, dy := 0.0) -> void:
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
+	if _side(id) == "player" and hud is HUD:
+		hud.style_float(floats[-1]["lbl"], text, col, true)   # issue 4302 (B7): damage you take reads apart from damage you deal
 
 
 static func _is_zero_damage_float(text: String) -> bool:
@@ -12119,7 +12272,19 @@ func _battle_info() -> Dictionary:
 	if api == null or not _api_join():
 		return _info_last
 	_info_last = HudModel.battle_info(_R(), V.get("units", []), TBL, _enemy_fac())
+	_info_last["strength"] = _enemy_strength()
 	return _info_last
+
+
+# Issue 4302 (A8): the enemy fleet's strength for the objective's bar: what it brought, what is left, and the strength at
+# which it breaks (rules.gd checkEndRules, 35%). Empty when breaking the fleet does not win this battle.
+func _enemy_strength() -> Dictionary:
+	var start := int(V.get("enemy_start_cp", 0))
+	var o = V.get("obj")
+	var kind := str(o.get("type")) if o is Dictionary else "rout"
+	if start <= 0 or boss_fight or _jt(V.get("no_rout")) or kind not in ["rout", "ambush", "break", "hold"]:
+		return {}
+	return {"now": int(V.get("enemy_cp", 0)), "start": start, "breaks": floori(start * 0.35)}
 
 
 # the Hunter block: who leads the enemy, aboard what, when he runs, what he adapted to and the weaknesses you found

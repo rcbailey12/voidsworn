@@ -21,6 +21,8 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 const EMBER := GS.MAP_EMBER
+const HAIR := T3.MEANING[&"edge"]   # issue 4302: the kit's engraved steel, for every rule on the console
+const GOAL := Color("#ffc759")      # the objective's gold, as on the board's relay ring
 const TEXT := GS.TEXT
 const TEXT2 := GS.TEXT2
 const TEXT3 := GS.TEXT3
@@ -40,9 +42,13 @@ const H8_5_RIGHT_W := 388.0
 
 const SHELF_H := H8_1_SHIP_H
 const DECK_BOTTOM_PAD := 14.0
-const DECK_GAP := 8.0
-const DOCK_GAP := 10.0         # issue 4269: the pinned enemy card to the Ship Card and the Orders deck beside it
+# Issue 4302: the bottom panels share their edges (Ship Card | pinned enemy card | Orders deck, the guns on the orders, the
+# captain on the Ship Card), so the dock is one console and nothing on the board shows through a slit in it.
+const SEAM := 8.0              # the dark backing behind each joint, to either side: it closes the notch of the two cut corners
+const LOG_GAP := 10.0          # the floating log to whatever stands under or beside it
+const LOG_FEATHER := 16.0      # the log's veil fades out over this much, past the words
 const DOCK_MIN_W := 345.0      # the least width the card's stacked form reads at
+const DOCK_CARD_MAX := 1280.0  # the card fills its seat up to here; a wider window (ultrawide) keeps it centred
 const COMPACT_MARGIN := 14.0
 const MARGIN := 18.0
 const RAIL_SLOT_H := 54.0
@@ -50,7 +56,12 @@ const RAIL_GAP := 5.0
 
 # Issue 3370 run 5 (Ryan Dec 13: "the buttons look very odd", "the text in the buttons is really tight"): the ST-3
 # command button grammar from the Tier 3 kit. Design px at 1080p; every button keeps real inner padding and one gap.
+const CORNER_PAD := 14.0      # issue 4302: a corner plate's words to its frame, sides
+const CORNER_TOP := 11.0      # ... and its first and last line
 const PANEL_PAD := 12.0       # deck panel edge to its buttons and rows
+const HEAD_H := 26.0          # issue 4302: the Orders deck's head strip and the rule between its two groups
+const STRENGTH_H := 10.0      # issue 4302: the enemy strength bar
+const STRENGTH_CELLS := 12    # it is cut into one cell a CP up to this many
 const BTN_H := 42.0           # labelled order and footer buttons (the art keeps a 2 px drop shadow inside the bottom)
 const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
 const BTN_GAP := 8.0          # between buttons, both ways
@@ -58,7 +69,7 @@ const SECTION_GAP := 10.0     # between the action row, the order grid and the f
 const ACTION_H := 48.0        # the action row (comfortable interior inside 9-patch vertical margins)
 const ACTION_FS := 21.0       # the action's verb, Barlow Medium (matches Kit.go across the game)
 const ACTION_FS_MIN := 17.0   # 17 px floor before falling back to a concise verb
-const TOGGLE_W := 40.0        # the collapse control beside the action
+const TOGGLE_W := 32.0        # the collapse control, in the Orders deck's top right corner
 const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
 const CUE_H := 30.0           # issue 3999: a consequence row above the commit (the warning shape and its words)
 const UNDO_H := 38.0          # issue 4269: H8-5's framed Undo button, on the consequence row or on a row of its own
@@ -75,9 +86,14 @@ const CAP_NAME := 0.78        # Big Shoulders
 const WEAPON_ROW_H := 38.0
 const WEAPON_ROW_H_MICRO := 32.0
 
-# Issue 4030: the H8-1 grid's row groups, in order; a group's orders share rows two at a time (H8-5 reads them flat).
-const ORDER_ROWS := [["brace", "ability"], ["rotl", "rotr"], ["command", "ram", "strike", "screen", "hunt", "role"],
-	["undo", "cancel"], ["end", "next"]]
+# Issue 4302: the orders in two groups: what the ship does to the fight, then how you turn it and shape or end its turn.
+# In H8-1 each list's orders share rows two at a time, so Turn L / Turn R, Undo / Clear Plan and End Ship / Next Ship stay
+# pairs (issue 4030). H8-5 sets the same groups as icons with a hairline between them.
+const ORDER_GROUPS := [
+	{"name": "Tactical", "rows": [["brace", "ability", "command", "ram", "strike", "screen", "hunt", "role"]]},
+	{"name": "Turn / Plan", "rows": [["rotl", "rotr"], ["undo", "cancel"], ["end", "next"]]},
+]
+const GUN_ARC_WORDS := {"P": "Port", "S": "Stbd", "F": "Fore", "A": "Aft", "R": "Aft"}   # issue 4302: tells twin guns apart
 
 var k := 1.0
 var top := {}
@@ -99,6 +115,7 @@ var deck_collapsed := false   # false = H8-1 compact corners (default), true = H
 # Issue 4030: while an H6-B target card is pinned it carries the weapons, so the weapon strip steps aside and the Log
 # folds to one line (a click opens it for this pin only; the player's Log setting is untouched).
 var target_pinned := false
+var target_wide := false      # issue 4302: ... in its wide form, which has a row for each gun (hud.gd, from target_card.gd)
 var pin_log_open := false
 var phase := {}
 var retreat := {}
@@ -109,12 +126,15 @@ var marks: Array[Dictionary] = []
 var hits: Array[Dictionary] = []
 var sheet_r := Rect2()        # bottom-left active ship card (H8-1 or H8-5)
 var ship_r := Rect2()         # alias of bottom-left ship card rect
+var captain_r := Rect2()      # the captain's words, standing on the ship card
 var weapons_r := Rect2()      # bottom-right upper weapons list panel
 var orders_r := Rect2()       # bottom-right lower orders panel
 var toggle_r := Rect2()       # deck collapse/expand button rect
 var rail_r := Rect2()
 var turn_r := Rect2()
 var foe_r := Rect2()
+var menu_r := Rect2()         # issue 4302: the utility plate over the enemy's (Menu, Retreat)
+var strength_r := Rect2()     # issue 4302: the enemy strength bar in the objective block, Rect2() when none
 var log_r := Rect2()
 var dock_slot := Rect2()      # issue 4269: the pinned enemy card's seat, on the baseline between the two corners
 var dock_raised := false      # the window is too narrow for that, so the seat is above the Ship Card (_seat_dock)
@@ -477,17 +497,47 @@ func _clear_layout() -> void:
 	comms_slot = Rect2()
 	sheet_r = Rect2()
 	ship_r = Rect2()
+	captain_r = Rect2()
 	weapons_r = Rect2()
 	orders_r = Rect2()
 	toggle_r = Rect2()
 	rail_r = Rect2()
 	turn_r = Rect2()
 	foe_r = Rect2()
+	menu_r = Rect2()
+	strength_r = Rect2()
 	log_r = Rect2()
 	dock_slot = Rect2()
 
 
 func layout() -> void:
+	_lay_out()
+	_back_seams()
+
+
+# Issue 4302: a dark strip behind every joint of the dock, under all the panels (first in the paint order).
+func _back_seams() -> void:
+	if playing and not enemy_turn():
+		return
+	var s := px(SEAM)
+	var backs: Array[Rect2] = []
+	var card_r := docked_card()
+	if card_r.has_area():
+		if ship_r in blockers and absf(card_r.position.x - ship_r.end.x) <= 1.0:
+			var top_y := maxf(card_r.position.y, ship_r.position.y)
+			backs.append(Rect2(ship_r.end.x - s, top_y, s * 2.0, ship_r.end.y - top_y))
+		if orders_r.has_area() and absf(card_r.end.x - orders_r.position.x) <= 1.0:
+			var top_y := maxf(card_r.position.y, orders_r.position.y)
+			backs.append(Rect2(orders_r.position.x - s, top_y, s * 2.0, orders_r.end.y - top_y))
+	if weapons_r.has_area() and orders_r.has_area():
+		backs.append(Rect2(orders_r.position.x, orders_r.position.y - s, orders_r.size.x, s * 2.0))
+	if captain_r.has_area() and ship_r in blockers:
+		backs.append(Rect2(captain_r.position.x, captain_r.end.y - s, captain_r.size.x, s * 2.0))
+	for back in backs:
+		marks.push_front({"k": "rect", "r": back, "col": H5.WELL_BASE})
+
+
+func _lay_out() -> void:
 	if f_name == null:
 		var faces := Brand.keel_faces()
 		f_name = faces[0]
@@ -544,7 +594,7 @@ func layout() -> void:
 
 	if playing and not enemy_turn():
 		# issue 1708: while a player move or volley plays, the bottom deck steps aside so the scene has the screen.
-		_log(vs.x - pad, ship_r.position.y - px(10), minf(px(480), usable * 0.52))
+		_log(vs.x - pad, ship_r.position.y - px(LOG_GAP), minf(px(480), usable * 0.52))
 		_place_comms_slot(pad, top_y, rail_w, _strips_floor(), vs)
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
@@ -579,7 +629,7 @@ func layout() -> void:
 		_layout_enemy_right_stack(right_x, deck_bottom, want_right_w)
 		_seat_dock(right_x, usable)
 		var right_top := minf(ship_r.position.y, right_deck_top_raw())
-		_log(vs.x - pad, right_top - px(10), minf(px(480), usable * 0.52))
+		_log(vs.x - pad, right_top - px(LOG_GAP), minf(px(480), usable * 0.52))
 		_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 		_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
@@ -597,16 +647,18 @@ func layout() -> void:
 		blockers.append(orders_r)
 
 	var weapons: Array = ship.get("weapons", [])
-	if not weapons.is_empty():
+	# Issue 4302: the pinned card's wide form lists every gun with its odds, so the deck's own list steps aside. The stacked
+	# form (a larger UI scale) has no rows, so there the list stays.
+	if not weapons.is_empty() and not (target_pinned and target_wide):
 		var w_h := _measure_weapons_height(weapons.size())
-		var w_bottom := (orders_r.position.y - px(DECK_GAP)) if orders_r.has_area() else deck_bottom
+		var w_bottom := orders_r.position.y if orders_r.has_area() else deck_bottom
 		weapons_r = Rect2(right_x, w_bottom - w_h, want_right_w, w_h)
 		_weapons_panel(weapons_r, weapons)
 		blockers.append(weapons_r)
 	_seat_dock(right_x, usable)
 
 	# Floating overlays above the split corners (the bottom centre is the pinned enemy card's: dock_slot).
-	var log_bottom := minf(ship_r.position.y, right_deck_top_raw()) - px(10)
+	var log_bottom := minf(ship_r.position.y, right_deck_top_raw()) - px(LOG_GAP)
 	_log(vs.x - pad, log_bottom, minf(px(480), usable * 0.52))
 	_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 	_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
@@ -620,17 +672,16 @@ func layout() -> void:
 # has no room there, so the seat moves up onto the Ship Card, left of the guns and orders, which stack higher. Only when
 # that is too narrow as well does it cross the window, above both corners.
 func _seat_dock(right_x: float, usable: float) -> void:
-	var gap := px(DOCK_GAP)
-	dock_slot = Rect2(ship_r.end.x + gap, ship_r.position.y, right_x - ship_r.end.x - gap * 2.0, ship_r.size.y)
+	dock_slot = Rect2(ship_r.end.x, ship_r.position.y, right_x - ship_r.end.x, ship_r.size.y)
 	dock_raised = dock_slot.size.x < px(DOCK_MIN_W)
 	if not dock_raised:
 		return
-	var width := right_x - gap - ship_r.position.x
+	var width := right_x - ship_r.position.x
 	var low := ship_r.position.y
 	if width < px(DOCK_MIN_W):
 		width = usable
 		low = minf(low, right_deck_top_raw())
-	dock_slot = Rect2(ship_r.position.x, low - gap - ship_r.size.y, width, ship_r.size.y)
+	dock_slot = Rect2(ship_r.position.x, low - ship_r.size.y, width, ship_r.size.y)
 
 
 # The room a card on the raised seat takes; none while it sits on the baseline. It stands in the left column, so the fleet
@@ -640,6 +691,14 @@ func _raised_card() -> Rect2:
 	if not dock_raised or not target_pinned:
 		return Rect2()
 	return Rect2(dock_slot.position.x, dock_slot.end.y - dock_card_h, dock_slot.size.x, dock_card_h)
+
+
+# The pinned card on the baseline between the corners, by the height hud.gd last read from it; none while it is raised.
+func docked_card() -> Rect2:
+	if dock_raised or not target_pinned or dock_card_h <= 0.0:
+		return Rect2()
+	var width := minf(dock_slot.size.x, px(DOCK_CARD_MAX))
+	return Rect2(roundf(dock_slot.get_center().x - width * 0.5), dock_slot.end.y - dock_card_h, width, dock_card_h)
 
 
 # What the strips over the Ship Card stand on: the card itself, or an enemy card raised onto it.
@@ -689,9 +748,9 @@ func _place_comms_slot(pad: float, top_y: float, rail_w: float, left_bottom: flo
 # ---------------------------------------------------------------- Corner Plates
 
 func _turn_block(r: Rect2) -> Rect2:
-	var pad := px(10)
+	var pad := px(CORNER_PAD)
 	var x := r.position.x + pad
-	var y := r.position.y + px(8)
+	var y := r.position.y + px(CORNER_TOP)
 	var w := r.size.x - pad * 2.0
 	var box_mark := marks.size()
 	var first_word := items.size()
@@ -747,7 +806,7 @@ func _turn_block(r: Rect2) -> Rect2:
 		y += ceilf(_text_h(f_body, 17)) + px(4)   # issue 4054 A8: the count line keeps its room on every turn
 
 	if enemy_turn() and float(phase.get("p", -1)) >= 0.0:
-		_line(Vector2(x, y), Vector2(x + w, y), GS.SHEET_HAIR, 2.0)
+		_line(Vector2(x, y), Vector2(x + w, y), HAIR, 2.0)
 		_line(Vector2(x, y), Vector2(x + w * clampf(float(phase.p), 0.0, 1.0), y), TEXT2, 2.0)
 	if not rows.is_empty() or (enemy_turn() and float(phase.get("p", -1)) >= 0.0):
 		# Issue 4054 A8: the panel keeps the divider's room on your turn too, so the fleet list below never jumps 6 px.
@@ -766,7 +825,7 @@ func _turn_block(r: Rect2) -> Rect2:
 		var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
 		if content_r.size.x > 0.0:
 			box_w = minf(r.size.x, ceilf(content_r.end.x - r.position.x + pad))
-	var bounds := Rect2(r.position.x, r.position.y, box_w, ceilf(y - r.position.y + px(6)))
+	var bounds := Rect2(r.position.x, r.position.y, box_w, ceilf(y - r.position.y + px(CORNER_TOP - 2.0)))
 	marks[box_mark].r = bounds
 	blockers.append(bounds)
 	if not ask.is_empty():
@@ -801,12 +860,21 @@ static func objective_rows(obj: String) -> PackedStringArray:
 
 
 # Every row wraps in full: no row of the objective is ever trimmed, whatever the UI scale.
+# Issue 4302 (A8): where breaking the enemy fleet wins, its strength is a bar under that row, not a sentence of CP figures:
+# red for what is left, a gold mark where the fleet breaks. The exact CP stay in the block's tip.
 func _objective_block(x: float, y: float, obj: String, w: float) -> float:
+	var strength: Dictionary = info.get("strength", {})
 	var parts := objective_rows(obj)
+	if not strength.is_empty() and parts.size() > 0 and parts[0] == "Break fleet":
+		parts = PackedStringArray(["Break their fleet"])
 	for i in parts.size():
 		for line in _lines(parts[i], f_med if i == 0 else f_body, 17, w):
 			_text(x, y, line, f_med if i == 0 else f_body, 17, TEXT if i == 0 else TEXT2, "objective")
 			y += ceilf(_text_h(f_body, 17)) + px(2)
+	if not strength.is_empty():
+		strength_r = Rect2(x, y + px(4), w, px(STRENGTH_H))
+		marks.append({"k": "strength", "r": strength_r, "now": float(strength.now), "start": float(strength.start), "breaks": float(strength.breaks)})
+		y = strength_r.end.y + px(4)
 	return y
 
 
@@ -829,76 +897,48 @@ func _prompt(x: float, y0: float, w: float) -> void:
 		var bcy := y + (b.size.y - px(SHADOW)) * 0.5
 		var by := _centred_y(bcy, f_med, 18, CAP_MED)
 		_keycap(ix + px(BTN_PAD) + px(KEYCAP_H), by + f_med.get_ascent(_fpx(18)), str(i))
-		_text(ix + px(BTN_PAD) + px(KEYCAP_H) + px(ICON_GAP), by, _trim(str(o.get("n", "")), f_med, 18, iw - px(BTN_PAD) * 2.0 - px(KEYCAP_H) - px(ICON_GAP)), f_med, 18, TEXT)
+		_text(ix + px(BTN_PAD) + px(KEYCAP_H) + px(ICON_GAP), by, _trim(title_case(str(o.get("n", ""))), f_med, 18, iw - px(BTN_PAD) * 2.0 - px(KEYCAP_H) - px(ICON_GAP)), f_med, 18, TEXT)
 		y += px(BTN_H) + px(BTN_GAP)
 	var bounds := Rect2(x, y0, w, ceilf(y - y0 + px(8)))
 	marks[box_mark].r = bounds
 	blockers.append(bounds)
 
 
+# Issue 4302: Menu and Retreat act on the game, not on the enemy, so they have a plate of their own in the corner and the
+# enemy's block stands under it. That block is its faction, how many ships it has left and the Hunter when he is here; the
+# run's threat level (nothing to do with the Threat map) is its tip.
 func _top_right(r: Rect2) -> Rect2:
-	var pad := px(12)
+	menu_r = _menu_plate(r)
+	r.position.y = menu_r.end.y + px(8)
+	var pad := px(CORNER_PAD)
 	var xr := r.end.x - pad
-	var y := r.position.y + px(10)
+	var y := r.position.y + px(CORNER_TOP - 2.0)
+	var faction := str(info.get("foe_name", ""))
+	if faction == "" and hunter.is_empty():
+		return menu_r
 	var box_mark := marks.size()
 	var first_word := items.size()
 	_panel(Rect2(), "card")
+	var tip_hit := _hit(Rect2(r.position, Vector2.ONE), "", null, _foe_tip(faction))
 
-	var faction := str(info.get("foe_name", ""))
-	# Issue 3370 run 5: the corner buttons are kit command buttons with real padding, words centred on the face.
-	var menu_w := _width("Menu", f_med, 18) + px(BTN_PAD) * 2.0
-	var menu_h := px(34)
-	var word_y := _centred_y(y + (menu_h - px(SHADOW)) * 0.5, f_med, 18, CAP_MED)
-	var menu_r := Rect2(xr - menu_w, y, menu_w, menu_h)
-	var menu_hi := _hit(menu_r, "menu", null, "Settings, Controls, view options, retreat and quit.")
-	_panel(menu_r, "btn", false, menu_hi)
-	_text(menu_r.position.x + px(BTN_PAD), word_y, "Menu", f_med, 18, TEXT)
-
-	var left_edge := menu_r.position.x - px(BTN_GAP)
-	if bool(retreat.get("on", false)):
-		var disabled := bool(retreat.get("off", false))
-		var ret_w := _width("Retreat", f_med, 18) + px(BTN_PAD) * 2.0
-		var ret_r := Rect2(left_edge - ret_w, y, ret_w, menu_h)
-		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
-		_panel(ret_r, "btn_disabled" if disabled else "btn", false, ret_hi)
-		_text(ret_r.position.x + px(BTN_PAD), word_y, "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
-		left_edge = ret_r.position.x - px(10)
-
-	var has_wide_content := faction != "" or not hunter.is_empty()
 	if faction != "":
 		var n := int(info.get("foe_ships", 0))
 		var header_txt := faction.to_upper()
-		var room := maxf(px(120), left_edge - (r.position.x + pad))
+		var room := xr - r.position.x - pad
 		var fs := 30.0
-		while fs > 28.0 and _width(header_txt, f_name, fs) > room:
+		while fs > 24.0 and _width(header_txt, f_name, fs) > room:
 			fs -= 1.0
 		var shown_head := _trim(header_txt, f_name, fs, room)
-		_text(r.position.x + pad, y - px(2), shown_head, f_name, fs, TEXT, "name")
-		y += maxi(int(menu_h), int(ceilf(_text_h(f_name, fs)))) + px(4)
+		_right(xr, y, shown_head, f_name, fs, TEXT, "name")
+		y += ceilf(_text_h(f_name, fs)) + px(2)
 
-		var sub_x := r.position.x + pad
 		# Issue 4054 B4: the faction is named once. The header above says it, so the line under it is the count alone,
 		# unless a narrow deck cut the header short; then this line keeps the whole name.
 		var ships_txt := "%d ship%s" % [n, "" if n == 1 else "s"]
 		if shown_head != header_txt:
 			ships_txt = "%s, %s" % [faction, ships_txt]
-		var hw := 0.0
-		if int(info.get("heat", -1)) >= 0:
-			var hnum := str(clampi(int(info.heat), 0, 9))
-			hw = _right(xr, y, hnum, f_num, 17, TEXT)
-			hw += px(6) + _right(xr - hw - px(6), y, "Threat", f_body, 17, TEXT3, "join")
-			_hit(Rect2(xr - hw - px(4), y - px(2), hw + px(8), px(25)), "", null, str(info.get("heat_tip", "Threat: the run's difficulty level, up to 9.")))
-			hw += px(14)
-		_text(sub_x, y, _trim(ships_txt, f_med, 17, xr - sub_x - hw), f_med, 17, TEXT2)
+		_right(xr, y, _trim(ships_txt, f_med, 17, room), f_med, 17, TEXT2)
 		y += ceilf(_text_h(f_med, 17)) + px(4)
-	else:
-		y += menu_h + px(4)
-		if int(info.get("heat", -1)) >= 0:
-			var hnum := str(clampi(int(info.heat), 0, 9))
-			var hw := _right(xr, y, hnum, f_num, 17, TEXT)
-			hw += px(6) + _right(xr - hw - px(6), y, "Threat", f_body, 17, TEXT3, "join")
-			_hit(Rect2(xr - hw - px(4), y - px(2), hw + px(8), px(25)), "", null, str(info.get("heat_tip", "Threat: the run's difficulty level, up to 9.")))
-			y += ceilf(_text_h(f_body, 17)) + px(4)
 
 	if not hunter.is_empty():
 		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(10)
@@ -913,11 +953,62 @@ func _top_right(r: Rect2) -> Rect2:
 		y += ceilf(_text_h(f_med, 18)) + px(4)
 
 	var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
-	var left_x := minf(content_r.position.x - pad, r.position.x) if has_wide_content else maxf(r.position.x, content_r.position.x - pad - px(8))
-	var bounds := Rect2(left_x, r.position.y, r.end.x - left_x, ceilf(y - r.position.y + px(6)))
+	var left_x := minf(content_r.position.x - pad, menu_r.position.x)
+	var bounds := Rect2(left_x, r.position.y, r.end.x - left_x, ceilf(y - r.position.y + px(CORNER_TOP - 4.0)))
+	marks[box_mark].r = bounds
+	if tip_hit >= 0:
+		hits[tip_hit].r = bounds
+	blockers.append(bounds)
+	return bounds
+
+
+func _foe_tip(faction: String) -> String:
+	var lines := PackedStringArray()
+	if faction != "":
+		var n := int(info.get("foe_ships", 0))
+		lines.append("%s: %d ship%s left." % [faction, n, "" if n == 1 else "s"])
+	if int(info.get("heat", -1)) >= 0:
+		lines.append(str(info.get("heat_tip", "Threat: the run's difficulty level, up to 9.")))
+	return "\n".join(lines)
+
+
+# The utility plate in the corner of the screen: [ Retreat ] [ Menu  Esc ], kit command buttons with their words centred on
+# the face (issue 3370 run 5).
+func _menu_plate(r: Rect2) -> Rect2:
+	var pad := px(7)
+	var btn_h := px(34)
+	var y := r.position.y + pad
+	var word_y := _centred_y(y + (btn_h - px(SHADOW)) * 0.5, f_med, 18, CAP_MED)
+	var box_mark := marks.size()
+	_panel(Rect2(), "card")
+	var word_w := _width("Menu", f_med, 18)
+	var menu_w := px(BTN_PAD) + word_w + px(ICON_GAP) + _keycap_width("Esc") + px(7)
+	var menu_btn := Rect2(r.end.x - pad - menu_w, y, menu_w, btn_h)
+	var hi := _hit(menu_btn, "menu", null, "Settings, how to play, view options, retreat and quit.")
+	_panel(menu_btn, "btn", false, hi)
+	# Esc steps back through an open plan or an armed gun before it opens the menu, so the button names it only when it does.
+	if _esc_steps_back():
+		_text(roundf(menu_btn.get_center().x - word_w * 0.5), word_y, "Menu", f_med, 18, TEXT)
+	else:
+		_text(menu_btn.position.x + px(BTN_PAD), word_y, "Menu", f_med, 18, TEXT)
+		_keycap(menu_btn.end.x - px(7), word_y + f_med.get_ascent(_fpx(18)), "Esc", false, "menu_key")
+	var left := menu_btn.position.x
+	if bool(retreat.get("on", false)):
+		var disabled := bool(retreat.get("off", false))
+		var ret_w := _width("Retreat", f_med, 18) + px(BTN_PAD) * 2.0
+		var ret_r := Rect2(left - px(BTN_GAP) - ret_w, y, ret_w, btn_h)
+		var ret_hi := _hit(ret_r, "" if disabled else "retreat", null, "Review the cost before you retreat. Esc cancels.")
+		_panel(ret_r, "btn_disabled" if disabled else "btn", false, ret_hi)
+		_text(ret_r.position.x + px(BTN_PAD), word_y, "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
+		left = ret_r.position.x
+	var bounds := Rect2(left - pad, r.position.y, r.end.x - left + pad, btn_h + pad * 2.0)
 	marks[box_mark].r = bounds
 	blockers.append(bounds)
 	return bounds
+
+
+func _esc_steps_back() -> bool:
+	return not _armed().is_empty() or (card.get("buttons", []) as Array).any(func(b) -> bool: return str(b.get("act", "")) == "cancel")
 
 
 func _fit_corner(r: Rect2, first_word: int) -> Rect2:
@@ -953,7 +1044,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	if count == 0:
 		fleet_fit = {"shown": 0, "total": 0}
 		return Rect2()
-	var pad := px(10)
+	var pad := px(12)
 	var head_h := px(24)
 	var slot_h := px(RAIL_SLOT_H)
 	var gap := px(RAIL_GAP)
@@ -983,7 +1074,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var ix := x + pad
 	var iw := w - pad * 2.0
 	var hy := y + pad
-	_text(ix, hy, "YOUR FLEET", f_med, 17, TEXT2)
+	_text(ix + px(2), hy, "YOUR FLEET", f_med, 17, TEXT2)
 	if paged:
 		var pg_txt := "%d / %d" % [fleet_page + 1, last_page + 1]
 		var next_r := Rect2(ix + iw - px(24), hy - px(2), px(24), px(24))
@@ -1078,20 +1169,15 @@ func _ship_card(r: Rect2) -> void:
 
 	var nm := str(ship.get("name", ""))
 	var hp_spaced := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
-	var hp_tight := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
 	var sh_spaced_w := (_width("%d / %d" % [roundi(shp), roundi(sh_max)], f_num, 17) + px(24) + px(8)) if sh_max > 0.0 else 0.0
-	var name_need := _width(nm.to_upper(), f_name, 28)
-	var spaced_room := w - sh_spaced_w - _width(hp_spaced, f_num, 17) - px(24) - px(8)
-	var tight_hp := name_need > spaced_room
-	# Keep shield readout spaced ("a / b") unless even Barlow Medium 17 px would clip the ship's name.
-	var tight_hp_room := w - sh_spaced_w - _width(hp_tight, f_num, 17) - px(24) - px(8)
-	var tight_sh := sh_max > 0.0 and _width(nm, f_med, 17) > tight_hp_room
+	# Issue 4054 B1, 4128 and 4302: both figures read "a / b". They close up to "a/b" together, never one alone, and only
+	# when the ship's name would otherwise be cut even at 17 px.
+	var tight := _width(nm, f_med, 17) > w - sh_spaced_w - _width(hp_spaced, f_num, 17) - px(24) - px(8)
 	# Shield readout (Glacier) + Hull readout via _integrity() so all Glacier shield drawing stays in shield helpers.
-	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max, tight_sh)
+	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max, tight)
 	if sh_used > 0.0:
 		right_cursor -= sh_used + px(8)
-	# Issue 4054 B1 & 4128: a / b by default; close up to a/b when the ship's name needs the room.
-	var hp_txt := hp_tight if tight_hp else hp_spaced
+	var hp_txt := hp_spaced.replace(" ", "") if tight else hp_spaced
 	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
 	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
 	right_cursor -= hp_w + px(8)
@@ -1109,7 +1195,7 @@ func _ship_card(r: Rect2) -> void:
 	var bar_w := maxf(px(64), w - mv_used - split)
 	if split > px(10):
 		var sx := roundf(x + bar_w + split * 0.5)
-		_line(Vector2(sx, strip_y + px(3)), Vector2(sx, strip_y + strip_h - px(3)), GS.SHEET_HAIR, 1.0)
+		_line(Vector2(sx, strip_y + px(3)), Vector2(sx, strip_y + strip_h - px(3)), HAIR, 1.0)
 	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max)
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
@@ -1150,7 +1236,9 @@ func _integrity(bar_area: Rect2, shp: float, sh_max: float) -> void:
 	var bar_h := px(10)
 	var bar_y := roundf(bar_area.get_center().y - bar_h * 0.5)
 	var frac := _ratio(shp, sh_max)
-	var track_r := Rect2(bar_area.position.x, bar_y, bar_area.size.x, bar_h)
+	# Issue 4302: the bar says what it is, in the same quiet label as MOVE across from it.
+	var lead := _text(bar_area.position.x, roundf(bar_area.get_center().y - _text_h(f_med, 17) * 0.5), "SH", f_med, 17, TEXT2, "shield_label") + px(8)
+	var track_r := Rect2(bar_area.position.x + lead, bar_y, bar_area.size.x - lead, bar_h)
 	_panel(track_r, "shield_track")
 	if frac > 0.0:
 		var fill_w := maxf(px(4), roundf(track_r.size.x * frac))
@@ -1289,6 +1377,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 	var step := floorf(h / maxf(1.0, float(count)))
 	var mine: bool = ship.get("side") == "player" and mine_turn() and ask.is_empty()
 	var rule_inset := px(4)
+	var sides := gun_sides(weapons)
 
 	for i in count:
 		var gun: Dictionary = weapons[i]
@@ -1300,9 +1389,10 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var is_flak := str(gun.get("kind", "")) == "flak"
 		var is_best := hit_v >= 0 and int(gun.get("i", -1)) == int(target.get("gun_index", -2))
 		var nm := str(gun.get("name", ""))
+		var side := sides[i]
 		var wi := int(gun.get("i", 0))
 
-		var tip := nm + ": " + plain(str(gun.get("desc", "")))
+		var tip := nm + ("" if side == "" else ", " + side) + ": " + plain(str(gun.get("desc", "")))
 		if dist >= 0 and not is_flak:
 			tip += "\nTarget %d hexes away%s." % [dist, "" if hit_v >= 0 or why == "" else ": " + why]
 		if hit_v == 0 and why != "":
@@ -1336,7 +1426,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			hits[hi]["wrow"] = wi
 		_panel(row_r, "row_active" if active else "row", active, hi)
 		if i > 0 and not active and not bool(weapons[i - 1].get("armed", false)):
-			_line(Vector2(x + rule_inset, y), Vector2(x + w - rule_inset, y), Color(GS.SHEET_HAIR, 0.55), 1.0)
+			_line(Vector2(x + rule_inset, y), Vector2(x + w - rule_inset, y), Color(HAIR, 0.55), 1.0)
 
 		var col := TEXT2 if excluded else (TEXT if hit_v >= 0 or (dist < 0 and bool(gun.get("ready", false))) else TEXT2)
 		var cy := y + step * 0.5
@@ -1389,19 +1479,37 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 
 		var name_x := in_x + px(ic_sz) + px(ICON_GAP)
 		var name_room := maxf(px(40), in_w - (px(ic_sz) + px(ICON_GAP)) - right_used - px(12))
-		_text(name_x, ty, _trim(nm, f_med, 17, name_room), f_med, 17, EMBER if active else col)
+		var side_w := _width(side, f_med, 17) + px(8) if side != "" else 0.0
+		var shown_w := _text(name_x, ty, _trim(nm, f_med, 17, name_room - side_w), f_med, 17, EMBER if active else col)
+		if side != "":
+			_text(name_x + shown_w + px(8), ty, side, f_med, 17, TEXT2, "gun_side")
 		y += step
+
+
+# Issue 4302: twin guns share a name ("Sear battery" twice), so each says which way it points. "" for a gun whose name is
+# its own, and for twins that point the same way.
+static func gun_sides(weapons: Array) -> PackedStringArray:
+	var out := PackedStringArray()
+	for gun: Dictionary in weapons:
+		var twins := weapons.filter(func(o: Dictionary) -> bool: return str(o.get("name", "")) == str(gun.get("name", "")))
+		var word := str(GUN_ARC_WORDS.get(str(gun.get("arc", "")).to_upper(), ""))
+		out.append(word if twins.any(func(o: Dictionary) -> bool: return str(o.get("arc", "")) != str(gun.get("arc", ""))) else "")
+	return out
 
 
 # ---------------------------------------------------------------- Bottom-Right Lower: Orders Panel (H8-1 & H8-5)
 # Issue 4030 (Ryan Dec 15: visual clarity): one structure on both decks, read top to bottom, the commit last.
-#   H8-1:  [ the armed-gun prompt while one gun is armed (issue 4073, plan or not), else the Teaching tips prompt with no plan ]
-#          [ orders in a two-column grid: icon, label, right-aligned keycap; fixed pairs share a row (Turn L / Turn R,
-#            Undo / Clear plan, End ship / Next ship) and a lone order spans both columns, so no cell is ever empty ]
+#   H8-1:  [ the first group's name                                                              collapse chevron ]
+#          [ the armed-gun prompt while one gun is armed (issue 4073, plan or not), else the Teaching tips prompt with no plan ]
+#          [ Tactical orders in a two-column grid: icon, label, right-aligned keycap; a lone order spans both columns, so no
+#            cell is ever empty ]
+#          [ a rule named Turn / Plan (issue 4302) ]
+#          [ Turn L / Turn R, Undo / Clear Plan, End Ship / Next Ship: each pair shares a row ]
 #          [ the plan's warning line ]
-#          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship [Enter] ] [ collapse ]
-#   H8-5:  the same with icon-only orders in one row (the armed-gun prompt too; the how-to prompt is H8-1 only).
-# The bottom row is what Enter or Space commits; with a plan open End ship steps into the grid as a quiet order.
+#          [ the plan's verb (Move Here, Fire 2 Guns, Move and Fire ...) or End Ship [Enter] ]
+#   H8-5:  the same with icon-only orders (the armed-gun prompt too; the how-to prompt is H8-1 only): the two groups share a
+#          row with a hairline between them, or take a row each when one is too short; the chevron ends the first row.
+# The bottom row is what Enter or Space commits; with a plan open End Ship steps into the grid as a quiet order.
 
 func _teach() -> bool:
 	return bool(card.get("teach", false))
@@ -1436,19 +1544,54 @@ func _cell_h() -> float:
 	return px(BTN_H_MICRO if deck_collapsed else BTN_H)
 
 
-# The grid's rows: H8-5 fills icon rows; H8-1 keeps each ORDER_ROWS group together, two to a row.
-func _order_rows(inner_w: float, orders: Array[Dictionary]) -> Array:
+# The grid's rows, each a list of orders. In H8-1 two to a row, and an empty list stands for the rule between the groups.
+# In H8-5 both groups fit one icon row, or each fills rows of its own; the first row is `first_w` wide.
+func _order_rows(first_w: float, orders: Array[Dictionary]) -> Array:
 	var out: Array = []
-	if deck_collapsed:
-		var cols := _micro_cols(inner_w)
-		for i in range(0, orders.size(), cols):
-			out.append(orders.slice(i, i + cols))
-		return out
-	for group: Array in ORDER_ROWS:
-		var present := orders.filter(func(o: Dictionary) -> bool: return str(o.get("slot", "")) in group)
-		for i in range(0, present.size(), 2):
-			out.append(present.slice(i, i + 2))
+	var cols := _micro_cols(first_w)
+	if deck_collapsed and orders.size() <= cols:
+		return [orders] if not orders.is_empty() else []
+	for group: Dictionary in ORDER_GROUPS:
+		if not deck_collapsed and not out.is_empty() and _group_of(orders, group) > 0:
+			out.append([])
+		for slots: Array in (_flat_rows(group) if deck_collapsed else group.rows):
+			var present := orders.filter(func(o: Dictionary) -> bool: return str(o.get("slot", "")) in slots)
+			var per_row := cols if deck_collapsed else 2
+			for i in range(0, present.size(), per_row):
+				out.append(present.slice(i, i + per_row))
 	return out
+
+
+static func _flat_rows(group: Dictionary) -> Array:
+	var all: Array = []
+	for slots: Array in group.rows:
+		all.append_array(slots)
+	return [all]
+
+
+static func _group_of(orders: Array[Dictionary], group: Dictionary) -> int:
+	var slots: Array = _flat_rows(group)[0]
+	return orders.filter(func(o: Dictionary) -> bool: return str(o.get("slot", "")) in slots).size()
+
+
+# H8-1's head names the first group that has an order; "Orders" when only the commit is there.
+func _head_name(orders: Array[Dictionary]) -> String:
+	for group: Dictionary in ORDER_GROUPS:
+		if _group_of(orders, group) > 0:
+			return str(group.name)
+	return "Orders"
+
+
+func _rows_h(rws: Array) -> float:
+	var h := px(BTN_GAP) * maxf(0.0, rws.size() - 1.0)
+	for row: Array in rws:
+		h += px(HEAD_H) if row.is_empty() else _cell_h()
+	return h
+
+
+# H8-5 only: the first thing in the panel gives the chevron its corner. With no icons and no prompt that is the action row.
+func _micro_first_w(iw: float) -> float:
+	return iw - px(TOGGLE_W) - px(BTN_GAP)
 
 
 # The commit block at the bottom: the plan's consequence rows, then the action row.
@@ -1463,14 +1606,20 @@ func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[D
 	var pad := px(PANEL_PAD)
 	var iw := panel_w - pad * 2.0
 	var total := pad * 2.0 + _commit_h(primary, iw) + _prompt_h(primary)
-	var rows_n := _order_rows(iw, orders).size()
-	if rows_n > 0:
-		total += rows_n * _cell_h() + (rows_n - 1) * px(BTN_GAP) + px(SECTION_GAP)
+	if not deck_collapsed:
+		total += px(HEAD_H) + px(4)
+	var rws := _order_rows(_grid_first_w(iw), orders)
+	if not rws.is_empty():
+		total += _rows_h(rws) + px(SECTION_GAP)
 	return ceilf(total)
 
 
+func _grid_first_w(iw: float) -> float:
+	return _micro_first_w(iw) if deck_collapsed else iw
+
+
 func _micro_cols(inner_w: float) -> int:
-	return maxi(4, mini(8, int(floorf((inner_w + px(BTN_GAP)) / px(48)))))
+	return maxi(4, mini(8, int(floorf((inner_w + px(BTN_GAP)) / px(45)))))
 
 
 func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> void:
@@ -1481,7 +1630,15 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	var iw := r.size.x - pad * 2.0
 	var cur_y := r.position.y + pad
 
+	# Issue 4302: the collapse chevron sits in the panel's top right corner on both decks, never beside the commit. On the
+	# icon deck an armed gun's prompt opens above it, so it keeps its place on screen.
+	var tog_w := px(TOGGLE_W)
 	var armed_p := _armed()
+	var bare := deck_collapsed and orders.is_empty()   # only the action row is there to hold it
+	if not deck_collapsed:
+		_text(ix, roundf(cur_y + (px(HEAD_H) - _text_h(f_med, 17)) * 0.5), _head_name(orders), f_med, 17, TEXT2, "orders_group")
+		toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, px(HEAD_H))
+		cur_y += px(HEAD_H) + px(4)
 	if not armed_p.is_empty():
 		_armed_row(Rect2(ix, cur_y, iw, px(ARMED_H)), armed_p)
 		cur_y += px(ARMED_H) + px(SECTION_GAP)
@@ -1495,8 +1652,10 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		cur_y += px(ACTION_H) + px(SECTION_GAP)
 
 	var commit_y := r.end.y - pad - _commit_h(primary, iw)
+	if deck_collapsed and not bare:
+		toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, _cell_h())
 	if not orders.is_empty():
-		_paint_orders_grid(Rect2(ix, cur_y, iw, maxf(_cell_h(), commit_y - px(SECTION_GAP) - cur_y)), orders)
+		_paint_orders_grid(Rect2(ix, cur_y, iw, maxf(_cell_h(), commit_y - px(SECTION_GAP) - cur_y)), orders, _grid_first_w(iw))
 
 	cur_y = commit_y
 	for cr: Dictionary in _cue_rows(primary, iw):
@@ -1504,22 +1663,22 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		cur_y += _cue_row_h(cr)
 
 	var act_h := px(ACTION_H)
-	var tog_w := px(TOGGLE_W)
-	toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, act_h)
+	if bare:
+		toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, act_h)
 	if not primary.is_empty():
-		_action_box(Rect2(ix, cur_y, iw - tog_w - gap, act_h), primary)
+		_action_box(Rect2(ix, cur_y, iw - (tog_w + gap if bare else 0.0), act_h), primary)
 	var tog_tip := "Expand deck\nLabelled orders and the full ship diagram. Saved in settings." if deck_collapsed else \
 		"Compact deck\nIcon-only orders: names and keys on hover. Saved in settings."
 	var tog_hi := _hit(toggle_r, "deck_collapse", null, tog_tip)
-	_panel(toggle_r, "btn", false, tog_hi)
+	_panel(toggle_r, "row", false, tog_hi)   # quiet at rest; it lifts into a button under the pointer
 	var tog_ic := 20.0
 	var tcy := toggle_r.position.y + (toggle_r.size.y - px(SHADOW)) * 0.5
 	_glyph("deck_expand" if deck_collapsed else "deck_collapse",
-		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT)
+		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT2)
 
 
 # Issue 4073: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's own key and "All
-# guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
+# Guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
 # it". Never "click again": a second click on an aimed enemy fires.
 func _armed_row(r: Rect2, a: Dictionary) -> void:
 	_panel(r, "well")
@@ -1530,14 +1689,14 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	var y1 := roundf(r.position.y + (r.size.y - lh * 2.0 - gap) * 0.5)
 	var y2 := y1 + lh + gap
 	var hint := "Click a red-ringed enemy to aim it"
-	_hit(r, "", null, "%s armed. %s alone. Click its row again or choose All guns to reset." % [a.name, hint])
-	var word := "All guns"
+	_hit(r, "", null, "%s armed. %s alone. Click its row again or choose All Guns to reset." % [a.name, hint])
+	var word := "All Guns"
 	var word_w := _width(word, f_med, 17)
 	var key := _weapon_key(int(a.i))
 	var cap_w := _keycap_width(key) if key != "" else 0.0
 	var group_w := (cap_w + px(8) if key != "" else 0.0) + word_w
 	_hit(Rect2(in_r - group_w - px(4), r.position.y, group_w + px(8), r.size.y * 0.5 + px(2)), "arm", int(a.get("i", -1)),
-		"All guns%s\nAim with every free gun that bears on the next target." % ((" (%s)" % key) if key != "" else ""))
+		"All Guns%s\nAim with every free gun that bears on the next target." % ((" (%s)" % key) if key != "" else ""))
 	_text(in_r - word_w, y1, word, f_med, 17, TEXT, "key_word")
 	if key != "":
 		_keycap(in_r - word_w - px(8), y1 + f_med.get_ascent(_fpx(17)), key)
@@ -1607,21 +1766,50 @@ func _orders(x: float, y: float, w: float, h: float, primary: Dictionary) -> voi
 		_paint_orders_grid(Rect2(x, y, w, h), orders)
 
 
-func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
+func _paint_orders_grid(r: Rect2, orders: Array[Dictionary], first_w := -1.0) -> void:
 	var gap := px(BTN_GAP)
-	var rws := _order_rows(r.size.x, orders)
-	var rows_n := rws.size()
-	if rows_n == 0:
+	if first_w < 0.0:
+		first_w = r.size.x
+	var rws := _order_rows(first_w, orders)
+	if rws.is_empty():
 		return
-	var row_h := minf(_cell_h(), floorf((r.size.y - gap * float(rows_n - 1)) / float(rows_n)))
+	var rules_n := rws.count([])
+	var row_h := minf(_cell_h(), floorf((r.size.y - gap * float(rws.size() - 1) - px(HEAD_H) * rules_n) / float(rws.size() - rules_n)))
+	var y := r.position.y
 	# H8-1 cells share one column width, so a lone order spans the row and every keycap lines up on the right edge.
-	for row_i in rows_n:
+	for row_i in rws.size():
 		var row: Array = rws[row_i]
+		if row.is_empty():
+			_group_rule(Rect2(r.position.x, y, r.size.x, px(HEAD_H)), str(ORDER_GROUPS[1].name))
+			y += px(HEAD_H) + gap
+			continue
 		var n := row.size()
-		var cell_w := floorf((r.size.x - gap * float(n - 1)) / float(n))
+		var split := _split_at(row) if deck_collapsed else 0   # H8-5: the first order of the second group in a shared row
+		var width := (first_w if row_i == 0 else r.size.x) - (gap if split > 0 else 0.0)
+		var cell_w := floorf((width - gap * float(n - 1)) / float(n))
+		var x := r.position.x
 		for col_i in n:
-			var br := Rect2(r.position.x + col_i * (cell_w + gap), r.position.y + row_i * (row_h + gap), cell_w, row_h)
-			_order_button(br, row[col_i], deck_collapsed)
+			if split > 0 and col_i == split:
+				_line(Vector2(x, y + px(5)), Vector2(x, y + row_h - px(7)), HAIR)
+				x += gap
+			_order_button(Rect2(x, y, cell_w, row_h), row[col_i], deck_collapsed)
+			x += cell_w + gap
+		y += row_h + gap
+
+
+static func _split_at(row: Array) -> int:
+	var second: Array = _flat_rows(ORDER_GROUPS[1])[0]
+	for i in row.size():
+		if str(row[i].get("slot", "")) in second:
+			return i
+	return 0
+
+
+# Issue 4302: the engraved rule between the two groups, named at its left end.
+func _group_rule(r: Rect2, name: String) -> void:
+	var w := _text(r.position.x, roundf(r.get_center().y - _text_h(f_med, 17) * 0.5), name, f_med, 17, TEXT2, "orders_group")
+	var y := roundf(r.get_center().y + px(1))
+	_line(Vector2(r.position.x + w + px(10), y), Vector2(r.end.x, y), HAIR)
 
 
 # The y of a word's top so its capitals sit optically centred at cy (a face's middle, above the art's drop shadow).
@@ -1636,7 +1824,7 @@ func _keycap_width(key: String) -> float:
 
 # A keycap pill whose right edge is at x_right, its key's baseline on `baseline` (issue 3737: the key shares its label's
 # baseline). Returns the pill's width. A dim cap marks a key whose order is unavailable.
-func _keycap(x_right: float, baseline: float, key: String, dim := false) -> float:
+func _keycap(x_right: float, baseline: float, key: String, dim := false, role := "key") -> float:
 	var shown: String = T3.KEYCAP_TEXT.get(key, key)
 	var tw := _width(shown, f_num, 17)
 	var cap_h := px(KEYCAP_H)
@@ -1647,7 +1835,7 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 	var cap_r := Rect2(roundf(x_right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
 	_panel(cap_r, "keycap_dim" if dim else "keycap")
 	var asc := f_num.get_ascent(_fpx(17))
-	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - asc, shown, f_num, 17, TEXT3 if dim else TEXT2, "join" if dim else "key")
+	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - asc, shown, f_num, 17, TEXT3 if dim else TEXT2, "join" if dim else role)
 	return cap_w
 
 
@@ -1806,8 +1994,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				"quiet": p_act == "confirm",
 			}
 	var out: Array[Dictionary] = []
-	for group: Array in ORDER_ROWS:
-		for slot in group:
+	for group: Dictionary in ORDER_GROUPS:
+		for slot in _flat_rows(group)[0]:
 			if by_slot.has(slot):
 				by_slot[slot]["slot"] = slot
 				out.append(by_slot[slot])
@@ -1833,7 +2021,7 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 	var enabled := bool(o.on)
 	var active := bool(o.get("active", false))
 	var cooldown := int(o.get("cooldown", 0))
-	var label := str(o.label)
+	var label := title_case(str(o.label))   # issue 4302 (A2): every button on the console is in Title Case
 	var tip := str(o.get("tip", ""))
 	if cooldown > 0:
 		label = "%d rd" % cooldown
@@ -1941,7 +2129,7 @@ func _captain_card(x: float, deck_y: float, ship_w: float) -> void:
 	var title_h := ceilf(_text_h(f_med, 18))
 	var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 	var card_h := maxf(px(80), ceilf(px(16) + title_h + px(2) + float(line_count) * line_h + px(4)))
-	var card_r := Rect2(x, deck_y - card_h - px(8), width, card_h)
+	var card_r := Rect2(x, deck_y - card_h, width, card_h)
 	for _i in blockers.size():
 		var old_y := card_r.position.y
 		for blocker in blockers:
@@ -1952,6 +2140,8 @@ func _captain_card(x: float, deck_y: float, ship_w: float) -> void:
 	if card_r.position.y < px(8):
 		return
 	_panel(card_r, "card")
+	if is_equal_approx(card_r.end.y, deck_y):
+		captain_r = card_r
 	marks.append({"k": "portrait", "id": "captain", "r": Rect2(card_r.position + Vector2(px(8), roundf((card_h - face) * 0.5)), Vector2.ONE * face),
 		"tex": CaptainFace.captain(cap)})
 	var tx := card_r.position.x + face + px(18)
@@ -2053,22 +2243,34 @@ func _log(right: float, bottom: float, w: float) -> void:
 		return
 	var raised := _raised_card()
 	if raised.has_area():
-		var beside := right - raised.end.x - px(DOCK_GAP + 9.0)   # 9: the veil's own margin
+		var beside := right - raised.end.x - px(LOG_GAP + LOG_FEATHER)
 		if beside > 0.0:
 			w = minf(w, beside)
 		else:
-			bottom = minf(bottom, raised.position.y - px(DOCK_GAP))
+			bottom = minf(bottom, raised.position.y - px(LOG_GAP))
+	elif docked_card().end.x > right - w:
+		bottom = minf(bottom, docked_card().position.y - px(LOG_GAP))   # a card taller than the corner beside it
 	var folded := log_collapsed or _pin_folds_log()
-	var entries := log_lines.slice(maxi(0, log_lines.size() - (1 if folded else 3)))
+	# Issue 4302: a tall deck at a large UI scale leaves less room under the enemy's block, so the log drops its oldest
+	# lines, and folds to one when not even that fits, instead of running into the deck. One line is 26 px, the head 41.
+	var room_h := bottom - foe_r.end.y - px(8) if foe_r.has_area() else INF
+	var shown := 3
+	while shown > 1 and px(41 + shown * 26) > room_h:
+		shown -= 1
+	folded = folded or px(67) > room_h
+	var entries := log_lines.slice(maxi(0, log_lines.size() - (1 if folded else shown)))
 	var latest := _lines(str(entries[-1]), f_body, 17, w - px(24)) if not folded and not entries.is_empty() else PackedStringArray()
-	var wrapped := latest.size() > 1
-	var h := px(31 if folded else (145 if wrapped else 119))
+	var wrapped := latest.size() > 1 and px(67 + shown * 26) <= room_h
+	var h := px(31 if folded else 41 + (shown + int(wrapped)) * 26)
 	log_r = Rect2(right - w, bottom - h, w, h)
 	if foe_r.has_area() and log_r.position.y < foe_r.end.y + px(8):
 		log_r.position.y = foe_r.end.y + px(8)
 	var x := log_r.position.x + px(12)
 	var y := log_r.position.y + px(5)
-	_veil(log_r.grow_individual(px(9), px(7), px(9), px(7)), Brand.KEEL_LOG_VEIL, Vector4.ONE * px(9))
+	# Issue 4302: a darker veil under every word, feathered wide on the three free sides so no box edge shows; short below,
+	# where the next panel starts.
+	_veil(log_r.grow_individual(px(LOG_FEATHER), px(LOG_FEATHER), px(LOG_FEATHER), px(LOG_GAP - 1.0)), Brand.KEEL_LOG_VEIL,
+		Vector4(px(LOG_FEATHER), px(LOG_FEATHER), px(LOG_FEATHER), px(LOG_GAP - 1.0)))
 	var lw := _text(x, y, "Log", f_med, 17, TEXT, "log", true)
 	if not log_follow_folded:
 		_glyph("expand" if folded else "collapse", Vector2(right - px(30), y), 20, TEXT)
@@ -2185,6 +2387,8 @@ func _draw() -> void:
 				draw_texture_rect(m.tex, m.r, false)
 			"warn":
 				T3.draw_warn(self, m.c, k)
+			"strength":
+				_paint_strength(m)
 
 	if not primary and fill.a > 0.0 and not _hovered_has_panel():
 		draw_rect(hr, fill)
@@ -2219,11 +2423,11 @@ func _paint_panel(m: Dictionary) -> void:
 		is_prs = _pressed.get("act") == h.act and _pressed.get("arg") == h.arg
 	match style:
 		"deck":
-			draw_style_box(H5.deck_box(), r)
+			draw_style_box(H5.console_box(k), r)
 		"well":
-			draw_style_box(H5.well_box(), r)
+			draw_style_box(H5.recess_box(k), r)
 		"card":
-			draw_style_box(H5.card_box(), r)
+			draw_style_box(H5.console_box(k), r)
 		# Issue 3370 run 5: every deck button is the Tier 3 kit's ST-3 command button (authored, baked art).
 		"ember":
 			var st := "pressed" if is_prs else ("hover" if is_hov else "normal")
@@ -2259,6 +2463,28 @@ func _paint_panel(m: Dictionary) -> void:
 			draw_style_box(H5.fleet_slot_box(style == "fleet_active"), r)
 			if is_hov and hi >= 0 and str(hits[hi].act) != "":
 				draw_rect(r, Color(TEXT, 0.14 if is_prs else 0.08))
+
+
+# Issue 4302 (A8): the enemy fleet's strength, a recessed bar cut into one cell a CP. What must still go for the fleet to
+# break is bright red, what may stay is dim, and a gold tick marks the break point between them.
+func _paint_strength(m: Dictionary) -> void:
+	var r: Rect2 = m.r
+	var start := maxf(1.0, float(m.start))
+	var now := clampf(float(m.now) / start, 0.0, 1.0)
+	var at := clampf(float(m.breaks) / start, 0.0, 1.0)
+	draw_rect(r, T3.colour(&"groove"))
+	draw_rect(r.grow(-px(1)), T3.colour(&"track"))
+	var inner := r.grow(-px(2))
+	draw_rect(Rect2(inner.position, Vector2(inner.size.x * minf(now, at), inner.size.y)), Color(DMG, 0.45))
+	if now > at:
+		draw_rect(Rect2(inner.position.x + inner.size.x * at, inner.position.y, inner.size.x * (now - at), inner.size.y), DMG)
+	if start <= STRENGTH_CELLS:
+		for i in range(1, int(start)):
+			var cx := roundf(inner.position.x + inner.size.x * i / start)
+			draw_line(Vector2(cx, inner.position.y), Vector2(cx, inner.end.y), T3.colour(&"groove"), maxf(1.0, px(2)))
+	var bx := roundf(inner.position.x + inner.size.x * at)
+	draw_line(Vector2(bx, r.position.y - px(3)), Vector2(bx, r.end.y + px(3)), H5.WELL_BASE, maxf(3.0, px(5)))
+	draw_line(Vector2(bx, r.position.y - px(3)), Vector2(bx, r.end.y + px(3)), GOAL, maxf(1.0, px(3)))
 
 
 func _paint_paper_doll(m: Dictionary) -> void:

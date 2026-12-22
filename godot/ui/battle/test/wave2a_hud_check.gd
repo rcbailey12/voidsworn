@@ -284,8 +284,10 @@ func _check_card(h) -> void:
 		"card: no mark head row and no armour or evasion chips on the surface")
 	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and not tc.items.any(func(it): return str(it.role) == "weapon_idle")
 		and not joined.contains("Spark flak") and not joined.contains("+1"), "card: only the two guns that can fire get rows; no \"+N\" idle line (R3)")
-	check(h.ledger.target_pinned and h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
-		"card: while pinned the deck keeps weapons accessible for toggling and folds the Log to one line")
+	# Issue 4302: the wide card lists every gun itself, so the deck's own list steps aside instead of saying it twice.
+	check(h.ledger.target_pinned and tc.wide and h.ledger.target_wide and not h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
+		"card: while the wide card is pinned the deck's gun list steps aside and the Log folds to one line")
+	check(tc.hits.filter(func(x): return int(x.get("wrow", -1)) >= 0).size() >= 2, "card: every gun that can fire still has its row, on the card")
 	var log_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "log_collapse")
 	if not log_hit.is_empty():
 		var click := InputEventMouseButton.new()
@@ -403,6 +405,8 @@ func _check_card(h) -> void:
 	aimed["sections"] = [{"label": "PROW", "fraction": 1.0, "lost": false, "hp": 35, "max": 35},
 		{"label": "MID", "fraction": 0.55, "lost": false, "hp": 30, "max": 54},
 		{"label": "ENG", "fraction": 0.0, "lost": true, "hp": 0, "max": 30, "loss": "Engines lost."}]
+	aimed["hp"] = 65.0   # issue 4302: the hull the three sections add up to
+	aimed["maxHp"] = 119.0
 	aimed["called"] = {"sec": "mid", "crit": 15, "aim": 10, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": false}]}
 	aimed["can_call"] = true
 	aimed["fire"] = {"verb": "Fire 2 guns"}

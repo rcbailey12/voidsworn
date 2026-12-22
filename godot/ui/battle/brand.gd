@@ -16,7 +16,7 @@ const GS := preload("res://ui/theme/glass_shell.gd")
 
 # KEEL uses the same orders-sheet colours and faces as the other game screens.
 const KEEL_VEIL := 0.94
-const KEEL_LOG_VEIL := 0.48
+const KEEL_LOG_VEIL := 0.74   # issue 4302: dark enough that a bright planet never washes a log line out
 const KEEL_TEXT_EDGE := Color("#08090b")
 
 

@@ -313,7 +313,8 @@ func _run() -> void:
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
 		var joined := " | ".join(words)
-		check("Fire the Oath Lance" in joined and "92%" in joined and "UNYIELDING OATH" in joined and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
+		# issue 4302: both figures keep their spaced "a / b" form, so on a narrow window the name takes its plain form instead
+		check("Fire the Oath Lance" in joined and "92%" in joined and "UNYIELDING OATH" in joined.to_upper() and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
 			"%s: the H8-1 deck shows the ship, odds, enemy faction (named in full once, issue 4054 B4) and fire button" % tag)
 		var pt := target()
 		pt["id"] = "e0"
@@ -328,7 +329,7 @@ func _run() -> void:
 		check("Volley" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
 			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
-			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
+			check("Fire for Effect" in words, "1080p: Command keeps its full standing name, in Title Case as every order")
 		h.unpin_target()   # issue 4030: a pinned card hides the deck's weapon strip and folds the Log, checked below unpinned
 		_badges(h.ledger, tag)
 		_log_states(h, tag)
@@ -467,7 +468,7 @@ func _badges(ledger, tag: String) -> void:
 	# Issue 4030: End ship is the bottom commit row when no plan is open, else a grid order beside Next ship; either way a
 	# grid order's label sits on its keycap's baseline and each shortcut prints once.
 	var ok_base := true
-	for pair in [["End ship", "Space"], ["Next ship", "Tab"]]:
+	for pair in [["End Ship", "Space"], ["Next Ship", "Tab"]]:
 		var lab: Array = ledger.items.filter(func(it): return it.t == pair[0])
 		var key: Array = ledger.items.filter(func(it): return it.t == pair[1])
 		ok_base = ok_base and key.size() == 1 and (lab.is_empty() or lab[0].y + lab[0].asc == key[0].y + key[0].asc)
@@ -618,7 +619,7 @@ func _battle_scales() -> void:
 				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
 				and h.ledger.items.any(func(it): return it.t == "Fire the Oath Lance" and it.col == GS.ON_EMBER)
 				and not h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN")
-				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
+				and h.ledger.items.any(func(it): return it.t == "End Ship" and it.col == GS.TEXT2)
 				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Fire names the gun on the bottom row; End ship steps into the grid, quiet")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
 			# Issue 3370 run 5: the plan's keys are the keycaps on its buttons, each once. Issue 4269: Teaching tips on adds
@@ -902,7 +903,7 @@ func _log_states(h, tag: String) -> void:
 	L.ensure_layout()
 	check(L.log_r.end.y < L.sheet_r.position.y and L.items.filter(func(it): return it.role == "log").size() == 4,
 		"%s: floating log defaults to three lines above the shelf" % tag)
-	check(is_equal_approx(L.dark_at(L.log_r.get_center()), Brand.KEEL_LOG_VEIL) and L.dark_at(L.sheet_r.get_center()) > 1.8 * Brand.KEEL_LOG_VEIL,
+	check(is_equal_approx(L.dark_at(L.log_r.get_center()), Brand.KEEL_LOG_VEIL) and L.dark_at(L.sheet_r.get_center()) > 1.2 * Brand.KEEL_LOG_VEIL,
 		"%s: log veil is roughly half the shelf's opacity" % tag)
 	h.set_log_preferences(true, true)
 	L.ensure_layout()
@@ -1037,6 +1038,8 @@ func _called_states(h, tag: String) -> void:
 	t["id"] = "e0"
 	t["side"] = "enemy"
 	t["code"] = "C13s_23"
+	t["hp"] = 34.0   # issue 4302: the hull the three sections add up to
+	t["maxHp"] = 66.0
 	t["sections"] = [
 		{"fraction": 1.0, "lost": false, "cell": "PROW", "hp": 22, "max": 22, "loss": ""},
 		{"fraction": 0.0, "lost": true, "cell": "MID LOST", "hp": 0, "max": 22, "loss": "Mid lost."},
@@ -1051,7 +1054,7 @@ func _called_states(h, tag: String) -> void:
 	t["called"] = called
 	t["hit"] = 82
 	t["exp_shields"] = 135
-	t["exp_hull"] = 104
+	t["exp_hull"] = 10
 	h.set_target(t)
 	h.pin_target(t, Vector2(960, 420))
 	measure(h, tag + " called shot")

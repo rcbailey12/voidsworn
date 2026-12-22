@@ -200,7 +200,8 @@ func _battle_menu() -> void:
 	var guides: Array[Dictionary] = []
 	for y in [520.0, 540.0, 560.0, 900.0]:
 		guides.append({"at": Vector2(1890, y), "dir": Vector2.RIGHT, "count": 2})
-	var spots: Array[Vector2] = h2.edge_guide_layout(guides, card, view)
+	var keep: Array[Rect2] = [card]
+	var spots: Array[Vector2] = h2.edge_guide_layout(guides, keep, view)
 	check(spots.size() == guides.size() and _spots_clear(h2, spots, card), "A8: no off-screen marker sits on the pinned card")
 	check(_spots_apart(h2, spots), "A8: the off-screen markers keep their spacing")
 	h2.queue_free()
@@ -309,7 +310,8 @@ func _live_battle() -> void:
 				{"at": Vector2(1890, 400), "dir": Vector2.RIGHT, "count": 1, "objective": false},
 				{"at": Vector2(1890, 405), "dir": Vector2.RIGHT, "count": 3, "objective": false}]
 			# The battle sets its own guides each frame, so the layout is read straight against the live pinned card.
-			var spots: Array[Vector2] = b.hud.edge_guide_layout(guides, card, Rect2(Vector2.ZERO, Vector2(root.size)))
+			var keep: Array[Rect2] = [card]
+			var spots: Array[Vector2] = b.hud.edge_guide_layout(guides, keep, Rect2(Vector2.ZERO, Vector2(root.size)))
 			check(spots.size() == 3 and _spots_clear(b.hud, spots, card) and _spots_apart(b.hud, spots),
 				"A8: live markers keep off the pinned card and apart (%s)" % str(spots))
 			var shown := 0

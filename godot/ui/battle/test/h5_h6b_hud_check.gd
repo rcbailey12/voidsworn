@@ -208,7 +208,7 @@ func _run() -> void:
 	var h8_1_weapons: Rect2 = h.ledger.weapons_r
 	var h8_1_orders: Rect2 = h.ledger.orders_r
 	var open_center_1: float = h8_1_orders.position.x - h8_1_ship.end.x
-	check(h8_1_weapons.end.y < h8_1_orders.position.y and absf(h8_1_ship.end.y - h8_1_orders.end.y) <= 2.0,
+	check(h8_1_weapons.end.y <= h8_1_orders.position.y and absf(h8_1_ship.end.y - h8_1_orders.end.y) <= 2.0,
 		"1080p H8-1: weapons stack above orders on the right and both corners snap to the bottom baseline")
 	check(open_center_1 >= 960.0 and not h.over_ui(Vector2(960.0, 1020.0)),
 		"1080p H8-1: bottom center stays wide open (%.0f px clear, %.1f%% of width)" % [open_center_1, open_center_1 / 1920.0 * 100.0])
