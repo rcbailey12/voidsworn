@@ -3639,7 +3639,10 @@ static func _pd_fire(fx, p: Dictionary, defender = null, cue := false) -> void:
 
 static func _shot_down(fx, p: Dictionary) -> void:
 	var pp := _down_point(p)
+	var held: bool = fx.free_poses()   # a listener runs inside the emit and may move a hull
 	fx.torpedo_shot_down.emit(pp)
+	if held:
+		fx.hold_poses()
 	var now: float = fx.now
 	var k: float = p["k"]
 	var d: Vector3 = ((p["c"] as Vector3) - (p["a"] as Vector3)).normalized()
@@ -4963,9 +4966,9 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer, pose)
 		return
 	fx.later(arrival, func l_surface_impact() -> void:
-		var refresh_us := Time.get_ticks_usec()
+		var refresh_us: int = Time.get_ticks_usec() if fx.time_impacts else 0
 		_refresh_surface_contact(Tg, tg)
-		fx.pend("impact:refresh", refresh_us)
+		fx.impact_part("impact:refresh", refresh_us)
 		# Restore the caller's context when several volleys arrive in the same frame.
 		var previous: Dictionary = fx.dstate.get("lw_force", {})
 		var previous_impact: Dictionary = fx.dstate.get("impact_layer_ctx", {})
@@ -5046,11 +5049,11 @@ static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO
 	fx._queue_later([t, ask, fx._later_serial])
 
 
-# Issue 4308: fx.prof splits it into "impact:" parts (react, pop, shield, glance, mark, the family's own look, layer, crit),
-# which add up to it, so a slow l_surface_impact names the part that was slow.
+# Issue 4308: for the bench (fx.time_impacts), fx.prof splits it into "impact:" parts (react, pop, shield, glance, mark, the
+# family's own look, layer, crit), which add up to it, so a slow l_surface_impact names the part that was slow.
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
 		k: float, sustain: float, hero_torp: bool, LI0, pose := {}) -> void:
-	var part_us := Time.get_ticks_usec()
+	var part_us: int = Time.get_ticks_usec() if fx.time_impacts else 0
 	if LI0 != null:
 		LI0.begin(fx, lk, w, hd)
 	var p: Vector3 = tg["p"]
@@ -5111,7 +5114,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				sp.append([lhp, fx.now, normal])
 				while sp.size() > MELT_SPOTS: sp.pop_front()
 				Tg.set_meta("acid_spots", sp))
-	part_us = fx.pend("impact:react", part_us)
+	part_us = fx.impact_part("impact:react", part_us)
 	var fraction := 0.0 if breaking else float(hd.get("shieldFraction", -1.0))
 	if not glance and lk == "tendril":
 		THORN.impact(fx, tg, T, col, k, Tg, not organic.is_empty())
@@ -5126,16 +5129,16 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var pop_px: float = (10.0 if torp else 6.0) if shield_only else (20.0 if torp else 12.0)
 		_mod(fx, "res://fx/layers/flash.gd").contact_pop(fx, p, n, T, 0.12 if torp else 0.08, pop_col,
 			pop_power, pop_size, pop_px, Tg)
-	part_us = fx.pend("impact:pop", part_us)
+	part_us = fx.impact_part("impact:pop", part_us)
 	if shield_only:
 		if LAYERS.mod("shield") != null:   # issue 2436 (Astra on PR 2472): the shield layer sizes from the real hit result
 			tg["hd"] = hd
 		_shield_impact(fx, lk, w, Tg, tg, T, dir, k, sustain, torp, beam, bio, light, col, fraction, hero_torp, pose)
-		fx.pend("impact:shield", part_us)
+		fx.impact_part("impact:shield", part_us)
 		return
 	if glance and organic.is_empty():
 		_ricochet(fx, Tg, p, n, dir, T, k, frame)
-		fx.pend("impact:glance", part_us)
+		fx.impact_part("impact:glance", part_us)
 		return
 	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
 	if hull_damage and hull_present and tg.has("lp"):
@@ -5156,7 +5159,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present:
 		_hit_stop(fx, T, 1, 0.004, p)
-	part_us = fx.pend("impact:mark", part_us)
+	part_us = fx.impact_part("impact:mark", part_us)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
@@ -5171,7 +5174,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				fx.shake(T + CRIT_BEAT, 0.15, p)
 				_hit_stop(fx, T + CRIT_BEAT, 2)
 				fx.punch(T + CRIT_BEAT, 0.006, p)
-		fx.pend("impact:rupture", part_us)
+		fx.impact_part("impact:rupture", part_us)
 		return
 	var look_part := "impact:shell"
 	if beam:
@@ -5193,7 +5196,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_energy_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	else:
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
-	part_us = fx.pend(look_part, part_us)
+	part_us = fx.impact_part(look_part, part_us)
 	if pilot_surface:
 		if hull_present:
 			var width: float = matter_k * _mod(fx, "res://fx/layers/book.gd").size(fx, hd) * 0.75
@@ -5202,7 +5205,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
 	elif LI0 != null:   # issue 2436: the optional contact core and gauss exit wound
 		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
-	part_us = fx.pend("impact:layer", part_us)
+	part_us = fx.impact_part("impact:layer", part_us)
 	if crit:
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
@@ -5223,7 +5226,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 				fx.dstate["lw_force"] = previous)
 		else:
 			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w)
-		fx.pend("impact:crit", part_us)
+		fx.impact_part("impact:crit", part_us)
 
 
 static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k: float, lk: String,

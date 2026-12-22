@@ -284,6 +284,7 @@ var pools = {}
 # Issue 4308: false under VS_LOSSLESS_PERF4=0, which runs the older, slower paths that draw the same battle (setup reads it).
 var perf4 := true
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
+var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
 var _pose_windows := 0
 var ships = {}
 var wrecks: Array = []
@@ -1133,10 +1134,11 @@ class RestPool extends POOLS.Pool:
 			mi.layers = _layers
 
 
-# Empty pools rest only in a battle whose warm-up is over. Every warm-up (the cover's, a kept stage's, an arrival's) pauses
-# the late shader watch, so each pool draws as itself through all of them and none meets its pipelines late.
+# Empty pools rest only in a battle whose warm-up is over, so each draws as itself through every one and none meets its
+# pipelines late. The cover's and a kept stage's pause the late shader watch until they end. An arrival's puts it back on
+# for the frames that draw its stand-ins, so that one is asked for by name.
 func _rest_pools() -> void:
-	if not (perf4 and warmed and _cover_warm_done and HULL.late_watch and not stage_parked):
+	if not (perf4 and warmed and _cover_warm_done and HULL.late_watch and not _arrival_running and not stage_parked):
 		_wake_pools()
 		return
 	for k in pools:
@@ -1157,8 +1159,11 @@ func hold_poses() -> void:
 		SHIP.pose_window = _pose_windows
 
 
-func free_poses() -> void:
+# True: a window was open.
+func free_poses() -> bool:
+	var open := SHIP.pose_window != 0
 	SHIP.pose_window = 0
+	return open
 
 
 func setup(opts := {}) -> void:
@@ -1551,6 +1556,11 @@ func pend(name: String, t0: int) -> int:
 	var t1 := Time.get_ticks_usec()
 	prof[name] = int(prof.get(name, 0)) + (t1 - t0)
 	return t1
+
+
+# One part of an impact, timed only while the bench asks: normal play never reads the clock for it.
+func impact_part(name: String, t0: int) -> int:
+	return pend(name, t0) if time_impacts else 0
 
 
 func prof_take() -> Dictionary:
@@ -4416,6 +4426,7 @@ func warm_arrival(s: SHIP) -> void:
 	if _arrival_running:
 		return
 	_arrival_running = true
+	_wake_pools()
 	var gen := _arrival_gen
 	while gen == _arrival_gen and not _arrival_queue.is_empty():
 		var next: SHIP = _arrival_queue.pop_front()

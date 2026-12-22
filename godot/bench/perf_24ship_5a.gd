@@ -174,6 +174,7 @@ func _measure() -> void:
 		view.live_cpu_trace = _live_cpu
 	# The probe waits for the render thread at the start of every effects step, so its own runs are slower: off by default.
 	b.gfx.probe_sync = bool(report.options.get("probe-sync", false))
+	b.gfx.time_impacts = true
 	b.gfx.prof_take()
 	for phase in RECEIPT.FRAMES:
 		await _phase(phase)

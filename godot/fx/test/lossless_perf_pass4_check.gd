@@ -9,6 +9,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const SHIP := preload("res://fx/fx_ship.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
@@ -79,6 +80,7 @@ func _run() -> void:
 	var new := _side("", 4308)
 	_check(not old.fx.perf4 and new.fx.perf4, "VS_LOSSLESS_PERF4=0 takes the older paths, the default the new ones")
 	_check_poses(new)
+	_check_shot_down(old, new)
 	_fight(old, new)
 	_check_wings(new)
 	_check_gas(old, new)
@@ -181,6 +183,37 @@ func _check_poses(side: Fleet) -> void:
 	ship.root.position -= Vector3(3, 0, 0)
 
 
+# Two torpedoes fly at one hull and point defence stops the first. Whoever listens for that may move the hull there and
+# then, and the second must still aim at where the hull is now.
+func _check_shot_down(old: Fleet, new: Fleet) -> void:
+	var aimed := []
+	for side: Fleet in [old, new]:
+		var fx = side.fx
+		var ship = fx.ship("meridian0")
+		var home: Vector3 = ship.root.position
+		ship.root.position = Vector3.ZERO
+		var heard := [0]
+		var move := func(_at: Vector3) -> void:
+			heard[0] += 1
+			ship.root.position.x = 7.0
+		fx.torpedo_shot_down.connect(move)
+		var rounds := []
+		for dead_at: float in [fx.now, INF]:
+			rounds.append({"lk": "torp", "t0": fx.now - 0.5, "t1": fx.now + 0.5, "a": Vector3(0, 0, 30), "b": Vector3(0, 0, 15),
+				"c": Vector3.ZERO, "booked_mid": Vector3(0, 0, 15), "booked_end": Vector3.ZERO, "k": 1.0, "last": fx.now, "seed": 0.5,
+				"col": Color.WHITE, "eng": 1.0, "faction": "sunward", "mesh": null, "dead_at": dead_at, "aim_ship": ship,
+				"aim_contact": {"surface_frame": ship.xf(), "lp": Vector3.ZERO, "ln": Vector3.UP}})
+		fx.dstate["proj"] = rounds.duplicate()
+		fx.step(DT)
+		fx.torpedo_shot_down.disconnect(move)
+		aimed.append([heard[0], rounds[0]["c"].x, rounds[1]["c"].x])
+		fx.dstate["proj"] = []
+		ship.root.position = home
+	_check(aimed[0] == aimed[1] and aimed[1] == [1, 0.0, 7.0],
+		"a hull moved by a shoot-down's listener is aimed at where it now is, either way %s" % [aimed])
+	_check(SHIP.pose_window == 0, "no window outlives the step")
+
+
 # ---------------------------------------------------------------- the fight, in step
 
 func _fight(old: Fleet, new: Fleet) -> void:
@@ -191,6 +224,7 @@ func _fight(old: Fleet, new: Fleet) -> void:
 	var shot := 0
 	old.fx.prof_take()
 	new.fx.prof_take()
+	new.fx.time_impacts = true   # as the bench asks; the old side plays as the game does
 	for step in STEPS:
 		for side: Fleet in ([old, new] if step % 2 == 0 else [new, old]):
 			_move(side, (step + 1) * DT)
@@ -246,6 +280,8 @@ func _fight(old: Fleet, new: Fleet) -> void:
 	_check(prof.has("impact:react") and prof.has("impact:shell") and prof.has("impact:shield") and parts > 0
 		and parts <= int(prof.get("L:l_surface_impact", 0)) + int(prof.get("volley", 0)),
 		"the impact parts are timed inside the impact (%d of %d us)" % [parts, prof.get("L:l_surface_impact", 0)])
+	_check(spent["old"].has("L:l_surface_impact") and not spent["old"].keys().any(func(key): return key.begins_with("impact:")),
+		"normal play times no impact parts")
 
 
 func _add_up(total: Dictionary, part: Dictionary) -> void:
@@ -574,6 +610,31 @@ func _drawn(fx) -> Dictionary:
 	return out
 
 
+# A reinforcement's own warm-up, a step a frame. Each pass looks first at what the frame just gone drew with: in some of
+# those the late watch is back on while the arrival's stand-ins are still in the picture.
+func _arrive(fleet: Fleet, whole: Dictionary) -> Dictionary:
+	var fx = fleet.fx
+	var out := {"at_once": false, "frames": 0, "watched": 0, "own": 0}
+	var look := func() -> void:
+		if fx.get_node_or_null("fx_warm_arrival") != null:
+			out["frames"] += 1
+			out["watched"] += int(HULL.late_watch)
+			out["own"] += int(_drawn(fx) == whole)
+		fx.step(DT)
+	process_frame.connect(look)
+	_add(fleet, _hull(fleet, "eclipse0", "eclipse", "Cruiser"), Vector3(30, 0, 0))
+	fx.warm_arrival(fx.ship("eclipse0"))   # the battle defers this to after the frame's step, so the next draw is its first
+	out["at_once"] = _drawn(fx) == whole
+	while fx.arrivals_pending():
+		await process_frame
+	process_frame.disconnect(look)
+	return out
+
+
+func _drawn_whole(seen: Dictionary) -> bool:
+	return seen["at_once"] and seen["watched"] > 1 and seen["own"] == seen["frames"]
+
+
 func _check_pools() -> void:
 	HULL.reset_late()
 	HULL.pause_late_watch()
@@ -662,6 +723,20 @@ func _check_pools() -> void:
 	fx.step(DT)
 	_check(_rested(fx) == resting, "and they rest when it ends")
 	_check(HULL.late_shader_count() == 0, "no shader is made late (%s)" % [HULL.late_shader_names()])
+	for i in 2:   # out and back again, so the arrival meets pools a fight has used
+		fx.dst(p, fx.now, 0.1, 1.0, 2.0, 0, 0.5)
+		fx.shd(p, fx.now, 0.1, up, 1.0, 1.0)
+		fx.step(DT)
+		fx.now += 1.0
+		fx.step(DT)
+	_check(_rested(fx) == resting, "the pools rest again after each use")
+	var late := HULL.late_shader_count()
+	var seen_new: Dictionary = await _arrive(fleet, whole)
+	_check(_drawn_whole(seen_new), "every pool draws as itself from an arrival's start through all its frames %s" % seen_new)
+	var arrival_late := HULL.late_shader_count() - late
+	fx.now += 10.0
+	fx.step(DT)
+	_check(_rested(fx) == resting, "and they rest once the arrival is in %s" % [_rested(fx)])
 	# the wait for the render thread is timed only when the bench asks
 	fx.prof_take()
 	fx.step(DT)
@@ -690,6 +765,14 @@ func _check_pools() -> void:
 	HULL.start_late_watch()
 	before.step(DT)
 	_check(_rested(before).is_empty() and before.pools["dst"].mi.layers != 0, "VS_LOSSLESS_PERF4=0 leaves every pool drawn as itself")
+	before.cover_warm_done()
+	var plain := Fleet.new()
+	plain.fx = before
+	plain.place = before_place
+	late = HULL.late_shader_count()
+	var seen_old: Dictionary = await _arrive(plain, _drawn(before))
+	_check(_drawn_whole(seen_old) and HULL.late_shader_count() - late == arrival_late,
+		"an arrival draws the same way there, with as many late shaders %s" % [[seen_old, arrival_late]])
 	before.release(false)
 	before_place.queue_free()
 	HULL.pause_late_watch()
