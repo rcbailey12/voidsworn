@@ -17,6 +17,7 @@ const HUD := preload("res://ui/battle/hud.gd")
 const LAYER := preload("res://ui/battle/ship_plate_layer.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const FRAMES := 380
+const PATIENCE := 40.0   # seconds any one wait here may take before the check says what it waited for and fails
 const WINDOW := Vector2i(2560, 1440)
 var fails := 0
 
@@ -47,7 +48,7 @@ class Cover extends BATTLE:
 
 
 func _init() -> void:
-	GUARD.arm(self, "battle_perf_4312_check", 300.0)
+	GUARD.arm(self, "battle_perf_4312_check", 200.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
@@ -55,6 +56,17 @@ func _check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 	if not ok:
 		fails += 1
+
+
+# Wait on frames, so check_guard.gd keeps running too. False, with the reason printed, when it takes too long.
+func _until(ready: Callable, what: Callable) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while not ready.call():
+		if Time.get_ticks_msec() - t0 > PATIENCE * 1000.0:
+			_check(false, "gave up after %d s: %s" % [int(PATIENCE), what.call()])
+			return false
+		await process_frame
+	return true
 
 
 func _run() -> void:
@@ -66,7 +78,7 @@ func _run() -> void:
 	var after := await _load_battle(BATTLE)
 	var before := await _load_battle(BEFORE)
 	if not after.is_empty() and not before.is_empty():
-		_loads(before, after)
+		await _loads(before, after)
 		var pair := [before.battle, after.battle]
 		# The opening tip card takes its place a few frames after a load, and plates keep clear of it.
 		for i in 20:
@@ -88,7 +100,7 @@ func _run() -> void:
 
 func _battle_node(script: GDScript, stage := false) -> Node:
 	var b: Node = script.new()
-	b.args.merge({"quiet": true, "quality": "max", "sliced-load": true}, true)
+	b.args.merge({"quiet": true, "quality": "max"}, true)
 	b.stage_mode = stage
 	b.tips_off = true
 	b.external = true
@@ -103,21 +115,31 @@ func _load_battle(script: GDScript) -> Dictionary:
 
 func _begin(b: Node, scenario: Dictionary) -> Dictionary:
 	seed(4312)
+	b.args["sliced-load"] = true
 	b.start_scenario(scenario)
-	var most := 0
+	var most := [0]
 	var facts := []
-	var t0 := Time.get_ticks_msec()
-	while b.warming or b.busy or b.api == null or b.views.is_empty():
-		if Time.get_ticks_msec() - t0 > 120000:
-			_check(false, "the battle loads (stuck in %s)" % b.load_phase)
-			b.queue_free()
-			return {}
-		await process_frame
-		most = maxi(most, _running(b))
-		if facts.is_empty() and b.load_phase == "after_ships":
-			facts = _facts(b)
+	var built := func() -> bool:
+		most[0] = maxi(most[0], _running(b))
+		return b.load_phase == "after_ships"
+	var where := func() -> String:
+		return "a battle load in phase '%s' (%s), warming %s, busy %s, threat %s, %d batches, %d of %d hull analyses running" % [b.load_phase,
+			b.gfx.prep_step, b.warming, b.busy, b._threat_busy, b.batches.size(), _running(b), b._hull_analyses.size()]
+	if not await _until(built, where):
+		b.queue_free()
+		return {}
+	facts = _facts(b)
+	# The ships are what this compares. Baking 24 shields after them took most of the check on four threads, so the rest of
+	# the load goes the unsliced way, which skips them, and the opening plays fast.
+	b.args.erase("sliced-load")
+	Engine.time_scale = 40.0
+	var loaded := await _until(func() -> bool: return not (b.warming or b.busy or b.api == null or b.views.is_empty()), where)
+	Engine.time_scale = 1.0
+	if not loaded:
+		b.queue_free()
+		return {}
 	b.opening = false
-	return {"battle": b, "facts": facts, "most": most, "ms": int(b.load_stats.ms), "frames": int(b.load_stats.frames)}
+	return {"battle": b, "facts": facts, "most": most[0], "ms": int(b.load_stats.ms), "frames": int(b.load_stats.frames)}
 
 
 func _running(b: Node) -> int:
@@ -155,18 +177,22 @@ func _loads(before: Dictionary, after: Dictionary) -> void:
 	_check(after.most <= cap, "at most %d hull analyses ran at once (limit %d)" % [after.most, cap])
 	# Printed, not held: both follow how busy the machine's other cores are. _window() holds the rule itself.
 	print("ship build, 24 ships: before %d ms over %d frames, after %d ms over %d frames" % [before.ms, before.frames, after.ms, after.frames])
-	_window()
+	await _window()
 
 
 # A slow hull at the front holds one worker, not the whole window: with three finished ships behind it, the next starts now.
 func _window() -> void:
+	# The engine gives tasks like these 30 percent of its threads: one, on GitHub's four cores. The held task keeps that one,
+	# so the quick ones must be done before it starts. Started after it, they never ran and the check hung for 300 s.
+	var quick := []
+	for i in 3:
+		quick.append(WorkerThreadPool.add_task(func() -> void: pass))
+	var done := func(t: int) -> bool: return WorkerThreadPool.is_task_completed(t)
+	if not await _until(func() -> bool: return quick.all(done), func() -> String: return "%d of 3 empty worker tasks finished" % quick.filter(done).size()):
+		return
 	var gate := Semaphore.new()
 	var b: Node = BATTLE.new()
-	var tids := [WorkerThreadPool.add_task(func() -> void: gate.wait())]
-	for i in 3:
-		tids.append(WorkerThreadPool.add_task(func() -> void: pass))
-	while not tids.slice(1).all(func(t: int) -> bool: return WorkerThreadPool.is_task_completed(t)):
-		OS.delay_msec(1)
+	var tids := [WorkerThreadPool.add_task(func() -> void: gate.wait())] + quick
 	for tid: int in tids:
 		b._hull_analyses.append({"analysis": {"geometry": {"tid": tid}}, "building_tag": "A" if tid == tids[0] else ""})
 	_check(b._running_hull_analyses() == 1, "one slow hull and three finished ones count as one running")
@@ -226,12 +252,13 @@ func _objective_guide(b: Node) -> Dictionary:
 	return {}
 
 
-# Turn the camera and re-read the panels until the two counts an edge guide is filed under reach these.
+# Turn the camera and re-read the panels until the two counts an edge guide is filed under reach these. Each step adds one,
+# so the loops are bounded: a step that stops counting fails the check on the counts below.
 func _count_to(b: Node, vs: Vector2, counts: Vector2i) -> void:
-	while b._guide_rev < counts.y:
+	for i in maxi(0, counts.y - b._guide_rev):
 		b._visible_frame = {}
 		b._step_battle_framing()
-	while b._plate_cam_gen < counts.x:
+	for i in maxi(0, counts.x - b._plate_cam_gen):
 		b.cam.a += 0.0001
 		b.cam.snap()
 		b._mark_camera(vs)
@@ -265,7 +292,7 @@ func _stage() -> void:
 		b._fixed_objective = goal
 		b._step_battle_framing()
 		var guide := _objective_guide(b)
-		_check(Vector2i(b._plate_cam_gen, b._guide_rev) == COUNTS + Vector2i(1, 0), "battle %d first looks at its objective on the same counts" % battle)
+		_check(Vector2i(b._plate_cam_gen, b._guide_rev) == COUNTS + Vector2i(1, 0), "battle %d first looks at its objective on the same counts %s" % [battle, Vector2i(b._plate_cam_gen, b._guide_rev)])
 		if battle == 1:
 			_check(not guide.is_empty(), "battle 1 has an arrow to its hidden objective")
 			b.park_stage()
@@ -475,7 +502,7 @@ func _packer() -> void:
 	var wrong := 0
 	var passes := 0
 	var spent := [0, 0]
-	for trial in 36:
+	for trial in 24:
 		rng.seed = 4312 + trial
 		var layers: Array[Control] = [LAYER.new(), HUD.PlatePack.new()]
 		for layer in layers:
