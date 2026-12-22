@@ -54,12 +54,24 @@ static var _pending := {}   # not GPU: paths only (path -> true), the loaded sce
 
 # Fable on PR 1772 (7c734f53, item 2): station_T2 is large too, so a battle with station hexes or holes starts reading it
 # (and its debris) on a worker thread as the battle begins; station() collects it.
+# Issue 4332: route station and beacon prefetches through ShipView's shared bounded queue (priority front)
+# so combined prop + terrain + wreck + hull loads stay below WorkerThreadPool capacity on 2 to 16+ threads.
 static func prefetch_station(big := true, small := true) -> void:
+	if old_path():
+		return
+	var paths: Array[String] = []
 	for p in station_files(big, small):
-		if old_path() or _pending.has(p) or not ResourceLoader.exists(p) or ResourceLoader.has_cached(p):
+		var ps := str(p)
+		if ps.is_empty() or _pending.has(ps) or not ResourceLoader.exists(ps) or ResourceLoader.has_cached(ps):
 			continue
-		# Parallel by file only. Nested scene loads can deadlock the loader during battle setup.
-		if ResourceLoader.load_threaded_request(p, "", false) == OK:
+		paths.append(ps)
+	if paths.is_empty():
+		return
+	var sv = load("res://render/ship_view.gd")
+	for p in sv.prefetch_ship_scenes(paths, true):
+		_pending[p] = true
+	for p in paths:
+		if not _pending.has(p) and sv.has_prefetched_scene(p):
 			_pending[p] = true
 
 
@@ -141,16 +153,26 @@ static func prefetch_beacon() -> void:
 	var p := _res(BEACON_CODE)
 	if p == "" or _pending.has(p) or ResourceLoader.has_cached(p):
 		return
-	if ResourceLoader.load_threaded_request(p, "", false) == OK:
+	var sv = load("res://render/ship_view.gd")
+	var accepted: Array[String] = sv.prefetch_ship_scenes([p], true)
+	if accepted.has(p) or sv.has_prefetched_scene(p):
 		_pending[p] = true
+
+
+static func retire_pending() -> void:
+	if _pending.is_empty():
+		return
+	var targets := _pending.keys()
+	_pending.clear()
+	if ResourceLoader.has_cached("res://render/ship_view.gd"):
+		load("res://render/ship_view.gd").retire_prefetched_scenes(targets)
 
 
 static func _collect(p: String) -> Resource:
 	_pending.erase(p)
-	# the board's sliced terrain wait may have collected the same file first (issue 1434): it is cached then
-	if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		return load(p)
-	return ResourceLoader.load_threaded_get(p)   # waits only for what the worker has not read yet
+	# Issue 4332: collect through ShipView's shared queue so queued/active ownership stays balanced
+	# and freed slots immediately feed the next queued load.
+	return load("res://render/ship_view.gd").collect_prefetched(p)
 
 
 # Issue 1767 (World V2, R419, Ryan Nov 22 2026 "Option A"): station_T2 is the one station on every station cluster, the
@@ -866,6 +888,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 # Issue 1204: drop the burn textures before the engine shuts down (render/static_caches.gd calls it at quit; Artoo on
 # PR 1772 at 2449bcb0)
 static func clear_static() -> void:
+	retire_pending()
 	_burn_cache.clear()
 	_derelict_cache.clear()
 	_painted_cache.clear()

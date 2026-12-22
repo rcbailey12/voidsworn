@@ -1,19 +1,26 @@
 extends SceneTree
-# Issue 4332 (Pre-Export-5 P0 Hardening): cap concurrent threaded hull scene loads below WorkerThreadPool capacity
-# so Forward+ Vulkan shader compilation (which shares the same pool) always has free worker threads.
-#   1. prefetch_cap(threads) leaves guaranteed shader-compile headroom across 1..32 thread pools and honors
-#      threading/worker_pool/max_threads;
+# Issue 4332 (Pre-Export-5 P0 Hardening): cap all concurrent threaded scene loads (hulls, beacon, stations,
+# terrain, wrecks) below WorkerThreadPool capacity so Forward+ shader compilation on the same pool always
+# retains free worker threads.
+#   1. prefetch_cap(threads) leaves guaranteed shader-compile headroom across 0..32 thread pools, honors
+#      threading/worker_pool/max_threads, and safely bypasses threaded requests when max_threads == 0;
 #   2. 24+ unique paths passed to prefetch_ship_scenes() never exceed prefetch_cap() active worker loads at once,
 #      automatically refill freed slots as earlier loads complete (even before collect_prefetched), honor
 #      promote_prefetched_scene(), and collect every path cleanly;
 #   3. still-running retired loads count toward the same in-flight budget so leave-and-reenter never overshoots;
 #   4. retire_prefetched_scenes() and StageIn.stop() drop queued paths immediately without starting abandoned loads;
-#   5. real sliced Battle loads (_preload_hulls -> _make_views_sliced -> park_stage -> reset_encounter -> next battle)
-#      complete cleanly across default, 4-thread, and 2-thread pools with zero leaked prefetches or retired jobs.
+#   5. mixed beacon + terrain + wreck + hull requests share the single cap, prioritize board terrain/beacon ahead
+#      of overflow hulls, and drop queued paths cleanly on retire_in_flight() / A4P.retire_pending();
+#   6. real sliced Battle loads (_preload_hulls -> _make_views_sliced -> mid-load park_stage -> reset_encounter ->
+#      next battle) complete cleanly across default, 4-thread, and 2-thread pools;
+#   7. end-to-end Battle with queued .scn hulls under cap=1 witnesses queueing (saw_queued == true) and loads every
+#      needed hull on a worker with zero synchronous queued fallbacks (_sync_queued_collects == 0).
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
+const Board := preload("res://render/board.gd")
+const A4P := preload("res://assets/ships/a4_props.gd")
 const HT := preload("res://render/hull_table.gd")
 const StageIn := preload("res://render/stage_in.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -126,17 +133,22 @@ func _until(done: Callable, limit_ms := LIMIT_MS) -> bool:
 
 func _run() -> void:
 	_test_cap_formula()
-	await _test_bounded_queue_24_paths()
-	await _test_retired_budget_and_reenter()
-	await _test_retire_drops_queued_without_starting()
-	await _test_real_sliced_battle_lifecycle()
-	await _test_sliced_battle_queued_scn_hulls()
+	if SV.prefetch_cap() > 0:
+		await _test_bounded_queue_24_paths()
+		await _test_retired_budget_and_reenter()
+		await _test_retire_drops_queued_without_starting()
+		await _test_mixed_pool_combined_cap()
+		await _test_real_sliced_battle_lifecycle()
+		await _test_sliced_battle_queued_scn_hulls()
+	else:
+		_test_zero_thread_bypass()
 	loader.open_all()
+	A4P.retire_pending()
 	SV.drain_build()
 	var all_clear := func() -> bool:
 		return (FX.retired_count() == 0 and SV.retired_build_count() == 0
 			and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0
-			and Battle._detached_thinks.is_empty())
+			and A4P._pending.is_empty() and Battle._detached_thinks.is_empty())
 	_check(await _until(all_clear, 20000),
 		"zero retired workers or pending prefetches remain at exit")
 	ResourceLoader.remove_resource_format_loader(loader)
@@ -146,9 +158,10 @@ func _run() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-# 1. Cap calculation across simulated thread counts and ProjectSettings max_threads.
+# 1. Cap calculation across simulated thread counts and ProjectSettings max_threads (including explicit 0).
 func _test_cap_formula() -> void:
 	print("--- 1. prefetch_cap headroom formula ---")
+	_check(SV.prefetch_cap(0) == 0, "prefetch_cap(0) == 0")
 	_check(SV.prefetch_cap(1) == 1, "prefetch_cap(1) == 1")
 	var expected := {2: 1, 4: 2, 6: 3, 8: 4, 12: 6, 16: 8, 24: 8, 32: 8}
 	for t: int in [2, 4, 6, 8, 12, 16, 24, 32]:
@@ -164,12 +177,39 @@ func _test_cap_formula() -> void:
 	var old_setting = ProjectSettings.get_setting("threading/worker_pool/max_threads", -1)
 	var old_override := SV._prefetch_cap_override
 	SV._prefetch_cap_override = -1
-	for t: int in [2, 4, 8, 16]:
+	for t: int in [0, 2, 4, 8, 16]:
 		ProjectSettings.set_setting("threading/worker_pool/max_threads", t)
 		_check(SV.prefetch_cap() == SV.prefetch_cap(t),
 			"prefetch_cap() honors threading/worker_pool/max_threads=%d (%d)" % [t, SV.prefetch_cap()])
+	# Explicit 0 must bypass load_threaded_request completely and leave nothing queued or active.
+	ProjectSettings.set_setting("threading/worker_pool/max_threads", 0)
+	var zero_acc := SV.prefetch_ship_scenes(["res://__cap4332__/zero_guard.held4332"])
+	_check(zero_acc.is_empty() and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0
+		and not SV.has_prefetched_scene("res://__cap4332__/zero_guard.held4332"),
+		"max_threads=0 bypasses threaded prefetch with zero queued or active loads")
 	ProjectSettings.set_setting("threading/worker_pool/max_threads", old_setting)
 	SV._prefetch_cap_override = old_override
+
+
+# Startup max_threads=0 smoke path when Godot starts with 0 worker threads.
+func _test_zero_thread_bypass() -> void:
+	print("--- 1b. startup max_threads=0 safe bypass ---")
+	var path := "res://__cap4332__/startup_zero.held4332"
+	var acc := SV.prefetch_ship_scenes([path])
+	_check(acc.is_empty() and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0,
+		"startup max_threads=0 returns empty from prefetch_ship_scenes without crashing WorkerThreadPool")
+	var old_man = A4P._man
+	A4P._man = {"ships": {A4P.BEACON_CODE: {"res": path}}}
+	A4P.prefetch_beacon()
+	_check(A4P._pending.is_empty(), "startup max_threads=0 skips A4P.prefetch_beacon safely")
+	A4P._man = old_man
+	var board := Board.new()
+	board._request_terrain(path)
+	_check(board._terrain_loads.is_empty(), "startup max_threads=0 skips board._request_terrain safely")
+	board.free()
+	var res := SV.collect_prefetched(path)
+	_check(res != null and res.resource_name == "startup_zero.held4332",
+		"collect_prefetched falls back cleanly to synchronous load when max_threads=0")
 
 
 # 2. 24 unique paths respect prefetch_cap(), refill automatically as loads finish, and collect cleanly.
@@ -181,7 +221,7 @@ func _test_bounded_queue_24_paths() -> void:
 	var cap := SV.prefetch_cap()
 	var paths: Array[String] = []
 	for i in 24:
-		paths.append("user://cap4332_b1_%02d.held4332" % i)
+		paths.append("res://__cap4332__/b1_%02d.held4332" % i)
 	# Include duplicates and an empty path to verify deduplication and roster order preservation.
 	var raw: Array = ["", paths[0]]
 	raw.append_array(paths)
@@ -269,10 +309,10 @@ func _test_retired_budget_and_reenter() -> void:
 	var cap := SV.prefetch_cap()
 	var retired_paths: Array[String] = []
 	for i in cap:
-		retired_paths.append("user://cap4332_ret_%02d.held4332" % i)
+		retired_paths.append("res://__cap4332__/ret_%02d.held4332" % i)
 	var new_paths: Array[String] = []
 	for i in 6:
-		new_paths.append("user://cap4332_new_%02d.held4332" % i)
+		new_paths.append("res://__cap4332__/new_%02d.held4332" % i)
 
 	var started_ret := SV.prefetch_ship_scenes(retired_paths)
 	_check(started_ret.size() == cap, "started %d paths to retire" % cap)
@@ -308,10 +348,9 @@ func _test_retired_budget_and_reenter() -> void:
 			and SV.prefetch_in_flight_count() == 0)
 	_check(await _until(retired_clear, 15000),
 		"retired and new loads all finished cleanly")
-	for p in new_paths:
-		var res := SV.collect_prefetched(p)
-		_check(res != null and res.resource_name == p.get_file(), "collected %s after retired drain" % p.get_file())
-		break   # spot-check first, collect all below
+	var first_res := SV.collect_prefetched(new_paths[0])
+	_check(first_res != null and first_res.resource_name == new_paths[0].get_file(),
+		"collected %s after retired drain" % new_paths[0].get_file())
 	for i in range(1, new_paths.size()):
 		SV.collect_prefetched(new_paths[i])
 	_check(SV.retired_build_count() == 0 and not SV._pumping, "zero retired loads left after re-enter drain")
@@ -324,7 +363,7 @@ func _test_retire_drops_queued_without_starting() -> void:
 	var cap := SV.prefetch_cap()
 	var paths: Array[String] = []
 	for i in (cap + 8):
-		paths.append("user://cap4332_can_%02d.held4332" % i)
+		paths.append("res://__cap4332__/can_%02d.held4332" % i)
 	var stager := StageIn.new()
 	var accepted := stager.prefetch_ship_scenes(paths)
 	_check(accepted.size() == cap + 8 and SV.prefetch_queued_count() == 8,
@@ -358,6 +397,81 @@ func _test_retire_drops_queued_without_starting() -> void:
 		"zero cancelled queued paths ever entered ResourceLoader (%d abandoned started)" % abandoned_started)
 
 
+# 5. Mixed beacon + terrain + wreck + hull loads share one combined cap and drop cleanly on cancel.
+func _test_mixed_pool_combined_cap() -> void:
+	print("--- 5. mixed beacon + terrain + wreck + hull combined cap ---")
+	loader.reset()
+	SV.retire_prefetched_scenes()
+	SV.drain_build()
+	var cap := SV.prefetch_cap()
+	var old_man = A4P._man
+	var beacon_p := "res://__cap4332__/mix_beacon.held4332"
+	var terrain_p1 := "res://__cap4332__/mix_terrain_1.held4332"
+	var terrain_p2 := "res://__cap4332__/mix_terrain_2.held4332"
+	var wreck_p1 := "res://__cap4332__/mix_wreck_1.held4332"
+	var wreck_p2 := "res://__cap4332__/mix_wreck_2.held4332"
+	A4P._man = {"ships": {
+		A4P.BEACON_CODE: {"res": beacon_p},
+		"H8_23": {"res": wreck_p1},
+		"V15_37": {"res": wreck_p2},
+	}}
+	var hull_paths: Array[String] = []
+	for i in 10:
+		hull_paths.append("res://__cap4332__/mix_hull_%02d.held4332" % i)
+
+	var board := Board.new()
+	board.VW = {"units": [
+		{"fac": "meridian", "side": "player"},
+		{"fac": "sunward", "side": "enemy"},
+	]}
+	# Request beacon, 10 hulls, 2 priority terrain files, and 2 wreck hulks together.
+	A4P.prefetch_beacon()
+	var hull_acc := SV.prefetch_ship_scenes(hull_paths)
+	board._request_terrain(terrain_p1)
+	board._request_terrain(terrain_p2)
+	board._request_wreck_hulks()
+	var all_paths: Array[String] = [beacon_p, terrain_p1, terrain_p2, wreck_p1, wreck_p2]
+	all_paths.append_array(hull_paths)
+
+	for _f in 5:
+		await process_frame
+	var total_in_flight := 0
+	for p in all_paths:
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			total_in_flight += 1
+	var snap1 := loader.snapshot()
+	_check(A4P._pending.has(beacon_p) and hull_acc.size() == 10 and board._terrain_loads.size() == 2
+		and board._wreck_loads.size() == 2,
+		"mixed beacon + hulls + terrain + wrecks all accepted (hulls=%d, terrain=%d, wrecks=%d)" % [
+			hull_acc.size(), board._terrain_loads.size(), board._wreck_loads.size()])
+	_check(total_in_flight <= cap and SV.prefetch_in_flight_count() <= cap and snap1["peak"] <= cap,
+		"combined in-flight across beacon+terrain+wrecks+hulls stays <= cap (%d <= %d, peak=%d)" % [
+			total_in_flight, cap, snap1["peak"]])
+	# Priority terrain files jump ahead of queued overflow hulls.
+	if SV.is_prefetch_queued(terrain_p1) and SV.is_prefetch_queued(hull_paths[9]):
+		_check(SV._queued_loads.find(terrain_p1) < SV._queued_loads.find(hull_paths[9]),
+			"priority terrain path sits ahead of overflow hull in shared queue")
+	# Board._any_loading must report true while terrain files are still queued or active.
+	_check(board._any_loading(board._terrain_loads), "board._any_loading sees queued/active terrain loads")
+
+	# Cancel queued terrain + wrecks + beacon + hulls mid-flight and confirm zero leaks.
+	board.retire_in_flight()
+	A4P.retire_pending()
+	SV.retire_prefetched_scenes(hull_paths)
+	_check(board._terrain_loads.is_empty() and board._wreck_loads.is_empty() and A4P._pending.is_empty()
+		and SV.prefetch_queued_count() == 0,
+		"retire_in_flight + A4P.retire_pending + retire_prefetched_scenes cleared all queued mixed loads")
+	loader.open_all()
+	_check(await _until(func() -> bool: return SV.retired_build_count() == 0, 10000),
+		"active mixed loads reaped cleanly")
+	var snap2 := loader.snapshot()
+	_check(snap2["peak"] <= cap and snap2["started"].size() <= cap,
+		"mixed cancel never started abandoned queued paths (started=%d <= cap=%d)" % [
+			snap2["started"].size(), cap])
+	board.free()
+	A4P._man = old_man
+
+
 func _scenario(seed_val: int) -> Dictionary:
 	return {
 		"seed": seed_val, "sector": 1, "admiral": "vex",
@@ -374,9 +488,9 @@ func _make_api(seed_val: int) -> API:
 	return a
 
 
-# 5. Real sliced Battle load -> park_stage mid-load -> reset_encounter -> next battle.
+# 6. Real sliced Battle load -> mid-load park_stage -> reset_encounter -> next battle.
 func _test_real_sliced_battle_lifecycle() -> void:
-	print("--- 5. real sliced Battle lifecycle (pool_threads=%d, cap=%d) ---" % [
+	print("--- 6. real sliced Battle lifecycle (pool_threads=%d, cap=%d) ---" % [
 		SV._worker_pool_threads(), SV.prefetch_cap()])
 	var b := Battle.new()
 	b.stage_mode = true
@@ -392,18 +506,19 @@ func _test_real_sliced_battle_lifecycle() -> void:
 		and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0,
 		"battle 1 sliced load completed cleanly (%d views, phase=%s)" % [b.views.size(), b.load_phase])
 
-	# Park mid-load on a second start, reset, unpark, and load battle 2 to completion.
+	# Park strictly mid-load (before cover_drop_us > 0), reset, unpark, and load battle 2 to completion.
 	b.park_stage()
 	_check(b.reset_encounter(), "stage reset after battle 1")
 	b.args = {"sliced-load": true, "quality": "high", "no-tips": true, "taa": false}
 	b.unpark_stage()
 	b.begin_with(_make_api(4333))
 	var reached_mid := await _until(func() -> bool:
-		return b.load_phase in ["board_build", "board", "world_build", "ships", "after_ships"] or b.cover_drop_us > 0,
+		return b.load_phase in ["start", "board_build", "board", "world_build", "ships", "after_ships"] and b.cover_drop_us < 0,
 		LIMIT_MS)
+	var parked_before_cover := b.cover_drop_us < 0
 	b.park_stage()
-	_check(reached_mid and b._preload.is_empty() and SV.prefetch_queued_count() == 0,
-		"park_stage() dropped preloads and queued prefetches cleanly")
+	_check(reached_mid and parked_before_cover and b._preload.is_empty() and SV.prefetch_queued_count() == 0,
+		"park_stage() stopped mid-load before cover drop and dropped preloads cleanly")
 	_check(b.reset_encounter(), "stage reset after mid-load park")
 	b.args = {"sliced-load": true, "quality": "high", "no-tips": true, "taa": false}
 	b.unpark_stage()
@@ -436,10 +551,10 @@ func _write_dummy_hull_scene(path: String, label: String) -> bool:
 	return ok
 
 
-# 6. End-to-end Battle._preload_hulls -> _make_views_sliced with overflow queued .scn hulls.
+# 7. End-to-end Battle._preload_hulls -> _make_views_sliced with overflow queued .scn hulls in OS temp dir.
 func _test_sliced_battle_queued_scn_hulls() -> void:
-	print("--- 6. end-to-end Battle sliced load with queued .scn hulls ---")
-	var dir_path := "user://cap4332_scn"
+	print("--- 7. end-to-end Battle sliced load with queued .scn hulls ---")
+	var dir_path := OS.get_temp_dir().path_join("vs_cap4332_scn_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	DirAccess.make_dir_recursive_absolute(dir_path)
 	var scen := {
 		"seed": 4335, "sector": 1, "admiral": "vex",
@@ -471,6 +586,7 @@ func _test_sliced_battle_queued_scn_hulls() -> void:
 			created.append(scn_path)
 	SV._manifest = {"ships": ships}
 	SV._prefetch_cap_override = 1
+	SV._sync_queued_collects = 0
 
 	var b := Battle.new()
 	b.stage_mode = true
@@ -488,19 +604,24 @@ func _test_sliced_battle_queued_scn_hulls() -> void:
 		if SV.prefetch_queued_count() > 0:
 			saw_queued = true
 		await process_frame
+	var sync_fallbacks := SV._sync_queued_collects
 	_check(b.cover_drop_us > 0 and b.errors.is_empty() and created.size() >= 4,
 		"battle with %d distinct .scn hulls loaded under cap=1 (phase=%s, errors=%s)" % [
 			created.size(), b.load_phase, str(b.errors)])
+	_check(saw_queued, "real battle load witnessed overflow hulls queued under cap=1")
+	_check(sync_fallbacks == 0,
+		"zero queued hulls fell back to synchronous main-thread load (%d)" % sync_fallbacks)
 	_check(max_in_flight <= 1, "peak in-flight hull .scn loads stayed <= 1 (%d)" % max_in_flight)
 	_check(b.views.size() == v.get("units", []).size() and b._preload.is_empty()
 		and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0,
-		"all %d views built with zero leftover prefetches (saw_queued=%s)" % [b.views.size(), str(saw_queued)])
+		"all %d views built with zero leftover prefetches" % b.views.size())
 
 	b.park_stage()
 	b.queue_free()
 	await process_frame
 	SV._prefetch_cap_override = old_override
 	SV._manifest = old_man
+	SV.clear_static()
 	for p in created:
 		DirAccess.remove_absolute(p)
 	DirAccess.remove_absolute(dir_path)

@@ -117,6 +117,7 @@ static func hull_asset_key(code: String, drawn_path := "") -> String:
 static func clear_static() -> void:
 	retire_prefetched_scenes()
 	_prefetch_cap_override = -1
+	_sync_queued_collects = 0
 	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
 		drain_build()
 	_manifest = null
@@ -137,9 +138,10 @@ static func clear_static() -> void:
 const PREFETCH_CAP_MAX := 8   # Issue 4332: leave guaranteed WorkerThreadPool headroom for Vulkan shader compiles
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
-static var _prefetched_loads := {}      # not GPU: res path -> true, ship scenes requested via ResourceLoader threaded load
-static var _queued_loads: Array[String] = []   # Issue 4332: FIFO queue of accepted ship scenes waiting for a prefetch slot
+static var _prefetched_loads := {}      # not GPU: res path -> true, scenes actively in ResourceLoader threaded load
+static var _queued_loads: Array[String] = []   # Issue 4332: bounded queue shared by hulls, beacon, stations, terrain, and wrecks
 static var _prefetch_cap_override := -1   # test hook only: -1 uses _worker_pool_threads()
+static var _sync_queued_collects := 0     # test/diagnostic counter: collect_prefetched() calls that bypassed queue to sync load()
 static var _reaping := false
 static var _pumping := false
 static var _exit_hooked := false
@@ -147,19 +149,26 @@ static var _exit_hooked := false
 
 static func _worker_pool_threads() -> int:
 	var configured := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if configured == 0:
+		return 0
 	if configured > 0:
 		return configured
 	return maxi(1, OS.get_processor_count())
 
 
-# Issue 4332: cap simultaneous threaded hull scene loads below WorkerThreadPool capacity so Vulkan
-# shader compilation (which shares the same WorkerThreadPool) always has guaranteed free threads,
-# even while station/beacon/terrain/wreck loads run concurrently.
+# Issue 4332: cap simultaneous threaded scene loads (hulls, beacon, stations, terrain, wrecks) below
+# WorkerThreadPool capacity so shader compilation on the same pool always retains free worker threads.
+# Explicit worker_pool/max_threads == 0 returns 0 so callers bypass load_threaded_request safely.
 static func prefetch_cap(pool_threads := -1) -> int:
-	if pool_threads <= 0:
+	if pool_threads == 0:
+		return 0
+	if pool_threads < 0:
+		var threads := _worker_pool_threads()
+		if threads <= 0:
+			return 0
 		if _prefetch_cap_override > 0:
 			return _prefetch_cap_override
-		pool_threads = _worker_pool_threads()
+		pool_threads = threads
 	return clampi(pool_threads / 2, 1, PREFETCH_CAP_MAX)
 
 
@@ -215,13 +224,17 @@ static func _on_prefetch_frame() -> void:
 	pump_prefetched_scenes()
 
 
-# Feed queued hull scene loads into freed WorkerThreadPool slots without exceeding prefetch_cap().
+# Feed queued scene loads into freed WorkerThreadPool slots without exceeding prefetch_cap().
 # Counts both active _prefetched_loads and still-running _retired_loads toward the in-flight budget.
 static func pump_prefetched_scenes() -> int:
 	if _queued_loads.is_empty():
 		_unhook_pump()
 		return 0
 	var cap := prefetch_cap()
+	if cap <= 0:
+		_queued_loads.clear()
+		_unhook_pump()
+		return 0
 	var in_flight := prefetch_in_flight_count()
 	var started := 0
 	while in_flight < cap and not _queued_loads.is_empty():
@@ -253,7 +266,6 @@ static func promote_prefetched_scene(path: String) -> void:
 	if idx > 0:
 		_queued_loads.remove_at(idx)
 		_queued_loads.push_front(path)
-	if not _queued_loads.is_empty():
 		pump_prefetched_scenes()
 
 
@@ -264,21 +276,28 @@ static func _hook_exit() -> void:
 		tree.root.tree_exiting.connect(_exit_build)
 
 
-# Keep distinct ship files in flight together within prefetch_cap(). Nested texture loads can deadlock the
+# Keep distinct scene files in flight together within prefetch_cap(). Nested texture loads can deadlock the
 # worker pool on a full fleet, and saturating every WorkerThreadPool thread with mesh loads deadlocks
-# Forward+ Vulkan shader compilation on the same pool (issue 4332).
+# Forward+ shader compilation on the same pool (issue 4332). Shared by hulls, beacon, stations, terrain, and wrecks.
 # Enforces strict single ownership across _prefetched_loads, _queued_loads, and _retired_loads so a
 # re-requested path is never stolen by reap_build().
-static func prefetch_ship_scenes(paths: Array) -> Array[String]:
+static func prefetch_ship_scenes(paths: Array, priority := false) -> Array[String]:
+	if prefetch_cap() <= 0:
+		return []
 	var accepted: Array[String] = []
+	var to_queue: Array[String] = []
 	var seen := {}
-	var queued_any := false
 	for raw in paths:
 		var p := str(raw)
 		if p.is_empty() or seen.has(p):
 			continue
-		if _prefetched_loads.has(p) or _queued_loads.has(p):
+		if _prefetched_loads.has(p):
 			_retired_loads.erase(p)
+			continue
+		if _queued_loads.has(p):
+			_retired_loads.erase(p)
+			if priority:
+				promote_prefetched_scene(p)
 			continue
 		seen[p] = true
 		var was_retired := _retired_loads.has(p)
@@ -294,10 +313,14 @@ static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 			continue
 		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
 			continue
-		_queued_loads.append(p)
+		to_queue.append(p)
 		accepted.append(p)
-		queued_any = true
-	if queued_any:
+	if not to_queue.is_empty():
+		if priority:
+			for i in range(to_queue.size() - 1, -1, -1):
+				_queued_loads.push_front(to_queue[i])
+		else:
+			_queued_loads.append_array(to_queue)
 		pump_prefetched_scenes()
 	if not accepted.is_empty():
 		_hook_exit()
@@ -315,7 +338,9 @@ static func has_retired_load(path: String) -> bool:
 static func collect_prefetched(path: String) -> Resource:
 	if path.is_empty():
 		return null
-	_queued_loads.erase(path)
+	if _queued_loads.has(path):
+		_queued_loads.erase(path)
+		_sync_queued_collects += 1
 	var owned := _prefetched_loads.has(path) or _retired_loads.has(path)
 	_prefetched_loads.erase(path)
 	_retired_loads.erase(path)

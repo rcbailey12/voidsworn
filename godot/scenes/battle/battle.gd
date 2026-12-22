@@ -706,6 +706,7 @@ func stop_build() -> void:
 	_drop_warm_arc()
 	_end_ssil_warm()
 	stage.stop()
+	A4P.retire_pending()
 	# Issue 4325: a left battle stays in the tree (park_stage, and main.gd _retire_battle until its slices), so nothing
 	# else stops these before it is freed or used again.
 	if is_instance_valid(board):
@@ -971,6 +972,7 @@ func _begin(a) -> void:
 	# Issue 3212 (and PR 1698 / hold_beacon_check): Godot's headless dummy renderer uses non-thread-safe
 	# TextureStorage and MeshStorage RID owners, so threaded scene loads race main-thread textures/meshes
 	# (texture_2d_initialize: Parameter "t" is null). Keep beacon and station loads on the main thread headless.
+	A4P.retire_pending()
 	if DisplayServer.get_name() != "headless":
 		if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
 			A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
@@ -3287,6 +3289,7 @@ func _exit_tree() -> void:
 	_end_ssil_warm()
 	var had_stage_paint := stage.paint_prime_active_count() > 0
 	stage.stop()
+	A4P.retire_pending()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
 	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analyses.is_empty() or _room_tid >= 0 or _paint_tid >= 0 or had_stage_paint
 	_retire_room_task()

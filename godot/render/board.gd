@@ -227,17 +227,21 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 					break
 		# each request classified once (Artoo on PR 1445): a finished or failed one is collected here, an unfinished one
 		# is handed on with no second status read in between
-		var running := []
+		var still_pending := []
+		var raw_running := []
 		for p in _terrain_loads:
-			var st := ResourceLoader.load_threaded_get_status(p)
-			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-				running.append(p)
+			if SV.is_prefetch_pending(p):
+				still_pending.append(p)
+				if not SV.has_prefetched_scene(p):
+					raw_running.append(p)
 			else:
 				_take_terrain(p)
 		_terrain_loads.clear()
-		if not running.is_empty():
-			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [running.size(), TERRAIN_WAIT_MS, ", ".join(running)])
-			SV.retire_build(running, [])
+		if not still_pending.is_empty():
+			printerr("[board] %d terrain file(s) still loading after %d ms; the terrain loads them itself: %s" % [still_pending.size(), TERRAIN_WAIT_MS, ", ".join(still_pending)])
+			SV.retire_prefetched_scenes(still_pending)
+			if not raw_running.is_empty():
+				SV.retire_build(raw_running, [])
 		build_us["terrain_wait"] = (Time.get_ticks_msec() - w0) * 1000
 		if stage_hulk_stock and not title_backdrop:
 			_request_wreck_hulks()
@@ -342,7 +346,11 @@ var wreck_wait_ms := TERRAIN_WAIT_MS   # a check shortens it
 
 # Collect one finished request. A title backdrop's files stay local, so its station and hulk scenes leave VRAM on exit.
 func _take_terrain(path: String) -> void:
-	var res := ResourceLoader.load_threaded_get(path)
+	var res: Resource = null
+	if SV.has_prefetched_scene(path) or SV.has_retired_load(path):
+		res = SV.collect_prefetched(path)
+	elif ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		res = ResourceLoader.load_threaded_get(path)
 	if res == null:
 		return
 	if title_backdrop:
@@ -375,7 +383,7 @@ func _pump_hole_cuts() -> bool:
 	for code: String in _hole_todo:
 		var path: String = _hole_todo[code]
 		if _terrain_loads.has(path):
-			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if SV.is_prefetch_pending(path):
 				continue
 			_terrain_loads.erase(path)
 			_take_terrain(path)
@@ -409,41 +417,57 @@ func _drop_hole_cuts() -> void:
 
 
 func _any_loading(paths) -> bool:
+	SV.pump_prefetched_scenes()
 	for path: String in paths:
-		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if SV.is_prefetch_pending(path):
 			return true
 	return false
 
 
 # Asked for once the board's own files are in, so nothing the board waits for is held up behind them.
+# Issue 4332: routed through ShipView's shared bounded queue so combined scene loads stay below WorkerThreadPool cap.
 func _request_wreck_hulks() -> void:
 	for code: String in _wreck_hulk_codes():
 		var path := A4P._res(code)
-		if path != "" and not _terrain_keep.has(path) and not _wreck_loads.has(path) \
-				and ResourceLoader.load_threaded_request(path, "", false) == OK:
-			_wreck_loads.append(path)
+		if path != "" and not _terrain_keep.has(path) and not _wreck_loads.has(path):
+			var accepted := SV.prefetch_ship_scenes([path], false)
+			if accepted.has(path) or SV.has_prefetched_scene(path):
+				_wreck_loads.append(path)
 
 
 # Parallel across files only, just like ship staging. Nested loads can stall the whole pool.
 # So can many files at once: a thread making a mesh waits for its shader, which only the same pool can compile. 28 rock
 # files on top of the fleet's hulls took every thread and hung the game for good (issue 4331), so rocks are read as placed.
+# Issue 4332: terrain requests share ShipView's bounded queue (priority front so board.build waits finish first).
 func _request_terrain(path: String) -> void:
-	if ResourceLoader.load_threaded_request(path, "", false) == OK:
+	if path.is_empty() or _terrain_loads.has(path):
+		return
+	var accepted := SV.prefetch_ship_scenes([path], true)
+	if accepted.has(path) or SV.has_prefetched_scene(path):
 		_terrain_loads.append(path)
 
 
 # collect every terrain request once; wait false: one still running goes to ShipView.retire_build, collected over the
 # next frames (the same hand-off as the battle's hull loads), so a close or a leave never waits on it
 func _drop_terrain_loads(wait := true) -> void:
+	var prefetched := []
 	var running := []
 	_terrain_loads.append_array(_wreck_loads)
 	_wreck_loads.clear()
 	for p in _terrain_loads:
-		if wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			ResourceLoader.load_threaded_get(p)
+		if SV.has_prefetched_scene(p):
+			if wait:
+				SV.collect_prefetched(p)
+			else:
+				prefetched.append(p)
+		elif wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+				ResourceLoader.load_threaded_get(p)
 		else:
 			running.append(p)
 	_terrain_loads.clear()
+	if not prefetched.is_empty():
+		SV.retire_prefetched_scenes(prefetched)
 	if not running.is_empty():
 		SV.retire_build(running, [])
 
@@ -1720,9 +1744,11 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	var stuck := []   # still loading at the limit: handed on, and not warmed, because load() would wait for them
 	var t0 := Time.get_ticks_msec()
 	while not _wreck_loads.is_empty():
+		SV.pump_prefetched_scenes()
 		var running := []
 		for path: String in _wreck_loads:
-			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			if SV.is_prefetch_pending(path):
+				SV.promote_prefetched_scene(path)
 				running.append(path)
 			else:
 				_take_terrain(path)
@@ -1731,7 +1757,13 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 			break
 		if Time.get_ticks_msec() - t0 >= wreck_wait_ms:
 			printerr("[board] %d wreck hull file(s) still loading after %d ms; not warmed: %s" % [running.size(), wreck_wait_ms, ", ".join(running)])
-			SV.retire_build(running, [])
+			var raw_running := []
+			for p in running:
+				if not SV.has_prefetched_scene(p):
+					raw_running.append(p)
+			SV.retire_prefetched_scenes(running)
+			if not raw_running.is_empty():
+				SV.retire_build(raw_running, [])
 			stuck = running
 			_wreck_loads = []
 			break
