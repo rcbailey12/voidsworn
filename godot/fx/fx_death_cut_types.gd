@@ -49,6 +49,7 @@ class CutWork extends RefCounted:
 	var disk_hit := false   # issue 3990: the pieces came from fx_death_cut_cache.gd (an earlier launch's identical cut)
 	var disk_ok := false   # issue 3990: a pristine cover cut (precompute), the only kind the disk reads or keeps
 	var use_helpers := true
+	var own_meshes := false   # issue 4313: the worker still makes the ship's meshes after the base (run_opening_cut). Set before it starts
 	var split_route := "cut"
 	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
 	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
@@ -69,6 +70,30 @@ class CutWork extends RefCounted:
 	var _stage := "cut queued"
 	var _base_ready := false
 	var _skip_lods := false
+	var _dying := false   # issue 4313: the ship is dead, so its surfaces go to the renderer first
+	var _dropped := false   # issue 4313: the ship gave this cut up, so nobody will draw what it has not made yet
+
+	func hurry() -> void:
+		_progress_lock.lock()
+		_dying = true
+		_progress_lock.unlock()
+
+	func dying() -> bool:
+		_progress_lock.lock()
+		var now := _dying
+		_progress_lock.unlock()
+		return now
+
+	func drop_meshes() -> void:
+		_progress_lock.lock()
+		_dropped = true
+		_progress_lock.unlock()
+
+	func meshes_dropped() -> bool:
+		_progress_lock.lock()
+		var now := _dropped
+		_progress_lock.unlock()
+		return now
 
 	func skip_lods() -> void:
 		_progress_lock.lock()

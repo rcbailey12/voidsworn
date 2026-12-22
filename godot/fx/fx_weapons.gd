@@ -41,6 +41,7 @@ const FLIPS := preload("res://fx/fx_flipbook_batch.gd")   # issue 3063: backgrou
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")   # issue 3563/3569: Stage 2 RTX 5080 combat VFX flipbooks
 const SUBSTANCE := preload("res://fx/fx_substance.gd")   # issue 4154: what the struck hull is made of
 const SMOKE := preload("res://fx/layers/smoke.gd")
+const WARM_PACE := preload("res://fx/fx_warm_pace.gd")   # issue 4313: how many warm bodies enter per loading frame
 
 
 # Issue 4217: cache cyclic layer scripts per FX instance in dstate instead of calling load() on every hit.
@@ -183,6 +184,11 @@ static func lossless_perf3() -> bool:
 # Issue 4308: fx.gd reads this once, in setup, into fx.perf4.
 static func lossless_perf4() -> bool:
 	return OS.get_environment("VS_LOSSLESS_PERF4") != "0"
+
+
+# Issue 4313: as above, into fx.perf5.
+static func lossless_perf5() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF5") != "0"
 
 
 # Closest facing plate under a scatter or crawl hint. No random draws, so a
@@ -1795,6 +1801,7 @@ static func _refresh_beam(beam: Dictionary) -> void:
 
 static func _update_beam_poses(fx) -> void:
 	var poses: Array = fx.dstate.get("beam_poses", [])
+	var only_seen: bool = fx.perf5
 	for i in range(poses.size() - 1, -1, -1):
 		var beam: Dictionary = poses[i]
 		if fx.now >= beam["end"]:
@@ -1812,6 +1819,9 @@ static func _update_beam_poses(fx) -> void:
 			else:
 				light["event"][0] = origin + _light_offset(axis, beam["normal"], light["distance"], light["charge"])
 		for part in beam["particles"]:
+			if only_seen and (fx.now < part["seen_from"] or fx.now > part["seen_to"]):
+				part["pool"].hold_beam(part)
+				continue
 			var p: Vector3 = beam["contact"]["p"] if part["role"] == "tip" else origin + axis * float(part["offset"])
 			if part["role"] == "lens" and part["fraction"] >= 0.0:
 				p = origin.lerp(beam["contact"]["p"], part["fraction"])
@@ -3122,6 +3132,7 @@ static func warm_projectile_stock(fx, only := {}) -> void:   # only: as warm_mun
 		for ship in fx.ships.values():
 			factions[String(ship.faction)] = true
 	var looks := munition_kits()
+	var pace := WARM_PACE.new(1, bool(fx.perf5))   # issue 4313: more kinds a draw while the draws stay quick
 	for faction: String in factions:
 		var kinds: Array = looks.get(faction, []).duplicate() if not _old_casing else []
 		if faction == "glasswrights" and not kinds.has("star"):
@@ -3130,8 +3141,9 @@ static func warm_projectile_stock(fx, only := {}) -> void:   # only: as warm_mun
 			if lk != "star" and (fx.dstate.get(munition_key(faction, lk), []) as Array).is_empty():
 				continue
 			_warm_projectile_stock(fx, lk, faction, 4 if lk == "rockets" else 1)
-			if fx.warmup_batch > 0:
+			if fx.warmup_batch > 0 and pace.added():
 				await RenderingServer.frame_post_draw
+				pace.drawn()
 				if fx._parked():
 					return
 

@@ -1947,6 +1947,40 @@ static func spare_scrap(fx, source, key: String) -> Dictionary:
 	return stock.get(_spare_key(source, key), {})
 
 
+# Issue 4313: every vertex layout and material this hull's thrown scrap draws with, as [format, material], for the warm-up.
+# The scrap's back wears the debris plate paint on the authored piece's own layout and a glass rib wears the wreck's inside:
+# no hull, cap or plate draws those pairs, so the first big break-up of a battle built their pipelines in its own frame.
+static func scrap_draws(fx, source) -> Array:
+	var out := []
+	var key := death_key(source)
+	if key.is_empty():
+		return out
+	var data := spare_scrap(fx, source, key)
+	if not data.is_empty():
+		var mesh := data["mesh"] as ArrayMesh
+		for i in mesh.get_surface_count():
+			out.append([mesh.surface_get_format(i), data["skin"] if i == 0 else data["interior"]])
+	if key == GLASS:
+		var inside: Material = HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, fx.BREACH.wound_of(source.faction), source.hull.L, 1.0)
+		for path: String in GLASS_RIBS:
+			var rib := (_scrap_meshes.get(path, {}) as Dictionary).get("mesh") as ArrayMesh
+			if rib == null: continue
+			for i in rib.get_surface_count():
+				out.append([rib.surface_get_format(i), inside])
+	return out
+
+
+# How many warm_scrap() steps this hull still needs.
+static func scrap_steps_left(fx, source) -> int:
+	var key := death_key(source)
+	if key.is_empty() or source.hull == null or source.hull.tm == null:
+		return 0
+	var left := 0 if (fx.dstate.get("pilot_spare_scrap", {}) as Dictionary).has(_spare_key(source, key)) else 1
+	for spec: Dictionary in _scrap_specs(key):
+		if not _scrap_meshes.has(spec["path"]): left += 1
+	return left
+
+
 # One step of getting a hull's scrap ready before the fight: the next scrap mesh its death throws, then one piece painted
 # from its own plating, shared by every ship of that hull. Returns true when nothing is left to do.
 static func warm_scrap(fx, source) -> bool:

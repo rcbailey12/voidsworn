@@ -136,6 +136,7 @@ class Pool:
 	# Issue 4171: slots a live beam moved since the last flush, slot -> the beam's particle entry. flush() sends neighbours
 	# as one region, so a beam made of many particles costs a few uploads a frame instead of one per particle.
 	var _moved := {}
+	var _still := {}   # issue 4313: a live beam's slots nobody sees this frame, left as they were sent
 
 	# shape: [verts, normals (or empty), idx] for one particle; shape_fn (optional) gives each slot its own shape
 	func _init(capacity: int, mat: Material, parent: Node, name: String, shape: Array, shape_fn: Callable = Callable()) -> void:
@@ -186,6 +187,8 @@ class Pool:
 		mi = P._instance(arr, mat, parent, name)
 		rid = mi.mesh.get_rid()
 
+	const SEEN_SLACK := 0.05   # seconds
+
 	# A beam can bind the just-emitted slot without changing the sprite and ring APIs.
 	var last_packet := PackedFloat32Array()
 
@@ -194,8 +197,13 @@ class Pool:
 			return
 		var p := last_packet
 		var offset := (Vector3(p[4], p[5], p[6]) - Vector3(beam["from"])).dot(beam["dir"])
+		# Issue 4313: the shader draws nothing before the birth or after the life, so only a particle in between needs the
+		# beam's live pose (fx_weapons.gd _update_beam_poses). A ribbon keeps its clock in uv; every other one in custom0.w
+		# and custom1.w. The slack covers the shader's 32 bit clock.
+		var birth: float = p[0] if role == "ribbon" else p[7]
+		var life: float = p[1] if role == "ribbon" else p[11]
 		beam["particles"].append({"pool": self, "slot": posmod(head - 1, cap), "serial": emitted - 1,
-			"data": p, "role": role, "offset": offset})
+			"data": p, "role": role, "offset": offset, "seen_from": birth - SEEN_SLACK, "seen_to": birth + life + SEEN_SLACK})
 		if role == "lens":
 			beam["particles"].back().merge({"fraction": fraction, "floor": span_floor, "scale": span_scale})
 
@@ -242,6 +250,11 @@ class Pool:
 			p[11] = length
 		_moved[int(part["slot"])] = part
 
+	# Issue 4313: this particle is not on screen, so it keeps its pose. Its slot is noted only so flush() can still send its
+	# moved neighbours as one region: what it would send for this one is what the card already holds.
+	func hold_beam(part: Dictionary) -> void:
+		_still[int(part["slot"])] = part
+
 	# Issue 4183: a live round keeps its birth, stop time and seed while its path turns to the target's live contact.
 	# `along` is its velocity, or the unit axis of a trace or a ribbon, whose `length` goes with it. Same slot guard as a beam.
 	func steer(part: Dictionary, at: Vector3, along: Vector3, length := -1.0) -> void:
@@ -266,6 +279,8 @@ class Pool:
 			n_pending = 0
 		if not _moved.is_empty():
 			_flush_moved()
+		if not _still.is_empty():
+			_still.clear()
 
 	# The particles a moved beam still owns, in slot order, adjacent slots joined into one region. The serial is tested
 	# again here: a later shot may have taken the slot since the move was queued, and it must not inherit the beam's pose.
@@ -279,7 +294,7 @@ class Pool:
 			var part: Dictionary = _moved[slot]
 			if emitted - int(part["serial"]) > cap:
 				continue
-			if slot != next and first >= 0:
+			if slot != next and first >= 0 and not _bridge(run, next, slot):
 				_upload(first, run)
 				run.clear()
 				first = -1
@@ -293,6 +308,18 @@ class Pool:
 			_upload(first, run)
 		_moved.clear()
 
+	# True when every slot from `from` up to `to` is an unseen particle of a live beam: their data joins the run as it is.
+	func _bridge(run: PackedFloat32Array, from: int, to: int) -> bool:
+		for slot in range(from, to):
+			var part: Dictionary = _still.get(slot, {})
+			if part.is_empty() or emitted - int(part["serial"]) > cap:
+				return false
+		for slot in range(from, to):
+			var p: PackedFloat32Array = _still[slot]["data"]
+			for v in vpp:
+				run.append_array(p)
+		return true
+
 	func _upload(slot: int, data: PackedFloat32Array) -> void:
 		uploads += 1
 		RenderingServer.mesh_surface_update_attribute_region(rid, 0, slot * vpp * STRIDE * 4, data.to_byte_array())
@@ -300,6 +327,7 @@ class Pool:
 	# A kept stage's next battle: no beam of the last one may still write into a slot.
 	func drop_moves() -> void:
 		_moved.clear()
+		_still.clear()
 
 
 # ---------------------------------------------------------------- Batch (static, built once)

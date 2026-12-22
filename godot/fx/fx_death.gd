@@ -36,6 +36,7 @@ const CAPS := preload("res://fx/fx_death_caps.gd")   # issue 4253: the seal and 
 const TEARS := preload("res://fx/fx_death_tears.gd")   # issue 4253: open-bay polish, end-cap breach, Sunward label damage
 const LEASH := preload("res://fx/fx_death_leash.gd")   # issue 4253: the wreck leash that brings pieces to rest
 const BREAKUP := preload("res://fx/breakup_profile.gd")   # issue 4135: how each faction's hull comes apart, as data
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4313: a frame's share of worker mesh uploads
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cut keys hash the faction stem
 const STAGE_IN := preload("res://render/stage_in.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
@@ -1717,6 +1718,7 @@ static func _lance_recut(fx, s) -> void:
 		# finish on its own and start the lance cut beside it. The split checks the damage revision of any fallback.
 		var tid: int = s.get_meta("cut_task")
 		if not finish_precompute(fx, s):
+			drop_cut_meshes(fx, s)
 			s.remove_meta("cut_job")  # the detached worker still owns this result
 			s.remove_meta("cut_work")
 			fx.collect_death_cut(tid)
@@ -1911,7 +1913,7 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 		var mi := s.hull.destruct_faces.get(face["node"]) as MeshInstance3D
 		if not is_instance_valid(mi) or not frames.has(mi) or not mi.mesh is ArrayMesh or mi.mesh.get_surface_count() != 1 or mi.visible:
 			return null
-		var arrays := mi.mesh.surface_get_arrays(0)
+		var arrays: Array = s.arrays_of(mi.mesh, 0)   # issue 4313: read under the load cover (fx.gd _prepare_battle_hulls)
 		if mi.mesh.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES or (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
 			return null
 		# These strips never enter the live hull's BVH or wound surfaces.
@@ -1957,6 +1959,8 @@ static func clear_static() -> void:
 	_sunward_plate_normal = null
 	_session_cuts.clear()
 	_session_cut_count = 0
+	_power_codes = [{}, {}]
+	live_fight = false
 	_cut_helper_lock.lock()
 	_cut_helper_work.clear()
 	_cut_helper_lock.unlock()
@@ -2365,8 +2369,12 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		# Issue 3212: headless bot runs overlap retired cuts with the next battle's main-thread mesh builds on Godot's
 		# non-thread-safe dummy MeshStorage RID_Owner (same dummy limit fx_breach.gd documents); keep mesh upload on main there.
 		cut.build_live_meshes = not under_cover and shared_cuts == null and not (fx.async_shield_skins and DisplayServer.get_name() == "headless")
-		if not s.dead:
+		# Issue 4313: a dying hull never waits for LODs (finish_precompute takes the base at its first look), so making them
+		# only cost a worker, and a frame long enough for them to finish uploaded every piece a second time.
+		if not s.dead or fx.get("perf5") != false:
 			cut.skip_lods()
+		if s.dead:
+			cut.hurry()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
 		cut.use_helpers = not refresh and not opening
 		_init_dirs()
@@ -2412,7 +2420,7 @@ static func run_opening_cut(cut: CutWork, abort: CutAbort, upload: bool) -> void
 		return
 	var meshes: Array[ArrayMesh] = []
 	for piece: Dictionary in cut.pieces:
-		var mesh := _piece_geometry(piece, [], abort)
+		var mesh := _piece_geometry(piece, [], abort, cut)
 		if is_same(mesh, null):
 			return
 		meshes.append(mesh)
@@ -2455,6 +2463,7 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 				if s.has_meta("cut_work"):
 					var cut: CutWork = s.get_meta("cut_work")
 					cut.skip_lods()
+					cut.hurry()
 					_poll_dying_cut(fx, s, job)
 				else:
 					fx.prioritize_death_pieces(s, job)
@@ -2547,7 +2556,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	if work.build_live_meshes:
 		work.set_stage("piece meshes")
 		for pc: Dictionary in pieces:
-			var mesh := _piece_geometry(pc, [], abort)
+			var mesh := _piece_geometry(pc, [], abort, work)
 			if is_same(mesh, null):
 				return
 			base_meshes.append(mesh)
@@ -2592,7 +2601,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			var levels: Array = lods[i]
 			if levels.any(func(level: Dictionary) -> bool: return not level.is_empty()):
 				var pc_lod: Dictionary = pieces[i]
-				var mesh := _piece_geometry(pc_lod, levels, abort)
+				var mesh := _piece_geometry(pc_lod, levels, abort, work)
 				if is_same(mesh, null):
 					return
 				meshes[i] = mesh
@@ -2624,7 +2633,9 @@ static func finish_precompute(fx, s) -> bool:
 	var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
 	var worker_done: bool = fx.finish_death_cut(tid)
 	if not worker_done:
-		if not job.get("death_priority", false) or cut == null or not cut.base_ready():
+		# Issue 4313: an opening cut's worker makes this ship's meshes after the base. It stays their one maker: now that they
+		# wait for a frame's share, taking the arrays here had main build every piece the worker went on to upload as well.
+		if not job.get("death_priority", false) or cut == null or not cut.base_ready() or cut.own_meshes:
 			return false
 		# Reap the optional tail separately. No join is needed to queue the base upload.
 		cut.skip_lods()
@@ -2747,10 +2758,28 @@ static func _upload_piece_surface(am: ArrayMesh, pc: Dictionary, si: int, lods: 
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 
 
-static func _piece_geometry(pc: Dictionary, lods: Array = [], abort: CutAbort = null) -> ArrayMesh:
+static func _upload_stopped(abort: CutAbort, work: CutWork) -> bool:
+	return (not is_same(abort, null) and abort.cancelled()) or (not is_same(work, null) and work.meshes_dropped())
+
+
+# Issue 4313: the ship gives up a cut its worker is still on. The meshes it has not made are nobody's, so they leave the
+# upload gate to the cut that takes its place.
+static func drop_cut_meshes(fx, s) -> void:
+	if s.has_meta("cut_work") and fx.get("perf5") != false:
+		var cut: CutWork = s.get_meta("cut_work")
+		if cut != null:
+			cut.drop_meshes()
+
+
+static func _piece_geometry(pc: Dictionary, lods: Array = [], abort: CutAbort = null, work: CutWork = null) -> ArrayMesh:
 	var am := ArrayMesh.new()
+	var stopped := _upload_stopped.bind(abort, work)
+	var dying := Callable() if is_same(work, null) else work.dying
+	var surfs: Array = pc["surfs"]
 	for si in _piece_surface_count(pc):
-		if not is_same(abort, null) and abort.cancelled():
+		# Issue 4313: a worker waits here for this frame's room, so uploads land a few megabytes a frame, never all in one
+		var arrays: Array = (surfs[si] as Dictionary)["arrays"] if si < surfs.size() else pc["cap"]
+		if not UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arrays), stopped, dying):
 			return null
 		_upload_piece_surface(am, pc, si, lods)
 	return am
@@ -3620,6 +3649,11 @@ static var _lanes_in_use := 0
 static var _cut_helper_lock := Mutex.new()
 static var _cut_helper_ids: Array[int] = []   # not GPU: only worker task IDs
 static var _cut_helper_work := {}   # not GPU: integer work-item counts by batch label
+# Issue 4313: while a fight is live (fx.gd _pace_workers) the cuts also leave one logical core in LIVE_SPARE free. Every
+# lane busy at once took the main thread's own core away for whole time slices (main-thread spans of 4 ms took 54 ms).
+# 0 under the load cover, in captures and headless, where nothing is on screen to stutter.
+const LIVE_SPARE := 5
+static var live_fight := false
 
 
 static func _cut_lane_budget() -> int:
@@ -3628,7 +3662,7 @@ static func _cut_lane_budget() -> int:
 		threads = OS.get_processor_count()
 	var ratio := float(ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3))
 	var low := clampi(int(threads * ratio), 1, maxi(threads - 1, 1))
-	return maxi(threads - 2 - low, 0)
+	return maxi(threads - 2 - low - (threads / LIVE_SPARE if live_fight else 0), 0)
 
 
 static func cut_lanes(work: int) -> int:
@@ -4797,6 +4831,8 @@ static func death(fx, s, cause: String, kill: Dictionary = {}) -> float:
 static func _death_inner(fx, s, cause: String) -> float:
 	if s.dead or s.gone: return 0.0
 	s.dead = true
+	if fx.get("perf5") != false:
+		s.skip_damage_meshes()
 	s.set_meta("death_gen", _next_gen(fx))
 	var T: float = fx.now
 	s.set_meta("death_wall_usec", Time.get_ticks_usec())   # issue 1232: the break's wait for a late cut is in real time
@@ -5138,7 +5174,23 @@ const GLASS_WEB_APPLY := """
 # The running lights go out band by band: death_axis and death_span pick the direction (a cruiser bow to stern, a
 # capital deck by deck from the top), death_steps holds (bands, delay per band, fade).
 static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMaterial:
-	var code: String = mat.shader.code
+	var source: String = mat.shader.code
+	var known: Dictionary = _power_codes[1 if strain else 0]
+	var row: Array = known.get(source, [])
+	if row.is_empty():
+		var code := power_code(source, strain)
+		row = [code, "death power down " + str(code.hash())]
+		known[source] = row
+	mat.shader = HULL.shared_shader(row[0], row[1])
+	return mat
+
+
+# Issue 4313: the power-down shader's text depends only on the damage shader's text and the strain flag. Patching it takes
+# about 10 ms and every surface of the fleet asked again, under the load cover and on the kill frame. Each text is patched once.
+static var _power_codes: Array[Dictionary] = [{}, {}]   # not GPU: shader source text, plain and strained
+
+
+static func power_code(code: String, strain := false) -> String:
 	# The power-down beat starts at full light, even when its mesh still holds a live flicker or hit brownout.
 	code = SH.patch(code, " * fx_flick;", ";")
 	code = SH.patch(code, "uniform float fx_power = 1.0;", "uniform float fx_power = 1.0;\nuniform float death_age = 0.0;\nuniform float death_start = 0.0;\nuniform vec2 death_span = vec2(0.0, 1.0);\nuniform vec3 death_axis = vec3(1.0, 0.0, 0.0);\nuniform vec3 death_steps = vec3(3.0, 0.055, 0.18);\nuniform float death_hold = 0.0;" + (SH.STRAIN_FN if strain else ""))
@@ -5155,8 +5207,7 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 		code = SH.patch(code, "void fragment() {", GLASS_WEB_FN + "\nvoid fragment() {")
 		code = HULL._inject(code, "fragment", "", GLASS_WEB_APPLY)
 	code = SH.patch(code, "clamp(fx_power, 0.0, 1.0)", "mix(1.0 - smoothstep(" + band + ", " + band + " + death_steps.z, death_age), clamp(fx_power, 0.0, 1.0), death_hold)")
-	mat.shader = HULL.shared_shader(code, "death power down " + str(code.hash()))
-	return mat
+	return code
 
 
 # Issue 616 (R118): the power-down materials (one damage material per hull surface, about 0.7 ms each on A16) were all

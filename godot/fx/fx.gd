@@ -27,11 +27,21 @@ const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: what a kept stage's effects have warmed
 const SUBSTANCE := preload("res://fx/fx_substance.gd")   # issue 4154: what each hull is made of
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")   # issue 4106: bounded session-persistent FX atlas stock
+const WARM_PACE := preload("res://fx/fx_warm_pace.gd")
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4313: a frame's share of worker mesh uploads
 const WARMUP_FRAME_BUDGET_US := 12000   # issue 4106: per-frame time slice (12 ms) for async warmup yielding
 const WARMUP_THREADED_TIMEOUT_MS := 15000   # issue 4106: overall safety timeout before draining stalled threaded loads
 # Issue 3904: the authored looping main-drive burn (R core, G flame body, B outer wash; tools/blender/vfx/drive_plume_3904)
 const DRIVE_PLUME_FIELDS := "res://fx/atlases/engines/lw_drive_plume/lw_drive_plume_fields.png"
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+# Issue 4313: every layer script a fight reaches through load() is resident with this one. A lazy first load parses the
+# layer and the big scripts it preloads again (GDScript frees its parser data once a load ends): the first hull hit of a
+# battle stopped the main thread 63 to 71 ms for flash.gd, and the load cover paid about 0.4 s for core.gd. Loaded here
+# they share the parser data already open, and the main menu reads this whole chain on a loader thread.
+const RESIDENT_LAYERS := [preload("res://fx/layers/flash.gd"), preload("res://fx/layers/core.gd"),
+	preload("res://fx/layers/debris.gd"), preload("res://fx/layers/muzzle.gd"), preload("res://fx/layers/body.gd"),
+	preload("res://fx/layers/trail.gd"), preload("res://fx/layers/impact.gd"), preload("res://fx/layers/shield.gd"),
+	preload("res://fx/layers/scorch.gd"), preload("res://fx/fx_combat_vfx.gd"), preload("res://fx/fx_shield_cage.gd")]
 
 # Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
 # These IDs are packed into particle or mesh data. Keep shipped assignments stable and use named IDs in new emitters.
@@ -283,6 +293,7 @@ var _death_hurry_until = -1.0
 var pools = {}
 # Issue 4308: false under VS_LOSSLESS_PERF4=0, which runs the older, slower paths that draw the same battle (setup reads it).
 var perf4 := true
+var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
 var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
 var _pose_windows := 0
@@ -445,6 +456,7 @@ func release(wait := true) -> void:
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true
 	cut_abort.cancel()
+	_pace_workers(false)
 	attach_report(true)
 	_clear_opening_cuts()
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
@@ -577,6 +589,7 @@ func park_encounter() -> void:
 			if pose is Array and not used.has(pose[1]):
 				shield_poses.erase(pose)
 	cut_abort.cancel()
+	_pace_workers(false)
 	ATLAS_STOCK.settle_ready()
 	ATLAS_STOCK.set_active_factions([])
 	_end_arrivals()
@@ -618,6 +631,7 @@ func encounter_nodes() -> Array:
 # The next battle on the stage: the effect clock moves past every live particle, pooled pictures still out come back,
 # and the per-battle state is as setup left it. Call after encounter_nodes are freed (battle.gd reset_encounter).
 func reset_encounter() -> void:
+	_pace_workers(false)   # a reset without a park leaves no gate behind for the next battle's cover
 	_drop_encounter(0)
 	cut_abort = DEATH.CutAbort.new()
 	closed = false
@@ -1169,6 +1183,7 @@ func free_poses() -> bool:
 func setup(opts := {}) -> void:
 	register_globals()
 	perf4 = WEAP.lossless_perf4()
+	perf5 = WEAP.lossless_perf5()
 	rng.seed = int(opts.get("seed", 20261026))
 	quality = String(opts.get("quality", "max"))
 	# safe mode (G2's play_godot_safe.bat, the Compatibility renderer): no Decals, volumes, distortion or depth-reading
@@ -1380,6 +1395,7 @@ func step(delta: float) -> void:
 		pend("force_sync", sync_us)
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
+	_pace_workers(perf5 and _fight_live())
 	free_poses()   # a script error inside a window must not leave it open
 	_soft_spent = 0
 	if not _stray_bodies.is_empty():
@@ -1491,6 +1507,28 @@ func _set_physics_awake(on: bool) -> void:
 func wake_physics() -> void:
 	_set_physics_awake(true)
 	_phys_check_ms = Time.get_ticks_msec() + PHYS_CHECK_MS
+
+
+# Issue 4313: while a fight is live, worker meshes reach the renderer a frame's share at a time and the cuts leave the
+# main thread its core. Anything that stops the live fight (a park, a release, a manual clock) opens both at once.
+var _pacing_workers := false
+
+
+# A paced battle past its load. Under the cover nothing is on screen, so the hull prep and its cuts take every lane and
+# upload as they finish. A first battle's node says _cover_warm_done from the start, so its warm-up is asked for as well.
+func _fight_live() -> bool:
+	return warmed and _cover_warm_done and not prep_running and not closed and paced()
+
+
+func _pace_workers(on: bool) -> void:
+	if on:
+		UPLOAD_GATE.refill(get_instance_id())
+	elif _pacing_workers:
+		UPLOAD_GATE.open(get_instance_id())
+	else:
+		return
+	_pacing_workers = on
+	DEATH.live_fight = UPLOAD_GATE.live()   # still on when another battle's fight holds the gate
 
 
 func _gate_physics() -> void:
@@ -1725,6 +1763,7 @@ const SOFT_BUDGET_US := 2000
 const LIVE_WORK_BUDGET := 4000
 static var _pace_env := OS.get_environment("VS_FX_PACE")   # "1" paces a headless run on the live clock too, "0" never paces
 static var _has_screen := DisplayServer.get_name() != "headless"
+var worker_meshes := _has_screen   # the headless renderer makes no mesh off the main thread while main makes its own (issue 3212)
 var pace := -1          # the checks: 1 paces this fx whatever the clock, 0 never does, -1 decides as above
 var _soft_spent := 0    # microseconds of soft callbacks since the last step began
 var _work_step := -1
@@ -3800,6 +3839,34 @@ func finish_death_pieces_now(ship: SHIP, job: Dictionary, force := false) -> voi
 	count_install("death pieces")
 
 
+# Issue 4313: solve the next few ships' shield colliders together on the cutter's worker lanes and leave them in the
+# encounter's pose cache, where the ordinary build finds them in the same frame. Alone, each took a frame of its own.
+const SHIELD_POSES_AT_ONCE := 6
+
+func _solve_shield_poses(fleet: Array, from: int) -> int:
+	var last := from
+	var jobs: Array[Dictionary] = []
+	var keys := {}
+	for i in range(from, fleet.size()):
+		var job: Dictionary = (fleet[i] as SHIP).shield_pose_job(self)
+		if job.is_empty() or keys.has(job["pose_key"]):
+			continue
+		keys[job["pose_key"]] = true
+		jobs.append(job)
+		last = i
+		if jobs.size() >= SHIELD_POSES_AT_ONCE:
+			break
+	if jobs.is_empty():
+		return last
+	_watch_retired()
+	DEATH.run_load_batch(SHIP.solve_shield_job.bind(jobs), jobs.size(), "shield colliders")
+	for job in jobs:
+		if shield_poses.size() >= 32:
+			shield_poses.erase(shield_poses.keys()[0])
+		shield_poses[job["pose_key"]] = SHIP.shield_pose_row(job)
+	return last
+
+
 func queue_shield_skin(ship: SHIP, key: String, box: AABB, faces: PackedVector3Array, bob: Vector3) -> void:
 	# Only the triangle field runs on the worker. Normal generation, uploads
 	# and the posed hit collider stay on the main thread under the cover.
@@ -3994,15 +4061,19 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 	var pending: Array[SHIP] = []
 	var deadline := Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	# issue 1434: the shields the load put off (fx_ship.setup with defer_shields), one ship at a time between frames
-	for value in ships.values():
-		var ship_s: SHIP = value
+	var fleet := ships.values()
+	var solved_to := -1   # issue 4313: the colliders up to this ship are ready, for the pose it has in this frame
+	for at in fleet.size():
+		var ship_s: SHIP = fleet[at]
 		if ship_s.shield_later:
 			var t_s := Time.get_ticks_usec()
+			if perf5 and at > solved_to:
+				solved_to = _solve_shield_poses(fleet, at)
 			prep_step = "shield " + str(ship_s.id)
 			ship_s.build_shield_later(self)
 			count_install("shield built")
 			pend("prep:shield", t_s)
-			if Time.get_ticks_usec() >= deadline:
+			if Time.get_ticks_usec() >= deadline and at >= solved_to:
 				_prep_frame()
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
@@ -4077,12 +4148,15 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
+		if perf5:
+			_warm_cut_arrays(ship)
 		if off_cover:
 			DEATH.precompute(self, ship, "blast", true, {}, false, true)
 		else:
 			pending.append(ship)
-		# At most one first-hit gather per load slice, even on small ships.
-		if gather_now or Time.get_ticks_usec() >= deadline:
+		# At most one first-hit gather per load slice, even on small ships. Issue 4313: the slice's own budget decides; a
+		# frame for every ship drew the whole battle 24 times for gathers of a few milliseconds.
+		if (gather_now and not perf5) or Time.get_ticks_usec() >= deadline:
 			_prep_frame()
 			await get_tree().process_frame
 			if _parked():
@@ -4225,6 +4299,7 @@ func collect_death_cut(tid: int) -> void:
 
 
 func discard_ship_cut(s: SHIP) -> void:
+	DEATH.drop_cut_meshes(self, s)
 	if s.has_meta("cut_task"):
 		var tid := int(s.get_meta("cut_task"))
 		s.remove_meta("cut_task")
@@ -4523,6 +4598,12 @@ func _warm_one_arrival(s: SHIP, gen: int) -> void:
 			for power in [false, true]:
 				steps.append(_warm_arrival_paint.bind(s, weakref(mi), si, power))
 		steps.append(_warm_arrival_mesh.bind(tmp, s, weakref(mi)))
+	# a hull the stage has not met brings its own scrap; every other hull's was read, painted and drawn with it
+	var scrap: int = PILOT.scrap_steps_left(self, s) if perf5 and not (plan["hulls"] as Array).is_empty() else 0
+	for i in scrap:
+		steps.append(PILOT.warm_scrap.bind(self, s))
+	if scrap > 0:
+		steps.append(_warm_scrap_draws.bind(tmp, s))
 	for step in steps:
 		if not await _arrival_turn(clock):
 			return _arrival_end(clock)
@@ -5144,6 +5225,8 @@ func _warm_hull_adapters() -> void:
 	# shader alive so that query never recompiles it for each new ship.
 	_shaders["hull_exterior"] = HULL.shared_shader(HULL.EXTERIOR)
 	_shaders["hull_exterior_alpha"] = HULL.shared_shader(HULL.exterior_alpha_code(), "exterior_alpha")
+	if perf5:   # issue 4313: the first shot parsed the whole rules table for its weight, 25 ms inside the fight
+		WEAP.WW.fire("")
 
 
 func _warm_fragment_finish(at: Vector3, t: float, color: Color) -> void:
@@ -5618,6 +5701,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_warm_piece_surface(tmp, cap_uv_fmt, slag)
 		_warm_piece_surface(tmp, cap_uv_fmt, slag, false, 0.5, true)
 		_warm_piece_surface(tmp, cap_uv_fmt, slag, false, 0.999, false)
+		if perf5:   # issue 4313: a label split's joint strips are the same torn face with an index
+			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag)
+			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag, false, 0.5, true)
+			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag, false, 0.999, false)
+			_warm_dim_draw(tmp)
 	# The approved pilots also run with the experimental layer switch off.
 	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
@@ -5645,9 +5733,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var ship: SHIP = ships[sid]
 		hk = _warm_hull_meshes(tmp, ship, seen, hk)
 		_warm_dissolve_meshes(tmp, ship)
-		if warmup_batch > 0:
+		_warm_scrap_draws(tmp, ship)
+		if warmup_batch > 0 and (not perf5 or Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US):
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			slice_t0 = Time.get_ticks_usec()
 	if dstate.has("debris_meshes"):
 		var db_mesh: Mesh = dstate["debris_meshes"][0][0]
 		var db = MeshInstance3D.new()
@@ -5727,11 +5817,13 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		# these two read the warm root's place in the world, so they come once it is in the tree (a few meshes)
 		WEAP.warm_craft_trail(self, tmp)
 		dstate["warm_munitions"] = WEAP.warm_munitions(self, tmp)   # issue 1528: the first salvo's body, materials and trail
+		var pace := WARM_PACE.new(warmup_batch, perf5)   # issue 4313: more a frame while the frames stay quick
 		for i in parked.size():
 			if is_instance_valid(parked[i][0]) and is_instance_valid(parked[i][1]):
 				(parked[i][1] as Node).add_child(parked[i][0])
-			if (i + 1) % warmup_batch == 0:
+			if pace.added():
 				await RenderingServer.frame_post_draw
+				pace.drawn()
 				if _parked():   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 					_free_warm_parked()
 					if is_instance_valid(tmp):
@@ -5894,7 +5986,8 @@ func _step_opening_cuts() -> void:
 		s._cut_refresh(self)
 		return
 	var cut: DEATH.CutWork = next.cut
-	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, DisplayServer.get_name() != "headless"))
+	cut.own_meshes = perf5 and worker_meshes
+	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, worker_meshes))
 	s.set_meta("cut_job", next.job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
@@ -5998,6 +6091,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		if ships.has(sid):
 			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
 			_warm_dissolve_meshes(tmp, ships[sid])
+			_warm_scrap_draws(tmp, ships[sid])
 	var cards := 0
 	var new_cards: Array = plan.get("cards", [])
 	if not new_cards.is_empty():
@@ -6033,11 +6127,13 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		if not only.is_empty():
 			kits = WEAP.warm_munitions(self, tmp, only)
 		rng.state = rng_keep
+		var pace := WARM_PACE.new(warmup_batch, perf5)
 		for i in parked.size():
 			if is_instance_valid(parked[i][0]) and is_instance_valid(parked[i][1]):
 				(parked[i][1] as Node).add_child(parked[i][0])
-			if (i + 1) % warmup_batch == 0:
+			if pace.added():
 				await RenderingServer.frame_post_draw
+				pace.drawn()
 				if _parked():
 					if lw_asked > 0:
 						LW_BOOK.warm_settle(self)
@@ -6182,6 +6278,48 @@ func _warm_piece_surface(tmp: Node3D, fmt: int, paint: Material, wreck := false,
 	proxy.position = Vector3(0, -1, 1) * unit
 	proxy.scale = Vector3.ONE * (unit * 0.6)
 	tmp.add_child(proxy)
+
+
+# Issue 4313: and one tiny draw for each paint and vertex layout of the authored scrap this hull's death throws.
+func _warm_scrap_draws(tmp: Node3D, sh: SHIP) -> void:
+	if not perf5:
+		return
+	for pair: Array in PILOT.scrap_draws(self, sh):
+		_warm_piece_surface(tmp, int(pair[0]) & (((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES), pair[1])
+
+
+# Issue 4313: the clear card dim_scene lays over the frame at a big core flash, drawn once so that flash builds nothing.
+# The card goes with the warm root: the flash makes its own, sized for the camera it finds.
+func _warm_dim_draw(tmp: Node3D) -> void:
+	if _dim_t0 >= 0.0 or is_instance_valid(_dim_veil):
+		return
+	dim_scene(now)
+	var card := _dim_veil
+	_dim_veil = null
+	_dim_t0 = -1.0
+	if card == null:
+		return   # no camera, or reduced flashing, where nothing dims
+	card.name = "DimWarm"
+	card.get_parent().remove_child(card)
+	tmp.add_child(card)
+	card.position = Vector3(0, -1, 1) * unit
+	card.scale = Vector3.ONE * unit
+
+
+# Issue 4313: the triangles a kill cuts, read back from the renderer while the load cover is up. A read in the fight
+# makes the frame wait for the card. The label joint strips stay hidden until the kill, so no earlier read covers them.
+func _warm_cut_arrays(ship: SHIP) -> void:
+	for mesh in ship.meshes:
+		var mi := mesh as MeshInstance3D
+		if is_instance_valid(mi) and mi.mesh is ArrayMesh:
+			for si in mi.mesh.get_surface_count():
+				ship.current_arrays(mi, si, true)
+	if DEATH._uses_label_split(ship):
+		for value in ship.hull.destruct_faces.values():
+			var face := value as MeshInstance3D
+			if is_instance_valid(face) and face.mesh is ArrayMesh:
+				for si in face.mesh.get_surface_count():
+					ship.arrays_of(face.mesh, si, true)
 
 
 # Every hull as it is drawn, with the death overlays on top, and its cuttable PBR surface (from warmup, shared with the

@@ -25,6 +25,7 @@ const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4313: a frame's share of worker mesh uploads
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -1472,11 +1473,28 @@ static func _edge_key(a: Vector3, b: Vector3, q: float) -> Variant:
 	return _edge_key_v(_qk(a, q), _qk(b, q))
 
 
+# Issue 4313: what stops a rebuild's meshes. A cancelled job drops everything; a ship that died keeps the arrays, which are
+# all its death cut reads, and has no use for the meshes (the dying hull stays as it is drawn).
+class RebuildCancel extends HULL.GeometryCancel:
+	var _arrays_only := false
+
+	func skip_meshes() -> void:
+		_mutex.lock()
+		_arrays_only = true
+		_mutex.unlock()
+
+	func no_meshes() -> bool:
+		_mutex.lock()
+		var answer := _cancelled or _arrays_only
+		_mutex.unlock()
+		return answer
+
+
 class RebuildWork extends RefCounted:
 	# The worker owns these until the ship joins the task. It never writes into the inputs.
 	var surface_cache: Dictionary
 	var out: Dictionary
-	var cancel := HULL.GeometryCancel.new()
+	var cancel := RebuildCancel.new()
 	# Keep the previous pass's large CPU buffers alive until its successor runs.
 	# Mesh resources, scene nodes and the drawn surface snapshot stay on main.
 	var retired_buffers: Array = []
@@ -2326,7 +2344,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	return res
 
 
-# Turn a rebuild's arrays into meshes (once: on the worker, or in apply on the main thread).
+# Turn a rebuild's arrays into meshes (once: on the worker, or in apply on the main thread). A job that is stopped part way
+# leaves no "meshes", and the gate says so for every surface: before its wait and after it (issue 4313).
 static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) -> void:
 	if res.has("meshes"):
 		return
@@ -2336,30 +2355,39 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 	var mesh_src: Dictionary = (res.get("mesh_src", {}) as Dictionary).duplicate()
 	for i in plates.size():
 		mesh_src["plate%d" % i] = plates[i]["src"]
+	var stopped := Callable()
+	if cancel is RebuildCancel:
+		stopped = (cancel as RebuildCancel).no_meshes
+	elif not is_same(cancel, null):
+		stopped = cancel.stopped
 	for key in mesh_src:
-		if _cancelled(cancel):
-			return
 		var am := ArrayMesh.new()
 		var entries: Array = mesh_src[key]
 		for e: Array in entries:
-			if _cancelled(cancel):
-				return
 			var lods: Dictionary = e[3] as Dictionary if e.size() > 3 and e[3] is Dictionary else {}
-			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], lods, int(e[1]))
+			var arrays: Array = e[0]
+			if not UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arrays), stopped):
+				return
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
 		meshes[key] = am
-	if _cancelled(cancel):
+	var walls := _mesh_of(res.get("inside_a"), stopped)
+	if stopped.is_valid() and stopped.call():
+		return
+	var lips := _mesh_of(res.get("skin_a"), stopped)
+	if stopped.is_valid() and stopped.call():
 		return
 	for i in plates.size():
 		plates[i]["mesh"] = meshes["plate%d" % i]
 		meshes.erase("plate%d" % i)
 	res["meshes"] = meshes
-	res["inside"] = _mesh_of(res.get("inside_a"))
-	res["skin"] = _mesh_of(res.get("skin_a"))
+	res["inside"] = walls
+	res["skin"] = lips
 
 
-static func _mesh_of(arr) -> ArrayMesh:
-	if is_same(arr, null):
+# Null for no arrays, and for a job stopped before or during the wait.
+static func _mesh_of(arr, stopped := Callable()) -> ArrayMesh:
+	if is_same(arr, null) or not UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arr), stopped):
 		return null
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom_flags())
