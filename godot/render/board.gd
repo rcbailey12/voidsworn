@@ -77,7 +77,6 @@ static var _hole_cut_done := {}          # not GPU: hull codes cut this session;
 var _hole_todo := {}                     # hull code -> its file, not cut yet
 var _hole_cuts: Array[Dictionary] = []   # {"code", "task", "source", "abort"} until _drop_hole_cuts
 var _wreck_loads := []                   # the burnt hulls warm_wreck_hulks draws, loading while the fleet is built
-var _rock_loads := {}                    # file -> rock name: this sector's rocks, not read one by one as they are placed
 var built := 0               # moves on at each build() and each retire_in_flight() (a late step knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
@@ -214,8 +213,6 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 				_terrain_keep[p] = kept
 				continue   # loaded by an earlier battle this session: load() is a cache hit
 			_request_terrain(p)
-		if not title_backdrop:
-			_request_rocks()
 		t = _step("terrain_request", t)
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
 		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
@@ -272,11 +269,10 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		if _build_over(build_id):
 			return
 		t = Time.get_ticks_usec()
-		while (_pump_hole_cuts() or _any_loading(_rock_loads)) and Time.get_ticks_usec() - t < HOLE_CUT_WAIT_MS * 1000:
+		while _pump_hole_cuts() and Time.get_ticks_usec() - t < HOLE_CUT_WAIT_MS * 1000:
 			await get_tree().process_frame
 			if _build_over(build_id):
 				return
-		_take_rocks()
 		t = _step("hole_cut_wait", t)
 	blocker_visuals = BV.new()
 	props.add_child(blocker_visuals)
@@ -412,34 +408,6 @@ func _drop_hole_cuts() -> void:
 	_hole_cuts.clear()
 
 
-# The rocks blocker_visuals stands in a hole and the scans the world scatters: 5 to 45 ms a file when read in turn.
-const HOLE_ROCK_FAMILIES := ["slab", "fragment", "shard", "binary", "rubble"]
-func _request_rocks() -> void:
-	var biome = WI.get("biome")
-	var names: Array = BV.WR.names_for(str(biome.get("rock", "stone")) if biome is Dictionary else "stone")
-	var m = VW.get("map", {})
-	for h in (m.get("holes", []) if m is Dictionary else []):
-		var kind := str(h.get("kind", "asteroid"))
-		if not kind in ["hulk", "station", "deadstar"]:
-			names = names + BV.WR.BODIES.get(kind, []) + BV.WR.family_names(HOLE_ROCK_FAMILIES)
-	for rock: String in names:
-		var path: String = BV.WR.lib_dir + rock + ".glb"
-		if not BV.WR._meshes.has(rock) and not _rock_loads.has(path) and ResourceLoader.exists(path) \
-				and ResourceLoader.load_threaded_request(path, "", false) == OK:
-			_rock_loads[path] = rock
-
-
-# world_rocks.gd keeps each rock's mesh for the session, as it does for one it reads itself. A file still loading stays
-# for _drop_terrain_loads.
-func _take_rocks() -> void:
-	for path: String in _rock_loads.keys():
-		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			var file := ResourceLoader.load_threaded_get(path)
-			if file != null:
-				BV.WR.mesh(_rock_loads[path])
-			_rock_loads.erase(path)
-
-
 func _any_loading(paths) -> bool:
 	for path: String in paths:
 		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
@@ -457,6 +425,8 @@ func _request_wreck_hulks() -> void:
 
 
 # Parallel across files only, just like ship staging. Nested loads can stall the whole pool.
+# So can many files at once: a thread making a mesh waits for its shader, which only the same pool can compile. 28 rock
+# files on top of the fleet's hulls took every thread and hung the game for good (issue 4331), so rocks are read as placed.
 func _request_terrain(path: String) -> void:
 	if ResourceLoader.load_threaded_request(path, "", false) == OK:
 		_terrain_loads.append(path)
@@ -467,9 +437,7 @@ func _request_terrain(path: String) -> void:
 func _drop_terrain_loads(wait := true) -> void:
 	var running := []
 	_terrain_loads.append_array(_wreck_loads)
-	_terrain_loads.append_array(_rock_loads.keys())
 	_wreck_loads.clear()
-	_rock_loads.clear()
 	for p in _terrain_loads:
 		if wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			ResourceLoader.load_threaded_get(p)

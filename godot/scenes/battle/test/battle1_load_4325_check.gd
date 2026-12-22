@@ -296,7 +296,8 @@ func _stage_loads() -> ProbeBattle:
 		var held := Time.get_ticks_msec() - t1
 		_check(held < 1000 and b._threat_tid < 0 and Battle._detached_thinks.size() == 1,
 			"parking at %s hands the worker on without waiting (%d ms)" % [phase, held])
-		_check(b.board._hole_cuts.is_empty() and b.board._hole_todo.is_empty() and b.board._rock_loads.is_empty(), "the parked board holds no job")
+		_check(b.board._hole_cuts.is_empty() and b.board._hole_todo.is_empty() and b.board._terrain_loads.is_empty()
+			and b.board._wreck_loads.is_empty(), "the parked board holds no job")
 		for i in 3: await process_frame
 		_check(b.cover_drop_us < 0, "the parked load never drops its cover")
 		_check(await _until(func() -> bool: return Battle._detached_thinks.is_empty(), 30000), "the worker is joined once it ends")
@@ -359,12 +360,12 @@ func _left_mid_cut(b: ProbeBattle) -> void:
 		var cutting: bool = await _until(func() -> bool: return board._hole_cuts.size() == 1, 10000)
 		var cut: Dictionary = board._hole_cuts[0] if cutting else {}
 		ResourceLoader.load_threaded_request(slow, "", false)
-		board._rock_loads[slow] = "slow"
+		board._wreck_loads.append(slow)
 		var running: bool = cutting and not WorkerThreadPool.is_task_completed(cut["task"])
 		b.call(leave)
 		_check(running and cut["abort"].cancelled() and board._hole_cuts.is_empty() and board._hole_todo.is_empty() and FX.retired_count() > 0,
 			"%s stops the board's cut at once" % leave)
-		_check(board._rock_loads.is_empty() and board._terrain_loads.is_empty() and board._wreck_loads.is_empty() and SV.retired_build_count() > 0,
+		_check(board._terrain_loads.is_empty() and board._wreck_loads.is_empty() and SV.retired_build_count() > 0,
 			"%s hands the board's file requests on" % leave)
 		HeldLoader.open = true
 		if leave == "stop_build":
