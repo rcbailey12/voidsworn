@@ -20,6 +20,7 @@ const TOAST_REDUCE_MOTION_MS := 2000
 const SETTINGS_KEYS := ["quality", "ui_scale", "render_scale", "sound", "music", "vsync", "fps_cap"]
 const PLACEHOLDER_TEXT := "Type a note, bug, or tweak idea... (Ctrl+Enter to save, Esc to cancel)"
 const QUICK_BOOKMARK_TEXT := "Quick bookmark"
+const ENGINE_LOG_NAME := "godot.log"   # issue 4287: the copy of this run's engine log beside the notes
 
 signal note_saved(record: Dictionary)
 signal modal_opened()
@@ -28,6 +29,8 @@ signal modal_closed(saved: bool)
 var main: Node = null
 # Optional test hook: Callable() -> Image, called before showing the popup on F9.
 var capture_image_override: Callable = Callable()
+# Optional test hook: the engine log to copy, in place of the one the project settings name.
+var engine_log_override := ""
 
 var _is_open := false
 var _opening := false
@@ -90,6 +93,8 @@ func _exit_tree() -> void:
 	_pending_context.clear()
 	_toast_active = false
 	set_process(false)
+	if _note_index > 0:
+		_copy_engine_log("closing")   # the run up to the close, not only up to the last note
 	if _is_open or _opening:
 		_is_open = false
 		_opening = false
@@ -265,6 +270,8 @@ func open_note() -> void:
 		_subtitle_lbl.text = _pending_subtitle
 	if _text_edit != null and is_instance_valid(_text_edit):
 		_text_edit.text = ""
+	if _note_index > 0:
+		_copy_engine_log("opening the note box")   # the folder is made by the first saved note, never by opening the box
 	_modal_root.visible = true
 	_is_open = true
 	_detach_focus_trap()
@@ -349,6 +356,7 @@ func _write_note_files(session_dir: String, candidate_index: int, tags: Array[St
 			return {"ok": false, "error": "could not save screenshot %s (err %d)" % [png_name, save_err], "record": {}}
 		screenshot_file = png_name
 		wrote_png = true
+	var log_name := _copy_engine_log("writing " + note_id)
 	var record := {
 		"id": note_id,
 		"index": candidate_index,
@@ -357,6 +365,7 @@ func _write_note_files(session_dir: String, candidate_index: int, tags: Array[St
 		"tags": tags,
 		"text": cleaned_text,
 		"screenshot": screenshot_file,
+		"engine_log": log_name,
 		"screen": _pending_screen,
 		"window_size": [_pending_window_size.x, _pending_window_size.y],
 		"settings": _collect_settings_subset(),
@@ -896,6 +905,43 @@ func _ensure_session_dir() -> Dictionary:
 	return {"ok": false, "root": "", "dir": "", "name": "", "error": "could not create writable playtest notes folder"}
 
 
+# Issue 4287: Godot keeps only the newest logs in user://logs, and other runs on this PC use that folder up (Playtest 7's
+# were lost that way). So each note also copies this run's log into the session folder, whole or not at all.
+# The file at the usual path can be another run's: file logging can be off, or sent elsewhere with --log-file, which the
+# engine takes off its argument list, so no script can see it. So this first writes a line only this run could write, and
+# keeps the copy only when the line is in it.
+# Returns the copy's file name, or "" when there is no log to copy; a note is never held up by its log.
+func _copy_engine_log(why: String) -> String:
+	if _session_dir.is_empty() or not DirAccess.dir_exists_absolute(_session_dir):
+		return ""
+	var source := engine_log_override
+	if source.is_empty():
+		source = ProjectSettings.globalize_path(str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")))
+	if not FileAccess.file_exists(source):
+		return ""
+	# A release build holds print() lines in memory, and an error line writes them out: without this the copy is empty.
+	var line := "[playtest_notes] %s: copying the engine log (run %d, %d us)" % [why, OS.get_process_id(), Time.get_ticks_usec()]
+	printerr(line)
+	var path := _session_dir.path_join(ENGINE_LOG_NAME)
+	var tmp := path + ".tmp"
+	if (DirAccess.dir_exists_absolute(path) or DirAccess.copy_absolute(source, tmp) != OK or not _ends_near(tmp, line)
+			or DirAccess.rename_absolute(tmp, path) != OK):
+		if FileAccess.file_exists(tmp):
+			DirAccess.remove_absolute(tmp)
+		push_warning("[playtest_notes] no engine log copied to %s: it could not be written, or this run does not log to %s" % [path, source])
+		return ENGINE_LOG_NAME if FileAccess.file_exists(path) else ""   # an older copy still stands
+	return ENGINE_LOG_NAME
+
+
+# True when the line is in the last 64 KB of the file. Compared as bytes: a cut through a letter would not decode.
+static func _ends_near(path: String, line: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	f.seek(maxi(0, f.get_length() - 65536))
+	return f.get_buffer(65536).hex_encode().contains(line.to_utf8_buffer().hex_encode())
+
+
 static func _write_text_atomic(path: String, text: String) -> bool:
 	if DirAccess.dir_exists_absolute(path):
 		return false
@@ -952,6 +998,8 @@ func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: Strin
 		lines.append("- Context: %s" % _sanitize_markdown(subtitle))
 	lines.append("- Tags: %s" % _sanitize_markdown(tags_str))
 	lines.append("- Data: [%s.json](%s.json)" % [note_id, note_id])
+	if not str(record.get("engine_log", "")).is_empty():
+		lines.append("- Engine log: [%s](%s)" % [record["engine_log"], record["engine_log"]])
 	if not shot.is_empty():
 		lines.append("")
 		lines.append("![%s](%s)" % [note_id, shot])

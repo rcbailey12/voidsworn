@@ -99,15 +99,28 @@ copy /y "%~dp0..\Play_Voidsworn_Safe.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn_Saf
 if not "%ERRORLEVEL%"=="0" goto failed
 rem issue 3081: the package size goes in the log, so two exports compare by their logs alone
 for %%F in ("%CANDIDATE_EXPORT%\Voidsworn.pck") do echo pck bytes %%~zF >> "%LOG%"
-rem what is in the package: no test folders, the real campaign UI, fx, story and music player
-call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export >> "%LOG%" 2>&1
-if not "%ERRORLEVEL%"=="0" goto failed
+set "SHOTS=%ROOT%..\shots"
+rem what is in the package: no test folders, the real campaign UI, fx, story and music player, HUD art, faces and fonts.
+rem Issue 4287: a resource the package lost is only an ERROR line. Godot plays on with the piece missing and can still
+rem exit 0, so this check and the smoke below also read their own output for it, and for script and parse errors.
+set "CHECK_OUT=%SHOTS%\g2_export_check_output_%BUILD_ID%.txt"
+call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export > "%CHECK_OUT%" 2>&1
+set "CHECK_RC=%ERRORLEVEL%"
+set "CHECK_READ=0"
+set "CHECK_OK=0"
+rem findstr answers 1 for a file with no such line and also for a file it cannot open; only type tells the two apart
+type "%CHECK_OUT%" >> "%LOG%" && set "CHECK_READ=1"
+findstr /l /c:"Failed loading resource" /c:"SCRIPT ERROR:" /c:"Parse Error:" "%CHECK_OUT%" >nul 2>&1
+if "%ERRORLEVEL%"=="1" if "%CHECK_READ%"=="1" set "CHECK_OK=1"
+if exist "%CHECK_OUT%" move /y "%CHECK_OUT%" "%SHOTS%\g2_export_check_output.txt" >nul
+if not "%CHECK_RC%"=="0" goto failed
+if not "%CHECK_OK%"=="1" (echo FAIL: the package check printed a load or script error, or its output could not be read, see above and shots\g2_export_check_output.txt >> "%LOG%" & goto failed)
+echo package check output: no load or script errors >> "%LOG%"
 rem A headless smoke of the exported build runs 2 bot campaigns. Its exit code alone is not proof (issue 1365, Nov 20:
 rem a parse error ran no battle, exited 0, and the previous run's report was still on disk), so the report must be new
-rem and show 2 runs with no errors or softlocks, and the smoke output must hold no script or parse error.
+rem and show 2 runs with no errors or softlocks, and the smoke output must hold no load, script or parse error.
 rem The report and output are named by this candidate's id, so a second export at the same time never shares them;
 rem the gate reads only these, and the fixed-name copies after it are for people.
-set "SHOTS=%ROOT%..\shots"
 set "SMOKE_REPORT=%SHOTS%\g2_export_smoke_%BUILD_ID%.json"
 set "SMOKE_OUT=%SHOTS%\g2_export_smoke_output_%BUILD_ID%.txt"
 set "SMOKE_OK=0"
@@ -127,9 +140,9 @@ powershell -NoProfile -Command ^
   "if ($f.LastWriteTimeUtc.Ticks -lt [long]$env:SMOKE_START) { Write-Output 'FAIL: the smoke report is older than this run'; exit 1 };" ^
   "try { $j = Get-Content -LiteralPath $r -Raw | ConvertFrom-Json } catch { Write-Output 'FAIL: the smoke report is not JSON'; exit 1 };" ^
   "$runs = @($j.runs).Count; if ($runs -ne 2 -or $j.errors -ne 0 -or $j.softlocks -ne 0) { Write-Output ('FAIL: smoke report has {0} runs, {1} errors, {2} softlocks (want 2, 0, 0)' -f $runs, $j.errors, $j.softlocks); exit 1 };" ^
-  "$bad = @(Select-String -LiteralPath $env:SMOKE_OUT -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):');" ^
-  "if ($bad.Count) { Write-Output ('FAIL: smoke output has a script error: ' + $bad[0].Line.Trim()); exit 1 };" ^
-  "Write-Output 'smoke report checked: 2 runs, 0 errors, 0 softlocks, no script errors'" >> "%LOG%" 2>&1
+  "try { $bad = @(Select-String -ErrorAction Stop -LiteralPath $env:SMOKE_OUT -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):|Failed loading resource') } catch { Write-Output ('FAIL: smoke output could not be read: ' + $_.Exception.Message); exit 1 };" ^
+  "if ($bad.Count) { Write-Output ('FAIL: smoke output has a load or script error: ' + $bad[0].Line.Trim()); exit 1 };" ^
+  "Write-Output 'smoke report checked: 2 runs, 0 errors, 0 softlocks, no load or script errors'" >> "%LOG%" 2>&1
 if "%ERRORLEVEL%"=="0" set "SMOKE_OK=1"
 :smoke_done
 rem the latest smoke under fixed names for people (no report this run: the old copy goes, so none is mistaken for it)
