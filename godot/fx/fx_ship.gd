@@ -1288,6 +1288,13 @@ static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms 
 
 # ---------------------------------------------------------------- shields
 
+# Ryan, Nov 18 (issue 1045): the fitted skin replaces the R297 egg default.
+# Select the egg with rendering/effects/shield_shape="egg" or VS_SHIELD_SHAPE=egg.
+static func _shield_shape() -> String:
+	var shape := OS.get_environment("VS_SHIELD_SHAPE")
+	return str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted")) if shape.is_empty() else shape
+
+
 func _build_shield(fx) -> void:
 	var colour = fac.get("shield")
 	if not (colour is Color):
@@ -1297,11 +1304,7 @@ func _build_shield(fx) -> void:
 		shielded = false
 		return
 	var sc: Color = colour
-	# Ryan, Nov 18 (issue 1045): the fitted skin replaces the R297 egg default.
-	# Select the egg with rendering/effects/shield_shape="egg" or VS_SHIELD_SHAPE=egg.
-	var shape := OS.get_environment("VS_SHIELD_SHAPE")
-	if shape.is_empty():
-		shape = str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted"))
+	var shape := _shield_shape()
 	# Issue 3061 (R554) / 3323 (6.9a): authored Blender shield atlases on both the cage and the fitted control.
 	_cage = CAGE.on()
 	_rest_edge = _cage and CAGE.rest_edge()
@@ -1394,13 +1397,26 @@ static func _prebake_expected_stamp(prebake_path: String, code: String) -> Strin
 # when present and stamped for the exact hull source + cage shape, skipping hull triangle extraction,
 # TriangleMesh build, and GDScript marching tetrahedra. Returns null to fall back seamlessly.
 func _try_prebaked_shield(fx, view: SHIP_VIEW, visual: Node3D, bob: Vector3) -> ArrayMesh:
+	var row := _prebaked_shield(view, visual)
+	if row.is_empty():
+		return null
+	var key: String = row[0]
+	var keys = fx.get("shield_keys") if fx != null else null
+	if keys is Dictionary:
+		(keys as Dictionary)[key] = key
+	shield_from_prebake = true
+	return _posed_skin(fx, key, row[1], bob)
+
+
+# [cache key, arrays in the hull's own unbobbed frame], or empty when this hull has no pre-baked cage to use.
+func _prebaked_shield(view: SHIP_VIEW, visual: Node3D) -> Array:
 	if not _cage or SHIELD_CACHE.off or view == null or not view.a4 or view.hull_source != "ships" or view.hull_res.is_empty():
-		return null
+		return []
 	if visual == null or visual.get_child_count() == 0:
-		return null
+		return []
 	var inst0 := visual.get_child(0) as Node3D
 	if inst0 == null:
-		return null
+		return []
 	var has_mesh := false
 	for m in meshes:
 		if not is_instance_valid(m):
@@ -1409,23 +1425,23 @@ func _try_prebaked_shield(fx, view: SHIP_VIEW, visual: Node3D, bob: Vector3) -> 
 		if mi == null or mi.mesh == null:
 			continue
 		if mi != inst0 and not inst0.is_ancestor_of(mi):
-			return null
+			return []
 		has_mesh = true
 	if not has_mesh:
-		return null
+		return []
 	var prebake_path := SHIELD_CACHE.prebaked_path_for(view.hull_res, view.code)
 	if prebake_path.is_empty():
-		return null
+		return []
 	var expected_stamp := _prebake_expected_stamp(prebake_path, view.code)
 	if expected_stamp.is_empty():
-		return null
+		return []
 	var local_arrays := SHIELD_CACHE.read_prebaked(prebake_path, expected_stamp, CAGE.shape_tag(true))
 	if local_arrays.is_empty():
-		return null
+		return []
 	var inst_fallback := root.global_transform.affine_inverse() * inst0.global_transform if root.is_inside_tree() and inst0.is_inside_tree() else Transform3D.IDENTITY
 	var inst_frame := cover_frame(inst0, inst_fallback, true)
 	if inst_frame.basis.determinant() <= 0.0:
-		return null
+		return []
 	var verts := inst_frame * (local_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 	var src_norms := local_arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
 	var n_basis := inst_frame.basis.orthonormalized()
@@ -1442,12 +1458,7 @@ func _try_prebaked_shield(fx, view: SHIP_VIEW, visual: Node3D, bob: Vector3) -> 
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_INDEX] = local_arrays[Mesh.ARRAY_INDEX]
-	var key := "prebake|%s|%s|%s" % [view.code, expected_stamp.sha256_text().left(16), str(inst_frame)]
-	var keys = fx.get("shield_keys") if fx != null else null
-	if keys is Dictionary:
-		(keys as Dictionary)[key] = key
-	shield_from_prebake = true
-	return _posed_skin(fx, key, arrays, bob)
+	return ["prebake|%s|%s|%s" % [view.code, expected_stamp.sha256_text().left(16), str(inst_frame)], arrays]
 
 
 func _shield_skin(fx = null) -> ArrayMesh:
@@ -1527,7 +1538,7 @@ func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 		return _pose_shield_skin(arrays, bob)
 	var offset := bob - hull.shield_centre()
 	if not fx.stage_hull_stock:
-		var pose_key := "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, offset.x, offset.y, offset.z]
+		var pose_key := _shield_pose_key(key, offset)
 		if poses.has(pose_key):
 			var pose: Array = poses[pose_key]
 			_shield_tm = pose[1]
@@ -1553,11 +1564,7 @@ func _posed_skin(fx, key: String, arrays: Array, bob: Vector3) -> ArrayMesh:
 		_shield_contacts = e[1]
 	else:
 		# The triangle collider and its ray samples only translate with bob. Cache them in hull space.
-		_shield_tm = TriangleMesh.new()
-		_shield_tm.create_from_faces(Transform3D(Basis.IDENTITY, -offset) * skin.get_faces())
-		var bounds := skin.get_aabb()
-		bounds.position -= offset
-		_cache_shield_contacts(bounds, arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_NORMAL])
+		_take_shield_solid(shield_solid_job(skin, arrays, offset, true))
 		if poses.size() >= 32:
 			poses.erase(poses.keys()[0])
 		poses[pk] = [_shield_tm, _shield_contacts]
@@ -1595,11 +1602,87 @@ func _pose_shield_skin(arrays: Array, bob: Vector3) -> ArrayMesh:
 	# relative to the active core, just as they do for the egg.
 	var skin := _translated_shield_skin(arrays, bob - hull.shield_centre())
 	_shield_contact_offset = Vector3.ZERO
-	_shield_tm = TriangleMesh.new()
-	_shield_tm.create_from_faces(skin.get_faces())
-	var offset := Transform3D(Basis.IDENTITY, bob - hull.shield_centre())
-	_cache_shield_contacts(skin.get_aabb(), offset * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array), arrays[Mesh.ARRAY_NORMAL])
+	_take_shield_solid(shield_solid_job(skin, arrays, bob - hull.shield_centre(), false))
 	return skin
+
+
+func _shield_pose_key(key: String, offset: Vector3) -> String:
+	return "%s|%s|%.3f|%.3f|%.3f" % [key, hull.code, offset.x, offset.y, offset.z]
+
+
+func _take_shield_solid(job: Dictionary) -> void:
+	solve_shield_solid(job)
+	_shield_tm = job["solid"]
+	_shield_contacts = job["contacts"]
+
+
+# Issue 4313: a posed skin's collider and contact maps as plain data, so a worker can solve them. The triangles come from
+# the arrays in hand: Mesh.get_faces() read them back from the renderer and built a first triangle tree only to list them.
+# stock: the kept stage's collider in hull space (issue 3055), moved back by the offset after the tree's own rounding.
+static func shield_solid_job(skin: ArrayMesh, arrays: Array, offset: Vector3, stock: bool) -> Dictionary:
+	var bounds := skin.get_aabb()
+	if stock:
+		bounds.position -= offset
+	var indices: Variant = arrays[Mesh.ARRAY_INDEX]
+	return {"vertices": arrays[Mesh.ARRAY_VERTEX], "normals": arrays[Mesh.ARRAY_NORMAL],
+		"indices": indices if indices is PackedInt32Array else PackedInt32Array(range(arrays[Mesh.ARRAY_VERTEX].size())),
+		"offset": offset, "stock": stock, "bounds": bounds}
+
+
+static func solve_shield_job(i: int, jobs: Array[Dictionary]) -> void:
+	solve_shield_solid(jobs[i])
+
+
+# Runs on a worker too: it touches only its own job.
+static func solve_shield_solid(job: Dictionary) -> void:
+	var vertices: PackedVector3Array = job["vertices"]
+	var normals: PackedVector3Array = job["normals"]
+	var indices: PackedInt32Array = job["indices"]
+	var offset: Vector3 = job["offset"]
+	var stock: bool = job["stock"]
+	var bounds: AABB = job["bounds"]
+	var posed: PackedVector3Array = Transform3D(Basis.IDENTITY, offset) * vertices
+	var faces := PackedVector3Array()
+	faces.resize(indices.size())
+	for i in indices.size():
+		faces[i] = posed[indices[i]]
+	var solid := TriangleMesh.new()
+	solid.create_from_faces(faces)
+	if stock:
+		var rounded: PackedVector3Array = Transform3D(Basis.IDENTITY, -offset) * solid.get_faces()
+		solid = TriangleMesh.new()
+		solid.create_from_faces(rounded)
+	job["solid"] = solid
+	job["contacts"] = shield_contacts(solid, bounds, vertices if stock else posed, normals)
+
+
+# Issue 4313: this ship's collider job for the encounter's pose cache, so the load cover can solve several on workers at
+# once. Empty when the ordinary build has to do it: no pre-baked cage, the egg shield, or a pose already in the cache.
+func shield_pose_job(fx) -> Dictionary:
+	if not shield_later or not shielded or not is_instance_valid(root) or not fac.get("shield") is Color or _shield_shape() != "fitted":
+		return {}
+	_cage = CAGE.on()
+	var view := root as SHIP_VIEW
+	var visual: Node3D = view.hull if view != null else null
+	var row := _prebaked_shield(view, visual)
+	if row.is_empty():
+		return {}
+	var bob := visual.position - view.hull_base if not is_instance_valid(_cover_visual) else Vector3.ZERO
+	var offset := bob - hull.shield_centre()
+	var stock: bool = fx.stage_hull_stock
+	var pose_key: Variant = [hull.code, row[0]] if stock else _shield_pose_key(row[0], offset)
+	if fx.shield_poses.has(pose_key):
+		return {}
+	var skin := _translated_shield_skin(row[1], offset)
+	var job := shield_solid_job(skin, row[1], offset, stock)
+	job["pose_key"] = pose_key
+	job["skin"] = skin
+	return job
+
+
+# The solved job as _posed_skin() keeps it.
+static func shield_pose_row(job: Dictionary) -> Array:
+	return [job["solid"], job["contacts"]] if job["stock"] else [job["skin"], job["solid"], job["contacts"]]
 
 
 static func _translated_shield_skin(arrays: Array, offset: Vector3) -> ArrayMesh:
@@ -1627,31 +1710,40 @@ static func finish_shield_geometry(arrays: Array) -> Array:
 # Six small entry maps for the actual fitted skin, holes included (R303).
 # Only the first surface from each direction is kept. Rays are bounded per
 # shared pose, not per hull sample or shot, and holes leave empty cells.
-func _cache_shield_contacts(bounds: AABB, vertices: PackedVector3Array, vertex_normals: PackedVector3Array) -> void:
-	_shield_contacts = []
-	var spacing := bounds.size[bounds.get_longest_axis_index()] / float(SHIELD_CONTACT_GRID)
+static func shield_contacts(solid: TriangleMesh, bounds: AABB, vertices: PackedVector3Array, vertex_normals: PackedVector3Array) -> Array:
+	var out := []
+	# Typed locals: a worker runs this too, and an untyped operator is not safe there (issue 3499).
+	var longest: float = bounds.size[bounds.get_longest_axis_index()]
+	var spacing := longest / float(SHIELD_CONTACT_GRID)
 	if spacing <= 0.0:
-		return
+		return out
 	for axis in 3:
 		var u := (axis + 1) % 3
 		var v := (axis + 2) % 3
-		var nu := clampi(ceili(bounds.size[u] / spacing), 5, SHIELD_CONTACT_GRID)
-		var nv := clampi(ceili(bounds.size[v] / spacing), 5, SHIELD_CONTACT_GRID)
-		var cell := Vector2(bounds.size[u] / nu, bounds.size[v] / nv)
+		var size_u: float = bounds.size[u]
+		var size_v: float = bounds.size[v]
+		var low_u: float = bounds.position[u]
+		var low_v: float = bounds.position[v]
+		var low: float = bounds.position[axis]
+		var high: float = bounds.end[axis]
+		var nu := clampi(ceili(size_u / spacing), 5, SHIELD_CONTACT_GRID)
+		var nv := clampi(ceili(size_v / spacing), 5, SHIELD_CONTACT_GRID)
+		var cell := Vector2(size_u / nu, size_v / nv)
 		for side in 2:
 			var outward := Vector3.ZERO
 			outward[axis] = 1.0 if side == 0 else -1.0
 			var origin := bounds.get_center()
-			origin[axis] = bounds.end[axis] + spacing if side == 0 else bounds.position[axis] - spacing
+			origin[axis] = high + spacing if side == 0 else low - spacing
 			var points := PackedVector3Array()
 			var normals := PackedVector3Array()
 			for i in nu:
-				origin[u] = bounds.position[u] + (float(i) + 0.5) * bounds.size[u] / nu
+				origin[u] = low_u + (float(i) + 0.5) * size_u / nu
 				for j in nv:
-					origin[v] = bounds.position[v] + (float(j) + 0.5) * bounds.size[v] / nv
-					var h := _shield_tm.intersect_ray(origin, -outward)
+					origin[v] = low_v + (float(j) + 0.5) * size_v / nv
+					var h: Dictionary = solid.intersect_ray(origin, -outward)
 					if not h.is_empty():
-						points.append(h["position"])
+						var p: Vector3 = h["position"]
+						points.append(p)
 						var n: Vector3 = h["normal"]
 						normals.append(n if n.dot(outward) >= 0.0 else -n)
 			if points.is_empty() and not vertices.is_empty():
@@ -1663,7 +1755,8 @@ func _cache_shield_contacts(bounds: AABB, vertices: PackedVector3Array, vertex_n
 						tip = i
 				points.append(vertices[tip])
 				normals.append(vertex_normals[tip] if tip < vertex_normals.size() else outward)
-			_shield_contacts.append([points, normals, 0.35 * cell.length_squared()])
+			out.append([points, normals, 0.35 * cell.length_squared()])
+	return out
 
 
 # Keep the entry on the shooter's side, close to the incoming line. In a hole

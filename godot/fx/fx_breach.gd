@@ -25,6 +25,7 @@ const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
+const UPLOAD_GATE := preload("res://fx/fx_upload_gate.gd")   # issue 4313: a frame's share of worker mesh uploads
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -2336,6 +2337,7 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 	var mesh_src: Dictionary = (res.get("mesh_src", {}) as Dictionary).duplicate()
 	for i in plates.size():
 		mesh_src["plate%d" % i] = plates[i]["src"]
+	var stopped := Callable() if is_same(cancel, null) else cancel.stopped
 	for key in mesh_src:
 		if _cancelled(cancel):
 			return
@@ -2345,7 +2347,11 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 			if _cancelled(cancel):
 				return
 			var lods: Dictionary = e[3] as Dictionary if e.size() > 3 and e[3] is Dictionary else {}
-			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], lods, int(e[1]))
+			var arrays: Array = e[0]
+			UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arrays), stopped)
+			if _cancelled(cancel):
+				return
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
 		meshes[key] = am
 	if _cancelled(cancel):
@@ -2354,13 +2360,14 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 		plates[i]["mesh"] = meshes["plate%d" % i]
 		meshes.erase("plate%d" % i)
 	res["meshes"] = meshes
-	res["inside"] = _mesh_of(res.get("inside_a"))
-	res["skin"] = _mesh_of(res.get("skin_a"))
+	res["inside"] = _mesh_of(res.get("inside_a"), stopped)
+	res["skin"] = _mesh_of(res.get("skin_a"), stopped)
 
 
-static func _mesh_of(arr) -> ArrayMesh:
+static func _mesh_of(arr, stopped := Callable()) -> ArrayMesh:
 	if is_same(arr, null):
 		return null
+	UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arr), stopped)
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, custom_flags())
 	return am

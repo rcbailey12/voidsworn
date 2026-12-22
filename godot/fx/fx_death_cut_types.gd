@@ -69,6 +69,18 @@ class CutWork extends RefCounted:
 	var _stage := "cut queued"
 	var _base_ready := false
 	var _skip_lods := false
+	var _dying := false   # issue 4313: the ship is dead, so its surfaces go to the renderer first
+
+	func hurry() -> void:
+		_progress_lock.lock()
+		_dying = true
+		_progress_lock.unlock()
+
+	func dying() -> bool:
+		_progress_lock.lock()
+		var now := _dying
+		_progress_lock.unlock()
+		return now
 
 	func skip_lods() -> void:
 		_progress_lock.lock()
