@@ -95,6 +95,17 @@ func _check_sections() -> void:
 			sum += int(s.hp)
 		check(str(sum) == str(Sections.Words.hull_text(c[1])), "sections: %s add up to the hull figure %s (%d)" % [str(c[0]), Sections.Words.hull_text(c[1]), sum])
 		check(range(3).all(func(i: int) -> bool: return not bool(list[i].lost) or int(out[i].hp) == 0), "sections: a lost section stays 0")
+	# Astra on PR 4306: a campaign ship at 1/135 with three standing sections read 0 + 0 + 0. Each case: the three
+	# sections' own HP, the broken ones, the hull, and the figures expected out.
+	for c in [[[0.0, 0.0, 0.0], [], 1.0, [0, 1, 0]], [[0.4, 0.3, 0.3], [], 0.2, [0, 1, 0]], [[0.4, 0.0, 0.3], ["mid"], 1.0, [1, 0, 0]],
+			[[0.0, 0.0, 0.4], ["prow", "mid"], 1.0, [0, 0, 1]], [[0.4, 0.4, 0.4], [], 4.0, [1, 2, 1]],
+			[[0.4, 0.3, 0.3], [], 0.0, [0, 0, 0]], [[0.0, 0.0, 0.0], ["prow", "mid", "eng"], 0.0, [0, 0, 0]]]:
+		var unit := {"hp": c[2], "maxHp": 135.0, "weapons": [], "shieldOff": false, "shMax": 0.0, "sec": {}}
+		for i in 3:
+			unit["sec"][Sections.KEYS[i]] = {"hp": c[0][i], "max": [40.0, 55.0, 40.0][i], "broken": Sections.KEYS[i] in c[1]}
+		var got := Sections.read(unit).map(func(part: Dictionary) -> int: return int(part.hp))
+		check(got == c[3], "sections: hull %s/135 over %s with %s broken reads %s, not %s" % [Sections.Words.hull_text(c[2]), str(c[0]), str(c[1]), str(c[3]), str(got)])
+		check(str(got[0] + got[1] + got[2]) == Sections.Words.hull_text(c[2]), "sections: %s adds up to a hull of %s" % [str(got), Sections.Words.hull_text(c[2])])
 
 
 func _check_float_rules() -> void:
@@ -418,6 +429,16 @@ func _check_live() -> void:
 	b.cine = "off"
 	b.follow = false
 	await _frames(3)
+
+	# a real ship on its last hull point: the rules' makeUnit rounds all three of its standing sections to 0
+	for u in api.R.B["units"]:
+		if u["side"] != "player" or not u.get("ship") is Dictionary:
+			continue
+		var ship: Dictionary = u["ship"].duplicate(true)
+		ship["hp"] = 1
+		var last: Dictionary = api.R.makeUnit("player", ship["tpl"], {"ship": ship, "preview": true})
+		var got := Sections.read(last).map(func(part: Dictionary) -> int: return int(part.hp))
+		check(int(last["hp"]) == 1 and got == [0, 1, 0], "live: %s at 1/%d shows its last hull point (%s)" % [ship["name"], int(last["maxHp"]), str(got)])
 
 	# the terrain key
 	b._legend()

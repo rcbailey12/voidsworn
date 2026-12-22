@@ -10028,7 +10028,8 @@ func _on_action(name: String, arg) -> void:
 	if name == "end":
 		_end_ship("button")
 		return
-	if sfx != null:
+	# The pause menu plays its own opening cue. A click here would be cut off by the pause and finish on Resume.
+	if sfx != null and not (name == "menu" and pause_cb.is_valid()):
 		sfx.play("ui_click")
 	match name:
 		"undo":
@@ -10368,8 +10369,8 @@ func _check_round_write(wait := false) -> void:
 			hud.toast("This computer could not save the game (is the disk full?).")
 
 
-# Issue 4302 (B1): what the one pause menu needs from a battle: the exits it really has, its own view aids, the settings
-# it cannot change mid-fight and the battle's key list.
+# Issue 4302 (B1): what the one pause menu needs from a battle: to stop the fight while it is open, the exits it really
+# has, its own view aids, the settings it cannot change mid-fight and the battle's key list.
 func pause_context() -> Dictionary:
 	var view: Array = [
 		["switch", "Threat map", "battle_threat", func() -> bool: return threat_on, _apply_opt.bind("threat")],
@@ -10381,6 +10382,7 @@ func pause_context() -> Dictionary:
 		view.append(["switch", "Tactical grid", "battle_grid", func() -> bool: return BL.tactical, func() -> void: board.toggle_tactical_grid()])
 	view.append(["switch", "Floating battle log", "battle_log", func() -> bool: return hud.log_enabled, _flip_log])
 	return {
+		"pause": true,
 		"exits": _pause_exits(),
 		"sections": [["Battle view", 1, view]],
 		"locked": {"ai": ["", "Set before a battle starts."]},

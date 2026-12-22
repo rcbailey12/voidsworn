@@ -8,11 +8,15 @@ extends SceneTree
 ##      Enemy AI as fixed. A new UI scale takes at once and the keyboard stays on that row.
 ##   5. How to Play opens the run's help topics, and in battle the battle's own keys first.
 ##   6. Esc steps back one layer: Key bindings, Settings, menu, game.
-##   7. Save and Quit from a battle returns to the title with the run saved.
+##   7. In a battle the menu really pauses: from End ship, and again with an enemy volley in the air, no enemy action, shot,
+##      effect or rules step happens behind the menu, Settings, How to Play or an F9 note, and the turn plays on after it.
+##   8. Save and Quit from a battle returns to the title with the run saved.
 ## Run: godot --headless --path godot --script res://ui/test/pause_menu_4302_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
 const Main := preload("res://main/main.gd")
+const Battle := preload("res://scenes/battle/battle.gd")
+const Parked := preload("res://render/parked.gd")
 const Title := preload("res://main/title.gd")
 const PauseMenu := preload("res://ui/pause_menu.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
@@ -21,6 +25,19 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
 const MINOR_WORDS := ["and", "for", "of", "the", "to", "a"]
+const LOOK_S := 0.8   # real seconds each page of the menu stays up in the pause walk; an enemy ship acts well inside it
+
+# the real battle, noting every rules event as it plays: [type, side of the ship acting]
+class HeardBattle extends Battle:
+	var heard: Array = []
+
+	func _voice_event(e: Dictionary) -> void:
+		var id := str(e.get("unit", ""))
+		heard.append([str(e["t"]), str(e.get("side", VU.get(id, {}).get("side", "")))])
+		super._voice_event(e)
+
+	func shots(side: String) -> int:
+		return heard.filter(func(h: Array) -> bool: return h == ["fire", side]).size()
 
 class TestMain extends Main:
 	func _ready() -> void:
@@ -30,6 +47,12 @@ class TestMain extends Main:
 	func _battle_node(keys: Dictionary, bot := false) -> Node:
 		keys["noworld"] = true
 		return super._battle_node(keys, bot)
+
+	func _instantiate_battle(backdrop := false) -> Node:
+		var node := super._instantiate_battle(backdrop)
+		if node != null and not backdrop:
+			node.set_script(HeardBattle)
+		return node
 
 var main: TestMain
 var fails := 0
@@ -139,6 +162,7 @@ func _run() -> void:
 	main.battle._end_opening()
 	await _frames(3)
 	await _place("battle", c, true)
+	await _enemy_turn(main.battle)
 	await _save_and_quit()
 	_done()
 
@@ -188,11 +212,12 @@ func _place(where: String, c, in_battle: bool) -> void:
 			if m == null:
 				return
 			check(main.open_pause_menu() == m, "%s: a second call returns the menu already open" % tag)
+			check(paused == in_battle, "%s: the menu pauses a battle, and only a battle" % tag)
 			_check_card(m, tag, in_battle)
 			await _check_settings(m, tag, in_battle)
 			await _check_help(m, tag, in_battle)
 			await _esc()
-			check(_menu() == null and not ModalFocus.any_open(), "%s: Esc on the menu returns to the game" % tag)
+			check(_menu() == null and not ModalFocus.any_open() and not paused, "%s: Esc on the menu returns to the game" % tag)
 	await _window(SIZES[0], 1.0)
 	await _check_scale_row(where)
 	if not in_battle:
@@ -314,6 +339,101 @@ func _check_scale_row(where: String) -> void:
 	await _window(SIZES[0], 1.0)
 
 
+func _key(code: Key) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = down
+		root.push_input(e)
+
+
+# Astra on PR 4306: the enemy fired four times behind the open menu. Two real pauses in one fight: the moment the enemy's
+# turn starts, and the moment an enemy volley leaves its guns.
+func _enemy_turn(b: HeardBattle) -> void:
+	main._mount_playtest_notes()
+	var until := Time.get_ticks_msec() + 45000
+	while not b._can_act() and Time.get_ticks_msec() < until:
+		await process_frame
+	var from := b.heard.size()
+	_key(KEY_SPACE)
+	while b.api.phase != "enemy" and Time.get_ticks_msec() < until:
+		await process_frame
+	check(b.api.phase == "enemy", "enemy turn: Space ends the ship and the enemy is up")
+	await _paused_walk(b, "enemy turn")
+	while b.heard.slice(from).filter(func(h: Array) -> bool: return h == ["activation", "enemy"]).is_empty() and Time.get_ticks_msec() < until:
+		await process_frame
+	check(b.heard.slice(from).has(["activation", "enemy"]), "enemy turn: the enemy acts once the menu has closed")
+
+	var shots := b.shots("enemy")
+	while b.shots("enemy") == shots and not b.ended and Time.get_ticks_msec() < until:
+		if b._can_act():
+			_key(KEY_SPACE)
+		await process_frame
+	check(b.shots("enemy") > shots, "enemy volley: an enemy ship opens fire")
+	await _paused_walk(b, "enemy volley")
+	var heard := b.heard.size()
+	while (b.heard.size() == heard or not b._can_act()) and not b.ended and Time.get_ticks_msec() < until:
+		await process_frame
+	check(b.heard.size() > heard and (b._can_act() or b.ended), "enemy volley: the fight plays on and hands the turn back")
+
+	# the menu gives back the pause it found, not simply "running"
+	paused = true
+	main.open_pause_menu()
+	main.close_pause_menu()
+	check(paused, "a game already paused when the menu opens is still paused when it closes")
+	paused = false
+
+
+# Esc, Settings, How to Play and back, with an F9 note on the way: nothing in the fight may move.
+func _paused_walk(b: HeardBattle, tag: String) -> void:
+	main.settings["reduce_motion"] = false   # the card drops in with its full motion, which has to run in a stopped game
+	await _esc()
+	var m := _menu()
+	check(m != null and paused, "%s: Esc opens the menu and stops the game" % tag)
+	if m == null:
+		return
+	check(not Parked.is_parked(b), "%s: a paused battle does not count as left" % tag)
+	var until := Time.get_ticks_msec() + 20000
+	while b.thinking and Time.get_ticks_msec() < until:   # an enemy step already being worked out finishes, unplayed
+		await process_frame
+	var still := _picture(b)
+	await _look(b, still, "%s: the menu" % tag)
+	check(m.card.get_meta("t3_state", &"") == &"entered", "%s: the menu's own motion plays out (%s)" % [tag, m.card.get_meta("t3_state", &"")])
+	main.settings["reduce_motion"] = true
+	await _check_settings(m, tag, true)
+	m.button("Settings").pressed.emit()
+	await _look(b, still, "%s: Settings" % tag)
+	await _esc()
+	await _check_help(m, tag, true)
+	m.button("HowToPlay").pressed.emit()
+	await _look(b, still, "%s: How to Play" % tag)
+	await _esc()
+	_key(KEY_F9)
+	await _look(b, still, "%s: an F9 note over the menu" % tag)
+	check(main.playtest_notes.is_modal_open(), "%s: F9 opens a note over the menu" % tag)
+	await _esc()
+	check(not main.playtest_notes.is_modal_open() and _menu() == m and paused, "%s: closing the note leaves the menu up and the game paused" % tag)
+	await _look(b, still, "%s: the menu again" % tag)
+	await _esc()
+	check(_menu() == null and not paused, "%s: closing the menu lets the game run" % tag)
+
+
+# Everything the enemy could change: events played, batches waiting, the rules' own state, the effects and battle clocks.
+func _picture(b: HeardBattle) -> Dictionary:
+	return {"events": b.heard.size(), "enemy shots": b.shots("enemy"), "batches": b.batches.size(), "rules": str(b.api.view()).hash(),
+		"effects clock": b.gfx.now, "battle clock": b.game_t}
+
+
+func _look(b: HeardBattle, still: Dictionary, where: String) -> void:
+	var until := Time.get_ticks_msec() + int(LOOK_S * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	var now := _picture(b)
+	for part: String in still:
+		check(now[part] == still[part], "%s: nothing moves in the fight (%s %s, was %s)" % [where, part, str(now[part]), str(still[part])])
+
+
 func _save_and_quit() -> void:
 	await _esc()
 	var m := _menu()
@@ -327,6 +447,6 @@ func _save_and_quit() -> void:
 	while not is_instance_valid(main.title) and Time.get_ticks_msec() < until:
 		await process_frame
 	check(is_instance_valid(main.title) and main.campaign == null, "battle: Save and Quit returns to the title")
-	check(_menu() == null and not ModalFocus.any_open(), "battle: nothing of the menu is left on the title")
+	check(_menu() == null and not ModalFocus.any_open() and not paused, "battle: nothing of the menu is left on the title")
 	check(Main.campaign_has_save(), "battle: the run is saved for Continue")
 	check(main.open_pause_menu() == null, "the title has no pause menu")

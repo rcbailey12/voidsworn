@@ -2,7 +2,8 @@ extends CanvasLayer
 # Issue 4302 (B1): the one pause menu, for the battle, the campaign map and the shipyard, plus the Settings drawer the
 # title shares with it. The opener (main.gd, or battle.gd through main.gd) hands over a small context: the exits this
 # place really has, the settings it cannot change right now, and any rows only it owns. Everything is the Tier 3 utility
-# frame (t3_kit.gd). Opening it never changes the run or the save (RULEBOOK 9.9).
+# frame (t3_kit.gd). Opening it never changes the run or the save (RULEBOOK 9.9). A battle asks for "pause" in its
+# context: the whole game stands still until the menu goes.
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
@@ -347,6 +348,8 @@ var _help_scroll: ScrollContainer
 var _help_tabs := {}
 var _built_vs := Vector2.ZERO
 var _back_to := ""   # the menu button that opened the drawer now up: it takes the keyboard back
+var _holding := false      # this menu paused the tree
+var _was_paused := false   # what the tree goes back to
 
 
 static func open(host: Node, menu_context := {}) -> CanvasLayer:
@@ -364,10 +367,34 @@ func s(v: float) -> int:
 
 func _ready() -> void:
 	layer = LAYER
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_hold_game()
 	_build()
 	_show_menu(true)
 	Kit.play(Kit.OPEN_CUE)
 	get_viewport().size_changed.connect(_resized)
+
+
+func _exit_tree() -> void:
+	_let_go()
+
+
+# The F9 note box's own way to stop a battle (playtest_notes.gd): the turn loop, shots in the air, waits, effects and
+# battle sounds all stop with the tree, and parked.gd still knows a paused battle from one that was left. Holding only the
+# turn loop would let the volley already under way play on behind the menu.
+func _hold_game() -> void:
+	if _holding or not bool(context.get("pause", false)):
+		return
+	_holding = true
+	_was_paused = get_tree().paused
+	get_tree().paused = true
+
+
+func _let_go() -> void:
+	if not _holding:
+		return
+	_holding = false
+	get_tree().paused = _was_paused
 
 
 func _reduce_motion() -> bool:
@@ -497,6 +524,7 @@ func close() -> void:
 	if is_queued_for_deletion():
 		return
 	visible = false
+	_let_go()   # before an exit runs: Save and Quit and the title need a game that moves
 	queue_free()
 	closed.emit()
 

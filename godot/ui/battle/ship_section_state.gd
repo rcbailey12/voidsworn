@@ -68,10 +68,16 @@ static func to_total(sections: Array, hull: Variant, hull_max: Variant) -> Array
 		return out
 	var now := PackedFloat64Array()
 	var top := PackedFloat64Array()
+	var standing := PackedFloat64Array()
 	for part in out:
-		now.append(0.0 if bool(part.get("lost", false)) else float(part["hp"]))
+		var lost := bool(part.get("lost", false))
+		now.append(0.0 if lost else float(part["hp"]))
 		top.append(float(part["max"]))
-	var hp := share(now, int(Words.hull_text(hull)))
+		standing.append(0.0 if lost else float(part["max"]))
+	# On the last hull points every standing section can round to 0. The hull left is then shared by their size, so a ship
+	# at 1/135 never reads 0 + 0 + 0.
+	var bare := range(now.size()).all(func(i: int) -> bool: return now[i] <= 0.0)
+	var hp := share(standing if bare else now, int(Words.hull_text(hull)))
 	var most := share(top, int(Words.hull_text(hull_max)))
 	for i in out.size():
 		out[i] = out[i].duplicate()
