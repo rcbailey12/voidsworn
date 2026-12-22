@@ -94,6 +94,7 @@ func _run() -> void:
 	_check_take_gain_coverage(s)
 	_check_dsp_punch_invariants(s)
 	await _check_wave4a_parity_and_prune(s, index)
+	_check_wave4b_picks(s, index)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
 	await _check_bus_priority_and_ducking(s, m)
@@ -251,17 +252,33 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 	if not (live.get("wires") is Array):
 		return
 
+	var superseded_waveh := {
+		"shield_hit_sunward_waveh": "shield_hit_sunward_w4b_t3.ogg",
+		"shield_hit_glasswright_waveh": "shield_hit_glasswright_w4b_t4.ogg",
+	}
 	var live_files := {}
 	for row in live["wires"]:
 		var key := str(row.get("set", ""))
 		var indexed: Array = index.get(key, [])
+		var is_superseded := superseded_waveh.has(key)
 		for src in row.get("sources", []):
 			var fname := str(src.get("file", ""))
 			var path := "res://audio/clips/" + fname
-			_check(FileAccess.file_exists(path), "Wave H file exists on disk: " + fname)
-			_check(fname in indexed, "Wave H file indexed under %s: %s" % [key, fname])
-			var st: AudioStream = Sfx._load(path)
-			_check(st != null and st.get_length() > 0.05, "Wave H stream loads with positive length: " + fname)
+			if is_superseded:
+				# Wave 4B (#3549, #4255, #4211): replaced misplaced Chorus-named shield hits with dedicated takes.
+				_check(not FileAccess.file_exists(path) and not (fname in indexed),
+					"Superseded Wave H shield file removed cleanly: " + fname)
+				var rep := str(superseded_waveh[key])
+				var rep_path := "res://audio/clips/" + rep
+				_check(FileAccess.file_exists(rep_path) and rep in indexed,
+					"Wave 4B shield replacement live under %s: %s" % [key, rep])
+				var rep_st: AudioStream = Sfx._load(rep_path)
+				_check(rep_st != null and rep_st.get_length() > 0.05, "Wave 4B shield stream loads: " + rep)
+			else:
+				_check(FileAccess.file_exists(path), "Wave H file exists on disk: " + fname)
+				_check(fname in indexed, "Wave H file indexed under %s: %s" % [key, fname])
+				var st: AudioStream = Sfx._load(path)
+				_check(st != null and st.get_length() > 0.05, "Wave H stream loads with positive length: " + fname)
 			live_files[fname] = true
 	_check(live_files.size() == 91, "wiring_waveh_live.json accounts for all 91 approved files (%d)" % live_files.size())
 
@@ -281,8 +298,8 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 		"craft_engine_chorus_waveh": "craft_engine_chorus_waveh_reroll_t4.ogg",
 		"chunk_cool_eclipse_waveh": "chunk_cool_eclipse_waveh_reroll4_t4.ogg",
 		"death_powerdown_hullbreaker_waveh": "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg",
-		"shield_hit_sunward_waveh": "shield_hit_chorus_waveh_t1.ogg",
-		"shield_hit_glasswright_waveh": "shield_hit_chorus_waveh_t4.ogg",
+		"shield_hit_sunward_waveh": "shield_hit_sunward_w4b_t3.ogg",
+		"shield_hit_glasswright_waveh": "shield_hit_glasswright_w4b_t4.ogg",
 	}
 	for set_key in critical:
 		var fname: String = critical[set_key]
@@ -342,15 +359,15 @@ func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
 		if not fname.ends_with(".ogg"):
 			continue
 		var low := fname.to_lower()
-		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125")):
+		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125") or low.contains("_w4b")):
 			continue
 		var sets: Array = file_to_sets.get(fname, [])
 		if sets.any(func(k): return wired_sets.has(k)):
 			staged_live += 1
 		else:
 			staged_unwired.append(fname)
-	_check(staged_live >= 118 and staged_unwired.is_empty(),
-		"all %d Wave H/I/J1/3125 clips on disk are indexed and wired live (unwired: %s)" % [staged_live, str(staged_unwired)])
+	_check(staged_live >= 153 and staged_unwired.is_empty(),
+		"all %d Wave H/I/J1/3125/4B clips on disk are indexed and wired live (unwired: %s)" % [staged_live, str(staged_unwired)])
 	var raw_cues := FileAccess.get_file_as_string("res://audio/cues.json")
 	var raw_index := FileAccess.get_file_as_string("res://audio/clips/index.json")
 	_check(not raw_cues.contains("ambient_bed.ogg") and not raw_index.contains("ambient_bed.ogg"),
@@ -389,8 +406,10 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 			continue
 		var files: Array = index.get(set_key, [])
 		var expected: Array = approved.get(set_key, [])
-		_check(files.size() == expected.size() and expected.all(func(f): return files.count(f) == 1),
-			set_key + " indexes exactly the approved files " + str(expected))
+		var extras := files.filter(func(f): return not (f in expected))
+		_check(files.size() >= expected.size() and expected.all(func(f): return files.count(f) == 1)
+			and extras.all(func(f): return str(f).contains("_w4b_")),
+			set_key + " keeps all approved J1 files " + str(expected) + " plus any Wave 4B top-ups")
 		approved.erase(set_key)
 		var loaded: Array = s.clips.get(set_key, [])
 		_check(loaded.size() == files.size(), set_key + " loads every indexed file")
@@ -901,6 +920,91 @@ func _check_wave4a_parity_and_prune(s: Sfx, index: Dictionary) -> void:
 			if fname.ends_with(".ogg") and not indexed_files.has(fname):
 				unindexed.append(fname)
 	_check(unindexed.is_empty(), "zero unindexed orphan .ogg files remain in res://audio/clips (%s)" % str(unindexed))
+
+
+func _check_wave4b_picks(s: Sfx, index: Dictionary) -> void:
+	# Wave 4B (#3549, #4255, #4211): verify Ryan's 34 approved picks (36 mastered takes), 3 new dedicated sets,
+	# 2 replaced shield sets (misplaced Chorus-named clips deleted), and 13 preserved keep_current sets untouched.
+	var new_routes := [
+		["boom_m", "ithar", "boom_m_ithar_w4b", ["boom_m_ithar_w4b_t1.ogg"], 1.0],
+		["boom_m", "chorus", "boom_m_chorus_w4b", ["boom_m_chorus_w4b_t1.ogg"], 1.0],
+		["gun_tracer", "corsair.turret", "wep_hullbreaker_turret_w4b",
+			["wep_hullbreaker_turret_w4b_t3.ogg", "wep_hullbreaker_turret_w4b_t4.ogg"], 1.0],
+	]
+	for spec in new_routes:
+		var cname: String = spec[0]
+		var vname: String = spec[1]
+		var skey: String = spec[2]
+		var want_files: Array = spec[3]
+		var want_rate: float = float(spec[4])
+		var branch: Dictionary = s.cues[cname]["variants"].get(vname, {})
+		_check(bool(branch.get("replace", false)) and _has_layer(branch, skey),
+			"Wave 4B %s:%s wires dedicated set %s" % [cname, vname, skey])
+		if not branch.get("layers", []).is_empty():
+			_check(is_equal_approx(float(branch["layers"][0].get("r", 0.0)), want_rate),
+				"Wave 4B %s:%s plays at native rate %.2f" % [cname, vname, want_rate])
+		_check(index.get(skey, []) == want_files, "Wave 4B set %s indexes exact approved takes" % skey)
+	_check(_has_layer(s.cues["gun_tracer"]["variants"]["corsair.autocannon"], "wep_hullbreaker_junk_gun"),
+		"Wave 4B keeps corsair.autocannon on wep_hullbreaker_junk_gun while corsair.turret uses its own set")
+
+	# Replaced shield sets removed misplaced Chorus-named takes cleanly.
+	for old_file in ["shield_hit_chorus_waveh_t1.ogg", "shield_hit_chorus_waveh_t4.ogg"]:
+		_check(not FileAccess.file_exists("res://audio/clips/" + old_file),
+			"Wave 4B removed misplaced shield file " + old_file)
+	_check(index.get("shield_hit_sunward_waveh", []) == ["shield_hit_sunward_w4b_t3.ogg"],
+		"Wave 4B shield_hit_sunward_waveh uses shield_hit_sunward_w4b_t3.ogg")
+	_check(index.get("shield_hit_glasswright_waveh", []) == ["shield_hit_glasswright_w4b_t4.ogg"],
+		"Wave 4B shield_hit_glasswright_waveh uses shield_hit_glasswright_w4b_t4.ogg")
+
+	# All 29 multi-take top-up rows append approved Wave 4B take(s) alongside existing live keeper(s).
+	var topups := {
+		"weapon_body_organic_waveh": "weapon_body_organic_w4b_t1.ogg",
+		"weapon_body_crystal_waveh": "weapon_body_crystal_w4b_t1.ogg",
+		"weapon_body_obsidian_waveh": "weapon_body_obsidian_w4b_t1.ogg",
+		"boom_s_ithar_j1": "boom_s_ithar_w4b_t2.ogg",
+		"boom_s_chorus_j1": "boom_s_chorus_w4b_t1.ogg",
+		"boom_s_sunward_waveh": "boom_s_sunward_w4b_t1.ogg",
+		"boom_s_directorate_waveh": "boom_s_directorate_w4b_t1.ogg",
+		"boom_s_hullbreaker_waveh": "boom_s_hullbreaker_w4b_t2.ogg",
+		"boom_l_ithar_j1": "boom_l_ithar_w4b_t1.ogg",
+		"death_chorus_rupture": "boom_l_chorus_w4b_t1.ogg",
+		"boom_l_sunward_waveh": "boom_l_sunward_w4b_t1.ogg",
+		"boom_l_hullbreaker_waveh": "boom_l_hullbreaker_w4b_t3.ogg",
+		"boom_l_eclipse_waveh": "boom_l_eclipse_w4b_t1.ogg",
+		"wep_ithar_pulsar_waveh_more": "wep_ithar_pulsar_w4b_t2.ogg",
+		"wep_eclipse_gsentry": "wep_eclipse_gsentry_w4b_t1.ogg",
+		"wep_eclipse_gsentry_more_f3": "wep_eclipse_gsentry_w4b_t2.ogg",
+		"hit_heavy_bio_waveh": "hit_heavy_bio_w4b_t2.ogg",
+		"hit_heavy_glass_waveh": "hit_heavy_glass_w4b_t1.ogg",
+		"imp_patter_hull": "imp_patter_hull_w4b_t1.ogg",
+		"imp_patter_shield": "imp_patter_shield_w4b_t1.ogg",
+		"shield_hit_directorate_waveh": "shield_hit_directorate_w4b_t1.ogg",
+		"shield_hit_hullbreaker_waveh": "shield_hit_hullbreaker_w4b_t2.ogg",
+		"salvo_tail_waveh": "salvo_tail_w4b_t1.ogg",
+		"torp_charge_heavy_rocket_waveh": "torp_charge_heavy_rocket_w4b_t2.ogg",
+		"torp_charge_star_waveh": "torp_charge_star_w4b_t3.ogg",
+		"hit_glance_metal_waveh": "hit_glance_metal_w4b_t3.ogg",
+		"hit_glance_bio_waveh": "hit_glance_bio_w4b_t2.ogg",
+		"hit_glance_obsidian_waveh": "hit_glance_obsidian_w4b_t3.ogg",
+		"dmg_turret_knockout": "dmg_turret_knockout_w4b_t1.ogg",
+		"dmg_shield_burnout": "dmg_shield_burnout_w4b_t2.ogg",
+	}
+	for skey in topups:
+		var added: String = topups[skey]
+		var files: Array = index.get(skey, [])
+		_check(files.size() >= 2 and added in files and not str(files[0]).contains("_w4b_"),
+			"Wave 4B top-up %s keeps original keeper and appends %s" % [skey, added])
+
+	# All 13 keep_current / omitted rows remain untouched with zero Wave 4B files.
+	for kept_set in [
+		"hit_heavy_deathless_j1", "ionCharge", "lance_charge_directorate_waveh",
+		"lance_charge_glasswright_waveh", "lance_charge_deathless_nlance_j1", "whoosh",
+		"wep_torp_eject", "torp_charge_rocket_waveh", "wep_eclipse_gauss_charge",
+		"hit_glance_glass_waveh", "dmg_breach_vent", "dmg_breach_shear_metal", "dmg_engine_fail_long",
+	]:
+		var files: Array = index.get(kept_set, [])
+		_check(not files.is_empty() and files.all(func(f): return not str(f).contains("_w4b_")),
+			"Wave 4B preserved keep_current set %s stays untouched" % kept_set)
 
 
 # Decode through the live looping stream, including the resampler's few frames of latency.

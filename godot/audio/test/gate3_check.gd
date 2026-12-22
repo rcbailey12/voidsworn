@@ -133,13 +133,24 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 	if not plan is Dictionary or not plan.get("wires") is Array:
 		_check(false, "Wave H wiring record loads")
 		return
+	var superseded_waveh := {
+		"shield_hit_sunward_waveh": "shield_hit_sunward_w4b_t3.ogg",
+		"shield_hit_glasswright_waveh": "shield_hit_glasswright_w4b_t4.ogg",
+	}
 	var taken := {}
 	for row in plan.wires:
 		var key: String = row.set
 		var files: Array = index.get(key, [])
 		_check(not files.is_empty() and s.clips.get(key, []).size() == files.size(), key + " loads its take set")
+		var is_superseded := superseded_waveh.has(key)
 		for source in row.sources:
-			_check(source.file in files and not taken.has(source.file), source.file + " is indexed exactly once in Wave H")
+			if is_superseded:
+				# Wave 4B (#3549, #4255, #4211): misplaced Chorus-named shield hits replaced by dedicated Wave 4B picks.
+				_check(not (source.file in files) and not FileAccess.file_exists("res://audio/clips/" + str(source.file))
+					and superseded_waveh[key] in files,
+					source.file + " superseded by " + str(superseded_waveh[key]))
+			else:
+				_check(source.file in files and not taken.has(source.file), source.file + " is indexed exactly once in Wave H")
 			taken[source.file] = true
 		if row.action == "body":
 			_check(Mix.body_set("hit", "", row.faction) == key, key + " belongs to its struck faction")
@@ -164,9 +175,13 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 			for i in files.size():
 				for layer in s._layers(name, c, v, i):
 					played[layer.st] = true
-			for source in row.sources:
-				var stream: AudioStream = Sfx._load("res://audio/clips/" + source.file)
-				_check(stream != null and played.has(stream), source.file + " resolves at the live route")
+			if is_superseded:
+				var rep_stream: AudioStream = Sfx._load("res://audio/clips/" + str(superseded_waveh[key]))
+				_check(rep_stream != null and played.has(rep_stream), str(superseded_waveh[key]) + " resolves at the live route")
+			else:
+				for source in row.sources:
+					var stream: AudioStream = Sfx._load("res://audio/clips/" + source.file)
+					_check(stream != null and played.has(stream), source.file + " resolves at the live route")
 			s.play(name, {"variant": v})
 			_check(not s.by_cue.get(name, []).is_empty(), name + ":" + v + " starts")
 			s.stop_all()
