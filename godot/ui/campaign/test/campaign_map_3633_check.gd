@@ -770,14 +770,22 @@ func _check_shaders(chart: Map3D, system: System) -> void:
 
 
 func _check_routes(chart: Map3D, system: CountingSystem) -> void:
-	var start := Vector3(0, 0, 10)
-	var end := Vector3(20, 0, 12)
-	var points := chart._route_samples("b", start, end)
-	chart.cam.position += Vector3.RIGHT
-	_check(chart._route_samples("b", start, end) == points and points.size() == 25 and system.curves == 1,
-		"camera changes reuse world samples")
-	_check(chart._route_samples("b", start + Vector3.RIGHT, end) != points and system.curves == 2
-		and chart._lane_samples.size() == 1, "moving endpoint replaces the cached route")
+	# Issue 4299: a caption keeps off every route on show, so each route's curve is walked once and only its screen line moves.
+	chart._nodes = {"one": {"pos": Vector3(0, 0, 10)}, "two": {"pos": Vector3(20, 0, 12)}}
+	chart._lanes = {"one>two": {"a": "one", "b": "two", "mi": Node3D.new()}, "two>one": {"a": "two", "b": "one", "mi": Node3D.new()}}
+	chart._lanes["two>one"]["mi"].visible = false
+	chart.cam.position = Vector3(10, 60, 60)
+	chart.cam.look_at(Vector3(10, 0, 0))
+	var shown := chart.lane_lines()
+	_check(shown.size() == 1 and shown[0].size() == Map3D.LANE_STEPS + 1 and system.curves == 1, "a hidden route is not on the screen")
+	chart.cam.position += Vector3.RIGHT * 4.0
+	_check(chart.lane_lines()[0] != shown[0] and system.curves == 1, "camera changes reuse the walked curve")
+	for lane in chart._lanes.values(): lane["mi"].free()
+	chart._nodes = {}
+	chart._lanes = {}
+	_check(Map3D.crosses(PackedVector2Array([Vector2(0, 8), Vector2(12, -4)]), Rect2(0, 0, 40, 20))
+		and not Map3D.crosses(PackedVector2Array([Vector2(-4, 6), Vector2(6, -4)]), Rect2(4, 4, 40, 20)),
+		"a route that cuts a box's corner crosses it; one that passes the corner does not")
 	var font := ThemeDB.fallback_font
 	for px in [17, 21, 17]:
 		_check(chart._text_width(font, px, "Stop") == font.get_string_size("Stop", HORIZONTAL_ALIGNMENT_LEFT, -1, px).x,
@@ -797,13 +805,13 @@ func _check_hulls(chart: Map3D) -> void:
 	_check(not chart._wreck_hull_authored("meridian", "Cruiser"), "negative result cached within sector")
 	var fixture: Dictionary = ShipView._manifest
 	ShipView._manifest = saved
-	chart._lane_samples["stale"] = {}
+	chart._caption_slot["stale"] = 1
 	chart._text_widths["stale"] = 1.0
 	chart.ui.map_quality = "low"
 	chart.set_quality("low")
 	chart.sync()
 	var loaded := await _wait_map(chart)
-	_check(loaded and not chart._lane_samples.has("stale") and not chart._text_widths.has("stale"),
+	_check(loaded and not chart._caption_slot.has("stale") and not chart._text_widths.has("stale"),
 		"production quality rebuild drops route and caption caches")
 	ShipView._manifest = fixture
 	_check(chart._wreck_asset("meridian", "Cruiser") == mesh, "next generation resolves the mesh")

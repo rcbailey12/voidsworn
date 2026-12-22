@@ -5,6 +5,9 @@ extends ScrollContainer
 ## It shows ships and says which one was pressed. It never changes the run: the host owns the selection.
 ## `summary` is the strip's read-out: one reserved line about the hovered, focused or selected ship (issue 4269). It takes
 ## the place of the floating tooltip, which covered whatever sat above the cards. The host puts it right under the strip.
+## `pager` (issue 4299) is the strip's "4 of 5" with its two step chevrons, shown only while ships wait off the edge; the
+## next card also shows its own edge, so a fifth ship never goes unseen. The host places it. Every card's name keeps the
+## same two-line header, and every card shows its refit slots.
 ##
 ##   var strip := FleetCardStrip.new()
 ##   strip.setup(campaign, k)
@@ -20,27 +23,40 @@ const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const YardPortrait := preload("res://ui/campaign/shipyard_portrait.gd")
 const HT := preload("res://render/hull_table.gd")
 const Dialog := preload("res://ui/campaign/t3_dialog.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 
 # design px
 const CARD_W := 252.0
-const CARD_W_MIN := 156.0        # four ships fit beside the open broker drawer at 1.0x (issue 4269)
+const CARD_W_MIN := 160.0        # four ships fit beside the open broker drawer at 1.0x (issue 4269)
 const CARD_H := 184.0            # the least a card stands; the row grows to its tallest card
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
 const GAP := 12.0
 const FOOT := 4.0                # clear of the sideways scroll bar
+const PEEK := 0.2                # the share of the next card that shows when the fleet is wider than the strip
+const ART_SHAPE := 80.0 / 280.0  # the card portrait's height for its width; a taller well would only add empty bars
+const ART_H := Vector2(44, 64)   # the least and the most a card's picture well stands
+const NAME_SIZES := [22.0, 20.0, 18.0, 17.0]
 
 var C
 var k := 1.0
 var sy_theme: SYTheme
 var row: HBoxContainer
 var summary: HBoxContainer       # the one-line read-out; its host places it under the strip
+var pager: HBoxContainer         # "4 of 5" between two chevrons while the strip scrolls; its host places it
+var over_scene := false          # the strip lies over a live scene (the gantry): its loose words take a dark scrim
+var hover_only := false          # the read-out shows only for a ship other than the selected one (the yard's bench has that one)
 var _art := Callable()           # (ship) -> a YardPortrait dictionary; empty: the strip makes its own
 var _cards := {}                 # uid -> its card button
 var _portraits := {}
 var _reveal_uid := ""
 var _words: Label                # the summary's line
 var _facts := {}                 # uid -> [full line, line without the ability's rule]
+var _names: Array[Label] = []
+var _wells: Array[Control] = []
+var _classes: Array[Label] = []
+var _whole := 0                  # how many whole cards the strip shows at once
+var _count: Label
 var _selected := ""
 var _shown := ""
 
@@ -68,10 +84,47 @@ func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable
 	summary.name = "FleetSummary"
 	_words = Kit.label("", 17, k, SYTheme.TEXT, null, true, 1200.0)
 	_words.size_flags_horizontal = SIZE_EXPAND_FILL
+	_words.add_theme_constant_override("line_spacing", 0)   # _fit_summary keeps its room by the lines alone
 	read[1].add_child(_words)
 	summary.resized.connect(_fit_summary)
+	_build_pager()
 	tree_exiting.connect(func():
-		if is_instance_valid(summary) and summary.get_parent() == null: summary.queue_free())
+		for loose in [summary, pager]:
+			if is_instance_valid(loose) and loose.get_parent() == null: loose.queue_free())
+
+
+func _build_pager() -> void:
+	pager = HBoxContainer.new()
+	pager.name = "FleetPager"
+	pager.mouse_filter = MOUSE_FILTER_IGNORE
+	pager.add_theme_constant_override("separation", Kit.px(8, k))
+	pager.add_child(T3.step_button(k, -1, _step.bind(-1)))
+	_count = Kit.label("", 17, k, SYTheme.TEXT, Kit.mono_font(), false)
+	_count.name = "FleetCount"
+	_count.size_flags_vertical = SIZE_SHRINK_CENTER
+	pager.add_child(_count)
+	pager.add_child(T3.step_button(k, 1, _step.bind(1)))
+	for step in [pager.get_child(0), pager.get_child(2)]:
+		step.tooltip_text = "Scroll the fleet"
+		step.custom_minimum_size.y = Kit.px(24, k)   # no taller than the words beside it
+	pager.hide()
+	var bar := get_h_scroll_bar()
+	bar.value_changed.connect(func(_v): _tell_pager())
+	bar.changed.connect(_tell_pager)
+
+
+func _step(dir: int) -> void:
+	if _cards.is_empty(): return
+	scroll_horizontal += dir * int((_cards.values()[0] as Control).custom_minimum_size.x + Kit.px(GAP, k))
+
+
+func _tell_pager() -> void:
+	if pager == null: return
+	pager.visible = _whole < _cards.size()
+	_count.text = "%d of %d" % [_whole, _cards.size()]
+	var bar := get_h_scroll_bar()
+	(pager.get_child(0) as Button).disabled = bar.value <= bar.min_value + 0.5
+	(pager.get_child(2) as Button).disabled = bar.value >= bar.max_value - bar.page - 0.5
 
 
 func show_fleet(fleet: Array, selected_uid: String, flag_uid: String) -> void:
@@ -80,6 +133,9 @@ func show_fleet(fleet: Array, selected_uid: String, flag_uid: String) -> void:
 		child.queue_free()
 	_cards.clear()
 	_facts.clear()
+	_names.clear()
+	_wells.clear()
+	_classes.clear()
 	_selected = selected_uid
 	_shown = selected_uid
 	for ship: Dictionary in fleet:
@@ -111,17 +167,57 @@ func _reveal_card() -> void:
 		ensure_control_visible(card)
 
 
-# Every ship gets a card, side by side: the whole fleet when it fits, else as many whole cards as do.
+# Every ship gets a card, side by side: the whole fleet when it fits, else as many whole cards as do and the edge of the
+# next one.
 func _fit_width() -> void:
 	var card_w := float(Kit.px(CARD_W, k))
+	_whole = _cards.size()
 	if size.x > 0.0 and not _cards.is_empty():
 		var gap := float(Kit.px(GAP, k))
 		var least := float(Kit.px(CARD_W_MIN, k))
-		var shown := mini(_cards.size(), maxi(2, int(floorf((size.x + gap) / (least + gap)))))
-		card_w = clampf(floorf((size.x - gap * (shown - 1)) / shown), least, card_w)
+		if least * _whole + gap * (_whole - 1) <= size.x + 0.5:
+			card_w = clampf(floorf((size.x - gap * (_whole - 1)) / _whole), least, card_w)
+		else:
+			_whole = mini(_whole - 1, maxi(1, int(floorf((size.x - least * PEEK) / (least + gap)))))
+			card_w = clampf(floorf((size.x - gap * _whole) / (_whole + PEEK)), least, card_w)
 	for card: Button in _cards.values():
 		card.custom_minimum_size.x = card_w
+	var room := card_w - Kit.px(SIDE_PAD, k) * 2.0
+	_fit_names(room)
+	for well in _wells:
+		well.custom_minimum_size.y = clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(ART_H.x, k), Kit.px(ART_H.y, k))
 	_fit_height()
+	_tell_pager()
+
+
+# One header height for every card, two lines at least, so the class, the picture and the bars line up across the row
+# whatever the ships are called (issue 4299). A long name takes the largest size that fits those two lines.
+func _fit_names(room: float) -> void:
+	if _names.is_empty(): return
+	var face := Kit.head_font()
+	var tall := face.get_height(Kit.px(NAME_SIZES[0], k)) * 2.0
+	for l in _names:
+		var fs := Kit.px(NAME_SIZES[-1], k)
+		for design in NAME_SIZES:
+			var try_px := Kit.px(design, k)
+			var widest := 0.0
+			for word in l.text.split(" ", false):
+				widest = maxf(widest, face.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, try_px).x)
+			var high := face.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, room, try_px).y
+			if widest <= room and high <= face.get_height(try_px) * 2.0 + 0.5:
+				fs = try_px
+				break
+		l.add_theme_font_size_override("font_size", fs)
+		tall = maxf(tall, face.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, room, fs).y)
+	for l in _names:
+		l.custom_minimum_size = Vector2(0, ceilf(tall))
+	var body := Kit.body_font()   # a long class ("Super-dreadnought") takes two lines: then every card keeps two
+	var fs := Kit.px(17, k)
+	var two := body.get_height(fs)
+	for l in _classes:
+		two = maxf(two, body.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, room, fs).y)
+	for l in _classes:
+		l.custom_minimum_size.y = ceilf(two)
 
 
 # One height for the row: its tallest card. The bars at a card's foot are never cut and the cards line up.
@@ -144,7 +240,7 @@ func tell(uid: String) -> void:
 # with the ability's rule where every ship's facts fit, else the ability's name alone, wrapped if it must.
 func _fit_summary() -> void:
 	if _words == null: return
-	summary.visible = not _facts.is_empty()
+	summary.visible = not _facts.is_empty() and (not hover_only or _shown != _selected)
 	if _facts.is_empty(): return
 	var face := _words.get_theme_font("font")
 	var font_px := _words.get_theme_font_size("font_size")
@@ -179,8 +275,14 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	if not tags.is_empty():
 		var tag := Kit.label(" · ".join(tags), 17, k, SYTheme.EMBER if active else SYTheme.TEXT2, Kit.head_font(), true)
 		tag.name = "CardTag"
-		tag.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		if over_scene:   # words over the live gantry stand on the kit's scrim, as wide as they are (issue 4299)
+			tag.add_theme_stylebox_override("normal", T3.scrim_box(k, 8.0, 0.0))
+			tag.autowrap_mode = TextServer.AUTOWRAP_OFF
+			tag.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+			tag.grow_vertical = GROW_DIRECTION_BEGIN
+		else:
+			tag.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		tag_slot.add_child(tag)
 
 	var b := Button.new()
@@ -206,7 +308,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right"]:
 		inset.add_theme_constant_override("margin_" + side, Kit.px(SIDE_PAD, k))
-	inset.add_theme_constant_override("margin_top", Kit.px(8, k))
+	inset.add_theme_constant_override("margin_top", Kit.px(6, k))
 	inset.add_theme_constant_override("margin_bottom", Kit.px(10, k))   # the command art keeps a 2 px drop shadow
 	b.add_child(inset)
 	var col := VBoxContainer.new()
@@ -214,23 +316,37 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	inset.add_child(col)
 
 	var ship_name := Kit.role_label(str(ship["name"]).to_upper(), "Shipyard list", "name", k, SYTheme.TEXT, Kit.head_font())
-	ship_name.add_theme_font_size_override("font_size", Kit.px(22 if str(ship["name"]).length() <= 18 else 18, k))
-	Kit.fit_words(ship_name, Kit.px(CARD_W_MIN - SIDE_PAD * 2.0, k), k)
+	ship_name.name = "ShipName"
+	ship_name.autowrap_mode = TextServer.AUTOWRAP_WORD
 	ship_name.size_flags_horizontal = SIZE_EXPAND_FILL
+	_names.append(_header(ship_name))
 	col.add_child(ship_name)
-	col.add_child(Kit.label("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58))
+	var class_line := Kit.label("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], 17, k, SYTheme.TEXT2, null, true, 58)
+	class_line.name = "ShipClass"
+	_classes.append(_header(class_line))
+	col.add_child(class_line)
 	var well := art_well(C, ship, _portrait(ship), sy_theme, k)
-	well.custom_minimum_size.y = Kit.px(60, k)
+	well.custom_minimum_size.y = Kit.px(ART_H.x, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
+	_wells.append(well)
 	col.add_child(well)
 	col.add_child(_bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE)))
 	col.add_child(_bar("Shield", 1.0 if float(d["shMax"]) > 0.0 else 0.0, SYTheme.GLACIER))
+	col.add_child(slot_row(C, ship, k, SYTheme.TEXT2))
 
 	_ignore_input(inset)
 	# A long name wraps to two lines (issue 3005: wrap, never truncate); the row grows to keep every line inside its card.
 	inset.minimum_size_changed.connect(_fit_height)
 	inset.resized.connect(_fit_height)
 	return slot
+
+
+# A header line whose height is the one _fit_names measured for the whole row. clip_text leaves its own wrapping out of the
+# card's height: a name that wrapped at a passing width while the cards were being placed left the row a line too tall.
+static func _header(l: Label) -> Label:
+	l.clip_text = true
+	l.add_theme_constant_override("line_spacing", 0)
+	return l
 
 
 # The summary line for one ship: [with the first sentence of its ability's rule, with the ability's name alone].
@@ -250,6 +366,25 @@ func _lines(ship: Dictionary, d: Dictionary, hull: Dictionary, hull_word: String
 		facts += " · " + honors
 		short += " · " + honors
 	return [facts, short]
+
+
+## A ship's refit slots in one line, "Refits, two pips, 1/2": how many are taken and how many she has. Every screen that
+## asks which ship should take a refit uses it.
+static func slot_row(campaign, ship: Dictionary, scale_k: float, ink: Color) -> HBoxContainer:
+	var total := int(campaign.z0(campaign.HULLS[ship["tpl"]].get("slots")))
+	var used: int = (ship["mods"] as Array).size() if ship.get("mods") is Array else 0
+	var line := HBoxContainer.new()
+	line.name = "SlotRow"
+	line.mouse_filter = MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", Kit.px(6, scale_k))   # three slots still fit the narrowest card
+	var words := Kit.label("Grafts" if campaign._is_chorus() else "Refits", 17, scale_k, ink, null, false)
+	words.custom_minimum_size.x = Kit.px(50, scale_k)
+	line.add_child(words)
+	line.add_child(T3.slot_pips(scale_k, used, total))
+	var figure := Kit.label("%d/%d" % [used, total], 17, scale_k, ink, Kit.mono_font(), false)
+	figure.name = "SlotFigure"
+	line.add_child(figure)
+	return line
 
 
 func _bar(caption: String, share: float, tint: Color) -> HBoxContainer:
@@ -284,7 +419,7 @@ func _portrait(ship: Dictionary) -> Dictionary:
 
 ## A ship's 3/4 portrait filling a steel bezel, or its side silhouette while no model is installed. The offer rows use it
 ## too, so a ship looks the same everywhere it is listed.
-static func art_well(C, ship: Dictionary, art: Dictionary, yard_theme: SYTheme, k: float) -> PanelContainer:
+static func art_well(C, ship: Dictionary, art: Dictionary, yard_theme: SYTheme, k: float, outline: Texture2D = null) -> PanelContainer:
 	var well := PanelContainer.new()
 	well.add_theme_stylebox_override("panel", yard_theme.well_box(k, 2.0, 2.0))
 	well.set_meta("t3_style", SYTheme.T3.UTILITY)
@@ -295,10 +430,10 @@ static func art_well(C, ship: Dictionary, art: Dictionary, yard_theme: SYTheme, 
 	picture.mouse_filter = MOUSE_FILTER_IGNORE
 	if art.get("texture") != null:
 		picture.texture = art["texture"]
-		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED   # the whole ship, never a cropped bow (issue 4299)
 		YardPortrait.bind_target(art, picture)
 	else:
-		picture.texture = Kit.silhouette(HT.code_for(C.factionOfTpl(ship["tpl"]), str(C.HULLS[ship["tpl"]]["cls"])))
+		picture.texture = outline if outline != null else Kit.silhouette(HT.code_for(C.factionOfTpl(ship["tpl"]), str(C.HULLS[ship["tpl"]]["cls"])))
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		picture.modulate = SYTheme.SILHOUETTE_TINT
 	well.add_child(picture)

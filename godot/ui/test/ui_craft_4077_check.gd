@@ -373,8 +373,8 @@ func _check_campaign_ui_and_debrief() -> void:
 		ui.render()
 		await _frames(3)
 		var lin_btns: Array = _btn_words.call(ui.modal_box)
-		check("RECORD SKILL" in lin_btns and not ("CONFIRM CHOICE" in lin_btns),
-			"lineagePick primary button says RECORD SKILL (%s)" % str(lin_btns))
+		check("Record Skill" in lin_btns and not ("Confirm Choice" in lin_btns),
+			"lineagePick primary button says Record Skill (%s)" % str(lin_btns))
 		c.newRun("vex", "sunward")
 		c.close_modal()
 	# 4. Debrief bench cards use T3 recess and clickable portraits have pointing hand cursor

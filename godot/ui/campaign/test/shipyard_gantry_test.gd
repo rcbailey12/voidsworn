@@ -131,7 +131,7 @@ func _run() -> void:
 	yard = _yard()
 	repair = _button("repair", uid)
 	# issue 3225 item 6: "Fully repaired" already says why; the reason moves to the hover instead of a second line
-	check(repair.disabled and repair.text == "Fully repaired" and not _reason_above(repair, "Hull already full.")
+	check(repair.disabled and repair.text == "Fully Repaired" and not _reason_above(repair, "Hull already full.")
 		and repair.tooltip_text.contains("Hull already full."), "a full hull says so once on Repair, with the reason on hover")
 	_check_press(repair, "ui_cancel")
 	_check_partial_repair(s)
@@ -266,12 +266,12 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	ui.render()
 	var uid: String = ship["uid"]
 	var repair := _button("repair", uid)
-	check(not repair.disabled and repair.text == "Repair +18 of 20 hull \u00b7 9 cr", "the visible Repair label shows the partial quote with its purse (issue 4054 B3)")
+	check(not repair.disabled and repair.text == "Repair +18 of 20 Hull \u00b7 9 cr", "the visible Repair label shows the partial quote with its purse (issue 4054 B3)")
 	_hover(repair)
 	var rows := _preview_rows(_yard())
 	var mark := _button("upgradeMk", uid)
 	var quote: Dictionary = C.preview_op("upgradeMk", uid)[0]
-	check(mark.text == "Hull to Mk II\n" + C.numstr(quote["cost"]) + " credits" and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote with unit and disabled reason")
+	check(mark.text == "Hull to Mk II\n" + C.numstr(quote["cost"]) + " cr" and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote with unit and disabled reason")
 	_check_press(repair, "ui_module_install")
 	check(rows.size() == 1 and ship["hp"] == rows[0]["new"] and 9.0 - C.RUN["credits"] == rows[0]["cost"], "the partial repair matches its visible hover row and bill")
 

@@ -207,7 +207,8 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 		panels["drawer"] = yard._tab_drawer.get_global_rect()
 	check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
 	check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
-	check(yard._fleet_scroll.summary.is_visible_in_tree() and yard._fleet_scroll.summary.global_position.y >= strip.end.y, tag + ": its read-out line sits under the cards")
+	# Issue 4299: the read-out names another ship on demand, over the cards, and the cards hold still under the pointer.
+	check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room to the gantry")
 	check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
 	for a in panels:
 		check(screen.encloses(panels[a]), "%s: the %s fits the window" % [tag, a])
@@ -390,7 +391,7 @@ func _check_flagship() -> void:
 	check(_order(yard, "setFlagship").disabled, "the flagship cannot be made flagship again")
 	_pick(heir["uid"])
 	var order := _order(yard, "setFlagship")
-	check(not order.disabled and order.text == "Make flagship", "another ship can take the flag")
+	check(not order.disabled and order.text == "Make Flagship", "another ship can take the flag")
 	var ear := CueEar.new()
 	var old_sound = Kit.sound
 	Kit.sound = ear
@@ -406,7 +407,7 @@ func _check_flagship() -> void:
 	C.shipyardScreen(stop)
 	await _resize(Vector2i(1920, 1080), 1.0)
 	order = _order(_yard(), "setFlagship")
-	check(not order.disabled and order.text == "Keep as flagship", "a stand-in flagship can be confirmed")
+	check(not order.disabled and order.text == "Keep as Flagship", "a stand-in flagship can be confirmed")
 	order.pressed.emit()
 	check(C.RUN["flagUid"] == heir["uid"] and not C.RUN.has("flagFallback"), "confirming keeps the flag where it is")
 

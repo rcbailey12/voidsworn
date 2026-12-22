@@ -32,13 +32,16 @@ func _caps_for(n: Node, act: String, arg: String, out: Array) -> void:
 		if ch.has_meta("press_act") and str(ch.get_meta("press_act")) == act and str(ch.get_meta("press_arg")) == arg:
 			for l in _labels(ch):
 				out.append(l.text)
+			# a reward card's digit (reward_card.gd) and the kit's own keycap (T3.keycap), which the Reroll order wears
+			for cap in ch.find_children("keycap", "PanelContainer", true, false) + ch.find_children("T3Keycap*", "PanelContainer", true, false):
+				for l in cap.find_children("*", "Label", true, false): out.append(l.text)
 		_caps_for(ch, act, arg, out)
 
 
 func _labels(n: Node) -> Array:
 	var r := []
 	for ch in n.get_children(true):
-		if ch is Label and ((ch as Label).has_theme_stylebox_override("normal") or ch.name == "ShortcutHint"):
+		if ch is Label and ((ch as Label).has_theme_stylebox_override("normal")):
 			r.append(ch)
 		r.append_array(_labels(ch))
 	return r
@@ -49,44 +52,14 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 		var button := node as Button
 		var act := str(button.get_meta("press_act", ""))
 		if act != "boonReroll": continue
-		var hints := _labels(button)
-		_ok(hints.size() == 1, "B1 %s has one shortcut hint" % act)
-		if hints.size() != 1: continue
-		var hint := hints[0] as Label
-		var button_rect := button.get_global_rect()
-		var hint_rect := hint.get_global_rect()
-		var text_width := button.get_theme_font("font").get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, button.get_theme_font_size("font_size")).x
-		var style := button.get_theme_stylebox("normal")
-		var text_end := button_rect.position.x + style.get_margin(SIDE_LEFT) + text_width
-		var text_area_end := button_rect.end.x - style.get_margin(SIDE_RIGHT)
-		_ok(text_end <= text_area_end and text_area_end < hint_rect.position.x and button_rect.encloses(hint_rect),
-			"B1 %s text fits in its reserved area (%.1f to %.1f); hint starts at %.1f" % [act, text_end, text_area_end, hint_rect.position.x])
-		_ok(not hint.has_theme_stylebox_override("normal"), "B1 %s uses plain shortcut text" % act)
-		button.grab_focus()
-		var accept := InputEventAction.new()
-		accept.action = "ui_accept"
-		accept.pressed = true
-		root.push_input(accept)
-		await process_frame
-		var pressed := button.get_theme_stylebox("pressed")
-		var ink := hint.get_theme_color("font_color").srgb_to_linear().get_luminance()
-		var fill_col := Color("#12151a")
-		if pressed is StyleBoxFlat:
-			fill_col = (pressed as StyleBoxFlat).bg_color
-		elif pressed is StyleBoxTexture and (pressed as StyleBoxTexture).texture != null:
-			var img := (pressed as StyleBoxTexture).texture.get_image()
-			if img != null and not img.is_empty():
-				fill_col = img.get_pixel(img.get_width() / 2, img.get_height() / 2)
-		var fill := fill_col.srgb_to_linear().get_luminance()
-		var ratio := (maxf(ink, fill) + 0.05) / (minf(ink, fill) + 0.05)
-		_ok(button.get_draw_mode() == BaseButton.DRAW_PRESSED and ratio >= 4.5,
-			"B1 %s keeps the shortcut legible during a keyboard press (%.2f:1)" % [act, ratio])
-		_ok(hint.get_theme_color("font_color") == button.get_theme_color("font_pressed_color"),
-			"B1 %s shortcut follows the button's pressed text colour" % act)
-		root.gui_release_focus()
-		accept.pressed = false
-		root.push_input(accept)
+		# Issue 4299: the footer's quiet order, dressed as Keep in Hold is: its words, then its key on a keycap.
+		var words := button.find_children("*", "Label", true, false)
+		_ok(words.size() == 2 and words[0].text.begins_with("Reroll the Offer (") and words[1].text == "R", "B1 %s says what it does and its key (%s)" % [act, str(words.map(func(l): return l.text))])
+		if words.size() != 2: continue
+		var room := button.get_global_rect()
+		_ok(words.all(func(l): return room.encloses(l.get_global_rect())) and words[0].get_global_rect().end.x < words[1].get_global_rect().position.x,
+			"B1 %s keeps its words and its key apart, inside the button" % act)
+		_ok(button.get_theme_stylebox("normal") is StyleBoxTexture and button.size.y >= ui.px(44), "B1 %s is a framed kit button" % act)
 
 
 func _key(code: int) -> void:
@@ -150,16 +123,24 @@ func _run() -> void:
 	for i in range(mini(9, on.size())):
 		var caps := []
 		_caps_for(ui.modal_box, str(on[i][0]), str(on[i][1]), caps)
-		_ok(caps.has(str(i + 1)), "key %d (%s) shows its cap in the dialog (caps %s)" % [i + 1, on[i][0], str(caps)])
+		# Issue 4299 (A5): the digits belong to the protocols, and the reroll has a letter of its own.
+		var want := "R" if on[i][0] == "boonReroll" else str(i + 1)
+		_ok(caps.has(want), "key %s (%s) shows its cap in the dialog (caps %s)" % [want, on[i][0], str(caps)])
 		if on[i][0] == "boonReroll":
 			reroll_key = i
 	_ok(reroll_key >= 0, "Reroll is offered")
 	_ok(not on.any(func(a): return a[0] == "boonDecline"), "issue 4049 Package 2A: the boon offer has no Decline")
 	if reroll_key >= 0:
 		var before := JSON.stringify(c.modal_d["data"]["offer"])
-		await _key(KEY_KP_1 + reroll_key)   # item 26: the keypad's digits work in a dialog too
+		var held: int = c.or_(c.RUN.get("boons"), []).size()
+		await _key(KEY_KP_2)   # item 26: the keypad's digits work in a dialog too
 		await _frames()
-		_ok(c.modal_d != null and str(c.modal_d.get("kind", "")) == "boon" and JSON.stringify(c.modal_d["data"]["offer"]) != before, "pressing Reroll's key (on the keypad) rerolls the offer")
+		_ok(c.modal_d != null and ui._pick.at == 1 and c.or_(c.RUN.get("boons"), []).size() == held and JSON.stringify(c.modal_d["data"]["offer"]) == before,
+			"a digit (on the keypad) selects its protocol and takes nothing")
+		await _key(KEY_R)
+		await _frames()
+		_ok(c.modal_d != null and str(c.modal_d.get("kind", "")) == "boon" and JSON.stringify(c.modal_d["data"]["offer"]) != before, "pressing Reroll's key rerolls the offer")
+		_ok(ui._pick.at == -1, "a new offer opens with nothing selected")
 	# item 26: Esc on the relic pick goes Back to the event
 	var relics: Array = c.RELICS.keys().slice(0, 2)
 	c.RUN["relics"] = relics

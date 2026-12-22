@@ -290,7 +290,7 @@ func _check_screen() -> void:
 		check(b.get_meta("t3_style", &"") == &"command" and b.has_meta("t3_picked"), "fleet card %s is T3.wire_pick" % b.get_meta("yard_ship"))
 		picked_cards += 1 if b.get_meta("t3_picked", false) else 0
 	check(picked_cards == 1, "exactly one active fleet card (got %d)" % picked_cards)
-	# orders: the kit's raised command button; Leave: the kit's ember go button
+	# orders and Leave: the kit's raised command button. Leaving is quiet, so an inspected Buy is the one ember (issue 4299)
 	var face_norm := _face_extremes("t3_cmd_normal")
 	var face_hover := _face_extremes("t3_cmd_hover")
 	var orders := 0
@@ -300,9 +300,12 @@ func _check_screen() -> void:
 		if b.has_meta("yard_tab") or b.has_meta("yard_ship") or b.get_meta("t3_style", &"") != &"command":
 			continue
 		var tex: Texture2D = (b.get_theme_stylebox("normal") as StyleBoxTexture).texture
+		if b.has_meta("toggle"):   # Compare: the kit's lit pick while it is on (issue 4299)
+			check(tex == T3.art_texture("t3_cmd_active" if yard._compare else "t3_cmd_normal", kk), "the Compare toggle wears its own state")
+			continue
 		if b.has_meta("finish"):
 			leave += 1
-			check(tex == T3.art_texture("t3_cmd_ember_normal", kk), "%s is the kit's ember go button (T3.go)" % b.text)
+			check(tex == T3.art_texture("t3_cmd_normal", kk) and str(b.get_meta("go_text", "")).begins_with("Leave "), "%s is a quiet command button" % b.get_meta("go_text", ""))
 			continue
 		orders += 1
 		check(tex == T3.art_texture("t3_cmd_normal", kk), "order %s rests on the kit's command button" % b.text)

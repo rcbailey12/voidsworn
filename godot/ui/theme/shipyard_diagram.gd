@@ -9,7 +9,9 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 
-const BOW_SCREEN_RAD := PI   # Bow points left into the Fore cone (matches Shipyard R6)
+# The bow points right, port up and starboard down, as in the bay, on the offer cards and in the battle's arc icons
+# (issue 4299: the bench used to be the one place that faced left).
+const BOW_SCREEN_RAD := 0.0
 
 ## Issue 4000 (Wave 2B, Option B): hovering a cone names its gun (the screen lights that armament row).
 signal weapon_hovered(idx: int)
@@ -21,7 +23,7 @@ var _overlaps: Array = []         # Array of computed Fore + Flank overlap wedge
 var _key_ranges: Array[int] = []  # Sorted unique weapon ranges (e.g. [2, 5, 7])
 var _max_hex := 7
 var _ship_tex: Texture2D = null
-var _ship_tex_flip_h := false
+var _ship_tex_flat := false           # it is the side silhouette, not a top-down render
 var _shield_tex: Texture2D = null
 var _is_two_hex := false
 var _has_shield := false
@@ -36,7 +38,7 @@ var _proposal := false
 var _proposed: Array = []
 var _proposed_max_hex := 0
 var _proposed_tex: Texture2D = null
-var _proposed_flip := false
+var _proposed_flat := false
 var _proposed_shield := false     # the proposed ship carries shields (the Glacier ring follows it while inspected)
 var _compare := true              # false: an offer stands alone (C Compare off), no outline and no ghost
 var _delta := {}
@@ -63,10 +65,10 @@ static func arc_span_from_rules(rules, arc: String, chaser := false) -> Dictiona
 	return SYTheme.arc_span(rules, arc, chaser)   # one probe of rules.gd for the drawn cone and the hover words
 
 
-func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown_tex: Texture2D = null, flip_fallback := false, shield_tex: Texture2D = null) -> void:
+func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown_tex: Texture2D = null, flat_fallback := false, shield_tex: Texture2D = null) -> void:
 	k = scale_k
 	_ship_tex = topdown_tex
-	_ship_tex_flip_h = flip_fallback
+	_ship_tex_flat = flat_fallback
 	_shield_tex = shield_tex
 	if _shield_tex == null:
 		var tmp_theme := SYTheme.new()
@@ -217,7 +219,7 @@ static func _cover(records: Array, max_hex: int) -> PackedByteArray:
 
 
 ## Inspect a proposed ship (a refit, a Mark upgrade or a Hull Broker offer) against the configured one. Read-only.
-func set_proposal(C, derived_after: Dictionary, proposed_tex: Texture2D = null, flip := false, compare := true) -> void:
+func set_proposal(C, derived_after: Dictionary, proposed_tex: Texture2D = null, flat := false, compare := true) -> void:
 	_proposal = true
 	_compare = compare
 	_proposed = _records(C, derived_after)
@@ -225,7 +227,7 @@ func set_proposal(C, derived_after: Dictionary, proposed_tex: Texture2D = null, 
 	for w: Dictionary in _proposed:
 		_proposed_max_hex = maxi(_proposed_max_hex, int(w["max_range"]))
 	_proposed_tex = proposed_tex
-	_proposed_flip = flip
+	_proposed_flat = flat
 	_proposed_shield = float(derived_after.get("shMax", 0.0)) > 0.0
 	_compute_delta()
 	_set_hover(-1)
@@ -408,15 +410,15 @@ func _compute_layout() -> Dictionary:
 		w = float(Kit.px(440.0, k))
 	if h <= 4.0:
 		h = float(Kit.px(250.0, k))
-	# Reserve left margin for callout labels and right margin for ring numbers
-	var left_pad := minf(w * 0.34, float(Kit.px(154.0, k)))
-	var right_pad := float(Kit.px(28.0, k))
+	# The callouts stand on the right, off the bow; the ring numbers run out astern, on the left.
+	var left_pad := float(Kit.px(28.0, k))
+	var right_pad := minf(w * 0.34, float(Kit.px(154.0, k)))
 	var top_pad := float(Kit.px(12.0, k))
 	var bot_pad := float(Kit.px(14.0, k))
 	var avail_w := maxf(60.0, w - left_pad - right_pad)
 	var avail_h := maxf(60.0, h - top_pad - bot_pad)
 	var r_max := minf(avail_h * 0.49, avail_w * 0.49)
-	var cx := left_pad + avail_w * 0.48
+	var cx := left_pad + avail_w * 0.52
 	var cy := top_pad + avail_h * 0.50
 	var px_per_hex := r_max / float(maxi(1, _scale_hex()))
 	return {
@@ -542,26 +544,27 @@ func _draw() -> void:
 		var ring_sz := Vector2(ship_len * 1.18, ship_h * 1.24)
 		draw_texture_rect(_shield_tex, Rect2(center - ring_sz * 0.5, ring_sz), false, Color.WHITE)
 	if _proposal and _proposed_tex != null:
-		# Hull to hull: the current hull stays as a dim ghost under the offer, both bow left on one facing.
+		# Hull to hull: the current hull stays as a dim ghost under the offer, both on one facing.
 		if _compare:
-			_draw_ship_center(center, ship_len, ship_h, _ship_tex, _ship_tex_flip_h, 0.32)
-		_draw_ship_center(center, ship_len, ship_h, _proposed_tex, _proposed_flip)
+			_draw_ship_center(center, ship_len, ship_h, _ship_tex, _ship_tex_flat, 0.32)
+		_draw_ship_center(center, ship_len, ship_h, _proposed_tex, _proposed_flat)
 	else:
-		_draw_ship_center(center, ship_len, ship_h, _ship_tex, _ship_tex_flip_h)
+		_draw_ship_center(center, ship_len, ship_h, _ship_tex, _ship_tex_flat)
 
-	# 6. Hex range labels along the right horizontal axis (e.g. 2  5  7)
+	# 6. Hex range labels astern, out along the left horizontal axis (e.g. 7  5  2)
 	var mono := Kit.mono_font()
 	var ring_fs := Kit.px(17.0, k)
-	var last_x := center.x + ship_len * 0.54 + float(Kit.px(4.0, k))
+	var next_end := center.x - ship_len * 0.54 - float(Kit.px(4.0, k))   # where the next label out has to end
 	for h_i in _key_ranges:
 		var text := str(h_i)
 		var tw := mono.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, ring_fs).x
-		var rx := maxf(last_x, center.x + float(h_i) * px_per_hex + float(Kit.px(4.0, k)))
-		if rx + tw > lay["width"] - float(Kit.px(4.0, k)):
-			rx = center.x + float(h_i) * px_per_hex - tw - float(Kit.px(4.0, k))
+		var ring_x := center.x - float(h_i) * px_per_hex
+		var rx := minf(next_end, ring_x - float(Kit.px(4.0, k))) - tw
+		if rx < float(Kit.px(4.0, k)):
+			rx = ring_x + float(Kit.px(4.0, k))
 		var baseline := center.y + (mono.get_ascent(ring_fs) - mono.get_descent(ring_fs)) * 0.5
 		draw_string(mono, Vector2(rx, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, ring_fs, SYTheme.TEXT2)
-		last_x = rx + tw + float(Kit.px(6.0, k))
+		next_end = rx - float(Kit.px(6.0, k))
 
 	# 7. Crisp callout labels and leaders (17 px floor, dynamically derived from rules)
 	_draw_callouts(lay, stroke, guns)
@@ -670,34 +673,27 @@ func _draw_dashed_arc(center: Vector2, radius: float, a0: float, a1: float, col:
 		draw_arc(center, radius, s0, s1, 4, col, width, true)
 
 
-func _draw_ship_center(center: Vector2, max_w: float, max_h: float, tex: Texture2D, flip: bool, alpha := 1.0) -> void:
+# flat: the texture is the side silhouette (no top-down render is installed). It faces right already; it only takes the
+# hull's bone ink.
+func _draw_ship_center(center: Vector2, max_w: float, max_h: float, tex: Texture2D, flat: bool, alpha := 1.0) -> void:
 	if tex != null:
 		var native := tex.get_size()
 		if native.x > 0.0 and native.y > 0.0:
 			var sc := minf(max_w / native.x, max_h / native.y)
 			var sz := native * sc
 			var rect := Rect2(center - sz * 0.5, sz)
-			var tint := Color(Color.WHITE if not flip else SYTheme.HULL_BONE, alpha)
-			if flip:
-				# Flip horizontally so bow points left (Keel side silhouettes face right)
-				# A negative rect width is not honoured by every renderer (OpenGL drew it shifted a full width right,
-				# over the range labels); mirror through the canvas transform instead.
-				draw_set_transform(Vector2(center.x * 2.0, 0.0), 0.0, Vector2(-1.0, 1.0))
-				draw_texture_rect(tex, rect, false, tint)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-			else:
-				draw_texture_rect(tex, rect, false, tint)
+			draw_texture_rect(tex, rect, false, Color(SYTheme.HULL_BONE if flat else Color.WHITE, alpha))
 			return
 	# Fallback directional ship marker when no silhouette asset exists at all
 	var hw := max_w * 0.45
 	var hh := max_h * 0.34
 	var hull_pts := PackedVector2Array([
-		center + Vector2(-hw, 0.0),
-		center + Vector2(-hw * 0.25, -hh),
-		center + Vector2(hw * 0.85, -hh * 0.72),
 		center + Vector2(hw, 0.0),
-		center + Vector2(hw * 0.85, hh * 0.72),
-		center + Vector2(-hw * 0.25, hh),
+		center + Vector2(hw * 0.25, -hh),
+		center + Vector2(-hw * 0.85, -hh * 0.72),
+		center + Vector2(-hw, 0.0),
+		center + Vector2(-hw * 0.85, hh * 0.72),
+		center + Vector2(hw * 0.25, hh),
 	])
 	draw_colored_polygon(hull_pts, Color(SYTheme.HULL_BONE, alpha))
 
@@ -719,99 +715,88 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		if not rep.has(key) or int(w["max_range"]) > int(rep[key]["max_range"]):
 			rep[key] = w
 
-	# Top-left: Starboard weapon (upper cone)
-	if rep.has("S"):
-		var s: Dictionary = rep["S"]
-		var label := "%s (%d)" % [s["short_name"], int(s["max_range"])]
-		var y_top := float(Kit.px(22.0, k))
-		_text_back(body, Vector2(pad_x, y_top), label, fs)
-		draw_string(body, Vector2(pad_x, y_top), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
-		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(s["start_deg"]) + float(s["end_deg"])) * 0.5)
-		var anchor := center + Vector2(cos(a_mid), sin(a_mid)) * (float(s["max_range"]) * px_per_hex)
-		var start_pt := Vector2(pad_x + tw + float(Kit.px(8.0, k)), y_top - float(Kit.px(5.0, k)))
-		var elbow := Vector2(anchor.x, start_pt.y)
-		if elbow.x > start_pt.x:
-			draw_line(start_pt, elbow, SYTheme.CALLOUT_LINE, stroke, true)
-			draw_line(elbow, anchor, SYTheme.CALLOUT_LINE, stroke, true)
+	# Every gun callout ends on the right edge, off the bow; its leader runs back to the cone it names.
+	var edge := w_box - pad_x
+	if rep.has("P"):   # top right, over the upper cone
+		_side_callout(lay, rep["P"], Vector2(edge, float(Kit.px(22.0, k))), fs, stroke)
 
-	# Upper-left sub-callout: Fore + Flank overlap wedge
+	# Under it: the Fore + Flank overlap wedge, on the port side when it has one
 	if not _overlaps.is_empty() and not _proposal:
 		var ov: Dictionary = _overlaps[0]
-		# Prefer positive (Starboard/upper) overlap wedge for the top-left callout
 		for cand: Dictionary in _overlaps:
-			if float(cand["start_deg"]) >= 0.0:
+			if float(cand["end_deg"]) <= 0.0:
 				ov = cand
 				break
 		var lo := int(round(minf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
 		var hi := int(round(maxf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
 		var ov_label := "%d-%d° overlap" % [lo, hi]   # issue 4054 B3: the degree sign
 		var y_ov := float(Kit.px(48.0, k))
-		draw_string(body, Vector2(pad_x, y_ov), ov_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.OVERLAP_TEXT)
 		var tw := body.get_string_size(ov_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		_text_back(body, Vector2(edge - tw, y_ov), ov_label, fs)
+		draw_string(body, Vector2(edge - tw, y_ov), ov_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.OVERLAP_TEXT)
 		var a_ov := BOW_SCREEN_RAD + deg_to_rad((float(ov["start_deg"]) + float(ov["end_deg"])) * 0.5)
 		var target := center + Vector2(cos(a_ov), sin(a_ov)) * (float(ov["max_range"]) * px_per_hex * 0.72)
-		var p0 := Vector2(pad_x + tw + float(Kit.px(8.0, k)), y_ov - float(Kit.px(5.0, k)))
-		draw_line(p0, target, Color(SYTheme.OVERLAP_TEXT, 0.72), stroke, true)
+		var p0 := Vector2(edge - tw - float(Kit.px(8.0, k)), y_ov - float(Kit.px(5.0, k)))
+		if p0.x > target.x:
+			draw_line(p0, target, Color(SYTheme.OVERLAP_TEXT, 0.72), stroke, true)
 
-	# Mid-left: Fore weapon
+	# Middle right: the Fore gun, dead ahead
 	if rep.has("F"):
 		var f: Dictionary = rep["F"]
 		var label := "%s (%d)" % [f["short_name"], int(f["max_range"])]
-		var y_mid := center.y + float(Kit.px(5.0, k))
-		_text_back(body, Vector2(pad_x, y_mid), label, fs)
-		draw_string(body, Vector2(pad_x, y_mid), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var anchor := center + Vector2(-float(f["max_range"]) * px_per_hex, 0.0)
-		var p0 := Vector2(pad_x + tw + float(Kit.px(8.0, k)), center.y)
-		if anchor.x > p0.x:
+		var at := Vector2(edge - tw, center.y + float(Kit.px(5.0, k)))
+		_text_back(body, at, label, fs)
+		draw_string(body, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
+		var anchor := center + Vector2(float(f["max_range"]) * px_per_hex, 0.0)
+		var p0 := Vector2(at.x - float(Kit.px(8.0, k)), center.y)
+		if p0.x > anchor.x:
 			draw_line(p0, anchor, SYTheme.CALLOUT_LINE, stroke, true)
 
-	# Bottom-left: Port weapon (lower cone)
-	if rep.has("P"):
-		var p_w: Dictionary = rep["P"]
-		var label := "%s (%d)" % [p_w["short_name"], int(p_w["max_range"])]
-		var y_bot := h_box - float(Kit.px(10.0, k)) - corner_note_h   # issue 4030 R3: clear of the yard's damage pill
-		_text_back(body, Vector2(pad_x, y_bot), label, fs)
-		draw_string(body, Vector2(pad_x, y_bot), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
-		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(p_w["start_deg"]) + float(p_w["end_deg"])) * 0.5)
-		var anchor := center + Vector2(cos(a_mid), sin(a_mid)) * (float(p_w["max_range"]) * px_per_hex)
-		var start_pt := Vector2(pad_x + tw + float(Kit.px(8.0, k)), y_bot - float(Kit.px(5.0, k)))
-		var elbow := Vector2(anchor.x, start_pt.y)
-		if elbow.x > start_pt.x:
-			draw_line(start_pt, elbow, SYTheme.CALLOUT_LINE, stroke, true)
-			draw_line(elbow, anchor, SYTheme.CALLOUT_LINE, stroke, true)
+	if rep.has("S"):   # bottom right, under the lower cone
+		_side_callout(lay, rep["S"], Vector2(edge, h_box - float(Kit.px(10.0, k))), fs, stroke)
 
-	# Top-right note for two-hex hulls: rules.gd measures distance from nearest occupied hex (bow or stern)
+	# Top left, for two-hex hulls: rules.gd measures distance from the nearest occupied hex (bow or stern)
 	if _is_two_hex:
 		var nom := "Nominal (2-hex hull)"
-		var nom_w := body.get_string_size(nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(4.0, k)))
-		_text_back(body, Vector2(nx, float(Kit.px(22.0, k))), nom, fs)   # issue 4054 A3: the range ring never crosses it
-		draw_string(body, Vector2(nx, float(Kit.px(22.0, k))), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+		var at := Vector2(float(Kit.px(4.0, k)), float(Kit.px(22.0, k)))
+		_text_back(body, at, nom, fs)   # issue 4054 A3: the range ring never crosses it
+		draw_string(body, at, nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
-	# Bottom-right: All-round / Flak weapon
+	# Bottom left: the all-round or flak gun, above the yard's damage pill (issue 4030 R3)
 	if rep.has("T"):
 		var t_w: Dictionary = rep["T"]
 		var fl_name := str(t_w["name"])
 		var fl_sub := "%d hex point defense" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
-		var w1 := body.get_string_size(fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var w2 := body.get_string_size(fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var block_w := maxf(w1, w2)
-		var rx := maxf(center.x + float(Kit.px(26.0, k)), w_box - block_w - float(Kit.px(4.0, k)))
-		var y2 := h_box - float(Kit.px(4.0, k))
+		var lx := float(Kit.px(4.0, k))
+		var y2 := h_box - float(Kit.px(4.0, k)) - corner_note_h
 		var y1 := y2 - line_h
 		var ring_r := float(t_w["max_range"]) * px_per_hex
-		var target_pt := Vector2(rx - float(Kit.px(6.0, k)), y1 - float(Kit.px(5.0, k)))
+		var target_pt := Vector2(lx + body.get_string_size(fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + float(Kit.px(6.0, k)), y1 - float(Kit.px(5.0, k)))
 		var dir := (target_pt - center).normalized()
-		var p_ring := center + dir * ring_r
-		draw_line(p_ring, target_pt, SYTheme.FLAK_EDGE, stroke, true)
+		if target_pt.distance_to(center) > ring_r:
+			draw_line(center + dir * ring_r, target_pt, SYTheme.FLAK_EDGE, stroke, true)
 		# Issue 4054 A3: a quiet well-coloured backing under both lines, so the outer ring stops at the words.
-		_text_back(body, Vector2(rx, y1), fl_name, fs)
-		_text_back(body, Vector2(rx, y2), fl_sub, fs)
-		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
-		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+		_text_back(body, Vector2(lx, y1), fl_name, fs)
+		_text_back(body, Vector2(lx, y2), fl_sub, fs)
+		draw_string(body, Vector2(lx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
+		draw_string(body, Vector2(lx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+
+
+# One broadside's name, ending at `at` (its baseline's right end), with a leader along to its cone and down onto it.
+func _side_callout(lay: Dictionary, w: Dictionary, at: Vector2, fs: int, stroke: float) -> void:
+	var body := Kit.body_font()
+	var label := "%s (%d)" % [w["short_name"], int(w["max_range"])]
+	var from := Vector2(at.x - body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, at.y)
+	_text_back(body, from, label, fs)
+	draw_string(body, from, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
+	var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(w["start_deg"]) + float(w["end_deg"])) * 0.5)
+	var anchor: Vector2 = lay["center"] + Vector2(cos(a_mid), sin(a_mid)) * (float(w["max_range"]) * float(lay["px_per_hex"]))
+	var start := Vector2(from.x - float(Kit.px(8.0, k)), at.y - float(Kit.px(5.0, k)))
+	var elbow := Vector2(anchor.x, start.y)
+	if elbow.x < start.x:
+		draw_line(start, elbow, SYTheme.CALLOUT_LINE, stroke, true)
+		draw_line(elbow, anchor, SYTheme.CALLOUT_LINE, stroke, true)
 
 
 # Issue 4054 A3: a subtle dark plate behind a callout (baseline at pos), in the well's own colour, so hex range rings

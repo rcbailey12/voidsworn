@@ -6,7 +6,7 @@ const Campaign := preload("res://campaign/campaign.gd")
 const UI := preload("res://ui/campaign/campaign_ui.gd")
 const Chip := preload("res://ui/campaign/explain_chip.gd")
 const Strip := preload("res://ui/campaign/fleet_card_strip.gd")
-const Offer := preload("res://ui/campaign/refit_offer_card.gd")
+const RefitPick := preload("res://ui/campaign/refit_pick.gd")
 const Bindings := preload("res://ui/theme/key_bindings.gd")
 const Scale := preload("res://ui/ui_scale.gd")
 
@@ -149,7 +149,10 @@ func _chips() -> void:
 		click.pressed = down
 		click.position = motion.position
 		root.push_input(click, true)
-	_check(float(c.RUN["credits"]) == before + 40, "click through the chip takes exactly one choice")
+	_check(float(c.RUN["credits"]) == before, "click through the chip selects the choice and takes nothing yet")
+	await _key(KEY_ENTER)
+	await _key(KEY_ENTER)
+	_check(float(c.RUN["credits"]) == before + 40, "Enter takes the choice exactly once")
 	motion.position = Vector2.ZERO
 	root.push_input(motion, true)
 
@@ -175,37 +178,40 @@ func _refits() -> void:
 	var snapshot := str(c.RUN) + c.save_text() + str(c.rng.rng_s)
 	await _settle()
 	var strips := _nodes(Strip)
-	_check(strips.size() == 1 and _nodes(Offer).size() == 2, "shared cards over battle")
-	if strips.is_empty(): return
+	var picks := _nodes(RefitPick)
+	_check(strips.size() == 1 and picks.size() == 1 and picks[0].cards.size() == 2, "two refit cards and one fleet row over battle")
+	if strips.is_empty() or picks.is_empty(): return
 	var strip := strips[0] as Strip
-	var old_fit := _nodes(Offer)[0].foot.get_child(0).get_child(0) as Button
-	strip.ship_picked.emit(c.RUN["fleet"][1])
-	old_fit.pressed.emit()
-	_check(c.modal_d != null and c.modal_d["kind"] == "mod", "an old fit button cannot claim a reward")
+	var pick := picks[0] as RefitPick
+	pick.fit.pressed.emit()
+	_check(c.modal_d != null and c.modal_d["kind"] == "mod", "nothing is picked yet, so the first press only selects")
+	var asks := func() -> Array: return ui.modal_box.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("go_text") and b.is_visible_in_tree())
+	_check(asks.call().size() == 2, "one Fit and Keep pair for every refit and ship (%d buttons)" % asks.call().size())
 	strip.card_for(c.RUN["fleet"][0]["uid"]).grab_focus()
 	for i in 9: await _key(KEY_TAB)
 	_check(strip.card_for(last["uid"]).has_focus(), "Tab reaches ship ten")
 	await _key(KEY_ENTER)
 	await _settle()
-	var card := _nodes(Offer)[0] as Offer
-	_check(card.offer == last and strip.scroll_horizontal > 0, "picked ship is visible and drives the offers")
+	_check(c.modal_d != null and pick.target == last and strip.scroll_horizontal > 0, "Enter on a ship card picks that ship and fits nothing")
+	_check(strip.pager.is_visible_in_tree(), "a fleet wider than the row says so")
+	await _key(KEY_2)
+	_check(pick.module == "cogitator" and c.modal_d != null, "a digit selects its refit and takes nothing")
+	await _key(KEY_1)
+	var card: Control = pick.cards["prow"]
 	var delta := ""
-	for value in card.figures.get_children():
+	for value in card.find_children("*", "Label", true, false):
 		if value.has_meta("offer_delta") and value.get_meta("offer_delta") == "max_hull":
 			delta = value.text
 	var dialog := ui.modal_box.find_child("CampaignDialog", true, false) as Control
 	_check(root.get_visible_rect().encloses(dialog.get_global_rect()), "reward fits the viewport")
 	_check(card.size.x <= ui._modal_scroll.size.x, "wide row fits the scroll area")
 	_check(snapshot == str(c.RUN) + c.save_text() + str(c.rng.rng_s), "previews leave run, save and RNG untouched")
-	var key := ui._key_for(ui._modal_acts, "fitRewardRefit", "prow:" + str(last["uid"]))
-	_check(not key.is_empty(), "fit on ship ten has a number")
-	if key.is_empty(): return
-	var fit := card.foot.get_child(0).get_child(0) as Button
-	var cap := fit.get_node_or_null("keycap") as Label
-	_check(cap != null and cap.text == key and fit.text.contains(last["name"]), "fit names the ship and shows the live shortcut")
+	var target_card := strip.card_for(last["uid"])
+	_check(target_card.is_visible_in_tree() and pick.fit.get_meta("go_text", "").begins_with("Fit on ") and pick.fit.get_meta("go_key", "") == "Enter",
+		"the one Fit button names its ship and shows Enter (%s)" % pick.fit.get_meta("go_text", ""))
 	var old := float(c.derive(last)["maxHp"])
-	await _key(KEY_0 + int(key))
-	_check(last["mods"] == ["prow"] and c.RUN["inventory"] == ["auspex"], "shortcut fits the chosen ship and leaves the hold alone")
+	await _key(KEY_ENTER)
+	_check(last["mods"] == ["prow"] and c.RUN["inventory"] == ["auspex"], "Enter fits the chosen ship and leaves the hold alone")
 	_check(delta == "+" + c.hull_text(float(c.derive(last)["maxHp"]) - old), "inline hull delta equals actual fit")
 
 
