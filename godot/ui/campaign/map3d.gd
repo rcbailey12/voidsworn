@@ -1916,17 +1916,14 @@ func _caption_at(id: String, box: Vector2, taken: Array, sun_rect: Rect2, left: 
 # nearest clear spot round them. They never cover a bracket, a stop's icon, the sun or a control, and never leave the window.
 const HERE_GAP := 6.0            # design px between the brackets and the words
 const HERE_RINGS := [0.0, 28.0, 64.0, 112.0, 176.0, 260.0, 370.0, 500.0]   # design px further out, nearest first
-var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying, or with your stop out of sight)
-var here_lead := PackedVector2Array()   # the thin line back to the brackets when the words stand off them, if one can be drawn clear
+var here_caption_rect := Rect2() # the box both lines took last frame (empty while flying, or with your fleet out of sight)
 var _here_slot := 0              # the spot it held last frame: the camera's slow drift must not make it hop
 func _here_caption_at(natural: Vector2, box: Vector2, id: String, hulls: Rect2, sun_rect: Rect2, left: float, s: float) -> Vector2:
 	var gap := HERE_GAP * s
 	var page := Rect2(left, 8.0 * s, size.x - 8.0 * s - left, size.y - 16.0 * s)
 	if page.size.x < box.x or page.size.y < box.y: return Vector2.INF   # no room on the map at all (it has no size before its first layout)
+	if not _here_in_sight(left, s): return Vector2.INF
 	var held: Rect2 = place_marks.get("here", Rect2(natural, Vector2(box.x, 0.0)))
-	var view := Rect2(Vector2.ZERO, size)
-	if not view.intersects(held) and not (token != null and view.has_point(_screen(token.position))):
-		return Vector2.INF   # the stop and the flagship are both out of sight: the words leave with them
 	var x := clampf(natural.x, left, maxf(left, page.end.x - box.x))
 	var under := maxf(natural.y, held.end.y + gap) if place_marks.has("here") else natural.y
 	var past_sun := maxf(under, sun_rect.end.y + gap) if Rect2(Vector2(x, under), box).intersects(sun_rect) else under
@@ -1968,36 +1965,42 @@ func _here_clear(cands: Array[Vector2], first: int, box: Vector2, page: Rect2, a
 		return cands[ci]
 	return Vector2.INF
 
-# The thin line from the words at your fleet to their brackets, or nothing: when they stand close, when no part of the brackets
-# is in sight, or when every way there crosses a stop's icon, a name, a mark or a control. The straight way comes first,
-# then the shortest clear one from another side of the words or to another corner.
-func _here_lead_line(id: String, left: float, s: float) -> PackedVector2Array:
-	var words := here_caption_rect
-	if not words.has_area() or not place_marks.has("here"): return PackedVector2Array()
-	var held: Rect2 = place_marks["here"]
-	var mid := words.get_center()
-	var near := held.get_center().clamp(words.position, words.end)
-	if _gap(held, near) <= 20.0 * s: return PackedVector2Array()
-	var seen := held.intersection(Rect2(left, 4.0 * s, size.x - 4.0 * s - left, size.y - 8.0 * s))   # room for the dot at its end
-	if not seen.has_area(): return PackedVector2Array()
-	var over: Array = _caption_hits.values()
-	for other in _icon_hits:
-		if other != id: over.append(_icon_hits[other])
-	for mark: Vector2 in hunter_ghost_marks.values() + warn_marks.values(): over.append(Rect2(mark, Vector2.ZERO).grow(10.0 * s))
-	for c in chrome:
-		if is_instance_valid(c) and c.is_visible_in_tree(): over.append((c as Control).get_global_rect())
-	var reach := words.merge(seen).grow(4.0 * s)
-	over = over.map(func(q): return q.grow(4.0 * s)).filter(func(q): return q.intersects(reach))
-	over.append(words.grow(-1.0))
-	over.append(seen.grow(-0.25 * minf(minf(seen.size.x, seen.size.y), 4.0 * s)))   # it stops at the brackets, not across the fleet
-	var best := PackedVector2Array(); var least := INF
-	for from: Vector2 in [near, Vector2(mid.x, words.end.y), Vector2(mid.x, words.position.y), Vector2(words.position.x, mid.y), Vector2(words.end.x, mid.y)]:
-		for to: Vector2 in [from.clamp(seen.position, seen.end), seen.position, Vector2(seen.end.x, seen.position.y), seen.end, Vector2(seen.position.x, seen.end.y)]:
-			var line := PackedVector2Array([from, to]); var length := from.distance_to(to)
-			if length >= least or over.any(func(q): return crosses(line, q)): continue
-			if least == INF and from == near and to == from.clamp(seen.position, seen.end): return line
-			best = line; least = length
-	return best
+# Issue 4311: the words at your fleet show while the ivory brackets or a hull of the fleet can be seen in the map's room.
+func _here_in_sight(left: float, s: float) -> bool:
+	var room := Rect2(left, 0.0, maxf(0.0, size.x - left), size.y)
+	return _here_marks_seen(room, s) or _fleet_seen(room)
+
+# Brackets are drawn only for a stop that starts right of the briefing column.
+static func _marks_drawn(held: Rect2, left: float) -> bool:
+	return held.has_area() and held.position.x >= left
+
+# Whether any of the eight strokes of the ivory brackets is painted in the map's room.
+func _here_marks_seen(room: Rect2, s: float) -> bool:
+	var held: Rect2 = place_marks.get("here", Rect2())
+	if not _marks_drawn(held, room.position.x): return false
+	var arm := minf(Frames.T3.BRACKET_ARM * s, minf(held.size.x, held.size.y) * 0.4)
+	var half := Frames.T3.wave_stroke(s) * 0.5
+	for corner: Vector2 in [held.position, Vector2(held.end.x, held.position.y), held.end, Vector2(held.position.x, held.end.y)]:
+		var tip := corner + (held.get_center() - corner).sign() * arm
+		for end: Vector2 in [Vector2(tip.x, corner.y), Vector2(corner.x, tip.y)]:
+			if Rect2(corner, Vector2.ZERO).expand(end).grow(half).intersects(room): return true
+	return false
+
+# Whether a hull of the fleet's marker reaches into the map's room. Its hidden rings, glows and engine sprites do not count.
+func _fleet_seen(room: Rect2) -> bool:
+	if token == null: return false
+	var solid := false
+	for hull: MeshInstance3D in token.find_children("*", "MeshInstance3D", true, false):
+		if hull.mesh == null or not hull.is_visible_in_tree(): continue
+		solid = true
+		var bounds := hull.get_aabb()
+		var lo := Vector2(INF, INF); var hi := Vector2(-INF, -INF)
+		for i in 8:
+			var corner := hull.global_transform * bounds.get_endpoint(i)
+			if cam.is_position_behind(corner): continue
+			var spot := _screen(corner); lo = lo.min(spot); hi = hi.max(spot)
+		if lo.x <= hi.x and Rect2(lo, hi - lo).intersects(room): return true
+	return not solid and not cam.is_position_behind(token.position) and room.has_point(_screen(token.position))
 
 # The four arms of each bracket drawn this frame, as boxes.
 func mark_corners(s: float) -> Array:
@@ -2146,15 +2149,15 @@ func _draw_overlay() -> void:
 		if av.has(str(ui.picked)) and _body_hits.has(str(ui.picked)): place_marks["picked"] = _stop_frame(str(ui.picked), s).grow(6.0 * s)
 		for mark in place_marks:
 			var held: Rect2 = place_marks[mark]
-			if held.position.x >= left: Frames.T3.draw_brackets(overlay, held, GS.TEXT if mark == "here" else GS.MAP_EMBER, s)
+			if _marks_drawn(held, left): Frames.T3.draw_brackets(overlay, held, GS.TEXT if mark == "here" else GS.MAP_EMBER, s)
 	# where your fleet is
-	here_caption_rect = Rect2(); here_lead.clear()
+	here_caption_rect = Rect2()
 	var f18: Font = GS.sheet_medium(); var f14: Font = GS.sheet_body()
 	if not _flying:
 		var here = Vector2.ZERO; var nm = ""
 		if pos != null and _nodes.has(pos): here = _screen(_nodes[pos]["pos"]); nm = View.here_name(C)
 		elif pos == null and token != null: here = _screen(Vector3(token.position.x, 0.0, token.position.z))
-		if here != Vector2.ZERO and here.x > left:
+		if here != Vector2.ZERO:
 			var y = here.y + 44.0 * s
 			var hulls := Rect2(here, Vector2.ZERO)
 			if token != null:   # under the fleet's hulls: the flagship and the two escorts off its quarters
@@ -2204,8 +2207,6 @@ func _draw_overlay() -> void:
 			var wc := Vector2(at.x + cw + Frames.T3.MARK_SIZE * s * 0.5 + 6.0 * s, at.y + m * 0.5)
 			Frames.T3.draw_warn(overlay, wc, s)
 			warn_marks[id] = wc
-	here_lead = _here_lead_line(str(pos), left, s)   # after every name is placed, so it can keep off them
-	if here_lead.size() == 2: GS.leader(overlay, here_lead[0], here_lead[1], s)
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
