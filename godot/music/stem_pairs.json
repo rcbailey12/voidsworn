@@ -7,28 +7,64 @@
  },
  "pairs": {
   "voidsworn": [
-   "sunward_stemloop_calm",
-   "sunward_stemloop_full"
+   {
+    "calm": "sunward_stemloop_calm",
+    "full": "sunward_stemloop_full"
+   },
+   {
+    "calm": "voidsworn_loop_b_3525_calm",
+    "full": "voidsworn_loop_b_3525_full"
+   }
   ],
   "chorus": [
-   "chorus_loop_a_calm",
-   "chorus_loop_a_full"
+   {
+    "calm": "chorus_loop_a_calm",
+    "full": "chorus_loop_a_full"
+   },
+   {
+    "calm": "chorus_loop_b_3525_calm",
+    "full": "chorus_loop_b_3525_full"
+   }
   ],
   "ithar": [
-   "glasswright_combo2_calm",
-   "glasswright_combo2_full"
+   {
+    "calm": "glasswright_combo2_calm",
+    "full": "glasswright_combo2_full"
+   },
+   {
+    "calm": "ithar_loop_b_3525_calm",
+    "full": "ithar_loop_b_3525_full"
+   }
   ],
   "hegemony": [
-   "directorate_2485_calm",
-   "directorate_2485_full"
+   {
+    "calm": "directorate_2485_calm",
+    "full": "directorate_2485_full"
+   },
+   {
+    "calm": "hegemony_loop_b_3525_calm",
+    "full": "hegemony_loop_b_3525_full"
+   }
   ],
   "corsair": [
-   "hullbreaker_2485_calm",
-   "hullbreaker_2485_full"
+   {
+    "calm": "hullbreaker_2485_calm",
+    "full": "hullbreaker_2485_full"
+   },
+   {
+    "calm": "corsair_loop_b_3525_calm",
+    "full": "corsair_loop_b_3525_full"
+   }
   ],
   "deathless": [
-   "eclipse_2485_calm",
-   "eclipse_2485_full"
+   {
+    "calm": "eclipse_2485_calm",
+    "full": "eclipse_2485_full"
+   },
+   {
+    "calm": "deathless_loop_b_3525_calm",
+    "full": "deathless_loop_b_3525_full"
+   }
   ],
   "boss": [
    "boss_2485_calm",
@@ -143,6 +179,84 @@
    "gain_db": -3.1,
    "loop_from": 0.0,
    "sec": 50.909083333333335
+  },
+  "yard_loop_3525": {
+   "file": "yard_loop_3525.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 47.96
+  },
+  "voidsworn_loop_b_3525_calm": {
+   "file": "voidsworn_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 62.6086875
+  },
+  "voidsworn_loop_b_3525_full": {
+   "file": "voidsworn_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 62.6086875
+  },
+  "corsair_loop_b_3525_calm": {
+   "file": "corsair_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 60.85091666666667
+  },
+  "corsair_loop_b_3525_full": {
+   "file": "corsair_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 60.85091666666667
+  },
+  "ithar_loop_b_3525_calm": {
+   "file": "ithar_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 42.64666666666667
+  },
+  "ithar_loop_b_3525_full": {
+   "file": "ithar_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 42.64666666666667
+  },
+  "deathless_loop_b_3525_calm": {
+   "file": "deathless_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 64.0
+  },
+  "deathless_loop_b_3525_full": {
+   "file": "deathless_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 64.0
+  },
+  "chorus_loop_b_3525_calm": {
+   "file": "chorus_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 79.92
+  },
+  "chorus_loop_b_3525_full": {
+   "file": "chorus_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 79.92
+  },
+  "hegemony_loop_b_3525_calm": {
+   "file": "hegemony_loop_b_3525_calm.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 73.06347916666667
+  },
+  "hegemony_loop_b_3525_full": {
+   "file": "hegemony_loop_b_3525_full.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 73.06347916666667
   }
  },
  "title_loop": "title_hollow_sun_3525",
@@ -151,6 +265,6 @@
   "2": "map_s2_2485",
   "3": "map_s3_2485"
  },
- "yard_loop": "",
+ "yard_loop": "yard_loop_3525",
  "end_loop": ""
 }

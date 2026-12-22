@@ -1151,29 +1151,36 @@ func _check_music_2485_and_bus(m: Music, pre_music_db: float) -> void:
 	for p in [m._calm, m._hot, m._bed, m._sting]:
 		_check(p.bus == &"music", "music player node routes to music bus")
 
-	# All 6 faction pairs + boss pair (14 stems).
+	# All 6 faction pairs (Loop A + Loop B) + boss pair.
 	for key in FACTIONS + ["boss"]:
-		var pair: Array = pairs.get(key, [])
-		_check(pair.size() == 2, "2485 stem pair present for " + key)
-		if pair.size() != 2:
-			continue
-		var calm_id := str(pair[0])
-		var full_id := str(pair[1])
-		var calm_st := m._stream(calm_id, true) as AudioStreamOggVorbis
-		var full_st := m._stream(full_id, true) as AudioStreamOggVorbis
-		_check(calm_st != null and calm_st.loop and is_zero_approx(calm_st.loop_offset) and calm_st.get_length() > 10.0,
-			calm_id + " loads valid looping calm stem")
-		_check(full_st != null and full_st.loop and is_zero_approx(full_st.loop_offset) and full_st.get_length() > 10.0,
-			full_id + " loads valid looping full stem")
-		if calm_st != null and full_st != null:
-			_check_signal(calm_st, calm_id)
-			_check_signal(full_st, full_id)
-			_check(absf(calm_st.get_length() - full_st.get_length()) < 0.01,
-				key + " calm and full stems share exact loop length")
+		var norm_pairs: Array = Music._normalize_pairs(pairs.get(key))
+		var expected_pairs := 1 if key == "boss" else 2
+		_check(norm_pairs.size() == expected_pairs,
+			"%s stem pairs present (expected %d, got %d)" % [key, expected_pairs, norm_pairs.size()])
+		var pair_streams: Array = []
+		for pair in norm_pairs:
+			_check(pair is Array and (pair as Array).size() == 2, "stem pair entry valid for " + key)
+			if not (pair is Array) or (pair as Array).size() != 2:
+				continue
+			var calm_id := str(pair[0])
+			var full_id := str(pair[1])
+			var calm_st := m._stream(calm_id, true) as AudioStreamOggVorbis
+			var full_st := m._stream(full_id, true) as AudioStreamOggVorbis
+			_check(calm_st != null and calm_st.loop and is_zero_approx(calm_st.loop_offset) and calm_st.get_length() > 10.0,
+				calm_id + " loads valid looping calm stem")
+			_check(full_st != null and full_st.loop and is_zero_approx(full_st.loop_offset) and full_st.get_length() > 10.0,
+				full_id + " loads valid looping full stem")
+			if calm_st != null and full_st != null:
+				_check_signal(calm_st, calm_id)
+				_check_signal(full_st, full_id)
+				_check(absf(calm_st.get_length() - full_st.get_length()) < 0.01,
+					calm_id + " and " + full_id + " share exact loop length")
+				pair_streams.append([calm_st, full_st])
 
 		m.play_battle("voidsworn", "chorus" if key == "boss" else key, key == "boss")
-		_check(m._stem_pair and m._calm.playing and m._hot.playing and m._calm.stream == calm_st
-			and m._hot.stream == full_st and m._calm.bus == &"music" and m._hot.bus == &"music",
+		var matched_pair := pair_streams.any(func(ps): return m._calm.stream == ps[0] and m._hot.stream == ps[1])
+		_check(m._stem_pair and m._calm.playing and m._hot.playing and matched_pair
+			and m._calm.bus == &"music" and m._hot.bus == &"music",
 			key + " starts aligned calm+full stem pair on music bus")
 		_check(m._bed.stream == null and not m._bed.playing, key + " suppresses legacy faction bed")
 
