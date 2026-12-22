@@ -5,7 +5,7 @@ extends SceneTree
 ## 1. Whole battles are played twice, once as shipped and once with VS_NO_MEMO=1 (nothing remembered, every pose finished),
 ##    and every activation must leave the same ships, board, dice and events. One-hex fleets and two-hex bosses.
 ## 2. Terrain and set pieces changed in the middle of a battle are seen by the next reach and scoring window.
-##    Keys far off the board, too big for a packed hex, never stand in for a hex on it.
+##    A hex far off the board, too far for a packed number, never stands in for a hex on it, or the other way round.
 ## 3. SOLID keeps its "q,r" text keys, through a saved and restored round too.
 ## 4. Two-hex distance and sight match their plain definitions, each way.
 ## 5. The move read out of the Overburn search is the move a search of its own finds.
@@ -39,6 +39,8 @@ func _initialize() -> void:
 		_same_battle(name, shipped[battle] if battle is String else battle, BATTLES[name][1])
 	_terrain_changes()
 	_far_keys()
+	_far_questions()
+	_far_ships()
 	_reset_inside_window()
 	_set_pieces()
 	_saved_round()
@@ -201,6 +203,111 @@ func _far_keys() -> void:
 	r.eval_begin()
 	_check(r.terr(511, 511) == "rock" and r.terr(-512, -512) == "hulk", "the outermost packed hexes are still read")
 	r.eval_end()
+
+
+## The other way round: a hex on the board never answers for the far one that packs to its number.
+func _far_questions() -> void:
+	var r: Rules = _skirmish("hullbreakers", ["c_reaver"]).R
+	var far := [[0, 1032], [2, -1016]]   # both pack to the number of (1, 8)
+	for board: Dictionary in [{"1,8": "rock"}, {"0,1032": "rock"}, {"2,-1016": "rock"}, {"1,8": "storm", "0,1032": "rock", "2,-1016": "hulk"}]:
+		r.B["terrain"] = board
+		r.SOLID = null
+		var ask := func() -> Array:
+			var near: Variant = r.terr(1, 8)
+			return [near] + far.map(func(h: Array) -> Variant: return r.terr(h[0], h[1])) + [r.terr(1, 8)]
+		_check(_alike(r, ask), "terrain %s is read hex by hex, near and far" % [board.keys()])
+	r.B["terrain"] = {}
+	for key: String in ["1,8", "0,1032", "2,-1016"]:
+		for as_terrain: bool in [false, true]:
+			r.B["terrain"] = {key: "rock"} if as_terrain else {}
+			r.SOLID = null if as_terrain else {key: true}
+			# The lane across (1, 8) first, so its answer is already kept when the far lanes with the same number ask.
+			var look := func() -> Array:
+				var seen := []
+				for lane: Array in [[0, 8, 2, 8], [-1, 1032, 1, 1032], [1, -1016, 3, -1016], [0, 8, 2, 8], [0, 8, 0, 1040]]:
+					var a := {"q": float(lane[0]), "r": float(lane[1])}
+					var b := {"q": float(lane[2]), "r": float(lane[3])}
+					seen.append_array([r.los(a, b), r.los(b, a), r._los_raw(a, b)])
+				return seen
+			_check(_alike(r, look), "sight past %s at %s, near and far lanes" % ["a rock" if as_terrain else "a set piece", key])
+	r.B["terrain"] = {}
+	r.SOLID = {"1,8": true}
+	r.eval_begin()
+	_check(not r.los({"q": 0.0, "r": 8.0}, {"q": 2.0, "r": 8.0}) and r.los({"q": -1.0, "r": 1032.0}, {"q": 1.0, "r": 1032.0}), "a set piece at 1,8 stops its own lane and not the far one")
+	r.eval_end()
+	r.SOLID = null
+	r._board_list()
+	_check(not r.onBoard(-513, 511) and not r.onBoard(-514, 1535), "a hex just past the edge of the numbers is off the board")
+
+
+## A ship far off the board takes no part on it.
+func _far_ships() -> void:
+	var r: Rules = _skirmish("hullbreakers", ["c_reaver", "c_reaver"]).R
+	var u: Dictionary = r.caps("enemy")[0]
+	var other: Dictionary = r.caps("enemy")[1]
+	var p: Dictionary = r.caps("player")[0]
+	r.B["terrain"] = {}
+	r.SOLID = null
+	u.merge({"q": 0.0, "r": 8.0, "facing": 0, "mp": 4, "turnsLeft": 2}, true)
+	p.merge({"q": 12.0, "r": 8.0, "facing": 3}, true)
+	var reach := []
+	for hex: Array in [[300.0, 300.0], [0.0, 1032.0], [2.0, -1016.0]]:   # the first has a number of its own
+		other.merge({"q": hex[0], "r": hex[1]}, true)
+		reach.append(_routes(r, r.computeReach(u, true, true)))
+	_check(reach[0] == reach[1] and reach[0] == reach[2], "a ship at 0,1032 or 2,-1016 does not hold 1,8")
+	other.merge({"q": 3.0, "r": 3.0}, true)
+	var here := {"q": 1.0, "r": 8.0}
+	var there := {"q": 0.0, "r": 1032.0}
+	var from_there := r.pathField([there])
+	_check(r.boardHexes().all(func(h: Dictionary) -> bool: return r.fieldDist(from_there, h, 90.0) == 96.0) and r.fieldDist(from_there, there, 90.0) == 0.0,
+		"no way leads across the board to a far target")
+	_check(r.fieldDist(r.pathField([here]), there, 90.0) == 96.0 and r.fieldDist(r.pathField([here]), here, 90.0) == 0.0, "nor from a near target to a far ship")
+	var hits := func(foe: Dictionary) -> Array: return r._nova_hits(u, [foe]).map(func(h: Dictionary) -> String: return r.hkey(h.q, h.r))
+	u.merge({"q": -3.0, "r": 8.0}, true)
+	_check(_alike(r, hits.bind(here)) and not hits.call(here).is_empty() and _alike(r, hits.bind(there)), "a nova finds the near ship and not the far one")
+	# Bearings between two-hex ships' centres, asked near first and then far. (1, 8.5) and (0.5, 1032.5) share a number.
+	var bearings := true
+	for pose: Array in [[1, 8, 0, 1], [0, 1033, 1, -1], [1, 8, 0, 1], [600, 8, 0, 1]]:
+		var facing: int = range(6).filter(func(i: int) -> bool: return r.DIRS[i][0] == pose[2] and r.DIRS[i][1] == pose[3])[0]
+		var big := {"q": float(pose[0]), "r": float(pose[1]), "facing": facing, "cls": "Dreadnought"}
+		var a: Dictionary = r.footCentre(big)
+		var from := r.axPx(a.q, a.r)
+		var to := r.axPx(p.q, p.r)
+		bearings = bearings and r.angTo(big, p) == JSM.atan2(to.y - from.y, to.x - from.x) * 180.0 / PI
+		bearings = bearings and r.angTo(p, big) == JSM.atan2(from.y - to.y, from.x - to.x) * 180.0 / PI
+	_check(bearings, "bearings to and from a two-hex ship are its own, near and far")
+	# A ship covered by its neighbour's aura, then the same ship imagined far away.
+	other.merge({"q": 2.0, "r": 8.0}, true)
+	other.fx = other.fx.duplicate()
+	other.fx["guardAura"] = 0.25
+	var cover := func() -> Array:
+		return [here, there, here].map(func(h: Dictionary) -> float:
+			var v: Dictionary = r.dup(u)
+			v.merge({"q": h.q, "r": h.r}, true)
+			return r.guardMul(v))
+	_check(_alike(r, cover) and cover.call()[0] != cover.call()[1], "a neighbour's guard covers the near ship only")
+	# A ram run far off the board, over a rock there, with the lane of the same numbers open.
+	r.boardHexes()
+	other.merge({"q": 3.0, "r": 3.0}, true)
+	for rock: String in ["", "-2,1032", "-1,8"]:
+		r.B["terrain"] = {} if rock == "" else {rock: "rock"}
+		p.merge({"q": -1.0, "r": 1032.0, "hp": 1}, true)
+		var ram := func() -> float:
+			var v: Dictionary = r.dup(u)
+			v.merge({"q": -4.0, "r": 1032.0, "facing": 0}, true)
+			return r.ramSetup(v, u, 6, r.unitMap())
+		_check(_alike(r, ram), "a ram run off the board reads its own hexes%s" % ("" if rock == "" else ", rock at " + rock))
+
+
+## The same answer inside a scoring window as from the plain rules.
+func _alike(r: Rules, ask: Callable) -> bool:
+	var answers := []
+	for off: String in ["1", ""]:
+		OS.set_environment(NO_MEMO, off)
+		r.eval_begin()
+		answers.append(ask.call())
+		r.eval_end()
+	return answers[0] == answers[1]
 
 
 ## Tests empty _tc after editing terrain. Inside a scoring window that reads the board again at once.

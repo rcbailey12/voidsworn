@@ -90,7 +90,7 @@ static func _crossing_faults() -> Array:
 	r.B["terrain"] = {}
 	if _reach_cost(r, ship, 12, beyond) != 2.0: faults.append("an open lane should cost 2")
 	for kind: String in r.TB.BLOCKING:
-		if not r.blocks(kind): continue
+		if not r.jt(r.TB.BLOCKING[kind]): continue   # the table itself, so a rule that forgets a kind is caught
 		r.B["terrain"] = {at: kind}
 		var cross: bool = kind in CROSSABLE
 		var cost := _reach_cost(r, ship, 12, beyond)

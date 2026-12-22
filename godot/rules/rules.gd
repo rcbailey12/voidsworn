@@ -431,13 +431,12 @@ func _sync_board() -> void:
 		for key in SOLID:
 			var id := _key_id(key)
 			if id >= 0: _walls[id] = true
-# hexId of a "q,r" key, or -1 to leave it out: text hkey never writes, so no lookup could find it, or a hex past the -512 to
-# 511 that hexId has room for, which would land on another hex's number. Nothing asks about a hex that far off the board.
+# hexId of a "q,r" key, or -1 to leave it out: text hkey never writes, so no lookup could find it, or a hex hexId has no room
+# for (_packs), which is looked up by its text.
 func _key_id(key) -> int:
 	var at := String(key).split(",")
 	if at.size() != 2 or hkey(at[0], at[1]) != key: return -1
-	var q := int(at[0]); var r := int(at[1])
-	return hexId(q, r) if q >= -512 and q < 512 and r >= -512 and r < 512 else -1
+	return hexId(at[0], at[1]) if _packs(at[0], at[1]) else -1
 func angTo(a, b) -> float:
 	if (TWO_HEX_CLS.has(a.get("cls")) and not jt(a.get("isSq"))) or (TWO_HEX_CLS.has(b.get("cls")) and not jt(b.get("isSq"))):   # _fp2, spelled out as in hdist. R497: bearings between ship centres
 		# footCentre, without building it. A centre can sit half way between hexes, so this key counts in half hexes.
@@ -448,12 +447,14 @@ func angTo(a, b) -> float:
 		if _fp2(b):
 			var d: Array = DIRS[posmod(int(z0(b.get("facing"))), 6)]
 			bq += d[0] * 0.5; br += d[1] * 0.5
-		var k2 := (((int(aq * 2.0) + 1024) * 2048 + int(ar * 2.0) + 1024) * 2048 + int(bq * 2.0) + 1024) * 2048 + int(br * 2.0) + 1024
-		var seen = _ang2.get(k2)
+		var ka := int(aq * 2.0) + 1024; var kb := int(ar * 2.0) + 1024; var kc := int(bq * 2.0) + 1024; var kd := int(br * 2.0) + 1024
+		var packed := (ka | kb | kc | kd) & ~2047 == 0   # _packs, in half hexes
+		var k2 := ((ka * 2048 + kb) * 2048 + kc) * 2048 + kd
+		var seen = _ang2.get(k2) if packed else null
 		if seen != null: return seen
 		var qa = axPx(aq, ar); var qb = axPx(bq, br)
 		var v2: float = JSM.atan2(qb.y - qa.y, qb.x - qa.x) * 180.0 / PI
-		_ang2[k2] = v2
+		if packed: _ang2[k2] = v2
 		return v2
 	var k = ((int(a["q"]) + 64) * 128 + int(a["r"]) + 64) * 16384 + (int(b["q"]) + 64) * 128 + int(b["r"]) + 64
 	var c = _ang.get(k)
@@ -688,7 +689,7 @@ func _onBoard_raw(q, r) -> bool:
 	if r < 0 or r >= BH: return false
 	var c = float(q) + floor(float(r) / 2.0)
 	return c >= 0 and c < BW and not (CUT != null and CUT.has(hkey(q, r)))
-const BOARD_LIST := -1   # no hexId is negative
+const BOARD_LIST := "board"   # text, so no hex's number can meet it
 func _board_list() -> Array:   # boardHexes for reading only. It sits in _ob, so whatever starts a new board clears both.
 	if not _memo_on(): return boardHexes()
 	if not _ob.has(BOARD_LIST): _ob[BOARD_LIST] = boardHexes()
@@ -733,13 +734,13 @@ func occMap() -> Dictionary:
 				var b = bowOf(u)
 				if not m.has(hkey(b.q, b.r)): m[hkey(b.q, b.r)] = u
 	return m
-func _occ_ids() -> Dictionary:   # occMap under hexId, with the same ship kept where two share a hex
+func _occ_ids() -> Dictionary:   # occMap under _hex_key, with the same ship kept where two share a hex
 	var m := {}
 	for u in B["units"]:
 		if not jt(u.get("dead")) and not jt(u.get("treeOff")):
-			m[hexId(u["q"], u["r"])] = u
+			m[_hex_key(u["q"], u["r"])] = u
 			if _fp2(u):
-				var b = bowOf(u); var k := hexId(b.q, b.r)
+				var b = bowOf(u); var k = _hex_key(b.q, b.r)
 				if not m.has(k): m[k] = u
 	return m
 # Issue 4161: unitAt's answer for every occupied hex, for scans made while no ship moves. The first living unit in battle
@@ -756,8 +757,16 @@ func unitMap() -> Dictionary:
 			if not m.has(k): m[k] = u
 	return m
 func hexId(q, r) -> int: return (int(q) + 512) * 1024 + int(r) + 512
+# Whether hexId has room for a hex: -512 to 511 each way. Past that it gives two hexes one number, (0, 1032) and (1, 8) for
+# one. No battle comes near the edge, but a lookup there must still read its own hex, so it goes by text or is not kept.
+func _packs(q, r) -> bool: return ((int(q) + 512) | (int(r) + 512)) & ~1023 == 0
+func _hex_key(q, r) -> Variant:   # hexId, or the text of a hex it has no room for
+	var x := int(q) + 512; var y := int(r) + 512
+	return x * 1024 + y if (x | y) & ~1023 == 0 else hkey(q, r)
 func terr(q, r):
-	if _evc: return _tc.get((int(q) + 512) * 1024 + int(r) + 512)
+	if _evc:
+		var x := int(q) + 512; var y := int(r) + 512
+		if (x | y) & ~1023 == 0: return _tc.get(x * 1024 + y)   # _packs, spelled out
 	return B["terrain"].get(hkey(q, r))
 # R525: use the live or proposed ship pose. A hazard is present once even if both cells contain it.
 func _foot_has_terrain(u, kind: String) -> bool:
@@ -1682,7 +1691,7 @@ func _reach_hex(u, q, r, occ: Dictionary) -> int:
 	var kind = terr(q, r)
 	var shut := blocks(kind)
 	if shut: bits |= ReachHex.OVER if kind == "rock" or kind == "hulk" else ReachHex.SHUT
-	var o = occ.get(hexId(q, r))
+	var o = occ.get(_hex_key(q, r))
 	if o == null: return bits if shut else bits | ReachHex.BOW | ReachHex.FREE
 	var mine := is_same(o, u)
 	if o["side"] != u["side"]: bits |= ReachHex.FOE
@@ -2793,7 +2802,9 @@ func _los_raw(a, b) -> bool: return _sight_walk(float(a["q"]), float(a["r"]), fl
 # One hex to one hex, kept for each way asked. Nothing here promises that a line rounds the same on the way back.
 func _sight(aq: float, ar: float, bq: float, br: float) -> bool:
 	if not _evc: return _sight_walk(aq, ar, bq, br)
-	var k := (((int(aq) + 512) * 1024 + int(ar) + 512) << 20) | ((int(bq) + 512) * 1024 + int(br) + 512)
+	var x := int(aq) + 512; var y := int(ar) + 512; var z := int(bq) + 512; var w := int(br) + 512
+	if (x | y | z | w) & ~1023 != 0: return _sight_walk(aq, ar, bq, br)   # _packs, for both ends
+	var k := ((x * 1024 + y) << 20) | (z * 1024 + w)
 	var c = _los.get(k)
 	if c == null:
 		c = _sight_walk(aq, ar, bq, br); _los[k] = c
@@ -2802,6 +2813,7 @@ func _sight(aq: float, ar: float, bq: float, br: float) -> bool:
 func _sight_walk(aq: float, ar: float, bq: float, br: float) -> bool:
 	var distance := _hd(aq, ar, bq, br)
 	var dq := bq - aq; var dr := br - ar
+	var packed := _evc and _packs(aq, ar) and _packs(bq, br)   # then every hex between them packs too
 	for i in range(1, int(distance)):
 		var t := float(i) / distance
 		var x := aq + dq * t + 1e-6; var z := ar + dr * t + 1e-6; var y := -x - z
@@ -2812,7 +2824,7 @@ func _sight_walk(aq: float, ar: float, bq: float, br: float) -> bool:
 		var dx := absf(rx - x); var dy := absf(ry - y); var dz := absf(rz - z)
 		if dx > dy and dx > dz: rx = -ry - rz
 		elif dy <= dz: rz = -rx - ry
-		if _evc:
+		if packed:
 			if _walls.has((int(rx) + 512) * 1024 + int(rz) + 512): return false
 		elif sightBlocked(rx, rz): return false
 	return true
@@ -3093,8 +3105,9 @@ func ownerFx(u) -> Dictionary:
 func guardMul(t) -> float:
 	if _evc:
 		var slot = _slot.get(t["id"])
-		if slot == null: return _guard_raw(t)
-		var k: int = ((int(slot) * 2 + int(t.has("__view"))) * 8 + (int(t["facing"]) if _fp2(t) else 7)) * 1048576 + hexId(t["q"], t["r"])
+		var x := int(t["q"]) + 512; var y := int(t["r"]) + 512
+		if slot == null or (x | y) & ~1023 != 0: return _guard_raw(t)
+		var k: int = ((int(slot) * 2 + int(t.has("__view"))) * 8 + (int(t["facing"]) if _fp2(t) else 7)) * 1048576 + x * 1024 + y
 		var c = _guard.get(k)
 		if c == null:
 			c = _guard_raw(t); _guard[k] = c
@@ -7755,6 +7768,7 @@ func _nova_hits(u, foes: Array) -> Array:
 	var blast := {}
 	for t in foes:
 		for at in footOf(t):
+			if not _packs(at.q, at.r): continue
 			var id := hexId(at.q, at.r)
 			blast[id] = true
 			for d in DIRS: blast[id + int(d[0]) * 1024 + int(d[1])] = true
@@ -8223,9 +8237,10 @@ func ramSetup(v, u, left = null, occ = null) -> float:
 	var lead := 1.0 if _fp2(u) else 0.0   # R497: the same bow-led scan as ramInfo (sol review on PR 2508)
 	var i = 0
 	var step := int(d[0]) * 1024 + int(d[1]); var at := hexId(q, r) + step * int(lead)
+	var packed := _evc and occ != null and _packs(q, r)
 	while i <= left:
 		at += step
-		if not _evc or occ == null or _ob.get(at) != true or _tc.has(at):   # else open board: only a ship can be here
+		if not packed or _ob.get(at) != true or _tc.has(at):   # else open board: only a ship can be here
 			var nq = q + d[0] * (1.0 + lead); var nr = r + d[1] * (1.0 + lead)
 			if not onBoard(nq, nr) or blocks(terr(nq, nr)): return 0.0
 		var o = unitAt(q + d[0] * (1.0 + lead), r + d[1] * (1.0 + lead)) if occ == null else occ.get(at)
@@ -8531,7 +8546,7 @@ func aiVolley(u, live: Callable) -> Variant:
 			fireWeapon(u, wi, bt, {"called": aiCalledSec(u, w, bt)}); fired = true   # issue 2033: Veteran calls a section; Standard never does
 			if not live.call(): return null
 	return fired
-# Steps to the nearest target around blocking terrain, by hexId. Read it with fieldDist.
+# Steps to the nearest target around blocking terrain, by _hex_key. Read it with fieldDist.
 func pathField(targets: Array) -> Dictionary:
 	var D := {}
 	var queue: Array[int] = []
@@ -8540,9 +8555,10 @@ func pathField(targets: Array) -> Dictionary:
 	var memo := _memo_on()
 	if memo: _sync_board()
 	for t in targets:
-		var id := hexId(t["q"], t["r"])
+		var id = _hex_key(t["q"], t["r"])
 		if not D.has(id):
-			D[id] = 0; queue.append(id)
+			D[id] = 0
+			if id is int: queue.append(id)
 	var i := 0
 	while i < queue.size():
 		var id := queue[i]; var next: int = D[id] + 1
@@ -8554,7 +8570,7 @@ func pathField(targets: Array) -> Dictionary:
 		i += 1
 	return D
 func fieldDist(D: Dictionary, v, fallback) -> float:
-	var d = D.get(hexId(v["q"], v["r"]))
+	var d = D.get(_hex_key(v["q"], v["r"]))
 	return fallback + 6.0 if d == null else float(d)
 func isFinalHoldRound() -> bool:
 	if B == null or jt(B.get("over")): return false
