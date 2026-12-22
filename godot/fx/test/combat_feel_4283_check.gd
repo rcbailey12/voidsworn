@@ -3,7 +3,7 @@ extends SceneTree
 # Issue 4283 (Refs 4255, audit PR 3A): eight combat feel fixes, each on the path the game plays.
 # 1. A held beam's shield rings carry the hit's own shield level, never a spent shield's.
 # 2. Rockets, Chorus wounds and crits share one hit-stop every 0.3 s; shake and punch stay with each hit. A crit's later
-#    beat never holds the gate against a hit that lands before it.
+#    beat never holds the gate against a hit that lands before it, also when one long frame covers both.
 # 3. A launched wing hides until its first craft arrives, also when its carrier moves first. Its hex cannot be clicked and
 #    draws no red ring before that, the bay sends the wing's real craft count, and the launch cue plays at the bay as the
 #    first craft leaves.
@@ -11,7 +11,8 @@ extends SceneTree
 # 5. The strained shield pulse stays under WCAG 2.3.1's three a second in both shield shaders.
 # 6. A near miss draws no shield glint on a shield that broke in the same volley.
 # 7. Each close-up sets its own blur falloff, and the kill cut-in's blur eases out; every other release stays instant.
-# 8. Lost focus, a pause, a modal or motion without the held button ends a camera drag and any half-finished board click.
+# 8. Lost focus, a pause, a modal or motion without the held button ends a camera drag and any half-finished board click,
+#    so a late release never clicks a hex or cancels an order.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -41,6 +42,16 @@ class BattleFixture extends "res://scenes/battle/battle.gd":
 		return [0]
 	func _refresh_ui() -> void:
 		refreshes += 1
+	var clicks := 0
+	var cancels := 0
+	func _on_hover(_p: Vector2) -> void:
+		pass
+	func _on_click() -> void:
+		clicks += 1
+	func _can_rmb_cancel() -> bool:
+		return true
+	func _cancel_step(_why: String) -> void:
+		cancels += 1
 
 
 class TestBoard extends Node3D:
@@ -52,6 +63,8 @@ class TestHud extends CanvasLayer:
 	var menu: Control = null
 	var ask_panel: Control = null
 	var endcard: Control = null
+	func over_ui(_p: Vector2) -> bool:
+		return false
 	func letterbox(_on: bool) -> void:
 		pass
 	func add_log(_m: String, _c: String) -> void:
@@ -211,8 +224,9 @@ func _gap(stops: Array) -> float:
 	return least
 
 
-# A bioplasma crit lands at 0, its crit beat is due at 0.12, and a torpedo lands between the two. [[seconds in, frames]]
-func _crit_then_torpedo(faction: String) -> Array:
+# A bioplasma crit lands at 0, its crit beat is due at 0.12, and a torpedo lands between the two. `hitch` steps the clock
+# by these first: 0.099 stops just short of the crit, then 0.130 covers all three at once. [[seconds in, frames]]
+func _crit_then_torpedo(faction: String, hitch: Array) -> Array:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx := _fx(world)
@@ -224,6 +238,8 @@ func _crit_then_torpedo(faction: String) -> Array:
 		var hd := {"shield": 0, "hull": 6, "section": "mid", "crit": row[2]}
 		var contact: Dictionary = WEAP._target(fx, ship, ship.to_world(ship.hull.core), Vector3.ZERO, true, hd, 0, 1.0)
 		WEAP._impact(fx, row[0], row[3], ship, contact, row[1], Color.WHITE, Vector3(0, 0, 1), hd, 1.0, 0.0)
+	for dt in hitch:
+		fx.step(dt)
 	_step_to(fx, at + 0.6)
 	var out := fx.stops.map(func(s): return [s[0] - at, s[1]])
 	fx.release()
@@ -249,9 +265,11 @@ func _hit_stops() -> void:
 			fx.release()
 			world.free()
 	for faction in ["sunward", "chorus"]:
-		var stops := _crit_then_torpedo(faction)
-		_check(stops.size() == 1 and stops[0][1] == 4 and absf(stops[0][0] - 0.05) < 0.001,
-			"a bioplasma crit's later beat leaves the stop to the torpedo that lands first (%s target: %s)" % [faction, str(stops)])
+		for hitch in [[], [0.099, 0.130]]:
+			var stops := _crit_then_torpedo(faction, hitch)
+			_check(stops.size() == 1 and stops[0][1] == 4 and absf(stops[0][0] - 0.05) < 0.001,
+				"a bioplasma crit's later beat leaves the stop to the torpedo that lands first (%s target, %s: %s)"
+				% [faction, "a 130 ms frame over both" if hitch else "steady frames", str(stops)])
 	var pair := _volley("sunward", "torp", 2, false)
 	_check(pair.stops.size() == 2 and pair.stops.all(func(s): return s[1] == 4),
 		"a torpedo pair still stops the clock twice, four frames each (%s)" % str(pair.stops))
@@ -575,3 +593,51 @@ func _gestures(battle: BattleFixture) -> void:
 		row[1].call()
 		_check(held and not cam.manual_camera_active() and not battle._board_press and not battle._rmb_press,
 			"%s ends the camera drag and the half-finished clicks at once" % row[0])
+	menu.free()
+	# Through the viewport, as the player's mouse arrives: [button, its mask, pan in px, whether the release goes missing,
+	# clicks or cancels to expect]
+	battle.api = RefCounted.new()
+	for row in [
+		[MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MASK_LEFT, 0, false, 1],
+		[MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MASK_LEFT, 20, false, 0],
+		[MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MASK_LEFT, 20, true, 0],
+		[MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MASK_LEFT, 2, true, 0],
+		[MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MASK_RIGHT, 0, false, 1],
+		[MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MASK_RIGHT, 20, false, 0],
+		[MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MASK_RIGHT, 20, true, 0],
+		[MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MASK_RIGHT, 2, true, 0],
+	]:
+		battle.clicks = 0
+		battle.cancels = 0
+		var at := Vector2(300, 300)
+		_mouse(row[0], true, at)
+		if row[2] > 0:
+			_glide(at + Vector2(row[2], 0), Vector2(row[2], 0), row[1])
+			at.x += row[2]
+		var dragging: bool = cam.manual_camera_active()
+		if row[3]:
+			_glide(at, Vector2.ZERO, 0)
+			dragging = dragging and cam._drag == 0
+		_mouse(row[0], false, at)
+		var left: bool = row[0] == MOUSE_BUTTON_LEFT
+		var fired: int = battle.clicks if left else battle.cancels
+		_check(dragging and cam._drag == 0 and fired == row[4] and battle.clicks + battle.cancels == fired,
+			"%s press, %d px pan, %s release: %d %s" % ["left" if left else "right", row[2], "lost then late" if row[3] else "normal",
+			fired, "board clicks" if left else "cancels"])
+	battle.api = null
+
+
+func _mouse(button: MouseButton, pressed: bool, at: Vector2) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.pressed = pressed
+	e.position = at
+	root.push_input(e, true)
+
+
+func _glide(at: Vector2, relative: Vector2, mask: int) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.relative = relative
+	e.button_mask = mask
+	root.push_input(e, true)

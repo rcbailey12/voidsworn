@@ -7976,6 +7976,13 @@ func _cancel_gesture() -> void:
 		cam.cancel_drag()
 
 
+# Motion that no longer carries a pressed button: its release went somewhere else. A late one must not click the board
+# under the pointer or cancel an order.
+func _press_lost(motion: InputEventMouseMotion) -> bool:
+	return (_board_press and not motion.button_mask & MOUSE_BUTTON_MASK_LEFT) \
+		or (_rmb_press and not motion.button_mask & MOUSE_BUTTON_MASK_RIGHT)
+
+
 func _watch_modals() -> void:
 	var up := _deployment_api != null or ModalFocus.any_open() or _battle_modal_open()
 	if up != _modal_up:
@@ -8077,6 +8084,8 @@ func _input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if e is InputEventMouseMotion:
+		if _press_lost(e):
+			_cancel_gesture()
 		if _rmb_press:
 			_rmb_max_drag = maxf(_rmb_max_drag, e.position.distance_to(_rmb_start))
 		return

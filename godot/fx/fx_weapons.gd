@@ -5000,16 +5000,19 @@ static func _contact_frame(target) -> Transform3D:
 
 # Issue 4283: every impact that stops the clock (a heavy shell, a torpedo, a rocket, a Chorus wound, a crit) goes through the
 # one gate issue 4032 gave heavy shells. The first one in PEN_STOP_GAP holds the frame, so eight rockets land as one beat
-# and never a stutter. Shake and punch stay with each hit; `kick` is a camera punch that only comes with the stop. A beat
-# still to come (a crit's) asks at its own time, so it never holds the gate against a hit that lands before it.
+# and never a stutter. Shake and punch stay with each hit; `kick` is a camera punch that only comes with the stop.
+# Every stop asks from the clock's own queue, in time order, so a crit's beat never holds the gate against a hit that lands
+# before it. fx.later would run a beat that is already due at once, ahead of an earlier hit still queued in the same long
+# frame. Queued, it still counts in this step, or in the next one when asked between steps: where hit_pause is read anyway.
 static func _hit_stop(fx, t: float, frames: int, kick := 0.0, at := Vector3.ZERO) -> void:
-	fx.later(t, func l_hit_stop() -> void:
+	var ask := func l_hit_stop() -> void:
 		if t < float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
 			return
 		fx.dstate["pen_stop_at"] = t
 		fx.hit_pause(t, frames)
 		if kick > 0.0:
-			fx.punch(t, kick, at))
+			fx.punch(t, kick, at)
+	fx._queue_later([t, ask, fx._later_serial])
 
 
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,

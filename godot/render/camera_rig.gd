@@ -619,7 +619,8 @@ func handle_input(e: InputEvent) -> bool:
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
 		# Issue 4283, the last resort behind cancel_drag: a release this rig never saw shows in the next motion, which no
-		# longer carries the held button. Let the drag go instead of following a free pointer.
+		# longer carries the held button. Let the drag go instead of following a free pointer. The battle sees that motion
+		# first and drops its pending clicks with the drag (battle.gd _press_lost).
 		if _drag != 0 and not mm.button_mask & (MOUSE_BUTTON_MASK_RIGHT if _drag == 2 else MOUSE_BUTTON_MASK_LEFT):
 			cancel_drag()
 		if _drag == 2:
