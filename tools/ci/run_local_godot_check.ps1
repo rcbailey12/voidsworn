@@ -45,6 +45,10 @@ function Test-WarmCache([string]$Path, [string]$Project, [string[]]$Assets) {
     $md5 = [System.Security.Cryptography.MD5]::Create()
     try {
         foreach ($asset in $assets) {
+            if ([IO.File]::Exists("$asset.import") -and
+                [IO.File]::ReadAllText("$asset.import") -cmatch '(?m)^importer="keep"\r?$') {
+                continue
+            }
             $relative = $asset.Substring($project.Length + 1).Replace('\','/')
             $digest = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes("res://$relative"))
             $stem = [IO.Path]::GetFileName($asset) + '-' + [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()

@@ -71,6 +71,107 @@ static func _strip_gd_comments(text: String) -> String:
 	return "\n".join(out)
 
 
+static func _extract_call_args(text: String, open_paren: int) -> String:
+	var depth := 1
+	var in_str := ""
+	var esc := false
+	for i in range(open_paren + 1, text.length()):
+		var ch := text.substr(i, 1)
+		if esc:
+			esc = false
+			continue
+		if not in_str.is_empty():
+			if ch == "\\":
+				esc = true
+			elif ch == in_str:
+				in_str = ""
+			continue
+		if ch == "\"" or ch == "'":
+			in_str = ch
+		elif ch == "(":
+			depth += 1
+		elif ch == ")":
+			depth -= 1
+			if depth == 0:
+				return text.substr(open_paren + 1, i - open_paren - 1)
+	return ""
+
+
+static func _expr_refs_keep_svg(expr: String, keep_svgs: Dictionary, keep_names: Dictionary,
+		tainted_consts: Dictionary, tainted_vars: Dictionary, dir_re: RegEx, id_re: RegEx) -> bool:
+	for kp in keep_svgs:
+		if expr.contains(str(kp)):
+			return true
+	if expr.contains("ui/theme/h5/") or expr.contains("ui/battle/icons/h5/"):
+		return true
+	if (expr.contains("\"h5/") or expr.contains("'h5/") or expr.contains("/h5/")) and expr.contains(".svg"):
+		return true
+	if dir_re.search(expr) != null:
+		return true
+	for fname in keep_names:
+		var fn := str(fname)
+		if expr.contains("\"" + fn + "\"") or expr.contains("'" + fn + "'") or expr.contains("/" + fn):
+			return true
+	if not tainted_consts.is_empty() or not tainted_vars.is_empty():
+		for im in id_re.search_all(expr):
+			var ident := im.get_string(1)
+			if tainted_consts.has(ident) or tainted_vars.has(ident):
+				return true
+	return false
+
+
+static func _make_scan_regexes() -> Dictionary:
+	var dir_re := RegEx.new()
+	dir_re.compile("\\b(?:THEME_DIR|ICON_DIR)\\b")
+	var id_re := RegEx.new()
+	id_re.compile("\\b([A-Za-z_][A-Za-z0-9_]*)\\b")
+	var func_re := RegEx.new()
+	func_re.compile("^\\s*(?:static\\s+)?func\\s+")
+	var assign_re := RegEx.new()
+	assign_re.compile("^\\s*(const|var)?\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(?::\\s*[A-Za-z_][A-Za-z0-9_]*\\s*)?:?=\\s*(.+)$")
+	var load_re := RegEx.new()
+	load_re.compile("\\b(?:ResourceLoader\\s*\\.\\s*)?(?:pre)?load\\s*\\(")
+	return {"dir": dir_re, "id": id_re, "func": func_re, "assign": assign_re, "load": load_re}
+
+
+static func _scan_gd_keep_svg_loads(raw_text: String, keep_svgs: Dictionary, keep_names: Dictionary, rx: Dictionary) -> Array[String]:
+	var txt := _strip_gd_comments(raw_text)
+	var hits: Array[String] = []
+	var tainted_consts := {}
+	var tainted_vars := {}
+	var dir_re: RegEx = rx["dir"]
+	var id_re: RegEx = rx["id"]
+	var func_re: RegEx = rx["func"]
+	var assign_re: RegEx = rx["assign"]
+	var load_re: RegEx = rx["load"]
+
+	for line in txt.split("\n"):
+		if func_re.search(line) != null:
+			tainted_vars.clear()
+			continue
+		var am := assign_re.search(line)
+		if am != null:
+			var kind := am.get_string(1)
+			var var_name := am.get_string(2)
+			var rhs := am.get_string(3)
+			var is_tainted := _expr_refs_keep_svg(rhs, keep_svgs, keep_names, tainted_consts, tainted_vars, dir_re, id_re)
+			if kind == "const":
+				if is_tainted:
+					tainted_consts[var_name] = true
+			elif is_tainted:
+				tainted_vars[var_name] = true
+			elif tainted_vars.has(var_name):
+				tainted_vars.erase(var_name)
+		for lm in load_re.search_all(line):
+			var open_idx := lm.get_end() - 1
+			var arg_expr := _extract_call_args(line, open_idx)
+			if arg_expr.is_empty():
+				continue
+			if _expr_refs_keep_svg(arg_expr, keep_svgs, keep_names, tainted_consts, tainted_vars, dir_re, id_re):
+				hits.append(line.strip_edges())
+	return hits
+
+
 static func _parse_import_sidecar(svg_path: String) -> Dictionary:
 	var imp_path := svg_path + ".import"
 	if not FileAccess.file_exists(imp_path):
@@ -152,17 +253,18 @@ func _run() -> void:
 	_walk_ext("res://", PackedStringArray(["svg"]), all_svgs)
 	all_svgs.sort()
 	var keep_svgs := {}
+	var keep_names := {}
 	for p in all_svgs:
 		var info := _parse_import_sidecar(p)
 		if bool(info.get("exists", false)) and str(info.get("importer", "")) == "keep":
 			keep_svgs[p] = true
+			keep_names[p.get_file()] = true
 	check(keep_svgs.size() == TOTAL_HUD_SVGS,
 		"Exactly the %d HUD SVGs use importer='keep' across res:// (found %d)" % [TOTAL_HUD_SVGS, keep_svgs.size()])
 
 	var code_files: Array[String] = []
 	_walk_ext("res://", PackedStringArray(["gd", "tscn", "tres"]), code_files)
-	var load_re := RegEx.new()
-	load_re.compile("(?:ResourceLoader\\.)?(?:pre)?load\\s*\\([^\\n\\)]*\\.svg")
+	var scan_rx := _make_scan_regexes()
 	var bad_loads: Array[String] = []
 	for cf in code_files:
 		if cf == SELF_PATH:
@@ -170,19 +272,34 @@ func _run() -> void:
 		var txt := FileAccess.get_file_as_string(cf)
 		var ext := cf.get_extension().to_lower()
 		if ext == "gd":
-			txt = _strip_gd_comments(txt)
-			for m in load_re.search_all(txt):
-				var snippet := m.get_string(0)
-				for kp in keep_svgs:
-					if snippet.contains(str(kp)) or snippet.contains("ui/theme/h5/") or snippet.contains("ui/battle/icons/h5/"):
-						bad_loads.append("%s: %s" % [cf, snippet])
-						break
+			for hit in _scan_gd_keep_svg_loads(txt, keep_svgs, keep_names, scan_rx):
+				bad_loads.append("%s: %s" % [cf, hit])
 		else:
 			for kp in keep_svgs:
 				if txt.contains(str(kp)):
 					bad_loads.append("%s references keep SVG %s" % [cf, str(kp)])
 	check(bad_loads.is_empty(),
 		"Zero keep-imported SVGs are passed to load()/preload()/ResourceLoader.load() or scene ext_resource (found: %s)" % ", ".join(bad_loads))
+
+	# 4b. Negative self-tests proving the scanner rejects direct, dir-constant, and local-var keep SVG loads
+	# while allowing non-keep portrait crest SVG loads.
+	var neg_cases := [
+		["direct H5.THEME_DIR concat", 'var t = load(H5.THEME_DIR + "card_frame.svg")'],
+		["direct ICON_DIR concat", 'var t = ResourceLoader.load(ICON_DIR + "brace.svg")'],
+		["local var from H5.THEME_DIR", "var p := H5.THEME_DIR + \"card_frame.svg\"\nvar t = load(p)"],
+		["local var from Icons.DIR + h5/", "var p := Icons.DIR + \"h5/\" + id + \".svg\"\nvar t = ResourceLoader.load(p)"],
+		["chained dir const + local var", "const D := \"res://ui/theme/h5/\"\nvar p := D + \"btn_raised.svg\"\nvar t = load(p)"],
+		["preload literal keep SVG", 'const T := preload("res://ui/battle/icons/h5/brace.svg")'],
+	]
+	var missed_neg: Array[String] = []
+	for nc in neg_cases:
+		if _scan_gd_keep_svg_loads(str(nc[1]), keep_svgs, keep_names, scan_rx).is_empty():
+			missed_neg.append(str(nc[0]))
+	var crest_control := "var p := \"res://portraits/crests/faction_voidsworn.svg\"\nvar t = load(p)"
+	var crest_false_pos := _scan_gd_keep_svg_loads(crest_control, keep_svgs, keep_names, scan_rx)
+	check(missed_neg.is_empty() and crest_false_pos.is_empty(),
+		"Keep-SVG load scanner catches all %d negative fixtures and allows portrait crest loads (missed: %s; false pos: %s)" % [
+			neg_cases.size(), ", ".join(missed_neg), ", ".join(crest_false_pos)])
 
 	# 5. Runtime crisp 2x rasterization proof across all 48 HUD SVGs.
 	# Behavioral check: every H5 texture must be an ImageTexture rasterized directly from SVG bytes (never a CompressedTexture2D).
