@@ -13,6 +13,7 @@ const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
+const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const PICK_WORDS := {"mod": "Strip for refit", "cred": "Strip for credits", "tow": "Tow it home"}
 
 var ui
@@ -26,7 +27,7 @@ var detail: VBoxContainer
 var confirm: Button
 var footer := HBoxContainer.new()
 var consequence: VBoxContainer
-const CONSEQ_H := 52.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
+const CONSEQ_H := 58.0     # design px: the refit's effect and one row under it, in every pick, so R, C and T never move the card
 const CP_CELLS := 10       # past CP_ONE_CELL_MAX the command point gauge shows ten cells, each a tenth of the cap
 const CP_ONE_CELL_MAX := 12   # issue 4054 A4: up to this cap, one cell per command point (7 / 9 lights 7 of 9 cells)
 
@@ -171,14 +172,14 @@ func _row(i: int) -> Control:
 	can.name = "Availability"
 	can.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(can)
-	if i < 9: row.add_child(ui.keycap(str(i + 1)))
+	if i < 9: row.add_child(Dialog.cap(ui.keycap(str(i + 1)), ui.k))
 	b.add_child(row)
 	b.pressed.connect(select.bind(i))
 	return b
 
 
 func _style_row(b, on: bool) -> void:
-	var boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 10.0, 6.0)
+	var boxes := Dialog.pick_boxes(on, ui.k, 12.0, 7.0)
 	var n: StyleBox = boxes["normal"]
 	var h: StyleBox = boxes["hover"]
 	var p: StyleBox = boxes["pressed"]
@@ -303,7 +304,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.name = "Pick_" + kind
 	b.set_meta("salvage_pick", kind)
 	b.set_meta("selected", on)
-	var opt_boxes := UiF2.button_boxes("tab_active" if on else "secondary", ui.k, 12.0, 8.0)
+	var opt_boxes := Dialog.pick_boxes(on, ui.k, 14.0, 9.0)
 	b.setup(opt_boxes["normal"], opt_boxes["hover"], opt_boxes["pressed"], false)
 	b.ring = UiF2.focus_box(ui.k)
 	var row := ui.hbox(8) as HBoxContainer
@@ -315,15 +316,15 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:
-		# R177 (issue 4015): the refit's effect and the tow's terms are the choice's hover; the face keeps the name.
+		# R177 (issue 4015): the tow's terms are the choice's hover; the face keeps the name. The refit's effect is on
+		# the dialog in full (issue 4269), so its hover keeps only the hold and fit counts.
 		"mod":
 			value = C.modName(y["mod"])
 			# Issue 4030 R3: the hold count and the ships that can mount it now are this choice's hover too (the consequence
 			# row drops them when the Fit on buttons already show the choice).
 			var hold: int = C.RUN["inventory"].size()
 			var fleet: Array = C.RUN["fleet"]
-			b.tooltip_text = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"]) \
-				+ "\nHold %d \u2192 %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
+			b.tooltip_text = "Hold %d \u2192 %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
 		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow":
 			# Issue 4054 B6: the hull she actually arrives with, as campaign.gd tows her (35% of her fresh maximum).
@@ -336,7 +337,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	small.custom_minimum_size.x = ui.px(200)
 	words.add_child(small)
 	row.add_child(words)
-	row.add_child(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]))
+	row.add_child(Dialog.cap(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]), ui.k))
 	b.add_child(row)
 	b.pressed.connect(choose.bind(kind))
 	return b
@@ -390,12 +391,24 @@ func _consequence(w: Dictionary, y: Dictionary) -> VBoxContainer:
 	box.name = "WreckConsequence"
 	box.custom_minimum_size.y = ui.px(CONSEQ_H)
 	box.set_meta("pick", pick)
+	# Issue 4269 (Playtest 7 note 009): the whole effect, drawbacks marked, whether or not a ship can mount it now.
+	if pick == "mod":
+		var effect := Dialog.effect(str(C.MODULES.get(y.get("mod"), {}).get("d", "")), ui.k, T3.colour(&"text"))
+		effect.name = "RefitEffect"
+		box.add_child(effect)
 	var top := _line_row()
 	top.name = "ConsequenceTop"
-	box.add_child(top)
 	var low := _line_row()
 	low.name = "ConsequenceLow"
-	box.add_child(low)
+	if pick == "mod":
+		var line := ui.hbox(28) as HBoxContainer
+		line.name = "ConsequenceLine"
+		line.add_child(top)
+		line.add_child(low)
+		box.add_child(line)
+	else:
+		box.add_child(top)
+		box.add_child(low)
 	match pick:
 		"tow": _tow_preview(w, top, low)
 		"mod": _mod_preview(y, top, low)
@@ -448,10 +461,8 @@ func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	var fits := fit_ships(mod)
 	var free := free_slot_ships()
 	var fleet: Array = C.RUN["fleet"]
-	var mod_desc := str(C.MODULES.get(mod, {}).get("d", ""))
 	top.set_meta("hold", hold)
-	# Issue 4054 B6: the refit's full effect leads the hover, since the face keeps only its first clause.
-	top.tooltip_text = C.modName(mod) + ": " + mod_desc + "\nGoes to the hold: %d item%s now, %d after." % [hold, "" if hold == 1 else "s", hold + 1]
+	top.tooltip_text = "Goes to the hold: %d item%s now, %d after." % [hold, "" if hold == 1 else "s", hold + 1]
 	low.set_meta("fits", fits.size()); low.set_meta("free", free.size())
 	var lines := PackedStringArray()
 	for ship in fleet:
@@ -459,47 +470,19 @@ func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 		lines.append(str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why))
 	low.tooltip_text = "\n".join(lines) + ("\nIt waits in the hold until a slot frees up." if fits.is_empty() else "")
 	# Issue 4030 R3: when a ship can mount it, the Fit on <Ship> buttons and Keep in hold already make the choice clear,
-	# so the hold count and the fit count stay in the choice's hover; the block keeps its height (nothing moves).
+	# so the hold count and the fit count stay in the choice's hover, and the buttons sit right under the effect.
 	if not fits.is_empty():
 		top.set_meta("trimmed", true)
-		# Issue 4054 B6: one line says what the refit does, and the Fit onto buttons sit right under it (the empty band
-		# the reserved second row left above them is gone). The whole effect stays the choice's hover (R177).
-		var gist := _word(top, refit_gist(mod), ui.BONE2)
-		gist.name = "RefitEffect"
-		gist.mouse_filter = Control.MOUSE_FILTER_PASS
-		gist.tooltip_text = C.modName(mod) + ": " + mod_desc
-		gist.clip_text = true
-		gist.text_overrun_behavior = TextServer.OVERRUN_TRIM_WORD_ELLIPSIS
-		gist.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		gist.custom_minimum_size.x = ui.px(120)
 		low.visible = false
-		(top.get_parent() as Control).custom_minimum_size.y = 0.0
+		var line := top.get_parent() as Control
+		line.visible = false
+		(line.get_parent() as Control).custom_minimum_size.y = 0.0
 		return
 	_projection(top, "Hold", str(hold), str(hold + 1))
 	var mark := T3.glyph(ui.k, &"warn")
 	mark.name = "FitMark"
 	low.add_child(mark)
 	_word(low, "No free refit slot in the fleet now" if free.is_empty() else "No ship can mount it now", ui.BONE2).name = "FitWords"
-
-
-# Issue 4054 B6: a refit's effect in one short clause for the face (its first clause, at most REFIT_GIST_MAX letters on
-# a word boundary); the full description is the choice's hover.
-const REFIT_GIST_MAX := 48
-static func gist_of(d: String) -> String:
-	var t := d.strip_edges()
-	for sep in [". ", "; ", ", "]:
-		var cut := t.find(sep)
-		if cut > 0: t = t.left(cut)
-	t = t.trim_suffix(".")
-	if t.length() > REFIT_GIST_MAX:
-		var room := t.left(REFIT_GIST_MAX)
-		var sp := room.rfind(" ")
-		t = (room.left(sp) if sp > 12 else room).strip_edges()
-	return t
-
-
-func refit_gist(mod) -> String:
-	return gist_of(str(C.MODULES.get(mod, {}).get("d", "")))
 
 
 func _cred_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:

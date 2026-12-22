@@ -149,7 +149,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 		var col: Color = it["col"]
 		var hx := col.to_html(false)
 		var nm: String = allowed.get(hx, "")
-		var filled: bool = it.role == "action" and L.marks.any(func(m): return m.k == "action" and m.planned and m.r.encloses(L.item_rect(it)))
+		var filled: bool = it.role in ["action", "key"] and L.marks.any(func(m): return m.k == "action" and m.planned and m.r.encloses(L.item_rect(it)))
 		if filled and col == GS.ON_EMBER:
 			nm = "ON_EMBER"
 		if nm == "":
@@ -313,7 +313,7 @@ func _run() -> void:
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
 		var joined := " | ".join(words)
-		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
+		check("Fire the Oath Lance" in joined and "92%" in joined and "UNYIELDING OATH" in joined and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
 			"%s: the H8-1 deck shows the ship, odds, enemy faction (named in full once, issue 4054 B4) and fire button" % tag)
 		var pt := target()
 		pt["id"] = "e0"
@@ -324,7 +324,8 @@ func _run() -> void:
 		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		check("EXPECTED VOLLEY" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
+		# Issue 4269: with no gun rows of its own (this fixture) the card stacks and says "Volley" on its outcome line.
+		check("Volley" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
 			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
@@ -345,7 +346,7 @@ func _run() -> void:
 		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
 		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
-		check("EXPECTED VOLLEY" in hull_list and "16" in hull_list and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
+		check("Volley" in hull_list and "16" in hull_list and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
@@ -367,7 +368,7 @@ func _run() -> void:
 		for x in h.ledger.hits:
 			if str(x["act"]) == "confirm":
 				h.ledger._gui_input(_click(Rect2(x["r"]).get_center()))
-		check(got.has("confirm"), "%s: a click on FIRE sends the battle's confirm" % tag)
+		check(got.has("confirm"), "%s: a click on Fire sends the battle's confirm" % tag)
 		h.action.disconnect(cb)
 		check(h.over_ui(h.ledger.sheet_r.get_center()) and not h.over_ui(Vector2(sz.x * 0.5, sz.y - h.ledger.px(40))), "%s: H8 ship card catches clicks and the open bottom center takes clicks" % tag)
 		await _camera_clear(h, tag)
@@ -380,7 +381,7 @@ func _run() -> void:
 		var j2 := ""
 		for x in h.ledger.items:
 			j2 += str(x["t"]) + " | "
-		check("Enemy turn" in j2 and "Meridian Directorate:" in j2 and not "FIRE" in j2, "%s: the enemy's turn says whose turn and who is moving, no action" % tag)
+		check("Enemy turn" in j2 and "Meridian Directorate:" in j2 and not h.ledger.items.any(func(x): return x.role == "action") and not "Fire " in j2, "%s: the enemy's turn says whose turn and who is moving, no action" % tag)
 		check("Enemy turn: Iron Warden is acting" in j2 and "Last fired: Heavy Lance" in j2 and not acts(h).has("arm"),
 			"%s: the enemy card names the actor and its fire and locks player guns" % tag)
 		# 3. a "you may" prompt (issue 529, PR 533's words) in the shot's place
@@ -388,7 +389,7 @@ func _run() -> void:
 			"opts": [{"id": "yes", "n": "Delay the volley"}, {"id": "no", "n": "Fire it now"}]}})
 		await process_frame
 		measure(h, tag + " you may prompt")
-		check(h.ask_panel != null and int(acts(h).get("ask", 0)) == 2 and not acts(h).has("confirm"), "%s: the prompt takes the shot's place with its two choices; FIRE waits" % tag)
+		check(h.ask_panel != null and int(acts(h).get("ask", 0)) == 2 and not acts(h).has("confirm"), "%s: the prompt takes the shot's place with its two choices; Fire waits" % tag)
 		if sz.y == 1080:
 			_check_hit_feedback(h.ledger, "ask")
 		h.hide_ask()
@@ -437,24 +438,30 @@ func _run() -> void:
 
 func _badges(ledger, tag: String) -> void:
 	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
-	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
+	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737). The commit row's
+	# key (issue 4269) is quieter still: Barlow on a flat cap beside the verb, dark on the filled ember.
 	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
 		"cancel": "Esc", "undo": "Bksp", "ram": "X", "ability": "H"}   # issue 4054 B4: the ship ability's key is H
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
 	var ok := true
 	var expected := 0
+	var orders: Array = ledger.hits.filter(func(hit): return want.has(hit.act))
 	for act: String in want:
 		var hits: Array = ledger.hits.filter(func(hit): return hit.act == act)
 		if hits.is_empty() or (ledger.deck_collapsed and act not in ["end", "next", "confirm"]):
 			continue
 		expected += 1
 		var box: Rect2 = Rect2(hits[0].r).grow(1)
-		var matches: Array = keys.filter(func(it): return it.t == want[act] and it.f == GS.num() and it.col == GS.TEXT2 and box.encloses(ledger.item_rect(it)))
+		var commit: bool = orders.all(func(o): return Rect2(o.r).end.y <= Rect2(hits[0].r).end.y + 0.5)
+		var filled: bool = ledger.marks.any(func(m): return m.k == "action" and bool(m.planned) and box.encloses(Rect2(m.r)))
+		var face: Font = ledger.f_body if commit else GS.num()
+		var ink: Color = GS.ON_EMBER if commit and filled else GS.TEXT2
+		var matches: Array = keys.filter(func(it): return it.t == want[act] and it.f == face and it.col == ink and box.encloses(ledger.item_rect(it)))
 		if not (matches.size() == 1 and hits.size() == 1):
 			print("  keycap missing or doubled for '%s' (%d matches, %d hits)" % [act, matches.size(), hits.size()])
 			ok = false
 	check(ok and keys.size() == expected and expected >= 4, tag + " every keyed order shows its key once as a keycap inside its own button (%d of %d)" % [keys.size(), expected])
-	var caps: Array = ledger.marks.filter(func(m): return m.k == "panel" and str(m.style) in ["keycap", "keycap_dim"])
+	var caps: Array = ledger.marks.filter(func(m): return m.k == "panel" and str(m.style) in ["keycap", "keycap_dim", "quiet_cap", "quiet_cap_ember"])
 	check(keys.all(func(it): return caps.any(func(m): return Rect2(m.r).grow(1).encloses(ledger.item_rect(it)))),
 		tag + " each key sits on its own keycap pill, never jammed against the button edge")
 	# Issue 4030: End ship is the bottom commit row when no plan is open, else a grid order beside Next ship; either way a
@@ -589,13 +596,19 @@ func _battle_scales() -> void:
 			var objective := b._objective()
 			h.set_top(1, "Your turn", objective, "End ship (Space)", true, false, false)
 			measure(h, tag + " unplanned")
-			var words_now := " ".join(h.ledger.items.map(func(it): return it.t))
-			check(words_now.contains(objective), tag + " complete strength objective")
+			# Issue 4269 (the Layer 1 audit's P0): the goal on its own row, its counters under it, nothing trimmed.
+			var goal_rows: Array = h.ledger.items.filter(func(it): return it.role == "objective")
+			var goal_text := " ".join(goal_rows.map(func(it): return it.t))
+			var figures := RegEx.create_from_string("[0-9]+").search_all(objective).map(func(m): return m.get_string())
+			check(goal_text == " ".join(h.ledger.objective_rows(objective)) and goal_rows.size() >= 2 and not goal_text.contains("...")
+				and figures.size() == 2 and figures.all(func(n): return goal_text.contains(n))
+				and goal_rows.all(func(it): return h.ledger.item_rect(it).end.x <= h.ledger.turn_r.end.x),
+				tag + " complete strength objective, goal then counters (%s)" % goal_text)
 			check(h.ledger.hits.any(func(hit): return str(hit.get("tip", "")).contains("Spare wings · 0")), tag + " active wing count includes zero")
 			_badges(h.ledger, tag)
 			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
 			card = card_fire()
-			card["keys"] = "Enter plays · Backspace undoes · Esc clears"
+			card["planned"] = true
 			h.set_card(card)
 			measure(h, tag + " planned")
 			_badges(h.ledger, tag)
@@ -603,22 +616,23 @@ func _battle_scales() -> void:
 			var conf: Array = h.ledger.hits.filter(func(hit): return hit.act == "confirm" and hit.primary)
 			check(not conf.is_empty() and planned_cells.values().all(func(r): return Rect2(r).end.y <= Rect2(conf[0].r).position.y)
 				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
-				and h.ledger.items.any(func(it): return it.t == "FIRE THE OATH LANCE" and it.col == GS.ON_EMBER)
+				and h.ledger.items.any(func(it): return it.t == "Fire the Oath Lance" and it.col == GS.ON_EMBER)
 				and not h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN")
 				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
 				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Fire names the gun on the bottom row; End ship steps into the grid, quiet")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
-			# Issue 3370 run 5: with Teaching tips off the plan's keys are the keycaps on its buttons, each once, and
-			# no key row; Teaching tips on adds the one-line key row back.
+			# Issue 3370 run 5: the plan's keys are the keycaps on its buttons, each once. Issue 4269: Teaching tips on adds
+			# no second key row either (one fact in one place).
 			check(words.count("Enter") == 1 and words.count("Esc") == 1 and not h.ledger.items.any(func(it): return it.role == "keys"),
 				tag + " plan keys show once each as keycaps, no key row with Teaching tips off")
 			card["teach"] = true
 			h.set_card(card)
 			h.ledger.ensure_layout()
 			var taught: Dictionary = _order_cells(h.ledger)
-			check(h.ledger.items.filter(func(it): return it.role == "keys").size() == 1
+			var taught_words: String = " ".join(h.ledger.items.map(func(it): return it.t))
+			check(taught_words.count("Enter") == 1 and taught_words.count("Esc") == 1 and not h.ledger.items.any(func(it): return it.role == "keys")
 				and is_equal_approx(Rect2(taught.end).position.y, Rect2(taught.next).position.y),
-				tag + " Teaching tips on adds the plan key row; End ship and Next ship keep their shared row")
+				tag + " Teaching tips on repeats no key; End ship and Next ship keep their shared row")
 			card.erase("teach")
 			h.set_card(card)
 			h.ledger.ensure_layout()
@@ -660,15 +674,15 @@ func _production_modes_and_overflow(b: Battle) -> void:
 		and committed_bb.count("[font_size=%d]" % h.s(17)) == 3
 		and committed_bb.contains("not in volley") and not committed_bb.contains("no shot from the ghost"),
 		"committed hover volley matches target card and labels unaimed ready guns clearly")
-	# Production _card_info() planned vs unplanned states (not hand-edited keys).
+	# Production _card_info() planned vs unplanned states (not a hand-edited card).
 	var prod_planned: Dictionary = b._card_info()
 	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
 	h.set_card(prod_planned)
 	h.ledger.ensure_layout()
-	check(not str(prod_planned.get("keys", "")).is_empty()
+	check(bool(prod_planned.get("planned", false))
 		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
 		and b._plan_text(b.sel).go == "Move and fire (Enter)"
-		and h.ledger.items.any(func(it): return it.role == "action" and it.t == "MOVE AND FIRE" and it.col == GS.ON_EMBER)
+		and h.ledger.items.any(func(it): return it.role == "action" and it.t == "Move and Fire" and it.col == GS.ON_EMBER)
 		and h.ledger.items.any(func(it): return it.role == "key" and it.t == "Enter"),
 		"production planned _card_info highlights Move and fire")
 	b.plan = null
@@ -677,7 +691,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	var prod_unplanned: Dictionary = b._card_info()
 	h.set_card(prod_unplanned)
 	h.ledger.ensure_layout()
-	check(not prod_unplanned.is_empty() and str(prod_unplanned.get("keys", "")).is_empty()
+	check(not prod_unplanned.is_empty() and not bool(prod_unplanned.get("planned", true))
 		and not acts(h).has("confirm") and acts(h).has("end"),
 		"production unplanned _card_info keeps End ship ready with no plan action")
 	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
@@ -694,7 +708,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.set_top(1, "Your turn", "", "End turn", true, false, false)
 	h.set_card(b._card_info())
 	h.ledger.ensure_layout()
-	check(b._card_info().is_empty() and h.ledger.items.any(func(it): return it.t == "END TURN"),
+	check(b._card_info().is_empty() and h.ledger.items.any(func(it): return it.t == "End Turn"),
 		"Classic production card routes to End turn")
 	b._open_controls()
 	await process_frame
@@ -916,8 +930,8 @@ func _log_states(h, tag: String) -> void:
 func _fixed_orders(h, tag: String) -> void:
 	var L = h.ledger
 	var card := card_fire()
-	card["keys"] = "Enter plays · Backspace undoes · Esc clears"
-	card["teach"] = true   # issue 3370 run 5: the key row shows only with Teaching tips on
+	card["planned"] = true
+	card["teach"] = true
 	var reload := {"text": "Reload torpedoes", "act": "ability", "ability": "reload", "on": true,
 		"tip": "Use after launching torpedoes."}
 	var ws := weapons()
@@ -929,17 +943,18 @@ func _fixed_orders(h, tag: String) -> void:
 	feed(h, {"card": card, "target": burn, "ship": ship("Unyielding Oath", "Vigil", ws, orders(true).filter(func(o): return o.act != "ability") + [reload])})
 	h.pin_target(burn, Vector2(960, 420))
 	var dense := _order_cells(L)
-	# issue 3001 (UX07): the plan's key row meets the 17 px floor and clears every other word on the sheet
-	var key_rows: Array = L.items.filter(func(it): return it.role == "keys")
-	check(key_rows.size() == 1 and float(key_rows[0].size) >= 17.0,
-		"%s: UX07: the plan-key row is 17 px or more (%s)" % [tag, str(key_rows[0].size) if key_rows.size() == 1 else "missing"])
-	if key_rows.size() == 1:
-		var kr := Rect2(key_rows[0].x, key_rows[0].y, key_rows[0].w, key_rows[0].h).grow(-1)
-		var hits_words: Array = L.items.filter(func(it): return it != key_rows[0] and kr.intersects(Rect2(it.x, it.y, it.w, it.h).grow(-1)))
-		check(hits_words.is_empty(), "%s: UX07: the plan-key row overlaps no other words (%s)" % [tag, str(hits_words.map(func(it): return it.t))])
+	# issue 3001 (UX07): the plan's keys meet the 17 px floor and clear every other word on the sheet; issue 4269: each on its
+	# own button, never in a row of their own
+	var plan_keys: Array = L.items.filter(func(it): return it.role == "key" and it.t in ["Enter", "Esc"])
+	check(plan_keys.size() == 2 and plan_keys.all(func(it): return float(it.size) >= 17.0) and not L.items.any(func(it): return it.role == "keys"),
+		"%s: UX07: Enter and Esc are 17 px or more, each once on its own button (%s)" % [tag, str(plan_keys.map(func(it): return it.t))])
+	for key_it in plan_keys:
+		var kr: Rect2 = L.item_rect(key_it).grow(-1)
+		var hits_words: Array = L.items.filter(func(it): return it != key_it and kr.intersects(L.item_rect(it).grow(-1)))
+		check(hits_words.is_empty(), "%s: UX07: the %s key overlaps no other words (%s)" % [tag, key_it.t, str(hits_words.map(func(it): return it.t))])
 	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
 	check(dense.size() == 2 and is_equal_approx(Rect2(dense.end).position.y, Rect2(dense.next).position.y),
-		"%s: Council 13: End ship and Next ship share one row with more orders and plan keys" % tag)
+		"%s: Council 13: End ship and Next ship share one row with more orders and an open plan" % tag)
 	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),
 		"%s: Council 13: Reload fits and explains when to use it" % tag)
 	check(h.target_card.items.any(func(it): return str(it.t).contains("3-hex burn: 1 of 1 guns")),
@@ -959,8 +974,8 @@ func _fixed_orders(h, tag: String) -> void:
 	L.ensure_layout()
 	var resting := _order_cells(L)
 	check(resting.has("end") and Rect2(resting.end).end.y >= L.orders_r.end.y - L.px(L.PANEL_PAD) - 1.0 and not L.marks.any(func(m): return m.k == "action")
-		and L.items.any(func(it): return str(it.t) == "END SHIP") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
-		"%s: H8-1 resting deck: END SHIP is the bottom commit row with its Space key, and no ember fill" % tag)
+		and L.items.any(func(it): return str(it.t) == "End Ship") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
+		"%s: H8-1 resting deck: End Ship is the bottom commit row with its Space key, and no ember fill" % tag)
 	feed(h, {})
 	L.ensure_layout()
 

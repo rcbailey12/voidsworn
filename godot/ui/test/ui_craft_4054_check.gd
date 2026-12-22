@@ -103,11 +103,6 @@ func _wreck_words() -> void:
 	var lit: int = gauge.get_children().filter(func(c): return float(c.get_meta("t3_fill", 0.0)) >= 0.999).size()
 	check(gauge.get_child_count() == 9 and lit == 7, "A4: 7 of 9 command points lights 7 cells of 9 (lit %d of %d)" % [lit, gauge.get_child_count()])
 	gauge.free()
-	var gist := Wreck.gist_of("Squadrons deal +25% damage, and launch ships hold +1 wing. Squadron hull +25%.")
-	check(gist == "Squadrons deal +25% damage", "B6: the refit effect line is its first clause (%s)" % gist)
-	var long := Wreck.gist_of("Every weapon aboard reaches one hex further against targets that are already braced for impact")
-	check(long.length() <= Wreck.REFIT_GIST_MAX and not long.ends_with(" ") and long != "",
-		"B6: a long first clause is cut on a word, at most %d letters (%s)" % [Wreck.REFIT_GIST_MAX, long])
 
 
 func _grammar() -> void:
@@ -510,6 +505,12 @@ func _chorus_header_fit() -> void:
 					if (kids[i] as Control).get_global_rect().grow(-0.5).intersects((kids[j] as Control).get_global_rect().grow(-0.5)):
 						spill.append("%s over %s" % [kids[i].name, kids[j].name])
 		check(head != null and spill.is_empty(), "Polish: the Chorus shipyard head fits 1280x1024 with no overflow (%s)" % ", ".join(spill))
+		# Issue 4269: the bench keeps this room empty at rest and names the purse only while a priced order is inspected.
+		var mark_order: Array = yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "upgradeMk")
+		check(not yard._funds_row.visible and not mark_order.is_empty(), "Polish: at rest the purse reads once, in the head")
+		if not mark_order.is_empty(): (mark_order[0] as Button).mouse_entered.emit()
+		await frames(2)
+		check(yard._funds_row.visible, "Polish: an inspected order names what it leaves in the purse")
 		var rule: Control = yard.find_child("FundsDivider", true, false)
 		var cap_l: Label = yard._funds.get("caption") if not yard._funds.is_empty() else null
 		var now_l: Label = yard._funds.get("now") if not yard._funds.is_empty() else null
@@ -798,10 +799,10 @@ func _debrief_and_wreck() -> void:
 			"B1/B6: the Enter keycap sits strictly inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])
 		if wl.choose("mod"):
 			await frames(3)
-			var eff: Label = wl.consequence.find_child("RefitEffect", true, false)
+			var eff: RichTextLabel = wl.consequence.find_child("RefitEffect", true, false)
 			var low: Control = wl.consequence.find_child("ConsequenceLow", true, false)
-			check(eff != null and eff.text != "" and eff.tooltip_text.contains(":") and low != null and not low.visible,
-				"B6: the refit's one-line effect carries its full words on hover, with no empty second row")
+			check(eff != null and eff.get_parsed_text() == str(C.MODULES[wl.wrecks[wl.selected]["yield"]["mod"]]["d"]) and low != null and not low.visible,
+				"issue 4269: the refit's whole effect shows, with no empty second row")
 		# B6 (review R2): the tow the ledger previews is the ship the real salvage awards. Confirm it (ACT_takeSalvage;
 		# persist_on is off, so nothing is written) and read the new ship's own hull back out of the fleet.
 		var plain := await _tow_and_read(C, wl, "Cinder Tooth", "no reserve captain")

@@ -10490,10 +10490,7 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s. Click a highlighted enemy to assign %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	var k_confirm := KeyBindings.key_label(&"vs_confirm")
-	var k_undo := KeyBindings.key_label(&"vs_undo")
-	rows.append("[b]%s plays the whole plan.[/b] %s steps back, and Esc or a quick right-click clears it." % [k_confirm, k_undo])
-	var go := "%s (%s)" % [_plan_verb(), k_confirm]
+	var go := "%s (%s)" % [_plan_verb(), KeyBindings.key_label(&"vs_confirm")]
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
 
 
@@ -10578,7 +10575,7 @@ func _card_info() -> Dictionary:
 		{"n": 3, "label": "End ship", "detail": k_end, "st": en_st}]
 	var hint := ""
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
-	var keys := ""   # issue 1589 (Ryan, Nov 22): the keys of an open plan, always on screen beside what it does
+	var planned := false   # issue 4269: a plan is open and Confirm plays it, so the deck fills its commit button
 	var btns: Array = []
 	var clear_plan := {"text": "Clear plan (Esc)", "act": "cancel", "on": true,
 		"tip": "Clear the current plan (Esc or quick right-click)."}
@@ -10607,7 +10604,7 @@ func _card_info() -> Dictionary:
 		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press %s to burn and fire.[/b] Esc or right-click cancels." % [int(atk["st"].cost), k_confirm]
 		btns.append({"text": "%s (%s)" % [_plan_verb(), k_confirm], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s goes · %s undoes · Esc clears" % [k_confirm, k_undo]
+		planned = true
 	elif plan != null or not aims.is_empty():
 		# issue 1589: the open plan, step by step; the commit plays all of it as one event
 		var pt := _plan_text(id)
@@ -10615,7 +10612,7 @@ func _card_info() -> Dictionary:
 		say = pt["say"]
 		btns.append({"text": pt["go"], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "%s plays · %s undoes · Esc clears" % [k_confirm, k_undo]
+		planned = true
 	elif fired and bear > 0:
 		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (%s)." % [bear, "" if bear == 1 else "s", k_end]
 		say = "%d gun%s still ready: pick another target, or end the ship." % [bear, "" if bear == 1 else "s"]
@@ -10659,9 +10656,9 @@ func _card_info() -> Dictionary:
 	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
 		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
-		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
+		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "planned": planned, "buttons": btns, "aim": target != "" and plan == null,
 		"cue": cue, "armed": armed_info,
-		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
+		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt shows only with Teaching tips on
 
 
 # Issue 3999: the cue beside Confirm when a plan fires. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's

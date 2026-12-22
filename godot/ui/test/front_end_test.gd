@@ -750,10 +750,11 @@ func reward_checks(C, ui) -> void:
 	C.W["modOffer"] = ["prow"]
 	C.show_modal("mod", {"opts": ["prow"]}, [["takeMod", "prow", 1]])
 	await frames()
-	var card := action(ui.modal_box, "takeMod", "prow")
-	var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT
-	click.position = Vector2(5, 5); click.pressed = true; card._gui_input(click)
-	click.pressed = false; card._gui_input(click)
+	var keep := action(ui.modal_box, "takeMod", "prow")   # issue 4269: a refit's orders are buttons, pressed with a real click
+	for down in [true, false]:
+		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT
+		click.position = keep.get_global_rect().get_center(); click.global_position = click.position; click.pressed = down
+		root.push_input(click, true)
 	var stale_key := InputEventKey.new(); stale_key.keycode = KEY_1; stale_key.pressed = true
 	ui._unhandled_input(stale_key)
 	check(C.modal_d != null and C.modal_d["kind"] == "relic" and C.W["relicChoice"] == ["compass"],
