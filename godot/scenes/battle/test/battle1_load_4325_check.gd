@@ -8,7 +8,11 @@ extends SceneTree
 #   4. a hole's derelict is cut on a worker ahead of the blockers: the same board, node for node, with one cut; a repeat
 #      starts none, and a board that leaves mid-cut never waits for it;
 #   5. main.gd's read-ahead: one file at a time, at most AHEAD_KEEP held, nothing twice, missing files skipped, nothing
-#      while a battle or the title's backdrop loads, everything released at the quit.
+#      while a battle or the title's backdrop loads, everything released at the quit, a file that failed too;
+#   6. debris or a threat map that never ends stops the load under its cover, each on its own limit, with nothing left;
+#   7. a stage left mid-cut stops the board's cut and hands its file requests on at once, and the same stage built again
+#      in that same frame has one set of blockers and keeps its own cut;
+#   8. a wreck file still loading at the limit is handed on and its hull skipped, never waited for on the main thread.
 # Headless never loads scenes on workers (issue 3212), so 5 uses plain files and 4 cuts a stand-in hull.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -32,29 +36,56 @@ const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
 # Rules whose threat map takes long enough to be running at any chosen moment of the load. Only ever slow on a worker.
 class SlowApi extends API:
 	var slow_ms := 0
+	var held := false   # until the check lets go; the limit only ends a broken run
 	func threat_both(only_id = null) -> Dictionary:
-		if slow_ms > 0 and not Thread.is_main_thread():
+		if not Thread.is_main_thread():
 			OS.delay_msec(slow_ms)
+			var t0 := Time.get_ticks_msec()
+			while held and Time.get_ticks_msec() - t0 < 60000:
+				OS.delay_msec(5)
 		return super(only_id)
+
+
+# Files read on a worker: a "slow" one stays in progress until the check opens it, a "bad" one then fails.
+class HeldLoader extends ResourceFormatLoader:
+	static var open := false
+	func _get_recognized_extensions() -> PackedStringArray:
+		return PackedStringArray(["held4325"])
+	func _exists(path: String) -> bool:
+		return path.ends_with(".held4325")
+	func _load(path: String, _original: String, _sub_threads: bool, _cache_mode: int) -> Variant:
+		var t0 := Time.get_ticks_msec()
+		while "slow" in path and not open and Time.get_ticks_msec() - t0 < 5000:
+			OS.delay_msec(2)
+		return ERR_FILE_CORRUPT if "bad" in path else Curve.new()
 
 
 class ProbeBattle extends Battle:
 	var phases: Array[String] = []
 	var wait_from := ""          # the phase before the covered wait
 	var pending_after := "unset"
+	var hold_debris := false     # the debris install never ends
 	func _process(delta: float) -> void:
 		if phases.is_empty() or phases.back() != load_phase:
 			phases.append(load_phase)
 		super(delta)
 	func _covered_work(gen: int, threat: bool) -> void:
 		wait_from = load_phase
+		if hold_debris:
+			while world.ship_debris_pending():
+				await get_tree().process_frame
+			world._living._installing = true
 		await super(gen, threat)
 		pending_after = "debris %s, threat %s" % [world != null and world.ship_debris_pending(), _threat_tid >= 0]
 
 
 class StubBattle extends Battle:
+	var timed_out: Array[String] = []
 	func _ready() -> void:
 		set_process(false)
+	func _load_worker_timeout(what: String) -> void:
+		timed_out.append(what)
+		_build_gen += 1
 
 
 class StubWorld extends Node3D:
@@ -97,10 +128,12 @@ class Camp extends RefCounted:
 
 
 var failures := 0
+var held_loader := HeldLoader.new()
 
 
 func _init() -> void:
 	GUARD.arm(self, "battle1_load_4325_check", 400)
+	ResourceLoader.add_resource_format_loader(held_loader)
 	_run.call_deferred()
 
 
@@ -124,12 +157,18 @@ func _until(done: Callable, limit_ms := LIMIT_MS) -> bool:
 
 func _run() -> void:
 	await _covered_wait()
-	await _stage_loads()
+	var b := await _stage_loads()
+	await _left_mid_cut(b)
+	await _stuck_load(b, "hull debris")
+	await _stuck_load(_new_stage(), "opening threat map")
 	await _hole_cut()
+	await _stuck_wreck()
 	await _read_ahead()
+	await _failed_reads()
 	_host_asks()
 	var workers := func() -> int: return FX.retired_count() + SV.retired_build_count() + Battle._detached_thinks.size()
 	_check(await _until(func() -> bool: return workers.call() == 0, 30000), "no retired worker is left")
+	ResourceLoader.remove_resource_format_loader(held_loader)
 	StaticCaches.clear_all()
 	await process_frame
 	print("battle1_load_4325_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
@@ -159,6 +198,27 @@ func _covered_wait() -> void:
 	await process_frame
 	await process_frame
 	_check(ended[0], "a left battle stops waiting at once")
+
+	# 6: the debris ends late and the map later still, each inside its own limit but past one shared limit
+	b.covered_work_ms = 1500
+	b.world.pending = true
+	b._threat_tid = 1
+	var both := func() -> void:
+		ended[0] = false
+		await b._covered_work(b._build_gen, true)
+		ended[0] = true
+	both.call()
+	await create_timer(1.0).timeout
+	b.world.pending = false
+	await create_timer(1.0).timeout
+	_check(not ended[0] and b.load_phase == "opening_threat_wait", "the threat map's limit starts when the debris is in")
+	b._threat_tid = -1
+	_check(await _until(func() -> bool: return ended[0], 2000) and b.timed_out.is_empty(), "both waits end in time (%s)" % str(b.timed_out))
+	b.covered_work_ms = 100
+	b.world.pending = true
+	both.call()
+	_check(await _until(func() -> bool: return ended[0], 10000) and b.timed_out == ["hull debris"] and b.world.pending,
+		"debris that never ends stops the load (%s)" % str(b.timed_out))
 	b.world = null
 	b.free()
 
@@ -182,15 +242,20 @@ func _held_back(b: Node) -> int:
 		func(n: Node) -> bool: return n.has_meta(StageIn.META)).size()
 
 
-# 1 to 3 on a real sliced load of a kept stage.
-func _stage_loads() -> void:
-	Battle.r_audit = {"checked": 0, "violations": 0, "first": ""}
+func _new_stage() -> ProbeBattle:
 	var b := ProbeBattle.new()
 	b.stage_mode = true
 	b.external = true
 	b.softlock_s = 1.0e9
 	b.args = {"sliced-load": true, "quality": "high", "no-tips": true, "taa": false}
 	root.add_child(b)
+	return b
+
+
+# 1 to 3 on a real sliced load of a kept stage, which it hands back loaded.
+func _stage_loads() -> ProbeBattle:
+	Battle.r_audit = {"checked": 0, "violations": 0, "first": ""}
+	var b := _new_stage()
 	var fresh := _api(0)
 	var want: Dictionary = fresh.threat_both()
 
@@ -243,9 +308,121 @@ func _stage_loads() -> void:
 	_check(await _until(func() -> bool: return b.cover_drop_us > 0), "the next battle on that stage loads (phase %s)" % b.load_phase)
 	_check(b._threat_cache == want["dmg"] and b._danger == want["n"] and not b.world.ship_debris_pending(), "with its map and debris in")
 	_check(int(Battle.r_audit["violations"]) == 0, "still no raced rules read (%s)" % str(Battle.r_audit))
-	b.park_stage()
+	return b
+
+
+# 6 on a real load.
+func _stuck_load(b: ProbeBattle, what: String) -> void:
+	var a := _api(0)
+	a.held = what == "opening threat map"
+	b.hold_debris = not a.held
+	b.covered_work_ms = 300
+	b.begin_with(a)
+	_check(await _until(func() -> bool: return b._rules_halt_shown or b.cover_drop_us > 0) and b._rules_halt_shown,
+		"%s that never ends stops the load (phase %s)" % [what, b.load_phase])
+	_check(str(b.errors).contains("timed out during " + what), "and says why (%s)" % str(b.errors))
+	_check(b.recovery_worker_active() == a.held and not b.world.ship_debris_pending(),
+		"a running threat worker is not waited for, and no debris is left to join")
+	for i in 5: await process_frame
+	_check(b.cover_drop_us < 0 and not "camera_back" in b.phases, "the cover never drops (%s)" % str(b.phases))
+	_check(int(Battle.r_audit["violations"]) == 0, "and the recovery screen reads no rules the worker owns (%s)" % str(Battle.r_audit))
+	a.held = false
+	_check(await _until(func() -> bool: return b._threat_tid < 0, 30000) and (what == "hull debris" or b._threat_version < 0),
+		"the late worker is joined and its map is not shown")
+	b.park_for_recovery()
 	b.queue_free()
 	await process_frame
+
+
+func _blockers(board: Node3D) -> int:
+	return board.props.get_children().filter(func(n: Node) -> bool: return n is BV).size()
+
+
+# 7: a real stage, with a board that has a derelict to cut.
+func _left_mid_cut(b: ProbeBattle) -> void:
+	var old_man = _stub_hulls()
+	var board = b.board
+	var slow := "user://slow_board.held4325"
+	var again := func() -> void:
+		_check(b.reset_encounter(), "the stage resets")
+		b.args = {"sliced-load": true, "quality": "high", "no-tips": true, "taa": false}
+		b.unpark_stage()
+	# main.gd leaves a stage with park_stage, and any other battle with stop_build
+	for leave in ["park_stage", "stop_build"]:
+		if leave == "park_stage":
+			b.park_stage()
+			again.call()
+		BV.HD.clear_static()
+		Board.clear_static()
+		HeldLoader.open = false
+		board.build(_hole_rules(), true)
+		var cutting: bool = await _until(func() -> bool: return board._hole_cuts.size() == 1, 10000)
+		var cut: Dictionary = board._hole_cuts[0] if cutting else {}
+		ResourceLoader.load_threaded_request(slow, "", false)
+		board._rock_loads[slow] = "slow"
+		var running: bool = cutting and not WorkerThreadPool.is_task_completed(cut["task"])
+		b.call(leave)
+		_check(running and cut["abort"].cancelled() and board._hole_cuts.is_empty() and board._hole_todo.is_empty() and FX.retired_count() > 0,
+			"%s stops the board's cut at once" % leave)
+		_check(board._rock_loads.is_empty() and board._terrain_loads.is_empty() and board._wreck_loads.is_empty() and SV.retired_build_count() > 0,
+			"%s hands the board's file requests on" % leave)
+		HeldLoader.open = true
+		if leave == "stop_build":
+			for i in 5: await process_frame
+			_check(_blockers(board) == 0, "the left build goes no further")
+			break
+		again.call()   # in the same frame, before the left build's step wakes
+		board.build(_hole_rules(), true)
+		var seen := [false, true]
+		_check(await _until(func() -> bool:
+			if not board._hole_cuts.is_empty():
+				seen[0] = true
+			elif seen[0] and not board.build_us.has("hole_cut_wait"):
+				seen[1] = false
+			return board.build_us.has("look"), 30000), "the stage's next board is built")
+		_check(seen == [true, true], "and keeps its own cut until it is used (%s)" % str(seen))
+		_check(_blockers(board) == 1, "with one set of blockers (%d)" % _blockers(board))
+	_check(await _until(func() -> bool: return FX.retired_count() == 0 and SV.retired_build_count() == 0, 30000)
+		and ResourceLoader.load_threaded_get_status(slow) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "the left work is joined and collected")
+	A4P._man = old_man
+	BV.hulk_stock.clear()
+	b.park_stage()
+	again.call()
+
+
+# 8
+func _stuck_wreck() -> void:
+	var old_man = A4P._man
+	var slow := "user://slow_wreck.held4325"
+	var ready := "user://ready_wreck.held4325"
+	A4P._man = {"ships": {HULK: {"res": slow}, "V15_37": {"res": STUB}}}
+	var board := Board.new()
+	board.props_world = true
+	root.add_child(board)
+	var rules := _hole_rules()
+	rules.v["map"] = {}
+	rules.v["units"].append({"id": "b", "fac": "sunward", "side": "enemy", "q": 5, "r": 0})
+	board.build(rules)
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	HeldLoader.open = false
+	# the finished one is read first: a small pool reads one file at a time
+	ResourceLoader.load_threaded_request(ready, "", false)
+	_check(await _until(func() -> bool: return ResourceLoader.load_threaded_get_status(ready) == ResourceLoader.THREAD_LOAD_LOADED, 5000), "one wreck file is in")
+	ResourceLoader.load_threaded_request(slow, "", false)
+	board._wreck_loads = [slow, ready]
+	board.wreck_wait_ms = 100
+	await board.warm_wreck_hulks(cam, func() -> bool: return true)
+	_check(ResourceLoader.load_threaded_get_status(slow) == ResourceLoader.THREAD_LOAD_IN_PROGRESS, "a wreck file still loading is not waited for")
+	_check(board._wreck_loads.is_empty() and SV.retired_build_count() == 1
+		and ResourceLoader.load_threaded_get_status(ready) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "it is handed on, and the finished one collected")
+	_check(board._warm_hulks.keys() == ["V15_37"], "its hull is skipped and the other one warmed (%s)" % str(board._warm_hulks.keys()))
+	HeldLoader.open = true
+	_check(await _until(func() -> bool: return SV.retired_build_count() == 0, 10000)
+		and ResourceLoader.load_threaded_get_status(slow) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "the handed on request is collected when it ends")
+	board.free()
+	cam.free()
+	A4P._man = old_man
 
 
 func _disk(c: Vector2i, rings: int) -> Array:
@@ -271,21 +448,24 @@ func _drawn(n: Node, out := []) -> Array:
 	return out
 
 
-func _hole_board(sliced: bool) -> Board:
+func _hole_rules() -> StubRules:
 	var rules := StubRules.new()
 	var hexes := _disk(Vector2i.ZERO, 6).map(func(c: Array) -> Dictionary: return {"q": c[0], "r": c[1]})
 	rules.v = {"hexes": hexes, "terrain": {}, "units": [{"id": "a", "fac": "meridian", "side": "player", "q": -5, "r": 0}],
 		"map": {"holes": [{"kind": "hulk", "cells": _disk(Vector2i.ZERO, 1)}]}}
+	return rules
+
+
+func _hole_board(sliced: bool) -> Board:
 	var board := Board.new()
 	board.props_world = true
 	root.add_child(board)
-	board.build(rules, sliced)
+	board.build(_hole_rules(), sliced)
 	return board
 
 
-# 4
-func _hole_cut() -> void:
-	Engine.time_scale = 0.0   # the hole's loose chunks turn slowly
+# A stand-in for every derelict, big enough that its cut takes a while. Returns the ship manifest it replaced.
+func _stub_hulls() -> Variant:
 	var hull := Node3D.new()
 	for part in 3:
 		var mi := MeshInstance3D.new()
@@ -310,6 +490,13 @@ func _hole_cut() -> void:
 			ships[code] = {"res": STUB}
 			BV.hulk_stock[code] = {"scene": scene, "paint": {}, "drawn": false}
 	A4P._man = {"ships": ships}
+	return old_man
+
+
+# 4
+func _hole_cut() -> void:
+	Engine.time_scale = 0.0   # the hole's loose chunks turn slowly
+	var old_man = _stub_hulls()
 
 	# left while the cut runs
 	BV.HD.clear_static()
@@ -437,6 +624,51 @@ func _read_ahead() -> void:
 	m.free()
 	for path in files:
 		DirAccess.remove_absolute(path)
+
+
+# 5, files that fail: the loader keeps a failed request until someone collects it
+func _failed_reads() -> void:
+	var m := MainHost.new()
+	root.add_child(m)
+	m.campaign = Node.new()
+	m.add_child(m.campaign)
+	m.ahead_headless = true
+	var none := ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
+	var start := func(path: String) -> void:
+		m.load_ahead([path])
+		await _until(func() -> bool:
+			m._ahead_from = 0
+			if m._ahead_loading == "": m._step_ahead()
+			return m._ahead_loading == path, 5000)
+	var fails := func(path: String) -> bool:
+		return await _until(func() -> bool: return ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_FAILED, 5000)
+	var said := []   # checked once errors print again, or a failure here would not be seen
+	Engine.print_error_messages = false   # the loader reports each failed file
+	var path := "user://bad_step.held4325"
+	await start.call(path)
+	var failed: bool = await fails.call(path)
+	m._step_ahead()
+	said.append([failed and m._ahead_loading == "" and m._ahead_kept.is_empty() and ResourceLoader.load_threaded_get_status(path) == none,
+		"a file that fails is collected and not held"])
+	path = "user://bad_drop.held4325"
+	await start.call(path)
+	failed = await fails.call(path)
+	m._drop_ahead()
+	said.append([failed and m.retired_prefetch_count() == 0 and ResourceLoader.load_threaded_get_status(path) == none, "a failed file is collected at the quit"])
+	path = "user://slow_bad_reap.held4325"
+	HeldLoader.open = false
+	await start.call(path)
+	m._drop_ahead()
+	var handed: bool = m.retired_prefetch_count() == 1
+	HeldLoader.open = true
+	failed = await fails.call(path)
+	m._reap_retired_prefetches()
+	said.append([handed and failed and m.retired_prefetch_count() == 0 and ResourceLoader.load_threaded_get_status(path) == none,
+		"a file that fails after the quit is collected when it ends"])
+	Engine.print_error_messages = true
+	for row in said:
+		_check(row[0], row[1])
+	m.free()
 
 
 # the campaign map names the two fleets of its sector, once a page

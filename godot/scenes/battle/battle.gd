@@ -706,6 +706,12 @@ func stop_build() -> void:
 	_drop_warm_arc()
 	_end_ssil_warm()
 	stage.stop()
+	# Issue 4325: a left battle stays in the tree (park_stage, and main.gd _retire_battle until its slices), so nothing
+	# else stops these before it is freed or used again.
+	if is_instance_valid(board):
+		board.retire_in_flight()
+	if is_instance_valid(world) and world.has_method("stop_ship_debris"):
+		world.stop_ship_debris()
 	if not _vp_saved.is_empty():
 		var vp := get_viewport()
 		if vp != null:
@@ -1543,25 +1549,41 @@ func _home_quiet(gen: int, early: Array, built: int) -> bool:
 
 
 const COVERED_WORK_MS := 15000
+const COVERED_FRAME_MS := 100   # the most one frame counts: a cold shader compile holds a frame for seconds
+var covered_work_ms := COVERED_WORK_MS   # a check shortens it
 
 
 # Issue 4325: the hull debris and the opening threat map run on workers while the hulls and effects are warmed, so the load
 # waits for them only here. Both end before the camera comes back. LOAD29 (7 chunks joined after the drain stopped
 # watching: 83 pipelines and 7 s in one frame) still holds: world_living.gd warms new chunks off screen and joins them one
 # a frame, and the last of them draws in the two pulled-back frames that follow, before the quiet the cover waits for.
-# A threat map still running past the cover would hold a visible frame at the first read of the rules.
+# A threat map still running past the cover would hold a visible frame at the first read of the rules, and its worker owns
+# them, so the battle cannot go on without it either. Work that never ends stops the load; the cover never drops over it.
 func _covered_work(gen: int, threat: bool) -> void:
-	var t0 := Time.get_ticks_msec()
-	if world != null and world.has_method("ship_debris_pending") and world.ship_debris_pending():
-		load_phase = "hull_debris"
-		while world.ship_debris_pending() and Time.get_ticks_msec() - t0 < COVERED_WORK_MS:
-			await get_tree().process_frame
-			if _left(gen): return
-	if threat and _threat_tid >= 0:
-		load_phase = "opening_threat_wait"
-		while _threat_tid >= 0 and Time.get_ticks_msec() - t0 < COVERED_WORK_MS:
-			await get_tree().process_frame
-			if _left(gen): return
+	if world != null and world.has_method("ship_debris_pending"):
+		await _covered_wait(gen, "hull_debris", "hull debris", func() -> bool: return world.ship_debris_pending())
+		if _left(gen): return
+	if threat:
+		await _covered_wait(gen, "opening_threat_wait", "opening threat map", func() -> bool: return _threat_tid >= 0)
+
+
+# Each wait has its own limit. A window that cannot draw holds the debris warm-up, not a fault (issue 4274).
+func _covered_wait(gen: int, phase: String, what: String, pending: Callable) -> void:
+	if not pending.call():
+		return
+	load_phase = phase
+	var waited := 0
+	var last := Time.get_ticks_msec()
+	while pending.call():
+		if waited >= covered_work_ms:
+			_load_worker_timeout(what)
+			return
+		await get_tree().process_frame
+		if _left(gen): return
+		var now := Time.get_ticks_msec()
+		if not _window_held():
+			waited += mini(now - last, COVERED_FRAME_MS)
+		last = now
 
 
 func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:

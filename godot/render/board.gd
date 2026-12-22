@@ -78,7 +78,7 @@ var _hole_todo := {}                     # hull code -> its file, not cut yet
 var _hole_cuts: Array[Dictionary] = []   # {"code", "task", "source", "abort"} until _drop_hole_cuts
 var _wreck_loads := []                   # the burnt hulls warm_wreck_hulks draws, loading while the fleet is built
 var _rock_loads := {}                    # file -> rock name: this sector's rocks, not read one by one as they are placed
-var built := 0               # how many times build() ran (a late wreck check knows its battle is gone)
+var built := 0               # moves on at each build() and each retire_in_flight() (a late step knows its battle is gone)
 var props_world := false     # G4 world draws the rocks, debris and nebula; the board keeps hulks, stations and the planet
 var title_backdrop := false   # issue 1434: set by the battle for the title menu's backdrop (see _planet)
 
@@ -162,7 +162,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	_wreck_bit_batches.clear()
 	_defer_wreck_bits = false
 	_warm_hulks.clear()
-	built += 1
+	retire_in_flight()
+	var build_id := built
 	planet_pending = false   # issue 1765: a rebuild never inherits the last build's planet wait
 	WI = api.world_info() if api.has_method("world_info") else {}
 	for c in get_children():
@@ -201,13 +202,11 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	for feet in saved_wrecks.values():
 		for cell: Vector2i in feet:
 			wreck_cells[key(cell.x, cell.y)] = true
-	_drop_hole_cuts()
 	if slice:
 		_hole_todo = _hole_hulk_files()
 	if slice and DisplayServer.get_name() != "headless":
 		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
 		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
-		_drop_terrain_loads(false)
 		for p in _terrain_files(wreck_cells, saved_wrecks):
 			if _terrain_keep.has(p):
 				var kept = _terrain_keep[p]
@@ -224,8 +223,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		if not A4P.cold_load4() or not _terrain_loads.is_empty():
 			while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
 				await get_tree().process_frame
-				if _parked():
-					return   # _exit_tree handed the loads on
+				if _build_over(build_id):
+					return
 				_pump_hole_cuts()
 				if not _any_loading(_terrain_loads):
 					break
@@ -263,20 +262,20 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		var pieces := station.find_children("*", "MeshInstance3D", true, false)
 		if station is MeshInstance3D:
 			pieces.push_front(station)
-		if not await _station_warm.warm_meshes(self, pieces, "title station") or _parked():
+		if not await _station_warm.warm_meshes(self, pieces, "title station") or _build_over(build_id):
 			return
 		_station_pending.pop_front()
 		_put_station(station)
 	t = _step("terrain", t)
 	if slice:
 		await get_tree().process_frame
-		if _parked():
-			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		if _build_over(build_id):
+			return
 		t = Time.get_ticks_usec()
 		while (_pump_hole_cuts() or _any_loading(_rock_loads)) and Time.get_ticks_usec() - t < HOLE_CUT_WAIT_MS * 1000:
 			await get_tree().process_frame
-			if _parked():
-				return   # _exit_tree stopped the cuts and handed the loads on
+			if _build_over(build_id):
+				return
 		_take_rocks()
 		t = _step("hole_cut_wait", t)
 	blocker_visuals = BV.new()
@@ -292,19 +291,38 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	t = _step("blockers", t)
 	if slice:
 		await get_tree().process_frame
-		if _parked():
-			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		if _build_over(build_id):
+			return
 		t = Time.get_ticks_usec()
 	_terrain_edges()
 	_solid_hatch()
 	t = _step("edges", t)
 	if slice:
 		await get_tree().process_frame
-		if _parked():
-			return   # issue 1519: a battle left mid-build is out of the tree until its free; its build stops
+		if _build_over(build_id):
+			return
 		t = Time.get_ticks_usec()
 	apply_look(false)
 	_step("look", t)
+
+
+# Issue 4325: end the build under way. Its cuts are told to stop, its file requests are handed on, and moving built on
+# stops any of its steps still awaiting a frame. A left battle's board stays in the tree and a kept stage's is built again,
+# maybe before that step wakes, so being parked alone does not say whose step it is.
+func retire_in_flight() -> void:
+	built += 1
+	_drop_hole_cuts()
+	_drop_terrain_loads(false)
+
+
+# After every await in build(): is this step from a build that was left or replaced?
+func _build_over(build_id: int) -> bool:
+	if build_id != built:
+		return true
+	if not _parked():
+		return false
+	retire_in_flight()   # switched off by a parent that did not stop it
+	return true
 
 
 # issue 1434 (LOAD15: b2 and b2r each waited 1.4 s for the same terrain files): recent battle terrain files kept
@@ -323,6 +341,7 @@ static func clear_static() -> void:
 	_hole_cut_done.clear()
 var _terrain_loads := []   # threaded requests not collected yet
 const TERRAIN_WAIT_MS := 60000
+var wreck_wait_ms := TERRAIN_WAIT_MS   # a check shortens it
 
 
 # Collect one finished request. A title backdrop's files stay local, so its station and hulk scenes leave VRAM on exit.
@@ -475,8 +494,7 @@ func reset_encounter() -> void:
 		if is_instance_valid(station):
 			station.free()
 	_station_pending.clear()
-	_drop_hole_cuts()
-	_drop_terrain_loads(false)
+	retire_in_flight()
 	wrecks.clear()
 	wreck_hulls.clear()
 	_wreck_bit_batches.clear()
@@ -495,8 +513,7 @@ func _exit_tree() -> void:
 	_station_pending.clear()
 	_wreck_bit_batches.clear()
 	_defer_wreck_bits = false
-	_drop_hole_cuts()
-	_drop_terrain_loads(false)
+	retire_in_flight()
 
 
 static func _all_hulk_codes() -> Array[String]:
@@ -1732,20 +1749,32 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	var build_id := built
 	var headless := DisplayServer.get_name() == "headless"
 	var pending_draw: Array = []   # [{"code": String, "node": Node3D, "stock": Dictionary}]
+	var stuck := []   # still loading at the limit: handed on, and not warmed, because load() would wait for them
 	var t0 := Time.get_ticks_msec()
 	while not _wreck_loads.is_empty():
-		var path: String = _wreck_loads[0]
-		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_IN_PROGRESS \
-				or Time.get_ticks_msec() - t0 > TERRAIN_WAIT_MS:
-			_wreck_loads.pop_front()
-			_take_terrain(path)
-			continue
+		var running := []
+		for path: String in _wreck_loads:
+			if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				running.append(path)
+			else:
+				_take_terrain(path)
+		_wreck_loads = running
+		if running.is_empty():
+			break
+		if Time.get_ticks_msec() - t0 >= wreck_wait_ms:
+			printerr("[board] %d wreck hull file(s) still loading after %d ms; not warmed: %s" % [running.size(), wreck_wait_ms, ", ".join(running)])
+			SV.retire_build(running, [])
+			stuck = running
+			_wreck_loads = []
+			break
 		await get_tree().process_frame
 		if _parked() or build_id != built or not is_instance_valid(props) or not keep_going.call():
-			return   # _drop_terrain_loads hands the rest on
+			return   # retire_in_flight hands the rest on
 	var at := cam.global_transform * Vector3(0, 0, -30)
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code) and is_instance_valid(_warm_hulks.get(code)):
+			continue
+		if not stuck.is_empty() and stuck.has(A4P._res(code)):
 			continue
 		if _parked() or build_id != built or not is_instance_valid(props) or not keep_going.call():
 			_hide_pending_hulks(pending_draw)

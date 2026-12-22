@@ -2475,6 +2475,17 @@ func ship_debris_pending() -> bool:
 	return _living != null and is_instance_valid(_living) and _living.debris_pending()
 
 
+# Issue 4325: the load ended without its debris (left, or out of time). The living layer tells its cut to stop and hands it
+# on as it leaves the tree, and its install stops at its next frame, so no chunk joins after that.
+func stop_ship_debris() -> void:
+	if not ship_debris_pending():
+		return
+	preload("res://render/mesh_retire.gd").detach_tree(_living)
+	remove_child(_living)
+	_living.queue_free()
+	_living = null
+
+
 func queue_ship_debris_faction(ship: Node3D, array_reader := Callable()) -> bool:
 	if _living != null:
 		return _living.queue_ship_debris_faction(ship, array_reader)

@@ -128,9 +128,10 @@ func _ahead_quiet() -> bool:
 
 func _step_ahead() -> void:
 	if _ahead_loading != "":
-		if ResourceLoader.load_threaded_get_status(_ahead_loading) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		var status := ResourceLoader.load_threaded_get_status(_ahead_loading)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return
-		var res := ResourceLoader.load_threaded_get(_ahead_loading)
+		var res := _collect_prefetch(_ahead_loading, status)
 		if res != null:
 			if _ahead_kept.size() >= AHEAD_KEEP:
 				_ahead_kept.erase(_ahead_kept.keys()[0])
@@ -1301,18 +1302,24 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 	return not quitting and gen == _showcase_gen and _title_up() and title.get_instance_id() == t0_id and _showcase_wanted()
 
 
+# Take a request that has ended off the loader. A failed read stays registered until it is collected too (issue 4325);
+# THREAD_LOAD_INVALID_RESOURCE means nothing is registered, so there is nothing to collect.
+func _collect_prefetch(path: String, status: ResourceLoader.ThreadLoadStatus) -> Resource:
+	if status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		return null
+	return ResourceLoader.load_threaded_get(path)
+
+
 func _retire_prefetch_path(path: String) -> void:
 	if path.is_empty():
 		return
 	var st := ResourceLoader.load_threaded_get_status(path)
-	if st == ResourceLoader.THREAD_LOAD_LOADED:
-		ResourceLoader.load_threaded_get(path)
-		_retired_prefetches.erase(path)
-	elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		if not (path in _retired_prefetches):
 			_retired_prefetches.append(path)
-	else:
-		_retired_prefetches.erase(path)
+		return
+	_collect_prefetch(path, st)
+	_retired_prefetches.erase(path)
 
 
 func _reap_retired_prefetches() -> void:
@@ -1323,8 +1330,8 @@ func _reap_retired_prefetches() -> void:
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			still_loading.append(p)
-		elif st == ResourceLoader.THREAD_LOAD_LOADED:
-			ResourceLoader.load_threaded_get(p)
+		else:
+			_collect_prefetch(p, st)
 	_retired_prefetches = still_loading
 
 
