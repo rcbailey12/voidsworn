@@ -3975,8 +3975,10 @@ func _modal(md: Dictionary) -> void:
 	v.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
 	fit.call()
 	var first: Control
-	if is_instance_valid(actions) and md["kind"] in ["intro", "sector", "saveFailed", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]:
-		first = _finish_button(actions) if md["kind"] in ["intro", "sector", "saveFailed"] else ModalFocus.first_focusable(actions)
+	# A victory with nothing to pick opens on Continue, not on its folded report's link (issue 4269).
+	var paid: bool = md["kind"] == "victory" and d["wrecks"].is_empty() and not d.get("finale", false)
+	if is_instance_valid(actions) and (paid or md["kind"] in ["intro", "sector", "saveFailed", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]):
+		first = _finish_button(actions) if paid or md["kind"] in ["intro", "sector", "saveFailed"] else ModalFocus.first_focusable(actions)
 		if first == null: first = ModalFocus.first_focusable(actions)
 	ModalFocus.attach(box, first)
 

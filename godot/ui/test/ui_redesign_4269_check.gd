@@ -10,6 +10,12 @@ extends SceneTree
 ##      alone. The 3D map hides behind the shipyard and comes back after it.
 ##   5. Battle: the pinned enemy card sits between the two corner decks on their shared baseline with no leader wire, the
 ##      commit is Title Case with one small quiet Enter cap, Undo shows once, and no objective row is ever cut (also 1.15).
+## Round 2 on PR 4295 adds four regressions:
+##   - a window too narrow for the card between the decks: the card stands clear of both decks, the fleet rail, the Log and
+##     the strips on the deck, and its outcomes keep apart with four-digit figures;
+##   - an Eclipse mind-stamp's Rebuild reads on the bench as a hull offer does, at its own price, and matches what it wakes;
+##   - a cleared bench keeps no hover list from the last offer;
+##   - a victory with no wreck keeps its quiet facts behind Full battle report, as one with wrecks does.
 ## Every surface: words at 17 design px or more, none clipped, none over another, no em or en dash.
 ## Run: godot --headless --path godot --script res://ui/test/ui_redesign_4269_check.gd
 
@@ -20,6 +26,7 @@ const Story := preload("res://story/story.gd")
 const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const Yard := preload("res://ui/campaign/shipyard.gd")
 const FactionCatalog := preload("res://ui/campaign/faction_catalog.gd")
+const PreviewOp := preload("res://campaign/preview_op.gd")
 const HullAvailability := preload("res://rules/hull_availability.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
@@ -31,6 +38,10 @@ const StaticCaches := preload("res://render/static_caches.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES := [1.0, 1.3]
+# Windows with no room, or barely any, between the two corner decks.
+const NARROW := [[Vector2i(1280, 1024), 1.3], [Vector2i(1280, 1024), 1.0], [Vector2i(1440, 900), 1.3], [Vector2i(1024, 768), 1.3]]
+const SLIVER := Vector2i(800, 1000)   # at Larger, no room beside the right deck either: the card goes over both
+const NO_PROTOCOL := "No protocol triggered"
 const REFITS := 17
 const SKILLS := 288
 const UNRELEASED := "d_totality"
@@ -98,9 +109,11 @@ func _run() -> void:
 			await _resize(size, scale)
 			await _check_briefing(tag)
 			await _check_salvage(tag)
+			await _check_empty_victory(tag)
 			await _check_lineage(tag)
 			await _check_refits(tag)
 			await _check_broker(tag)
+			await _check_mind_stamps(tag)
 	await _resize(SIZES[0], 1.0)
 	_check_catalog()
 	await _check_map_behind_yard()
@@ -110,6 +123,8 @@ func _run() -> void:
 	for size: Vector2i in SIZES:
 		for scale: float in [1.0, 1.15, 1.3]:
 			await _check_battle(size, scale, "%dx%d at %.2f" % [size.x, size.y, scale])
+	for window: Array in NARROW + [[SLIVER, 1.3]]:
+		await _check_narrow(window[0], window[1], "%dx%d at %.2f" % [window[0].x, window[0].y, window[1]])
 	UiScale.set_player(1.0)
 	StaticCaches.clear_all()
 	print("%s: UI redesign 4269: %d of %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails, checks])
@@ -297,6 +312,54 @@ func _check_salvage(tag: String) -> void:
 	C.close_modal()
 
 
+# A victory with nothing to pick: its pay, one MVP line, and the rest behind the same link a victory with wrecks has.
+func _check_empty_victory(tag: String) -> void:
+	for fought: bool in [true, false]:
+		var at := "%s, victory with no wreck%s" % [tag, "" if fought else " and no ship report"]
+		_new_run()
+		C.mapScreen()
+		var node: Dictionary = C.RUN["map"]["cols"][0][0]
+		node["rw"] = {"k": "cred"}
+		C.RUN["pos"] = node["id"]
+		C.RUN["curNode"] = node["id"]
+		C.RUN["boons"] = [{"id": "a_aim", "r": 0}]
+		var summary := {"cfg": {"kind": "battle", "node": node["id"], "winCred": 80}, "kills": 2, "rounds": 4, "lost": [], "xp": [], "wrecks": []}
+		if fought:
+			var ship: Dictionary = C.RUN["fleet"][0]
+			summary["ship_rollups"] = {"p0": {"side": "player", "ship_uid": ship["uid"], "ship_name": ship["name"], "captain": ship["cap"], "kills": 2,
+				"damage_dealt": 120.0, "damage_taken": 30.0, "lost": false, "hull_remaining": 50.0, "captain_xp": 3}}
+			summary["lost_ship_records"] = []
+			C.RUN["last_battle_report"] = {"ship_rollups": summary["ship_rollups"], "lost_ship_records": []}
+		C.rewardFlow(summary)
+		await _frames()
+		check(C.modal_d["kind"] == "victory" and C.modal_d["data"]["wrecks"].is_empty(), at + ": the fixture has no wreck")
+		_check_dialog(at)
+		var box := _dialog()
+		var details := box.find_child("BattleReportDetails", true, false) as Control
+		var links := _with_meta(box, "disclosure").filter(func(b): return b.get_meta("disclosure", "") == "Full battle report")
+		check(box.find_child("VictoryTally", true, false).is_visible_in_tree(), at + ": the pay is on the card")
+		check(details != null and not details.visible and links.size() == 1, at + ": one Full battle report link, folded at first")
+		check((box.find_child("SalvageSummary", true, false) != null) == fought, at + ": the MVP line stands over the link when ships reported")
+		check(not _shown_words(box).contains(NO_PROTOCOL), at + ": no word about protocols until the report is opened")
+		var held := root.gui_get_focus_owner()
+		check(held != null and held.has_meta("finish") and not held.has_meta("disclosure"), "%s: Enter continues, it does not open the report (%s)" % [at, held])
+		if links.size() != 1:
+			continue
+		links[0].pressed.emit()
+		await _frames()
+		check(_shown_words(box).contains(NO_PROTOCOL) and (box.find_child("SpotlightReport", true, false) != null) == fought, at + ": the link opens the whole report")
+		_check_dialog(at + ", report open")
+	C.close_modal()
+
+
+func _shown_words(top: Node) -> String:
+	var out := PackedStringArray()
+	for n in top.find_children("*", "Control", true, false):
+		if (n is Label or n is RichTextLabel) and n.is_visible_in_tree():
+			out.append(n.get_parsed_text() if n is RichTextLabel else n.text)
+	return "\n".join(out)
+
+
 func _check_lineage(tag: String) -> void:
 	C.RUN = null
 	C.SAVED_RUN = null
@@ -427,6 +490,115 @@ func _check_broker(tag: String) -> void:
 		check(catalog.find_children("*", "BaseButton", true, false).is_empty() and listed.all(func(r): return r.focus_mode == Control.FOCUS_NONE),
 			at + ": it offers nothing to press")
 	check(_state() == before and str(stop["stock"]) == shelf, at + ": opening it changes no save, stock or random draw")
+
+
+# The Eclipse rebuilds a lost ship from its mind-stamp in the same list a hull is bought from, so its order reads on the bench
+# the same way: on hover, on a click, by focus and with C Compare. Then the order itself wakes the ship that was shown.
+func _check_mind_stamps(tag: String) -> void:
+	var at := tag + ", mind-stamp"
+	_new_run("anuket", "eclipse")   # a fleet of small hulls, so the cruiser changes every track
+	var core := "d_harvester"
+	var stocked := "d_scythe"
+	C.RUN["cores"] = [core]
+	C.RUN["cpCap"] = 30
+	C.RUN["credits"] = 900
+	C.shipyardScreen({"id": "SY-CORE", "type": "shipyard", "stock": {"hulls": [stocked], "cap": [], "mods": [], "sold": []}})
+	await _frames(6)
+	var yard := _yard()
+	yard._set_tab("broker")
+	await _frames(6)
+	if yard._compare:
+		yard.toggle_compare()
+	var before := _state()
+	var rebuild := _order(yard, "restoreCore")
+	var buy := _order(yard, "buyHull")
+	check(rebuild != null and buy != null and yard._hull_cards.size() == 2, at + ": the recovered core stands beside the stock offer")
+	if rebuild == null or buy == null:
+		return
+	var card: Control = yard._hull_cards[1]
+	var tags: Label = yard._delta_stats
+	var price: float = C.coreCost(core)
+	var want: Dictionary = C.incoming_ship(core)
+	var figures: Dictionary = yard._track_values(want)
+	check(_bench_is_clear(yard), at + ": the bench starts clear")
+	for way: String in ["focus", "hover", "click"]:
+		match way:
+			"focus": rebuild.grab_focus()
+			"hover": card.mouse_entered.emit()
+			"click":
+				var press := InputEventMouseButton.new()
+				press.button_index = MOUSE_BUTTON_LEFT
+				press.pressed = true
+				card.gui_input.emit(press)
+		await _frames(2)
+		var by := "%s by %s" % [at, way]
+		check(yard._preview_args.size() == 5 and yard._preview_args.slice(1, 4) == ["restoreCore", core, 0], "%s: it is on the bench (%s)" % [by, str(yard._preview_args)])
+		check(card.inspected and not yard._hull_cards[0].inspected and (way == "hover" or rebuild.has_focus()), by + ": its row alone lights")
+		for key: String in ["hull", "shield", "volley", "speed"]:
+			check(yard._tracks[key]["now"].text == yard._track_text(key, figures[key]) and yard._tracks[key]["col"].get_meta("track_state", "") == "alone",
+				"%s: %s reads %s, alone (%s)" % [by, key, yard._track_text(key, figures[key]), yard._tracks[key]["now"].text])
+		check(yard._funds_row.visible and yard._funds["now"].text == C.numstr(900.0 - price), "%s: credits left after its own price (%s)" % [by, yard._funds["now"].text])
+		check(yard._cp_view.get_meta("after", -1.0) == C.fleetCP() + float(C.HULLS[core]["cp"]), by + ": its command points are on the strip")
+		check(not yard._delta_stats.get_meta("preview_rows", []).is_empty() and tags.tooltip_text != "", by + ": the change line lists what it brings")
+		if way == "hover":
+			card.mouse_exited.emit()
+		else:
+			rebuild.release_focus()
+		await _frames(2)
+		check(_bench_is_clear(yard) and not card.inspected, "%s: leaving it clears the bench, with no list left to hover (\"%s\")" % [by, tags.tooltip_text.left(40)])
+	# C Compare, by its key, against the ship picked in the strip.
+	rebuild.grab_focus()
+	var key_c := InputEventKey.new()
+	key_c.keycode = KEY_C
+	key_c.pressed = true
+	for on: bool in [true, false]:
+		root.push_input(key_c)
+		await _frames(2)
+		var state := "gain" if on else "alone"
+		check(yard._compare == on and yard.compare_baseline("restoreCore") == (str(yard.selected["uid"]) if on else ""), "%s: C turns compare %s" % [at, "on" if on else "off"])
+		check(yard._preview_args.size() == 5 and yard._tracks["hull"]["col"].get_meta("track_state", "") == state,
+			"%s: compare %s reads the hull as %s (%s)" % [at, "on" if on else "off", state, yard._tracks["hull"]["col"].get_meta("track_state", "")])
+		if on:
+			check(yard._compare_words.text == "Comparing %s with %s" % [C.HULLS[core]["n"], yard.selected["name"]], "%s: and says so (%s)" % [at, yard._compare_words.text])
+	# From the core to the stock offer: one bench, each at its own price.
+	buy.grab_focus()
+	await _frames(2)
+	var quote: float = C.preview_op("buyHull", stocked)[0]["cost"]
+	check(yard._preview_args.slice(1, 3) == ["buyHull", stocked] and yard._funds["now"].text == C.numstr(900.0 - quote) and yard._hull_cards[0].inspected and not card.inspected,
+		"%s: the stock offer takes the bench at its own price (%s)" % [at, yard._funds["now"].text])
+	check(_state() == before, at + ": reading either changes no save, stock or random draw")
+	# A flagship that only stands in for a lost one gives up the flag to a bigger hull that is bought, never to a rebuilt one.
+	var rows := PreviewOp.compare_stats(C, want)
+	C.RUN["flagFallback"] = true
+	yard._compare = true
+	var plan: Dictionary = yard._order_plan("restoreCore", core, 0)
+	check(C.buy_takes_flag(want) and plan["rows"].size() == rows.size() and plan["rows"].all(func(r): return is_equal_approx(float(r["new"]), float(rows[r["stat_key"]]))),
+		at + ": it is read without the flag it will not take")
+	# The order's reason and its price are the rules' own, and it wakes the ship that was shown.
+	C.RUN["credits"] = price - 1.0
+	check(yard._order_plan("restoreCore", core, 0)["reason"] == "Not enough credits.", at + ": one credit short, it says so")
+	C.RUN["credits"] = price
+	C.RUN["cpCap"] = C.fleetCP()
+	check(yard._order_plan("restoreCore", core, 0)["reason"] == "Not enough command points.", at + ": with no command points left, it says so")
+	C.RUN["cpCap"] = 30
+	check(yard._order_plan("restoreCore", core, 0)["reason"] == "", at + ": and with exactly its price it can be ordered")
+	C.act("restoreCore", "0")
+	await _frames()
+	var woke: Dictionary = C.RUN["fleet"].back()
+	check(woke["tpl"] == core and float(C.RUN["credits"]) == 0.0 and _yard()._track_values(woke) == figures, at + ": the ship that wakes is the one the bench showed")
+
+
+func _order(yard: Yard, action: String) -> Button:
+	for b in _with_meta(yard, "press_act"):
+		if b.get_meta("press_act", "") == action:
+			return b
+	return null
+
+
+func _bench_is_clear(yard: Yard) -> bool:
+	var tags: Label = yard._delta_stats
+	return yard._preview_args.is_empty() and not yard._funds_row.visible and tags.text == "" and tags.tooltip_text == "" and tags.modulate.a == 0.0 \
+		and tags.mouse_filter == Control.MOUSE_FILTER_IGNORE and not tags.has_meta("preview_rows")
 
 
 # The catalog against the yard itself: whatever shipyardStock can roll for a faction is in it and open, and an unreleased
@@ -629,6 +801,90 @@ func _check_dock(h: HUD, called: String, tag: String) -> void:
 	check(not h.tip.visible or not h.tip.get_global_rect().grow(-1.0).intersects(tc.pinned_rect().grow(-1.0)), tag + ": a hover tip keeps off it")
 	h.show_tip("", Vector2.ZERO)
 	h.unpin_target()
+
+
+# Round 2: a narrow window has no room for the card between the decks, or only just. Every figure is at its longest and the
+# screen is full: six ships in the rail, a lost section, a captain's order and a status flag over the Ship Card.
+func _check_narrow(size: Vector2i, scale: float, tag: String) -> void:
+	root.size = size
+	UiScale.set_player(scale)
+	var h := HUD.new()
+	root.add_child(h)
+	await _frames()
+	var L: Ledger = h.ledger
+	var tc: TargetCard = h.target_card
+	var enemy := _enemy("")
+	enemy.merge({"exp_shields": 800, "exp_hull": 1434, "burn_line": "3-hex burn: 2 of 4 guns", "returns": {"wi": 0, "gun": "Prism lance", "hit": 100, "dmg": 1234, "guns": 1}}, true)
+	for odds: Dictionary in enemy["weapon_odds"]:
+		if odds["ready_fire"]:
+			odds["hit"] = 100
+	for collapsed: bool in [false, true]:
+		h.set_deck_collapsed(collapsed)
+		for full: bool in [false, true]:
+			var at := "%s, %s%s" % [tag, "H8-5" if collapsed else "H8-1", ", full screen" if full else ""]
+			_feed(h, OBJECTIVES.keys()[0], "Fire 2 guns")
+			if full:
+				_fill(h)
+			h.pin_target(enemy, Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(100, 80) * h.k))
+			await _frames(3)
+			var r := tc.pinned_rect()
+			check(Rect2(Vector2.ZERO, Vector2(size)).encloses(r) and not tc.wide, "%s: the card is stacked and inside the window (%s)" % [at, r])
+			for part in [["Ship Card", L.ship_r], ["Orders deck", L.orders_r], ["weapons", L.weapons_r]]:
+				check(part[1].has_area() and not r.grow(-0.5).intersects(part[1]), "%s: it covers no part of the %s (%s, %s)" % [at, part[0], r, part[1]])
+			check(L.dock_raised == (L.ship_r.end.x > r.position.x) and (not L.dock_raised or absf(r.position.x - L.ship_r.position.x) <= 1.0),
+				at + ": it leaves the baseline only where the decks leave no room, and then lines up with the Ship Card")
+			if size != SLIVER:
+				for part in [["fleet rail", L.rail_r], ["Log", L.log_r], ["round and objective", L.turn_r], ["enemy fleet", L.foe_r]]:
+					check(part[1].has_area() and not r.grow(-0.5).intersects(part[1]), "%s: nor of the %s (%s, %s)" % [at, part[0], r, part[1]])
+				check(not L.blockers.any(func(b): return b.grow(-0.5).intersects(r.grow(-0.5))), "%s: nor of any other panel (%s)" % [at, str(L.blockers.filter(func(b): return b.intersects(r)))])
+				_audit_items(L.items, Rect2(Vector2.ZERO, Vector2(size)), at + ", decks")
+				var said := " ".join(L.items.map(func(it): return str(it.t)))
+				check(not full or not L.dock_raised or (said.contains("Mid lost") and said.contains("Braced.")), at + ": the lost section and the status flag stand over the raised card")
+				check(not full or said.contains("Cinder") or L.hits.any(func(x): return x.r == L.ship_r and str(x.tip).contains("Cinder") and str(x.tip).contains("Concentrated fire")),
+					at + ": the captain's trait shows, or waits on the Ship Card's hover")
+				check(L.rows.size() == 1 or L.fleet_fit["shown"] == 6 or L.hits.any(func(x): return x.act == "fleet_page"), at + ": every ship in the rail is a page away at most")
+			_audit_items(tc.items, Rect2(Vector2.ZERO, tc.pinned_card.size), at)
+			_check_outcomes(tc, at)
+			h.unpin_target()
+	var long := enemy.duplicate(true)
+	long["burn_line"] = "12-hex burn past the shattered reliquary and its whole escort: 4 of 6 guns bear"
+	h.pin_target(long, Vector2(size) * 0.5, Rect2(Vector2(size) * 0.5, Vector2(100, 80) * h.k))
+	await _frames(3)
+	var line := tc.items.filter(func(it): return str(it.t).begins_with("12-hex burn"))
+	check(line.size() == 1 and line[0].x + line[0].w <= tc.pinned_card.size.x - tc.px(12) + 1.0 and tc.hits.any(func(x): return x.tip == long["burn_line"]),
+		tag + ": a burn line too long for the card is cut to it and whole on hover")
+	h.queue_free()
+	await _frames()
+
+
+func _fill(h: HUD) -> void:
+	var fleet := []
+	for i in 6:
+		fleet.append({"id": "p%d" % i, "name": "Noon Kept %d" % i, "cls": "Picket", "code": "C14s_23", "hp": 56, "maxHp": 56, "shMax": 55, "shp": 43, "status": "Up",
+			"sel": i == 0, "done": false, "flag": i == 0, "new": false, "danger": 1})
+	h.set_roster(fleet)
+	var ship: Dictionary = h.ledger.ship.duplicate(true)
+	ship.merge({"flags": "Braced.", "section_losses": PackedStringArray(["Mid lost: Sear battery, shield generator disabled."]),
+		"captain_data": {"full_name": "Ilsa Marr", "callsign": "Cinder", "trait_line": "Concentrated fire improves weapon damage this turn."}}, true)
+	h.set_panel(ship)
+	h.ledger.ensure_layout()
+
+
+# The stacked card's outcomes: each word with its figure, 8 design px or more from the next one on its row.
+func _check_outcomes(tc: TargetCard, tag: String) -> void:
+	var spots := {}
+	for it: Dictionary in tc.items:
+		if it.role in ["best", "volley", "returns"]:
+			var r := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
+			spots[it.role] = spots[it.role].merge(r) if spots.has(it.role) else r
+	var words := " ".join(tc.items.map(func(it): return str(it.t)))
+	check(spots.size() == 3 and words.contains("2234") and words.contains("100%") and words.contains("1234"), "%s: best hit, volley and return fire are all there (%s)" % [tag, words.right(80)])
+	var all: Array = spots.values()
+	for i in all.size():
+		for j in range(i + 1, all.size()):
+			var level: bool = all[i].position.y < all[j].end.y and all[j].position.y < all[i].end.y
+			var gap: float = maxf(all[j].position.x - all[i].end.x, all[i].position.x - all[j].end.x)
+			check(not level or gap >= tc.px(8) - 1.0, "%s: %s and %s stand apart (%.0f px)" % [tag, spots.keys()[i], spots.keys()[j], gap])
 
 
 # The Layer 1 audit's P0: the goal first, each counter and the other way to win on rows of their own, never cut.

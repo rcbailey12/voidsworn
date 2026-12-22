@@ -129,6 +129,7 @@ const SURE_HIT := 100        # a hit chance that makes an outcome certain; the r
 var keep_spot := Rect2()
 # Issue 4269: the pinned card's seat and the Orders deck (which the hover readout never covers), from hud.gd set_dock().
 var dock_slot := Rect2()
+var dock_raised := false     # a narrow window: the slot is above the Ship Card, and the card lines up with it
 var dock_orders_rect := Rect2()
 var leader := PackedVector2Array()   # what _draw() last ran from the hover readout to its ship; empty while only a card is pinned
 
@@ -339,8 +340,9 @@ func _sync_visibility() -> void:
 
 # Issue 4269: hud.gd passes the slot on every deck layout; a changed slot (the deck folded, the window or the UI scale
 # changed) fits the card to it again.
-func set_dock(slot: Rect2, orders: Rect2) -> void:
+func set_dock(slot: Rect2, orders: Rect2, raised := false) -> void:
 	dock_orders_rect = orders
+	dock_raised = raised
 	if slot == dock_slot:
 		return
 	dock_slot = slot
@@ -389,11 +391,11 @@ func place(blockers: Array, viewport_size: Vector2) -> void:
 	queue_redraw()
 
 
-# Issue 4269: centred in the slot, its bottom edge on the deck's baseline. No other place exists, so the card never flies
-# over the board, whatever stands under it.
+# Issue 4269: centred in the slot, its bottom edge on the deck's baseline (on a raised slot, over the Ship Card's left edge).
+# No other place exists, so the card never flies over the board, whatever stands under it.
 func _dock_position(sz: Vector2) -> Vector2:
 	var slot := _slot()
-	return Vector2(floorf(slot.get_center().x - sz.x * 0.5), floorf(slot.end.y - sz.y))
+	return Vector2(slot.position.x if dock_raised else floorf(slot.get_center().x - sz.x * 0.5), floorf(slot.end.y - sz.y))
 
 
 func _effective_ship_keepout(anchor: Vector2, ship_box: Rect2) -> Rect2:
@@ -1315,9 +1317,7 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 	var row_h := px(ROW_H)
 	var word_y := roundf((row_h - _text_h(f_med, 17.0)) * 0.5)
 	var fig_y := roundf((row_h - _text_h(f_num, FIG)) * 0.5)
-	var burn_line := str(pinned_data.get("burn_line", ""))
-	if burn_line != "":
-		_add_item(r.position.x, y + word_y, burn_line, f_med, 17.0, TEXT2)
+	if _layout_burn_line(r, y + word_y):
 		y += row_h
 	var icon_sz := px(T3.MARK_SIZE)
 	for wo: Dictionary in guns:
@@ -1381,17 +1381,28 @@ func _layout_gun_column(r: Rect2, guns: Array) -> void:
 		_layout_los_bar(Rect2(r.position.x, y + px(6), r.size.x, px(30)))
 
 
+# The planned burn's line, never wider than its column: a cut one shows whole on hover.
+func _layout_burn_line(r: Rect2, y: float) -> bool:
+	var line := str(pinned_data.get("burn_line", ""))
+	if line == "":
+		return false
+	var shown := _trim(line, f_med, 17.0, r.size.x)
+	var w := _add_item(r.position.x, y, shown, f_med, 17.0, TEXT2)
+	if shown != line:
+		hits.append({"r": Rect2(r.position.x, y, w, ceilf(_text_h(f_med, 17.0))), "act": "", "arg": null, "tip": line})
+	return true
+
+
 static func _returns_fig(ret: Dictionary) -> String:
 	return "%d%%" % int(ret.get("hit", 0)) + (" · −%d" % int(ret.dmg) if int(ret.get("dmg", 0)) > 0 else "")
 
 
 # The stacked form's one line under the ship: the best hit chance and the volley (or the two words that say there is no
-# shot), then the return fire. The Orders deck's weapon rows stand beside the card with each gun, so none repeats here.
+# shot), then the return fire. A narrow dock with long figures breaks it into rows rather than let two outcomes touch.
+# The Orders deck's weapon rows stand beside the card with each gun, so none repeats here.
 func _layout_outcome_strip(r: Rect2) -> float:
 	var y := r.position.y
-	var burn_line := str(pinned_data.get("burn_line", ""))
-	if burn_line != "":
-		_add_item(r.position.x, y + px(4), burn_line, f_med, 17.0, TEXT2)
+	if _layout_burn_line(r, y + px(4)):
 		y += px(4) + ceilf(_text_h(f_med, 17.0))
 	for wo: Dictionary in _gun_rows():
 		if not bool(wo.get("folded", false)) or _gun_excluded(wo):
@@ -1421,26 +1432,39 @@ func _layout_outcome_strip(r: Rect2) -> float:
 	var ret: Dictionary = pinned_data.get("returns", {})
 	if not ret.is_empty():
 		segs.append({"kind": "returns", "word": "Returns", "fig": _returns_fig(ret), "col": TEXT, "tip": _returns_tip(ret)})
-	var total := 0.0
+	var lines_of: Array[Array] = [[]]
+	var used := 0.0
 	for sg in segs:
 		if sg.kind != "los":
 			sg["w"] = _width(sg.word, f_med, 17.0) + px(7) + _width(sg.fig, f_num, 17.0) + (px(T3.MARK_SIZE) + px(7) if sg.kind == "returns" else 0.0)
-		total += sg.w
-	var gap := floorf((r.size.x - total) / maxf(1.0, segs.size() - 1.0))
-	var x := r.position.x
-	for sg in segs:
-		if sg.kind == "los":
-			_layout_los_bar(Rect2(x, y - px(2), sg.w, px(30)))
-		else:
-			var sx := x
-			if sg.kind == "returns":
-				warns.append(Vector2(roundf(x + px(T3.MARK_SIZE) * 0.5), roundf(y + row_h * 0.5)))
-				sx += px(T3.MARK_SIZE) + px(7)
-			sx += _add_item(sx, y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5), sg.word, f_med, 17.0, DMG if sg.kind == "returns" else TEXT2, sg.kind) + px(7)
-			_add_item(sx, y + roundf((row_h - _text_h(f_num, 17.0)) * 0.5), sg.fig, f_num, 17.0, sg.col, sg.kind)
-			hits.append({"r": Rect2(x, y, sg.w, row_h), "act": "", "arg": null, "tip": sg.tip})
-		x += sg.w + gap
-	return y + row_h
+		if not lines_of[-1].is_empty() and used + px(10) + sg.w > r.size.x:
+			lines_of.append([])
+			used = 0.0
+		used += sg.w + (0.0 if lines_of[-1].is_empty() else px(10))
+		lines_of[-1].append(sg)
+	for line in lines_of:
+		var total: float = line.reduce(func(sum: float, sg: Dictionary) -> float: return sum + float(sg.w), 0.0)
+		var gap := maxf(px(8), floorf((r.size.x - total) / maxf(1.0, line.size() - 1.0)))
+		var x := r.position.x
+		for sg: Dictionary in line:
+			_layout_outcome(sg, x, y)
+			x += sg.w + gap
+		y += row_h
+	return y
+
+
+func _layout_outcome(sg: Dictionary, x: float, y: float) -> void:
+	if sg.kind == "los":
+		_layout_los_bar(Rect2(x, y - px(2), sg.w, px(30)))
+		return
+	var row_h := px(ROW_H)
+	var sx := x
+	if sg.kind == "returns":
+		warns.append(Vector2(roundf(x + px(T3.MARK_SIZE) * 0.5), roundf(y + row_h * 0.5)))
+		sx += px(T3.MARK_SIZE) + px(7)
+	sx += _add_item(sx, y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5), sg.word, f_med, 17.0, DMG if sg.kind == "returns" else TEXT2, sg.kind) + px(7)
+	_add_item(sx, y + roundf((row_h - _text_h(f_num, 17.0)) * 0.5), sg.fig, f_num, 17.0, sg.col, sg.kind)
+	hits.append({"r": Rect2(x, y, sg.w, row_h), "act": "", "arg": null, "tip": sg.tip})
 
 
 func _draw_pinned_card() -> void:

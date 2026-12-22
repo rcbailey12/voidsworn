@@ -117,12 +117,15 @@ var turn_r := Rect2()
 var foe_r := Rect2()
 var log_r := Rect2()
 var dock_slot := Rect2()      # issue 4269: the pinned enemy card's seat, on the baseline between the two corners
+var dock_raised := false      # the window is too narrow for that, so the seat is above the Ship Card (_seat_dock)
+var dock_card_h := 0.0        # the pinned card's height, from hud.gd
 var comms_slot := Rect2()
 var blockers: Array[Rect2] = []
 var blockers_rev := 0
 var fleet_fit := {}
 var fleet_page := 0
 var _fleet_id := ""
+var _fleet_rows := 0
 var _dirty := true
 var _hover := -1
 var _pressed := {}
@@ -524,10 +527,7 @@ func layout() -> void:
 	ship_r = Rect2(pad, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
 	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
 	var right_x := vs.x - pad - want_right_w
-	dock_slot = Rect2(ship_r.end.x + px(DOCK_GAP), ship_r.position.y, right_x - ship_r.end.x - px(DOCK_GAP) * 2.0, ship_r.size.y)
-	if dock_slot.size.x < px(DOCK_MIN_W):
-		# A narrow window at a large UI scale has no room between the corners: the seat moves up onto the Ship Card.
-		dock_slot = Rect2(ship_r.position.x, ship_r.position.y - px(DOCK_GAP) - ship_r.size.y, usable, ship_r.size.y)
+	_seat_dock(right_x, usable)
 
 	var rail_w := minf(usable * 0.36, clampf(vs.x * (0.22 if compact else 0.16), px(276), px(312)))
 	if ask.get("kind") == "skill_target":
@@ -545,7 +545,7 @@ func layout() -> void:
 	if playing and not enemy_turn():
 		# issue 1708: while a player move or volley plays, the bottom deck steps aside so the scene has the screen.
 		_log(vs.x - pad, ship_r.position.y - px(10), minf(px(480), usable * 0.52))
-		_place_comms_slot(pad, top_y, rail_w, ship_r.position.y, vs)
+		_place_comms_slot(pad, top_y, rail_w, _strips_floor(), vs)
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
 		return
@@ -553,13 +553,14 @@ func layout() -> void:
 	# Reserve room above the ship card for captain trait / section losses so the left rail never overlaps them.
 	var left_above := _left_strip_reserve(want_ship_w)
 	var rail_y := turn_r.end.y + px(8)
-	var rail_max_h := maxf(px(90), ship_r.position.y - left_above - rail_y - px(8))
+	var left_end := _strips_floor() - left_above
+	var rail_max_h := maxf(px(90), left_end - rail_y - px(8))
 	if not rows.is_empty():
 		rail_r = _fleet_rail(pad, rail_y, rail_w, rail_max_h)
 	else:
 		fleet_fit = {"shown": 0, "total": 0}
 
-	_place_comms_slot(pad, top_y, rail_w, ship_r.position.y - left_above, vs)
+	_place_comms_slot(pad, top_y, rail_w, left_end, vs)
 
 	# Bottom-left Ship Card (H8-1 or H8-5).
 	if not ship.is_empty():
@@ -576,9 +577,10 @@ func layout() -> void:
 	# Bottom-right stack: Orders panel snapped to bottom edge, Weapons panel stacked cleanly above it.
 	if enemy_turn():
 		_layout_enemy_right_stack(right_x, deck_bottom, want_right_w)
+		_seat_dock(right_x, usable)
 		var right_top := minf(ship_r.position.y, right_deck_top_raw())
 		_log(vs.x - pad, right_top - px(10), minf(px(480), usable * 0.52))
-		_ship_losses(ship_r.position.x, ship_r.position.y, ship_r.size.x, usable)
+		_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 		_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
 		_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 		_dirty = false
@@ -601,16 +603,49 @@ func layout() -> void:
 		weapons_r = Rect2(right_x, w_bottom - w_h, want_right_w, w_h)
 		_weapons_panel(weapons_r, weapons)
 		blockers.append(weapons_r)
+	_seat_dock(right_x, usable)
 
 	# Floating overlays above the split corners (the bottom centre is the pinned enemy card's: dock_slot).
 	var log_bottom := minf(ship_r.position.y, right_deck_top_raw()) - px(10)
 	_log(vs.x - pad, log_bottom, minf(px(480), usable * 0.52))
-	_ship_losses(ship_r.position.x, ship_r.position.y, ship_r.size.x, usable)
+	_ship_losses(ship_r.position.x, _strips_floor(), ship_r.size.x, usable)
 	_captain_card(ship_r.position.x, ship_r.position.y, ship_r.size.x)
-	_status_strip(ship_r.position.x, ship_r.position.y, ship_r.size.x)
+	_status_strip(ship_r.position.x, _strips_floor(), ship_r.size.x)
 
 	_hover = hit_at(get_local_mouse_position()) if is_inside_tree() else -1
 	_dirty = false
+
+
+# Issue 4269: the pinned enemy card's seat: between the two corners, on their baseline. A narrow window at a large UI scale
+# has no room there, so the seat moves up onto the Ship Card, left of the guns and orders, which stack higher. Only when
+# that is too narrow as well does it cross the window, above both corners.
+func _seat_dock(right_x: float, usable: float) -> void:
+	var gap := px(DOCK_GAP)
+	dock_slot = Rect2(ship_r.end.x + gap, ship_r.position.y, right_x - ship_r.end.x - gap * 2.0, ship_r.size.y)
+	dock_raised = dock_slot.size.x < px(DOCK_MIN_W)
+	if not dock_raised:
+		return
+	var width := right_x - gap - ship_r.position.x
+	var low := ship_r.position.y
+	if width < px(DOCK_MIN_W):
+		width = usable
+		low = minf(low, right_deck_top_raw())
+	dock_slot = Rect2(ship_r.position.x, low - gap - ship_r.size.y, width, ship_r.size.y)
+
+
+# The room a card on the raised seat takes; none while it sits on the baseline. It stands in the left column, so the fleet
+# rail ends above it, the strips over the Ship Card move onto it, the captain's words wait on the Ship Card's hover and
+# the Log keeps to its right.
+func _raised_card() -> Rect2:
+	if not dock_raised or not target_pinned:
+		return Rect2()
+	return Rect2(dock_slot.position.x, dock_slot.end.y - dock_card_h, dock_slot.size.x, dock_card_h)
+
+
+# What the strips over the Ship Card stand on: the card itself, or an enemy card raised onto it.
+func _strips_floor() -> float:
+	var raised := _raised_card()
+	return raised.position.y if raised.has_area() else ship_r.position.y
 
 
 func right_deck_top_raw() -> float:
@@ -631,6 +666,8 @@ func _left_strip_reserve(ship_w: float) -> float:
 			lrows.append_array(_lines(loss_head(loss), f_body, 17, maxf(ship_w, px(340)) - px(16)))
 		var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 		reserve += lrows.size() * line_h + px(22)
+	if _raised_card().has_area():
+		return reserve + (_status_strip_h() + px(6) if plain(str(ship.get("flags", ""))) != "" else 0.0)
 	var cap = ship.get("captain_data")
 	if cap is Dictionary and not cap.is_empty() and not str(cap.get("trait_line", "")).is_empty():
 		reserve += px(96)
@@ -920,18 +957,19 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var head_h := px(24)
 	var slot_h := px(RAIL_SLOT_H)
 	var gap := px(RAIL_GAP)
-	var avail_slots_h := maxf(slot_h * 2.0 + gap, max_h - pad * 2.0 - head_h - px(6))
-	var capacity := maxi(2, int((avail_slots_h + gap) / (slot_h + gap)))
+	var least := 1 if _raised_card().has_area() else 2   # rows; the rest are a page away
+	var capacity := maxi(least, int((max_h - pad * 2.0 - head_h - px(6) + gap) / (slot_h + gap)))
 	var n := mini(count, capacity)
 
 	var selected := ""
 	for i in count:
 		if bool(rows[i].get("sel", false)):
 			selected = str(rows[i].get("id", ""))
-			if selected != _fleet_id:
+			if selected != _fleet_id or (_fleet_rows > 0 and n != _fleet_rows):   # a new pick, or a page of another length
 				fleet_page = int(floorf(float(i) / n))
 			break
 	_fleet_id = selected
+	_fleet_rows = n
 	var last_page := int(ceilf(float(count) / n)) - 1
 	fleet_page = clampi(fleet_page, 0, last_page)
 	var paged := last_page > 0
@@ -1886,7 +1924,7 @@ func _enemy_actor(r: Rect2) -> void:
 
 func _captain_card(x: float, deck_y: float, ship_w: float) -> void:
 	var cap = ship.get("captain_data")
-	if not cap is Dictionary or cap.is_empty():
+	if not cap is Dictionary or cap.is_empty() or _raised_card().has_area():
 		return
 	var trait_line := str(cap.get("trait_line", ""))
 	if trait_line.is_empty():
@@ -1927,10 +1965,13 @@ func _captain_card(x: float, deck_y: float, ship_w: float) -> void:
 
 func _captain_hover() -> String:
 	var cap = ship.get("captain_data")
-	if not cap is Dictionary or cap.is_empty() or str(cap.get("trait_line", "")) != "":
+	if not cap is Dictionary or cap.is_empty():
 		return ""
+	var trait_line := str(cap.get("trait_line", ""))
+	if trait_line != "" and not _raised_card().has_area():
+		return ""   # the captain's card is on the deck
 	var call := str(cap.get("callsign", ""))
-	return "\nCaptain %s%s. No captain perk yet." % [str(cap.get("full_name", "Captain")), (" / " + call) if call != "" else ""]
+	return "\nCaptain %s%s. %s" % [str(cap.get("full_name", "Captain")), (" / " + call) if call != "" else "", trait_line if trait_line != "" else "No captain perk yet."]
 
 
 func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void:
@@ -1965,6 +2006,10 @@ static func loss_head(loss: String) -> String:
 	return loss.get_slice(":", 0).trim_suffix(".")
 
 
+func _status_strip_h() -> float:
+	return ceilf(_text_h(f_body, 17)) + px(12)
+
+
 func _status_strip(x: float, deck_y: float, w: float) -> void:
 	# Issue 4128 (#007): only show non-duplicated ship status flags (Braced, On fire, etc.);
 	# the consolidated Orders/Target deck already shows the live plan summary.
@@ -1978,7 +2023,7 @@ func _status_strip(x: float, deck_y: float, w: float) -> void:
 	if ship.has("fire_note") and fl != ship.fire_note:
 		say = fl.replace(ship.fire_note, "On fire.")
 	var text_w := minf(w, px(420))
-	var strip_h := ceilf(_text_h(f_body, 17)) + px(12)
+	var strip_h := _status_strip_h()
 	var sr := Rect2(x, deck_y - strip_h - px(6), text_w, strip_h)
 	for _i in blockers.size():
 		var old_y := sr.position.y
@@ -2006,6 +2051,13 @@ func _log(right: float, bottom: float, w: float) -> void:
 	log_r = Rect2()
 	if not log_enabled:
 		return
+	var raised := _raised_card()
+	if raised.has_area():
+		var beside := right - raised.end.x - px(DOCK_GAP + 9.0)   # 9: the veil's own margin
+		if beside > 0.0:
+			w = minf(w, beside)
+		else:
+			bottom = minf(bottom, raised.position.y - px(DOCK_GAP))
 	var folded := log_collapsed or _pin_folds_log()
 	var entries := log_lines.slice(maxi(0, log_lines.size() - (1 if folded else 3)))
 	var latest := _lines(str(entries[-1]), f_body, 17, w - px(24)) if not folded and not entries.is_empty() else PackedStringArray()

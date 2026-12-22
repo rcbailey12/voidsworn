@@ -89,18 +89,22 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 	var report_data := AfterAction.source(sm, R)
 	var report_host: VBoxContainer = v
-	if victory and not d["wrecks"].is_empty():
+	# Every victory, with or without a wreck to pick, reads the same: one MVP and losses line, then the whole report and
+	# its quiet facts behind one link, never between the player and the reward (issue 4269).
+	var no_protocol: bool = victory and not finale and not sm.is_empty() and not (R.get("boons") as Array).is_empty() \
+		and (sm.get("boonStats", {}) as Dictionary).is_empty()
+	if victory:
 		var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
 		if not rows.is_empty():
 			var best := AfterAction.mvp(AfterAction.with_fleet_facts(rows, C))
 			var summary: Label = ui.lbl("MVP  %s  ·  %s  |  Losses  %d" % [best.ship_name, best.captain.full_name, lost.size()], 18, BONE, GS.medium())
 			summary.name = "SalvageSummary"
 			v.add_child(summary)
+		if no_protocol or not rows.is_empty():
 			report_host = Kit.disclosure(v, "Full battle report", "Modals", ui.k)
 			report_host.name = "BattleReportDetails"
 	var has_table := AfterAction.append(ui, report_host, report_data, width, ui._report_killmail)
-	# A quiet fact for whoever opens the report, never a box between the player and the salvage (issue 4269).
-	if victory and not finale and not sm.is_empty() and (R.get("boons") as Array).size() > 0 and (sm.get("boonStats", {}) as Dictionary).is_empty():
+	if no_protocol:
 		Kit.append_text(report_host, "No protocol triggered this battle. Check the Fleet protocols section on a ship to see what sets each one off.", screen, "body", ui.k, BONE3)
 	if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 	for line in fates: p.call(line, BONE2)

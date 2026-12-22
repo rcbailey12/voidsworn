@@ -709,7 +709,13 @@ func _sync_target_card_dock() -> void:
 		return
 	ledger.ensure_layout()
 	var shown: bool = ledger.is_visible_in_tree() and ledger.modulate.a > 0.5 and not ledger.playing
-	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2())
+	target_card.set_dock(ledger.dock_slot, ledger.orders_r if shown else Rect2(), ledger.dock_raised)
+	# A card on the raised seat stands in the fleet rail's column, so the rail ends above it. The seat never depends on
+	# the card's height, so one more layout settles it.
+	if ledger.dock_raised and target_card.is_pinned() and target_card.pinned_card.size.y != ledger.dock_card_h:
+		ledger.dock_card_h = target_card.pinned_card.size.y
+		ledger.mark()
+		ledger.ensure_layout()
 
 
 func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:

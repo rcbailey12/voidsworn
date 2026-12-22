@@ -31,6 +31,7 @@ const RefitOfferCard := preload("res://ui/campaign/refit_offer_card.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
+const HULL_OFFERS := ["buyHull", "restoreCore"]   # the orders that bring in a hull: each reads as a whole ship on the bench
 const CP_CELLS_MAX := 10         # one cell per command point up to this many; past it each cell holds cap / 10 points
 const CAPTURED_WORDS := "Links ripped out. No synchronized fire or Archive restore."
 const CORE_WORDS := "Each mind-stamp rebuilds its ship at Mk I, full hull, no refits."
@@ -827,8 +828,7 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	_delta_stats.size_flags_horizontal = SIZE_EXPAND_FILL
 	_delta_stats.custom_minimum_size.y = ceilf(Kit.mono_font().get_height(px(17)))
 	_delta_stats.clip_text = true   # its words never widen the inspector; _tag_line keeps them inside it
-	_delta_stats.mouse_filter = MOUSE_FILTER_PASS
-	_delta_stats.modulate.a = 0.0
+	_show_delta("", "")
 	right.add_child(_delta_stats)
 
 
@@ -1274,8 +1274,8 @@ func _build_broker() -> void:
 			var b := _campaign_button("Rebuild %s cr" % C.numstr(C.coreCost(cores[i])), "restoreCore", i, cores[i])
 			b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 			b.tooltip_text = "Rebuild for %s credits\n%s" % [C.numstr(C.coreCost(cores[i])), CORE_WORDS]
-			var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
-			_with_reason(card.foot, b, reason if b.disabled else "")
+			_with_reason(card.foot, b, _core_block(cores[i]))
+			_wire_offer(card, b, "restoreCore", cores[i], i)
 	_broker_box.add_child(FactionCatalog.build(C, stock["hulls"] + captured, k))
 
 
@@ -1373,12 +1373,40 @@ func _hull_for_sale(tpl: String, captured: bool, head: Control) -> void:
 	if captured:
 		b.tooltip_text += "\n" + CAPTURED_WORDS
 	_with_reason(card.foot, b, str(quote["disabled_reason"]))
-	# Pointing anywhere on the row reads the offer on the bench; a click on it picks the offer (its order takes the focus).
-	b.set_meta("offer_card", card)
-	_wire_preview(b, "buyHull", tpl, -1, str(C.HULLS[tpl]["n"]), card)
+	_wire_offer(card, b, "buyHull", tpl, -1)
+
+
+# Pointing anywhere on a hull's row reads the offer on the bench; a click on it picks the offer (its order takes the focus).
+func _wire_offer(card: ShipOfferCard, order: Button, action: String, tpl: String, slot: int) -> void:
+	order.set_meta("offer_card", card)
+	_wire_preview(order, action, tpl, slot, str(C.HULLS[tpl]["n"]), card)
 	card.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
-			b.grab_focus())
+			order.grab_focus())
+
+
+# Why a mind-stamp cannot be rebuilt now, or "" (the two tests of campaign.gd ACT_restoreCore).
+func _core_block(tpl: String) -> String:
+	if float(C.RUN["credits"]) < float(C.coreCost(tpl)):
+		return "Not enough credits."
+	return "Not enough command points." if C.fleetCP() + float(C.or_(C.HULLS[tpl].get("cp"), 1)) > C.commandCap() else ""
+
+
+# What an order would do. A Rebuild reads on the bench as any hull offer does, but it is a purchase of its own: the core's
+# price, always in credits, for a hull that never takes the flag (campaign.gd ACT_restoreCore).
+func _order_plan(action: String, key: String, slot: int) -> Dictionary:
+	var baseline := compare_baseline(action)
+	if action != "restoreCore":
+		return PreviewOp.plan(C, action, key, slot, baseline)
+	var ship: Dictionary = C.incoming_ship(key)
+	var plan := PreviewOp._blank(action, key, slot)
+	plan["purse"] = "credits"
+	plan["price"] = float(C.coreCost(key))
+	plan["reason"] = _core_block(key)
+	plan["baseline_uid"] = baseline
+	plan["after_derive"] = C.derive(ship)
+	PreviewOp._entry(plan, C, {}, ship, {} if baseline.is_empty() else selected)
+	return PreviewOp._finish(plan)
 
 
 # issue 3786: a bought hull's captain belongs to the hull's own faction (campaign.gd incoming_ship), not the run's.
@@ -1403,7 +1431,7 @@ func _wire_preview(button: Button, action: String, key: String, slot: int, label
 	var leave := func():
 		if item.get_global_rect().has_point(item.get_global_mouse_position()):
 			return   # onto another part of the same item
-		if not (action == "buyHull" and button.has_focus()):   # a picked offer stays on the bench
+		if not (action in HULL_OFFERS and button.has_focus()):   # a picked offer stays on the bench
 			hide.call()
 			_show_picked_offer()
 	item.mouse_entered.connect(show)
@@ -1439,7 +1467,7 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	_preview_key = id
 	_preview_args = [id, action, key, slot, label]
 	_sync_compare_words()
-	var plan := PreviewOp.plan(C, action, key, slot, compare_baseline(action))
+	var plan := _order_plan(action, key, slot)
 	var changes: Array = plan["rows"].filter(func(r): return not is_zero_approx(float(r["delta"])))
 	var tags := PackedStringArray()
 	var full := PackedStringArray()
@@ -1451,15 +1479,13 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 			var delta_val := float(row["delta"])
 			var sign_s := "+" if delta_val > 0.0 else "\u2212"
 			tags.append("%s %s%s" % [tag_lbl, sign_s, _fmt(sk, absf(delta_val))])
-	_delta_stats.text = _tag_line(tags)
-	_delta_stats.tooltip_text = "\n".join(full) if not full.is_empty() else "No stats change."
+	_show_delta(_tag_line(tags), "\n".join(full) if not full.is_empty() else "No stats change.")
 	_delta_stats.set_meta("preview_rows", changes.duplicate(true))
-	_delta_stats.modulate.a = 1.0 if not tags.is_empty() else 0.0
 	_set_inspected(_preview_buttons.get(id))
 	_project(plan, action)
 	var uid: String = selected["uid"]
 	_pending_model += 1
-	if action == "buyHull" and is_inside_tree():
+	if action in HULL_OFFERS and is_inside_tree():
 		if is_instance_valid(_podium):
 			_podium.preview_repair()
 		_preview_model_after(_pending_model, plan["ship"])
@@ -1474,6 +1500,14 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 						projected = entry["after"]
 						break
 			_podium.preview_repair(projected)
+
+
+# The change line keeps its room but fades out when it has nothing to say, and then its hover list goes with it.
+func _show_delta(words: String, list: String) -> void:
+	_delta_stats.text = words
+	_delta_stats.tooltip_text = list
+	_delta_stats.modulate.a = 0.0 if words.is_empty() else 1.0
+	_delta_stats.mouse_filter = MOUSE_FILTER_IGNORE if words.is_empty() else MOUSE_FILTER_PASS
 
 
 # As many whole tags as the line holds, then how many more its hover lists. A tag is never cut.
@@ -1500,8 +1534,7 @@ func _clear_preview(id: String, restore := true) -> void:
 	_preview_args = []
 	_sync_compare_words()
 	_pending_model += 1
-	_delta_stats.text = ""
-	_delta_stats.modulate.a = 0.0
+	_show_delta("", "")
 	if _delta_stats.has_meta("preview_rows"):
 		_delta_stats.remove_meta("preview_rows")
 	_reset_meters()
@@ -2075,7 +2108,7 @@ func _ignore_input(node: Control) -> void:
 # ---------------------------------------------------------------- issue 4000: the consequence read (Wave 2B, Option B)
 ## The owned ship a Hull Broker offer compares against: the selected ship while C Compare is on, otherwise none.
 func compare_baseline(action: String) -> String:
-	if action != "buyHull" or not _compare or selected.is_empty():
+	if action not in HULL_OFFERS or not _compare or selected.is_empty():
 		return ""
 	return str(selected["uid"])
 
@@ -2085,7 +2118,7 @@ func toggle_compare() -> void:
 	_compare = not _compare
 	state["compare"] = _compare
 	_sync_compare_words()
-	if _preview_args.size() == 5 and _preview_args[1] == "buyHull":
+	if _preview_args.size() == 5 and _preview_args[1] in HULL_OFFERS:
 		_preview(_preview_args[0], _preview_args[1], _preview_args[2], _preview_args[3], _preview_args[4], true)
 
 
@@ -2094,7 +2127,7 @@ func _sync_compare_words() -> void:
 		return
 	# Issue 4054 B3: the broker strip says what reads against what: the inspected offer (or every offer) and the ship.
 	var offer := "offers"
-	if _preview_args.size() >= 3 and str(_preview_args[1]) == "buyHull" and C.HULLS.has(str(_preview_args[2])):
+	if _preview_args.size() >= 3 and _preview_args[1] in HULL_OFFERS and C.HULLS.has(str(_preview_args[2])):
 		offer = str(C.HULLS[str(_preview_args[2])]["n"])
 	_compare_words.text = ("Comparing %s with %s" % [offer, str(selected["name"])]) if _compare and not selected.is_empty() else "Off: offers alone"
 	_compare_words.mouse_filter = MOUSE_FILTER_PASS
@@ -2206,12 +2239,13 @@ func _project(plan: Dictionary, action: String) -> void:
 			for entry: Dictionary in plan["entries"]:
 				if str(entry["after"].get("uid", "")) == uid:
 					after = entry["after"]
-		"upgradeMk", "refit", "buyFitMod", "buyHull":
+		"upgradeMk", "refit", "buyFitMod", "buyHull", "restoreCore":
 			after = plan["ship"]
+	var incoming := action in HULL_OFFERS
 	if not after.is_empty() and not _tracks.is_empty():
-		var alone: bool = action == "buyHull" and str(plan["baseline_uid"]).is_empty()
+		var alone: bool = incoming and str(plan["baseline_uid"]).is_empty()
 		# issue 4212: a bought hull reads as the plan derived it (under the flagship Aspect when it takes the flag)
-		var after_d: Dictionary = plan.get("after_derive", {}) if action == "buyHull" else {}
+		var after_d: Dictionary = plan.get("after_derive", {}) if incoming else {}
 		var was := _track_values(selected)
 		var now := _track_values(after, after_d)
 		_set_track("hull", was["hull"], now["hull"], maxf(was["max_hull"], now["max_hull"]), alone)
@@ -2221,14 +2255,14 @@ func _project(plan: Dictionary, action: String) -> void:
 		var tw := _tile_values(selected)
 		var tn := _tile_values(after, after_d)
 		for cap_key in tw:
-			if action == "buyHull" and cap_key == "COMMAND":
+			if incoming and cap_key == "COMMAND":
 				_set_fleet_cp_tile(float(tn[cap_key]))   # issue 4054 B3: a purchase reads as the fleet's total after it
 			else:
 				_set_tile(cap_key, tw[cap_key], tn[cap_key], alone)
-		if is_instance_valid(diagram) and action in ["refit", "buyFitMod", "upgradeMk", "buyHull"]:
+		if is_instance_valid(diagram) and (incoming or action in ["refit", "buyFitMod", "upgradeMk"]):
 			var tex: Texture2D = null
 			var flip := false
-			if action == "buyHull":
+			if incoming:
 				var after_td := _get_topdown_portrait(after)
 				tex = after_td["texture"]
 				if tex != null:
@@ -2237,7 +2271,7 @@ func _project(plan: Dictionary, action: String) -> void:
 					tex = _trimmed(Kit.silhouette(HT.code_for(C.factionOfTpl(after["tpl"]), str(C.HULLS[after["tpl"]]["cls"]))))
 					flip = true
 			diagram.set_proposal(C, C.derive(after), tex, flip, not alone)
-	_fade_damage_pill(action == "buyHull" and not after.is_empty())
+	_fade_damage_pill(incoming and not after.is_empty())
 	_project_strip(plan, action, after)
 
 
@@ -2415,7 +2449,7 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 	if not is_instance_valid(_strip):
 		return
 	var warn := ""
-	if action == "buyHull" and C.HULLS.has(str(plan["key"])):
+	if action in HULL_OFFERS and C.HULLS.has(str(plan["key"])):
 		var cp_after: float = C.fleetCP() + float(C.HULLS[str(plan["key"])]["cp"])
 		_set_gauge(_cp_view, cp_after)
 		if cp_after > C.commandCap():
