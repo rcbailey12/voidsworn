@@ -148,6 +148,7 @@ func _run() -> void:
 	await _place("map", c, false)
 	await _dialog_first()
 	await _note_first("map")
+	await _closed_under_a_note("map")
 	var yard: Dictionary = c.RUN["map"]["cols"][0][0].duplicate(true)
 	yard["type"] = "shipyard"
 	yard.erase("stock")
@@ -155,6 +156,8 @@ func _run() -> void:
 	await _frames(3)
 	check(c.page.get("kind") == "shipyard", "the run is in a shipyard")
 	await _place("shipyard", c, false)
+	await _note_first("shipyard")
+	await _closed_under_a_note("shipyard")
 
 	c.mapScreen()
 	c.saveRun()
@@ -177,6 +180,7 @@ func _run() -> void:
 	await _enemy_turn(main.battle)
 	await _note_first("battle")
 	await _menu_asked_again(main.battle)
+	await _closed_under_a_note("battle", main.battle)
 	await _save_and_quit()
 	_done()
 
@@ -449,29 +453,47 @@ func _menu_asked_again(b: HeardBattle) -> void:
 		await _esc()
 		check(_all_gone(b) and paused == prior, "%s, asked again under a note: the second closes the menu and the game is %s" % [was, was])
 
-		# whatever closes the menu from code, the note over it goes too
-		for way: Array in [["close_pause_menu", main.close_pause_menu], ["the HUD", b.hud.hide_menu], ["the menu itself", func() -> void: main.pause_menu.close()]]:
-			m = main.open_pause_menu()
-			await _note_over(b, m)
-			way[1].call()
-			await _frames(2)
-			check(_all_gone(b) and paused == prior, "%s, closed by %s under a note: nothing is left open and the game is %s" % [was, way[0], was])
-			await _esc()   # opens the menu again in a running fight; a paused one hears no key
-			await _esc()
-			check(_all_gone(b) and paused == prior, "%s, closed by %s under a note: Esc works as before" % [was, way[0]])
-			main.playtest_notes.cancel_note()
-			main.close_pause_menu()
-			paused = prior
 	paused = false
 	OS.remove_logger(log)
 	check(log.first == "", "asked again: no engine error (%s)" % log.first)
+
+
+# Whatever closes the menu from code, a note over it goes too. A battle's menu stops the game and the map's and shipyard's do
+# not, but the note always does (Astra on PR 4306: on the map the note stayed up alone, with the game stopped).
+func _closed_under_a_note(where: String, b: HeardBattle = null) -> void:
+	var log := ErrorLog.new()
+	OS.add_logger(log)
+	var ways := [["close_pause_menu", main.close_pause_menu], ["the menu itself", func() -> void: main.pause_menu.close()]]
+	if b != null:
+		ways.append(["the HUD", b.hud.hide_menu])
+	for prior: bool in [false, true]:
+		var was := "paused" if prior else "running"
+		for way: Array in ways:
+			var tag := "%s, %s, closed by %s under a note" % [where, was, way[0]]
+			paused = prior
+			var m = main.open_pause_menu()
+			await _note_over(b, m)
+			check(m != null and _menu() == m and main.playtest_notes.is_modal_open() and paused, "%s: the menu and the note are both up" % tag)
+			way[1].call()
+			await _frames(2)
+			check(_all_gone(b) and paused == prior, "%s: nothing is left open and the game is %s" % [tag, was])
+			await _esc()   # opens the menu again in a running game; a paused one hears no key
+			check((_menu() != null) != prior, "%s: Esc is heard again only in a running game" % tag)
+			await _esc()
+			check(_all_gone(b) and paused == prior, "%s: Esc leaves things as they were" % tag)
+			main.playtest_notes.cancel_note()
+			main.close_pause_menu()
+	paused = false
+	OS.remove_logger(log)
+	check(log.first == "", "%s, closed under a note: no engine error (%s)" % [where, log.first])
 
 
 # m stays untyped in these two: with the fault it is already freed, and the check has to say so rather than stop
 func _note_over(b: HeardBattle, m) -> void:
 	_key(KEY_F9)
 	await _frames(2)
-	b._open_menu()
+	if b != null:
+		b._open_menu()
 	check(main.open_pause_menu() == m, "a note over the menu: asking again returns the menu already open")
 	await _frames(2)
 
@@ -481,8 +503,8 @@ func _held(b: HeardBattle, m) -> bool:
 
 
 func _all_gone(b: HeardBattle) -> bool:
-	return _menu() == null and not is_instance_valid(b.hud.menu) and not main.playtest_notes.is_modal_open() and not ModalFocus.any_open() \
-		and b.hud.plates_root.visible
+	return _menu() == null and not main.playtest_notes.is_modal_open() and not ModalFocus.any_open() \
+		and (b == null or not is_instance_valid(b.hud.menu) and b.hud.plates_root.visible)
 
 
 # Esc, Settings, How to Play and back, with an F9 note on the way: nothing in the fight may move.

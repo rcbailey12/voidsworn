@@ -350,6 +350,7 @@ var _built_vs := Vector2.ZERO
 var _back_to := ""   # the menu button that opened the drawer now up: it takes the keyboard back
 var _holding := false      # this menu paused the tree
 var _was_paused := false   # what the tree goes back to
+var _torn_down := false    # _let_go has run: close() and leaving the tree both ask for it
 
 
 static func open(host: Node, menu_context := {}) -> CanvasLayer:
@@ -391,12 +392,13 @@ func _hold_game() -> void:
 
 
 func _let_go() -> void:
-	if not _holding:
+	if _torn_down:
 		return
-	_holding = false
-	if main._note_up():   # a note opened over this menu goes first, or it would put this menu's pause back later
+	_torn_down = true
+	if main._note_up():   # a note opened over this menu goes first, on any screen: it puts back the pause it found here
 		main.playtest_notes.cancel_note()
-	get_tree().paused = _was_paused
+	if _holding:
+		get_tree().paused = _was_paused
 
 
 func _reduce_motion() -> bool:

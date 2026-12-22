@@ -356,7 +356,9 @@ func _check_markers(h, tag: String, card: Rect2) -> void:
 		shown += counts[i]
 	check(shown == 6 and counts[0] == 0, "%s: all 6 ships are counted on enemy markers and none on the objective's (%s)" % [tag, str(counts)])
 	# colour and glyph
-	check(HUD.EDGE_FOE.r > 0.85 and HUD.EDGE_FOE.b < 0.4 and absf(HUD.EDGE_FOE.h - HUD.EDGE_GOAL.h) > 0.06 and not HUD.EDGE_FOE.is_equal_approx(GS.FOE_RING),
+	# by hue, as the red itself is the kit's to set: within 18 degrees of pure red, strong, and well off the gold's 40
+	var red: Color = HUD.EDGE_FOE
+	check((red.h < 0.05 or red.h > 0.95) and red.s > 0.5 and red.v > 0.85 and absf(red.h - HUD.EDGE_GOAL.h) > 0.06,
 		"%s: enemy markers are hostile red, never purple, and clear of the objective's gold" % tag)
 	for dir: Vector2 in [Vector2.LEFT, Vector2.DOWN, Vector2(1, 1).normalized()]:
 		var goal: Dictionary = h.edge_glyph(Vector2(200, 200), dir, true, false)
@@ -429,6 +431,8 @@ func _check_live() -> void:
 	b.cine = "off"
 	b.follow = false
 	await _frames(3)
+	b._api_join()   # a threat map may still be reading the rules on its worker; everything up to the next frame reads them here
+	var misread := int(b.r_audit["violations"])
 
 	# a real ship on its last hull point: the rules' makeUnit rounds all three of its standing sections to 0
 	for u in api.R.B["units"]:
@@ -453,6 +457,7 @@ func _check_live() -> void:
 		tones[str(r[0])] = Color(r[1])
 	b.V["terrain"] = kept
 	b._legend()
+	check(int(b.r_audit["violations"]) == misread, "live: this check never reads the rules while a worker owns them (%s)" % b.r_audit["first"])
 	var debris: Color = tones.get("Debris", Color.BLACK)
 	var rock: Color = tones.get("Asteroids", Color.BLACK)
 	check(debris.is_equal_approx(Color(Color(Board.EDGE_C["debris"], 1.0).to_html(false))) and rock.is_equal_approx(Color(Color(Board.SOLID_EDGE_C, 1.0).to_html(false))),
