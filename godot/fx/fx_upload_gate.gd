@@ -4,13 +4,15 @@ extends RefCounted
 ## A worker's add_surface_from_arrays packs its buffers on the worker, but the upload itself is only queued there: the main
 ## thread runs it inside its next RenderingServer call. Two rebuilt hulls landing in one frame therefore stopped whichever
 ## effects span made that call for 15 to 60 ms (pools, lights, smoke, ships or weap_death, a different one every run).
-## enter() lets a worker queue its next surface once this frame has room. It never runs on the main thread, never changes
+## enter() lets a worker queue its next surface once this frame has room. It never waits on the main thread, never changes
 ## a mesh, and never holds a worker that nobody will let go:
 ##   closed    no live fight is stepping (load cover, capture, headless, a parked or released battle): no wait at all
-##   stopped   the job was cancelled (quit, retire, a new cut): returns at once, and the caller drops its work as before
-##   stale     no step for STALE_US (a paused tree, a stalled main thread): returns
-##   MAX_WAIT  one surface never waits longer than this
-## A dying hull's surfaces go before every other waiting one. Workers call this, so it keeps to typed operators (issue 3499).
+##   stopped   nobody wants the mesh now (quit, retire, a new cut, a dead ship's wound): false at once, and the caller must
+##             drop the surface, because no frame's share was charged for it
+##   stale     no step for stale_us (a paused tree, a stalled main thread): let through, and counted as forced
+##   max wait  one surface never waits longer than max_wait_us: likewise
+## A dying hull's surfaces go before every other waiting one, also when it dies while they wait. Workers call this, so it
+## keeps to typed operators (issue 3499).
 
 const FRAME_BYTES := 4 << 20
 const POLL_US := 500
@@ -18,16 +20,20 @@ const STALE_US := 400_000
 const MAX_WAIT_US := 400_000
 const MAX_DEBT := 3   # frames of share one overdraft can cost the surfaces behind it
 
-static var frame_bytes := FRAME_BYTES   # the checks lower it
+static var frame_bytes := FRAME_BYTES   # the checks lower it, and lengthen both waits so a loaded PC cannot open the gate
+static var stale_us := STALE_US
+static var max_wait_us := MAX_WAIT_US
 static var _lock := Mutex.new()
 static var _owner := 0      # the instance id of the fx whose steps refill the frame, 0 when closed
 static var _left := 0
 static var _stamp := 0
-static var _dying := 0      # dying hulls' surfaces waiting now
+static var _waiting := 0    # surfaces waiting now
+static var _dying := 0      # and the dying hulls' among them
 static var _surfaces := 0
 static var _bytes := 0
 static var _waits := 0
 static var _waited_us := 0
+static var _forced := 0     # let through with no room, by one of the two limits
 
 
 # One step of the live fight: this frame may take FRAME_BYTES more. An overdraft (one surface may pass the line, so a big
@@ -55,36 +61,43 @@ static func live() -> bool:
 	return on
 
 
-# Wait for this frame's room, then take it. Returns the microseconds waited.
-static func enter(bytes: int, stopped: Callable, dying := false) -> int:
+# Wait for this frame's room, then take it. True: queue the surface. False: the job was stopped, before or during the wait.
+# Both questions are asked again at every look, so a ship that dies in the queue moves its own surfaces up.
+static func enter(bytes: int, stopped := Callable(), dying := Callable()) -> bool:
 	if Thread.is_main_thread():
-		return 0
+		return not (stopped.is_valid() and stopped.call())
 	var from := Time.get_ticks_usec()
 	var waiting := false
+	var ahead := false   # counted in _dying
 	while true:
 		var halt: bool = stopped.is_valid() and stopped.call()
+		var first: bool = dying.is_valid() and dying.call()
 		_lock.lock()
 		var t := Time.get_ticks_usec()
-		var free := _owner == 0 or t - _stamp > STALE_US or t - from > MAX_WAIT_US
-		if halt or free or (_left > 0 and (dying or _dying == 0)):
-			if waiting and dying:
-				_dying -= 1
+		var room := _owner == 0 or (_left > 0 and (first or _dying == 0))
+		var late := t - _stamp > stale_us or t - from > max_wait_us
+		if halt or room or late:
+			if waiting:
+				_waiting -= 1
+				_dying -= int(ahead)
+				_waits += 1
+				_waited_us += t - from
 			if not halt:
 				_left = maxi(_left - bytes, -MAX_DEBT * frame_bytes)
 				_surfaces += 1
 				_bytes += bytes
-			if waiting:
-				_waits += 1
-				_waited_us += t - from
+				_forced += int(not room)
 			_lock.unlock()
-			return t - from
+			return not halt
 		if not waiting:
 			waiting = true
-			if dying:
-				_dying += 1
+			_waiting += 1
+		if first and not ahead:
+			ahead = true
+			_dying += 1
 		_lock.unlock()
 		OS.delay_usec(POLL_US)
-	return 0
+	return false
 
 
 # About what the renderer stores for one surface's arrays: near enough to share a frame out, never used for a size.
@@ -114,13 +127,16 @@ static func bytes_of(arrays: Array) -> int:
 	return total
 
 
-# What passed since the last call: surfaces, bytes, how many waited and for how long in all.
+# What passed since the last call (surfaces, bytes, how many waited and for how long in all, how many a limit forced
+# through), and what waits now.
 static func take_counts() -> Dictionary:
 	_lock.lock()
-	var out := {"surfaces": _surfaces, "bytes": _bytes, "waits": _waits, "waited_us": _waited_us, "dying": _dying}
+	var out := {"surfaces": _surfaces, "bytes": _bytes, "waits": _waits, "waited_us": _waited_us, "forced": _forced,
+		"waiting": _waiting, "dying": _dying}
 	_surfaces = 0
 	_bytes = 0
 	_waits = 0
 	_waited_us = 0
+	_forced = 0
 	_lock.unlock()
 	return out

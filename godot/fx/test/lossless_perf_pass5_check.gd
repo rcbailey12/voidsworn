@@ -4,17 +4,23 @@ extends "res://fx/test/lossless_perf_pass4_check.gd"
 # them is compared after every step. A beam's particles are compared while the shader draws them: the default leaves the
 # unborn and the burnt out ones where they are. Then each part on its own: the layer scripts and the weapon table that no
 # longer load in the fight, the upload gate, the worker lanes, the power-down text, the warm-up's pace and what it draws,
-# and the shield colliders.
+# and the shield colliders. Then the gate with the game's own workers at it (reviews of PR 4315): a wound's rebuild, a cut
+# under way and an opening cut, each held at a full gate while its ship is hit, killed, cancelled or given up; two capitals
+# killed at once on a live clock; and a first battle's load cover, which must never close it.
 
 const GATE := preload("res://fx/fx_upload_gate.gd")
 const PACE := preload("res://fx/fx_warm_pace.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const SWITCH5 := "VS_LOSSLESS_PERF5"
 const FIGHT := 96   # steps: both kills and eleven volleys
 const LAYER_FILES := ["layers/flash.gd", "layers/core.gd", "layers/debris.gd", "layers/muzzle.gd", "layers/body.gd", "layers/trail.gd",
 	"layers/impact.gd", "layers/shield.gd", "layers/scorch.gd", "fx_combat_vfx.gd", "fx_shield_cage.gd"]
+
+const HOLD_US := 600_000_000   # how long a full gate holds a worker here: only the check lets it go, on however busy a PC
+const HOLDER := 4313   # whose live fight the held gate is
 
 var beam_seen := 0
 var beam_stale := 0
@@ -33,6 +39,12 @@ func _run() -> void:
 	await _check_gate()
 	_check_lanes()
 	_check_shields()
+	await _check_breach_worker()
+	await _check_killed_at_the_gate()
+	await _check_opening_cut()
+	await _check_live_deaths()
+	await _check_cover()
+	await _check_arrival()
 	var old := _side("0", 4313)
 	var new := _side("", 4313)
 	_check(not old.fx.perf5 and new.fx.perf5, "VS_LOSSLESS_PERF5=0 takes the older paths, the default the new ones")
@@ -110,6 +122,7 @@ class Lane extends RefCounted:
 	var order: Array[String] = []
 	var lock := Mutex.new()
 	var halt := false
+	var dead := false
 
 	func stopped() -> bool:
 		lock.lock()
@@ -123,9 +136,20 @@ class Lane extends RefCounted:
 		lock.unlock()
 
 	func pass_one(name: String, bytes: int, dying: bool) -> void:
-		GATE.enter(bytes, stopped, dying)
+		var passed_on: bool = GATE.enter(bytes, stopped, func() -> bool: return dying or is_dead())
 		lock.lock()
-		order.append(name)
+		order.append(name if passed_on else name + " dropped")
+		lock.unlock()
+
+	func is_dead() -> bool:
+		lock.lock()
+		var now := dead
+		lock.unlock()
+		return now
+
+	func die() -> void:
+		lock.lock()
+		dead = true
 		lock.unlock()
 
 	func passed() -> Array[String]:
@@ -147,6 +171,24 @@ func _until(lane: Lane, count: int) -> void:
 		if lane.passed().size() >= count:
 			return
 		OS.delay_msec(1)
+
+
+# Until so many surfaces wait, so many of them dying hulls'. False after 20 s.
+func _until_counts(waiting: int, dying: int) -> bool:
+	return _asleep_until(func() -> bool:
+		GATE._lock.lock()
+		var now := GATE._waiting == waiting and GATE._dying == dying
+		GATE._lock.unlock()
+		return now)
+
+
+# The main thread only sleeps here, never touches the renderer: the headless one cannot make meshes on two threads at once.
+func _asleep_until(ready: Callable, ms := 20000) -> bool:
+	for i in ms:
+		if ready.call():
+			return true
+		OS.delay_msec(1)
+	return false
 
 
 func _until_waiting(dying: int) -> void:
@@ -171,7 +213,8 @@ func _check_gate() -> void:
 	# One frame's share. The main thread keeps refilling with nothing, so the gate is live but the frame stays full.
 	lane = Lane.new()
 	GATE.refill(77)
-	_check(GATE.live() and GATE.enter(1 << 30, never) == 0 and GATE._left == 1000, "the main thread never waits and takes no share")
+	_check(GATE.live() and GATE.enter(1 << 30, never) and not GATE.enter(1, func() -> bool: return true) and GATE._left == 1000,
+		"the main thread never waits and takes no share, and still hears that its job was stopped")
 	threads = [_start(lane, "first", 1500)]
 	_until(lane, 1)
 	threads.append(_start(lane, "late", 700))
@@ -202,7 +245,28 @@ func _check_gate() -> void:
 	lane.stop()
 	_until(lane, 2)
 	_join(threads)
-	_check(lane.passed().size() == 2 and GATE._left == left and GATE.take_counts()["dying"] == 0, "a cancelled job leaves at once and gives its place back")
+	var after := GATE.take_counts()
+	_check(lane.passed() == ["fill", "cancelled dropped"] and GATE._left == left and after["dying"] == 0 and after["waiting"] == 0,
+		"a cancelled job is told to drop its surface at once, is charged nothing and gives its place back")
+	# A ship that dies while its surface waits moves up from there.
+	GATE.stale_us = HOLD_US
+	GATE.max_wait_us = HOLD_US
+	lane = Lane.new()
+	var other := Lane.new()
+	GATE.refill(78)
+	threads = [_start(other, "older", 10), _start(lane, "killed", 10)]
+	var both := _until_counts(2, 0)
+	lane.die()
+	var moved := _until_counts(2, 1)
+	for i in 3:
+		GATE.refill(78)
+	GATE.refill(78)   # the debt is paid: room for one
+	_until(lane, 1)
+	_check(both and moved and lane.passed() == ["killed"] and other.passed().is_empty(), "a hull that dies in the queue goes before one that waited longer")
+	GATE.open(78)
+	_join(threads)
+	GATE.stale_us = GATE.STALE_US
+	GATE.max_wait_us = GATE.MAX_WAIT_US
 	# A fight that ends, or simply stops stepping, holds nobody.
 	for how: String in ["another battle's end", "its own end", "a stalled clock"]:
 		GATE.refill(79)
@@ -210,14 +274,16 @@ func _check_gate() -> void:
 		threads = [_start(lane, "fill", 1 << 20)]
 		_until(lane, 1)
 		threads.append(_start(lane, "held", 10))
+		GATE.take_counts()
 		if how == "another battle's end":
 			GATE.open(5)
 			_check(GATE.live(), "a battle opens only its own gate")
 		elif how == "its own end":
 			GATE.open(79)
 		_until(lane, 2)
-		_check(lane.passed().size() == 2, "a waiting worker is let go by %s" % ("the wait's own limit" if how == "another battle's end" else how))
 		_join(threads)
+		_check(lane.passed().size() == 2 and GATE.take_counts()["forced"] == int(how != "its own end"),
+			"a waiting worker is let go by %s, and a limit's work is counted" % ("the wait's own limit" if how == "another battle's end" else how))
 		GATE.open(79)
 	GATE.frame_bytes = GATE.FRAME_BYTES
 	GATE.take_counts()
@@ -231,6 +297,378 @@ func _check_gate() -> void:
 func _join(threads: Array[Thread]) -> void:
 	for thread in threads:
 		thread.wait_to_finish()
+
+
+# ---------------------------------------------------------------- the game's own workers at the gate
+
+# A live fight's frame with nothing left in it, and `room` bytes of the next: whatever a worker wants to hand over waits.
+func _hold_gate(room := 0) -> void:
+	GATE.frame_bytes = 1
+	GATE.stale_us = HOLD_US
+	GATE.max_wait_us = HOLD_US
+	GATE.refill(HOLDER)
+	GATE._lock.lock()
+	GATE._left = room
+	GATE._lock.unlock()
+	GATE.take_counts()
+
+
+func _free_gate() -> void:
+	GATE.open(HOLDER)
+	DEATH.live_fight = GATE.live()   # a battle that ended while the check held its gate left it to the holder
+	GATE.frame_bytes = GATE.FRAME_BYTES
+	GATE.stale_us = GATE.STALE_US
+	GATE.max_wait_us = GATE.MAX_WAIT_US
+
+
+# A few unshielded box hulls whose workers make their meshes, as they do on a screen.
+func _hulls(flag: String, seed: int, rows: Array) -> Fleet:
+	var side := Fleet.new()
+	side.place = Node3D.new()
+	world.add_child(side.place)
+	side.fx = _effects(flag, seed, side.place)
+	side.fx.warmed = true
+	side.fx.worker_meshes = true
+	for i in rows.size():
+		_add(side, _hull(side, rows[i][0], rows[i][1], rows[i][2]), Vector3(i * 30.0, 0, 0))
+	return side
+
+
+func _end_hulls(side: Fleet) -> void:
+	side.fx.release(true)
+	side.place.queue_free()
+	await process_frame
+
+
+# A hole blown in the hull, asked for as a hit asks for it. Returns the rebuild now on its worker.
+func _hurt(side: Fleet, id: String, x := 0.0) -> BREACH.RebuildWork:
+	var ship = side.fx.ship(id)
+	ship._marks.append(BREACH.hole(ship.hull, Vector3(x, 1.2, 0), Vector3.UP, 1.1, 0.5, 0.2, 3.0 + x, BREACH.S_BLAST))
+	ship._dmg_request(side.fx)
+	return ship._dmg_job["work"]
+
+
+# What a finished rebuild hands the renderer: [hull and plate surfaces, their bytes, with the walls and lips, their bytes].
+func _rebuild_size(out: Dictionary) -> Array[int]:
+	var size: Array[int] = [0, 0, 0, 0]
+	var sources: Array = (out["mesh_src"] as Dictionary).values()
+	for plate: Dictionary in out.get("plates", []):
+		sources.append(plate["src"])
+	for source: Array in sources:
+		for entry: Array in source:
+			size[0] += 1
+			size[1] += GATE.bytes_of(entry[0])
+	size[2] = size[0]
+	size[3] = size[1]
+	for key in ["inside_a", "skin_a"]:
+		if out[key] != null:
+			size[2] += 1
+			size[3] += GATE.bytes_of(out[key])
+	return size
+
+
+# The worker's result as it was when the job ended, also when the ship no longer takes it.
+class SeenRebuild extends BREACH.RebuildWork:
+	var seen := {}
+
+	func publish(result: Dictionary) -> void:
+		seen = result
+		super.publish(result)
+
+
+func _check_breach_worker() -> void:
+	var side := _hulls("", 11, [["hit", "sunward", "Cruiser"]])
+	var ship = side.fx.ship("hit")
+	_hold_gate()
+	var work := _hurt(side, "hit")
+	var task: int = ship._dmg_task
+	var held := _until_counts(1, 0)
+	_check(held and GATE.take_counts()["surfaces"] == 0 and not WorkerThreadPool.is_task_completed(task), "a wound's rebuild waits at a full gate on its worker")
+	GATE.open(HOLDER)
+	_asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task))
+	var counts := GATE.take_counts()
+	var size := _rebuild_size(work.out)
+	_check(size[2] == size[0] + 2 and work.out["inside"] != null and work.out["skin"] != null and [counts["surfaces"], counts["bytes"]] == [size[2], size[3]],
+		"and every surface it makes is charged there once, the hull's, the walls' and the lips' (%d of %d, %d bytes of %d)"
+		% [counts["surfaces"], size[2], counts["bytes"], size[3]])
+	ship.flush_damage(side.fx)
+	size = _rebuild_size(ship._dmg_job["out"])   # the plate it threw is gone from the next one
+	# The same wound again, cancelled while its walls wait: room for the hull's surfaces and no more.
+	for at: String in ["hull", "walls"]:
+		var job: Dictionary = ship._dmg_job.duplicate()
+		var seen := SeenRebuild.new()
+		job["work"] = seen
+		ship._dmg_job = job
+		_hold_gate(size[1] if at == "walls" else 0)
+		ship._dmg_task = ship._submit_breach(seen, job)
+		var again: int = ship._dmg_task
+		held = _until_counts(1, 0)
+		var passed: int = GATE.take_counts()["surfaces"]
+		ship.cancel_damage()
+		var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(again), 5000)
+		counts = GATE.take_counts()
+		_check(held and ended and passed == (size[0] if at == "walls" else 0) and counts["surfaces"] == 0 and seen.out.is_empty()
+			and not seen.seen.has("meshes") and seen.seen.get("inside") == null and seen.seen.get("skin") == null,
+			"a rebuild cancelled while its %s wait makes no wall and no lip and is charged for none (%s)" % [at, [held, ended, passed, counts["surfaces"], seen.seen.keys()]])
+		GATE.open(HOLDER)
+		ship.wait_damage(side.fx, Time.get_ticks_msec() + 20000)
+	_free_gate()
+	await _end_hulls(side)
+
+
+# Two ships killed while a worker of theirs waits at the gate: one with a wound's rebuild there, one with a cut.
+func _check_killed_at_the_gate() -> void:
+	var side := _hulls("", 12, [["wounded", "sunward", "Battleship"], ["cutting", "hullbreakers", "Battleship"], ["given_up", "meridian", "Battleship"]])
+	var fx = side.fx
+	var ship = fx.ship("wounded")
+	_hold_gate()
+	var work := _hurt(side, "wounded")
+	var task: int = ship._dmg_task
+	var held := _until_counts(1, 0)
+	fx.death("wounded", "blast")
+	var ended := _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(task), 5000)
+	var counts := GATE.take_counts()
+	_check(held and ended and counts["surfaces"] == 0 and counts["waiting"] == 0 and not work.out.is_empty() and not work.out.has("meshes"),
+		"a ship killed while its wound waits at a full gate frees the worker, with the wound's arrays and no mesh")
+	for i in 3:
+		fx.step(DT)
+	var job: Dictionary = ship.get_meta("cut_job", {})
+	var cut: DEATH.CutWork = ship.get_meta("cut_work", null)
+	_check(ship.cut_matches_damage(job) and work.out["surfs"][0] != null and job["surfs"][0]["arrays"] == work.out["surfs"][0] and cut != null and cut.dying(),
+		"its death cut starts at once, from the hull with that wound in it")
+	_check(_until_counts(1, 1), "and waits as a dying hull's")
+	GATE.open(HOLDER)
+	_check(_finish_death(fx, ship) == "cut", "and breaks the ship up")
+	# A cut begun while the ship still flew: it waits in the ordinary queue until the ship dies.
+	ship = fx.ship("cutting")
+	_hold_gate()
+	DEATH.precompute(fx, ship)
+	var before := _until_counts(1, 0)
+	fx.death("cutting", "blast")
+	_check(before and _until_counts(1, 1), "a cut waiting there when its ship is killed moves up with it")
+	GATE.open(HOLDER)
+	_check(_finish_death(fx, ship) == "cut", "and breaks that ship up")
+	# A cut the ship gives up (a lance kill cuts along the beam instead) leaves the gate to the new one.
+	ship = fx.ship("given_up")
+	_hold_gate()
+	DEATH.precompute(fx, ship)
+	var lost: int = ship.get_meta("cut_task", -1)
+	before = _until_counts(1, 0)
+	fx.discard_ship_cut(ship)
+	ended = _asleep_until(func() -> bool: return WorkerThreadPool.is_task_completed(lost), 5000)
+	_check(before and ended and GATE.take_counts()["surfaces"] == 0, "a cut the ship gave up makes no more meshes")
+	_free_gate()
+	await _end_hulls(side)
+
+
+# Step a killed ship until it breaks up. The main thread sleeps while its workers run. Returns the route its pieces took.
+func _finish_death(fx, ship) -> String:
+	var job: Dictionary = ship.get_meta("cut_job", {})
+	for i in 600:
+		if ship.has_meta("death_hidden"):
+			break
+		_asleep_until(func() -> bool: return _workers_rest(fx))
+		fx.step(DT)
+	return str(job.get("split_route", "")) if ship.has_meta("death_hidden") and job.get("built", false) else "never"
+
+
+# Every cut is done, or waits at a gate with nothing left for it this frame.
+func _workers_rest(fx) -> bool:
+	var running := 0
+	for tid: int in fx._death_cut_tasks:
+		running += int(not WorkerThreadPool.is_task_completed(tid))
+	GATE._lock.lock()
+	var stuck: bool = GATE._owner != 0 and GATE._left <= 0 and GATE._waiting >= running
+	GATE._lock.unlock()
+	return running == 0 or stuck
+
+
+# The opening cut goes to its worker as the cover leaves, and the ship is killed while that worker waits to hand over its
+# first piece. The worker stays the one maker of the wreck's meshes.
+func _check_opening_cut() -> void:
+	var side := _hulls("", 13, [["early", "sunward", "Battleship"]])
+	var fx = side.fx
+	var ship = fx.ship("early")
+	DEATH.precompute(fx, ship, "blast", true, {}, false, true)
+	fx.cover_warm_done()
+	_hold_gate()
+	fx._step_opening_cuts()
+	var job: Dictionary = ship.get_meta("cut_job", {})
+	var cut: DEATH.CutWork = ship.get_meta("cut_work", null)
+	var held := cut != null and _until_counts(1, 0) and cut.base_ready()
+	fx.death("early", "blast")
+	var moved := _until_counts(1, 1)
+	for i in 20:
+		fx.step(DT)
+	var built_early: int = (job.get("meshes", []) as Array).size() + int(job.has("upload_mesh"))
+	_check(held and moved and built_early == 0, "a ship killed while its opening cut waits at the gate builds no piece on the main thread (%s)" % [[held, moved, built_early]])
+	GATE.open(HOLDER)
+	var route := _finish_death(fx, ship)
+	_asleep_until(func() -> bool: return _workers_rest(fx))
+	var surfaces := 0
+	for piece: Dictionary in cut.pieces:
+		surfaces += DEATH._piece_surface_count(piece)
+	var worn: Array = job.get("meshes", [])
+	var own := worn.size() == cut.pieces.size() and cut.opening_meshes.size() == cut.pieces.size()
+	for i in worn.size():
+		own = own and is_same(worn[i], cut.opening_meshes[i])
+	_check(route == "cut" and own and surfaces > 0 and GATE.take_counts()["surfaces"] == surfaces,
+		"and the wreck is the worker's %d meshes, each uploaded once (%d surfaces)" % [cut.opening_meshes.size(), surfaces])
+	_free_gate()
+	await _end_hulls(side)
+
+
+# What the main thread does, with this frame's share kept back until it is done and then room for one surface, whatever its
+# size: the headless renderer cannot make meshes on two threads at once, neither a worker's beside main's nor two workers'.
+# The workers have it while the main thread sleeps, so how busy the PC is changes nothing.
+func _apart(work: Callable) -> void:
+	GATE._lock.lock()
+	GATE._left -= 1 << 40
+	GATE._lock.unlock()
+	work.call()
+	GATE._lock.lock()
+	GATE._left = mini(GATE._left + (1 << 40), 1)
+	GATE._lock.unlock()
+
+
+# Two capitals killed in one step of a paced fight, the gate live and its frame so small that a wreck takes many.
+func _check_live_deaths() -> void:
+	var seen := {}
+	for flag: String in ["0", ""]:
+		var side := _hulls(flag, 14, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"]])
+		var fx = side.fx
+		fx.pace = 1
+		fx.async_shield_skins = flag == "0"   # the arm with no gate to wait at makes its meshes on the main thread
+		GATE.frame_bytes = 3000
+		GATE.stale_us = HOLD_US
+		GATE.max_wait_us = HOLD_US
+		HULL.reset_late()
+		fx.step(DT)
+		var live: bool = GATE.live()
+		GATE.take_counts()
+		var row := {"broke": {}, "ready": {}, "pieces": {}, "route": {}}
+		_apart(func() -> void:
+			for id in ["one", "two"]:
+				fx.death(id, "blast"))
+		for step in 600:
+			_asleep_until(func() -> bool: return _workers_rest(fx))
+			_apart(fx.step.bind(DT))
+			for id: String in ["one", "two"]:
+				var ship = fx.ship(id)
+				var job: Dictionary = ship.get_meta("cut_job", {})
+				if job.get("built", false) and not row["ready"].has(id):
+					row["ready"][id] = step
+					row["pieces"][id] = (job["meshes"] as Array).size()
+					row["route"][id] = job["split_route"]
+				if ship.has_meta("death_hidden") and not row["broke"].has(id):
+					row["broke"][id] = step
+			if row["broke"].size() == 2:
+				break
+		row["late"] = HULL.late_shader_names()
+		row["gate"] = GATE.take_counts()
+		seen[flag] = [live, row]
+		_free_gate()
+		await _end_hulls(side)
+	var old: Dictionary = seen["0"][1]
+	var new: Dictionary = seen[""][1]
+	print("DEATHS at once: before %s; after %s" % [old, new])
+	_check(not seen["0"][0] and seen[""][0] and new["gate"]["waits"] > 4 and new["gate"]["forced"] == 0, "two capitals killed at once queue for their uploads, and no limit forces one through")
+	_check(new["broke"].size() == 2 and [new["broke"], new["pieces"], new["route"], new["late"]] == [old["broke"], old["pieces"], old["route"], []],
+		"and still break up on the older path's step into the same pieces, with no late shader")
+	# The battle left, or the game quit, while both wrecks and a live wound wait there.
+	for how: String in ["parked", "released"]:
+		var side := _hulls("", 17, [["one", "sunward", "Battleship"], ["two", "hullbreakers", "Battleship"], ["hit", "meridian", "Cruiser"]])
+		var fx = side.fx
+		fx.pace = 1
+		fx.step(DT)
+		_hold_gate()
+		_hurt(side, "hit")
+		for id in ["one", "two"]:
+			fx.death(id, "blast")
+		var held := _until_counts(3, 2)
+		var tasks: Array = fx._death_cut_tasks.keys() + [fx.ship("hit")._dmg_task]
+		var from := Time.get_ticks_msec()
+		if how == "parked":
+			fx.park_encounter()
+		else:
+			fx.release(true)
+		var left := Time.get_ticks_msec() - from
+		var done := _asleep_until(func() -> bool: return GATE.take_counts()["waiting"] == 0, 5000)
+		_check(held and done and tasks.size() == 3 and not DEATH.live_fight == not GATE.live(),
+			"a battle %s with three uploads waiting lets every worker go (%d ms on the main thread)" % [how, left])
+		_free_gate()
+		await _end_hulls(side)
+		FX.drain_retired()
+
+
+# ---------------------------------------------------------------- the load cover
+
+# On a screen a battle's effects are paced from their first step, long before the fight. None of the load's steps may close
+# the gate or take a lane from its cuts.
+func _check_cover() -> void:
+	var side := _hulls("", 15, [["first", "sunward", "Battleship"]])
+	var fx = side.fx
+	fx.pace = 1
+	var wrong := []
+	for state in 8:
+		fx.warmed = state & 1 != 0
+		fx._cover_warm_done = state & 2 != 0
+		fx.prep_running = state & 4 != 0
+		fx.step(DT)
+		if GATE.live() != (state == 3) or DEATH.live_fight != (state == 3):
+			wrong.append([fx.warmed, fx._cover_warm_done, fx.prep_running, GATE.live(), DEATH.live_fight])
+	_check(wrong.is_empty(), "the gate is live only once the warm-up, the cover's roster and the hull prep are all over %s" % [wrong])
+	fx._pace_workers(false)
+	# a first battle, as its scene finds the node: nothing warmed yet
+	fx.warmed = false
+	fx._cover_warm_done = true
+	fx.prep_running = false
+	fx.defer_initial_cuts = true
+	var seen := {"frames": 0, "live": 0, "prep": 0}
+	var sample := func() -> void:
+		fx.step(0.0)
+		seen["frames"] += 1
+		seen["prep"] += int(fx.prep_running)
+		seen["live"] += int(GATE.live() or DEATH.live_fight)
+	process_frame.connect(sample)
+	await fx.prepare_battle_hulls(true)
+	await process_frame
+	process_frame.disconnect(sample)
+	_check(seen["prep"] > 0 and seen["live"] == 0, "a first battle's hull prep runs with every lane and no gate %s" % [seen])
+	fx.warmed = true
+	fx.step(DT)
+	_check(GATE.live() and DEATH.live_fight, "and its fight has both")
+	# another battle's fight starts before this one is let go: the lanes follow the gate, not whoever spoke last
+	var next := _hulls("", 16, [["second", "sunward", "Frigate"]])
+	next.fx.pace = 1
+	next.fx.step(DT)
+	fx.release(false)
+	_check(GATE.live() and DEATH.live_fight, "letting an older battle go leaves the newer one's gate and lanes as they are")
+	next.fx.release(false)
+	_check(not GATE.live() and not DEATH.live_fight, "and the last one gives both back")
+	for left: Fleet in [side, next]:
+		left.place.queue_free()
+	await process_frame
+
+
+# A reinforcement on a hull the battle has not met brings its scrap with it. One on a known hull has nothing to bring, also
+# when the hull prep left that scrap unread (render/test/shader_arrival_prewarm_4174_check.gd counts its steps).
+func _check_arrival() -> void:
+	var side := _hulls("", 18, [["met", "sunward", "Battleship"], ["fresh", "sunward", "Battleship"]])
+	var fx = side.fx
+	fx.stage_warm.note(fx.stage_warm.plan({"met": fx.ship("met")}, WEAP.munition_kits(), fx._pilot_card_sigs(), str(fx.quality)))
+	var left := []
+	for id in ["met", "fresh"]:
+		var ship = fx.ship(id)
+		left.append(PILOT.scrap_steps_left(fx, ship))
+		fx.warm_arrival(ship)
+		for i in 1200:
+			if not fx.arrivals_pending():
+				break
+			await process_frame
+		left.append(PILOT.scrap_steps_left(fx, ship))
+	_check(left[0] > 0 and left[1] == left[0] and left[2] > 0 and left[3] == 0, "an arrival warms the scrap of a hull new to the battle, and only then %s" % [left])
+	await _end_hulls(side)
 
 
 func _check_lanes() -> void:
@@ -421,7 +859,11 @@ func _warm_looks(flag: String) -> Dictionary:
 	var added := func(node: Node) -> void:
 		if node is GeometryInstance3D and fx.is_ancestor_of(node):
 			fresh.append(node)
+	out["cover_live"] = 0
+	fx.pace = 1   # as on a screen: the gate must stay open through all of it
 	var draw := func() -> void:
+		fx._pace_workers(fx._fight_live())   # what each step of the battle does
+		out["cover_live"] += int(GATE.live() or DEATH.live_fight)
 		var before: int = out["meshes"]
 		for node in fresh:
 			if is_instance_valid(node) and node.is_inside_tree():
@@ -507,3 +949,4 @@ func _check_warmup() -> void:
 	_check(new["scrap"] == new["pairs"] and old["scrap"] < old["pairs"], "and every look of the scrap a big hull throws, %d of %d where %d were drawn before"
 		% [new["scrap"], new["pairs"], old["scrap"]])
 	_check(new["late"].is_empty(), "no late shader, the scrap's included %s" % [new["late"]])
+	_check(new["cover_live"] == 0, "and a warm-up on a screen never closes the upload gate or takes a lane")

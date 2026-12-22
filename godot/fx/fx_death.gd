@@ -1718,6 +1718,7 @@ static func _lance_recut(fx, s) -> void:
 		# finish on its own and start the lance cut beside it. The split checks the damage revision of any fallback.
 		var tid: int = s.get_meta("cut_task")
 		if not finish_precompute(fx, s):
+			drop_cut_meshes(fx, s)
 			s.remove_meta("cut_job")  # the detached worker still owns this result
 			s.remove_meta("cut_work")
 			fx.collect_death_cut(tid)
@@ -1959,6 +1960,7 @@ static func clear_static() -> void:
 	_session_cuts.clear()
 	_session_cut_count = 0
 	_power_codes = [{}, {}]
+	live_fight = false
 	_cut_helper_lock.lock()
 	_cut_helper_work.clear()
 	_cut_helper_lock.unlock()
@@ -2631,7 +2633,9 @@ static func finish_precompute(fx, s) -> bool:
 	var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
 	var worker_done: bool = fx.finish_death_cut(tid)
 	if not worker_done:
-		if not job.get("death_priority", false) or cut == null or not cut.base_ready():
+		# Issue 4313: an opening cut's worker makes this ship's meshes after the base. It stays their one maker: now that they
+		# wait for a frame's share, taking the arrays here had main build every piece the worker went on to upload as well.
+		if not job.get("death_priority", false) or cut == null or not cut.base_ready() or cut.own_meshes:
 			return false
 		# Reap the optional tail separately. No join is needed to queue the base upload.
 		cut.skip_lods()
@@ -2754,17 +2758,28 @@ static func _upload_piece_surface(am: ArrayMesh, pc: Dictionary, si: int, lods: 
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 
 
+static func _upload_stopped(abort: CutAbort, work: CutWork) -> bool:
+	return (not is_same(abort, null) and abort.cancelled()) or (not is_same(work, null) and work.meshes_dropped())
+
+
+# Issue 4313: the ship gives up a cut its worker is still on. The meshes it has not made are nobody's, so they leave the
+# upload gate to the cut that takes its place.
+static func drop_cut_meshes(fx, s) -> void:
+	if s.has_meta("cut_work") and fx.get("perf5") != false:
+		var cut: CutWork = s.get_meta("cut_work")
+		if cut != null:
+			cut.drop_meshes()
+
+
 static func _piece_geometry(pc: Dictionary, lods: Array = [], abort: CutAbort = null, work: CutWork = null) -> ArrayMesh:
 	var am := ArrayMesh.new()
-	var stopped := Callable() if is_same(abort, null) else abort.cancelled
+	var stopped := _upload_stopped.bind(abort, work)
+	var dying := Callable() if is_same(work, null) else work.dying
 	var surfs: Array = pc["surfs"]
 	for si in _piece_surface_count(pc):
-		if not is_same(abort, null) and abort.cancelled():
-			return null
 		# Issue 4313: a worker waits here for this frame's room, so uploads land a few megabytes a frame, never all in one
 		var arrays: Array = (surfs[si] as Dictionary)["arrays"] if si < surfs.size() else pc["cap"]
-		UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arrays), stopped, not is_same(work, null) and work.dying())
-		if not is_same(abort, null) and abort.cancelled():
+		if not UPLOAD_GATE.enter(UPLOAD_GATE.bytes_of(arrays), stopped, dying):
 			return null
 		_upload_piece_surface(am, pc, si, lods)
 	return am
@@ -4816,6 +4831,8 @@ static func death(fx, s, cause: String, kill: Dictionary = {}) -> float:
 static func _death_inner(fx, s, cause: String) -> float:
 	if s.dead or s.gone: return 0.0
 	s.dead = true
+	if fx.get("perf5") != false:
+		s.skip_damage_meshes()
 	s.set_meta("death_gen", _next_gen(fx))
 	var T: float = fx.now
 	s.set_meta("death_wall_usec", Time.get_ticks_usec())   # issue 1232: the break's wait for a late cut is in real time

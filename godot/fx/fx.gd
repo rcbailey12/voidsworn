@@ -1394,7 +1394,7 @@ func step(delta: float) -> void:
 		pend("force_sync", sync_us)
 	var frame_start := Time.get_ticks_usec()
 	step_count += 1
-	_pace_workers(perf5 and _cover_warm_done and not closed and paced())
+	_pace_workers(perf5 and _fight_live())
 	free_poses()   # a script error inside a window must not leave it open
 	_soft_spent = 0
 	if not _stray_bodies.is_empty():
@@ -1513,6 +1513,12 @@ func wake_physics() -> void:
 var _pacing_workers := false
 
 
+# A paced battle past its load. Under the cover nothing is on screen, so the hull prep and its cuts take every lane and
+# upload as they finish. A first battle's node says _cover_warm_done from the start, so its warm-up is asked for as well.
+func _fight_live() -> bool:
+	return warmed and _cover_warm_done and not prep_running and not closed and paced()
+
+
 func _pace_workers(on: bool) -> void:
 	if on:
 		UPLOAD_GATE.refill(get_instance_id())
@@ -1521,7 +1527,7 @@ func _pace_workers(on: bool) -> void:
 	else:
 		return
 	_pacing_workers = on
-	DEATH.live_fight = on
+	DEATH.live_fight = UPLOAD_GATE.live()   # still on when another battle's fight holds the gate
 
 
 func _gate_physics() -> void:
@@ -1756,6 +1762,7 @@ const SOFT_BUDGET_US := 2000
 const LIVE_WORK_BUDGET := 4000
 static var _pace_env := OS.get_environment("VS_FX_PACE")   # "1" paces a headless run on the live clock too, "0" never paces
 static var _has_screen := DisplayServer.get_name() != "headless"
+var worker_meshes := _has_screen   # the headless renderer makes no mesh off the main thread while main makes its own (issue 3212)
 var pace := -1          # the checks: 1 paces this fx whatever the clock, 0 never does, -1 decides as above
 var _soft_spent := 0    # microseconds of soft callbacks since the last step began
 var _work_step := -1
@@ -4291,6 +4298,7 @@ func collect_death_cut(tid: int) -> void:
 
 
 func discard_ship_cut(s: SHIP) -> void:
+	DEATH.drop_cut_meshes(self, s)
 	if s.has_meta("cut_task"):
 		var tid := int(s.get_meta("cut_task"))
 		s.remove_meta("cut_task")
@@ -4589,9 +4597,11 @@ func _warm_one_arrival(s: SHIP, gen: int) -> void:
 			for power in [false, true]:
 				steps.append(_warm_arrival_paint.bind(s, weakref(mi), si, power))
 		steps.append(_warm_arrival_mesh.bind(tmp, s, weakref(mi)))
-	if perf5:
-		for i in PILOT.scrap_steps_left(self, s):
-			steps.append(PILOT.warm_scrap.bind(self, s))
+	# a hull the stage has not met brings its own scrap; every other hull's was read, painted and drawn with it
+	var scrap: int = PILOT.scrap_steps_left(self, s) if perf5 and not (plan["hulls"] as Array).is_empty() else 0
+	for i in scrap:
+		steps.append(PILOT.warm_scrap.bind(self, s))
+	if scrap > 0:
 		steps.append(_warm_scrap_draws.bind(tmp, s))
 	for step in steps:
 		if not await _arrival_turn(clock):
@@ -5692,6 +5702,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_warm_piece_surface(tmp, cap_uv_fmt, slag, false, 0.999, false)
 		if perf5:   # issue 4313: a label split's joint strips are the same torn face with an index
 			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag)
+			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag, false, 0.5, true)
+			_warm_piece_surface(tmp, cap_uv_fmt | Mesh.ARRAY_FORMAT_INDEX, slag, false, 0.999, false)
 			_warm_dim_draw(tmp)
 	# The approved pilots also run with the experimental layer switch off.
 	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
@@ -5973,7 +5985,8 @@ func _step_opening_cuts() -> void:
 		s._cut_refresh(self)
 		return
 	var cut: DEATH.CutWork = next.cut
-	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, DisplayServer.get_name() != "headless"))
+	cut.own_meshes = perf5 and worker_meshes
+	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, worker_meshes))
 	s.set_meta("cut_job", next.job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)

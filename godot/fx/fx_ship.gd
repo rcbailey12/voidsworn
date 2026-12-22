@@ -3378,7 +3378,7 @@ func _dmg_request(fx, bypass_queue := false) -> void:
 	_dmg_surface_cache = {}
 	# Keep the result holder with the inputs so FX can retire both safely when a battle ends mid-rebuild.
 	var job := {"surfs": _orig, "ents": ents, "q": hull.L * 2e-4, "cell": hull.L / 16.0, "ovl": hull.L * 0.0006, "work": work, "hull": hull,
-		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": not dead and DisplayServer.get_name() != "headless"}
+		"organic": faction == "chorus", "wound_kind": int(fac.get("wound_kind", 0)), "flat": fx.compat, "mesh_on_worker": not dead and fx.worker_meshes}
 	if has_pending:
 		job["clear_feet"] = turret_feet()
 		job["clear_doors"] = door_boxes()
@@ -3804,6 +3804,14 @@ func cancel_damage() -> void:
 	if _dmg_task >= 0:
 		var work: BREACH.RebuildWork = _dmg_job["work"]
 		work.cancel.stop()
+
+
+# Issue 4313: the ship died with a rebuild on its worker. Nothing draws that wound now, so its meshes must not hold the death
+# cut behind the upload gate. The arrays still reach the cut (flush_damage).
+func skip_damage_meshes() -> void:
+	if _dmg_task >= 0:
+		var work: BREACH.RebuildWork = _dmg_job["work"]
+		work.cancel.skip_meshes()
 
 
 func wait_damage(fx, deadline: int) -> bool:
