@@ -7,6 +7,7 @@ const Guard := preload("res://tools/ci/check_guard.gd")
 const PlaytestNotes := preload("res://ui/playtest_notes.gd")
 const MainScript := preload("res://main/main.gd")
 const BattleScript := preload("res://scenes/battle/battle.gd")
+const Campaign := preload("res://campaign/campaign.gd")
 const Provenance := preload("res://tools/picture_provenance.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
@@ -15,6 +16,15 @@ const StaticCaches := preload("res://render/static_caches.gd")
 var fails := 0
 var _test_root := ""
 var _orig_env_dir := ""
+
+
+class LogTee extends Logger:
+	var file: FileAccess
+
+	func _log_message(message: String, _error: bool) -> void:
+		if message.begins_with("[playtest_notes]"):
+			file.store_string(message)
+			file.flush()
 
 
 class MockCam extends Node3D:
@@ -261,6 +271,9 @@ func _run() -> void:
 	await _check_open_cancel_pause_and_isolation()
 	await _check_battle_pause_safety()
 	await _check_save_png_json_markdown_and_second_note()
+	await _check_log_continuity()
+	_check_campaign_seed_and_debrief()
+	_check_battle_evidence()
 	await _check_io_error_recovery()
 	await _check_context_collectors()
 	await _check_responsive_layouts()
@@ -788,6 +801,131 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	notes.queue_free()
 	mock_main.queue_free()
 	await _frames(2)
+
+
+func _check_log_continuity() -> void:
+	var notes := PlaytestNotes.new()
+	notes.capture_image_override = func() -> Image: return Image.create_empty(64, 36, false, Image.FORMAT_RGBA8)
+	var source := _test_root.path_join("running.log")
+	notes.engine_log_override = source
+	var tee := LogTee.new()
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	tee.file.store_string("intact prefix\n".repeat(300))
+	OS.add_logger(tee)
+	root.add_child(notes)
+	await _frames()
+	notes.open_note()
+	var saved := notes.save_note()
+	var dir := notes.get_session_dir()
+	var path := dir.path_join("godot.log")
+	check(saved.get("ok") == true and FileAccess.file_exists(path), "first note saves the live log")
+	tee.file.store_string("large clean extension\n".repeat(4000))
+	notes.open_note()
+	var intact := FileAccess.get_file_as_bytes(path)
+	check(intact.size() > 65536 and notes._log_marker_seen and intact.get_string_from_utf8().count(notes._log_marker) == 1,
+		"clean growth beyond the tail window preserves the single session banner")
+
+	# Replace the open source between opening and saving so every snapshot still
+	# receives its fresh ownership line, just like the sparse Windows log.
+	var zeros := PackedByteArray()
+	zeros.resize(44211)
+	zeros.fill(0)
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	tee.file.store_buffer(zeros)
+	tee.file.store_string("impact after rotation\n")
+	saved = notes.save_note()
+	var record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("note_002.json")))
+	var part := str(record.get("engine_log", ""))
+	var tail := FileAccess.get_file_as_bytes(dir.path_join(part))
+	check(saved.get("ok") == true and FileAccess.get_file_as_bytes(path) == intact and part == "godot_part_02.log"
+		and not tail.has(0) and tail.get_string_from_utf8().begins_with("impact after rotation"),
+		"44,211 sparse bytes cannot replace the original and the clean tail is kept")
+	check(str(record.get("log_warning")).contains("NUL") and FileAccess.get_file_as_string(dir.path_join("notes.md")).contains(record["log_warning"]),
+		"JSON and Markdown both warn about the split log")
+
+	notes.open_note()
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	tee.file.store_buffer(intact)
+	tee.file.store_string("before gap\n")
+	tee.file.store_8(0)
+	tee.file.store_string("after gap\n")
+	saved = notes.save_note()
+	var split := FileAccess.get_file_as_bytes(dir.path_join(saved["record"]["engine_log"]))
+	check(FileAccess.get_file_as_bytes(path) == intact and not split.has(0)
+		and split.get_string_from_utf8().contains("before gap\nafter gap\n"),
+		"even a longer copy with the correct prefix rejects embedded NULs and keeps both lines")
+
+	for sample in [notes._log_marker + "\nshort\n", "replacement without banner\n".repeat(5000)]:
+		notes.open_note()
+		tee.file = FileAccess.open(source, FileAccess.WRITE)
+		tee.file.store_string(sample)
+		saved = notes.save_note()
+		var next: Dictionary = saved["record"]
+		var name := str(next["engine_log"])
+		check(saved["ok"] and FileAccess.get_file_as_bytes(path) == intact and not str(next["log_warning"]).is_empty()
+			and name.begins_with("godot_part_") and name != part and FileAccess.get_file_as_string(dir.path_join(name)).begins_with(sample)
+			and FileAccess.get_file_as_bytes(dir.path_join(part)) == tail, "short or rotated source gets a separate continuation")
+	OS.remove_logger(tee)
+	tee.file.close()
+	notes.open_note()
+	saved = notes.save_note()
+	check(saved["ok"] and saved["record"]["engine_log"] == "godot.log" and FileAccess.get_file_as_bytes(path) == intact
+		and not FileAccess.file_exists(path + ".tmp"), "a foreign source cannot supply a continuation or replace the saved log")
+	notes.free()
+
+
+func _check_campaign_seed_and_debrief() -> void:
+	var c := Campaign.new()
+	check(c.load_tables().is_empty(), "campaign tables load")
+	c.fixed_clock = true
+	c.playtest_default = true
+	c.seed_rng(0xfedcba98)
+	c.newRun("sekhmar", "eclipse")
+	c.rnd()
+	c.RUN["sector"] = 3
+	c.saveRun()
+	c.load_save_text(c.save_text())
+	check(c.rng.rng_u32() != 0xfedcba98 and c.RUN.get("seed") == 0xfedcba98 and c.SAVED_RUN.get("seed") == 0xfedcba98,
+		"launch seed survives campaign draws and save round trip")
+	var host := {"C": c, "opts": {"seed": 123, "continue": true}}
+	c.show_page("shipyard", {}, [])
+	var yard: Dictionary = PlaytestNotes._collect_campaign_context(host)["context"]
+	check(yard["seed"] == 0xfedcba98 and yard["faction"] == "eclipse", "shipyard uses saved launch seed over host options")
+	c.SAVED_RUN.erase("seed")
+	c.load_save_text(c.save_text())
+	var legacy := PlaytestNotes._collect_campaign_context({"C": {"RUN": c.SAVED_RUN}, "opts": host["opts"]})
+	check(c.SAVED_RUN.get("fac") == "eclipse" and legacy["context"]["seed"] == null, "legacy save loads without a guessed seed")
+	c.picked_faction = "sunward"
+	c.picked_admiral = "vex"
+	c.endRun(false)
+	var ctx: Dictionary = PlaytestNotes._collect_campaign_context(host)["context"]
+	check(c.RUN == null and ctx["subscreen"] == "end" and ctx["faction"] == "eclipse" and ctx["admiral"] == "sekhmar"
+		and ctx["sector"] == 3 and ctx["seed"] == 0xfedcba98 and not ctx["fleet"].is_empty()
+		and ctx["fleet"][0]["tpl"] == c.page["data"]["run"]["fleet"][0]["tpl"], "Debrief retains Umbra's finished Eclipse run")
+
+
+func _check_battle_evidence() -> void:
+	var ship := RefCounted.new()
+	ship.set_meta("last_hit", [Vector3.ZERO, Vector3.UP, 31.25])
+	ship.set_meta("death_start", 31.5)
+	ship.set_meta("death_split", 32.0)
+	var shots := {}
+	for i in 25:
+		shots[str(i)] = i
+	var battle := {
+		"V": {"obj": {"type": "hold", "score": 2}, "units": [{"id": "s1", "tpl": "harrow", "facing": 4, "q": 2, "r": 3}]},
+		"hover": Vector2i(2, 3), "views": {"s1": {"code": "A16"}, "s2": {"code": "D21_23"}},
+		"_cut_plate_target": "s2", "game_t": 40.0, "kill_hold_until": 42.5, "shot_at": shots,
+		"gfx": {"now": 32.25, "ships": {"s2": ship}}, "cam_director": {"last_shot_cut_end": -INF},
+	}
+	var ctx: Dictionary = JSON.parse_string(JSON.stringify(PlaytestNotes._collect_battle_context(battle)))
+	check(ctx["units"][0]["tpl"] == "harrow" and ctx["units"][0]["facing"] == 4 and ctx["objective"]["kind"] == "hold"
+		and ctx["objective"]["state"]["score"] == 2 and ctx["hovered_hull_code"] == "A16" and ctx["camera_target_hull_code"] == "D21_23",
+		"battle JSON preserves hull codes, facing, template and objective progress")
+	var events: Array = ctx["recent_events"]
+	check(events.size() == 20 and events[-3]["kind"] == "impact" and events[-3]["fx_at"] == 31.25
+		and events[-2]["kind"] == "death_start" and events[-1]["fx_at"] == 32 and ctx["kill_hold_until"] == 42.5
+		and ctx["last_shot_cut_end"] == null and ctx["fx_now"] == 32.25, "battle JSON keeps bounded FX history and separate kill camera clock")
 
 
 func _check_io_error_recovery() -> void:

@@ -2286,9 +2286,12 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	var adm = ADMIRALS[admiralId]
 	_aspect_setup.clear()
 	fac = fac if RUN_FACTIONS.has(fac) else "sunward"
+	# Keep the launch seed before the first draw, including a Launch after Back.
+	var launch_seed := rng.rng_u32()
 	var foes = shuffle(RUN_FACTIONS.filter(func(f): return f != fac))
 	RUN = {"fac": fac, "foes": foes, "admiral": admiralId, "credits": 120, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": now_ms(), "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "eventQueue": [], "eatenCore": null, "eatCoreSeen": false}
+	RUN["seed"] = launch_seed
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true

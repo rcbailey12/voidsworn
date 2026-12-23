@@ -47,6 +47,10 @@ var _pending_window_size := Vector2i.ZERO
 var _selected_tags := {}
 var _session_dir := ""
 var _session_name := ""
+var _log_marker := ""
+var _log_marker_seen := false
+var _log_part := 1
+var _log_warning := ""
 var _notes_root := ""
 var _note_index := 0
 
@@ -366,6 +370,7 @@ func _write_note_files(session_dir: String, candidate_index: int, tags: Array[St
 		"text": cleaned_text,
 		"screenshot": screenshot_file,
 		"engine_log": log_name,
+		"log_warning": _log_warning,
 		"screen": _pending_screen,
 		"window_size": [_pending_window_size.x, _pending_window_size.y],
 		"settings": _collect_settings_subset(),
@@ -903,12 +908,17 @@ func _ensure_session_dir() -> Dictionary:
 		_notes_root = root_dir
 		_session_name = chosen_name
 		_session_dir = chosen_dir
+		_log_marker = "[playtest_notes] session %s started (run %d, %d us)" % [chosen_name, OS.get_process_id(), Time.get_ticks_usec()]
+		_log_marker_seen = false
+		_log_part = 1
+		_log_warning = ""
+		printerr(_log_marker)
 		return {"ok": true, "root": _notes_root, "dir": _session_dir, "name": _session_name, "error": ""}
 	return {"ok": false, "root": "", "dir": "", "name": "", "error": "could not create writable playtest notes folder"}
 
 
 # Issue 4287: Godot keeps only the newest logs in user://logs, and other runs on this PC use that folder up (Playtest 7's
-# were lost that way). So each note also copies this run's log into the session folder, whole or not at all.
+# were lost that way). Keep the intact prefix even when another process rotates the log during play.
 # The file at the usual path can be another run's: file logging can be off, or sent elsewhere with --log-file, which the
 # engine takes off its argument list, so no script can see it. So this first writes a line only this run could write, and
 # keeps the copy only when the line is in it.
@@ -920,19 +930,121 @@ func _copy_engine_log(why: String) -> String:
 	if source.is_empty():
 		source = ProjectSettings.globalize_path(str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")))
 	if not FileAccess.file_exists(source):
+		if _log_marker_seen:
+			_log_warning = "Engine log unavailable. Kept the previous copy."
 		return ""
 	# A release build holds print() lines in memory, and an error line writes them out: without this the copy is empty.
 	var line := "[playtest_notes] %s: copying the engine log (run %d, %d us)" % [why, OS.get_process_id(), Time.get_ticks_usec()]
 	printerr(line)
 	var path := _session_dir.path_join(ENGINE_LOG_NAME)
 	var tmp := path + ".tmp"
-	if (DirAccess.dir_exists_absolute(path) or DirAccess.copy_absolute(source, tmp) != OK or not _ends_near(tmp, line)
-			or DirAccess.rename_absolute(tmp, path) != OK):
-		if FileAccess.file_exists(tmp):
-			DirAccess.remove_absolute(tmp)
-		push_warning("[playtest_notes] no engine log copied to %s: it could not be written, or this run does not log to %s" % [path, source])
-		return ENGINE_LOG_NAME if FileAccess.file_exists(path) else ""   # an older copy still stands
-	return ENGINE_LOG_NAME
+	if not DirAccess.dir_exists_absolute(path) and DirAccess.copy_absolute(source, tmp) == OK and _ends_near(tmp, line):
+		var name := _store_log_snapshot(tmp, path)
+		if not name.is_empty():
+			return name
+	if FileAccess.file_exists(tmp):
+		DirAccess.remove_absolute(tmp)
+	_log_warning = "Could not verify or save this run's engine log. Any earlier copy was kept."
+	push_warning("[playtest_notes] %s Source: %s" % [_log_warning, source])
+	return ENGINE_LOG_NAME if FileAccess.file_exists(path) else ""
+
+
+# Only inspect the private snapshot. The live file can change under us. Compare bytes in
+# bounded blocks so even a large log needs no full-file string or per-byte script loop.
+func _store_log_snapshot(tmp: String, path: String) -> String:
+	var src := FileAccess.open(tmp, FileAccess.READ)
+	var old := FileAccess.open(path, FileAccess.READ) if FileAccess.file_exists(path) else null
+	if src == null or (old == null and FileAccess.file_exists(path)):
+		return ""
+	var size := src.get_length()
+	var old_size := old.get_length() if old != null else 0
+	var reason := "log truncated" if size < old_size else ""
+	var nul_count := 0
+	var found := false
+	var overlap := ""
+	while src.get_position() < size:
+		var pos := src.get_position()
+		var count := mini(65536, size - pos)
+		var block := src.get_buffer(count)
+		if block.size() != count:
+			return ""
+		var zeros := block.count(0)
+		if zeros > 0:
+			reason = "NUL bytes in engine log"
+			nul_count += zeros
+		if reason.is_empty() and pos < old_size:
+			var n := mini(count, old_size - pos)
+			if old.get_buffer(n) != block.slice(0, n):
+				reason = "log prefix changed"
+		if not found and reason.is_empty():
+			var text := overlap + block.get_string_from_ascii()
+			found = text.contains(_log_marker)
+			overlap = text.right(_log_marker.length())
+	src.close()
+	if old != null:
+		old.close()
+	if reason.is_empty() and _log_marker_seen and not found:
+		reason = "session start marker missing"
+	if reason.is_empty():
+		if DirAccess.rename_absolute(tmp, path) != OK:
+			return ""
+		_log_marker_seen = found
+		_log_warning = ""
+		return ENGINE_LOG_NAME
+
+	_log_part += 1
+	var part := "godot_part_%02d.log" % _log_part
+	var dest := _session_dir.path_join(part)
+	if FileAccess.file_exists(dest) or DirAccess.dir_exists_absolute(dest):
+		return ""
+	if nul_count > 0:
+		if not _save_log_tail(tmp, size - nul_count, dest):
+			return ""
+		DirAccess.remove_absolute(tmp)
+	elif DirAccess.rename_absolute(tmp, dest) != OK:
+		return ""
+	_log_warning = "%s. Kept godot.log unchanged and saved the continuation in %s." % [reason, part]
+	push_warning("[playtest_notes] " + _log_warning)
+	return part
+
+
+static func _save_log_tail(tmp: String, clean_size: int, dest: String) -> bool:
+	var src := FileAccess.open(tmp, FileAccess.READ)
+	if src == null or clean_size <= 0:
+		return false
+	var out := FileAccess.open(dest + ".tmp", FileAccess.WRITE)
+	if out == null:
+		return false
+	var remaining := src.get_length()
+	while remaining > 0:
+		var block := src.get_buffer(mini(65536, remaining))
+		if block.is_empty():
+			break
+		remaining -= block.size()
+		# Skip sparse blocks in bulk. Keep text on both sides of an interior gap,
+		# including any UTF-8 character split across two reads.
+		var zeros := block.count(0)
+		if zeros == block.size():
+			continue
+		if zeros > 0:
+			if block.rfind(0) == zeros - 1:
+				block = block.slice(zeros)
+			else:
+				var used := 0
+				for byte in block:
+					if byte != 0:
+						block[used] = byte
+						used += 1
+				block.resize(used)
+		if not out.store_buffer(block):
+			break
+	out.flush()
+	var ok := remaining == 0 and out.get_error() == OK and out.get_length() == clean_size
+	out.close()
+	if ok and DirAccess.rename_absolute(dest + ".tmp", dest) == OK:
+		return true
+	DirAccess.remove_absolute(dest + ".tmp")
+	return false
 
 
 # True when the line is in the last 64 KB of the file. Compared as bytes: a cut through a letter would not decode.
@@ -1002,6 +1114,8 @@ func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: Strin
 	lines.append("- Data: [%s.json](%s.json)" % [note_id, note_id])
 	if not str(record.get("engine_log", "")).is_empty():
 		lines.append("- Engine log: [%s](%s)" % [record["engine_log"], record["engine_log"]])
+	if not str(record.get("log_warning", "")).is_empty():
+		lines.append("- Log warning: " + str(record["log_warning"]))
 	if not shot.is_empty():
 		lines.append("")
 		lines.append("![%s](%s)" % [note_id, shot])
@@ -1183,6 +1297,9 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 
 	var phase_val := str(v.get("phase", _prop(api, "phase", "")))
 	ctx["phase"] = phase_val
+	var objective: Variant = v.get("obj")
+	var state: Dictionary = objective if objective is Dictionary else {}
+	ctx["objective"] = {"kind": state.get("type", state.get("kind", cfg.get("obj"))), "state": state.duplicate(true)}
 
 	var units_raw: Variant = v.get("units", [])
 	var units_arr: Array = units_raw if units_raw is Array else []
@@ -1206,6 +1323,8 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 		var alive := not bool(u.get("dead", false)) and not bool(u.get("fled", false))
 		compact_units.append({
 			"id": uid,
+			"tpl": str(u.get("tpl", "")),
+			"facing": _json_safe_scalar(u.get("facing")),
 			"cls": str(u.get("cls", "")),
 			"faction": fac,
 			"side": side,
@@ -1258,6 +1377,32 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 		ctx["hovered_hex"] = null
 
 	ctx["camera"] = _collect_camera_context(_prop(b, "cam", null))
+	var views: Variant = _prop(b, "views", {})
+	var hovered := ""
+	var hex: Variant = ctx["hovered_hex"]
+	if hex != null:
+		# The live picker also knows about two-hex ships and pending wings.
+		if typeof(b) == TYPE_OBJECT and is_instance_valid(b) and b.has_method("_unit_at"):
+			hovered = str(_prop(b.call("_unit_at", hex[0], hex[1]), "id", ""))
+		else:
+			for unit in compact_units:
+				if unit["alive"] and unit["hex"] == hex:
+					hovered = unit["id"]
+					break
+	var director: Variant = _prop(b, "cam_director")
+	var target := str(_prop(b, "_cut_plate_target", ""))
+	if target.is_empty():
+		target = str(_prop(director, "chain_target", ""))
+	if target.is_empty():
+		target = str(_prop(b, "_follow_ship", ""))
+	ctx["hovered_hull_code"] = _prop(_prop(views, hovered), "code")
+	ctx["camera_target_hull_code"] = _prop(_prop(views, target), "code")
+	ctx["game_t"] = _timestamp(_prop(b, "game_t"))
+	ctx["kill_hold_until"] = _timestamp(_prop(b, "kill_hold_until"))
+	ctx["last_shot_cut_end"] = _timestamp(_prop(director, "last_shot_cut_end"))
+	var gfx: Variant = _prop(b, "gfx")
+	ctx["fx_now"] = _timestamp(_prop(gfx, "now"))
+	ctx["recent_events"] = _recent_fx_events(_prop(b, "shot_at"), _prop(gfx, "ships"))
 	ctx["units"] = compact_units
 	ctx["recent_log"] = _collect_battle_log(b)
 	var hud: Variant = _prop(b, "hud", null)
@@ -1265,6 +1410,33 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 	if (end_block != null and is_instance_valid(end_block) and end_block is Control and (end_block as Control).visible) or v.get("over") != null:
 		ctx["post_battle"] = true
 	return ctx
+
+
+static func _timestamp(value: Variant) -> Variant:
+	return value if (value is float or value is int) and is_finite(value) and value >= 0 else null
+
+
+# FX time differs from game_t during slow motion. Keep only the newest known
+# stamps on that clock, never ship references or the impact's local vectors.
+static func _recent_fx_events(shots: Variant, ships: Variant) -> Array:
+	var events := []
+	if shots is Dictionary:
+		for id in shots:
+			if _timestamp(shots[id]) != null:
+				events.append({"kind": "shot", "unit": str(id), "fx_at": shots[id]})
+	if ships is Dictionary:
+		for id in ships:
+			var ship: Variant = ships[id]
+			if typeof(ship) != TYPE_OBJECT or not is_instance_valid(ship):
+				continue
+			var hit: Variant = ship.get_meta("last_hit", [])
+			if hit is Array and hit.size() >= 3 and _timestamp(hit[2]) != null:
+				events.append({"kind": "impact", "unit": str(id), "fx_at": hit[2]})
+			for key in ["death_start", "death_split"]:
+				if ship.has_meta(key) and _timestamp(ship.get_meta(key)) != null:
+					events.append({"kind": key, "unit": str(id), "fx_at": ship.get_meta(key)})
+	events.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["fx_at"] < b["fx_at"])
+	return events.slice(maxi(0, events.size() - RECENT_LOG_LIMIT))
 
 
 static func _collect_camera_context(cam: Variant) -> Dictionary:
@@ -1365,6 +1537,11 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 	var opts: Dictionary = opts_val if opts_val is Dictionary else {}
 
 	var subscreen := str(page.get("kind", ""))
+	var debrief := subscreen == "end" and run.is_empty()
+	if debrief:
+		var finished: Variant = _prop(page.get("data"), "run")
+		if finished is Dictionary:
+			run = finished
 	var modal_kind := str(modal.get("kind", ""))
 	var screen := "campaign"
 	if subscreen == "shipyard":
@@ -1373,7 +1550,9 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 		screen = "title"
 
 	# Report only an immutable initial campaign seed (never mutating rng.rng_s as seed).
-	var seed_val: Variant = opts.get("seed", opts.get("player_path_seed", run.get("seed", null)))
+	var seed_val: Variant = run.get("seed")
+	if seed_val == null and not debrief and not opts.get("continue", false):
+		seed_val = opts.get("seed", opts.get("player_path_seed"))
 	var resolved_seed: Variant = null
 	if seed_val is int or seed_val is float:
 		resolved_seed = int(seed_val)
@@ -1399,7 +1578,8 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 				"mk": int(s.get("mk", 1)),
 				"hp": s.get("hp", null),
 			}
-			var mh: Variant = _derive_campaign_ship_max_hp(c, s)
+			# Campaign.derive reads the live RUN, which is gone on Debrief.
+			var mh: Variant = _derive_campaign_ship_max_hp(null if debrief else c, s)
 			if mh != null:
 				entry["max_hp"] = mh
 			fleet_summary.append(entry)
