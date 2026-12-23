@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { removeTestDir } = require('./test_teardown');
 const root = path.resolve(__dirname, '../../..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
 const watcher = read('tools/pc/watcher.bat'), job = read('tools/pc/jobs/overnight_export_job.bat'), g2 = read('tools/pc/jobs/g2_export.bat');
@@ -60,7 +61,7 @@ function outcomes() {
   const dark = '2026-11-23T08:00:00Z', noon = '2026-11-23T18:00:00Z', pin = 'a'.repeat(40);
   const env = extra => {
     const e = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_NOW: dark, PC_TEST_PROCS: 'explorer', PC_TEST_FREE_GB: '200', ON_PIN: pin, POWERSHELL_TELEMETRY_OPTOUT: '1', ...extra };
-    for (const k of ['G2_NO_PROMOTE', 'G2_EXPORT_TO', 'G2_SEEDED_PROJECT', 'OJ_DEFER_RELAY', 'ON_HELD_JW', 'JW_STOP', 'JW_FAILED', 'JW_REQUEUED', 'JW_FAILURE_EXIT', 'JW_CONTINUE', 'JW_ATTEMPT_LEASE_ACTIVE', 'STUB_CHANGED']) if (!extra || !(k in extra)) delete e[k];
+    for (const k of ['G2_NO_PROMOTE', 'G2_EXPORT_TO', 'G2_SEEDED_PROJECT', 'OJ_DEFER_RELAY', 'ON_HELD_JW', 'JW_STOP', 'JW_FAILED', 'JW_REQUEUED', 'JW_FAILURE_EXIT', 'JW_CONTINUE', 'JW_ATTEMPT_LEASE_ACTIVE', 'STUB_CHANGED', 'STUB_HOLD']) if (!extra || !(k in extra)) delete e[k];
     return e;
   };
   const ask = (extra, ...args) => {
@@ -100,9 +101,9 @@ function outcomes() {
       return dir;
     };
     const candidate = 'PASS CANDIDATE: the overnight gates no longer hold; build\\export was not replaced';
-    const receipt = dir => {
-      assert.equal(get(path.join(dir, 'done.txt')), candidate + '\r\n');
-      assert.equal(get(path.join(dir, 'status.txt')), earlier.toString('latin1') + 'outcome CANDIDATE ' + pin + '\r\ndone ' + candidate + '\r\nall done 2026-11-23 02:00 Central\r\n');
+    const receipt = (dir, text = candidate) => {
+      assert.equal(get(path.join(dir, 'done.txt')), text + '\r\n');
+      assert.equal(get(path.join(dir, 'status.txt')), earlier.toString('latin1') + 'outcome CANDIDATE ' + pin + '\r\ndone ' + text + '\r\nall done 2026-11-23 02:00 Central\r\n');
       assert.deepEqual(fs.readdirSync(dir).sort(), ['done.txt', 'out_new', 'status.txt'], 'no half receipt is left');
     };
     const held = attempt(1);
@@ -121,7 +122,7 @@ function outcomes() {
     assert(r.status === 1 && fs.readFileSync(path.join(blocked, 'status.txt')).equals(earlier), 'no done.txt, so no result line either: ' + r.out);
     assert.deepEqual(fs.readdirSync(blocked).sort(), ['done.txt', 'out_new', 'status.txt'], 'no half receipt is left');
     if (windows) {
-      // Another program holds status.txt: for a moment, then for good.
+      // Another program holds status.txt, then the export's own log: for a moment, then for good.
       const holder = path.join(box, 'hold.ps1');
       put(holder, [
         'param($File, $Script, $Attempt, [int]$Milliseconds)',
@@ -133,7 +134,7 @@ function outcomes() {
         '$held.Dispose()',
         "if ($early) { throw 'the receipt did not wait' }",
         'exit $p.ExitCode'].join('\r\n'));
-      const whileHeld = (dir, ms) => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', holder, path.join(dir, 'status.txt'),
+      const whileHeld = (dir, ms, file = 'status.txt') => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', holder, path.join(dir, file),
         path.join(root, 'tools/pc/overnight_export.ps1'), dir, String(ms)], { env: env({}), encoding: 'utf8', timeout: 60000, windowsHide: true });
       const briefly = attempt(5), always = attempt(6);
       let h = whileHeld(briefly, 5000);
@@ -143,10 +144,17 @@ function outcomes() {
       assert.equal(h.status, 1, h.stdout + h.stderr);
       assert(!fs.existsSync(path.join(always, 'done.txt')) && fs.readFileSync(path.join(always, 'status.txt')).equals(earlier), 'a log held for good gets no result at all');
       assert.deepEqual(fs.readdirSync(always).sort(), ['out_new', 'status.txt'], 'no half receipt is left');
+      const logBriefly = attempt(7), logAlways = attempt(8), log = path.join('out_new', 'export_call.txt');
+      h = whileHeld(logBriefly, 5000, log);
+      assert.equal(h.status, 0, h.stdout + h.stderr);
+      receipt(logBriefly);
+      h = whileHeld(logAlways, 0, log);
+      assert.equal(h.status, 0, 'the log only words the receipt\n' + h.stdout + h.stderr);
+      receipt(logAlways, 'PASS CANDIDATE: its promotion was held; build\\export was not replaced');
     }
     console.log('PASS overnight export receipts: SKIPPED and CANDIDATE say why, stay inside the job folder, wait out a busy file and never replace or contradict another receipt');
     if (windows) jobBat({ box, vt, attempts, put, get, env, noon, pin });
-  } finally { fs.rmSync(box, { recursive: true, force: true }); }
+  } finally { removeTestDir(box); }   // waits for a five second hold, or a failed check would be reported as a busy folder
 }
 
 // The real job bat and the real job_wrap from the start gate to the receipt, with a stub job head and a stub g2_export in a
@@ -164,9 +172,16 @@ function jobBat({ box, vt, attempts, put, get, env, noon, pin }) {
     ':init', 'set "OJ_OUT=%STUB_OUT%"', 'set "OJ_ST=%STUB_OUT%\\status.txt"', 'set "OJ_REPO=%STUB_OUT%\\new"', 'set "JW=%STUB_JW%"',
     'set "JW_OUT=%STUB_OUT%"', 'set "JW_ST=%STUB_OUT%\\status.txt"', 'exit /b 0',
     ':checkout', ':ships', 'exit /b 0',
-    ':tail', 'if defined STUB_CHANGED call "%JW%" fail "Ryan\'s real options changed during the job"', 'set "JW_KEEP_ATTEMPT_LEASE=1"',
+    ':tail', 'if defined STUB_HOLD powershell -NoProfile -ExecutionPolicy Bypass -File "%STUB_HOLD%" "%OJ_OUT%\\out_new\\export_call.txt"',
+    'if defined STUB_CHANGED call "%JW%" fail "Ryan\'s real options changed during the job"', 'set "JW_KEEP_ATTEMPT_LEASE=1"',
     'call "%JW%" end', 'set "OJ_RC=%ERRORLEVEL%"', 'set "STUB_DONE="', 'set /p STUB_DONE=<"%OJ_OUT%\\done.txt"',
     '>> "%STUB_CALLS%" echo relay code=%OJ_RC% done=[%STUB_DONE%]', 'exit /b %OJ_RC%']));
+  // Returns once the file is held. The hold itself runs on in its own process and ends after five seconds.
+  const holdLog = path.join(box, 'hold_log.ps1');
+  put(holdLog, crlf(['param($File, [switch]$Hold)', '$mark = "$File.held"',
+    'if ($Hold) {', "  $held = [IO.File]::Open($File, 'Open', 'Read', 'None')", "  [IO.File]::WriteAllText($mark, '')", '  Start-Sleep -Seconds 5', '  $held.Dispose()', '  exit', '}',
+    "$p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" \"{1}\" -Hold' -f $PSCommandPath, $File)",
+    'while (-not [IO.File]::Exists($mark)) { if ($p.HasExited) { throw "the hold never started" }; Start-Sleep -Milliseconds 50 }']));
   fs.mkdirSync(path.join(vt, 'build'), { recursive: true });
   const state = path.join(vt, 'overnight_export', 'state.txt');
   let serial = 0;
@@ -200,6 +215,12 @@ function jobBat({ box, vt, attempts, put, get, env, noon, pin }) {
   assert(!/^job_wrap end\r$/m.test(n.calls), 'the step that writes a plain PASS never runs, so none can be left behind: ' + n.calls);
   assert(n.calls.includes('relay code=0 done=[' + heldText + ']\r\n'), 'the relay already sees the receipt: ' + n.calls);
   assert(!fs.existsSync(state), 'a held candidate records no export'); assert(/^tail defer=\[\]\r$/m.test(n.calls), 'and the head sends it: ' + n.calls);
+  // The export's log is still held by another program when the receipt is written.
+  n = night('CANDIDATE, log held for 5 s', 3, { STUB_HOLD: holdLog });
+  assert.equal(n.r.status, 0, n.said);
+  assert(fs.existsSync(path.join(n.out, 'out_new', 'export_call.txt.held')), 'the log was held: ' + n.said);
+  assert.equal(get(path.join(n.out, 'done.txt')), heldText + '\r\n', n.said);
+  assert(n.calls.includes('relay code=0 done=[' + heldText + ']\r\n') && !get(path.join(n.out, 'status.txt')).includes('FAILED'), n.said);
   // A held candidate whose tail or receipt fails is a plain failure, with one result.
   const failed = (night, why) => {
     const log = get(path.join(night.out, 'status.txt'));

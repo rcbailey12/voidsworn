@@ -123,8 +123,13 @@ function Write-CandidateReceipt($path) {
   if ([IO.File]::Exists($doneFile)) { throw 'this attempt already has a result' }
   $why = 'its promotion was held'
   $call = Join-Path $attempt 'out_new/export_call.txt'
-  if ([IO.File]::Exists($call)) {
-    foreach ($line in [IO.File]::ReadAllLines($call)) { if ($line -match '\AG2_HELD=(.+)\z') { $why = $Matches[1].Trim() } }
+  try {
+    if ([IO.File]::Exists($call)) {
+      foreach ($line in (Invoke-WithRetry { [IO.File]::ReadAllLines($call) })) { if ($line -match '\AG2_HELD=(.+)\z') { $why = $Matches[1].Trim() } }
+    }
+  } catch {
+    # The log only words the receipt. The build passed its checks either way.
+    Write-Warning "the receipt gives no exact reason, the export log could not be read: $($_.Exception.Message)"
   }
   $text = "PASS CANDIDATE: $why; build\export was not replaced"
   $when = (Get-CentralTime).ToString('yyyy-MM-dd HH:mm') + ' Central'

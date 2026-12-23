@@ -360,14 +360,64 @@ foreach ($source in 'bad', '', $digest.Substring(1), "$digest/", "/$digest", "$d
 Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'published' 'replacing an unusable donor \(unusable manifest: missing or invalid source hash' 'an invalid source digest'
 [IO.Directory]::Delete((Join-Path $pool @(Get-Donors | Where-Object { $_ -like 'stage-*' })[0]), $true)
 
+# A donor file that another program holds is not a broken one. Nothing may be replaced or marked bad because of it.
+function Invoke-WhileHeld($file, [scriptblock]$action) {
+  $hold = [IO.File]::Open($file, 'Open', 'Read', 'None')
+  # Windows lets everyone read a file whose holder may not write to it, and nobody may write to a published output.
+  if ($windowsHost) { $hold.Lock(0, 1) }
+  try { return (& $action) } finally { $hold.Dispose() }
+}
+function Get-HeldAnswer([switch]$StructureOnly) {
+  try { return "answer: $(Get-SharedDonorProblem (Join-Path $pool $second) -StructureOnly:$StructureOnly)" } catch { return "threw: $($_.Exception.Message)" }
+}
+$heldOutput = Join-Path $pool "$second/imported/$output"
+Assert-That ((Invoke-WhileHeld $manifestFile { Get-HeldAnswer }) -like 'threw: *') 'a held manifest is no answer'
+Assert-That ((Invoke-WhileHeld $manifestFile { Get-HeldAnswer -StructureOnly }) -like 'threw: *') 'nor for the quick check'
+Assert-That ((Invoke-WhileHeld $heldOutput { Get-HeldAnswer }) -like 'threw: *') 'a held output is no answer'
+Assert-That ((Invoke-WhileHeld $heldOutput { Get-HeldAnswer -StructureOnly }) -ceq 'answer: ') 'the quick check never opens outputs'
+Assert-That ((Get-SharedDonorProblem (Join-Path $pool 'import-none')) -match 'unusable manifest: ') 'a donor that is not there is no usable one'
+$poolText = Get-TreeText $pool
+$heldSave = Invoke-WhileHeld $manifestFile { Publish-SharedExportDonor $pc $next.Project $engine }
+Assert-Lines $heldSave 'failed' 'not published \(.+\); the export is not affected' 'a save beside a held donor'
+Assert-That ($poolText -ceq (Get-TreeText $pool)) 'the held donor is not replaced and nothing is left behind'
+function Get-SeedState($project, $hold) {
+  $state = Open-SharedImport $pc $project $engine $variant -ReadOnlySeed
+  try { $null = Invoke-WhileHeld $hold { Import-SharedGodotSeed $state -ReadOnlySeed }; return $state } finally { $state.Lock.Dispose() }
+}
+$reader = New-Checkout $pc 'playtest_export' 'out_20261223_125000_3' $config
+$seen = Get-SeedState $reader.Project $manifestFile
+Assert-That ($seen.Assets -eq 2 -and $seen.Skips.notReady -eq 1 -and $seen.Skips.invalidDonor -eq 0 -and $seen.BadDonors.Count -eq 0) 'the other donor seeds both assets, and the held one is not called bad'
+# Both donors share this output on disk, so neither can lend it.
+$seen = Get-SeedState $reader.Project $heldOutput
+Assert-That ($seen.Assets -eq 1 -and $seen.Skips.notReady -eq 2 -and $seen.Skips.invalidDonor -eq 0 -and $seen.BadDonors.Count -eq 0) 'only the held output is left to the import'
+Clear-SharedImportLinks $reader.Project
+
 $bad = New-Checkout $pc 'opus3055exe' 'out_20261223_130000_3' $config
 $null = Invoke-SharedExportImportSeed $pc $bad.Project $engine
 $null = Invoke-FakeImport $bad.Project
 Set-BadBytes (Join-Path $bad.Project ".godot/imported/$output")
+$realReadOnly = (Get-Command Set-PayloadReadOnly).ScriptBlock
+$script:marked = @()
+function Set-PayloadReadOnly($file) { $script:marked += [IO.Path]::GetFileName($file); & $realReadOnly $file }
 Assert-Lines (Publish-SharedExportDonor $pc $bad.Project $engine) 'published' 'with 1 assets, 1 left out because their stamps no longer match' 'one bad output'
+Assert-That ((($script:marked | Sort-Object) -join ',') -ceq (((Get-Outputs 'made.png') | Sort-Object) -join ',')) "only proven outputs become read-only: $($script:marked)"
+Set-Item function:Set-PayloadReadOnly $realReadOnly
+if ($windowsHost) { ([IO.File]::Open((Join-Path $bad.Project ".godot/imported/$output"), 'Open', 'Write', 'ReadWrite')).Dispose() }
 $rows = Read-SharedDonorManifest (Join-Path $pool "import-$($bad.Pin)-$key")
 Assert-That ($rows.Count -eq 1 -and $rows[0].Res -ceq 'made.png') 'only the proven asset is offered to others'
 Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$key/imported/$output"))) 'the bad bytes never reach the pool'
+
+# An output that changes after its proof was read, and before it is read-only, is left out as well.
+$late = New-Checkout $pc 'opus3055exe' 'out_20261223_133000_4' $config
+$null = Invoke-SharedExportImportSeed $pc $late.Project $engine
+$null = Invoke-FakeImport $late.Project
+function Set-PayloadReadOnly($file) {
+  if ([IO.Path]::GetFileName($file) -ceq $output) { Set-BadBytes $file }
+  & $realReadOnly $file
+}
+Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 1 assets, 1 left out because their stamps no longer match' 'an output changed after its proof'
+Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($late.Pin)-$key/imported/$output"))) 'the late bytes never reach the pool'
+Set-Item function:Set-PayloadReadOnly $realReadOnly
 
 $worse = New-Checkout $pc 'opus3055exe' 'out_20261223_140000_4' $config
 $null = Invoke-SharedExportImportSeed $pc $worse.Project $engine

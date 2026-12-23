@@ -355,6 +355,43 @@ try {
     }
     assert.equal(fs.readFileSync(path.join(keep.newest, 'imported', stem + '.ctex'), 'utf8'), 'pixels of ' + path.basename(keep.newest));
     console.log('PASS #4359 donor retention: the newest two usable donors per key stay past 24 h; older, damaged and unfinished ones and old stages still go');
+
+    // A file another program holds says nothing about its donor. The hold ends between the check and the removal: a hold
+    // that lasted longer would stop the removal by itself and hide a wrong answer.
+    const heldProf = path.join(fixture, 'held-donors');
+    const heldPool = path.join(heldProf, 'Downloads', 'voidsworn_test', 'slots/shared_godot');
+    fs.mkdirSync(path.dirname(heldPool), { recursive: true });
+    fs.rmSync(pool, { recursive: true });
+    const stay = { only: donor('a', 96), busy: donor('b', 30), newest: donor('b', 72), second: donor('b', 96),
+      busyOutput: donor('c', 30), newestToo: donor('c', 72), secondToo: donor('c', 96) };
+    const go = { third: donor('b', 120), thirdToo: donor('c', 120), broken: donor('d', 96, 'json') };
+    fs.renameSync(pool, heldPool);
+    const at = dir => path.join(heldPool, path.basename(dir));
+    const copy = path.join(fixture, 'held-tools', 'pc');
+    for (const name of fs.readdirSync(TOOLS).filter(n => /\.ps1$|^facts\.json$/.test(n))) put(path.join(copy, name), fs.readFileSync(path.join(TOOLS, name)));
+    put(path.join(copy, 'jobs/slot_payloads.ps1'), fs.readFileSync(path.join(TOOLS, 'jobs/slot_payloads.ps1')));
+    fs.appendFileSync(path.join(copy, 'janitor_shared_godot.ps1'), [
+      '', '$script:judgeDonors = $' + '{function:Get-RetainedSharedDonors}',
+      'function Get-RetainedSharedDonors($pool, $compat) {',
+      "  $held = @($env:HOLD_FILES -split '\\|' | Where-Object { $_.Contains(\"-$compat\") } | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'None') })",
+      "  Log \"fixture holds $($held.Count) files\"",
+      '  try { return ,(& $script:judgeDonors $pool $compat) } finally { foreach ($file in $held) { $file.Dispose() } }',
+      '}', ''].join('\n'));
+    const heldEnv = { ...opts, HOLD_FILES: [path.join(at(stay.only), 'ready.json'), path.join(at(stay.busy), 'ready.json'),
+      path.join(at(stay.busyOutput), 'imported', stem + '.ctex')].map(file => path.normalize(file)).join('|') };
+    const heldLog = runSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(copy, 'janitor.ps1'), '--low-space'], baseEnv(heldProf, heldEnv));
+    assert.equal(heldLog.split('fixture holds 1 files').length, 4, 'each of the three keys had one file held\n' + heldLog);
+    for (const [name, dir] of Object.entries(stay)) assert(fs.existsSync(at(dir)), name + ' must stay\n' + heldLog);
+    for (const [name, dir] of Object.entries(go)) assert(!fs.existsSync(at(dir)), name + ' must go\n' + heldLog);
+    for (const dir of [stay.only, stay.busy, stay.busyOutput]) {
+      assert(heldLog.includes('shared Godot donor ' + path.basename(dir) + ' stays for this sweep, it could not be read: '), heldLog);
+      assert(!heldLog.includes(path.basename(dir) + ' is not kept warm'), heldLog);
+    }
+    // Once they can be read again they are judged like any other: the newest two of each key.
+    const freeLog = runJanitor(heldProf, '--live', opts);
+    for (const dir of [stay.only, stay.busy, stay.newest, stay.busyOutput, stay.newestToo]) assert(fs.existsSync(at(dir)), path.basename(dir) + ' is usable\n' + freeLog);
+    for (const dir of [stay.second, stay.secondToo]) assert(!fs.existsSync(at(dir)), path.basename(dir) + ' is the third usable one now\n' + freeLog);
+    console.log('PASS #4359 held donors: a donor whose manifest or output is held during the check stays, beside two usable ones, and is judged again on the next sweep');
   }
 
   // =========================================================================

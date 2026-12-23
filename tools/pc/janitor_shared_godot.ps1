@@ -3,7 +3,8 @@
 # idle when no active slot lock is held; mirror main, all queue/queue_b pins (root, running, parallel, parked, dispatch,
 # prepare), and the active fleet-* matching live build/godot stay protected indefinitely. Issue 4359: so do the newest
 # two usable import donors of each compatibility key (engine, import settings, flags), or a quiet day would leave the
-# next export to a one-hour cold import. Older ones, unusable ones and unfinished stages still expire.
+# next export to a one-hour cold import. Older ones, unusable ones and unfinished stages still expire. A donor that could
+# not be read (another program holds one of its files) stays for that sweep and takes neither of the two places.
 . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
 
 function Get-QueuedSharedGodotPins($root, $mirror) {
@@ -65,15 +66,23 @@ function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
 function Get-RetainedSharedDonors($pool, $compat) {
   # The caller holds the pool lock. A donor that fails its own manifest never takes a place. When older donors are about
   # to go on the strength of these two, their outputs are hashed as well; otherwise the manifest check is enough.
+  # The answer also names every donor that could not be read on the way: it may be a good one, so it is not removed, but
+  # nothing older goes on its account.
   $retained = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
     $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
   } | Sort-Object @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name)
+  $usable = 0
   foreach ($donor in $donors) {
-    $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2)
+    try { $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2) } catch {
+      Log "shared Godot donor $($donor.Name) stays for this sweep, it could not be read: $($_.Exception.Message)"
+      $null = $retained.Add($donor.Name)
+      continue
+    }
     if ($problem) { Log "shared Godot donor $($donor.Name) is not kept warm: $problem"; continue }
     $null = $retained.Add($donor.Name)
-    if ($retained.Count -eq 2) { break }
+    $usable++
+    if ($usable -eq 2) { break }
   }
   return ,$retained
 }

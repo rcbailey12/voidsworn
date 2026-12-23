@@ -187,6 +187,23 @@ function Get-SharedBytesHash([byte[]]$bytes) {
   finally { $hasher.Dispose() }
 }
 
+function Get-SharedFileHash($file) {
+  # Windows PowerShell's Get-FileHash turns a held file into a message without its cause and no hash, which then looks like
+  # wrong bytes. This one throws, so Test-SharedReadError can tell the two apart.
+  $stream = [IO.File]::OpenRead($file)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')) } finally { $sha.Dispose(); $stream.Dispose() }
+}
+
+function Test-SharedReadError($problem) {
+  # True when a file could not be read just now: another program holds it, or the disk did not answer. That says nothing
+  # about what is in it. A file that is not there, or whose name cannot exist, does.
+  while ($problem.InnerException -and $problem -isnot [IO.IOException] -and $problem -isnot [UnauthorizedAccessException]) { $problem = $problem.InnerException }
+  if ($problem -is [UnauthorizedAccessException]) { return $true }
+  return ($problem -is [IO.IOException] -and $problem -isnot [IO.FileNotFoundException] -and
+    $problem -isnot [IO.DirectoryNotFoundException] -and $problem -isnot [IO.PathTooLongException])
+}
+
 function Test-SharedRelativePath($relative) {
   if (-not ($relative -is [string]) -or -not $relative) { return $false }
   if ($relative -match '[\x00-\x1f<>:"\\|?*]') { return $false }
@@ -662,8 +679,9 @@ function Read-SharedAssetRows($manifest, $snapshotPath, $dataDir) {
 }
 
 function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly) {
-  # '' for a usable donor, else why not. StructureOnly checks the manifest and that every output is a plain file; the
-  # full check also reads every output and compares its SHA-256, about 9 GB for a whole game import.
+  # '' for a usable donor, else what proves it is not. Throws when one of its files could not be read just now, because
+  # that proves neither, and no caller may remove or replace a donor on it. StructureOnly checks the manifest and that every
+  # output is a plain file; the full check also reads every output and compares its SHA-256, about 9 GB for a whole import.
   try {
     $rows = Read-SharedDonorManifest $snapshotPath
     if (-not $rows.Count) { return 'the manifest lists no assets' }
@@ -671,14 +689,16 @@ function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly) {
       foreach ($name in $row.Outputs) {
         $info = [IO.FileInfo]::new((Resolve-SharedSafePath $row.DataDir $name))
         if (-not $info.Exists) { return "missing output $name" }
-        if (-not $StructureOnly -and
-            (Get-FileHash -LiteralPath $info.FullName -Algorithm SHA256).Hash -ine $row.ExpectedHashes[$name]) {
+        if (-not $StructureOnly -and (Get-SharedFileHash $info.FullName) -ine $row.ExpectedHashes[$name]) {
           return "output digest mismatch for $name"
         }
       }
     }
     return ''
-  } catch { return "unusable manifest: $($_.Exception.Message)" }
+  } catch {
+    if (Test-SharedReadError $_.Exception) { throw }
+    return "unusable manifest: $($_.Exception.Message)"
+  }
 }
 
 function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
@@ -689,7 +709,11 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
   $candidates = @{}
   foreach ($snapshot in $state.Snapshots) {
     $parsedEntries = $null
-    try { $parsedEntries = Read-SharedDonorManifest $snapshot.FullName } catch { $parsedEntries = $null }
+    try { $parsedEntries = Read-SharedDonorManifest $snapshot.FullName } catch {
+      # One that is only held by another program is passed over. It is not on the list of donors a later save may replace.
+      if (Test-SharedReadError $_.Exception) { $state.Skips.notReady++; continue }
+      $parsedEntries = $null
+    }
     if ($null -eq $parsedEntries) {
       $state.Skips.invalidDonor++
       $null = $state.BadDonors.Add($snapshot.FullName)
@@ -779,13 +803,14 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
 
       $donorInputs = @()
       $donorValid = $true
+      $held = $false
       try {
         foreach ($name in $row.Outputs) {
           $inputFile = Resolve-SharedSafePath $row.DataDir $name
           if (-not [IO.File]::Exists($inputFile)) { throw "missing donor file $name" }
           $info = [IO.FileInfo]::new($inputFile)
           if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "donor file is a link: $name" }
-          $actualSha = (Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          $actualSha = (Get-SharedFileHash $inputFile).ToLowerInvariant()
           $expectedSha = $row.ExpectedHashes[$name]
           if ($actualSha -cne $expectedSha) { throw "donor digest mismatch for $name" }
           $donorInputs += @{
@@ -798,7 +823,9 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
         }
       } catch {
         $donorValid = $false
+        $held = Test-SharedReadError $_.Exception
       }
+      if ($held) { $state.Skips.notReady++; continue }
       if (-not $donorValid) {
         $null = $tainted.Add($row.Snapshot)
         $null = $state.BadDonors.Add($row.Snapshot)
@@ -1173,15 +1200,25 @@ function Save-SharedGodotSeed($state) {
           $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
       $fileHashes = [ordered]@{}
       $outputs = $files[$stem].ToArray()
-      # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
-      foreach ($file in $outputs) { Set-PayloadReadOnly $file.FullName }
       $stamped = $null
       if ($state.Publication) {
         # Some of these files were borrowed when the job began. Publish only what Godot's own stamp still covers, or an
         # output that went bad since would come back with a fresh hash as a good donor.
+        foreach ($file in $outputs) { $file.Refresh() }
         $stamped = Get-SharedStampedOutputs $state.Target $stem ([IO.File]::ReadAllText($sidecar)) ([IO.File]::ReadAllText($stamp))
         if (-not $stamped) { $state.Unproven++; continue }
         $outputs = @($outputs | Where-Object { $stamped.Contains($_.Name) })
+      }
+      # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
+      foreach ($file in $outputs) { Set-PayloadReadOnly $file.FullName }
+      if ($stamped) {
+        # The proof above was read while these files could still be written, so they have to be the same files now.
+        $changed = @($outputs | Where-Object {
+          $proven = "$($_.Length) $($_.LastWriteTimeUtc.Ticks)"
+          $_.Refresh()
+          "$($_.Length) $($_.LastWriteTimeUtc.Ticks)" -cne $proven
+        })
+        if ($changed.Count) { $state.Unproven++; continue }
       }
       foreach ($file in $outputs) {
         $fileSha = if ($stamped) { Get-SharedBytesHash $stamped[$file.Name] }
