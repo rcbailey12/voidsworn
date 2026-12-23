@@ -226,6 +226,12 @@ static func lossless_perf6() -> bool:
 	return OS.get_environment("VS_LOSSLESS_PERF6") != "0"
 
 
+# Issue 4352: as above, into fx.visual_pilot_c. 0 draws the muzzles, shield hits, rounds and hull hits of before, for the
+# look bench's pairs. Every new shader term is also multiplied by (1 - fx_calm), so Reduce Flashing draws the old look too.
+static func visual_pilot_c() -> bool:
+	return OS.get_environment("VS_VISUAL_PILOT_C") != "0"
+
+
 # Closest facing plate under a scatter or crawl hint. No random draws, so a
 # heavy beam cannot move the next contact.
 static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := Vector3.INF) -> Dictionary:
@@ -1301,6 +1307,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	var hull_delay := BREAK_HULL_BEAT if contact and tg.has("through") and bool(tg.get("breaking", false)) and family_of(lk) != "lance" and lk != "ram" else 0.0
 	var follow: bool = contact and Tg != null and lk in TRACKED_ROUNDS
 	if follow: fx.round_log = []
+	var booked: int = fx._lev.size()
 	match lk:
 		"macro":
 			tf = T0 + 0.2 + beat * float(fx.timing.get("ripple", 0.08))
@@ -1587,6 +1594,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		_:
 			tf = T0 + 0.3
 			ti = T0 + 0.3
+	_recoil_glare(fx, booked, from, mn, dir, ka, col, lk, w >= 2)
 	if follow:
 		_track_rounds(fx, Tg, tg, from, ti)
 		fx.round_log = null
@@ -1845,6 +1853,34 @@ static func _round_light(fx, lk: String, from: Vector3, vel: Vector3, t0: float,
 		(fx.round_log as Array).append({"round": row})   # it bends onto the live contact with the round
 
 
+# Issue 4352 (Pilot C): the lights this shot booked at its muzzle (from _lev index `booked`) start white-hot with a hard
+# glint on the plating and cool into the gun's colour while they run back along the bore, as the recoil does. A beam's
+# light stays on its live muzzle; a light out along the shot's path or on its target is not a muzzle light.
+const RECOIL_GLARE := 2.0
+static func _recoil_glare(fx, booked: int, from: Vector3, mn: Vector3, dir: Vector3, k: float, col: Color, lk: String,
+		heavy: bool) -> void:
+	if not fx.visual_pilot_c:
+		return
+	var back := -dir
+	back -= mn * back.dot(mn)   # over the deck, never into it
+	var slide: Vector3 = back * RECOIL_GLARE * k if family_of(lk) != "lance" else Vector3.ZERO
+	var near: float = 2.0 * k * maxf(fx.unit, 1.0) + 0.5
+	for i in range(booked, fx._lev.size()):
+		var event: Array = fx._lev[i]
+		if from.distance_to(event[0]) > near:
+			continue
+		var own: Color = event[4]
+		fx.hot_light(event, own.lerp(Color.WHITE, 0.75), col if lk in ["macro", "gauss"] else own,
+			fx.HOT_SPEC_HEAVY if heavy else fx.HOT_SPEC, slide)
+
+
+# The light of a hull hit from a battery up (class 2, the ones that burn at HULL_LIGHT): it starts as hot as that hull
+# burns (_hit_heart) and cools into the hit's own colour. The capital guns and ordnance (class 3) glint hardest.
+static func _molten_light(fx, event: Array, src, w := 3) -> void:
+	if w >= 2:
+		fx.hot_light(event, _hit_heart(src)[0], event[4], fx.HOT_SPEC_HEAVY if w >= 3 else fx.HOT_SPEC)
+
+
 static func _light_offset(axis: Vector3, normal: Vector3, distance: float, charge: bool) -> Vector3:
 	return axis + normal * distance if charge else (normal + axis * 0.4).normalized() * distance
 
@@ -2075,7 +2111,7 @@ static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: fl
 static func _weapon_shader(fx, routed := false) -> Shader:
 	if not fx.dstate.has("weapon_flipbook_shader"):
 		var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;")
+			"uniform float intensity = 1.0;\nuniform vec3 weapon_tint = vec3(0.9, 0.6, 0.3);\nuniform float opacity = 1.0;\nuniform float aspect = 1.0;\nuniform float spin = 0.0;\nuniform float vent = 0.0;\nuniform float vent_cone = 1.0;\nuniform float hot = 0.0;\nuniform float looping = 0.0;\nuniform float ignite = 0.0;\nuniform vec2 ignite_band = vec2(0.35, 0.80);\nuniform vec2 ignite_reach = vec2(0.03, 0.20);")
 		code = SH.patch(code, "vec2 up = mix(vec2(0.0, 1.0), axis, directional);",
 			"vec2 up = mix(vec2(sin(spin), cos(spin)), axis, directional);")
 		# Issue 1558 item 1: DEATH_FLIPBOOK builds the quad from `local` (pic_shape, pic_spin) since Nov 17, so the old
@@ -2102,6 +2138,18 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 			"float age = looping > 0.5 ? 0.15 + 0.55 * (0.5 + 0.5 * sin(elapsed * 9.0 * mix(1.0, 0.35, fx_calm) + spin)) : clamp(elapsed / max(lifetime, 0.001), 0.0, 1.0);")
 		code = SH.patch(code, "float fade = 1.0 - smoothstep(0.70, 1.0, age);", "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);")
 		code = SH.patch(code, "(elapsed < lifetime ? 1.0 : 0.0)", "(elapsed < lifetime || looping > 0.5 ? 1.0 : 0.0)")
+		# Issue 4352: under AgX a hot flash washed out to one pale disc in every faction. The bake's own densest gas now
+		# burns white and the gas round it keeps the faction's colour; stronger flashes more, cooling by 0.7 of the life.
+		code = SH.patch(code, "float soft_envelope = mix(1.0, sin(age * 3.14159265), softened);", """
+	float live = ignite * (1.0 - fx_calm) * (1.0 - softened);
+	if (live > 0.0) {
+		float burn = clamp(live * smoothstep(1.2, 5.0, power), 0.0, 1.0) * (1.0 - smoothstep(0.15, 0.70, age));
+		float top = max(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.0001);
+		float heart = smoothstep(ignite_band.x, ignite_band.y, gas.a * gas.r)
+			* (1.0 - smoothstep(ignite_reach.x, ignite_reach.y, length(UV - 0.5)));
+		ALBEDO = mix(ALBEDO, mix(ALBEDO * ALBEDO / top * 0.55, vec3(top * 1.15), heart), burn);
+	}
+	float soft_envelope = mix(1.0, sin(age * 3.14159265), softened);""")
 
 		fx.dstate["weapon_flipbook_shader"] = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "").shader
 		fx.dstate["weapon_flipbook_code"] = code
@@ -2164,6 +2212,27 @@ static func _weapon_shader_code(fx) -> String:
 	return String(fx.dstate["weapon_flipbook_code"])
 
 
+# Issue 4352: which baked flashes ignite: [how hard, the bake's heat (alpha x red) where white begins and is full, the card
+# radius where it starts to fade and is gone]. Each bake keeps its heat in its own band, measured from its atlas.
+const IGNITE := {
+	"flash": [1.0, Vector2(0.06, 0.30), Vector2(0.06, 0.26)],
+	"impact": [1.0, Vector2(0.42, 0.80), Vector2(0.05, 0.32)],
+	"lw_muzzle_pop": [1.7, Vector2(0.35, 0.85), Vector2(0.03, 0.17)],
+	"lw_muzzle_core_lance": [3.0, Vector2(0.35, 0.80), Vector2(0.02, 0.17)],
+	"lw_muzzle_flash_gauss": [2.0, Vector2(0.35, 0.80), Vector2(0.05, 0.30)],
+	"lw_muzzle_release_star": [3.0, Vector2(0.06, 0.30), Vector2(0.06, 0.26)],
+}
+
+
+static func _ignite_card(fx, m: ShaderMaterial, kind: String) -> void:
+	if not fx.visual_pilot_c or not IGNITE.has(kind):
+		return
+	var row: Array = IGNITE[kind]
+	m.set_shader_parameter("ignite", row[0])
+	m.set_shader_parameter("ignite_band", row[1])
+	m.set_shader_parameter("ignite_reach", row[2])
+
+
 static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	var rel := "death/small/" + kind + "_"
 	var code := _weapon_shader_code(fx)
@@ -2184,6 +2253,7 @@ static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
 	m.set_shader_parameter("root_shift", card_shift(kind))
+	_ignite_card(fx, m, kind)
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
 		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
 	return m
@@ -2268,6 +2338,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 		r.set_shader_parameter("plasma", 1.0)
 		r.set_shader_parameter("hot", 1.0)
 		r.set_shader_parameter("root_shift", card_shift(kind))
+		_ignite_card(fx, r, kind)
 		return r
 	var m: ShaderMaterial = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
@@ -2280,6 +2351,7 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 	m.set_shader_parameter("plasma", 1.0)
 	m.set_shader_parameter("hot", 1.0)
 	m.set_shader_parameter("root_shift", card_shift(kind))
+	_ignite_card(fx, m, kind)
 	return m
 
 
@@ -3584,6 +3656,7 @@ static func _kit_trail_start(fx, p: Dictionary, fac: Dictionary) -> void:
 		var template: ShaderMaterial = fx.mat(kit_trail_shader_code(), 1, "", "kit trail")
 		template.set_shader_parameter("trail_style", float(style))
 		template.set_shader_parameter("life", KIT_TRAIL_LIFE)
+		template.set_shader_parameter("core_heat", 1.0 if fx.visual_pilot_c else 0.0)
 		return template)
 	var r: float = 0.17 * float(p["k"]) * fx.unit * (0.55 if String(p["lk"]) == "rockets" else 1.0)
 	var eng: Color = p["eng"]
@@ -5580,7 +5653,8 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	_impact_embers(fx, p if surface else p + n * 0.1 * k, n, T + 0.05, k, int(round(6.0 * heavy)), fam, response, Tg)
 	if not tg.get("pilot_surface_hit", false):
 		_heat_spot(fx, p + n * 0.15 * k, T, k, 0.9 * (1.0 + 0.3 * float(w - 1)), fam, 5.0 + 2.0 * float(w), 2.0, Tg)
-	fx.light(p + n * 0.8 * k, T, 0.30, HULL_LIGHT if w >= 2 else 5.5, tint, 0, 0.0, false, false, weapon_light_specular(lk, w >= 3))
+	_molten_light(fx, fx.light(p + n * 0.8 * k, T, 0.30, HULL_LIGHT if w >= 2 else 5.5, tint, 0, 0.0, false, false,
+		weapon_light_specular(lk, w >= 3)), Tg, w)
 	fx.shake(T, 0.04 if w <= 1 else 0.08, p)
 
 
@@ -5622,7 +5696,8 @@ static func _energy_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, co
 		# a little slag vapour; las and prism leave no smoke (playbook: "A tiny hot spark. No smoke.")
 		_impact_gas(fx, p + n * 0.2 * k, n, T, k, Color(0.36, 0.40, 0.46), 1, 1.4, "energy", 0.2, response)
 	_heat_spot(fx, p + n * 0.12 * k, T, k, 0.7 * (1.0 + 0.3 * float(w - 1)), "energy", 5.0 + 1.5 * float(w), 2.0, Tg)
-	fx.light(p + n * 0.7 * k, T, 0.26, 6.5 if w <= 1 else HULL_LIGHT, contact, 0, 0.0, false, false, weapon_light_specular(lk, w >= 3))
+	_molten_light(fx, fx.light(p + n * 0.7 * k, T, 0.26, 6.5 if w <= 1 else HULL_LIGHT, contact, 0, 0.0, false, false,
+		weapon_light_specular(lk, w >= 3)), Tg, w)
 	fx.shake(T, 0.03 if w <= 1 else 0.06, p)
 
 
@@ -5889,6 +5964,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 	# Doom lights only the struck plating. The existing mark cools into a scar.
 	var lift := (0.6 if lk == "doom" else 2.0) * k
 	var event = fx.light(p + n * lift, T, dur + 0.15, 6.5, contact, 1, 4.5 * k if lk == "doom" else 0.0, false, false, weapon_light_specular(lk, w >= 3))
+	_molten_light(fx, event, Tg, w)
 	if not beam_pose.is_empty():
 		beam_pose["lights"].append({"event": event, "site": tg, "lift": lift})
 	fx.shake(T,0.1,p)
@@ -6024,7 +6100,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 				_impact_gas(fx, exit["p"], exit["n"], T + 0.08, k, Color(0.40, 0.39, 0.38), 1, 2.0,
 					"shell", 0.26, response, Vector3.ZERO, Tg, exit["surface_frame"]))
 	_heat_spot(fx, p + n * 0.15 * k, T, k, 0.8, "shell", 6.0, 2.0, Tg, tg.get("surface_frame"))
-	fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0,0.0,false,false,weapon_light_specular("gauss", w >= 3))
+	_molten_light(fx, fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0,0.0,false,false,weapon_light_specular("gauss", w >= 3)), Tg, w)
 	fx.shake(T,0.2 if w>=3 else 0.12,p)   # issue 4032: its hit-stop and punch are the heavy penetration's (_impact_at)
 
 
@@ -6033,7 +6109,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 static func hull_impact_material(fx, rel: String) -> ShaderMaterial:
 	# Issue 1237 (Neon F7.2): the shader text is put together once per fx node, not with five replaces on every hit.
 	if fx.dstate.has("hull_impact_code"):
-		return DEATH.route_material(fx, fx.dstate["hull_impact_code"], rel, true, 0)
+		return _molten(fx, DEATH.route_material(fx, fx.dstate["hull_impact_code"], rel, true, 0))
 	var code: String = SH.patch(SH.DEATH_FLIPBOOK, "uniform float smoke_tone = 1.0;", """uniform float smoke_tone = 1.0;
 uniform float impact_body = 0.0;
 uniform float impact_tinted = 0.0;
@@ -6043,7 +6119,8 @@ uniform bool impact_star = false;
 uniform bool impact_tight = false;
 uniform vec3 impact_tint = vec3(1.0);
 uniform vec3 impact_heart = vec3(1.0);
-uniform float impact_peak = 64.0;""")
+uniform float impact_peak = 64.0;
+uniform float molten = 0.0;""")
 	code = SH.patch(code, "float a = floor(frame);", """// The first hot cells unfold before the cool cells. Full white heat ends well before 0.25 s.
 	float body_frame = age < 0.68 ? age * (3.5 / 0.68) : 3.5 + (age - 0.68) * (11.5 / 0.32);
 	float flash_frame = mix(age, max(0.0, (age - 0.5) * 2.0), softened) * 3.5;
@@ -6065,6 +6142,16 @@ uniform float impact_peak = 64.0;""")
 	// Keep the hot body bright without carrying the atlas's cold, opaque smoke into the hit centre.
 	vec3 body_lift = gas.rgb * power * fx_gain * 0.58 * soft_envelope;
 	ALBEDO = mix(ALBEDO, max(ALBEDO, body_lift), impact_body * (1.0 - impact_tinted));
+	// Issue 4352: a heavy hit's flash has a molten heart, near white in the bake's hottest cells and deeper in colour round
+	// them. A turret's card is 6 units wide, a heavy battery's 7.3, a lance's 10. A tinted hit still stops at its hull's
+	// own peak (issue 4197).
+	float live = molten * (1.0 - softened) * (1.0 - fx_calm) * smoothstep(6.0, 8.0, extent);
+	if (live > 0.0) {
+		float top = max(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.0001);
+		float heart = smoothstep(0.55, 0.92, luminance) * smoothstep(0.30, 0.75, thick.b) * (1.0 - smoothstep(0.35, 0.90, age));
+		vec3 melt = mix(impact_heart, vec3(1.0), 0.5) * min(top * 1.25, max(top, impact_peak));
+		ALBEDO = mix(ALBEDO, mix(mix(ALBEDO, ALBEDO * ALBEDO / top, 0.45), melt, heart), live);
+	}
 	float fade = 1.0 - smoothstep(0.70, 1.0, age);""")
 	# Keep the lit body only. Its dark ejecta is drawn separately, in the smoke pool behind the sparks.
 	code = SH.patch(code, "ALPHA = gas.a * fade * soft",
@@ -6081,7 +6168,12 @@ uniform float impact_peak = 64.0;""")
 		ALBEDO = min(ALBEDO, vec3(1.0));
 	}""")
 	fx.dstate["hull_impact_code"] = code
-	return DEATH.route_material(fx, code, rel, true, 0)
+	return _molten(fx, DEATH.route_material(fx, code, rel, true, 0))
+
+
+static func _molten(fx, m: ShaderMaterial) -> ShaderMaterial:
+	m.set_shader_parameter("molten", 1.0 if fx.visual_pilot_c else 0.0)
+	return m
 
 
 # Flash and body have separate clocks. The weapon ladder sizes both, and a softened flash softens the body too.
@@ -6265,8 +6357,8 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 		blast_px = width * float(ORDNANCE_RUNGS[lk])
 	var light := func(booked: bool) -> void:
 		var peak := 1.8 * float(ORDNANCE_RUNGS[lk]) if layered else HULL_LIGHT
-		fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
-			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap), star_cap)
+		_molten_light(fx, fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
+			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap), star_cap), Tg)
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
 		tg if surface else {}, star_cap, blast_px)
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.10 if layered else 0.16, blast_px if layered else ladder_px(lk, 3, tg))

@@ -188,6 +188,10 @@ const LIGHT_SPEC_BEAM := 2.10
 const LIGHT_SPEC_BLAST := 2.20
 const LIGHT_SPEC_TRANSIT := 1.90
 const LIGHT_SPEC_CALM_CAP := 0.5
+# Issue 4352 (Pilot C): a gun's or a heavy hit's light starts white-hot with a harder glint and cools within HOT_LIGHT_S.
+const HOT_LIGHT_S := 0.22
+const HOT_SPEC := 2.5
+const HOT_SPEC_HEAVY := 3.0
 # Issue 4337 (Pilot A): genuine heavy blast gate for Max-quality combat SSIL bounce (above HULL_LIGHT 7.9 so ordinary
 # shots never toggle SSIL/SSAO; matches FLASH_LIGHT, blast_shadow deaths/novas, and wide-reach ordnance blasts).
 const SSIL_BLAST_PEAK := 8.0
@@ -310,6 +314,7 @@ var pools = {}
 var perf4 := true
 var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
 var perf6 := true   # issue 4326: VS_LOSSLESS_PERF6=0 likewise
+var visual_pilot_c := true   # issue 4352: VS_VISUAL_PILOT_C=0 draws muzzles, shield hits, rounds and hits as before
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
 var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
 var _pose_windows := 0
@@ -1237,6 +1242,7 @@ func setup(opts := {}) -> void:
 	perf4 = WEAP.lossless_perf4()
 	perf5 = WEAP.lossless_perf5()
 	perf6 = WEAP.lossless_perf6()
+	visual_pilot_c = WEAP.visual_pilot_c()
 	rng.seed = int(opts.get("seed", 20261026))
 	quality = String(opts.get("quality", "max"))
 	# safe mode (G2's play_godot_safe.bat, the Compatibility renderer): no Decals, volumes, distortion or depth-reading
@@ -1268,7 +1274,9 @@ func setup(opts := {}) -> void:
 	var big = quality == "max"
 	pools["smk"] = RestPool.new(12288 if big else 6144, _mat(SH.SPRITE, -1, soft), self, "fx_smoke", POOLS.quad_shape()).idle_as(_mat(SH.RING))
 	pools["spr"] = RestPool.new(16384 if big else 8192, _mat(SH.SPRITE, 1, soft), self, "fx_glow", POOLS.quad_shape()).idle_as(_mat(SH.RING))
-	pools["stk"] = RestPool.new(16384 if big else 8192, _mat(SH.STREAK, 1), self, "fx_streaks", POOLS.streak_shape()).idle_as(_mat(SH.RING))
+	var streak := _mat(SH.STREAK, 1)
+	streak.set_shader_parameter("bolt_heat", 1.0 if visual_pilot_c else 0.0)
+	pools["stk"] = RestPool.new(16384 if big else 8192, streak, self, "fx_streaks", POOLS.streak_shape()).idle_as(_mat(SH.RING))
 	pools["rng"] = POOLS.Pool.new(2048, _mat(SH.RING, 0), self, "fx_rings", POOLS.quad_shape())
 	pools["rib"] = POOLS.Pool.new(192, _mat(SH.RIBBON, 1), self, "fx_ribbons", POOLS.ribbon_shape(32))
 	pools["arc"] = POOLS.Pool.new(64, _mat(SH.ECLIPSE_ARC, 0), self, "fx_eclipse_arcs", POOLS.ribbon_shape(96))
@@ -2729,6 +2737,26 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 	return event
 
 
+# Issue 4352 (Pilot C): `event` (what light() returned) burns `hot` and cools into `cool`, its glint easing from `spec` back
+# to its own and its place easing out by `slide` (a gun's light runs back over the hull that fired). Peak, life, shape and
+# reach stay, so the flash budget, the SSIL gate and the pool's order see the light they always did. Charge lights stay out.
+func hot_light(event: Array, hot: Color, cool: Color, spec: float, slide := Vector3.ZERO) -> void:
+	if not visual_pilot_c or event.size() != 13 or int(event[5]) == 2:
+		return
+	event.append(hot)
+	event.append(cool)
+	event.append(spec)
+	event.append(slide)
+
+
+# The drawn row of a hot light `a` seconds old. Reduce Flashing and a softened light (shape 3) never come here.
+func _heat_row(row: Array, e: Array, a: float) -> void:
+	var heat := 1.0 - smoothstep(0.04, HOT_LIGHT_S, a)
+	row[0] = (e[0] as Vector3) + (e[16] as Vector3) * (1.0 - heat)
+	row[2] = (e[14] as Color).lerp(e[13], heat)
+	row[7] = lerpf(float(e[11]), float(e[15]), heat)
+
+
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
 func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 0.3, reach := 0.0,
 		phase := -1.0, local_only := false, specular := LIGHT_SPEC_BASE) -> Dictionary:
@@ -2861,6 +2889,8 @@ func _update_lights() -> void:
 		row[5] = bool(e[8])
 		var raw_spec := float(e[11]) if e.size() > 11 else LIGHT_SPEC_WEAPON
 		row[7] = minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
+		if e.size() > 13 and not reduce_flashing and int(e[5]) != 3:
+			_heat_row(row, e, a)
 		n += 1
 	_lev.resize(w)
 	# a winner keeps its shadow for its whole life
