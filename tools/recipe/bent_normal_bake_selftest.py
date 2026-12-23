@@ -1,0 +1,650 @@
+"""Selftest for tools/recipe/bent_normal_bake.py (Issue 4384, Refs #4366).
+
+Usage:
+  python tools/recipe/bent_normal_bake_selftest.py
+      Runs all pure-Python unit tests without requiring bpy, numpy, or Blender (CI-safe).
+
+  blender -b --factory-startup --python-exit-code 1 -P tools/recipe/bent_normal_bake_selftest.py
+      Runs all pure-Python tests plus real Blender Cycles CPU end-to-end checks on a
+      synthetic skinned cube with an enclosing glTF_not_exported bone-shape icosphere
+      (passing with the fix and failing non-zero when the enclosing sphere is planted visible).
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import bent_normal_bake as BNB  # noqa: E402
+
+TOOL = HERE / "bent_normal_bake.py"
+
+FAILS = []
+COUNT = [0]
+
+
+def check(ok, label):
+    COUNT[0] += 1
+    status = "  ok  " if ok else "  FAIL"
+    print(f"{status} {label}", flush=True)
+    if not ok:
+        FAILS.append(label)
+
+
+class FakeMat:
+    def __init__(self, name, **props):
+        self.name = name
+        self._props = dict(props)
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+
+class FakeCollection:
+    def __init__(self, name, hide_render=False, hide_viewport=False, exclude=False):
+        self.name = name
+        self.hide_render = hide_render
+        self.hide_viewport = hide_viewport
+        self.exclude = exclude
+
+
+class FakeLayerCollection:
+    def __init__(self, collection, children=(), exclude=False, hide_viewport=False):
+        self.collection = collection
+        self.children = list(children)
+        self.exclude = exclude
+        self.hide_viewport = hide_viewport
+
+
+class FakeObject:
+    def __init__(
+        self,
+        name,
+        obj_type="MESH",
+        hide_render=False,
+        collections=(),
+        materials=(),
+        poly_mat_indices=(),
+        bbox=None,
+        **props,
+    ):
+        self.name = name
+        self.type = obj_type
+        self.hide_render = hide_render
+        self.users_collection = tuple(collections)
+        self.materials = list(materials)
+        self.poly_mat_indices = list(poly_mat_indices)
+        self.bbox = bbox
+        self._props = dict(props)
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
+
+
+# --------------------------------------------------------------------------- pure-Python tests
+
+
+def test_gltf_import_helper():
+    print("gltf import helper:", flush=True)
+
+    # Case 1: Blender 4.x/5.x RNA advertises disable_bone_shape.
+    calls = []
+
+    class OpWithProp:
+        def get_rna_type(self):
+            return SimpleNamespace(properties={"filepath": None, "merge_vertices": None, "disable_bone_shape": None})
+
+        def __call__(self, **kwargs):
+            calls.append(kwargs)
+
+    fake_bpy = SimpleNamespace(ops=SimpleNamespace(import_scene=SimpleNamespace(gltf=OpWithProp())))
+    BNB._import_gltf(fake_bpy, Path("I15_11.glb"))
+    check(
+        len(calls) == 1 and calls[0].get("disable_bone_shape") is True and calls[0].get("merge_vertices") is False,
+        "passes disable_bone_shape=True when RNA advertises it",
+    )
+
+    # Case 2: Older Blender RNA lacks disable_bone_shape.
+    calls.clear()
+
+    class OpWithoutProp:
+        def get_rna_type(self):
+            return SimpleNamespace(properties={"filepath": None, "merge_vertices": None})
+
+        def __call__(self, **kwargs):
+            calls.append(kwargs)
+
+    fake_bpy = SimpleNamespace(ops=SimpleNamespace(import_scene=SimpleNamespace(gltf=OpWithoutProp())))
+    BNB._import_gltf(fake_bpy, Path("I15_11.glb"))
+    check(
+        len(calls) == 1 and "disable_bone_shape" not in calls[0] and calls[0].get("merge_vertices") is False,
+        "omits disable_bone_shape cleanly when RNA lacks it",
+    )
+
+    # Case 3: RNA introspection unavailable, op rejects disable_bone_shape with TypeError.
+    calls.clear()
+
+    class OpFallback:
+        def __call__(self, **kwargs):
+            calls.append(dict(kwargs))
+            if "disable_bone_shape" in kwargs:
+                raise TypeError("unexpected keyword argument 'disable_bone_shape'")
+
+    fake_bpy = SimpleNamespace(ops=SimpleNamespace(import_scene=SimpleNamespace(gltf=OpFallback())))
+    BNB._import_gltf(fake_bpy, Path("I15_11.glb"))
+    check(
+        len(calls) == 2 and calls[0].get("disable_bone_shape") is True and "disable_bone_shape" not in calls[1],
+        "falls back cleanly if RNA introspection is unavailable and keyword is unsupported",
+    )
+
+    # Case 4: Unrelated TypeError is never swallowed.
+    class OpBroken:
+        def __call__(self, **kwargs):
+            raise TypeError("unrelated internal error")
+
+    fake_bpy = SimpleNamespace(ops=SimpleNamespace(import_scene=SimpleNamespace(gltf=OpBroken())))
+    raised_unrelated = False
+    try:
+        BNB._import_gltf(fake_bpy, Path("I15_11.glb"))
+    except TypeError as err:
+        raised_unrelated = "unrelated internal error" in str(err)
+    check(raised_unrelated, "re-raises unrelated TypeError instead of masking it")
+
+
+def test_collection_filter():
+    print("collection filter:", flush=True)
+
+    check(BNB.is_excluded_collection_name("glTF_not_exported"), "matches exact glTF_not_exported")
+    check(BNB.is_excluded_collection_name("glTF_not_exported.001"), "matches suffixed glTF_not_exported.001")
+    check(BNB.is_excluded_collection_name("GLTF_NOT_EXPORTED"), "matches case-insensitive GLTF_NOT_EXPORTED")
+    check(not BNB.is_excluded_collection_name("Scene Collection"), "allows Scene Collection")
+    check(not BNB.is_excluded_collection_name("glTF_exported"), "allows unrelated glTF_exported")
+
+    # Build a view-layer hierarchy mirroring Blender's glTF import plus hidden/excluded collections.
+    c_root = FakeCollection("Scene Collection")
+    c_not_exp = FakeCollection("glTF_not_exported", hide_render=True, hide_viewport=True)
+    c_not_exp_unhidden = FakeCollection("glTF_not_exported.001", hide_render=False, hide_viewport=False)
+    c_not_exp_child = FakeCollection("BoneShapesChild", hide_render=False, hide_viewport=False)
+    c_excluded_vl = FakeCollection("ExcludedVL", hide_render=False, hide_viewport=False)
+    c_hidden_render = FakeCollection("HiddenRender", hide_render=True, hide_viewport=False)
+    c_hidden_vp = FakeCollection("HiddenViewport", hide_render=False, hide_viewport=True)
+    c_hidden_vl_vp = FakeCollection("HiddenLayerVP", hide_render=False, hide_viewport=False)
+    c_nested_under_hidden = FakeCollection("NestedUnderHidden", hide_render=False, hide_viewport=False)
+    c_visible = FakeCollection("HullParts", hide_render=False, hide_viewport=False)
+
+    lc_root = FakeLayerCollection(
+        c_root,
+        children=[
+            FakeLayerCollection(c_not_exp, children=[FakeLayerCollection(c_not_exp_child)]),
+            FakeLayerCollection(c_not_exp_unhidden),
+            FakeLayerCollection(c_excluded_vl, exclude=True),
+            FakeLayerCollection(c_hidden_render, children=[FakeLayerCollection(c_nested_under_hidden)]),
+            FakeLayerCollection(c_hidden_vp),
+            FakeLayerCollection(c_hidden_vl_vp, hide_viewport=True),
+            FakeLayerCollection(c_visible),
+        ],
+    )
+
+    objs = [
+        FakeObject("I15_11", collections=(c_root,)),
+        FakeObject("turret_0_turn", collections=(c_visible,)),
+        FakeObject("Armature", obj_type="ARMATURE", collections=(c_root,)),
+        FakeObject("Icosphere", hide_render=False, collections=(c_not_exp,)),
+        FakeObject("IcosphereUnhidden", hide_render=False, collections=(c_not_exp_unhidden,)),
+        FakeObject("NestedBoneShape", hide_render=False, collections=(c_not_exp_child,)),
+        FakeObject("DualLinkedBoneShape", hide_render=False, collections=(c_root, c_not_exp)),
+        FakeObject("ExcludedCage", hide_render=False, collections=(c_excluded_vl,)),
+        FakeObject("HiddenRenderCage", hide_render=False, collections=(c_hidden_render,)),
+        FakeObject("HiddenViewportCage", hide_render=False, collections=(c_hidden_vp,)),
+        FakeObject("HiddenLayerVPCage", hide_render=False, collections=(c_hidden_vl_vp,)),
+        FakeObject("NestedHiddenCage", hide_render=False, collections=(c_nested_under_hidden,)),
+        FakeObject("SharedVisibleMesh", hide_render=False, collections=(c_visible, c_hidden_render)),
+        FakeObject("DirectHideRender", hide_render=True, collections=(c_root,)),
+        FakeObject("ProxyMesh", hide_render=False, collections=(c_root,), proxy=True),
+    ]
+
+    included, skipped = BNB.filter_scene_mesh_objects(objs, layer_collection=lc_root)
+    included_names = [o.name for o in included]
+    skipped_by_name = {row["name"]: row["reason"] for row in skipped}
+
+    check(
+        included_names == ["I15_11", "turret_0_turn", "SharedVisibleMesh"],
+        f"keeps only active visible ship meshes (got {included_names})",
+    )
+    check("Armature" not in skipped_by_name, "non-mesh Armature ignored without polluting skipped_objects")
+    check(skipped_by_name.get("Icosphere") == "gltf_not_exported", "skips glTF_not_exported Icosphere")
+    check(
+        skipped_by_name.get("IcosphereUnhidden") == "gltf_not_exported",
+        "skips glTF_not_exported.001 even if collection flags are unhidden",
+    )
+    check(
+        skipped_by_name.get("NestedBoneShape") == "gltf_not_exported",
+        "skips child collection nested under glTF_not_exported",
+    )
+    check(
+        skipped_by_name.get("DualLinkedBoneShape") == "gltf_not_exported",
+        "skips object linked into both Scene Collection and glTF_not_exported",
+    )
+    check(
+        skipped_by_name.get("ExcludedCage") == "hidden_or_excluded_collection",
+        "skips view-layer excluded collection (lc.exclude=True)",
+    )
+    check(
+        skipped_by_name.get("HiddenRenderCage") == "hidden_or_excluded_collection",
+        "skips collection with hide_render=True",
+    )
+    check(
+        skipped_by_name.get("HiddenViewportCage") == "hidden_or_excluded_collection",
+        "skips collection with hide_viewport=True",
+    )
+    check(
+        skipped_by_name.get("HiddenLayerVPCage") == "hidden_or_excluded_collection",
+        "skips layer collection with lc.hide_viewport=True",
+    )
+    check(
+        skipped_by_name.get("NestedHiddenCage") == "hidden_or_excluded_collection",
+        "skips child collection under hidden parent collection",
+    )
+    check(skipped_by_name.get("DirectHideRender") == "hide_render", "skips object with hide_render=True")
+    check(skipped_by_name.get("ProxyMesh") == "proxy", "skips proxy mesh")
+
+    # Also verify collection filtering when layer_collection is None (direct collection fallback).
+    inc_no_lc, skip_no_lc = BNB.filter_scene_mesh_objects(
+        [
+            FakeObject("Hull", collections=(FakeCollection("Scene Collection"),)),
+            FakeObject("BoneIco", collections=(FakeCollection("glTF_not_exported"),)),
+            FakeObject("HiddenColObj", collections=(FakeCollection("Cage", hide_render=True),)),
+        ],
+        layer_collection=None,
+    )
+    check(
+        [o.name for o in inc_no_lc] == ["Hull"] and len(skip_no_lc) == 2,
+        "direct collection fallback without layer_collection still filters glTF_not_exported and hidden collections",
+    )
+
+
+def test_no_material_audit():
+    print("no-material audit:", flush=True)
+
+    # 1. Clean ship mesh -> zero no-material meshes.
+    hull_mat = FakeMat("I15_11_hull")
+    parts_mat = FakeMat("I15_11_parts.001")
+    inside_mat = FakeMat("I15_11_inside_0")
+    glow_mat = FakeMat("ithar_glow_gw_crystal")
+    per_bucket, seen, has_none = BNB.classify_mesh_polygons(
+        "I15_11", "", [hull_mat, parts_mat, inside_mat, glow_mat], [0, 0, 1, 2, 3], "I15_11"
+    )
+    check(
+        per_bucket == {"hull": [0, 1], "parts": [2], "occluder": [4]} and not has_none,
+        "clean mesh splits hull/parts/occluder/interior with has_no_material=False",
+    )
+
+    # 2. Material-less mesh (empty material list, e.g. bone-shape Icosphere).
+    ico_bucket, ico_seen, ico_none = BNB.classify_mesh_polygons("Icosphere", "", [], [0, 0, 0], "I15_11")
+    check(
+        ico_bucket == {"hull": [], "parts": [], "occluder": [0, 1, 2]}
+        and ico_none is True
+        and "<no_material:Icosphere>" in ico_seen["occluder"],
+        "empty-material mesh is explicitly flagged and recorded in occluder audit",
+    )
+
+    # 3. Mesh with None material slot or out-of-range material_index.
+    mix_bucket, mix_seen, mix_none = BNB.classify_mesh_polygons(
+        "MixedHull", "", [hull_mat, None], [0, 1, 4], "I15_11"
+    )
+    check(
+        mix_bucket == {"hull": [0], "parts": [], "occluder": [1, 2]}
+        and mix_none is True
+        and "<no_material:MixedHull>" in mix_seen["occluder"],
+        "None slot and out-of-range material_index are recorded in no-material audit",
+    )
+
+    # 4. Combined build_material_audit report.
+    combined_seen = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
+    for part in (seen, ico_seen, mix_seen):
+        for k, vals in part.items():
+            combined_seen[k].update(vals)
+    combined_seen["occluder"].add("I15_11_mystery_trim")
+    audit = BNB.build_material_audit(
+        combined_seen,
+        {"Icosphere", "MixedHull"},
+        "I15_11",
+        skipped_objects=[{"name": "SkippedIco", "reason": "gltf_not_exported", "collections": ["glTF_not_exported"]}],
+    )
+    check(
+        audit["no_material_meshes"] == ["Icosphere", "MixedHull"],
+        f"audit lists sorted no_material_meshes ({audit['no_material_meshes']})",
+    )
+    check(
+        "<no_material:Icosphere>" in audit["occluder"] and "<no_material:MixedHull>" in audit["occluder"],
+        "audit['occluder'] explicitly shows <no_material:...> entries instead of hiding them",
+    )
+    check(
+        audit["unmatched_code_materials"] == ["I15_11_mystery_trim"],
+        "sentinel <no_material:...> does not falsely trigger unmatched_code_materials",
+    )
+    check(
+        len(audit["skipped_objects"]) == 1 and audit["skipped_objects"][0]["name"] == "SkippedIco",
+        "audit records skipped_objects cleanly",
+    )
+
+
+def test_fallback_gate_and_planted_pure_python():
+    print("fallback gate and planted enclosing-icosphere (pure Python):", flush=True)
+
+    # Boundary tests for fallback_pct > 75.0.
+    for pct in (0.0, 48.0, 75.0):
+        fails = BNB.find_fallback_failures({"hull": {"fallback_pct": pct}})
+        check(fails == [], f"fallback_pct={pct}% passes gate (<= 75.0)")
+        BNB.enforce_fallback_gate({"hull": {"fallback_pct": pct}})
+
+    for pct in (75.01, 99.5, 100.0):
+        fails = BNB.find_fallback_failures({"hull": {"fallback_pct": pct}})
+        check(len(fails) == 1 and "hull" in fails[0], f"fallback_pct={pct}% detected by find_fallback_failures")
+        exited_nonzero = False
+        try:
+            BNB.enforce_fallback_gate({"hull": {"fallback_pct": pct}})
+        except SystemExit as err:
+            exited_nonzero = bool(err.code) and "FAILED" in str(err.code) and "hull" in str(err.code)
+        check(exited_nonzero, f"fallback_pct={pct}% raises non-zero SystemExit")
+
+    multi_fails = BNB.find_fallback_failures(
+        {"hull": {"fallback_pct": 48.2}, "parts": {"fallback_pct": 92.5}}
+    )
+    check(
+        len(multi_fails) == 1 and "parts" in multi_fails[0],
+        "multi-target bake fails when only parts exceeds 75%",
+    )
+
+    # Pure-Python planted-failure simulation:
+    # A skinned hull box [-0.3, 0.3]^3 sits inside a radius-1 bone-shape enclosing shell [-1.0, 1.0]^3.
+    # For each of the 6 hull face centers, cast an outward ray along the face normal and check if
+    # any included occluder box encloses the hull (blocking all sky rays -> fallback_pct = 100%).
+    def ray_hits_enclosing_box(origin, direction, box_min, box_max):
+        # Slab intersection for t > 1e-4; an enclosing shell around origin always intersects at t > 0.
+        tmin, tmax = -1e9, 1e9
+        for axis in range(3):
+            d = direction[axis]
+            if abs(d) < 1e-9:
+                if origin[axis] < box_min[axis] or origin[axis] > box_max[axis]:
+                    return False
+            else:
+                t1 = (box_min[axis] - origin[axis]) / d
+                t2 = (box_max[axis] - origin[axis]) / d
+                if t1 > t2:
+                    t1, t2 = t2, t1
+                tmin = max(tmin, t1)
+                tmax = min(tmax, t2)
+        return tmax > 1e-4 and tmax >= tmin
+
+    def simulate_scene(sphere_in_hidden_collection):
+        c_scene = FakeCollection("Scene Collection")
+        c_not_exp = FakeCollection("glTF_not_exported", hide_render=True, hide_viewport=True)
+        lc_root = FakeLayerCollection(c_scene, children=[FakeLayerCollection(c_not_exp)])
+
+        hull_obj = FakeObject(
+            "I15_11",
+            collections=(c_scene,),
+            materials=[FakeMat("I15_11_hull")],
+            poly_mat_indices=[0] * 6,
+            bbox=((-0.3, -0.3, -0.3), (0.3, 0.3, 0.3)),
+        )
+        ico_obj = FakeObject(
+            "Icosphere",
+            hide_render=False,
+            collections=(c_not_exp if sphere_in_hidden_collection else c_scene,),
+            materials=[],
+            poly_mat_indices=[0] * 80,
+            bbox=((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)),
+        )
+
+        included, skipped = BNB.filter_scene_mesh_objects([hull_obj, ico_obj], layer_collection=lc_root)
+        seen = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
+        no_mat = set()
+        occluder_boxes = []
+        for o in included:
+            buckets, obj_seen, has_none = BNB.classify_mesh_polygons(
+                o.name, "", o.materials, o.poly_mat_indices, "I15_11"
+            )
+            for k, v in obj_seen.items():
+                seen[k].update(v)
+            if has_none:
+                no_mat.add(o.name)
+            if buckets["occluder"]:
+                occluder_boxes.append(o.bbox)
+
+        audit = BNB.build_material_audit(seen, no_mat, "I15_11", skipped_objects=skipped)
+
+        # Cast 6 outward normal rays from the 6 hull faces.
+        face_samples = [
+            ((0.3, 0.0, 0.0), (1.0, 0.0, 0.0)),
+            ((-0.3, 0.0, 0.0), (-1.0, 0.0, 0.0)),
+            ((0.0, 0.3, 0.0), (0.0, 1.0, 0.0)),
+            ((0.0, -0.3, 0.0), (0.0, -1.0, 0.0)),
+            ((0.0, 0.0, 0.3), (0.0, 0.0, 1.0)),
+            ((0.0, 0.0, -0.3), (0.0, 0.0, -1.0)),
+        ]
+        buried = 0
+        for origin, normal in face_samples:
+            if any(ray_hits_enclosing_box(origin, normal, bmin, bmax) for bmin, bmax in occluder_boxes):
+                buried += 1
+        fallback_pct = round(100.0 * buried / len(face_samples), 2)
+        return audit, {"hull": {"fallback_pct": fallback_pct}}
+
+    # Fixed path: sphere is inside glTF_not_exported -> filtered out -> 0% fallback -> PASS.
+    audit_ok, res_ok = simulate_scene(sphere_in_hidden_collection=True)
+    check(
+        res_ok["hull"]["fallback_pct"] == 0.0
+        and audit_ok["no_material_meshes"] == []
+        and any(s["name"] == "Icosphere" and s["reason"] == "gltf_not_exported" for s in audit_ok["skipped_objects"]),
+        "filtered glTF_not_exported enclosing icosphere gives 0% fallback and clean audit",
+    )
+    BNB.enforce_fallback_gate(res_ok)
+    check(True, "filtered skinned hull passes enforce_fallback_gate")
+
+    # Planted failure: sphere enters visible raycast scene -> audited as no-material + 100% fallback -> FAIL.
+    audit_bad, res_bad = simulate_scene(sphere_in_hidden_collection=False)
+    check(
+        res_bad["hull"]["fallback_pct"] == 100.0
+        and audit_bad["no_material_meshes"] == ["Icosphere"]
+        and "<no_material:Icosphere>" in audit_bad["occluder"],
+        "planted enclosing icosphere is audited in no_material_meshes and reaches 100% fallback",
+    )
+    planted_failed = False
+    try:
+        BNB.enforce_fallback_gate(res_bad)
+    except SystemExit as err:
+        planted_failed = bool(err.code) and "100.00%" in str(err.code)
+    check(planted_failed, "planted enclosing icosphere fails enforce_fallback_gate non-zero")
+
+
+# --------------------------------------------------------------------------- Blender end-to-end tests
+
+
+def _build_skinned_cube_glb(bpy, glb_path):
+    """Build a small skinned cube (half-extent 0.35, inside radius-1 bone icosphere) and export GLB."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    # Create a 2-bone armature so Blender's glTF importer creates the glTF_not_exported Icosphere bone shape.
+    arm_data = bpy.data.armatures.new("Rig")
+    arm_obj = bpy.data.objects.new("Rig", arm_data)
+    bpy.context.scene.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    root_b = arm_data.edit_bones.new("root")
+    root_b.head = (0.0, 0.0, 0.0)
+    root_b.tail = (0.0, 0.0, 0.2)
+    tip_b = arm_data.edit_bones.new("tip")
+    tip_b.head = (0.0, 0.0, 0.2)
+    tip_b.tail = (0.0, 0.0, 0.4)
+    tip_b.parent = root_b
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Create a UV-unwrapped cube completely enclosed by a unit-radius sphere.
+    bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+    cube = bpy.context.active_object
+    cube.name = "TESTCUBE"
+    mat = bpy.data.materials.new("TESTCUBE_hull")
+    mat.use_nodes = True
+    cube.data.materials.append(mat)
+
+    vg = cube.vertex_groups.new(name="root")
+    vg.add([v.index for v in cube.data.vertices], 1.0, "REPLACE")
+    mod = cube.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_obj
+    cube.parent = arm_obj
+
+    bpy.ops.export_scene.gltf(filepath=str(glb_path), export_format="GLB")
+
+
+def _run_bake_subprocess(blender_bin, input_path, out_dir, code="TESTCUBE"):
+    cmd = [
+        blender_bin,
+        "-b",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "-P",
+        str(TOOL),
+        "--",
+        "--input",
+        str(input_path),
+        "--out",
+        str(out_dir),
+        "--code",
+        code,
+        "--targets",
+        "hull",
+        "--res",
+        "64",
+        "--samples",
+        "8",
+        "--device",
+        "CPU",
+    ]
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+
+def test_blender_end_to_end():
+    import bpy
+
+    print("end-to-end (Blender Cycles CPU):", flush=True)
+    blender_bin = bpy.app.binary_path
+
+    with tempfile.TemporaryDirectory(prefix="bn_selftest_") as tmp_str:
+        tmp = Path(tmp_str)
+        glb_path = tmp / "TESTCUBE.glb"
+        _build_skinned_cube_glb(bpy, glb_path)
+
+        # B1: Confirm Blender's glTF importer without disable_bone_shape creates the enclosing Icosphere bug.
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.gltf(filepath=str(glb_path), merge_vertices=False, disable_bone_shape=False)
+        icos = [
+            o
+            for o in bpy.context.scene.objects
+            if o.type == "MESH"
+            and any(BNB.is_excluded_collection_name(c.name) for c in o.users_collection)
+        ]
+        check(
+            len(icos) >= 1 and not icos[0].hide_render and len(icos[0].data.materials) == 0,
+            f"reproduced Blender glTF_not_exported bone-shape occluder ({[o.name for o in icos]})",
+        )
+
+        # Save defense-in-depth .blend while Icosphere is still in hidden glTF_not_exported collection.
+        blend_hidden = tmp / "TESTCUBE_hidden_ico.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_hidden))
+
+        # Move Icosphere into visible Scene Collection for planted failure .blend.
+        ico = icos[0]
+        bpy.context.scene.collection.objects.link(ico)
+        for col in list(ico.users_collection):
+            if col != bpy.context.scene.collection:
+                col.objects.unlink(ico)
+        blend_planted = tmp / "TESTCUBE_planted_fail.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_planted))
+
+        # B2: Run bent_normal_bake.py on TESTCUBE.glb (disable_bone_shape=True + collection filter).
+        out_glb = tmp / "out_glb"
+        r_glb = _run_bake_subprocess(blender_bin, glb_path, out_glb)
+        rep_glb_path = out_glb / "TESTCUBE_bent_normal_report.json"
+        rep_glb = json.loads(rep_glb_path.read_text(encoding="utf-8")) if rep_glb_path.is_file() else {}
+        glb_fb = rep_glb.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        check(
+            r_glb.returncode == 0
+            and (out_glb / "TESTCUBE_bent_normal.png").is_file()
+            and glb_fb < 5.0
+            and rep_glb.get("material_audit", {}).get("no_material_meshes") == []
+            and rep_glb.get("quality_failures") == [],
+            f"GLB bake passes cleanly (rc={r_glb.returncode}, fallback_pct={glb_fb}%)",
+        )
+
+        # B3: Run bent_normal_bake.py on TESTCUBE_hidden_ico.blend (collection filter defense-in-depth).
+        out_hid = tmp / "out_hidden"
+        r_hid = _run_bake_subprocess(blender_bin, blend_hidden, out_hid)
+        rep_hid_path = out_hid / "TESTCUBE_bent_normal_report.json"
+        rep_hid = json.loads(rep_hid_path.read_text(encoding="utf-8")) if rep_hid_path.is_file() else {}
+        hid_fb = rep_hid.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        hid_skipped = rep_hid.get("material_audit", {}).get("skipped_objects", [])
+        check(
+            r_hid.returncode == 0
+            and hid_fb < 5.0
+            and rep_hid.get("material_audit", {}).get("no_material_meshes") == []
+            and any(s.get("reason") == "gltf_not_exported" for s in hid_skipped),
+            f".blend defense-in-depth skips glTF_not_exported Icosphere (rc={r_hid.returncode}, fallback_pct={hid_fb}%)",
+        )
+
+        # B4: Run bent_normal_bake.py on TESTCUBE_planted_fail.blend (enclosing visible Icosphere MUST fail!).
+        out_bad = tmp / "out_planted"
+        r_bad = _run_bake_subprocess(blender_bin, blend_planted, out_bad)
+        rep_bad_path = out_bad / "TESTCUBE_bent_normal_report.json"
+        rep_bad = json.loads(rep_bad_path.read_text(encoding="utf-8")) if rep_bad_path.is_file() else {}
+        bad_fb = rep_bad.get("targets", {}).get("hull", {}).get("fallback_pct", 0.0)
+        bad_nomat = rep_bad.get("material_audit", {}).get("no_material_meshes", [])
+        bad_occ = rep_bad.get("material_audit", {}).get("occluder", [])
+        bad_qfail = rep_bad.get("quality_failures", [])
+        check(
+            r_bad.returncode != 0
+            and bad_fb > 75.0
+            and ico.name in bad_nomat
+            and f"<no_material:{ico.name}>" in bad_occ
+            and len(bad_qfail) == 1,
+            f"planted enclosing Icosphere exits non-zero and audits no-material mesh "
+            f"(rc={r_bad.returncode}, fallback_pct={bad_fb}%, no_material={bad_nomat})",
+        )
+
+
+def main():
+    test_gltf_import_helper()
+    test_collection_filter()
+    test_no_material_audit()
+    test_fallback_gate_and_planted_pure_python()
+
+    has_bpy = False
+    try:
+        import bpy  # noqa: F401
+
+        has_bpy = True
+    except ImportError:
+        has_bpy = False
+
+    if has_bpy:
+        test_blender_end_to_end()
+        mode = "pure-Python and Blender Cycles CPU cases"
+    else:
+        mode = "pure-Python cases (no bpy)"
+
+    if FAILS:
+        print(f"FAIL bent_normal_bake selftest: {len(FAILS)} of {COUNT[0]} checks failed", flush=True)
+        return 1
+    print(f"PASS bent_normal_bake selftest: {COUNT[0]} checks ({mode})", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

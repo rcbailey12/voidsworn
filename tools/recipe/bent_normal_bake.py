@@ -36,6 +36,8 @@ from pathlib import Path
 
 _SAFE_CODE_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _BLENDER_SUFFIX_RE = re.compile(r"\.\d{3,}$")
+_EXCLUDED_COLLECTION_NAMES = frozenset({"gltf_not_exported"})
+MAX_FALLBACK_PCT = 75.0
 
 
 def parse_args(argv):
@@ -199,25 +201,236 @@ def _classify_material(mat, code, obj_role):
     return classify_material_name(name, code, obj_role=obj_role, p3_textured=p3_tex, interior_role=int_role)
 
 
+def _import_gltf(bpy, input_path):
+    """Import a glTF/GLB with disable_bone_shape=True when Blender's importer supports it."""
+    gltf_op = bpy.ops.import_scene.gltf
+    kwargs = {"filepath": str(input_path), "merge_vertices": False}
+    supports_disable = None
+    try:
+        supports_disable = "disable_bone_shape" in gltf_op.get_rna_type().properties
+    except Exception:
+        supports_disable = None
+
+    if supports_disable is True:
+        kwargs["disable_bone_shape"] = True
+        gltf_op(**kwargs)
+    elif supports_disable is False:
+        gltf_op(**kwargs)
+    else:
+        try:
+            gltf_op(**kwargs, disable_bone_shape=True)
+        except TypeError as err:
+            if "disable_bone_shape" not in str(err):
+                raise
+            gltf_op(**kwargs)
+
+
 def _load_scene(bpy, input_path):
     ext = input_path.suffix.lower()
     if ext in (".glb", ".gltf"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        bpy.ops.import_scene.gltf(filepath=str(input_path), merge_vertices=False)
+        _import_gltf(bpy, input_path)
     elif ext == ".blend":
         bpy.ops.wm.open_mainfile(filepath=str(input_path))
     else:
         raise ValueError(f"Unsupported input format: {input_path.suffix} (expected .glb, .gltf, or .blend)")
 
 
+def is_excluded_collection_name(name):
+    """Return True for Blender glTF helper collections such as glTF_not_exported(.001)."""
+    return strip_blender_suffix(name).lower() in _EXCLUDED_COLLECTION_NAMES
+
+
+def _collection_key(col):
+    as_ptr = getattr(col, "as_pointer", None)
+    if callable(as_ptr):
+        return ("ptr", as_ptr())
+    return ("id", id(col))
+
+
+def collect_collection_visibility(layer_collection):
+    """Walk a view-layer LayerCollection tree and return (active_keys, not_exported_keys).
+
+    active_keys: collection keys reachable through at least one non-excluded, non-hidden path.
+    not_exported_keys: collection keys named glTF_not_exported or nested under one.
+    """
+    active_keys = set()
+    not_exported_keys = set()
+    if layer_collection is None:
+        return active_keys, not_exported_keys
+
+    def _walk(lc, ancestor_hidden, ancestor_not_exported):
+        col = lc.collection
+        key = _collection_key(col)
+        col_not_exported = ancestor_not_exported or is_excluded_collection_name(getattr(col, "name", ""))
+        col_hidden = (
+            ancestor_hidden
+            or bool(getattr(lc, "exclude", False))
+            or bool(getattr(lc, "hide_viewport", False))
+            or bool(getattr(col, "hide_render", False))
+            or bool(getattr(col, "hide_viewport", False))
+        )
+        if col_not_exported:
+            not_exported_keys.add(key)
+        elif not col_hidden:
+            active_keys.add(key)
+        for child in getattr(lc, "children", ()):
+            _walk(child, col_hidden, col_not_exported)
+
+    _walk(layer_collection, False, False)
+    return active_keys, not_exported_keys
+
+
+def should_include_mesh_object(obj, layer_collection=None, visibility=None):
+    """Return (include, reason) deciding if a scene object should enter the bent-normal scene."""
+    if getattr(obj, "type", "") != "MESH":
+        return False, "not_mesh"
+    if bool(getattr(obj, "hide_render", False)):
+        return False, "hide_render"
+    if hasattr(obj, "get") and obj.get("proxy"):
+        return False, "proxy"
+
+    cols = tuple(getattr(obj, "users_collection", ()) or ())
+    if visibility is None and layer_collection is not None:
+        visibility = collect_collection_visibility(layer_collection)
+
+    if visibility is not None:
+        active_keys, not_exported_keys = visibility
+        for col in cols:
+            key = _collection_key(col)
+            if is_excluded_collection_name(getattr(col, "name", "")) or key in not_exported_keys:
+                return False, "gltf_not_exported"
+        if cols and not any(_collection_key(col) in active_keys for col in cols):
+            return False, "hidden_or_excluded_collection"
+    else:
+        for col in cols:
+            if is_excluded_collection_name(getattr(col, "name", "")):
+                return False, "gltf_not_exported"
+        if cols:
+            has_visible = any(
+                not bool(getattr(col, "hide_render", False))
+                and not bool(getattr(col, "hide_viewport", False))
+                and not bool(getattr(col, "exclude", False))
+                for col in cols
+            )
+            if not has_visible:
+                return False, "hidden_or_excluded_collection"
+
+    return True, "included"
+
+
+def filter_scene_mesh_objects(objects, layer_collection=None):
+    """Filter scene objects into (included_meshes, skipped_meshes) using collection visibility rules."""
+    visibility = collect_collection_visibility(layer_collection) if layer_collection is not None else None
+    included = []
+    skipped = []
+    for obj in objects:
+        ok, reason = should_include_mesh_object(obj, layer_collection=layer_collection, visibility=visibility)
+        if ok:
+            included.append(obj)
+        elif reason != "not_mesh":
+            skipped.append(
+                {
+                    "name": getattr(obj, "name", ""),
+                    "reason": reason,
+                    "collections": sorted(
+                        getattr(c, "name", "") for c in (getattr(obj, "users_collection", ()) or ())
+                    ),
+                }
+            )
+    return included, skipped
+
+
+def classify_mesh_polygons(obj_name, obj_role, materials, poly_material_indices, code):
+    """Classify polygon indices into hull/parts/occluder and record material audit entries.
+
+    Any polygon with no assigned material (empty material list, None slot, or out-of-range
+    material index) is explicitly recorded as '<no_material:<obj_name>>' and flagged in
+    has_no_material so material-less occluders are never silently dropped from the audit.
+    """
+    per_bucket = {"hull": [], "parts": [], "occluder": []}
+    seen = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
+    mat_count = len(materials)
+    slot_info = [
+        (None, None) if m is None else (_classify_material(m, code, obj_role), m.name)
+        for m in materials
+    ]
+    none_cls = _classify_material(None, code, obj_role)
+    used_slots = set()
+    has_no_material = False
+
+    for poly_idx, mat_idx in enumerate(poly_material_indices):
+        if 0 <= mat_idx < mat_count and slot_info[mat_idx][0] is not None:
+            cls = slot_info[mat_idx][0]
+            used_slots.add(mat_idx)
+        else:
+            cls = none_cls
+            has_no_material = True
+        if cls == "interior":
+            continue
+        per_bucket[cls].append(poly_idx)
+
+    for idx in used_slots:
+        cls, name = slot_info[idx]
+        seen[cls].add(name)
+    if has_no_material:
+        seen[none_cls].add(f"<no_material:{obj_name}>")
+
+    return per_bucket, seen, has_no_material
+
+
+def build_material_audit(seen_mats, no_material_meshes, code, skipped_objects=None):
+    """Build the JSON-serializable material and scene-filter audit dictionary."""
+    code_l = code.lower()
+    unmatched = []
+    for raw_name in sorted(seen_mats["occluder"]):
+        stripped = strip_blender_suffix(raw_name).lower()
+        if stripped.startswith(f"{code_l}_") and stripped != f"{code_l}_glow":
+            unmatched.append(raw_name)
+    return {
+        "hull": sorted(seen_mats["hull"]),
+        "parts": sorted(seen_mats["parts"]),
+        "occluder": sorted(seen_mats["occluder"]),
+        "interior": sorted(seen_mats["interior"]),
+        "unmatched_code_materials": unmatched,
+        "no_material_meshes": sorted(no_material_meshes),
+        "skipped_objects": sorted(
+            list(skipped_objects or ()),
+            key=lambda item: (item.get("name", ""), item.get("reason", "")),
+        ),
+    }
+
+
+def find_fallback_failures(results, max_fallback_pct=MAX_FALLBACK_PCT):
+    """Return failure strings for any baked target with fallback_pct > max_fallback_pct."""
+    failures = []
+    for target_name, metrics in results.items():
+        fallback_pct = float(metrics.get("fallback_pct", 0.0))
+        if fallback_pct > max_fallback_pct:
+            failures.append(
+                f"{target_name}: fallback_pct={fallback_pct:.2f}% exceeds {max_fallback_pct:.2f}% "
+                "(likely enclosing occluder such as glTF_not_exported bone shape)"
+            )
+    return failures
+
+
+def enforce_fallback_gate(results, max_fallback_pct=MAX_FALLBACK_PCT):
+    """Exit non-zero when any baked target exceeds max_fallback_pct."""
+    failures = find_fallback_failures(results, max_fallback_pct=max_fallback_pct)
+    if failures:
+        raise SystemExit(f"[bent_normal_bake] FAILED: {'; '.join(failures)}")
+
+
 def _build_split_copies(bpy, bmesh, code):
     """Build world-space triangulated copies split into hull, parts, and extra exterior occluders."""
     sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
-    originals = [o for o in sc.objects if o.type == "MESH" and not o.hide_render and not o.get("proxy")]
+    layer_collection = getattr(bpy.context.view_layer, "layer_collection", None)
+    originals, skipped_objects = filter_scene_mesh_objects(sc.objects, layer_collection=layer_collection)
 
     buckets = {"hull": [], "parts": [], "occluder": []}
     seen_mats = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
+    no_material_meshes = set()
     for orig in originals:
         obj_role = str(orig.get("role", ""))
         if obj_role == "interior":
@@ -231,15 +444,17 @@ def _build_split_copies(bpy, bmesh, code):
             oe.to_mesh_clear()
             continue
         mats = list(me.materials)
-        per_bucket = {"hull": [], "parts": [], "occluder": []}
-        for poly in me.polygons:
-            m = mats[poly.material_index] if poly.material_index < len(mats) else None
-            cls = _classify_material(m, code, obj_role)
-            if m is not None:
-                seen_mats[cls].add(m.name)
-            if cls == "interior":
-                continue
-            per_bucket[cls].append(poly.index)
+        per_bucket, obj_seen, has_no_material = classify_mesh_polygons(
+            orig.name,
+            obj_role,
+            mats,
+            (poly.material_index for poly in me.polygons),
+            code,
+        )
+        for cls_key, names in obj_seen.items():
+            seen_mats[cls_key].update(names)
+        if has_no_material:
+            no_material_meshes.add(orig.name)
 
         for cls, poly_indices in per_bucket.items():
             if not poly_indices:
@@ -286,19 +501,12 @@ def _build_split_copies(bpy, bmesh, code):
         j.name = f"_bn_joined_{cls}"
         joined[cls] = j
 
-    code_l = code.lower()
-    unmatched = []
-    for raw_name in sorted(seen_mats["occluder"]):
-        stripped = strip_blender_suffix(raw_name).lower()
-        if stripped.startswith(f"{code_l}_") and stripped != f"{code_l}_glow":
-            unmatched.append(raw_name)
-    material_audit = {
-        "hull": sorted(seen_mats["hull"]),
-        "parts": sorted(seen_mats["parts"]),
-        "occluder": sorted(seen_mats["occluder"]),
-        "interior": sorted(seen_mats["interior"]),
-        "unmatched_code_materials": unmatched,
-    }
+    material_audit = build_material_audit(
+        seen_mats,
+        no_material_meshes,
+        code,
+        skipped_objects=skipped_objects,
+    )
     return joined, material_audit
 
 
@@ -693,6 +901,18 @@ def main():
             f"{material_audit['unmatched_code_materials']}",
             flush=True,
         )
+    if material_audit["no_material_meshes"]:
+        print(
+            f"[bent_normal_bake] WARNING: meshes with no material included as occluders: "
+            f"{material_audit['no_material_meshes']}",
+            flush=True,
+        )
+    if material_audit["skipped_objects"]:
+        print(
+            f"[bent_normal_bake] INFO: skipped non-renderable/helper mesh objects: "
+            f"{material_audit['skipped_objects']}",
+            flush=True,
+        )
 
     if args.dry_run:
         print(
@@ -730,6 +950,7 @@ def main():
         _set_material(obj, occ_mat)
         print(f"[bent_normal_bake] wrote {out_path.name}: {results[t]}", flush=True)
 
+    quality_failures = find_fallback_failures(results)
     report = {
         "code": code,
         "input": str(input_path),
@@ -738,9 +959,12 @@ def main():
         "flip_y": args.flip_y,
         "material_audit": material_audit,
         "targets": results,
+        "quality_failures": quality_failures,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if quality_failures:
+        enforce_fallback_gate(results)
     print(f"[bent_normal_bake] DONE {report_path}", flush=True)
 
 
