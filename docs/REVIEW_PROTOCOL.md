@@ -66,7 +66,8 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     SHA. When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each
     family that wrote code on it. A first line that names a reviewer and `FIX FIRST`, a hold, a block or
     a withdrawn pass holds the PR for that reviewer, in any wording. Only a pass with the exact header,
-    `Astra blind review R2: CODE PASS at <SHA>`, lifts it. After the SHA it may give a base, a delta and `Refs`, nothing else.
+    `Astra blind review R2: CODE PASS at <SHA>`, lifts it. After the SHA it may give a base, `delta from R1` and `Refs`, nothing else.
+    `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
     current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.

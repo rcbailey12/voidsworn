@@ -28,9 +28,9 @@ function gh(args, input) {
   return result.stdout.trim();
 }
 
-function approvalHeld(reviews) {
+function approvalHeld(reviews, own) {
   // The Board and Neon can both post as rcbailey12. Do not overwrite the Board's request for changes.
-  const latest = reviews.findLast(review => review.user?.login === 'rcbailey12' &&
+  const latest = reviews.findLast(review => review.user?.login === 'rcbailey12' && (own === undefined || review.id !== own) &&
     ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state));
   return latest?.state === 'CHANGES_REQUESTED';
 }
@@ -46,22 +46,27 @@ const LABEL = /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|
 const MOVES = /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i;
 // Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
 const BASED = /\b(?:(?:re)?based\s+(?:on(?:to)?|at)|base)[\s:]+(?:(?:is|at|commit)[\s:]+){0,2}(?:(?:origin\/)?main[\s:@]+(?:at\s+)?)?[a-f0-9]{4,40}\b/gi;
-const LEAD = String.raw`\b(?:head|commit|tip|sha|now|pinned|reviewed)\b[^a-z0-9]*(?:(?:is|at|now|to|commit|sha|head|moved|reviewed|pinned)\b[^a-z0-9]*){0,3}`;
-const NAMED = new RegExp(`(${LEAD})([a-z0-9]{4,})`, 'gi');
-const ENDS_IN_LABEL = new RegExp(LEAD + '$', 'i');
+// "on 2026-12-23" is a day, not a commit.
+const NO_DATE = String.raw`(?!\d{4}(?<sep>[-/])\d\d?\k<sep>\d\d?(?!\d))`;
+const LEAD = String.raw`\b(?:head|commit|tip|sha|now|pinned|reviewed)\b[^a-z0-9]*(?:(?:is|at|on|now|to|commit|sha|head|moved|reviewed|pinned)\b[^a-z0-9]*){0,3}`;
+const NAMED = new RegExp(`(?<lead>${LEAD})${NO_DATE}(?<word>[a-z0-9]{4,})`, 'gi');
+const ENDS_IN_LABEL = new RegExp(`(?:${LEAD}|\\b(?:at|on|to)\\b[^a-z0-9#]*)$`, 'i');
 // Every run of 7 or more hex digits, also one with letters stuck to it. The start of "feedback" is not a SHA.
 const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
   (word.match(/[a-f0-9]{7,}/gi) || []).filter(id => id === word || id.length > 9 || /\d/.test(id))).map(id => id.toLowerCase());
 // Git takes 4 digits. So short, a number ("#4361", "1050 files") and a word ("added") look the same as a SHA, so elsewhere in
-// the header it needs both digits and letters. Where a head belongs, any 4 count: after "Head:", after "at" or "to", at the
-// start of a label line, and after the verdict on the first line. Only "commit added" in the middle of a line needs a digit.
+// the header it needs both digits and letters. Where a head belongs, any 4 count: after "Head:", after "at", "on" or "to" in the
+// header, also over a line end, at the start of a label line, after the verdict and alone on a line. Only "commit added" in the
+// middle of a line needs a digit.
 const shortIn = text => (text.match(/(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[a-f0-9]{4,6}(?![a-z0-9])/gi) || []).map(id => id.toLowerCase());
-const VERDICT_PIN = /\b(?:at|on|to|head|commit|sha|PASS)\b[^a-z0-9#]*([a-f0-9]{4,40})(?![a-z0-9])/gi;
-const namedIn = (line, row) => [...line.matchAll(NAMED)].flatMap(({ 1: lead, 2: word, index }) => {
-  const sure = /:[^a-z0-9]*$|\b(?:at|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
+const HEADER_PIN = new RegExp(String.raw`\b(?:at|on|to|head|commit|sha|PASS)\b[^a-z0-9#]*${NO_DATE}(?<id>[a-f0-9]{4,40})(?![a-z0-9])`, 'gi');
+const ALONE = /^\W*(?:(?:at|on|to)\b\W*)?([a-f0-9]{4,40})\W*$/i;
+const pinsIn = header => [...header.matchAll(HEADER_PIN)].map(m => m.groups.id.toLowerCase());
+const namedIn = line => [...line.matchAll(NAMED)].flatMap(({ index, groups: { lead, word } }) => {
+  const sure = /:[^a-z0-9]*$|\b(?:at|on|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
   const brief = /^[a-f0-9]{4,6}$/i.test(word) && (sure || (label && (/\d/.test(word) || !/[a-z0-9]/i.test(line.slice(0, index)))));
   return [...hexIn(word), ...shortIn(word), ...brief ? [word.toLowerCase()] : []];
-}).concat(row ? [] : [...line.matchAll(VERDICT_PIN)].map(m => m[1].toLowerCase()));
+}).concat(ALONE.exec(line)?.[1].toLowerCase() ?? []);
 
 function pinnedSha(body) {
   // A label at the end of a line belongs to the SHA that starts the next line with text on it.
@@ -83,7 +88,7 @@ function pinnedSha(body) {
   const full = left.flatMap(hexIn).filter(id => id.length >= 40);
   const sha = full[0];
   // The start of the same SHA is not another commit.
-  if (sha?.length !== 40 || [...full, ...left.flatMap(namedIn), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
+  if (sha?.length !== 40 || [...full, ...left.flatMap(namedIn), ...pinsIn(header.join('\n')), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
   const first = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
   const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
   return first.test(left[0]) || left.slice(1).some(line => LABEL.test(line) && label.test(line)) ? sha : null;
@@ -106,25 +111,38 @@ function authorFamilies(branch, named) {
 
 // What the first line of a comment says, as [signer, verdict] pairs. A hold always wins, in any order and wording: every
 // reviewer the line names holds the PR, unless it has the documented header, which says whose verdict it is. A pass needs that
-// header, and after CODE PASS only its commit, base, delta and references. Anything else there ("withdrawn", "?") is a hold,
-// because dropping the line would leave that reviewer's earlier pass standing.
-const HEADER = /^\W*(\w+) (?:blind review R\d+|\(review\)) ?: \W*([A-Z][A-Z ]*[A-Z])\b(.*)$/;
+// header and nothing but complete clauses after it. Any other line that opens with a reviewer and says CODE PASS
+// ("Withdrawing CODE PASS", "? CODE PASS") is a hold, because dropping it would leave that reviewer's earlier pass standing.
+const HEADER = /^(\W*)(\w+) (blind review R\d+|\(review\)) ?:(.*)$/;
 // "opus/issue-1" is a branch and "board.gd" a file.
 const NAMES = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})\\b(?!/\\w+-\\d|\\.[a-z]{2,4}\\b)`, 'gi');
+const OPENS = new RegExp(`^\\W*(${[...FAMILIES.keys()].join('|')})\\b.*\\bCODE PASS\\b`, 'i');
 const HOLD = new RegExp(['FIX(?:ES)?[ -]?FIRST', 'HOLD(?:S|ING)?', 'HELD', 'BLOCK(?:S|ED|ING)?', '(?<!\\b(?:no|zero|0|without) )BLOCKERS?(?! ?: ?(?:none|0))',
-  'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR[AE]W[NS]?', 'REVOKED?', 'RETRACT(?:S|ED)?', 'RESCIND(?:S|ED)?', 'VOID(?:ED)?', 'CANCEL(?:L?ED)?', 'SUPERSEDED', 'INVALID', 'NO LONGER',
-  '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+  'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR(?:AW(?:ING|ALS?|N|S)?|EW)', 'RETRACT(?:ED|ING|IONS?|S)?', 'REVOK(?:E|ED|ING|ES)', 'REVOCATION',
+  'RESCIND(?:S|ED|ING)?', 'VOID(?:S|ED|ING)?', 'CANCEL(?:S|L?ED|L?ING)?', 'SUPERSEDED', 'INVALID', 'NO LONGER', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
 const STRUCK = /~~|<(?:del|s|strike)>/i;
-const TAIL_WORD = /^(?:at|on|for|head|commit|sha|pinned|reviewed|to|delta|from|base|based|rebased|onto|origin|main|merged?|with|and|pr|issue|refs?|r?\d+|[a-f0-9]{40}|(?=[a-f]*\d)[a-f0-9]{4,40})$/i;
-const passTail = tail => (tail.match(/[^\s.,:;()#\/+|\u2013\u2014-]+/g) || []).every(word => TAIL_WORD.test(word));
+// The clauses reviewers use after CODE PASS, with the spaces around punctuation taken out: "at SHA(delta from R1 SHA,Refs#1)."
+const PASS = (() => {
+  const some = '(?:[a-f0-9]{40}|(?=[a-f]*\\d)[a-f0-9]{7,39})', main = '(?:origin/)?main', refs = '(?:Refs|Issue|PR)#\\d+';
+  const clause = `(?:${[`(?:(?:at|on) )?(?:(?:head|commit) )?[a-f0-9]{40}`, `delta (?:from )?(?:R\\d+|(?:R\\d+ )?${some}(?:\\.\\.${some})?)(?:\\+merge with ${main} ${some})?`,
+    `base (?:${main} )?${some}`, `merged with ${main} ${some}`, refs].join('|')})`;
+  const list = `${clause}(?:,${clause})*`;
+  return new RegExp(`^ ?CODE PASS(?: for PR#\\d+)?(?: ${list})?(?:\\(${list}\\))?(?:\\.${refs}(?:,${refs})*)?\\.?$`, 'i');
+})();
 function verdictsIn(raw) {
-  const line = plain(raw), m = HEADER.exec(line), signed = SIGNERS.get(m?.[1].toLowerCase());
+  const line = plain(raw).trimEnd(), m = HEADER.exec(line), signed = SIGNERS.get(m?.[2].toLowerCase());
   const holds = word => (signed ? [signed] : [...new Set([...line.matchAll(NAMES)].map(name => SIGNERS.get(name[1].toLowerCase())))]).map(signer => [signer, word]);
   const word = HOLD.exec(line)?.[0].toUpperCase();
   if (word) return holds(word);
   if (STRUCK.test(raw)) return holds('STRUCK OUT');
-  if (!signed || NOT_CODE.includes(m[2])) return [];
-  return m[2] !== 'CODE PASS' || passTail(m[3]) ? [[signed, m[2]]] : holds('UNCLEAR CODE PASS');
+  const opens = OPENS.exec(line), rest = m?.[4] ?? '';
+  // Only a heading, quote or list mark may stand before the name, and nothing before CODE PASS.
+  if (signed && /^[\s#>-]*$/.test(m[1]) && PASS.test(rest.replace(/ ?([(),.;+#]) ?/g, '$1'))) return [[signed, 'CODE PASS']];
+  if (opens) return [[SIGNERS.get(opens[1].toLowerCase()), 'UNCLEAR CODE PASS']];
+  if (!signed) return [];
+  const said = /^\W*([A-Z][A-Z ]*[A-Z])\b/.exec(rest)?.[1];
+  // A blind review with any other words is no pass, so it holds. A "(review)" line in small letters is only a note.
+  return NOT_CODE.includes(said) || (!said && m[3] === '(review)') ? [] : [[signed, said || 'UNCLEAR VERDICT']];
 }
 
 // The newest code verdict from each signer, on this exact commit or (with no sha) on any. Comments come oldest first.
@@ -244,8 +262,10 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   if (!currentHead(info)) throw new Error('PR closed or head changed. Review the current commit before posting.');
 
   // The proof took a while. Whatever carries reviews forward must still be true when it is posted.
-  function recheckCarry() {
+  // After the approval, "own" is its id: as the newest review it would hide a veto posted just before it.
+  function recheckCarry(own) {
     if (!carries) return;
+    if (approvalHeld(api(`${pull}/reviews`, ['--paginate', '--slurp']).flat(), own)) throw new Error('The Board has requested changes. Nothing was posted.');
     checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
     if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
     const tip = mainTip(api);
@@ -314,6 +334,9 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const after = api(pull);
   if (after.merged && after.head?.sha === sha) return 'Approved and already merged at the reviewed commit.';
   if (!currentHead(after) || !eligible(after)) throw new Error('Approval posted, but PR closed, stopped being eligible, or head changed. Auto-merge was not requested.');
+  try { recheckCarry(approval.id); } catch (error) {
+    throw new Error(`Approval posted, but the carried reviews no longer hold. Auto-merge was not requested. Dismiss the approval if this stands: ${error.message.replace(' Nothing was posted.', '')}`);
+  }
   try {
     // With no admin override, GitHub's main ruleset still applies when All checks is not green.
     const result = run(['pr', 'merge', pr, '--repo', `github.com/${REPO}`, '--auto', '--squash', '--match-head-commit', sha]);
