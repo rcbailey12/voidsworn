@@ -3,6 +3,7 @@
 # island far from the rest. Every check reads the files the tool wrote, and the planted failures must be caught.
 # usage: python pad_gutters_selftest.py       (exit 0 when every case behaves; SKIP and exit 0 without numpy or PIL)
 import contextlib
+import functools
 import io
 import json
 import os
@@ -44,6 +45,7 @@ def triangles(size=N):
     return np.array(tri, float) / size
 
 
+@functools.cache
 def inside(size=N):
     """the island texels, worked out one by one without the tool's rasteriser"""
     mask = np.zeros((size, size), bool)
@@ -54,6 +56,7 @@ def inside(size=N):
             side = [(b[0] - a[0]) * (y + .5 - a[1]) - (b[1] - a[1]) * (x + .5 - a[0])
                     for a, b in zip(CORNER, CORNER[1:] + CORNER[:1])]
             mask[y, x] |= min(side) >= 0 or max(side) <= 0
+    mask.setflags(write=False)
     return mask
 
 
@@ -316,7 +319,7 @@ def binding_cases(root):
     ship(root / 'wrapped')
     glb(root / 'wrapped' / 'T.glb', triangles() + [-3, 2], FILES)
     run(root / 'wrapped', '--in-place')
-    check('UVs outside 0..1 wrap', snapshot(root / 'wrapped')[FILES['base']] == snapshot(root / 'inplace')[FILES['base']])
+    check('UVs outside 0..1 wrap', snapshot(root / 'wrapped')[FILES['base']] == snapshot(root.parent / 'core_cases' / 'inplace')[FILES['base']])
     span = P.coverage({(P.REPEAT, P.REPEAT): np.array(quad(.75, .1, 1.25, .3))}, (40, 40))[0]
     want = np.zeros((40, 40), bool)
     want[4:12, 30:] = want[4:12, :10] = True
@@ -529,14 +532,208 @@ def shared_cases(root):
           and (out / 'shared_inside' / 'S_orm.png').read_bytes() == before['shared_inside/S_orm.png'], text)
     code, text = run('--fleet', out)
     check('and the staged fleet checks clean', code == 0, text)
-    check('a map another ship owns keeps its padding', read(out / 'A_1' / FILES['base'])[30, 41, 0] >= 200)
+    check('a map that is also an emission map stays black outside', (out / 'A_1' / 'T_base.png').read_bytes() == before['A_1/T_base.png'])
     code, text = run(yard / 'A_1', '--out-dir', root / 'alone')
     check('one ship with shared maps is refused before writing', code == 2 and '--fleet' in text and not (root / 'alone').exists(), text)
+    # A's base is also B's emission map, or B's base on other UVs: neither ship's needs may spoil the other's.
+    other = np.array(quad(41, 16, 49, 40), float) / N       # inside the gap between A's islands
+    for role in ('emission', 'base'):
+        yard = root / f'cross_{role}'
+        ship(yard / 'A')
+        ship(yard / 'B')
+        glb(yard / 'B' / 'T.glb', other if role == 'base' else triangles(), {**FILES, role: '../A/T_base.png'})
+        before, out = snapshot(yard), root / f'cross_{role}_out'
+        code, text = run('--fleet', yard, '--out-dir', out)
+        check(f'a map that is also another ship\'s {role} stays as it is', code == 0 and snapshot(yard) == before
+              and (out / 'A' / 'T_base.png').read_bytes() == before['A/T_base.png'] and 'error' not in text, text)
+        check('while the maps of one ship alone are padded', read(out / 'A' / FILES['orm'])[30, 41].any())
+        check('and that staged fleet checks clean', run('--fleet', out)[0] == 0)
+        code, text = run(yard / 'A', '--out-dir', root / 'cross_alone')
+        check('nor can the owner be staged alone', code == 2 and '--fleet' in text and not (root / 'cross_alone').exists(), text)
+        code, text = run(yard / 'A', '--in-place')
+        after = snapshot(yard)
+        check('nor does --in-place on one ship touch it', code == 0 and 'shared with other ships' in text
+              and after['A/T_base.png'] == before['A/T_base.png'] and after['A/T_orm.png'] != before['A/T_orm.png'], text)
+
+
+def link(path, target):
+    """a folder link; on Windows a junction, which needs no special rights"""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(path))
+    else:
+        path.symlink_to(target, target_is_directory=True)
+
+
+def output_cases(root):
+    # The output folder must be new or empty: whatever is in it, or behind a link in it, stays as it is.
+    yard = root / 'links'
+    for code in ('A', 'B'):
+        ship(yard / code)
+        glb(yard / code / 'T.glb', triangles(), dict(FILES, orm='../shared_inside/S_orm.png'))
+    (yard / 'shared_inside').mkdir()
+    Image.fromarray(paint()['orm']).save(yard / 'shared_inside' / 'S_orm.png')
+    before = snapshot(yard)
+    for name in ('A', 'shared_inside'):
+        out = root / f'links_out_{name}'
+        out.mkdir()
+        link(out / name, yard / name)
+        code, text = run('--fleet', yard, '--out-dir', out)
+        check(f'an output folder with a link to the source {name} is refused', code == 2 and snapshot(yard) == before
+              and [p.name for p in out.iterdir()] == [name], text)
+        os.unlink(out / name)
+    link(root / 'links_self', yard)
+    code, text = run('--fleet', yard, '--out-dir', root / 'links_self')
+    check('an output folder that is a link to the source is refused', code == 2 and snapshot(yard) == before, text)
+    code, text = run('--fleet', yard, '--out-dir', root / 'links_self' / 'A' / 'new')
+    check('so is a new folder below that link', code == 2 and snapshot(yard) == before, text)
+    os.unlink(root / 'links_self')
+    # A ship folder that is itself a link: its real folder is a source too.
+    ship(root / 'real_ship')
+    before = snapshot(root / 'real_ship')
+    (root / 'linked_yard').mkdir()
+    link(root / 'linked_yard' / 'L', root / 'real_ship')
+    code, text = run('--fleet', root / 'linked_yard', '--out-dir', root / 'real_ship' / 'new')
+    check('an output folder inside a linked ship is refused', code == 2 and snapshot(root / 'real_ship') == before, text)
+    code, text = run('--fleet', root / 'linked_yard', '--out-dir', root / 'linked_out')
+    check('a linked ship is staged under its own name', code == 0 and snapshot(root / 'real_ship') == before
+          and run(root / 'linked_out' / 'L')[0] == 0, text)
+    os.unlink(root / 'linked_yard' / 'L')
+    # A map reached through a link would be copied to where the glb does not look.
+    ship(root / 'via')
+    (root / 'via' / 'maps').mkdir()
+    (root / 'via' / FILES['base']).rename(root / 'via' / 'maps' / FILES['base'])
+    link(root / 'via' / 'way', root / 'via' / 'maps')
+    glb(root / 'via' / 'T.glb', triangles(), dict(FILES, base='way/T_base.png'))
+    code, text = run(root / 'via', '--out-dir', root / 'via_out')
+    check('a map behind a link is refused before writing', code == 2 and 'through a link' in text and not (root / 'via_out').exists(), text)
+    os.unlink(root / 'via' / 'way')
+
     ship(root / 'stale')
-    (root / 'stale_out').mkdir()
-    (root / 'stale_out' / 'Old.glb').write_bytes(b'old')
-    code, text = run(root / 'stale', '--out-dir', root / 'stale_out')
-    check('an output folder with another glb in it is refused', code == 2 and len(list((root / 'stale_out').iterdir())) == 1, text)
+    for name in ('T.glb', 'Old.glb', FILES['base'], 'notes.txt'):
+        out = root / f'stale_{name}'
+        out.mkdir()
+        (out / name).write_bytes(b'someone else made this')
+        code, text = run(root / 'stale', '--out-dir', out)
+        check(f'an output folder that holds {name} is refused', code == 2 and snapshot(out) == {name: b'someone else made this'}, text)
+    (root / 'stale_file').write_bytes(b'x')
+    code, text = run(root / 'stale', '--out-dir', root / 'stale_file')
+    check('so is a file in its place', code == 2 and 'Traceback' not in text and (root / 'stale_file').read_bytes() == b'x', text)
+    (root / 'stale_empty').mkdir()
+    check('an empty output folder is fine', run(root / 'stale', '--out-dir', root / 'stale_empty')[0] == 0)
+
+
+def reach_cases(root):
+    # The review's case: one normal island, padded by 16, then asked for more. The scores were good already.
+    value, box = (165, 110, 245), np.zeros((N, N), bool)
+    box[16:32, 16:32] = True
+    def lone(name, ext='png'):      # noqa: E306
+        folder = root / f'reach_{name}'
+        folder.mkdir()
+        a = np.zeros((N, N, 3), np.uint8)
+        a[box] = value
+        Image.fromarray(a).save(folder / f'T_normal.{ext}', **(dict(quality=95) if ext == 'jpg' else {}))
+        glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal=f'T_normal.{ext}'), wrap=(P.CLAMP, P.CLAMP))
+        return folder, folder / f'T_normal.{ext}'
+    folder, path = lone('png')
+    run(folder, '--in-place')
+    first = read(path)
+    check('pad 16 stops at 16', (first[20, 47] == value).all() and (first[20, 50] == P.FLAT).all())
+    check('asking for what is there changes nothing', run(folder, '--pad', 16)[0] == 0 and run(folder, '--pad', 8)[0] == 0)
+    code, text = run(folder, '--pad', 32)
+    check('--pad 32 is checked, not only the scores', code == 1 and 'asked pad' in text and np.array_equal(read(path), first), text)
+    code, _ = run(folder, '--in-place', '--pad', 32)
+    second = read(path)
+    check('--pad 32 reaches 32', code == 0 and (second[20, 50] == value).all() and (second[20, 63] == value).all()
+          and (second[20, 65] == P.FLAT).all() and run(folder, '--pad', 32)[0] == 0)
+    for flags in ((), ('--pad', 8), ('--pad', 31)):
+        code, text = run(folder, '--in-place', *flags)
+        check(f'a smaller pad keeps the larger one {flags}', code == 0 and np.array_equal(read(path), second), text)
+    a = second.copy()
+    a[100, 100] = 9
+    Image.fromarray(a).save(path)
+    check('one stray texel beyond a larger pad is still seen', run(folder)[0] == 1)
+    code, _ = run(folder, '--in-place', '--fill-all')
+    check('--fill-all reaches everything, and then checks clean', code == 0 and (read(path) == value).all()
+          and run(folder, '--fill-all')[0] == 0 and run(folder)[0] == 0)
+    folder, path = lone('jpg', 'jpg')
+    run(folder, '--in-place', '--keep-format')
+    code, _ = run(folder, '--in-place', '--keep-format', '--pad', 32)
+    check('--pad 32 works on a kept JPEG', code == 0 and np.abs(read(path)[20, 50].astype(int) - value).max() < 32
+          and run(folder, '--pad', 32)[0] == 0 and run(folder)[0] == 0)
+    ship(root / 'reach_all')
+    run(root / 'reach_all', '--in-place')
+    run(root / 'reach_all', '--in-place', '--pad', 32)
+    fresh = ship(root / 'reach_fresh')
+    run(root / 'reach_fresh', '--in-place', '--pad', 32)
+    check('padding twice gives the same maps as asking once', all(
+        np.array_equal(read(root / 'reach_all' / f), read(root / 'reach_fresh' / f)) for f in FILES.values()) and len(fresh) == 4)
+
+    # A clamped map never repeats, however wide its UVs: its background is made flat like any other.
+    uv = np.array(quad(-64, 0, 192, 40), float) / N
+    for name, wrap, kept in (('clamp', (P.CLAMP, P.CLAMP), False), ('clamp_s', (P.CLAMP, P.REPEAT), False),
+                             ('repeat_s', (P.REPEAT, P.CLAMP), True), ('mirror_s', (P.MIRROR, P.CLAMP), True)):
+        for state in ('clean', 'dirty'):
+            folder = root / f'wide_{name}_{state}'
+            folder.mkdir()
+            a = np.full((N, N, 3), value, np.uint8)
+            a[40:56] = value if state == 'clean' else 0
+            a[60:110] = 9
+            Image.fromarray(a).save(folder / 'T_normal.png')
+            glb(folder / 'T.glb', uv, dict(normal='T_normal.png'), wrap=wrap)
+            run(folder, '--in-place')
+            b = read(folder / 'T_normal.png')
+            check(f'{name}, {state}: the background is {"paint and kept" if kept else "made flat"}',
+                  (b[62:104] == (9 if kept else P.FLAT)).all() and (b[:40] == value).all() and run(folder)[0] == 0)
+
+    # Black normals on an island: the gutter beside them must still be flat, even when nothing else is wrong.
+    ship(root / 'black_n')
+    run(root / 'black_n', '--in-place')
+    a = read(root / 'black_n' / FILES['normal']).copy()
+    a[100:108, 100:108] = 0
+    good = a.copy()
+    a[98:110, 98:110][~inside()[98:110, 98:110]] = 0
+    Image.fromarray(a).save(root / 'black_n' / FILES['normal'])
+    code, _ = run(root / 'black_n')
+    done, _ = run(root / 'black_n', '--in-place')
+    b = read(root / 'black_n' / FILES['normal'])
+    check('a black gutter beside black normals is found and made flat', code == 1 and done == 0 and run(root / 'black_n')[0] == 0
+          and (b[99, 100:108] == P.FLAT).all() and (b[100:108, 100:108] == 0).all() and np.array_equal(b[:80], good[:80]))
+
+    # The report never claims a change to a map that was left alone.
+    report = root / 'untouched.json'
+    ship(root / 'untouched')
+    run(root / 'untouched', '--in-place')
+    a = read(root / 'untouched' / FILES['normal']).copy()
+    a[distance(inside()) > 17] = 9
+    Image.fromarray(a).save(root / 'untouched' / FILES['normal'])
+    a = read(root / 'untouched' / FILES['base']).copy()
+    a[47, 48:50] = 90
+    Image.fromarray(a).save(root / 'untouched' / FILES['base'])
+    for flag in ('--check-only', '--in-place'):
+        run(root / 'untouched', flag, '--json', report)
+        rows = {m['role']: m for m in json.loads(report.read_text())['ships'][0]['maps']}
+        check(f'an untouched map reports the same before and after ({flag})', rows['base']['before'] == rows['base']['after']
+              and rows['normal']['before']['far_not_flat_pct'] > 50 and rows['normal']['after']['far_not_flat_pct'] == 0
+              and rows['normal']['before'] != rows['normal']['after'])
+    # A map stored inside the glb is measured, not rewritten.
+    folder = root / 'stored'
+    ship(folder)
+    g, blob = P.read_glb(folder / 'T.glb')
+    data = (folder / FILES['base']).read_bytes()
+    blob = bytes(blob) + b'\0' * (-len(blob) % 4)
+    g['images'][0] = dict(bufferView=len(g['bufferViews']), mimeType='image/png')
+    g['bufferViews'].append(dict(buffer=0, byteOffset=len(blob), byteLength=len(data)))
+    blob += data + b'\0' * (-len(data) % 4)
+    g['buffers'][0]['byteLength'] = len(blob)
+    text = json.dumps(g).encode()
+    text += b' ' * (-len(text) % 4)
+    (folder / 'T.glb').write_bytes(struct.pack('<4sIII4s', b'glTF', 2, 28 + len(text) + len(blob), len(text), b'JSON') + text
+                                   + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+    code, _ = run(folder, '--in-place', '--json', report)
+    row = next(m for m in json.loads(report.read_text())['ships'][0]['maps'] if m['role'] == 'base')
+    check('a map stored inside the glb is reported as it still is', code == 1 and row['before'] == row['after']
+          and row['before']['ring_1_2_unpadded_pct'] > 99, row)
 
 
 def broken_cases(root):
@@ -591,15 +788,30 @@ def fleet_cases(root):
     check('fleet out-dir writes the good ships and still reports the broken one', code == 1 and snapshot(yard) == before
           and sorted(p.name for p in (root / 'fleet_out').iterdir()) == ['A_dirty', 'C_ship'], text)
     check('the written fleet checks clean', run('--fleet', root / 'fleet_out')[0] == 0)
+    listing = Path.iterdir
+
+    def locked(path):
+        if path.name == 'A_dirty':
+            raise PermissionError(13, 'no access')
+        return listing(path)
+
+    Path.iterdir = locked
+    try:
+        code, text = run('--fleet', yard)
+    finally:
+        Path.iterdir = listing
+    check('a folder that may not be read is one error line, and the rest go on', code == 1 and 'PermissionError' in text
+          and 'C_ship' in text, text)
     check('fleet in-place is refused', run('--fleet', yard, '--in-place')[0] == 2 and snapshot(yard) == before)
 
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        for cases in (core_cases, rim_cases, format_cases, binding_cases, wrap_cases, review_cases, shared_cases, broken_cases,
-                      fleet_cases):
-            cases(root)
+        for cases in (core_cases, rim_cases, format_cases, binding_cases, wrap_cases, review_cases, shared_cases, output_cases,
+                      reach_cases, broken_cases, fleet_cases):
+            (root / cases.__name__).mkdir()     # apart, as a ship is also checked against the ships beside it
+            cases(root / cases.__name__)
     check('the temporary folder is gone', not root.exists())
     print('PASS pad_gutters selftest' if not bad else f'FAIL pad_gutters selftest: {bad} cases did not behave')
     return 1 if bad else 0
