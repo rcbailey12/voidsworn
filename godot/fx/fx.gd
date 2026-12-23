@@ -4720,7 +4720,7 @@ func submit_death_cut(work: Callable) -> int:
 		_death_cut_tasks[plain] = true
 		return plain
 	var turn := CutTurn.new(work)
-	var tid := WorkerThreadPool.add_task(turn.run)
+	var tid := WorkerThreadPool.add_task(CutTurn.run.bind(turn))
 	_death_cut_tasks[tid] = true
 	_cut_turns[tid] = turn
 	return hurry_death_cut(tid) if ship.dead else tid
@@ -4734,6 +4734,9 @@ var rushed_cuts := 0         # checks: how many moved to a helper lane
 
 # One cut that waits for a low-priority lane. Whoever claims it first makes it: that lane, or a helper lane the main thread
 # found free sooner. A task that comes too late does nothing.
+# Issue 4335: the queued task holds its turn (run is static, the turn is bound). A Callable of the turn's own method keeps no
+# reference, so a turn given up in the line was freed under its task. Only debug builds look for that: an exported game
+# read a null object on the worker and crashed.
 class CutTurn extends RefCounted:
 	var since := Time.get_ticks_msec()
 	var _work: Callable
@@ -4756,9 +4759,9 @@ class CutTurn extends RefCounted:
 		_lock.unlock()
 		return free
 
-	func run() -> void:
-		if claim():
-			_work.call()
+	static func run(turn: CutTurn) -> void:
+		if turn.claim():
+			turn._work.call()
 
 
 const TURN_MS := 50   # a cut not begun by then waits for more than its thread to wake: other work of the pool has the lanes
