@@ -201,6 +201,12 @@ function Open-SharedOutputHold($file) {
   return [IO.File]::Open($file, 'Open', 'Read', 'Read')
 }
 
+function ConvertFrom-SharedTextBytes([byte[]]$bytes) {
+  # What [IO.File]::ReadAllText makes of these bytes, a byte order mark included.
+  $reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes))
+  try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
 function Get-SharedAccess($file) { return (Get-Acl -LiteralPath $file).Sddl }
 function Restore-SharedAccess($file, $access) {
   $acl = Get-Acl -LiteralPath $file
@@ -459,15 +465,18 @@ function Get-SharedImportSourceHash($project, $relative, $source) {
   return ($parts -join '/')
 }
 
+function Test-SharedSidecarAllowed($relative, $text) {
+  if ($text -match '(?m)^valid\s*=\s*false\s*$' -or $text -match '(?m)^import_script/path\s*=\s*"[^\"]') { return $false }
+  # External materials or animations can change a scene without changing its GLB.
+  if ([regex]::Matches($text, 'res://(?!\.godot/imported/)[^"\r\n]+').Value | Where-Object { $_ -cne ('res://' + $relative.Substring(0, $relative.Length - 7)) }) { return $false }
+  return $true
+}
+
 function Find-SharedImportSidecars($project) {
   foreach ($sidecar in (Get-SharedGodotFiles $project)) {
     if ($sidecar.Extension -ine '.import') { continue }
     $relative = $sidecar.FullName.Substring($project.Length + 1).Replace('\', '/')
-    $text = [IO.File]::ReadAllText($sidecar.FullName)
-    if ($text -match '(?m)^valid\s*=\s*false\s*$' -or $text -match '(?m)^import_script/path\s*=\s*"[^\"]') { continue }
-    # External materials or animations can change a scene without changing its GLB.
-    if ([regex]::Matches($text, 'res://(?!\.godot/imported/)[^"\r\n]+').Value | Where-Object { $_ -cne ('res://' + $relative.Substring(0, $relative.Length - 7)) }) { continue }
-    $relative
+    if (Test-SharedSidecarAllowed $relative ([IO.File]::ReadAllText($sidecar.FullName))) { $relative }
   }
 }
 
@@ -580,10 +589,11 @@ function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySee
     $state.Replaced = ''
     $state.Kept = $false
     $state.Unproven = 0
+    $state.Flagged = 0
     $state.BadDonors = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $state.Skips = [ordered]@{ incompatible = 0; invalidDonor = 0; notReady = 0; missingSource = 0;
       privateStamp = 0; missingOptions = 0; unsafeSource = 0; sourceOrDependency = 0; options = 0;
-      notGenerated = 0; privateOutput = 0 }
+      notGenerated = 0; privateOutput = 0; readOnlyOutput = 0 }
     $target = Assert-PayloadPath $project '.godot/imported'
     $null = [IO.Directory]::CreateDirectory($target)
     $state.Target = $target
@@ -703,6 +713,7 @@ function Get-SharedDonorProblem($snapshotPath, [switch]$StructureOnly) {
       foreach ($name in $row.Outputs) {
         $info = [IO.FileInfo]::new((Resolve-SharedSafePath $row.DataDir $name))
         if (-not $info.Exists) { return "missing output $name" }
+        if ($info.IsReadOnly) { return "output $name has the read-only attribute" }
         if (-not $StructureOnly -and (Get-SharedFileHash $info.FullName) -ine $row.ExpectedHashes[$name]) {
           return "output digest mismatch for $name"
         }
@@ -818,12 +829,14 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
       $donorInputs = @()
       $donorValid = $true
       $held = $false
+      $flagged = $false
       try {
         foreach ($name in $row.Outputs) {
           $inputFile = Resolve-SharedSafePath $row.DataDir $name
           if (-not [IO.File]::Exists($inputFile)) { throw "missing donor file $name" }
           $info = [IO.FileInfo]::new($inputFile)
           if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "donor file is a link: $name" }
+          if ($info.IsReadOnly) { $flagged = $true; break }
           $actualSha = (Get-SharedFileHash $inputFile).ToLowerInvariant()
           $expectedSha = $row.ExpectedHashes[$name]
           if ($actualSha -cne $expectedSha) { throw "donor digest mismatch for $name" }
@@ -840,6 +853,7 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
         $held = Test-SharedReadError $_.Exception
       }
       if ($held) { $state.Skips.notReady++; continue }
+      if ($flagged) { $state.Skips.readOnlyOutput++; continue }
       if (-not $donorValid) {
         $null = $tainted.Add($row.Snapshot)
         $null = $state.BadDonors.Add($row.Snapshot)
@@ -1154,13 +1168,14 @@ function Publish-SharedExportDonor($root, $project, $exe, $variant = '--headless
     $state = Open-SharedImport $root $project $exe $variant -Publication $identity -LockSeconds $waitSeconds
     Save-SharedGodotSeed $state
     $name = Split-Path -Leaf $state.Snapshot
+    $left = if ($state.Unproven) { ", $($state.Unproven) left out because their stamps no longer match" } else { '' }
+    if ($state.Flagged) { $left += ", $($state.Flagged) left out because a file has the read-only attribute" }
     if ($state.Published) {
       $why = if ($state.Replaced) { ", replacing an unusable donor ($($state.Replaced))" } else { '' }
-      if ($state.Unproven) { $why += ", $($state.Unproven) left out because their stamps no longer match" }
-      return @{ Status = 'published'; Assets = $state.Published; Lines = @("shared Godot donor: published $name with $($state.Published) assets$why") }
+      return @{ Status = 'published'; Assets = $state.Published; Lines = @("shared Godot donor: published $name with $($state.Published) assets$why$left") }
     }
     if ($state.Kept) { return @{ Status = 'kept'; Assets = 0; Lines = @("shared Godot donor: $name is already in the pool and verified") } }
-    return @{ Status = 'skipped'; Assets = 0; Lines = @('shared Godot donor: not published (no asset passed verification)') }
+    return @{ Status = 'skipped'; Assets = 0; Lines = @("shared Godot donor: not published (no asset passed verification)$left") }
   } catch {
     return @{ Status = 'failed'; Assets = 0; Lines = @("shared Godot donor: not published ($($_.Exception.Message)); the export is not affected") }
   } finally {
@@ -1213,10 +1228,12 @@ function Save-SharedGodotSeed($state) {
       $source = Assert-PayloadPath $state.Project $res
       $stamp = Assert-PayloadPath $state.Target "$stem.md5"
       if (-not [IO.File]::Exists($source) -or -not [IO.File]::Exists($stamp)) { continue }
-      # Read once: what the proof below is about is also what the donor says.
+      # Read once: what the checks below are about is also what the donor says.
       $sidecarBytes = [IO.File]::ReadAllBytes($sidecar)
       $stampBytes = [IO.File]::ReadAllBytes($stamp)
-      $stampText = [Text.Encoding]::UTF8.GetString($stampBytes)
+      $sidecarText = ConvertFrom-SharedTextBytes $sidecarBytes
+      $stampText = ConvertFrom-SharedTextBytes $stampBytes
+      if (-not (Test-SharedSidecarAllowed $relative $sidecarText)) { continue }
       $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
       if (-not $sourceHash -or $stampText -notmatch '(?m)^source_md5="([0-9a-f]{32})"\r?$' -or
           $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
@@ -1232,10 +1249,13 @@ function Save-SharedGodotSeed($state) {
         if ($state.Publication) {
           # Some of these files were borrowed when the job began. Publish only what Godot's own stamp still covers, or an
           # output that went bad since would come back with a fresh hash as a good donor.
-          $stamped = Get-SharedStampedOutputs $state.Target $stem ([Text.Encoding]::UTF8.GetString($sidecarBytes)) $stampText
+          $stamped = Get-SharedStampedOutputs $state.Target $stem $sidecarText $stampText
           if (-not $stamped) { $state.Unproven++; continue }
           $names = @($stamped.Keys)
         }
+        # The read-only attribute belongs to the file, not to one name: a link would carry it, and Windows deletes no name that
+        # does. An asset with such a file is not shared, and the file keeps its attribute.
+        if (@($names + "$stem.md5" | Where-Object { [IO.FileInfo]::new((Assert-PayloadPath $state.Target $_)).IsReadOnly }).Count) { $state.Flagged++; continue }
         foreach ($name in $names) {
           $copy = Assert-PayloadPath $out $name
           $null = New-Item -ItemType HardLink -Path $copy -Target (Assert-PayloadPath $state.Target $name) -ErrorAction Stop
@@ -1278,12 +1298,23 @@ function Save-SharedGodotSeed($state) {
   } finally {
     foreach ($hold in $holds) { $hold.Dispose() }
     if (-not $state.Published -and $null -ne $access) {
-      # The receipt goes back last. If a permission cannot be put back, it still lists every output this save may have
-      # marked, and the next Clear-SharedImportLinks removes those.
+      # Only outputs that this save changed are put back, each on its own. One that cannot be put back keeps its line in the
+      # receipt, so the next Clear-SharedImportLinks removes it and Godot can import it again.
+      $stuck = @()
+      foreach ($file in $access.Keys) {
+        try {
+          if ((Get-SharedAccess $file) -ceq $access[$file]) { continue }
+          Restore-SharedAccess $file $access[$file]
+          if ((Get-SharedAccess $file) -cne $access[$file]) { throw 'its permissions are still different' }
+        } catch {
+          $stuck += [IO.Path]::GetFileName($file)
+          Write-Warning "shared Godot donor: could not put back the permissions of $($stuck[-1]): $($_.Exception.Message)"
+        }
+      }
       try {
-        foreach ($file in $access.Keys) { Restore-SharedAccess $file $access[$file] }
         if ($null -ne $linksBefore) { [IO.File]::WriteAllBytes($state.Links, $linksBefore) } else { [IO.File]::Delete($state.Links) }
-      } catch { Write-Warning "shared Godot donor: the checkout could not be put back: $($_.Exception.Message)" }
+        if ($stuck.Count) { [IO.File]::AppendAllLines($state.Links, [string[]]@($stuck | ForEach-Object { "$_`t$($shared[$_])" })) }
+      } catch { Write-Warning "shared Godot donor: could not put back the link receipt: $($_.Exception.Message)" }
     }
     # Only this save's own unfinished stage; the names go, the checkout's files stay.
     if (-not $state.Published -and [IO.Directory]::Exists($stage)) { try { [IO.Directory]::Delete($stage, $true) } catch { } }

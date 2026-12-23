@@ -100,11 +100,13 @@ const POOL_FIXTURE = String.raw`param([string]$RepoRoot, [string]$Fixture)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $RepoRoot 'tools/pc/shared_godot_import.ps1')
 $windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
-# Windows access rules do not exist on Linux. Everything else here is the real code on both.
+# Windows access rules do not exist on Linux, so a list of marked files stands in for them. Everything else here is the
+# real code on both.
 if (-not $windowsHost) {
-  function Set-PayloadReadOnly($file) { }
-  function Get-SharedAccess($file) { return '' }
-  function Restore-SharedAccess($file, $access) { }
+  $script:markedFiles = @{}
+  function Set-PayloadReadOnly($file) { $script:markedFiles[$file] = 'marked' }
+  function Get-SharedAccess($file) { return [string]$script:markedFiles[$file] }
+  function Restore-SharedAccess($file, $access) { if ($access) { $script:markedFiles[$file] = $access } else { $script:markedFiles.Remove($file) } }
 }
 $nl = [string][char]10
 $variant = '--headless --import'
@@ -413,7 +415,7 @@ Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$key/im
 
 # What a save does when an output changes after its proof. Each checkout here has a setting of its own, so no donor fits:
 # its import is cold and its outputs are its own, writable as Godot left them.
-function Get-AccessText($file) { if ($windowsHost) { return (Get-Acl -LiteralPath $file).Sddl }; return '' }
+function Get-AccessText($file) { if ($windowsHost) { return (Get-Acl -LiteralPath $file).Sddl }; return (Get-SharedAccess $file) }
 function New-ColdCheckout($attemptName, $setting) {
   $made = New-Checkout $pc 'opus3055exe' $attemptName $config.Replace('x/y=1', "x/y=$setting")
   $null = Invoke-SharedExportImportSeed $pc $made.Project $engine
@@ -538,15 +540,129 @@ foreach ($made in $cold, $mixed) {
   Assert-Undone $made 'not published' 'a donor that cannot be renamed' { Publish-SharedExportDonor $pc $made.Project $engine }
   [IO.File]::Delete($taken)
 }
-# When the permissions cannot be put back either, the receipt keeps naming the outputs, so the next clear removes them.
+# When one output's permissions cannot be put back either, the others still are, and the receipt adds only that output, so
+# the next clear leaves the rest alone.
 $realRestore = (Get-Command Restore-SharedAccess).ScriptBlock
-function Restore-SharedAccess($file, $access) { throw 'fixture access error' }
-$failAt = 3; $script:calls = 0
-Assert-Lines (Publish-SharedExportDonor $pc $cold.Project $engine 3>$null) 'failed' 'fixture disk error' 'the first error is the one reported'
-Assert-That (@([IO.File]::ReadAllLines((Join-Path $cold.Project '.godot/shared_import_links.txt'))).Count -eq 4) 'the receipt still names all four outputs'
+$heldBack = (Get-Outputs 'hit.png')[0]
+function Restore-SharedAccess($file, $access) {
+  if ([IO.Path]::GetFileName($file) -cne $heldBack) { & $realRestore $file $access } elseif ($refuse) { throw 'fixture access error' }
+}
+$half = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_2' $config.Replace('x/y=1', 'x/y=3')
+Assert-Lines (Invoke-SharedExportImportSeed $pc $half.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'another borrowed asset'
+Assert-That ((Invoke-FakeImport $half.Project) -eq 1) 'and another imported here'
+$halfLinks = Join-Path $half.Project '.godot/shared_import_links.txt'
+$halfOwn = Join-Path $half.Project ".godot/imported/$output"
+$halfAccess = Get-AccessText $halfOwn
+$borrowedLines = [IO.File]::ReadAllLines($halfLinks)
+foreach ($refuse in $true, $false) {
+  $why = if ($refuse) { 'fixture access error' } else { 'its permissions are still different' }
+  & $realRestore (Join-Path $half.Project ".godot/imported/$heldBack") $halfAccess
+  [IO.File]::WriteAllLines($halfLinks, $borrowedLines)
+  $failAt = 3; $script:calls = 0
+  $said = @(Publish-SharedExportDonor $pc $half.Project $engine 3>&1)
+  $warned = @($said | Where-Object { $_ -is [Management.Automation.WarningRecord] }) -join $nl
+  $result = @($said | Where-Object { $_ -is [hashtable] })[0]
+  Assert-Lines $result 'failed' 'fixture disk error' 'the first error is the one reported'
+  Assert-That ($warned -match "could not put back the permissions of $([regex]::Escape($heldBack)): $why") "a warning names the output: $warned"
+  Assert-That ((Get-AccessText $halfOwn) -ceq $halfAccess) 'the output after it has its own permissions again'
+  $lines = [IO.File]::ReadAllLines($halfLinks)
+  Assert-That ($borrowedLines.Count -eq 2 -and $lines.Count -eq 3 -and ($lines[0..1] -join $nl) -ceq ($borrowedLines -join $nl) -and $lines[2].StartsWith("$heldBack$([char]9)")) "the receipt adds that output only: $lines"
+}
 Set-Item function:Restore-SharedAccess $realRestore
 Set-Item function:Set-PayloadReadOnly $realReadOnly
+Clear-SharedImportLinks $half.Project
+Assert-That (-not [IO.File]::Exists((Join-Path $half.Project ".godot/imported/$heldBack")) -and [IO.File]::Exists($halfOwn)) 'and a clear removes it, but not the output beside it'
+if ($windowsHost) {
+  # An output whose owner may not change its permissions. Marking it is refused, and so is putting back what never changed.
+  $denied = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_3' $config.Replace('x/y=1', 'x/y=3')
+  Assert-Lines (Invoke-SharedExportImportSeed $pc $denied.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'a third borrowed asset'
+  Assert-That ((Invoke-FakeImport $denied.Project) -eq 1) 'and a third imported here'
+  $deniedFile = Join-Path $denied.Project ".godot/imported/$output"
+  $acl = Get-Acl -LiteralPath $deniedFile
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-3-4'), 'ChangePermissions', 'Deny'))
+  Set-Acl -LiteralPath $deniedFile -AclObject $acl
+  $deniedLinks = Join-Path $denied.Project '.godot/shared_import_links.txt'
+  Assert-Undone $denied 'not published' 'an output whose permissions may not be changed' { Publish-SharedExportDonor $pc $denied.Project $engine }
+  Assert-That (@([IO.File]::ReadAllLines($deniedLinks)).Count -eq 2) 'the receipt names the two borrowed outputs only'
+  Clear-SharedImportLinks $denied.Project
+  $imported = Join-Path $denied.Project '.godot/imported'
+  $left = @([IO.Directory]::GetFiles($imported) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
+  $own = @((Get-Outputs 'hit.png') + "$(Get-SlotImportBasename 'godot/hit.png').md5" | Sort-Object) -join ','
+  Assert-That ($left -ceq $own) "a clear keeps this checkout's own outputs and stamp: $left"
+}
 foreach ($made in $cold, $mixed) { Assert-Lines (Publish-SharedExportDonor $pc $made.Project $engine) 'published' 'with 2 assets\z' 'and the next save works' }
+
+# An .import file that changes after the save listed it is judged on the bytes the donor would store.
+$late = New-ColdCheckout 'out_20261223_134000_4' 8
+$options = @{}
+foreach ($name in 'hit.png.import', 'made.png.import') { $options[$name] = [IO.File]::ReadAllText((Join-Path $late.Project $name)) }
+$realFind = (Get-Command Find-SharedImportSidecars).ScriptBlock
+function Find-SharedImportSidecars($project) {
+  foreach ($name in $options.Keys) { [IO.File]::WriteAllText((Join-Path $project $name), $options[$name]) }
+  $found = @(& $realFind $project)
+  Assert-That ($found.Count -eq 2) 'the save lists both assets'
+  foreach ($name in $edited) { [IO.File]::WriteAllText((Join-Path $project $name), (& $edit $options[$name])) }
+  return $found
+}
+$postImport = 'import_script/path="res://post.gd"' + $nl
+$edited = @($options.Keys)
+$before = Get-TreeText $pool
+foreach ($case in @(
+    @('an import script', { param($text) $text + $postImport }),
+    @('another file of the project', { param($text) $text + 'material="res://skin.tres"' + $nl }),
+    @('a failed import', { param($text) $text + 'valid=false' + $nl }),
+    @('a failed import right behind a byte order mark', { param($text) [string][char]0xfeff + 'valid=false' + $nl + $text }))) {
+  $edit = $case[1]
+  Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'skipped' '\(no asset passed verification\)\z' "late: $($case[0])"
+  Assert-That ($before -ceq (Get-TreeText $pool)) "late: $($case[0]) : the pool is as it was"
+}
+$edited = @('made.png.import')
+$edit = { param($text) $text + $postImport }
+Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 1 assets\z' 'only the asset with late options is left out'
+Set-Item function:Find-SharedImportSidecars $realFind
+$fresh = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_5' $config.Replace('x/y=1', 'x/y=8')
+Assert-Lines (Invoke-SharedExportImportSeed $pc $fresh.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'a fresh checkout borrows the other one'
+Assert-That (-not [IO.File]::Exists((Join-Path $fresh.Project 'made.png.import')) -and (Invoke-FakeImport $fresh.Project) -eq 1) 'and imports this one with options of its own'
+
+# A file with the read-only attribute is never shared: each link to it would have the attribute too, and Windows deletes none.
+function Set-ReadOnlyFlag($file, [bool]$on) { [IO.FileInfo]::new($file).IsReadOnly = $on }
+function Test-ReadOnlyFlag($file) { return [IO.FileInfo]::new($file).IsReadOnly }
+$flagged = New-ColdCheckout 'out_20261223_134000_6' 9
+$flaggedStamp = Join-Path $flagged.Project ".godot/imported/$(Get-SlotImportBasename 'godot/made.png').md5"
+foreach ($file in $flagged.Output, $flaggedStamp) { Set-ReadOnlyFlag $file $true }
+Assert-That (Test-ReadOnlyFlag $flagged.Output) 'the output has the attribute'
+$before = Get-TreeText $pool
+Assert-Lines (Publish-SharedExportDonor $pc $flagged.Project $engine) 'skipped' '\(no asset passed verification\), 2 left out because a file has the read-only attribute\z' 'an output and a stamp with the attribute'
+Assert-That ($before -ceq (Get-TreeText $pool)) 'nothing of them reaches the pool'
+Set-ReadOnlyFlag $flaggedStamp $false
+$taken = Join-Path $pool "import-$($flagged.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $flagged.Project '.godot/shared_import_identity.json')))).compat)"
+Write-Text $taken 'in the way'
+Assert-Undone $flagged 'not published' 'a donor that cannot be renamed, beside an output with the attribute' { Publish-SharedExportDonor $pc $flagged.Project $engine }
+[IO.File]::Delete($taken)
+Assert-Lines (Publish-SharedExportDonor $pc $flagged.Project $engine) 'published' 'with 1 assets, 1 left out because a file has the read-only attribute\z' 'the other asset is shared'
+Assert-That ((Test-ReadOnlyFlag $flagged.Output) -and (Get-AccessText $flagged.Output) -ceq $flagged.Access) 'the file keeps its attribute and its permissions'
+Assert-That (-not [IO.File]::ReadAllText((Join-Path $flagged.Project '.godot/shared_import_links.txt')).Contains($output)) 'and is not listed as shared'
+Assert-That ((Get-SharedDonorProblem (Get-DonorOf $flagged)) -ceq '') 'the donor verifies'
+Set-ReadOnlyFlag $flagged.Output $false
+# The same attribute on a file that is in a donor already.
+$owner = New-ColdCheckout 'out_20261223_134000_7' 10
+Assert-Lines (Publish-SharedExportDonor $pc $owner.Project $engine) 'published' 'with 2 assets\z' 'a donor to borrow from'
+$lender = Get-DonorOf $owner
+$lent = Join-Path $lender "imported/$output"
+Set-ReadOnlyFlag $lent $true
+foreach ($quick in $true, $false) {
+  Assert-That ((Get-SharedDonorProblem $lender -StructureOnly:$quick) -match "output $([regex]::Escape($output)) has the read-only attribute") 'such a donor is not a usable one'
+}
+$borrower = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_8' $config.Replace('x/y=1', 'x/y=10')
+$lenderText = Get-TreeText $lender
+$result = Invoke-SharedExportImportSeed $pc $borrower.Project $engine
+Assert-Lines $result 'seeded' 'warm reuse .* 1 assets' 'its other asset is borrowed'
+Assert-Lines $result 'seeded' 'invalidDonor=0.*readOnlyOutput=1' 'and the reason is counted'
+Assert-That (-not [IO.File]::Exists((Join-Path $borrower.Project ".godot/imported/$output")) -and (Invoke-FakeImport $borrower.Project) -eq 1) 'that one is imported here'
+Clear-SharedImportLinks $borrower.Project
+Assert-That (-not [IO.File]::Exists((Join-Path $borrower.Project '.godot/shared_import_links.txt')) -and [IO.File]::Exists((Join-Path $borrower.Project ".godot/imported/$output"))) 'the checkout can be cleared, and keeps its own import'
+Assert-That ((Test-ReadOnlyFlag $lent) -and $lenderText -ceq (Get-TreeText $lender)) 'the donor and the attribute are as they were'
+Set-ReadOnlyFlag $lent $false
 
 # Keeping and seeding agree on what a source digest is. Two newer donors that spell theirs in small letters take both
 # places, so an export has to start as warm from them as from the one they push out.
