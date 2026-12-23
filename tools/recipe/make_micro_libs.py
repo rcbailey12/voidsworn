@@ -10,7 +10,7 @@ Grain is seeded periodic noise, as in contrib/opus/tools/issue1777/make_detail_m
 repeats over a whole hull, so it has no line, grid or rhythm (peak at most 30) and no direction (ratio at most 1.15).
 SCOPED EXCEPTION to issue 4169's blanket isotropic rule, from issue 4385: brushed brass, brushed alloy, pearl glass and
 chitin ridges must have a gentle direction, 1.6 to 2.5, along the image's x axis. No other tile may. A machine-brushed
-sheet is 5 or more, which is what reads as wallpaper.
+sheet is 5 or more, which is what reads as wallpaper. The exception is for direction only: the peak limit holds on all 25.
 
 What each number means (measure() reads all of them back from the saved bytes):
   tilt      mean angle of the normal, degrees
@@ -18,8 +18,9 @@ What each number means (measure() reads all of them back from the saved bytes):
   rms       surface_gate.py's neighbour roughness RMS, in roughness (half the alpha step, as the shader applies it). Each cap is
             60 percent of surface_gate.NOISE, so a tile over a hull atlas held to 80 percent stays inside the full limit
   seam      how far the sharpest row or column line, the wrap included, stands above the tile's own 99th percentile line
-  peak      the strongest single wave over the mean of its ring (make_detail_maps.py)
+  peak      the strongest single wave over the mean of its whole ring, on every tile (make_detail_maps.py)
   aniso     structure tensor ratio of the relief; aniso_tone is the worse of the tint and the roughness
+  lean      most degrees that the strokes of the relief, tint or roughness run off the image's x axis, 0 where none has any
 
 Run: python tools/recipe/make_micro_libs.py [--out DIR] [--check-only] [--preview FILE.jpg]      (numpy and Pillow only)
 """
@@ -50,7 +51,7 @@ WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / 'godot/assets/ships/micro'
 KITS = REPO / 'tools/blender/kits'
-SEAM, PEAK, TINT, ROUGH, CAVITY = 1 / 255, 30.0, .01, .005, .94
+SEAM, PEAK, LEAN, TINT, ROUGH, CAVITY = 1 / 255, 30.0, 5.0, .01, .005, .94
 BIG = 2 * 1024 * 1024            # tools/ci/big_files.js, held here too although that lint exempts godot/
 ISOTROPIC, DIRECTIONAL = (1.0, 1.15), (1.6, 2.5)
 
@@ -78,11 +79,13 @@ def soft(x, lo, hi):
     return t * t * (3.0 - 2.0 * t)
 
 
-def band(rng, u, small, big, stretch=1.0):
-    """Noise whose features (half a wave) run from small to big units, mean 0, deviation 1. stretch draws them out along x."""
+def band(rng, u, small, big, stretch=1.0, turn=0.0):
+    """Noise whose features (half a wave) run from small to big units, mean 0, deviation 1. stretch draws them out along x, or
+    along a line turned that many degrees from it. Only the gain of each whole wave changes, so a turned tile still wraps."""
     fx, fy, _ = waves()
     lo, hi = u / (2 * big), u / (2 * small)
-    r = np.maximum(np.hypot(fx * stretch, fy), 1e-6)
+    c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    r = np.maximum(np.hypot((fx * c + fy * s) * stretch, fy * c - fx * s), 1e-6)
     gain = np.exp(-.5 * (np.log(r / np.sqrt(lo * hi)) / (np.log(hi / lo) / 2.5)) ** 2)
     gain[np.hypot(fx, fy) > N / 2] = 0.0
     gain[0, 0] = 0.0
@@ -176,18 +179,23 @@ def warm_enamel(rng, u):
                 hues=[(pool, .008, (1, -.1, -1.8))])
 
 
-def brushed(rng, u, long):
-    """Satin metal finished by hand: overlapping strokes along x, thinned in places so none runs far, over an even bead grain."""
-    stroke = band(rng, u, .014, .035, long) * .55 + band(rng, u, .035, .08, long) * .85
+def brushed(rng, u, long, lean):
+    """Satin metal finished by hand: four passes of strokes, each leaning its own way about x and worn into the ones before it,
+    thinned in places so none runs far, over an even bead grain. One pass alone keeps its waves in a narrow fan, which is a line
+    to the peak test. The cuts leave each pass about a quarter of the sheet."""
+    stroke = 0.0
+    for turn, cut in ((-lean, -9), (lean, 0), (-lean / 3, .43), (lean / 3, .67)):
+        swathe = band(rng, u, .014, .035, long, turn) * .55 + band(rng, u, .035, .08, long, turn) * .85
+        stroke = stroke + (swathe - stroke) * soft(band(rng, u, .10, .26, 2.0), cut - .35, cut + .35)
     return stroke * (.6 + .4 * soft(band(rng, u, .08, .20, 2.0), -.8, .9)), band(rng, u, .012, .040)
 
 
 def brushed_brass(rng, u):
     """Hand-brushed temple brass: short strokes, warm tarnish blooms, a few specks of verdigris."""
-    stroke, satin = brushed(rng, u, 6.0)
+    stroke, satin = brushed(rng, u, 7.0, 28)
     bloom, pit = soft(band(rng, u, .05, .13), .6, 1.6), pits(rng, u, 7, .045)
-    return dict(h=stroke * 1.0 + satin * .60 - bloom * .2 - pit * 1.2,
-                tone=stroke * .70 + satin * .46 - bloom * .55 - pit * 1.8, rough=satin * .26 - stroke * .52 + bloom * 1.1 + pit,
+    return dict(h=stroke * 1.0 + satin * .47 - bloom * .2 - pit * 1.2,
+                tone=stroke * .70 + satin * .37 - bloom * .55 - pit * 1.8, rough=satin * .21 - stroke * .52 + bloom * 1.1 + pit,
                 cav=pit + bloom * .12, depth=.18, hues=[(bloom, .012, (.8, .1, -2.2)), (pit, .010, (-1.6, .5, .3))])
 
 
@@ -210,10 +218,10 @@ def satin_navy(rng, u):
 
 def brushed_alloy(rng, u):
     """Machined titanium trim: longer, finer strokes than the brass, clean, with faint handling scuffs."""
-    stroke, satin = brushed(rng, u, 9.0)
+    stroke, satin = brushed(rng, u, 9.0, 26)
     scuff = soft(band(rng, u, .03, .08), 1.3, 2.1)
-    return dict(h=stroke * 1.0 + satin * .66 - scuff * .4, tone=stroke * .72 + satin * .50 + scuff * .7,
-                rough=satin * .28 - stroke * .52 + scuff * 1.2, cav=scuff * .2 + soft(-stroke, 1.2, 2.6) * .3,
+    return dict(h=stroke * 1.0 + satin * .46 - scuff * .4, tone=stroke * .72 + satin * .35 + scuff * .7,
+                rough=satin * .20 - stroke * .52 + scuff * 1.2, cav=scuff * .2 + soft(-stroke, 1.2, 2.6) * .3,
                 depth=.12, hues=[(band(rng, u, .08, .18), .005, (-1, .0, .8))])
 
 
@@ -547,8 +555,9 @@ def local_contrast(lum):
 
 
 def direction(gx, gy):
-    e = np.linalg.eigvalsh([[(gx * gx).mean(), (gx * gy).mean()], [(gx * gy).mean(), (gy * gy).mean()]])
-    return float(e[1] / max(e[0], 1e-12))
+    """(structure tensor ratio, degrees between the strokes and the image's x axis). Strokes run across the steepest slope."""
+    e, way = np.linalg.eigh([[(gx * gx).mean(), (gx * gy).mean()], [(gx * gy).mean(), (gy * gy).mean()]])
+    return float(e[1] / max(e[0], 1e-12)), float(np.degrees(np.arctan2(abs(way[0, 1]), abs(way[1, 1]))))
 
 
 def lines(x):
@@ -567,29 +576,27 @@ def rings():
     return ring, np.maximum(np.bincount(ring.ravel()), 1)
 
 
-def peak(x, directional):
-    """make_detail_maps.py's line and grid test. A tile with a direction is not even round the ring, so each of its waves is
-    held to the larger of the ring mean and its own 15 x 15 neighbourhood: a grid is a lone spike in both."""
+def peak(x):
+    """make_detail_maps.py's line and grid test: each wave over the mean of its whole ring, whether or not the tile has a direction."""
     ring, count = rings()
     p = np.abs(np.fft.fft2(np.float32(x - x.mean()))).astype(float) ** 2
     back = (np.bincount(ring.ravel(), p.ravel()) / count)[ring]
-    if directional:
-        back = np.maximum(back, _box(np.pad(p, 7, 'wrap'), 7)[7:-7, 7:-7])
     ok = (ring >= 6) & (ring < N // 2) & (p > p.sum() * 1e-5)
     return float((p[ok] / back[ok]).max()) if ok.any() else 0.0
 
 
-def measure(a, n, directional=False):
+def measure(a, n):
     """Every number issue 4385 sets a target for, decoded the way the hull shader decodes the pair."""
     tint, delta = a[..., :3] / 255.0 * 2, (a[..., 3] / 255.0 - .5) / 2
     xy = n[..., :2] / 255.0 * 2 - 1
     z = np.sqrt(np.maximum(1 - (xy ** 2).sum(2), .04))
     sx, sy, lum = xy[..., 0] / z, xy[..., 1] / z, tint @ LUMA
-    tones = [direction(np.roll(x, -1, 1) - np.roll(x, 1, 1), np.roll(x, -1, 0) - np.roll(x, 1, 0)) for x in (lum, delta)]
+    ways = [direction(sx, sy)] + [direction(np.roll(x, -1, 1) - np.roll(x, 1, 1), np.roll(x, -1, 0) - np.roll(x, 1, 0)) for x in (lum, delta)]
     step, _ = roughness_rms(a[..., 3], np.ones((N, N), bool))
     return dict(tilt=float(np.degrees(np.arccos(z)).mean()), contrast=local_contrast(lum), rms=step / 2,
-                aniso=direction(sx, sy), aniso_tone=max(tones),
-                peak=max(peak(x, directional) for x in (sx, sy, lum, delta, n[..., 2] / 255.0)),
+                aniso=ways[0][0], aniso_tone=max(ways[1][0], ways[2][0]),
+                lean=max([lean for ratio, lean in ways if ratio > ISOTROPIC[1]], default=0.0),
+                peak=max(peak(x) for x in (sx, sy, lum, delta, n[..., 2] / 255.0)),
                 seam=max(lines(x[..., c]) for x, c in [(a, c) for c in range(4)] + [(n, c) for c in range(3)]),
                 tint=[float(v) for v in tint.mean((0, 1))], rough=float(delta.mean()), cavity=float(n[..., 2].mean() / 255),
                 spare=int(n[..., 3].min()))
@@ -600,6 +607,8 @@ def faults(m, targets):
     out = [f'{key} {m[key]:.4f} is outside {lo} to {hi}' for key, (lo, hi) in targets.items() if not lo <= m[key] <= hi]
     if m['aniso_tone'] > targets['aniso'][1]:
         out.append(f"tint or roughness has a direction ({m['aniso_tone']:.2f}, limit {targets['aniso'][1]})")
+    if m['lean'] > LEAN:
+        out.append(f"strokes lean {m['lean']:.1f} degrees off the image's x axis (limit {LEAN:.0f})")
     if m['seam'] >= SEAM:
         out.append(f"seam {m['seam'] * 255:.2f}/255 is not under 1/255")
     if m['peak'] > PEAK:
@@ -670,10 +679,10 @@ def describe(table):
         version=VERSION, seed=SEED, size=N, issues=[4385, 4366], generator='tools/recipe/make_micro_libs.py',
         encoding=dict(a='linear: rgb = tint / 2, a = 0.5 + roughness delta * 2',
                       n='rg = tangent normal, OpenGL green up, b = cavity (multiplies AO), a = 255 spare'),
-        invariants=dict(seam_below=round(SEAM, 6), peak_max=PEAK, tint_mean=[1 - TINT, 1 + TINT], roughness_delta_mean=[-ROUGH, ROUGH],
+        invariants=dict(seam_below=round(SEAM, 6), peak_max=PEAK, lean_max=LEAN, tint_mean=[1 - TINT, 1 + TINT], roughness_delta_mean=[-ROUGH, ROUGH],
                         cavity_mean_min=CAVITY, isotropic_ratio=list(ISOTROPIC), directional_ratio=list(DIRECTIONAL)),
         directional_exception='Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, '
-                              '1.6 to 2.5 along image x. Every other tile keeps issue 4169\'s isotropic rule.',
+                              '1.6 to 2.5 along image x. Every other tile keeps issue 4169\'s isotropic rule, and all 25 keep its peak limit.',
         factions={f: dict(index=i, tile_units=round(units(f, table), 5), zones=zone_map(lib['zones']),
                           lights=zone_map(lib['lights']), materials=[]) for i, (f, lib) in enumerate(LIBRARIES.items())})
 
@@ -705,10 +714,10 @@ def check_library(folder=OUT, only=None):
                     out.append(f'{path.name}: hash is not the one in micro_libs.json')
             except (OSError, ValueError, KeyError) as e:
                 return out + [f'{path.name}: {e}']
-        m = measure(*pair, spec['directional'])
-        if rounded(m).keys() != entry['measured'].keys() or not np.allclose(
-                np.hstack(list(m.values())), np.hstack(list(entry['measured'].values())), rtol=1e-3, atol=2e-5):
-            out.append(f'{base}: measured values are not the ones in micro_libs.json')
+        m, saved = measure(*pair), entry['measured']
+        off = [k for k in sorted({*m, *saved}) if k not in m or k not in saved or not np.allclose(m[k], saved[k], rtol=1e-3, atol=2e-5)]
+        if off:
+            out.append(f"{base}: measured values are not the ones in micro_libs.json ({', '.join(off)})")
         return out + [f'{base}: {why}' for why in faults(m, spec['targets'])]
 
     jobs = [job for job in tiles() if only is None or job[-1] in only]
@@ -730,7 +739,7 @@ def build(folder=OUT):
     def tile(job):
         faction, slot, spec, base = job
         pair = make(faction, slot, spec, units(faction, table))
-        m = measure(*pair, spec['directional'])
+        m = measure(*pair)
         blobs = []
         for x in pair:
             buf = io.BytesIO()

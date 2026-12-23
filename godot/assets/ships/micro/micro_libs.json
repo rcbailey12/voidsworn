@@ -14,6 +14,7 @@
  "invariants": {
   "seam_below": 0.003922,
   "peak_max": 30.0,
+  "lean_max": 5.0,
   "tint_mean": [
    0.99,
    1.01
@@ -32,7 +33,7 @@
    2.5
   ]
  },
- "directional_exception": "Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, 1.6 to 2.5 along image x. Every other tile keeps issue 4169's isotropic rule.",
+ "directional_exception": "Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, 1.6 to 2.5 along image x. Every other tile keeps issue 4169's isotropic rule, and all 25 keep its peak limit.",
  "factions": {
   "sunward": {
    "index": 0,
@@ -93,6 +94,7 @@
       "rms": 0.01202,
       "aniso": 1.00727,
       "aniso_tone": 1.02849,
+      "lean": 0.0,
       "peak": 20.26494,
       "seam": 0.00131,
       "tint": [
@@ -143,6 +145,7 @@
       "rms": 0.00754,
       "aniso": 1.0335,
       "aniso_tone": 1.02091,
+      "lean": 0.0,
       "peak": 16.50154,
       "seam": 0.00119,
       "tint": [
@@ -188,30 +191,31 @@
       ]
      },
      "measured": {
-      "tilt": 2.21269,
+      "tilt": 2.21283,
       "contrast": 0.02008,
       "rms": 0.01103,
-      "aniso": 2.30477,
-      "aniso_tone": 2.02044,
-      "peak": 12.71506,
-      "seam": 0.00244,
+      "aniso": 2.08093,
+      "aniso_tone": 1.73921,
+      "lean": 0.3741,
+      "peak": 25.40468,
+      "seam": 0.00183,
       "tint": [
        1.00038,
        1.00033,
        1.00074
       ],
-      "rough": -0.0,
-      "cavity": 0.99618,
+      "rough": 0.0,
+      "cavity": 0.99611,
       "spare": 255
      },
      "files": {
       "a": {
        "file": "voidsworn_2_brushed_brass_a.png",
-       "sha256": "db0a8e38a87aad87b0918f7697ffdd950ac65c6e9e9dad3fe25eaed80b892451"
+       "sha256": "2aa82a8fe43fc8100391e1a63699b89fdbef419c17d08a7ed2d86d2458a8b825"
       },
       "n": {
        "file": "voidsworn_2_brushed_brass_n.png",
-       "sha256": "f20b25067f8737d0f90896a803a4e7a0a5eb19fd5c48e5391e29bf6549ce1792"
+       "sha256": "c755e0e6e7871cdff338e4527da0997f6ee5de9e6dd0077a05ad4c3d0a6e00c2"
       }
      }
     },
@@ -243,6 +247,7 @@
       "rms": 0.01203,
       "aniso": 1.01491,
       "aniso_tone": 1.01674,
+      "lean": 0.0,
       "peak": 20.15446,
       "seam": 0.00099,
       "tint": [
@@ -323,6 +328,7 @@
       "rms": 0.00754,
       "aniso": 1.02089,
       "aniso_tone": 1.01666,
+      "lean": 0.0,
       "peak": 18.75046,
       "seam": 0.00078,
       "tint": [
@@ -368,30 +374,31 @@
       ]
      },
      "measured": {
-      "tilt": 1.71662,
+      "tilt": 1.71655,
       "contrast": 0.02008,
       "rms": 0.01103,
-      "aniso": 2.02714,
-      "aniso_tone": 1.90606,
-      "peak": 11.00746,
-      "seam": 0.00148,
+      "aniso": 2.14705,
+      "aniso_tone": 1.89107,
+      "lean": 1.44885,
+      "peak": 24.18677,
+      "seam": 0.0029,
       "tint": [
-       0.99999,
+       1.00001,
        1.0,
-       1.00001
+       1.0
       ],
       "rough": -0.0,
-      "cavity": 0.99833,
+      "cavity": 0.99846,
       "spare": 255
      },
      "files": {
       "a": {
        "file": "hegemony_1_brushed_alloy_a.png",
-       "sha256": "96684d7fd148e64d8893d77d8919a76210694dfc785002602cacf0fa960245d3"
+       "sha256": "0c0971e11379ca687f3f6397182a99e80653305c20ae33b4121a30b101a3e0f2"
       },
       "n": {
        "file": "hegemony_1_brushed_alloy_n.png",
-       "sha256": "c038229f15b5c40f151446c06e0ad982935028d3537a1e924f5226eb4c7832f9"
+       "sha256": "2043c92676c20d93e2a8201f8286e0fe004e7ba4fa52071ccec4117ad3440db9"
       }
      }
     },
@@ -423,6 +430,7 @@
       "rms": 0.00754,
       "aniso": 1.02174,
       "aniso_tone": 1.02222,
+      "lean": 0.0,
       "peak": 16.20971,
       "seam": 0.00056,
       "tint": [
@@ -473,6 +481,7 @@
       "rms": 0.01103,
       "aniso": 1.01429,
       "aniso_tone": 1.00694,
+      "lean": 0.0,
       "peak": 19.06566,
       "seam": 0.00214,
       "tint": [
@@ -559,6 +568,7 @@
       "rms": 0.01352,
       "aniso": 1.0113,
       "aniso_tone": 1.0144,
+      "lean": 0.0,
       "peak": 16.6647,
       "seam": 0.00202,
       "tint": [
@@ -609,6 +619,7 @@
       "rms": 0.01203,
       "aniso": 1.0267,
       "aniso_tone": 1.03451,
+      "lean": 0.0,
       "peak": 18.83791,
       "seam": 0.00133,
       "tint": [
@@ -659,6 +670,7 @@
       "rms": 0.01352,
       "aniso": 1.01195,
       "aniso_tone": 1.02012,
+      "lean": 0.0,
       "peak": 16.34054,
       "seam": 0.00224,
       "tint": [
@@ -709,6 +721,7 @@
       "rms": 0.01352,
       "aniso": 1.00895,
       "aniso_tone": 1.01163,
+      "lean": 0.0,
       "peak": 20.47071,
       "seam": 0.00224,
       "tint": [
@@ -786,6 +799,7 @@
       "rms": 0.00369,
       "aniso": 1.04664,
       "aniso_tone": 1.04905,
+      "lean": 0.0,
       "peak": 14.80249,
       "seam": 0.00048,
       "tint": [
@@ -836,6 +850,7 @@
       "rms": 0.00754,
       "aniso": 1.02015,
       "aniso_tone": 1.01323,
+      "lean": 0.0,
       "peak": 21.67672,
       "seam": 0.00115,
       "tint": [
@@ -886,6 +901,7 @@
       "rms": 0.00754,
       "aniso": 1.08636,
       "aniso_tone": 1.02119,
+      "lean": 0.0,
       "peak": 22.08708,
       "seam": 0.00089,
       "tint": [
@@ -936,6 +952,7 @@
       "rms": 0.00754,
       "aniso": 1.00916,
       "aniso_tone": 1.01372,
+      "lean": 0.0,
       "peak": 19.58397,
       "seam": 0.00082,
       "tint": [
@@ -1020,7 +1037,8 @@
       "rms": 0.00506,
       "aniso": 2.34292,
       "aniso_tone": 1.92471,
-      "peak": 10.47452,
+      "lean": 0.29259,
+      "peak": 25.95954,
       "seam": 0.00108,
       "tint": [
        1.0,
@@ -1070,6 +1088,7 @@
       "rms": 0.00754,
       "aniso": 1.01422,
       "aniso_tone": 1.01561,
+      "lean": 0.0,
       "peak": 23.18094,
       "seam": 0.00114,
       "tint": [
@@ -1120,6 +1139,7 @@
       "rms": 0.00506,
       "aniso": 1.09279,
       "aniso_tone": 1.04439,
+      "lean": 0.0,
       "peak": 20.21384,
       "seam": 0.00049,
       "tint": [
@@ -1170,6 +1190,7 @@
       "rms": 0.00754,
       "aniso": 1.05998,
       "aniso_tone": 1.02029,
+      "lean": 0.0,
       "peak": 20.76472,
       "seam": 0.00202,
       "tint": [
@@ -1253,7 +1274,8 @@
       "rms": 0.01103,
       "aniso": 2.27377,
       "aniso_tone": 1.80322,
-      "peak": 11.3831,
+      "lean": 0.52258,
+      "peak": 23.58529,
       "seam": 0.00166,
       "tint": [
        1.0,
@@ -1303,6 +1325,7 @@
       "rms": 0.01103,
       "aniso": 1.03068,
       "aniso_tone": 1.01942,
+      "lean": 0.0,
       "peak": 16.7088,
       "seam": 0.00107,
       "tint": [
@@ -1353,6 +1376,7 @@
       "rms": 0.00754,
       "aniso": 1.02075,
       "aniso_tone": 1.03149,
+      "lean": 0.0,
       "peak": 17.55191,
       "seam": 0.00095,
       "tint": [
@@ -1403,6 +1427,7 @@
       "rms": 0.01103,
       "aniso": 1.0191,
       "aniso_tone": 1.01408,
+      "lean": 0.0,
       "peak": 17.73506,
       "seam": 0.00166,
       "tint": [
@@ -1461,6 +1486,7 @@
       "rms": 0.01103,
       "aniso": 1.0062,
       "aniso_tone": 1.00838,
+      "lean": 0.0,
       "peak": 23.94229,
       "seam": 0.00134,
       "tint": [
