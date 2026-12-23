@@ -876,7 +876,7 @@ func _queue_parallel_paint_primes(stager: STAGE_IN, LOOK, after_idx: int, cache:
 			var src: Material = mi.get_active_material(i)
 			if src == null or LOOK.is_hull_baked(src, fac):
 				continue
-			var k := "%d|%s|%s|%d" % [src.get_instance_id(), fac, LOOK.pilot_arm(), int(LOOK_BENT_NORMAL.enabled())]
+			var k := "%d|%s|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm(), LOOK_BENT_NORMAL.cache_key(src)]
 			if not cache.has(k):
 				cache[k] = LOOK.hull(src, fac, true)
 			var mat: Material = cache[k]
@@ -923,7 +923,7 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 					seen_shader_sigs[STAGE_IN._warm_material_key(src)] = true
 				stage_us["look_baked_hits"] = int(stage_us.get("look_baked_hits", 0)) + 1
 				continue
-			var k := "%d|%s|%s|%d" % [src.get_instance_id(), fac, LOOK.pilot_arm(), int(LOOK_BENT_NORMAL.enabled())]
+			var k := "%d|%s|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm(), LOOK_BENT_NORMAL.cache_key(src)]
 			var t0 := Time.get_ticks_usec()
 			var cache: Dictionary = _look_cache if stage_paint == null else stage_paint["base"]
 			var made := not cache.has(k)

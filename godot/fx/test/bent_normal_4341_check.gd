@@ -266,8 +266,129 @@ func _check_ship_view_intact_hook_and_toggle() -> void:
 	_check(sv.bent_normal_bound == 0 and reset_hull_mat != null and not reset_hull_mat.bent_normal_enabled,
 		"ShipView._look() cleanly clears loader-bound bent normals when VS_BENT_NORMALS=0 is restored")
 
+	# 4. Round 3 regression: loader-owned dir A (red) -> dir B (blue) -> empty dir re-resolves and clears cleanly,
+	#    while authored (non-loader) bindings stay preserved across directory switches.
+	var dir_a := temp_dir.path_join("dir_a")
+	var dir_b := temp_dir.path_join("dir_b")
+	var dir_empty := temp_dir.path_join("dir_empty")
+	DirAccess.make_dir_recursive_absolute(dir_empty)
+	var red_col := Color(0.92, 0.16, 0.20, 1.0)
+	var blue_col := Color(0.18, 0.24, 0.94, 1.0)
+	_check(_write_fixture_png(dir_a.path_join("C14s_23/C14s_23_parts_bent_normal.png"), red_col)
+		and _write_fixture_png(dir_b.path_join("C14s_23/C14s_23_parts_bent_normal.png"), blue_col),
+		"wrote dir A (red) and dir B (blue) bent normal fixtures")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	var switch_mat := StandardMaterial3D.new()
+	switch_mat.resource_name = "C14s_23_parts.001"
+	switch_mat.ao_enabled = true
+	switch_mat.ao_texture = pooled_ao
+	OS.set_environment(BN.ENV_DIR, dir_a)
+	var ok_a := BN.apply(switch_mat, "C14s_23")
+	var px_a := switch_mat.bent_normal_texture.get_image().get_pixel(0, 0) if ok_a and switch_mat.bent_normal_texture != null else Color.BLACK
+	OS.set_environment(BN.ENV_DIR, dir_b)
+	var ok_b := BN.apply(switch_mat, "C14s_23")
+	var px_b := switch_mat.bent_normal_texture.get_image().get_pixel(0, 0) if ok_b and switch_mat.bent_normal_texture != null else Color.BLACK
+	OS.set_environment(BN.ENV_DIR, dir_empty)
+	var ok_empty := BN.apply(switch_mat, "C14s_23")
+	_check(ok_a and px_a.r > 0.8 and px_a.b < 0.3,
+		"loader binds dir A red bent normal on pooled C14s_23_parts.001")
+	_check(ok_b and px_b.b > 0.8 and px_b.r < 0.3,
+		"loader re-resolves dir A -> dir B to blue bent normal on same pooled material")
+	_check(not ok_empty and not switch_mat.bent_normal_enabled and switch_mat.bent_normal_texture == null,
+		"loader clears loader-owned binding when switching dir B -> empty dir")
+
+	var authored_tex := _make_dummy_tex(Color(0.25, 0.85, 0.50, 1.0))
+	var authored_mat := StandardMaterial3D.new()
+	authored_mat.resource_name = "C14s_23_parts.001"
+	BN.bind(authored_mat, authored_tex)
+	OS.set_environment(BN.ENV_DIR, dir_empty)
+	_check(BN.apply(authored_mat, "C14s_23") and authored_mat.bent_normal_texture == authored_tex,
+		"authored (non-loader) bent normal binding stays preserved when VS_BENT_NORMAL_DIR is empty")
+
+	# 5. Round 3 regression: ShipView._look_cache must not serve stale material across:
+	#    (a) dir A -> off -> dir B, and (b) empty -> dir A on the same source material.
+	var sv_ab := SV.new()
+	root.add_child(sv_ab)
+	sv_ab.set_process(false)
+	sv_ab.fac = "hullbreakers"
+	sv_ab.code = "C14s_23"
+	sv_ab.hull = Node3D.new()
+	sv_ab.add_child(sv_ab.hull)
+	var mi_ab := MeshInstance3D.new()
+	var box_ab := BoxMesh.new()
+	var src_ab := StandardMaterial3D.new()
+	src_ab.resource_name = "C14s_23_parts.001"
+	src_ab.ao_enabled = true
+	src_ab.ao_texture = pooled_ao
+	box_ab.material = src_ab
+	mi_ab.mesh = box_ab
+	sv_ab.hull.add_child(mi_ab)
+	sv_ab._collect(sv_ab.hull)
+
+	# Sequence (a): dir A -> off -> dir B
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.set_environment(BN.ENV_DIR, dir_a)
+	sv_ab._look()
+	var mat_a := mi_ab.get_active_material(0) as BaseMaterial3D
+	var active_px_a := mat_a.bent_normal_texture.get_image().get_pixel(0, 0) if mat_a != null and mat_a.bent_normal_texture != null else Color.BLACK
+	_check(sv_ab.bent_normal_bound == 1 and mat_a != null and mat_a.bent_normal_enabled and active_px_a.r > 0.8 and active_px_a.b < 0.3,
+		"ShipView sequence dir A -> off -> dir B: dir A binds red active material")
+
+	OS.set_environment(BN.ENV_TOGGLE, "0")
+	mi_ab.set_surface_override_material(0, null)
+	sv_ab._look()
+	var mat_off := mi_ab.get_active_material(0) as BaseMaterial3D
+	_check(sv_ab.bent_normal_bound == 0 and mat_off != null and not mat_off.bent_normal_enabled,
+		"ShipView sequence dir A -> off -> dir B: off clears active material")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.set_environment(BN.ENV_DIR, dir_b)
+	mi_ab.set_surface_override_material(0, null)
+	sv_ab._look()
+	var mat_b := mi_ab.get_active_material(0) as BaseMaterial3D
+	var active_px_b := mat_b.bent_normal_texture.get_image().get_pixel(0, 0) if mat_b != null and mat_b.bent_normal_texture != null else Color.BLACK
+	_check(sv_ab.bent_normal_bound == 1 and mat_b != null and mat_b.bent_normal_enabled and active_px_b.b > 0.8 and active_px_b.r < 0.3,
+		"ShipView sequence dir A -> off -> dir B: dir B binds fresh blue active material (no stale red cache)")
+
+	# Sequence (b): empty -> dir A on a fresh source material
+	var sv_ea := SV.new()
+	root.add_child(sv_ea)
+	sv_ea.set_process(false)
+	sv_ea.fac = "hullbreakers"
+	sv_ea.code = "C14s_23"
+	sv_ea.hull = Node3D.new()
+	sv_ea.add_child(sv_ea.hull)
+	var mi_ea := MeshInstance3D.new()
+	var box_ea := BoxMesh.new()
+	var src_ea := StandardMaterial3D.new()
+	src_ea.resource_name = "C14s_23_parts.001"
+	src_ea.ao_enabled = true
+	src_ea.ao_texture = pooled_ao
+	box_ea.material = src_ea
+	mi_ea.mesh = box_ea
+	sv_ea.hull.add_child(mi_ea)
+	sv_ea._collect(sv_ea.hull)
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.set_environment(BN.ENV_DIR, dir_empty)
+	sv_ea._look()
+	var mat_empty := mi_ea.get_active_material(0) as BaseMaterial3D
+	_check(sv_ea.bent_normal_bound == 0 and mat_empty != null and not mat_empty.bent_normal_enabled,
+		"ShipView sequence empty -> dir A: empty dir leaves active material unbound")
+
+	OS.set_environment(BN.ENV_DIR, dir_a)
+	mi_ea.set_surface_override_material(0, null)
+	sv_ea._look()
+	var mat_ea_on := mi_ea.get_active_material(0) as BaseMaterial3D
+	var active_px_ea := mat_ea_on.bent_normal_texture.get_image().get_pixel(0, 0) if mat_ea_on != null and mat_ea_on.bent_normal_texture != null else Color.BLACK
+	_check(sv_ea.bent_normal_bound == 1 and mat_ea_on != null and mat_ea_on.bent_normal_enabled and active_px_ea.r > 0.8 and active_px_ea.b < 0.3,
+		"ShipView sequence empty -> dir A: switching to dir A binds red active material (no stale empty cache)")
+
 	OS.unset_environment(BN.ENV_TOGGLE)
 	OS.unset_environment(BN.ENV_DIR)
+	sv_ab.free()
+	sv_ea.free()
 	sv.free()
 
 

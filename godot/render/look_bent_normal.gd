@@ -17,6 +17,8 @@ const ENV_TOGGLE := "VS_BENT_NORMALS"
 const ENV_DIR := "VS_BENT_NORMAL_DIR"
 const META_PATH := "look_bent_normal_path"
 const META_OVERRIDE := "bent_normal_path"
+const META_LOADER_OWNED := "look_bent_normal_loader_owned"
+const META_CONTEXT := "look_bent_normal_context"
 const POOLED_TEX_PREFIX := "res://gen/tex/"
 const SUFFIX := "_bent_normal.png"
 const STRIP_SUFFIXES := ["_bent_normal", "_occlusion", "_normal", "_orm", "_ao"]
@@ -192,7 +194,8 @@ static func load_texture(path: String) -> Texture2D:
 # Bind a tangent-space bent normal Texture2D onto a StandardMaterial3D or ORMMaterial3D.
 # Godot 4.5+ always evaluates BENT_NORMAL_MAP in OpenGL tangent space (+X right, +Y up, +Z out)
 # alongside the material's AO channel; existing AO / LOOK.ao_floor settings stay untouched.
-static func bind(mat: Material, tex: Texture2D, source_path := "") -> bool:
+# Direct calls default to loader_owned=false (authored binding, preserved across directory switches).
+static func bind(mat: Material, tex: Texture2D, source_path := "", loader_owned := false) -> bool:
 	var m := mat as BaseMaterial3D
 	if m == null or tex == null:
 		return false
@@ -201,6 +204,15 @@ static func bind(mat: Material, tex: Texture2D, source_path := "") -> bool:
 	var recorded := source_path if not source_path.is_empty() else tex.resource_path
 	if not recorded.is_empty():
 		m.set_meta(META_PATH, recorded)
+	elif m.has_meta(META_PATH):
+		m.remove_meta(META_PATH)
+	if loader_owned:
+		m.set_meta(META_LOADER_OWNED, true)
+	else:
+		if m.has_meta(META_LOADER_OWNED):
+			m.remove_meta(META_LOADER_OWNED)
+		if m.has_meta(META_CONTEXT):
+			m.remove_meta(META_CONTEXT)
 	return true
 
 
@@ -209,33 +221,63 @@ static func is_bound(mat: Material) -> bool:
 	return m != null and m.bent_normal_enabled and m.bent_normal_texture != null
 
 
+static func is_loader_owned(mat: Material) -> bool:
+	return mat != null and mat.has_meta(META_LOADER_OWNED) and bool(mat.get_meta(META_LOADER_OWNED))
+
+
+# Stable identity key for downstream material caches (such as ShipView._look_cache) distinguishing
+# unbound/disabled state ("") from each bound bent normal texture instance and resolved path.
+static func cache_key(mat: Material) -> String:
+	if not is_bound(mat):
+		return ""
+	var m := mat as BaseMaterial3D
+	var recorded := str(m.get_meta(META_PATH, m.bent_normal_texture.resource_path))
+	return "%d|%s" % [m.bent_normal_texture.get_instance_id(), recorded]
+
+
 static func clear(mat: Material) -> void:
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return
 	m.bent_normal_enabled = false
 	m.bent_normal_texture = null
-	if m.has_meta(META_PATH):
-		m.remove_meta(META_PATH)
+	for meta in [META_PATH, META_LOADER_OWNED, META_CONTEXT]:
+		if m.has_meta(meta):
+			m.remove_meta(meta)
+
+
+static func _search_context(hull_code: String, extra_roots: PackedStringArray) -> String:
+	return "%s|%s|%s" % [hull_code.strip_edges(), OS.get_environment(ENV_DIR).strip_edges(), ",".join(extra_roots)]
 
 
 # Detect and bind an optional bent normal texture onto `mat`. Returns true if bent normals are active
-# on `mat` after the call, false on a graceful no-op. When VS_BENT_NORMALS=0, clears any previously
-# loader-bound bent normal so cached/reused scene materials cleanly disable for A/B control captures.
+# on `mat` after the call, false on a graceful no-op.
+# - Authored (non-loader) bindings are preserved untouched when enabled.
+# - Loader-owned bindings re-resolve whenever the search context (hull_code, VS_BENT_NORMAL_DIR, or
+#   extra_roots) changes, rebinding on a hit or clearing cleanly on a miss.
+# - When VS_BENT_NORMALS=0, clears any loader-owned binding so A/B control captures stay clean.
 static func apply(mat: Material, hull_code := "", extra_roots: PackedStringArray = PackedStringArray()) -> bool:
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return false
+	var owned := is_loader_owned(m)
 	if not enabled():
-		if m.has_meta(META_PATH):
+		if owned:
 			clear(m)
 		return false
-	if is_bound(m):
+	if is_bound(m) and not owned:
+		return true
+	var ctx := _search_context(hull_code, extra_roots)
+	if owned and is_bound(m) and str(m.get_meta(META_CONTEXT, "")) == ctx:
 		return true
 	for bn_path in candidate_paths(m, hull_code, extra_roots):
 		var tex := load_texture(bn_path)
 		if tex != null:
-			return bind(m, tex, bn_path)
+			bind(m, tex, bn_path, true)
+			m.set_meta(META_CONTEXT, ctx)
+			return true
+	if owned:
+		clear(m)
 	return false
 
 

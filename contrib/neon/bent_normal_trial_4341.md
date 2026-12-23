@@ -74,9 +74,9 @@ External `Image.load_from_file()` PNGs have no BC5/RGTC mipmaps; before final si
 - `process/hdr_as_srgb=false` (Non-Color linear data)
 
 **Mandatory Bind Verification on Every ON Run:**
-Confirm the `look_bench` log prints BOTH lines on the ON run (and neither line on the OFF run), so an empty bind can never masquerade as a valid A/B result:
-- `[bent_normal] V15_37: bound 2 material(s)`
-- `[bent_normal] C14s_23: bound 2 material(s)` (covering `C14s_23_hull`, `C14s_23_parts`, and `C14s_23_parts.001`)
+Confirm the `look_bench` log prints BOTH lines on the ON run (and neither line on the OFF run), and verify all expected exterior surface roles and material IDs bind cleanly (so an empty bind or skipped turret material can never masquerade as a valid A/B result):
+- `[bent_normal] V15_37: bound 2 material(s)` (`V15_37_hull` and `V15_37_parts`)
+- `[bent_normal] C14s_23: bound 3 material(s)` on split-turret exports (`C14s_23_hull`, `C14s_23_parts`, and `C14s_23_parts.001`), or `bound 2 material(s)` when parts share one material instance; glow and interior materials stay unbound.
 
 Also capture a first-damage pair (intact frame vs 1-hit damaged frame at camera 26) to prove zero specular pop when `fx_hull.gd` swaps from intact `StandardMaterial3D` to `damage_material()`.
 
