@@ -379,15 +379,17 @@ to the builder. It never uses up a review round. Passing the gate is not a revie
 **Pure rebases keep their reviews (R594).** Every code change still needs two blind `CODE PASS` verdicts from two
 non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
 `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main` decides, never a person's reading.
-Only its answer `EQUIVALENT` counts: git's own replay of the reviewed branch gives the same files, and every added and removed
-line is the reviewed one, and main changed no line of the top-level function, class or section around them. A file whose
-blocks the tool cannot read with certainty counts as one block. The head must sit on the current main commit. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
-another order. One changed line, a conflict resolved by hand or an added commit is `CHANGED` and gets two new blind reviews.
+Only its answer `EQUIVALENT` counts. It compares whole files and never reads code. The new head must sit on the current main
+commit. The PR must change the same files as before, and each must be exactly the reviewed one. Main must not have touched
+any of them since the old base. If main changed even one line of a file the PR also changes, the answer is `CHANGED`. The one
+exception is the flat check list `godot_checks.txt`: main may add rows for other scripts, and the PR must still add and
+remove the reviewed rows. `CHANGED` gets two new blind reviews. All checks on the new head covers how the files work together.
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
-Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The
-helper runs the comparison again, needs a receipt made against the current main commit, needs both `CODE PASS` comments on the PR with the full reviewed SHA in their header, and
-refuses if any reviewer still holds. A verdict signed `Board` can hold but never counts as a family, because the seat is not
-a model. On a `work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
+Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The helper
+runs the comparison again and needs a receipt made against the current main commit. It needs both `CODE PASS` comments on the
+PR with the full reviewed SHA in their header, and refuses if any reviewer still holds. It checks main and the PR head again
+just before it posts. A verdict signed `Board` can hold but never counts as a family, because the seat is not a model. On a
+`work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
 
 **Cross-family review (R501, R532).** Nobody reviews their own work; Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone.
 The Dec 11 to 12 Opus-pause exception (R574) was superseded by R577 at the Dec 12 2026 6:00 PM CT reset.

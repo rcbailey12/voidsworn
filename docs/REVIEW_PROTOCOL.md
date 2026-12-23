@@ -6,8 +6,10 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
   merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
 - After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
-  `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). `CHANGED` or
-  `ERROR` means two new blind reviews, except that a head behind main is rebased and compared again. Its `changes` list shows the exact lines to read first.
+  `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). It needs the reviewed
+  files unchanged and main to have touched none of them, except for new rows in `godot_checks.txt`. If main and the PR both
+  changed a file, anywhere in it, the answer is `CHANGED`. `CHANGED` or `ERROR` means two new blind reviews, except that a
+  head behind main is rebased and compared again. The `changes` list shows the exact lines to read first.
 
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
@@ -59,8 +61,10 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
     so a verdict given only in T3 or chat must first be posted. If main moved since the receipt, make a new one. Any reviewer's open `FIX FIRST` stops it.
     To count, a verdict opens with the model's own name (`Neon`, `Opus`, `Astra`, `DeepSeek`), never `Board`, and gives the
-    full 40-character head SHA on that line or on a `Head:` line just under it, with no other SHA there but the base. When the branch name does not say which
-    family built it (`work/`), add `--author-family <family>`, once for each family that wrote code on it.
+    full 40-character head SHA on that line or on a `Head:` line just under it. No other SHA, full or short, may stand there
+    but the base, and no other SHA may follow a word like "head" in the top six lines. Call an earlier commit "R2", not by its
+    SHA. When the branch name does not say which family built it (`work/`), add `--author-family <family>`, once for each
+    family that wrote code on it.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
     current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.

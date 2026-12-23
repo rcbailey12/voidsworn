@@ -7,6 +7,7 @@
 const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
+const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
 const { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
@@ -17,8 +18,10 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
   mainRuns = [{ id: 9, head_branch: 'main', head_sha: TIP, status: 'completed', conclusion: 'success' }],
   // One value, or one for each read when main changes while the helper runs.
   mainTips = [TIP], mainReads = [mainRuns], sinceGreen = { status: 'ahead', files: [] },
+  // Read on every call, so a case can move main or the PR while Git compares.
+  live = {},
   comments = [], baseStatus = 'identical', ref = 'opus/issue-4227' } = {}) {
-  const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false });
+  const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false, ...live.pull });
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   mainTips = [...mainTips];
@@ -32,7 +35,7 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
     if (args[0] === 'api' && /\/comments$/.test(route || '')) return JSON.stringify([comments.slice(0, 1), comments.slice(1)]);
     if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.main$/.test(route || '')) return JSON.stringify({ status: baseStatus });
     if (args[0] === 'api' && /\/workflows\/main_checks\.yml\/runs\?branch=main&/.test(route || '')) return JSON.stringify({ workflow_runs: next(mainReads) });
-    if (args[0] === 'api' && /\/commits\/main$/.test(route || '')) return JSON.stringify({ sha: next(mainTips) });
+    if (args[0] === 'api' && /\/commits\/main$/.test(route || '')) return JSON.stringify({ sha: live.main ?? next(mainTips) });
     if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}$/.test(route || '')) return JSON.stringify(sinceGreen);
     if (args[0] === 'api' && /\/workflows\/checks\.yml\/runs/.test(route || '')) {
       return JSON.stringify({ workflow_runs: green ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: 'success' }] : [] });
@@ -216,7 +219,7 @@ expectPost('--repair-main lands the named repair', { ...merge, repairMain: true 
 expectPost('a review comment still posts while main is red', { ...merge, verdict: 'CODE PASS' }, { mainRuns: [mainRun('failure')] }, { merge: false, text: ['CODE PASS'] });
 
 const OLD = 'b'.repeat(40), BASE = TIP;
-const receipt = { tool: 'rebase_equiv', version: 1, status: 'EQUIVALENT', old: OLD, new: SHA, base: BASE };
+const receipt = { tool: 'rebase_equiv', version: VERSION, status: 'EQUIVALENT', old: OLD, new: SHA, base: BASE };
 const said = (text, login = 'rcbailey12') => ({ user: { login }, body: text });
 const passes = [said('Neon blind review R1: CODE PASS (head `' + OLD + '`)'), said('Astra blind review R2: CODE PASS at ' + OLD + '\r\n\r\nNo blockers.')];
 const same = args => ({ ...args, status: 'EQUIVALENT', reasons: [] });
@@ -229,6 +232,7 @@ for (const [name, args, options, message, compare = same] of [
   ['a receipt on CODE PASS', { ...carry, verdict: 'CODE PASS' }, {}, /goes with/],
   ['a receipt from a reviewer', { ...carry, reviewer: 'neon' }, {}, /Only the Board/],
   ['a CHANGED receipt', { ...carry, receipt: { ...receipt, status: 'CHANGED' } }, {}, /new blind review/],
+  ['a receipt from the version that read code', { ...carry, receipt: { ...receipt, version: 1 } }, {}, /new blind review/],
   ['a receipt from another tool', { ...carry, receipt: { ...receipt, tool: 'x' } }, {}, /new blind review/],
   ['a receipt for another head', { ...carry, receipt: { ...receipt, new: BASE } }, {}, /another head/],
   ['a receipt from a head to itself', { ...carry, receipt: { ...receipt, old: SHA } }, {}, /another head/],
@@ -258,6 +262,8 @@ for (const [name, args, options, message, compare = same] of [
   ['a pass with no commit after a hold', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE), said('Astra blind review R4: CODE PASS')] }, /codex FIX FIRST/],
   ['a pass for a head that moved on', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead moved from ' + OLD + ' to ' + BASE)] }, /Found: neon\./],
   ['a pass with an arrow between two heads', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead: ' + OLD + ' -> ' + BASE)] }, /Found: neon\./],
+  ['a pass with an underlined head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: _' + BASE + '_')] }, /Found: neon\./],
+  ['a pass with a short head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: 123456789')] }, /Found: neon\./],
   ['a pass with another head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: ' + BASE)] }, /Found: neon\./],
   ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
   ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
@@ -267,6 +273,16 @@ for (const [name, args, options, message, compare = same] of [
   ['a FIX FIRST on a head in between', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE)] }, /codex FIX FIRST/],
   ['a third reviewer holding the new head', carry, { comments: [...passes, said('DeepSeek blind review R1: BLOCKING at ' + SHA)] }, /deepseek BLOCKING/],
 ]) expectRefusal('carry-forward refuses ' + name, args, options, message, compare);
+// R4 on PR 4364: main or the PR moved while Git compared the two heads.
+for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 'hold-for-ryan' }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  const moved = { sha: 'f'.repeat(40), ref: 'opus/issue-4227', repo: { full_name: REPO } };
+  for (const [name, change, message] of [['main advanced', { main: 'f'.repeat(40) }, /[Mm]ain moved to f{40}/], ['the PR got a new head', { pull: { head: moved } }, /head changed/],
+    ['the PR closed', { pull: { state: 'closed' } }, /PR closed/]]) {
+    const live = {};
+    expectRefusal(`${name} during the comparison, on ${args.verdict} ${args.signoff}`, args, { comments: passes, live }, message, a => { Object.assign(live, change); return same(a); });
+  }
+}
+expectRefusal('main advanced during a carried comment on a draft', { ...merge, receipt }, { comments: passes, draft: true, mainTips: ['f'.repeat(40)] }, /Main moved to f{40}/, same);
 // Whatever a receipt file holds, supplying one means it has to be a proof (R1 on PR 4364: null once merged unreviewed code).
 for (const verdict of ['CARRY FORWARD', 'MERGE', 'APPROVE']) for (const bad of [null, false, 0, '', 'EQUIVALENT', [], {}, { ...receipt, old: undefined }, { ...receipt, base: [BASE] }]) {
   expectRefusal(verdict + ' refuses the receipt ' + JSON.stringify(bad), { ...carry, verdict, receipt: bad }, { comments: passes }, /new blind review/, same);
@@ -293,8 +309,19 @@ for (const [text, want] of [
   ['Opus blind review R1: FIX FIRST\n\nHead verified twice by API and `git ls-remote`: `' + OLD + '`.', OLD],
   ['Astra blind review R1: FIX FIRST\nReviewed ' + OLD + '. Refs #1', OLD],
   ['Astra blind review R1: CODE PASS (base ' + BASE + ', head ' + OLD + ')', OLD],
-  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`). Rebase-delta review against `f735d188c`.', OLD],
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`). I read the feedback.', OLD],
+  ['_Astra blind review R2: CODE PASS at ' + OLD + '_\n\nRefs #1. Clean merge against 9fab80a49. See job 157811427302.', OLD],
+  ['Astra blind review R2: CODE PASS at ' + OLD + '\n\nNo blockers in ce135890c..' + OLD.slice(0, 9) + '.', OLD],
+  ['Astra blind review R2: CODE PASS at ' + OLD + '\nHead: ' + OLD.slice(0, 9), OLD],
   // Not a pin.
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`). Rebase-delta review against `f735d188c`.', null],
+  // R4 on PR 4364: Markdown around the second head, or only the start of it.
+  ...['_', '*', '**', '__', '`', '***', '_`', '~~', '"', '<b>', 'x', '('].flatMap(mark => ['Base: main, Head: ', 'Head: ', 'Now at ', 'Commit '].flatMap(label => [BASE, '123456789', 'abcdef1', '1234567'].flatMap(id => ['\n', '\n\n']
+    .filter(gap => gap === '\n' || mark !== 'x' || id === BASE).map(gap => ['Astra blind review R3: CODE PASS at ' + OLD + gap + label + mark + id + mark, null])))),
+  ...['Note 1234567', '1234567', 'Then _1234567_', 'x' + BASE, BASE + 'x', BASE + OLD].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line, null]),
+  ...['Seen at head **1234567**.', 'The PR is now at 1234567.', 'I pinned to 1234567.', 'Line ' + BASE].map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n\n' + line, null]),
+  ['Astra blind review R3: CODE PASS at ' + OLD + ', 1234567', null],
+  ['Astra blind review R3: CODE PASS at ' + OLD + OLD, null],
   ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`, now `9fab80a49`.', null],
   ['Astra blind review R1: CODE PASS at 1234567\nBase ' + OLD, null],
   ['Astra blind review R1: CODE PASS at 1234567\nHead: ' + OLD, null],

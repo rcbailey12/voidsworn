@@ -35,22 +35,35 @@ function approvalHeld(reviews) {
   return latest?.state === 'CHANGES_REQUESTED';
 }
 
-// The one full SHA a verdict pins: on its first line, or on a "Head:" or "Reviewed commit:" line just under it. A base does
-// not count. A short SHA, a second SHA, a move from one commit to another or a SHA with no such word before it pins nothing.
+// The one full SHA a verdict pins: on its first line, or on a "Head:" or "Reviewed commit:" line under it. A base does not
+// count. The header is the first line, the lines joined to it and the label lines. Any other commit in the header, a second
+// full SHA in the top lines, or another short one there with a word like "head" before it, makes the pin unclear: null.
+// Prose under the header may name main or an old round's commit in short, as reviewers do ("clean merge on 9fab80a49").
+const LABEL = /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}/i;
+const MOVES = /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i;
+// Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
+const BASED = /\b(?:(?:re)?based\s+(?:on(?:to)?|at)|base)[\s:]+(?:(?:is|at|commit)[\s:]+){0,2}(?:(?:origin\/)?main[\s:@]+(?:at\s+)?)?[a-f0-9]{7,40}\b/gi;
+const NAMED = /\b(?:head|commit|tip|sha|now|pinned|reviewed)\b[^a-z0-9]*(?:(?:is|at|now|to|commit|sha|head|moved|reviewed|pinned)\b[^a-z0-9]*){0,3}([a-z0-9]{7,})/gi;
+// Every run of 7 or more hex digits, also one with letters stuck to it. The start of "feedback" is not a SHA.
+const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
+  (word.match(/[a-f0-9]{7,}/gi) || []).filter(id => id === word || id.length > 9 || /\d/.test(id))).map(id => id.toLowerCase());
+
 function pinnedSha(top) {
-  const pins = [top[0], ...top.slice(1).filter(line => /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}\b/i.test(line))];
-  if (pins.some(line => /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i.test(line))) return null;
-  // Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
-  const noBase = line => line.replace(/\b(?:(?:re)?based (?:on(?:to)?|at)|base)[ \t:`*]+(?:(?:is|at|commit)[ \t:`*]+){0,2}(?:(?:origin\/)?main[ \t:`*@]+(?:at[ \t`*]+)?)?[a-f0-9]{7,40}\b/gi, '');
-  const ids = (lines, id) => lines.flatMap(line => noBase(line).match(id) || []).map(sha => sha.toLowerCase());
-  // Every full SHA near the top has to be the same one, whatever line it is on.
-  const full = new Set(ids(top, /\b[a-f0-9]{40}\b/gi));
-  const [sha] = full;
-  // A short SHA in the sentence that names the head makes it unclear. A later sentence may name the last round's commit.
-  if (full.size !== 1 || ids(pins.map(line => line.replace(/\.\s.*$/, '')), /\b[a-f0-9]{7,}\b/gi).some(other => other !== sha)) return null;
+  // Markdown and HTML marks are not part of a SHA, and "_" would hide where one starts.
+  const lines = top.map(line => line.replace(/[_*`]|<\/?[a-z]{1,6}>/gi, ' '));
+  const joined = lines.findIndex(line => !line.trim());
+  const labels = lines.slice(1).filter(line => LABEL.test(line));
+  if ([lines[0], ...labels].some(line => MOVES.test(line))) return null;
+  const left = lines.map(line => line.replace(BASED, ' '));
+  const header = left.filter((_, i) => i === 0 || joined < 0 || i < joined || LABEL.test(lines[i]));
+  const named = left.flatMap(line => [...line.matchAll(NAMED)].flatMap(m => hexIn(m[1])));
+  const full = left.flatMap(hexIn).filter(id => id.length >= 40);
+  const sha = full[0];
+  // The start of the same SHA is not another commit.
+  if (sha?.length !== 40 || [...full, ...named, ...header.flatMap(hexIn)].some(id => !sha.startsWith(id))) return null;
   const first = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
   const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
-  return first.test(noBase(top[0])) || pins.slice(1).some(line => label.test(noBase(line))) ? sha : null;
+  return first.test(left[0]) || left.slice(1).some(line => LABEL.test(line) && label.test(line)) ? sha : null;
 }
 
 // The model families that built a branch. A pass from any of them is a review of their own work.
@@ -101,7 +114,6 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
     throw new Error(`The carry-forward receipt is not for the current main: main against its base ${receipt.base} is ${against.status}. ` +
       'Run rebase_equiv.js again with --base origin/main after a fetch. Nothing was posted.');
   }
-  // Default registries only, whatever the receipt used.
   const proof = compare({ old: receipt.old, new: sha, base: receipt.base });
   if (proof.status !== 'EQUIVALENT' || proof.old !== receipt.old || proof.new !== sha) {
     throw new Error('rebase_equiv.js does not confirm the receipt: ' + (proof.reasons || []).join('; ') + '. This head needs a new blind review.');
@@ -119,7 +131,7 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
     throw new Error(`Carry-forward needs CODE PASS from two non-author model families on this PR at ${receipt.old}. Found: ${passed.join(', ') || 'none'}.`);
   }
   return `Carry-forward (R594): CODE PASS from ${passed.join(' and ')} at ${receipt.old} holds at ${sha}. ` +
-    `rebase_equiv.js ran again and found only a new base (${receipt.base}).`;
+    `rebase_equiv.js ran again: the new head is main at ${receipt.base} with the reviewed files unchanged.`;
 }
 
 // The paths main_checks.yml ignores. A push of only these starts no run. The tests compare this list with the workflow.
@@ -127,11 +139,16 @@ const MAIN_IGNORES = ['contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contr
 const ignoredOnMain = file => typeof file === 'string' &&
   MAIN_IGNORES.some(rule => rule.endsWith('/**') ? file.startsWith(rule.slice(0, -2)) : file === rule);
 
+function mainTip(api) {
+  const { sha } = api(`repos/${REPO}/commits/main`);
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('GitHub gave no current main commit. Nothing was posted.');
+  return sha;
+}
+
 // The current main commit, and why it is not proved green ('' when it is). A waiting or cancelled run proves nothing, and an
 // older green run does not stand in for it.
 function mainChecks(api) {
-  const { sha: tip } = api(`repos/${REPO}/commits/main`);
-  if (!/^[a-f0-9]{40}$/.test(tip)) throw new Error('GitHub gave no current main commit. Nothing was posted.');
+  const tip = mainTip(api);
   const runs = api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=30`).workflow_runs || [];
   const newest = runs.find(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
   if (!newest) return { tip, problem: 'no main checks run was found' };
@@ -176,6 +193,12 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   if (!currentHead(info)) throw new Error('PR closed or head changed. Review the current commit before posting.');
 
   function comment(reason) {
+    // The proof took a while. A comment that carries reviews forward must still be true when it is posted.
+    if (carries) {
+      const tip = mainTip(api);
+      if (tip !== receipt.base) throw new Error(`Main moved to ${tip} while the receipt was checked. Rebase and run rebase_equiv.js again. Nothing was posted.`);
+      if (!currentHead(api(pull))) throw new Error('PR closed or head changed while the receipt was checked. Nothing was posted.');
+    }
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
