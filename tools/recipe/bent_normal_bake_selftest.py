@@ -464,6 +464,95 @@ def test_fallback_gate_and_planted_pure_python():
     check(planted_failed, "planted enclosing icosphere fails enforce_fallback_gate non-zero")
 
 
+def test_original_hiding_and_object_material_overrides():
+    print("original hiding by identity and OBJECT-linked material overrides:", flush=True)
+
+    # 1. Hiding originals by object identity hides skipped '_bn_*' helpers without touching bake copies.
+    prefixed_ico = FakeObject("_bn_Icosphere", obj_type="MESH", hide_render=False)
+    prefixed_light = FakeObject("_bn_SunLight", obj_type="LIGHT", hide_render=False)
+    armature = FakeObject("_bn_Rig", obj_type="ARMATURE", hide_render=False)
+    bake_copy = FakeObject("_bn_hull_TESTCUBE", obj_type="MESH", hide_render=False)
+
+    snapshot = [prefixed_ico, prefixed_light, armature]
+    hidden = BNB.hide_original_render_objects(snapshot)
+    check(
+        prefixed_ico.hide_render is True
+        and prefixed_light.hide_render is True
+        and armature.hide_render is False
+        and bake_copy.hide_render is False
+        and len(hidden) == 2,
+        "hide_original_render_objects hides _bn_-prefixed original meshes/lights by identity only",
+    )
+
+    # 2. OBJECT-linked material override on a [None] mesh slot resolves to TEST_hull (not no-material).
+    hull_mat = FakeMat("TEST_hull")
+    parts_mat = FakeMat("TEST_parts")
+    data_mat = FakeMat("DATA_unused")
+
+    obj_override = SimpleNamespace(
+        material_slots=[SimpleNamespace(link="OBJECT", material=hull_mat)],
+    )
+    mesh_empty_slot = SimpleNamespace(materials=[None])
+    resolved_override = BNB.resolve_object_materials(obj_override, mesh_empty_slot)
+    check(
+        resolved_override == [hull_mat],
+        "OBJECT-linked TEST_hull overrides [None] mesh slot",
+    )
+    ov_buckets, ov_seen, ov_none = BNB.classify_mesh_polygons(
+        "OBJLINK_CUBE", "", resolved_override, [0, 0, 0, 0], "TEST"
+    )
+    check(
+        ov_buckets["hull"] == [0, 1, 2, 3]
+        and ov_buckets["occluder"] == []
+        and ov_none is False
+        and ov_seen["hull"] == {"TEST_hull"},
+        "OBJECT-linked TEST_hull classifies as hull with has_no_material=False",
+    )
+
+    # 3. OBJECT-linked override beats non-None DATA material on the same slot.
+    obj_beats_data = SimpleNamespace(
+        material_slots=[SimpleNamespace(link="OBJECT", material=parts_mat)],
+    )
+    mesh_data_slot = SimpleNamespace(materials=[data_mat])
+    check(
+        BNB.resolve_object_materials(obj_beats_data, mesh_data_slot) == [parts_mat],
+        "OBJECT-linked slot overrides existing DATA material",
+    )
+
+    # 4. Genuinely empty slots (OBJECT None over [None], DATA None over [None], or no slots) stay None.
+    obj_empty_obj_link = SimpleNamespace(
+        material_slots=[SimpleNamespace(link="OBJECT", material=None)],
+    )
+    obj_empty_data_link = SimpleNamespace(
+        material_slots=[SimpleNamespace(link="DATA", material=None)],
+    )
+    res_empty_obj = BNB.resolve_object_materials(obj_empty_obj_link, mesh_empty_slot)
+    res_empty_data = BNB.resolve_object_materials(obj_empty_data_link, mesh_empty_slot)
+    check(
+        res_empty_obj == [None] and res_empty_data == [None],
+        "genuinely empty OBJECT and DATA slots resolve to [None]",
+    )
+    em_buckets, em_seen, em_none = BNB.classify_mesh_polygons(
+        "EMPTY_SLOT_BOX", "", res_empty_obj, [0, 0], "TEST"
+    )
+    check(
+        em_buckets["occluder"] == [0, 1]
+        and em_none is True
+        and "<no_material:EMPTY_SLOT_BOX>" in em_seen["occluder"],
+        "genuinely empty slot is audited in no-material occluder list",
+    )
+
+    # 5. Extra evaluated mesh materials beyond len(material_slots) are preserved.
+    obj_fewer_slots = SimpleNamespace(
+        material_slots=[SimpleNamespace(link="DATA", material=hull_mat)],
+    )
+    mesh_extra = SimpleNamespace(materials=[hull_mat, parts_mat])
+    check(
+        BNB.resolve_object_materials(obj_fewer_slots, mesh_extra) == [hull_mat, parts_mat],
+        "extra evaluated mesh material slots beyond material_slots are preserved",
+    )
+
+
 # --------------------------------------------------------------------------- Blender end-to-end tests
 
 
@@ -618,12 +707,92 @@ def test_blender_end_to_end():
             f"(rc={r_bad.returncode}, fallback_pct={bad_fb}%, no_material={bad_nomat})",
         )
 
+        # B5: Regression for skipped original named "_bn_*" inside an unhidden glTF_not_exported subtree.
+        bpy.ops.wm.open_mainfile(filepath=str(blend_hidden))
+        not_exp_col = next(c for c in bpy.data.collections if BNB.is_excluded_collection_name(c.name))
+        not_exp_col.hide_render = False
+        not_exp_col.hide_viewport = False
+        nested_col = bpy.data.collections.new("NestedBoneShapes")
+        nested_col.hide_render = False
+        nested_col.hide_viewport = False
+        not_exp_col.children.link(nested_col)
+        bn_ico = next(o for o in bpy.context.scene.objects if o.type == "MESH" and o.name != "TESTCUBE")
+        bn_ico.name = "_bn_Icosphere"
+        nested_col.objects.link(bn_ico)
+        for col in list(bn_ico.users_collection):
+            if col != nested_col:
+                col.objects.unlink(bn_ico)
+        blend_bn_center = tmp / "TESTCUBE_bn_prefixed_centered.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_bn_center))
+
+        bn_ico.location = (0.9, 0.0, 0.0)
+        blend_bn_offset = tmp / "TESTCUBE_bn_prefixed_offset.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_bn_offset))
+
+        for label, blend_path, out_name in (
+            ("centered", blend_bn_center, "out_bn_center"),
+            ("offset X=0.9", blend_bn_offset, "out_bn_offset"),
+        ):
+            out_bn = tmp / out_name
+            r_bn = _run_bake_subprocess(blender_bin, blend_path, out_bn)
+            rep_bn_path = out_bn / "TESTCUBE_bent_normal_report.json"
+            rep_bn = json.loads(rep_bn_path.read_text(encoding="utf-8")) if rep_bn_path.is_file() else {}
+            bn_fb = rep_bn.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+            bn_skipped = rep_bn.get("material_audit", {}).get("skipped_objects", [])
+            check(
+                r_bn.returncode == 0
+                and bn_fb < 5.0
+                and rep_bn.get("material_audit", {}).get("no_material_meshes") == []
+                and any(
+                    s.get("name") == "_bn_Icosphere" and s.get("reason") == "gltf_not_exported"
+                    for s in bn_skipped
+                ),
+                f"skipped _bn_Icosphere ({label}) is hidden by identity (rc={r_bn.returncode}, fallback_pct={bn_fb}%)",
+            )
+
+        # B6: Regression for OBJECT-linked material override over [None] mesh slot vs genuinely empty slot.
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+        ov_cube = bpy.context.active_object
+        ov_cube.name = "OBJLINK_CUBE"
+        ov_cube.data.materials.append(None)
+        mat_test_hull = bpy.data.materials.new("TEST_hull")
+        mat_test_hull.use_nodes = True
+        ov_cube.material_slots[0].link = "OBJECT"
+        ov_cube.material_slots[0].material = mat_test_hull
+
+        bpy.ops.mesh.primitive_cube_add(size=0.4, location=(5.0, 0.0, 0.0))
+        empty_box = bpy.context.active_object
+        empty_box.name = "EMPTY_SLOT_BOX"
+        empty_box.data.materials.append(None)
+
+        blend_obj_link = tmp / "TEST_obj_link_materials.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_obj_link))
+
+        out_ov = tmp / "out_obj_link"
+        r_ov = _run_bake_subprocess(blender_bin, blend_obj_link, out_ov, code="TEST")
+        rep_ov_path = out_ov / "TEST_bent_normal_report.json"
+        rep_ov = json.loads(rep_ov_path.read_text(encoding="utf-8")) if rep_ov_path.is_file() else {}
+        ov_fb = rep_ov.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        ov_audit = rep_ov.get("material_audit", {})
+        check(
+            r_ov.returncode == 0
+            and ov_fb < 5.0
+            and ov_audit.get("hull") == ["TEST_hull"]
+            and ov_audit.get("no_material_meshes") == ["EMPTY_SLOT_BOX"]
+            and "<no_material:EMPTY_SLOT_BOX>" in ov_audit.get("occluder", [])
+            and "OBJLINK_CUBE" not in ov_audit.get("no_material_meshes", []),
+            f"OBJECT-linked TEST_hull override bakes as hull while EMPTY_SLOT_BOX is audited "
+            f"(rc={r_ov.returncode}, fallback_pct={ov_fb}%, no_material={ov_audit.get('no_material_meshes')})",
+        )
+
 
 def main():
     test_gltf_import_helper()
     test_collection_filter()
     test_no_material_audit()
     test_fallback_gate_and_planted_pure_python()
+    test_original_hiding_and_object_material_overrides()
 
     has_bpy = False
     try:

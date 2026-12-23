@@ -421,12 +421,44 @@ def enforce_fallback_gate(results, max_fallback_pct=MAX_FALLBACK_PCT):
         raise SystemExit(f"[bent_normal_bake] FAILED: {'; '.join(failures)}")
 
 
+def resolve_object_materials(obj, mesh):
+    """Resolve effective per-slot materials, honoring OBJECT-linked overrides over mesh data."""
+    mesh_mats = list(getattr(mesh, "materials", ()) or ())
+    slots = list(getattr(obj, "material_slots", ()) or ())
+    count = max(len(mesh_mats), len(slots))
+    resolved = []
+    for idx in range(count):
+        mesh_mat = mesh_mats[idx] if idx < len(mesh_mats) else None
+        if idx < len(slots):
+            slot = slots[idx]
+            slot_link = getattr(slot, "link", "DATA")
+            slot_mat = getattr(slot, "material", None)
+            if slot_link == "OBJECT":
+                resolved.append(slot_mat if slot_mat is not None else mesh_mat)
+            else:
+                resolved.append(mesh_mat if mesh_mat is not None else slot_mat)
+        else:
+            resolved.append(mesh_mat)
+    return resolved
+
+
+def hide_original_render_objects(original_objects):
+    """Hide original scene meshes and lights by identity so '_bn_*' helpers cannot render."""
+    hidden = []
+    for obj in original_objects:
+        if getattr(obj, "type", "") in ("MESH", "LIGHT"):
+            obj.hide_render = True
+            hidden.append(obj)
+    return hidden
+
+
 def _build_split_copies(bpy, bmesh, code):
     """Build world-space triangulated copies split into hull, parts, and extra exterior occluders."""
     sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
     layer_collection = getattr(bpy.context.view_layer, "layer_collection", None)
-    originals, skipped_objects = filter_scene_mesh_objects(sc.objects, layer_collection=layer_collection)
+    original_scene_objs = list(sc.objects)
+    originals, skipped_objects = filter_scene_mesh_objects(original_scene_objs, layer_collection=layer_collection)
 
     buckets = {"hull": [], "parts": [], "occluder": []}
     seen_mats = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
@@ -434,7 +466,7 @@ def _build_split_copies(bpy, bmesh, code):
     for orig in originals:
         obj_role = str(orig.get("role", ""))
         if obj_role == "interior":
-            for m in orig.data.materials:
+            for m in resolve_object_materials(orig, orig.data):
                 if m is not None:
                     seen_mats["interior"].add(m.name)
             continue
@@ -443,7 +475,7 @@ def _build_split_copies(bpy, bmesh, code):
         if not me.polygons:
             oe.to_mesh_clear()
             continue
-        mats = list(me.materials)
+        mats = resolve_object_materials(oe, me)
         per_bucket, obj_seen, has_no_material = classify_mesh_polygons(
             orig.name,
             obj_role,
@@ -479,11 +511,8 @@ def _build_split_copies(bpy, bmesh, code):
 
         oe.to_mesh_clear()
 
-    # Hide original scene meshes and all scene lights so only our bake copies and sky world render.
-    for obj in sc.objects:
-        if obj.type in ("MESH", "LIGHT"):
-            if not obj.name.startswith("_bn_"):
-                obj.hide_render = True
+    # Hide all original scene meshes and lights by object identity so only our bake copies render.
+    hide_original_render_objects(original_scene_objs)
 
     joined = {}
     for cls, objs in buckets.items():
