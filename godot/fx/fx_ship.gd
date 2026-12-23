@@ -28,6 +28,8 @@ const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
 const TRAIL_LIFE := 2.6
 const TRAIL_COLD_AGE := 3.5   # issue 1581: a moving ship with its drive cold (braking, a slide) ages its trail this much faster
+const TRAIL_STOP_AGE := 5.5   # issue 4391: a living ship at rest ages its old wake this much faster, so it is gone in 0.5 s
+const TRAIL_PIVOT := 0.30     # issue 4391: a ship at rest turned this far (radians) off its last burn drains its wake twice as fast
 const IDLE_GLOW := 0.3                    # engine glow of a parked ship, as a share of cruise (r12)
 # Class lists exposed to render/test/scale_check.gd.
 const DEATH_CAPITAL_CLASSES := HT.FX_CAPITAL_CLASSES
@@ -124,6 +126,7 @@ var _trail_extra := 0.0    # issue 1581: extra age the trails carry (they age fa
 var _trails_has_hist := false
 var _trails_seeded := false
 var _trail_next_expire := -INF
+var _trail_last_yaw := INF   # issue 4391: the heading the exhaust still in space was laid on (INF: none left)
 static var _ship_trail_code := ""
 var _last_pos = Vector3.INF
 var _moving = 0.0
@@ -893,7 +896,7 @@ func _build_trails(fx) -> void:
 		fx.add_child(mi)
 		mi.global_transform = Transform3D.IDENTITY
 		_trails.append({"mi": mi, "hist": [], "p": nz["p"], "d": nz.get("d", Vector3(-1, 0, 0)), "style": -1,
-			"uniforms": TrailUniforms.new(), "anchored": false, "head": Vector3.INF, "dir": Vector3.INF})
+			"uniforms": TrailUniforms.new(), "anchored": false, "full": true, "head": Vector3.INF, "dir": Vector3.INF})
 
 
 # The main warm-up also draws this exact mesh and shader format under its cover.
@@ -918,6 +921,7 @@ func break_trails_at_teleport() -> void:
 	_trails_has_hist = false
 	_trails_seeded = false
 	_trail_next_expire = -INF
+	_trail_last_yaw = INF
 	_last_pos = _motion_position()
 	_moving = 0.0
 	_was_moving = false
@@ -989,8 +993,17 @@ func update(fx, dt: float) -> void:
 	_wound_step(fx)
 	# issue 1581 (Nov 21 audit: rear trails lingered as skid marks while the retros braked): once the battle cuts the
 	# drive cold in a flown move, the ribbon behind it shortens fast instead of hanging for its full life
-	if _moving > 0.0 and engine_level < 0.12 and not dead:
-		_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
+	# Issue 4391 (Playtest 8 note 020): from the first frame at rest the leftover wake clears within half a second, faster still
+	# once the hull has turned away from it. This goes by the hull's own motion, not _moving, which holds for 0.4 s for the
+	# engine glow. Once only a parked ship's one hidden anchor sample is left (_trails_seeded) there is nothing to clear, so
+	# the clock runs normally again. A dead ship's exhaust drains at its own pace.
+	if not dead:
+		if moved > 1e-4:
+			if engine_level < 0.12:
+				_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
+		elif engine_level <= 1.05 and _trails_has_hist and not _trails_seeded:
+			var turned: bool = is_finite(_trail_last_yaw) and absf(angle_difference(_trail_last_yaw, root.global_rotation.y)) > TRAIL_PIVOT
+			_trail_extra += dt * (TRAIL_STOP_AGE * (2.0 if turned else 1.0) - 1.0)
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
 		var resting := false
@@ -1214,6 +1227,12 @@ func _update_trails(fx, _moved: bool) -> bool:
 		xfm = xf()
 		if flaring:   # the same pose fx_death._small_pose gives the dying hull
 			xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
+	# Issue 4391: only a hull that moved this frame, or burns hard on the spot, lays exhaust. _moving holds for 0.4 s after the
+	# last motion, and in that time the drive of a hull that had just braked to rest used to take hold of the old wake again: a
+	# new streak from the nozzle back to the last burn.
+	var laying: bool = active_burn and not parked_hold and (dead or _moved or engine_level > 1.05)
+	# The wake keeps its full strength while the ship lays it (dead nozzles too) and behind a dying ship, else it fades out.
+	var full := laying or dead
 	var any_hist := false
 	var all_one := true
 	var min_t := INF
@@ -1225,17 +1244,19 @@ func _update_trails(fx, _moved: bool) -> bool:
 		# or throttling down never drags old exhaust along with the nozzle.
 		# (issue 1581, OpenAI review F4: no fresh exhaust while the battle has the drive cold, even as the plume eases down)
 		var start := Vector3.ZERO
-		var anchored := active_burn and not parked_hold and not dead_nozzles.has(ti)
+		var anchored := laying and not dead_nozzles.has(ti)
 		if active_burn:
 			# Issue 2042 item 2: anchor the trail root directly to the live nozzle (no stern gap).
 			start = xfm * (t["p"] as Vector3)
 			var move := 0.0 if hist.is_empty() else (hist[0][0] as Vector3).distance_to(start)
-			var can_sample: bool = hist.is_empty() if parked_hold else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
+			var can_sample: bool = hist.is_empty() if not laying else (hist.is_empty() or (move > 0.03 * fx.unit and (_tclock - float(hist[0][1]) >= 0.05 or move > 1.2 * fx.unit)))
 			if can_sample:
 				# A sick or dead nozzle still lays dim samples so the old ribbon fades through the gap.
 				var lvl_t := 0.0
 				if anchored:
 					lvl_t = lvl * (sick_gate(fx.now, fx.reduce_flashing) if ti == sick_nozzle else 1.0)
+					if _moved:   # a hull already turning on the spot is not on its burn heading any more
+						_trail_last_yaw = root.global_rotation.y
 				hist.push_front([start, _tclock, lvl_t])
 				changed = true
 		while not hist.is_empty() and (hist.size() > TRAIL_PTS or _tclock - float(hist.back()[1]) >= TRAIL_LIFE):
@@ -1252,8 +1273,9 @@ func _update_trails(fx, _moved: bool) -> bool:
 			continue
 		visible_tail = true
 		var mat := mi.material_override as ShaderMaterial
-		if changed:
-			_trail_upload(mat, hist, t["uniforms"])
+		if changed or full != bool(t["full"]):
+			t["full"] = full
+			_trail_upload(mat, hist, t["uniforms"], full)
 		mat.set_shader_parameter("trail_clock", _tclock)
 		if anchored != bool(t["anchored"]):
 			t["anchored"] = anchored
@@ -1270,6 +1292,8 @@ func _update_trails(fx, _moved: bool) -> bool:
 			t["style"] = style
 			mat.set_shader_parameter("trail_style", float(style))
 	_trails_has_hist = any_hist
+	if not any_hist:
+		_trail_last_yaw = INF
 	_trails_seeded = parked_hold and not visible_tail and all_one
 	_trail_next_expire = min_t + TRAIL_LIFE if any_hist else -INF
 	return visible_tail
@@ -1284,15 +1308,23 @@ class TrailUniforms:
 		levels.resize(TRAIL_PTS)
 
 
-static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null) -> void:
+# `anchored`: the ship is laying this wake, so every sample shows at the drive level it was laid with. Released, no sample
+# outshines a newer one and the far end is dimmest, so the wake goes out from its tail toward the ship (issue 4391).
+static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms = null, anchored := true) -> void:
 	if data == null:
 		data = TrailUniforms.new()
 	var count := mini(hist.size(), TRAIL_PTS)
+	var cap_lvl := INF
 	for i in count:
 		var sample: Array = hist[i]
 		var p: Vector3 = sample[0]
 		data.pts[i] = Vector4(p.x, p.y, p.z, float(sample[1]))
-		data.levels[i] = 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+		var lvl_s := 0.34 * clampf(float(sample[2]), 0.0, 1.5)
+		if not anchored and count >= 2:
+			var tail_t := float(i) / float(maxi(count - 1, 1))
+			cap_lvl = minf(cap_lvl, lvl_s)   # capped before the fade, so the fade never compounds over a long wake
+			lvl_s = cap_lvl * (1.0 - 0.65 * tail_t * tail_t)
+		data.levels[i] = lvl_s
 	mat.set_shader_parameter("pts", data.pts)
 	mat.set_shader_parameter("levels", data.levels)
 	mat.set_shader_parameter("count", count)
@@ -2431,7 +2463,29 @@ func _react_apply(fx, wi: int) -> void:
 		_rcs(fx)
 
 
-# Attitude corrections at the hull corners, picked so their thrust opposes the spin and drift.
+# Issue 4391 (Playtest 8 note 020): the recoil candidates of a hull with modeled vents are those vents, each scored on the
+# thrust it really gives. Aiming from the box corners asked for vents most hulls do not have (D21_23 has none forward,
+# D9_23 none on its back), and those corrections were skipped. Rows are [score, vent, thrust], best first. Empty for an
+# older hull and for a malformed export, whose corner aims below still fail and are counted.
+func _rcs_vents() -> Array:
+	var rows: Array = []
+	if not bool(hull.rcs_mouths_authored):
+		return rows
+	var mid: Vector3 = hull.c
+	var L: float = hull.L
+	for pt: Dictionary in hull.points.get("rcs", []):
+		var mn: Vector3 = hull._valid_rcs_dir(pt)
+		if mn == Vector3.ZERO:
+			continue
+		var p: Vector3 = pt["p"]
+		var t := -mn
+		rows.append([((p - mid) / L).cross(t).dot(_rv) * 4.0 + t.dot(_pv) / L * 40.0, p, t])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	return rows
+
+
+# Attitude corrections from the hull's own vents, or at the hull corners on an older hull, picked so their thrust opposes
+# the spin and drift.
 func _rcs(fx) -> void:
 	if squadron or faction == "chorus" or fx.now < _rcs_next:
 		return
@@ -2447,10 +2501,12 @@ func _rcs(fx) -> void:
 	var L: float = hull.L
 	var W: float = hull.W
 	var H: float = hull.H
-	var best: Array = []
+	var best := _rcs_vents()
+	var own_vents := not best.is_empty()
 	var quick: bool = fx.get("perf6") != false
 	var mid: Vector3 = hull.c
-	for sx: float in [-0.32, 0.32]:
+	var ends: Array = [] if own_vents else [-0.32, 0.32]
+	for sx: float in ends:
 		for sy: float in [-0.45, 0.45]:
 			for sz: float in [-0.5, 0.5]:
 				var rp := mid + Vector3(sx * L, sy * H, sz * W)
@@ -2468,7 +2524,7 @@ func _rcs(fx) -> void:
 							best.reverse()
 	if not quick:
 		best.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
-	for j in 2:
+	for j in mini(2, best.size()):
 		if float(best[j][0]) >= 0.0:
 			break
 		var rp: Vector3 = best[j][1]
@@ -2482,7 +2538,7 @@ func _rcs(fx) -> void:
 		var want_gd: Vector3 = -t
 		if want_gd.dot(out_n) < 0.15:
 			want_gd = out_n
-		var h: Dictionary = hull.jet(rp, hull.c, outward, want_gd)
+		var h: Dictionary = hull.jet(rp, hull.c, -t, -t, true) if own_vents else hull.jet(rp, hull.c, outward, want_gd)
 		if h.is_empty():
 			continue
 		var wp: Vector3 = to_world(h["p"])

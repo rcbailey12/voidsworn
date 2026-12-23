@@ -899,7 +899,8 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 // Run 8: only a little darker (r7's 0.45 drew a dark band, and with the plate's dark top a double black outline).
 fx_surface_tone *= 1.0 - 0.15 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
-ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Issue 4391: broken glass is never matte, so a Glasswright lip keeps its own gloss (its branch below frosts it).
+if (fx_v2 != 4) { ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip); }
 // Issue 2966 r12 (Neon look r11, FIX FIRST 1: wet-mercury smears and an aliased white triangle on the bevel, apron
 // and deck box round a breach). fx_breach buckles the plating out to 1.4 R and gives it fast-turning normals, while
 // only a heavy wound's bowl lip went matte: the soot round a plain hole kept the hull's own gloss and metal, so its
@@ -918,6 +919,18 @@ if (fx_v2 == 0) {
 	METALLIC *= 1.0 - 0.72 * fx_lip_char;
 	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else if (fx_v2 == 1) {
+	// Issue 4391 (Playtest 8 note 008): the Directorate leaves no soot, so the shared matte below only bleached its navy
+	// plate to chalky grey out to 1.6 R. Its bent plate stays metal with a satin sheen, and the torn collar darkens to
+	// cool heat-blistered gunmetal instead.
+	float fx_mer_lip = smoothstep(0.32, 1.0, fx_soot);
+	float fx_mer_bend = clamp(fx_buckle * (1.0 - fx_mer_lip * 0.5), 0.0, 1.0);
+	fx_surface_tone *= 1.0 - 0.52 * fx_mer_lip;
+	ROUGHNESS = mix(ROUGHNESS, clamp(max(ROUGHNESS, 0.36), 0.36, 0.56), max(fx_mer_lip, fx_mer_bend * 0.65));
+	METALLIC = mix(METALLIC, max(METALLIC, 0.58), fx_mer_bend * 0.45);
+	METALLIC *= 1.0 - 0.18 * fx_mer_lip;
+	CLEARCOAT *= 1.0 - 0.65 * fx_mer_lip;
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_mer_lip));
 } else if (fx_v2 == 4) {
 	// Issue 4048 (Ryan, Dec 16 2026: the wounds "dont even look like it's related to the ship"): glass does not char.
 	// Round a Glasswright hole the plating keeps its gloss, clearcoat and stained-glass light up to the broken lip.
@@ -931,8 +944,14 @@ if (fx_v2 == 0) {
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_frost));
 } else {
 	float fx_matte = max(fx_soot, fx_buckle * 0.75);
-	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
-	METALLIC *= 1.0 - 0.6 * fx_matte;
+	// Issue 4391: the heavy matte belongs to soot. Hullbreaker and older wounds (soot 1) are unchanged; the Chorus and
+	// Eclipse (soot 0) keep their finish on the bent plate and only get a tight dark satin edge at the break.
+	float fx_soot_k = clamp(fx_v2_soot, 0.0, 1.0);
+	float fx_clean_lip = smoothstep(0.55, 1.0, fx_soot) * (1.0 - fx_soot_k);
+	fx_surface_tone *= 1.0 - 0.38 * fx_clean_lip;
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte) * fx_soot_k);
+	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.52), fx_clean_lip);
+	METALLIC *= 1.0 - (0.6 * fx_matte * fx_soot_k + 0.15 * fx_clean_lip);
 	CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
 }
@@ -1004,7 +1023,9 @@ if (fx_scorch_count > 0) {
 	vec3 fx_tm_col = fx_tm_t < 0.5
 		? mix(vec3(0.20, 0.16, 0.10), vec3(0.16, 0.10, 0.17), fx_tm_t * 2.0)
 		: mix(vec3(0.16, 0.10, 0.17), vec3(0.10, 0.13, 0.19), (fx_tm_t - 0.5) * 2.0);
-	float fx_tm_m = fx_tm_in * fx_sw * clamp(METALLIC, 0.0, 1.0);
+	// Issue 4391: a Directorate wound leaves no soot, but its bare metal still tempers with the heat.
+	float fx_tm_w = fx_v2 == 1 ? 0.85 : fx_sw;
+	float fx_tm_m = fx_tm_in * fx_tm_w * clamp(METALLIC, 0.0, 1.0);
 	ALBEDO = mix(ALBEDO, fx_tm_col, fx_tm_m * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.45), fx_tm_m);
 	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
@@ -1077,6 +1098,7 @@ if (fx_back_face) {
 	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
 	if not source.contains("CLEARCOAT"):
 		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
+		inside = inside.replace("\tCLEARCOAT *= 1.0 - 0.65 * fx_mer_lip;\n", "")
 		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
@@ -3614,39 +3636,46 @@ func surface_sample(sec: int, up_bias := 0.0, kind := "breach") -> Dictionary:
 	return {"p": h["p"], "n": h["n"], "f": h["n"], "src": "ray"}
 
 
+# Issue 3140: a fresh export's vent may fire only when it carries both modeled mouths and a bore direction. Returns that
+# unit direction, or ZERO for a malformed vent, which must never fire.
+static func _valid_rcs_dir(pt: Dictionary) -> Vector3:
+	var raw_mouths: Variant = pt.get("mouths")
+	if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
+		return Vector3.ZERO
+	for raw_m in (raw_mouths as Array):
+		if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
+			return Vector3.ZERO
+	var raw_mdir: Variant = pt.get("mouth_dir")
+	if not (raw_mdir is Vector3):
+		return Vector3.ZERO
+	var mdir := raw_mdir as Vector3
+	var mlen := mdir.length()
+	if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
+		return Vector3.ZERO
+	var mn := mdir / mlen
+	return mn if mn.is_finite() else Vector3.ZERO
+
+
 # Probe without counting a skip until all allowed authored mounts have been tried.
 func _rcs_mount(near: Vector3, out: Vector3, dir_check: Vector3, any_end: bool) -> Dictionary:
 	var best := {}
 	var bd := INF
 	for pt in points.get("rcs", []):
 		var p: Vector3 = pt["p"]
-		if (p - core).dot(out) <= 0.0:
+		var mn := Vector3.ZERO
+		if rcs_mouths_authored:
+			mn = _valid_rcs_dir(pt)
+			if mn == Vector3.ZERO:
+				continue
+		# Issue 4391: the Glasswrights (I11_37, I16_11) seat every vent level with the core, so no vent is above or below it.
+		# For a lift, a vent at that height counts on whichever side its own bore points to.
+		var waterline := mn != Vector3.ZERO and absf(out.y) > 0.99 and absf(p.y - core.y) <= 0.02 * L and mn.dot(out) > 0.20
+		if not waterline and (p - core).dot(out) <= 0.0:
 			continue
 		if not any_end and signf(p.x - core.x) != signf(near.x - core.x) and absf(p.x - near.x) > 0.25 * L:
 			continue
-		if rcs_mouths_authored:
-			var raw_mouths: Variant = pt.get("mouths")
-			if not (raw_mouths is Array) or (raw_mouths as Array).is_empty():
-				continue
-			var mouths_ok := true
-			for raw_m in (raw_mouths as Array):
-				if not (raw_m is Vector3) or not (raw_m as Vector3).is_finite():
-					mouths_ok = false
-					break
-			if not mouths_ok:
-				continue
-			var raw_mdir: Variant = pt.get("mouth_dir")
-			if not (raw_mdir is Vector3):
-				continue
-			var mdir := raw_mdir as Vector3
-			var mlen := mdir.length()
-			if not mdir.is_finite() or not is_finite(mlen) or mlen <= 1e-5:
-				continue
-			var mn := mdir / mlen
-			if not mn.is_finite():
-				continue
-			if dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
-				continue
+		if mn != Vector3.ZERO and dir_check != Vector3.ZERO and mn.dot(dir_check) <= 0.25:
+			continue
 		var dd := p.distance_to(near)
 		if dd < bd:
 			bd = dd
@@ -3667,9 +3696,10 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 	var dir_check := want_dir.normalized() if want_dir.length() > 1e-5 else Vector3.ZERO
 	var best := _rcs_mount(near, out, dir_check, any_end)
 	var lateral := Vector3.ZERO
+	var lift := absf(out.y) > 0.99 and out.x == 0.0 and out.z == 0.0
 	if best.is_empty() and rcs_mouths_authored:
-		# Couple and side aims may share one installed end. Keep the side and bore direction strict.
-		if not any_end and absf(out.z) == 1.0 and out.x == 0.0 and out.y == 0.0:
+		# Couple, side and lift aims may share one installed end. Keep the side and bore direction strict.
+		if not any_end and (lift or (absf(out.z) == 1.0 and out.x == 0.0 and out.y == 0.0)):
 			best = _rcs_mount(near, out, dir_check, true)
 		# Retro and aft aims carry a port/starboard component. On transverse-only hulls, fire a
 		# matched pair in their own directions. Never redirect an arbitrary recoil or lift request.
@@ -3695,6 +3725,11 @@ func jet(near: Vector3, through: Vector3, out: Vector3, want_dir := Vector3.ZERO
 	# Issue 3140: a fresh export carrying modeled hp_rcs_* mouths never falls back to a bare-plating surface ray
 	# when no modeled block sits at the requested end/side (legacy pre-export GLBs keep the surface-ray fallback).
 	if rcs_mouths_authored:
+		# Issue 4391: a hull built with belly vents only, or back vents only (D9_23, H8_23), has no vent for the other lift
+		# and simply does without. That is its design, not a missed vent. A malformed export has no usable vent at all and
+		# still counts as skipped.
+		if lift and (points.get("rcs", []) as Array).any(func(pt: Dictionary) -> bool: return _valid_rcs_dir(pt) != Vector3.ZERO):
+			return {}
 		_took("rcs", "skip")
 		return {}
 	var h := surface(through, out)

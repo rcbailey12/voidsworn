@@ -9,6 +9,8 @@ extends SceneTree
 #   5. Authored hulls stay open (RULEBOOK 6.14): no cup, wall or throat is built, the skin in the cut is gone, and a look
 #      straight in meets the ship's own rooms, not a plug.
 #   6. Broken edges have thickness, and forged iron goes on the metal hulls only.
+#   7. Issue 4391 (Playtest 8 note 008): the plating round a wound, run from the live shader text. A faction that leaves no
+#      soot never bleaches to chalky grey, soot wounds are unchanged, and plating away from a wound is untouched.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -64,6 +66,7 @@ func _run() -> void:
 	_curved_thin_eclipse_cut()
 	_shader_gates()
 	_plate_rows()
+	_wound_finish()
 	root.remove_child(sroot)
 	sroot.free()
 	print("ORGANIC_WOUNDS_4134 checks=%d failures=%d" % [checks, failures])
@@ -567,3 +570,133 @@ func _plate_rows() -> void:
 		var metal := int(wound.get("kind", 0)) <= 2
 		_check(row_ok and HULL.bind_plate(mat, fac) == metal and mat.get_shader_parameter("plate_on") == metal,
 			"%s: has a plate tone, and %s" % [fac, "wears it as forged plate" if metal else "its own matter never takes the iron finish"])
+
+
+# ---------------------------------------------------------------- issue 4391: the plating round a wound
+
+# Runs a slice of the live damage shader's fragment() on the CPU (tools/ci/vertex_probe.gd).
+class FinishProbe:
+	extends "res://tools/ci/vertex_probe.gd"
+
+	func _init(mat: ShaderMaterial, from: String, to: String) -> void:
+		super(mat, {})
+		var code := mat.shader.code
+		var a := code.find(from)
+		var b := code.find(to, a)
+		if a < 0 or b < 0:
+			trouble = "shader text not found: " + from
+		else:
+			_body = _parse("void vertex() {\n%s\n}\n" % code.substr(a, b - a))["body"]
+
+	func _call(name: String, a: Array) -> Variant:
+		match name:
+			"fwidth": return env["turn"]   # how far the normal swings inside one pixel
+			"dot": return a[0].dot(a[1])
+			"sqrt": return sqrt(a[0])
+		return super(name, a)
+
+
+var _finish: FinishProbe
+
+
+# Tone, roughness, metal and coat after the wound finish. `w`: soot, buckle, lip, and the pixel's normal swing.
+func _finish_of(kind: int, soot_weight: float, w: Array, rough := 0.3, metal := 0.8) -> Array:
+	_finish.env.erase("return")
+	var out := _finish.run({"fx_v2": kind, "fx_v2_soot": soot_weight, "fx_soot": w[0], "fx_buckle": w[1], "fx_lip": w[2], "fx_gcraze": 0.0,
+		"turn": Vector3(w[3], 0, 0), "NORMAL": Vector3.UP, "ROUGHNESS": rough, "METALLIC": metal, "CLEARCOAT": 0.6})
+	return [out["fx_surface_tone"], out["ROUGHNESS"], out["METALLIC"], out["CLEARCOAT"]]
+
+
+# The soot finish as it was before issue 4391, for the wounds that must not change.
+func _soot_finish(soot_weight: float, w: Array, rough: float, metal: float) -> Array:
+	var tone: float = (1.0 - w[0] * 0.94 * clampf(soot_weight, 0.0, 1.0)) * (1.0 - 0.15 * w[2])
+	var mix := func(a: float, b: float, t: float) -> float: return a * (1.0 - t) + b * t
+	rough = mix.call(rough, maxf(rough, 0.7), w[2])
+	var matte := maxf(w[0], w[1] * 0.75)
+	rough = mix.call(rough, maxf(rough, 0.82), smoothstep(0.0, 0.5, matte))
+	var widened := sqrt(clampf(rough * rough + minf(2.0 * w[3] * w[3], 0.35), 0.0, 1.0))
+	return [tone, mix.call(rough, widened, w[1]), metal * (1.0 - 0.6 * matte), 0.6 * (1.0 - matte)]
+
+
+func _same(a: Array, b: Array) -> bool:
+	for i in a.size():
+		if absf(a[i] - b[i]) > 1e-7:   # Vector3 maths is 32 bit
+			return false
+	return true
+
+
+func _wound_finish() -> void:
+	var mat: ShaderMaterial = HULL.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
+	_check(not mat.shader.get_shader_uniform_list().is_empty(), "the damage shader parses with the Directorate's own finish")
+	_finish = FinishProbe.new(mat, "float fx_surface_tone = 1.0 - fx_soot", "// Run 7: no sheen right at the broken edge")
+	var intact := 0
+	for kind in range(-1, 6):
+		for weight: float in [0.0, 1.0, 1.25]:
+			for rough: float in [0.05, 0.3, 0.9]:
+				for turn: float in [0.0, 0.6]:
+					intact += int(_finish_of(kind, weight, [0.0, 0.0, 0.0, turn], rough) != [1.0, rough, 0.8, 0.6])
+	_check(_finish.trouble.is_empty() and intact == 0, "plating away from every wound is untouched, bit for bit, on all factions (%d changed) %s" % [intact, _finish.trouble])
+
+	var soot_moved := 0
+	var grey := {1: 0, 3: 0, 5: 0}   # texels with the old chalk: rough as soot and robbed of metal, without soot's black
+	var worst := 0.0
+	var steps: Array[float] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+	for soot: float in steps:
+		for buckle: float in steps:
+			for lip: float in [0.0, 0.5, 1.0]:
+				for turn: float in [0.0, 0.3]:
+					var w := [soot, buckle, lip, turn]
+					for row: Array in [[2, 1.25], [2, 1.0], [-1, 1.0]]:
+						soot_moved += int(not _same(_finish_of(row[0], row[1], w), _soot_finish(row[1], w, 0.3, 0.8)))
+					if turn > 0.0 or lip > 0.0:
+						continue   # the bowl lip and the glint guard may roughen; the chalk came from soot and buckle alone
+					for kind: int in grey:
+						var f := _finish_of(kind, 0.0, w)
+						grey[kind] += int(f[1] > 0.6 or f[2] < 0.8 * 0.8)
+						worst = maxf(worst, f[1])
+	_check(soot_moved == 0, "Hullbreaker and older soot wounds keep their exact finish (%d texels moved)" % soot_moved)
+	_check(grey == {1: 0, 3: 0, 5: 0}, "Directorate, Chorus and Eclipse plating never goes chalky round a wound %s (roughest %.2f)" % [str(grey), worst])
+
+	# the bent plate and the torn collar, each on its own
+	var bent := _finish_of(1, 0.0, [0.0, 1.0, 0.0, 0.0], 0.2, 0.4)
+	var torn := _finish_of(1, 0.0, [1.0, 1.0, 1.0, 0.0])
+	_check(bent[0] == 1.0 and bent[1] < 0.36 and bent[2] > 0.4 and bent[3] == 0.6, "Directorate: bent plate keeps its colour, coat and metal sheen %s" % str(bent))
+	_check(torn[0] < 0.5 and torn[1] <= 0.57 and torn[2] > 0.6, "Directorate: the torn collar is dark satin gunmetal %s" % str(torn))
+	for kind: int in [3, 5]:
+		var plate := _finish_of(kind, 0.0, [0.0, 1.0, 0.0, 0.0])
+		var edge := _finish_of(kind, 0.0, [1.0, 1.0, 0.0, 0.0])
+		var outer := _finish_of(kind, 0.0, [0.5, 1.0, 0.0, 0.0])
+		_check(plate[0] == 1.0 and plate[1] == 0.3 and plate[2] == 0.8 and outer.slice(0, 3) == plate.slice(0, 3),
+			"%s: bent plate past the edge keeps its own finish %s" % [FACTIONS[kind], str(plate)])
+		_check(is_equal_approx(edge[0], 0.62) and is_equal_approx(edge[1], 0.52) and is_equal_approx(edge[2], 0.8 * 0.85),
+			"%s: only a tight dark satin edge at the break %s" % [FACTIONS[kind], str(edge)])
+	for kind: int in [1, 3, 5]:
+		_check(_finish_of(kind, 0.0, [0.0, 1.0, 0.0, 0.5])[1] > _finish_of(kind, 0.0, [0.0, 1.0, 0.0, 0.0])[1] + 0.2,
+			"%s: a normal that swings inside one pixel still roughens, so no white glint" % FACTIONS[kind])
+	_check(_finish_of(4, 0.0, [1.0, 1.0, 1.0, 0.0], 0.2)[1] <= 0.3 and _finish_of(0, 1.0, [0.0, 0.0, 1.0, 0.0], 0.2)[1] >= 0.7,
+		"a heavy wound's lip stays glossy on glass and matte on iron")
+	_heat_temper(mat)
+
+
+# The scorch ring on a wreck piece: bare Directorate metal tempers, without soot. The other clean factions show nothing.
+func _heat_temper(mat: ShaderMaterial) -> void:
+	var ring := FinishProbe.new(mat, "float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);", "// Issue 3047: the plating itself never glows.")
+	var plate := Vector3(0.3, 0.35, 0.45)
+	var out := {}
+	for kind: int in [1, 2, 3, 5]:
+		for at: float in [0.0, 0.2, 1.0]:
+			for metal: float in [0.0, 1.0]:
+				var r := ring.run({"fx_v2": kind, "fx_v2_soot": 1.25 if kind == 2 else 0.0, "fx_sc": at, "ALBEDO": plate, "ROUGHNESS": 0.6, "METALLIC": metal})
+				out[[kind, at, metal]] = [r["ALBEDO"], r["ROUGHNESS"]]
+	var bare := [plate, 0.6]
+	var temper: Array = out[[1, 0.2, 1.0]]
+	_check(ring.trouble.is_empty() and (temper[0] as Vector3).distance_to(plate) > 0.1 and temper[1] < 0.6 and temper[1] >= 0.45,
+		"Directorate: bare metal carries a heat-temper ring %s %s" % [str(temper), ring.trouble])
+	_check(_near(out[[1, 0.2, 0.0]], bare) and _near(out[[1, 1.0, 1.0]], bare) and _near(out[[1, 0.0, 1.0]], bare),
+		"Directorate: no ring on unmetalled paint, and no black soot at the wound itself")
+	_check([3, 5].all(func(k: int) -> bool: return _near(out[[k, 0.2, 1.0]], bare) and _near(out[[k, 1.0, 1.0]], bare)) and (out[[2, 1.0, 1.0]][0] as Vector3).length() < 0.1,
+		"Chorus and Eclipse plating shows no ring, and Hullbreaker soot is still black")
+
+
+func _near(a: Array, b: Array) -> bool:
+	return (a[0] as Vector3).is_equal_approx(b[0]) and absf(a[1] - b[1]) < 1e-6
