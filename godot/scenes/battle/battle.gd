@@ -5304,6 +5304,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			var points: Array = r.get("points", [])
 			var k := 0
 			var fatal_contact: Variant = null
+			var fatal_shot := -1
 			var fatal_found := false
 			for i in shots.size():
 				if not shots[i] or k >= hits.size():
@@ -5313,12 +5314,18 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				# The exact killing hit when the rules stamped one, else the last hit that reached the hull.
 				if contact != null and not fatal_found and float(hits[k]["hull"]) > 0.0:
 					fatal_contact = contact
+					fatal_shot = i
 					fatal_found = bool(hits[k].get("killed", false)) or _fatal_hit_stamps.has(hits[k].get("hit_stamp"))
 				k += 1
 			# Issue 4382: the rules have already settled this kill, so the wreck is cut while the shots are in the air.
 			if kills_target and target_fx != null and gfx.has_method("prestart_lethal_cut"):
+				# The killing shot's own line: its gun can sit well off the ship's centre.
+				var muzzles: Array = r.get("muzzles", [])
+				var shot_line := to - from
+				if fatal_shot >= 0 and fatal_shot < muzzles.size():
+					shot_line = (points[fatal_shot] as Vector3) - (muzzles[fatal_shot]["p"] as Vector3)
 				gfx.prestart_lethal_cut(str(t_id), str(_batch_death_causes.get(str(t_id), "blast")), fatal_contact,
-					(hull_inverse.basis * (to - from)).normalized())
+					(hull_inverse.basis * shot_line).normalized())
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
 		# issue 1211: lance and torpedo cues on the effect's own fire times, on the effect clock (they played at 0 before)
 		var fires: Array = r.get("fires", [])
@@ -8554,7 +8561,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# Issue 4382: the victory banner is waiting for the last hull to break. A key or a click brings it now.
 	if _final_visual_hold and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
 		_final_visual_hold = false
-		if gfx.has_method("skip_death_slowmo"):
+		if gfx != null and gfx.has_method("skip_death_slowmo"):
 			gfx.skip_death_slowmo()
 		if e is InputEventMouseButton:
 			get_viewport().set_input_as_handled()

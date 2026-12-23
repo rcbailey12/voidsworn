@@ -1418,12 +1418,17 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			sizes.append((float(b["at"].x) - prev) / L)
 			prev = b["at"].x
 		sizes.append((x0 + L - prev) / L)
-	# the side that was hit (the bite and the scorch sit there); with no recent hit, a per-ship side
+	# the side that was hit (the bite and the scorch sit there); with no recent hit, a per-ship side. A lance kill uses the
+	# lance's own contact: its cut can start before the shot lands (issue 4382), when last_hit is still an older shot's.
 	var zs := 1.0 if r.randf() < 0.5 else -1.0
+	var struck := Vector3.INF
 	var last = s.get_meta("last_hit", [])
-	if last is Array and last.size() >= 3 and fx.now - float(last[2]) < 6.0:
-		var lz: float = ((last[0] as Vector3) - h.c).z
-		if absf(lz) > W * 0.05: zs = signf(lz)
+	if lance_on and (lance.size() < 3 or bool(lance[2])):
+		struck = lance[0]
+	elif last is Array and last.size() >= 3 and fx.now - float(last[2]) < 6.0:
+		struck = last[0]
+	if struck.is_finite() and absf(struck.z - h.c.z) > W * 0.05:
+		zs = signf(struck.z - h.c.z)
 	var lance_b := -1
 	if lance_on:
 		var lx: float = ((lance[0] as Vector3).x - x0) / L
@@ -1771,6 +1776,8 @@ static func _joint_gap(b: Dictionary, p: Vector3) -> float:
 static func _lance_recut(fx, s) -> void:
 	if not is_instance_valid(s.root):
 		return
+	# Taken before either slot is replaced: a refresh still uploading must not push out the finished cut behind it.
+	var spare := _spare_cut(s)
 	if s.has_meta("cut_task"):
 		# a damage refresh of the cut is still running (bench round 1: a damaged ship nearly always has one): leave it to
 		# finish on its own and start the lance cut beside it. The split checks the damage revision of any fallback.
@@ -1793,9 +1800,9 @@ static func _lance_recut(fx, s) -> void:
 		var old: Dictionary = s.get_meta("cut_job")
 		if old.get("out") != null and not small_open_bay:
 			s.set_meta("cut_prev", old)
-			if _usable_cut_fallback(old):
-				s.set_meta("cut_stale_fallback", old)
 		s.remove_meta("cut_job")
+	if not spare.is_empty():
+		s.set_meta("cut_stale_fallback", spare)
 	var t0 := Time.get_ticks_usec()
 	precompute(fx, s, "cut")
 	fx.notes.append("lance recut %s" % str(s.id))
@@ -1819,15 +1826,20 @@ static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_loca
 		s.skip_damage_meshes()
 	var lance: bool = cause == "cut" and s.faction != "chorus" and not _uses_label_split(s) and (s.death_big or _small_open_bay(s))
 	if lance:
-		var at: Vector3 = contact if contact is Vector3 and (contact as Vector3).is_finite() else s.hull.c
+		var known: bool = contact is Vector3 and (contact as Vector3).is_finite()
+		var at: Vector3 = contact if known else s.hull.c
 		var dir := dir_local if dir_local.is_finite() and not dir_local.is_zero_approx() else Vector3(0.0, 0.0, -float(s.hull.stb_z))
-		s.set_meta("lance_line", [at, dir.normalized()])
+		s.set_meta("lance_line", [at, dir.normalized(), known])
 		s.set_meta("lethal_lance_prestarted", true)
 	else:
 		s.remove_meta("lance_line")
 		s.remove_meta("lethal_lance_prestarted")
+	var spare := _spare_cut(s)
 	if s.damage_pending():
-		# No cut can read the hull until its rebuild lands. The cut made after it is urgent (precompute reads lethal_precut).
+		# No cut can read the hull until its rebuild lands. The cut made after it is urgent (precompute reads lethal_precut),
+		# and pushes the one before it into cut_prev, so the finished cut that may be there is set aside now.
+		if not spare.is_empty():
+			s.set_meta("cut_stale_fallback", spare)
 		if not s.has_meta("cut_job"):
 			precompute(fx, s, cause)
 		return
@@ -1838,7 +1850,6 @@ static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_loca
 			_hurry_cut(fx, s, job)
 		return
 	# Keep the newest finished cut as the last resort, then cut again for this kill.
-	var spare := _spare_cut(s)
 	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev"):
 		fx.discard_ship_cut(s)
 	if not spare.is_empty():
@@ -1914,12 +1925,11 @@ static func _expire_lethal(fx, s) -> void:
 		spare = {}
 	spare.erase("death_priority")
 	var job: Dictionary = s.get_meta("cut_job", {})
+	job.erase("death_priority")
 	if bool(job.get("lance_cut", false)):
-		fx.discard_ship_cut(s)   # torn along a beam that never killed it
+		fx.discard_ship_cut(s)   # torn along a beam that never killed it; an unfinished upload leaves the queue too
 		job = {}
-	elif not job.is_empty():
-		job.erase("death_priority")
-	if not spare.is_empty() and not s.has_meta("cut_prev"):
+	if not spare.is_empty() and not is_same(spare, job) and not s.has_meta("cut_prev"):
 		if job.is_empty():
 			s.set_meta("cut_job", spare)
 		else:
@@ -1937,10 +1947,11 @@ static func _remember_lance(fx, s) -> void:
 	var lp: Vector3 = h.c + Vector3(h.L * (0.12 if hash(str(s.id)) % 2 == 0 else -0.12), 0.0, 0.0)
 	var ld: Vector3 = Vector3(0.0, 0.0, -float(h.stb_z))
 	var last = s.get_meta("last_hit", [])
-	if last is Array and last.size() >= 3 and fx.now - float(last[2]) < 2.0:
+	var known: bool = last is Array and last.size() >= 3 and fx.now - float(last[2]) < 2.0
+	if known:
 		lp = last[0]
 		ld = last[1]
-	s.set_meta("lance_line", [lp, ld])
+	s.set_meta("lance_line", [lp, ld, known])   # the beam's point, its direction, and whether a real hit gave them
 
 
 static func _cut_layout(fx, s, cause: String) -> Dictionary:
@@ -2649,12 +2660,11 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 				job.get_or_add("paint_next", 0)
 				fx.prioritize_death_pieces(s, job)
 		if not job.get("built", false):
-			# Issue 4217: an in-flight post-damage refresh already matches damage_revision, so keep any
+			# Issue 4217: an in-flight post-damage refresh already matches damage_revision, so keep the newest
 			# already-built prior cut as cut_stale_fallback in case the in-flight recut hits the wall cap.
-			if not _small_open_bay(s) and not s.has_meta("cut_stale_fallback") and s.has_meta("cut_prev"):
-				var prev_fb: Variant = s.get_meta("cut_prev")
-				if prev_fb is Dictionary and _usable_cut_fallback(prev_fb as Dictionary):
-					s.set_meta("cut_stale_fallback", prev_fb as Dictionary)
+			var built := _spare_cut(s)
+			if not built.is_empty():
+				s.set_meta("cut_stale_fallback", built)
 			_hurry_cut(fx, s, job)
 		return
 	# Issue 4217: retain an already-built prior cut as a last-resort fallback for when the fresh

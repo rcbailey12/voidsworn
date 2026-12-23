@@ -5011,6 +5011,11 @@ func drop_death_cut(tid: int) -> void:
 
 func discard_ship_cut(s: SHIP) -> void:
 	DEATH.drop_cut_meshes(self, s)
+	# Issue 4382: its unfinished uploads go too. An urgent one passes a live hull's breach rebuild, so one left behind
+	# would hold that up for a wreck nobody will see. A finished cut may still be a fallback waiting for its paint.
+	for i in range(_piece_builds.size() - 1, -1, -1):
+		if _piece_builds[i][0] == s and not bool(_piece_builds[i][1].get("built", false)):
+			_piece_builds.remove_at(i)
 	if s.has_meta("cut_task"):
 		var tid := int(s.get_meta("cut_task"))
 		s.remove_meta("cut_task")
