@@ -75,7 +75,7 @@ var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 40
 var bake_look_v4 := OS.get_environment("VS_BAKE_LOOK_V4") != "0"   # issue 4108: offline LOOK.hull() + room bake
 var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue 4108: offline gen/shields/*.res bake
 var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
-var _stamps := {}   # code -> source stamp, for the ships this run's scan looked at itself
+var _stamps := {}   # code -> source stamp, hashed once a run
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
@@ -211,6 +211,13 @@ func _refresh_ships() -> int:
 	if done and owed:
 		manifest.erase("ships_refresh")
 		manifest["complete"] = true
+	# 2 when a finished build or a hull already in the cache is left behind, whether this slice reached that hull or not. A
+	# cache that was never finished and only waits for hulls it has never held keeps the 0 that stage 7's install check
+	# (install_refresh_check.gd) holds it to.
+	var left := 0
+	if not done and (owed or import_failures.has("ships_folder")
+			or _installed_ships().any(func(code: String) -> bool: return manifest["ships"].has(code) and not _ship_verified(code))):
+		left = 2
 	if not _save_manifest():
 		return 1
 	var where := gen_root.path_join("manifest.json")
@@ -219,11 +226,7 @@ func _refresh_ships() -> int:
 		return 0
 	# Every caller looks for the line above, so an unfinished run never prints it.
 	print("[assets] ships incomplete: run again to finish (progress kept in %s), next ship: %s, failed imports: %s" % [where, manifest.get("next_ship", "none"), import_failures])
-	if not bank_ok:
-		return 1
-	# 2 when a finished build or a hull already in the cache is left behind. A cache that was never finished and only waits
-	# for hulls it has never held keeps the 0 that stage 7's install check (install_refresh_check.gd) holds it to.
-	return 2 if owed or import_failures.has("ships_folder") or _installed_ships().any(func(code: String) -> bool: return manifest["ships"].has(code) and not _row_current(code)) else 0
+	return left if bank_ok else 1
 
 
 # Artoo (PR 2689): a plain fallback hull bakes its faction finish into its material, so a finish-only change must refresh
@@ -913,6 +916,8 @@ func _build_a4_ships() -> void:
 	if da == null:
 		if ships_only:
 			import_failures.append("ships_folder")   # nothing was checked, so nothing may be called finished
+			manifest.erase("next_ship")   # and any hull may differ once the folder is back: start over then
+			manifest.erase("next_ship_mip")
 		return
 	var codes := da.get_directories()
 	codes.sort()
@@ -992,7 +997,7 @@ func _build_a4_ships() -> void:
 # Ships before the resume cursor get the scan's own checks here: their files may have changed since the slice that built them.
 func _hold_for_stale_ships() -> void:
 	for code: String in _installed_ships():
-		if _ship_current(code, str(_stamps[code]) if _stamps.has(code) else source_stamp(ships_base, code)):
+		if _ship_verified(code):
 			continue
 		if not manifest.has("next_ship"):
 			manifest["next_ship"] = code
@@ -1036,6 +1041,15 @@ func _ship_current(code: String, stamp: String) -> bool:
 	if not ok:
 		me["v"] = 0
 	return _row_current(code)
+
+
+# The same for a ship this run's scan may not have reached. Its source is hashed only when its row looks current.
+func _ship_verified(code: String) -> bool:
+	if not _row_current(code):
+		return false
+	if not _stamps.has(code):
+		_stamps[code] = source_stamp(ships_base, code)
+	return _ship_current(code, _stamps[code])
 
 
 # The row alone: the builder that wrote it, and how it made the mips (issue 4372).
@@ -1991,6 +2005,10 @@ static func _glb_json(file: FileAccess) -> Dictionary:
 func _check_a4_ships() -> void:
 	var n := 0
 	for code in manifest.get("ships", {}):
+		if not _row_current(code):
+			print("[assets] check %s skipped: it is out of date and rebuilds on the next run" % code)
+			n += 1
+			continue
 		var e: Dictionary = manifest["ships"][code]
 		var c := {"skin": 0, "heavy": 0, "hp": 0, "hole": 0, "hvy": 0, "chunks": 0, "mesh": 0}
 		var parts := [[str(e.get("res", "")), "ship"], [str(e.get("damage", "")), "damage"], [str(e.get("wreck", "")), "wreck"]]

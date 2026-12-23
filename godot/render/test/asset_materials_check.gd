@@ -708,6 +708,17 @@ func _interrupted_refresh() -> void:
 	w.manifest.erase("ships_refresh")
 	_want(w._refresh_ships() == 2, "whether or not the build was finished before")
 	w.free()
+	# It also drops the cursor: the first slice after the folder is back starts at the first hull, changed or not.
+	seed.call([], {"complete": false, "next_ship": codes[2], "next_ship_mip": ASSETS.TEX_MIP_VER})
+	w = make.call(0.000001)
+	w.ships_base = dir.path_join("nowhere")
+	_want(w._refresh_ships() == 2 and not disk.call().has("next_ship") and not disk.call().has("next_ship_mip"), "a missing ship folder clears the cursor on disk")
+	w.free()
+	_write_hull(dir.path_join("ships"), codes[0], Color(0.7, 0.3, 0.6))
+	w = make.call(0.000001)
+	w._refresh_ships()
+	_want(disk.call().get("next_ship") == codes[1] and disk.call()["ships"][codes[0]]["src"] == ASSETS.source_stamp(w.ships_base, codes[0]), "so the next slice rebuilds the first hull at once")
+	w.free()
 	# The first hull changes after its slice, before the resume that would skip it. Each case runs on a build that was
 	# finished before and on one that never was.
 	var own := Color(0.3, 0.5, 0.8)   # paint no other hull shares, so no other hull's rebuild brings its map back
@@ -748,6 +759,33 @@ func _interrupted_refresh() -> void:
 			w.free()
 			DirAccess.remove_absolute(hull + "_wreck.glb")
 			_write_hull(dir.path_join("ships"), codes[0], own)
+
+	# Short slices of a cache that was never finished: a slice that ends early still answers for the cached hulls it did not
+	# reach, on either side of it. Only hulls the cache has never held leave the exit at 0.
+	w = make.call(0.0)
+	_want(w._refresh_ships() == 0, "every hull is current before the short slices")
+	var whole: Dictionary = w.manifest.duplicate(true)
+	w.free()
+	for case: Array in [["nothing changed", "", 0], ["the last hull is new", "new", 0], ["an earlier GLB replaced", codes[0], 2], ["a later GLB replaced", codes[2], 2], ["an earlier scene removed", "scene", 2]]:
+		b.manifest = whole.duplicate(true)
+		if case[1] == "new":
+			b.manifest["ships"].erase(codes[2])
+		b._save_manifest()
+		w = make.call(0.000001)
+		_want(w._refresh_ships() == 0 and disk.call().get("next_ship") == codes[1], "%s: the first slice leaves nothing cached behind" % case[0])
+		w.free()
+		if case[1] in codes:
+			_write_hull(dir.path_join("ships"), case[1], Color(0.9, 0.9, 0.1))
+		elif case[1] == "scene":
+			DirAccess.remove_absolute(str(whole["ships"][codes[0]]["res"]))
+		w = make.call(0.000001)
+		var exit := w._refresh_ships()
+		_want(exit == case[2] and disk.call()["complete"] == false and disk.call().get("next_ship") == codes[2], "%s: the second slice exits %d, next %s" % [case[0], exit, disk.call().get("next_ship")])
+		w.free()
+		w = make.call(0.0)   # one run from the start repairs it for the next case
+		_want(w._refresh_ships() == 0, "%s: a whole run repairs it" % case[0])
+		whole = w.manifest.duplicate(true)
+		w.free()
 
 	# The real command, each run its own process.
 	var run := func(slice: String, want_exit: int, what: String) -> void:
