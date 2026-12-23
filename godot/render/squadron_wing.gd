@@ -564,10 +564,10 @@ func step(dt: float) -> void:
 			row[2] = wake
 			hist.push_front(row)
 			changed = true
-		# issue 1558 item 9: drop old samples on the same 30 Hz step that adds one, so the mesh is rebuilt once per sample,
-		# not on the frames between (the oldest sample lingers at most 1/30 s past its life, where the shader has faded it)
+		# issue 1558 item 9 / 4368: drop old samples on the same 30 Hz step that adds one, keeping
+		# enough history slots so the ribbon always spans full trail_life before fading to zero.
 		if sample or not active:
-			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 20):
+			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 24):
 				_spare_rows.append(hist.pop_back())
 				changed = true
 		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial

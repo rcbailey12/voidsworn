@@ -42,7 +42,30 @@ const NOISE := NOISE_HASH + NOISE_CELL + NOISE_INTERPOLATE
 # closes on itself: k is the old angle multiplier (features per radian), and the old log(r) spiral term goes into the
 # angle divided by k, so the swirl keeps its size and wind.
 const RING_NOISE := """
+// Issue 4368 (note_036): bounded dual-phase periodic flow for dead-star accretion disc and haze.
+const float DISC_FLOW_PERIOD = 3.14159265359;
+const float DISC_FLOW_PHASE_B_PHI = 2.39996323;
 float ring_fbm(float ang, float k, float y) { return wfbm3(vec3(cos(ang) * k, sin(ang) * k, y)); }
+vec3 disc_flow_phases(float flow_t) {
+	float cyc = flow_t / DISC_FLOW_PERIOD;
+	float p0 = fract(cyc);
+	float p1 = fract(cyc + 0.5);
+	float t0 = (p0 - 0.5) * DISC_FLOW_PERIOD;
+	float t1 = (p1 - 0.5) * DISC_FLOW_PERIOD;
+	float w1 = 0.5 - 0.5 * cos(6.28318530718 * p1);
+	return vec3(t0, t1, w1);
+}
+float ring_fbm_flow(float base_ang, float omega, float flow_t, float k, float y) {
+	vec3 ph = disc_flow_phases(flow_t);
+	float w1 = ph.z;
+	float w0 = 1.0 - w1;
+	if (w0 < 0.001) { return ring_fbm(base_ang + ph.y * omega + DISC_FLOW_PHASE_B_PHI, k, y); }
+	if (w1 < 0.001) { return ring_fbm(base_ang + ph.x * omega, k, y); }
+	float s0 = ring_fbm(base_ang + ph.x * omega, k, y);
+	float s1 = ring_fbm(base_ang + ph.y * omega + DISC_FLOW_PHASE_B_PHI, k, y);
+	float inv_std = inversesqrt(max(w0 * w0 + w1 * w1, 0.5));
+	return clamp(0.5 + (mix(s0, s1, w1) - 0.5) * inv_std, 0.0, 1.0);
+}
 """
 
 # High gas uses the same hash at the same lattice corners and the same easing.
@@ -88,11 +111,11 @@ vec3 disc_col(vec2 q, out float dens) {
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
 	float ang = atan(q.y, q.x);
-	float w = spin / pow(max(r / r_in, 1.0), 1.5);
+	float omega = 1.0 / pow(max(r / r_in, 1.0), 1.5);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float a2 = ang + t * w;
-	float sp = ring_fbm(a2 + log(r) * 2.0, 3.0, r * 1.5);
-	float sp2 = ring_fbm(a2 - log(r) * (4.0 / 7.0), 7.0, r * 4.0 + 3.0);
+	float flow_t = mod(t * spin, 6.28318530718);
+	float sp = ring_fbm_flow(ang + log(r) * 2.0, omega, flow_t, 3.0, r * 1.5);
+	float sp2 = ring_fbm_flow(ang - log(r) * (4.0 / 7.0), omega, flow_t, 7.0, r * 4.0 + 3.0);
 	dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
 	vec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));
 	c = mix(c, cool, smoothstep(0.3, 1.0, u));
@@ -118,9 +141,11 @@ void fragment() {
 	// up, and the gas looks thicker where it is seen edge-on (a slab of glowing gas, not a painted plate)
 	float rr = length(q);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float aa = atan(q.y, q.x) + t * spin / pow(max(rr / r_in, 1.0), 1.5);
-	float fil = ring_fbm(aa + log(rr) * (30.0 / 22.0), 22.0, rr * 9.0);
-	float lane = smoothstep(0.62, 0.8, ring_fbm(aa - log(rr) * 2.25, 4.0, rr * 2.2 + 7.0));
+	float omega_f = 1.0 / pow(max(rr / r_in, 1.0), 1.5);
+	float flow_f = mod(t * spin, 6.28318530718);
+	float aa = atan(q.y, q.x);
+	float fil = ring_fbm_flow(aa + log(rr) * (30.0 / 22.0), omega_f, flow_f, 22.0, rr * 9.0);
+	float lane = smoothstep(0.62, 0.8, ring_fbm_flow(aa - log(rr) * 2.25, omega_f, flow_f, 4.0, rr * 2.2 + 7.0));
 	c *= (0.85 + 0.3 * fil) * (1.0 - 0.5 * lane);
 	vec3 Nw = normalize((MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	float graz = 1.0 - abs(dot(Nw, V));
@@ -173,8 +198,9 @@ void fragment() {
 	float r = length(q);
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float a = atan(q.y, q.x) + t * spin * 0.8 / pow(max(r / r_in, 1.0), 1.5);
-	float n = ring_fbm(a + (log(r) * 5.0 + seed) / 2.5, 2.5, r * 1.2 + seed);
+	float omega = 1.0 / pow(max(r / r_in, 1.0), 1.5);
+	float flow_t = mod(t * spin * 0.8, 6.28318530718);
+	float n = ring_fbm_flow(atan(q.y, q.x) + (log(r) * 5.0 + seed) / 2.5, omega, flow_t, 2.5, r * 1.2 + seed);
 	float puff = smoothstep(0.35, 0.8, n);
 	float dens = smoothstep(0.0, 0.15, u) * (1.0 - smoothstep(0.5, 1.0, u)) * puff;
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
@@ -275,14 +301,24 @@ void fragment() {
 	vec3 Nd = normalize(disc_basis[1]);
 	float rdn = dot(ray_w, Nd);
 	float t_hit = abs(rdn) > 1e-4 ? dot(H - CAMERA_POSITION_WORLD, Nd) / rdn : -1.0;
-	float rho = t_hit > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_hit - H) : 1e9;
+	vec3 hit_w = CAMERA_POSITION_WORLD + ray_w * t_hit;
+	float rho = t_hit > 0.0 ? length(hit_w - H) : 1e9;
+	float disc_z = t_hit > 0.0 ? -(VIEW_MATRIX * vec4(hit_w, 1.0)).z : 1e9;
 	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
 	// 3217 r2: the black core sphere the same way, from the ray's closest pass to the hole (a depth flip at its limb drew a
 	// sharp circular step and a curved fin in the sky at c170, Neon)
 	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
 	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	bool near_src = src_z < hole_z + disc_reach && rho > disc_r_solid * 1.03 && d_core > r_sh_w * 1.35;
+	// Issue 4368 (note_004): reject any foreground source pixel strictly in front of the hole or disc
+	// even inside disc_r_solid or r_sh_w, while preserving smooth on_disc/on_core fades for the hole itself.
+	bool in_disc_proj = rho <= disc_r_solid * 1.03 && t_hit > 0.0;
+	bool in_core_proj = d_core <= r_sh_w * 1.35;
+	float self_z = hole_z + disc_reach;
+	if (in_core_proj) { self_z = min(self_z, hole_z - r_sh_w * 1.15); }
+	if (in_disc_proj) { self_z = min(self_z, disc_z - r_sh_w * 0.20); }
+	bool front_src = (in_disc_proj || in_core_proj) && src_z < self_z;
+	bool near_src = front_src || (src_z < hole_z + disc_reach && !in_disc_proj && !in_core_proj);
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
 	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
@@ -315,7 +351,8 @@ void fragment() {
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float ang = atan(pd.y, pd.x);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float sp = ring_fbm(ang + (t * spin * 8.0 + log(max(ts, 1.0)) * 8.0) / 12.0, 12.0, ts * 7.0);
+	float arc_ang = mod(t * spin * (8.0 / 12.0), 6.28318530718);
+	float sp = ring_fbm(ang + arc_ang + log(max(ts, 1.0)) * (8.0 / 12.0), 12.0, ts * 7.0);
 	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
 	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);
 	float arc = band * pow(across, 0.7) * (0.55 + 0.7 * sp) * mix(0.8, 1.0, up);
