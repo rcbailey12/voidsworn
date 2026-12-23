@@ -299,6 +299,9 @@ func t_career() -> void:
 	var active_run := {"t0": 1001, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
 	var active_row: Dictionary = c_act.record_run_end(active_run, false, "First Claw Dorrin Nine-Weld", false, 18.0)
 	ok(int(active_row.get("mins", -1)) == 18, "career: record_run_end stores active_mins when provided (got %s)" % str(active_row.get("mins")))
+	var zero_run := {"t0": Time.get_unix_time_from_system() * 1000.0 - 1800000.0, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
+	var zero_row: Dictionary = c_act.record_run_end(zero_run, false, "First Claw Dorrin Nine-Weld", false, 0.0)
+	ok(int(zero_row.get("mins", -1)) == 0, "career: tracked 0m active_mins stays 0 without forcing 1m or t0 fallback (got %s)" % str(zero_row.get("mins")))
 	var recent_unknown := {"t0": Time.get_unix_time_from_system() * 1000.0 - 600000.0, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
 	var unk_row: Dictionary = c_act.record_run_end(recent_unknown, false, "First Claw Dorrin Nine-Weld", false, -1)
 	ok(int(unk_row.get("mins", -1)) == 0, "career: explicit unknown active_mins (-1) stores 0 without t0 fallback (got %s)" % str(unk_row.get("mins")))

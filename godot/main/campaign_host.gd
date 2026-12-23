@@ -63,9 +63,10 @@ func _pause_menu_open() -> bool:
 func _process(delta: float) -> void:
 	if bot or not (C is Campaign) or C.RUN == null or not _window_focused:
 		return
-	var tree := get_tree()
-	if tree != null and tree.paused:
-		return
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.paused:
+			return
 	if _pause_menu_open():
 		return
 	C.tick_active_play(delta)

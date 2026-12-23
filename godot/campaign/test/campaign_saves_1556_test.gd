@@ -205,8 +205,8 @@ func _case_active_playtime() -> void:
 	D0.RUN["t0"] = D0.now_ms() - 4.0 * 3600000.0
 	D0._run_active_tag = Campaign._active_run_tag(D0.RUN)
 	D0.endRun(false, true)
-	_check(D0.page["data"].get("mins") != null and int(D0.page["data"]["mins"]) == 1,
-		"(5a) tracked 0-tick save continued and ended records 1m, never 4h t0 wall time (got %s)" % str(D0.page["data"].get("mins")))
+	_check(D0.page["data"].get("mins") != null and int(D0.page["data"]["mins"]) == 0,
+		"(5a) tracked 0-tick save continued and ended records 0m, never 4h t0 wall time (got %s)" % str(D0.page["data"].get("mins")))
 
 	# Normal ticking + clamp + save/Continue round-trip + zero keys in C.RUN
 	for _i in 600:
@@ -274,6 +274,7 @@ func _case_active_playtime() -> void:
 	Ch.newRun("vex", "sunward", {})
 	host.main = fmain
 	host.C = Ch
+	_check(host.is_inside_tree(), "(5d) CampaignHost test fixture is attached inside the scene tree")
 	host._process(1.0)
 	var t1: float = Ch.run_active_ms
 	fmain.add_child(pm)
@@ -283,16 +284,24 @@ func _case_active_playtime() -> void:
 	var t_paused: float = Ch.run_active_ms
 	fmain.pause_menu = null
 	pm.queue_free()
+	paused = true
+	host._process(1.0)
+	var t_tree_paused: float = Ch.run_active_ms
+	paused = false
 	host._process(1.0)
 	var t_resumed: float = Ch.run_active_ms
 	Ch.saveRun()
 	var Ch2 = Campaign.new(); Ch2.load_tables(); Ch2.fixed_clock = false; Ch2.persist_on = true; Ch2.save_path = Ch.save_path
 	Ch2.persist_load(); Ch2.titleScreen(); Ch2.act("continueRun")
-	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_resumed, 2000.0) and is_equal_approx(Ch2.run_active_ms, 2000.0),
-		"(5d) CampaignHost skips ticking while Map/Shipyard pause_menu is open and resumes across Continue (%.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_resumed, Ch2.run_active_ms])
-	host.queue_free(); fmain.queue_free()
+	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_tree_paused, 1000.0) and is_equal_approx(t_resumed, 2000.0) and is_equal_approx(Ch2.run_active_ms, 2000.0),
+		"(5d) CampaignHost skips ticking while pause_menu or tree.paused is active and resumes across Continue (%.0f -> %.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_tree_paused, t_resumed, Ch2.run_active_ms])
+	host.free(); fmain.free()
 
-func _init() -> void:
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
 	_case_yard_promotion()

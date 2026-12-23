@@ -2388,7 +2388,11 @@ func _route_row(r: Dictionary) -> Control:
 	else:
 		var la = _lookahead(id)
 		if la is Dictionary and bool(la.get("hunter_ahead", false)):
-			row_tip += " Possible Hunter intercept ahead (1 per sector)."
+			var h_node = C.findNode(str(la.get("hunter_node_id", "")))
+			if View.hunter_node_certainty(C, h_node) == "certain":
+				row_tip += " Hunter meeting confirmed ahead (1 per sector)."
+			else:
+				row_tip += " Possible Hunter intercept ahead (1 per sector)."
 	b.tooltip_text = _wrap_words(row_tip)
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
@@ -2496,10 +2500,13 @@ func _update_lookahead() -> void:
 	if _look_ui.has("hunt"):
 		var P: Dictionary = _look_ui["hunt_parts"]; var hunt: Control = _look_ui["hunt"]
 		var nk := &""; var word := ""; var col: Color = GS.TEXT2
+		var ahead_certain := false
 		if not L.is_empty():
+			if bool(L.get("hunter_ahead", false)):
+				ahead_certain = View.hunter_node_certainty(C, C.findNode(str(L["hunter_node_id"]))) == "certain"
 			if L["hunter_here"]: nk = &"hunter"; word = "Hunter here"; col = GS.HUNTER
-			elif L["arms"]: nk = &"hunter_hollow" if L["hunter_ahead"] else &""; word = "Strike armed"; col = GS.HUNTER
-			elif L["hunter_ahead"]: nk = &"hunter_hollow"; word = "Hunter in %d jump%s" % [int(L["hunter_jumps"]), "" if int(L["hunter_jumps"]) == 1 else "s"]; col = GS.HUNTER
+			elif L["arms"]: nk = (&"hunter" if ahead_certain else &"hunter_hollow") if L["hunter_ahead"] else &""; word = "Strike armed"; col = GS.HUNTER
+			elif L["hunter_ahead"]: nk = &"hunter" if ahead_certain else &"hunter_hollow"; word = "Hunter in %d jump%s" % [int(L["hunter_jumps"]), "" if int(L["hunter_jumps"]) == 1 else "s"]; col = GS.HUNTER
 			elif not L["hunting"]: word = "Met this sector"
 			else: word = "No meeting ahead"
 		Frames.set_mark(P["mark"], nk)
@@ -2516,8 +2523,7 @@ func _update_lookahead() -> void:
 			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
 			if L["hunter_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
 			elif L["hunter_ahead"]:
-				var h_node = C.findNode(str(L["hunter_node_id"]))
-				var h_mark := "filled diamond" if View.hunter_node_certainty(C, h_node) == "certain" else "hollow diamond"
+				var h_mark := "filled diamond" if ahead_certain else "hollow diamond"
 				tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
 		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
@@ -4096,7 +4102,15 @@ func _modal(md: Dictionary) -> void:
 			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
 			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
 			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
-			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 26, T3.text_safe(pc), font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
+			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var core_name := lbl(P["n"], 26, T3.text_safe(pc), font_goth)
+			var core_theme := lbl(P["theme"], 17, BONE2)
+			var core_quote := str(P.get("quote", "")).strip_edges()
+			if core_quote != "":
+				var qtip := _wrap_words("\"%s\"" % core_quote)
+				core_name.mouse_filter = Control.MOUSE_FILTER_PASS; core_name.tooltip_text = qtip
+				core_theme.mouse_filter = Control.MOUSE_FILTER_PASS; core_theme.tooltip_text = qtip
+			hv.add_child(core_name); hv.add_child(core_theme)
 			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
 			hd.add_child(hv); v.add_child(hd)
 			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))

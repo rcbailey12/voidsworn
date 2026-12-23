@@ -362,7 +362,7 @@ func _diamonds() -> void:
 	var saved_pos = c.RUN.get("pos")
 	var c4_nodes: Array = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 3]
 	var boss_node: Dictionary = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 1][0]
-	# (1) Cut-off / unreachable col-4 stop: zero Hunter diamond and zero "Possible Hunter intercept" on hover card.
+	# (1) Cut-off / unreachable col-4 stop: zero Hunter diamond, no Hunter fleet wording or Hunter danger boost.
 	var cut_node: Dictionary = c4_nodes[0]
 	var keep_c4: Dictionary = c4_nodes[-1]
 	if cut_node["id"] != keep_c4["id"]:
@@ -371,12 +371,47 @@ func _diamonds() -> void:
 		await _refresh()
 		chart.overlay.queue_redraw()
 		await _frames(2)
+		var h_full := str(c.hunterFull(c.hunterRead()))
 		_check(View.hunter_node_certainty(c, cut_node) == "" and not chart._hunter_marks.has(str(cut_node["id"])),
 			"N cut-off col-4 stop %s gets no Hunter certainty and no diamond" % str(cut_node["id"]))
 		chart._fill_card(cut_node)
 		var cut_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
-		_check(cut_txt.contains("Cut off") and not cut_txt.contains("Possible Hunter intercept") and not cut_txt.contains("Hunter meeting"),
-			"N cut-off col-4 hover card never shows contradictory Hunter intercept line")
+		_check(cut_txt.contains("Cut off") and not cut_txt.contains("Possible Hunter intercept") and not cut_txt.contains("Hunter meeting") and not cut_txt.contains(h_full),
+			"N cut-off col-4 hover card omits Hunter intercept line and Hunter name (%s)" % h_full)
+		_check(intel.danger(cut_node) == intel._danger(cut_node, false),
+			"N cut-off col-4 stop uses ordinary danger pips without Hunter threat boost")
+		c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (1b) Bypassed fight with hunterStrike armed: when every path to a downstream battle passes an immediately available
+	#      strike fight first, the bypassed stop gets no Hunter diamond, ordinary stop text, and ordinary danger pips.
+	_hunter(1.0, true)
+	var first_fight := ""
+	for aid in c.availableNodes():
+		var an = c.findNode(str(aid))
+		if an != null and str(an["type"]) in ["battle", "elite"]:
+			first_fight = str(aid); break
+	var byp_node: Dictionary = {}
+	if first_fight != "":
+		for e in saved_edges:
+			if str(e[0]) == first_fight:
+				var cand = c.findNode(str(e[1]))
+				if cand != null and str(cand["type"]) in ["battle", "elite"]:
+					byp_node = cand; break
+	if not byp_node.is_empty():
+		var bid_byp := str(byp_node["id"])
+		c.RUN["map"]["edges"] = saved_edges.filter(func(e): return str(e[1]) != bid_byp or str(e[0]) == first_fight)
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		var h_full_byp := str(c.hunterFull(c.hunterRead()))
+		_check(c.hunterNodeIs(byp_node, c.hunterRead()) and View.hunter_node_certainty(c, byp_node) == "" and not chart._hunter_marks.has(bid_byp),
+			"N bypassed strike fight %s past forced meeting %s gets no Hunter certainty or diamond" % [bid_byp, first_fight])
+		chart._fill_card(byp_node)
+		var byp_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(not byp_txt.contains(h_full_byp) and not byp_txt.contains("Hunter meeting") and not byp_txt.contains("Possible Hunter intercept"),
+			"N bypassed strike fight hover card omits Hunter name and intercept line")
+		_check(intel.danger(byp_node) == intel._danger(byp_node, false),
+			"N bypassed strike fight uses ordinary danger pips without Hunter threat boost")
 		c.RUN["map"]["edges"] = saved_edges.duplicate(true)
 
 	# (2) Clock-3-of-4 downstream false-filled case: even when only ONE col-4 stop is reachable, if an earlier reachable
@@ -430,6 +465,21 @@ func _diamonds() -> void:
 	var la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
 	_check(la_tip.contains("filled diamond") and not la_tip.contains("hollow diamond"),
 		"N LookAhead tooltip names filled diamond for confirmed revived Eclipse boss (%s)" % la_tip)
+	var rev_P := _hunt_parts()
+	var rev_mark: StringName = rev_P["mark"].get_meta("mark", &"") if not rev_P.is_empty() else &""
+	_check(not rev_P.is_empty() and rev_mark == &"hunter",
+		"N rail Hunter mark uses filled diamond for confirmed revived Eclipse boss (got %s)" % str(rev_mark))
+	var rev_row_btn := _row(str(ui._routes[0]["id"]))
+	var rev_row_tip := ""
+	if rev_row_btn != null:
+		rev_row_btn.mouse_entered.emit()
+		await _frames(1)
+		var rh = ui.find_child("RowHoverCard", true, false)
+		rev_row_tip = (str(rh._label.text) if rh != null else str(rev_row_btn.tooltip_text)).replace("\n", " ")
+		rev_row_btn.mouse_exited.emit()
+		await _frames(1)
+	_check(rev_row_tip.contains("Hunter meeting confirmed ahead") and not rev_row_tip.contains("Possible"),
+		"N route row tooltip says confirmed ahead and not Possible for revived Eclipse boss (%s)" % rev_row_tip)
 	c.RUN["sector"] = saved_sector
 	c.RUN["hunterAssign"] = saved_assign
 	c.RUN["hunters"] = saved_hunters

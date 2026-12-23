@@ -435,7 +435,8 @@ static func stop(C, n) -> Dictionary:
 	if n == null or C.RUN == null: return {}
 	var t := str(n["type"])
 	var done := _jt(n.get("done"))
-	var hunter_here := not done and hunter_node_is(C, n)   # issue 1175: an unmet Hunter holds every column 4 stop, rest stops too
+	var h_cert := "" if done else hunter_node_certainty(C, n)
+	var hunter_here := h_cert != ""   # issue 1175 / 4388: unmet Hunter on reachable, non-bypassed stops only
 	var fight := t in ["battle", "elite", "boss"] or hunter_here
 	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
@@ -458,7 +459,7 @@ static func stop(C, n) -> Dictionary:
 	row["fac"] = str(fac); row["fac_name"] = str(C.FACTIONS[fac]["n"]) if C.FACTIONS.has(fac) else ""
 	row["rival"] = t == "battle" and str(fac) != str(C.RUN["map"]["fac"])
 	row["hunter"] = hunter_here
-	row["hunter_certain"] = hunter_here and hunter_node_certainty(C, n) == "certain"
+	row["hunter_certain"] = h_cert == "certain"
 	if t == "boss":
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):

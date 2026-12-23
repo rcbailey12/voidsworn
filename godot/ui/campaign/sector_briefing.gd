@@ -199,8 +199,7 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 			"Your fleet can field more ships, and surviving ships recover damage on the jump between sectors."))
 		rows.add_child(gains[0])
 	var gate: Array = Dialog.row("Gate fleet", T3.colour(&"text_dim"), screen, ui.k)
-	var verb := "hold" if enemy_fac in ["glasswrights", "hullbreakers"] else "holds"
-	gate[1].add_child(_explained(ui, "%s %s the gate" % [F.get("n", ""), verb], screen, UiF2.TEXT_BRIGHT,
+	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
 		"The gate fight is against this fleet. Stops on the way can hold other fleets."))
 	var rule := gate_rule(C, enemy_fac)
 	if rule != "":

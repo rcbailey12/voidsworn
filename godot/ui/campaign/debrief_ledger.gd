@@ -227,9 +227,9 @@ func _hairline(vertical := false) -> ColorRect:
 	return rule
 
 static func format_playtime(mins_val) -> String:
-	if mins_val == null:
+	if mins_val == null or float(mins_val) < 0.0:
 		return "--"
-	var total := maxi(1, int(round(float(mins_val))))
+	var total := maxi(0, int(round(float(mins_val))))
 	if total >= 60:
 		var h := total / 60
 		var m := total % 60

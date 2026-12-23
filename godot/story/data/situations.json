@@ -81,7 +81,7 @@
     },
     "chorus": {
       "sunward": [
-        "Frontier reactors run hot and loud. Rush their line and crack the alloy.",
+        "Frontier reactors burn hot and loud. Rush in, crack the alloy.",
         "Loud iron hulls carry full fuel bays. Hunger wants their heat."
       ],
       "meridian": [
@@ -93,7 +93,7 @@
         "Loud raiders break fast once we crack their bows for heat."
       ],
       "chorus": [
-        "A rival bio-fleet feeds in our lane. Eat its spores before it takes the reactors.",
+        "Rival bio-fleet feeds here. Eat its spores before it claims reactors.",
         "Foreign carapace crosses our trail. Only one bio-fleet leaves alive."
       ],
       "hunger": {
@@ -105,7 +105,7 @@
       ],
       "eclipse": [
         "Grown to crack violet-black shells. Their cold signal wakes every spore.",
-        "Eclipse frames ahead ignite old war-code through our bio-fleet. Tear their spare frames apart!"
+        "Eclipse frames wake old war-code in us. Tear their spares apart!"
       ]
     },
     "glasswrights": {
@@ -684,7 +684,7 @@
     "chorus": {
       "ion": "Ion haze blinds their scopes while we taste heat. Hunt close.",
       "dark": "Cold relays leave lanes blind. Drift quiet until hot drives flare.",
-      "wreck": "Dead hulls choke the lanes. Hide spores in the cold metal and wait for prey.",
+      "wreck": "Dead hulls choke the lanes. Hide spores in cold metal, wait.",
       "war": "Fleets bleed here. More hot hulls jump in to feed us.",
       "scarce": "Few depots line these dry lanes. Feed regrowth with every fight."
     },

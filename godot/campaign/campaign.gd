@@ -3026,7 +3026,7 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	var mins = null
 	var tag_ok := _run_active_tag == _active_run_tag(RUN)
 	if tag_ok and _run_active_state == "known":
-		mins = max(1.0, jsround(run_active_ms / 60000.0))
+		mins = 0.0 if run_active_ms <= 0.0 else max(1.0, jsround(run_active_ms / 60000.0))
 	elif tag_ok and _run_active_state == "unknown":
 		mins = null
 	elif jt(RUN.get("t0")):

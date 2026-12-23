@@ -464,6 +464,13 @@ func _playtime_checks() -> void:
 	var txt72 := all_text(ui.debrief)
 	check(is_equal_approx(float(C.page["data"].get("mins", -1.0)), 72.0) and txt72.contains("1h 12m"),
 		"playtime: 72m active play formats as 1h 12m")
+	# Tracked 0-tick post-patch run formats cleanly as "0m", distinct from unknown "--"
+	C.newRun("vex", "sunward")
+	C.endRun(false)
+	await frames()
+	var txt0 := all_text(ui.debrief)
+	check(C.page["data"].get("mins") != null and is_zero_approx(float(C.page["data"]["mins"])) and txt0.contains("0m"),
+		"playtime: tracked 0-tick run reports 0m cleanly (got %s)" % str(C.page["data"].get("mins")))
 	# Legacy pre-patch save with > 6h wall-clock gap and 0 active ticks shows "--" instead of 2853m
 	C.newRun("vex", "sunward")
 	C.RUN["t0"] = C.now_ms() - 2853.0 * 60000.0

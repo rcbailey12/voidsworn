@@ -2394,10 +2394,9 @@ func _fill_card(n: Dictionary) -> void:
 	if S.has("core_hint"): add.call(S["core_hint"], GS.TEXT)
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
 	if offer != "" and not done: add.call(offer, GS.TEXT)
-	var h_cert := "" if done else View.hunter_node_certainty(C, n)
-	if h_cert != "":
+	if S["hunter"]:
 		var is_next := _avail().has(str(n["id"]))
-		var h_line := ("Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)") if h_cert == "certain" else "Possible Hunter intercept (1 meeting per sector)"
+		var h_line := ("Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)") if bool(S.get("hunter_certain", false)) else "Possible Hunter intercept (1 meeting per sector)"
 		add.call(h_line, GS.HUNTER)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
