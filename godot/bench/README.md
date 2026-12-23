@@ -1,12 +1,13 @@
-# godot/bench: the scene gate and the look bench
+# godot/bench: the scene gate, the look bench and Where Ryan Plays
 
-Two standing benches on Ryan's PC (RTX 5080). Both need the PC-built hulls (`godot/gen`, `godot/assets/ships`), which a fresh
+Three standing benches on Ryan's PC (RTX 5080). All need the PC-built hulls (`godot/gen`, `godot/assets/ships`), which a fresh
 clone lacks.
 
 | Bench | What it answers | Run |
 |---|---|---|
 | `scene_gate.tscn` (issue 207, R111, R116) | What a full battle costs a frame: the 20-ship storm battle with the HUD, measured, plus isolation modes. `--still` makes fixed-clock stills of the whole scene. | `tools/pc/jobs/bench207_scene_gate.bat` |
 | `look_bench.tscn` (issue 351, R157, R160) | What the game looks like at the cameras the player uses: every weapon, shield state and death, and all 36 hulls, the same way every time, before and after a change. | `tools/pc/jobs/look_bench.bat` (double-click) |
+| `where_ryan_plays.gd` (issue 4387) | What Ryan will see where he looks: eight fixed shot groups at the play cameras, in one packet of sheets, crops and clips. Taken once a pull request is green and reviewed, before the pictures go to him. No timing. | `tools/pc/jobs/where_ryan_plays.bat <commit>` (queued) |
 
 ## The look bench
 
@@ -80,3 +81,61 @@ python tools/pc/jobs/look_bench_sheets.py --after DIR [--before DIR2] --out SHEE
   `LOOK_BENCH placeholder hull`, exits 3, and the .bat stops with "placeholder hull". `--allow-blocks` exists only for a cloud
   smoke run of the script (no hulls in the cloud, no pictures drawn).
 - The late-shader counter of issue 376 does not exist yet; the bench prints the pipelines compiled in its run instead.
+
+## Where Ryan Plays
+
+Eight groups of shots, listed in `where_ryan_plays.json`. Change a shot there, not in the script. Only the ship codes and cameras
+are repeated in the .bat, and `contrib/opus/tools/where_ryan_plays_tests.js` fails when the two differ.
+
+| Group | What it draws |
+|---|---|
+| `ships` | 8 ships at cameras 26, 60 and 170, on `look_bench.tscn` |
+| `sun_stills` | the Hollow Sun with its disc clock set to 0, 600, 3600 and 7200 seconds. The offset is set, so nobody waits two hours |
+| `sun_clip` | the Hollow Sun for 20 seconds, 600 frames at 30 a second |
+| `flagships` | the 6 Refit flagships, posed by `ui/campaign/flagship_podium.gd` |
+| `craft_trails` | one craft and its trail for each faction. Eclipse has no strike craft in the rules, so its row is the drive trail of its smallest warship here (D20_23) |
+| `stopped_wake` | Eclipse D22_23 moves, stops and holds 6 seconds, at cameras 26, 60 and 170 (playtest note_020) |
+| `one_shot_kill` | a real battle: one volley kills a dreadnought (H10_23), big enough to open the kill camera |
+| `battle_end_kill` | a real battle: the last enemy dies, and the clip runs 3 seconds past the end screen (playtest note_037) |
+
+Both kill clips play through the real battle scene and rules, with no bot. The target starts at 1 hull with its shields down, so
+one volley always kills it. The damage number is therefore small. Judge the death, the camera and the end screen, not the damage.
+
+### Run it
+
+Put the job in the PC queue with one full commit:
+
+```
+where_ryan_plays.bat <40-character commit>
+```
+
+It is a `staged` job, so each group books its own GPU slot. It never asks for the GPU alone. It stops before any drawing unless:
+
+- the commit is the head of a pull request into `main` (after a merge, give the pull request's last head, not the merge commit),
+- `All checks` is green there and a review passed there, with no reviewer still on FIX FIRST,
+- `Downloads\voidsworn_test\gpu_go.txt` says `GPU cleared` (read again before every group),
+- `PC_REAL_PROFILE` is not set. Every Godot start gets the watchdog's throwaway profile, and the script refuses any other.
+
+Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture or a hang marks that group FAILED, and
+the next group still runs. The job then ends FAILED and the packet names what is missing.
+
+### The packet
+
+`Downloads\voidsworn_test\where_ryan_plays\out_<time>_<n>\desk\`, a new folder every run, so two runs or two commits sit side by side:
+
+- `sheets\` contact sheets, 1280 wide and never over 720 tall, with the code name on every picture. A taller sheet fails the job.
+- `crops\` the same pictures at full size, pixels untouched, with the label and stamp below them.
+- `clips\` one mp4 for each clip.
+- `packet.json` every file with its size and hash, and each group as ok or with its problems.
+
+The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
+
+### Try it with no GPU
+
+`--rehearse` runs a group headless: the same staging, rules and timing, with no pictures. It ends in `WHERE_RYAN_PLAYS_REHEARSED`,
+which the job never accepts. Start it in a throwaway profile, like every local Godot run:
+
+```
+godot --headless --path godot --fixed-fps 60 --script res://bench/where_ryan_plays.gd -- --group one_shot_kill --out DIR --commit SHA --rehearse
+node contrib/opus/tools/where_ryan_plays_tests.js
+```
