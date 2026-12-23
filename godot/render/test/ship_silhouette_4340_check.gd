@@ -454,6 +454,101 @@ func _check_grouped_interior_and_warmup_gaps() -> void:
 	await process_frame
 
 
+func _check_skinned_and_blend_shape_sync() -> void:
+	# Opus R3 B1: rigged aiming turrets (B21_11, I15_11, I16_11) and animated iris blend shapes
+	# must mirror skin, Skeleton3D binding, and live blend-shape weights onto their proxies.
+	var sv_rig := SHIP_VIEW.new()
+	sv_rig.name = "ship_skinned_rig"
+	sv_rig.u = {"id": "rig", "fac": "glasswrights", "cls": "Cruiser", "facing": 0}
+	sv_rig.fac = "glasswrights"
+	sv_rig.code = "I15_11"
+	sv_rig.hull_pivot = Node3D.new()
+	sv_rig.hull_pivot.name = "hull_pivot"
+	sv_rig.add_child(sv_rig.hull_pivot)
+	sv_rig.hull = Node3D.new()
+	sv_rig.hull.name = "hull"
+	sv_rig.hull_pivot.add_child(sv_rig.hull)
+
+	var skel := Skeleton3D.new()
+	skel.name = "turret_rig"
+	var bone_idx := skel.add_bone("turret_yaw")
+	skel.set_bone_rest(bone_idx, Transform3D.IDENTITY)
+	skel.set_bone_pose_rotation(bone_idx, Quaternion(Vector3.UP, 0.75))
+	sv_rig.hull.add_child(skel)
+
+	var skin := Skin.new()
+	skin.add_named_bind("turret_yaw", Transform3D.IDENTITY)
+
+	var skinned_arrays := []
+	skinned_arrays.resize(Mesh.ARRAY_MAX)
+	skinned_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(0, 1, 0), Vector3.RIGHT])
+	skinned_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	skinned_arrays[Mesh.ARRAY_BONES] = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+	skinned_arrays[Mesh.ARRAY_WEIGHTS] = PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+	var skinned_mesh := ArrayMesh.new()
+	skinned_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, skinned_arrays)
+
+	var turret_mi := MeshInstance3D.new()
+	turret_mi.name = "rigged_turret"
+	turret_mi.mesh = skinned_mesh
+	turret_mi.skin = skin
+	skel.add_child(turret_mi)
+	turret_mi.skeleton = NodePath("..")
+
+	# Blend-shape iris mesh with 1 blend shape target.
+	var bs_base := []
+	bs_base.resize(Mesh.ARRAY_MAX)
+	bs_base[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(0, 1, 0), Vector3.RIGHT])
+	bs_base[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	var bs_delta := []
+	bs_delta.resize(Mesh.ARRAY_MAX)
+	bs_delta[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0.2), Vector3(0, 1.2, 0.2), Vector3(1.2, 0, 0.2)])
+	bs_delta[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	var bs_mesh := ArrayMesh.new()
+	bs_mesh.add_blend_shape("iris_open")
+	bs_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, bs_base, [bs_delta])
+
+	var iris_mi := MeshInstance3D.new()
+	iris_mi.name = "iris_blades"
+	iris_mi.mesh = bs_mesh
+	iris_mi.set_blend_shape_value(0, 0.35)
+	sv_rig.hull.add_child(iris_mi)
+
+	sv_rig.meshes = [turret_mi, iris_mi]
+	sv_rig._ring()
+	sv_rig.set_process(false)
+	root.add_child(sv_rig)
+
+	sv_rig.set_selected(true, SHIP_VIEW.EMBER)
+	var turret_proxy: MeshInstance3D = turret_mi.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	var iris_proxy: MeshInstance3D = iris_mi.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	_check(turret_proxy != null and turret_proxy.skin == skin,
+		"skinned turret proxy shares exact Skin resource with source")
+	_check(turret_proxy != null and turret_proxy.get_node_or_null(turret_proxy.skeleton) == skel,
+		"skinned turret proxy skeleton path resolves to the exact same Skeleton3D node")
+	_check(turret_proxy != null and turret_proxy.get_skin_reference() != null
+		and turret_mi.get_skin_reference() != null
+		and turret_proxy.get_skin_reference().get_skeleton() == turret_mi.get_skin_reference().get_skeleton(),
+		"skinned turret proxy holds a live SkinReference bound to the exact same Skeleton3D RID")
+	_check(iris_proxy != null and iris_proxy.skeleton == NodePath(""),
+		"unskinned iris proxy leaves skeleton empty rather than binding to non-Skeleton3D parent")
+	_check(iris_proxy != null and is_equal_approx(iris_proxy.get_blend_shape_value(0), 0.35),
+		"blend-shape proxy copies initial blend-shape weight on spawn (got %.3f)" % (
+			iris_proxy.get_blend_shape_value(0) if iris_proxy != null else -1.0))
+
+	# Live animation update: change blend shape weight and step sync.
+	iris_mi.set_blend_shape_value(0, 0.85)
+	sv_rig._step_motion(0.016)
+	_check(iris_proxy != null and is_equal_approx(iris_proxy.get_blend_shape_value(0), 0.85),
+		"blend-shape proxy tracks live blend-shape weight updates in sync (got %.3f)" % (
+			iris_proxy.get_blend_shape_value(0) if iris_proxy != null else -1.0))
+
+	sv_rig.set_selected(false)
+	sv_rig.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _check_production_battle_warmup() -> void:
 	var api := API.new()
 	var err := api.load_rules()
@@ -803,6 +898,9 @@ func _run() -> void:
 
 	# 9b. Grouped interior_rooms children + compressed-interior & custom-channel warmup gaps (R2 blockers).
 	await _check_grouped_interior_and_warmup_gaps()
+
+	# 9c. Skinned aiming turret (skin + Skeleton3D) and live blend-shape sync (Opus R3 B1).
+	await _check_skinned_and_blend_shape_sync()
 
 	# 10. Production battle warmup and battle.gd set_targeted() integration checks.
 	await _check_production_battle_warmup()

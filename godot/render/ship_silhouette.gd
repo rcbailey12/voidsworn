@@ -305,6 +305,7 @@ func sync(source_meshes: Array, shown := true, alpha := 1.0, reduce_motion := fa
 			proxy.material_override = _writer_only_mat if writer_only else _pass1_mat
 		if proxy.mesh != src.mesh:
 			proxy.mesh = src.mesh
+		_sync_deformation(src, proxy)
 		var want_vis := _visible and src.visible
 		if proxy.visible != want_vis:
 			proxy.visible = want_vis
@@ -450,7 +451,33 @@ func _spawn_proxy(src: MeshInstance3D, writer_only: bool) -> MeshInstance3D:
 	proxy.visible = _visible and src.visible
 	proxy.set_meta(PROXY_META, true)
 	src.add_child(proxy)
+	_sync_deformation(src, proxy)
 	return proxy
+
+
+# Mirror skin, Skeleton3D binding, and blend-shape weights so rigged aiming turrets and
+# animated irises (B21_11, I15_11, I16_11) stamp and silhouette in their live posed shape.
+static func _sync_deformation(src: MeshInstance3D, proxy: MeshInstance3D) -> void:
+	if proxy.skin != src.skin:
+		proxy.skin = src.skin
+	var want_skel := NodePath("")
+	if not src.skeleton.is_empty():
+		var rig: Node = src.get_node_or_null(src.skeleton)
+		if is_instance_valid(rig) and rig is Skeleton3D:
+			if proxy.is_inside_tree() and rig.is_inside_tree():
+				want_skel = proxy.get_path_to(rig)
+			elif not src.skeleton.is_absolute():
+				want_skel = NodePath("../" + String(src.skeleton))
+			else:
+				want_skel = src.skeleton
+	if proxy.skeleton != want_skel:
+		proxy.skeleton = want_skel
+	var bs_count := src.get_blend_shape_count()
+	if bs_count > 0 and proxy.get_blend_shape_count() == bs_count:
+		for bi in bs_count:
+			var v := src.get_blend_shape_value(bi)
+			if not is_equal_approx(proxy.get_blend_shape_value(bi), v):
+				proxy.set_blend_shape_value(bi, v)
 
 
 static func _free_proxy(raw_proxy: Variant, exiting: bool) -> void:
@@ -460,6 +487,8 @@ static func _free_proxy(raw_proxy: Variant, exiting: bool) -> void:
 	proxy.visible = false
 	proxy.material_override = null
 	proxy.material_overlay = null
+	proxy.skin = null
+	proxy.skeleton = NodePath("")
 	proxy.mesh = null
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy":
 		proxy.set_base(RID())
