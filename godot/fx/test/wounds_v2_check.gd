@@ -135,6 +135,91 @@ func _holes(s) -> Array:
 	return out
 
 
+func _flank_ship():
+	var s = _ship("sunward", true)
+	s._anchors.clear()
+	var sites := []
+	for x in [-3.0, 0.0, 3.0, 8.0, -8.0]:
+		for quad in [3, 1]:
+			var side: Vector3 = s.hull.quad_dir(quad)
+			var p := Vector3(x, 0, 0) + side * 4.0
+			sites.append({"p": p, "n": (side + Vector3.UP * 0.4).normalized(), "f": side, "ex": {}})
+	s.hull.points["breach"] = sites
+	return s
+
+
+func _breach_sides() -> void:
+	for quad in [1, 3]:
+		var s = _flank_ship()
+		var flank := "starboard" if quad == 1 else "port"
+		var n: Vector3 = s.hull.quad_dir(quad)
+		var p := n * 4.0
+		s.add_mark(fx, "macro", 2, p + Vector3.RIGHT * 0.2, n, -n)
+		s.hit_react(fx, 1.0, Vector3(8, 0, 0) - p, n, "hull")
+		s.sync(fx, _state(100, 50, 100))
+		flush(s)
+		var holes := _holes(s)
+		check(s._anchor(1, "a").p == p and holes.size() == 1 and holes[0].c.z * n.z > 0.0,
+			"4378: nearest %s midship breach survives a later opposite prow hit" % flank)
+		check(s._anchor(0, "a").p == Vector3(-8, 0, 0) - p,
+			"4378: untouched engine section follows the latest hull reaction")
+		check(s._anchor(1, "b").p == p + Vector3.RIGHT * 3.0,
+			"4378: second %s breach uses the next nearest unclaimed site" % flank)
+		s.add_mark(fx, "macro", 2, -p, -n, n)
+		s.sync(fx, _state(100, 30, 100))
+		flush(s)
+		check(s._anchor(1, "a").p == p and s._anchor(1, "b").p == p + Vector3.RIGHT * 3.0,
+			"4378: an opposite hit and stage rise keep both %s anchors fixed" % flank)
+		fx.remove_ship(s.id)
+	var fresh = _flank_ship()
+	var side: Vector3 = fresh.hull.quad_dir(1)
+	fresh.hit_react(fx, 1.0, side * 4.0, -side, "shield")
+	var sites: Array = fresh.hull.points["breach"]
+	check(fresh._anchor(1, "a").p == sites[0].p and fresh._anchor(1, "b").p == sites[1].p,
+		"4378: no hull hit keeps authored sites 0 and 1 even after a shield block")
+	fx.remove_ship(fresh.id)
+	var deck = _flank_ship()
+	var near_port := Vector3.UP * 2.5 - side * 0.1
+	deck.hull.points["breach"].append({"p": near_port, "n": Vector3.UP, "f": Vector3.RIGHT, "ex": {}})
+	deck.add_mark(fx, "macro", 2, Vector3.UP * 2.5 + side * 0.1, Vector3.UP, Vector3.DOWN)
+	check(deck._anchor(1, "a").p == side * 4.0,
+		"4378: a closer upward-facing port site cannot steal a starboard deck hit")
+	fx.remove_ship(deck.id)
+	var blocked = _flank_ship()
+	blocked._feet_done = true
+	blocked._feet = [[side * 4.0, 0.5]]
+	blocked.hit_react(fx, 1.0, side * 4.0 + Vector3.RIGHT * 0.2, -side, "hull")
+	check(blocked._anchor(1, "a").p == side * 4.0 + Vector3.RIGHT * 3.0,
+		"4378: a turret over the closest site selects clear plating on the same flank before sliding")
+	fx.remove_ship(blocked.id)
+
+
+func _gauss_entry() -> void:
+	var s = _ship("sunward", true)
+	s.sync(fx, _state(100, 50, 100))
+	flush(s)
+	check(BREACH.count_holes(_holes(s), 1) == BREACH.V2_HOLES_SEC - 1, "4378: one midship cutout slot remains")
+	var n: Vector3 = s.hull.quad_dir(1)
+	var p := n * 4.0
+	s.add_mark(fx, "gauss", 2, p, n, -n)
+	flush(s)
+	var L: float = s.hull.L * BREACH.mark_scale(0.5)
+	var entry := false
+	var exit_mark := false
+	var cuts := []
+	for e: BREACH.Ent in s._dmg_job["ents"]:
+		if e.style == BREACH.S_GAUSS_IN:
+			entry = e.c.is_equal_approx(p) and is_equal_approx(e.R, L * 0.009) and is_equal_approx(e.depth, L * 0.004)
+		if e.style == BREACH.S_GAUSS_OUT:
+			exit_mark = e.c.is_equal_approx(-p) and is_equal_approx(e.R, L * 0.011) and is_equal_approx(e.depth, L * 0.004)
+		if e.has_cut() and e.look == "v2hole":
+			cuts.append(e)
+	check(entry and exit_mark, "4378: Gauss enlarges the entry crater and keeps the far puncture")
+	check(cuts.size() == 1 and cuts[0].c.is_equal_approx(p) and BREACH.count_holes(_holes(s), 1) == BREACH.V2_HOLES_SEC,
+		"4378: Gauss spends the last midship cutout on the shot side")
+	fx.remove_ship(s.id)
+
+
 func _lights(s) -> Array:
 	var out: Array = []
 	# The V2 cap is for cavity lights. Build C's local plume lights share the pool but are not inside the cutout.
@@ -459,6 +544,8 @@ func _run() -> void:
 	check(_holes(sl).is_empty(), "a legacy hollow hull stays sealed at stage 3")
 	_glass_layer_check()
 	_half_hull_openings()
+	_breach_sides()
+	_gauss_entry()
 
 	# 5. shaders parse; dressing per faction stays below the plating; faction colours
 	for pair in [["INTERIOR", SH.INTERIOR], ["HOLE", SH.HOLE], ["MARK", SH.MARK]]:
@@ -681,6 +768,12 @@ func _review_fixes() -> void:
 		fx.step(1.0 / 60.0)
 	check(on_bubble and float(sq._shield_until) > 0.0, "Wave 0: the shield-only shot meets the bubble (one impact, finite shield point, ripple played)")
 	check(sq._marks.size() == marks0, "Wave 0: a shield-only hit leaves no hull mark (%d marks)" % (sq._marks.size() - marks0))
+	fx.volley(sa.id, "battery", sq.id, {"weapon_id": "battery", "shots": [true], "break_k": 0,
+		"hits": [{"shield": 10, "hull": 0, "section": "mid", "crit": false}]})
+	for k in 120:
+		fx.step(1.0 / 60.0)
+	check(sq._last_hull_hit.is_empty() and sq._section_hits.is_empty(),
+		"4378: shield blocks and a breaking shield's hull kick leave breach history empty")
 	# the companion hull hit on the same fixture does leave a mark, so the check above can fail
 	fx.volley(sa.id, "battery", sq.id, {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 0, "hull": 9, "section": "mid", "crit": false}]})
 	for k in 120:

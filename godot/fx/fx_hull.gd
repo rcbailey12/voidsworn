@@ -3514,21 +3514,43 @@ func core_point() -> Dictionary:
 	return {"p": core, "n": Vector3.UP, "f": Vector3(1, 0, 0), "src": "centre"}
 
 
-# A breach anchor of a section (0 eng, 1 mid, 2 prow): the nth authored anchor there, or, with ny set (a bite out of an
-# upper edge), the first anchor from the nth on whose outward normal points that far up. {} when the section has none
-# left: the caller then takes a surface sample (surface_sample).
-func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0)) -> Dictionary:
-	var list: Array = []
+# Without a hit, keep the authored order and upper-edge filter used by saved views. With a hit both openings
+# can use any flank site. Prefer clear plating on that side before asking the ship to slide a blocked site.
+func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0), hit := {}, claimed := Vector3.INF,
+		clear := Callable()) -> Dictionary:
+	var index := -1
+	var best := {}
+	var best_rank := 5
+	var nearest := INF
 	for pt in points.get("breach", []):
-		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of((pt["p"] as Vector3).x)))
-		if s == sec:
-			list.append(pt)
-	for j in range(nth, list.size()):
-		var y: float = (list[j]["n"] as Vector3).y
-		if y > ny.x and y < ny.y:
-			_took("breach", "hp")
-			return _hp(list[j])
-	return {}
+		var p: Vector3 = pt["p"]
+		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of(p.x)))
+		if s != sec:
+			continue
+		index += 1
+		if p.is_equal_approx(claimed):
+			continue
+		var n: Vector3 = pt["n"]
+		if hit.is_empty():
+			if index >= nth and n.y > ny.x and n.y < ny.y:
+				best = pt
+				break
+			continue
+		# On sloped armour both flanks can face up. Use the normal to settle centreline hits or sites.
+		var lateral: float = p.z * hit.p.z
+		var same_side := lateral > 0.0 or (lateral == 0.0 and n.dot(hit.n) > 0.0)
+		var rank := 0 if same_side else 2
+		if clear.is_valid() and not clear.call(p):
+			rank += 1
+		var distance := p.distance_squared_to(hit.p)
+		if rank < best_rank or (rank == best_rank and distance < nearest):
+			best = pt
+			best_rank = rank
+			nearest = distance
+	if best.is_empty():
+		return {}
+	_took("breach", "hp")
+	return _hp(best)
 
 
 # A seen point of a section from the visible surface samples (each one a ray hit on the plating), for wounds where the

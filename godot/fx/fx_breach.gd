@@ -5490,7 +5490,7 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 			e.dir = -dir if look in ["spine", "tendril"] else Vector3.ZERO
 			out.append(e)
 		"gauss":
-			out.append(crater(p, n, L * 0.005 * wk, L * 0.002, seed_v, S_GAUSS_IN))
+			out.append(crater(p, n, L * 0.009 * wk, L * 0.004, seed_v, S_GAUSS_IN))
 			var far: Dictionary = hull.ray(p + dir.normalized() * (hull.L + hull.W) * 2.0, -dir.normalized())
 			if not far.is_empty():
 				out.append(crater(far["p"], far["n"], L * 0.011 * wk, L * 0.004, seed_v + 0.5, S_GAUSS_OUT))
