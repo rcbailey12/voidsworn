@@ -1878,11 +1878,15 @@ func prepare_silhouette_warm() -> MeshInstance3D:
 # Build deduplicated temporary warm proxies for every distinct (vertex_format, mirrored)
 # pair on this ship's exterior hull (Pass 1 writer + Pass 2 reader) and interior writer-only
 # meshes so StageIn.warm_meshes() compiles all stencil pipelines under the load cover.
+# Surfaces with custom vertex channels that StageIn skips are warmed via a compatible
+# reduced-format stand-in triangle (vertex, normal, tangent, compress flag), and the
+# uncompressed plain writer stand-in is always included for runtime fx_damage_inside meshes.
 func prepare_silhouette_warm_nodes() -> Array[MeshInstance3D]:
+	const REDUCED_MASK := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL
+		| Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 	var out: Array[MeshInstance3D] = []
 	var seen := {}
 	var saw_exterior := false
-	var saw_writer_only := false
 	for raw in meshes:
 		var is_ext := SILHOUETTE.is_exterior_mesh(raw)
 		var is_int := not is_ext and SILHOUETTE.is_interior_writer_mesh(raw)
@@ -1892,36 +1896,62 @@ func prepare_silhouette_warm_nodes() -> Array[MeshInstance3D]:
 		var mesh := mi.mesh
 		var mirrored := STAGE_IN._is_mirrored(mi, self)
 		var key_prefix := ("int:" if is_int else "ext:") + ("m:" if mirrored else "n:")
-		var added_for_mi := false
 		if mesh is ArrayMesh:
 			var am := mesh as ArrayMesh
+			var all_supported := true
+			var surf_fmts: Array[int] = []
 			for si in am.get_surface_count():
 				if am.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
 					continue
 				var fmt := am.surface_get_format(si)
-				var k := key_prefix + str(fmt)
-				if seen.has(k):
-					continue
-				seen[k] = true
-				added_for_mi = true
+				surf_fmts.append(fmt)
+				if not STAGE_IN._triangle_supported(fmt):
+					all_supported = false
+			if all_supported:
+				var added_real := false
+				for fmt in surf_fmts:
+					var k := key_prefix + str(fmt)
+					if not seen.has(k):
+						seen[k] = true
+						added_real = true
+				if added_real:
+					var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
+					if mirrored:
+						warm.scale = Vector3(1.0, 1.0, -1.0)
+					out.append(warm)
+					if not is_int:
+						saw_exterior = true
+			else:
+				for fmt in surf_fmts:
+					var eff_fmt := fmt if STAGE_IN._triangle_supported(fmt) else ((fmt & REDUCED_MASK) | Mesh.ARRAY_FORMAT_VERTEX)
+					var k := key_prefix + str(eff_fmt)
+					if seen.has(k):
+						continue
+					seen[k] = true
+					var tri := STAGE_IN._triangle(eff_fmt, 0)
+					if tri == null:
+						continue
+					var warm := SILHOUETTE.make_warm_proxy(tri, is_int)
+					if mirrored:
+						warm.scale = Vector3(1.0, 1.0, -1.0)
+					out.append(warm)
+					if not is_int:
+						saw_exterior = true
 		else:
 			var k := key_prefix + str(mesh.get_instance_id())
 			if not seen.has(k):
 				seen[k] = true
-				added_for_mi = true
-		if added_for_mi:
-			var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
-			if mirrored:
-				warm.scale = Vector3(1.0, 1.0, -1.0)
-			out.append(warm)
-			if is_int:
-				saw_writer_only = true
-			else:
-				saw_exterior = true
+				var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
+				if mirrored:
+					warm.scale = Vector3(1.0, 1.0, -1.0)
+				out.append(warm)
+				if not is_int:
+					saw_exterior = true
 	if not saw_exterior:
 		out.append(SILHOUETTE.make_warm_proxy(null, false))
-	if not saw_writer_only:
-		out.append(SILHOUETTE.make_warm_proxy(null, true))
+	# Always include the uncompressed plain writer stand-in so runtime fx_damage_inside
+	# (always uncompressed, even when authored interior_rooms are compressed) never misses warmup.
+	out.append(SILHOUETTE.make_warm_proxy(null, true))
 	return out
 
 

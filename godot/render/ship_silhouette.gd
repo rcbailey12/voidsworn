@@ -162,6 +162,27 @@ static func make_warm_proxy(mesh: Mesh = null, writer_only := false) -> MeshInst
 	return warm
 
 
+static func _is_interior_node(n: Node) -> bool:
+	var nm := String(n.name)
+	if nm == "interior_rooms" or nm == "fx_damage_inside":
+		return true
+	return n.has_meta("interior_rooms") or n.has_meta("fx_sealed_interior") or n.has_meta("fx_damage_inside")
+
+
+# Walk ancestors up to the hull root so grouped children reparented under an interior_rooms
+# Node3D (fx_ship.gd _group_interior_rooms) stay classified as Pass-1 writer-only.
+static func _has_interior_ancestor(mi: MeshInstance3D) -> bool:
+	var cur: Node = mi
+	while is_instance_valid(cur):
+		if _is_interior_node(cur):
+			return true
+		var nm := String(cur.name)
+		if nm == "hull" or nm == "hull_pivot":
+			break
+		cur = cur.get_parent()
+	return false
+
+
 # Exterior hull meshes run Pass 1 (writer) + Pass 2 (reader). Always validate raw before `is`.
 static func is_exterior_mesh(raw: Variant) -> bool:
 	if not is_instance_valid(raw) or not (raw is MeshInstance3D):
@@ -170,10 +191,11 @@ static func is_exterior_mesh(raw: Variant) -> bool:
 	if mi.is_queued_for_deletion() or mi.mesh == null:
 		return false
 	var n := String(mi.name)
-	if n.begins_with("fx_") or n == "interior_rooms":
+	if n.begins_with("fx_"):
 		return false
-	if mi.has_meta(PROXY_META) or mi.has_meta("fx_sealed_interior") or mi.has_meta("fx_breach_cutaway") \
-			or mi.has_meta("fx_damage_inside") or mi.has_meta("fx_damage_marks"):
+	if mi.has_meta(PROXY_META) or mi.has_meta("fx_breach_cutaway") or mi.has_meta("fx_damage_marks"):
+		return false
+	if _has_interior_ancestor(mi):
 		return false
 	return true
 
@@ -183,9 +205,9 @@ static func is_eligible_mesh(raw: Variant) -> bool:
 	return is_exterior_mesh(raw)
 
 
-# Opaque wounded interiors (interior_rooms, fx_sealed_interior, fx_damage_inside) stamp Pass 1
-# stencil only so visible breach openings never self-tint behind interior geometry, while never
-# emitting a Pass 2 occluded silhouette of their own.
+# Opaque wounded interiors (interior_rooms, grouped interior_rooms children, fx_sealed_interior,
+# fx_damage_inside) stamp Pass 1 stencil only so visible breach openings never self-tint behind
+# interior geometry, while never emitting a Pass 2 occluded silhouette of their own.
 static func is_interior_writer_mesh(raw: Variant) -> bool:
 	if not is_instance_valid(raw) or not (raw is MeshInstance3D):
 		return false
@@ -193,9 +215,9 @@ static func is_interior_writer_mesh(raw: Variant) -> bool:
 	if mi.is_queued_for_deletion() or mi.mesh == null or mi.has_meta(PROXY_META):
 		return false
 	var n := String(mi.name)
-	if n == "interior_rooms" or n == "fx_damage_inside":
-		return true
-	return mi.has_meta("fx_sealed_interior") or mi.has_meta("fx_damage_inside")
+	if n == "fx_damage_marks" or mi.has_meta("fx_damage_marks"):
+		return false
+	return _has_interior_ancestor(mi)
 
 
 static func _collect_damage_inside(parent: Variant, wanted: Dictionary) -> void:

@@ -313,6 +313,147 @@ func _check_hull_untouched(fix: Dictionary, phase: String) -> void:
 		phase + ": live hull shadow casting stays ON")
 
 
+func _check_grouped_interior_and_warmup_gaps() -> void:
+	# A. Grouped interior child (fx_ship.gd _group_interior_rooms): differently named mesh
+	#    reparented under Node3D("interior_rooms") must be writer-only in both warmup and live sync.
+	var sv_grp := SHIP_VIEW.new()
+	sv_grp.name = "ship_grouped_interior"
+	sv_grp.u = {"id": "grp", "fac": "sunward", "cls": "Cruiser", "facing": 0}
+	sv_grp.fac = "sunward"
+	sv_grp.code = "V15_37"
+	sv_grp.hull_pivot = Node3D.new()
+	sv_grp.hull_pivot.name = "hull_pivot"
+	sv_grp.add_child(sv_grp.hull_pivot)
+	sv_grp.hull = Node3D.new()
+	sv_grp.hull.name = "hull"
+	sv_grp.hull_pivot.add_child(sv_grp.hull)
+
+	var ext_arr := BoxMesh.new().get_mesh_arrays()
+	var ext_compressed := ArrayMesh.new()
+	ext_compressed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ext_arr, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+	var ext_mi := MeshInstance3D.new()
+	ext_mi.name = "V15_37_hull"
+	ext_mi.mesh = ext_compressed
+	sv_grp.hull.add_child(ext_mi)
+
+	var room_group := Node3D.new()
+	room_group.name = "interior_rooms"
+	room_group.set_meta("interior_rooms", true)
+	sv_grp.hull.add_child(room_group)
+
+	var liner_compressed := ArrayMesh.new()
+	liner_compressed.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ext_arr, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+	var liner_mi := MeshInstance3D.new()
+	liner_mi.name = "V15_37_inside_skin"
+	liner_mi.mesh = liner_compressed
+	room_group.add_child(liner_mi)
+
+	sv_grp.meshes = [ext_mi, liner_mi]
+	sv_grp._ring()
+	sv_grp.set_process(false)
+	root.add_child(sv_grp)
+
+	_check(not SILHOUETTE.is_exterior_mesh(liner_mi) and SILHOUETTE.is_interior_writer_mesh(liner_mi),
+		"grouped child V15_37_inside_skin under interior_rooms is classified as interior writer-only")
+
+	# Warmup check: liner_mi gets writer-only (next_pass == null) AND uncompressed plain writer
+	# stand-in is STILL emitted even though liner_compressed is compressed (Opus R2 B1 Gap A).
+	var grp_warm := sv_grp.prepare_silhouette_warm_nodes()
+	var saw_liner_writer := false
+	var saw_liner_reader := false
+	var saw_uncompressed_writer := false
+	for w in grp_warm:
+		var mat := w.material_override as ShaderMaterial
+		var has_reader := mat != null and mat.next_pass != null
+		if is_same(w.mesh, liner_compressed):
+			if has_reader:
+				saw_liner_reader = true
+			else:
+				saw_liner_writer = true
+		if not has_reader and w.mesh is ArrayMesh and (w.mesh as ArrayMesh).get_surface_count() > 0:
+			var wfmt := (w.mesh as ArrayMesh).surface_get_format(0)
+			if (wfmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) == 0:
+				saw_uncompressed_writer = true
+	var grp_info := STAGE_IN.warm_keys_for(grp_warm, true, sv_grp)
+	_check(saw_liner_writer and not saw_liner_reader,
+		"warmup classifies grouped V15_37_inside_skin as writer-only with null next_pass")
+	_check(saw_uncompressed_writer and int(grp_info["unsupported"]) == 0,
+		"compressed-interior hull still warms uncompressed plain writer stand-in for fx_damage_inside (unsupported=%d)" % int(grp_info["unsupported"]))
+	SHIP_VIEW.release_silhouette_warm_nodes(grp_warm)
+
+	# Live sync check: grouped child under interior_rooms gets writer_only_material (null next_pass).
+	sv_grp.set_selected(true, SHIP_VIEW.EMBER)
+	var sil_grp := sv_grp.silhouette_proxy()
+	var liner_proxy: MeshInstance3D = liner_mi.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	var ext_proxy: MeshInstance3D = ext_mi.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	_check(sil_grp != null and sil_grp.exterior_proxy_count() == 1 and sil_grp.interior_writer_count() == 1,
+		"live sync gives 1 exterior proxy and 1 interior writer-only proxy for grouped interior ship")
+	_check(liner_proxy != null and liner_proxy.material_override == sil_grp.writer_only_material()
+		and (liner_proxy.material_override as ShaderMaterial).next_pass == null,
+		"live sync attaches writer-only proxy (next_pass == null) to grouped V15_37_inside_skin")
+	_check(ext_proxy != null and ext_proxy.material_override == sil_grp.pass1_material()
+		and (ext_proxy.material_override as ShaderMaterial).next_pass == sil_grp.pass2_material(),
+		"live sync keeps Pass 1+2 reader proxy on exterior V15_37_hull")
+	sv_grp.set_selected(false)
+	sv_grp.queue_free()
+
+	# B. Custom vertex channel surface (Opus R2 B1 Gap B, e.g. B21_11): StageIn._triangle_supported
+	#    is false on raw_fmt, so prepare_silhouette_warm_nodes must emit a reduced-format triangle
+	#    proxy with unsupported == 0 for both Pass 1+2 exterior warmup and uncompressed writer stand-in.
+	var sv_custom := SHIP_VIEW.new()
+	sv_custom.name = "ship_custom_channels"
+	sv_custom.u = {"id": "b21", "fac": "chorus", "cls": "Cruiser", "facing": 0}
+	sv_custom.fac = "chorus"
+	sv_custom.code = "B21_11"
+	sv_custom.hull_pivot = Node3D.new()
+	sv_custom.hull_pivot.name = "hull_pivot"
+	sv_custom.add_child(sv_custom.hull_pivot)
+	sv_custom.hull = Node3D.new()
+	sv_custom.hull.name = "hull"
+	sv_custom.hull_pivot.add_child(sv_custom.hull)
+
+	var custom_arrays := []
+	custom_arrays.resize(Mesh.ARRAY_MAX)
+	custom_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3(0, 1, 0), Vector3.RIGHT])
+	custom_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	custom_arrays[Mesh.ARRAY_TANGENT] = PackedFloat32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+	custom_arrays[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array([0.1, 0.2, 0.3, 0.4, 0.1, 0.2, 0.3, 0.4, 0.1, 0.2, 0.3, 0.4])
+	var custom_mesh := ArrayMesh.new()
+	custom_mesh.add_surface_from_arrays(
+		Mesh.PRIMITIVE_TRIANGLES, custom_arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	)
+	var raw_custom_fmt := custom_mesh.surface_get_format(0)
+	_check(not STAGE_IN._triangle_supported(raw_custom_fmt),
+		"custom-channel fixture reproduces StageIn._triangle_supported(fmt) == false (fmt=%x)" % raw_custom_fmt)
+
+	var custom_mi := MeshInstance3D.new()
+	custom_mi.name = "B21_11_body"
+	custom_mi.mesh = custom_mesh
+	sv_custom.hull.add_child(custom_mi)
+	sv_custom.meshes = [custom_mi]
+	sv_custom._ring()
+	sv_custom.set_process(false)
+	root.add_child(sv_custom)
+
+	var custom_warm := sv_custom.prepare_silhouette_warm_nodes()
+	var custom_info := STAGE_IN.warm_keys_for(custom_warm, true, sv_custom)
+	var saw_custom_ext_supported := false
+	for w in custom_warm:
+		var mat := w.material_override as ShaderMaterial
+		if mat != null and mat.next_pass != null and w.mesh is ArrayMesh and (w.mesh as ArrayMesh).get_surface_count() > 0:
+			var wf := (w.mesh as ArrayMesh).surface_get_format(0)
+			if STAGE_IN._triangle_supported(wf) and (wf & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) == (raw_custom_fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES):
+				saw_custom_ext_supported = true
+	_check(saw_custom_ext_supported and int(custom_info["unsupported"]) == 0 and (custom_info["keys"] as Array).size() >= 2,
+		"custom-channel exterior hull emits compatible reduced-format warmup proxy with unsupported=0 (keys=%d, unsupported=%d)" % [
+			(custom_info["keys"] as Array).size(), int(custom_info["unsupported"])])
+	SHIP_VIEW.release_silhouette_warm_nodes(custom_warm)
+	sv_custom.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _check_production_battle_warmup() -> void:
 	var api := API.new()
 	var err := api.load_rules()
@@ -659,6 +800,9 @@ func _run() -> void:
 	# (Battle._ready builds FX pools before fx.warmup runs).
 	SKEEP.watch = false
 	HULL.pause_late_watch()
+
+	# 9b. Grouped interior_rooms children + compressed-interior & custom-channel warmup gaps (R2 blockers).
+	await _check_grouped_interior_and_warmup_gaps()
 
 	# 10. Production battle warmup and battle.gd set_targeted() integration checks.
 	await _check_production_battle_warmup()
