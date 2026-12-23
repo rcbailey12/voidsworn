@@ -1,3 +1,10 @@
+Issue 4367, Playtest 8 compared with main b7acceb4c
+
+c1 through c30 now include the immutable run.seed diagnostic in live and
+saved run state. Removing that field and recomputing the two state hashes
+reproduces all 4,187 previous records byte for byte. Gameplay, actions,
+RNG progression and outcomes are unchanged. All 223 Hunter records match.
+
 Issue 4049, Package 1A compared with main 6d28bac69
 
 12 Shipyard actions only (c1, c3, c5, c6, c8, c12, c16, c17, c22, c24, c26, c28)
