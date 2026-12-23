@@ -3,6 +3,8 @@
 # .bat and .cmd must be CRLF for cmd; the rest stay LF so a plain clone on the PC reads and runs them.
 *.js text eol=lf
 *.gd text eol=lf
+*.gdshader text eol=lf
+*.tres text eol=lf
 *.json text eol=lf
 *.sh text eol=lf
 *.md text eol=lf

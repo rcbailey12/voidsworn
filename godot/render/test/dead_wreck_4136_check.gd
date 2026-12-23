@@ -14,6 +14,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const LOOK := preload("res://render/look.gd")
 const RIM := preload("res://render/look_rim.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
@@ -131,6 +132,12 @@ func _state(m: Material) -> Dictionary:
 	for key in m.get_meta_list():
 		out["meta|" + key] = m.get_meta(key)
 	return out
+
+
+# Its paint is unbound first, as main.gd does, or the renderer reads a cold override that has already gone.
+func _free_wreck(n: Node) -> void:
+	MESH_RETIRE.detach_tree(n)
+	n.free()
 
 
 # What breaks the rule in one wreck material, or "" when it holds.
@@ -254,7 +261,7 @@ func _materials() -> void:
 			for s in mi.mesh.get_surface_count():
 				var am := mi.get_active_material(s)
 				gw_ok = gw_ok and (am is StandardMaterial3D) and not (am is ORMMaterial3D) and _cold(am, "glasswrights", DEAD.HULK_BAND) == ""
-		gw_hulk.free()
+		_free_wreck(gw_hulk)
 	var gw_apply := Node3D.new()
 	var gw_apply_mi := MeshInstance3D.new()
 	gw_apply_mi.mesh = gw_mesh
@@ -485,7 +492,7 @@ func _hole_hulk() -> void:
 				bad = "even slices"
 			elif along.max() - along.min() < BV.HULK_HOLE_MAX_LEN * 0.5:
 				bad = "a heap, not a ship"
-			hulk.free()
+			_free_wreck(hulk)
 		_report(bad == "", "%s %s breaks into %d uneven cold pieces laid out along the ship %s" % [fac, code, sizes.size(), bad])
 	var board: Node3D = BV.new()
 	root.add_child(board)

@@ -51,6 +51,7 @@ const CAMPAIGN := preload("res://campaign/campaign.gd")
 
 const NEBULA_HULLS := preload("res://world/nebula_hulls.gd")
 const DEAD_WRECK := preload("res://render/dead_wreck.gd")
+const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const DEATH_BEATS := preload("res://fx/fx_death_beats.gd")
@@ -709,6 +710,12 @@ func _test_blocker_tumble_clock_unmutated(bank_dir: String) -> void:
 	SKEEP.clear_static()
 
 
+# Its paint is unbound first, as main.gd does, or the renderer reads a cold override that has already gone.
+func _free_wreck(n: Node) -> void:
+	MESH_RETIRE.detach_tree(n)
+	n.free()
+
+
 func _test_albedo_mean_and_batched_wreck_warm() -> void:
 	# 5a. a4_props.texture_mean() reads stamped albedo_mean meta without GPU readback, and falls back when absent.
 	var red_tex := _make_solid_tex(Color(1.0, 0.0, 0.0, 1.0))
@@ -827,7 +834,7 @@ func _test_albedo_mean_and_batched_wreck_warm() -> void:
 	var victim_v: Variant = board_free_node._warm_hulks.get(victim_code)
 	_check(is_instance_valid(victim_v), "staged hulk %s exists before mid-yield free" % victim_code)
 	if is_instance_valid(victim_v):
-		(victim_v as Node3D).free()
+		_free_wreck(victim_v)
 	for _f in 3:
 		await process_frame
 	_check(not bool(stocks_fn[victim_code].get("drawn", false)),
@@ -858,7 +865,7 @@ func _test_albedo_mean_and_batched_wreck_warm() -> void:
 	var keep_root := [true]
 	board_free_root.warm_wreck_hulks(cam_free_root, func() -> bool: return bool(keep_root[0]))
 	_check(board_free_root._warm_hulks.size() == codes.size(), "all hulks staged under props before mid-yield root free")
-	board_free_root.props.free()
+	_free_wreck(board_free_root.props)
 	keep_root[0] = false
 	for _f in 3:
 		await process_frame
@@ -886,7 +893,7 @@ func _test_albedo_mean_and_batched_wreck_warm() -> void:
 		if int(stage_calls[0]) == 2:
 			var first_v: Variant = board_early._warm_hulks.get(str(codes[0]))
 			if is_instance_valid(first_v):
-				(first_v as Node3D).free()
+				_free_wreck(first_v)
 			return false
 		return true
 	)

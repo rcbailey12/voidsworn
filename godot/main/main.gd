@@ -87,11 +87,12 @@ func _frame_parts() -> String:
 const A4_PROPS := "res://assets/ships/a4_props.gd"
 const SHIP_VIEW_SCRIPT := "res://render/ship_view.gd"
 const TITLE_HULK_FACTIONS := ["sunward", "meridian", "hullbreakers"]   # the fleets of battle.gd start_default
-const AHEAD_KEEP := 4        # files held at once, the oldest dropped first
+const AHEAD_KEEP := 4        # files held at once, the one asked for longest ago dropped first
 const AHEAD_GAP_MS := 400    # quiet before each read, so the page's own reads and its music come first
 var ahead_headless := false  # a check drives this with plain files (the dummy renderer cannot load textures on a worker)
 var _ahead_factions: Array = []
 var _ahead_todo: Array[String] = []
+var _ahead_wanted := {}      # the paths of the latest request, at most AHEAD_KEEP
 var _ahead_loading := ""
 var _ahead_kept := {}        # path -> the loaded file
 var _ahead_from := 0         # no read before this time
@@ -118,13 +119,23 @@ func hulks_ahead(factions: Array) -> void:
 	_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
 
 
+# The first AHEAD_KEEP files asked for. One already held counts as one of them and moves behind the files nobody asked for,
+# so reading the others never drops it.
 func load_ahead(paths: Array) -> void:
 	_ahead_todo.clear()
+	_ahead_wanted.clear()
 	for path: String in paths:
-		if _ahead_todo.size() >= AHEAD_KEEP:
+		if _ahead_wanted.size() >= AHEAD_KEEP:
 			return
-		if path != _ahead_loading and not _ahead_kept.has(path) and not _ahead_todo.has(path) and ResourceLoader.exists(path):
+		if _ahead_wanted.has(path) or not ResourceLoader.exists(path):
+			continue
+		if _ahead_kept.has(path):
+			var held: Resource = _ahead_kept[path]
+			_ahead_kept.erase(path)
+			_ahead_kept[path] = held
+		elif path != _ahead_loading:
 			_ahead_todo.append(path)
+		_ahead_wanted[path] = true
 
 
 func _ahead_quiet() -> bool:
@@ -149,7 +160,7 @@ func _step_ahead() -> void:
 			return
 		var done_path := _ahead_loading
 		var res := _collect_prefetch(done_path, status)
-		if res != null:
+		if res != null and _ahead_wanted.has(done_path):   # a read asked for before the latest request is collected and let go
 			if _ahead_kept.size() >= AHEAD_KEEP:
 				_ahead_kept.erase(_ahead_kept.keys()[0])
 			_ahead_kept[done_path] = res
@@ -192,6 +203,7 @@ func _step_ahead() -> void:
 func _drop_ahead() -> void:
 	_ahead_factions = []
 	_ahead_todo.clear()
+	_ahead_wanted.clear()
 	_ahead_kept.clear()
 	_retire_prefetch_path(_ahead_loading)
 	_ahead_loading = ""
