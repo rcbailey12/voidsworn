@@ -27,6 +27,14 @@ const FLOW_PERIOD := PI
 const FLOW_PHASE_B_PHI := 2.39996323
 
 
+class _MockFx extends Node:
+	var now := 0.0
+
+
+class _MockBattle extends Node:
+	var gfx: Node = null
+
+
 class _ErrLog extends Logger:
 	var errors: Array[String] = []
 	var _lock := Mutex.new()
@@ -495,9 +503,11 @@ func _check_battle_dead_star_reduce_motion() -> void:
 		"Dead-star photon ring Doppler factor stays continuous across Reduce Motion off->on->off (%.2f -> %.2f -> %.2f)" % [
 			ring_on, ring_paused, ring_resumed])
 
-	# Astra R7 #2: Title-screen Reduce Motion toggle through apply_sky_preview() preserves live phase at t=10 s.
-	var prev_scene_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
-	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	# Astra R7 #2 & Opus R8: Title-screen Reduce Motion toggle through apply_sky_preview() preserves
+	# live phase via pure runtime clocks (zero editor-only global_shader_parameter_get in world.gd).
+	var world_src := FileAccess.get_file_as_string("res://world/world.gd")
+	_check(not world_src.contains("global_shader_parameter_get"),
+		"world.gd never calls editor-only RenderingServer.global_shader_parameter_get()")
 	w2._clock_t = 0.0
 	var title_cfg := {"stage": 1, "companion": "P1", "star_style": "STB", "quality": "high",
 		"force_on_deadstar": true, "reduce_motion": false, "reduce_flashing": false}
@@ -505,7 +515,6 @@ func _check_battle_dead_star_reduce_motion() -> void:
 	var s1_speed := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
 	var off0 := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
 	w2.step(10.0)
-	RenderingServer.global_shader_parameter_set(&"scene_t", 10.0)
 	var ph_t10_before := off0 + 10.0 * s1_speed
 	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": true}, true))
 	var s1_paused := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
@@ -513,17 +522,49 @@ func _check_battle_dead_star_reduce_motion() -> void:
 	var ph_t10_paused := off_paused + 10.0 * s1_paused
 	var ph_t20_held := off_paused + 20.0 * s1_paused
 	w2.step(10.0)
-	RenderingServer.global_shader_parameter_set(&"scene_t", 20.0)
 	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": false}, true))
 	var s1_resumed := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
 	var off_resumed := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
 	var ph_t20_resumed := off_resumed + 20.0 * s1_resumed
-	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0 if prev_scene_t == null else float(prev_scene_t))
 	_check(s1_speed > 0.05 and is_zero_approx(s1_paused) and is_equal_approx(s1_resumed, s1_speed)
 		and is_equal_approx(ph_t10_paused, ph_t10_before) and is_equal_approx(ph_t20_held, ph_t10_before)
 		and is_equal_approx(ph_t20_resumed, ph_t10_before),
-		"Title apply_sky_preview Reduce Motion preserves exact C0 phase at t=10 s and t=20 s (%.3f -> %.3f -> %.3f)" % [
+		"Title apply_sky_preview Reduce Motion preserves exact C0 phase via _clock_t at t=10 s and t=20 s (%.3f -> %.3f -> %.3f)" % [
 			ph_t10_before, ph_t10_paused, ph_t20_resumed])
+
+	# Also directly exercise runtime _fx.now and parent battle.gfx.now paths in _live_scene_time().
+	var mfx := _MockFx.new()
+	mfx.now = 14.0
+	root.add_child(mfx)
+	w2._clock_t = 0.0
+	w2._fx = mfx
+	var t_from_fx := w2._live_scene_time({})
+	w2.apply_sky_preview(title_cfg.merged({"spin_offset": 0.0}, true))
+	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": true}, true))
+	var fx_paused_off := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
+	w2._fx = null
+	var mbattle := _MockBattle.new()
+	var mgfx := _MockFx.new()
+	mgfx.now = 10.0
+	mbattle.gfx = mgfx
+	root.add_child(mbattle)
+	mbattle.add_child(mgfx)
+	w2.reparent(mbattle)
+	var t_from_par := w2._live_scene_time({})
+	w2.apply_sky_preview(title_cfg.merged({"spin_offset": 0.0}, true))
+	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": true}, true))
+	var par_paused_off := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
+	mgfx.now = 20.0
+	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": false}, true))
+	var par_resumed_ph := float(w2._sky_mat.get_shader_parameter("hs_spin_offset")) + 20.0 * s1_speed
+	w2.reparent(root)
+	mbattle.queue_free()
+	mfx.queue_free()
+	_check(is_equal_approx(t_from_fx, 14.0) and is_equal_approx(fx_paused_off, 14.0 * s1_speed)
+		and is_equal_approx(t_from_par, 10.0) and is_equal_approx(par_paused_off, 10.0 * s1_speed)
+		and is_equal_approx(par_resumed_ph, 10.0 * s1_speed),
+		"Runtime _live_scene_time() resolves _fx.now (%.1f) and parent gfx.now (%.1f -> %.3f rad) cleanly" % [
+			t_from_fx, t_from_par, par_resumed_ph])
 
 	# Gallery dead-star startup Reduce Motion and live toggle phase continuity.
 	var env_g := Environment.new()

@@ -1013,10 +1013,6 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 func _live_scene_time(cfg: Dictionary) -> float:
 	if cfg.has("scene_time"):
 		return float(cfg["scene_time"])
-	if DisplayServer.get_name() != "headless":
-		var raw_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
-		if raw_t != null:
-			return float(raw_t)
 	if _fx != null and is_instance_valid(_fx) and "now" in _fx:
 		return float(_fx.now)
 	var par := get_parent()
