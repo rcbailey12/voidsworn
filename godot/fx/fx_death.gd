@@ -1465,6 +1465,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		var pitch := deg_to_rad(r.randf_range(10.0, 22.0)) * (1.0 if r.randf() < 0.5 else -1.0)
 		var k := r.randf_range(0.45, 0.8) * (1.0 if r.randf() < 0.5 else -1.0)
 		var amp := L * 0.03
+		var added_cut: bool = i == lance_b and not transverse.is_empty() and bool(transverse[i].get("synthetic", false))
 		if i == lance_b:
 			# the plane holds the beam's line: its normal is across the beam, kept within 34 degrees of square to the hull
 			var pn: Vector3 = (lance[1] as Vector3).cross(Vector3.UP)
@@ -1474,6 +1475,14 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			pitch = 0.0
 			k = clampf(k * 0.35, -0.22, 0.22)   # issue 4382: torn along the beam, straighter than a blast's break
 			amp = L * 0.020
+			if added_cut:
+				# An added joint has no seam of its own to follow, so it takes the beam's line. Where a machine is close, it
+				# turns and then kinks only as far as clears it (RULEBOOK 5.17). The crease can sit 0.25 W off the middle.
+				var free: float = maxf(_machine_gap(h, float(transverse[i]["at"].x)) - amp * 1.6, 0.0)
+				var turn: float = atan(free / maxf(W * 0.5, 0.0001))
+				yaw = clampf(yaw, -turn, turn)
+				var bend: float = maxf(free - absf(tan(yaw)) * W * 0.5, 0.0) / maxf(W * 0.75, 0.0001)
+				k = clampf(k, -bend, bend)
 		# keep each break inside its two pieces: the tilt, the kink and the teeth together reach at most `room`
 		var reach: float = absf(tan(yaw)) * W * 0.5 + absf(tan(pitch)) * H * 0.5 + absf(k) * W * 0.5 + amp * 1.6
 		var fit := minf(1.0, room / maxf(reach, 0.0001))
@@ -1491,11 +1500,13 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			"zk": zk, "k": k, "waves": PLAN._waves(r, L, amp, 3)})
 		if not transverse.is_empty():
 			# Authored joints are weaknesses, with an irregular tear close to the authored plane. An added joint
-			# (_breakup_joints) is a plain plane turned a little, kept clear of the machines by its own margin.
+			# (_breakup_joints) is a plain plane turned a little, kept clear of the machines by its own margin. The added
+			# joint a lance cuts keeps the beam's plane, kink and teeth from above.
 			breaks[-1]["at"] = transverse[i]["at"]
-			breaks[-1]["n"] = transverse[i]["n"]
-			breaks[-1]["k"] = k * 0.25
-			breaks[-1]["waves"] = PLAN._waves(r, L, L * (0.016 if i == lance_b else 0.012), 3)
+			if not added_cut:
+				breaks[-1]["n"] = transverse[i]["n"]
+				breaks[-1]["k"] = k * 0.25
+				breaks[-1]["waves"] = PLAN._waves(r, L, L * (0.016 if i == lance_b else 0.012), 3)
 			if s.faction == "chorus" and i != lance_b:
 				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane: deeper waves
 				# break the flat-plane look of the split edges. Run 7: the waves are twice as long, so the tear is as
@@ -1762,6 +1773,15 @@ static func _joint_gap(b: Dictionary, p: Vector3) -> float:
 	return absf(PLAN._break_x(b, p.z) - p.x)
 
 
+# How far a point along the hull is from the nearest machine's box, along the length; INF on a hull with none.
+static func _machine_gap(h, x: float) -> float:
+	var gap := INF
+	for m in h.machines:
+		var bb: AABB = m["box"]
+		gap = minf(gap, maxf(maxf(bb.position.x - x, x - bb.end.x), 0.0))
+	return gap
+
+
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on
 # the death frame along the beam's line (fracture_plan reads "lance_line"), unless the killing shot already started that
 # cut (prestart_lethal_cut). The cut runs on a worker during the tell (1.38 s on a cruiser, 2.0 s on a capital, 0.92 s or
@@ -1915,28 +1935,24 @@ static func _update_lethal(fx) -> void:
 		fx.dstate.erase("lethal_precuts")
 
 
+# It keeps its newest finished cut that no beam tore. Everything unfinished goes, worker and uploads alike: the shot made
+# them urgent, a worker cannot be made ordinary again, and a ship that really is dying must not wait behind them.
 static func _expire_lethal(fx, s) -> void:
 	_forget_lethal(s)
 	s.remove_meta("lance_line")
-	var spare: Dictionary = s.get_meta("cut_stale_fallback", {})
-	s.remove_meta("cut_stale_fallback")
-	if bool(spare.get("lance_cut", false)):
-		spare = {}
-	spare.erase("death_priority")
-	var job: Dictionary = s.get_meta("cut_job", {})
-	job.erase("death_priority")
-	(s.get_meta("cut_prev", {}) as Dictionary).erase("death_priority")   # where a refresh moves a cut the shot hurried
-	if bool(job.get("lance_cut", false)):
-		fx.discard_ship_cut(s)   # torn along a beam that never killed it; an unfinished upload leaves the queue too
-		job = {}
-	if not spare.is_empty() and not is_same(spare, job) and not s.has_meta("cut_prev"):
-		if job.is_empty():
-			s.set_meta("cut_job", spare)
-		else:
-			s.set_meta("cut_prev", spare)
-	if not s.has_meta("cut_job"):
+	var keep: Dictionary = {}
+	for key in ["cut_job", "cut_prev", "cut_stale_fallback"]:
+		var cand: Dictionary = s.get_meta(key, {})
+		if _usable_cut_fallback(cand) and not bool(cand.get("lance_cut", false)):
+			keep = cand
+			break
+	fx.discard_ship_cut(s)
+	if keep.is_empty():
 		precompute(fx, s)
-	elif int((s.get_meta("cut_job", {}) as Dictionary).get("damage_revision", 0)) != s.damage_revision:
+		return
+	keep.erase("death_priority")
+	s.set_meta("cut_job", keep)
+	if int(keep.get("damage_revision", 0)) != s.damage_revision:
 		s._cut_stale = true
 		s._cut_refresh(fx)
 

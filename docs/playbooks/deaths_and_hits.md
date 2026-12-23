@@ -330,7 +330,8 @@ ship broke at the same spot, and "we want variety". Since Nov 23:
 
 - Where it cracks: a strained big metal hull is cut on two joints, leaving no piece under 0.15 of the length. Its
   authored joints come first; where they cannot (none, or too near an end: WRECK5c on Nov 24 showed most real hulls in
-  two) a plain joint turned a little is added, never through a machine and never beside an authored joint. On a hull longer than its hex, the pieces part less
+  two) a plain joint turned a little is added, never through a machine and never beside an authored joint (the one a
+  lance cuts takes the beam's own line, "What killed it"). On a hull longer than its hex, the pieces part less
   and turn less, all by the same share (no less than 0.6), and if a middle would still rest beyond 1.75 rest radii (the
   dying hull's drift counted, and a late snap from where its parent will rest) the whole wreck's rest spots move in
   together, so no gap between pieces closes; a wreck too long to fit at all ends centred on its hex. The first crack is the joint nearest where the
@@ -649,7 +650,9 @@ length deep and the full bite (issue 4382; it was a clean cut with a smaller bit
 between 0.3 and 0.7 of the length so neither half is a sliver; with no recent hit on record it falls 0.12 of the length
 off the middle (an even split reads as sliced). A small hull with a real inside is re-cut the same way; other small
 hulls and the Chorus keep their own cuts. Lifting either limit is a look call, not a rule.
-On an authored hull the break stays on its joints (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
+Where a big metal hull breaks on an added plain joint, that joint takes the beam's line, kink and teeth. Beside a machine
+it turns and kinks only as far as clears the machine.
+On an authored joint the break stays on the joint (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
 the strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own
 plane and path with teeth 0.016 of the length deep, and the pieces keep the joints' sizes (issue 1385). Only a big metal
 hull, or a small one with a real inside, throws the bite and the chips; any other authored small hull or Chorus hull
