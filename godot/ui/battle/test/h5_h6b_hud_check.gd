@@ -837,12 +837,18 @@ func _click_battle_hex(b, q: int, r: int) -> void:
 	b._on_click()
 
 
+# Bound to a static function, the queued task itself holds the gate. A bare gate.wait would not (issue 4335).
+static func _wait_at(gate: Semaphore) -> void:
+	gate.wait()
+
+
 func _confirm_during_threat_update(b) -> void:
 	# Issue 3945: finish any real update before holding the worker slot through Confirm.
 	if b._threat_tid >= 0:
 		b._threat_reap()
 	var gate := Semaphore.new()
-	b._threat_tid = WorkerThreadPool.add_task(gate.wait)
+	b._threat_tid = WorkerThreadPool.add_task(_wait_at.bind(gate))
+	var held: int = b._threat_tid
 	b._threat_busy = true
 	b._threat_gen = b._gen
 	b._threat_pending_version = int(b.api.version)
@@ -858,6 +864,10 @@ func _confirm_during_threat_update(b) -> void:
 		b.hud.ledger._gui_input(_click_event(fire.get_center(), true))
 		b.hud.ledger._gui_input(_click_event(fire.get_center(), false))
 	gate.post()
+	var give_up := Time.get_ticks_msec() + 10000
+	while not WorkerThreadPool.is_task_completed(held) and Time.get_ticks_msec() < give_up:
+		OS.delay_msec(1)
+	check(WorkerThreadPool.is_task_completed(held), "The held threat update ends once its gate opens")
 	check(b._threat_inputs.size() == 1 and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
 		"Explicit Fire queues behind the threat update without starting playback")
 

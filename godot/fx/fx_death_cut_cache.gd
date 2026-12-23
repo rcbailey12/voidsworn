@@ -45,6 +45,8 @@ static var _async_queue: Array[Dictionary] = []   # not GPU: plain cache payload
 static var _async_pending_keys := {}   # not GPU: cache keys currently queued or writing on the background worker
 static var _async_task := -1   # not GPU: active background write worker task id
 static var _async_reap_ids: Array[int] = []   # not GPU: completed background write task ids waiting to be joined
+static var _write_order := {}   # not GPU: entry path -> its turn among this launch's writes; the file clock only counts seconds
+static var _write_turn := 0   # not GPU: the last turn given
 static var _async_seq := 0   # not GPU: monotonic temp filename sequence counter
 
 
@@ -384,6 +386,8 @@ static func _write_locked(key: String, bytes: PackedByteArray, dir_path: String,
 	if not written or DirAccess.rename_absolute(temp, path) != OK:
 		DirAccess.remove_absolute(temp)
 		return false
+	_write_turn += 1
+	_write_order[path] = _write_turn
 	_prune_in(dir_path, max_cache, path)
 	return true
 
@@ -633,12 +637,16 @@ static func _indices_inside(indices: PackedInt32Array, count: int) -> bool:
 	return sorted[0] >= 0 and sorted[sorted.size() - 1] < count
 
 
-# Holds the folder under cache_limit, oldest first (by modified time, then name), never removing `keep` or anything
-# that is not a finished entry of this cache (a temp file of a write in flight, a stray file).
+# Holds the folder under cache_limit, oldest first (by modified time, then the order this launch wrote them, an earlier
+# launch's first, then name), never removing `keep` or anything that is not a finished entry of this cache (a temp file of
+# a write in flight, a stray file).
 static func prune(keep: String) -> void:
+	_write_lock.lock()
 	_prune_in(directory, cache_limit, keep)
+	_write_lock.unlock()
 
 
+# Called under _write_lock.
 static func _prune_in(dir_path: String, max_cache: int, keep: String) -> void:
 	var dir := DirAccess.open(dir_path)
 	if is_same(dir, null):
@@ -654,16 +662,19 @@ static func _prune_in(dir_path: String, max_cache: int, keep: String) -> void:
 			continue
 		total += size
 		if path != keep:
-			entries.append([FileAccess.get_modified_time(path), path, size])
+			entries.append([FileAccess.get_modified_time(path), int(_write_order.get(path, 0)), path, size])
 	if total <= max_cache:
 		return
 	entries.sort_custom(func(a: Array, b: Array) -> bool:
-		return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
+		if a[0] != b[0]:
+			return a[0] < b[0]
+		return a[1] < b[1] if a[1] != b[1] else a[2] < b[2])
 	for entry in entries:
 		if total <= max_cache:
 			break
-		if DirAccess.remove_absolute(entry[1]) == OK:
-			total -= int(entry[2])
+		if DirAccess.remove_absolute(entry[2]) == OK:
+			_write_order.erase(entry[2])
+			total -= int(entry[3])
 
 
 static func entries() -> PackedStringArray:

@@ -87,7 +87,7 @@ func _frame_parts() -> String:
 const A4_PROPS := "res://assets/ships/a4_props.gd"
 const SHIP_VIEW_SCRIPT := "res://render/ship_view.gd"
 const TITLE_HULK_FACTIONS := ["sunward", "meridian", "hullbreakers"]   # the fleets of battle.gd start_default
-const AHEAD_KEEP := 4        # files held at once, the oldest dropped first
+const AHEAD_KEEP := 4        # files held at once, the one asked for longest ago dropped first
 const AHEAD_GAP_MS := 400    # quiet before each read, so the page's own reads and its music come first
 var ahead_headless := false  # a check drives this with plain files (the dummy renderer cannot load textures on a worker)
 var _ahead_factions: Array = []
@@ -118,13 +118,23 @@ func hulks_ahead(factions: Array) -> void:
 	_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
 
 
+# The first AHEAD_KEEP files asked for. One already held counts as one of them and moves behind the files nobody asked for,
+# so reading the others never drops it.
 func load_ahead(paths: Array) -> void:
 	_ahead_todo.clear()
+	var wanted := {}
 	for path: String in paths:
-		if _ahead_todo.size() >= AHEAD_KEEP:
+		if wanted.size() >= AHEAD_KEEP:
 			return
-		if path != _ahead_loading and not _ahead_kept.has(path) and not _ahead_todo.has(path) and ResourceLoader.exists(path):
+		if wanted.has(path) or not ResourceLoader.exists(path):
+			continue
+		if _ahead_kept.has(path):
+			var held: Resource = _ahead_kept[path]
+			_ahead_kept.erase(path)
+			_ahead_kept[path] = held
+		elif path != _ahead_loading:
 			_ahead_todo.append(path)
+		wanted[path] = true
 
 
 func _ahead_quiet() -> bool:

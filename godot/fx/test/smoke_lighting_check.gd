@@ -30,6 +30,7 @@ const DT := 1.0 / 60.0
 const FIXED_SUN := "vec4(0.45, 0.70, 0.55, 0.0)"
 const MANIFEST := "res://render/test/shader_bank_manifest.txt"
 const BANK_SIZE := 202
+const REBUILD_WAIT_MS := 40000   # real time for one set of hull rebuilds, inside the check's 120 s
 
 
 class ErrorLog extends Logger:
@@ -533,6 +534,15 @@ func _drift() -> void:
 	_drop(fx)
 
 
+# A step only polls the workers, so 300 steps in a row can be over before a busy 4-core runner finishes one real rebuild
+# (PR 4327, shard 3). Before each step, wait by the clock until one of these ships' rebuilds is done, or none is running.
+func _await_rebuild(ships: Array, until: int) -> void:
+	var running := ships.filter(func(s) -> bool: return s._dmg_task >= 0)
+	while not running.is_empty() and Time.get_ticks_msec() < until \
+			and not running.any(func(s) -> bool: return WorkerThreadPool.is_task_completed(s._dmg_task)):
+		OS.delay_msec(1)
+
+
 # Issue 4209: 3 rebuilding + 4 held via sync_ship AND 6 ships calling add_mark in one step both strictly enforce
 # BREACH_REBUILD_CAP = 3 inside fx_ship._dmg_request, drain FIFO as lanes free, and never stall normal sync_ship updates.
 func _breach_cap() -> void:
@@ -553,10 +563,13 @@ func _breach_cap() -> void:
 		fx.step(0.1)
 		most = maxi(most, fx.breach_rebuilds())
 	var waiting: int = fx._dmg_held.size()
+	var until := Time.get_ticks_msec() + REBUILD_WAIT_MS
 	var real_starts := 0   # rebuilds the held updates themselves started (the fake lanes are gone by then)
 	for k in 300:
 		if k % 20 == 0 and k / 20 < 3:
 			ships[k / 20]._dmg_task = -1   # one held lane frees every 20 steps
+		if k > 40:   # the fake lanes are gone and the held updates fill them, up to the cap
+			_await_rebuild(ships, until)
 		fx.step(DT)
 		most = maxi(most, fx.breach_rebuilds())
 		if k >= 41:
@@ -586,7 +599,9 @@ func _breach_cap() -> void:
 		"sec": {"eng": {"hp": 92, "max": 100}, "mid": {"hp": 92, "max": 100}, "prow": {"hp": 92, "max": 100}}})
 	var sync_not_stalled := is_equal_approx(mships[5].section_fraction[1], 0.92)
 	var peak_m := fx_m.breach_rebuilds()
+	until = Time.get_ticks_msec() + REBUILD_WAIT_MS
 	for _k in 300:
+		_await_rebuild(mships, until)
 		fx_m.step(DT)
 		peak_m = maxi(peak_m, fx_m.breach_rebuilds())
 		if fx_m._dmg_held.is_empty() and fx_m.breach_rebuilds() == 0:

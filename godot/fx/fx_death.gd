@@ -2429,7 +2429,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if not opening:
 			if shared_cuts == null and fx.get("perf6") == true:
 				fx.next_cut_for = s
-			cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes))
+			cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes, fx.worker_meshes))
 		if shared_cuts != null and not opening:
 			matches.append(cut)
 	var job := inputs.duplicate()
@@ -2544,8 +2544,26 @@ const CutWork := CUT_TYPES.CutWork   # issue 4249: fx_death_cut_types.gd
 const CutAbort := CUT_TYPES.CutAbort
 
 
-static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
+# Issue 4339: the headless renderer keeps its meshes in a list with no lock, so a worker making one beside the main thread
+# corrupts it (RID_Owner<DummyMesh>). There the worker cuts and simplifies, and main makes the meshes as it collects the
+# cut (_collected_meshes). `worker_meshes` is fx.gd's switch: always true on a screen, set by a check that keeps threads apart.
+static func _makes_meshes_here(worker_meshes: bool) -> bool:
+	return worker_meshes or DisplayServer.get_name() != "headless" or OS.get_thread_caller_id() == OS.get_main_thread_id()
+
+
+# The meshes a headless worker left to the main thread, once its base is published. `lods` only after the task is joined.
+static func _collected_meshes(pieces: Array, lods: Array) -> Array[ArrayMesh]:
+	var out: Array[ArrayMesh] = []
+	for i in pieces.size():
+		var pc: Dictionary = pieces[i]
+		var levels: Array = lods[i] if i < lods.size() else []
+		out.append(_piece_geometry(pc, levels))   # the upload gate never holds the main thread
+	return out
+
+
+static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_meshes := false) -> void:
 	var job := work.inputs
+	var makes_meshes := work.build_live_meshes and _makes_meshes_here(worker_meshes)
 	var tc := Time.get_ticks_usec()
 	# Issue 3990: a pristine load-cover cut may be on disk from an earlier launch. The key hashes the hull's geometry, so
 	# it is made here on the worker, never on the main thread.
@@ -2600,7 +2618,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			pc["sec_sites"] = SECTION._piece_sites_in(sp, sn, seeds, cen, 5, site_plan, i, off_break)
 	var tm := Time.get_ticks_usec()
 	var base_meshes: Array[ArrayMesh] = []
-	if work.build_live_meshes:
+	if makes_meshes:
 		work.set_stage("piece meshes")
 		for pc: Dictionary in pieces:
 			var mesh := _piece_geometry(pc, [], abort, work)
@@ -2639,7 +2657,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	if abort.cancelled():
 		return
 	var meshes: Array[ArrayMesh] = []
-	if work.build_live_meshes and not work.lods_skipped():
+	if makes_meshes and not work.lods_skipped():
 		# Only replace the meshes that have LODs, and never hold up the published base.
 		meshes = base_meshes.duplicate()
 		for i in lods.size():
@@ -2717,6 +2735,8 @@ static func finish_precompute(fx, s, hurry := true) -> bool:
 		if worker_done and cut.task >= 0 and not job.get("session_cut", false):
 			_remember_session_cut(cut)   # issue 3038: a later battle with this hull and id reuses it
 		if cut.build_live_meshes:
+			if cut.base_meshes.is_empty():
+				cut.base_meshes = _collected_meshes(cut.pieces, cut.lods if worker_done else [])
 			job["prepared_meshes"] = cut.lod_meshes if worker_done and not cut.lod_meshes.is_empty() else cut.base_meshes
 		if worker_done:
 			job["mesh_usec"] = cut.mesh_usec

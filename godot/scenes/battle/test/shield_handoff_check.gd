@@ -54,6 +54,13 @@ func _fire(b: Probe, a: String, t: String, shots: Array, hits: Array, down: bool
 	await b._play_fire(e, grp)
 
 
+# Queued, so the battle goes after this frame's signals. Freed here, inside process_frame, a threat map still in flight has
+# its _threat_wait() resumed by the same signal on a battle that is gone, and the engine reports it.
+func _end_battle(b: Probe) -> void:
+	b.queue_free()
+	await _frames(3)
+
+
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -91,12 +98,12 @@ func _case(shape: String) -> void:
 	var fx = b.gfx
 	_check(fx != null, "%s: the G4 effects are in the build" % shape)
 	if fx == null:
-		b.free()
+		await _end_battle(b)
 		return
 	var S = fx.ships.get(t)
 	_check(S != null and S._shield_mat != null and S._fail_look == 2, "%s: the target has a shield and the collapse look" % shape)
 	if S == null or S._shield_mat == null:
-		b.free()
+		await _end_battle(b)
 		return
 
 	# F2.1 and F2.2: the second hit breaks the shield and bleeds 3 into the hull
@@ -162,8 +169,7 @@ func _case(shape: String) -> void:
 		S2.shield_hit(fx, Vector3(1, 0, 0), fx.now, 0.5, 1.0, 0.6)
 		fx.death(a, "blast")
 		_check(float(S2._shield_until) < 0.0, "F2.3 %s: a kill with no failure playing drops the shield at once" % shape)
-	b.free()
-	await _frames(3)
+	await _end_battle(b)
 
 
 # F2.4 (R364: torpedoes fire as a normal volley in the same activation): a three-torpedo salvo lands three impacts in
@@ -204,7 +210,7 @@ func _torps() -> void:
 	var t: String = b.get_meta("t")
 	var fx = b.gfx
 	if fx == null:
-		b.free()
+		await _end_battle(b)
 		return
 	await _frames(20)
 	var before: int = (fx.dstate.get("proj", []) as Array).size()
@@ -214,8 +220,7 @@ func _torps() -> void:
 		_check(false, "F2.4: the battle torpedo volley found no launcher (%s)" % str(r))
 	else:
 		_salvo_check("torpedoes", fx, before, 1, r, ts, true)
-	b.free()
-	await _frames(3)
+	await _end_battle(b)
 
 
 func _run() -> void:

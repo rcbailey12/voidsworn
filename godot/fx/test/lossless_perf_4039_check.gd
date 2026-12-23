@@ -244,12 +244,65 @@ func _debris() -> void:
 	var abort := HD.DEATH.CutAbort.new()
 	abort.cancel()
 	_check(HD.cut(sources, abort).is_empty(), "cancelled cut returns no partial chunks")
+	# The cuts above can still be on their way to disk with the old budget (PR 4334, shard 7), so they land first.
+	CACHE.flush_writes()
 	# One more same-sized cut must evict all older files under a one-entry budget.
 	CACHE.cache_limit = FileAccess.get_size(CACHE.path_for(keys[0]))
 	var fresh := HD.cut([_source("test4039c")])
 	var files := CACHE.entries()
 	_check(not fresh.is_empty() and files.size() == 1 and FileAccess.get_size(files[0]) <= CACHE.cache_limit
 		and files[0] == CACHE.path_for(HD._cache.keys().back()), "debris keeps only the newest cut under a one-file budget")
+	var last: String = HD._cache.keys().back()
+	var pieces: Array = CACHE.read(last).get("pieces", [])
+	DirAccess.remove_absolute(CACHE.path_for(last))
+	_tied_order(pieces)
+
+
+func _entry(turn: String) -> String:
+	return turn.repeat(64)
+
+
+# Files written in the same second leave oldest first, though their names sort the other way.
+func _tied_order(pieces: Array) -> void:
+	CACHE.flush_writes()
+	CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
+	var turns := ["d", "c", "b", "a"]
+	var payload := {"pieces": pieces, "route": "cut", "mat_count": 2, "proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0}
+	var tied := false
+	for _i in 20:
+		var second := int(Time.get_unix_time_from_system())
+		while int(Time.get_unix_time_from_system()) == second:   # start on a fresh second
+			OS.delay_msec(1)
+		for turn: String in turns.slice(0, 3):
+			CACHE.write(_entry(turn), CACHE.pack(_entry(turn), payload))
+		var times := turns.slice(0, 3).map(func(turn: String) -> int: return FileAccess.get_modified_time(CACHE.path_for(_entry(turn))))
+		tied = times.min() == times.max()
+		if tied: break
+	CACHE.cache_limit = 3 * FileAccess.get_size(CACHE.path_for(_entry("d")))
+	CACHE.write(_entry("a"), CACHE.pack(_entry("a"), payload))
+	var left := Array(CACHE.entries()).map(func(path: String) -> String: return path.get_file().left(1))
+	left.sort()
+	_check(tied and left == ["a", "b", "c"], "files tied on one second leave in the order they were written %s" % [left])
+	for turn: String in turns:
+		DirAccess.remove_absolute(CACHE.path_for(_entry(turn)))
+
+
+# Issue 4339: the headless renderer takes meshes from the main thread only. A live cut's worker leaves them to it.
+func _headless_meshes() -> void:
+	var source := _source("hullbreakers")
+	var work := HD.DEATH.CutWork.new()
+	work.build_live_meshes = true
+	work.inputs = {"seeds": PackedVector3Array([Vector3.LEFT * 0.5, Vector3.RIGHT * 0.5]), "faction": "hullbreakers", "sites": false, "surfs": source.surfs}
+	HD.DEATH._init_dirs()
+	var task := WorkerThreadPool.add_task(HD.DEATH._run_cut.bind(work, HD.DEATH.CutAbort.new(), false))
+	WorkerThreadPool.wait_for_task_completion(task)
+	_check(work.base_ready() and not work.pieces.is_empty() and work.base_meshes.is_empty() and work.lod_meshes.is_empty(),
+		"a headless cut's worker makes no mesh")
+	var meshes := HD.DEATH._collected_meshes(work.pieces, work.lods)
+	var whole := meshes.size() == work.pieces.size()
+	for i in meshes.size():
+		whole = whole and meshes[i].get_surface_count() == HD.DEATH._piece_surface_count(work.pieces[i])
+	_check(whole, "and the main thread makes every piece's surfaces as it collects the cut")
 
 
 func _run() -> void:
@@ -266,6 +319,7 @@ func _run() -> void:
 	var old := HD._cache.keys()
 	await _warmup()
 	_debris()
+	_headless_meshes()
 	old.append_array(HD._cache.keys())
 	CACHE.off = true
 	for i in 6:
