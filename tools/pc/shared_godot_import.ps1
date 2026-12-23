@@ -201,6 +201,13 @@ function Open-SharedOutputHold($file) {
   return [IO.File]::Open($file, 'Open', 'Read', 'Read')
 }
 
+function Get-SharedAccess($file) { return (Get-Acl -LiteralPath $file).Sddl }
+function Restore-SharedAccess($file, $access) {
+  $acl = Get-Acl -LiteralPath $file
+  $acl.SetSecurityDescriptorSddlForm($access, 'Access')
+  Set-Acl -LiteralPath $file -AclObject $acl
+}
+
 function Test-SharedReadError($problem) {
   # True when a file could not be read just now: another program holds it, or the disk did not answer. That says nothing
   # about what is in it. A file that is not there, or whose name cannot exist, does.
@@ -630,6 +637,7 @@ function Read-SharedAssetRows($manifest, $snapshotPath, $dataDir) {
     if (-not (Test-SharedRelativePath $res)) { throw 'invalid manifest resource path' }
     # One SHA-256, or a scene's own followed by those of its separate files (Get-SharedImportSourceHash).
     if (-not ($entry.source -is [string]) -or $entry.source -cnotmatch '\A[0-9a-fA-F]{64}(?:/[0-9a-fA-F]{64})*\z') { throw 'missing or invalid source hash' }
+    $entry.source = $entry.source.ToUpperInvariant()
     if (-not ($entry.options -is [string]) -or $entry.options -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'missing options hash' }
     if (-not ($entry.stamp -is [string]) -or -not $entry.stamp) { throw 'missing stamp' }
     $stampBytes = [Convert]::FromBase64String($entry.stamp)
@@ -796,7 +804,7 @@ function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
     foreach ($row in $candidates[$relative]) {
       if ($tainted.Contains($row.Snapshot)) { continue }
       $entry = $row.Entry
-      if ($entry.source -cne $proj.SourceHash) { $state.Skips.sourceOrDependency++; continue }
+      if ($entry.source -ine $proj.SourceHash) { $state.Skips.sourceOrDependency++; continue }
       if ($proj.OptionHash -and ($entry.options -ine $proj.OptionHash)) { $state.Skips.options++; continue }
       if (-not $proj.OptionHash -and -not [bool]$entry.generated) { $state.Skips.notGenerated++; continue }
       $hasPrivateOutput = $false
@@ -1180,6 +1188,10 @@ function Save-SharedGodotSeed($state) {
   # An interrupted publication is never a donor. A new publication stages beside it and renames only when complete.
   $stage = Assert-PayloadPath $state.Pool ('stage-' + $state.Pin + '-' + [guid]::NewGuid().ToString('N'))
   $out = Assert-PayloadPath $stage 'imported'
+  $holds = [Collections.Generic.List[IDisposable]]::new()
+  $shared = [ordered]@{}
+  $access = $null
+  $linksBefore = $null
   try {
     $null = [IO.Directory]::CreateDirectory($out)
     $tracked = @{}
@@ -1211,11 +1223,10 @@ function Save-SharedGodotSeed($state) {
       $fileHashes = [ordered]@{}
       $copies = @()
       $accepted = $false
-      $holds = [Collections.Generic.List[IDisposable]]::new()
+      $held = [Collections.Generic.List[IDisposable]]::new()
       try {
-        # No output can change between its proof and the end of this block. Only an accepted one has its permissions changed,
-        # as the last step.
-        foreach ($file in $files[$stem]) { $holds.Add((Open-SharedOutputHold $file.FullName)) }
+        # An accepted output stays held until the save is over, so it cannot change after its proof.
+        foreach ($file in $files[$stem]) { $held.Add((Open-SharedOutputHold $file.FullName)) }
         $names = @($files[$stem] | ForEach-Object { $_.Name })
         $stamped = $null
         if ($state.Publication) {
@@ -1233,14 +1244,14 @@ function Save-SharedGodotSeed($state) {
           $fileHashes[$name] = (Get-SharedFileHash $copy).ToLowerInvariant()
         }
         if ($stamped -and @($names | Where-Object { $fileHashes[$_] -cne (Get-SharedBytesHash $stamped[$_]) }).Count) { $state.Unproven++; continue }
-        [IO.File]::AppendAllLines($state.Links, [string[]]@($names | ForEach-Object { "$_`t$($fileHashes[$_])" }))
-        # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
-        foreach ($name in $names) { Set-PayloadReadOnly (Assert-PayloadPath $state.Target $name) }
         $accepted = $true
       } finally {
-        foreach ($hold in $holds) { $hold.Dispose() }
-        if (-not $accepted) { foreach ($copy in $copies) { [IO.File]::Delete($copy) } }
+        if ($accepted) { $holds.AddRange($held) } else {
+          foreach ($hold in $held) { $hold.Dispose() }
+          foreach ($copy in $copies) { [IO.File]::Delete($copy) }
+        }
       }
+      foreach ($name in $names) { $shared[$name] = $fileHashes[$name] }
       @{ path = $relative; source = $sourceHash; options = (Get-SharedBytesHash $sidecarBytes).ToUpperInvariant(); generated = -not $tracked.ContainsKey($relative);
          sidecar = [Convert]::ToBase64String($sidecarBytes); stamp = [Convert]::ToBase64String($stampBytes);
          stamp_sha256 = (Get-SharedBytesHash $stampBytes);
@@ -1248,6 +1259,16 @@ function Save-SharedGodotSeed($state) {
     })
     if (-not $assets.Count) { return }
     [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), (@{ assets = $assets } | ConvertTo-Json -Depth 6 -Compress))
+    # Every asset is staged. Only now does the checkout change, and a save that fails from here on puts it back.
+    if ([IO.File]::Exists($state.Links)) { $linksBefore = [IO.File]::ReadAllBytes($state.Links) }
+    $access = [ordered]@{}
+    [IO.File]::AppendAllLines($state.Links, [string[]]@($shared.Keys | ForEach-Object { "$_`t$($shared[$_])" }))
+    # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
+    foreach ($name in $shared.Keys) {
+      $file = Assert-PayloadPath $state.Target $name
+      $access[$file] = Get-SharedAccess $file
+      Set-PayloadReadOnly $file
+    }
     if ($retire) { [IO.Directory]::Move($state.Snapshot, $retire) }
     try { [IO.Directory]::Move($stage, $state.Snapshot) } catch {
       if ($retire) { [IO.Directory]::Move($retire, $state.Snapshot) }
@@ -1255,6 +1276,15 @@ function Save-SharedGodotSeed($state) {
     }
     $state.Published = $assets.Count
   } finally {
+    foreach ($hold in $holds) { $hold.Dispose() }
+    if (-not $state.Published -and $null -ne $access) {
+      # The receipt goes back last. If a permission cannot be put back, it still lists every output this save may have
+      # marked, and the next Clear-SharedImportLinks removes those.
+      try {
+        foreach ($file in $access.Keys) { Restore-SharedAccess $file $access[$file] }
+        if ($null -ne $linksBefore) { [IO.File]::WriteAllBytes($state.Links, $linksBefore) } else { [IO.File]::Delete($state.Links) }
+      } catch { Write-Warning "shared Godot donor: the checkout could not be put back: $($_.Exception.Message)" }
+    }
     # Only this save's own unfinished stage; the names go, the checkout's files stay.
     if (-not $state.Published -and [IO.Directory]::Exists($stage)) { try { [IO.Directory]::Delete($stage, $true) } catch { } }
   }

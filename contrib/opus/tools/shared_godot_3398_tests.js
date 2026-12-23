@@ -101,7 +101,11 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $RepoRoot 'tools/pc/shared_godot_import.ps1')
 $windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
 # Windows access rules do not exist on Linux. Everything else here is the real code on both.
-if (-not $windowsHost) { function Set-PayloadReadOnly($file) { } }
+if (-not $windowsHost) {
+  function Set-PayloadReadOnly($file) { }
+  function Get-SharedAccess($file) { return '' }
+  function Restore-SharedAccess($file, $access) { }
+}
 $nl = [string][char]10
 $variant = '--headless --import'
 function Assert-That([bool]$ok, $label) { if (-not $ok) { throw "FAILED: $label" } }
@@ -499,6 +503,79 @@ Assert-That ($state.Published -eq 2 -and (Get-SharedDonorProblem $state.Snapshot
 Assert-That (@([IO.File]::ReadAllLines($state.Links)).Count -eq 4) 'its four outputs are listed as shared'
 if ($windowsHost) { Assert-That ((Get-AccessText $bench.Output) -cne $bench.Access) 'and read-only' }
 
+# A save that fails after its first asset leaves the checkout and the pool as they were. In $cold every output is the
+# checkout's own. In $mixed the second asset is borrowed: it was read-only and listed as shared before, and has to stay so.
+$cold = New-ColdCheckout 'out_20261223_133000_9' 7
+$mixed = New-Checkout $pc 'opus3055exe' 'out_20261223_134000_1' $config.Replace('x/y=1', 'x/y=3')
+Assert-Lines (Invoke-SharedExportImportSeed $pc $mixed.Project $engine) 'seeded' 'warm reuse .* 1 assets' 'one borrowed asset'
+Assert-That ((Invoke-FakeImport $mixed.Project) -eq 1) 'and one imported here'
+function Get-SaveState($made) {
+  $access = foreach ($name in (Get-Outputs 'hit.png') + (Get-Outputs 'made.png')) { Get-AccessText (Join-Path $made.Project ".godot/imported/$name") }
+  return ((@(Get-TreeText $made.Project) + $access + @(Get-TreeText $pool)) -join $nl)
+}
+function Assert-Undone($made, $pattern, $label, [scriptblock]$during) {
+  $was = Get-SaveState $made
+  Assert-Lines (& $during) 'failed' $pattern $label
+  Assert-That ($was -ceq (Get-SaveState $made)) "$label : permissions, receipt, files and pool are as they were"
+}
+if ($windowsHost) {
+  $lastOutput = Join-Path $cold.Project ".godot/imported/$((Get-Outputs 'made.png')[1])"
+  Assert-Undone $cold 'not published' 'a writer on the second asset' {
+    $writer = [IO.File]::Open($lastOutput, 'Open', 'Write', 'ReadWrite')
+    try { Publish-SharedExportDonor $pc $cold.Project $engine } finally { $writer.Dispose() }
+  }
+}
+function Set-PayloadReadOnly($file) { $script:calls++; & $realReadOnly $file; if ($script:calls -eq $failAt) { throw 'fixture disk error' } }
+foreach ($made in $cold, $mixed) {
+  foreach ($failAt in 1, 2, 4) {
+    $script:calls = 0
+    Assert-Undone $made 'fixture disk error' "permission change $failAt fails" { Publish-SharedExportDonor $pc $made.Project $engine }
+  }
+  $failAt = 0
+  # Everything is ready, and the donor cannot take its name.
+  $taken = Join-Path $pool "import-$($made.Pin)-$((ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $made.Project '.godot/shared_import_identity.json')))).compat)"
+  Write-Text $taken 'in the way'
+  Assert-Undone $made 'not published' 'a donor that cannot be renamed' { Publish-SharedExportDonor $pc $made.Project $engine }
+  [IO.File]::Delete($taken)
+}
+# When the permissions cannot be put back either, the receipt keeps naming the outputs, so the next clear removes them.
+$realRestore = (Get-Command Restore-SharedAccess).ScriptBlock
+function Restore-SharedAccess($file, $access) { throw 'fixture access error' }
+$failAt = 3; $script:calls = 0
+Assert-Lines (Publish-SharedExportDonor $pc $cold.Project $engine 3>$null) 'failed' 'fixture disk error' 'the first error is the one reported'
+Assert-That (@([IO.File]::ReadAllLines((Join-Path $cold.Project '.godot/shared_import_links.txt'))).Count -eq 4) 'the receipt still names all four outputs'
+Set-Item function:Restore-SharedAccess $realRestore
+Set-Item function:Set-PayloadReadOnly $realReadOnly
+foreach ($made in $cold, $mixed) { Assert-Lines (Publish-SharedExportDonor $pc $made.Project $engine) 'published' 'with 2 assets\z' 'and the next save works' }
+
+# Keeping and seeding agree on what a source digest is. Two newer donors that spell theirs in small letters take both
+# places, so an export has to start as warm from them as from the one they push out.
+$original = Get-DonorOf $cold
+$text = [IO.File]::ReadAllText((Join-Path $original 'ready.json'))
+foreach ($name in 'hit.png', 'made.png') {
+  $digest = (Get-FileHash -LiteralPath (Join-Path $cold.Project $name)).Hash
+  Assert-That $text.Contains($digest) "the donor names the digest of $name"
+  $text = $text.Replace($digest, $digest.ToLowerInvariant())
+}
+$small = @(foreach ($letter in 'a', 'b') {
+  $folder = $original.Replace($cold.Pin, $letter * 40)
+  Copy-Item -LiteralPath $original -Destination $folder -Recurse
+  [IO.File]::WriteAllText((Join-Path $folder 'ready.json'), $text)
+  [IO.Directory]::SetLastWriteTimeUtc($folder, [DateTime]::UtcNow.AddHours(-30))
+  [IO.Path]::GetFileName($folder)
+})
+[IO.Directory]::SetLastWriteTimeUtc($original, [DateTime]::UtcNow.AddHours(-96))
+$places = & {
+  . (Join-Path $RepoRoot 'tools/pc/janitor_shared_godot.ps1')
+  function Log($line) { }
+  Get-RetainedSharedDonors $pool $original.Substring($original.Length - 64)
+}
+Assert-That ((@($places | Sort-Object) -join ',') -ceq ($small -join ',')) "the newest two are kept: $places"
+[IO.Directory]::Delete($original, $true)
+$warm = New-Checkout $pc 'playtest_export' 'out_20261223_135000_1' $config.Replace('x/y=1', 'x/y=7')
+Assert-Lines (Invoke-SharedExportImportSeed $pc $warm.Project $engine) 'seeded' 'warm reuse .* 2 assets' 'and they seed both assets'
+Assert-That ((Invoke-FakeImport $warm.Project) -eq 0) 'so nothing is imported again'
+
 $worse = New-Checkout $pc 'opus3055exe' 'out_20261223_140000_4' $config
 $null = Invoke-SharedExportImportSeed $pc $worse.Project $engine
 $null = Invoke-FakeImport $worse.Project
@@ -537,9 +614,7 @@ Assert-Lines (Invoke-SharedExportImportSeed $pc $other.Project $engine) 'already
 Assert-That (-not [IO.File]::Exists($identityFile)) 'so none is recorded'
 [IO.File]::WriteAllText($identityFile, $identity)
 Assert-That ($before -ceq (Get-TreeText $pool)) 'no failed save changed the pool or left a stage'
-$linksName = [IO.Path]::DirectorySeparatorChar + 'shared_import_links.txt'
-$withoutReceipt = { param($text) (($text -split $nl) | Where-Object { -not $_.Contains($linksName) }) -join $nl }
-Assert-That ((& $withoutReceipt $checkout) -ceq (& $withoutReceipt (Get-TreeText $other.Project))) 'the checkout is as the export left it'
+Assert-That ($checkout -ceq (Get-TreeText $other.Project)) 'the checkout is as the export left it, its receipt too'
 $outside = Join-Path $pc 'build/godot'
 Write-Text (Join-Path $outside 'project.godot') $config
 Assert-Lines (Publish-SharedExportDonor $pc $outside $engine) 'skipped' 'not an owned export checkout' 'the installed game'

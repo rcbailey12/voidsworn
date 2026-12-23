@@ -322,7 +322,7 @@ try {
     let serial = 0;
     const donor = (key, hours, damage, source = 'a'.repeat(64)) => {
       const name = 'import-' + String(++serial).padStart(40, '0') + '-' + key.repeat(64);
-      const data = put(path.join(pool, name, 'imported', stem + '.ctex'), 'pixels of ' + name);
+      const data = put(path.join(pool, name, 'imported', stem + '.ctex'), 'pixels of ' + name + (damage === 'large' ? '.'.repeat(200000) : ''));
       const digest = crypto.createHash('sha256').update(fs.readFileSync(data)).digest('hex');
       const row = { path: 'hit.png.import', source, options: 'b'.repeat(64), generated: false,
         stamp: Buffer.from('stamp').toString('base64'), files: [stem + '.ctex'], file_hashes: { [stem + '.ctex']: digest } };
@@ -362,12 +362,14 @@ try {
     const heldPool = path.join(heldProf, 'Downloads', 'voidsworn_test', 'slots/shared_godot');
     fs.mkdirSync(path.dirname(heldPool), { recursive: true });
     fs.rmSync(pool, { recursive: true });
-    // Keys b and c have the busy donor in front of the two usable ones, e and f behind them.
+    // Keys b and c have the busy donor in front of the two usable ones, e, f and 0 behind them. The one of key 0 has a lock
+    // on a single byte, far into a large output.
     const stay = { only: donor('a', 96), busy: donor('b', 30), newest: donor('b', 72), second: donor('b', 96),
       busyOutput: donor('c', 30), newestToo: donor('c', 72), secondToo: donor('c', 96),
       lateBusy: donor('e', 108), newestLate: donor('e', 72), secondLate: donor('e', 96),
-      lateBusyOutput: donor('f', 108), newestLateToo: donor('f', 72), secondLateToo: donor('f', 96) };
-    const go = { third: donor('b', 120), thirdToo: donor('c', 120), broken: donor('d', 96, 'json'), thirdLate: donor('e', 120), thirdLateToo: donor('f', 120) };
+      lateBusyOutput: donor('f', 108), newestLateToo: donor('f', 72), secondLateToo: donor('f', 96),
+      lateBusyByte: donor('0', 108, 'large'), newestByte: donor('0', 72), secondByte: donor('0', 96) };
+    const go = { third: donor('b', 120), thirdToo: donor('c', 120), broken: donor('d', 96, 'json'), thirdLate: donor('e', 120), thirdLateToo: donor('f', 120), thirdByte: donor('0', 120, 'large') };
     const manifests = [stay.only, stay.busy, stay.lateBusy], outputs = [stay.busyOutput, stay.lateBusyOutput];
     fs.renameSync(pool, heldPool);
     const at = dir => path.join(heldPool, path.basename(dir));
@@ -378,22 +380,26 @@ try {
       '', '$script:judgeDonors = $' + '{function:Get-RetainedSharedDonors}',
       'function Get-RetainedSharedDonors($pool, $compat) {',
       "  $held = @($env:HOLD_FILES -split '\\|' | Where-Object { $_.Contains(\"-$compat\") } | ForEach-Object { [IO.File]::Open($_, 'Open', 'Read', 'None') })",
+      '  if ($env:HOLD_BYTE.Contains("-$compat")) {',
+      "    if ([IO.Path]::DirectorySeparatorChar -eq '\\') { $held += [IO.File]::Open($env:HOLD_BYTE, 'Open', 'Read', 'ReadWrite'); $held[0].Lock(150000, 1) }",
+      "    else { $held += [IO.File]::Open($env:HOLD_BYTE, 'Open', 'Read', 'None') }   # a byte lock stops no reader there",
+      '  }',
       "  Log \"fixture holds $($held.Count) files\"",
       '  try { return ,(& $script:judgeDonors $pool $compat) } finally { foreach ($file in $held) { $file.Dispose() } }',
       '}', ''].join('\n'));
-    const heldEnv = { ...opts, HOLD_FILES: [...manifests.map(dir => path.join(at(dir), 'ready.json')),
+    const heldEnv = { ...opts, HOLD_BYTE: path.normalize(path.join(at(stay.lateBusyByte), 'imported', stem + '.ctex')), HOLD_FILES: [...manifests.map(dir => path.join(at(dir), 'ready.json')),
       ...outputs.map(dir => path.join(at(dir), 'imported', stem + '.ctex'))].map(file => path.normalize(file)).join('|') };
     const heldLog = runSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(copy, 'janitor.ps1'), '--low-space'], baseEnv(heldProf, heldEnv));
-    assert.equal(heldLog.split('fixture holds 1 files').length, 6, 'each of the five keys had one file held\n' + heldLog);
+    assert.equal(heldLog.split('fixture holds 1 files').length, 7, 'each of the six keys had one file held\n' + heldLog);
     for (const [name, dir] of Object.entries(stay)) assert(fs.existsSync(at(dir)), name + ' must stay\n' + heldLog);
     for (const [name, dir] of Object.entries(go)) assert(!fs.existsSync(at(dir)), name + ' must go\n' + heldLog);
-    for (const dir of [...manifests, ...outputs]) {
+    for (const dir of [...manifests, ...outputs, stay.lateBusyByte]) {
       assert(heldLog.includes('shared Godot donor ' + path.basename(dir) + ' stays for this sweep, it could not be read: '), heldLog);
       assert(!heldLog.includes(path.basename(dir) + ' is not kept warm'), heldLog);
     }
     // Once they can be read again they are judged like any other: the newest two of each key.
     const freeLog = runJanitor(heldProf, '--live', opts);
-    const third = [stay.second, stay.secondToo, stay.lateBusy, stay.lateBusyOutput];
+    const third = [stay.second, stay.secondToo, stay.lateBusy, stay.lateBusyOutput, stay.lateBusyByte];
     for (const dir of Object.values(stay)) {
       assert.equal(fs.existsSync(at(dir)), !third.includes(dir), path.basename(dir) + (third.includes(dir) ? ' is the third usable one now\n' : ' is one of the newest two\n') + freeLog);
     }

@@ -64,14 +64,14 @@ function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
 }
 
 function Assert-SharedDonorReadable($donor) {
-  # Throws when a file of this donor cannot be read right now. The start of every file is enough to see that. Hashing it all
-  # would keep the pool locked for longer than the minute a starting GPU job waits for it.
+  # Throws when a file of this donor cannot be read right now. Every byte is read, because a lock can cover any part of a
+  # file. Nothing is hashed: that takes several times longer, and a starting GPU job waits only a minute for the pool.
   foreach ($folder in $donor, [IO.DirectoryInfo]::new((Join-Path $donor.FullName 'imported'))) {
     if (-not $folder.Exists -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
     foreach ($file in $folder.EnumerateFiles()) {
       if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
       $stream = [IO.File]::OpenRead($file.FullName)
-      try { $null = $stream.ReadByte() } finally { $stream.Dispose() }
+      try { $stream.CopyTo([IO.Stream]::Null) } finally { $stream.Dispose() }
     }
   }
 }
