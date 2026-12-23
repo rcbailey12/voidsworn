@@ -15,6 +15,7 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
 
@@ -775,6 +776,7 @@ func _button(txt: String, act: String, arg: Variant = null, primary := false, ke
 		b.add_theme_color_override("font_hover_pressed_color", ink)
 		b.add_theme_font_override("font", font_semi)
 	b.pressed.connect(func() -> void: action.emit(act, arg))
+	H5.wire_button_offset(b, k)
 	return b
 
 
@@ -2377,6 +2379,8 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	row.add_child(off)
 	v.add_child(row)
 	_sync_tipcard()
+	if tipcard.visible:
+		H5.panel_arrive(tipcard, k, comms_still, false)
 
 
 func hide_tipcard() -> void:
@@ -2487,6 +2491,7 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 	# press Continue the moment the card appears (the battle's own 0.5 s guard on Space, battle.gd _on_key)
 	var first := row.get_child(0) as Button
 	_end_first = first
+	H5.panel_arrive(endcard, k, comms_still, false)
 	get_tree().create_timer(0.75).timeout.connect(_grab_end_focus.bind(weakref(first)), CONNECT_ONE_SHOT)
 
 
@@ -2904,7 +2909,9 @@ func _layout() -> void:
 	if banner_up:
 		_refit(banner_lbl)
 		var w := banner_lbl.size.x
-		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
+		# Issue 4338: sit cleanly above beside-list comms_slot so Round Banner + 2-line toast never touches comms_slot.
+		var banner_y := maxf(float(s(48)), aichip.get_global_rect().end.y + float(s(8))) if aichip.visible else float(s(48))
+		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), banner_y).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
 		# issue 1559 item 17: no wider than the band between the two corner clusters (a long reinforcement list wraps
 		# instead of running off the edge or over the corner words)
@@ -2919,11 +2926,33 @@ func _layout() -> void:
 		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
 		if banner_up:
 			p.y = maxf(p.y, banner_lbl.get_global_rect().end.y + s(12))
-		if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and Rect2(p, toast_lbl.size).intersects(tipcard.get_global_rect()):
-			# At Larger the card can leave too little space on the left even for a wrapped notice.
+		var comms_slot_r: Rect2 = ledger.comms_slot
+		var comms_active: bool = comms_slot_r.has_area() and (comms.visible or not comms.current.is_empty() or not comms.pending.is_empty())
+		var toast_r := Rect2(p, toast_lbl.size)
+		var hits_tip := tipcard != null and is_instance_valid(tipcard) and tipcard.visible and toast_r.intersects(tipcard.get_global_rect())
+		var hits_comms: bool = comms_active and toast_r.intersects(comms_slot_r)
+		if hits_tip or hits_comms:
+			# Issue 4338: keep multi-line toasts clear of both tipcard and beside-list comms_slot (10+ ship fleets).
 			var avoid: Array = ledger.blockers.duplicate()
-			avoid.append(tipcard.get_global_rect())
-			p = tip_spot(p, toast_lbl.size, col, p.y, vs.y - toast_lbl.size.y - s(M), s(8), 0.0, avoid)
+			if tipcard != null and is_instance_valid(tipcard) and tipcard.visible:
+				avoid.append(tipcard.get_global_rect())
+			if comms_active:
+				avoid.append(comms_slot_r)
+			if banner_up:
+				avoid.append(banner_lbl.get_global_rect())
+			var gap := float(s(8))
+			if hits_comms and not hits_tip:
+				var foe_rect: Rect2 = ledger.foe_r
+				var right_edge: float = (foe_rect.position.x - float(s(12))) if foe_rect.has_area() else col.y
+				var beside_left: float = comms_slot_r.end.x + float(s(12))
+				var beside_w: float = right_edge - beside_left
+				if beside_w >= float(s(240)) and beside_w < w:
+					toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					toast_lbl.custom_minimum_size.x = beside_w
+					_refit(toast_lbl)
+					w = toast_lbl.size.x
+					p.x = beside_left
+			p = tip_spot(p, toast_lbl.size, col, p.y, vs.y - toast_lbl.size.y - s(M), gap, 0.0, avoid)
 		toast_lbl.position = p.round()
 	# the menu and the end card: centred in the clear part
 	for m in [menu, endcard]:
