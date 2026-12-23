@@ -290,6 +290,21 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
     expectRefusal(`${name} during the comparison, on ${args.verdict} ${args.signoff}`, args, { comments: passes, live }, message, a => { Object.assign(live, change); return same(a); });
   }
 }
+// R10 on PR 4364: a hold binds to every commit it names, in any form, so a later pass on another commit (MID) does not clear it.
+const MID = 'c'.repeat(40);
+for (const args of [carry, { ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }]) {
+  for (const at of [' (SHA: ' + OLD + ')', ' (SHA: `' + OLD + '`)', ' at ' + OLD, ' sha ' + OLD, ' (tip ' + OLD + ')', ' [' + OLD + ']', ', see ' + OLD, ': ' + OLD, ' | ' + OLD, ' (' + OLD.slice(0, 9) + ')', ' at ' + OLD + ' (delta from ' + BASE + ')',
+    ' at ' + BASE + ' and ' + OLD, '\n\nHead: ' + OLD + ' or 5308', '\nPR head SHA: ' + OLD, '\n\nSHA: ' + OLD]) {
+    expectRefusal(`a hold "FIX FIRST${at.replace(/\s+/g, ' ').slice(0, 30)}" and a later pass elsewhere, on ${args.verdict}`, args,
+      { comments: [...passes, said('Astra blind review R3: FIX FIRST' + at), said('Astra blind review R4: CODE PASS at ' + MID)] }, /still holds this PR: codex FIX FIRST/, same);
+  }
+  expectPost(`a hold on another commit over this base, then a pass there, on ${args.verdict}`, args,
+    { comments: [...passes, said('Astra blind review R3: FIX FIRST (SHA: ' + BASE + ', base ' + OLD + ')'), said('Astra blind review R4: CODE PASS at ' + MID)] }, { merge: args.verdict !== 'CARRY FORWARD', text: [proof] }, same);
+  // The other commit is offered over several lines.
+  for (const between of ['\n\nor\n\n', '\nor\n', '\n\n/\n\n', '\n|\n', '\n\nvs\n\n', '\n\nvs. ', '\n\n**or**\n\n', '\n\n- or\n- ', '\n\nor\n\nmaybe\n\n', ' or\n\n', '\n\nor\n\n\n\n\n\n\n', '\n\n\n\n\n\n\nor\n\n', '\n\nor\nat ']) for (const other of ['5308f9d64 (new)', '5308', 'cafe']) {
+    expectRefusal(`a head, ${JSON.stringify(between)} and ${other}, on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS\nHead: ' + OLD + between + other)] }, /Found: neon\./, same);
+  }
+}
 // R6 on PR 4364: green when the proof starts and red just before the write. An ordinary merge leaves the check to GitHub, as before.
 for (const args of [carry, { ...merge, receipt }, { ...merge, verdict: 'APPROVE', receipt }]) {
   expectRefusal('checks turn red after the first read, on ' + args.verdict, args, { comments: passes, greens: [true, 'failure'] }, /no longer green/, same);
@@ -443,7 +458,7 @@ for (const args of [carry, { ...merge, receipt }]) {
   for (const tail of [' at ' + OLD, ' at ' + OLD + '.', ' (head ' + OLD + ')', ' (commit ' + OLD + ')', ' (' + OLD + ')', ' ' + OLD, ' at commit ' + OLD, ' at head ' + OLD + ' (Refs #4296, Refs #4255)', ' (head ' + OLD + ', Issue #4311, Refs #4255)',
     ' (head ' + OLD + ', base ' + BASE + ')', ' at ' + OLD + ' (Refs #4332).', '\n\nHead: ' + OLD, ' at commit ' + OLD + ' (delta from ' + OLD + ').', ' at ' + OLD + ' (delta from R1, Refs #4361).', ' ( ' + OLD + ' )', ' at ' + OLD + '. Refs #1, Refs #2', ' at ' + OLD + '\nChecked on 2026-12-23.', ' on ' + OLD, '\n\nHead: ' + OLD + ' (Refs #4361, PR 4364), checked 2026-12-23.', '\n\nHead: ' + OLD + ' (' + OLD.slice(0, 9) + ')',
     '\n\nHead verified twice via GitHub API and `git ls-remote origin refs/heads/opus/issue-4361`: `' + OLD + '`. Refs #4361', '\n\nHead: ' + OLD + '\nor so it was at the start: 12 files',
-    ...['PR head: ', 'Live head: ', 'Verified head: ', 'SHA: ', 'Commit: '].map(name => ' at ' + OLD + '\n' + name + OLD + ' (Refs #4361)\n\nAlso added tests, and #4361 or PR 4364.'), ' at ' + OLD + '\n\nOr so I read it. Clean merge on 9fab80a49.', ' at ' + OLD + '\n\nReviewed on 2026-12-23.', ' at ' + OLD + '\nBase: main at 5308', ' for PR #4364 at ' + OLD]) {
+    ...['PR head: ', 'Live head: ', 'Verified head: ', 'SHA: ', 'Commit: '].map(name => ' at ' + OLD + '\n' + name + OLD + ' (Refs #4361)\n\nAlso added tests, and #4361 or PR 4364.'), ' at ' + OLD + '\n\nOr so I read it. Clean merge on 9fab80a49.', '\nHead: ' + OLD + '\n\nor\n\n' + OLD + '\n\nI read the tools and\n9fab80a49 merges clean.', ' at ' + OLD + '\n\nReviewed on 2026-12-23.', ' at ' + OLD + '\nBase: main at 5308', ' for PR #4364 at ' + OLD]) {
     expectPost(`the header "CODE PASS${tail.replace(/\s+/g, ' ').slice(0, 40)}" on ${args.verdict}`, args, { comments: [passes[0], said('**Astra blind review R2: CODE PASS**' + tail)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
   // R5 on PR 4364: the second head on the line under its label, or cut to fewer than 7 digits.

@@ -71,8 +71,20 @@ const ALONE = /^\W*(?:(?:at|on|to)\b\W*)?([a-f0-9]{4,40})\W*$/i;
 // Every commit a label line could mean. "#4361", "PR 4364", "opus/issue-4361" and a date are not commits.
 const LABEL_PIN = new RegExp(String.raw`(?<![a-z0-9#]|\b(?:PR|issue|refs?)[ -])${NO_DATE}(?<id>[a-f0-9]{4,40})(?![a-z0-9])`, 'gi');
 // Another commit offered after the first: "or 5308" at the start of a line, wherever it stands, or right after a full SHA.
-const OR_PIN = new RegExp(String.raw`(?:^|(?<![a-z0-9])[a-f0-9]{40})[^a-z0-9#]*(?:(?:or|and|aka|also|alternatively|maybe|perhaps|possibly)\b[^a-z0-9#]*)(?:(?:or|also|maybe|perhaps|possibly|at|on|the|head|commit|sha)\b[^a-z0-9#]*){0,4}` +
+const OR = String.raw`(?:or|and|aka|also|vs|versus|alternatively|maybe|perhaps|possibly)\b`;
+const OR_PIN = new RegExp(String.raw`(?:^|(?<![a-z0-9])[a-f0-9]{40})[^a-z0-9#]*(?:${OR}[^a-z0-9#]*)(?:(?:or|also|maybe|perhaps|possibly|at|on|the|head|commit|sha)\b[^a-z0-9#]*){0,4}` +
   String.raw`${NO_DATE}(?<id>(?=[a-f]*\d)[a-f0-9]{4,40}(?![a-z0-9])|[a-f]{4,40}(?=\W*$|\s*[(,.;|\/]))`, 'gi');
+// A line that is only "or" or "/", or ends in "or", goes on with the next line that has text.
+const OR_GOES_ON = new RegExp(String.raw`(?:^|[^a-z0-9])${OR}[^a-z0-9#]*$|^\s*[\/|]+\s*$`, 'i');
+function joinOrs(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    while (i + 1 < lines.length && OR_GOES_ON.test(line)) line = line.replace(/^\s*[\/|]+\s*$/, 'or') + ' ' + lines[++i];
+    out.push(line);
+  }
+  return out;
+}
 const pinsIn = header => [...header.matchAll(HEADER_PIN)].map(m => m.groups.id.toLowerCase());
 const namedIn = line => [...line.matchAll(NAMED)].flatMap(({ index, groups: { lead, word } }) => {
   const sure = /:[^a-z0-9]*$|\b(?:at|on|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
@@ -93,8 +105,8 @@ function pinnedSha(body) {
     }
     lines.push(line);
   }
-  // An "or 5308" under the last of them still belongs to it.
-  const under = plain(body.slice(i).find(line => plain(line).trim()) ?? '');
+  // An "or 5308" under the last of them still belongs to it, also when it takes a few lines.
+  const under = body.slice(i).map(plain).filter(line => line.trim()).slice(0, 6);
   const joined = lines.findIndex(line => !line.trim());
   const labels = lines.slice(1).filter(line => LABEL.test(line));
   if ([lines[0], ...labels].some(line => MOVES.test(line))) return null;
@@ -103,13 +115,14 @@ function pinnedSha(body) {
   const full = left.flatMap(hexIn).filter(id => id.length >= 40);
   const sha = full[0];
   // "Head: X or Y" names no single head, also with the "or" or the Y on a later line.
-  const below = [...left, under];
+  const below = [...left, under[0] ?? ''], text = left.filter(line => line.trim());
+  const offered = joinOrs([...text, ...under]).slice(0, text.length + 1);
   const labelled = left.flatMap((line, at) => at && LABEL.test(lines[at]) ?
     [line + (/(?:\b(?:or|and|aka)|[\/,|])\s*$/i.test(line) ? ' ' + (below.slice(at + 1).find(next => next.trim()) ?? '') : '')] : []);
-  const heads = [...labelled.flatMap(line => [...line.matchAll(LABEL_PIN)]), ...below.flatMap(line => [...line.matchAll(OR_PIN)])].map(m => m.groups.id.toLowerCase());
+  const heads = [...labelled.flatMap(line => [...line.matchAll(LABEL_PIN)]), ...offered.flatMap(line => [...line.matchAll(OR_PIN)])].map(m => m.groups.id.toLowerCase());
   // The start of the same SHA is not another commit.
   if (sha?.length !== 40 || [...full, ...heads, ...left.flatMap(namedIn), ...pinsIn(header.join('\n')), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
-  const first = /\b(?:at|on|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
+  const first = /\b(?:at|on|head|commit|tip|sha|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
   const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
   return first.test(left[0]) || left.slice(1).some(line => LABEL.test(line) && label.test(line)) ? sha : null;
 }
@@ -168,18 +181,21 @@ function verdictsIn(raw) {
   return NOT_CODE.includes(said) || (!said && m[3] === '(review)') ? [] : [[signed, said || 'UNCLEAR VERDICT']];
 }
 
+// Every commit but a base that a hold names on its first line or a label line, full or short. A pass must pin one commit in
+// the documented form. A hold stands at each of these in any form, so a later pass elsewhere does not clear it there.
+const heldAt = lines => lines.slice(0, 6).map(plain).filter((line, i) => !i || LABEL.test(line)).flatMap(line => hexIn(line.replace(BASED, ' ')));
+
 // The newest code verdict from each signer, on this exact commit or (with no sha) on any. Comments come oldest first.
 function verdictsAt(comments, sha) {
   const latest = new Map();
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
     const lines = String(body || '').trimStart().split(/\r?\n/);
-    const clear = pinnedSha(lines);
+    const pinned = pinnedSha(lines);
     for (const [signer, verdict] of verdictsIn(lines[0])) {
-      // A hold stands at the commit its first line names, even when its findings quote other ones.
-      const pinned = clear ?? (verdict === 'CODE PASS' ? null : pinnedSha(lines.slice(0, 1)));
+      const hold = verdict !== 'CODE PASS';
       // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
-      if (sha ? pinned === sha : pinned || verdict !== 'CODE PASS') latest.set(signer, verdict);
+      if (sha ? pinned === sha || (hold && heldAt(lines).some(id => sha.startsWith(id))) : pinned || hold) latest.set(signer, verdict);
     }
   }
   return latest;
