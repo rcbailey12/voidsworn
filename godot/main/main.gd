@@ -85,6 +85,7 @@ func _frame_parts() -> String:
 # Issue 4325: the burnt hulls a first battle cuts and warms are read while the title or the campaign map is quiet, one at a
 # time. Holding a file is enough: the battle's own request for it then finishes at once. A battle never waits for this.
 const A4_PROPS := "res://assets/ships/a4_props.gd"
+const SHIP_VIEW_SCRIPT := "res://render/ship_view.gd"
 const TITLE_HULK_FACTIONS := ["sunward", "meridian", "hullbreakers"]   # the fleets of battle.gd start_default
 const AHEAD_KEEP := 4        # files held at once, the oldest dropped first
 const AHEAD_GAP_MS := 400    # quiet before each read, so the page's own reads and its music come first
@@ -94,6 +95,21 @@ var _ahead_todo: Array[String] = []
 var _ahead_loading := ""
 var _ahead_kept := {}        # path -> the loaded file
 var _ahead_from := 0         # no read before this time
+
+
+# Issue 4332: never eagerly load ship_view.gd at cold title startup; only coordinate when cached.
+static func _sv_if_cached():
+	return load(SHIP_VIEW_SCRIPT) if ResourceLoader.has_cached(SHIP_VIEW_SCRIPT) else null
+
+
+func _sync_ahead_to_ship_view() -> void:
+	var sv = _sv_if_cached()
+	if sv == null:
+		return
+	if _ahead_loading != "":
+		sv.track_external_load(_ahead_loading)
+	for p in _retired_prefetches:
+		sv.track_external_load(p)
 
 
 # The factions the next battle may draw wrecks of. Their files are looked up once the battle's scripts are in.
@@ -131,15 +147,21 @@ func _step_ahead() -> void:
 		var status := ResourceLoader.load_threaded_get_status(_ahead_loading)
 		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return
-		var res := _collect_prefetch(_ahead_loading, status)
+		var done_path := _ahead_loading
+		var res := _collect_prefetch(done_path, status)
 		if res != null:
 			if _ahead_kept.size() >= AHEAD_KEEP:
 				_ahead_kept.erase(_ahead_kept.keys()[0])
-			_ahead_kept[_ahead_loading] = res
+			_ahead_kept[done_path] = res
 		_ahead_loading = ""
+		var sv_done = _sv_if_cached()
+		if sv_done != null:
+			sv_done.untrack_external_load(done_path)
 		_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
 		return
 	if _ahead_todo.is_empty() and _ahead_factions.is_empty():
+		return
+	if int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1)) == 0:
 		return
 	if not _ahead_quiet():
 		_ahead_from = Time.get_ticks_msec() + AHEAD_GAP_MS
@@ -157,9 +179,14 @@ func _step_ahead() -> void:
 		_ahead_factions = []
 		load_ahead(paths)
 		return
+	var sv_pre = _sv_if_cached()
+	if sv_pre != null and sv_pre.prefetch_in_flight_count() >= sv_pre.prefetch_cap():
+		return
 	var path: String = _ahead_todo.pop_front()
 	if ResourceLoader.load_threaded_request(path, "", false) == OK:
 		_ahead_loading = path
+		if sv_pre != null:
+			sv_pre.track_external_load(path)
 
 
 func _drop_ahead() -> void:
@@ -1314,17 +1341,23 @@ func _retire_prefetch_path(path: String) -> void:
 	if path.is_empty():
 		return
 	var st := ResourceLoader.load_threaded_get_status(path)
+	var sv = _sv_if_cached()
 	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		if not (path in _retired_prefetches):
 			_retired_prefetches.append(path)
+		if sv != null:
+			sv.track_external_load(path)
 		return
 	_collect_prefetch(path, st)
 	_retired_prefetches.erase(path)
+	if sv != null:
+		sv.untrack_external_load(path)
 
 
 func _reap_retired_prefetches() -> void:
 	if _retired_prefetches.is_empty():
 		return
+	var sv = _sv_if_cached()
 	var still_loading: Array[String] = []
 	for p in _retired_prefetches:
 		var st := ResourceLoader.load_threaded_get_status(p)
@@ -1332,6 +1365,8 @@ func _reap_retired_prefetches() -> void:
 			still_loading.append(p)
 		else:
 			_collect_prefetch(p, st)
+			if sv != null:
+				sv.untrack_external_load(p)
 	_retired_prefetches = still_loading
 
 
@@ -2272,6 +2307,7 @@ func _stage_wanted(bot := false) -> bool:
 # A battle node with main's keys in its args: the parked stage when it fits these settings, else a fresh scene (made as
 # the new stage when one is wanted). Not in the tree yet when fresh; _enter_battle adds it or brings the stage back.
 func _battle_node(keys: Dictionary, bot := false) -> Node:
+	_sync_ahead_to_ship_view()
 	if is_instance_valid(stage_battle):
 		var st: Node = stage_battle
 		var t := Time.get_ticks_usec()
@@ -2296,6 +2332,7 @@ func _battle_node(keys: Dictionary, bot := false) -> Node:
 	var b := _instantiate_battle()
 	if b == null:
 		return null
+	_sync_ahead_to_ship_view()
 	b.args.merge(keys, true)
 	if _stage_wanted(bot) and "stage_mode" in b:
 		b.stage_mode = true

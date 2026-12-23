@@ -116,6 +116,9 @@ static func hull_asset_key(code: String, drawn_path := "") -> String:
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
 	retire_prefetched_scenes()
+	_external_loads.clear()
+	_prefetch_cap_override = -1
+	_sync_queued_collects = 0
 	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
 		drain_build()
 	_manifest = null
@@ -133,11 +136,162 @@ static func clear_static() -> void:
 # on the main thread for its hull loads and worker instances still running. It hands them here: each frame the finished
 # ones are collected (a threaded load is got, a worker task is waited for, which is instant once it is complete, and its
 # instance is freed). Quit gives the remaining work a bounded drain before the rendering server goes.
+const PREFETCH_CAP_MAX := 8   # Issue 4332: leave guaranteed WorkerThreadPool headroom for Vulkan shader compiles
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
-static var _prefetched_loads := {}      # not GPU: res path -> true, ship scenes requested via prefetch_ship_scenes
+static var _prefetched_loads := {}      # not GPU: res path -> true, scenes actively in ResourceLoader threaded load
+static var _external_loads := {}        # not GPU: res path -> true, active read-ahead/title loads counted in shared cap
+static var _queued_loads: Array[String] = []   # Issue 4332: bounded queue shared by hulls, beacon, stations, terrain, and wrecks
+static var _prefetch_cap_override := -1   # test hook only: -1 uses _worker_pool_threads()
+static var _sync_queued_collects := 0     # test/diagnostic counter: collect_prefetched() calls that bypassed queue to sync load()
 static var _reaping := false
+static var _pumping := false
 static var _exit_hooked := false
+
+
+static func _worker_pool_threads() -> int:
+	var configured := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if configured == 0:
+		return 0
+	if configured > 0:
+		return configured
+	return maxi(1, OS.get_processor_count())
+
+
+# Issue 4332: cap simultaneous threaded scene loads (hulls, beacon, stations, terrain, wrecks, and tracked
+# external read-ahead/title-kit loads) below WorkerThreadPool capacity so shader compilation on the same pool
+# retains free worker threads. Explicit worker_pool/max_threads == 0 returns 0 to bypass load_threaded_request.
+static func prefetch_cap(pool_threads := -1) -> int:
+	if pool_threads == 0:
+		return 0
+	if pool_threads < 0:
+		var threads := _worker_pool_threads()
+		if threads <= 0:
+			return 0
+		if _prefetch_cap_override > 0:
+			return _prefetch_cap_override
+		pool_threads = threads
+	return clampi(pool_threads / 2, 1, PREFETCH_CAP_MAX)
+
+
+static func track_external_load(path: String) -> void:
+	if path.is_empty():
+		return
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_external_loads[path] = true
+
+
+static func untrack_external_load(path: String) -> void:
+	if path.is_empty():
+		return
+	var had := _external_loads.has(path)
+	_external_loads.erase(path)
+	if had and not _queued_loads.is_empty():
+		pump_prefetched_scenes()
+
+
+static func prefetch_in_flight_count() -> int:
+	var counted := {}
+	for p in _prefetched_loads:
+		var ps := str(p)
+		if ResourceLoader.load_threaded_get_status(ps) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			counted[ps] = true
+	for p in _retired_loads:
+		var ps := str(p)
+		if counted.has(ps):
+			continue
+		if ResourceLoader.load_threaded_get_status(ps) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			counted[ps] = true
+	for p in _external_loads.keys():
+		var ps := str(p)
+		if ResourceLoader.load_threaded_get_status(ps) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_external_loads.erase(ps)
+			continue
+		counted[ps] = true
+	return counted.size()
+
+
+static func prefetch_queued_count() -> int:
+	return _queued_loads.size()
+
+
+static func is_prefetch_queued(path: String) -> bool:
+	return _queued_loads.has(path)
+
+
+static func is_prefetch_pending(path: String) -> bool:
+	if path.is_empty():
+		return false
+	return _queued_loads.has(path) or ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+
+
+static func _hook_pump() -> void:
+	if _pumping or _queued_loads.is_empty():
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	_pumping = true
+	if not tree.process_frame.is_connected(_on_prefetch_frame):
+		tree.process_frame.connect(_on_prefetch_frame)
+
+
+static func _unhook_pump() -> void:
+	if not _pumping:
+		return
+	_pumping = false
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.process_frame.is_connected(_on_prefetch_frame):
+		tree.process_frame.disconnect(_on_prefetch_frame)
+
+
+static func _on_prefetch_frame() -> void:
+	pump_prefetched_scenes()
+
+
+# Feed queued scene loads into freed WorkerThreadPool slots without exceeding prefetch_cap().
+# Counts both active _prefetched_loads and still-running _retired_loads toward the in-flight budget.
+static func pump_prefetched_scenes() -> int:
+	if _queued_loads.is_empty():
+		_unhook_pump()
+		return 0
+	var cap := prefetch_cap()
+	if cap <= 0:
+		_queued_loads.clear()
+		_unhook_pump()
+		return 0
+	var in_flight := prefetch_in_flight_count()
+	var started := 0
+	while in_flight < cap and not _queued_loads.is_empty():
+		var p: String = _queued_loads.pop_front()
+		if p.is_empty() or _prefetched_loads.has(p):
+			continue
+		_retired_loads.erase(p)
+		if ResourceLoader.has_cached(p):
+			continue
+		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
+			continue
+		if ResourceLoader.load_threaded_request(p, "", false) == OK:
+			_prefetched_loads[p] = true
+			started += 1
+			in_flight += 1
+	if not _queued_loads.is_empty():
+		_hook_pump()
+	else:
+		_unhook_pump()
+	if started > 0:
+		_hook_exit()
+	return started
+
+
+static func promote_prefetched_scene(path: String) -> void:
+	if path.is_empty():
+		return
+	var idx := _queued_loads.find(path)
+	if idx > 0:
+		_queued_loads.remove_at(idx)
+		_queued_loads.push_front(path)
+		pump_prefetched_scenes()
 
 
 static func _hook_exit() -> void:
@@ -147,10 +301,16 @@ static func _hook_exit() -> void:
 		tree.root.tree_exiting.connect(_exit_build)
 
 
-# Keep distinct ship files in flight together. Nested texture loads can deadlock the worker pool on a full fleet.
-# Enforces strict single ownership between _prefetched_loads and _retired_loads so a re-requested path is never stolen by reap_build().
-static func prefetch_ship_scenes(paths: Array) -> Array[String]:
-	var started: Array[String] = []
+# Keep distinct scene files in flight together within prefetch_cap(). Nested texture loads can deadlock the
+# worker pool on a full fleet, and saturating every WorkerThreadPool thread with mesh loads deadlocks
+# Forward+ shader compilation on the same pool (issue 4332). Shared by hulls, beacon, stations, terrain, and wrecks.
+# Enforces strict single ownership across _prefetched_loads, _queued_loads, and _retired_loads so a
+# re-requested path is never stolen by reap_build().
+static func prefetch_ship_scenes(paths: Array, priority := false) -> Array[String]:
+	if prefetch_cap() <= 0:
+		return []
+	var accepted: Array[String] = []
+	var to_queue: Array[String] = []
 	var seen := {}
 	for raw in paths:
 		var p := str(raw)
@@ -159,27 +319,47 @@ static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 		if _prefetched_loads.has(p):
 			_retired_loads.erase(p)
 			continue
+		if _queued_loads.has(p):
+			_retired_loads.erase(p)
+			if priority:
+				promote_prefetched_scene(p)
+			continue
 		seen[p] = true
+		var was_retired := _retired_loads.has(p)
 		_retired_loads.erase(p)
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+			if _external_loads.has(p) and not was_retired:
+				# Share the in-flight external task with our own refcount (no extra worker thread, deduplicated in count).
+				if ResourceLoader.load_threaded_request(p, "", false) == OK:
+					_prefetched_loads[p] = true
+					accepted.append(p)
+				continue
 			_prefetched_loads[p] = true
-			started.append(p)
+			accepted.append(p)
 			continue
+		if was_retired and st == ResourceLoader.THREAD_LOAD_FAILED:
+			ResourceLoader.load_threaded_get(p)
 		if ResourceLoader.has_cached(p):
 			continue
 		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
 			continue
-		if ResourceLoader.load_threaded_request(p, "", false) == OK:
-			_prefetched_loads[p] = true
-			started.append(p)
-	if not started.is_empty():
+		to_queue.append(p)
+		accepted.append(p)
+	if not to_queue.is_empty():
+		if priority:
+			for i in range(to_queue.size() - 1, -1, -1):
+				_queued_loads.push_front(to_queue[i])
+		else:
+			_queued_loads.append_array(to_queue)
+		pump_prefetched_scenes()
+	if not accepted.is_empty():
 		_hook_exit()
-	return started
+	return accepted
 
 
 static func has_prefetched_scene(path: String) -> bool:
-	return _prefetched_loads.has(path)
+	return _prefetched_loads.has(path) or _queued_loads.has(path)
 
 
 static func has_retired_load(path: String) -> bool:
@@ -189,14 +369,22 @@ static func has_retired_load(path: String) -> bool:
 static func collect_prefetched(path: String) -> Resource:
 	if path.is_empty():
 		return null
+	if _queued_loads.has(path):
+		_queued_loads.erase(path)
+		_sync_queued_collects += 1
 	var owned := _prefetched_loads.has(path) or _retired_loads.has(path)
 	_prefetched_loads.erase(path)
 	_retired_loads.erase(path)
+	var loaded: Resource = null
 	if owned and ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-		var loaded := ResourceLoader.load_threaded_get(path)
-		if loaded != null:
-			return loaded
-	return load(path)
+		loaded = ResourceLoader.load_threaded_get(path)
+	if loaded == null:
+		loaded = load(path)
+	if not _queued_loads.is_empty():
+		pump_prefetched_scenes()
+	elif _pumping:
+		_unhook_pump()
+	return loaded
 
 
 static func collect_prefetched_scene(path: String) -> PackedScene:
@@ -204,7 +392,13 @@ static func collect_prefetched_scene(path: String) -> PackedScene:
 
 
 static func retire_prefetched_scenes(paths: Array = []) -> void:
-	var targets: Array = paths if not paths.is_empty() else _prefetched_loads.keys()
+	var retire_all := paths.is_empty()
+	var targets: Array = _prefetched_loads.keys() if retire_all else paths
+	if retire_all:
+		_queued_loads.clear()
+	else:
+		for p_var in targets:
+			_queued_loads.erase(str(p_var))
 	var still_loading: Array = []
 	for p_var in targets:
 		var p := str(p_var)
@@ -218,12 +412,18 @@ static func retire_prefetched_scenes(paths: Array = []) -> void:
 			ResourceLoader.load_threaded_get(p)
 	if not still_loading.is_empty():
 		retire_build(still_loading, [])
+	if _queued_loads.is_empty():
+		_unhook_pump()
+	elif not retire_all:
+		pump_prefetched_scenes()
 
 
 static func retire_build(paths: Array, insts: Array) -> void:
 	for p in paths:
-		if not _prefetched_loads.has(p) and not _retired_loads.has(p):
-			_retired_loads.append(p)
+		var ps := str(p)
+		if not _prefetched_loads.has(ps) and not _retired_loads.has(ps):
+			_queued_loads.erase(ps)
+			_retired_loads.append(ps)
 	_retired_insts.append_array(insts)
 	if _retired_loads.is_empty() and _retired_insts.is_empty():
 		return
@@ -268,12 +468,14 @@ static func reap_build() -> void:
 		var tree := Engine.get_main_loop() as SceneTree
 		if tree != null and tree.process_frame.is_connected(reap_build):
 			tree.process_frame.disconnect(reap_build)
+	if not _queued_loads.is_empty():
+		pump_prefetched_scenes()
 
 
 # Issue 4209: never abandon live worker tasks or detached instances after the 2 s warning deadline on shutdown.
 # Mirror fx.gd drain_retired(): keep reaping and servicing the RenderingServer until every retired job finishes.
 static func drain_build() -> void:
-	if not _prefetched_loads.is_empty():
+	if not _prefetched_loads.is_empty() or not _queued_loads.is_empty():
 		retire_prefetched_scenes()
 	var n := retired_build_count()
 	if n == 0:
@@ -300,7 +502,10 @@ static func retired_build_count() -> int:
 
 static func _exit_build() -> void:
 	drain_build()
+	_queued_loads.clear()
+	_unhook_pump()
 	_prefetched_loads.clear()
+	_external_loads.clear()
 	_retired_loads.clear()
 	_retired_insts.clear()
 
