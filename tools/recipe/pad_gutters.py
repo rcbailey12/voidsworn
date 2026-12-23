@@ -1,0 +1,685 @@
+# Issue 4376 (Track M1-3): pad the empty space around the UV islands of an exported ship, offline and on the CPU only.
+# Filtering and mipmaps read texels just outside an island. Where those are black, dark seams bleed onto the hull. The old
+# "adjacent faces" bake margin has the same fault (paint_stack.py bake, issue 2964 run 10), so every texel within --pad of an
+# island is rewritten, not just the pure black ones.
+#   - The maps and their roles come from the materials of every glb in the folder (CODE_damage.glb and CODE_wreck.glb share
+#     the ship's maps), never from file names. A map keeps the union of all the UV triangles that use it.
+#   - A texel belongs to an island when its centre lies in a UV triangle, as Cycles bakes it. Those texels never change.
+#   - Every other texel within --pad takes the value of the nearest island texel (exact Euclidean distance), so two
+#     islands meet halfway. Base, ORM and normal maps on one atlas copy from the same source texel.
+#   - An emission map is never touched: its gutters must stay black. A map outside the ship folder (shared_inside) belongs
+#     to other ships too, so it is skipped.
+#   - A glb stores v from the top row down (texel row = v * H). Blender's own UVs run up, which is why bake_margin_check.py
+#     uses (1 - v) * H on the blend. The flipped form on a glb would protect the wrong texels.
+# A lossy base, ORM or normal map is written as PNG and the glb is relinked to it. --keep-format re-encodes a JPEG instead,
+# which cannot keep island texels exact: the report counts how many changed.
+# usage: python pad_gutters.py SHIP_DIR [--check-only | --out-dir DIR | --in-place] [--pad 16 | --fill-all]
+#                              [--keep-format] [--json PATH]
+#        python pad_gutters.py --fleet SHIPS_ROOT [--check-only | --out-dir DIR] [--jobs N] [the same options]
+# With no mode flag it only checks. --out-dir writes a complete copy of the ship folder's glbs and maps.
+# exit 0: clean, or written; 1: gutters need padding, or a ship in the fleet could not be read; 2: bad input or arguments.
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import sys
+from urllib.parse import quote, unquote
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from dedup_inside_textures import atomic_output, read_json_chunk, relink_means  # noqa: E402
+from glb_io import read_glb  # noqa: E402
+
+PAD = 16
+RING, BAND = 2, 16      # report texels up to 2 from an island, then up to 16 (surface_gate.py uses the same bands)
+BLACK = 1               # a pure black texel, as bake_margin_check.py counts it
+JPEG_BLACK = 8          # JPEG noise lifts unbaked black this far
+SLIVER = .5             # texels: a thinner UV triangle is a sliver (bake_margin_check.py)
+EPS = 1e-3              # texels: float32 UV rounding at 4096
+MIP = 8                 # mip 3 averages 8 x 8 texels
+WRONG = 8               # a mip 3 texel this far (of 255) from its islands' own colour is the wrong colour
+UNPADDED_MAX = .1       # percent of gutter texels that may stay black next to an island that is not
+BLEED_MAX = 1.          # percentage points of wrong colour area that padding may still remove from a clean map
+ROWS = 1 << 21          # rasteriser rows held in memory at once
+COPIES = 1 << 22        # wrapped triangle copies before the UVs are called broken
+CHUNK = 1 << 17         # gutter texels searched at once
+FLAT = (128, 128, 255)
+FAR = 1 << 14           # further than any map is wide
+COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+WIDTH = {'SCALAR': 1, 'VEC2': 2}
+BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, Image.DecompressionBombError)
+
+
+class PadError(Exception):
+    """bad input, told in one line"""
+
+
+# ---------- the glb: which UV triangles use which map ----------
+
+def accessor(g, blob, i):
+    a = g['accessors'][i]
+    if 'sparse' in a or 'bufferView' not in a:
+        raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
+    view = g['bufferViews'][a['bufferView']]
+    dtype, n = np.dtype(COMPONENT[a['componentType']]), WIDTH[a['type']]
+    offset = view.get('byteOffset', 0) + a.get('byteOffset', 0)
+    stride = view.get('byteStride') or dtype.itemsize * n
+    if offset + stride * (a['count'] - 1) + dtype.itemsize * n > len(blob):
+        raise PadError('the glb is cut off: its geometry runs past the end of the file')
+    out = np.ndarray((a['count'], n), dtype, blob, offset, (stride, dtype.itemsize))
+    if a.get('normalized'):
+        return np.maximum(out.astype(np.float64) / np.iinfo(dtype).max, -1)
+    return out
+
+
+def corners(g, blob, prim, count):
+    """vertex numbers of every triangle of a primitive (none for points and lines)"""
+    mode = prim.get('mode', 4)
+    if mode not in (4, 5, 6):
+        return np.zeros((0, 3), np.int64)
+    index = accessor(g, blob, prim['indices'])[:, 0].astype(np.int64) if 'indices' in prim else np.arange(count)
+    if index.size and index.max() >= count:
+        raise PadError('a triangle names a vertex that is not there')
+    if mode == 4:
+        return index[:len(index) // 3 * 3].reshape(-1, 3)
+    first = index[:-2] if mode == 5 else np.full(max(0, len(index) - 2), index[0] if len(index) else 0)
+    return np.stack([first, index[1:-1], index[2:]], axis=1)
+
+
+def slots(material):
+    """(role, texture reference) for every map this tool knows"""
+    pbr = material.get('pbrMetallicRoughness') or {}
+    for role, ref in (('base', pbr.get('baseColorTexture')), ('orm', pbr.get('metallicRoughnessTexture')),
+                      ('orm', material.get('occlusionTexture')), ('normal', material.get('normalTexture')),
+                      ('emission', material.get('emissiveTexture'))):
+        if ref:
+            yield role, ref
+
+
+def placement(ref):
+    """(UV set, KHR_texture_transform) of a texture reference; hashable, so equal bindings share one coverage"""
+    move = (ref.get('extensions') or {}).get('KHR_texture_transform') or {}
+    return (move.get('texCoord', ref.get('texCoord', 0)), tuple(move.get('offset', (0, 0))), move.get('rotation', 0),
+            tuple(move.get('scale', (1, 1))))
+
+
+def find_map(folder, uri):
+    """the map's path, with its real name on disk"""
+    path = folder / unquote(uri).replace('\\', '/')
+    if path.is_file():
+        path = path.resolve()
+    want = path.name.casefold()
+    names = [p for p in path.parent.iterdir() if p.name.casefold() == want] if path.parent.is_dir() else []
+    exact = [p for p in names if p.name == path.name]
+    if not names:
+        raise PadError(f'{uri} is named by the glb but is not there')
+    return (exact or names)[0].resolve()
+
+
+def read_ship(folder):
+    """({map path or embedded name: map record}, [(glb path, document, blob)])"""
+    glbs = sorted(p for p in folder.iterdir() if p.suffix.lower() == '.glb')
+    if not glbs:
+        raise PadError('no .glb in this folder')
+    docs, found = [], {}
+    for n, path in enumerate(glbs):
+        try:
+            g, blob = read_glb(path)
+            if not isinstance(g, dict):
+                raise ValueError('no JSON chunk')
+            docs.append((path, g, blob))
+            prims = {}
+            for m, mesh in enumerate(g.get('meshes', [])):
+                for p, prim in enumerate(mesh['primitives']):
+                    prims.setdefault(prim.get('material'), []).append((n, m, p))
+            for k, material in enumerate(g.get('materials', [])):
+                for role, ref in slots(material):
+                    texture = g['textures'][ref['index']]
+                    if 'source' not in texture:
+                        raise PadError(f'texture {ref["index"]} has no plain PNG or JPEG source')
+                    i = texture['source']
+                    uri = g['images'][i].get('uri')
+                    if uri and not uri.startswith('data:'):
+                        path_or_name = find_map(folder, uri)
+                    else:
+                        path_or_name = f'{path.name} image {i}'
+                    row = found.setdefault(path_or_name, dict(roles=set(), uses=set(), clamped=False, source=(n, i)))
+                    row['roles'].add(role)
+                    row['uses'].update((*where, placement(ref)) for where in prims.get(k, []))
+                    if 'sampler' in texture:
+                        sampler = g['samplers'][texture['sampler']]
+                        row['clamped'] |= any(sampler.get(w, 10497) != 10497 for w in ('wrapS', 'wrapT'))
+        except BAD_DATA as e:
+            raise PadError(f'{path.name} cannot be read: {type(e).__name__}: {e}') from e
+    return found, docs
+
+
+def uv_triangles(docs, uses):
+    """(every UV triangle that uses a map, how many had broken UVs)"""
+    out, broken = [np.zeros((0, 3, 2))], 0
+    for n, m, p, (uv_set, offset, turn, scale) in sorted(uses):
+        _, g, blob = docs[n]
+        prim = g['meshes'][m]['primitives'][p]
+        name = f'TEXCOORD_{uv_set}'
+        if name not in prim['attributes']:
+            continue
+        uv = accessor(g, blob, prim['attributes'][name]).astype(np.float64)
+        u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
+        c, s = np.cos(turn), np.sin(turn)
+        uv = np.stack([c * u + s * v + offset[0], c * v - s * u + offset[1]], axis=1)
+        tri = uv[corners(g, blob, prim, len(uv))]
+        good = np.isfinite(tri).all(axis=(1, 2))
+        broken += int((~good).sum())
+        out.append(tri[good])
+    return np.concatenate(out), broken
+
+
+# ---------- coverage ----------
+
+def unwrap(tri):
+    """move each triangle into the first tile, with a copy for every further tile it reaches (the maps repeat)"""
+    base = np.floor(tri.min(axis=1))
+    tri = tri - base[:, None]
+    span = np.maximum(np.ceil(tri.max(axis=1)), 1)
+    copies = span[:, 0] * span[:, 1]
+    if copies.sum() > COPIES:
+        raise PadError('the UVs run over far too many tiles')
+    copies = copies.astype(np.int64)
+    owner = np.repeat(np.arange(len(tri)), copies)
+    k = np.arange(len(owner)) - np.repeat(np.cumsum(copies) - copies, copies)
+    wide = span[owner, 0].astype(np.int64)
+    return tri[owner] - np.stack([k % wide, k // wide], axis=1)[:, None]
+
+
+def raster(tri, shape):
+    """texels whose centre lies in a triangle (edges included)"""
+    h, w = shape
+    hit = np.zeros(h * w, bool)
+    x, y = tri[..., 0] * w - .5, tri[..., 1] * h - .5
+    top = np.maximum(np.ceil(y.min(axis=1) - EPS), 0).astype(np.int64)
+    rows = np.maximum(np.minimum(np.floor(y.max(axis=1) + EPS), h - 1).astype(np.int64) - top + 1, 0)
+    total = np.cumsum(rows)
+    start = 0
+    while start < len(rows):
+        done = total[start - 1] if start else 0
+        end = max(start + 1, int(np.searchsorted(total, done + ROWS, side='right')))
+        t = np.repeat(np.arange(start, end), rows[start:end])
+        row = np.arange(len(t)) - (total[t] - rows[t] - done) + top[t]
+        lo, hi = x[t].min(axis=1) - EPS, x[t].max(axis=1) + EPS
+        turn = np.sign((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0]))[t]
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            # Keep the side of the edge the triangle is on: slope * column <= limit.
+            dx, dy = (x[:, b] - x[:, a])[t], (y[:, b] - y[:, a])[t]
+            slope = turn * dy
+            limit = turn * (dx * (row - y[t, a]) + dy * x[t, a]) + EPS * np.hypot(dx, dy)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                cut = limit / slope
+            hi = np.where(slope > 0, np.minimum(hi, cut), hi)
+            lo = np.where(slope < 0, np.maximum(lo, cut), lo)
+            lo[(slope == 0) & (limit < 0)] = np.inf
+        with np.errstate(invalid='ignore'):
+            first, last = np.maximum(np.ceil(lo), 0), np.minimum(np.floor(hi), w - 1)
+        keep = first <= last
+        at = row[keep] * w
+        delta = np.zeros(h * w + 1, np.int32)
+        np.add.at(delta, at + first[keep].astype(np.int64), 1)
+        np.add.at(delta, at + last[keep].astype(np.int64) + 1, -1)
+        hit |= np.cumsum(delta[:-1], dtype=np.int32) > 0
+        if hit.all():
+            break       # a tiled trim map: nothing left to find
+        start = end
+    return hit.reshape(shape)
+
+
+def grow(mask, steps):
+    """the mask and its 8 neighbours, steps times"""
+    for _ in range(steps):
+        tall = mask.copy()
+        tall[1:] |= mask[:-1]
+        tall[:-1] |= mask[1:]
+        mask = tall.copy()
+        mask[:, 1:] |= tall[:, :-1]
+        mask[:, :-1] |= tall[:, 1:]
+    return mask
+
+
+def coverage(tri, shape):
+    """(texels on an island, texels that only slivers cover)"""
+    h, w = shape
+    tri = unwrap(tri)
+    edges = (tri - np.roll(tri, 1, axis=1)) * [w, h]
+    area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+    thin = area < SLIVER * np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)
+    solid = raster(tri[~thin], shape)
+    slivers = raster(tri[thin & (area > 1e-9)], shape) & ~solid
+    return solid | slivers, slivers
+
+
+def colour(a):
+    """the colour channels, without alpha"""
+    return a[..., :3 if a.shape[2] >= 3 else 1]
+
+
+def peak(a):
+    """the brightest channel of every texel (channel by channel is several times faster than a.max(axis=2))"""
+    out = a[..., 0]
+    for c in range(1, a.shape[2]):
+        out = np.maximum(out, a[..., c])
+    return out
+
+
+def black(a, level):
+    return peak(colour(a)) <= level
+
+
+def seeds(island, slivers, maps):
+    """island texels whose value may be copied outward; the ones left out are still never changed"""
+    beside = grow(island & ~slivers, 1)     # a sliver's texel gives way to solid paint beside it
+    witness = next((m for role in ('orm', 'base') for m in maps if role == m['role']), None)
+    if not witness:
+        return island & ~(slivers & beside)
+    # Black on the rim with paint just inside it was never baked, nor was a black sliver. A solid island that is black
+    # throughout is really black.
+    dark = black(witness['pixels'], witness['level'])
+    rim = island & grow(~island, 2)
+    return island & ~(slivers & (beside | dark)) & ~(dark & rim & grow(island & ~dark, 3))
+
+
+def nearest(seed, island, reach):
+    """(gutter texels, the nearest seed of each, the squared distance), flat texel numbers, exact up to reach"""
+    h, w = seed.shape
+    row = np.arange(h, dtype=np.int32)[:, None]
+    up = np.maximum.accumulate(np.where(seed, row, -FAR), axis=0)
+    down = np.minimum.accumulate(np.where(seed, row, 2 * FAR)[::-1], axis=0)[::-1]
+    odd = (row + np.arange(w, dtype=np.int32)) & 1 > 0
+    above, below = row - up, down - row
+    pick = np.where((above < below) | ((above == below) & odd), up, down)       # equal distances alternate, so no side wins
+    drop = np.minimum(np.minimum(above, below), FAR).ravel().astype(np.int32)
+    del up, down, above, below
+    pick = pick.ravel()
+    odd = odd.ravel()
+    limit = min(reach ** 2, FAR ** 2 - 1)
+    gutter = np.flatnonzero(~island).astype(np.int32)
+    found = [(gutter[:0],) * 3]
+    for start in range(0, len(gutter), CHUNK):      # rows do not depend on each other, and small pieces stay in the cache
+        at = gutter[start:start + CHUNK]
+        best, column = drop[at] ** 2, at % w
+        source = column.copy()
+        live = np.arange(len(at))
+        for dx in range(1, min(reach, w - 1) + 1):
+            live = live[best[live] > dx * dx]
+            if not len(live):
+                break
+            here = at[live]
+            x = column[live]
+            cost = [np.where(ok, drop[np.where(ok, here + step, 0)] ** 2 + dx * dx, 2 * FAR ** 2 - 1)
+                    for step, ok in ((-dx, x >= dx), (dx, x + dx < w))]
+            left = (cost[0] < cost[1]) | ((cost[0] == cost[1]) & odd[here])
+            cost = np.where(left, cost[0], cost[1])
+            better = cost < best[live]
+            won = live[better]
+            best[won] = cost[better]
+            source[won] = np.where(left, x - dx, x + dx)[better]
+        keep = best <= limit
+        at, source = at[keep], source[keep]
+        found.append((at, pick[at - at % w + source] * w + source, best[keep]))
+    return tuple(np.concatenate(part) for part in zip(*found))
+
+
+# ---------- padding and its measures ----------
+
+def padded(pixels, role, level, island, at, source):
+    """a copy with the gutter filled; an alpha channel is left as it is"""
+    out = pixels.copy()
+    colour(out.reshape(-1, 1, out.shape[2]))[at, 0] = colour(pixels.reshape(-1, 1, out.shape[2]))[source, 0]
+    if role == 'normal':        # past the pad, or beside an island whose own normals are black: no tangent normal is
+        colour(out)[~island & black(out, level)] = FLAT
+    return out
+
+
+def blocks(a):
+    """sums over 8 x 8 texels, the edge texels repeated when the size is no multiple of 8"""
+    h, w = a.shape[:2]
+    if h % MIP or w % MIP:
+        a = np.pad(a, ((0, -h % MIP), (0, -w % MIP), (0, 0)), 'edge')
+    h, w, n = -(-h // MIP), -(-w // MIP), a.shape[2]
+    rows = a.reshape(h, MIP, -1).sum(axis=1, dtype=np.uint16)
+    return rows.reshape(h, w, MIP, n).sum(axis=2, dtype=np.uint32).astype(np.float64)
+
+
+def bleed(pixels, seed, truth):
+    """mip 3 colour against the islands' own colour: percent of island area that is wrong, mean error at island edges"""
+    count = blocks(seed[..., None])[..., 0]
+    used = count > 0
+    error = np.abs(blocks(colour(pixels)) / MIP ** 2 - truth)[used].max(axis=1)
+    count = count[used]
+    edge = count < MIP ** 2
+    return dict(mip3_wrong_pct=100 * float(count[error > WRONG].sum() / max(1, count.sum())),
+                mip3_edge_error=float((error * count)[edge].sum() / max(1, count[edge].sum())))
+
+
+def measure(pixels, level, seed, fill, truth, pad):
+    """gutter and mip measures of one map; "unpadded" is black beside an island that is not black there"""
+    at, source, distance = fill
+    bright = peak(colour(pixels)).ravel()
+    out = {}
+    for name, lo, hi in (('ring_1_2', 0, RING), ('band_3_16', RING, BAND), ('gutter', 0, pad)):
+        hi = min(hi, pad)
+        pick = (distance > lo * lo) & (distance <= hi * hi)
+        dark = bright[at[pick]] <= BLACK
+        n = max(1, len(dark))
+        out[f'{name}_texels'] = len(dark)
+        out[f'{name}_black_pct'] = 100 * int(dark.sum()) / n
+        out[f'{name}_unpadded_pct'] = 100 * int((dark & (bright[source[pick]] > level)).sum()) / n
+    out.update(bleed(pixels, seed, truth))
+    return out
+
+
+def is_clean(before, after):
+    return (all(before[f'{k}_unpadded_pct'] <= UNPADDED_MAX for k in ('ring_1_2', 'band_3_16', 'gutter'))
+            and before['mip3_wrong_pct'] - after['mip3_wrong_pct'] <= BLEED_MAX)
+
+
+def load_map(key, row, docs):
+    """pixels (height, width, channels) and format of a map file or an image inside the glb"""
+    name = key if isinstance(key, str) else key.name
+    try:
+        if isinstance(key, str):
+            n, i = row['source']
+            _, g, blob = docs[n]
+            image = g['images'][i]
+            if 'bufferView' not in image:
+                raise PadError(f'{name} is a data uri, which this tool does not read')
+            view = g['bufferViews'][image['bufferView']]
+            start = view.get('byteOffset', 0)
+            data = io.BytesIO(blob[start:start + view['byteLength']])
+        else:
+            data = key
+        with Image.open(data) as im:
+            if im.mode not in ('L', 'LA', 'RGB', 'RGBA'):
+                raise PadError(f'{name} is stored as {im.mode}; only 8 bit grey, RGB and RGBA maps are read')
+            if max(im.size) >= FAR:
+                raise PadError(f'{name} is {im.size[0]} x {im.size[1]}, too large to read')
+            a = np.asarray(im)
+            return a.reshape(*a.shape[:2], -1), im.format, im.info.get('icc_profile')
+    except BAD_DATA as e:
+        raise PadError(f'{name} cannot be read: {type(e).__name__}: {e}') from e
+
+
+def encode(pixels, fmt, icc):
+    out = io.BytesIO()
+    options = dict(quality=95, subsampling=0) if fmt == 'JPEG' else {}
+    if icc:
+        options['icc_profile'] = icc
+    Image.fromarray(pixels[..., 0] if pixels.shape[2] == 1 else pixels).save(out, fmt, **options)
+    return out.getvalue()
+
+
+def pad_atlas(group, docs, opt, write):
+    """the report rows of the maps that share one set of UV triangles and one size, with the new files' bytes"""
+    shape = group[0]['pixels'].shape[:2]
+    tri, broken = uv_triangles(docs, group[0]['uses'])
+    notes = [f'{broken} triangles with broken UVs left out'] if broken else []
+    if any(m['clamped'] for m in group) and tri.size and (tri.min() < 0 or tri.max() > 1):
+        notes.append('a clamped or mirrored map has UVs outside 0..1; they were wrapped as if it repeats')
+    island, slivers = coverage(tri, shape)
+    if not island.any():
+        return [dict(map=m['name'], role=m['role'], skipped='no UV triangle uses it') for m in group], {}
+    if island.all():
+        return [dict(map=m['name'], role=m['role'], skipped='the UVs fill the whole map: it has no gutter') for m in group], {}
+    seed = seeds(island, slivers, group)
+    reach = max(shape) * 2 if opt.fill_all else opt.pad
+    fill = nearest(seed, island, reach) if seed.any() else (np.zeros(0, np.int32),) * 3
+    count = np.maximum(blocks(seed[..., None]), 1)
+    rows, files = [], {}
+    for m in group:
+        m['new'] = padded(m['pixels'], m['role'], m['level'], island, fill[0], fill[1])
+        m['truth'] = blocks(colour(m['pixels']) * seed[..., None]) / count
+        before, after = (measure(m[k], m['level'], seed, fill, m['truth'], reach) for k in ('pixels', 'new'))
+        rows.append(dict(map=m['name'], role=m['role'], format=m['format'], size=[shape[1], shape[0]],
+                         island_pct=100 * float(island.mean()), islands_not_copied=int((island & ~seed).sum()), notes=notes,
+                         before=before, after=after, clean=is_clean(before, after), island_texels_changed=0))
+    if not write or all(row['clean'] for row in rows):
+        return rows, files      # a clean atlas is left alone: a trim sheet has real paint outside this ship's UVs
+    for m, row in zip(group, rows):
+        if np.array_equal(m['pixels'], m['new']):
+            continue
+        fmt = m['format'] if opt.keep_format else 'PNG'
+        data = encode(m['new'], fmt, m['icc'])
+        with Image.open(io.BytesIO(data)) as im:       # check and measure what will really be stored
+            stored = np.asarray(im).reshape(m['pixels'].shape)
+        changed = int((peak(m['pixels'] != stored) & island).sum())
+        if changed and fmt != 'JPEG':
+            raise PadError(f'{m["name"]}: {changed} island texels would change; nothing written')
+        level = JPEG_BLACK if fmt == 'JPEG' else BLACK
+        row.update(island_texels_changed=changed, after=measure(stored, level, seed, fill, m['truth'], reach))
+        files[m['key']] = (data, fmt)
+    return rows, files
+
+
+# ---------- a ship and the fleet ----------
+
+def relinked(path, renames):
+    """a glb's bytes with map files renamed; every other chunk is copied as it is"""
+    doc, offset = read_json_chunk(path)
+    used = {}
+    for image in doc.get('images', []):
+        uri = image.get('uri')
+        if uri and not uri.startswith('data:'):
+            new = renames.get(find_map(path.parent, uri))
+            if new:
+                used[uri] = uri[:len(uri) - len(uri.replace('\\', '/').rsplit('/', 1)[-1])] + quote(new)
+                image['uri'] = used[uri]
+                if 'mimeType' in image:
+                    image['mimeType'] = 'image/png'
+    if not used:
+        return None
+    relink_means(doc.get('nodes', []), used)
+    data = json.dumps(doc, separators=(',', ':')).encode()
+    data += b' ' * (-len(data) % 4)
+    rest = path.read_bytes()[offset:]
+    return struct.pack('<4sIII4s', b'glTF', 2, 20 + len(data) + len(rest), len(data), b'JSON') + data + rest
+
+
+def save_ship(folder, out, found, docs, files):
+    """write the padded maps, then the relinked glbs, each through a temporary file; returns the names written"""
+    renames = {}
+    for key, (_, fmt) in files.items():
+        if fmt == 'PNG' and key.suffix.lower() != '.png':
+            new = key.with_suffix('.png')
+            if new.exists() or new in files:
+                raise PadError(f'{new.name} already exists beside {key.name}; move it or use --keep-format')
+            renames[key] = new.name
+    glbs = {path: relinked(path, renames) for path, _, _ in docs}
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+
+    def put(target, data):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_output(target) as f:
+            f.write(data)
+        written.append(target.relative_to(out).as_posix())
+
+    for key, (data, _) in files.items():
+        put((out / key.relative_to(folder)).with_name(renames.get(key, key.name)), data)
+    if out != folder:
+        for key in found:       # the rest of the folder's maps, so the copy loads and can be checked by itself
+            if key not in files and not isinstance(key, str) and key.is_relative_to(folder):
+                target = out / key.relative_to(folder)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with atomic_output(target) as f, key.open('rb') as src:
+                    shutil.copyfileobj(src, f)
+    for path, data in glbs.items():
+        if data or out != folder:
+            put(out / path.name, data or path.read_bytes())
+    return written, [f'{key.name} is no longer used' for key in renames if out == folder]
+
+
+def pad_ship(folder, opt, out=None):
+    """the report of one ship; out: where to write (the ship folder itself for --in-place), None to only check"""
+    folder = Path(folder).resolve()
+    ship = dict(ship=folder.name, maps=[], notes=[])
+    try:
+        if not folder.is_dir():
+            raise PadError('no such folder')
+        found, docs = read_ship(folder)
+        atlases = {}
+        for key, row in found.items():
+            name = key if isinstance(key, str) else os.path.relpath(key, folder).replace(os.sep, '/')
+            roles = row['roles']
+            skip = ('an emission map: its gutters stay black' if 'emission' in roles else
+                    'shared with other ships' if not isinstance(key, str) and not key.is_relative_to(folder) else
+                    'no UV triangle uses it' if not row['uses'] else None)
+            role = next((r for r in ('normal', 'base', 'orm') if r in roles), 'emission')
+            if skip:
+                ship['maps'].append(dict(map=name, role=role, skipped=skip))
+                continue
+            if 'normal' in roles and len(roles) > 1:
+                raise PadError(f'{name} is used as a normal map and as a colour or ORM map')
+            size = load_size(key, row, docs)
+            atlases.setdefault((frozenset(row['uses']), size), []).append(dict(row, key=key, name=name, role=role))
+        files = {}
+        for group in atlases.values():
+            for m in group:
+                m['pixels'], m['format'], m['icc'] = load_map(m['key'], m, docs)
+                if m['role'] == 'normal' and m['pixels'].shape[2] < 3:
+                    raise PadError(f'{m["name"]} is a normal map without three colours')
+                m['level'] = BLACK if m['format'] == 'PNG' else JPEG_BLACK
+            rows, new = pad_atlas(group, docs, opt, out is not None)
+            group.clear()
+            ship['maps'] += rows
+            files.update(new)
+        inside = [k for k in files if isinstance(k, str)]
+        for key in inside:
+            del files[key]
+            ship['notes'].append(f'{key} is stored inside the glb and was not rewritten')
+        measured = [m for m in ship['maps'] if 'clean' in m]
+        if not measured:
+            ship['notes'].append('no base, ORM or normal map to pad')
+        ship['status'] = 'clean' if all(m['clean'] for m in measured) else 'needs padding'
+        if out is not None:
+            ship['written'], notes = save_ship(folder, Path(out).resolve(), found, docs, files)
+            ship['notes'] += notes
+            if all(m['clean'] or m['map'] not in inside for m in measured):
+                ship['status'] = 'written' if files else 'clean'
+    except PadError as e:
+        ship.update(status='error', error=str(e))
+    except (*BAD_DATA, MemoryError) as e:
+        ship.update(status='error', error=f'{type(e).__name__}: {e}')
+    return ship
+
+
+def load_size(key, row, docs):
+    """a map's size from its header, to group the maps of one atlas before any is decoded"""
+    if isinstance(key, str):
+        return load_map(key, row, docs)[0].shape[:2]
+    try:
+        with Image.open(key) as im:
+            return im.size[::-1]
+    except BAD_DATA as e:
+        raise PadError(f'{key.name} cannot be read: {type(e).__name__}: {e}') from e
+
+
+def show(ship):
+    print(f'{ship["ship"]}: {ship.get("error") or ship["status"]}')
+    rows = [m for m in ship['maps'] if 'clean' in m]
+    if rows:
+        print(f'  {"map":<44} {"unpadded 1..2":>15} {"unpadded 3..16":>16} {"mip 3 wrong area":>18} {"edge error":>14}')
+    for m in rows:
+        b, a = m['before'], m['after']
+        print(f'  {m["map"]:<44} ' + ' '.join(f'{b[k]:6.2f} to {a[k]:5.2f}' + unit for k, unit in (
+            ('ring_1_2_unpadded_pct', '%'), ('band_3_16_unpadded_pct', '% '), ('mip3_wrong_pct', '%  '), ('mip3_edge_error', '')))
+            + (f'  {m["island_texels_changed"]} island texels re-encoded' if m['island_texels_changed'] else ''))
+    for m in ship['maps']:
+        if 'skipped' in m:
+            print(f'  {m["map"]:<44} skipped: {m["skipped"]}')
+    for note in dict.fromkeys(ship['notes'] + [n for m in rows for n in m['notes']]):
+        print(f'  note: {note}')
+
+
+def show_fleet(ships):
+    print(f'{"ship":<20} {"status":<14} {"maps":>4} {"unpadded 1..2":>17} {"unpadded 3..16":>17} {"mip 3 wrong area":>17}')
+    for s in ships:
+        rows = [m for m in s['maps'] if 'clean' in m]
+        cells = ''
+        if rows and 'error' not in s:
+            cells = f'{len(rows):4d} ' + ' '.join(
+                f'{max(m["before"][k] for m in rows):6.2f} to {max(m["after"][k] for m in rows):5.2f}%'
+                for k in ('ring_1_2_unpadded_pct', 'band_3_16_unpadded_pct', 'mip3_wrong_pct'))
+        print(f'{s["ship"]:<20} {s["status"]:<14} {cells or s.get("error", "")}')
+    print('Each column is the worst map of the ship, before to after padding.')
+
+
+def fleet(root, opt):
+    folders = sorted(p for p in root.iterdir() if p.is_dir())
+
+    def one(folder):
+        if not any(p.suffix.lower() == '.glb' for p in folder.iterdir()):
+            return dict(ship=folder.name, status='skipped', error='no .glb in this folder', maps=[], notes=[])
+        return pad_ship(folder, opt, opt.out_dir / folder.name if opt.out_dir else None)
+
+    with ThreadPoolExecutor(opt.jobs) as pool:
+        return list(pool.map(one, folders))
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(description='Pad the UV gutters of exported ship maps. Checks only unless told to write.')
+    parser.add_argument('ship_dir', nargs='?', type=Path)
+    parser.add_argument('--fleet', type=Path, metavar='SHIPS_ROOT')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-only', action='store_true', help='measure and write nothing (the default)')
+    mode.add_argument('--out-dir', type=Path)
+    mode.add_argument('--in-place', action='store_true')
+    parser.add_argument('--pad', type=int, default=PAD)
+    parser.add_argument('--fill-all', action='store_true', help='pad every empty texel, however far from an island')
+    parser.add_argument('--keep-format', action='store_true', help='re-encode a JPEG as JPEG (its island texels change)')
+    parser.add_argument('--json', type=Path)
+    parser.add_argument('--jobs', type=int, default=1, help='ships at once with --fleet (about 1.5 GB each at 4096)')
+    opt = parser.parse_args(argv)
+    if (opt.ship_dir is None) == (opt.fleet is None):
+        parser.error('give one ship folder, or --fleet SHIPS_ROOT')
+    if opt.fleet and opt.in_place:
+        parser.error('--fleet works with --check-only or --out-dir, never --in-place')
+    if opt.pad < 1 or opt.jobs < 1:
+        parser.error('--pad and --jobs must be at least 1')
+    source = opt.fleet or opt.ship_dir
+    if not source.is_dir():
+        parser.error(f'no such folder: {source}')
+    if opt.out_dir:
+        here, there = source.resolve(), opt.out_dir.resolve()
+        if there == here or there.is_relative_to(here) or here.is_relative_to(there):
+            parser.error('--out-dir must be outside the source folder')
+    return opt
+
+
+def main(argv=None):
+    opt = arguments(argv)
+    if opt.fleet:
+        ships = fleet(opt.fleet, opt)
+        show_fleet(ships)
+    else:
+        ships = [pad_ship(opt.ship_dir, opt, opt.ship_dir if opt.in_place else opt.out_dir)]
+        show(ships[0])
+    if opt.json:
+        report = dict(tool='pad_gutters', pad='all' if opt.fill_all else opt.pad,
+                      mode='in-place' if opt.in_place else 'out-dir' if opt.out_dir else 'check-only', ships=ships)
+        try:
+            with atomic_output(opt.json) as f:
+                f.write(json.dumps(report, indent=1).encode())
+        except OSError as e:
+            print(f'the report could not be written: {e}', file=sys.stderr)
+            return 2
+    if not opt.fleet and ships[0]['status'] == 'error':
+        return 2
+    return int(any(s['status'] in ('needs padding', 'error') for s in ships))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
