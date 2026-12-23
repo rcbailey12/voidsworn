@@ -52,6 +52,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 # keeps the old stems, because tools/blender/build_sheets/battle_view.py and the detail map files read them. Each entry
 # that takes a faction maps it to its stem first, so game ids and stems both work.
 const FactionIds := preload("res://rules/faction_ids.gd")
+const LOOK_BENT_NORMAL := preload("res://render/look_bent_normal.gd")
 
 # Issue 362: per faction hull numbers at the battle camera (tuning values judged by eye on the fleet sheet, RULEBOOK 0.4;
 # measured in docs/shots/look_bench/readability/README.md). Where a faction is here, these replace its hull_fix:
@@ -807,7 +808,7 @@ static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Materi
 	if is_detail_fitted(b, k):
 		ensure_ao_floor(b)
 		return b
-	var key := "%d|%.3f|%s" % [m.get_instance_id(), absf(k), pilot_arm()]
+	var key := "%d|%.3f|%s|%s" % [m.get_instance_id(), absf(k), pilot_arm(), LOOK_BENT_NORMAL.cache_key(m)]
 	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
 	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)

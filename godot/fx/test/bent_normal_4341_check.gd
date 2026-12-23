@@ -389,6 +389,93 @@ func _check_ship_view_intact_hook_and_toggle() -> void:
 	OS.unset_environment(BN.ENV_DIR)
 	sv_ab.free()
 	sv_ea.free()
+
+	# 6. Round 4 regression: offline-baked hull material (LOOK.is_hull_baked == true) at non-standard
+	#    1.3x scale through ShipView._look() + _detail_fit(1.3) -> LOOK.fitted() across:
+	#    (a) off -> dir A, and (b) dir A -> off -> dir B, asserting zero stale cached views.
+	var detail_alb := _make_dummy_tex(Color(0.8, 0.8, 0.8, 1.0))
+	var detail_nrm := _make_dummy_tex(Color(0.5, 0.5, 1.0, 1.0))
+	var make_baked_sv := func() -> Array:
+		var b_src := StandardMaterial3D.new()
+		b_src.resource_name = "C14s_23_parts.001"
+		b_src.ao_enabled = true
+		b_src.ao_texture = pooled_ao
+		LOOK.bake_hull_material(b_src, "hullbreakers", 1.0, [detail_alb, detail_nrm, 0.5])
+		var b_sv := SV.new()
+		root.add_child(b_sv)
+		b_sv.set_process(false)
+		b_sv.fac = "hullbreakers"
+		b_sv.code = "C14s_23"
+		b_sv.hull = Node3D.new()
+		b_sv.add_child(b_sv.hull)
+		var b_mi := MeshInstance3D.new()
+		var b_box := BoxMesh.new()
+		b_box.material = b_src
+		b_mi.mesh = b_box
+		b_sv.hull.add_child(b_mi)
+		b_sv._collect(b_sv.hull)
+		return [b_sv, b_mi, b_src]
+
+	# (a) Baked 1.3x: off -> dir A
+	var pair_oa: Array = make_baked_sv.call()
+	var sv_oa: SV = pair_oa[0]
+	var mi_oa: MeshInstance3D = pair_oa[1]
+	_check(LOOK.is_hull_baked(pair_oa[2], "hullbreakers"),
+		"Round 4 fixture material is offline-baked (LOOK.is_hull_baked == true)")
+
+	OS.set_environment(BN.ENV_TOGGLE, "0")
+	OS.set_environment(BN.ENV_DIR, dir_a)
+	sv_oa._look()
+	sv_oa._detail_fit(1.3)
+	var oa_off := mi_oa.get_active_material(0) as BaseMaterial3D
+	_check(sv_oa.bent_normal_bound == 0 and oa_off != null and not oa_off.bent_normal_enabled,
+		"Baked 1.3x off -> dir A: off draws unbound fitted material")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	mi_oa.set_surface_override_material(0, null)
+	sv_oa._look()
+	sv_oa._detail_fit(1.3)
+	var oa_on := mi_oa.get_active_material(0) as BaseMaterial3D
+	var oa_px := oa_on.bent_normal_texture.get_image().get_pixel(0, 0) if oa_on != null and oa_on.bent_normal_texture != null else Color.BLACK
+	_check(sv_oa.bent_normal_bound == 1 and oa_on != null and oa_on.bent_normal_enabled and oa_px.r > 0.8 and oa_px.b < 0.3,
+		"Baked 1.3x off -> dir A: dir A draws red bent normal through LOOK.fitted() (no stale off copy)")
+
+	# (b) Baked 1.3x: dir A -> off -> dir B
+	var pair_aob: Array = make_baked_sv.call()
+	var sv_aob: SV = pair_aob[0]
+	var mi_aob: MeshInstance3D = pair_aob[1]
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.set_environment(BN.ENV_DIR, dir_a)
+	sv_aob._look()
+	sv_aob._detail_fit(1.3)
+	var aob_a := mi_aob.get_active_material(0) as BaseMaterial3D
+	var aob_px_a := aob_a.bent_normal_texture.get_image().get_pixel(0, 0) if aob_a != null and aob_a.bent_normal_texture != null else Color.BLACK
+	_check(sv_aob.bent_normal_bound == 1 and aob_a != null and aob_a.bent_normal_enabled and aob_px_a.r > 0.8 and aob_px_a.b < 0.3,
+		"Baked 1.3x dir A -> off -> dir B: dir A draws red bent normal")
+
+	OS.set_environment(BN.ENV_TOGGLE, "0")
+	mi_aob.set_surface_override_material(0, null)
+	sv_aob._look()
+	sv_aob._detail_fit(1.3)
+	var aob_off := mi_aob.get_active_material(0) as BaseMaterial3D
+	_check(sv_aob.bent_normal_bound == 0 and aob_off != null and not aob_off.bent_normal_enabled,
+		"Baked 1.3x dir A -> off -> dir B: off draws unbound fitted material (no stale red copy)")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.set_environment(BN.ENV_DIR, dir_b)
+	mi_aob.set_surface_override_material(0, null)
+	sv_aob._look()
+	sv_aob._detail_fit(1.3)
+	var aob_b := mi_aob.get_active_material(0) as BaseMaterial3D
+	var aob_px_b := aob_b.bent_normal_texture.get_image().get_pixel(0, 0) if aob_b != null and aob_b.bent_normal_texture != null else Color.BLACK
+	_check(sv_aob.bent_normal_bound == 1 and aob_b != null and aob_b.bent_normal_enabled and aob_px_b.b > 0.8 and aob_px_b.r < 0.3,
+		"Baked 1.3x dir A -> off -> dir B: dir B draws blue bent normal (no stale red copy)")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.unset_environment(BN.ENV_DIR)
+	sv_oa.free()
+	sv_aob.free()
 	sv.free()
 
 
