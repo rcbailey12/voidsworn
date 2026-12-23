@@ -84,7 +84,7 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 			_field(body, "Weapon", str(record["weapon_name"]), k, GS.TEXT2)
 	else:
 		_field(body, "Killer", "Killer not recorded", k, GS.TEXT2)
-	_field(body, "When", "Round %d  |  Battle %d" % [int(record["round"]), int(record["battle"])], k)
+	_field(body, "When", "Battle %d, round %d" % [int(record["battle"]), int(record["round"])], k)
 	_field(body, "FinalBlow", "Killing hit: %s damage" % Report.figure(record["final_damage"]), k)
 	for assist in record["assists"].slice(0, 2):
 		var ship := _ship(str(assist["ship_name"]), str(assist["ship_class"]), class_label)

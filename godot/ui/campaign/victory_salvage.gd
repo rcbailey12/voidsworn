@@ -91,21 +91,16 @@ static func build(ui, v: VBoxContainer, md: Dictionary, acts: Array, width: floa
 	for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 	var report_data := AfterAction.source(sm, R)
 	var report_host: VBoxContainer = v
-	# Every victory, with or without a wreck to pick, reads the same: one MVP and losses line, then the whole report and
-	# its quiet facts behind one link, never between the player and the reward (issue 4269).
-	var no_protocol: bool = victory and not finale and not sm.is_empty() and not (R.get("boons") as Array).is_empty() \
-		and (sm.get("boonStats", {}) as Dictionary).is_empty()
+	# Every victory with a ship report, with or without a wreck to pick, reads the same: one MVP and losses line, then the
+	# whole report behind one link, never between the player and the reward (issue 4269). No report, no link (issue 4346).
 	if victory:
 		var rows := AfterAction.fleet_rows(report_data.get("ship_rollups", {}))
 		if not rows.is_empty():
 			var best := AfterAction.mvp(AfterAction.with_fleet_facts(rows, C))
 			v.add_child(_summary_row(ui, "%s, %s" % [best.ship_name, best.captain.full_name], lost.size()))
-		if no_protocol or not rows.is_empty():
 			report_host = Dialog.fold(v, "Full battle report", "Modals", ui.k)
 			report_host.name = "BattleReportDetails"
 	var has_table := AfterAction.append(ui, report_host, report_data, width, ui._report_killmail)
-	if no_protocol:
-		Kit.append_text(report_host, "No protocol triggered this battle.", screen, "body", ui.k, BONE3)
 	if not lost.is_empty(): p.call("Lost: " + ", ".join(lost) + ".", BLOOD)
 	for line in fates: p.call(line, BONE2)
 	if victory and not d["wrecks"].is_empty(): salvage_choices(ui, v, d["wrecks"], acts)
