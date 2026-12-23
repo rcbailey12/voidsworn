@@ -246,34 +246,10 @@ uniform float disc_r_solid = 2.9;
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
-// Issue 4368 (note_004): evaluate plain_w per bilinear depth texel against its own ray so
-// neither a foreground hull nor an exempted opaque disc/core tap can bleed into bent sky
-// when the footprint center misses the disc, while far-sky taps keep issue 3217 smooth fades.
-float lens_tap_plain_w(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float hole_z,
-		float r_sh_w, mat4 inv_proj, mat4 inv_view, mat4 view_m) {
+// Issue 4368 (note_004): reconstruct linear view-space depth for a single depth_tex tap.
+float lens_tap_z(vec2 tuv, float tap_depth, mat4 inv_proj) {
 	vec4 vsrc = inv_proj * vec4(tuv * 2.0 - 1.0, tap_depth, 1.0);
-	float tap_z = -vsrc.z / vsrc.w;
-	if (tap_z >= hole_z + disc_reach) { return 0.0; }
-	vec4 vray = inv_proj * vec4(tuv * 2.0 - 1.0, 0.5, 1.0);
-	vec3 ray_w = normalize(mat3(inv_view) * (vray.xyz / vray.w));
-	float rdn = dot(ray_w, Nd);
-	float t_hit = abs(rdn) > 1e-4 ? dot(H - cam_pos, Nd) / rdn : -1.0;
-	vec3 hit_w = cam_pos + ray_w * t_hit;
-	float rho = t_hit > 0.0 ? length(hit_w - H) : 1e9;
-	float disc_z = t_hit > 0.0 ? -(view_m * vec4(hit_w, 1.0)).z : 1e9;
-	float t_c = dot(H - cam_pos, ray_w);
-	float d_core = t_c > 0.0 ? length(cam_pos + ray_w * t_c - H) : 1e9;
-	float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));
-	float core_z = t_c > 0.0 ? -(view_m * vec4(cam_pos + ray_w * (t_c - dz_sphere), 1.0)).z : 1e9;
-	float z_eps = min(r_sh_w * 0.025, 0.75);
-	bool hit_core = t_c > 0.0 && d_core <= r_sh_w && tap_z >= core_z - z_eps && tap_z <= core_z + min(r_sh_w * 0.08, 2.4);
-	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid && abs(tap_z - disc_z) <= z_eps;
-	if (hit_core || hit_disc) {
-		float tap_on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
-		float tap_on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-		return max(tap_on_disc, tap_on_core);
-	}
-	return 1.0;
+	return -vsrc.z / vsrc.w;
 }
 void vertex() {
 	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -339,9 +315,10 @@ void fragment() {
 	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
 	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	// Issue 4368 (note_004): check all four contributing bilinear texel centers of screen_tex in depth_tex
-	// against their own rays so a subpixel hull edge never bleeds foreground color into bent sky, while
-	// pixels on the actual opaque core sphere or opaque inner disc keep issue 3217 smooth fades.
+	// Issue 4368 (note_004): substitute plain color per bilinear tap for any texel nearer than
+	// hole_z + disc_reach (foreground ships, rocks, opaque core/disc) so 0% foreground color can
+	// leak into bent sky while grazing disc/core edges stay C0-smooth by their exact bilinear share.
+	vec3 plain = textureLod(screen_tex, SCREEN_UV, 0.0).rgb;
 	vec2 tex_size = max(vec2(textureSize(depth_tex, 0)), vec2(1.0));
 	vec2 fc = suv * tex_size - vec2(0.5);
 	vec2 base_i = floor(fc);
@@ -351,16 +328,21 @@ void fragment() {
 	vec2 uv10 = (clamp(base_i + vec2(1.0, 0.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	vec2 uv01 = (clamp(base_i + vec2(0.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	vec2 uv11 = (clamp(base_i + vec2(1.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
-	float tap_w = 0.0;
-	if ((1.0 - frac_f.x) * (1.0 - frac_f.y) > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv00, texture(depth_tex, uv00).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
-	if (frac_f.x * (1.0 - frac_f.y) > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv10, texture(depth_tex, uv10).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
-	if ((1.0 - frac_f.x) * frac_f.y > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv01, texture(depth_tex, uv01).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
-	if (frac_f.x * frac_f.y > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv11, texture(depth_tex, uv11).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
+	float z_cut = hole_z + disc_reach;
+	vec3 c00 = lens_tap_z(uv00, texture(depth_tex, uv00).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv00, 0.0).rgb;
+	vec3 c10 = lens_tap_z(uv10, texture(depth_tex, uv10).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv10, 0.0).rgb;
+	vec3 c01 = lens_tap_z(uv01, texture(depth_tex, uv01).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv01, 0.0).rgb;
+	vec3 c11 = lens_tap_z(uv11, texture(depth_tex, uv11).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv11, 0.0).rgb;
+	float w00 = (1.0 - frac_f.x) * (1.0 - frac_f.y);
+	float w10 = frac_f.x * (1.0 - frac_f.y);
+	float w01 = (1.0 - frac_f.x) * frac_f.y;
+	float w11 = frac_f.x * frac_f.y;
+	vec3 bent = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
-	float plain_w = near_px ? 1.0 : max(max(max(on_disc, on_core), off_screen), tap_w);
+	float plain_w = near_px ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
 	float front = 1.0 - smoothstep(hole_z - r_sh_w * 1.6, hole_z - r_sh_w * 1.1, cur_z);
-	vec3 col = mix(textureLod(screen_tex, suv, 0.0).rgb, textureLod(screen_tex, SCREEN_UV, 0.0).rgb, plain_w);
+	vec3 col = mix(bent, plain, plain_w);
 	// a little extra brightening near the Einstein ring (lensing magnifies)
 	float me = (th - r_einstein) / (r_einstein * 0.35);   // signed: squared by hand, pow() is undefined for a negative base
 	float mag = 1.0 + 0.6 * exp(-me * me) * edge * (near_px ? 0.0 : 1.0);

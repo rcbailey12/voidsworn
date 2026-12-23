@@ -546,21 +546,18 @@ func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_
 	var on_core := 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core)
 	var dz_sphere := sqrt(maxf(r_sh_w * r_sh_w - d_core * d_core, 0.0))
 	var core_z := -(view_xf * (cam_pos + ray_w * (t_c - dz_sphere))).z if t_c > 0.0 else 1e9
-	var z_eps := minf(r_sh_w * 0.025, 0.75)
-	var hit_core := t_c > 0.0 and d_core <= r_sh_w and src_z >= core_z - z_eps and src_z <= core_z + minf(r_sh_w * 0.08, 2.4)
-	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid and absf(src_z - disc_z) <= z_eps
-	var tap_plain_w := 0.0
-	if src_z < hole_z + disc_reach:
-		tap_plain_w = maxf(on_disc, on_core) if (hit_core or hit_disc) else 1.0
-	var near_src := src_z < hole_z + disc_reach and not hit_core and not hit_disc
-	var plain_w := maxf(maxf(on_disc, on_core), tap_plain_w)
+	var z_cut := hole_z + disc_reach
+	var tap_near := src_z < z_cut
+	var plain_w := 1.0 if tap_near else maxf(on_disc, on_core)
 	var r3_hit_disc := t_hit > 0.0 and rho <= disc_r_solid * 1.03 and absf(src_z - disc_z) <= r_sh_w * 0.15
 	var r3_hit_core := t_c > 0.0 and d_core <= r_sh_w * 1.03 and absf(src_z - core_z) <= r_sh_w * 0.15
-	var r3_near_src := src_z < hole_z + disc_reach and not r3_hit_core and not r3_hit_disc
+	var r3_near_src := src_z < z_cut and not r3_hit_core and not r3_hit_disc
 	var r3_plain_w := 1.0 if r3_near_src else maxf(on_disc, on_core)
-	var old_near_src := src_z < hole_z + disc_reach and rho > disc_r_solid * 1.03 and d_core > r_sh_w * 1.35
+	var old_near_src := src_z < z_cut and rho > disc_r_solid * 1.03 and d_core > r_sh_w * 1.35
 	var old_plain_w := 1.0 if old_near_src else maxf(on_disc, on_core)
-	return {"near_src": near_src, "tap_plain_w": tap_plain_w, "plain_w": plain_w,
+	var hit_core := t_c > 0.0 and d_core <= r_sh_w
+	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid
+	return {"near_src": tap_near, "plain_w": plain_w, "z_cut": z_cut,
 		"r3_near_src": r3_near_src, "r3_plain_w": r3_plain_w,
 		"old_near_src": old_near_src, "old_plain_w": old_plain_w,
 		"on_disc": on_disc, "on_core": on_core, "rho": rho, "d_core": d_core, "disc_z": disc_z, "core_z": core_z,
@@ -603,14 +600,12 @@ func _screen_ray_world(cam: Camera3D, uv: Vector2, vp_size: Vector2) -> Vector3:
 
 
 func _check_lens_foreground_rejection() -> void:
-	_check(WS.LENS.contains("float lens_tap_plain_w(")
-		and WS.LENS.contains("float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));")
-		and WS.LENS.contains("float z_eps = min(r_sh_w * 0.025, 0.75);")
-		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w && tap_z >= core_z - z_eps && tap_z <= core_z + min(r_sh_w * 0.08, 2.4);")
-		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid && abs(tap_z - disc_z) <= z_eps;")
-		and WS.LENS.contains("return max(tap_on_disc, tap_on_core);")
-		and WS.LENS.contains("float plain_w = near_px ? 1.0 : max(max(max(on_disc, on_core), off_screen), tap_w);"),
-		"world_shaders LENS accumulates per-tap plain_w across the 2x2 bilinear footprint with issue 3217 self masks")
+	_check(WS.LENS.contains("float lens_tap_z(")
+		and WS.LENS.contains("float z_cut = hole_z + disc_reach;")
+		and WS.LENS.contains("vec3 bent = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;")
+		and WS.LENS.contains("float plain_w = near_px ? 1.0 : max(max(on_disc, on_core), off_screen);")
+		and WS.LENS.contains("vec3 col = mix(bent, plain, plain_w);"),
+		"world_shaders LENS uses per-tap bilinear plain substitution with smooth center issue 3217 fade")
 
 	# 1. Astra R1 #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
 	var bcam := Camera3D.new()
@@ -699,8 +694,8 @@ func _check_lens_foreground_rejection() -> void:
 	_check(hull_in_front["near_src"] and is_equal_approx(hull_in_front["plain_w"], 1.0) and not hull_in_front["r3_near_src"],
 		"Foreground hull 1.5 units in front of opaque inner disc is rejected in R4 (vs exempted in R3)")
 
-	# 1d. Astra R4 exact 1080p and 1440p full 2x2 footprints where a tap sits on/near the opaque disc
-	# while the footprint center sees sky: R4 leaked 52.6% / 43.8% hull color; R5 per-tap plain_w leaks 0.0%.
+	# 1d. Astra R4 exact 1080p and 1440p full 2x2 hull footprints: per-tap bilinear substitution
+	# substitutes plain for the near hull tap so final hull color weight is exact 0.0% (vs 52.6% / 43.8% in R4).
 	for fcase in [
 		{"label": "1080p", "vp": Vector2(1920.0, 1080.0), "pitch": 1.2355, "dest": Vector2(1645.5, 769.5), "hull_tap": Vector2i(1466, 728), "z": 121.35},
 		{"label": "1440p", "vp": Vector2(2560.0, 1440.0), "pitch": 1.2356, "dest": Vector2(2278.5, 1045.5), "hull_tap": Vector2i(2081, 1000), "z": 117.36},
@@ -718,9 +713,10 @@ func _check_lens_foreground_rejection() -> void:
 		var fbase := ffc.floor()
 		var ffrac := ffc - fbase
 		var hull_ti: Vector2i = fcase["hull_tap"]
-		var r5_tap_w := 0.0
-		var r4_any_near := false
+		var z_cut := float(fcenter["z_cut"])
+		var center_pw := maxf(float(fcenter["on_disc"]), float(fcenter["on_core"]))
 		var hull_bilin_w := 0.0
+		var r6_hull_color_w := 0.0
 		for ftap in [
 			[Vector2(0, 0), (1.0 - ffrac.x) * (1.0 - ffrac.y)],
 			[Vector2(1, 0), ffrac.x * (1.0 - ffrac.y)],
@@ -729,26 +725,67 @@ func _check_lens_foreground_rejection() -> void:
 		]:
 			var off: Vector2 = ftap[0]
 			var wt: float = ftap[1]
-			if wt <= 1e-4:
-				continue
 			var ti := (fbase + off).clamp(Vector2.ZERO, fvp - Vector2.ONE)
 			var is_hull := Vector2i(int(ti.x), int(ti.y)) == hull_ti
+			var fdepth := float(fcase["z"]) if is_hull else 5000.0
 			if is_hull:
 				hull_bilin_w += wt
-			var fdepth := float(fcase["z"]) if is_hull else 5000.0
-			var ftuv := (ti + Vector2(0.5, 0.5)) / fvp
-			var ftres := _eval_lens_ray(fcam, H_b, Nd_b, _screen_ray_world(fcam, ftuv, fvp), fdepth, r_sh_b, disc_r_solid_b, disc_reach_b)
-			r5_tap_w = maxf(r5_tap_w, float(ftres["tap_plain_w"]))
-			if ftres["near_src"]:
-				r4_any_near = true
-		var r4_plain_w := 1.0 if r4_any_near else maxf(float(fcenter["on_disc"]), float(fcenter["on_core"]))
-		var r5_plain_w := maxf(maxf(float(fcenter["on_disc"]), float(fcenter["on_core"])), r5_tap_w)
-		var r4_hull_leak := (1.0 - r4_plain_w) * hull_bilin_w
-		var r5_hull_leak := (1.0 - r5_plain_w) * hull_bilin_w
-		_check(hull_bilin_w > 0.3 and r4_hull_leak > 0.3 and is_equal_approx(r5_plain_w, 1.0) and is_zero_approx(r5_hull_leak),
-			"Astra R4 %s footprint hull color weight drops from %.1f%% (R4) to %.1f%% (R5, bilin_w=%.3f)" % [
-				fcase["label"], r4_hull_leak * 100.0, r5_hull_leak * 100.0, hull_bilin_w])
+				if fdepth >= z_cut:
+					r6_hull_color_w += wt * (1.0 - center_pw)
+		_check(hull_bilin_w > 0.3 and is_zero_approx(r6_hull_color_w),
+			"Astra R4 %s hull footprint contributes exact 0.0%% hull color in R6 (hull_bilin=%.3f, final=%.4f)" % [
+				fcase["label"], hull_bilin_w, r6_hull_color_w])
 		fcam.free()
+
+	# 1e. Astra R5 exact grazing disc-only neighbor transitions: C0-smooth plain blend delta (<= 0.02),
+	# never flipping from 0.0 to 1.0 when a single bilinear tap touches the opaque disc at 1.42% / 1.12%.
+	for tcase in [
+		{"label": "1080p", "vp": Vector2(1920.0, 1080.0), "pitch": 1.2355, "dest_a": Vector2(1581.5, 754.5), "dest_b": Vector2(1582.5, 754.5)},
+		{"label": "1440p", "vp": Vector2(2560.0, 1440.0), "pitch": 1.2356, "dest_a": Vector2(2223.5, 1032.5), "dest_b": Vector2(2222.5, 1032.5)},
+	]:
+		var tcam := Camera3D.new()
+		tcam.fov = 45.0
+		root.add_child(tcam)
+		var tpitch: float = tcase["pitch"]
+		var tpos := Vector3(cos(yaw) * sin(tpitch), cos(tpitch), -sin(yaw) * sin(tpitch)) * cam_r
+		tcam.look_at_from_position(tpos, Vector3.ZERO)
+		var tvp: Vector2 = tcase["vp"]
+		var eval_disc_only := func(dest_px: Vector2) -> Dictionary:
+			var tsuv := _lens_suv_for_dest(tcam, H_b, dest_px, tvp, r_sh_b)
+			var tcenter := _eval_lens_ray(tcam, H_b, Nd_b, _screen_ray_world(tcam, tsuv, tvp), 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+			var tfc := tsuv * tvp - Vector2(0.5, 0.5)
+			var tbase := tfc.floor()
+			var tfrac := tfc - tbase
+			var center_pw := maxf(float(tcenter["on_disc"]), float(tcenter["on_core"]))
+			var near_share := 0.0
+			var r5_any := false
+			for ttap in [
+				[Vector2(0, 0), (1.0 - tfrac.x) * (1.0 - tfrac.y)],
+				[Vector2(1, 0), tfrac.x * (1.0 - tfrac.y)],
+				[Vector2(0, 1), (1.0 - tfrac.x) * tfrac.y],
+				[Vector2(1, 1), tfrac.x * tfrac.y],
+			]:
+				var off: Vector2 = ttap[0]
+				var wt: float = ttap[1]
+				var ti := (tbase + off).clamp(Vector2.ZERO, tvp - Vector2.ONE)
+				var ttuv := (ti + Vector2(0.5, 0.5)) / tvp
+				var tprobe := _eval_lens_ray(tcam, H_b, Nd_b, _screen_ray_world(tcam, ttuv, tvp), 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+				var tap_is_disc_or_core: bool = tprobe["hit_disc"] or tprobe["hit_core"]
+				if tap_is_disc_or_core:
+					near_share += wt
+					if wt > 1e-4:
+						r5_any = true
+			var r6_eff := center_pw + (1.0 - center_pw) * near_share
+			var r5_eff := 1.0 if r5_any else center_pw
+			return {"r6_eff": r6_eff, "r5_eff": r5_eff, "near_share": near_share, "center_pw": center_pw}
+		var qa: Dictionary = eval_disc_only.call(tcase["dest_a"])
+		var qb: Dictionary = eval_disc_only.call(tcase["dest_b"])
+		var r6_delta := absf(float(qb["r6_eff"]) - float(qa["r6_eff"]))
+		var r5_delta := absf(float(qb["r5_eff"]) - float(qa["r5_eff"]))
+		_check(r6_delta <= 0.02 and r5_delta > 0.9,
+			"Astra R5 %s grazing disc neighbor transition is C0-smooth in R6 (delta=%.4f vs R5 jump %.4f, near_share=%.4f)" % [
+				tcase["label"], r6_delta, r5_delta, maxf(float(qa["near_share"]), float(qb["near_share"]))])
+		tcam.free()
 
 	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
 	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()
@@ -794,8 +831,8 @@ func _check_lens_foreground_rejection() -> void:
 	var own_disc := _eval_lens_ray(bcam, H_b, Nd_b, ray_front_disc, probe_disc["disc_z"], r_sh_b, disc_r_solid_b, disc_reach_b)
 	var ray_limb_sky := (H_b + (Nd_b - to_h * Nd_b.dot(to_h)).normalized() * (r_sh_b * 1.15) - bpos).normalized()
 	var far_limb_sky := _eval_lens_ray(bcam, H_b, Nd_b, ray_limb_sky, 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
-	_check(own_core["hit_core"] and not own_core["near_src"] and is_equal_approx(own_core["plain_w"], own_core["on_core"])
-		and own_disc["hit_disc"] and not own_disc["near_src"] and is_equal_approx(own_disc["plain_w"], own_disc["on_disc"])
+	_check(own_core["hit_core"] and is_equal_approx(own_core["plain_w"], 1.0) and is_equal_approx(own_core["on_core"], 1.0)
+		and own_disc["hit_disc"] and is_equal_approx(own_disc["plain_w"], 1.0) and is_equal_approx(own_disc["on_disc"], 1.0)
 		and not far_limb_sky["near_src"] and far_limb_sky["plain_w"] > 0.1 and far_limb_sky["plain_w"] < 0.9,
 		"Hole's own core, opaque disc, and far sky at core limb preserve issue 3217 smooth fades (limb=%.2f)" % far_limb_sky["plain_w"])
 	bcam.free()
