@@ -43,6 +43,7 @@ var _bay_top := 0.0
 var _bay_dirty := true
 var _key: DirectionalLight3D
 var _fill: DirectionalLight3D
+var _softbox: AreaLight3D
 var _base_key_energy := 0.0
 var _base_fill_energy := 0.0
 var _bay_fac := "sunward"
@@ -105,6 +106,7 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	rim.light_energy = 0.75
 	rim.light_color = Color.WHITE.lerp(accent, 0.42)
 	world.add_child(rim)
+	_softbox = _make_studio_softbox(world, Color(1.0, 0.96, 0.90).lerp(accent, 0.15), 1.45, 1.55)
 
 	_pivot = Node3D.new()
 	_pivot.name = "FlagshipTurn"
@@ -125,6 +127,8 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	else:
 		_show_silhouette(HT.code_for(fac, cls), accent)
 	_pivot.rotation_degrees.y = START_YAW
+	_aim_studio_softbox(center, center + Vector3(length * 0.15, length * 0.72, length * 0.58),
+		Vector2(length * 0.95, length * 0.24), length * 3.8)
 
 	_camera = Camera3D.new()
 	world.add_child(_camera)
@@ -281,6 +285,47 @@ func _apply_bay_quality(quality: String) -> void:
 	Look.apply(_env, _key, _fill, {"quality": quality})
 	_base_key_energy = _key.light_energy
 	_base_fill_energy = _fill.light_energy
+	if is_instance_valid(_softbox):
+		_softbox.visible = quality != "low" and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+
+# Issue 4337 (Pilot A): Godot 4.7 shadowless AreaLight3D studio softbox for smooth strip reflections on the flagship.
+func _make_studio_softbox(parent: Node3D, col: Color, energy: float, specular: float) -> AreaLight3D:
+	var box := AreaLight3D.new()
+	box.name = "PodiumSoftbox"
+	box.shadow_enabled = false
+	box.area_normalize_energy = true
+	box.area_size = Vector2(5.4, 1.35)
+	box.area_range = 18.0
+	box.area_attenuation = 1.0
+	box.light_color = col
+	box.light_energy = energy
+	box.light_specular = specular
+	box.light_volumetric_fog_energy = 0.0
+	box.visible = RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	parent.add_child(box)
+	return box
+
+
+func _aim_studio_softbox(target: Vector3, from: Vector3, panel_size: Vector2, reach: float) -> void:
+	if not is_instance_valid(_softbox):
+		return
+	var to_ship := target - from
+	var dir := to_ship.normalized() if to_ship.length_squared() > 1e-6 else Vector3(0.0, -0.7, -0.7).normalized()
+	var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.FORWARD
+	_softbox.area_size = Vector2(maxf(panel_size.x, 0.2), maxf(panel_size.y, 0.1))
+	_softbox.area_range = maxf(reach, 1.0)
+	_softbox.transform = Transform3D(Basis.looking_at(dir, up), from)
+
+
+func softbox_light() -> AreaLight3D:
+	return _softbox if is_instance_valid(_softbox) else null
+
+
+func _exit_tree() -> void:
+	if is_queued_for_deletion() and is_instance_valid(_softbox):
+		_softbox.queue_free()
+		_softbox = null
 
 
 func _init_bay(run: Dictionary, quality: String) -> void:
@@ -298,6 +343,7 @@ func _init_bay(run: Dictionary, quality: String) -> void:
 	env.environment = e; world.add_child(env)
 	var key = DirectionalLight3D.new(); key.name = "BayKey"; world.add_child(key)
 	var fill = DirectionalLight3D.new(); fill.name = "BayFill"; world.add_child(fill)
+	_softbox = _make_studio_softbox(world, Color(1.0, 0.96, 0.90), 1.65, 1.60)
 	_env = e
 	_key = key
 	_fill = fill
@@ -305,6 +351,7 @@ func _init_bay(run: Dictionary, quality: String) -> void:
 	_bay_world = world
 	_pivot = Node3D.new(); world.add_child(_pivot)
 	_pivot.rotation_degrees.y = GANTRY_YAW
+	_aim_studio_softbox(Vector3.ZERO, Vector3(0.4, 3.2, 2.2), Vector2(5.4, 1.35), 18.0)
 	_camera = Camera3D.new(); world.add_child(_camera)
 	_camera.fov = 30.0; _camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	_camera.current = true
@@ -712,6 +759,9 @@ func _apply_bay_lighting(fac: String) -> void:
 		var fl := _bay_world.get_node_or_null("LookFront")
 		if fl != null and fl.has_method("set_landmark"):
 			fl.call("set_landmark", preset["fill_color"], rim_mix * 0.65, 0.0)
+	if is_instance_valid(_softbox):
+		_softbox.light_color = (preset["key_color"] as Color).lerp(Color.WHITE, 0.35)
+		_softbox.light_energy = 1.65 * float(preset["key_mul"])
 
 
 static func _tint_linear_albedo(m: BaseMaterial3D, tint: Color) -> void:
@@ -950,6 +1000,8 @@ func _build_gantry(world: Node3D, side := BAY_SIDE, top := BAY_TOP) -> void:
 		_:
 			_build_industrial_bay(bay, kit, bay_side, bay_top, floor_y, ship_swept_r, ship_half_h)
 	_add_bay_spotlights(bay, ship_center, k, spot_side, bay_top, -3.6, preset)
+	var softbox_from: Vector3 = bay.transform * Vector3(0.45, bay_top + 0.35, 1.95)
+	_aim_studio_softbox(ship_center, softbox_from, Vector2(5.4, 1.35) * k, 16.0 * k)
 
 
 func _add_bay_spotlights(bay: Node3D, ship_center: Vector3, k: float, spot_side: float, bay_top: float, back: float, preset: Dictionary) -> void:

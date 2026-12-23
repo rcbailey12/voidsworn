@@ -153,6 +153,36 @@ const TRANSIT_LOOKS := {"macro": [3.4, 20.0], "auto": [2.2, 16.0], "junk": [3.0,
 	"plasma_cannon": [3.8, 20.0], "plasma": [4.6, 24.0], "scatter": [2.4, 16.0], "prism": [3.4, 20.0], "spine": [3.2, 20.0],
 	"gauss": [4.4, 24.0], "torp": [4.4, 26.0], "rockets": [3.4, 22.0], "star": [5.6, 30.0]}
 const TRANSIT_BEAM := [4.2, 24.0]          # a beam's light on the hulls it passes
+# Issue 4337 (Pilot A): role-tuned weapon light_specular (~1.8-2.2; light_size stays 0.0) so shots and blasts drag crisp
+# specular glints across hull plating.
+const WEAPON_LIGHT_SPEC := {
+	"auto": 1.80, "junk": 1.85, "scatter": 1.80, "las": 1.85, "prism": 1.90, "spine": 1.80,
+	"macro": 2.00, "plasma_cannon": 1.95, "plasma": 2.05, "gauss": 2.15,
+	"needle": 1.90, "pulsar": 2.05, "lance": 2.15, "ion": 2.15, "nlance": 2.15, "doom": 2.20,
+	"rockets": 2.00, "torp": 2.15, "star": 2.20,
+}
+# Issue 4337 (Pilot A): HDR beam intensity ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo),
+# clamped comfortably when reduce_flashing is enabled.
+const BEAM_HDR_LADDER := {
+	SH.RIB_NEEDLE: {"core": 8.4, "body": 2.15, "halo": 1.20, "calm_core": 2.8, "calm_body": 1.20, "calm_halo": 0.72},
+	SH.RIB_PULSAR: {"core": 9.4, "body": 2.40, "halo": 1.40, "calm_core": 3.0, "calm_body": 1.30, "calm_halo": 0.80},
+	SH.RIB_LANCE: {"core": 10.6, "body": 2.65, "halo": 1.55, "calm_core": 3.2, "calm_body": 1.38, "calm_halo": 0.85},
+	SH.RIB_ION: {"core": 10.4, "body": 2.60, "halo": 1.55, "calm_core": 3.2, "calm_body": 1.38, "calm_halo": 0.85},
+	SH.RIB_NULL_LANCE: {"core": 10.2, "body": 2.55, "halo": 1.50, "calm_core": 3.1, "calm_body": 1.35, "calm_halo": 0.82},
+	10: {"core": 11.4, "body": 2.85, "halo": 1.75, "calm_core": 3.4, "calm_body": 1.45, "calm_halo": 0.90},
+}
+
+
+static func weapon_light_specular(lk: String, heavy := false) -> float:
+	var base := float(WEAPON_LIGHT_SPEC.get(lk, 1.95))
+	return clampf(base + (0.10 if heavy else 0.0), 1.80, 2.20)
+
+
+static func beam_hdr_ladder(kind: int, reduce_flashing := false) -> Dictionary:
+	var row: Dictionary = BEAM_HDR_LADDER.get(kind, BEAM_HDR_LADDER[SH.RIB_LANCE])
+	if reduce_flashing:
+		return {"core": float(row["calm_core"]), "body": float(row["calm_body"]), "halo": float(row["calm_halo"])}
+	return {"core": float(row["core"]), "body": float(row["body"]), "halo": float(row["halo"])}
 const ORDNANCE_RUNGS := {"rockets": 0.67, "torp": 1.0, "star": 1.28}
 const ORDNANCE_FIRE_LIFE := 0.22
 # R303: only a brief distortion travels beyond the fireball. No visible disc stands off the hull.
@@ -1285,7 +1315,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			fx.flight_streak(from, tf, ft, col, 8.0 * power, 3.2 * ka, 0.38 * ka * (1.15 if w >= 3 else 1.0), BOLT_SHELL, dv / ft, 0.0, 0.0, (4.0 if w >= 3 else 3.4) * size, 26.0 * size, ti if contact else 0.0)
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * (1.15 if w >= 3 else 0.95), A, muzzle_r)
 			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, 0.30, 7.8, col.lerp(Color.WHITE, 0.4), 0, 22.0)
+			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, 0.30, 7.8, col.lerp(Color.WHITE, 0.4), 0, 22.0, false, false, weapon_light_specular(lk, w >= 3))
 			fx.shake(tf, 0.03, from)
 		"auto":
 			tf = T0 + 0.05 + beat * 0.22
@@ -1305,7 +1335,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 					_round_light(fx, lk, shot[0], shot[3], shot[1], shot[2], ti if contact else 0.0, col)
 				if faction == "hullbreakers":
 					_burst(fx, from + dir * 0.22 * ka, dir, tb + 0.02, 1.5 * ka, "cool", 0.35, col, 0.5, 0.0, dir * 1.4, 0.4)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 5.8, col, 1, 20.0)
+			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 5.8, col, 1, 20.0, false, false, weapon_light_specular(lk))
 		"junk":
 			tf = T0 + 0.10 + beat * 0.19
 			var spd: float = 145.0 * fx.unit
@@ -1317,7 +1347,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_spawn_w2_round(fx, lk, faction, from, dv / ft, tf, ft, ti if contact else 0.0, ka * 0.95, A, muzzle_r)
 			_round_light(fx, lk, from, dv / ft, tf, ft, ti if contact else 0.0, col)
 			if fx.director == null or fx.director.is_key(from) or fx.director.thin_at(from) < 0.5:
-				fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 6.2, col, 1, 20.0)
+				fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 6.2, col, 1, 20.0, false, false, weapon_light_specular(lk))
 		"las":
 			tf = T0 + 0.05 + beat * 0.12
 			var spd = 280.0 * fx.unit
@@ -1354,12 +1384,12 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			for s in 3:
 				var u := 0.25 + s * 0.25
 				fx.spr(from + dv * u, tf + ft * u, 0.4, col, 0.3, sz * 0.5, sz * 1.1, 18, Vector3.ZERO, 0.0, 0.0, 0.0, 0.0, stop)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, maxf(ft, 0.32), 3.4, col, 1, 22.0)
+			fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, maxf(ft, 0.32), 3.4, col, 1, 22.0, false, false, weapon_light_specular(lk, w >= 3))
 		"scatter":
 			tf = T0 + 0.1 + beat * 0.1
 			var spd = float(fx.timing.get("shell_speed", SHELL_SPEED)) * 1.2 * fx.unit
 			_muzzle(fx, from, dir, tf, col, ka * 0.7, MUZ_PX[2] * size, MUZZLE_BALLISTIC, A, true, w, mn)
-			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.26, 6.5, col, 0, 20.0)
+			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.26, 6.5, col, 0, 20.0, false, false, weapon_light_specular(lk))
 			var burst := _volley_pattern(rhythm, 6)
 			ti = tf + dist / spd + hull_delay
 			for b in 6:
@@ -1396,7 +1426,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_beam_body(fx, tf, 0.35, col, 1.6, 0.28 * ka, 0.22 * ka, SH.RIB_NEEDLE, A, muzzle_r, beam)
 			_beam_sprite(fx, beam, from, tf, 0.15, col, 2.6, 0.55 * ka, 0.65 * ka, 16, 14.0)
 			_beam_ends(fx, from, Tg, tg, tf, 0.35, col, beam_end_col, ka, false, not rupture_tip, beam)
-			beam_light(fx, beam, from, dir, mn, 1.1 * ka, tf, 0.35, 5.2, col, 20.0)
+			beam_light(fx, beam, from, dir, mn, 1.1 * ka, tf, 0.35, 5.2, col, 20.0, weapon_light_specular(lk))
 			ti = tf + 0.03
 			tend = tf + 0.35
 		"nlance":
@@ -1410,7 +1440,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			_beam_body(fx, tf, dur, col, 1.8, 1.05 * ka, 0.62 * ka, SH.RIB_NULL_LANCE, A, muzzle_r, beam)
 			_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, false, not rupture_tip, beam)
 			_beam_lenses(fx, from, dir, dist, tf, dur, ka, true, beam)
-			beam_light(fx, beam, from, dir, mn, 1.2 * ka, tf, dur + 0.10, 6.5, col, 24.0)
+			beam_light(fx, beam, from, dir, mn, 1.2 * ka, tf, dur + 0.10, 6.5, col, 24.0, weapon_light_specular(lk, w >= 3))
 			ti = tf + 0.03
 			tend = tf + dur
 		"lance", "ion", "pulsar", "doom":
@@ -1447,7 +1477,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				_beam_ends(fx, from, Tg, tg, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip, beam)
 			elif not rupture_tip:
 				_beam_target_end(fx, Tg, tg, tf, dur, beam_end_col, ka, false, beam)
-			beam_light(fx, beam, from, dir, mn, 1.3 * ka, tf, dur + 0.12, 6.8, col, 24.0)
+			beam_light(fx, beam, from, dir, mn, 1.3 * ka, tf, dur + 0.12, 6.8, col, 24.0, weapon_light_specular(lk, w >= 3))
 			if lk == "doom":
 				_doom_shed(fx, from, to, tf, dur, faction, ka, beam)
 			elif lk == "pulsar":
@@ -1514,7 +1544,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				if contact:
 					fall = fall.slide(dir) - dir * (0.2 + 2.7 * maxf(dir.dot(Vector3.DOWN), 0.0))
 				fx.flight_streak(from + dir * dist * u, tf + ft * u, 0.6, flight_col, drip_power, 0.06, 0.1 * ka, 6, fall, 1.0)
-			fx.light(from + dir, tf, ft, drip_power, flight_col, 1)
+			fx.light(from + dir, tf, ft, drip_power, flight_col, 1, 0.0, false, false, weapon_light_specular(lk))
 		"tendril":
 			# Acid Thorns (issue 1877, R437): one built bone thorn a shot (fx_acid_thorn.gd); the old tendril lash is gone
 			tg["mark_look"] = "thorn"  # the etched burn, no drawn spines: the built thorn is the spine (issue 1877)
@@ -1546,7 +1576,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			if LYM != null:
 				LYM.gauss_light(fx, from, mn, tf, col, ka, dir)
 			else:
-				fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, 0.28, 7.8, Color(0.85, 0.95, 1.0), 0, 22.0)
+				fx.light(from + (mn + dir * 0.4).normalized() * 1.2 * ka, tf, 0.28, 7.8, Color(0.85, 0.95, 1.0), 0, 22.0, false, false, weapon_light_specular(lk, heavy))
 			fx.shake(tf, 0.08, from)
 		"guns", "bombs", "sporeb":
 			tf = T0 + beat * 0.15
@@ -1714,13 +1744,15 @@ static func _beam_charge(fx, from: Vector3, dir: Vector3, fire: float, charge: f
 
 # Cost is bounded and fx.dst honors the existing distortion and comfort settings.
 # Issue 3130: pass beam axis `dir` so DISTORT_BEAM stretches into a beam-aligned heat-shimmer ribbon instead of tiny circles.
+# Issue 4337 (Pilot A): subtly enrich the authored beam heat-shimmer lens envelope without adding screen-wide streaks.
 static func _beam_lenses(fx, from: Vector3, dir: Vector3, length: float, fire: float, life: float, k: float, null_lance: bool, beam: Dictionary) -> void:
 	var count := 5 if null_lance else 3
+	var strength := (0.42 if null_lance else 0.36) * (0.65 if fx.reduce_flashing else 1.0)
 	for j in count:
 		var u := (float(j) + 0.5) / float(count)
 		var lag := u * 0.03
 		var span := maxf(5.5 * k, length / float(count) * 1.38)
-		fx.dst(from + dir * length * u, fire + lag, life - lag, span * 0.9, span * 1.15, SH.DISTORT_BEAM, 0.34 if null_lance else 0.28, dir,
+		fx.dst(from + dir * length * u, fire + lag, life - lag, span * 0.9, span * 1.24, SH.DISTORT_BEAM, strength, dir,
 			beam, u, 5.5 * k, 1.38 / float(count))
 
 
@@ -1808,7 +1840,7 @@ static func _round_light(fx, lk: String, from: Vector3, vel: Vector3, t0: float,
 		return   # a look not in the table carries no light
 	var look := _transit_size(fx, base)
 	var row: Dictionary = fx.transit_round(from, vel, t0, minf(t0 + flight, contact_at) if contact_at > 0.0 else t0 + flight,
-		look[0], col, look[1])
+		look[0], col, look[1], weapon_light_specular(lk))
 	if contact_at > 0.0 and not row.is_empty() and fx.round_log != null:
 		(fx.round_log as Array).append({"round": row})   # it bends onto the live contact with the round
 
@@ -1818,10 +1850,11 @@ static func _light_offset(axis: Vector3, normal: Vector3, distance: float, charg
 
 
 static func beam_light(fx, beam: Dictionary, origin: Vector3, axis: Vector3, normal: Vector3, distance: float,
-		t: float, life: float, peak: float, col: Color, reach := 0.0) -> void:
+		t: float, life: float, peak: float, col: Color, reach := 0.0, specular := -1.0) -> void:
 	var charge := reach == 0.0
 	var p := origin + _light_offset(axis, normal, distance, charge)
-	var event = fx.light(p, t, life, peak, col, 2 if charge else 1, reach)
+	var spec: float = specular if specular >= 0.0 else float(fx.LIGHT_SPEC_CHARGE if charge else fx.LIGHT_SPEC_BEAM)
+	var event = fx.light(p, t, life, peak, col, 2 if charge else 1, reach, false, false, spec)
 	if not beam.is_empty():
 		beam["lights"].append({"event": event, "distance": distance, "charge": charge})
 
@@ -1956,10 +1989,14 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 		kind: int, shooter, muzzle_r: float, beam: Dictionary) -> void:
 	var diameter := beam_sheath_diameter(w0 * fx.unit, kind, fx.unit, shooter, muzzle_r)
 	var taper := clampf(w1 / maxf(w0, 0.001), 0.45, 1.0)
+	beam["fire_t"] = t
+	beam["fire_end"] = t + life + 0.15
 	beam["end"] = t + life + 0.40
 	fx.dstate.get_or_add("beam_poses", []).append(beam)
 	var look := _transit_size(fx, TRANSIT_BEAM)
-	fx.transit_beam(beam, t, life, look[0], col, look[1])
+	var beam_spec: float = float(fx.LIGHT_SPEC_BEAM) if kind != SH.RIB_NEEDLE else 1.90
+	fx.transit_beam(beam, t, life, look[0], col, look[1], beam_spec)
+	var rib_power := power * (1.0 if fx.reduce_flashing else 1.45)
 	var draw := func l_beam_body() -> void:
 		_refresh_beam(beam)
 		var width: float = diameter / fx.unit
@@ -1969,7 +2006,7 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r, true)
 			fx.rng.randf()   # the retired ribbon's draw, so later effects keep their paths
 			return
-		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, power, width, width * taper, kind, beam)
+		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, rib_power, width, width * taper, kind, beam)
 		if kind in [SH.RIB_LANCE, SH.RIB_ION, SH.RIB_PULSAR, SH.RIB_NEEDLE, SH.RIB_NULL_LANCE]:
 			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r)
 	if beam["contact"].has("surface_frame") or shooter != null:
@@ -2468,7 +2505,7 @@ static func _muzzle(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float
 	fx.spr(p + offset, t, lifetime, col, 1.15, 1.65 * k, 2.55 * k, profile,
 		dir * (2.0 * k * fx.unit if forward else 0.0), 0.0, 0.0, 0.0, px)
 	if profile != MUZZLE_BALLISTIC:
-		fx.light(p + offset, t, lifetime, 4.0 if organic else 5.5, col, 1)
+		fx.light(p + offset, t, lifetime, 4.0 if organic else 5.5, col, 1, 0.0, false, false, 1.85 if organic else 1.95)
 
 
 static func _muzzle_blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, px := 24.0, w := 2, src = null) -> void:
@@ -2681,7 +2718,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			_pd_fire(fx, p, fx.ship(pd_ship) if pd_ship != "" else null, pd_cue and j == 0)
 		if j == 0 and TRANSIT_LOOKS.has(lk):   # a rack of rockets flies close together: one light for all four
 			var look := _transit_size(fx, TRANSIT_LOOKS.get(lk))
-			fx.transit_shot(p, look[0], col, look[1])
+			fx.transit_shot(p, look[0], col, look[1], weapon_light_specular(lk, lk != "rockets"))
 		var list: Array = fx.dstate.get("proj", [])
 		list.append(p)
 		fx.dstate["proj"] = list
@@ -5541,7 +5578,7 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	_impact_embers(fx, p if surface else p + n * 0.1 * k, n, T + 0.05, k, int(round(6.0 * heavy)), fam, response, Tg)
 	if not tg.get("pilot_surface_hit", false):
 		_heat_spot(fx, p + n * 0.15 * k, T, k, 0.9 * (1.0 + 0.3 * float(w - 1)), fam, 5.0 + 2.0 * float(w), 2.0, Tg)
-	fx.light(p + n * 0.8 * k, T, 0.30, HULL_LIGHT if w >= 2 else 5.5, tint, 0)
+	fx.light(p + n * 0.8 * k, T, 0.30, HULL_LIGHT if w >= 2 else 5.5, tint, 0, 0.0, false, false, weapon_light_specular(lk, w >= 3))
 	fx.shake(T, 0.04 if w <= 1 else 0.08, p)
 
 
@@ -5583,7 +5620,7 @@ static func _energy_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, co
 		# a little slag vapour; las and prism leave no smoke (playbook: "A tiny hot spark. No smoke.")
 		_impact_gas(fx, p + n * 0.2 * k, n, T, k, Color(0.36, 0.40, 0.46), 1, 1.4, "energy", 0.2, response)
 	_heat_spot(fx, p + n * 0.12 * k, T, k, 0.7 * (1.0 + 0.3 * float(w - 1)), "energy", 5.0 + 1.5 * float(w), 2.0, Tg)
-	fx.light(p + n * 0.7 * k, T, 0.26, 6.5 if w <= 1 else HULL_LIGHT, contact, 0)
+	fx.light(p + n * 0.7 * k, T, 0.26, 6.5 if w <= 1 else HULL_LIGHT, contact, 0, 0.0, false, false, weapon_light_specular(lk, w >= 3))
 	fx.shake(T, 0.03 if w <= 1 else 0.06, p)
 
 
@@ -5713,7 +5750,7 @@ static func _shield_impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float,
 		load("res://fx/layers/shield.gd").break_shock(fx, p, n, T, k, core, 3.8 * k, 0.28, false, Tg)
 		fx.shake(T, 0.12, p)
 	var event = fx.light(p + n * 2.0 * k, T, sustain + 0.2 if beam else 0.3, HULL_LIGHT, core,
-		1 if beam else 0, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+		1 if beam else 0, TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked, false, weapon_light_specular(lk, torp or w >= 3))
 	if not beam_pose.is_empty():
 		beam_pose["lights"].append({"event": event, "site": tg, "lift": 2.0 * k})
 
@@ -5849,7 +5886,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 				fx.rib(tg["p"], fx.rcone(tg["n"], 0.8), 2.5 * k, at, 0.1, contact, 1.0, 0.15 * k, 0.05 * k, 6))
 	# Doom lights only the struck plating. The existing mark cools into a scar.
 	var lift := (0.6 if lk == "doom" else 2.0) * k
-	var event = fx.light(p + n * lift, T, dur + 0.15, 6.5, contact, 1, 4.5 * k if lk == "doom" else 0.0)
+	var event = fx.light(p + n * lift, T, dur + 0.15, 6.5, contact, 1, 4.5 * k if lk == "doom" else 0.0, false, false, weapon_light_specular(lk, w >= 3))
 	if not beam_pose.is_empty():
 		beam_pose["lights"].append({"event": event, "site": tg, "lift": lift})
 	fx.shake(T,0.1,p)
@@ -5985,7 +6022,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 				_impact_gas(fx, exit["p"], exit["n"], T + 0.08, k, Color(0.40, 0.39, 0.38), 1, 2.0,
 					"shell", 0.26, response, Vector3.ZERO, Tg, exit["surface_frame"]))
 	_heat_spot(fx, p + n * 0.15 * k, T, k, 0.8, "shell", 6.0, 2.0, Tg, tg.get("surface_frame"))
-	fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0)
+	fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0,0.0,false,false,weapon_light_specular("gauss", w >= 3))
 	fx.shake(T,0.2 if w>=3 else 0.12,p)   # issue 4032: its hit-stop and punch are the heavy penetration's (_impact_at)
 
 
@@ -6227,7 +6264,7 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	var light := func(booked: bool) -> void:
 		var peak := 1.8 * float(ORDNANCE_RUNGS[lk]) if layered else HULL_LIGHT
 		fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
-			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked)
+			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap))
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
 		tg if surface else {}, star_cap, blast_px)
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.10 if layered else 0.16, blast_px if layered else ladder_px(lk, 3, tg))
@@ -6295,7 +6332,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	if with_sparks and response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
-	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0)
+	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0, 0.0, false, false, fx.LIGHT_SPEC_BLAST)
 	fx.shake(T,0.15,p); _hit_stop(fx, T, 2); fx.punch(T,0.006,p)
 
 
@@ -6511,8 +6548,27 @@ static func _find_first_mesh(node: Node) -> Mesh:
 	return null
 
 
+static func _w2_beam_tube_code(fx) -> String:
+	if not fx.dstate.has("w2_beam_tube_code"):
+		# Issue 4337 (Pilot A): 3-tier HDR beam ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo),
+		# with live fx_calm caps so reduce_flashing softens both new and in-flight beams without late shader compilation.
+		var code: String = SH.patch(SH.W2_BEAM_TUBE, "uniform float power = 1.6;",
+			"uniform float power = 1.6;\nuniform float core_hdr = 10.0;\nuniform float body_hdr = 2.5;\nuniform float halo_hdr = 1.5;")
+		code = SH.patch(code,
+			"\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.38 + spark * is_ion * 0.45 * edge_soft);",
+			"\t\tfloat h_gain = min(halo_hdr, mix(2.4, 1.0, fx_calm));\n\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.95 + spark * is_ion * 0.65 * edge_soft) * h_gain;")
+		code = SH.patch(code,
+			"\t\tcolour = accent * (helix * 0.72 + arc_boost * 0.95) + hot * (helix * 0.32);",
+			"\t\tfloat b_gain = min(body_hdr, mix(3.6, 1.5, fx_calm));\n\t\tcolour = (accent * (helix * 0.76 + arc_boost * 0.95) + hot * (helix * 0.28)) * b_gain;")
+		code = SH.patch(code,
+			"\t\tcolour = (hot * (core_mask * 1.05 * pulse) + accent * (core_mask * 0.30)) * cyl;",
+			"\t\tfloat c_gain = min(core_hdr, mix(14.0, 3.6, fx_calm));\n\t\tvec3 core_hot = mix(tint, vec3(1.0, 0.99, 0.96), mix(0.68, 0.48, is_eclipse));\n\t\tcolour = (core_hot * (core_mask * 0.88 * pulse) + accent * (core_mask * 0.22)) * cyl * c_gain;")
+		fx.dstate["w2_beam_tube_code"] = code
+	return String(fx.dstate["w2_beam_tube_code"])
+
+
 static func _w2_beam_tube_mat(fx) -> ShaderMaterial:
-	var m: ShaderMaterial = fx.mat(SH.W2_BEAM_TUBE, 1, "", "w2 beam tube")
+	var m: ShaderMaterial = fx.mat(_w2_beam_tube_code(fx), 1, "", "w2 beam tube")
 	m.set_shader_parameter("w2_flow", load("res://fx/textures/w2_weapon_flow.png"))
 	return m
 
@@ -6584,6 +6640,8 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 		sheath = fx.faction_info("eclipse")["weapon_sheath"]
 	var seed_val := float(posmod(hash(Vector4(from.x, from.y, from.z, t)), 4096)) / 4096.0
 	var mat := mi.material_override as ShaderMaterial
+	var ladder := beam_hdr_ladder(kind, fx.reduce_flashing)
+	var tube_power := clampf(power * 0.62, 0.85, 1.30)
 	mat.set_shader_parameter("tint", Vector3(col.r, col.g, col.b))
 	mat.set_shader_parameter("sheath_tint", Vector3(sheath.r, sheath.g, sheath.b))
 	mat.set_shader_parameter("born", t)
@@ -6592,7 +6650,10 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 	mat.set_shader_parameter("beam_len", length)
 	mat.set_shader_parameter("taper_end", taper)
 	mat.set_shader_parameter("seed", seed_val)
-	mat.set_shader_parameter("power", clampf(power * 0.75, 0.8, 2.2))
+	mat.set_shader_parameter("power", tube_power)
+	mat.set_shader_parameter("core_hdr", float(ladder["core"]))
+	mat.set_shader_parameter("body_hdr", float(ladder["body"]))
+	mat.set_shader_parameter("halo_hdr", float(ladder["halo"]))
 	mi.global_transform = Transform3D(_w2_basis(dir).scaled_local(Vector3(length, rad, rad)), from)
 	mi.extra_cull_margin = length * 0.5 + rad * 4.0
 	mi.visible = true

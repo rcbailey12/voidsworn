@@ -179,6 +179,17 @@ const LIGHT_REACH := 30.0   # an event light's standing reach in world units (he
 # 1 percent, so the reach alone lit nothing; at 0.6 the neighbour is lit about five times as much.
 const LIGHT_ATTEN := 1.2
 const REACH_ATTEN := 0.6
+# Issue 4337 (Pilot A): role-tuned weapon/blast light_specular (Godot default 0.5 lifted to ~1.8-2.2; light_size stays 0.0).
+const LIGHT_SPEC_BASE := 0.5
+const LIGHT_SPEC_CHARGE := 1.80
+const LIGHT_SPEC_MUZZLE := 1.85
+const LIGHT_SPEC_WEAPON := 1.95
+const LIGHT_SPEC_BEAM := 2.10
+const LIGHT_SPEC_BLAST := 2.20
+const LIGHT_SPEC_TRANSIT := 1.90
+const LIGHT_SPEC_CALM_CAP := 1.0
+# Issue 4337 (Pilot A): heavy blast peak threshold that triggers Max-quality combat SSIL bounce.
+const SSIL_BLAST_PEAK := 6.0
 # Issue 4194 (LD-13): transit lights, the shadowless omnis that ride a glowing round across the board or sit on a live beam
 # where it passes a hull. Their own small pool, so they can never take a slot from a hit, a death or a muzzle flash. Every
 # peak stays under FLASH_LIGHT, so a passing round never counts as a flash.
@@ -1274,6 +1285,8 @@ func setup(opts := {}) -> void:
 	for k in (64 if big else (24 if rich else 8)):
 		var l = OmniLight3D.new()
 		l.light_energy = 0.0
+		l.light_size = 0.0
+		l.light_specular = LIGHT_SPEC_BASE
 		l.shadow_enabled = false
 		l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE   # issue 3063: a blast's shadow uses the hulls' own depth pass
 		l.visible = false
@@ -1285,6 +1298,8 @@ func setup(opts := {}) -> void:
 		var t := OmniLight3D.new()
 		t.name = "fx_transit_light_%d" % k
 		t.light_energy = 0.0
+		t.light_size = 0.0
+		t.light_specular = LIGHT_SPEC_BASE
 		t.shadow_enabled = false
 		t.visible = false
 		t.light_cull_mask = TRANSIT_MASK
@@ -1520,11 +1535,50 @@ func step(delta: float) -> void:
 	pend("frame_cpu", frame_start)
 
 
-func has_hot_fracture() -> bool:
+func _has_hot_wreck() -> bool:
 	for w in dstate.get("wrecks", []):
 		if w is Dictionary and not bool(w.get("cold", false)) and not (w.get("mats", []) as Array).is_empty():
 			return true
 	return false
+
+
+# Issue 4337 (Pilot A): active weapon beams and heavy blasts join hot fractures as Max-quality combat SSIL triggers.
+func has_active_beam() -> bool:
+	for beam in dstate.get("beam_poses", []):
+		if not (beam is Dictionary):
+			continue
+		var t0 := float(beam.get("fire_t", -INF))
+		var t1 := float(beam.get("fire_end", beam.get("end", -INF)))
+		if now >= t0 and now < t1:
+			return true
+	return false
+
+
+func has_heavy_blast() -> bool:
+	for e in _lev:
+		if not (e is Array) or e.size() < 6:
+			continue
+		var a: float = now - float(e[1])
+		if a < 0.0 or a > float(e[2]):
+			continue
+		var peak := float(e[3])
+		var reach := float(e[6]) if e.size() > 6 else 0.0
+		var is_shadow := bool(e[9]) if e.size() > 9 else false
+		if is_shadow or peak >= SSIL_BLAST_PEAK or (reach >= 26.0 and peak >= 4.0):
+			return true
+	return false
+
+
+func has_combat_ssil() -> bool:
+	if _has_hot_wreck():
+		return true
+	if reduce_flashing:
+		return false
+	return has_active_beam() or has_heavy_blast()
+
+
+func has_hot_fracture() -> bool:
+	return has_combat_ssil()
 
 
 func _remember_displayed_contacts() -> void:
@@ -2613,8 +2667,18 @@ func pop(p: Vector3, T: float, col: Color, size: float, i: float, n := Vector3.U
 # A light whose flash already got a permit does not inherit a different event's refusal.
 # Issue 3063 finish run 2: blast_shadow is explicit opt-in for large explosions (cruiser/capital death cores and novas),
 # never ordinary weapon or torpedo hits.
+static func _default_light_specular(shape: int, peak: float, reach: float, blast_shadow: bool) -> float:
+	if shape == 2:
+		return LIGHT_SPEC_CHARGE
+	if blast_shadow or reach >= 28.0 or peak >= FLASH_LIGHT:
+		return LIGHT_SPEC_BLAST
+	if shape == 1:
+		return LIGHT_SPEC_BEAM
+	return LIGHT_SPEC_WEAPON
+
+
 func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false,
-		blast_shadow := false) -> Array:
+		blast_shadow := false, specular := -1.0) -> Array:
 	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
@@ -2631,16 +2695,17 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		peak *= 0.45
 		life *= 1.8
 		shape = 3
-	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false]
+	var spec := specular if specular >= 0.0 else _default_light_specular(shape, peak, reach, blast_shadow)
+	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false, spec]
 	_lev.append(event)
 	return event
 
 
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
 func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 0.3, reach := 0.0,
-		phase := -1.0, local_only := false) -> Dictionary:
+		phase := -1.0, local_only := false, specular := LIGHT_SPEC_BASE) -> Dictionary:
 	var s = {"node": node, "off": off, "col": col, "base": base, "flick": flick, "on": true,
-		"seed": rng.randf() * 10.0 if phase < 0.0 else phase, "reach": reach, "local_only": local_only}
+		"seed": rng.randf() * 10.0 if phase < 0.0 else phase, "reach": reach, "local_only": local_only, "spec": specular}
 	_lsrc.append(s)
 	return s
 
@@ -2672,8 +2737,9 @@ var _row_energy := PackedFloat32Array()   # 32 bits, as the node keeps them
 var _row_range := PackedFloat32Array()
 var _row_atten := PackedFloat32Array()
 var _row_fog := PackedFloat32Array()
+var _row_spec := PackedFloat32Array()
 var _row_on := PackedByteArray()          # 1: visible, 2: casts a shadow
-var _row_new := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])   # this light's new energy, range, falloff and fog, at 32 bits
+var _row_new := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, LIGHT_SPEC_BASE])   # this light's new energy, range, falloff, fog and specular, at 32 bits
 var _rank := PackedFloat64Array()
 var _rank_at := PackedVector3Array()
 var _pass_rows := {}                      # ship id -> its keel for this update's beams (_pass_row)
@@ -2692,7 +2758,7 @@ func _want_before(a: Array, b: Array) -> bool:
 
 func _ev_row(n: int) -> Array:
 	if n == _ev_rows.size():
-		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0])
+		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0, LIGHT_SPEC_BASE])
 	return _ev_rows[n]
 
 
@@ -2765,6 +2831,8 @@ func _update_lights() -> void:
 		row[3] = float(e[6]) if e.size() > 6 else 0.0
 		row[4] = false
 		row[5] = bool(e[8])
+		var raw_spec := float(e[11]) if e.size() > 11 else LIGHT_SPEC_WEAPON
+		row[7] = minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
 		n += 1
 	_lev.resize(w)
 	# a winner keeps its shadow for its whole life
@@ -2795,6 +2863,7 @@ func _update_lights() -> void:
 		row[3] = s["reach"]
 		row[4] = s["local_only"]
 		row[5] = false
+		row[7] = float(s.get("spec", LIGHT_SPEC_BASE))
 		n += 1
 	_lsrc.resize(w)
 	if perf6:
@@ -2843,6 +2912,9 @@ func _update_lights() -> void:
 			var want_fog := 1.0 if scatters else 0.0
 			if l.light_volumetric_fog_energy != want_fog:
 				l.light_volumetric_fog_energy = want_fog
+			var want_spec: float = float(ev_k[7])
+			if l.light_specular != want_spec:
+				l.light_specular = want_spec
 			var want_shadow := bool(ev_k[5])
 			if l.shadow_enabled != want_shadow:
 				l.shadow_enabled = want_shadow
@@ -2910,6 +2982,7 @@ func _show_lights(n: int, cp: Vector3) -> void:
 		_row_new[1] = (reach_v if reach_v > 0.0 else LIGHT_REACH) * unit_f
 		_row_new[2] = REACH_ATTEN if reach_v > 0.0 and not bool(ev_k[4]) else LIGHT_ATTEN
 		_row_new[3] = 1.0 if scatters else 0.0   # issue 1237: as below, only the two strongest scatter into the fog
+		_row_new[4] = float(ev_k[7])
 		_light_on(k, _lpool[k], ev_k[0], ev_k[2])
 		var shadow := bool(ev_k[5])
 		if shadow != (_row_on[k] > 1):
@@ -2957,6 +3030,9 @@ func _light_on(k: int, l: OmniLight3D, pos: Vector3, col: Color) -> void:
 	if _row_fog[k] != _row_new[3]:
 		_row_fog[k] = _row_new[3]
 		l.light_volumetric_fog_energy = _row_new[3]
+	if _row_spec[k] != _row_new[4]:
+		_row_spec[k] = _row_new[4]
+		l.light_specular = _row_new[4]
 	if (_row_on[k] & 1) == 0:
 		_row_on[k] |= 1
 		l.visible = true
@@ -2975,7 +3051,7 @@ func _read_rows() -> void:
 	var n := _lpool.size() + _tpool.size()
 	_row_pos.resize(n)
 	_row_col.resize(n)
-	for row: PackedFloat32Array in [_row_energy, _row_range, _row_atten, _row_fog]:
+	for row: PackedFloat32Array in [_row_energy, _row_range, _row_atten, _row_fog, _row_spec]:
 		row.resize(n)
 	_row_on.resize(n)
 	for k in n:
@@ -2986,6 +3062,7 @@ func _read_rows() -> void:
 		_row_range[k] = l.omni_range
 		_row_atten[k] = l.omni_attenuation
 		_row_fog[k] = l.light_volumetric_fog_energy
+		_row_spec[k] = l.light_specular
 		_row_on[k] = int(l.visible) + (2 if l.shadow_enabled else 0)
 
 
@@ -2997,20 +3074,20 @@ func transit_cap() -> int:
 
 # A glowing round flying `vel` from `from` between t0 and t1 (its contact, or the end of its flight on a miss). The row has
 # the shape fx_weapons._track_part reads, so a round that bends onto its target's live contact takes its light along.
-func transit_round(from: Vector3, vel: Vector3, t0: float, t1: float, peak: float, col: Color, reach: float) -> Dictionary:
-	return _add_transit({"from": from, "vel": vel, "t0": t0, "t1": t1, "peak": peak, "col": col, "reach": reach})
+func transit_round(from: Vector3, vel: Vector3, t0: float, t1: float, peak: float, col: Color, reach: float, specular := LIGHT_SPEC_TRANSIT) -> Dictionary:
+	return _add_transit({"from": from, "vel": vel, "t0": t0, "t1": t1, "peak": peak, "col": col, "reach": reach, "spec": specular})
 
 
 # A torpedo, rocket or star round (a dstate "proj" record): the light sits on the body's own curved path.
-func transit_shot(shot: Dictionary, peak: float, col: Color, reach: float) -> Dictionary:
+func transit_shot(shot: Dictionary, peak: float, col: Color, reach: float, specular := LIGHT_SPEC_BLAST) -> Dictionary:
 	return _add_transit({"shot": shot, "t0": shot["t0"], "t1": minf(float(shot["t1"]), float(shot.get("dead_at", INF))),
-		"peak": peak, "col": col, "reach": reach})
+		"peak": peak, "col": col, "reach": reach, "spec": specular})
 
 
 # A live beam (fx_weapons._beam_pose): steady lights where it passes close to hulls other than the one it left and the one
 # it strikes, which have their own muzzle and impact lights.
-func transit_beam(beam: Dictionary, t: float, life: float, peak: float, col: Color, reach: float) -> Dictionary:
-	return _add_transit({"beam": beam, "t0": t, "t1": t + life, "peak": peak, "col": col, "reach": reach, "near": [], "scan": t})
+func transit_beam(beam: Dictionary, t: float, life: float, peak: float, col: Color, reach: float, specular := LIGHT_SPEC_BEAM) -> Dictionary:
+	return _add_transit({"beam": beam, "t0": t, "t1": t + life, "peak": peak, "col": col, "reach": reach, "spec": specular, "near": [], "scan": t})
 
 
 func _add_transit(row: Dictionary) -> Dictionary:
@@ -3089,6 +3166,10 @@ func _update_transit(cp: Vector3) -> bool:
 			l.light_energy = float(_want[k][1]) * LIGHT_K
 			l.light_color = row["col"]
 			l.omni_range = float(row["reach"]) * unit
+			var raw_spec := float(row.get("spec", LIGHT_SPEC_TRANSIT))
+			var want_spec := minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
+			if l.light_specular != want_spec:
+				l.light_specular = want_spec
 			any_on = true
 		else:
 			l.light_energy = 0.0
@@ -3180,6 +3261,8 @@ func _show_transit(cp: Vector3) -> bool:
 			_row_new[1] = float(row["reach"]) * unit
 			_row_new[2] = _row_atten[k]
 			_row_new[3] = _row_fog[k]
+			var raw_spec := float(row.get("spec", LIGHT_SPEC_TRANSIT))
+			_row_new[4] = minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
 			_light_on(k, _tpool[j], _want[j][0], row["col"])
 			any_on = true
 		elif _row_on[k] != 0 or _row_energy[k] != 0.0:

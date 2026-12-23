@@ -224,13 +224,15 @@ const V2 := {
 	# brushed sheen. It needs a direction the hull's look carries (an authored flow map, #1778) before it goes on.
 	"pbr": {
 		"voidsworn": {"aniso": 0.0},
-		"hegemony": {"aniso": 0.0},
+		"hegemony": {"aniso": 0.0, "enamel_coat": 0.18, "enamel_coat_rough": 0.22},
 		"corsair": {},
 		# issue 3018 run 2: authored_coat 0 keeps the coat off hulls whose paint stack bakes its own roughness (Neon look
 		# r1b: the scalar coat ignored the satin ORM and drew wet-plastic streaks and blue-white latex on the shadow flank)
 		"chorus": {"coat": 0.35, "coat_rough": 0.35, "authored_coat": 0.0, "back": [0.30, 0.10, 0.08]},
-		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
-		"deathless": {"coat": 0.25, "coat_rough": 0.2},
+		# Issue 4337 (Pilot A): selective Godot 4.7 clearcoat on Glasswright glass panes, Eclipse obsidian bevels,
+		# and selected Meridian enamel accents only (keep off Sunward/Hullbreaker matte armor and authored Chorus satin).
+		"ithar": {"coat": 0.22, "coat_rough": 0.18, "pane_coat": 0.32, "pane_coat_rough": 0.12, "metal_k": 0.60},
+		"deathless": {"coat": 0.32, "coat_rough": 0.14},
 	},
 }
 
@@ -644,20 +646,41 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	return out
 
 
-# Issue 1777: the faction's native Godot material channels (V2 "pbr").
+static func _is_glasswright_pane(m: BaseMaterial3D, ex: Dictionary) -> bool:
+	if int(ex.get("pane", 0)) == 1 or int(ex.get("glass_pane", 0)) == 1:
+		return true
+	var nm := m.resource_name.to_lower()
+	return nm.contains("pane") or nm.contains("glass") or nm.contains("lens") or nm.contains("crystal") or nm.contains("window") or nm.contains("dome")
+
+
+static func _is_meridian_enamel_accent(m: BaseMaterial3D, ex: Dictionary) -> bool:
+	if int(ex.get("enamel", 0)) == 1 or int(ex.get("enamel_accent", 0)) == 1:
+		return true
+	var nm := m.resource_name.to_lower()
+	return nm.contains("enamel") or nm.contains("lacquer") or nm.contains("accent") or nm.contains("crest") or nm.contains("canopy")
+
+
+# Issue 1777 & Issue 4337 (Pilot A): the faction's native Godot material channels (V2 "pbr").
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	faction = FactionIds.stem(faction)
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
 	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
 	var coat_rough := float(p.get("coat_rough", 0.3))
+	var extras = m.get_meta("extras", {})
+	var ex: Dictionary = extras as Dictionary if extras is Dictionary else {}
+	if faction == "ithar" and _is_glasswright_pane(m, ex):
+		coat = float(p.get("pane_coat", coat))
+		coat_rough = float(p.get("pane_coat_rough", coat_rough))
+	elif faction == "hegemony" and _is_meridian_enamel_accent(m, ex):
+		coat = float(p.get("enamel_coat", 0.0))
+		coat_rough = float(p.get("enamel_coat_rough", coat_rough))
 	# issue 1423 run 16: an authored surface may carry its own clearcoat in its glTF extras (coat, coat_rough), baked by its
 	# paint stack with the roughness it was tuned against (E15: none, so the faction coat stops drawing a grey crown cap and
 	# white bevel dashes over its baked roughness). Surfaces without it keep the faction values.
-	var extras = m.get_meta("extras", {})
-	var own_coat: bool = authored and extras is Dictionary and (extras as Dictionary).has("coat")
+	var own_coat: bool = ex.has("coat")
 	if own_coat:
-		coat = float(extras["coat"])
-		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
+		coat = float(ex["coat"])
+		coat_rough = float(ex.get("coat_rough", coat_rough))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
@@ -944,12 +967,14 @@ const CINEMA_SSR_EXIT_R := 68.0
 
 const SSIL_RADIUS := 2.2
 const SSIL_INTENSITY := 1.1
+const SSIL_CALM_INTENSITY := 0.55
 const SSIL_SHARPNESS := 0.96
 const SSIL_NORMAL_REJECTION := 1.0
 const SSIL_BLUR_PASSES := 3
 const SSIL_FADE_FROM := 180.0
 const SSIL_FADE_TO := 420.0
 const SSIL_RAMP_S := 0.15
+const SSIL_CALM_RAMP_S := 0.35
 const SSAO_WITH_SSIL := 0.75
 
 
@@ -988,20 +1013,23 @@ static func warm_ssil_end(env: Environment, saved: Dictionary) -> void:
 	env.ssao_intensity = float(saved.get("ssao_intensity", 1.0))
 
 
-static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float) -> float:
+static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float,
+		reduce_flashing := false, rendering_method: Callable = RenderingServer.get_current_rendering_method) -> float:
 	if env == null or quality != "max":
 		if env != null and env.ssil_enabled:
 			env.ssil_enabled = false
 		return 0.0
 	var always := cinema or perf_old("ssil")
-	var allow := always or (hot_fracture and RenderingServer.get_current_rendering_method() == "forward_plus")
+	var allow: bool = always or (hot_fracture and str(rendering_method.call()) == "forward_plus")
 	var target := 1.0 if allow else 0.0
-	var next_w := target if always else move_toward(weight, target, maxf(dt, 0.0) / SSIL_RAMP_S)
+	var ramp_s := SSIL_CALM_RAMP_S if reduce_flashing else SSIL_RAMP_S
+	var next_w := target if always else move_toward(weight, target, maxf(dt, 0.0) / ramp_s)
 	var want_on := next_w > 0.001
 	if env.ssil_enabled != want_on:
 		env.ssil_enabled = want_on
 	if want_on:
-		env.ssil_intensity = SSIL_INTENSITY * next_w
+		var peak_i := SSIL_CALM_INTENSITY if reduce_flashing else SSIL_INTENSITY
+		env.ssil_intensity = peak_i * next_w
 	var base_ssao := float((v2_of("ssao") as Array)[0]) if ship_look_v2_enabled() else 1.6
 	env.ssao_intensity = lerpf(base_ssao, SSAO_WITH_SSIL, next_w)
 	return next_w
@@ -1051,8 +1079,10 @@ static func ssr_candidate(quality: String, units: Array, cinema := false, close_
 	var hulls: Array = []
 	for f in ssr_hulls(cinema, close_focus):
 		hulls.append(FactionIds.stem(f))   # R590: the list and the tune may name stems or game ids
+	# Issue 4337 (Pilot A): keep Max-quality half-res 32-step SSR steady across the entire battle so killing or routing
+	# the last Glasswright/Eclipse ship never flips SSR off mid-battle; authored hull roughness stays untouched.
 	for unit in units:
-		if FactionIds.stem(unit.get("fac", "")) in hulls and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
+		if FactionIds.stem(unit.get("fac", "")) in hulls and not unit.get("squadron", false):
 			return true
 	return false
 

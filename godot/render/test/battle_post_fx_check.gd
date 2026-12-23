@@ -125,8 +125,12 @@ func _run() -> void:
 	for faction in ["glasswrights", "eclipse"]:
 		_check(Look.ssr_candidate("max", [{"fac": faction}]), faction + " qualifies for Max SSR")
 		_check(not Look.ssr_candidate("high", [{"fac": faction}]), "High does not qualify")
-		_check(not Look.ssr_candidate("max", [{"fac": faction, "dead": true}, {"fac": faction, "fled": true},
-			{"fac": faction, "squadron": true}]), "dead, fled and squadron hulls do not qualify")
+		_check(Look.ssr_candidate("max", [{"fac": faction, "dead": true}]),
+			"dead " + faction + " hull keeps Max SSR steady (no mid-battle look flip)")
+		_check(Look.ssr_candidate("max", [{"fac": faction, "fled": true}]),
+			"fled " + faction + " hull keeps Max SSR steady (no mid-battle look flip)")
+		_check(not Look.ssr_candidate("max", [{"fac": faction, "squadron": true}]),
+			"squadron hulls alone do not qualify")
 	_check(not Look.ssr_candidate("max", [{"fac": "sunward"}]), "opaque metal fleet leaves SSR off")
 	_check(not Look.ssr_candidate("max", [{"fac": "chorus"}]), "satin Chorus shell leaves SSR off (issue 3018)")
 
