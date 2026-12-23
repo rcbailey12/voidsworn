@@ -50,14 +50,23 @@ function keysPure() {
     ['100644', blob('9'), 'godot/addons/ship_picture_export/plugin.cfg'],
     ['100644', blob('a'), 'godot/addons/ship_picture_export/plugin.gd'],
     ['100644', blob('b'), 'godot/addons/ship_picture_export/plugin.gd.uid'],
+    ['100644', blob('1'), 'godot/addons/test/hull.glb'],
+    ['100644', blob('2'), 'godot/addons/test/hull.glb.import'],
     ['100644', blob('c'), 'godot/tools/post_import.gd'],
     ['100644', blob('d'), 'godot/tools/post_helper.gd'],
     ['100644', blob('e'), 'godot/tools/addon_helper.gd'],
+    ['100644', blob('3'), 'godot/tools/post.gd'],
+    ['100644', blob('4'), 'godot/tools/my helper.gd'],
+    ['100644', blob('5'), 'godot/tools/sub dir/rel helper.gd'],
     ['100644', blob('f'), 'godot/ships/hull.glb.import'],
   ].map(([mode, b, file]) => ({ mode, type: 'blob', blob: b, file }));
   const fileTexts = new Map([
     ['godot/ui/icon.png.import', '[remap]\nimporter="texture"\n[params]\ncompress/mode=2\n'],
     ['godot/ships/hull.glb.import', '[params]\nimport_script/path="res://tools/post_import.gd"\n'],
+    ['godot/addons/test/hull.glb.import', '[params]\nimport_script/path="res://tools/post.gd"\n'],
+    ['godot/tools/post.gd', 'const Helper = preload("res://tools/my helper.gd")\n'],
+    ['godot/tools/my helper.gd', 'const Rel = preload("sub dir/rel helper.gd")\n'],
+    ['godot/tools/sub dir/rel helper.gd', 'extends RefCounted\n'],
     ['godot/tools/post_import.gd', 'const Helper = preload("res://tools/post_helper.gd")\n'],
     ['godot/tools/post_helper.gd', 'extends RefCounted\n'],
     ['godot/addons/ship_picture_export/plugin.gd', 'const H = preload("res://tools/addon_helper.gd")\n'],
@@ -74,16 +83,23 @@ function keysPure() {
   assert.deepEqual(importerSelected, [
     'godot/addons/ship_picture_export/plugin.cfg',
     'godot/addons/ship_picture_export/plugin.gd',
+    'godot/addons/test/hull.glb',
+    'godot/addons/test/hull.glb.import',
     'godot/fx/atlases/pilot/.gdignore',
     'godot/project.godot',
     'godot/tools/addon_helper.gd',
+    'godot/tools/my helper.gd',
+    'godot/tools/post.gd',
     'godot/tools/post_helper.gd',
     'godot/tools/post_import.gd',
+    'godot/tools/sub dir/rel helper.gd',
   ]);
   const selected = shadow.selectImportInputs(base, fileTexts).map(r => r.file);
   assert.deepEqual(selected, [
     'godot/addons/ship_picture_export/plugin.cfg',
     'godot/addons/ship_picture_export/plugin.gd',
+    'godot/addons/test/hull.glb',
+    'godot/addons/test/hull.glb.import',
     'godot/audio/boom.wav',
     'godot/audio/hit.ogg',
     'godot/fx/atlases/pilot/.gdignore',
@@ -91,8 +107,11 @@ function keysPure() {
     'godot/ships/hull.glb',
     'godot/ships/hull.glb.import',
     'godot/tools/addon_helper.gd',
+    'godot/tools/my helper.gd',
+    'godot/tools/post.gd',
     'godot/tools/post_helper.gd',
     'godot/tools/post_import.gd',
+    'godot/tools/sub dir/rel helper.gd',
     'godot/ui/crest.svg',
     'godot/ui/icon.png',
     'godot/ui/icon.png.import',
@@ -108,10 +127,15 @@ function keysPure() {
   // Importer/global inputs (project.godot, .gdignore, addons/**, .import-referenced scripts and transitive helpers)
   // MUST invalidate BOTH the primary key AND the prefix (Artoo review on #4360).
   for (const file of importerSelected) {
-    const after = keys(swap(file, blob('5')));
+    const after = keys(swap(file, blob('6')));
     assert.notEqual(after.winner_key, before.winner_key, file + ' must change the primary key');
     assert.notEqual(after.winner_prefix, before.winner_prefix, file + ' must also invalidate the prefix');
   }
+  // Newly tracking a .uid path changes winner_key (keeping winner_prefix) so verified_restore never repeatedly refuses
+  // an earlier exact archive that packed that .uid as an untracked sidecar.
+  const addedUid = keys([...base, { mode: '100644', type: 'blob', blob: blob('a'), file: 'godot/battle/new_script.gd.uid' }]);
+  assert.notEqual(addedUid.winner_key, before.winner_key, 'newly tracking a .uid path must move the primary key');
+  assert.equal(addedUid.winner_prefix, before.winner_prefix, 'newly tracking a .uid path keeps the prefix');
   // Asset files and ordinary .import files change the primary key while KEEPING the prefix for incremental restore.
   const assetOnly = selected.filter(f => !importerSelected.includes(f));
   for (const file of assetOnly) {
@@ -787,8 +811,10 @@ function workflow() {
     'Prepare Godot pack and its four consumers still check ci-godot-tree against MERGED_TREE');
   assert.doesNotMatch(checks, /godot-import-shadow|import_shadow/);
   // cache_warm.yml uses prepare_godot.sh directly so it warms the exact same key namespace checks.yml reads,
-  // with daily cold import control on schedule.
+  // with daily cold import control on schedule and XDG_DATA_HOME configured via $GITHUB_ENV (never job-level runner.*).
   assert.match(cacheWarm, /cron: '23 8 \* \* \*'/);
+  assert.match(cacheWarm, /echo "XDG_DATA_HOME=\$RUNNER_TEMP\/ci-godot-user" >> "\$GITHUB_ENV"/);
+  assert.doesNotMatch(cacheWarm, /^    env:\n(?:      [^\n]*\n)*      [^\n]*runner\./m);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT" "\$CACHE_MATCHED_KEY"/);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh load/);
@@ -914,8 +940,55 @@ function selectChecksWording() {
   console.log('PASS select_checks wording: workflow default on unless 0, false or full; standalone CLI needs =1');
 }
 
+// Issue 4360 R2: prove in a real Git repo that an .import sidecar inside godot/addons/ scans its external script refs
+// and that quoted res:// and relative paths containing spaces invalidate both winner_key and winner_prefix.
+function addonSidecarAndSpacesGit() {
+  const dir = path.join(tmp, 'addon-space-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const put = (rel, data) => {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, data);
+  };
+  const g = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8', timeout: 20000 }).trim();
+  g('init', '-q', '-b', 'main');
+  for (const file of ['tools/ci/import_shadow.js', 'tools/ci/import_shadow.sh', 'tools/ci/prepare_godot.sh']) {
+    put(file, fs.readFileSync(path.join(root, file)));
+  }
+  put('godot/project.godot', 'config_version=5\n');
+  put('godot/addons/test/hull.glb', 'glb-bytes');
+  put('godot/addons/test/hull.glb.import', '[params]\nimport_script/path="res://tools/post.gd"\n');
+  put('godot/tools/post.gd', 'const H = preload("res://tools/my helper.gd")\n');
+  put('godot/tools/my helper.gd', 'const R = preload("sub dir/rel helper.gd")\n');
+  put('godot/tools/sub dir/rel helper.gd', 'extends RefCounted\nconst V = 1\n');
+  g('add', '-A');
+  g('commit', '-qm', 'init');
+
+  const k0 = shadow.keysFromRepo(ENGINE, dir);
+  put('godot/tools/post.gd', 'const H = preload("res://tools/my helper.gd")\n# changed post\n');
+  g('commit', '-qam', 'edit addon-import external post.gd');
+  const k1 = shadow.keysFromRepo(ENGINE, dir);
+  assert.notEqual(k1.winner_key, k0.winner_key, 'editing external res://tools/post.gd referenced by addons/ .import must change key');
+  assert.notEqual(k1.winner_prefix, k0.winner_prefix, 'editing external res://tools/post.gd referenced by addons/ .import must invalidate prefix');
+
+  put('godot/tools/my helper.gd', 'const R = preload("sub dir/rel helper.gd")\n# changed helper\n');
+  g('commit', '-qam', 'edit spaced res:// helper');
+  const k2 = shadow.keysFromRepo(ENGINE, dir);
+  assert.notEqual(k2.winner_key, k1.winner_key, 'editing spaced preload("res://tools/my helper.gd") must change key');
+  assert.notEqual(k2.winner_prefix, k1.winner_prefix, 'editing spaced preload("res://tools/my helper.gd") must invalidate prefix');
+
+  put('godot/tools/sub dir/rel helper.gd', 'extends RefCounted\nconst V = 2\n');
+  g('commit', '-qam', 'edit spaced relative helper');
+  const k3 = shadow.keysFromRepo(ENGINE, dir);
+  assert.notEqual(k3.winner_key, k2.winner_key, 'editing spaced relative preload must change key');
+  assert.notEqual(k3.winner_prefix, k2.winner_prefix, 'editing spaced relative preload must invalidate prefix');
+  console.log('PASS addon sidecar + spaced res:///relative refs (real Git): both key and prefix invalidate');
+}
+
 try {
   keysPure();
+  addonSidecarAndSpacesGit();
   workflow();
   summary();
   selectChecksWording();

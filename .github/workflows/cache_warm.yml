@@ -48,8 +48,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      XDG_DATA_HOME: ${{ runner.temp }}/ci-godot-user   # user:// for the import; never a real profile
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +57,10 @@ jobs:
             godot
             tools/ci
           persist-credentials: false
+      - name: Configure isolated Godot user dirs
+        run: |
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/ci-godot-user" >> "$GITHUB_ENV"
+          echo "XDG_CONFIG_HOME=$RUNNER_TEMP/ci-godot-config" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22

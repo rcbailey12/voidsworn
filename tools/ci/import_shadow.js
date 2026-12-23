@@ -85,18 +85,21 @@ function extractScriptRefs(text, fromFile = '') {
     const clean = path.posix.normalize(raw.replace(/^res:\/\//, ''));
     if (!clean.startsWith('..') && clean !== '.' && !path.posix.isAbsolute(clean)) refs.add('godot/' + clean);
   };
-  for (const m of body.matchAll(/["']res:\/\/([A-Za-z0-9_./-]+\.gd)["']/g)) addRes(m[1]);
+  for (const m of body.matchAll(/"res:\/\/([^"\r\n]+\.gd)"|'res:\/\/([^'\r\n]+\.gd)'/g)) {
+    addRes(m[1] || m[2]);
+  }
   if (fromFile.endsWith('.import')) {
-    const imp = /^import_script\/path="([^"]+)"/m.exec(body);
-    if (imp && imp[1]) {
-      if (imp[1].startsWith('res://')) addRes(imp[1]);
-      else refs.add('unmapped:' + imp[1]);
+    const imp = /^import_script\/path=(?:"([^"\r\n]+)"|'([^'\r\n]+)')/m.exec(body);
+    const impPath = imp ? (imp[1] || imp[2]) : '';
+    if (impPath) {
+      if (impPath.startsWith('res://')) addRes(impPath);
+      else refs.add('unmapped:' + impPath);
     }
   } else if (fromFile.endsWith('.gd')) {
     const dir = path.posix.dirname(fromFile);
-    const relRe = /\b(?:preload|load)\s*\(\s*["']([^"'\r\n]+\.gd)["']\s*\)|\bextends\s+["']([^"'\r\n]+\.gd)["']/g;
+    const relRe = /\b(?:preload|load)\s*\(\s*(?:"([^"\r\n]+\.gd)"|'([^'\r\n]+\.gd)')\s*\)|\bextends\s+(?:"([^"\r\n]+\.gd)"|'([^'\r\n]+\.gd)')/g;
     for (const m of body.matchAll(relRe)) {
-      const target = m[1] || m[2];
+      const target = m[1] || m[2] || m[3] || m[4];
       if (!target || target.startsWith('res://') || target.startsWith('user://')) continue;
       const joined = path.posix.normalize(path.posix.join(dir, target));
       if (joined.startsWith('godot/')) refs.add(joined);
@@ -142,7 +145,8 @@ function selectImporterInputs(rows, fileTexts = new Map()) {
     if (file.startsWith('godot/addons/') && !file.endsWith('.uid')) {
       picked.set(file, row);
       if (file.endsWith('.gd')) enqueueScript(file);
-    } else if (file.endsWith('.import')) {
+    }
+    if (file.endsWith('.import')) {
       const text = textFrom(fileTexts, file);
       if (text) {
         for (const ref of extractScriptRefs(text, file)) {
@@ -189,8 +193,19 @@ function importerHash(rows, fileTexts = new Map()) {
   return sha256(selectImporterInputs(rows, fileTexts).map(r => `${r.mode} ${r.blob}\t${r.file}\n`).join(''));
 }
 
+function trackedUidPaths(rows) {
+  return rows
+    .filter(r => r.type === 'blob' && r.file.startsWith('godot/') && r.file.endsWith('.uid'))
+    .map(r => r.file)
+    .sort();
+}
+
 function inputsHash(rows, fileTexts = new Map()) {
-  return sha256(selectImportInputs(rows, fileTexts).map(r => `${r.mode} ${r.blob}\t${r.file}\n`).join(''));
+  const inputLines = selectImportInputs(rows, fileTexts).map(r => `${r.mode} ${r.blob}\t${r.file}\n`);
+  // Include the set of tracked .uid paths (never their blob hashes) so newly tracking a .uid that an earlier archive
+  // carried as an untracked sidecar moves the primary key instead of repeatedly hitting a refused archive.
+  const uidLines = trackedUidPaths(rows).map(file => `tracked-uid\t${file}\n`);
+  return sha256(inputLines.concat(uidLines).join(''));
 }
 
 function recipeHash(recipeBlobs) {

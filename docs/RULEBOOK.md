@@ -192,7 +192,7 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 optional Base, Effort or Models, Tier, Done when). Ship builds add Route per part, Inside, Paint stack and Budget (R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
-only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050; when a pushed
+only once that pull request is open, started by claude_pr_checks.yml on ready_for_review, reopened, every push (synchronize), or workflow_dispatch (issue 3050, issue 4360: `opened` is omitted so auto_pr.yml bot PRs do not hit GitHub's pre-job action_required gate; open a single-commit claude/ PR as draft then mark ready for review, or dispatch claude_pr_checks.yml with `branch`); when a pushed
 `*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-clips` review-record arm (a `-look` arm never opens a PR: Neon posts its verdict on the work PR, R586, issue 3896) and an open same-repo non-look
 pull request already tracks issue N by `*/issue-N` branch name or accepted title prefix (`Issue N:`, `Issue N run K:`,
 `Issue N follow-up:`, `Issue N part K:`, or `Issue N (...):`, with optional `#` before N and a required colon), auto_pr.yml
@@ -997,8 +997,7 @@ Routing and skips are code; each line names its enforcer, which wins over any co
   changes, and that set picks the rules jobs, standing rows and game areas. A change under `.github/`, `tools/ci/` or
   `contrib/opus/tools/run_all_checks.js` runs every check. A manual dispatch with no base, a non-main base or an unreadable
   diff runs the full Godot checks; `GODOT_CHANGED_AREA_CHECKS=0` runs every shard (issue 2383).
-- `claude_pr_checks.yml`: `checks.yml` skips `claude/` pushes; opening or pushing a PR from one starts its checks, and `All checks`
-  shows as expected, never passed, until it reports (issue 3050). Do not start checks by hand for such a PR.
+- `claude_pr_checks.yml`: `checks.yml` skips `claude/` pushes; marking a `claude/` PR ready for review, reopening or pushing to it, or dispatching `claude_pr_checks.yml` with `branch` starts its checks (`opened` is omitted because GitHub holds `github-actions[bot]` `auto_pr.yml` PR opens in a pre-job `action_required` gate), and `All checks` shows as expected, never passed, until it reports (issues 3050, 4360).
 - "Take main first" (R552): a branch whose `checks.yml` or `auto_pr.yml` differs from pinned main without changing it fails. A PR
   whose `Runner Base: origin/<branch>` PR is still open is held until that merges or closes, or the Board adds "Carries #N on
   purpose" and reruns checks (#2975).

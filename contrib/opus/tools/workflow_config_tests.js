@@ -98,6 +98,25 @@ for (const name of workflows.keys()) {
   const text = read(name).split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
   assert.doesNotMatch(text, /\bgh (pr|issue) |graphql/i, `${name} must use gh api REST calls, not gh pr/issue (GraphQL)`);
 }
+// GitHub Actions rejects the `runner` context inside top-level or job-level `env:` blocks (issue 4360, run 51389124665).
+for (const name of workflows.keys()) {
+  const lines = read(name).split('\n');
+  let envIndent = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (/^\s*(?:#.*)?$/.test(raw)) continue;
+    const indent = raw.match(/^ */)[0].length;
+    if (envIndent >= 0 && indent <= envIndent) envIndent = -1;
+    if ((indent === 0 || indent === 4) && /^ {0,4}env:\s*(?:#.*)?$/.test(raw)) {
+      envIndent = indent;
+      continue;
+    }
+    if (envIndent >= 0) {
+      assert.doesNotMatch(raw, /\$\{\{[^}]*\brunner\./,
+        `${name}:${i + 1} must not use runner.* inside top-level or job-level env: (set via $GITHUB_ENV in a step)`);
+    }
+  }
+}
 // Standing issues 256 (outside check) and 906 (Artoo's sweep) never close on a merge.
 assert.match(autoPr, /^ +STANDING: '256 906'/m);
 
@@ -191,6 +210,7 @@ if (duet) {
   }
   // cache_warm.yml warms the exact same prepare_godot.sh key namespace that checks.yml reads.
   const cacheWarm = read('cache_warm.yml');
+  assert.match(cacheWarm, /echo "XDG_DATA_HOME=\$RUNNER_TEMP\/ci-godot-user" >> "\$GITHUB_ENV"/);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT" "\$CACHE_MATCHED_KEY"/);
   assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh load/);
