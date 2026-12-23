@@ -14,7 +14,7 @@ extends SceneTree
 #              held updates drain oldest first under the cap however long they waited (round 2)
 #   drift      lights are looked up at a moving card's drawn centre; a light on the card itself is uploaded and guarded
 #   teardown   a kept stage, a release and a freed scene leave no listed card, orphan or engine error
-#   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 204 labels
+#   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 238 labels
 # Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -29,7 +29,7 @@ const STATIC_CACHES := preload("res://render/static_caches.gd")
 const DT := 1.0 / 60.0
 const FIXED_SUN := "vec4(0.45, 0.70, 0.55, 0.0)"
 const MANIFEST := "res://render/test/shader_bank_manifest.txt"
-const BANK_SIZE := 204
+const BANK_SIZE := 238
 const REBUILD_WAIT_MS := 40000   # real time for one set of hull rebuilds, inside the check's 120 s
 
 

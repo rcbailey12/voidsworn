@@ -4,10 +4,14 @@
 # with every shader edit and with the line endings of a checkout. Change this list in the pull request that changes the bank.
 # Not here on purpose: the opt-in scorch layer (fx/layers/layers.gd keeps it off), which compiles at run time when asked for.
 board:solid_hatch
+dead_wreck:alpha_bn_fog
+dead_wreck:alpha_bn_nofog
 dead_wreck:alpha_fog
 dead_wreck:alpha_nofog
 dead_wreck:board_wreck
 dead_wreck:interior
+dead_wreck:opaque_bn_fog
+dead_wreck:opaque_bn_nofog
 dead_wreck:opaque_fog
 dead_wreck:opaque_nofog
 dead_wreck:slag
@@ -64,6 +68,20 @@ fx:w2_beam_tube
 fx:w2_muzzle_petals
 fx:weap_drive
 fx:weap_star_body
+fx_hull:dmg_alpha_bn_fog_live
+fx_hull:dmg_alpha_bn_fog_live_power
+fx_hull:dmg_alpha_bn_fog_live_power_strain
+fx_hull:dmg_alpha_bn_fog_live_power_strain_wreck_copy
+fx_hull:dmg_alpha_bn_fog_live_power_wreck_copy
+fx_hull:dmg_alpha_bn_fog_live_wreck_copy
+fx_hull:dmg_alpha_bn_fog_wreck
+fx_hull:dmg_alpha_bn_nofog_live
+fx_hull:dmg_alpha_bn_nofog_live_power
+fx_hull:dmg_alpha_bn_nofog_live_power_strain
+fx_hull:dmg_alpha_bn_nofog_live_power_strain_wreck_copy
+fx_hull:dmg_alpha_bn_nofog_live_power_wreck_copy
+fx_hull:dmg_alpha_bn_nofog_live_wreck_copy
+fx_hull:dmg_alpha_bn_nofog_wreck
 fx_hull:dmg_alpha_fog_live
 fx_hull:dmg_alpha_fog_live_power
 fx_hull:dmg_alpha_fog_live_power_strain
@@ -78,6 +96,20 @@ fx_hull:dmg_alpha_nofog_live_power_strain_wreck_copy
 fx_hull:dmg_alpha_nofog_live_power_wreck_copy
 fx_hull:dmg_alpha_nofog_live_wreck_copy
 fx_hull:dmg_alpha_nofog_wreck
+fx_hull:dmg_opaque_bn_fog_live
+fx_hull:dmg_opaque_bn_fog_live_power
+fx_hull:dmg_opaque_bn_fog_live_power_strain
+fx_hull:dmg_opaque_bn_fog_live_power_strain_wreck_copy
+fx_hull:dmg_opaque_bn_fog_live_power_wreck_copy
+fx_hull:dmg_opaque_bn_fog_live_wreck_copy
+fx_hull:dmg_opaque_bn_fog_wreck
+fx_hull:dmg_opaque_bn_nofog_live
+fx_hull:dmg_opaque_bn_nofog_live_power
+fx_hull:dmg_opaque_bn_nofog_live_power_strain
+fx_hull:dmg_opaque_bn_nofog_live_power_strain_wreck_copy
+fx_hull:dmg_opaque_bn_nofog_live_power_wreck_copy
+fx_hull:dmg_opaque_bn_nofog_live_wreck_copy
+fx_hull:dmg_opaque_bn_nofog_wreck
 fx_hull:dmg_opaque_fog_live
 fx_hull:dmg_opaque_fog_live_power
 fx_hull:dmg_opaque_fog_live_power_strain
@@ -94,6 +126,8 @@ fx_hull:dmg_opaque_nofog_live_wreck_copy
 fx_hull:dmg_opaque_nofog_wreck
 fx_hull:exterior
 fx_hull:exterior_alpha
+fx_hull:exterior_alpha_bent_normal
+fx_hull:exterior_bent_normal
 fx_hull:interior_live
 fx_hull:interior_wreck
 fx_layers:core

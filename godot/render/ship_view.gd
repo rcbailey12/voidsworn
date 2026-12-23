@@ -20,6 +20,7 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 const SILHOUETTE := preload("res://render/ship_silhouette.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
+const LOOK_BENT_NORMAL := preload("res://render/look_bent_normal.gd")
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, on by default
 var squad_kind := ""
 
@@ -88,6 +89,7 @@ var tp: Dictionary = {}      # issue 1582: this faction's thrust profile (fx/thr
 var _jet_rng := RandomNumberGenerator.new()  # issue 1582: jet roughness, seeded per unit so frames repeat
 var hull_source := ""        # issue 1410: which manifest section the drawn hull loaded from ("ships", "hi", "hulls"), "" before setup
 var hull_res := ""           # issue 1410: the resource path that loaded (read by render/hull_age.gd; "" for the placeholder block)
+var bent_normal_bound := 0   # issue 4341: unique intact hull materials bound to optional Godot 4.5+ bent normal maps
 
 static var _manifest = null
 # the cache manifest ShipView reads; a test points it at its own cache (render/test/install_refresh_check.gd, issue 592)
@@ -874,7 +876,7 @@ func _queue_parallel_paint_primes(stager: STAGE_IN, LOOK, after_idx: int, cache:
 			var src: Material = mi.get_active_material(i)
 			if src == null or LOOK.is_hull_baked(src, fac):
 				continue
-			var k := "%d|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm()]
+			var k := "%d|%s|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm(), LOOK_BENT_NORMAL.cache_key(src)]
 			if not cache.has(k):
 				cache[k] = LOOK.hull(src, fac, true)
 			var mat: Material = cache[k]
@@ -884,6 +886,11 @@ func _queue_parallel_paint_primes(stager: STAGE_IN, LOOK, after_idx: int, cache:
 
 
 func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable()) -> bool:
+	if _look_at == 0 and hull != null and not code.is_empty():
+		bent_normal_bound = LOOK_BENT_NORMAL.apply_hull_tree(hull, code)
+		stage_us["bent_normals"] = bent_normal_bound
+		if bent_normal_bound > 0:
+			print("[bent_normal] %s: bound %d material(s)" % [code, bent_normal_bound])
 	if not ResourceLoader.exists("res://render/look.gd"):
 		return true
 	var LOOK = load("res://render/look.gd")
@@ -916,7 +923,7 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 					seen_shader_sigs[STAGE_IN._warm_material_key(src)] = true
 				stage_us["look_baked_hits"] = int(stage_us.get("look_baked_hits", 0)) + 1
 				continue
-			var k := "%d|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm()]
+			var k := "%d|%s|%s|%s" % [src.get_instance_id(), fac, LOOK.pilot_arm(), LOOK_BENT_NORMAL.cache_key(src)]
 			var t0 := Time.get_ticks_usec()
 			var cache: Dictionary = _look_cache if stage_paint == null else stage_paint["base"]
 			var made := not cache.has(k)

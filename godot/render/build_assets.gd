@@ -1930,14 +1930,23 @@ static func collect_production_shaders() -> Dictionary:
 	# 1. Hull exterior, damage, wreck copy, power-down, and interior shaders (fx_hull.gd + fx_death.gd)
 	var ext_opaque: String = hull_script.EXTERIOR
 	var ext_alpha: String = hull_script.exterior_alpha_code()
+	var ext_opaque_bn: String = hull_script.exterior_bent_normal_code(false)
+	var ext_alpha_bn: String = hull_script.exterior_bent_normal_code(true)
 	_sb_add(out, ext_opaque, "fx_hull:exterior")
 	_sb_add(out, ext_alpha, "fx_hull:exterior_alpha")
+	_sb_add(out, ext_opaque_bn, "fx_hull:exterior_bent_normal")
+	_sb_add(out, ext_alpha_bn, "fx_hull:exterior_alpha_bent_normal")
 	_sb_add(out, hull_script.interior_code(false), "fx_hull:interior_live")
 	_sb_add(out, hull_script.interior_code(true), "fx_hull:interior_wreck")
 	var sample_dm: ShaderMaterial = hull_script.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
 	# Issue 4174: every source a hull surface can wear, for the nebula's fog override below.
 	var hull_worn := {}   # code -> tag
-	for base_pair in [[ext_opaque, "opaque"], [ext_alpha, "alpha"]]:
+	for base_pair in [
+		[ext_opaque, "opaque"],
+		[ext_alpha, "alpha"],
+		[ext_opaque_bn, "opaque_bn"],
+		[ext_alpha_bn, "alpha_bn"],
+	]:
 		var bcode: String = base_pair[0]
 		var blabel: String = base_pair[1]
 		for fog in [false, true]:
@@ -1982,6 +1991,10 @@ static func collect_production_shaders() -> Dictionary:
 		[hull_script._damage_code(ext_opaque, true, true), "opaque_nofog"],
 		[hull_script._damage_code(ext_alpha, false, true), "alpha_fog"],
 		[hull_script._damage_code(ext_alpha, true, true), "alpha_nofog"],
+		[hull_script._damage_code(ext_opaque_bn, false, true), "opaque_bn_fog"],
+		[hull_script._damage_code(ext_opaque_bn, true, true), "opaque_bn_nofog"],
+		[hull_script._damage_code(ext_alpha_bn, false, true), "alpha_bn_fog"],
+		[hull_script._damage_code(ext_alpha_bn, true, true), "alpha_bn_nofog"],
 		[hull_script.interior_code(true), "interior"],
 		[death_script.SLAG, "slag"],
 		[load("res://world/world_living.gd").WRECK_SHADER.replace("%NOISE%", load("res://world/world_shaders.gd").NOISE), "board_wreck"],

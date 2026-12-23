@@ -8,7 +8,7 @@ extends SceneTree
 #   2. Mid-combat Vulkan pipeline warmup:
 #      - LOOK.warm_ssil_begin / warm_ssil_end warm SSIL ON under Max load cover and restore cleanly;
 #      - _warm_piece_surface warms transparent dissolve and depth-prime proxies with 0 new shaders
-#        (exact 204 shader bank manifest parity).
+#        (exact 238 shader bank manifest parity).
 #   3. Main-thread CPU hotspots:
 #      - free_picture coalesces _prune_attached_pics() inside _run_later() while direct calls still prune;
 #      - Pictures self-reset covers impact| and split_gas;
@@ -284,7 +284,7 @@ func _test_ssil_and_transparent_warmup(world: Node3D) -> void:
 		var t := line.strip_edges()
 		if not t.is_empty() and not t.begins_with("#"):
 			labels += 1
-	_check(labels == 204, "shader_bank_manifest.txt keeps exact 204 shader count (%d)" % labels)
+	_check(labels == 238, "shader_bank_manifest.txt keeps exact 238 shader count (%d)" % labels)
 	tmp.queue_free()
 	fx.release()
 	fx.queue_free()

@@ -422,6 +422,28 @@ static func exterior_alpha_code() -> String:
 			"ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;\n\tALPHA = hull_albedo.a * texture(hull_color, UV).a;")
 	return _ext_codes["exterior_alpha"]
 
+
+# Issue 4341 (Refs #4255): optional Godot 4.5+ tangent-space bent normal map exterior variant.
+# Writing BENT_NORMAL_MAP anywhere in a spatial shader defines BENT_NORMAL_MAP_USED in Forward+,
+# activating cone-based specular occlusion even when a runtime flag is false. Keeping plain EXTERIOR
+# and exterior_alpha_code() untouched preserves bit-identical shaders and bank hashes for all hulls
+# without a bent normal map, while bent-normal hulls route here so first damage never pops.
+static func exterior_bent_normal_code(see_through := false) -> String:
+	var key := "exterior_alpha_bent_normal" if see_through else "exterior_bent_normal"
+	if not _ext_codes.has(key):
+		var base := exterior_alpha_code() if see_through else EXTERIOR
+		var patched := SH.patch(base,
+			"uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap_anisotropic;",
+			"uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap_anisotropic;\nuniform sampler2D hull_bent_normal : hint_normal, filter_linear_mipmap_anisotropic;")
+		patched = SH.patch(patched,
+			"uniform bool hull_has_normal = false;",
+			"uniform bool hull_has_normal = false;\nuniform bool hull_has_bent_normal = false;")
+		patched = SH.patch(patched,
+			"if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }",
+			"if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }\n\tBENT_NORMAL_MAP = hull_has_bent_normal ? texture(hull_bent_normal, UV).rgb : vec3(0.5, 0.5, 1.0);")
+		_ext_codes[key] = patched
+	return _ext_codes[key]
+
 # Issue 376: the shader warm-up list is hand kept, so after it ends any shader first built later names itself here, once
 # per name, with the frame and the time. A name in this list is a miss in the warm-up list. The flag is off during a
 # warm-up (a bench may warm more than once), and logging is once per name so a hot path cannot flood the log.
@@ -979,7 +1001,7 @@ if (fx_scorch_count > 0) {
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
 if (fx_back_face) {
 	ALBEDO = vec3(0.0); METALLIC = 0.0; SPECULAR = 0.0; ROUGHNESS = 1.0;
-	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BACKLIGHT = vec3(0.0);
+	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BENT_NORMAL_MAP = vec3(0.5, 0.5, 1.0); BACKLIGHT = vec3(0.0);
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
 	float depth = section_depth(rupture_depth_plane, fx_hull_p, fx_inner_depth);
 	vec4 finish;
@@ -1035,6 +1057,10 @@ if (fx_back_face) {
 	# already-instanced mesh. Only zero the back face when the source actually writes SSS.
 	if not source.contains("SSS_STRENGTH"):
 		inside = inside.replace(" SSS_STRENGTH = 0.0;", "")
+	# Issue 4341: only reset BENT_NORMAL_MAP on back faces when the source uses bent normals,
+	# so non-bent-normal hulls never define BENT_NORMAL_MAP_USED in Forward+.
+	if not source.contains("BENT_NORMAL_MAP"):
+		inside = inside.replace(" BENT_NORMAL_MAP = vec3(0.5, 0.5, 1.0);", "")
 	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
 	if not source.contains("CLEARCOAT"):
 		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
@@ -1075,7 +1101,10 @@ static func _exterior(src: Material) -> ShaderMaterial:
 	# The glTF importer gives an alphaMode BLEND material TRANSPARENCY_ALPHA_DEPTH_PRE_PASS,
 	# so every transparency mode except DISABLED must carry its alpha into the damage shader.
 	var see_through := m != null and m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
-	mat.shader = shared_shader(exterior_alpha_code() if see_through else EXTERIOR, "exterior_alpha" if see_through else "exterior")
+	var has_bent_normal := m != null and m.bent_normal_enabled and m.bent_normal_texture != null
+	var ext_code := exterior_bent_normal_code(see_through) if has_bent_normal else (exterior_alpha_code() if see_through else EXTERIOR)
+	var ext_label := ("exterior_alpha_bent_normal" if see_through else "exterior_bent_normal") if has_bent_normal else ("exterior_alpha" if see_through else "exterior")
+	mat.shader = shared_shader(ext_code, ext_label)
 	if m == null: return mat
 	for pair in [["albedo", m.albedo_color], ["uv_scale", m.uv1_scale], ["uv_offset", m.uv1_offset],
 		["roughness", m.roughness], ["metallic", m.metallic], ["specular", m.metallic_specular],
@@ -1111,6 +1140,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
 		else: channel = Vector4(0.333333, 0.333333, 0.333333, 0.0)
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
+	if has_bent_normal:
+		mat.set_shader_parameter("hull_has_bent_normal", true)
+		mat.set_shader_parameter("hull_bent_normal", m.bent_normal_texture)
 	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
 	if m.ao_enabled and m.has_meta("look_ao_floor"):
 		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
