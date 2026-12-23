@@ -2,17 +2,24 @@ extends SceneTree
 # Issue 4341 (Refs #4255): headless regression check for Godot 4.5+ bent normal map plumbing.
 # Verifies:
 #   1. Exact Godot 4.7.2 StandardMaterial3D / ORMMaterial3D bent-normal properties and constants.
-#   2. look_bent_normal.gd sibling path derivation, graceful no-op when absent (zero engine errors),
-#      VS_BENT_NORMALS=0 toggle, explicit path override, and external PNG binding + clear().
-#   3. fx_hull.gd damaged-hull shader compilation with bent normal ON and OFF (zero shader errors),
-#      exact parity when disabled (no BENT_NORMAL_MAP token, unchanged EXTERIOR / exterior_alpha_code /
+#   2. look_bent_normal.gd resolution for BOTH pooled gen/tex/<hash>_c.res scenes (by hull_code +
+#      material_name, stripping Blender .001/.002 turret suffixes) AND unpooled *_orm.png fixtures,
+#      graceful zero-error no-op when absent, and VS_BENT_NORMALS=0 toggle.
+#   3. End-to-end ShipView intact-hull hook with pooled textures (OFF vs ON toggle) feeding cleanly
+#      into fx_hull.damage_material().
+#   4. fx_hull.gd damaged-hull shader compilation with bent normal ON and OFF (zero shader errors),
+#      exact parity when disabled (no BENT_NORMAL_MAP token, unchanged plain EXTERIOR / alpha /
 #      _damage_code), back-face BENT_NORMAL_MAP reset, LOOK.ao_floor preservation, and wreck/power-down
-#      derivative compatibility.
-#   4. Zero late shaders (HULL.late_shader_count() == 0) for both plain and bent-normal hulls once warmed.
+#      derivatives.
+#   5. Shader bank registration in build_assets.gd + shader_bank_manifest.txt with 100% SKEEP bank hits
+#      (0 misses) on bent-normal exterior, damaged, wreck, and power-down shaders, and late_shader_count == 0.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BN := preload("res://render/look_bent_normal.gd")
 const LOOK := preload("res://render/look.gd")
+const SV := preload("res://render/ship_view.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FX := preload("res://fx/fx.gd")
@@ -51,6 +58,45 @@ func _make_dummy_tex(col: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+# Write a fixture PNG using save_png_to_buffer() + FileAccess.store_buffer() so picture_provenance_tests
+# stays green (raw save_png is reserved for stamped capture sheets).
+func _write_fixture_png(abs_path: String, col: Color) -> bool:
+	var dir := abs_path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	img.fill(col)
+	var bytes := img.save_png_to_buffer()
+	if bytes.is_empty():
+		return false
+	var f := FileAccess.open(abs_path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_buffer(bytes)
+	f.close()
+	return FileAccess.file_exists(abs_path)
+
+
+func _rm_tree(abs_dir: String) -> void:
+	if abs_dir.is_empty() or not DirAccess.dir_exists_absolute(abs_dir):
+		return
+	var d := DirAccess.open(abs_dir)
+	if d == null:
+		return
+	d.list_dir_begin()
+	var item := d.get_next()
+	while not item.is_empty():
+		if item != "." and item != "..":
+			var child := abs_dir.path_join(item)
+			if d.current_is_dir():
+				_rm_tree(child)
+			else:
+				DirAccess.remove_absolute(child)
+		item = d.get_next()
+	d.list_dir_end()
+	DirAccess.remove_absolute(abs_dir)
+
+
 func _check_godot_47_api() -> void:
 	var props := {}
 	for p in ClassDB.class_get_property_list("StandardMaterial3D"):
@@ -76,7 +122,7 @@ func _check_godot_47_api() -> void:
 		"BN.clear() cleanly unbinds bent normal and metadata")
 
 
-func _check_loader_paths_and_noop() -> void:
+func _check_loader_paths_and_pooled_resolution() -> void:
 	_check(BN.candidate_path("res://assets/ships/V15_37/V15_37_orm.png") == "res://assets/ships/V15_37/V15_37_bent_normal.png",
 		"candidate_path maps *_orm.png to *_bent_normal.png")
 	_check(BN.candidate_path("res://assets/ships/V15_37/V15_37_parts_orm.png") == "res://assets/ships/V15_37/V15_37_parts_bent_normal.png",
@@ -87,47 +133,145 @@ func _check_loader_paths_and_noop() -> void:
 		"candidate_path maps *_normal.png to *_bent_normal.png")
 	_check(BN.candidate_path("") == "" and BN.candidate_path("res://gen/V15_37.scn::Texture2D_1") == "",
 		"candidate_path returns empty for empty or embedded sub-resource paths")
+	_check(BN.candidate_path("res://gen/tex/72fda761618d2d12bc81_c.res") == "",
+		"candidate_path skips pooled res://gen/tex/ texture paths")
 
+	# Suffix stripping and role classification (including Mauler C14s_23_parts.001 turrets).
+	_check(BN.strip_numeric_suffix("C14s_23_parts.001") == "C14s_23_parts" and BN.strip_numeric_suffix("V15_37_hull") == "V15_37_hull",
+		"strip_numeric_suffix strips Blender .001 duplicate suffixes")
+	_check(BN.classify_material_role("V15_37_hull", "V15_37") == "hull" and BN.classify_material_role("C14s_23_parts.001", "C14s_23") == "parts",
+		"classify_material_role recognizes hull and .001-suffixed turret parts")
+	_check(BN.classify_material_role("C14s_23_glow", "C14s_23") == "" and BN.classify_material_role("C14s_23_inside_panels", "C14s_23") == "",
+		"classify_material_role ignores glow and interior materials")
+
+	# Pooled gen/tex/<hash>_c.res material resolves by (hull_code, material_name), never to gen/tex/*_bent_normal.png.
+	var pooled_ao := _make_dummy_tex(Color(0.5, 0.5, 0.5, 1.0))
+	pooled_ao.resource_path = "res://gen/tex/72fda761618d2d12bc81_c.res"
+	var pooled_hull := StandardMaterial3D.new()
+	pooled_hull.resource_name = "V15_37_hull"
+	pooled_hull.ao_enabled = true
+	pooled_hull.ao_texture = pooled_ao
+	var pooled_candidates := BN.candidate_paths(pooled_hull, "V15_37")
+	_check(pooled_candidates.has("res://assets/ships/V15_37/V15_37_bent_normal.png")
+		and pooled_candidates.has("res://assets/ships/bent_normals/V15_37_bent_normal.png")
+		and not Array(pooled_candidates).any(func(p: String) -> bool: return p.begins_with("res://gen/tex/")),
+		"pooled gen/tex material resolves to ship asset bent-normal candidates, never gen/tex/")
+
+	var pooled_turret := StandardMaterial3D.new()
+	pooled_turret.resource_name = "C14s_23_parts.001"
+	pooled_turret.ao_enabled = true
+	pooled_turret.ao_texture = pooled_ao
+	var turret_candidates := BN.candidate_paths(pooled_turret, "C14s_23")
+	_check(turret_candidates.has("res://assets/ships/C14s_23/C14s_23_parts_bent_normal.png"),
+		"pooled turret material C14s_23_parts.001 resolves to C14s_23_parts_bent_normal.png")
+
+	# Absent bent-normal maps are a silent no-op with zero engine errors.
 	var err_before := logger.errors.size()
 	var missing_mat := StandardMaterial3D.new()
 	missing_mat.set_meta(BN.META_OVERRIDE, "res://assets/ships/nonexistent_4341/missing_bent_normal.png")
 	_check(not BN.apply(missing_mat) and not missing_mat.bent_normal_enabled and missing_mat.bent_normal_texture == null,
 		"BN.apply() is a clean no-op when res:// bent normal is absent")
-	var empty_mat := StandardMaterial3D.new()
-	_check(not BN.apply(empty_mat) and not empty_mat.bent_normal_enabled,
-		"BN.apply() is a clean no-op on a material with no textures")
+	_check(not BN.apply(pooled_hull, "V15_37") and not pooled_hull.bent_normal_enabled,
+		"BN.apply() is a clean no-op on pooled material when no bent normal asset exists")
 	_check(logger.errors.size() == err_before,
 		"absent bent normal triggers zero engine or No loader found errors (%s)" % [logger.errors.slice(err_before)])
 
-	# External PNG load test in OS.get_temp_dir() (never touches user:// or res://).
+
+func _check_ship_view_intact_hook_and_toggle() -> void:
 	temp_dir = OS.get_temp_dir().path_join("vs_bent_normal_4341_%d" % Time.get_ticks_usec())
-	DirAccess.make_dir_recursive_absolute(temp_dir)
-	var png_path := temp_dir.path_join("V15_37_bent_normal.png")
-	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.62, 0.54, 0.98, 1.0))
-	var save_err := img.save_png(png_path)
-	_check(save_err == OK, "wrote temporary bent normal PNG in OS temp dir")
+	var hull_png := temp_dir.path_join("C14s_23/C14s_23_bent_normal.png")
+	var parts_png := temp_dir.path_join("C14s_23/C14s_23_parts_bent_normal.png")
+	_check(_write_fixture_png(hull_png, Color(0.62, 0.54, 0.98, 1.0)) and _write_fixture_png(parts_png, Color(0.45, 0.56, 0.99, 1.0)),
+		"wrote temporary bent normal fixtures in OS temp dir via buffer write")
 
-	var ext_mat := StandardMaterial3D.new()
-	ext_mat.set_meta(BN.META_OVERRIDE, png_path)
+	# Build a ShipView fixture with real-style pooled gen/tex/*_c.res textures + .001 turret material.
+	var pooled_ao := _make_dummy_tex(Color(0.35, 0.72, 0.85, 1.0))
+	pooled_ao.resource_path = "res://gen/tex/64714bdd7e8855c6ae17_c.res"
+	var hull_mat := StandardMaterial3D.new()
+	hull_mat.resource_name = "C14s_23_hull"
+	hull_mat.ao_enabled = true
+	hull_mat.ao_texture = pooled_ao
+	var turret_mat := StandardMaterial3D.new()
+	turret_mat.resource_name = "C14s_23_parts.001"
+	turret_mat.ao_enabled = true
+	turret_mat.ao_texture = pooled_ao
+	var glow_mat := StandardMaterial3D.new()
+	glow_mat.resource_name = "C14s_23_glow"
+
+	var sv := SV.new()
+	root.add_child(sv)
+	sv.set_process(false)
+	sv.fac = "hullbreakers"
+	sv.code = "C14s_23"
+	sv.hull = Node3D.new()
+	sv.add_child(sv.hull)
+	var mi_hull := MeshInstance3D.new()
+	var box_hull := BoxMesh.new()
+	box_hull.material = hull_mat
+	mi_hull.mesh = box_hull
+	sv.hull.add_child(mi_hull)
+	var mi_turret := MeshInstance3D.new()
+	var box_turret := BoxMesh.new()
+	box_turret.material = turret_mat
+	mi_turret.mesh = box_turret
+	sv.hull.add_child(mi_turret)
+	var mi_glow := MeshInstance3D.new()
+	var box_glow := BoxMesh.new()
+	box_glow.material = glow_mat
+	mi_glow.mesh = box_glow
+	sv.hull.add_child(mi_glow)
+	sv._collect(sv.hull)
+
+	OS.set_environment(BN.ENV_DIR, temp_dir)
+
+	# 1. Control run: VS_BENT_NORMALS=0 must bind 0 materials through ShipView._look().
 	OS.set_environment(BN.ENV_TOGGLE, "0")
-	_check(not BN.apply(ext_mat) and not ext_mat.bent_normal_enabled,
-		"VS_BENT_NORMALS=0 disables bent normal loading for A/B captures")
+	sv._look()
+	var off_hull_mat := mi_hull.get_active_material(0) as BaseMaterial3D
+	var off_turret_mat := mi_turret.get_active_material(0) as BaseMaterial3D
+	_check(sv.bent_normal_bound == 0 and int(sv.stage_us.get("bent_normals", -1)) == 0
+		and off_hull_mat != null and not off_hull_mat.bent_normal_enabled
+		and off_turret_mat != null and not off_turret_mat.bent_normal_enabled,
+		"ShipView._look() leaves bent normals disabled when VS_BENT_NORMALS=0")
+	var off_dmg := HULL.damage_material(off_hull_mat, Transform3D.IDENTITY, {}, 9.5)
+	_check(not off_dmg.shader.code.contains("BENT_NORMAL_MAP"),
+		"ShipView VS_BENT_NORMALS=0 hull transitions to plain damaged shader without BENT_NORMAL_MAP")
+
+	# 2. Treatment run: VS_BENT_NORMALS=1 binds BOTH C14s_23_hull and C14s_23_parts.001, skipping glow.
 	OS.unset_environment(BN.ENV_TOGGLE)
+	mi_hull.set_surface_override_material(0, null)
+	mi_turret.set_surface_override_material(0, null)
+	mi_glow.set_surface_override_material(0, null)
+	sv._look()
+	var on_hull_mat := mi_hull.get_active_material(0) as BaseMaterial3D
+	var on_turret_mat := mi_turret.get_active_material(0) as BaseMaterial3D
+	var on_glow_mat := mi_glow.get_active_material(0) as BaseMaterial3D
+	_check(sv.bent_normal_bound == 2 and int(sv.stage_us.get("bent_normals", -1)) == 2,
+		"ShipView._look() binds both pooled hull and .001 turret parts materials (bound=%d)" % sv.bent_normal_bound)
+	_check(on_hull_mat != null and on_hull_mat.bent_normal_enabled and on_hull_mat.bent_normal_texture != null
+		and on_turret_mat != null and on_turret_mat.bent_normal_enabled and on_turret_mat.bent_normal_texture != null
+		and on_glow_mat != null and not on_glow_mat.bent_normal_enabled,
+		"ShipView._look() binds bent normal textures onto intact hull + turret and skips glow")
+	var on_dmg := HULL.damage_material(on_hull_mat, Transform3D.IDENTITY, {}, 9.5)
+	_check(on_dmg.shader.code.contains("BENT_NORMAL_MAP") and bool(on_dmg.get_shader_parameter("hull_has_bent_normal"))
+		and on_dmg.get_shader_parameter("hull_bent_normal") == on_hull_mat.bent_normal_texture,
+		"ShipView bent-normal intact material flows seamlessly into damaged hull shader")
 
-	var host := Node3D.new()
-	var mi := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.material = ext_mat
-	mi.mesh = box
-	host.add_child(mi)
-	var bound_count := BN.apply_tree(host)
-	_check(bound_count == 1 and BN.is_bound(ext_mat) and ext_mat.get_meta(BN.META_PATH, "") == png_path,
-		"BN.apply_tree() loads and binds external bent normal PNG onto active hull material")
-	host.free()
+	# 3. Switching back to VS_BENT_NORMALS=0 on reused scene materials clears previously bound bent normals.
+	OS.set_environment(BN.ENV_TOGGLE, "0")
+	mi_hull.set_surface_override_material(0, null)
+	mi_turret.set_surface_override_material(0, null)
+	sv._look()
+	var reset_hull_mat := mi_hull.get_active_material(0) as BaseMaterial3D
+	_check(sv.bent_normal_bound == 0 and reset_hull_mat != null and not reset_hull_mat.bent_normal_enabled,
+		"ShipView._look() cleanly clears loader-bound bent normals when VS_BENT_NORMALS=0 is restored")
+
+	OS.unset_environment(BN.ENV_TOGGLE)
+	OS.unset_environment(BN.ENV_DIR)
+	sv.free()
 
 
-func _check_fx_hull_shader_parity() -> void:
+func _check_fx_hull_shader_parity_and_bank() -> void:
 	var err_before := logger.errors.size()
 	var plain_ext := HULL.EXTERIOR
 	var plain_alpha := HULL.exterior_alpha_code()
@@ -160,7 +304,7 @@ func _check_fx_hull_shader_parity() -> void:
 	_check(not plain_uniforms.has("hull_has_bent_normal") and not plain_uniforms.has("hull_bent_normal"),
 		"damaged hull uniform list stays unchanged when bent normal is OFF")
 
-	# Edge case: bent_normal_enabled = true with null texture must stay on plain shader (no BENT_NORMAL_MAP_USED leak).
+	# Edge case: bent_normal_enabled = true with null texture must stay on plain shader.
 	var half_src := StandardMaterial3D.new()
 	half_src.disable_fog = true
 	half_src.bent_normal_enabled = true
@@ -169,7 +313,16 @@ func _check_fx_hull_shader_parity() -> void:
 	_check(half_dmg.shader == plain_dmg.shader,
 		"bent_normal_enabled without texture falls back to plain damaged shader")
 
-	# Damaged hull WITH bent normal (2-hull trial V15_37 / C14s_23 parity on first hit).
+	# Build a fresh temporary shader bank via BUILD_ASSETS and verify 100% bank hits (0 misses) for bent-normal shaders.
+	var bank_dir := temp_dir.path_join("shader_bank")
+	var bank_res := BUILD_ASSETS.build_shader_bank(bank_dir)
+	_check(bool(bank_res.get("ok", false)) and int(bank_res.get("count", 0)) == 236,
+		"BUILD_ASSETS.build_shader_bank builds 236 shaders including bent-normal variants (count=%d)" % int(bank_res.get("count", 0)))
+
+	SKEEP.clear_static()
+	HULL.clear_shader_cache()
+	SKEEP.set_bank_dir(bank_dir)
+
 	var bn_tex := _make_dummy_tex(Color(0.55, 0.48, 0.99, 1.0))
 	var bn_src := StandardMaterial3D.new()
 	bn_src.disable_fog = true
@@ -180,6 +333,13 @@ func _check_fx_hull_shader_parity() -> void:
 	BN.bind(bn_src, bn_tex)
 
 	var bn_dmg := HULL.damage_material(bn_src, Transform3D.IDENTITY, {}, 9.5)
+	var alpha_bn_src := bn_src.duplicate() as StandardMaterial3D
+	alpha_bn_src.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var alpha_bn_dmg := HULL.damage_material(alpha_bn_src, Transform3D.IDENTITY, {}, 9.5)
+	var fixed_wreck_bn := HULL.damage_material(bn_src, Transform3D.IDENTITY, {}, 9.5, false, true)
+	var wcopy := HULL.wreck_copy_shader(bn_dmg.shader)
+	var pwr := DEATH.power_material(bn_dmg.duplicate() as ShaderMaterial, true)
+
 	_check(bn_dmg != null and bn_dmg.shader != null, "damaged hull compiles cleanly with bent normal ON")
 	_check(bn_dmg.shader.code.contains("BENT_NORMAL_MAP = hull_has_bent_normal ? texture(hull_bent_normal, UV).rgb : vec3(0.5, 0.5, 1.0);"),
 		"damaged hull shader forwards BENT_NORMAL_MAP when bent normal is ON")
@@ -190,22 +350,20 @@ func _check_fx_hull_shader_parity() -> void:
 	var expected_ao_ch := LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, float(LOOK.v2_of("ao_floor")))
 	_check(bn_dmg.get_shader_parameter("hull_ao_channel") == expected_ao_ch,
 		"damaged hull with bent normal preserves LOOK.ao_floor channel mask")
-
-	# Transparent + bent normal, fixed wreck, wreck_copy_shader, and DEATH.power_material derivatives.
-	var alpha_bn_src := bn_src.duplicate() as StandardMaterial3D
-	alpha_bn_src.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var alpha_bn_dmg := HULL.damage_material(alpha_bn_src, Transform3D.IDENTITY, {}, 9.5)
-	var fixed_wreck_bn := HULL.damage_material(bn_src, Transform3D.IDENTITY, {}, 9.5, false, true)
-	var wcopy := HULL.wreck_copy_shader(bn_dmg.shader)
-	var pwr := DEATH.power_material(bn_dmg.duplicate() as ShaderMaterial, true)
 	_check(alpha_bn_dmg.shader.code.contains("ALPHA = ") and alpha_bn_dmg.shader.code.contains("BENT_NORMAL_MAP"),
 		"transparent bent-normal damaged shader compiles cleanly")
 	_check(fixed_wreck_bn.shader.code.contains("BENT_NORMAL_MAP") and wcopy != null and wcopy.code.contains("DEPTH = FRAGCOORD.z"),
 		"fixed wreck and wreck_copy_shader preserve BENT_NORMAL_MAP cleanly")
 	_check(pwr != null and pwr.shader != null and pwr.shader.code.contains("BENT_NORMAL_MAP"),
 		"death power-down derivative preserves BENT_NORMAL_MAP cleanly")
+	_check(SKEEP.bank_hits >= 7 and SKEEP.bank_misses == 0,
+		"all bent-normal exterior, damaged, alpha, wreck, and power-down shaders hit shader bank with 0 misses (hits=%d misses=%d %s)" % [
+			SKEEP.bank_hits, SKEEP.bank_misses, SKEEP.miss_report()])
 	_check(logger.errors.size() == err_before,
 		"all bent-normal shader variants compiled with zero shader errors (%s)" % [logger.errors.slice(err_before)])
+
+	SKEEP.clear_static()
+	HULL.clear_shader_cache()
 
 
 func _check_late_shader_zero() -> void:
@@ -265,23 +423,14 @@ func _check_late_shader_zero() -> void:
 	await process_frame
 
 
-func _cleanup_temp() -> void:
-	if temp_dir.is_empty():
-		return
-	var d := DirAccess.open(temp_dir)
-	if d != null:
-		for f in d.get_files():
-			DirAccess.remove_absolute(temp_dir.path_join(f))
-	DirAccess.remove_absolute(temp_dir)
-	temp_dir = ""
-
-
 func _run() -> void:
 	_check_godot_47_api()
-	_check_loader_paths_and_noop()
-	_check_fx_hull_shader_parity()
+	_check_loader_paths_and_pooled_resolution()
+	_check_ship_view_intact_hook_and_toggle()
+	_check_fx_hull_shader_parity_and_bank()
 	await _check_late_shader_zero()
-	_cleanup_temp()
+	_rm_tree(temp_dir)
+	temp_dir = ""
 	FX.clear_static()
 	STATIC_CACHES.clear_all()
 	OS.remove_logger(logger)

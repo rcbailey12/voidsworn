@@ -5,8 +5,9 @@ C14s_23 (corsair_A19). Produces sibling `*_bent_normal.png` maps beside existing
 without modifying `build\\godot` unless explicitly requested.
 
 Method (physically exact cosine-weighted sky bent normal in tangent space):
-  1. Isolate the target atlas mesh (hull or parts) while keeping all other exterior meshes (hull,
-     parts, turrets, fittings) visible as Cycles ray occluders, excluding interior rooms.
+  1. Isolate the target atlas mesh (hull or parts, stripping Blender `.001`/`.002` duplicate suffixes
+     so split turret materials like `C14s_23_parts.001` are baked with their atlas) while keeping all
+     other exterior meshes visible as Cycles ray occluders, excluding interior rooms.
   2. Compute MikkTSpace tangents (`mesh.calc_tangents`) on a triangulated bake copy and store
      per-corner `bitangent_sign` (+1/-1) in a CORNER float attribute (`bn_bsign`).
   3. Bake two direct-only Cycles diffuse passes (`max_bounces = 0`, zero scene lights, CPU by default)
@@ -17,7 +18,7 @@ Method (physically exact cosine-weighted sky bent normal in tangent space):
      matching Blender `POS_Y` and Godot 4.5+ `BENT_NORMAL_MAP`), project `B_world`, clamp `Z > 0`,
      re-normalize to unit length, and fill UV gutters via push-pull dilation.
   5. Save 8-bit Non-Color PNGs (`<CODE>_bent_normal.png` and `<CODE>_parts_bent_normal.png`) plus a
-     JSON quality report (`<CODE>_bent_normal_report.json`).
+     JSON quality and material-audit report (`<CODE>_bent_normal_report.json`).
 
 Usage (Windows PowerShell / cmd, Blender 4.5.14 CPU):
   blender.exe -b --python-exit-code 1 -P tools/recipe/bent_normal_bake.py -- ^
@@ -28,11 +29,13 @@ Usage (Windows PowerShell / cmd, Blender 4.5.14 CPU):
 
 import argparse
 import json
-import math
-import os
+import re
 import sys
 import time
 from pathlib import Path
+
+_SAFE_CODE_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_BLENDER_SUFFIX_RE = re.compile(r"\.\d{3,}$")
 
 
 def parse_args(argv):
@@ -58,7 +61,7 @@ def parse_args(argv):
     parser.add_argument(
         "--code",
         default="",
-        help="Ship code prefix (e.g. V15_37 or C14s_23). Defaults to input filename stem.",
+        help="Ship code prefix matching ^[A-Za-z0-9_]+$ (e.g. V15_37 or C14s_23). Defaults to input stem.",
     )
     parser.add_argument(
         "--targets",
@@ -107,12 +110,41 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def validate_code(code):
+    """Enforce a safe filename stem with no path separators, dots, or traversal segments."""
+    if not code or not _SAFE_CODE_RE.match(code):
+        raise ValueError(
+            f"invalid --code {code!r}: expected a safe filename stem matching ^[A-Za-z0-9_]+$"
+        )
+    return code
+
+
+def strip_blender_suffix(name):
+    """Strip Blender duplicate numeric suffixes such as .001 or .002."""
+    return _BLENDER_SUFFIX_RE.sub("", (name or "").strip())
+
+
 def _is_build_godot_path(path_obj):
     parts = [p.lower() for p in path_obj.resolve().parts]
     for i in range(len(parts) - 1):
         if parts[i] == "build" and parts[i + 1] == "godot":
             return True
     return False
+
+
+def validate_output_path(dest_path, out_dir, allow_in_place=False):
+    """Verify every resolved PNG/report path stays inside out_dir and outside build/godot."""
+    resolved_out = out_dir.resolve()
+    resolved_dest = dest_path.resolve()
+    if resolved_dest.parent != resolved_out:
+        raise ValueError(
+            f"destination {resolved_dest} escapes --out directory {resolved_out}"
+        )
+    if _is_build_godot_path(resolved_dest) and not allow_in_place:
+        raise ValueError(
+            f"destination {resolved_dest} resolves inside build/godot; pass --allow-in-place explicitly"
+        )
+    return resolved_dest
 
 
 def _detect_sibling_res(input_path, code, target_key, fallback, max_res):
@@ -131,26 +163,40 @@ def _detect_sibling_res(input_path, code, target_key, fallback, max_res):
     return fallback
 
 
+def _is_interior_name(name):
+    lower = strip_blender_suffix(name).lower()
+    return "_inside_" in lower or lower.startswith("in_") or "interior" in lower
+
+
 def _is_interior_material(mat):
     if mat is None:
         return False
-    name = mat.name.lower()
-    if "_inside_" in name or name.startswith("in_") or "interior" in name:
+    if _is_interior_name(mat.name):
         return True
     return bool(mat.get("interior_role"))
 
 
-def _classify_material(mat, code, obj_role):
-    if _is_interior_material(mat) or obj_role == "interior":
+def classify_material_name(mat_name, code, obj_role="", p3_textured=False, interior_role=False):
+    """Classify a material name (stripping Blender .NNN suffixes) into hull, parts, interior, or occluder."""
+    if interior_role or obj_role == "interior" or _is_interior_name(mat_name):
         return "interior"
-    name = mat.name if mat is not None else ""
-    lower = name.lower()
+    base = strip_blender_suffix(mat_name)
+    lower = base.lower()
     code_l = code.lower()
-    if lower == f"{code_l}_hull" or lower.endswith("_hull_mat") or (obj_role == "hull" and mat and mat.get("p3_textured")):
+    if lower in (f"{code_l}_hull", f"{code_l}_hull_mat") or (obj_role == "hull" and p3_textured):
         return "hull"
-    if lower == f"{code_l}_parts" or lower.endswith("_parts_mat") or (obj_role not in ("hull", "interior", "") and mat and mat.get("p3_textured")):
+    if lower in (f"{code_l}_parts", f"{code_l}_parts_mat") or (
+        obj_role not in ("hull", "interior", "") and p3_textured
+    ):
         return "parts"
     return "occluder"
+
+
+def _classify_material(mat, code, obj_role):
+    name = mat.name if mat is not None else ""
+    p3_tex = bool(mat.get("p3_textured")) if mat is not None else False
+    int_role = bool(mat.get("interior_role")) if mat is not None else False
+    return classify_material_name(name, code, obj_role=obj_role, p3_textured=p3_tex, interior_role=int_role)
 
 
 def _load_scene(bpy, input_path):
@@ -171,9 +217,13 @@ def _build_split_copies(bpy, bmesh, code):
     originals = [o for o in sc.objects if o.type == "MESH" and not o.hide_render and not o.get("proxy")]
 
     buckets = {"hull": [], "parts": [], "occluder": []}
+    seen_mats = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
     for orig in originals:
         obj_role = str(orig.get("role", ""))
         if obj_role == "interior":
+            for m in orig.data.materials:
+                if m is not None:
+                    seen_mats["interior"].add(m.name)
             continue
         oe = orig.evaluated_get(dg)
         me = oe.to_mesh()
@@ -185,6 +235,8 @@ def _build_split_copies(bpy, bmesh, code):
         for poly in me.polygons:
             m = mats[poly.material_index] if poly.material_index < len(mats) else None
             cls = _classify_material(m, code, obj_role)
+            if m is not None:
+                seen_mats[cls].add(m.name)
             if cls == "interior":
                 continue
             per_bucket[cls].append(poly.index)
@@ -233,7 +285,21 @@ def _build_split_copies(bpy, bmesh, code):
         j = bpy.context.view_layer.objects.active
         j.name = f"_bn_joined_{cls}"
         joined[cls] = j
-    return joined
+
+    code_l = code.lower()
+    unmatched = []
+    for raw_name in sorted(seen_mats["occluder"]):
+        stripped = strip_blender_suffix(raw_name).lower()
+        if stripped.startswith(f"{code_l}_") and stripped != f"{code_l}_glow":
+            unmatched.append(raw_name)
+    material_audit = {
+        "hull": sorted(seen_mats["hull"]),
+        "parts": sorted(seen_mats["parts"]),
+        "occluder": sorted(seen_mats["occluder"]),
+        "interior": sorted(seen_mats["interior"]),
+        "unmatched_code_materials": unmatched,
+    }
+    return joined, material_audit
 
 
 def _stamp_bitangent_sign(obj):
@@ -524,6 +590,7 @@ def _bake_target(bpy, obj, uv_name, res, samples, flip_y, out_path):
     valid_count = int(valid.sum())
     sky_count = int(has_sky.sum())
     fallback_count = valid_count - sky_count
+    fallback_pct = round(100.0 * fallback_count / max(valid_count, 1), 2)
     if sky_count > 0:
         cos_ang = np.clip(bent_ts[..., 2][has_sky], -1.0, 1.0)
         angles_deg = np.degrees(np.arccos(cos_ang))
@@ -558,7 +625,9 @@ def _bake_target(bpy, obj, uv_name, res, samples, flip_y, out_path):
         "res": res,
         "samples": samples,
         "coverage_pct": round(100.0 * valid_count / max(res * res, 1), 2),
+        "sky_visible_texels": sky_count,
         "fallback_texels": fallback_count,
+        "fallback_pct": fallback_pct,
         "mean_tilt_deg": round(mean_tilt, 2),
         "p95_tilt_deg": round(p95_tilt, 2),
         "max_tilt_deg": round(max_tilt, 2),
@@ -570,37 +639,60 @@ def main():
     args = parse_args(sys.argv)
     input_path = args.input.resolve()
     out_dir = args.out.resolve()
-    if not input_path.is_file():
-        raise SystemExit(f"[bent_normal_bake] FAILED: input file not found: {input_path}")
     if _is_build_godot_path(out_dir) and not args.allow_in_place:
         raise SystemExit(
             f"[bent_normal_bake] REFUSED: --out {out_dir} is inside build/godot. "
             "Bake to a trial staging directory or pass --allow-in-place explicitly."
         )
 
-    code = args.code or input_path.stem
+    raw_code = args.code or input_path.stem
+    try:
+        code = validate_code(raw_code)
+    except ValueError as err:
+        raise SystemExit(f"[bent_normal_bake] REFUSED: {err}")
+
+    if not input_path.is_file():
+        raise SystemExit(f"[bent_normal_bake] FAILED: input file not found: {input_path}")
+
     requested = [t.strip().lower() for t in args.targets.split(",") if t.strip()]
     for t in requested:
         if t not in ("hull", "parts"):
             raise SystemExit(f"[bent_normal_bake] FAILED: unsupported target {t!r} (expected hull or parts)")
 
+    # Validate report destination before loading Blender scene.
+    try:
+        report_path = validate_output_path(out_dir / f"{code}_bent_normal_report.json", out_dir, args.allow_in_place)
+    except ValueError as err:
+        raise SystemExit(f"[bent_normal_bake] REFUSED: {err}")
+
     import bpy
     import bmesh
 
     _load_scene(bpy, input_path)
-    joined = _build_split_copies(bpy, bmesh, code)
+    joined, material_audit = _build_split_copies(bpy, bmesh, code)
     available = [t for t in requested if t in joined]
     if not available:
         raise SystemExit(
             f"[bent_normal_bake] FAILED: none of requested targets {requested} found in {input_path} "
-            f"(available buckets: {sorted(joined.keys())})"
+            f"(available buckets: {sorted(joined.keys())}, audit: {material_audit})"
         )
 
     plan = []
     for t in available:
         target_res = args.res if args.res > 0 else _detect_sibling_res(input_path, code, t, 2048, args.max_res)
         filename = f"{code}_bent_normal.png" if t == "hull" else f"{code}_parts_bent_normal.png"
-        plan.append((t, target_res, out_dir / filename))
+        try:
+            dest_png = validate_output_path(out_dir / filename, out_dir, args.allow_in_place)
+        except ValueError as err:
+            raise SystemExit(f"[bent_normal_bake] REFUSED: {err}")
+        plan.append((t, target_res, dest_png))
+
+    if material_audit["unmatched_code_materials"]:
+        print(
+            f"[bent_normal_bake] WARNING: unmatched code-prefixed materials kept as occluders: "
+            f"{material_audit['unmatched_code_materials']}",
+            flush=True,
+        )
 
     if args.dry_run:
         print(
@@ -611,6 +703,8 @@ def main():
                     "device": args.device,
                     "samples": args.samples,
                     "flip_y": args.flip_y,
+                    "material_audit": material_audit,
+                    "report": str(report_path),
                     "plan": [{"target": t, "res": r, "output": str(p)} for t, r, p in plan],
                 },
                 indent=2,
@@ -642,9 +736,9 @@ def main():
         "device": actual_device,
         "samples": args.samples,
         "flip_y": args.flip_y,
+        "material_audit": material_audit,
         "targets": results,
     }
-    report_path = out_dir / f"{code}_bent_normal_report.json"
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"[bent_normal_bake] DONE {report_path}", flush=True)

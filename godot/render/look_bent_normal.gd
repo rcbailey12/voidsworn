@@ -1,17 +1,23 @@
 extends RefCounted
 # Issue 4341 (Refs #4255): optional Godot 4.5+ tangent-space bent normal map loader for intact hull materials.
 #
-# Checks for a sibling `*_bent_normal.png` texture beside a hull surface's AO/ORM/normal texture and binds it
-# onto StandardMaterial3D / ORMMaterial3D via BaseMaterial3D's native `bent_normal_enabled` and
-# `bent_normal_texture` properties. Strictly a graceful no-op when absent, unimported, or disabled via
-# VS_BENT_NORMALS=0 so all 51 existing ships keep identical visuals and zero `No loader found` errors.
+# Resolves optional `*_bent_normal.png` maps for both:
+#   1. Shipped pooled `.scn` hulls whose textures live in `res://gen/tex/<hash>_c.res` (resolved by
+#      `(hull_code, material_name)` after stripping Blender's trailing `.001`/`.002` numeric suffixes,
+#      classifying `hull` vs `parts`, and checking `VS_BENT_NORMAL_DIR`, `res://assets/ships/<code>/`,
+#      `res://assets/ships/bent_normals/`, and `res://gen/ships/<code>/`).
+#   2. Unpooled fixtures whose AO/ORM/normal texture path is `*_orm.png` / `*_ao.png` / `*_normal.png`
+#      (resolved via sibling `*_bent_normal.png` derivation), plus explicit `bent_normal_path` metadata.
 #
-# Stateless by design: Godot's ResourceLoader caches imported Texture2D resources, so this module holds
-# zero GPU statics and requires no static_caches.gd teardown hook.
+# Strictly a graceful no-op when absent, unimported, or disabled via `VS_BENT_NORMALS=0` so all 51
+# existing ships keep identical visuals and zero `No loader found` errors. Stateless by design so it
+# holds zero GPU statics and requires no static_caches.gd teardown hook.
 
 const ENV_TOGGLE := "VS_BENT_NORMALS"
+const ENV_DIR := "VS_BENT_NORMAL_DIR"
 const META_PATH := "look_bent_normal_path"
 const META_OVERRIDE := "bent_normal_path"
+const POOLED_TEX_PREFIX := "res://gen/tex/"
 const SUFFIX := "_bent_normal.png"
 const STRIP_SUFFIXES := ["_bent_normal", "_occlusion", "_normal", "_orm", "_ao"]
 
@@ -20,12 +26,56 @@ static func enabled() -> bool:
 	return OS.get_environment(ENV_TOGGLE) != "0"
 
 
-# Derive the sibling `*_bent_normal.png` path beside a hull map path (`*_orm.png`, `*_parts_orm.png`,
-# `*_ao.png`, `*_occlusion.png`, `*_normal.png`, or a plain stem). Returns "" for empty or embedded
-# sub-resource paths (`::`).
+# Strip a trailing Blender duplicate suffix such as `.001` or `.002` (e.g. `C14s_23_parts.001` -> `C14s_23_parts`).
+static func strip_numeric_suffix(name: String) -> String:
+	var trimmed := name.strip_edges()
+	var dot := trimmed.rfind(".")
+	if dot <= 0 or dot >= trimmed.length() - 1:
+		return trimmed
+	var tail := trimmed.substr(dot + 1)
+	if tail.length() >= 3 and tail.is_valid_int():
+		return trimmed.left(dot)
+	return trimmed
+
+
+# Classify a material name as "hull", "parts", or "" (ignoring interior rooms and glow fittings).
+static func classify_material_role(mat_name: String, hull_code := "") -> String:
+	var base := strip_numeric_suffix(mat_name)
+	if base.is_empty():
+		return ""
+	var lower := base.to_lower()
+	if lower.contains("_inside_") or lower.begins_with("in_") or lower.contains("interior") \
+			or lower.ends_with("_glow") or lower.begins_with("p3_glow"):
+		return ""
+	var code_l := hull_code.strip_edges().to_lower()
+	if not code_l.is_empty():
+		if lower == code_l + "_hull" or lower == code_l or lower == code_l + "_hull_mat":
+			return "hull"
+		if lower == code_l + "_parts" or lower == code_l + "_parts_mat":
+			return "parts"
+	if lower.ends_with("_hull") or lower.ends_with("_hull_mat"):
+		return "hull"
+	if lower.ends_with("_parts") or lower.ends_with("_parts_mat"):
+		return "parts"
+	return ""
+
+
+# Infer ship code prefix from a material name such as `V15_37_hull` or `C14s_23_parts.001`.
+static func infer_code_from_material(mat_name: String) -> String:
+	var base := strip_numeric_suffix(mat_name)
+	var lower := base.to_lower()
+	for tail in ["_hull_mat", "_parts_mat", "_hull", "_parts"]:
+		if lower.ends_with(tail) and base.length() > tail.length():
+			return base.left(base.length() - tail.length())
+	return ""
+
+
+# Derive the sibling `*_bent_normal.png` path beside an unpooled hull map path (`*_orm.png`,
+# `*_parts_orm.png`, `*_ao.png`, `*_occlusion.png`, `*_normal.png`, or a plain stem).
+# Returns "" for empty, embedded sub-resource (`::`), or pooled `res://gen/tex/` paths.
 static func candidate_path(source_path: String) -> String:
 	var trimmed := source_path.strip_edges()
-	if trimmed.is_empty() or trimmed.contains("::"):
+	if trimmed.is_empty() or trimmed.contains("::") or trimmed.begins_with(POOLED_TEX_PREFIX):
 		return ""
 	var dir := trimmed.get_base_dir()
 	var file := trimmed.get_file()
@@ -43,7 +93,7 @@ static func candidate_path(source_path: String) -> String:
 	return dir.path_join(target) if not dir.is_empty() else target
 
 
-# Inspect a BaseMaterial3D for the best anchor texture path (AO, ORM, roughness, then normal).
+# Inspect a BaseMaterial3D for the best anchor texture path (AO, ORM, roughness, metallic, then normal).
 static func source_texture_path(mat: Material) -> String:
 	var m := mat as BaseMaterial3D
 	if m == null:
@@ -70,21 +120,57 @@ static func source_texture_path(mat: Material) -> String:
 	return ""
 
 
-# Resolve the bent normal texture path for a material. An explicit `bent_normal_path` meta wins over
-# sibling derivation so trials and tests can target an explicit map path without renaming atlases.
-static func resolve_path(mat: Material) -> String:
+static func _append_unique(out: PackedStringArray, candidate: String) -> void:
+	var c := candidate.strip_edges()
+	if c.is_empty() or c.begins_with("user://"):
+		return
+	if not out.has(c):
+		out.append(c)
+
+
+# Ordered candidate bent-normal paths for `mat` (supporting explicit override, unpooled sibling maps,
+# optional VS_BENT_NORMAL_DIR trial staging dir, and shipped pooled `.scn` lookup by hull_code + material_name).
+static func candidate_paths(mat: Material, hull_code := "", extra_roots: PackedStringArray = PackedStringArray()) -> PackedStringArray:
+	var out := PackedStringArray()
 	if mat == null:
-		return ""
+		return out
 	if mat.has_meta(META_OVERRIDE):
-		var explicit := str(mat.get_meta(META_OVERRIDE)).strip_edges()
-		if not explicit.is_empty():
-			return explicit
-	return candidate_path(source_texture_path(mat))
+		_append_unique(out, str(mat.get_meta(META_OVERRIDE)))
+	var src_path := source_texture_path(mat)
+	var sibling := candidate_path(src_path)
+	if not sibling.is_empty():
+		_append_unique(out, sibling)
+	var role := classify_material_role(mat.resource_name, hull_code)
+	var resolved_code := hull_code.strip_edges()
+	if resolved_code.is_empty():
+		resolved_code = infer_code_from_material(mat.resource_name)
+	if not resolved_code.is_empty() and role in ["hull", "parts"]:
+		var fname := resolved_code + ("_parts_bent_normal.png" if role == "parts" else "_bent_normal.png")
+		for root_dir in extra_roots:
+			var r := root_dir.strip_edges()
+			if not r.is_empty() and not r.begins_with("user://"):
+				_append_unique(out, r.path_join(resolved_code).path_join(fname))
+				_append_unique(out, r.path_join(fname))
+		var env_dir := OS.get_environment(ENV_DIR).strip_edges()
+		if not env_dir.is_empty() and not env_dir.begins_with("user://"):
+			_append_unique(out, env_dir.path_join(resolved_code).path_join(fname))
+			_append_unique(out, env_dir.path_join(fname))
+		_append_unique(out, "res://assets/ships/%s/%s" % [resolved_code, fname])
+		_append_unique(out, "res://assets/ships/bent_normals/%s" % fname)
+		_append_unique(out, "res://assets/ships/bent_normals/%s/%s" % [resolved_code, fname])
+		_append_unique(out, "res://gen/ships/%s/%s" % [resolved_code, fname])
+	return out
+
+
+# Primary expected bent-normal path for `mat` (returns first candidate or "" if none).
+static func resolve_path(mat: Material, hull_code := "") -> String:
+	var paths := candidate_paths(mat, hull_code)
+	return paths[0] if not paths.is_empty() else ""
 
 
 # PCK-safe optional Texture2D load. For `res://` paths, always gate on ResourceLoader.exists(..., "Texture2D")
 # so missing or unimported PNGs return null silently with zero `No loader found` errors. For explicit external
-# filesystem paths (trial captures or temp-dir checks, never `user://`), load via Image.load_from_file().
+# filesystem paths (trial staging dirs or temp-dir checks, never `user://`), load via Image.load_from_file().
 static func load_texture(path: String) -> Texture2D:
 	var trimmed := path.strip_edges()
 	if trimmed.is_empty() or trimmed.contains("::"):
@@ -100,8 +186,7 @@ static func load_texture(path: String) -> Texture2D:
 	var img := Image.load_from_file(trimmed)
 	if img == null or img.is_empty():
 		return null
-	var tex := ImageTexture.create_from_image(img)
-	return tex
+	return ImageTexture.create_from_image(img)
 
 
 # Bind a tangent-space bent normal Texture2D onto a StandardMaterial3D or ORMMaterial3D.
@@ -134,30 +219,31 @@ static func clear(mat: Material) -> void:
 		m.remove_meta(META_PATH)
 
 
-# Detect and bind an optional sibling `*_bent_normal.png` onto `mat`. Returns true if bent normals are
-# active on `mat` after the call, false on a graceful no-op (disabled, absent texture, or non-BaseMaterial3D).
-static func apply(mat: Material) -> bool:
-	if not enabled():
-		return false
+# Detect and bind an optional bent normal texture onto `mat`. Returns true if bent normals are active
+# on `mat` after the call, false on a graceful no-op. When VS_BENT_NORMALS=0, clears any previously
+# loader-bound bent normal so cached/reused scene materials cleanly disable for A/B control captures.
+static func apply(mat: Material, hull_code := "", extra_roots: PackedStringArray = PackedStringArray()) -> bool:
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return false
+	if not enabled():
+		if m.has_meta(META_PATH):
+			clear(m)
+		return false
 	if is_bound(m):
 		return true
-	var bn_path := resolve_path(m)
-	if bn_path.is_empty():
-		return false
-	var tex := load_texture(bn_path)
-	if tex == null:
-		return false
-	return bind(m, tex, bn_path)
+	for bn_path in candidate_paths(m, hull_code, extra_roots):
+		var tex := load_texture(bn_path)
+		if tex != null:
+			return bind(m, tex, bn_path)
+	return false
 
 
-# Convenience tree walker for trial harnesses (such as look_bench) to bind optional bent normals across
-# all active exterior materials under `root` without modifying look.gd. Returns the count of unique
-# materials that have a bent normal texture bound.
-static func apply_tree(root: Node) -> int:
-	if root == null or not enabled():
+# Production intact-hull hook (called by ship_view.gd before LOOK/damage preparation) and trial harness helper.
+# Walks every MeshInstance3D under `root`, resolves optional bent normal maps by `(hull_code, material_name)`
+# or unpooled sibling path, honors VS_BENT_NORMALS=0 cleanly, and returns the count of bound unique materials.
+static func apply_hull_tree(root: Node, hull_code := "", extra_roots: PackedStringArray = PackedStringArray()) -> int:
+	if root == null:
 		return 0
 	var seen := {}
 	var bound := 0
@@ -177,6 +263,10 @@ static func apply_tree(root: Node) -> int:
 			if seen.has(id):
 				continue
 			seen[id] = true
-			if apply(mat):
+			if apply(mat, hull_code, extra_roots):
 				bound += 1
 	return bound
+
+
+static func apply_tree(root: Node, hull_code := "") -> int:
+	return apply_hull_tree(root, hull_code)

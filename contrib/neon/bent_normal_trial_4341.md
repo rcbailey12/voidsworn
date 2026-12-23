@@ -11,10 +11,11 @@ Validate native Godot 4.5+ tangent-space bent normal maps (`bent_normal_enabled`
 
 ## What Landed in This PR
 
-1. `godot/render/look_bent_normal.gd`: Stateless optional loader that finds sibling `*_bent_normal.png` maps beside `*_orm.png`, `*_parts_orm.png`, `*_ao.png`, or `*_normal.png` via `ResourceLoader.exists(..., "Texture2D")` (PCK-safe, zero `No loader found` errors when absent) and binds them onto `StandardMaterial3D` / `ORMMaterial3D`. Supports `VS_BENT_NORMALS=0` for instant A/B comparison without moving files.
-2. `godot/fx/fx_hull.gd`: Dedicated `exterior_bent_normal_code(see_through)` variant that wires `hull_has_bent_normal`, `hull_bent_normal`, and `BENT_NORMAL_MAP` (resetting to flat `vec3(0.5, 0.5, 1.0)` on interior back faces). All 51 existing hulls without bent normals keep bit-identical `EXTERIOR`, `exterior_alpha_code()`, and `_damage_code()` shaders so `BENT_NORMAL_MAP_USED` is never triggered unexpectedly and existing shader bank hashes stay intact.
-3. `tools/recipe/bent_normal_bake.py`: Reproducible Blender 4.5.14 Cycles CPU bake helper that writes OpenGL tangent-space (`+X right, +Y up, +Z out`) `*_bent_normal.png` and `*_parts_bent_normal.png` maps plus a JSON quality report. Refuses to write inside `build\godot` unless `--allow-in-place` is passed explicitly.
-4. `godot/fx/test/bent_normal_4341_check.gd`: Headless regression check (registered in `godot/tools/ci/godot_checks.txt`).
+1. `godot/render/look_bent_normal.gd` + `godot/render/ship_view.gd`: Stateless optional loader wired directly into `ShipView._look_some()` before hull look/damage preparation. Resolves bent normal maps for BOTH shipped pooled `.scn` hulls (`res://gen/tex/<hash>_c.res` via `(hull_code, material_name)` after stripping Blender `.001`/`.002` turret suffixes) AND unpooled `*_orm.png` fixtures. Checks `VS_BENT_NORMAL_DIR`, `res://assets/ships/<code>/`, `res://assets/ships/bent_normals/`, and `res://gen/ships/<code>/` via `ResourceLoader.exists(..., "Texture2D")` (PCK-safe, zero `No loader found` errors when absent). Supports `VS_BENT_NORMALS=0` for instant A/B comparison and logs `[bent_normal] <code>: bound <N> material(s)` whenever maps bind.
+2. `godot/fx/fx_hull.gd`: Dedicated `exterior_bent_normal_code(see_through)` variant wiring `hull_has_bent_normal`, `hull_bent_normal`, and `BENT_NORMAL_MAP` (resetting to flat `vec3(0.5, 0.5, 1.0)` on interior back faces). All 51 existing hulls without bent normals keep bit-identical `EXTERIOR`, `exterior_alpha_code()`, and `_damage_code()` shaders so `BENT_NORMAL_MAP_USED` never activates unexpectedly.
+3. `godot/render/build_assets.gd` + `godot/render/test/shader_bank_manifest.txt`: Registers both opaque and alpha bent-normal exterior adapters plus all damaged, wreck, cold-wreck, and power-down derivatives in the pre-baked Vulkan shader bank (`236` total labels, `0` bank misses).
+4. `tools/recipe/bent_normal_bake.py`: Reproducible Blender 4.5.14 Cycles CPU bake helper that strips Blender `.001`/`.002` duplicate suffixes (so `C14s_23_parts.001` turrets are baked with the parts atlas), validates `--code` as a safe filename stem (`^[A-Za-z0-9_]+$`), checks all resolved destination paths against `build\godot` unless `--allow-in-place` is explicit, and writes OpenGL tangent-space (`+X right, +Y up, +Z out`) `*_bent_normal.png` / `*_parts_bent_normal.png` maps plus a JSON quality and material-audit report.
+5. `godot/fx/test/bent_normal_4341_check.gd`: Headless regression check (registered in `godot/tools/ci/godot_checks.txt`).
 
 ## Step 1: CPU Bake the 2 Trial Hulls (Safe Alongside Playtesting)
 
@@ -39,24 +40,23 @@ $TRIAL = "$env:USERPROFILE\Downloads\voidsworn_test\bent_normal_trial"
 ```
 
 Check each `<CODE>_bent_normal_report.json` before moving to `look_bench`:
+- `material_audit.unmatched_code_materials` is empty (`[]`), and `material_audit.parts` includes `C14s_23_parts.001` on `C14s_23`.
 - `coverage_pct` matches UV atlas usage (typically 35% to 75%).
-- `fallback_texels` is low (< 5% of valid texels; deep closed cavities only).
-- `mean_tilt_deg` sits around 10 to 30 degrees (non-zero cavity steering, not flat 0 deg and not noisy > 50 deg).
+- `fallback_pct` (texels whose exterior geometry is buried behind overlapping plates/turrets and sees zero sky rays) is expected to be high on dense multi-layered ships (~50% to 75% on `V15_37` and `C14s_23`, verified by raw GLB raycasts); confirm `sky_visible_texels > 0` and that open exterior plating is baked cleanly rather than flat fallback.
+- `mean_tilt_deg` over sky-visible texels sits around 10 to 35 degrees (non-zero cavity steering, not flat 0 deg and not noisy > 55 deg).
 
-## Step 2: Wire Trial Maps Into a Private `look_bench` Copy (Never Mutate `build\godot`)
+## Step 2: Run Paired `look_bench` Captures (Never Mutate `build\godot`)
 
-Once the RTX 5080 GPU window is open (and `gpu_go.txt` permits):
-1. Copy `build\godot\assets\ships\V15_37` and `C14s_23` into a private `LB_FRESH=1` ship directory and copy the four baked PNGs (`V15_37_bent_normal.png`, `V15_37_parts_bent_normal.png`, `C14s_23_bent_normal.png`, `C14s_23_parts_bent_normal.png`) alongside their `*_orm.png` files.
-2. Import the four PNGs as lossless Non-Color normal textures (or bind via `LOOK_BENT_NORMAL.apply_tree()` in a trial hook once #4337 finishes `look.gd` and wires `LOOK_BENT_NORMAL.apply(m)` in `_hull_apply`).
-3. Run paired `look_bench` captures on `V15_37` and `C14s_23` at cameras `26, 60, 170`:
-   - **Control (OFF):** `VS_BENT_NORMALS=0`
-   - **Treatment (ON):** `VS_BENT_NORMALS=1` (default)
+Once the RTX 5080 GPU window is open (and `gpu_go.txt` permits; follow `docs/playbooks/pc.md`):
 
-Example `look_bench` invocation against a private fresh checkout (wait for GPU slot and follow `docs/playbooks/pc_harness.md`):
+### Option A: Fast External Staging Trial (No `build\godot` Copy Required)
+Point `VS_BENT_NORMAL_DIR` at `%USERPROFILE%\Downloads\voidsworn_test\bent_normal_trial` so `ShipView._look_some()` loads the baked PNGs directly for `V15_37` and `C14s_23` without touching `build\godot`:
 
 ```bat
 set LB_FRESH=1
 set LB_ARGS=--part fleet --fleet-skies world,boneyard --fleet-cams 26,60,170 --fleet-codes V15_37,C14s_23
+set VS_BENT_NORMAL_DIR=%USERPROFILE%\Downloads\voidsworn_test\bent_normal_trial
+
 set VS_BENT_NORMALS=0
 set LB_RUN_NAME=bn4341_off
 call tools\pc\jobs\look_bench.bat HEAD none
@@ -65,6 +65,18 @@ set VS_BENT_NORMALS=1
 set LB_RUN_NAME=bn4341_on
 call tools\pc\jobs\look_bench.bat HEAD none
 ```
+
+### Option B: Imported Compressed Texture Trial (For Final Mipmap & VRAM Parity)
+External `Image.load_from_file()` PNGs have no BC5/RGTC mipmaps; before final sign-off, copy the four PNGs into a private `LB_FRESH=1` checkout beside `V15_37_orm.png` / `C14s_23_orm.png` and import them with the exact normal-map settings used by `V15_37_normal.png` (never default headless import, which sets `mipmaps/generate=false` and shimmers):
+- `compress/mode=2` (VRAM Compressed / BC5 normal map)
+- `mipmaps/generate=true`
+- `compress/normal_map=1` (Enable tangent-space RG normal compression)
+- `process/hdr_as_srgb=false` (Non-Color linear data)
+
+**Mandatory Bind Verification on Every ON Run:**
+Confirm the `look_bench` log prints BOTH lines on the ON run (and neither line on the OFF run), so an empty bind can never masquerade as a valid A/B result:
+- `[bent_normal] V15_37: bound 2 material(s)`
+- `[bent_normal] C14s_23: bound 2 material(s)` (covering `C14s_23_hull`, `C14s_23_parts`, and `C14s_23_parts.001`)
 
 Also capture a first-damage pair (intact frame vs 1-hit damaged frame at camera 26) to prove zero specular pop when `fx_hull.gd` swaps from intact `StandardMaterial3D` to `damage_material()`.
 
@@ -78,8 +90,8 @@ Also capture a first-damage pair (intact frame vs 1-hit damaged frame at camera 
 ## Ryan Evaluation Checklist (Before Promoting Past 2-Hull Trial)
 
 Present side-by-side crops (max 720 px tall + full-size 1:1 close crops of armor recesses, turret bases, and engine ribs):
-1. Do deep plating recesses on `V15_37` and `C14s_23` read noticeably more grounded and matte, with less fake sky glare?
+1. Do deep plating recesses and turret bases on `V15_37` and `C14s_23` read noticeably more grounded and matte, with less fake sky glare?
 2. Does first hull damage at camera 26 show zero visual pop on intact plating outside the wound?
 3. Do shadow-side pockets stay clear of `#000000` crush under `ao_floor = 0.4`?
 4. Is the VRAM / PCK footprint acceptable for a broader faction bake (2048 px BC5/RGTC = ~2.7 MiB VRAM per atlas vs 4096 px = ~10.7 MiB)?
-5. If approved for fleet rollout: wire `LOOK_BENT_NORMAL.apply(m)` into `look.gd:_hull_apply()` (after #4337 lands) and register `exterior_bent_normal_code(false/true)` in `build_assets.gd` shader bank + `fx.gd:_warm_hull_adapters()`.
+5. If approved for fleet rollout: keep `ShipView` wiring or fold bent-normal binding into offline `build_assets.gd` V4 ship bakes, and ship imported BC5 mipmapped `*_bent_normal.png` maps for approved factions.

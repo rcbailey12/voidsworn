@@ -29,7 +29,7 @@ const STATIC_CACHES := preload("res://render/static_caches.gd")
 const DT := 1.0 / 60.0
 const FIXED_SUN := "vec4(0.45, 0.70, 0.55, 0.0)"
 const MANIFEST := "res://render/test/shader_bank_manifest.txt"
-const BANK_SIZE := 204
+const BANK_SIZE := 238
 const REBUILD_WAIT_MS := 40000   # real time for one set of hull rebuilds, inside the check's 120 s
 
 

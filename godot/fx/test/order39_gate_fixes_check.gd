@@ -284,7 +284,7 @@ func _test_ssil_and_transparent_warmup(world: Node3D) -> void:
 		var t := line.strip_edges()
 		if not t.is_empty() and not t.begins_with("#"):
 			labels += 1
-	_check(labels == 204, "shader_bank_manifest.txt keeps exact 204 shader count (%d)" % labels)
+	_check(labels == 238, "shader_bank_manifest.txt keeps exact 238 shader count (%d)" % labels)
 	tmp.queue_free()
 	fx.release()
 	fx.queue_free()
