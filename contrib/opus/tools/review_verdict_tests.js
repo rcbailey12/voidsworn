@@ -283,6 +283,27 @@ for (const args of [carry, { ...merge, receipt }, { ...merge, receipt, signoff: 
   }
 }
 expectRefusal('main advanced during a carried comment on a draft', { ...merge, receipt }, { comments: passes, draft: true, mainTips: ['f'.repeat(40)] }, /Main moved to f{40}/, same);
+// R5 on PR 4364: a hold inside Markdown, or in another order or with a model version, was not read, so the pass before it carried.
+const held = 'FIX FIRST at ' + OLD;
+for (const args of [carry, { ...merge, receipt }]) {
+  for (const text of ['_Astra blind review R2: ' + held + '_', '**Astra blind review R2: ' + held + '**', '***Astra** blind review R2:* **FIX** FIRST at ' + OLD, '`Astra` blind review R2: ' + held,
+    '> _Astra blind review R2: ' + held + '_', '- __Astra__ blind review R2: ' + held, '### Astra blind review R2: ' + held, '<b>Astra</b> blind review R2: ' + held, '\n\nAstra blind review R2: ' + held,
+    'Astra 6.3 blind review R2: ' + held, '**Astra 6.3 blind review R2 | FIX FIRST | ' + OLD + '**', 'FIX FIRST | Astra 6.3 blind review R2 | `' + OLD + '`', 'Astra blind review R2: Fix first', 'Astra review R2: BLOCKING',
+    'Astra blind review R2 FIX FIRST']) {
+    expectRefusal(`the hold "${text.replace(/\s+/g, ' ').slice(0, 48)}" on ${args.verdict}`, args, { comments: [...passes, said(text)] }, /still holds this PR: codex (?:FIX FIRST|BLOCKING)/, same);
+  }
+  // R5 on PR 4364: the second head on the line under its label, or cut to fewer than 7 digits.
+  for (const end of ['\n\nHead:\n5308f9dd3', '\nHead: 5308f9', '\n\n\n\n\nHead:\n\n5308f9dd3', '\n\nCommit:\n`5308f9`', '\n\n**Head**\n- _5308_', '\nHead: beef', '\n\nNow at\n5308f9dd3', '\n\nThe PR is now at 5308f9.', ', 5308f9', '\n\nHead:\n' + BASE]) {
+    expectRefusal(`a pass with ${JSON.stringify(end).slice(0, 40)} after its head on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + end)] }, /Found: neon\./, same);
+  }
+  // What reviewers write beside a good pin still counts.
+  for (const end of ['\nBase: ' + BASE, '\nBase: main at 5308f9', '\n\nClean merge on 5308f9dd3.', '\nRefs #4361. 1050 files, all added.', '\n\nHead:\n' + OLD, '\nHead: ' + OLD.slice(0, 6), '\n\nThe commit added 1050 rows.', '\n\nReviewed 1050 files.']) {
+    expectPost(`a pass with ${JSON.stringify(end).slice(0, 40)} on ${args.verdict}`, args, { comments: [passes[0], said('Astra blind review R2: CODE PASS at ' + OLD + end)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
+  }
+}
+expectPost('a later pass lifts a hold with a model version', carry, { comments: [said('Astra 6.3 blind review R1: ' + held), ...passes] }, { merge: false, text: [proof] }, same);
+expectRefusal('a pass with a model version is not the documented header', carry, { comments: [passes[0], said('Astra 6.3 blind review R2: CODE PASS at ' + OLD)] }, /Found: neon\./, same);
+expectPost('a note that names an old hold after a pass', carry, { comments: [...passes, said('Merged after Astra FIX FIRST was fixed at ' + OLD), said('Astra review R2: CODE PASS, the FIX FIRST is fixed')] }, { merge: false, text: [proof] }, same);
 // Whatever a receipt file holds, supplying one means it has to be a proof (R1 on PR 4364: null once merged unreviewed code).
 for (const verdict of ['CARRY FORWARD', 'MERGE', 'APPROVE']) for (const bad of [null, false, 0, '', 'EQUIVALENT', [], {}, { ...receipt, old: undefined }, { ...receipt, base: [BASE] }]) {
   expectRefusal(verdict + ' refuses the receipt ' + JSON.stringify(bad), { ...carry, verdict, receipt: bad }, { comments: passes }, /new blind review/, same);
@@ -325,6 +346,8 @@ for (const [text, want] of [
   ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`, now `9fab80a49`.', null],
   ['Astra blind review R1: CODE PASS at 1234567\nBase ' + OLD, null],
   ['Astra blind review R1: CODE PASS at 1234567\nHead: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\n\nHead:\n`' + OLD + '`', OLD],
+  ['Astra blind review R1: CODE PASS\n\nHead:\n' + OLD + ' -> ' + BASE, null],
   ['Astra blind review R1: CODE PASS\nHead: 1234567\nHead: ' + OLD, null],
   ['Astra blind review R1: CODE PASS\nHead and base: ' + OLD, null],
   ['Astra blind review R1: CODE PASS, base ' + OLD, null],

@@ -13,6 +13,10 @@ const { REGISTRY: LIST, VERSION, compare } = require(CLI);
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rebase-equiv-'));
 const env = { ...process.env };
 for (const name of Object.keys(env)) if (/^GIT_/i.test(name)) delete env[name];
+// A GitHub runner has no Git name or email. So that a PC fails there too, leave out its own settings, and let
+// user.useConfigOnly below stop Windows from making a name up.
+Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
+for (const role of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${role}_NAME`]: 'Fixture', [`GIT_${role}_EMAIL`]: 'fixture@example.invalid' });
 const git = (args, input) => execFileSync('git', args, { cwd, env, input, encoding: 'utf8', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 
 // commit() only writes down what to make and returns a mark. id() is its SHA once the import has run.
@@ -174,7 +178,7 @@ for (const base of [later, flipped]) check('main moved on after the rebase', 'CH
 async function run() {
   git(['init', '-q']);
   // Settings on a PC must not change the answer.
-  for (const [key, value] of [['core.ignorecase', 'false'], ['core.autocrlf', 'true'], ['diff.noprefix', 'true'], ['diff.renames', 'copies'], ['color.ui', 'always'], ['diff.external', 'false']]) git(['config', key, value]);
+  for (const [key, value] of [['user.useConfigOnly', 'true'], ['core.ignorecase', 'false'], ['core.autocrlf', 'true'], ['diff.noprefix', 'true'], ['diff.renames', 'copies'], ['color.ui', 'always'], ['diff.external', 'false']]) git(['config', key, value]);
   const alone = commit(null, { 'other.txt': 'x\n' }, 'Unrelated history');
   git(['fast-import', '--quiet', '--export-marks=marks.txt'], Buffer.concat(stream));
   for (const line of fs.readFileSync(path.join(cwd, 'marks.txt'), 'utf8').trim().split('\n')) ids.set(...line.split(' '));

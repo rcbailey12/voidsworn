@@ -35,6 +35,9 @@ function approvalHeld(reviews) {
   return latest?.state === 'CHANGES_REQUESTED';
 }
 
+// Markdown and HTML marks are not part of a name, a verdict or a SHA, and "_" would hide where one starts.
+const plain = line => line.replace(/[_*`]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/g, ' ');
+
 // The one full SHA a verdict pins: on its first line, or on a "Head:" or "Reviewed commit:" line under it. A base does not
 // count. The header is the first line, the lines joined to it and the label lines. Any other commit in the header, a second
 // full SHA in the top lines, or another short one there with a word like "head" before it, makes the pin unclear: null.
@@ -42,25 +45,43 @@ function approvalHeld(reviews) {
 const LABEL = /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}/i;
 const MOVES = /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i;
 // Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
-const BASED = /\b(?:(?:re)?based\s+(?:on(?:to)?|at)|base)[\s:]+(?:(?:is|at|commit)[\s:]+){0,2}(?:(?:origin\/)?main[\s:@]+(?:at\s+)?)?[a-f0-9]{7,40}\b/gi;
-const NAMED = /\b(?:head|commit|tip|sha|now|pinned|reviewed)\b[^a-z0-9]*(?:(?:is|at|now|to|commit|sha|head|moved|reviewed|pinned)\b[^a-z0-9]*){0,3}([a-z0-9]{7,})/gi;
+const BASED = /\b(?:(?:re)?based\s+(?:on(?:to)?|at)|base)[\s:]+(?:(?:is|at|commit)[\s:]+){0,2}(?:(?:origin\/)?main[\s:@]+(?:at\s+)?)?[a-f0-9]{4,40}\b/gi;
+const LEAD = String.raw`\b(?:head|commit|tip|sha|now|pinned|reviewed)\b[^a-z0-9]*(?:(?:is|at|now|to|commit|sha|head|moved|reviewed|pinned)\b[^a-z0-9]*){0,3}`;
+const NAMED = new RegExp(`(${LEAD})([a-z0-9]{4,})`, 'gi');
+const ENDS_IN_LABEL = new RegExp(LEAD + '$', 'i');
 // Every run of 7 or more hex digits, also one with letters stuck to it. The start of "feedback" is not a SHA.
 const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
   (word.match(/[a-f0-9]{7,}/gi) || []).filter(id => id === word || id.length > 9 || /\d/.test(id))).map(id => id.toLowerCase());
+// Git takes 4 digits. So short, a number ("#4361", "1050 files") and a word ("added") look the same as a SHA, so in the
+// header it needs both digits and letters. Right after a label a digit is enough, and after "Head:" anything is.
+const shortIn = text => (text.match(/(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[a-f0-9]{4,6}(?![a-z0-9])/gi) || []).map(id => id.toLowerCase());
+const namedIn = line => [...line.matchAll(NAMED)].flatMap(([, lead, word]) => {
+  const colon = /\b(?:head|commit|tip|sha)\b[^a-z0-9]*:[^a-z0-9]*$/i.test(lead), sure = /\b(?:head|commit|tip|sha|at|to)\b/i.test(lead);
+  const brief = /^[a-f0-9]{4,6}$/i.test(word) && (colon || (sure && /\d/.test(word)));
+  return [...hexIn(word), ...shortIn(word), ...brief ? [word.toLowerCase()] : []];
+});
 
-function pinnedSha(top) {
-  // Markdown and HTML marks are not part of a SHA, and "_" would hide where one starts.
-  const lines = top.map(line => line.replace(/[_*`]|<\/?[a-z]{1,6}>/gi, ' '));
+function pinnedSha(body) {
+  // A label at the end of a line belongs to the SHA that starts the next line with text on it.
+  const lines = [];
+  for (let i = 0; i < body.length && lines.length < 6; i++) {
+    let line = plain(body[i]);
+    if (ENDS_IN_LABEL.test(line)) {
+      let next = i + 1;
+      while (next < body.length && !plain(body[next]).trim()) next++;
+      if (next < body.length && /^\W*[a-f0-9]{4,}(?![a-z0-9])/i.test(plain(body[next]))) { line += ' ' + plain(body[next]); i = next; }
+    }
+    lines.push(line);
+  }
   const joined = lines.findIndex(line => !line.trim());
   const labels = lines.slice(1).filter(line => LABEL.test(line));
   if ([lines[0], ...labels].some(line => MOVES.test(line))) return null;
   const left = lines.map(line => line.replace(BASED, ' '));
   const header = left.filter((_, i) => i === 0 || joined < 0 || i < joined || LABEL.test(lines[i]));
-  const named = left.flatMap(line => [...line.matchAll(NAMED)].flatMap(m => hexIn(m[1])));
   const full = left.flatMap(hexIn).filter(id => id.length >= 40);
   const sha = full[0];
   // The start of the same SHA is not another commit.
-  if (sha?.length !== 40 || [...full, ...named, ...header.flatMap(hexIn)].some(id => !sha.startsWith(id))) return null;
+  if (sha?.length !== 40 || [...full, ...left.flatMap(namedIn), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
   const first = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
   const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
   return first.test(left[0]) || left.slice(1).some(line => LABEL.test(line) && label.test(line)) ? sha : null;
@@ -81,18 +102,29 @@ function authorFamilies(branch, named) {
   return authors;
 }
 
+// A pass counts only with the header REVIEW_PROTOCOL section 5 asks for. A hold counts in any order and with any extra word,
+// as in "Astra 6.3 blind review R1 | FIX FIRST": an unread hold would let the reviews before it carry.
+const VERDICT = /^\W*(\w+) (?:blind review R\d+|\(review\)) ?: \W*([A-Z][A-Z ]*[A-Z])\b/;
+const REVIEW_BY = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})(?: v?\\d+(?:\\.\\d+)*)? (?:\\w+ )?\\(?review\\b`, 'i');
+const FIRST_WORD = /\b(?:CODE PASS|FIX[ -]FIRST|BLOCKING|BLOCKED|REQUEST(?:S|ED)? CHANGES|CHANGES REQUESTED|APPROVE WITH CHANGES)\b/i;
+function verdictIn(line) {
+  const m = VERDICT.exec(line);
+  if (m) return [SIGNERS.get(m[1].toLowerCase()), m[2]];
+  const by = REVIEW_BY.exec(line), word = FIRST_WORD.exec(line)?.[0].toUpperCase();
+  return by && word && word !== 'CODE PASS' ? [SIGNERS.get(by[1].toLowerCase()), word] : [];
+}
+
 // The newest code verdict from each signer, on this exact commit or (with no sha) on any. Comments come oldest first.
 function verdictsAt(comments, sha) {
   const latest = new Map();
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
-    const top = String(body || '').split(/\r?\n/).slice(0, 6);
-    const m = /^\W*(\w+) (?:blind review R\d+|\(review\)): \W*([A-Z][A-Z ]*[A-Z])\b/.exec(top[0]);
-    const signer = SIGNERS.get(m?.[1].toLowerCase());
-    if (!signer || NOT_CODE.includes(m[2])) continue;
-    const pinned = pinnedSha(top);
+    const lines = String(body || '').trimStart().split(/\r?\n/);
+    const [signer, verdict] = verdictIn(plain(lines[0]));
+    if (!signer || NOT_CODE.includes(verdict)) continue;
+    const pinned = pinnedSha(lines);
     // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
-    if (sha ? pinned === sha : pinned || m[2] !== 'CODE PASS') latest.set(signer, m[2]);
+    if (sha ? pinned === sha : pinned || verdict !== 'CODE PASS') latest.set(signer, verdict);
   }
   return latest;
 }
