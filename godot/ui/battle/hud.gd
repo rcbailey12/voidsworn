@@ -2932,19 +2932,38 @@ static func _refit(c: Control) -> void:
 		c.reset_size()
 
 
+# Issue 4338: size toast_lbl to exact wrapped height for cw (including Label line_spacing) before placing so narrowed
+# toasts at 1.3x never clip lines or under-report their height to clear_tip_position().
+func _fit_toast_width(cw: float, natural: float) -> void:
+	if cw < natural:
+		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		toast_lbl.custom_minimum_size = Vector2(cw, 0.0)
+		toast_lbl.size.x = cw
+		var lines := maxi(1, toast_lbl.get_line_count())
+		var ls := toast_lbl.get_theme_constant("line_spacing")
+		var h_lines := float(lines * toast_lbl.get_line_height() + maxi(0, lines - 1) * ls)
+		var h_font := font_semi.get_multiline_string_size(
+			toast_lbl.text, HORIZONTAL_ALIGNMENT_CENTER, cw, s(19), -1,
+			TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE).y
+		var h := ceilf(maxf(h_lines, h_font)) + float(s(8))
+		toast_lbl.custom_minimum_size = Vector2(cw, h)
+		toast_lbl.size = Vector2(cw, h)
+	else:
+		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		toast_lbl.custom_minimum_size = Vector2.ZERO
+		_refit(toast_lbl)
+
+
 # Issue 4338: reset wrap state cleanly each frame, keep multi-line toasts clear of every active HUD obstacle (comms_slot,
 # banner, tipcard, terrain legend, full/folded log, pinned target card, and all ledger blockers), and narrow wrap width
-# when obstacles compete so 3-line toasts at 1.3x never overlap the log or terrain key.
+# when obstacles compete so 3-line toasts at 1.3x never overlap the log or terrain key or clip lines.
 func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 	toast_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	toast_lbl.custom_minimum_size = Vector2.ZERO
 	var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
 	var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
 	var w := minf(natural, room)
-	if natural > room:
-		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		toast_lbl.custom_minimum_size.x = w
-	_refit(toast_lbl)
+	_fit_toast_width(w, natural)
 	w = toast_lbl.size.x
 	var top_y := float(s(96))
 	if banner_up:
@@ -3008,13 +3027,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 
 	for try_gap: float in [gap, float(s(2)), 0.0]:
 		for cw: float in widths:
-			if cw < natural:
-				toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				toast_lbl.custom_minimum_size.x = cw
-			else:
-				toast_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-				toast_lbl.custom_minimum_size.x = 0.0
-			_refit(toast_lbl)
+			_fit_toast_width(cw, natural)
 			var want := Vector2(clampf((col.x + col.y) * 0.5 - toast_lbl.size.x * 0.5, col.x, maxf(col.x, col.y - toast_lbl.size.x)), top_y)
 			var spot := clear_tip_position(want, toast_lbl.size, bounds, avoid, try_gap)
 			if spot.is_finite():
@@ -3022,6 +3035,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 				return
 
 	# Final fallback if a degenerate window leaves zero clear pixels at any width.
+	_fit_toast_width(w, natural)
 	var p := tip_spot(pref, toast_lbl.size, col, top_y, maxf(top_y, vs.y - toast_lbl.size.y - float(s(M))), gap, 0.0, avoid)
 	toast_lbl.position = p.round()
 

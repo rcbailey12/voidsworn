@@ -73,6 +73,22 @@ func _wait(sec: float) -> void:
 	await process_frame
 
 
+# Deterministic wait for offset_transform / kit motion tweens to settle, safe under low FPS (e.g. --fixed-fps 15).
+func _wait_settled(nodes: Array, max_frames := 60) -> void:
+	for _i in max_frames:
+		var busy := false
+		for n in nodes:
+			if not is_instance_valid(n):
+				continue
+			if n.has_meta("t3_ot_tween") or n.has_meta("t3_motion") or n.get_meta("t3_ot_holding", false) or n.get_meta("t3_press_hold", false):
+				busy = true
+				break
+		if not busy:
+			break
+		await process_frame
+	await process_frame
+
+
 func _run() -> void:
 	root.content_scale_size = Vector2i.ZERO
 	await _check_transform_offsets()
@@ -116,13 +132,13 @@ func _check_press_exit_and_pause_menu() -> void:
 	for b: Button in [btn_cmd, btn_well, btn_h5]:
 		b.notification(Control.NOTIFICATION_MOUSE_ENTER)
 		b.mouse_entered.emit()
-		await _frames(2)
+		await _wait_settled([b])
 		check(b.is_hovered(), "press-exit %s: hovered before press" % b.text)
 		b.pressed.emit()
 		await _frames(1)
 		b.notification(Control.NOTIFICATION_MOUSE_EXIT)
 		b.mouse_exited.emit()
-		await _wait(0.35)
+		await _wait_settled([b])
 		check(not b.is_hovered() and b.offset_transform_position.is_equal_approx(Vector2.ZERO)
 			and b.offset_transform_scale.is_equal_approx(Vector2.ONE) and not b.offset_transform_enabled,
 			"press-exit %s: immediate exit mid-hold settles cleanly to zero offset and disabled" % b.text)
@@ -130,12 +146,12 @@ func _check_press_exit_and_pause_menu() -> void:
 	# Part 2: pointer exits mid-rebound (right after PRESS_HOLD) -> single tween owner settles cleanly to zero.
 	btn_cmd.notification(Control.NOTIFICATION_MOUSE_ENTER)
 	btn_cmd.mouse_entered.emit()
-	await _frames(2)
+	await _wait_settled([btn_cmd])
 	btn_cmd.pressed.emit()
 	await _wait(Kit.PRESS_HOLD + 0.015)
 	btn_cmd.notification(Control.NOTIFICATION_MOUSE_EXIT)
 	btn_cmd.mouse_exited.emit()
-	await _wait(0.25)
+	await _wait_settled([btn_cmd])
 	check(not btn_cmd.is_hovered() and btn_cmd.offset_transform_position.is_equal_approx(Vector2.ZERO)
 		and not btn_cmd.offset_transform_enabled,
 		"press-exit mid-rebound: settles cleanly to zero offset and disabled")
@@ -174,7 +190,7 @@ func world_bc7_available() -> bool: return true
 			pm.close_settings()
 		else:
 			pm.close_help()
-		await _wait(0.35)
+		await _wait_settled([b])
 		check(b.offset_transform_position.is_equal_approx(Vector2.ZERO) and not b.offset_transform_enabled,
 			"PauseMenu %s: zero offset and disabled after drawer open + close (got %s, enabled=%s)" % [btn_id, str(b.offset_transform_position), str(b.offset_transform_enabled)])
 	pm.close()
@@ -243,12 +259,15 @@ func _check_transform_offsets() -> void:
 				"%s: Container enter shifts visual offset only (0.0 px layout shift on panel and sibling)" % tag)
 
 			# Hover lift on b1 & b4 keeps layout rects identical and visual_only = true.
+			# Pair NOTIFICATION_MOUSE_ENTER with mouse_entered so is_hovered() is true (deterministic at 15 FPS and under load).
+			b1.notification(Control.NOTIFICATION_MOUSE_ENTER)
 			b1.mouse_entered.emit()
+			b4.notification(Control.NOTIFICATION_MOUSE_ENTER)
 			b4.mouse_entered.emit()
-			await _wait(Kit.HOVER_TIME + 0.03)
-			check(b1.offset_transform_enabled and b1.offset_transform_visual_only and b1.offset_transform_position.y < 0.0,
+			await _wait_settled([b1, b4])
+			check(b1.is_hovered() and b1.offset_transform_enabled and b1.offset_transform_visual_only and b1.offset_transform_position.y < 0.0,
 				"%s: Kit.button hover applies visual-only upward lift" % tag)
-			check(b4.offset_transform_enabled and b4.offset_transform_visual_only and b4.offset_transform_position.y < 0.0,
+			check(b4.is_hovered() and b4.offset_transform_enabled and b4.offset_transform_visual_only and b4.offset_transform_position.y < 0.0,
 				"%s: H5.wire_button_offset hover applies visual-only upward lift" % tag)
 			check(b1.get_global_rect().is_equal_approx(b1_rect0) and b2.get_global_rect().is_equal_approx(b2_rect0)
 				and b3.get_global_rect().is_equal_approx(b3_rect0) and b4.get_global_rect().is_equal_approx(b4_rect0),
@@ -273,9 +292,11 @@ func _check_transform_offsets() -> void:
 				"%s: wire_pick selection produces 0.0 px layout shift" % tag)
 
 			# Hover exit + press settle returns cleanly to rest (offset_transform_enabled == false).
+			b1.notification(Control.NOTIFICATION_MOUSE_EXIT)
 			b1.mouse_exited.emit()
+			b4.notification(Control.NOTIFICATION_MOUSE_EXIT)
 			b4.mouse_exited.emit()
-			await _wait(maxf(Kit.SCAN_TIME, Kit.PRESS_HOLD + Kit.PRESS_RETURN + Kit.HOVER_TIME) + 0.12)
+			await _wait_settled([panel, b1, b3, b4])
 			check(not panel.offset_transform_enabled and panel.offset_transform_position.is_equal_approx(Vector2.ZERO),
 				"%s: panel arrival settles to zero offset and disables offset_transform" % tag)
 			check(not b1.offset_transform_enabled and b1.offset_transform_position.is_equal_approx(Vector2.ZERO)
@@ -459,6 +480,7 @@ func _feed_hud(h, ship_count: int) -> void:
 
 func _check_hud_comms_banner_toast() -> void:
 	var two_line := "Reinforcements jump in at the far edge of the field next round, and a solar flare will knock every shield offline."
+	var undo_line := "Nothing to undo. A move can be taken back only until the ship fires, rams or uses an ability."
 	var three_line := "Reinforcements: Ashfall Breaker, Ashfall Breaker, Ashfall Cutter, Ashfall Cutter, Ashfall Hulk, Ashfall Hulk, Ashfall Tender and two wings of strike craft join the enemy line next round."
 	for size: Vector2i in SIZES:
 		for scale: float in SCALES:
@@ -475,10 +497,10 @@ func _check_hud_comms_banner_toast() -> void:
 				h.comms.enqueue(Comms.Kind.HAIL, {"id": "adm", "name": "Admiral Roderic Vex"},
 					"The lane is clear and the guns are warm. Hold formation and stay close now.")
 				h.comms._process(0.0)
-				for case_i in 5:
+				for case_i in 6:
 					var with_chip := case_i in [2, 4]
 					var with_tip := case_i in [3, 4]
-					var toast_txt := three_line if case_i >= 1 else two_line
+					var toast_txt := undo_line if case_i == 5 else (three_line if case_i >= 1 else two_line)
 					var tag := "hud %dx%d@%.2f %d-ship case %d" % [size.x, size.y, scale, count, case_i]
 					if with_tip:
 						h.show_tipcard("t4338", "Tactical notice", "Click an enemy beyond weapon range to plan a burn into range before committing.")
@@ -487,9 +509,7 @@ func _check_hud_comms_banner_toast() -> void:
 					h.set_chip("Enemy fleet moving..." if with_chip else "")
 					h.banner("Round 2", Color.WHITE, 2.0)
 					h.toast(toast_txt)
-					h._layout()
 					await _frames(2)
-					h._layout()
 					var slot: Rect2 = h.ledger.comms_slot
 					var br: Rect2 = h.banner_lbl.get_global_rect()
 					var tr: Rect2 = h.toast_lbl.get_global_rect()
@@ -497,6 +517,9 @@ func _check_hud_comms_banner_toast() -> void:
 					var vp := Rect2(Vector2.ZERO, Vector2(size))
 					check(slot.has_area() and h.comms.visible, "%s: beside-list comms_slot is active (%s)" % [tag, slot])
 					check(tr.has_area() and br.has_area(), "%s: banner and toast are visible" % tag)
+					# R2 regression (Opus blocker): narrowed wrapped toast must draw ALL lines with 0 clipped lines.
+					check(h.toast_lbl.get_visible_line_count() == h.toast_lbl.get_line_count(),
+						"%s: toast draws all wrapped lines (%d of %d, size %s)" % [tag, h.toast_lbl.get_visible_line_count(), h.toast_lbl.get_line_count(), str(h.toast_lbl.size)])
 					check(not tr.intersects(slot), "%s: toast clears comms_slot (%s vs %s)" % [tag, tr, slot])
 					check(not tr.intersects(cr), "%s: toast clears comms banner (%s vs %s)" % [tag, tr, cr])
 					check(not tr.intersects(br), "%s: toast clears Round Banner (%s vs %s)" % [tag, tr, br])
@@ -514,15 +537,15 @@ func _check_hud_comms_banner_toast() -> void:
 						check(not tr.intersects(h.legend.get_global_rect()), "%s: toast clears terrain legend (%s vs %s)" % [tag, tr, h.legend.get_global_rect()])
 					if with_tip and h.tipcard != null and h.tipcard.visible:
 						check(not tr.intersects(h.tipcard.get_global_rect()), "%s: toast clears teaching tipcard (%s vs %s)" % [tag, tr, h.tipcard.get_global_rect()])
-				# Verify subsequent short toast resets autowrap_mode and custom_minimum_size.x cleanly.
+				# Verify subsequent short toast resets autowrap_mode and custom_minimum_size cleanly.
 				h.hide_tipcard()
 				h.set_chip("")
 				h.banner_lbl.text = ""
 				h.banner_lbl.modulate.a = 0.0
 				h.toast("Hull braced.")
-				h._layout()
-				await _frames(1)
-				check(h.toast_lbl.autowrap_mode == TextServer.AUTOWRAP_OFF and is_zero_approx(h.toast_lbl.custom_minimum_size.x),
+				await _frames(2)
+				check(h.toast_lbl.autowrap_mode == TextServer.AUTOWRAP_OFF and h.toast_lbl.custom_minimum_size.is_equal_approx(Vector2.ZERO)
+					and h.toast_lbl.get_visible_line_count() == 1,
 					"hud %dx%d@%.2f %d-ship: short toast resets wrap state cleanly" % [size.x, size.y, scale, count])
 				h.toast("")
 			h.comms.set_process(true)
