@@ -78,9 +78,14 @@ try {
   check('shifted lines and a registry row', 'EQUIVALENT', old, good, main);
   check('registry row in the other order', 'EQUIVALENT', old, head({}, [row, theirs]), main);
   const first = text => text.replace('func three():\n', 'func three():\n\tprint(1)\n');
-  const near = commit(root, { [APP]: app({ three: ['\tb += 7'] }) }, 'Main nearby');
-  check('main changed a context line of the hunk', 'EQUIVALENT', commit(root, { [APP]: first(app()) }, 'Mine'),
-    commit(near, { [APP]: first(app({ three: ['\tb += 7'] })) }, 'Mine'), near, r => assert.deepEqual(r.commits.map(c => c.mark), ['!']));
+  // The context above the hunk is the end of zero(). The hunk is in three().
+  const joined = (end, mine = '') => 'func zero():\n\t' + end + '\n\nfunc three():\n' + mine + '\tvar a := 1\n\treturn a\n';
+  const far = commit(root, { 'godot/near.gd': joined('pass') }, 'Start'), near = commit(far, { 'godot/near.gd': joined('return') }, 'Main nearby');
+  check('main changed a context line in another function', 'EQUIVALENT', commit(far, { 'godot/near.gd': joined('pass', '\tprint(1)\n') }, 'Mine'),
+    commit(near, { 'godot/near.gd': joined('return', '\tprint(1)\n') }, 'Mine'), near, r => assert.deepEqual(r.commits.map(c => c.mark), ['!']));
+  const same = commit(root, { [APP]: app({ three: ['\tb += 7'] }) }, 'Main in the same function');
+  check('main changed another line of the same function', 'CHANGED', commit(root, { [APP]: first(app()) }, 'Mine'),
+    commit(same, { [APP]: first(app({ three: ['\tb += 7'] })) }, 'Mine'), same);
   check('a new message alone', 'EQUIVALENT', old, commit(main, { [APP]: app({ ...shifted, two: mine }), [LIST]: list(theirs, row) }, 'Reworded'), main);
 
   check('one logic line edited', 'CHANGED', old, head({ two: ['\ta += 11'] }), main, r => {
@@ -127,8 +132,34 @@ try {
     text => text.replace('\tgold += 1\n', ''));
   sits('the enclosing function got another argument', 'CHANGED', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'charge').replace('grant()', 'grant(twice)'), plusFive);
   sits('another function was renamed', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'spend'), plusFive);
-  sits('a new function and comments came above', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'),
-    '# Bank\nfunc fresh():\n\tpass\n\n' + pair('grant', 'charge').replace('\tvar gold', '# old note\n\t# gold\n\tvar gold'), plusFive);
+  sits('a new function and comments came above', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'), '# Bank\nfunc fresh():\n\tpass\n\n# Money\n' + pair('grant', 'charge'), plusFive);
+  sits('a comment before the next function changed', 'EQUIVALENT', 'godot/bank.gd', pair('grant', '# Old note\nfunc charge').replace('func # Old note\n', '# Old note\n').replace('()()', '()'),
+    pair('grant', '# New note\nfunc charge').replace('func # New note\n', '# New note\n').replace('()()', '()'), plusFive);
+  // R2 on PR 4364: the end of a long signature, or a sibling condition, hid what the hunk really sits in.
+  const signature = (a, b, open, close, lead, tail) => [a, b].map((name, i) => [`${lead}${name}(`, `\t\tx${i},`, `\t\ty${i}`, `\t${open}`, `\t\tx${i} += 2`, `\t\treturn x${i}`, ...tail ? ['\t' + tail] : [], ''].join('\n')).join('\n') + close;
+  const inner = (a, b) => 'class Bank:\n' + signature(a, b, ') -> int:', '', '\tfunc ', '');
+  sits('inner class methods with long signatures swapped names', 'CHANGED', 'godot/inner.gd', inner('grant', 'charge'), inner('charge', 'grant'), text => text.replace('x0 += 2', 'x0 += 3'),
+    r => assert.ok(r.changes[0].enclosing[0].old.length));
+  const outer = (a, b) => signature(a, b, ') -> int:', '', '\tfunc ', '').replace(/^\t/gm, '');
+  sits('top-level functions with long signatures swapped names', 'CHANGED', 'godot/outer.gd', outer('grant', 'charge'), outer('charge', 'grant'), text => text.replace('x0 += 2', 'x0 += 3'));
+  const methods = (a, b) => 'class Bank {\n' + signature(a, b, ') {', '}\n', '\t', '}');
+  sits('JS class methods with long signatures swapped names', 'CHANGED', 'tools/bank.js', methods('grant', 'charge'), methods('charge', 'grant'), text => text.replace('x0 += 2', 'x0 += 3'));
+  const short = (a, b) => `class Bank {\n\t${a}(x) {\n\t\tconst n = 1;\n\t\tx += 2;\n\t\treturn x;\n\t}\n\n\t${b}(y) {\n\t\tconst m = 2;\n\t\treturn y;\n\t}\n}\n`;
+  sits('JS class methods swapped names', 'CHANGED', 'tools/bank.js', short('grant', 'charge'), short('charge', 'grant'), text => text.replace('x += 2', 'x += 3'));
+  const either = test => `func end(won):\n\tif ${test}:\n\t\tvar a := 1\n\t\tcheer(a)\n\telse:\n\t\tvar b := 1\n\t\tmourn(b)\n\treturn 0\n`;
+  sits('the if above an else flipped', 'CHANGED', 'godot/end.gd', either('won'), either('not won'), text => text.replace('mourn(b)', 'mourn(b + 1)'));
+  const top = test => `if ${test}:\n    a = 1\n    cheer(a)\nelse:\n    b = 1\n    mourn(b)\n`;
+  sits('a top-level if above an else flipped', 'CHANGED', 'tools/end.py', top('won'), top('not won'), text => text.replace('mourn(b)', 'mourn(b + 1)'));
+  const match = value => `func pick(kind):\n\tmatch kind:\n\t\t${value}:\n\t\t\tvar a := 1\n\t\t\tuse(a)\n\t\t_:\n\t\t\tvar b := 2\n\t\t\tuse(b)\n`;
+  sits('an earlier match arm changed', 'CHANGED', 'godot/pick.gd', match('1'), match('2'), text => text.replace('use(b)', 'use(b + 1)'));
+  const guarded = word => `shader_type spatial;\n#${word} FANCY\nuniform float a;\n\nvoid fragment() {\n  float x = 1.0;\n  use(x);\n}\n#endif\n`;
+  sits('a shader condition around the function flipped', 'CHANGED', 'godot/c.gdshader', guarded('ifdef'), guarded('ifndef'), text => text.replace('use(x)', 'use(x * 2.0)'));
+  const nested = test => `func make():\n\tif ${test}:\n\t\tvar a := 1\n\t\tcode = """\nvoid fragment() {\n  float x = 1.0;\n  use(x);\n}\n"""\n`;
+  sits('the condition around an embedded shader flipped', 'CHANGED', 'godot/make.gd', nested('ok'), nested('not ok'), text => text.replace('use(x)', 'use(x * 2.0)'));
+  const labels = (a, b) => `@echo off\n:${a}\nset X=1\nset Y=1\nrun one\nexit /b\n:${b}\nset X=2\nset Y=2\nrun two\nexit /b\n`;
+  sits('two batch labels swapped', 'CHANGED', 'tools/go.bat', labels('keep', 'wipe'), labels('wipe', 'keep'), text => text.replace('run one', 'run one fast'));
+  sits('a new function beside one that main changed', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'charge').replace('var gold := 1', 'var gold := 7'),
+    text => text + '\nfunc audit():\n\treturn 0\n');
   const classes = (a, b) => ['class ' + a + ':', '\tfunc step():', '\t\tvar n := 1', '\t\tn += 1', '\t\treturn n', '', 'class ' + b + ':', '\tfunc step():', '\t\treturn 0', ''].join('\n');
   sits('two inner classes swapped names', 'CHANGED', 'godot/inner.gd', classes('Hull', 'Shield'), classes('Shield', 'Hull'), text => text.replace('n += 1', 'n += 5'));
   const branchy = test => ['func hit(hp):', '\tif ' + test + ':', '\t\tvar n := 1', '\t\tn += 1', '\t\treturn n', '\treturn 0', ''].join('\n');

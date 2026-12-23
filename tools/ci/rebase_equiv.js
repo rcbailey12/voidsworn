@@ -8,8 +8,9 @@
 //   2. git's own merge of the old branch onto the new branch's base gives the new head's tree, file for file. This is what
 //      catches a hunk that kept its text but moved, which comparing patch text alone cannot see;
 //   3. the whole branch adds and removes the same lines, in the same order, in the same files;
-//   4. each of those hunks still sits inside the same function, class, block and section. Main can rename or swap functions
-//      around a hunk that git then replays cleanly into the wrong one, so tests 2 and 3 pass and the meaning changes;
+//   4. main changed no line of the top-level function, class, declaration or section around any of those hunks. Main can
+//      swap two names or flip a condition around a hunk that git then replays cleanly, so tests 2 and 3 pass and the
+//      meaning changes;
 //   5. git range-diff pairs every commit in order, and a pair it marks "!" differs only in context lines or message.
 // An allowed registry (a one-line-per-entry list) skips only tests 2 and 4, because parallel additions may land in another order.
 // Its own added and removed lines must still be the reviewed ones.
@@ -68,57 +69,69 @@ function hunks(git, from, to, file) {
   return found;
 }
 
-// The kinds of top-level line that can own the text below them. The nearest one of each kind counts, so a function in an
-// embedded shader does not hide the constant that holds the shader.
+// The kinds of top-level line that can own the text below them, for text that no block below catches. The nearest of each counts.
 const OWNERS = [
   /^[A-Za-z_$]/, // git's own default for a function line
   /^(?:(?:export|default|async|static|abstract|public|private)\s+)*(?:func|function|def|class|class_name|struct|enum|interface)\b/,
   /^[A-Za-z_$@].*(?:"""|'''|`)/,
-  /^\[/, // a section of a scene, resource, ini or toml file
 ];
-const HEADING = /^#{1,6}\s/;
+const HEADINGS = [1, 2, 3, 4, 5, 6].map(level => new RegExp(`^#{${level}}\\s`));
 const COMMENT = /^\s*(?:#|\/\/|\/\*|\*)/;
-const BRACKETS = /^[\s{}()[\],;]*$/;
-const indent = line => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
+// A line that starts a new top-level block. Closing brackets, a brace alone and "else" belong to the block above them.
+function startsBlock(file) {
+  if (/\.(?:md|markdown)$/i.test(file)) return line => /^#{1,6}\s/.test(line);
+  if (/\.(?:tscn|tres|godot|cfg|ini|toml|import)$/i.test(file)) return line => line.startsWith('[');
+  if (/\.(?:bat|cmd)$/i.test(file)) return line => /^:[A-Za-z_]/.test(line);
+  return line => /^[\w$@[<-]/.test(line) && !/^(?:else|elif|elseif|except|finally|catch|then|do|done|fi|esac)\b/i.test(line);
+}
 
-// Every line that encloses the text at one place in a file: each less indented line above it, then the top-level owners.
-function enclosing(text, at, depth, prose) {
-  const found = [];
-  const blank = i => !(text[i] || '').trim();
-  let left = depth;
-  for (let i = at - 1; i >= 0 && left > 0; i--) {
-    if (blank(i) || (!prose && COMMENT.test(text[i])) || indent(text[i]) >= left) continue;
-    left = indent(text[i]);
-    found.push(text[i]);
-    if (!BRACKETS.test(text[i])) continue;
-    // A bracket alone names nothing. The line before it (a function) or after it (the first field of an entry) does.
-    for (const step of [-1, 1]) {
-      let j = i + step;
-      while (j >= 0 && j < text.length && blank(j)) j += step;
-      found.push(text[j] ?? '');
-    }
+// The complete top-level blocks a hunk touches: whole functions, classes and sections, with every signature line and every
+// condition in them. If main changed any line there, a person has to look. A guess at the one line that matters can be wrong.
+function enclosing(text, at, count, file) {
+  const starts = startsBlock(file), prose = /\.(?:md|markdown)$/i.test(file);
+  const blank = i => !text[i].trim();
+  // Top-level looking lines inside a string (an embedded shader) start nothing. A miscount only makes a block larger.
+  const quote = /\.[cm]?[jt]s$/i.test(file) ? /`/g : /"""|'''/g;
+  const start = [];
+  let open = false;
+  for (const line of text) {
+    start.push(!open && starts(line));
+    if (!prose && (line.match(quote) || []).length % 2) open = !open;
   }
-  for (const kind of prose ? [HEADING] : OWNERS) {
+  let first = at, last = at + count - 1;
+  while (first < (count ? last : text.length) && blank(first)) first++;
+  const found = [];
+  // A gap between two blocks is inside neither.
+  if (count || (first < text.length && !start[first])) {
+    while (first > 0 && !start[first]) first--;
+    // A decorator on its own line belongs to what follows it.
+    while (first > 0 && /^@\w+(?:\(.*\))?\s*$/.test(text[first - 1])) first--;
+    last = Math.max(last, first);
+    while (last + 1 < text.length && !start[last + 1]) last++;
+    // Blank lines and comments at the end lead into the next block.
+    while (last > first && last >= at + count && (blank(last) || (!prose && /^\S/.test(text[last]) && COMMENT.test(text[last])))) last--;
+    found.push(...text.slice(first, last + 1));
+  }
+  for (const kind of prose ? HEADINGS : OWNERS) {
     let i = at - 1;
     while (i >= 0 && !kind.test(text[i])) i--;
-    found.push(i < 0 ? '' : text[i]);
+    if (i >= 0) found.push(text[i]);
   }
+  // Shader conditions can wrap whole functions.
+  if (!prose) found.push(...text.slice(0, at).filter(line => /^\s*#(?:if|ifdef|ifndef|elif|else|endif)\b/.test(line)));
   return found;
 }
 
-// Where each hunk sits, in the file before the change and in the file after it.
+// What each hunk sits in, in the file before the change and in the file after it.
 function places(git, entry, list, file) {
-  const read = oid => /^0+$/.test(oid) ? [] : git(['cat-file', 'blob', oid]).out.split('\n').map(line => line.replace(/\r$/, ''));
-  const before = read(entry.oldOid), after = read(entry.newOid), prose = /\.(?:md|markdown)$/i.test(file);
+  const read = oid => git(['cat-file', 'blob', oid]).out.split('\n').map(line => line.replace(/\r$/, ''));
+  const before = read(entry.oldOid), after = read(entry.newOid);
   return list.map(h => {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h.at);
     if (!m) throw new Error('Could not read a hunk of ' + utf8(file));
     // With a count of 0 the number names the line above the gap.
-    const start = (line, count) => Number(line) - (count === '0' ? 0 : 1);
-    const first = h.lines.map(line => line.slice(1)).find(line => line.trim());
-    // Blank lines have no depth of their own, so every enclosing block counts.
-    const depth = first === undefined ? Infinity : indent(first);
-    return [enclosing(before, start(m[1], m[2]), depth, prose), enclosing(after, start(m[3], m[4]), depth, prose)];
+    const side = (text, line, count = '1') => enclosing(text, Number(line) - (count === '0' ? 0 : 1), Number(count), file);
+    return { before: side(before, m[1], m[2]), after: side(after, m[3], m[4]) };
   });
 }
 
@@ -154,8 +167,13 @@ function comparePatches(git, [oldFrom, oldTo], [newFrom, newTo], where, registry
       const moved = was.map((_, i) => i).filter(i => JSON.stringify(there[i]) !== JSON.stringify(here[i]));
       if (moved.length) {
         report('the enclosing function, block or section differs', moved.map(i => was[i]), moved.map(i => now[i]));
-        const inside = pair => [...new Set(pair.flat())].filter(Boolean).map(utf8);
-        changes.at(-1).enclosing = moved.map(i => ({ old: inside(there[i]), new: inside(here[i]) }));
+        // Name the lines that differ. When only their order does, give all of them.
+        const differ = (one, other) => {
+          const lines = [...one.before, ...one.after], left = new Set([...other.before, ...other.after]);
+          const own = lines.filter(line => !left.has(line));
+          return [...new Set(own.length ? own : lines)].map(utf8);
+        };
+        changes.at(-1).enclosing = moved.map(i => ({ old: differ(there[i], here[i]), new: differ(here[i], there[i]) }));
       }
       continue;
     }

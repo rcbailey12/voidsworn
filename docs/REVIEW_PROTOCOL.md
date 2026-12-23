@@ -59,7 +59,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
     so a verdict given only in T3 or chat must first be posted. Any reviewer's open `FIX FIRST` stops it.
     To count, a verdict opens with the model's own name (`Neon`, `Opus`, `Astra`, `DeepSeek`), never `Board`, and gives the
-    full 40-character head SHA on that line or on a `Head:` line just under it. When the branch name does not say which
+    full 40-character head SHA on that line or on a `Head:` line just under it, with no other SHA there but the base. When the branch name does not say which
     family built it (`work/`), add `--author-family <family>`, once for each family that wrote code on it.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` while the newest finished main checks run failed. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.

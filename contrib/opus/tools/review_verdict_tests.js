@@ -207,6 +207,8 @@ for (const [name, args, options, message, compare = same] of [
   ['a pass at a short SHA over the old base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS at 1234567\nBase ' + OLD)] }, /Found: neon\./],
   ['a pass that names the old commit only as its base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nBase: ' + OLD)] }, /Found: neon\./],
   ['a pass with no commit after a hold', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE), said('Astra blind review R4: CODE PASS')] }, /codex FIX FIRST/],
+  ['a pass for a head that moved on', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead moved from ' + OLD + ' to ' + BASE)] }, /Found: neon\./],
+  ['a pass with an arrow between two heads', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead: ' + OLD + ' -> ' + BASE)] }, /Found: neon\./],
   ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
   ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
   ['passes on another commit', carry, { comments: passes.map(c => said(c.body.replaceAll(OLD, BASE))) }, /Found: none/],
@@ -241,7 +243,9 @@ for (const [text, want] of [
   ['Opus blind review R1: FIX FIRST\n\nHead verified twice by API and `git ls-remote`: `' + OLD + '`.', OLD],
   ['Astra blind review R1: FIX FIRST\nReviewed ' + OLD + '. Refs #1', OLD],
   ['Astra blind review R1: CODE PASS (base ' + BASE + ', head ' + OLD + ')', OLD],
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`). Rebase-delta review against `f735d188c`.', OLD],
   // Not a pin.
+  ['Opus blind review R6: CODE PASS\n\nHead: `' + OLD + '`, now `9fab80a49`.', null],
   ['Astra blind review R1: CODE PASS at 1234567\nBase ' + OLD, null],
   ['Astra blind review R1: CODE PASS at 1234567\nHead: ' + OLD, null],
   ['Astra blind review R1: CODE PASS\nHead: 1234567\nHead: ' + OLD, null],
@@ -250,6 +254,13 @@ for (const [text, want] of [
   ['Astra blind review R1: CODE PASS, based at ' + OLD, null],
   ['Astra blind review R1: CODE PASS at ' + BASE + ', then at ' + OLD, null],
   ['Astra blind review R1: CODE PASS\n\nRebased from ' + OLD, null],
+  // R2 on PR 4364: a second commit on any line under the verdict.
+  ...['Head moved from ' + OLD + ' to ' + BASE, 'Head: ' + OLD + ' -> ' + BASE, 'Head: `' + OLD + '` => `' + BASE + '`', 'Head: ' + OLD + ' \u2192 ' + BASE,
+    'Head: ' + OLD + ' -> 1234567', 'Head moved to ' + OLD, 'Head: ' + OLD + '\nHead: ' + BASE, 'Head: ' + OLD + '\nNew head: 1234567', 'Head: ' + OLD + ' then ' + BASE,
+    'Reviewed ' + OLD + '\nNow at ' + BASE, 'Head rebased from ' + OLD + ' to ' + BASE]
+    .flatMap(line => [['Astra blind review R1: CODE PASS\n\n' + line, null], ['Astra blind review R1: CODE PASS at ' + OLD + '\n' + line, null]]),
+  ['Astra blind review R1: CODE PASS at ' + OLD + '\nHead: ' + OLD, OLD],
+  ['Opus blind review R5: CODE PASS\n\nHead: `' + OLD + '` (checked by REST). Base: `' + BASE + '`.', OLD],
 ]) {
   const got = pinnedSha(text.split('\n'));
   if (got !== want) { console.log('FAIL pinned ' + got + ' from: ' + text); failed++; } else console.log('PASS pin: ' + text.replace(/\s+/g, ' ').slice(0, 90));

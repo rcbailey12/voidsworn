@@ -35,18 +35,21 @@ function approvalHeld(reviews) {
   return latest?.state === 'CHANGES_REQUESTED';
 }
 
-// The one full SHA a verdict pins: on its first line, or else on the first "Head:" or "Reviewed commit:" line just under it.
-// A base, a short SHA, two candidates or a SHA with no such word before it pin nothing.
+// The one full SHA a verdict pins: on its first line, or on a "Head:" or "Reviewed commit:" line just under it. A base does
+// not count. A short SHA, a second SHA, a move from one commit to another or a SHA with no such word before it pins nothing.
 function pinnedSha(top) {
-  const id = /\b[a-f0-9]{7,}\b/gi;
-  const first = top[0].replace(/\b(?:based?|rebased)\b.{0,30}?\b[a-f0-9]{7,}\b/gi, '');
-  if (id.test(top[0])) {
-    const pin = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i.exec(first);
-    return pin && first.match(id).length === 1 ? pin[1].toLowerCase() : null;
-  }
-  const label = top.slice(1).find(line => /^\W*(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}\b/i.test(line)) || '';
-  const pin = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase|\b[a-f0-9]{7,}\b)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i.exec(label);
-  return pin ? pin[1].toLowerCase() : null;
+  const pins = [top[0], ...top.slice(1).filter(line => /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}\b/i.test(line))];
+  if (pins.some(line => /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b/i.test(line))) return null;
+  const noBase = line => line.replace(/\b(?:based?|rebased on(?:to)?)\b.{0,30}?\b[a-f0-9]{7,}\b/gi, '');
+  const ids = (lines, id) => lines.flatMap(line => noBase(line).match(id) || []).map(sha => sha.toLowerCase());
+  // Every full SHA near the top has to be the same one, whatever line it is on.
+  const full = new Set(ids(top, /\b[a-f0-9]{40}\b/gi));
+  const [sha] = full;
+  // A short SHA in the sentence that names the head makes it unclear. A later sentence may name the last round's commit.
+  if (full.size !== 1 || ids(pins.map(line => line.replace(/\.\s.*$/, '')), /\b[a-f0-9]{7,}\b/gi).some(other => other !== sha)) return null;
+  const first = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
+  const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
+  return first.test(noBase(top[0])) || pins.slice(1).some(line => label.test(noBase(line))) ? sha : null;
 }
 
 // The model families that built a branch. A pass from any of them is a review of their own work.
