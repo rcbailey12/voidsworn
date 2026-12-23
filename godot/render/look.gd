@@ -53,6 +53,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 # that takes a faction maps it to its stem first, so game ids and stems both work.
 const FactionIds := preload("res://rules/faction_ids.gd")
 const LOOK_BENT_NORMAL := preload("res://render/look_bent_normal.gd")
+const HULL_SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355: an intact hull may wear a wrapper; the fit works on its source
 
 # Issue 362: per faction hull numbers at the battle camera (tuning values judged by eye on the fleet sheet, RULEBOOK 0.4;
 # measured in docs/shots/look_bench/readability/README.md). Where a faction is here, these replace its hull_fix:
@@ -267,8 +268,14 @@ static func ao_floor(m: BaseMaterial3D) -> void:
 	m.set_meta("look_ao_floor_id", m.get_instance_id())
 
 
+# Issue 4355: the fitted BaseMaterial3D under an intact hull's wrapper (render/look_hull_surface.gd); anything else as it is.
+static func _unwrapped(m: Material) -> Material:
+	return HULL_SURFACE.source_of(m) if HULL_SURFACE.is_wrapped(m) else m
+
+
 # Issue 3020 r4: true when this very material carries the floored AO mask (not a copy that only kept the meta).
 static func ao_floor_held(m: Material) -> bool:
+	m = _unwrapped(m)
 	return m != null and m.has_meta("look_ao_floor") and m.get_meta("look_ao_floor_id", 0) == m.get_instance_id()
 
 
@@ -802,6 +809,8 @@ static func _detail_layer(m: BaseMaterial3D, faction: String, maps_override: Arr
 # returned as it is. The Board audit of PR 1786 found the clash.
 static var _fit_cache := {}   # "material id|k" -> material (cleared in clear_static)
 static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Material:
+	if HULL_SURFACE.is_wrapped(m):
+		return HULL_SURFACE.wrap(fitted(HULL_SURFACE.source_of(m), k, stage_paint))   # issue 4355
 	var b := m as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return m
@@ -822,10 +831,12 @@ static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Materi
 # Issue 1777: after ShipView fits a hull (scale k from object space to game units), keep the grain the same size in game
 # units on every hull. Only materials that carry the detail layer change.
 static func detail_fit(m: Material, k: float) -> void:
-	var b := m as BaseMaterial3D
+	var b := _unwrapped(m) as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return
 	b.uv2_scale = Vector3.ONE * tiles_of(str(b.get_meta("look_detail"))) * absf(k)
+	if HULL_SURFACE.is_wrapped(m):
+		(m as ShaderMaterial).set_shader_parameter("hull_detail_scale", b.uv2_scale)   # issue 4355
 
 
 static func read_of(faction: String) -> Dictionary:
@@ -1348,7 +1359,7 @@ static func restore_raw(m: BaseMaterial3D) -> bool:
 
 
 static func is_hull_baked(mat: Material, faction: String) -> bool:
-	var m := mat as BaseMaterial3D
+	var m := _unwrapped(mat) as BaseMaterial3D
 	if m == null or not is_default_look():
 		return false
 	if not m.has_meta("look_baked_ver") or int(m.get_meta("look_baked_ver")) != LOOK_BAKE_VER:
@@ -1377,7 +1388,7 @@ static func is_hull_baked(mat: Material, faction: String) -> bool:
 
 
 static func is_detail_fitted(mat: Material, k: float) -> bool:
-	var b := mat as BaseMaterial3D
+	var b := _unwrapped(mat) as BaseMaterial3D
 	if b == null or not b.detail_enabled or not b.has_meta("look_detail"):
 		return true
 	if not is_default_look() or not b.has_meta("look_baked_k"):
@@ -1388,7 +1399,7 @@ static func is_detail_fitted(mat: Material, k: float) -> bool:
 # Offline-baked materials keep meta "look_ao_floor" across serialization, while RenderingServer's
 # ao_texture_channel parameter is process-local. Rebind it once per loaded material when needed.
 static func ensure_ao_floor(mat: Material) -> void:
-	var m := mat as BaseMaterial3D
+	var m := _unwrapped(mat) as BaseMaterial3D
 	if m != null and m.has_meta("look_ao_floor") and not ao_floor_held(m):
 		ao_floor(m)
 
@@ -1440,6 +1451,8 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 
 static func hull(mat: Material, faction: String, copy := false) -> Material:
 	faction = FactionIds.stem(faction)
+	if HULL_SURFACE.is_wrapped(mat):
+		return HULL_SURFACE.wrap(hull(HULL_SURFACE.source_of(mat), faction, copy))   # issue 4355
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return mat

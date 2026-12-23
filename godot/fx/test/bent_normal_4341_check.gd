@@ -524,8 +524,8 @@ func _check_fx_hull_shader_parity_and_bank() -> void:
 	# Build a fresh temporary shader bank via BUILD_ASSETS and verify 100% bank hits (0 misses) for bent-normal shaders.
 	var bank_dir := temp_dir.path_join("shader_bank")
 	var bank_res := BUILD_ASSETS.build_shader_bank(bank_dir)
-	_check(bool(bank_res.get("ok", false)) and int(bank_res.get("count", 0)) == 238,
-		"BUILD_ASSETS.build_shader_bank builds 238 shaders including bent-normal variants (count=%d)" % int(bank_res.get("count", 0)))
+	_check(bool(bank_res.get("ok", false)) and int(bank_res.get("count", 0)) == 240,
+		"BUILD_ASSETS.build_shader_bank builds 240 shaders including bent-normal variants (count=%d)" % int(bank_res.get("count", 0)))
 
 	SKEEP.clear_static()
 	HULL.clear_shader_cache()

@@ -187,6 +187,8 @@ map3d:hollow_rock
 map3d:planet_surface
 render:craft_skin_nebula
 render:fx_conduit
+render:hull_surface_intact
+render:hull_surface_intact_bent
 render:rcs_jet
 render:ship_silhouette_reader
 render:ship_silhouette_writer

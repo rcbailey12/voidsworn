@@ -21,6 +21,7 @@ const SILHOUETTE := preload("res://render/ship_silhouette.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const LOOK_BENT_NORMAL := preload("res://render/look_bent_normal.gd")
+const HULL_SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, on by default
 var squad_kind := ""
 
@@ -830,6 +831,7 @@ func setup_end() -> void:
 	var t1 := Time.get_ticks_usec()
 	_fit()
 	_split_windows()
+	_wrap_exteriors()   # before the live hull is remembered, so a ship that stands up again wears the same skin
 	var t2 := Time.get_ticks_usec()
 	stage_us["fit"] = t2 - t1
 	if fac == "eclipse":
@@ -963,6 +965,23 @@ func _look_some(budget_us: int, seen_shader_sigs = null, paint_ready := Callable
 	stage_us["look_touch"] = Time.get_ticks_usec() - t3
 	_look_at = 0
 	return true
+
+
+# Issue 4355: the fitted hull and parts paint, drawn by the living hull shader (render/look_hull_surface.gd). The map keeps
+# plain materials (campaign/map3d.gd dims and rims them itself) and so do strike craft. Off: main's materials, untouched.
+func _wrap_exteriors() -> void:
+	if campaign_map or not squad_kind.is_empty() or not HULL_SURFACE.enabled():
+		return
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var paint := mi.get_active_material(i)
+			var worn := HULL_SURFACE.wrap(paint)
+			if worn != paint:
+				mi.set_surface_override_material(i, worn)
+				stage_us["surface_wraps"] = int(stage_us.get("surface_wraps", 0)) + 1
 
 
 # LD-12 (issue 4175): the Directorate's window panes become cells of one fixed size on the fitted hull (fx/fx_idle.gd

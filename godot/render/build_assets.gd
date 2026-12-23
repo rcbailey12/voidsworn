@@ -2045,6 +2045,8 @@ static func collect_production_shaders() -> Dictionary:
 		[conduit.SHADER, "render:fx_conduit"],
 		[silhouette.WRITER_SHADER, "render:ship_silhouette_writer"],
 		[silhouette.READER_SHADER, "render:ship_silhouette_reader"],
+		[hull_script.intact_code(false), "render:hull_surface_intact"],   # issue 4355
+		[hull_script.intact_code(true), "render:hull_surface_intact_bent"],
 		[rupture_layer.CHITIN, "fx_layers:rupture_chitin"],
 		[_sb_inject_defines(pilot_layer._shader(), "#define ROUTE_BAKED\n"), "fx_layers:pilot"],
 		[_sb_inject_defines(pilot_layer._shader_add(), "#define ROUTE_BAKED\n"), "fx_layers:pilot_add"],
