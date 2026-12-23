@@ -126,9 +126,12 @@ How the gate reads a review (comments and review bodies from the owner's account
 | `Neon blind review R2: CODE PASS at <40 characters>` | a pass, for that one commit |
 | `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
 | `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
+| `MERGE`, `APPROVE`, or GitHub's own approval | nothing. Permission to merge is not a code review |
 | `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST` | a hold on the commit it names, or on every commit when it names none, until that reviewer passes this one |
 
-A heading such as `## Neon blind review R2` may carry its verdict on a line below it.
+A heading such as `## Neon blind review R2` may carry its verdict on a line below it. Under any review heading with no verdict on
+it, picture reviews too, a hold phrase on any line counts. GitHub's `Request changes` holds until an approval whose text is that
+plain `CODE PASS` line.
 
 Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
 marks that group FAILED, and the next group still runs. The job then ends FAILED and the packet names what is missing.
@@ -142,7 +145,8 @@ marks that group FAILED, and the next group still runs. The job then ends FAILED
 - `clips\` one mp4 for each clip.
 - `packet.json` every file with its size and hash, and each group as ok or with its problems. A group is ok only when every still
   and clip in the plan is there by name, each clip has its frames on disk (600 for the Sun), its log has no script or shader
-  error, and its step ended with exit 0 in `steps.txt`.
+  error, and its step ended with exit 0 in `steps.txt`. Each of the 24 ship pictures must be the file `look_bench` names for
+  that ship and camera, at that camera's size. A `desk` folder that is a link is refused before anything is written.
 
 The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
 

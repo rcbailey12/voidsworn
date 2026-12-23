@@ -137,6 +137,13 @@ check('the job draws the shot list: the same ships and cameras, and one step a g
   for (const hull of [...SHIPS, ...FLAGSHIPS]) assert(need.includes(hull), hull + ' is not required up front');
 });
 
+check('the packet expects the names and sizes look_bench really writes', () => {
+  const bench = read('godot/bench/look_bench.gd');
+  for (const line of ['const FLEET_CELL := Vector2i(400, 240)', 'var name := "%02d_%s.png" % [n, fc[1]] if cr == 170 else "%02d_%s__c%d.png" % [n, fc[1], cr]',
+    'Vector2i(mini(W, roundi(FLEET_CELL.x * 170.0 / cr)), mini(H, roundi(FLEET_CELL.y * 170.0 / cr)))', '"file": "fleet/%s/%s" % [sky[0], name]']) assert(bench.includes(line), 'look_bench.gd changed: ' + line);
+  assert(read(PY).includes('BENCH_CELL, BENCH_CAM = (400, 240), 170 '), 'the packet script no longer uses that cell');
+});
+
 // ------------------------------------------------------------------ the gate, in Python with a made-up GitHub
 const py = require('./find_python').findPython(['PIL']);
 const PROBE_HEAD = String.raw`
@@ -154,6 +161,15 @@ def refused(call, *words):
         assert all(word in str(exc) for word in words), (words, str(exc))
         return
     raise AssertionError('not refused: %s gave %s' % (words, got))
+def link(target, at):
+    """A folder link: a junction on Windows, which needs no rights, else a symlink."""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(at))
+    else:
+        os.symlink(target, at)
+def unlink(at):
+    (os.rmdir if os.name == 'nt' else os.unlink)(at)
 `;
 const GATE_PROBE = PROBE_HEAD + String.raw`
 # what needs no network
@@ -212,7 +228,7 @@ for seat, body in (('Neon', passed), ('Codex', 'Codex (review): CODE PASS at ' +
                    ('Astra', 'CODE PASS | Astra 5.6 blind review R2 | ' + SHA), ('Opus', '**Opus 5.6 blind review R1 (head ' + SHA + '):** CODE PASS'),
                    ('Neon', '## Neon blind review R2\n\n**Verdict: CODE PASS** (pinned to ${'`'}' + SHA + '${'`'})'),
                    ('Neon', '### Neon blind review R1: CODE PASS at head ${'`'}' + SHA + '${'`'} (PR #7, Issue #1, Refs #2)'),
-                   ('Artoo', '**Artoo\u2019s review: CODE PASS** at ' + SHA), ('Board', 'Board (review): MERGE at ' + SHA)):
+                   ('Artoo', '**Artoo\u2019s review: CODE PASS** at ' + SHA)):
     assert github([note(body)])()['passed_by'] == [seat], body
 # blocker 2: one exact commit, and only a technical pass
 for body in ('Neon blind review R3: CODE PASS at ' + OLD + ' (next head ' + SHA + ')', 'Neon blind review R3: CODE PASS at ' + SHA + ' (delta from ' + OLD + ')',
@@ -220,7 +236,7 @@ for body in ('Neon blind review R3: CODE PASS at ' + OLD + ' (next head ' + SHA 
              'Neon blind review R3: CODE PASS', 'Neon blind review R3: CODE PASS at a1a1a1a1a1', 'Neon blind review R3: NOT CODE PASS at ' + SHA,
              'Neon blind review R3: CODE PASS pending at ' + SHA, 'Neon blind review R3: CODE PASS withdrawn at ' + SHA,
              'Neon (visual review): PASS at ' + SHA, 'Neon (visual review): CODE PASS at ' + SHA, 'Neon look r2: PASS at ' + SHA, 'Neon (review): PASS at ' + SHA,
-             'Neon (review): MERGE at ' + SHA, 'Merged PR #7 at ' + SHA + ' (dual blind review CODE PASS: Neon and Astra)', 'I think this should PASS at ' + SHA,
+             'Neon (review): MERGE at ' + SHA, 'Board (review): MERGE at ' + SHA, 'Board verdict: APPROVED at ' + SHA, 'Board merge verdict: PASS at ' + SHA, 'Merged PR #7 at ' + SHA + ' (dual blind review CODE PASS: Neon and Astra)', 'I think this should PASS at ' + SHA,
              '> ' + passed, 'Builder note\n' + passed):
     refused(github([note(body)]), 'no code review has passed')
 refused(github([note(passed, 'stranger')]), 'no code review has passed')
@@ -251,11 +267,39 @@ assert github([note(passed), astra('(visual review): FIX FIRST'), astra('(visual
 for comments in ([note('Astra blind review R1: FIX FIRST at ' + OLD), note(passed)], [astra('blind review R1: FIX FIRST'), astra('blind review R2: CODE PASS'), note(passed)],
                  [note(passed), note('**Artoo\u2019s review:** the immediate blocking timeout is gone at ' + SHA)], [note(passed), note('R2 pushed. All FIX FIRST items are done.')]):
     assert 'Neon' in github(comments)()['passed_by'], comments
-assert github([], [review('APPROVED')])()['passed_by'] == ['GitHub review']
-assert github([], [review('CHANGES_REQUESTED'), review('APPROVED', 'Board (review): MERGE at ' + SHA)])()['commit'] == SHA
-for said in ([review('APPROVED', on=OLD)], [review('APPROVED', 'Neon (visual review): PASS at ' + SHA)], [review('APPROVED', 'Board (review): MERGE at ' + OLD)], [review('DISMISSED')]):
-    refused(github([], said), 'no code review has passed')
+# R3 item 1: an approval or a merge order is not a code review. Only the plain line is, wherever it stands.
+NOT_CODE = ('', 'Visual review only', 'Neon (visual review): PASS at ' + SHA, 'Board (review): MERGE at ' + SHA, 'APPROVED at ' + SHA, 'Looks good. CODE PASS',
+            'Neon blind review R3: CODE PASS', 'Neon blind review R3: CODE PASS at ' + SHA + ' (base ' + OLD + ')', 'Neon blind review R3: CODE PASS at ' + OLD)
+for body in NOT_CODE:
+    refused(github([], [review('APPROVED', body)]), 'no code review has passed')
+    refused(github([note(passed)], [review('CHANGES_REQUESTED'), review('APPROVED', body)]), 'held at', 'GitHub review')
+refused(github([], [review('APPROVED', passed, on=OLD)]), 'no code review has passed')
+refused(github([], [review('DISMISSED', passed)]), 'no code review has passed')
 refused(github([note(passed)], [review('CHANGES_REQUESTED'), review('DISMISSED')]), 'GitHub review')
+for said in ([review('APPROVED', passed)], [review('COMMENTED', passed)], [review('CHANGES_REQUESTED'), review('APPROVED', passed)]):
+    assert github([], said)()['passed_by'] == ['Neon'], said
+assert github([note(passed), note('Board (review): MERGE at ' + SHA)])()['passed_by'] == ['Neon'], 'a merge order took a code pass away'
+refused(github([note(passed), note('Board (review): FIX FIRST at ' + SHA), note('Board (review): MERGE at ' + SHA)]), 'Board (code')
+# R3 item 2: a review heading with its verdict below, picture reviews too
+HEADINGS = ('## Astra visual review R2', '## Astra look R2', '**Astra (visual review)**', '# Codex Astra picture review R3', '## Astra visual review R2 (cameras 26, 60 and 170)',
+            '## Astra look R2: craft trails', '## Astra blind review R2', '## Astra blind review R2 of the wake')
+BELOW = ('%s at ' + SHA, '**Verdict: %s** (commit ${'`'}' + SHA + '${'`'})', '%s', 'Camera 60: %s', '- camera 60 %s', 'Looked at 24 pictures.\n\nBase ' + OLD + '\n\n### Verdict\n\n%s',
+         '\n'.join('Camera %d is fine.' % i for i in range(20)) + '\n%s')
+for word in HOLDS:
+    for heading in HEADINGS:
+        kind = 'Astra (code' if 'blind' in heading else 'Astra (visual'
+        for below in BELOW:
+            body = heading + '\n\n' + below % word
+            refused(github([note(passed), note(body)]), 'held at', kind)
+        refused(github([note(passed)], [review('COMMENTED', body)]), 'held at', kind)
+for heading in HEADINGS[:6]:   # it stays a picture verdict: it opens nothing, and one held picture outweighs a passed one
+    refused(github([note(heading + '\n\nCODE PASS at ' + SHA)]), 'no code review has passed')
+    refused(github([note(passed), note(heading + '\n\nCamera 26: PASS at ' + SHA + '\nCamera 60: FIX FIRST')]), 'Astra (visual')
+refused(github([note(passed), note(HEADINGS[0] + '\n\nFIX FIRST at ' + SHA), note('Astra blind review R2: CODE PASS at ' + SHA)]), 'Astra (visual')
+assert github([note(passed), note(HEADINGS[0] + '\n\nFIX FIRST at ' + SHA), note(HEADINGS[0] + '\n\nPASS at ' + SHA)])()['passed_by'] == ['Neon']
+assert github([note('## Neon blind review R2\n\nCODE PASS at ' + SHA + '\n\nThe R1 FIX FIRST items are gone.')])()['passed_by'] == ['Neon']
+refused(github([note(passed), note('Board: FIX FIRST at ' + SHA)]), 'Board (code')
+refused(github([note(passed), note('## Blind review R2\n\nFIX FIRST at ' + SHA)]), 'no name')
 # blocker 2: which pull request counts
 for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
     refused(github([note(passed)], pulls=[pull(**wrong)]), 'no open or merged pull request')
@@ -280,6 +324,16 @@ for bad in ('', '.', '..', '../x', '..\\x', 'a/b', 'a\\b', 'C:x', '/x', 'x.png.'
         continue
     raise AssertionError('%r was taken as a file name' % (bad,))
 assert w.leaf('stopped_wake_c26_D22_23_way.png')
+# R3 item 3: the packet folder itself must be real, whether its target is empty, full or gone
+job, away = temp / 'job', temp / 'away'
+job.mkdir()
+away.mkdir()
+link(away, job / 'desk')
+refused(lambda: w.packet_folder(job), 'link that leads out')
+away.rmdir()
+refused(lambda: w.packet_folder(job), 'link that leads out')
+unlink(job / 'desk')
+assert w.packet_folder(job) == job / 'desk'
 print('PROBE_OK')
 `;
 
@@ -317,8 +371,8 @@ for gid, row in rows.items():
         listed = []
         for code in row['codes']:
             for cam in row['cams']:
-                name = 'fleet/world/%s_%d.png' % (code, cam)
-                picture(folder / name, (240, 144) if cam == 170 else (480, 270), below=0)
+                name = 'fleet/world/%02d_%s%s.png' % (row['codes'].index(code) + 5, code, '' if cam == 170 else '__c%d' % cam)
+                picture(folder / name, (400, 240) if cam == 170 else (480, 270), below=0)
                 listed.append({'code': code, 'cam': cam, 'sky': row['sky'], 'file': name})
         write(folder / 'bench.json', {'commit': SHA, 'stills': listed})
         continue
@@ -425,23 +479,54 @@ for name in ('../../escaped', '..\\..\\escaped', '../crops/escaped', str(temp / 
     one('sun_stills', 'not a plain file name', change=lambda r: r['stills'][0].update(sheet=name))
     one('sun_stills', 'not a plain file name', change=lambda r: r['stills'][0].update(file=name + '.png'))
     one('sun_clip', 'not a plain file name', change=lambda r: r['clips'][0].update(id=name))
-one('ships', 'leads out of', change=lambda r: r['stills'][0].update(file='../sun_stills/sun_00000s.png'))
-# and a folder that is really somewhere else
-odd = temp / 'odd/desk'
-odd.mkdir(parents=True)
-(temp / 'elsewhere').mkdir()
-if os.name == 'nt':
-    import _winapi
-    _winapi.CreateJunction(str(temp / 'elsewhere'), str(odd / 'sheets'))
-else:
-    os.symlink(temp / 'elsewhere', odd / 'sheets')
-try:
-    w.Packet(raw, odd, SHA, plan, 'x').place('sheets', 'x.png')
-except ValueError as exc:
-    assert 'leads out of' in str(exc)
-else:
-    raise AssertionError('a linked sheets folder was accepted')
-(os.rmdir if os.name == 'nt' else os.unlink)(odd / 'sheets')
+one('ships', 'is not the look_bench picture', change=lambda r: r['stills'][0].update(file='../sun_stills/sun_00000s.png'))
+# R3 item 3: a folder that is really somewhere else. Nothing may land there, at the start or at the last write.
+elsewhere, odd = temp / 'elsewhere', job(temp / 'odd', ['sun_stills'])
+elsewhere.mkdir()
+def untouched(call):
+    refused(call, 'link that leads out')
+    assert not list(elsewhere.iterdir()), 'wrote through the link'
+only = dict(plan, groups=[rows['sun_stills']])
+link(elsewhere, odd / 'desk')
+untouched(lambda: w.build(raw, odd, SHA, 'x', only))
+unlink(odd / 'desk')
+(odd / 'desk').mkdir()
+link(elsewhere, odd / 'desk/sheets')
+untouched(lambda: w.Packet(raw, odd / 'desk', SHA, plan, 'x').place('sheets', 'x.png'))
+unlink(odd / 'desk/sheets')
+real_group = w.Packet.build_group
+def swapped(self, row, say):
+    """The folder is real at the start and a link by the time packet.json is due."""
+    real_group(self, row, say)
+    (odd / 'desk').rename(temp / 'odd_real')
+    link(elsewhere, odd / 'desk')
+w.Packet.build_group = swapped
+untouched(lambda: w.build(raw, odd, SHA, 'x', only))
+w.Packet.build_group = real_group
+unlink(odd / 'desk')
+link(full / 'desk', odd / 'desk')
+refused(lambda: w.check(odd), 'link that leads out')
+unlink(odd / 'desk')
+# R3 item 4: 24 rows, 24 pictures, each the one look_bench draws for that ship at that camera
+one('ships')
+def all_one(receipt):
+    for still in receipt['stills']:
+        still['file'] = receipt['stills'][2]['file']
+same = one('ships', *['the look_bench picture of %s at camera %d' % (c, cam) for c in rows['ships']['codes'] for cam in rows['ships']['cams'] if (c, cam) != ('V18_51', 170)], change=all_one)
+assert [f['shots'] for f in same['files'] if f['kind'] == 'crop'] == [['V18_51_c170.png']], 'one picture stood in for others'
+one('ships', 'the look_bench picture of V16_37 at camera 26', change=lambda r: r['stills'][3].update(file=r['stills'][0]['file']))   # another ship
+one('ships', 'the look_bench picture of V18_51 at camera 26', change=lambda r: r['stills'][0].update(file=r['stills'][1]['file']))   # another camera
+one('ships', 'the look_bench picture of V18_51 at camera 170', change=lambda r: r['stills'][2].update(file=r['stills'][1]['file']))
+one('ships', 'two pictures of V18_51 at camera 26', change=lambda r: r['stills'].append(dict(r['stills'][0])))
+near, far = (raw / 'ships/fleet/world' / name for name in ('05_V18_51__c26.png', '05_V18_51.png'))
+for path, size in ((near, (400, 240)), (near, (480, 300)), (far, (480, 270)), (far, (240, 144))):
+    one('ships', '%s is %dx%d, not the' % (('fleet/world/' + path.name,) + size), change=lambda r: picture(path, size, below=0), files=[path])
+(raw / 'ships/fleet').rename(temp / 'fleet_real')
+link(temp / 'fleet_real', raw / 'ships/fleet')
+one('ships', 'leads out of', 'no full-size picture of')
+unlink(raw / 'ships/fleet')
+(temp / 'fleet_real').rename(raw / 'ships/fleet')
+one('ships')
 # blocker 5: a flat tint is not a picture. Another commit's picture is not ours.
 still = raw / 'sun_stills/sun_00600s.png'
 for flat in ((15, 26, 63), (240, 120, 10), (40, 40, 40)):

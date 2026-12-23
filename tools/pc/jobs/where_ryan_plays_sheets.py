@@ -6,7 +6,7 @@
   python where_ryan_plays_sheets.py selftest
 
 gate   Refuses unless SHA is a full commit, PC_REAL_PROFILE is unset, gpu_go.txt clears the GPU, All checks is green at SHA
-       and a review passed at SHA. Standard library only, so the installed tools copy can run it before any checkout.
+       and one plain CODE PASS names SHA with no reviewer holding it. Standard library only, so the installed tools copy can run it before any checkout.
 build  Turns the raw folder of godot/bench/where_ryan_plays.gd and look_bench.tscn into OUT/desk:
          sheets/   contact sheets, 1280 wide and never over 720 tall, the code name on every picture
          crops/    the same pictures at full size, pixels untouched, with the label below them
@@ -39,6 +39,7 @@ FULL_SHA = re.compile(r'[0-9a-f]{40}')
 SHEET_W, SHEET_MAX_H = 1280, 720
 BG, FG, DIM = (14, 15, 18), (225, 228, 232), (150, 155, 162)
 HEAD, LABEL, GAP = 40, 24, 8
+BENCH_CELL, BENCH_CAM = (400, 240), 170   # look_bench.gd FLEET_CELL: one fleet picture at camera 170, larger as the camera nears
 
 
 class Refused(Exception):
@@ -78,7 +79,8 @@ HOLD = r'(?:FIX[\s_-]+FIRST|BLOCKING|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]
 # A hold counts in capitals anywhere in the header, or in any case where a verdict stands.
 VERDICT_SPOT = r'(?:^|[:|(]|\bverdict\b|\bstill\b)[\s:|(]*'
 HOLDS = (re.compile(r'\b' + HOLD), re.compile(VERDICT_SPOT + HOLD, re.I))
-PASS_WORDS = re.compile(r'\b(CODE PASS)\b|' + VERDICT_SPOT + r'(PASS|MERGE|APPROVED?)\b', re.I)
+# MERGE and APPROVE are not here: permission to merge is not a code review.
+PASS_WORDS = re.compile(r'\b(CODE PASS)\b|' + VERDICT_SPOT + r'(PASS)\b', re.I)
 FULL, SHORT = re.compile(r'\b[0-9a-f]{40}\b'), re.compile(r'\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,39}\b')
 # All a passing header may hold besides the seat, one commit and the verdict. Anything else ("pending", "old", "base") and
 # it is not a plain pass.
@@ -87,19 +89,26 @@ PLAIN = re.compile(r'\b(blind|technical|code|independent|final|(re-?|cross-?)?re
                    r"|['\u2019]s\b|#\d+|\b\d+(\.\d+)*\b|[\s()|,.:;]+", re.I)
 
 
+def gives_hold(line):
+    return any(pattern.search(line) for pattern in HOLDS)
+
+
 def header_of(body):
-    """The line that carries the verdict, markup removed, and every line down to it. A bare "## Neon blind review R1" goes on
-    to the first line below it that gives a verdict."""
+    """The line that carries the verdict, markup removed. A review heading with no verdict on it ("## Neon blind review R1",
+    "## Astra look R2") is joined to its verdict below. Any hold phrase below it counts. A pass counts only under a plain
+    heading that names its reviewer."""
     lines = [re.sub(r'^[#\s]+|[*`]', '', line).strip() for line in (body or '').strip('\ufeff \r\n\t').splitlines()]
-    lines = [line for line in lines if line]
-    if not lines:
-        return '', ''
-    first = lines[0]
-    if SEAT.search(first) and REVIEW_WORD.search(first) and not plain_rest(first):
-        for i, line in enumerate(lines[1:12], 1):
-            if any(h.search(line) for h in HOLDS) or PASS_WORDS.search(line):
-                return first + ' : ' + line, ' '.join(lines[:i + 1])
-    return first, first
+    lines = [line for line in lines if line] or ['']
+    first, below = lines[0], lines[1:]
+    seat, plain = SEAT.search(first), not plain_rest(VISUAL.sub('', first))
+    if not REVIEW_WORD.search(first) or not (seat or plain) or gives_hold(first) or PASS_WORDS.search(first):
+        return first
+    none = len(below)
+    hold = next((i for i, line in enumerate(below) if gives_hold(line)), none)
+    passed = next((i for i, line in enumerate(below[:11]) if seat and plain and PASS_WORDS.search(line)), none)
+    # A code review's first verdict is its verdict. A picture review may pass one picture and hold the next, so there a hold wins.
+    at = hold if hold < none and (hold < passed or VISUAL.search(first)) else passed
+    return first if at == none else first + ' : ' + below[at]
 
 
 def plain_rest(text):
@@ -109,14 +118,18 @@ def plain_rest(text):
 
 def read_verdict(body):
     """(reviewer, 'code' or 'visual', 'hold', 'pass' or 'unclear', commits) for a review, else None. Doubt never passes."""
-    header, above = header_of(body)
+    header = header_of(body)
     hold = min((h for h in (pattern.search(header) for pattern in HOLDS) if h), key=lambda h: h.start(), default=None)
     word = PASS_WORDS.search(header)
     first = hold or word
-    if not first or not (REVIEW_WORD.search(header) or not header[:first.start()].strip()):
+    if not first:
+        return None
+    before = header[:first.start()].strip()
+    # A line with no review word still counts when the verdict opens it, or, for a hold, right after a name ("Board: FIX FIRST").
+    if before and not REVIEW_WORD.search(header) and not (hold and SEAT.search(before) and not plain_rest(before)):
         return None
     # The reviewer is named before the verdict, or right after one that opens the line. A name further on is only mentioned.
-    seats = {name.title() for name in SEAT.findall(header[:first.start()].strip() or header)}
+    seats = {name.title() for name in SEAT.findall(before or header)}
     seat = next((name for name in SEATS if name.title() in seats), '')
     if not seat and not hold:
         return None
@@ -124,14 +137,12 @@ def read_verdict(body):
     said = '' if hold else (word[1] or word[2]).upper()
     kind = 'visual' if VISUAL.search(header) or said == 'PASS' else 'code'   # a bare PASS is the visual verdict
     if hold:
-        return seat or 'a reviewer with no name', kind, 'hold', named or set(FULL.findall(above.lower()))
+        return seat or 'a reviewer with no name', kind, 'hold', named
     at = word.span(1) if word[1] else word.span(2)
     rest = header[:at[0]] + ' ' + header[at[1]:]
     if kind == 'visual':
         rest = VISUAL.sub('', rest)
     clear = len(named) == 1 and not SHORT.search(FULL.sub('', header.lower())) and not plain_rest(rest)
-    if said not in ('CODE PASS', 'PASS') and 'Board' not in seats:   # MERGE and APPROVE are the Board's words alone
-        clear = False
     return seat, kind, 'pass' if clear else 'unclear', named
 
 
@@ -140,7 +151,8 @@ def standing_verdicts(sha, comments, reviews):
 
     A pass counts only when its header is plain and names this one commit. A hold that names no commit counts against every
     head until that reviewer passes this one. A visual verdict never stands for a code review, or lifts a code hold.
-    Only the owner's account speaks for a reviewer (every seat posts through it)."""
+    GitHub's own approval passes nothing by itself: its text needs the same plain CODE PASS. Requested changes hold until
+    an approval that has it. Only the owner's account speaks for a reviewer (every seat posts through it)."""
     standing, notes = {}, []
     said = [(c.get('created_at') or '', c, None) for c in comments] + [(v.get('submitted_at') or '', v, v.get('state')) for v in reviews]
     for _, note, state in sorted(said, key=lambda row: row[0]):
@@ -150,10 +162,6 @@ def standing_verdicts(sha, comments, reviews):
         verdict = read_verdict(note.get('body'))
         if state == 'CHANGES_REQUESTED':
             standing['GitHub review', 'code'] = 'hold'
-        elif state == 'APPROVED' and (verdict is None or verdict[1] == 'code' and verdict[2] != 'hold'):
-            standing.pop(('GitHub review', 'code'), None)
-            if on == sha and (verdict is None or verdict[2] == 'pass' and verdict[3] == {sha}):
-                standing['GitHub review', 'code'] = 'pass'
         if verdict is None:
             continue
         seat, kind, word, commits = verdict
@@ -166,6 +174,8 @@ def standing_verdicts(sha, comments, reviews):
                 standing[seat, kind] = 'pass'
                 if kind == 'visual':
                     notes.append('%s passed the pictures, not the code' % seat)
+                elif state == 'APPROVED':
+                    standing.pop(('GitHub review', 'code'), None)
             else:
                 # not a plain pass: it adds nothing, lifts no hold, and an older pass from the same reviewer no longer stands
                 if standing.get((seat, kind)) == 'pass':
@@ -248,10 +258,18 @@ def is_desk(path):
     return False
 
 
-def packet_folder(out):
-    if is_desk(out) or is_desk(Path(out) / 'desk'):
+def job_folder(out, *parts):
+    """OUT/desk, or a folder in it, once it is really there. A link or junction could write anywhere, even at an empty folder."""
+    folder = Path(out, 'desk', *parts)
+    if is_desk(out) or is_desk(folder):
         raise Refused('the packet stays in the job folder, never in Downloads/voidsworn_test/desk: ' + str(out))
-    desk = Path(out) / 'desk'
+    if Path(os.path.realpath(folder)) != Path(os.path.realpath(out), 'desk', *parts):
+        raise Refused('%s is a link that leads out of the job folder' % folder)
+    return folder
+
+
+def packet_folder(out):
+    desk = job_folder(out)
     if desk.exists() and any(desk.iterdir()):
         raise Refused('%s already holds a packet: every run gets its own folder' % desk)
     return desk
@@ -268,11 +286,22 @@ def leaf(name):
 
 
 def inside(folder, name):
-    """folder/name, once both are followed to where they really lead and that is still directly in folder."""
+    """folder/name, once both are followed to where they really lead and that is still this very name in folder."""
     path = Path(folder) / leaf(name)
-    if Path(os.path.realpath(path)).parent != Path(os.path.realpath(folder)):
+    if Path(os.path.realpath(path)) != Path(os.path.realpath(folder)) / name:
         raise ValueError('%s leads out of %s' % (name, folder))
     return path
+
+
+def bench_picture(folder, sky, code, cam, name):
+    """look_bench's picture of this hull at this camera. Its name carries both (NN_CODE.png at 170, NN_CODE__cCAM.png nearer)
+    and no part of the path may be a link, so no two rows can share one file."""
+    suffix = '' if cam == BENCH_CAM else '__c%d' % cam
+    if not re.fullmatch(r'fleet/%s/\d{2,3}_%s%s\.png' % (re.escape(sky), re.escape(code), suffix), str(name)):
+        raise ValueError('%s is not the look_bench picture of %s at camera %d' % (name, code, cam))
+    if Path(os.path.realpath(Path(folder) / name)) != Path(os.path.realpath(folder)) / name:
+        raise ValueError('%s leads out of %s' % (name, folder))
+    return Path(folder) / name
 
 
 # ---------------------------------------------------------------- pictures
@@ -372,10 +401,7 @@ class Packet:
 
     def place(self, kind, name):
         """Where a packet file goes. Its folder must really be this packet's own, and the name must stay in it."""
-        folder = self.desk / kind
-        if Path(os.path.realpath(folder)) != Path(os.path.realpath(self.desk.parent)) / 'desk' / kind or is_desk(os.path.realpath(folder)):
-            raise ValueError('%s leads out of the job folder' % folder)
-        return inside(folder, name)
+        return inside(job_folder(self.desk.parent, kind), name)
 
     def keep(self, kind, path, group, codes, **facts):
         data = path.read_bytes()
@@ -459,19 +485,20 @@ class Packet:
         report = json.loads((folder / 'bench.json').read_text(encoding='utf-8'))
         if report.get('commit') != self.commit:
             raise ValueError('bench.json is for commit %r' % report.get('commit'))
-        stills = {(s['code'], int(s['cam'])): s['file'] for s in report['stills'] if s.get('sky') == row['sky']}
+        listed = [((s['code'], int(s['cam'])), s['file']) for s in report['stills'] if s.get('sky') == row['sky']]
+        stills = dict(listed)
         for code in row['codes']:
             shots = []
             for cam in row['cams']:
                 try:
-                    source = Path(os.path.realpath(folder / stills[code, cam]))
-                    if not source.is_relative_to(os.path.realpath(folder)):
-                        raise ValueError('%s leads out of %s' % (stills[code, cam], folder))
-                    image, record = self.open(source)
+                    if [key for key, _ in listed].count((code, cam)) != 1:
+                        raise ValueError('%s of %s at camera %d' % ('two pictures' if (code, cam) in stills else 'no picture', code, cam))
+                    image, record = self.open(bench_picture(folder, row['sky'], code, cam, stills[code, cam]))
+                    want = tuple(min(most, int(side * BENCH_CAM / cam + 0.5)) for most, side in zip(self.plan['resolution'], BENCH_CELL))
+                    if image.size != want:
+                        raise ValueError('%s is %dx%d, not the %dx%d look_bench draws at camera %d' % (stills[code, cam], *image.size, *want, cam))
                     shots.append({'file': '%s_c%d.png' % (code, cam), 'code': code, 'label': 'camera %d' % cam, 'image': image, 'record': record})
                     self.crop(row['id'], shots[-1])
-                except KeyError:
-                    note('no picture of %s at camera %d' % (code, cam))
                 except (OSError, ValueError) as exc:
                     note(str(exc))
             if shots:
@@ -635,7 +662,7 @@ def build(raw, out, commit, ffmpeg, plan=None):
         packet.groups[row['id']] = {'title': row['title'], 'ok': not problems, 'problems': problems}
         print('%-16s %s' % (row['id'], 'ok' if not problems else 'INCOMPLETE: ' + '; '.join(problems)))
     complete = all(g['ok'] for g in packet.groups.values())
-    (desk / 'packet.json').write_text(json.dumps({
+    inside(job_folder(out), 'packet.json').write_text(json.dumps({
         'schema': 1, 'issue': plan['issue'], 'commit': commit, 'complete': complete,
         'made': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'groups': packet.groups, 'files': packet.files,
     }, indent=2) + '\n', encoding='utf-8', newline='\n')
@@ -647,15 +674,14 @@ def build(raw, out, commit, ffmpeg, plan=None):
 
 def check(out):
     """A finished packet, read back from disk against the plan. Any sheet in the folder counts, listed or not."""
-    desk = Path(out) / 'desk'
     tools, plan = picture_tools(), load_plan()
-    packet = json.loads((desk / 'packet.json').read_text(encoding='utf-8'))
-    for path in sorted((desk / 'sheets').iterdir()):
+    packet = json.loads(inside(job_folder(out), 'packet.json').read_text(encoding='utf-8'))
+    for path in sorted(job_folder(out, 'sheets').iterdir()):
         if path.suffix.lower() in ('.png', '.jpg', '.jpeg'):
             check_sheet(path)
     for row in packet['files']:
         folder, _, name = row['path'].partition('/')
-        path = inside(desk / leaf(folder), name)
+        path = inside(job_folder(out, leaf(folder)), name)
         if hashlib.sha256(path.read_bytes()).hexdigest() != row['sha256']:
             raise ValueError('%s changed after the packet was made' % row['path'])
         if row['kind'] != 'clip':
