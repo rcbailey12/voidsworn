@@ -17,6 +17,7 @@ const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")   # issue 1582: the six faction movement personalities
 const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the drop-line takes the one line style (R362)
 const STAGE_IN := preload("res://render/stage_in.gd")
+const SILHOUETTE := preload("res://render/ship_silhouette.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, on by default
@@ -60,6 +61,7 @@ var dead := false:
 		dead = value
 		if dead:
 			clear_rcs_puffs()
+			_clear_silhouette()
 var bob_seed := 0.0
 var meshes: Array = []
 var fade := 1.0
@@ -559,6 +561,7 @@ static func kept_shader_count() -> int:
 
 
 func _exit_tree() -> void:
+	_clear_silhouette(true)
 	# The dummy renderer can query instance shader parameters during hull teardown,
 	# after a damaged mesh's surface materials have been freed. Detach the render
 	# instances first, while their nodes and materials are still alive.
@@ -1579,6 +1582,7 @@ const TWO_HEX_HIGHLIGHT_R := 7.4
 
 
 func _ring() -> void:
+	SILHOUETTE.warm_shaders()
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
 	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
@@ -1597,6 +1601,9 @@ var _cut_overlay_alpha := 1.0
 var _board_mark_alpha := 1.0
 var _board_mark_death_at := -1.0
 var _ring_col := EMBER
+var _silhouette: SILHOUETTE = null
+var _targeted := false
+var _target_col: Color = LINE_STYLE.ROLE["target"]
 
 
 func set_marker(friend: bool) -> void:
@@ -1683,6 +1690,7 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if marker != null:
 		_color_marker(marker.material_override)
 	_draw_drop()
+	_sync_silhouette_state()
 
 
 func start_board_mark_death_fade(now: float) -> void:
@@ -1731,6 +1739,8 @@ func _remember_live_hull() -> void:
 func die(as_wreck: bool) -> void:
 	dead = true
 	wreck = as_wreck
+	_targeted = false
+	_clear_silhouette()
 	path_dur = 0.0
 	glide = false
 	thrust = 0.0
@@ -1807,6 +1817,8 @@ var fleeing := 0.0
 
 func flee() -> void:
 	dead = true
+	_targeted = false
+	_clear_silhouette()
 	fleeing = 0.001
 	if marker != null:
 		marker.visible = false
@@ -1820,6 +1832,74 @@ func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: embe
 	_ring_col = col
 	_color_ring(ring.material_override)
 	ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
+	_update_silhouette()
+
+
+func set_targeted(on: bool, col: Color = LINE_STYLE.ROLE["target"]) -> void:
+	_targeted = on
+	_target_col = col
+	_update_silhouette()
+
+
+func is_targeted() -> bool:
+	return _targeted
+
+
+func has_silhouette() -> bool:
+	return _silhouette != null and _silhouette.is_attached()
+
+
+func silhouette_proxy() -> SILHOUETTE:
+	return _silhouette
+
+
+func sync_silhouette() -> void:
+	_update_silhouette()
+
+
+static func warm_silhouette_shaders() -> Array[Shader]:
+	return SILHOUETTE.warm_shaders()
+
+
+func prepare_silhouette_warm() -> MeshInstance3D:
+	var sample: Mesh = null
+	for raw in meshes:
+		if SILHOUETTE.is_eligible_mesh(raw):
+			sample = (raw as MeshInstance3D).mesh
+			break
+	return SILHOUETTE.make_warm_proxy(sample)
+
+
+func _update_silhouette() -> void:
+	var want := (_drop_sel or _targeted) and not dead and not wreck and fleeing <= 0.0
+	if not want:
+		_clear_silhouette()
+		return
+	var active_col: Color = _target_col if _targeted else _ring_col
+	var active_fade := clampf(_cut_overlay_alpha * fade, 0.0, 1.0)
+	var active_vis := visible and active_fade > 0.001
+	if _silhouette == null:
+		_silhouette = SILHOUETTE.new()
+		_silhouette.attach(meshes, active_col, calm, active_fade, active_vis)
+	else:
+		_silhouette.set_tint(active_col)
+		_silhouette.sync(meshes, active_vis, active_fade, calm)
+
+
+func _sync_silhouette_state() -> void:
+	if _silhouette == null:
+		return
+	if dead or wreck or fleeing > 0.0 or (not _drop_sel and not _targeted):
+		_clear_silhouette()
+		return
+	var active_fade := clampf(_cut_overlay_alpha * fade, 0.0, 1.0)
+	_silhouette.sync(meshes, visible and active_fade > 0.001, active_fade, calm)
+
+
+func _clear_silhouette(exiting := false) -> void:
+	if _silhouette != null:
+		_silhouette.detach(exiting)
+		_silhouette = null
 
 
 func has_highlight() -> bool:
@@ -2608,7 +2688,11 @@ var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eas
 var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a ramming ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
-var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+var calm := false:            # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+	set(value):
+		calm = value
+		if _silhouette != null:
+			_silhouette.set_reduce_motion(calm)
                               # view; a campaign map view keeps false, its own policy, OpenAI review F6)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
 var jet_count := 0            # puffs fired by this ship (frame cost evidence)
@@ -4629,5 +4713,7 @@ func _step_motion(dt: float) -> void:
 		set_fallback_drive(thrust)
 	if drop != null:
 		_drop_step(dt)
+	if _silhouette != null:
+		_sync_silhouette_state()
 	if ring.visible:
 		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y

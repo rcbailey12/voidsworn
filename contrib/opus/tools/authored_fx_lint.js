@@ -45,6 +45,11 @@ function excluded({ file, function: scope, shape, shader }) {
   }
   if (/^godot\/render\/shaders\/board_(?:fill|ring|outline)\.gdshader$/.test(file) && shader === '<shader>') return true;
   if (/^godot\/render\/shaders\/board_(?:fill|ring|outline)\.tres$/.test(file) && shape === 'ShaderMaterial') return true;
+  // RULEBOOK 6.9a: tactical selection/target occluded silhouette overlay shares authored ship meshes (issue 4340).
+  if (file === 'godot/render/ship_silhouette.gd') {
+    return ['WRITER_SHADER', 'READER_SHADER'].includes(shader) ||
+      (scope === 'make_materials' && shape === 'ShaderMaterial');
+  }
   if (file === 'godot/ui/campaign/map3d_system.gd' && ['arc_mesh', 'orbit', 'orbit_arc', 'route_ribbon'].includes(scope)) return true;
   if (file === 'godot/ui/campaign/map3d.gd' && scope === '_torus' && shape === 'TorusMesh') return true;
   // Offscreen 2D GPU lookup field for nebula wake displacement/thinning (issue 3063); never shown as a visible shape.
