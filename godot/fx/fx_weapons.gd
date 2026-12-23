@@ -161,15 +161,15 @@ const WEAPON_LIGHT_SPEC := {
 	"needle": 1.90, "pulsar": 2.05, "lance": 2.15, "ion": 2.15, "nlance": 2.15, "doom": 2.20,
 	"rockets": 2.00, "torp": 2.15, "star": 2.20,
 }
-# Issue 4337 (Pilot A): HDR beam intensity ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo),
-# clamped comfortably when reduce_flashing is enabled.
+# Issue 4337 (Pilot A): HDR beam intensity ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo).
+# Under reduce_flashing, calm multipliers stay strictly <= 1.0 so output never exceeds main's baseline.
 const BEAM_HDR_LADDER := {
-	SH.RIB_NEEDLE: {"core": 8.4, "body": 2.15, "halo": 1.20, "calm_core": 2.8, "calm_body": 1.20, "calm_halo": 0.72},
-	SH.RIB_PULSAR: {"core": 9.4, "body": 2.40, "halo": 1.40, "calm_core": 3.0, "calm_body": 1.30, "calm_halo": 0.80},
-	SH.RIB_LANCE: {"core": 10.6, "body": 2.65, "halo": 1.55, "calm_core": 3.2, "calm_body": 1.38, "calm_halo": 0.85},
-	SH.RIB_ION: {"core": 10.4, "body": 2.60, "halo": 1.55, "calm_core": 3.2, "calm_body": 1.38, "calm_halo": 0.85},
-	SH.RIB_NULL_LANCE: {"core": 10.2, "body": 2.55, "halo": 1.50, "calm_core": 3.1, "calm_body": 1.35, "calm_halo": 0.82},
-	10: {"core": 11.4, "body": 2.85, "halo": 1.75, "calm_core": 3.4, "calm_body": 1.45, "calm_halo": 0.90},
+	SH.RIB_NEEDLE: {"core": 8.4, "body": 2.15, "halo": 1.25, "calm_core": 0.80, "calm_body": 0.80, "calm_halo": 0.75},
+	SH.RIB_PULSAR: {"core": 9.4, "body": 2.40, "halo": 1.40, "calm_core": 0.84, "calm_body": 0.82, "calm_halo": 0.80},
+	SH.RIB_LANCE: {"core": 10.6, "body": 2.65, "halo": 1.55, "calm_core": 0.88, "calm_body": 0.85, "calm_halo": 0.85},
+	SH.RIB_ION: {"core": 10.4, "body": 2.60, "halo": 1.55, "calm_core": 0.88, "calm_body": 0.85, "calm_halo": 0.85},
+	SH.RIB_NULL_LANCE: {"core": 10.2, "body": 2.55, "halo": 1.50, "calm_core": 0.86, "calm_body": 0.84, "calm_halo": 0.82},
+	10: {"core": 11.4, "body": 2.85, "halo": 1.75, "calm_core": 0.92, "calm_body": 0.90, "calm_halo": 0.90},
 }
 
 
@@ -179,7 +179,7 @@ static func weapon_light_specular(lk: String, heavy := false) -> float:
 
 
 static func beam_hdr_ladder(kind: int, reduce_flashing := false) -> Dictionary:
-	var row: Dictionary = BEAM_HDR_LADDER.get(kind, BEAM_HDR_LADDER[SH.RIB_LANCE])
+	var row: Dictionary = BEAM_HDR_LADDER[kind] if BEAM_HDR_LADDER.has(kind) else BEAM_HDR_LADDER[SH.RIB_LANCE]
 	if reduce_flashing:
 		return {"core": float(row["calm_core"]), "body": float(row["calm_body"]), "halo": float(row["calm_halo"])}
 	return {"core": float(row["core"]), "body": float(row["body"]), "halo": float(row["halo"])}
@@ -6548,22 +6548,27 @@ static func _find_first_mesh(node: Node) -> Mesh:
 	return null
 
 
+static func w2_beam_tube_shader_code() -> String:
+	# Issue 4337 (Pilot A): 3-tier HDR beam ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo).
+	# Multipliers act directly on main's exact layer weights so fx_calm = 1.0 stays strictly <= main's baseline even mid-beam.
+	# Shared with build_assets.collect_production_shaders() so the 202-shader bank hits with zero misses.
+	var code: String = SH.patch(SH.W2_BEAM_TUBE, "uniform float power = 1.6;",
+		"uniform float power = 1.6;\nuniform float core_hdr = 10.0;\nuniform float body_hdr = 2.5;\nuniform float halo_hdr = 1.5;")
+	code = SH.patch(code,
+		"\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.38 + spark * is_ion * 0.45 * edge_soft);",
+		"\t\tfloat h_gain = min(halo_hdr, mix(2.4, 0.90, fx_calm));\n\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.38 + spark * is_ion * 0.45 * edge_soft) * h_gain;")
+	code = SH.patch(code,
+		"\t\tcolour = accent * (helix * 0.72 + arc_boost * 0.95) + hot * (helix * 0.32);",
+		"\t\tfloat b_gain = min(body_hdr, mix(3.6, 0.90, fx_calm));\n\t\tcolour = (accent * (helix * 0.72 + arc_boost * 0.95) + hot * (helix * 0.32)) * b_gain;")
+	code = SH.patch(code,
+		"\t\tcolour = (hot * (core_mask * 1.05 * pulse) + accent * (core_mask * 0.30)) * cyl;",
+		"\t\tfloat c_gain = min(core_hdr, mix(14.0, 0.92, fx_calm));\n\t\tvec3 core_hot = mix(hot, mix(tint, vec3(1.0, 0.99, 0.96), mix(0.68, 0.48, is_eclipse)), 1.0 - fx_calm);\n\t\tcolour = (core_hot * (core_mask * 1.05 * pulse) + accent * (core_mask * 0.30)) * cyl * c_gain;")
+	return code
+
+
 static func _w2_beam_tube_code(fx) -> String:
 	if not fx.dstate.has("w2_beam_tube_code"):
-		# Issue 4337 (Pilot A): 3-tier HDR beam ladder under AgX (~8-12 white-hot core, ~2-3 colored body, ~1-2 soft halo),
-		# with live fx_calm caps so reduce_flashing softens both new and in-flight beams without late shader compilation.
-		var code: String = SH.patch(SH.W2_BEAM_TUBE, "uniform float power = 1.6;",
-			"uniform float power = 1.6;\nuniform float core_hdr = 10.0;\nuniform float body_hdr = 2.5;\nuniform float halo_hdr = 1.5;")
-		code = SH.patch(code,
-			"\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.38 + spark * is_ion * 0.45 * edge_soft);",
-			"\t\tfloat h_gain = min(halo_hdr, mix(2.4, 1.0, fx_calm));\n\t\tcolour = sheath_tint * cover + accent * (rim * conv * 0.95 + spark * is_ion * 0.65 * edge_soft) * h_gain;")
-		code = SH.patch(code,
-			"\t\tcolour = accent * (helix * 0.72 + arc_boost * 0.95) + hot * (helix * 0.32);",
-			"\t\tfloat b_gain = min(body_hdr, mix(3.6, 1.5, fx_calm));\n\t\tcolour = (accent * (helix * 0.76 + arc_boost * 0.95) + hot * (helix * 0.28)) * b_gain;")
-		code = SH.patch(code,
-			"\t\tcolour = (hot * (core_mask * 1.05 * pulse) + accent * (core_mask * 0.30)) * cyl;",
-			"\t\tfloat c_gain = min(core_hdr, mix(14.0, 3.6, fx_calm));\n\t\tvec3 core_hot = mix(tint, vec3(1.0, 0.99, 0.96), mix(0.68, 0.48, is_eclipse));\n\t\tcolour = (core_hot * (core_mask * 0.88 * pulse) + accent * (core_mask * 0.22)) * cyl * c_gain;")
-		fx.dstate["w2_beam_tube_code"] = code
+		fx.dstate["w2_beam_tube_code"] = w2_beam_tube_shader_code()
 	return String(fx.dstate["w2_beam_tube_code"])
 
 

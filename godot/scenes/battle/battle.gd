@@ -11739,7 +11739,7 @@ func _process(dt: float) -> void:
 				LOOK.battle_ssr(env, "max", V.get("units", []), true, _ssr_close)
 		var hot_fracture: bool = gfx != null and gfx.has_method("has_hot_fracture") and bool(gfx.has_hot_fracture())
 		if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
-			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt)
+			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt, reduce_flashing)
 	if world != null and world.has_method("step"):
 		var live_us := _live_cpu_start()
 		world.step(dt)

@@ -15,6 +15,7 @@ const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const LOOK := preload("res://render/look.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const SKY := preload("res://world/world_sky.gd")
 const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
 const CAMPAIGN := preload("res://campaign/campaign.gd")
@@ -197,21 +198,37 @@ func _check_beam_hdr_ladder_and_lenses() -> void:
 			and float(norm["halo"]) >= 1.0 and float(norm["halo"]) <= 2.0,
 			"beam_hdr_ladder(%d) normal fits AgX ladder (core=%.2f, body=%.2f, halo=%.2f)" % [
 				kind, float(norm["core"]), float(norm["body"]), float(norm["halo"])])
-		_check(float(calm["core"]) < float(norm["core"]) * 0.45 and float(calm["core"]) <= 3.6
-			and float(calm["body"]) < float(norm["body"]) and float(calm["halo"]) < float(norm["halo"]),
-			"beam_hdr_ladder(%d) reduce_flashing clamps core/body/halo safely (%.2f / %.2f / %.2f)" % [
+		# Quantitative baseline check against main (1.0x): calm output must never exceed main on core, body, or halo.
+		_check(float(calm["core"]) > 0.0 and float(calm["core"]) <= 0.92
+			and float(calm["body"]) > 0.0 and float(calm["body"]) <= 0.90
+			and float(calm["halo"]) > 0.0 and float(calm["halo"]) <= 0.90,
+			"beam_hdr_ladder(%d) reduce_flashing stays strictly <= main 1.0x baseline (core=%.2f, body=%.2f, halo=%.2f)" % [
 				kind, float(calm["core"]), float(calm["body"]), float(calm["halo"])])
 
 	var st := _make_stage(false, "max", "")
 	var fx: FX = st["fx"]
 	var tube_code := WEAP._w2_beam_tube_code(fx)
 	_compiles("patched W2_BEAM_TUBE", tube_code)
+	_check(tube_code == WEAP.w2_beam_tube_shader_code(),
+		"live _w2_beam_tube_code matches static w2_beam_tube_shader_code()")
 	_check(tube_code.contains("uniform float core_hdr") and tube_code.contains("uniform float body_hdr")
-		and tube_code.contains("uniform float halo_hdr") and tube_code.contains("mix(14.0, 3.6, fx_calm)"),
-		"patched W2_BEAM_TUBE exposes core_hdr/body_hdr/halo_hdr and live fx_calm caps")
+		and tube_code.contains("uniform float halo_hdr")
+		and tube_code.contains("mix(14.0, 0.92, fx_calm)")
+		and tube_code.contains("mix(3.6, 0.90, fx_calm)")
+		and tube_code.contains("mix(2.4, 0.90, fx_calm)"),
+		"patched W2_BEAM_TUBE exposes core_hdr/body_hdr/halo_hdr and live <= main fx_calm caps")
 	var raw_pow := RegEx.create_from_string("\\bpow\\s*\\(")
 	_check(raw_pow.search(tube_code.get_slice("void vertex()", 1)) == null,
 		"patched W2_BEAM_TUBE has zero raw pow() calls")
+
+	# Shader bank parity check (Opus B1): live beam material shader must hit build_assets.collect_production_shaders().
+	var bank: Dictionary = BUILD_ASSETS.collect_production_shaders()
+	var live_mat := WEAP._w2_beam_tube_mat(fx)
+	var live_code: String = (live_mat.shader as Shader).code
+	var bank_tag: String = str(bank.get(live_code, ""))
+	_check(bank_tag == "fx:w2_beam_tube" and not bank.has(SH.W2_BEAM_TUBE),
+		"build_assets.collect_production_shaders() banks the exact live fx:w2_beam_tube shader (tag=%s, total=%d)" % [
+			bank_tag, bank.size()])
 
 	fx.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0), {"weapon_id": "lance", "faction": "sunward", "shots": [true]})
 	fx.step(0.016)
@@ -236,17 +253,47 @@ func _check_beam_hdr_ladder_and_lenses() -> void:
 	fxc.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0), {"weapon_id": "lance", "faction": "sunward", "shots": [true]})
 	fxc.step(0.016)
 	var cbeams: Array = fxc.dstate.get("w2_beams", [])
-	_check(not cbeams.is_empty() and float(((cbeams.back()["mi"] as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("core_hdr")) <= 3.6,
-		"reduce_flashing clamps live beam tube core_hdr <= 3.6")
+	if not cbeams.is_empty():
+		var cmat := (cbeams.back()["mi"] as MeshInstance3D).material_override as ShaderMaterial
+		_check(float(cmat.get_shader_parameter("core_hdr")) <= 0.92
+			and float(cmat.get_shader_parameter("body_hdr")) <= 0.90
+			and float(cmat.get_shader_parameter("halo_hdr")) <= 0.90,
+			"reduce_flashing clamps live beam tube core/body/halo <= main baseline (%.2f / %.2f / %.2f)" % [
+				float(cmat.get_shader_parameter("core_hdr")),
+				float(cmat.get_shader_parameter("body_hdr")),
+				float(cmat.get_shader_parameter("halo_hdr"))])
+	else:
+		_check(false, "reduce_flashing lance spawned a 3D beam tube")
 	await _free_stage(st_calm)
 
 
 func _check_combat_ssil() -> void:
 	var st := _make_stage(false, "max", "")
 	var fx: FX = st["fx"]
+	var world: Node3D = st["world"]
+	_add_ship(world, fx, "S1", "sunward", Vector3(-30, 0, 0))
+	_add_ship(world, fx, "S2", "meridian", Vector3(30, 0, 0))
 	_check(not fx.has_combat_ssil() and not fx.has_hot_fracture(), "calm battle has no active combat SSIL source")
 
-	# Active beam triggers combat SSIL while firing, clears after beam ends
+	# Negative test (Opus B2): ordinary autocannon / single battery / heavy muzzle lights MUST NOT trigger combat SSIL.
+	fx.volley("S1", "battery", "S2", {"weapon_id": "autocannon", "shots": [true], "hits": [{"shield": 0, "hull": 4, "section": "mid"}]})
+	fx.volley("S1", "battery", "S2", {"weapon_id": "hbattery", "shots": [true], "hits": [{"shield": 0, "hull": 8, "section": "mid"}]})
+	var ordinary_triggered := false
+	for _i in 45:
+		fx.step(1.0 / 30.0)
+		if fx.has_heavy_blast() or fx.has_combat_ssil():
+			ordinary_triggered = true
+	_check(not ordinary_triggered, "ordinary autocannon and single heavy battery volleys never trigger combat SSIL")
+
+	# Direct light threshold check: HULL_LIGHT (7.9) and ordinary muzzle (7.8 / reach 22) do not trigger; FLASH_LIGHT (8.0),
+	# blast_shadow deaths, and wide-reach torpedoes (reach >= 26, peak >= 1.5) do trigger.
+	fx.light(Vector3.ZERO, fx.now, 0.25, WEAP.HULL_LIGHT, Color(1.0, 0.8, 0.5), 0, 0.0)
+	fx.light(Vector3.ZERO, fx.now, 0.25, 7.8, Color(1.0, 0.8, 0.5), 0, 22.0)
+	fx.step(0.02)
+	_check(not fx.has_heavy_blast() and not fx.has_combat_ssil(),
+		"HULL_LIGHT (7.9) and reach-22 muzzle (7.8) stay below combat SSIL blast gate")
+
+	# Active beam triggers combat SSIL while firing, holds briefly, then clears after expiry
 	var res := fx.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0), {"weapon_id": "lance", "faction": "sunward", "shots": [true]})
 	var fire_t: float = fx.now + float(res["fires"][0])
 	fx.now = fire_t + 0.05
@@ -254,35 +301,64 @@ func _check_combat_ssil() -> void:
 	_check(fx.has_active_beam() and fx.has_combat_ssil() and fx.has_hot_fracture(),
 		"active lance beam triggers combat SSIL (has_active_beam + has_hot_fracture)")
 	fx.reduce_flashing = true
-	_check(not fx.has_combat_ssil(), "reduce_flashing suppresses transient beam SSIL trigger")
+	_check(not fx.has_combat_ssil(), "reduce_flashing suppresses transient beam SSIL trigger and hold")
 	fx.reduce_flashing = false
-	fx.now += 2.0
+	fx.now += 2.5
 	fx.step(0.016)
-	_check(not fx.has_active_beam() and not fx.has_combat_ssil(), "expired beam releases combat SSIL trigger")
+	_check(not fx.has_active_beam() and not fx.has_combat_ssil(), "expired beam releases combat SSIL trigger after hold")
 
-	# Heavy blast triggers combat SSIL while live, clears after expiry
-	fx.light(Vector3.ZERO, fx.now, 0.35, 7.5, Color(1.0, 0.7, 0.3), 0, 32.0, false, false, 2.2)
+	# Wide-reach torpedo blast (layered peak 1.8, reach 36) triggers combat SSIL and releases cleanly after hold
+	fx.light(Vector3.ZERO, fx.now, 0.15, 1.8, Color(1.0, 0.7, 0.3), 0, 36.0, false, false, 2.2)
 	fx.step(0.02)
 	_check(fx.has_heavy_blast() and fx.has_combat_ssil() and fx.has_hot_fracture(),
-		"heavy blast triggers combat SSIL (has_heavy_blast + has_hot_fracture)")
+		"wide-reach torpedo blast triggers combat SSIL")
+	fx.now += 0.25
+	fx.step(0.02)
+	_check(not fx.has_heavy_blast() and fx.has_combat_ssil(),
+		"combat SSIL hold hysteresis prevents flicker right after a heavy blast")
 	fx.now += 0.6
 	fx.step(0.02)
-	_check(not fx.has_heavy_blast() and not fx.has_combat_ssil(), "expired heavy blast releases combat SSIL trigger")
-	await _free_stage(st)
+	_check(not fx.has_combat_ssil(), "expired heavy blast releases combat SSIL after hold window")
 
-	# LOOK.step_battle_ssil smooth ramp via SSIL_RAMP_S, quality guard, and reduce_flashing softness
+	# blast_shadow capital death light and FLASH_LIGHT (>= 8.0) trigger combat SSIL
+	fx.light(Vector3.ZERO, fx.now, 0.25, 5.4, Color(1.0, 0.6, 0.2), 0, 30.0, true, true, 2.2)
+	fx.step(0.02)
+	_check(fx.has_heavy_blast() and fx.has_combat_ssil(), "blast_shadow death light triggers combat SSIL")
+	fx.now += 1.0
+	fx.step(0.02)
+	_check(not fx.has_combat_ssil(), "expired blast_shadow death releases combat SSIL")
+
+	# Hot wreck + reduce_flashing live toggle test (Astra B1): wreck keeps SSIL active but drops to calm intensity/ramp
+	var dummy_mat := StandardMaterial3D.new()
+	fx.dstate["wrecks"] = [{"cold": false, "mats": [dummy_mat]}]
+	fx.reduce_flashing = false
 	var env := Environment.new()
 	LOOK.apply(env, null, null, {"quality": "max", "cinema": false})
 	var fwd := func() -> String: return "forward_plus"
-	var w1 := LOOK.step_battle_ssil(env, "max", false, true, 0.0, LOOK.SSIL_RAMP_S * 0.5, false, fwd)
-	_check(is_equal_approx(w1, 0.5) and env.ssil_enabled and is_equal_approx(env.ssil_intensity, LOOK.SSIL_INTENSITY * 0.5),
-		"step_battle_ssil ramps up smoothly over SSIL_RAMP_S on Max Forward+")
+	var w_full := LOOK.step_battle_ssil(env, "max", false, fx.has_hot_fracture(), 0.0, LOOK.SSIL_RAMP_S, fx.reduce_flashing, fwd)
+	_check(is_equal_approx(w_full, 1.0) and env.ssil_enabled and is_equal_approx(env.ssil_intensity, LOOK.SSIL_INTENSITY),
+		"hot wreck ramps SSIL to full intensity (1.1) when reduce_flashing is off")
+	fx.reduce_flashing = true
+	_check(fx.has_hot_fracture(), "hot wreck remains an SSIL source when reduce_flashing toggles on")
+	var w_toggled := LOOK.step_battle_ssil(env, "max", false, fx.has_hot_fracture(), w_full, 0.016, fx.reduce_flashing, fwd)
+	_check(is_equal_approx(w_toggled, 1.0) and env.ssil_enabled and is_equal_approx(env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY),
+		"toggling reduce_flashing on with a hot wreck immediately clamps SSIL intensity to 0.55")
 	var w_calm := LOOK.step_battle_ssil(env, "max", false, true, 0.0, LOOK.SSIL_CALM_RAMP_S * 0.5, true, fwd)
 	_check(is_equal_approx(w_calm, 0.5) and is_equal_approx(env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY * 0.5),
-		"step_battle_ssil uses gentler ramp and halved peak intensity under reduce_flashing")
+		"step_battle_ssil uses gentler 0.35s ramp and halved 0.55 peak intensity under reduce_flashing")
 	var w_high := LOOK.step_battle_ssil(env, "high", false, true, 0.5, 0.1, false, fwd)
 	_check(is_equal_approx(w_high, 0.0) and not env.ssil_enabled,
 		"step_battle_ssil stays off on High quality")
+
+	# Verify live callers battle.gd and look_bench.gd pass reduce_flashing into LOOK.step_battle_ssil
+	var battle_src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+	var bench_src := FileAccess.get_file_as_string("res://bench/look_bench.gd")
+	_check(battle_src.contains("LOOK.step_battle_ssil(env, \"max\", cinema_on, hot_fracture, _ssil_weight, dt, reduce_flashing)"),
+		"battle.gd passes live reduce_flashing into LOOK.step_battle_ssil")
+	_check(bench_src.contains("LOOK.step_battle_ssil(env, \"max\", cinema_on, hot_fracture, _ssil_weight, dt, calm_ssil)"),
+		"look_bench.gd passes live fx.reduce_flashing into LOOK.step_battle_ssil")
+	fx.dstate.erase("wrecks")
+	await _free_stage(st)
 
 
 func _check_studio_strip_sky_and_hero_dim() -> void:
@@ -376,8 +452,8 @@ func _check_podium_area_light() -> void:
 	_check(c37_ref.get_ref() == null, "C37 AreaLight3D cleans up cleanly on exit")
 
 
-func _check_steady_ssr_and_selective_clearcoat() -> void:
-	# 6a. Steady Max-quality half-res 32-step SSR
+func _check_steady_ssr_and_zero_rebake_clearcoat() -> void:
+	# 6a. Steady Max-quality half-res 32-step SSR (with Cinema Meridian close-focus exception retained per R2)
 	var windowed := func() -> String: return "Windows"
 	var forward_plus := func() -> String: return "forward_plus"
 	var saved_ssr := OS.get_environment("VS_BATTLE_SSR")
@@ -390,6 +466,10 @@ func _check_steady_ssr_and_selective_clearcoat() -> void:
 		"Max SSR stays steady when the last Glasswright hull dies (no mid-battle look flip)")
 	LOOK.battle_ssr(env, "max", [{"fac": "eclipse", "fled": true}], false, false, windowed, forward_plus)
 	_check(env.ssr_enabled, "Max SSR stays steady when the last Eclipse hull flees")
+	LOOK.battle_ssr(env, "max", [{"fac": "meridian"}], true, false, windowed, forward_plus)
+	_check(not env.ssr_enabled, "Cinema overview keeps Meridian-only SSR off")
+	LOOK.battle_ssr(env, "max", [{"fac": "meridian"}], true, true, windowed, forward_plus)
+	_check(env.ssr_enabled, "Cinema close-focus retains Meridian SSR exception")
 	LOOK.battle_ssr(env, "high", [{"fac": "eclipse"}], false, false, windowed, forward_plus)
 	_check(not env.ssr_enabled, "High quality keeps SSR off")
 	if saved_ssr.is_empty():
@@ -397,7 +477,16 @@ func _check_steady_ssr_and_selective_clearcoat() -> void:
 	else:
 		OS.set_environment("VS_BATTLE_SSR", saved_ssr)
 
-	# 6b. Selective Godot 4.7 Clearcoat faction guard + authored roughness preservation
+	# 6b. Zero-rebake clearcoat invariance (R2): V2["pbr"] stays bit-identical to main so ZERO Export 5 baked hulls go stale;
+	# mask-driven selective clearcoat is deferred to Visual Pilot B.
+	var pbr: Dictionary = LOOK.V2["pbr"]
+	_check(is_equal_approx(float((pbr["ithar"] as Dictionary)["coat"]), 0.08)
+		and is_equal_approx(float((pbr["ithar"] as Dictionary)["coat_rough"]), 0.42)
+		and is_equal_approx(float((pbr["deathless"] as Dictionary)["coat"]), 0.25)
+		and is_equal_approx(float((pbr["deathless"] as Dictionary)["coat_rough"]), 0.2)
+		and not (pbr["hegemony"] as Dictionary).has("enamel_coat"),
+		"LOOK.V2[pbr] stays identical to main so zero offline-baked Export 5 hulls go stale")
+
 	var make_mat := func(nm: String, rough: float, extras: Dictionary) -> StandardMaterial3D:
 		var m := StandardMaterial3D.new()
 		m.resource_name = nm
@@ -405,35 +494,11 @@ func _check_steady_ssr_and_selective_clearcoat() -> void:
 		m.set_meta("extras", extras)
 		return m
 
-	# Glasswright hull & glass pane
-	var gw_hull := LOOK.hull(make_mat.call("gw_hull", 0.35, {"authored_look": 1}), "glasswrights", true) as BaseMaterial3D
-	var gw_pane := LOOK.hull(make_mat.call("gw_glass_pane", 0.18, {"authored_look": 1}), "glasswrights", true) as BaseMaterial3D
-	_check(gw_hull.clearcoat_enabled and gw_hull.clearcoat >= 0.20 and gw_hull.clearcoat_roughness <= 0.20
-		and is_equal_approx(gw_hull.roughness, 0.35),
-		"Glasswright hull gets refined clearcoat while keeping authored roughness unchanged")
-	_check(gw_pane.clearcoat_enabled and gw_pane.clearcoat > gw_hull.clearcoat and gw_pane.clearcoat_roughness < gw_hull.clearcoat_roughness,
-		"Glasswright glass pane gets crisper clearcoat (%.2f / %.2f)" % [gw_pane.clearcoat, gw_pane.clearcoat_roughness])
-
-	# Eclipse obsidian bevel + explicit coat == 0 override
-	var ec_bevel := LOOK.hull(make_mat.call("ec_obsidian", 0.40, {"authored_look": 1}), "eclipse", true) as BaseMaterial3D
 	var ec_zero := LOOK.hull(make_mat.call("ec_e15", 0.40, {"authored_look": 1, "coat": 0.0}), "eclipse", true) as BaseMaterial3D
-	_check(ec_bevel.clearcoat_enabled and ec_bevel.clearcoat >= 0.30 and ec_bevel.clearcoat_roughness <= 0.16
-		and is_equal_approx(ec_bevel.roughness, 0.40),
-		"Eclipse obsidian bevel gets crisp clearcoat while keeping authored roughness")
-	_check(not ec_zero.clearcoat_enabled, "Eclipse explicit glTF coat == 0 override disables clearcoat")
+	_check(not ec_zero.clearcoat_enabled and is_equal_approx(ec_zero.roughness, 0.40),
+		"Eclipse explicit glTF coat == 0 override disables clearcoat while keeping authored roughness")
 
-	# Meridian plain armor (OFF) vs Meridian enamel accent (ON) vs explicit coat == 0 (OFF)
-	var mer_armor := LOOK.hull(make_mat.call("mer_hull_plate", 0.48, {"authored_look": 1}), "meridian", true) as BaseMaterial3D
-	var mer_enamel := LOOK.hull(make_mat.call("mer_enamel_accent", 0.32, {"authored_look": 1}), "meridian", true) as BaseMaterial3D
-	var mer_enamel_zero := LOOK.hull(make_mat.call("mer_enamel_accent", 0.32, {"authored_look": 1, "coat": 0.0}), "meridian", true) as BaseMaterial3D
-	_check(not mer_armor.clearcoat_enabled and is_equal_approx(mer_armor.roughness, 0.48),
-		"Meridian plain hull armor keeps clearcoat OFF and roughness untouched")
-	_check(mer_enamel.clearcoat_enabled and is_equal_approx(mer_enamel.clearcoat, 0.18) and is_equal_approx(mer_enamel.clearcoat_roughness, 0.22),
-		"Meridian enamel accent gets selective clearcoat (0.18 / 0.22)")
-	_check(not mer_enamel_zero.clearcoat_enabled, "Meridian enamel explicit glTF coat == 0 override disables clearcoat")
-
-	# Sunward matte, Hullbreaker matte, Chorus authored satin: ALL clearcoat OFF and roughness untouched
-	for row in [["sunward", "sun_matte_armor", 0.78], ["hullbreakers", "hb_rust_plate", 0.84], ["chorus", "cho_satin_shell", 0.56]]:
+	for row in [["sunward", "sun_matte_armor", 0.78], ["hullbreakers", "hb_rust_plate", 0.84], ["meridian", "mer_hull_plate", 0.48], ["chorus", "cho_satin_shell", 0.56]]:
 		var m := LOOK.hull(make_mat.call(row[1], float(row[2]), {"authored_look": 1}), row[0], true) as BaseMaterial3D
 		_check(not m.clearcoat_enabled and is_equal_approx(m.roughness, float(row[2])),
 			"%s keeps clearcoat OFF and authored roughness %.2f unchanged" % [row[0], float(row[2])])
@@ -465,7 +530,7 @@ func _run() -> void:
 	await _check_combat_ssil()
 	_check_studio_strip_sky_and_hero_dim()
 	await _check_podium_area_light()
-	_check_steady_ssr_and_selective_clearcoat()
+	_check_steady_ssr_and_zero_rebake_clearcoat()
 	await _check_zero_late_shaders()
 	FX.drain_retired()
 	FX.clear_static()

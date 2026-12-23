@@ -188,8 +188,12 @@ const LIGHT_SPEC_BEAM := 2.10
 const LIGHT_SPEC_BLAST := 2.20
 const LIGHT_SPEC_TRANSIT := 1.90
 const LIGHT_SPEC_CALM_CAP := 1.0
-# Issue 4337 (Pilot A): heavy blast peak threshold that triggers Max-quality combat SSIL bounce.
-const SSIL_BLAST_PEAK := 6.0
+# Issue 4337 (Pilot A): genuine heavy blast gate for Max-quality combat SSIL bounce (above HULL_LIGHT 7.9 so ordinary
+# shots never toggle SSIL/SSAO; matches FLASH_LIGHT, blast_shadow deaths/novas, and wide-reach ordnance blasts).
+const SSIL_BLAST_PEAK := 8.0
+const SSIL_BLAST_REACH := 26.0
+const SSIL_BLAST_REACH_PEAK := 1.5
+const SSIL_COMBAT_HOLD_S := 0.35
 # Issue 4194 (LD-13): transit lights, the shadowless omnis that ride a glowing round across the board or sit on a live beam
 # where it passes a hull. Their own small pool, so they can never take a slot from a hit, a death or a muzzle flash. Every
 # peak stays under FLASH_LIGHT, so a passing round never counts as a flash.
@@ -580,6 +584,8 @@ func release(wait := true) -> void:
 	_core_at.clear()
 	_core_pts.clear()
 	_lev.clear()
+	_ssil_hold_from = -INF
+	_ssil_hold_until = -INF
 	_lsrc.clear()
 	_end_transit()
 	_clear_smoke()
@@ -1024,6 +1030,8 @@ func _drop_encounter(deadline: int) -> void:
 	_core_at.clear()
 	_core_pts.clear()
 	_lev.clear()
+	_ssil_hold_from = -INF
+	_ssil_hold_until = -INF
 	_lsrc.clear()
 	_end_transit()
 	_clear_smoke()
@@ -1535,16 +1543,28 @@ func step(delta: float) -> void:
 	pend("frame_cpu", frame_start)
 
 
+var _ssil_hold_from := -INF
+var _ssil_hold_until := -INF
+
+
 func _has_hot_wreck() -> bool:
-	for w in dstate.get("wrecks", []):
-		if w is Dictionary and not bool(w.get("cold", false)) and not (w.get("mats", []) as Array).is_empty():
-			return true
+	var wrecks = dstate.get("wrecks")
+	if not (wrecks is Array):
+		return false
+	for w in wrecks:
+		if w is Dictionary and not bool(w.get("cold", false)):
+			var mats = w.get("mats")
+			if mats is Array and not (mats as Array).is_empty():
+				return true
 	return false
 
 
-# Issue 4337 (Pilot A): active weapon beams and heavy blasts join hot fractures as Max-quality combat SSIL triggers.
+# Issue 4337 (Pilot A): active weapon beams and genuine heavy blasts join hot fractures as Max-quality combat SSIL triggers.
 func has_active_beam() -> bool:
-	for beam in dstate.get("beam_poses", []):
+	var poses = dstate.get("beam_poses")
+	if not (poses is Array):
+		return false
+	for beam in poses:
 		if not (beam is Dictionary):
 			continue
 		var t0 := float(beam.get("fire_t", -INF))
@@ -1564,7 +1584,7 @@ func has_heavy_blast() -> bool:
 		var peak := float(e[3])
 		var reach := float(e[6]) if e.size() > 6 else 0.0
 		var is_shadow := bool(e[9]) if e.size() > 9 else false
-		if is_shadow or peak >= SSIL_BLAST_PEAK or (reach >= 26.0 and peak >= 4.0):
+		if is_shadow or peak >= SSIL_BLAST_PEAK or (reach >= SSIL_BLAST_REACH and peak >= SSIL_BLAST_REACH_PEAK):
 			return true
 	return false
 
@@ -1574,7 +1594,12 @@ func has_combat_ssil() -> bool:
 		return true
 	if reduce_flashing:
 		return false
-	return has_active_beam() or has_heavy_blast()
+	if has_active_beam() or has_heavy_blast():
+		if _ssil_hold_from == -INF or now < _ssil_hold_from or now > _ssil_hold_until:
+			_ssil_hold_from = now
+		_ssil_hold_until = maxf(_ssil_hold_until, now + SSIL_COMBAT_HOLD_S)
+		return true
+	return now >= _ssil_hold_from and now < _ssil_hold_until
 
 
 func has_hot_fracture() -> bool:

@@ -2015,7 +2015,7 @@ static func collect_production_shaders() -> Dictionary:
 		[sh_script.TEAR, "fx:tear"],
 		[sh_script.tear_strain_code(), "fx:tear_strain"],
 		[sh_script.MELT_GLOW, "fx:melt_glow"],
-		[sh_script.W2_BEAM_TUBE, "fx:w2_beam_tube"],
+		[weap_script.w2_beam_tube_shader_code(), "fx:w2_beam_tube"],
 		[sh_script.W2_MUZZLE_PETALS, "fx:w2_muzzle_petals"],
 		[sh_script.DEATH_PARTICLES, "fx:death_particles"],
 		[shield_cage.SHADER, "fx:shield_cage"],

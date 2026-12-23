@@ -224,15 +224,13 @@ const V2 := {
 	# brushed sheen. It needs a direction the hull's look carries (an authored flow map, #1778) before it goes on.
 	"pbr": {
 		"voidsworn": {"aniso": 0.0},
-		"hegemony": {"aniso": 0.0, "enamel_coat": 0.18, "enamel_coat_rough": 0.22},
+		"hegemony": {"aniso": 0.0},
 		"corsair": {},
 		# issue 3018 run 2: authored_coat 0 keeps the coat off hulls whose paint stack bakes its own roughness (Neon look
 		# r1b: the scalar coat ignored the satin ORM and drew wet-plastic streaks and blue-white latex on the shadow flank)
 		"chorus": {"coat": 0.35, "coat_rough": 0.35, "authored_coat": 0.0, "back": [0.30, 0.10, 0.08]},
-		# Issue 4337 (Pilot A): selective Godot 4.7 clearcoat on Glasswright glass panes, Eclipse obsidian bevels,
-		# and selected Meridian enamel accents only (keep off Sunward/Hullbreaker matte armor and authored Chorus satin).
-		"ithar": {"coat": 0.22, "coat_rough": 0.18, "pane_coat": 0.32, "pane_coat_rough": 0.12, "metal_k": 0.60},
-		"deathless": {"coat": 0.32, "coat_rough": 0.14},
+		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
+		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
 
@@ -646,41 +644,20 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	return out
 
 
-static func _is_glasswright_pane(m: BaseMaterial3D, ex: Dictionary) -> bool:
-	if int(ex.get("pane", 0)) == 1 or int(ex.get("glass_pane", 0)) == 1:
-		return true
-	var nm := m.resource_name.to_lower()
-	return nm.contains("pane") or nm.contains("glass") or nm.contains("lens") or nm.contains("crystal") or nm.contains("window") or nm.contains("dome")
-
-
-static func _is_meridian_enamel_accent(m: BaseMaterial3D, ex: Dictionary) -> bool:
-	if int(ex.get("enamel", 0)) == 1 or int(ex.get("enamel_accent", 0)) == 1:
-		return true
-	var nm := m.resource_name.to_lower()
-	return nm.contains("enamel") or nm.contains("lacquer") or nm.contains("accent") or nm.contains("crest") or nm.contains("canopy")
-
-
-# Issue 1777 & Issue 4337 (Pilot A): the faction's native Godot material channels (V2 "pbr").
+# Issue 1777: the faction's native Godot material channels (V2 "pbr").
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	faction = FactionIds.stem(faction)
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
 	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
 	var coat_rough := float(p.get("coat_rough", 0.3))
-	var extras = m.get_meta("extras", {})
-	var ex: Dictionary = extras as Dictionary if extras is Dictionary else {}
-	if faction == "ithar" and _is_glasswright_pane(m, ex):
-		coat = float(p.get("pane_coat", coat))
-		coat_rough = float(p.get("pane_coat_rough", coat_rough))
-	elif faction == "hegemony" and _is_meridian_enamel_accent(m, ex):
-		coat = float(p.get("enamel_coat", 0.0))
-		coat_rough = float(p.get("enamel_coat_rough", coat_rough))
 	# issue 1423 run 16: an authored surface may carry its own clearcoat in its glTF extras (coat, coat_rough), baked by its
 	# paint stack with the roughness it was tuned against (E15: none, so the faction coat stops drawing a grey crown cap and
 	# white bevel dashes over its baked roughness). Surfaces without it keep the faction values.
-	var own_coat: bool = ex.has("coat")
+	var extras = m.get_meta("extras", {})
+	var own_coat: bool = authored and extras is Dictionary and (extras as Dictionary).has("coat")
 	if own_coat:
-		coat = float(ex["coat"])
-		coat_rough = float(ex.get("coat_rough", coat_rough))
+		coat = float(extras["coat"])
+		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true

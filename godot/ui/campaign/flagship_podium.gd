@@ -107,6 +107,9 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	rim.light_color = Color.WHITE.lerp(accent, 0.42)
 	world.add_child(rim)
 	_softbox = _make_studio_softbox(world, Color(1.0, 0.96, 0.90).lerp(accent, 0.15), 1.45, 1.55)
+	var shell := get_node_or_null("/root/Main") if is_inside_tree() else null
+	if shell != null and "settings" in shell and shell.settings is Dictionary and str(shell.settings.get("quality", "max")) == "low":
+		_softbox.visible = false
 
 	_pivot = Node3D.new()
 	_pivot.name = "FlagshipTurn"
