@@ -407,17 +407,97 @@ $rows = Read-SharedDonorManifest (Join-Path $pool "import-$($bad.Pin)-$key")
 Assert-That ($rows.Count -eq 1 -and $rows[0].Res -ceq 'made.png') 'only the proven asset is offered to others'
 Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$key/imported/$output"))) 'the bad bytes never reach the pool'
 
-# An output that changes after its proof was read, and before it is read-only, is left out as well.
-$late = New-Checkout $pc 'opus3055exe' 'out_20261223_133000_4' $config
-$null = Invoke-SharedExportImportSeed $pc $late.Project $engine
-$null = Invoke-FakeImport $late.Project
-function Set-PayloadReadOnly($file) {
-  if ([IO.Path]::GetFileName($file) -ceq $output) { Set-BadBytes $file }
-  & $realReadOnly $file
+# What a save does when an output changes after its proof. Each checkout here has a setting of its own, so no donor fits:
+# its import is cold and its outputs are its own, writable as Godot left them.
+function Get-AccessText($file) { if ($windowsHost) { return (Get-Acl -LiteralPath $file).Sddl }; return '' }
+function New-ColdCheckout($attemptName, $setting) {
+  $made = New-Checkout $pc 'opus3055exe' $attemptName $config.Replace('x/y=1', "x/y=$setting")
+  $null = Invoke-SharedExportImportSeed $pc $made.Project $engine
+  Assert-That ((Invoke-FakeImport $made.Project) -eq 2) "a cold import with setting $setting"
+  $made.Output = Join-Path $made.Project ".godot/imported/$output"
+  $made.Access = Get-AccessText $made.Output
+  $made.Time = [IO.File]::GetLastWriteTimeUtc($made.Output)
+  return $made
 }
-Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 1 assets, 1 left out because their stamps no longer match' 'an output changed after its proof'
-Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($late.Pin)-$key/imported/$output"))) 'the late bytes never reach the pool'
-Set-Item function:Set-PayloadReadOnly $realReadOnly
+function Get-DonorOf($made) { return @([IO.Directory]::GetDirectories($pool, "import-$($made.Pin)-*"))[0] }
+function Set-FlippedByte($file) {
+  # Another first byte with the same size and write time, so only the content can tell.
+  $time = [IO.File]::GetLastWriteTimeUtc($file)
+  $stream = [IO.File]::Open($file, 'Open', 'ReadWrite', 'ReadWrite')
+  try { $byte = $stream.ReadByte(); $stream.Position = 0; $stream.WriteByte($byte -bxor 255) } finally { $stream.Dispose() }
+  [IO.File]::SetLastWriteTimeUtc($file, $time)
+}
+$realProof = (Get-Command Get-SharedStampedOutputs).ScriptBlock
+$realHold = (Get-Command Open-SharedOutputHold).ScriptBlock
+$script:afterProof = { }
+function Get-SharedStampedOutputs($folder, $stem, $optionText, $stampText) {
+  $proof = & $realProof $folder $stem $optionText $stampText
+  if ($output.StartsWith("$stem.")) { $null = & $script:afterProof (Join-Path $folder $output) }
+  return $proof
+}
+if ($windowsHost) {
+  # A program that has the output open for writing already: nothing is saved.
+  $kept = New-ColdCheckout 'out_20261223_133000_4' 2
+  $poolText = Get-TreeText $pool
+  $writer = [IO.File]::Open($kept.Output, 'Open', 'Write', 'ReadWrite')
+  try { $result = Publish-SharedExportDonor $pc $kept.Project $engine } finally { $writer.Dispose() }
+  Assert-Lines $result 'failed' 'not published \(.+\); the export is not affected' 'an output that is being written'
+  Assert-That ($poolText -ceq (Get-TreeText $pool) -and (Get-AccessText $kept.Output) -ceq $kept.Access) 'neither the pool nor that output changed'
+  # One that comes later is refused, from the proof until the output is read-only.
+  $script:refused = 0
+  $tamper = {
+    param($file)
+    foreach ($try in { Set-FlippedByte $file }, { [IO.File]::Delete($file) }, { [IO.File]::Move($file, "$file.moved") }) { try { & $try } catch { $script:refused++ } }
+  }
+  $script:afterProof = $tamper
+  function Set-PayloadReadOnly($file) { if ([IO.Path]::GetFileName($file) -ceq $output) { & $tamper $file }; & $realReadOnly $file }
+  Assert-Lines (Publish-SharedExportDonor $pc $kept.Project $engine) 'published' 'with 2 assets\z' 'a late writer is kept out'
+  Set-Item function:Set-PayloadReadOnly $realReadOnly
+  Assert-That ($script:refused -eq 6) "writing, deleting and renaming are refused after the proof and before the marking: $script:refused of 6"
+  Assert-That ((Get-SharedDonorProblem (Get-DonorOf $kept)) -ceq '') 'and the donor verifies'
+}
+# The same without that hold, which Linux does not enforce: the staged bytes are compared with the proof.
+function Open-SharedOutputHold($file) { return [IO.MemoryStream]::new() }
+foreach ($case in @(
+    @('out_20261223_133000_5', 3, { param($file) [IO.File]::AppendAllText($file, 'late') }, 'a late write'),
+    @('out_20261223_133000_6', 4, { param($file) Set-FlippedByte $file }, 'a flipped byte with the old size and write time'))) {
+  $late = New-ColdCheckout $case[0] $case[1]
+  $length = [IO.FileInfo]::new($late.Output).Length
+  $script:afterProof = $case[2]
+  Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 1 assets, 1 left out because their stamps no longer match' $case[3]
+  $lateFile = [IO.FileInfo]::new($late.Output)
+  if ($case[1] -eq 4) { Assert-That ($lateFile.Length -eq $length -and $lateFile.LastWriteTimeUtc -eq $late.Time) 'size and time say nothing changed' }
+  $donor = Get-DonorOf $late
+  $rows = Read-SharedDonorManifest $donor
+  Assert-That ($rows.Count -eq 1 -and $rows[0].Res -ceq 'made.png' -and (Get-SharedDonorProblem $donor) -ceq '') "$($case[3]) : the donor offers the other asset and verifies"
+  $inDonor = @([IO.Directory]::GetFiles((Join-Path $donor 'imported')) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ','
+  Assert-That ($inDonor -ceq ((Get-Outputs 'made.png' | Sort-Object) -join ',')) "$($case[3]) : no rejected output stays in the donor: $inDonor"
+  foreach ($name in (Get-Outputs 'hit.png')) {
+    $file = Join-Path $late.Project ".godot/imported/$name"
+    Assert-That ((Get-AccessText $file) -ceq $late.Access) "$($case[3]) : $name keeps its permissions"
+    ([IO.File]::Open($file, 'Open', 'Write', 'ReadWrite')).Dispose()
+  }
+  Assert-That (-not [IO.File]::ReadAllText((Join-Path $late.Project '.godot/shared_import_links.txt')).Contains('hit.png-')) "$($case[3]) : a rejected output is not listed as shared"
+}
+Set-Item function:Open-SharedOutputHold $realHold
+# Options and stamp that change after the proof: the donor says what was proven.
+$late = New-ColdCheckout 'out_20261223_133000_7' 5
+$lateOptions = Join-Path $late.Project 'hit.png.import'
+$lateStamp = Join-Path $late.Project ".godot/imported/$(Get-SlotImportBasename 'godot/hit.png').md5"
+$proven = (Get-FileHash -LiteralPath $lateOptions).Hash + (Get-FileHash -LiteralPath $lateStamp).Hash
+$script:afterProof = { foreach ($file in $lateOptions, $lateStamp) { [IO.File]::AppendAllText($file, 'late=1' + $nl) } }
+Assert-Lines (Publish-SharedExportDonor $pc $late.Project $engine) 'published' 'with 2 assets\z' 'options that change late'
+Set-Item function:Get-SharedStampedOutputs $realProof
+$row = @((Read-SharedDonorManifest (Get-DonorOf $late)) | Where-Object { $_.Res -ceq 'hit.png' })[0]
+Assert-That (($row.Entry.options + $row.Entry.stamp_sha256) -ieq $proven -and (Get-SharedBytesHash $row.SidecarBytes) -ieq $row.Entry.options) 'the donor names the options and stamp its outputs were proven with'
+
+# The look bench saves its own import the same way, without a stamp proof.
+$bench = New-ColdCheckout 'out_20261223_133000_8' 6
+$state = Open-SharedImport $pc $bench.Project $engine $variant
+try { Save-SharedGodotSeed $state } finally { $state.Lock.Dispose() }
+Assert-That ($state.Published -eq 2 -and (Get-SharedDonorProblem $state.Snapshot) -ceq '') 'a look bench import is saved and verifies'
+Assert-That (@([IO.File]::ReadAllLines($state.Links)).Count -eq 4) 'its four outputs are listed as shared'
+if ($windowsHost) { Assert-That ((Get-AccessText $bench.Output) -cne $bench.Access) 'and read-only' }
 
 $worse = New-Checkout $pc 'opus3055exe' 'out_20261223_140000_4' $config
 $null = Invoke-SharedExportImportSeed $pc $worse.Project $engine

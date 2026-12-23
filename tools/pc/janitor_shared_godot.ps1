@@ -63,18 +63,35 @@ function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
   Remove-CleanupDirectory (Get-Item -LiteralPath $quarantine -Force) $root
 }
 
+function Assert-SharedDonorReadable($donor) {
+  # Throws when a file of this donor cannot be read right now. The start of every file is enough to see that. Hashing it all
+  # would keep the pool locked for longer than the minute a starting GPU job waits for it.
+  foreach ($folder in $donor, [IO.DirectoryInfo]::new((Join-Path $donor.FullName 'imported'))) {
+    if (-not $folder.Exists -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    foreach ($file in $folder.EnumerateFiles()) {
+      if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      $stream = [IO.File]::OpenRead($file.FullName)
+      try { $null = $stream.ReadByte() } finally { $stream.Dispose() }
+    }
+  }
+}
+
 function Get-RetainedSharedDonors($pool, $compat) {
   # The caller holds the pool lock. A donor that fails its own manifest never takes a place. When older donors are about
   # to go on the strength of these two, their outputs are hashed as well; otherwise the manifest check is enough.
-  # The answer also names every donor that could not be read on the way: it may be a good one, so it is not removed, but
-  # nothing older goes on its account.
+  # The answer also names every donor that cannot be read right now, wherever it stands: it stays for this sweep, takes
+  # neither place, and nothing older goes on its account.
   $retained = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
     $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
   } | Sort-Object @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name)
   $usable = 0
   foreach ($donor in $donors) {
-    try { $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2) } catch {
+    try {
+      # Both places are taken. This one may go, unless somebody is using it.
+      if ($usable -eq 2) { Assert-SharedDonorReadable $donor; continue }
+      $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2)
+    } catch {
       Log "shared Godot donor $($donor.Name) stays for this sweep, it could not be read: $($_.Exception.Message)"
       $null = $retained.Add($donor.Name)
       continue
@@ -82,7 +99,6 @@ function Get-RetainedSharedDonors($pool, $compat) {
     if ($problem) { Log "shared Godot donor $($donor.Name) is not kept warm: $problem"; continue }
     $null = $retained.Add($donor.Name)
     $usable++
-    if ($usable -eq 2) { break }
   }
   return ,$retained
 }

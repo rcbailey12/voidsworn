@@ -362,9 +362,13 @@ try {
     const heldPool = path.join(heldProf, 'Downloads', 'voidsworn_test', 'slots/shared_godot');
     fs.mkdirSync(path.dirname(heldPool), { recursive: true });
     fs.rmSync(pool, { recursive: true });
+    // Keys b and c have the busy donor in front of the two usable ones, e and f behind them.
     const stay = { only: donor('a', 96), busy: donor('b', 30), newest: donor('b', 72), second: donor('b', 96),
-      busyOutput: donor('c', 30), newestToo: donor('c', 72), secondToo: donor('c', 96) };
-    const go = { third: donor('b', 120), thirdToo: donor('c', 120), broken: donor('d', 96, 'json') };
+      busyOutput: donor('c', 30), newestToo: donor('c', 72), secondToo: donor('c', 96),
+      lateBusy: donor('e', 108), newestLate: donor('e', 72), secondLate: donor('e', 96),
+      lateBusyOutput: donor('f', 108), newestLateToo: donor('f', 72), secondLateToo: donor('f', 96) };
+    const go = { third: donor('b', 120), thirdToo: donor('c', 120), broken: donor('d', 96, 'json'), thirdLate: donor('e', 120), thirdLateToo: donor('f', 120) };
+    const manifests = [stay.only, stay.busy, stay.lateBusy], outputs = [stay.busyOutput, stay.lateBusyOutput];
     fs.renameSync(pool, heldPool);
     const at = dir => path.join(heldPool, path.basename(dir));
     const copy = path.join(fixture, 'held-tools', 'pc');
@@ -377,21 +381,23 @@ try {
       "  Log \"fixture holds $($held.Count) files\"",
       '  try { return ,(& $script:judgeDonors $pool $compat) } finally { foreach ($file in $held) { $file.Dispose() } }',
       '}', ''].join('\n'));
-    const heldEnv = { ...opts, HOLD_FILES: [path.join(at(stay.only), 'ready.json'), path.join(at(stay.busy), 'ready.json'),
-      path.join(at(stay.busyOutput), 'imported', stem + '.ctex')].map(file => path.normalize(file)).join('|') };
+    const heldEnv = { ...opts, HOLD_FILES: [...manifests.map(dir => path.join(at(dir), 'ready.json')),
+      ...outputs.map(dir => path.join(at(dir), 'imported', stem + '.ctex'))].map(file => path.normalize(file)).join('|') };
     const heldLog = runSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(copy, 'janitor.ps1'), '--low-space'], baseEnv(heldProf, heldEnv));
-    assert.equal(heldLog.split('fixture holds 1 files').length, 4, 'each of the three keys had one file held\n' + heldLog);
+    assert.equal(heldLog.split('fixture holds 1 files').length, 6, 'each of the five keys had one file held\n' + heldLog);
     for (const [name, dir] of Object.entries(stay)) assert(fs.existsSync(at(dir)), name + ' must stay\n' + heldLog);
     for (const [name, dir] of Object.entries(go)) assert(!fs.existsSync(at(dir)), name + ' must go\n' + heldLog);
-    for (const dir of [stay.only, stay.busy, stay.busyOutput]) {
+    for (const dir of [...manifests, ...outputs]) {
       assert(heldLog.includes('shared Godot donor ' + path.basename(dir) + ' stays for this sweep, it could not be read: '), heldLog);
       assert(!heldLog.includes(path.basename(dir) + ' is not kept warm'), heldLog);
     }
     // Once they can be read again they are judged like any other: the newest two of each key.
     const freeLog = runJanitor(heldProf, '--live', opts);
-    for (const dir of [stay.only, stay.busy, stay.newest, stay.busyOutput, stay.newestToo]) assert(fs.existsSync(at(dir)), path.basename(dir) + ' is usable\n' + freeLog);
-    for (const dir of [stay.second, stay.secondToo]) assert(!fs.existsSync(at(dir)), path.basename(dir) + ' is the third usable one now\n' + freeLog);
-    console.log('PASS #4359 held donors: a donor whose manifest or output is held during the check stays, beside two usable ones, and is judged again on the next sweep');
+    const third = [stay.second, stay.secondToo, stay.lateBusy, stay.lateBusyOutput];
+    for (const dir of Object.values(stay)) {
+      assert.equal(fs.existsSync(at(dir)), !third.includes(dir), path.basename(dir) + (third.includes(dir) ? ' is the third usable one now\n' : ' is one of the newest two\n') + freeLog);
+    }
+    console.log('PASS #4359 held donors: a donor whose manifest or output is held during the check stays, before or behind the two usable ones, and is judged again on the next sweep');
   }
 
   // =========================================================================

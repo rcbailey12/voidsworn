@@ -195,6 +195,12 @@ function Get-SharedFileHash($file) {
   try { return ([BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')) } finally { $sha.Dispose(); $stream.Dispose() }
 }
 
+function Open-SharedOutputHold($file) {
+  # While this is open, everyone can read the file and nobody can write, replace or delete it. It fails when a program has
+  # the file open for writing already.
+  return [IO.File]::Open($file, 'Open', 'Read', 'Read')
+}
+
 function Test-SharedReadError($problem) {
   # True when a file could not be read just now: another program holds it, or the disk did not answer. That says nothing
   # about what is in it. A file that is not there, or whose name cannot exist, does.
@@ -1195,41 +1201,47 @@ function Save-SharedGodotSeed($state) {
       $source = Assert-PayloadPath $state.Project $res
       $stamp = Assert-PayloadPath $state.Target "$stem.md5"
       if (-not [IO.File]::Exists($source) -or -not [IO.File]::Exists($stamp)) { continue }
-      $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
-      if (-not $sourceHash -or [IO.File]::ReadAllText($stamp) -notmatch '(?m)^source_md5="([0-9a-f]{32})"\r?$' -or
-          $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
-      $fileHashes = [ordered]@{}
-      $outputs = $files[$stem].ToArray()
-      $stamped = $null
-      if ($state.Publication) {
-        # Some of these files were borrowed when the job began. Publish only what Godot's own stamp still covers, or an
-        # output that went bad since would come back with a fresh hash as a good donor.
-        foreach ($file in $outputs) { $file.Refresh() }
-        $stamped = Get-SharedStampedOutputs $state.Target $stem ([IO.File]::ReadAllText($sidecar)) ([IO.File]::ReadAllText($stamp))
-        if (-not $stamped) { $state.Unproven++; continue }
-        $outputs = @($outputs | Where-Object { $stamped.Contains($_.Name) })
-      }
-      # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
-      foreach ($file in $outputs) { Set-PayloadReadOnly $file.FullName }
-      if ($stamped) {
-        # The proof above was read while these files could still be written, so they have to be the same files now.
-        $changed = @($outputs | Where-Object {
-          $proven = "$($_.Length) $($_.LastWriteTimeUtc.Ticks)"
-          $_.Refresh()
-          "$($_.Length) $($_.LastWriteTimeUtc.Ticks)" -cne $proven
-        })
-        if ($changed.Count) { $state.Unproven++; continue }
-      }
-      foreach ($file in $outputs) {
-        $fileSha = if ($stamped) { Get-SharedBytesHash $stamped[$file.Name] }
-          else { (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
-        [IO.File]::AppendAllLines($state.Links, [string[]]@("$($file.Name)`t$fileSha"))
-        $null = New-Item -ItemType HardLink -Path (Assert-PayloadPath $out $file.Name) -Target $file.FullName -ErrorAction Stop
-        $fileHashes[$file.Name] = $fileSha
-      }
+      # Read once: what the proof below is about is also what the donor says.
       $sidecarBytes = [IO.File]::ReadAllBytes($sidecar)
       $stampBytes = [IO.File]::ReadAllBytes($stamp)
-      @{ path = $relative; source = $sourceHash; options = (Get-FileHash -LiteralPath $sidecar -Algorithm SHA256).Hash; generated = -not $tracked.ContainsKey($relative);
+      $stampText = [Text.Encoding]::UTF8.GetString($stampBytes)
+      $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
+      if (-not $sourceHash -or $stampText -notmatch '(?m)^source_md5="([0-9a-f]{32})"\r?$' -or
+          $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
+      $fileHashes = [ordered]@{}
+      $copies = @()
+      $accepted = $false
+      $holds = [Collections.Generic.List[IDisposable]]::new()
+      try {
+        # No output can change between its proof and the end of this block. Only an accepted one has its permissions changed,
+        # as the last step.
+        foreach ($file in $files[$stem]) { $holds.Add((Open-SharedOutputHold $file.FullName)) }
+        $names = @($files[$stem] | ForEach-Object { $_.Name })
+        $stamped = $null
+        if ($state.Publication) {
+          # Some of these files were borrowed when the job began. Publish only what Godot's own stamp still covers, or an
+          # output that went bad since would come back with a fresh hash as a good donor.
+          $stamped = Get-SharedStampedOutputs $state.Target $stem ([Text.Encoding]::UTF8.GetString($sidecarBytes)) $stampText
+          if (-not $stamped) { $state.Unproven++; continue }
+          $names = @($stamped.Keys)
+        }
+        foreach ($name in $names) {
+          $copy = Assert-PayloadPath $out $name
+          $null = New-Item -ItemType HardLink -Path $copy -Target (Assert-PayloadPath $state.Target $name) -ErrorAction Stop
+          $copies += $copy
+          # Read back from the stage, so the donor describes the bytes it has.
+          $fileHashes[$name] = (Get-SharedFileHash $copy).ToLowerInvariant()
+        }
+        if ($stamped -and @($names | Where-Object { $fileHashes[$_] -cne (Get-SharedBytesHash $stamped[$_]) }).Count) { $state.Unproven++; continue }
+        [IO.File]::AppendAllLines($state.Links, [string[]]@($names | ForEach-Object { "$_`t$($fileHashes[$_])" }))
+        # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
+        foreach ($name in $names) { Set-PayloadReadOnly (Assert-PayloadPath $state.Target $name) }
+        $accepted = $true
+      } finally {
+        foreach ($hold in $holds) { $hold.Dispose() }
+        if (-not $accepted) { foreach ($copy in $copies) { [IO.File]::Delete($copy) } }
+      }
+      @{ path = $relative; source = $sourceHash; options = (Get-SharedBytesHash $sidecarBytes).ToUpperInvariant(); generated = -not $tracked.ContainsKey($relative);
          sidecar = [Convert]::ToBase64String($sidecarBytes); stamp = [Convert]::ToBase64String($stampBytes);
          stamp_sha256 = (Get-SharedBytesHash $stampBytes);
          files = @($fileHashes.Keys); file_hashes = $fileHashes }
