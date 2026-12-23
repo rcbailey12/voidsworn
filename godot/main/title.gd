@@ -659,12 +659,17 @@ func _focus_first(n: Node, hide_ring := false) -> void:
 			return
 
 
+# Issue 4346: Key bindings takes Settings' place, never the space on top of it. Settings hides only after the drawer is up,
+# so the drawer's focus trap still remembers the row that opened it. _rebuild() comes through here too.
 func open_key_bindings() -> void:
 	if key_bindings_drawer != null and is_instance_valid(key_bindings_drawer):
 		return
 	_ensure_dim()
 	var rm := bool(main.settings.get("reduce_motion", false)) if main != null and "settings" in main and main.settings is Dictionary else false
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, false, _on_key_bindings_changed, _on_key_bindings_closed)
+	if settings_panel != null and is_instance_valid(settings_panel):
+		PauseMenu.T3.enter(settings_panel, k, true)   # ends its entrance, waiting or half way: that would show it again
+		settings_panel.visible = false
 
 
 func _on_key_bindings_changed(overrides: Dictionary) -> void:
@@ -682,6 +687,7 @@ func _close_key_bindings() -> void:
 func _on_key_bindings_closed() -> void:
 	key_bindings_drawer = null
 	if settings_panel != null and is_instance_valid(settings_panel):
+		settings_panel.visible = true
 		_settings_ui.focus_row("key_bindings")
 	elif settings_dim != null and (credits_panel == null or not is_instance_valid(credits_panel)):
 		settings_dim.queue_free()
@@ -717,6 +723,8 @@ func _rebuild() -> void:
 	_bg.modulate.a = bg_a
 	_shade.color.a = shade_a
 	if had_settings:
+		if _settings_focus == "":
+			_settings_focus = "sound"   # a rebuild is not a fresh opening: no entrance and no cue, as in the pause menu
 		_settings()
 	if had_key_bindings:
 		open_key_bindings()

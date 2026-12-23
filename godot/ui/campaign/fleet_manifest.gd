@@ -380,6 +380,7 @@ func _spec_bottom_fade(sc: ScrollContainer) -> void:
 	sync_fade.call_deferred()
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
+# A stat or gun line also has "cells", its facts one by one for the columns.
 # Weapon names take a full line. Matching stretch ratios keep the four readouts
 # aligned even when the inspector scrollbar appears or a name wraps.
 static func append_specs(parent: VBoxContainer, campaign, ship: Dictionary, scale: float, narrow := false) -> void:
@@ -398,9 +399,22 @@ static func append_specs(parent: VBoxContainer, campaign, ship: Dictionary, scal
 				_weapon_row(parent, [line.t, "reload " + line.cells[3]], scale, false, line.summary)
 			else:
 				_weapon_row(parent, line.cells, scale, false, line.summary)
+		elif line.has("cells"):
+			_stat_row(parent, line.cells, scale)
 		else:
 			var tint: Color = {"shield": GS.GLACIER, "captain": GS.VERD, "ability": GS.TEXT}.get(role, GS.TEXT2)
 			Kit.append_text(parent, line.t, "Full specs", role, scale, tint)
+
+# Two short facts side by side in equal columns, so the facts of each row line up down the sheet (issue 4346).
+static func _stat_row(parent: VBoxContainer, facts: Array, scale: float) -> void:
+	var row := HBoxContainer.new()
+	row.set_meta("stat_row", true)
+	row.add_theme_constant_override("separation", Kit.px(12, scale))
+	parent.add_child(row)
+	for fact in facts:
+		var cell := Kit.role_label(str(fact), "Full specs", "stat", scale, GS.TEXT2)
+		cell.size_flags_horizontal = SIZE_EXPAND_FILL
+		row.add_child(cell)
 
 static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, header: bool, tip := "") -> void:
 	var row := HBoxContainer.new()
@@ -431,8 +445,8 @@ static func spec_lines(c, ship: Dictionary) -> Array:
 			out.append({"k": "refit", "t": str(c.PERKS[p]["n"])})
 			out.append({"k": "refit_d", "t": str(c.PERKS[p]["d"])})
 	out.append({"k": "shield", "t": "Shields " + c.numstr(d["shMax"]) + "  +" + c.numstr(d["regen"]) + "/turn"})
-	out.append({"k": "stat", "t": "Armor " + c.pct(d["armor"]) + " · Speed " + c.numstr(d["speed"])})
-	out.append({"k": "stat", "t": "Turns " + c.numstr(d["turns"]) + " · Evasion " + c.numstr(d["ev"])})
+	for facts in [["Armor " + c.pct(d["armor"]), "Speed " + c.numstr(d["speed"])], ["Turns " + c.numstr(d["turns"]), "Evasion " + c.numstr(d["ev"])]]:
+		out.append({"k": "stat", "cells": facts, "t": ", ".join(PackedStringArray(facts))})
 	var ability = c.ABILITIES.get(hull.get("ab"), {})
 	if not ability.is_empty():
 		out.append({"k": "ability", "t": str(ability["n"])}); out.append({"k": "ability_d", "t": str(ability["d"])})

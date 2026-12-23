@@ -563,16 +563,24 @@ func _setting_changed(key: String) -> void:
 func close_settings() -> void:
 	if not is_instance_valid(settings_panel):
 		return
+	if is_instance_valid(key_bindings_drawer):   # Key bindings belongs to Settings: it goes with it
+		key_bindings_drawer.queue_free()
+		key_bindings_drawer = null
 	main.save_settings()
 	settings_panel.queue_free()
 	settings_panel = null
 	_drawer_down()
 
 
+# Issue 4346: Key bindings takes Settings' place, never the space on top of it. Settings hides only after the drawer is up,
+# so the drawer's focus trap still remembers the row that opened it. rebuild() comes through here too.
 func open_key_bindings() -> void:
 	if is_instance_valid(key_bindings_drawer):
 		return
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, _reduce_motion(), false, _on_keys_changed, _on_keys_closed)
+	if is_instance_valid(settings_panel):
+		T3.enter(settings_panel, k, true)   # ends its entrance, waiting or half way: that would show it again
+		settings_panel.visible = false
 
 
 func _on_keys_changed(overrides: Dictionary) -> void:
@@ -586,6 +594,7 @@ func _on_keys_changed(overrides: Dictionary) -> void:
 func _on_keys_closed() -> void:
 	key_bindings_drawer = null
 	if is_instance_valid(settings_panel):
+		settings_panel.visible = true
 		settings.focus_row("key_bindings")
 
 

@@ -144,7 +144,7 @@ func _verify_killmail(card: Node, record: Dictionary) -> void:
 	check(_label(card, "VictimName") == cap["full_name"], "victim name comes from record")
 	check(_label(card, "Callsign") == cap["callsign"], "callsign comes from record")
 	check(_label(card, "VictimShip") == "%s  /  %s" % [record["ship_name"], c.clsName(record["ship_class"])], "victim ship and class come from record")
-	check(_label(card, "When") == "Round %d  |  Battle %d" % [record["round"], record["battle"]], "round and battle come from record")
+	check(_label(card, "When") == "Battle %d, round %d" % [record["battle"], record["round"]], "round and battle come from record")
 	check(_label(card, "FinalBlow") == "Killing hit: %s damage" % Report.figure(record["final_damage"]), "final blow comes from record")
 	if record["hazard_name"] != "":
 		check(_label(card, "Hazard") == "Hazard: " + record["hazard_name"] and _label(card, "Killer") == "" and _label(card, "Weapon") == "", "hazard replaces killer and weapon")

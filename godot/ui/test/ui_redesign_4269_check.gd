@@ -15,7 +15,8 @@ extends SceneTree
 ##     the strips on the deck, and its outcomes keep apart with four-digit figures;
 ##   - an Eclipse mind-stamp's Rebuild reads on the bench as a hull offer does, at its own price, and matches what it wakes;
 ##   - a cleared bench keeps no hover list from the last offer;
-##   - a victory with no wreck keeps its quiet facts behind Full battle report, as one with wrecks does.
+##   - a victory with no wreck keeps its ship report behind Full battle report, as one with wrecks does (issue 4346: with
+##     no ship report there is no link, and nothing is said about protocols that did not fire).
 ## Every surface: words at 17 design px or more, none clipped, none over another, no em or en dash.
 ## Run: godot --headless --path godot --script res://ui/test/ui_redesign_4269_check.gd
 
@@ -339,16 +340,17 @@ func _check_empty_victory(tag: String) -> void:
 		var details := box.find_child("BattleReportDetails", true, false) as Control
 		var links := _with_meta(box, "disclosure").filter(func(b): return b.get_meta("disclosure", "") == "Full battle report")
 		check(box.find_child("VictoryTally", true, false).is_visible_in_tree(), at + ": the pay is on the card")
-		check(details != null and not details.visible and links.size() == 1, at + ": one Full battle report link, folded at first")
+		check(links.size() == int(fought) and (details != null) == fought and (details == null or not details.visible),
+			at + (": one Full battle report link, folded at first" if fought else ": no link to an empty report"))
 		check((box.find_child("SalvageSummary", true, false) != null) == fought, at + ": the MVP line stands over the link when ships reported")
-		check(not _shown_words(box).contains(NO_PROTOCOL), at + ": no word about protocols until the report is opened")
+		check(not _shown_words(box).contains(NO_PROTOCOL), at + ": no word about protocols that did not fire")
 		var held := root.gui_get_focus_owner()
 		check(held != null and held.has_meta("finish") and not held.has_meta("disclosure"), "%s: Enter continues, it does not open the report (%s)" % [at, held])
 		if links.size() != 1:
 			continue
 		links[0].pressed.emit()
 		await _frames()
-		check(_shown_words(box).contains(NO_PROTOCOL) and (box.find_child("SpotlightReport", true, false) != null) == fought, at + ": the link opens the whole report")
+		check(not _shown_words(box).contains(NO_PROTOCOL) and box.find_child("SpotlightReport", true, false) != null, at + ": the link opens the whole report, with no filler")
 		_check_dialog(at + ", report open")
 	C.close_modal()
 

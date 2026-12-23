@@ -520,6 +520,11 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 	Kit.wire_sound(link, "link")
 	chart.add_child(link)
 
+# One battle of the run in words, the same on the chart's hover and in the full list.
+func _event_line(event: Dictionary) -> String:
+	return "Sector %s: %s, %s, %s %s lost." % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""),
+		C.numstr(event.get("lost", 0)), "bio-ships" if R.get("fac") == "chorus" else "ships"]
+
 func _build_timeline(parent: VBoxContainer) -> void:
 	var block := _vbox(3.0)
 	parent.add_child(block)
@@ -544,7 +549,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	chart.custom_minimum_size = Vector2(px(120), px(50))   # ring top 2 px, loss link bottom 49 px
 	chart.size_flags_horizontal = SIZE_EXPAND_FILL
 	var tips := []
-	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + (" bio-ships lost." if R.get("fac") == "chorus" else " ships lost."))
+	for event in timeline: tips.append(_event_line(event))
 	if timeline.is_empty(): tips.append("The older run has no battle sequence recorded. Totals above are its saved figures.")
 	chart.tooltip_text = "\n".join(PackedStringArray(tips))
 	var nodes := []
@@ -1189,9 +1194,9 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	body.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(body)
 	if which == "losses":
 		for event in timeline if battle_losses.is_empty() else []:
-			Kit.append_text(body, ("Sector %s · %s · %s · %s bio-ships lost" if R.get("fac") == "chorus" else "Sector %s · %s · %s · %s ships lost") % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""), C.numstr(event.get("lost", 0))], "Run debrief", "event", k)
+			Kit.append_text(body, _event_line(event), "Run debrief", "event", k)
 		for record in loss_records if battle_losses.is_empty() else battle_losses:
-			var label := "Battle %d  |  %s  |  %s" % [int(record["battle"]), record["ship_name"], record.captain.full_name]
+			var label := "Battle %d: %s, %s" % [int(record["battle"]), record["ship_name"], record.captain.full_name]
 			var entry := Button.new()
 			entry.text = label
 			T3.button(entry, k, "cmd", 17)
