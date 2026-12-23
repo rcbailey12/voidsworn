@@ -1,11 +1,12 @@
 extends SceneTree
 # Issue 4368 (Playtest 8 Phase 1A, Refs #4366):
 # 1. Hollow Sun & dead-star accretion disc bounded dual-phase periodic orbital flow (note_036)
-#    across clocks 0, 600, 3600, 7200, and 36000 s (zero moire wind-up, visible orbit, calm mode).
-# 2. Black-hole lens unconditional foreground ship rejection inside projected disc/core while
-#    preserving issue 3217 smooth on_disc/on_core edges for the hole itself (note_004).
-# 3. Strike-craft trail world/age-space longitudinal taper with zero 24-pixel close-up cutoff
-#    and soft lateral feathering, plus exact craft_trail.gdshader and SHADER_BANK parity (note_027).
+#    across clocks 0, 600, 3600, 7200, and 36000 s (zero moire wind-up, flat crossover brightness
+#    on real hs_disc_detail.png, periodic Low/cubemap azimuth, battle dead-star Reduce Motion).
+# 2. Black-hole lens unconditional foreground ship rejection (note_004), including podium ring
+#    d_core=1.2*r_sh_w, Astra's oblique c170 ray, and plane misses, while preserving issue 3217.
+# 3. Strike-craft trail world/age-space longitudinal taper with zero 24-pixel close-up cutoff,
+#    soft lateral feathering, Chorus 1/14 s bracketing to fade=0, and exact raw-byte parity (note_027).
 # Run: godot --headless --path godot --script res://fx/test/playtest8_phase1a_visual_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -13,11 +14,11 @@ const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const SKY := preload("res://world/world_sky.gd")
 const WS := preload("res://world/world_shaders.gd")
 const WORLD := preload("res://world/world.gd")
+const BAKE := preload("res://world/world_bake.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const WING := preload("res://render/squadron_wing.gd")
 const SHADER_BANK := preload("res://render/shader_bank.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
-const FX := preload("res://fx/fx.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 const FACTIONS := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]
@@ -59,8 +60,8 @@ func _check(ok: bool, msg: String) -> void:
 		printerr("  FAIL: " + msg)
 
 
-func _norm_lf(s: String) -> String:
-	return s.replace("\r\n", "\n").replace("\r", "\n").strip_edges()
+func _norm_lf_raw(s: String) -> String:
+	return s.replace("\r\n", "\n").replace("\r", "\n")
 
 
 func _compiles(code: String, label: String) -> bool:
@@ -82,7 +83,7 @@ func _no_falling_smoothstep(code: String, label: String) -> void:
 	_check(bad.is_empty(), "%s has zero falling smoothstep edge pairs (%s)" % [label, str(bad)])
 
 
-# Exact CPU mirror of hs_flow_phases / disc_flow_phases in hollow_sun_shader.gd & world_shaders.gd.
+# Exact CPU mirror of hs_flow_phases / disc_flow_phases.
 func _flow_phases(flow_t: float) -> Vector3:
 	var cyc := flow_t / FLOW_PERIOD
 	var p0 := cyc - floorf(cyc)
@@ -91,6 +92,92 @@ func _flow_phases(flow_t: float) -> Vector3:
 	var t1 := (p1 - 0.5) * FLOW_PERIOD
 	var w1 := 0.5 - 0.5 * cos(TAU * p1)
 	return Vector3(t0, t1, w1)
+
+
+# Exact CPU mirror of hs_h2 + hs_pn2 in hollow_sun_shader.gd.
+func _hs_h2(p: Vector2) -> float:
+	var q := Vector2(fposmod(p.x * 123.34, 1.0), fposmod(p.y * 456.21, 1.0))
+	var d := q.dot(q + Vector2(45.32, 45.32))
+	q += Vector2(d, d)
+	return fposmod(q.x * q.y, 1.0)
+
+
+func _hs_pn2(p: Vector2, period_x: int) -> float:
+	var px_i := maxi(period_x, 1)
+	var ix0 := floori(p.x)
+	var iy0 := floori(p.y)
+	var fx := p.x - float(ix0)
+	var fy := p.y - float(iy0)
+	fx = fx * fx * (3.0 - 2.0 * fx)
+	fy = fy * fy * (3.0 - 2.0 * fy)
+	var x0 := ((ix0 % px_i) + px_i) % px_i
+	var x1 := (x0 + 1) % px_i
+	var fy0 := float(iy0)
+	var fy1 := float(iy0 + 1)
+	return lerpf(
+		lerpf(_hs_h2(Vector2(float(x0), fy0)), _hs_h2(Vector2(float(x1), fy0)), fx),
+		lerpf(_hs_h2(Vector2(float(x0), fy1)), _hs_h2(Vector2(float(x1), fy1)), fx),
+		fy
+	)
+
+
+func _sample_wrap_rgba(img: Image, uv: Vector2) -> Color:
+	var w := img.get_width()
+	var h := img.get_height()
+	var fx := fposmod(uv.x, 1.0) * float(w) - 0.5
+	var fy := fposmod(uv.y, 1.0) * float(h) - 0.5
+	var x0 := posmod(floori(fx), w)
+	var y0 := posmod(floori(fy), h)
+	var x1 := (x0 + 1) % w
+	var y1 := (y0 + 1) % h
+	var tx := fx - floorf(fx)
+	var ty := fy - floorf(fy)
+	var c00 := img.get_pixel(x0, y0)
+	var c10 := img.get_pixel(x1, y0)
+	var c01 := img.get_pixel(x0, y1)
+	var c11 := img.get_pixel(x1, y1)
+	return c00.lerp(c10, tx).lerp(c01.lerp(c11, tx), ty)
+
+
+func _hs_blackbody(u: float) -> Vector3:
+	var hot := Vector3(1.0, 0.93, 0.80)
+	var warm := Vector3(1.0, 0.54, 0.18)
+	var cool := Vector3(0.55, 0.12, 0.04)
+	var c := hot.lerp(warm, smoothstep(0.0, 0.30, u))
+	return c.lerp(cool, smoothstep(0.30, 1.0, u))
+
+
+# Exact CPU mirror of hs_eval_disc_phase (quality 2, neutral Doppler) on real hs_disc_detail.png.
+func _eval_hs_disc_phase_q2(img: Image, u: float, outer_edge: float, phi_s: float, log_r: float,
+		stage: int, turb: float, gain: float) -> Vector2:
+	var orbit := phi_s / TAU
+	var uv1 := Vector2(orbit + log_r * 0.24, u)
+	var t1 := _sample_wrap_rgba(img, uv1)
+	var warp := Vector2(t1.g - 0.5, t1.g - t1.a)
+	var uv2 := Vector2(orbit + log_r * 0.37 + 0.31, u * 1.4 + 0.17) + warp * Vector2(0.035, 0.075)
+	var t2 := _sample_wrap_rgba(img, uv2)
+	var fil := lerpf(t1.r, t2.r, 0.38)
+	var eddy := lerpf(t1.g, t2.g, 0.30)
+	var lane := smoothstep(0.22, 0.72, t1.b * (0.50 + t2.g * 0.40) + t2.b * 0.46)
+	var micro := t2.a
+	var braid := smoothstep(0.17, 0.76, t1.g * 0.46 + t2.a * 0.54)
+	var fine_structure := lerpf(0.50, 1.16, braid)
+	var radial_env := smoothstep(0.0, lerpf(0.045, 0.105, eddy), u) * outer_edge * outer_edge
+	var turb_k := clampf(turb, 0.25, 1.15)
+	var streak := lerpf(0.85, 0.18 + 1.45 * fil + 0.31 * micro, turb_k)
+	var clump := lerpf(0.90, 0.43 + 1.02 * eddy, turb_k)
+	var dust_cut := 1.0 - smoothstep(0.20, 0.83, lane) * (0.85 * turb_k) * smoothstep(0.025, 0.33, u)
+	var dens := radial_env * streak * clump * dust_cut
+	var temp_u := clampf(u * 1.05 - (0.30 * fil + 0.20 * micro) * (1.0 - u) + 0.25 * lane * u, 0.0, 1.0)
+	var c := _hs_blackbody(temp_u) * lerpf(1.15, 0.22, pow(maxf(u, 0.0), 0.72))
+	if stage == 1:
+		var luma := c.dot(Vector3(0.3, 0.59, 0.11))
+		c = c.lerp(Vector3(1.04, 0.92, 0.80) * luma, 0.28)
+	var emit := c * dens * gain * fine_structure
+	var excess := maxf(maxf(emit.x, maxf(emit.y, emit.z)) - 2.0, 0.0)
+	emit *= 1.0 / (1.0 + 0.22 * excess)
+	var alpha := clampf(dens * 1.35, 0.0, 0.96)
+	return Vector2(emit.dot(Vector3(0.2126, 0.7152, 0.0722)), alpha)
 
 
 func _check_shaders_and_bank() -> void:
@@ -112,8 +199,13 @@ func _check_shaders_and_bank() -> void:
 	_compiles(SH.RIBBON, "fx_shaders RIBBON")
 	_compiles(SH.CRAFT_TRAIL, "fx_shaders CRAFT_TRAIL")
 
-	_check(_norm_lf(WING.TRAIL_MAT.shader.code) == _norm_lf(SH.CRAFT_TRAIL),
-		"craft_trail.gdshader matches SH.CRAFT_TRAIL byte-for-byte")
+	# Raw byte parity (no strip_edges): shader resource and disk file match SH.CRAFT_TRAIL exactly.
+	var raw_file := _norm_lf_raw(FileAccess.get_file_as_string("res://render/shaders/craft_trail.gdshader"))
+	var raw_res := _norm_lf_raw(WING.TRAIL_MAT.shader.code)
+	var raw_const := _norm_lf_raw(SH.CRAFT_TRAIL)
+	_check(raw_file == raw_const and raw_res == raw_const,
+		"craft_trail.gdshader matches SH.CRAFT_TRAIL raw byte-for-byte (%d vs %d bytes)" % [
+			raw_file.to_utf8_buffer().size(), raw_const.to_utf8_buffer().size()])
 
 	_no_falling_smoothstep(HS.SKY_HOLLOW_SUN, "HS.SKY_HOLLOW_SUN")
 	_no_falling_smoothstep(WS.LENS, "WS.LENS")
@@ -136,12 +228,15 @@ func _check_shaders_and_bank() -> void:
 
 
 func _check_accretion_bounded_flow() -> void:
-	# 1. Source invariants: dual-phase bounded helpers present, unbounded linear winding gone.
+	# 1. Source invariants: dual-phase linear emission/opacity blend, periodic Low/cubemap noise, TAU wrap.
 	_check(HS.SKY_HOLLOW_SUN.contains("vec3 hs_flow_phases(float disc_t)")
-		and HS.SKY_HOLLOW_SUN.contains("hs_sample_disc_pattern(")
+		and HS.SKY_HOLLOW_SUN.contains("void hs_eval_disc_phase(")
+		and HS.SKY_HOLLOW_SUN.contains("emit_out = mix(emit_a, emit_b, w_b);")
+		and HS.SKY_HOLLOW_SUN.contains("float hs_pn2(vec2 p, int period_x)")
 		and not HS.SKY_HOLLOW_SUN.contains("phi_hit + disc_t * omega")
+		and not HS.SKY_HOLLOW_SUN.contains("inv_std")
 		and SKY.SKY_PREVIEW.contains("disc_t = mod(disc_t, 6.28318530718);"),
-		"Hollow Sun sky shader uses bounded dual-phase periodic flow and wraps disc_t")
+		"Hollow Sun uses dual-phase linear emission/opacity blend, periodic Low/cubemap noise, and TAU wrap")
 	_check(WS.DISC.contains("ring_fbm_flow(") and WS.DISC_HAZE.contains("ring_fbm_flow(")
 		and WS.RING_NOISE.contains("vec3 disc_flow_phases(float flow_t)")
 		and not WS.DISC.contains("a2 = ang + t * w;")
@@ -180,123 +275,273 @@ func _check_accretion_bounded_flow() -> void:
 	_check(max_ds_phase <= 0.5 * FLOW_PERIOD + 1e-5 and max_ds_shear < 1.6,
 		"Dead-star phase and radial shear stay strictly bounded at 0..36000 s (phase<=%.3f, shear<=%.3f rad)" % [max_ds_phase, max_ds_shear])
 
-	# 4. Seam-free C1 crossfade continuity across phase wraps and visible orbital motion.
-	var eval_band := func(flow_t: float, phi: float, omega: float) -> float:
+	# 4. Opus B1: real hs_disc_detail.png mean brightness & opacity swing across full phase cycle < 2%.
+	var disc_tex := ResourceLoader.load("res://world/sky/hs_disc_detail.png") as Texture2D
+	var disc_img := disc_tex.get_image() if disc_tex != null else null
+	_check(disc_img != null and not disc_img.is_empty(), "Real hs_disc_detail.png loads for crossover brightness test")
+	if disc_img != null and not disc_img.is_empty():
+		var worst_lum_swing := 0.0
+		var worst_alpha_swing := 0.0
+		var r_in := 1.85
+		for stage: int in [1, 2, 3]:
+			var spec := HS.stage_spec(stage)
+			var r_out := 2.59807621 * float(spec["r_out"]) * 0.96
+			var turb := float(spec["turb"])
+			var gain := float(spec["gain"])
+			var lum_min := INF
+			var lum_max := 0.0
+			var alp_min := INF
+			var alp_max := 0.0
+			for cyc_i in 9:
+				var disc_t := float(cyc_i) / 8.0 * FLOW_PERIOD
+				var ph := _flow_phases(disc_t)
+				var w_b := ph.z
+				var sum_l := 0.0
+				var sum_a := 0.0
+				var n_samp := 0
+				for u: float in [0.12, 0.28, 0.48]:
+					var r_hit := lerpf(r_in, r_out, u)
+					var outer_edge := 1.0 - smoothstep(0.52, 1.0, u)
+					var omega := 1.0 / pow(maxf(r_hit / r_in, 1.0), 1.45)
+					var log_r := log(maxf(r_hit / r_in, 1.0))
+					for az_i in 256:
+						var phi_hit := -PI + (float(az_i) + 0.5) / 256.0 * TAU
+						var ea := _eval_hs_disc_phase_q2(disc_img, u, outer_edge, phi_hit + ph.x * omega, log_r, stage, turb, gain)
+						var eb := _eval_hs_disc_phase_q2(disc_img, u, outer_edge, phi_hit + ph.y * omega + FLOW_PHASE_B_PHI, log_r, stage, turb, gain)
+						var blended := ea.lerp(eb, w_b)
+						sum_l += blended.x
+						sum_a += blended.y
+						n_samp += 1
+				var mean_l := sum_l / float(n_samp)
+				var mean_a := sum_a / float(n_samp)
+				lum_min = minf(lum_min, mean_l)
+				lum_max = maxf(lum_max, mean_l)
+				alp_min = minf(alp_min, mean_a)
+				alp_max = maxf(alp_max, mean_a)
+			var l_swing := (lum_max - lum_min) / maxf(lum_max, 1e-6)
+			var a_swing := (alp_max - alp_min) / maxf(alp_max, 1e-6)
+			worst_lum_swing = maxf(worst_lum_swing, l_swing)
+			worst_alpha_swing = maxf(worst_alpha_swing, a_swing)
+		_check(worst_lum_swing < 0.02 and worst_alpha_swing < 0.02,
+			"Real hs_disc_detail.png mean brightness (%.3f%%) and opacity (%.3f%%) stay flat (<2%%) across full cycle" % [
+				worst_lum_swing * 100.0, worst_alpha_swing * 100.0])
+
+	# Non-0.5-mean synthetic signal (mean 0.31) also keeps flat linear crossover brightness and zero seam jump.
+	var eval_nonhalf := func(flow_t: float, phi: float, omega: float) -> float:
 		var ph := _flow_phases(flow_t)
-		var w1 := ph.z
-		var w0 := 1.0 - w1
-		var a := 0.5 + 0.5 * sin(3.0 * (phi + ph.x * omega))
-		var b := 0.5 + 0.5 * sin(3.0 * (phi + ph.y * omega + FLOW_PHASE_B_PHI))
-		var inv_std := 1.0 / sqrt(maxf(w0 * w0 + w1 * w1, 0.5))
-		return clampf(0.5 + (lerpf(a, b, w1) - 0.5) * inv_std, 0.0, 1.0)
+		var a := 0.31 + 0.24 * sin(3.0 * (phi + ph.x * omega))
+		var b := 0.31 + 0.24 * sin(3.0 * (phi + ph.y * omega + FLOW_PHASE_B_PHI))
+		return lerpf(a, b, ph.z)
+	var nh_min := INF
+	var nh_max := 0.0
+	for cyc_i in 17:
+		var t_c := float(cyc_i) / 16.0 * FLOW_PERIOD
+		var acc := 0.0
+		for az_i in 32:
+			acc += float(eval_nonhalf.call(t_c, -PI + float(az_i) / 32.0 * TAU, 0.85))
+		var m := acc / 32.0
+		nh_min = minf(nh_min, m)
+		nh_max = maxf(nh_max, m)
+	var nh_swing := (nh_max - nh_min) / maxf(nh_max, 1e-6)
+	_check(nh_swing < 0.005, "0.31-mean fixture crossover brightness swing stays <0.5%% (%.4f%%)" % (nh_swing * 100.0))
+
 	var max_jump := 0.0
 	for k in [0.5, 1.0, 1.5, 2.0]:
 		var t_wrap := float(k) * FLOW_PERIOD
-		var before_v: float = eval_band.call(t_wrap - 1e-4, 0.7, 0.85)
-		var after_v: float = eval_band.call(t_wrap + 1e-4, 0.7, 0.85)
+		var before_v: float = eval_nonhalf.call(t_wrap - 1e-4, 0.7, 0.85)
+		var after_v: float = eval_nonhalf.call(t_wrap + 1e-4, 0.7, 0.85)
 		max_jump = maxf(max_jump, absf(after_v - before_v))
 	_check(max_jump < 0.005, "Dual-phase crossfade has zero seam jump across cycle wraps (max jump %.6f)" % max_jump)
 
-	# 5. Active motion advances visibly over 2 s; reduced-motion freezes identically.
+	# 5. Astra #3: Low-quality / cubemap periodic azimuth continuity across -PI vs +PI.
+	var worst_seam := 0.0
+	for r_hit: float in [1.15, 2.0, 3.1]:
+		var log_r := log(maxf(r_hit / 1.05, 1.0))
+		var u := clampf((r_hit - 1.05) / (3.75 - 1.05), 0.0, 1.0)
+		var omega := 1.0 / pow(maxf(r_hit / 1.05, 1.0), 1.45)
+		for t_s: float in [0.0, 1.1, 3600.0 * s3]:
+			var ph := _flow_phases(fposmod(t_s, TAU))
+			for dt_off: float in [ph.x, ph.y]:
+				var ang_lo := (-PI + 1e-5 + dt_off * omega) / TAU
+				var ang_hi := (PI - 1e-5 + dt_off * omega) / TAU
+				var p1_lo := _hs_pn2(Vector2(ang_lo * 18.0 + log_r * 5.0, u * 6.0), 18)
+				var p1_hi := _hs_pn2(Vector2(ang_hi * 18.0 + log_r * 5.0, u * 6.0), 18)
+				var p2_lo := _hs_pn2(Vector2(ang_lo * 36.0 - log_r * 4.0, u * 12.0 + 3.1), 36)
+				var p2_hi := _hs_pn2(Vector2(ang_hi * 36.0 - log_r * 4.0, u * 12.0 + 3.1), 36)
+				var fil_lo := 0.5 * p1_lo + 0.5 * p2_lo
+				var fil_hi := 0.5 * p1_hi + 0.5 * p2_hi
+				worst_seam = maxf(worst_seam, absf(fil_lo - fil_hi))
+	_check(worst_seam < 0.002,
+		"Low-quality and cubemap periodic azimuth noise has zero -PI/+PI seam (max diff %.6f)" % worst_seam)
+
+	# 6. Active motion advances visibly over 2 s; reduced-motion freezes identically.
 	var t_a := 3600.0 * s2
 	var t_b := 3602.0 * s2
-	var moved := absf(float(eval_band.call(fposmod(t_b, TAU), 0.7, 0.85)) - float(eval_band.call(fposmod(t_a, TAU), 0.7, 0.85)))
-	var frozen := absf(float(eval_band.call(0.0, 0.7, 0.85)) - float(eval_band.call(0.0, 0.7, 0.85)))
+	var moved := absf(float(eval_nonhalf.call(fposmod(t_b, TAU), 0.7, 0.85)) - float(eval_nonhalf.call(fposmod(t_a, TAU), 0.7, 0.85)))
+	var frozen := absf(float(eval_nonhalf.call(0.0, 0.7, 0.85)) - float(eval_nonhalf.call(0.0, 0.7, 0.85)))
 	_check(moved > 0.02 and is_zero_approx(frozen),
 		"Accretion filaments visibly orbit at t=3600 s (delta=%.4f over 2 s) and freeze at spin=0" % moved)
 
-	# 6. Dead-star reduced-motion accessibility freezes spin=0 on disc, disc_soft, haze, lens.
-	var holder := Node3D.new()
-	root.add_child(holder)
-	var body := WORLD.build_hollow_sun_body(holder, Vector3.ZERO, 20.0, {"quality": "high"})
-	WORLD.set_hollow_sun_accessibility(body, true, true)
-	var mats: Dictionary = body["materials"]
-	var all_zero := is_zero_approx(float((mats["disc"] as ShaderMaterial).get_shader_parameter("spin"))) \
-		and is_zero_approx(float((mats["disc_soft"] as ShaderMaterial).get_shader_parameter("spin"))) \
-		and is_zero_approx(float((mats["lens"] as ShaderMaterial).get_shader_parameter("spin")))
-	for hm: ShaderMaterial in mats["haze"]:
-		all_zero = all_zero and is_zero_approx(float(hm.get_shader_parameter("spin")))
-	_check(all_zero, "Dead-star reduced motion freezes spin=0 across disc, disc_soft, haze, and lens")
-	WORLD.set_hollow_sun_accessibility(body, false, false)
-	_check(float((mats["disc"] as ShaderMaterial).get_shader_parameter("spin")) > 0.1,
-		"Dead-star restores active spin when reduced motion turns off")
-	holder.queue_free()
+
+func _all_dead_star_spins(body: Dictionary) -> Array[float]:
+	var spins: Array[float] = []
+	var mats: Dictionary = body.get("materials", {})
+	for key in ["disc", "disc_soft", "lens"]:
+		var mat: Variant = mats.get(key, null)
+		if mat is ShaderMaterial:
+			spins.append(float((mat as ShaderMaterial).get_shader_parameter("spin")))
+	for hm in mats.get("haze", []):
+		if hm is ShaderMaterial:
+			spins.append(float((hm as ShaderMaterial).get_shader_parameter("spin")))
+	return spins
 
 
-# Exact CPU mirror of world_shaders.gd LENS near_src / plain_w logic.
-func _eval_lens_rejection(src_z: float, hole_z: float, disc_z: float, t_hit: float,
-		rho: float, d_core: float, r_sh_w: float, disc_r_solid: float, disc_reach: float) -> Dictionary:
+func _check_battle_dead_star_reduce_motion() -> void:
+	# Astra #2: real World.build() on a dead-star board with Reduce Motion at startup and live toggle.
+	var env := Environment.new()
+	var w := WORLD.new()
+	root.add_child(w)
+	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
+	var view := {"round": 1, "map": {"deadstar": {"q": 0, "r": 0}}, "terrain": {}, "units": [{"q": -2, "r": 0}]}
+	await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 4368,
+		"hex_world": hw, "environment": env, "quality": "high", "reduce_motion": true, "reduce_flashing": true})
+	var start_spins := _all_dead_star_spins(w._dead_star_body)
+	var sky_spin_start := float(w._sky_mat.get_shader_parameter("hs_spin_speed")) if w._sky_mat != null else -1.0
+	var all_zero_start := start_spins.size() == 5 and start_spins.all(func(v: float) -> bool: return is_zero_approx(v))
+	_check(all_zero_start and is_zero_approx(sky_spin_start),
+		"Battle World.build(deadstar, reduce_motion=true) freezes sky and all 5 physical dead-star spins (%s)" % str(start_spins))
+
+	w.set_sky_accessibility(false, false, 10.0)
+	var active_spins := _all_dead_star_spins(w._dead_star_body)
+	var sky_spin_on := float(w._sky_mat.get_shader_parameter("hs_spin_speed")) if w._sky_mat != null else 0.0
+	var all_active := active_spins.size() == 5 and active_spins.all(func(v: float) -> bool: return v > 0.1)
+	_check(all_active and sky_spin_on > 0.0,
+		"Toggling Reduce Motion off restores sky and all 5 physical dead-star spins (%s)" % str(active_spins))
+
+	w.set_sky_accessibility(true, true, 20.0)
+	var toggle_spins := _all_dead_star_spins(w._dead_star_body)
+	var sky_spin_off := float(w._sky_mat.get_shader_parameter("hs_spin_speed")) if w._sky_mat != null else -1.0
+	var all_zero_toggle := toggle_spins.size() == 5 and toggle_spins.all(func(v: float) -> bool: return is_zero_approx(v))
+	_check(all_zero_toggle and is_zero_approx(sky_spin_off),
+		"Toggling Reduce Motion back on freezes sky and all 5 physical dead-star spins (%s)" % str(toggle_spins))
+
+	w.queue_free()
+	await process_frame
+	WORLD.clear_static()
+	BAKE.clear_static()
+	var old_wb := root.get_node_or_null("WorldBakes")
+	if old_wb != null:
+		old_wb.queue_free()
+		await process_frame
+
+
+# Exact CPU mirror of world_shaders.gd LENS foreground rejection vs pre-PR and R1 logic.
+func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_z: float,
+		r_sh_w: float, disc_r_solid: float, disc_reach: float) -> Dictionary:
+	var view_xf := cam.global_transform.affine_inverse()
+	var cam_pos := cam.global_position
+	var hole_z := -(view_xf * H).z
+	var rdn := ray_w.dot(Nd)
+	var t_hit := (H - cam_pos).dot(Nd) / rdn if absf(rdn) > 1e-4 else -1.0
+	var hit_w := cam_pos + ray_w * t_hit
+	var rho := (hit_w - H).length() if t_hit > 0.0 else 1e9
+	var disc_z := -(view_xf * hit_w).z if t_hit > 0.0 else 1e9
 	var on_disc := 1.0 - smoothstep(disc_r_solid, disc_reach, rho)
+	var t_c := (H - cam_pos).dot(ray_w)
+	var d_core := (cam_pos + ray_w * t_c - H).length() if t_c > 0.0 else 1e9
 	var on_core := 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core)
-	var in_disc_proj := rho <= disc_r_solid * 1.03 and t_hit > 0.0
-	var in_core_proj := d_core <= r_sh_w * 1.35
-	var self_z := hole_z + disc_reach
-	if in_core_proj:
-		self_z = minf(self_z, hole_z - r_sh_w * 1.15)
-	if in_disc_proj:
-		self_z = minf(self_z, disc_z - r_sh_w * 0.20)
-	var front_src := (in_disc_proj or in_core_proj) and src_z < self_z
-	var near_src := front_src or (src_z < hole_z + disc_reach and not in_disc_proj and not in_core_proj)
+	var dz_sphere := sqrt(maxf(r_sh_w * r_sh_w - d_core * d_core, 0.0))
+	var core_z := -(view_xf * (cam_pos + ray_w * (t_c - dz_sphere))).z if t_c > 0.0 else 1e9
+	var hit_core := t_c > 0.0 and d_core <= r_sh_w * 1.03 and absf(src_z - core_z) <= r_sh_w * 0.15
+	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid * 1.03 and absf(src_z - disc_z) <= r_sh_w * 0.15
+	var near_src := src_z < hole_z + disc_reach and not hit_core and not hit_disc
 	var plain_w := 1.0 if near_src else maxf(on_disc, on_core)
 	var old_near_src := src_z < hole_z + disc_reach and rho > disc_r_solid * 1.03 and d_core > r_sh_w * 1.35
-	return {"front_src": front_src, "near_src": near_src, "plain_w": plain_w, "old_near_src": old_near_src,
-		"on_disc": on_disc, "on_core": on_core}
+	var old_plain_w := 1.0 if old_near_src else maxf(on_disc, on_core)
+	return {"near_src": near_src, "plain_w": plain_w, "old_near_src": old_near_src, "old_plain_w": old_plain_w,
+		"on_disc": on_disc, "on_core": on_core, "rho": rho, "d_core": d_core, "disc_z": disc_z, "core_z": core_z,
+		"hit_core": hit_core, "hit_disc": hit_disc, "t_hit": t_hit}
 
 
 func _check_lens_foreground_rejection() -> void:
-	_check(WS.LENS.contains("bool in_disc_proj = rho <= disc_r_solid * 1.03 && t_hit > 0.0;")
-		and WS.LENS.contains("bool in_core_proj = d_core <= r_sh_w * 1.35;")
-		and WS.LENS.contains("bool front_src = (in_disc_proj || in_core_proj) && src_z < self_z;"),
-		"world_shaders LENS unconditionally checks foreground depth inside projected disc and core")
+	_check(WS.LENS.contains("float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));")
+		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(src_z - core_z) <= r_sh_w * 0.15;")
+		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(src_z - disc_z) <= r_sh_w * 0.15;")
+		and WS.LENS.contains("bool near_src = src_z < hole_z + disc_reach && !hit_core && !hit_disc;"),
+		"world_shaders LENS restricts self-exemption strictly to actual core sphere and opaque inner disc depths")
 
-	# 1. Exact flagship_podium.gd geometry across all 6 flagship lengths (note_004).
+	# 1. Astra #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
+	var bcam := Camera3D.new()
+	root.add_child(bcam)
+	var yaw := -0.78
+	var pitch := 1.18
+	var cam_r := 170.0
+	var bpos := Vector3(cos(yaw) * sin(pitch), cos(pitch), -sin(yaw) * sin(pitch)) * cam_r
+	bcam.look_at_from_position(bpos, Vector3.ZERO)
+	var H_b := Vector3(0.0, -10.0, 0.0)
+	var tilt_basis := Basis.from_euler(Vector3(deg_to_rad(-25.0), 0.0, deg_to_rad(6.0)))
+	var Nd_b := tilt_basis.y.normalized()
+	var pt := Vector3(44.0, 0.0, 0.0)
+	var ray_oblique := (pt - bpos).normalized()
+	var src_z_oblique := -(bcam.global_transform.affine_inverse() * pt).z
+	var r_sh_b := 30.0
+	var disc_r_solid_b := r_sh_b * (1.2 + 0.64 * 2.6)
+	var disc_reach_b := r_sh_b * 4.2
+	var res_oblique := _eval_lens_ray(bcam, H_b, Nd_b, ray_oblique, src_z_oblique, r_sh_b, disc_r_solid_b, disc_reach_b)
+	_check(res_oblique["near_src"] and is_equal_approx(res_oblique["plain_w"], 1.0)
+		and res_oblique["old_plain_w"] < 0.5 and res_oblique["d_core"] > r_sh_b and res_oblique["d_core"] < r_sh_b * 1.35,
+		"Astra oblique ray (44,0,0) rejected cleanly (new plain_w=%.2f vs old %.2f, d_core=%.2f, src_z=%.2f)" % [
+			res_oblique["plain_w"], res_oblique["old_plain_w"], res_oblique["d_core"], src_z_oblique])
+
+	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
+	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()
+	var plane_miss_ray := (H_b + up_parallel * (r_sh_b * 1.18) - bpos).normalized()
+	var res_miss := _eval_lens_ray(bcam, H_b, plane_miss_ray.cross(Vector3.UP).normalized().cross(plane_miss_ray).normalized(),
+		plane_miss_ray, 110.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	_check(res_miss["near_src"] and is_equal_approx(res_miss["plain_w"], 1.0),
+		"Plane-miss foreground ray near core limb is unconditionally rejected (plain_w=%.2f)" % res_miss["plain_w"])
+
+	# 3. Opus N1 podium flagship ghost ring (d_core = 1.2 * r_sh_w, rho > disc_r_solid): old code ghosted, new rejects.
 	var podium_ok := true
 	for L: float in [24.0, 32.0, 38.0, 44.0, 50.0, 60.0]:
-		var cam := Camera3D.new()
-		root.add_child(cam)
+		var pcam := Camera3D.new()
+		root.add_child(pcam)
 		var eye := Vector3(0.0, 1.10, 1.45) * L
-		cam.look_at_from_position(eye, Vector3(0.0, -0.105, 0.0) * L)
-		var star_center := cam.to_global(Vector3(0.69, 0.93, -8.0) * L)
+		pcam.look_at_from_position(eye, Vector3(0.0, -0.105, 0.0) * L)
+		var star_center := pcam.to_global(Vector3(0.69, 0.93, -8.0) * L)
 		var r_sh_w := L * 0.52 * HS.DEFAULT_SIZE_SCALE
-		var r_in := r_sh_w * 1.2
-		var r_out := r_sh_w * 3.8
-		var disc_r_solid := r_in + 0.64 * (r_out - r_in)
+		var disc_r_solid := r_sh_w * (1.2 + 0.64 * 2.6)
 		var disc_reach := r_sh_w * 4.2
-		var hole_z := -(cam.global_transform.affine_inverse() * star_center).z
-		var ship_z := -(cam.global_transform.affine_inverse() * Vector3.ZERO).z
-		# Case A: flagship pixel projects inside disc_r_solid (front lip of tilted disc).
-		var res_disc := _eval_lens_rejection(ship_z, hole_z, hole_z - disc_r_solid * 0.85, hole_z - disc_r_solid * 0.85,
-			disc_r_solid * 0.75, r_sh_w * 1.8, r_sh_w, disc_r_solid, disc_reach)
-		# Case B: flagship pixel projects inside core sphere (d_core <= r_sh_w).
-		var res_core := _eval_lens_rejection(ship_z, hole_z, hole_z + r_sh_w * 0.4, hole_z + r_sh_w * 0.4,
-			disc_r_solid * 0.40, r_sh_w * 0.65, r_sh_w, disc_r_solid, disc_reach)
-		if not (res_disc["near_src"] and is_equal_approx(res_disc["plain_w"], 1.0) and not res_disc["old_near_src"]
-				and res_core["near_src"] and is_equal_approx(res_core["plain_w"], 1.0) and not res_core["old_near_src"]):
+		var ship_z := -(pcam.global_transform.affine_inverse() * Vector3.ZERO).z
+		# Pick a ray passing at d_core = 1.2 * r_sh_w along the disc normal (so rho is large > disc_r_solid).
+		var to_star := (star_center - eye).normalized()
+		var off_axis := (Nd_b - to_star * Nd_b.dot(to_star)).normalized()
+		var target_pt := star_center + off_axis * (r_sh_w * 1.20)
+		var ray_ghost := (target_pt - eye).normalized()
+		var res_pod := _eval_lens_ray(pcam, star_center, Nd_b, ray_ghost, ship_z, r_sh_w, disc_r_solid, disc_reach)
+		if not (res_pod["near_src"] and is_equal_approx(res_pod["plain_w"], 1.0) and res_pod["old_plain_w"] < 0.5):
 			podium_ok = false
-		cam.free()
-	_check(podium_ok, "Refit podium foreground flagships (L=24..60) are rejected inside projected disc and core (fixing note_004)")
+		pcam.free()
+	_check(podium_ok,
+		"Refit podium flagship ghost ring (L=24..60, d_core=1.2*r_sh_w) fails old code (<0.5) and rejects cleanly in new (1.0)")
 
-	# 2. Battle ship crossing in front of dead star (over front disc, back disc, and core).
-	var hole_z := 180.0
-	var r_sh_w := 30.0
-	var disc_r_solid := 30.0 * (1.2 + 0.64 * 2.6)
-	var disc_reach := 30.0 * 4.2
-	var ship_front_core := _eval_lens_rejection(110.0, hole_z, hole_z + 20.0, 200.0, 25.0, 18.0, r_sh_w, disc_r_solid, disc_reach)
-	var ship_front_disc := _eval_lens_rejection(100.0, hole_z, 130.0, 130.0, 65.0, 55.0, r_sh_w, disc_r_solid, disc_reach)
-	var ship_over_back_disc := _eval_lens_rejection(165.0, hole_z, 210.0, 210.0, 65.0, 55.0, r_sh_w, disc_r_solid, disc_reach)
-	_check(ship_front_core["near_src"] and ship_front_disc["near_src"] and ship_over_back_disc["near_src"],
-		"Battle ship crossing dead star core, front disc, or back disc is unconditionally rejected")
-
-	# 3. Issue 3217 preservation: hole's own front disc lip, back disc, and core sphere are NEVER depth-clipped.
-	var own_front_disc := _eval_lens_rejection(130.0, hole_z, 130.0, 130.0, 65.0, 55.0, r_sh_w, disc_r_solid, disc_reach)
-	var own_back_disc := _eval_lens_rejection(210.0, hole_z, 210.0, 210.0, 65.0, 55.0, r_sh_w, disc_r_solid, disc_reach)
-	var own_core := _eval_lens_rejection(hole_z - r_sh_w * 0.95, hole_z, hole_z + 10.0, hole_z + 10.0, 12.0, 9.0, r_sh_w, disc_r_solid, disc_reach)
-	var far_sky := _eval_lens_rejection(5000.0, hole_z, 5000.0, -1.0, 1e9, 95.0, r_sh_w, disc_r_solid, disc_reach)
-	_check(not own_front_disc["front_src"] and not own_front_disc["near_src"] and is_equal_approx(own_front_disc["plain_w"], own_front_disc["on_disc"])
-		and not own_back_disc["front_src"] and not own_back_disc["near_src"]
-		and not own_core["front_src"] and not own_core["near_src"] and is_equal_approx(own_core["plain_w"], own_core["on_core"])
-		and not far_sky["near_src"] and is_zero_approx(far_sky["plain_w"]),
-		"Hole's own front/back disc and core sphere preserve smooth on_disc/on_core fade (issue 3217) and bend far sky")
+	# 4. Issue 3217 preservation: hole's own core sphere, front/back opaque disc, and far sky just outside core limb.
+	var to_h := (H_b - bpos).normalized()
+	var perp_h := to_h.cross(Vector3.UP).normalized()
+	var ray_core_hit := (H_b + perp_h * (r_sh_b * 0.6) - bpos).normalized()
+	var probe_core := _eval_lens_ray(bcam, H_b, Nd_b, ray_core_hit, 0.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	var own_core := _eval_lens_ray(bcam, H_b, Nd_b, ray_core_hit, probe_core["core_z"], r_sh_b, disc_r_solid_b, disc_reach_b)
+	var disc_u := tilt_basis.x.normalized()
+	var ray_front_disc := (H_b + disc_u * (disc_r_solid_b * 0.72) - bpos).normalized()
+	var probe_disc := _eval_lens_ray(bcam, H_b, Nd_b, ray_front_disc, 0.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	var own_disc := _eval_lens_ray(bcam, H_b, Nd_b, ray_front_disc, probe_disc["disc_z"], r_sh_b, disc_r_solid_b, disc_reach_b)
+	var ray_limb_sky := (H_b + (Nd_b - to_h * Nd_b.dot(to_h)).normalized() * (r_sh_b * 1.15) - bpos).normalized()
+	var far_limb_sky := _eval_lens_ray(bcam, H_b, Nd_b, ray_limb_sky, 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	_check(own_core["hit_core"] and not own_core["near_src"] and is_equal_approx(own_core["plain_w"], own_core["on_core"])
+		and own_disc["hit_disc"] and not own_disc["near_src"] and is_equal_approx(own_disc["plain_w"], own_disc["on_disc"])
+		and not far_limb_sky["near_src"] and far_limb_sky["plain_w"] > 0.1 and far_limb_sky["plain_w"] < 0.9,
+		"Hole's own core, opaque disc, and far sky at core limb preserve issue 3217 smooth fades (limb=%.2f)" % far_limb_sky["plain_w"])
+	bcam.free()
 
 
 func _eval_craft_trail(age_u: float, distance_px: float, v_side: float) -> Dictionary:
@@ -341,7 +586,30 @@ func _check_craft_trails_and_plume_edge() -> void:
 		and is_zero_approx(edge_100["core"]) and is_zero_approx(edge_100["sheath"]),
 		"Lateral plume edge feathers cleanly to exact 0 before quad boundary (abs(vSide)>=0.98)")
 
-	# 3. Live 6-faction squadron_wing check under both VS_LOSSLESS_PERF6=0 and VS_LOSSLESS_PERF6=1.
+	# 3. Astra #4: Chorus wing at 1/14 s steps retains one bracketing sample past trail_life so strip reaches fade=0.
+	var chorus_holder := Node3D.new()
+	root.add_child(chorus_holder)
+	var cwing := WING.new()
+	chorus_holder.add_child(cwing)
+	cwing.setup("chorus", "spore", 3.6, 2, 0.25)
+	cwing.set_process(false)
+	for _k in 12:
+		cwing.step(1.0 / 14.0)
+	var chist: Array = cwing.trails[0]["hist"]
+	var oldest_age := cwing.clock - float(chist[-1][1]) if not chist.is_empty() else 0.0
+	var prev_age := cwing.clock - float(chist[chist.size() - 2][1]) if chist.size() >= 2 else 0.0
+	_check(chist.size() >= 2 and oldest_age >= cwing.trail_life and prev_age <= cwing.trail_life,
+		"Chorus trail at 1/14 s steps keeps bracketing sample past trail_life (oldest=%.3f >= %.2f, prev=%.3f)" % [
+			oldest_age, cwing.trail_life, prev_age])
+	cwing.active = false
+	for _k in 10:
+		cwing.step(1.0 / 14.0)
+	_check((cwing.trails[0]["hist"] as Array).is_empty(),
+		"Inactive Chorus wing drains expired bracketing trail samples cleanly")
+	chorus_holder.queue_free()
+	await process_frame
+
+	# 4. Live 6-faction squadron_wing check under both VS_LOSSLESS_PERF6=0 and VS_LOSSLESS_PERF6=1.
 	var had_p6 := OS.has_environment("VS_LOSSLESS_PERF6")
 	var old_p6 := OS.get_environment("VS_LOSSLESS_PERF6")
 	for p6_val in ["0", "1"]:
@@ -360,9 +628,9 @@ func _check_craft_trails_and_plume_edge() -> void:
 			for _k in 24:
 				wing.step(1.0 / 30.0)
 			var hist: Array = wing.trails[0]["hist"]
-			var oldest_age: float = wing.clock - float(hist[-1][1]) if not hist.is_empty() else 0.0
+			var o_age: float = wing.clock - float(hist[-1][1]) if not hist.is_empty() else 0.0
 			var mat: ShaderMaterial = wing.trails[0]["mat"]
-			if mat == null or mat.shader != WING.TRAIL_MAT.shader or hist.size() < 4 or oldest_age < wing.trail_life * 0.85:
+			if mat == null or mat.shader != WING.TRAIL_MAT.shader or hist.size() < 4 or o_age < wing.trail_life:
 				all_fac_ok = false
 			wing.queue_free()
 		await process_frame
@@ -371,7 +639,7 @@ func _check_craft_trails_and_plume_edge() -> void:
 			if String(entry).begins_with("squadron_wing.gd:"):
 				late_wing.append(entry)
 		_check(all_fac_ok and late_wing.is_empty(),
-			"All 6 faction wings run unified prebaked CRAFT_TRAIL with full life span and 0 late shaders (PERF6=%s)" % p6_val)
+			"All 6 faction wings run unified prebaked CRAFT_TRAIL spanning full trail_life with 0 late shaders (PERF6=%s)" % p6_val)
 		holder.queue_free()
 		await process_frame
 		SKEEP.watch = false
@@ -387,6 +655,7 @@ func _run() -> void:
 	print("=== playtest8_phase1a_visual_check (Issue #4368, Refs #4366) ===")
 	_check_shaders_and_bank()
 	_check_accretion_bounded_flow()
+	await _check_battle_dead_star_reduce_motion()
 	_check_lens_foreground_rejection()
 	await _check_craft_trails_and_plume_edge()
 	STATIC_CACHES.clear_all()

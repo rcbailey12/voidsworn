@@ -564,10 +564,19 @@ func step(dt: float) -> void:
 			row[2] = wake
 			hist.push_front(row)
 			changed = true
-		# issue 1558 item 9 / 4368: drop old samples on the same 30 Hz step that adds one, keeping
-		# enough history slots so the ribbon always spans full trail_life before fading to zero.
+		# issue 1558 item 9 / 4368: drop expired samples on the 30 Hz step while keeping one bracketing
+		# sample past trail_life so active ribbons (including Chorus 0.2 s trails at slow steps) always
+		# span cleanly to age >= trail_life where fade reaches exact 0.0.
 		if sample or not active:
-			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 24):
+			while not hist.is_empty():
+				var drop := hist.size() > 24
+				if not drop:
+					if hist.size() >= 2:
+						drop = clock - float(hist[hist.size() - 2][1]) > trail_life
+					else:
+						drop = not active and clock - float(hist[0][1]) > trail_life
+				if not drop:
+					break
 				_spare_rows.append(hist.pop_back())
 				changed = true
 		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial

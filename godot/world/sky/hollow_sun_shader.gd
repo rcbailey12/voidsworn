@@ -223,6 +223,23 @@ float hs_n2(vec2 p) {
 		mix(hs_h2(i + vec2(0.0, 1.0)), hs_h2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// Issue 4368 (note_036): azimuthally periodic 2D value noise with integer lattice wrap
+// so Low-quality and cubemap paths have zero atan() seam across -PI / +PI.
+float hs_pn2(vec2 p, int period_x) {
+	int px_i = max(period_x, 1);
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	int ix0 = int(i.x);
+	int iy0 = int(i.y);
+	int x0 = ((ix0 % px_i) + px_i) % px_i;
+	int x1 = (x0 + 1) % px_i;
+	float fy0 = float(iy0);
+	float fy1 = float(iy0 + 1);
+	return mix(mix(hs_h2(vec2(float(x0), fy0)), hs_h2(vec2(float(x1), fy0)), f.x),
+		mix(hs_h2(vec2(float(x0), fy1)), hs_h2(vec2(float(x1), fy1)), f.x), f.y);
+}
+
 // Circular orbital speed projected onto the photon direction. The conserved axial
 // impact parameter keeps the approaching limb on the same side in every lensed image.
 // In units r_s = 1, the Schwarzschild lapse times orbital speed is sqrt(0.5 / r).
@@ -252,13 +269,15 @@ vec3 hs_flow_phases(float disc_t) {
 	return vec3(t0, t1, w1);
 }
 
-void hs_sample_disc_pattern(float phi_s, float log_r, float u, float footprint, int disc_quality,
-		out float fil, out float eddy, out float lane, out float micro, out float fine_structure) {
-	fil = 0.65;
-	eddy = 0.55;
-	lane = 0.0;
-	micro = 0.5;
-	fine_structure = 1.0;
+void hs_eval_disc_phase(float u, float outer_edge, float phi_s, float log_r,
+		float dop, float grazing, int disc_quality, float footprint,
+		out vec3 emit_out, out float alpha_out) {
+	float fil = 0.65;
+	float eddy = 0.55;
+	float lane = 0.0;
+	float micro = 0.5;
+	float fine_structure = 1.0;
+	float radial_env = smoothstep(0.0, 0.055, u) * outer_edge * outer_edge;
 	if (disc_quality >= 2) {
 		float orbit = phi_s * (1.0 / 6.28318530718);
 		vec2 uv1 = vec2(orbit + log_r * 0.24, u);
@@ -281,70 +300,16 @@ void hs_sample_disc_pattern(float phi_s, float log_r, float u, float footprint, 
 		}
 		float braid = smoothstep(0.17, 0.76, t1.g * 0.46 + t2.a * 0.54);
 		fine_structure = mix(0.50, 1.16, braid);
+		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
+		radial_env = smoothstep(0.0, mix(0.045, 0.105, eddy), u) * outer_edge * outer_edge;
 	} else {
-		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
-		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
+		float ang_u = phi_s * (1.0 / 6.28318530718);
+		float p1 = hs_pn2(vec2(ang_u * 18.0 + log_r * 5.0, u * 6.0), 18);
+		float p2 = hs_pn2(vec2(ang_u * 36.0 - log_r * 4.0, u * 12.0 + 3.1), 36);
 		fil = 0.5 * p1 + 0.5 * p2;
 		eddy = p1;
 		lane = smoothstep(0.62, 0.88, p2);
 		micro = p2;
-	}
-}
-
-// Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
-void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
-		float dop, float grazing, float disc_t, int disc_quality, float pixel_footprint,
-		out vec3 emit_out, out float alpha_out) {
-	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
-	float inner_edge = smoothstep(0.0, 0.055, u);
-	float outer_edge = 1.0 - smoothstep(0.52, 1.0, u);
-	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
-	float radial_env = inner_edge * outer_edge * outer_edge;
-	if (radial_env < 1e-4) {
-		emit_out = vec3(0.0);
-		alpha_out = 0.0;
-		return;
-	}
-	// Keplerian differential shear: inner orbits advance faster than outer orbits,
-	// evaluated with bounded dual-phase crossfading so shear stays crisp at any clock.
-	float omega = 1.0 / pow(max(r_hit / r_in, 1.0), 1.45);
-	vec3 ph = hs_flow_phases(disc_t);
-	float phi_a = phi_hit + ph.x * omega;
-	float phi_b = phi_hit + ph.y * omega + HS_FLOW_PHASE_B_PHI;
-	float w_b = ph.z;
-	float w_a = 1.0 - w_b;
-	float log_r = log(max(r_hit / r_in, 1.0));
-	float footprint = 1.0;
-	if (disc_quality >= 2) {
-		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
-		// over more of the disc, especially on the compressed lensed images.
-		float texels = float(textureSize(hs_disc_tex, 0).y);
-		footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing * 0.65, 0.45));
-	}
-	float fil = 0.65;
-	float eddy = 0.55;
-	float lane = 0.0;
-	float micro = 0.5;
-	float fine_structure = 1.0;
-	if (w_a < 0.001) {
-		hs_sample_disc_pattern(phi_b, log_r, u, footprint, disc_quality, fil, eddy, lane, micro, fine_structure);
-	} else if (w_b < 0.001) {
-		hs_sample_disc_pattern(phi_a, log_r, u, footprint, disc_quality, fil, eddy, lane, micro, fine_structure);
-	} else {
-		float fil0, eddy0, lane0, micro0, fs0;
-		float fil1, eddy1, lane1, micro1, fs1;
-		hs_sample_disc_pattern(phi_a, log_r, u, footprint, disc_quality, fil0, eddy0, lane0, micro0, fs0);
-		hs_sample_disc_pattern(phi_b, log_r, u, footprint, disc_quality, fil1, eddy1, lane1, micro1, fs1);
-		float inv_std = inversesqrt(max(w_a * w_a + w_b * w_b, 0.5));
-		fil = clamp(0.5 + (mix(fil0, fil1, w_b) - 0.5) * inv_std, 0.0, 1.0);
-		eddy = clamp(0.5 + (mix(eddy0, eddy1, w_b) - 0.5) * inv_std, 0.0, 1.0);
-		lane = clamp(0.5 + (mix(lane0, lane1, w_b) - 0.5) * inv_std, 0.0, 1.0);
-		micro = clamp(0.5 + (mix(micro0, micro1, w_b) - 0.5) * inv_std, 0.0, 1.0);
-		fine_structure = mix(fs0, fs1, w_b);
-	}
-	if (disc_quality >= 2) {
-		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
-		radial_env = smoothstep(0.0, mix(0.045, 0.105, eddy), u) * outer_edge * outer_edge;
 	}
 	float turb_k = clamp(hs_turb, 0.25, 1.15);
 	float streak = mix(0.85, 0.42 + 0.95 * fil + 0.30 * micro, turb_k);
@@ -398,6 +363,51 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		emit_out *= min(1.0, 1.28 / max(peak, 1e-4));
 	}
 	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
+}
+
+// Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
+void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
+		float dop, float grazing, float disc_t, int disc_quality, float pixel_footprint,
+		out vec3 emit_out, out float alpha_out) {
+	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
+	float inner_edge = smoothstep(0.0, 0.055, u);
+	float outer_edge = 1.0 - smoothstep(0.52, 1.0, u);
+	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
+	float radial_env = inner_edge * outer_edge * outer_edge;
+	if (radial_env < 1e-4) {
+		emit_out = vec3(0.0);
+		alpha_out = 0.0;
+		return;
+	}
+	// Keplerian differential shear: inner orbits advance faster than outer orbits,
+	// evaluated with bounded dual-phase linear emission/opacity crossfading so shear stays crisp
+	// and mean brightness/opacity stay flat across every crossover at any clock.
+	float omega = 1.0 / pow(max(r_hit / r_in, 1.0), 1.45);
+	vec3 ph = hs_flow_phases(disc_t);
+	float phi_a = phi_hit + ph.x * omega;
+	float phi_b = phi_hit + ph.y * omega + HS_FLOW_PHASE_B_PHI;
+	float w_b = ph.z;
+	float w_a = 1.0 - w_b;
+	float log_r = log(max(r_hit / r_in, 1.0));
+	float footprint = 1.0;
+	if (disc_quality >= 2) {
+		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
+		// over more of the disc, especially on the compressed lensed images.
+		float texels = float(textureSize(hs_disc_tex, 0).y);
+		footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing * 0.65, 0.45));
+	}
+	if (w_a < 0.001) {
+		hs_eval_disc_phase(u, outer_edge, phi_b, log_r, dop, grazing, disc_quality, footprint, emit_out, alpha_out);
+	} else if (w_b < 0.001) {
+		hs_eval_disc_phase(u, outer_edge, phi_a, log_r, dop, grazing, disc_quality, footprint, emit_out, alpha_out);
+	} else {
+		vec3 emit_a, emit_b;
+		float alpha_a, alpha_b;
+		hs_eval_disc_phase(u, outer_edge, phi_a, log_r, dop, grazing, disc_quality, footprint, emit_a, alpha_a);
+		hs_eval_disc_phase(u, outer_edge, phi_b, log_r, dop, grazing, disc_quality, footprint, emit_b, alpha_b);
+		emit_out = mix(emit_a, emit_b, w_b);
+		alpha_out = mix(alpha_a, alpha_b, w_b);
+	}
 }
 
 float hs_ring_filament(float phi, float disc_t, float pixel_r, bool use_texture) {

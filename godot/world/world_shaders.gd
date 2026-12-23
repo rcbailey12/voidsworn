@@ -310,15 +310,15 @@ void fragment() {
 	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
 	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	// Issue 4368 (note_004): reject any foreground source pixel strictly in front of the hole or disc
-	// even inside disc_r_solid or r_sh_w, while preserving smooth on_disc/on_core fades for the hole itself.
-	bool in_disc_proj = rho <= disc_r_solid * 1.03 && t_hit > 0.0;
-	bool in_core_proj = d_core <= r_sh_w * 1.35;
-	float self_z = hole_z + disc_reach;
-	if (in_core_proj) { self_z = min(self_z, hole_z - r_sh_w * 1.15); }
-	if (in_disc_proj) { self_z = min(self_z, disc_z - r_sh_w * 0.20); }
-	bool front_src = (in_disc_proj || in_core_proj) && src_z < self_z;
-	bool near_src = front_src || (src_z < hole_z + disc_reach && !in_disc_proj && !in_core_proj);
+	// Issue 4368 (note_004): only pixels that actually lie on the opaque core sphere or opaque inner
+	// disc surface may be exempted from the foreground depth test (so issue 3217 smooth on_disc and
+	// on_core fades hold with zero depth-clip line). Any other near object (ship, rock, podium hull),
+	// including oblique rays in the r_sh_w..1.35*r_sh_w ring, is unconditionally rejected.
+	float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));
+	float core_z = t_c > 0.0 ? -(VIEW_MATRIX * vec4(CAMERA_POSITION_WORLD + ray_w * (t_c - dz_sphere), 1.0)).z : 1e9;
+	bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(src_z - core_z) <= r_sh_w * 0.15;
+	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(src_z - disc_z) <= r_sh_w * 0.15;
+	bool near_src = src_z < hole_z + disc_reach && !hit_core && !hit_disc;
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
 	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)

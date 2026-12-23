@@ -92,6 +92,7 @@ var _dawn_disc_energy := 0.0
 var _dawn_from := 0.0           # world x the sweep starts at (the Hollow Sun's side when there is one)
 var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
+var _dead_star_body: Dictionary = {}   # retained dead-star body/materials for live accessibility toggles (issue 4368)
 var _disc_light: OmniLight3D = null
 var pending_bakes := 0
 var _planet_generation := 0
@@ -280,6 +281,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
 	_disc_mats.clear()
+	_dead_star_body = {}
 	_disc_light = null
 	quality = String(opts.get("quality", "max"))
 	cinema = bool(opts.get("cinema", false)) and quality == "max"
@@ -361,7 +363,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
-		dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
+		_dead_star_body = dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0, {
+			"reduce_motion": bool(opts.get("reduce_motion", false)),
+			"reduce_flashing": bool(opts.get("reduce_flashing", false)),
+		})
 		if _fx != null:
 			_fx.well = _well
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality,
@@ -614,7 +619,10 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	disc_tilt = -24.0
-	dead_star(opts.get("deadstar", Vector3(0, -20, -150)), 1.0)
+	_dead_star_body = dead_star(opts.get("deadstar", Vector3(0, -20, -150)), 1.0, {
+		"reduce_motion": bool(opts.get("reduce_motion", false)),
+		"reduce_flashing": bool(opts.get("reduce_flashing", false)),
+	})
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality, "rim_pos": _well}
 	_batch = WR.Batch.new()
 	for i in 3:
@@ -631,7 +639,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
 	setting = SKY.setting({}, "sunward", "open", true, 7)
 	_make_sky(env, false)
-	dead_star(center, scale_factor)
+	_dead_star_body = dead_star(center, scale_factor)
 
 
 # The six gantries supply their own faction light. Keep one cool, dim sky
@@ -962,6 +970,8 @@ func has_player_sky() -> bool:
 
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
+	if not _dead_star_body.is_empty():
+		set_hollow_sun_accessibility(_dead_star_body, motion, flashing)
 	if not has_player_sky():
 		return
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))

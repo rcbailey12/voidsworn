@@ -2178,8 +2178,7 @@ static func kit_trail_code(points: int) -> String:
 
 # Strike-craft history from squadron_wing's real stern samples. Kept here so
 # attack runs and live wings use the same kit without changing their movement.
-const CRAFT_TRAIL := """
-shader_type spatial;
+const CRAFT_TRAIL := """shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
