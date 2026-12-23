@@ -188,6 +188,10 @@ const LIGHT_SPEC_BEAM := 2.10
 const LIGHT_SPEC_BLAST := 2.20
 const LIGHT_SPEC_TRANSIT := 1.90
 const LIGHT_SPEC_CALM_CAP := 0.5
+# Issue 4352 (Pilot C): a gun's or a heavy hit's light starts white-hot with a harder glint and cools within HOT_LIGHT_S.
+const HOT_LIGHT_S := 0.22
+const HOT_SPEC := 2.5
+const HOT_SPEC_HEAVY := 3.0
 # Issue 4337 (Pilot A): genuine heavy blast gate for Max-quality combat SSIL bounce (above HULL_LIGHT 7.9 so ordinary
 # shots never toggle SSIL/SSAO; matches FLASH_LIGHT, blast_shadow deaths/novas, and wide-reach ordnance blasts).
 const SSIL_BLAST_PEAK := 8.0
@@ -254,6 +258,7 @@ var reduce_flashing = false:
 	set(v):
 		reduce_flashing = v
 		RenderingServer.global_shader_parameter_set(&"fx_calm", 1.0 if v else 0.0)
+		_redraw_hot_lights()
 var shake_scale = 1.0
 # issue 1582: Reduce motion (the battle sets it): wing attack passes dive gently and never bank
 var reduce_motion := false
@@ -310,6 +315,7 @@ var pools = {}
 var perf4 := true
 var perf5 := true   # issue 4313: VS_LOSSLESS_PERF5=0 takes the older paths
 var perf6 := true   # issue 4326: VS_LOSSLESS_PERF6=0 likewise
+var visual_pilot_c := true   # issue 4352: VS_VISUAL_PILOT_C=0 draws muzzles, shield hits, rounds and hits as before
 var probe_sync := false   # the bench's --probe-sync: time the wait for the render thread at the start of each step
 var time_impacts := false   # the bench's: split each impact's time into its parts (impact_part)
 var _pose_windows := 0
@@ -1237,6 +1243,7 @@ func setup(opts := {}) -> void:
 	perf4 = WEAP.lossless_perf4()
 	perf5 = WEAP.lossless_perf5()
 	perf6 = WEAP.lossless_perf6()
+	visual_pilot_c = WEAP.visual_pilot_c()
 	rng.seed = int(opts.get("seed", 20261026))
 	quality = String(opts.get("quality", "max"))
 	# safe mode (G2's play_godot_safe.bat, the Compatibility renderer): no Decals, volumes, distortion or depth-reading
@@ -1268,7 +1275,9 @@ func setup(opts := {}) -> void:
 	var big = quality == "max"
 	pools["smk"] = RestPool.new(12288 if big else 6144, _mat(SH.SPRITE, -1, soft), self, "fx_smoke", POOLS.quad_shape()).idle_as(_mat(SH.RING))
 	pools["spr"] = RestPool.new(16384 if big else 8192, _mat(SH.SPRITE, 1, soft), self, "fx_glow", POOLS.quad_shape()).idle_as(_mat(SH.RING))
-	pools["stk"] = RestPool.new(16384 if big else 8192, _mat(SH.STREAK, 1), self, "fx_streaks", POOLS.streak_shape()).idle_as(_mat(SH.RING))
+	var streak := _mat(SH.STREAK, 1)
+	streak.set_shader_parameter("bolt_heat", 1.0 if visual_pilot_c else 0.0)
+	pools["stk"] = RestPool.new(16384 if big else 8192, streak, self, "fx_streaks", POOLS.streak_shape()).idle_as(_mat(SH.RING))
 	pools["rng"] = POOLS.Pool.new(2048, _mat(SH.RING, 0), self, "fx_rings", POOLS.quad_shape())
 	pools["rib"] = POOLS.Pool.new(192, _mat(SH.RIBBON, 1), self, "fx_ribbons", POOLS.ribbon_shape(32))
 	pools["arc"] = POOLS.Pool.new(64, _mat(SH.ECLIPSE_ARC, 0), self, "fx_eclipse_arcs", POOLS.ribbon_shape(96))
@@ -2729,6 +2738,55 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 	return event
 
 
+# Issue 4352 (Pilot C): `event` (what light() returned) burns `hot` and cools into `cool`, its glint easing from `spec` back
+# to its own and its place easing out by `slide` (a gun's light runs back over the hull that fired). Peak, life, shape and
+# reach stay and the pool ranks it where it was booked, so the flash budget, the SSIL gate and the pool's order see the light
+# they always did. Charge lights stay out.
+func hot_light(event: Array, hot: Color, cool: Color, spec: float, slide := Vector3.ZERO) -> void:
+	if not visual_pilot_c or event.size() != 13 or int(event[5]) == 2:
+		return
+	event.append(hot)
+	event.append(cool)
+	event.append(spec)
+	event.append(slide)
+
+
+# The drawn row of a hot light `a` seconds old. Reduce Flashing and a softened light (shape 3) never come here.
+func _heat_row(row: Array, e: Array, a: float) -> void:
+	var heat := 1.0 - smoothstep(0.04, HOT_LIGHT_S, a)
+	row[0] = (e[0] as Vector3) + (e[16] as Vector3) * (1.0 - heat)
+	row[2] = (e[14] as Color).lerp(e[13], heat)
+	row[7] = lerpf(float(e[11]), float(e[15]), heat)
+	row[8] = e
+
+
+# Settings pauses the game, so Reduce Flashing cannot wait for the next step: the hot lights on screen take the older look's
+# place, colour and glint at once (or their heat again, if it goes off before a step), and the smoke beside them that light.
+# The clock, the events, every light's energy and its slot stay. A light the last step drew without heat is left alone.
+func _redraw_hot_lights() -> void:
+	var redrawn := false
+	for k in mini(_ev.size(), _lpool.size()):
+		var row: Array = _ev[k]
+		if row[8] == null or not is_instance_valid(_lpool[k]) or not (_lpool[k] as OmniLight3D).visible:
+			continue
+		var e: Array = row[8]
+		if reduce_flashing:
+			row[0] = e[0]
+			row[2] = e[4]
+			row[7] = float(e[11])
+		else:
+			_heat_row(row, e, now - float(e[1]))
+		var l: OmniLight3D = _lpool[k]
+		l.position = row[0]
+		l.light_color = row[2]
+		l.light_specular = row[7]
+		redrawn = true
+	if redrawn:
+		_row_step = -2   # the kept rows no longer say what these nodes hold
+		_lit_step = -1
+		_update_smoke(_smoke_gain_last)
+
+
 # Reach is in world units over unit (0 uses LIGHT_REACH). Keep cavity falloff and fog unless the caller opts out.
 func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 0.3, reach := 0.0,
 		phase := -1.0, local_only := false, specular := LIGHT_SPEC_BASE) -> Dictionary:
@@ -2743,7 +2801,8 @@ func light_source(node: Node3D, off: Vector3, col: Color, base: float, flick := 
 # frame makes no new Array or Dictionary for them; and a calm frame (no event light, no lit source, no transit row, every
 # pool light already off) returns at once.
 var _ev: Array = []                  # this step's candidate lights, sorted: views into _ev_rows
-var _ev_rows: Array = []             # [pos, energy, colour, reach, local_only, shadow, rank], kept between steps
+var _ev_rows: Array = []             # [pos, energy, colour, reach, local_only, shadow, rank, specular, hot], kept between
+                                     # steps; hot is the light's event while hot_light heats it (issue 4352), else null
 var _fresh_e: Array = []             # the events that show for the first time this step, biggest blast first
 var _fresh_i := PackedInt32Array()   # and each one's _ev_rows index
 var _want: Array = []                # this step's transit candidates, sorted: views into _want_rows
@@ -2786,7 +2845,7 @@ func _want_before(a: Array, b: Array) -> bool:
 
 func _ev_row(n: int) -> Array:
 	if n == _ev_rows.size():
-		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0, LIGHT_SPEC_BASE])
+		_ev_rows.append([Vector3.ZERO, 0.0, Color.WHITE, 0.0, false, false, 0.0, LIGHT_SPEC_BASE, null])
 	return _ev_rows[n]
 
 
@@ -2861,6 +2920,9 @@ func _update_lights() -> void:
 		row[5] = bool(e[8])
 		var raw_spec := float(e[11]) if e.size() > 11 else LIGHT_SPEC_WEAPON
 		row[7] = minf(raw_spec, LIGHT_SPEC_CALM_CAP) if reduce_flashing else raw_spec
+		row[8] = null
+		if e.size() > 13 and not reduce_flashing and int(e[5]) != 3:
+			_heat_row(row, e, a)
 		n += 1
 	_lev.resize(w)
 	# a winner keeps its shadow for its whole life
@@ -2892,6 +2954,7 @@ func _update_lights() -> void:
 		row[4] = s["local_only"]
 		row[5] = false
 		row[7] = float(s.get("spec", LIGHT_SPEC_BASE))
+		row[8] = null
 		n += 1
 	_lsrc.resize(w)
 	if perf6:
@@ -2903,8 +2966,9 @@ func _update_lights() -> void:
 	var keyed := not director.idle()
 	for i in n:
 		var e: Array = _ev_rows[i]
-		var rank: float = float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit))
-		if keyed and director.is_key(e[0]):
+		var at: Vector3 = e[0] if e[8] == null else e[8][0]   # issue 4352: a glare's slide never moves it in the order
+		var rank: float = float(e[1]) / (1.0 + at.distance_to(cp) / (200.0 * unit))
+		if keyed and director.is_key(at):
 			rank *= 4.0
 		e[6] = rank + (1e6 if e[5] else 0.0)
 		_ev[i] = e
@@ -2968,7 +3032,8 @@ func _show_lights(n: int, cp: Vector3) -> void:
 	if _rank_at.size() < n:
 		_rank_at.resize(n)
 	for i in n:
-		_rank_at[i] = _ev_rows[i][0]
+		var row: Array = _ev_rows[i]
+		_rank_at[i] = row[0] if row[8] == null else row[8][0]   # as below: where it was booked, not where its glare slid
 	var keys := PackedByteArray() if director.idle() else director.keys_of(_rank_at, n)
 	var keyed := not keys.is_empty()
 	var reach_k: float = 200.0 * unit
@@ -3846,8 +3911,7 @@ func _smoke_live(i: int) -> bool:
 
 
 # Once a step, after the lights: drop cards that ended, give the rest a changed sun, and their nearest lights.
-func _update_smoke() -> void:
-	var gain := smoke_dyn_gain()
+func _update_smoke(gain := smoke_dyn_gain()) -> void:
 	if gain != _smoke_gain_last:
 		_smoke_gain_last = gain
 		_smoke_rev += 1

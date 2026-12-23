@@ -43,6 +43,17 @@ const SPLASH_SHARE := 0.35                          # its radius as a share of t
 const HEMI_GAIN := 0.11                             # the struck half's faint glow
 const CONTACT_GAIN := 0.95                          # the contact splash's heat (3.0, the old sprite's, burns to a white disc)
 
+# Issue 4352 (Pilot C): a hit's wave in two tones, [its crest, the wake it leaves, how far the crest stands out of its own
+# wash (1 is the bake)]. Eclipse and the Chorus carry no shield today (faction_looks.json); their rows wait for one.
+const RING_TONES := {
+	"sunward": [Color(1.0, 0.72, 0.30), Color(1.0, 0.42, 0.10), 1.25],
+	"meridian": [Color(0.62, 0.92, 1.0), Color(0.20, 0.55, 0.95), 1.70],
+	"hullbreakers": [Color(1.0, 0.46, 0.14), Color(0.85, 0.14, 0.06), 1.10],
+	"glasswrights": [Color(0.40, 0.95, 0.84), Color(1.0, 0.80, 0.42), 1.45],
+	"eclipse": [Color(0.86, 0.34, 1.0), Color(0.42, 0.10, 0.80), 1.55],
+	"chorus": [Color(0.52, 1.0, 0.40), Color(0.12, 0.70, 0.34), 1.15],
+}
+
 # The refraction pass: which hits bend the view, for how long, and on how many ships at once.
 const REFRACT_PRIORITY := -20
 const REFRACT_MIN := 1.3 - 1e-4   # a hair under: a hit's strength is kept in 32 bits, where 1.3 reads back as 1.29999995
@@ -153,7 +164,20 @@ static func material(fx, style := 0) -> ShaderMaterial:
 		mat.set_shader_parameter("shield_" + map, _map(style, map))
 	mat.set_shader_parameter("shield_heat", ATLAS_STOCK.fetch(PATH_HEAT))
 	mat.set_shader_parameter("shield_events", _tex(fx, PATH_EVENTS))
+	if fx != null and fx.get("visual_pilot_c") == true:
+		ring_tone(mat, FACTIONS[style if style < 4 else 0])
 	return mat
+
+
+# Both tones go in at unit length: the shader gives them the brightness of the shield's own colour.
+static func ring_tone(mat: ShaderMaterial, faction: String) -> void:
+	var row: Array = RING_TONES[faction]
+	var crest: Color = row[0]
+	var wake: Color = row[1]
+	mat.set_shader_parameter("punch", 1.0)
+	mat.set_shader_parameter("ring_crest", Vector3(crest.r, crest.g, crest.b).normalized())
+	mat.set_shader_parameter("ring_wake", Vector3(wake.r, wake.g, wake.b).normalized())
+	mat.set_shader_parameter("ring_power", row[2])
 
 
 # The refraction pass needs the screen and depth copies, so only the top setting on the real renderer gets one.
@@ -490,6 +514,11 @@ uniform vec3 route_dirs[4];
 // Neon's mid option (dev only): the live sides' thin edge while hovered or selected; 0 in the game
 uniform vec4 rest_sides = vec4(0.0);
 uniform float rest_edge = 0.0;
+// Issue 4352: hits punch by their weapon's tier, in two tones of the faction's colour (RING_TONES). 0: the older look
+uniform float punch = 0.0;
+uniform vec3 ring_crest = vec3(0.577);
+uniform vec3 ring_wake = vec3(0.577);
+uniform float ring_power = 1.0;
 varying vec3 vW;
 varying vec3 vN;
 void vertex() {
@@ -609,6 +638,9 @@ void fragment() {
 	float weak_most = 0.0;
 	float hemi = 0.0;
 	float splash_hot = 0.0;
+	float live = punch * (1.0 - fx_calm);
+	float crest = 0.0;
+	float pinch = 0.0;
 	for (int i = 0; i < 6; i++) {
 		vec4 h = hits[i];
 		float age = scene_t - h.w;
@@ -641,6 +673,14 @@ void fragment() {
 		// relief that faces the incoming wave catches it first
 		float face_in = clamp(1.0 - 1.5 * dot(cell.lean, rel / max(d, 1e-3)), 0.25, 2.2);
 		float ring = wv.r * (1.0 + 0.5 * (wv.g * 2.0 - 1.0)) * face_in + wv.b * 0.55;
+		float tier = 0.0;
+		if (live > 0.0) {
+			// The tier is read off the hit: flak and light guns 0, a heavy battery about half, and a lance or a torpedo
+			// (stronger, and longer) all of it.
+			tier = 0.55 * smoothstep(0.80, 1.45, S) + 0.45 * smoothstep(1.70, 1.79, S) * smoothstep(0.68, 0.80, life);
+			ring *= mix(1.0, spow(clamp(ring, 0.0, 1.0), ring_power - 1.0) * mix(0.90, 1.60, tier), live);
+			crest = max(crest, wv.r * m * fade);
+		}
 		I += (ring * 1.3 + wv.a * 0.30) * m * fade * s_cap * heat;
 		if (age < SPLASH_T) {
 			float cscale = max(spread * SPLASH_SHARE, wpx * 7.0);
@@ -653,6 +693,11 @@ void fragment() {
 				float splash = heat_at(cuv, 0.30 * smoothstep(0.0, SPLASH_T * 0.5, age)) * (1.0 - smoothstep(0.06, SPLASH_T, age));
 				contact = max(contact, splash * splash * (0.40 + 0.95 * core) * CONTACT_GAIN * s_cap * heat * side * mix(1.0, 0.25, fx_calm));
 				splash_hot = max(splash_hot, splash * core);
+				if (live > 0.0) {
+					// a white pinch on the very point of the blow, wider and hotter by tier, gone in a seventh of a second
+					float pin = 1.0 - smoothstep(0.0, mix(0.16, 0.34, tier), length(cuv));
+					pinch = max(pinch, splash * pin * mix(0.25, 3.2, tier) * (1.0 - smoothstep(0.03, 0.15, age)) * side * live);
+				}
 			}
 		}
 		lit = max(lit, m * fade);
@@ -705,6 +750,10 @@ void fragment() {
 		float eh = fract(dot(nl, vec3(0.5, 0.3, 0.7)) * 1.5 + fres * 0.8);
 		C = mix(C, rainbow(eh) * length(col) * 0.7, smoothstep(0.15, 0.7, fres));
 	}
+	if (live > 0.0) {
+		vec3 tone = mix(ring_wake, ring_crest, smoothstep(0.10, 0.55, crest)) * length(col);
+		C = mix(C, tone, live * (style == 3 ? 0.42 : 0.62) * smoothstep(0.01, 0.12, lit));
+	}
 	// The struck half's faint glow rides the same pattern, strongest at the silhouette, and never adds up across hits.
 	float total = I * pat * (0.75 + 1.1 * fres) + hemi * HEMI_GAIN * pat * (0.35 + fres);
 
@@ -735,6 +784,7 @@ void fragment() {
 		float gw = style == 3 ? 1.0 : 0.0;
 		float bp = 1.0 - clamp((ba - 0.08) / max(brk_close - 0.08, 0.05), 0.0, 1.0);
 		float env = smoothstep(0.06, 0.18, ba) * step(0.001, bp) * mix(1.0, 0.6, fx_calm);
+		env *= 1.0 + 0.30 * live;
 		float bw = 0.032 + 0.022 * bp;
 		vec3 kd = snorm(rad * snorm(brk_dir));
 		vec3 kt1 = snorm(cross(abs(kd.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), kd));
@@ -747,6 +797,12 @@ void fragment() {
 		float open_burst = k_in && ba < 0.32 ? flip4(shield_events, kuv, clamp(ba / 0.32, 0.0, 1.0)).a : 0.0;
 		float add2 = 0.0;
 		float add = open_burst * 1.45 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres);
+		if (live > 0.0) {
+			// the shield gives way with a flare at the breach: white in the burst's own heart
+			add *= 1.0 + 0.6 * live;
+			hot += 0.55 * open_burst * live;
+			pinch = max(pinch, 1.6 * open_burst * open_burst * (1.0 - smoothstep(0.04, 0.22, ba)) * live);
+		}
 		float seam = clamp(cell.line + 0.35 * cell.halo, 0.0, 1.0);
 		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, cdist);
 		float wx = (dist - bp) / (bw * 4.2) + 0.5;
@@ -813,11 +869,13 @@ void fragment() {
 		// Closing knot burst from Blender events atlas, finishing cleanly with the 1.225 s collapse
 		float kt = ba - brk_close;
 		float knot_burst = k_in && kt > 0.0 && kt < 0.22 ? flip4(shield_events, kuv, clamp(kt / 0.22, 0.0, 1.0)).a : 0.0;
-		add += knot_burst * 1.6 * calm;
+		add += knot_burst * 1.6 * calm * (1.0 + 0.6 * live);
+		hot += 0.5 * knot_burst * live;
 		add += alive * exp(-max(bp - cdist, 0.0) / 0.1) * mix(0.3, 0.1, gw) * pat * env;
 		float endf = 1.0 - smoothstep(brk_close + 0.05, brk_close + 0.24, ba);
 		total = total * alive + (add * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) + add2 * (0.55 + 0.45 * fres)) * life * endf;
 		contact *= alive;
+		pinch *= alive;
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}
 
@@ -873,10 +931,12 @@ void fragment() {
 			}
 		}
 	}
-	if (total + contact + ion + ion_core < 0.002) { discard; }
+	if (total + contact + ion + ion_core + pinch < 0.002) { discard; }
 	C = mix(C, vec3(length(col)) * 0.62, clamp(hot, 0.0, 0.75));
 	vec3 splash_col = mix(C, contact_col, smoothstep(0.10, 0.75, splash_hot));
-	ALBEDO = clamp((C * total + splash_col * contact + vec3(0.76, 0.92, 1.0) * ion_core + vec3(0.30, 0.62, 1.0) * ion) * fx_gain, 0.0, 512.0);
+	vec3 shine = C * total + splash_col * contact + vec3(0.76, 0.92, 1.0) * ion_core + vec3(0.30, 0.62, 1.0) * ion;
+	if (pinch > 0.0) { shine += mix(splash_col, vec3(1.0), 0.8) * pinch; }
+	ALBEDO = clamp(shine * fx_gain, 0.0, 512.0);
 }
 """
 

@@ -1282,6 +1282,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 """ + COMMON + """
 uniform sampler2D w2_flow : filter_linear, repeat_enable;
+uniform float bolt_heat = 0.0;   // issue 4352: a heavy round cools from a white nose into its own colour
 """ + STREAK_VERTEX + WEAPON_MASKS.STREAK + """
 void fragment() {
 	int k = int(vK + 0.5);
@@ -1318,6 +1319,14 @@ void fragment() {
 		vec3 sheath = k == 11 ? mix(vCol * vec3(0.76, 0.92, 1.0), prism_split * peak, 0.48) : vCol;
 		float core_w = clamp(wf.r * 0.45 + wf.g * 0.22, 0.0, 0.48);
 		float sheath_w = clamp(mix(wf.g * 0.32 + wf.b * 0.26, wf.r * 0.34 + wf.g * 0.22, smoothstep(0.55, 0.92, vUv.x)), 0.0, 0.42);
+		float live = bolt_heat * (1.0 - fx_calm);
+		if (live > 0.0) {
+			float nose = smoothstep(0.62, 0.95, vUv.x);
+			float wake = 1.0 - smoothstep(0.25, 0.80, vUv.x);
+			hot = mix(hot, vec3(peak), nose * 0.85 * live);
+			sheath = mix(sheath, sheath * sheath / max(peak, 0.001), wake * 0.55 * live);
+			core_w *= 1.0 + 0.35 * nose * live;
+		}
 		ALBEDO = clamp((hot * bolt.x * core_w + sheath * bolt.y * sheath_w) * fx_gain, 0.0, 512.0);
 	} else {
 		// The baked tail is displaced across its quad to curve the cooling
@@ -2020,6 +2029,7 @@ uniform vec3 head_dir = vec3(-1.0, 0.0, 0.0);
 uniform float use_strip_taper = 0.0;
 uniform sampler2D plume_fields : filter_linear_mipmap, repeat_disable;
 uniform vec3 trail_ember = vec3(0.0);
+uniform float core_heat = 0.0;   // issue 4352: only a torpedo's or a rocket's wake sets it
 varying vec4 vCol;
 varying vec4 vInfo;
 varying float vAlong;
@@ -2097,6 +2107,14 @@ void fragment() {
 	}
 	if (use_strip_taper <= 0.5) {
 		hot = mix(col, vec3(1.0, 0.94, 0.82), 0.6) * exp(-x*x*16.0) * 0.5;
+	}
+	float live = core_heat * (1.0 - fx_calm);
+	if (live > 0.0) {
+		// White at the nozzle, the round's own colour through the body, then the old cold tail.
+		float peak = max(vCol.r, max(vCol.g, vCol.b));
+		float body = smoothstep(0.05, 0.30, s) * (1.0 - smoothstep(0.45, 0.85, s));
+		col = mix(col, vCol.rgb * 0.85, body * 0.5 * live);
+		hot = mix(hot, vec3(peak) * exp(-x * x * 10.0) * 1.15, (1.0 - smoothstep(0.02, 0.34, s)) * live);
 	}
 	ALBEDO = clamp((col * across * m * col_gain + hot) * root * fade * vCol.a * fx_gain, 0.0, 512.0);
 }
