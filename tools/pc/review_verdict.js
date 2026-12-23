@@ -28,10 +28,15 @@ function gh(args, input) {
   return result.stdout.trim();
 }
 
-function approvalHeld(reviews, own) {
-  // The Board and Neon can both post as rcbailey12. Do not overwrite the Board's request for changes.
-  const latest = reviews.findLast(review => review.user?.login === 'rcbailey12' && (own === undefined || review.id !== own) &&
-    ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state));
+// How every approval this helper posts begins.
+const HELPER = new RegExp(`^(?:${[...REVIEWERS.values()].join('|')}) \\(review\\): (?:MERGE|APPROVE) at [a-f0-9]{40}`);
+
+function approvalHeld(reviews) {
+  // The Board and Neon can both post as rcbailey12. Do not overwrite the Board's request for changes. Dismissing that request
+  // turns it into DISMISSED, and approving by hand after it lifts it too. An approval from this helper does not: a run that
+  // was stopped by a late veto leaves one behind, and it would hide the veto from the next run.
+  const latest = reviews.findLast(review => review.user?.login === 'rcbailey12' &&
+    ['APPROVED', 'CHANGES_REQUESTED'].includes(review.state) && !(review.state === 'APPROVED' && HELPER.test(String(review.body || '').trimStart())));
   return latest?.state === 'CHANGES_REQUESTED';
 }
 
@@ -61,6 +66,8 @@ const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
 const shortIn = text => (text.match(/(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[a-f0-9]{4,6}(?![a-z0-9])/gi) || []).map(id => id.toLowerCase());
 const HEADER_PIN = new RegExp(String.raw`\b(?:at|on|to|head|commit|sha|PASS)\b[^a-z0-9#]*${NO_DATE}(?<id>[a-f0-9]{4,40})(?![a-z0-9])`, 'gi');
 const ALONE = /^\W*(?:(?:at|on|to)\b\W*)?([a-f0-9]{4,40})\W*$/i;
+// Every commit a label line could mean. "#4361", "PR 4364", "opus/issue-4361" and a date are not commits.
+const LABEL_PIN = new RegExp(String.raw`(?<![a-z0-9#]|\b(?:PR|issue|refs?)[ -])${NO_DATE}(?<id>[a-f0-9]{4,40})(?![a-z0-9])`, 'gi');
 const pinsIn = header => [...header.matchAll(HEADER_PIN)].map(m => m.groups.id.toLowerCase());
 const namedIn = line => [...line.matchAll(NAMED)].flatMap(({ index, groups: { lead, word } }) => {
   const sure = /:[^a-z0-9]*$|\b(?:at|on|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
@@ -87,9 +94,13 @@ function pinnedSha(body) {
   const header = left.filter((_, i) => i === 0 || joined < 0 || i < joined || LABEL.test(lines[i]));
   const full = left.flatMap(hexIn).filter(id => id.length >= 40);
   const sha = full[0];
+  // "Head: X or Y" names no single head, also with "or Y" on the next line.
+  const labelled = left.flatMap((line, i) => i && LABEL.test(lines[i]) ?
+    [line + (/(?:\b(?:or|and)|[\/,|])\s*$/i.test(line) || /^\W*(?:or|and|aka|also)\b/i.test(left[i + 1] ?? '') ? ' ' + (left[i + 1] ?? '') : '')] : []);
+  const heads = labelled.flatMap(line => [...line.matchAll(LABEL_PIN)].map(m => m.groups.id.toLowerCase()));
   // The start of the same SHA is not another commit.
-  if (sha?.length !== 40 || [...full, ...left.flatMap(namedIn), ...pinsIn(header.join('\n')), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
-  const first = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
+  if (sha?.length !== 40 || [...full, ...heads, ...left.flatMap(namedIn), ...pinsIn(header.join('\n')), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
+  const first = /\b(?:at|on|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
   const label = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i;
   return first.test(left[0]) || left.slice(1).some(line => LABEL.test(line) && label.test(line)) ? sha : null;
 }
@@ -119,7 +130,10 @@ const NAMES = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})\\b(?!/\\w+-\\d|\
 const OPENS = new RegExp(`^\\W*(${[...FAMILIES.keys()].join('|')})\\b.*\\bCODE PASS\\b`, 'i');
 const HOLD = new RegExp(['FIX(?:ES)?[ -]?FIRST', 'HOLD(?:S|ING)?', 'HELD', 'BLOCK(?:S|ED|ING)?', '(?<!\\b(?:no|zero|0|without) )BLOCKERS?(?! ?: ?(?:none|0))',
   'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR(?:AW(?:ING|ALS?|N|S)?|EW)', 'RETRACT(?:ED|ING|IONS?|S)?', 'REVOK(?:E|ED|ING|ES)', 'REVOCATION',
-  'RESCIND(?:S|ED|ING)?', 'VOID(?:S|ED|ING)?', 'CANCEL(?:S|L?ED|L?ING)?', 'SUPERSEDED', 'INVALID', 'NO LONGER', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+  'RESCIND(?:S|ED|ING)?', 'VOID(?:S|ED|ING)?', 'CANCEL(?:S|L?ED|L?ING)?', 'SUPERSEDED', 'INVALID', 'NO LONGER', '(?<!\\b(?:no|zero|0|without) )VETO(?:E[SD]|ING)?', 'REJECT(?:S|ED|ING|ION)?',
+  '(?:NOT|DON.?T|CAN.?T|CANNOT|NEVER)(?: \\w+){0,2} (?:MERGED?|LAND(?:ED)?|APPROVED?)', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+// The account belongs to the Board, so a bare veto is the Board's.
+const UNSIGNED = /^\W*(?:VETO|(?:DO NOT|DON.?T) MERGE)\b/i;
 const STRUCK = /~~|<(?:del|s|strike)>/i;
 // The clauses reviewers use after CODE PASS, with the spaces around punctuation taken out: "at SHA(delta from R1 SHA,Refs#1)."
 const PASS = (() => {
@@ -133,7 +147,10 @@ function verdictsIn(raw) {
   const line = plain(raw).trimEnd(), m = HEADER.exec(line), signed = SIGNERS.get(m?.[2].toLowerCase());
   const holds = word => (signed ? [signed] : [...new Set([...line.matchAll(NAMES)].map(name => SIGNERS.get(name[1].toLowerCase())))]).map(signer => [signer, word]);
   const word = HOLD.exec(line)?.[0].toUpperCase();
-  if (word) return holds(word);
+  if (word) {
+    const held = holds(word);
+    return held.length || !UNSIGNED.test(line) ? held : [['board', word]];
+  }
   if (STRUCK.test(raw)) return holds('STRUCK OUT');
   const opens = OPENS.exec(line), rest = m?.[4] ?? '';
   // Only a heading, quote or list mark may stand before the name, and nothing before CODE PASS.
@@ -261,19 +278,33 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const info = api(pull);
   if (!currentHead(info)) throw new Error('PR closed or head changed. Review the current commit before posting.');
 
-  // The proof took a while. Whatever carries reviews forward must still be true when it is posted.
-  // After the approval, "own" is its id: as the newest review it would hide a veto posted just before it.
-  function recheckCarry(own) {
-    if (!carries) return;
-    if (approvalHeld(api(`${pull}/reviews`, ['--paginate', '--slurp']).flat(), own)) throw new Error('The Board has requested changes. Nothing was posted.');
-    checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
-    if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
-    const tip = mainTip(api);
-    if (tip !== receipt.base) throw new Error(`Main moved to ${tip} while the receipt was checked. Rebase and run rebase_equiv.js again. Nothing was posted.`);
-    if (!currentHead(api(pull))) throw new Error('PR closed or head changed while the receipt was checked. Nothing was posted.');
+  // Set once the merge is allowed: the main commit it was allowed on, and what was wrong with it for a named repair.
+  let main;
+  // The checks above took a while. Whatever allowed this write must still be true right before it, and again between the
+  // approval and auto-merge. An ordinary approval rechecks main and the PR. A carried one rechecks its reviews and checks too.
+  function recheck() {
+    if (carries) {
+      if (approvalHeld(api(`${pull}/reviews`, ['--paginate', '--slurp']).flat())) throw new Error('The Board has requested changes. Nothing was posted.');
+      checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
+      if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
+    }
+    if (main) {
+      // The tip alone is not enough: a rerun can turn main red at the same commit.
+      const now = mainChecks(api);
+      if (now.tip !== main.tip || now.problem !== main.problem) {
+        throw new Error(`Not merging: main changed during this check (${main.tip} to ${now.tip}${now.problem ? ', ' + now.problem : ''}). Run it again. Nothing was posted.`);
+      }
+    } else {
+      const tip = mainTip(api);
+      if (tip !== receipt.base) throw new Error(`Main moved to ${tip} while the receipt was checked. Rebase and run rebase_equiv.js again. Nothing was posted.`);
+    }
+    const latest = api(pull);
+    if (!currentHead(latest) || latest.base?.ref !== info.base?.ref || (main && !eligible(latest))) {
+      throw new Error('PR closed, retargeted, no longer ready or head changed during this check. Nothing was posted.');
+    }
   }
   function comment(reason) {
-    recheckCarry();
+    if (carries) recheck();
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
@@ -304,7 +335,7 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   }
 
   // R594: four PRs merged onto a red main while it broke five runs in a row. Only a named repair may land unless main is green.
-  const main = mainChecks(api);
+  main = mainChecks(api);
   if (carries && main.tip !== receipt.base) {
     throw new Error(`Not merging: main moved to ${main.tip} after the receipt was checked. Run rebase_equiv.js again with --base origin/main after a fetch. Nothing was posted.`);
   }
@@ -320,12 +351,7 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const before = api(pull);
   if (!currentHead(before) || !eligible(before)) throw new Error('PR closed, stopped being eligible, or head changed before approval.');
   if (approvalHeld(reviews)) return comment('Verdict posted without approval. The Board has requested changes.');
-  // Everything above, a carried review included, was proved against the main commit read first.
-  const now = mainChecks(api);
-  if (now.tip !== main.tip || now.problem !== main.problem) {
-    throw new Error(`Not merging: main changed during this check (${main.tip} to ${now.tip}${now.problem ? ', ' + now.problem : ''}). Run it again. Nothing was posted.`);
-  }
-  recheckCarry();
+  recheck();
 
   const approval = post(`${pull}/reviews`, { event: 'APPROVE', commit_id: sha, body });
   if (approval.state !== 'APPROVED' || approval.commit_id !== sha) {
@@ -334,8 +360,8 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const after = api(pull);
   if (after.merged && after.head?.sha === sha) return 'Approved and already merged at the reviewed commit.';
   if (!currentHead(after) || !eligible(after)) throw new Error('Approval posted, but PR closed, stopped being eligible, or head changed. Auto-merge was not requested.');
-  try { recheckCarry(approval.id); } catch (error) {
-    throw new Error(`Approval posted, but the carried reviews no longer hold. Auto-merge was not requested. Dismiss the approval if this stands: ${error.message.replace(' Nothing was posted.', '')}`);
+  try { recheck(); } catch (error) {
+    throw new Error(`Approval posted, but this PR may no longer merge. Auto-merge was not requested. Dismiss the approval if this stands: ${error.message.replace(' Nothing was posted.', '')}`);
   }
   try {
     // With no admin override, GitHub's main ruleset still applies when All checks is not green.

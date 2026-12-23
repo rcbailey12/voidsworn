@@ -24,8 +24,10 @@ const PROPERTY = /^(\w+)\.(mesh|material|material_override|material_overlay|albe
 const isEffect = file => VISUAL.some(dir => file.startsWith(dir) && !file.startsWith(dir + 'test/')) && SOURCE.test(file);
 const isAudio = file => file.startsWith(AUDIO) && !file.startsWith(AUDIO + 'test/') && /\.(?:gd|tscn|tres|json|js|py)$/i.test(file);
 const inScope = file => isEffect(file) || isAudio(file);
-// A changed file that can move a finding anywhere in the tree (R594): a shader, its caller or a rule.
-const affectsTree = file => inScope(file) || RULES.includes(file);
+// A script that draws pictures. What it saves is not authored art, so a change to it can fail an unchanged effect.
+const isGenerator = file => VISUAL.some(dir => file.startsWith(dir)) && /\/make_\w*\.py$/.test(file);
+// A changed file that can move a finding anywhere in the tree (R594): a shader, its caller, a picture script or a rule.
+const affectsTree = file => inScope(file) || isGenerator(file) || RULES.includes(file);
 const DRAW = /\b(draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect|mesh|multimesh|primitive|animation_slice)|surface_begin|add_surface_from_arrays)\s*\(/g;
 const HUD_PRIMITIVE = /^draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect)$/;
 const HUD_SCOPES = new Map([
@@ -76,7 +78,7 @@ function generatedTextures() {
     for (const entry of entries) {
       const rel = `${dir}/${entry.name}`;
       if (entry.isDirectory()) walk(rel);
-      else if (/^make_\w*\.py$/.test(entry.name)) {
+      else if (isGenerator(rel)) {
         const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
         for (const [, name] of text.matchAll(/\.save\(\s*\w+\s*\/\s*['"]([^'"]+\.(?:png|exr|webp))['"]/g)) {
           generatedCache.add(`res://${dir.slice('godot/'.length)}/${name}`.toLowerCase());

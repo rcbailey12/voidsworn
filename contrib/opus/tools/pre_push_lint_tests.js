@@ -237,6 +237,8 @@ func make():
   git('reset', '-q', '--hard', 'base');
   // Only the caller changed. The finding belongs to the shader file nobody touched (PR 4344).
   plant({ 'godot/fx/caller.gd': bound.replace(/^\tm\.set_shader_parameter.*\n/m, '') }, ['AUTHORED-FX', 'AUTHORED-FX'], 'godot/fx/shared.gdshader');
+  // R8 on PR 4364: only a picture script changes. It now draws the bake that the unchanged effect binds.
+  plant({ 'godot/fx/atlases/layer_pilots/sunward/make_kit.py': "im.save(ROOT / 'color.png')\n" }, ['AUTHORED-FX', 'AUTHORED-FX'], 'godot/fx/shared.gdshader');
   git('reset', '-q', '--hard', 'base');
 
   const draft = path.join(tmp, 'draft.md');

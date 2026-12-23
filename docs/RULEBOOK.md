@@ -355,8 +355,8 @@ verified for itself that both `CODE PASS` verdicts (plus visual `PASS` when in s
 reviews delivered through T3 or chat count toward that prerequisite without needing to be reposted as GitHub
 comments. Only `MERGE` or `APPROVE` posts a GitHub approval and requests squash auto-merge (RULEBOOK 2.2). `PASS`
 and `CODE PASS` are head-pinned verdict comments only. `tools/pc/review_verdict.js` enforces Ryan holds and Board
-vetoes on any verdict; it does not itself count prior `CODE PASS` comments, because T3 blind reviews often report
-back to the Board directly. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model reviews,
+vetoes on any verdict. It counts prior `CODE PASS` comments only on a carry-forward (R594, below), because T3 blind reviews
+often report back to the Board directly. `tools/pc/facts.json` holds both counts: `review.defaultCount: 2` for model reviews,
 `merge.requiredApprovals: 1` for GitHub's own gate. Artoo's notes come on their own and are evidence. A second
 technical reviewer is required for rules or save-format changes. After round 2 only blockers hold the
 merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR,

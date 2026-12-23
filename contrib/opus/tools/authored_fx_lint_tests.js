@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { allowKey, filesToCheck, overBudget, scan, scanFiles } = require('./authored_fx_lint');
+const { affectsTree, allowKey, filesToCheck, overBudget, scan, scanFiles } = require('./authored_fx_lint');
 const file = 'godot/fx/layers/new_layer.gd';
 
 const plain = `extends Node3D
@@ -468,6 +468,23 @@ func make():
     commit('Allow list');
     assert.deepEqual(filesToCheck(root, false, main), [tools + '/authored_fx_allow.json']);
     assert.match(lint().text, /whole tree/);
+    // R8 on PR 4364: a picture script that starts to draw the bake turns the unchanged effects into findings.
+    git('reset', '-q', '--hard', main);
+    const maker = 'godot/fx/atlases/layer_pilots/sunward/make_kit.py';
+    put(maker, "im.save(ROOT / 'other.png')\n");
+    git('add', '.');
+    commit('Picture script');
+    assert.equal(lint().code, 0);
+    const scripted = git('rev-parse', 'HEAD');
+    put(maker, "im.save(ROOT / 'color.png')\n");
+    git('add', '.');
+    commit('Draw the bake');
+    assert.deepEqual(filesToCheck(root, false, scripted), [maker]);
+    const drawn = lint();
+    assert.equal(drawn.code, 1, drawn.text);
+    assert.ok(drawn.text.includes(shader + ':') && drawn.text.includes(caller + ':'), 'both unchanged files are reported: ' + drawn.text);
+    for (const name of [maker, 'godot/world/sky/make_sky.py', 'godot/render/make_x.py', 'godot/ui/campaign/make_x.py']) assert.ok(affectsTree(name), name);
+    for (const name of ['godot/fx/textures/kit.py', 'godot/fx/remake_kit.py', 'godot/story/make_x.py', 'tools/make_kit.py', 'godot/fx/make_kit.md']) assert.ok(!affectsTree(name), name);
     // The standing row always asks for the whole tree.
     const row = require('./run_all_checks').buildChecks([]).find(c => c.name === 'authored_fx_lint');
     assert.deepEqual([row.args, row.gate], [['--all'], true]);
