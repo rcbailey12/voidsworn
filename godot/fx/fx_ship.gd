@@ -2295,13 +2295,15 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 		# A breaking shield also gets a hull kick. Only accept a contact on the plating in that case.
 		# A subsequent weapon mark supplies the exact surface normal even for a grazing shot.
 		var outward := -ldir.normalized()
-		if shielded and hull.tm != null:
+		if not shielded:
+			_remember_hull_hit(lp, outward)
+		elif _shield_mat != null and hull.tm != null and not outward.is_zero_approx():
+			# Until a deferred shield is built only add_mark can confirm penetration.
 			var delta := outward * (hull.L * 0.0001)
 			var face := hull.tm.intersect_segment(lp + delta, lp - delta)
 			if not face.is_empty():
-				_remember_hull_hit(lp, face["normal"])
-		else:
-			_remember_hull_hit(lp, outward)
+				var normal: Vector3 = face["normal"]
+				_remember_hull_hit(lp, -normal if normal.dot(outward) < 0.0 else normal)
 	var wi := clampi(weight, 0, 4)
 	var m: float = REACT_MASS[wi]
 	var calm: bool = fx.get("reduce_motion") == true or _reduce_motion()
@@ -3060,33 +3062,47 @@ func _clear_lights(i: int) -> void:
 func _anchor(i: int, kind: String) -> Dictionary:
 	var key = "%s%d" % [kind, i]
 	if not _anchors.has(key):
-		# Use the section's own shot first. Damage can spread to a third that took no direct hit.
-		var h: Dictionary = {}
-		var claimed := Vector3.INF
-		var radius := hull.L * BREACH.STAGE4_HOLE_L
 		if kind in ["a", "b"]:
-			var hit: Dictionary = _section_hits.get(i, _last_hull_hit)
-			var second := kind == "b"
-			if second:
-				claimed = _anchor(i, "a").get("p", Vector3.INF)
-			var ny := Vector2(0.15, 0.75) if second else Vector2(-2.0, 2.0)
-			h = hull.breach_point(i, int(second), ny, hit, claimed, _clear_spot.bind(radius))
-		if h.is_empty() and kind == "b":
-			# Issue 2966 r11 (Neon look r10: the breach row's hole jumped onto the dorsal spine): the second hole was a
-			# draw from the weapon aim stream, so any change in the shots fired before it moved it. It has its own
-			# stream now, the same spot on the same hull every time.
-			h = hull.site_sample(i, 1, Vector2(0.15, 0.75), 0.0)
-		if h.is_empty():
-			h = hull.surface_sample(i, 2.5, "breach" if kind in ["a", "b"] else "scorch")
-		if h.is_empty():
-			return {}
-		if kind in ["a", "b"]:
-			h = _off_turrets(h, radius, i)
-			if h.is_empty() or (h.p as Vector3).is_equal_approx(claimed):
-				_anchors[key] = {}   # no clear plating: this anchor opens nothing (kept, so it is not searched again)
+			_anchors[key] = _breach_anchor(i, kind == "b")
+		else:
+			var h := hull.surface_sample(i, 2.5, "scorch")
+			if h.is_empty():
 				return {}
-		_anchors[key] = {"p": h["p"], "n": h["n"], "t": {}}
+			_anchors[key] = {"p": h.p, "n": h.n, "t": {}}
 	return _anchors[key]
+
+
+func _breach_anchor(i: int, second: bool) -> Dictionary:
+	var hit: Dictionary = _section_hits.get(i, _last_hull_hit)
+	var first := _anchor(i, "a") if second else {}
+	var claimed: Vector3 = first.get("p", Vector3.INF)
+	var radius := hull.L * BREACH.STAGE4_HOLE_L
+	var clear := _clear_spot.bind(radius)
+	var ny := Vector2(0.15, 0.75) if second else Vector2(-2.0, 2.0)
+	var h := hull.breach_point(i, int(second), ny, hit, claimed, clear, first.get("raw_p", Vector3.INF))
+	if h.is_empty() and second:
+		# Issue 2966: the upper-edge fallback has its own deterministic stream.
+		h = hull.site_sample(i, 1, ny)
+	if h.is_empty():
+		h = hull.surface_sample(i, 2.5)
+	if h.is_empty():
+		return {}
+	var raw_p: Vector3 = h.p
+	var placed := _off_turrets(h, radius, i, claimed)
+	if second and placed.is_empty():
+		# A different blocked site can still slide to the same turret edge as the first.
+		var alternate := hull.site_sample(i, 2, ny)
+		if not alternate.is_empty():
+			placed = _off_turrets(alternate, radius, i, claimed)
+			raw_p = alternate.p
+	elif not second and not hit.is_empty() and h.src == "hp" and hull.breach_side(h.p, h.n, hit):
+		if placed.is_empty() or not hull.breach_side(placed.p, placed.n, hit):
+			var surface := hull.breach_surface(i, hit, clear)
+			if not surface.is_empty():
+				placed = surface
+	if placed.is_empty():
+		return {}
+	return {"p": placed.p, "raw_p": raw_p, "n": placed.n, "t": {}}
 
 
 # Issue 1235 (Board review of PR 1245): turret meshes take no baked damage (they turn), so a stage 4 hole opened under a
@@ -3095,8 +3111,8 @@ func _anchor(i: int, kind: String) -> Dictionary:
 # cast back onto the plating, then to other plating samples of its section; every candidate is checked against EVERY
 # footprint (Artoo, PR 1245: two seats side by side could push it from one into the other). If no clear spot is found
 # the section opens no hole there ({}), never one under a turret.
-func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
-	if _clear_spot(h["p"], R):
+func _off_turrets(h: Dictionary, R: float, sec := -1, claimed := Vector3.INF) -> Dictionary:
+	if not (h.p as Vector3).is_equal_approx(claimed) and _clear_spot(h["p"], R):
 		return h
 	var nn: Vector3 = h["n"]
 	var p0: Vector3 = h["p"]
@@ -3112,12 +3128,13 @@ func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
 			for grow in [1.0, 1.5, 2.2]:
 				var q := Vector3(c.x + cos(an) * rad * grow, p0.y, c.z + sin(an) * rad * grow)
 				var hit: Dictionary = hull.ray(q + nn * hull.L, -nn)
-				if not hit.is_empty() and _clear_spot(hit["p"], R):
+				if not hit.is_empty() and not (hit.p as Vector3).is_equal_approx(claimed) and _clear_spot(hit["p"], R):
 					return {"p": hit["p"], "n": hit["n"]}
 	if sec >= 0:
 		for t in 48:
 			var c2: Dictionary = hull.random_sample(sec, 0.0)
-			if not c2.is_empty() and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
+			if not c2.is_empty() and not (c2.p as Vector3).is_equal_approx(claimed) \
+					and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
 				return {"p": c2["p"], "n": c2["n"]}
 	return {}
 
@@ -3589,6 +3606,8 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 # weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
 func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
+	if es.is_empty():
+		return
 	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
 	# marks_for puts S_GAUSS_IN first. Keep the spalled exit as a mark so it cannot consume a cutout.

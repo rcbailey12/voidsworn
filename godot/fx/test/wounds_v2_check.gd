@@ -194,6 +194,92 @@ func _breach_sides() -> void:
 	fx.remove_ship(blocked.id)
 
 
+func _breach_fallbacks() -> void:
+	var s = _flank_ship()
+	var side: Vector3 = s.hull.quad_dir(1)
+	var p := side * 4.0
+	var sites: Array = s.hull.points["breach"]
+	s.hull.points["breach"] = [sites[3], sites[2]]
+	s._feet_done = true
+	s._feet = [[p, 0.5]]
+	s.hit_react(fx, 1.0, p, -side)
+	var a: Dictionary = s._anchor(1, "a")
+	var b: Dictionary = s._anchor(1, "b")
+	check(a.get("raw_p") == p and a.p != p and b.get("p") == -p,
+		"4378: the first site slides off a turret and the second keeps the clear authored site")
+	# Two blocked points on the same radial line slide to the same first clear spot.
+	var neighbour := {"p": p + Vector3.RIGHT * 0.1, "n": sites[3].n}
+	var radius: float = s.hull.L * BREACH.STAGE4_HOLE_L
+	var retry: Dictionary = s._off_turrets(neighbour, radius, 1, a.p)
+	check(not retry.is_empty() and not retry.p.is_equal_approx(a.p) and s._clear_spot(retry.p, radius),
+		"4378: a colliding second slide continues around the turret")
+	fx.remove_ship(s.id)
+
+	var single = _flank_ship()
+	single.hull.points["breach"] = [sites[2]]
+	single.add_mark(fx, "macro", 2, p, side, -side)
+	single.sync(fx, _state(100, 50, 100))
+	flush(single)
+	var holes := _holes(single)
+	check(single._anchor(1, "a").p.is_equal_approx(p) and holes.size() == 1 and holes[0].c.dot(side) > 0.0,
+		"4378: a port-only section opens on the starboard contact")
+	fx.remove_ship(single.id)
+
+	var blocked = _flank_ship()
+	blocked.hull.points["breach"] = [sites[2]]
+	blocked._feet_done = true
+	blocked._feet = [[p, 0.5]]
+	blocked.hit_react(fx, 1.0, p, -side)
+	var sampled: Dictionary = blocked._anchor(1, "a")
+	check(not sampled.is_empty() and sampled.p.dot(side) > 0.0 and blocked._clear_spot(sampled.p, radius)
+		and blocked.hull.section_of(sampled.p.x) == 1, "4378: a blocked contact finds clear plating on its flank")
+	fx.remove_ship(blocked.id)
+
+	var fork = _flank_ship()
+	for z in [-0.0005, 0.0005]:
+		var hit := {"p": Vector3.UP * 2.5 + side * z, "n": Vector3.UP}
+		var site: Dictionary = fork.hull.breach_point(1, 0, Vector2(-2, 2), hit)
+		check(site.get("p") == sites[2].p, "4378: centreline noise keeps mirrored deck sites stable at z %s" % z)
+	for z in [-0.5, -0.0005, 0.0005]:
+		var hit := {"p": side * z, "n": side}
+		var site: Dictionary = fork.hull.breach_point(1, 0, Vector2(-2, 2), hit)
+		check(site.get("p") == p, "4378: inner-wall normal wins over lateral position at z %s" % z)
+	var flat := {"p": p + Vector3.RIGHT, "n": side, "f": Vector3.RIGHT, "ex": {}}
+	fork.hull.points["breach"] = [sites[3], flat, sites[5]]
+	fork.hit_react(fx, 1.0, p, -side)
+	check(fork._anchor(1, "b").p == sites[5].p, "4378: the second breach prefers the upper edge")
+	fx.remove_ship(fork.id)
+
+	var deferred = _flank_ship()
+	deferred.shielded = true
+	deferred.hit_react(fx, 1.0, p, -side)
+	check(deferred._last_hull_hit.is_empty(), "4378: a deferred shield kick cannot certify a hull hit")
+	deferred.add_mark(fx, "macro", 2, p, side, -side)
+	check(deferred._anchor(1, "a").p == p, "4378: a penetrating mark still counts during shield setup")
+	fx.remove_ship(deferred.id)
+
+
+func _c19_breach_pairs(s) -> void:
+	var slid := 0
+	for sec in 3:
+		for quad in [1, 3]:
+			# Replay each flank independently on the loaded hull with its actual turret footprints.
+			s._anchors.clear()
+			s._section_hits.clear()
+			var side: Vector3 = s.hull.quad_dir(quad)
+			var point: Vector3 = s.hull.box.get_center() + Vector3.RIGHT * ((sec - 1) * s.hull.L / 3.0)
+			var contact: Dictionary = s.hull.sampled_hit(point + side * s.hull.L, sec, quad)
+			s.hit_react(fx, 1.0, contact.p, -side)
+			var a: Dictionary = s._anchor(sec, "a")
+			var b: Dictionary = s._anchor(sec, "b")
+			check(s._section_hits.has(sec) and not a.is_empty() and not b.is_empty() and not a.p.is_equal_approx(b.p)
+				and not a.raw_p.is_equal_approx(b.raw_p),
+				"4378: C19_51 keeps both sites for section %d facing %d" % [sec, quad])
+			if not a.is_empty() and not a.raw_p.is_equal_approx(a.p):
+				slid += 1
+	check(slid > 0, "4378: C19_51 exercised %d first-site slides" % slid)
+
+
 func _gauss_entry() -> void:
 	var s = _ship("sunward", true)
 	s.sync(fx, _state(100, 50, 100))
@@ -201,6 +287,7 @@ func _gauss_entry() -> void:
 	check(BREACH.count_holes(_holes(s), 1) == BREACH.V2_HOLES_SEC - 1, "4378: one midship cutout slot remains")
 	var n: Vector3 = s.hull.quad_dir(1)
 	var p := n * 4.0
+	s._v2_heavy_hole(fx, "gauss", 2, [])
 	s.add_mark(fx, "gauss", 2, p, n, -n)
 	flush(s)
 	var L: float = s.hull.L * BREACH.mark_scale(0.5)
@@ -545,6 +632,7 @@ func _run() -> void:
 	_glass_layer_check()
 	_half_hull_openings()
 	_breach_sides()
+	_breach_fallbacks()
 	_gauss_entry()
 
 	# 5. shaders parse; dressing per faction stays below the plating; faction colours
@@ -774,6 +862,9 @@ func _review_fixes() -> void:
 		fx.step(1.0 / 60.0)
 	check(sq._last_hull_hit.is_empty() and sq._section_hits.is_empty(),
 		"4378: shield blocks and a breaking shield's hull kick leave breach history empty")
+	sq.hit_react(fx, 1.0, Vector3.BACK * 4.0, Vector3.FORWARD)
+	check(not sq._last_hull_hit.is_empty() and sq._last_hull_hit.n.dot(Vector3.BACK) > 0.99,
+		"4378: a shielded ship records the outward plating normal at a real hull contact")
 	# the companion hull hit on the same fixture does leave a mark, so the check above can fail
 	fx.volley(sa.id, "battery", sq.id, {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 0, "hull": 9, "section": "mid", "crit": false}]})
 	for k in 120:
@@ -862,6 +953,7 @@ func _review_fixes() -> void:
 	fx._later.clear()
 	var sf = fx.ship("c19_fixture")
 	check(sf.hull.authored, "H5: the fixture reads as an authored-interior hull")
+	_c19_breach_pairs(sf)
 	var L: float = sf.hull.L
 	var opened := 0
 	var tried := 0

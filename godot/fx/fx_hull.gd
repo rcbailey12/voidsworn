@@ -3514,39 +3514,89 @@ func core_point() -> Dictionary:
 	return {"p": core, "n": Vector3.UP, "f": Vector3(1, 0, 0), "src": "centre"}
 
 
-# Without a hit, keep the authored order and upper-edge filter used by saved views. With a hit both openings
-# can use any flank site. Prefer clear plating on that side before asking the ship to slide a blocked site.
+const BREACH_CENTRE_WIDTH := 0.01
+
+
+# A fork's inner wall can face the shooter across the centreline. Trust a lateral normal there.
+# On a deck both flanks face up, so use position outside a small band of centreline noise.
+func breach_side(p: Vector3, n: Vector3, hit: Dictionary) -> bool:
+	var outward: Vector3 = hit.n
+	var facing := n.dot(outward)
+	if absf(outward.z) > 0.5 and absf(n.z) > 0.05:
+		return facing > 0.0 and n.z * outward.z > 0.0
+	var epsilon := W * BREACH_CENTRE_WIDTH
+	if absf(p.z) <= epsilon or absf(hit.p.z) <= epsilon:
+		return facing > 0.0
+	return facing >= 0.0 and p.z * hit.p.z > 0.0
+
+
+# A single authored site often serves only the far flank. Try the actual contact, then the nearest
+# clear triangle sample in this section, without drawing from the weapon aim stream.
+func breach_surface(sec: int, hit: Dictionary, clear: Callable) -> Dictionary:
+	if tm == null:
+		return {}
+	var best := {}
+	if section_of(hit.p.x) == sec:
+		var contact := contact_surface(hit.p, hit.n)
+		if not contact.is_empty() and section_of(contact.p.x) == sec and breach_side(contact.p, contact.n, hit) \
+				and (not clear.is_valid() or clear.call(contact.p)):
+			best = contact
+	if best.is_empty() and sec >= 0 and sec < _section_samples.size():
+		var nearest := INF
+		for j in _section_samples[sec]:
+			var distance := sp[j].distance_squared_to(hit.p)
+			if distance >= nearest or not breach_side(sp[j], sn[j], hit):
+				continue
+			if clear.is_valid() and not clear.call(sp[j]):
+				continue
+			best = {"p": sp[j], "n": sn[j]}
+			nearest = distance
+	if best.is_empty():
+		return {}
+	_took("breach", "ray")
+	return {"p": best.p, "n": best.n, "f": best.n, "src": "ray"}
+
+
+# Saved views keep authored order. A live hit prefers clear plating on its flank. The upper-edge
+# filter applies in both cases, and a slid first breach reserves both its original and final sites.
 func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0), hit := {}, claimed := Vector3.INF,
-		clear := Callable()) -> Dictionary:
+		clear := Callable(), raw_claimed := Vector3.INF) -> Dictionary:
 	var index := -1
 	var best := {}
 	var best_rank := 5
 	var nearest := INF
+	# Use the same centreline tolerance for distance ties between mirrored sites.
+	var target: Vector3 = hit.get("p", Vector3.ZERO)
+	if absf(target.z) <= W * BREACH_CENTRE_WIDTH:
+		target.z = 0.0
 	for pt in points.get("breach", []):
 		var p: Vector3 = pt["p"]
 		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of(p.x)))
 		if s != sec:
 			continue
 		index += 1
-		if p.is_equal_approx(claimed):
+		if p.is_equal_approx(claimed) or p.is_equal_approx(raw_claimed):
 			continue
 		var n: Vector3 = pt["n"]
+		if n.y <= ny.x or n.y >= ny.y:
+			continue
 		if hit.is_empty():
-			if index >= nth and n.y > ny.x and n.y < ny.y:
+			if index >= nth:
 				best = pt
 				break
 			continue
-		# On sloped armour both flanks can face up. Use the normal to settle centreline hits or sites.
-		var lateral: float = p.z * hit.p.z
-		var same_side := lateral > 0.0 or (lateral == 0.0 and n.dot(hit.n) > 0.0)
-		var rank := 0 if same_side else 2
+		var rank := 0 if breach_side(p, n, hit) else 2
 		if clear.is_valid() and not clear.call(p):
 			rank += 1
-		var distance := p.distance_squared_to(hit.p)
+		var distance := p.distance_squared_to(target)
 		if rank < best_rank or (rank == best_rank and distance < nearest):
 			best = pt
 			best_rank = rank
 			nearest = distance
+	if not hit.is_empty() and nth == 0 and best_rank >= 2:
+		var surface := breach_surface(sec, hit, clear)
+		if not surface.is_empty():
+			return surface
 	if best.is_empty():
 		return {}
 	_took("breach", "hp")
