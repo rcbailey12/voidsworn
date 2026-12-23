@@ -320,10 +320,11 @@ func _geometry() -> void:
 		check(bay.size.x > ui.px(200) and bay.size.y > ui.px(220), "bay gets useful room at %s: %s" % [str(specimen), str(bay)])
 		if not yard._compact:
 			check(screen.encloses(bay) and not bay.intersects(yard._inspector_panel.get_global_rect()), "bay and inspector do not overlap at %s" % str(specimen))
-			# R6 layout (issue 3352): inspector keeps its width and the gantry bay takes the remaining canvas
+			# Issue 4383 R3: Dry Dock splits proportionally (62% bay / 38% inspector, strictly 60%..64% / 36%..40%).
 			var insp_w: float = yard._inspector_panel.size.x
-			check(bay.size.x > insp_w and absf(insp_w - yard._inspector_panel.custom_minimum_size.x) <= 1.0,
-				"gantry is the widest column at %s (bay %d, inspector %d)" % [str(specimen), bay.size.x, insp_w])
+			var insp_share: float = insp_w / maxf(1.0, bay.size.x + insp_w)
+			check(bay.size.x > insp_w and insp_share >= 0.36 and insp_share <= 0.40,
+				"gantry is the widest column at %s (bay %d, inspector %d, share %.1f%%)" % [str(specimen), bay.size.x, insp_w, insp_share * 100.0])
 			var repair_box: Control = yard.repair_all.get_parent()
 			check(repair_box.size.x <= ui.px(310) + 1.0, "the fleet repair button keeps its own width at %s (%d px)" % [str(specimen), repair_box.size.x])
 		else:

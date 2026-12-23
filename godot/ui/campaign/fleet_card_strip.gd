@@ -31,18 +31,19 @@ const CARD_W_MIN := 160.0        # four ships fit beside the open broker drawer 
 const CARD_W_DOCK := 392.0       # horizontal compact cards when docked full-width under Broker / Market
 const CARD_W_DOCK_MIN := 348.0   # four compact cards fit at 1080p 1.3x with Carapace bar and class names intact
 const CARD_H := 184.0            # the least a card stands; the row grows to its tallest card
-const CARD_H_DOCK := 82.0        # sleek horizontal floor when docked full-width under Broker / Market
+const CARD_H_DOCK := 74.0        # sleek horizontal floor when docked full-width under Broker / Market
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
 const GAP := 12.0
 const FOOT := 4.0                # clear of the sideways scroll bar
+const FOOT_DOCK := 2.0           # compact bottom breathing room when docked under Broker / Market
 const PEEK := 0.2                # the share of the next card that shows when the fleet is wider than the strip
 const ART_SHAPE := 80.0 / 280.0  # the card portrait's height for its width; a taller well would only add empty bars
-const ART_H := Vector2(44, 64)   # the least and the most a card's picture well stands
+const ART_H := Vector2(42, 48)   # the least and the most a card's picture well stands
 const ART_W_DOCK := 54.0
-const ART_H_DOCK := Vector2(38, 42)
+const ART_H_DOCK := Vector2(34, 38)
 const NAME_SIZES := [22.0, 20.0, 18.0, 17.0]
-const NAME_SIZES_DOCK := [19.0, 18.0, 17.0]
+const NAME_SIZES_DOCK := [18.0, 17.0]
 
 var C
 var k := 1.0
@@ -281,7 +282,9 @@ func _fit_height() -> void:
 		tall = maxf(tall, ceilf((card.get_child(0) as Control).get_combined_minimum_size().y))
 	for card: Button in _cards.values():
 		card.custom_minimum_size.y = tall
-	custom_minimum_size.y = tall + tag_h + Kit.px(2, k) * 2 + Kit.px(FOOT, k)
+	var slot_sep := Kit.px(1 if _dock_compact else 2, k)
+	var foot_h := Kit.px(FOOT_DOCK if _dock_compact else FOOT, k)
+	custom_minimum_size.y = tall + tag_h + slot_sep * 2 + foot_h
 
 
 ## Shows a ship on the summary line; "" goes back to the selected ship.
@@ -431,7 +434,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	var slots_row := slot_row(C, ship, k, SYTheme.TEXT2)
 
 	var layout_entry := {
-		"inset": inset, "v_body": v_body, "h_body": h_body, "mid_col": mid_col, "bar_col": bar_col,
+		"slot": slot, "foot": foot, "inset": inset, "col": col, "v_body": v_body, "h_body": h_body, "mid_col": mid_col, "bar_col": bar_col,
 		"class_line": class_line, "well": well, "hull_bar": hull_bar, "shield_bar": shield_bar, "slots_row": slots_row,
 	}
 	_card_layouts.append(layout_entry)
@@ -450,7 +453,10 @@ func _sync_card_layouts() -> void:
 
 
 func _apply_card_layout(entry: Dictionary) -> void:
+	var slot: VBoxContainer = entry["slot"]
+	var foot: Control = entry["foot"]
 	var inset: MarginContainer = entry["inset"]
+	var col: VBoxContainer = entry["col"]
 	var v_body: VBoxContainer = entry["v_body"]
 	var h_body: HBoxContainer = entry["h_body"]
 	var mid_col: VBoxContainer = entry["mid_col"]
@@ -462,8 +468,14 @@ func _apply_card_layout(entry: Dictionary) -> void:
 	var slots_row: Control = entry["slots_row"]
 	if not is_instance_valid(inset) or not is_instance_valid(v_body) or not is_instance_valid(h_body):
 		return
-	inset.add_theme_constant_override("margin_top", Kit.px(4 if _dock_compact else 6, k))
-	inset.add_theme_constant_override("margin_bottom", Kit.px(8 if _dock_compact else 10, k))
+	var sep_px := Kit.px(1 if _dock_compact else 2, k)
+	slot.add_theme_constant_override("separation", sep_px)
+	foot.custom_minimum_size.y = Kit.px(FOOT_DOCK if _dock_compact else FOOT, k)
+	col.add_theme_constant_override("separation", sep_px)
+	mid_col.add_theme_constant_override("separation", sep_px)
+	bar_col.add_theme_constant_override("separation", sep_px)
+	inset.add_theme_constant_override("margin_top", Kit.px(3 if _dock_compact else 6, k))
+	inset.add_theme_constant_override("margin_bottom", Kit.px(6 if _dock_compact else 10, k))
 	if _dock_compact:
 		v_body.visible = false
 		h_body.visible = true

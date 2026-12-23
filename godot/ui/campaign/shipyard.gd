@@ -170,6 +170,15 @@ var _preview_buttons := {}
 var _inspected: Button = null
 var _row_by_weapon := {}
 var _row_stat_labels := {}
+var _row_layouts: Array[Dictionary] = []
+var _head_bar: HBoxContainer = null
+var _head_title: Control = null
+var _head_tab_col: Control = null
+var _head_right_col: Control = null
+var _head_right_sp: Control = null
+var _head_tab_row: HBoxContainer = null
+var _arm_auto_scrolled := false
+var _arm_scroll_before := 0
 
 
 func setup(owner_ui, shared_state: Dictionary) -> void:
@@ -199,7 +208,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_available = available
 	_compact = available < 1180.0
 	_narrow_specs = available < 1320.0
-	_insp_w = 648.0 if available >= 1650 else (584.0 if available >= 1320 else 524.0)
+	_insp_w = 468.0 if _narrow_specs else 512.0   # proportional stretch ratios govern Dry Dock (38%) and Broker/Market (45%)
 	for side in ["top", "left", "right", "bottom"]:
 		add_theme_constant_override("margin_" + side, 0)
 	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), SYTheme.SCREEN_BG))
@@ -352,7 +361,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	outer_insp.add_child(_leave_slot)
 
 	if not _compact and workspace_col != null:
-		_bottom_dock_host = _column(2)
+		_bottom_dock_host = _column(1)
 		_bottom_dock_host.name = "BottomFleetDockHost"
 		_bottom_dock_host.mouse_filter = MOUSE_FILTER_IGNORE
 		_bottom_dock_host.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -546,32 +555,63 @@ func _build_head(page: VBoxContainer) -> void:
 	hold.autowrap_mode = TextServer.AUTOWRAP_OFF
 	quick_row.add_child(hold)
 
-	# Narrow windows, Larger text, or long faction headers (e.g. Chorus at 1280x1024): measure the actual minimum width
-	# of the three header groups and move the tab strip onto its own centered row before the header can overflow.
-	var head_room: float = ui.get_viewport().get_visible_rect().size.x - float(_pad * 2)
-	var single_row_w: float = title_plate.get_combined_minimum_size().x \
-		+ tab_col.get_combined_minimum_size().x \
-		+ right_col.get_combined_minimum_size().x \
-		+ float(px(28))
-	var stack_tabs: bool = _compact or single_row_w > head_room
-
+	# Narrow windows, Larger text, or long faction headers (e.g. Chorus at 1280x1024): mount first so all three groups
+	# inherit the yard's theme and fonts, then measure actual minimum width plus all four HBox gaps against padded page width.
 	bar.add_child(title_plate)
 	var left_sp := Control.new()
 	left_sp.size_flags_horizontal = SIZE_EXPAND_FILL
 	left_sp.mouse_filter = MOUSE_FILTER_IGNORE
 	bar.add_child(left_sp)
-	if stack_tabs:
-		var tab_row := _row(0)
-		tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		tab_row.add_child(tab_col)
-		page.add_child(tab_row)
-	else:
-		bar.add_child(tab_col)
-		var right_sp := Control.new()
-		right_sp.size_flags_horizontal = SIZE_EXPAND_FILL
-		right_sp.mouse_filter = MOUSE_FILTER_IGNORE
-		bar.add_child(right_sp)
+	bar.add_child(tab_col)
+	var right_sp := Control.new()
+	right_sp.size_flags_horizontal = SIZE_EXPAND_FILL
+	right_sp.mouse_filter = MOUSE_FILTER_IGNORE
+	bar.add_child(right_sp)
 	bar.add_child(right_col)
+
+	var tab_row := _row(0)
+	tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	tab_row.visible = false
+	page.add_child(tab_row)
+
+	_head_bar = bar
+	_head_title = title_plate
+	_head_tab_col = tab_col
+	_head_right_col = right_col
+	_head_right_sp = right_sp
+	_head_tab_row = tab_row
+	_sync_head_layout()
+	tree_entered.connect(_sync_head_layout)
+	resized.connect(_sync_head_layout)
+	bar.minimum_size_changed.connect(_sync_head_layout)
+
+
+func _sync_head_layout() -> void:
+	if not is_instance_valid(_head_bar) or not is_instance_valid(_head_title) \
+			or not is_instance_valid(_head_tab_col) or not is_instance_valid(_head_right_col) \
+			or not is_instance_valid(_head_tab_row):
+		return
+	var view_w: float = ui.get_viewport().get_visible_rect().size.x
+	var head_room: float = view_w - float(_pad * 2)
+	var gap := float(_head_bar.get_theme_constant("separation"))
+	var single_row_w: float = _head_title.get_combined_minimum_size().x \
+		+ _head_tab_col.get_combined_minimum_size().x \
+		+ _head_right_col.get_combined_minimum_size().x \
+		+ gap * 4.0
+	if not _head_tab_row.visible:
+		single_row_w = maxf(single_row_w, _head_bar.get_combined_minimum_size().x)
+	var stack_tabs: bool = _compact or single_row_w > head_room
+	if stack_tabs:
+		_reparent(_head_tab_col, _head_tab_row)
+		if is_instance_valid(_head_right_sp):
+			_head_right_sp.visible = false
+		_head_tab_row.visible = true
+	else:
+		_reparent(_head_tab_col, _head_bar)
+		_head_bar.move_child(_head_tab_col, 2)
+		if is_instance_valid(_head_right_sp):
+			_head_right_sp.visible = true
+		_head_tab_row.visible = false
 
 
 func _inline_stat(caption: String, value: String, digits := 0) -> HBoxContainer:
@@ -645,6 +685,9 @@ func _set_tab(tab_id: String) -> void:
 		market_scroll.scroll_vertical = 0   # both lists share the drawer: each opens at its top
 	if is_instance_valid(_insp_outer_scroll):
 		_insp_outer_scroll.scroll_vertical = 0
+	if is_instance_valid(inspector_scroll):
+		inspector_scroll.scroll_vertical = 0
+	_arm_auto_scrolled = false
 	_apply_tab(tab_id)
 	if tab_id == "drydock" and not selected.is_empty() and not _preview_tpl.is_empty():
 		_show_model(selected, false)
@@ -695,17 +738,21 @@ func _apply_tab(tab_id: String) -> void:
 			_full_specs_box.visible = false
 		if is_instance_valid(_full_specs_btn):
 			_full_specs_btn.set_pressed_no_signal(false)
+		if is_instance_valid(inspector_scroll):
+			inspector_scroll.scroll_vertical = 0
 	_sync_bay_active()
 	if not _compact:
 		if is_instance_valid(_workspace_col):
-			_workspace_col.add_theme_constant_override("separation", px(10 if is_drydock else 6))
+			_workspace_col.add_theme_constant_override("separation", px(10 if is_drydock else 4))
+		if is_instance_valid(_summary_plate):
+			_summary_plate.add_theme_stylebox_override("panel", T3.scrim_box(k, 8.0, 4.0 if is_drydock else 2.0))
 		if is_instance_valid(_bottom_dock_host):
 			_bottom_dock_host.visible = not is_drydock
 		if is_instance_valid(_mid_area) and is_instance_valid(_inspector_panel):
 			if is_drydock:
-				_mid_area.size_flags_stretch_ratio = 1.0
-				_inspector_panel.size_flags_horizontal = SIZE_FILL
-				_inspector_panel.size_flags_stretch_ratio = 1.0
+				_mid_area.size_flags_stretch_ratio = 62.0
+				_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
+				_inspector_panel.size_flags_stretch_ratio = 38.0
 				_inspector_panel.custom_minimum_size.x = px(_insp_w)
 			else:
 				_mid_area.size_flags_stretch_ratio = 55.0
@@ -713,6 +760,7 @@ func _apply_tab(tab_id: String) -> void:
 				_inspector_panel.size_flags_stretch_ratio = 45.0
 				_inspector_panel.custom_minimum_size.x = px(_insp_w)
 		if is_instance_valid(_fleet_dock):
+			_fleet_dock.add_theme_constant_override("separation", px(2 if is_drydock else 1))
 			if is_drydock:
 				_mount_fleet_dock(_bay_host)
 				_fleet_dock.size_flags_horizontal = SIZE_FILL
@@ -909,6 +957,9 @@ func _build_inspector() -> void:
 	_tiles.clear()
 	_row_by_weapon.clear()
 	_row_stat_labels.clear()
+	_row_layouts.clear()
+	_arm_auto_scrolled = false
+	_arm_scroll_before = 0
 	_damage_pill = null
 	_full_specs_btn = null
 	_insp_outer_scroll = null
@@ -994,7 +1045,7 @@ func _build_inspector() -> void:
 	# Issue 4030 R2 (Ryan: "armament seems like it's lining up or part of the right hand rail"): the well frames what the
 	# ship carries. Issue 4030 R3 (Option 2B): the orders get the same frame, the same bold header and the same divider,
 	# so both columns read balanced and intentional.
-	var lower := _row(12)
+	var lower := _row(8 if _narrow_specs else 12)
 	lower.name = "LowerSplit"
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
 	lower.size_flags_vertical = SIZE_EXPAND_FILL
@@ -1046,7 +1097,7 @@ func _build_inspector() -> void:
 
 	var action_rail := _column(6)
 	action_rail.name = "ActionRail"
-	action_rail.custom_minimum_size.x = px(182 if not _compact else 164)
+	action_rail.custom_minimum_size.x = px(182 if not (_compact or _narrow_specs) else 164)
 	action_rail.size_flags_horizontal = SIZE_EXPAND_FILL
 	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
 	action_well.add_child(action_rail)
@@ -1140,7 +1191,8 @@ func _sync_inspector_density() -> void:
 		_bench_well.add_theme_stylebox_override("panel", sy_theme.bench_box(k, 8.0, 5.0 if wide_compare else 8.0))
 		_bench_well.custom_minimum_size.y = px(188 if wide_compare else 260)
 	if is_instance_valid(diagram):
-		diagram.custom_minimum_size = Vector2(px(260 if wide_compare else 280), px(176 if wide_compare else 242))
+		var diag_w := 260.0 if wide_compare else (262.0 if _narrow_specs else 280.0)
+		diagram.custom_minimum_size = Vector2(px(diag_w), px(176 if wide_compare else 242))
 	if is_instance_valid(_compare_tracks):
 		_compare_tracks.add_theme_constant_override("separation", px(4 if wide_compare else 10))
 		for key in _tracks:
@@ -1154,10 +1206,48 @@ func _sync_inspector_density() -> void:
 		_arm_well.add_theme_stylebox_override("panel", sy_theme.well_box(k, 10.0, 5.0 if wide_compare else 8.0))
 	if is_instance_valid(_arm_col):
 		_arm_col.add_theme_constant_override("separation", px(4 if wide_compare else 6))
+	var single_line_guns := wide_compare and _available >= 1340.0
 	if is_instance_valid(_live_stats):
-		_live_stats.add_theme_constant_override("separation", px(4 if wide_compare else 6))
+		_live_stats.add_theme_constant_override("separation", px(2 if single_line_guns else 6))
+	for r: Dictionary in _row_layouts:
+		var wrap: VBoxContainer = r["wrap"]
+		var hrow: HBoxContainer = r["hrow"]
+		var arc: TextureRect = r["arc"]
+		var text_col: VBoxContainer = r["text_col"]
+		var title: Label = r["title"]
+		var detail: HBoxContainer = r["detail"]
+		var stat: Label = r["stat"]
+		var edge: Control = r["edge"]
+		if not is_instance_valid(wrap) or not is_instance_valid(hrow):
+			continue
+		if single_line_guns:
+			wrap.add_theme_constant_override("separation", px(1))
+			hrow.add_theme_constant_override("separation", px(8))
+			arc.custom_minimum_size = Vector2.ONE * px(22)
+			text_col.size_flags_vertical = SIZE_SHRINK_CENTER
+			title.size_flags_vertical = SIZE_SHRINK_CENTER
+			detail.size_flags_horizontal = SIZE_SHRINK_END
+			detail.size_flags_vertical = SIZE_SHRINK_CENTER
+			stat.autowrap_mode = TextServer.AUTOWRAP_OFF
+			stat.custom_minimum_size.x = 0.0
+			stat.size_flags_horizontal = SIZE_SHRINK_END
+			stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			_reparent(detail, hrow)
+			hrow.move_child(edge, hrow.get_child_count() - 1)
+		else:
+			wrap.add_theme_constant_override("separation", px(4))
+			hrow.add_theme_constant_override("separation", px(10))
+			arc.custom_minimum_size = Vector2.ONE * px(32)
+			text_col.size_flags_vertical = SIZE_FILL
+			title.size_flags_vertical = SIZE_FILL
+			detail.size_flags_horizontal = SIZE_EXPAND_FILL
+			detail.size_flags_vertical = SIZE_FILL
+			stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			stat.size_flags_horizontal = SIZE_EXPAND_FILL
+			stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_reparent(detail, text_col)
 	if is_instance_valid(inspector_scroll):
-		inspector_scroll.custom_minimum_size.y = px(106 if wide_compare else 272)
+		inspector_scroll.custom_minimum_size.y = px(92 if wide_compare else 272)
 
 
 func dock_leave_button(b: Button) -> void:
@@ -1492,7 +1582,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		text_col.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(text_col)
 
-		var title_lbl := Kit.label("%s · %s" % [info["name"], info["arc_label"]], 17, k, SYTheme.TEXT, Kit.medium_font(), true, 220.0)
+		var title_lbl := Kit.label("%s · %s" % [info["name"], info["arc_label"]], 17, k, SYTheme.TEXT, Kit.medium_font(), true, 146.0)
 		title_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 		text_col.add_child(title_lbl)
 
@@ -1511,7 +1601,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			detail_row.add_child(bicon)
 		var line := _row_line(info)
 		row_wrap.set_meta("row_line", line)
-		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
+		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 140.0)
 		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 		detail_row.add_child(stat_lbl)
 		_row_stat_labels[i] = {"label": stat_lbl, "rest": line, "info": info}
@@ -1520,6 +1610,10 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		edge.custom_minimum_size.x = px(14)
 		edge.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(edge)
+		_row_layouts.append({
+			"wrap": row_wrap, "hrow": hrow, "arc": arc_rect, "text_col": text_col,
+			"title": title_lbl, "detail": detail_row, "stat": stat_lbl, "edge": edge,
+		})
 
 		parent.add_child(row_wrap)
 		if i < weapons.size() - 1:
@@ -2032,10 +2126,14 @@ func _reset_armament_preview() -> void:
 		var row_wrap: Control = _row_by_weapon.get(idx)
 		if is_instance_valid(row_wrap) and row_wrap.has_meta("row_line_preview"):
 			row_wrap.remove_meta("row_line_preview")
+	if _arm_auto_scrolled and is_instance_valid(inspector_scroll):
+		inspector_scroll.scroll_vertical = _arm_scroll_before
+	_arm_auto_scrolled = false
 
 
 func _project_armament_preview(after_d: Dictionary) -> void:
 	var weapons: Array = after_d.get("weapons", [])
+	var first_changed: Control = null
 	for idx in _row_stat_labels:
 		var wi := int(idx)
 		if wi < 0 or wi >= weapons.size():
@@ -2062,6 +2160,13 @@ func _project_armament_preview(after_d: Dictionary) -> void:
 		var row_wrap: Control = _row_by_weapon.get(idx)
 		if is_instance_valid(row_wrap):
 			row_wrap.set_meta("row_line_preview", after_line)
+			if first_changed == null:
+				first_changed = row_wrap
+	if first_changed != null and is_instance_valid(inspector_scroll) and _active_tab != "drydock":
+		if not _arm_auto_scrolled:
+			_arm_scroll_before = inspector_scroll.scroll_vertical
+			_arm_auto_scrolled = true
+		inspector_scroll.ensure_control_visible(first_changed)
 
 
 func _show_model(ship: Dictionary, candidate: bool) -> void:
@@ -2490,8 +2595,9 @@ func _position_hover_card() -> void:
 		# Anchor cleanly beside the Inspector Console over the open right bay edge (never overlaps rows, buttons, or diagram).
 		pos.x = insp_rect.position.x - card_w - gap
 		var max_y := bounds.end.y - card_h
-		if is_instance_valid(_fleet_scroll) and _fleet_scroll.is_visible_in_tree():
-			var fleet_rect := _fleet_scroll.get_global_rect()
+		var dock_node: Control = _fleet_dock if is_instance_valid(_fleet_dock) and _fleet_dock.is_visible_in_tree() else _fleet_scroll
+		if is_instance_valid(dock_node) and dock_node.is_visible_in_tree():
+			var fleet_rect := dock_node.get_global_rect()
 			if pos.x < fleet_rect.end.x + gap and pos.x + card_w > fleet_rect.position.x - gap:
 				max_y = minf(max_y, fleet_rect.position.y - card_h - gap)
 		pos.y = clampf(row_rect.position.y, bounds.position.y, maxf(bounds.position.y, max_y))
