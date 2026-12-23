@@ -107,6 +107,21 @@ static func recess_box(k: float) -> StyleBoxTexture:
 	return T3.shared_box("t3_key_normal", k)
 
 
+## Godot 4.7 visual-only panel arrival (issue 4338): zero layout or hitbox shift, disabled under Reduce Motion.
+static func panel_arrive(node: Control, k := 1.0, rm = null, with_scan := false) -> Tween:
+	return T3.enter_offset(node, k, rm, with_scan)
+
+
+## Godot 4.7 visual-only hover poise and press detent on HUD buttons (issue 4338): disabled under Reduce Motion.
+static func wire_button_offset(b: BaseButton, k := 1.0) -> BaseButton:
+	return T3.wire_hover_offset(b, k)
+
+
+## Clears any visual-only offset transform on a HUD control.
+static func reset_offset(node: Control) -> void:
+	T3.reset_offset_transform(node)
+
+
 static func _box(name: String, margin := 8.0, pad_x := 0.0, pad_y := 0.0, svg_scale := 2.0, draw_center := true) -> StyleBoxTexture:
 	var key := "%s:%.1f:%.1f:%.1f:%.1f:%d" % [name, margin, pad_x, pad_y, svg_scale, 1 if draw_center else 0]
 	if _boxes.has(key):

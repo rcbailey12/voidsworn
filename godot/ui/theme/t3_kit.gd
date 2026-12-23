@@ -71,6 +71,12 @@ const SCAR_HOLD := 0.22          # a hull or shield scar holds this long...
 const SCAR_DROP := 0.12          # ...then drops in this long
 const LEAVE_TIME := 0.09         # the shutter closes in this long (ease in: it snaps shut)
 const CALIB_TIME := 0.36         # calibration ticks reach full in this long, one tick at a time
+# Godot 4.7 Control offset_transform_* mechanical detent polish (issue 4338): visual-only, zero layout or hitbox shift.
+const HOVER_LIFT := 1.5          # design px subtle visual poise on hover (never moves hitbox or Container rect)
+const PRESS_NUDGE := 1.5         # design px visual downward press detent
+const PRESS_SCALE := 0.985       # crisp centered micro-compression on press
+const HOVER_TIME := 0.055        # hover poise settle time
+const PRESS_RETURN := 0.06       # mechanical rebound after PRESS_HOLD
 
 # ---------------------------------------------------------------- the corner, border and bevel grammar (check 3)
 const CHAMFER_SLOPE := 0.57735   # tan(30 deg): every cut rises this per unit of run, a pointy-top board hex's side
@@ -307,9 +313,21 @@ static func art_box(name: String, k: float) -> StyleBoxTexture:
 	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
 	var pad: Array = spec["pad"]
 	sb.content_margin_left = px(float(pad[0]), k)
-	sb.content_margin_top = px(float(pad[1]), k)
+	var pad_top: int = px(float(pad[1]), k)
+	var pad_bot: int = px(float(pad[3]), k)
+	# Issue 4338 (Rule 1): a pressed box shifts content down inside the same total vertical padding. At fractional scales
+	# (e.g. 1440p k = 1.533), rounding top and bottom independently can add 1 px and shift sibling rows in a Container;
+	# lock pressed vertical total to its paired normal box's rounded total.
+	if name.ends_with("_pressed"):
+		var norm_name := name.trim_suffix("_pressed") + "_normal"
+		if ART_SPECS.has(norm_name):
+			var npad: Array = ART_SPECS[norm_name]["pad"]
+			if is_equal_approx(float(pad[1]) + float(pad[3]), float(npad[1]) + float(npad[3])):
+				var norm_total: int = px(float(npad[1]), k) + px(float(npad[3]), k)
+				pad_bot = maxi(0, norm_total - pad_top)
+	sb.content_margin_top = float(pad_top)
 	sb.content_margin_right = px(float(pad[2]), k)
-	sb.content_margin_bottom = px(float(pad[3]), k)
+	sb.content_margin_bottom = float(pad_bot)
 	return sb
 
 
@@ -359,6 +377,7 @@ static func button(b: Button, k := 1.0, kind := "cmd", size_px := 18.0) -> Butto
 		b.add_theme_stylebox_override(st, boxes[st])
 	b.set_meta("t3_boxes", boxes)
 	b.set_meta("t3_style", &"command")
+	b.set_meta("t3_k", k)
 	b.focus_mode = Control.FOCUS_ALL
 	b.add_theme_font_override("font", GS.sheet_medium())
 	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
@@ -371,6 +390,7 @@ static func button(b: Button, k := 1.0, kind := "cmd", size_px := 18.0) -> Butto
 		GS.button_pointer(b)
 		b.set_meta("t3_press_wired", true)
 		b.pressed.connect(func() -> void: press_hold(b))
+	wire_hover_offset(b, k)
 	return b
 
 
@@ -440,6 +460,7 @@ static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_p
 		b.add_theme_stylebox_override(st, boxes[st])
 	b.set_meta("t3_boxes", boxes)
 	b.set_meta("t3_style", style)
+	b.set_meta("t3_k", k)
 	b.focus_mode = Control.FOCUS_ALL
 	b.add_theme_font_override("font", GS.sheet_medium() if style == UTILITY else GS.sheet_name())
 	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
@@ -453,13 +474,147 @@ static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_p
 		GS.button_pointer(b)
 		b.set_meta("t3_press_wired", true)
 		b.pressed.connect(func() -> void: press_hold(b))
+	wire_hover_offset(b, k)
 	return b
+
+
+# ---------------------------------------------------------------- Godot 4.7 offset_transform_* helpers (issue 4338)
+# Visual-only transform offsets keep Container layout rects and mouse hitboxes 100% unchanged, and are strictly disabled
+# under Reduce Motion.
+static func _arm_offset_transform(node: Control) -> void:
+	node.offset_transform_enabled = true
+	node.offset_transform_visual_only = true
+	node.offset_transform_pivot_ratio = Vector2(0.5, 0.5)
+
+
+static func reset_offset_transform(node: Control) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	_kill(node, "t3_ot_tween")
+	node.set_meta("t3_ot_holding", false)
+	node.offset_transform_position = Vector2.ZERO
+	node.offset_transform_scale = Vector2.ONE
+	node.offset_transform_rotation = 0.0
+	node.offset_transform_enabled = false
+
+
+static func _live_hover_y(node: Control) -> float:
+	if node is BaseButton:
+		var b := node as BaseButton
+		if b.is_inside_tree() and b.is_visible_in_tree() and b.is_hovered() and not b.disabled and b.has_meta("t3_hover_lift"):
+			return -float(px(float(b.get_meta("t3_hover_lift", HOVER_LIFT)), float(b.get_meta("t3_k", 1.0))))
+	return 0.0
+
+
+static func _settle_offset_hover(b: BaseButton, hovered: bool, rm = null) -> void:
+	if b == null or not is_instance_valid(b):
+		return
+	if reduce_motion_for(b, rm) or b.disabled or not b.is_inside_tree() or not b.is_visible_in_tree():
+		reset_offset_transform(b)
+		return
+	if b.get_meta("t3_press_hold", false) or b.get_meta("t3_ot_holding", false):
+		return
+	# Single tween owner ("t3_ot_tween"): stop any in-flight press rebound or hover tween before starting the next.
+	_kill(b, "t3_ot_tween")
+	var k := float(b.get_meta("t3_k", 1.0))
+	var lift := float(b.get_meta("t3_hover_lift", HOVER_LIFT))
+	var target := Vector2(0.0, -float(px(lift, k))) if hovered else Vector2.ZERO
+	if hovered:
+		_arm_offset_transform(b)
+	elif not b.offset_transform_enabled:
+		return
+	var tw := b.create_tween()
+	b.set_meta("t3_ot_tween", tw)
+	tw.set_parallel(true)
+	tw.tween_property(b, "offset_transform_position", target, HOVER_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(b, "offset_transform_scale", Vector2.ONE, HOVER_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.set_parallel(false)
+	tw.tween_callback(func() -> void:
+		if not is_instance_valid(b):
+			return
+		b.remove_meta("t3_ot_tween")
+		if not b.is_visible_in_tree() or b.disabled:
+			reset_offset_transform(b)
+			return
+		if not b.get_meta("t3_press_hold", false) and not b.get_meta("t3_ot_holding", false):
+			if hovered and not b.is_hovered():
+				_settle_offset_hover(b, false, rm)
+				return
+			if b.offset_transform_position.is_equal_approx(Vector2.ZERO) and b.offset_transform_scale.is_equal_approx(Vector2.ONE):
+				b.offset_transform_enabled = false)
+
+
+# Subtle visual-only hover poise and press detent on any BaseButton. Never moves Container layout rects or hitboxes.
+static func wire_hover_offset(b: BaseButton, k := 1.0, lift := HOVER_LIFT) -> BaseButton:
+	b.set_meta("t3_k", k)
+	b.set_meta("t3_hover_lift", lift)
+	if not b.has_meta("t3_hover_ot_wired"):
+		b.set_meta("t3_hover_ot_wired", true)
+		b.mouse_entered.connect(func() -> void: _settle_offset_hover(b, true))
+		b.mouse_exited.connect(func() -> void: _settle_offset_hover(b, false))
+		b.hidden.connect(func() -> void: reset_offset_transform(b))
+		b.visibility_changed.connect(func() -> void:
+			if is_instance_valid(b) and not b.is_visible_in_tree():
+				reset_offset_transform(b))
+		if not b.has_meta("t3_press_wired"):
+			b.pressed.connect(func() -> void: press_detent(b, float(b.get_meta("t3_k", 1.0))))
+	return b
+
+
+# Visual-only mechanical press detent (1.5 px downward nudge + centered micro-compression), strictly disabled under Reduce Motion.
+# Evaluates live hover state AFTER PRESS_HOLD finishes so a pointer exit or parent hide during press never leaves a button lifted.
+static func press_detent(node: Control, k := 1.0, rm = null) -> Tween:
+	if node == null or not is_instance_valid(node):
+		return null
+	_kill(node, "t3_ot_tween")
+	if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.is_visible_in_tree():
+		reset_offset_transform(node)
+		return null
+	_arm_offset_transform(node)
+	node.set_meta("t3_ot_holding", true)
+	node.offset_transform_position = Vector2(0.0, float(px(PRESS_NUDGE, k)))
+	node.offset_transform_scale = Vector2(PRESS_SCALE, PRESS_SCALE)
+	var tw := node.create_tween()
+	node.set_meta("t3_ot_tween", tw)
+	tw.tween_interval(PRESS_HOLD)
+	tw.tween_callback(func() -> void:
+		if not is_instance_valid(node):
+			return
+		node.set_meta("t3_ot_holding", false)
+		node.remove_meta("t3_ot_tween")
+		if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.is_visible_in_tree():
+			reset_offset_transform(node)
+			return
+		var end_y := _live_hover_y(node)
+		var rebound := node.create_tween()
+		node.set_meta("t3_ot_tween", rebound)
+		rebound.set_parallel(true)
+		rebound.tween_property(node, "offset_transform_position", Vector2(0.0, end_y), PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		rebound.tween_property(node, "offset_transform_scale", Vector2.ONE, PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		rebound.set_parallel(false)
+		rebound.tween_callback(func() -> void:
+			if not is_instance_valid(node):
+				return
+			node.remove_meta("t3_ot_tween")
+			if not node.is_visible_in_tree():
+				reset_offset_transform(node)
+				return
+			if end_y != 0.0 and is_zero_approx(_live_hover_y(node)):
+				if node is BaseButton:
+					_settle_offset_hover(node as BaseButton, false, rm)
+				else:
+					reset_offset_transform(node)
+				return
+			if node.offset_transform_position.is_equal_approx(Vector2.ZERO) and node.offset_transform_scale.is_equal_approx(Vector2.ONE):
+				node.offset_transform_enabled = false))
+	return tw
 
 
 # The press detent: after a click the deeper pressed well stays for PRESS_HOLD, then the button returns to its state.
 static func press_hold(b: Button, rm = null) -> void:
 	_kill(b, "t3_press_tween")
 	if reduce_motion_for(b, rm) or not b.has_meta("t3_boxes") or not b.is_inside_tree():
+		reset_offset_transform(b)
 		if b.get_meta("t3_press_hold", false) and b.has_meta("t3_boxes"):
 			for st in ["normal", "hover"]:
 				b.add_theme_stylebox_override(st, b.get_meta("t3_boxes")[st])
@@ -469,6 +624,7 @@ static func press_hold(b: Button, rm = null) -> void:
 	b.add_theme_stylebox_override("normal", boxes["pressed"])
 	b.add_theme_stylebox_override("hover", boxes["pressed"])
 	b.set_meta("t3_press_hold", true)
+	press_detent(b, float(b.get_meta("t3_k", 1.0)), rm)
 	var tw := b.create_tween()
 	b.set_meta("t3_press_tween", tw)
 	tw.tween_interval(PRESS_HOLD)
@@ -480,9 +636,54 @@ static func press_hold(b: Button, rm = null) -> void:
 
 
 # ---------------------------------------------------------------- Enter: crisp mechanical lock-in (check 1)
-# Call once the node has its place (after its container sorted it). The node drops ENTER_DROP into a detent, overshoots
-# by 1 px and settles; one ember hairline scans it top to bottom. Returns the tween, or null when instant.
+# Container-safe visual-only detent drop via Godot 4.7 offset_transform_position (issue 4338): node.position and
+# get_global_rect() stay at their settled layout rect on every frame, so Containers never fight the tween and hitboxes
+# never shift. Strictly instant and disabled under Reduce Motion.
+static func enter_offset(node: Control, k := 1.0, rm = null, with_scan := true) -> Tween:
+	_halt(node)
+	node.visible = true
+	node.modulate.a = 1.0
+	if reduce_motion_for(node, rm) or not node.is_inside_tree():
+		reset_offset_transform(node)
+		node.set_meta("t3_state", &"entered")
+		return null
+	_arm_offset_transform(node)
+	node.set_meta("t3_state", &"entering")
+	node.offset_transform_position = Vector2(0.0, -float(px(ENTER_DROP, k)))
+	node.offset_transform_scale = Vector2.ONE
+	var scan: Node2D = _make_scan(node, k) if with_scan else null
+	var tw := node.create_tween()
+	node.set_meta("t3_motion", tw)
+	tw.tween_property(node, "offset_transform_position", Vector2(0.0, float(px(ENTER_OVERSHOOT, k))), ENTER_LOCK) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(node, "offset_transform_position", Vector2.ZERO, ENTER_SETTLE) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if with_scan:
+		tw.tween_interval(maxf(0.0, SCAN_TIME - ENTER_LOCK - ENTER_SETTLE))
+	tw.tween_callback(func() -> void:
+		reset_offset_transform(node)
+		_clear_scan(node)
+		node.set_meta("t3_state", &"entered")
+		node.remove_meta("t3_motion"))
+	if scan != null:
+		var stw := scan.create_tween()
+		scan.set_meta("t3_scan_tween", stw)
+		scan.position.y = 0.0
+		var target_h := node.size.y
+		var step_scan := func(y: float) -> void:
+			if not is_instance_valid(scan):
+				return
+			scan.position.y = y
+			scan.queue_redraw()
+		stw.tween_method(step_scan, 0.0, target_h, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+	return tw
+
+
+# Call once the node has its place (after its container sorted it). Container children use enter_offset() so Container
+# layout rects never shift; standalone Controls keep the direct drop. One ember hairline scans it top to bottom.
 static func enter(node: Control, k := 1.0, rm = null) -> Tween:
+	if node.get_parent() is Container:
+		return enter_offset(node, k, rm, true)
 	_halt(node)
 	node.visible = true
 	node.modulate.a = 1.0
@@ -542,6 +743,7 @@ static func enter_drawer(panel: Control, k: float, rm: bool) -> void:
 static func _halt(node: Control) -> void:
 	_kill(node, "t3_motion")
 	_clear_scan(node)
+	reset_offset_transform(node)
 	if node.has_meta("t3_home"):
 		node.position = node.get_meta("t3_home")
 		node.remove_meta("t3_home")

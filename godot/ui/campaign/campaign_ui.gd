@@ -2341,11 +2341,20 @@ func _route_row(r: Dictionary) -> Control:
 	tv.add_child(fl_row)
 	for rw_t in [route_reward_line(r), r.get("core_hint", "")]:
 		if rw_t == "": continue
-		var rw = _plain(rw_t, "Campaign map", "danger", GS.TEXT2)
-		rw.autowrap_mode = TextServer.AUTOWRAP_OFF; rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		# Issue 4338: use the "route detail" text role (120 chars, 3 lines, same 18 px body size) so wrapped two-piece
+		# elite salvage offers and core hints satisfy plain_screen_check without ellipsis clipping.
+		var rw = _plain(rw_t, "Campaign map", "route detail", GS.TEXT2)
+		rw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rw.clip_text = false
+		rw.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		rw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tv.add_child(rw)
-	b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16))
-	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16)))
+	var sync_row_h := func() -> void:
+		if not is_instance_valid(b) or not is_instance_valid(tv): return
+		var need := maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16))
+		if absf(b.custom_minimum_size.y - need) > 0.5: b.custom_minimum_size.y = need
+	sync_row_h.call()
+	tv.minimum_size_changed.connect(sync_row_h)
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
 		pick_route(id))
@@ -3319,9 +3328,9 @@ func _fallen_loss_line(entry: Dictionary) -> String:
 	var weapon := str(record.get("weapon_name", ""))
 	var hazard := str(record.get("hazard_name", ""))
 	if killer != "":
-		line += " | " + killer + (" with " + weapon if weapon != "" else "")
+		line += ". Lost to " + killer + (" with " + weapon if weapon != "" else "")
 	elif hazard != "":
-		line += " | " + hazard
+		line += ". Lost to " + hazard
 	return line
 
 

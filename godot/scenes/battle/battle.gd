@@ -9517,6 +9517,7 @@ func _confirm(card_id = null) -> void:
 	if atk != null and tid != "":
 		var wsel = atk["weapons"]
 		plog.act("attack_move", {"cost": int(atk["st"].cost), "guns": int(atk["n"]), "target": str(VU.get(tid, {}).get("cls", "")), "tid": tid})
+		cmd_armed_t = -9.0   # issue 4338: mouse-only confirm clears any armed or lapsed Command, matching keyboard confirm
 		_plan_clear()
 		armed = -1
 		sfx.play("ui_confirm")
@@ -9535,6 +9536,7 @@ func _confirm(card_id = null) -> void:
 	var picks: Array = aims.duplicate(true)
 	if st == null and rot == 0 and picks.is_empty():
 		return
+	cmd_armed_t = -9.0   # issue 4338: mouse-only confirm clears any armed or lapsed Command, matching keyboard confirm
 	_plan_clear()
 	armed = -1
 	if st != null:
