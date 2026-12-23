@@ -116,8 +116,9 @@ func _on_changed() -> void:
 		if key != _run_ended_key:
 			_run_ended_key = key
 			var outcome: Dictionary = C.page.data
+			var active_mins: Variant = (outcome["mins"] if outcome["mins"] != null else -1) if outcome.has("mins") else null
 			var row: Dictionary = career.record_run_end(run, bool(outcome.get("victory", false)),
-				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), outcome.get("mins"))
+				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), active_mins)
 			if not row.is_empty():
 				title_earned.emit(row)
 	for id in career.take_new_medals():

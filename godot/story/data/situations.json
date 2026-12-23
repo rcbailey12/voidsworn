@@ -82,29 +82,29 @@
     "chorus": {
       "sunward": [
         "Frontier reactors run hot and loud. Rush their line and crack the alloy.",
-        "Loud iron hulls carry full fuel bays, and Hunger wants their heat before it fades."
+        "Loud iron hulls carry full fuel bays. Hunger wants their heat."
       ],
       "meridian": [
-        "Polished plates fly in tight rows; break one link and swallow the escorts behind it.",
-        "Cold steel and sharp orders cannot save them once we melt their line and strip the cores."
+        "Polished plates fly tight. Break one link and swallow their escorts.",
+        "Cold steel will not save them once we melt their line."
       ],
       "hullbreakers": [
         "Patchwork shells rush our acid, and clumsy prey feeds us well.",
-        "Loud raiders in stolen plate will break easily once we crack their bows and drink the hot drives."
+        "Loud raiders break fast once we crack their bows for heat."
       ],
       "chorus": [
         "A rival bio-fleet feeds in our lane. Eat its spores before it takes the reactors.",
-        "Foreign carapace crosses our heat trail, and only one bio-fleet leaves this lane alive."
+        "Foreign carapace crosses our trail. Only one bio-fleet leaves alive."
       ],
       "hunger": {
-        "glasswrights": ["Thin glass around hot metal, and Hunger tastes prey.", "Glasswright mirrors ahead; close before their beams burn."]
+        "glasswrights": ["Thin glass around hot metal, and Hunger tastes prey.", "Glasswright mirrors ahead. Close before their beams burn."]
       },
       "glasswrights": [
-        "Our makers' kin shine behind thin glass; Memory knows their lenses while Hunger tastes prey.",
-        "Glasswright mirrors ahead wake an old reflex in our bio-fleet; close before their beams burn."
+        "Makers' kin shine behind glass. Memory knows them, Hunger tastes prey.",
+        "Glasswright mirrors wake an old reflex. Close before their beams burn."
       ],
       "eclipse": [
-        "We were grown to crack those violet-black shells four millennia ago, and their cold signal wakes every spore.",
+        "Grown to crack violet-black shells. Their cold signal wakes every spore.",
         "Eclipse frames ahead ignite old war-code through our bio-fleet. Tear their spare frames apart!"
       ]
     },
@@ -123,7 +123,7 @@
       ],
       "chorus": [
         "Our dead cousins' living weapon, still hunting four millennia later. Burn their bio-ships cleanly before they spread.",
-        "Chorus bio-hulls drift across the lane; keep them off our pearl plating and focus beams at range."
+        "Chorus bio-hulls drift across the lane. Keep them off our pearl plating and focus beams at range."
       ],
       "glasswrights": [
         "Rival Glasswrights reach for sealed cores and know our prism tricks, so watch their arcs closely.",
@@ -137,7 +137,7 @@
     "eclipse": {
       "sunward": [
         "Warm frontier crews fighting to save forty cold worlds while blocking a new sun. Clear them aside.",
-        "Sunward Crusade ships ahead burn through brief lives in reckless charges; hold steady and let them break."
+        "Sunward Crusade ships ahead burn through brief lives in reckless charges. Hold steady and let them break."
       ],
       "meridian": [
         "Short-lived Directorate clerks patrolling Starwright ruins. Dismantle their column and continue the approach.",
@@ -153,7 +153,7 @@
       ],
       "glasswrights": [
         "Our Glasswright siblings, still guarding ashes instead of building dawn. Break their mirror line and press on.",
-        "Kindred optics lock onto our bows for mourning over Homecoming. Shatter their lenses."
+        "Kindred optics lock onto our bows. They chose mourning over Homecoming. Shatter their lenses."
       ],
       "eclipse": [
         "A drifted Archive branch out of sync with the Homecoming. Overwrite their frames and reclaim the cores.",
@@ -682,17 +682,17 @@
       "scarce": "Slim pickings at the depots here. Means we'll have to take what we need straight off live ships!"
     },
     "chorus": {
-      "ion": "Ion haze blinds their scopes while we still taste heat, so hunt close.",
-      "dark": "Cold relays leave these lanes blind; drift quiet until hot drives light them.",
+      "ion": "Ion haze blinds their scopes while we taste heat. Hunt close.",
+      "dark": "Cold relays leave lanes blind. Drift quiet until hot drives flare.",
       "wreck": "Dead hulls choke the lanes. Hide spores in the cold metal and wait for prey.",
-      "war": "Fleets are already bleeding here, and more hulls will jump toward the heat to feed us.",
-      "scarce": "Few depots survive in these dry lanes, so feed our regrowth with every fight."
+      "war": "Fleets bleed here. More hot hulls jump in to feed us.",
+      "scarce": "Few depots line these dry lanes. Feed regrowth with every fight."
     },
     "glasswrights": {
       "ion": "Heavy ion drift sweeps the sector, so calibrate every prism for static before we engage.",
       "dark": "Few beacons still burn along these lanes. Keep our inlays dimmed until we choose the firing angle.",
       "wreck": "Old war debris crowds these orbits. Read the reflections carefully before committing our ships.",
-      "war": "Contested space lies ahead; expect reinforcements to drop into ongoing clashes with little warning.",
+      "war": "Contested space lies ahead. Expect reinforcements to drop into ongoing clashes with little warning.",
       "scarce": "Sparse depots line this crossing, so preserve every hull because replacements will not come easily."
     },
     "eclipse": {

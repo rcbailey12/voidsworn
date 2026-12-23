@@ -299,6 +299,9 @@ func t_career() -> void:
 	var active_run := {"t0": 1001, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
 	var active_row: Dictionary = c_act.record_run_end(active_run, false, "First Claw Dorrin Nine-Weld", false, 18.0)
 	ok(int(active_row.get("mins", -1)) == 18, "career: record_run_end stores active_mins when provided (got %s)" % str(active_row.get("mins")))
+	var recent_unknown := {"t0": Time.get_unix_time_from_system() * 1000.0 - 600000.0, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
+	var unk_row: Dictionary = c_act.record_run_end(recent_unknown, false, "First Claw Dorrin Nine-Weld", false, -1)
+	ok(int(unk_row.get("mins", -1)) == 0, "career: explicit unknown active_mins (-1) stores 0 without t0 fallback (got %s)" % str(unk_row.get("mins")))
 	ok(str(row.get("title", "")) == "brawler" and str(row.get("title_name", "")) == "the Hull-Ripper", "career: run title (got %s %s)" % [row.get("title"), row.get("title_name")])
 	ok(c.P["medals"].has("victor") and c.P["medals"].has("heat_victor"), "career: victor and threat medals")
 	ok(int(c.P["admirals"]["grax"]["runs"]) == 1 and int(c.P["admirals"]["grax"]["wins"]) == 1 and c.P["admirals"]["grax"]["flagships"] == ["Rust Bucket"], "career: admiral record")

@@ -95,6 +95,7 @@ var save_path := SAVE_PATH
 var tel_log: Array = []     # a slim run log (events only), kept with the save; not part of parity
 var run_active_ms: float = 0.0    # active focused playtime for the live run, outside RUN/SAVED_RUN/META (issue 4388)
 var _run_active_tag: String = ""
+var _run_active_state: String = ""   # "" untracked/fixed_clock, "known" tracked >= 0 ms, "unknown" >6h legacy or mismatched tag
 
 static func _active_run_tag(r) -> String:
 	if not (r is Dictionary): return ""
@@ -110,6 +111,11 @@ func tick_active_play(dt: float) -> void:
 	if tag != _run_active_tag:
 		run_active_ms = 0.0
 		_run_active_tag = tag
+		_run_active_state = "known"
+	elif _run_active_state == "unknown":
+		return
+	elif _run_active_state == "":
+		_run_active_state = "known"
 	run_active_ms += clampf(dt, 0.0, 1.0) * 1000.0
 
 # ======================= setup =======================
@@ -697,9 +703,13 @@ func save_text(round_data = null) -> String:
 		"battle": round_data if SAVED_RUN != null else null, "storyGuard": true}
 	if _broken_run: data["brokenRun"] = true
 	if not _aspect_setup.is_empty() and _aspect_pending(SAVED_RUN): data["aspectSetup"] = _aspect_setup
-	if SAVED_RUN != null and run_active_ms > 0.0 and _run_active_tag == _active_run_tag(SAVED_RUN):
-		data["runPlayMs"] = run_active_ms
-		data["runPlayTag"] = _run_active_tag
+	if SAVED_RUN != null and _run_active_tag == _active_run_tag(SAVED_RUN):
+		if _run_active_state == "known":
+			data["runPlayMs"] = int(round(maxf(0.0, run_active_ms)))
+			data["runPlayTag"] = _run_active_tag
+		elif _run_active_state == "unknown":
+			data["runPlayMs"] = -1
+			data["runPlayTag"] = _run_active_tag
 	return JSON.stringify(_enc(data))
 # The worker owns only its mailbox. It never holds a Campaign reference, so even
 # dropping the last campaign reference can join it safely from PREDELETE.
@@ -932,12 +942,27 @@ func _apply_save(o: Dictionary) -> void:
 	if o.get("uid") is float or o.get("uid") is int: UID = max(UID, int(o["uid"]))
 	run_active_ms = 0.0
 	_run_active_tag = ""
+	_run_active_state = ""
 	if SAVED_RUN != null:
 		var expected_tag := _active_run_tag(SAVED_RUN)
 		_run_active_tag = expected_tag
-		var saved_ms = o.get("runPlayMs")
-		if (saved_ms is float or saved_ms is int) and float(saved_ms) > 0.0 and str(o.get("runPlayTag", "")) == expected_tag:
-			run_active_ms = float(saved_ms)
+		if o.has("runPlayMs"):
+			var saved_ms = o.get("runPlayMs")
+			if str(o.get("runPlayTag", "")) == expected_tag and (saved_ms is float or saved_ms is int):
+				if float(saved_ms) >= 0.0:
+					run_active_ms = float(saved_ms)
+					_run_active_state = "known"
+				else:
+					_run_active_state = "unknown"
+			else:
+				_run_active_state = "unknown"
+		elif not fixed_clock and jt(SAVED_RUN.get("t0")):
+			var wall_ms := now_ms() - float(SAVED_RUN["t0"])
+			if wall_ms >= 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
+				run_active_ms = wall_ms
+				_run_active_state = "known"
+			else:
+				_run_active_state = "unknown"
 
 func load_save_text(s: String, bak: String = "") -> void:
 	flush_async_saves()
@@ -2324,6 +2349,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	RUN["seed"] = launch_seed
 	run_active_ms = 0.0
 	_run_active_tag = _active_run_tag(RUN)
+	_run_active_state = "" if fixed_clock else "known"
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
@@ -2616,6 +2642,7 @@ func ACT_discardBrokenRun() -> void:
 	RUN = null; B = null
 	run_active_ms = 0.0
 	_run_active_tag = ""
+	_run_active_state = ""
 	admiralScreen()
 func _aspect_pending(run) -> bool:
 	if not (run is Dictionary) or jt(run.get("aspect")) or run.get("sector") != 1 or run.get("pos") != null \
@@ -2997,15 +3024,18 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	var nf = nextFacPick() if victory else null
 	var acts = endActions(RUN, nf)
 	var mins = null
-	var active_ms := run_active_ms if _run_active_tag == _active_run_tag(RUN) else 0.0
-	if active_ms > 0.0:
-		mins = max(1.0, jsround(active_ms / 60000.0))
+	var tag_ok := _run_active_tag == _active_run_tag(RUN)
+	if tag_ok and _run_active_state == "known":
+		mins = max(1.0, jsround(run_active_ms / 60000.0))
+	elif tag_ok and _run_active_state == "unknown":
+		mins = null
 	elif jt(RUN.get("t0")):
 		var wall_ms := now_ms() - float(RUN["t0"])
 		if wall_ms > 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
 			mins = max(1.0, jsround(wall_ms / 60000.0))
 	run_active_ms = 0.0
 	_run_active_tag = ""
+	_run_active_state = ""
 	show_page("end", {"victory": victory, "abandoned": abandoned, "run": RUN, "next": nf, "prevBest": prevBest, "mins": mins}, acts)
 	RUN = null
 	if not last_save_ok: _show_save_failure()

@@ -2385,8 +2385,10 @@ func _route_row(r: Dictionary) -> Control:
 	var row_tip := str(r["what"]) + ". " + _detail_text(r)
 	if r.get("hunter", false):
 		row_tip += " Hunter meeting (1 per sector)."
-	elif map3d != null and map3d.intel != null and bool(_lookahead(id).get("hunter_ahead", false)):
-		row_tip += " Possible Hunter intercept ahead (1 per sector)."
+	else:
+		var la = _lookahead(id)
+		if la is Dictionary and bool(la.get("hunter_ahead", false)):
+			row_tip += " Possible Hunter intercept ahead (1 per sector)."
 	b.tooltip_text = _wrap_words(row_tip)
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
@@ -2513,7 +2515,10 @@ func _update_lookahead() -> void:
 			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
 			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
 			if L["hunter_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
-			elif L["hunter_ahead"]: tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (hollow diamond)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"])])
+			elif L["hunter_ahead"]:
+				var h_node = C.findNode(str(L["hunter_node_id"]))
+				var h_mark := "filled diamond" if View.hunter_node_certainty(C, h_node) == "certain" else "hollow diamond"
+				tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
 		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
 		tip.append(CampaignTips.CLOCK_MORE)
@@ -2936,7 +2941,7 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled ivory one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
-	body.add_child(_key_mark("hunter", "Hunter meeting (guaranteed next). Point at it for his callout."))
+	body.add_child(_key_mark("hunter", "Hunter meeting (confirmed). Point at it for his callout."))
 	body.add_child(_key_mark("hunter_hollow", "Possible Hunter intercept (1 meeting per sector). Hollow marks downstream or projected stops."))
 	var NK = View.hunter(C)
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
@@ -4096,10 +4101,10 @@ func _modal(md: Dictionary) -> void:
 			hd.add_child(hv); v.add_child(hd)
 			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
 			if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
-			elif not reroll.is_empty():
+			if not reroll.is_empty():
 				var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
 				p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
-			else: p.call(str(C.REWARD_DEF["boon"]), quiet)
+			elif d.get("hunter") != true: p.call(str(C.REWARD_DEF["boon"]), quiet)
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
@@ -4293,14 +4298,14 @@ func _condition_chip(words: Label, detail: String) -> ExplainChip:
 	chip.setup(words, detail, k)
 	return chip
 
-func _tactical_chip(text: String, _accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
+func _tactical_chip(text: String, accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
 	var p := ExplainChip.new()
 	p.set_meta("keep", true)
 	p.set_meta("tactical_chip", true)
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	UiF2.recess(p, k, 8, 2, accent_col)
 	var col := text_col if text_col == BONE3 else T3.text_safe(text_col)
-	p.setup(lbl(text, 17, col, GS.num(), false), detail, k)
+	p.setup(lbl(text.to_upper(), 17, col, GS.medium(), false), detail, k)
 	return p
 
 func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
@@ -4505,6 +4510,7 @@ func _parse_comms_quote(line: String) -> Array:
 func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: String, accent_col: Color) -> Control:
 	var quote: Array = Dialog.accent(accent_col, k)
 	var row: HBoxContainer = quote[0]
+	row.set_meta("keep", true)
 	row.set_meta("comms_box", true)
 	var inner: VBoxContainer = quote[1]
 	inner.add_theme_constant_override("separation", px(5))

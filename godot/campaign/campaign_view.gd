@@ -128,44 +128,96 @@ static func hunter_node_is(C, n) -> bool:
 	return C.hunterNodeIs(n, N) if _jt(N) and n != null else false
 
 
-# Issue 4388 (note_015): read-only certainty for map diamonds without changing campaign.gd hunterNodeIs() rules or state.
-# Returns "certain" when the meeting is guaranteed on this exact stop (revived Eclipse boss, an immediately available
-# Hunter stop, or the sole reachable Hunter-flagged bottleneck left in the sector), "possible" when downstream or shared
-# among multiple candidates, or "" when not a Hunter stop.
+# Issue 4388 (notes 015, 022, 032): read-only certainty for map diamonds without changing campaign.gd hunterNodeIs() rules or state.
+# Simulates forward paths from C.availableNodes() with the same clock/strike rules as map_intel.gd hunter_walk:
+# - "" when not a Hunter stop, unreachable/cut off, or every reachable path already met the Hunter earlier;
+# - "certain" when immediately available (guaranteed next), or every forward path meets the Hunter at this exact stop (e.g. revived Eclipse boss);
+# - "possible" when at least one forward path meets the Hunter here, but another path meets him elsewhere or earlier.
 static func hunter_node_certainty(C, node, N0 = null) -> String:
 	if C == null or C.RUN == null or node == null or _jt(node.get("done")):
 		return ""
 	var N = N0 if _jt(N0) else hunter_read(C)
-	if not _jt(N) or not C.hunterNodeIs(node, N):
+	if not _jt(N) or _jt(N.get("dead")) or float(N.get("met", 0)) >= float(C.RUN["sector"]):
 		return ""
-	if C.hunterBossOnly(N):
-		return "certain"
+	if not C.hunterNodeIs(node, N):
+		return ""
 	var nid := str(node["id"])
 	var avail: Array = C.availableNodes()
-	if avail.has(nid):
-		return "certain"
+	if avail.is_empty():
+		return ""
+	var by := {}
+	for col in C.RUN["map"]["cols"]:
+		for n in col:
+			by[str(n["id"])] = n
+	if not by.has(nid):
+		return ""
 	var next_by_id := {}
 	for e in C.RUN["map"]["edges"]:
 		var src := str(e[0])
 		if not next_by_id.has(src):
 			next_by_id[src] = []
 		next_by_id[src].append(str(e[1]))
-	var reachable := {}
-	var pending: Array = avail.duplicate()
-	while not pending.is_empty():
-		var cur := str(pending.pop_back())
-		if reachable.has(cur):
+	var boss_only: bool = bool(C.hunterBossOnly(N))
+	var mult: float = float(C.or_(hunter_beh(C, N).get("clock"), 1))
+	var cmax := float(C.HUNTER_CLOCK)
+	var start_clock := float(C.hunterClockGet())
+	var start_strike := _jt(C.RUN.get("hunterStrike"))
+	var c4 := float(C.RUN["map"]["cols"].size() - 3)
+	var meeting_nodes := {}
+	var unmet_path := false
+	var visited := {}
+	var queue: Array = []
+	for sid in avail:
+		var s := str(sid)
+		if not by.has(s):
 			continue
-		reachable[cur] = true
-		pending.append_array(next_by_id.get(cur, []))
-	var hunter_nodes := 0
-	for rid in reachable:
-		var rn = C.findNode(rid)
-		if rn != null and not _jt(rn.get("done")) and C.hunterNodeIs(rn, N):
-			hunter_nodes += 1
-			if hunter_nodes > 1:
-				break
-	if hunter_nodes == 1 and reachable.has(nid):
+		var sk := "%s|%d|%d" % [s, int(round(start_clock * 2.0)), 1 if start_strike else 0]
+		if not visited.has(sk):
+			visited[sk] = true
+			queue.append([s, start_clock, start_strike])
+	while not queue.is_empty():
+		var cur: Array = queue.pop_back()
+		var cid: String = cur[0]
+		var clk: float = cur[1]
+		var strk: bool = cur[2]
+		var cn: Dictionary = by[cid]
+		var ct := str(cn["type"])
+		var cdone := _jt(cn.get("done"))
+		var meeting := false
+		if not cdone:
+			if boss_only:
+				meeting = ct == "boss"
+			elif ct != "boss":
+				if ct != "battle" and ct != "elite":
+					meeting = float(cn["col"]) == c4
+				else:
+					meeting = strk or float(cn["col"]) >= c4
+		if meeting:
+			meeting_nodes[cid] = true
+			continue
+		var next_clk := clk
+		var next_strk := strk
+		if not cdone and not boss_only and ct in ["battle", "elite"]:
+			next_clk = float(C.clampv(C.jsround((clk + mult) * 2.0) / 2.0, 0, cmax))
+			if next_clk >= cmax:
+				next_strk = true
+		var outs: Array = next_by_id.get(cid, [])
+		if outs.is_empty() or ct == "boss":
+			unmet_path = true
+			continue
+		for nxt in outs:
+			var nx := str(nxt)
+			if not by.has(nx):
+				continue
+			var nk := "%s|%d|%d" % [nx, int(round(next_clk * 2.0)), 1 if next_strk else 0]
+			if not visited.has(nk):
+				visited[nk] = true
+				queue.append([nx, next_clk, next_strk])
+	if not meeting_nodes.has(nid):
+		return ""
+	if avail.has(nid):
+		return "certain"
+	if meeting_nodes.size() == 1 and not unmet_path:
 		return "certain"
 	return "possible"
 

@@ -184,6 +184,10 @@ func _case_guards() -> void:
 	if other != "": C.ACT_buyHull(other)
 	_check(_fleet_sig(C) == before, "(4) bad shop arguments and a hull this yard does not sell change nothing")
 
+class FakePauseMain extends Node:
+	var pause_menu: Node = null
+
+
 func _case_active_playtime() -> void:
 	var path := DIR.path_join("playtime.json")
 	var C = Campaign.new(); C.load_tables(); C.fixed_clock = false; C.persist_on = true; C.save_path = path
@@ -191,6 +195,20 @@ func _case_active_playtime() -> void:
 	C.newRun("vex", "sunward", {})
 	var keys_before: Array = C.RUN.keys().duplicate()
 	keys_before.sort()
+	# (a) Tracked 0-tick save -> rewind t0 by 4h (within 6h cap) -> Continue -> endRun never falls back to 4h wall time.
+	C.saveRun()
+	var zero_json = JSON.parse_string(C.save_text())
+	_check(zero_json is Dictionary and zero_json.has("runPlayMs") and int(zero_json["runPlayMs"]) == 0 and zero_json.has("runPlayTag"),
+		"(5a) fresh post-patch 0-tick save writes runPlayMs=0 and runPlayTag")
+	var D0 = Campaign.new(); D0.load_tables(); D0.fixed_clock = false; D0.persist_on = true; D0.save_path = path
+	D0.persist_load(); D0.titleScreen(); D0.act("continueRun")
+	D0.RUN["t0"] = D0.now_ms() - 4.0 * 3600000.0
+	D0._run_active_tag = Campaign._active_run_tag(D0.RUN)
+	D0.endRun(false, true)
+	_check(D0.page["data"].get("mins") != null and int(D0.page["data"]["mins"]) == 1,
+		"(5a) tracked 0-tick save continued and ended records 1m, never 4h t0 wall time (got %s)" % str(D0.page["data"].get("mins")))
+
+	# Normal ticking + clamp + save/Continue round-trip + zero keys in C.RUN
 	for _i in 600:
 		C.tick_active_play(1.0)
 	C.tick_active_play(99999.0)   # clamped to 1s
@@ -213,6 +231,66 @@ func _case_active_playtime() -> void:
 	# newRun resets active playtime
 	D.newRun("vex", "sunward", {})
 	_check(is_zero_approx(D.run_active_ms), "(5) newRun resets run_active_ms to 0")
+
+	# (b) Pre-patch 50m save (no runPlayMs) continued 2m -> 52m
+	var pre50 = JSON.parse_string(C.save_text())
+	pre50.erase("runPlayMs"); pre50.erase("runPlayTag")
+	pre50["run"]["t0"] = C.now_ms() - 50.0 * 60000.0
+	var D50 = Campaign.new(); D50.load_tables(); D50.fixed_clock = false; D50.persist_on = false
+	D50.load_save_text(JSON.stringify(pre50)); D50.act("continueRun")
+	for _i in 120:
+		D50.tick_active_play(1.0)
+	D50.endRun(false, false)
+	_check(D50.page["data"].get("mins") != null and int(D50.page["data"]["mins"]) == 52,
+		"(5b) pre-patch 50m save continued 2m reports 52m (got %s)" % str(D50.page["data"].get("mins")))
+
+	# (c) Pre-patch 2853m save (no runPlayMs, >6h cap) continued 2m (even across another save) -> unknown (null / "--")
+	var pre_old = JSON.parse_string(C.save_text())
+	pre_old.erase("runPlayMs"); pre_old.erase("runPlayTag")
+	pre_old["run"]["t0"] = C.now_ms() - 2853.0 * 60000.0
+	var Dold = Campaign.new(); Dold.load_tables(); Dold.fixed_clock = false; Dold.persist_on = false
+	Dold.load_save_text(JSON.stringify(pre_old)); Dold.act("continueRun")
+	for _i in 120:
+		Dold.tick_active_play(1.0)
+	Dold.saveRun()
+	var mid_old := Dold.save_text()
+	var Dold2 = Campaign.new(); Dold2.load_tables(); Dold2.fixed_clock = false; Dold2.persist_on = false
+	Dold2.load_save_text(mid_old); Dold2.act("continueRun")
+	for _i in 60:
+		Dold2.tick_active_play(1.0)
+	Dold2.endRun(false, false)
+	_check(Dold2.page["data"].get("mins") == null,
+		"(5c) pre-patch 2853m save continued 2m stays unknown/null (got %s)" % str(Dold2.page["data"].get("mins")))
+
+	# (d) CampaignHost Map/Shipyard Pause menu (main.pause_menu open while tree.paused == false) pauses ticking,
+	#     resuming after close and surviving Continue.
+	var HostScript = preload("res://main/campaign_host.gd")
+	var host: Node = HostScript.new()
+	var fmain := FakePauseMain.new()
+	var pm := Node.new()
+	root.add_child(fmain); root.add_child(host)
+	var Ch = Campaign.new(); Ch.load_tables(); Ch.fixed_clock = false; Ch.persist_on = true; Ch.save_path = DIR.path_join("host_pause.json")
+	Ch.rng.rnd_seed(4389); Ch.META = Ch.defaultMeta()
+	Ch.newRun("vex", "sunward", {})
+	host.main = fmain
+	host.C = Ch
+	host._process(1.0)
+	var t1: float = Ch.run_active_ms
+	fmain.add_child(pm)
+	fmain.pause_menu = pm
+	host._process(1.0)
+	host._process(1.0)
+	var t_paused: float = Ch.run_active_ms
+	fmain.pause_menu = null
+	pm.queue_free()
+	host._process(1.0)
+	var t_resumed: float = Ch.run_active_ms
+	Ch.saveRun()
+	var Ch2 = Campaign.new(); Ch2.load_tables(); Ch2.fixed_clock = false; Ch2.persist_on = true; Ch2.save_path = Ch.save_path
+	Ch2.persist_load(); Ch2.titleScreen(); Ch2.act("continueRun")
+	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_resumed, 2000.0) and is_equal_approx(Ch2.run_active_ms, 2000.0),
+		"(5d) CampaignHost skips ticking while Map/Shipyard pause_menu is open and resumes across Continue (%.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_resumed, Ch2.run_active_ms])
+	host.queue_free(); fmain.queue_free()
 
 func _init() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))

@@ -53,11 +53,20 @@ func _notification(what: int) -> void:
 		_window_focused = false
 
 
+func _pause_menu_open() -> bool:
+	if main == null or not is_instance_valid(main):
+		return false
+	var pm: Variant = main.get("pause_menu")
+	return pm is Node and is_instance_valid(pm) and not (pm as Node).is_queued_for_deletion()
+
+
 func _process(delta: float) -> void:
-	if bot or C == null or C.RUN == null or not _window_focused:
+	if bot or not (C is Campaign) or C.RUN == null or not _window_focused:
 		return
 	var tree := get_tree()
 	if tree != null and tree.paused:
+		return
+	if _pause_menu_open():
 		return
 	C.tick_active_play(delta)
 

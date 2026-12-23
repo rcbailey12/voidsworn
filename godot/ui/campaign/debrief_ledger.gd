@@ -40,6 +40,8 @@ var flagship: Dictionary = {}
 var ship_portrait: Control
 var sheet_scroll: ScrollContainer
 var sheet_content: Control
+var sheet_body: Control
+var sheet_footer: Control
 var _compact := false
 # Wave 2D (issue 4015): the design widths the page gives its right column (bench cards) and the fleet row's middle box
 # (the named loss spotlight), worked from the same widths _build uses, so a row decides what fits before it is drawn.
@@ -288,33 +290,25 @@ func _figures() -> Array:
 	]
 
 func _build() -> void:
-	sheet_scroll = ScrollContainer.new()
-	sheet_scroll.name = "DebriefScroll"
-	sheet_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sheet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	# Defer follow_focus until after initial layout/focus so opening at Large/Larger
-	# keeps the headline visible at the top while Tab navigation still scrolls smoothly.
-	sheet_scroll.follow_focus = false
-	add_child(sheet_scroll)
-	_enable_scroll_follow_focus.call_deferred()
-
 	var outer_margin := MarginContainer.new()
 	outer_margin.name = "DebriefContent"
-	outer_margin.size_flags_horizontal = SIZE_EXPAND_FILL
+	outer_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var side_pad := maxf(48.0, (width - 1720.0) * 0.5) if width >= 1560.0 else (28.0 if width >= 1220.0 else 16.0)
 	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_top", px(12))
 	outer_margin.add_theme_constant_override("margin_bottom", px(12))
-	sheet_scroll.add_child(outer_margin)
+	add_child(outer_margin)
 	sheet_content = outer_margin
 
 	var two_col := width >= 1340.0
+	var wide_bar := width >= 960.0
 	var frame_pad_x := 28.0 if two_col else 18.0
-	var frame_pad_y := 16.0
+	var frame_pad_y := 14.0
 	var sheet := PanelContainer.new()
 	sheet.name = "DebriefSheet"
 	sheet.size_flags_horizontal = SIZE_EXPAND_FILL
+	sheet.size_flags_vertical = SIZE_EXPAND_FILL
 	T3.frame(sheet, T3.IDENTITY, k)
 	var fbox := sheet.get_theme_stylebox("panel")
 	if fbox is StyleBoxTexture:
@@ -326,24 +320,38 @@ func _build() -> void:
 		sheet.add_theme_stylebox_override("panel", tuned)
 	outer_margin.add_child(sheet)
 
+	var sheet_vbox := _vbox(8.0)
+	sheet_vbox.size_flags_vertical = SIZE_EXPAND_FILL
+	sheet.add_child(sheet_vbox)
+
+	sheet_scroll = ScrollContainer.new()
+	sheet_scroll.name = "DebriefScroll"
+	sheet_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
+	sheet_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	sheet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# Defer follow_focus until after initial layout/focus so opening at Large/Larger
+	# keeps the headline visible at the top while Tab navigation still scrolls smoothly.
+	sheet_scroll.follow_focus = false
+	sheet_vbox.add_child(sheet_scroll)
+	_enable_scroll_follow_focus.call_deferred()
+
 	var page_w := width - 2.0 * side_pad - 2.0 * frame_pad_x
 	var split_gap := 20.0
 	var split_overhead := split_gap * 2.0 + 1.0
 	_right_w = (page_w - split_overhead) * (1.15 / 2.15) if two_col else page_w
 	_mid_w = (page_w - split_overhead) * (1.25 / 2.25) if two_col else page_w
-	var page := _vbox(10.0 if two_col else 14.0)
-	sheet.add_child(page)
+	var page := _vbox(8.0 if two_col else 12.0)
+	page.name = "DebriefBody"
+	sheet_scroll.add_child(page)
+	sheet_body = page
 
-	# Band 1: Header & Outcome + 5-column aligned run tally strip.
+	# Band 1: Header & Outcome (RULEBOOK 9.12: headline first, then first loss).
 	var top := _hbox(18.0)
 	top.name = "DebriefHeader"
 	page.add_child(top)
 	_build_admiral_portrait(top)
 	var header := _vbox(2.0)
 	top.add_child(header)
-	var first := _first_loss()
-	if first != "":
-		_words_in(header, first, 17, TXT2)
 	var title := _headline()
 	var h := _heading_in(header, title, 44)
 	var context: String = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
@@ -351,6 +359,10 @@ func _build() -> void:
 	for fac in C.META["stats"].get("wonFacs", []): facs.append(str(C.FACTIONS[fac]["n"]))
 	context += ", ".join(PackedStringArray(facs)) + "."
 	hover(h, context)
+	var first := _first_loss()
+	if first != "":
+		var first_lbl := _words_in(header, first, 17, TXT2)
+		first_lbl.name = "FirstLossNotice"
 	var outcome := _words_in(header, _outcome(), 20, TXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
 	if outcome.text != _last_words() and not d["victory"] and not d["abandoned"]: hover(outcome, _last_words())
@@ -360,36 +372,14 @@ func _build() -> void:
 		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
 	_lost_ship(top, _last_loss())
 
-	page.add_child(_hairline(false))
-	var figures := _figures()
-	var fig_grid := GridContainer.new()
-	fig_grid.name = "RunTally"
-	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
-	fig_grid.columns = figures.size() if width >= 1040.0 else 3
-	fig_grid.add_theme_constant_override("h_separation", px(16))
-	fig_grid.add_theme_constant_override("v_separation", px(4))
-	page.add_child(fig_grid)
-	var tally_align := HORIZONTAL_ALIGNMENT_RIGHT if fig_grid.columns == figures.size() else HORIZONTAL_ALIGNMENT_LEFT
-	for i in figures.size():
-		var cell := _vbox(0.0)
-		var num_l := _words_in(cell, figures[i][0], 32, TXT, GS.num(), false)
-		num_l.horizontal_alignment = tally_align
-		var caption := _words_in(cell, figures[i][1], 17, TXT3, GS.sheet_medium(), false)
-		caption.horizontal_alignment = tally_align
-		if i == 0 and int(R["stats"].get("bosses", 0)) > 0:
-			hover(caption, "Flagships destroyed: %s." % C.numstr(R["stats"]["bosses"]))
-		elif i == 3:
-			hover(caption, _fallen_text())
-		fig_grid.add_child(cell)
-
 	page.add_child(T3.tick_divider(k, T3.IDENTITY))
 
 	# Band 2: WHAT IT BOUGHT + Admiral XP & NEW THIS RUN on left; read-only 25% BENCHED ADMIRALS on right.
-	var middle: BoxContainer = _hbox(split_gap) if two_col else _vbox(14.0)
+	var middle: BoxContainer = _hbox(split_gap) if two_col else _vbox(12.0)
 	page.add_child(middle)
-	var left_col := _vbox(10.0)
+	var left_col := _vbox(8.0)
 	left_col.name = "LeftCol"
-	var right_col := _vbox(8.0)
+	var right_col := _vbox(6.0)
 	right_col.name = "RightCol"
 	if two_col:
 		left_col.size_flags_stretch_ratio = 1.0
@@ -404,11 +394,34 @@ func _build() -> void:
 	_build_distinctions(left_col)
 	_build_bench(right_col)
 
-	# Band 3: RUN TIMELINE + LossSpotlight on left; THE FLEET'S LAST RECORD + flagship portrait on right.
+	# Band 3: THE RECAP (RULEBOOK 9.12: after What it bought and Benched): 5-col tally strip, timeline, loss spotlight, fleet record.
+	page.add_child(_hairline(false))
+	var figures := _figures()
+	var fig_grid := GridContainer.new()
+	fig_grid.name = "RunTally"
+	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
+	fig_grid.columns = figures.size() if wide_bar else 3
+	fig_grid.add_theme_constant_override("h_separation", px(14))
+	fig_grid.add_theme_constant_override("v_separation", px(4))
+	page.add_child(fig_grid)
+	var tally_align := HORIZONTAL_ALIGNMENT_RIGHT if fig_grid.columns == figures.size() else HORIZONTAL_ALIGNMENT_LEFT
+	var tally_size := 32 if two_col else 26
+	for i in figures.size():
+		var cell := _vbox(0.0)
+		var num_l := _words_in(cell, figures[i][0], tally_size, TXT, GS.num(), false)
+		num_l.horizontal_alignment = tally_align
+		var caption := _words_in(cell, figures[i][1], 17, TXT3, GS.sheet_medium(), false)
+		caption.horizontal_alignment = tally_align
+		if i == 0 and int(R["stats"].get("bosses", 0)) > 0:
+			hover(caption, "Flagships destroyed: %s." % C.numstr(R["stats"]["bosses"]))
+		elif i == 3:
+			hover(caption, _fallen_text())
+		fig_grid.add_child(cell)
+
 	page.add_child(_hairline(false))
 	var band3: BoxContainer = _hbox(split_gap) if two_col else _vbox(12.0)
 	page.add_child(band3)
-	var recap_left := _vbox(8.0)
+	var recap_left := _vbox(6.0)
 	recap_left.name = "TimelineCol"
 	var fleet_right := _vbox(6.0)
 	fleet_right.name = "FleetCol"
@@ -423,15 +436,17 @@ func _build() -> void:
 	_build_loss_spotlight(recap_left)
 	_build_fleet_record(fleet_right)
 
-	# Band 4: NEXT RUN + primary ember CTA + secondary exits.
-	page.add_child(_hairline(false))
-	_build_next_run(page, two_col)
-
-	# Band 5: Compact bottom utility record bar inside the sheet footer.
-	page.add_child(_hairline(false))
-	var records := _flow(22.0, 4.0)
+	# Pinned Footer (outside DebriefScroll): Band 4 NEXT RUN + primary CTA + secondary exits, Band 5 DetailKeys.
+	var footer_box := _vbox(6.0)
+	footer_box.name = "DebriefFooter"
+	sheet_vbox.add_child(footer_box)
+	sheet_footer = footer_box
+	footer_box.add_child(_hairline(false))
+	_build_next_run(footer_box, wide_bar)
+	footer_box.add_child(_hairline(false))
+	var records := _flow(20.0, 4.0)
 	records.name = "DetailKeys"
-	page.add_child(records)
+	footer_box.add_child(records)
 	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["Full fleet F", "fleet"], ["Core sync S", "cores"],
 			["Hunter lesson L", "hunter"], ["View admiral line A", "lineage"], ["View hull rewards V", "hulls"]]:
 		_link_in(records, entry[0], open_detail.bind(entry[1]))
@@ -481,8 +496,8 @@ func _build_compact() -> void:
 	var body = ui.vbox(12)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(body)
-	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
 	_compact_words(body, _headline().to_upper(), "title", TXT, GS.sheet_name())
+	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
 	_compact_words(body, _outcome(), "outcome")
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
@@ -1215,7 +1230,7 @@ func _build_next_run(parent: VBoxContainer, two_col: bool) -> void:
 	Kit.wire_sound(primary, "primary")
 	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	primary.size_flags_vertical = SIZE_SHRINK_CENTER
-	primary.custom_minimum_size = Vector2(px(300), px(50))
+	primary.custom_minimum_size = Vector2(px(290 if width >= 1340.0 else 250), px(46))
 	actions.add_child(primary)
 	primary.pressed.connect(advance)
 

@@ -357,6 +357,87 @@ func _diamonds() -> void:
 		await _frames(2)
 		break
 
+	# Issue 4388 R2 Hunter certainty edge cases (cut-off stops, revived Eclipse boss, clock-3-of-4 downstream false-filled)
+	var saved_edges: Array = c.RUN["map"]["edges"].duplicate(true)
+	var saved_pos = c.RUN.get("pos")
+	var c4_nodes: Array = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 3]
+	var boss_node: Dictionary = c.RUN["map"]["cols"][c.RUN["map"]["cols"].size() - 1][0]
+	# (1) Cut-off / unreachable col-4 stop: zero Hunter diamond and zero "Possible Hunter intercept" on hover card.
+	var cut_node: Dictionary = c4_nodes[0]
+	var keep_c4: Dictionary = c4_nodes[-1]
+	if cut_node["id"] != keep_c4["id"]:
+		c.RUN["map"]["edges"] = saved_edges.filter(func(e): return str(e[1]) != str(cut_node["id"]))
+		_hunter(0.0, false)
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		_check(View.hunter_node_certainty(c, cut_node) == "" and not chart._hunter_marks.has(str(cut_node["id"])),
+			"N cut-off col-4 stop %s gets no Hunter certainty and no diamond" % str(cut_node["id"]))
+		chart._fill_card(cut_node)
+		var cut_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(cut_txt.contains("Cut off") and not cut_txt.contains("Possible Hunter intercept") and not cut_txt.contains("Hunter meeting"),
+			"N cut-off col-4 hover card never shows contradictory Hunter intercept line")
+		c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (2) Clock-3-of-4 downstream false-filled case: even when only ONE col-4 stop is reachable, if an earlier reachable
+	#     fight can arm strike before col 4, that sole col-4 stop MUST be "possible" (hollow), NEVER "certain" (filled).
+	var sole_c4: Dictionary = c4_nodes[0]
+	var c4_ids := {}
+	for cn in c4_nodes: c4_ids[str(cn["id"])] = true
+	var pruned_edges: Array = []
+	for e in saved_edges:
+		var dst := str(e[1])
+		if c4_ids.has(dst) and dst != str(sole_c4["id"]):
+			pruned_edges.append([e[0], str(sole_c4["id"])])
+		elif c4_ids.has(str(e[0])) and str(e[0]) != str(sole_c4["id"]):
+			continue
+		else:
+			pruned_edges.append(e)
+	c.RUN["map"]["edges"] = pruned_edges
+	_hunter(float(c.HUNTER_CLOCK) - _mult(), false)
+	await _refresh()
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var sole_cert := View.hunter_node_certainty(c, sole_c4)
+	_check(sole_cert != "certain" and not chart.hunter_certain_marks.has(str(sole_c4["id"])),
+		"N clock-near-full sole col-4 stop %s is not marked certain/filled when earlier fights can trigger strike (got '%s')" % [str(sole_c4["id"]), sole_cert])
+	c.RUN["map"]["edges"] = saved_edges.duplicate(true)
+
+	# (3) Revived Eclipse boss (hunterBossOnly): boss 6 columns away in Sector 3 is "certain" (filled diamond),
+	#     says "confirmed" (never "guaranteed next"), and LookAhead tooltip says "filled diamond".
+	var saved_sector = c.RUN["sector"]
+	var saved_assign = c.RUN["hunterAssign"].duplicate(true)
+	var saved_hunters = c.RUN["hunters"].duplicate(true)
+	var saved_hcache = c.RUN.get("hunter")
+	c.RUN["sector"] = 3
+	c.RUN["hunterAssign"] = ["eclipse", "eclipse", "eclipse"]
+	var rev_h: Dictionary = c.newHunter("eclipse")
+	rev_h["revived"] = true
+	rev_h["met"] = 0
+	c.RUN["hunters"] = {"eclipse": rev_h}
+	c.RUN["hunter"] = rev_h
+	_hunter(0.0, false)
+	await _refresh()
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var bid := str(boss_node["id"])
+	_check(View.hunter_node_certainty(c, boss_node) == "certain" and chart.hunter_certain_marks.has(bid) and not c.availableNodes().has(bid),
+		"N revived Eclipse boss %s draws filled (certain) diamond even when non-adjacent" % bid)
+	chart._fill_card(boss_node)
+	var boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+	_check(boss_txt.contains("Hunter meeting (confirmed)") and not boss_txt.contains("guaranteed next"),
+		"N non-adjacent confirmed Hunter stop says 'Hunter meeting (confirmed)', never 'guaranteed next'")
+	var la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
+	_check(la_tip.contains("filled diamond") and not la_tip.contains("hollow diamond"),
+		"N LookAhead tooltip names filled diamond for confirmed revived Eclipse boss (%s)" % la_tip)
+	c.RUN["sector"] = saved_sector
+	c.RUN["hunterAssign"] = saved_assign
+	c.RUN["hunters"] = saved_hunters
+	c.RUN["hunter"] = saved_hcache
+	c.RUN["pos"] = saved_pos
+	_hunter(0.0, false)
+	await _refresh()
+
 
 # ---------------------------------------------------------------- I: RULEBOOK 9.9
 func _snapshot() -> String:

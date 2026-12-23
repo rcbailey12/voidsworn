@@ -130,14 +130,15 @@ func run() -> void:
 	await frames()
 	C.act("newRunScreen"); await frames()
 	check(str(C.page["kind"]) == "admiral", "the setup desk opens")
-	# Issue 4388 (note_003): all 24 ADMIRALS[*].doc labels are uniform tactical doctrine labels (no % or + stat dumps, <= 24 chars).
+	# Issue 4388 (note_003): all 24 ADMIRALS[*].doc labels are uniform 2-3 word tactical doctrine labels (no % or + stat dumps, <= 24 chars).
 	var bad_docs: Array = []
 	for id in C.ADMIRALS:
 		var doc := str(C.ADMIRALS[id].get("doc", "")).strip_edges()
-		if doc.is_empty() or doc.contains("%") or doc.contains("+") or doc.length() > 24:
+		var wc := doc.split(" ", false).size()
+		if doc.is_empty() or wc < 2 or wc > 3 or doc.contains("%") or doc.contains("+") or doc.length() > 24:
 			bad_docs.append("%s='%s'" % [id, doc])
 	check(C.ADMIRALS.size() == 24 and bad_docs.is_empty(),
-		"all 24 admiral doctrine labels are concise tactical labels without stat dumps (%s)" % str(bad_docs))
+		"all 24 admiral doctrine labels are 2-3 word tactical labels without stat dumps (%s)" % str(bad_docs))
 	for scale in [1.0, 1.3]:
 		CampaignUI.UiScale.set_player(scale); ui._rescale(); ui._dirty = true; await frames()
 		for f in C.RUN_FACTIONS:

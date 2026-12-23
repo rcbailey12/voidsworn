@@ -533,7 +533,7 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 		award("long_service")
 	var mins := 0
 	if active_mins is int or active_mins is float:
-		mins = maxi(1, int(round(float(active_mins))))
+		mins = maxi(1, int(round(float(active_mins)))) if float(active_mins) >= 0.0 else 0
 	elif float(run.get("t0", 0)) > 0:
 		var wall_ms := Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])
 		if wall_ms > 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:

@@ -199,7 +199,8 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 			"Your fleet can field more ships, and surviving ships recover damage on the jump between sectors."))
 		rows.add_child(gains[0])
 	var gate: Array = Dialog.row("Gate fleet", T3.colour(&"text_dim"), screen, ui.k)
-	gate[1].add_child(_explained(ui, str(F.get("n", "")), screen, UiF2.TEXT_BRIGHT,
+	var verb := "hold" if enemy_fac in ["glasswrights", "hullbreakers"] else "holds"
+	gate[1].add_child(_explained(ui, "%s %s the gate" % [F.get("n", ""), verb], screen, UiF2.TEXT_BRIGHT,
 		"The gate fight is against this fleet. Stops on the way can hold other fleets."))
 	var rule := gate_rule(C, enemy_fac)
 	if rule != "":
@@ -220,7 +221,7 @@ static func conditions_strip(ui, enemy_fac: String, F: Dictionary, cond, intro: 
 			Dialog.words(route[1], hazard[1], screen, "detail", ui.k, T3.colour(&"text_quiet"), null, "hint")
 		rows.add_child(route[0])
 	if not lesson.is_empty():
-		var adapted: Array = Dialog.row("Hunter adapted", T3.colour(&"hunter"), screen, ui.k)
+		var adapted: Array = Dialog.row("Adapted to you", T3.colour(&"hunter"), screen, ui.k)
 		adapted[0].set_meta("hunter_strip", true)
 		adapted[1].add_child(_explained(ui, str(lesson[0]), screen, T3.colour(&"hunter"), str(lesson[1])))
 		rows.add_child(adapted[0])

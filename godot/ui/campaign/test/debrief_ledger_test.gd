@@ -144,13 +144,13 @@ func readability(tag: String) -> void:
 			worst = minf(worst, contrast(actual_color, backing))
 		worst = minf(worst, contrast(actual_color, T3.GUNMETAL))
 		if n is Label:
-			for rect in glyph_rects(n): boxes.append({"r": rect, "text": n.text})
+			for rect in glyph_rects(n): boxes.append({"r": rect, "text": n.text, "node": n})
 		elif n is Button:
 			var font = n.get_theme_font("font"); var fs = n.get_theme_font_size("font_size")
 			var size = font.get_string_size(n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 			var pos = n.global_position + Vector2(0, (n.size.y - size.y) * 0.5)
 			if n.alignment == HORIZONTAL_ALIGNMENT_CENTER: pos.x += (n.size.x - size.x) * 0.5
-			boxes.append({"r": Rect2(pos, size), "text": n.text})
+			boxes.append({"r": Rect2(pos, size), "text": n.text, "node": n})
 	check(strengths.size() == 3, tag + ": no extra interface text colours")
 	var boxes_in_ember = 0
 	var ember_tex = T3.art_texture("t3_cmd_ember_normal", L.k)
@@ -163,8 +163,9 @@ func readability(tag: String) -> void:
 	check(strengths.has(UiF2.TEXT_PRIMARY) and strengths.has(UiF2.TEXT_SECONDARY) and strengths.has(UiF2.TEXT_MUTED), tag + ": three text strengths (the kit's text, text_quiet, text_dim)")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
-	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_content != null and L.sheet_content.size.y > screen.size.y + 1.0
-	var content_rect: Rect2 = L.sheet_content.get_global_rect() if scrolls_v else screen
+	var sc_rect: Rect2 = L.sheet_scroll.get_global_rect() if L.sheet_scroll != null else screen
+	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_scroll.get_v_scroll_bar().max_value > L.sheet_scroll.size.y + 1.0
+	var body_rect: Rect2 = L.sheet_body.get_global_rect() if (scrolls_v and L.sheet_body != null) else screen
 	if scrolls_v:
 		check(L.sheet_scroll.get_h_scroll_bar().max_value <= L.sheet_scroll.size.x + 1.0, tag + ": no horizontal scroll")
 		check(L.sheet_scroll.scroll_vertical == 0, tag + ": scrolled debrief starts at top headline")
@@ -174,17 +175,24 @@ func readability(tag: String) -> void:
 			check(n.size.x > 0.5 and n.size.y > 0.5, tag + ": non-zero box: " + item["text"])
 			if n is Label:
 				check(n.get_combined_minimum_size().y <= n.size.y + 1.5, tag + ": no vertical clip: " + item["text"])
+	var vis_boxes: Array = []
 	for i in boxes.size():
-		if scrolls_v:
-			var r: Rect2 = boxes[i]["r"]
+		var r: Rect2 = boxes[i]["r"]
+		var in_scroll: bool = L.sheet_scroll != null and L.sheet_scroll.is_ancestor_of(boxes[i]["node"])
+		if scrolls_v and in_scroll:
 			check(r.position.x >= -1.0 and r.end.x <= screen.size.x + 1.0, tag + ": within horizontal viewport: " + boxes[i]["text"])
-			check(content_rect.grow(1.5).encloses(r), tag + ": inside scrollable sheet: " + boxes[i]["text"])
+			check(body_rect.grow(1.5).encloses(r), tag + ": inside scrollable sheet: " + boxes[i]["text"])
+			var clipped := r.intersection(sc_rect)
+			if clipped.size.x > 1.0 and clipped.size.y > 1.0:
+				vis_boxes.append({"r": clipped, "text": boxes[i]["text"]})
 		else:
-			check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
-		for j in range(i + 1, boxes.size()):
+			check(screen.grow(1.5).encloses(r), tag + ": on screen: " + boxes[i]["text"])
+			vis_boxes.append({"r": r, "text": boxes[i]["text"]})
+	for i in vis_boxes.size():
+		for j in range(i + 1, vis_boxes.size()):
 			# Keep the one-pixel inset on both rows without shrinking an empty glyph row below zero.
-			var overlap: Rect2 = boxes[i]["r"].intersection(boxes[j]["r"])
-			check(overlap.size.x <= 2.0 or overlap.size.y <= 2.0, tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
+			var overlap: Rect2 = vis_boxes[i]["r"].intersection(vis_boxes[j]["r"])
+			check(overlap.size.x <= 2.0 or overlap.size.y <= 2.0, tag + ": overlap: " + vis_boxes[i]["text"] + " / " + vis_boxes[j]["text"])
 	check(contrast(GS.ON_EMBER, GS.MAP_EMBER) >= 4.5, tag + ": action hover contrast")
 	print(tag + ": " + str(boxes.size()) + " text rows; contrast " + str(snapped(worst, 0.01)))
 
@@ -500,9 +508,27 @@ func run() -> void:
 		check(ui.debrief.timeline.size() == (0 if state == "zero" else 6), state + ": actual battle history, never invented")
 		readability(state)
 		# Neon on PR 3931 (issue 3894): the whole DB1 page, flagship slot and exits included, fits one 1080 screen
-		var page_h: float = ui.debrief.sheet_content.size.y if ui.debrief.sheet_content != null else 0.0
-		print("DB1 page height %s: %.0f" % [state, page_h])
-		check(page_h > 0.0 and page_h <= 1080.0 + 1.0, state + ": the whole page fits 1920x1080 without scrolling (%.0f px)" % page_h)
+		var sc_max: float = ui.debrief.sheet_scroll.get_v_scroll_bar().max_value if ui.debrief.sheet_scroll != null else 0.0
+		var sc_vis: float = ui.debrief.sheet_scroll.size.y if ui.debrief.sheet_scroll != null else 0.0
+		var page_h: float = ui.debrief.sheet_body.size.y + ui.debrief.sheet_footer.size.y + 60.0 if (ui.debrief.sheet_body != null and ui.debrief.sheet_footer != null) else 0.0
+		print("DB1 page height %s: %.0f (scroll %.0f / %.0f)" % [state, page_h, sc_max, sc_vis])
+		check(sc_max <= sc_vis + 1.0, state + ": the whole page fits 1920x1080 without scrolling (body %.0f in %.0f px)" % [sc_max, sc_vis])
+		if state == "first_loss":
+			# RULEBOOK 9.12: headline precedes first loss, and What it bought precedes RunTally and RunTimeline.
+			var head_lbl: Control = null
+			var bought_lbl: Control = null
+			for item in ui.debrief.ink:
+				if str(item["text"]) == "THE FLEET IS LOST": head_lbl = item["node"]
+				elif str(item["text"]) == "WHAT IT BOUGHT": bought_lbl = item["node"]
+			var first_lbl: Control = ui.debrief.find_child("FirstLossNotice", true, false) as Control
+			var tally_node: Control = ui.debrief.find_child("RunTally", true, false) as Control
+			var tl_node: Control = ui.debrief.find_child("RunTimeline", true, false) as Control
+			check(head_lbl != null and first_lbl != null and head_lbl.get_global_rect().position.y < first_lbl.get_global_rect().position.y,
+				"first_loss: headline precedes first-loss notice (RULEBOOK 9.12)")
+			check(bought_lbl != null and tally_node != null and tl_node != null
+				and bought_lbl.get_global_rect().position.y < tally_node.get_global_rect().position.y
+				and tally_node.get_global_rect().position.y < tl_node.get_global_rect().position.y,
+				"first_loss: What it bought precedes RunTally and RunTimeline (RULEBOOK 9.12)")
 		if not ui.debrief.cards.is_empty(): bench_card_contrast(state)
 		await capture(state)
 		if shots != "" and state == "win":
@@ -576,11 +602,16 @@ func run() -> void:
 					check(lh > float(prev_lh[key_name]), "%s: %s line height grew (%.1f -> %.1f)" % [stag, key_name, float(prev_lh[key_name]), lh])
 				prev_fs[key_name] = fs
 				prev_lh[key_name] = lh
-			if L.sheet_scroll != null and L.sheet_content.size.y > float(sz.y) + 1.0:
-				L.sheet_scroll.scroll_vertical = int(ceil(L.sheet_content.size.y))
+			var screen_rect := Rect2(Vector2.ZERO, Vector2(sz))
+			check(L.primary != null and screen_rect.grow(1.5).encloses(L.primary.get_global_rect()),
+				stag + ": Next Run primary button stays visible above the fold without scrolling")
+			var tally_grid: GridContainer = L.find_child("RunTally", true, false) as GridContainer
+			check(tally_grid != null and tally_grid.columns == 5,
+				stag + ": RunTally keeps 5 columns (got %d)" % (tally_grid.columns if tally_grid != null else -1))
+			if L.sheet_scroll != null and L.sheet_scroll.get_v_scroll_bar().max_value > L.sheet_scroll.size.y + 1.0:
+				L.sheet_scroll.scroll_vertical = int(ceil(L.sheet_scroll.get_v_scroll_bar().max_value))
 				await frames(2)
 				check(L.sheet_scroll.scroll_vertical > 0, stag + ": vertical scroll reaches lower sections")
-				var screen_rect := Rect2(Vector2.ZERO, Vector2(sz))
 				check(not L.exits.is_empty() and screen_rect.grow(1.5).encloses(L.exits[0].get_global_rect()), stag + ": bottom exits reachable after scroll")
 				L.sheet_scroll.scroll_vertical = 0
 				await frames(2)
@@ -588,6 +619,20 @@ func run() -> void:
 			var detail_panel: PanelContainer = L.overlay.find_children("*", "PanelContainer", true, false)[0] if is_instance_valid(L.overlay) else null
 			check(detail_panel != null and Rect2(Vector2.ZERO, Vector2(sz)).grow(1.5).encloses(detail_panel.get_global_rect()), stag + ": detail modal fits viewport")
 			key(KEY_ESCAPE); await frames()
+	# Issue 4388 R2: Next Run primary button stays above the fold without scrolling at 1080p and 1440p across 1.0x, 1.15x, 1.3x (win and loss).
+	for sz2 in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		for sc2 in [1.0, 1.15, 1.3]:
+			UiScale.set_player(sc2); root.size = sz2
+			await frames(); ui._rescale()
+			for st2 in ["win", "loss"]:
+				fixture(st2); ui.render(); await frames()
+				var L2 = ui.debrief
+				var vp2 := Rect2(Vector2.ZERO, Vector2(sz2))
+				var tag2 := "fold_%dx%d_%.2f_%s" % [sz2.x, sz2.y, sc2, st2]
+				check(L2.sheet_scroll != null and L2.sheet_scroll.scroll_vertical == 0, tag2 + ": opens at top without scrolling")
+				check(L2.primary != null and vp2.grow(1.5).encloses(L2.primary.get_global_rect()),
+					tag2 + ": Next Run CTA visible above the fold (%s in %s)" % [str(L2.primary.get_global_rect()), str(vp2)])
+				readability(tag2)
 	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
 	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
 	await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
@@ -631,9 +676,10 @@ func run() -> void:
 	var ignored := InputEventKey.new(); ignored.keycode = KEY_X; ignored.pressed = true
 	check(not ui.debrief.handle_key(ignored) and is_instance_valid(ui.debrief.overlay), "detail ignores unrelated keys")
 	ui.debrief.close_detail(); await frames()
-	var ready_h: float = ui.debrief.sheet_content.size.y
-	print("DB1 page height bench: %.0f" % ready_h)
-	check(ready_h <= 1080.0 + 1.0, "bench: the whole page fits 1920x1080 without scrolling (%.0f px)" % ready_h)
+	var ready_max: float = ui.debrief.sheet_scroll.get_v_scroll_bar().max_value if ui.debrief.sheet_scroll != null else 0.0
+	var ready_vis: float = ui.debrief.sheet_scroll.size.y if ui.debrief.sheet_scroll != null else 0.0
+	print("DB1 page height bench: scroll %.0f / %.0f" % [ready_max, ready_vis])
+	check(ready_max <= ready_vis + 1.0, "bench: the whole page fits 1920x1080 without scrolling (%.0f in %.0f px)" % [ready_max, ready_vis])
 	await capture("bench")
 	var steady = C.save_text(); ui.render(); await frames(); check(C.save_text() == steady, "redraw does not repay")
 	var enter := InputEventAction.new(); enter.action = "ui_accept"; enter.pressed = true
