@@ -41,7 +41,7 @@ def check_stray_maps(root):
     export, snapshot = root / 'export', root / 'checked'
     make_export(export)
     snapshot.mkdir()
-    for stray in (CODE + '_base.png', '../' + NORMAL, 'OTHER_normal.png'):
+    for stray in (CODE + '_extra.png', CODE + '_base.png.jpg.png', '../' + NORMAL, 'OTHER_base.png', 'OTHER_normal.png'):
         write_glb(export / GLB, JPG, NORMAL, ORM, stray)
         try:
             stage.export_snapshot(export, snapshot, CODE)
@@ -181,6 +181,57 @@ def exercise(root, fault):
     print(f'PASS {fault or "install"}')
 
 
+def check_base_switch(root):
+    """Install both generations, with a failed readback before each format change."""
+    project, live, scene, _, _, _ = setup(root)
+    export = root / 'export'
+    manifest = live.parent / 'manifest.json'
+    cache = scene.parent.parent / 'manifest.json'
+
+    def state():
+        return {p: p.read_bytes() for p in [*live.iterdir(), manifest, scene, cache]}
+
+    for step, ext in enumerate(('jpg', 'png', 'jpg')):
+        bases = {CODE + prefix + '_base.' + ext for prefix in ('', '_parts', '_inside_steel_12345678')}
+        for name in bases:
+            (export / name).write_bytes(name.encode())
+        # Previous format left beside the new one, as after a re-export.
+        write_glb(export / GLB, *sorted(bases), NORMAL, ORM)
+        entry = dict(files=sorted(bases))
+        (export / stage.ENTRY).write_text(json.dumps(entry))
+        snapshot = root / f'checked_{step}'
+        snapshot.mkdir()
+        expected = stage.export_snapshot(export, snapshot, CODE)
+        assert set(expected) == {GLB, NORMAL, ORM, stage.ENTRY, *bases}
+
+        def refresh(ships):
+            stage.verify(ships / CODE, {k: v for k, v in expected.items() if k != stage.ENTRY})
+            scene.write_bytes(ext.encode())
+            cache.write_bytes(ext.encode())
+
+        def readback():
+            assert {p.name for p in live.iterdir()} == {GLB, NORMAL, ORM, 'notes.txt', *bases}
+            assert json.loads(manifest.read_bytes())['ships'][CODE] == entry
+            assert scene.read_bytes() == cache.read_bytes() == ext.encode()
+            assert all((live / name).read_bytes() == name.encode() for name in bases)
+
+        def reject():
+            readback()
+            raise RuntimeError('injected base readback failure')
+
+        before = state()
+        try:
+            stage.install(project, CODE, snapshot, expected, refresh, reject)
+        except RuntimeError as exc:
+            assert 'injected base readback failure' in str(exc), exc
+        else:
+            raise AssertionError('readback failure ignored')
+        assert state() == before
+        stage.install(project, CODE, snapshot, expected, refresh, readback)
+        readback()
+    print('PASS JPEG to PNG to JPEG with readback and rollback')
+
+
 def exercise_scratch(root, failed):
     project, _, _, _, _, _ = setup(root)
     job = root / 'job'
@@ -217,6 +268,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='stage7-selftest-') as temp:
         root = Path(temp)
         check_stray_maps(root / 'stray')
+        check_base_switch(root / 'base_switch')
         check_preview_rejected(root / 'preview')
         for fault in (None, 'changed_checked_glb', 'stage_copy', 'backup_copy', 'backup_move',
                       'refresh', 'readback', 'changed_installed_map'):
