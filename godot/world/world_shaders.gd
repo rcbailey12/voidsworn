@@ -246,20 +246,40 @@ uniform float disc_r_solid = 2.9;
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
-// Issue 4368 (note_004): evaluate smooth issue 3217 core/disc rim fade along any world ray
-// without a coarse denominator cutoff (t_max-bounded so grazing hits stay finite and C0-smooth).
+// Issue 4368 (note_004): evaluate smooth issue 3217 core/disc rim fade along any world ray.
+// Uses exact convex distance to the solid disk in a normal-scaled frame (zero division by rdn)
+// so grazing pitch sweeps stay globally Lipschitz-continuous down to exact rdn == 0.
 vec2 lens_ray_rim(vec3 ray_w, vec3 H, vec3 cam_pos, vec3 Nd, float r_sh_w) {
 	float t_c = dot(H - cam_pos, ray_w);
 	float d_core = t_c > 0.0 ? length(cam_pos + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	float num = dot(H - cam_pos, Nd);
-	float rdn = dot(ray_w, Nd);
-	float t_max = max(t_c, 0.0) + disc_reach + 1.0;
-	bool same_sign = (num > 0.0 && rdn > 0.0) || (num < 0.0 && rdn < 0.0);
+	float r_fade = max(disc_reach - disc_r_solid, 1e-3);
+	float h_fade = max(r_sh_w * 0.20, 1e-3);
+	float k_n = max(r_fade / h_fade, 1.0);
+	vec3 q0 = cam_pos - H;
+	vec3 q0s = q0 + Nd * (dot(q0, Nd) * (k_n - 1.0));
+	vec3 ds = ray_w + Nd * (dot(ray_w, Nd) * (k_n - 1.0));
+	vec3 dir_s = ds / sqrt(dot(ds, ds));
+	float s_c = -dot(q0s, dir_s);
+	float d_center_s = length(q0s + dir_s * max(s_c, 0.0));
 	float rho = 1e9;
-	if (abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max) {
-		vec3 hit_w = cam_pos + ray_w * (num / rdn);
-		rho = length(hit_w - H);
+	if (d_center_s < disc_reach) {
+		float lo = max(s_c - disc_r_solid, 0.0);
+		float hi = max(s_c + disc_r_solid, 0.0);
+		for (int i = 0; i < 12; i++) {
+			float mid = 0.5 * (lo + hi);
+			vec3 q = q0s + dir_s * mid;
+			vec3 qp = q - Nd * dot(q, Nd);
+			float rp = length(qp);
+			vec3 x = rp > disc_r_solid ? qp * (disc_r_solid / rp) : qp;
+			if (dot(q - x, dir_s) < 0.0) { lo = mid; } else { hi = mid; }
+		}
+		float sm = 0.5 * (lo + hi);
+		vec3 qm = q0s + dir_s * sm;
+		vec3 qpm = qm - Nd * dot(qm, Nd);
+		float rpm = length(qpm);
+		vec3 xm = rpm > disc_r_solid ? qpm * (disc_r_solid / rpm) : qpm;
+		rho = disc_r_solid + length(qm - xm);
 	}
 	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
 	return vec2(on_disc, on_core);
