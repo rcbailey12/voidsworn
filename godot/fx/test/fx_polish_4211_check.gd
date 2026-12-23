@@ -1,18 +1,19 @@
 extends SceneTree
 
 # Issue 4347 (Post-Export-5 FX Shader, Trail Plume, Lint & Audio Hygiene; Refs #4211, Refs #4255):
-#   1. SMOKE_LIGHT vertex hoisting + out-of-range early-out + visual parity + exact 202-label shader bank parity.
+#   1. SMOKE_LIGHT vertex hoisting + out-of-range early-out + visual parity + live production shader-bank manifest parity.
 #   2. Moving-ship engine TRAIL ribbon samples plume_fields across all 6 factions (shared material + null-mat fallback)
 #      with clean compile, zero late shaders, and live motion update.
 #   3. authored_fx_allow.json hygiene: valid JSON, zero pruned stale entries (DEATH_PARTICLES, render_synth.js,
-#      retired cues.json synth takes, fx_death.gd SLAG, map3d_system.gd hollow_sun/wreck_scraps, map3d.gd _dead_hull),
-#      and narrowed per-kind counts preserved.
+#      retired cues.json synth takes, unused allowlist rows for fx_death.gd SLAG, map3d_system.gd hollow_sun/wreck_scraps,
+#      map3d.gd _dead_hull), and narrowed per-kind counts preserved.
 #   4. Audio clip hygiene on godot/audio/clips/index.json: 100% disk presence, 0 unindexed orphan .ogg files, 100%
 #      caller coverage across cues.json + dynamic runtime sets, 0 non-empty synth arrays in cues.json, and headless Sfx load.
 # Run: godot --headless --path godot --script res://fx/test/fx_polish_4211_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const VERTEX_PROBE := preload("res://tools/ci/vertex_probe.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
@@ -25,7 +26,6 @@ const WEAPON_MIX := preload("res://audio/weapon_mix.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 const MANIFEST := "res://render/test/shader_bank_manifest.txt"
-const BANK_SIZE := 202
 const FACTIONS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 const DYNAMIC_AUDIO_SETS := [
 	"ambient",
@@ -112,47 +112,56 @@ func _check_smoke_light_hoisting(errors: ErrorLog) -> void:
 		and got_lights[3] == Vector4.ZERO
 	_check(lights_ok, "VERTEX_PROBE confirms hoisted smoke_sun and smoke_lights[4] under rotated VIEW_MATRIX")
 
-	# Visual parity between hoisted smoke_card_light + smoke_light and unhoisted per-pixel reference.
+	# Visual parity: feed live VERTEX_PROBE hoisted outputs into smoke_light() fragment math and compare to unhoisted reference.
 	var sun_col := Vector3(0.95, 0.82, 0.68)
 	var amb_col := Vector3(0.14, 0.12, 0.20)
-	var lpos := [Vector4(1.5, -0.5, 0.8, 5.0), Vector4(12.0, 0.0, 0.0, 3.0), Vector4(0.0, 0.0, 0.0, 2.0), Vector4.ZERO]
+	var lpos_arr := PackedVector4Array([
+		Vector4(1.5, -0.5, 0.8, 5.0), Vector4(12.0, 0.0, 0.0, 3.0), Vector4(0.0, 0.0, 0.0, 2.0), Vector4.ZERO])
 	var lcol := [Vector3(2.4, 1.1, 0.3), Vector3(4.0, 0.2, 0.2), Vector3(0.6, 1.8, 2.5), Vector3.ONE]
 	var parity_ok := true
 	for gain: float in [0.0, 0.5, 1.0]:
+		mat.set_shader_parameter("smoke_lpos", lpos_arr)
+		mat.set_shader_parameter("smoke_dyn_gain", gain)
+		var gprobe := VERTEX_PROBE.new(mat, globals)
+		var gres := gprobe.run(inputs)
+		var probed_sun: Vector3 = gres.get("smoke_sun", Vector3.ZERO)
+		var probed_lights: PackedVector4Array = gres.get("smoke_lights", PackedVector4Array())
+		if not gprobe.trouble.is_empty() or probed_lights.size() != 4:
+			parity_ok = false
+			continue
 		for n: Vector3 in [Vector3(0.0, 0.0, 1.0), Vector3(0.6, -0.5, 0.62).normalized(), Vector3(-0.7, 0.4, 0.59).normalized()]:
 			for thin: float in [0.0, 0.45, 1.0]:
-				var back: float = clampf(-want_sun.z, 0.0, 1.0)
-				var base_rgb: Vector3 = sun_col * 0.8 + amb_col * 1.43 + sun_col * back * thin * thin * 0.55
+				var ref_back: float = clampf(-want_sun.z, 0.0, 1.0)
+				var ref_base: Vector3 = sun_col * 0.8 + amb_col * 1.43 + sun_col * ref_back * thin * thin * 0.55
+				var hoist_back: float = clampf(-probed_sun.z, 0.0, 1.0)
+				var hoist_base: Vector3 = sun_col * 0.8 + amb_col * 1.43 + sun_col * hoist_back * thin * thin * 0.55
 				var ref_dyn := Vector3.ZERO
 				var hoist_dyn := Vector3.ZERO
 				if gain > 0.01:
 					for i in 4:
-						var lp: Vector4 = lpos[i]
+						var lp: Vector4 = lpos_arr[i]
+						var lc: Vector3 = lcol[i]
 						if lp.w > 0.001:
 							var to_l := Vector3(lp.x, lp.y, lp.z)
 							var f: float = clampf(1.0 - to_l.length() / lp.w, 0.0, 1.0)
 							var lv: Vector3 = rot * to_l
 							var lv_len: float = lv.length()
 							var ref_wrap: float = clampf((n.dot(lv / lv_len) + 0.5) / 1.5, 0.0, 1.0) if lv_len > 0.0001 else 1.0
-							var lc: Vector3 = lcol[i]
 							ref_dyn += lc * (f * f) * (ref_wrap + 0.6 * thin)
-							var packed := Vector4.ZERO
-							if f > 0.0:
-								var d: Vector3 = lv / lv_len if lv_len > 0.0001 else Vector3.ZERO
-								packed = Vector4(d.x, d.y, d.z, f * f)
-							if packed.w > 0.0:
-								var pdir := Vector3(packed.x, packed.y, packed.z)
-								var h_wrap: float = 1.0 if pdir == Vector3.ZERO else clampf((n.dot(pdir) + 0.5) / 1.5, 0.0, 1.0)
-								hoist_dyn += lc * packed.w * (h_wrap + 0.6 * thin)
+						var packed: Vector4 = probed_lights[i]
+						if packed.w > 0.0:
+							var pdir := Vector3(packed.x, packed.y, packed.z)
+							var h_wrap: float = 1.0 if pdir == Vector3.ZERO else clampf((n.dot(pdir) + 0.5) / 1.5, 0.0, 1.0)
+							hoist_dyn += lc * packed.w * (h_wrap + 0.6 * thin)
 				ref_dyn *= gain
 				hoist_dyn *= gain
-				var ref_rgb: Vector3 = base_rgb + Vector3(ref_dyn.x / (1.0 + ref_dyn.x), ref_dyn.y / (1.0 + ref_dyn.y), ref_dyn.z / (1.0 + ref_dyn.z)) * 0.9
-				var hoist_rgb: Vector3 = base_rgb + Vector3(hoist_dyn.x / (1.0 + hoist_dyn.x), hoist_dyn.y / (1.0 + hoist_dyn.y), hoist_dyn.z / (1.0 + hoist_dyn.z)) * 0.9
+				var ref_rgb: Vector3 = ref_base + Vector3(ref_dyn.x / (1.0 + ref_dyn.x), ref_dyn.y / (1.0 + ref_dyn.y), ref_dyn.z / (1.0 + ref_dyn.z)) * 0.9
+				var hoist_rgb: Vector3 = hoist_base + Vector3(hoist_dyn.x / (1.0 + hoist_dyn.x), hoist_dyn.y / (1.0 + hoist_dyn.y), hoist_dyn.z / (1.0 + hoist_dyn.z)) * 0.9
 				if ref_rgb.distance_to(hoist_rgb) > 0.00001:
 					parity_ok = false
-	_check(parity_ok, "hoisted SMOKE_LIGHT shading matches per-pixel reference across gains, normals, and thicknesses")
+	_check(parity_ok, "live VERTEX_PROBE hoisted SMOKE_LIGHT shading matches per-pixel reference across gains, normals, and thicknesses")
 
-	# All 6 smoke shaders compile cleanly with zero errors, and shader_bank_manifest keeps 202 labels.
+	# All 6 smoke shaders compile cleanly with zero errors and match the live production shader bank + manifest.
 	var fx := FX.new()
 	root.add_child(fx)
 	fx.manual = true
@@ -160,19 +169,30 @@ func _check_smoke_light_hoisting(errors: ErrorLog) -> void:
 	var weapon_code := WEAP._weapon_shader_code(fx)
 	var batch_code := FLIPS.batched_code(weapon_code, false)
 	var combat_batch := FLIPS.CombatBatch.batched_code(COMBAT.SHADER_VOLUMETRIC, "mix", false)
+	var smoke_codes := [SH.DEATH_FLIPBOOK, COMBAT.SHADER_VOLUMETRIC, CORE.CORE_FLIPBOOK, weapon_code, batch_code, combat_batch]
 	var before := errors.rows.size()
-	for code in [SH.DEATH_FLIPBOOK, COMBAT.SHADER_VOLUMETRIC, CORE.CORE_FLIPBOOK, weapon_code, batch_code, combat_batch]:
+	for code: String in smoke_codes:
 		var sh := Shader.new()
 		sh.code = code
 		var uniforms := sh.get_shader_uniform_list()
 		_check(not uniforms.is_empty(), "smoke shader compiles with uniforms (%d)" % uniforms.size())
 	_check(errors.rows.size() == before, "all 6 SMOKE_LIGHT shaders compile with zero errors")
-	var labels := 0
+	var manifest_labels: Array[String] = []
 	for line in FileAccess.get_file_as_string(MANIFEST).split("\n"):
 		var s := line.strip_edges()
 		if not s.is_empty() and not s.begins_with("#"):
-			labels += 1
-	_check(labels == BANK_SIZE, "shader_bank_manifest.txt preserves exact %d labels (%d)" % [BANK_SIZE, labels])
+			manifest_labels.append(s)
+	manifest_labels.sort()
+	var bank: Dictionary = BUILD_ASSETS.collect_production_shaders()
+	var live_labels: Array[String] = []
+	for tag in bank.values():
+		live_labels.append(str(tag))
+	live_labels.sort()
+	_check(not manifest_labels.is_empty() and live_labels == manifest_labels,
+		"live collect_production_shaders() labels match reviewed shader_bank_manifest.txt (%d labels)" % live_labels.size())
+	var smoke_in_bank := smoke_codes.all(func(c: String) -> bool: return bank.has(c))
+	_check(smoke_in_bank and bank.has(SH.ship_trail_code(SHIP.TRAIL_PTS)),
+		"all 6 SMOKE_LIGHT shaders and ship_trail_code resolve inside the live production shader bank")
 	fx.release(false)
 	fx.free()
 
@@ -216,19 +236,18 @@ func _check_trail_plume_fields(errors: ErrorLog) -> void:
 			body.position += Vector3(1.2, 0.0, 0.0)
 			fx.step(1.0 / 60.0)
 		_check(s._trails[0]["hist"].size() >= 2, "%s moving-ship TRAIL records live motion history" % fac)
-		# Verify null _eng_rib_mat fallback in _build_trails still binds faction plume_fields cleanly.
-		if fac == "sunward":
-			for t in s._trails:
-				(t["mi"] as Node).queue_free()
-			s._trails.clear()
-			var saved_rib = s._eng_rib_mat
-			s._eng_rib_mat = null
-			s._build_trails(fx)
-			var fb_mat: ShaderMaterial = s._trails[0]["mi"].material_override
-			var fb_tex: Variant = fb_mat.get_shader_parameter("plume_fields")
-			_check(fb_tex is Texture2D and fb_tex == saved_rib.get_shader_parameter("plume_fields"),
-				"_build_trails fallback binds faction plume_fields cleanly when _eng_rib_mat is null")
-			s._eng_rib_mat = saved_rib
+		# Verify null _eng_rib_mat fallback in _build_trails still binds faction plume_fields cleanly for every faction.
+		for t in s._trails:
+			(t["mi"] as Node).queue_free()
+		s._trails.clear()
+		var saved_rib = s._eng_rib_mat
+		s._eng_rib_mat = null
+		s._build_trails(fx)
+		var fb_mat: ShaderMaterial = s._trails[0]["mi"].material_override
+		var fb_tex: Variant = fb_mat.get_shader_parameter("plume_fields")
+		_check(fb_tex is Texture2D and fb_tex == saved_rib.get_shader_parameter("plume_fields"),
+			"%s _build_trails fallback binds faction plume_fields cleanly when _eng_rib_mat is null" % fac)
+		s._eng_rib_mat = saved_rib
 		fx.remove_ship("trail_" + fac)
 		body.free()
 
@@ -239,10 +258,12 @@ func _check_trail_plume_fields(errors: ErrorLog) -> void:
 
 
 func _check_authored_fx_allow_hygiene() -> void:
-	var allow_path := ProjectSettings.globalize_path("res://").path_join("../contrib/opus/tools/authored_fx_allow.json").simplify_path()
+	var allow_path := ProjectSettings.globalize_path("res://..").path_join("contrib/opus/tools/authored_fx_allow.json").simplify_path()
 	if not FileAccess.file_exists(allow_path):
-		# Pack/export environments do not ship contrib/; skip file check cleanly outside repo checkout.
-		_check(true, "authored_fx_allow.json not present in packaged build (skipped)")
+		allow_path = ProjectSettings.globalize_path("res://").path_join("../contrib/opus/tools/authored_fx_allow.json").simplify_path()
+	if not FileAccess.file_exists(allow_path):
+		# Pack/scratch environments without contrib/ print a skip without inflating the pass count.
+		print("skip: authored_fx_allow.json not present outside full repo checkout")
 		return
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(allow_path))
 	_check(parsed is Array and not (parsed as Array).is_empty(), "authored_fx_allow.json parses as a non-empty Array")
