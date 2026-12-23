@@ -1147,10 +1147,13 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	var name_room := maxf(px(40), r.end.x - tx - fw - px(12))
 	_text(tx, r.position.y + px(5), _trim(str(row.get("name", "")), f_med, 17, name_room), f_med, 17, col)
 	_right(r.end.x - px(8), r.position.y + px(5), hull, f_num, 17, hull_col)
-	var st_col := EMBER if st in ["Acting", "Up"] else TEXT2
-	_text(tx, r.position.y + px(26), _trim(st, f_body, 17, r.end.x - tx - px(10)), f_body, 17, st_col)
+	# Issue 4357: only an exception prints a word (Done, Lost). The frame and ember stripe already mark the ship that is up
+	# or acting, and the hover names every state. The name keeps its line either way, so nothing moves when a ship is done.
+	if st not in DEFAULT_STATUS:
+		_text(tx, r.position.y + px(26), _trim(st, f_body, 17, r.end.x - tx - px(10)), f_body, 17, TEXT2)
 
 
+const DEFAULT_STATUS: Array[String] = ["Up", "Ready", "Acting"]
 const FLEET_ROW_INSET := 14.0   # design px from a fleet row's left edge to its silhouette and bars (was 8)
 
 

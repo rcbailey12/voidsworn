@@ -991,7 +991,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 	if target_card == null:
 		return
 	var hid := str(info.get("id", ""))
-	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing \
+	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing or _menu_up() \
 			or (hid != "" and hid == target_card.pinned_id and info.get("verb") not in TargetCard.ORDER_VERBS) \
 			or target_card.is_pointer_over_card():
 		target_card.clear_hover()
@@ -2560,6 +2560,7 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 		if fo != null and menu.is_ancestor_of(fo):
 			refocus = maxi(0, fo.get_index() - 1)   # row 0 is the title label
 	hide_menu()
+	clear_hover_ship()   # issue 4357: no hover readout behind the menu; set_hover_ship stays quiet until hide_menu
 	menu_tag = tag
 	_last["show_menu"] = [title, items, body, tag]
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
@@ -2776,6 +2777,7 @@ func hold_menu(host: CanvasLayer) -> void:
 	if host == null or (is_instance_valid(menu_host) and host == menu_host):
 		return
 	hide_menu()
+	clear_hover_ship()   # issue 4357: as show_menu does
 	menu_host = host
 	menu = host.card
 	host.closed.connect(hide_menu, CONNECT_ONE_SHOT)
@@ -2787,6 +2789,10 @@ func hold_menu(host: CanvasLayer) -> void:
 func _hold_card() -> void:
 	if is_instance_valid(menu_host) and not menu_host.is_queued_for_deletion():
 		menu = menu_host.card
+
+
+func _menu_up() -> bool:
+	return is_instance_valid(menu) or is_instance_valid(menu_host)
 
 
 func hide_menu() -> void:
