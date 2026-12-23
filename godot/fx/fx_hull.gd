@@ -3514,21 +3514,93 @@ func core_point() -> Dictionary:
 	return {"p": core, "n": Vector3.UP, "f": Vector3(1, 0, 0), "src": "centre"}
 
 
-# A breach anchor of a section (0 eng, 1 mid, 2 prow): the nth authored anchor there, or, with ny set (a bite out of an
-# upper edge), the first anchor from the nth on whose outward normal points that far up. {} when the section has none
-# left: the caller then takes a surface sample (surface_sample).
-func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0)) -> Dictionary:
-	var list: Array = []
+const BREACH_CENTRE_WIDTH := 0.01
+
+
+# A fork's inner wall can face the shooter across the centreline. Trust a lateral normal there.
+# On a deck both flanks face up, so use position outside a small band of centreline noise.
+func breach_side(p: Vector3, n: Vector3, hit: Dictionary) -> bool:
+	var outward: Vector3 = hit.n
+	var facing := n.dot(outward)
+	if absf(outward.z) > 0.5 and absf(n.z) > 0.05:
+		return facing > 0.0 and n.z * outward.z > 0.0
+	var epsilon := W * BREACH_CENTRE_WIDTH
+	if absf(p.z) <= epsilon or absf(hit.p.z) <= epsilon:
+		return facing > 0.0
+	return facing >= 0.0 and p.z * hit.p.z > 0.0
+
+
+# A single authored site often serves only the far flank. Try the actual contact, then the nearest
+# clear triangle sample in this section, without drawing from the weapon aim stream.
+func breach_surface(sec: int, hit: Dictionary, clear: Callable) -> Dictionary:
+	if tm == null:
+		return {}
+	var best := {}
+	if section_of(hit.p.x) == sec:
+		var contact := contact_surface(hit.p, hit.n)
+		if not contact.is_empty() and section_of(contact.p.x) == sec and breach_side(contact.p, contact.n, hit) \
+				and (not clear.is_valid() or clear.call(contact.p)):
+			best = contact
+	if best.is_empty() and sec >= 0 and sec < _section_samples.size():
+		var nearest := INF
+		for j in _section_samples[sec]:
+			var distance := sp[j].distance_squared_to(hit.p)
+			if distance >= nearest or not breach_side(sp[j], sn[j], hit):
+				continue
+			if clear.is_valid() and not clear.call(sp[j]):
+				continue
+			best = {"p": sp[j], "n": sn[j]}
+			nearest = distance
+	if best.is_empty():
+		return {}
+	_took("breach", "ray")
+	return {"p": best.p, "n": best.n, "f": best.n, "src": "ray"}
+
+
+# Saved views keep authored order. A live hit prefers clear plating on its flank. The upper-edge
+# filter applies in both cases, and a slid first breach reserves both its original and final sites.
+func breach_point(sec: int, nth: int, ny := Vector2(-2.0, 2.0), hit := {}, claimed := Vector3.INF,
+		clear := Callable(), raw_claimed := Vector3.INF) -> Dictionary:
+	var index := -1
+	var best := {}
+	var best_rank := 5
+	var nearest := INF
+	# Use the same centreline tolerance for distance ties between mirrored sites.
+	var target: Vector3 = hit.get("p", Vector3.ZERO)
+	if absf(target.z) <= W * BREACH_CENTRE_WIDTH:
+		target.z = 0.0
 	for pt in points.get("breach", []):
-		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of((pt["p"] as Vector3).x)))
-		if s == sec:
-			list.append(pt)
-	for j in range(nth, list.size()):
-		var y: float = (list[j]["n"] as Vector3).y
-		if y > ny.x and y < ny.y:
-			_took("breach", "hp")
-			return _hp(list[j])
-	return {}
+		var p: Vector3 = pt["p"]
+		var s := int(SEC_NAMES.get(str((pt["ex"] as Dictionary).get("section", "")), section_of(p.x)))
+		if s != sec:
+			continue
+		index += 1
+		if p.is_equal_approx(claimed) or p.is_equal_approx(raw_claimed):
+			continue
+		var n: Vector3 = pt["n"]
+		if n.y <= ny.x or n.y >= ny.y:
+			continue
+		if hit.is_empty():
+			if index >= nth:
+				best = pt
+				break
+			continue
+		var rank := 0 if breach_side(p, n, hit) else 2
+		if clear.is_valid() and not clear.call(p):
+			rank += 1
+		var distance := p.distance_squared_to(target)
+		if rank < best_rank or (rank == best_rank and distance < nearest):
+			best = pt
+			best_rank = rank
+			nearest = distance
+	if not hit.is_empty() and nth == 0 and best_rank >= 2:
+		var surface := breach_surface(sec, hit, clear)
+		if not surface.is_empty():
+			return surface
+	if best.is_empty():
+		return {}
+	_took("breach", "hp")
+	return _hp(best)
 
 
 # A seen point of a section from the visible surface samples (each one a ray hit on the plating), for wounds where the

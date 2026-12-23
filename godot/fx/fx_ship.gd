@@ -198,6 +198,8 @@ var _burning = false
 var _dmg_root: Node3D
 var _seed = 0
 var _anchors = {}          # where each section's damage sits (stays put as the stage grows)
+var _section_hits := {}    # latest hull contact per section, only consulted when opening a new breach
+var _last_hull_hit := {}
 var _ents = [[], [], []]   # the hull damage entries (fx_breach.Ent) per section
 var _orig: Array = []      # the hull's original surfaces, gathered under cover or at first damage
 var _orig_prepared := false
@@ -2274,6 +2276,11 @@ const REACT_SHUDDER_K := 0.006  # issue 4032: radians of tremor per unit of (cap
 const SECTION_BREAK_IMPULSE := 4.0   # a hull third blowing out: about a torpedo's shove, from inside
 
 
+func _remember_hull_hit(p: Vector3, n: Vector3) -> void:
+	_last_hull_hit = {"p": p, "n": n}
+	_section_hits[hull.section_of(p.x)] = _last_hull_hit
+
+
 # A hit's physical reaction. impulse: the weapon's momentum (fx_weapons.REACT_IMPULSE: torpedoes and rams shove,
 # shells and slugs kick, lances and ions barely at all); lp, ldir: hit point and shot direction in the ship frame.
 # ring (issue 4032): the structural shudder's strength in the same units, so a beam can ring the hull without shoving
@@ -2284,6 +2291,19 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	# Issue 462: where the last hit landed (hull space), so a death can open its tear from the side that was hit.
 	if source != "recoil":
 		set_meta("last_hit", [lp, ldir, fx.now])
+	if source == "hull" and hull != null and not squadron:
+		# A breaking shield also gets a hull kick. Only accept a contact on the plating in that case.
+		# A subsequent weapon mark supplies the exact surface normal even for a grazing shot.
+		var outward := -ldir.normalized()
+		if not shielded:
+			_remember_hull_hit(lp, outward)
+		elif _shield_mat != null and hull.tm != null and not outward.is_zero_approx():
+			# Until a deferred shield is built only add_mark can confirm penetration.
+			var delta := outward * (hull.L * 0.0001)
+			var face := hull.tm.intersect_segment(lp + delta, lp - delta)
+			if not face.is_empty():
+				var normal: Vector3 = face["normal"]
+				_remember_hull_hit(lp, -normal if normal.dot(outward) < 0.0 else normal)
 	var wi := clampi(weight, 0, 4)
 	var m: float = REACT_MASS[wi]
 	var calm: bool = fx.get("reduce_motion") == true or _reduce_motion()
@@ -2295,7 +2315,7 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull",
 	_reacting = true
 	if calm or impulse <= 0.0:
 		return
-	_show_rcs = _show_rcs or source == "hull"
+	_show_rcs = _show_rcs or source in ["hull", "section"]
 	var L: float = maxf(hull.L, 1.0)
 	var d := ldir.normalized()
 	var r: Vector3 = (lp - hull.c) / L
@@ -3042,30 +3062,47 @@ func _clear_lights(i: int) -> void:
 func _anchor(i: int, kind: String) -> Dictionary:
 	var key = "%s%d" % [kind, i]
 	if not _anchors.has(key):
-		# issue 370: where the hull opens comes from the section's authored breach anchors (hp_breach_*): "a" the main
-		# hole on the first, "b" the second hole on the next one that faces part way up. Else, and for the secondary
-		# scorches ("sc0" to "sc2", marks on the plate, not openings), a seen surface sample: a ray hit, as before.
-		var h: Dictionary = {}
-		if kind == "a":
-			h = hull.breach_point(i, 0)
-		elif kind == "b":
-			h = hull.breach_point(i, 1, Vector2(0.15, 0.75))
-		if h.is_empty() and kind == "b":
-			# Issue 2966 r11 (Neon look r10: the breach row's hole jumped onto the dorsal spine): the second hole was a
-			# draw from the weapon aim stream, so any change in the shots fired before it moved it. It has its own
-			# stream now, the same spot on the same hull every time.
-			h = hull.site_sample(i, 1, Vector2(0.15, 0.75), 0.0)
-		if h.is_empty():
-			h = hull.surface_sample(i, 2.5, "breach" if kind in ["a", "b"] else "scorch")
-		if h.is_empty():
-			return {}
 		if kind in ["a", "b"]:
-			h = _off_turrets(h, hull.L * BREACH.STAGE4_HOLE_L, i)
+			_anchors[key] = _breach_anchor(i, kind == "b")
+		else:
+			var h := hull.surface_sample(i, 2.5, "scorch")
 			if h.is_empty():
-				_anchors[key] = {}   # no clear plating: this anchor opens nothing (kept, so it is not searched again)
 				return {}
-		_anchors[key] = {"p": h["p"], "n": h["n"], "t": {}}
+			_anchors[key] = {"p": h.p, "n": h.n, "t": {}}
 	return _anchors[key]
+
+
+func _breach_anchor(i: int, second: bool) -> Dictionary:
+	var hit: Dictionary = _section_hits.get(i, _last_hull_hit)
+	var first := _anchor(i, "a") if second else {}
+	var claimed: Vector3 = first.get("p", Vector3.INF)
+	var radius := hull.L * BREACH.STAGE4_HOLE_L
+	var clear := _clear_spot.bind(radius)
+	var ny := Vector2(0.15, 0.75) if second else Vector2(-2.0, 2.0)
+	var h := hull.breach_point(i, int(second), ny, hit, claimed, clear, first.get("raw_p", Vector3.INF))
+	if h.is_empty() and second:
+		# Issue 2966: the upper-edge fallback has its own deterministic stream.
+		h = hull.site_sample(i, 1, ny)
+	if h.is_empty():
+		h = hull.surface_sample(i, 2.5)
+	if h.is_empty():
+		return {}
+	var raw_p: Vector3 = h.p
+	var placed := _off_turrets(h, radius, i, claimed)
+	if second and placed.is_empty():
+		# A different blocked site can still slide to the same turret edge as the first.
+		var alternate := hull.site_sample(i, 2, ny)
+		if not alternate.is_empty():
+			placed = _off_turrets(alternate, radius, i, claimed)
+			raw_p = alternate.p
+	elif not second and not hit.is_empty() and h.src == "hp" and hull.breach_side(h.p, h.n, hit):
+		if placed.is_empty() or not hull.breach_side(placed.p, placed.n, hit):
+			var surface := hull.breach_surface(i, hit, clear)
+			if not surface.is_empty():
+				placed = surface
+	if placed.is_empty():
+		return {}
+	return {"p": placed.p, "raw_p": raw_p, "n": placed.n, "t": {}}
 
 
 # Issue 1235 (Board review of PR 1245): turret meshes take no baked damage (they turn), so a stage 4 hole opened under a
@@ -3074,8 +3111,8 @@ func _anchor(i: int, kind: String) -> Dictionary:
 # cast back onto the plating, then to other plating samples of its section; every candidate is checked against EVERY
 # footprint (Artoo, PR 1245: two seats side by side could push it from one into the other). If no clear spot is found
 # the section opens no hole there ({}), never one under a turret.
-func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
-	if _clear_spot(h["p"], R):
+func _off_turrets(h: Dictionary, R: float, sec := -1, claimed := Vector3.INF) -> Dictionary:
+	if not (h.p as Vector3).is_equal_approx(claimed) and _clear_spot(h["p"], R):
 		return h
 	var nn: Vector3 = h["n"]
 	var p0: Vector3 = h["p"]
@@ -3091,12 +3128,13 @@ func _off_turrets(h: Dictionary, R: float, sec := -1) -> Dictionary:
 			for grow in [1.0, 1.5, 2.2]:
 				var q := Vector3(c.x + cos(an) * rad * grow, p0.y, c.z + sin(an) * rad * grow)
 				var hit: Dictionary = hull.ray(q + nn * hull.L, -nn)
-				if not hit.is_empty() and _clear_spot(hit["p"], R):
+				if not hit.is_empty() and not (hit.p as Vector3).is_equal_approx(claimed) and _clear_spot(hit["p"], R):
 					return {"p": hit["p"], "n": hit["n"]}
 	if sec >= 0:
 		for t in 48:
 			var c2: Dictionary = hull.random_sample(sec, 0.0)
-			if not c2.is_empty() and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
+			if not c2.is_empty() and not (c2.p as Vector3).is_equal_approx(claimed) \
+					and (c2["n"] as Vector3).dot(nn) > 0.3 and _clear_spot(c2["p"], R):
 				return {"p": c2["p"], "n": c2["n"]}
 	return {}
 
@@ -3537,6 +3575,7 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
+	_remember_hull_hit(lp, ln)
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
 	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
@@ -3563,18 +3602,17 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 	fx.pend("dmg_request", t_m)
 
 
-# R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
+# R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss entry, or any weight 3+
 # weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
 func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
+	if es.is_empty():
+		return
 	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
+	# marks_for puts S_GAUSS_IN first. Keep the spalled exit as a mark so it cannot consume a cutout.
 	var at = es[0]
-	for e in es:
-		if e.style == BREACH.S_GAUSS_OUT:
-			at = e
-	if look != "gauss" or at.style == BREACH.S_GAUSS_OUT:
-		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
+	_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
 
 
 func _apply_resolved_ents(rmap: Dictionary) -> void:
@@ -4709,7 +4747,7 @@ func section_break(fx, i: int) -> void:
 	var n := dir_world(a.n).normalized()
 	var k := scale_k()
 	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
-	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "hull")
+	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "section")
 	hit_power(fx, true, 0.62, 0.55)
 	fx.hit_pause(fx.now, 2)
 	fx.punch(fx.now, 0.008, p)
