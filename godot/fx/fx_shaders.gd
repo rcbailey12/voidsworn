@@ -110,6 +110,7 @@ vec4 smoke_card_light(vec3 smoke_wp, vec4 lp, mat4 view) {
 	if (smoke_dyn_gain <= 0.01 || lp.w <= 0.001) { return vec4(0.0); }
 	vec3 to_l = lp.xyz - smoke_wp;
 	float f = clamp(1.0 - length(to_l) / lp.w, 0.0, 1.0);
+	if (f <= 0.0) { return vec4(0.0); }
 	vec3 lv = (view * vec4(to_l, 0.0)).xyz;
 	float lv_len = length(lv);
 	return vec4(lv_len > 0.0001 ? lv / lv_len : vec3(0.0), f * f);

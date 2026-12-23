@@ -199,6 +199,18 @@ func _vertex_lights() -> void:
 		Vector4(1, 0, 0, 0.25), Vector4.ZERO, Vector4(0, 0, 0, 1), Vector4(0, -1, 0, 0.0625)])
 	_check(lit.trouble.is_empty() and result.get("smoke_lights") == expected,
 		"live vertex loop writes each light including disabled, contact and final slots")
+	mat.set_shader_parameter("smoke_lpos", PackedVector4Array([
+		Vector4(5, 0, 0, 2), Vector4(0, 0, 2, 2), Vector4(1, 0, 0, 2), Vector4(0, 0, 0, 0)]))
+	var out_of_range := VERTEX_PROBE.new(mat, globals)
+	var oor_res := out_of_range.run(inputs)
+	var oor_want := PackedVector4Array([Vector4.ZERO, Vector4.ZERO, Vector4(1, 0, 0, 0.25), Vector4.ZERO])
+	_check(out_of_range.trouble.is_empty() and oor_res.get("smoke_lights") == oor_want,
+		"smoke_card_light early-outs out-of-range lights (f <= 0) to zero without view-space work")
+	mat.set_shader_parameter("smoke_dyn_gain", 0.0)
+	var low_gain := VERTEX_PROBE.new(mat, globals)
+	var lg_res := low_gain.run(inputs)
+	_check(low_gain.trouble.is_empty() and lg_res.get("smoke_lights") == zeros,
+		"smoke_card_light early-outs all lights when smoke_dyn_gain <= 0.01")
 
 
 func _shaders() -> void:
