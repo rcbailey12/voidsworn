@@ -17,6 +17,9 @@ const tools = path.join(root, 'contrib/opus/tools');
 const manifest = 'godot/render/test/shader_bank_manifest.txt';
 const testFile = file => file.includes('/test/') && file.endsWith('.gd');
 const marker = '<!-- kept on refresh: notes and evidence below -->';
+// A Git hook can export repository paths, and run_all_checks.js exports VS_ROOT, which sends some checks to that folder
+// instead of the snapshot they were started in. Neither may choose what this lint reads.
+const redirects = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'VS_ROOT'];
 const hot = /^(?:_process|_physics_process|step|_update_.*|_impact_at|_board_marks|_mod)$/;
 const lines = s => s.split('\n').length;
 const blank = s => s.replace(/[^\n]/g, ' ');
@@ -266,9 +269,13 @@ const skillTools = [standing + 'skills_mirror_tests.js', standing + 'sync_skills
 const skillDirs = ['.agents/skills', '.claude/skills'];
 // The full picture self-test starts Godot and takes over 30 s. Its two source sweeps come first and are what fails on a
 // normal change, so run the real function and stop where it makes its first test picture. CI runs all of it.
+// The sweeps only read text. Pillow is replaced by an empty stand-in, so a PC without it still gets a real answer.
 const pictureSweep = `
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
+for name in ('PIL', 'PIL.Image', 'PIL.ImageChops', 'PIL.ImageDraw', 'PIL.ImageFont', 'PIL.ImageSequence', 'PIL.ImageStat'):
+    sys.modules[name] = MagicMock()
 sys.path.insert(0, str(Path(sys.argv[1]) / 'contrib/opus/tools'))
 import picture_provenance_selftest as test
 class Swept(Exception):
@@ -304,11 +311,11 @@ function checkStanding(tmp, tree, paths, pending) {
   if (source) pending.push(checkCli('SOURCE-TEXT', script('source_text_4084_tests.js'), []));
   if (skills) pending.push(checkCli('SKILLS-MIRROR', script('skills_mirror_tests.js'), []));
   if (picture) {
-    const python = require('../../contrib/opus/tools/find_python').findPython(['PIL']);
+    const python = require('../../contrib/opus/tools/find_python').findPython();
     const folder = path.join(tmp, 'picture');
     fs.mkdirSync(folder);
     pending.push(python ? checkCli('PICTURE-STAMP', '-c', [pictureSweep, dir, folder], python, ['PASS capture save sweep', 'PASS stage sweep'])
-      : ['PICTURE-STAMP', 0, 'Not checked: no Python with Pillow here. CI will check it', 'warning']);
+      : ['PICTURE-STAMP', 0, 'Not checked: no working Python 3 here. Set PYTHON to one. A script changed, so this cannot pass unchecked']);
   }
 }
 
@@ -346,8 +353,10 @@ function checkGodot(tmp, tree, base, changed, renamed, report, pending) {
   // Whole tree (R594): a changed caller can put the finding in an unchanged shader file.
   if ([...changed.keys()].some(fx.affectsTree)) {
     const hits = fx.scanFiles(new Map(sources.map(file => [file, read(file)])));
-    for (const hit of fx.overBudget([...hits.values()].flat(), require('../../contrib/opus/tools/authored_fx_allow.json')))
-      report('AUTHORED-FX', hit.line, hit.rule + ' ' + hit.shape + ' in ' + hit.function, 'error', hit.file);
+    // The exceptions come from the tree being checked, like the scripts. The disk may hold another list.
+    const allowed = JSON.parse(git(['show', tree + ':contrib/opus/tools/authored_fx_allow.json']));
+    for (const hit of fx.overBudget([...hits.values()].flat(), allowed))
+      report('AUTHORED-FX', hit.line, (hit.rule || '6.9a') + ' ' + hit.shape + ' in ' + hit.function, 'error', hit.file);
   }
 }
 
@@ -406,9 +415,7 @@ function run(options, tmp, report, pending) {
 }
 
 async function main() {
-  // A Git hook can export repository paths. Keep them out of the scratch
-  // repository and use the checkout containing this CLI throughout.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete process.env[name];
+  for (const name of redirects) delete process.env[name];
   const start = Date.now(), findings = [], pending = [];
   const report = (rule, line, message, severity = 'error', file = '') =>
     findings.push({ rule, file, line, message, severity });
@@ -436,4 +443,4 @@ async function main() {
   if (!ok) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { scan, checkCommits, bodyProblems };
+module.exports = { scan, checkCommits, bodyProblems, redirects };

@@ -194,15 +194,17 @@ jobs:
                     from = 0; drop[i] = 1; framed = 1
                   }
                 }
-                # Bodies from before R594 have no block. Their generated text is above the marker and ends in one of these
-                # lines. Without such a line the text above the marker was written by hand, so it stays.
+                # Bodies from before R594 have no block. Only the lines this workflow itself wrote go: its footer or cut note
+                # above the marker, with the blank lines and own Refs line right after it. The text above them can be an old
+                # report or a note typed over it, and nothing tells the two apart, so it stays as notes.
                 if (!framed) {
                   top = at ? at - 1 : NR
                   for (i = 1; i <= top; i++)
                     if (line[i] ~ /^(Opened automatically from|Refreshed from the latest push to) branch .*\. The Board reviews and merges\.$/ ||
-                        line[i] == "(Report cut to fit. Full text is in the head commit message.)") cut = i
-                  while (cut && cut < top && (line[cut+1] == "" || (issue != "" && line[cut+1] == "Refs #" issue))) cut++
-                  for (i = 1; i <= cut; i++) drop[i] = 1
+                        line[i] == "(Report cut to fit. Full text is in the head commit message.)") {
+                      drop[i] = 1
+                      for (j = i + 1; j <= NR && (line[j] == "" || (issue != "" && line[j] == "Refs #" issue)); j++) drop[j] = 1
+                    }
                 }
                 for (i = 1; i <= NR; i++) if (!(i in drop) && (k || line[i] != "")) out[++k] = line[i]
                 while (k && out[k] == "") k--

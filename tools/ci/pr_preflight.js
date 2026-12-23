@@ -5,7 +5,7 @@
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
-const { bodyProblems } = require('./pre_push_lint');
+const { bodyProblems, redirects } = require('./pre_push_lint');
 
 const ROOT = path.resolve(__dirname, '../..');
 const REPO = 'rcbailey12/voidsworn';
@@ -18,7 +18,7 @@ function command(name, args, options = {}) {
 }
 function cleanEnv(extra = {}) {
   const env = { ...process.env, ...extra };
-  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+  for (const key of redirects) delete env[key];
   return env;
 }
 
@@ -171,4 +171,4 @@ function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { REPO, deliverTo, hostedChecks, inScope, preflight };
+module.exports = { REPO, cleanEnv, deliverTo, hostedChecks, inScope, preflight };

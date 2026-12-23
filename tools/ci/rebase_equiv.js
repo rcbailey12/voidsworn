@@ -3,13 +3,15 @@
 //   node tools/ci/rebase_equiv.js --old <passed sha> --new <head sha> --base origin/main [--allowed-registry <file.txt>]...
 // Prints one JSON document. Exit 0 EQUIVALENT, 1 CHANGED (with the exact hunks), 2 ERROR (nothing was proved).
 //
-// EQUIVALENT needs all four:
+// EQUIVALENT needs all five:
 //   1. the new head merges cleanly into the base (git merge-tree --write-tree);
 //   2. git's own merge of the old branch onto the new branch's base gives the new head's tree, file for file. This is what
 //      catches a hunk that kept its text but moved, which comparing patch text alone cannot see;
 //   3. the whole branch adds and removes the same lines, in the same order, in the same files;
-//   4. git range-diff pairs every commit in order, and a pair it marks "!" differs only in context lines or message.
-// An allowed registry (a one-line-per-entry list) skips only test 2, because parallel additions may land in another order.
+//   4. each of those hunks still sits inside the same function, class, block and section. Main can rename or swap functions
+//      around a hunk that git then replays cleanly into the wrong one, so tests 2 and 3 pass and the meaning changes;
+//   5. git range-diff pairs every commit in order, and a pair it marks "!" differs only in context lines or message.
+// An allowed registry (a one-line-per-entry list) skips only tests 2 and 4, because parallel additions may land in another order.
 // Its own added and removed lines must still be the reviewed ones.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,11 +68,65 @@ function hunks(git, from, to, file) {
   return found;
 }
 
+// The kinds of top-level line that can own the text below them. The nearest one of each kind counts, so a function in an
+// embedded shader does not hide the constant that holds the shader.
+const OWNERS = [
+  /^[A-Za-z_$]/, // git's own default for a function line
+  /^(?:(?:export|default|async|static|abstract|public|private)\s+)*(?:func|function|def|class|class_name|struct|enum|interface)\b/,
+  /^[A-Za-z_$@].*(?:"""|'''|`)/,
+  /^\[/, // a section of a scene, resource, ini or toml file
+];
+const HEADING = /^#{1,6}\s/;
+const COMMENT = /^\s*(?:#|\/\/|\/\*|\*)/;
+const BRACKETS = /^[\s{}()[\],;]*$/;
+const indent = line => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
+
+// Every line that encloses the text at one place in a file: each less indented line above it, then the top-level owners.
+function enclosing(text, at, depth, prose) {
+  const found = [];
+  const blank = i => !(text[i] || '').trim();
+  let left = depth;
+  for (let i = at - 1; i >= 0 && left > 0; i--) {
+    if (blank(i) || (!prose && COMMENT.test(text[i])) || indent(text[i]) >= left) continue;
+    left = indent(text[i]);
+    found.push(text[i]);
+    if (!BRACKETS.test(text[i])) continue;
+    // A bracket alone names nothing. The line before it (a function) or after it (the first field of an entry) does.
+    for (const step of [-1, 1]) {
+      let j = i + step;
+      while (j >= 0 && j < text.length && blank(j)) j += step;
+      found.push(text[j] ?? '');
+    }
+  }
+  for (const kind of prose ? [HEADING] : OWNERS) {
+    let i = at - 1;
+    while (i >= 0 && !kind.test(text[i])) i--;
+    found.push(i < 0 ? '' : text[i]);
+  }
+  return found;
+}
+
+// Where each hunk sits, in the file before the change and in the file after it.
+function places(git, entry, list, file) {
+  const read = oid => /^0+$/.test(oid) ? [] : git(['cat-file', 'blob', oid]).out.split('\n').map(line => line.replace(/\r$/, ''));
+  const before = read(entry.oldOid), after = read(entry.newOid), prose = /\.(?:md|markdown)$/i.test(file);
+  return list.map(h => {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h.at);
+    if (!m) throw new Error('Could not read a hunk of ' + utf8(file));
+    // With a count of 0 the number names the line above the gap.
+    const start = (line, count) => Number(line) - (count === '0' ? 0 : 1);
+    const first = h.lines.map(line => line.slice(1)).find(line => line.trim());
+    // Blank lines have no depth of their own, so every enclosing block counts.
+    const depth = first === undefined ? Infinity : indent(first);
+    return [enclosing(before, start(m[1], m[2]), depth, prose), enclosing(after, start(m[3], m[4]), depth, prose)];
+  });
+}
+
 const show = list => list.map(h => h.lines.some(line => line.includes('\0')) ? { at: h.at, binary: true }
   : { at: utf8(h.at), lines: h.lines.map(utf8) });
 
-// Compare two patches by what each one adds and removes. Context lines and line numbers do not count.
-function comparePatches(git, [oldFrom, oldTo], [newFrom, newTo], where) {
+// Compare two patches by what each one adds and removes, and by what encloses it. Other context and line numbers do not count.
+function comparePatches(git, [oldFrom, oldTo], [newFrom, newTo], where, registry) {
   const before = entries(git, oldFrom, oldTo), after = entries(git, newFrom, newTo);
   const changes = [];
   for (const file of [...new Set([...before.keys(), ...after.keys()])].sort()) {
@@ -87,7 +143,22 @@ function comparePatches(git, [oldFrom, oldTo], [newFrom, newTo], where) {
     }
     const was = hunks(git, oldFrom, oldTo, file), now = hunks(git, newFrom, newTo, file);
     const text = list => list.flatMap(h => h.lines).join('\n');
-    if (text(was) === text(now)) continue;
+    if (text(was) === text(now)) {
+      // An added or deleted file is all hunk. The entries of a registry have no enclosing line.
+      if (registry.has(utf8(file)) || a.status !== 'M' || a.oldMode === '160000') continue;
+      if (was.length !== now.length || was.some((h, i) => text([h]) !== text([now[i]]))) {
+        report('the same lines are split into other hunks, so their place is uncertain', was, now);
+        continue;
+      }
+      const there = places(git, a, was, file), here = places(git, b, now, file);
+      const moved = was.map((_, i) => i).filter(i => JSON.stringify(there[i]) !== JSON.stringify(here[i]));
+      if (moved.length) {
+        report('the enclosing function, block or section differs', moved.map(i => was[i]), moved.map(i => now[i]));
+        const inside = pair => [...new Set(pair.flat())].filter(Boolean).map(utf8);
+        changes.at(-1).enclosing = moved.map(i => ({ old: inside(there[i]), new: inside(here[i]) }));
+      }
+      continue;
+    }
     const only = (list, other) => {
       const left = other.map(h => h.lines.join('\n'));
       return list.filter(h => {
@@ -176,7 +247,7 @@ function compare({ old, new: head, base, allowedRegistry = REGISTRY, cwd = ROOT 
       newOnly: show(hunks(git, replay.tree, newSha, file)) });
   }
 
-  changes.push(...comparePatches(git, [oldBase, oldSha], [newBase, newSha], 'branch'));
+  changes.push(...comparePatches(git, [oldBase, oldSha], [newBase, newSha], 'branch', registry));
   const pairs = commitPairs(git, oldBase, oldSha, newBase, newSha);
   let last = 0;
   for (const pair of pairs) {
@@ -184,7 +255,7 @@ function compare({ old, new: head, base, allowedRegistry = REGISTRY, cwd = ROOT 
       reasons.push(pair.old ? `commit ${pair.old} was dropped` : `commit ${pair.new} was added`);
       continue;
     }
-    if (pair.mark === '!') changes.push(...comparePatches(git, [pair.old + '^', pair.old], [pair.new + '^', pair.new], 'commit ' + pair.new));
+    if (pair.mark === '!') changes.push(...comparePatches(git, [pair.old + '^', pair.old], [pair.new + '^', pair.new], 'commit ' + pair.new, registry));
     else if (pair.mark !== '=') reasons.push(`git range-diff marked ${pair.new} "${pair.mark}"`);
   }
   // range-diff prints pairs in the new order, so the old order is what can jump.

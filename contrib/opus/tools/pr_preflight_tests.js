@@ -7,8 +7,19 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const CLI = path.resolve(__dirname, '../../../tools/ci/pr_preflight.js');
-const { REPO, deliverTo, hostedChecks, inScope, preflight } = require(CLI);
+const { REPO, cleanEnv, deliverTo, hostedChecks, inScope, preflight } = require(CLI);
 
+// What run_all_checks.js or a Git hook exports must not send the local lint to another folder.
+{
+  const saved = { ...process.env };
+  Object.assign(process.env, { VS_ROOT: 'elsewhere', GIT_DIR: 'elsewhere', GIT_INDEX_FILE: 'elsewhere' });
+  const clean = cleanEnv({ PR_BODY: 'x' });
+  for (const name of ['VS_ROOT', 'GIT_DIR', 'GIT_INDEX_FILE']) {
+    assert.ok(!(name in clean), name);
+    if (name in saved) process.env[name] = saved[name]; else delete process.env[name];
+  }
+  assert.equal(clean.PR_BODY, 'x');
+}
 // Shapes taken from real issues.
 for (const [line, expected] of [
   ['godot/fx/, godot/tools/ci/godot_checks.txt', ['godot/fx/', 'godot/tools/ci/godot_checks.txt']],

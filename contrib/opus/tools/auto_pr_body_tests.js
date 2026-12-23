@@ -204,15 +204,15 @@ for (const action of ['create', 'edit']) {
 // Issue 1135, then the Board on Nov 23 (RULEBOOK 2.5, R288): every refresh says Refs, never a closing word.
 const refreshMessage = `${title}\n\n${report}`;
 const refreshFooter = `Refreshed from the latest push to branch ${branch}. The Board reviews and merges.`;
-const refreshed = framed(`\n${report}\n\n${refreshFooter}\n\nRefs #1098\n`);
-// A body from before R594: generated text only, no marker, ending in the workflow's own line.
+const refreshed = notes => framed(`\n${report}\n\n${refreshFooter}\n\nRefs #1098\n`, notes);
+// A body from before R594: no block, ending in the workflow's own line. The text above that line may be a hand note, so it stays.
 const older = text => `${text}\n\nOpened automatically from branch ${branch}. The Board reviews and merges.\n`;
 assert.equal(send('edit', refreshMessage, branch, older('Older report\n\nRefs #1098\nCloses #727')),
-  refreshed, 'keep Refs for this issue');
+  refreshed('Older report\n\nRefs #1098\nRefs #727'), 'keep Refs for this issue');
 assert.equal(send('edit', `${refreshMessage}\n\nFIXES: #1098\nCloses #727`, branch, 'Refs #1098'),
   framed(`\n${report}\n\nRefs #1098\nRefs #727\n\n${refreshFooter}\n`, 'Refs #1098'), 'every closing word in the report becomes Refs');
 for (const old of ['Closes #1098', 'Refs #1098\nFIXES: #1098', 'Older report', 'Older report\n\nRefs #10980']) {
-  assert.equal(send('edit', refreshMessage, branch, older(old)), refreshed, 'a refresh never adds a closing word: ' + old);
+  assert.equal(send('edit', refreshMessage, branch, older(old)), refreshed(old.replace(/Closes|FIXES:/, 'Refs')), 'a refresh never adds a closing word: ' + old);
 }
 // The three Codex PRs the Board edited by hand (1758, 1759, 1784): a runner report ending "Closes #N" opens as Refs.
 for (const action of ['create', 'edit']) {
@@ -266,9 +266,9 @@ if (duet) {
   assert.match(merged.stdout, /is a merge commit: PR 42 text kept/);
   assert.doesNotMatch(merged.stdout, /sent edit/);
   const note = 'Board note '.repeat(500);
-  const kept = send('edit', messageWithChecks(70000).message, branch, older('Discarded summary') + '\n' + marker + '\n' + note + '\n');
+  const kept = send('edit', messageWithChecks(70000).message, branch, older('').trimStart() + '\n' + marker + '\n' + note + '\n');
   assert.ok(kept.startsWith(`${marker}\n${note}\n\n${blockStart}\n`), 'keep the complete note even when the new report has to be cut');
-  assert.ok(!kept.includes('Discarded summary'));
+  assert.ok(!kept.includes('Opened automatically'), 'the old footer goes');
   assert.equal(send('edit', refreshMessage, branch, kept), framed(`\n${report}\n\n${refreshFooter}\n\nRefs #1098\n`, note),
     'repeated refresh must not add blank lines');
 
@@ -298,15 +298,21 @@ if (duet) {
     assert.equal(mended.split(blockEnd).length, 2);
   }
   // Bodies from before this change.
-  for (const [name, body] of [
+  for (const [name, body, notes = handNotes] of [
     ['hand-written, no marker', handNotes],
     ['hand-written above a marker', handNotes + '\n\n' + marker],
     ['hand-written under a marker on line 1', marker + '\n' + handNotes],
-    ['generated above the marker', older('Old report') + '\nRefs #1098\n\n' + marker + '\n' + handNotes],
-    ['generated, then a note with no marker', older('Old report') + '\nRefs #1098\n\n' + handNotes],
-    ['cut report above the marker', 'Old report\n\n(Report cut to fit. Full text is in the head commit message.)\n\nRefs #1098\n\n' + marker + '\n' + handNotes],
+    ['footer above the marker', older('').trimStart() + '\nRefs #1098\n\n' + marker + '\n' + handNotes],
+    ['footer, then a note with no marker', older('').trimStart() + '\nRefs #1098\n\n' + handNotes],
+    // R1 on PR 4364: the marker is on line 7 and a person typed line 1 above the old report. Both stay.
+    ['a note typed above the old report', older('Hand note: keep me\n\nOld report') + '\nRefs #1098\n' + marker + '\n' + handNotes,
+      'Hand note: keep me\n\nOld report\n\n' + handNotes],
+    ['a note typed between the footer and the marker', older('Old report') + '\nRefs #1098\n\nTyped here\n\n' + marker + '\n' + handNotes,
+      'Old report\n\nTyped here\n\n' + handNotes],
+    ['a cut report above the marker', 'Old report\n\n(Report cut to fit. Full text is in the head commit message.)\n\nRefs #1098\n\n' + marker + '\n' + handNotes,
+      'Old report\n\n' + handNotes],
   ]) {
-    const migrated = framed(`\nReport 1\n\n${refreshFooter}\n\nRefs #1098\n`, handNotes);
+    const migrated = framed(`\nReport 1\n\n${refreshFooter}\n\nRefs #1098\n`, notes);
     assert.equal(send('edit', `${title}\n\nReport 1`, branch, body), migrated, name);
     assert.equal(send('edit', `${title}\n\nReport 1`, branch, migrated), migrated, name + ', second refresh');
   }

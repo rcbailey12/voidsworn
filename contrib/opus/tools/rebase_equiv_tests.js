@@ -103,6 +103,47 @@ try {
   check("registry: main's row dropped", 'CHANGED', old, head({}, [row]), main);
   check('registry: not allowed, so its order counts', 'CHANGED', old, head({}, [row, theirs]), main, undefined, []);
 
+  // Main changed what a hunk sits in, and git still replays it cleanly. The added and removed lines and the replayed tree
+  // are all as reviewed, so only the enclosing lines show it (R1 on PR 4364).
+  const sits = (name, expected, file, before, after, edit, test) => {
+    assert.notEqual(edit(before), before, name);
+    assert.notEqual(edit(after), after, name);
+    const from = commit(root, { [file]: before }, 'Start'), to = commit(from, { [file]: after }, 'Main ' + name);
+    check(name, expected, commit(from, { [file]: edit(before) }, 'Mine'), commit(to, { [file]: edit(after) }, 'Mine'), to, r => {
+      assert.ok(!r.changes.some(c => c.where === 'tree'), name + ': git replays it cleanly');
+      if (expected === 'CHANGED') assert.ok(r.changes.some(c => /enclosing/.test(c.reason) && c.enclosing.length), name);
+      test?.(r);
+    });
+  };
+  const pair = (a, b) => `func ${a}():\n\tvar gold := 1\n\tvar cap := 9\n\tgold += 1\n\treturn gold\n\nfunc ${b}():\n\tvar cost := 2\n\tvar low := 0\n\tcost -= 1\n\treturn cost\n`;
+  const plusFive = text => text.replace('gold += 1', 'gold += 5');
+  sits('two functions swapped names', 'CHANGED', 'godot/bank.gd', pair('grant', 'charge'), pair('charge', 'grant'), plusFive, r => {
+    const { old: was, new: now } = r.changes[0].enclosing[0];
+    assert.ok(was.includes('func grant():') && now.includes('func charge():'));
+  });
+  sits('a hunk that only adds, under a renamed function', 'CHANGED', 'godot/bank.gd', pair('grant', 'charge'), pair('charge', 'grant'),
+    text => text.replace('\tvar cap := 9\n', '\tvar cap := 9\n\tcap += 5\n'));
+  sits('a hunk that only deletes, under a renamed function', 'CHANGED', 'godot/bank.gd', pair('grant', 'charge'), pair('charge', 'grant'),
+    text => text.replace('\tgold += 1\n', ''));
+  sits('the enclosing function got another argument', 'CHANGED', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'charge').replace('grant()', 'grant(twice)'), plusFive);
+  sits('another function was renamed', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'spend'), plusFive);
+  sits('a new function and comments came above', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'),
+    '# Bank\nfunc fresh():\n\tpass\n\n' + pair('grant', 'charge').replace('\tvar gold', '# old note\n\t# gold\n\tvar gold'), plusFive);
+  const classes = (a, b) => ['class ' + a + ':', '\tfunc step():', '\t\tvar n := 1', '\t\tn += 1', '\t\treturn n', '', 'class ' + b + ':', '\tfunc step():', '\t\treturn 0', ''].join('\n');
+  sits('two inner classes swapped names', 'CHANGED', 'godot/inner.gd', classes('Hull', 'Shield'), classes('Shield', 'Hull'), text => text.replace('n += 1', 'n += 5'));
+  const branchy = test => ['func hit(hp):', '\tif ' + test + ':', '\t\tvar n := 1', '\t\tn += 1', '\t\treturn n', '\treturn 0', ''].join('\n');
+  sits('the condition around the hunk flipped', 'CHANGED', 'godot/hit.gd', branchy('hp > 0'), branchy('hp <= 0'), text => text.replace('n += 1', 'n += 5'));
+  const braces = (a, b) => [a, b].map((name, i) => `void ${name}()\n{\n  float x = ${i}.0;\n  float y = ${i}.5;\n  use${i}(x);\n}\n`).join('');
+  sits('a brace on its own line', 'CHANGED', 'godot/two.gdshader', braces('vertex', 'fragment'), braces('fragment', 'vertex'), text => text.replace('use0(x)', 'use0(y)'));
+  const shaders = (a, b) => [a, b].map((name, i) => `const ${name} := """\nvoid fragment() {\n  float x = ${i}.0;\n  float y = ${i}.5;\n  use${i}(x);\n}\n"""\n`).join('');
+  sits('two embedded shaders swapped constants', 'CHANGED', 'godot/fx.gd', shaders('SMOKE', 'FIRE'), shaders('FIRE', 'SMOKE'), text => text.replace('use0(x)', 'use0(y)'));
+  const scene = (a, b) => [a, b].map((name, i) => `[node name="${name}" type="Node${i}"]\nwidth = ${i}\nheight = ${i}\ndepth${i} = 1\n\n`).join('');
+  sits('two scene nodes swapped names', 'CHANGED', 'godot/a.tscn', scene('Left', 'Right'), scene('Right', 'Left'), text => text.replace('depth0 = 1', 'depth0 = 5'));
+  const table = (a, b) => `[\n  {\n    "id": "${a}",\n    "hp": 1,\n    "cost": 10\n  },\n  {\n    "id": "${b}",\n    "hp": 2,\n    "cost": 20\n  }\n]\n`;
+  sits('two table entries swapped ids', 'CHANGED', 'godot/ships.json', table('scout', 'tank'), table('tank', 'scout'), text => text.replace('"cost": 10', '"cost": 15'));
+  const prose = (a, b) => `# Guide\n\n## ${a}\n\nFirst line.\nDo the first thing.\n\n## ${b}\n\nSecond line.\nDo the second thing.\n`;
+  sits('two headings swapped', 'CHANGED', 'docs/guide.md', prose('Allowed', 'Forbidden'), prose('Forbidden', 'Allowed'), text => text.replace('the first thing', 'the first two things'));
+
   // Commits: added, dropped, reordered.
   const extra = commit(good, { 'other.txt': 'z\n' }, 'Extra');
   check('an extra commit', 'CHANGED', old, extra, main, r => assert.ok(r.reasons.some(x => x === `commit ${extra} was added`)));

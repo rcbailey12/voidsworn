@@ -380,12 +380,13 @@ to the builder. It never uses up a review round. Passing the gate is not a revie
 non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
 `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main` decides, never a person's reading.
 Only its answer `EQUIVALENT` counts: git's own replay of the reviewed branch gives the same files, and every added and removed
-line is the reviewed one. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
+line is the reviewed one, inside the same function, class, block or section as before. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
 another order. One changed line, a conflict resolved by hand or an added commit is `CHANGED` and gets two new blind reviews.
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
 Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The
-helper runs the comparison again, needs both `CODE PASS` comments on the PR at the reviewed commit, and refuses if any
-reviewer still holds. Rules for pictures and sound are unchanged.
+helper runs the comparison again, needs both `CODE PASS` comments on the PR with the full reviewed SHA in their header, and
+refuses if any reviewer still holds. A verdict signed `Board` can hold but never counts as a family, because the seat is not
+a model. On a `work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
 
 **Cross-family review (R501, R532).** Nobody reviews their own work; Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone.
 The Dec 11 to 12 Opus-pause exception (R574) was superseded by R577 at the Dec 12 2026 6:00 PM CT reset.

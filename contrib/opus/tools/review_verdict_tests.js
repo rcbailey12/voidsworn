@@ -5,7 +5,9 @@
 // Each case asserts BOTH whether a GitHub review approval was posted AND whether `gh pr merge --auto --squash`
 // was invoked, so a single reviewer can never slip through the two-model gate (facts.json review.defaultCount: 2).
 const path = require('path');
-const { postVerdict, verdictsAt } = require('../../../tools/pc/review_verdict.js');
+const fs = require('fs'), os = require('os');
+const { spawnSync } = require('child_process');
+const { postVerdict, verdictsAt, pinnedSha } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
@@ -191,6 +193,20 @@ for (const [name, args, options, message, compare = same] of [
   ['no verdicts', carry, {}, /Found: none/],
   ['one verdict', carry, { comments: passes.slice(1) }, /Found: codex\./],
   ['two verdicts from one family', carry, { comments: [passes[1], said('Codex (review): CODE PASS at ' + OLD)] }, /Found: codex\./],
+  ['a Board pass as a second family', carry, { ref: 'codex/issue-1', comments: [passes[0], said('Board (review): CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a Board pass beside the only outside family', carry, { comments: [passes[1], said('Board blind review R1: CODE PASS at ' + OLD)] }, /Found: codex\./],
+  ['a Board hold', carry, { comments: [...passes, said('Board (review): FIX FIRST at ' + OLD)] }, /board FIX FIRST/],
+  ['a work branch with no named author', carry, { ref: 'work/issue-1-deepseek', comments: passes }, /does not say which model family built it/],
+  ['an unknown branch owner', carry, { ref: 'claudette/issue-1', comments: passes }, /does not say which model family built it/],
+  ['a named author reviewing itself', { ...carry, authorFamily: ['deepseek'] },
+    { ref: 'work/issue-1', comments: [passes[0], said('DeepSeek blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a branch suffix that contradicts the named author', { ...carry, authorFamily: ['claude'] },
+    { ref: 'work/issue-1-deepseek', comments: [passes[0], said('DeepSeek blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a named author that is also the branch owner of another family', { ...carry, authorFamily: ['neon'] }, { comments: passes }, /Found: codex\./],
+  ['an author family nobody knows', { ...carry, authorFamily: ['board'] }, { comments: passes }, /must be one of/],
+  ['a pass at a short SHA over the old base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS at 1234567\nBase ' + OLD)] }, /Found: neon\./],
+  ['a pass that names the old commit only as its base', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nBase: ' + OLD)] }, /Found: neon\./],
+  ['a pass with no commit after a hold', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE), said('Astra blind review R4: CODE PASS')] }, /codex FIX FIRST/],
   ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
   ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
   ['passes on another commit', carry, { comments: passes.map(c => said(c.body.replaceAll(OLD, BASE))) }, /Found: none/],
@@ -199,6 +215,45 @@ for (const [name, args, options, message, compare = same] of [
   ['a FIX FIRST on a head in between', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE)] }, /codex FIX FIRST/],
   ['a third reviewer holding the new head', carry, { comments: [...passes, said('DeepSeek blind review R1: BLOCKING at ' + SHA)] }, /deepseek BLOCKING/],
 ]) expectRefusal('carry-forward refuses ' + name, args, options, message, compare);
+// Whatever a receipt file holds, supplying one means it has to be a proof (R1 on PR 4364: null once merged unreviewed code).
+for (const verdict of ['CARRY FORWARD', 'MERGE', 'APPROVE']) for (const bad of [null, false, 0, '', 'EQUIVALENT', [], {}, { ...receipt, old: undefined }, { ...receipt, base: [BASE] }]) {
+  expectRefusal(verdict + ' refuses the receipt ' + JSON.stringify(bad), { ...carry, verdict, receipt: bad }, { comments: passes }, /new blind review/, same);
+}
+{
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-')), 'null.json');
+  fs.writeFileSync(file, 'null');
+  // No gh on the PATH, so this can never reach GitHub.
+  const r = spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), '1', SHA, 'board', 'MERGE', 'no-ryan-signoff', file, '--carry-forward', file],
+    { encoding: 'utf8', windowsHide: true, env: { PATH: '', Path: '', SystemRoot: process.env.SystemRoot || '' } });
+  fs.rmSync(path.dirname(file), { recursive: true });
+  if (r.status !== 1 || !/not an EQUIVALENT rebase_equiv/.test(r.stderr)) { console.log('FAIL the command line took a null receipt: ' + r.stdout + r.stderr); failed++; }
+  else console.log('PASS the command line refuses a null receipt');
+}
+expectPost('a work branch with a named author carries', { ...carry, authorFamily: ['DeepSeek'] }, { ref: 'work/issue-1-deepseek', comments: passes }, { merge: false, text: [proof] }, same);
+expectRefusal('--author-family without a receipt', { ...merge, authorFamily: ['neon'] }, {}, /only goes with/);
+for (const [text, want] of [
+  // Headers reviewers really used on PRs 4342 to 4363.
+  ['Astra blind review R5: CODE PASS at ' + OLD, OLD],
+  ['Neon blind review R1: CODE PASS (head `' + OLD + '`)', OLD],
+  ['**Opus blind review R2: FIX FIRST**, pinned to `' + OLD + '`', OLD],
+  ['Opus blind review R6: CODE PASS\n\nPinned head: `' + OLD + '` (rebased onto `origin/main` `9fab80a49`).', OLD],
+  ['Opus blind review R4: FIX FIRST\n\nReviewed head: `' + OLD + '` (base `ce614ca25`).', OLD],
+  ['Opus blind review R1: FIX FIRST\n\nHead verified twice by API and `git ls-remote`: `' + OLD + '`.', OLD],
+  ['Astra blind review R1: FIX FIRST\nReviewed ' + OLD + '. Refs #1', OLD],
+  ['Astra blind review R1: CODE PASS (base ' + BASE + ', head ' + OLD + ')', OLD],
+  // Not a pin.
+  ['Astra blind review R1: CODE PASS at 1234567\nBase ' + OLD, null],
+  ['Astra blind review R1: CODE PASS at 1234567\nHead: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\nHead: 1234567\nHead: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\nHead and base: ' + OLD, null],
+  ['Astra blind review R1: CODE PASS, base ' + OLD, null],
+  ['Astra blind review R1: CODE PASS, based at ' + OLD, null],
+  ['Astra blind review R1: CODE PASS at ' + BASE + ', then at ' + OLD, null],
+  ['Astra blind review R1: CODE PASS\n\nRebased from ' + OLD, null],
+]) {
+  const got = pinnedSha(text.split('\n'));
+  if (got !== want) { console.log('FAIL pinned ' + got + ' from: ' + text); failed++; } else console.log('PASS pin: ' + text.replace(/\s+/g, ' ').slice(0, 90));
+}
 expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { comments: passes, mainRuns: [mainRun('failure')] }, /main is red/, same);
 {
   const got = [...verdictsAt([...passes, said('Neon (review): PASS at ' + OLD), said('Board (review): MERGE at ' + OLD), said('Codex note ' + OLD)], OLD)];

@@ -102,9 +102,9 @@ function put(file, text) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, text);
 }
-function run(args, expected, body = '') {
+function run(args, expected, body = '', env = {}) {
   const result = spawnSync(process.execPath, [gate, '--base', 'base', '--json', ...args],
-    { ...opts, env: { ...process.env, PR_BODY: body } });
+    { ...opts, env: { ...process.env, PR_BODY: body, ...env } });
   const { findings, ok } = JSON.parse(result.stdout);
   assert.deepEqual(findings.map(f => f.rule).sort(), expected.sort(), result.stdout);
   assert.equal(result.status, ok ? 0 : 1);
@@ -195,14 +195,14 @@ func make():
 
   // Issue 4361: faults that used to reach blind review. The commit is what counts, even when the disk holds a repair.
   git('checkout', '-qf', '-B', 'blind', 'base');
-  const plant = (files, expected, detail) => {
+  const plant = (files, expected, detail, env) => {
     git('reset', '-q', '--hard', 'base');
     for (const [file, text] of Object.entries(files)) put(file, text);
     git('add', '.');
     git('commit', '-qm', 'Plant (Refs #1)');
     for (const file of Object.keys(files)) put(file, '');
-    const findings = run([], expected);
-    assert.ok(findings.some(f => (f.file + ' ' + f.message).includes(detail)), detail + '\n' + JSON.stringify(findings));
+    const findings = run([], expected, '', env);
+    assert.ok(findings.some(f => f.severity === 'error' && (f.file + ' ' + f.message).includes(detail)), detail + '\n' + JSON.stringify(findings));
   };
   plant({ 'godot/ui/shot.gd': 'func snap(img):\n\timg.save_png("out.png")\n' }, ['PICTURE-STAMP'], 'shot.gd:2');
   plant({ 'tools/shot.gd': 'const P := preload("res://tools/picture_provenance.gd")\nfunc snap(img):\n\tP.save_png(img, "out.png")\n' },
@@ -210,6 +210,31 @@ func make():
   plant({ 'godot/ui/test/scrape_check.gd': 'func _init():\n\tvar s := FileAccess.get_file_as_string("res://ship.gd")\n',
     'godot/tools/ci/godot_checks.txt': 'headless|ui/test/scrape_check.gd|-|-|fixture\n' }, ['SOURCE-TEXT'], 'scrape_check.gd');
   plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md');
+  // run_all_checks.js exports VS_ROOT. It must not point the skills check at a clean copy somewhere else.
+  plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md', { VS_ROOT: root });
+  // Python without Pillow still finds the fault. No Python at all is a failure, not a pass.
+  const noPillow = path.join(tmp, '.git/no-pillow');
+  fs.mkdirSync(path.join(noPillow, 'PIL'), { recursive: true });
+  fs.writeFileSync(path.join(noPillow, 'PIL/__init__.py'), 'raise ImportError("no Pillow here")\n');
+  const unstamped = { 'godot/ui/shot.gd': 'func snap(img):\n\timg.save_png("out.png")\n' };
+  plant(unstamped, ['PICTURE-STAMP'], 'shot.gd:2', { PYTHONPATH: noPillow });
+  plant(unstamped, ['PICTURE-STAMP'], 'no working Python 3', { PYTHON: path.join(noPillow, 'none') });
+  // The commit drops an exception and the disk still has it. The commit is what lands.
+  const allow = 'contrib/opus/tools/authored_fx_allow.json', shape = 'godot/fx/plain.gd';
+  git('reset', '-q', '--hard', 'base');
+  put(shape, 'func make():\n\tvar q = QuadMesh.new()\n');
+  const list = JSON.parse(fs.readFileSync(path.join(tmp, allow), 'utf8'));
+  const excepted = JSON.stringify([...list, { file: shape, function: 'make', issue: 'fixture', shapes: { QuadMesh: 1 } }]);
+  const commitAll = message => { git('add', '.'); git('commit', '-qm', message + ' (Refs #1)'); };
+  put(allow, excepted);
+  commitAll('Excepted');
+  put(allow, JSON.stringify(list));
+  run([], []);
+  commitAll('Exception dropped');
+  put(allow, excepted);
+  assert.ok(run([], ['AUTHORED-FX']).some(f => f.file === shape), 'an exception only on disk excuses nothing in the commit');
+  run(['--include-worktree'], []);
+  git('reset', '-q', '--hard', 'base');
   // Only the caller changed. The finding belongs to the shader file nobody touched (PR 4344).
   plant({ 'godot/fx/caller.gd': bound.replace(/^\tm\.set_shader_parameter.*\n/m, '') }, ['AUTHORED-FX', 'AUTHORED-FX'], 'godot/fx/shared.gdshader');
   git('reset', '-q', '--hard', 'base');

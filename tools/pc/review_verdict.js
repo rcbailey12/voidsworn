@@ -9,8 +9,12 @@ const equiv = require('../ci/rebase_equiv');
 const REPO = 'rcbailey12/voidsworn';
 const REVIEWERS = new Map([['neon', 'Neon'], ['board', 'Board'], ['codex', 'Codex']]);
 // The names reviewers open their verdicts with, by model family. Two passes from one family are one pass.
-const FAMILIES = new Map([['neon', 'neon'], ['opus', 'claude'], ['claude', 'claude'], ['board', 'claude'],
+const FAMILIES = new Map([['neon', 'neon'], ['opus', 'claude'], ['claude', 'claude'],
   ['astra', 'codex'], ['codex', 'codex'], ['deepseek', 'deepseek']]);
+// Board is a seat, and Neon, Claude or Codex can hold it. Its word can hold a PR, but it is never a family's pass.
+const SIGNERS = new Map([...FAMILIES, ['board', 'board']]);
+// Who can own a branch. Muse builds but does not review code. The API arms use OpenAI and Claude models.
+const BUILDERS = new Map([...FAMILIES, ['muse', 'muse'], ['openai', 'codex'], ['sonnet', 'claude']]);
 const CARRY = 'CARRY FORWARD';
 // These say nothing about the code, so they neither pass nor hold it.
 const NOT_CODE = ['PASS', 'MERGE', 'APPROVE', CARRY];
@@ -31,29 +35,62 @@ function approvalHeld(reviews) {
   return latest?.state === 'CHANGES_REQUESTED';
 }
 
-// The newest code verdict from each family, on this exact commit or (with no sha) on any. Comments come oldest first.
+// The one full SHA a verdict pins: on its first line, or else on the first "Head:" or "Reviewed commit:" line just under it.
+// A base, a short SHA, two candidates or a SHA with no such word before it pin nothing.
+function pinnedSha(top) {
+  const id = /\b[a-f0-9]{7,}\b/gi;
+  const first = top[0].replace(/\b(?:based?|rebased)\b.{0,30}?\b[a-f0-9]{7,}\b/gi, '');
+  if (id.test(top[0])) {
+    const pin = /\b(?:at|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i.exec(first);
+    return pin && first.match(id).length === 1 ? pin[1].toLowerCase() : null;
+  }
+  const label = top.slice(1).find(line => /^\W*(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}\b/i.test(line)) || '';
+  const pin = /^\W*(?:(?:(?:pinned|reviewed)\s+)?(?:head|commit)\b(?:(?!\bbase|\b[a-f0-9]{7,}\b)[^:])*:?|reviewed)\W*\b([a-f0-9]{40})\b/i.exec(label);
+  return pin ? pin[1].toLowerCase() : null;
+}
+
+// The model families that built a branch. A pass from any of them is a review of their own work.
+function authorFamilies(branch, named) {
+  const authors = new Set();
+  for (const name of named) {
+    const family = BUILDERS.get(String(name).trim().toLowerCase());
+    if (!family) throw new Error(`--author-family must be one of ${[...new Set(BUILDERS.values())].join(', ')}, not "${name}".`);
+    authors.add(family);
+  }
+  if (!BUILDERS.has(branch.split('/')[0]) && !authors.size) {
+    throw new Error(`The branch name ${branch} does not say which model family built it. Pass --author-family. Nothing was posted.`);
+  }
+  for (const word of branch.toLowerCase().split(/[^a-z]+/)) if (BUILDERS.has(word)) authors.add(BUILDERS.get(word));
+  return authors;
+}
+
+// The newest code verdict from each signer, on this exact commit or (with no sha) on any. Comments come oldest first.
 function verdictsAt(comments, sha) {
   const latest = new Map();
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
     const top = String(body || '').split(/\r?\n/).slice(0, 6);
     const m = /^\W*(\w+) (?:blind review R\d+|\(review\)): \W*([A-Z][A-Z ]*[A-Z])\b/.exec(top[0]);
-    const family = FAMILIES.get(m?.[1].toLowerCase());
-    // A re-review also names older commits and the base. The first full SHA is the one it pins.
-    const pinned = /\b[a-f0-9]{40}\b/i.exec(top.join('\n'))?.[0].toLowerCase();
-    if (family && !NOT_CODE.includes(m[2]) && (!sha || pinned === sha)) latest.set(family, m[2]);
+    const signer = SIGNERS.get(m?.[1].toLowerCase());
+    if (!signer || NOT_CODE.includes(m[2])) continue;
+    const pinned = pinnedSha(top);
+    // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
+    if (sha ? pinned === sha : pinned || m[2] !== 'CODE PASS') latest.set(signer, m[2]);
   }
   return latest;
 }
 
 // R594: a rebase that changed nothing but its base keeps the two CODE PASS verdicts of the commit they were given on.
 // The receipt only says what to prove. The proof is run again here, on this PC's own Git objects.
-function checkCarry({ receipt, sha, pr, branch, api, compare }) {
+function checkReceipt(receipt, sha) {
   if (receipt?.tool !== 'rebase_equiv' || receipt.version !== equiv.VERSION || receipt.status !== 'EQUIVALENT' ||
-      ![receipt.old, receipt.new, receipt.base].every(id => /^[a-f0-9]{40}$/.test(id))) {
+      ![receipt.old, receipt.new, receipt.base].every(id => typeof id === 'string' && /^[a-f0-9]{40}$/.test(id))) {
     throw new Error('The carry-forward receipt is not an EQUIVALENT rebase_equiv.js result. This head needs a new blind review.');
   }
   if (receipt.new !== sha || receipt.old === sha) throw new Error('The carry-forward receipt is for another head. Nothing was posted.');
+}
+
+function checkCarry({ receipt, sha, pr, authors, api, compare }) {
   const against = api(`repos/${REPO}/compare/${receipt.base}...main`);
   if (!['ahead', 'identical'].includes(against.status)) throw new Error('The carry-forward receipt was made against a base that is not on main.');
   // Default registries only, whatever the receipt used.
@@ -63,10 +100,11 @@ function checkCarry({ receipt, sha, pr, branch, api, compare }) {
   }
   const comments = api(`repos/${REPO}/issues/${pr}/comments`, ['--paginate', '--slurp']).flat();
   const before = verdictsAt(comments, receipt.old);
-  // Nobody reviews their own work: a pass from the family that owns the branch does not count.
-  const author = FAMILIES.get(branch.split('/')[0]);
-  const passed = [...before].filter(([family, verdict]) => verdict === 'CODE PASS' && family !== author).map(([family]) => family).sort();
-  // Any other word is a hold, at the old commit, at this one, or as a family's newest word on a commit in between.
+  // Nobody reviews their own work: a pass from a family that built the branch does not count. Neither does the Board seat's.
+  const families = new Set(FAMILIES.values());
+  const passed = [...before].filter(([signer, verdict]) => verdict === 'CODE PASS' && families.has(signer) && !authors.has(signer))
+    .map(([signer]) => signer).sort();
+  // Any other word is a hold, at the old commit, at this one, or as a signer's newest word on a commit in between.
   const held = [...before, ...verdictsAt(comments, sha), ...verdictsAt(comments)].filter(([, verdict]) => verdict !== 'CODE PASS');
   if (held.length) throw new Error('A review still holds this PR: ' + [...new Set(held.map(hold => hold.join(' ')))].join(', '));
   if (passed.length < 2) {
@@ -82,7 +120,7 @@ function mainChecks(api) {
   return runs.find(r => r.head_branch === 'main' && r.status === 'completed' && !['cancelled', 'skipped', 'neutral', 'stale'].includes(r.conclusion));
 }
 
-function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false }, run = gh, compare = equiv.compare) {
+function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [] }, run = gh, compare = equiv.compare) {
   if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/i.test(sha) || !REVIEWERS.has(reviewer) ||
       !verdict?.trim() || /[\r\n]/.test(verdict) || !['no-ryan-signoff', 'hold-for-ryan'].includes(signoff)) {
     throw new Error('Expected a PR number, full reviewed SHA, reviewer, verdict and explicit sign-off status.');
@@ -91,10 +129,14 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   verdict = verdict.trim().toUpperCase();
   const pull = `repos/${REPO}/pulls/${pr}`;
   const approves = ['MERGE', 'APPROVE'].includes(verdict);
-  if (Boolean(receipt) !== (verdict === CARRY) && !(receipt && approves)) {
+  // Supplied means supplied. A receipt file that holds null or anything else but a proof is refused, never skipped.
+  const carries = receipt !== undefined;
+  if (carries !== (verdict === CARRY) && !(carries && approves)) {
     throw new Error(`A carry-forward receipt goes with ${CARRY}, MERGE or APPROVE, and ${CARRY} needs one.`);
   }
-  if (receipt && reviewer !== 'board') throw new Error('Only the Board carries reviews forward.');
+  if (carries && reviewer !== 'board') throw new Error('Only the Board carries reviews forward.');
+  if (authorFamily.length && !carries) throw new Error('--author-family only goes with a carry-forward receipt.');
+  if (carries) checkReceipt(receipt, sha);
   if (repairMain && !approves) throw new Error('--repair-main only goes with MERGE or APPROVE.');
   let body = `${REVIEWERS.get(reviewer)} (review): ${verdict} at ${sha}${notes.trim() ? `\n\n${notes.trimEnd()}` : ''}`;
   const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
@@ -117,9 +159,10 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   // cannot merge a PR before the two-model cross-review (facts.json review.defaultCount: 2) completes.
   // Keep the reviewer's exact verdict in the first line for the waiting-work list.
   // CARRY FORWARD (R594) records that earlier CODE PASS verdicts hold after a pure rebase. It is a comment too.
-  if (receipt) {
+  if (carries) {
+    const authors = authorFamilies(info.head.ref, authorFamily);
     if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('Carry-forward waits for green All checks at the new head. Nothing was posted.');
-    body += '\n\n' + checkCarry({ receipt, sha, pr, branch: info.head.ref, api, compare });
+    body += '\n\n' + checkCarry({ receipt, sha, pr, authors, api, compare });
   }
   if (!approves) {
     const result = comment('Verdict posted without approval.');
@@ -165,18 +208,20 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
 
 if (require.main === module) {
   try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' } } });
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' },
+      'author-family': { type: 'string', multiple: true } } });
     const [pr, sha, reviewer, verdict, signoff, notesFile] = positionals;
     if (positionals.length !== 6) {
       throw new Error('Usage: node tools/pc/review_verdict.js PR SHA neon|board|codex "VERDICT" no-ryan-signoff|hold-for-ryan NOTES_FILE ' +
-        '[--carry-forward RECEIPT.json] [--repair-main]');
+        '[--carry-forward RECEIPT.json [--author-family neon|claude|codex|deepseek|muse]...] [--repair-main]');
     }
     const receipt = values['carry-forward'] === undefined ? undefined : JSON.parse(readFileSync(values['carry-forward'], 'utf8').replace(/^\uFEFF/, ''));
-    console.log(postVerdict({ pr, sha, reviewer, verdict, signoff, notes: readFileSync(notesFile, 'utf8'), receipt, repairMain: values['repair-main'] }));
+    console.log(postVerdict({ pr, sha, reviewer, verdict, signoff, notes: readFileSync(notesFile, 'utf8'), receipt, repairMain: values['repair-main'],
+      authorFamily: values['author-family'] }));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
   }
 }
 
-module.exports = { postVerdict, verdictsAt };
+module.exports = { postVerdict, verdictsAt, pinnedSha };
