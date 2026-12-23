@@ -489,8 +489,11 @@ static func flagship_name(run: Dictionary) -> String:
 	return ""
 
 
+const LEGACY_PLAYTIME_CAP_MS := 6.0 * 3600000.0
+
+
 # Called once per run, at its end screen. Returns the summary row it added to the history.
-func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false) -> Dictionary:
+func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", abandoned := false, active_mins = null) -> Dictionary:
 	var L := _live(run)
 	if bool(L.get("ended", false)):
 		return P["history"][P["history"].size() - 1] if P["history"].size() > 0 else {}
@@ -529,8 +532,12 @@ func record_run_end(run: Dictionary, victory: bool, admiral_name: String = "", a
 	if not abandoned and float(T["runs"]) >= 10 and not P["medals"].has("long_service"):
 		award("long_service")
 	var mins := 0
-	if float(run.get("t0", 0)) > 0:
-		mins = maxi(1, int(round((Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])) / 60000.0)))
+	if active_mins is int or active_mins is float:
+		mins = maxi(1, int(round(float(active_mins))))
+	elif float(run.get("t0", 0)) > 0:
+		var wall_ms := Time.get_unix_time_from_system() * 1000.0 - float(run["t0"])
+		if wall_ms > 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
+			mins = maxi(1, int(round(wall_ms / 60000.0)))
 	var row := {"t": int(Time.get_unix_time_from_system()), "admiral": adm_id, "admiral_name": admiral_name, "fac": fac, "victory": victory,
 		"abandoned": abandoned, "sector": int(run.get("sector", 1)), "battles": int(L["battles"]), "kills": int(L["kills"]), "lost": int(L["lost"]),
 		"title": title["id"], "title_name": title["name"], "flagship": fname, "mins": mins}

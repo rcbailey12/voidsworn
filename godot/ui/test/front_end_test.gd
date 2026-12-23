@@ -485,6 +485,11 @@ func title_checks(snd: FakeSound) -> void:
 	await frames()
 	var tr: Rect2 = t.toast_lbl.get_global_rect()
 	check(t.toast_lbl.grow_vertical == Control.GROW_DIRECTION_BEGIN and tr.end.y <= vs.y - 1 and t.toast_lbl.get_line_count() > 1, "a wrapped toast grows up and stays on screen (bottom %d of %d)" % [int(tr.end.y), int(vs.y)])
+	# Issue 4388 (note_016-copy): playtest notice never claims carriers and battleships
+	var title_src := FileAccess.get_file_as_string("res://main/title.gd")
+	var cui_src := FileAccess.get_file_as_string("res://ui/campaign/campaign_ui.gd")
+	check(not title_src.contains("carriers and battleships") and not cui_src.contains("carriers and battleships"),
+		"playtest notice never contains 'carriers and battleships'")
 	t.queue_free(); m.queue_free(); UiScale.set_player(1.0)
 	await frames()
 
@@ -519,6 +524,13 @@ func campaign_checks(snd: FakeSound) -> void:
 	UiScale.set_player(1.3)
 	var ui = UI.new(); root.add_child(ui); ui.bind(C); ui.use_3d_map = false
 	await frames()
+	var prev_playtest: bool = C.playtest_default
+	C.playtest_default = true; C.titleScreen(); await frames()
+	var title_labels: Array = ui.page_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)
+	check(title_labels.any(func(s): return str(s).contains("Playtest: every admiral, hull and variant unlocked"))
+		and not title_labels.any(func(s): return str(s).contains("carriers and battleships")),
+		"campaign title playtest notice uses honest unlocked copy")
+	C.playtest_default = prev_playtest
 	C.act("newRunScreen"); await frames(4)
 	check(str(C.page["kind"]) == "admiral", "the setup page opens")
 	var mus := FakeMusic.new(); mus.name = "Main"; root.add_child(mus); await frames()

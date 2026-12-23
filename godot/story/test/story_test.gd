@@ -33,6 +33,7 @@ func _initialize() -> void:
 	if a.size() > 0:
 		runs = int(a[0])
 	t_data()
+	t_sector_line()
 	t_titles()
 	t_career()
 	t_allies()
@@ -192,6 +193,22 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 			"lore: tables.json has ten unique Chorus hunter names in %s" % part)
 
 
+func t_sector_line() -> void:
+	# Issue 4388 (note_006): sector_line() returns one concise voice beat (by_enemy alone, never by_enemy + by_cond);
+	# by_cond is used only as fallback when by_enemy is missing.
+	var S = StoryScript.new()
+	var run := {"fac": "sunward", "admiral": "vex", "sector": 1, "flags": {}, "map": {"fac": "meridian", "cond": "ion"}}
+	var enemy_beat := str(S.SIT["by_enemy"]["sunward"]["meridian"][0])
+	var cond_beat := str(S.SIT["by_cond"]["sunward"]["ion"])
+	var got: String = S.sector_line(run)
+	ok(got.contains(enemy_beat) and not got.contains(cond_beat),
+		"sector_line: returns single concise by_enemy beat without concatenating by_cond (%s)" % got)
+	var fallback_run := {"fac": "sunward", "admiral": "vex", "sector": 1, "flags": {}, "map": {"fac": "unknown_fac", "cond": "ion"}}
+	var fb: String = S.sector_line(fallback_run)
+	ok(fb.contains(cond_beat), "sector_line: falls back to by_cond when by_enemy is missing (%s)" % fb)
+	S.free()
+
+
 # ---------------------------------------------------------------- 2. titles
 
 func _L(over: Dictionary) -> Dictionary:
@@ -276,6 +293,12 @@ func t_career() -> void:
 	c.record_battle(run, _B("battle", true, 0, 2, us), "win")
 	ok(c.P["medals"].has("unbroken"), "career: Unbroken for sector II cleared without a loss")
 	var row: Dictionary = c.record_run_end(run, true, "First Claw Dorrin Nine-Weld")
+	ok(int(row.get("mins", -1)) == 0, "career: legacy >6h wall-clock t0 records 0 mins instead of inflated wall time")
+	var c_act = Career.new()
+	c_act.persist = false
+	var active_run := {"t0": 1001, "admiral": "grax", "fac": "hullbreakers", "sector": 1}
+	var active_row: Dictionary = c_act.record_run_end(active_run, false, "First Claw Dorrin Nine-Weld", false, 18.0)
+	ok(int(active_row.get("mins", -1)) == 18, "career: record_run_end stores active_mins when provided (got %s)" % str(active_row.get("mins")))
 	ok(str(row.get("title", "")) == "brawler" and str(row.get("title_name", "")) == "the Hull-Ripper", "career: run title (got %s %s)" % [row.get("title"), row.get("title_name")])
 	ok(c.P["medals"].has("victor") and c.P["medals"].has("heat_victor"), "career: victor and threat medals")
 	ok(int(c.P["admirals"]["grax"]["runs"]) == 1 and int(c.P["admirals"]["grax"]["wins"]) == 1 and c.P["admirals"]["grax"]["flagships"] == ["Rust Bucket"], "career: admiral record")

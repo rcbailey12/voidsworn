@@ -142,6 +142,7 @@ func readability(tag: String) -> void:
 		for bg in [Color.BLACK, Color.WHITE]:
 			var backing = bg.blend(Color(0, 0, 0, GS.LEDGER_VEIL_MIN))
 			worst = minf(worst, contrast(actual_color, backing))
+		worst = minf(worst, contrast(actual_color, T3.GUNMETAL))
 		if n is Label:
 			for rect in glyph_rects(n): boxes.append({"r": rect, "text": n.text})
 		elif n is Button:
@@ -157,6 +158,8 @@ func readability(tag: String) -> void:
 		var style = b.get_theme_stylebox("normal")
 		if style is StyleBoxTexture and style.texture == ember_tex: boxes_in_ember += 1
 	check(boxes_in_ember == 1, tag + ": one ember action box")
+	var sheet: Control = L.find_child("DebriefSheet", true, false)
+	check(sheet is PanelContainer and sheet.get_meta("t3_style", &"") == T3.IDENTITY, tag + ": framed Tier 3 IDENTITY sheet")
 	check(strengths.has(UiF2.TEXT_PRIMARY) and strengths.has(UiF2.TEXT_SECONDARY) and strengths.has(UiF2.TEXT_MUTED), tag + ": three text strengths (the kit's text, text_quiet, text_dim)")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
@@ -422,6 +425,47 @@ func _progression_checks() -> void:
 	story.queue_free()
 	UiScale.set_player(1.0)
 
+func _playtime_checks() -> void:
+	# Issue 4388 (note_002): active playtime ignores overnight pauses, clamps sleep spikes, formats >= 60m as 1h 12m,
+	# and guards legacy > 6h wall-clock t0 fallbacks as "--" instead of printing 2853m.
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	ui._rescale()
+	C.fixed_clock = false
+	C.META = C.migrateMeta(C.defaultMeta())
+	C.META["opts"]["playtestAll"] = false
+	C.META["admirals"]["vex"] = true
+	C.tel_log.clear()
+	C.newRun("vex", "sunward")
+	C.RUN["t0"] = C.now_ms() - 2853.0 * 60000.0
+	C.tick_active_play(99999.0)   # OS sleep spike clamps to 1.0s
+	check(is_equal_approx(C.run_active_ms, 1000.0), "playtime: dt spike clamps to 1s (got %.1f ms)" % C.run_active_ms)
+	for _i in 1079:
+		C.tick_active_play(1.0)
+	C.endRun(false)
+	await frames()
+	var txt18 := all_text(ui.debrief)
+	check(is_equal_approx(float(C.page["data"].get("mins", -1.0)), 18.0) and txt18.contains("18m") and not txt18.contains("2853m"),
+		"playtime: overnight wall-clock gap with 18m active ticks reports 18m (got %s)" % str(C.page["data"].get("mins")))
+	# 72 minutes active play formats as "1h 12m"
+	C.newRun("vex", "sunward")
+	for _i in 4320:
+		C.tick_active_play(1.0)
+	C.endRun(false)
+	await frames()
+	var txt72 := all_text(ui.debrief)
+	check(is_equal_approx(float(C.page["data"].get("mins", -1.0)), 72.0) and txt72.contains("1h 12m"),
+		"playtime: 72m active play formats as 1h 12m")
+	# Legacy pre-patch save with > 6h wall-clock gap and 0 active ticks shows "--" instead of 2853m
+	C.newRun("vex", "sunward")
+	C.RUN["t0"] = C.now_ms() - 2853.0 * 60000.0
+	C.endRun(false)
+	await frames()
+	var txt_legacy := all_text(ui.debrief)
+	check(C.page["data"].get("mins") == null and txt_legacy.contains("--") and not txt_legacy.contains("2853m"),
+		"playtime: legacy >6h gap with 0 active ticks omits inflation and shows --")
+	C.fixed_clock = true
+
 func run() -> void:
 	var args = OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "--shots":
@@ -650,6 +694,7 @@ func run() -> void:
 	if shots == "":
 		await save_failure_checks()
 		await _progression_checks()
+		await _playtime_checks()
 	print("DB1: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)

@@ -184,10 +184,41 @@ func _case_guards() -> void:
 	if other != "": C.ACT_buyHull(other)
 	_check(_fleet_sig(C) == before, "(4) bad shop arguments and a hull this yard does not sell change nothing")
 
+func _case_active_playtime() -> void:
+	var path := DIR.path_join("playtime.json")
+	var C = Campaign.new(); C.load_tables(); C.fixed_clock = false; C.persist_on = true; C.save_path = path
+	C.rng.rnd_seed(4388); C.META = C.defaultMeta()
+	C.newRun("vex", "sunward", {})
+	var keys_before: Array = C.RUN.keys().duplicate()
+	keys_before.sort()
+	for _i in 600:
+		C.tick_active_play(1.0)
+	C.tick_active_play(99999.0)   # clamped to 1s
+	C.saveRun()
+	var keys_after: Array = C.RUN.keys().duplicate()
+	keys_after.sort()
+	_check(keys_after == keys_before and not C.RUN.has("runPlayMs") and not C.RUN.has("runPlayTag"),
+		"(5) active playtime adds zero keys to C.RUN")
+	var saved_json = JSON.parse_string(C.save_text())
+	_check(saved_json is Dictionary and saved_json.has("runPlayMs") and saved_json.has("runPlayTag") and not saved_json["run"].has("runPlayMs"),
+		"(5) save_text stores runPlayMs/runPlayTag at top level outside run/meta")
+	var D = Campaign.new(); D.load_tables(); D.fixed_clock = false; D.persist_on = true; D.save_path = path
+	D.persist_load(); D.titleScreen(); D.act("continueRun")
+	_check(is_equal_approx(D.run_active_ms, 601000.0),
+		"(5) active playtime survives save and cold Continue (got %.1f ms)" % D.run_active_ms)
+	# Tag mismatch ignores stale runPlayMs
+	saved_json["runPlayTag"] = "wrong:tag"
+	D.load_save_text(JSON.stringify(saved_json))
+	_check(is_zero_approx(D.run_active_ms), "(5) mismatched runPlayTag ignores stale runPlayMs")
+	# newRun resets active playtime
+	D.newRun("vex", "sunward", {})
+	_check(is_zero_approx(D.run_active_ms), "(5) newRun resets run_active_ms to 0")
+
 func _init() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
 	_case_yard_promotion()
+	_case_active_playtime()
 	_rmdir(DIR)
 	print("Issue 1556 campaign save tests: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)

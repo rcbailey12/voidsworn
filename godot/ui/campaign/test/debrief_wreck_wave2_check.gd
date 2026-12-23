@@ -197,6 +197,10 @@ func db1_case(tag: String, records: Array) -> void:
 	var L = ui.debrief
 	check(L != null and not L._compact, tag + ": the full DB1 sheet")
 	if L == null: return
+	var sheet: Control = L.find_child("DebriefSheet", true, false)
+	check(sheet is PanelContainer and sheet.get_meta("t3_style", &"") == T3.IDENTITY, tag + ": Tier 3 IDENTITY sheet wraps debrief")
+	if root.size == Vector2i(1920, 1080) and is_equal_approx(UiScale.player, 1.0):
+		check(L.sheet_content != null and L.sheet_content.size.y <= 1080.0 + 1.0, tag + ": 1.0x debrief fits <= 1080 px (%.0f)" % (L.sheet_content.size.y if L.sheet_content != null else -1.0))
 	var k: float = L.k
 	var spot: Control = L.find_child("LossSpotlight", true, false)
 	check(spot != null, tag + ": the named loss spotlight is on the page")

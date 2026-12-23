@@ -128,6 +128,48 @@ static func hunter_node_is(C, n) -> bool:
 	return C.hunterNodeIs(n, N) if _jt(N) and n != null else false
 
 
+# Issue 4388 (note_015): read-only certainty for map diamonds without changing campaign.gd hunterNodeIs() rules or state.
+# Returns "certain" when the meeting is guaranteed on this exact stop (revived Eclipse boss, an immediately available
+# Hunter stop, or the sole reachable Hunter-flagged bottleneck left in the sector), "possible" when downstream or shared
+# among multiple candidates, or "" when not a Hunter stop.
+static func hunter_node_certainty(C, node, N0 = null) -> String:
+	if C == null or C.RUN == null or node == null or _jt(node.get("done")):
+		return ""
+	var N = N0 if _jt(N0) else hunter_read(C)
+	if not _jt(N) or not C.hunterNodeIs(node, N):
+		return ""
+	if C.hunterBossOnly(N):
+		return "certain"
+	var nid := str(node["id"])
+	var avail: Array = C.availableNodes()
+	if avail.has(nid):
+		return "certain"
+	var next_by_id := {}
+	for e in C.RUN["map"]["edges"]:
+		var src := str(e[0])
+		if not next_by_id.has(src):
+			next_by_id[src] = []
+		next_by_id[src].append(str(e[1]))
+	var reachable := {}
+	var pending: Array = avail.duplicate()
+	while not pending.is_empty():
+		var cur := str(pending.pop_back())
+		if reachable.has(cur):
+			continue
+		reachable[cur] = true
+		pending.append_array(next_by_id.get(cur, []))
+	var hunter_nodes := 0
+	for rid in reachable:
+		var rn = C.findNode(rid)
+		if rn != null and not _jt(rn.get("done")) and C.hunterNodeIs(rn, N):
+			hunter_nodes += 1
+			if hunter_nodes > 1:
+				break
+	if hunter_nodes == 1 and reachable.has(nid):
+		return "certain"
+	return "possible"
+
+
 # his faction's behaviour table (campaign.gd hunterBeh for a commander already read)
 static func hunter_beh(C, N) -> Dictionary:
 	return C.hunterBeh(N) if _jt(N) else {}
@@ -347,7 +389,7 @@ static func stop(C, n) -> Dictionary:
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
-		"shape": "", "place": "", "reward": "", "reward_min": false, "hunter": false}
+		"shape": "", "place": "", "reward": "", "reward_min": false, "hunter": false, "hunter_certain": false}
 	if not fight:
 		if is_ch and t == "shipyard":
 			row["note"] = "grow, regrow, evolve"
@@ -364,6 +406,7 @@ static func stop(C, n) -> Dictionary:
 	row["fac"] = str(fac); row["fac_name"] = str(C.FACTIONS[fac]["n"]) if C.FACTIONS.has(fac) else ""
 	row["rival"] = t == "battle" and str(fac) != str(C.RUN["map"]["fac"])
 	row["hunter"] = hunter_here
+	row["hunter_certain"] = hunter_here and hunter_node_certainty(C, n) == "certain"
 	if t == "boss":
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):

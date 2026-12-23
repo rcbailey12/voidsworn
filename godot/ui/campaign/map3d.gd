@@ -1521,7 +1521,9 @@ func _refresh() -> void:
 		# your stop and the next jumps keep full models; stops further on are smaller and darker; behind you or cut off, dimmer still
 		_set_tier(d, 0 if (current or av.has(id)) else (2 if (done or bypassed) else 1))
 		if not done: _danger[id] = intel.danger(n)
-		d["hunter"] = not done and View.hunter_node_is(C, n)   # issue 1175: rest and event stops in column 4 too
+		var h_cert := "" if done else View.hunter_node_certainty(C, n)
+		d["hunter"] = h_cert != ""   # issue 1175: rest and event stops in column 4 too
+		d["hunter_certain"] = h_cert == "certain"   # issue 4388: filled diamond only when guaranteed next or sole bottleneck
 		if not done or current: _kb_order.append(id)
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
@@ -2071,6 +2073,8 @@ func _draw_overlay() -> void:
 	_icon_hits.clear()
 	_body_hits.clear()
 	_hunter_marks.clear()
+	hunter_certain_marks.clear()
+	hunter_possible_marks.clear()
 	hunter_ghost_marks.clear()
 	warn_marks.clear()
 	hunter_callout_rect = Rect2()
@@ -2130,10 +2134,18 @@ func _draw_overlay() -> void:
 				var ghost_half := (GHOST_DIAMOND_R + 2.0) * s
 				taken.append(Rect2(tp + Vector2(0, -20.0 * s) - Vector2.ONE * ghost_half, Vector2.ONE * ghost_half * 2.0))
 			if d["hunter"]:
-				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.HUNTER)
-				_hunter_marks[id] = tp + Vector2(0, -20.0 * s)
-				if not _icon_hits.has(id) or not _icon_hits[id].has_point(tp + Vector2(0, -20.0 * s)):   # the diamond itself opens the callout too
-					var dbox = Rect2(tp + Vector2(-9.0, -29.0) * s, Vector2(18.0, 18.0) * s)
+				var hpos: Vector2 = tp + Vector2(0, -20.0 * s)
+				var certain := bool(d.get("hunter_certain", false))
+				if certain:
+					GS.diamond(overlay, hpos, 5.0 * s, GS.HUNTER)
+					hunter_certain_marks[id] = hpos
+				else:
+					Frames.hunter_diamond(overlay, hpos, GHOST_DIAMOND_R * s, false, s)
+					hunter_possible_marks[id] = hpos
+				_hunter_marks[id] = hpos
+				var h_half := 9.0 * s if certain else (GHOST_DIAMOND_R + 2.0) * s
+				if not _icon_hits.has(id) or not _icon_hits[id].has_point(hpos):   # the diamond itself opens the callout too
+					var dbox = Rect2(hpos - Vector2.ONE * h_half, Vector2.ONE * h_half * 2.0)
 					_icon_hits[id] = _icon_hits[id].merge(dbox) if _icon_hits.has(id) else dbox
 					taken.append(_icon_hits[id])   # his diamond too, or a name could stand on it and take its hover
 	for id in _nodes:   # larger enemy groups also keep captions off models farther on
@@ -2220,6 +2232,8 @@ func _draw_overlay() -> void:
 # never changes the picked jump, and keeps off the column, the sun and the words already drawn. hunter_callout_rect is where
 # it was drawn last frame (empty when hidden), for the tip card and the headless check.
 var _hunter_marks := {}
+var hunter_certain_marks := {}
+var hunter_possible_marks := {}
 var hunter_callout_rect := Rect2()
 func _hunter_callout_on() -> bool:   # the one Hunter popover is up: the stop's tip card stays away (Neon r1, one popup)
 	if _flying or _hot == "" or not _hunter_marks.has(_hot) or _controls_covered(): return false
@@ -2229,8 +2243,10 @@ func _draw_hunter_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	if not _hunter_callout_on(): return
 	var C = _C(); var N = View.hunter(C)
 	var S = View.stop(C, _nodes[_hot]["n"])
-	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Elite fight here"
-	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.HUNTER], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
+	var certain := bool(_nodes[_hot].get("hunter_certain", false))
+	var head_txt := "HUNTER" if certain else "POSSIBLE HUNTER"
+	var what = ("Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Hunter meeting (guaranteed next)") if certain else "Possible Hunter intercept (1 meeting per sector)"
+	var lines = [[head_txt, GS.sheet_medium(), 19, GS.HUNTER], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
 	if S.has("core_hint"): lines.append([S["core_hint"], GS.sheet_body(), 17, GS.TEXT2])
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
 	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
@@ -2377,7 +2393,9 @@ func _fill_card(n: Dictionary) -> void:
 	if S.has("core_hint"): add.call(S["core_hint"], GS.TEXT)
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
 	if offer != "" and not done: add.call(offer, GS.TEXT)
-	if S["hunter"]: add.call("The Hunter meets you here", GS.HUNTER)
+	if S["hunter"]:
+		var certain := View.hunter_node_certainty(C, n) == "certain"
+		add.call("Hunter meeting (guaranteed next)" if certain else "Possible Hunter intercept (1 meeting per sector)", GS.HUNTER)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
 		var fc = intel.fleet_condition()

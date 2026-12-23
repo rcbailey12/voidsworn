@@ -413,8 +413,8 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	var title_col := BONE3 if off else UiF2.TEXT_BRIGHT
 	v.add_child(_plain(title if act in ["repairStop", "eventChoice"] else T3.title_case(title), screen, "choice", title_col, font_semi))   # these are sentences: they print as the rules write them
 	if not chips.is_empty():
-		var chip_row := flow(6)
-		chip_row.add_theme_constant_override("v_separation", px(6))
+		var chip_row := flow(14)
+		chip_row.add_theme_constant_override("v_separation", px(4))
 		chip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		chip_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		for ch in chips:
@@ -860,7 +860,7 @@ func _title() -> Control:
 	var mc = CenterContainer.new(); mc.add_child(menu); v.add_child(mc)
 	if C.has_method("playtestAll"):   # R1 (Ryan, Nov 1): the playtest switch, one plain line and a toggle (not a campaign act, so parity is untouched)
 		var on = C.playtestAll()
-		var pl = lbl("Playtest: every admiral and hull variant unlocked, plus the carriers and battleships each faction fields. " + ("On." if on else "Off: unlock them with renown."), 18, BONE if on else BONE2)
+		var pl = lbl("Playtest: every admiral, hull and variant unlocked. " + ("On." if on else "Off: unlock them with renown."), 18, BONE if on else BONE2)
 		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(pl)
 		var pb = Button.new(); pb.text = "Switch Playtest Unlocks " + ("Off" if on else "On"); pb.focus_mode = Control.FOCUS_ALL
 		pb.add_theme_font_size_override("font_size", px(17))
@@ -2382,7 +2382,12 @@ func _route_row(r: Dictionary) -> Control:
 		elif e is InputEventKey and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			b.accept_event()
 			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
-	b.tooltip_text = _wrap_words(str(r["what"]) + ". " + _detail_text(r))
+	var row_tip := str(r["what"]) + ". " + _detail_text(r)
+	if r.get("hunter", false):
+		row_tip += " Hunter meeting (1 per sector)."
+	elif map3d != null and map3d.intel != null and bool(_lookahead(id).get("hunter_ahead", false)):
+		row_tip += " Possible Hunter intercept ahead (1 per sector)."
+	b.tooltip_text = _wrap_words(row_tip)
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
 # Issue 4012 (Wave 2C, D2 Option B): two-way hover between a route row and its stop on the map.
@@ -2931,8 +2936,8 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled ivory one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
-	body.add_child(_key_mark("hunter", "The Hunter meets you at this stop. Point at it for his callout."))
-	body.add_child(_key_mark("hunter_hollow", "Hollow: where he meets you on the way you point at, if you win on."))
+	body.add_child(_key_mark("hunter", "Hunter meeting (guaranteed next). Point at it for his callout."))
+	body.add_child(_key_mark("hunter_hollow", "Possible Hunter intercept (1 meeting per sector). Hollow marks downstream or projected stops."))
 	var NK = View.hunter(C)
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
 		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.HUNTER, GS.sheet_medium(), true))
@@ -2979,7 +2984,7 @@ func _map_key() -> Control:
 		body.add_child(_over_text("[b]Threat " + C.numstr(S["heat_level"]) + "[/b] " + ", ".join(PackedStringArray(hs)) + ".", 17))
 	head.call("Your run")
 	var A = RN["admiral"]
-	body.add_child(_over_text("[b]" + esc(_admiral_title(A["id"])) + "[/b] " + esc(A["doc"].to_lower()) + ". Sector " + HH["sector_roman"] + " of III, " + str(HH["fights"]) + " fight" + ("" if HH["fights"] == 1 else "s") + " won this run.", 17))
+	body.add_child(_over_text("[b]" + esc(_admiral_title(A["id"])) + "[/b] (" + esc(A["doc"].to_lower()) + "). Sector " + HH["sector_roman"] + " of III, " + str(HH["fights"]) + " fight" + ("" if HH["fights"] == 1 else "s") + " won this run.", 17))
 	if not RN["aspect"].is_empty(): body.add_child(_over_text("[b]Flagship " + esc(RN["aspect"]["ship"]) + ": " + esc(RN["aspect"]["n"]) + "[/b] " + esc(RN["aspect"]["d"]), 17))
 	if not FA.is_empty(): body.add_child(_over_text("[b]Faction action: " + esc(FA["n"]) + "[/b] " + esc(FA["d"]) + " " + esc("Used this sector." if FA["used"] else FA["cost"] + "."), 17))
 	if RN["eaten"] != "": body.add_child(_over_text("[b]Eaten core[/b] " + esc(RN["eaten"]), 17))
@@ -3993,7 +3998,7 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Back to map", "closeModal", "", false, false, acts),
 				abtn("Quit without saving", "quitWithoutSaving", "", false, false, acts), fin("Retry save", "retrySave", "", acts)]))
 		"abandon":
-			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run. Your best result so far is kept either way.", BONE2)
+			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run.", BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Abandon and start over", "abandonRun", "", acts)]))
 		"brokenRun":
 			h2.call("This run cannot continue"); p.call("The saved run could not be loaded. You can discard it and start again. Any recoverable profile progress stays.", BONE2)
@@ -4018,7 +4023,7 @@ func _modal(md: Dictionary) -> void:
 			var ev_body := str(ev.get("b", ""))
 			if not ev_body.strip_edges().is_empty():
 				v.add_child(_event_story_well(ev_body, screen))
-			v.add_child(_modal_rule(6.0, 2.0))
+			v.add_child(_modal_rule(10.0, 10.0))
 			var choices := vbox(10); choices.set_meta("keep", true); choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			for i in C.eventChoiceIndices(ev):
 				var o = ev["o"][i]
@@ -4082,17 +4087,16 @@ func _modal(md: Dictionary) -> void:
 			RecoveredRefits.build_bought(self, v, md, m)
 		"boon":
 			var P = C.PATRONS[d["patron"]]; var pc = Color(P["col"])
-			var hd = hbox(16); hd.add_child(RewardCard.badge("core", k, pc, str(P["glyph"])))
+			var hd = hbox(12); hd.add_child(RewardCard.badge("core", k, pc, str(P["glyph"])))
 			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
 			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
 			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
 			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 26, T3.text_safe(pc), font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2))
 			if b_sync > 0 or int(C.META.stats.get("finishedRuns", 0)) > 0: hv.add_child(lbl(sync_line, 17, quiet))
 			hd.add_child(hv); v.add_child(hd)
-			if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
-			else: p.call("“" + str(P["quote"]) + "”", BONE2)
 			var reroll := _find(acts, "boonReroll", _arg_of(acts, "boonReroll"))
-			if not reroll.is_empty():
+			if d.get("hunter") == true: p.call("Hunter weakness exploited: a bonus protocol.", VERD)
+			elif not reroll.is_empty():
 				var odds: Dictionary = C.ordinaryRarity(d["patron"], int(str(reroll[1]).get_slice(":", 1)))
 				p.call("%s ordinary draws · Rare %d%% · Epic %d%%" % [P["short"], odds.rare, odds.epic], BONE2)
 			else: p.call(str(C.REWARD_DEF["boon"]), quiet)
@@ -4135,7 +4139,7 @@ func _modal(md: Dictionary) -> void:
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), quiet)
 			for r in d["opts"]:
-				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicText(r), "who": "Your fleet, for the rest of this run.",
+				add(v, reward_card("takeRelic", r, acts, {"name": C.relicName(r), "effect": C.relicText(r),
 					"mark": RewardCard.badge("salvage", k, HULL)}))
 			v.add_child(foot([]))
 		"promote":
@@ -4289,13 +4293,14 @@ func _condition_chip(words: Label, detail: String) -> ExplainChip:
 	chip.setup(words, detail, k)
 	return chip
 
-func _tactical_chip(text: String, accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
+func _tactical_chip(text: String, _accent_col: Color, text_col: Color, detail: String) -> PanelContainer:
 	var p := ExplainChip.new()
 	p.set_meta("keep", true)
 	p.set_meta("tactical_chip", true)
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UiF2.recess(p, k, 10, 4, accent_col)
-	p.setup(lbl(text.to_upper(), 17, text_col, GS.medium(), false), detail, k)
+	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	var col := text_col if text_col == BONE3 else T3.text_safe(text_col)
+	p.setup(lbl(text, 17, col, GS.num(), false), detail, k)
 	return p
 
 func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
@@ -4497,13 +4502,12 @@ func _parse_comms_quote(line: String) -> Array:
 	var sep := line.find(": \"")
 	return [line.left(sep).strip_edges(), line.substr(sep + 2).strip_edges()]
 
-func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: String, accent_col: Color) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.set_meta("keep", true); p.set_meta("comms_box", true)
-	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	UiF2.recess(p, k, 16, 11, accent_col)
-	var inner := vbox(6); inner.mouse_filter = Control.MOUSE_FILTER_IGNORE; inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: String, accent_col: Color) -> Control:
+	var quote: Array = Dialog.accent(accent_col, k)
+	var row: HBoxContainer = quote[0]
+	row.set_meta("comms_box", true)
+	var inner: VBoxContainer = quote[1]
+	inner.add_theme_constant_override("separation", px(5))
 	var sp_col := accent_col.lerp(UiF2.TEXT_BRIGHT, 0.50)
 	var sp_lbl := _plain(speaker.to_upper(), screen, "speaker", sp_col, GS.medium(), "hint")
 	sp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4513,8 +4517,7 @@ func _comms_quote_box(speaker: String, dialogue: String, screen: String, role: S
 		dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		dl.add_theme_constant_override("line_spacing", px(5))
 		inner.add_child(dl)
-	p.add_child(inner)
-	return p
+	return row
 
 func _event_story_well(body: String, screen: String) -> Control:
 	var w = blk(Color.TRANSPARENT, 14, 20, 16)

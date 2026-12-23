@@ -117,7 +117,7 @@ func _on_changed() -> void:
 			_run_ended_key = key
 			var outcome: Dictionary = C.page.data
 			var row: Dictionary = career.record_run_end(run, bool(outcome.get("victory", false)),
-				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)))
+				admiral_name(str(run.get("admiral", ""))), bool(outcome.get("abandoned", false)), outcome.get("mins"))
 			if not row.is_empty():
 				title_earned.emit(row)
 	for id in career.take_new_medals():
@@ -170,26 +170,27 @@ func said(admiral_id: String, moment: String, run = null, seed := 0) -> String:
 	return "%s: \"%s\"" % [admiral_name(admiral_id), t] if t != "" else ""
 
 
-# Issue 4269 (Playtest 7 note 001, "generic quote ignores the gate fleet"): your admiral on this sector as it is. They speak to the
-# faction holding the gate (situations.json by_enemy), then to the sector's condition (by_cond), as one quote. A run whose
-# matchup has no line keeps the admiral's own sector line.
+# Issue 4269 (Playtest 7 note 001) & Issue 4388 (note 006): your admiral on this sector as one concise voice beat.
+# Speak to the faction holding the gate (situations.json by_enemy), falling back to by_cond only when by_enemy is missing
+# (the sector condition already has its own dedicated row above).
 func sector_line(run) -> String:
 	if not (run is Dictionary):
 		return ""
 	var fac := str(run.get("fac", ""))
 	var map: Dictionary = run["map"] if run.get("map") is Dictionary else {}
 	var pick := maxi(0, int(run.get("sector", 1)) - 1)
-	var said_here := PackedStringArray()
+	var beat := ""
 	var pool = Voice.player_pool(SIT.get("by_enemy", {}).get(fac, {}), run.get("flags"), str(map.get("fac", "")))
 	if pool is Array and not pool.is_empty():
-		said_here.append(_fill(str(pool[pick % pool.size()]), run))
-	var cond = map.get("cond")
-	var on_cond := str(SIT.get("by_cond", {}).get(fac, {}).get(cond, "")) if cond is String else ""
-	if on_cond != "":
-		said_here.append(_fill(on_cond, run))
-	if said_here.is_empty():
+		beat = _fill(str(pool[pick % pool.size()]), run)
+	if beat == "":
+		var cond = map.get("cond")
+		var on_cond := str(SIT.get("by_cond", {}).get(fac, {}).get(cond, "")) if cond is String else ""
+		if on_cond != "":
+			beat = _fill(on_cond, run)
+	if beat == "":
 		return said(str(run.get("admiral", "")), "sector", run, pick)
-	return "%s: \"%s\"" % [admiral_name(str(run.get("admiral", ""))), " ".join(said_here)]
+	return "%s: \"%s\"" % [admiral_name(str(run.get("admiral", ""))), beat]
 
 
 # One line for the campaign screen the UI is drawing now ("" when none):

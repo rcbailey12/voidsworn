@@ -305,7 +305,8 @@ func _diamonds() -> void:
 	await _frames(2)
 	var nid := str(L["hunter_node_id"])
 	_check(chart.hunter_ghost_marks.has(nid) and not chart._hunter_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
-	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the filled diamonds stay on the stops he holds now")
+	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the Hunter marks stay on the stops he holds now")
+	_check(not chart.hunter_possible_marks.is_empty() and chart.hunter_certain_marks.is_empty(), "N with hunterStrike false and downstream c4 stops, Hunter diamonds are hollow (possible), not filled (certain)")
 	var P := _hunt_parts()
 	_check(not P.is_empty(), "N the rail has the Hunter line")
 	if not P.is_empty():
@@ -334,6 +335,11 @@ func _diamonds() -> void:
 		P = _hunt_parts()
 		_check(P["mark"].get_meta("mark") == &"hunter" and P["word"].text == "Hunter here" and chart._hunter_marks.has(fight) and not chart.hunter_ghost_marks.has(fight),
 			"N a meeting here is the filled diamond and Hunter here")
+		_check(chart.hunter_certain_marks.has(fight) and not chart.hunter_possible_marks.has(fight),
+			"N an immediately reachable Hunter strike stop draws a filled (certain) diamond")
+		var downstream_hunter: Array = chart._hunter_marks.keys().filter(func(x): return not c.availableNodes().has(x))
+		_check(downstream_hunter.all(func(x): return chart.hunter_possible_marks.has(x) and not chart.hunter_certain_marks.has(x)),
+			"N downstream Hunter stops under hunterStrike draw hollow (possible) diamonds, not filled (%d)" % downstream_hunter.size())
 		_check(P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
 		_row(fight).mouse_exited.emit()
 		await _frames(2)

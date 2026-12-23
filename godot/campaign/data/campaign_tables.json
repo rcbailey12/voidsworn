@@ -1,5 +1,5 @@
 {
-  "sha256": "c2e2b24e9bb334b553f26003d5164a2a6d797ea3e7abe5a44799666307677f76",
+  "sha256": "0e4d16a70c79e70ae0c2ee977df20978afa62559d674f9446baa2e5c595f070a",
   "source": "repo root",
   "tables": {
     "WIN_TITLE": {
@@ -67,9 +67,9 @@
     },
     "REWARD_DEF": {
       "salvage": "Strip a wreck for a refit, scrap it for credits, or tow an eligible hull if you fly with the Hullbreakers.",
-      "boon": "A protocol is a bonus from a core that lasts for the rest of this run. Rarity sets how strong it is.",
+      "boon": "Fleet-wide protocol for this run.",
       "refit": "A refit is a module you fit to one ship for a lasting upgrade. It waits in the hold until you fit it.",
-      "relic": "Salvage is a fleet-wide effect that lasts for the rest of this run.",
+      "relic": "Fleet-wide salvage for this run.",
       "promotion": "A promotion lets a captain with enough experience pick a perk. Perks stay with the captain, even on a new ship."
     },
     "CAUSE_WORD": {

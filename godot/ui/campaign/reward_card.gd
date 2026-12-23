@@ -79,7 +79,7 @@ static func make(k: float, spec: Dictionary) -> PanelContainer:
 	side.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(side)
 	if fig != "":
-		var n := Kit.label(fig, 26, k, T3.colour(&"disabled") if off else UiF2.TEXT_BRIGHT, GS.num_bold(), false)
+		var n := Kit.label(fig, 20, k, T3.colour(&"disabled") if off else UiF2.TEXT_BRIGHT, GS.num_bold(), false)
 		n.name = "RewardFigure"
 		side.add_child(n)
 	if str(spec.get("key", "")) != "":
@@ -100,11 +100,11 @@ static func badge(kind: String, k: float, col := UiF2.TEXT_BRIGHT, glyph := "") 
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	T3.recess(p, k)
-	var side := float(T3.px(52, k))
+	var side := float(T3.px(42, k))
 	p.custom_minimum_size = Vector2(side, side)
 	if glyph != "":
 		for s in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]: p.get_theme_stylebox("panel").set_content_margin(s, 0.0)
-		var l := Kit.label(glyph, 26, k, T3.text_safe(col), GS.semi(), false)
+		var l := Kit.label(glyph, 20, k, T3.text_safe(col), GS.semi(), false)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		p.add_child(l)

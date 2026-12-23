@@ -43,6 +43,23 @@ var _launch_failed := false
 var _rules_cache := API.TableCache.new()
 var _bot_capture := 0
 var _bot_checkpoint: String
+var _window_focused := true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_window_focused = true
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_window_focused = false
+
+
+func _process(delta: float) -> void:
+	if bot or C == null or C.RUN == null or not _window_focused:
+		return
+	var tree := get_tree()
+	if tree != null and tree.paused:
+		return
+	C.tick_active_play(delta)
 
 
 # Issue 3102 (Neon on pc-out-3055r1): a quit from a campaign battle logged 200 "Parameter material is null" lines. The

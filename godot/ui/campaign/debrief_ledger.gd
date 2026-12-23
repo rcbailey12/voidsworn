@@ -212,6 +212,28 @@ func _flow(h_sep: float, v_sep := 4.0) -> HFlowContainer:
 	f.add_theme_constant_override("v_separation", px(v_sep))
 	return f
 
+func _hairline(vertical := false) -> ColorRect:
+	var rule := ColorRect.new()
+	rule.color = T3.colour(&"edge")
+	rule.mouse_filter = MOUSE_FILTER_IGNORE
+	if vertical:
+		rule.custom_minimum_size = Vector2(maxi(1, px(1)), px(16))
+		rule.size_flags_vertical = SIZE_EXPAND_FILL
+	else:
+		rule.custom_minimum_size = Vector2(0, maxi(1, px(1)))
+		rule.size_flags_horizontal = SIZE_EXPAND_FILL
+	return rule
+
+static func format_playtime(mins_val) -> String:
+	if mins_val == null:
+		return "--"
+	var total := maxi(1, int(round(float(mins_val))))
+	if total >= 60:
+		var h := total / 60
+		var m := total % 60
+		return ("%dh %dm" % [h, m]) if m > 0 else ("%dh" % h)
+	return "%dm" % total
+
 func _headline() -> String:
 	if _lossless_defeat(): return "Run over"
 	return str(C.WIN_TITLE.get(R["fac"], "Victory")) if d["victory"] else ("Run abandoned" if d["abandoned"] else "The fleet is lost")
@@ -257,9 +279,13 @@ func _first_loss() -> String:
 
 func _figures() -> Array:
 	var s: Dictionary = R["stats"]
-	var figures := [[C.numstr(s["battles"]), "BATTLES WON"], [C.numstr(s["bosses"]), "FLAGSHIPS DESTROYED"], [C.numstr(s["kills"]), "ENEMY SHIPS DESTROYED"], [C.numstr(s.get("lost", 0)), "SHIPS LOST"]]
-	if d.get("mins") != null: figures.append([C.numstr(d["mins"]) + "m", "PLAYED"])
-	return figures
+	return [
+		[C.numstr(s["battles"]), "BATTLES"],
+		[C.numstr(s.get("elites", 0)), "ELITES"],
+		[C.numstr(s["kills"]), "KILLS"],
+		[C.numstr(s.get("lost", 0)), "LOST"],
+		[format_playtime(d.get("mins")), "PLAYED"],
+	]
 
 func _build() -> void:
 	sheet_scroll = ScrollContainer.new()
@@ -275,88 +301,140 @@ func _build() -> void:
 	var outer_margin := MarginContainer.new()
 	outer_margin.name = "DebriefContent"
 	outer_margin.size_flags_horizontal = SIZE_EXPAND_FILL
-	var side_pad := 72.0 if width >= 1560.0 else (48.0 if width >= 1220.0 else 32.0)
+	var side_pad := maxf(48.0, (width - 1720.0) * 0.5) if width >= 1560.0 else (28.0 if width >= 1220.0 else 16.0)
 	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
-	# Neon on PR 3931: the whole page, flagship slot and exits included, fits one 1080 screen (debrief_ledger_test checks it)
-	outer_margin.add_theme_constant_override("margin_top", px(10))
-	outer_margin.add_theme_constant_override("margin_bottom", px(10))
+	outer_margin.add_theme_constant_override("margin_top", px(12))
+	outer_margin.add_theme_constant_override("margin_bottom", px(12))
 	sheet_scroll.add_child(outer_margin)
 	sheet_content = outer_margin
 
 	var two_col := width >= 1340.0
-	var page_w := width - 2.0 * side_pad
-	_right_w = (page_w - (48.0 if width >= 1560.0 else 32.0)) / 2.2 if two_col else page_w
-	_mid_w = (page_w - 48.0) * 0.9 / 3.1 if two_col else page_w
-	# Issue 4030 R2 (Ryan: "things are kinda squished together, especially text"): each band gets real room and a rule
-	# between bands; the seven detail keys left the reading flow for one quiet row at the foot (_build_fleet).
-	var page := _vbox(10.0 if two_col else 20.0)
-	outer_margin.add_child(page)
+	var frame_pad_x := 28.0 if two_col else 18.0
+	var frame_pad_y := 16.0
+	var sheet := PanelContainer.new()
+	sheet.name = "DebriefSheet"
+	sheet.size_flags_horizontal = SIZE_EXPAND_FILL
+	T3.frame(sheet, T3.IDENTITY, k)
+	var fbox := sheet.get_theme_stylebox("panel")
+	if fbox is StyleBoxTexture:
+		var tuned := fbox.duplicate() as StyleBoxTexture
+		tuned.content_margin_left = px(frame_pad_x)
+		tuned.content_margin_right = px(frame_pad_x)
+		tuned.content_margin_top = px(frame_pad_y)
+		tuned.content_margin_bottom = px(frame_pad_y)
+		sheet.add_theme_stylebox_override("panel", tuned)
+	outer_margin.add_child(sheet)
 
-	# 1. Header: first-loss notice, headline, outcome, and run ending.
-	var header := _vbox(4.0)
-	var top := _hbox(24.0)
+	var page_w := width - 2.0 * side_pad - 2.0 * frame_pad_x
+	var split_gap := 20.0
+	var split_overhead := split_gap * 2.0 + 1.0
+	_right_w = (page_w - split_overhead) * (1.15 / 2.15) if two_col else page_w
+	_mid_w = (page_w - split_overhead) * (1.25 / 2.25) if two_col else page_w
+	var page := _vbox(10.0 if two_col else 14.0)
+	sheet.add_child(page)
+
+	# Band 1: Header & Outcome + 5-column aligned run tally strip.
+	var top := _hbox(18.0)
 	top.name = "DebriefHeader"
-	top.add_child(header)
 	page.add_child(top)
-	_lost_ship(top, _last_loss())
+	_build_admiral_portrait(top)
+	var header := _vbox(2.0)
+	top.add_child(header)
 	var first := _first_loss()
 	if first != "":
 		_words_in(header, first, 17, TXT2)
 	var title := _headline()
-	var h := _heading_in(header, title, 56)
+	var h := _heading_in(header, title, 44)
 	var context: String = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
 	var facs := []
 	for fac in C.META["stats"].get("wonFacs", []): facs.append(str(C.FACTIONS[fac]["n"]))
 	context += ", ".join(PackedStringArray(facs)) + "."
 	hover(h, context)
-	var outcome := _words_in(header, _outcome(), 22, TXT)
+	var outcome := _words_in(header, _outcome(), 20, TXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
 	if outcome.text != _last_words() and not d["victory"] and not d["abandoned"]: hover(outcome, _last_words())
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "":
-		var end_lbl := _words_in(header, ending, 18, TXT2)
+		var end_lbl := _words_in(header, ending, 17, TXT2)
 		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
+	_lost_ship(top, _last_loss())
+
+	page.add_child(_hairline(false))
+	var figures := _figures()
+	var fig_grid := GridContainer.new()
+	fig_grid.name = "RunTally"
+	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
+	fig_grid.columns = figures.size() if width >= 1040.0 else 3
+	fig_grid.add_theme_constant_override("h_separation", px(16))
+	fig_grid.add_theme_constant_override("v_separation", px(4))
+	page.add_child(fig_grid)
+	var tally_align := HORIZONTAL_ALIGNMENT_RIGHT if fig_grid.columns == figures.size() else HORIZONTAL_ALIGNMENT_LEFT
+	for i in figures.size():
+		var cell := _vbox(0.0)
+		var num_l := _words_in(cell, figures[i][0], 32, TXT, GS.num(), false)
+		num_l.horizontal_alignment = tally_align
+		var caption := _words_in(cell, figures[i][1], 17, TXT3, GS.sheet_medium(), false)
+		caption.horizontal_alignment = tally_align
+		if i == 0 and int(R["stats"].get("bosses", 0)) > 0:
+			hover(caption, "Flagships destroyed: %s." % C.numstr(R["stats"]["bosses"]))
+		elif i == 3:
+			hover(caption, _fallen_text())
+		fig_grid.add_child(cell)
 
 	page.add_child(T3.tick_divider(k, T3.IDENTITY))
 
-	# 2. Middle band: What it bought + Admiral on the left, the benched admirals on the right.
-	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
+	# Band 2: WHAT IT BOUGHT + Admiral XP & NEW THIS RUN on left; read-only 25% BENCHED ADMIRALS on right.
+	var middle: BoxContainer = _hbox(split_gap) if two_col else _vbox(14.0)
 	page.add_child(middle)
-	var left_col := _vbox(22.0)
+	var left_col := _vbox(10.0)
 	left_col.name = "LeftCol"
-	var right_col := _vbox(10.0)
+	var right_col := _vbox(8.0)
 	right_col.name = "RightCol"
-	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
+	if two_col:
+		left_col.size_flags_stretch_ratio = 1.0
+		right_col.size_flags_stretch_ratio = 1.15
 	middle.add_child(left_col)
+	if two_col:
+		middle.add_child(_hairline(true))
 	middle.add_child(right_col)
 	_build_renown(left_col)
+	left_col.add_child(_hairline(false))
 	_build_admiral(left_col)
 	_build_distinctions(left_col)
 	_build_bench(right_col)
 
-	# 3. Recap figures + Run timeline.
-	page.add_child(T3.tick_divider(k, T3.UTILITY))
-	var recap := _vbox(6.0)
-	page.add_child(recap)
-	var figures := _figures()
-	var fig_grid := GridContainer.new()
-	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
-	fig_grid.columns = figures.size() if width >= 1120.0 else 3
-	fig_grid.add_theme_constant_override("h_separation", px(18))
-	fig_grid.add_theme_constant_override("v_separation", px(8))
-	recap.add_child(fig_grid)
-	for i in figures.size():
-		var cell := _vbox(0.0)
-		_words_in(cell, figures[i][0], 52, TXT, GS.num(), false)
-		var caption := _words_in(cell, figures[i][1], 17, TXT3)
-		if i == 3: hover(caption, _fallen_text())
-		fig_grid.add_child(cell)
-	_build_timeline(recap)
+	# Band 3: RUN TIMELINE + LossSpotlight on left; THE FLEET'S LAST RECORD + flagship portrait on right.
+	page.add_child(_hairline(false))
+	var band3: BoxContainer = _hbox(split_gap) if two_col else _vbox(12.0)
+	page.add_child(band3)
+	var recap_left := _vbox(8.0)
+	recap_left.name = "TimelineCol"
+	var fleet_right := _vbox(6.0)
+	fleet_right.name = "FleetCol"
+	if two_col:
+		recap_left.size_flags_stretch_ratio = 1.25
+		fleet_right.size_flags_stretch_ratio = 1.0
+	band3.add_child(recap_left)
+	if two_col:
+		band3.add_child(_hairline(true))
+	band3.add_child(fleet_right)
+	_build_timeline(recap_left)
+	_build_loss_spotlight(recap_left)
+	_build_fleet_record(fleet_right)
 
-	# 4. Fleet record + Next run + Exits.
-	page.add_child(T3.tick_divider(k, T3.UTILITY))
-	_build_fleet(page, two_col)
+	# Band 4: NEXT RUN + primary ember CTA + secondary exits.
+	page.add_child(_hairline(false))
+	_build_next_run(page, two_col)
+
+	# Band 5: Compact bottom utility record bar inside the sheet footer.
+	page.add_child(_hairline(false))
+	var records := _flow(22.0, 4.0)
+	records.name = "DetailKeys"
+	page.add_child(records)
+	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["Full fleet F", "fleet"], ["Core sync S", "cores"],
+			["Hunter lesson L", "hunter"], ["View admiral line A", "lineage"], ["View hull rewards V", "hulls"]]:
+		_link_in(records, entry[0], open_detail.bind(entry[1]))
 
 # The ship the headline is about, in the yard's own picture, at the header's right: no taller than the words beside it.
 func _lost_ship(row: Control, record: Dictionary) -> void:
@@ -528,8 +606,8 @@ func _event_line(event: Dictionary) -> String:
 func _build_timeline(parent: VBoxContainer) -> void:
 	var block := _vbox(3.0)
 	parent.add_child(block)
-	# The caption and the legend share the chart's head row (Neon on PR 3931: the page fits 1080 with a row to spare).
-	var footer_row := _hbox(16.0)
+	# The caption and the legend share the chart's head row (HFlowContainer wraps cleanly on narrow viewports).
+	var footer_row := _flow(14.0, 4.0)
 	block.add_child(footer_row)
 	var cap := _words_in(footer_row, "RUN TIMELINE", 17, TXT3, null, false)
 	cap.size_flags_vertical = SIZE_SHRINK_CENTER
@@ -581,11 +659,12 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	# Issue 4054 B6: the legend draws the chart's own marks (the battle tick, the flagship ring, the loss cross) in place of
 	# the typed stand-ins |, O and x.
 	if timeline.is_empty():
-		var leg_lbl := _words_in(footer_row, "Battle sequence unavailable for this older run. Saved totals above.", 17, TXT2)
-		leg_lbl.size_flags_vertical = SIZE_SHRINK_CENTER
+		var leg_lbl := _words_in(block, "Battle sequence unavailable for this older run. Saved totals above.", 17, TXT2)
+		leg_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 	else:
 		var leg := _hbox(6.0)
 		leg.name = "TimelineLegend"
+		leg.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		leg.size_flags_vertical = SIZE_SHRINK_CENTER
 		footer_row.add_child(leg)
 		for pair in [["tick", "Battle"], ["ring", "Flagship kill"], ["cross", "Loss"]]:
@@ -905,28 +984,22 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(6.0)
+	var block := _vbox(5.0)
 	parent.add_child(block)
-	_heading_in(block, "What it bought", 30)
+	_heading_in(block, "What it bought", 28)
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
-	var nums_row := _hbox(12.0)
+	var nums_row := _hbox(16.0)
 	block.add_child(nums_row)
-	var left_pair := HBoxContainer.new()
-	left_pair.add_theme_constant_override("separation", px(12))
+	var left_pair := _vbox(0.0)
 	nums_row.add_child(left_pair)
-	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 48, TXT, GS.num(), false)
-	var earned_cap := _words_in(left_pair, "Renown earned this run", 20, TXT2, null, false)   # issue 4054 B6: name the currency
-	earned_cap.size_flags_vertical = SIZE_SHRINK_CENTER
-	var nums_gap := Control.new()
-	nums_gap.size_flags_horizontal = SIZE_EXPAND_FILL
-	nums_gap.mouse_filter = MOUSE_FILTER_IGNORE
-	nums_row.add_child(nums_gap)
-	var right_pair := HBoxContainer.new()
-	right_pair.add_theme_constant_override("separation", px(12))
+	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 38, TXT, GS.num(), false)
+	_words_in(left_pair, "Renown earned this run", 17, TXT2, null, false)   # issue 4054 B6: name the currency
+	var right_pair := _vbox(0.0)
 	nums_row.add_child(right_pair)
-	var vault_cap := _words_in(right_pair, "Renown in the vault", 20, TXT2, null, false)
-	vault_cap.size_flags_vertical = SIZE_SHRINK_CENTER
-	_words_in(right_pair, C.numstr(balance), 48, TXT, GS.num(), false)
+	var vault_num := _words_in(right_pair, C.numstr(balance), 38, TXT, GS.num(), false)
+	vault_num.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var vault_cap := _words_in(right_pair, "Renown in the vault", 17, TXT2, null, false)
+	vault_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
 	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
 	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
@@ -948,35 +1021,36 @@ func _build_renown(parent: VBoxContainer) -> void:
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")
 	earned.tooltip_text += "\n" + bar.tooltip_text
 
-func _build_admiral(parent: VBoxContainer) -> void:
+func _build_admiral_portrait(parent: Control) -> void:
 	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
-	var row := _hbox(16.0)
-	parent.add_child(row)
 	var portrait := TextureRect.new()
 	portrait.texture = Portraits.face(id, int(line["level"]), int(line.get("capLevel", 0)))
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	portrait.name = "DebriefAdmiral"
-	portrait.custom_minimum_size = Vector2.ONE * px(104)
+	portrait.custom_minimum_size = Vector2.ONE * px(92)
 	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
-	row.add_child(portrait)
+	parent.add_child(portrait)
 	portrait.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	hover(portrait, "View admiral line A.\n+" + C.numstr(snappedf(float(R["carry"]["mxGain"]), 0.1)) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(5.0)
-	row.add_child(info)
-	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
+
+func _build_admiral(parent: VBoxContainer) -> void:
+	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
+	var info := _vbox(4.0)
+	parent.add_child(info)
+	_heading_in(info, str(C.ADMIRALS[id]["n"]), 28)
 	_mastery_progress(info, line)
 
 # Issue 4049 Package 2A: the benched admirals of the faction, read only. Each card shows its 25% share of this run and
 # its own bar; there is no heir pick and no confirm step, so the go button and the exits work at once.
 func _build_bench(parent: VBoxContainer) -> void:
-	var heading := _heading_in(parent, "Benched admirals", 30)
+	var heading := _heading_in(parent, "Benched admirals", 28)
 	hover(heading, BENCH_RULE)   # R177 (issue 4015): the standing rule is the heading's hover
 	var ids: Array = C.benchAdmirals(R["fac"], R["admiral"])
 	if not ids.is_empty():
-		var card_row := _hbox(12.0)
+		var card_row := _hbox(10.0)
 		parent.add_child(card_row)
 		for i in ids.size():
 			var id := str(ids[i])
@@ -989,14 +1063,14 @@ func _build_bench(parent: VBoxContainer) -> void:
 			if rbox is StyleBoxTexture:
 				rbox.content_margin_left = px(10)
 				rbox.content_margin_right = px(10)
-				rbox.content_margin_top = px(10)
+				rbox.content_margin_top = px(8)
 				rbox.content_margin_bottom = px(8)
 			card.size_flags_horizontal = SIZE_EXPAND_FILL
 			card.size_flags_vertical = SIZE_FILL
-			card.custom_minimum_size.y = px(252)
+			card.custom_minimum_size.y = px(214)
 			card_row.add_child(card)
 			cards.append(card)
-			var cv := _vbox(3.0)
+			var cv := _vbox(2.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			card.add_child(cv)
 			var share := _words_in(cv, "%d%% XP" % int(round(C.BENCH_SHARE * 100.0)), 17, TXT2, null, false)
@@ -1007,7 +1081,7 @@ func _build_bench(parent: VBoxContainer) -> void:
 			crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			crest.mouse_filter = MOUSE_FILTER_IGNORE
-			crest.custom_minimum_size = Vector2(px(112), px(96))
+			crest.custom_minimum_size = Vector2(px(82), px(70))
 			crest.size_flags_horizontal = SIZE_SHRINK_CENTER
 			cv.add_child(crest)
 			var ranked: String = ui._end_bench_label(id); var comma := ranked.rfind(", ")
@@ -1026,7 +1100,7 @@ func _build_bench(parent: VBoxContainer) -> void:
 			if line["next"] != null:
 				# Wave 2D (issue 4015): the next threshold up front, XP before this run > now / next level.
 				var now_xp := float(line["xp"]); var next_xp := float(line["next"])
-				var card_w := (_right_w - 12.0 * (ids.size() - 1)) / float(ids.size()) - 20.0
+				var card_w := (_right_w - 10.0 * (ids.size() - 1)) / float(ids.size()) - 20.0
 				var narrow := _threshold_w(now_xp - gain, now_xp, next_xp, "XP", true) > card_w
 				var bench_row := _threshold(cv, now_xp - gain, now_xp, next_xp, "XP", narrow)
 				bench_row.name = "BenchThreshold"
@@ -1036,18 +1110,6 @@ func _build_bench(parent: VBoxContainer) -> void:
 			_set_bench_tip(card, id)
 	else:
 		_words_in(parent, "No benched admirals in this faction yet.", 20, TXT2)
-	# The one ember box (DB1): the kit's filled go button. Long faction names wrap inside it rather than squeeze.
-	primary = Button.new()
-	primary.name = "NextRun"
-	primary.set_meta("end_primary", true)
-	primary.text = "PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION"
-	T3.go(primary, k, UiF2.CTA_SIZE)
-	Kit.wire_sound(primary, "primary")
-	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	primary.size_flags_horizontal = SIZE_EXPAND_FILL
-	primary.custom_minimum_size.y = px(56)
-	parent.add_child(primary)
-	primary.pressed.connect(advance)
 
 func _bench_gain(id: String) -> float:
 	for row in receipt["shadow"]:
@@ -1083,23 +1145,16 @@ func _fleet_tip() -> String:
 	lines.append(_fallen_text())
 	return "\n".join(PackedStringArray(lines))
 
-func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
+func _build_fleet_record(parent: VBoxContainer) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(8.0)
-	parent.add_child(block)
-	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
-	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
-	block.add_child(bottom)
-
-	# Left: Flagship portrait and service line.
-	var flag_box := _hbox(16.0)
-	flag_box.size_flags_stretch_ratio = 1.35
-	bottom.add_child(flag_box)
+	_words_in(parent, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
+	var flag_box := _hbox(14.0)
+	parent.add_child(flag_box)
 	if not flagship.is_empty():
 		var port_wrap := MarginContainer.new()
-		port_wrap.custom_minimum_size = Vector2(px(236), px(96))
+		port_wrap.custom_minimum_size = Vector2(px(216), px(88))
 		port_wrap.size_flags_vertical = SIZE_SHRINK_BEGIN
 		flag_box.add_child(port_wrap)
 		ship_portrait = ShipPortrait.new()
@@ -1118,43 +1173,51 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 			unavail.size_flags_vertical = SIZE_EXPAND_FILL
 		var flag_info := _vbox(2.0)
 		flag_box.add_child(flag_info)
-		var name_label := _heading_in(flag_info, str(flagship["name"]), 30)
+		var name_label := _heading_in(flag_info, str(flagship["name"]), 28)
 		var car: Dictionary = flagship.get("car", {})
 		var caption: String = C.numstr(car.get("kills", 0)) + " KILLS · " + C.numstr(car.get("dealt", 0)) + " DMG"
 		hover(name_label, "Flagship: " + str(flagship["name"]) + ", " + caption + " across " + C.numstr(car.get("battles", 0)) + " battles.\nFull fleet F.")
 		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " · " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, TXT2)
 		_words_in(flag_info, caption, 17, TXT2, GS.num())
 	else:
-		var none := _words_in(flag_box, _empty_fleet(), 20, TXT2)
+		var none := _words_in(flag_box, _empty_fleet(), 18, TXT2)
 		hover(none, "The fleet and its losses are recorded.\nFull fleet F.")   # R177 (issue 4015)
 
-	# Middle: Fallen captains + deep detail links.
-	var mid_box := _vbox(6.0)
-	mid_box.size_flags_stretch_ratio = 0.9
-	bottom.add_child(mid_box)
-	_build_loss_spotlight(mid_box)
-
-	# Right: Next run + gated exits.
-	var next_box := _vbox(4.0)
-	next_box.size_flags_stretch_ratio = 0.85
-	bottom.add_child(next_box)
-	_words_in(next_box, "NEXT RUN", 17, TXT3)
+func _build_next_run(parent: VBoxContainer, two_col: bool) -> void:
+	var bar: BoxContainer = _hbox(16.0) if two_col else _vbox(10.0)
+	bar.name = "NextRunBar"
+	parent.add_child(bar)
+	var next_box := _vbox(2.0)
+	if two_col:
+		next_box.size_flags_horizontal = SIZE_EXPAND_FILL
+	bar.add_child(next_box)
+	_words_in(next_box, "NEXT RUN", 17, TXT3, GS.sheet_medium(), false)
 	var next_name := str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else str(C.FACTIONS[R["fac"]]["n"])
-	var next_label := _heading_in(next_box, next_name, 30)
+	var next_label := _heading_in(next_box, next_name, 28)
 	hover(next_label, str(C.FACTIONS[d["next"] if d["next"] != null else R["fac"]].get("blurb", "")))
-	var exit_links := _flow(20.0, 4.0)
-	next_box.add_child(exit_links)
-	var pick := _exit_in(exit_links, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
-	var title := _exit_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
+	var actions: Container = HBoxContainer.new() if two_col else _flow(12.0, 6.0)
+	if actions is HBoxContainer:
+		(actions as HBoxContainer).add_theme_constant_override("separation", px(12))
+		actions.size_flags_horizontal = SIZE_SHRINK_END
+		actions.size_flags_vertical = SIZE_SHRINK_CENTER
+	bar.add_child(actions)
+	var pick := _exit_in(actions, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
+	var title := _exit_in(actions, "Title screen", func(): ui._campaign_action("title"))
+	pick.size_flags_vertical = SIZE_SHRINK_CENTER
+	title.size_flags_vertical = SIZE_SHRINK_CENTER
 	exits.append(pick); exits.append(title)
-
-	# Issue 4030 R2: every detail key in one quiet row at the foot, out of the reading flow (each key still works anywhere).
-	var records := _flow(24.0, 4.0)
-	records.name = "DetailKeys"
-	block.add_child(records)
-	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"],
-			["Core sync S", "cores"], ["Hunter lesson L", "hunter"], ["Full fleet F", "fleet"]]:
-		_link_in(records, entry[0], open_detail.bind(entry[1]))
+	# The one ember box (DB1): the kit's filled go button, right of secondary exits (RULEBOOK 9.15).
+	primary = Button.new()
+	primary.name = "NextRun"
+	primary.set_meta("end_primary", true)
+	primary.text = "PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION"
+	T3.go(primary, k, UiF2.CTA_SIZE)
+	Kit.wire_sound(primary, "primary")
+	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	primary.size_flags_vertical = SIZE_SHRINK_CENTER
+	primary.custom_minimum_size = Vector2(px(300), px(50))
+	actions.add_child(primary)
+	primary.pressed.connect(advance)
 
 func open_detail(which: String, battle_losses: Array = []) -> void:
 	if is_instance_valid(overlay): overlay.queue_free()
