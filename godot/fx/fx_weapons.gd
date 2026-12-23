@@ -6661,9 +6661,11 @@ static func w2_beam_tube_shader_code() -> String:
 
 
 static func _w2_beam_tube_code(fx) -> String:
-	if not fx.dstate.has("w2_beam_tube_code"):
-		fx.dstate["w2_beam_tube_code"] = w2_beam_tube_shader_code()
-	return String(fx.dstate["w2_beam_tube_code"])
+	var code: String = fx.dstate.get("w2_beam_tube_code", "")
+	if code.is_empty():
+		code = w2_beam_tube_shader_code()   # through a local, so authored_fx_lint can follow it to the baked flow map
+		fx.dstate["w2_beam_tube_code"] = code
+	return code
 
 
 static func _w2_beam_tube_mat(fx) -> ShaderMaterial:
