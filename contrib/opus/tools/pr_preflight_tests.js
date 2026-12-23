@@ -77,14 +77,17 @@ try {
 
   const run = (options = {}, args = {}) => {
     const { sha = head, state = 'open', source = REPO, ref = branch, body = marker + '\nRefs #42\n', scope = 'Deliver to: tools/',
-      checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', lint = () => assert.fail('the lint is not needed') } = options;
+      checks = { status: 'completed', conclusion: 'success' }, jobName = 'All checks', lint = () => assert.fail('the lint is not needed'),
+      // What the PR says when it is read a second time.
+      later = {} } = options;
+    let pulls = 0;
     const asked = [];
     const gh = argv => {
       assert.deepEqual(argv.slice(0, 3), ['api', '--hostname', 'github.com']);
       assert.ok(!argv.includes('-X') && !argv.includes('-f') && !argv.includes('--input'), 'the gate only reads');
       const route = argv[3];
       asked.push(route);
-      if (route === `repos/${REPO}/pulls/7`) return JSON.stringify({ state, body, base: { ref: 'main' }, head: { ref, sha, repo: { full_name: source } } });
+      if (route === `repos/${REPO}/pulls/7`) return JSON.stringify({ state, body, base: { ref: 'main' }, head: { ref, sha, repo: { full_name: source } }, ...pulls++ ? later : {} });
       if (/\/issues\/\d+$/.test(route)) return JSON.stringify({ body: scope });
       if (route.includes('/workflows/checks.yml/runs?head_sha=' + head)) {
         return JSON.stringify({ workflow_runs: checks ? [{ id: 5, run_attempt: 2, head_sha: head, ...checks }] : [] });
@@ -100,7 +103,8 @@ try {
 
   const good = run();
   assert.deepEqual([good.ok, good.failed, good.sha, good.base], [true, [], head, main], good.text);
-  assert.equal(good.rows.length, 6);
+  assert.equal(good.rows.length, 7);
+  assert.equal(good.rows.at(-1).name, 'still current');
   assert.ok(run({}, { sha: head }).ok);
 
   for (const [name, options, args, failed, message] of [
@@ -133,6 +137,26 @@ try {
   git('checkout', '-q', '--detach', main);
   assert.match(run({ checks: null }).text, /Check out/);
   git('checkout', '-q', '--detach', head);
+
+  // R12 on PR 4364: the head, the base or the PR changes while the rows run. Every row before the last one passed.
+  const repo = { full_name: REPO };
+  for (const [name, change, message, options = {}] of [
+    ['a push', () => send(clash, branch), new RegExp(`head moved from ${head} to ${clash}`), { later: { head: { ref: branch, sha: clash, repo } } }],
+    ['a push the API does not show yet', () => send(clash, branch), new RegExp(`head moved from ${head} to ${clash}`)],
+    ['a push only the API shows', () => {}, new RegExp(`head moved from ${head} to ${clash}`), { later: { head: { ref: branch, sha: clash, repo } } }],
+    ['a deleted branch', () => git('push', '-q', 'origin', ':refs/heads/' + branch), /head moved from .* to nothing/],
+    ['a new main', () => send(head, 'main'), new RegExp(`base moved from main at ${main} to main at ${head}`)],
+    ['a retarget', () => {}, /base moved from main at .* to other/, { later: { base: { ref: 'other' } } }],
+    ['a close', () => {}, /is now closed/, { later: { state: 'closed' } }],
+    ['an unreadable PR', () => {}, /./, { later: { head: null } }],
+  ]) {
+    const result = run({ checks: { status: 'queued' }, lint: () => { change(); return ''; }, ...options });
+    assert.deepEqual([result.ok, result.failed], [false, ['still current']], name + '\n' + result.text);
+    assert.match(result.rows.at(-1).detail, message, name);
+    send(main, 'main');
+    send(head, branch);
+  }
+  assert.ok(run({ checks: { status: 'queued' }, lint: () => '' }).ok);
 
   // A branch with no issue number needs --issue.
   send(head, 'claude/project-thread-x');

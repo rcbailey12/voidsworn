@@ -104,11 +104,14 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
   const result = () => ({ ok: rows.every(r => r.ok), pr: Number(pr), sha: info?.head?.sha || '', base, rows });
   if (!rows[0].ok) return result();
 
+  // Where the two branches stand on GitHub right now, as [head, base].
+  const tips = () => {
+    const names = [info.head.ref, info.base.ref].map(name => 'refs/heads/' + name);
+    const refs = new Map(git(['ls-remote', 'origin', ...names]).text.split('\n').filter(Boolean).map(line => line.split('\t').reverse()));
+    return names.map(name => refs.get(name) || '');
+  };
   row('head commit', () => {
-    const refs = new Map(git(['ls-remote', 'origin', 'refs/heads/' + info.head.ref, 'refs/heads/' + info.base.ref]).text
-      .split('\n').filter(Boolean).map(line => line.split('\t').reverse()));
-    head = refs.get('refs/heads/' + info.head.ref) || '';
-    base = refs.get('refs/heads/' + info.base.ref) || '';
+    [head, base] = tips();
     need(head === info.head.sha, `The branch is at ${head || 'nothing'}, the PR says ${info.head.sha}`);
     need(!expected || head === expected, `Expected ${expected}, the head is ${head}`);
     need(base, 'The base branch was not found');
@@ -149,6 +152,14 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     const failed = lint(base, info.body || '');
     need(!failed, `All checks is ${state}, and the local lint failed: ${failed}`);
     return `All checks is ${state}, local pre_push_lint green at the head`;
+  });
+  // The rows above can take minutes. A push, a retarget or a new main in between makes them about another merge.
+  if (result().ok) row('still current', () => {
+    const now = api(`repos/${REPO}/pulls/${pr}`), [headNow, baseNow] = tips();
+    need(now.state === 'open', `PR ${pr} is now ${now.state}. Run it again`);
+    need(now.head?.sha === head && now.head.ref === info.head.ref && headNow === head, `The head moved from ${head} to ${headNow === head ? now.head?.sha : headNow || 'nothing'} during this check. Run it again`);
+    need(now.base?.ref === info.base.ref && baseNow === base, `The base moved from ${info.base.ref} at ${base} to ${now.base?.ref} at ${baseNow || 'nothing'} during this check. Run it again`);
+    return 'head and base are the ones checked above';
   });
   return result();
 }
