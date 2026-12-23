@@ -25,7 +25,9 @@ func _run() -> void:
 	_colour_mips()
 	_data_mips()
 	_toksvig_mips()
+	_block_sizes()
 	_pool_keys()
+	_resumed_build()
 	await _built_ship()
 	_scan("res://world/wreckage", ["glb"])
 	shipped = raw
@@ -312,6 +314,7 @@ func _toksvig_mips() -> void:
 	_want(is_equal_approx(ASSETS.toksvig_roughness(0.2, 0.8), sqrt(0.04 + 0.25)) and ASSETS.toksvig_roughness(0.7, 1.0) == 0.7
 		and ASSETS.toksvig_roughness(0.9, 0.1) == 1.0, "the Toksvig transfer keeps, raises and caps roughness")
 	# Maps of different sizes, and a map big enough for the worker bands.
+	_uneven_shapes(b)
 	for row: Array in [[32, 64], [64, 32], [512, 512], [32, 128]]:
 		var mips := ASSETS.toksvig_mips(_orm(row[0]), _bumps(row[1]))
 		_want(_level(mips, 0).get_data() == _orm(row[0]).get_data(), "ORM %d with normal %d keeps mip 0" % row)
@@ -365,6 +368,101 @@ func _toksvig_mips() -> void:
 	print("asset materials 1024 map: colour mips %d ms, Toksvig mips %d ms" % [t1 - t0, Time.get_ticks_msec() - t1])
 
 
+# Normal maps of another shape than their ORM map, against a plain sum over the box each texel covers.
+func _uneven_shapes(b: ASSETS) -> void:
+	var stripes := Image.create_empty(64, 4, false, Image.FORMAT_RGB8)
+	for y in 4:
+		for x in 64:
+			stripes.set_pixel(x, y, Color((0.6 if x % 2 == 0 else -0.6) * 0.5 + 0.5, 0.5, 0.9))
+	var turned := stripes.duplicate() as Image
+	turned.rotate_90(CLOCKWISE)
+	for y in 64:
+		for x in 4:
+			turned.set_pixel(x, y, Color(0.5, (0.6 if y % 2 == 0 else -0.6) * 0.5 + 0.5, 0.9))
+	for relief: Image in [stripes, turned]:
+		var got := b._compress(_orm(64), false, false, relief).get_image()
+		for level in 7:
+			var g := _level(got, level).get_pixel(0, 0).g8
+			_want(absi(g - (51 if level == 0 else 137)) <= 2, "64 x 64 ORM with a %d x %d striped normal: mip %d green %d" % [relief.get_width(), relief.get_height(), level, g])
+	for shape: Array in [[64, 64, 96, 96], [64, 64, 96, 24], [64, 32, 32, 128], [32, 64, 48, 16], [64, 64, 48, 96]]:
+		var relief := Image.create_empty(shape[2], shape[3], false, Image.FORMAT_RGB8)
+		for y in int(shape[3]):
+			for x in int(shape[2]):
+				var bits := hash(Vector2i(x, y))
+				relief.set_pixel(x, y, Color8(64 + (bits & 127), 64 + ((bits >> 7) & 127), 200))
+		var orm := Image.create_empty(shape[0], shape[1], false, Image.FORMAT_RGB8)
+		orm.fill(Color(0.9, 0.2, 0.6))
+		var mips := ASSETS.toksvig_mips(orm, relief)
+		for level in range(1, 4):
+			var got := _level(mips, level)
+			var worst := 0
+			for y in got.get_height():
+				for x in got.get_width():
+					worst = maxi(worst, absi(got.get_pixel(x, y).g8 - roundi(ASSETS.toksvig_roughness(0.2, _box_normal(relief, x, y, got.get_width(), got.get_height()).length()) * 255.0)))
+			_want(worst <= 1, "ORM %d x %d with normal %d x %d, mip %d is the box average: worst %d" % (shape + [level, worst]))
+
+
+# Where a side has no more normals than the level has texels, the texel takes the one under its middle.
+func _box_normal(relief: Image, x: int, y: int, w: int, h: int) -> Vector3:
+	var nw := relief.get_width()
+	var nh := relief.get_height()
+	var box := Rect2(x * float(nw) / w, y * float(nh) / h, float(nw) / w, float(nh) / h)
+	if nw <= w:
+		box = Rect2(floorf(box.get_center().x), box.position.y, 1.0, box.size.y)
+	if nh <= h:
+		box = Rect2(box.position.x, floorf(box.get_center().y), box.size.x, 1.0)
+	var sum := Vector3.ZERO
+	for ny in range(floori(box.position.y), ceili(box.end.y - 0.0001)):
+		for nx in range(floori(box.position.x), ceili(box.end.x - 0.0001)):
+			var p := relief.get_pixel(nx, ny)
+			var n := Vector2(p.r8 / 127.5 - 1.0, p.g8 / 127.5 - 1.0)
+			sum += Vector3(n.x, n.y, sqrt(maxf(0.0, 1.0 - n.length_squared()))) * box.intersection(Rect2(nx, ny, 1.0, 1.0)).get_area()
+	return sum / box.get_area()
+
+
+# BC7 and BC5 hold blocks of four. Sizes off that grid used to end in a level nobody wrote (63 x 63 decoded to 51, 137, 85).
+func _block_sizes() -> void:
+	var b := _builder()
+	for size: Vector2i in [Vector2i(63, 63), Vector2i(62, 61), Vector2i(3, 5), Vector2i(6, 6), Vector2i(1, 7), Vector2i(2, 2), Vector2i(1, 1), Vector2i(110, 37)]:
+		var checker := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+		var bumps := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+		for y in size.y:
+			for x in size.x:
+				checker.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
+				bumps.set_pixel(x, y, Color(0.8 if (x + y) % 2 == 0 else 0.2, 0.5, 0.9))
+		var orm := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+		orm.fill(Color(0.9, 0.2, 0.6))
+		var made := {"colour": b._compress(checker.duplicate(), false, true).get_image(), "data": b._compress(checker.duplicate(), false, false).get_image(),
+			"ORM": b._compress(orm.duplicate(), false, false, bumps).get_image(), "normal": b._compress(bumps.duplicate(), true, false).get_image()}
+		for kind: String in made:
+			var img: Image = made[kind]
+			var label := "%s map %d x %d" % [kind, size.x, size.y]
+			_want(img.get_mipmap_count() == int(log(maxf(img.get_width(), img.get_height())) / log(2.0) + 0.001), label + " has every level its size needs")
+			for level in range(1, img.get_mipmap_count() + 1):
+				var small := _level(img, level)
+				for y in small.get_height():
+					for x in small.get_width():
+						var p := small.get_pixel(x, y)
+						# repeated edge texels may tilt an average, never colour it
+						var inside := (x + 1) << level <= size.x and (y + 1) << level <= size.y
+						var grey := 188.0 / 255.0 if kind == "colour" else 128.0 / 255.0
+						var ok := absf(p.r - p.g) < 0.02 and absf(p.g - p.b) < 0.02 and (not inside or absf(p.r - grey) < 0.02)
+						if kind == "ORM":
+							ok = absf(p.r - 0.9) < 0.03 and absf(p.b - 0.6) < 0.03 and p.g > 0.19 and p.g < 0.8
+						elif kind == "normal":
+							ok = p.r > 0.15 and p.r < 0.85 and absf(p.g - 0.5) < 0.03
+						_want(ok, "%s mip %d holds a clean average: %s" % [label, level, p])
+		var top := _level(made["colour"], 0)
+		for corner: Vector2i in [Vector2i.ZERO, size - Vector2i.ONE, Vector2i(size.x - 1, 0), size / 2]:
+			_want(absi(top.get_pixelv(corner).r8 - checker.get_pixelv(corner).r8) <= 2, "%s keeps mip 0 at %s" % [size, corner])
+	var odd := b._compress(_checker(63, Color.WHITE, Color.BLACK), false, true).get_image()
+	var last := _level(odd, odd.get_mipmap_count()).get_pixel(0, 0)
+	_want(odd.get_mipmap_count() == 6 and absi(last.r8 - 188) <= 3 and absi(last.g8 - 188) <= 3 and absi(last.b8 - 188) <= 3, "a 63 x 63 checker ends on the same grey it starts with: %s" % last)
+	for one: Image in [ASSETS.linear_light_mips(_orm(1)), ASSETS.toksvig_mips(_orm(1), _flat(4))]:
+		_want(one.get_format() == Image.FORMAT_RGB8 and one.get_data() == _orm(1).get_data(), "a one texel map keeps its format and bytes")
+	b.free()
+
+
 func _pool_keys() -> void:
 	var gen := _scratch("pool")
 	DirAccess.make_dir_recursive_absolute(gen.path_join("tex"))
@@ -391,11 +489,8 @@ func _pool_keys() -> void:
 	_wipe(gen)
 
 
-# The real builder on one small textured hull: its row, a second build of a cache from before issue 4372, and ShipView.
-func _built_ship() -> void:
-	var root_dir := _scratch("ship")
-	var code := "ZZ4372"
-	DirAccess.make_dir_recursive_absolute(root_dir.path_join("ships").path_join(code))
+func _write_hull(ships: String, code: String) -> void:
+	DirAccess.make_dir_recursive_absolute(ships.path_join(code))
 	var mat := StandardMaterial3D.new()
 	mat.resource_name = code + "_hull"
 	mat.albedo_texture = ImageTexture.create_from_image(_checker(64, Color(0.8, 0.7, 0.6), Color(0.1, 0.1, 0.2)))
@@ -416,8 +511,60 @@ func _built_ship() -> void:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	doc.append_from_scene(holder, state)
-	_want(doc.write_to_filesystem(state, ProjectSettings.globalize_path(root_dir.path_join("ships/%s/%s.glb" % [code, code]))) == OK, "wrote the test hull")
+	_want(doc.write_to_filesystem(state, ProjectSettings.globalize_path(ships.path_join("%s/%s.glb" % [code, code]))) == OK, "wrote the test hull")
 	holder.free()
+
+
+# A build that ran out of time before issue 4372 left a cursor past ships whose maps are now stale (Astra, PR 4375).
+func _resumed_build() -> void:
+	var dir := _scratch("resume")
+	var codes := ["ZZ4372A", "ZZ4372B", "ZZ4372C"]
+	for code: String in codes:
+		_write_hull(dir.path_join("ships"), code)
+	var b := _builder(dir.path_join("gen"))
+	b.ships_base = dir.path_join("ships")
+	b.ships_only = true
+	b._build_a4_ships()
+	var current := func() -> Array:
+		return codes.filter(func(c: String) -> bool: return int(b.manifest["ships"][c].get("tex_mip", 0)) == ASSETS.TEX_MIP_VER)
+	_want(current.call() == codes and not b.manifest.has("next_ship"), "three hulls build and leave no cursor")
+	for code: String in codes:
+		b.manifest["ships"][code].erase("tex_mip")
+	b.manifest["next_ship"] = codes[1]
+	b.max_s = 600.0
+	b.t_start = Time.get_ticks_msec()
+	b._build_a4_ships()
+	_want(current.call() == codes, "an older cursor skips no stale hull: current %s" % [current.call()])
+	_want(not b.manifest.has("next_ship") and not b.manifest.has("next_ship_mip") and b.import_failures.is_empty(), "and it clears once all are current")
+	# Out of time again after the upgrade: the new cursor is trusted, one hull a slice.
+	for code: String in codes:
+		b.manifest["ships"][code].erase("tex_mip")
+	b.max_s = 0.000001
+	for n in 3:
+		_want(str(b.manifest.get("next_ship", "")) == ("" if n == 0 else codes[n]), "slice %d starts at %s" % [n, codes[n]])
+		b.t_start = Time.get_ticks_msec() - 10
+		b._build_a4_ships()
+		_want(current.call() == codes.slice(0, n + 1) and b.manifest.has("next_ship") == (n < 2), "slice %d builds one hull: %s" % [n, current.call()])
+	# A hull an earlier slice could not build: the scan ends, but never as finished.
+	b.manifest["ships"][codes[0]].erase("tex_mip")
+	b.manifest["next_ship"] = codes[2]
+	b.manifest["next_ship_mip"] = ASSETS.TEX_MIP_VER
+	b.max_s = 600.0
+	b.t_start = Time.get_ticks_msec()
+	b._build_a4_ships()
+	_want(b.manifest.get("next_ship") == codes[0] and b.import_failures == [codes[0]], "a hull left stale holds the cursor and fails the run: %s %s" % [b.manifest.get("next_ship"), b.import_failures])
+	b.import_failures.clear()
+	b._build_a4_ships()
+	_want(current.call() == codes and not b.manifest.has("next_ship") and b.import_failures.is_empty(), "the next run repairs it")
+	b.free()
+	_wipe(dir)
+
+
+# The real builder on one small textured hull: its row, a second build of a cache from before issue 4372, and ShipView.
+func _built_ship() -> void:
+	var root_dir := _scratch("ship")
+	var code := "ZZ4372"
+	_write_hull(root_dir.path_join("ships"), code)
 	var b := _builder(root_dir.path_join("gen"))
 	b.ships_base = root_dir.path_join("ships")
 	b._build_a4_ships()
