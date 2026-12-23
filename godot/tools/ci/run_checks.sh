@@ -2,7 +2,7 @@
 # Runs the headless Godot checks named in godot/tools/ci/godot_checks.txt (issue 359 part b). GitHub runs it; so can any
 # Linux checkout with Godot 4.7.2:   GODOT=/path/to/godot sh godot/tools/ci/run_checks.sh [name ...]
 # First it proves the list is whole: every .gd file under godot/**/test/ is listed once, and every listed file exists.
-# Then two headless checks run at a time, each with its own user dir, log and time limit. A check fails on a non-zero
+# Then GODOT_SHARD_JOBS (default 3) headless checks run at a time, each with its own user dir, log and time limit. A check fails on a non-zero
 # exit, on the time limit, or on any SCRIPT ERROR line in its log. A reported skip also fails on refs/heads/main.
 # Prints results in list order and exits 1 on any failure.
 # Passing and plan-only shards remove their own scratch. Failed shards keep full logs and profiles alongside the excerpts.
@@ -194,6 +194,8 @@ fi
 LIST="$P/tools/ci/godot_checks.txt"
 BUDGET="${GODOT_CHECKS_BUDGET:-1080}"
 case "$BUDGET" in ""|0*|*[!0-9]*) echo "FAIL: GODOT_CHECKS_BUDGET must be a positive whole number of seconds."; exit 2 ;; esac
+JOBS="${GODOT_SHARD_JOBS:-3}"
+case "$JOBS" in ""|0*|*[!0-9]*) echo "FAIL: GODOT_SHARD_JOBS must be a positive whole number."; exit 2 ;; esac
 F=0
 TIMES="${GODOT_CHECKS_TIMES:-$P/tools/ci/godot_check_times.txt}"
 SHARD="${SHARD:-1/1}"
@@ -222,14 +224,17 @@ elif ! CHECK_SHARD_SCRATCH="$T" scratch remove-shard; then
 fi; exit "$code"' EXIT
 
 # 0. the shard plan: same on every shard. Lines: shard|class|script|setup|args|reason, in list order.
+# Issue 4360: add +40 s virtual base weight to Shard 1 when n > 1 to budget Shard 1's list-proof, bot_battle.gd,
+# and campaign_checks.sh reads while keeping load[k] equal to shard k's assigned check seconds.
 # Use ENVIRON so awk does not interpret backslashes in a native Windows path as escapes.
 grep '^headless|' "$LIST" | TIMES="$TIMES" awk -F'|' '
   BEGIN { tf = ENVIRON["TIMES"]; while ((getline l < tf) > 0) { if (l ~ /^#/ || l == "") continue; split(l, a, " "); t[a[1]] = a[2] + 0 } }
   { nm = $2; sub(/.*\//, "", nm); sub(/\.gd$/, "", nm); w = ($3 ~ /^step:/) ? 0 : ((nm in t) ? t[nm] : 10)
     printf "%d|%07d|%s|%s\n", w, NR, nm, $0 }' | sort -t'|' -k1,1nr -k3,3 -k2,2n | awk -F'|' -v n="$sn" '
-  { best = 1; for (k = 2; k <= n; k++) if (load[k] < load[best]) best = k
+  BEGIN { if (n > 1) pack[1] = 40 }
+  { best = 1; for (k = 2; k <= n; k++) if (pack[k] < pack[best]) best = k
     if ($6 ~ /^step:/) best = 1
-    load[best] += $1; line = $0; sub(/^[^|]*\|[^|]*\|[^|]*\|/, "", line); printf "%s|%d|%s\n", $2, best, line }
+    pack[best] += $1; load[best] += $1; line = $0; sub(/^[^|]*\|[^|]*\|[^|]*\|/, "", line); printf "%s|%d|%s\n", $2, best, line }
   END { for (k = 1; k <= n; k++) printf "load|%d|%d\n", k, load[k] > "/dev/stderr" }' 2> "$T/loads.txt" | sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/plan.txt"
 # The plan must hold every headless line of the list exactly once, each with a shard from 1 to n; otherwise stop (Artoo
 # on PR 1615: a planner error could leave a short or empty plan and an empty shard would still say PASS).
@@ -287,7 +292,7 @@ else
 fi
 fi
 
-# 2. the headless checks. Both workers use the same deadline, including time spent in setup.
+# 2. the headless checks. Workers share the same deadline, including time spent in setup.
 ran=0; skipped=0; t_all=$(date +%s); deadline=$(( t_all + BUDGET ))
 awk -F'|' -v i="$si" '$1 == i' "$T/plan.txt" | cut -d'|' -f2- > "$T/headless.txt" || exit 1
 while IFS='|' read -r cls script setup args reason; do
@@ -299,7 +304,7 @@ export P ROOT G T BUDGET deadline
 while IFS='|' read -r name script setup args; do
   case "$setup" in step:*) continue ;; esac
   printf '%s\000' "$name" "$script" "$setup" "$args"
-done < "$T/selected.txt" | xargs -0 -r -n 4 -P 2 sh "$P/tools/ci/run_checks.sh" --worker
+done < "$T/selected.txt" | xargs -0 -r -n 4 -P "$JOBS" sh "$P/tools/ci/run_checks.sh" --worker
 if [ "$?" -ne 0 ]; then echo "  workers: FAIL (could not dispatch or record every check)"; F=$((F+1)); fi
 
 while IFS='|' read -r name script setup args; do

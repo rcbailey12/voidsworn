@@ -199,7 +199,10 @@ async function replays() {
   assert.equal(routes('claude/project-thread-x').checks, true, 'a dispatched claude/ run is still a checks branch');
   assert.match(checks, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}base:/m);
   const start = workflow('claude_pr_checks.yml');
-  assert.match(start, /^ {2}pull_request:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.match(start, /^ {2}pull_request:\n {4}types: \[reopened, synchronize, ready_for_review\]/m,
+    'issue 4360: omit opened so auto_pr.yml github-actions[bot] PRs never hit pre-job action_required -> 60m failure');
+  assert.doesNotMatch(start, /types: \[[^\]]*\bopened\b/, 'opened triggers pre-job action_required on github-actions[bot] auto_pr PRs');
+  assert.match(start, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}branch:/m, 'single-commit claude/ PRs can dispatch directly');
   assert.doesNotMatch(start, /^ {4}branches:/m, 'issue 3215: stacked claude/ PRs (base not main) get checks too');
   assert.doesNotMatch(start, /^ {2}pull_request_target:/m, 'GitHub blocks pull_request_target on public repos (PR 3071 startup failure)');
   assert.match(start, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
@@ -207,7 +210,7 @@ async function replays() {
   assert.doesNotMatch(runBlock(start, 'Start checks.yml for the PR head', 10), /\$\{\{/, 'PR values reach the shell through env only');
   assert.match(start, /gh api -X POST "repos\/\$REPO\/actions\/workflows\/checks\.yml\/dispatches" -f ref="\$BRANCH" -f 'inputs\[base\]=main'/);
   assert.match(start, /^permissions:\n {2}actions: write\n {2}contents: read\n(?! )/m);
-  console.log('PASS claude/ envelope: no push run on claude/; opening or pushing to a claude/ PR starts checks.yml with base main');
+  console.log('PASS claude/ envelope: no push run on claude/; claude/ PR updates/reopens/ready_for_review/dispatch start checks.yml with base main, and auto_pr opened PRs never trigger phantom failures');
 }
 
 function a16Steps() {

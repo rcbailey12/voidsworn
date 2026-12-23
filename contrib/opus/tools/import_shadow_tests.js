@@ -48,36 +48,84 @@ function keysPure() {
     ['100644', blob('7'), 'godot/fx/atlases/pilot/.gdignore'],
     ['100644', blob('8'), 'godot/fx/atlases/pilot/frame.png'],
     ['100644', blob('9'), 'godot/addons/ship_picture_export/plugin.cfg'],
+    ['100644', blob('a'), 'godot/addons/ship_picture_export/plugin.gd'],
+    ['100644', blob('b'), 'godot/addons/ship_picture_export/plugin.gd.uid'],
+    ['100644', blob('c'), 'godot/tools/post_import.gd'],
+    ['100644', blob('d'), 'godot/tools/post_helper.gd'],
+    ['100644', blob('e'), 'godot/tools/addon_helper.gd'],
+    ['100644', blob('f'), 'godot/ships/hull.glb.import'],
   ].map(([mode, b, file]) => ({ mode, type: 'blob', blob: b, file }));
-  const keys = (rows, extra = {}) => shadow.cacheKeys({ rows, projectTree: blob('9'), engine: ENGINE, recipeBlobs: RECIPE, ...extra });
+  const fileTexts = new Map([
+    ['godot/ui/icon.png.import', '[remap]\nimporter="texture"\n[params]\ncompress/mode=2\n'],
+    ['godot/ships/hull.glb.import', '[params]\nimport_script/path="res://tools/post_import.gd"\n'],
+    ['godot/tools/post_import.gd', 'const Helper = preload("res://tools/post_helper.gd")\n'],
+    ['godot/tools/post_helper.gd', 'extends RefCounted\n'],
+    ['godot/addons/ship_picture_export/plugin.gd', 'const H = preload("res://tools/addon_helper.gd")\n'],
+    ['godot/tools/addon_helper.gd', 'extends RefCounted\n'],
+  ]);
+  const keys = (rows, extra = {}) => shadow.cacheKeys({ rows, projectTree: blob('9'), engine: ENGINE, recipeBlobs: RECIPE, fileTexts, ...extra });
   const swap = (file, b) => base.map(r => (r.file === file ? { ...r, blob: b } : r));
   const before = keys(base);
-  assert.match(before.winner_key, /^godot-import-inputs-v1-e{16}-[a-f0-9]{16}-[a-f0-9]{64}$/);
+  assert.match(before.winner_key, /^godot-import-inputs-v2-e{16}-[a-f0-9]{16}-[a-f0-9]{16}-[a-f0-9]{64}$/);
   assert.ok(before.winner_key.startsWith(before.winner_prefix));
   assert.equal(before.loser_prefix, 'godot-import-headtree-v1-' + 'e'.repeat(16) + '-', 'the engine leads the Loser key');
   assert.match(before.loser_key, new RegExp('^godot-import-headtree-v1-e{16}-' + blob('9') + '-[a-f0-9]{16}$'));
-  const selected = shadow.selectImportInputs(base).map(r => r.file);
-  assert.deepEqual(selected, ['godot/addons/ship_picture_export/plugin.cfg', 'godot/audio/boom.wav', 'godot/audio/hit.ogg',
-    'godot/fx/atlases/pilot/.gdignore', 'godot/project.godot', 'godot/ships/hull.glb', 'godot/ui/crest.svg', 'godot/ui/icon.png',
-    'godot/ui/icon.png.import']);
-  // Never inputs: scripts, their .uid files, scenes, saved data, the temporary .gdignore folders and tracked .gdignore folders.
+  const importerSelected = shadow.selectImporterInputs(base, fileTexts).map(r => r.file);
+  assert.deepEqual(importerSelected, [
+    'godot/addons/ship_picture_export/plugin.cfg',
+    'godot/addons/ship_picture_export/plugin.gd',
+    'godot/fx/atlases/pilot/.gdignore',
+    'godot/project.godot',
+    'godot/tools/addon_helper.gd',
+    'godot/tools/post_helper.gd',
+    'godot/tools/post_import.gd',
+  ]);
+  const selected = shadow.selectImportInputs(base, fileTexts).map(r => r.file);
+  assert.deepEqual(selected, [
+    'godot/addons/ship_picture_export/plugin.cfg',
+    'godot/addons/ship_picture_export/plugin.gd',
+    'godot/audio/boom.wav',
+    'godot/audio/hit.ogg',
+    'godot/fx/atlases/pilot/.gdignore',
+    'godot/project.godot',
+    'godot/ships/hull.glb',
+    'godot/ships/hull.glb.import',
+    'godot/tools/addon_helper.gd',
+    'godot/tools/post_helper.gd',
+    'godot/tools/post_import.gd',
+    'godot/ui/crest.svg',
+    'godot/ui/icon.png',
+    'godot/ui/icon.png.import',
+  ]);
+  // Never inputs: ordinary scripts, .uid files, scenes, saved data, the temporary .gdignore folders and tracked .gdignore folders.
   for (const file of ['godot/battle/battle.gd', 'godot/battle/battle.gd.uid', 'godot/battle/battle.tscn',
     'godot/rules/test/saved/records/r1.json.br', 'godot/fx/test/out.png', 'godot/portraits/sheets/sheet.png',
-    'godot/fx/atlases/pilot/frame.png']) {
-    assert.equal(keys(swap(file, blob('f'))).winner_key, before.winner_key, file + ' must not change the import-inputs key');
-  }
-  // Every import input changes the key, and keeps the prefix so the fallback still finds main's seed.
-  for (const file of selected) {
+    'godot/fx/atlases/pilot/frame.png', 'godot/addons/ship_picture_export/plugin.gd.uid']) {
     const after = keys(swap(file, blob('5')));
-    assert.notEqual(after.winner_key, before.winner_key, file + ' must change the import-inputs key');
-    assert.equal(after.winner_prefix, before.winner_prefix);
+    assert.equal(after.winner_key, before.winner_key, file + ' must not change the import-inputs key');
+    assert.equal(after.winner_prefix, before.winner_prefix, file + ' must not change the import-inputs prefix');
   }
-  // A new asset, a removed asset and a renamed asset change it too. A mode change does as well.
+  // Importer/global inputs (project.godot, .gdignore, addons/**, .import-referenced scripts and transitive helpers)
+  // MUST invalidate BOTH the primary key AND the prefix (Artoo review on #4360).
+  for (const file of importerSelected) {
+    const after = keys(swap(file, blob('5')));
+    assert.notEqual(after.winner_key, before.winner_key, file + ' must change the primary key');
+    assert.notEqual(after.winner_prefix, before.winner_prefix, file + ' must also invalidate the prefix');
+  }
+  // Asset files and ordinary .import files change the primary key while KEEPING the prefix for incremental restore.
+  const assetOnly = selected.filter(f => !importerSelected.includes(f));
+  for (const file of assetOnly) {
+    const after = keys(swap(file, blob('5')));
+    assert.notEqual(after.winner_key, before.winner_key, file + ' must change the primary key');
+    assert.equal(after.winner_prefix, before.winner_prefix, file + ' keeps the prefix for warm partial restore');
+  }
+  // A new asset, a removed asset and a renamed asset change the primary key while keeping the prefix. A mode change does too.
   for (const rows of [[...base, { mode: '100644', type: 'blob', blob: blob('c'), file: 'godot/ui/icon2.png' }],
     base.filter(r => r.file !== 'godot/ships/hull.glb'),
     base.map(r => (r.file === 'godot/ui/crest.svg' ? { ...r, file: 'godot/ui/crest2.svg' } : r)),
     base.map(r => (r.file === 'godot/ui/crest.svg' ? { ...r, mode: '100755' } : r))]) {
     assert.notEqual(keys(rows).winner_key, before.winner_key);
+    assert.equal(keys(rows).winner_prefix, before.winner_prefix);
   }
   // The prep script and the engine are in the Winner key and prefix: an older recipe or engine is never restored.
   const recipe = keys(base, { recipeBlobs: { ...RECIPE, 'tools/ci/prepare_godot.sh': blob('a') } });
@@ -87,7 +135,7 @@ function keysPure() {
     assert.notEqual(changed.winner_prefix, before.winner_prefix);
     assert.notEqual(changed.loser_key, before.loser_key);
   }
-  // The Loser's one prefix line falls back across recipes (as Prepare Godot's key would) but never across engines.
+  // The Loser's one prefix line falls back across recipes but never across engines.
   assert.equal(recipe.loser_prefix, before.loser_prefix, 'a recipe change keeps the Loser prefix');
   assert.notEqual(engine.loser_prefix, before.loser_prefix, 'another engine never matches the Loser prefix');
   assert.ok(!before.loser_key.startsWith(engine.loser_prefix));
@@ -97,7 +145,7 @@ function keysPure() {
   assert.throws(() => keys(base, { engine: '' }), /engine/);
   assert.throws(() => keys(base, { projectTree: 'nope' }), /projectTree/);
   assert.equal(shadow.parseLsTree('100644 blob ' + blob('a') + '\tgodot/a b.png\0')[0].file, 'godot/a b.png');
-  console.log('PASS import-inputs key: .gd, .uid, scene and data edits keep it; asset, .import, project.godot, plugin, recipe and engine edits change it');
+  console.log('PASS import-inputs key: .gd, .uid, scene and data edits keep it; assets keep prefix; addon/import scripts, project.godot, .gdignore, recipe and engine invalidate both key and prefix');
 }
 
 // ---- A real Git fixture with a fake engine that imports the way Godot does: a source checksum per import. ----
@@ -724,27 +772,34 @@ function envelope() {
 
 function workflow() {
   const checks = fs.readFileSync(path.join(root, '.github/workflows/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const cacheWarm = fs.readFileSync(path.join(root, '.github/workflows/cache_warm.yml'), 'utf8').replace(/\r\n/g, '\n');
   const engine = checks.split('\n  godot-prepare:\n')[1].split('\n  standing-checks:')[0];
   const verdict = checks.split('\n  all-checks:\n')[1];
   assert.match(verdict, /needs: \[changes, prepare, godot-prepare, standing-checks, godot-parity, rules-safety, godot-game, a16-fixture\]\n/);
   assert.doesNotMatch(verdict, /godot-import-shadow|import_shadow/);
   assert.match(engine, /outputs:\n +tree: \$\{\{ steps\.pack\.outputs\.tree \}\}\n/);
-  assert.match(engine, /- name: Import the game's assets once\n +id: import\n +env:\n +CACHE_HIT: \$\{\{ steps\.assets\.outputs\.cache-hit \}\}\n +run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT"\n/);
-  // Prepare Godot and its consumers are unchanged: exact key, no fallback, the tree hand-off still checked.
-  assert.match(engine, /name: Restore only an exact import cache\n +id: assets\n +uses: actions\/cache\/restore@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/ci-import\.tar\n +key: \$\{\{ steps\.asset-key\.outputs\.key \}\}\n +- name:/);
-  assert.doesNotMatch(engine, /restore-keys|import_shadow/);
+  assert.match(engine, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
+  assert.match(engine, /name: Restore import cache \(exact or importer-compatible prefix\)\n +id: assets\n +if: steps\.cold-control\.outputs\.cold != 'true'\n +uses: actions\/cache\/restore@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/ci-import\.tar\n +key: \$\{\{ steps\.asset-key\.outputs\.key \}\}\n +restore-keys: \|\n +\$\{\{ steps\.asset-key\.outputs\.prefix \}\}\n/);
+  assert.match(engine, /- name: Import the game's assets once\n +id: import\n +env:\n +CACHE_HIT: \$\{\{ steps\.assets\.outputs\.cache-hit \}\}\n +CACHE_MATCHED_KEY: \$\{\{ steps\.assets\.outputs\.cache-matched-key \}\}\n +COLD_IMPORT_CONTROL: .+\n +run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT" "\$CACHE_MATCHED_KEY"\n/);
   assert.match(engine, /sh tools\/ci\/prepare_godot\.sh pack\n +test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/);
   assert.match(verdict, /assert\.equal\(jobs\['godot-prepare'\]\.outputs\.tree, plan\.merged_tree, 'Wrong prepared import'\)/);
   assert.equal((checks.match(/test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/g) || []).length, 5,
     'Prepare Godot pack and its four consumers still check ci-godot-tree against MERGED_TREE');
   assert.doesNotMatch(checks, /godot-import-shadow|import_shadow/);
+  // cache_warm.yml uses prepare_godot.sh directly so it warms the exact same key namespace checks.yml reads,
+  // with daily cold import control on schedule.
+  assert.match(cacheWarm, /cron: '23 8 \* \* \*'/);
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT" "\$CACHE_MATCHED_KEY"/);
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh load/);
+  assert.match(cacheWarm, /sh tools\/ci\/prepare_godot\.sh pack/);
   // The skip list in the key matches the folders prepare_godot.sh hides.
   const prep = fs.readFileSync(path.join(root, 'tools/ci/prepare_godot.sh'), 'utf8');
   const hidden = /for dir in ([^;]+); do/.exec(prep)[1].trim().split(/\s+/).map(d => d + '/');
   assert.deepEqual(hidden, shadow.SKIP_DIRS);
   const script = fs.readFileSync(path.join(root, 'tools/ci/import_shadow.sh'), 'utf8');
   assert.equal(/for dir in ([^;]+); do/.exec(script)[1].trim().split(/\s+/).map(d => d + '/').join(), hidden.join());
-  console.log('PASS workflow: shadow retired, exact Prepare Godot cache and all tree checks intact');
+  console.log('PASS workflow: Prepare Godot cut over to import-inputs key + prefix restore + cold control, cache_warm aligned, shadow retired, tree checks intact');
 }
 
 // A comparison result as compareManifests writes it, for the verdict and table fixtures.

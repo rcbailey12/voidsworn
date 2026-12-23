@@ -1,30 +1,30 @@
 'use strict';
-// Issue 3975 (Phase 1A, Ryan Dec 14 2026): the non-required Godot import cache shadow in checks.yml.
-// Prepare Godot keeps its exact HEAD:godot key. This helper only serves the shadow job, which compares two cache
-// strategies on the same merged tree and reports them; it never gates a merge and never touches ci-prepared-godot.
-//   Winner: an import-inputs key (tracked asset blobs, tracked .import settings, project.godot, .gdignore files,
-//           editor plugin.cfg files, the engine and the recipe) with a prefix restore-keys fallback.
-//           It ignores .gd scripts, scenes, data files and untracked .uid sidecars: those never change an import.
-//   Loser:  HEAD:godot as the primary key (as Prepare Godot does) plus one restore-keys prefix line. It keeps its own
-//           key namespace, because Prepare Godot saves its exact key in the same run before the shadow starts, which
-//           would fake an exact hit for every PR. The engine leads its key, so that one prefix line never restores a
-//           cache made by another Godot build (Board on PR 3980).
-// Godot keeps a source md5 for every import under .godot/imported and reimports what differs, so a key never decides
-// correctness, only how much is reimported. The byte comparison against Prepare Godot's own import is the proof.
-// Issue 4086: the comparison reports explicit fields (load_ok, comparison_complete, missing_files, extra_files,
+// Issue 3975 & Issue 4360: Godot import-inputs cache key, importer-aware prefix invalidation, partial-restore pruning,
+// and byte-comparison tooling.
+//   Production / Winner key:
+//     godot-import-inputs-v2-<engine16>-<recipe16>-<importer16>-<inputs64>
+//     Prefix (restore-keys):
+//       godot-import-inputs-v2-<engine16>-<recipe16>-<importer16>-
+//     - Importer/prefix inputs: Godot binary sha256, CI recipe scripts, godot/project.godot, tracked .gdignore files,
+//       non-hidden files under godot/addons/ (plugin.cfg, *.gd, helpers; excluding .uid), and any .gd scripts
+//       referenced by tracked .import files or godot/addons/**/*.gd (followed transitively). Any change here invalidates
+//       both the primary key and the prefix so Godot runs a clean cold import.
+//     - Asset inputs (primary key only, keeping prefix): tracked asset blobs (IMPORT_EXTS) and tracked .import files.
+//       Ordinary .gd scripts, scenes, data files and untracked .uid sidecars are ignored: those never change an import.
+//     - On a prefix (partial) restore, prune-partial removes imported outputs for changed tracked .import files and for
+//       removed/renamed assets plus orphan untracked sidecars and filesystem_cache* before Godot --import runs.
+//   Loser (shadow baseline): HEAD:godot primary key plus engine-scoped prefix.
+// Issue 4086: comparison reports explicit fields (load_ok, comparison_complete, missing_files, extra_files,
 // byte_diff_count by type, byte_exact, within_clean_envelope) and baseline_agreement is "yes" only for a complete,
-// byte-exact comparison of an arm whose load_all passed. A passing load never stands in for matching bytes.
-// Issue 4086 review round 1: "within clean envelope" covers only proven differences (glb .scn node_ids found by walking
-// the resource, with the same source_md5 and the same .import [params]); BC7 texture differences are never proven and are
-// counted apart as unverified BC7 with block percentages for issue 3978; nothing under godot/.godot/imported is excluded.
+// byte-exact comparison of an arm whose load_all passed.
 // Usage (repo root):
 //   node tools/ci/import_shadow.js keys --engine <sha256> [--arm winner|loser]  key=value lines for GITHUB_OUTPUT; with
 //                                                                                --arm also key= and prefix= for that arm
-//   node tools/ci/import_shadow.js compare <baseline root> <arm root>            prints the comparison JSON
-//   node tools/ci/import_shadow.js finalize <arm json>                           adds the verdict fields to an arm result
-//   node tools/ci/import_shadow.js summary [winner|loser]                        appends the table to GITHUB_STEP_SUMMARY;
-//     BASELINE_CACHE_HIT (Prepare Godot's cache-hit output) labels the baseline row as a cold miss or an exact hit, and
-//     BASELINE_RESTORE=damaged marks an exact archive that Prepare Godot refused and replaced with a cold import.
+//   node tools/ci/import_shadow.js write-meta <json path>                       records tracked .import sha256 metadata
+//   node tools/ci/import_shadow.js prune-partial <json path>                    prunes stale/orphan state after partial restore
+//   node tools/ci/import_shadow.js compare <baseline root> <arm root>           prints the comparison JSON
+//   node tools/ci/import_shadow.js finalize <arm json>                          adds the verdict fields to an arm result
+//   node tools/ci/import_shadow.js summary [winner|loser]                       appends the table to GITHUB_STEP_SUMMARY
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,8 +43,9 @@ const SKIP_DIRS = ['godot/fx/test/', 'godot/portraits/nemesis/', 'godot/portrait
 // The scripts that decide how the import runs and how its cache is laid out.
 const RECIPE_FILES = ['tools/ci/prepare_godot.sh', 'tools/ci/import_shadow.sh', 'tools/ci/import_shadow.js'];
 const ARMS = ['winner', 'loser'];
-const WINNER = 'godot-import-inputs-v1-';
+const WINNER = 'godot-import-inputs-v2-';
 const LOSER = 'godot-import-headtree-v1-';
+const TRACKED_META = 'godot/.godot/ci_import_tracked_meta.json';
 // Never compared: Godot rewrites these with fresh ids or timestamps on every import, and only 9 of 756 scripts track a .uid.
 // Issue 4086 round 1: anchored to their own paths, all outside godot/.godot/imported, so an asset that happens to share a
 // name (filesystem_cache_patch.png imports as imported/filesystem_cache_patch.png-<md5>.ctex) is compared like any other.
@@ -69,23 +70,127 @@ const extOf = file => {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
 };
 
-// The rows that can change what `godot --headless --import` writes.
-function selectImportInputs(rows) {
-  const blobs = rows.filter(r => r.type === 'blob' && r.file.startsWith('godot/'));
-  // A tracked .gdignore hides its folder from the importer: keep the marker itself, drop what it hides.
-  const hidden = blobs.filter(r => r.file.endsWith('/.gdignore')).map(r => r.file.slice(0, -'.gdignore'.length));
-  const skipped = file => SKIP_DIRS.some(dir => file.startsWith(dir));
-  return blobs.filter(({ file }) => {
-    if (skipped(file)) return false;
-    if (file === 'godot/project.godot' || file.endsWith('/.gdignore')) return true;
-    if (hidden.some(dir => file.startsWith(dir))) return false;
-    if (file.startsWith('godot/addons/') && file.endsWith('/plugin.cfg')) return true;   // editor plugins run during import
-    return IMPORT_EXTS.has(extOf(file));
-  }).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+const textFrom = (fileTexts, file) => {
+  if (!fileTexts) return null;
+  if (fileTexts instanceof Map) return fileTexts.has(file) ? fileTexts.get(file) : null;
+  return Object.hasOwn(fileTexts, file) ? fileTexts[file] : null;
+};
+
+// Extract referenced GDScript paths from a tracked .import file or a .gd importer/helper script.
+// Returns normalized repo-relative paths under godot/ (e.g. "godot/tools/post_import.gd").
+function extractScriptRefs(text, fromFile = '') {
+  const refs = new Set();
+  const body = String(text || '');
+  const addRes = raw => {
+    const clean = path.posix.normalize(raw.replace(/^res:\/\//, ''));
+    if (!clean.startsWith('..') && clean !== '.' && !path.posix.isAbsolute(clean)) refs.add('godot/' + clean);
+  };
+  for (const m of body.matchAll(/["']res:\/\/([A-Za-z0-9_./-]+\.gd)["']/g)) addRes(m[1]);
+  if (fromFile.endsWith('.import')) {
+    const imp = /^import_script\/path="([^"]+)"/m.exec(body);
+    if (imp && imp[1]) {
+      if (imp[1].startsWith('res://')) addRes(imp[1]);
+      else refs.add('unmapped:' + imp[1]);
+    }
+  } else if (fromFile.endsWith('.gd')) {
+    const dir = path.posix.dirname(fromFile);
+    const relRe = /\b(?:preload|load)\s*\(\s*["']([^"'\r\n]+\.gd)["']\s*\)|\bextends\s+["']([^"'\r\n]+\.gd)["']/g;
+    for (const m of body.matchAll(relRe)) {
+      const target = m[1] || m[2];
+      if (!target || target.startsWith('res://') || target.startsWith('user://')) continue;
+      const joined = path.posix.normalize(path.posix.join(dir, target));
+      if (joined.startsWith('godot/')) refs.add(joined);
+    }
+  }
+  return [...refs].sort();
 }
 
-function inputsHash(rows) {
-  return sha256(selectImportInputs(rows).map(r => `${r.mode} ${r.blob}\t${r.file}\n`).join(''));
+function visibleContext(rows) {
+  const blobs = rows.filter(r => r.type === 'blob' && r.file.startsWith('godot/'));
+  const hidden = blobs.filter(r => r.file.endsWith('/.gdignore')).map(r => r.file.slice(0, -'.gdignore'.length));
+  const skipped = file => SKIP_DIRS.some(dir => file.startsWith(dir));
+  const hiddenByIgnore = file => hidden.some(dir => file.startsWith(dir));
+  const visible = file => !skipped(file) && !hiddenByIgnore(file);
+  const byFile = new Map(blobs.map(r => [r.file, r]));
+  return { blobs, skipped, visible, byFile };
+}
+
+// Importer-defining and global-config inputs that MUST invalidate the restore-keys prefix as well as the primary key:
+//   - godot/project.godot (global importer_defaults, enabled editor plugins, VRAM compression flags)
+//   - tracked .gdignore markers (changes which directories are imported)
+//   - all non-hidden tracked files under godot/addons/ (plugin.cfg, *.gd, helpers; excluding .uid)
+//   - any .gd script referenced by a tracked .import file or addon script, followed transitively through preload/load/extends.
+function selectImporterInputs(rows, fileTexts = new Map()) {
+  const { blobs, skipped, visible, byFile } = visibleContext(rows);
+  const picked = new Map();
+  const missingRefs = [];
+  const queue = [];
+  const seenScripts = new Set();
+  const enqueueScript = file => {
+    if (seenScripts.has(file)) return;
+    seenScripts.add(file);
+    queue.push(file);
+  };
+  for (const row of blobs) {
+    const { file } = row;
+    if (skipped(file)) continue;
+    if (file === 'godot/project.godot' || file.endsWith('/.gdignore')) {
+      picked.set(file, row);
+      continue;
+    }
+    if (!visible(file)) continue;
+    if (file.startsWith('godot/addons/') && !file.endsWith('.uid')) {
+      picked.set(file, row);
+      if (file.endsWith('.gd')) enqueueScript(file);
+    } else if (file.endsWith('.import')) {
+      const text = textFrom(fileTexts, file);
+      if (text) {
+        for (const ref of extractScriptRefs(text, file)) {
+          if (byFile.has(ref)) {
+            picked.set(ref, byFile.get(ref));
+            enqueueScript(ref);
+          } else {
+            missingRefs.push({ mode: '000000', type: 'ref', blob: sha256(ref), file: `${file}->${ref}` });
+          }
+        }
+      }
+    }
+  }
+  while (queue.length) {
+    const cur = queue.shift();
+    const text = textFrom(fileTexts, cur);
+    if (!text) continue;
+    for (const ref of extractScriptRefs(text, cur)) {
+      if (byFile.has(ref)) {
+        picked.set(ref, byFile.get(ref));
+        enqueueScript(ref);
+      }
+    }
+  }
+  return [...picked.values(), ...missingRefs].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+// The rows that can change what `godot --headless --import` writes.
+function selectImportInputs(rows, fileTexts = new Map()) {
+  const { blobs, visible } = visibleContext(rows);
+  const picked = new Map();
+  for (const row of selectImporterInputs(rows, fileTexts)) {
+    if (row.type === 'blob') picked.set(row.file, row);
+  }
+  for (const row of blobs) {
+    const { file } = row;
+    if (!visible(file)) continue;
+    if (IMPORT_EXTS.has(extOf(file))) picked.set(file, row);
+  }
+  return [...picked.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+function importerHash(rows, fileTexts = new Map()) {
+  return sha256(selectImporterInputs(rows, fileTexts).map(r => `${r.mode} ${r.blob}\t${r.file}\n`).join(''));
+}
+
+function inputsHash(rows, fileTexts = new Map()) {
+  return sha256(selectImportInputs(rows, fileTexts).map(r => `${r.mode} ${r.blob}\t${r.file}\n`).join(''));
 }
 
 function recipeHash(recipeBlobs) {
@@ -93,29 +198,158 @@ function recipeHash(recipeBlobs) {
 }
 
 // Both arms' keys from the merged tree. engine is the sha256 of the exact Godot binary the import runs.
-function cacheKeys({ rows, projectTree, engine, recipeBlobs }) {
+function cacheKeys({ rows, projectTree, engine, recipeBlobs, fileTexts = new Map() }) {
   if (!/^[a-f0-9]{64}$/.test(engine || '')) throw new Error('engine must be the sha256 of the Godot binary');
   if (!/^[a-f0-9]{40}$/.test(projectTree || '')) throw new Error('projectTree must be the HEAD:godot tree id');
   const recipe = recipeHash(recipeBlobs);
-  const winnerPrefix = `${WINNER}${engine.slice(0, 16)}-${recipe.slice(0, 16)}-`;
+  const importer = importerHash(rows, fileTexts);
+  const winnerPrefix = `${WINNER}${engine.slice(0, 16)}-${recipe.slice(0, 16)}-${importer.slice(0, 16)}-`;
   const loserPrefix = `${LOSER}${engine.slice(0, 16)}-`;
   return {
-    winner_key: winnerPrefix + inputsHash(rows),
+    winner_key: winnerPrefix + inputsHash(rows, fileTexts),
     winner_prefix: winnerPrefix,
     loser_key: `${loserPrefix}${projectTree}-${recipe.slice(0, 16)}`,
     loser_prefix: loserPrefix,
-    import_inputs: selectImportInputs(rows).length,
+    import_inputs: selectImportInputs(rows, fileTexts).length,
+    importer_inputs: selectImporterInputs(rows, fileTexts).length,
   };
+}
+
+function collectHeadTexts(rows, cwd) {
+  const { blobs, visible, byFile } = visibleContext(rows);
+  const fileTexts = new Map();
+  const initial = blobs.filter(r => visible(r.file) &&
+    (r.file.endsWith('.import') || (r.file.startsWith('godot/addons/') && r.file.endsWith('.gd')))).map(r => r.file);
+  const loaded = new Set();
+  let wave = initial;
+  while (wave.length) {
+    const batch = headBlobs(cwd, wave);
+    const next = [];
+    for (const file of wave) {
+      loaded.add(file);
+      const text = batch.get(file);
+      if (text === undefined) continue;
+      fileTexts.set(file, text);
+      for (const ref of extractScriptRefs(text, file)) {
+        if (byFile.has(ref) && !loaded.has(ref)) next.push(ref);
+      }
+    }
+    wave = [...new Set(next)];
+  }
+  return fileTexts;
 }
 
 function keysFromRepo(engine, cwd = process.cwd()) {
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
   const rows = parseLsTree(git('ls-tree', '-r', '-z', '--full-tree', 'HEAD', '--', 'godot'));
+  const fileTexts = collectHeadTexts(rows, cwd);
   const recipeBlobs = {};
   for (const file of RECIPE_FILES) {
     try { recipeBlobs[file] = git('rev-parse', 'HEAD:' + file).trim(); } catch { /* a missing recipe file hashes as missing */ }
   }
-  return cacheKeys({ rows, projectTree: git('rev-parse', 'HEAD:godot').trim(), engine, recipeBlobs });
+  return cacheKeys({ rows, projectTree: git('rev-parse', 'HEAD:godot').trim(), engine, recipeBlobs, fileTexts });
+}
+
+// Compute sha256 for every live tracked non-hidden .import file under godot/.
+function trackedImportHashes(cwd = process.cwd()) {
+  const raw = execFileSync('git', ['-C', cwd, 'ls-files', '-z', '--', 'godot'],
+    { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
+  const files = raw.split('\0').filter(Boolean);
+  const hidden = files.filter(f => f.endsWith('/.gdignore') && !SKIP_DIRS.some(d => f.startsWith(d)))
+    .map(f => f.slice(0, -'.gdignore'.length));
+  const out = {};
+  for (const rel of files.sort()) {
+    if (!rel.endsWith('.import')) continue;
+    if (SKIP_DIRS.some(d => rel.startsWith(d)) || hidden.some(d => rel.startsWith(d))) continue;
+    const full = path.join(cwd, rel);
+    if (!fs.existsSync(full)) continue;
+    out[rel] = sha256(fs.readFileSync(full));
+  }
+  return out;
+}
+
+function writeTrackedMeta(outPath, cwd = process.cwd()) {
+  const full = path.isAbsolute(outPath) ? outPath : path.join(cwd, outPath);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  const payload = { version: 1, tracked_imports: trackedImportHashes(cwd) };
+  fs.writeFileSync(full, JSON.stringify(payload, null, 2) + '\n');
+  return payload;
+}
+
+// Stem Godot writes under godot/.godot/imported/ for a repo-relative file under godot/ (e.g. "godot/ui/a.png").
+function importStemOf(repoRel) {
+  const res = repoRel.startsWith('godot/') ? repoRel.slice('godot/'.length) : repoRel;
+  const base = res.slice(res.lastIndexOf('/') + 1);
+  return `${base}-${md5('res://' + res)}`;
+}
+
+// After a prefix (partial) restore, remove imported outputs whose tracked .import changed/disappeared, remove orphan
+// imported outputs and orphan untracked sidecars for removed/renamed assets, and clear editor filesystem_cache*.
+function prunePartial(metaPath, cwd = process.cwd()) {
+  const fullMeta = path.isAbsolute(metaPath) ? metaPath : path.join(cwd, metaPath);
+  if (!fs.existsSync(fullMeta)) throw new Error('missing tracked import metadata in partial cache');
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(fullMeta, 'utf8')); }
+  catch (e) { throw new Error('unreadable tracked import metadata: ' + e.message); }
+  if (!meta || meta.version !== 1 || !meta.tracked_imports || typeof meta.tracked_imports !== 'object' || Array.isArray(meta.tracked_imports)) {
+    throw new Error('invalid tracked import metadata schema');
+  }
+  const oldTracked = meta.tracked_imports;
+  const curTracked = trackedImportHashes(cwd);
+  const staleStems = new Set();
+  for (const rel of new Set([...Object.keys(oldTracked), ...Object.keys(curTracked)])) {
+    if (oldTracked[rel] !== curTracked[rel]) {
+      staleStems.add(importStemOf(rel.slice(0, -'.import'.length)));
+    }
+  }
+  // Collect all live non-ignored source files in godot/ so orphan .godot/imported/* outputs from removed/renamed assets go away.
+  const liveStems = new Set();
+  const godotDir = path.join(cwd, 'godot');
+  const walk = dir => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    const relDir = path.relative(cwd, dir).split(path.sep).join('/') + '/';
+    if (SKIP_DIRS.some(d => relDir === d || relDir.startsWith(d))) return;
+    if (dir !== godotDir && entries.some(e => e.isFile() && e.name === '.gdignore')) return;
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '.godot' && entry.name !== '.git') walk(full);
+      } else if (entry.isFile() && !entry.name.endsWith('.import') && !entry.name.endsWith('.uid') && entry.name !== '.gdignore') {
+        liveStems.add(importStemOf(path.relative(cwd, full).split(path.sep).join('/')));
+      }
+    }
+  };
+  walk(godotDir);
+  let removedImports = 0;
+  const importedDir = path.join(godotDir, '.godot', 'imported');
+  if (fs.existsSync(importedDir)) {
+    for (const entry of fs.readdirSync(importedDir)) {
+      const m = /^(.+-[0-9a-f]{32})\.[^/]+$/.exec(entry);
+      if (m && (staleStems.has(m[1]) || !liveStems.has(m[1]))) {
+        fs.rmSync(path.join(importedDir, entry), { force: true });
+        removedImports++;
+      }
+    }
+  }
+  let removedSidecars = 0;
+  const untrackedRaw = execFileSync('git', ['-C', cwd, 'ls-files', '--others', '-z', '--',
+    ':(glob)godot/**/*.import', ':(glob)godot/**/*.uid', ':(glob)godot/*.import', ':(glob)godot/*.uid'],
+    { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] });
+  for (const rel of untrackedRaw.split('\0').filter(Boolean)) {
+    const src = rel.replace(/\.(import|uid)$/, '');
+    if (!fs.existsSync(path.join(cwd, src))) {
+      fs.rmSync(path.join(cwd, rel), { force: true });
+      removedSidecars++;
+    }
+  }
+  const editorDir = path.join(godotDir, '.godot', 'editor');
+  if (fs.existsSync(editorDir)) {
+    for (const entry of fs.readdirSync(editorDir)) {
+      if (/^filesystem_cache[0-9]*$/.test(entry)) fs.rmSync(path.join(editorDir, entry), { force: true });
+    }
+  }
+  return { removedImports, removedSidecars, staleTrackedCount: staleStems.size };
 }
 
 const excluded = rel => EXCLUDED.some(re => re.test(rel));
@@ -739,6 +973,18 @@ function main(argv, env = process.env) {
     }
     return Object.entries(keys).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   }
+  if (mode === 'write-meta') {
+    const [outPath] = rest;
+    if (!outPath) throw new Error('Usage: import_shadow.js write-meta <json path>');
+    const payload = writeTrackedMeta(outPath);
+    return `wrote tracked import metadata (${Object.keys(payload.tracked_imports).length} files)\n`;
+  }
+  if (mode === 'prune-partial') {
+    const [metaPath] = rest;
+    if (!metaPath) throw new Error('Usage: import_shadow.js prune-partial <json path>');
+    const res = prunePartial(metaPath);
+    return `partial prune: removed ${res.removedImports} stale/orphan import(s), ${res.removedSidecars} orphan sidecar(s), ${res.staleTrackedCount} changed tracked .import(s)\n`;
+  }
   if (mode === 'compare') {
     const [baseline, arm] = rest;
     if (!baseline || !arm) throw new Error('Usage: import_shadow.js compare <baseline root> <arm root>');
@@ -767,14 +1013,15 @@ function main(argv, env = process.env) {
     if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, table);
     return table;
   }
-  throw new Error('Usage: node tools/ci/import_shadow.js keys --engine <sha256> | compare <baseline> <arm> | finalize <json> | summary');
+  throw new Error('Usage: node tools/ci/import_shadow.js keys --engine <sha256> | write-meta <json> | prune-partial <json> | compare <baseline> <arm> | finalize <json> | summary');
 }
 
 if (require.main === module) {
   try { process.stdout.write(main(process.argv.slice(2))); } catch (error) { console.error(error.message); process.exit(2); }
 }
 
-module.exports = { ARMS, baselineHit, IMPORT_EXTS, SKIP_DIRS, RECIPE_FILES, EXCLUDED, ENVELOPE_CLASSES, parseLsTree,
-  selectImportInputs, inputsHash, recipeHash, cacheKeys, keysFromRepo, scan, manifest, importParts, parseMd5Sidecar, rsccPayload,
+module.exports = { ARMS, WINNER, LOSER, TRACKED_META, baselineHit, IMPORT_EXTS, SKIP_DIRS, RECIPE_FILES, EXCLUDED, ENVELOPE_CLASSES,
+  parseLsTree, extractScriptRefs, selectImporterInputs, selectImportInputs, importerHash, inputsHash, recipeHash, cacheKeys, keysFromRepo,
+  trackedImportHashes, writeTrackedMeta, importStemOf, prunePartial, scan, manifest, importParts, parseMd5Sidecar, rsccPayload,
   sceneNodeIds, sceneCheck, scenePayloadCheck, bptcBlocks, bptcCheck, importSettings, settingsReason, importFiles, headBlobs,
   settingsLookup, classifyDiff, compareManifests, compareTrees, armVerdict, verdictLines, summaryTable, excluded, main };

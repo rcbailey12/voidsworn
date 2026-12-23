@@ -172,10 +172,15 @@ function toolPlans() {
   for (const file of ['HANDOFF.md', 'contrib/neon/reviews/look.md']) {
     const skipped = selectionSkips(checks, plan([file]).skip_rows);
     // Count all rows, including the timed PC fixtures, on their actual runner.
-    const loads = standingShards(checks, skipped, seconds).map(shard =>
-      shard.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0));
-    assert.ok(Math.max(...loads) < 200, file + ' recorded standing seconds by runner: ' + loads);
+    const shards = standingShards(checks, skipped, seconds);
+    const cost = rows => rows.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0);
+    const loads = shards.map(cost).sort((a, b) => b - a);
     assert.equal(loads.length, 4);
+    const longest = Math.max(...checks.map(c => cost([c])));
+    if (longest > cost(checks) / shards.length) {
+      assert.equal(loads.shift(), longest, file + ' dominant gate row must have its own runner');
+    }
+    assert.ok(Math.max(...loads) < 200, file + ' recorded standing seconds by runner: ' + loads);
     assert.ok(Math.max(...loads) - Math.min(...loads) <= 1, file + ' unbalanced runners: ' + loads);
     for (const row of checks.filter(c => c.gate)) assert.ok(!skipped.has(row.name), row.name);
   }
@@ -736,7 +741,8 @@ function areaUnions() {
 function godotWiring() {
   const prefix = 'game/';
   for (const file of policyFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
-  for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
+  for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'tools/ci/import_shadow.js',
+    'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
     'godot/tools/ci/check_godot_log.sh']) write(prefix + file, fs.readFileSync(path.join(root, file)));
   const checks = ['fx/test/fx_fixture.gd', 'audio/test/audio_fixture.gd'];
   for (const check of checks) write(prefix + 'godot/' + check, 'extends SceneTree\n');

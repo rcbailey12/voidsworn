@@ -168,13 +168,34 @@ if (duet) {
   assert.match(engine, /name: ci-prepared-source/);
   assert.match(engine, /git checkout-index --all --index/);
   assert.match(engine, /test "\$\(git rev-parse 'HEAD\^\{tree\}'\)" = "\$MERGED_TREE"/);
-  for (const step of ['Get Godot once', 'Hash the import inputs of the merged tree', 'Restore only an exact import cache',
+  for (const step of ['Get Godot once', 'Hash the import inputs of the merged tree', 'Check cold import control mode',
+    'Restore import cache (exact or importer-compatible prefix)', 'Check whether exact import cache already exists (cold control)',
     "Import the game's assets once", 'Load every Godot script and scene once', 'Pack the validated import and engine']) {
     assert.ok(engine.includes(`- name: ${step}\n`), step);
   }
-  assert.match(engine, /Save a validated import cache on main or on the branch\n +if: steps\.assets\.outputs\.cache-hit != 'true'/);
+  assert.match(engine, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
+  assert.match(engine, /restore-keys: \|\n +\$\{\{ steps\.asset-key\.outputs\.prefix \}\}/);
+  assert.match(engine, /lookup-only: true/);
+  assert.match(engine, /CACHE_MATCHED_KEY: \$\{\{ steps\.assets\.outputs\.cache-matched-key \}\}/);
+  assert.match(engine, /COLD_IMPORT_CONTROL:/);
+  assert.match(engine, /Save a validated import cache on main or on the branch\n +if: steps\.assets\.outputs\.cache-hit != 'true' && steps\.assets-lookup\.outputs\.cache-hit != 'true'/);
   assert.match(engine, /uses: actions\/upload-artifact@v4\n +with:\n +name: ci-prepared-godot/);
-  assert.doesNotMatch(engine, /outputs\.run_game\b|restore-keys/);
+  assert.doesNotMatch(engine, /outputs\.run_game\b/);
+  assert.match(gameJob, /GODOT_SHARD_JOBS: 3/);
+  // Every download-artifact step in checks.yml must have a bounded timeout-minutes (issue 4360).
+  const dlSteps = [...checks.matchAll(/uses: actions\/download-artifact@v4/g)];
+  assert.ok(dlSteps.length >= 12, 'expected primary and retry download-artifact steps');
+  for (const m of dlSteps) {
+    const before = checks.slice(Math.max(0, m.index - 220), m.index);
+    assert.match(before, /timeout-minutes: [1-5]\n/, 'every download-artifact step must set a bounded timeout-minutes');
+  }
+  // cache_warm.yml warms the exact same prepare_godot.sh key namespace that checks.yml reads.
+  const cacheWarm = read('cache_warm.yml');
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT" "\$CACHE_MATCHED_KEY"/);
+  assert.match(cacheWarm, /run: sh tools\/ci\/prepare_godot\.sh load/);
+  assert.match(cacheWarm, /sh tools\/ci\/prepare_godot\.sh pack/);
+  assert.doesNotMatch(cacheWarm, /uses: \.\/\.github\/actions\/godot-import/);
   assert.match(standing, /needs: \[changes, prepare\]/);
   assert.match(standing, /fail-fast: false\n +matrix:\n +shard: \[1, 2, 3, 4\]/);
   assert.ok(standing.includes('name: Standing checks (rules, text, saves, ${{ matrix.shard }} of 4)'));

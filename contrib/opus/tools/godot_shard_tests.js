@@ -173,12 +173,20 @@ if (!dynamic) {
 // No recorded times at all (a fresh check, or the file gone): still every check exactly once.
 cover(wfCount, { GODOT_CHECKS_TIMES: shellPath(path.join(tmp, 'missing_times.txt')) });
 
-// Balance at the workflow's count by the recorded times: no shard more than 25% over the even share.
+// Balance at the workflow's count by the recorded times: no shard more than 25% over the even share,
+// and Shard 1 carries the +40 s virtual base weight for list-proof, bot_battle.gd and campaign reads (issue 4360).
 const first = plan('1/' + wfCount);
 assert.equal(first.status, 0, first.out);
 const total = est.reduce((a, b) => a + b, 0);
 assert.ok(est.length === wfCount && total > 0, 'no load estimate was written');
 est.forEach((t, i) => assert.ok(t <= 1.25 * total / wfCount, 'shard ' + (i + 1) + ' is planned for ' + t + ' s of ' + total + ' s'));
+if (wfCount > 1) {
+  const othersMax = Math.max(...est.slice(1));
+  const othersMin = Math.min(...est.slice(1));
+  assert.ok(est[0] < othersMin, `shard 1 (${est[0]} s) should be lighter than shards 2..${wfCount} (${othersMin}..${othersMax} s) due to +40 s virtual base`);
+  assert.ok(Math.abs((est[0] + 40) - othersMax) <= 20, `shard 1 + 40 s (${est[0] + 40} s) should balance against other shards (${othersMin}..${othersMax} s)`);
+}
+assert.match(wf, /GODOT_SHARD_JOBS: 3/, 'checks.yml must pass GODOT_SHARD_JOBS: 3 to headless game shards');
 
 const repeat = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: '1' });
 assert.equal(repeat.status, 0, repeat.out);
@@ -199,6 +207,11 @@ for (const budget of ['0', 'oops']) {
   const r = plan('1/' + wfCount, { GODOT_CHECKS_BUDGET: budget });
   assert.equal(r.status, 2, r.out);
   assert.match(r.out, /FAIL: GODOT_CHECKS_BUDGET/);
+}
+for (const badJobs of ['0', 'oops', '-1']) {
+  const r = plan('1/' + wfCount, { GODOT_SHARD_JOBS: badJobs });
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /FAIL: GODOT_SHARD_JOBS/);
 }
 
 // Artoo on PR 1615: a short, doubled or out-of-range plan stops the run before any check, and never reads as PASS.
@@ -240,22 +253,28 @@ if (windows) {
   assert.doesNotMatch(noScratch.out, /^PASS/m);
 }
 
-// Two workers must overlap with distinct protected profile paths, then report a capped failure excerpt in list order.
+// Three workers (default GODOT_SHARD_JOBS=3) must overlap with distinct protected profile paths, then report a capped failure excerpt in list order.
 const fake = path.join(tmp, 'fake godot');
 fs.writeFileSync(fake, `#!/bin/sh
 case "$*" in
-  *res://main/test/title_settings_test.gd*) name=title_settings_test; peer=title_continue_test ;;
-  *res://main/test/title_continue_test.gd*) name=title_continue_test; peer=title_settings_test ;;
+  *res://main/test/title_settings_test.gd*) name=title_settings_test; peers="title_continue_test save_test" ;;
+  *res://main/test/title_continue_test.gd*) name=title_continue_test; peers="title_settings_test save_test" ;;
+  *res://campaign/test/save_test.gd*) name=save_test; peers="title_settings_test title_continue_test" ;;
   *) exit 2 ;;
 esac
 case "$APPDATA" in */godot_checks/xdg/"$name") ;; *) echo "FAIL: wrong profile for $name"; exit 1 ;; esac
 touch "$APPDATA/ready" || exit 1
 i=0
-while [ ! -f "$APPDATA/../$peer/ready" ]; do
-  if [ "$i" -ge 10 ]; then echo "FAIL: workers did not overlap"; exit 1; fi
+while true; do
+  all=1
+  for p in $peers; do
+    [ -f "$APPDATA/../$p/ready" ] || all=0
+  done
+  [ "$all" -eq 1 ] && break
+  if [ "$i" -ge 10 ]; then echo "FAIL: 3 workers did not overlap"; exit 1; fi
   i=$((i + 1)); sleep 1
 done
-if [ "$name" = title_continue_test ]; then exit 0; fi
+if [ "$name" != title_settings_test ]; then exit 0; fi
 echo 'ERROR: placeholder hull: unwanted'
 for i in 1 2 3 4 5 6 7 8 9; do echo "ERROR: incidental $i"; done
 echo 'FAIL: late assertion detail'
@@ -264,9 +283,10 @@ exit 1
 `);
 fs.chmodSync(fake, 0o755);
 const guarded = ['title_continue_test', 'title_settings_test'];
-const failure = shell([SCRIPT, ...guarded], { ...process.env, GODOT: shellPath(fake), SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp });
+const failure = shell([SCRIPT, ...guarded, 'save_test'], { ...process.env, GODOT: shellPath(fake), SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp });
 assert.equal(failure.status, 1, failure.out);
 assert.match(failure.out, /^  title_continue_test: PASS/m);
+assert.match(failure.out, /^  save_test: PASS/m);
 assert.match(failure.out, /^  title_settings_test: FAIL/m);
 assert.ok(failure.out.indexOf('  title_settings_test: FAIL') < failure.out.indexOf('  title_continue_test: PASS'), failure.out);
 assert.match(failure.out, /^    FAIL: late assertion detail/m);
