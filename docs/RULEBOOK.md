@@ -384,7 +384,7 @@ line is the reviewed one, and main changed no line of the top-level function, cl
 another order. One changed line, a conflict resolved by hand or an added commit is `CHANGED` and gets two new blind reviews.
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
 Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The
-helper runs the comparison again, needs both `CODE PASS` comments on the PR with the full reviewed SHA in their header, and
+helper runs the comparison again, needs a receipt made against the current main commit, needs both `CODE PASS` comments on the PR with the full reviewed SHA in their header, and
 refuses if any reviewer still holds. A verdict signed `Board` can hold but never counts as a family, because the seat is not
 a model. On a `work/` branch, name who built it with `--author-family`. Rules for pictures and sound are unchanged.
 
@@ -418,9 +418,11 @@ auto-merge. Heavy work would get the full suite and a second reviewer. Resolve t
 enabling that route.
 
 **Red main comes first (locked by R594).** The Board reverts or fixes a failed main check before other merges.
-`tools/pc/review_verdict.js` refuses `MERGE` and `APPROVE` while the newest finished run of `main_checks.yml` on main
-failed, or when it cannot tell. A cancelled run does not count. The one exception is the PR that repairs main: pass
-`--repair-main` with notes that name the repair, and the approval records the red run.
+`tools/pc/review_verdict.js` refuses `MERGE` and `APPROVE` unless the newest run of `main_checks.yml` on main is green and
+covers the current main commit. A running, waiting or cancelled run is not green, and an older green run does not stand in for
+it. Only Board log commits (the workflow's `paths-ignore` list) may sit on top of the green commit. The helper reads main again
+just before it approves. Wait for the run, or rerun a cancelled one. The one exception is the PR that repairs main: pass
+`--repair-main` with notes that name the repair, and the approval records the state of main.
 
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is
 actually broken (Ryan, Dec 2 2026 17:48 UTC).

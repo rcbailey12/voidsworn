@@ -95,7 +95,11 @@ function checkReceipt(receipt, sha) {
 
 function checkCarry({ receipt, sha, pr, authors, api, compare }) {
   const against = api(`repos/${REPO}/compare/${receipt.base}...main`);
-  if (!['ahead', 'identical'].includes(against.status)) throw new Error('The carry-forward receipt was made against a base that is not on main.');
+  // An older base proves nothing about what main gained since, so only the live tip will do.
+  if (against.status !== 'identical') {
+    throw new Error(`The carry-forward receipt is not for the current main: main against its base ${receipt.base} is ${against.status}. ` +
+      'Run rebase_equiv.js again with --base origin/main after a fetch. Nothing was posted.');
+  }
   // Default registries only, whatever the receipt used.
   const proof = compare({ old: receipt.old, new: sha, base: receipt.base });
   if (proof.status !== 'EQUIVALENT' || proof.old !== receipt.old || proof.new !== sha) {
@@ -117,10 +121,31 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
     `rebase_equiv.js ran again and found only a new base (${receipt.base}).`;
 }
 
-// The newest main checks run that finished with an answer. A cancelled run says nothing about main.
+// The paths main_checks.yml ignores. A push of only these starts no run. The tests compare this list with the workflow.
+const MAIN_IGNORES = ['contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/**', 'contrib/opus/findings/**', 'HANDOFF.md'];
+const ignoredOnMain = file => typeof file === 'string' &&
+  MAIN_IGNORES.some(rule => rule.endsWith('/**') ? file.startsWith(rule.slice(0, -2)) : file === rule);
+
+// The current main commit, and why it is not proved green ('' when it is). A waiting or cancelled run proves nothing, and an
+// older green run does not stand in for it.
 function mainChecks(api) {
+  const { sha: tip } = api(`repos/${REPO}/commits/main`);
+  if (!/^[a-f0-9]{40}$/.test(tip)) throw new Error('GitHub gave no current main commit. Nothing was posted.');
   const runs = api(`repos/${REPO}/actions/workflows/main_checks.yml/runs?branch=main&per_page=30`).workflow_runs || [];
-  return runs.find(r => r.head_branch === 'main' && r.status === 'completed' && !['cancelled', 'skipped', 'neutral', 'stale'].includes(r.conclusion));
+  const newest = runs.find(r => r.head_branch === 'main' && r.conclusion !== 'skipped');
+  if (!newest) return { tip, problem: 'no main checks run was found' };
+  const named = `at ${newest.head_sha}, run ${newest.id}`;
+  if (newest.status !== 'completed') return { tip, problem: `the newest main checks run has not finished (${newest.status} ${named})` };
+  if (newest.conclusion === 'cancelled') return { tip, problem: `the newest main checks run was cancelled (${named})` };
+  if (newest.conclusion !== 'success') return { tip, problem: `main is red (${newest.conclusion} ${named})` };
+  if (newest.head_sha === tip) return { tip, problem: '' };
+  // Board log commits start no run. Anything else after the green commit is untested.
+  const { status, files } = api(`repos/${REPO}/compare/${newest.head_sha}...${tip}`);
+  const untested = `main at ${tip} is untested, the newest green run is ${named}`;
+  // GitHub lists at most 300 files, so a full list may be cut.
+  if (status !== 'ahead' || !Array.isArray(files) || files.length >= 300) return { tip, problem: untested };
+  const code = files.flatMap(f => [f.filename, ...f.previous_filename === undefined ? [] : [f.previous_filename]]).filter(file => !ignoredOnMain(file));
+  return { tip, problem: code.length ? `${untested}, and ${code.slice(0, 3).join(', ')} changed since` : '' };
 }
 
 function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [] }, run = gh, compare = equiv.compare) {
@@ -179,19 +204,28 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
     return comment('Verdict posted without approval. Only ready, same-repo PRs into main can auto-merge here.');
   }
 
-  // R594: four PRs merged onto a red main while it broke five runs in a row. Only a named repair may land on red.
-  const mainRun = mainChecks(api);
-  if (mainRun?.conclusion !== 'success') {
-    const state = mainRun ? `main is red (${mainRun.conclusion} at ${mainRun.head_sha}, run ${mainRun.id})` : 'no finished main checks run was found';
-    if (!repairMain) throw new Error(`Not merging: ${state}. Fix main first, or pass --repair-main when this PR is the repair. Nothing was posted.`);
+  // R594: four PRs merged onto a red main while it broke five runs in a row. Only a named repair may land unless main is green.
+  const main = mainChecks(api);
+  if (carries && main.tip !== receipt.base) {
+    throw new Error(`Not merging: main moved to ${main.tip} after the receipt was checked. Run rebase_equiv.js again with --base origin/main after a fetch. Nothing was posted.`);
+  }
+  if (main.problem) {
+    if (!repairMain) {
+      throw new Error(`Not merging: ${main.problem}. Wait for a green main, rerun a cancelled run, or pass --repair-main when this PR is the repair. Nothing was posted.`);
+    }
     if (!notes.trim()) throw new Error('--repair-main needs notes that say what this PR repairs. Nothing was posted.');
-    body += `\n\nRed-main exception (R594, --repair-main): ${state}. This PR is the repair.`;
+    body += `\n\nRed-main exception (R594, --repair-main): ${main.problem}. This PR is the repair.`;
   }
   const green = hostedChecks(api, sha, info.head.ref) === 'green';
   const reviews = api(`${pull}/reviews`, ['--paginate', '--slurp']).flat();
   const before = api(pull);
   if (!currentHead(before) || !eligible(before)) throw new Error('PR closed, stopped being eligible, or head changed before approval.');
   if (approvalHeld(reviews)) return comment('Verdict posted without approval. The Board has requested changes.');
+  // Everything above, a carried review included, was proved against the main commit read first.
+  const now = mainChecks(api);
+  if (now.tip !== main.tip || now.problem !== main.problem) {
+    throw new Error(`Not merging: main changed during this check (${main.tip} to ${now.tip}${now.problem ? ', ' + now.problem : ''}). Run it again. Nothing was posted.`);
+  }
 
   const approval = post(`${pull}/reviews`, { event: 'APPROVE', commit_id: sha, body });
   if (approval.state !== 'APPROVED' || approval.commit_id !== sha) {
@@ -227,4 +261,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { postVerdict, verdictsAt, pinnedSha };
+module.exports = { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES };

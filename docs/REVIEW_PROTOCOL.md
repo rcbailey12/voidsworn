@@ -57,11 +57,12 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
   - Carry-forward (R594): only the Board posts `CARRY FORWARD`, a comment, after a pure rebase. Save the
     `rebase_equiv.js` output and add `--carry-forward <file>` to the helper. `MERGE` and `APPROVE` accept the same flag.
     The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
-    so a verdict given only in T3 or chat must first be posted. Any reviewer's open `FIX FIRST` stops it.
+    so a verdict given only in T3 or chat must first be posted. If main moved since the receipt, make a new one. Any reviewer's open `FIX FIRST` stops it.
     To count, a verdict opens with the model's own name (`Neon`, `Opus`, `Astra`, `DeepSeek`), never `Board`, and gives the
     full 40-character head SHA on that line or on a `Head:` line just under it, with no other SHA there but the base. When the branch name does not say which
     family built it (`work/`), add `--author-family <family>`, once for each family that wrote code on it.
-  - Red main (R594): the helper refuses `MERGE` and `APPROVE` while the newest finished main checks run failed. Add
+  - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
+    current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).

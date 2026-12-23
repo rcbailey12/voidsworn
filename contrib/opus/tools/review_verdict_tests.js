@@ -7,16 +7,22 @@
 const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
-const { postVerdict, verdictsAt, pinnedSha } = require('../../../tools/pc/review_verdict.js');
+const { postVerdict, verdictsAt, pinnedSha, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
+const TIP = 'd'.repeat(40);
 
 function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'main', autoMerge = false, reviews = [], green = true, approvalState = 'APPROVED', mergeOk = true,
-  mainRuns = [{ id: 9, head_branch: 'main', head_sha: 'd'.repeat(40), status: 'completed', conclusion: 'success' }],
-  comments = [], baseStatus = 'ahead', ref = 'opus/issue-4227' } = {}) {
+  mainRuns = [{ id: 9, head_branch: 'main', head_sha: TIP, status: 'completed', conclusion: 'success' }],
+  // One value, or one for each read when main changes while the helper runs.
+  mainTips = [TIP], mainReads = [mainRuns], sinceGreen = { status: 'ahead', files: [] },
+  comments = [], baseStatus = 'identical', ref = 'opus/issue-4227' } = {}) {
   const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false });
   const calls = [];
+  const next = list => list.length > 1 ? list.shift() : list[0];
+  mainTips = [...mainTips];
+  mainReads = [...mainReads];
   function shim(args, input) {
     calls.push({ args, input });
     const route = args.find(a => typeof a === 'string' && a.startsWith('repos/'));
@@ -25,7 +31,9 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
     if (args[0] === 'api' && /\/reviews$/.test(route || '')) return JSON.stringify([reviews]);
     if (args[0] === 'api' && /\/comments$/.test(route || '')) return JSON.stringify([comments.slice(0, 1), comments.slice(1)]);
     if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.main$/.test(route || '')) return JSON.stringify({ status: baseStatus });
-    if (args[0] === 'api' && /\/workflows\/main_checks\.yml\/runs\?branch=main&/.test(route || '')) return JSON.stringify({ workflow_runs: mainRuns });
+    if (args[0] === 'api' && /\/workflows\/main_checks\.yml\/runs\?branch=main&/.test(route || '')) return JSON.stringify({ workflow_runs: next(mainReads) });
+    if (args[0] === 'api' && /\/commits\/main$/.test(route || '')) return JSON.stringify({ sha: next(mainTips) });
+    if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}$/.test(route || '')) return JSON.stringify(sinceGreen);
     if (args[0] === 'api' && /\/workflows\/checks\.yml\/runs/.test(route || '')) {
       return JSON.stringify({ workflow_runs: green ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: 'success' }] : [] });
     }
@@ -154,22 +162,60 @@ function expectPost(name, args, options, { merge, text }, compare) {
   if (problem) { console.log('FAIL ' + name + ' ' + problem); failed++; } else console.log('PASS ' + name);
 }
 const merge = { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'Repairs the lint row.' };
-const mainRun = (conclusion, status = 'completed') => ({ id: 77, head_branch: 'main', head_sha: 'e'.repeat(40), status, conclusion });
+const mainRun = (conclusion, status = 'completed', head_sha = 'e'.repeat(40)) => ({ id: 77, head_branch: 'main', head_sha, status, conclusion });
+const green = mainRun('success', 'completed', TIP);
 for (const verdict of ['MERGE', 'APPROVE']) for (const conclusion of ['failure', 'timed_out', 'startup_failure', 'action_required']) {
   expectRefusal(verdict + ' refused while main is ' + conclusion, { ...merge, verdict }, { mainRuns: [mainRun(conclusion), mainRun('success')] }, /Not merging: main is red/);
 }
-expectRefusal('a newer cancelled or running main run does not hide the red one', merge,
-  { mainRuns: [mainRun(null, 'in_progress'), mainRun('cancelled'), mainRun('failure')] }, /main is red \(failure at e{40}, run 77\)/);
-expectRefusal('unknown main state refuses', merge, { mainRuns: [] }, /no finished main checks run/);
-expectRefusal('a run on another branch is not main', merge, { mainRuns: [{ ...mainRun('success'), head_branch: 'x' }] }, /no finished main checks run/);
+// Artoo on PR 4364: an older green run says nothing about the main commit that is there now.
+for (const verdict of ['MERGE', 'APPROVE']) {
+  for (const status of ['in_progress', 'queued', 'waiting', 'pending', 'requested']) {
+    expectRefusal(verdict + ' refused while the newest main run is ' + status, { ...merge, verdict }, { mainRuns: [mainRun(null, status), green] }, new RegExp('has not finished \\(' + status + ' at e{40}, run 77\\)'));
+  }
+  expectRefusal(verdict + ' refused after a cancelled main run', { ...merge, verdict }, { mainRuns: [mainRun('cancelled'), green] }, /was cancelled \(at e{40}, run 77\)/);
+}
+for (const conclusion of ['neutral', 'stale', null]) expectRefusal('a main run that ended ' + conclusion, merge, { mainRuns: [mainRun(conclusion), green] }, /main is red/);
+expectPost('a skipped main run is passed over', merge, { mainRuns: [mainRun('skipped'), green] }, { merge: true, text: [] });
+expectRefusal('a skipped main run does not hide a red one', merge, { mainRuns: [mainRun('skipped'), mainRun('failure'), green] }, /main is red \(failure/);
+expectRefusal('unknown main state refuses', merge, { mainRuns: [] }, /no main checks run/);
+expectRefusal('a run on another branch is not main', merge, { mainRuns: [{ ...green, head_branch: 'x' }] }, /no main checks run/);
+expectRefusal('no readable main commit', merge, { mainTips: [undefined] }, /no current main commit/);
+{
+  // The green run is one or more commits behind main.
+  const behind = files => ({ mainRuns: [mainRun('success')], sinceGreen: { status: 'ahead', files: files.map(f => typeof f === 'string' ? { filename: f } : f) } });
+  const log = ['HANDOFF.md', 'contrib/opus/LOOP.md', 'contrib/opus/FINDINGS.md', 'contrib/opus/loop/a/b.md', 'contrib/opus/findings/R594.md'];
+  for (const file of log) expectPost('a Board log commit on a green main merges: ' + file, merge, behind([file]), { merge: true, text: [] });
+  expectPost('several Board log commits merge', merge, behind(log), { merge: true, text: [] });
+  for (const file of ['godot/fx/fx.gd', '.github/workflows/checks.yml', 'docs/RULEBOOK.md', 'docs/HANDOFF.md', 'HANDOFF.md.js', 'contrib/opus/loop.js', 'contrib/opus/findings', 'contrib/opus/LOOP.md/x']) {
+    expectRefusal('an untested commit on main: ' + file, merge, behind(['HANDOFF.md', file]), /main at d{40} is untested.*run 77.* changed since/);
+  }
+  expectRefusal('code renamed to a log file', merge, behind([{ filename: 'contrib/opus/loop/x.md', previous_filename: 'tools/x.js' }]), /tools\/x\.js changed since/);
+  expectRefusal('a file list GitHub may have cut', merge, behind(Array(300).fill('HANDOFF.md')), /is untested/);
+  expectRefusal('no file list', merge, { ...behind([]), sinceGreen: { status: 'ahead' } }, /is untested/);
+  for (const status of ['behind', 'diverged']) expectRefusal('a green run ' + status + ' of main', merge, { ...behind([]), sinceGreen: { status, files: [] } }, /is untested/);
+  expectPost('--repair-main lands on an untested main', { ...merge, repairMain: true }, behind(['tools/x.js']), { merge: true, text: ['--repair-main): main at ' + TIP + ' is untested'] });
+}
+for (const run of [mainRun('cancelled'), mainRun(null, 'in_progress')]) {
+  expectPost('--repair-main lands after a main run that is ' + (run.conclusion || run.status), { ...merge, repairMain: true }, { mainRuns: [run, green] }, { merge: true, text: ['--repair-main): the newest main checks run'] });
+  expectRefusal('--repair-main without notes after a main run that is ' + (run.conclusion || run.status), { ...merge, notes: '', repairMain: true }, { mainRuns: [run, green] }, /needs notes/);
+}
+// Main can change between the first read and the approval.
+expectRefusal('main moves during the check', merge, { mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check \(d{40} to f{40}\)/);
+expectRefusal('a main run starts during the check', merge, { mainReads: [[green], [mainRun(null, 'queued'), green]] }, /main changed during this check.*has not finished/);
+expectRefusal('main moves during a repair', { ...merge, repairMain: true }, { mainRuns: [mainRun('failure')], mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check/);
+{
+  const workflow = fs.readFileSync(path.join(__dirname, '../../../.github/workflows/main_checks.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const listed = [.../^ +paths-ignore:\n((?: +- .*\n)+)/m.exec(workflow)[1].matchAll(/- '([^']+)'/g)].map(m => m[1]);
+  if (JSON.stringify([...MAIN_IGNORES].sort()) !== JSON.stringify(listed.sort())) { console.log('FAIL MAIN_IGNORES is not the paths-ignore list of main_checks.yml: ' + listed); failed++; }
+  else console.log('PASS the ignored paths are the ones main_checks.yml ignores');
+}
 expectRefusal('--repair-main needs a reason', { ...merge, notes: ' ', repairMain: true }, { mainRuns: [mainRun('failure')] }, /needs notes/);
 expectRefusal('--repair-main on a comment verdict', { ...merge, verdict: 'CODE PASS', repairMain: true }, {}, /only goes with/);
 expectPost('--repair-main lands the named repair', { ...merge, repairMain: true }, { mainRuns: [mainRun('failure')] },
   { merge: true, text: ['Repairs the lint row.', 'Red-main exception (R594, --repair-main): main is red (failure at ' + 'e'.repeat(40) + ', run 77)'] });
-expectPost('a running main after a green one merges', merge, { mainRuns: [mainRun(null, 'in_progress'), mainRun('success')] }, { merge: true, text: [] });
 expectPost('a review comment still posts while main is red', { ...merge, verdict: 'CODE PASS' }, { mainRuns: [mainRun('failure')] }, { merge: false, text: ['CODE PASS'] });
 
-const OLD = 'b'.repeat(40), BASE = 'c'.repeat(40);
+const OLD = 'b'.repeat(40), BASE = TIP;
 const receipt = { tool: 'rebase_equiv', version: 1, status: 'EQUIVALENT', old: OLD, new: SHA, base: BASE };
 const said = (text, login = 'rcbailey12') => ({ user: { login }, body: text });
 const passes = [said('Neon blind review R1: CODE PASS (head `' + OLD + '`)'), said('Astra blind review R2: CODE PASS at ' + OLD + '\r\n\r\nNo blockers.')];
@@ -188,7 +234,10 @@ for (const [name, args, options, message, compare = same] of [
   ['a receipt from a head to itself', { ...carry, receipt: { ...receipt, old: SHA } }, {}, /another head/],
   ['a short SHA in the receipt', { ...carry, receipt: { ...receipt, old: OLD.slice(0, 9) } }, {}, /new blind review/],
   ['a forged receipt that git does not confirm', carry, { comments: passes }, /does not confirm the receipt: one line changed/, args => ({ ...same(args), status: 'CHANGED', reasons: ['one line changed'] })],
-  ['a base that is not on main', carry, { comments: passes, baseStatus: 'diverged' }, /not on main/],
+  ...['ahead', 'behind', 'diverged'].flatMap(baseStatus => [carry, { ...merge, receipt }].map(args =>
+    ['a base that main is ' + baseStatus + ' of, on ' + args.verdict, args, { comments: passes, baseStatus }, new RegExp('not for the current main.*is ' + baseStatus + '.*Run rebase_equiv.js again')])),
+  ['main moving right after the receipt was checked', { ...merge, receipt }, { comments: passes, mainTips: ['f'.repeat(40)], mainRuns: [mainRun('success', 'completed', 'f'.repeat(40))] }, /main moved to f{40}/],
+  ['main moving after the rebase was proved', { ...merge, receipt }, { comments: passes, mainTips: [TIP, 'f'.repeat(40)] }, /main changed during this check/],
   ['checks not green yet', carry, { comments: passes, green: false }, /waits for green All checks/],
   ['no verdicts', carry, {}, /Found: none/],
   ['one verdict', carry, { comments: passes.slice(1) }, /Found: codex\./],
@@ -276,4 +325,4 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
 console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only; R594 red-main lock and carry-forward fail closed');
 
-module.exports = { inputGlobs: ['tools/pc/review_verdict.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
+module.exports = { inputGlobs: ['tools/pc/review_verdict.js', '.github/workflows/main_checks.yml', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
