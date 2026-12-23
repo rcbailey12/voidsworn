@@ -1991,12 +1991,12 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 	var taper := clampf(w1 / maxf(w0, 0.001), 0.45, 1.0)
 	beam["fire_t"] = t
 	beam["fire_end"] = t + life + 0.15
+	beam["ssil"] = kind != SH.RIB_NEEDLE
 	beam["end"] = t + life + 0.40
 	fx.dstate.get_or_add("beam_poses", []).append(beam)
 	var look := _transit_size(fx, TRANSIT_BEAM)
 	var beam_spec: float = float(fx.LIGHT_SPEC_BEAM) if kind != SH.RIB_NEEDLE else 1.90
 	fx.transit_beam(beam, t, life, look[0], col, look[1], beam_spec)
-	var rib_power := power * (1.0 if fx.reduce_flashing else 1.45)
 	var draw := func l_beam_body() -> void:
 		_refresh_beam(beam)
 		var width: float = diameter / fx.unit
@@ -2006,7 +2006,9 @@ static func _beam_body(fx, t: float, life: float, col: Color, power: float, w0: 
 			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r, true)
 			fx.rng.randf()   # the retired ribbon's draw, so later effects keep their paths
 			return
-		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, rib_power, width, width * taper, kind, beam)
+		# Keep the 2D ribbon at main's baseline power so mid-shot reduce_flashing toggles on Low (no 3D tube)
+		# never exceed baseline; the 3D W2_BEAM_TUBE carries the live-clamped AgX HDR ladder on High/Max.
+		fx.rib(beam["from"], beam["dir"], beam["length"], t, life, col, power, width, width * taper, kind, beam)
 		if kind in [SH.RIB_LANCE, SH.RIB_ION, SH.RIB_PULSAR, SH.RIB_NEEDLE, SH.RIB_NULL_LANCE]:
 			_spawn_w2_beam_tube(fx, beam, t, life, col, power, diameter, taper, kind, muzzle_r)
 	if beam["contact"].has("surface_frame") or shooter != null:
@@ -6264,7 +6266,7 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	var light := func(booked: bool) -> void:
 		var peak := 1.8 * float(ORDNANCE_RUNGS[lk]) if layered else HULL_LIGHT
 		fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
-			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap))
+			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked, false, weapon_light_specular(lk, not star_cap), star_cap)
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
 		tg if surface else {}, star_cap, blast_px)
 	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.10 if layered else 0.16, blast_px if layered else ladder_px(lk, 3, tg))

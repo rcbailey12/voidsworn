@@ -187,7 +187,7 @@ const LIGHT_SPEC_WEAPON := 1.95
 const LIGHT_SPEC_BEAM := 2.10
 const LIGHT_SPEC_BLAST := 2.20
 const LIGHT_SPEC_TRANSIT := 1.90
-const LIGHT_SPEC_CALM_CAP := 1.0
+const LIGHT_SPEC_CALM_CAP := 0.5
 # Issue 4337 (Pilot A): genuine heavy blast gate for Max-quality combat SSIL bounce (above HULL_LIGHT 7.9 so ordinary
 # shots never toggle SSIL/SSAO; matches FLASH_LIGHT, blast_shadow deaths/novas, and wide-reach ordnance blasts).
 const SSIL_BLAST_PEAK := 8.0
@@ -1559,13 +1559,13 @@ func _has_hot_wreck() -> bool:
 	return false
 
 
-# Issue 4337 (Pilot A): active weapon beams and genuine heavy blasts join hot fractures as Max-quality combat SSIL triggers.
+# Issue 4337 (Pilot A): active heavy weapon beams and genuine heavy blasts join hot fractures as Max-quality combat SSIL triggers.
 func has_active_beam() -> bool:
 	var poses = dstate.get("beam_poses")
 	if not (poses is Array):
 		return false
 	for beam in poses:
-		if not (beam is Dictionary):
+		if not (beam is Dictionary) or not bool(beam.get("ssil", true)):
 			continue
 		var t0 := float(beam.get("fire_t", -INF))
 		var t1 := float(beam.get("fire_end", beam.get("end", -INF)))
@@ -1582,9 +1582,12 @@ func has_heavy_blast() -> bool:
 		if a < 0.0 or a > float(e[2]):
 			continue
 		var peak := float(e[3])
+		var shape := int(e[5])
 		var reach := float(e[6]) if e.size() > 6 else 0.0
 		var is_shadow := bool(e[9]) if e.size() > 9 else false
-		if is_shadow or peak >= SSIL_BLAST_PEAK or (reach >= SSIL_BLAST_REACH and peak >= SSIL_BLAST_REACH_PEAK):
+		var explicit_ssil := bool(e[12]) if e.size() > 12 else false
+		if explicit_ssil or is_shadow or peak >= SSIL_BLAST_PEAK \
+				or ((shape == 0 or shape == 3) and reach >= SSIL_BLAST_REACH and peak >= SSIL_BLAST_REACH_PEAK):
 			return true
 	return false
 
@@ -2703,7 +2706,7 @@ static func _default_light_specular(shape: int, peak: float, reach: float, blast
 
 
 func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 0, reach := 0.0, booked := false,
-		blast_shadow := false, specular := -1.0) -> Array:
+		blast_shadow := false, specular := -1.0, ssil_blast := false) -> Array:
 	if shape == 0 and not reduce_flashing and not booked:
 		var refused := false
 		for f in _refused:
@@ -2721,7 +2724,7 @@ func light(p: Vector3, t: float, life: float, peak: float, col: Color, shape := 
 		life *= 1.8
 		shape = 3
 	var spec := specular if specular >= 0.0 else _default_light_specular(shape, peak, reach, blast_shadow)
-	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false, spec]
+	var event := [p, t, life, peak, col, shape, reach, booked, false, blast_shadow, false, spec, ssil_blast]
 	_lev.append(event)
 	return event
 

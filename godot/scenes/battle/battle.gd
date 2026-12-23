@@ -11730,16 +11730,7 @@ func _process(dt: float) -> void:
 		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), _board_far(cam.t))
 		# issue 4212: the split layout follows the eased pose the player sees, not the radius target
 		LOOK.apply_shadow_zoom(key_light, cam.eased_radius() if cam is CamRig else float(cam.r), _shadow_low)
-	if str(args.get("quality", "max")) == "max":
-		var cinema_on := _cinema_enabled()
-		if cinema_on and cam != null:
-			var next_close := LOOK.cinema_ssr_close(cam.eased_radius(), _ssr_close)
-			if next_close != _ssr_close:
-				_ssr_close = next_close
-				LOOK.battle_ssr(env, "max", V.get("units", []), true, _ssr_close)
-		var hot_fracture: bool = gfx != null and gfx.has_method("has_hot_fracture") and bool(gfx.has_hot_fracture())
-		if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
-			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt, reduce_flashing)
+	_step_battle_post_fx(dt)
 	if world != null and world.has_method("step"):
 		var live_us := _live_cpu_start()
 		world.step(dt)
@@ -11768,6 +11759,20 @@ func _process(dt: float) -> void:
 		_step_battle_framing()
 	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
+
+
+func _step_battle_post_fx(dt: float, rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
+	if str(args.get("quality", "max")) != "max":
+		return
+	var cinema_on := _cinema_enabled()
+	if cinema_on and cam != null:
+		var next_close := LOOK.cinema_ssr_close(cam.eased_radius(), _ssr_close)
+		if next_close != _ssr_close:
+			_ssr_close = next_close
+			LOOK.battle_ssr(env, "max", V.get("units", []), true, _ssr_close)
+	var hot_fracture: bool = gfx != null and gfx.has_method("has_hot_fracture") and bool(gfx.has_hot_fracture())
+	if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
+		_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt, reduce_flashing, rendering_method)
 
 
 const ShipSections = preload("res://ui/battle/ship_section_state.gd")

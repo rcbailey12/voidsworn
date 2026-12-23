@@ -16,6 +16,8 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const LOOK := preload("res://render/look.gd")
 const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const BATTLE_SCENE := preload("res://scenes/battle/battle.tscn")
+const LOOK_BENCH := preload("res://bench/look_bench.gd")
 const SKY := preload("res://world/world_sky.gd")
 const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
 const CAMPAIGN := preload("res://campaign/campaign.gd")
@@ -178,14 +180,15 @@ func _check_weapon_light_specular_and_perf6() -> void:
 	await _free_stage(st_old)
 	await _free_stage(st_new)
 
-	# 1c. reduce_flashing caps weapon light_specular <= 1.0
+	# 1c. reduce_flashing caps weapon light_specular <= 0.5 (main baseline)
 	var st_calm := _make_stage(true, "max", "")
 	var fxc: FX = st_calm["fx"]
 	fxc.light(Vector3.ZERO, fxc.now, 0.5, 7.5, Color(1.0, 0.8, 0.5), 0, 22.0, false, false, 2.2)
 	fxc.step(0.05)
 	var calm_lit := fxc._lpool.filter(func(l): return (l as OmniLight3D).visible)
-	_check(not calm_lit.is_empty() and (calm_lit[0] as OmniLight3D).light_specular <= FX.LIGHT_SPEC_CALM_CAP + 0.001,
-		"reduce_flashing caps weapon light_specular at <= 1.0")
+	_check(not calm_lit.is_empty() and (calm_lit[0] as OmniLight3D).light_specular <= FX.LIGHT_SPEC_CALM_CAP + 0.001
+		and is_equal_approx(FX.LIGHT_SPEC_CALM_CAP, FX.LIGHT_SPEC_BASE),
+		"reduce_flashing caps weapon light_specular at <= 0.5 (main baseline)")
 	await _free_stage(st_calm)
 
 
@@ -266,6 +269,58 @@ func _check_beam_hdr_ladder_and_lenses() -> void:
 		_check(false, "reduce_flashing lance spawned a 3D beam tube")
 	await _free_stage(st_calm)
 
+	# Low-quality mid-shot + queued reduce_flashing ribbon power regression check (Astra R2 B1):
+	# On Low (which skips the 3D beam tube), both active shots toggled mid-beam (0.16 s -> 0.20 s) and queued shots
+	# must keep ribbon power strictly <= main's baseline for all 5 ribbon beam types.
+	var low_cases := [
+		["needle", "glasswrights", "turret", SH.RIB_NEEDLE],
+		["pulsar", "glasswrights", "pulsar", SH.RIB_PULSAR],
+		["lance", "sunward", "lance", SH.RIB_LANCE],
+		["ion", "meridian", "ion", SH.RIB_ION],
+		["nlance", "eclipse", "nlance", SH.RIB_NULL_LANCE],
+	]
+	for row in low_cases:
+		var label: String = row[0]
+		var fac: String = row[1]
+		var wid: String = row[2]
+		var st_low_calm := _make_stage(true, "low", "")
+		var st_low_mid := _make_stage(false, "low", "")
+		var f_base: FX = st_low_calm["fx"]
+		var f_mid: FX = st_low_mid["fx"]
+		var r_base := f_base.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0),
+			{"weapon_id": wid, "faction": fac, "shots": [true, true]})
+		var r_mid := f_mid.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0),
+			{"weapon_id": wid, "faction": fac, "shots": [true, true]})
+		var fire0: float = float(r_mid["fires"][0])
+		# Step into first shot (active), toggle reduce_flashing at +0.16 s, then step to +0.20 s and past queued shot 2.
+		f_base.step(fire0 + 0.16)
+		f_mid.step(fire0 + 0.16)
+		f_mid.reduce_flashing = true
+		f_base.step(0.04)
+		f_mid.step(0.04)
+		var fire1: float = float(r_mid["fires"][1]) if (r_mid["fires"] as Array).size() > 1 else fire0 + 0.4
+		if fire1 + 0.05 > float(f_mid.now):
+			var rem: float = fire1 + 0.05 - float(f_mid.now)
+			f_base.step(rem)
+			f_mid.step(rem)
+		var base_poses: Array = f_base.dstate.get("beam_poses", [])
+		var mid_poses: Array = f_mid.dstate.get("beam_poses", [])
+		var ok_rib := not base_poses.is_empty() and base_poses.size() == mid_poses.size()
+		for bi in mini(base_poses.size(), mid_poses.size()):
+			var bp: Array = (base_poses[bi] as Dictionary)["particles"].filter(func(p): return p["role"] == "ribbon")
+			var mp: Array = (mid_poses[bi] as Dictionary)["particles"].filter(func(p): return p["role"] == "ribbon")
+			if bp.is_empty() or bp.size() != mp.size():
+				ok_rib = false
+				break
+			for pi in bp.size():
+				var p_base := float((bp[pi]["data"] as PackedFloat32Array)[15])
+				var p_mid := float((mp[pi]["data"] as PackedFloat32Array)[15])
+				if p_mid > p_base + 0.001:
+					ok_rib = false
+		_check(ok_rib, "Low-quality %s mid-shot (0.16s->0.20s) and queued reduce_flashing ribbon power stays <= baseline" % label)
+		await _free_stage(st_low_calm)
+		await _free_stage(st_low_mid)
+
 
 func _check_combat_ssil() -> void:
 	var st := _make_stage(false, "max", "")
@@ -285,15 +340,26 @@ func _check_combat_ssil() -> void:
 			ordinary_triggered = true
 	_check(not ordinary_triggered, "ordinary autocannon and single heavy battery volleys never trigger combat SSIL")
 
-	# Direct light threshold check: HULL_LIGHT (7.9) and ordinary muzzle (7.8 / reach 22) do not trigger; FLASH_LIGHT (8.0),
-	# blast_shadow deaths, and wide-reach torpedoes (reach >= 26, peak >= 1.5) do trigger.
+	# Direct light threshold check: HULL_LIGHT (7.9), ordinary muzzle (7.8 / reach 22), and smooth regen light
+	# (shape == 1, reach 32) stay below combat SSIL blast gate.
 	fx.light(Vector3.ZERO, fx.now, 0.25, WEAP.HULL_LIGHT, Color(1.0, 0.8, 0.5), 0, 0.0)
 	fx.light(Vector3.ZERO, fx.now, 0.25, 7.8, Color(1.0, 0.8, 0.5), 0, 22.0)
+	fx.light(Vector3.ZERO, fx.now, 0.25, 3.0, Color(0.5, 0.9, 0.6), 1, 32.0)
 	fx.step(0.02)
 	_check(not fx.has_heavy_blast() and not fx.has_combat_ssil(),
-		"HULL_LIGHT (7.9) and reach-22 muzzle (7.8) stay below combat SSIL blast gate")
+		"HULL_LIGHT (7.9), reach-22 muzzle (7.8), and shape-1 regen light stay below combat SSIL blast gate")
 
-	# Active beam triggers combat SSIL while firing, holds briefly, then clears after expiry
+	# Glasswright light needle turret must NOT trigger combat SSIL
+	var needle_res := fx.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0),
+		{"weapon_id": "turret", "faction": "glasswrights", "shots": [true]})
+	fx.now = fx.now + float(needle_res["fires"][0]) + 0.05
+	fx.step(0.016)
+	_check(not fx.has_active_beam() and not fx.has_combat_ssil(),
+		"Glasswright light needle turret does not trigger combat SSIL")
+	fx.now += 1.5
+	fx.step(0.016)
+
+	# Active heavy lance beam triggers combat SSIL while firing, holds briefly, then clears after expiry
 	var res := fx.volley_at(Vector3(-30, 0, 0), "lance", Vector3(30, 0, 0), {"weapon_id": "lance", "faction": "sunward", "shots": [true]})
 	var fire_t: float = fx.now + float(res["fires"][0])
 	fx.now = fire_t + 0.05
@@ -320,6 +386,14 @@ func _check_combat_ssil() -> void:
 	fx.step(0.02)
 	_check(not fx.has_combat_ssil(), "expired heavy blast releases combat SSIL after hold window")
 
+	# Star torpedo (layered peak 2.30, reach 16.2, explicit ssil_blast=true) triggers combat SSIL
+	fx.light(Vector3.ZERO, fx.now, 0.15, 2.3, Color(1.0, 0.9, 0.6), 0, 16.2, false, false, 2.2, true)
+	fx.step(0.02)
+	_check(fx.has_heavy_blast() and fx.has_combat_ssil(), "star torpedo hit triggers combat SSIL")
+	fx.now += 0.8
+	fx.step(0.02)
+	_check(not fx.has_combat_ssil(), "expired star torpedo releases combat SSIL")
+
 	# blast_shadow capital death light and FLASH_LIGHT (>= 8.0) trigger combat SSIL
 	fx.light(Vector3.ZERO, fx.now, 0.25, 5.4, Color(1.0, 0.6, 0.2), 0, 30.0, true, true, 2.2)
 	fx.step(0.02)
@@ -328,21 +402,19 @@ func _check_combat_ssil() -> void:
 	fx.step(0.02)
 	_check(not fx.has_combat_ssil(), "expired blast_shadow death releases combat SSIL")
 
-	# Hot wreck + reduce_flashing live toggle test (Astra B1): wreck keeps SSIL active but drops to calm intensity/ramp
+	# Hot wreck + reduce_flashing live behavioral tests through BOTH battle.gd and look_bench.gd (no source-text reads!)
 	var dummy_mat := StandardMaterial3D.new()
 	fx.dstate["wrecks"] = [{"cold": false, "mats": [dummy_mat]}]
 	fx.reduce_flashing = false
+	var fwd := func() -> String: return "forward_plus"
+	var windowed := func() -> String: return "Windows"
+
+	# Direct LOOK.step_battle_ssil checks
 	var env := Environment.new()
 	LOOK.apply(env, null, null, {"quality": "max", "cinema": false})
-	var fwd := func() -> String: return "forward_plus"
 	var w_full := LOOK.step_battle_ssil(env, "max", false, fx.has_hot_fracture(), 0.0, LOOK.SSIL_RAMP_S, fx.reduce_flashing, fwd)
 	_check(is_equal_approx(w_full, 1.0) and env.ssil_enabled and is_equal_approx(env.ssil_intensity, LOOK.SSIL_INTENSITY),
 		"hot wreck ramps SSIL to full intensity (1.1) when reduce_flashing is off")
-	fx.reduce_flashing = true
-	_check(fx.has_hot_fracture(), "hot wreck remains an SSIL source when reduce_flashing toggles on")
-	var w_toggled := LOOK.step_battle_ssil(env, "max", false, fx.has_hot_fracture(), w_full, 0.016, fx.reduce_flashing, fwd)
-	_check(is_equal_approx(w_toggled, 1.0) and env.ssil_enabled and is_equal_approx(env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY),
-		"toggling reduce_flashing on with a hot wreck immediately clamps SSIL intensity to 0.55")
 	var w_calm := LOOK.step_battle_ssil(env, "max", false, true, 0.0, LOOK.SSIL_CALM_RAMP_S * 0.5, true, fwd)
 	_check(is_equal_approx(w_calm, 0.5) and is_equal_approx(env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY * 0.5),
 		"step_battle_ssil uses gentler 0.35s ramp and halved 0.55 peak intensity under reduce_flashing")
@@ -350,13 +422,41 @@ func _check_combat_ssil() -> void:
 	_check(is_equal_approx(w_high, 0.0) and not env.ssil_enabled,
 		"step_battle_ssil stays off on High quality")
 
-	# Verify live callers battle.gd and look_bench.gd pass reduce_flashing into LOOK.step_battle_ssil
-	var battle_src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
-	var bench_src := FileAccess.get_file_as_string("res://bench/look_bench.gd")
-	_check(battle_src.contains("LOOK.step_battle_ssil(env, \"max\", cinema_on, hot_fracture, _ssil_weight, dt, reduce_flashing)"),
-		"battle.gd passes live reduce_flashing into LOOK.step_battle_ssil")
-	_check(bench_src.contains("LOOK.step_battle_ssil(env, \"max\", cinema_on, hot_fracture, _ssil_weight, dt, calm_ssil)"),
-		"look_bench.gd passes live fx.reduce_flashing into LOOK.step_battle_ssil")
+	# Live behavioral test: battle.gd _step_battle_post_fx + set_fx_opts toggling reduce_flashing with a hot wreck
+	var battle = BATTLE_SCENE.instantiate()
+	battle.external = true
+	battle.args = {"quality": "max", "cinema": false}
+	battle.env = Environment.new()
+	LOOK.apply(battle.env, null, null, {"quality": "max", "cinema": false})
+	battle.gfx = fx
+	battle.set_fx_opts(false, 1.0)
+	battle._step_battle_post_fx(LOOK.SSIL_RAMP_S, fwd)
+	_check(battle.env.ssil_enabled and is_equal_approx(battle.env.ssil_intensity, LOOK.SSIL_INTENSITY),
+		"battle.gd hot wreck ramps SSIL intensity to 1.1 with reduce_flashing off")
+	battle.set_fx_opts(true, 1.0)
+	battle._step_battle_post_fx(0.016, fwd)
+	_check(battle.reduce_flashing and fx.reduce_flashing and battle.env.ssil_enabled
+		and is_equal_approx(battle.env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY),
+		"battle.gd live reduce_flashing toggle clamps hot-wreck SSIL intensity to 0.55")
+	battle.gfx = null
+	battle.free()
+
+	# Live behavioral test: look_bench.gd _sync_cinema_post_fx toggling fx.reduce_flashing with a hot wreck
+	var bench := LOOK_BENCH.new()
+	bench.args = {"cinema": false, "env-quality": "max"}
+	bench.env = Environment.new()
+	LOOK.apply(bench.env, null, null, {"quality": "max", "cinema": false})
+	bench.fx = fx
+	fx.reduce_flashing = false
+	bench._sync_cinema_post_fx(LOOK.SSIL_RAMP_S, windowed, fwd)
+	_check(bench.env.ssil_enabled and is_equal_approx(bench.env.ssil_intensity, LOOK.SSIL_INTENSITY),
+		"look_bench.gd hot wreck ramps SSIL intensity to 1.1 with reduce_flashing off")
+	fx.reduce_flashing = true
+	bench._sync_cinema_post_fx(0.016, windowed, fwd)
+	_check(bench.env.ssil_enabled and is_equal_approx(bench.env.ssil_intensity, LOOK.SSIL_CALM_INTENSITY),
+		"look_bench.gd live reduce_flashing toggle clamps hot-wreck SSIL intensity to 0.55")
+	bench.fx = null
+	bench.free()
 	fx.dstate.erase("wrecks")
 	await _free_stage(st)
 
