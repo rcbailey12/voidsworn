@@ -263,19 +263,19 @@ def collect_collection_visibility(layer_collection):
         col = lc.collection
         key = _collection_key(col)
         col_not_exported = ancestor_not_exported or is_excluded_collection_name(getattr(col, "name", ""))
-        col_hidden = (
+        col_hidden_inherited = (
             ancestor_hidden
-            or bool(getattr(lc, "exclude", False))
             or bool(getattr(lc, "hide_viewport", False))
             or bool(getattr(col, "hide_render", False))
             or bool(getattr(col, "hide_viewport", False))
         )
+        col_excluded = bool(getattr(lc, "exclude", False))
         if col_not_exported:
             not_exported_keys.add(key)
-        elif not col_hidden:
+        elif not col_hidden_inherited and not col_excluded:
             active_keys.add(key)
         for child in getattr(lc, "children", ()):
-            _walk(child, col_hidden, col_not_exported)
+            _walk(child, col_hidden_inherited, col_not_exported)
 
     _walk(layer_collection, False, False)
     return active_keys, not_exported_keys
@@ -379,7 +379,13 @@ def classify_mesh_polygons(obj_name, obj_role, materials, poly_material_indices,
     return per_bucket, seen, has_no_material
 
 
-def build_material_audit(seen_mats, no_material_meshes, code, skipped_objects=None):
+def build_material_audit(
+    seen_mats,
+    no_material_meshes,
+    code,
+    skipped_objects=None,
+    no_material_interior_meshes=None,
+):
     """Build the JSON-serializable material and scene-filter audit dictionary."""
     code_l = code.lower()
     unmatched = []
@@ -387,13 +393,16 @@ def build_material_audit(seen_mats, no_material_meshes, code, skipped_objects=No
         stripped = strip_blender_suffix(raw_name).lower()
         if stripped.startswith(f"{code_l}_") and stripped != f"{code_l}_glow":
             unmatched.append(raw_name)
+    interior_no_mat = set(no_material_interior_meshes or ())
+    all_no_mat = set(no_material_meshes or ()) | interior_no_mat
     return {
         "hull": sorted(seen_mats["hull"]),
         "parts": sorted(seen_mats["parts"]),
         "occluder": sorted(seen_mats["occluder"]),
         "interior": sorted(seen_mats["interior"]),
         "unmatched_code_materials": unmatched,
-        "no_material_meshes": sorted(no_material_meshes),
+        "no_material_meshes": sorted(all_no_mat),
+        "no_material_interior_meshes": sorted(interior_no_mat),
         "skipped_objects": sorted(
             list(skipped_objects or ()),
             key=lambda item: (item.get("name", ""), item.get("reason", "")),
@@ -443,12 +452,13 @@ def resolve_object_materials(obj, mesh):
 
 
 def hide_original_render_objects(original_objects):
-    """Hide original scene meshes and lights by identity so '_bn_*' helpers cannot render."""
+    """Hide all original scene render sources and instancers by identity (never by name prefix)."""
     hidden = []
     for obj in original_objects:
-        if getattr(obj, "type", "") in ("MESH", "LIGHT"):
-            obj.hide_render = True
-            hidden.append(obj)
+        if getattr(obj, "type", "") == "CAMERA" and getattr(obj, "instance_type", "NONE") == "NONE":
+            continue
+        obj.hide_render = True
+        hidden.append(obj)
     return hidden
 
 
@@ -463,13 +473,9 @@ def _build_split_copies(bpy, bmesh, code):
     buckets = {"hull": [], "parts": [], "occluder": []}
     seen_mats = {"hull": set(), "parts": set(), "occluder": set(), "interior": set()}
     no_material_meshes = set()
+    no_material_interior_meshes = set()
     for orig in originals:
         obj_role = str(orig.get("role", ""))
-        if obj_role == "interior":
-            for m in resolve_object_materials(orig, orig.data):
-                if m is not None:
-                    seen_mats["interior"].add(m.name)
-            continue
         oe = orig.evaluated_get(dg)
         me = oe.to_mesh()
         if not me.polygons:
@@ -487,6 +493,11 @@ def _build_split_copies(bpy, bmesh, code):
             seen_mats[cls_key].update(names)
         if has_no_material:
             no_material_meshes.add(orig.name)
+            if obj_role == "interior":
+                no_material_interior_meshes.add(orig.name)
+        if obj_role == "interior":
+            oe.to_mesh_clear()
+            continue
 
         for cls, poly_indices in per_bucket.items():
             if not poly_indices:
@@ -511,7 +522,7 @@ def _build_split_copies(bpy, bmesh, code):
 
         oe.to_mesh_clear()
 
-    # Hide all original scene meshes and lights by object identity so only our bake copies render.
+    # Hide all original scene render sources and instancers by identity so only bake copies render.
     hide_original_render_objects(original_scene_objs)
 
     joined = {}
@@ -535,6 +546,7 @@ def _build_split_copies(bpy, bmesh, code):
         no_material_meshes,
         code,
         skipped_objects=skipped_objects,
+        no_material_interior_meshes=no_material_interior_meshes,
     )
     return joined, material_audit
 
@@ -930,10 +942,18 @@ def main():
             f"{material_audit['unmatched_code_materials']}",
             flush=True,
         )
-    if material_audit["no_material_meshes"]:
+    interior_no_mat = set(material_audit.get("no_material_interior_meshes", ()))
+    occluder_no_mat = [m for m in material_audit["no_material_meshes"] if m not in interior_no_mat]
+    if occluder_no_mat:
         print(
             f"[bent_normal_bake] WARNING: meshes with no material included as occluders: "
-            f"{material_audit['no_material_meshes']}",
+            f"{occluder_no_mat}",
+            flush=True,
+        )
+    if material_audit.get("no_material_interior_meshes"):
+        print(
+            f"[bent_normal_bake] WARNING: interior meshes with no material (excluded from bake): "
+            f"{material_audit['no_material_interior_meshes']}",
             flush=True,
         )
     if material_audit["skipped_objects"]:

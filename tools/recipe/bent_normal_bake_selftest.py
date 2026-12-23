@@ -268,6 +268,35 @@ def test_collection_filter():
         "direct collection fallback without layer_collection still filters glTF_not_exported and hidden collections",
     )
 
+    # Re-enabled child collection (exclude=False) under an excluded parent (exclude=True) stays active,
+    # matching Blender 4.5+ LayerCollection behavior, while the excluded parent itself is skipped.
+    c_excl_parent = FakeCollection("ExcludedParent")
+    c_reenabled_child = FakeCollection("ReenabledChild")
+    lc_excl_tree = FakeLayerCollection(
+        FakeCollection("Scene Collection"),
+        children=[
+            FakeLayerCollection(
+                c_excl_parent,
+                exclude=True,
+                children=[FakeLayerCollection(c_reenabled_child, exclude=False)],
+            )
+        ],
+    )
+    inc_reen, skip_reen = BNB.filter_scene_mesh_objects(
+        [
+            FakeObject("ParentMesh", collections=(c_excl_parent,)),
+            FakeObject("ChildMesh", collections=(c_reenabled_child,)),
+        ],
+        layer_collection=lc_excl_tree,
+    )
+    check(
+        [o.name for o in inc_reen] == ["ChildMesh"]
+        and len(skip_reen) == 1
+        and skip_reen[0]["name"] == "ParentMesh"
+        and skip_reen[0]["reason"] == "hidden_or_excluded_collection",
+        "re-enabled child under excluded parent stays included while excluded parent is skipped",
+    )
+
 
 def test_no_material_audit():
     print("no-material audit:", flush=True)
@@ -332,6 +361,27 @@ def test_no_material_audit():
     check(
         len(audit["skipped_objects"]) == 1 and audit["skipped_objects"][0]["name"] == "SkippedIco",
         "audit records skipped_objects cleanly",
+    )
+
+    # 5. Material-less interior mesh is audited without entering bake/occluder buckets.
+    int_bucket, int_seen, int_none = BNB.classify_mesh_polygons("RoomShell", "interior", [], [0] * 6, "I15_11")
+    check(
+        int_bucket == {"hull": [], "parts": [], "occluder": []}
+        and int_none is True
+        and "<no_material:RoomShell>" in int_seen["interior"]
+        and "<no_material:RoomShell>" not in int_seen["occluder"],
+        "material-less role=interior mesh stays out of bake buckets and records <no_material:...> under interior",
+    )
+    int_audit = BNB.build_material_audit(
+        int_seen,
+        {"RoomShell"},
+        "I15_11",
+        no_material_interior_meshes={"RoomShell"},
+    )
+    check(
+        int_audit["no_material_meshes"] == ["RoomShell"]
+        and int_audit["no_material_interior_meshes"] == ["RoomShell"],
+        "audit distinguishes no_material_interior_meshes while reporting them in no_material_meshes",
     )
 
 
@@ -467,21 +517,39 @@ def test_fallback_gate_and_planted_pure_python():
 def test_original_hiding_and_object_material_overrides():
     print("original hiding by identity and OBJECT-linked material overrides:", flush=True)
 
-    # 1. Hiding originals by object identity hides skipped '_bn_*' helpers without touching bake copies.
+    # 1. Hiding originals by object identity hides all render sources and instancers without touching bake copies.
     prefixed_ico = FakeObject("_bn_Icosphere", obj_type="MESH", hide_render=False)
     prefixed_light = FakeObject("_bn_SunLight", obj_type="LIGHT", hide_render=False)
-    armature = FakeObject("_bn_Rig", obj_type="ARMATURE", hide_render=False)
+    instancer_empty = FakeObject("_bn_Instancer", obj_type="EMPTY", hide_render=False)
+    extruded_curve = FakeObject("_bn_Tube", obj_type="CURVE", hide_render=False)
+    metaball_obj = FakeObject("MetaShell", obj_type="META", hide_render=False)
+    plain_camera = FakeObject("Camera", obj_type="CAMERA", hide_render=False)
+    instancer_camera = SimpleNamespace(
+        name="InstCam", type="CAMERA", instance_type="COLLECTION", hide_render=False
+    )
     bake_copy = FakeObject("_bn_hull_TESTCUBE", obj_type="MESH", hide_render=False)
 
-    snapshot = [prefixed_ico, prefixed_light, armature]
+    snapshot = [
+        prefixed_ico,
+        prefixed_light,
+        instancer_empty,
+        extruded_curve,
+        metaball_obj,
+        plain_camera,
+        instancer_camera,
+    ]
     hidden = BNB.hide_original_render_objects(snapshot)
     check(
         prefixed_ico.hide_render is True
         and prefixed_light.hide_render is True
-        and armature.hide_render is False
+        and instancer_empty.hide_render is True
+        and extruded_curve.hide_render is True
+        and metaball_obj.hide_render is True
+        and instancer_camera.hide_render is True
+        and plain_camera.hide_render is False
         and bake_copy.hide_render is False
-        and len(hidden) == 2,
-        "hide_original_render_objects hides _bn_-prefixed original meshes/lights by identity only",
+        and len(hidden) == 6,
+        "hide_original_render_objects hides meshes, lights, curves, metas, and instancers by identity only",
     )
 
     # 2. OBJECT-linked material override on a [None] mesh slot resolves to TEST_hull (not no-material).
@@ -784,6 +852,115 @@ def test_blender_end_to_end():
             and "OBJLINK_CUBE" not in ov_audit.get("no_material_meshes", []),
             f"OBJECT-linked TEST_hull override bakes as hull while EMPTY_SLOT_BOX is audited "
             f"(rc={r_ov.returncode}, fallback_pct={ov_fb}%, no_material={ov_audit.get('no_material_meshes')})",
+        )
+
+        # B7: Regression for EMPTY collection instancer of a detached glTF_not_exported collection (offset X=0.9).
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+        inst_cube = bpy.context.active_object
+        inst_cube.name = "TESTCUBE"
+        mat_inst_hull = bpy.data.materials.new("TESTCUBE_hull")
+        mat_inst_hull.use_nodes = True
+        inst_cube.data.materials.append(mat_inst_hull)
+
+        detached_col = bpy.data.collections.new("glTF_not_exported")
+        bpy.ops.mesh.primitive_ico_sphere_add(radius=1.0, location=(0.0, 0.0, 0.0))
+        det_ico = bpy.context.active_object
+        det_ico.name = "_bn_Icosphere"
+        detached_col.objects.link(det_ico)
+        bpy.context.scene.collection.objects.unlink(det_ico)
+
+        inst_empty = bpy.data.objects.new("HelperInstancer", None)
+        inst_empty.instance_type = "COLLECTION"
+        inst_empty.instance_collection = detached_col
+        inst_empty.location = (0.9, 0.0, 0.0)
+        bpy.context.scene.collection.objects.link(inst_empty)
+
+        blend_instancer = tmp / "TESTCUBE_empty_instancer.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_instancer))
+
+        out_inst = tmp / "out_empty_instancer"
+        r_inst = _run_bake_subprocess(blender_bin, blend_instancer, out_inst)
+        rep_inst_path = out_inst / "TESTCUBE_bent_normal_report.json"
+        rep_inst = json.loads(rep_inst_path.read_text(encoding="utf-8")) if rep_inst_path.is_file() else {}
+        inst_fb = rep_inst.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        check(
+            r_inst.returncode == 0 and inst_fb < 5.0,
+            f"offset EMPTY collection instancer of detached glTF_not_exported is hidden "
+            f"(rc={r_inst.returncode}, fallback_pct={inst_fb}%)",
+        )
+
+        # B8: Regression for filled extruded CURVE directly inside unhidden glTF_not_exported.007.
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+        curve_cube = bpy.context.active_object
+        curve_cube.name = "TESTCUBE"
+        mat_curve_hull = bpy.data.materials.new("TESTCUBE_hull")
+        mat_curve_hull.use_nodes = True
+        curve_cube.data.materials.append(mat_curve_hull)
+
+        curve_col = bpy.data.collections.new("glTF_not_exported.007")
+        curve_col.hide_render = False
+        curve_col.hide_viewport = False
+        bpy.context.scene.collection.children.link(curve_col)
+
+        bpy.ops.curve.primitive_bezier_circle_add(radius=1.5, location=(0.0, 0.0, 0.0))
+        curve_obj = bpy.context.active_object
+        curve_obj.name = "BoneExtrudedCurve"
+        curve_obj.data.dimensions = "2D"
+        curve_obj.data.fill_mode = "BOTH"
+        curve_obj.data.extrude = 2.0
+        curve_col.objects.link(curve_obj)
+        bpy.context.scene.collection.objects.unlink(curve_obj)
+
+        blend_curve = tmp / "TESTCUBE_extruded_curve.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_curve))
+
+        out_curve = tmp / "out_extruded_curve"
+        r_curve = _run_bake_subprocess(blender_bin, blend_curve, out_curve)
+        rep_curve_path = out_curve / "TESTCUBE_bent_normal_report.json"
+        rep_curve = json.loads(rep_curve_path.read_text(encoding="utf-8")) if rep_curve_path.is_file() else {}
+        curve_fb = rep_curve.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        check(
+            r_curve.returncode == 0 and curve_fb < 5.0,
+            f"filled extruded CURVE in glTF_not_exported.007 is hidden (rc={r_curve.returncode}, fallback_pct={curve_fb}%)",
+        )
+
+        # B9: Regression for visible role=interior mesh with no material slots (audited, excluded, distinct warning).
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+        int_hull = bpy.context.active_object
+        int_hull.name = "TESTCUBE"
+        mat_int_hull = bpy.data.materials.new("TESTCUBE_hull")
+        mat_int_hull.use_nodes = True
+        int_hull.data.materials.append(mat_int_hull)
+
+        # Place the material-less interior shell enclosing TESTCUBE to prove it never enters the raycast BVH.
+        bpy.ops.mesh.primitive_cube_add(size=2.0, location=(0.0, 0.0, 0.0))
+        int_room = bpy.context.active_object
+        int_room.name = "INTERIOR_NO_MAT"
+        int_room["role"] = "interior"
+
+        blend_int = tmp / "TESTCUBE_interior_nomat.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_int))
+
+        out_int = tmp / "out_interior_nomat"
+        r_int = _run_bake_subprocess(blender_bin, blend_int, out_int)
+        rep_int_path = out_int / "TESTCUBE_bent_normal_report.json"
+        rep_int = json.loads(rep_int_path.read_text(encoding="utf-8")) if rep_int_path.is_file() else {}
+        int_fb = rep_int.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        int_audit = rep_int.get("material_audit", {})
+        check(
+            r_int.returncode == 0
+            and int_fb < 5.0
+            and int_audit.get("no_material_meshes") == ["INTERIOR_NO_MAT"]
+            and int_audit.get("no_material_interior_meshes") == ["INTERIOR_NO_MAT"]
+            and "<no_material:INTERIOR_NO_MAT>" in int_audit.get("interior", [])
+            and "<no_material:INTERIOR_NO_MAT>" not in int_audit.get("occluder", [])
+            and "interior meshes with no material (excluded from bake)" in r_int.stdout
+            and "included as occluders" not in r_int.stdout,
+            f"visible role=interior mesh with no materials is audited, warned separately, and excluded from bake "
+            f"(rc={r_int.returncode}, fallback_pct={int_fb}%, audit={int_audit.get('no_material_interior_meshes')})",
         )
 
 
