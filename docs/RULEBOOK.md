@@ -156,12 +156,12 @@ Board (R162). The Board may merge its own pull requests once checks are green (R
 **The Board's merge-authorization verdict starts auto-merge (R533, narrowed by R537; R586 narrowed by issue 4227
 Shift-Left SL-6).** Only the Board posts `MERGE` or `APPROVE`, and only after it has verified for itself that the
 two-model cross-review of 2.10 is complete on the current head (both independent non-author `CODE PASS` verdicts
-present, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
+present or carried forward under R594, plus a visual `PASS` when visual work is in scope) and that no Ryan hold or Board veto applies. The verdict
 is posted through `tools/pc/review_verdict.js`, which reads "All checks" at the reviewed commit, posts a real GitHub
 APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The helper
 enforces Ryan holds (via `hold-for-ryan`) and Board vetoes (an active `CHANGES_REQUESTED` review from `rcbailey12`
-short-circuits the approval path); it does not itself count prior `CODE PASS` comments, so the Board owns that
-prerequisite. Reviews delivered to the Board through T3 or chat count toward the 2.10 prerequisite without needing
+short-circuits the approval path), and refuses to merge while main is red (R594, 2.10). It does not itself count prior
+`CODE PASS` comments except on a carry-forward, so the Board owns that prerequisite. Reviews delivered to the Board through T3 or chat count toward the 2.10 prerequisite without needing
 to be reposted as GitHub comments. `PASS` (visual review) and `CODE PASS` (technical cross-review) go through the
 same helper as comment-only verdicts: they record a reviewer's judgement, never post a GitHub approval and never
 request auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new
@@ -370,6 +370,23 @@ exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` ru
 after 15 minutes by default. `repin_fast_forward` is off by default. It requires proven strict ancestry, fresh
 green checks and, for live adoption, the full new pin in the expected executable job call.
 
+**Machine gate before reviewers (R594).** Before the Board sends blind reviewers to a PR, or to a new head of one, it runs
+`node tools/ci/pr_preflight.js --pr N`. The gate checks the head against the remote branch, a clean merge, the PR body
+(marker on line 1, no em or en dashes, no closing words), the diff against the issue's "Deliver to", and green checks at the
+head. While hosted checks still run, a green `tools/ci/pre_push_lint.js` at the same head is enough. A failed row goes back
+to the builder. It never uses up a review round. Passing the gate is not a review.
+
+**Pure rebases keep their reviews (R594).** Every code change still needs two blind `CODE PASS` verdicts from two
+non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
+`node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main` decides, never a person's reading.
+Only its answer `EQUIVALENT` counts: git's own replay of the reviewed branch gives the same files, and every added and removed
+line is the reviewed one. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
+another order. One changed line, a conflict resolved by hand or an added commit is `CHANGED` and gets two new blind reviews.
+Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
+Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The
+helper runs the comparison again, needs both `CODE PASS` comments on the PR at the reviewed commit, and refuses if any
+reviewer still holds. Rules for pictures and sound are unchanged.
+
 **Cross-family review (R501, R532).** Nobody reviews their own work; Codex Astra builds are reviewed by Claude (Opus) or Neon, never by Astra alone.
 The Dec 11 to 12 Opus-pause exception (R574) was superseded by R577 at the Dec 12 2026 6:00 PM CT reset.
 
@@ -399,7 +416,10 @@ quick GitHub file checks and auto-merge on green without a code review job, with
 auto-merge. Heavy work would get the full suite and a second reviewer. Resolve the runner-only review count before
 enabling that route.
 
-**Red main comes first.** The Board reverts or fixes a failed main check before other merges.
+**Red main comes first (locked by R594).** The Board reverts or fixes a failed main check before other merges.
+`tools/pc/review_verdict.js` refuses `MERGE` and `APPROVE` while the newest finished run of `main_checks.yml` on main
+failed, or when it cannot tell. A cancelled run does not count. The one exception is the PR that repairs main: pass
+`--repair-main` with notes that name the repair, and the approval records the red run.
 
 **Game work first (R535).** Lanes go to roadmap game work. Runner and tooling jobs run only when something is
 actually broken (Ryan, Dec 2 2026 17:48 UTC).

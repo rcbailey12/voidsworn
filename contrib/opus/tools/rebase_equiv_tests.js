@@ -1,0 +1,180 @@
+'use strict';
+// Issue 4361 (R594): tools/ci/rebase_equiv.js says EQUIVALENT only for a rebase that changed nothing but its base.
+// Real Git in one TEMP repository. No network, no pushes.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+const CLI = path.resolve(__dirname, '../../../tools/ci/rebase_equiv.js');
+const { REGISTRY, compare } = require(CLI);
+
+const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rebase-equiv-'));
+const env = { ...process.env };
+for (const name of Object.keys(env)) if (/^GIT_/i.test(name)) delete env[name];
+const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+const APP = 'godot/app.gd', LIST = REGISTRY[1];
+const body = (name, extra = []) => [`func ${name}():`, '\tvar a := 1', '\tvar b := 2', ...extra, '\treturn a + b', ''];
+const app = ({ top = [], one = [], two = [], three = [] } = {}) =>
+  [...top, ...body('one', one), ...body('two', two), ...body('three', three)].join('\n');
+const list = (...rows) => ['# checks', 'headless|a.gd|-|-|a', ...rows, 'headless|z.gd|-|-|z', ''].join('\n');
+
+function commit(parent, files, message = 'Work', extraParents = []) {
+  git('checkout', '-q', '--detach', '-f', parent);
+  for (const [file, text] of Object.entries(files)) {
+    const full = path.join(cwd, file);
+    if (text === null) { fs.rmSync(full); continue; }
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, text);
+  }
+  git('add', '-A');
+  const tree = git('write-tree');
+  return git('commit-tree', tree, ...[parent, ...extraParents].flatMap(p => ['-p', p]), '-m', message);
+}
+
+let cases = 0;
+function check(name, expected, old, head, base, test = () => {}, allowedRegistry) {
+  const result = compare({ old, new: head, base, cwd, allowedRegistry });
+  assert.equal(result.status, expected, name + '\n' + JSON.stringify(result, null, 2));
+  assert.equal(result.reasons.length === 0, expected === 'EQUIVALENT', name);
+  assert.equal(result.old, old);
+  assert.equal(result.new, head);
+  test(result);
+  cases++;
+}
+const lines = result => result.changes.flatMap(c => [...c.oldOnly, ...c.newOnly].flatMap(h => h.lines || []));
+
+try {
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'core.autocrlf', 'false');
+  // Settings on a PC must not change the answer.
+  git('config', 'diff.noprefix', 'true');
+  git('config', 'diff.algorithm', 'patience');
+  git('config', 'diff.renames', 'copies');
+  git('config', 'color.ui', 'always');
+
+  fs.mkdirSync(path.join(cwd, 'godot/tools/ci'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, APP), app());
+  fs.writeFileSync(path.join(cwd, LIST), list());
+  fs.writeFileSync(path.join(cwd, 'other.txt'), 'x\n');
+  git('add', '-A');
+  const root = git('commit-tree', git('write-tree'), '-m', 'Root');
+
+  // The reviewed branch: a change in two() and one check row. Main then moves nearby lines and adds its own row.
+  const mine = ['\ta += 10'], row = 'headless|mine.gd|-|-|mine', theirs = 'headless|theirs.gd|-|-|theirs';
+  const old = commit(root, { [APP]: app({ two: mine }), [LIST]: list(row) }, 'Mine');
+  const shifted = { top: ['# header', ''], one: ['\tb += 1'] };
+  const main = commit(root, { [APP]: app(shifted), [LIST]: list(theirs) }, 'Main');
+  const elsewhere = commit(root, { 'other.txt': 'y\n' }, 'Main elsewhere');
+  const head = (parts = {}, rows = [theirs, row], extra = {}) =>
+    commit(main, { [APP]: app({ ...shifted, two: mine, ...parts }), [LIST]: list(...rows), ...extra }, 'Mine');
+
+  check('main moved elsewhere', 'EQUIVALENT', old, commit(elsewhere, { [APP]: app({ two: mine }), [LIST]: list(row) }, 'Mine'), elsewhere,
+    r => assert.deepEqual(r.commits.map(c => c.mark), ['=']));
+  const good = head();
+  check('shifted lines and a registry row', 'EQUIVALENT', old, good, main);
+  check('registry row in the other order', 'EQUIVALENT', old, head({}, [row, theirs]), main);
+  const first = text => text.replace('func three():\n', 'func three():\n\tprint(1)\n');
+  const near = commit(root, { [APP]: app({ three: ['\tb += 7'] }) }, 'Main nearby');
+  check('main changed a context line of the hunk', 'EQUIVALENT', commit(root, { [APP]: first(app()) }, 'Mine'),
+    commit(near, { [APP]: first(app({ three: ['\tb += 7'] })) }, 'Mine'), near, r => assert.deepEqual(r.commits.map(c => c.mark), ['!']));
+  check('a new message alone', 'EQUIVALENT', old, commit(main, { [APP]: app({ ...shifted, two: mine }), [LIST]: list(theirs, row) }, 'Reworded'), main);
+
+  check('one logic line edited', 'CHANGED', old, head({ two: ['\ta += 11'] }), main, r => {
+    assert.ok(lines(r).includes('+\ta += 11') && lines(r).includes('+\ta += 10'), 'both exact lines are listed');
+    assert.ok(r.changes.every(c => c.file === APP));
+  });
+  check('one logic line added', 'CHANGED', old, head({ three: ['\tb = 0'] }), main, r => assert.ok(lines(r).includes('+\tb = 0')));
+  check('white space only', 'CHANGED', old, head({ two: ['\ta += 10 '] }), main);
+  // The patch text is identical here. Only the replay notices the new place.
+  check('same lines moved to another function', 'CHANGED', old, head({ two: [], three: mine }), main,
+    r => assert.ok(r.changes.some(c => c.where === 'tree')));
+  check('hunk lost in the rebase', 'CHANGED', old, head({ two: [] }), main);
+  check('a line of main undone', 'CHANGED', old, head({ one: [] }), main);
+  check('new file slipped in', 'CHANGED', old, head({}, undefined, { 'godot/new.gd': 'extends Node\n' }), main,
+    r => assert.ok(r.changes.some(c => c.file === 'godot/new.gd' && c.where === 'branch')));
+  check('a script beside the registry is not the registry', 'CHANGED', old, head({}, undefined, { [LIST + '.gd']: 'x\n' }), main);
+
+  check('registry: own row edited', 'CHANGED', old, head({}, [theirs, row.replace('headless', 'retired')]), main);
+  check('registry: a row nobody reviewed', 'CHANGED', old, head({}, [theirs, row, 'gpu|more.gd|-|-|more']), main);
+  check("registry: main's row dropped", 'CHANGED', old, head({}, [row]), main);
+  check('registry: not allowed, so its order counts', 'CHANGED', old, head({}, [row, theirs]), main, undefined, []);
+
+  // Commits: added, dropped, reordered.
+  const extra = commit(good, { 'other.txt': 'z\n' }, 'Extra');
+  check('an extra commit', 'CHANGED', old, extra, main, r => assert.ok(r.reasons.some(x => x === `commit ${extra} was added`)));
+  const empty = git('commit-tree', good + '^{tree}', '-p', good, '-m', 'Empty');
+  check('an extra empty commit', 'CHANGED', old, empty, main);
+  const second = commit(old, { 'other.txt': 'z\n' }, 'Second');
+  check('two commits, same order', 'EQUIVALENT', second, commit(good, { 'other.txt': 'z\n' }, 'Second'), main);
+  check('two commits, other order', 'CHANGED', second,
+    commit(commit(main, { 'other.txt': 'z\n' }, 'Second'), { [APP]: app({ ...shifted, two: mine }), [LIST]: list(theirs, row) }, 'Mine'), main,
+    r => assert.ok(r.reasons.some(x => /was reordered/.test(x))));
+  check('a dropped commit', 'CHANGED', second, good, main, r => assert.ok(r.reasons.some(x => /was dropped/.test(x))));
+
+  // GitHub's "Update branch" merges main in. range-diff ignores merge commits, so a change hidden in one must still show.
+  const merged = { [APP]: app({ ...shifted, two: mine }), [LIST]: list(theirs, row) };
+  check('a clean merge of main', 'EQUIVALENT', old, commit(old, merged, 'Merge main', [main]), main);
+  check('a change hidden in the merge commit', 'CHANGED', old,
+    commit(old, { ...merged, [APP]: app({ ...shifted, two: mine, three: ['\tb = 0'] }) }, 'Merge main', [main]), main,
+    r => assert.ok(lines(r).includes('+\tb = 0')));
+
+  // Conflicts. A person chose the result, so a person reviews it.
+  const clash = commit(root, { [APP]: app({ two: ['\ta += 5'] }) }, 'Main clash');
+  check('a code conflict resolved by hand', 'CHANGED', old, commit(clash, { [APP]: app({ two: ['\ta += 5', ...mine] }), [LIST]: list(row) }, 'Mine'), clash,
+    r => assert.ok(r.reasons.some(x => x === 'a conflict was resolved by hand in ' + APP)));
+  const later = commit(main, { [APP]: app({ ...shifted, two: ['\ta += 6'] }) }, 'Main again');
+  check('main moved again and now conflicts', 'CHANGED', old, good, later, r => assert.ok(/conflicts with the base/.test(r.reasons[0])));
+
+  // Things a text diff can miss.
+  git('checkout', '-q', '--detach', '-f', good);
+  git('update-index', '--chmod=+x', APP);
+  const mode = git('commit-tree', git('write-tree'), '-p', main, '-m', 'Mine');
+  check('file mode', 'CHANGED', old, mode, main);
+  const blob = byte => Buffer.from([0x61, byte, 0x0a]);
+  check('bytes that are not UTF-8', 'CHANGED', commit(root, { 'other.txt': blob(0xfe) }, 'Bytes'),
+    commit(main, { 'other.txt': blob(0xff) }, 'Bytes'), main);
+  const attributes = { '.gitattributes': '*.gd -diff merge=ours\n' };
+  check('a branch that hides its own diffs', 'CHANGED', commit(root, { ...attributes, [APP]: app({ two: mine }) }, 'Mine'),
+    commit(main, { ...attributes, [APP]: app({ ...shifted, two: ['\ta += 11'] }) }, 'Mine'), main,
+    r => assert.ok(lines(r).includes('+\ta += 11')));
+
+  // Nothing proved is an error, never a pass.
+  const edited = head({ two: ['\ta += 11'] });
+  git('replace', edited, good);
+  check('a local replace ref', 'CHANGED', old, edited, main);
+  git('replace', '-d', edited);
+  for (const [name, args, message] of [
+    ['unknown commit', { old: 'f'.repeat(40), new: good, base: main }, /fetch it first/],
+    ['missing argument', { old, new: good }, /all required/],
+    ['branch already on the base', { old, new: good, base: good }, /already on the base/],
+    ['code named as a registry', { old, new: good, base: main, allowedRegistry: [APP] }, /ending in \.txt/],
+    ['registry outside the repo', { old, new: good, base: main, allowedRegistry: ['../x.txt'] }, /ending in \.txt/],
+    ['unrelated history', { old, new: git('commit-tree', good + '^{tree}', '-m', 'Alone'), base: main }, /found 0/],
+  ]) { assert.throws(() => compare({ ...args, cwd }), message, name); cases++; }
+  // A shallow cut below the merge base is harmless. One above it could hide a newer merge base.
+  const shallow = path.join(cwd, '.git/shallow');
+  fs.writeFileSync(shallow, root + '\n');
+  check('shallow at the merge base', 'EQUIVALENT', old, good, main);
+  const deep = commit(main, { 'other.txt': 'deep\n' }, 'Deep'), tip = commit(deep, { 'other.txt': 'tip\n' }, 'Tip');
+  fs.writeFileSync(shallow, deep + '\n');
+  assert.throws(() => compare({ old, new: good, base: tip, cwd }), /found 0|cut after the merge base/);
+  fs.rmSync(shallow);
+
+  // The command line: one JSON document and a separate exit code for each answer.
+  const cli = args => {
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd, env, encoding: 'utf8', windowsHide: true });
+    return { code: r.status, result: JSON.parse(r.stdout) };
+  };
+  for (const args of [[], ['--bad'], ['--old', 'f'.repeat(40), '--new', 'e'.repeat(40), '--base', 'nowhere']]) {
+    const { code, result } = cli(args);
+    assert.equal(code, 2);
+    assert.equal(result.status, 'ERROR');
+  }
+  console.log(`PASS rebase_equiv_tests: ${cases} cases; only a pure rebase is EQUIVALENT, and anything unproved is CHANGED or ERROR`);
+} finally {
+  fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+}

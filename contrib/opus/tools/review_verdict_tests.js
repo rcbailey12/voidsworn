@@ -5,13 +5,15 @@
 // Each case asserts BOTH whether a GitHub review approval was posted AND whether `gh pr merge --auto --squash`
 // was invoked, so a single reviewer can never slip through the two-model gate (facts.json review.defaultCount: 2).
 const path = require('path');
-const { postVerdict } = require('../../../tools/pc/review_verdict.js');
+const { postVerdict, verdictsAt } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
 
-function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'main', autoMerge = false, reviews = [], green = true, approvalState = 'APPROVED', mergeOk = true } = {}) {
-  const info = () => ({ state, draft, head: { sha: headSha, ref: 'opus/issue-4227', repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false });
+function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'main', autoMerge = false, reviews = [], green = true, approvalState = 'APPROVED', mergeOk = true,
+  mainRuns = [{ id: 9, head_branch: 'main', head_sha: 'd'.repeat(40), status: 'completed', conclusion: 'success' }],
+  comments = [], baseStatus = 'ahead', ref = 'opus/issue-4227' } = {}) {
+  const info = () => ({ state, draft, head: { sha: headSha, ref, repo: { full_name: REPO } }, base: { ref: baseRef }, auto_merge: autoMerge, merged: false });
   const calls = [];
   function shim(args, input) {
     calls.push({ args, input });
@@ -19,6 +21,9 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
     if (args[0] === 'api' && args.includes('-X') && route?.endsWith('/comments')) return '{}';
     if (args[0] === 'api' && args.includes('-X') && /\/reviews$/.test(route || '')) return JSON.stringify({ state: approvalState, commit_id: headSha });
     if (args[0] === 'api' && /\/reviews$/.test(route || '')) return JSON.stringify([reviews]);
+    if (args[0] === 'api' && /\/comments$/.test(route || '')) return JSON.stringify([comments.slice(0, 1), comments.slice(1)]);
+    if (args[0] === 'api' && /\/compare\/[a-f0-9]{40}\.\.\.main$/.test(route || '')) return JSON.stringify({ status: baseStatus });
+    if (args[0] === 'api' && /\/workflows\/main_checks\.yml\/runs\?branch=main&/.test(route || '')) return JSON.stringify({ workflow_runs: mainRuns });
     if (args[0] === 'api' && /\/workflows\/checks\.yml\/runs/.test(route || '')) {
       return JSON.stringify({ workflow_runs: green ? [{ id: 1, run_attempt: 1, head_sha: headSha, status: 'completed', conclusion: 'success' }] : [] });
     }
@@ -35,6 +40,7 @@ function makeShim({ headSha = SHA, state = 'open', draft = false, baseRef = 'mai
   shim.calls = calls;
   shim.approvalPosted = () => calls.some(c => c.args.includes('-X') && c.args.some(a => typeof a === 'string' && /\/reviews$/.test(a)));
   shim.mergeInvoked = () => calls.some(c => c.args[0] === 'pr' && c.args[1] === 'merge' && c.args.includes('--auto') && c.args.includes('--squash'));
+  shim.posted = () => calls.filter(c => c.args.includes('-X')).map(c => JSON.parse(c.input).body).join('\n');
   shim.commentPosted = () => calls.some(c => c.args.includes('-X') && c.args.some(a => typeof a === 'string' && /\/comments$/.test(a)));
   return shim;
 }
@@ -127,7 +133,81 @@ for (const [label, args] of [
   }
 }
 
-if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
-console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only');
+// Issue 4361 (R594): the red-main lock and the pure-rebase carry-forward. A refusal must write nothing at all.
+function expectRefusal(name, args, options, message, compare) {
+  const shim = makeShim(options);
+  try { postVerdict(args, shim, compare); console.log('FAIL ' + name + ' did not throw'); failed++; }
+  catch (error) {
+    const wrote = shim.calls.some(c => c.args.includes('-X')) || shim.mergeInvoked();
+    if (wrote || !message.test(error.message)) { console.log('FAIL ' + name + (wrote ? ' wrote to GitHub: ' : ' threw: ') + error.message); failed++; }
+    else console.log('PASS ' + name);
+  }
+}
+function expectPost(name, args, options, { merge, text }, compare) {
+  const shim = makeShim(options);
+  let problem = '';
+  try { postVerdict(args, shim, compare); } catch (error) { problem = 'threw: ' + error.message; }
+  if (!problem && (shim.mergeInvoked() !== merge || shim.approvalPosted() !== merge || shim.commentPosted() === merge)) problem = 'merge expected ' + merge;
+  for (const part of problem ? [] : text) if (!shim.posted().includes(part)) problem = 'posted body lacks ' + part + ': ' + shim.posted();
+  if (problem) { console.log('FAIL ' + name + ' ' + problem); failed++; } else console.log('PASS ' + name);
+}
+const merge = { pr: '1', sha: SHA, reviewer: 'board', verdict: 'MERGE', signoff: 'no-ryan-signoff', notes: 'Repairs the lint row.' };
+const mainRun = (conclusion, status = 'completed') => ({ id: 77, head_branch: 'main', head_sha: 'e'.repeat(40), status, conclusion });
+for (const verdict of ['MERGE', 'APPROVE']) for (const conclusion of ['failure', 'timed_out', 'startup_failure', 'action_required']) {
+  expectRefusal(verdict + ' refused while main is ' + conclusion, { ...merge, verdict }, { mainRuns: [mainRun(conclusion), mainRun('success')] }, /Not merging: main is red/);
+}
+expectRefusal('a newer cancelled or running main run does not hide the red one', merge,
+  { mainRuns: [mainRun(null, 'in_progress'), mainRun('cancelled'), mainRun('failure')] }, /main is red \(failure at e{40}, run 77\)/);
+expectRefusal('unknown main state refuses', merge, { mainRuns: [] }, /no finished main checks run/);
+expectRefusal('a run on another branch is not main', merge, { mainRuns: [{ ...mainRun('success'), head_branch: 'x' }] }, /no finished main checks run/);
+expectRefusal('--repair-main needs a reason', { ...merge, notes: ' ', repairMain: true }, { mainRuns: [mainRun('failure')] }, /needs notes/);
+expectRefusal('--repair-main on a comment verdict', { ...merge, verdict: 'CODE PASS', repairMain: true }, {}, /only goes with/);
+expectPost('--repair-main lands the named repair', { ...merge, repairMain: true }, { mainRuns: [mainRun('failure')] },
+  { merge: true, text: ['Repairs the lint row.', 'Red-main exception (R594, --repair-main): main is red (failure at ' + 'e'.repeat(40) + ', run 77)'] });
+expectPost('a running main after a green one merges', merge, { mainRuns: [mainRun(null, 'in_progress'), mainRun('success')] }, { merge: true, text: [] });
+expectPost('a review comment still posts while main is red', { ...merge, verdict: 'CODE PASS' }, { mainRuns: [mainRun('failure')] }, { merge: false, text: ['CODE PASS'] });
 
-module.exports = { inputGlobs: ['tools/pc/review_verdict.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };
+const OLD = 'b'.repeat(40), BASE = 'c'.repeat(40);
+const receipt = { tool: 'rebase_equiv', version: 1, status: 'EQUIVALENT', old: OLD, new: SHA, base: BASE };
+const said = (text, login = 'rcbailey12') => ({ user: { login }, body: text });
+const passes = [said('Neon blind review R1: CODE PASS (head `' + OLD + '`)'), said('Astra blind review R2: CODE PASS at ' + OLD + '\r\n\r\nNo blockers.')];
+const same = args => ({ ...args, status: 'EQUIVALENT', reasons: [] });
+const carry = { ...merge, verdict: 'CARRY FORWARD', notes: '', receipt };
+const proof = 'CODE PASS from codex and neon at ' + OLD + ' holds at ' + SHA;
+expectPost('CARRY FORWARD records the receipt as a comment', carry, { comments: passes }, { merge: false, text: ['Board (review): CARRY FORWARD at ' + SHA, proof, BASE] }, same);
+expectPost('MERGE with a receipt records it in the approval', { ...merge, receipt }, { comments: passes }, { merge: true, text: [proof] }, same);
+for (const [name, args, options, message, compare = same] of [
+  ['CARRY FORWARD without a receipt', { ...carry, receipt: undefined }, {}, /needs one/],
+  ['a receipt on CODE PASS', { ...carry, verdict: 'CODE PASS' }, {}, /goes with/],
+  ['a receipt from a reviewer', { ...carry, reviewer: 'neon' }, {}, /Only the Board/],
+  ['a CHANGED receipt', { ...carry, receipt: { ...receipt, status: 'CHANGED' } }, {}, /new blind review/],
+  ['a receipt from another tool', { ...carry, receipt: { ...receipt, tool: 'x' } }, {}, /new blind review/],
+  ['a receipt for another head', { ...carry, receipt: { ...receipt, new: BASE } }, {}, /another head/],
+  ['a receipt from a head to itself', { ...carry, receipt: { ...receipt, old: SHA } }, {}, /another head/],
+  ['a short SHA in the receipt', { ...carry, receipt: { ...receipt, old: OLD.slice(0, 9) } }, {}, /new blind review/],
+  ['a forged receipt that git does not confirm', carry, { comments: passes }, /does not confirm the receipt: one line changed/, args => ({ ...same(args), status: 'CHANGED', reasons: ['one line changed'] })],
+  ['a base that is not on main', carry, { comments: passes, baseStatus: 'diverged' }, /not on main/],
+  ['checks not green yet', carry, { comments: passes, green: false }, /waits for green All checks/],
+  ['no verdicts', carry, {}, /Found: none/],
+  ['one verdict', carry, { comments: passes.slice(1) }, /Found: codex\./],
+  ['two verdicts from one family', carry, { comments: [passes[1], said('Codex (review): CODE PASS at ' + OLD)] }, /Found: codex\./],
+  ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
+  ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
+  ['passes on another commit', carry, { comments: passes.map(c => said(c.body.replaceAll(OLD, BASE))) }, /Found: none/],
+  ['a pass that names the old commit second', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + BASE + '\n\nRebased from ' + OLD)] }, /Found: neon\./],
+  ['a later FIX FIRST on the old commit', carry, { comments: [...passes, said('Neon blind review R2: FIX FIRST at ' + OLD)] }, /still holds this PR: neon FIX FIRST/],
+  ['a FIX FIRST on a head in between', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE)] }, /codex FIX FIRST/],
+  ['a third reviewer holding the new head', carry, { comments: [...passes, said('DeepSeek blind review R1: BLOCKING at ' + SHA)] }, /deepseek BLOCKING/],
+]) expectRefusal('carry-forward refuses ' + name, args, options, message, compare);
+expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { comments: passes, mainRuns: [mainRun('failure')] }, /main is red/, same);
+{
+  const got = [...verdictsAt([...passes, said('Neon (review): PASS at ' + OLD), said('Board (review): MERGE at ' + OLD), said('Codex note ' + OLD)], OLD)];
+  const want = JSON.stringify([['neon', 'CODE PASS'], ['codex', 'CODE PASS']]);
+  if (JSON.stringify(got) !== want) { console.log('FAIL a picture PASS replaced a CODE PASS: ' + JSON.stringify(got)); failed++; }
+  else console.log('PASS a picture PASS or merge verdict leaves the CODE PASS in place');
+}
+
+if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }
+console.log('PASS: only MERGE and APPROVE invoke `gh pr merge --auto --squash`; PASS, CODE PASS, FIX FIRST and BLOCKING stay comment-only; R594 red-main lock and carry-forward fail closed');
+
+module.exports = { inputGlobs: ['tools/pc/review_verdict.js', 'tools/ci/pr_preflight.js', 'tools/ci/rebase_equiv.js', 'tools/ci/pre_push_lint.js', 'tools/pc/facts.json', 'contrib/opus/tools/review_verdict_tests.js'] };

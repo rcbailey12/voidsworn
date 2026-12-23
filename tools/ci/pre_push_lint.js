@@ -1,6 +1,7 @@
 'use strict';
 // Default: branch diff. --staged includes the index, --include-worktree also includes
 // unstaged and non-ignored new files. Set PR_BODY to check a draft saved-results note.
+// --check-pr-body <file> checks only that PR body: marker on line 1, no em or en dashes, no closing words (R594).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,12 +9,14 @@ const { execFileSync, execFile } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const commits = require('../../contrib/opus/tools/main_commit_lint');
 const shader = require('../../contrib/opus/tools/shader_pow_2092');
+const fxLint = require('../../contrib/opus/tools/authored_fx_lint');
 const big = require('./big_files');
 const notes = require('./pr_checks');
 const root = path.resolve(__dirname, '../..');
 const tools = path.join(root, 'contrib/opus/tools');
 const manifest = 'godot/render/test/shader_bank_manifest.txt';
 const testFile = file => file.includes('/test/') && file.endsWith('.gd');
+const marker = '<!-- kept on refresh: notes and evidence below -->';
 const hot = /^(?:_process|_physics_process|step|_update_.*|_impact_at|_board_marks|_mod)$/;
 const lines = s => s.split('\n').length;
 const blank = s => s.replace(/[^\n]/g, ' ');
@@ -174,6 +177,19 @@ function scan(file, source, added, report) {
   if (/\.(gd|gdshader|gdshaderinc)$/.test(file)) checkShader(file, source, added, report);
 }
 
+// The three body faults that cost blind review rounds with no code to read (R594). tools/ci/pr_preflight.js uses this too.
+function bodyProblems(body) {
+  const text = String(body ?? '').replace(/\r\n?/g, '\n'), found = [];
+  const add = (index, message) => found.push({ line: lines(text.slice(0, index)), message });
+  if (text.split('\n')[0] !== marker) add(0, 'Line 1 must be exactly ' + marker);
+  for (const m of text.matchAll(/[\u2013\u2014]|&(?:[mn]dash|#821[12]|#x201[34]);/gi)) add(m.index, 'Remove the em or en dash');
+  // GitHub closes on #N, owner/repo#N, GH-N and full links, also inside Markdown emphasis or a link label.
+  const ref = String.raw`(?:(?:[\w.-]+/[\w.-]+)?#\d|GH-\d|https?://github\.com/[^\s/]+/[^\s/]+/(?:issues|pull)/\d)`;
+  const closing = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[*_]*(?::\s*|\s+)[[*_<(\x60]*` + ref, 'gi');
+  for (const m of text.matchAll(closing)) add(m.index, 'Use Refs, not a closing word: ' + m[0].replace(/\s+/g, ' ') + '...');
+  return found.sort((a, b) => a.line - b.line);
+}
+
 const opts = { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true };
 const git = (args, extra = {}) => execFileSync('git', args, { ...opts, stdio: ['pipe','pipe','pipe'], ...extra });
 const nul = s => s.split('\0').filter(Boolean);
@@ -193,10 +209,13 @@ function checkCommits(log, report, { requireRefs = true } = {}) {
   }
 }
 
-function checkCli(rule, script, args) {
+function checkCli(rule, script, args, command = process.execPath, expected = []) {
   return new Promise(resolve => {
-    execFile(process.execPath, [script, ...args], opts, (error, stdout, stderr) =>
-      resolve(error ? [rule, 0, (stdout + stderr).trim() || error.message] : null));
+    execFile(command, [script, ...args], opts, (error, stdout, stderr) => {
+      const missing = expected.find(text => !stdout.includes(text));
+      resolve(error ? [rule, 0, (stdout + stderr).replace(/^PASS.*\r?\n/gm, '').trim() || error.message]
+        : missing ? [rule, 0, 'The check ended without its result: ' + missing] : null);
+    });
   });
 }
 
@@ -210,28 +229,87 @@ function addedLines(base, tree, file, previous) {
   return added;
 }
 
+// Write the chosen files of a tree to a new folder that is its own Git repository.
+function snapshot(tmp, name, tree, specs, keep) {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(dir);
+  const index = { env: { ...process.env, GIT_INDEX_FILE: path.join(tmp, name + '.index') } };
+  git(['read-tree', tree], index);
+  const files = nul(git(['ls-tree', '-r', '-z', tree, '--', ...specs]))
+    .filter(row => row.startsWith('100')).map(row => row.slice(row.indexOf('\t') + 1)).filter(keep);
+  if (files.length) git(['checkout-index', '--prefix=' + dir.replace(/\\/g, '/') + '/', '-z', '--stdin'],
+    { ...index, input: files.join('\0') + '\0' });
+  git(['init', '-q'], { cwd: dir });
+  return dir;
+}
+
 // Use the checkout directly only when the disk readers see the requested
 // sources. Sparse, mixed or dirty checkouts get a source-only snapshot.
 function sourceRoot(tmp, tree) {
   const extra = git(['ls-files', '-z', '--others', '--', 'godot']);
   if (!/\.(gd|gdshader|tscn|tres|py|js|json|txt)\0/.test(extra) && !git(['diff', '--name-only', tree, '--', 'godot']) &&
       !/^S /m.test(git(['ls-files', '-t', '--', 'godot']))) return root;
-  const dir = path.join(tmp, 'snapshot');
-  fs.mkdirSync(dir);
-  const index = { env: { ...process.env, GIT_INDEX_FILE: path.join(tmp, 'sources') } };
-  git(['read-tree', tree], index);
-  const files = nul(git(['ls-tree', '-r', '-z', tree, '--', 'godot']))
-    .filter(row => row.startsWith('100')).map(row => row.slice(row.indexOf('\t') + 1))
-    .filter(f => /\.(gd|gdshader|gdshaderinc|tscn|tres|py)$/.test(f) ||
-      /^godot\/audio\/.*\.(js|json)$/.test(f) || f === manifest || f === 'godot/tools/ci/godot_checks.txt');
-  if (files.length) git(['checkout-index', '--prefix=' + dir.replace(/\\/g, '/') + '/', '-z', '--stdin'],
-    { ...index, input: files.join('\0') + '\0' });
-  git(['init', '-q'], { cwd: dir });
+  const dir = snapshot(tmp, 'snapshot', tree, ['godot'], f => /\.(gd|gdshader|gdshaderinc|tscn|tres|py)$/.test(f) ||
+    /^godot\/audio\/.*\.(js|json)$/.test(f) || f === manifest || f === 'godot/tools/ci/godot_checks.txt');
   const localTools = path.join(dir, 'contrib/opus/tools');
   fs.mkdirSync(localTools, { recursive: true });
   for (const name of ['gpu_statics_tests.js','authored_fx_lint.js','ci_diff_base.js'])
     fs.copyFileSync(path.join(tools, name), path.join(localTools, name));
   return dir;
+}
+
+// Three standing rows that let red heads into blind review (issue 4361). Each takes about 2 s or less.
+const standing = 'contrib/opus/tools/';
+const pictureTools = [standing + 'picture_provenance_selftest.py', 'tools/picture_provenance.py'];
+const sourceTools = [standing + 'source_text_4084_tests.js', standing + 'gdscript_scan.js'];
+const skillTools = [standing + 'skills_mirror_tests.js', standing + 'sync_skills.js'];
+const skillDirs = ['.agents/skills', '.claude/skills'];
+// The full picture self-test starts Godot and takes over 30 s. Its two source sweeps come first and are what fails on a
+// normal change, so run the real function and stop where it makes its first test picture. CI runs all of it.
+const pictureSweep = `
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / 'contrib/opus/tools'))
+import picture_provenance_selftest as test
+class Swept(Exception):
+    pass
+def stop(*_args, **_kwargs):
+    raise Swept
+test.Image.new = stop
+try:
+    test.checks(Path(sys.argv[2]))
+except Swept:
+    pass
+except AssertionError as error:
+    sys.exit('FAIL ' + str(error))
+`;
+
+function checkStanding(tmp, tree, paths, pending) {
+  const picture = paths.some(f => f.endsWith('.gd') || pictureTools.includes(f));
+  const source = paths.some(f => (f.startsWith('godot/') && f.endsWith('.gd')) || sourceTools.includes(f));
+  const skills = paths.some(f => skillDirs.some(dir => f.startsWith(dir + '/')) || skillTools.includes(f));
+  if (!picture && !source && !skills) return;
+  // These rows read the disk, so give them a snapshot unless the disk is exactly the tree being checked.
+  const specs = [...(picture || source ? [':(glob)**/*.gd'] : []), ...skillDirs, ...pictureTools, ...sourceTools, ...skillTools];
+  let dir = root;
+  if (git(['ls-files', '-z', '--others', '--', ...specs]) || git(['diff', '--name-only', tree, '--', ...specs]) ||
+      /^S /m.test(git(['ls-files', '-t', '--', ...specs]))) {
+    // ls-tree takes no glob, so the filter picks the scripts.
+    dir = snapshot(tmp, 'standing', tree, [], f => ((picture || source) && f.endsWith('.gd')) ||
+      specs.includes(f) || skillDirs.some(d => f.startsWith(d + '/')));
+    // One sweep lists its files with git grep, which reads the index.
+    if (picture) git(['add', '-f', '.'], { cwd: dir });
+  }
+  const script = name => path.join(dir, standing, name);
+  if (source) pending.push(checkCli('SOURCE-TEXT', script('source_text_4084_tests.js'), []));
+  if (skills) pending.push(checkCli('SKILLS-MIRROR', script('skills_mirror_tests.js'), []));
+  if (picture) {
+    const python = require('../../contrib/opus/tools/find_python').findPython(['PIL']);
+    const folder = path.join(tmp, 'picture');
+    fs.mkdirSync(folder);
+    pending.push(python ? checkCli('PICTURE-STAMP', '-c', [pictureSweep, dir, folder], python, ['PASS capture save sweep', 'PASS stage sweep'])
+      : ['PICTURE-STAMP', 0, 'Not checked: no Python with Pillow here. CI will check it', 'warning']);
+  }
 }
 
 function checkGodot(tmp, tree, base, changed, renamed, report, pending) {
@@ -265,10 +343,10 @@ function checkGodot(tmp, tree, base, changed, renamed, report, pending) {
   }
   const fx = require(path.join(localTools, 'authored_fx_lint.js'));
   const sources = fx.filesToCheck(dir, true);
-  if (sources.some(file => changed.has(file))) {
+  // Whole tree (R594): a changed caller can put the finding in an unchanged shader file.
+  if ([...changed.keys()].some(fx.affectsTree)) {
     const hits = fx.scanFiles(new Map(sources.map(file => [file, read(file)])));
-    const checked = [...hits].filter(([file]) => changed.has(file)).flatMap(([, rows]) => rows);
-    for (const hit of fx.overBudget(checked, require('../../contrib/opus/tools/authored_fx_allow.json')))
+    for (const hit of fx.overBudget([...hits.values()].flat(), require('../../contrib/opus/tools/authored_fx_allow.json')))
       report('AUTHORED-FX', hit.line, hit.rule + ' ' + hit.shape + ' in ' + hit.function, 'error', hit.file);
   }
 }
@@ -323,7 +401,8 @@ function run(options, tmp, report, pending) {
     const entries = [...blobs.keys()].map((file, i) => ({ path: file, bytes: Number(bytes[i]) }));
     for (const v of big.findViolations(entries, allow.files, allow.limitBytes)) report('BIG-FILE', 0, big.failLine(v));
   }
-  if (paths.some(f => f.startsWith('godot/'))) checkGodot(tmp, tree, base, changed, renamed, report, pending);
+  checkStanding(tmp, tree, paths, pending);
+  if (paths.some(f => f.startsWith('godot/') || fxLint.affectsTree(f))) checkGodot(tmp, tree, base, changed, renamed, report, pending);
 }
 
 async function main() {
@@ -336,8 +415,10 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs_lint_'));
   try {
     const { values } = parseArgs({ options: { base: { type: 'string' }, staged: { type: 'boolean' },
-      'include-worktree': { type: 'boolean' }, json: { type: 'boolean' } } });
-    run(values, tmp, report, pending);
+      'include-worktree': { type: 'boolean' }, json: { type: 'boolean' }, 'check-pr-body': { type: 'string' } } });
+    if (values['check-pr-body'] === undefined) run(values, tmp, report, pending);
+    else for (const { line, message } of bodyProblems(fs.readFileSync(values['check-pr-body'], 'utf8')))
+      report('PR-BODY', line, message, 'error', values['check-pr-body']);
   } catch (e) { report('GATE', 0, e.message); }
   finally {
     for (const failure of await Promise.all(pending)) {
@@ -355,4 +436,4 @@ async function main() {
   if (!ok) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { scan, checkCommits };
+module.exports = { scan, checkCommits, bodyProblems };

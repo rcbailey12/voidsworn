@@ -406,6 +406,7 @@ assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: ['a.ogg'], variants:
   const older = 'godot/fx/layers/older_layer.gd';
   try {
     git('init', '-q');
+    git('config', 'core.autocrlf', 'false');
     for (const name of [older, file]) {
       fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
       fs.writeFileSync(path.join(root, name), 'extends Node3D\n');
@@ -414,6 +415,62 @@ assert.deepEqual(scan(table, JSON.stringify({ cue: { synth: ['a.ogg'], variants:
     }
     assert.deepEqual(filesToCheck(root, false, git('rev-parse', 'HEAD')), [file, older].sort());
     assert.deepEqual(filesToCheck(root, false, git('rev-parse', 'HEAD^')), [file]);
+
+    // Issue 4361: on a PR the whole tree is checked once any effect, audio, shader or rule file changes. Here the PR
+    // edits only the caller, which stops binding the bake, so the finding lands in the unchanged shader file.
+    const tools = 'contrib/opus/tools';
+    const caller = 'godot/fx/layers/caller.gd', shader = 'godot/fx/layers/shared.gdshader';
+    const put = (name, text) => {
+      fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    };
+    for (const name of ['authored_fx_lint.js', 'ci_diff_base.js']) put(tools + '/' + name, fs.readFileSync(path.join(__dirname, name)));
+    put(tools + '/authored_fx_allow.json', '[]');
+    put(shader, 'shader_type spatial;\nuniform sampler2D atlas : source_color;\nvoid fragment() { ALBEDO = texture(atlas, UV).rgb; }\n');
+    const bound = `const CARD := preload("res://fx/layers/shared.gdshader")
+func make():
+\tvar m := ShaderMaterial.new()
+\tm.shader = CARD
+\tm.set_shader_parameter("atlas", preload("res://fx/atlases/layer_pilots/sunward/color.png"))
+\treturn m
+`;
+    put(caller, bound);
+    put('notes.md', 'one\n');
+    git('add', '.');
+    commit('Main');
+    const main = git('rev-parse', 'HEAD');
+    const lint = (...args) => {
+      const r = require('node:child_process').spawnSync(process.execPath, [path.join(root, tools, 'authored_fx_lint.js'), ...args],
+        { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, CI_PLAN_MAIN: main } });
+      return { code: r.status, text: r.stdout + r.stderr };
+    };
+    put('notes.md', 'two\n');
+    git('add', '.');
+    commit('Docs only');
+    assert.match(lint().text, /^PASS: authored_fx_lint \(0 changed/);
+    assert.match(lint('--all').text, /^PASS: authored_fx_lint \(whole tree, 4 /);
+    put(caller, bound.replace(/^\tm\.set_shader_parameter.*\n/m, ''));
+    git('add', '.');
+    commit('Unbind the bake');
+    assert.deepEqual(filesToCheck(root, false, main), [caller]);
+    const failed = lint();
+    assert.equal(failed.code, 1, failed.text);
+    assert.ok(failed.text.includes(shader + ':'), 'the unchanged shader file is reported: ' + failed.text);
+    assert.equal(lint('--all').code, 1);
+    // Deleting the caller, or editing only the allow list, checks the tree too.
+    git('rm', '-q', caller);
+    commit('Delete the caller');
+    assert.deepEqual(filesToCheck(root, false, main), [caller]);
+    assert.equal(lint().code, 1);
+    git('reset', '-q', '--hard', main);
+    put(tools + '/authored_fx_allow.json', '[ ]');
+    git('add', '.');
+    commit('Allow list');
+    assert.deepEqual(filesToCheck(root, false, main), [tools + '/authored_fx_allow.json']);
+    assert.match(lint().text, /whole tree/);
+    // The standing row always asks for the whole tree.
+    const row = require('./run_all_checks').buildChecks([]).find(c => c.name === 'authored_fx_lint');
+    assert.deepEqual([row.args, row.gate], [['--all'], true]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 

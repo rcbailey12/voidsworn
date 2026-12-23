@@ -11,6 +11,7 @@ const FX = 'godot/fx/';
 const VISUAL = [FX, 'godot/world/', 'godot/render/', 'godot/ui/campaign/'];
 const AUDIO = 'godot/audio/';
 const SCOPES = [...VISUAL, AUDIO];
+const RULES = ['contrib/opus/tools/authored_fx_lint.js', 'contrib/opus/tools/authored_fx_allow.json'];
 const SOURCE = /\.(?:gd|gdshader|tscn|tres)$/i;
 const SHAPE = 'QuadMesh|SphereMesh|BoxMesh|CylinderMesh|CapsuleMesh|PlaneMesh|PrismMesh|TorusMesh|ImmediateMesh|ArrayMesh|ShaderMaterial|StandardMaterial3D|CPUParticles3D';
 const CONSTRUCTOR = new RegExp(`\\b(${SHAPE})\\s*\\.\\s*new\\s*\\(`, 'g');
@@ -22,6 +23,9 @@ const IDENT = /^[a-z_]\w*$/i;
 const PROPERTY = /^(\w+)\.(mesh|material|material_override|material_overlay|albedo_texture|texture|draw_pass_?[1-4])$/;
 const isEffect = file => VISUAL.some(dir => file.startsWith(dir) && !file.startsWith(dir + 'test/')) && SOURCE.test(file);
 const isAudio = file => file.startsWith(AUDIO) && !file.startsWith(AUDIO + 'test/') && /\.(?:gd|tscn|tres|json|js|py)$/i.test(file);
+const inScope = file => isEffect(file) || isAudio(file);
+// A changed file that can move a finding anywhere in the tree (R594): a shader, its caller or a rule.
+const affectsTree = file => inScope(file) || RULES.includes(file);
 const DRAW = /\b(draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect|mesh|multimesh|primitive|animation_slice)|surface_begin|add_surface_from_arrays)\s*\(/g;
 const HUD_PRIMITIVE = /^draw_(?:arc|circle|(?:colored_)?polygon|line|polyline(?:_colors)?|multiline(?:_colors)?|rect)$/;
 const HUD_SCOPES = new Map([
@@ -1164,9 +1168,8 @@ function scanAudio(file, source) {
 
 function filesToCheck(root, all, pin) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  const paths = (...args) => git(...args, '-z', '--', ...SCOPES).split('\0').filter(Boolean);
+  const paths = (...args) => git(...args, '-z', '--', ...SCOPES, ...RULES).split('\0').filter(Boolean);
   const untracked = paths('ls-files', '--others', '--exclude-standard');
-  const inScope = file => isEffect(file) || isAudio(file);
   // A main push pins main to HEAD: check every file, since cancelled main runs can skip pushes (audit Dec 8, PR 3391).
   if (all || pinIsHead(root, pin)) return [...new Set([...paths('ls-files', '--cached'), ...untracked])].sort().filter(inScope);
   const base = pin || 'origin/main';
@@ -1178,8 +1181,8 @@ function filesToCheck(root, all, pin) {
       return filesToCheck(root, true);
     }
   }
-  return [...new Set([...paths('diff', '--name-only', '--no-renames', '--diff-filter=ACMT', compare), ...untracked])]
-    .sort().filter(inScope);
+  // Deleted files count: a removed caller can leave a shader with no authored picture.
+  return [...new Set([...paths('diff', '--name-only', '--no-renames', compare), ...untracked])].sort().filter(affectsTree);
 }
 
 function allowKey(entry) {
@@ -1209,23 +1212,18 @@ function main() {
   const args = process.argv.slice(2);
   if (args.length && (args.length !== 1 || args[0] !== '--all')) throw new Error('Usage: node authored_fx_lint.js [--all]');
   const allowed = require('./authored_fx_allow.json');
-  const files = new Set(filesToCheck(ROOT, args.includes('--all'), process.env.CI_PLAN_MAIN));
-  if (!files.size) {
+  if (!args.includes('--all') && !filesToCheck(ROOT, false, process.env.CI_PLAN_MAIN).length) {
     console.log('PASS: authored_fx_lint (0 changed effects or audio source files)');
     return;
   }
-  // Even on a changed-file run, unchanged callers can prove that a shader uses
-  // a bake, and unchanged shader definitions can explain a new picture call.
+  // One changed file can move a finding into an unchanged one: a caller that stops binding a bake fails the shader's
+  // own file. PR 4344 passed that way and broke five main runs (issue 4361), so any change checks the whole tree.
   const sources = new Map();
   for (const file of filesToCheck(ROOT, true)) {
     try { sources.set(file, fs.readFileSync(path.join(ROOT, file), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
   }
-  const checked = [];
-  for (const [file, hits] of scanFiles(sources)) {
-    if (files.has(file)) checked.push(...hits);
-  }
-  const failures = overBudget(checked, allowed);
+  const failures = overBudget([...scanFiles(sources).values()].flat(), allowed);
   for (const hit of failures) {
     const at = hit.file + ':' + hit.line + ' (' + hit.function + ')';
     console.error(hit.rule === '8.5a'
@@ -1233,10 +1231,10 @@ function main() {
       : '6.9a: ' + at + ' draws ' + hit.shape + ' with no authored texture, flipbook or mesh; bake it in Blender');
   }
   if (failures.length) process.exitCode = 1;
-  else console.log('PASS: authored_fx_lint (' + files.size + ' effects or audio source files)');
+  else console.log('PASS: authored_fx_lint (whole tree, ' + sources.size + ' effects or audio source files)');
 }
 
 if (require.main === module) {
   try { main(); } catch (error) { console.error(`FAIL: ${error.message}`); process.exitCode = 1; }
 }
-module.exports = { allowKey, filesToCheck, overBudget, scan, scanFiles };
+module.exports = { affectsTree, allowKey, filesToCheck, overBudget, scan, scanFiles };

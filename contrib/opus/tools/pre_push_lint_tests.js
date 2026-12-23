@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { scan, checkCommits } = require('../../../tools/ci/pre_push_lint');
+const { scan, checkCommits, bodyProblems } = require('../../../tools/ci/pre_push_lint');
 const root = path.resolve(__dirname, '../../..');
 const gate = 'tools/ci/pre_push_lint.js';
 const gd = 'godot/ship.gd', test = 'godot/fx/test/new.gd', glsl = 'godot/ship.gdshader';
@@ -81,6 +81,19 @@ for (const msg of ['missing', 'Refs #1\nCLOSES: #2', 'Refs #1\nfixed owner/repo#
   assert.deepEqual(badMerge, ['COMMIT'], 'merge commit with closing keyword must still fail');
 }
 
+// Issue 4361: the PR body faults that cost review rounds.
+const marker = '<!-- kept on refresh: notes and evidence below -->';
+{
+  const at = body => bodyProblems(body).map(p => p.line);
+  for (const good of [marker, marker + '\nRefs #4361, Refs #4255\n\nfixed the bug in 3 files, closes a gap - done', marker + '\r\nRefs #1\r\n',
+    marker + '\nThis fix: see #12 later', marker + '\nprefixes #3']) assert.deepEqual(at(good), [], good);
+  for (const bad of ['', 'Refs #1', '\n' + marker, ' ' + marker, marker + ' ', '\ufeff' + marker, 'Text\n' + marker]) assert.deepEqual(at(bad), [1], JSON.stringify(bad));
+  for (const mark of ['\u2013', '\u2014', '&mdash;', '&ndash;', '&#8212;', '&#x2013;']) assert.deepEqual(at(marker + '\nok\na ' + mark + ' b'), [3], mark);
+  for (const close of ['Closes #1', 'fixes: #2', 'RESOLVED owner/repo#3', 'fix https://github.com/a/b/issues/4', 'closed GH-5',
+    '**Fixes** #6', 'Resolves [#7](x)', 'closes\n#8', 'Fix:#9']) assert.deepEqual(at(marker + '\n' + close), [2], close);
+  assert.deepEqual(at('x \u2014 y\nCloses #1'), [1, 1, 2]);
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs gate '));
 const opts = { cwd: tmp, windowsHide: true, encoding: 'utf8' };
 const git = (...args) => execFileSync('git', args, opts).trim();
@@ -95,6 +108,7 @@ function run(args, expected, body = '') {
   const { findings, ok } = JSON.parse(result.stdout);
   assert.deepEqual(findings.map(f => f.rule).sort(), expected.sort(), result.stdout);
   assert.equal(result.status, ok ? 0 : 1);
+  return findings;
 }
 try {
   // A small real Git repo exercises all CLI adapters with their production logic.
@@ -104,8 +118,26 @@ try {
   git('config', 'core.autocrlf', 'false');
   for (const file of [gate, 'tools/ci/big_files.js', 'tools/ci/big_files_allowlist.json', 'tools/ci/pr_checks.js',
     ...['main_commit_lint.js','wired_check.js','check_em_dashes.js','authored_fx_lint.js','authored_fx_allow.json',
-      'ci_diff_base.js','gpu_statics_tests.js','shader_pow_2092.js'].map(f => 'contrib/opus/tools/' + f)])
+      'ci_diff_base.js','gpu_statics_tests.js','shader_pow_2092.js','picture_provenance_selftest.py','find_python.js',
+      'gdscript_scan.js','skills_mirror_tests.js','sync_skills.js'].map(f => 'contrib/opus/tools/' + f), 'tools/picture_provenance.py'])
     put(file, fs.readFileSync(path.join(root, file)));
+  // The real source-text rule, without the reviewed list of scripts this small repo does not have.
+  const sourceText = 'contrib/opus/tools/source_text_4084_tests.js';
+  const emptied = fs.readFileSync(path.join(root, sourceText), 'utf8').replace(/const BASELINE = \{[\s\S]*?\n\};/, 'const BASELINE = {};');
+  assert.ok(emptied.includes('const BASELINE = {};'));
+  put(sourceText, emptied);
+  const skill = dir => dir + '/skills/demo/SKILL.md';
+  for (const dir of ['.agents', '.claude']) put(skill(dir), '---\nname: demo\ndescription: Demo\n---\n');
+  put('godot/fx/shared.gdshader', 'shader_type spatial;\nuniform sampler2D atlas : source_color;\nvoid fragment() { ALBEDO = texture(atlas, UV).rgb; }\n');
+  const bound = `const CARD := preload("res://fx/shared.gdshader")
+func make():
+\tvar m := ShaderMaterial.new()
+\tm.shader = CARD
+\tm.set_shader_parameter("atlas", preload("res://fx/atlases/layer_pilots/sunward/color.png"))
+\treturn m
+`;
+  put('godot/fx/caller.gd', bound);
+  put('godot/tools/picture_provenance.gd', 'extends RefCounted\n# picture_provenance.gd\n');
   put('godot/render/static_caches.gd', 'const SCRIPTS := []');
   put('godot/main/main.gd', 'func quit_clean():\n  StaticCaches.clear_all()');
   put('godot/scenes/battle/battle.gd', 'func _quit():\n  StaticCaches.clear_all()\nfunc _exit_tree():\n  clear_look_cache()');
@@ -160,6 +192,36 @@ try {
   git('checkout', '-q', branch);
   git('merge', '--no-ff', '-qm', "Merge branch 'main' into feat\nCloses #99", 'upstream');
   run([], ['COMMIT', 'L1-SHADER-NORM'], 'Rules change: fixture');
+
+  // Issue 4361: faults that used to reach blind review. The commit is what counts, even when the disk holds a repair.
+  git('checkout', '-qf', '-B', 'blind', 'base');
+  const plant = (files, expected, detail) => {
+    git('reset', '-q', '--hard', 'base');
+    for (const [file, text] of Object.entries(files)) put(file, text);
+    git('add', '.');
+    git('commit', '-qm', 'Plant (Refs #1)');
+    for (const file of Object.keys(files)) put(file, '');
+    const findings = run([], expected);
+    assert.ok(findings.some(f => (f.file + ' ' + f.message).includes(detail)), detail + '\n' + JSON.stringify(findings));
+  };
+  plant({ 'godot/ui/shot.gd': 'func snap(img):\n\timg.save_png("out.png")\n' }, ['PICTURE-STAMP'], 'shot.gd:2');
+  plant({ 'tools/shot.gd': 'const P := preload("res://tools/picture_provenance.gd")\nfunc snap(img):\n\tP.save_png(img, "out.png")\n' },
+    ['PICTURE-STAMP'], 'tools/shot.gd:3');
+  plant({ 'godot/ui/test/scrape_check.gd': 'func _init():\n\tvar s := FileAccess.get_file_as_string("res://ship.gd")\n',
+    'godot/tools/ci/godot_checks.txt': 'headless|ui/test/scrape_check.gd|-|-|fixture\n' }, ['SOURCE-TEXT'], 'scrape_check.gd');
+  plant({ [skill('.agents')]: '---\nname: demo\ndescription: Edited\n---\n' }, ['SKILLS-MIRROR'], 'differs: demo/SKILL.md');
+  // Only the caller changed. The finding belongs to the shader file nobody touched (PR 4344).
+  plant({ 'godot/fx/caller.gd': bound.replace(/^\tm\.set_shader_parameter.*\n/m, '') }, ['AUTHORED-FX', 'AUTHORED-FX'], 'godot/fx/shared.gdshader');
+  git('reset', '-q', '--hard', 'base');
+
+  const draft = path.join(tmp, 'draft.md');
+  for (const [text, code] of [[marker + '\nRefs #1\n', 0], ['Refs #1\n', 1]]) {
+    fs.writeFileSync(draft, text);
+    const r = spawnSync(process.execPath, [gate, '--check-pr-body', draft, '--json'], opts);
+    assert.equal(r.status, code, r.stdout);
+    assert.deepEqual(JSON.parse(r.stdout).findings.map(f => f.rule), code ? ['PR-BODY'] : []);
+  }
+  assert.equal(spawnSync(process.execPath, [gate, '--check-pr-body', path.join(tmp, 'none.md')], opts).status, 1);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   assert(!fs.existsSync(tmp));

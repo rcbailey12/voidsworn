@@ -2,6 +2,13 @@
 
 Outside reviews keep coming back half-read or made up. These rules are mandatory. A review that skips them gets thrown out.
 
+## 0. Before a reviewer starts (R594)
+- The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
+  merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
+- After a rebase the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
+  `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). `CHANGED` or
+  `ERROR` means two new blind reviews. Its `changes` list shows the exact lines to read first.
+
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).
 - Record the full commit SHA you reviewed. For a PR, verify it is still the head before posting.
@@ -43,16 +50,22 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     Astra for Board-built code; Neon on code-only PRs that have no visual scope, R577): deliver `CODE PASS` for
     correctness and spec, or `FIX FIRST` to hold. `CODE PASS` is comment-only on the same terms as `PASS`.
   - Merge authorization: only the Board posts `MERGE` or `APPROVE`, after it has verified for itself that the two
-    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, plus a visual `PASS`
-    when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
+    model reviews are in on the current head (two independent non-author `CODE PASS` verdicts, or the same two carried
+    forward from the reviewed commit, plus a visual `PASS` when visual work is in scope). The helper then posts a GitHub approval and requests squash auto-merge under
     RULEBOOK 2.2, the sole PC GraphQL exception to REST. GitHub still requires green `All checks`, `hold-for-ryan`
     keeps the verdict a comment, and the Board can veto.
+  - Carry-forward (R594): only the Board posts `CARRY FORWARD`, a comment, after a pure rebase. Save the
+    `rebase_equiv.js` output and add `--carry-forward <file>` to the helper. `MERGE` and `APPROVE` accept the same flag.
+    The helper proves the rebase again and needs `CODE PASS` from two non-author families on the PR at the reviewed commit,
+    so a verdict given only in T3 or chat must first be posted. Any reviewer's open `FIX FIRST` stops it.
+  - Red main (R594): the helper refuses `MERGE` and `APPROVE` while the newest finished main checks run failed. Add
+    `--repair-main` only for the PR that repairs main, with notes that name the repair.
 - `APPROVE WITH CHANGES`, `REQUEST CHANGES`, `BLOCKING` and other verdicts are comment-only. So are drafts, forks,
   other bases, a Board request for changes and `hold-for-ryan` (required while picture or sound sign-off is pending).
 - Two model reviews are required per PR (`tools/pc/facts.json` `review.defaultCount: 2`, RULEBOOK 2.10 and 3.13).
   GitHub's required approval count stays at 1 (`merge.requiredApprovals: 1`). The two-review prerequisite is a Board
   policy and the Board owns the check before authorising `MERGE` or `APPROVE`; `tools/pc/review_verdict.js` enforces
-  Ryan holds and Board vetoes on every verdict but does not itself count prior `CODE PASS` comments, because T3
+  Ryan holds and Board vetoes on every verdict but counts prior `CODE PASS` comments only on a carry-forward, because T3
   blind reviews often report back to the Board directly instead of posting on the PR.
 
 ## Tips for whoever starts the review
