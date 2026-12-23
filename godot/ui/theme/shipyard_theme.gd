@@ -458,7 +458,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		tip_lines.append("Reload: %d turn%s" % [reload_cd, "" if reload_cd == 1 else "s"])
 	if not trait_desc.is_empty():
 		tip_lines.append("Trait: " + trait_desc)
-	if not is_equal_approx(dmg_mult, 1.0) or not is_equal_approx(dmg_mult, base_mult) or absf(float(C.z0(fx.get("dmgPct")))) > 0.0001:
+	if not is_equal_approx(dmg_mult, base_mult) or absf(float(C.z0(fx.get("dmgPct")))) > 0.0001:
 		tip_lines.append("Includes admiral, refit and protocol bonuses; battle flank, rear and crit bonuses apply in combat.")
 
 	return {

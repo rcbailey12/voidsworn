@@ -246,6 +246,43 @@ func _check_standing_weapon_damage() -> void:
 				"lancer Aspect prowPct applies +50%% to Fore gun %s (got %.2f)" % [w["id"], SYTheme.weapon_dmg_mult(d_prow, w)])
 	check(saw_prow, "cathedral has a Fore gun for prowPct check")
 
+	# 5. Bare Mk II and Mk III hulls with empty fx must NOT print the admiral/refit/protocol bonus note (R2 Opus #2)
+	var bare_adm := ""
+	for aid: String in C.ADMIRALS.keys():
+		var afx: Variant = C.ADMIRALS[aid].get("fx")
+		if not (afx is Dictionary):
+			bare_adm = aid
+			break
+		if float(C.z0(afx.get("dmgPct"))) == 0.0 and float(C.z0(afx.get("broadPct"))) == 0.0 \
+				and float(C.z0(afx.get("lancePct"))) == 0.0 and float(C.z0(afx.get("torpPct"))) == 0.0 \
+				and float(C.z0(afx.get("prowPct"))) == 0.0:
+			bare_adm = aid
+			break
+	check(not bare_adm.is_empty(), "found an admiral without standing weapon damage bonuses for bare Mk check")
+	if not bare_adm.is_empty():
+		C.META["admirals"][bare_adm] = true
+		C.newRun(bare_adm, str(C.ADMIRALS[bare_adm].get("fac", "sunward")))
+		C.RUN["boons"] = []
+		C.RUN["relics"] = []
+		C.RUN["aspect"] = null
+		for mk_lvl: int in [2, 3]:
+			var bare_mk: Dictionary = C.newShip("cathedral")
+			bare_mk["mk"] = mk_lvl
+			bare_mk["mods"] = []
+			bare_mk["cap"]["perks"] = []
+			C.RUN["fleet"] = [bare_mk]
+			C.RUN["flagUid"] = bare_mk["uid"]
+			var d_mk: Dictionary = C.derive(bare_mk)
+			var want_mk_mult := 1.0 + 0.2 * float(mk_lvl - 1)
+			check(d_mk["fx"] is Dictionary and float(C.z0(d_mk["fx"].get("dmgPct"))) == 0.0,
+				"bare Mk %d cathedral has empty dmgPct in fx" % mk_lvl)
+			for w: Dictionary in d_mk["weapons"]:
+				var mk_info := SYTheme.weapon_summary(C, d_mk, w, rules)
+				check(is_equal_approx(SYTheme.weapon_dmg_mult(d_mk, w), want_mk_mult),
+					"bare Mk %d cathedral %s multiplier is %.2f (got %.2f)" % [mk_lvl, w["id"], want_mk_mult, SYTheme.weapon_dmg_mult(d_mk, w)])
+				check(not str(mk_info["tooltip"]).contains(note),
+					"bare Mk %d cathedral %s with empty fx stays silent on admiral/refit/protocol bonus note: %s" % [mk_lvl, w["id"], _one_line(str(mk_info["tooltip"]))])
+
 	C.RUN = saved_run
 
 

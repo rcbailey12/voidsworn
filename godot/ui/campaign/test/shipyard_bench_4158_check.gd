@@ -26,7 +26,7 @@ const Scene := preload("res://scenes/campaign/campaign_scene.gd")
 const Picture := preload("res://tools/picture_provenance.gd")
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(2560, 1440)]
-const SCALES := [1.0, 1.3]
+const SCALES := [1.0, 1.15, 1.3]
 const TABS := ["drydock", "broker", "market"]
 
 var C := Campaign.new()
@@ -63,6 +63,7 @@ func _run() -> void:
 		await _capture(args[args.find("--shots") + 1])
 	else:
 		await _check_layout()
+		await _check_r2_visibility_and_stability()
 		await _check_six_faction_stress()
 		await _check_retarget()
 		await _check_hull_offers()
@@ -227,6 +228,11 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 		check(dock.position.y >= drawer.end.y - 1.0 and dock.position.y >= insp.end.y - 1.0,
 			"%s: bottom dock sits cleanly below drawer and inspector (dock y=%.1f, drawer end=%.1f, insp end=%.1f)" % [tag, dock.position.y, drawer.end.y, insp.end.y])
 		check(dock.size.x >= screen.size.x * 0.85, "%s: bottom dock spans the workspace width (%.0f of %.0f)" % [tag, dock.size.x, screen.size.x])
+		if yard._workspace_col != null:
+			var ws_h: float = yard._workspace_col.get_global_rect().size.y
+			if ws_h > 1.0:
+				var col_share: float = insp.size.y / ws_h
+				check(col_share >= 0.77, "%s: Broker/Market columns hold >= 77%% of workspace height (%.1f%%, dock=%.0f of %.0f)" % [tag, col_share * 100.0, dock.size.y, ws_h])
 		if yard._active_tab == "market":
 			check(yard._market_target_head != null and yard._market_target_head.is_visible_in_tree()
 				and yard._market_target_name.text.contains(str(yard.selected["name"])),
@@ -254,7 +260,119 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 			check(not words.to_lower().contains("boarding") and not words.to_lower().contains("marines"), "%s: no boarding words in \"%s\"" % [tag, words])
 
 
-# 6-faction longest-name stress check across 1080p/1440p and 1.0x/1.3x on all 3 Shipyard pages (issue 4383).
+# Issue 4383 R2: explicit ScrollContainer viewport-clipping visibility of bench / 4 tracks / warning slot / guns,
+# zero hover layout shift across Dry Dock -> Broker first hover (1.0x, 1.15x, 1.3x), Full Specs auto-close, and 1280x1024 narrow bounds.
+func _check_r2_visibility_and_stability() -> void:
+	# 1. Sunward Broker & Market: with an offer hovered and InspectorOuterScroll at top, 100% of compare bench, all 4 tracks,
+	#    ConsequenceSlot warning/funds line, and live ArmamentWell gun rows fit inside the ScrollContainer viewports without scrolling.
+	_start()
+	for size: Vector2i in SIZES:
+		for scale: float in SCALES:
+			await _resize(size, scale)
+			var yard := _yard()
+			yard.state["tab"] = "drydock"
+			yard._tab_buttons["drydock"].pressed.emit()
+			await _frames()
+			# Verify Full Specs auto-closes when leaving Dry Dock
+			if is_instance_valid(yard._full_specs_btn) and is_instance_valid(yard._full_specs_box):
+				yard._full_specs_btn.pressed.emit()
+				await _frames()
+				check(yard._full_specs_box.visible, "R2 %dx%d @ %.2f: Full specs opens on Dry Dock" % [size.x, size.y, scale])
+			for tab: String in ["broker", "market"]:
+				yard._tab_buttons[tab].pressed.emit()
+				await _frames()
+				if is_instance_valid(yard._full_specs_box):
+					check(not yard._full_specs_box.visible, "R2 %dx%d @ %.2f %s: Full specs auto-closed away from Dry Dock" % [size.x, size.y, scale, tab])
+				if is_instance_valid(yard._insp_outer_scroll):
+					yard._insp_outer_scroll.scroll_vertical = 0
+				if is_instance_valid(yard.inspector_scroll):
+					yard.inspector_scroll.scroll_vertical = 0
+				# Hover the first available offer on this page
+				var offer_btn: Button = null
+				for b: Button in yard.find_children("*", "Button", true, false):
+					if b.is_visible_in_tree() and b.has_meta("yard_preview_args") and yard._tab_drawer.is_ancestor_of(b):
+						offer_btn = b
+						break
+				var tag := "R2 vis %s %dx%d @ %.2f" % [tab, size.x, size.y, scale]
+				check(offer_btn != null, tag + ": has an offer button to hover")
+				if offer_btn != null:
+					var args: Array = offer_btn.get_meta("yard_preview_args", [])
+					yard._preview(str(args[0]), str(args[1]), str(args[2]), int(args[3]), str(args[4]), false)
+					await _frames()
+				var outer_view: Rect2 = yard._insp_outer_scroll.get_global_rect().grow(1.0)
+				var bench_rect: Rect2 = yard._bench_well.get_global_rect()
+				check(outer_view.encloses(bench_rect), "%s: 100%% of compare bench in scroll viewport (%s in %s)" % [tag, bench_rect, outer_view])
+				for track_key: String in ["hull", "shield", "volley", "speed"]:
+					var t_col: Control = yard._tracks[track_key]["col"]
+					check(outer_view.encloses(t_col.get_global_rect()), "%s: track %s fully in viewport (%s in %s)" % [tag, track_key, t_col.get_global_rect(), outer_view])
+				check(outer_view.encloses(yard._funds_slot.get_global_rect()), "%s: funds/CP warning slot fully in viewport (%s in %s)" % [tag, yard._funds_slot.get_global_rect(), outer_view])
+				var arm_view: Rect2 = yard.inspector_scroll.get_global_rect().intersection(outer_view).grow(1.0)
+				var gun_rows: Array = yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+				var guns_in_view := 0
+				for r: Control in gun_rows:
+					if arm_view.encloses(r.get_global_rect()):
+						guns_in_view += 1
+				var need_guns := mini(gun_rows.size(), 2) if scale < 1.25 else mini(gun_rows.size(), 1)
+				check(guns_in_view >= need_guns, "%s: %d of %d gun rows fully in viewport without scrolling (need >= %d, arm_view=%s)" % [tag, guns_in_view, gun_rows.size(), need_guns, arm_view])
+				yard._clear_preview(yard._preview_key)
+
+	# 2. Zero hover layout shift across Dry Dock hover -> exit -> Broker switch -> first hover -> exit (Chorus 3-ship + Sunward)
+	for fac_case: Dictionary in [
+		{"fac": "chorus", "adm": "matriarch", "hulls": ["b_razor_e", "b_brood", "b_razor_s"]},
+		{"fac": "sunward", "adm": "vex", "hulls": ["cathedral", "warden", "harrow"]},
+	]:
+		C.seed_rng(4383)
+		C.META["admirals"][fac_case["adm"]] = true
+		C.newRun(fac_case["adm"], fac_case["fac"])
+		C.RUN["credits"] = 900
+		C.RUN["bio"] = 900
+		C.RUN["cpCap"] = 60
+		C.RUN["fleet"].clear()
+		for tpl: String in fac_case["hulls"]:
+			C.RUN["fleet"].append(C.newShip(tpl))
+		C.RUN["flagUid"] = C.RUN["fleet"][0]["uid"]
+		C.modal_d = null
+		C.shipyardScreen({"id": "SY-SHIFT-" + fac_case["fac"], "type": "shipyard", "stock": {
+			"hulls": fac_case["hulls"].duplicate(), "cap": [], "mods": ["prow", "crystal"], "sold": []}})
+		var second_uid := str(C.RUN["fleet"][1]["uid"])
+		for size: Vector2i in SIZES:
+			for scale: float in SCALES:
+				await _resize(size, scale)
+				var yard := _yard()
+				yard.state["tab"] = "drydock"
+				yard._tab_buttons["drydock"].pressed.emit()
+				await _frames()
+				# Hover second ship card on Dry Dock, then move off
+				yard._fleet_scroll.tell(second_uid)
+				await _frames()
+				yard._fleet_scroll.tell("")
+				await _frames()
+				# Switch to Broker and record resting bounds before first hover
+				yard._tab_buttons["broker"].pressed.emit()
+				await _frames()
+				var rest_insp: Rect2 = yard._inspector_panel.get_global_rect()
+				var rest_draw: Rect2 = yard._tab_drawer.get_global_rect()
+				var rest_dock: Rect2 = yard._bottom_dock_host.get_global_rect()
+				var rest_leave: Rect2 = yard._docked_leave.get_global_rect()
+				var tag := "R2 shift %s %dx%d @ %.2f" % [fac_case["fac"], size.x, size.y, scale]
+				# First hover on Broker -> 0 px shift
+				yard._fleet_scroll.tell(second_uid)
+				await _frames()
+				check(yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": summary shows on hover")
+				check(rest_insp.is_equal_approx(yard._inspector_panel.get_global_rect()), "%s: inspector holds still on first hover (%s vs %s)" % [tag, rest_insp, yard._inspector_panel.get_global_rect()])
+				check(rest_draw.is_equal_approx(yard._tab_drawer.get_global_rect()), "%s: drawer holds still on first hover (%s vs %s)" % [tag, rest_draw, yard._tab_drawer.get_global_rect()])
+				check(rest_dock.is_equal_approx(yard._bottom_dock_host.get_global_rect()), "%s: dock host holds still on first hover (%s vs %s)" % [tag, rest_dock, yard._bottom_dock_host.get_global_rect()])
+				check(rest_leave.is_equal_approx(yard._docked_leave.get_global_rect()), "%s: Leave button holds still on first hover (%s vs %s)" % [tag, rest_leave, yard._docked_leave.get_global_rect()])
+				# Exit hover -> still 0 px shift
+				yard._fleet_scroll.tell("")
+				await _frames()
+				check(rest_leave.is_equal_approx(yard._docked_leave.get_global_rect()), "%s: Leave button holds still on hover exit (%s vs %s)" % [tag, rest_leave, yard._docked_leave.get_global_rect()])
+				check(rest_insp.is_equal_approx(yard._inspector_panel.get_global_rect()), "%s: inspector holds still on hover exit" % tag)
+	_start()
+	await _resize(Vector2i(1920, 1080), 1.0)
+
+
+# 6-faction longest-name stress check across 1080p/1440p (1.0x/1.15x/1.3x) and 1280x1024 (1.0x) on all 3 pages (issue 4383).
 func _check_six_faction_stress() -> void:
 	var stress_specs := [
 		{"fac": "sunward", "adm": "vex", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "ship_name": "Sunward Martyr of the Ninth Pyre"},
@@ -281,16 +399,27 @@ func _check_six_faction_stress() -> void:
 		var stress_stop := {"id": "SY-4383-" + spec["fac"], "type": "shipyard", "stock": {
 			"hulls": spec["hulls"].duplicate(), "cap": [], "mods": ["prow", "crystal", "magazine"], "sold": []}}
 		C.shipyardScreen(stress_stop)
+		var combos: Array = [[Vector2i(1280, 1024), 1.0]]
 		for size: Vector2i in SIZES:
 			for scale: float in SCALES:
-				await _resize(size, scale)
-				var yard := _yard()
-				yard.state["tab"] = "drydock"
-				var uid := str(C.RUN["fleet"][0]["uid"])
-				for tab: String in TABS:
-					yard._tab_buttons[tab].pressed.emit()
-					await _frames()
-					_check_screen(yard, uid, "stress %s %s %dx%d @ %.1f" % [spec["fac"], tab, size.x, size.y, scale])
+				combos.append([size, scale])
+		for combo: Array in combos:
+			var size: Vector2i = combo[0]
+			var scale: float = combo[1]
+			await _resize(size, scale)
+			var yard := _yard()
+			yard.state["tab"] = "drydock"
+			var uid := str(C.RUN["fleet"][0]["uid"])
+			# Verify top header fits strictly inside the window (especially Chorus at 1280x1024)
+			var head_node: Control = yard.find_child("YardHead", true, false)
+			if head_node != null:
+				var win_rect := Rect2(Vector2.ZERO, Vector2(root.size))
+				check(win_rect.grow(1.0).encloses(head_node.get_global_rect()),
+					"stress %s %dx%d @ %.2f: YardHead fits inside window (%s in %s)" % [spec["fac"], size.x, size.y, scale, head_node.get_global_rect(), win_rect])
+			for tab: String in TABS:
+				yard._tab_buttons[tab].pressed.emit()
+				await _frames()
+				_check_screen(yard, uid, "stress %s %s %dx%d @ %.2f" % [spec["fac"], tab, size.x, size.y, scale])
 	_start()
 	await _resize(Vector2i(1920, 1080), 1.0)
 
@@ -306,6 +435,8 @@ func _check_strip(strip: FleetCardStrip, tag: String) -> void:
 		for l: Label in slot.find_children("*", "Label", true, false):
 			var box := card if card.is_ancestor_of(l) else slot
 			check(box.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: \"%s\" fits its fleet card" % [tag, l.text])
+			if l.name == "CardTag" and strip.get_global_rect().grow(1.0).encloses(card.get_global_rect()):
+				check(strip.get_global_rect().grow(1.0).encloses(l.get_global_rect()), "%s: CardTag \"%s\" stays inside FleetCardScroll (%s in %s)" % [tag, l.text, l.get_global_rect(), strip.get_global_rect()])
 			for word in l.text.split(" "):
 				check(l.get_theme_font("font").get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x <= l.size.x + 1.0,
 					"%s: \"%s\" has room on its fleet card" % [tag, word])
