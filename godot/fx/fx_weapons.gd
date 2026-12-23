@@ -1870,14 +1870,14 @@ static func _recoil_glare(fx, booked: int, from: Vector3, mn: Vector3, dir: Vect
 		if from.distance_to(event[0]) > near:
 			continue
 		var own: Color = event[4]
-		fx.hot_light(event, own.lerp(Color.WHITE, 0.75), col if lk in ["macro", "gauss"] else own,
+		fx.hot_light(event, own.lerp(Color.WHITE, 0.75), col if lk == "macro" or lk == "gauss" else own,
 			fx.HOT_SPEC_HEAVY if heavy else fx.HOT_SPEC, slide)
 
 
 # The light of a hull hit from a battery up (class 2, the ones that burn at HULL_LIGHT): it starts as hot as that hull
 # burns (_hit_heart) and cools into the hit's own colour. The capital guns and ordnance (class 3) glint hardest.
 static func _molten_light(fx, event: Array, src, w := 3) -> void:
-	if w >= 2:
+	if w >= 2 and event.size() >= 13:
 		fx.hot_light(event, _hit_heart(src)[0], event[4], fx.HOT_SPEC_HEAVY if w >= 3 else fx.HOT_SPEC)
 
 

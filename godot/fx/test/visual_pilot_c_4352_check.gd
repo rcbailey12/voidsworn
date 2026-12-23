@@ -3,7 +3,8 @@ extends SceneTree
 #   1. VS_VISUAL_PILOT_C=0 and the default draw with the same shader text, the same nodes and the same lights; only
 #      uniforms and the hot lights' colour, glint and slide differ.
 #   2. Muzzle and hull-hit lights of all six factions start whiter with a harder glint and cool back; energy never changes.
-#   3. Reduce Flashing, at spawn and turned on mid-shot, draws the older look to the bit.
+#   3. Reduce Flashing, at spawn and turned on mid-shot (paused, as Settings leaves the game, and after), draws the older
+#      look to the bit on Low and Max.
 #   4. Real shield hits (flak, battery, lance, torpedo) climb a tier ladder; each faction's wave keeps its own two tones.
 #   5. Rounds cool from nose to tail and a heavy hit's fire has a molten heart under its hull's own peak.
 #   6. Every shader it touches is in the shipped bank, nothing compiles late, and VS_LOSSLESS_PERF6=0 matches to the bit.
@@ -80,7 +81,7 @@ func _with_env(name: String, value: String, body: Callable) -> void:
 		OS.unset_environment(name)
 
 
-func _make_stage(pilot: bool, calm := false, perf6 := "") -> Dictionary:
+func _make_stage(pilot: bool, calm := false, perf6 := "", quality := "max") -> Dictionary:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -93,7 +94,7 @@ func _make_stage(pilot: bool, calm := false, perf6 := "") -> Dictionary:
 	fx.manual = true
 	_with_env(TOGGLE, "" if pilot else "0", func() -> void:
 		_with_env(PERF6, perf6, func() -> void:
-			fx.setup({"camera": cam, "quality": "max", "reduce_flashing": calm, "director": false, "seed": 4352})))
+			fx.setup({"camera": cam, "quality": quality, "reduce_flashing": calm, "director": false, "seed": 4352})))
 	return {"world": world, "cam": cam, "fx": fx}
 
 
@@ -356,35 +357,115 @@ func _check_hull_light(fx: FX) -> void:
 		"a heavy battery's hull hit lights the wound molten, stays on it, and cools to the hit's colour")
 
 
-# Reduce Flashing draws main's lights exactly: from the first frame, and from the frame it is turned on mid-shot.
+# Low has 8 lights. Seven bright ones leave one slot for two equal lights, and the nearer (red) takes it. Its glare slides
+# it behind the other (blue), which must not cost it the slot it has on main.
+func _check_slot_order() -> void:
+	for perf6 in ["", "0"]:
+		var kept: Array = []
+		for pilot in [true, false]:
+			var st := _make_stage(pilot, false, perf6, "low")
+			var fx: FX = st["fx"]
+			var eye := (st["cam"] as Camera3D).global_position
+			var away := -eye.normalized()
+			for i in fx._lpool.size() - 1:
+				fx.light(eye + away * 90.0, fx.now, 1.0, 7.0, Color.WHITE, 1)
+			var red := fx.light(eye + away * 100.0, fx.now, 1.0, 4.0, Color.RED, 1)
+			fx.light(eye + away * 101.0, fx.now, 1.0, 4.0, Color.BLUE, 1)
+			fx.hot_light(red, Color.RED, Color.RED, FX.HOT_SPEC, away * 2.0)
+			fx.step(FX.HOT_LIGHT_S)
+			fx.step(STEP)
+			kept.append(fx._lpool.map(func(l: OmniLight3D) -> Color: return l.light_color if l.visible else Color.BLACK))
+			await _free_stage(st)
+		_check(kept[0] == kept[1] and kept[1].count(Color.RED) == 1 and not kept[1].has(Color.BLUE),
+			"a full Low pool keeps the lights main keeps, however far a glare slides%s" % (" (VS_LOSSLESS_PERF6=0)" if perf6 == "0" else ""))
+
+
+# What the lit smoke cards were last given (their nearest lights' places and colours).
+func _smoke_state(fx: FX) -> Array:
+	return [fx._smoke_last_lpos, fx._smoke_last_lcol, fx._smoke_gain_last]
+
+
+# Everything a redraw must leave alone: the clock, the steps taken, the booked events and the random stream.
+func _clock_state(fx: FX) -> Array:
+	return [fx.now, fx.step_count, fx._lev.duplicate(true), fx.rng.state, fx.flash_log.size()]
+
+
+# Reduce Flashing draws main's lights exactly: from the first frame, and from the moment it is turned on mid-shot. Settings
+# pauses the game, so that moment comes before any step.
 func _check_calm_lights() -> void:
-	for mid_shot in [false, true]:
-		var on := _make_stage(true, not mid_shot)
-		var off := _make_stage(false, not mid_shot)
-		var fon: FX = on["fx"]
-		var foff: FX = off["fx"]
-		_six_guns(on)
-		_six_guns(off)
-		var was_hot := false
-		var same := true
-		var lit := 0
-		for i in 50:
-			if mid_shot and i == 9:   # muzzles lit, rounds in flight
-				was_hot = _pool_state(fon) != _pool_state(foff)
-				fon.reduce_flashing = true
-				foff.reduce_flashing = true
-			fon.step(STEP)
-			foff.step(STEP)
-			if not mid_shot or i >= 9:
-				same = same and _pool_state(fon) == _pool_state(foff)
-				for l: OmniLight3D in fon._lpool:
-					if l.visible:
-						lit += 1
-						same = same and l.light_specular <= FX.LIGHT_SPEC_CALM_CAP
-		_check(same and lit > 0 and (was_hot or not mid_shot), "Reduce Flashing %s: every light is main's to the bit, glint at most 0.5" % (
-			"turned on mid-shot" if mid_shot else "at spawn"))
-		await _free_stage(on)
-		await _free_stage(off)
+	for quality in ["max", "low"]:
+		for perf6 in ["", "0"]:
+			await _calm_run(quality, perf6, true)
+		await _calm_run(quality, "", false)
+
+
+func _calm_run(quality: String, perf6: String, mid_shot: bool) -> void:
+	var on := _make_stage(true, not mid_shot, perf6, quality)
+	var off := _make_stage(false, not mid_shot, perf6, quality)
+	var fon: FX = on["fx"]
+	var foff: FX = off["fx"]
+	var who := "%s%s" % [quality, ", VS_LOSSLESS_PERF6=0" if perf6 == "0" else ""]
+	_six_guns(on)
+	_six_guns(off)
+	var same := true
+	var same_slots := true
+	var stays_cool := true
+	var lit := 0
+	for i in 50:
+		if mid_shot and i == 9:   # muzzles lit, rounds in flight
+			await _paused_switch(fon, foff, who)
+		fon.step(STEP)
+		foff.step(STEP)
+		if mid_shot and i < 9:
+			for k in fon._lpool.size():
+				same_slots = same_slots and fon._lpool[k].visible == foff._lpool[k].visible \
+					and fon._lpool[k].light_energy == foff._lpool[k].light_energy
+			continue
+		same = same and _pool_state(fon) == _pool_state(foff) and _smoke_state(fon) == _smoke_state(foff)
+		for l: OmniLight3D in fon._lpool:
+			if l.visible:
+				lit += 1
+				same = same and l.light_specular <= FX.LIGHT_SPEC_CALM_CAP
+		var calm := _pool_state(fon)   # the last step drew no heat, so switching it off and on in a pause has none to give back
+		for v in [false, true]:
+			fon.reduce_flashing = v
+			stays_cool = stays_cool and _pool_state(fon) == calm
+	_check(stays_cool, "after a calm step, switching Reduce Flashing off and on in a pause heats no light (%s)" % who)
+	_check(same and lit > 0, "Reduce Flashing %s (%s): every step draws main's lights to the bit, glint at most 0.5" % [
+		"turned on mid-shot" if mid_shot else "at spawn", who])
+	if mid_shot:
+		_check(same_slots, "the pilot fills the same light slots in the same order as main (%s)" % who)
+	await _free_stage(on)
+	await _free_stage(off)
+
+
+# Reduce Flashing turned on, off and on again in a paused game: no step runs, so the switch itself must redraw the lights.
+func _paused_switch(fon: FX, foff: FX, who: String) -> void:
+	paused = true
+	var hot := _pool_state(fon)
+	var hot_smoke := _smoke_state(fon)
+	var clock := _clock_state(fon)
+	var glint := 0.0
+	var hotter := 0
+	for k in fon._lpool.size():
+		if fon._lpool[k].visible and fon._lpool[k].light_specular > foff._lpool[k].light_specular:
+			hotter += 1
+			glint = maxf(glint, fon._lpool[k].light_specular)
+	fon.reduce_flashing = true
+	foff.reduce_flashing = true
+	await process_frame
+	await process_frame
+	_check(hotter > 0 and _pool_state(fon) == _pool_state(foff),
+		"Reduce Flashing in a paused game (%s): %d hot lights (glint %.2f) go to main's place, energy, colour and glint before any step" % [who, hotter, glint])
+	_check(_smoke_state(fon) == _smoke_state(foff), "and the smoke beside them is lit as main's (%s, %d cards)" % [who, fon._smoke_nodes.size()])
+	fon.reduce_flashing = false
+	foff.reduce_flashing = false
+	_check(_pool_state(fon) == hot and _smoke_state(fon) == hot_smoke, "turned off again before a step, the hot lights are back to the bit (%s)" % who)
+	fon.reduce_flashing = true
+	foff.reduce_flashing = true
+	_check(_pool_state(fon) == _pool_state(foff) and _clock_state(fon) == clock,
+		"the switch moves no clock, books or changes no event and draws no random number (%s)" % who)
+	paused = false
 
 
 # ---------------------------------------------------------------- 2: ignition
@@ -625,6 +706,7 @@ func _check_bank() -> void:
 func _run() -> void:
 	OS.add_logger(_log)
 	await _check_lights()
+	await _check_slot_order()
 	await _check_calm_lights()
 	await _check_ignition()
 	await _check_shield()
