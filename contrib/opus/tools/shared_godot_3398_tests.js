@@ -3,6 +3,8 @@
 // widens to OPUS3055_EXE cold checkouts only (before any third job type), wraps every Test-Path
 // in conditions in parentheses, and wires run_timeout.ps1 and OPUS3055_EXE.bat safely.
 // Runs live PowerShell fixtures under powershell.exe on Windows and pwsh on Linux CI.
+// Issue 4359: opus1663night is the third job type, and a passed export saves its import to the pool. The second fixture
+// covers the project.godot hash, that save, donor replacement, failed saves and the idle GPU slot fallback.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -68,6 +70,18 @@ assert(g2Bat.includes('set "TMO_SHARED_IMPORT="'), 'g2_export.bat must clear TMO
 assert(g2Bat.includes('--rendering-driver vulkan --path "%PROJ%" --export-release'), 'g2_export.bat must default to Vulkan shader-baker export');
 assert(g2Bat.includes('if "%G2_EXPORT_HEADLESS%"=="1" goto export_headless'), 'g2_export.bat must keep G2_EXPORT_HEADLESS=1 opt-out');
 
+// Issue 4359: playtest_export names the project it has seeded for exactly its own g2_export call. Every g2_export ending
+// that passed saves a donor after its result is settled, and that step can only log.
+const ptFlag = playtestBat.indexOf('set "G2_SEEDED_PROJECT=%OJ_REPO%\\godot"');
+assert(ptFlag > ptRc && ptExport > ptFlag && playtestBat.indexOf('set "G2_SEEDED_PROJECT="') > ptExport, 'playtest_export.bat sets G2_SEEDED_PROJECT only around g2_export');
+assert(!exeBat.includes('G2_SEEDED_PROJECT'), 'OPUS3055_EXE.bat seeds through tmo, so g2_export still records its identity');
+const donorCalls = g2Bat.split('\ncall :publish_donor\n').slice(1);
+assert.equal(donorCalls.length, 4, 'promoted, named folder, kept candidate and held candidate');
+assert.deepEqual(donorCalls.map(rest => rest.split('\n')[0]), ['exit /b 0', 'exit /b 0', 'exit /b 0', 'exit /b 3'], 'the exit code is fixed whatever the save says');
+assert(g2Bat.indexOf('\necho OK: %LIVE_EXPORT%') > 0 && g2Bat.indexOf('\necho OK: %LIVE_EXPORT%') < g2Bat.lastIndexOf('call :publish_donor\nexit /b 0\n\n:export_to_exists'), 'the donor is saved after the promotion');
+const donorStep = g2Bat.slice(g2Bat.indexOf('\n:publish_donor\n'), g2Bat.indexOf('\n:failed\n'));
+assert(/if "%G2_SHARED_IMPORT%"=="0" exit \/b 0/.test(donorStep) && /Publish-SharedExportDonor/.test(donorStep) && !/exit \/b [1-9]|goto failed/.test(donorStep), 'saving a donor never fails the export');
+
 console.log('PASS static: 2-arg callers kept, run_timeout passes $gpuRoot, parenthesized Test-Path, OPUS3055_EXE/playtest_export/g2_export wired');
 
 // 2. Live PowerShell fixture tests (Windows PowerShell 5.1 on Windows, pwsh on Linux CI)
@@ -80,6 +94,368 @@ if (probe.error || probe.status !== 0) {
   process.exit(0);
 }
 const psVersion = (probe.stdout || '').trim();
+
+// The whole second fixture. It makes its own PC folders, checkouts, engine files and imports from plain text.
+const POOL_FIXTURE = String.raw`param([string]$RepoRoot, [string]$Fixture)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $RepoRoot 'tools/pc/shared_godot_import.ps1')
+$windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
+# Windows access rules do not exist on Linux. Everything else here is the real code on both.
+if (-not $windowsHost) { function Set-PayloadReadOnly($file) { } }
+$nl = [string][char]10
+$variant = '--headless --import'
+function Assert-That([bool]$ok, $label) { if (-not $ok) { throw "FAILED: $label" } }
+function Write-Text($file, $text) {
+  $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+  [IO.File]::WriteAllText($file, $text)
+}
+function Invoke-Git($dir, [string[]]$words) {
+  $out = & git -C $dir @words
+  if ($LASTEXITCODE -ne 0) { throw "git $words failed in $dir" }
+  return ($out | Select-Object -Last 1)
+}
+function Get-Md5([byte[]]$bytes) {
+  $md5 = [Security.Cryptography.MD5]::Create()
+  try { return [BitConverter]::ToString($md5.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() } finally { $md5.Dispose() }
+}
+function Get-TreeText($dir, [switch]$Times) {
+  # Every file's bytes, and its write time when asked, so "unchanged" means exactly that. Lock files are only held.
+  # Folder times are left out: Windows settles them a moment after the copy that made the folder.
+  $rows = @(foreach ($item in (Get-ChildItem -LiteralPath $dir -Recurse -Force | Sort-Object FullName)) {
+    $row = $item.FullName.Substring($dir.Length)
+    if ($item -is [IO.FileInfo] -and $item.Name -notin '.lock', '.slot-lease', '.slot-reset') { $row += '|' + (Get-FileHash -LiteralPath $item.FullName).Hash }
+    if ($Times -and $item -is [IO.FileInfo]) { $row += '|' + $item.LastWriteTimeUtc.Ticks }
+    $row
+  })
+  return ($rows -join $nl)
+}
+
+# ---- 1. The canonical project.godot hash
+$probe = Join-Path $Fixture 'hash/project.godot'
+function Get-TextHash($text) { Write-Text $probe $text; return (Get-SharedProjectHash $probe) }
+$base = @'
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Embers"
+config/version="1.0"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+boot_splash/bg_color=Color(0.1, 0.2, 0.3, 1)
+boot_splash/image="res://splash.png"
+config/icon="res://icon.png"
+
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/max_log_files=5
+gdscript/warnings/untyped_declaration=1
+gdscript/warnings/unsafe_cast=1
+
+[input]
+
+ui_accept={
+"deadzone": 0.5,
+"events": []
+}
+
+[rendering]
+
+textures/vram_compression/import_etc2_astc=true
+'@.Replace([string][char]13, '')
+$baseHash = Get-TextHash $base
+$same = [ordered]@{
+  'new icon' = @('res://icon.png', 'res://new_icon.png')
+  'icon removed' = @(('config/icon="res://icon.png"' + $nl), '')
+  'native icon added' = @('config/icon=', ('config/windows_native_icon="res://icon.ico"' + $nl + 'config/icon='))
+  'new splash' = @('res://splash.png', 'res://other splash.png')
+  'new splash colour' = @('Color(0.1, 0.2, 0.3, 1)', 'Color(1, 1, 1e-05, 0.5)')
+  'new version' = @('config/version="1.0"', 'config/version="2.0 \"beta\""')
+  'new name' = @('config/name="Embers"', 'config/name="Embers of the Hollow Sun"')
+  'more log files' = @('max_log_files=5', 'max_log_files=20')
+  'log switch' = @('enable_file_logging=true', 'enable_file_logging=false')
+  'log path added' = @('file_logging/max', ('file_logging/log_path="user://logs/game.log"' + $nl + 'file_logging/max'))
+  'warning level' = @('untyped_declaration=1', 'untyped_declaration=2')
+  'warning removed' = @(('gdscript/warnings/unsafe_cast=1' + $nl), '')
+}
+foreach ($name in $same.Keys) {
+  $text = $base.Replace($same[$name][0], $same[$name][1])
+  Assert-That ($text -cne $base) "$name changed the text"
+  Assert-That ((Get-TextHash $text) -ceq $baseHash) "$name must keep the warm key"
+}
+$quote = [string][char]34
+$different = [ordered]@{
+  'importer setting' = @('import_etc2_astc=true', 'import_etc2_astc=false')
+  'importer defaults' = @('[rendering]', ('[importer_defaults]' + $nl + $nl + 'texture={}' + $nl + $nl + '[rendering]'))
+  'main scene' = @('main.tscn', 'other.tscn')
+  'features' = @('Forward Plus', 'Mobile')
+  'unknown setting' = @('config/icon=', ('config/something_new="x"' + $nl + 'config/icon='))
+  'unknown debug setting' = @('[input]', ('settings/stdout/print_fps=true' + $nl + $nl + '[input]'))
+  'input map' = @('0.5,', '0.6,')
+  'feature override of an ignored key' = @('config/icon=', ('config/name.windows="x"' + $nl + 'config/icon='))
+  'other spelling of an ignored key' = @('config/icon=', 'Config/icon=')
+  'ignored key in another section' = @('textures/', ('config/icon="res://icon.png"' + $nl + 'textures/'))
+  'ignored key before any section' = @('config_version=5', ('config_version=5' + $nl + 'config/icon="res://icon.png"'))
+  'icon that is not text' = @('config/icon="res://icon.png"', 'config/icon=load("res://icon.png")')
+  'count that is not a number' = @('max_log_files=5', 'max_log_files="5"')
+  'splash colour that is not a colour' = @('Color(0.1, 0.2, 0.3, 1)', 'Color(a)')
+  'text after an ignored value' = @('config/icon="res://icon.png"', 'config/icon="res://icon.png" extra')
+  'warning folder that is not one level' = @('warnings/unsafe_cast=1', 'warnings/directory/unsafe_cast=1')
+  'comment' = @('; Engine configuration file.', '; Engine configuration.')
+  'section name' = @('[debug]', '[debug_x]')
+  'Windows line ends' = @($nl, ([string][char]13 + $nl))
+}
+foreach ($name in $different.Keys) {
+  $text = $base.Replace($different[$name][0], $different[$name][1])
+  Assert-That ($text -cne $base) "$name changed the text"
+  Assert-That ((Get-TextHash $text) -cne $baseHash) "$name must change the key"
+}
+# A line inside a longer value is part of that value, and nothing is ignored after a line this cannot read.
+$pairs = [ordered]@{
+  'inside a long string' = ('[application]' + $nl + 'config/description="first' + $nl + 'config/icon=\"ICON\"' + $nl + 'last"' + $nl)
+  'inside a string that looks closed' = ('[application]' + $nl + 'config/description="first' + $nl + 'max_log_files=ICON' + $nl + 'last"' + $nl)
+  'inside a dictionary' = ('[application]' + $nl + 'custom/data={' + $nl + 'config/icon="ICON"' + $nl + '}' + $nl)
+  'after an unreadable line' = ('[application]' + $nl + 'this is not a setting' + $nl + 'config/icon="ICON"' + $nl)
+  'after an unbalanced bracket' = ('[application]' + $nl + 'custom/data=]' + $nl + 'config/icon="ICON"' + $nl)
+}
+foreach ($name in $pairs.Keys) {
+  $one = Get-TextHash $pairs[$name].Replace('ICON', '1'); $two = Get-TextHash $pairs[$name].Replace('ICON', '2')
+  Assert-That ($one -cne $two) "a changed line $name must change the key"
+}
+$plain = '[rendering]' + $nl + 'x/y=1' + $nl + 'caf' + [char]0xe9 + '=2'
+[IO.File]::WriteAllBytes($probe, [Text.Encoding]::GetEncoding(28591).GetBytes($plain))
+Assert-That ((Get-SharedProjectHash $probe) -ceq (Get-FileHash -LiteralPath $probe).Hash) 'a file with nothing to ignore keeps its raw hash'
+Write-Output 'PASS canonical hash'
+
+# ---- 2. Cold, publish, warm, publish again
+$pc = Join-Path $Fixture 'pc4359'
+$pool = Join-Path $pc 'slots/shared_godot'
+$engine = Join-Path $Fixture 'godot4359_console.exe'
+Write-Text $engine 'console bytes'
+Write-Text (Join-Path $Fixture 'godot4359.exe') 'engine bytes'
+function Get-Outputs($name) {
+  # Two outputs, in the order the sidecar names them, because one stamp covers both.
+  $stem = Get-SlotImportBasename "godot/$name"
+  return @("$stem.s3tc.ctex", "$stem.etc2.ctex")
+}
+function Get-Options($name) {
+  $paths = (Get-Outputs $name | ForEach-Object { $quote + 'res://.godot/imported/' + $_ + $quote }) -join ', '
+  return ('[remap]' + $nl + 'importer="texture"' + $nl + '[deps]' + $nl + 'source_file="res://' + $name + $quote + $nl + "dest_files=[$paths]" + $nl)
+}
+function New-Checkout($pcRoot, $jobFolder, $attemptName, $config) {
+  $attempt = Join-Path (Join-Path $pcRoot $jobFolder) $attemptName
+  $repo = Join-Path $attempt 'new'
+  $project = Join-Path $repo 'godot'
+  Write-Text (Join-Path $project 'project.godot') $config
+  Write-Text (Join-Path $repo '.gitignore') (('.godot/', 'made.png.import') -join $nl)
+  foreach ($name in 'hit.png', 'made.png') { Write-Text (Join-Path $project $name) "pixels of $name" }
+  Write-Text (Join-Path $project 'hit.png.import') (Get-Options 'hit.png')
+  $null = Invoke-Git $repo @('init', '-q', '-b', 'main')
+  $null = Invoke-Git $repo @('-c', 'core.autocrlf=false', 'add', '.')
+  $null = Invoke-Git $repo @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', $attemptName)
+  $pin = Invoke-Git $repo @('rev-parse', 'HEAD')
+  Write-Text (Join-Path $attempt 'status.txt') 'start'
+  Write-Text (Join-Path $attempt 'checkouts.txt') "new $pin$nl"
+  return @{ Attempt = $attempt; Repo = $repo; Project = $project; Pin = $pin }
+}
+function Invoke-FakeImport($project) {
+  # What Godot leaves behind: outputs, a stamp over both, a generated sidecar, and sometimes another project.godot.
+  $count = 0
+  $folder = Join-Path $project '.godot/imported'
+  foreach ($source in (Get-ChildItem -LiteralPath $project -Filter '*.png')) {
+    $stem = Get-SlotImportBasename "godot/$($source.Name)"
+    $stamp = Join-Path $folder "$stem.md5"
+    $sourceMd5 = Get-Md5 ([IO.File]::ReadAllBytes($source.FullName))
+    if ([IO.File]::Exists($stamp) -and [IO.File]::ReadAllText($stamp).Contains($sourceMd5)) { continue }
+    $all = ''
+    foreach ($name in (Get-Outputs $source.Name)) { Write-Text (Join-Path $folder $name) "$name from $sourceMd5"; $all += "$name from $sourceMd5" }
+    Write-Text $stamp ('source_md5="' + $sourceMd5 + $quote + $nl + 'dest_md5="' + (Get-Md5 ([Text.Encoding]::UTF8.GetBytes($all))) + $quote + $nl + $nl)
+    if (-not [IO.File]::Exists("$($source.FullName).import")) { Write-Text "$($source.FullName).import" (Get-Options $source.Name) }
+    $count++
+  }
+  Write-Text (Join-Path $project '.godot/global_script_class_cache.cfg') 'list=[]'
+  [IO.File]::AppendAllText((Join-Path $project 'project.godot'), ($nl + '[added_by_godot]' + $nl + 'x=1' + $nl))
+  return $count
+}
+function Get-Donors { return @([IO.Directory]::GetDirectories($pool) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) }
+function Set-BadBytes($file) {
+  # A new file in the same name, so no other hard link to the old bytes changes.
+  $bytes = [IO.File]::ReadAllBytes($file); $bytes[0] = $bytes[0] -bxor 255
+  [IO.File]::Delete($file); [IO.File]::WriteAllBytes($file, $bytes)
+}
+function Assert-Lines($result, $status, $pattern, $label) {
+  $text = $result.Lines -join $nl
+  Assert-That ($result.Status -ceq $status -and $text -match $pattern) "$label : expected $status and /$pattern/, got $($result.Status): $text"
+}
+$config = 'config_version=5' + $nl + '[application]' + $nl + 'config/icon="res://a.png"' + $nl + '[rendering]' + $nl + 'x/y=1' + $nl
+$keptConfig = $config.Replace('config/icon="res://a.png"' + $nl, '')
+$key = Get-SharedGodotHash ((Get-FileHash $engine).Hash + (Get-FileHash (Join-Path $Fixture 'godot4359.exe')).Hash +
+  (Get-SharedGodotHash $keptConfig).ToUpperInvariant() + $variant)
+
+$night = New-Checkout $pc 'opus1663night' 'out_20261223_020000_1' $config
+Assert-SharedImportScratch $night.Project (Join-Path $Fixture 'temp') $pc
+Assert-Lines (Invoke-SharedExportImportSeed $pc $night.Project $engine) 'fallback' 'shared pool missing' 'cold start'
+Assert-That (-not [IO.Directory]::Exists($pool)) 'reading never creates the pool'
+Assert-That ((Invoke-FakeImport $night.Project) -eq 2) 'two cold imports'
+Assert-Lines (Publish-SharedExportDonor $pc $night.Project $engine) 'published' 'with 2 assets\z' 'first publication'
+$first = "import-$($night.Pin)-$key"
+Assert-That ((Get-Donors) -join ',' -ceq $first) "one donor, keyed by project.godot as it was before the import: $(Get-Donors)"
+Assert-That ((Get-SharedDonorProblem (Join-Path $pool $first)) -ceq '') 'the donor verifies'
+$firstTree = Get-TreeText (Join-Path $pool $first)
+[IO.Directory]::SetLastWriteTimeUtc((Join-Path $pool $first), [DateTime]::UtcNow.AddDays(-3))
+Assert-Lines (Publish-SharedExportDonor $pc $night.Project $engine) 'kept' 'already in the pool and verified' 'second publication'
+Assert-That ([IO.Directory]::GetLastWriteTimeUtc((Join-Path $pool $first)) -gt [DateTime]::UtcNow.AddHours(-1)) 'a donor still in use counts as new'
+Assert-That ($firstTree -ceq (Get-TreeText (Join-Path $pool $first))) 'and is otherwise untouched'
+
+$next = New-Checkout $pc 'playtest_export' 'out_20261223_120000_2' $config.Replace('a.png', 'b.png')
+Assert-That ($next.Pin -cne $night.Pin) 'another commit'
+Assert-Lines (Invoke-SharedExportImportSeed $pc $next.Project $engine) 'seeded' 'warm reuse .* 2 assets' 'warm start through an icon change'
+Assert-That ([IO.File]::ReadAllText((Join-Path $next.Project 'made.png.import')) -ceq (Get-Options 'made.png')) 'the generated options came with it'
+Assert-That ((Invoke-FakeImport $next.Project) -eq 0) 'nothing is imported again'
+$borrowed = Get-TreeText (Join-Path $next.Project '.godot/imported') -Times
+Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'published' 'with 2 assets\z' 'publication of borrowed outputs'
+$second = "import-$($next.Pin)-$key"
+Assert-That ((Get-Donors) -join ',' -ceq ((@($first, $second) | Sort-Object) -join ',')) 'both pins, no stage left'
+Assert-That ($borrowed -ceq (Get-TreeText (Join-Path $next.Project '.godot/imported') -Times)) 'the checkout keeps its borrowed outputs and stamps'
+Assert-That ($firstTree -ceq (Get-TreeText (Join-Path $pool $first))) 'the lender is unchanged'
+Assert-That (Test-SharedImportCheckoutWarm $next.Project) 'the checkout still verifies as warm'
+if ($windowsHost) {
+  try { ([IO.File]::Open((Join-Path $pool "$first/imported/$((Get-Outputs 'hit.png')[0])"), 'Open', 'Write', 'ReadWrite')).Dispose(); throw 'a published output accepts writes' }
+  catch [UnauthorizedAccessException] { }
+}
+Write-Output 'PASS publish cycle'
+
+# ---- 3. A damaged donor is replaced, a damaged output is never published
+$output = (Get-Outputs 'hit.png')[1]
+Set-BadBytes (Join-Path $pool "$second/imported/$output")
+Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -match 'digest mismatch') 'the full check sees one changed byte'
+Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'published' 'with 2 assets, replacing an unusable donor \(output digest mismatch' 'replacement'
+Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -ceq '') 'the new donor verifies'
+$retired = @(Get-Donors | Where-Object { $_ -like 'stage-*' })
+Assert-That ($retired.Count -eq 1 -and $retired[0] -cmatch "\Astage-$($next.Pin)-[0-9a-f]{32}\z") 'the refused donor waits under a stage name for the janitor'
+[IO.Directory]::Delete((Join-Path $pool $retired[0]), $true)
+Assert-That ($firstTree -ceq (Get-TreeText (Join-Path $pool $first))) 'no other donor changed'
+
+$bad = New-Checkout $pc 'opus3055exe' 'out_20261223_130000_3' $config
+$null = Invoke-SharedExportImportSeed $pc $bad.Project $engine
+$null = Invoke-FakeImport $bad.Project
+Set-BadBytes (Join-Path $bad.Project ".godot/imported/$output")
+Assert-Lines (Publish-SharedExportDonor $pc $bad.Project $engine) 'published' 'with 1 assets, 1 left out because their stamps no longer match' 'one bad output'
+$rows = Read-SharedDonorManifest (Join-Path $pool "import-$($bad.Pin)-$key")
+Assert-That ($rows.Count -eq 1 -and $rows[0].Res -ceq 'made.png') 'only the proven asset is offered to others'
+Assert-That (-not [IO.File]::Exists((Join-Path $pool "import-$($bad.Pin)-$key/imported/$output"))) 'the bad bytes never reach the pool'
+
+$worse = New-Checkout $pc 'opus3055exe' 'out_20261223_140000_4' $config
+$null = Invoke-SharedExportImportSeed $pc $worse.Project $engine
+$null = Invoke-FakeImport $worse.Project
+foreach ($name in 'hit.png', 'made.png') { Set-BadBytes (Join-Path $worse.Project ".godot/imported/$((Get-Outputs $name)[0])") }
+$before = Get-TreeText $pool
+Assert-Lines (Publish-SharedExportDonor $pc $worse.Project $engine) 'skipped' 'no asset passed verification' 'nothing provable'
+Assert-That ($before -ceq (Get-TreeText $pool)) 'and nothing left behind'
+Write-Output 'PASS donor replacement'
+
+# ---- 4. A donor that cannot be saved never throws and never changes the pool or the checkout
+$other = New-Checkout $pc 'playtest_export' 'out_20261223_150000_5' $config
+$null = Invoke-SharedExportImportSeed $pc $other.Project $engine
+$null = Invoke-FakeImport $other.Project
+$checkout = Get-TreeText $other.Project
+$held = [IO.File]::Open((Join-Path $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try { $busy = Publish-SharedExportDonor $pc $other.Project $engine $variant 1 3>$null } finally { $held.Dispose() }
+Assert-Lines $busy 'failed' 'not published \(.+\); the export is not affected' 'a busy pool'
+$realReadOnly = (Get-Command Set-PayloadReadOnly).ScriptBlock
+$script:calls = 0
+function Set-PayloadReadOnly($file) { $script:calls++; if ($script:calls -eq 4) { throw 'fixture disk error' }; & $realReadOnly $file }
+Assert-Lines (Publish-SharedExportDonor $pc $other.Project $engine) 'failed' 'fixture disk error' 'a failure halfway'
+Set-Item function:Set-PayloadReadOnly $realReadOnly
+$identityFile = Join-Path $other.Project '.godot/shared_import_identity.json'
+$identity = [IO.File]::ReadAllText($identityFile)
+Assert-Lines (Publish-SharedExportDonor $pc $other.Project $engine "$variant --extra") 'skipped' 'flags changed' 'other flags'
+[IO.File]::WriteAllText($engine, 'another build')
+Assert-Lines (Publish-SharedExportDonor $pc $other.Project $engine) 'skipped' 'engine changed' 'another engine'
+[IO.File]::WriteAllText($engine, 'console bytes')
+foreach ($edit in @(@('"version":1', '"version":2', 'unreadable'), @($other.Pin, ('f' * 40), 'another commit'), @($key, ('0' * 64), 'own key'))) {
+  [IO.File]::WriteAllText($identityFile, $identity.Replace($edit[0], $edit[1]))
+  Assert-Lines (Publish-SharedExportDonor $pc $other.Project $engine) 'skipped' $edit[2] "a changed identity ($($edit[2]))"
+}
+[IO.File]::Delete($identityFile)
+Assert-Lines (Publish-SharedExportDonor $pc $other.Project $engine) 'skipped' 'no import identity' 'no identity'
+Assert-Lines (Invoke-SharedExportImportSeed $pc $other.Project $engine) 'already_warm' 'will not be published \(it was imported before its project.godot was recorded\)' 'an identity is never written after the fact'
+Assert-That (-not [IO.File]::Exists($identityFile)) 'so none is recorded'
+[IO.File]::WriteAllText($identityFile, $identity)
+Assert-That ($before -ceq (Get-TreeText $pool)) 'no failed save changed the pool or left a stage'
+$linksName = [IO.Path]::DirectorySeparatorChar + 'shared_import_links.txt'
+$withoutReceipt = { param($text) (($text -split $nl) | Where-Object { -not $_.Contains($linksName) }) -join $nl }
+Assert-That ((& $withoutReceipt $checkout) -ceq (& $withoutReceipt (Get-TreeText $other.Project))) 'the checkout is as the export left it'
+$outside = Join-Path $pc 'build/godot'
+Write-Text (Join-Path $outside 'project.godot') $config
+Assert-Lines (Publish-SharedExportDonor $pc $outside $engine) 'skipped' 'not an owned export checkout' 'the installed game'
+Write-Output 'PASS failed saves'
+
+# ---- 5. An idle GPU slot stands in when the pool has nothing
+$slotPc = Join-Path $Fixture 'pcslot'
+$job = New-Checkout $slotPc 'playtest_export' 'out_20261223_160000_6' $config
+$slotDir = Join-Path $slotPc 'slots/slot_gpu_1'
+$slotProject = Join-Path $slotDir 'repo/godot'
+$exeItem = Get-Item -LiteralPath $engine
+function Reset-Slot {
+  if ([IO.Directory]::Exists((Join-Path $slotPc 'slots'))) { Remove-Item -LiteralPath (Join-Path $slotPc 'slots') -Recurse -Force }
+  $null = [IO.Directory]::CreateDirectory($slotDir)
+  Copy-Item -LiteralPath $job.Repo -Destination (Join-Path $slotDir 'repo') -Recurse -Force
+  foreach ($name in '.slot-lease', '.slot-reset') { Write-Text (Join-Path $slotDir $name) '' }
+  Write-Text (Join-Path $slotDir 'owner.txt') ('job process 999999999 1' + $nl + 'released 2026-12-23' + $nl)
+  Set-SlotConfig $config
+  $null = Invoke-FakeImport $slotProject
+  Set-SlotConfig $config
+}
+function Set-SlotConfig($text, $engineLine = "$($exeItem.FullName) $($exeItem.Length) $($exeItem.LastWriteTimeUtc.Ticks)", $pin = $job.Pin, $stamp = 'done', $assets = 2) {
+  Write-Text (Join-Path $slotProject 'project.godot') $text
+  Write-Text (Join-Path $slotProject '.godot/slot_import.json') (ConvertTo-Json @{ pin = $pin; engine = $engineLine; assets = $assets; stamp = $stamp
+    config = (Get-FileHash -LiteralPath (Join-Path $slotProject 'project.godot')).Hash })
+}
+function Test-Slot($label, $status, $pattern, [scriptblock]$change = { }, [scriptblock]$during = $null) {
+  Reset-Slot
+  foreach ($path in (Join-Path $job.Project '.godot'), (Join-Path $job.Project 'made.png.import')) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+  . $change
+  $slotBefore = Get-TreeText $slotDir -Times
+  $handle = if ($during) { & $during }
+  try { $result = Invoke-SharedExportImportSeed $slotPc $job.Project $engine } finally { if ($handle) { $handle.Dispose() } }
+  Assert-Lines $result $status $pattern $label
+  Assert-That ($slotBefore -ceq (Get-TreeText $slotDir -Times)) "$label : the slot is only read"
+  $left = @(if ([IO.Directory]::Exists((Join-Path $job.Project '.godot/imported'))) { [IO.Directory]::GetFiles((Join-Path $job.Project '.godot/imported')) })
+  if ($status -ceq 'fallback') { Assert-That (-not $left.Count) "$label : nothing half copied: $left" }
+}
+$one = 'warm copy from idle slot_gpu_1: 1 assets'
+$both = 'warm copy from idle slot_gpu_1: 2 assets'
+$first1 = (Get-Outputs 'hit.png')[0]
+Test-Slot 'held slot' 'fallback' 'slot_gpu_1 not used: it is held' { Write-Text (Join-Path $slotDir 'hold.txt') 'held' }
+Test-Slot 'leased slot' 'fallback' 'slot_gpu_1 not used' { } { [IO.File]::Open((Join-Path $slotDir '.slot-lease'), 'Open', 'ReadWrite', 'None') }
+Test-Slot 'slot being reset' 'fallback' 'slot_gpu_1 not used' { } { [IO.File]::Open((Join-Path $slotDir '.slot-reset'), 'Open', 'ReadWrite', 'None') }
+Test-Slot 'slot without its lock files' 'fallback' 'slot_gpu_1 not used' { [IO.File]::Delete((Join-Path $slotDir '.slot-lease')) }
+Test-Slot 'live owner' 'fallback' 'its job is still running' { Write-Text (Join-Path $slotDir 'owner.txt') "job process $PID 1$nl" }
+Test-Slot 'unreadable owner' 'fallback' 'its owner record is unreadable' { Write-Text (Join-Path $slotDir 'owner.txt') 'half a line' }
+Test-Slot 'dead owner' 'seeded' $both { Write-Text (Join-Path $slotDir 'owner.txt') "job process 999999999 1$nl" }
+Test-Slot 'another engine' 'fallback' 'shared pool missing' { Set-SlotConfig $config 'C:/other.exe 1 1' }
+Test-Slot 'another import setting' 'fallback' 'shared pool missing' { Set-SlotConfig $config.Replace('x/y=1', 'x/y=2') }
+Test-Slot 'only another icon' 'seeded' $both { Set-SlotConfig $config.Replace('a.png', 'z.png') }
+Test-Slot 'project.godot changed since its receipt' 'fallback' 'shared pool missing' { Write-Text (Join-Path $slotProject 'project.godot') ($config + '; later') }
+Test-Slot 'unfinished import' 'fallback' 'shared pool missing' { Set-SlotConfig $config -stamp '' }
+Test-Slot 'moved to another commit' 'fallback' 'its import changed' { Set-SlotConfig $config -pin ('a' * 40) }
+Test-Slot 'one damaged output' 'seeded' $one { Set-BadBytes (Join-Path $slotProject ".godot/imported/$first1") }
+Test-Slot 'one changed picture' 'seeded' $one { Write-Text (Join-Path $slotProject 'hit.png') 'other pixels' }
+Test-Slot 'one changed option' 'seeded' $one { Write-Text (Join-Path $slotProject 'hit.png.import') ((Get-Options 'hit.png') + 'compress/mode=2' + $nl) }
+Test-Slot 'idle slot' 'seeded' "$both, [1-9][0-9]* copied bytes \(slot unchanged\)"
+Assert-That ((Invoke-FakeImport $job.Project) -eq 0) 'the copied import is complete'
+Assert-Lines (Publish-SharedExportDonor $slotPc $job.Project $engine) 'published' 'with 2 assets\z' 'an export warmed by a slot publishes too'
+$slotFile = Join-Path $slotProject ".godot/imported/$first1"
+[IO.File]::AppendAllText($slotFile, 'x')
+Assert-That ((Get-SharedDonorProblem (Join-Path $slotPc "slots/shared_godot/import-$($job.Pin)-$key")) -ceq '') 'the slot shares no file with the donor'
+$again = New-Checkout $slotPc 'playtest_export' 'out_20261223_170000_7' $config
+Assert-Lines (Invoke-SharedExportImportSeed $slotPc $again.Project $engine) 'seeded' 'warm reuse' 'with a donor in the pool the slot is not used'
+Write-Output 'PASS slot fallback'
+Write-Output 'PASS_4359_FIXTURE'
+`;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-godot-3398-'));
 const driver = path.join(tmp, 'driver.ps1');
@@ -344,7 +720,7 @@ try {
     'if ([IO.File]::Exists((Join-Path $ptBad.Project ".godot/imported/$ptStem.md5")) -or [IO.File]::Exists((Join-Path $ptBad.Project ".godot/imported/$goodStem.md5"))) { throw "corrupt donor must not leave any md5 stamp in checkout" }',
     'Write-Output "PASS playtest_export read-only seed reuse, warm skip, malformed/digest/corrupt fallback, and zero seed mutation"',
     '',
-    '# Refusals: live build, slots, third job type, missing markers, slot markers, bad pin, non-git',
+    '# Refusals: live build, slots, any other job type, missing markers, slot markers, bad pin, non-git',
     '$buildProj = Join-Path $pcRoot "build/godot"',
     '$null = [IO.Directory]::CreateDirectory($buildProj)',
     '[IO.File]::WriteAllText((Join-Path $buildProj "project.godot"), "config_version=5`n")',
@@ -355,8 +731,11 @@ try {
     '[IO.File]::WriteAllText((Join-Path $slotProj "project.godot"), "config_version=5`n")',
     'Assert-Throws { Assert-SharedImportScratch $slotProj $plainTemp $pcRoot } "slots/slot_gpu_1"',
     '',
-    '$third = New-ExeAttempt $pcRoot "opus1663night" "out_20261208_020000_1" "new"',
-    'Assert-Throws { Assert-SharedImportScratch $third.Project $plainTemp $pcRoot } "third job type opus1663night"',
+    '$night = New-ExeAttempt $pcRoot "opus1663night" "out_20261208_020000_1" "new"',
+    'Assert-SharedImportScratch $night.Project $plainTemp $pcRoot',
+    'Assert-Throws { Assert-SharedImportScratch $night.Project $plainTemp } "2-arg call must reject opus1663night"',
+    '$fourth = New-ExeAttempt $pcRoot "opus4287" "out_20261208_020000_2" "new"',
+    'Assert-Throws { Assert-SharedImportScratch $fourth.Project $plainTemp $pcRoot } "fourth job type opus4287"',
     '',
     '$noStatus = New-ExeAttempt $pcRoot "opus3055exe" "out_nostatus" "new"',
     '[IO.File]::Delete((Join-Path $noStatus.Attempt "status.txt"))',
@@ -426,7 +805,17 @@ try {
   assert.match(run.stdout, /PASS_PS_FIXTURE/, run.stdout);
   assert.match(run.stdout, /PASS shared donor diagnostics/, run.stdout);
   assert.match(run.stdout, /PASS playtest_export read-only seed reuse/, run.stdout);
-  console.log(`PASS: Assert-SharedImportScratch 2-arg, OPUS3055_EXE and playtest_export 3-arg fixtures verified (${shell} ${psVersion})`);
+  console.log(`PASS: Assert-SharedImportScratch 2-arg, OPUS3055_EXE, playtest_export and opus1663night 3-arg fixtures verified (${shell} ${psVersion})`);
+
+  const poolDriver = path.join(tmp, 'pool_4359.ps1');
+  fs.writeFileSync(poolDriver, POOL_FIXTURE);
+  const poolRun = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', poolDriver, '-RepoRoot', ROOT, '-Fixture', path.join(tmp, 'p')], {
+    encoding: 'utf8', windowsHide: true, timeout: 240000,
+    env: { ...process.env, PC_RUNNER_TEST: '1', POWERSHELL_TELEMETRY_OPTOUT: '1' },
+  });
+  assert.equal(poolRun.status, 0, 'issue 4359 fixture failed (exit ' + poolRun.status + '):\n' + poolRun.stdout + '\n' + poolRun.stderr);
+  assert.match(poolRun.stdout, /PASS_4359_FIXTURE/, poolRun.stdout);
+  console.log('PASS #4359: project.godot hash, publish and republish, donor replacement, failed saves and the idle slot fallback (' + shell + ' ' + psVersion + ')');
 } finally {
   // Remove any junction safely before recursive delete.
   const linkRepo = path.join(tmp, 'vt', 'opus3055exe', 'out_link', 'new');

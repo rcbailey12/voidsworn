@@ -1,7 +1,9 @@
 # Only the cache namespace made by the bench and watchdog is eligible.
 # Retention policy (issues 3398, 4085): unpinned import/render/stage and non-current fleet caches expire after 24 hours
 # idle when no active slot lock is held; mirror main, all queue/queue_b pins (root, running, parallel, parked, dispatch,
-# prepare), and the active fleet-* matching live build/godot stay protected indefinitely.
+# prepare), and the active fleet-* matching live build/godot stay protected indefinitely. Issue 4359: so do the newest
+# two usable import donors of each compatibility key (engine, import settings, flags), or a quiet day would leave the
+# next export to a one-hour cold import. Older ones, unusable ones and unfinished stages still expire.
 . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
 
 function Get-QueuedSharedGodotPins($root, $mirror) {
@@ -60,6 +62,22 @@ function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
   Remove-CleanupDirectory (Get-Item -LiteralPath $quarantine -Force) $root
 }
 
+function Get-RetainedSharedDonors($pool, $compat) {
+  # The caller holds the pool lock. A donor that fails its own manifest never takes a place. When older donors are about
+  # to go on the strength of these two, their outputs are hashed as well; otherwise the manifest check is enough.
+  $retained = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $donors = @([IO.DirectoryInfo]::new($pool).GetDirectories("import-*-$compat") | Where-Object {
+    $_.Name -cmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+  } | Sort-Object @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, Name)
+  foreach ($donor in $donors) {
+    $problem = Get-SharedDonorProblem $donor.FullName -StructureOnly:($donors.Count -le 2)
+    if ($problem) { Log "shared Godot donor $($donor.Name) is not kept warm: $problem"; continue }
+    $null = $retained.Add($donor.Name)
+    if ($retained.Count -eq 2) { break }
+  }
+  return ,$retained
+}
+
 function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
   $gate = $null
   try {
@@ -72,6 +90,7 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
     $pins = Get-QueuedSharedGodotPins $root $mirror
     $fleet = Get-SharedFleetIdentity (Assert-PayloadPath $root 'build/godot')
     $hasGpuStep = [bool](Get-Command Step-JanitorGpu -ErrorAction SilentlyContinue)
+    $retained = @{}
     foreach ($dir in [IO.DirectoryInfo]::new($pool).EnumerateDirectories()) {
       if ($hasGpuStep) { Step-JanitorGpu }
       if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
@@ -98,6 +117,11 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
       try {
         if (Get-BoardKeepReason $dir.FullName) { continue }
         if (Cleanup-Paused $root) { return }
+        if ($dir.Name -cmatch '\Aimport-[0-9a-f]{40}-([0-9a-f]{64})\z') {
+          $compat = $Matches[1]
+          if (-not $retained.ContainsKey($compat)) { $retained[$compat] = Get-RetainedSharedDonors $pool $compat }
+          if ($retained[$compat].Contains($dir.Name)) { continue }
+        }
         $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
         if ($stats.Latest -gt $now.AddDays(-1)) { continue }
         if (-not $dryRun) {

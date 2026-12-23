@@ -86,6 +86,23 @@ function runJanitor(profile, mode, extraEnv = {}) {
   return runSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', JANITOR, mode], baseEnv(profile, extraEnv));
 }
 
+// Node 22 needs --experimental-sqlite for this module; without it the caller has already skipped.
+function requireSqlite() {
+  try { return require('node:sqlite'); } catch { return { DatabaseSync: ChildSqlite }; }
+}
+// The same few calls through a child process that has the flag. Statements run in order when the file is closed.
+class ChildSqlite {
+  constructor(file) { this.file = file; this.steps = []; }
+  exec(sql) { this.steps.push([sql]); }
+  prepare(sql) { return { run: (...values) => { this.steps.push([sql, values]); } }; }
+  close() {
+    const script = "const d = new (require('node:sqlite').DatabaseSync)(process.argv[1]);" +
+      "for (const [sql, values] of JSON.parse(require('node:fs').readFileSync(0, 'utf8'))) values ? d.prepare(sql).run(...values) : d.exec(sql); d.close();";
+    const r = spawnSync(process.execPath, ['--no-warnings', '--experimental-sqlite', '-e', script, this.file], { input: JSON.stringify(this.steps), encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+  }
+}
+
 function withHeldLock(lockPath, mode, fn) {
   // Spawn a helper PowerShell process that holds an OS lock until its release sentinel appears.
   const readyFile = path.join(temp, 'lock-ready-' + crypto.randomBytes(6).toString('hex') + '.txt');
@@ -287,6 +304,52 @@ try {
     assert(fs.existsSync(mainImport), 'main-pinned >24h shared_godot cache must stay\n' + log);
     assert(!log.includes('could not verify main in the mirror'), log);
     console.log('PASS #4085 Order 27 fix: Get-QueuedSharedGodotPins resolves main inside cleanup-library scope and unblocks shared_godot eviction');
+  }
+
+  // =========================================================================
+  // 2b. Issue 4359: the newest two usable donors of each compatibility key outlive the 24 h limit
+  // =========================================================================
+  {
+    const prof = path.join(fixture, 'donors');
+    const pc = path.join(prof, 'Downloads', 'voidsworn_test');
+    const pool = path.join(pc, 'slots/shared_godot');
+    const stem = 'hit.png-' + crypto.createHash('md5').update('res://hit.png').digest('hex');
+    const now = Date.parse('2026-12-23T12:00:00Z');
+    const place = (name, hours) => {
+      dateTree(path.join(pool, name), new Date(now - hours * 3600e3));
+      return path.join(pool, name);
+    };
+    let serial = 0;
+    const donor = (key, hours, damage) => {
+      const name = 'import-' + String(++serial).padStart(40, '0') + '-' + key.repeat(64);
+      const data = put(path.join(pool, name, 'imported', stem + '.ctex'), 'pixels of ' + name);
+      const digest = crypto.createHash('sha256').update(fs.readFileSync(data)).digest('hex');
+      const row = { path: 'hit.png.import', source: 'a'.repeat(64), options: 'b'.repeat(64), generated: false,
+        stamp: Buffer.from('stamp').toString('base64'), files: [stem + '.ctex'], file_hashes: { [stem + '.ctex']: digest } };
+      put(path.join(pool, name, 'ready.json'), damage === 'json' ? '{broken' : JSON.stringify({ assets: [row] }));
+      if (damage === 'bytes') fs.writeFileSync(data, fs.readFileSync(data, 'utf8').replace('pixels', 'pixelz'));
+      if (damage === 'missing') fs.rmSync(data);
+      if (damage === 'unfinished') fs.rmSync(path.join(pool, name, 'ready.json'));
+      return place(name, hours);
+    };
+    const keep = { newest: donor('a', 72), second: donor('a', 96), only: donor('b', 240), young: donor('c', 3, 'json') };
+    const drop = { flipped: donor('a', 30, 'bytes'), unreadable: donor('a', 36, 'json'), noOutput: donor('a', 40, 'missing'),
+      third: donor('a', 120), unfinished: donor('a', 144, 'unfinished'), onlyBroken: donor('d', 240, 'json') };
+    const oldStage = 'stage-' + 'e'.repeat(40) + '-' + 'f'.repeat(32), newStage = 'stage-' + 'e'.repeat(40) + '-' + '1'.repeat(32);
+    put(path.join(pool, oldStage, 'imported', 'half.ctex'), 'half');
+    put(path.join(pool, newStage, 'imported', 'half.ctex'), 'half');
+    drop.stage = place(oldStage, 48);
+    keep.stage = place(newStage, 2);
+    const opts = { PC_TEST_NOW: new Date(now).toISOString(), PC_TEST_MIRROR: '' };
+    const preview = runJanitor(prof, '--dry-run', opts);
+    for (const dir of Object.values(drop)) assert(preview.includes('would remove shared Godot cache ' + path.basename(dir)), preview);
+    for (const dir of [...Object.values(keep), ...Object.values(drop)]) assert(fs.existsSync(dir), 'a dry run removes nothing: ' + dir);
+    const log = runJanitor(prof, '--low-space', opts);
+    for (const [name, dir] of Object.entries(keep)) assert(fs.existsSync(dir), name + ' must stay\n' + log);
+    for (const [name, dir] of Object.entries(drop)) assert(!fs.existsSync(dir), name + ' must go\n' + log);
+    assert(log.includes(path.basename(drop.flipped) + ' is not kept warm: output digest mismatch'), 'a damaged newest donor never takes a place\n' + log);
+    assert.equal(fs.readFileSync(path.join(keep.newest, 'imported', stem + '.ctex'), 'utf8'), 'pixels of ' + path.basename(keep.newest));
+    console.log('PASS #4359 donor retention: the newest two usable donors per key stay past 24 h; older, damaged and unfinished ones and old stages still go');
   }
 
   // =========================================================================
@@ -742,6 +805,59 @@ try {
     // Confirm we did not introduce broad wildcard auto-deletion of unknown/unpushed branches.
     assert(!/forceDeleteUnknown|deleteUnpushedWithoutPatch|allowUnknownBranch/i.test(neonIdle));
     console.log('PASS #4085 neon_idle_threads.js branch-safety contract intact');
+
+    // Issue 4359: opus/*, t3/* and work/* threads are read too, behind every guard the neon/* ones have.
+    const sqlite = ['--no-warnings', '--experimental-sqlite'];
+    if (spawnSync(process.execPath, [...sqlite, '-e', "require('node:sqlite')"], { windowsHide: true }).status !== 0) {
+      console.log('SKIP #4359 T3 thread families: Node SQLite is unavailable');
+    } else {
+      const { DatabaseSync } = requireSqlite();
+      const file = path.join(fixture, 'families.sqlite');
+      const db = new DatabaseSync(file);
+      db.exec([
+        'CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT)',
+        'CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, archived_at TEXT, deleted_at TEXT, updated_at TEXT)',
+        'CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, status TEXT, completed_at TEXT)',
+        'CREATE TABLE orchestration_v2_projection_provider_turns (thread_id TEXT, status TEXT, completed_at TEXT)',
+        'CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, status TEXT)',
+        'CREATE TABLE orchestration_v2_thread_launch_workflows (thread_id TEXT, status TEXT)',
+        'CREATE TABLE projection_thread_sessions (thread_id TEXT, status TEXT, active_turn_id TEXT)',
+        "INSERT INTO projection_projects VALUES ('ours', '/pc/t3_neon'), ('other', '/pc/somewhere')",
+      ].join(';'));
+      const idle = '2026-12-22T00:00:00Z', fresh = '2026-12-23T11:30:00Z', want = {};
+      let n = 0;
+      const row = (branch, reason, { at = idle, project = 'ours', extra = '', where = '' } = {}) => {
+        const id = '4359abcd-1234-4567-89ab-' + String(++n).padStart(12, '0');
+        const local = where || '/t3/worktrees/t3_neon/t3-' + n;
+        db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?,?,?,NULL,NULL,?)').run(id, project, JSON.stringify({ worktreePath: local, branch }), at);
+        db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?)').run(id, 'completed', at);
+        if (extra) db.exec(extra.replaceAll('$id', "'" + id + "'"));
+        want[local] = reason;
+      };
+      for (const branch of ['neon/issue-1', 'neon/t3-look', 'opus/issue-2', 'opus/pass5/fix_a.1', 't3/5d32d7ce', 't3/fix-the-map', 'work/issue-3-r2']) row(branch, '');
+      for (const branch of ['main', 'claude/project-thread-4', 'codex/issue-5', 'muse/issue-6', 'opus/', 'opus/-x', 'Opus/issue-7', 'xopus/issue-8', 'opus/a b', 'opus/a;b', 't3']) row(branch, null);
+      for (const family of ['neon', 'opus', 't3', 'work']) {
+        const live = 'T3 thread is active';
+        row(family + '/issue-10', live, { extra: "UPDATE orchestration_v2_projection_runs SET status = 'running', completed_at = NULL WHERE thread_id = $id" });
+        row(family + '/issue-11', live, { extra: "INSERT INTO orchestration_v2_projection_provider_turns VALUES ($id, 'running', NULL)" });
+        row(family + '/issue-12', live, { extra: "INSERT INTO orchestration_v2_projection_provider_threads VALUES ($id, 'Working')" });
+        row(family + '/issue-13', live, { extra: "INSERT INTO orchestration_v2_thread_launch_workflows VALUES ($id, 'starting')" });
+        row(family + '/issue-14', live, { extra: "INSERT INTO projection_thread_sessions VALUES ($id, 'ready', 'turn-1')" });
+        row(family + '/issue-15', 'T3 thread has not reached the idle cutoff', { at: fresh });
+      }
+      // Two threads on one folder: both must be ours, and they must agree on the branch.
+      row('opus/issue-20', '', { where: '/t3/worktrees/t3_neon/shared-project' });
+      row('opus/issue-20', 'another T3 workspace also names this worktree', { where: '/t3/worktrees/t3_neon/shared-project', project: 'other' });
+      row('opus/issue-21', null, { where: '/t3/worktrees/t3_neon/two-branches' });
+      row('opus/issue-22', null, { where: '/t3/worktrees/t3_neon/two-branches' });
+      row('opus/issue-23', null, { project: 'other' });
+      db.close();
+      const out = runSync(process.execPath, [...sqlite, path.join(TOOLS, 'neon_idle_threads.js'), file, '/pc/t3_neon', '2026-12-23T09:00:00Z'], process.env);
+      const got = new Map(out.trim().split(/\r?\n/).map(line => JSON.parse(line)).map(t => [t.path, t.keep]));
+      for (const [local, reason] of Object.entries(want)) assert.equal(got.has(local) ? got.get(local) : null, reason, local + '\n' + out);
+      assert.equal(got.size, Object.values(want).filter(reason => reason !== null).length);
+      console.log('PASS #4359 T3 thread families: neon, opus, t3 and work only, each behind the running, turning, busy, launching, session, idle and workspace guards');
+    }
   }
 
   console.log('PASS janitor_4085_tests: all Wave 1C leak fix, Order 27 git-shadow fix, and bounded retention tests passed');

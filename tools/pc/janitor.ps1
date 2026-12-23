@@ -219,8 +219,10 @@ function Clear-WorkRunRepos($runs, $mirror, $dryRun, $now, $temp, $salvageRoot, 
     }
   }
 }
-function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
+function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek) {
   # Automatic runs serialize across lanes. Record admission before cleaning so a killed run cannot be retried in a loop.
+  # -Peek only asks; both calls read the record from its start.
+  $lock.Position = 0
   $reader = New-Object IO.StreamReader($lock, $utf8, $false, 1024, $true)
   try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
   $last = 0L; $lastNight = ''
@@ -229,6 +231,7 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
   # Below the floor a waiting lane can retry on its next poll. Otherwise keep the shared hourly allowance.
   $interval = if ($script:emergencyDisk) { 10 } else { 60 }
   if ($trigger -ne '--nightly' -and $last -gt $now.AddMinutes(-$interval).Ticks) { return $false }
+  if ($Peek) { return $true }
   if ($trigger -eq '--nightly') { $lastNight = $night } else { $last = $now.Ticks }
   if (-not $lastNight) { $lastNight = '00000000' }
   $lock.Position = 0
@@ -237,6 +240,24 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
   $lock.SetLength($buffer.Length)
   $lock.Flush()
   return $true
+}
+function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
+  # Issue 4359: an hourly sweep walks every folder even when there is nothing left to free. After a full sweep that freed
+  # under 100 MB the hourly runs rest for six hours. '' means run: the rest is over, the disk is low or lost over 20 GB since
+  # then, or this run also takes the deep scan and that sweep did not. A record this cannot read never delays a run.
+  if (-not (Test-PlainResumeFile $path) -or -not [IO.File]::Exists($path)) { return '' }
+  if ([IO.File]::ReadAllText($path).Trim() -notmatch '\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18}) (light|deep)\z') { return '' }
+  $at = [long]$Matches[1]; $freed = [long]$Matches[2]; $then = [long]$Matches[3]; $kind = $Matches[4]
+  $until = $at + [TimeSpan]::FromHours(6).Ticks
+  if ($at -gt $now.Ticks -or $now.Ticks -ge $until -or ($deep -and $kind -cne 'deep') -or
+      $free -lt $low -or $then - $free -gt 20GB) { return '' }
+  return ('the last full sweep freed {0:N1} MB, so the next hourly one is due {1:HH:mm} UTC unless space drops' -f ($freed / 1MB), [DateTime]::new($until))
+}
+function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
+  if (-not (Test-PlainResumeFile $path)) { Log "sweep rest not recorded: $path is not a plain file"; return }
+  if ($freed -ge 100MB) { if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }; return }
+  [IO.File]::WriteAllText($path, "$($now.Ticks) $freed $free $(if ($deep) { 'deep' } else { 'light' })")
+  Log ('sweep rest: this full sweep freed {0:N1} MB; hourly sweeps rest for 6 hours unless space drops' -f ($freed / 1MB))
 }
 function Test-JanitorGpuClaim([switch]$SoloOnly) {
   if (-not $automatic) { return $false }
@@ -3932,6 +3953,7 @@ $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $temp = Get-JanitorTemp
 $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
+$backoffPath = Join-Path $root 'janitor_backoff.txt'
 $script:soloYielded = $false
 $lock = $null; $drive = $null; $script:log = $null
 $freeBefore = $null; $after = $null; $exitCode = 0
@@ -3975,6 +3997,14 @@ try {
     catch {
       Log "janitor lock in use or unavailable: $($_.Exception.Message), $unscanned"
       exit 0
+    }
+    # Issue 4359: only a run that still has its allowance can rest, and resting does not spend it.
+    if ($automatic -and $trigger -ne '--nightly' -and (Reserve-AutomaticRun $lock $trigger $now $night -Peek)) {
+      $rest = Get-JanitorBackoff $backoffPath $now $freeBefore $deepRun (Get-PcJanitorWatchGate $disk)
+      if ($rest) {
+        Log "janitor skipped: $rest, $unscanned"
+        exit 0
+      }
     }
     # Issue 3192: a GPU claim no longer defers the run (Test-JanitorSolo); every admitted run spends its allowance.
     if ($automatic -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
@@ -4176,6 +4206,11 @@ try {
   if ($dryRun -or $trigger -in @('--nightly','--live')) {
     try { Invoke-Relay2Retention $dryRun }
     catch { Log "relay retention skipped: $($_.Exception.Message)" }
+  }
+  # Only a sweep that looked at everything can say there is nothing left: no time cap, no early stop at the target.
+  if (-not $dryRun -and -not $lines.Count -and -not (Test-DeepTarget)) {
+    try { Set-JanitorBackoff $backoffPath $now $script:wouldFreeBytes (Read-PcFreeBytes $drive) $deepRun }
+    catch { Log "sweep rest not recorded: $($_.Exception.Message)" }
   }
 } catch {
   $exitCode = 1

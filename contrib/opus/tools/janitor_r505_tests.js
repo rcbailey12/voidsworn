@@ -1897,8 +1897,105 @@ function checkIssue3431() {
 
   console.log(`PASS #3431: live job bat and held parent lease release ended current-tools attempts via attempt lease, keep held/live/failed-under-24h/donor/late-donor/other-held-donor/legacy-fallback/non-attempt cases, and writers hold .voidsworn-attempt-active through tail (low-space fixture pass ${elapsedMs} ms)`);
 }
+function checkIssue4359() {
+  // An hourly sweep that finds nothing rests for six hours, unless the disk is low, lost over 20 GB, or a deeper scan is due.
+  const rest = path.join(fixture, 'sweep-rest');
+  fs.mkdirSync(rest);
+  const rules = put(path.join(fixture, 'sweep-rest.ps1'), String.raw`
+param($Janitor, $Dir)
+$ErrorActionPreference = 'Stop'
+# The real functions, read out of janitor.ps1, so this table cannot drift from what the janitor runs.
+$ast = [Management.Automation.Language.Parser]::ParseFile($Janitor, [ref]$null, [ref]$null)
+foreach ($name in 'Test-PlainResumeFile', 'Get-JanitorBackoff', 'Set-JanitorBackoff') {
+  $found = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true))
+  if ($found.Count -ne 1) { throw "expected one $name" }
+  . ([scriptblock]::Create($found[0].Extent.Text))
+}
+function Log($text) { $script:logged = $text }
+$t0 = [DateTime]::Parse('2026-12-23T08:00:00Z').ToUniversalTime()
+$low = 100GB
+function Test-Rest($label, $kind, $hours, $freeGb, [bool]$deep, [bool]$expected, $text = $null) {
+  $file = Join-Path $Dir 'record.txt'
+  if ($null -eq $text) { $text = "$($t0.Ticks) 5242880 $(300GB) $kind" }
+  [IO.File]::WriteAllText($file, $text)
+  $why = Get-JanitorBackoff $file $t0.AddHours($hours) ([long]($freeGb * 1GB)) $deep $low
+  if ([bool]$why -ne $expected) { throw "$label : expected rest=$expected, got '$why'" }
+}
+Test-Rest 'one hour later' 'light' 1 300 $false $true
+Test-Rest 'just under six hours' 'light' 5.99 300 $false $true
+Test-Rest 'six hours later' 'light' 6 300 $false $false
+Test-Rest 'more free space than before' 'light' 2 350 $false $true
+Test-Rest 'lost exactly 20 GB' 'light' 2 280 $false $true
+Test-Rest 'lost over 20 GB' 'light' 2 279.9 $false $false
+Test-Rest 'under the low floor' 'light' 2 99.9 $false $false ("$($t0.Ticks) 0 $(105GB) light")
+Test-Rest 'a deep scan after a light sweep' 'light' 2 300 $true $false
+Test-Rest 'a deep scan after a deep sweep' 'deep' 2 300 $true $true
+Test-Rest 'a light sweep after a deep one' 'deep' 2 300 $false $true
+Test-Rest 'a clock that went back' 'light' -1 300 $false $false
+foreach ($bad in '', 'nonsense', "$($t0.Ticks) 0 light", "$($t0.Ticks) -5 1 light", "$($t0.Ticks) 0 $(300GB) other", "$('9' * 40) 0 1 light") {
+  Test-Rest "unreadable record '$bad'" 'light' 1 300 $false $false $bad
+}
+$file = Join-Path $Dir 'written.txt'
+if (Get-JanitorBackoff $file $t0 300GB $false $low) { throw 'no record must not rest' }
+Set-JanitorBackoff $file $t0 (100MB - 1) 300GB $false
+if ([IO.File]::ReadAllText($file) -cne "$($t0.Ticks) $(100MB - 1) $(300GB) light") { throw "bad record: $([IO.File]::ReadAllText($file))" }
+if (-not (Get-JanitorBackoff $file $t0.AddHours(1) 300GB $false $low)) { throw 'its own record must rest' }
+Set-JanitorBackoff $file $t0 100MB 300GB $true
+if ([IO.File]::Exists($file)) { throw 'a sweep that freed 100 MB must clear the rest' }
+$folder = Join-Path $Dir 'folder.txt'
+$null = [IO.Directory]::CreateDirectory($folder)
+Set-JanitorBackoff $folder $t0 0 300GB $false
+if ($script:logged -notlike 'sweep rest not recorded*' -or (Get-JanitorBackoff $folder $t0 300GB $false $low)) { throw 'a folder in its place is left alone and never rests' }
+Write-Output 'RULES_OK'
+`);
+  assert.match(run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', rules, janitor, rest]), /RULES_OK/);
+
+  // The real janitor on an empty PC folder: record, rest, and a sweep that frees 100 MB ends the rest.
+  const testProfile = path.join(fixture, 'sweep-profile');
+  const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
+  const sweepTemp = path.join(fixture, 'sweep-temp');
+  fs.mkdirSync(pc, { recursive: true });
+  fs.mkdirSync(sweepTemp);
+  const record = path.join(pc, 'janitor_backoff.txt');
+  const sweep = (mode, at, extra = {}) => ps(janitor, [mode], { USERPROFILE: testProfile, PC_RUN_TEMP: sweepTemp, PC_TEST_MIRROR: '',
+    PC_TEST_JANITOR_NOW: '2026-12-23T' + at + ':00Z', PC_TEST_SPACE_FREE_MB: '307200', ...extra });
+  let log = sweep('--after-job', '08:00', { PC_JANITOR_CAP_SECONDS: '0' });
+  assert(!exists(record), 'a sweep cut short by its time cap proves nothing\n' + log);
+  log = sweep('--after-job', '09:01');
+  assert.match(log, /sweep rest: this full sweep freed 0[.,]0 MB; hourly sweeps rest for 6 hours unless space drops/, log);
+  const first = fs.readFileSync(record, 'utf8');
+  assert.match(first, /^\d+ 0 322122547200 light$/);
+  const allowance = path.join(pc, 'janitor.lock');
+  const spent = fs.readFileSync(allowance, 'utf8').replace(/\d{8}$/, '20261222');
+  fs.writeFileSync(allowance, spent);
+  log = sweep('--after-job', '09:31');
+  assert.match(log, /janitor skipped: hourly allowance already used/, 'inside the hour the allowance decides, as before\n' + log);
+  log = sweep('--after-job', '10:02');
+  assert.match(log, /janitor skipped: the last full sweep freed 0[.,]0 MB, so the next hourly one is due 15:01 UTC unless space drops/, log);
+  assert.doesNotMatch(log, /^time: TEMP folders done|^space freed:/m, log);
+  assert.equal(fs.readFileSync(record, 'utf8'), first, 'a skipped sweep keeps the record');
+  assert.equal(fs.readFileSync(allowance, 'utf8'), spent, 'resting spends no allowance');
+  log = sweep('--dry-run', '10:03');
+  assert.doesNotMatch(log, /janitor skipped/, 'a dry run always looks');
+  assert.equal(fs.readFileSync(record, 'utf8'), first, 'a dry run records nothing');
+  log = sweep('--low-space', '10:04');
+  assert.doesNotMatch(log, /janitor skipped/, 'the deep scan still gets its turn\n' + log);
+  assert.match(fs.readFileSync(record, 'utf8'), /^\d+ 0 322122547200 deep$/);
+  assert.match(fs.readFileSync(allowance, 'utf8'), /^\d+ 20261222$/, 'an admitted sweep keeps the date of the last nightly run');
+  assert.notEqual(fs.readFileSync(allowance, 'utf8'), spent, 'an admitted sweep spends the allowance');
+  const scratch = path.join(sweepTemp, 'voidsworn-run-4359-' + 'c'.repeat(32));
+  put(path.join(scratch, '.voidsworn-run-owner'), 'a'.repeat(32));
+  fs.truncateSync(put(path.join(scratch, 'run.bin'), ''), 101 * 1024 * 1024);
+  dateTree(scratch, old);
+  log = sweep('--live', '10:05');
+  assert(!exists(scratch), 'a manual sweep never rests\n' + log);
+  assert(!exists(record), 'a sweep that freed 100 MB ends the rest\n' + log);
+  console.log('PASS #4359: a full sweep that frees under 100 MB rests the hourly ones for six hours; low space, a 20 GB loss, a due deep scan, --live and --dry-run still run');
+}
 try {
-  if (process.argv.includes('--issue-3854')) {
+  if (process.argv.includes('--issue-4359')) {
+    checkIssue4359();
+  } else if (process.argv.includes('--issue-3854')) {
     checkClosedJobs();
   } else if (process.argv.includes('--issue-3431')) {
     checkIssue3431();
@@ -1913,7 +2010,7 @@ try {
     if (!process.argv.includes('--issue-2777')) {
       checkInterruptedPacks('fetch');
       checkStalePacks();
-      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkClosedJobs(); checkBoardRelayClones(); checkIssue3395(); checkIssue3431(); }
+      if (!process.argv.includes('--issue-2858')) { checkJanitor(); checkFinishedOutputs(); checkClosedJobs(); checkBoardRelayClones(); checkIssue3395(); checkIssue3431(); checkIssue4359(); }
     }
   }
 } finally {

@@ -15,7 +15,9 @@
 # and -Check promote (g2_export, just before build\export is replaced) rerun the window, gpu_go and idle gates, leaving
 # out the job's own OVERNIGHT_EXPORT_*.bat queue entry (and, at promotion, its own Godot and GPU claim, which the export
 # and smoke steps use). Exit 0: go on; exit 3 with "skipped: <reason>": the job ends as skipped, not failed.
-param([ValidateSet('', 'start', 'promote')][string]$Check = '')
+# Issue 4359: with -SkipTo <attempt folder>, a stop at the start is written there as SKIPPED, so a night that built
+# nothing never reads as a pass. -Candidate <attempt folder> marks a passed job whose build was not promoted.
+param([ValidateSet('', 'start', 'promote')][string]$Check = '', [string]$SkipTo = '', [string]$Candidate = '')
 . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 $ErrorActionPreference = 'Stop'
 $test = [bool]$env:PC_TEST_HELPER
@@ -73,9 +75,57 @@ function Get-GateStop($mode) {
   return ''
 }
 
+function Get-AttemptFolder($path) {
+  # Only this job's own attempts: voidsworn_test\opus1663night\out_<stamp>_<n>, with no link on the way.
+  $full = [IO.Path]::GetFullPath($path)
+  $jobHome = Join-Path $vt 'opus1663night'
+  if ((Split-Path -Leaf $full) -cnotmatch '\Aout_[0-9]{8}_[0-9]{6}_[0-9]+\z' -or (Split-Path -Parent $full) -ine $jobHome) {
+    throw "not an overnight export attempt: $path"
+  }
+  foreach ($dir in $jobHome, $full) {
+    $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { throw "not a plain folder: $dir" }
+  }
+  return $full
+}
+function Write-SkipReceipt($path, $why) {
+  $attempt = Get-AttemptFolder $path
+  if ([IO.Directory]::Exists($attempt)) { throw "attempt folder already exists: $attempt" }
+  $null = [IO.Directory]::CreateDirectory($attempt)
+  $when = $central.ToString('yyyy-MM-dd HH:mm') + ' Central'
+  $status = @("overnight export of $env:ON_PIN stopped at its start gates; nothing was checked out or built", 'outcome SKIPPED',
+    "done SKIPPED: $why", "all done $when")
+  [IO.File]::WriteAllText((Join-Path $attempt 'relay_branch.txt'), "relay2/pc-out-opus1663night $(Split-Path -Leaf $attempt)`r`n")
+  [IO.File]::WriteAllText((Join-Path $attempt 'status.txt'), (($status -join "`r`n") + "`r`n"))
+  [IO.File]::WriteAllText((Join-Path $attempt 'done.txt'), "SKIPPED: $why`r`n")
+}
+function Set-CandidateReceipt($path) {
+  $attempt = Get-AttemptFolder $path
+  $doneFile = Join-Path $attempt 'done.txt'; $statusFile = Join-Path $attempt 'status.txt'
+  if ([IO.File]::ReadAllText($doneFile).Trim() -cne 'PASS') { throw 'the job did not end as PASS, so its own receipt stands' }
+  $why = 'its promotion was held'
+  $call = Join-Path $attempt 'out_new/export_call.txt'
+  if ([IO.File]::Exists($call)) {
+    foreach ($line in [IO.File]::ReadAllLines($call)) { if ($line -match '\AG2_HELD=(.+)\z') { $why = $Matches[1].Trim() } }
+  }
+  $text = "PASS CANDIDATE: $why; build\export was not replaced"
+  # cmd wrote the status log in its own code page; Latin-1 gives every other byte back unchanged.
+  $latin = [Text.Encoding]::GetEncoding(28591)
+  $status = $latin.GetString([IO.File]::ReadAllBytes($statusFile))
+  $marked = [regex]::Replace($status, '(?m)^done PASS[ \t]*(?=\r?$)', "done $text")
+  if ($marked -ceq $status) { throw 'status.txt has no done PASS line' }
+  [IO.File]::WriteAllBytes($statusFile, $latin.GetBytes($marked))
+  [IO.File]::WriteAllText($doneFile, "$text`r`n")
+  return $text
+}
+
+if ($Candidate) { Write-Output (Set-CandidateReceipt $Candidate); exit 0 }
 if ($Check) {
   $stop = Get-GateStop $Check
-  if ($stop) { Write-Output "skipped: $stop (checked at $Check)"; exit 3 }
+  if ($stop) {
+    if ($SkipTo) { Write-SkipReceipt $SkipTo $stop }
+    Write-Output "skipped: $stop (checked at $Check)"; exit 3
+  }
   Write-Output "gates hold at $Check"; exit 0
 }
 $stop = Get-GateStop ''
