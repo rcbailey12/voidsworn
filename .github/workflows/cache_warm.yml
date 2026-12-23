@@ -1,7 +1,7 @@
-# Issue 1487 (audit GH-04): keep one Godot and one Blender download in main's cache, the only cache every branch can read,
-# and (issue 1495) the Godot asset import, refreshed whenever main's game assets change.
-# checks.yml branches only read it (they never save a copy of their own). Runs when these setup steps change on main,
-# Sunday, Tuesday and Friday within GitHub's 7-day eviction window, and by hand (Actions tab, "cache warm").
+# Issue 1487 (audit GH-04) & Issue 4360: keep Godot, Blender, and the production Godot import archive warm in main's
+# shared cache, the only cache every branch can read. Runs when setup steps, import scripts, addons, or game assets
+# change on main, daily at 08:23 UTC as main's cold import control (proving cold import + load_all.gd health without
+# restoring a prior archive and refreshing the cache if evicted), and by hand (Actions tab, "cache warm").
 name: cache warm
 on:
   push:
@@ -9,12 +9,16 @@ on:
     paths:
       - '.github/actions/setup-godot/**'
       - '.github/actions/setup-blender/**'
-      - '.github/actions/godot-import/**'
       - '.github/workflows/cache_warm.yml'
-      # The import cache (issue 1495) follows the game's assets on main.
+      - 'tools/ci/prepare_godot.sh'
+      - 'tools/ci/import_shadow.js'
+      # The import cache follows the game's import inputs, addons, and .gdignore markers on main.
       - 'godot/project.godot'
+      - 'godot/addons/**'
+      - 'godot/**/.gdignore'
       - 'godot/**/*.png'
       - 'godot/**/*.jpg'
+      - 'godot/**/*.jpeg'
       - 'godot/**/*.webp'
       - 'godot/**/*.svg'
       - 'godot/**/*.ttf'
@@ -25,8 +29,14 @@ on:
       - 'godot/**/*.mp3'
       - 'godot/**/*.import'
   schedule:
-    - cron: '23 8 * * 0,2,5'
+    - cron: '23 8 * * *'
   workflow_dispatch:
+    inputs:
+      cold_import:
+        description: 'Skip cache restore and run a cold import control on main'
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -38,8 +48,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for the import; never a real profile
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +55,62 @@ jobs:
           sparse-checkout: |
             .github
             godot
+            tools/ci
+          persist-credentials: false
+      - name: Configure isolated Godot user dirs
+        run: |
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/ci-godot-user" >> "$GITHUB_ENV"
+          echo "XDG_CONFIG_HOME=$RUNNER_TEMP/ci-godot-config" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: ./.github/actions/setup-godot
       - uses: ./.github/actions/setup-blender
-      - uses: ./.github/actions/godot-import
+      - name: Hash the import inputs of main
+        id: asset-key
+        run: sh tools/ci/prepare_godot.sh key --github-output
+      - name: Check daily cold import control mode
+        id: cold-control
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_COLD: ${{ inputs.cold_import }}
+        run: |
+          cold=false
+          if [ "$EVENT_NAME" = schedule ] || [ "$INPUT_COLD" = true ]; then cold=true; fi
+          echo "cold=$cold" >> "$GITHUB_OUTPUT"
+      - name: Restore import cache (exact or importer-compatible prefix)
+        id: assets
+        if: steps.cold-control.outputs.cold != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.asset-key.outputs.prefix }}
+      - name: Check whether exact import cache already exists (cold control)
+        id: assets-lookup
+        if: steps.cold-control.outputs.cold == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}
+          lookup-only: true
+      - name: Import the game's assets with prepare_godot.sh
+        id: import
+        env:
+          CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.assets.outputs.cache-matched-key }}
+          COLD_IMPORT_CONTROL: ${{ steps.cold-control.outputs.cold == 'true' && '1' || '0' }}
+        run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT" "$CACHE_MATCHED_KEY"
+      - name: Load every Godot script and scene once
+        run: sh tools/ci/prepare_godot.sh load
+      - name: Pack the validated import archive
+        run: |
+          export MERGED_TREE=$(git rev-parse 'HEAD^{tree}')
+          sh tools/ci/prepare_godot.sh pack
+      - name: Save the validated import cache on main
+        if: steps.assets.outputs.cache-hit != 'true' && steps.assets-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}

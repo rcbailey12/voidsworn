@@ -7,12 +7,23 @@ on:
     # expected (pending) until claude_pr_checks.yml starts this workflow for the PR head. A skipped job would count as passing.
     branches-ignore: [main, 'claude/**']
   workflow_call:      # main_checks.yml tests main after each merge
+    inputs:
+      cold_import:
+        description: 'Skip import cache restore and run a cold import control.'
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       base:
         description: 'Leave empty for full checks on a verified PR. Use main to select from the diff against pinned main.'
         required: false
         default: ''
+      cold_import:
+        description: 'Skip import cache restore and run a cold import control.'
+        required: false
+        type: boolean
+        default: false
 # Read-only token: no step here writes to the repo, issues or pull requests (issue 1488, audit GH-06).
 permissions:
   contents: read
@@ -165,8 +176,19 @@ jobs:
             tools/ci
             contrib/opus/tools
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - name: Download merge objects (attempt 1)
+        id: dl_merge_1
         if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-merge-objects
+          path: ${{ runner.temp }}
+      - name: Download merge objects (attempt 2)
+        if: github.ref != 'refs/heads/main' && steps.dl_merge_1.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           name: ci-merge-objects
           path: ${{ runner.temp }}
@@ -234,7 +256,11 @@ jobs:
     outputs:
       tree: ${{ steps.pack.outputs.tree }}
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source (attempt 1)
+        id: dl_source_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
           path: ${{ runner.temp }}
@@ -244,7 +270,9 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source (attempt 2)
+        if: steps.dl_source_1.outcome != 'success' || steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
@@ -256,24 +284,47 @@ jobs:
           git checkout-index --all --index
           test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
           echo "XDG_DATA_HOME=$RUNNER_TEMP/ci-godot-user" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Get Godot once
         uses: ./.github/actions/setup-godot
       - name: Hash the import inputs of the merged tree
         id: asset-key
+        run: sh tools/ci/prepare_godot.sh key --github-output
+      - name: Check cold import control mode
+        id: cold-control
+        env:
+          INPUT_COLD: ${{ inputs.cold_import }}
+          VAR_COLD: ${{ vars.CI_GODOT_COLD_IMPORT }}
         run: |
-          key=$(sh tools/ci/prepare_godot.sh key)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-      - name: Restore only an exact import cache
+          cold=false
+          if [ "$INPUT_COLD" = true ] || [ "$VAR_COLD" = 1 ] || [ "$VAR_COLD" = true ]; then cold=true; fi
+          echo "cold=$cold" >> "$GITHUB_OUTPUT"
+      - name: Restore import cache (exact or importer-compatible prefix)
         id: assets
+        if: steps.cold-control.outputs.cold != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/ci-import.tar
           key: ${{ steps.asset-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.asset-key.outputs.prefix }}
+      - name: Check whether exact import cache already exists (cold control)
+        id: assets-lookup
+        if: steps.cold-control.outputs.cold == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}
+          lookup-only: true
       - name: Import the game's assets once
         id: import
         env:
           CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
-        run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT"
+          CACHE_MATCHED_KEY: ${{ steps.assets.outputs.cache-matched-key }}
+          COLD_IMPORT_CONTROL: ${{ steps.cold-control.outputs.cold == 'true' && '1' || '0' }}
+        run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT" "$CACHE_MATCHED_KEY"
       - name: Load every Godot script and scene once
         run: sh tools/ci/prepare_godot.sh load
       - name: Pack the validated import and engine
@@ -283,7 +334,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/ci-godot-tree")" = "$MERGED_TREE"
           echo "tree=$MERGED_TREE" >> "$GITHUB_OUTPUT"
       - name: Save a validated import cache on main or on the branch
-        if: steps.assets.outputs.cache-hit != 'true'
+        if: steps.assets.outputs.cache-hit != 'true' && steps.assets-lookup.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/ci-import.tar
@@ -315,7 +366,11 @@ jobs:
       suite3: ${{ steps.standing.outputs.suite3 }}
       suite4: ${{ steps.standing.outputs.suite4 }}
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source (attempt 1)
+        id: dl_source_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
           path: ${{ runner.temp }}
@@ -325,7 +380,9 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source (attempt 2)
+        if: steps.dl_source_1.outcome != 'success' || steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
@@ -374,7 +431,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source and Godot (attempt 1)
+        id: dl_prepared_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           pattern: ci-prepared-*
           merge-multiple: true
@@ -385,7 +446,17 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source and Godot (attempt 2 after stall or failure)
+        if: steps.dl_prepared_1.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Download prepared source (attempt 2 after truncation)
+        if: steps.dl_prepared_1.outcome == 'success' && steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
@@ -447,7 +518,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source and Godot (attempt 1)
+        id: dl_prepared_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           pattern: ci-prepared-*
           merge-multiple: true
@@ -458,7 +533,17 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source and Godot (attempt 2 after stall or failure)
+        if: steps.dl_prepared_1.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Download prepared source (attempt 2 after truncation)
+        if: steps.dl_prepared_1.outcome == 'success' && steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
@@ -504,7 +589,11 @@ jobs:
     env:
       XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for every Godot run here; never a real profile
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source and Godot (attempt 1)
+        id: dl_prepared_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           pattern: ci-prepared-*
           merge-multiple: true
@@ -515,7 +604,17 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source and Godot (attempt 2 after stall or failure)
+        if: steps.dl_prepared_1.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Download prepared source (attempt 2 after truncation)
+        if: steps.dl_prepared_1.outcome == 'success' && steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source
@@ -565,6 +664,7 @@ jobs:
           GAME_SHARD_COUNT: ${{ needs.changes.outputs.game_shard_count }}
           GODOT_CI_TREE: ${{ needs.changes.outputs.merged_tree }}
           GODOT_CHECKS_BUDGET: 600
+          GODOT_SHARD_JOBS: 3
         run: |
           node trusted-main/tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
           { echo "### Godot checks from the list (shard $GAME_SHARD)"; echo '```'; grep -E '^  [a-z0-9_]+: |^  list: |^Ran |^PASS|^FAIL' "$RUNNER_TEMP/run_checks.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -598,7 +698,11 @@ jobs:
     env:
       XDG_DATA_HOME: ${{ github.workspace }}/.godot_user
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download prepared source and Godot (attempt 1)
+        id: dl_prepared_1
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
         with:
           pattern: ci-prepared-*
           merge-multiple: true
@@ -609,7 +713,17 @@ jobs:
           CI_SOURCE_MODE: soft
         run: |
           eval "$CI_SOURCE_CHECK"
-      - if: steps.source_archive.outputs.ok != 'true'
+      - name: Download prepared source and Godot (attempt 2 after stall or failure)
+        if: steps.dl_prepared_1.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Download prepared source (attempt 2 after truncation)
+        if: steps.dl_prepared_1.outcome == 'success' && steps.source_archive.outputs.ok != 'true'
+        timeout-minutes: 3
         uses: actions/download-artifact@v4
         with:
           name: ci-prepared-source

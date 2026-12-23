@@ -1,23 +1,35 @@
-# Issue 3050: checks.yml does not run on claude/ pushes (a worker's claude/ push usually has no PR: the Board moves the job
-# branch to the same commit, and that branch runs the real checks). When a PR from a claude/ branch opens or gets a new
-# push, start checks.yml for its head with base main, the same selection a push gets. Until that run reports, the
-# required All checks shows as expected (pending), never as passed. Never checks out PR code.
+# Issue 3050 & Issue 4360: checks.yml does not run on claude/ pushes (a worker's claude/ push usually has no PR: the
+# Board moves the job branch to the same commit, and that branch runs the real checks). When a PR from a claude/ branch
+# is updated, reopened, marked ready for review, or dispatched, start checks.yml for its head with base main, the same
+# selection a push gets. Until that run reports, the required All checks shows as expected (pending), never as passed.
+# Never checks out PR code.
 # On pull_request, not pull_request_target: GitHub blocks pull_request_target on public repos by default (startup
 # failure on PR 3071, Dec 6). A same-repo PR gets the write token below; a fork PR is skipped by the job's if.
+# Issue 4360: omit `opened` from pull_request.types because auto_pr.yml creates opus/*, neon/*, codex/*, work/* and
+# muse/* PRs with GITHUB_TOKEN (actor github-actions[bot]); GitHub holds pull_request:opened runs from
+# github-actions[bot] in a pre-job action_required gate before evaluating jobs.*.if, turning every auto_pr PR into a
+# 53-67 min zero-job failure on merge. Single-commit claude/ PRs use ready_for_review, reopened, synchronize, or
+# workflow_dispatch (or dispatch checks.yml directly with base=main).
 name: claude-pr-checks
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    types: [reopened, synchronize, ready_for_review]
     # No branches filter (issue 3215, Dec 9): a stacked claude/ PR whose base is another PR branch gets checks too.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Same-repo claude/ PR branch to run checks.yml for (base main)'
+        required: true
+        type: string
 concurrency:
-  group: claude-pr-checks-${{ github.event.pull_request.number }}
+  group: claude-pr-checks-${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.event.pull_request.number }}
   cancel-in-progress: true
 permissions:
   actions: write
   contents: read
 jobs:
   start-checks:
-    if: ${{ startsWith(github.event.pull_request.head.ref, 'claude/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && startsWith(inputs.branch, 'claude/')) || (startsWith(github.event.pull_request.head.ref, 'claude/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -25,12 +37,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.event.pull_request.head.ref }}
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
         run: |
+          case "$BRANCH" in
+            claude/*) ;;
+            *) echo "::error::Only claude/ branches are allowed"; exit 1 ;;
+          esac
+          case "$BRANCH" in
+            *[![:alnum:]._/-]*) echo "::error::Unsafe characters in branch name"; exit 1 ;;
+          esac
           gh api -X POST "repos/$REPO/actions/workflows/checks.yml/dispatches" -f ref="$BRANCH" -f 'inputs[base]=main'
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "Started checks.yml on $BRANCH via workflow_dispatch (base main)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "Started checks.yml on $BRANCH for PR #$PR (head $SHA, base main)" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$PR_BASE" != "main" ]; then
             # Artoo on PR 3460: a stacked result is only as fresh as the parent revision the child carries.

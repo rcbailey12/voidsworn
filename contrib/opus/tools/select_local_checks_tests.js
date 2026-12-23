@@ -8,10 +8,12 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const {
   ROOT,
+  DEFAULT_REQUIRED_SINGLE_CAP_SEC,
   buildIndex,
   extractDiffSignals,
   getGitChanges,
   selectLocalChecks,
+  formatSummary,
   main,
 } = require('../../../tools/ci/select_local_checks');
 
@@ -278,7 +280,7 @@ console.log(
 
 // 5. Regression tests for strict --budget-sec / --max-checks, unregistered *_check.gd, and escaped literals.
 {
-  // 5a. --budget-sec 1 must NOT silently admit a 12 s check as candidate #1; reports it in skipped with reason "budget".
+  // 5a. --budget-sec 1 must NOT silently admit a 12 s check as candidate #1; reports it in skipped and deferredRequired with reason "budget".
   const tightBudget = selectLocalChecks({
     files: ['godot/fx/thrust_profile.gd'],
     budgetSec: 1,
@@ -288,10 +290,13 @@ console.log(
   assert(tightBudget.selected.every(x => x.seconds <= 1),
     `--budget-sec 1 admitted a check > 1 s: ${JSON.stringify(tightBudget.selected)}`);
   const skippedMove = tightBudget.skipped.find(x => x.name === 'movement_stage2_check');
-  assert(skippedMove, 'movement_stage2_check (12 s) must appear in skipped under --budget-sec 1');
+  assert(skippedMove, 'movement_stage2_check must appear in skipped under --budget-sec 1');
   assert.equal(skippedMove.reason, 'budget');
+  assert(tightBudget.deferredRequired.some(x => x.name === 'movement_stage2_check' && x.reason === 'budget'),
+    'movement_stage2_check must be surfaced in deferredRequired under --budget-sec 1');
+  assert.match(formatSummary(tightBudget), /Deferred required proof.*movement_stage2_check/);
 
-  // 5b. --max-checks 1 must cap even when two direct test files are edited; 2nd direct test goes to skipped ("max-checks").
+  // 5b. --max-checks 1 must cap even when two direct test files are edited; 2nd direct test goes to skipped and deferredRequired ("max-checks").
   const twoDirect = selectLocalChecks({
     files: [
       'godot/audio/test/smoke_lifetime_check.gd',
@@ -305,6 +310,8 @@ console.log(
   const skippedDirect = twoDirect.skipped.find(x => x.direct);
   assert(skippedDirect, 'second direct check must be reported in skipped');
   assert.equal(skippedDirect.reason, 'max-checks');
+  assert(twoDirect.deferredRequired.some(x => x.direct && x.reason === 'max-checks'),
+    'second direct check must be surfaced in deferredRequired');
 
   // 5c. Newly created unregistered godot/**/test/*_check.gd on disk is synthesized as top-priority direct check.
   const tmpGodot = fs.mkdtempSync(path.join(os.tmpdir(), 'select-unreg-'));
@@ -409,8 +416,11 @@ console.log('PASS issue 4242: leaf-only edits to battle_flight, battle_arc_fans 
 }
 console.log('PASS issue 4249: leaf-only edits to fx_death_cut_types, fx_death_plan_math, fx_death_section and fx_death_peel select their checks');
 
-// 8. Issue 4253: the same for the last three leaves split out of fx_death.gd (Wave B3 of 4239). Each leaf-only edit selects
-// the checks that drive it (open bays and end caps, seals and caps, the wreck leash) and nothing else, inside the budget.
+// 8. Issue 4253 & Issue 4360: the same for the last three leaves split out of fx_death.gd (Wave B3 of 4239). Each
+// leaf-only edit selects the checks that drive it (open bays and end caps, seals and caps, the wreck leash) and nothing
+// else. Real measured wreck_contact_check (71s > 60s default) is routed via the bounded required-proof single cap
+// (<= DEFAULT_REQUIRED_SINGLE_CAP_SEC, total CPU <= budgetSec * jobs, deferredRequired empty), while explicit tighter
+// budgets and checks past the bounded cap stay strictly rejected and surfaced in deferredRequired.
 {
   const LEAVES = {
     'godot/fx/fx_death_tears.gd': ['death_interiors_check', 'meridian_death_4103_check', 'death_cut_worker_race_3499_check'],
@@ -427,11 +437,53 @@ console.log('PASS issue 4249: leaf-only edits to fx_death_cut_types, fx_death_pl
     for (const name of want) assert(names.has(name), `${file} alone must select ${name} (got ${[...names].join(', ')})`);
     assert(res.selected.every(x => x.reasons.some(r => r === 'campaign-read' || r.startsWith('anchor:fx_death_'))),
       `${file} alone selects only its anchored checks`);
-    assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
+    assert.equal(res.deferredRequired.length, 0, `${file} alone must not defer any required proof`);
+    assert(res.estimatedCpuSec <= res.budgetSec * res.jobs, `${file} alone stays inside the parallel CPU budget`);
+    const needsExtended = res.selected.some(x => x.seconds > res.budgetSec);
+    if (needsExtended) {
+      assert(res.estimatedWallSec <= res.requiredSingleCapSec,
+        `${file} alone stays inside the bounded required single cap (${res.requiredSingleCapSec}s)`);
+      assert(res.extendedProof.some(x => x.name === 'wreck_contact_check'),
+        `${file} reports wreck_contact_check in extendedProof`);
+      assert.match(formatSummary(res), /Extended required proof.*wreck_contact_check/);
+    } else {
+      assert(res.estimatedWallSec <= res.budgetSec, `${file} alone stays inside the default budget`);
+      assert.equal(res.extendedProof.length, 0);
+    }
     const lines = [];
     main(['--files', file, '--json'], ROOT, line => lines.push(line));
     const cli = new Set(JSON.parse(lines.join('\n')).selected.map(x => x.name));
     for (const name of want) assert(cli.has(name), `--files ${file} must select ${name}`);
   }
+
+  // Tight explicit budget (< 60s) must NOT use the extended cap: omit > 30s anchors and surface them in deferredRequired.
+  const tightLeash = selectLocalChecks({
+    files: ['godot/fx/fx_death_leash.gd'],
+    budgetSec: 30,
+    jobs: 4,
+    index: sharedIndex,
+  });
+  assert(tightLeash.selected.every(x => x.seconds <= 30), 'explicit --budget-sec 30 must strictly cap single checks');
+  assert(tightLeash.deferredRequired.some(x => x.name === 'wreck_contact_check' && x.reason === 'budget'),
+    'wreck_contact_check must be surfaced in deferredRequired under --budget-sec 30');
+
+  // Even at default budget 60s, a required check exceeding DEFAULT_REQUIRED_SINGLE_CAP_SEC (90s) is rejected and deferred.
+  const tmpOver = fs.mkdtempSync(path.join(os.tmpdir(), 'select-overcap-'));
+  try {
+    fs.mkdirSync(path.join(tmpOver, 'tools/ci'), { recursive: true });
+    fs.mkdirSync(path.join(tmpOver, 'fx/test'), { recursive: true });
+    fs.writeFileSync(path.join(tmpOver, 'tools/ci/godot_checks.txt'),
+      'headless|fx/test/breach_lod_plates_perf_check.gd|-|-|fixture\n');
+    fs.writeFileSync(path.join(tmpOver, 'tools/ci/godot_check_times.txt'),
+      `breach_lod_plates_perf_check ${DEFAULT_REQUIRED_SINGLE_CAP_SEC + 30}\n`);
+    fs.writeFileSync(path.join(tmpOver, 'fx/test/breach_lod_plates_perf_check.gd'),
+      'extends SceneTree\nfunc _init(): quit(0)\n');
+    const overRes = selectLocalChecks({ files: ['godot/fx/fx_breach.gd'], godotDir: tmpOver });
+    assert.equal(overRes.selected.length, 0, 'check past DEFAULT_REQUIRED_SINGLE_CAP_SEC must not be admitted');
+    assert(overRes.deferredRequired.some(x => x.name === 'breach_lod_plates_perf_check' && x.reason === 'budget'),
+      'check past DEFAULT_REQUIRED_SINGLE_CAP_SEC must be surfaced in deferredRequired');
+  } finally {
+    fs.rmSync(tmpOver, { recursive: true, force: true });
+  }
 }
-console.log('PASS issue 4253: leaf-only edits to fx_death_tears, fx_death_caps and fx_death_leash select their checks');
+console.log('PASS issue 4253: leaf-only edits to fx_death_tears, fx_death_caps and fx_death_leash select their checks (bounded extended + deferred required proof)');

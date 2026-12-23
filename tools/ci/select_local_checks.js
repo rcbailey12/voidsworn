@@ -16,6 +16,10 @@ const GODOT_DIR = path.join(ROOT, 'godot');
 
 const DEFAULT_MAX_CHECKS = 35;
 const DEFAULT_BUDGET_SEC = 60;
+// Bounded single-check cap for required proofs (direct tests and invariant anchors) at the default 60s budget
+// so an essential check measured slightly above 60s (e.g. wreck_contact_check at 71s) is not silently dropped.
+// Tighter explicit caller budgets (< DEFAULT_BUDGET_SEC) stay strictly capped at budgetSec.
+const DEFAULT_REQUIRED_SINGLE_CAP_SEC = 90;
 const DEFAULT_JOBS = 4;
 const DEFAULT_CHECK_SEC = 10;
 const HUB_FANOUT_LIMIT = 25;
@@ -583,21 +587,31 @@ function selectLocalChecks({
   const idx = index || buildIndex(godotDir);
   const N = idx.checks.length;
 
+  const effJobsEarly = Math.max(1, Number(jobs) || DEFAULT_JOBS);
+  const effMaxEarly = Math.max(1, Number(maxChecks) || DEFAULT_MAX_CHECKS);
+  const effBudgetEarly = Number(budgetSec) >= 0 ? Number(budgetSec) : DEFAULT_BUDGET_SEC;
+  const requiredSingleCapEarly = effBudgetEarly > 0
+    ? (effBudgetEarly >= DEFAULT_BUDGET_SEC ? Math.max(effBudgetEarly, DEFAULT_REQUIRED_SINGLE_CAP_SEC) : effBudgetEarly)
+    : Infinity;
+
   const gameFiles = normFiles.filter(isGameRelatedFile);
   if (!gameFiles.length) {
     return {
       files: normFiles,
       selected: [],
       skipped: [],
+      extendedProof: [],
+      deferredRequired: [],
       totalRegistered: N,
       matchedCandidates: 0,
       skippedCount: N,
       skippedCandidates: 0,
       estimatedCpuSec: 0,
       estimatedWallSec: 0,
-      maxChecks,
-      budgetSec,
-      jobs,
+      maxChecks: effMaxEarly,
+      budgetSec: effBudgetEarly,
+      requiredSingleCapSec: Number.isFinite(requiredSingleCapEarly) ? requiredSingleCapEarly : 0,
+      jobs: effJobsEarly,
       elapsedMs: Date.now() - t0,
     };
   }
@@ -795,47 +809,62 @@ function selectLocalChecks({
   });
 
   // Enforce maxChecks and parallel wall-clock budgetSec strictly from candidate #1 (direct tests sorted first).
-  const effJobs = Math.max(1, Number(jobs) || DEFAULT_JOBS);
-  const effMax = Math.max(1, Number(maxChecks) || DEFAULT_MAX_CHECKS);
-  const effBudget = Number(budgetSec) >= 0 ? Number(budgetSec) : DEFAULT_BUDGET_SEC;
+  // Required proofs (direct edited tests and invariant anchors) get a bounded extended single-check cap
+  // (DEFAULT_REQUIRED_SINGLE_CAP_SEC) only at or above the default budget, while still obeying total cpuBudget
+  // and maxChecks. Any required proof omitted for budget or max-checks is surfaced in deferredRequired.
+  const effJobs = effJobsEarly;
+  const effMax = effMaxEarly;
+  const effBudget = effBudgetEarly;
   const cpuBudget = effBudget > 0 ? effBudget * effJobs : Infinity;
   const singleCap = effBudget > 0 ? effBudget : Infinity;
+  const requiredSingleCap = requiredSingleCapEarly;
+  const isRequiredProof = cand => cand.direct || cand.reasons.some(r => r.startsWith('anchor:'));
 
   const selected = [];
   const skipped = [];
+  const extendedProof = [];
+  const deferredRequired = [];
   let cpuSec = 0;
   let maxSingleSec = 0;
 
   for (const cand of candidates) {
+    const required = isRequiredProof(cand);
+    const candSingleCap = required ? requiredSingleCap : singleCap;
+    const makeSkipped = reason => ({
+      name: cand.rec.name,
+      script: cand.rec.script,
+      path: 'godot/' + cand.rec.script,
+      kind: cand.rec.kind || 'headless',
+      seconds: cand.rec.seconds,
+      direct: cand.direct,
+      ...(cand.rec.unregistered ? { unregistered: true } : {}),
+      score: cand.score,
+      reasons: cand.reasons,
+      reason,
+    });
     if (selected.length >= effMax) {
-      skipped.push({
-        name: cand.rec.name,
-        script: cand.rec.script,
-        path: 'godot/' + cand.rec.script,
-        kind: cand.rec.kind || 'headless',
-        seconds: cand.rec.seconds,
-        direct: cand.direct,
-        ...(cand.rec.unregistered ? { unregistered: true } : {}),
-        score: cand.score,
-        reason: 'max-checks',
-      });
+      const entry = makeSkipped('max-checks');
+      skipped.push(entry);
+      if (required) deferredRequired.push(entry);
       continue;
     }
-    if (effBudget > 0 && (cand.rec.seconds > singleCap || cpuSec + cand.rec.seconds > cpuBudget)) {
-      skipped.push({
-        name: cand.rec.name,
-        script: cand.rec.script,
-        path: 'godot/' + cand.rec.script,
-        kind: cand.rec.kind || 'headless',
-        seconds: cand.rec.seconds,
-        direct: cand.direct,
-        ...(cand.rec.unregistered ? { unregistered: true } : {}),
-        score: cand.score,
-        reason: 'budget',
-      });
+    if (effBudget > 0 && (cand.rec.seconds > candSingleCap || cpuSec + cand.rec.seconds > cpuBudget)) {
+      const entry = makeSkipped('budget');
+      skipped.push(entry);
+      if (required) deferredRequired.push(entry);
       continue;
     }
     selected.push(cand);
+    if (required && effBudget > 0 && cand.rec.seconds > effBudget) {
+      extendedProof.push({
+        name: cand.rec.name,
+        script: cand.rec.script,
+        path: 'godot/' + cand.rec.script,
+        seconds: cand.rec.seconds,
+        direct: cand.direct,
+        reasons: cand.reasons,
+      });
+    }
     cpuSec += cand.rec.seconds;
     if (cand.rec.seconds > maxSingleSec) maxSingleSec = cand.rec.seconds;
   }
@@ -863,6 +892,8 @@ function selectLocalChecks({
     files: normFiles,
     selected: outSelected,
     skipped,
+    extendedProof,
+    deferredRequired,
     totalRegistered: N,
     matchedCandidates: candidates.length,
     skippedCount: N - selectedRegisteredCount,
@@ -871,6 +902,7 @@ function selectLocalChecks({
     estimatedWallSec,
     maxChecks: effMax,
     budgetSec: effBudget,
+    requiredSingleCapSec: Number.isFinite(requiredSingleCap) ? requiredSingleCap : 0,
     jobs: effJobs,
     elapsedMs: Date.now() - t0,
   };
@@ -886,6 +918,18 @@ function formatSummary(result) {
   for (const item of result.selected) {
     lines.push(
       `  godot/${item.script} (${item.seconds}s, score=${item.score}) - ${item.reasons.join('; ')}`
+    );
+  }
+  if (result.extendedProof && result.extendedProof.length) {
+    const ext = result.extendedProof.map(x => `${x.name} (${x.seconds}s)`).join(', ');
+    lines.push(
+      `Extended required proof (> ${result.budgetSec}s single cap, <= ${result.requiredSingleCapSec}s): ${ext}`
+    );
+  }
+  if (result.deferredRequired && result.deferredRequired.length) {
+    const def = result.deferredRequired.map(x => `${x.name} (${x.seconds}s, ${x.reason})`).join(', ');
+    lines.push(
+      `Deferred required proof (omitted by budget/max-checks; run --full or CI): ${def}`
     );
   }
   lines.push(
@@ -971,6 +1015,7 @@ module.exports = {
   GODOT_DIR,
   DEFAULT_MAX_CHECKS,
   DEFAULT_BUDGET_SEC,
+  DEFAULT_REQUIRED_SINGLE_CAP_SEC,
   DEFAULT_JOBS,
   INVARIANT_ANCHORS,
   parseHeadlessChecks,

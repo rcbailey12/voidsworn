@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
+const shadow = require('../../../tools/ci/import_shadow.js');
 
 const root = path.resolve(__dirname, '../../..');
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
@@ -35,17 +36,24 @@ const outputFile = path.join(tmp, 'output.txt');
 const cache = path.join(temp, 'ci-import.tar');
 const TREE = 'c'.repeat(40);
 const MANIFEST = 'godot/.godot/ci_import_manifest.sha256';
+const TRACKED_META = 'godot/.godot/ci_import_tracked_meta.json';
 
+// Fake Godot using real Godot-style <basename>-<md5("res://" + rel)> stems and reading .import options + addon scripts
+// so partial restore tests prove changed .import options, removed/renamed assets, and changed importer/helper scripts!
 const FAKE_GODOT = `'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const args = process.argv.slice(2);
 const sum = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const md5 = s => crypto.createHash('md5').update(s).digest('hex');
 if (!args.includes('--import')) process.exit(3);
 if (process.env.FAKE_IMPORT_FAIL) { console.log('ERROR: fake import failure'); process.exit(1); }
 if (!fs.existsSync('godot/fx/test/.gdignore')) { console.log('ERROR: fx/test was not hidden'); process.exit(1); }
 const out = 'godot/.godot/imported';
 fs.mkdirSync(out, { recursive: true });
+fs.mkdirSync('godot/.godot/editor', { recursive: true });
 fs.writeFileSync('godot/.godot/uid_cache.bin', String(Math.random()));
+fs.writeFileSync('godot/.godot/editor/filesystem_cache10', 'fs-cache');
+const addonTag = fs.existsSync('godot/addons/test_imp/plugin.gd') ? fs.readFileSync('godot/addons/test_imp/plugin.gd', 'utf8').trim() : 'none';
 let reimported = 0;
 const walk = dir => {
   if (fs.existsSync(path.join(dir, '.gdignore'))) return;
@@ -53,12 +61,17 @@ const walk = dir => {
     const full = dir + '/' + e.name;
     if (e.isDirectory()) { if (e.name !== '.godot') walk(full); continue; }
     if (!e.name.endsWith('.png')) continue;
-    const name = full.slice('godot/'.length).replace(/\\//g, '_');
-    const md5 = out + '/' + name + '.md5';
+    const rel = full.slice('godot/'.length);
+    const stem = e.name + '-' + md5('res://' + rel);
+    const ctex = out + '/' + stem + '.ctex';
+    const md5File = out + '/' + stem + '.md5';
     const want = sum(full);
-    if (!fs.existsSync(md5) || fs.readFileSync(md5, 'utf8') !== want) {
-      fs.writeFileSync(out + '/' + name + '.ctex', 'imported:' + fs.readFileSync(full, 'utf8'));
-      fs.writeFileSync(md5, want);
+    const opts = fs.existsSync(full + '.import') ? fs.readFileSync(full + '.import', 'utf8').trim() : 'default';
+    // Emulates real Godot: skips reimport if source_md5 and output exist (does NOT re-check .import options or addon
+    // scripts on its own, which is why prefix invalidation and prune-partial are required!).
+    if (!fs.existsSync(md5File) || !fs.existsSync(ctex) || fs.readFileSync(md5File, 'utf8') !== want) {
+      fs.writeFileSync(ctex, 'imported:' + fs.readFileSync(full, 'utf8') + '|opts:' + opts + '|addon:' + addonTag);
+      fs.writeFileSync(md5File, want);
       reimported++;
     }
     if (!fs.existsSync(full + '.import')) fs.writeFileSync(full + '.import', 'uid="uid://fresh' + Math.random() + '"\\n');
@@ -81,7 +94,10 @@ function fixture() {
   fs.mkdirSync(temp);
   git('init', '-q', '-b', 'main');
   write('tools/ci/prepare_godot.sh', fs.readFileSync(path.join(root, 'tools/ci/prepare_godot.sh')));
+  write('tools/ci/import_shadow.js', fs.readFileSync(path.join(root, 'tools/ci/import_shadow.js')));
   write('godot/project.godot', 'config_version=5\n');
+  write('godot/addons/test_imp/plugin.cfg', '[plugin]\nscript="plugin.gd"\n');
+  write('godot/addons/test_imp/plugin.gd', 'v1\n');
   write('godot/ui/a.png', 'A1');
   write('godot/ui/b.png', 'B1');
   write('godot/ui/b.png.import', 'tracked settings for b\n');
@@ -98,6 +114,9 @@ function fixture() {
 }
 
 const GODOT = fixture();
+const stemOf = rel => shadow.importStemOf(rel);
+const A_CTEX = 'godot/.godot/imported/' + stemOf('godot/ui/a.png') + '.ctex';
+const B_CTEX = 'godot/.godot/imported/' + stemOf('godot/ui/b.png') + '.ctex';
 
 function prepare(args, env = {}) {
   fs.writeFileSync(fakeLog, '');
@@ -178,7 +197,7 @@ function archiveFrom(name, files, { manifest = true } = {}) {
 // godot/.godot and a stale untracked .import sidecar have already unpacked.
 function truncatedArchive() {
   const whole = archiveFrom('trunc-src', {
-    'godot/.godot/imported/ui_a.png.ctex': 'stale bytes from a damaged cache',
+    [A_CTEX]: 'stale bytes from a damaged cache',
     'godot/.godot/debris_4086.bin': 'debris',
     'godot/ui/a.png.import': 'uid="uid://stale4086"\n',
     'godot/.godot/zz_big.bin': Buffer.alloc(64 * 1024, 7),
@@ -192,39 +211,33 @@ const markerlessArchive = () => archiveFrom('empty-src', { 'godot/.godot/editor/
 
 // Review round 1, case (c): a foreign archive that holds import state and new copies of tracked files.
 const foreignFiles = {
-  'godot/.godot/imported/ui_a.png.ctex': 'imported:FOREIGN',
+  [A_CTEX]: 'imported:FOREIGN',
   'godot/.godot/debris_4086.bin': 'debris',
   'godot/ui/b.png.import': 'foreign settings that must never land\n',
   'godot/battle/battle.gd.uid': 'uid://foreign_battle\n',
 };
 
-function keyUnchanged() {
+function keyImportInputsAndPrefix() {
   const r = prepare(['key']);
   assert.equal(r.status, 0, r.out);
-  const key = r.out.trim();
-  assert.match(key, /^godot-import-exact-v1-[0-9a-f]{40}-[0-9a-f]{40}-[0-9a-f]{64}$/, 'the production namespace and shape');
+  const key = r.stdout.trim();
+  assert.match(key, /^godot-import-inputs-v2-[0-9a-f]{16}-[0-9a-f]{16}-[0-9a-f]{16}-[0-9a-f]{64}$/, 'production import-inputs v2 shape');
   const engine = crypto.createHash('sha256').update(fs.readFileSync(path.join(tmp, 'bin/godot'))).digest('hex');
-  assert.equal(key, `godot-import-exact-v1-${git('rev-parse', 'HEAD:godot')}-${git('hash-object', 'tools/ci/prepare_godot.sh')}-${engine}`);
-  // The key branch is the same text as before issue 4086, so the derivation cannot drift with this change.
-  const script = fs.readFileSync(path.join(root, 'tools/ci/prepare_godot.sh'), 'utf8');
-  assert.ok(script.includes([
-    '  key)',
-    "    # Git's tree includes names, contents and modes, including settings, assets, scripts and UIDs.",
-    '    # Include the actual engine and this script (import options and cache layout) in the exact key.',
-    '    project=$(git rev-parse HEAD:godot)',
-    '    recipe=$(git hash-object "$0")',
-    '    engine=$(sha256sum < "$GODOT")',
-    "    printf 'godot-import-exact-v1-%s-%s-%s\\n' \"$project\" \"$recipe\" \"${engine%% *}\"",
-    '    ;;',
-  ].join('\n')), 'the key branch of prepare_godot.sh is unchanged');
-  // Prepare Godot still restores and saves only that exact key: no restore-keys fallback.
+  const want = shadow.keysFromRepo(engine, repo);
+  assert.equal(key, want.winner_key);
+  assert.equal(r.output, `key=${want.winner_key}\nprefix=${want.winner_prefix}\n`, 'key writes both key and prefix to GITHUB_OUTPUT');
+  const ghOut = prepare(['key', '--github-output']);
+  assert.equal(ghOut.status, 0, ghOut.out);
+  assert.equal(ghOut.stdout, `key=${want.winner_key}\nprefix=${want.winner_prefix}\n`);
+  assert.equal(ghOut.output, `key=${want.winner_key}\nprefix=${want.winner_prefix}\n`);
+  // checks.yml and cache_warm.yml both use prepare_godot.sh key --github-output, restore-keys, CACHE_MATCHED_KEY, and cold control.
   const checks = fs.readFileSync(path.join(root, '.github/workflows/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
   const engineJob = checks.split('\n  godot-prepare:\n')[1].split('\n  standing-checks:')[0];
-  assert.match(engineJob, /key=\$\(sh tools\/ci\/prepare_godot\.sh key\)/);
-  assert.match(engineJob, /name: Restore only an exact import cache\n +id: assets\n +uses: actions\/cache\/restore@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/ci-import\.tar\n +key: \$\{\{ steps\.asset-key\.outputs\.key \}\}\n +- name:/);
-  assert.match(engineJob, /Save a validated import cache on main or on the branch\n +if: steps\.assets\.outputs\.cache-hit != 'true'\n +uses: actions\/cache\/save@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/ci-import\.tar\n +key: \$\{\{ steps\.asset-key\.outputs\.key \}\}\n/);
-  assert.doesNotMatch(engineJob, /restore-keys/);
-  console.log('PASS exact key: same derivation, text and godot-import-exact-v1- namespace; restore and save stay exact-key only');
+  assert.match(engineJob, /run: sh tools\/ci\/prepare_godot\.sh key --github-output/);
+  assert.match(engineJob, /restore-keys: \|\n +\$\{\{ steps\.asset-key\.outputs\.prefix \}\}/);
+  assert.match(engineJob, /CACHE_MATCHED_KEY: \$\{\{ steps\.assets\.outputs\.cache-matched-key \}\}/);
+  assert.match(engineJob, /COLD_IMPORT_CONTROL:/);
+  console.log('PASS import-inputs key: prepare_godot.sh emits godot-import-inputs-v2 primary key and importer-aware prefix');
 }
 
 const noStage = label => {
@@ -239,12 +252,13 @@ function coldThenExact() {
   assert.match(cold.out, /Asset import: cache miss, \d+ s, exit 0/);
   assert.equal(cold.output, 'hit=miss\n');
   assert.equal(cold.reimported, 2, 'a.png and b.png import; fx/test stays hidden');
-  const before = fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex'));
+  const before = fs.readFileSync(path.join(repo, A_CTEX));
   const sidecar = fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8');
   const valid = pack();
   // Review round 1 (d): the archive lists every payload file in its manifest, one sha256 line each.
   const names = tarMembers(valid).map(m => m.name);
   assert.ok(names.includes(MANIFEST), names.join());
+  assert.ok(names.includes(TRACKED_META), 'archive carries tracked .import metadata for partial-restore pruning');
   const lines = fs.readFileSync(path.join(repo, MANIFEST), 'utf8').trim().split('\n');
   assert.deepEqual(lines.map(l => l.replace(/^[0-9a-f]{64} [ *]/, '')).sort(), names.filter(n => n !== MANIFEST && !n.endsWith('/')).sort(),
     'one manifest line for every archived file but the manifest itself');
@@ -258,9 +272,10 @@ function coldThenExact() {
   assert.equal(exact.output, 'hit=exact\n');
   assert.equal(exact.reimported, 0, 'an exact restore reimports nothing');
   assert.match(fs.readFileSync(summaryFile, 'utf8'), /Asset import: cache exact/);
-  assert.ok(fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex')).equals(before), 'restored bytes are the packed bytes');
+  assert.ok(fs.readFileSync(path.join(repo, A_CTEX)).equals(before), 'restored bytes are the packed bytes');
   assert.equal(fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8'), sidecar, 'the untracked sidecar is restored');
   assert.ok(!fs.existsSync(path.join(repo, MANIFEST)), 'the manifest is archive metadata, not import state');
+  assert.ok(!fs.existsSync(path.join(repo, TRACKED_META)), 'tracked metadata is removed after restore');
   noStage('exact restore');
   console.log('PASS valid archive: cold miss imports 2; the pack carries a complete sha256 manifest and restores as an exact hit, ' +
     'byte for byte, reimporting 0, with no manifest or staging folder left');
@@ -270,7 +285,7 @@ function coldThenExact() {
 function damaged(valid) {
   const members = tarMembers(valid);
   // (a) one flipped bit inside an imported file: still a valid tar archive that unpacks without complaint.
-  const ctex = members.find(m => m.name === 'godot/.godot/imported/ui_a.png.ctex');
+  const ctex = members.find(m => m.name === A_CTEX);
   const bitFlip = Buffer.from(valid);
   bitFlip[ctex.data + 3] ^= 0x04;
   // (b) cut at a 512-byte member boundary: GNU tar reads it to the end and exits 0, and godot/.godot/imported is there.
@@ -298,9 +313,9 @@ function damaged(valid) {
     // (c) a foreign archive that would overwrite tracked .import and .uid files, without and with a manifest.
     ['foreign, no manifest', archiveFrom('foreign-bare', foreignFiles, { manifest: false }), /^it has no sha256 manifest/],
     ['foreign over tracked files', archiveFrom('foreign-signed', foreignFiles), /^it would overwrite tracked files$/],
-    ['outside godot/', archiveFrom('outside', { 'godot/.godot/imported/ui_a.png.ctex': 'x', 'ci-godot-tree': TREE }),
+    ['outside godot/', archiveFrom('outside', { [A_CTEX]: 'x', 'ci-godot-tree': TREE }),
       /^its top level is not exactly godot\/$/],
-    ['not a sidecar', archiveFrom('not-sidecar', { 'godot/.godot/imported/ui_a.png.ctex': 'x', 'godot/battle/added.gd': 'extends Node\n' }),
+    ['not a sidecar', archiveFrom('not-sidecar', { [A_CTEX]: 'x', 'godot/battle/added.gd': 'extends Node\n' }),
       /^it holds files outside godot\/\.godot that are not \.import or \.uid sidecars$/],
   ];
   for (const [name, bytes, why] of cases) {
@@ -316,7 +331,7 @@ function damaged(valid) {
     assert.equal(r.reimported, 2, name + ': a genuine cold import of every asset');
     assert.ok(!fs.existsSync(path.join(repo, 'godot/.godot/debris_4086.bin')), name + ': no partial godot/.godot debris');
     assert.ok(!fs.existsSync(path.join(repo, 'godot/.godot/zz_big.bin')), name + ': no partly written file');
-    assert.equal(fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex'), 'utf8'), 'imported:A1', name + ': fresh import, not stale bytes');
+    assert.match(fs.readFileSync(path.join(repo, A_CTEX), 'utf8'), /^imported:A1\|/, name + ': fresh import, not stale bytes');
     assert.match(fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8'), /uid:\/\/fresh/, name + ': no stale sidecar');
     assert.equal(fs.readFileSync(path.join(repo, 'godot/ui/b.png.import'), 'utf8'), 'tracked settings for b\n', name + ': tracked .import kept');
     assert.equal(fs.readFileSync(path.join(repo, 'godot/battle/battle.gd.uid'), 'utf8'), 'uid://tracked_battle\n', name + ': tracked .uid kept');
@@ -352,6 +367,119 @@ function damaged(valid) {
     'pack restores exactly; import failures still fail');
 }
 
+// Issue 4360 (Artoo review): verify partial (prefix) restore, changed .import options, removed/renamed assets,
+// importer/addon/helper prefix invalidation, damaged partial fallback, and cold import control.
+function partialAndColdControl(valid) {
+  const snapshotImported = () => {
+    const dir = path.join(repo, 'godot/.godot/imported');
+    const out = {};
+    for (const f of fs.readdirSync(dir).sort()) out[f] = fs.readFileSync(path.join(dir, f), 'utf8');
+    return out;
+  };
+  const keyAndPrefix = () => {
+    const r = prepare(['key', '--github-output']);
+    assert.equal(r.status, 0, r.out);
+    return Object.fromEntries(r.stdout.trim().split('\n').map(l => l.split(/=(.*)/s).slice(0, 2)));
+  };
+  const baseHead = git('rev-parse', 'HEAD');
+  const baseKeys = keyAndPrefix();
+
+  // 1. Cold import control skips restore even when a valid archive sits on disk, and labels output separately.
+  reset();
+  fs.writeFileSync(cache, valid);
+  const coldCtrl = prepare(['import', 'true', baseKeys.key], { COLD_IMPORT_CONTROL: '1' });
+  assert.equal(coldCtrl.status, 0, coldCtrl.out);
+  assert.equal(coldCtrl.output, 'hit=cold-control\n');
+  assert.match(coldCtrl.out, /Asset import: cache cold-control \(imported cold\), \d+ s, exit 0/);
+  assert.equal(coldCtrl.reimported, 2, 'cold control ignores cached archive and imports all assets cold');
+
+  // 2. Partial restore with modified tracked .import options ([params]): prune-partial removes ONLY b.png's stale
+  //    imported output so Godot reimports b.png with new options while a.png stays warm, matching cold control.
+  write('godot/ui/b.png.import', 'tracked settings for b v2 (changed channel remap)\n');
+  git('commit', '-qam', 'change tracked .import options');
+  const optKeys = keyAndPrefix();
+  assert.notEqual(optKeys.key, baseKeys.key, 'changed tracked .import changes primary key');
+  assert.equal(optKeys.prefix, baseKeys.prefix, 'changed tracked .import options keep prefix for incremental restore');
+  reset();
+  const coldOpts = prepare(['import', 'false']);
+  assert.equal(coldOpts.status, 0, coldOpts.out);
+  const expectedOpts = snapshotImported();
+  reset();
+  fs.writeFileSync(cache, valid);
+  const partialOpts = prepare(['import', 'false', baseKeys.key]);
+  assert.equal(partialOpts.status, 0, partialOpts.out);
+  assert.equal(partialOpts.output, 'hit=partial\n');
+  assert.match(partialOpts.out, /Asset import: cache partial, \d+ s, exit 0/);
+  assert.equal(partialOpts.reimported, 1, 'only b.png reimported; a.png stayed warm from partial cache');
+  assert.deepEqual(snapshotImported(), expectedOpts, 'partial restore after tracked .import edit matches cold control byte-for-byte');
+  assert.match(fs.readFileSync(path.join(repo, B_CTEX), 'utf8'), /opts:tracked settings for b v2/);
+  assert.ok(!fs.existsSync(path.join(repo, TRACKED_META)));
+
+  // 3. Partial restore after removing and renaming assets: orphan imported outputs and orphan untracked .import
+  //    sidecars are pruned so final imported folder matches cold control with zero extra or missing files.
+  git('mv', 'godot/ui/a.png', 'godot/ui/a_moved.png');
+  git('commit', '-qam', 'rename a.png to a_moved.png');
+  const renameKeys = keyAndPrefix();
+  assert.notEqual(renameKeys.key, optKeys.key);
+  assert.equal(renameKeys.prefix, baseKeys.prefix);
+  reset();
+  const coldRename = prepare(['import', 'false']);
+  assert.equal(coldRename.status, 0, coldRename.out);
+  const expectedRename = snapshotImported();
+  reset();
+  fs.writeFileSync(cache, valid);
+  const partialRename = prepare(['import', 'false', baseKeys.key]);
+  assert.equal(partialRename.status, 0, partialRename.out);
+  assert.equal(partialRename.output, 'hit=partial\n');
+  assert.deepEqual(snapshotImported(), expectedRename, 'partial restore after rename matches cold control with zero orphan imports');
+  assert.ok(!fs.existsSync(path.join(repo, 'godot/ui/a.png.import')), 'orphan untracked .import sidecar for removed a.png was pruned');
+
+  // 4. Corrupted partial archive and partial archive without tracked metadata both fall back cold cleanly.
+  reset();
+  fs.writeFileSync(cache, Buffer.from('corrupt partial archive'));
+  const badPartial = prepare(['import', 'false', baseKeys.key]);
+  assert.equal(badPartial.status, 0, badPartial.out);
+  assert.equal(badPartial.output, 'hit=damaged\n');
+  assert.match(badPartial.out, /::warning::Prepare Godot: the partial import cache was refused/);
+  assert.equal(badPartial.reimported, 2);
+  assert.deepEqual(snapshotImported(), expectedRename);
+  reset();
+  const noMeta = archiveFrom('partial-no-meta', { [B_CTEX]: 'stale', 'godot/.godot/imported/x.md5': 'stale' });
+  fs.writeFileSync(cache, noMeta);
+  const missingMetaPartial = prepare(['import', 'false', baseKeys.key]);
+  assert.equal(missingMetaPartial.status, 0, missingMetaPartial.out);
+  assert.equal(missingMetaPartial.output, 'hit=damaged\n');
+  assert.match(missingMetaPartial.out, /missing tracked import metadata/);
+  assert.equal(missingMetaPartial.reimported, 2);
+  assert.deepEqual(snapshotImported(), expectedRename);
+
+  // 5. Changed addon script, helper script, or project.godot invalidates the PREFIX too (so old archive is never matched).
+  write('godot/addons/test_imp/plugin.gd', 'v2\n');
+  git('commit', '-qam', 'change addon script');
+  const addonKeys = keyAndPrefix();
+  assert.notEqual(addonKeys.prefix, baseKeys.prefix, 'addon script change must invalidate prefix');
+  assert.notEqual(addonKeys.key, baseKeys.key);
+  write('godot/tools/custom_post.gd', 'const H = preload("res://tools/custom_helper.gd")\n');
+  write('godot/tools/custom_helper.gd', 'v1\n');
+  write('godot/ui/b.png.import', '[params]\nimport_script/path="res://tools/custom_post.gd"\n');
+  git('add', '-A');
+  git('commit', '-qam', 'add .import-referenced script and helper');
+  const scriptKeys = keyAndPrefix();
+  assert.notEqual(scriptKeys.prefix, addonKeys.prefix, 'adding a .import-referenced script must invalidate prefix');
+  write('godot/tools/custom_helper.gd', 'v2\n');
+  git('commit', '-qam', 'edit transitive helper of .import script');
+  const helperKeys = keyAndPrefix();
+  assert.notEqual(helperKeys.prefix, scriptKeys.prefix, 'editing a transitive helper of a .import script must invalidate prefix');
+  write('godot/battle/battle.gd', 'extends Node2D\n');
+  git('commit', '-qam', 'ordinary gameplay script edit');
+  assert.deepEqual(keyAndPrefix(), helperKeys, 'ordinary .gd script edit keeps both primary key and prefix');
+
+  // Restore repo back to baseHead for subcommands().
+  git('reset', '--hard', '-q', baseHead);
+  git('clean', '-fdq');
+  console.log('PASS partial restore & cold control: cold control isolated, changed .import options and renamed assets match cold control byte-for-byte, corrupt/metadata-less partial falls back cold, addon/helper/.import scripts invalidate prefix');
+}
+
 // The subcommands the issue 3975 shadow calls: archive writes the same layout, restore promotes or refuses with a reason.
 function subcommands() {
   reset();
@@ -365,7 +493,8 @@ function subcommands() {
   const restored = prepare(['restore', tar]);
   assert.equal(restored.status, 0, restored.out);
   assert.equal(restored.stdout, '', 'nothing printed on success');
-  assert.equal(fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex'), 'utf8'), 'imported:A1');
+  assert.match(fs.readFileSync(path.join(repo, A_CTEX), 'utf8'), /^imported:A1\|/);
+  assert.ok(!fs.existsSync(path.join(repo, TRACKED_META)), 'restore removes tracked metadata');
   reset();
   fs.writeFileSync(tar, archiveFrom('foreign-shadow', foreignFiles));
   const refused = prepare(['restore', tar]);
@@ -380,11 +509,12 @@ function subcommands() {
 }
 
 try {
-  keyUnchanged();
+  keyImportInputsAndPrefix();
   const valid = coldThenExact();
   damaged(valid);
+  partialAndColdControl(valid);
   subcommands();
-  console.log('PASS prepare_godot_recovery_4086_tests: exact key unchanged, manifest-verified staged restore, refused archives import cold');
+  console.log('PASS prepare_godot_recovery_4086_tests: import-inputs key + prefix, manifest-verified exact/partial restore, cold control, refused archives import cold');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

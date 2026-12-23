@@ -199,15 +199,25 @@ async function replays() {
   assert.equal(routes('claude/project-thread-x').checks, true, 'a dispatched claude/ run is still a checks branch');
   assert.match(checks, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}base:/m);
   const start = workflow('claude_pr_checks.yml');
-  assert.match(start, /^ {2}pull_request:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.match(start, /^ {2}pull_request:\n {4}types: \[reopened, synchronize, ready_for_review\]/m,
+    'issue 4360: omit opened so auto_pr.yml github-actions[bot] PRs never hit pre-job action_required -> 60m failure');
+  assert.doesNotMatch(start, /types: \[[^\]]*\bopened\b/, 'opened triggers pre-job action_required on github-actions[bot] auto_pr PRs');
+  assert.match(start, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}branch:/m, 'single-commit claude/ PRs can dispatch directly');
   assert.doesNotMatch(start, /^ {4}branches:/m, 'issue 3215: stacked claude/ PRs (base not main) get checks too');
   assert.doesNotMatch(start, /^ {2}pull_request_target:/m, 'GitHub blocks pull_request_target on public repos (PR 3071 startup failure)');
   assert.match(start, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.doesNotMatch(start, /actions\/checkout/, 'never checks out PR code');
   assert.doesNotMatch(runBlock(start, 'Start checks.yml for the PR head', 10), /\$\{\{/, 'PR values reach the shell through env only');
   assert.match(start, /gh api -X POST "repos\/\$REPO\/actions\/workflows\/checks\.yml\/dispatches" -f ref="\$BRANCH" -f 'inputs\[base\]=main'/);
+  assert.match(start, /case "\$BRANCH" in\n +claude\/\*\) ;;/, 'workflow_dispatch must enforce claude/* branch guard');
   assert.match(start, /^permissions:\n {2}actions: write\n {2}contents: read\n(?! )/m);
-  console.log('PASS claude/ envelope: no push run on claude/; opening or pushing to a claude/ PR starts checks.yml with base main');
+  // RULEBOOK.md and CLAUDE.md must match claude_pr_checks.yml (ready_for_review / workflow_dispatch, never stale "on open").
+  const rulebook = fs.readFileSync(path.join(root, 'docs/RULEBOOK.md'), 'utf8');
+  const claudeMd = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8');
+  assert.match(rulebook, /claude_pr_checks\.yml on ready_for_review, reopened, every push \(synchronize\), or workflow_dispatch/);
+  assert.doesNotMatch(rulebook, /Do not start checks by hand for such a PR/);
+  assert.match(claudeMd, /ready for review \(or dispatch `\.github\/workflows\/claude_pr_checks\.yml`/);
+  console.log('PASS claude/ envelope: no push run on claude/; claude/ PR updates/reopens/ready_for_review/dispatch start checks.yml with base main, docs agree, and auto_pr opened PRs never trigger phantom failures');
 }
 
 function a16Steps() {
