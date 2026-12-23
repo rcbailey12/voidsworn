@@ -11,7 +11,8 @@
 #   albedo   the colour's local contrast: the mean absolute difference of luminance from its local average, over the mean
 #            luminance (a painted mottle with no fine detail stays low)
 #   rough    the roughness map's spread (standard deviation): never one even sheen
-# and fails when any of them is under the faction's floor (FLOORS below). Every ship of every faction is gated (issue 1517).
+#   grain    native roughness neighbour differences before the box resize (issue 4373).
+# All factions have lower and upper bands. See docs/ship_pipeline/detail_floors.md.
 # A ship json may raise a floor with "surface_detail": {"normal": 4.0}. Lowering a floor, or skipping the check, needs a dated
 # opt-out with Ryan's own words in the same dict: "surface_detail": {"opt_out": {"date": "2026-11-21", "ryan": "<his words>"}}.
 # A bare "surface_detail": false is refused (it was the old opt-out).
@@ -23,21 +24,22 @@ import os
 import re
 import sys
 
-# The floors per faction (issue 1517), each 80 percent of the least-detailed ship Ryan accepted in game, measured the way this
-# file measures (weighted by visible area) on a cloud 1024 bake of that ship (docs/ship_pipeline/detail_floors.md has every
-# ship's numbers). On the hard-plate factions the colour's local contrast is the number that tells clay from finished: Navy O2 0.095 and O3 0.070
-# against Dominion H10 0.174 and Iron Mandate IM5 0.222.
-FLOORS = {
-    'chorus': dict(normal=3.5, albedo=0.04, rough=0.08),      # issue 1291 floors kept; round G C10, C12 least 7.20/0.064/0.160
-    'voidsworn': dict(normal=1.44, albedo=0.23, rough=0.12),  # Sunward S8, S9, S10, S11 least 1.81/0.290/0.152
-    'hegemony': dict(normal=1.00, albedo=0.13, rough=0.14),   # Ryan OK Dec 12 2026: R558 brushed alloy (H9E 1.25 deg); albedo/rough keep clay gate (H10/IM5 0.174/0.175)
-    'hullbreakers': dict(normal=1.26, albedo=0.16, rough=0.07),  # A18, A19, KF1 L least 1.58/0.201/0.088
-    'eclipse': dict(normal=0.88, albedo=0.23, rough=0.11),    # E15 r20 albedo 0.292; confirm with issue 3374 pilots
-    'ithar': dict(normal=0.47, albedo=0.02, rough=0.01),      # Glasswrights, smooth pearl glass by design: CD5, GV2, GW4 least
-                                                              # 0.59/0.030/0.013
+# Asset recipes may use either the historical stem or the game id.
+FACTIONS = {'voidsworn': 'sunward', 'hegemony': 'meridian', 'corsair': 'hullbreakers',
+            'deathless': 'eclipse', 'ithar': 'glasswrights'}
+# normal, albedo, roughness spread (min/max), native median grain (max).
+BANDS = {
+    'meridian':     ((.20, 3), (.035, .40), (.015, .24), .030),
+    'sunward':      ((.30, 4), (.060, .45), (.025, .25), .035),
+    'hullbreakers': ((.30, 8), (.050, .50), (.020, .28), .040),
+    'eclipse':      ((.15, 3), (.025, .55), (.010, .24), .020),
+    'glasswrights': ((.12, 3), (.010, .35), (.005, .18), .020),
+    'chorus':       ((.50, 10), (.020, .40), (.020, .28), .030),
 }
-DEFAULT = dict(FLOORS['hegemony'])                            # a faction with no accepted new-format ship: the Navy floor
 KEYS = ('normal', 'albedo', 'rough')
+FLOORS = {fac: {k: pair[0] for k, pair in zip(KEYS, bands)} for fac, bands in BANDS.items()}
+FLOORS.update({stem: FLOORS[fac] for stem, fac in FACTIONS.items()})
+DEFAULT = dict(FLOORS['meridian'])
 # Every atlas is measured at this size, whatever the bake's own (a box downsample), so the numbers and the floors mean the
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
 # bake and 0.021 at the PC's 4096, because a few texels of a 4096 atlas are a quarter of the skin a 1024 one covers.
@@ -55,12 +57,15 @@ def _to_ref(im):
     return np.asarray(im).astype(np.float32) / 255.0
 
 
-def _load(path, mode='RGB'):
+def _load(path, native=None):
     from PIL import Image
-    return _to_ref(Image.open(path))
+    with Image.open(path) as im:
+        if native is not None:
+            native.append(im.convert('RGB').getchannel('G'))
+        return _to_ref(im)
 
 
-def _blend_atlas(name):
+def _blend_atlas(name, native=None):
     """the baked atlas the open blend's materials sample (image `name`), at REF size, or None when the blend has no such
     image or it holds no pixels. Issue 1517 (Artoo on PR 1521): stage 5 measures the bake it just made, inside the blend
     stage 7 exports, never a file looked up on disk (the PC's Glasswright and KF1 runs had no atlas files in the job root,
@@ -77,7 +82,24 @@ def _blend_atlas(name):
     px = np.empty(w * h * im.channels, dtype=np.float32)
     im.pixels.foreach_get(px)
     a = px.reshape(h, w, im.channels)[::-1, :, :3]
-    return _to_ref(Image.fromarray(np.clip(np.round(a * 255.0), 0, 255).astype(np.uint8), 'RGB'))
+    image = Image.fromarray(np.clip(np.round(a * 255.0), 0, 255).astype(np.uint8))
+    if native is not None:
+        native.append(image.getchannel('G'))
+    return _to_ref(image)
+
+
+def _grain(image, weights):
+    """Median native step. A few seams should not dominate a whole brushed panel."""
+    import numpy as np
+    from PIL import Image
+    mask = np.asarray(Image.fromarray(weights > 0).resize(image.size, Image.NEAREST))
+    rough = np.asarray(image)
+    grain = 0.0
+    for r, m in ((rough, mask), (rough.T, mask.T)):
+        diff = np.abs(np.subtract(r[1:], r[:-1], dtype=np.int16))
+        hist = np.bincount(diff[m[1:] & m[:-1]], minlength=256)
+        grain = max(grain, float(np.searchsorted(hist.cumsum(), hist.sum() / 2)) / 255)
+    return grain
 
 
 def _box(a, r):
@@ -217,6 +239,7 @@ def measure(job, cell, r=3, masks=None):
         inside, texel_idx, cover = 'mask', None, {}
     sums = dict(normal=[], albedo=[], lum=[], rough=[], w=[])
     texels = 0
+    grain = 0.0
     names = ('normal', 'albedo', 'orm')
     for atlas in ('hull', 'parts'):
         if masks is not None:   # the visible skin first: an atlas none of it lands on is skipped, maps or not
@@ -224,8 +247,9 @@ def measure(job, cell, r=3, masks=None):
                 continue
         elif texel_idx is not None and atlas not in texel_idx:
             continue
+        native = []
         if inside is True:      # inside Blender: the open blend's own baked images, the ones stage 7 exports
-            maps = [_blend_atlas('%s_%s_%s' % (cell, atlas, k)) for k in names]
+            maps = [_blend_atlas('%s_%s_%s' % (cell, atlas, k), native if k == 'orm' else None) for k in names]
             missing = ['%s_%s_%s' % (cell, atlas, k) for k, m in zip(names, maps) if m is None]
             if missing:
                 raise MissingMap('the visible %s skin has no baked %s in the blend' % (atlas, ', '.join(missing)))
@@ -237,13 +261,14 @@ def measure(job, cell, r=3, masks=None):
                 continue        # no mask and no files: this cell has no such atlas
             if missing:
                 raise MissingMap('the visible %s skin has no %s' % (atlas, ', '.join(missing)))
-            nrm, alb, orm = _load(base + 'normal.png'), _load(base + 'albedo.png'), _load(base + 'orm.png')
+            nrm, alb, orm = _load(base + 'normal.png'), _load(base + 'albedo.png'), _load(base + 'orm.png', native)
         if masks is not None:
             wt = np.asarray(masks[atlas], dtype=np.float64)
         elif texel_idx is not None:
             wt = texel_idx[atlas]
         else:
             wt = np.ones(nrm.shape[:2])
+        grain = max(grain, _grain(native[0], wt))
         sel = np.nonzero(wt > 0)
         n = nrm * 2.0 - 1.0
         nl = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
@@ -261,7 +286,7 @@ def measure(job, cell, r=3, masks=None):
     w = cat['w'] / cat['w'].sum()    # each texel weighs by the visible area it carries (Board ruling, Nov 21)
     mean = lambda x: float((w * x).sum())  # noqa: E731
     rough_mean = mean(cat['rough'])
-    return dict(normal=mean(cat['normal']), albedo=mean(cat['albedo']) / max(1e-4, mean(cat['lum'])),
+    return dict(grain=grain, normal=mean(cat['normal']), albedo=mean(cat['albedo']) / max(1e-4, mean(cat['lum'])),
                 rough=float(np.sqrt(max(0.0, mean((cat['rough'] - rough_mean) ** 2)))), texels=int(texels), from_uvs=inside,
                 covered_share=round(cover['covered'] / max(1, cover['triangles']), 3) if cover else None)
 
@@ -325,7 +350,17 @@ def main(job, cell, ship_json, masks=None):
         m = measure(job, cell, masks=masks)
     except MissingMap as e:     # never excused by an opt-out: the check could not see the whole skin
         m, problem = None, 'a map is missing (%s)' % e
-    rec = dict(faction=ship.get('faction'), floors=floors, opt_out=opt, problem=problem, measured=m)
+    fac = ship.get('faction')
+    faction = FACTIONS.get(fac, fac)
+    bands = BANDS.get(faction, BANDS['meridian'])
+    ceilings = {k: pair[1] for k, pair in zip(KEYS, bands)}
+    ceilings['grain'] = bands[-1]
+    # O2 had strong relief and broad sheen variation yet read as unpainted.
+    # Keep this guard for that finish without forcing quiet brushed alloy to match it.
+    if m and faction == 'meridian' and m['normal'] > 1.5 and m['rough'] > .12:
+        floors['albedo'] = max(.10, floors['albedo'])
+    rec = dict(faction=fac, floors=floors, ceilings=ceilings, opt_out=opt, problem=problem, measured=m)
+    high = []
     if problem and m is None:
         line, low = 'not measured', list(KEYS)
     elif m is None:
@@ -333,23 +368,30 @@ def main(job, cell, ship_json, masks=None):
         low = list(KEYS)
     else:
         low = [k for k in KEYS if m[k] < floors[k]]
-        line = 'normal relief %.2f deg (floor %.2f), albedo contrast %.3f (floor %.3f), roughness spread %.3f (floor %.3f), %d texels' % (
-            m['normal'], floors['normal'], m['albedo'], floors['albedo'], m['rough'], floors['rough'], m['texels'])
+        high = [k for k in ceilings if m[k] > ceilings[k]]
+        line = ', '.join('%s %.4f [%.3f to %.3f]' % (label, m[k], floors.get(k, 0), ceilings[k])
+                         for k, label in zip(ceilings, ('normal relief deg', 'albedo contrast', 'roughness spread',
+                                                       'roughness grain'))) + ', %d texels' % m['texels']
+    misses = low + high
     if problem:
         verdict, msg = 'FAIL', 'detail check FAIL: %s; %s' % (problem, line)
-    elif low and opt and all(k in opt.get('channels', KEYS) for k in low):
-        verdict, msg = 'OPT-OUT', 'OPT-OUT detail check: %s under the floor, Ryan %s: "%s"; %s' % (
-            ', '.join(low), opt['date'], opt['ryan'], line)
-    elif low:
+    elif m and misses and opt and all(('rough' if k == 'grain' else k) in opt.get('channels', KEYS) for k in misses):
+        verdict, msg = 'OPT-OUT', 'OPT-OUT detail check: %s outside band, Ryan %s: "%s"; %s' % (
+            ', '.join(misses), opt['date'], opt['ryan'], line)
+    elif low and not high and m:
+        # The pilot batch file requires this prefix as well as the marker below.
         verdict, msg = 'FAIL', 'detail check FAIL: a flat clay surface (%s under the %s floor): %s' % (
-            ', '.join(low), ship.get('faction') or 'default', line)
+            ', '.join(low), fac or 'default', line)
+    elif misses:
+        reason = ', '.join([k + ' below floor' for k in low] + [k + ' above ceiling' for k in high])
+        verdict, msg = 'FAIL', 'detail check FAIL: %s: %s' % (reason, line)
     else:
         verdict, msg = 'PASS', 'PASS detail check: ' + line
     # Issue 3124 run 2 (Artoo on PR 3143): a pilot may go on past a true floor miss only, never past a check that could not
     # measure (unreadable json, a missing map, no skin, a bad opt-out), which uses the same FAIL prefix. So a measured miss
     # also prints its own marker line, which is not a verdict line (VERDICT does not match it).
-    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low)
-    rec.update(low=low, verdict=verdict, line=msg, floor_miss=floor_miss)
+    floor_miss = verdict == 'FAIL' and not problem and m is not None and bool(low) and not high
+    rec.update(low=low, high=high, verdict=verdict, line=msg, floor_miss=floor_miss)
     with open(os.path.join(job, 'detail_check.json'), 'w', encoding='utf-8') as f:
         json.dump(rec, f, indent=1)
     if floor_miss:

@@ -1,0 +1,436 @@
+"""CPU audit of exported ship materials. JSON on stdout, table and failures on stderr.
+
+python tools/recipe/surface_gate.py V18_51 I8_37 H4_11
+python tools/recipe/surface_gate.py --strict path/to/CODE.glb
+python tools/recipe/surface_gate.py --fleet --root path/to/ships > fleet.json
+See docs/ship_pipeline/detail_floors.md for units and overlap ownership.
+"""
+import argparse
+import io
+import json
+import operator
+from pathlib import Path
+import re
+import struct
+import sys
+from urllib.parse import unquote
+
+import numpy as np
+from PIL import Image
+
+import gamedata
+from check_export import accessor, world_matrices
+from glb_io import read_glb
+
+GODOT = Path(__file__).resolve().parents[2] / 'godot'
+INSTALLED = Path.home() / 'Downloads/voidsworn_test/build/godot/assets/ships'
+C26 = 66.9
+NOISE = dict(polished=.020, painted=.030, forged=.035, salvage=.040)
+MATERIAL = dict(ithar='polished', deathless='polished', hegemony='painted',
+                voidsworn='forged', corsair='salvage', chorus='painted')
+# Calibration limits, percentages except where named. Counts describe the
+# atlas, but area decides whether small islands starve a visible surface.
+COMPARISONS = {'>=': operator.ge, '<=': operator.le, '==': operator.eq}
+LIMITS = {
+    'occupancy_pct': ('>=', 50), 'c26_median': ('>=', C26),
+    'sliver_area_pct': ('<=', 5), 'collapsed_area_pct': ('<=', .1),
+    'unapproved_overlap_pct': ('<=', .25), 'near_black_pct': ('<=', 5),
+    'deck_p95_deg': ('<=', 2), 'deck_rms_deg': ('<=', 2),
+    'raw_split_pct': ('<=', 5), 'base_format': ('==', 'PNG'),
+}
+for band in ('1_2', '3_16'):
+    for channel in ('albedo', 'rough', 'ao'):
+        LIMITS[f'gutter_{band}_{channel}_pct'] = ('<=', 0)
+
+
+def drawn_length(code, entry, curve=None):
+    """ShipView fits the transformed X extent to HullTable.drawn_length."""
+    if 'drawn_length' in entry:
+        return float(entry['drawn_length'])
+    table = (GODOT / 'render/hull_table.gd').read_text(encoding='utf-8')
+    rules = (GODOT / 'rules/rules.gd').read_text(encoding='utf-8')
+
+    def constant(text, name):
+        return json.loads(re.search(r'const ' + name + r' := (\{[^}]*\}|\[\[.*?\]\]|[\d.]+)', text)[1])
+
+    cls = entry.get('cls')
+    if cls in constant(rules, 'TWO_HEX_CLS'):
+        return 2 * constant(table, 'HEX_ACROSS')
+    length = constant(table, 'HULL_LEN').get(code, constant(table, 'CLS_LEN').get(cls, entry.get('length_world')))
+    if length is None:
+        return None  # standalone GLBs use their own units
+    points = curve or constant(table, 'SIZE_CURVE')
+    for (x, y), (xx, yy) in zip(points, points[1:]):
+        if length <= xx or xx == points[-1][0]:
+            return y + (length - x) * (yy - y) / (xx - x)
+    raise ValueError('size curve needs at least two points')
+
+
+def weighted(values, weights, fractions):
+    order = np.argsort(values)
+    sums = weights[order].cumsum()
+    return values[order[np.searchsorted(sums, sums[-1] * np.asarray(fractions))]]
+
+
+def edge_pairs(vertices):
+    """Weld split glTF vertices by value. Return manifold edge pairs and boundary edges."""
+    v = np.ascontiguousarray(vertices + 0.)  # canonicalize signed zero
+    keys = v.view(np.dtype((np.void, v.itemsize * v.shape[-1]))).ravel()
+    ids = np.unique(keys, return_inverse=True)[1].reshape(-1, 3)
+    a, b = ids.ravel(), np.roll(ids, -1, axis=1).ravel()
+    key = np.minimum(a, b) * np.int64(len(a)) + np.maximum(a, b)
+    order = key.argsort()
+    same = np.diff(key[order]) == 0
+    paired = same & ~np.r_[False, same[:-1]] & ~np.r_[same[1:], False]
+    boundary = ~(np.r_[False, same] | np.r_[same, False])
+    return order[:-1][paired], order[1:][paired], order[boundary], a > b
+
+
+def islands(pos, uv, area):
+    # A shared point is not a seam join. Both 3D endpoints and UVs must match.
+    a, b, boundary, _ = edge_pairs(np.concatenate((pos, uv), axis=2))
+    parent = np.arange(len(area))
+    i, j = a // 3, b // 3
+    while len(i):
+        np.minimum.at(parent, np.maximum(i, j), np.minimum(i, j))
+        while np.any(parent != parent[parent]):
+            parent = parent[parent]
+        i, j = parent[i], parent[j]
+        different = i != j
+        i, j = i[different], j[different]
+    lengths = np.linalg.norm(uv - np.roll(uv, -1, axis=1), axis=2).ravel()
+    perim = np.bincount(parent[boundary // 3], lengths[boundary], minlength=len(area))
+    sizes = np.bincount(parent, area, minlength=len(area))
+    thin = (sizes > 0) & (2 * sizes < 4 * perim)
+    return dict(islands=int((sizes > 0).sum()), slivers=int(thin.sum()),
+                sliver_area_pct=100 * float(sizes[thin].sum()) / max(float(area.sum()), 1e-20),
+                tiny_islands=int(((sizes > 0) & (sizes < 16)).sum()))
+
+
+def edge_stats(pos, normal, face):
+    a, b, _, reverse = edge_pairs(pos)
+    flat = normal.reshape(-1, 3)
+    other = np.roll(normal, -1, axis=1).reshape(-1, 3)
+
+    def ends(k):
+        return np.where(reverse[k, None], flat[k], other[k])
+
+    def dot(x, y):
+        return np.einsum('ij,ij->i', x, y)
+
+    # Compare both ends in consistent order, including seams with duplicated indices.
+    end1 = ends(a) - ends(b)
+    end2 = flat[a] + other[a] - flat[b] - other[b] - end1
+    split = np.maximum(dot(end1, end1), dot(end2, end2)) > 1e-6
+    cosine = dot(face[a // 3], face[b // 3])
+    raw = int((split & (cosine < .5)).sum())
+    facets = int((split & (cosine >= .5) & (cosine < np.cos(np.radians(5)))).sum())
+    return dict(shared_edges=len(a), raw_split_edges=raw, raw_split_pct=100 * raw / max(1, len(a)),
+                faceted_edges=facets, faceted_pct=100 * facets / max(1, len(a)))
+
+
+def raster(delta, uv):
+    """Add half-open scanline spans at pixel centres, including repeating station tiles.
+
+    Difference rows avoid allocating one record per covered texel. Integrate
+    once after all triangles, so a shared diagonal never counts as overlap.
+    """
+    h, w = delta.shape
+    # Small chunks bound temporary arrays even for long, thin islands.
+    for start in range(0, len(uv), 4096):
+        t = uv[start:start + 4096]
+        t = np.take_along_axis(t, t[:, :, 1].argsort()[:, :, None], axis=1)
+        first, last = np.ceil(t[:, (0, 2), 1] - .5).astype(np.int64).T
+        count = last - first
+        if not count.any():
+            continue
+        idx = np.repeat(np.arange(len(t)), count)
+        rows = np.arange(len(idx)) + (first + count - count.cumsum())[idx]
+        y = rows + .5
+        side = (y >= t[idx, 1, 1]).astype(int)
+
+        def crossing(i, j):
+            x0, y0 = t[idx, i].T
+            x1, y1 = t[idx, j].T
+            return np.ceil(x0 + (y - y0) * (x1 - x0) / (y1 - y0) - .5).astype(np.int64)
+
+        a, b = crossing(0, 2), crossing(side, side + 1)
+        left, right = np.minimum(a, b), np.maximum(a, b)
+        rows %= h
+        np.add.at(delta, (rows, left % w), 1)
+        np.add.at(delta, (rows, right % w), -1)
+        np.add.at(delta[:, 0], rows, right // w - left // w)
+
+
+def coverage(uv, up, owners, groups, shape):
+    """Count only shared pixels owned exclusively by one declared group of distinct nodes."""
+    delta = np.zeros(shape, np.int32)
+    raster(delta, uv[up])
+    deck = delta.cumsum(axis=1, dtype=np.int32) > 0
+    raster(delta, uv[~up])
+    counts = delta.cumsum(axis=1, dtype=np.int32)
+    occupied, overlap = counts > 0, counts > 1
+    bad = overlap.copy()
+    seen = set()
+    for group in groups:
+        if (not isinstance(group, list) or len(set(group)) < 2 or seen.intersection(group)
+                or not set(group).issubset(owners)):
+            raise ValueError(f'invalid overlap owners {group}, available {list(owners)}')
+        seen.update(group)
+        hits = np.zeros(shape, np.int32)
+        for name in group:
+            delta.fill(0)
+            raster(delta, uv[owners[name]])
+            hits += delta.cumsum(axis=1, dtype=np.int32) > 0
+        bad &= counts != hits
+    den = max(1, int(occupied.sum()))
+    return occupied, deck, dict(occupancy_pct=100 * float(occupied.mean()),
+                                overlap_pct=100 * int(overlap.sum()) / den,
+                                unapproved_overlap_pct=100 * int(bad.sum()) / den)
+
+
+def paint(mask, deck, base, orm, normal, normal_scale):
+    data = {}
+    peak = base.max(axis=2)
+    lum = base.astype(np.float32) @ np.array([.2126, .7152, .0722], np.float32)
+    data['near_black_pct'] = 100 * int(((lum < 39) & mask).sum()) / max(1, int(mask.sum()))
+    del lum
+    rough = orm[:, :, 1]
+    inner = np.zeros_like(mask)
+    inner[1:-1, 1:-1] = (mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1]
+                          & mask[1:-1, :-2] & mask[1:-1, 2:])
+    total = samples = 0
+    for r, m in ((rough, inner), (rough.T, inner.T)):
+        diff = np.subtract(r[1:], r[:-1], dtype=np.int16)[m[1:] & m[:-1]].astype(np.float32)
+        total += float(np.square(diff).sum(dtype=np.float64))
+        samples += len(diff)
+    data['rough_pairs'] = samples
+    data['rough_rms'] = (total / samples) ** .5 / 255 if samples else None
+    if deck.any():
+        v = normal[deck].astype(np.float32) * (2 / 255) - 1
+        tilt = np.degrees(np.arctan2(np.hypot(v[:, 0], v[:, 1]) * normal_scale, v[:, 2]))
+        data.update(deck_p95_deg=float(np.percentile(tilt, 95)),
+                    deck_rms_deg=float(np.sqrt(np.mean(tilt ** 2))))
+    data['deck_texels'] = int(deck.sum())
+    prev = grown = mask
+    for step in range(1, 17):
+        # Same four-neighbour dilation as bake_margin_check, no edge wrap.
+        new = grown.copy()
+        new[:-1] |= grown[1:]
+        new[1:] |= grown[:-1]
+        new[:, :-1] |= grown[:, 1:]
+        new[:, 1:] |= grown[:, :-1]
+        grown = new
+        if step in (2, 16):
+            ring = grown & ~prev
+            prev = grown
+            key = 'gutter_1_2' if step == 2 else 'gutter_3_16'
+            n = int(ring.sum())
+            data[key + '_texels'] = n
+            for k, a in [('albedo', peak), ('rough', rough), ('ao', orm[:, :, 0])]:
+                data[f'{key}_{k}_pct'] = 100 * int(((a <= 1) & ring).sum()) / max(1, n)
+    return data
+
+
+def maps(path, g, blob, mat):
+    def image(slot):
+        if slot.get('texCoord', 0):
+            raise ValueError('expected baked TEXCOORD_0')
+        source = g['images'][g['textures'][slot['index']]['source']]
+        if 'bufferView' in source:
+            view = g['bufferViews'][source['bufferView']]
+            offset = view.get('byteOffset', 0)
+            src = io.BytesIO(blob[offset:offset + view['byteLength']])
+        else:
+            src = path.parent / unquote(source['uri'])
+        with Image.open(src) as im:
+            return np.asarray(im.convert('RGB')), im.format
+
+    pbr = mat['pbrMetallicRoughness']
+    base, fmt = image(pbr['baseColorTexture'])
+    orm, _ = image(pbr['metallicRoughnessTexture'])
+    normal, _ = image(mat['normalTexture'])
+    if base.shape != orm.shape or base.shape != normal.shape:
+        raise ValueError(f"{mat['name']} base, ORM and normal dimensions differ")
+    return base, orm, normal, fmt
+
+
+def geometry(g, blob, code):
+    """Collect exterior primitives and all mesh bounds in the fitted scene frame."""
+    matrices, _ = world_matrices(g)
+    parts = {}
+    lo, hi, fit = np.inf, -np.inf, None
+    names = {code + '_hull': 'hull', code + '_parts': 'parts', 'hull': 'hull', 'parts': 'parts'}
+    standard = any(m.get('name') in names for m in g['materials'])
+    for i, node in enumerate(g['nodes']):
+        matrix = matrices[i]
+        bounds = node.get('extras', {}).get('weapon_fit_bounds')
+        if bounds:
+            fit = np.dot(abs(matrix[0, :3]), np.subtract(bounds[3:], bounds[:3]))
+        if 'mesh' not in node:
+            continue
+        mesh = g['meshes'][node['mesh']]
+        owner = node.get('name', f'node_{i}')
+        for p in mesh['primitives']:
+            attr = p['attributes']
+            v = accessor(g, blob, attr['POSITION'])
+            xyz = v @ matrix[:3, :3].T + matrix[:3, 3]
+            lo, hi = min(lo, xyz[:, 0].min()), max(hi, xyz[:, 0].max())
+            if 'material' not in p:
+                continue
+            m = g['materials'][p['material']]
+            name = m.get('name', str(p['material']))
+            if standard and name not in names:
+                continue
+            if not standard and 'baseColorTexture' not in m.get('pbrMetallicRoughness', {}):
+                continue
+            atlas = names.get(name, name)
+            if p.get('mode', 4) != 4:
+                raise ValueError(f'{atlas} requires triangles')
+            f = accessor(g, blob, p['indices']).ravel() if 'indices' in p else np.arange(len(v))
+            f = f.reshape(-1, 3)
+            uv = accessor(g, blob, attr['TEXCOORD_0']).astype(np.float64)
+            n = accessor(g, blob, attr['NORMAL']) @ np.linalg.inv(matrix[:3, :3])
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+            parts.setdefault(atlas, (m, []))[1].append((owner, xyz[f], uv[f], n[f]))
+    if not parts or (standard and 'hull' not in parts):
+        raise ValueError('no textured hull')
+    return parts, float(fit or hi - lo)
+
+
+def score(atlas, pieces, images, scale, groups, normal_scale):
+    base, orm, normal, fmt = images
+    h, w = base.shape[:2]
+    owner, pos, uv, normals = zip(*pieces)
+    ids = np.repeat(np.arange(len(owner)), [len(t) for t in pos])
+    pos, uv, normals = map(np.concatenate, (pos, uv, normals))
+    cross = np.cross(pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0])
+    length = np.linalg.norm(cross, axis=1)
+    live = length > 0
+    if not live.any() or not all(np.isfinite(v).all() for v in (pos, uv, normals)):
+        raise ValueError(f'{atlas} has invalid UVs or no surface area')
+    face = cross[live] / length[live, None]
+    area = length[live] * .5 * scale ** 2
+    pos, uv, normals, ids = pos[live], uv[live], normals[live], ids[live]
+    a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    uv_area = abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) * .5
+    collapsed = uv_area <= 1e-12
+    pixels = uv_area * w * h
+    pixels[collapsed] = 0
+    density = np.sqrt(pixels / area)
+    p10, median, p90 = weighted(density, area, [.1, .5, .9])
+    row = dict(atlas=atlas, width=w, height=h, base_format=fmt, owners=list(dict.fromkeys(owner)),
+               drawn_area=float(area.sum()), collapsed_area_pct=100 * float(area[collapsed].sum() / area.sum()),
+               c26_p10=float(p10), c26_median=float(median), c26_p90=float(p90),
+               texels_per_screen_pixel=float(median / C26))
+    row.update(edge_stats(pos, normals, face))
+    keep = ~collapsed
+    tex = uv[keep] * [w, h]
+    row.update(islands(pos[keep], tex, pixels[keep]) if keep.any() else
+               dict(islands=0, slivers=0, tiny_islands=0, sliver_area_pct=0))
+    up = (face[keep, 1] >= .70710678) & (atlas != 'parts')
+    owners = {name: np.isin(ids[keep], [i for i, n in enumerate(owner) if n == name])
+              for name in row['owners']} if groups else {}
+    mask, deck, stats = coverage(tex, up, owners, groups, (h, w))
+    row.update(stats)
+    row.update(paint(mask, deck, base, orm, normal, normal_scale))
+    return row
+
+
+def audit(path, entry, material, allow, curve):
+    code = path.stem
+    g, blob = read_glb(path)
+    if not isinstance(g, dict):
+        raise ValueError('missing GLB JSON chunk')
+    parts, extent = geometry(g, blob, code)
+    length = drawn_length(code, entry, curve)
+    scale = length / extent if length is not None else 1.
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError('invalid drawn length or mesh extent')
+    kind = material or MATERIAL.get(gamedata.faction_stem(entry.get('faction')), 'painted')
+    rows, failures = [], []
+    if set(allow) - set(parts):
+        raise ValueError(f'unknown overlap atlas for {code}')
+    for atlas, (mat, pieces) in parts.items():
+        row = score(atlas, pieces, maps(path, g, blob, mat), scale, allow.get(atlas, []),
+                    mat['normalTexture'].get('scale', 1.))
+        rows.append(row)
+        for key, (op, limit) in dict(LIMITS, rough_rms=('<=', NOISE[kind])).items():
+            if key not in row:
+                continue
+            val = row[key]
+            compare = COMPARISONS[op]
+            if val is None or not compare(val, limit):
+                failures.append(f'{atlas}.{key} {val} requires {op} {limit}')
+    area = sum(r['drawn_area'] for r in rows)
+    return dict(code=code, material=kind, drawn_length=length, scale=float(scale),
+                collapsed_area_pct=sum(r['collapsed_area_pct'] * r['drawn_area'] for r in rows) / area,
+                atlases=rows, failures=failures)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('ships', nargs='*', help='ship codes, export folders or .glb paths')
+    parser.add_argument('--root', type=Path, default=INSTALLED)
+    parser.add_argument('--fleet', action='store_true', help='all CODE/CODE.glb under root')
+    parser.add_argument('--manifest', type=Path, help='manifest.json or one manifest_entry.json')
+    parser.add_argument('--size-curve', type=Path, help='JSON array of [world, drawn] lengths')
+    parser.add_argument('--allow-overlap', type=Path, help='JSON code -> atlas -> groups of node names')
+    parser.add_argument('--material', choices=NOISE)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--report-only', action='store_true', help='report threshold misses without failing (default)')
+    mode.add_argument('--strict', action='store_true')
+    args = parser.parse_args(argv)
+    if bool(args.ships) == args.fleet:
+        parser.error('give ships or --fleet')
+    paths = []
+    if args.fleet:
+        paths = sorted(p for p in args.root.glob('*/*.glb') if p.stem == p.parent.name)
+    for name in args.ships:
+        p = Path(name)
+        if p.is_dir():
+            p = p / (p.name + '.glb')
+        elif p.suffix.lower() != '.glb':
+            p = args.root / name / (name + '.glb')
+        paths.append(p)
+    if not paths:
+        parser.error(f'no ships under {args.root}')
+
+    def read(path):
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+
+    default = args.root / 'manifest.json'
+    if not default.exists():
+        default = GODOT / 'assets/ships/manifest.json'
+    manifest = read(args.manifest or default)
+    allow = read(args.allow_overlap) if args.allow_overlap else {}
+    curve = read(args.size_curve) if args.size_curve else None
+    reports, rc = [], 0
+    print('Ship             Atlas                  UV%   c26 p10/median/p90   Lost%    Noise  Base', file=sys.stderr)
+    for path in paths:
+        code = path.stem
+        try:
+            entry = manifest['ships'].get(code, {}) if 'ships' in manifest else manifest
+            local = path.parent / 'manifest_entry.json'
+            if not args.manifest and local.exists():
+                entry = read(local)
+            report = audit(path, entry, args.material, allow.get(code, {}), curve)
+        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, struct.error, np.linalg.LinAlgError) as exc:
+            report = dict(code=code, atlases=[], failures=[f'input error: {exc}'])
+            rc = 2
+        reports.append(report)
+        for r in report['atlases']:
+            noise = '-' if r['rough_rms'] is None else f"{r['rough_rms']:.4f}"
+            print(f"{code:16} {r['atlas']:20} {r['occupancy_pct']:6.2f}  {r['c26_p10']:6.1f} "
+                  f"{r['c26_median']:6.1f} {r['c26_p90']:6.1f}  {r['collapsed_area_pct']:6.2f} "
+                  f"{noise:>8}  {r['base_format']}", file=sys.stderr)
+        for reason in report['failures']:
+            print(f'  {code} {reason}', file=sys.stderr)
+            if args.strict:
+                rc = max(rc, 1)
+    print(json.dumps(dict(c26_px_per_unit=C26, ships=reports), indent=2, allow_nan=False))
+    return rc
+
+
+if __name__ == '__main__':
+    sys.exit(main())
