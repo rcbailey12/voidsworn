@@ -1,9 +1,13 @@
 extends SceneTree
 # Load the installed ship caches and the raw ship, station and wreck kits. Pass
 # additional export folders or GLBs after -- to include not-yet-installed hulls.
+# Issue 4372: the maps those caches hold are also proved here. Colour mips average light (a black and white checker lands on
+# 188, not 128), data mips average the stored numbers, a roughness map takes up the relief its normal map loses, the three
+# never share a pool file, a hull cached before the change rebuilds once, and ShipView reports what it really draws.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const ASSETS := preload("res://render/build_assets.gd")
 const KIT := preload("res://assets/ships/a4_props.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
 const REAL_HULL := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 
 var failures := 0
@@ -18,6 +22,11 @@ func _init() -> void:
 
 
 func _run() -> void:
+	_colour_mips()
+	_data_mips()
+	_toksvig_mips()
+	_pool_keys()
+	await _built_ship()
 	_scan("res://world/wreckage", ["glb"])
 	shipped = raw
 	var bytes := FileAccess.get_file_as_bytes(REAL_HULL).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
@@ -132,3 +141,333 @@ func _mesh(mesh: Mesh, instance: MeshInstance3D, label: String) -> void:
 func _fail(message: String) -> void:
 	failures += 1
 	printerr("FAIL " + message)
+
+
+# ---------------------------------------------------------------- issue 4372: mip levels
+
+func _want(ok: bool, what: String) -> void:
+	if not ok:
+		_fail(what)
+
+
+func _builder(gen := "") -> ASSETS:
+	ASSETS.library_only = true
+	var b := ASSETS.new()
+	ASSETS.library_only = false
+	b.gen_root = gen
+	b.shared_tex = true
+	return b
+
+
+func _checker(size: int, a: Color, b: Color, format := Image.FORMAT_RGB8) -> Image:
+	var img := Image.create_empty(size, size, false, format)
+	for y in size:
+		for x in size:
+			img.set_pixel(x, y, a if (x + y) % 2 == 0 else b)
+	return img
+
+
+# One level of an image, compressed or not, as its own plain image.
+func _level(img: Image, level: int) -> Image:
+	var all := img.duplicate() as Image
+	if all.is_compressed():
+		all.decompress()
+	var data := all.get_data()
+	var to := all.get_mipmap_offset(level + 1) if level < all.get_mipmap_count() else data.size()
+	return Image.create_from_data(maxi(1, all.get_width() >> level), maxi(1, all.get_height() >> level), false,
+		all.get_format(), data.slice(all.get_mipmap_offset(level), to))
+
+
+# The slow, plain answer: average 2 x 2 in floating point light, level by level, and write the sRGB bytes at the end.
+func _light_reference(img: Image, levels: int) -> Image:
+	var w := img.get_width()
+	var h := img.get_height()
+	var rows: Array = []
+	for y in h:
+		for x in w:
+			rows.append(img.get_pixel(x, y).srgb_to_linear())
+	for level in levels:
+		var nw := maxi(1, w >> 1)
+		var nh := maxi(1, h >> 1)
+		var next: Array = []
+		for y in nh:
+			for x in nw:
+				var x1 := mini(x * 2 + 1, w - 1)
+				var y1 := mini(y * 2 + 1, h - 1)
+				next.append((rows[y * 2 * w + x * 2] + rows[y * 2 * w + x1] + rows[y1 * w + x * 2] + rows[y1 * w + x1]) * 0.25)
+		rows = next
+		w = nw
+		h = nh
+	var out := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		for x in w:
+			var c := (rows[y * w + x] as Color).linear_to_srgb()
+			out.set_pixel(x, y, Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0)))   # set_pixel alone rounds down
+	return out
+
+
+# Mean and largest byte error over red, green and blue.
+func _error(a: Image, b: Image) -> Vector2:
+	var sum := 0.0
+	var top := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			var p := a.get_pixel(x, y)
+			var q := b.get_pixel(x, y)
+			for e: int in [absi(p.r8 - q.r8), absi(p.g8 - q.g8), absi(p.b8 - q.b8)]:
+				sum += e
+				top = maxi(top, e)
+	return Vector2(sum / (3.0 * a.get_width() * a.get_height()), top)
+
+
+func _colour_mips() -> void:
+	var b := _builder()
+	var checker := _checker(64, Color.WHITE, Color.BLACK)
+	var tex := b._compress(checker.duplicate(), false, true).get_image()
+	var one := _level(tex, 1)
+	var err := _error(one, _light_reference(checker, 1))
+	_want(tex.get_format() == Image.FORMAT_BPTC_RGBA and tex.get_mipmap_count() == 6, "colour maps stay BC7 with a full mip chain")
+	_want(err.x < 2.0 and one.get_pixel(5, 5).r8 >= 186 and one.get_pixel(5, 5).r8 <= 190,
+		"a compressed colour checker averages light: mip 1 reads %d (188 wanted, 128 is the old bug), error %.2f" % [one.get_pixel(5, 5).r8, err.x])
+	_want(_error(_level(tex, 0), checker).y == 0.0, "a compressed colour checker keeps mip 0")
+	# Every level of a busy colour map against the slow answer: both source formats, an odd size, small (this thread) and
+	# large (worker bands).
+	for row: Array in [[33, 20, Image.FORMAT_RGB8], [64, 16, Image.FORMAT_RGBA8], [1, 8, Image.FORMAT_RGB8], [320, 256, Image.FORMAT_RGBA8]]:
+		var img := Image.create_empty(row[0], row[1], false, row[2])
+		for y in int(row[1]):
+			for x in int(row[0]):
+				var bits := hash(Vector2i(x, y))
+				var deep := 1.0 if bits & 1 else 0.06   # half the texels near black, where 8 bit light would fall apart
+				img.set_pixel(x, y, Color(((bits >> 1) & 255) / 255.0 * deep, ((bits >> 9) & 255) / 255.0 * deep, ((bits >> 17) & 255) / 255.0 * deep, ((bits >> 24) & 127) / 127.0))
+		var mips := ASSETS.linear_light_mips(img)
+		var plain := img.duplicate() as Image
+		plain.generate_mipmaps()
+		var label := "colour map %d x %d" % [row[0], row[1]]
+		_want(mips.get_format() == row[2] and mips.get_mipmap_count() == plain.get_mipmap_count()
+			and mips.get_data().size() == plain.get_data().size(), label + " keeps its format and the engine's mip layout")
+		_want(mips.get_data().slice(0, img.get_data().size()) == img.get_data(), label + " keeps mip 0 byte for byte")
+		for level in range(1, mips.get_mipmap_count() + 1):
+			var got := _level(mips, level)
+			err = _error(got, _light_reference(img, level))
+			_want(err.x < 0.05 and err.y <= 1.0, "%s mip %d is the average of light: mean error %.3f, worst %d" % [label, level, err.x, err.y])
+			if row[2] == Image.FORMAT_RGBA8:
+				var want_a := _level(plain, level)
+				for x in got.get_width():
+					_want(got.get_pixel(x, 0).a8 == want_a.get_pixel(x, 0).a8, "%s mip %d keeps linear alpha" % [label, level])
+	b.free()
+
+
+func _data_mips() -> void:
+	var b := _builder()
+	var checker := _checker(64, Color.WHITE, Color.BLACK)
+	var tex := b._compress(checker.duplicate(), false, false).get_image()
+	var v := _level(tex, 1).get_pixel(5, 5).r8
+	_want(v >= 126 and v <= 130, "a data checker averages its numbers: mip 1 reads %d (128 wanted)" % v)
+	_want(_error(_level(tex, 0), checker).y == 0.0, "a compressed data checker keeps mip 0")
+	b.free()
+
+
+# Relief one texel and two texels wide, so mip 1 loses the first and mip 2 the second.
+func _bumps(size: int, fine := 0.35, broad := 0.35) -> Image:
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
+	for y in size:
+		for x in size:
+			var nx := (fine if (x + y) % 2 == 0 else -fine) + (broad if (x / 2) % 2 == 0 else -broad)
+			img.set_pixel(x, y, Color(nx * 0.5 + 0.5, 0.5, sqrt(1.0 - nx * nx) * 0.5 + 0.5))
+	return img
+
+
+func _flat(size: int) -> Image:
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.5, 0.5, 1.0))
+	return img
+
+
+func _orm(size: int, rough := 0.2) -> Image:
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.9, rough, 0.6))
+	return img
+
+
+func _toksvig_mips() -> void:
+	var b := _builder()
+	var orm := _orm(64)
+	var bumpy := b._compress(orm.duplicate(), false, false, _bumps(64)).get_image()
+	var flat := b._compress(orm.duplicate(), false, false, _flat(64)).get_image()
+	var alone := b._compress(orm.duplicate(), false, false).get_image()
+	var rough: Array = []
+	for level in 5:
+		var p := _level(bumpy, level).get_pixel(1, 1)
+		rough.append(p.g)
+		_want(absf(p.r - 0.9) < 0.02 and absf(p.b - 0.6) < 0.02, "Toksvig mip %d leaves AO and metal alone: %s" % [level, p])
+		_want(absf(_level(flat, level).get_pixel(1, 1).g - 0.2) < 0.01, "a flat normal map leaves mip %d roughness at 0.20" % level)
+	print("asset materials Toksvig roughness by mip: ", rough)
+	_want(absf(rough[0] - 0.2) < 0.01, "Toksvig leaves mip 0 roughness at 0.20: %.3f" % rough[0])
+	_want(rough[1] > 0.2 and rough[2] > 0.35 and rough[3] > 0.35, "lost relief turns into roughness: %s" % [rough])
+	_want(rough[1] < rough[2] - 0.05 and rough[3] >= rough[2] - 0.01 and rough[3] < 0.95, "roughness rises level by level: %s" % [rough])
+	_want(flat.get_data() == alone.get_data(), "a flat normal map gives exactly the plain data mips")
+	# The transfer itself: mip 1 of a pure texel checker has a known average.
+	var pure := ASSETS.toksvig_mips(orm, _bumps(64, 0.6, 0.0))
+	_want(absf(_level(pure, 1).get_pixel(3, 3).g - ASSETS.toksvig_roughness(0.2, 0.8)) < 0.012, "normals tilted 0.6 both ways average to length 0.8")
+	_want(is_equal_approx(ASSETS.toksvig_roughness(0.2, 0.8), sqrt(0.04 + 0.25)) and ASSETS.toksvig_roughness(0.7, 1.0) == 0.7
+		and ASSETS.toksvig_roughness(0.9, 0.1) == 1.0, "the Toksvig transfer keeps, raises and caps roughness")
+	# Maps of different sizes, and a map big enough for the worker bands.
+	for row: Array in [[32, 64], [64, 32], [512, 512], [32, 128]]:
+		var mips := ASSETS.toksvig_mips(_orm(row[0]), _bumps(row[1]))
+		_want(_level(mips, 0).get_data() == _orm(row[0]).get_data(), "ORM %d with normal %d keeps mip 0" % row)
+		_want(_level(mips, 3).get_pixel(1, 1).g > 0.35, "ORM %d with normal %d still roughens" % row)
+	var small := ASSETS.toksvig_mips(_orm(64), _bumps(16))
+	_want(absf(_level(small, 2).get_pixel(1, 1).g - 0.2) < 0.01 and _level(small, 4).get_pixel(1, 1).g > 0.35,
+		"a small normal map only counts once its own detail averages away")
+	var noisy := Image.create_empty(256, 256, false, Image.FORMAT_RGB8)
+	for y in 256:
+		for x in 256:
+			var bits := hash(Vector2i(y, x))
+			noisy.set_pixel(x, y, Color8(bits & 255, (bits >> 8) & 255, (bits >> 16) & 255))
+	var plain := noisy.duplicate() as Image
+	plain.generate_mipmaps()
+	var made := ASSETS.toksvig_mips(noisy, _bumps(256))
+	for level in range(1, made.get_mipmap_count() + 1):
+		var got := _level(made, level).get_data()
+		var was := _level(plain, level).get_data()
+		var ok := got.size() == was.size()
+		for i in mini(got.size(), was.size()):
+			ok = ok and (got[i] >= was[i] if i % 3 == 1 else got[i] == was[i])
+		_want(ok, "Toksvig mip %d never smooths, and only touches roughness" % level)
+	# Two materials share one ORM map and one normal map. Headless textures hand out their live image, so a pass that
+	# compressed it in place would feed the second material a spoiled source.
+	var orm_tex := ImageTexture.create_from_image(orm)
+	var bump_tex := ImageTexture.create_from_image(_bumps(64))
+	var flat_tex := ImageTexture.create_from_image(_flat(64))
+	var mats: Array = []
+	var done := {}
+	for relief: Texture2D in [flat_tex, bump_tex, bump_tex]:
+		var m := StandardMaterial3D.new()
+		m.normal_enabled = true
+		m.normal_texture = relief
+		m.roughness_texture = orm_tex
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		m.metallic_texture = orm_tex
+		m.ao_texture = orm_tex
+		_want(b._compress_material(m, done), "the builder compresses a shared ORM material")
+		mats.append(m)
+	_want(mats[0].roughness_texture.get_image().get_data() == flat.get_data() and mats[1].roughness_texture.get_image().get_data() == bumpy.get_data(),
+		"one ORM map with two normal maps gives each material its own roughness mips")
+	_want(mats[1].roughness_texture == mats[2].roughness_texture and mats[1].ao_texture == mats[1].roughness_texture
+		and mats[1].metallic_texture == mats[1].roughness_texture, "AO, roughness and metal in one image stay one texture")
+	_want(mats[1].normal_texture.get_image().get_format() == Image.FORMAT_RGTC_RG, "the paired normal map is still BC5")
+	b.free()
+	var big := _orm(1024)
+	var t0 := Time.get_ticks_msec()
+	ASSETS.linear_light_mips(big)
+	var t1 := Time.get_ticks_msec()
+	ASSETS.toksvig_mips(big, _flat(1024))
+	print("asset materials 1024 map: colour mips %d ms, Toksvig mips %d ms" % [t1 - t0, Time.get_ticks_msec() - t1])
+
+
+func _pool_keys() -> void:
+	var gen := _scratch("pool")
+	DirAccess.make_dir_recursive_absolute(gen.path_join("tex"))
+	var b := _builder(gen)
+	var img := _orm(16)
+	var files := {}
+	for row: Array in [["colour", true, null], ["data", false, null], ["ORM with bumps", false, _bumps(16)], ["ORM with other bumps", false, _bumps(16, 0.3)]]:
+		var tex := b._pooled(img.duplicate(), false, row[1], row[2])
+		var again := b._pooled(img.duplicate(), false, row[1], row[2])
+		_want(tex != null and tex == again, "%s: the pool hands the same map back" % row[0])
+		if tex != null:
+			_want(not files.has(tex.resource_path), "%s has a pool file of its own, not the one for %s" % [row[0], files.get(tex.resource_path, "")])
+			files[tex.resource_path] = row[0]
+	_want(files.size() == 4 and DirAccess.get_files_at(gen.path_join("tex")).size() == 4, "one image used four ways writes four pool files: %s" % files)
+	# The key builders used before: a gamma averaged colour map cached under it must never come back.
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(("%d|16|16|%d|0|" % [ASSETS.GEN_VERSION, img.get_format()]).to_utf8_buffer())
+	hc.update(img.get_data())
+	var old := hc.finish().hex_encode().left(20) + "_c.res"
+	_want(ASSETS.pool_key(img, false, true) != old and ASSETS.pool_key(img, false, false, _bumps(16)) != old, "colour and Toksvig maps leave the old pool key")
+	_want(ASSETS.pool_key(img, false, false) == old, "a plain data map, whose mips did not change, keeps its pool file")
+	b.free()
+	_wipe(gen)
+
+
+# The real builder on one small textured hull: its row, a second build of a cache from before issue 4372, and ShipView.
+func _built_ship() -> void:
+	var root_dir := _scratch("ship")
+	var code := "ZZ4372"
+	DirAccess.make_dir_recursive_absolute(root_dir.path_join("ships").path_join(code))
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = code + "_hull"
+	mat.albedo_texture = ImageTexture.create_from_image(_checker(64, Color(0.8, 0.7, 0.6), Color(0.1, 0.1, 0.2)))
+	mat.normal_enabled = true
+	mat.normal_texture = ImageTexture.create_from_image(_bumps(64))
+	mat.roughness = 1.0
+	mat.roughness_texture = ImageTexture.create_from_image(_orm(64))
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	mesh.surface_set_material(0, mat)
+	var holder := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.name = code + "_hull"
+	mi.mesh = mesh
+	holder.add_child(mi)
+	mi.owner = holder
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	doc.append_from_scene(holder, state)
+	_want(doc.write_to_filesystem(state, ProjectSettings.globalize_path(root_dir.path_join("ships/%s/%s.glb" % [code, code]))) == OK, "wrote the test hull")
+	holder.free()
+	var b := _builder(root_dir.path_join("gen"))
+	b.ships_base = root_dir.path_join("ships")
+	b._build_a4_ships()
+	var row: Dictionary = b.manifest["ships"].get(code, {})
+	_want(int(row.get("tex_mip", 0)) == ASSETS.TEX_MIP_VER and (row.get("tex", []) as Array).size() == 3, "a built hull records how its mips were made: %s" % row)
+	var scene_path := str(row.get("res", ""))
+	var stamp := FileAccess.get_file_as_bytes(scene_path)
+	b._build_a4_ships()
+	_want(b.manifest["ships"][code] == row and FileAccess.get_file_as_bytes(scene_path) == stamp, "a current hull stays as it is")
+	(b.manifest["ships"][code] as Dictionary).erase("tex_mip")   # as an older builder left it
+	b._build_a4_ships()
+	_want(int(b.manifest["ships"][code].get("tex_mip", 0)) == ASSETS.TEX_MIP_VER, "a hull cached with the old mips rebuilds although its source is unchanged")
+	b._save_manifest()
+	b.free()
+
+	var kept := SHIP_VIEW.manifest_path
+	SHIP_VIEW.clear_static()
+	SHIP_VIEW.manifest_path = root_dir.path_join("gen/manifest.json")
+	var sv := SHIP_VIEW.new()
+	get_root().add_child(sv)
+	_want(sv.material_diagnostic() == {"code": "", "source": "", "scene": "", "exterior": []}, "the diagnostic is empty before a ship is set up")
+	sv.setup({"id": "diag", "fac": "sunward", "cls": "Frigate", "code": code, "facing": 0}, Vector3.ZERO)
+	var worn: Array = sv.meshes.map(func(m: MeshInstance3D) -> Material: return m.get_active_material(0))
+	var info := sv.material_diagnostic()
+	_want(info["code"] == code and info["source"] == "ships" and info["scene"] == scene_path, "the diagnostic names the drawn scene: %s" % info)
+	var by_slot := {}
+	for r: Dictionary in info["exterior"]:
+		by_slot[r["slot"]] = r
+	for want: Array in [["albedo_texture", Image.FORMAT_BPTC_RGBA], ["normal_texture", Image.FORMAT_RGTC_RG], ["roughness_texture", Image.FORMAT_BPTC_RGBA]]:
+		var r: Dictionary = by_slot.get(want[0], {})
+		_want(r.get("width") == 64 and r.get("height") == 64 and r.get("mips") == 7 and r.get("format") == want[1]
+			and str(r.get("path", "")).begins_with(root_dir.path_join("gen/tex/")), "the diagnostic reads the %s: %s" % [want[0], r])
+	_want(worn == sv.meshes.map(func(m: MeshInstance3D) -> Material: return m.get_active_material(0)), "the diagnostic changes no material")
+	_want(SHIP_VIEW.hull_path({"fac": "sunward", "cls": "Frigate", "code": code}) == scene_path
+		and SHIP_VIEW.hull_path({"fac": "sunward", "cls": "Frigate", "code": code}, false) == scene_path, "hull_path names the same scene either way")
+	sv.free()
+	await process_frame
+	SHIP_VIEW.clear_static()
+	SHIP_VIEW.manifest_path = kept
+	_wipe(root_dir)
+
+
+# A folder of this run's own in the system temp folder; _wipe() removes it.
+func _scratch(what: String) -> String:
+	return OS.get_temp_dir().path_join("vs_asset_materials_%s_%d_%d" % [what, OS.get_process_id(), Time.get_ticks_usec()])
+
+
+func _wipe(dir: String) -> void:
+	for sub in DirAccess.get_directories_at(dir):
+		_wipe(dir.path_join(sub))
+	for file in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(file))
+	DirAccess.remove_absolute(dir)

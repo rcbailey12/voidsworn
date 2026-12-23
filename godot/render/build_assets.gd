@@ -30,6 +30,10 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHADER_BANK_VER := 1
+# Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
+# the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
+# rebuilds once, because its source stamp alone would keep the old maps for good.
+const TEX_MIP_VER := 1
 # Issue 4169 (issue 3065 Layer 1): hull plate tone and soot in COLOR_0 (bake_plates). Bump the version when the method
 # changes; a number in PLATES shifts _plate_sig by itself. Per faction:
 #   span         how far the darkest plate sits under the paint (1 - span .. 1.0, linear). Most plates stay near 1, so a
@@ -264,9 +268,18 @@ static func _canonical(img: Image) -> void:
 		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
 
 
-func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+# srgb: a colour or emissive map. false is plain data (AO, roughness, metal, masks). paired_normal: the uncompressed normal
+# map of the same material, given for a roughness or ORM map only.
+func _compress(img: Image, normal := false, srgb := true, paired_normal: Image = null) -> Texture2D:
 	_canonical(img)
-	img.generate_mipmaps()
+	if normal:
+		img.generate_mipmaps()
+	elif srgb:
+		img = linear_light_mips(img)
+	elif paired_normal != null:
+		img = toksvig_mips(img, paired_normal)
+	else:
+		img.generate_mipmaps()
 	# the ship texture rule (godot/assets/ships/README.md, A4): BC7 high quality for colour, ORM and emissive; BC5 for
 	# normal maps (RGTC from the normal source); mipmaps on; nothing HDR. Falls back to S3TC where BC7 is unavailable.
 	if normal:
@@ -277,6 +290,234 @@ func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
 	elif img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
 		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 	return ImageTexture.create_from_image(img)
+
+
+# ---------------------------------------------------------------- mip levels (issue 4372)
+
+# Image.generate_mipmaps() averages the stored bytes. For sRGB colour that is too dark: a black and white checker lands on
+# 128 where the light it stands for is 188. Image.srgb_to_linear() is no way round it, since it rounds to 8 bits and
+# crushes the darks, so the averaging runs here on 18 bits of linear light. One int carries a texel, a 20 bit field per
+# channel, so four texels add in one go; two tables replace every pow().
+const LIN_MAX := 262143          # white in one channel's 18 bits
+const LIN_ROUND := 2 | (2 << 20) | (2 << 40)
+const MIP_BANDS := 32            # worker slices per mip level
+const MIP_SERIAL_TEXELS := 16384   # a smaller level is quicker on this thread
+static var _lin_rg := PackedInt64Array()       # low two bytes of an RGBA8 texel -> its linear red and green fields
+static var _lin_b := PackedInt64Array()        # blue byte -> its linear blue field
+static var _lin_to_srgb := PackedByteArray()   # 18 bit linear -> sRGB byte
+static var _unit_normal := PackedVector3Array()   # low two bytes of a normal map texel -> the unit normal the GPU rebuilds
+
+
+static func _mip_tables() -> void:
+	if not _unit_normal.is_empty():
+		return
+	var lin := PackedInt64Array()
+	for v in 256:
+		var c := v / 255.0
+		lin.append(roundi((c / 12.92 if c <= 0.04045 else pow((c + 0.055) / 1.055, 2.4)) * LIN_MAX))
+		var top := LIN_MAX + 1
+		if v < 255:
+			var edge := (v + 0.5) / 255.0
+			top = ceili((edge / 12.92 if edge <= 0.04045 else pow((edge + 0.055) / 1.055, 2.4)) * LIN_MAX)
+		var run := PackedByteArray()
+		run.resize(top - _lin_to_srgb.size())
+		run.fill(v)
+		_lin_to_srgb.append_array(run)
+	for v in 256:
+		_lin_b.append(lin[v] << 40)
+	_lin_rg.resize(65536)
+	var units := PackedVector3Array()
+	units.resize(65536)
+	for g in 256:
+		var y := g / 127.5 - 1.0
+		for r in 256:
+			var x := r / 127.5 - 1.0
+			_lin_rg[r | (g << 8)] = lin[r] | (lin[g] << 20)
+			# BC5 keeps x and y only; the shader rebuilds z, so the stored blue byte (and its rounding) never counts.
+			units[r | (g << 8)] = Vector3(x, y, sqrt(maxf(0.0, 1.0 - x * x - y * y))).normalized()
+	_unit_normal = units
+
+
+# One mip level as RGBA8 texels in a PackedInt32Array, read out of an image that has its mip chain.
+static func _level_texels(rgba: Image, level: int) -> PackedInt32Array:
+	var data := rgba.get_data()
+	var from := rgba.get_mipmap_offset(level)
+	var to := rgba.get_mipmap_offset(level + 1) if level < rgba.get_mipmap_count() else data.size()
+	return data.slice(from, to).to_int32_array()
+
+
+# Runs band(out, i, y0, y1) over a level's rows, on the worker pool when the level is big, and returns out in row order.
+static func _in_bands(w: int, h: int, band: Callable) -> Array:
+	var n := 1 if w * h < MIP_SERIAL_TEXELS else mini(h, MIP_BANDS)
+	var out := []
+	out.resize(n)
+	var one := func(i: int) -> void:
+		band.call(out, i, h * i / n, h * (i + 1) / n)
+	if n == 1:
+		one.call(0)
+	else:
+		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(one, n, -1, true, "ship map mips"))
+	return out
+
+
+# Colour, level 1 and down. src is the level above: RGBA8 texels for level 1, packed linear texels after that. alpha is the
+# engine's own (linear) level, for its alpha byte. The footprint is generate_mipmaps()'s: two by two, an odd last row or
+# column dropped.
+static func _colour_band(out: Array, i: int, y0: int, y1: int, src: Variant, sw: int, sh: int, w: int, alpha: PackedInt32Array) -> void:
+	var texels := PackedInt32Array()
+	var linear := PackedInt64Array()
+	texels.resize((y1 - y0) * w)
+	linear.resize((y1 - y0) * w)
+	var right := 1 if sw > 1 else 0
+	var down := sw if sh > 1 else 0
+	var first: PackedInt32Array = src if src is PackedInt32Array else PackedInt32Array()
+	var upper: PackedInt64Array = src if src is PackedInt64Array else PackedInt64Array()
+	var from_bytes := not first.is_empty()
+	var rg := _lin_rg
+	var bl := _lin_b
+	var enc := _lin_to_srgb
+	var k := 0
+	for y in range(y0, y1):
+		var a := y * 2 * sw
+		var at := y * w
+		for x in w:
+			var sum := LIN_ROUND
+			if from_bytes:
+				var p := first[a]
+				var q := first[a + right]
+				var r := first[a + down]
+				var s := first[a + down + right]
+				sum += rg[p & 0xFFFF] + bl[(p >> 16) & 0xFF] + rg[q & 0xFFFF] + bl[(q >> 16) & 0xFF] \
+					+ rg[r & 0xFFFF] + bl[(r >> 16) & 0xFF] + rg[s & 0xFFFF] + bl[(s >> 16) & 0xFF]
+			else:
+				sum += upper[a] + upper[a + right] + upper[a + down] + upper[a + down + right]
+			var cr := (sum >> 2) & LIN_MAX
+			var cg := (sum >> 22) & LIN_MAX
+			var cb := (sum >> 42) & LIN_MAX
+			linear[k] = cr | (cg << 20) | (cb << 40)
+			texels[k] = enc[cr] | (enc[cg] << 8) | (enc[cb] << 16) | (alpha[at] & 0xFF000000)
+			k += 1
+			at += 1
+			a += 2
+	out[i] = [texels, linear]
+
+
+# An sRGB colour map with its whole mip chain averaged as light. Level 0 keeps the source bytes; alpha stays linear.
+static func linear_light_mips(img: Image) -> Image:
+	_mip_tables()
+	var rgba := img.duplicate() as Image
+	rgba.convert(Image.FORMAT_RGBA8)
+	rgba.generate_mipmaps()
+	var levels := rgba.get_mipmap_count()
+	if levels == 0:
+		return rgba   # one texel
+	var bytes := rgba.get_data().slice(0, rgba.get_mipmap_offset(1))
+	var sw := img.get_width()
+	var sh := img.get_height()
+	var src: Variant = _level_texels(rgba, 0)
+	for level in range(1, levels + 1):
+		var w := maxi(1, sw >> 1)
+		var h := maxi(1, sh >> 1)
+		var linear := PackedInt64Array()
+		for part: Array in _in_bands(w, h, _colour_band.bind(src, sw, sh, w, _level_texels(rgba, level))):
+			bytes.append_array((part[0] as PackedInt32Array).to_byte_array())
+			linear.append_array(part[1])
+		src = linear
+		sw = w
+		sh = h
+	var out := Image.create_from_data(img.get_width(), img.get_height(), true, Image.FORMAT_RGBA8, bytes)
+	out.convert(img.get_format())
+	return out
+
+
+# The next level down of a normal map as plain averages of the unit normals. Where they disagree the average is short, and
+# that length is all Toksvig needs. src: RGBA8 texels first, averages after that.
+static func _normal_band(out: Array, i: int, y0: int, y1: int, src: Variant, sw: int, sh: int, w: int) -> void:
+	var avg := PackedVector3Array()
+	avg.resize((y1 - y0) * w)
+	var right := 1 if sw > 1 else 0
+	var down := sw if sh > 1 else 0
+	var first: PackedInt32Array = src if src is PackedInt32Array else PackedInt32Array()
+	var upper: PackedVector3Array = src if src is PackedVector3Array else PackedVector3Array()
+	var from_bytes := not first.is_empty()
+	var unit := _unit_normal
+	var k := 0
+	for y in range(y0, y1):
+		var a := y * 2 * sw
+		for x in w:
+			if from_bytes:
+				avg[k] = (unit[first[a] & 0xFFFF] + unit[first[a + right] & 0xFFFF]
+					+ unit[first[a + down] & 0xFFFF] + unit[first[a + down + right] & 0xFFFF]) * 0.25
+			else:
+				avg[k] = (upper[a] + upper[a + right] + upper[a + down] + upper[a + down + right]) * 0.25
+			k += 1
+			a += 2
+	out[i] = avg
+
+
+# Toksvig's transfer for one texel: the roughness (0 to 1) that spreads a highlight as wide as the averaged normals did.
+# The same r * r + variance form as Godot's own importer (Image.generate_mipmap_roughness, which scripts cannot call).
+static func toksvig_roughness(rough: float, normal_len: float) -> float:
+	return sqrt(clampf(rough * rough + clampf((1.0 - normal_len) / maxf(normal_len, 1e-4), 0.0, 1.0), 0.0, 1.0))
+
+
+static func _rough_band(out: Array, i: int, y0: int, y1: int, texels: PackedInt32Array, w: int, h: int, avg: PackedVector3Array, nw: int, nh: int) -> void:
+	var mine := texels.slice(y0 * w, y1 * w)
+	var k := 0
+	for y in range(y0, y1):
+		var row := (y * nh / h) * nw
+		for x in w:
+			var length := avg[row + (x if nw == w else x * nw / w)].length()
+			if length < 0.99999:
+				var p := mine[k]
+				var g := (p >> 8) & 0xFF
+				mine[k] = (p & ~0xFF00) | (maxi(g, roundi(toksvig_roughness(g / 255.0, length) * 255.0)) << 8)
+			k += 1
+	out[i] = mine
+
+
+# A roughness or ORM map (roughness in green) with plain linear mips, plus the roughness its normal map's relief turns into
+# as it averages away. Level 0 keeps the source bytes and no level gets smoother. The two maps share one UV set, so each
+# level reads the normal level of its own size, or the next size up when the shapes differ. A normal map no bigger than a
+# level has lost nothing there and changes nothing.
+static func toksvig_mips(img: Image, normal: Image) -> Image:
+	_mip_tables()
+	var rgba := img.duplicate() as Image
+	rgba.convert(Image.FORMAT_RGBA8)
+	rgba.generate_mipmaps()
+	var levels := rgba.get_mipmap_count()
+	if levels == 0:
+		return rgba   # one texel
+	var relief := normal.duplicate() as Image
+	_canonical(relief)
+	relief.convert(Image.FORMAT_RGBA8)
+	var nw := relief.get_width()
+	var nh := relief.get_height()
+	var avg: Variant = relief.get_data().to_int32_array()
+	var bytes := rgba.get_data().slice(0, rgba.get_mipmap_offset(1))
+	var w := img.get_width()
+	var h := img.get_height()
+	for level in range(1, levels + 1):
+		w = maxi(1, w >> 1)
+		h = maxi(1, h >> 1)
+		while (nw > 1 or nh > 1) and maxi(1, nw >> 1) >= w and maxi(1, nh >> 1) >= h:
+			var next := PackedVector3Array()
+			var half_w := maxi(1, nw >> 1)
+			var half_h := maxi(1, nh >> 1)
+			for part: PackedVector3Array in _in_bands(half_w, half_h, _normal_band.bind(avg, nw, nh, half_w)):
+				next.append_array(part)
+			avg = next
+			nw = half_w
+			nh = half_h
+		var texels := _level_texels(rgba, level)
+		if avg is PackedVector3Array:
+			for part: PackedInt32Array in _in_bands(w, h, _rough_band.bind(texels, w, h, avg, nw, nh)):
+				bytes.append_array(part.to_byte_array())
+		else:
+			bytes.append_array(texels.to_byte_array())
+	var out := Image.create_from_data(img.get_width(), img.get_height(), true, Image.FORMAT_RGBA8, bytes)
+	out.convert(img.get_format())
+	return out
 
 
 # ---------------------------------------------------------------- the game's hull format (ships3d.js decodeAIHull)
@@ -491,7 +732,8 @@ func _build_a4_ships() -> void:
 				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
 					me["v"] = 0
 			# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
-			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
+			# Issue 4372: so does a map whose mips an older builder made.
+			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0) or int(me.get("tex_mip", 0)) != TEX_MIP_VER:
 				me["v"] = 0
 			elif shared_tex:
 				for f in me.get("tex", []):
@@ -503,7 +745,7 @@ func _build_a4_ships() -> void:
 		if _cached(manifest["ships"], code, out):
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "albedo_mean_v": ALBEDO_MEAN_VER}
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "tex_mip": TEX_MIP_VER, "albedo_mean_v": ALBEDO_MEAN_VER}
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
 		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
 		var bake_out := {"look_ok": false, "shield_ok": false}
@@ -686,8 +928,8 @@ func _detail_override_for(faction: String, pool_mode: bool) -> Array:
 	if g_img.load_png_from_buffer(FileAccess.get_file_as_bytes(g_path)) != OK \
 			or n_img.load_png_from_buffer(FileAccess.get_file_as_bytes(n_path)) != OK:
 		return []
-	var g_tex: Texture2D = _pooled(g_img, false) if pool_mode else _compress(g_img, false)
-	var n_tex: Texture2D = _pooled(n_img, true) if pool_mode else _compress(n_img, true)
+	var g_tex: Texture2D = _pooled(g_img, false, true) if pool_mode else _compress(g_img, false, true)
+	var n_tex: Texture2D = _pooled(n_img, true, false) if pool_mode else _compress(n_img, true, false)
 	if g_tex == null or n_tex == null:
 		return []
 	var alpha := LOOK._alpha_of(g_tex)
@@ -742,7 +984,7 @@ func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex
 					if built == null:
 						var lifted_img := lifted_tex.get_image()
 						if lifted_img != null and not lifted_img.is_empty():
-							built = _pooled(lifted_img, false) if pool_mode else _compress(lifted_img, false)
+							built = _pooled(lifted_img, false, true) if pool_mode else _compress(lifted_img, false, true)
 							if built == null:
 								return false
 							lifted_cache[lifted_id] = built
@@ -1612,6 +1854,13 @@ class ShipSourceImages extends GLTFDocumentExtension:
 # pool and records the pool file names in it. Returns false if a pool texture could not be written or reloaded.
 func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> bool:
 	var pool := gen_root.path_join("tex") + "/"
+	# Taken before the loop swaps the maps out. glTF packs roughness in green, often in the same image as AO and metal: every
+	# slot that holds that image gets the one Toksvig result, so a hull still carries one ORM file.
+	var rough_tex: Texture2D = null
+	if bm is ORMMaterial3D or bm.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
+		rough_tex = bm.get("orm_texture" if bm is ORMMaterial3D else "roughness_texture") as Texture2D
+	var normal_tex: Texture2D = bm.normal_texture if bm.normal_enabled else null
+	var paired := _source_image(normal_tex, compressed) if rough_tex != null else null
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
 		if t is Texture2D and not (t is CompressedTexture2D):
@@ -1620,12 +1869,15 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 					used_tex[(t as Texture2D).resource_path.get_file()] = true
 				continue   # already a pool texture: never compress it twice
 			var normal: bool = prop == "normal_texture"
-			var key := [t.get_instance_id(), normal]
+			var srgb: bool = prop in ["albedo_texture", "emission_texture"]
+			var relief: Image = paired if t == rough_tex and not normal and not srgb else null
+			var key := [t.get_instance_id(), normal, srgb, normal_tex.get_instance_id() if relief != null else 0]
 			if not compressed.has(key):
-				var img: Image = (t as Texture2D).get_image()
-				if img == null or img.is_empty():
+				var src := _source_image(t, compressed)
+				if src == null:
 					continue
-				var built := _pooled(img, normal) if used_tex is Dictionary else _compress(img, normal)
+				var img := src.duplicate() as Image
+				var built := _pooled(img, normal, srgb, relief) if used_tex is Dictionary else _compress(img, normal, srgb, relief)
 				if built == null:
 					return false
 				compressed[key] = built
@@ -1637,6 +1889,18 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 			bm.set(prop, done)
 	_stamp_material_albedo_mean(bm)
 	return true
+
+
+# A texture's image as imported. Headless, get_image() hands out the texture's own live image, so compressing that would
+# spoil it for the next material that pairs it another way: callers copy before they change it. Kept for one glb.
+static func _source_image(t: Texture2D, cache: Dictionary) -> Image:
+	if t == null:
+		return null
+	var key := ["src", t.get_instance_id()]
+	if not cache.has(key):
+		cache[key] = t.get_image()
+	var img: Image = cache[key]
+	return null if img == null or img.is_empty() else img
 
 
 static func stamp_material_albedo_mean(bm: BaseMaterial3D, cache := {}) -> bool:
@@ -1723,13 +1987,10 @@ static func upgrade_pool_tex_uncompressed(tex_path: String) -> bool:
 # A valid existing pool file is NEVER removed or moved (even on --force), unless upgrading legacy "RSCC" -> "RSRC".
 # A miss or unreadable/corrupt file encodes via _compress(), validates the temp file before touching the destination,
 # swaps via backup-and-restore, and fails closed (returns null) on any error.
-func _pooled(img: Image, normal: bool) -> Texture2D:
+# Issue 4372: see pool_key() for what else tells two files apart.
+func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null) -> Texture2D:
 	_canonical(img)
-	var hc := HashingContext.new()
-	hc.start(HashingContext.HASH_SHA256)
-	hc.update(("%d|%d|%d|%d|%d|" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_utf8_buffer())
-	hc.update(img.get_data())
-	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
+	var key_file := pool_key(img, normal, srgb, paired_normal)
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
 	recover_backup(tex_path)
@@ -1743,7 +2004,7 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 			if hit_img != null and not hit_img.is_empty():
 				tex_fresh[key_file] = true
 				return hit
-	var tex := _compress(img, normal)
+	var tex := _compress(img, normal, srgb, paired_normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
 	if ResourceSaver.save(tex, tmp, 0) != OK:
 		if FileAccess.file_exists(tmp):
@@ -1756,6 +2017,32 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 		return null
 	tex_fresh[key_file] = true
 	return shared
+
+
+# The pool file name for one encoder input (img already canonical). Colour and Toksvig maps name how their mips were made, and
+# a Toksvig map the normal map it was made with. Normal and plain data maps keep the plain key: their mips are still
+# generate_mipmaps() byte averages, so a file an older build left under that key is the right one.
+static func pool_key(img: Image, normal: bool, srgb: bool, paired_normal: Image = null) -> String:
+	var how := ""
+	if not normal and srgb:
+		how = "srgb%d|" % TEX_MIP_VER
+	elif not normal and paired_normal != null:
+		var relief := paired_normal.duplicate() as Image
+		_canonical(relief)
+		how = "toksvig%d|%d|%d|%d|%s|" % [TEX_MIP_VER, relief.get_width(), relief.get_height(), relief.get_format(), _sha256(relief.get_data())]
+	var head := "%d|%d|%d|%d|%d|%s" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal), how]
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(head.to_utf8_buffer())
+	hc.update(img.get_data())
+	return "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
+
+
+static func _sha256(data: PackedByteArray) -> String:
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(data)
+	return hc.finish().hex_encode()
 
 
 static func _do_rename(rename_fn: Callable, src: String, dst: String) -> int:
