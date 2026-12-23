@@ -412,6 +412,45 @@ def test_fallback_gate_and_planted_pure_python():
         "multi-target bake fails when only parts exceeds 75%",
     )
 
+    # Exact unrounded texel-count boundary: 49,153 / 65,536 = 75.00153% rounds to 75.00 but MUST FAIL.
+    one_over = {
+        "hull": {
+            "sky_visible_texels": 65536 - 49153,
+            "fallback_texels": 49153,
+            "fallback_pct": round(100.0 * 49153 / 65536, 2),
+        }
+    }
+    one_over_fails = BNB.find_fallback_failures(one_over)
+    check(
+        one_over["hull"]["fallback_pct"] == 75.0
+        and len(one_over_fails) == 1
+        and "49153/65536" in one_over_fails[0],
+        "49,153 of 65,536 fallback texels (rounds to 75.00%) fails exact unrounded gate",
+    )
+    one_over_exited = False
+    try:
+        BNB.enforce_fallback_gate(one_over)
+    except SystemExit as err:
+        one_over_exited = bool(err.code) and "49153/65536" in str(err.code)
+    check(one_over_exited, "49,153 of 65,536 fallback texels raises non-zero SystemExit")
+
+    exact_75 = {
+        "hull": {
+            "sky_visible_texels": 65536 - 49152,
+            "fallback_texels": 49152,
+            "fallback_pct": 75.0,
+        }
+    }
+    check(
+        BNB.find_fallback_failures(exact_75) == [],
+        "exact 49,152 of 65,536 fallback texels (75.0000%) passes gate",
+    )
+    BNB.enforce_fallback_gate(exact_75)
+    check(
+        BNB.find_fallback_failures({"hull": {"sky_visible_texels": 0, "fallback_texels": 0, "fallback_pct": 0.0}}) == [],
+        "zero valid texels does not divide by zero or falsely fail",
+    )
+
     # Pure-Python planted-failure simulation:
     # A skinned hull box [-0.3, 0.3]^3 sits inside a radius-1 bone-shape enclosing shell [-1.0, 1.0]^3.
     # For each of the 6 hull face centers, cast an outward ray along the face normal and check if
@@ -514,42 +553,69 @@ def test_fallback_gate_and_planted_pure_python():
     check(planted_failed, "planted enclosing icosphere fails enforce_fallback_gate non-zero")
 
 
-def test_original_hiding_and_object_material_overrides():
-    print("original hiding by identity and OBJECT-linked material overrides:", flush=True)
+def test_scene_isolation_and_object_material_overrides():
+    print("bake-only scene isolation and OBJECT-linked material overrides:", flush=True)
 
-    # 1. Hiding originals by object identity hides all render sources and instancers without touching bake copies.
-    prefixed_ico = FakeObject("_bn_Icosphere", obj_type="MESH", hide_render=False)
-    prefixed_light = FakeObject("_bn_SunLight", obj_type="LIGHT", hide_render=False)
-    instancer_empty = FakeObject("_bn_Instancer", obj_type="EMPTY", hide_render=False)
-    extruded_curve = FakeObject("_bn_Tube", obj_type="CURVE", hide_render=False)
-    metaball_obj = FakeObject("MetaShell", obj_type="META", hide_render=False)
-    plain_camera = FakeObject("Camera", obj_type="CAMERA", hide_render=False)
-    instancer_camera = SimpleNamespace(
-        name="InstCam", type="CAMERA", instance_type="COLLECTION", hide_render=False
+    # 1. Dedicated bake-only scene isolates bake copies from all original objects, drivers, and instancers.
+    class FakeLinkList(list):
+        def link(self, item):
+            self.append(item)
+
+        def unlink(self, item):
+            self.remove(item)
+
+    def make_fake_scene(name):
+        return SimpleNamespace(
+            name=name,
+            collection=SimpleNamespace(objects=FakeLinkList(), children=FakeLinkList()),
+        )
+
+    orig_sc = make_fake_scene("Scene")
+    orig_sc.collection.objects.extend(
+        [
+            FakeObject("_bn_DrivenSphere", obj_type="MESH"),
+            FakeObject("_bn_Instancer", obj_type="EMPTY"),
+            FakeObject("BoneCurve", obj_type="CURVE"),
+        ]
     )
-    bake_copy = FakeObject("_bn_hull_TESTCUBE", obj_type="MESH", hide_render=False)
+    orig_sc.collection.children.append(FakeCollection("glTF_not_exported"))
+    created_scenes = []
 
-    snapshot = [
-        prefixed_ico,
-        prefixed_light,
-        instancer_empty,
-        extruded_curve,
-        metaball_obj,
-        plain_camera,
-        instancer_camera,
-    ]
-    hidden = BNB.hide_original_render_objects(snapshot)
+    def new_scene(name):
+        sc = make_fake_scene(name)
+        created_scenes.append(sc)
+        return sc
+
+    bake_hull = FakeObject("_bn_hull_TESTCUBE", obj_type="MESH")
+    bake_occ = FakeObject("_bn_occluder_Glow", obj_type="MESH")
+    fake_win = SimpleNamespace(scene=orig_sc)
+    fake_bpy_win = SimpleNamespace(
+        context=SimpleNamespace(scene=orig_sc, window=fake_win),
+        data=SimpleNamespace(scenes=SimpleNamespace(new=new_scene)),
+    )
+    bake_sc = BNB.isolate_bake_scene(fake_bpy_win, {"hull": [bake_hull], "parts": [], "occluder": [bake_occ]})
     check(
-        prefixed_ico.hide_render is True
-        and prefixed_light.hide_render is True
-        and instancer_empty.hide_render is True
-        and extruded_curve.hide_render is True
-        and metaball_obj.hide_render is True
-        and instancer_camera.hide_render is True
-        and plain_camera.hide_render is False
-        and bake_copy.hide_render is False
-        and len(hidden) == 6,
-        "hide_original_render_objects hides meshes, lights, curves, metas, and instancers by identity only",
+        bake_sc is created_scenes[0]
+        and fake_win.scene is bake_sc
+        and list(bake_sc.collection.objects) == [bake_hull, bake_occ]
+        and len(bake_sc.collection.children) == 0,
+        "isolate_bake_scene switches to fresh bake-only scene containing only bake copies",
+    )
+
+    # Fallback when bpy.context.window is None: unlinks all original child collections and objects.
+    fallback_sc = make_fake_scene("HeadlessNoWindow")
+    fallback_sc.collection.objects.append(FakeObject("_bn_DrivenSphere", obj_type="MESH"))
+    fallback_sc.collection.children.append(FakeCollection("glTF_not_exported"))
+    fake_bpy_nowin = SimpleNamespace(
+        context=SimpleNamespace(scene=fallback_sc, window=None),
+        data=SimpleNamespace(scenes=SimpleNamespace(new=new_scene)),
+    )
+    res_sc = BNB.isolate_bake_scene(fake_bpy_nowin, {"hull": [bake_hull], "parts": [], "occluder": []})
+    check(
+        res_sc is fallback_sc
+        and list(fallback_sc.collection.objects) == [bake_hull]
+        and len(fallback_sc.collection.children) == 0,
+        "isolate_bake_scene windowless fallback unlinks original collections and objects",
     )
 
     # 2. OBJECT-linked material override on a [None] mesh slot resolves to TEST_hull (not no-material).
@@ -963,13 +1029,65 @@ def test_blender_end_to_end():
             f"(rc={r_int.returncode}, fallback_pct={int_fb}%, audit={int_audit.get('no_material_interior_meshes')})",
         )
 
+        # B10: Regression for original helper whose hide_render is forced False by a Blender driver (X=0.9).
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add(size=0.7, location=(0.0, 0.0, 0.0))
+        drv_cube = bpy.context.active_object
+        drv_cube.name = "TESTCUBE"
+        mat_drv_hull = bpy.data.materials.new("TESTCUBE_hull")
+        mat_drv_hull.use_nodes = True
+        drv_cube.data.materials.append(mat_drv_hull)
+
+        drv_col = bpy.data.collections.new("glTF_not_exported")
+        drv_col.hide_render = False
+        drv_col.hide_viewport = False
+        bpy.context.scene.collection.children.link(drv_col)
+
+        bpy.ops.mesh.primitive_ico_sphere_add(radius=1.0, location=(0.9, 0.0, 0.0))
+        drv_sphere = bpy.context.active_object
+        drv_sphere.name = "_bn_DrivenSphere"
+        drv_col.objects.link(drv_sphere)
+        bpy.context.scene.collection.objects.unlink(drv_sphere)
+
+        fcurve = drv_sphere.driver_add("hide_render")
+        drv = fcurve.driver
+        drv.type = "SCRIPTED"
+        var = drv.variables.new()
+        var.name = "samples"
+        var.type = "SINGLE_PROP"
+        var.targets[0].id_type = "SCENE"
+        var.targets[0].id = bpy.context.scene
+        var.targets[0].data_path = "cycles.samples"
+        drv.expression = "samples < 0"
+
+        blend_driven = tmp / "TESTCUBE_driven_hide_render.blend"
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_driven))
+
+        out_drv = tmp / "out_driven_hide_render"
+        r_drv = _run_bake_subprocess(blender_bin, blend_driven, out_drv)
+        rep_drv_path = out_drv / "TESTCUBE_bent_normal_report.json"
+        rep_drv = json.loads(rep_drv_path.read_text(encoding="utf-8")) if rep_drv_path.is_file() else {}
+        drv_fb = rep_drv.get("targets", {}).get("hull", {}).get("fallback_pct", 100.0)
+        drv_skipped = rep_drv.get("material_audit", {}).get("skipped_objects", [])
+        check(
+            r_drv.returncode == 0
+            and drv_fb == 0.0
+            and rep_drv.get("material_audit", {}).get("no_material_meshes") == []
+            and any(
+                s.get("name") == "_bn_DrivenSphere" and s.get("reason") == "gltf_not_exported"
+                for s in drv_skipped
+            ),
+            f"driven hide_render sphere at X=0.9 cannot leak into bake-only scene "
+            f"(rc={r_drv.returncode}, fallback_pct={drv_fb}%)",
+        )
+
 
 def main():
     test_gltf_import_helper()
     test_collection_filter()
     test_no_material_audit()
     test_fallback_gate_and_planted_pure_python()
-    test_original_hiding_and_object_material_overrides()
+    test_scene_isolation_and_object_material_overrides()
 
     has_bpy = False
     try:

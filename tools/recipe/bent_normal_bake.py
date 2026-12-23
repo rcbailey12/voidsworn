@@ -28,6 +28,7 @@ Usage (Windows PowerShell / cmd, Blender 4.5.14 CPU):
 """
 
 import argparse
+from fractions import Fraction
 import json
 import re
 import sys
@@ -410,14 +411,35 @@ def build_material_audit(
     }
 
 
+def _target_exceeds_fallback_limit(metrics, max_fallback_pct):
+    """Evaluate fallback_pct > max_fallback_pct using exact texel counts before rounding when present."""
+    if "fallback_texels" in metrics and "sky_visible_texels" in metrics:
+        fallback_count = int(metrics["fallback_texels"])
+        sky_count = int(metrics["sky_visible_texels"])
+        valid_count = fallback_count + sky_count
+        if valid_count <= 0:
+            return False, 0.0, fallback_count, valid_count
+        exceeds = Fraction(fallback_count * 100, valid_count) > Fraction(str(max_fallback_pct))
+        exact_pct = 100.0 * fallback_count / valid_count
+        return exceeds, exact_pct, fallback_count, valid_count
+    fallback_pct = float(metrics.get("fallback_pct", 0.0))
+    return fallback_pct > max_fallback_pct, fallback_pct, None, None
+
+
 def find_fallback_failures(results, max_fallback_pct=MAX_FALLBACK_PCT):
-    """Return failure strings for any baked target with fallback_pct > max_fallback_pct."""
+    """Return failure strings for any baked target whose unrounded fallback rate exceeds max_fallback_pct."""
     failures = []
     for target_name, metrics in results.items():
-        fallback_pct = float(metrics.get("fallback_pct", 0.0))
-        if fallback_pct > max_fallback_pct:
+        exceeds, exact_pct, fallback_count, valid_count = _target_exceeds_fallback_limit(
+            metrics, max_fallback_pct
+        )
+        if exceeds:
+            if fallback_count is not None and valid_count is not None:
+                pct_text = f"{exact_pct:.4f}% ({fallback_count}/{valid_count} texels)"
+            else:
+                pct_text = f"{exact_pct:.2f}%"
             failures.append(
-                f"{target_name}: fallback_pct={fallback_pct:.2f}% exceeds {max_fallback_pct:.2f}% "
+                f"{target_name}: fallback_pct={pct_text} exceeds {max_fallback_pct:.2f}% "
                 "(likely enclosing occluder such as glTF_not_exported bone shape)"
             )
     return failures
@@ -451,15 +473,31 @@ def resolve_object_materials(obj, mesh):
     return resolved
 
 
-def hide_original_render_objects(original_objects):
-    """Hide all original scene render sources and instancers by identity (never by name prefix)."""
-    hidden = []
-    for obj in original_objects:
-        if getattr(obj, "type", "") == "CAMERA" and getattr(obj, "instance_type", "NONE") == "NONE":
-            continue
-        obj.hide_render = True
-        hidden.append(obj)
-    return hidden
+def isolate_bake_scene(bpy, buckets):
+    """Switch to a dedicated bake-only scene containing only the newly created bake copies.
+
+    Isolating bake copies in a fresh scene guarantees that no original object, driver on
+    hide_render, collection instancer, light, or visibility override can ever leak into Cycles.
+    """
+    bake_objs = [o for objs in buckets.values() for o in objs]
+    win = getattr(bpy.context, "window", None)
+    if win is not None:
+        bake_sc = bpy.data.scenes.new("_bn_bake_scene")
+        for o in bake_objs:
+            bake_sc.collection.objects.link(o)
+        win.scene = bake_sc
+        return bake_sc
+
+    # Defensive fallback if Blender runs without a window handle: unlink every original
+    # child collection and object from the active scene, then link only bake copies.
+    sc = bpy.context.scene
+    for child_col in list(sc.collection.children):
+        sc.collection.children.unlink(child_col)
+    for obj in list(sc.collection.objects):
+        sc.collection.objects.unlink(obj)
+    for o in bake_objs:
+        sc.collection.objects.link(o)
+    return sc
 
 
 def _build_split_copies(bpy, bmesh, code):
@@ -517,13 +555,13 @@ def _build_split_copies(bpy, bmesh, code):
             bm.to_mesh(mesh_copy)
             bm.free()
             obj_copy = bpy.data.objects.new(f"_bn_{cls}_{orig.name}", mesh_copy)
-            sc.collection.objects.link(obj_copy)
             buckets[cls].append(obj_copy)
 
         oe.to_mesh_clear()
 
-    # Hide all original scene render sources and instancers by identity so only bake copies render.
-    hide_original_render_objects(original_scene_objs)
+    # Isolate only the newly created bake copies in a fresh bake-only scene so no original
+    # objects, hide_render drivers, lights, or collection instancers can render in Cycles.
+    isolate_bake_scene(bpy, buckets)
 
     joined = {}
     for cls, objs in buckets.items():
