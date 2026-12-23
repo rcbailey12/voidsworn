@@ -564,30 +564,22 @@ func step(dt: float) -> void:
 			row[2] = wake
 			hist.push_front(row)
 			changed = true
-		# issue 1558 item 9 / 4368: drop expired samples on the 30 Hz step while keeping one bracketing
-		# sample past trail_life so active ribbons (including Chorus 0.2 s trails at slow steps) always
-		# span cleanly to age >= trail_life where fade reaches exact 0.0.
+		# issue 1558 item 9: drop old samples on the same 30 Hz step that adds one, so the mesh is rebuilt once per sample,
+		# not on the frames between (the oldest sample lingers at most 1/30 s past its life, where the shader has faded it)
 		if sample or not active:
-			while not hist.is_empty():
-				var drop := hist.size() > 24
-				if not drop:
-					if hist.size() >= 2:
-						drop = clock - float(hist[hist.size() - 2][1]) > trail_life
-					else:
-						drop = not active and clock - float(hist[0][1]) > trail_life
-				if not drop:
-					break
+			while not hist.is_empty() and (clock - float(hist[-1][1]) > trail_life or hist.size() > 20):
 				_spare_rows.append(hist.pop_back())
 				changed = true
 		var mat: ShaderMaterial = tr.get("mat") as ShaderMaterial
 		if mat != null:
 			mat.set_shader_parameter(&"clock_now", clock)
 			mat.set_shader_parameter(&"head_world", stern)
-			# These two follow the newest sample, so they only move when the samples do.
+			# These follow the sample endpoints, so they only move when the samples do.
 			if changed or tr.get("told") != mat:
 				tr["told"] = mat
 				if not hist.is_empty():
 					mat.set_shader_parameter(&"newest_birth", float(hist[0][1]))
+					mat.set_shader_parameter(&"oldest_birth", float(hist[-1][1]))
 				mat.set_shader_parameter(&"anchor_ready", 0.0 if hist.is_empty() else 1.0)
 		# issue 221: the shader ages the ribbon; the mesh only changes with its samples
 		if changed or not tr.get("built", false):

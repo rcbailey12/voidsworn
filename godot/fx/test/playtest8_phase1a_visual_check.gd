@@ -242,8 +242,8 @@ func _check_accretion_bounded_flow() -> void:
 		and not WS.DISC.contains("a2 = ang + t * w;")
 		and not WS.DISC_HAZE.contains("atan(q.y, q.x) + t * spin"),
 		"Dead-star DISC and DISC_HAZE use bounded dual-phase periodic flow")
-	_check(WS.LENS.contains("float arc_ang = mod(t * spin * (8.0 / 12.0), 6.28318530718);"),
-		"Dead-star LENS wraps lensed arc angle modulo TAU")
+	_check(WS.LENS.contains("float arc_ang = mod((spin_phase + t * spin) * (8.0 / 12.0), 6.28318530718);"),
+		"Dead-star LENS wraps lensed arc angle modulo TAU with spin_phase continuity")
 
 	# 2. Stage spin speeds: visibly alive and monotonically increasing.
 	var s1 := float(HS.stage_spec(1)["spin_speed"])
@@ -383,21 +383,38 @@ func _check_accretion_bounded_flow() -> void:
 		"Accretion filaments visibly orbit at t=3600 s (delta=%.4f over 2 s) and freeze at spin=0" % moved)
 
 
-func _all_dead_star_spins(body: Dictionary) -> Array[float]:
-	var spins: Array[float] = []
+func _dead_star_mats(body: Dictionary) -> Array[ShaderMaterial]:
+	var out: Array[ShaderMaterial] = []
 	var mats: Dictionary = body.get("materials", {})
 	for key in ["disc", "disc_soft", "lens"]:
 		var mat: Variant = mats.get(key, null)
 		if mat is ShaderMaterial:
-			spins.append(float((mat as ShaderMaterial).get_shader_parameter("spin")))
+			out.append(mat as ShaderMaterial)
 	for hm in mats.get("haze", []):
 		if hm is ShaderMaterial:
-			spins.append(float((hm as ShaderMaterial).get_shader_parameter("spin")))
+			out.append(hm as ShaderMaterial)
+	return out
+
+
+func _all_dead_star_spins(body: Dictionary) -> Array[float]:
+	var spins: Array[float] = []
+	for m: ShaderMaterial in _dead_star_mats(body):
+		spins.append(float(m.get_shader_parameter("spin")))
 	return spins
 
 
+func _all_dead_star_phases(body: Dictionary, t_sec: float) -> Array[float]:
+	var phases: Array[float] = []
+	for m: ShaderMaterial in _dead_star_mats(body):
+		var sp := float(m.get_shader_parameter("spin"))
+		var ph := float(m.get_shader_parameter("spin_phase"))
+		phases.append(ph + t_sec * sp)
+	return phases
+
+
 func _check_battle_dead_star_reduce_motion() -> void:
-	# Astra #2: real World.build() on a dead-star board with Reduce Motion at startup and live toggle.
+	# Astra R1 #2 & R2 #2: real World.build() and World.build_gallery() on a dead-star board with
+	# Reduce Motion at startup and C0 phase continuity across off -> on -> off toggles (t=4.5 s, t=10.0 s).
 	var env := Environment.new()
 	var w := WORLD.new()
 	root.add_child(w)
@@ -411,21 +428,69 @@ func _check_battle_dead_star_reduce_motion() -> void:
 	_check(all_zero_start and is_zero_approx(sky_spin_start),
 		"Battle World.build(deadstar, reduce_motion=true) freezes sky and all 5 physical dead-star spins (%s)" % str(start_spins))
 
-	w.set_sky_accessibility(false, false, 10.0)
-	var active_spins := _all_dead_star_spins(w._dead_star_body)
-	var sky_spin_on := float(w._sky_mat.get_shader_parameter("hs_spin_speed")) if w._sky_mat != null else 0.0
-	var all_active := active_spins.size() == 5 and active_spins.all(func(v: float) -> bool: return v > 0.1)
-	_check(all_active and sky_spin_on > 0.0,
-		"Toggling Reduce Motion off restores sky and all 5 physical dead-star spins (%s)" % str(active_spins))
-
-	w.set_sky_accessibility(true, true, 20.0)
-	var toggle_spins := _all_dead_star_spins(w._dead_star_body)
-	var sky_spin_off := float(w._sky_mat.get_shader_parameter("hs_spin_speed")) if w._sky_mat != null else -1.0
-	var all_zero_toggle := toggle_spins.size() == 5 and toggle_spins.all(func(v: float) -> bool: return is_zero_approx(v))
-	_check(all_zero_toggle and is_zero_approx(sky_spin_off),
-		"Toggling Reduce Motion back on freezes sky and all 5 physical dead-star spins (%s)" % str(toggle_spins))
-
+	# Start active battle and test C0 phase continuity at t=4.5 s (pause) and t=10.0 s (resume).
 	w.queue_free()
+	await process_frame
+	var env2 := Environment.new()
+	var w2 := WORLD.new()
+	root.add_child(w2)
+	await w2.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 4368,
+		"hex_world": hw, "environment": env2, "quality": "high", "reduce_motion": false, "reduce_flashing": false})
+	var ph_before_pause := _all_dead_star_phases(w2._dead_star_body, 4.5)
+	w2.set_sky_accessibility(true, true, 4.5)
+	var spins_paused := _all_dead_star_spins(w2._dead_star_body)
+	var ph_after_pause := _all_dead_star_phases(w2._dead_star_body, 4.5)
+	var ph_held_at_10 := _all_dead_star_phases(w2._dead_star_body, 10.0)
+	w2.set_sky_accessibility(false, false, 10.0)
+	var spins_resumed := _all_dead_star_spins(w2._dead_star_body)
+	var ph_after_resume := _all_dead_star_phases(w2._dead_star_body, 10.0)
+	var ph_at_11 := _all_dead_star_phases(w2._dead_star_body, 11.0)
+	var battle_cont := ph_before_pause.size() == 5 and spins_paused.all(func(v: float) -> bool: return is_zero_approx(v)) \
+		and spins_resumed.all(func(v: float) -> bool: return v > 0.1)
+	for i in ph_before_pause.size():
+		if absf(ph_after_pause[i] - ph_before_pause[i]) > 1e-5 \
+				or absf(ph_held_at_10[i] - ph_before_pause[i]) > 1e-5 \
+				or absf(ph_after_resume[i] - ph_before_pause[i]) > 1e-5 \
+				or absf((ph_at_11[i] - ph_after_resume[i]) - spins_resumed[i]) > 1e-5:
+			battle_cont = false
+	_check(battle_cont,
+		"Battle dead-star preserves exact C0 phase across off->on (4.5s) and on->off (10.0s) toggles (%.3f -> %.3f -> %.3f)" % [
+			ph_before_pause[0], ph_after_pause[0], ph_after_resume[0]])
+
+	# Finale dawn lift preservation when comfort settings toggle mid-finale.
+	w2._finale_stage = 3
+	var lens_mat: ShaderMaterial = w2._dead_star_body["materials"]["lens"]
+	var base_arc := float(w2._dead_star_body["materials"]["base_arc_gain"])
+	var want_dawn := 1.0 + 0.7 * 3.0 / float(WORLD.FINALE_STAGES - 1)
+	w2.set_sky_accessibility(true, false, 12.0)
+	_check(is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), base_arc * want_dawn),
+		"Toggling accessibility during a finale preserves dead-star dawn arc_gain lift (%.3f)" % float(lens_mat.get_shader_parameter("arc_gain")))
+
+	# Gallery dead-star startup Reduce Motion and live toggle phase continuity.
+	var env_g := Environment.new()
+	var gcam := Camera3D.new()
+	root.add_child(gcam)
+	var wg := WORLD.new()
+	root.add_child(wg)
+	wg.build_gallery(env_g, gcam, {"quality": "high", "reduce_motion": false, "reduce_flashing": false})
+	var g_before := _all_dead_star_phases(wg._dead_star_body, 4.5)
+	wg.set_sky_accessibility(true, true, 4.5)
+	var g_after_pause := _all_dead_star_phases(wg._dead_star_body, 4.5)
+	var g_spins_off := _all_dead_star_spins(wg._dead_star_body)
+	wg.set_sky_accessibility(false, false, 10.0)
+	var g_after_resume := _all_dead_star_phases(wg._dead_star_body, 10.0)
+	var g_spins_on := _all_dead_star_spins(wg._dead_star_body)
+	var gal_ok := g_before.size() == 5 and g_spins_off.all(func(v: float) -> bool: return is_zero_approx(v)) \
+		and g_spins_on.all(func(v: float) -> bool: return v > 0.1)
+	for i in g_before.size():
+		if absf(g_after_pause[i] - g_before[i]) > 1e-5 or absf(g_after_resume[i] - g_before[i]) > 1e-5:
+			gal_ok = false
+	_check(gal_ok, "Gallery dead-star preserves exact C0 phase across Reduce Motion toggles (%.3f -> %.3f)" % [
+		g_before[0], g_after_resume[0]])
+
+	wg.queue_free()
+	gcam.queue_free()
+	w2.queue_free()
 	await process_frame
 	WORLD.clear_static()
 	BAKE.clear_static()
@@ -463,15 +528,26 @@ func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_
 		"hit_core": hit_core, "hit_disc": hit_disc, "t_hit": t_hit}
 
 
-func _check_lens_foreground_rejection() -> void:
-	_check(WS.LENS.contains("float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));")
-		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(src_z - core_z) <= r_sh_w * 0.15;")
-		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(src_z - disc_z) <= r_sh_w * 0.15;")
-		and WS.LENS.contains("bool near_src = src_z < hole_z + disc_reach && !hit_core && !hit_disc;"),
-		"world_shaders LENS restricts self-exemption strictly to actual core sphere and opaque inner disc depths")
+func _screen_ray_world(cam: Camera3D, uv: Vector2, vp_size: Vector2) -> Vector3:
+	var half_y := tan(deg_to_rad(cam.fov * 0.5))
+	var half_x := half_y * (vp_size.x / vp_size.y)
+	var ndc := uv * 2.0 - Vector2.ONE
+	# Godot screen_uv.y runs top-to-bottom (0 top, 1 bottom); view space +Y is up.
+	var view_dir := Vector3(ndc.x * half_x, -ndc.y * half_y, -1.0).normalized()
+	return (cam.global_transform.basis * view_dir).normalized()
 
-	# 1. Astra #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
+
+func _check_lens_foreground_rejection() -> void:
+	_check(WS.LENS.contains("bool lens_tap_is_near(")
+		and WS.LENS.contains("float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));")
+		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(tap_z - core_z) <= r_sh_w * 0.15;")
+		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(tap_z - disc_z) <= r_sh_w * 0.15;")
+		and WS.LENS.contains("vec2 fc = suv * tex_size - vec2(0.5);"),
+		"world_shaders LENS evaluates 2x2 bilinear depth footprint against each tap's own ray and core/disc depth")
+
+	# 1. Astra R1 #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
 	var bcam := Camera3D.new()
+	bcam.fov = 45.0
 	root.add_child(bcam)
 	var yaw := -0.78
 	var pitch := 1.18
@@ -492,6 +568,42 @@ func _check_lens_foreground_rejection() -> void:
 		and res_oblique["old_plain_w"] < 0.5 and res_oblique["d_core"] > r_sh_b and res_oblique["d_core"] < r_sh_b * 1.35,
 		"Astra oblique ray (44,0,0) rejected cleanly (new plain_w=%.2f vs old %.2f, d_core=%.2f, src_z=%.2f)" % [
 			res_oblique["plain_w"], res_oblique["old_plain_w"], res_oblique["d_core"], src_z_oblique])
+
+	# 1b. Astra R2 #1 exact mixed-depth bilinear footprint: 1920x1080, suv=(1241.957, 648.136),
+	# column 1241 sky depth 5000, column 1242 hull depth 135 -> nearest misses hull, 2x2 footprint rejects it.
+	var vp := Vector2(1920.0, 1080.0)
+	var suv_px := Vector2(1241.957, 648.136)
+	var suv := suv_px / vp
+	var nearest_col := floori(suv_px.x)
+	var nearest_depth := 5000.0 if nearest_col <= 1241 else 135.0
+	var ray_center := _screen_ray_world(bcam, suv, vp)
+	var res_nearest := _eval_lens_ray(bcam, H_b, Nd_b, ray_center, nearest_depth, r_sh_b, disc_r_solid_b, disc_reach_b)
+	var fc := suv * vp - Vector2(0.5, 0.5)
+	var base_i := fc.floor()
+	var frac_f := fc - base_i
+	var any_tap_near := false
+	for tap in [
+		[Vector2(0, 0), (1.0 - frac_f.x) * (1.0 - frac_f.y)],
+		[Vector2(1, 0), frac_f.x * (1.0 - frac_f.y)],
+		[Vector2(0, 1), (1.0 - frac_f.x) * frac_f.y],
+		[Vector2(1, 1), frac_f.x * frac_f.y],
+	]:
+		var off: Vector2 = tap[0]
+		var w_tap: float = tap[1]
+		if w_tap <= 1e-4:
+			continue
+		var ti := (base_i + off).clamp(Vector2.ZERO, vp - Vector2.ONE)
+		var tuv := (ti + Vector2(0.5, 0.5)) / vp
+		var t_depth := 5000.0 if int(ti.x) <= 1241 else 135.0
+		var tray := _screen_ray_world(bcam, tuv, vp)
+		var tres := _eval_lens_ray(bcam, H_b, Nd_b, tray, t_depth, r_sh_b, disc_r_solid_b, disc_reach_b)
+		if tres["near_src"]:
+			any_tap_near = true
+	var mixed_plain_w := 1.0 if any_tap_near else maxf(res_nearest["on_disc"], res_nearest["on_core"])
+	_check(not res_nearest["near_src"] and res_nearest["plain_w"] < 0.35
+		and any_tap_near and is_equal_approx(mixed_plain_w, 1.0),
+		"Astra R2 mixed sky/hull 2x2 bilinear footprint rejected (2x2 plain_w=%.2f vs single-tap %.2f)" % [
+			mixed_plain_w, res_nearest["plain_w"]])
 
 	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
 	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()
@@ -544,8 +656,9 @@ func _check_lens_foreground_rejection() -> void:
 	bcam.free()
 
 
-func _eval_craft_trail(age_u: float, distance_px: float, v_side: float) -> Dictionary:
-	var tail_end := 1.0 - smoothstep(0.72, 1.0, age_u)
+func _eval_craft_trail(age_u: float, distance_px: float, v_side: float, strip_u := -1.0) -> Dictionary:
+	var su := age_u if strip_u < 0.0 else strip_u
+	var tail_end := (1.0 - smoothstep(0.72, 1.0, age_u)) * (1.0 - smoothstep(0.72, 1.0, su))
 	var age_fade := pow(maxf(1.0 - age_u, 0.0), 1.65) * tail_end
 	var dist_floor := (1.0 - smoothstep(8.0, 24.0, distance_px)) * (1.0 - age_u) * 0.22 * tail_end
 	var fade := clampf(age_fade + dist_floor, 0.0, 1.0)
@@ -586,7 +699,7 @@ func _check_craft_trails_and_plume_edge() -> void:
 		and is_zero_approx(edge_100["core"]) and is_zero_approx(edge_100["sheath"]),
 		"Lateral plume edge feathers cleanly to exact 0 before quad boundary (abs(vSide)>=0.98)")
 
-	# 3. Astra #4: Chorus wing at 1/14 s steps retains one bracketing sample past trail_life so strip reaches fade=0.
+	# 3. Astra R1 #4 + R3: Chorus wing at 1/14 s steps keeps hist <= 20 while oldest_birth feathers strip end to exact 0.0.
 	var chorus_holder := Node3D.new()
 	root.add_child(chorus_holder)
 	var cwing := WING.new()
@@ -596,16 +709,21 @@ func _check_craft_trails_and_plume_edge() -> void:
 	for _k in 12:
 		cwing.step(1.0 / 14.0)
 	var chist: Array = cwing.trails[0]["hist"]
-	var oldest_age := cwing.clock - float(chist[-1][1]) if not chist.is_empty() else 0.0
-	var prev_age := cwing.clock - float(chist[chist.size() - 2][1]) if chist.size() >= 2 else 0.0
-	_check(chist.size() >= 2 and oldest_age >= cwing.trail_life and prev_age <= cwing.trail_life,
-		"Chorus trail at 1/14 s steps keeps bracketing sample past trail_life (oldest=%.3f >= %.2f, prev=%.3f)" % [
-			oldest_age, cwing.trail_life, prev_age])
+	var cmat: ShaderMaterial = cwing.trails[0]["mat"]
+	var oldest_birth := float(cmat.get_shader_parameter(&"oldest_birth"))
+	var oldest_age := cwing.clock - oldest_birth
+	var strip_span := minf(cwing.trail_life, maxf(oldest_age, 0.001))
+	var tail_eval := _eval_craft_trail(clampf(oldest_age / cwing.trail_life, 0.0, 1.0), 10.0, 0.0,
+		clampf(oldest_age / strip_span, 0.0, 1.0))
+	_check(chist.size() >= 2 and chist.size() <= 20 and is_equal_approx(oldest_birth, float(chist[-1][1]))
+		and is_zero_approx(tail_eval["fade"]),
+		"Chorus trail at 1/14 s steps keeps hist<=20 and feathers trailing vertex to exact 0.0 via oldest_birth (age=%.3f, fade=%.4f)" % [
+			oldest_age, tail_eval["fade"]])
 	cwing.active = false
 	for _k in 10:
 		cwing.step(1.0 / 14.0)
 	_check((cwing.trails[0]["hist"] as Array).is_empty(),
-		"Inactive Chorus wing drains expired bracketing trail samples cleanly")
+		"Inactive Chorus wing drains expired trail samples cleanly")
 	chorus_holder.queue_free()
 	await process_frame
 
@@ -628,9 +746,10 @@ func _check_craft_trails_and_plume_edge() -> void:
 			for _k in 24:
 				wing.step(1.0 / 30.0)
 			var hist: Array = wing.trails[0]["hist"]
-			var o_age: float = wing.clock - float(hist[-1][1]) if not hist.is_empty() else 0.0
 			var mat: ShaderMaterial = wing.trails[0]["mat"]
-			if mat == null or mat.shader != WING.TRAIL_MAT.shader or hist.size() < 4 or o_age < wing.trail_life:
+			var ob := float(mat.get_shader_parameter(&"oldest_birth")) if mat != null else -1.0
+			if mat == null or mat.shader != WING.TRAIL_MAT.shader or hist.size() < 4 or hist.size() > 20 \
+					or not is_equal_approx(ob, float(hist[-1][1])):
 				all_fac_ok = false
 			wing.queue_free()
 		await process_frame
@@ -639,7 +758,7 @@ func _check_craft_trails_and_plume_edge() -> void:
 			if String(entry).begins_with("squadron_wing.gd:"):
 				late_wing.append(entry)
 		_check(all_fac_ok and late_wing.is_empty(),
-			"All 6 faction wings run unified prebaked CRAFT_TRAIL spanning full trail_life with 0 late shaders (PERF6=%s)" % p6_val)
+			"All 6 faction wings run unified prebaked CRAFT_TRAIL with hist<=20, oldest_birth, and 0 late shaders (PERF6=%s)" % p6_val)
 		holder.queue_free()
 		await process_frame
 		SKEEP.watch = false

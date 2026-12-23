@@ -2184,6 +2184,7 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 uniform sampler2D kit_flow : filter_linear, repeat_enable;
 uniform float clock_now = 0.0;
 uniform float newest_birth = 0.0;
+uniform float oldest_birth = -1.0;
 uniform float trail_len = 1.0;
 uniform float width_k = 0.026;
 uniform float alpha_k = 0.56;
@@ -2221,7 +2222,11 @@ void fragment() {
 	float max_life = max(life, 0.05);
 	if (anchor_ready < 0.5 || vAge >= max_life) { discard; }
 	float age_u = clamp(vAge / max_life, 0.0, 1.0);
-	float tail_end = 1.0 - smoothstep(0.72, 1.0, age_u);
+	// Issue 4368 (note_027): feather both at max_life and at the live ribbon's trailing sample so
+	// short Chorus trails at slow steps (1/14 s) still reach exact 0.0 with zero hard end.
+	float strip_span = oldest_birth >= 0.0 ? min(max_life, max(clock_now - oldest_birth, 0.001)) : max_life;
+	float strip_u = clamp(vAge / strip_span, 0.0, 1.0);
+	float tail_end = (1.0 - smoothstep(0.72, 1.0, age_u)) * (1.0 - smoothstep(0.72, 1.0, strip_u));
 	float age_fade = spow(1.0 - age_u, 1.65) * tail_end;
 	float dist_floor = (1.0 - smoothstep(8.0, 24.0, distance_px)) * (1.0 - age_u) * 0.22 * tail_end;
 	float fade = clamp(age_fade + dist_floor, 0.0, 1.0);

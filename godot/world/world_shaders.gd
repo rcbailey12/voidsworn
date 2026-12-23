@@ -94,6 +94,7 @@ global uniform float scene_t;
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.25;
+uniform float spin_phase = 0.0;
 uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
 uniform float gain = 1.0;
@@ -113,7 +114,7 @@ vec3 disc_col(vec2 q, out float dens) {
 	float ang = atan(q.y, q.x);
 	float omega = 1.0 / pow(max(r / r_in, 1.0), 1.5);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float flow_t = mod(t * spin, 6.28318530718);
+	float flow_t = mod(spin_phase + t * spin, 6.28318530718);
 	float sp = ring_fbm_flow(ang + log(r) * 2.0, omega, flow_t, 3.0, r * 1.5);
 	float sp2 = ring_fbm_flow(ang - log(r) * (4.0 / 7.0), omega, flow_t, 7.0, r * 4.0 + 3.0);
 	dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
@@ -142,7 +143,7 @@ void fragment() {
 	float rr = length(q);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
 	float omega_f = 1.0 / pow(max(rr / r_in, 1.0), 1.5);
-	float flow_f = mod(t * spin, 6.28318530718);
+	float flow_f = mod(spin_phase + t * spin, 6.28318530718);
 	float aa = atan(q.y, q.x);
 	float fil = ring_fbm_flow(aa + log(rr) * (30.0 / 22.0), omega_f, flow_f, 22.0, rr * 9.0);
 	float lane = smoothstep(0.62, 0.8, ring_fbm_flow(aa - log(rr) * 2.25, omega_f, flow_f, 4.0, rr * 2.2 + 7.0));
@@ -183,6 +184,7 @@ global uniform float scene_t;
 uniform float r_in = 1.0;
 uniform float r_out = 3.0;
 uniform float spin = 0.25;
+uniform float spin_phase = 0.0;
 uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
 uniform float gain = 0.35;
@@ -199,7 +201,7 @@ void fragment() {
 	float u = clamp((r - r_in) / (r_out - r_in), 0.0, 1.0);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
 	float omega = 1.0 / pow(max(r / r_in, 1.0), 1.5);
-	float flow_t = mod(t * spin * 0.8, 6.28318530718);
+	float flow_t = mod((spin_phase + t * spin) * 0.8, 6.28318530718);
 	float n = ring_fbm_flow(atan(q.y, q.x) + (log(r) * 5.0 + seed) / 2.5, omega, flow_t, 2.5, r * 1.2 + seed);
 	float puff = smoothstep(0.35, 0.8, n);
 	float dens = smoothstep(0.0, 0.15, u) * (1.0 - smoothstep(0.5, 1.0, u)) * puff;
@@ -234,6 +236,7 @@ uniform float disc_r_mid = 3.0;
 uniform float disc_reach = 5.0;
 uniform float arc_gain = 0.8;
 uniform float spin = 0.35;
+uniform float spin_phase = 0.0;
 uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
 // issue 3217: the world size of the disc's opaque part (DISC with inner = 1 stops at u = 0.64 of r_in..r_out)
@@ -242,6 +245,29 @@ uniform float disc_r_solid = 2.9;
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
+// Issue 4368 (note_004): evaluate foreground rejection per bilinear depth texel against its own ray
+// so a mixed sky/hull 2x2 screen_tex footprint never leaks foreground hull color into bent sky,
+// while pixels lying on the opaque core sphere or opaque inner disc keep issue 3217 smooth fades.
+bool lens_tap_is_near(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float hole_z,
+		float r_sh_w, mat4 inv_proj, mat4 inv_view, mat4 view_m) {
+	vec4 vsrc = inv_proj * vec4(tuv * 2.0 - 1.0, tap_depth, 1.0);
+	float tap_z = -vsrc.z / vsrc.w;
+	if (tap_z >= hole_z + disc_reach) { return false; }
+	vec4 vray = inv_proj * vec4(tuv * 2.0 - 1.0, 0.5, 1.0);
+	vec3 ray_w = normalize(mat3(inv_view) * (vray.xyz / vray.w));
+	float rdn = dot(ray_w, Nd);
+	float t_hit = abs(rdn) > 1e-4 ? dot(H - cam_pos, Nd) / rdn : -1.0;
+	vec3 hit_w = cam_pos + ray_w * t_hit;
+	float rho = t_hit > 0.0 ? length(hit_w - H) : 1e9;
+	float disc_z = t_hit > 0.0 ? -(view_m * vec4(hit_w, 1.0)).z : 1e9;
+	float t_c = dot(H - cam_pos, ray_w);
+	float d_core = t_c > 0.0 ? length(cam_pos + ray_w * t_c - H) : 1e9;
+	float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));
+	float core_z = t_c > 0.0 ? -(view_m * vec4(cam_pos + ray_w * (t_c - dz_sphere), 1.0)).z : 1e9;
+	bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(tap_z - core_z) <= r_sh_w * 0.15;
+	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(tap_z - disc_z) <= r_sh_w * 0.15;
+	return !hit_core && !hit_disc;
+}
 void vertex() {
 	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float half_size = length(MODEL_MATRIX[0].xyz);
@@ -283,9 +309,6 @@ void fragment() {
 	// torn copies of the disc round the shadow); its lensed image is drawn below instead, as arcs over and under the shadow
 	vec3 H = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float hole_z = -(VIEW_MATRIX * vec4(H, 1.0)).z;
-	float dsrc = texture(depth_tex, suv).r;
-	vec4 vsrc = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, dsrc, 1.0);
-	float src_z = -vsrc.z / vsrc.w;
 	// F4 r8: nor is a pixel that is itself near (a rock or ship beside or in front of the hole): it was overwritten by bent
 	// sky whenever its borrowed pixel was far, which sliced the rocks round the dead star in half
 	float dcur = texture(depth_tex, SCREEN_UV).r;
@@ -303,22 +326,29 @@ void fragment() {
 	float t_hit = abs(rdn) > 1e-4 ? dot(H - CAMERA_POSITION_WORLD, Nd) / rdn : -1.0;
 	vec3 hit_w = CAMERA_POSITION_WORLD + ray_w * t_hit;
 	float rho = t_hit > 0.0 ? length(hit_w - H) : 1e9;
-	float disc_z = t_hit > 0.0 ? -(VIEW_MATRIX * vec4(hit_w, 1.0)).z : 1e9;
 	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
 	// 3217 r2: the black core sphere the same way, from the ray's closest pass to the hole (a depth flip at its limb drew a
 	// sharp circular step and a curved fin in the sky at c170, Neon)
 	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
 	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	// Issue 4368 (note_004): only pixels that actually lie on the opaque core sphere or opaque inner
-	// disc surface may be exempted from the foreground depth test (so issue 3217 smooth on_disc and
-	// on_core fades hold with zero depth-clip line). Any other near object (ship, rock, podium hull),
-	// including oblique rays in the r_sh_w..1.35*r_sh_w ring, is unconditionally rejected.
-	float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));
-	float core_z = t_c > 0.0 ? -(VIEW_MATRIX * vec4(CAMERA_POSITION_WORLD + ray_w * (t_c - dz_sphere), 1.0)).z : 1e9;
-	bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(src_z - core_z) <= r_sh_w * 0.15;
-	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(src_z - disc_z) <= r_sh_w * 0.15;
-	bool near_src = src_z < hole_z + disc_reach && !hit_core && !hit_disc;
+	// Issue 4368 (note_004): check all four contributing bilinear texel centers of screen_tex in depth_tex
+	// against their own rays so a subpixel hull edge never bleeds foreground color into bent sky, while
+	// pixels on the actual opaque core sphere or opaque inner disc keep issue 3217 smooth fades.
+	vec2 tex_size = max(vec2(textureSize(depth_tex, 0)), vec2(1.0));
+	vec2 fc = suv * tex_size - vec2(0.5);
+	vec2 base_i = floor(fc);
+	vec2 frac_f = fract(fc);
+	vec2 max_i = tex_size - vec2(1.0);
+	vec2 uv00 = (clamp(base_i, vec2(0.0), max_i) + vec2(0.5)) / tex_size;
+	vec2 uv10 = (clamp(base_i + vec2(1.0, 0.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
+	vec2 uv01 = (clamp(base_i + vec2(0.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
+	vec2 uv11 = (clamp(base_i + vec2(1.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
+	bool near_src =
+		(((1.0 - frac_f.x) * (1.0 - frac_f.y) > 1e-4) && lens_tap_is_near(uv00, texture(depth_tex, uv00).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
+		|| ((frac_f.x * (1.0 - frac_f.y) > 1e-4) && lens_tap_is_near(uv10, texture(depth_tex, uv10).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
+		|| (((1.0 - frac_f.x) * frac_f.y > 1e-4) && lens_tap_is_near(uv01, texture(depth_tex, uv01).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
+		|| ((frac_f.x * frac_f.y > 1e-4) && lens_tap_is_near(uv11, texture(depth_tex, uv11).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX));
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
 	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
@@ -351,7 +381,7 @@ void fragment() {
 	float u = clamp((ts - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float ang = atan(pd.y, pd.x);
 	float t = use_local_t > 0.5 ? local_t : scene_t;
-	float arc_ang = mod(t * spin * (8.0 / 12.0), 6.28318530718);
+	float arc_ang = mod((spin_phase + t * spin) * (8.0 / 12.0), 6.28318530718);
 	float sp = ring_fbm(ang + arc_ang + log(max(ts, 1.0)) * (8.0 / 12.0), 12.0, ts * 7.0);
 	vec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));
 	c = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);

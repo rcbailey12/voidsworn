@@ -363,10 +363,9 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
-		_dead_star_body = dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0, {
-			"reduce_motion": bool(opts.get("reduce_motion", false)),
-			"reduce_flashing": bool(opts.get("reduce_flashing", false)),
-		})
+		_dead_star_body = dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
+		if bool(opts.get("reduce_motion", false)) or bool(opts.get("reduce_flashing", false)):
+			set_hollow_sun_accessibility(_dead_star_body, bool(opts.get("reduce_motion", false)), bool(opts.get("reduce_flashing", false)), 0.0)
 		if _fx != null:
 			_fx.well = _well
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality,
@@ -971,7 +970,8 @@ func has_player_sky() -> bool:
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
 	if not _dead_star_body.is_empty():
-		set_hollow_sun_accessibility(_dead_star_body, motion, flashing)
+		var dawn_k := (1.0 + 0.7 * float(_finale_stage) / float(FINALE_STAGES - 1)) if _finale_stage > 0 else 1.0
+		set_hollow_sun_accessibility(_dead_star_body, motion, flashing, scene_time, dawn_k)
 	if not has_player_sky():
 		return
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
@@ -1438,22 +1438,37 @@ static func build_hollow_sun_body(parent: Node3D, c: Vector3, core_r: float, opt
 	return body
 
 
-static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashing: bool) -> void:
+static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashing: bool,
+		scene_time := 0.0, dawn_k := 1.0) -> void:
 	var mats: Dictionary = body.get("materials", {})
 	if mats.is_empty():
 		return
-	var spin := 0.0 if motion else float(mats.get("base_spin", 0.35))
+	var base_spin := float(mats.get("base_spin", 0.35))
+	var new_spin := 0.0 if motion else base_spin
+	var spin_mats: Array[ShaderMaterial] = []
 	for key in ["disc", "disc_soft", "lens"]:
 		var mat: Variant = mats.get(key, null)
 		if mat is ShaderMaterial and is_instance_valid(mat):
-			(mat as ShaderMaterial).set_shader_parameter("spin", spin)
+			spin_mats.append(mat as ShaderMaterial)
 	for hm in mats.get("haze", []):
 		if hm is ShaderMaterial and is_instance_valid(hm):
-			(hm as ShaderMaterial).set_shader_parameter("spin", spin)
+			spin_mats.append(hm as ShaderMaterial)
+	for m: ShaderMaterial in spin_mats:
+		var raw_old: Variant = m.get_shader_parameter("spin")
+		var old_spin := base_spin if raw_old == null else float(raw_old)
+		if not is_equal_approx(old_spin, new_spin):
+			var raw_phase: Variant = m.get_shader_parameter("spin_phase")
+			var old_phase := 0.0 if raw_phase == null else float(raw_phase)
+			var raw_use_local: Variant = m.get_shader_parameter("use_local_t")
+			var use_local := raw_use_local != null and float(raw_use_local) > 0.5
+			var raw_local: Variant = m.get_shader_parameter("local_t")
+			var t_now := float(raw_local) if (use_local and raw_local != null) else scene_time
+			m.set_shader_parameter("spin_phase", old_phase + t_now * (old_spin - new_spin))
+			m.set_shader_parameter("spin", new_spin)
 	var lm: Variant = mats.get("lens", null)
 	if lm is ShaderMaterial and is_instance_valid(lm):
 		var flash_k := 0.88 if flashing else 1.0
-		(lm as ShaderMaterial).set_shader_parameter("arc_gain", float(mats.get("base_arc_gain", 1.15)) * flash_k)
+		(lm as ShaderMaterial).set_shader_parameter("arc_gain", float(mats.get("base_arc_gain", 1.15)) * flash_k * dawn_k)
 		(lm as ShaderMaterial).set_shader_parameter("photon", float(mats.get("base_photon", 1.0)) * flash_k)
 	var low_lm: Variant = mats.get("low_lens", null)
 	if low_lm is ShaderMaterial and is_instance_valid(low_lm):
@@ -1532,6 +1547,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm.set_shader_parameter("r_in", r_in)
 	dm.set_shader_parameter("r_out", r_out)
 	dm.set_shader_parameter("spin", spin)
+	dm.set_shader_parameter("spin_phase", 0.0)
 	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
 	if use_local_t:
@@ -1547,7 +1563,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var dm2 := ShaderMaterial.new()
 	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
-	for pn in ["r_in", "r_out", "spin", "gain"]:
+	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
 	if use_local_t:
 		dm2.set_shader_parameter("use_local_t", 1.0)
@@ -1570,6 +1586,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 			hm.set_shader_parameter("r_in", Rsh * 1.15)
 			hm.set_shader_parameter("r_out", Rsh * reach_k)
 			hm.set_shader_parameter("spin", spin)
+			hm.set_shader_parameter("spin_phase", 0.0)
 			hm.set_shader_parameter("gain", haze_gain)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
 			if use_local_t:
@@ -1601,6 +1618,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm.set_shader_parameter("disc_reach", Rsh * reach_k)
 		lm.set_shader_parameter("disc_r_solid", r_in + 0.64 * (r_out - r_in))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", spin)
+		lm.set_shader_parameter("spin_phase", 0.0)
 		if use_local_t:
 			lm.set_shader_parameter("use_local_t", 1.0)
 			lm.set_shader_parameter("local_t", local_t)
