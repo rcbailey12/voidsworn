@@ -5,7 +5,8 @@ extends "res://fx/test/lossless_perf_pass5_check.gd"
 # every uniform of every card, the queue of later events and, along the way, every triangle of the hulls and wrecks.
 # Then the worker's part on its own (a wound and a death cut in each faction's hull, old code against new, to the byte),
 # the small parts (the event queue, the light ranks, the key ships, a material's first uniforms), and the dying hull's cut
-# that no longer waits behind living ships' (the bench's x014 stayed whole because its cut came too late).
+# that no longer waits behind living ships' (the bench's x014 stayed whole because its cut came too late), and a cut given
+# up in the line, whose task must still find its turn (issue 4335: an exported game crashed there).
 # Last the timings, old and new in turn while worker threads rebuild wounds beside them, as they do in the bench: printed,
 # never judged. Every wait goes by the clock and lets frames pass, so a pool of 2 or 4 threads is never blocked.
 
@@ -53,6 +54,7 @@ func _run() -> void:
 	await _check_workers()
 	await _check_dying_cut()
 	await _check_lance_recut()
+	await _check_turns_held()
 	await _time_fight()
 	_worker_paths(true)
 	DEATH.session_cut_off = false
@@ -546,6 +548,54 @@ func _check_lance_recut() -> void:
 	await _end_hulls(side)
 	FX.drain_retired()
 	_check(DEATH._lanes_in_use == 0, "and every lane is given back once more (%d)" % DEATH._lanes_in_use)
+
+
+# Issue 4335: a cut given up while its task still waits for a lane, in each way the game does it: a newer refresh or a gone
+# ship drops it, a kill moves it to a helper lane, or the battle ends. The task runs later all the same and calls its turn, so
+# the turn has to live until then. An exported game does not look first: it read a freed turn as a null object and crashed
+# (0xC0000005 in Callable::callp on a pool thread). A debug build skips such a call and says nothing, so this asks for the
+# turn itself. A cut that was dropped is never made, one that moved is made once, and no turn outlives its task.
+func _check_turns_held() -> void:
+	for way: String in ["drop", "move", "end"]:
+		var side := _hulls("", 27, [["held", "hullbreakers", "Battleship"]])
+		var fx = side.fx
+		var ship = fx.ship("held")
+		var hog := LaneHog.new(DEATH.low_lanes())
+		var made: Array[int] = []
+		fx.next_cut_for = ship
+		var tid: int = fx.submit_death_cut(_count_cut.bind(made))
+		var turn: WeakRef = weakref(fx._cut_turns.get(tid))
+		var waited := not WorkerThreadPool.is_task_completed(tid) and turn.get_ref() != null
+		var moved := tid
+		match way:
+			"drop":
+				fx.drop_death_cut(tid)
+			"move":
+				await _awhile("a cut that has waited its turn", func() -> bool: return Time.get_ticks_msec() - turn.get_ref().since >= fx.TURN_MS)
+				moved = fx.hurry_death_cut(tid)
+			"end":
+				fx.release(false)
+		var spare := DEATH._cut_lane_budget() > 0
+		var let_go: bool = not fx._cut_turns.has(tid) or (way == "move" and not spare)
+		var queued := not WorkerThreadPool.is_task_completed(tid)
+		var alive := turn.get_ref() != null
+		_check(waited and let_go and queued and alive and (moved != tid) == (way == "move" and spare),
+			"%s: a cut given up in the line leaves its task a turn to call (waited %s, let go %s, queued %s, alive %s)" % [way, waited, let_go, queued, alive])
+		hog.leave()
+		if way == "end":
+			side.place.queue_free()
+			await process_frame
+		else:
+			await _awhile("%s: its cuts done" % way, _idle.bind(fx))
+			await _end_hulls(side)
+		FX.drain_retired()   # joins what the battle left
+		_check(made.size() == (0 if way == "drop" else 1) and turn.get_ref() == null,
+			"%s: made %d times, and the turn goes with its task (%s)" % [way, made.size(), turn.get_ref()])
+	_check(DEATH._lanes_in_use == 0, "and no lane is kept (%d)" % DEATH._lanes_in_use)
+
+
+static func _count_cut(made: Array[int]) -> void:
+	made.append(1)
 
 
 # ---------------------------------------------------------------- the timings
