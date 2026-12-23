@@ -2000,7 +2000,10 @@ static func collect_production_shaders() -> Dictionary:
 		[load("res://world/world_living.gd").WRECK_SHADER.replace("%NOISE%", load("res://world/world_shaders.gd").NOISE), "board_wreck"],
 	]:
 		_sb_add(out, dead_script.cold_code(str(cold_pair[0])), "dead_wreck:" + str(cold_pair[1]))
-	_sb_add(out, load("res://render/board.gd").hatch_code(), "board:solid_hatch")
+	var board = load("res://render/board.gd")
+	_sb_add(out, board.hatch_code(), "board:solid_hatch")
+	_sb_add(out, board.RELAY_BEAM_SHADER, "board:relay_signal_column")
+	_sb_add(out, board.RELAY_CROWN_SHADER, "board:relay_capture_crown")
 
 	# 2. FX shaders, pools, trails, layers, and flipbooks
 	for pair in [

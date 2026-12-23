@@ -43,11 +43,16 @@ static func build_export_sha(man: Dictionary, code: String, source: String) -> S
 	return sha if sha == str(stamp[2]) else ""
 
 
-static func needed(table: Dictionary, cfg: Dictionary, part: String, only: PackedStringArray) -> Array:
+static func needed(table: Dictionary, cfg: Dictionary, part: String, only: PackedStringArray,
+		canon := Callable()) -> Array:
 	if part == "sky_hdr":
 		return []
 	if part in ["fleet", "props"]:
 		return table.values()
+	if not canon.is_valid():
+		# Load only in the game project. The standalone probe supplies the pinned map below.
+		var FactionIds = load("res://rules/faction_ids.gd")
+		canon = FactionIds.canon
 	var codes := {table.get("sunward|Frigate", "sunward|Frigate"): true} # the warm-up ship
 	if part == "all":
 		for code in table.values():
@@ -58,7 +63,7 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 		var near: Array = row.get("near", [])
 		for spec in [row.get("att", ["sunward", "Cruiser"]), row.get("tgt", ["eclipse", "Cruiser"]), near if near.size() >= 4 else []]:
 			if spec.size() >= 2 and spec[1] != "Squadron": # wings have their own procedural fallback
-				var key := "%s|%s" % [spec[0], spec[1]]
+				var key := "%s|%s" % [canon.call(spec[0]), spec[1]]
 				codes[table.get(key, key)] = true
 	return codes.keys()
 
@@ -198,7 +203,16 @@ func _initialize() -> void:
 		if not cfg.get("rows") is Array:
 			_finish("missing or unreadable bench moments; restore " + rows)
 			return
-		codes = needed(table, cfg, input[4], input[5].split(",", false) if input.size() > 5 else PackedStringArray())
+		# --script runs under an empty scratch res://. FactionIds._static_init() would
+		# read its JSON there even if we loaded the script by absolute path.
+		var ids := read_manifest(prefix.path_join("rules/data/faction_ids.json"))
+		var aliases = ids.get("legacy_to_new")
+		if not aliases is Dictionary or aliases.is_empty():
+			_finish("missing faction ids; restore the pinned game files")
+			return
+		var canon := func(id): return aliases.get(id, id)
+		var only := input[5].split(",", false) if input.size() > 5 else PackedStringArray()
+		codes = needed(table, cfg, input[4], only, canon)
 		var clash := _repair(man, manifest_path, prefix, input[2], codes)
 		if not clash.is_empty():
 			_finish("local hulls differ from the shared build " + ", ".join(clash) + "; restore or rebuild them, nothing was overwritten")

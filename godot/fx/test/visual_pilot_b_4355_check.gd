@@ -15,7 +15,7 @@ extends SceneTree
 #   heat       a hit warms its rim, cools to nothing in 6 to 8 s, obeys Reduce flashing at spawn, in play and while paused,
 #              is the same under VS_LOSSLESS_PERF6=0 and 1, and never reaches damaged glow, window, bay, room or glass
 #   death      a dying ship leaves no shared intact skin behind, keeps its hull frame, and a risen one wears it again
-#   bank       240 shaders, no bank miss, no late shader, nothing left after the caches clear
+#   bank       reviewed shader labels, no bank miss, no late shader, nothing left after the caches clear
 # The fixtures are small boxes in the shipped detail tiles, so it needs no built hulls. No source file is read as text.
 # Run: godot --headless --path godot --script res://fx/test/visual_pilot_b_4355_check.gd
 
@@ -27,6 +27,8 @@ const LOOK := preload("res://render/look.gd")
 const SV := preload("res://render/ship_view.gd")
 const DEAD := preload("res://render/dead_wreck.gd")
 const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const SHADER_BANK := preload("res://render/shader_bank.gd")
+const BOARD := preload("res://render/board.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -228,18 +230,32 @@ func _check_bank() -> void:
 	temp_dir = OS.get_temp_dir().path_join("visual_pilot_b_4355_%d" % OS.get_process_id())
 	var bank := temp_dir.path_join("shader_bank")
 	var built := BUILD_ASSETS.build_shader_bank(bank)
-	_check(bool(built.get("ok", false)) and int(built.get("count", 0)) == 240, "the shader bank builds 240 shaders (%s)" % [built.get("count")])
-	var labels := {}
-	for code in BUILD_ASSETS.collect_production_shaders().values():
-		labels[str(code) if not code is Dictionary else str(code.get("label", ""))] = true
-	var listed := PackedStringArray()
-	for line in FileAccess.get_file_as_string("res://render/test/shader_bank_manifest.txt").split("\n"):
-		if not line.strip_edges().is_empty() and not line.begins_with("#"): listed.append(line.strip_edges())
-	_check(listed.size() == 240 and listed.has("render:hull_surface_intact") and listed.has("render:hull_surface_intact_bent"),
-		"the manifest lists 240 shaders with both intact hull forms (%d)" % listed.size())
+	var errors := SHADER_BANK.manifest_errors([
+		"render:hull_surface_intact", "render:hull_surface_intact_bent",
+		"board:relay_signal_column", "board:relay_capture_crown",
+	], built)
+	_check(errors.is_empty(), "built bank matches manifest including both intact hull forms and relay " + ", ".join(errors))
 	SKEEP.clear_static()
 	HULL.clear_shader_cache()
 	SKEEP.set_bank_dir(bank)
+	_check_relay_bank()
+
+
+func _check_relay_bank() -> void:
+	# First use is at boot. Rebuilding the board in battle must reuse both kept shaders.
+	HULL.reset_late()
+	for phase in ["boot", "battle"]:
+		if phase == "battle":
+			HULL.start_late_watch()
+		var board := BOARD.new()
+		board.props = Node3D.new()
+		board.add_child(board.props)
+		board._build_relay_fx(Vector3.ZERO)
+		_check(SKEEP.has(BOARD.RELAY_BEAM_SHADER) and SKEEP.has(BOARD.RELAY_CROWN_SHADER)
+			and SKEEP.bank_hits == 2 and SKEEP.bank_misses == 0 and HULL.late_shader_count() == 0,
+			"relay %s: %d hits, %d misses, %d late" % [phase, SKEEP.bank_hits, SKEEP.bank_misses, HULL.late_shader_count()])
+		board.free()
+	HULL.reset_late()
 
 
 # ---------------------------------------------------------------- which paint is wrapped

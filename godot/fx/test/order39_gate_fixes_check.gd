@@ -8,7 +8,7 @@ extends SceneTree
 #   2. Mid-combat Vulkan pipeline warmup:
 #      - LOOK.warm_ssil_begin / warm_ssil_end warm SSIL ON under Max load cover and restore cleanly;
 #      - _warm_piece_surface warms transparent dissolve and depth-prime proxies with 0 new shaders
-#        (exact 240 shader bank manifest parity).
+#        (exact shader bank manifest parity).
 #   3. Main-thread CPU hotspots:
 #      - free_picture coalesces _prune_attached_pics() inside _run_later() while direct calls still prune;
 #      - Pictures self-reset covers impact| and split_gas;
@@ -17,6 +17,7 @@ extends SceneTree
 #        split_gas without moving fx.rng;
 #      - fx_ship sync_ship assigns wear and emitters cleanly without duplicate passes.
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const SHADER_BANK := preload("res://render/shader_bank.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -279,12 +280,8 @@ func _test_ssil_and_transparent_warmup(world: Node3D) -> void:
 	_check(first_dissolve > 0 and dtmp.get_child_count() == first_dissolve,
 		"_warm_dissolve_meshes warms transparent dissolve and depth-prime passes once per format (%d draws)" % first_dissolve)
 	dtmp.queue_free()
-	var labels := 0
-	for line in FileAccess.get_file_as_string("res://render/test/shader_bank_manifest.txt").split("\n"):
-		var t := line.strip_edges()
-		if not t.is_empty() and not t.begins_with("#"):
-			labels += 1
-	_check(labels == 240, "shader_bank_manifest.txt keeps exact 240 shader count (%d)" % labels)
+	var errors := SHADER_BANK.manifest_errors()
+	_check(errors.is_empty(), "shader bank matches the reviewed manifest " + ", ".join(errors))
 	tmp.queue_free()
 	fx.release()
 	fx.queue_free()

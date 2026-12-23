@@ -3,6 +3,8 @@
 # addition ("+") and removal ("-"), so a shader never joins or leaves the bank unseen. Labels, not hashes: a hash moves
 # with every shader edit and with the line endings of a checkout. Change this list in the pull request that changes the bank.
 # Not here on purpose: the opt-in scorch layer (fx/layers/layers.gd keeps it off), which compiles at run time when asked for.
+board:relay_capture_crown
+board:relay_signal_column
 board:solid_hatch
 dead_wreck:alpha_bn_fog
 dead_wreck:alpha_bn_nofog
