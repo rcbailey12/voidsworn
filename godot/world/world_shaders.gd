@@ -246,10 +246,35 @@ uniform float disc_r_solid = 2.9;
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
-// Issue 4368 (note_004): reconstruct linear view-space depth for a single depth_tex tap.
-float lens_tap_z(vec2 tuv, float tap_depth, mat4 inv_proj) {
+// Issue 4368 (note_004): evaluate smooth issue 3217 core/disc rim fade along any world ray
+// without a coarse denominator cutoff (t_max-bounded so grazing hits stay finite and C0-smooth).
+vec2 lens_ray_rim(vec3 ray_w, vec3 H, vec3 cam_pos, vec3 Nd, float r_sh_w) {
+	float t_c = dot(H - cam_pos, ray_w);
+	float d_core = t_c > 0.0 ? length(cam_pos + ray_w * t_c - H) : 1e9;
+	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
+	float num = dot(H - cam_pos, Nd);
+	float rdn = dot(ray_w, Nd);
+	float t_max = max(t_c, 0.0) + disc_reach + 1.0;
+	bool same_sign = (num > 0.0 && rdn > 0.0) || (num < 0.0 && rdn < 0.0);
+	float rho = 1e9;
+	if (abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max) {
+		vec3 hit_w = cam_pos + ray_w * (num / rdn);
+		rho = length(hit_w - H);
+	}
+	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
+	return vec2(on_disc, on_core);
+}
+// Issue 4368 (note_004): return 1.0 unconditionally for near taps (foreground hulls, rocks, opaque
+// core/disc) and smooth per-tap rim fade for far taps so depth flips at rho == disc_r_solid stay C0-smooth.
+float lens_tap_w(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float z_cut,
+		float r_sh_w, mat4 inv_proj, mat4 inv_view) {
 	vec4 vsrc = inv_proj * vec4(tuv * 2.0 - 1.0, tap_depth, 1.0);
-	return -vsrc.z / vsrc.w;
+	float tap_z = -vsrc.z / vsrc.w;
+	if (tap_z < z_cut) { return 1.0; }
+	vec4 vray = inv_proj * vec4(tuv * 2.0 - 1.0, 0.5, 1.0);
+	vec3 ray_w = normalize(mat3(inv_view) * (vray.xyz / vray.w));
+	vec2 tap_rim = lens_ray_rim(ray_w, H, cam_pos, Nd, r_sh_w);
+	return max(tap_rim.x, tap_rim.y);
 }
 void vertex() {
 	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -304,27 +329,13 @@ void fragment() {
 	// the disc's opaque part on the plane.
 	vec4 vray = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, 0.5, 1.0);
 	vec3 ray_w = normalize(mat3(INV_VIEW_MATRIX) * (vray.xyz / vray.w));
-	// 3217 r2: the black core sphere from the ray's closest pass to the hole (a depth flip at its limb drew a
-	// sharp circular step and a curved fin in the sky at c170, Neon)
-	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
-	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
-	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
-	// Issue 4368 (note_004): evaluate small-denominator grazing plane hits safely without a coarse cutoff
-	// (bounded by t_max so valid forward hits stay finite and C0-smooth down to exact rdn == 0).
 	vec3 Nd = normalize(disc_basis[1]);
-	float num = dot(H - CAMERA_POSITION_WORLD, Nd);
-	float rdn = dot(ray_w, Nd);
-	float t_max = max(t_c, 0.0) + disc_reach + 1.0;
-	bool same_sign = (num > 0.0 && rdn > 0.0) || (num < 0.0 && rdn < 0.0);
-	float rho = 1e9;
-	if (abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max) {
-		vec3 hit_w = CAMERA_POSITION_WORLD + ray_w * (num / rdn);
-		rho = length(hit_w - H);
-	}
-	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
-	// Issue 4368 (note_004): substitute plain color per bilinear tap for any texel nearer than
-	// hole_z + disc_reach (foreground ships, rocks, opaque core/disc) so 0% foreground color can
-	// leak into bent sky while grazing disc/core edges stay C0-smooth by their exact bilinear share.
+	vec2 center_rim = lens_ray_rim(ray_w, H, CAMERA_POSITION_WORLD, Nd, r_sh_w);
+	float on_disc = center_rim.x;
+	float on_core = center_rim.y;
+	// Issue 4368 (note_004): substitute plain color per bilinear tap for any near texel (tap_z < z_cut)
+	// and fade far taps smoothly toward plain along each tap's own rim so foreground hulls contribute 0%
+	// (single-sample depth) and grazing disc/core boundaries stay C0-smooth without single-step jumps.
 	vec3 plain = textureLod(screen_tex, SCREEN_UV, 0.0).rgb;
 	vec2 tex_size = max(vec2(textureSize(depth_tex, 0)), vec2(1.0));
 	vec2 fc = suv * tex_size - vec2(0.5);
@@ -336,10 +347,14 @@ void fragment() {
 	vec2 uv01 = (clamp(base_i + vec2(0.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	vec2 uv11 = (clamp(base_i + vec2(1.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	float z_cut = hole_z + disc_reach;
-	vec3 c00 = lens_tap_z(uv00, texture(depth_tex, uv00).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv00, 0.0).rgb;
-	vec3 c10 = lens_tap_z(uv10, texture(depth_tex, uv10).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv10, 0.0).rgb;
-	vec3 c01 = lens_tap_z(uv01, texture(depth_tex, uv01).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv01, 0.0).rgb;
-	vec3 c11 = lens_tap_z(uv11, texture(depth_tex, uv11).r, INV_PROJECTION_MATRIX) < z_cut ? plain : textureLod(screen_tex, uv11, 0.0).rgb;
+	float tw00 = lens_tap_w(uv00, texture(depth_tex, uv00).r, H, CAMERA_POSITION_WORLD, Nd, z_cut, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
+	float tw10 = lens_tap_w(uv10, texture(depth_tex, uv10).r, H, CAMERA_POSITION_WORLD, Nd, z_cut, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
+	float tw01 = lens_tap_w(uv01, texture(depth_tex, uv01).r, H, CAMERA_POSITION_WORLD, Nd, z_cut, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
+	float tw11 = lens_tap_w(uv11, texture(depth_tex, uv11).r, H, CAMERA_POSITION_WORLD, Nd, z_cut, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
+	vec3 c00 = tw00 >= 1.0 ? plain : mix(textureLod(screen_tex, uv00, 0.0).rgb, plain, tw00);
+	vec3 c10 = tw10 >= 1.0 ? plain : mix(textureLod(screen_tex, uv10, 0.0).rgb, plain, tw10);
+	vec3 c01 = tw01 >= 1.0 ? plain : mix(textureLod(screen_tex, uv01, 0.0).rgb, plain, tw01);
+	vec3 c11 = tw11 >= 1.0 ? plain : mix(textureLod(screen_tex, uv11, 0.0).rgb, plain, tw11);
 	float w00 = (1.0 - frac_f.x) * (1.0 - frac_f.y);
 	float w10 = frac_f.x * (1.0 - frac_f.y);
 	float w01 = (1.0 - frac_f.x) * frac_f.y;

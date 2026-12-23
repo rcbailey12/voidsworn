@@ -94,6 +94,7 @@ var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
 var _dead_star_body: Dictionary = {}   # retained dead-star body/materials for live accessibility toggles (issue 4368)
 var _reduce_flashing := false          # active Reduce Flashing state shared by finale_stage() and set_sky_accessibility()
+var _clock_t := 0.0                    # elapsed world.step(dt) clock fallback for headless scene_t reads (issue 4368)
 var _disc_light: OmniLight3D = null
 var pending_bakes := 0
 var _planet_generation := 0
@@ -243,6 +244,7 @@ static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Arra
 
 
 func step(dt: float) -> void:
+	_clock_t += maxf(dt, 0.0)
 	if _batch != null:
 		_batch.step(dt)
 	for s in _spin:
@@ -282,6 +284,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
 	_reduce_flashing = bool(opts.get("reduce_flashing", false))
+	_clock_t = 0.0
 	_disc_mats.clear()
 	_dead_star_body = {}
 	_disc_light = null
@@ -1007,6 +1010,23 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if flashing else 1.0))
 
 
+func _live_scene_time(cfg: Dictionary) -> float:
+	if cfg.has("scene_time"):
+		return float(cfg["scene_time"])
+	if DisplayServer.get_name() != "headless":
+		var raw_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+		if raw_t != null:
+			return float(raw_t)
+	if _fx != null and is_instance_valid(_fx) and "now" in _fx:
+		return float(_fx.now)
+	var par := get_parent()
+	if par != null and "gfx" in par:
+		var pg: Variant = par.get("gfx")
+		if pg != null and is_instance_valid(pg) and "now" in pg:
+			return float(pg.now)
+	return _clock_t
+
+
 func _configure_sky(cfg: Dictionary) -> Dictionary:
 	if _sky_mat == null: return {}
 	if _sky_mat.shader.code != SKY.SKY_PREVIEW:
@@ -1048,6 +1068,17 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		var hs_cone := HS_SKY.sky_support_radius(stage, size_scale)
 		var hs_extent := HS_SKY.sky_disc_extent(stage, size_scale)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
+		var spin_offset := float(cfg.get("spin_offset", 0.0))
+		if not cfg.has("spin_offset") and _sky_mat.shader.code == SKY.SKY_PREVIEW:
+			var raw_en: Variant = _sky_mat.get_shader_parameter("hs_enabled")
+			var raw_st: Variant = _sky_mat.get_shader_parameter("hs_stage")
+			if raw_en != null and float(raw_en) > 0.5 and raw_st != null and int(raw_st) == stage:
+				var raw_old_s: Variant = _sky_mat.get_shader_parameter("hs_spin_speed")
+				var raw_old_off: Variant = _sky_mat.get_shader_parameter("hs_spin_offset")
+				var old_s := 0.0 if raw_old_s == null else float(raw_old_s)
+				var old_off := 0.0 if raw_old_off == null else float(raw_old_off)
+				var scene_time := _live_scene_time(cfg)
+				spin_offset = old_off + scene_time * (old_s - spin_s)
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
 		_sky_mat.set_shader_parameter("hs_dir", lm["hs_dir"])
@@ -1063,7 +1094,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("hs_doppler", float(sp["doppler"]))
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if reduce_flashing else 1.0))
 		_sky_mat.set_shader_parameter("hs_spin_speed", spin_s)
-		_sky_mat.set_shader_parameter("hs_spin_offset", float(cfg.get("spin_offset", 0.0)))
+		_sky_mat.set_shader_parameter("hs_spin_offset", spin_offset)
 		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
 		_sky_mat.set_shader_parameter("hs_lensing", 1.0 if bool(cfg.get("hs_lensing", true)) else 0.0)
 		_sky_mat.set_shader_parameter("hs_fine_march", bool(cfg.get("hs_fine_march", false)))

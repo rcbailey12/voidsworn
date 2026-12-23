@@ -495,6 +495,36 @@ func _check_battle_dead_star_reduce_motion() -> void:
 		"Dead-star photon ring Doppler factor stays continuous across Reduce Motion off->on->off (%.2f -> %.2f -> %.2f)" % [
 			ring_on, ring_paused, ring_resumed])
 
+	# Astra R7 #2: Title-screen Reduce Motion toggle through apply_sky_preview() preserves live phase at t=10 s.
+	var prev_scene_t: Variant = RenderingServer.global_shader_parameter_get(&"scene_t")
+	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
+	w2._clock_t = 0.0
+	var title_cfg := {"stage": 1, "companion": "P1", "star_style": "STB", "quality": "high",
+		"force_on_deadstar": true, "reduce_motion": false, "reduce_flashing": false}
+	w2.apply_sky_preview(title_cfg.merged({"spin_offset": 0.0}, true))
+	var s1_speed := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
+	var off0 := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
+	w2.step(10.0)
+	RenderingServer.global_shader_parameter_set(&"scene_t", 10.0)
+	var ph_t10_before := off0 + 10.0 * s1_speed
+	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": true}, true))
+	var s1_paused := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
+	var off_paused := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
+	var ph_t10_paused := off_paused + 10.0 * s1_paused
+	var ph_t20_held := off_paused + 20.0 * s1_paused
+	w2.step(10.0)
+	RenderingServer.global_shader_parameter_set(&"scene_t", 20.0)
+	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": false}, true))
+	var s1_resumed := float(w2._sky_mat.get_shader_parameter("hs_spin_speed"))
+	var off_resumed := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
+	var ph_t20_resumed := off_resumed + 20.0 * s1_resumed
+	RenderingServer.global_shader_parameter_set(&"scene_t", 0.0 if prev_scene_t == null else float(prev_scene_t))
+	_check(s1_speed > 0.05 and is_zero_approx(s1_paused) and is_equal_approx(s1_resumed, s1_speed)
+		and is_equal_approx(ph_t10_paused, ph_t10_before) and is_equal_approx(ph_t20_held, ph_t10_before)
+		and is_equal_approx(ph_t20_resumed, ph_t10_before),
+		"Title apply_sky_preview Reduce Motion preserves exact C0 phase at t=10 s and t=20 s (%.3f -> %.3f -> %.3f)" % [
+			ph_t10_before, ph_t10_paused, ph_t20_resumed])
+
 	# Gallery dead-star startup Reduce Motion and live toggle phase continuity.
 	var env_g := Environment.new()
 	var gcam := Camera3D.new()
@@ -610,14 +640,16 @@ func _screen_ray_world(cam: Camera3D, uv: Vector2, vp_size: Vector2) -> Vector3:
 
 
 func _check_lens_foreground_rejection() -> void:
-	_check(WS.LENS.contains("float lens_tap_z(")
+	_check(WS.LENS.contains("vec2 lens_ray_rim(")
+		and WS.LENS.contains("float lens_tap_w(")
 		and not WS.LENS.contains("abs(rdn) > 1e-4")
 		and WS.LENS.contains("abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max")
 		and WS.LENS.contains("float z_cut = hole_z + disc_reach;")
+		and WS.LENS.contains("vec3 c00 = tw00 >= 1.0 ? plain : mix(textureLod(screen_tex, uv00, 0.0).rgb, plain, tw00);")
 		and WS.LENS.contains("vec3 bent = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;")
 		and WS.LENS.contains("float plain_w = near_px ? 1.0 : max(max(on_disc, on_core), off_screen);")
 		and WS.LENS.contains("vec3 col = mix(bent, plain, plain_w);"),
-		"world_shaders LENS uses per-tap bilinear plain substitution and continuous grazing plane guard")
+		"world_shaders LENS uses per-tap rim fade, near-tap plain substitution, and continuous grazing guard")
 
 	# 1. Astra R1 #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
 	var bcam := Camera3D.new()
@@ -850,6 +882,63 @@ func _check_lens_foreground_rejection() -> void:
 	_check(absf(float(par_nonzero["rdn"])) < 1e-6 and not is_nan(float(par_nonzero["on_disc"])) and not is_inf(float(par_nonzero["on_disc"]))
 		and is_zero_approx(float(par_nonzero["on_disc"])) and not is_nan(float(par_zero["on_disc"])) and not is_inf(float(par_zero["on_disc"])),
 		"Exact rdn == 0.0 parallel rays produce finite on_disc with zero NaN/Inf")
+
+	# 1g. Astra R7 #1 exact 200-step full-4-tap grazing pitch sweeps where a tap crosses rho == disc_r_solid:
+	# R7 jumped 0.471->0.000 (1080p) and 0.000->0.440 (1440p); R8 per-tap rim fade stays C0-smooth (<0.05).
+	for fscase in [
+		{"label": "1080p", "vp": Vector2(1920.0, 1080.0), "dest": Vector2(1642.5, 768.5), "p0": 1.235726, "p1": 1.235730},
+		{"label": "1440p", "vp": Vector2(2560.0, 1440.0), "dest": Vector2(2029.5, 988.5), "p0": 1.235922, "p1": 1.235926},
+	]:
+		var fscam := Camera3D.new()
+		fscam.fov = 45.0
+		root.add_child(fscam)
+		var fsvp: Vector2 = fscase["vp"]
+		var fsdest: Vector2 = fscase["dest"]
+		var fp0: float = fscase["p0"]
+		var fp1: float = fscase["p1"]
+		var prev_r8 := -1.0
+		var prev_r7 := -1.0
+		var max_r8_jump := 0.0
+		var max_r7_jump := 0.0
+		for si in 201:
+			var spitch := lerpf(fp0, fp1, float(si) / 200.0)
+			var spos := Vector3(cos(yaw) * sin(spitch), cos(spitch), -sin(yaw) * sin(spitch)) * cam_r
+			fscam.look_at_from_position(spos, Vector3.ZERO)
+			var fssuv := _lens_suv_for_dest(fscam, H_b, fsdest, fsvp, r_sh_b)
+			var fscenter := _eval_lens_ray(fscam, H_b, Nd_b, _screen_ray_world(fscam, fssuv, fsvp), 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+			var center_rim := maxf(float(fscenter["on_disc"]), float(fscenter["on_core"]))
+			var fsfc := fssuv * fsvp - Vector2(0.5, 0.5)
+			var fsbase := fsfc.floor()
+			var fsfrac := fsfc - fsbase
+			var r8_tap_share := 0.0
+			var r7_tap_share := 0.0
+			for ftap in [
+				[Vector2(0, 0), (1.0 - fsfrac.x) * (1.0 - fsfrac.y)],
+				[Vector2(1, 0), fsfrac.x * (1.0 - fsfrac.y)],
+				[Vector2(0, 1), (1.0 - fsfrac.x) * fsfrac.y],
+				[Vector2(1, 1), fsfrac.x * fsfrac.y],
+			]:
+				var off: Vector2 = ftap[0]
+				var wt: float = ftap[1]
+				var ti := (fsbase + off).clamp(Vector2.ZERO, fsvp - Vector2.ONE)
+				var ttuv := (ti + Vector2(0.5, 0.5)) / fsvp
+				var tprobe := _eval_lens_ray(fscam, H_b, Nd_b, _screen_ray_world(fscam, ttuv, fsvp), 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+				var tap_is_opaque: bool = tprobe["hit_disc"] or tprobe["hit_core"]
+				var r7_tw := 1.0 if tap_is_opaque else 0.0
+				var r8_tw := 1.0 if tap_is_opaque else maxf(float(tprobe["on_disc"]), float(tprobe["on_core"]))
+				r7_tap_share += wt * r7_tw
+				r8_tap_share += wt * r8_tw
+			var eff_r7 := center_rim + (1.0 - center_rim) * r7_tap_share
+			var eff_r8 := center_rim + (1.0 - center_rim) * r8_tap_share
+			if prev_r8 >= 0.0:
+				max_r8_jump = maxf(max_r8_jump, absf(eff_r8 - prev_r8))
+				max_r7_jump = maxf(max_r7_jump, absf(eff_r7 - prev_r7))
+			prev_r8 = eff_r8
+			prev_r7 = eff_r7
+		_check(max_r8_jump < 0.05 and max_r7_jump > 0.35,
+			"Astra R7 %s 200-step 4-tap rim sweep is C0-smooth in R8 (max jump=%.5f vs R7 %.4f)" % [
+				fscase["label"], max_r8_jump, max_r7_jump])
+		fscam.free()
 
 	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
 	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()
