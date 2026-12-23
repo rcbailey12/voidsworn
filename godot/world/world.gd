@@ -93,6 +93,7 @@ var _dawn_from := 0.0           # world x the sweep starts at (the Hollow Sun's 
 var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
 var _dead_star_body: Dictionary = {}   # retained dead-star body/materials for live accessibility toggles (issue 4368)
+var _reduce_flashing := false          # active Reduce Flashing state shared by finale_stage() and set_sky_accessibility()
 var _disc_light: OmniLight3D = null
 var pending_bakes := 0
 var _planet_generation := 0
@@ -280,6 +281,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
+	_reduce_flashing = bool(opts.get("reduce_flashing", false))
 	_disc_mats.clear()
 	_dead_star_body = {}
 	_disc_light = null
@@ -493,7 +495,8 @@ func _build_dawn(env: Environment) -> void:
 		_dawn_ambient = env.ambient_light_energy
 		_dawn_ambient_col = env.ambient_light_color
 	if _sky_mat != null:
-		_dawn_neb_gain = float(_sky_mat.get_shader_parameter("neb_gain"))
+		var raw_neb: Variant = _sky_mat.get_shader_parameter("neb_gain")
+		_dawn_neb_gain = 1.0 if raw_neb == null else float(raw_neb)
 	if _disc_light != null:
 		_dawn_disc_energy = _disc_light.light_energy
 	_dawn_from = _lo.x
@@ -550,6 +553,14 @@ func _dawn_mask(p: float) -> void:
 	_finale_sun.light_projector = _dawn_projector
 
 
+static func _dawn_gain_scale(stage: int) -> float:
+	return (1.0 + 0.7 * float(stage) / float(FINALE_STAGES - 1)) if stage > 0 else 1.0
+
+
+static func _effective_arc_gain(base_arc_gain: float, reduce_flashing: bool, dawn_k := 1.0) -> float:
+	return base_arc_gain * (0.88 if reduce_flashing else 1.0) * dawn_k
+
+
 # Stage 0 restores the actual battle baseline, rather than assuming fixed ambient or disc settings.
 func finale_stage(n: int) -> void:
 	if _finale_sun == null:
@@ -559,6 +570,7 @@ func finale_stage(n: int) -> void:
 		return
 	_finale_stage = stage
 	var p := float(stage) / float(FINALE_STAGES - 1)
+	var dawn_k := _dawn_gain_scale(stage)
 	_dawn_mask(p)
 	_finale_sun.light_energy = 6.0 * sqrt(p)
 	if _finale_env != null:
@@ -571,7 +583,12 @@ func finale_stage(n: int) -> void:
 	for d in _disc_mats:
 		var mat: ShaderMaterial = d["mat"]
 		if is_instance_valid(mat):
-			mat.set_shader_parameter(str(d["key"]), float(d["gain"]) * (1.0 + 0.7 * p))
+			var key := str(d["key"])
+			var g := float(d["gain"])
+			if key == "arc_gain":
+				mat.set_shader_parameter(key, _effective_arc_gain(g, _reduce_flashing, dawn_k))
+			else:
+				mat.set_shader_parameter(key, g * dawn_k)
 	if _disc_light != null:
 		_disc_light.light_energy = _dawn_disc_energy * (1.0 + 0.35 * p)
 
@@ -618,6 +635,7 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	disc_tilt = -24.0
+	_reduce_flashing = bool(opts.get("reduce_flashing", false))
 	_dead_star_body = dead_star(opts.get("deadstar", Vector3(0, -20, -150)), 1.0, {
 		"reduce_motion": bool(opts.get("reduce_motion", false)),
 		"reduce_flashing": bool(opts.get("reduce_flashing", false)),
@@ -969,9 +987,9 @@ func has_player_sky() -> bool:
 
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
+	_reduce_flashing = flashing
 	if not _dead_star_body.is_empty():
-		var dawn_k := (1.0 + 0.7 * float(_finale_stage) / float(FINALE_STAGES - 1)) if _finale_stage > 0 else 1.0
-		set_hollow_sun_accessibility(_dead_star_body, motion, flashing, scene_time, dawn_k)
+		set_hollow_sun_accessibility(_dead_star_body, motion, flashing, scene_time, _dawn_gain_scale(_finale_stage))
 	if not has_player_sky():
 		return
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
@@ -1468,7 +1486,8 @@ static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashin
 	var lm: Variant = mats.get("lens", null)
 	if lm is ShaderMaterial and is_instance_valid(lm):
 		var flash_k := 0.88 if flashing else 1.0
-		(lm as ShaderMaterial).set_shader_parameter("arc_gain", float(mats.get("base_arc_gain", 1.15)) * flash_k * dawn_k)
+		(lm as ShaderMaterial).set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
+		(lm as ShaderMaterial).set_shader_parameter("arc_gain", _effective_arc_gain(float(mats.get("base_arc_gain", 1.15)), flashing, dawn_k))
 		(lm as ShaderMaterial).set_shader_parameter("photon", float(mats.get("base_photon", 1.0)) * flash_k)
 	var low_lm: Variant = mats.get("low_lens", null)
 	if low_lm is ShaderMaterial and is_instance_valid(low_lm):
@@ -1618,13 +1637,14 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm.set_shader_parameter("disc_reach", Rsh * reach_k)
 		lm.set_shader_parameter("disc_r_solid", r_in + 0.64 * (r_out - r_in))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", spin)
+		lm.set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
 		lm.set_shader_parameter("spin_phase", 0.0)
 		if use_local_t:
 			lm.set_shader_parameter("use_local_t", 1.0)
 			lm.set_shader_parameter("local_t", local_t)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
 		var flash_k := 0.88 if reduce_flashing else 1.0
-		lm.set_shader_parameter("arc_gain", base_arc_gain * flash_k)
+		lm.set_shader_parameter("arc_gain", _effective_arc_gain(base_arc_gain, reduce_flashing, 1.0))
 		lm.set_shader_parameter("photon", base_photon * flash_k)
 		lm.render_priority = -30   # drawn first among the see-through things: it copies the opaque picture, so later effects (beams, trails in front of it) draw over it, not under it
 		lens.material_override = lm

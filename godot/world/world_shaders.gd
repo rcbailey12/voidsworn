@@ -236,6 +236,7 @@ uniform float disc_r_mid = 3.0;
 uniform float disc_reach = 5.0;
 uniform float arc_gain = 0.8;
 uniform float spin = 0.35;
+uniform float spin_dir = 1.0;
 uniform float spin_phase = 0.0;
 uniform float use_local_t = 0.0;
 uniform float local_t = 0.0;
@@ -264,8 +265,9 @@ bool lens_tap_is_near(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, 
 	float d_core = t_c > 0.0 ? length(cam_pos + ray_w * t_c - H) : 1e9;
 	float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));
 	float core_z = t_c > 0.0 ? -(view_m * vec4(cam_pos + ray_w * (t_c - dz_sphere), 1.0)).z : 1e9;
-	bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(tap_z - core_z) <= r_sh_w * 0.15;
-	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(tap_z - disc_z) <= r_sh_w * 0.15;
+	float z_eps = min(r_sh_w * 0.025, 0.75);
+	bool hit_core = t_c > 0.0 && d_core <= r_sh_w && tap_z >= core_z - z_eps && tap_z <= core_z + min(r_sh_w * 0.08, 2.4);
+	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid && abs(tap_z - disc_z) <= z_eps;
 	return !hit_core && !hit_disc;
 }
 void vertex() {
@@ -390,7 +392,9 @@ void fragment() {
 	vec3 endp = H + A * disc_r_mid;
 	vec3 qE = transpose(disc_basis) * (endp - H);
 	vec3 tW = disc_basis * vec3(-qE.z, 0.0, qE.x);
-	float dopR = dot(normalize(tW), normalize(CAMERA_POSITION_WORLD - endp)) * sign(spin);
+	// Keep orbital Doppler direction independent of Reduce Motion pause (spin == 0.0).
+	float dir_s = abs(spin) > 1e-6 ? (spin < 0.0 ? -1.0 : 1.0) : (spin_dir < 0.0 ? -1.0 : 1.0);
+	float dopR = dot(normalize(tW), normalize(CAMERA_POSITION_WORLD - endp)) * dir_s;
 	float beam = clamp(dopR * 2.0, -1.0, 1.0) * dot(pd, ax2);
 	c *= 1.0 + 0.45 * beam;
 	c = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);

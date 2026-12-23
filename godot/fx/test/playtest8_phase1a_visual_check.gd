@@ -457,14 +457,43 @@ func _check_battle_dead_star_reduce_motion() -> void:
 		"Battle dead-star preserves exact C0 phase across off->on (4.5s) and on->off (10.0s) toggles (%.3f -> %.3f -> %.3f)" % [
 			ph_before_pause[0], ph_after_pause[0], ph_after_resume[0]])
 
-	# Finale dawn lift preservation when comfort settings toggle mid-finale.
-	w2._finale_stage = 3
+	# Finale dawn lift + Reduce Flashing parity across both set_sky_accessibility() and finale_stage().
 	var lens_mat: ShaderMaterial = w2._dead_star_body["materials"]["lens"]
 	var base_arc := float(w2._dead_star_body["materials"]["base_arc_gain"])
-	var want_dawn := 1.0 + 0.7 * 3.0 / float(WORLD.FINALE_STAGES - 1)
-	w2.set_sky_accessibility(true, false, 12.0)
-	_check(is_equal_approx(float(lens_mat.get_shader_parameter("arc_gain")), base_arc * want_dawn),
-		"Toggling accessibility during a finale preserves dead-star dawn arc_gain lift (%.3f)" % float(lens_mat.get_shader_parameter("arc_gain")))
+	w2.set_sky_accessibility(true, true, 12.0)
+	w2._build_dawn(env2)
+	w2.finale_stage(3)
+	var want_stage3 := base_arc * 0.88 * (1.0 + 0.7 * 3.0 / float(WORLD.FINALE_STAGES - 1))
+	var got_stage3 := float(lens_mat.get_shader_parameter("arc_gain"))
+	w2.finale_stage(4)
+	var want_stage4 := base_arc * 0.88 * (1.0 + 0.7 * 4.0 / float(WORLD.FINALE_STAGES - 1))
+	var got_stage4 := float(lens_mat.get_shader_parameter("arc_gain"))
+	w2.set_sky_accessibility(true, false, 14.0)
+	var want_stage4_unflashed := base_arc * (1.0 + 0.7 * 4.0 / float(WORLD.FINALE_STAGES - 1))
+	var got_stage4_unflashed := float(lens_mat.get_shader_parameter("arc_gain"))
+	_check(is_equal_approx(got_stage3, want_stage3) and is_equal_approx(got_stage4, want_stage4)
+		and is_equal_approx(got_stage4_unflashed, want_stage4_unflashed),
+		"Finale stage 3->4 keeps Reduce Flashing arc_gain (%.5f == %.5f) and live toggle preserves dawn lift (%.5f)" % [
+			got_stage4, want_stage4, got_stage4_unflashed])
+
+	# Astra R3 #3: orbital Doppler direction and photon ring brightness factor have zero step discontinuity on pause.
+	_check(not WS.LENS.contains("sign(spin)")
+		and WS.LENS.contains("uniform float spin_dir = 1.0;")
+		and WS.LENS.contains("float dir_s = abs(spin) > 1e-6 ? (spin < 0.0 ? -1.0 : 1.0) : (spin_dir < 0.0 ? -1.0 : 1.0);"),
+		"world_shaders LENS keeps orbital Doppler direction independent of Reduce Motion pause (no sign(spin) collapse)")
+	var dir_from_mat := func(mat: ShaderMaterial) -> float:
+		var sp_v := float(mat.get_shader_parameter("spin"))
+		var sd_v := float(mat.get_shader_parameter("spin_dir"))
+		return (-1.0 if sp_v < 0.0 else 1.0) if absf(sp_v) > 1e-6 else (-1.0 if sd_v < 0.0 else 1.0)
+	w2.set_sky_accessibility(false, false, 15.0)
+	var ring_on := 1.0 + 0.25 * float(dir_from_mat.call(lens_mat))
+	w2.set_sky_accessibility(true, false, 16.0)
+	var ring_paused := 1.0 + 0.25 * float(dir_from_mat.call(lens_mat))
+	w2.set_sky_accessibility(false, false, 17.0)
+	var ring_resumed := 1.0 + 0.25 * float(dir_from_mat.call(lens_mat))
+	_check(is_equal_approx(ring_on, 1.25) and is_equal_approx(ring_paused, 1.25) and is_equal_approx(ring_resumed, 1.25),
+		"Dead-star photon ring Doppler factor stays continuous across Reduce Motion off->on->off (%.2f -> %.2f -> %.2f)" % [
+			ring_on, ring_paused, ring_resumed])
 
 	# Gallery dead-star startup Reduce Motion and live toggle phase continuity.
 	var env_g := Environment.new()
@@ -517,13 +546,19 @@ func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_
 	var on_core := 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core)
 	var dz_sphere := sqrt(maxf(r_sh_w * r_sh_w - d_core * d_core, 0.0))
 	var core_z := -(view_xf * (cam_pos + ray_w * (t_c - dz_sphere))).z if t_c > 0.0 else 1e9
-	var hit_core := t_c > 0.0 and d_core <= r_sh_w * 1.03 and absf(src_z - core_z) <= r_sh_w * 0.15
-	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid * 1.03 and absf(src_z - disc_z) <= r_sh_w * 0.15
+	var z_eps := minf(r_sh_w * 0.025, 0.75)
+	var hit_core := t_c > 0.0 and d_core <= r_sh_w and src_z >= core_z - z_eps and src_z <= core_z + minf(r_sh_w * 0.08, 2.4)
+	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid and absf(src_z - disc_z) <= z_eps
 	var near_src := src_z < hole_z + disc_reach and not hit_core and not hit_disc
 	var plain_w := 1.0 if near_src else maxf(on_disc, on_core)
+	var r3_hit_disc := t_hit > 0.0 and rho <= disc_r_solid * 1.03 and absf(src_z - disc_z) <= r_sh_w * 0.15
+	var r3_hit_core := t_c > 0.0 and d_core <= r_sh_w * 1.03 and absf(src_z - core_z) <= r_sh_w * 0.15
+	var r3_near_src := src_z < hole_z + disc_reach and not r3_hit_core and not r3_hit_disc
+	var r3_plain_w := 1.0 if r3_near_src else maxf(on_disc, on_core)
 	var old_near_src := src_z < hole_z + disc_reach and rho > disc_r_solid * 1.03 and d_core > r_sh_w * 1.35
 	var old_plain_w := 1.0 if old_near_src else maxf(on_disc, on_core)
-	return {"near_src": near_src, "plain_w": plain_w, "old_near_src": old_near_src, "old_plain_w": old_plain_w,
+	return {"near_src": near_src, "plain_w": plain_w, "r3_near_src": r3_near_src, "r3_plain_w": r3_plain_w,
+		"old_near_src": old_near_src, "old_plain_w": old_plain_w,
 		"on_disc": on_disc, "on_core": on_core, "rho": rho, "d_core": d_core, "disc_z": disc_z, "core_z": core_z,
 		"hit_core": hit_core, "hit_disc": hit_disc, "t_hit": t_hit}
 
@@ -540,10 +575,11 @@ func _screen_ray_world(cam: Camera3D, uv: Vector2, vp_size: Vector2) -> Vector3:
 func _check_lens_foreground_rejection() -> void:
 	_check(WS.LENS.contains("bool lens_tap_is_near(")
 		and WS.LENS.contains("float dz_sphere = sqrt(max(r_sh_w * r_sh_w - d_core * d_core, 0.0));")
-		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w * 1.03 && abs(tap_z - core_z) <= r_sh_w * 0.15;")
-		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid * 1.03 && abs(tap_z - disc_z) <= r_sh_w * 0.15;")
+		and WS.LENS.contains("float z_eps = min(r_sh_w * 0.025, 0.75);")
+		and WS.LENS.contains("bool hit_core = t_c > 0.0 && d_core <= r_sh_w && tap_z >= core_z - z_eps && tap_z <= core_z + min(r_sh_w * 0.08, 2.4);")
+		and WS.LENS.contains("bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid && abs(tap_z - disc_z) <= z_eps;")
 		and WS.LENS.contains("vec2 fc = suv * tex_size - vec2(0.5);"),
-		"world_shaders LENS evaluates 2x2 bilinear depth footprint against each tap's own ray and core/disc depth")
+		"world_shaders LENS evaluates 2x2 bilinear depth footprint with tight opaque core/disc self-exemption")
 
 	# 1. Astra R1 #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
 	var bcam := Camera3D.new()
@@ -604,6 +640,33 @@ func _check_lens_foreground_rejection() -> void:
 		and any_tap_near and is_equal_approx(mixed_plain_w, 1.0),
 		"Astra R2 mixed sky/hull 2x2 bilinear footprint rejected (2x2 plain_w=%.2f vs single-tap %.2f)" % [
 			mixed_plain_w, res_nearest["plain_w"]])
+
+	# 1c. Astra R3 #1 exact grazing-pitch hull-in-front-of-disc cases at 1920x1080 and 2560x1440.
+	for gcase in [
+		{"label": "1920x1080", "vp": Vector2(1920.0, 1080.0), "pitch": 1.2355, "tap": Vector2(1686.5, 779.5), "z": 108.16},
+		{"label": "2560x1440", "vp": Vector2(2560.0, 1440.0), "pitch": 1.2356, "tap": Vector2(2258.5, 1041.5), "z": 112.29},
+	]:
+		var gcam := Camera3D.new()
+		gcam.fov = 45.0
+		root.add_child(gcam)
+		var gpitch: float = gcase["pitch"]
+		var gpos := Vector3(cos(yaw) * sin(gpitch), cos(gpitch), -sin(yaw) * sin(gpitch)) * cam_r
+		gcam.look_at_from_position(gpos, Vector3.ZERO)
+		var gvp: Vector2 = gcase["vp"]
+		var gtap: Vector2 = gcase["tap"]
+		var gray := _screen_ray_world(gcam, gtap / gvp, gvp)
+		var gres := _eval_lens_ray(gcam, H_b, Nd_b, gray, float(gcase["z"]), r_sh_b, disc_r_solid_b, disc_reach_b)
+		_check(gres["near_src"] and is_equal_approx(gres["plain_w"], 1.0)
+			and not gres["r3_near_src"] and gres["r3_plain_w"] < 1.0,
+			"Astra R3 grazing hull (%s, rho=%.2f, z=%.2f vs disc_z=%.2f) rejected (R4 plain_w=%.4f vs R3 %.4f)" % [
+				gcase["label"], gres["rho"], float(gcase["z"]), gres["disc_z"], gres["plain_w"], gres["r3_plain_w"]])
+		gcam.free()
+	# Also verify a foreground hull strictly inside disc_r_solid sitting 1.5 units in front of the disc plane is rejected.
+	var in_disc_ray := (H_b + tilt_basis.x.normalized() * (disc_r_solid_b * 0.72) - bpos).normalized()
+	var in_disc_probe := _eval_lens_ray(bcam, H_b, Nd_b, in_disc_ray, 0.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	var hull_in_front := _eval_lens_ray(bcam, H_b, Nd_b, in_disc_ray, float(in_disc_probe["disc_z"]) - 1.5, r_sh_b, disc_r_solid_b, disc_reach_b)
+	_check(hull_in_front["near_src"] and is_equal_approx(hull_in_front["plain_w"], 1.0) and not hull_in_front["r3_near_src"],
+		"Foreground hull 1.5 units in front of opaque inner disc is rejected in R4 (vs exempted in R3)")
 
 	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
 	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()
