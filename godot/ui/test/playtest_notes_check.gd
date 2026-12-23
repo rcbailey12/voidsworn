@@ -819,6 +819,16 @@ func _check_log_continuity() -> void:
 	var dir := notes.get_session_dir()
 	var path := dir.path_join("godot.log")
 	check(saved.get("ok") == true and FileAccess.file_exists(path), "first note saves the live log")
+	tee.file.close()
+	DirAccess.remove_absolute(source)
+	check(notes._copy_engine_log("source missing") == "godot.log" and notes._log_warning.contains("Kept the previous copy."),
+		"a missing source keeps the link to the saved log")
+	notes.engine_log_override = _test_root.path_join("unrelated.log")
+	check(notes._copy_engine_log("different source") == "" and notes._log_warning.is_empty(),
+		"an unrelated missing override has no link or stale warning")
+	notes.engine_log_override = source
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	tee.file.store_buffer(FileAccess.get_file_as_bytes(path))
 	tee.file.store_string("large clean extension\n".repeat(4000))
 	notes.open_note()
 	var intact := FileAccess.get_file_as_bytes(path)
@@ -830,6 +840,7 @@ func _check_log_continuity() -> void:
 	var zeros := PackedByteArray()
 	zeros.resize(44211)
 	zeros.fill(0)
+	tee.file.close()
 	tee.file = FileAccess.open(source, FileAccess.WRITE)
 	tee.file.store_buffer(zeros)
 	tee.file.store_string("impact after rotation\n")
@@ -843,7 +854,15 @@ func _check_log_continuity() -> void:
 	check(str(record.get("log_warning")).contains("NUL") and FileAccess.get_file_as_string(dir.path_join("notes.md")).contains(record["log_warning"]),
 		"JSON and Markdown both warn about the split log")
 
+	tee.file.store_string("next impact\n")
 	notes.open_note()
+	saved = notes.save_note()
+	check(saved["record"]["engine_log"] == part and not FileAccess.file_exists(dir.path_join("godot_part_03.log"))
+		and FileAccess.get_file_as_string(dir.path_join(part)).contains("next impact"),
+		"opening and saving again extends the same sparse continuation")
+	notes.open_note()
+	tail = FileAccess.get_file_as_bytes(dir.path_join(part))
+	tee.file.close()
 	tee.file = FileAccess.open(source, FileAccess.WRITE)
 	tee.file.store_buffer(intact)
 	tee.file.store_string("before gap\n")
@@ -851,20 +870,26 @@ func _check_log_continuity() -> void:
 	tee.file.store_string("after gap\n")
 	saved = notes.save_note()
 	var split := FileAccess.get_file_as_bytes(dir.path_join(saved["record"]["engine_log"]))
-	check(FileAccess.get_file_as_bytes(path) == intact and not split.has(0)
+	check(saved["record"]["engine_log"] == "godot_part_03.log" and FileAccess.get_file_as_bytes(path) == intact and not split.has(0)
 		and split.get_string_from_utf8().contains("before gap\nafter gap\n"),
 		"even a longer copy with the correct prefix rejects embedded NULs and keeps both lines")
 
+	var expected_part := 4
 	for sample in [notes._log_marker + "\nshort\n", "replacement without banner\n".repeat(5000)]:
 		notes.open_note()
+		tee.file.close()
 		tee.file = FileAccess.open(source, FileAccess.WRITE)
 		tee.file.store_string(sample)
 		saved = notes.save_note()
 		var next: Dictionary = saved["record"]
 		var name := str(next["engine_log"])
 		check(saved["ok"] and FileAccess.get_file_as_bytes(path) == intact and not str(next["log_warning"]).is_empty()
-			and name.begins_with("godot_part_") and name != part and FileAccess.get_file_as_string(dir.path_join(name)).begins_with(sample)
+			and name == "godot_part_%02d.log" % expected_part and FileAccess.get_file_as_string(dir.path_join(name)).begins_with(sample)
 			and FileAccess.get_file_as_bytes(dir.path_join(part)) == tail, "short or rotated source gets a separate continuation")
+		tee.file.store_string("more evidence\n")
+		check(notes._copy_engine_log("continued") == name and FileAccess.get_file_as_string(dir.path_join(name)).contains("more evidence"),
+			"a clean rotated source grows in its current part")
+		expected_part += 1
 	OS.remove_logger(tee)
 	tee.file.close()
 	notes.open_note()
@@ -872,6 +897,25 @@ func _check_log_continuity() -> void:
 	check(saved["ok"] and saved["record"]["engine_log"] == "godot.log" and FileAccess.get_file_as_bytes(path) == intact
 		and not FileAccess.file_exists(path + ".tmp"), "a foreign source cannot supply a continuation or replace the saved log")
 	notes.free()
+
+	# A corrupt first capture has no original. A later clean source without
+	# a previously captured banner should still clear the warning.
+	var first := PlaytestNotes.new()
+	first.engine_log_override = source
+	root.add_child(first)
+	first._ensure_session_dir()
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	tee.file.store_buffer(zeros)
+	OS.add_logger(tee)
+	check(first._copy_engine_log("first split") == "godot_part_02.log" and first._log_warning.contains("No intact godot.log"),
+		"a corrupt first capture does not claim to have kept an original")
+	tee.file.close()
+	tee.file = FileAccess.open(source, FileAccess.WRITE)
+	check(first._copy_engine_log("healthy") == "godot.log" and not first._log_marker_seen and first._log_warning.is_empty(),
+		"a healthy copy clears the warning even without a captured banner")
+	OS.remove_logger(tee)
+	tee.file.close()
+	first.free()
 
 
 func _check_campaign_seed_and_debrief() -> void:

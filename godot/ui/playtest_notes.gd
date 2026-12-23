@@ -49,7 +49,9 @@ var _session_dir := ""
 var _session_name := ""
 var _log_marker := ""
 var _log_marker_seen := false
+var _saved_log_source := ""
 var _log_part := 1
+var _active_part := ""
 var _log_warning := ""
 var _notes_root := ""
 var _note_index := 0
@@ -910,7 +912,9 @@ func _ensure_session_dir() -> Dictionary:
 		_session_dir = chosen_dir
 		_log_marker = "[playtest_notes] session %s started (run %d, %d us)" % [chosen_name, OS.get_process_id(), Time.get_ticks_usec()]
 		_log_marker_seen = false
+		_saved_log_source = ""
 		_log_part = 1
+		_active_part = ""
 		_log_warning = ""
 		printerr(_log_marker)
 		return {"ok": true, "root": _notes_root, "dir": _session_dir, "name": _session_name, "error": ""}
@@ -929,18 +933,23 @@ func _copy_engine_log(why: String) -> String:
 	var source := engine_log_override
 	if source.is_empty():
 		source = ProjectSettings.globalize_path(str(ProjectSettings.get_setting_with_override("debug/file_logging/log_path")))
+	var path := _session_dir.path_join(ENGINE_LOG_NAME)
+	_log_warning = ""
 	if not FileAccess.file_exists(source):
-		if _log_marker_seen:
+		# A different override has no copy of its own.
+		if source == _saved_log_source and FileAccess.file_exists(path):
 			_log_warning = "Engine log unavailable. Kept the previous copy."
+			return ENGINE_LOG_NAME
 		return ""
 	# A release build holds print() lines in memory, and an error line writes them out: without this the copy is empty.
 	var line := "[playtest_notes] %s: copying the engine log (run %d, %d us)" % [why, OS.get_process_id(), Time.get_ticks_usec()]
 	printerr(line)
-	var path := _session_dir.path_join(ENGINE_LOG_NAME)
 	var tmp := path + ".tmp"
 	if not DirAccess.dir_exists_absolute(path) and DirAccess.copy_absolute(source, tmp) == OK and _ends_near(tmp, line):
 		var name := _store_log_snapshot(tmp, path)
 		if not name.is_empty():
+			if name == ENGINE_LOG_NAME:
+				_saved_log_source = source
 			return name
 	if FileAccess.file_exists(tmp):
 		DirAccess.remove_absolute(tmp)
@@ -953,12 +962,9 @@ func _copy_engine_log(why: String) -> String:
 # bounded blocks so even a large log needs no full-file string or per-byte script loop.
 func _store_log_snapshot(tmp: String, path: String) -> String:
 	var src := FileAccess.open(tmp, FileAccess.READ)
-	var old := FileAccess.open(path, FileAccess.READ) if FileAccess.file_exists(path) else null
-	if src == null or (old == null and FileAccess.file_exists(path)):
+	if src == null:
 		return ""
 	var size := src.get_length()
-	var old_size := old.get_length() if old != null else 0
-	var reason := "log truncated" if size < old_size else ""
 	var nul_count := 0
 	var found := false
 	var overlap := ""
@@ -967,53 +973,84 @@ func _store_log_snapshot(tmp: String, path: String) -> String:
 		var count := mini(65536, size - pos)
 		var block := src.get_buffer(count)
 		if block.size() != count:
+			src.close()
 			return ""
-		var zeros := block.count(0)
-		if zeros > 0:
-			reason = "NUL bytes in engine log"
-			nul_count += zeros
-		if reason.is_empty() and pos < old_size:
-			var n := mini(count, old_size - pos)
-			if old.get_buffer(n) != block.slice(0, n):
-				reason = "log prefix changed"
-		if not found and reason.is_empty():
+		nul_count += block.count(0)
+		if not found and nul_count == 0:
 			var text := overlap + block.get_string_from_ascii()
 			found = text.contains(_log_marker)
 			overlap = text.right(_log_marker.length())
 	src.close()
-	if old != null:
-		old.close()
-	if reason.is_empty() and _log_marker_seen and not found:
+	var has_original := FileAccess.file_exists(path)
+	var reason := ""
+	if nul_count > 0:
+		reason = "NUL bytes in engine log"
+	elif _log_marker_seen and not found:
 		reason = "session start marker missing"
+	elif has_original:
+		reason = _log_prefix_error(tmp, path)
 	if reason.is_empty():
 		if DirAccess.rename_absolute(tmp, path) != OK:
 			return ""
 		_log_marker_seen = found
+		_active_part = ""
 		_log_warning = ""
 		return ENGINE_LOG_NAME
 
-	_log_part += 1
-	var part := "godot_part_%02d.log" % _log_part
-	var dest := _session_dir.path_join(part)
-	if FileAccess.file_exists(dest) or DirAccess.dir_exists_absolute(dest):
-		return ""
+	# Compare the bytes that will actually be published. A sparse source can
+	# keep the same leading hole through many notes and the closing snapshot.
+	var candidate := tmp
 	if nul_count > 0:
-		if not _save_log_tail(tmp, size - nul_count, dest):
+		candidate = tmp + ".clean"
+		if not _save_log_tail(tmp, size - nul_count, candidate):
 			return ""
 		DirAccess.remove_absolute(tmp)
-	elif DirAccess.rename_absolute(tmp, dest) != OK:
+	var part := _active_part
+	if part.is_empty() or not _log_prefix_error(candidate, _session_dir.path_join(part)).is_empty():
+		part = "godot_part_%02d.log" % (_log_part + 1)
+	var dest := _session_dir.path_join(part)
+	if DirAccess.dir_exists_absolute(dest) or (part != _active_part and FileAccess.file_exists(dest)) or DirAccess.rename_absolute(candidate, dest) != OK:
+		DirAccess.remove_absolute(candidate)
 		return ""
-	_log_warning = "%s. Kept godot.log unchanged and saved the continuation in %s." % [reason, part]
+	if part != _active_part:
+		_log_part += 1
+		_active_part = part
+	var status := "Kept godot.log unchanged." if has_original else "No intact godot.log was available."
+	_log_warning = "%s. %s Saved the continuation in %s." % [reason, status, part]
 	push_warning("[playtest_notes] " + _log_warning)
 	return part
 
 
+static func _log_prefix_error(candidate: String, previous: String) -> String:
+	var old := FileAccess.open(previous, FileAccess.READ)
+	if old == null:
+		return "could not read previous log"
+	var src := FileAccess.open(candidate, FileAccess.READ)
+	if src == null:
+		old.close()
+		return "could not read new log"
+	var remaining := old.get_length()
+	var reason := "log truncated" if src.get_length() < remaining else ""
+	while remaining > 0 and reason.is_empty():
+		var count := mini(65536, remaining)
+		var block := old.get_buffer(count)
+		if block.size() != count or block != src.get_buffer(count):
+			reason = "log prefix changed"
+		remaining -= count
+	src.close()
+	old.close()
+	return reason
+
+
 static func _save_log_tail(tmp: String, clean_size: int, dest: String) -> bool:
-	var src := FileAccess.open(tmp, FileAccess.READ)
-	if src == null or clean_size <= 0:
+	if clean_size <= 0:
 		return false
-	var out := FileAccess.open(dest + ".tmp", FileAccess.WRITE)
+	var src := FileAccess.open(tmp, FileAccess.READ)
+	if src == null:
+		return false
+	var out := FileAccess.open(dest, FileAccess.WRITE)
 	if out == null:
+		src.close()
 		return false
 	var remaining := src.get_length()
 	while remaining > 0:
@@ -1041,10 +1078,10 @@ static func _save_log_tail(tmp: String, clean_size: int, dest: String) -> bool:
 	out.flush()
 	var ok := remaining == 0 and out.get_error() == OK and out.get_length() == clean_size
 	out.close()
-	if ok and DirAccess.rename_absolute(dest + ".tmp", dest) == OK:
-		return true
-	DirAccess.remove_absolute(dest + ".tmp")
-	return false
+	src.close()
+	if not ok:
+		DirAccess.remove_absolute(dest)
+	return ok
 
 
 # True when the line is in the last 64 KB of the file. Compared as bytes: a cut through a letter would not decode.
@@ -1053,7 +1090,9 @@ static func _ends_near(path: String, line: String) -> bool:
 	if f == null:
 		return false
 	f.seek(maxi(0, f.get_length() - 65536))
-	return f.get_buffer(65536).hex_encode().contains(line.to_utf8_buffer().hex_encode())
+	var found := f.get_buffer(65536).hex_encode().contains(line.to_utf8_buffer().hex_encode())
+	f.close()
+	return found
 
 
 static func _write_text_atomic(path: String, text: String) -> bool:
