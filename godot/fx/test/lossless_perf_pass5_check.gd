@@ -241,6 +241,9 @@ func _check_gate() -> void:
 	_check(lane.passed().size() == 2 and GATE.take_counts()["waits"] == 0, "with no live fight nothing waits, whatever its size")
 	_join(threads)
 	# One frame's share. The main thread keeps refilling with nothing, so the gate is live but the frame stays full.
+	# Its own limits (0.4 s) would let the held ones through on a PC that stalls that long, so they are put off until below.
+	GATE.stale_us = HOLD_US
+	GATE.max_wait_us = HOLD_US
 	lane = Lane.new()
 	GATE.refill(77)
 	_check(GATE.live() and GATE.enter(1 << 30, never) and not GATE.enter(1, func() -> bool: return true) and GATE._left == 1000,
@@ -279,8 +282,6 @@ func _check_gate() -> void:
 	_check(lane.passed() == ["fill", "cancelled dropped"] and GATE._left == left and after["dying"] == 0 and after["waiting"] == 0,
 		"a cancelled job is told to drop its surface at once, is charged nothing and gives its place back")
 	# A ship that dies while its surface waits moves up from there.
-	GATE.stale_us = HOLD_US
-	GATE.max_wait_us = HOLD_US
 	lane = Lane.new()
 	var other := Lane.new()
 	GATE.refill(78)
@@ -519,17 +520,34 @@ func _check_killed_at_the_gate() -> void:
 	_check(before and _until_counts(1, 1), "a cut waiting there when its ship is killed moves up with it")
 	GATE.open(HOLDER)
 	_check(_finish_death(fx, ship) == "cut", "and breaks that ship up")
-	# A cut the ship gives up (a lance kill cuts along the beam instead) leaves the gate to the new one.
+	# A cut the ship gives up (a lance kill cuts along the beam instead) leaves the gate to the new one. Given up under way, it
+	# waits at the gate. Given up in the line, no lane has begun it yet.
 	ship = fx.ship("given_up")
-	_hold_gate()
-	DEATH.precompute(fx, ship)
-	var lost: int = ship.get_meta("cut_task", -1)
-	before = _until_counts(1, 0)
-	fx.discard_ship_cut(ship)
-	ended = _asleep_until("the given up cut done", func() -> bool: return WorkerThreadPool.is_task_completed(lost))
-	_check(before and ended and GATE.take_counts()["surfaces"] == 0, "a cut the ship gave up makes no more meshes")
+	for way: String in ["under way", "in the line"]:
+		var in_line := way == "in the line"
+		var hog := LaneHog.new(_cut_workers() if in_line else 0)
+		_hold_gate()
+		DEATH.precompute(fx, ship)
+		var lost: int = ship.get_meta("cut_task", -1)
+		cut = ship.get_meta("cut_work", null)
+		before = lost >= 0 and _until_counts(0 if in_line else 1, 0) and (cut.stage() == "cut queued") == in_line
+		fx.discard_ship_cut(ship)
+		var queued := not _cut_ended(fx, lost)
+		hog.leave()
+		ended = _asleep_until("the cut given up %s done" % way, func() -> bool: return _cut_ended(fx, lost))
+		counts = GATE.take_counts()
+		_check(before and ended and counts["surfaces"] == 0 and counts["waiting"] == 0 and (queued or not in_line),
+			"a cut the ship gave up %s makes no more meshes (%s)" % [way, [before, queued, ended, counts["surfaces"], counts["waiting"]]])
+		_check(fx.finish_death_cut(lost) and not fx._death_cut_tasks.has(lost) and _cut_ended(fx, lost),
+			"and still counts as done once its task is joined (%s)" % way)
 	_free_gate()
 	await _end_hulls(side)
+
+
+# Issue 4351: giving a cut up joins its task at once if the worker is already done, and the pool then knows no such id. Only
+# the main thread joins and forgets cuts, so one still on the list is safe to ask about here.
+func _cut_ended(fx, tid: int) -> bool:
+	return not fx._death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid)
 
 
 # Step a killed ship until it breaks up. The main thread sleeps while its workers run. Returns the route its pieces took.
@@ -929,7 +947,8 @@ func _check_fight(old: Fleet, new: Fleet) -> void:
 			if step in [48, 66]:
 				var id: String = {48: "sunward0", 66: "chorus2"}[step]
 				side.fx.death(id, "blast")
-				var cut: Variant = side.fx.ship(id).get_meta("cut_work", null)
+				var killed = side.fx.ship(id)
+				var cut: Variant = killed.get_meta("cut_work") if killed.has_meta("cut_work") else null   # none yet while a wound rebuilds
 				if cut != null:
 					cuts.get_or_add("old" if side == old else "new", []).append([cut.lods_skipped(), cut.dying()])
 				side.fx.anchor_wreck(id, side.fx.ship(id).root.global_position, 8.0)
