@@ -1925,6 +1925,7 @@ static func collect_production_shaders() -> Dictionary:
 	var shield_layer = load("res://fx/layers/shield.gd")
 	var sparks_layer = load("res://fx/layers/sparks.gd")
 	var conduit = load("res://render/fx_conduit.gd")
+	var silhouette = load("res://render/ship_silhouette.gd")
 
 	# 1. Hull exterior, damage, wreck copy, power-down, and interior shaders (fx_hull.gd + fx_death.gd)
 	var ext_opaque: String = hull_script.EXTERIOR
@@ -2029,6 +2030,8 @@ static func collect_production_shaders() -> Dictionary:
 		[debris_layer.PLATE_SHADER, "fx_layers:debris_plate"],
 		[sparks_layer.SHADER, "fx_layers:sparks"],
 		[conduit.SHADER, "render:fx_conduit"],
+		[silhouette.WRITER_SHADER, "render:ship_silhouette_writer"],
+		[silhouette.READER_SHADER, "render:ship_silhouette_reader"],
 		[rupture_layer.CHITIN, "fx_layers:rupture_chitin"],
 		[_sb_inject_defines(pilot_layer._shader(), "#define ROUTE_BAKED\n"), "fx_layers:pilot"],
 		[_sb_inject_defines(pilot_layer._shader_add(), "#define ROUTE_BAKED\n"), "fx_layers:pilot_add"],

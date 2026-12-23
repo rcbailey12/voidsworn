@@ -17,6 +17,7 @@ const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")   # issue 1582: the six faction movement personalities
 const LINE_STYLE := preload("res://render/line_style.gd")   # issue 1582: the drop-line takes the one line style (R362)
 const STAGE_IN := preload("res://render/stage_in.gd")
+const SILHOUETTE := preload("res://render/ship_silhouette.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")   # issue 3157: station keeping (sway) and its trim jets, on by default
@@ -60,6 +61,7 @@ var dead := false:
 		dead = value
 		if dead:
 			clear_rcs_puffs()
+			_clear_silhouette()
 var bob_seed := 0.0
 var meshes: Array = []
 var fade := 1.0
@@ -558,7 +560,13 @@ static func kept_shader_count() -> int:
 	return _shader_keep.size()
 
 
+func _enter_tree() -> void:
+	if _drop_sel or _targeted:
+		_update_silhouette()
+
+
 func _exit_tree() -> void:
+	_clear_silhouette(true)
 	# The dummy renderer can query instance shader parameters during hull teardown,
 	# after a damaged mesh's surface materials have been freed. Detach the render
 	# instances first, while their nodes and materials are still alive.
@@ -1579,6 +1587,7 @@ const TWO_HEX_HIGHLIGHT_R := 7.4
 
 
 func _ring() -> void:
+	SILHOUETTE.warm_shaders()
 	ring = MeshInstance3D.new()
 	ring.name = "fx_ring"  # fx_* names keep G4's mesh walk (fx_ship._find_meshes, A4 ships) off the footprint and marker
 	# issue 2464 (RC9): a flat band under the shared marker law (render/line_style.gd), not its own torus
@@ -1597,6 +1606,9 @@ var _cut_overlay_alpha := 1.0
 var _board_mark_alpha := 1.0
 var _board_mark_death_at := -1.0
 var _ring_col := EMBER
+var _silhouette: SILHOUETTE = null
+var _targeted := false
+var _target_col: Color = LINE_STYLE.ROLE["target"]
 
 
 func set_marker(friend: bool) -> void:
@@ -1683,6 +1695,7 @@ func set_cut_overlay_alpha(alpha: float) -> void:
 	if marker != null:
 		_color_marker(marker.material_override)
 	_draw_drop()
+	_sync_silhouette_state()
 
 
 func start_board_mark_death_fade(now: float) -> void:
@@ -1731,6 +1744,8 @@ func _remember_live_hull() -> void:
 func die(as_wreck: bool) -> void:
 	dead = true
 	wreck = as_wreck
+	_targeted = false
+	_clear_silhouette()
 	path_dur = 0.0
 	glide = false
 	thrust = 0.0
@@ -1807,6 +1822,8 @@ var fleeing := 0.0
 
 func flee() -> void:
 	dead = true
+	_targeted = false
+	_clear_silhouette()
 	fleeing = 0.001
 	if marker != null:
 		marker.visible = false
@@ -1820,6 +1837,164 @@ func set_selected(on: bool, col := EMBER) -> void:   # the ship that is up: embe
 	_ring_col = col
 	_color_ring(ring.material_override)
 	ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
+	_update_silhouette()
+
+
+func set_targeted(on: bool, col: Color = LINE_STYLE.ROLE["target"]) -> void:
+	_targeted = on
+	_target_col = col
+	_update_silhouette()
+
+
+func is_targeted() -> bool:
+	return _targeted
+
+
+func has_silhouette() -> bool:
+	return _silhouette != null and _silhouette.is_attached()
+
+
+func silhouette_proxy() -> SILHOUETTE:
+	return _silhouette
+
+
+func sync_silhouette() -> void:
+	_update_silhouette()
+
+
+static func warm_silhouette_shaders() -> Array[Shader]:
+	return SILHOUETTE.warm_shaders()
+
+
+func prepare_silhouette_warm() -> MeshInstance3D:
+	var sample: Mesh = null
+	for raw in meshes:
+		if SILHOUETTE.is_exterior_mesh(raw):
+			sample = (raw as MeshInstance3D).mesh
+			break
+	return SILHOUETTE.make_warm_proxy(sample, false)
+
+
+# Build deduplicated temporary warm proxies for every distinct (vertex_format, mirrored)
+# pair on this ship's exterior hull (Pass 1 writer + Pass 2 reader) and interior writer-only
+# meshes so StageIn.warm_meshes() compiles all stencil pipelines under the load cover.
+# Surfaces with custom vertex channels that StageIn skips are warmed via a compatible
+# reduced-format stand-in triangle (vertex, normal, tangent, compress flag), and the
+# uncompressed plain writer stand-in is always included for runtime fx_damage_inside meshes.
+func prepare_silhouette_warm_nodes() -> Array[MeshInstance3D]:
+	const REDUCED_MASK := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL
+		| Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+	var out: Array[MeshInstance3D] = []
+	var seen := {}
+	var saw_exterior := false
+	for raw in meshes:
+		var is_ext := SILHOUETTE.is_exterior_mesh(raw)
+		var is_int := not is_ext and SILHOUETTE.is_interior_writer_mesh(raw)
+		if not is_ext and not is_int:
+			continue
+		var mi := raw as MeshInstance3D
+		var mesh := mi.mesh
+		var mirrored := STAGE_IN._is_mirrored(mi, self)
+		var key_prefix := ("int:" if is_int else "ext:") + ("m:" if mirrored else "n:")
+		if mesh is ArrayMesh:
+			var am := mesh as ArrayMesh
+			var all_supported := true
+			var surf_fmts: Array[int] = []
+			for si in am.get_surface_count():
+				if am.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				var fmt := am.surface_get_format(si)
+				surf_fmts.append(fmt)
+				if not STAGE_IN._triangle_supported(fmt):
+					all_supported = false
+			if all_supported:
+				var added_real := false
+				for fmt in surf_fmts:
+					var k := key_prefix + str(fmt)
+					if not seen.has(k):
+						seen[k] = true
+						added_real = true
+				if added_real:
+					var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
+					if mirrored:
+						warm.scale = Vector3(1.0, 1.0, -1.0)
+					out.append(warm)
+					if not is_int:
+						saw_exterior = true
+			else:
+				for fmt in surf_fmts:
+					var eff_fmt := fmt if STAGE_IN._triangle_supported(fmt) else ((fmt & REDUCED_MASK) | Mesh.ARRAY_FORMAT_VERTEX)
+					var k := key_prefix + str(eff_fmt)
+					if seen.has(k):
+						continue
+					seen[k] = true
+					var tri := STAGE_IN._triangle(eff_fmt, 0)
+					if tri == null:
+						continue
+					var warm := SILHOUETTE.make_warm_proxy(tri, is_int)
+					if mirrored:
+						warm.scale = Vector3(1.0, 1.0, -1.0)
+					out.append(warm)
+					if not is_int:
+						saw_exterior = true
+		else:
+			var k := key_prefix + str(mesh.get_instance_id())
+			if not seen.has(k):
+				seen[k] = true
+				var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
+				if mirrored:
+					warm.scale = Vector3(1.0, 1.0, -1.0)
+				out.append(warm)
+				if not is_int:
+					saw_exterior = true
+	if not saw_exterior:
+		out.append(SILHOUETTE.make_warm_proxy(null, false))
+	# Always include the uncompressed plain writer stand-in so runtime fx_damage_inside
+	# (always uncompressed, even when authored interior_rooms are compressed) never misses warmup.
+	out.append(SILHOUETTE.make_warm_proxy(null, true))
+	return out
+
+
+static func release_silhouette_warm_nodes(nodes: Array) -> void:
+	for raw in nodes:
+		if is_instance_valid(raw) and raw is Node:
+			var n := raw as Node
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			if not n.is_queued_for_deletion():
+				n.free()
+
+
+func _update_silhouette() -> void:
+	var want := (_drop_sel or _targeted) and not dead and not wreck and fleeing <= 0.0
+	if not want:
+		_clear_silhouette()
+		return
+	var active_col: Color = _target_col if _targeted else _ring_col
+	var active_fade := clampf(_cut_overlay_alpha * fade, 0.0, 1.0)
+	var active_vis := visible and active_fade > 0.001
+	if _silhouette == null:
+		_silhouette = SILHOUETTE.new()
+		_silhouette.attach(meshes, active_col, calm, active_fade, active_vis, self)
+	else:
+		_silhouette.set_tint(active_col)
+		_silhouette.sync(meshes, active_vis, active_fade, calm, self)
+
+
+func _sync_silhouette_state() -> void:
+	if _silhouette == null:
+		return
+	if dead or wreck or fleeing > 0.0 or (not _drop_sel and not _targeted):
+		_clear_silhouette()
+		return
+	var active_fade := clampf(_cut_overlay_alpha * fade, 0.0, 1.0)
+	_silhouette.sync(meshes, visible and active_fade > 0.001, active_fade, calm, self)
+
+
+func _clear_silhouette(exiting := false) -> void:
+	if _silhouette != null:
+		_silhouette.detach(exiting)
+		_silhouette = null
 
 
 func has_highlight() -> bool:
@@ -2608,8 +2783,13 @@ var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eas
 var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a ramming ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
-var calm := false             # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
-                              # view; a campaign map view keeps false, its own policy, OpenAI review F6)
+# Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+# view; a campaign map view keeps false, its own policy, OpenAI review F6).
+var calm := false:
+	set(value):
+		calm = value
+		if _silhouette != null:
+			_silhouette.set_reduce_motion(calm)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
 var jet_count := 0            # puffs fired by this ship (frame cost evidence)
 const MASS_MAX := 1.4         # the size scale runs past 1 for the biggest hulls (issue 505 item 5; battle.gd MOVE_SK_MAX)
@@ -4629,5 +4809,7 @@ func _step_motion(dt: float) -> void:
 		set_fallback_drive(thrust)
 	if drop != null:
 		_drop_step(dt)
+	if _silhouette != null:
+		_sync_silhouette_state()
 	if ring.visible:
 		ring.rotation.y = 0.0 if foot_shift.x > 0.0 else -rotation.y
