@@ -93,9 +93,14 @@ func _battle() -> TestBattle:
 	return b
 
 
+# Bound to a static function, the queued task itself holds the gate. A bare gate.wait would not (issues 4335, 4351).
+static func _wait_at(gate: Semaphore) -> void:
+	gate.wait()
+
+
 func _hold_threat_worker(b: TestBattle) -> Semaphore:
 	var gate := Semaphore.new()
-	b._threat_tid = WorkerThreadPool.add_task(gate.wait)
+	b._threat_tid = WorkerThreadPool.add_task(_wait_at.bind(gate))
 	b._threat_busy = true
 	b._threat_gen = b._gen
 	b._threat_pending_version = int(b.api.version)
