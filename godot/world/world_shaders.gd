@@ -246,14 +246,14 @@ uniform float disc_r_solid = 2.9;
 varying vec2 vUv;
 varying vec4 vCenterClip;
 varying float vHalf;
-// Issue 4368 (note_004): evaluate foreground rejection per bilinear depth texel against its own ray
-// so a mixed sky/hull 2x2 screen_tex footprint never leaks foreground hull color into bent sky,
-// while pixels lying on the opaque core sphere or opaque inner disc keep issue 3217 smooth fades.
-bool lens_tap_is_near(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float hole_z,
+// Issue 4368 (note_004): evaluate plain_w per bilinear depth texel against its own ray so
+// neither a foreground hull nor an exempted opaque disc/core tap can bleed into bent sky
+// when the footprint center misses the disc, while far-sky taps keep issue 3217 smooth fades.
+float lens_tap_plain_w(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, float hole_z,
 		float r_sh_w, mat4 inv_proj, mat4 inv_view, mat4 view_m) {
 	vec4 vsrc = inv_proj * vec4(tuv * 2.0 - 1.0, tap_depth, 1.0);
 	float tap_z = -vsrc.z / vsrc.w;
-	if (tap_z >= hole_z + disc_reach) { return false; }
+	if (tap_z >= hole_z + disc_reach) { return 0.0; }
 	vec4 vray = inv_proj * vec4(tuv * 2.0 - 1.0, 0.5, 1.0);
 	vec3 ray_w = normalize(mat3(inv_view) * (vray.xyz / vray.w));
 	float rdn = dot(ray_w, Nd);
@@ -268,7 +268,12 @@ bool lens_tap_is_near(vec2 tuv, float tap_depth, vec3 H, vec3 cam_pos, vec3 Nd, 
 	float z_eps = min(r_sh_w * 0.025, 0.75);
 	bool hit_core = t_c > 0.0 && d_core <= r_sh_w && tap_z >= core_z - z_eps && tap_z <= core_z + min(r_sh_w * 0.08, 2.4);
 	bool hit_disc = t_hit > 0.0 && rho <= disc_r_solid && abs(tap_z - disc_z) <= z_eps;
-	return !hit_core && !hit_disc;
+	if (hit_core || hit_disc) {
+		float tap_on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
+		float tap_on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
+		return max(tap_on_disc, tap_on_core);
+	}
+	return 1.0;
 }
 void vertex() {
 	vec3 c = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -346,13 +351,13 @@ void fragment() {
 	vec2 uv10 = (clamp(base_i + vec2(1.0, 0.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	vec2 uv01 = (clamp(base_i + vec2(0.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
 	vec2 uv11 = (clamp(base_i + vec2(1.0, 1.0), vec2(0.0), max_i) + vec2(0.5)) / tex_size;
-	bool near_src =
-		(((1.0 - frac_f.x) * (1.0 - frac_f.y) > 1e-4) && lens_tap_is_near(uv00, texture(depth_tex, uv00).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
-		|| ((frac_f.x * (1.0 - frac_f.y) > 1e-4) && lens_tap_is_near(uv10, texture(depth_tex, uv10).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
-		|| (((1.0 - frac_f.x) * frac_f.y > 1e-4) && lens_tap_is_near(uv01, texture(depth_tex, uv01).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX))
-		|| ((frac_f.x * frac_f.y > 1e-4) && lens_tap_is_near(uv11, texture(depth_tex, uv11).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX));
+	float tap_w = 0.0;
+	if ((1.0 - frac_f.x) * (1.0 - frac_f.y) > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv00, texture(depth_tex, uv00).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
+	if (frac_f.x * (1.0 - frac_f.y) > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv10, texture(depth_tex, uv10).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
+	if ((1.0 - frac_f.x) * frac_f.y > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv01, texture(depth_tex, uv01).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
+	if (frac_f.x * frac_f.y > 1e-4) { tap_w = max(tap_w, lens_tap_plain_w(uv11, texture(depth_tex, uv11).r, H, CAMERA_POSITION_WORLD, Nd, hole_z, r_sh_w, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX, VIEW_MATRIX)); }
 	// the two pictures are blended, not the sample points: sliding the sample point across the sky drew radial streaks
-	float plain_w = (near_src || near_px) ? 1.0 : max(max(on_disc, on_core), off_screen);
+	float plain_w = near_px ? 1.0 : max(max(max(on_disc, on_core), off_screen), tap_w);
 	// whatever stands in front of the hole hides its shadow, ring and lensed arcs (a ship crossing the dead star)
 	float front = 1.0 - smoothstep(hole_z - r_sh_w * 1.6, hole_z - r_sh_w * 1.1, cur_z);
 	vec3 col = mix(textureLod(screen_tex, suv, 0.0).rgb, textureLod(screen_tex, SCREEN_UV, 0.0).rgb, plain_w);
