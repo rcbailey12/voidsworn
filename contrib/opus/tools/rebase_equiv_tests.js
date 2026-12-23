@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const CLI = path.resolve(__dirname, '../../../tools/ci/rebase_equiv.js');
-const { REGISTRY, compare } = require(CLI);
+const { REGISTRY, blockStarts, compare } = require(CLI);
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rebase-equiv-'));
 const env = { ...process.env };
@@ -156,6 +156,21 @@ try {
   sits('a shader condition around the function flipped', 'CHANGED', 'godot/c.gdshader', guarded('ifdef'), guarded('ifndef'), text => text.replace('use(x)', 'use(x * 2.0)'));
   const nested = test => `func make():\n\tif ${test}:\n\t\tvar a := 1\n\t\tcode = """\nvoid fragment() {\n  float x = 1.0;\n  use(x);\n}\n"""\n`;
   sits('the condition around an embedded shader flipped', 'CHANGED', 'godot/make.gd', nested('ok'), nested('not ok'), text => text.replace('use(x)', 'use(x * 2.0)'));
+  // R3 on PR 4364: quotes in a comment, and statements at column 0 inside a method.
+  const quotedNote = test => `# Wraps the """ shader\nfunc make():\n\t# """ starts below\n\tif ${test}:\n\t\tvar a := 1\n\t\tcode = """\nvoid fragment() {\n  float x = 1.0;\n  use(x);\n}\n"""\n`;
+  for (const note of [text => text, text => text.replace('\t# """ starts below\n', ''), text => text.replace('# Wraps the """ shader\n', '')]) {
+    sits('quotes in a comment above an embedded shader', 'CHANGED', 'godot/make.gd', note(quotedNote('ok')), note(quotedNote('not ok')), text => text.replace('use(x)', 'use(x * 2.0)'));
+  }
+  const flush = (a, b) => ['class Sum {', a + '(a, b) {', 'const x = a + b;', 'log(x);', 'return x + 10;', '}', b + '(a, b) {', 'const y = a - b;', 'log(y);', 'return y;', '}', '}', ''].join('\n');
+  sits('JS methods with statements at column 0 swapped names', 'CHANGED', 'tools/sum.js', flush('alpha', 'beta'), flush('beta', 'alpha'), text => text.replace('return x + 10;', 'return x + 20;'));
+  const plain = (a, b) => flush(a, b).replace('class Sum {\n', '').replace(/\}\n\}\n$/, '}\n').replace(/^(alpha|beta|gamma)/gm, 'function $1');
+  sits('JS functions with statements at column 0 swapped names', 'CHANGED', 'tools/sum.js', plain('alpha', 'beta'), plain('beta', 'alpha'), text => text.replace('return x + 10;', 'return x + 20;'));
+  sits('another JS function was renamed', 'EQUIVALENT', 'tools/sum.js', plain('alpha', 'beta'), plain('alpha', 'gamma'), text => text.replace('return x + 10;', 'return x + 20;'));
+  const bare = test => `function a() {}\nif (${test})\n// why\n\nrun(1);\n`;
+  sits('a JS condition with no braces flipped', 'CHANGED', 'tools/bare.js', bare('ok'), bare('!ok'), text => text.replace('run(1)', 'run(2)'));
+  // What cannot be read with certainty, or has no known blocks, is one block.
+  sits('a JS file that does not scan cleanly', 'CHANGED', 'tools/odd.js', plain('alpha', 'beta') + 'x = (a) / 2 / b;\n', plain('alpha', 'gamma') + 'x = (a) / 2 / b;\n', text => text.replace('return x + 10;', 'return x + 20;'));
+  sits('a script in a language with no scanner', 'CHANGED', 'tools/go.ps1', plain('alpha', 'beta'), plain('alpha', 'gamma'), text => text.replace('return x + 10;', 'return x + 20;'));
   const labels = (a, b) => `@echo off\n:${a}\nset X=1\nset Y=1\nrun one\nexit /b\n:${b}\nset X=2\nset Y=2\nrun two\nexit /b\n`;
   sits('two batch labels swapped', 'CHANGED', 'tools/go.bat', labels('keep', 'wipe'), labels('wipe', 'keep'), text => text.replace('run one', 'run one fast'));
   sits('a new function beside one that main changed', 'EQUIVALENT', 'godot/bank.gd', pair('grant', 'charge'), pair('grant', 'charge').replace('var gold := 1', 'var gold := 7'),
@@ -174,6 +189,30 @@ try {
   sits('two table entries swapped ids', 'CHANGED', 'godot/ships.json', table('scout', 'tank'), table('tank', 'scout'), text => text.replace('"cost": 10', '"cost": 15'));
   const prose = (a, b) => `# Guide\n\n## ${a}\n\nFirst line.\nDo the first thing.\n\n## ${b}\n\nSecond line.\nDo the second thing.\n`;
   sits('two headings swapped', 'CHANGED', 'docs/guide.md', prose('Allowed', 'Forbidden'), prose('Forbidden', 'Allowed'), text => text.replace('the first thing', 'the first two things'));
+
+  // Which lines start a block. null means the whole file is one block.
+  for (const [file, text, want] of [
+    ['a.gd', 'extends Node\nconst S := """\nfunc fake():\n"""\n# """\nfunc a():\n\tpass\nvar s := "x\nfunc b():" # end\nfunc c(\nd,\n) -> int:\n\treturn 1\nif x: \\\nvar y', [1, 2, 6, 8, 10]],
+    ['a.gd', 'func a():\n\tvar s = "it\'s # not"\nfunc b():\n\tvar t = \'"""\'\nfunc c():\n\tpass', [1, 3, 5]],
+    ['a.gd', 'func a():\n\tvar s = """\nfunc b():\n\tpass', null],
+    ['a.gd', 'func a():\n\tfoo(]\nfunc b():\n\tpass', null],
+    ['a.js', "'use strict';\nfunction a() {\nreturn 1;\n}\nasync function b() {\nclass X {}\n}\nexport const c = 1;\nconst d = 2;\n", [2, 5, 8]],
+    ['a.js', 'function a() {\nconst t = `}\nfunction no() {\n${b({ c: `}` })}\n`;\n}\nfunction b() {}', [1, 7]],
+    ['a.js', 'function a() {\nconst r = /[/}"`]/g; // }\n/* }\nfunction no() {} */\n}\nfunction b() {}', [1, 6]],
+    ['a.js', 'function a() {}\nif (x)\nfunction b() {}\nelse\nfunction c() {}', [1]],
+    ['a.js', 'function a() {\nif (x) /}/.test(y);\n}', null],
+    ['a.js', 'function a() {\n', null],
+    ['a.js', "function a() { return 'x\n'; }", null],
+    ['a.gdshader', 'shader_type spatial;\n#define X {\nuniform float a;\nvec3\nf() {\nreturn v;\n}\nvoid fragment()\n{\nfloat x = 1.0;\n}\n', [1, 3, 4, 8]],
+    ['a.tscn', '[gd_scene]\n[node name="a"]\ntext = "x\n[b]bold[/b]"\nlist = [\n[1], [2]]\n[node name="b"]\n', [1, 2, 7]],
+    ['a.md', '# A\n```\n# not\n```\n<!--\n## hidden\n-->\n## B\n', [1, 8]],
+    ['a.md', '# A\n```\n# B\n', null],
+    ['a.yml', 'a:\nb:\n', null],
+  ]) {
+    const got = blockStarts(text.split('\n'), file);
+    assert.deepEqual(got && got.flatMap((s, i) => s ? [i + 1] : []), want, file + '\n' + text);
+    cases++;
+  }
 
   // Commits: added, dropped, reordered.
   const extra = commit(good, { 'other.txt': 'z\n' }, 'Extra');
@@ -199,7 +238,18 @@ try {
   check('a code conflict resolved by hand', 'CHANGED', old, commit(clash, { [APP]: app({ two: ['\ta += 5', ...mine] }), [LIST]: list(row) }, 'Mine'), clash,
     r => assert.ok(r.reasons.some(x => x === 'a conflict was resolved by hand in ' + APP)));
   const later = commit(main, { [APP]: app({ ...shifted, two: ['\ta += 6'] }) }, 'Main again');
-  check('main moved again and now conflicts', 'CHANGED', old, good, later, r => assert.ok(/conflicts with the base/.test(r.reasons[0])));
+  check('main moved again and now conflicts', 'CHANGED', old, good, later, r => assert.ok(r.reasons.some(x => /conflicts with the base/.test(x))));
+  // R3 on PR 4364: the base went on after the rebase, and its newer commit flips the condition around the reviewed line.
+  {
+    const ruled = (test, value) => `func pay():\n\tif ${test}:\n\t\tvar a := 1\n\t\tgive(a)\n\telse:\n\t\tvar b := 2\n\t\tgive(${value})\n`;
+    const from = commit(root, { 'godot/pay.gd': ruled('ok', 10) }, 'Start'), read = commit(from, { 'godot/pay.gd': ruled('ok', 20) }, 'Mine');
+    const unrelated = commit(from, { 'other.txt': 'y\n' }, 'Unrelated'), rebased = commit(unrelated, { 'godot/pay.gd': ruled('ok', 20) }, 'Mine');
+    check('on top of the base', 'EQUIVALENT', read, rebased, unrelated);
+    check('the base flipped a condition after the rebase', 'CHANGED', read, rebased, commit(unrelated, { 'godot/pay.gd': ruled('not ok', 10) }, 'Flip'),
+      r => assert.ok(r.reasons.some(x => x.includes('is behind the base'))));
+    check('any newer base commit needs another rebase', 'CHANGED', read, rebased, commit(unrelated, { 'other.txt': 'z\n' }, 'Later'),
+      r => assert.deepEqual(r.changes, []));
+  }
 
   // Things a text diff can miss.
   git('checkout', '-q', '--detach', '-f', good);

@@ -4,7 +4,7 @@
 // Prints one JSON document. Exit 0 EQUIVALENT, 1 CHANGED (with the exact hunks), 2 ERROR (nothing was proved).
 //
 // EQUIVALENT needs all five:
-//   1. the new head merges cleanly into the base (git merge-tree --write-tree);
+//   1. the new head is on top of the base itself. If the base has moved on, what it gained since is not compared with anything;
 //   2. git's own merge of the old branch onto the new branch's base gives the new head's tree, file for file. This is what
 //      catches a hunk that kept its text but moved, which comparing patch text alone cannot see;
 //   3. the whole branch adds and removes the same lines, in the same order, in the same files;
@@ -69,35 +69,126 @@ function hunks(git, from, to, file) {
   return found;
 }
 
-// The kinds of top-level line that can own the text below them, for text that no block below catches. The nearest of each counts.
-const OWNERS = [
-  /^[A-Za-z_$]/, // git's own default for a function line
-  /^(?:(?:export|default|async|static|abstract|public|private)\s+)*(?:func|function|def|class|class_name|struct|enum|interface)\b/,
-  /^[A-Za-z_$@].*(?:"""|'''|`)/,
+// The languages whose top-level blocks this can find. "start" is the first line of a block, at column 0 and outside every
+// bracket, string and comment. "after" says whether the code before that line was finished. In any other file, and in one
+// that does not scan cleanly, the whole file is one block.
+const finished = last => ['', ';', '}'].includes(last);
+const LANGUAGES = [
+  // Indentation is the syntax here, so code at column 0 is never inside a function. Any string may run over lines.
+  { files: /\.gd$/, line: '#', quotes: ['"""', "'''", '"', "'"], multiline: true, after: last => last !== '\\',
+    start: /^(?:@|(?:static\s+)?(?:func|var)\b|(?:class|class_name|extends|signal|enum|const)\b)/ },
+  // A plain statement can be the body or the else of the one above it, so only a declaration starts a block.
+  { files: /\.py$/, line: '#', quotes: ['"""', "'''", '"', "'"], after: last => last !== '\\', start: /^(?:@|(?:async\s+)?def\b|class\b)/ },
+  { files: /\.[cm]?js$/, line: '//', block: true, script: true, quotes: ['"', "'"], after: finished, start: /^(?:export|class|(?:async\s+)?function)\b/ },
+  // Everything at the top level of a shader is a declaration.
+  { files: /\.(?:gdshader|gdshaderinc|glsl)$/, line: '//', block: true, directives: true, quotes: ['"'], after: finished, start: /^[A-Za-z_]/ },
+  { files: /\.(?:tscn|tres|godot|cfg|import)$/, line: ';', quotes: ['"'], multiline: true, after: last => last !== '=', start: /^\[/ },
 ];
-const HEADINGS = [1, 2, 3, 4, 5, 6].map(level => new RegExp(`^#{${level}}\\s`));
-const COMMENT = /^\s*(?:#|\/\/|\/\*|\*)/;
-// A line that starts a new top-level block. Closing brackets, a brace alone and "else" belong to the block above them.
-function startsBlock(file) {
-  if (/\.(?:md|markdown)$/i.test(file)) return line => /^#{1,6}\s/.test(line);
-  if (/\.(?:tscn|tres|godot|cfg|ini|toml|import)$/i.test(file)) return line => line.startsWith('[');
-  if (/\.(?:bat|cmd)$/i.test(file)) return line => /^:[A-Za-z_]/.test(line);
-  return line => /^[\w$@[<-]/.test(line) && !/^(?:else|elif|elseif|except|finally|catch|then|do|done|fi|esac)\b/i.test(line);
+const PROSE = /\.(?:md|markdown)$/;
+const BEFORE_REGEX = /^(?:|return|typeof|case|in|of|delete|void|throw|new|else|do|yield|await|instanceof|[^\w$"'`\])}])$/;
+
+// One entry for each line: does it start a top-level block? null when the file cannot be read with certainty.
+function blockStarts(text, file) {
+  if (PROSE.test(file)) return headingStarts(text);
+  const lang = LANGUAGES.find(l => l.files.test(file));
+  if (!lang) return null;
+  const code = text.join('\n'), start = text.map(() => false), rows = new Map();
+  text.reduce((offset, line, row) => { rows.set(offset, row); return offset + line.length + 1; }, 0);
+  const open = [], pairs = { ')': '(', ']': '[', '}': '{' };
+  let i = 0, last = '';
+  const lineEnd = from => { const end = code.indexOf('\n', from); return end < 0 ? code.length : end; };
+  // Move past a quoted text whose first quote was read. False when it does not end properly.
+  const quoted = (end, multiline) => {
+    for (; i < code.length; i++) {
+      if (code[i] === '\\') i++;
+      else if (code.startsWith(end, i)) { i += end.length; last = '"'; return true; }
+      else if (code[i] === '\n' && !multiline) return false;
+    }
+    return false;
+  };
+  // Move past template text, to its end or to the next ${ in it.
+  const template = () => {
+    for (; i < code.length; i++) {
+      if (code[i] === '\\') i++;
+      else if (code[i] === '`') { i++; last = '`'; return true; }
+      else if (code.startsWith('${', i)) { i += 2; open.push('${'); last = '{'; return true; }
+    }
+    return false;
+  };
+  const regex = () => {
+    let set = false;
+    for (i++; i < code.length && code[i] !== '\n'; i++) {
+      if (code[i] === '\\') i++;
+      else if (code[i] === '[') set = true;
+      else if (code[i] === ']') set = false;
+      else if (code[i] === '/' && !set) { i++; last = '"'; return true; }
+    }
+    return false;
+  };
+  if (lang.script && code.startsWith('#!')) i = lineEnd(0);
+  while (i < code.length) {
+    const row = rows.get(i), c = code[i];
+    if (row !== undefined && !open.length && lang.after(last)) start[row] = lang.start.test(text[row]);
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === '\\' && code[i + 1] === '\n') { last = c; i += 2; continue; }
+    if (code.startsWith(lang.line, i)) { i = lineEnd(i); continue; }
+    if (lang.block && code.startsWith('/*', i)) {
+      const end = code.indexOf('*/', i + 2);
+      if (end < 0) return null;
+      i = end + 2;
+      continue;
+    }
+    if (lang.directives && c === '#') {
+      const from = i;
+      do i = lineEnd(i + 1); while (code[i - 1] === '\\' && i < code.length);
+      if (code.slice(from, i).includes('/*')) return null;
+      last = ';';
+      continue;
+    }
+    const quote = lang.quotes.find(q => code.startsWith(q, i));
+    if (quote) { i += quote.length; if (!quoted(quote, quote.length === 3 || lang.multiline)) return null; continue; }
+    if (lang.script && c === '`') { i++; if (!template()) return null; continue; }
+    if (lang.script && c === '/') {
+      if (BEFORE_REGEX.test(last)) { if (!regex()) return null; continue; }
+      // After ")" or "}" this can be a division or a regular expression. Only a lone slash on the line is surely a division.
+      if (/[)}]/.test(last) && code.slice(i + 1, lineEnd(i)).includes('/')) return null;
+    }
+    if ('([{'.includes(c)) open.push(c);
+    else if (pairs[c]) {
+      const from = open.pop();
+      if (c === '}' && from === '${') { i++; if (!template()) return null; continue; }
+      if (from !== pairs[c]) return null;
+    }
+    const word = /^[\w$]+/.exec(code.slice(i, i + 200));
+    last = word ? word[0] : c;
+    i += last.length;
+  }
+  return open.length ? null : start;
 }
+
+// Headings, except in fenced code and HTML comments.
+function headingStarts(text) {
+  const start = [];
+  let fence = '', comment = false;
+  for (const line of text) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    start.push(!fence && !comment && HEADING.test(line));
+    if (fence) { if (mark && mark.startsWith(fence) && !line.trim().slice(mark.length)) fence = ''; continue; }
+    if (!comment && mark) { fence = mark; continue; }
+    const from = line.lastIndexOf('<!--'), to = line.lastIndexOf('-->');
+    if (from >= 0 || to >= 0) comment = from > to;
+  }
+  return fence || comment ? null : start;
+}
+const HEADING = /^#{1,6}\s/;
+const COMMENT = /^(?:#|\/\/|\/\*|\*|;)/;
 
 // The complete top-level blocks a hunk touches: whole functions, classes and sections, with every signature line and every
 // condition in them. If main changed any line there, a person has to look. A guess at the one line that matters can be wrong.
-function enclosing(text, at, count, file) {
-  const starts = startsBlock(file), prose = /\.(?:md|markdown)$/i.test(file);
+function enclosing({ text, start }, at, count, file) {
+  const prose = PROSE.test(file);
+  if (!start) return text;
   const blank = i => !text[i].trim();
-  // Top-level looking lines inside a string (an embedded shader) start nothing. A miscount only makes a block larger.
-  const quote = /\.[cm]?[jt]s$/i.test(file) ? /`/g : /"""|'''/g;
-  const start = [];
-  let open = false;
-  for (const line of text) {
-    start.push(!open && starts(line));
-    if (!prose && (line.match(quote) || []).length % 2) open = !open;
-  }
   let first = at, last = at + count - 1;
   while (first < (count ? last : text.length) && blank(first)) first++;
   const found = [];
@@ -109,28 +200,31 @@ function enclosing(text, at, count, file) {
     last = Math.max(last, first);
     while (last + 1 < text.length && !start[last + 1]) last++;
     // Blank lines and comments at the end lead into the next block.
-    while (last > first && last >= at + count && (blank(last) || (!prose && /^\S/.test(text[last]) && COMMENT.test(text[last])))) last--;
+    while (last > first && last >= at + count && (blank(last) || (!prose && COMMENT.test(text[last])))) last--;
     found.push(...text.slice(first, last + 1));
   }
-  for (const kind of prose ? HEADINGS : OWNERS) {
-    let i = at - 1;
-    while (i >= 0 && !kind.test(text[i])) i--;
-    if (i >= 0) found.push(text[i]);
+  // The headings a section is under.
+  if (prose) for (let i = at - 1, level = 7; i >= 0; i--) {
+    const depth = start[i] ? /^#+/.exec(text[i])[0].length : 7;
+    if (depth < level) { level = depth; found.push(text[i]); }
   }
   // Shader conditions can wrap whole functions.
-  if (!prose) found.push(...text.slice(0, at).filter(line => /^\s*#(?:if|ifdef|ifndef|elif|else|endif)\b/.test(line)));
+  if (/\.(?:gdshader|gdshaderinc|glsl)$/.test(file)) found.push(...text.slice(0, at).filter(line => /^\s*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b/.test(line)));
   return found;
 }
 
 // What each hunk sits in, in the file before the change and in the file after it.
 function places(git, entry, list, file) {
-  const read = oid => git(['cat-file', 'blob', oid]).out.split('\n').map(line => line.replace(/\r$/, ''));
+  const read = oid => {
+    const text = git(['cat-file', 'blob', oid]).out.split('\n').map(line => line.replace(/\r$/, ''));
+    return { text, start: blockStarts(text, file) };
+  };
   const before = read(entry.oldOid), after = read(entry.newOid);
   return list.map(h => {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h.at);
     if (!m) throw new Error('Could not read a hunk of ' + utf8(file));
     // With a count of 0 the number names the line above the gap.
-    const side = (text, line, count = '1') => enclosing(text, Number(line) - (count === '0' ? 0 : 1), Number(count), file);
+    const side = (blob, line, count = '1') => enclosing(blob, Number(line) - (count === '0' ? 0 : 1), Number(count), file);
     return { before: side(before, m[1], m[2]), after: side(after, m[3], m[4]) };
   });
 }
@@ -243,6 +337,8 @@ function compare({ old, new: head, base, allowedRegistry = REGISTRY, cwd = ROOT 
   const oldBase = mergeBase(oldSha), newBase = mergeBase(newSha);
   const registry = new Set(allowedRegistry);
   const reasons = [], changes = [];
+  // Every test below compares against newBase. A newer base commit could change the code around a reviewed line unseen.
+  if (newBase !== baseSha) reasons.push(`the new head is behind the base: it starts at ${newBase}, not ${baseSha}. Rebase it onto the base first`);
 
   // Merge rules come from the trusted base, not from a .gitattributes the branch may have edited.
   const mergeTree = (...args) => {
@@ -306,4 +402,4 @@ function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { REGISTRY, VERSION, compare };
+module.exports = { REGISTRY, VERSION, blockStarts, compare };

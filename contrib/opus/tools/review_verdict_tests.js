@@ -258,6 +258,7 @@ for (const [name, args, options, message, compare = same] of [
   ['a pass with no commit after a hold', carry, { comments: [...passes, said('Astra blind review R3: FIX FIRST at ' + BASE), said('Astra blind review R4: CODE PASS')] }, /codex FIX FIRST/],
   ['a pass for a head that moved on', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead moved from ' + OLD + ' to ' + BASE)] }, /Found: neon\./],
   ['a pass with an arrow between two heads', carry, { comments: [passes[0], said('Astra blind review R2: CODE PASS\n\nHead: ' + OLD + ' -> ' + BASE)] }, /Found: neon\./],
+  ['a pass with another head after its base', carry, { comments: [passes[0], said('Astra blind review R3: CODE PASS at ' + OLD + '\nBase: main, Head: ' + BASE)] }, /Found: neon\./],
   ["the author's own family", carry, { comments: [passes[0], said('Opus blind review R1: CODE PASS at ' + OLD)] }, /Found: neon\./],
   ['a verdict from someone else', carry, { comments: [passes[0], said(passes[1].body, 'stranger')] }, /Found: neon\./],
   ['passes on another commit', carry, { comments: passes.map(c => said(c.body.replaceAll(OLD, BASE))) }, /Found: none/],
@@ -308,6 +309,12 @@ for (const [text, want] of [
     'Head: ' + OLD + ' -> 1234567', 'Head moved to ' + OLD, 'Head: ' + OLD + '\nHead: ' + BASE, 'Head: ' + OLD + '\nNew head: 1234567', 'Head: ' + OLD + ' then ' + BASE,
     'Reviewed ' + OLD + '\nNow at ' + BASE, 'Head rebased from ' + OLD + ' to ' + BASE]
     .flatMap(line => [['Astra blind review R1: CODE PASS\n\n' + line, null], ['Astra blind review R1: CODE PASS at ' + OLD + '\n' + line, null]]),
+  // R3 on PR 4364: the base rule must not reach over a comma to another head.
+  ...['Base: main, Head: ', 'Base main; head ', 'Base: main Head: ', 'Base: `main`. Head: ', 'Based on main, now at ', 'Rebased onto main, head ', 'Base (main) commit ', 'Base head: ']
+    .map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line + BASE, null]),
+  ...['Base: ', 'Base: `origin/main` `', 'Base: main at ', 'Rebased onto ', 'Based on main ', 'Base commit: ', 'Base is ']
+    .map(line => ['Astra blind review R3: CODE PASS at ' + OLD + '\n' + line + BASE, OLD]),
+  ['Astra blind review R3: CODE PASS\nBase: main, Head: ' + OLD, null],
   ['Astra blind review R1: CODE PASS at ' + OLD + '\nHead: ' + OLD, OLD],
   ['Opus blind review R5: CODE PASS\n\nHead: `' + OLD + '` (checked by REST). Base: `' + BASE + '`.', OLD],
 ]) {

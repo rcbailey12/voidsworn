@@ -380,7 +380,8 @@ to the builder. It never uses up a review round. Passing the gate is not a revie
 non-author model families. The one case that needs no new review is a rebase that changed nothing but its base.
 `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main` decides, never a person's reading.
 Only its answer `EQUIVALENT` counts: git's own replay of the reviewed branch gives the same files, and every added and removed
-line is the reviewed one, and main changed no line of the top-level function, class or section around them. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
+line is the reviewed one, and main changed no line of the top-level function, class or section around them. A file whose
+blocks the tool cannot read with certainty counts as one block. The head must sit on the current main commit. The check lists `godot_checks.txt` and `godot_check_times.txt` may hold the reviewed rows in
 another order. One changed line, a conflict resolved by hand or an added commit is `CHANGED` and gets two new blind reviews.
 Always compare with the commit the reviewers read, not with an earlier rebase. Once All checks is green on the new head, the
 Board posts `CARRY FORWARD` (or `MERGE`) through `tools/pc/review_verdict.js` with `--carry-forward <receipt>`. The

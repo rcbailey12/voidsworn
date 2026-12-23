@@ -5,9 +5,9 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 ## 0. Before a reviewer starts (R594)
 - The Board runs `node tools/ci/pr_preflight.js --pr N` and sends reviewers only when every row passes: head commit, clean
   merge, PR body, "Deliver to" scope and checks. Reviewers judge the code. They do not spend a round on what a machine can see.
-- After a rebase the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
+- After a rebase onto the current main commit the Board runs `node tools/ci/rebase_equiv.js --old <reviewed SHA> --new <head SHA> --base origin/main`.
   `EQUIVALENT` carries both `CODE PASS` verdicts to the new head once All checks is green (section 5). `CHANGED` or
-  `ERROR` means two new blind reviews. Its `changes` list shows the exact lines to read first.
+  `ERROR` means two new blind reviews, except that a head behind main is rebased and compared again. Its `changes` list shows the exact lines to read first.
 
 ## 1. Prove you read it
 - Read files at the commit under review. In T3 Code, Neon reads the local checkout pinned to that commit. Outside T3, use raw GitHub URLs with the commit in the path, not the normal GitHub page (it folds long lines and loads in chunks).

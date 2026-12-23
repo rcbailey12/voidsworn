@@ -39,8 +39,9 @@ function approvalHeld(reviews) {
 // not count. A short SHA, a second SHA, a move from one commit to another or a SHA with no such word before it pins nothing.
 function pinnedSha(top) {
   const pins = [top[0], ...top.slice(1).filter(line => /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}\b/i.test(line))];
-  if (pins.some(line => /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b/i.test(line))) return null;
-  const noBase = line => line.replace(/\b(?:based?|rebased on(?:to)?)\b.{0,30}?\b[a-f0-9]{7,}\b/gi, '');
+  if (pins.some(line => /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i.test(line))) return null;
+  // Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
+  const noBase = line => line.replace(/\b(?:(?:re)?based (?:on(?:to)?|at)|base)[ \t:`*]+(?:(?:is|at|commit)[ \t:`*]+){0,2}(?:(?:origin\/)?main[ \t:`*@]+(?:at[ \t`*]+)?)?[a-f0-9]{7,40}\b/gi, '');
   const ids = (lines, id) => lines.flatMap(line => noBase(line).match(id) || []).map(sha => sha.toLowerCase());
   // Every full SHA near the top has to be the same one, whatever line it is on.
   const full = new Set(ids(top, /\b[a-f0-9]{40}\b/gi));
