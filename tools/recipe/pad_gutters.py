@@ -6,7 +6,8 @@
 #     the ship's maps), never from file names. A map keeps the union of all the UV triangles that use it.
 #   - A texel belongs to an island when its centre lies in a UV triangle, as Cycles bakes it. Those texels never change.
 #   - Every other texel within --pad takes the value of the nearest island texel (exact Euclidean distance), so two
-#     islands meet halfway. Base, ORM and normal maps on one atlas copy from the same source texel.
+#     islands meet halfway. Base, ORM and normal maps on one atlas copy from the same source texel,
+#     except beside a rim that one of them never baked: that map is padded from the paint inside it.
 #     Where a map repeats, its left and right (or top and bottom) edges are neighbours.
 #   - A normal map is flat past the pad, or holds the padding of an earlier run with a larger --pad. Black is never
 #     a normal, so not one black texel may stay outside the islands.
@@ -81,17 +82,35 @@ def item(g, name, i):
     return g[name][i]
 
 
+def whole(n):
+    """a byte offset, a length or a count"""
+    if type(n) is not int or n < 0:
+        raise ValueError(f'{n!r} is not a whole number of 0 or more')
+    return n
+
+
+def view_span(g, blob, i):
+    """(bufferView, its first byte in the blob, its length), which must lie inside the glb's own buffer"""
+    view = item(g, 'bufferViews', i)
+    start, length = whole(view.get('byteOffset', 0)), whole(view['byteLength'])
+    if whole(view['buffer']) != 0 or 'uri' in item(g, 'buffers', 0):
+        raise PadError(f'bufferView {i} is not in the buffer that the glb holds')
+    if start + length > min(whole(g['buffers'][0]['byteLength']), len(blob)):
+        raise PadError(f'the glb is cut off: bufferView {i} runs past the end of its buffer')
+    return view, start, length
+
+
 def accessor(g, blob, i):
     a = item(g, 'accessors', i)
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
-    view = item(g, 'bufferViews', a['bufferView'])
+    view, start, length = view_span(g, blob, a['bufferView'])
     dtype, n = np.dtype(COMPONENT[a['componentType']]), WIDTH[a['type']]
-    offset = view.get('byteOffset', 0) + a.get('byteOffset', 0)
-    stride = view.get('byteStride') or dtype.itemsize * n
-    if offset + stride * (a['count'] - 1) + dtype.itemsize * n > len(blob):
-        raise PadError('the glb is cut off: its geometry runs past the end of the file')
-    out = np.ndarray((a['count'], n), dtype, blob, offset, (stride, dtype.itemsize))
+    offset, count, size = whole(a.get('byteOffset', 0)), whole(a['count']), dtype.itemsize * n
+    stride = whole(view.get('byteStride', size))
+    if stride < size or offset + stride * (count - 1) + size > length:
+        raise PadError(f'accessor {i} runs past the end of its bufferView, or its entries overlap')
+    out = np.ndarray((count, n), dtype, blob, start + offset, (stride, dtype.itemsize))
     if a.get('normalized'):
         return np.maximum(out.astype(np.float64) / np.iinfo(dtype).max, -1)
     return out
@@ -139,7 +158,7 @@ def local(uri):
 def find_map(folder, uri):
     """the map's path, with its real name on disk"""
     name = local(uri)
-    if Path(name).is_absolute() or ':' in name:
+    if name.startswith('/') or ':' in name:     # on Windows "/map.png" is no absolute path, but it leaves the folder
         raise PadError(f'{uri} is not a relative path')
     path = folder / name
     if path.is_file():
@@ -171,7 +190,8 @@ def read_ship(folder):
     for n, path in enumerate(glbs):
         try:
             g, blob = read_glb(path)
-            check_lists(g, 'images', 'textures', 'samplers', 'materials', 'meshes', 'accessors', 'bufferViews', 'nodes')
+            check_lists(g, 'images', 'textures', 'samplers', 'materials', 'meshes', 'accessors', 'bufferViews', 'buffers',
+                        'nodes')
             docs.append((path, g, blob))
             prims = {}
             for m, mesh in enumerate(g.get('meshes', [])):
@@ -399,13 +419,17 @@ def grow(mask, steps, loop=(False, False)):
     return mask
 
 
+def thickness(tri, shape):
+    """(twice the area of every triangle in square texels, whether it is a sliver or has no area at all)"""
+    edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
+    area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+    return area, area < SLIVER * np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)
+
+
 def coverage(parts, shape):
     """(texels on an island, texels that only slivers cover)"""
-    h, w = shape
     tri = unwrap(parts, shape)
-    edges = (tri - np.roll(tri, 1, axis=1)) * [w, h]
-    area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
-    thin = area < SLIVER * np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)
+    area, thin = thickness(tri, shape)
     solid = raster(tri[~thin], shape)
     slivers = raster(tri[thin & (area > 1e-9)], shape) & ~solid
     return solid | slivers, slivers
@@ -428,15 +452,15 @@ def black(a, level):
     return peak(colour(a)) <= level
 
 
-def seeds(island, slivers, maps, loop):
-    """island texels whose value may be copied outward; the ones left out are still never changed"""
+def seeds(island, slivers, pixels, loop):
+    """island texels whose value may be copied outward in this map; the ones left out are still never changed"""
     beside = grow(island & ~slivers, 1, loop)     # a sliver's texel gives way to solid paint beside it
-    witness = next(m for role in ('orm', 'base', 'normal') for m in maps if role == m['role'])
-    # Black on the rim with paint just inside it was never baked, nor was a black sliver. A solid island that is black
-    # throughout is really black.
-    dark = black(witness['pixels'], JPEG_BLACK)     # one level for both formats: a JPEG is stored as PNG and checked again
+    # Black on the rim only, with paint just inside it, was never baked, nor was a black sliver. Black that carries on into
+    # the island is really black. Another map cannot tell: each is baked by itself.
+    dark = island & black(pixels, JPEG_BLACK)     # one level for both formats: a JPEG is stored as PNG and checked again
     rim = island & grow(~island, 2, loop)
-    return island & ~(slivers & (beside | dark)) & ~(dark & rim & grow(island & ~dark, 3, loop))
+    unbaked = dark & rim & grow(island & ~dark, 3, loop) & ~grow(dark & ~rim, 2, loop)
+    return island & ~(slivers & (beside | dark)) & ~unbaked
 
 
 def nearest(seed, island, reach, loop):
@@ -499,28 +523,34 @@ def stray(pixels, fmt, far, repeats):
 
 def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
     """the (texels, sources) of an earlier run with a larger pad, or None: island paint in every texel out to one distance
-    from the islands, and flat beyond it. holes: black texels, judged by themselves"""
+    from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad: every ring of
+    texels out to that distance must hold at least as much paint as holes, or a few specks would pass for a wide pad"""
     lossy = fmt == 'JPEG'
     limit, spare = (JPEG_BLACK, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0)
     texels = colour(pixels).reshape(-1, 3)
     flat = np.array(FLAT, np.int16)
     for further in (reach + 1, 2 * max(seed.shape)):       # the first ring rules most maps out at once
         at, source, distance = fill = nearest(seed, island, further, loop)
-        pick = (far & ~holes).ravel()[at]
+        pick = far.ravel()[at]
         at, source, distance = at[pick], source[pick], distance[pick]
+        hole = holes.ravel()[at]
         want, here = texels[source].astype(np.int16), texels[at].astype(np.int16)
         want[peak(want) <= JPEG_BLACK] = flat
         from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
-        paint = (from_paint <= limit) & (from_flat > limit)
+        paint = (from_paint <= limit) & (from_flat > limit) & ~hole
         if not paint.any():
             return None
         edge = distance[paint].max()
+        ring = np.ceil(np.sqrt(distance)).astype(np.int64)
+        gap = hole & (distance <= edge) & (peak(np.abs(want - flat)) > limit)
+        if (np.bincount(ring[gap], minlength=ring.max() + 1) > np.bincount(ring[paint], minlength=ring.max() + 1)).any():
+            return None
         good = np.where(distance <= edge, from_paint, from_flat) <= limit
         if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint
             near = np.zeros(seed.size, bool)
             near[at[paint]] = True
             good |= grow(near.reshape(seed.shape), 8, loop).ravel()[at] & (np.minimum(from_paint, from_flat) <= JPEG_RING)
-        if (~good).sum() > spare:
+        if (~good & ~hole).sum() > spare:
             return None
     inner = fill[2] <= edge
     return fill[0][inner], fill[1][inner]
@@ -595,9 +625,8 @@ def load_map(key, row, docs):
             image = g['images'][i]
             if 'bufferView' not in image:
                 raise PadError(f'{name} is a data uri, which this tool does not read')
-            view = item(g, 'bufferViews', image['bufferView'])
-            start = view.get('byteOffset', 0)
-            data = blob[start:start + view['byteLength']]
+            _, start, length = view_span(g, blob, image['bufferView'])
+            data = blob[start:start + length]
         else:
             data = key.read_bytes()
         if data[:8] == b'\x89PNG\r\n\x1a\n' and data[24] > 8:       # PIL reads 16 bit RGB as 8 bit without a word
@@ -632,7 +661,8 @@ def pad_atlas(group, docs, opt, write):
     if any(turn for *_, (_, _, turn, _, _) in group[0]['uses']):
         notes.append('its UVs are rotated by KHR_texture_transform, which the Godot importer ignores')
     loop = tuple(any(wrap[axis] == REPEAT for wrap in parts) for axis in (1, 0))       # rows, columns
-    repeats = any(wrap[axis] != CLAMP and repeating(tri, axis) for wrap, tri in parts.items() for axis in (0, 1))
+    solid = {wrap: tri[~thickness(tri, shape)[1]] for wrap, tri in parts.items()}      # a line across the map is no sheet
+    repeats = any(wrap[axis] != CLAMP and repeating(tri, axis) for wrap, tri in solid.items() for axis in (0, 1))
     if repeats:
         notes.append('a trim sheet that repeats: only its black gaps are filled')
     island, slivers = coverage(parts, shape)
@@ -640,16 +670,22 @@ def pad_atlas(group, docs, opt, write):
         return [dict(map=m['name'], role=m['role'], skipped='no UV triangle uses it') for m in group], {}
     if island.all():
         return [dict(map=m['name'], role=m['role'], skipped='the UVs fill the whole map: it has no gutter') for m in group], {}
-    seed = seeds(island, slivers, group, loop)
     reach = max(shape) * 2 if opt.fill_all else opt.pad
-    fill = nearest(seed, island, reach, loop) if seed.any() else (np.zeros(0, np.int32),) * 3
-    far = ~island
-    far.reshape(-1)[fill[0]] = False
-    count = np.maximum(blocks(seed[..., None]), 1)
+    for n, m in enumerate(group):
+        m['seed'] = seed = seeds(island, slivers, m['pixels'], loop)
+        same = next((o for o in group[:n] if np.array_equal(o['seed'], seed)), None)
+        if same:
+            m.update((k, same[k]) for k in ('seed', 'fill', 'far', 'count'))
+            continue
+        m['fill'] = fill = nearest(seed, island, reach, loop) if seed.any() else (np.zeros(0, np.int32),) * 3
+        m['far'] = ~island
+        m['far'].reshape(-1)[fill[0]] = False
+        m['count'] = np.maximum(blocks(seed[..., None]), 1)
     rows, files = [], {}
 
-    def background(pixels, fmt, holes):
+    def background(m, pixels, fmt, holes):
         """(percent of a normal map past the pad that is not flat, the larger pad that explains it or None)"""
+        seed, far = m['seed'], m['far']
         pct = far_pct(stray(pixels, fmt, far, repeats), far)
         if pct <= (UNPADDED_MAX if fmt == 'JPEG' else 0) or repeats or not seed.any():
             return pct, None
@@ -657,9 +693,10 @@ def pad_atlas(group, docs, opt, write):
 
     for m in group:
         spare = UNPADDED_MAX if m['format'] == 'JPEG' else 0
+        seed, fill, far = m['seed'], m['fill'], m['far']
         m['to_png'] = m['format'] == 'JPEG' and not opt.keep_format
         m['new'] = padded(m['pixels'], m['role'], m['level'], island, fill[0], fill[1], repeats)
-        m['truth'] = blocks(colour(m['pixels']) * seed[..., None]) / count
+        m['truth'] = blocks(colour(m['pixels']) * seed[..., None]) / m['count']
         before, after = (measure(m[k], m['role'], m['level'], seed, fill, m['truth'], reach) for k in ('pixels', 'new'))
         m['dirty'] = not is_clean(before, after)
         if opt.asked:       # exactly, unless the map is to stay a JPEG, which cannot be exact
@@ -672,7 +709,7 @@ def pad_atlas(group, docs, opt, write):
         if m['role'] == 'normal':
             m['holes'] = ~island & black(m['pixels'], m['level'])
             before['black_texels'] = int(m['holes'].sum())
-            before['far_not_flat_pct'], larger = background(m['pixels'], m['format'], m['holes'])
+            before['far_not_flat_pct'], larger = background(m, m['pixels'], m['format'], m['holes'])
             m['background'] = before['far_not_flat_pct'] > spare
             if larger:
                 before['far_not_flat_pct'] = far_pct(m['holes'] & far, far)
@@ -695,11 +732,11 @@ def pad_atlas(group, docs, opt, write):
             colour(m['new'])[m['stray']] = FLAT
         before = m['before']
         after = dict(before) if m['new'] is m['pixels'] else measure(
-            m['new'], m['role'], m['level'], seed, fill, m['truth'], reach)
+            m['new'], m['role'], m['level'], m['seed'], m['fill'], m['truth'], reach)
         if m['new'] is not m['pixels']:
             after.update({k: 0. for k in ('far_not_flat_pct', 'not_as_asked_pct', 'black_texels') if k in before})
         rows.append(dict(map=m['name'], role=m['role'], format=m['format'], size=[shape[1], shape[0]],
-                         island_pct=100 * float(island.mean()), islands_not_copied=int((island & ~seed).sum()), notes=notes,
+                         island_pct=100 * float(island.mean()), islands_not_copied=int((island & ~m['seed']).sum()), notes=notes,
                          before=before, after=after, clean=not (m['dirty'] or m['background']), island_texels_changed=0))
     if not write or all(row['clean'] for row in rows):
         return rows, files      # a clean atlas is left alone: a trim sheet has real paint outside this ship's UVs
@@ -715,9 +752,9 @@ def pad_atlas(group, docs, opt, write):
             raise PadError(f'{m["name"]}: {changed} island texels would change; nothing written')
         level = JPEG_BLACK if fmt == 'JPEG' or m['role'] == 'normal' else BLACK
         row['island_texels_changed'] = changed
-        row['after'].update(measure(stored, m['role'], level, seed, fill, m['truth'], reach))
+        row['after'].update(measure(stored, m['role'], level, m['seed'], m['fill'], m['truth'], reach))
         if m['role'] == 'normal':
-            pct, larger = background(stored, fmt, np.zeros(shape, bool))
+            pct, larger = background(m, stored, fmt, np.zeros(shape, bool))
             row['after']['far_not_flat_pct'] = 0. if larger else pct
         files[m['key']] = (data, fmt)
     return rows, files

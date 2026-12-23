@@ -237,6 +237,37 @@ def rim_cases(root):
     check('an unbaked rim is not copied outward', code == 0 and (a[24:48, 40:44, 0] >= 200).all(), str(a[30, 38:46, 0]))
     check('and the rim itself is not changed', not a[rim].any())
 
+    # One map alone can miss its rim: the others are intact, and only that one is padded from further inside.
+    for role in ('base', 'orm', 'normal'):
+        for width in (1, 2):
+            maps = paint()
+            rim = np.zeros((N, N), bool)
+            rim[16:56, 40 - width:40] = True
+            maps[role][rim] = 0
+            folder = root / f'rim_{role}_{width}'
+            ship(folder, maps)
+            code, text = run(folder, '--in-place', '--pad', 16)
+            a = {k: read(folder / v) for k, v in FILES.items()}
+            check(f'only {role} misses {width} texels of its rim: no gutter texel stays black', code == 0 and all(
+                a[k][16:56, 40:45].any(axis=2).all() for k in ('base', 'orm', 'normal')) and not a[role][rim].any(), text)
+            check(f'{role} {width}: the paint inside its rim is copied, and it checks clean', (
+                a[role][24:48, 40] == maps[role][24:48, 39 - width]).all() and run(folder, '--pad', 16)[0] == run(folder)[0] == 0)
+            check(f'{role} {width}: the other maps still copy their own rim', all(
+                (a[k][24:48, 40] == maps[k][24:48, 39]).all() for k in ('base', 'orm', 'normal') if k != role))
+            a[role] = a[role].copy()
+            a[role][16:56, 40:45] = 0
+            Image.fromarray(a[role]).save(folder / FILES[role])
+            check(f'{role} {width}: a black gutter beside that rim is found', run(folder)[0] == run(folder, '--pad', 16)[0] == 1)
+    # Black that carries on into the island is paint, also where it meets another colour: the gutter beside it stays black.
+    for width in (3, 10):
+        maps = paint()
+        maps['base'][16:56, 40 - width:40] = 0
+        ship(root / f'panel_{width}', maps)
+        code, text = run(root / f'panel_{width}', '--in-place', '--pad', 16)
+        a = read(root / f'panel_{width}' / FILES['base'])
+        check(f'a black panel {width} texels wide pads with its own black', code == 0 and not a[24:48, 40:45].any()
+              and a[24:48, 45:50].any(axis=2).all() and run(root / f'panel_{width}')[0] == 0, text)
+
     # An island that is really black keeps a black gutter, and that is clean.
     maps = paint()
     maps['base'][16:56, 16:40] = 0
@@ -866,6 +897,36 @@ def atlas_cases(root):
         done, _ = run(folder, '--in-place', '--pad', 32)
         check(f'{name}: and --pad 32 is honoured', code == 1 and 'trim' not in text and done == 0
               and (read(path)[70, 20] == value).all() and run(folder, '--pad', 32)[0] == 0, text)
+    # A line across the map has no area, so it is no trim sheet; nor does it join two islands into one.
+    line, thin = [(16, 16), (16, 16), (192, 16)], [(16, 16), (192, 16), (192, 16.2)]
+    for name, extra in (('line', [line]), ('turned_line', [[(y, x) for x, y in line]]), ('thin', [thin]),
+                        ('joined', [[(32, 32), (32, 32), (150, 40)], *quad(150, 40, 170, 60)])):
+        for role in ('normal', 'base'):
+            a = np.full((N, N, 3), P.FLAT if role == 'normal' else 60, np.uint8)
+            a[16:32, 16:32] = value
+            a[40:60, 22:42] = value
+            folder, path = one(f'{name}_{role}', [*quad(16, 16, 32, 32), *extra], a, role)
+            code, text = run(folder, '--fill-all')
+            done, _ = run(folder, '--in-place', '--fill-all')
+            check(f'{name}, {role}: --fill-all paints the whole map', code == 1 and done == 0 and 'trim' not in text
+                  and (read(path) == value).all() and run(folder, '--fill-all')[0] == 0, text)
+
+    # Specks far from the island are no larger pad: it must reach out from the island with paint in every ring.
+    lone = np.zeros((N, N, 3), np.uint8)
+    lone[16:32, 16:32] = value
+    plain = None
+    for name, spots in (('none', ()), ('two', ((20, 48), (100, 100))), ('next', ((20, 49), (20, 50))),
+                        ('trail', [(20, x) for x in range(32, 127)])):
+        a = lone.copy()
+        for spot in spots:
+            a[spot] = value
+        folder, path = one(f'specks_{name}', quad(16, 16, 32, 32), a, wrap=(P.CLAMP, P.CLAMP))
+        code, text = run(folder, '--in-place', '--pad', 16)
+        b = read(path)
+        plain = b if plain is None else plain
+        check(f'specks, {name}: flat past the pad', code == 0 and (b != P.FLAT).any(axis=2).sum() == 2012
+              and np.array_equal(b, plain) and run(folder)[0] == run(folder, '--pad', 16)[0] == 0, text)
+
     # A strip of short joined quads is longer than the map: a trim sheet, though no triangle is.
     strip = [t for x in range(0, 192, 32) for t in quad(x, 0, x + 32, 40)]
     check('joined pieces count as one', P.repeating(np.array(strip, float) / N, 0) and not P.repeating(np.array(strip, float) / N, 1)
@@ -1073,6 +1134,48 @@ def broken_cases(root):
         case(f'negative {key} number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=extra)), flags=('--in-place',))
     case('negative texture number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
         dict(normalTexture=dict(index=-1))])), flags=('--in-place',))
+    # Geometry and images must lie inside their own view of the glb's own buffer, or nothing is written.
+    def patched(name, i, **change):     # noqa: E306
+        def build(folder):
+            ship(folder)
+            doc = P.read_glb(folder / 'T.glb')[0]
+            for key, value in change.items():
+                doc[name][i].pop(key) if value is None else doc[name][i].update({key: value})
+            glb(folder / 'T.glb', triangles(), FILES, extra={name: doc[name]})
+        return build
+
+    size = triangles().size * 4
+    for name, i, change in (
+            ('bufferViews', 0, dict(buffer=-1)), ('bufferViews', 0, dict(buffer=1)), ('bufferViews', 0, dict(buffer=None)),
+            ('bufferViews', 0, dict(byteLength=8)), ('bufferViews', 0, dict(byteLength=size - 1)),
+            ('bufferViews', 0, dict(byteLength=None)), ('bufferViews', 0, dict(byteLength=-1)),
+            ('bufferViews', 0, dict(byteOffset=-8)), ('bufferViews', 0, dict(byteStride=4)), ('bufferViews', 0, dict(byteStride=-8)),
+            ('bufferViews', 1, dict(byteLength=10 ** 6)), ('accessors', 0, dict(byteOffset=8)), ('accessors', 0, dict(count=-1)),
+            ('accessors', 0, dict(count=1.5)), ('accessors', 1, dict(byteOffset=-2)), ('buffers', 0, dict(byteLength=size)),
+            ('buffers', 0, dict(byteLength=None)), ('buffers', 0, dict(uri='other.bin'))):
+        case(f'{name} {i} with {" ".join(f"{k} {v}" for k, v in change.items())}', patched(name, i, **change), flags=('--in-place',))
+    # The two offsets cancel out, so only the sign gives it away.
+    case('a negative accessor offset inside a later view', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(
+        bufferViews=[dict(buffer=0, byteOffset=8, byteLength=size), dict(buffer=0, byteOffset=size, byteLength=42)],
+        accessors=[dict(bufferView=0, byteOffset=-8, componentType=5126, count=size // 8, type='VEC2'),
+                   dict(bufferView=1, componentType=5123, count=size // 8, type='SCALAR')]))), flags=('--in-place',))
+    good = root / 'whole'
+    patched('bufferViews', 0, byteStride=8)(good)
+    check('a view with an exact stride and length is read', run(good, '--in-place')[0] == 0)
+
+    def rooted(uri):
+        def build(folder):
+            ship(folder)
+            glb(folder / 'T.glb', triangles(), dict(FILES, base=uri(folder / FILES['base'])))
+        return build
+
+    # From the root of the drive, or with a drive or a server: the file is there, but the link leaves the ship folder.
+    rootless = lambda path: path.as_posix()[2 if os.name == 'nt' else 0:]     # noqa: E731
+    for name, uri in (('slash', rootless), ('coded slash', lambda path: '%2F' + rootless(path)[1:]),
+                      ('backslash', lambda path: rootless(path).replace('/', '\\')), ('full path', lambda path: path.as_posix())):
+        case(f'uri from the root, {name}', rooted(uri), flags=('--in-place',))
+        code, text = run(root / f'uri_from_the_root,_{name.replace(" ", "_")}' / 'ship')
+        check(f'uri from the root, {name}: the reason is told', code == 2 and 'not a relative path' in text, text)
     case('missing map', spoil(lambda f: (f / FILES['orm']).unlink()), flags=('--in-place',))
     case('broken map', spoil(lambda f: (f / FILES['base']).write_bytes(b'\x89PNG\r\n\x1a\nnope')), flags=('--in-place',))
     case('bad texture number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
@@ -1086,7 +1189,7 @@ def broken_cases(root):
     for flags in (('--in-place',), ('--out-dir', root / 'broken_out')):
         case(f'a folder for a map {flags[0]}', spoil(folder_map), flags=flags)
     check('and no part of a copy is left', not (root / 'broken_out').exists())
-    for name in ('images', 'textures', 'materials', 'meshes', 'accessors', 'bufferViews', 'samplers', 'nodes'):
+    for name in ('images', 'textures', 'materials', 'meshes', 'accessors', 'bufferViews', 'buffers', 'samplers', 'nodes'):
         for value in (None, {'0': 1}, [None]):
             case(f'{name} is {type(value).__name__} {value}'.replace(':', ''), spoil(lambda f: glb(
                 f / 'T.glb', triangles(), FILES, extra={name: value})), flags=('--in-place',))
