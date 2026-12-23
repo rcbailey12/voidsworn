@@ -1418,17 +1418,12 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			sizes.append((float(b["at"].x) - prev) / L)
 			prev = b["at"].x
 		sizes.append((x0 + L - prev) / L)
-	# the side that was hit (the bite and the scorch sit there); with no recent hit, a per-ship side. A lance kill uses the
-	# lance's own contact: its cut can start before the shot lands (issue 4382), when last_hit is still an older shot's.
+	# the side that was hit (the bite and the scorch sit there); with no recent hit, a per-ship side
 	var zs := 1.0 if r.randf() < 0.5 else -1.0
-	var struck := Vector3.INF
-	var last = s.get_meta("last_hit", [])
-	if lance_on and (lance.size() < 3 or bool(lance[2])):
-		struck = lance[0]
-	elif last is Array and last.size() >= 3 and fx.now - float(last[2]) < 6.0:
-		struck = last[0]
-	if struck.is_finite() and absf(struck.z - h.c.z) > W * 0.05:
-		zs = signf(struck.z - h.c.z)
+	var last := _killing_hit(fx, s)
+	if last.size() >= 3 and fx.now - float(last[2]) < 6.0:
+		var lz: float = ((last[0] as Vector3) - h.c).z
+		if absf(lz) > W * 0.05: zs = signf(lz)
 	var lance_b := -1
 	if lance_on:
 		var lx: float = ((lance[0] as Vector3).x - x0) / L
@@ -1793,16 +1788,15 @@ static func _lance_recut(fx, s) -> void:
 	var small_open_bay := _small_open_bay(s)
 	if small_open_bay:
 		# Issue 4103: an arrival or damage-refresh cut on a small open-bay escort carries a dorsal blast bite
-		# and thrown fragments. Do not keep it as cut_prev so a lance kill waits for its clean lance recut instead of
-		# falling back to a blast-bitten wreck.
+		# and thrown fragments. Do not keep it as cut_prev, so a lance kill waits for its own recut, torn along the beam,
+		# instead of falling back to a wreck bitten by a blast.
 		s.remove_meta("cut_prev")
 	if s.has_meta("cut_job"):
 		var old: Dictionary = s.get_meta("cut_job")
 		if old.get("out") != null and not small_open_bay:
 			s.set_meta("cut_prev", old)
 		s.remove_meta("cut_job")
-	if not spare.is_empty():
-		s.set_meta("cut_stale_fallback", spare)
+	_set_aside(s, spare)
 	var t0 := Time.get_ticks_usec()
 	precompute(fx, s, "cut")
 	fx.notes.append("lance recut %s" % str(s.id))
@@ -1838,8 +1832,7 @@ static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_loca
 	if s.damage_pending():
 		# No cut can read the hull until its rebuild lands. The cut made after it is urgent (precompute reads lethal_precut),
 		# and pushes the one before it into cut_prev, so the finished cut that may be there is set aside now.
-		if not spare.is_empty():
-			s.set_meta("cut_stale_fallback", spare)
+		_set_aside(s, spare)
 		if not s.has_meta("cut_job"):
 			precompute(fx, s, cause)
 		return
@@ -1847,14 +1840,20 @@ static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_loca
 	var fits: bool = not job.is_empty() and bool(job.get("lance_cut", false)) == lance
 	if fits and (s.has_meta("cut_task") or s.cut_matches_damage(job)):
 		if not job.get("built", false):
+			_set_aside(s, spare)   # hurrying it can bring a due refresh, which pushes it over cut_prev the same way
 			_hurry_cut(fx, s, job)
 		return
 	# Keep the newest finished cut as the last resort, then cut again for this kill.
 	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev"):
 		fx.discard_ship_cut(s)
+	_set_aside(s, spare)
+	precompute(fx, s, cause)
+
+
+# The last resort of a death whose newer cut comes too late (_break_up_when_ready).
+static func _set_aside(s, spare: Dictionary) -> void:
 	if not spare.is_empty():
 		s.set_meta("cut_stale_fallback", spare)
-	precompute(fx, s, cause)
 
 
 # The newest cut of this ship that is built and could break it now. A small open-bay escort keeps none (issue 4103).
@@ -1926,6 +1925,7 @@ static func _expire_lethal(fx, s) -> void:
 	spare.erase("death_priority")
 	var job: Dictionary = s.get_meta("cut_job", {})
 	job.erase("death_priority")
+	(s.get_meta("cut_prev", {}) as Dictionary).erase("death_priority")   # where a refresh moves a cut the shot hurried
 	if bool(job.get("lance_cut", false)):
 		fx.discard_ship_cut(s)   # torn along a beam that never killed it; an unfinished upload leaves the queue too
 		job = {}
@@ -1941,7 +1941,26 @@ static func _expire_lethal(fx, s) -> void:
 		s._cut_refresh(fx)
 
 
+# Issue 4382: whether the lance's line is the killing beam's own, not a stand-in for a hit nobody recorded.
+static func _lance_known(s) -> bool:
+	var line = s.get_meta("lance_line", [])
+	return line is Array and line.size() >= 2 and (line.size() < 3 or bool(line[2]))
+
+
+# What killed the ship, as last_hit holds it: point, direction and time, in hull space. A known lance comes first. Its cut
+# can start before the shot lands, when last_hit is an older shot's, and a section blowing out later writes its own.
+static func _killing_hit(fx, s) -> Array:
+	if _lance_known(s):
+		var line: Array = s.get_meta("lance_line", [])
+		return [line[0], line[1], fx.now]
+	var last = s.get_meta("last_hit", [])
+	return last if last is Array else []
+
+
+# The line a lance kill is cut along. One the killing shot already gave stays through every recut (issue 4382).
 static func _remember_lance(fx, s) -> void:
+	if _lance_known(s):
+		return
 	var h = s.hull
 	# with no recent hit on record, a per-ship point a little off the middle (an even split reads as sliced, Ryan, Nov 11)
 	var lp: Vector3 = h.c + Vector3(h.L * (0.12 if hash(str(s.id)) % 2 == 0 else -0.12), 0.0, 0.0)
@@ -2662,9 +2681,7 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 		if not job.get("built", false):
 			# Issue 4217: an in-flight post-damage refresh already matches damage_revision, so keep the newest
 			# already-built prior cut as cut_stale_fallback in case the in-flight recut hits the wall cap.
-			var built := _spare_cut(s)
-			if not built.is_empty():
-				s.set_meta("cut_stale_fallback", built)
+			_set_aside(s, _spare_cut(s))
 			_hurry_cut(fx, s, job)
 		return
 	# Issue 4217: retain an already-built prior cut as a last-resort fallback for when the fresh
@@ -2673,8 +2690,7 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 	var stale := _spare_cut(s)
 	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev") or s.has_meta("cut_stale_fallback"):
 		fx.discard_ship_cut(s)
-	if not stale.is_empty():
-		s.set_meta("cut_stale_fallback", stale)
+	_set_aside(s, stale)
 	if not s.damage_pending():
 		precompute(fx, s, cause)
 
@@ -5312,7 +5328,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 
 
 # Issue 4382: the killing lance already has its own cut, of the hull as it is now. One made before the shot's own wounds
-# is cut again along the real hit, and kept as the last resort (_lance_recut).
+# is cut again along the same beam, and kept as the last resort (_lance_recut).
 static func _lance_prestarted(s) -> bool:
 	if not s.has_meta("lethal_lance_prestarted") or not s.has_meta("cut_job"):
 		return false
@@ -5322,7 +5338,7 @@ static func _lance_prestarted(s) -> bool:
 
 # Issue 463: all small-death starts are real surface points, including a wing formation's gaps.
 static func _small_hit(fx, s) -> Dictionary:
-	var last: Array = s.get_meta("last_hit", [])
+	var last := _killing_hit(fx, s)
 	if last.size() >= 3 and fx.now - float(last[2]) < 2.0:
 		var dir: Vector3 = (last[1] as Vector3).normalized()
 		var hit: Dictionary = s.hull.ray((last[0] as Vector3) - dir * s.hull.L, dir)
@@ -6212,12 +6228,12 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 # ---------------------------------------------------------------- issue 462: the tell, chain blasts, the aftermath
 
 # The direction the tear grows in (hull space, across the break plane): from the side that was hit to the far side.
-# The last hit is read from fx_ship.hit_react; with none (or an old one) it grows from starboard.
+# With no killing hit on record (or an old one) it grows from starboard.
 static func _grow_dir(fx, s, axis: Vector3) -> Vector3:
 	var h = s.hull
 	var side := Vector3(0.0, 0.0, float(h.stb_z))
-	var last = s.get_meta("last_hit", [])
-	if last is Array and last.size() >= 3 and fx.now - float(last[2]) < 2.0:
+	var last := _killing_hit(fx, s)
+	if last.size() >= 3 and fx.now - float(last[2]) < 2.0:
 		side = (last[0] as Vector3) - h.c
 	side -= axis * side.dot(axis)
 	side.y *= 0.35   # the tear runs across the beam more than over the top
@@ -8642,14 +8658,14 @@ static func _pick_breakup(fx, s, cause: String, job: Dictionary) -> String:
 	# so its bite follows an earlier hit. When the killing hit is nearer the other cut joint, that joint cracks first
 	# (death_crack) and the bite's joint is the one that holds; no death-frame cut is ever added for it. The Board on
 	# e26dab6c: forcing three there would have made three the most common breakup in a real fight.
-	var last = s.get_meta("last_hit", [])
-	if has_layout and last is Array and last.size() >= 1 and last[0] is Vector3:
+	var last := _killing_hit(fx, s)
+	if has_layout and last.size() >= 1 and last[0] is Vector3:
 		var brs: Array = plan["breaks"]
 		var nb := 0
 		for bi in brs.size():
 			if _joint_gap(brs[bi], last[0]) < _joint_gap(brs[nb], last[0]): nb = bi
 		if nb != int(plan["bite_break"]): s.set_meta("death_crack", nb)
-	var can_cookoff: bool = s.faction != "glasswrights" and cause in ["blast", "big"] and last is Array and last.size() >= 3 \
+	var can_cookoff: bool = s.faction != "glasswrights" and cause in ["blast", "big"] and last.size() >= 3 \
 		and last[0] is Vector3 and last[0].is_finite() and last[1] is Vector3 and last[1].is_finite() \
 		and not last[1].is_zero_approx() and fx.now - float(last[2]) < 2.0
 	# breakup_check and the look bench only. A forced cook-off still needs a metal hull and a recent blast hit.

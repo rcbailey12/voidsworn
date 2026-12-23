@@ -642,7 +642,8 @@ a light gun, and a lance-sized burn would outrank the macro.
 
 A lance kill on a big hull (cruiser class and up, not Chorus) re-cuts the hull along the beam's line. The re-cut starts
 as the killing shot is fired where the battle can tell, else on the death frame. It follows the shot that kills, from its
-own muzzle to its hit, and the bite opens on the side that shot hits. The break nearest the beam lies on the
+own muzzle to its hit, and the bite opens on the side that shot hits. A later recut keeps that line, even when a section
+blows out elsewhere before the death. The break nearest the beam lies on the
 beam's point, square-ish to the beam (within 34 degrees), with a small kink (at most 0.22), torn teeth 0.020 of the
 length deep and the full bite (issue 4382; it was a clean cut with a smaller bite). On a two-piece hull the cut is kept
 between 0.3 and 0.7 of the length so neither half is a sliver; with no recent hit on record it falls 0.12 of the length
