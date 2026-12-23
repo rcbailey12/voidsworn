@@ -785,7 +785,7 @@ func _run_wounded_kills_pass(glb_path: String, out_dir: String, is_default_fixtu
 
 	var specs := [
 		[s_cross, rec_cross, w_cross, [[2, 3], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1"], 0, true, "[0]"],
-		[s_off, rec_off, w_off, [[3], [0, 1, 2]], ["joint_1_s2_s3", "joint_1_s3_s2"], 1, false, "[1]"],
+		[s_off, rec_off, w_off, [[3], [2], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1", "joint_1_s2_s3", "joint_1_s3_s2"], 1, false, "[0,1]"],
 		[s_def, rec_def, w_def, [[2, 3], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1"], 0, true, "[0]"],
 	]
 	for sp in specs:
@@ -927,8 +927,8 @@ func _run_coexistence_and_combos_pass(glb_path: String, out_dir: String, is_defa
 
 	var v2_checks := [
 		[s_both, w_both, [[3], [2], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1", "joint_1_s2_s3", "joint_1_s3_s2"], 0, true, "[0,1]"],
-		[s_fwd, w_fwd, [[2, 3], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1"], 0, true, "[0]"],
-		[s_aft, w_aft, [[3], [0, 1, 2]], ["joint_1_s2_s3", "joint_1_s3_s2"], 1, true, "[1]"],
+		[s_fwd, w_fwd, [[3], [2], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1", "joint_1_s2_s3", "joint_1_s3_s2"], 0, true, "[0,1]"],
+		[s_aft, w_aft, [[3], [2], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1", "joint_1_s2_s3", "joint_1_s3_s2"], 1, true, "[0,1]"],
 		[s_none, w_none, [[0, 1, 2, 3]], [], -1, false, "[]"],
 		[s_glass, w_glass, [[3], [2], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1", "joint_1_s2_s3", "joint_1_s3_s2"], 0, true, "[0,1]"],
 		[s_chorus, w_chorus, [[2, 3], [0, 1]], ["joint_0_s1_s2", "joint_0_s2_s1"], 0, true, "[0]_chorus"],

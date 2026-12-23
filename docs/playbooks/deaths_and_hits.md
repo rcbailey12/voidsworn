@@ -40,7 +40,8 @@ approach." This page is the upgrade. Every fire and flash below is route B with 
 
 - **Every opened seam goes off, torn edges stay hot, escorts clear their hex (Ryan's picks, Dec 2026, issue 4135).** The
   section "Seams, heat and what stays" below holds the three rules: a blast on each seam that opens, a 1.5 s hold of full
-  heat and then a long ember tail, and a wreck that either stays for good or is gone 2.5 s after the split.
+  heat and then a long ember tail, and a wreck that either stays for good or is gone 4.8 s after the split (issue 4382; it
+  was 2.5 s, too short to see the halves drift).
 
 The rest of this page is the Nov 11 morning design; where it disagrees with the lines above, the lines above win.
 
@@ -61,8 +62,9 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    The cap is for flame alone (Ryan, R193, "Flame only"): sparks, debris, gas, dust and cooling embers live their own,
    longer lives, and scorch stays (see "The hits, upgraded"). Ryan's reason (R187): the old guidance made battles "more
    restricted and less realistic and cinematic than it should be".
-3. **A bigger ship dies longer, not just larger.** A frigate is gone in under a second. A cruiser takes about three and a
-   half. A capital takes about four and a half. A big wreck's torn edges then glow on as embers for 12 to 14 s.
+3. **A bigger ship dies longer, not just larger.** A frigate breaks in just under a second and a destroyer soon after. A
+   cruiser takes about three and a half. A capital takes about four and a half. A big wreck's torn edges then glow on as
+   embers for 12 to 14 s.
 4. **It starts on the ship.** Every jet, tear, flash and blast sits on a hard point, a breach anchor or the surface the shot
    hit. Nothing floats beside the hull.
 5. **Read it at the battle camera.** Each beat must be told apart at camera 170 without zooming. Detail for camera 26 is a
@@ -199,22 +201,26 @@ capitals at once keep p99 inside the 12.5 ms gate on the PC; check: fx/test/mult
 
 Fast, because they die often and must not clutter the board:
 - 0.0: lights cut at once. One hot jet from the hit point.
-- 0.0 to 0.72: the hull spins, trailing a curling ribbon of fire, then gas.
-- 0.72: the pop. Frigate: 216 px flash for 0.18 s; destroyer sits between frigate and cruiser at about 255 px (the same
-  1.4 step taken half way). No grey death front ring (R518, issue 2669). Pieces vent narrow torn-face wisps like capitals.
-  If no vent can be placed, the fallback keeps a short
-  body (180 px frigate, 218 px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
-- Two to four chunks part, and they are gone 2.5 s after the split so the open hex looks open (issue 4135; it was coals for
-  about six seconds and chunks that stayed). With the strained
+- Until the break: the hull turns, slowly at first and heavier on a destroyer, trailing a curling ribbon of fire, then gas.
+  Small chain pops walk from the hit toward the middle: one on a frigate at 0.42, two on a destroyer at 0.46 and 0.80
+  (issue 4382; the old break at 0.72 came before the hit had read).
+- 0.92 on a frigate, 1.12 on a destroyer: the pop. Frigate: 216 px flash for 0.18 s; destroyer sits between frigate and
+  cruiser at about 255 px (the same 1.4 step taken half way). No grey death front ring (R518, issue 2669). Pieces vent
+  narrow torn-face wisps like capitals. If no vent can be placed, the fallback keeps a short body (180 px frigate, 218
+  px destroyer) and Chorus rupture, Glasswright dust and acid no-vapour stay unchanged.
+- Two to four chunks part and drift. They start to dissolve 3.2 s after the split and are gone at 4.8 s, so the open hex
+  looks open (issues 4135 and 4382; it was coals for about six seconds and chunks that stayed). With the strained
   death on (the default), the chunks part as calmly as a big hull's: slow, turning gently, at rest about half a length
   apart (Ryan, Nov 21 2026, in game: they "spin off super far"). Check: fx/test/small_wreck_calm_check.gd.
 - A small hull with a real inside breaks open like a big one (issue 4122, first built for Meridian's H7_23 and H8_23 in
   4103). The hull decides, not the faction: a built skin thickness and a crosswise seam give it a jagged tear, a blast
-  bite with thrown fragments, a lip at least 0.011 of its length and thick torn rims (flat shards on glass). Cruisers and
-  up, flagships, wings, the Chorus, labelled hulls and hulls with lengthwise seams keep their own break, except a Sunward
-  escort, whose lengthwise deck peels open with the rest. A seam whose path already wanders more than 0.025 of the length
-  is followed as authored; a straighter one is torn out of its collar. A lance kill is still two clean halves. Code:
-  fx_death.gd `_small_open_bay`, `_straight_seam`. Check: fx/test/meridian_death_4103_check.gd.
+  bite with thrown fragments, a lip at least 0.011 of its length and thick torn rims (flat shards on glass). Cruisers
+  and up, flagships, wings, the Chorus, labelled hulls and hulls with lengthwise seams keep their own break, except a
+  Sunward escort, whose lengthwise deck peels open with the rest. The Sunward battleship V17_37 and carrier V18_51 have
+  a built skin too, so they take the full big-hull cut on their crosswise seams, not the labelled split (issue 4382). A
+  seam whose path already wanders more than 0.025 of the length is followed as authored; a straighter one is torn out of
+  its collar. A lance kill tears the hull in two the same way, with the bite and the thrown fragments and a smaller kink
+  (issue 4382). Code: fx_death.gd `_small_open_bay`, `_straight_seam`. Check: fx/test/meridian_death_4103_check.gd.
 
 ### Small craft (wings)
 
@@ -253,8 +259,8 @@ one did.
   piece ends more than about 15 percent of the hex radius outside its hex, though the gap between its pieces wins where the
   two disagree (BREAKUP_MIN_PART). Once its faces are dark it goes cold and costs nothing.
 - **Goes:** frigates, destroyers, an Eclipse hull that will rise, and any death on a hex that cannot hold a wreck. It drifts,
-  starts to dissolve at 1.5 s and is gone at 2.5 s with its chips and plates. Its ember tail is fitted into that life. No late
-  blast, snap, ember or twitch starts after 1.85 s. It never shrinks: the dissolve is the engine's own per-part
+  starts to dissolve at 3.2 s and is gone at 4.8 s with its chips and plates. Its ember tail is fitted into that life. No late
+  blast, snap, ember or twitch starts after 3.55 s. It never shrinks: the dissolve is the engine's own per-part
   transparency, on the parts that are going, so live hulls keep their solid shader.
 - Every death has its own number (`death_gen`). A wreck retires by its own record, never by ship id, so an old one ending
   cannot touch a hull that rose or died again under the same id.
@@ -271,7 +277,7 @@ goes, the numbers and the marker).
 
 | Cause | The tell | The break |
 |---|---|---|
-| Lance (cut) | The tear is the cut: a straight white line along the beam's path. | Two clean halves; the cut faces glow longest. |
+| Lance (cut) | The tear is the cut: a straight white line along the beam's path. | Torn along the beam, never sliced: a small kink, real torn teeth, a full bite and thrown fragments. A small hull parts in two, a big one in two or three (issue 4382). The cut faces glow longest. |
 | Torpedo or ram (big) | Chain blasts walk away from the impact. | Shrapnel leaves in a cone away from the impact. |
 | Gauss (flay) | Many small punctures, each a thin gas jet. | More, smaller pieces; no single big half. |
 | Acid or spines (melt) | No tear and no strain crack: the plating glows a sick yellow-green only where the acid hit (each hit a ragged patch that spreads until the hull parts), never the whole hull. The patch is etched into the plating, never a soft glow: a hard eaten edge, a thin bright rim where it is still eating, a dim pitted floor, and nothing past the edge (Fable and Astra, Nov 23: the soft-edged patch read as the banned cloud). Any metal faction dies this way when acid kills it; its own faction break is not drawn. | Few pieces; the faction's own cook-off flashes as it breaks off (core flash, faction pop, secondaries, Sunward magazine pops, Navy arcs across the break, Glasswright light spill, in the faction's colours, never green and never sooty; Ryan Nov 22: "like the engines and weapons are cooking off"), but never the soft green bloom (it read as a cloud); the torn faces and wound plating stay acid green, never orange; no fire, no smoke, no vapour (R398). |
@@ -329,8 +335,9 @@ ship broke at the same spot, and "we want variety". Since Nov 23:
   dying hull's drift counted, and a late snap from where its parent will rest) the whole wreck's rest spots move in
   together, so no gap between pieces closes; a wreck too long to fit at all ends centred on its hex. The first crack is the joint nearest where the
   hull was last hit, measured on the struck side where a joint kinks round a machine (with no hit on record, a per-ship
-  pick), never always the joint nearest the core. A lance cuts clean
-  on the joint nearest the beam, in two. The cut is made ahead of the death (refreshed at most every few seconds as the hull is hit),
+  pick), never always the joint nearest the core. A lance tears
+  the joint nearest the beam first, then the hull breaks up in two or three like any other (issue 4382). The cut is made
+  ahead of the death (refreshed at most every few seconds as the hull is hit),
   so when the killing hit lands nearer the other cut joint, that joint cracks first. The earlier joint carries the
   cut's bite (its flash and thrown debris), so it gives way too: such a death breaks late or in three, never in two
   (forcing three every time made three the most common breakup in a real fight).
@@ -633,15 +640,18 @@ How each family's hit is built (godot/fx/fx_weapons.gd, `family_of`):
 The needle (the Glasswright light beam turret) is drawn as a lance burn but sized from the energy row (40 to 52 px): it is
 a light gun, and a lance-sized burn would outrank the macro.
 
-A lance kill on a big hull (cruiser class and up, not Chorus) re-cuts the hull on the death frame along the beam's line:
-the break nearest the beam lies on the beam's point, square-ish to the beam (within 34 degrees), with no kink and almost
-no teeth, and a smaller bite. On a two-piece hull the cut is kept between 0.3 and 0.7 of the length so neither half is a
-sliver; with no recent hit on record it falls 0.12 of the length off the middle (an even split reads as sliced). Small
+A lance kill on a big hull (cruiser class and up, not Chorus) re-cuts the hull along the beam's line. The re-cut starts
+as the killing shot is fired where the battle can tell, else on the death frame. The break nearest the beam lies on the
+beam's point, square-ish to the beam (within 34 degrees), with a small kink (at most 0.22), torn teeth 0.020 of the
+length deep and the full bite (issue 4382; it was a clean cut with a smaller bite). On a two-piece hull the cut is kept
+between 0.3 and 0.7 of the length so neither half is a sliver; with no recent hit on record it falls 0.12 of the length
+off the middle (an even split reads as sliced). A small hull with a real inside is re-cut the same way; other small
 hulls and the Chorus keep their own cuts. Lifting either limit is a look call, not a rule.
-On an authored hull the break stays on its joints (RULEBOOK 5.17): the beam picks the authored joint nearest it (with the
-strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own plane and
-path with the lance's fine teeth, and the pieces keep the joints' sizes (issue 1385). Only a big metal hull throws the bite
-and the chips; an authored small hull or Chorus hull carves neither, so its wreck has no hole where they were (issue 1385).
+On an authored hull the break stays on its joints (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
+the strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own
+plane and path with teeth 0.016 of the length deep, and the pieces keep the joints' sizes (issue 1385). Only a big metal
+hull, or a small one with a real inside, throws the bite and the chips; any other authored small hull or Chorus hull
+carves neither, so its wreck has no hole where they were (issue 1385).
 Check: fx/test/death_authored_check.gd.
 
 Sizes follow the gun as well as the target: a hit's flash is its row's size times the firing hull's band (small 0.85,
