@@ -555,11 +555,11 @@ func _pool_keys() -> void:
 	_wipe(gen)
 
 
-func _write_hull(ships: String, code: String) -> void:
+func _write_hull(ships: String, code: String, paint := Color(0.8, 0.7, 0.6)) -> void:
 	DirAccess.make_dir_recursive_absolute(ships.path_join(code))
 	var mat := StandardMaterial3D.new()
 	mat.resource_name = code + "_hull"
-	mat.albedo_texture = ImageTexture.create_from_image(_checker(64, Color(0.8, 0.7, 0.6), Color(0.1, 0.1, 0.2)))
+	mat.albedo_texture = ImageTexture.create_from_image(_checker(64, paint, Color(0.1, 0.1, 0.2)))
 	mat.normal_enabled = true
 	mat.normal_texture = ImageTexture.create_from_image(_bumps(64))
 	mat.roughness = 1.0
@@ -705,7 +705,49 @@ func _interrupted_refresh() -> void:
 	w = make.call(0.0)
 	w.ships_base = dir.path_join("nowhere")
 	_want(w._refresh_ships() == 2 and disk.call()["complete"] == false, "a missing ship folder proves nothing")
+	w.manifest.erase("ships_refresh")
+	_want(w._refresh_ships() == 2, "whether or not the build was finished before")
 	w.free()
+	# The first hull changes after its slice, before the resume that would skip it. Each case runs on a build that was
+	# finished before and on one that never was.
+	var own := Color(0.3, 0.5, 0.8)   # paint no other hull shares, so no other hull's rebuild brings its map back
+	_write_hull(dir.path_join("ships"), codes[0], own)
+	var hull := dir.path_join("ships/%s/%s" % [codes[0], codes[0]])
+	var changes := {
+		"its GLB replaced": func() -> void: _write_hull(dir.path_join("ships"), codes[0], Color(0.2, 0.6, 0.3)),
+		"its scene removed": func() -> void: DirAccess.remove_absolute(str(disk.call()["ships"][codes[0]]["res"])),
+		"a pool map removed": func() -> void:
+			for map: String in disk.call()["ships"][codes[0]]["tex"]:
+				if not map in disk.call()["ships"][codes[1]]["tex"]:
+					DirAccess.remove_absolute(gen.path_join("tex").path_join(map)),
+		"a wreck added": func() -> void: DirAccess.copy_absolute(hull + ".glb", hull + "_wreck.glb"),
+	}
+	for what: String in changes:
+		for finished: bool in [true, false]:
+			w = make.call(0.0)
+			w._refresh_ships()   # whatever the last case left
+			w.manifest["complete"] = finished
+			w.manifest["version"] = ASSETS.GEN_VERSION
+			w.manifest.erase("ships_refresh")
+			w.manifest["ships"][codes[0]].erase("tex_mip")
+			w.manifest["ships"][codes[1]].erase("tex_mip")
+			w._save_manifest()
+			w.free()
+			w = make.call(0.000001)
+			_want(w._refresh_ships() == 2 and disk.call().get("next_ship") == codes[1], "%s: the first slice stops after one hull" % what)
+			w.free()
+			changes[what].call()
+			w = make.call(600.0)
+			var exit := w._refresh_ships()
+			_want(exit == 2 and disk.call()["complete"] == false and disk.call().get("next_ship") == codes[0] and disk.call().has("ships_refresh") == finished and w.import_failures == [codes[0]],
+				"%s between slices: exit %d, complete %s, next %s, failed %s" % [what, exit, disk.call()["complete"], disk.call().get("next_ship"), w.import_failures])
+			w.free()
+			w = make.call(600.0)
+			_want(w._refresh_ships() == 0 and disk.call()["complete"] == finished and not disk.call().has("next_ship") and w._ship_current(codes[0], ASSETS.source_stamp(w.ships_base, codes[0])),
+				"%s: the next run rebuilds it, complete %s" % [what, disk.call()["complete"]])
+			w.free()
+			DirAccess.remove_absolute(hull + "_wreck.glb")
+			_write_hull(dir.path_join("ships"), codes[0], own)
 
 	# The real command, each run its own process.
 	var run := func(slice: String, want_exit: int, what: String) -> void:
@@ -718,8 +760,8 @@ func _interrupted_refresh() -> void:
 	seed.call(codes, {})
 	run.call("0.000001", 2, "one slice of three stale hulls")
 	_want(fresh.call() == [codes[0]] and disk.call().get("next_ship") == codes[1], "which refreshes one hull: %s" % [fresh.call()])
-	seed.call([codes[0]], {"next_ship": codes[2], "next_ship_mip": ASSETS.TEX_MIP_VER})
-	run.call("600", 2, "a resume past a stale hull")
+	_write_hull(dir.path_join("ships"), codes[0], Color(0.6, 0.2, 0.3))
+	run.call("600", 2, "a resume past a hull replaced since its slice")
 	_want(disk.call().get("next_ship") == codes[0], "which holds the cursor on it")
 	run.call("600", 0, "the run after it")
 	_want(fresh.call() == codes and not disk.call().has("next_ship") and not disk.call().has("ships_refresh"), "leaves every hull current")

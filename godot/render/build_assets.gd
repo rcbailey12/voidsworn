@@ -75,6 +75,7 @@ var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 40
 var bake_look_v4 := OS.get_environment("VS_BAKE_LOOK_V4") != "0"   # issue 4108: offline LOOK.hull() + room bake
 var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue 4108: offline gen/shields/*.res bake
 var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
+var _stamps := {}   # code -> source stamp, for the ships this run's scan looked at itself
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
@@ -222,7 +223,7 @@ func _refresh_ships() -> int:
 		return 1
 	# 2 when a finished build or a hull already in the cache is left behind. A cache that was never finished and only waits
 	# for hulls it has never held keeps the 0 that stage 7's install check (install_refresh_check.gd) holds it to.
-	return 2 if owed or _installed_ships().any(func(code: String) -> bool: return manifest["ships"].has(code) and not _ship_current(code)) else 0
+	return 2 if owed or import_failures.has("ships_folder") or _installed_ships().any(func(code: String) -> bool: return manifest["ships"].has(code) and not _row_current(code)) else 0
 
 
 # Artoo (PR 2689): a plain fallback hull bakes its faction finish into its material, so a finish-only change must refresh
@@ -919,6 +920,7 @@ func _build_a4_ships() -> void:
 	var resume := max_s > 0.0 and int(manifest.get("next_ship_mip", 0)) == TEX_MIP_VER
 	var start := codes.bsearch(str(manifest.get("next_ship", ""))) if resume else 0
 	var examined := false
+	_stamps.clear()
 	for i in range(start, codes.size()):
 		var code := codes[i]
 		var src := base.path_join(code).path_join(code + ".glb")
@@ -934,30 +936,10 @@ func _build_a4_ships() -> void:
 			# Defer _check_a4_ships() until a later slice resumes at next_ship and finishes the build.
 			return
 		examined = true
-		# A4 re-exports ships under the same names. Check geometry and paint even when the generator version is current.
 		var stamp := source_stamp(base, code)
+		_stamps[code] = stamp
 		var spec := _ship_bake_spec(code)
-		if manifest["ships"].has(code):
-			var me: Dictionary = manifest["ships"][code]
-			if str(me.get("src", "")) != stamp:
-				me["v"] = 0
-			# A previously interrupted import can leave a current hull with a missing part.
-			for part in ["damage", "wreck"]:
-				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
-				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
-					me["v"] = 0
-			# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
-			# Issue 4372: so does a map whose mips an older builder made.
-			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0) or int(me.get("tex_mip", 0)) != TEX_MIP_VER:
-				me["v"] = 0
-			elif shared_tex:
-				for f in me.get("tex", []):
-					var tp := gen_root.path_join("tex").path_join(str(f))
-					recover_backup(tp)
-					if not FileAccess.file_exists(tp):
-						me["v"] = 0
-		recover_backup(out)
-		if _cached(manifest["ships"], code, out):
+		if _ship_current(code, stamp) and not force:
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
 		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "tex_mip": TEX_MIP_VER, "albedo_mean_v": ALBEDO_MEAN_VER}
@@ -1007,9 +989,10 @@ func _build_a4_ships() -> void:
 
 # Issue 4372: the scan may only call itself finished when every installed ship has a current row. One that does not (its
 # import failed in an earlier slice, say) counts as a failure of this run, and the next run resumes at the first of them.
+# Ships before the resume cursor get the scan's own checks here: their files may have changed since the slice that built them.
 func _hold_for_stale_ships() -> void:
-	for code in _installed_ships():
-		if _ship_current(code):
+	for code: String in _installed_ships():
+		if _ship_current(code, str(_stamps[code]) if _stamps.has(code) else source_stamp(ships_base, code)):
 			continue
 		if not manifest.has("next_ship"):
 			manifest["next_ship"] = code
@@ -1019,12 +1002,44 @@ func _hold_for_stale_ships() -> void:
 
 
 func _installed_ships() -> Array:
+	if not DirAccess.dir_exists_absolute(ships_base):
+		return []
 	var codes := Array(DirAccess.get_directories_at(ships_base))
 	codes.sort()
 	return codes.filter(func(code: String) -> bool: return FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")))
 
 
-func _ship_current(code: String) -> bool:
+# Whether a ship's cached files are what its source folder would build now. A row that is not loses its version, so the next
+# scan rebuilds it.
+func _ship_current(code: String, stamp: String) -> bool:
+	var out := gen_root.path_join("ships/%s.scn" % code)
+	recover_backup(out)
+	if not manifest["ships"].has(code):
+		return false
+	var me: Dictionary = manifest["ships"][code]
+	# A4 re-exports ships under the same names. Check geometry and paint even when the generator version is current.
+	var ok := FileAccess.file_exists(out) and str(me.get("src", "")) == stamp
+	# A previously interrupted import can leave a current hull with a missing part.
+	for part in ["damage", "wreck"]:
+		var required := FileAccess.file_exists(ships_base.path_join(code).path_join(code + "_" + part + ".glb"))
+		if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
+			ok = false
+	# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
+	if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
+		ok = false
+	elif shared_tex:
+		for f in me.get("tex", []):
+			var tp := gen_root.path_join("tex").path_join(str(f))
+			recover_backup(tp)
+			if not FileAccess.file_exists(tp):
+				ok = false
+	if not ok:
+		me["v"] = 0
+	return _row_current(code)
+
+
+# The row alone: the builder that wrote it, and how it made the mips (issue 4372).
+func _row_current(code: String) -> bool:
 	var row: Dictionary = manifest["ships"].get(code, {})
 	return int(row.get("v", 0)) == GEN_VERSION and int(row.get("tex_mip", 0)) == TEX_MIP_VER
 
