@@ -39,7 +39,8 @@ const FOOT := 4.0                # clear of the sideways scroll bar
 const FOOT_DOCK := 2.0           # compact bottom breathing room when docked under Broker / Market
 const PEEK := 0.2                # the share of the next card that shows when the fleet is wider than the strip
 const ART_SHAPE := 80.0 / 280.0  # the card portrait's height for its width; a taller well would only add empty bars
-const ART_H := Vector2(42, 48)   # the least and the most a card's picture well stands
+const ART_H := Vector2(44, 64)   # the least and the most a standalone / Recovered Refits card's picture well stands
+const ART_H_BAY := Vector2(42, 48)   # slightly trimmer ceiling over the 3D bay so Dry Dock keeps > 60% bay at 1.3x
 const ART_W_DOCK := 54.0
 const ART_H_DOCK := Vector2(34, 38)
 const NAME_SIZES := [22.0, 20.0, 18.0, 17.0]
@@ -219,8 +220,9 @@ func _fit_width() -> void:
 		for well in _wells:
 			well.custom_minimum_size = Vector2(Kit.px(ART_W_DOCK, k), Kit.px(ART_H_DOCK.y, k))
 	else:
+		var art_h := _art_bounds()
 		for well in _wells:
-			well.custom_minimum_size = Vector2(0.0, clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(ART_H.x, k), Kit.px(ART_H.y, k)))
+			well.custom_minimum_size = Vector2(0.0, clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(art_h.x, k), Kit.px(art_h.y, k)))
 	_fit_height()
 	_tell_pager()
 	if _dock_compact:
@@ -426,7 +428,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	class_line.name = "ShipClass"
 	_classes.append(_header(class_line))
 	var well := art_well(C, ship, _portrait(ship), sy_theme, k)
-	well.custom_minimum_size.y = Kit.px((ART_H_DOCK if _dock_compact else ART_H).x, k)
+	well.custom_minimum_size.y = Kit.px(_art_bounds().x, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
 	_wells.append(well)
 	var hull_bar := _bar(hull_word, float(ship["hp"]) / maxf(full, 1.0), GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE))
@@ -445,6 +447,12 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	inset.minimum_size_changed.connect(_fit_height)
 	inset.resized.connect(_fit_height)
 	return slot
+
+
+func _art_bounds() -> Vector2:
+	if _dock_compact:
+		return ART_H_DOCK
+	return ART_H_BAY if over_scene else ART_H
 
 
 func _sync_card_layouts() -> void:

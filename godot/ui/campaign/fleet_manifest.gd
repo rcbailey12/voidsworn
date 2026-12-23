@@ -76,6 +76,7 @@ func link(t: String, rect: Rect2, cb: Callable, parent: Control = self, tip := "
 
 const SHEET_GUTTER := 12.0   # design px: the specification sheet's right gutter for its scroll bar (issue 4054 A10)
 const ARC_WIDEST := "Starboard flank"   # the longest arc name (campaign_tables ARC_NAME), reserved in the weapon table
+const WEAPON_COL_MINS := [ARC_WIDEST, "damage", "range", "reload"]
 
 
 func meter(parent: Control, rect: Rect2, hp: float, total: float, col := GS.TEXT2) -> void:
@@ -422,16 +423,17 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 	row.set_meta("weapon_row", true)
 	row.add_theme_constant_override("separation", Kit.px(4, scale))
 	parent.add_child(row)
+	var font_px := Kit.px(17, scale)
 	for i in values.size():
 		var face := GS.medium() if header or i == 0 or values.size() == 2 else GS.num()
 		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT_DIM if header else GS.TEXT2, face, false)
 		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
-		# Issue 4054 A10: a wider arc column, and every four-column row (header too) reserves the longest arc name, so
-		# "Starboard flank" stays on one line and the columns still line up.
-		cell.size_flags_stretch_ratio = [34, 28, 18, 20][i]
-		if i == 0 and values.size() == 4:
-			cell.custom_minimum_size.x = ceilf(GS.medium().get_string_size(ARC_WIDEST, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(17, scale)).x) + 2.0
+		# Issue 4054 A10 + 4383 R4: reserve every 4-column header's measured width at `scale` so "Starboard flank",
+		# "damage", "range", and "reload" stay whole on one line without mid-word wrapping and stay aligned down the table.
+		cell.size_flags_stretch_ratio = [34, 24, 20, 22][i]
+		if values.size() == 4:
+			cell.custom_minimum_size.x = ceilf(GS.medium().get_string_size(WEAPON_COL_MINS[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_px).x) + 2.0
 		if not header:
 			cell.tooltip_text = tip
 			cell.mouse_filter = MOUSE_FILTER_PASS

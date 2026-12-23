@@ -750,9 +750,9 @@ func _apply_tab(tab_id: String) -> void:
 			_bottom_dock_host.visible = not is_drydock
 		if is_instance_valid(_mid_area) and is_instance_valid(_inspector_panel):
 			if is_drydock:
-				_mid_area.size_flags_stretch_ratio = 62.0
+				_mid_area.size_flags_stretch_ratio = 61.0
 				_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
-				_inspector_panel.size_flags_stretch_ratio = 38.0
+				_inspector_panel.size_flags_stretch_ratio = 39.0
 				_inspector_panel.custom_minimum_size.x = px(_insp_w)
 			else:
 				_mid_area.size_flags_stretch_ratio = 55.0
