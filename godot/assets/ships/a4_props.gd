@@ -60,6 +60,11 @@ static func _add_pending(path: String, owner_id: int) -> void:
 	_pending_owners[path] = owners
 
 
+static func has_pending_owner(path: String) -> bool:
+	var owners = _pending_owners.get(path)
+	return owners is Dictionary and not (owners as Dictionary).is_empty()
+
+
 # Fable on PR 1772 (7c734f53, item 2): station_T2 is large too, so a battle with station hexes or holes starts reading it
 # (and its debris) on a worker thread as the battle begins; station() collects it.
 # Issue 4332: route station and beacon prefetches through ShipView's shared bounded queue (priority front)

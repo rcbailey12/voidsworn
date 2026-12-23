@@ -231,6 +231,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		var raw_running := []
 		for p in _terrain_loads:
 			if SV.is_prefetch_pending(p):
+				if A4P.has_pending_owner(p):
+					continue
 				still_pending.append(p)
 				if not SV.has_prefetched_scene(p):
 					raw_running.append(p)
@@ -458,7 +460,7 @@ func _drop_terrain_loads(wait := true) -> void:
 		if SV.has_prefetched_scene(p):
 			if wait:
 				SV.collect_prefetched(p)
-			else:
+			elif not A4P.has_pending_owner(p):
 				prefetched.append(p)
 		elif wait or ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			if ResourceLoader.load_threaded_get_status(p) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:

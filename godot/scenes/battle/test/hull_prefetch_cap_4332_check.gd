@@ -505,24 +505,39 @@ func _test_two_battle_a4p_ownership() -> void:
 
 	var old_id := old_b.get_instance_id()
 	var new_id := new_b.get_instance_id()
-	# Simulate shared station path owned by both battles, plus a beacon owned only by new_b.
+	# Simulate shared station + beacon paths owned by both battles AND tracked in old_b.board._terrain_loads,
+	# so old_b.stop_build() -> board.retire_in_flight() -> _drop_terrain_loads() and old_b._exit_tree()
+	# both exercise the A4P.has_pending_owner() guard.
 	var st_acc := SV.prefetch_ship_scenes([station_p], true)
 	_check(st_acc == [station_p], "shared station path queued")
 	A4P._add_pending(station_p, old_id)
 	A4P._add_pending(station_p, new_id)
+	A4P.prefetch_beacon(old_id)
 	A4P.prefetch_beacon(new_id)
-	_check(A4P._pending.has(beacon_p) and A4P._pending.has(station_p),
-		"new battle owns beacon and co-owns station before old battle exits")
+	old_b.board._request_terrain(station_p)
+	old_b.board._request_terrain(beacon_p)
+	_check(A4P._pending.has(beacon_p) and A4P._pending.has(station_p)
+		and old_b.board._terrain_loads.has(station_p) and old_b.board._terrain_loads.has(beacon_p),
+		"new battle co-owns beacon and station while old board tracks both in _terrain_loads")
 
 	# Old battle stops and leaves the tree AFTER new_b requested its props (real quick_battle / stage drop order).
 	old_b.stop_build()
+	_check(old_b.board._terrain_loads.is_empty()
+		and A4P._pending.has(beacon_p) and A4P.has_pending_owner(beacon_p)
+		and SV.has_prefetched_scene(beacon_p) and not SV.has_retired_load(beacon_p),
+		"old battle stop_build + board.retire_in_flight left new battle's beacon intact")
+	_check(A4P._pending.has(station_p) and A4P.has_pending_owner(station_p)
+		and SV.has_prefetched_scene(station_p) and not SV.has_retired_load(station_p),
+		"old battle stop_build + board.retire_in_flight left co-owned station intact")
 	old_b.queue_free()
 	await process_frame
 	await process_frame
-	_check(A4P._pending.has(beacon_p) and SV.has_prefetched_scene(beacon_p) and not SV.has_retired_load(beacon_p),
-		"old battle exit left new battle's beacon prefetch intact and unretired")
-	_check(A4P._pending.has(station_p) and SV.has_prefetched_scene(station_p) and not SV.has_retired_load(station_p),
-		"old battle exit left co-owned station prefetch intact for new battle")
+	_check(A4P._pending.has(beacon_p) and A4P.has_pending_owner(beacon_p)
+		and SV.has_prefetched_scene(beacon_p) and not SV.has_retired_load(beacon_p),
+		"old battle _exit_tree left new battle's beacon prefetch intact and unretired")
+	_check(A4P._pending.has(station_p) and A4P.has_pending_owner(station_p)
+		and SV.has_prefetched_scene(station_p) and not SV.has_retired_load(station_p),
+		"old battle _exit_tree left co-owned station prefetch intact for new battle")
 
 	loader.open_all()
 	_check(await _until(func() -> bool:
