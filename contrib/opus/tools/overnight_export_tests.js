@@ -23,7 +23,8 @@ assert(/powershell [^\n]*-File "%ON_HERE%\.\.\\overnight_export\.ps1" -Check sta
 assert(/if "%ON_RC%"=="3" goto skipped\n/.test(job) && /\n:skipped\n(?:call :relay [^\n]*\n)?exit \/b 0\n/.test(job), 'a gate that no longer holds ends the job as skipped, not failed');
 assert(!/call "%HEAD%" tail/.test(job.slice(job.indexOf('\n:skipped\n'), job.indexOf('\n:one\n'))), 'a skipped night never reaches the tail that writes done PASS');
 assert(/set "G2_PROMOTE_CHECK=%ON_HERE%\.\.\\overnight_export\.ps1"/.test(job) && /if "%ON_RC%"=="3" \(set "ON_OUTCOME=CANDIDATE" [^\n]*exit \/b 0\)/.test(job) && job.indexOf('set "ON_OUTCOME=CANDIDATE"') < job.indexOf("'exported '"), 'a held promotion ends as a candidate and records nothing');
-assert(job.indexOf('set "ON_OUTCOME=PROMOTED"') > job.indexOf('if not "%ON_RC%"=="0" (call "%JW%" fail "g2_export'), 'only a passed export with a promotion is PROMOTED');
+assert(/state\.txt could not record it" & exit \/b 1\)\nset "ON_OUTCOME=PROMOTED"\n/.test(job) && job.split('set "ON_OUTCOME=PROMOTED"').length === 2, 'PROMOTED only once the commit is recorded');
+assert(!/OJ_DEFER_RELAY/.test(job) && job.indexOf('set "JW=%~f0"') < job.indexOf('call "%HEAD%" tail'), 'a held candidate writes its own result inside the tail, before the relay, and never relabels a PASS');
 assert(job.indexOf('if defined JW_STOP') < job.indexOf('g2_export.bat" "%OJ_REPO%'), 'no export after a failed checkout or ships copy');
 assert(job.indexOf('set "G2_PROMOTE_ONLY_IDLE=1"') < job.indexOf('g2_export.bat"') && job.indexOf("'exported '") > job.indexOf('if not "%ON_RC%"=="0" (call "%JW%" fail "g2_export'), 'the commit is recorded only after a passed export');
 assert(!/build\\godot\\[^\n]*(?:robocopy|del |rmdir|move )/i.test(job), 'build\\godot itself is never changed');
@@ -59,7 +60,7 @@ function outcomes() {
   const dark = '2026-11-23T08:00:00Z', noon = '2026-11-23T18:00:00Z', pin = 'a'.repeat(40);
   const env = extra => {
     const e = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_NOW: dark, PC_TEST_PROCS: 'explorer', PC_TEST_FREE_GB: '200', ON_PIN: pin, POWERSHELL_TELEMETRY_OPTOUT: '1', ...extra };
-    for (const k of ['G2_NO_PROMOTE', 'G2_EXPORT_TO', 'G2_SEEDED_PROJECT', 'OJ_DEFER_RELAY', 'JW_STOP']) delete e[k];
+    for (const k of ['G2_NO_PROMOTE', 'G2_EXPORT_TO', 'G2_SEEDED_PROJECT', 'OJ_DEFER_RELAY', 'ON_HELD_JW', 'JW_STOP', 'JW_FAILED', 'JW_REQUEUED', 'JW_FAILURE_EXIT', 'JW_CONTINUE', 'JW_ATTEMPT_LEASE_ACTIVE', 'STUB_CHANGED']) if (!extra || !(k in extra)) delete e[k];
     return e;
   };
   const ask = (extra, ...args) => {
@@ -89,52 +90,98 @@ function outcomes() {
     r = ask({ PC_TEST_NOW: noon }, '-Check', 'start', '-SkipTo', skip);
     assert(r.status === 1 && get(path.join(skip, 'done.txt')) === 'kept\n', 'an attempt that exists is never written over: ' + r.out);
 
-    // CANDIDATE: the head's plain PASS is replaced, with the reason g2_export printed and every other byte unchanged
-    const held = path.join(attempts, 'out_20261123_030000_1');
-    put(path.join(held, 'status.txt'), Buffer.from('start caf\xe9\r\nPASS step\r\ndone PASS\r\nall done 3:00\r\n', 'latin1'));
-    put(path.join(held, 'done.txt'), 'PASS\r\n');
-    put(path.join(held, 'out_new', 'export_call.txt'), 'G2_HELD=the overnight gates no longer hold\r\nG2_CANDIDATE=C:\\x\r\n');
-    r = ask({}, '-Candidate', held);
+    // CANDIDATE: one receipt with the reason g2_export printed, and every byte of the log before it unchanged
+    const earlier = Buffer.from('start caf\xe9\r\nPASS step\r\n', 'latin1');
+    const attempt = (n, done) => {
+      const dir = path.join(attempts, 'out_20261123_030000_' + n);
+      put(path.join(dir, 'status.txt'), earlier);
+      put(path.join(dir, 'out_new', 'export_call.txt'), 'G2_HELD=the overnight gates no longer hold\r\nG2_CANDIDATE=C:\\x\r\n');
+      if (done) put(path.join(dir, 'done.txt'), done);
+      return dir;
+    };
     const candidate = 'PASS CANDIDATE: the overnight gates no longer hold; build\\export was not replaced';
+    const receipt = dir => {
+      assert.equal(get(path.join(dir, 'done.txt')), candidate + '\r\n');
+      assert.equal(get(path.join(dir, 'status.txt')), earlier.toString('latin1') + 'outcome CANDIDATE ' + pin + '\r\ndone ' + candidate + '\r\nall done 2026-11-23 02:00 Central\r\n');
+      assert.deepEqual(fs.readdirSync(dir).sort(), ['done.txt', 'out_new', 'status.txt'], 'no half receipt is left');
+    };
+    const held = attempt(1);
+    r = ask({}, '-Candidate', held);
     assert.equal(r.status, 0, r.out);
-    assert.equal(get(path.join(held, 'done.txt')), candidate + '\r\n');
-    assert.equal(get(path.join(held, 'status.txt')), 'start caf\xe9\r\nPASS step\r\ndone ' + candidate + '\r\nall done 3:00\r\n');
-    const lost = path.join(attempts, 'out_20261123_030000_2');
-    put(path.join(lost, 'status.txt'), 'done FAILED: g2_export\r\n'); put(path.join(lost, 'done.txt'), 'FAILED: g2_export\r\n');
-    r = ask({}, '-Candidate', lost);
-    assert(r.status === 1 && get(path.join(lost, 'done.txt')) === 'FAILED: g2_export\r\n', 'a failed job keeps its own receipt: ' + r.out);
-    console.log('PASS overnight export receipts: SKIPPED and CANDIDATE say why, stay inside the job folder and never replace another receipt');
+    receipt(held);
+    // A result that is already there stands, and one that cannot be written leaves the log as it was.
+    for (const [n, done] of [[2, 'PASS\r\n'], [3, 'FAILED: g2_export\r\n']]) {
+      const dir = attempt(n, done);
+      r = ask({}, '-Candidate', dir);
+      assert(r.status === 1 && get(path.join(dir, 'done.txt')) === done && fs.readFileSync(path.join(dir, 'status.txt')).equals(earlier), 'an attempt has one result: ' + r.out);
+    }
+    const blocked = attempt(4);
+    fs.mkdirSync(path.join(blocked, 'done.txt'));
+    r = ask({}, '-Candidate', blocked);
+    assert(r.status === 1 && fs.readFileSync(path.join(blocked, 'status.txt')).equals(earlier), 'no done.txt, so no result line either: ' + r.out);
+    assert.deepEqual(fs.readdirSync(blocked).sort(), ['done.txt', 'out_new', 'status.txt'], 'no half receipt is left');
+    if (windows) {
+      // Another program holds status.txt: for a moment, then for good.
+      const holder = path.join(box, 'hold.ps1');
+      put(holder, [
+        'param($File, $Script, $Attempt, [int]$Milliseconds)',
+        "$held = [IO.File]::Open($File, 'Open', 'Read', 'None')",
+        "$p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\" -Candidate \"{1}\"' -f $Script, $Attempt)",
+        '$null = $p.Handle',
+        'if ($Milliseconds) { Start-Sleep -Milliseconds $Milliseconds; $early = $p.HasExited; $held.Dispose() }',
+        '$p.WaitForExit()',
+        '$held.Dispose()',
+        "if ($early) { throw 'the receipt did not wait' }",
+        'exit $p.ExitCode'].join('\r\n'));
+      const whileHeld = (dir, ms) => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', holder, path.join(dir, 'status.txt'),
+        path.join(root, 'tools/pc/overnight_export.ps1'), dir, String(ms)], { env: env({}), encoding: 'utf8', timeout: 60000, windowsHide: true });
+      const briefly = attempt(5), always = attempt(6);
+      let h = whileHeld(briefly, 5000);
+      assert.equal(h.status, 0, h.stdout + h.stderr);
+      receipt(briefly);
+      h = whileHeld(always, 0);
+      assert.equal(h.status, 1, h.stdout + h.stderr);
+      assert(!fs.existsSync(path.join(always, 'done.txt')) && fs.readFileSync(path.join(always, 'status.txt')).equals(earlier), 'a log held for good gets no result at all');
+      assert.deepEqual(fs.readdirSync(always).sort(), ['out_new', 'status.txt'], 'no half receipt is left');
+    }
+    console.log('PASS overnight export receipts: SKIPPED and CANDIDATE say why, stay inside the job folder, wait out a busy file and never replace or contradict another receipt');
     if (windows) jobBat({ box, vt, attempts, put, get, env, noon, pin });
   } finally { fs.rmSync(box, { recursive: true, force: true }); }
 }
 
-// The real job bat from its start gate to its receipt, with a stub job head and a stub g2_export in a scratch home.
+// The real job bat and the real job_wrap from the start gate to the receipt, with a stub job head and a stub g2_export in a
+// scratch home. The stub tail takes the real one's steps: a changed options file fails the job, then job_wrap's end.
 function jobBat({ box, vt, attempts, put, get, env, noon, pin }) {
   const crlf = lines => lines.join('\r\n') + '\r\n';
   const pc = path.join(box, 'tools', 'pc'), jobs = path.join(pc, 'jobs'), calls = path.join(box, 'calls.txt');
   for (const f of fs.readdirSync(path.join(root, 'tools/pc'))) if (f.endsWith('.ps1')) put(path.join(pc, f), fs.readFileSync(path.join(root, 'tools/pc', f)));
   put(path.join(jobs, 'overnight_export_job.bat'), job.replace(/\n/g, '\r\n'));
+  put(path.join(pc, 'job_wrap.bat'), read('tools/pc/job_wrap.bat').replace(/\n/g, '\r\n'));
   put(path.join(jobs, 'g2_export.bat'), crlf(['@echo off', '>> "%STUB_CALLS%" echo export "%~1" no_promote=[%G2_NO_PROMOTE%] to=[%G2_EXPORT_TO%] seeded=[%G2_SEEDED_PROJECT%]',
     'if "%STUB_EXPORT%"=="3" echo G2_HELD=Voidsworn is running', 'exit /b %STUB_EXPORT%']));
-  put(path.join(box, 'jw.bat'), crlf(['@echo off', '>> "%OJ_ST%" echo %~1 %~2', 'if /i "%~1"=="fail" set "STUB_FAILED=1"', 'exit /b 0']));
+  put(path.join(box, 'jw.bat'), crlf(['@echo off', '>> "%STUB_CALLS%" echo job_wrap %~1', 'call "%STUB_WRAP%" %*', 'exit /b %ERRORLEVEL%']));
   put(path.join(box, 'head.bat'), crlf(['@echo off', '>> "%STUB_CALLS%" echo %~1 defer=[%OJ_DEFER_RELAY%]', 'goto %~1',
-    ':init', 'set "OJ_OUT=%STUB_OUT%"', 'set "OJ_ST=%STUB_OUT%\\status.txt"', 'set "OJ_REPO=%STUB_OUT%\\new"', 'set "JW=%STUB_JW%"', 'exit /b 0',
+    ':init', 'set "OJ_OUT=%STUB_OUT%"', 'set "OJ_ST=%STUB_OUT%\\status.txt"', 'set "OJ_REPO=%STUB_OUT%\\new"', 'set "JW=%STUB_JW%"',
+    'set "JW_OUT=%STUB_OUT%"', 'set "JW_ST=%STUB_OUT%\\status.txt"', 'exit /b 0',
     ':checkout', ':ships', 'exit /b 0',
-    ':tail', 'if defined STUB_FAILED (>> "%OJ_ST%" echo done FAILED: stub& > "%OJ_OUT%\\done.txt" echo FAILED: stub& exit /b 1)',
-    '>> "%OJ_ST%" echo done PASS', '> "%OJ_OUT%\\done.txt" echo PASS', 'exit /b 0']));
+    ':tail', 'if defined STUB_CHANGED call "%JW%" fail "Ryan\'s real options changed during the job"', 'set "JW_KEEP_ATTEMPT_LEASE=1"',
+    'call "%JW%" end', 'set "OJ_RC=%ERRORLEVEL%"', 'set "STUB_DONE="', 'set /p STUB_DONE=<"%OJ_OUT%\\done.txt"',
+    '>> "%STUB_CALLS%" echo relay code=%OJ_RC% done=[%STUB_DONE%]', 'exit /b %OJ_RC%']));
   fs.mkdirSync(path.join(vt, 'build'), { recursive: true });
   const state = path.join(vt, 'overnight_export', 'state.txt');
-  const night = (name, code, extra = {}) => {
-    const out = path.join(attempts, 'out_20261123_04000' + code + '_5');
-    fs.rmSync(calls, { force: true }); fs.rmSync(state, { force: true });
+  let serial = 0;
+  const night = (name, code, extra = {}, before = () => {}) => {
+    const out = path.join(attempts, 'out_20261123_040000_' + (++serial));
+    fs.rmSync(calls, { force: true }); fs.rmSync(state, { recursive: true, force: true });
+    before(out);
     put(path.join(out, 'new', 'tools', 'pc', 'jobs', 'g2_playtest_capture.bat'), '@echo off\r\nexit /b 0\r\n');
-    const before = new Set(fs.readdirSync(attempts));
+    const old = new Set(fs.readdirSync(attempts));
     const r = spawnSync('cmd.exe', ['/d', '/s', '/c', 'call "' + path.join(jobs, 'overnight_export_job.bat') + '"'], {
       windowsVerbatimArguments: true, windowsHide: true, encoding: 'utf8', timeout: 60000,
       env: { ...env({ USERPROFILE: path.join(box, 'home'), ON_DATE: '2026-11-22T20:00:00-06:00', OPUS_JOB_HEAD: path.join(box, 'head.bat'), OPUS_JOB_HEAD_PREMERGE: '1',
-        STUB_CALLS: calls, STUB_OUT: out, STUB_JW: path.join(box, 'jw.bat'), STUB_EXPORT: String(code), ...extra }), G2_NO_PROMOTE: '1', G2_EXPORT_TO: 'C:\\other', G2_SEEDED_PROJECT: 'C:\\other' },
+        STUB_CALLS: calls, STUB_OUT: out, STUB_JW: path.join(box, 'jw.bat'), STUB_WRAP: path.join(pc, 'job_wrap.bat'), JW_NO_JANITOR: '1', STUB_EXPORT: String(code), ...extra }), G2_NO_PROMOTE: '1', G2_EXPORT_TO: 'C:\\other', G2_SEEDED_PROJECT: 'C:\\other' },
     });
-    const made = fs.readdirSync(attempts).filter(n => !before.has(n));
+    const made = fs.readdirSync(attempts).filter(n => !old.has(n));
     return { name, r, out, made, calls: fs.existsSync(calls) ? get(calls) : '', said: name + '\n' + r.stdout + '\n' + r.stderr };
   };
   let n = night('PROMOTED', 0);
@@ -143,13 +190,28 @@ function jobBat({ box, vt, attempts, put, get, env, noon, pin }) {
   assert(get(path.join(n.out, 'status.txt')).includes('outcome PROMOTED ' + pin), n.said);
   assert.match(get(state), new RegExp('^exported ' + pin + '\r$', 'm'), 'a promotion records its commit');
   assert(/^export ".*\\new\\godot" no_promote=\[\] to=\[\] seeded=\[\]\r$/m.test(n.calls), 'switches from another job never reach the export: ' + n.calls);
-  assert(/^tail defer=\[\]\r$/m.test(n.calls), n.calls);
+  assert(/^tail defer=\[\]\r$/m.test(n.calls) && /^relay code=0 done=\[PASS\]\r$/m.test(n.calls), n.calls);
   n = night('CANDIDATE', 3);
   assert.equal(n.r.status, 0, n.said);
-  assert.equal(get(path.join(n.out, 'done.txt')), 'PASS CANDIDATE: Voidsworn is running; build\\export was not replaced\r\n', n.said);
+  const heldText = 'PASS CANDIDATE: Voidsworn is running; build\\export was not replaced';
+  assert.equal(get(path.join(n.out, 'done.txt')), heldText + '\r\n', n.said);
   const text = get(path.join(n.out, 'status.txt'));
-  assert(text.includes('outcome CANDIDATE ' + pin) && /^done PASS CANDIDATE: /m.test(text) && !/^done PASS\r$/m.test(text), text);
-  assert(!fs.existsSync(state), 'a held candidate records no export'); assert(/^tail defer=\[1\]\r$/m.test(n.calls), 'its relay waits for the receipt: ' + n.calls);
+  assert(text.includes('outcome CANDIDATE ' + pin) && text.includes('\r\ndone ' + heldText + '\r\n') && !/^done PASS\r$/m.test(text) && text.split('\r\ndone ').length === 2, text);
+  assert(!/^job_wrap end\r$/m.test(n.calls), 'the step that writes a plain PASS never runs, so none can be left behind: ' + n.calls);
+  assert(n.calls.includes('relay code=0 done=[' + heldText + ']\r\n'), 'the relay already sees the receipt: ' + n.calls);
+  assert(!fs.existsSync(state), 'a held candidate records no export'); assert(/^tail defer=\[\]\r$/m.test(n.calls), 'and the head sends it: ' + n.calls);
+  // A held candidate whose tail or receipt fails is a plain failure, with one result.
+  const failed = (night, why) => {
+    const log = get(path.join(night.out, 'status.txt'));
+    assert.equal(night.r.status, 1, night.said);
+    assert.equal(get(path.join(night.out, 'done.txt')), 'FAILED: ' + why + '\r\n', night.said);
+    assert(log.includes('outcome FAILED ' + pin) && log.includes('\r\ndone FAILED: ' + why + '\r\n') && !/^outcome (?:CANDIDATE|PROMOTED)|^done PASS/m.test(log), log);
+  };
+  failed(night('CANDIDATE, options changed', 3, { STUB_CHANGED: '1' }), "Ryan's real options changed during the job");
+  failed(night('CANDIDATE, a result already there', 3, {}, out => put(path.join(out, 'done.txt'), 'PASS\r\n')), 'the candidate receipt could not be written');
+  // build\export was replaced, but nothing recorded it: not PROMOTED, and the text says what happened.
+  failed(night('PROMOTED, not recorded', 0, {}, () => fs.mkdirSync(state, { recursive: true })), 'build\\export was replaced, but overnight_export\\state.txt could not record it');
+  fs.rmSync(state, { recursive: true });
   n = night('FAILED', 1);
   assert.equal(n.r.status, 1, n.said);
   assert(get(path.join(n.out, 'done.txt')).startsWith('FAILED') && get(path.join(n.out, 'status.txt')).includes('outcome FAILED ' + pin) && !fs.existsSync(state), n.said);
@@ -158,7 +220,7 @@ function jobBat({ box, vt, attempts, put, get, env, noon, pin }) {
   assert.equal(n.calls, '', 'a skipped night claims, checks out and exports nothing: ' + n.calls);
   assert.equal(n.made.length, 1, 'one receipt folder: ' + n.made);
   assert.match(get(path.join(attempts, n.made[0], 'done.txt')), /^SKIPPED: outside the 1 to 5 AM/); assert(!fs.existsSync(state));
-  console.log('PASS overnight export job bat: PROMOTED, CANDIDATE, FAILED and SKIPPED each end with their own receipt, and only a promotion records the commit');
+  console.log('PASS overnight export job bat: PROMOTED, CANDIDATE, FAILED and SKIPPED each end with one receipt, a held build never says a plain PASS, and only a recorded promotion says PROMOTED');
 }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'overnight-export-'));
 const vt = path.join(tmp, 'vt'), source = path.join(tmp, 'source.git'), work = path.join(tmp, 'work');

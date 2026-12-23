@@ -4,9 +4,9 @@
 # Unpushed or changed work is saved as patches in board\saved_neon_patches first and goes after a day idle (a Neon quota
 # wait can last 5 hours). A stale "T3 thread is active" record with no live process holding the folder and no write in
 # 3 hours counts as idle for clean, pushed worktrees.
-# Issue 4359: worktrees on opus/*, t3/*, work/* and any other neon/* branch go as well, on stricter terms: clean, all
-# history published, idle, and no live process at all. Nothing of theirs is saved and forced away, no process of theirs
-# is stopped, and an active T3 record always keeps them.
+# Issue 4359: worktrees on opus/*, t3/*, work/* and any other neon/* branch go as well, on stricter terms: clean, HEAD and
+# every commit in its reflog on GitHub, idle, and no live process at all. Files that match origin/main are no proof there.
+# Nothing of theirs is saved and forced away, no process of theirs is stopped, and an active T3 record always keeps them.
 $neonIdleHours = 3
 $neonWorkHours = 24
 $neonOwnBranch = '\Aneon/(?:issue-[1-9][0-9]*(?:-[\w-]+)?|review-[\w-]+)\z'
@@ -1222,7 +1222,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           $proof = if ($originState.Refs["refs/heads/$($git.Branch)"] -ceq $git.Head) { $headPublished = $true; 'GitHub branch tip matches HEAD' }
             elseif ($originState.TipSet.Contains($git.Head)) { $headPublished = $true; 'GitHub ref matches HEAD' }
             elseif (Test-NeonPublished $workspace $git.Head $originState $git.Branch) { $headPublished = $true; 'HEAD is reachable from GitHub' }
-            elseif (Test-NeonMainContent $workspace $git.Head $main) { 'changed files match origin/main byte for byte' }
+            elseif ($ownBranch -and (Test-NeonMainContent $workspace $git.Head $main)) { 'changed files match origin/main byte for byte' }
           $reflog = @(Read-CleanupGit @('-C',$full,'reflog','show','--format=%H','HEAD'))
           if ($gitExit -ne 0 -or @($reflog | Where-Object { $_ -notmatch '\A[0-9a-f]{40}\z' }).Count) { throw 'worktree history could not be read' }
           $unpushed = @(foreach ($commit in @($git.Head; $reflog) | Select-Object -Unique) {

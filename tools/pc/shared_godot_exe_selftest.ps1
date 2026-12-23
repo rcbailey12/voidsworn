@@ -262,8 +262,7 @@ try {
     for ($i = $dirs.Count - 1; $i -ge 0; $i--) { [IO.Directory]::SetLastWriteTimeUtc($dirs[$i], $utc) }
   }
   function Invoke-TextureLoadProbe($projectDir, $profileDir) {
-    $probePath = Join-Path $projectDir 'probe_load_4101.gd'
-    [IO.File]::WriteAllLines($probePath, [string[]]@(
+    $null = Invoke-GodotProbe $projectDir $profileDir 'PROBE_OK 16x16' @(
       'extends SceneTree',
       'func _init() -> void:',
       '	var tex := ResourceLoader.load("res://first.svg") as Texture2D',
@@ -273,7 +272,11 @@ try {
       '		return',
       '	print("PROBE_OK %dx%d" % [tex.get_width(), tex.get_height()])',
       '	quit(0)'
-    ))
+    )
+  }
+  function Invoke-GodotProbe($projectDir, $profileDir, $expected, [string[]]$script) {
+    $probePath = Join-Path $projectDir 'probe_load_4101.gd'
+    [IO.File]::WriteAllLines($probePath, $script)
     $oldApp = $env:APPDATA; $oldLocal = $env:LOCALAPPDATA
     try {
       $null = [IO.Directory]::CreateDirectory($profileDir)
@@ -284,9 +287,10 @@ try {
         $out = (& $Godot --headless --path $projectDir --script res://probe_load_4101.gd 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
         $rc = $LASTEXITCODE
       } finally { $ErrorActionPreference = $ea }
-      if ($rc -ne 0 -or $out -notmatch 'PROBE_OK 16x16' -or $out -match 'Bad header|corrupt|ERROR:') {
-        throw "texture load probe failed (exit $rc):`n$out"
+      if ($rc -ne 0 -or $out -notmatch $expected -or $out -match 'Bad header|corrupt|ERROR:') {
+        throw "Godot probe failed (exit $rc):`n$out"
       }
+      return $out
     } finally {
       $env:APPDATA = $oldApp; $env:LOCALAPPDATA = $oldLocal
       if ([IO.File]::Exists($probePath)) { [IO.File]::Delete($probePath) }
@@ -466,6 +470,24 @@ try {
   if ((Get-FileIdentity $coldFile).Id -ne (Get-FileIdentity $warmFile).Id -or (Get-FileIdentity $coldFile).Links -ne 4) { throw 'two checkouts and two donors must share one file on disk' }
   if (-not (Test-SharedImportCheckoutWarm $warmDay.Project)) { throw 'saving the donor changed the checkout it came from' }
   foreach ($dir in (Get-ChildItem -LiteralPath $nightPool -Directory)) { if ($dir.Name -like 'stage-*' -or (Get-SharedDonorProblem $dir.FullName)) { throw "bad donor left in the pool: $($dir.Name)" } }
+
+  # 10. Issue 4359: every debug setting the warm key leaves out is one this engine really has, so none of the names on that
+  #     list is a guess. A name only a later engine knows stays in the key until someone adds it.
+  $listed = Invoke-GodotProbe $warmDay.Project $probeProfile 'LIST_END' @(
+    'extends SceneTree',
+    'func _init() -> void:',
+    '	for p in ProjectSettings.get_property_list():',
+    '		if String(p.name).begins_with("debug/"):',
+    '			print("KEY %s" % p.name)',
+    '	print("LIST_END")',
+    '	quit(0)'
+  )
+  $known = @([regex]::Matches($listed, '(?m)^KEY (\S+)\r?$') | ForEach-Object { $_.Groups[1].Value })
+  $left = @($sharedProjectMetadata.Keys | Where-Object { $_ -clike 'debug/*' })
+  $guessed = @($left | Where-Object { $known -cnotcontains $_ })
+  if (@($left | Where-Object { $_ -clike 'debug/gdscript/warnings/*' }).Count -lt 40 -or $guessed.Count) {
+    throw "the warm key leaves out debug settings this engine does not have: $($guessed -join ', ')"
+  }
 
   Write-Output "PASS: OPUS3055_EXE, playtest_export and opus1663night share immutable Godot import seeds, a passed export saves its import for the next one through an icon change, read-only export hits keep donor timestamps tick-for-tick unchanged, corrupt/truncated payloads are rejected and cold-imported cleanly with verified Godot texture loads, and unapproved paths are refused."
 } finally {

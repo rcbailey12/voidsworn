@@ -320,11 +320,11 @@ try {
       return path.join(pool, name);
     };
     let serial = 0;
-    const donor = (key, hours, damage) => {
+    const donor = (key, hours, damage, source = 'a'.repeat(64)) => {
       const name = 'import-' + String(++serial).padStart(40, '0') + '-' + key.repeat(64);
       const data = put(path.join(pool, name, 'imported', stem + '.ctex'), 'pixels of ' + name);
       const digest = crypto.createHash('sha256').update(fs.readFileSync(data)).digest('hex');
-      const row = { path: 'hit.png.import', source: 'a'.repeat(64), options: 'b'.repeat(64), generated: false,
+      const row = { path: 'hit.png.import', source, options: 'b'.repeat(64), generated: false,
         stamp: Buffer.from('stamp').toString('base64'), files: [stem + '.ctex'], file_hashes: { [stem + '.ctex']: digest } };
       put(path.join(pool, name, 'ready.json'), damage === 'json' ? '{broken' : JSON.stringify({ assets: [row] }));
       if (damage === 'bytes') fs.writeFileSync(data, fs.readFileSync(data, 'utf8').replace('pixels', 'pixelz'));
@@ -332,9 +332,11 @@ try {
       if (damage === 'unfinished') fs.rmSync(path.join(pool, name, 'ready.json'));
       return place(name, hours);
     };
-    const keep = { newest: donor('a', 72), second: donor('a', 96), only: donor('b', 240), young: donor('c', 3, 'json') };
+    const keep = { newest: donor('a', 72), second: donor('a', 96), only: donor('b', 240), young: donor('c', 3, 'json'),
+      behindBadSources: donor('e', 240), scene: donor('f', 240, '', 'a'.repeat(64) + '/' + 'B'.repeat(64)) };
     const drop = { flipped: donor('a', 30, 'bytes'), unreadable: donor('a', 36, 'json'), noOutput: donor('a', 40, 'missing'),
-      third: donor('a', 120), unfinished: donor('a', 144, 'unfinished'), onlyBroken: donor('d', 240, 'json') };
+      third: donor('a', 120), unfinished: donor('a', 144, 'unfinished'), onlyBroken: donor('d', 240, 'json'),
+      badSource: donor('e', 30, '', 'bad'), badSourceToo: donor('e', 36, '', 'a'.repeat(64) + '/bad') };
     const oldStage = 'stage-' + 'e'.repeat(40) + '-' + 'f'.repeat(32), newStage = 'stage-' + 'e'.repeat(40) + '-' + '1'.repeat(32);
     put(path.join(pool, oldStage, 'imported', 'half.ctex'), 'half');
     put(path.join(pool, newStage, 'imported', 'half.ctex'), 'half');
@@ -348,6 +350,9 @@ try {
     for (const [name, dir] of Object.entries(keep)) assert(fs.existsSync(dir), name + ' must stay\n' + log);
     for (const [name, dir] of Object.entries(drop)) assert(!fs.existsSync(dir), name + ' must go\n' + log);
     assert(log.includes(path.basename(drop.flipped) + ' is not kept warm: output digest mismatch'), 'a damaged newest donor never takes a place\n' + log);
+    for (const dir of [drop.badSource, drop.badSourceToo]) {
+      assert(log.includes(path.basename(dir) + ' is not kept warm: unusable manifest: missing or invalid source hash'), 'a donor without a source digest never takes a place\n' + log);
+    }
     assert.equal(fs.readFileSync(path.join(keep.newest, 'imported', stem + '.ctex'), 'utf8'), 'pixels of ' + path.basename(keep.newest));
     console.log('PASS #4359 donor retention: the newest two usable donors per key stay past 24 h; older, damaged and unfinished ones and old stages still go');
   }

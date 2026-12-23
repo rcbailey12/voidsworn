@@ -107,6 +107,18 @@ function agentWorktrees() {
   tree({ t3: 'opus/issue-8', why: unpublished + 'opus/issue-8', after: dir => { // a commit that only the reflog still knows
     commit(dir, 'thrown away.txt'); git('-C', dir, 'reset', '-q', '--hard', 'HEAD~1');
   } });
+  // Files that match main say nothing about the commits behind them. Only GitHub having those commits does.
+  const revert = dir => git('-C', dir, 'revert', '--no-edit', 'HEAD');
+  tree({ t3: 'opus/issue-16', push: false, after: revert, why: unpublished + 'opus/issue-16' });
+  tree({ t3: 't3/tried-it', push: false, after: revert, why: unpublished + 't3/tried-it' });
+  tree({ t3: 'work/issue-17', after: revert, why: unpublished + 'work/issue-17' });   // the work is pushed, its revert is not
+  tree({ t3: 'neon/t3-tried', push: false, after: revert, why: unpublished + 'neon/t3-tried' });
+  tree({ t3: 'opus/issue-18', after: dir => { revert(dir); git('-C', dir, 'push', '-q', 'origin', 'opus/issue-18'); } });
+  tree({ t3: 'opus/issue-19', push: false, why: unpublished + 'opus/issue-19', after: dir => { // main has the same file from another commit
+    const file = fs.readdirSync(dir).find(name => name.startsWith('work '));
+    put(path.join(workspace, file), file + '\n');
+    git('-C', workspace, 'add', '.'); git('-C', workspace, 'commit', '-qm', 'the same change'); git('-C', workspace, 'push', '-q', 'origin', 'main');
+  } });
   tree({ t3: 'opus/issue-9', state: 'running', why: 'T3 thread is active' });
   tree({ t3: 't3/just-done', finished: fresh, why: 'T3 thread has not reached the idle cutoff' });
   tree({ t3: 'opus/issue-10', git: 'feature/other', why: 'not the registered Neon branch or worktree is locked' });

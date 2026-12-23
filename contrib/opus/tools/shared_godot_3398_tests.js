@@ -179,6 +179,7 @@ $same = [ordered]@{
   'log path added' = @('file_logging/max', ('file_logging/log_path="user://logs/game.log"' + $nl + 'file_logging/max'))
   'warning level' = @('untyped_declaration=1', 'untyped_declaration=2')
   'warning removed' = @(('gdscript/warnings/unsafe_cast=1' + $nl), '')
+  'warnings switched off' = @('gdscript/warnings/unsafe_cast=1', ('gdscript/warnings/enable=false' + $nl + 'gdscript/warnings/renamed_in_godot_4_hint=false'))
 }
 foreach ($name in $same.Keys) {
   $text = $base.Replace($same[$name][0], $same[$name][1])
@@ -203,6 +204,9 @@ $different = [ordered]@{
   'splash colour that is not a colour' = @('Color(0.1, 0.2, 0.3, 1)', 'Color(a)')
   'text after an ignored value' = @('config/icon="res://icon.png"', 'config/icon="res://icon.png" extra')
   'warning folder that is not one level' = @('warnings/unsafe_cast=1', 'warnings/directory/unsafe_cast=1')
+  'warning no engine knows yet' = @('gdscript/warnings/unsafe_cast=1', ('gdscript/warnings/unsafe_cast=1' + $nl + 'gdscript/warnings/unknown_future_setting=1'))
+  'warning level that is no level' = @('gdscript/warnings/unsafe_cast=1', 'gdscript/warnings/unsafe_cast=3')
+  'warning switch that is no switch' = @('gdscript/warnings/unsafe_cast=1', 'gdscript/warnings/enable=1')
   'comment' = @('; Engine configuration file.', '; Engine configuration.')
   'section name' = @('[debug]', '[debug_x]')
   'Windows line ends' = @($nl, ([string][char]13 + $nl))
@@ -218,6 +222,7 @@ $pairs = [ordered]@{
   'inside a string that looks closed' = ('[application]' + $nl + 'config/description="first' + $nl + 'max_log_files=ICON' + $nl + 'last"' + $nl)
   'inside a dictionary' = ('[application]' + $nl + 'custom/data={' + $nl + 'config/icon="ICON"' + $nl + '}' + $nl)
   'after an unreadable line' = ('[application]' + $nl + 'this is not a setting' + $nl + 'config/icon="ICON"' + $nl)
+  'of an unknown warning' = ('[debug]' + $nl + 'gdscript/warnings/unknown_future_setting=ICON' + $nl)
   'after an unbalanced bracket' = ('[application]' + $nl + 'custom/data=]' + $nl + 'config/icon="ICON"' + $nl)
 }
 foreach ($name in $pairs.Keys) {
@@ -337,6 +342,23 @@ $retired = @(Get-Donors | Where-Object { $_ -like 'stage-*' })
 Assert-That ($retired.Count -eq 1 -and $retired[0] -cmatch "\Astage-$($next.Pin)-[0-9a-f]{32}\z") 'the refused donor waits under a stage name for the janitor'
 [IO.Directory]::Delete((Join-Path $pool $retired[0]), $true)
 Assert-That ($firstTree -ceq (Get-TreeText (Join-Path $pool $first))) 'no other donor changed'
+# A donor whose manifest names no real source digest is not a donor, whatever its outputs look like.
+$manifestFile = Join-Path $pool "$second/ready.json"
+$goodManifest = [IO.File]::ReadAllText($manifestFile)
+$digest = (Get-FileHash -LiteralPath (Join-Path $next.Project 'hit.png')).Hash
+Assert-That ($goodManifest.Contains($digest)) 'the manifest names the source digest'
+function Set-Manifest($text) { [IO.File]::Delete($manifestFile); [IO.File]::WriteAllText($manifestFile, $text) }
+foreach ($source in "$digest/$digest", $digest.ToLowerInvariant()) {
+  Set-Manifest $goodManifest.Replace($digest, $source)
+  Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -ceq '') "$source is a source digest"
+}
+foreach ($source in 'bad', '', $digest.Substring(1), "$digest/", "/$digest", "$digest/bad", "$digest $digest", "$digest//$digest") {
+  Set-Manifest $goodManifest.Replace($digest, $source)
+  Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second)) -match 'missing or invalid source hash') "'$source' is no source digest"
+  Assert-That ((Get-SharedDonorProblem (Join-Path $pool $second) -StructureOnly) -match 'missing or invalid source hash') "'$source' fails the quick check too"
+}
+Assert-Lines (Publish-SharedExportDonor $pc $next.Project $engine) 'published' 'replacing an unusable donor \(unusable manifest: missing or invalid source hash' 'an invalid source digest'
+[IO.Directory]::Delete((Join-Path $pool @(Get-Donors | Where-Object { $_ -like 'stage-*' })[0]), $true)
 
 $bad = New-Checkout $pc 'opus3055exe' 'out_20261223_130000_3' $config
 $null = Invoke-SharedExportImportSeed $pc $bad.Project $engine
@@ -398,7 +420,7 @@ $slotPc = Join-Path $Fixture 'pcslot'
 $job = New-Checkout $slotPc 'playtest_export' 'out_20261223_160000_6' $config
 $slotDir = Join-Path $slotPc 'slots/slot_gpu_1'
 $slotProject = Join-Path $slotDir 'repo/godot'
-$exeItem = Get-Item -LiteralPath $engine
+$sibling = Join-Path $Fixture 'godot4359.exe'
 function Reset-Slot {
   if ([IO.Directory]::Exists((Join-Path $slotPc 'slots'))) { Remove-Item -LiteralPath (Join-Path $slotPc 'slots') -Recurse -Force }
   $null = [IO.Directory]::CreateDirectory($slotDir)
@@ -408,11 +430,32 @@ function Reset-Slot {
   Set-SlotConfig $config
   $null = Invoke-FakeImport $slotProject
   Set-SlotConfig $config
+  Write-SlotDigests
 }
-function Set-SlotConfig($text, $engineLine = "$($exeItem.FullName) $($exeItem.Length) $($exeItem.LastWriteTimeUtc.Ticks)", $pin = $job.Pin, $stamp = 'done', $assets = 2) {
+function Set-SlotConfig($text, $pin = $job.Pin, $stamp = 'done', $assets = 2) {
+  # What Update-SlotImport writes today: the launcher's path, size and time, and no digest of anything it imported.
+  $exeItem = Get-Item -LiteralPath $engine
   Write-Text (Join-Path $slotProject 'project.godot') $text
-  Write-Text (Join-Path $slotProject '.godot/slot_import.json') (ConvertTo-Json @{ pin = $pin; engine = $engineLine; assets = $assets; stamp = $stamp
+  Write-Text (Join-Path $slotProject '.godot/slot_import.json') (ConvertTo-Json @{ pin = $pin; assets = $assets; stamp = $stamp
+    engine = "$($exeItem.FullName) $($exeItem.Length) $($exeItem.LastWriteTimeUtc.Ticks)"
     config = (Get-FileHash -LiteralPath (Join-Path $slotProject 'project.godot')).Hash })
+}
+function Write-SlotDigests($flags = $variant, $stamp = 'done', $firstSource = '') {
+  # What a slot job would have to record as its import ends: a donor manifest's rows, hashed from that import's own files.
+  $rows = @(foreach ($name in 'hit.png', 'made.png') {
+    $options = Join-Path $slotProject "$name.import"
+    $stampFile = Join-Path $slotProject ('.godot/imported/' + (Get-SlotImportBasename "godot/$name") + '.md5')
+    $hashes = [ordered]@{}
+    foreach ($output in (Get-Outputs $name)) { $hashes[$output] = (Get-FileHash -LiteralPath (Join-Path $slotProject ".godot/imported/$output")).Hash }
+    [ordered]@{ path = "$name.import"; source = (Get-FileHash -LiteralPath (Join-Path $slotProject $name)).Hash
+      options = (Get-FileHash -LiteralPath $options).Hash; generated = ($name -ceq 'made.png')
+      sidecar = [Convert]::ToBase64String([IO.File]::ReadAllBytes($options)); stamp = [Convert]::ToBase64String([IO.File]::ReadAllBytes($stampFile))
+      stamp_sha256 = (Get-FileHash -LiteralPath $stampFile).Hash; files = @(Get-Outputs $name); file_hashes = $hashes }
+  })
+  if ($firstSource) { $rows[0].source = $firstSource }
+  Write-Text (Join-Path $slotProject '.godot/slot_import_assets.json') (ConvertTo-Json -Depth 6 ([ordered]@{ version = 1; stamp = $stamp; pin = $job.Pin
+    engine = ((Get-FileHash -LiteralPath $engine).Hash + (Get-FileHash -LiteralPath $sibling).Hash)
+    project = (Get-SharedProjectHash (Join-Path $slotProject 'project.godot')); variant = $flags; assets = $rows }))
 }
 function Test-Slot($label, $status, $pattern, [scriptblock]$change = { }, [scriptblock]$during = $null) {
   Reset-Slot
@@ -424,11 +467,19 @@ function Test-Slot($label, $status, $pattern, [scriptblock]$change = { }, [scrip
   Assert-Lines $result $status $pattern $label
   Assert-That ($slotBefore -ceq (Get-TreeText $slotDir -Times)) "$label : the slot is only read"
   $left = @(if ([IO.Directory]::Exists((Join-Path $job.Project '.godot/imported'))) { [IO.Directory]::GetFiles((Join-Path $job.Project '.godot/imported')) })
-  if ($status -ceq 'fallback') { Assert-That (-not $left.Count) "$label : nothing half copied: $left" }
+  $made = [IO.File]::Exists((Join-Path $job.Project 'made.png.import'))
+  if ($status -ceq 'fallback') { Assert-That (-not $left.Count -and -not $made) "$label : nothing half copied: $left" }
+  else { Assert-That ($left.Count -eq 3 * $result.Assets) "$label : two outputs and one stamp for each asset, nothing else: $left" }
 }
-$one = 'warm copy from idle slot_gpu_1: 1 assets'
+$one = '(?s)slot_gpu_1: 1 assets left to the cold import.*warm copy from idle slot_gpu_1: 1 assets'
 $both = 'warm copy from idle slot_gpu_1: 2 assets'
 $first1 = (Get-Outputs 'hit.png')[0]
+$hitStamp = '.godot/imported/' + (Get-SlotImportBasename 'godot/hit.png') + '.md5'
+# Slots as they are today: finished, idle, on the same commit, and still not proven.
+Test-Slot 'slot without digests' 'fallback' 'slot_gpu_1 not used: its import recorded no digests' { [IO.File]::Delete((Join-Path $slotProject '.godot/slot_import_assets.json')) }
+Test-Slot 'digests of an earlier import' 'fallback' 'its digests belong to another import' { Write-SlotDigests -stamp 'older' }
+Test-Slot 'digests cut short' 'fallback' 'slot_gpu_1 not used' { Write-Text (Join-Path $slotProject '.godot/slot_import_assets.json') '{"version":1,' }
+Test-Slot 'digests with a bad source' 'fallback' 'missing or invalid source hash' { Write-SlotDigests -firstSource 'bad' }
 Test-Slot 'held slot' 'fallback' 'slot_gpu_1 not used: it is held' { Write-Text (Join-Path $slotDir 'hold.txt') 'held' }
 Test-Slot 'leased slot' 'fallback' 'slot_gpu_1 not used' { } { [IO.File]::Open((Join-Path $slotDir '.slot-lease'), 'Open', 'ReadWrite', 'None') }
 Test-Slot 'slot being reset' 'fallback' 'slot_gpu_1 not used' { } { [IO.File]::Open((Join-Path $slotDir '.slot-reset'), 'Open', 'ReadWrite', 'None') }
@@ -436,15 +487,36 @@ Test-Slot 'slot without its lock files' 'fallback' 'slot_gpu_1 not used' { [IO.F
 Test-Slot 'live owner' 'fallback' 'its job is still running' { Write-Text (Join-Path $slotDir 'owner.txt') "job process $PID 1$nl" }
 Test-Slot 'unreadable owner' 'fallback' 'its owner record is unreadable' { Write-Text (Join-Path $slotDir 'owner.txt') 'half a line' }
 Test-Slot 'dead owner' 'seeded' $both { Write-Text (Join-Path $slotDir 'owner.txt') "job process 999999999 1$nl" }
-Test-Slot 'another engine' 'fallback' 'shared pool missing' { Set-SlotConfig $config 'C:/other.exe 1 1' }
-Test-Slot 'another import setting' 'fallback' 'shared pool missing' { Set-SlotConfig $config.Replace('x/y=1', 'x/y=2') }
-Test-Slot 'only another icon' 'seeded' $both { Set-SlotConfig $config.Replace('a.png', 'z.png') }
-Test-Slot 'project.godot changed since its receipt' 'fallback' 'shared pool missing' { Write-Text (Join-Path $slotProject 'project.godot') ($config + '; later') }
-Test-Slot 'unfinished import' 'fallback' 'shared pool missing' { Set-SlotConfig $config -stamp '' }
-Test-Slot 'moved to another commit' 'fallback' 'its import changed' { Set-SlotConfig $config -pin ('a' * 40) }
+$otherImport = 'its import used another engine, other settings or other flags'
+# The launcher's path, size and time stay the same here. Only the engine beside it is new.
+Test-Slot 'engine beside the launcher replaced after the import' 'fallback' $otherImport { Write-Text $sibling 'other engine' }
+Write-Text $sibling 'engine bytes'
+Test-Slot 'another launcher' 'fallback' $otherImport { Write-Text $engine 'console BYTES' }
+Write-Text $engine 'console bytes'
+Test-Slot 'another import setting' 'fallback' $otherImport { Set-SlotConfig $config.Replace('x/y=1', 'x/y=2'); Write-SlotDigests }
+Test-Slot 'other flags' 'fallback' $otherImport { Write-SlotDigests -flags "$variant --extra" }
+Test-Slot 'receipts that disagree' 'fallback' 'its digests belong to another import' { Set-SlotConfig $config.Replace('x/y=1', 'x/y=2') }
+Test-Slot 'only another icon' 'seeded' $both { Set-SlotConfig $config.Replace('a.png', 'z.png'); Write-SlotDigests }
+Test-Slot 'project.godot changed since its receipt' 'fallback' 'it has no finished import' { Write-Text (Join-Path $slotProject 'project.godot') ($config + '; later') }
+Test-Slot 'unfinished import' 'fallback' 'it has no finished import' { Set-SlotConfig $config -stamp '' }
+Test-Slot 'moved to another commit' 'fallback' 'it moved to another commit after its import' {
+  $null = Invoke-Git (Join-Path $slotDir 'repo') @('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'later')
+}
 Test-Slot 'one damaged output' 'seeded' $one { Set-BadBytes (Join-Path $slotProject ".godot/imported/$first1") }
+Test-Slot 'one changed stamp' 'seeded' $one { [IO.File]::AppendAllText((Join-Path $slotProject $hitStamp), $nl) }
 Test-Slot 'one changed picture' 'seeded' $one { Write-Text (Join-Path $slotProject 'hit.png') 'other pixels' }
 Test-Slot 'one changed option' 'seeded' $one { Write-Text (Join-Path $slotProject 'hit.png.import') ((Get-Options 'hit.png') + 'compress/mode=2' + $nl) }
+# Git ignores this file, so neither the commit nor the checkout shows the change. The old output must not travel with it.
+Test-Slot 'one changed ignored option' 'seeded' $one { Write-Text (Join-Path $slotProject 'made.png.import') ((Get-Options 'made.png') + 'compress/mode=2' + $nl) }
+Assert-That (-not [IO.File]::Exists((Join-Path $job.Project 'made.png.import'))) 'the changed ignored option is not copied'
+Test-Slot 'options and stamp left without their picture' 'seeded' $one { [IO.File]::Delete((Join-Path $slotProject 'hit.png')) }
+Test-Slot 'nothing proven' 'fallback' '(?s)2 assets left to the cold import.*slot_gpu_1 not used: no asset matched' {
+  foreach ($name in 'hit.png', 'made.png') { Write-Text (Join-Path $slotProject $name) 'other pixels' }
+}
+Test-Slot 'another picture in the checkout' 'seeded' $one { Write-Text (Join-Path $job.Project 'hit.png') 'new pixels' }
+Write-Text (Join-Path $job.Project 'hit.png') 'pixels of hit.png'
+Test-Slot 'another option in the checkout' 'seeded' $one { Write-Text (Join-Path $job.Project 'hit.png.import') ((Get-Options 'hit.png') + 'compress/mode=2' + $nl) }
+Write-Text (Join-Path $job.Project 'hit.png.import') (Get-Options 'hit.png')
 Test-Slot 'idle slot' 'seeded' "$both, [1-9][0-9]* copied bytes \(slot unchanged\)"
 Assert-That ((Invoke-FakeImport $job.Project) -eq 0) 'the copied import is complete'
 Assert-Lines (Publish-SharedExportDonor $slotPc $job.Project $engine) 'published' 'with 2 assets\z' 'an export warmed by a slot publishes too'

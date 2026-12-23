@@ -275,12 +275,29 @@ $sharedProjectMetadata = @{
   'debug/file_logging/enable_file_logging.pc' = 'true|false'
   'debug/file_logging/log_path' = $sharedProjectText
   'debug/file_logging/max_log_files' = '[0-9]+'
+  'debug/gdscript/warnings/enable' = 'true|false'
+  'debug/gdscript/warnings/renamed_in_godot_4_hint' = 'true|false'
+}
+# The warning levels Godot 4.7.2 knows, read from the engine (shared_godot_exe_selftest.ps1 checks them against it). A name
+# that is not here counts like any other line.
+foreach ($name in 'unassigned_variable', 'unassigned_variable_op_assign', 'unused_variable', 'unused_local_constant',
+    'unused_private_class_variable', 'unused_parameter', 'unused_signal', 'shadowed_variable', 'shadowed_variable_base_class',
+    'shadowed_global_identifier', 'unreachable_code', 'unreachable_pattern', 'standalone_expression', 'standalone_ternary',
+    'incompatible_ternary', 'untyped_declaration', 'inferred_declaration', 'unsafe_property_access', 'unsafe_method_access',
+    'unsafe_cast', 'unsafe_call_argument', 'unsafe_void_return', 'return_value_discarded', 'static_called_on_instance',
+    'missing_tool', 'redundant_static_unload', 'redundant_await', 'missing_await', 'assert_always_true', 'assert_always_false',
+    'integer_division', 'narrowing_conversion', 'int_as_enum_without_cast', 'int_as_enum_without_match',
+    'enum_variable_without_default', 'empty_file', 'deprecated_keyword', 'confusable_identifier', 'confusable_local_declaration',
+    'confusable_local_usage', 'confusable_capture_reassignment', 'confusable_temporary_modification', 'inference_on_variant',
+    'native_method_override', 'get_node_default_without_onready', 'onready_with_export', 'property_used_as_function',
+    'constant_used_as_function', 'function_used_as_property') {
+  $sharedProjectMetadata["debug/gdscript/warnings/$name"] = '[0-2]'
 }
 
 function Get-SharedProjectHash($file) {
-  # SHA-256 of project.godot without its non-import metadata. A setting is left out only when it is on the list above
-  # (or is one GDScript warning level), sits at the top level of its own section and holds one plain value of the
-  # expected type on that line. Anything else is hashed as it stands, and after a line this cannot read, everything is.
+  # SHA-256 of project.godot without its non-import metadata. A setting is left out only when it is on the list above,
+  # sits at the top level of its own section and holds one plain value of the expected type on that line. Anything else
+  # is hashed as it stands, and after a line this cannot read, everything is.
   # Latin-1 keeps every byte, so a file with none of these settings has the same hash as the raw file.
   $latin = [Text.Encoding]::GetEncoding(28591)
   $text = $latin.GetString([IO.File]::ReadAllBytes($file))
@@ -301,7 +318,6 @@ function Get-SharedProjectHash($file) {
         $value = $Matches[2]
         # A hashtable lookup ignores case and Godot's setting names do not.
         $plain = if ($key -ceq $key.ToLowerInvariant()) { $sharedProjectMetadata[$key] }
-        if ($key -cmatch '\Adebug/gdscript/warnings/[a-z0-9_]+\z') { $plain = '[0-9]+|true|false' }
         if ($plain -and $value -cmatch "\A(?:$plain)[ \t]*\z") { continue }
       }
       else { $opaque = $true }
@@ -571,10 +587,13 @@ function Format-SharedImportEvidence($state, $phase) {
 function Read-SharedDonorManifest($snapshotPath) {
   # One donor's ready.json as checked rows. Throws on anything missing, malformed or outside the donor, so no caller
   # (seeding, publishing, the janitor) can act on a manifest another one would have refused.
-  $parsedEntries = [Collections.Generic.List[object]]::new()
   $readyPath = Resolve-SharedSafePath $snapshotPath 'ready.json'
   $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($readyPath))
-  $dataDir = Resolve-SharedSafePath $snapshotPath 'imported'
+  return ,(Read-SharedAssetRows $manifest $snapshotPath (Resolve-SharedSafePath $snapshotPath 'imported'))
+}
+
+function Read-SharedAssetRows($manifest, $snapshotPath, $dataDir) {
+  $parsedEntries = [Collections.Generic.List[object]]::new()
   if (-not [IO.Directory]::Exists($dataDir)) { throw 'missing imported dir' }
   if ($null -eq $manifest -or $null -eq $manifest.PSObject.Properties['assets'] -or $manifest.assets -isnot [Array]) {
     throw 'missing or invalid assets array'
@@ -586,7 +605,8 @@ function Read-SharedDonorManifest($snapshotPath) {
     }
     $res = $entry.path.Substring(0, $entry.path.Length - 7)
     if (-not (Test-SharedRelativePath $res)) { throw 'invalid manifest resource path' }
-    if (-not ($entry.source -is [string]) -or -not $entry.source) { throw 'missing source hash' }
+    # One SHA-256, or a scene's own followed by those of its separate files (Get-SharedImportSourceHash).
+    if (-not ($entry.source -is [string]) -or $entry.source -cnotmatch '\A[0-9a-fA-F]{64}(?:/[0-9a-fA-F]{64})*\z') { throw 'missing or invalid source hash' }
     if (-not ($entry.options -is [string]) -or $entry.options -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'missing options hash' }
     if (-not ($entry.stamp -is [string]) -or -not $entry.stamp) { throw 'missing stamp' }
     $stampBytes = [Convert]::FromBase64String($entry.stamp)
@@ -883,27 +903,68 @@ function Get-SharedSlotBusyReason($slotDir) {
   return ''
 }
 
-function Read-SharedSlotProof($slotDir, $engineLine, $projectHash) {
-  # The slot's own receipt of a finished import, when it was made by this engine under this project.godot; else nothing.
+function Read-SharedSlotProof($slotDir, $compat) {
+  # The rows a slot may lend. slot_import.json says its last import finished; only slot_import_assets.json, written with it,
+  # says what that import was made from and what it produced. Launcher times, Godot's MD5 stamps and the options now on
+  # disk prove neither, so without those digests the slot lends nothing. Throws with the reason.
   $project = Assert-PayloadPath $slotDir 'repo/godot'
   $file = Assert-PayloadPath $project '.godot/slot_import.json'
   $config = Assert-PayloadPath $project 'project.godot'
-  if (-not [IO.File]::Exists($file) -or -not [IO.File]::Exists($config)) { return }
+  if (-not [IO.File]::Exists($file) -or -not [IO.File]::Exists($config)) { throw 'it has no finished import' }
   $proof = ConvertFrom-Json ([IO.File]::ReadAllText($file))
-  if ($null -eq $proof -or $proof.engine -cne $engineLine -or -not $proof.stamp -or $proof.assets -le 0 -or
-      $proof.pin -cnotmatch '\A[0-9a-f]{40}\z' -or $proof.config -ine (Get-FileHash -LiteralPath $config).Hash -or
-      (Get-SharedProjectHash $config) -cne $projectHash) { return }
-  return $proof
+  if ($null -eq $proof -or $proof.stamp -isnot [string] -or -not $proof.stamp -or $proof.assets -le 0 -or
+      $proof.pin -cnotmatch '\A[0-9a-f]{40}\z' -or $proof.config -ine (Get-FileHash -LiteralPath $config).Hash) { throw 'it has no finished import' }
+  $digestFile = Assert-PayloadPath $project '.godot/slot_import_assets.json'
+  if (-not [IO.File]::Exists($digestFile)) { throw 'its import recorded no digests' }
+  $digests = ConvertFrom-Json ([IO.File]::ReadAllText($digestFile))
+  if ($null -eq $digests -or $digests.version -ne 1 -or $digests.stamp -cne $proof.stamp -or $digests.pin -cne $proof.pin -or
+      $digests.project -ine (Get-SharedProjectHash $config)) {
+    throw 'its digests belong to another import'
+  }
+  # The same key as a pool donor: both engine files, the import settings and the flags, all as they were at import time.
+  if ((Get-SharedImportCompat $digests.engine $digests.project $digests.variant) -cne $compat) {
+    throw 'its import used another engine, other settings or other flags'
+  }
+  if ((Get-SharedCheckoutPin $project) -cne $proof.pin) { throw 'it moved to another commit after its import' }
+  return @{ Project = $project; Pin = $proof.pin; Stamp = $proof.stamp
+    Rows = (Read-SharedAssetRows $digests $slotDir (Assert-PayloadPath $project '.godot/imported')) }
 }
 
-function Copy-SharedSlotImports($slotProject, $project) {
+function Read-SharedSlotAsset($row, $slotProject, $project, $ignored) {
+  # One asset's recorded options, stamp and output bytes when the slot still holds exactly what its import recorded and
+  # this checkout has the same source and options; else nothing.
+  $entry = $row.Entry
+  $relative = $entry.path
+  $slotFiles = @{ source = (Resolve-SharedSafePath $slotProject $row.Res); options = (Resolve-SharedSafePath $slotProject $relative)
+    stamp = (Resolve-SharedSafePath $row.DataDir "$($row.Stem).md5") }
+  foreach ($file in $slotFiles.Values) { if (-not [IO.File]::Exists($file)) { return } }
+  $source = Resolve-SharedSafePath $project $row.Res
+  $sidecar = Resolve-SharedSafePath $project $relative
+  if (-not $row.SidecarBytes -or -not [IO.File]::Exists($source) -or
+      (Get-FileHash -LiteralPath $slotFiles.options).Hash -ine $entry.options -or
+      (Get-FileHash -LiteralPath $slotFiles.stamp).Hash -ine (Get-SharedBytesHash $row.StampBytes) -or
+      (Get-SharedImportSourceHash $slotProject $row.Res $slotFiles.source) -ine $entry.source -or
+      (Get-SharedImportSourceHash $project $row.Res $source) -ine $entry.source) { return }
+  # A tracked .import file must match byte for byte; a generated one may be created only where Git ignores it.
+  $hasSidecar = [IO.File]::Exists($sidecar)
+  if ($hasSidecar) { if ((Get-FileHash -LiteralPath $sidecar).Hash -ine $entry.options) { return } }
+  elseif (-not $entry.generated -or -not $ignored.Contains($relative)) { return }
+  $data = [ordered]@{}
+  foreach ($name in $row.Outputs) {
+    $file = Resolve-SharedSafePath $row.DataDir $name
+    if (-not [IO.File]::Exists($file)) { return }
+    $data[$name] = [IO.File]::ReadAllBytes($file)
+    if ((Get-SharedBytesHash $data[$name]) -ine $row.ExpectedHashes[$name]) { return }
+  }
+  return @{ Data = $data; Sidecar = $sidecar; HasSidecar = $hasSidecar }
+}
+
+function Copy-SharedSlotImports($slot, $project) {
   # Private copies, never links: the slot keeps importing into its own files and its permissions stay as they are.
-  $from = Assert-PayloadPath $slotProject '.godot/imported'
   $target = Assert-PayloadPath $project '.godot/imported'
   $links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
   $null = [IO.Directory]::CreateDirectory($target)
-  $sidecars = @(Find-SharedImportSidecars $slotProject)
-  $missing = @($sidecars | Where-Object { -not [IO.File]::Exists((Resolve-SharedSafePath $project $_)) })
+  $missing = @($slot.Rows | ForEach-Object { $_.Entry.path } | Where-Object { -not [IO.File]::Exists((Resolve-SharedSafePath $project $_)) })
   $ignored = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   $gitApp = Get-SharedGodotGitExe
   for ($i = 0; $i -lt $missing.Count; $i += 64) {
@@ -911,67 +972,46 @@ function Copy-SharedSlotImports($slotProject, $project) {
     foreach ($name in (& $gitApp -C $project -c core.quotepath=false check-ignore -- $chunk)) { $null = $ignored.Add($name) }
     if ($LASTEXITCODE -notin 0, 1) { throw 'could not check generated import options' }
   }
-  $assets = 0; $total = 0L
-  foreach ($relative in $sidecars) {
-    $res = $relative.Substring(0, $relative.Length - 7)
-    $stem = Get-SlotImportBasename "godot/$res"
-    $source = Resolve-SharedSafePath $project $res
-    $sidecar = Resolve-SharedSafePath $project $relative
-    $stamp = Resolve-SharedSafePath $target "$stem.md5"
-    $slotStamp = Resolve-SharedSafePath $from "$stem.md5"
-    if (-not [IO.File]::Exists($source) -or [IO.File]::Exists($stamp) -or -not [IO.File]::Exists($slotStamp)) { continue }
-    # A tracked .import file must match byte for byte; a generated one may be created only where Git ignores it.
-    $optionBytes = [IO.File]::ReadAllBytes((Resolve-SharedSafePath $slotProject $relative))
-    $hasSidecar = [IO.File]::Exists($sidecar)
-    if ($hasSidecar) {
-      if ((Get-FileHash -LiteralPath $sidecar).Hash -ine (Get-SharedBytesHash $optionBytes)) { continue }
-    } elseif (-not $ignored.Contains($relative)) { continue }
-    # The slot's stamp names only the source file itself, so a scene with separate textures or buffers is not proven.
-    $sourceHash = Get-SharedImportSourceHash $project $res $source
-    if (-not $sourceHash -or $sourceHash.Contains('/') -or
-        $sourceHash -cne (Get-SharedImportSourceHash $slotProject $res (Resolve-SharedSafePath $slotProject $res))) { continue }
-    $stampBytes = [IO.File]::ReadAllBytes($slotStamp)
-    $stampText = [Text.Encoding]::UTF8.GetString($stampBytes)
-    if ($stampText -cnotmatch '(?m)^source_md5="([0-9a-f]{32})"\r?$' -or
-        $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
-    $data = Get-SharedStampedOutputs $from $stem ([Text.Encoding]::UTF8.GetString($optionBytes)) $stampText
-    if (-not $data) { continue }
-    $outputs = @($data.Keys)
-    if (@($outputs | Where-Object { [IO.File]::Exists((Resolve-SharedSafePath $target $_)) }).Count) { continue }
+  $assets = 0; $total = 0L; $unproven = 0
+  foreach ($row in $slot.Rows) {
+    $stamp = Resolve-SharedSafePath $target "$($row.Stem).md5"
+    if ([IO.File]::Exists($stamp) -or @($row.Outputs | Where-Object { [IO.File]::Exists((Resolve-SharedSafePath $target $_)) }).Count) { continue }
+    # Everything about an asset is read and compared before any of it is written, so one bad file costs one asset.
+    $asset = $null
+    try { $asset = Read-SharedSlotAsset $row $slot.Project $project $ignored } catch { $asset = $null }
+    if (-not $asset) { $unproven++; continue }
     # The receipt goes first, so a stopped copy is cleared like any other seed.
-    [IO.File]::AppendAllLines($links, [string[]]@($outputs | ForEach-Object { "$_`t$(Get-SharedBytesHash $data[$_])" }))
-    foreach ($name in $outputs) {
-      [IO.File]::WriteAllBytes((Resolve-SharedSafePath $target $name), $data[$name])
-      $total += $data[$name].Length
+    [IO.File]::AppendAllLines($links, [string[]]@($row.Outputs | ForEach-Object { "$_`t$($row.ExpectedHashes[$_].ToLowerInvariant())" }))
+    foreach ($name in $row.Outputs) {
+      [IO.File]::WriteAllBytes((Resolve-SharedSafePath $target $name), $asset.Data[$name])
+      $total += $asset.Data[$name].Length
     }
-    if (-not $hasSidecar) { [IO.File]::WriteAllBytes($sidecar, $optionBytes) }
-    [IO.File]::WriteAllBytes($stamp, $stampBytes)
+    if (-not $asset.HasSidecar) { [IO.File]::WriteAllBytes($asset.Sidecar, $row.SidecarBytes) }
+    [IO.File]::WriteAllBytes($stamp, $row.StampBytes)
     $assets++
   }
-  return @{ Assets = $assets; Bytes = $total }
+  return @{ Assets = $assets; Bytes = $total; Unproven = $unproven }
 }
 
 function Import-SharedSlotSeed($root, $project, $exe, $variant) {
-  # Issue 4359: when the pool holds no usable donor, an idle GPU slot lends its finished import. The slot is only read,
+  # Issue 4359: when the pool holds no usable donor, an idle GPU slot may lend its finished import. The slot is only read,
   # under both of its lock files, and any doubt about the slot or an asset leaves that part to the cold import.
+  # No slot job writes slot_import_assets.json yet (Update-SlotImport in jobs/slot_payloads.ps1 would), so until one does
+  # every slot is refused here and the export imports cold.
   $none = @{ Assets = 0; Bytes = 0L; Slot = ''; Notes = @() }
-  # Every slot job imports with exactly these flags, and the slot's receipt does not name them.
-  if ($variant -cne '--headless --import') { return $none }
   $slots = Assert-PayloadPath ([IO.Path]::GetFullPath($root).TrimEnd('\', '/')) 'slots'
   if (-not [IO.Directory]::Exists($slots)) { return $none }
-  $exeFile = Get-Item -LiteralPath $exe -Force
-  $engineLine = "$($exeFile.FullName) $($exeFile.Length) $($exeFile.LastWriteTimeUtc.Ticks)"
-  $projectHash = Get-SharedProjectHash (Assert-PayloadPath $project 'project.godot')
+  $compat = Get-SharedImportCompat (Get-SharedGodotEngineHash $exe) (Get-SharedProjectHash (Assert-PayloadPath $project 'project.godot')) $variant
   $pin = Get-SharedCheckoutPin $project
   $notes = @()
   $choices = @(foreach ($dir in [IO.DirectoryInfo]::new($slots).GetDirectories('slot_gpu_*')) {
     if ($dir.Name -cnotmatch '\Aslot_gpu_[0-9]+\z' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
     try {
-      $proof = Read-SharedSlotProof $dir.FullName $engineLine $projectHash
-      if ($proof) { @{ Name = $dir.Name; Dir = $dir.FullName; Proof = $proof; Same = [int]($proof.pin -ceq $pin) } }
+      $slot = Read-SharedSlotProof $dir.FullName $compat
+      @{ Name = $dir.Name; Dir = $dir.FullName; Stamp = $slot.Stamp; Same = [int]($slot.Pin -ceq $pin); Assets = $slot.Rows.Count }
     } catch { $notes += "$($dir.Name) not used: $($_.Exception.Message)" }
   })
-  foreach ($choice in ($choices | Sort-Object { -$_.Same }, { -[int]$_.Proof.assets }, { $_.Name })) {
+  foreach ($choice in ($choices | Sort-Object { -$_.Same }, { -$_.Assets }, { $_.Name })) {
     $locks = @()
     try {
       foreach ($name in '.slot-lease', '.slot-reset') {
@@ -979,12 +1019,10 @@ function Import-SharedSlotSeed($root, $project, $exe, $variant) {
       }
       $busy = Get-SharedSlotBusyReason $choice.Dir
       if ($busy) { throw $busy }
-      $slotProject = Assert-PayloadPath $choice.Dir 'repo/godot'
-      $proof = Read-SharedSlotProof $choice.Dir $engineLine $projectHash
-      if (-not $proof -or $proof.stamp -cne $choice.Proof.stamp -or (Get-SharedCheckoutPin $slotProject) -cne $proof.pin) {
-        throw 'its import changed'
-      }
-      $copied = Copy-SharedSlotImports $slotProject $project
+      $slot = Read-SharedSlotProof $choice.Dir $compat
+      if ($slot.Stamp -cne $choice.Stamp) { throw 'its import changed' }
+      $copied = Copy-SharedSlotImports $slot $project
+      if ($copied.Unproven) { $notes += "$($choice.Name): $($copied.Unproven) assets left to the cold import, not proven or not the same here" }
       if ($copied.Assets) { return @{ Assets = $copied.Assets; Bytes = $copied.Bytes; Slot = $choice.Name; Notes = $notes } }
       $notes += "$($choice.Name) not used: no asset matched"
     } catch {

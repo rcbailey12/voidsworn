@@ -1,4 +1,6 @@
 @echo off
+rem Only the job head's tail calls this file with a command, and only for a held candidate. See :held_wrap.
+if defined ON_HELD_JW if not "%~1"=="" goto held_wrap
 rem Issue 1663 (Ryan, Nov 22 2026, owner decision 4): the overnight build\export refresh. overnight_export.ps1 queues a
 rem small bat that sets ON_PIN (main's full commit) and ON_DATE (its git %cI date) and calls this from tools_live. It runs
 rem through the job head like any helper job: checks out main (a warm cpu slot once issue 1659 is in, else a fresh
@@ -12,8 +14,9 @@ rem promote). Issue 4359: the attempt folder says how the night ended, and only 
 rem   SKIPPED    a gate no longer held at the start, so nothing was built. done.txt: SKIPPED: why. The queue sees exit 0.
 rem   FAILED     a step failed. done.txt: FAILED: steps
 rem   CANDIDATE  the build passed but its promotion was held, so build\export is still the old one. done.txt:
-rem              PASS CANDIDATE: why. The leading PASS lets the job head clear the checkout, as for any passed attempt.
-rem   PROMOTED   build\export is now this commit. done.txt: PASS
+rem              PASS CANDIDATE: why, from its first write. The leading PASS lets the job head clear the checkout, as for
+rem              any passed attempt.
+rem   PROMOTED   build\export is now this commit and state.txt says so. done.txt: PASS
 rem Built from opus_job_template.bat (issue 1303). Once queued, a bat is never edited: a change ships under a new name.
 setlocal EnableExtensions
 set "ON_HERE=%~dp0"
@@ -61,17 +64,23 @@ rem Anything that stops before a promotion or a held candidate is a failure.
 set "ON_OUTCOME=FAILED"
 call :one new %PIN_NEW%
 if defined PIN_OLD call :one old %PIN_OLD%
->> "%OJ_ST%" echo outcome %ON_OUTCOME% %ON_PIN%
-rem A held candidate gets its own receipt after the job head's plain PASS, so its relay waits for that receipt.
-if "%ON_OUTCOME%"=="CANDIDATE" set "OJ_DEFER_RELAY=1"
+if "%ON_OUTCOME%"=="CANDIDATE" (set "ON_HELD_JW=%JW%" & set "JW=%~f0") else (>> "%OJ_ST%" echo outcome %ON_OUTCOME% %ON_PIN%)
 call "%HEAD%" tail
-set "ON_TAIL=%ERRORLEVEL%"
-if not "%ON_OUTCOME%"=="CANDIDATE" exit /b %ON_TAIL%
-if not "%ON_TAIL%"=="0" exit /b %ON_TAIL%
+exit /b %ERRORLEVEL%
+
+rem ---- job_wrap's end writes a plain PASS, so for a held candidate this file stands in for job_wrap in the head's tail and
+rem writes that attempt's one result itself. Every other command, and every failure, goes to the real job_wrap.
+:held_wrap
+if /i not "%~1"=="end" (call "%ON_HELD_JW%" %* & exit /b)
+if defined JW_REQUEUED (call "%ON_HELD_JW%" end & exit /b)
+if defined JW_FAILED goto held_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ON_HERE%..\overnight_export.ps1" -Candidate "%OJ_OUT%"
-if errorlevel 1 (echo FAILED: the candidate receipt was not written & exit /b 1)
-call :relay "%OJ_OUT%"
-exit /b 0
+if not errorlevel 1 exit /b 0
+call "%ON_HELD_JW%" fail "the candidate receipt could not be written"
+:held_failed
+>> "%OJ_ST%" echo outcome FAILED %ON_PIN%
+call "%ON_HELD_JW%" end
+exit /b
 
 :skipped
 call :relay "%ON_SKIP%"
@@ -111,9 +120,9 @@ popd
 if exist "%VT%\shots\g2_export_log.txt" copy /y "%VT%\shots\g2_export_log.txt" "%O%\g2_export_log.txt" > nul
 if "%ON_RC%"=="3" (set "ON_OUTCOME=CANDIDATE" & call "%JW%" note "candidate built and checked, not promoted; build\export unchanged, see g2_export_log.txt" & exit /b 0)
 if not "%ON_RC%"=="0" (call "%JW%" fail "g2_export, see %O%\g2_export_log.txt" & exit /b 1)
-set "ON_OUTCOME=PROMOTED"
 if not exist "%VT%\overnight_export" mkdir "%VT%\overnight_export"
-powershell -NoProfile -Command "$f = Join-Path $env:VT 'overnight_export\state.txt'; $l = @(); if (Test-Path -LiteralPath $f) { $l = @([IO.File]::ReadAllLines($f) | Where-Object { $_ -notlike 'exported *' }) }; [IO.File]::WriteAllLines($f, [string[]]($l + ('exported ' + $env:ON_PIN)))" >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "could not record the export in overnight_export\state.txt" & exit /b 1)
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $f = Join-Path $env:VT 'overnight_export\state.txt'; $l = @(); if (Test-Path -LiteralPath $f) { $l = @([IO.File]::ReadAllLines($f) | Where-Object { $_ -notlike 'exported *' }) }; [IO.File]::WriteAllLines($f, [string[]]($l + ('exported ' + $env:ON_PIN)))" >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "build\export was replaced, but overnight_export\state.txt could not record it" & exit /b 1)
+set "ON_OUTCOME=PROMOTED"
 >> "%OJ_ST%" echo overnight export: build\export now built from %ON_PIN%
 exit /b 0

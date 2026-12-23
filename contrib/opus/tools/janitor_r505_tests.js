@@ -1942,6 +1942,17 @@ if ([IO.File]::ReadAllText($file) -cne "$($t0.Ticks) $(100MB - 1) $(300GB) light
 if (-not (Get-JanitorBackoff $file $t0.AddHours(1) 300GB $false $low)) { throw 'its own record must rest' }
 Set-JanitorBackoff $file $t0 100MB 300GB $true
 if ([IO.File]::Exists($file)) { throw 'a sweep that freed 100 MB must clear the rest' }
+# A record another program holds: never opened on a low disk, and only a warning otherwise.
+[IO.File]::WriteAllText($file, "$($t0.Ticks) 0 $(300GB) deep")
+$held = [IO.File]::Open($file, 'Open', 'ReadWrite', 'None')
+try {
+  $script:logged = ''
+  if (Get-JanitorBackoff $file $t0.AddHours(1) 25GB $true $low) { throw 'a low disk must not rest' }
+  if ($script:logged) { throw "a low disk must not even open the record: $($script:logged)" }
+  if (Get-JanitorBackoff $file $t0.AddHours(1) 300GB $true $low) { throw 'a held record must not rest' }
+  if ($script:logged -notlike "sweep rest ignored: $file could not be read (*") { throw "no warning for a held record: $($script:logged)" }
+} finally { $held.Dispose() }
+if (-not (Get-JanitorBackoff $file $t0.AddHours(1) 300GB $true $low)) { throw 'the same record rests once it can be read' }
 $folder = Join-Path $Dir 'folder.txt'
 $null = [IO.Directory]::CreateDirectory($folder)
 Set-JanitorBackoff $folder $t0 0 300GB $false
@@ -1990,7 +2001,54 @@ Write-Output 'RULES_OK'
   log = sweep('--live', '10:05');
   assert(!exists(scratch), 'a manual sweep never rests\n' + log);
   assert(!exists(record), 'a sweep that freed 100 MB ends the rest\n' + log);
-  console.log('PASS #4359: a full sweep that frees under 100 MB rests the hourly ones for six hours; low space, a 20 GB loss, a due deep scan, --live and --dry-run still run');
+
+  // The same record while another program holds it. It says "rest", so every sweep below runs in spite of it.
+  const deepRest = first.replace('light', 'deep');
+  fs.writeFileSync(record, deepRest);
+  log = sweep('--after-job', '11:10');
+  assert.match(log, /janitor skipped: the last full sweep freed/, 'the record asks for a rest\n' + log);
+  const holder = put(path.join(fixture, 'hold-record.ps1'), String.raw`param($File, $Janitor, $Mode)
+$held = [IO.File]::Open($File, 'Open', 'ReadWrite', 'None')
+try { & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $Janitor "--$Mode"; $code = $LASTEXITCODE } finally { $held.Dispose() }
+exit $code
+`);
+  const heldSweep = (mode, at, freeMb) => ps(holder, [record, janitor, mode], { USERPROFILE: testProfile, PC_RUN_TEMP: sweepTemp, PC_TEST_MIRROR: '',
+    PC_TEST_JANITOR_NOW: '2026-12-23T' + at + ':00Z', PC_TEST_SPACE_FREE_MB: String(freeMb) });
+  log = heldSweep('low-space', '11:20', 25 * 1024);
+  assert.doesNotMatch(log, /janitor skipped|janitor stopped|sweep rest ignored/, 'at 25 GB free the record is not even opened\n' + log);
+  assert.match(log, /^space freed: /m, log);
+  assert.match(log, /sweep rest not recorded: /, 'and not being able to write it later stops nothing\n' + log);
+  log = heldSweep('after-job', '12:30', 300 * 1024);
+  assert(log.includes('sweep rest ignored: ' + record + ' could not be read ('), log);
+  assert.doesNotMatch(log, /janitor skipped|janitor stopped/, log);
+  assert.match(log, /^space freed: /m, log);
+  assert.equal(fs.readFileSync(record, 'utf8'), deepRest);
+
+  // A deep sweep that reaches the free space target stops there. One that freed 100 MB on the way still ends an older rest.
+  const early = path.join(fixture, 'early-stop', 'pc');
+  for (const name of fs.readdirSync(tools).filter(n => /\.ps1$|^facts\.json$/.test(n))) put(path.join(early, name), fs.readFileSync(path.join(tools, name)));
+  put(path.join(early, 'jobs/slot_payloads.ps1'), fs.readFileSync(path.join(tools, 'jobs/slot_payloads.ps1')));
+  const cacheStep = '  Clear-SharedGodotCache $root $mirror $now $dryRun\n';
+  const source = fs.readFileSync(janitor, 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(source.split(cacheStep).length, 2, 'one shared cache step');
+  // The drive reads 300 GB until that step is done and 500 GB after it, as if the removal had filled the gap.
+  put(path.join(early, 'janitor.ps1'), source.replace(cacheStep, () => cacheStep + "  $env:PC_TEST_SPACE_FREE_MB = '512000'\n"));
+  const earlySweep = (at, megabytes) => {
+    const stage = path.join(pc, 'slots/shared_godot', 'stage-' + 'e'.repeat(40) + '-' + 'f'.repeat(32));
+    fs.truncateSync(put(path.join(stage, 'imported/half.ctex'), ''), megabytes * 1024 * 1024);
+    dateTree(stage, old);
+    fs.writeFileSync(record, first);
+    const text = ps(path.join(early, 'janitor.ps1'), ['--low-space'], { USERPROFILE: testProfile, PC_RUN_TEMP: sweepTemp, PC_TEST_MIRROR: '',
+      PC_TEST_JANITOR_NOW: '2026-12-23T' + at + ':00Z', PC_TEST_SPACE_FREE_MB: '307200' });
+    assert(!exists(stage), text);
+    assert.match(text, /^free space after: 536870912000 bytes/m, text);
+    return text;
+  };
+  log = earlySweep('13:40', 101);
+  assert(!exists(record), 'an early stop after 100 MB ends the rest\n' + log);
+  log = earlySweep('14:50', 1);
+  assert.equal(fs.readFileSync(record, 'utf8'), first, 'an early stop that freed less proves nothing either way\n' + log);
+  console.log('PASS #4359: a full sweep that frees under 100 MB rests the hourly ones for six hours; low space, a 20 GB loss, a due deep scan, a record that cannot be read, --live and --dry-run still run, and any sweep that freed 100 MB ends the rest');
 }
 try {
   if (process.argv.includes('--issue-4359')) {

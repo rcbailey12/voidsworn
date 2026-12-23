@@ -244,13 +244,20 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night, [switch]$Peek) {
 function Get-JanitorBackoff($path, $now, $free, $deep, $low) {
   # Issue 4359: an hourly sweep walks every folder even when there is nothing left to free. After a full sweep that freed
   # under 100 MB the hourly runs rest for six hours. '' means run: the rest is over, the disk is low or lost over 20 GB since
-  # then, or this run also takes the deep scan and that sweep did not. A record this cannot read never delays a run.
-  if (-not (Test-PlainResumeFile $path) -or -not [IO.File]::Exists($path)) { return '' }
-  if ([IO.File]::ReadAllText($path).Trim() -notmatch '\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18}) (light|deep)\z') { return '' }
+  # then, or this run also takes the deep scan and that sweep did not. On a low disk the record is not even opened, and one
+  # this cannot read (held by another program, damaged, not a plain file) never delays or stops a run.
+  if ($free -lt $low) { return '' }
+  try {
+    if (-not (Test-PlainResumeFile $path) -or -not [IO.File]::Exists($path)) { return '' }
+    $record = [IO.File]::ReadAllText($path).Trim()
+  } catch {
+    Log "sweep rest ignored: $path could not be read ($($_.Exception.Message))"
+    return ''
+  }
+  if ($record -notmatch '\A([0-9]{1,18}) ([0-9]{1,18}) ([0-9]{1,18}) (light|deep)\z') { return '' }
   $at = [long]$Matches[1]; $freed = [long]$Matches[2]; $then = [long]$Matches[3]; $kind = $Matches[4]
   $until = $at + [TimeSpan]::FromHours(6).Ticks
-  if ($at -gt $now.Ticks -or $now.Ticks -ge $until -or ($deep -and $kind -cne 'deep') -or
-      $free -lt $low -or $then - $free -gt 20GB) { return '' }
+  if ($at -gt $now.Ticks -or $now.Ticks -ge $until -or ($deep -and $kind -cne 'deep') -or $then - $free -gt 20GB) { return '' }
   return ('the last full sweep freed {0:N1} MB, so the next hourly one is due {1:HH:mm} UTC unless space drops' -f ($freed / 1MB), [DateTime]::new($until))
 }
 function Set-JanitorBackoff($path, $now, $freed, $free, $deep) {
@@ -4207,8 +4214,9 @@ try {
     try { Invoke-Relay2Retention $dryRun }
     catch { Log "relay retention skipped: $($_.Exception.Message)" }
   }
-  # Only a sweep that looked at everything can say there is nothing left: no time cap, no early stop at the target.
-  if (-not $dryRun -and -not $lines.Count -and -not (Test-DeepTarget)) {
+  # Only a sweep that looked at everything can say there is nothing left: no time cap, no early stop at the target. One that
+  # stopped early after freeing 100 MB still ends an older rest.
+  if (-not $dryRun -and ($script:wouldFreeBytes -ge 100MB -or (-not $lines.Count -and -not (Test-DeepTarget)))) {
     try { Set-JanitorBackoff $backoffPath $now $script:wouldFreeBytes (Read-PcFreeBytes $drive) $deepRun }
     catch { Log "sweep rest not recorded: $($_.Exception.Message)" }
   }

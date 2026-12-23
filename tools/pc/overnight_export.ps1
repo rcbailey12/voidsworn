@@ -16,7 +16,8 @@
 # out the job's own OVERNIGHT_EXPORT_*.bat queue entry (and, at promotion, its own Godot and GPU claim, which the export
 # and smoke steps use). Exit 0: go on; exit 3 with "skipped: <reason>": the job ends as skipped, not failed.
 # Issue 4359: with -SkipTo <attempt folder>, a stop at the start is written there as SKIPPED, so a night that built
-# nothing never reads as a pass. -Candidate <attempt folder> marks a passed job whose build was not promoted.
+# nothing never reads as a pass. -Candidate <attempt folder> writes the only result of a passed job whose build was not
+# promoted.
 param([ValidateSet('', 'start', 'promote')][string]$Check = '', [string]$SkipTo = '', [string]$Candidate = '')
 . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 $ErrorActionPreference = 'Stop'
@@ -35,12 +36,15 @@ function Run-Git {
   Invoke-CheckedPCGit $gitExe $args
 }
 
-function Get-GateStop($mode) {
-  # The first gate that does not hold, as text, or '' when all hold. $mode: '' (the decider), 'start' or 'promote'.
+function Get-CentralTime {
   $now = [DateTime]::UtcNow
   if ($test -and $env:PC_TEST_NOW) { $now = [DateTimeOffset]::Parse($env:PC_TEST_NOW).UtcDateTime }
   $zone = if ($unix) { 'America/Chicago' } else { 'Central Standard Time' }
-  $script:central = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($now, $zone)
+  return [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($now, $zone)
+}
+function Get-GateStop($mode) {
+  # The first gate that does not hold, as text, or '' when all hold. $mode: '' (the decider), 'start' or 'promote'.
+  $script:central = Get-CentralTime
   # 1. the night window (the decider also tries once a night, below)
   if ($central.Hour -lt 1 -or $central.Hour -ge 5) { return "outside the 1 to 5 AM Central window ($($central.ToString('HH:mm')))" }
   # 2. the Board's GPU switch
@@ -99,27 +103,54 @@ function Write-SkipReceipt($path, $why) {
   [IO.File]::WriteAllText((Join-Path $attempt 'status.txt'), (($status -join "`r`n") + "`r`n"))
   [IO.File]::WriteAllText((Join-Path $attempt 'done.txt'), "SKIPPED: $why`r`n")
 }
-function Set-CandidateReceipt($path) {
+function Invoke-WithRetry([scriptblock]$step) {
+  # The relay, a virus scan or an open viewer can hold a file for a moment (Windows errors 32 and 33).
+  $deadline = [DateTime]::UtcNow.AddSeconds(10)
+  while ($true) {
+    try { return (& $step) } catch {
+      $io = $_.Exception
+      while ($io.InnerException -and $io -isnot [IO.IOException]) { $io = $io.InnerException }
+      if ($io -isnot [IO.IOException] -or ($io.HResult -band 0xFFFF) -notin 32, 33 -or [DateTime]::UtcNow -ge $deadline) { throw }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+}
+function Write-CandidateReceipt($path) {
+  # done.txt appears once, complete, and never as a plain PASS. When either file cannot be written, status.txt gets its old
+  # length back and there is no done.txt, so the job can still end as FAILED without two results that disagree.
   $attempt = Get-AttemptFolder $path
   $doneFile = Join-Path $attempt 'done.txt'; $statusFile = Join-Path $attempt 'status.txt'
-  if ([IO.File]::ReadAllText($doneFile).Trim() -cne 'PASS') { throw 'the job did not end as PASS, so its own receipt stands' }
+  if ([IO.File]::Exists($doneFile)) { throw 'this attempt already has a result' }
   $why = 'its promotion was held'
   $call = Join-Path $attempt 'out_new/export_call.txt'
   if ([IO.File]::Exists($call)) {
     foreach ($line in [IO.File]::ReadAllLines($call)) { if ($line -match '\AG2_HELD=(.+)\z') { $why = $Matches[1].Trim() } }
   }
   $text = "PASS CANDIDATE: $why; build\export was not replaced"
-  # cmd wrote the status log in its own code page; Latin-1 gives every other byte back unchanged.
-  $latin = [Text.Encoding]::GetEncoding(28591)
-  $status = $latin.GetString([IO.File]::ReadAllBytes($statusFile))
-  $marked = [regex]::Replace($status, '(?m)^done PASS[ \t]*(?=\r?$)', "done $text")
-  if ($marked -ceq $status) { throw 'status.txt has no done PASS line' }
-  [IO.File]::WriteAllBytes($statusFile, $latin.GetBytes($marked))
-  [IO.File]::WriteAllText($doneFile, "$text`r`n")
+  $when = (Get-CentralTime).ToString('yyyy-MM-dd HH:mm') + ' Central'
+  $lines = [Text.Encoding]::ASCII.GetBytes((@("outcome CANDIDATE $env:ON_PIN", "done $text", "all done $when") -join "`r`n") + "`r`n")
+  $ready = "$doneFile.$([guid]::NewGuid().ToString('N')).tmp"
+  $length = -1L
+  try {
+    [IO.File]::WriteAllText($ready, "$text`r`n")
+    $length = Invoke-WithRetry {
+      $status = [IO.File]::Open($statusFile, 'OpenOrCreate', 'Write', 'ReadWrite')
+      try { $old = $status.Seek(0, 'End'); $status.Write($lines, 0, $lines.Length); $old } finally { $status.Dispose() }
+    }
+    Invoke-WithRetry { [IO.File]::Move($ready, $doneFile) }
+  } catch {
+    if ($length -ge 0) {
+      Invoke-WithRetry {
+        $status = [IO.File]::Open($statusFile, 'Open', 'Write', 'ReadWrite')
+        try { $status.SetLength($length) } finally { $status.Dispose() }
+      }
+    }
+    throw
+  } finally { if ([IO.File]::Exists($ready)) { [IO.File]::Delete($ready) } }
   return $text
 }
 
-if ($Candidate) { Write-Output (Set-CandidateReceipt $Candidate); exit 0 }
+if ($Candidate) { Write-Output (Write-CandidateReceipt $Candidate); exit 0 }
 if ($Check) {
   $stop = Get-GateStop $Check
   if ($stop) {
