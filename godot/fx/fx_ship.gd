@@ -993,13 +993,15 @@ func update(fx, dt: float) -> void:
 	_wound_step(fx)
 	# issue 1581 (Nov 21 audit: rear trails lingered as skid marks while the retros braked): once the battle cuts the
 	# drive cold in a flown move, the ribbon behind it shortens fast instead of hanging for its full life
-	# Issue 4391 (Playtest 8 note 020): at rest the leftover wake clears within half a second, faster still once the hull has
-	# turned away from it. Once only a parked ship's one hidden anchor sample is left (_trails_seeded) there is nothing to
-	# clear, so the clock runs normally again. A dead ship's exhaust drains at its own pace.
+	# Issue 4391 (Playtest 8 note 020): from the first frame at rest the leftover wake clears within half a second, faster still
+	# once the hull has turned away from it. This goes by the hull's own motion, not _moving, which holds for 0.4 s for the
+	# engine glow. Once only a parked ship's one hidden anchor sample is left (_trails_seeded) there is nothing to clear, so
+	# the clock runs normally again. A dead ship's exhaust drains at its own pace.
 	if not dead:
-		if _moving > 0.0 and engine_level < 0.12:
-			_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
-		elif _moving <= 0.0 and engine_level <= 1.05 and _trails_has_hist and not _trails_seeded:
+		if moved > 1e-4:
+			if engine_level < 0.12:
+				_trail_extra += dt * (TRAIL_COLD_AGE - 1.0)
+		elif engine_level <= 1.05 and _trails_has_hist and not _trails_seeded:
 			var turned: bool = is_finite(_trail_last_yaw) and absf(angle_difference(_trail_last_yaw, root.global_rotation.y)) > TRAIL_PIVOT
 			_trail_extra += dt * (TRAIL_STOP_AGE * (2.0 if turned else 1.0) - 1.0)
 	_update_trails(fx, moved > 1e-4)
@@ -1225,10 +1227,10 @@ func _update_trails(fx, _moved: bool) -> bool:
 		xfm = xf()
 		if flaring:   # the same pose fx_death._small_pose gives the dying hull
 			xfm = root.global_transform * (get_meta("death_motion") as Transform3D) * (get_meta("death_hull_motion", Transform3D.IDENTITY) as Transform3D)
-	# Issue 4391: only a ship under way, or burning hard on the spot, lays exhaust. _moving holds for 0.4 s after the last
-	# motion, and the idling drive of a hull that had just braked to rest used to grab the old wake again in that time: a new
-	# streak from the nozzle back to the last burn. 0.06 s without motion now counts as rest.
-	var laying: bool = active_burn and not parked_hold and (dead or _moved or _moving > 0.34 or engine_level > 1.05)
+	# Issue 4391: only a hull that moved this frame, or burns hard on the spot, lays exhaust. _moving holds for 0.4 s after the
+	# last motion, and in that time the drive of a hull that had just braked to rest used to take hold of the old wake again: a
+	# new streak from the nozzle back to the last burn.
+	var laying: bool = active_burn and not parked_hold and (dead or _moved or engine_level > 1.05)
 	# The wake keeps its full strength while the ship lays it (dead nozzles too) and behind a dying ship, else it fades out.
 	var full := laying or dead
 	var any_hist := false
@@ -1320,8 +1322,8 @@ static func _trail_upload(mat: ShaderMaterial, hist: Array, data: TrailUniforms 
 		var lvl_s := 0.34 * clampf(float(sample[2]), 0.0, 1.5)
 		if not anchored and count >= 2:
 			var tail_t := float(i) / float(maxi(count - 1, 1))
-			lvl_s = minf(lvl_s, cap_lvl) * (1.0 - 0.65 * tail_t * tail_t)
-			cap_lvl = minf(cap_lvl, lvl_s)
+			cap_lvl = minf(cap_lvl, lvl_s)   # capped before the fade, so the fade never compounds over a long wake
+			lvl_s = cap_lvl * (1.0 - 0.65 * tail_t * tail_t)
 		data.levels[i] = lvl_s
 	mat.set_shader_parameter("pts", data.pts)
 	mat.set_shader_parameter("levels", data.levels)

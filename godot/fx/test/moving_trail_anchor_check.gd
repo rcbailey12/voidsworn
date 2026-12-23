@@ -4,19 +4,32 @@ extends SceneTree
 # nozzle (zero detached stern offset), tapers width from nozzle root to slender tip, encodes strip
 # progress from the fixed strip index, detaches cleanly when the drive cuts cold, and
 # gates ship taper/tail fade behind use_strip_taper while keeping style 3's orange sparkle.
-# Issue 4391 (Playtest 8 note 020): a stopped ship's wake goes out from its far end first, within 0.5 s of the ship counting as
-# stopped and within 0.6 s of the last motion after a flown brake. A hull at rest never draws a new streak back to it, and a
-# hull that pivots away from it drains it faster.
+# Issue 4391 (Playtest 8 note 020): a stopped ship's wake goes out from its far end first and is gone within 0.6 s of the last
+# motion, at 60 and 120 frames a second. From the first frame at rest the hull never takes hold of it again or draws a streak
+# to it, and a hull that pivots away from it drains it faster.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
-const DT := 1.0 / 60.0
+# How a ship comes to rest: seconds of braking with the drive cold, the engine level the battle leaves it at (0.35, or 1.0 in
+# Brisk movement), and how far it turns on the spot straight after its last motion.
+const STOPS := {
+	"hard stop": [0.0, 0.35, 0.0],
+	"flown brake": [0.4, 0.35, 0.0],
+	"short brake": [0.25, 0.35, 0.0],
+	"Brisk hard stop": [0.0, 1.0, 0.0],
+	"Brisk stop": [0.4, 1.0, 0.0],
+	"small correction": [0.0, 0.35, 0.2],
+	"pivot": [0.0, 0.35, 1.05],
+	"pivot to port": [0.0, 0.35, -1.05],
+	"short brake and pivot": [0.25, 0.35, 1.05],
+	"Brisk stop and pivot": [0.4, 1.0, 1.05],
+}
 
 var failures := 0
 var checks := 0
-var seen := {}   # faction -> seconds: stopped, from the last motion, after a brake, after a pivot
+var seen := {}   # the way it stopped -> [shortest, longest] seconds from the last motion to an empty wake
 
 
 func _init() -> void:
@@ -113,14 +126,16 @@ func _run() -> void:
 	fx.remove_ship("cruiser")
 	_released_levels()
 	for faction in ["meridian", "sunward", "eclipse"]:
-		_stopped_wake(world, fx, faction)
+		for hz in [60, 120]:
+			_stopped_wake(world, fx, faction, hz)
 	_kept_wakes(world, fx)
 	fx.queue_free()
 	await process_frame
 	world.queue_free()
 	await process_frame
 	FX.clear_static()
-	print("  wake times %s" % str(seen))
+	for how in seen:
+		print("  %s: wake gone %.3f to %.3f s after the last motion" % [how, seen[how][0], seen[how][1]])
 	print("MOVING_TRAIL_ANCHOR_CHECK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -158,11 +173,23 @@ func _released_levels() -> void:
 	_check(_falls(out) and out[0] == _raw(hist)[0], "a released wake keeps its newest level and never brightens toward its far end %s" % str(out))
 	SHIP._trail_upload(mat, hist.slice(0, 1), null, false)
 	_check(_levels(tr) == _raw(hist.slice(0, 1)), "one lone sample is left as it was")
+	# A steady burn: the fade depends on how far back a sample is, never on how many samples the wake holds.
+	for count in [3, 34, 52, SHIP.TRAIL_PTS]:
+		var steady: Array = []
+		for i in count:
+			steady.append([Vector3(-i, 0, 0), 1.0 - 0.02 * i, 1.5])
+		SHIP._trail_upload(mat, steady, null, false)
+		var lv := _levels(tr)
+		var off := 0.0
+		for i in count:
+			var back := float(i) / float(count - 1)
+			off = maxf(off, absf(lv[i] / 0.51 - (1.0 - 0.65 * back * back)))
+		_check(off < 1e-5 and _falls(lv), "a released wake of %d samples dims smoothly to its far end (middle %.2f, end %.2f)" % [count, lv[count / 2] / 0.51, lv[-1] / 0.51])
 	(tr["mi"] as MeshInstance3D).free()
 
 
-# A ship on a straight burn, stepped the way the battle steps it.
-func _burner(world: Node3D, fx: FX, id: String, faction: String) -> Dictionary:
+# A ship on a straight burn, stepped the way the battle steps it. It then brakes to rest with the drive cold for `brake` s.
+func _burner(world: Node3D, fx: FX, id: String, faction: String, hz := 60, brake := 0.0) -> Dictionary:
 	var body := Node3D.new()
 	world.add_child(body)
 	var mi := MeshInstance3D.new()
@@ -172,10 +199,17 @@ func _burner(world: Node3D, fx: FX, id: String, faction: String) -> Dictionary:
 	body.add_child(mi)
 	fx.add_ship(id, body, {"meshes": [mi], "shielded": false, "faction": faction})
 	fx.set_engine(id, 1.6)
-	for i in 100:
-		body.position.x += 0.3
-		fx.step(DT)
-	return {"id": id, "body": body, "ship": fx.ships[id]}
+	var dt := 1.0 / hz
+	for i in roundi(hz * 5.0 / 3.0):
+		body.position.x += 18.0 * dt
+		fx.step(dt)
+	if brake > 0.0:
+		fx.set_engine(id, 0.06)
+		var frames := roundi(hz * brake)
+		for i in frames:
+			body.position.x += 18.0 * dt * (1.0 - float(i) / frames)
+			fx.step(dt)
+	return {"id": id, "body": body, "ship": fx.ships[id], "dt": dt}
 
 
 func _done(fx: FX, rec: Dictionary) -> void:
@@ -187,77 +221,64 @@ func _lit(ship) -> bool:
 	return ship._trails.any(func(tr: Dictionary) -> bool: return (tr["mi"] as MeshInstance3D).visible)
 
 
-# Steps a hull from its last motion until its wake is gone, turning it on the spot by `turn` on the way. `rest` is the time
-# from when the ship counts as stopped (_moving holds for 0.4 s after the last motion), `all` from the last motion itself.
-func _drain(fx: FX, rec: Dictionary, turn := 0.0) -> Dictionary:
+# Steps a hull from its last motion until its wake is gone, turned on the spot by `turn` at once. Every frame counts, the first
+# one at rest too: that is when an idling drive took hold of the old wake again.
+func _drain(fx: FX, rec: Dictionary, turn: float) -> Dictionary:
 	var ship = rec["ship"]
-	var body: Node3D = rec["body"]
-	var out := {"all": 0.0, "rest": 0.0, "falls": true, "shrinks": true, "free": true, "still": true}
-	var heads: Array = []
-	while _lit(ship) and out["all"] < 4.0:
-		if ship._moving <= 0.0:
-			out["rest"] += DT
-		fx.step(DT)
-		out["all"] += DT
-		if out["all"] < 0.1:   # 0.06 s without motion counts as rest
-			continue
-		body.rotation.y = move_toward(body.rotation.y, turn, 0.1)
-		if heads.is_empty():
-			heads = ship._trails.map(func(tr: Dictionary) -> Array: return [tr["hist"][0], tr["hist"].size()])
+	var out := {"time": 0.0, "falls": true, "loose": true, "still": true}
+	var heads: Array = ship._trails.map(func(tr: Dictionary) -> Array: return [tr["hist"][0], tr["hist"].size()])
+	(rec["body"] as Node3D).rotation.y = turn
+	while _lit(ship) and out["time"] < 4.0:
+		fx.step(rec["dt"])
+		out["time"] += rec["dt"]
 		for ti in ship._trails.size():
 			var tr: Dictionary = ship._trails[ti]
 			if not (tr["mi"] as MeshInstance3D).visible:
 				continue
-			# the newest exhaust is the last to go, right where it was laid
-			out["still"] = out["still"] and tr["hist"][0] == heads[ti][0]
-			out["shrinks"] = out["shrinks"] and tr["hist"].size() <= heads[ti][1]
+			var mat := (tr["mi"] as MeshInstance3D).material_override as ShaderMaterial
+			var front: Vector4 = (mat.get_shader_parameter("pts") as PackedVector4Array)[0]
+			out["loose"] = out["loose"] and is_zero_approx(float(mat.get_shader_parameter("anchor_head")))
+			# the newest exhaust is the last to go, drawn right where it was laid, and nothing is added in front of it
+			out["still"] = out["still"] and tr["hist"][0] == heads[ti][0] and tr["hist"].size() <= heads[ti][1] and Vector3(front.x, front.y, front.z) == heads[ti][0][0]
 			heads[ti][1] = tr["hist"].size()
 			out["falls"] = out["falls"] and _falls(_levels(tr))
-			out["free"] = out["free"] and is_zero_approx(float(((tr["mi"] as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("anchor_head")))
 	return out
 
 
-func _stopped_wake(world: Node3D, fx: FX, faction: String) -> void:
-	# at rest after a plain stop: the battle leaves the drive idling at 0.35
-	var rec := _burner(world, fx, faction + "_stop", faction)
-	_check(_lit(rec["ship"]) and rec["ship"]._trails[0]["hist"].size() > 20, faction + " fixture lays a long wake")
-	fx.set_engine(rec["id"], 0.35)
-	var plain := _drain(fx, rec)
-	_check(plain["rest"] <= 0.5 and plain["rest"] >= 0.1, "%s: a stopped ship clears its wake within 0.5 s, and fades it (%.2f s, %.2f s from the last motion)" % [faction, plain["rest"], plain["all"]])
-	_check(plain["falls"] and plain["shrinks"], faction + ": the wake goes out from its far end, never brighter behind")
-	_check(plain["still"] and plain["free"], faction + ": the hull at rest neither lays fresh exhaust nor grabs the old wake again")
-	# and once it is gone the trail clock runs at the normal rate, with at most the one hidden anchor sample
-	for i in 30:
-		fx.step(DT)
-	var extra: float = rec["ship"]._trail_extra
-	for i in 120:
-		fx.step(DT)
-	_check(rec["ship"]._trail_extra - extra < 0.2 and not _lit(rec["ship"]), "%s: a parked ship with no wake stops ageing it (%.2f)" % [faction, rec["ship"]._trail_extra - extra])
-	_done(fx, rec)
-
-	# the flown stop: drive cold while the retros brake for 0.4 s, then at rest. Timed from the last motion.
-	rec = _burner(world, fx, faction + "_brake", faction)
-	fx.set_engine(rec["id"], 0.06)
-	for i in 24:
-		(rec["body"] as Node3D).position.x += 0.3 * (1.0 - float(i) / 24.0)
-		fx.step(DT)
-	_check(_falls(_levels(rec["ship"]._trails[0])), faction + ": braking already fades the wake from its far end")
-	fx.set_engine(rec["id"], 0.35)
-	var braked := _drain(fx, rec)
-	_check(braked["all"] <= 0.6 and braked["falls"] and braked["still"] and braked["free"],
-		"%s: after a flown brake the wake is gone 0.6 s from the last motion (%.2f s)" % [faction, braked["all"]])
-	_done(fx, rec)
-
-	# a hull that turns on the spot after the stop leaves no streak off its axis
-	var times: Array[float] = []
-	for turn: float in [0.0, 0.2, 1.05, -1.05]:
-		rec = _burner(world, fx, "%s_turn_%.2f" % [faction, turn], faction)
-		fx.set_engine(rec["id"], 0.35)
-		times.append(_drain(fx, rec, turn)["rest"])
+func _stopped_wake(world: Node3D, fx: FX, faction: String, hz: int) -> void:
+	var times := {}
+	for how: String in STOPS:
+		var row: Array = STOPS[how]
+		var tag := "%s, %s at %d fps" % [faction, how, hz]
+		var rec := _burner(world, fx, tag, faction, hz, row[0])
+		var ship = rec["ship"]
+		var tr: Dictionary = ship._trails[0]
+		var gap: float = (tr["hist"][0][0] as Vector3).distance_to(ship.xf() * (tr["p"] as Vector3))
+		_check(_lit(ship) and tr["hist"].size() > 10 and (row[0] == 0.0 or gap > 2.0), "%s: the fixture lays a long wake, and braking leaves a gap behind the hull (%.1f)" % [tag, gap])
+		if row[0] > 0.0:
+			_check(_falls(_levels(tr)), tag + ": braking already fades the wake from its far end")
+		fx.set_engine(rec["id"], row[1])
+		var out := _drain(fx, rec, row[2])
+		times[how] = out["time"]
+		seen[how] = [minf(out["time"], seen.get(how, [INF])[0]), maxf(out["time"], seen.get(how, [0.0, 0.0])[1])]
+		_check(out["time"] <= 0.6, "%s: the wake is gone 0.6 s after the last motion (%.3f s)" % [tag, out["time"]])
+		_check(out["time"] >= (0.1 if row[2] == 0.0 else 0.05) and out["falls"], tag + ": it fades from its far end, never brighter behind, and does not blink out")
+		_check(out["loose"], tag + ": the hull never takes hold of the old wake again")
+		_check(out["still"], tag + ": no fresh exhaust, and no streak from the nozzle to the old wake")
+		if how == "hard stop":
+			# once it is gone the trail clock runs at the normal rate, with at most the one hidden anchor sample
+			for i in hz:
+				fx.step(rec["dt"])
+			var extra: float = ship._trail_extra
+			for i in hz * 2:
+				fx.step(rec["dt"])
+			_check(ship._trail_extra - extra < 0.2 and not _lit(ship), "%s: a parked ship with no wake stops ageing it (%.2f)" % [tag, ship._trail_extra - extra])
 		_done(fx, rec)
-	seen[faction] = [plain["rest"], plain["all"], braked["all"], times[2]].map(func(v: float) -> float: return snappedf(v, 0.01))
-	_check(absf(times[1] - times[0]) < 0.001 and times[2] < times[0] * 0.7 and absf(times[3] - times[2]) < 0.001,
-		"%s: a pivot past 0.30 rad drains the wake faster, a small correction does not %s" % [faction, str(times)])
+	var straight: float = times["hard stop"]
+	var frame := 1.01 / hz   # runs start at different points between two samples, so equal times can land one frame apart
+	_check(absf(times["small correction"] - straight) <= frame and times["pivot"] < straight * 0.7 and absf(times["pivot to port"] - times["pivot"]) <= frame
+		and times["short brake and pivot"] < times["short brake"] * 0.7 and times["Brisk stop and pivot"] < times["Brisk stop"] * 0.7,
+		"%s at %d fps: a pivot past 0.30 rad drains the wake faster from the first frame, a small correction does not %s" % [faction, hz, str(times)])
 
 
 # What must not change: a dying ship's exhaust, and the old ribbon of a nozzle shot out under way.
@@ -268,7 +289,7 @@ func _kept_wakes(world: Node3D, fx: FX) -> void:
 	ship.dead = true
 	var extra: float = ship._trail_extra
 	for i in 60:
-		fx.step(DT)
+		fx.step(rec["dt"])
 	_check(ship._trail_extra == extra and _lit(ship) and _levels(tr) == _raw(tr["hist"]), "a dead ship's exhaust drains at its own pace and strength")
 	_done(fx, rec)
 
@@ -278,7 +299,7 @@ func _kept_wakes(world: Node3D, fx: FX) -> void:
 	ship.dead_nozzles = [0]
 	for i in 12:
 		(rec["body"] as Node3D).position.x += 0.3
-		fx.step(DT)
+		fx.step(rec["dt"])
 	var levels := _levels(tr)
 	_check(levels == _raw(tr["hist"]) and levels[0] == 0.0 and levels[-1] > 0.3, "a nozzle shot out under way keeps its old ribbon and lays dark samples")
 	_done(fx, rec)
