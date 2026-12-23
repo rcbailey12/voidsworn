@@ -112,7 +112,8 @@ where_ryan_plays.bat <40-character commit>
 It is a `staged` job, so each group books its own GPU slot. It never asks for the GPU alone. It stops before any drawing unless:
 
 - the queue started it, as `staged`. A double-click, another queue mode or a swapped job head is refused. The job head, the gate
-  and the `gpu_go.txt` check come only from the `tools_live` version the queue prepared.
+  and the `gpu_go.txt` check come only from the `tools_live` version the queue prepared, never through a linked folder, and every
+  file that version's `hashes.txt` lists must match it.
 - the commit is the head of an open or merged pull request from this repo into `main`. After a merge, give the pull request's last
   head. The merge commit is refused, because no review names it.
 - `All checks` is green there, a code review passed there, and no reviewer holds it.
@@ -127,11 +128,15 @@ How the gate reads a review (comments and review bodies from the owner's account
 | `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
 | `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
 | `MERGE`, `APPROVE`, or GitHub's own approval | nothing. Permission to merge is not a code review |
-| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST` | a hold on the commit it names, or on every commit when it names none, until that reviewer passes this one |
+| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST`, `VETO` | a hold on the commit it names, or on every commit when it names none, until that reviewer passes this one |
 
-A heading such as `## Neon blind review R2` may carry its verdict on a line below it. Under any review heading with no verdict on
-it, picture reviews too, a hold phrase on any line counts. GitHub's `Request changes` holds until an approval whose text is that
-plain `CODE PASS` line.
+The whole comment is read, and a hold on any line beats a pass on any other:
+
+- A heading such as `## Neon blind review R2` may carry its verdict further down. A pass counts only when every line from the heading
+  to the verdict is plain too, so `Lint: PASS` or `Visual review only` in between means no code pass.
+- Below a plain pass, a hold counts when a line gives it as the verdict (`Verdict: FIX FIRST`). Talk about an old one does not.
+- `Visual review only` on any line makes the whole comment a picture verdict.
+- GitHub's `Request changes` holds until an approval whose text is that plain `CODE PASS` line.
 
 Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
 marks that group FAILED, and the next group still runs. The job then ends FAILED and the packet names what is missing.
@@ -146,7 +151,11 @@ marks that group FAILED, and the next group still runs. The job then ends FAILED
 - `packet.json` every file with its size and hash, and each group as ok or with its problems. A group is ok only when every still
   and clip in the plan is there by name, each clip has its frames on disk (600 for the Sun), its log has no script or shader
   error, and its step ended with exit 0 in `steps.txt`. Each of the 24 ship pictures must be the file `look_bench` names for
-  that ship and camera, at that camera's size. A `desk` folder that is a link is refused before anything is written.
+  that ship and camera, at that camera's size, and each picture in the packet has one right path. Every frame of a clip is looked
+  at before it is encoded: one blank frame fails the clip.
+
+Nothing is written over or through a link. The capture script takes a new, empty group folder and refuses one that is there. The
+packet's files are made in a folder of their own and then created in the packet, where nothing may be yet.
 
 The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
 

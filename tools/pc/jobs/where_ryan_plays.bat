@@ -41,6 +41,8 @@ set "OJ_REQUIRE_PREPARED_TOOLS=1"
 set "LIVE=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%TLV%\pc"
 set "HEAD=%LIVE%\jobs\opus_job_head.bat"
 if not exist "%HEAD%" (echo FAILED: no installed job head at %HEAD% & exit /b 2)
+call :trusted
+if errorlevel 1 (echo FAILED: the installed tools are missing, linked or changed & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 call :prepare
@@ -53,13 +55,18 @@ call :packet
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
+rem ---- The commit being judged never supplies its own judge. The head, the watchdog, the gate, the gpu_go.txt check and the
+rem ---- import helper are the installed version's own files: neither they nor any folder from them up to voidsworn_test may be a
+rem ---- link, and each must match hashes.txt when that lists it. hashes.txt does not list the last three yet, so their hashes are
+rem ---- logged. This runs before the head is called, and once more before the gate.
+:trusted
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $root = [IO.Path]::GetFullPath((Join-Path $env:USERPROFILE 'Downloads\voidsworn_test')); function Test-Place($path) { $file = Get-Item -LiteralPath $path -Force; $at = $file; while ($at) { if ($at.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ($at.FullName + ' is a link') }; if ($at.FullName -eq $root) { return $file }; if ($at -is [IO.FileInfo]) { $at = $at.Directory } else { $at = $at.Parent } }; throw ($path + ' is not under ' + $root) }; $list = Test-Place (Join-Path (Split-Path -Parent $env:LIVE) 'hashes.txt'); $listed = @{}; foreach ($line in [IO.File]::ReadAllLines($list.FullName)) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }; if (-not $listed.ContainsKey('jobs\opus_job_head.bat')) { throw 'hashes.txt does not list the job head' }; $gate = 'jobs\where_ryan_plays_sheets.py', 'capture_preflight.ps1', 'jobs\look_bench_import.bat'; foreach ($name in @($listed.Keys) + $gate) { $file = Test-Place (Join-Path $env:LIVE $name); $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); if ($listed.ContainsKey($name) -and $listed[$name] -ne $hash) { throw ($name + ' differs from hashes.txt') }; if ($gate -contains $name) { Write-Output ('installed ' + $hash + ' ' + $name) } }"
+exit /b %ERRORLEVEL%
+
 rem ---- the gate, then one pinned checkout. A failure here stops the job: there is nothing worth drawing.
 :prepare
-rem The commit being judged never supplies its own judge: the gate, the gpu_go.txt check and the import helper come from the
-rem installed version whose head and watchdog init has just checked by hash. hashes.txt does not list these three yet, so
-rem they are held to that folder, may not be links, must match hashes.txt once it lists them, and their hashes are logged.
 if /i not "%OJ_HERE%"=="%LIVE%\jobs\" (call "%JW%" fail "the job head is not the installed copy" & exit /b 1)
-powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $listed = @{}; foreach ($line in [IO.File]::ReadAllLines((Join-Path (Split-Path -Parent $env:LIVE) 'hashes.txt'))) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }; foreach ($name in 'jobs\where_ryan_plays_sheets.py', 'capture_preflight.ps1', 'jobs\look_bench_import.bat') { $file = Get-Item -LiteralPath (Join-Path $env:LIVE $name) -Force; if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ($name + ' is a link') }; $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); if ($listed.ContainsKey($name) -and $listed[$name] -ne $hash) { throw ($name + ' differs from hashes.txt') }; Write-Output ('installed ' + $hash + ' ' + $name) }" >> "%OJ_ST%" 2>&1
+call :trusted >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "the installed gate files are missing, linked or changed" & exit /b 1)
 set "PC_GPU_MODE=none"
 set "JW_STEP=gate" & call "%JW%" run 300 "%JW_PIL%" -I "%LIVE%\jobs\where_ryan_plays_sheets.py" gate --commit %PIN_HEAD% > "%OJ_OUT%\gate.txt" 2>&1
@@ -81,12 +88,18 @@ mkdir "%RAW%"
 if errorlevel 1 (call "%JW%" fail "create the raw picture folder" & exit /b 1)
 exit /b 0
 
-rem ---- gpu_go.txt is read again before every group, so clearing it stops the job at the next one.
+rem ---- gpu_go.txt is read again before every group, so clearing it stops the job at the next one. A group makes its own
+rem ---- folder: one that is already there, a link most of all, was put there by something else.
 :cleared
+if exist "%RAW%\%~1" goto taken
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%LIVE%\capture_preflight.ps1" -Gpu >> "%OJ_ST%" 2>&1
 if not errorlevel 1 exit /b 0
 >> "%OJ_OUT%\steps.txt" echo %~1 not-drawn-gpu-not-cleared
 set "JW_CONTINUE=1" & call "%JW%" fail "%~1 not drawn, the GPU is no longer cleared"
+exit /b 1
+:taken
+>> "%OJ_OUT%\steps.txt" echo %~1 not-drawn-folder-was-there
+set "JW_CONTINUE=1" & call "%JW%" fail "%~1 not drawn, its picture folder was already there"
 exit /b 1
 
 rem ---- the eight ships at cameras 26, 60 and 170, on the look bench

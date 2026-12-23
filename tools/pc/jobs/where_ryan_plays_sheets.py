@@ -20,6 +20,8 @@ check  Checks a finished packet again: the plan, sheet sizes, hashes and picture
 Exit 0 complete, 1 something is missing, 2 refused, 3 a contact sheet is over the height limit.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -39,6 +41,7 @@ FULL_SHA = re.compile(r'[0-9a-f]{40}')
 SHEET_W, SHEET_MAX_H = 1280, 720
 BG, FG, DIM = (14, 15, 18), (225, 228, 232), (150, 155, 162)
 HEAD, LABEL, GAP = 40, 24, 8
+WORKERS = 4   # frames checked at once: this runs beside other jobs on the PC
 BENCH_CELL, BENCH_CAM = (400, 240), 170   # look_bench.gd FLEET_CELL: one fleet picture at camera 170, larger as the camera nears
 
 
@@ -74,41 +77,34 @@ SEATS = ('Artoo', 'Astra', 'Neon', 'Opus', 'Fable', 'Sonnet', 'Muse', 'Rey', 'De
 SEAT = re.compile(r'\b(%s)\b' % '|'.join(SEATS), re.I)
 REVIEW_WORD = re.compile(r'\b(re-?|cross-?)?(review(ed)?|verdict|look|audit)\b', re.I)
 VISUAL = re.compile(r'\b(visuals?|look|pictures?|screenshots?|clips?|audio|sound)\b', re.I)
-HOLD = r'(?:FIX[\s_-]+FIRST|BLOCKING|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES' \
-       r'|DO[\s_-]+NOT[\s_-]+MERGE|COMBINE[\s_-]+FIRST)\b'
-# A hold counts in capitals anywhere in the header, or in any case where a verdict stands.
+HOLD = r'(?<![.\w])(?:FIX[\s_-]+FIRST|BLOCKING|REQUEST(?:ING)?[\s_-]+CHANGES|CHANGES[\s_-]+REQUESTED|APPROVE[\s_-]+WITH[\s_-]+CHANGES' \
+       r'|DO[\s_-]+NOT[\s_-]+MERGE|COMBINE[\s_-]+FIRST|VETO)\b(?!\[)'
+# A hold counts in capitals anywhere in a line, or in any case where a verdict stands.
 VERDICT_SPOT = r'(?:^|[:|(]|\bverdict\b|\bstill\b)[\s:|(]*'
-HOLDS = (re.compile(r'\b' + HOLD), re.compile(VERDICT_SPOT + HOLD, re.I))
+HOLDS = (re.compile(HOLD), re.compile(VERDICT_SPOT + HOLD, re.I))
+# Below a plain pass, "this supersedes my FIX FIRST" is history. There only a line that gives the verdict is a hold: the hold
+# opens the line, or follows a short label ("Code verdict: FIX FIRST", "| Captures | FIX FIRST |").
+VERDICT_LINE = re.compile(r'^[\W_]*(?:[\w .&/-]{0,40}(?:[:|]|\b(?i:verdict|decision|status|result)\b(?:\s+is)?)[\W_]*)?(?:' + HOLD + r'|(?i:(?<=verdict: )' + HOLD + r'))(?!\W*(?i:none|nothing|no|n/?a|0)\b)')
 # MERGE and APPROVE are not here: permission to merge is not a code review.
 PASS_WORDS = re.compile(r'\b(CODE PASS)\b|' + VERDICT_SPOT + r'(PASS)\b', re.I)
-FULL, SHORT = re.compile(r'\b[0-9a-f]{40}\b'), re.compile(r'\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,39}\b')
+WITHDRAWN = re.compile(r'\b(withdr[ae]w\w*|retract\w*|rescind\w*|revok\w*)\b', re.I)
+FULL, SHORT = re.compile(r'\b[0-9a-f]{40}\b'), re.compile(r'\b(?=[a-f]*\d)[0-9a-f]{7,39}\b')
+# A commit that is only what the reviewed one was compared with
+BASIS = re.compile(r'\b(?:base|main|from|was|since|over|vs|against|delta|parent)\b[\s:(]*(?:main\s+)?[0-9a-f]{7,40}\b')
 # All a passing header may hold besides the seat, one commit and the verdict. Anything else ("pending", "old", "base") and
 # it is not a plain pass.
-PLAIN = re.compile(r'\b(blind|technical|code|independent|final|(re-?|cross-?)?review(ed)?|verdict|via|antigravity|chair|r\d+|round'
-                   r'|low|med|medium|high|xhigh|max|at|on|for|to|the|exact|head|commit|sha|pinned|pull request|pr|issue|refs?)\b'
-                   r"|['\u2019]s\b|#\d+|\b\d+(\.\d+)*\b|[\s()|,.:;]+", re.I)
+PLAIN = re.compile(r'\b(?:pull request|pr|issue|refs?)\s*#?\d+\b|\b(blind|technical|code|independent|final|(re-?|cross-?)?review(ed)?|verdict|via'
+                   r'|antigravity|chair|r\d+|round|low|med|medium|high|xhigh|max|at|on|for|to|the|exact|head|commit|sha|pinned|pull request|pr|issue|refs?)\b'
+                   r"|['\u2019]s\b|#\d+|\b\d{1,2}(\.\d+)*\b|[\s()|,.:;]+", re.I)
 
 
 def gives_hold(line):
     return any(pattern.search(line) for pattern in HOLDS)
 
 
-def header_of(body):
-    """The line that carries the verdict, markup removed. A review heading with no verdict on it ("## Neon blind review R1",
-    "## Astra look R2") is joined to its verdict below. Any hold phrase below it counts. A pass counts only under a plain
-    heading that names its reviewer."""
-    lines = [re.sub(r'^[#\s]+|[*`]', '', line).strip() for line in (body or '').strip('\ufeff \r\n\t').splitlines()]
-    lines = [line for line in lines if line] or ['']
-    first, below = lines[0], lines[1:]
-    seat, plain = SEAT.search(first), not plain_rest(VISUAL.sub('', first))
-    if not REVIEW_WORD.search(first) or not (seat or plain) or gives_hold(first) or PASS_WORDS.search(first):
-        return first
-    none = len(below)
-    hold = next((i for i, line in enumerate(below) if gives_hold(line)), none)
-    passed = next((i for i, line in enumerate(below[:11]) if seat and plain and PASS_WORDS.search(line)), none)
-    # A code review's first verdict is its verdict. A picture review may pass one picture and hold the next, so there a hold wins.
-    at = hold if hold < none and (hold < passed or VISUAL.search(first)) else passed
-    return first if at == none else first + ' : ' + below[at]
+def only_looked(line):
+    """'Visual review only' and the like, on any line, limits the whole comment to the pictures."""
+    return re.search(r'\b(visuals?|look|pictures?|screenshots?|clips?)(\s+\w+)?\s+only\b|\bonly\s+(\w+\s+){0,2}(visuals?|look|pictures?|screenshots?|clips?)\b', line, re.I)
 
 
 def plain_rest(text):
@@ -116,34 +112,69 @@ def plain_rest(text):
     return PLAIN.sub('', SEAT.sub('', FULL.sub('', text)))
 
 
-def read_verdict(body):
-    """(reviewer, 'code' or 'visual', 'hold', 'pass' or 'unclear', commits) for a review, else None. Doubt never passes."""
-    header = header_of(body)
-    hold = min((h for h in (pattern.search(header) for pattern in HOLDS) if h), key=lambda h: h.start(), default=None)
-    word = PASS_WORDS.search(header)
-    first = hold or word
-    if not first:
+def commits_in(text):
+    text = BASIS.sub(' ', text.lower())
+    return set(FULL.findall(text)) | set(SHORT.findall(text))
+
+
+def reviewer(before, line):
+    """The seat named before the verdict, or right after one that opens the line. A name further on is only mentioned."""
+    named = {name.title() for name in SEAT.findall(before.strip(' :|(') or line)}
+    return next((name for name in SEATS if name.title() in named), '')
+
+
+def read_pass(lines, bare):
+    """(reviewer, kind, plain, commits) of the pass this comment gives, or None. Everything from the first line down to the
+    verdict has to be plain, so no line in between ("Lint: PASS", "Visual review only") can be skipped over."""
+    end = 0
+    if bare:
+        end = next((i for i, line in enumerate(lines) if re.search(r'\bCODE PASS\b', line, re.I)),
+                   next((i for i, line in enumerate(lines) if PASS_WORDS.search(line)), 0))
+    text = ' : '.join(lines[:end + 1])
+    word = PASS_WORDS.search(text)
+    if not word or (text[:word.start()].strip() and not REVIEW_WORD.search(text)):
         return None
-    before = header[:first.start()].strip()
-    # A line with no review word still counts when the verdict opens it, or, for a hold, right after a name ("Board: FIX FIRST").
-    if before and not REVIEW_WORD.search(header) and not (hold and SEAT.search(before) and not plain_rest(before)):
+    seat = reviewer(lines[0] if end else text[:word.start()], text)
+    if not seat:
         return None
-    # The reviewer is named before the verdict, or right after one that opens the line. A name further on is only mentioned.
-    seats = {name.title() for name in SEAT.findall(before or header)}
-    seat = next((name for name in SEATS if name.title() in seats), '')
-    if not seat and not hold:
-        return None
-    named = set(FULL.findall(header.lower()))
-    said = '' if hold else (word[1] or word[2]).upper()
-    kind = 'visual' if VISUAL.search(header) or said == 'PASS' else 'code'   # a bare PASS is the visual verdict
-    if hold:
-        return seat or 'a reviewer with no name', kind, 'hold', named
     at = word.span(1) if word[1] else word.span(2)
-    rest = header[:at[0]] + ' ' + header[at[1]:]
-    if kind == 'visual':
-        rest = VISUAL.sub('', rest)
-    clear = len(named) == 1 and not SHORT.search(FULL.sub('', header.lower())) and not plain_rest(rest)
-    return seat, kind, 'pass' if clear else 'unclear', named
+    rest, named = text[:at[0]] + ' ' + text[at[1]:], set(FULL.findall(text.lower()))
+    look = VISUAL.search(text) or not word[1] or any(only_looked(line) for line in lines)   # a bare PASS is the visual verdict
+    plain = len(named) == 1 and not SHORT.search(FULL.sub('', text.lower())) and not plain_rest(VISUAL.sub('', rest) if look else rest)
+    return seat, 'visual' if look else 'code', plain, named
+
+
+def read_verdict(body):
+    """(reviewer, 'code' or 'visual', 'hold', 'pass' or 'unclear', commits) for a review, else None. The whole comment is
+    read: a hold on any line beats a pass on any other, and doubt never passes. A hold with no commit has an empty set."""
+    text = re.sub(r'(?ms)^\s*<!--.*?-->[ \t]*$', '', (body or '').strip('\ufeff'))
+    lines = [re.sub(r'^[#\s]+|[*`]', '', line).strip() for line in text.splitlines()]
+    lines = [line for line in lines if line] or ['']
+    first = lines[0]
+    named, plain = SEAT.search(first), not plain_rest(re.sub(HOLD, '', VISUAL.sub('', first)))
+    review = REVIEW_WORD.search(first) and (named or plain)
+    given = read_pass(lines, review and named and plain)   # below a heading a pass is read only when the heading is plain
+    sure = given and given[1:3] == ('code', True)
+    holds = []
+    if gives_hold(first):
+        before = first[:min(h.start() for h in (pattern.search(first) for pattern in HOLDS) if h)].strip()
+        # Without a review word it counts when the verdict opens the line, or right after a name ("Board: FIX FIRST").
+        if review or REVIEW_WORD.search(first) or not before or SEAT.search(before) and not plain_rest(before):
+            holds.append((reviewer(before, first), before or first, commits_in(first)))
+    if review:
+        for line in lines[1:]:
+            if VERDICT_LINE.search(line) if sure else gives_hold(line):
+                commits = commits_in(line)
+                if not (sure and commits and not any(full.startswith(c) for c in commits for full in given[3])):   # else it is an older commit's
+                    # A plain first line names the commit under review. One with more words may name an earlier round's.
+                    holds.append((reviewer(first, first), first, commits or (commits_in(first) if plain else set())))
+    if holds:
+        look = all(VISUAL.search(where) for _, where, _ in holds)   # by the heading alone: a picture pass must not lift a code hold
+        commits = set() if any(not c for *_, c in holds) else set().union(*(c for *_, c in holds))
+        return next((seat for seat, *_ in holds if seat), 'a reviewer with no name'), 'visual' if look else 'code', 'hold', commits
+    if review and named and WITHDRAWN.search(first):
+        return reviewer('', first), 'code', 'unclear', commits_in(first)
+    return given and (given[0], given[1], 'pass' if given[2] else 'unclear', given[3])
 
 
 def standing_verdicts(sha, comments, reviews):
@@ -166,10 +197,12 @@ def standing_verdicts(sha, comments, reviews):
             continue
         seat, kind, word, commits = verdict
         commits = commits or ({on} if on else set())
+        about = not commits or any(sha.startswith(commit) for commit in commits)
         if word == 'hold':
-            if not commits or sha in commits:
+            # A hold on another commit does not count here, unless its text or GitHub's own pin names this one after all.
+            if about or on == sha or sha[:7] in note['body'].lower():
                 standing[seat, kind] = 'hold'
-        elif sha in commits or not commits:
+        elif about:
             if word == 'pass' and on in (None, sha):
                 standing[seat, kind] = 'pass'
                 if kind == 'visual':
@@ -268,6 +301,15 @@ def job_folder(out, *parts):
     return folder
 
 
+def raw_folder(raw, gid):
+    """RAW/<group>, where one group's pictures are. Neither it nor RAW may be a link, and it is never the shared Desk."""
+    raw = Path(os.path.abspath(raw))
+    folder = raw / leaf(gid)
+    if is_desk(folder) or Path(os.path.realpath(folder)) != Path(os.path.realpath(raw.parent), raw.name, gid):
+        raise ValueError('%s is a link that leads out of the job folder' % folder)
+    return folder
+
+
 def packet_folder(out):
     desk = job_folder(out)
     if desk.exists() and any(desk.iterdir()):
@@ -293,15 +335,24 @@ def inside(folder, name):
     return path
 
 
-def bench_picture(folder, sky, code, cam, name):
-    """look_bench's picture of this hull at this camera. Its name carries both (NN_CODE.png at 170, NN_CODE__cCAM.png nearer)
-    and no part of the path may be a link, so no two rows can share one file."""
-    suffix = '' if cam == BENCH_CAM else '__c%d' % cam
-    if not re.fullmatch(r'fleet/%s/\d{2,3}_%s%s\.png' % (re.escape(sky), re.escape(code), suffix), str(name)):
-        raise ValueError('%s is not the look_bench picture of %s at camera %d' % (name, code, cam))
+def bench_picture(folder, row, order, code, cam, name):
+    """look_bench's picture of this hull at this camera. It numbers hulls by their place in hull_table.gd, so there is one
+    right name: NN_CODE.png at 170, NN_CODE__cCAM.png nearer. With no links allowed, no two rows can share one file."""
+    want = 'fleet/%s/%02d_%s%s.png' % (row['sky'], order.index(code), code, '' if cam == BENCH_CAM else '__c%d' % cam)
+    if name != want:
+        raise ValueError('%s is not the look_bench picture of %s at camera %d, %s' % (name, code, cam, want))
     if Path(os.path.realpath(Path(folder) / name)) != Path(os.path.realpath(folder)) / name:
         raise ValueError('%s leads out of %s' % (name, folder))
     return Path(folder) / name
+
+
+def create(path, data):
+    """Writes a file that must not be there yet, so a hard link or symlink put in its place is refused and never written through."""
+    try:
+        with open(path, 'xb') as new:
+            new.write(data)
+    except FileExistsError:
+        raise Refused('%s was already there: something else is writing in this job folder' % path)
 
 
 # ---------------------------------------------------------------- pictures
@@ -371,7 +422,7 @@ class Packet:
 
     # -- reading
 
-    def open(self, path, size=None):
+    def open(self, path, size=None, exact=False):
         """A capture with the pixels under its stamp put back and any footer cut off, plus its provenance record."""
         record = self.tools.verify(path)
         wrong = {s['source_commit'] for s in record['sources']} - {self.commit}
@@ -379,10 +430,12 @@ class Packet:
             raise ValueError('%s was drawn from %s, not %s' % (path.name, ', '.join(sorted(wrong)), self.commit))
         image = self.tools.open_picture(path, required=True).convert('RGB')
         if size:
-            if image.width != size[0] or image.height < size[1]:
+            if image.width != size[0] or image.height < size[1] or exact and image.height != size[1]:
                 raise ValueError('%s is %dx%d, not %dx%d' % (path.name, *image.size, *size))
             image = image.crop((0, 0, *size))
-        why = fault(image)
+        # A JPEG smears its stamp a few pixels up, which is enough to make a flat frame look drawn. Look above that.
+        top = record['stamp_box'][1] - 16 if path.suffix == '.jpg' else image.height
+        why = fault(image.crop((0, 0, image.width, max(1, top))))
         if why:
             raise ValueError('%s %s' % (path.name, why))
         return image, record
@@ -399,9 +452,22 @@ class Packet:
 
     # -- writing
 
+    @contextmanager
+    def making(self):
+        """A new folder in the job folder, gone again afterwards. Tools that overwrite, like ffmpeg, only ever write in here."""
+        with tempfile.TemporaryDirectory(prefix='making_', dir=self.desk.parent, ignore_cleanup_errors=True) as new:
+            yield Path(new)
+
     def place(self, kind, name):
         """Where a packet file goes. Its folder must really be this packet's own, and the name must stay in it."""
         return inside(job_folder(self.desk.parent, kind), name)
+
+    def publish(self, made, path):
+        """Copies a finished file, and its stamp record if it has one, to a place in the packet where nothing is yet."""
+        side = self.tools.sidecar(made)
+        create(path, made.read_bytes())
+        if side.is_file():
+            create(self.tools.sidecar(path), side.read_bytes())
 
     def keep(self, kind, path, group, codes, **facts):
         data = path.read_bytes()
@@ -423,7 +489,9 @@ class Packet:
             image = shot['image'] if (w, h) == shot['image'].size else shot['image'].resize((w, h), Image.Resampling.LANCZOS)
             canvas.paste(image, (x, HEAD + y))
             draw.text((x, HEAD + y + h + 3), '%s   %s' % (shot['code'], shot['label']), font=font(15), fill=FG)
-        self.tools.save_picture(canvas, path, self.stage, sources=records)
+        with self.making() as new:
+            self.tools.save_picture(canvas, new / path.name, self.stage, sources=records)
+            self.publish(new / path.name, path)
         width, height = check_sheet(path)
         return self.keep('sheet', path, group, sorted({s['code'] for s in shots}), width=width, height=height,
                          shots=[s['file'] for s in shots])
@@ -432,16 +500,17 @@ class Packet:
         from PIL import Image, ImageChops, ImageDraw
         x, y, w, h = shot.get('crop') or (0, 0, *shot['image'].size)
         pixels = shot['image'].crop((x, y, x + w, y + h))
-        stem = Path(shot['file']).stem
-        path = self.place('crops', (stem if stem.startswith(group) else group + '_' + stem) + '.png')
+        path = self.place('crops', crop_name(group, shot['file']))
         foot = self.footer_height(path.name, [shot['record']], w)
         canvas = Image.new('RGB', (w, h + LABEL + foot), BG)
         canvas.paste(pixels, (0, 0))
         ImageDraw.Draw(canvas).text((GAP, h + 3), '%s   %s' % (shot['code'], shot['label']), font=font(15), fill=FG)
-        self.tools.save_picture(canvas, path, self.stage, sources=[shot['record']])
-        with Image.open(path) as saved:
-            if ImageChops.difference(saved.convert('RGB').crop((0, 0, w, h)), pixels).getbbox():
-                raise ValueError('%s: the stamp or label touched the picture' % path.name)
+        with self.making() as new:
+            self.tools.save_picture(canvas, new / path.name, self.stage, sources=[shot['record']])
+            with Image.open(new / path.name) as saved:
+                if ImageChops.difference(saved.convert('RGB').crop((0, 0, w, h)), pixels).getbbox():
+                    raise ValueError('%s: the stamp or label touched the picture' % path.name)
+            self.publish(new / path.name, path)
         self.keep('crop', path, group, [shot['code']], width=w, height=h, shots=[shot['file']])
 
     def clip(self, group, folder, clip, least, most):
@@ -454,16 +523,16 @@ class Packet:
         if not least <= len(frames) <= most or clip['fps'] != self.plan['clip_fps']:
             raise ValueError('clip %s: %d frames at %s a second, the plan needs %s at %d' % (
                 clip['id'], len(frames), clip['fps'], least if least == most else 'at least %d' % least, self.plan['clip_fps']))
-        for i, frame in enumerate(frames):
-            if i in (0, len(frames) // 2, len(frames) - 1):
-                self.open(frame)   # the whole stamp, commit and blank check
-                continue
-            record = json.loads(self.tools.sidecar(frame).read_text(encoding='utf-8'))
-            if record['source_commit'] != self.commit or record['image_sha256'] != hashlib.sha256(frame.read_bytes()).hexdigest():
-                raise ValueError('clip %s: frame %d is not the one this commit drew' % (clip['id'], i))
+        # Every frame: its stamp, its commit, its size and that it shows something. One black frame is a flash Ryan would see.
+        with ThreadPoolExecutor(WORKERS) as pool:
+            for _ in pool.map(lambda frame: self.open(frame, self.plan['resolution'], exact=True) and None, frames):
+                pass
         path = self.place('clips', clip['id'] + '.mp4')
-        self.run_ffmpeg('-framerate', str(clip['fps']), '-i', str(source / 'f_%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-                        '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(path))
+        with self.making() as new:
+            made = new / path.name
+            self.run_ffmpeg('-framerate', str(clip['fps']), '-i', str(source / 'f_%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+                            '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(made))
+            self.publish(made, path)
         counted = re.findall(r'frame=\s*(\d+)', self.run_ffmpeg('-i', str(path), '-map', '0:v', '-f', 'null', '-'))
         if not counted or int(counted[-1]) != len(want):
             raise ValueError('%s holds %s frames, not %d' % (path.name, counted[-1:] or 'no', len(want)))
@@ -481,7 +550,7 @@ class Packet:
     # -- the groups
 
     def look_bench_group(self, row, note):
-        folder = self.raw / row['id']
+        folder, order = raw_folder(self.raw, row['id']), fleet_order()
         report = json.loads((folder / 'bench.json').read_text(encoding='utf-8'))
         if report.get('commit') != self.commit:
             raise ValueError('bench.json is for commit %r' % report.get('commit'))
@@ -493,7 +562,7 @@ class Packet:
                 try:
                     if [key for key, _ in listed].count((code, cam)) != 1:
                         raise ValueError('%s of %s at camera %d' % ('two pictures' if (code, cam) in stills else 'no picture', code, cam))
-                    image, record = self.open(bench_picture(folder, row['sky'], code, cam, stills[code, cam]))
+                    image, record = self.open(bench_picture(folder, row, order, code, cam, stills[code, cam]))
                     want = tuple(min(most, int(side * BENCH_CAM / cam + 0.5)) for most, side in zip(self.plan['resolution'], BENCH_CELL))
                     if image.size != want:
                         raise ValueError('%s is %dx%d, not the %dx%d look_bench draws at camera %d' % (stills[code, cam], *image.size, *want, cam))
@@ -509,7 +578,7 @@ class Packet:
         gid = row['id']
         if row['driver'] == 'look_bench':
             return self.look_bench_group(row, note)
-        folder = self.raw / gid
+        folder = raw_folder(self.raw, gid)
         receipt = json.loads((folder / 'receipt.json').read_text(encoding='utf-8'))
         if receipt.get('group') != gid or receipt.get('commit') != self.commit or receipt.get('rehearsal') is not False:
             raise ValueError('receipt.json is not a capture of %s at %s' % (gid, self.commit))
@@ -538,7 +607,7 @@ class Packet:
                     raise ValueError('clip %s (%s) is not one the plan asks for, or came twice' % (clip['id'], clip['code']))
                 frames = self.clip(gid, folder, clip, *want[1:])
                 if gid == 'sun_clip':   # the one clip with no stills of its own: four moments of it make its sheet
-                    for i in (0, len(frames) // 3, 2 * len(frames) // 3, len(frames) - 1):
+                    for i in moments(len(frames)):
                         image, record = self.open(frames[i])
                         sheets.setdefault(clip['id'], []).append({'file': frames[i].name, 'code': clip['code'],
                                                                  'label': '%.1f s' % (i / clip['fps']), 'image': image, 'record': record})
@@ -561,9 +630,29 @@ def check_sheet(path):
     return width, height
 
 
+def fleet_order():
+    """The hull codes in hull_table.gd's own order, from this same checkout. look_bench numbers its pictures by it."""
+    table = re.search(r'const AI_HULLS := \{(.*?)\n\}', find_up('godot/render/hull_table.gd').read_text(encoding='utf-8'), re.S)
+    order = re.findall(r'"[\w-]+\|[\w -]+": "(\w+)"', table[1]) if table else []
+    if not order or len(set(order)) != len(order):
+        raise Refused('godot/render/hull_table.gd does not list each hull once')
+    return order
+
+
+def crop_name(gid, file):
+    stem = Path(file).stem
+    return (stem if stem.startswith(gid) else gid + '_' + stem) + '.png'
+
+
+def moments(frames):
+    """The four frames of the Sun clip that make its sheet."""
+    return 0, frames // 3, 2 * frames // 3, frames - 1
+
+
 def planned(row, plan):
     """What a complete group delivers, one by one, from the plan alone:
-    {still file: (code, sheet)}, {clip id: (code, fewest frames, most frames)}, {sheets}. The names are the driver's."""
+    {still file: (code, sheet)}, {clip id: (code, fewest frames, most frames)}, {sheet: its pictures}. The names are the
+    driver's."""
     gid, stills, clips = row['id'], {}, {}
     any_length = 10 ** 6
     def staged(code, moments):
@@ -593,19 +682,40 @@ def planned(row, plan):
         staged(row['code'], ('1_before', '2_kill_camera', '3_core', '4_camera_back', '5_end_screen'))
     else:
         raise Refused('where_ryan_plays.json names a group this script cannot check: %s' % gid)
-    return stills, clips, {sheet for _, sheet in stills.values()} | ({'sun_20s'} if gid == 'sun_clip' else set())
+    sheets = {'sun_20s': ['f_%04d.jpg' % i for i in moments(row['frames'])]} if gid == 'sun_clip' else {}
+    for file, (_, sheet) in stills.items():
+        sheets.setdefault(sheet, []).append(file)
+    return stills, clips, sheets
 
 
 def gaps(row, plan, files):
-    """What the plan asks for that these packet files do not hold. Each picture counts by itself, not by its ship code."""
+    """What the plan asks for that these packet files do not hold, and what they hold that it does not. Each picture has one
+    right path, so a row can never stand in for another: not another ship, not another camera of the same ship."""
+    gid = row['id']
     stills, clips, sheets = planned(row, plan)
-    have = {kind: [shot for f in files if f['group'] == row['id'] and f['kind'] == kind for shot in f['shots']] for kind in ('crop', 'sheet', 'clip')}
-    named = {Path(f['path']).stem for f in files if f['group'] == row['id'] and f['kind'] == 'sheet'}
-    lost = [('no full-size picture of', sorted(set(stills) - set(have['crop']))), ('not on a sheet:', sorted(set(stills) - set(have['sheet']))),
-            ('no sheet', sorted(sheets - named)), ('no clip', sorted(set(clips) - set(have['clip'])))]
-    short = [f['shots'][0] for f in files if f['group'] == row['id'] and f['kind'] == 'clip' and f['shots'][0] in clips
-             and not clips[f['shots'][0]][1] <= f['frames'] <= clips[f['shots'][0]][2]]
-    return ['%s %s' % (what, ', '.join(which)) for what, which in lost + [('wrong length:', short)] if which]
+    right = {'crops/' + crop_name(gid, file): ('crop', [file], [code]) for file, (code, _) in stills.items()}
+    right.update({'clips/%s.mp4' % name: ('clip', [name], [clip[0]]) for name, clip in clips.items()})
+    right.update({'sheets/%s.png' % name: ('sheet', files, None) for name, files in sheets.items()})
+    seen, wrong, shown, short = set(), [], set(), []
+    for f in files:
+        if f['group'] != gid:
+            continue
+        kind, shots, codes = right.get(f['path'], (None, None, None))
+        same = set(f['shots']) <= set(shots or ()) if kind == 'sheet' else f['shots'] == shots and f['codes'] == codes
+        if f['kind'] != kind or not same or f['path'] in seen:
+            wrong.append(f['path'])
+            continue
+        seen.add(f['path'])
+        if kind == 'sheet':
+            shown.update(f['shots'])
+        elif kind == 'clip' and not clips[shots[0]][1] <= f['frames'] <= clips[shots[0]][2]:
+            short.append(shots[0])
+    lost = {kind: sorted(shots[0] if kind != 'sheet' else Path(path).stem for path, (k, shots, _) in right.items() if k == kind and path not in seen)
+            for kind in ('crop', 'sheet', 'clip')}
+    unseen = sorted({shot for shots in sheets.values() for shot in shots} - shown)
+    return ['%s %s' % (what, ', '.join(which)) for what, which in (
+        ('no full-size picture of', lost['crop']), ('not on a sheet:', unseen), ('no sheet', lost['sheet']), ('no clip', lost['clip']),
+        ('wrong length:', short), ('not what the plan puts there:', wrong)) if which]
 
 
 def job_problems(row, out):
@@ -628,12 +738,16 @@ def job_problems(row, out):
     return problems if done in log else problems + ['its log does not end in ' + done]
 
 
-def load_plan():
-    path = next((p / 'godot/bench/where_ryan_plays.json' for p in Path(__file__).resolve().parents
-                 if (p / 'godot/bench/where_ryan_plays.json').is_file()), None)
+def find_up(name):
+    """A file of the checkout this script is in."""
+    path = next((p / name for p in Path(__file__).resolve().parents if (p / name).is_file()), None)
     if path is None:
-        raise Refused('no godot/bench/where_ryan_plays.json above this script')
-    return json.loads(path.read_text(encoding='utf-8'))
+        raise Refused('no %s above this script' % name)
+    return path
+
+
+def load_plan():
+    return json.loads(find_up('godot/bench/where_ryan_plays.json').read_text(encoding='utf-8'))
 
 
 def build(raw, out, commit, ffmpeg, plan=None):
@@ -644,8 +758,9 @@ def build(raw, out, commit, ffmpeg, plan=None):
     if plan['sheet'] != {'width': SHEET_W, 'max_height': SHEET_MAX_H}:
         raise Refused('where_ryan_plays.json asks for sheets that are not %d wide and at most %d tall' % (SHEET_W, SHEET_MAX_H))
     packet = Packet(raw, desk, commit, plan, ffmpeg)
+    desk.mkdir(parents=True, exist_ok=True)
     for name in ('sheets', 'crops', 'clips'):
-        (desk / name).mkdir(parents=True, exist_ok=True)
+        job_folder(out, name).mkdir()
     too_tall = None
     for row in plan['groups']:
         problems = job_problems(row, out)
@@ -662,10 +777,10 @@ def build(raw, out, commit, ffmpeg, plan=None):
         packet.groups[row['id']] = {'title': row['title'], 'ok': not problems, 'problems': problems}
         print('%-16s %s' % (row['id'], 'ok' if not problems else 'INCOMPLETE: ' + '; '.join(problems)))
     complete = all(g['ok'] for g in packet.groups.values())
-    inside(job_folder(out), 'packet.json').write_text(json.dumps({
+    create(inside(job_folder(out), 'packet.json'), (json.dumps({
         'schema': 1, 'issue': plan['issue'], 'commit': commit, 'complete': complete,
         'made': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'groups': packet.groups, 'files': packet.files,
-    }, indent=2) + '\n', encoding='utf-8', newline='\n')
+    }, indent=2) + '\n').encode('utf-8'))
     if too_tall:
         raise too_tall
     print('%s %s' % ('PACKET_COMPLETE' if complete else 'PACKET_INCOMPLETE', desk))
@@ -682,11 +797,13 @@ def check(out):
     for row in packet['files']:
         folder, _, name = row['path'].partition('/')
         path = inside(job_folder(out, leaf(folder)), name)
+        if path.stat().st_nlink != 1:
+            raise ValueError('%s is also a file somewhere else (a hard link)' % row['path'])
         if hashlib.sha256(path.read_bytes()).hexdigest() != row['sha256']:
             raise ValueError('%s changed after the packet was made' % row['path'])
         if row['kind'] != 'clip':
             tools.verify(path)
-    missing = []
+    missing = ['%s: not a group of the plan' % f['path'] for f in packet['files'] if f['group'] not in {row['id'] for row in plan['groups']}]
     for row in plan['groups']:
         said = packet['groups'].get(row['id']) or {'ok': False}
         lost = gaps(row, plan, packet['files']) + ([] if said['ok'] else ['the packet does not call it ok'])

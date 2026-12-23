@@ -7,12 +7,14 @@ extends "res://world/stop_sky_shots.gd"
 # launch and the player-legal framing of world/stop_sky_shots.gd, which is why this extends it.
 #
 # DIR/<group>/ gets the stills (PNG with the provenance footer below untouched pixels), clip frames (JPG, 30 a second)
-# and receipt.json, which lists them for where_ryan_plays_sheets.py. The last line is WHERE_RYAN_PLAYS_DONE <group>.
+# and receipt.json, which lists them for where_ryan_plays_sheets.py. The last line is WHERE_RYAN_PLAYS_DONE <group>. DIR/<group>
+# must be new or empty and no link, and no file in it is ever written over.
 # Exit 0 done, 2 refused (bad arguments, or not a throwaway profile), 3 placeholder hull, 4 a picture is missing, blank
 # or wrong. Times are for looking only: nothing here measures a frame.
 #
 # --rehearse (headless only) runs the same staging, rules and timing with no pictures and with placeholder hulls allowed.
-# It ends in WHERE_RYAN_PLAYS_REHEARSED, which the job never accepts as done. --selftest tries the blank check and the core cue.
+# It ends in WHERE_RYAN_PLAYS_REHEARSED, which the job never accepts as done. --selftest tries the blank check, the core cue and
+# the group folder.
 const PLAN := "res://bench/where_ryan_plays.json"
 const PROFILE := preload("res://tools/throwaway_profile.gd")
 const PICTURE := preload("res://tools/picture_provenance.gd")
@@ -45,6 +47,7 @@ var clip_fps := 30
 var receipt := {}
 var problems: Array[String] = []
 var _clip := {}
+var _folder: DirAccess   # this group's own folder
 # the flying stage (craft trails, stopped wake)
 var _vp: SubViewport
 var _space: Node3D
@@ -87,11 +90,15 @@ func _run() -> void:
 		_refuse("group %s is drawn by %s, not by this script" % [id, group["driver"]])
 	elif RegEx.create_from_string("\\A[0-9a-f]{40}\\z").search(commit) == null:
 		_refuse("--commit must be the full 40-character commit")
-	elif out == "" or _is_desk(out):
-		_refuse("--out must be the job's own folder, never the Desk (got '%s')" % out)
+	elif not out.is_absolute_path() or _is_desk(out):
+		_refuse("--out must be the job's own folder as a full path, never the Desk (got '%s')" % out)
 	elif rehearse != headless:
 		_refuse("--rehearse and --headless go together: a rehearsal draws nothing and a capture needs a window")
 	else:
+		var why := _take_folder(id)
+		if why != "":
+			_refuse(why)
+			return
 		await _draw_group(id, plan)
 
 
@@ -104,9 +111,51 @@ static func _is_desk(path: String) -> bool:
 	return ("/" + path.replace("\\", "/").simplify_path().to_lower() + "/").contains("/voidsworn_test/desk/")
 
 
+# Where a path really leads, once every link on the way is followed.
+static func _real(path: String) -> String:
+	var dir := DirAccess.open("res://")
+	var at := ""
+	for part in path.replace("\\", "/").simplify_path().split("/"):
+		at = part if at == "" and not path.begins_with("/") else at + "/" + part
+		for i in 16:   # a link can lead to another link
+			if not dir.is_link(at):
+				break
+			var to := dir.read_link(at).replace("\\", "/").trim_prefix("//?/")
+			at = to if to.is_absolute_path() else at.get_base_dir().path_join(to).simplify_path()
+	return at
+
+
+# Makes out/<group>, the one folder this process writes in, and turns out into it. "" when it is new and really there, else why
+# not. A link would send every picture somewhere else, the shared Desk for one.
+func _take_folder(id: String) -> String:
+	var home := out.replace("\\", "/").simplify_path()
+	var mine := home.path_join(id)
+	var dir := DirAccess.open("res://")
+	for folder in [home, mine]:
+		if dir.is_link(folder):
+			return "%s is a link: pictures go only to a real folder of the job" % folder
+	if _is_desk(_real(home)):
+		return "%s leads to the shared Desk" % home
+	if DirAccess.make_dir_recursive_absolute(mine) != OK:
+		return "%s cannot be made" % mine
+	_folder = DirAccess.open(mine)
+	if _folder == null or not _folder.get_files().is_empty() or not _folder.get_directories().is_empty():
+		return "%s already holds something: every run gets its own folder" % mine
+	out = mine
+	return ""
+
+
+# True when nothing is at this place yet, or at its stamp record's. Godot opens a file that exists and writes through it, so a
+# hard link or symlink put there after the folder was taken would change a file somewhere else.
+func _new(file: String) -> bool:
+	var path := out.path_join(file)
+	for at in [path, path + ".provenance.json"]:
+		if FileAccess.file_exists(at) or DirAccess.dir_exists_absolute(at) or _folder.is_link(at):
+			return false
+	return not _folder.is_link(out) and not _folder.is_link(path.get_base_dir())
+
+
 func _draw_group(id: String, plan: Dictionary) -> void:
-	out = out.replace("\\", "/").path_join(id)
-	DirAccess.make_dir_recursive_absolute(out)
 	clip_fps = int(plan["clip_fps"])
 	res = Vector2i(int(plan["resolution"][0]), int(plan["resolution"][1]))
 	receipt = {"schema": 1, "group": id, "commit": commit, "rehearsal": rehearse, "stills": [], "clips": [], "facts": {}}
@@ -127,7 +176,10 @@ func _draw_group(id: String, plan: Dictionary) -> void:
 		_problem("placeholder hull: " + ", ".join(PG.codes))
 	receipt["problems"] = problems
 	receipt["ok"] = problems.is_empty()
-	_write_json("receipt.json", receipt)
+	if _new("receipt.json"):
+		_write_json("receipt.json", receipt)
+	else:
+		_problem("receipt.json was already there, so none was written")
 	WORLD.clear_static()
 	BAKER.clear_static()
 	if problems.is_empty():
@@ -186,6 +238,9 @@ func _still(img: Image, file: String, sheet: String, code: String, label: String
 			return
 		if PG.count > 0:
 			return   # a block stands in for a hull: never keep its picture
+		if not _new(file):
+			_problem("still %s was already there" % file)
+			return
 		if PICTURE.save_png(img, out.path_join(file), PICTURE.capture_stage(), true) != OK:
 			_problem("still %s was not saved" % file)
 			return
@@ -209,6 +264,8 @@ func _clip_frame(img: Image) -> void:
 		return
 	var file := "%s/f_%04d.jpg" % [_clip["id"], n]
 	var fault := image_fault(img)
+	if fault == "" and PG.count == 0 and not _new(file):
+		fault = "was already there"
 	if fault == "" and PG.count == 0 and PICTURE.save_jpg(img, out.path_join(file), 0.95, PICTURE.capture_stage()) != OK:
 		fault = "was not saved"
 	if fault != "":
@@ -806,6 +863,21 @@ func _selftest() -> void:
 			fx.dying.death_core_pending = row[3]
 		if core_gone(fx, "x") != row[5]:
 			wrong.append("core %s: %s" % [row[0], not row[5]])
+	# The group folder, in the throwaway profile: new once, then never again. A file or stamp already there is never written over.
+	var home := ProjectSettings.globalize_path("user://where_ryan_plays_selftest_%d" % int(Time.get_unix_time_from_system() * 1000.0))
+	out = home
+	if _take_folder("a") != "" or out != home.path_join("a"):
+		wrong.append("a new folder was refused")
+	for name in ["there.png", "stamp.png.provenance.json"]:
+		FileAccess.open(out.path_join(name), FileAccess.WRITE).close()
+	for row in [["there.png", false], ["stamp.png", false], ["free.png", true]]:
+		if _new(row[0]) != row[1]:
+			wrong.append("%s is %s" % [row[0], "not new" if row[1] else "new"])
+	out = home
+	if _take_folder("a") == "":
+		wrong.append("a folder with files in it was taken again")
+	if _real(home.path_join("a")) != home.path_join("a"):
+		wrong.append("a plain folder leads to " + _real(home.path_join("a")))
 	for text in wrong:
 		printerr("WHERE_RYAN_PLAYS selftest: " + text)
 	print("WHERE_RYAN_PLAYS_SELFTEST_%s" % ("OK" if wrong.is_empty() else "FAILED"))

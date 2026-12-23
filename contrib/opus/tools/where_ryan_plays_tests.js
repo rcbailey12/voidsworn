@@ -299,6 +299,41 @@ refused(github([note(passed), note(HEADINGS[0] + '\n\nFIX FIRST at ' + SHA), not
 assert github([note(passed), note(HEADINGS[0] + '\n\nFIX FIRST at ' + SHA), note(HEADINGS[0] + '\n\nPASS at ' + SHA)])()['passed_by'] == ['Neon']
 assert github([note('## Neon blind review R2\n\nCODE PASS at ' + SHA + '\n\nThe R1 FIX FIRST items are gone.')])()['passed_by'] == ['Neon']
 refused(github([note(passed), note('Board: FIX FIRST at ' + SHA)]), 'Board (code')
+# R4 item 1: no passing line, wherever it stands, hides a hold further down
+UNDER = ('Lint: PASS\nVerdict: %s at ' + SHA, '- Scope & hygiene: PASS\n- Pre-push lint: PASS\n\n**Verdict: %s** at ' + SHA, '| Check | Result |\n|---|---|\n| pre_push_lint | PASS |\n\nVerdict: %s at ' + SHA,
+         'Prior R2: CODE PASS at ' + OLD + '\n\nVerdict: %s at ' + SHA, 'Prior R2: %s at ' + OLD + '\nLint: PASS\nVerdict: %s', 'Visual check: PASS\nCode verdict: %s at ' + SHA, 'Lint: PASS\n\nI say %s.',
+         'CODE PASS at ' + SHA + '\n\nVerdict: %s', 'CODE PASS at ' + SHA + '\n\n| Captures | %s |', 'CODE PASS at ' + SHA + '\n\n%s: the wake', 'CODE PASS at ' + SHA + '\n\nFinal decision %s')
+TOPS = ('## Astra blind review R3', '## Astra review R3 (head ' + SHA + ')', '## Astra blind review R3 (checks: PASS)', '## Astra blind review R3 (prior R2: CODE PASS at ' + OLD + ')', 'Astra blind review R3: PASS',
+        '<!-- posted by a script -->\n## Astra blind review R3')
+for word in HOLDS + ('VETO',):
+    for top in TOPS:
+        for under in UNDER:
+            body = top + '\n\n' + under.replace('%s', word)
+            refused(github([note(passed), note(body)]), 'held at', 'Astra (code')
+        refused(github([note(passed)], [review('COMMENTED', body)]), 'held at', 'Astra (code')
+        refused(github([note('Astra blind review R2: CODE PASS at ' + SHA), note(body)]), 'held at', 'Astra (code')   # it takes back its own pass
+    refused(github([note(passed + '\n\nVerdict: ' + word)]), 'held at', 'Neon (code')
+for old in ('## Astra blind review R1 (head ' + OLD + ')\n\nLint: PASS\n\nVerdict: FIX FIRST', 'Astra blind review R1: FIX FIRST at ' + OLD + '\n\n1. BLOCKING: the wake.\n\nSo this is FIX FIRST.'):
+    assert github([note(passed), note(old)])()['passed_by'] == ['Neon'], 'an old round still holds'
+refused(github([note(passed), note('Astra blind review R3: the FIX FIRST at ' + OLD + ' is done, a new one is not\n\nVerdict: FIX FIRST')]), 'held at', 'Astra (code')
+for body in ('Lint: PASS\nVerdict: fix first at ' + SHA, 'Head: ' + SHA + '\nVerdict: FIX FIRST (delta from ' + OLD + ')', 'Verdict: FIX FIRST (base ' + OLD + ')', 'Verdict: FIX FIRST at a1a1a1a1a'):
+    refused(github([note(passed), note('## Astra blind review R3\n\n' + body)]), 'held at', 'Astra (code')
+# and what is only history, or says there is none, does not hold
+for more in ('This supersedes my earlier FIX FIRST verdict.', 'The R1 FIX FIRST items are gone.', 'BLOCKING: none.', 'Blocking findings: none', 'R1: FIX FIRST at ' + OLD, 'R1: FIX FIRST at b2b2b2b2b',
+             'Tested on ' + OLD + '.', '- rules check reads ${'`'}r.TB.BLOCKING[kind]${'`'}', 'Nit: a line like ${'`'}Astra (Codex) blind review R2: FIX FIRST at${'`'} goes unread by that tool.', 'Not checked visually. Only the tests ran.'):
+    for top in (passed, '## Neon blind review R3\n\n**Verdict: CODE PASS** (pinned to ' + SHA + ')'):
+        assert github([note(top + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R4 item 1: a comment limited to the pictures stays a picture verdict, whatever line says so
+for body in ('## Astra review R3\n\nVisual review only\n\nCODE PASS at ' + SHA, '## Astra review R3\n\nVisual review only.\nVerdict: CODE PASS at ' + SHA, '## Astra review R3\n\nScope: pictures only\n\nCODE PASS at ' + SHA,
+             '## Astra review R3\n\nCODE PASS at ' + SHA + '\n\nVisual review only', 'Astra review R3: CODE PASS at ' + SHA + '\n\nI only looked at the pictures, so visual only.', '## Astra review R3\n\nVisual review\n\nCODE PASS at ' + SHA,
+             '## Astra review R3\n\nLint: PASS\n\nCODE PASS at ' + SHA, '## Astra review R3\n\nNot finished, do not use this yet\n\nCODE PASS at ' + SHA):
+    refused(github([note(body)]), 'no code review has passed')
+    refused(github([], [review('APPROVED', body)]), 'no code review has passed')
+assert github([note('## Opus 5.6 blind review R4\n\nReviewed head: ' + '${'`'}' + SHA + '${'`'}' + '\n\n**Verdict: CODE PASS**')])()['passed_by'] == ['Opus']
+refused(github([note(passed), note('Neon (review): pass withdrawn at ' + SHA)]), 'no code review has passed')
+refused(github([note('Neon blind review R3: CODE PASS at ' + SHA + ' 1234567')]), 'no code review has passed')
+refused(github([note('Neon blind review R3: CODE PASS at ' + SHA + ' (5308)')]), 'no code review has passed')
+assert github([note(passed), note('Board Chair (T3 Neon) merge authorization after review on head ' + SHA + '\n\n- Blind review (Neon): CODE PASS on ' + OLD)])()['passed_by'] == ['Neon']
 refused(github([note(passed), note('## Blind review R2\n\nFIX FIRST at ' + SHA)]), 'no name')
 # blocker 2: which pull request counts
 for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
@@ -310,6 +345,16 @@ refused(github([note(passed)], conclusion='failure'), 'All checks')
 refused(github([note(passed)], job='Lint'), 'All checks')
 refused(github([note(passed)], job_ends='skipped'), 'All checks')
 refused(lambda: w.gate(SHA, env, lambda *a: {'message': 'rate limited'}), 'does not understand')
+
+# the real plan's own lengths. The packet checks below use a copy of it with short clips.
+for row in w.load_plan()['groups']:
+    clips = w.planned(row, w.load_plan())[1]
+    if row['id'] == 'sun_clip':
+        assert clips == {'sun_20s': ('HOLLOW_SUN', 600, 600)}, clips
+    elif row['id'] == 'stopped_wake':
+        assert {least for _, least, _ in clips.values()} == {180} and len(clips) == 3, clips
+    elif 'kill' in row['id']:
+        assert clips[row['id']][1] >= 60, clips
 
 # where a packet may go, and what a receipt may name
 for desk in ('C:/Users/x/Downloads/voidsworn_test/desk', 'C:\\Users\\x\\Downloads\\Voidsworn_Test\\DESK\\batch', '/h/voidsworn_test/x/../desk'):
@@ -341,7 +386,18 @@ print('PROBE_OK')
 const PACKET_PROBE = PROBE_HEAD + String.raw`
 from PIL import Image
 plan, tools = w.load_plan(), w.picture_tools()
-plan['resolution'] = [480, 270]   # small pictures: only the size check reads this
+# Noise is slow to pack and a stamp slow to draw. Pack it lightly and draw each stamp once: the pictures are the same.
+real_save, real_strip, strips = Image.Image.save, tools.strip_for, {}
+def save(self, to, format=None, **options):
+    if str(to).endswith('.png') or format == 'PNG':
+        options.setdefault('compress_level', 1)
+    return real_save(self, to, format, **options)
+def strip_for(record, size):
+    key = (*tools.text_lines(record), *size, 'build_sha256' in record)
+    if key not in strips:
+        strips[key] = real_strip(record, size)
+    return strips[key].copy()
+Image.Image.save, tools.strip_for = save, strip_for
 raw, count = temp / 'raw', [0]
 def source(commit):
     one = {'source_commit': commit, 'source_dirty': False, 'source_diff_sha256': '', 'source_dirty_files': {}, 'stage': 'pre-merge capture'}
@@ -353,17 +409,17 @@ def picture(path, size, commit=SHA, flat=None, below=120):
     tools.save_picture(image, path, 'pre-merge capture', sources=[source(commit)])
 def write(path, data):
     path.write_text(json.dumps(data), encoding='utf-8')
+def frame(path, flat=None, size=None, commit=SHA):
+    count[0] += 1
+    image = Image.new('RGB', tuple(size or plan['resolution']), flat) if flat else drawn.resize(tuple(size or plan['resolution']))
+    tools.save_picture(image, path, 'pre-merge capture', sources=[source(commit)])
+drawn = Image.effect_noise(tuple(plan['resolution']), 60).convert('RGB')
 def frames(folder, n):
-    """n stamped frames. Only the few the builder opens are drawn one by one; the rest share one picture."""
-    drawn = {0, n // 3, n // 2, 2 * n // 3, n - 1}
+    folder.mkdir(parents=True)
     for i in range(n):
-        path = folder / ('f_%04d.jpg' % i)
-        if i in drawn or i == 1:
-            picture(path, (320, 180), below=0)
-        else:
-            shutil.copyfile(folder / 'f_0001.jpg', path)
-            shutil.copyfile(tools.sidecar(folder / 'f_0001.jpg'), tools.sidecar(path))
-rows = {row['id']: row for row in plan['groups']}
+        frame(folder / ('f_%04d.jpg' % i))
+rows, order = {row['id']: row for row in plan['groups']}, w.fleet_order()
+assert len(order) == 36 and order.index('V18_51') == 10 and set(rows['ships']['codes']) <= set(order)
 for gid, row in rows.items():
     stills, clips, _ = w.planned(row, plan)
     folder = raw / gid
@@ -371,7 +427,7 @@ for gid, row in rows.items():
         listed = []
         for code in row['codes']:
             for cam in row['cams']:
-                name = 'fleet/world/%02d_%s%s.png' % (row['codes'].index(code) + 5, code, '' if cam == 170 else '__c%d' % cam)
+                name = 'fleet/world/%02d_%s%s.png' % (order.index(code), code, '' if cam == 170 else '__c%d' % cam)
                 picture(folder / name, (400, 240) if cam == 170 else (480, 270), below=0)
                 listed.append({'code': code, 'cam': cam, 'sky': row['sky'], 'file': name})
         write(folder / 'bench.json', {'commit': SHA, 'stills': listed})
@@ -410,22 +466,48 @@ assert whole['complete'] is True and whole['commit'] == SHA and all(g['ok'] for 
 kinds = {k: [f for f in whole['files'] if f['kind'] == k] for k in ('sheet', 'crop', 'clip')}
 assert (len(kinds['sheet']), len(kinds['crop']), len(kinds['clip'])) == (18, 24 + 4 + 6 + 12 + 12 + 4 + 5, 6), {k: len(v) for k, v in kinds.items()}
 assert all(f['width'] == 1280 and f['height'] <= 720 for f in kinds['sheet'])
-assert next(f for f in kinds['clip'] if f['shots'] == ['sun_20s'])['frames'] == 600
+assert next(f for f in kinds['clip'] if f['shots'] == ['sun_20s'])['frames'] == 40
 with Image.open(raw / 'flagships/refit_V17_37.png') as a, Image.open(full / 'desk/crops/flagships_refit_V17_37.png') as b:
     box = (0, 0, *rows['flagships']['size'])
     assert a.convert('RGB').crop(box).tobytes() == b.convert('RGB').crop(box).tobytes(), 'the crop is not the captured pixels'
 assert w.check(full) == 0
 refused(lambda: w.build(raw, full, SHA, 'x', plan), 'own folder')
 refused(lambda: w.build(raw, temp / 'short', SHA[:7], 'x', plan), '40-character')
-lost = dict(whole, files=[f for f in whole['files'] if f.get('shots') != ['sun_00600s.png']])
-write(full / 'desk/packet.json', lost)
-assert w.check(full) == 1, 'a packet with one clock taken out still checked as complete'
-write(full / 'desk/packet.json', whole)
+def forged(change):
+    """check() on the finished packet with its list changed."""
+    files = [dict(f) for f in whole['files']]
+    write(full / 'desk/packet.json', dict(whole, files=change(files) or files))
+    try:
+        return w.check(full)
+    finally:
+        write(full / 'desk/packet.json', whole)
+row_of = lambda files, path: next(f for f in files if f['path'] == path)
+assert forged(lambda files: None) == 0
+assert forged(lambda files: [f for f in files if f['shots'] != ['sun_00600s.png']]) == 1, 'a packet with one clock taken out still checked as complete'
+# R4 item 4: another picture's file under this one's name, a row that is there twice, and one the plan never asked for
+NEAR, MID = 'crops/ships_V18_51_c26.png', 'crops/ships_V18_51_c60.png'
+def pasted(files):
+    row_of(files, NEAR).update({k: row_of(files, MID)[k] for k in ('path', 'sha256', 'bytes', 'width', 'height')})
+assert forged(pasted) == 1, 'the camera 60 crop stood in for camera 26'
+assert forged(lambda files: row_of(files, NEAR).update(codes=['V16_37'])) == 1
+assert forged(lambda files: files + [dict(row_of(files, NEAR))]) == 1
+assert forged(lambda files: files + [dict(row_of(files, NEAR), group='extra')]) == 1
+assert forged(lambda files: row_of(files, 'sheets/sun_stills.png').update(shots=['sun_00000s.png'])) == 1
+os.link(full / 'desk' / NEAR, temp / 'twin.png')   # R4 item 3
+try:
+    w.check(full)
+except ValueError as exc:
+    assert 'hard link' in str(exc)
+else:
+    raise AssertionError('a file shared with another folder was accepted')
+(temp / 'twin.png').unlink()
+assert w.check(full) == 0
 
 # one change at a time, one group at a time: the control passes, every change is named and fails the packet
 runs = [0]
-def one(gid, *words, change=None, files=(), **kwargs):
-    """Builds one group after change(receipt) and puts everything back."""
+def one(gid, *words, change=None, files=(), every=False, **kwargs):
+    """Builds one group after change(receipt) and puts everything back. Of the ships only the first three, unless every."""
+    row = rows[gid] if gid != 'ships' or every else dict(rows[gid], codes=rows[gid]['codes'][:3])
     runs[0] += 1
     path = raw / gid / ('bench.json' if gid == 'ships' else 'receipt.json')
     before = {p: p.read_bytes() for p in (path, *files, *(tools.sidecar(p) for p in files))}
@@ -436,7 +518,7 @@ def one(gid, *words, change=None, files=(), **kwargs):
             write(path, receipt)
         out = job(temp / ('one_%d' % runs[0]), [gid], **kwargs)
         outside = {p for p in temp.iterdir()} | {p for p in raw.iterdir()}
-        code = w.build(raw, out, SHA, 'x', dict(plan, groups=[rows[gid]]))
+        code = w.build(raw, out, SHA, 'x', dict(plan, groups=[row]))
         assert outside == {p for p in temp.iterdir()} | {p for p in raw.iterdir()} and {p.name for p in out.iterdir()} <= {'desk', 'steps.txt', gid + '.txt'}, 'wrote outside the packet'
         assert {p.name for p in (out / 'desk').iterdir()} == {'sheets', 'crops', 'clips', 'packet.json'}, 'wrote outside its folder'
     finally:
@@ -465,12 +547,21 @@ one('sun_stills', 'does not say ok', change=lambda r: r.update(ok=False))
 one('sun_stills', 'the disc stood still', change=lambda r: r.update(ok=False, problems=['the disc stood still']))
 one('ships', 'no picture of I8_37 at camera 60', change=lambda r: r['stills'].pop(7))
 # blocker 4: the frames on disk, not the receipt's word
-last = raw / 'sun_clip/sun_20s/f_0599.jpg'
-def drop_last(receipt, say=600):
+last = raw / 'sun_clip/sun_20s/f_0039.jpg'
+def drop_last(receipt, say=40):
     last.unlink()
     receipt['clips'][0]['frames'] = say
-one('sun_clip', '599 frames on disk, 600 in the receipt', 'no clip sun_20s', change=drop_last, files=[last])
-one('sun_clip', 'the plan needs 600', change=lambda r: drop_last(r, 599), files=[last])
+one('sun_clip', '39 frames on disk, 40 in the receipt', 'no clip sun_20s', change=drop_last, files=[last])
+one('sun_clip', 'the plan needs 40', change=lambda r: drop_last(r, 39), files=[last])
+# R4 item 5: every frame is looked at, not only the first, middle and last
+clip = raw / 'sun_clip/sun_20s'
+for i, flat in ((2, (0, 0, 0)), (27, (15, 26, 63)), (38, (128, 128, 128))):
+    bad = clip / ('f_%04d.jpg' % i)
+    one('sun_clip', bad.name + ' is blank', 'no clip sun_20s', change=lambda r: frame(bad, flat), files=[bad])
+bad = clip / 'f_0007.jpg'
+one('sun_clip', 'f_0007.jpg was drawn from ' + OLD, change=lambda r: frame(bad, commit=OLD), files=[bad])
+one('sun_clip', 'f_0007.jpg is 320x180', change=lambda r: frame(bad, size=(320, 180)), files=[bad])
+one('sun_clip', 'wrong picture name', change=lambda r: (shutil.copyfile(clip / 'f_0008.jpg', bad), shutil.copyfile(tools.sidecar(clip / 'f_0008.jpg'), tools.sidecar(bad))), files=[bad])
 one('sun_clip', '3 of them bad', change=lambda r: r['clips'][0].update(bad=3))
 one('sun_clip', 'at 25 a second', change=lambda r: r['clips'][0].update(fps=25))
 one('one_shot_kill', 'no clip one_shot_kill', change=lambda r: r['clips'].clear())
@@ -507,18 +598,61 @@ unlink(odd / 'desk')
 link(full / 'desk', odd / 'desk')
 refused(lambda: w.check(odd), 'link that leads out')
 unlink(odd / 'desk')
+# R4 item 3: a hard link put at a place the packet is about to write. The file it shares must keep its words.
+real_place, outside = w.Packet.place, temp / 'outside.txt'
+outside.write_text('keep me')
+def planted(number, call, gid='sun_stills'):
+    run = job(temp / ('planted_%d' % number), [gid])
+    call(run)
+    refused(lambda: w.build(raw, run, SHA, 'x', dict(plan, groups=[rows[gid]])), 'was already there')
+    assert outside.read_text() == 'keep me' and os.stat(outside).st_nlink == 2, 'wrote through a hard link'
+    assert not list(run.glob('making_*')), 'left its working folder behind'
+def at_place(kind, suffix=''):
+    def place(self, want, name):
+        path = real_place(self, want, name)
+        if want == kind:
+            os.link(outside, str(path) + suffix)
+        return path
+    w.Packet.place = place
+for number, (kind, suffix, gid) in enumerate((('crops', '', 'sun_stills'), ('crops', '.provenance.json', 'sun_stills'), ('sheets', '', 'sun_stills'), ('sheets', '.provenance.json', 'sun_stills'), ('clips', '', 'one_shot_kill'))):
+    planted(number, lambda run: at_place(kind, suffix), gid)
+    w.Packet.place = real_place
+    next((temp / ('planted_%d' % number) / 'desk' / kind).glob('*' + suffix if suffix else '*.[pm][np][g4]')).unlink()
+def at_the_end(run):
+    def group(self, row, say):
+        real_group(self, row, say)
+        os.link(outside, run / 'desk/packet.json')
+    w.Packet.build_group = group
+planted(9, at_the_end)
+w.Packet.build_group = real_group
+# R4 item 3: one group's pictures, or all of them, in a linked folder
+for at in (raw / 'sun_stills', raw):
+    at.rename(temp / 'raw_real')
+    link(temp / 'raw_real', at)
+    out = job(temp / ('linked_' + at.name), ['sun_stills'])
+    assert w.build(raw, out, SHA, 'x', only) == 1 and 'link that leads out' in packet_of(out)['groups']['sun_stills']['problems'][0], packet_of(out)
+    unlink(at)
+    (temp / 'raw_real').rename(at)
+one('sun_stills')
 # R3 item 4: 24 rows, 24 pictures, each the one look_bench draws for that ship at that camera
 one('ships')
 def all_one(receipt):
     for still in receipt['stills']:
         still['file'] = receipt['stills'][2]['file']
-same = one('ships', *['the look_bench picture of %s at camera %d' % (c, cam) for c in rows['ships']['codes'] for cam in rows['ships']['cams'] if (c, cam) != ('V18_51', 170)], change=all_one)
+same = one('ships', *['the look_bench picture of %s at camera %d' % (c, cam) for c in rows['ships']['codes'] for cam in rows['ships']['cams'] if (c, cam) != ('V18_51', 170)], change=all_one, every=True)
 assert [f['shots'] for f in same['files'] if f['kind'] == 'crop'] == [['V18_51_c170.png']], 'one picture stood in for others'
 one('ships', 'the look_bench picture of V16_37 at camera 26', change=lambda r: r['stills'][3].update(file=r['stills'][0]['file']))   # another ship
 one('ships', 'the look_bench picture of V18_51 at camera 26', change=lambda r: r['stills'][0].update(file=r['stills'][1]['file']))   # another camera
 one('ships', 'the look_bench picture of V18_51 at camera 170', change=lambda r: r['stills'][2].update(file=r['stills'][1]['file']))
 one('ships', 'two pictures of V18_51 at camera 26', change=lambda r: r['stills'].append(dict(r['stills'][0])))
-near, far = (raw / 'ships/fleet/world' / name for name in ('05_V18_51__c26.png', '05_V18_51.png'))
+near, far = (raw / 'ships/fleet/world' / name for name in ('10_V18_51__c26.png', '10_V18_51.png'))
+# R4 item 4: the number is the hull's own place in hull_table.gd
+for name in ('999_V18_51__c26.png', '11_V18_51__c26.png', '010_V18_51__c26.png'):
+    copy = near.with_name(name)
+    picture(copy, (480, 270), below=0)
+    one('ships', name + ' is not the look_bench picture of V18_51 at camera 26', '10_V18_51__c26.png', change=lambda r: r['stills'][0].update(file='fleet/world/' + name))
+    copy.unlink()
+    tools.sidecar(copy).unlink()
 for path, size in ((near, (400, 240)), (near, (480, 300)), (far, (480, 270)), (far, (240, 144))):
     one('ships', '%s is %dx%d, not the' % (('fleet/world/' + path.name,) + size), change=lambda r: picture(path, size, below=0), files=[path])
 (raw / 'ships/fleet').rename(temp / 'fleet_real')
@@ -550,9 +684,9 @@ const passes = (got, words) => {
   assert.equal(got.status, 0, got.text.slice(-3000));
   assert.match(got.text, words);
 };
-const probe = (dir, name, text) => {
+const probe = (dir, name, text, root = ROOT) => {
   put(path.join(dir, name), text);
-  return python([path.join(dir, name), ROOT, path.join(dir, 'work')]);
+  return python([path.join(dir, name), root, path.join(dir, 'work')]);
 };
 async function pythonChecks() {
   await inScratch(async dir => {
@@ -565,7 +699,14 @@ async function pythonChecks() {
 }
 const packetChecks = () => inScratch(async dir => {
   fs.mkdirSync(path.join(dir, 'work'));
-  const got = await probe(dir, 'packet.py', PACKET_PROBE);
+  // The real scripts beside a plan with small pictures and clips of a second or so. A full one is about 2,000 frames.
+  const root = path.join(dir, 'checkout');
+  for (const file of [PY, 'tools/picture_provenance.py', 'tools/picture_font.json', 'godot/render/hull_table.gd']) put(path.join(root, file), read(file));
+  const short = JSON.parse(read('godot/bench/where_ryan_plays.json'));
+  short.resolution = [480, 270];
+  for (const g of short.groups) Object.assign(g, g.id === 'sun_clip' && { frames: 40 }, g.size && { size: [480, 400] }, 'hold_s' in g && { hold_s: 1 }, 'tail_s' in g && { tail_s: 0 });
+  put(path.join(root, 'godot/bench/where_ryan_plays.json'), JSON.stringify(short));
+  const got = await probe(dir, 'packet.py', PACKET_PROBE, root);
   check('a packet is complete only when every planned still, clip, log and step is', () => passes(got, /PROBE_OK/));
   if (got.status !== 0) return;
   // the finished packet once more from the command line, with one extra sheet beside its own
@@ -573,9 +714,9 @@ const packetChecks = () => inScratch(async dir => {
   const sheet = height => python(['-c', 'import sys; from PIL import Image; Image.new("RGB", (1280, int(sys.argv[2])), (40, 60, 80)).save(sys.argv[1])',
     path.join(full, 'desk', 'sheets', 'x.png'), String(height)]);
   await sheet(720);
-  const good = await python([at(PY), 'check', '--out', full]);
+  const good = await python([path.join(root, PY), 'check', '--out', full]);
   await sheet(721);
-  const bad = await python([at(PY), 'check', '--out', full]);
+  const bad = await python([path.join(root, PY), 'check', '--out', full]);
   check('a 720 px sheet passes and a 721 px sheet exits 3', () => {
     passes(good, /PACKET_CHECKED \d+ files, complete=True/);
     assert.equal(bad.status, 3, bad.text);
@@ -592,14 +733,38 @@ async function godotCheck() {
     console.log('NOTE: the capture script\'s own selftest was not run here. It needs Godot and an imported project.');
     return;
   }
-  await inScratch(async dir => {
+  const start = (dir, ...args) => {
     const profile = path.join(dir, 'godot-profile-selftest');
     fs.mkdirSync(profile);
     put(path.join(dir, '.voidsworn-run-owner'), 'where_ryan_plays_tests');
-    const got = await run(godot, ['--headless', '--path', at('godot'), '--log-file', path.join(dir, 'godot.log'), '--script', 'res://bench/where_ryan_plays.gd', '--', '--selftest'],
+    return run(godot, ['--headless', '--path', at('godot'), '--log-file', path.join(dir, 'godot.log'), '--script', 'res://bench/where_ryan_plays.gd', '--', ...args],
       { env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile } });
-    check('in Godot, a flat tint is blank and a planned core is not a core yet', () => passes(got, /WHERE_RYAN_PLAYS_SELFTEST_OK/));
-  });
+  };
+  const own = inScratch(dir => start(dir, '--selftest'));
+  // R4 item 3: a group folder that leads somewhere else is refused before a single file is made
+  const link = (target, file) => { fs.mkdirSync(target, { recursive: true }); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.symlinkSync(target, file, 'junction'); };
+  const PLANTS = [['a linked group folder', /is a link/, (dir, raw) => link(path.join(dir, 'away'), path.join(raw, 'flagships'))],
+    ['a linked raw folder', /is a link/, (dir, raw) => link(path.join(dir, 'away'), raw)],
+    ['a folder that leads to the Desk', /leads to the shared Desk/, (dir, raw) => link(path.join(dir, 'voidsworn_test', 'desk'), path.dirname(raw))],
+    ['a group folder with something in it', /already holds something/, (dir, raw) => put(path.join(raw, 'flagships', 'receipt.json'), 'old')]];
+  const files = dir => fs.readdirSync(dir, { recursive: true }).map(String).filter(name => !/godot-profile|^godot|^\.voidsworn|logs/.test(name)).sort();
+  const planted = PLANTS.map(([, , plant]) => inScratch(async dir => {
+    const raw = path.join(dir, 'job', 'raw');
+    plant(dir, raw);
+    const before = files(dir);
+    const got = await start(dir, '--group', 'flagships', '--out', raw, '--commit', SHA, '--rehearse');
+    return { ...got, before, after: files(dir) };
+  }));
+  const selftest = await own;
+  check('in Godot, a flat tint is blank, a planned core is not a core yet, and no file is written twice', () => passes(selftest, /WHERE_RYAN_PLAYS_SELFTEST_OK/));
+  for (const [i, [what, words]] of PLANTS.entries()) {
+    const got = await planted[i];
+    check('the capture script refuses ' + what + ' and writes nothing', () => {
+      assert.equal(got.status, 2, got.text.slice(-1500));
+      assert.match(got.text, words);
+      assert.deepEqual(got.after, got.before);
+    });
+  }
 }
 
 // ------------------------------------------------------------------ the job file, run for real with a stand-in harness
@@ -613,7 +778,8 @@ const FAKE_HEAD = crlf(['@echo off', '>> "%FAKE_TRACE%" echo %*', 'goto %1', ':i
 const FAKE_WRAP = crlf(['@echo off', 'if "%~1"=="fail" goto fail', '>> "%FAKE_TRACE%" echo run %JW_STEP% continue=%JW_CONTINUE% gpu=%PC_GPU_MODE% real=%PC_REAL_PROFILE%',
   'set "NOW=%JW_STEP%"', 'set "RAW_ARGS=%*"', 'set "JW_STEP="', 'set "JW_CONTINUE="', 'set "JW_EXPECT="',
   'if "%NOW%"=="gate" if not "%FAKE_GATE%"=="pass" goto real', 'if "%NOW%"=="%FAKE_UNCLEAR%" del "%USERPROFILE%\\Downloads\\voidsworn_test\\gpu_go.txt"',
-  'if "%NOW%"=="%FAKE_BAD%" goto bad', 'if "%NOW%"=="ships" echo LOOK_BENCH_DONE', 'if not "%NOW%"=="ships" echo WHERE_RYAN_PLAYS_DONE %NOW%',
+  'if "%NOW%"=="%FAKE_BAD%" goto bad', 'if "%NOW%"=="ships" echo LOOK_BENCH_DONE',
+  'if "%NOW%"=="ships" if defined FAKE_PLANT for %%P in (%FAKE_PLANT%) do mklink /J "%FAKE_OUT%\\raw\\%%P" "%FAKE_PLANT_AT%\\%%P" > nul', 'if not "%NOW%"=="ships" echo WHERE_RYAN_PLAYS_DONE %NOW%',
   'if "%NOW%"=="%FAKE_ERROR%" echo SCRIPT ERROR: made up', 'exit /b 0', ':bad', 'set "FAKE_FAILED=1"', 'exit /b 4',
   ':real', '%RAW_ARGS:~8%', 'if errorlevel 1 goto bad', 'exit /b 0', ':fail', '>> "%FAKE_TRACE%" echo fail %~2', 'set "FAKE_FAILED=1"', 'set "JW_CONTINUE="', 'exit /b 1']);
 
@@ -630,13 +796,20 @@ function realProfileAsked(dir) {
   };
 }
 
-function runJob(args, { go = 'GPU cleared', env = {}, hashes = '' } = {}) {
+const sha256 = file => require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+// Astra's R3 repro: the folder is moved away and linked back, and the gate in it swapped for one that always says yes.
+const relinked = (...where) => ({ vt, pc }) => {
+  put(path.join(pc, 'jobs', 'where_ryan_plays_sheets.py'), 'print("GATE_PASSED {}")\n');
+  const folder = path.join(vt, ...where);
+  fs.renameSync(folder, folder + '_moved');
+  fs.symlinkSync(folder + '_moved', folder, 'junction');
+};
+function runJob(args, { go = 'GPU cleared', env = {}, installed = () => {} } = {}) {
   return inScratch(async dir => {
     const vt = path.join(dir, 'home', 'Downloads', 'voidsworn_test');
     const pc = path.join(vt, 'tools_live', VERSION, 'pc');
     const out = path.join(dir, 'job out');
     put(path.join(vt, 'tools_live', 'current.txt'), VERSION + '\r\n');
-    put(path.join(vt, 'tools_live', VERSION, 'hashes.txt'), '0'.repeat(64) + '  tmo.bat\n' + hashes);
     put(path.join(vt, 'desk', 'keep.txt'), 'untouched');
     if (go) put(path.join(vt, 'gpu_go.txt'), go);
     put(path.join(pc, 'capture_preflight.ps1'), read('tools/pc/capture_preflight.ps1'));
@@ -646,6 +819,9 @@ function runJob(args, { go = 'GPU cleared', env = {}, hashes = '' } = {}) {
     put(path.join(pc, 'jobs', 'none.ps1'), 'exit 0\r\n');
     put(path.join(pc, 'jobs', 'look_bench_import.bat'), crlf(['@echo off', '>> "%FAKE_TRACE%" echo import', 'exit /b 0']));
     put(path.join(pc, 'jobs', 'where_ryan_plays_sheets.py'), read(PY));
+    const hashes = ['job_wrap.bat', 'runner_common.ps1', 'jobs/opus_job_head.bat'].map(name => sha256(path.join(pc, name)) + '  ' + name + '\n').join('');
+    put(path.join(vt, 'tools_live', VERSION, 'hashes.txt'), hashes);
+    installed({ vt, pc, dir, hashes: path.join(vt, 'tools_live', VERSION, 'hashes.txt') });
     // another head and gate that say yes to everything, for the overrides to point at
     put(path.join(dir, 'other', 'opus_job_head.bat'), FAKE_HEAD);
     put(path.join(dir, 'other', 'where_ryan_plays_sheets.py'), 'print("GATE_PASSED")\n');
@@ -674,6 +850,14 @@ const REFUSALS = [['a short commit', ['abc1234'], {}, /40-character/], ['no comm
   ['the job head\'s test root', [SHA], dir => ({ PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir }), INSTALLED],
   ['no prepared tools version', [SHA], { PC_PREPARED_TOOLS_VERSION: '' }, /tools_live version/],
   ['a tools version that climbs out', [SHA], { PC_PREPARED_TOOLS_VERSION: '..\\..\\..\\other' }, /tools_live version/]];
+const CHANGED = /installed tools are missing, linked or changed/;
+const TAMPERED = [...[['jobs', 'tools_live', VERSION, 'pc', 'jobs'], ['pc', 'tools_live', VERSION, 'pc'], ['version', 'tools_live', VERSION], ['tools_live', 'tools_live']]
+  .map(([what, ...where]) => ['a linked ' + what + ' folder', relinked(...where), /is a link/]),
+['a linked voidsworn_test folder', relinked(), /is a link/],
+['a changed job head', ({ pc }) => fs.appendFileSync(path.join(pc, 'jobs', 'opus_job_head.bat'), 'rem\r\n'), /opus_job_head\.bat differs from hashes\.txt/],
+['a gate file that hashes.txt lists otherwise', ({ hashes }) => fs.appendFileSync(hashes, '1'.repeat(64) + '  jobs/where_ryan_plays_sheets.py\n'), /sheets\.py differs from hashes\.txt/],
+['a hashes.txt without the job head', ({ hashes }) => fs.writeFileSync(hashes, ''), /does not list the job head/],
+['a missing import helper', ({ pc }) => fs.rmSync(path.join(pc, 'jobs', 'look_bench_import.bat')), CHANGED]];
 const stopsBeforeTheGate = words => got => {
   assert.notEqual(got.status, 0);
   assert.deepEqual(stepsOf(got.trace), [INIT, 'fail ' + words, 'tail']);
@@ -687,8 +871,18 @@ const RUNS = [
   }]),
   ['the job stops when the head is not the installed copy', [SHA], { env: dir => ({ FAKE_GATE: 'pass', FAKE_HERE: path.join(dir, 'other') + '\\' }) },
     stopsBeforeTheGate('the job head is not the installed copy')],
-  ['the job stops when an installed gate file differs from hashes.txt', [SHA], { env: { FAKE_GATE: 'pass' }, hashes: '1'.repeat(64) + '  jobs/where_ryan_plays_sheets.py\n' },
-    stopsBeforeTheGate('the installed gate files are missing, linked or changed')],
+  ...TAMPERED.map(([what, installed, words]) => ['the job refuses ' + what + ' before it calls the head', [SHA], { env: { FAKE_GATE: 'pass' }, installed }, got => {
+    assert.equal(got.status, 2, JSON.stringify(got));
+    assert.match(got.text, words);
+    assert.match(got.text, CHANGED);
+    assert.deepEqual(got.trace, [], 'something ran first');
+  }]),
+  ['the job does not draw into a picture folder that was already there, even a link to nowhere', [SHA],
+    { env: dir => ({ FAKE_GATE: 'pass', FAKE_PLANT: 'sun_clip stopped_wake', FAKE_PLANT_AT: path.join(dir, 'nowhere') }) }, got => {
+      assert.notEqual(got.status, 0);
+      assert.deepEqual(drawn(got.trace), GROUPS.filter(g => !['sun_clip', 'stopped_wake'].includes(g)));
+      assert.deepEqual(got.steps, GROUPS.map(g => ['sun_clip', 'stopped_wake'].includes(g) ? g + ' not-drawn-folder-was-there' : g + ' 0'));
+    }],
   ['the job stops at the gate when gpu_go.txt is missing, before any checkout or draw', [SHA], { go: '' }, got => {
     assert.notEqual(got.status, 0);
     assert.match(got.text, /REFUSED: no gpu_go\.txt/);
