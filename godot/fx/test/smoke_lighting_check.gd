@@ -14,7 +14,7 @@ extends SceneTree
 #              held updates drain oldest first under the cap however long they waited (round 2)
 #   drift      lights are looked up at a moving card's drawn centre; a light on the card itself is uploaded and guarded
 #   teardown   a kept stage, a release and a freed scene leave no listed card, orphan or engine error
-#   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 204 labels
+#   random     the smoke work draws nothing from fx.rng; the shader bank keeps its 238 labels
 # Run: godot --headless --path godot --script res://fx/test/smoke_lighting_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
