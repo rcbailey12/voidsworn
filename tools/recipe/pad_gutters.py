@@ -61,7 +61,7 @@ COPIES = 1 << 22        # wrapped triangle copies before the UVs are called brok
 CHUNK = 1 << 17         # gutter texels searched at once
 FLAT = (128, 128, 255)
 CLAMP, MIRROR, REPEAT = 33071, 33648, 10497     # glTF sampler wrap modes
-FAR = 1 << 14           # further than any map is wide
+FAR = 1 << 15           # further than any two texels of a map are apart; its square twice over fits 32 bits
 COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {'SCALAR': 1, 'VEC2': 2}
 BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
@@ -74,11 +74,18 @@ class PadError(Exception):
 
 # ---------- the glb: which UV triangles use which map ----------
 
+def item(g, name, i):
+    """a numbered entry of the glb; Python would read -1 as the last one"""
+    if i < 0:
+        raise IndexError(f'"{name}" has no entry {i}')
+    return g[name][i]
+
+
 def accessor(g, blob, i):
-    a = g['accessors'][i]
+    a = item(g, 'accessors', i)
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
-    view = g['bufferViews'][a['bufferView']]
+    view = item(g, 'bufferViews', a['bufferView'])
     dtype, n = np.dtype(COMPONENT[a['componentType']]), WIDTH[a['type']]
     offset = view.get('byteOffset', 0) + a.get('byteOffset', 0)
     stride = view.get('byteStride') or dtype.itemsize * n
@@ -117,7 +124,7 @@ def slots(material):
 def placement(g, texture, ref):
     """(UV set, KHR_texture_transform, wrap modes) of a texture reference; equal bindings share one coverage"""
     move = (ref.get('extensions') or {}).get('KHR_texture_transform') or {}
-    sampler = g['samplers'][texture['sampler']] if 'sampler' in texture else {}
+    sampler = item(g, 'samplers', texture['sampler']) if 'sampler' in texture else {}
     wrap = (sampler.get('wrapS', REPEAT), sampler.get('wrapT', REPEAT))
     if not {*wrap} <= {CLAMP, MIRROR, REPEAT}:
         raise PadError(f'texture {ref["index"]} has an unknown wrap mode {wrap}')
@@ -172,11 +179,11 @@ def read_ship(folder):
                     prims.setdefault(prim.get('material'), []).append((n, m, p))
             for k, material in enumerate(g.get('materials', [])):
                 for role, ref in slots(material):
-                    texture = g['textures'][ref['index']]
+                    texture = item(g, 'textures', ref['index'])
                     if 'source' not in texture:
                         raise PadError(f'texture {ref["index"]} has no plain PNG or JPEG source')
                     i = texture['source']
-                    uri = g['images'][i].get('uri')
+                    uri = item(g, 'images', i).get('uri')
                     if uri and not uri.startswith('data:'):
                         path_or_name = links[uri] = find_map(folder, uri)
                     else:
@@ -237,7 +244,8 @@ def uv_triangles(docs, uses):
         uv = accessor(g, blob, prim['attributes'][name]).astype(np.float64)
         u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
         c, s = np.cos(turn), np.sin(turn)
-        uv = np.stack([c * u + s * v + offset[0], c * v - s * u + offset[1]], axis=1)
+        # As the extension's GLSL sample and paint_lint.py rgb_at. Its worked example turns the other way.
+        uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
         tri = uv[corners(g, blob, prim, len(uv))]
         good = np.isfinite(tri).all(axis=(1, 2))
         broken += int((~good).sum())
@@ -587,7 +595,7 @@ def load_map(key, row, docs):
             image = g['images'][i]
             if 'bufferView' not in image:
                 raise PadError(f'{name} is a data uri, which this tool does not read')
-            view = g['bufferViews'][image['bufferView']]
+            view = item(g, 'bufferViews', image['bufferView'])
             start = view.get('byteOffset', 0)
             data = blob[start:start + view['byteLength']]
         else:
@@ -599,7 +607,7 @@ def load_map(key, row, docs):
                 raise PadError(f'{name} marks one colour as see-through, which would be lost')
             if im.mode not in ('L', 'LA', 'RGB', 'RGBA'):
                 raise PadError(f'{name} is stored as {im.mode}; only 8 bit grey, RGB and RGBA maps are read')
-            if max(im.size) >= FAR:
+            if max(im.size) > FAR // 2:
                 raise PadError(f'{name} is {im.size[0]} x {im.size[1]}, too large to read')
             a = np.asarray(im)
             return a.reshape(*a.shape[:2], -1), im.format, im.info.get('icc_profile')
@@ -621,6 +629,8 @@ def pad_atlas(group, docs, opt, write):
     shape = group[0]['pixels'].shape[:2]
     parts, broken = uv_triangles(docs, group[0]['uses'])
     notes = [f'{broken} triangles with broken UVs left out'] if broken else []
+    if any(turn for *_, (_, _, turn, _, _) in group[0]['uses']):
+        notes.append('its UVs are rotated by KHR_texture_transform, which the Godot importer ignores')
     loop = tuple(any(wrap[axis] == REPEAT for wrap in parts) for axis in (1, 0))       # rows, columns
     repeats = any(wrap[axis] != CLAMP and repeating(tri, axis) for wrap, tri in parts.items() for axis in (0, 1))
     if repeats:
@@ -637,8 +647,17 @@ def pad_atlas(group, docs, opt, write):
     far.reshape(-1)[fill[0]] = False
     count = np.maximum(blocks(seed[..., None]), 1)
     rows, files = [], {}
+
+    def background(pixels, fmt, holes):
+        """(percent of a normal map past the pad that is not flat, the larger pad that explains it or None)"""
+        pct = far_pct(stray(pixels, fmt, far, repeats), far)
+        if pct <= (UNPADDED_MAX if fmt == 'JPEG' else 0) or repeats or not seed.any():
+            return pct, None
+        return pct, deeper(pixels, fmt, holes, far, seed, island, reach, loop)
+
     for m in group:
         spare = UNPADDED_MAX if m['format'] == 'JPEG' else 0
+        m['to_png'] = m['format'] == 'JPEG' and not opt.keep_format
         m['new'] = padded(m['pixels'], m['role'], m['level'], island, fill[0], fill[1], repeats)
         m['truth'] = blocks(colour(m['pixels']) * seed[..., None]) / count
         before, after = (measure(m[k], m['role'], m['level'], seed, fill, m['truth'], reach) for k in ('pixels', 'new'))
@@ -651,16 +670,18 @@ def pad_atlas(group, docs, opt, write):
             m['dirty'] |= before['not_as_asked_pct'] > (UNPADDED_MAX if lossy else 0)
         m['background'] = False
         if m['role'] == 'normal':
-            wrong, m['holes'] = stray(m['pixels'], m['format'], far, repeats), ~island & black(m['pixels'], m['level'])
+            m['holes'] = ~island & black(m['pixels'], m['level'])
             before['black_texels'] = int(m['holes'].sum())
-            before['far_not_flat_pct'] = far_pct(wrong, far)
+            before['far_not_flat_pct'], larger = background(m['pixels'], m['format'], m['holes'])
             m['background'] = before['far_not_flat_pct'] > spare
-            larger = deeper(m['pixels'], m['format'], m['holes'], far, seed, island, reach, loop) if (
-                m['background'] and not repeats and seed.any()) else None
             if larger:
                 before['far_not_flat_pct'] = far_pct(m['holes'] & far, far)
-                there = m['holes'] & far
-                m['new'][there] = padded(m['pixels'], m['role'], m['level'], island, *larger)[there]
+                rebuilt = padded(m['pixels'], m['role'], m['level'], island, *larger)
+                beyond = far.copy()
+                beyond.reshape(-1)[larger[0]] = False
+                colour(rebuilt)[beyond] = FLAT
+                there = far if m['to_png'] else m['holes'] & far       # a PNG is checked exactly, so no JPEG noise may stay
+                m['new'][there] = rebuilt[there]
             elif m['background'] or m['format'] == 'JPEG':
                 m['stray'] = stray(m['pixels'], 'PNG', far, repeats)       # made flat exactly, JPEG noise included
             m['background'] = bool(m['background'] and not larger or before['black_texels'])
@@ -668,7 +689,8 @@ def pad_atlas(group, docs, opt, write):
     dirty = any(m['dirty'] for m in group)
     for m in group:
         if not dirty:       # the gutters are good: at most a normal map's black texels are filled and its background made flat
-            m['new'] = np.where(m['holes'][..., None], m['new'], m['pixels']) if m['background'] else m['pixels']
+            m['new'] = (m['pixels'] if not m['background'] else m['new'] if m['to_png'] else
+                        np.where(m['holes'][..., None], m['new'], m['pixels']))
         if 'stray' in m and (dirty or m['background']):
             colour(m['new'])[m['stray']] = FLAT
         before = m['before']
@@ -694,30 +716,28 @@ def pad_atlas(group, docs, opt, write):
         level = JPEG_BLACK if fmt == 'JPEG' or m['role'] == 'normal' else BLACK
         row['island_texels_changed'] = changed
         row['after'].update(measure(stored, m['role'], level, seed, fill, m['truth'], reach))
-        if 'stray' in m:
-            row['after']['far_not_flat_pct'] = far_pct(stray(stored, fmt, far, repeats), far)
+        if m['role'] == 'normal':
+            pct, larger = background(stored, fmt, np.zeros(shape, bool))
+            row['after']['far_not_flat_pct'] = 0. if larger else pct
         files[m['key']] = (data, fmt)
     return rows, files
 
 
 # ---------- a ship and the fleet ----------
 
-def relinked(path, renames, links):
-    """a glb's bytes with map files renamed, or None; every other chunk is copied as it is"""
-    if not renames:
+def relinked(path, moved):
+    """a glb's bytes with new map links ({old uri: (new uri, whether it is now a PNG)}), or None when it needs none; every
+    other chunk is copied as it is"""
+    if not moved:
         return None
     doc, offset = read_json_chunk(path)
     used = {}
     for image in doc.get('images', []):
-        uri = image.get('uri')
-        new = renames.get(links.get(uri))
-        if new:
-            name = '/'.join([*local(uri).split('/')[:-1], new.name])
-            place = path.parent / name
-            if str(place.parent.resolve() / place.name).casefold() != str(new).casefold():
-                raise PadError(f'{uri} is reached through a link, so the glb would not find its PNG; use --keep-format')
-            image['uri'] = used[uri] = quote(name)
-            if 'mimeType' in image:
+        if image.get('uri') in moved:
+            uri = image['uri']
+            image['uri'], png = moved[uri]
+            used[uri] = image['uri']
+            if png and 'mimeType' in image:
                 image['mimeType'] = 'image/png'
     if not used:
         return None
@@ -740,7 +760,16 @@ def save_ship(folder, out, found, docs, links, files):
         if str(target).casefold() in (str(t).casefold() for t in plan):
             raise PadError(f'two maps would both be written as {target.name}; rename one or use --keep-format')
         plan[target] = data
-    glbs = {path: relinked(path, renames, links) for path, _, _ in docs}
+    # A link is written from the map's own place in the ship folder. One that left the folder and came back by the ship's
+    # name, or went through a folder link, would miss it in a copy.
+    moved = {}
+    for uri, key in links.items():
+        if key.is_relative_to(folder):
+            new = renames.get(key, key).relative_to(folder).as_posix()
+            if key in renames or out != folder and (
+                    os.path.normpath(local(uri)).replace(os.sep, '/').casefold() != new.casefold()):
+                moved[uri] = quote(new), key in renames
+    glbs = {path: relinked(path, moved) for path, _, _ in docs}
     if out != folder:       # the rest of the folder, so the copy loads and can be checked by itself
         plan.update((key, None) for key in found
                     if key not in files and not isinstance(key, str) and key.is_relative_to(folder))
@@ -769,12 +798,17 @@ def pad_ship(folder, opt, users, out=None):
             for key in sorted(shared):
                 name = os.path.relpath(key, folder).replace(os.sep, '/')
                 if not root:
-                    raise PadError(f'{name} is shared with other ships; stage this ship with --fleet, which keeps shared maps '
-                                   'as they are and copies them; nothing written')
-                if not key.is_relative_to(root):
+                    raise PadError(f'{name} is shared with other ships; stage them together with --fleet, which keeps shared '
+                                   'maps as they are and copies them; nothing written')
+                if key in outside and not key.is_relative_to(root):
                     raise PadError(f'{name} is outside the fleet folder, so the copy would not load; nothing written')
+                others = users.get(key, set()) - opt.staged
+                if others:
+                    raise PadError(f'{name} is also used by {sorted(others)[0].name}, which is not in the fleet folder; '
+                                   'run --fleet on the folder that holds both; nothing written')
             for uri, key in links.items():
-                if os.path.normpath(folder / local(uri)).casefold() != str(key).casefold():
+                if key in outside and (os.path.normpath(Path(out).resolve() / local(uri)).casefold()
+                                       != str(opt.out_dir.resolve() / key.relative_to(root)).casefold()):
                     raise PadError(f'{uri} is reached through a link, so the copy would not load; nothing written')
             ship['shared'] = [k.relative_to(root).as_posix() for k in outside] if root else []
         atlases = {}
@@ -875,8 +909,8 @@ def show_fleet(ships):
 
 
 def fleet(root, opt):
-    folders = opt.beside
-    users = map_users(folders)
+    folders = ship_folders(root)
+    users = map_users(opt.beside)
 
     def one(folder):
         try:
@@ -936,9 +970,11 @@ def arguments(argv):
         parser.error(f'no such folder: {source}')
     try:
         # Every ship that may share a map: a ship folder can be a link, so look beside the link and beside the real folder.
-        opt.beside = ship_folders(source) if opt.fleet else sorted(
-            {p for near in {Path(os.path.abspath(source)).parent, source.resolve().parent} for p in ship_folders(near)})
-        sources = [p.resolve() for p in (source, *(opt.beside if opt.fleet else ()))]
+        ships = ship_folders(source) if opt.fleet else [source]
+        opt.staged = {p.resolve() for p in ships}
+        opt.beside = sorted({p for near in {place.parent for ship in ships for place in (
+            Path(os.path.abspath(ship)), ship.resolve())} for p in ship_folders(near)})
+        sources = [source.resolve(), *opt.staged]
         if opt.out_dir:
             there = opt.out_dir.resolve()
             if any(there.is_relative_to(here) or here.is_relative_to(there) for here in sources):

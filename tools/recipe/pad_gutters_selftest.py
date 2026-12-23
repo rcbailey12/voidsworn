@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
@@ -410,6 +411,9 @@ def wrap_cases(root):
     check('and the check sees it missing', run(folder, '--pad', 4)[0] == 1)
     seed = np.zeros((9, 14), bool)
     seed[[0, 8, 3], [1, 7, 13]] = True
+    gy, gx = np.mgrid[:9, :14]
+    away = [(np.abs(gy - y), np.abs(gx - x)) for y, x in np.argwhere(seed)]
+    every = np.min([np.minimum(dy, 9 - dy) ** 2 + np.minimum(dx, 14 - dx) ** 2 for dy, dx in away], axis=0)
     for reach in (3, 40):
         at, source, found = P.nearest(seed, seed, reach, (True, True))
         ys, xs = np.nonzero(seed)
@@ -417,7 +421,7 @@ def wrap_cases(root):
         true = (np.minimum(dy, 9 - dy) ** 2 + np.minimum(dx, 14 - dx) ** 2)
         mine = true[np.arange(len(at)), np.argmax((ys * 14 + xs) == source[:, None], axis=1)]
         check(f'distances around the edges are exact, reach {reach}', (mine == true.min(axis=1)).all() and (mine == found).all()
-              and len(at) == ((123 if reach == 40 else len(at))))
+              and len(at) == ((every > 0) & (every <= reach ** 2)).sum(), len(at))
 
 
 def review_cases(root):
@@ -599,14 +603,15 @@ def output_cases(root):
     check('a linked ship is staged under its own name', code == 0 and snapshot(root / 'real_ship') == before
           and run(root / 'linked_out' / 'L')[0] == 0, text)
     os.unlink(root / 'linked_yard' / 'L')
-    # A map reached through a link would be copied to where the glb does not look.
+    # A map reached through a folder link inside the ship: the copy has the real folder only.
     ship(root / 'via')
     (root / 'via' / 'maps').mkdir()
     (root / 'via' / FILES['base']).rename(root / 'via' / 'maps' / FILES['base'])
     link(root / 'via' / 'way', root / 'via' / 'maps')
     glb(root / 'via' / 'T.glb', triangles(), dict(FILES, base='way/T_base.png'))
     code, text = run(root / 'via', '--out-dir', root / 'via_out')
-    check('a map behind a link is refused before writing', code == 2 and 'through a link' in text and not (root / 'via_out').exists(), text)
+    check('a map behind a link is staged where the glb looks', code == 0 and run(root / 'via_out')[0] == 0
+          and P.read_glb(root / 'via_out' / 'T.glb')[0]['images'][0]['uri'] == 'maps/T_base.png', text)
     os.unlink(root / 'via' / 'way')
 
     ship(root / 'stale')
@@ -765,9 +770,56 @@ def link_cases(root):
     check('a linked ship beside it counts too', snapshot(root / 'b_yard' / 'A')['T_base.png'] == before['T_base.png'])
     os.unlink(root / 'b_yard' / 'B')
 
+    # A fleet whose ship is a link: the ships beside the real folder count, though they are not staged.
+    for role in ('emission', 'base'):
+        yard, real = root / f'fleet_{role}', root / f'fleet_{role}_real'
+        for code in ('A', 'B'):
+            ship(real / code)
+        glb(real / 'B' / 'T.glb', triangles(), {**FILES, role: '../A/T_base.png'})
+        ship(yard / 'C')
+        link(yard / 'A', real / 'A')
+        before, out = snapshot(real), root / f'fleet_{role}_out'
+        code, text = run('--fleet', yard, '--out-dir', out)
+        check(f'a fleet does not pad a map that is {role} for a ship beside the real folder', code == 1 and snapshot(real) == before
+              and 'also used by B' in text and [p.name for p in out.iterdir()] == ['C'] and run('--fleet', out)[0] == 0, text)
+        code, text = run('--fleet', yard, '--json', root / 'fleet.json')
+        rows = {s['ship']: s['maps'] for s in json.loads((root / 'fleet.json').read_text())['ships']}
+        check('its check reports that map as shared, and only lists its own ships', sorted(rows) == ['A', 'C'] and any(
+            m['map'] == 'T_base.png' and 'shared' in m.get('skipped', '') for m in rows['A']), text)
+        code, text = run('--fleet', real, '--out-dir', root / f'fleet_{role}_both')
+        check('and the folder that holds both can be staged', code == 0 and run('--fleet', root / f'fleet_{role}_both')[0] == 0
+              and (root / f'fleet_{role}_both' / 'A' / 'T_base.png').read_bytes() == before['A/T_base.png'], text)
+        os.unlink(yard / 'A')
+
+    # A shared map named through a folder link: the copy holds the real folder only, so the glb would miss it.
+    yard = root / 'short'
+    ship(yard / 'A')
+    glb(yard / 'A' / 'T.glb', triangles(), dict(FILES, orm='../way/S_orm.png'))
+    (yard / 'shared_inside').mkdir()
+    (yard / 'A' / FILES['orm']).rename(yard / 'shared_inside' / 'S_orm.png')
+    link(yard / 'way', yard / 'shared_inside')
+    code, text = run('--fleet', yard, '--out-dir', root / 'short_out')
+    check('a shared map behind a folder link is refused before writing', code == 1 and 'through a link' in text
+          and not (root / 'short_out' / 'A').exists(), text)
+    os.unlink(yard / 'way')
+
+    # A ship that names its own folder: the copy has another name, so every link is written from inside the folder.
+    names = {k: f'../Own/{v}' for k, v in dict(FILES, base='T_base.jpg').items()}
+    ship(root / 'Own', files=dict(FILES, base='T_base.jpg'))
+    glb(root / 'Own' / 'T.glb', triangles(), names)
+    shutil.copytree(root / 'Own', root / 'own_place' / 'Own')
+    for flags in ((), ('--keep-format',)):
+        out = root / 'stage' / f'New{len(flags)}'
+        code, text = run(root / 'Own', '--out-dir', out, *flags)
+        got = [i['uri'] for i in P.read_glb(out / 'T.glb')[0]['images']]
+        check(f'links through its own folder name work in a copy {flags}', code == 0 and run(out)[0] == 0
+              and got == ['T_base.jpg' if flags else 'T_base.png', *list(FILES.values())[1:]], f'{got} {text}')
+    code, text = run(root / 'own_place' / 'Own', '--in-place')
+    check('and in place', code == 0 and run(root / 'own_place' / 'Own')[0] == 0, text)
+
     # Relinking works on the decoded path, whatever the glb's spelling.
     for n, (uri, want) in enumerate((('maps%2FT%20a%25.jpg', 'maps/T%20a%25.png'), ('maps%5CT%20a%25.jpg', 'maps/T%20a%25.png'),
-                                     ('./maps/../maps/T%20a%25.jpg', './maps/../maps/T%20a%25.png'))):
+                                     ('./maps/../maps/T%20a%25.jpg', 'maps/T%20a%25.png'))):
         folder = root / f'uri_{n}'
         ship(folder)
         (folder / 'maps').mkdir()
@@ -918,6 +970,80 @@ def atlas_cases(root):
     check('a converted ship passes the exact check it was written for', code == 0 and code_2 == 0, text)
 
 
+def turned_cases(root):
+    # KHR_texture_transform, worked out by hand as paint_lint.py rgb_at does it: scale, then turn, then move.
+    for n, (turn, offset, scale) in enumerate(((np.pi / 2, (1, 0), (1, 1)), (np.pi / 2, (.75, .125), (.5, 2)),
+                                               (np.pi / 6, (.3, .1), (1, 1)), (-np.pi / 2, (0, 1), (1, 1)))):
+        uv = np.array(quad(16, 24, 32, 40), float) / N
+        cos, sin = np.cos(turn), np.sin(turn)
+        used = np.zeros((N, N), bool)
+        for v in (np.arange(24, 40, .125) + .0625) / N:
+            for u in (np.arange(16, 32, .125) + .0625) / N:
+                x = offset[0] + cos * u * scale[0] - sin * v * scale[1]
+                y = offset[1] + sin * u * scale[0] + cos * v * scale[1]
+                used[int(y % 1 * N), int(x % 1 * N)] = True
+        solid = used & ~P.grow(~used, 1) if n == 2 else used        # a slanted edge only grazes some texels
+        folder = root / f'turn_{n}'
+        folder.mkdir()
+        a = np.zeros((N, N, 3), np.uint8)
+        a[used] = (165, 110, 245)
+        Image.fromarray(a).save(folder / 'T_normal.png')
+        move = dict(KHR_texture_transform=dict(offset=list(offset), rotation=turn, scale=list(scale)))
+        glb(folder / 'T.glb', uv, dict(normal='T_normal.png'), materials=[dict(normalTexture=dict(index=0, extensions=move))])
+        code, text = run(folder, '--in-place')
+        b = read(folder / 'T_normal.png')
+        check(f'a turned map keeps every texel it uses, case {n}', code == 0 and (n != 0 or used.sum() == 256)
+              and solid.any() and np.array_equal(b[solid], a[solid]) and 'rotated' in text and run(folder)[0] == 0, text)
+
+
+def convert_cases(root):
+    # A JPEG normal map with a larger pad from an earlier run, stored as PNG now: the PNG is checked exactly.
+    value, uv = (165, 110, 245), np.array(quad(16, 16, 32, 32), float) / N
+
+    def lone(name):
+        folder = root / name
+        folder.mkdir()
+        a = np.zeros((N, N, 3), np.uint8)
+        a[16:32, 16:32] = value
+        Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95)
+        glb(folder / 'T.glb', uv, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+        run(folder, '--in-place', '--keep-format', '--pad', 32)
+        return folder
+
+    def many(name):
+        ship(root / name, files={k: v.replace('png', 'jpg') for k, v in FILES.items()})
+        run(root / name, '--in-place', '--keep-format', '--pad', 24)
+        return root / name
+
+    def spoil(folder, name, *boxes):
+        a = read(folder / name).copy()
+        for y0, y1, x0, x1 in boxes:
+            a[y0:y1, x0:x1] = 0
+        Image.fromarray(a).save(folder / name, quality=95, subsampling=0)
+
+    cases = [('hole', lone, [('T_normal.jpg', (16, 24, 40, 48))], ()), ('far_hole', lone, [('T_normal.jpg', (96, 104, 96, 104))], ()),
+             ('pad_16', lone, [], ('--pad', 16)), ('pad_8', lone, [], ('--pad', 8)), ('many_16', many, [], ('--pad', 16)),
+             ('dirty_base', many, [('T_base.jpg', (16, 56, 41, 49))], ()), ('many_hole', many, [('T_normal.jpg', (64, 72, 90, 98))], ())]
+    for name, build, spots, flags in cases:
+        folder, report = build(name), root / f'{name}.json'
+        for file, *boxes in spots:
+            spoil(folder, file, *boxes)
+        out = root / f'{name}_out'
+        code, text = run(folder, '--out-dir', out, '--json', report, *flags)
+        row = next(m for m in json.loads(report.read_text())['ships'][0]['maps'] if m['role'] == 'normal')
+        plain, more = run(out)
+        a = read(out / 'T_normal.png') if (out / 'T_normal.png').exists() else np.zeros((N, N, 3), int)
+        flat = (a == P.FLAT).all(axis=2)
+        check(f'{name}: the PNG checks clean', code == 0 and plain == 0 and run(out, *flags)[0] == 0
+              and row['after']['far_not_flat_pct'] == 0 and row['after']['black_texels'] == 0, text + more)
+        if build is lone:       # the pad is kept to about 32 (JPEG blurs where it ends) and is exactly flat past it
+            check(f'{name}: the larger pad is kept and all past it is flat', not flat[16:32, 32:63].any() and flat[72:, :].all()
+                  and flat[:, 72:].all())
+        spoil(folder, 'T_normal.jpg', (16, 24, 40, 48))
+        code, text = run(folder, '--in-place', '--keep-format')
+        check(f'{name}: and as a JPEG', code == 0 and run(folder)[0] == 0, text)
+
+
 def broken_cases(root):
     def case(name, build, want=2, flags=('--check-only',)):
         folder = root / name.replace(' ', '_') / 'ship'
@@ -942,6 +1068,11 @@ def broken_cases(root):
     case('not a glb', spoil(lambda f: (f / 'T.glb').write_bytes(b'hello')))
     case('cut off glb', spoil(cut))
     case('negative vertex number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, index=np.array([0, 1, -2, 0], '<i2'))))
+    for key, extra in (('source', dict(textures=[dict(source=-1)] * 4)), ('sampler', dict(textures=[dict(source=0, sampler=-1)] * 4,
+                       samplers=[{}]))):
+        case(f'negative {key} number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=extra)), flags=('--in-place',))
+    case('negative texture number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
+        dict(normalTexture=dict(index=-1))])), flags=('--in-place',))
     case('missing map', spoil(lambda f: (f / FILES['orm']).unlink()), flags=('--in-place',))
     case('broken map', spoil(lambda f: (f / FILES['base']).write_bytes(b'\x89PNG\r\n\x1a\nnope')), flags=('--in-place',))
     case('bad texture number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
@@ -1017,7 +1148,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for cases in (core_cases, rim_cases, format_cases, binding_cases, wrap_cases, review_cases, shared_cases, output_cases,
-                      reach_cases, link_cases, atlas_cases, broken_cases, fleet_cases):
+                      reach_cases, link_cases, atlas_cases, turned_cases, convert_cases, broken_cases, fleet_cases):
             (root / cases.__name__).mkdir()     # apart, as a ship is also checked against the ships beside it
             cases(root / cases.__name__)
     check('the temporary folder is gone', not root.exists())
