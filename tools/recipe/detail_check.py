@@ -29,7 +29,7 @@ FACTIONS = {'voidsworn': 'sunward', 'hegemony': 'meridian', 'corsair': 'hullbrea
             'deathless': 'eclipse', 'ithar': 'glasswrights'}
 # normal, albedo, roughness spread (min/max), native RMS grain (max).
 BANDS = {
-    'meridian':     ((.20, 3), (.035, .40), (.015, .24), .030),
+    'meridian':     ((.20, 3), (.075, .40), (.015, .24), .030),
     'sunward':      ((.30, 4), (.060, .45), (.025, .25), .035),
     'hullbreakers': ((.30, 8), (.050, .50), (.020, .28), .040),
     'eclipse':      ((.15, 3), (.025, .55), (.010, .24), .020),
@@ -42,7 +42,7 @@ SMALL_GRAIN = dict(meridian=.035, sunward=.065, chorus=.080)
 KEYS = ('normal', 'albedo', 'rough')
 FLOORS = {fac: {k: pair[0] for k, pair in zip(KEYS, bands)} for fac, bands in BANDS.items()}
 FLOORS.update({stem: FLOORS[fac] for stem, fac in FACTIONS.items()})
-DEFAULT = dict(FLOORS['meridian'])
+DEFAULT = dict(FLOORS['meridian'], albedo=.035)
 # Every atlas is measured at this size, whatever the bake's own (a box downsample), so the numbers and the floors mean the
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
 # bake and 0.021 at the PC's 4096, because a few texels of a 4096 atlas are a quarter of the skin a 1024 one covers.

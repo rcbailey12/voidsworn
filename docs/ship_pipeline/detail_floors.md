@@ -21,7 +21,7 @@ cap excessive relief, contrast and sheen variation at the high end.
 
 | Faction | Normal relief (degrees) | Albedo contrast | Roughness spread | RMS max above 1024 | RMS max through 1024 |
 |---|---:|---:|---:|---:|---:|
-| Meridian Directorate | .20 to 3 | .035 to .40, see below | .015 to .24 | .030 | .035 |
+| Meridian Directorate | .20 to 3 | .075 to .40, see below | .015 to .24 | .030 | .035 |
 | Sunward Crusade | .30 to 4 | .060 to .45 | .025 to .25 | .035 | .065 |
 | Ashfall Hullbreakers | .30 to 8 | .050 to .50 | .020 to .28 | .040 | .040 |
 | Eclipse | .15 to 3 | .025 to .55 | .010 to .24 | .020 | .020 |
@@ -32,9 +32,10 @@ cap excessive relief, contrast and sheen variation at the high end.
 - Relief is the mean angle from a local average normal. Contrast is the mean absolute difference
   from local luminance divided by mean luminance. Both use a 7 by 7 window. Roughness spread
   is the standard deviation of ORM green.
-- Meridian's contrast floor is 60% of roughness spread, clamped to .035 through .10.
-  Lowering relief cannot turn rejected clay into a pass. O2 (.177 spread) still needs .10
-  contrast and O3 (.149) needs .0894. Brushed alloy at .150 needs .090, so .093 passes.
+- Meridian's contrast floor is 60% of roughness spread, clamped to .075 through .10.
+  O2 (.1774 spread) needs .10 contrast and O3 (.149) needs .0894. Even at .0778 spread,
+  flattened O2's .0477 contrast falls below .075. Brushed alloy at .150 needs .090, so
+  .093 passes. Relief does not change the contrast floor.
 - Native grain is the root mean square (RMS) of horizontal and vertical neighbour differences
   in ORM green before resize. The old median missed patches, speckle and pits whenever half
   the neighbours matched. Stage 5 rasterizes visible UV triangles at native resolution,
@@ -106,7 +107,7 @@ Unreadable inputs return 2. No command edits the assets.
 ## Historical measurements (Nov 21 2026, original floor verdicts)
 
 HB1's historical 1.44 degrees, .101 contrast and .109 spread clear the current three bands
-(the contrast minimum is .0654). The table records its original failure. The installed HB1
+(the contrast minimum is .075). The table records its original failure. The installed HB1
 hull separately fails native grain at .0821 against .035 on the 1024 map.
 
 All numbers come from cloud bakes: stage 5's own bake_sheet.py at 1024 px and 8 samples (pip bpy 4.5.4), measured inside the

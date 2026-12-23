@@ -165,7 +165,7 @@ def check_contrast(tmp):
     path = tmp / 'meridian.json'
     path.write_text(json.dumps(dict(faction='hegemony')))
     for relief in (1.49, 1.50, 1.51, 1.60, 1.80):
-        for contrast, spread, expected in [(.095, .177, 1), (.070, .149, 1), (.093, .150, 0), (.101, .109, 0)]:
+        for contrast, spread, expected in [(.0951, .1774, 1), (.070, .149, 1), (.093, .150, 0), (.101, .109, 0)]:
             measured = dict(normal=relief, albedo=contrast, rough=spread, texels=4096,
                             grain_by_atlas=dict(hull=dict(rms=.012, size=4096)))
             with patch.object(detail_check, 'measure', return_value=measured), contextlib.redirect_stdout(io.StringIO()):
@@ -198,12 +198,17 @@ def detail(tmp):
     y, x = np.indices((1024, 1024), dtype=np.uint16)
     plates = (x // 4) % 2
     rng = np.random.default_rng(4373)
-    for defect in ('brushed', 'polished', 'flat', 'grain', 'partial', 'speckle', 'pits', 'normal', 'albedo', 'rough'):
+    for defect in ('brushed', 'polished', 'clay', 'flat', 'grain', 'partial', 'speckle', 'pits', 'normal', 'albedo', 'rough'):
         path.write_text(json.dumps(dict(faction='eclipse' if defect == 'polished' else 'meridian')))
         alb = 20 + 210 * plates if defect == 'albedo' else 100 + 24 * plates
         normal = np.full((1024, 1024, 3), (128, 128, 255), np.uint8)
         normal[:, :, 0] += ((60 if defect == 'normal' else 5) * plates).astype(np.uint8)
         rough = 100 + 16 * ((x // 128) % 2)
+        if defect == 'clay':
+            # Flatter than O3 on all three measures, with enough contrast to pass the old .035 clamp.
+            alb = 102 + 12 * plates
+            normal[:, :, 0] = 128 + 4 * plates
+            rough = 100 + 39 * ((x // 128) % 2)
         if defect == 'rough':
             rough = 255 * ((x // 128) % 2)
         if defect == 'flat':
@@ -232,7 +237,11 @@ def detail(tmp):
         rec = json.loads((tmp / 'detail_check.json').read_text())
         clean = defect in ('brushed', 'polished')
         assert rc == int(not clean), rec
-        if defect == 'flat':
+        if defect == 'clay':
+            m = rec['measured']
+            assert m['normal'] <= .91 and m['albedo'] <= .048 and m['rough'] <= .078, rec
+            assert rec['floors']['albedo'] == .075 and rec['low'] == ['albedo'] and not rec['high'], rec
+        elif defect == 'flat':
             assert set(rec['low']) == set(detail_check.KEYS), rec
             assert rec['floor_miss'] and rec['line'].startswith('detail check FAIL: a flat clay surface'), rec
         elif not clean:
