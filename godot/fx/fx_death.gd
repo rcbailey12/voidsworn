@@ -81,7 +81,8 @@ const CAP_CORE := CUT_TYPES.CAP_CORE
 # A cruiser: the tell to 1.38 (lights die, engines flare and go black, a tear opens from the hit side with three chain
 # blasts walking along it), the break at 1.38, the core flash 0.28 later at the torn face, then ten secondaries on the
 # two halves and cooling faces. A capital: the tell to 2.0 with five chain blasts and a shudder, three pieces, a bigger
-# core, ten secondaries and 14 s of coals. Small hulls pop at 0.72 s and cool one chunk for six seconds (issue 463).
+# core, ten secondaries and 14 s of coals. Small hulls break at 0.92 s and destroyers at
+# 1.12 s, after one or two small pops (issue 4382), and cool one chunk for six seconds (issue 463).
 class DeathTimeline:
 	var vent: float
 	var cut: float
@@ -102,9 +103,17 @@ class DeathTimeline:
 		tier = tier_name
 		cuts = cut_count if big else 1
 		if not big:
+			# Issue 4382 (Playtest 8 note 038): at 0.72 s the hull popped before the hit had read. The vent still starts on
+			# the killing frame, then one or two small pops walk the plating (_small_chain) before the break.
 			vent = 0.0
-			cut = 0.72
-			end = 0.96
+			if tier == "destroyer":
+				cut = 1.12
+				end = 1.48
+				chain = [0.46, 0.80]
+			else:
+				cut = 0.92
+				end = 1.24
+				chain = [0.42]
 			cool = 6.0
 			spacing = 0.0
 		elif tier == "capital":
@@ -1371,15 +1380,17 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	var authored: Array = seam_data if seam_data is Array else []
 	var transverse: Array = authored.filter(func(b): return not b.has("span"))
 	transverse.sort_custom(func(a, b): return a["at"].x < b["at"].x)
-	# Issue 461 (carried from 484): a lance kill cuts clean on the beam's own line (deaths_and_hits.md, "What killed it":
-	# the tear is the cut, two clean halves). The beam's point and direction (hull space) are set by _lance_recut on the
-	# death frame; the break nearest the beam lies on it, square-ish to the beam, with no kink and almost no teeth.
+	# Issue 461 (carried from 484): a lance kill tears on the beam's own line (deaths_and_hits.md, "What killed it"). The
+	# beam's point and direction (hull space) are set by _lance_recut on the death frame, or by prestart_lethal_cut as the
+	# killing shot leaves; the break nearest the beam lies on it, square-ish to the beam. Issue 4382 (Playtest 8 notes 018
+	# and 037): it was razor flat, with a small bite and no fragments, so a lance kill read as sliced. It keeps the beam's
+	# line, with torn teeth, a small kink, the full bite and real thrown fragments.
 	var lance = s.get_meta("lance_line", [])
 	var lance_on: bool = lance is Array and lance.size() >= 2
 	var primary_b := 0
 	var breakup_ok := false
-	# only a big metal hull breaks up (audit: a small hull's pop and a Chorus rupture keep one crack); a lance cuts in two
-	var big_metal: bool = story and not lance_on and s.death_big and s.faction != "chorus"
+	# only a big metal hull breaks up (audit: a small hull's pop and a Chorus rupture keep one crack), a lance kill too
+	var big_metal: bool = story and s.death_big and s.faction != "chorus"
 	if story and (transverse.size() > 1 or big_metal):
 		# one crack: on a lance kill, the joint nearest the beam (issue 1385: the recut then picks the crack, rather than
 		# being thrown away). Issue 1236 round 4 (Ryan, Nov 23: "every ship is breaking at the same spot"): otherwise the
@@ -1416,10 +1427,12 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	var lance_b := -1
 	if lance_on:
 		var lx: float = ((lance[0] as Vector3).x - x0) / L
-		if not transverse.is_empty():
+		if breakup_ok:
+			lance_b = primary_b   # the bite, the core and the beam's tear share one joint, measured on the struck side
+		elif not transverse.is_empty():
 			# issue 1385 (Neon, PR 1383 F5): an authored hull breaks only on its joints (RULEBOOK 5.17: a machine never
-			# crosses a seam), so the beam picks the joint nearest it and the tear there runs clean: the seam's own plane
-			# and path, with the lance's fine teeth. The pieces keep the joints' sizes.
+			# crosses a seam), so the beam picks the joint nearest it and the tear follows the seam's own plane and path.
+			# The pieces keep the joints' sizes.
 			var bd := INF
 			for i in transverse.size():
 				var tx: float = (float(transverse[i]["at"].x) - x0) / L
@@ -1459,8 +1472,8 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			if pn.x < 0.0: pn = -pn
 			yaw = clampf(atan2(pn.z, pn.x), -deg_to_rad(34.0), deg_to_rad(34.0))
 			pitch = 0.0
-			k = 0.0
-			amp = L * 0.004
+			k = clampf(k * 0.35, -0.22, 0.22)   # issue 4382: torn along the beam, straighter than a blast's break
+			amp = L * 0.020
 		# keep each break inside its two pieces: the tilt, the kink and the teeth together reach at most `room`
 		var reach: float = absf(tan(yaw)) * W * 0.5 + absf(tan(pitch)) * H * 0.5 + absf(k) * W * 0.5 + amp * 1.6
 		var fit := minf(1.0, room / maxf(reach, 0.0001))
@@ -1482,7 +1495,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["at"] = transverse[i]["at"]
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
-			breaks[-1]["waves"] = PLAN._waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			breaks[-1]["waves"] = PLAN._waves(r, L, L * (0.016 if i == lance_b else 0.012), 3)
 			if s.faction == "chorus" and i != lance_b:
 				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane: deeper waves
 				# break the flat-plane look of the split edges. Run 7: the waves are twice as long, so the tear is as
@@ -1493,11 +1506,11 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
-			if small_bay and i != lance_b and _straight_seam(transverse[i], L):
+			if small_bay and _straight_seam(transverse[i], L):
 				# Issue 4103, widened by 4122 to every metal, glass and obsidian escort: a small open-bay hull whose
 				# crosswise seam sits in a straight modular collar (Meridian's H7_23 and H8_23 wander 0.009 to 0.016 L)
 				# would open along a clean line. Break out of the collar with a bounded diagonal yaw, V-kink, and
-				# 3-octave jagged waves while keeping every piece intact.
+				# 3-octave jagged waves while keeping every piece intact. Issue 4382: on a lance kill too.
 				var s_yaw: float = clampf(yaw * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0))
 				var s_k: float = clampf(k * 0.55, -0.45, 0.45)
 				var s_amp: float = L * 0.032
@@ -1564,11 +1577,11 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		bi = 0 if float(sizes[0]) + float(sizes[1]) >= float(sizes[1]) + float(sizes[2]) else 1
 	elif story and not authored.is_empty():
 		bi = mini(primary_b, breaks.size() - 1)   # issue 1236 round 4: the core goes off on the first crack
-	var rx: float = L * (0.09 if capital else (0.105 if small_bay and not lance_on else 0.12)) * (0.6 if lance_on else 1.0)
+	var rx: float = L * (0.09 if capital else (0.105 if small_bay else 0.12))
 	# centred a little into the bigger of the two pieces, so the bite eats mostly into it and the small one stays small
 	var bat: Vector3 = (breaks[bi]["at"] as Vector3) + Vector3.RIGHT * rx * 0.5 * (-1.0 if float(sizes[bi]) > float(sizes[bi + 1]) else 1.0)
 	bat.x += PLAN._break_x(breaks[bi], h.c.z + zs * W * 0.4) - float((breaks[bi]["at"] as Vector3).x)   # on the path's hit side
-	var out_dir := Vector3(0.0, 0.58, zs * 0.81).normalized() if (small_bay and not lance_on) else Vector3(0.0, 0.3, zs).normalized()
+	var out_dir := Vector3(0.0, 0.58, zs * 0.81).normalized() if small_bay else Vector3(0.0, 0.3, zs).normalized()
 	# the bite's centre is a real hull sample: the one furthest out to the hit side near the break (bench round 3: a ray
 	# toward the hull could hit a mast tip with no plating round it, and the core flash then floated off the hull)
 	var bc: Vector3 = bat + Vector3(0.0, H * 0.3, zs * W * 0.4)
@@ -1583,7 +1596,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	if best == -INF:
 		var hit: Dictionary = h.ray(bat + out_dir * L * 2.0, -out_dir)
 		bc = hit.get("p", bc)
-	var ry: float = maxf(W * 0.34, H * 0.48) if (small_bay and not lance_on) else maxf(W, H) * (0.48 if capital else 0.55)
+	var ry: float = maxf(W * 0.34, H * 0.48) if small_bay else maxf(W, H) * (0.48 if capital else 0.55)
 	var subs := PackedVector3Array()
 	# R367 (issue 1399): Glasswright panes shear off. The layered cut keeps fewer, broader panes than the legacy shatter.
 	var shatter: bool = str(dstyle(s).get("style", "")) == "shatter"
@@ -1602,7 +1615,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	var bite := {"c": bc, "rx": rx, "ry": ry, "waves": PLAN._waves(r, L, 0.22, 2), "subs": subs, "first": n_main,
 		"out": out_dir}
 	if not authored.is_empty():
-		bite["drill"] = minf(ry * 0.72, H * 0.62) if (small_bay and not lance_on) else ry * 0.8
+		bite["drill"] = minf(ry * 0.72, H * 0.62) if small_bay else ry * 0.8
 	# 4. chips along each break
 	var per := 0 if glass_shards else (4 if shatter else 2)
 	var chip_seeds := PackedVector3Array()
@@ -1621,11 +1634,11 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			if b.has("path"): p.x = PLAN._break_x(b, p.z)
 			scorch.append(Vector4(p.x, p.y, p.z, minf(W, L * 0.12) * 0.5))
 	var n_frag: int = nsub + chip_seeds.size()
-	if (not s.death_big and not (small_bay and not lance_on)) or s.faction == "chorus":
+	if (not s.death_big and not small_bay) or s.faction == "chorus":
 		# issue 1385 (Neon, PR 1383 F2, F3): only a big metal hull, or a small open-bay one (issue 4122), throws the bite
-		# and the chips (_make_frags and _throw_frags at its flash). Any other authored small hull (its pop), a lance-cut
-		# one or an authored Chorus hull (its rupture) never throws them, so carving them left a hole in the wreck: their
-		# hull stays on the main pieces instead.
+		# and the chips (_make_frags and _throw_frags at its flash), whatever killed it (issue 4382: a lance too). Any other
+		# authored small hull (its pop) or an authored Chorus hull (its rupture) never throws them, so carving them left a
+		# hole in the wreck: their hull stays on the main pieces instead.
 		bite = {}
 		chips = {}
 		n_frag = 0
@@ -1750,10 +1763,11 @@ static func _joint_gap(b: Dictionary, p: Vector3) -> float:
 
 
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on
-# the death frame along the beam's line (fracture_plan reads "lance_line"). The cut runs on a worker during the tell
-# (1.38 s on a cruiser, 2.0 s on a capital, 0.72 s on a small Meridian open-bay escort). A late lance cut can fall
-# back to the previous cut only if both have the same damage. Otherwise the normal bounded wait applies. Only big
-# hulls and small Meridian open-bay escorts killed by a lance pay for the recut.
+# the death frame along the beam's line (fracture_plan reads "lance_line"), unless the killing shot already started that
+# cut (prestart_lethal_cut). The cut runs on a worker during the tell (1.38 s on a cruiser, 2.0 s on a capital, 0.92 s or
+# 1.12 s on a small open-bay escort). A late lance cut can fall back to the previous cut at the split if both have the same
+# damage, or to any built older cut once the death's planned end passes (cut_stale_fallback, issue 4382). Only big hulls
+# and small open-bay escorts killed by a lance pay for the recut.
 static func _lance_recut(fx, s) -> void:
 	if not is_instance_valid(s.root):
 		return
@@ -1779,11 +1793,142 @@ static func _lance_recut(fx, s) -> void:
 		var old: Dictionary = s.get_meta("cut_job")
 		if old.get("out") != null and not small_open_bay:
 			s.set_meta("cut_prev", old)
+			if _usable_cut_fallback(old):
+				s.set_meta("cut_stale_fallback", old)
 		s.remove_meta("cut_job")
 	var t0 := Time.get_ticks_usec()
 	precompute(fx, s, "cut")
 	fx.notes.append("lance recut %s" % str(s.id))
 	fx.pend("lance_recut", t0)
+
+
+# Issue 4382 (Playtest 8 notes 009 and 018): the battle knows a volley kills before its shots land. Start or hurry the
+# death's cut as the killing shot leaves, so its flight pays for the cut and the hull breaks on time. The ship still lives
+# until fx.death: LETHAL_PRECUT_S after the shot, a ship that survived gives everything back (_update_lethal).
+# dir_local is the shot's direction and contact its hit point, both in the hull's own space.
+const LETHAL_PRECUT_S := 4.0
+
+
+static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_local: Vector3) -> void:
+	if s.dead or s.gone or s.squadron or not is_instance_valid(s.root) or cause in ["dark", "hulk"]:
+		return
+	s.set_meta("lethal_precut", cause)
+	s.set_meta("lethal_precut_at", fx.now)
+	fx.dstate.get_or_add("lethal_precuts", {})[s.id] = true
+	if fx.get("perf5") != false:
+		s.skip_damage_meshes()
+	var lance: bool = cause == "cut" and s.faction != "chorus" and not _uses_label_split(s) and (s.death_big or _small_open_bay(s))
+	if lance:
+		var at: Vector3 = contact if contact is Vector3 and (contact as Vector3).is_finite() else s.hull.c
+		var dir := dir_local if dir_local.is_finite() and not dir_local.is_zero_approx() else Vector3(0.0, 0.0, -float(s.hull.stb_z))
+		s.set_meta("lance_line", [at, dir.normalized()])
+		s.set_meta("lethal_lance_prestarted", true)
+	else:
+		s.remove_meta("lance_line")
+		s.remove_meta("lethal_lance_prestarted")
+	if s.damage_pending():
+		# No cut can read the hull until its rebuild lands. The cut made after it is urgent (precompute reads lethal_precut).
+		if not s.has_meta("cut_job"):
+			precompute(fx, s, cause)
+		return
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var fits: bool = not job.is_empty() and bool(job.get("lance_cut", false)) == lance
+	if fits and (s.has_meta("cut_task") or s.cut_matches_damage(job)):
+		if not job.get("built", false):
+			_hurry_cut(fx, s, job)
+		return
+	# Keep the newest finished cut as the last resort, then cut again for this kill.
+	var spare := _spare_cut(s)
+	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev"):
+		fx.discard_ship_cut(s)
+	if not spare.is_empty():
+		s.set_meta("cut_stale_fallback", spare)
+	precompute(fx, s, cause)
+
+
+# The newest cut of this ship that is built and could break it now. A small open-bay escort keeps none (issue 4103).
+static func _spare_cut(s) -> Dictionary:
+	if _small_open_bay(s):
+		return {}
+	for key in ["cut_job", "cut_prev", "cut_stale_fallback"]:
+		if s.has_meta(key):
+			var cand: Variant = s.get_meta(key)
+			if cand is Dictionary and _usable_cut_fallback(cand as Dictionary):
+				return cand
+	return {}
+
+
+# An arrival or refresh cut is already on a worker, or uploading, when its ship is about to die or has just died.
+static func _hurry_cut(fx, s, job: Dictionary) -> void:
+	if job.get("death_priority", false):
+		return
+	job["death_priority"] = true
+	if s.has_meta("cut_work"):
+		var cut: CutWork = s.get_meta("cut_work")
+		cut.skip_lods()
+		cut.hurry()
+		_poll_dying_cut(fx, s, job)
+	else:
+		fx.prioritize_death_pieces(s, job)
+
+
+# Issue 4382: whether a kill camera held on this ship would see it break. False only for a big metal or glass hull with no
+# finished cut to fall back on, and either a hull rebuild still running (no cut can start) or no cut started at all.
+static func kill_cut_ready(_fx, s) -> bool:
+	if not s.death_big or s.squadron or s.faction == "chorus" or not rupture_palette(s).is_empty():
+		return true
+	if not _spare_cut(s).is_empty():
+		return true
+	if s.damage_pending():
+		return false
+	# A label hull's quick split is only ever made at its death, so having none yet says nothing.
+	return _uses_label_split(s) or s.has_meta("cut_task") or s.has_meta("cut_job")
+
+
+static func _forget_lethal(s) -> void:
+	for key in ["lethal_precut", "lethal_precut_at", "lethal_lance_prestarted"]:
+		s.remove_meta(key)
+
+
+# A ship still alive LETHAL_PRECUT_S after its killing shot goes back to an ordinary live hull, with its ordinary cut.
+static func _update_lethal(fx) -> void:
+	var marked: Dictionary = fx.dstate["lethal_precuts"]
+	for id in marked.keys():
+		var s = fx.ships.get(id)
+		if s == null or s.dead or s.gone or not s.has_meta("lethal_precut_at"):
+			marked.erase(id)
+			if s != null: _forget_lethal(s)
+		elif fx.now - float(s.get_meta("lethal_precut_at", -INF)) >= LETHAL_PRECUT_S:
+			marked.erase(id)
+			_expire_lethal(fx, s)
+	if marked.is_empty():
+		fx.dstate.erase("lethal_precuts")
+
+
+static func _expire_lethal(fx, s) -> void:
+	_forget_lethal(s)
+	s.remove_meta("lance_line")
+	var spare: Dictionary = s.get_meta("cut_stale_fallback", {})
+	s.remove_meta("cut_stale_fallback")
+	if bool(spare.get("lance_cut", false)):
+		spare = {}
+	spare.erase("death_priority")
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if bool(job.get("lance_cut", false)):
+		fx.discard_ship_cut(s)   # torn along a beam that never killed it
+		job = {}
+	elif not job.is_empty():
+		job.erase("death_priority")
+	if not spare.is_empty() and not s.has_meta("cut_prev"):
+		if job.is_empty():
+			s.set_meta("cut_job", spare)
+		else:
+			s.set_meta("cut_prev", spare)
+	if not s.has_meta("cut_job"):
+		precompute(fx, s)
+	elif int((s.get_meta("cut_job", {}) as Dictionary).get("damage_revision", 0)) != s.damage_revision:
+		s._cut_stale = true
+		s._cut_refresh(fx)
 
 
 static func _remember_lance(fx, s) -> void:
@@ -1830,10 +1975,14 @@ static func _freeze_label_frames(s, inv: Transform3D) -> void:
 # Issue 4103: Meridian open-bay hulls (wreck_skin_ratio > 0) with purely transverse seams (no longitudinal span
 # peel, e.g. H7_23 and H8_23) route through _cut so they receive 3-octave jagged waves, forged open-bay lips,
 # thick petals, interior polish and buried end-cap breaches instead of straight label splits.
-# Non-open-bay v2 fixtures (wreck_skin_ratio == 0, e.g. destruct_v2_fixture.glb.gz) and longitudinal-peel v2
-# hulls (e.g. Sunward V17_37 / V18_51) stay on the label-split route unchanged.
+# Issue 4382 (Playtest 8 note 037): the Sunward open-bay capitals V17_37 and V18_51 take the full cut as well, so they get
+# cuts made ahead of the death, torn lips, bites, fragments and three-piece breaks. They part on their crosswise seams;
+# with the strained death on, a lengthwise deck seam stays held (fracture_plan).
+# Non-open-bay v2 fixtures (wreck_skin_ratio == 0, e.g. destruct_v2_fixture.glb.gz) stay on the label-split route.
 static func _uses_label_split(s) -> bool:
 	if is_same(s, null) or is_same(s.hull, null) or s.hull.destruct_v2.is_empty():
+		return false
+	if s.faction == "sunward" and s.hull.wreck_skin_ratio > 0.0:
 		return false
 	if s.faction == "meridian" and s.hull.wreck_skin_ratio > 0.0:
 		for seam: Dictionary in s.hull.seams:
@@ -1848,8 +1997,8 @@ static func _uses_label_split(s) -> bool:
 # forged lip (SMALL_SKIN_FLOOR_L) and torn rims. The hull decides, not its name: an authored hull with a built skin
 # thickness (wreck_skin_ratio) and at least one crosswise seam to part on. Left out on purpose: cruisers and up, flagships
 # and squadrons (their own deaths), the Chorus (it ruptures), label-split hulls (LABELS owns their pieces), and hulls with
-# lengthwise seams unless the faction's profile builds them (Sunward's deck peels). A lance kill still cuts in two clean
-# halves: fracture_plan drops the bite and the jag on the beam's own break (lance_on).
+# lengthwise seams unless the faction's profile builds them (Sunward's deck peels). Issue 4382: a lance kill breaks the same
+# way, on the joint nearest its beam.
 static func _small_open_bay(s) -> bool:
 	if is_same(s, null) or is_same(s.hull, null):
 		return false
@@ -1895,7 +2044,7 @@ static func _label_layout(fx, s, cause: String) -> Dictionary:
 		distances.append(absf((near - (seam["at"] as Vector3)).dot(seam["n"])) if seam.has("span") else _joint_gap(seam, near))
 	var limit := 1
 	var legal := v
-	if s.death_big and cause != "cut" and s.faction != "chorus":
+	if s.death_big and s.faction != "chorus":   # issue 4382: a lance kill can part a big hull in three as well
 		var kind := _pick_breakup_for(str(s.id), str(s.death_tier), last, cause)
 		if not fx.death_story or cause in ["ram", "tidal", "big"] or kind == "three":
 			limit = 2
@@ -2262,6 +2411,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		return
 	if not is_instance_valid(s.root) or not s.root.is_inside_tree():
 		return   # F3: the ship's node was freed before its staggered cut came round
+	var urgent: bool = s.dead or s.has_meta("lethal_precut")   # issue 4382: a killing shot is already in the air
 	var has_labels: bool = _uses_label_split(s)
 	if has_labels and not s.dead:
 		return   # label splits read only the final wound snapshot, not a speculative live cut
@@ -2418,10 +2568,10 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		# only cost a worker, and a frame long enough for them to finish uploaded every piece a second time.
 		if not s.dead or fx.get("perf5") != false:
 			cut.skip_lods()
-		if s.dead:
+		if urgent:
 			cut.hurry()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
-		cut.use_helpers = not refresh and not opening
+		cut.use_helpers = urgent or (not refresh and not opening)
 		_init_dirs()
 		RUPTURE.interior_of(s.faction)
 		# Label cuts start at death and can overlap. Leave helpers free for the next dying hull.
@@ -2443,7 +2593,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	job["damage_revision"] = s.damage_revision
 	job["session_cut"] = cut.task < 0 and cut.base_ready()   # the exact cover cut from an earlier battle, with this ship's paint rebound
 	job["out"] = null
-	if s.dead:
+	job["lance_cut"] = s.has_meta("lance_line")   # issue 4382: every big hull's cause reads "cut", so a lance cut says so itself
+	if urgent:
 		job["death_priority"] = true
 	# Freeze pose and paint now. An earlier lethal hit can still take the live path.
 	if opening:
@@ -2452,7 +2603,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	s.set_meta("cut_job", job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
-	if s.dead:
+	if urgent:
 		_poll_dying_cut(fx, s, job)
 	elif not under_cover:
 		fx.later(fx.now + 0.5, func l_prebuild() -> void: _prebuild(fx, s))
@@ -2504,28 +2655,12 @@ static func _prepare_death_cut(fx, s, cause: String) -> void:
 				var prev_fb: Variant = s.get_meta("cut_prev")
 				if prev_fb is Dictionary and _usable_cut_fallback(prev_fb as Dictionary):
 					s.set_meta("cut_stale_fallback", prev_fb as Dictionary)
-			if not job.get("death_priority", false):
-				# An arrival or refresh may already be cutting or uploading when the ship dies.
-				job["death_priority"] = true
-				if s.has_meta("cut_work"):
-					var cut: CutWork = s.get_meta("cut_work")
-					cut.skip_lods()
-					cut.hurry()
-					_poll_dying_cut(fx, s, job)
-				else:
-					fx.prioritize_death_pieces(s, job)
+			_hurry_cut(fx, s, job)
 		return
-	# Issue 4217: retain an already-built prior cut as a last-resort fallback ONLY if the fresh
-	# post-damage recut truly times out at the wall clock, so breached capitals break into real
-	# wreck pieces instead of vanishing into split_route = "none".
-	var stale: Dictionary = {}
-	if not _small_open_bay(s):
-		for key in ["cut_job", "cut_prev", "cut_stale_fallback"]:
-			if s.has_meta(key):
-				var cand: Variant = s.get_meta(key)
-				if cand is Dictionary and _usable_cut_fallback(cand as Dictionary):
-					stale = cand as Dictionary
-					break
+	# Issue 4217: retain an already-built prior cut as a last-resort fallback for when the fresh
+	# post-damage recut is not ready by the end of the tell (issue 4382), so breached capitals break
+	# into real wreck pieces instead of vanishing into split_route = "none".
+	var stale := _spare_cut(s)
 	if s.has_meta("cut_job") or s.has_meta("cut_task") or s.has_meta("cut_prev") or s.has_meta("cut_stale_fallback"):
 		fx.discard_ship_cut(s)
 	if not stale.is_empty():
@@ -2676,7 +2811,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool, worker_m
 # When the cut is done, upload the pieces' meshes while the battle is quiet, so the break-up itself only shows them
 # (the first break-up cost a 35 ms frame when it built them on the spot).
 static func _prebuild(fx, s) -> void:
-	if s.dead:
+	if s.dead or bool((s.get_meta("cut_job", {}) as Dictionary).get("death_priority", false)):
 		return   # the priority poll takes over from the half-second speculative timer
 	if not finish_precompute(fx, s):
 		fx.later(fx.now + 0.5, func l_prebuild() -> void: _prebuild(fx, s))
@@ -2685,7 +2820,11 @@ static func _prebuild(fx, s) -> void:
 
 
 static func _poll_dying_cut(fx, s, job: Dictionary) -> void:
-	if s.gone or not is_same(s.get_meta("cut_job", {}), job) or finish_precompute(fx, s):
+	if s.gone or not is_same(s.get_meta("cut_job", {}), job):
+		return
+	if finish_precompute(fx, s):
+		if not s.dead:
+			s._cut_refresh(fx)   # issue 4382: a prestarted cut on a living ship, as _prebuild leaves it
 		return
 	fx.later(fx.now + 0.000001, _poll_dying_cut.bind(fx, s, job))
 
@@ -2698,7 +2837,7 @@ static func finish_precompute(fx, s, hurry := true) -> bool:
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
 	var worker_done: bool = fx.finish_death_cut(tid)
-	if hurry and not worker_done and s.dead and cut != null and fx.get("perf6") == true:
+	if hurry and not worker_done and (s.dead or s.has_meta("lethal_precut")) and cut != null and fx.get("perf6") == true:
 		cut.task = fx.hurry_death_cut(tid)
 		if cut.task != tid:
 			tid = cut.task
@@ -5101,10 +5240,13 @@ static func _death_inner(fx, s, cause: String) -> float:
 	if "_vel" in s.root: inherited = s.root.get("_vel")
 	s.set_meta("death_velocity", inherited)
 	if cause == "cut" and (s.death_big or _small_open_bay(s)) and s.faction != "chorus":
-		if not _uses_label_split(s):
-			_lance_recut(fx, s)
-		else:
+		if _uses_label_split(s):
 			_remember_lance(fx, s)
+		elif not _lance_prestarted(s):
+			_lance_recut(fx, s)
+	elif s.has_meta("lethal_lance_prestarted"):
+		s.remove_meta("lance_line")   # the kill was not the lance the shot foresaw
+	_forget_lethal(s)
 	_prepare_death_cut(fx, s, cause)
 	var job: Dictionary = s.get_meta("cut_job", {})
 	if s.damage_pending():
@@ -5151,9 +5293,21 @@ static func _death_inner(fx, s, cause: String) -> float:
 		var ln: Vector3 = hit["n"]
 		s.set_meta("death_tear", [lp, ln])
 		fx.later(T + timeline.vent, func l_split_vent() -> void: _split_vent(fx, s, lp, ln))
+		if not s.death_big and not melt and not s.has_meta("glass_tell_origin"):
+			for i in timeline.chain.size():
+				fx.later(T + float(timeline.chain[i]), _small_chain.bind(fx, s, lp, ln, i))
 	fx.later(T + timeline.cut, func l_break_up() -> void: _break_up_when_ready(fx, s, cause, tint, T + timeline.end))
 	BEATS.on_death(fx, s, cause, T, timeline.cut)
 	return timeline.end
+
+
+# Issue 4382: the killing lance already has its own cut, of the hull as it is now. One made before the shot's own wounds
+# is cut again along the real hit, and kept as the last resort (_lance_recut).
+static func _lance_prestarted(s) -> bool:
+	if not s.has_meta("lethal_lance_prestarted") or not s.has_meta("cut_job"):
+		return false
+	var job: Dictionary = s.get_meta("cut_job", {})
+	return bool(job.get("lance_cut", false)) and s.cut_matches_damage(job)
 
 
 # Issue 463: all small-death starts are real surface points, including a wing formation's gaps.
@@ -5231,7 +5385,9 @@ static func _wing_flash(fx, s, p: Vector3, frame: Transform3D) -> void:
 
 
 # Samples leave the spinning hit point in world space. Each new normal turns with the hull, curling the trail.
-# Flame ends before 0.70 s from the hit; the final samples are dark gas. No trail pulse bypasses the flash counter.
+# Each puff lives half a second (rule 6.4 caps flame at 0.70 s), and the trail runs until just before the break, however
+# long the tell is (issue 4382). A longer tell spreads the same few puffs, so a rolling hull never grows a smoke body.
+# No trail pulse bypasses the flash counter.
 static func _death_pose(s, motion: Transform3D) -> Transform3D:
 	# The meshes already carry the death motion. Apply it once to the saved analysis frame, not through s.xf().
 	return s.root.global_transform * motion * s.get_meta("death_hull_motion", Transform3D.IDENTITY)
@@ -5275,9 +5431,11 @@ static func _rupture_miss(fx) -> void:
 
 
 static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
-	if fx.quality == "low" or age >= 0.70 or age < float(s.get_meta("death_trail_next", 0.10)) or melting(s): return
+	var split_span := float(s.get_meta("death_split", 0.0)) - float(s.get_meta("death_start", 0.0))
+	var trail_end := maxf(split_span - 0.04, 0.70)
+	if fx.quality == "low" or age >= trail_end or age < float(s.get_meta("death_trail_next", 0.10)) or melting(s): return
 	if s.faction == "glasswrights": return
-	s.set_meta("death_trail_next", age + 0.10)
+	s.set_meta("death_trail_next", age + trail_end / 7.0)
 	var site: Array = s.get_meta("death_tear", [])
 	if site.size() != 2: return
 	var pose := _death_pose(s, motion)
@@ -5627,6 +5785,25 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	gas_puff(fx, s, p, n, fx.now, s.hull.L * 0.52, 0.62, inherited, pose)
 
 
+# Issue 4382 (Playtest 8 note 038): the small hull's own chain blasts. Each pop is a step further along the plating from the
+# killing hit toward the hull's middle, so the fire is seen to run inward before the break. Small, flash counted and rooted
+# on real plating, like the vent on the killing frame; a spot with no plating under it is skipped. The trail carries the gas.
+static func _small_chain(fx, s, lp: Vector3, ln: Vector3, i: int) -> void:
+	if not is_instance_valid(s.root) or fx.ships.get(s.id) != s or s.has_meta("death_hidden") or fx.quality == "low": return
+	var L: float = s.hull.L
+	var inward := 1.0 if lp.x <= s.hull.c.x else -1.0
+	var at := lp + Vector3(inward * L * (0.13 + 0.13 * float(i)), 0.0, 0.0)
+	var hit: Dictionary = s.hull.ray(at + ln * L, -ln)
+	if not hit.is_empty() and _pilot_surface_death(s): hit = s.hull.contact_surface(hit["p"], hit["n"])
+	if hit.is_empty(): return
+	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	var p: Vector3 = pose * (hit["p"] as Vector3)
+	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
+	if fx.flash_at(p, fx.now, L * 0.40, 36.0, 0.10):
+		load("res://fx/layers/core.gd").death_body(fx, s, p, n, fx.now, s.death_tier, false, pose, 0.24, 0.18)
+		fx.light(p, fx.now, 0.10, 3.0, dcol(s, "light", FLOOK_W.core(s.faction)), 0)
+
+
 static func _capital_lean(s) -> Vector3:
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([s.get_meta("death_picture_seed"), "lean"])
@@ -5707,18 +5884,19 @@ static func _update_dying(fx, s) -> void:
 	var velocity: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	# Issue 4256: the tell's pose runs on its own bounded clock, so a late cut holds the hull near its split pose.
 	var pose_age := death_pose_age(s, age)
-	var rot := Basis.IDENTITY if s.death_big else Basis.from_euler(Vector3(pose_age * 0.65, pose_age * 0.38, pose_age * 0.54))
+	var ease_age := tell_age(s, pose_age)
+	var rot := Basis.IDENTITY if s.death_big else Basis.from_euler(Vector3(ease_age * 0.55, ease_age * 0.34, ease_age * 0.46))
 	var push := Vector3.ZERO
 	var pivot: Vector3 = s.hull.c
 	var capital_calm: bool = s.death_tier == "capital" and fx.reduce_motion
 	match -1 if capital_calm else int(s.get_meta("death_arch", -1)):
 		BEATS.ARCH_TORCH:
 			# issue 1586: the over-flaring drive shoves the hull forward into an arcing spiral
-			rot = Basis.from_euler(Vector3(pose_age * 0.4, pose_age * 2.4, pose_age * 0.3))
-			push = rot * Vector3(1, 0, 0) * s.hull.L * torch_reach(pose_age)
+			rot = torch_turn(s, pose_age)
+			push = rot * Vector3(1, 0, 0) * s.hull.L * torch_reach(pose_age) * tell_mass(s)
 		BEATS.ARCH_ROLL:
 			# a hard roll about the long axis, then a dead tumble
-			rot = Basis.from_euler(Vector3(pose_age * 3.4, pose_age * 0.15, pose_age * 0.12))
+			rot = Basis.from_euler(Vector3(ease_age * 2.15, ease_age * 0.14, ease_age * 0.12))
 	if s.death_tier == "capital" and not capital_calm:
 		var tl: DeathTimeline = s.get_meta("death_timeline", null)
 		if tl != null:
@@ -5814,6 +5992,25 @@ static func torch_reach_rate(a: float) -> float:
 	return 1.8 * a * (1.0 - th * th)
 
 
+# Issue 4382 (Playtest 8 note 038): a small hull's tumble started at full rate on the killing frame, so it looked thrown,
+# not heavy. Its turn now builds up over TELL_EASE seconds, slower for the heavier destroyer. The pose clock above and the
+# torch's reach keep their own math; the break reads the same pose (_break_up_inner), so the pieces leave where it was.
+const TELL_EASE := 0.55
+
+
+static func tell_mass(s) -> float:
+	return 0.76 if s.death_tier == "destroyer" else 0.90
+
+
+static func tell_age(s, pose_age: float) -> float:
+	return pose_age * (0.25 + 0.75 * smoothstep(0.0, TELL_EASE, pose_age)) * tell_mass(s)
+
+
+static func torch_turn(s, pose_age: float) -> Basis:
+	var a := tell_age(s, pose_age)
+	return Basis.from_euler(Vector3(a * 0.35, a * 1.65, a * 0.25))
+
+
 # Issue 4256: whether a hull's split parts its pieces on the damped strained-death path (slow, settling, mostly turning
 # about the vertical). Every metal hull with the strained death on, and a small Chorus hull too.
 static func calm_split(fx, s, organic: bool) -> bool:
@@ -5907,6 +6104,9 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		return
 	var stale: Dictionary = s.get_meta("cut_stale_fallback") if s.has_meta("cut_stale_fallback") else {}
 	var use_stale: bool = not prev_ready and _usable_cut_fallback(stale)
+	# Issue 4382 (Playtest 8 notes 009 and 018): with a built cut in hand, the planned end of the tell is as long as the hull
+	# waits for a better one. It used to hold for the cold-cut wall and its grace, up to seven seconds of a dead ship.
+	var stale_due: bool = use_stale and fx.now >= deadline
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
 		# Issue 4237: a cut delivered after death_split did not get the full paint-grace upload window,
@@ -5922,7 +6122,7 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		var uploading_at_cap: bool = current_ready and paint_expired and not job.get("built", false) and job.get("out") is Array \
 			and cut_ready_at <= paint_cap and upload_stalled
 		var cut: CutWork = s.get_meta("cut_work") if s.has_meta("cut_work") else null
-		if not uploading_at_cap and (fx.now < deadline or _cut_wall_open(waited, cut, job)):
+		if not uploading_at_cap and not stale_due and (fx.now < deadline or _cut_wall_open(waited, cut, job)):
 			if current_ready:
 				job["death_priority"] = true
 				fx.prioritize_death_pieces(s, job)
@@ -7538,8 +7738,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		# Issue 4256: on the bounded pose clock, so a late cut's pieces leave at the held pose's slowed rate
 		var raw_age: float = maxf(fx.now - float(s.get_meta("death_start")), 0.0)
 		var ta := death_pose_age(s, raw_age)
-		var rot_t := Basis.from_euler(Vector3(ta * 0.4, ta * 2.4, ta * 0.3))
-		var reach_rate := torch_reach_rate(ta) * held_rate(fx, s)
+		var rot_t := torch_turn(s, ta)
+		var reach_rate := torch_reach_rate(ta) * tell_mass(s) * held_rate(fx, s)
 		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * reach_rate)).limit_length(h.L * 1.2)
 	# issue 1077 (prototype): the strained hull's wreck stays grouped where it broke
 	var story: bool = fx.death_story and s.death_big and not organic
@@ -9167,6 +9367,7 @@ static func _send_heat(sent: Dictionary, m: ShaderMaterial, uniform: StringName,
 
 
 static func update(fx, dt: float) -> void:
+	if fx.dstate.has("lethal_precuts"): _update_lethal(fx)
 	if not fx.dstate.has("wrecks"):
 		return
 	_age_clear_wrecks(fx)

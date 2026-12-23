@@ -3580,6 +3580,7 @@ var _deaths_left := 0         # issue 1238: death events still to play in this b
 const DEATH_GROUP_BOUNDARIES := VOLLEY.DEATH_GROUP_BOUNDARIES   # foreground actions begin a new resolution (battle_volley_math.gd)
 var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
 var _fatal_hit_stamps := {}  # exact killing contacts, not every hit on a ship that eventually dies this batch
+var _batch_death_causes := {} # issue 4382: dying unit id -> the cause its death will play, known before its killing shot
 var _batch_dead := {}        # units already destroyed during the current playback batch
 var _batch_status_seen := {} # deduplicates status_apply / burning callouts per (unit, status) within one batch
 var _batch_callout_seen := {} # consolidates legacy + structured revival/death_save/reflect/self_burn floats per batch
@@ -3600,6 +3601,7 @@ func _play_batch(bt: Dictionary) -> void:
 	dying.clear()
 	_death_hits.clear()
 	_fatal_hit_stamps.clear()
+	_batch_death_causes.clear()
 	_reset_batch_callouts()
 	_deaths_left = 0
 	var death_group_ends := {}
@@ -3614,6 +3616,7 @@ func _play_batch(bt: Dictionary) -> void:
 			enemy = true
 		if e["t"] == "death" and e.get("unit") != null:
 			dying[str(e["unit"])] = true
+			_batch_death_causes[str(e["unit"])] = view_cause_peek(str(e.get("cause", "blast")), str(e["unit"]))
 			if e.get("hit_stamp") != null:
 				_fatal_hit_stamps[e["hit_stamp"]] = true
 			_deaths_left += 1
@@ -5300,12 +5303,22 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			# FX points include misses. Pair each landed shot with its hit, in the hull frame used to aim it.
 			var points: Array = r.get("points", [])
 			var k := 0
+			var fatal_contact: Variant = null
+			var fatal_found := false
 			for i in shots.size():
 				if not shots[i] or k >= hits.size():
 					continue
 				var contact = hull_inverse * points[i] if target_fx != null and i < points.size() else null
 				_remember_death_hit(hits[k], wid, contact)
+				# The exact killing hit when the rules stamped one, else the last hit that reached the hull.
+				if contact != null and not fatal_found and float(hits[k]["hull"]) > 0.0:
+					fatal_contact = contact
+					fatal_found = bool(hits[k].get("killed", false)) or _fatal_hit_stamps.has(hits[k].get("hit_stamp"))
 				k += 1
+			# Issue 4382: the rules have already settled this kill, so the wreck is cut while the shots are in the air.
+			if kills_target and target_fx != null and gfx.has_method("prestart_lethal_cut"):
+				gfx.prestart_lethal_cut(str(t_id), str(_batch_death_causes.get(str(t_id), "blast")), fatal_contact,
+					(hull_inverse.basis * (to - from)).normalized())
 		land["pts"] = r.get("hit_pts", [])   # issue 1239: each hit's shield point, so the failure aims at the breaking shot
 		# issue 1211: lance and torpedo cues on the effect's own fire times, on the effect clock (they played at 0 before)
 		var fires: Array = r.get("fires", [])
@@ -6104,6 +6117,7 @@ const KILL_CAPITAL_AFTER := 2.5   # R466: let the capital or flagship wreck part
 const KILL_CORE_LATE := 1.5
 const KILL_CORE_WAIT_MAX := 4.0
 var kill_core_capped := 0     # issue 4256: kill holds let go because a core ran late (checks read it)
+var kill_cut_skipped_cold := 0 # issue 4382: kill cut-ins not taken because the wreck had no cut to break on (checks read it)
 var move_aim := {}            # issue 1581: unit id -> its next volley's target, slot, weapon id and shots (Burn and fire)
 var shot_at := {}             # issue 1581: unit id -> effect-clock time of its last volley's first muzzle (captures read it)
 var reduce_motion := false    # settings key reduce_motion (ui_spec.md 7.6; the switch sits in Settings and this menu)
@@ -6347,6 +6361,11 @@ func view_cause(cause: String, id: String) -> String:
 	return cause
 
 
+# The same answer as view_cause for a death still to come, without spending its mark (issue 4382).
+func view_cause_peek(cause: String, id: String) -> String:
+	return "ram" if cause == "big" and str(_view_cause.get(id, "")).begins_with("ram") else cause
+
+
 const DEATH_STAGGER_S := 0.22
 const DEATH_STAGGER_SPAN_S := 0.66
 const DEATH_MIN_STAGGER_S := 0.14
@@ -6460,14 +6479,20 @@ func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
 		return false
 	if not _cine_wants("kill", e.get("by"), id):
 		return false
+	# Issue 4382 (Playtest 8 note 009): a hull with nothing cut yet holds whole for seconds, so the camera would come in,
+	# wait and leave before anything broke. That kill plays on the board instead.
+	if gfx != null and gfx.has_method("kill_cut_ready") and not gfx.kill_cut_ready(str(id)):
+		kill_cut_skipped_cold += 1
+		return false
 	if not _kill_frame(id, e.get("by"), group):
 		return false
 	recording_cue.emit("cut_start", "kill: %s" % _name(id))
 	return true
 
 
+# Issue 4382: the battle's own end never cuts a kill hold short. The last kill is the one worth watching.
 func _kill_cut_holding() -> bool:
-	return kill_hold_until >= 0.0 and not ended
+	return kill_hold_until >= 0.0 and not quitting
 
 
 func _remember_death_hit(hit: Dictionary, weapon: String, contact: Variant) -> void:
@@ -6672,6 +6697,11 @@ static func end_tally(view: Dictionary) -> Array:
 
 var _result_sound_gen := -1
 const FINAL_EXPLOSION_WAIT_MS := 3000
+# Issue 4382 (Playtest 8 note 009, the victory banner landed over the flagship still in one piece): the banner waits for the
+# last hulls to break, and for a capital or flagship to part for a beat after its core. Real unpaused milliseconds at most.
+const FINAL_DEATH_VISUAL_WAIT_MS := 4500
+const FINAL_CAPITAL_SETTLE_S := 1.15   # effect seconds after the core
+var _final_visual_hold := false        # true while the banner waits; a key or a click clears it
 
 
 # One end sound (issue 1448): the music's fanfare, or the synth sting only when the music cannot play one (music off,
@@ -6717,6 +6747,58 @@ func _end_sound_after_explosion(win: bool, gen: int) -> void:
 	if _stale(gen) or quitting or not is_inside_tree():
 		return
 	_play_result_sound(win, gen)
+
+
+func _final_dead_ships() -> Array:
+	var out: Array = []
+	if gfx == null or not gfx.has_method("ship") or not gfx.has_method("wreck_settled"):
+		return out
+	for id in views:
+		var ship = gfx.ship(str(id))
+		if ship != null and ship.dead and not ship.squadron and not ship.gone:
+			out.append(ship)
+	return out
+
+
+# A destroyed hull that is still whole, or that has split with its core still to go off.
+func _final_death_visual_pending() -> bool:
+	for ship in _final_dead_ships():
+		if not gfx.wreck_settled(str(ship.id)) or ship.death_core_pending:
+			return true
+	return false
+
+
+# A capital or flagship whose core went off a moment ago: its halves are still parting. A kill camera that already stayed
+# longer than FINAL_CAPITAL_SETTLE_S leaves nothing to wait for here. Its effects ship may be gone by now
+# (_retire_death_view), so this reads the battle's own view and the core time, which both stay.
+func _final_death_had_capital() -> bool:
+	if gfx == null or not gfx.has_method("death_core_at"):
+		return false
+	for id in views:
+		var sv = views[id]
+		if not is_instance_valid(sv) or not sv.dead:
+			continue
+		var unit: Dictionary = VU.get(id, {})
+		if bool(unit.get("flagship", false)) or HT.fx_band(str(unit.get("cls", "")), sv.L) == "capital":
+			var core: float = gfx.death_core_at(str(id))
+			if core >= 0.0 and float(gfx.now) - core < FINAL_CAPITAL_SETTLE_S:
+				return true
+	return false
+
+
+func _wait_final_death(gen: int) -> void:
+	var waited_ms := 0
+	var prev_ms := Time.get_ticks_msec()
+	_final_visual_hold = true
+	while _final_visual_hold and waited_ms < FINAL_DEATH_VISUAL_WAIT_MS and (_final_death_visual_pending() or _final_death_had_capital()):
+		await get_tree().process_frame
+		if _stale(gen) or quitting or not is_inside_tree():
+			break
+		var now_ms := Time.get_ticks_msec()
+		if not get_tree().paused:
+			waited_ms += maxi(0, now_ms - prev_ms)
+		prev_ms = now_ms
+	_final_visual_hold = false
 
 
 func _play_result_sound(win: bool, gen: int) -> void:
@@ -6803,6 +6885,10 @@ func _end_flow() -> void:
 	await wait(500.0)
 	if _stale(g):
 		return
+	if gfx != null and not withdrawal and not (bot and not _taking_shots) and not args.has("bot-runs"):
+		await _wait_final_death(g)
+		if _stale(g):
+			return
 	if not withdrawal:
 		_end_sound_after_explosion(win, g)
 	hud.banner(heading, Color("#ff8a3a") if win else Color("#ff8a72"), 1.6)
@@ -8464,6 +8550,14 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if e is InputEventKey and KeyBindings.event_matches(e as InputEventKey, &"vs_cam_skip"):
+			return
+	# Issue 4382: the victory banner is waiting for the last hull to break. A key or a click brings it now.
+	if _final_visual_hold and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]) or (e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo)):
+		_final_visual_hold = false
+		if gfx.has_method("skip_death_slowmo"):
+			gfx.skip_death_slowmo()
+		if e is InputEventMouseButton:
+			get_viewport().set_input_as_handled()
 			return
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:

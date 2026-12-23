@@ -2,7 +2,8 @@ extends SceneTree
 # Refs #4103. Headless CI verification for Wave 5A Meridian ship death fixes:
 # 1. Transverse-only Meridian destruct_v2 escorts with wreck_skin route through jagged open-bay _cut
 #    (3-octave waves, forged open-bay lip, thick petals, zero joint_face), while zero-skin fixtures
-#    and longitudinal span peels stay on _split_labels.
+#    and Meridian longitudinal span peels stay on _split_labels. Issue 4382: a Sunward open-bay v2 hull
+#    (V17_37, V18_51) takes _cut too, span or no span.
 # 2. Worker-safe Internal End-Cap Breach opens buried transverse hull and inside_skin caps in front
 #    of real rooms while preserving genuine exterior step shoulders and non-convex U-canyon walls.
 # 3. Meridian cavity_light shadow fill and bounce are active in SH.INTERIOR without re-enabling
@@ -12,10 +13,10 @@ extends SceneTree
 #    collar seams with a jagged diagonal/kinked 3-octave tear, dorsal-flank blast bite throwing fragments
 #    (even on ARCH_ROLL), floored wreck_skin >= 0.011L, visible thick petals, scorch/heat mats on all main
 #    pieces, breached buried end-caps across skewed destroyer seams, intact exterior hull away from the cut,
-#    clean lance kills, and bit-for-bit serial == parallel parity without affecting Cruiser/Battleship/
+#    torn lance kills (issue 4382), and bit-for-bit serial == parallel parity without affecting Cruiser/Battleship/
 #    Flagship/Squadron hulls.
 # 6. Issue 4122: the hull decides, not the faction. Every metal, glass and obsidian escort with a built skin and a
-#    crosswise seam opens its bay the same way, and its lance kill stays a clean cut in two.
+#    crosswise seam opens its bay the same way, and its lance kill tears in two with a bite and fragments (issue 4382).
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")
@@ -390,7 +391,7 @@ func _test_v2_routing_and_jagged_escort() -> void:
 	_check(not DEATH._uses_label_split(s_mer), "transverse-only Meridian v2 escort with wreck_skin leaves _split_labels")
 	_check(DEATH._uses_label_split(s_noskin), "Meridian v2 fixture without wreck_skin keeps _split_labels")
 	_check(DEATH._uses_label_split(s_span), "Meridian v2 hull with longitudinal span seam keeps _split_labels")
-	_check(DEATH._uses_label_split(s_sun_span), "Sunward v2 hull with longitudinal span seam keeps _split_labels")
+	_check(not DEATH._uses_label_split(s_sun_span), "Sunward open-bay v2 hull (V17_37, V18_51) leaves _split_labels, even with a longitudinal span seam")
 
 	var job_mer := _wait_precompute(fx, s_mer)
 	DEATH.precompute(fx, s_noskin, "blast")
@@ -459,7 +460,7 @@ func _test_internal_end_cap_breach_stepped_and_canyon() -> void:
 	DEATH.session_cut_off = true
 
 	# A. Stepped hull (H8_23 model): narrow aft (-5..0, |z|<=1.4) + wide fore (0..5, |z|<=2.4), scale 1.0 (L=10.0)
-	# Use a clean lance cut so this test isolates _breach_internal_end_caps without a dorsal blast bite.
+	# A lance cut keeps the tear near the seam. It has a bite too (issue 4382), so the shoulder rays below allow for that hole only.
 	var step_n := _build_stepped_hull_scene("mer_step")
 	var h_step := ROOT.hold(world, step_n, -1.0, 1.0)
 	fx.add_ship("mer_step", h_step, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
@@ -501,20 +502,31 @@ func _test_internal_end_cap_breach_stepped_and_canyon() -> void:
 			"stepped aft piece breaches buried end-cap to expose rooms (%d/%d)" % [aft_room, core_tot])
 		_check(fore_room >= int(core_tot * 0.70),
 			"stepped fore piece breaches buried end-cap to expose rooms (%d/%d)" % [fore_room, core_tot])
-		# Exterior step shoulders (|z| in [1.85..2.20], well outside narrow aft |z|<=1.4) must remain 100% hull
-		var ext_hull := 0; var ext_tot := 0; var ext_leak := 0
+		# Exterior step shoulders (|z| in [1.85..2.20], well outside narrow aft |z|<=1.4) must remain 100% hull. The plates in
+		# the bite leave on its fragments, so each one must still exist on some piece, and only the bite may open the fore piece.
+		var bite_step: Dictionary = (job_step["plan"] as Dictionary)["bite"]
+		var all_step: Array = []
+		for pc: Dictionary in pcs_step:
+			all_step.append_array(_piece_tgs(pc))
+		var ext_hull := 0; var ext_tot := 0; var ext_leak := 0; var ext_bit := 0; var ext_missing := 0
 		for ry_e: float in [-0.75, 0.0, 0.75]:
 			for rz_e: float in [-2.20, -1.90, 1.90, 2.20]:
 				ext_tot += 1
 				var k_e := _raycast_kind(fore_tgs, Vector3(-1.5, ry_e, rz_e), Vector3.RIGHT)
+				if not _has_hull_at_x(all_step, Vector3(-1.5, ry_e, rz_e), Vector3.RIGHT, 0.36, 0.05):
+					ext_missing += 1
+				var in_bite := DEATH._open_bay_bite_eval(bite_step, Vector3(0.36, ry_e, rz_e))
 				if k_e == "hull":
 					ext_hull += 1
-				elif k_e == "room" or k_e == "liner" or k_e == "miss":
+				elif in_bite.x < 1.0 and in_bite.y > -float(bite_step["drill"]):
+					ext_bit += 1
+				else:
 					ext_leak += 1
-		_check(ext_leak == 0 and ext_hull == ext_tot,
-			"stepped fore exterior shoulders stay 100%% intact hull (hull=%d/%d leak=%d)" % [ext_hull, ext_tot, ext_leak])
-		print("MERIDIAN_4103 stepped aft_room=%d/%d fore_room=%d/%d ext_shoulders=%d/%d leak=%d" % [
-			aft_room, core_tot, fore_room, core_tot, ext_hull, ext_tot, ext_leak])
+		_check(ext_missing == 0 and ext_leak == 0 and ext_hull + ext_bit == ext_tot and ext_hull >= 8,
+			"stepped fore exterior shoulders stay intact hull outside the bite (hull=%d/%d bitten=%d leak=%d missing=%d)" % [
+				ext_hull, ext_tot, ext_bit, ext_leak, ext_missing])
+		print("MERIDIAN_4103 stepped aft_room=%d/%d fore_room=%d/%d ext_shoulders=%d/%d bitten=%d leak=%d missing=%d" % [
+			aft_room, core_tot, fore_room, core_tot, ext_hull, ext_tot, ext_bit, ext_leak, ext_missing])
 
 	# B. Non-convex U-canyon hull (H9_23 model): aft closed tall block + fore U-shaped canyon, scale 1.0 (L=10.0)
 	var can_n := _build_u_canyon_hull_scene("mer_canyon")
@@ -894,7 +906,8 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	fx.remove_ship("T")
 	h_par.free()
 
-	# Real lance kill (fx.death(..., "cut")) after finished arrival precompute recuts cleanly with zero bite/frags.
+	# Real lance kill (fx.death(..., "cut")) after finished arrival precompute recuts along the beam, torn, with a bite and
+	# thrown fragments (issue 4382).
 	var h_lc := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_lc", 0.00631), -1.0, 1.0)
 	h_lc.position = Vector3(0.0, 0.0, 20.0)
 	fx.add_ship("T_lc", h_lc, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
@@ -922,17 +935,17 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	var plan_lc: Dictionary = job_lc.get("plan", {})
 	var pcs_lc: Array = job_lc.get("out", []) if job_lc.get("out") is Array else []
 	var brs_lc: Array = plan_lc.get("breaks", [])
-	_check(not wr_lc.is_empty() and (wr_lc.get("nodes", []) as Array).size() == 2 and (wr_lc.get("frags", []) as Array).is_empty(),
-		"Real fx.death(cut) after arrival precompute breaks into 2 clean halves with 0 frags (nodes=%d frags=%d)" % [
+	_check(not wr_lc.is_empty() and (wr_lc.get("nodes", []) as Array).size() == 2 and (wr_lc.get("frags", []) as Array).size() >= 4,
+		"Real fx.death(cut) after arrival precompute breaks into 2 torn halves and throws fragments (nodes=%d frags=%d)" % [
 			(wr_lc.get("nodes", []) as Array).size(), (wr_lc.get("frags", []) as Array).size()])
-	_check((plan_lc.get("bite", {}) as Dictionary).is_empty() and int(plan_lc.get("n_frag", -1)) == 0 and pcs_lc.size() == 2,
-		"Real fx.death(cut) recut leaves empty bite and zero fragments (n_frag=%d pcs=%d)" % [int(plan_lc.get("n_frag", -1)), pcs_lc.size()])
-	_check(brs_lc.size() == 1 and (brs_lc[0] as Dictionary).has("path") and absf(float((brs_lc[0] as Dictionary).get("k", 1.0))) < 1e-6,
-		"Real fx.death(cut) follows clean authored lance seam path without blast kink")
+	_check(not (plan_lc.get("bite", {}) as Dictionary).is_empty() and int(plan_lc.get("n_frag", -1)) >= 4 and pcs_lc.size() >= 6,
+		"Real fx.death(cut) recut keeps the bite and its fragments (n_frag=%d pcs=%d)" % [int(plan_lc.get("n_frag", -1)), pcs_lc.size()])
+	_check(brs_lc.size() == 1 and _torn_lance(brs_lc[0], float(s_lc.hull.L)),
+		"Real fx.death(cut) tears out of the straight collar with real teeth and a small kink")
 	fx.remove_ship("T_lc")
 	h_lc.free()
 
-	# Cold real lance kill (no prior precompute job) also cuts cleanly with zero bite and zero thrown fragments.
+	# Cold real lance kill (no prior precompute job) keeps the bite and throws fragments too.
 	var h_cold := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_cold", 0.00631), -1.0, 1.0)
 	h_cold.position = Vector3(0.0, 0.0, 40.0)
 	fx.add_ship("T_lc_cold", h_cold, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
@@ -952,10 +965,10 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 			break
 	var job_cold: Dictionary = s_cold.get_meta("cut_job", {})
 	var plan_cold: Dictionary = job_cold.get("plan", {})
-	_check(s_cold.has_meta("lance_line") and (plan_cold.get("bite", {}) as Dictionary).is_empty() and int(plan_cold.get("n_frag", -1)) == 0,
-		"Cold real fx.death(cut) on Meridian Frigate sets lance_line with empty bite and 0 n_frag")
-	_check(not wr_cold.is_empty() and (wr_cold.get("nodes", []) as Array).size() == 2 and (wr_cold.get("frags", []) as Array).is_empty(),
-		"Cold real fx.death(cut) produces 2 clean halves and 0 thrown frags (nodes=%d frags=%d)" % [
+	_check(s_cold.has_meta("lance_line") and not (plan_cold.get("bite", {}) as Dictionary).is_empty() and int(plan_cold.get("n_frag", -1)) >= 4,
+		"Cold real fx.death(cut) on Meridian Frigate sets lance_line and keeps the bite and its fragments (n_frag=%d)" % int(plan_cold.get("n_frag", -1)))
+	_check(not wr_cold.is_empty() and (wr_cold.get("nodes", []) as Array).size() == 2 and (wr_cold.get("frags", []) as Array).size() >= 4,
+		"Cold real fx.death(cut) produces 2 torn halves and thrown frags (nodes=%d frags=%d)" % [
 			(wr_cold.get("nodes", []) as Array).size(), (wr_cold.get("frags", []) as Array).size()])
 	fx.remove_ship("T_lc_cold")
 	h_cold.free()
@@ -1415,17 +1428,17 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	var plan_lc: Dictionary = job_lc.get("plan", {})
 	var pcs_lc: Array = job_lc.get("out", []) if job_lc.get("out") is Array else []
 	var brs_lc: Array = plan_lc.get("breaks", [])
-	_check(not wr_lc.is_empty() and (wr_lc.get("nodes", []) as Array).size() == 2 and (wr_lc.get("frags", []) as Array).is_empty(),
-		"Meridian Destroyer warm lance recut breaks into 2 clean halves with 0 frags (nodes=%d frags=%d)" % [
+	_check(not wr_lc.is_empty() and (wr_lc.get("nodes", []) as Array).size() == 2 and (wr_lc.get("frags", []) as Array).size() >= 4,
+		"Meridian Destroyer warm lance recut breaks into 2 torn halves and throws fragments (nodes=%d frags=%d)" % [
 			(wr_lc.get("nodes", []) as Array).size(), (wr_lc.get("frags", []) as Array).size()])
-	_check((plan_lc.get("bite", {}) as Dictionary).is_empty() and int(plan_lc.get("n_frag", -1)) == 0 and pcs_lc.size() == 2,
-		"Meridian Destroyer warm lance recut leaves empty bite and zero fragments (n_frag=%d pcs=%d)" % [int(plan_lc.get("n_frag", -1)), pcs_lc.size()])
-	_check(brs_lc.size() == 1 and (brs_lc[0] as Dictionary).has("path") and absf(float((brs_lc[0] as Dictionary).get("k", 1.0))) < 1e-6,
-		"Meridian Destroyer warm lance recut follows clean authored seam path without blast kink")
+	_check(not (plan_lc.get("bite", {}) as Dictionary).is_empty() and int(plan_lc.get("n_frag", -1)) >= 4 and pcs_lc.size() >= 6,
+		"Meridian Destroyer warm lance recut keeps the bite and its fragments (n_frag=%d pcs=%d)" % [int(plan_lc.get("n_frag", -1)), pcs_lc.size()])
+	_check(brs_lc.size() == 1 and _torn_lance(brs_lc[0], float(s_lc.hull.L)),
+		"Meridian Destroyer warm lance recut tears out of the straight collar with real teeth and a small kink")
 	fx.remove_ship("H8_cut_recut")
 	h_lc.free()
 
-	# E. Cold real lance kill (no prior precompute job) cuts cleanly with zero bite and zero thrown fragments.
+	# E. Cold real lance kill (no prior precompute job) keeps the bite and throws fragments too.
 	var h_cold := ROOT.hold(world, _build_destroyer_stepped_scene("mer_h8_cold", 0.01263), -1.0, 1.0)
 	h_cold.position = Vector3(0.0, 0.0, 60.0)
 	fx.add_ship("H8_cut_cold", h_cold, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
@@ -1446,10 +1459,10 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	var job_cold: Dictionary = s_cold.get_meta("cut_job", {})
 	var plan_cold: Dictionary = job_cold.get("plan", {})
 	_check(s_cold.has_meta("lance_line") and not s_cold.has_meta("cut_prev")
-		and (plan_cold.get("bite", {}) as Dictionary).is_empty() and int(plan_cold.get("n_frag", -1)) == 0,
-		"Cold real fx.death(cut) on Meridian Destroyer sets lance_line with empty bite and 0 n_frag")
-	_check(not wr_cold.is_empty() and (wr_cold.get("nodes", []) as Array).size() == 2 and (wr_cold.get("frags", []) as Array).is_empty(),
-		"Cold real fx.death(cut) on Meridian Destroyer produces 2 clean halves and 0 thrown frags (nodes=%d frags=%d)" % [
+		and not (plan_cold.get("bite", {}) as Dictionary).is_empty() and int(plan_cold.get("n_frag", -1)) >= 4,
+		"Cold real fx.death(cut) on Meridian Destroyer sets lance_line and keeps the bite and its fragments (n_frag=%d)" % int(plan_cold.get("n_frag", -1)))
+	_check(not wr_cold.is_empty() and (wr_cold.get("nodes", []) as Array).size() == 2 and (wr_cold.get("frags", []) as Array).size() >= 4,
+		"Cold real fx.death(cut) on Meridian Destroyer produces 2 torn halves and thrown frags (nodes=%d frags=%d)" % [
 			(wr_cold.get("nodes", []) as Array).size(), (wr_cold.get("frags", []) as Array).size()])
 	fx.remove_ship("H8_cut_cold")
 	h_cold.free()
@@ -1465,7 +1478,7 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 
 
 # Issue 4135 (4122): the same thin-skinned slab under every other faction's name. The hull's own geometry opens it, a worker
-# cuts it exactly as the main thread does, and a lance still parts it into two clean halves.
+# cuts it exactly as the main thread does, and a lance tears it in two with a bite and thrown fragments (issue 4382).
 func _test_open_bay_by_geometry() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -1530,9 +1543,11 @@ func _test_open_bay_by_geometry() -> void:
 				if String(cand.get("id", "")) == "lance": wr = cand
 			if not wr.is_empty(): break
 		var plan_l: Dictionary = (s_l.get_meta("cut_job", {}) as Dictionary).get("plan", {})
-		_check(s_l.has_meta("lance_line") and (plan_l.get("bite", {}) as Dictionary).is_empty() and int(plan_l.get("n_frag", -1)) == 0
-			and not wr.is_empty() and (wr["nodes"] as Array).size() == 2 and (wr["frags"] as Array).is_empty(),
-			"%s: a lance kill still leaves two clean halves (n_frag=%d nodes=%d frags=%d)" % [tag, int(plan_l.get("n_frag", -1)),
+		var brs_l: Array = plan_l.get("breaks", [])
+		_check(s_l.has_meta("lance_line") and not (plan_l.get("bite", {}) as Dictionary).is_empty() and int(plan_l.get("n_frag", -1)) >= 4
+			and brs_l.size() == 1 and _torn_lance(brs_l[0], float(s_l.hull.L))
+			and not wr.is_empty() and (wr["nodes"] as Array).size() == 2 and (wr["frags"] as Array).size() >= 4,
+			"%s: a lance kill tears it in two with a bite and thrown fragments (n_frag=%d nodes=%d frags=%d)" % [tag, int(plan_l.get("n_frag", -1)),
 				(wr.get("nodes", []) as Array).size(), (wr.get("frags", []) as Array).size()])
 		print("MERIDIAN_4103 open bay by geometry: %s n_frag=%d pcs=%d par_diff=%.6f lance_nodes=%d" % [tag, int(plan.get("n_frag", 0)), pcs.size(), off,
 			(wr.get("nodes", []) as Array).size()])
@@ -1540,6 +1555,13 @@ func _test_open_bay_by_geometry() -> void:
 	DEATH.cut_serial = prev_serial
 	fx.release()
 	world.queue_free()
+
+
+# Issue 4382: the beam's own break is torn out of the collar (no straight seam path), with teeth at least 0.015 of the length
+# and a kink no bigger than a lance's.
+func _torn_lance(b: Dictionary, length: float) -> bool:
+	var waves: Array = b.get("waves", [])
+	return not b.has("path") and not waves.is_empty() and float(waves[0][2]) >= length * 0.015 and absf(float(b.get("k", 1.0))) <= 0.22
 
 
 func _clear_bays(fx: FX, world: Node3D, ids: Array) -> void:

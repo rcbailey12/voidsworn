@@ -248,13 +248,20 @@ func _lance_joint() -> void:
 	var sizes: Array = plan["sizes"]
 	var x0: float = s.hull.box.position.x
 	var L: float = s.hull.L
-	var bx: float = (brs[0]["at"] as Vector3).x if not brs.is_empty() else INF
+	# Issue 4382: a big hull killed by a lance can break in three as well. The first crack (the bite's joint) is the beam's,
+	# and the other one is the hull's own second joint.
+	var first := int(plan["bite_break"])
+	var bx: float = (brs[first]["at"] as Vector3).x if first < brs.size() else INF
 	print("DEATH_AUTHORED lance breaks=%d break_x=%.2f sizes=%s" % [brs.size(), bx, str(sizes)])
-	check(brs.size() == 1 and absf(bx - 6.0) < 0.3, "lance: the strained hull breaks on the joint nearest the beam, +6 (at %.2f)" % bx)
-	check(sizes.size() == 2 and absf(x0 + float(sizes[0]) * L - bx) < 0.3, "lance: the pieces end at that joint (first piece to %.2f)" % (x0 + float(sizes[0]) * L))
-	var amp := INF
-	if not brs.is_empty() and not (brs[0]["waves"] as Array).is_empty(): amp = float(brs[0]["waves"][0][2])
-	check(amp <= L * 0.005, "lance: the tear on that joint has the lance's fine teeth (%.3f of the length)" % (amp / L))
+	check(brs.size() in [1, 2] and absf(bx - 6.0) < 0.3, "lance: the strained hull breaks first on the joint nearest the beam, +6 (at %.2f)" % bx)
+	check(brs.size() == 1 or absf((brs[1 - first]["at"] as Vector3).x + 5.0) < 0.3, "lance: a second crack is the hull's other authored joint, -5")
+	var ends := 0.0
+	for i in first + 1: ends += float(sizes[i])
+	check(sizes.size() == brs.size() + 1 and absf(x0 + ends * L - bx) < 0.3, "lance: the pieces end at that joint (pieces up to %.2f)" % (x0 + ends * L))
+	var amp := 0.0
+	if first < brs.size() and not (brs[first]["waves"] as Array).is_empty(): amp = float(brs[first]["waves"][0][2])
+	check(amp >= L * 0.014, "lance: the tear on that joint has real torn teeth (%.3f of the length)" % (amp / L))
+	check(not (plan["bite"] as Dictionary).is_empty() and int(plan["n_frag"]) >= 4, "lance: the bite and its thrown fragments stay (n_frag=%d)" % int(plan["n_frag"]))
 	world.queue_free()
 	await process_frame
 

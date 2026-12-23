@@ -5,6 +5,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Runtime contracts for staged deaths, class gating, flash limits and the hurry key.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const BREAKUP := DEATH.BREAKUP
 var failures := 0
 
 func _init() -> void:
@@ -134,7 +135,8 @@ func _run() -> void:
 				await process_frame
 				continue
 			# issue 462: a capital's tell runs to 2.0 s, so its death is longer (deaths_and_hits.md rule 3)
-			_check(duration >= (1.0 if s.death_big else 0.72) and duration < (2.8 if s.death_tier == "capital" else (2.1 if s.death_big else 1.0)), "bounded staged death duration")
+			# issue 4382: a small hull's tell runs to 0.92 s and a destroyer's to 1.12 s, with a third of a second more to its end
+			_check(duration >= (1.0 if s.death_big else 0.92) and duration < (2.8 if s.death_tier == "capital" else (2.1 if s.death_big else 1.6)), "bounded staged death duration")
 			await _advance(fx, 0.36)
 			_check(s.meshes[0].visible, "hull remains through power-down/death spin")
 			_check(s._eng_cur < 0.02, "engines extinguish before split")
@@ -169,7 +171,13 @@ func _run() -> void:
 				_check(calm or core_seen, "the core flash fires on the staged cue at the torn face")
 				_check(fx.flash_log.size() - before == 0 if calm else fx.flash_area_log.size() - before_req >= 3, "bounded vent, chain and core flash sequence")
 			else:
-				await _advance(fx, 0.55)
+				var small_tl = s.get_meta("death_timeline", null)
+				await _advance(fx, float((small_tl.chain as Array).back()) + 0.06 - 0.36)
+				_check(s.meshes[0].visible, "the small hull holds through its tell")
+				_check(fx.flash_log.size() - before == 0 if calm else fx.flash_area_log.size() - before_req == 1 + (small_tl.chain as Array).size(),
+					"each small chain pop asks for one flash before the split, none counted in calm mode")
+				await _advance(fx, float(small_tl.cut) + 0.15 - (fx.now - float(s.get_meta("death_start", 0.0))))
+				_check(not s.meshes[0].visible, "the small hull parts at its break")
 				_check(fx.flash_log.size() - before == 0 if calm else fx.flash_area_log.size() - before_req >= 2, "vent and core flash sequence")
 				_check(s.get_meta("death_timeline").tier == ("destroyer" if spec[0] == "Destroyer" else "small"), "small hulls use their class row even at an oversized draw scale")
 			var warm := {}
@@ -182,7 +190,7 @@ func _run() -> void:
 				for mat in wreck.mats: warm[mat] = float(mat.get_shader_parameter("heat"))
 			_check(fx.dstate["wrecks"].size() == 1, "one wreck record per kill")
 			var w: Dictionary = fx.dstate["wrecks"][0]
-			await _advance(fx, 3.6)
+			await _advance(fx, BREAKUP.CLEAR_LIFE_S + 0.5)
 			_check(not s.meshes[0].visible, "live hull replaced after split")
 			_check(fx.dstate["wrecks"].size() == (1 if s.death_big else 0), "a big wreck lingers, an escort's has cleared its hex")
 			if s.death_big:

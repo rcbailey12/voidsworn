@@ -4421,7 +4421,7 @@ func wreck_interior(source: Material, faction := "", L := 1.0, finish := []) -> 
 
 
 func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
-	if ship.dead:
+	if ship.dead or bool(job.get("death_priority", false)):   # issue 4382: a killing shot may still be on its way
 		_piece_builds.push_front([ship, job])
 	else:
 		_piece_builds.append([ship, job])
@@ -4899,7 +4899,7 @@ func submit_death_cut(work: Callable) -> int:
 	var tid := WorkerThreadPool.add_task(CutTurn.run.bind(turn))
 	_death_cut_tasks[tid] = true
 	_cut_turns[tid] = turn
-	return hurry_death_cut(tid) if ship.dead else tid
+	return hurry_death_cut(tid) if ship.dead or ship.has_meta("lethal_precut") else tid
 
 
 # Issue 4326: the ship the next cut is for, set by fx_death.gd's precompute for a cut no other ship shares.
@@ -5808,6 +5808,24 @@ func section_break(id: String, section: String) -> void:
 # kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
 func station_fall(station: Node3D, faction: String) -> void:
 	DEATH.station_fall(self, station, faction)
+
+
+# Issue 4382: the battle calls this as a shot that will kill `id` leaves its gun, so the wreck's cut is made during the
+# flight (fx_death.gd prestart_lethal_cut). contact is the killing hit and dir_local the shot's direction, in hull space.
+func prestart_lethal_cut(id: String, cause := "blast", contact: Variant = null, dir_local := Vector3.ZERO) -> void:
+	var s: SHIP = ships.get(id)
+	if s == null:
+		return
+	var t0 := Time.get_ticks_usec()
+	DEATH.prestart_lethal_cut(self, s, cause, contact, dir_local)
+	pend("prestart_cut", t0)
+
+
+# Whether a kill camera held on this ship would see it break (fx_death.gd kill_cut_ready).
+# An unknown ship never blocks the camera.
+func kill_cut_ready(id: String) -> bool:
+	var s: SHIP = ships.get(id)
+	return s == null or DEATH.kill_cut_ready(self, s)
 
 
 func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:

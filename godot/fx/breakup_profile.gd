@@ -10,7 +10,7 @@ extends RefCounted
 ## REVISION goes into the death cut's disk key (fx_death.gd disk_inputs) and this file is in fx_death_cut_cache.gd CODE, so
 ## a changed profile never serves a hull cut under the old one. Bump it when a cut field changes meaning.
 
-const REVISION := 1
+const REVISION := 2   # 2: issue 4382, torn lance cuts and the Sunward open-bay hulls on the full cut
 
 # layers/core.gd's card modes (FLAME, GLASS, GUTTER), as numbers so this table stays free of preloads.
 const FLAME := 0.0
@@ -33,9 +33,11 @@ const TAIL_S := {"small": 8.0, "destroyer": 8.0, "cruiser": 12.0, "capital": 14.
 
 # Ryan's pick 2A: a wreck that does not block its hex is gone this long after the split. It starts to dissolve at
 # CLEAR_FADE_S, and no late blast, ember or twitch may start after CLEAR_LAST_S.
-const CLEAR_LIFE_S := 2.5
-const CLEAR_FADE_S := 1.5
-const CLEAR_LAST_S := 1.85
+# Issue 4382 (Playtest 8 notes 018 and 038): 2.5 s took a small ship's halves away before they had drifted anywhere, so
+# they now hold long enough to read as wreckage.
+const CLEAR_LIFE_S := 4.8
+const CLEAR_FADE_S := 3.2
+const CLEAR_LAST_S := 3.55
 
 # A straight authored seam: its plan path wanders less than this share of the length (issue 4122), so the tear has to
 # break out of the collar it sits in. A seam that already wanders more is followed as authored.
