@@ -52,14 +52,16 @@ const ENDS_IN_LABEL = new RegExp(LEAD + '$', 'i');
 // Every run of 7 or more hex digits, also one with letters stuck to it. The start of "feedback" is not a SHA.
 const hexIn = text => (text.match(/[a-z0-9]+/gi) || []).flatMap(word =>
   (word.match(/[a-f0-9]{7,}/gi) || []).filter(id => id === word || id.length > 9 || /\d/.test(id))).map(id => id.toLowerCase());
-// Git takes 4 digits. So short, a number ("#4361", "1050 files") and a word ("added") look the same as a SHA, so in the
-// header it needs both digits and letters. Right after a label a digit is enough, and after "Head:" anything is.
+// Git takes 4 digits. So short, a number ("#4361", "1050 files") and a word ("added") look the same as a SHA, so elsewhere in
+// the header it needs both digits and letters. Where a head belongs, any 4 count: after "Head:", after "at" or "to", at the
+// start of a label line, and after the verdict on the first line. Only "commit added" in the middle of a line needs a digit.
 const shortIn = text => (text.match(/(?<![a-z0-9])(?=[a-f]*\d)(?=\d*[a-f])[a-f0-9]{4,6}(?![a-z0-9])/gi) || []).map(id => id.toLowerCase());
-const namedIn = line => [...line.matchAll(NAMED)].flatMap(([, lead, word]) => {
-  const colon = /\b(?:head|commit|tip|sha)\b[^a-z0-9]*:[^a-z0-9]*$/i.test(lead), sure = /\b(?:head|commit|tip|sha|at|to)\b/i.test(lead);
-  const brief = /^[a-f0-9]{4,6}$/i.test(word) && (colon || (sure && /\d/.test(word)));
+const VERDICT_PIN = /\b(?:at|on|to|head|commit|sha|PASS)\b[^a-z0-9#]*([a-f0-9]{4,40})(?![a-z0-9])/gi;
+const namedIn = (line, row) => [...line.matchAll(NAMED)].flatMap(({ 1: lead, 2: word, index }) => {
+  const sure = /:[^a-z0-9]*$|\b(?:at|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
+  const brief = /^[a-f0-9]{4,6}$/i.test(word) && (sure || (label && (/\d/.test(word) || !/[a-z0-9]/i.test(line.slice(0, index)))));
   return [...hexIn(word), ...shortIn(word), ...brief ? [word.toLowerCase()] : []];
-});
+}).concat(row ? [] : [...line.matchAll(VERDICT_PIN)].map(m => m[1].toLowerCase()));
 
 function pinnedSha(body) {
   // A label at the end of a line belongs to the SHA that starts the next line with text on it.
@@ -102,16 +104,27 @@ function authorFamilies(branch, named) {
   return authors;
 }
 
-// A pass counts only with the header REVIEW_PROTOCOL section 5 asks for. A hold counts in any order and with any extra word,
-// as in "Astra 6.3 blind review R1 | FIX FIRST": an unread hold would let the reviews before it carry.
-const VERDICT = /^\W*(\w+) (?:blind review R\d+|\(review\)) ?: \W*([A-Z][A-Z ]*[A-Z])\b/;
-const REVIEW_BY = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})(?: v?\\d+(?:\\.\\d+)*)? (?:\\w+ )?\\(?review\\b`, 'i');
-const FIRST_WORD = /\b(?:CODE PASS|FIX[ -]FIRST|BLOCKING|BLOCKED|REQUEST(?:S|ED)? CHANGES|CHANGES REQUESTED|APPROVE WITH CHANGES)\b/i;
-function verdictIn(line) {
-  const m = VERDICT.exec(line);
-  if (m) return [SIGNERS.get(m[1].toLowerCase()), m[2]];
-  const by = REVIEW_BY.exec(line), word = FIRST_WORD.exec(line)?.[0].toUpperCase();
-  return by && word && word !== 'CODE PASS' ? [SIGNERS.get(by[1].toLowerCase()), word] : [];
+// What the first line of a comment says, as [signer, verdict] pairs. A hold always wins, in any order and wording: every
+// reviewer the line names holds the PR, unless it has the documented header, which says whose verdict it is. A pass needs that
+// header, and after CODE PASS only its commit, base, delta and references. Anything else there ("withdrawn", "?") is a hold,
+// because dropping the line would leave that reviewer's earlier pass standing.
+const HEADER = /^\W*(\w+) (?:blind review R\d+|\(review\)) ?: \W*([A-Z][A-Z ]*[A-Z])\b(.*)$/;
+// "opus/issue-1" is a branch and "board.gd" a file.
+const NAMES = new RegExp(`\\b(${[...SIGNERS.keys()].join('|')})\\b(?!/\\w+-\\d|\\.[a-z]{2,4}\\b)`, 'gi');
+const HOLD = new RegExp(['FIX(?:ES)?[ -]?FIRST', 'HOLD(?:S|ING)?', 'HELD', 'BLOCK(?:S|ED|ING)?', '(?<!\\b(?:no|zero|0|without) )BLOCKERS?(?! ?: ?(?:none|0))',
+  'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR[AE]W[NS]?', 'REVOKED?', 'RETRACT(?:S|ED)?', 'RESCIND(?:S|ED)?', 'VOID(?:ED)?', 'CANCEL(?:L?ED)?', 'SUPERSEDED', 'INVALID', 'NO LONGER',
+  '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+const STRUCK = /~~|<(?:del|s|strike)>/i;
+const TAIL_WORD = /^(?:at|on|for|head|commit|sha|pinned|reviewed|to|delta|from|base|based|rebased|onto|origin|main|merged?|with|and|pr|issue|refs?|r?\d+|[a-f0-9]{40}|(?=[a-f]*\d)[a-f0-9]{4,40})$/i;
+const passTail = tail => (tail.match(/[^\s.,:;()#\/+|\u2013\u2014-]+/g) || []).every(word => TAIL_WORD.test(word));
+function verdictsIn(raw) {
+  const line = plain(raw), m = HEADER.exec(line), signed = SIGNERS.get(m?.[1].toLowerCase());
+  const holds = word => (signed ? [signed] : [...new Set([...line.matchAll(NAMES)].map(name => SIGNERS.get(name[1].toLowerCase())))]).map(signer => [signer, word]);
+  const word = HOLD.exec(line)?.[0].toUpperCase();
+  if (word) return holds(word);
+  if (STRUCK.test(raw)) return holds('STRUCK OUT');
+  if (!signed || NOT_CODE.includes(m[2])) return [];
+  return m[2] !== 'CODE PASS' || passTail(m[3]) ? [[signed, m[2]]] : holds('UNCLEAR CODE PASS');
 }
 
 // The newest code verdict from each signer, on this exact commit or (with no sha) on any. Comments come oldest first.
@@ -120,11 +133,11 @@ function verdictsAt(comments, sha) {
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
     const lines = String(body || '').trimStart().split(/\r?\n/);
-    const [signer, verdict] = verdictIn(plain(lines[0]));
-    if (!signer || NOT_CODE.includes(verdict)) continue;
     const pinned = pinnedSha(lines);
-    // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
-    if (sha ? pinned === sha : pinned || verdict !== 'CODE PASS') latest.set(signer, verdict);
+    for (const [signer, verdict] of verdictsIn(lines[0])) {
+      // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
+      if (sha ? pinned === sha : pinned || verdict !== 'CODE PASS') latest.set(signer, verdict);
+    }
   }
   return latest;
 }
@@ -150,6 +163,13 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
   if (proof.status !== 'EQUIVALENT' || proof.old !== receipt.old || proof.new !== sha) {
     throw new Error('rebase_equiv.js does not confirm the receipt: ' + (proof.reasons || []).join('; ') + '. This head needs a new blind review.');
   }
+  const passed = checkPasses({ receipt, sha, pr, authors, api });
+  return `Carry-forward (R594): CODE PASS from ${passed.join(' and ')} at ${receipt.old} holds at ${sha}. ` +
+    `rebase_equiv.js ran again: the new head is main at ${receipt.base} with the reviewed files unchanged.`;
+}
+
+// The families whose passes carry. Throws when anyone holds the PR or there are fewer than two.
+function checkPasses({ receipt, sha, pr, authors, api }) {
   const comments = api(`repos/${REPO}/issues/${pr}/comments`, ['--paginate', '--slurp']).flat();
   const before = verdictsAt(comments, receipt.old);
   // Nobody reviews their own work: a pass from a family that built the branch does not count. Neither does the Board seat's.
@@ -162,8 +182,7 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
   if (passed.length < 2) {
     throw new Error(`Carry-forward needs CODE PASS from two non-author model families on this PR at ${receipt.old}. Found: ${passed.join(', ') || 'none'}.`);
   }
-  return `Carry-forward (R594): CODE PASS from ${passed.join(' and ')} at ${receipt.old} holds at ${sha}. ` +
-    `rebase_equiv.js ran again: the new head is main at ${receipt.base} with the reviewed files unchanged.`;
+  return passed;
 }
 
 // The paths main_checks.yml ignores. A push of only these starts no run. The tests compare this list with the workflow.
@@ -224,13 +243,17 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const info = api(pull);
   if (!currentHead(info)) throw new Error('PR closed or head changed. Review the current commit before posting.');
 
+  // The proof took a while. Whatever carries reviews forward must still be true when it is posted.
+  function recheckCarry() {
+    if (!carries) return;
+    checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
+    if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
+    const tip = mainTip(api);
+    if (tip !== receipt.base) throw new Error(`Main moved to ${tip} while the receipt was checked. Rebase and run rebase_equiv.js again. Nothing was posted.`);
+    if (!currentHead(api(pull))) throw new Error('PR closed or head changed while the receipt was checked. Nothing was posted.');
+  }
   function comment(reason) {
-    // The proof took a while. A comment that carries reviews forward must still be true when it is posted.
-    if (carries) {
-      const tip = mainTip(api);
-      if (tip !== receipt.base) throw new Error(`Main moved to ${tip} while the receipt was checked. Rebase and run rebase_equiv.js again. Nothing was posted.`);
-      if (!currentHead(api(pull))) throw new Error('PR closed or head changed while the receipt was checked. Nothing was posted.');
-    }
+    recheckCarry();
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
   }
@@ -282,6 +305,7 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   if (now.tip !== main.tip || now.problem !== main.problem) {
     throw new Error(`Not merging: main changed during this check (${main.tip} to ${now.tip}${now.problem ? ', ' + now.problem : ''}). Run it again. Nothing was posted.`);
   }
+  recheckCarry();
 
   const approval = post(`${pull}/reviews`, { event: 'APPROVE', commit_id: sha, body });
   if (approval.state !== 'APPROVED' || approval.commit_id !== sha) {
