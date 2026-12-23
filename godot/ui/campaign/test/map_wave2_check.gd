@@ -460,11 +460,11 @@ func _diamonds() -> void:
 		"N revived Eclipse boss %s draws filled (certain) diamond even when non-adjacent" % bid)
 	chart._fill_card(boss_node)
 	var boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
-	_check(boss_txt.contains("Hunter meeting (confirmed)") and not boss_txt.contains("guaranteed next"),
-		"N non-adjacent confirmed Hunter stop says 'Hunter meeting (confirmed)', never 'guaranteed next'")
+	_check(boss_txt.contains("Flagship rematch against") and boss_txt.contains("Hunter flagship rematch (confirmed)") and not boss_txt.contains("Elite fight against") and not boss_txt.contains("guaranteed next") and not boss_txt.contains("1 per sector"),
+		"N non-adjacent revived Eclipse boss stop names flagship rematch (confirmed), never Elite fight or guaranteed next")
 	var la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
-	_check(la_tip.contains("filled diamond") and not la_tip.contains("hollow diamond"),
-		"N LookAhead tooltip names filled diamond for confirmed revived Eclipse boss (%s)" % la_tip)
+	_check(la_tip.contains("filled diamond") and la_tip.contains("flagship rematch") and not la_tip.contains("hollow diamond") and not la_tip.contains("1 per sector") and not la_tip.contains("one meeting for this sector"),
+		"N LookAhead tooltip names filled diamond and flagship rematch without 1-per-sector claim (%s)" % la_tip)
 	var rev_P := _hunt_parts()
 	var rev_mark: StringName = rev_P["mark"].get_meta("mark", &"") if not rev_P.is_empty() else &""
 	_check(not rev_P.is_empty() and rev_mark == &"hunter",
@@ -478,13 +478,46 @@ func _diamonds() -> void:
 		rev_row_tip = (str(rh._label.text) if rh != null else str(rev_row_btn.tooltip_text)).replace("\n", " ")
 		rev_row_btn.mouse_exited.emit()
 		await _frames(1)
-	_check(rev_row_tip.contains("Hunter meeting confirmed ahead") and not rev_row_tip.contains("Possible"),
-		"N route row tooltip says confirmed ahead and not Possible for revived Eclipse boss (%s)" % rev_row_tip)
+	_check(rev_row_tip.contains("Hunter flagship rematch confirmed ahead") and not rev_row_tip.contains("Possible") and not rev_row_tip.contains("1 per sector") and not rev_row_tip.contains("Elite fight"),
+		"N route row tooltip says flagship rematch confirmed ahead without Possible or 1-per-sector (%s)" % rev_row_tip)
+	# Also verify the revived Eclipse boss when directly adjacent (standing on a col-5 predecessor of the boss).
+	var boss_pred := ""
+	for e in c.RUN["map"]["edges"]:
+		if str(e[1]) == bid:
+			boss_pred = str(e[0]); break
+	var saved_avail: Array = c.page["data"]["avail"].duplicate()
+	if boss_pred != "":
+		c.RUN["pos"] = boss_pred
+		c.page["data"]["avail"] = c.availableNodes()
+		await _refresh()
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		_check(c.availableNodes().has(bid) and View.hunter_node_certainty(c, boss_node) == "certain" and chart.hunter_certain_marks.has(bid),
+			"N adjacent revived Eclipse boss %s stays certain with filled diamond" % bid)
+		chart._fill_card(boss_node)
+		var adj_boss_txt := "\n".join(PackedStringArray(chart.card_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+		_check(adj_boss_txt.contains("Flagship rematch against") and adj_boss_txt.contains("Hunter flagship rematch (guaranteed next)") and not adj_boss_txt.contains("Elite fight against") and not adj_boss_txt.contains("1 per sector"),
+			"N adjacent revived Eclipse boss card says Flagship rematch (guaranteed next), never Elite fight or 1 per sector")
+		var adj_btn := _row(bid)
+		var adj_row_tip := ""
+		if adj_btn != null:
+			adj_btn.mouse_entered.emit()
+			await _frames(1)
+			var rh2 = ui.find_child("RowHoverCard", true, false)
+			adj_row_tip = (str(rh2._label.text) if rh2 != null else str(adj_btn.tooltip_text)).replace("\n", " ")
+			adj_btn.mouse_exited.emit()
+			await _frames(1)
+		_check(adj_row_tip.contains("Hunter flagship rematch") and not adj_row_tip.contains("Elite fight") and not adj_row_tip.contains("1 per sector"),
+			"N adjacent revived Eclipse route row tooltip says flagship rematch without Elite fight or 1-per-sector (%s)" % adj_row_tip)
+		var adj_la_tip := (str(ui._look_ui["hunt"].tooltip_text) if ui._look_ui.has("hunt") else "").replace("\n", " ")
+		_check(adj_la_tip.contains("filled diamond") and adj_la_tip.contains("flagship rematch") and not adj_la_tip.contains("1 per sector") and not adj_la_tip.contains("one meeting for this sector"),
+			"N adjacent revived Eclipse clock hover names filled diamond and flagship rematch without 1-per-sector claim (%s)" % adj_la_tip)
 	c.RUN["sector"] = saved_sector
 	c.RUN["hunterAssign"] = saved_assign
 	c.RUN["hunters"] = saved_hunters
 	c.RUN["hunter"] = saved_hcache
 	c.RUN["pos"] = saved_pos
+	c.page["data"]["avail"] = saved_avail
 	_hunter(0.0, false)
 	await _refresh()
 

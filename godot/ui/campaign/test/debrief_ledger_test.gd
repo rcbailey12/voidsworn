@@ -640,6 +640,18 @@ func run() -> void:
 				check(L2.primary != null and vp2.grow(1.5).encloses(L2.primary.get_global_rect()),
 					tag2 + ": Next Run CTA visible above the fold (%s in %s)" % [str(L2.primary.get_global_rect()), str(vp2)])
 				readability(tag2)
+	# Issue 4388 R4: Flagships destroyed hover stays attached on BATTLES across both wide (1280x1024) and compact (1152x648) layouts, including 0 flagship kills.
+	for cfg_f in [[Vector2i(1280, 1024), false], [Vector2i(1152, 648), true]]:
+		UiScale.set_player(1.0); root.size = cfg_f[0]
+		await frames(); ui._rescale()
+		fixture("win"); ui.render(); await frames()
+		var ftag := "flagship_hover_%dx%d" % [cfg_f[0].x, cfg_f[0].y]
+		check(ui.debrief._compact == bool(cfg_f[1]), ftag + ": expected compact=%s (got %s)" % [str(cfg_f[1]), str(ui.debrief._compact)])
+		check(all_tips(ui.debrief).contains("Flagships destroyed: 1."), ftag + ": win keeps Flagships destroyed: 1. hover on BATTLES")
+		fixture("loss")
+		C.page["data"]["run"]["stats"]["bosses"] = 0
+		ui.render(); await frames()
+		check(all_tips(ui.debrief).contains("Flagships destroyed: 0."), ftag + ": zero flagship kills still exposes Flagships destroyed: 0. hover on BATTLES")
 	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
 	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
 	await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()

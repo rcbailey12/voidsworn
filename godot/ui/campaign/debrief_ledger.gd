@@ -279,6 +279,9 @@ func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
 	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "sunward" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
 
+func _flagships_tip() -> String:
+	return "Flagships destroyed: %s." % C.numstr(R["stats"].get("bosses", 0))
+
 func _figures() -> Array:
 	var s: Dictionary = R["stats"]
 	return [
@@ -412,8 +415,8 @@ func _build() -> void:
 		num_l.horizontal_alignment = tally_align
 		var caption := _words_in(cell, figures[i][1], 17, TXT3, GS.sheet_medium(), false)
 		caption.horizontal_alignment = tally_align
-		if i == 0 and int(R["stats"].get("bosses", 0)) > 0:
-			hover(caption, "Flagships destroyed: %s." % C.numstr(R["stats"]["bosses"]))
+		if i == 0:
+			hover(caption, _flagships_tip())
 		elif i == 3:
 			hover(caption, _fallen_text())
 		fig_grid.add_child(cell)
@@ -517,8 +520,14 @@ func _build_compact() -> void:
 		row.name = "Bench_" + str(id)
 		_set_bench_tip(row, str(id))
 	_compact_words(body, "RUN RECAP", "heading", TXT, GS.sheet_name(), "heading")
-	for row in _figures():
-		_compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
+	var compact_figs := _figures()
+	for i in compact_figs.size():
+		var row = compact_figs[i]
+		var fig_l := _compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
+		if i == 0:
+			hover(fig_l, _flagships_tip())
+		elif i == 3:
+			hover(fig_l, _fallen_text())
 	timeline = _run_events()
 	loss_records = _saved_losses()
 	_mid_w = width - 48.0

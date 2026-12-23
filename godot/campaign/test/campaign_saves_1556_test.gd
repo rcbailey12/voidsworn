@@ -263,12 +263,14 @@ func _case_active_playtime() -> void:
 		"(5c) pre-patch 2853m save continued 2m stays unknown/null (got %s)" % str(Dold2.page["data"].get("mins")))
 
 	# (d) CampaignHost Map/Shipyard Pause menu (main.pause_menu open while tree.paused == false) pauses ticking,
-	#     resuming after close and surviving Continue.
+	#     handles a freed pause_menu reference left in main.pause_menu across frames without script errors,
+	#     resumes after close, and survives Continue.
 	var HostScript = preload("res://main/campaign_host.gd")
 	var host: Node = HostScript.new()
 	var fmain := FakePauseMain.new()
 	var pm := Node.new()
 	root.add_child(fmain); root.add_child(host)
+	host.set_process(false)
 	var Ch = Campaign.new(); Ch.load_tables(); Ch.fixed_clock = false; Ch.persist_on = true; Ch.save_path = DIR.path_join("host_pause.json")
 	Ch.rng.rnd_seed(4389); Ch.META = Ch.defaultMeta()
 	Ch.newRun("vex", "sunward", {})
@@ -282,20 +284,46 @@ func _case_active_playtime() -> void:
 	host._process(1.0)
 	host._process(1.0)
 	var t_paused: float = Ch.run_active_ms
-	fmain.pause_menu = null
+	# Free pause_menu without nulling fmain.pause_menu, matching real PauseMenu.close().
 	pm.queue_free()
+	await process_frame
+	await process_frame
+	_check(not is_instance_valid(fmain.pause_menu), "(5d) stale freed reference remains on fmain.pause_menu across frames")
 	paused = true
 	host._process(1.0)
 	var t_tree_paused: float = Ch.run_active_ms
 	paused = false
 	host._process(1.0)
+	host._process(1.0)
 	var t_resumed: float = Ch.run_active_ms
 	Ch.saveRun()
 	var Ch2 = Campaign.new(); Ch2.load_tables(); Ch2.fixed_clock = false; Ch2.persist_on = true; Ch2.save_path = Ch.save_path
 	Ch2.persist_load(); Ch2.titleScreen(); Ch2.act("continueRun")
-	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_tree_paused, 1000.0) and is_equal_approx(t_resumed, 2000.0) and is_equal_approx(Ch2.run_active_ms, 2000.0),
-		"(5d) CampaignHost skips ticking while pause_menu or tree.paused is active and resumes across Continue (%.0f -> %.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_tree_paused, t_resumed, Ch2.run_active_ms])
+	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_tree_paused, 1000.0) and is_equal_approx(t_resumed, 3000.0) and is_equal_approx(Ch2.run_active_ms, 3000.0),
+		"(5d) CampaignHost skips ticking while pause_menu or tree.paused is active and resumes cleanly after freed pause_menu (%.0f -> %.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_tree_paused, t_resumed, Ch2.run_active_ms])
 	host.free(); fmain.free()
+
+	# (e) Legacy save with missing or zero t0 (and no runPlayMs/runPlayTag) stays unknown (null / "--") across ticks and resaves.
+	for bad_t0 in ["missing", 0]:
+		var leg = JSON.parse_string(C.save_text())
+		leg.erase("runPlayMs"); leg.erase("runPlayTag")
+		if bad_t0 is String:
+			leg["run"].erase("t0")
+		else:
+			leg["run"]["t0"] = bad_t0
+		var Dleg = Campaign.new(); Dleg.load_tables(); Dleg.fixed_clock = false; Dleg.persist_on = false
+		Dleg.load_save_text(JSON.stringify(leg)); Dleg.act("continueRun")
+		Dleg.tick_active_play(1.0)
+		Dleg.tick_active_play(1.0)
+		Dleg.saveRun()
+		var resaved_leg := Dleg.save_text()
+		var Dleg2 = Campaign.new(); Dleg2.load_tables(); Dleg2.fixed_clock = false; Dleg2.persist_on = false
+		Dleg2.load_save_text(resaved_leg); Dleg2.act("continueRun")
+		for _i in 60:
+			Dleg2.tick_active_play(1.0)
+		Dleg2.endRun(false, false)
+		_check(Dleg2.page["data"].get("mins") == null,
+			"(5e) legacy save with t0=%s stays unknown/null across ticks and resaves (got %s)" % [str(bad_t0), str(Dleg2.page["data"].get("mins"))])
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -305,7 +333,7 @@ func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
 	_case_yard_promotion()
-	_case_active_playtime()
+	await _case_active_playtime()
 	_rmdir(DIR)
 	print("Issue 1556 campaign save tests: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)

@@ -498,6 +498,13 @@ func _test_hunter_salvage() -> void:
 	var mN = m.hunterRead()
 	check(bn != null and m.hunterNodeIs(bn, mN) and m.battle_node_kind(bn, true) == "elite", "item 2: with his clock full, battle stop %s is his" % (str(bn["id"]) if bn != null else "none"))
 	if bn == null: return
+	# Move the fleet onto a stop leading directly to bn so bn is live rather than bypassed by an earlier battle.
+	for e in m.RUN["map"]["edges"]:
+		if e[1] == bn["id"]:
+			m.RUN["pos"] = e[0]
+			var prev = m.findNode(e[0])
+			if prev != null: prev["done"] = true
+			break
 	var mrng := m.rng.rng_s
 	var mp: Array = m.eliteRelicOffer(bn)
 	check(mp.size() == 2 and m.rng.rng_s == mrng and View.stop(m, bn).get("salvage_offer", []) == _names(m, mp), "item 2: the stop he moved to shows its pair (%s)" % str(mp))

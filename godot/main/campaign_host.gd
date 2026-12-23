@@ -57,7 +57,7 @@ func _pause_menu_open() -> bool:
 	if main == null or not is_instance_valid(main):
 		return false
 	var pm: Variant = main.get("pause_menu")
-	return pm is Node and is_instance_valid(pm) and not (pm as Node).is_queued_for_deletion()
+	return is_instance_valid(pm) and pm is Node and not (pm as Node).is_queued_for_deletion()
 
 
 func _process(delta: float) -> void:

@@ -486,8 +486,13 @@ static func stop(C, n) -> Dictionary:
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
 	if row["hunter"]:
-		row["what"] = "Hunter meeting: an elite fight with " + str(C.hunterPr(hunter_read(C))["his"]) + " fleet"
-		row["what_tip"] = "Elite fight against " + str(C.hunterFull(hunter_read(C))) + "'s fleet"   # the tip says "The Hunter meets you here" on its own red line
+		var h_read = hunter_read(C)
+		if C.hunterBossOnly(h_read):
+			row["what"] = "Hunter flagship rematch with " + str(C.hunterPr(h_read)["his"]) + " fleet"
+			row["what_tip"] = "Flagship rematch against " + str(C.hunterFull(h_read)) + "'s fleet"
+		else:
+			row["what"] = "Hunter meeting: an elite fight with " + str(C.hunterPr(h_read)["his"]) + " fleet"
+			row["what_tip"] = "Elite fight against " + str(C.hunterFull(h_read)) + "'s fleet"   # the tip says "The Hunter meets you here" on its own red line
 	elif row["arch"] != "":
 		var adj := str(row["fac_name"]).trim_prefix("The ")
 		row["what"] = row["kind_word"] + " against " + _article(adj) + " " + adj + " " + str(row["arch"]).to_lower()

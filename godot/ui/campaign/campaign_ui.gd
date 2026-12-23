@@ -2304,7 +2304,7 @@ func _objective_line(r: Dictionary) -> String:
 func route_fight_line(r: Dictionary) -> String:
 	var dg: Dictionary = r.get("danger", {})
 	if r.get("hunter", false):
-		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "event"] else "Hunter meeting"
+		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "event"] else ("Hunter flagship rematch" if r["kind"] == "boss" else "Hunter meeting")
 		return t + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
 	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
 	return str(r["kind_word"]) + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
@@ -2383,16 +2383,17 @@ func _route_row(r: Dictionary) -> Control:
 			b.accept_event()
 			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
 	var row_tip := str(r["what"]) + ". " + _detail_text(r)
+	var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
 	if r.get("hunter", false):
-		row_tip += " Hunter meeting (1 per sector)."
+		row_tip += " Hunter flagship rematch (confirmed)." if boss_only else " Hunter meeting (1 per sector)."
 	else:
 		var la = _lookahead(id)
 		if la is Dictionary and bool(la.get("hunter_ahead", false)):
 			var h_node = C.findNode(str(la.get("hunter_node_id", "")))
 			if View.hunter_node_certainty(C, h_node) == "certain":
-				row_tip += " Hunter meeting confirmed ahead (1 per sector)."
+				row_tip += " Hunter flagship rematch confirmed ahead." if boss_only else " Hunter meeting confirmed ahead (1 per sector)."
 			else:
-				row_tip += " Possible Hunter intercept ahead (1 per sector)."
+				row_tip += " Possible Hunter flagship rematch ahead." if boss_only else " Possible Hunter intercept ahead (1 per sector)."
 	b.tooltip_text = _wrap_words(row_tip)
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
@@ -2518,16 +2519,27 @@ func _update_lookahead() -> void:
 		Frames.set_mark(P["warn"], &"warn" if bool(L.get("arms", false)) else &"")
 		hunt.set_meta("arms", bool(L.get("arms", false)))
 		var tip: Array = []
+		var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
 		if not L.is_empty():
 			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
 			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
-			if L["hunter_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
+			if L["hunter_here"]:
+				if boss_only:
+					tip.append("The Hunter waits at %s for a flagship rematch (filled diamond: certain now)." % here)
+				else:
+					tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
 			elif L["hunter_ahead"]:
 				var h_mark := "filled diamond" if ahead_certain else "hollow diamond"
-				tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
+				if boss_only:
+					tip.append("The Hunter waits at %s for a flagship rematch, jump %d on the safest way (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
+				else:
+					tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (%s)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"]), h_mark])
 		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
-		tip.append(CampaignTips.CLOCK_MORE)
+		if boss_only:
+			tip.append("This revived Hunter waits in the Sector 3 flagship fight. The clock does not bring this rematch forward.")
+		else:
+			tip.append(CampaignTips.CLOCK_MORE)
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
 	# a hurt fleet and the repair before the flagship
 	if _look_ui.has("repair"):

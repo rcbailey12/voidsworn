@@ -956,11 +956,15 @@ func _apply_save(o: Dictionary) -> void:
 					_run_active_state = "unknown"
 			else:
 				_run_active_state = "unknown"
-		elif not fixed_clock and jt(SAVED_RUN.get("t0")):
-			var wall_ms := now_ms() - float(SAVED_RUN["t0"])
-			if wall_ms >= 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
-				run_active_ms = wall_ms
-				_run_active_state = "known"
+		elif not fixed_clock:
+			var raw_t0 = SAVED_RUN.get("t0")
+			if (raw_t0 is float or raw_t0 is int) and float(raw_t0) > 0.0:
+				var wall_ms := now_ms() - float(raw_t0)
+				if wall_ms >= 0.0 and wall_ms <= LEGACY_PLAYTIME_CAP_MS:
+					run_active_ms = wall_ms
+					_run_active_state = "known"
+				else:
+					_run_active_state = "unknown"
 			else:
 				_run_active_state = "unknown"
 

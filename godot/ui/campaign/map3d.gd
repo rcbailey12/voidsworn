@@ -2246,7 +2246,15 @@ func _draw_hunter_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	var certain := bool(_nodes[_hot].get("hunter_certain", false))
 	var is_next := _avail().has(_hot)
 	var head_txt := "HUNTER" if certain else "POSSIBLE HUNTER"
-	var what = ("Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else ("Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)")) if certain else "Possible Hunter intercept (1 meeting per sector)"
+	var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
+	var what := "Possible Hunter intercept (1 meeting per sector)"
+	if certain:
+		if S["kind"] in ["shipyard", "drydock", "event"]:
+			what = "Hunter fight, then use the stop"
+		elif boss_only:
+			what = "Hunter flagship rematch (guaranteed next)" if is_next else "Hunter flagship rematch (confirmed)"
+		else:
+			what = "Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)"
 	var lines = [[head_txt, GS.sheet_medium(), 19, GS.HUNTER], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
 	if S.has("core_hint"): lines.append([S["core_hint"], GS.sheet_body(), 17, GS.TEXT2])
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
@@ -2396,7 +2404,13 @@ func _fill_card(n: Dictionary) -> void:
 	if offer != "" and not done: add.call(offer, GS.TEXT)
 	if S["hunter"]:
 		var is_next := _avail().has(str(n["id"]))
-		var h_line := ("Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)") if bool(S.get("hunter_certain", false)) else "Possible Hunter intercept (1 meeting per sector)"
+		var boss_only := bool(C.hunterBossOnly(View.hunter_read(C)))
+		var h_line := "Possible Hunter intercept (1 meeting per sector)"
+		if bool(S.get("hunter_certain", false)):
+			if boss_only:
+				h_line = "Hunter flagship rematch (guaranteed next)" if is_next else "Hunter flagship rematch (confirmed)"
+			else:
+				h_line = "Hunter meeting (guaranteed next)" if is_next else "Hunter meeting (confirmed)"
 		add.call(h_line, GS.HUNTER)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
