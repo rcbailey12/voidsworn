@@ -454,7 +454,8 @@ func _sync_cinema_post_fx(dt := STEP, display_name: Callable = DisplayServer.get
 	if env_q == "max":
 		var hot_fracture: bool = fx != null and fx.has_method("has_hot_fracture") and bool(fx.has_hot_fracture())
 		if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
-			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt)
+			var calm_ssil: bool = fx != null and bool(fx.reduce_flashing)
+			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt, calm_ssil, rendering_method)
 
 
 # --sound: the battle's sound player and death observer, and the bench picture on screen for --write-movie.

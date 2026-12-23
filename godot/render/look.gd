@@ -944,12 +944,14 @@ const CINEMA_SSR_EXIT_R := 68.0
 
 const SSIL_RADIUS := 2.2
 const SSIL_INTENSITY := 1.1
+const SSIL_CALM_INTENSITY := 0.55
 const SSIL_SHARPNESS := 0.96
 const SSIL_NORMAL_REJECTION := 1.0
 const SSIL_BLUR_PASSES := 3
 const SSIL_FADE_FROM := 180.0
 const SSIL_FADE_TO := 420.0
 const SSIL_RAMP_S := 0.15
+const SSIL_CALM_RAMP_S := 0.35
 const SSAO_WITH_SSIL := 0.75
 
 
@@ -988,20 +990,23 @@ static func warm_ssil_end(env: Environment, saved: Dictionary) -> void:
 	env.ssao_intensity = float(saved.get("ssao_intensity", 1.0))
 
 
-static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float) -> float:
+static func step_battle_ssil(env: Environment, quality: String, cinema: bool, hot_fracture: bool, weight: float, dt: float,
+		reduce_flashing := false, rendering_method: Callable = RenderingServer.get_current_rendering_method) -> float:
 	if env == null or quality != "max":
 		if env != null and env.ssil_enabled:
 			env.ssil_enabled = false
 		return 0.0
 	var always := cinema or perf_old("ssil")
-	var allow := always or (hot_fracture and RenderingServer.get_current_rendering_method() == "forward_plus")
+	var allow: bool = always or (hot_fracture and str(rendering_method.call()) == "forward_plus")
 	var target := 1.0 if allow else 0.0
-	var next_w := target if always else move_toward(weight, target, maxf(dt, 0.0) / SSIL_RAMP_S)
+	var ramp_s := SSIL_CALM_RAMP_S if reduce_flashing else SSIL_RAMP_S
+	var next_w := target if always else move_toward(weight, target, maxf(dt, 0.0) / ramp_s)
 	var want_on := next_w > 0.001
 	if env.ssil_enabled != want_on:
 		env.ssil_enabled = want_on
 	if want_on:
-		env.ssil_intensity = SSIL_INTENSITY * next_w
+		var peak_i := SSIL_CALM_INTENSITY if reduce_flashing else SSIL_INTENSITY
+		env.ssil_intensity = peak_i * next_w
 	var base_ssao := float((v2_of("ssao") as Array)[0]) if ship_look_v2_enabled() else 1.6
 	env.ssao_intensity = lerpf(base_ssao, SSAO_WITH_SSIL, next_w)
 	return next_w
@@ -1051,8 +1056,10 @@ static func ssr_candidate(quality: String, units: Array, cinema := false, close_
 	var hulls: Array = []
 	for f in ssr_hulls(cinema, close_focus):
 		hulls.append(FactionIds.stem(f))   # R590: the list and the tune may name stems or game ids
+	# Issue 4337 (Pilot A): keep Max-quality half-res 32-step SSR steady across the entire battle so killing or routing
+	# the last Glasswright/Eclipse ship never flips SSR off mid-battle; authored hull roughness stays untouched.
 	for unit in units:
-		if FactionIds.stem(unit.get("fac", "")) in hulls and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
+		if FactionIds.stem(unit.get("fac", "")) in hulls and not unit.get("squadron", false):
 			return true
 	return false
 

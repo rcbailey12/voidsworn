@@ -399,6 +399,9 @@ uniform float fleet_shade_min = 0.4;
 // Issue 4125: battle skies pass lobe_gain = 0.5 so metal hulls show one sun with key_spec 1.0 (Arm D);
 // non-battle skies (Shipyard Bay, Campaign Map) keep the 1.0 default.
 uniform float lobe_gain = 1.0;
+// Issue 4337 (Pilot A): subtle directional studio-strip energy contrast in the reflection cubemap pass only,
+// sharpening metallic/enamel/glass rim reflections on curved hulls while space stays dark at the camera.
+uniform float studio_strip_gain = 1.0;
 
 vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float sun_side = dot(direction, sun_direction);
@@ -411,6 +414,16 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
 		c = c * (1.0 - 0.75 * fr_trough) + vec3(0.86, 0.83, 0.78) * fr_lobe + vec3(0.045, 0.07, 0.11) * fr_band;
+		if (studio_strip_gain > 0.001) {
+			float st_key_y = (direction.y - 0.34) / 0.085;
+			float st_key = exp(-st_key_y * st_key_y) * smoothstep(-0.15, 0.75, sun_side);
+			float st_rim_y = (direction.y - 0.14) / 0.095;
+			float st_rim = exp(-st_rim_y * st_rim_y) * smoothstep(-0.10, 0.85, -sun_side);
+			float st_cut_y = (direction.y - 0.08) / 0.11;
+			float st_cut = exp(-st_cut_y * st_cut_y) * smoothstep(-0.20, 0.65, sun_side);
+			c *= 1.0 - 0.18 * st_cut * clamp(studio_strip_gain, 0.0, 1.0);
+			c += (vec3(0.42, 0.40, 0.37) * st_key + vec3(0.11, 0.16, 0.24) * st_rim) * studio_strip_gain;
+		}
 		float fr_away = (1.0 - smoothstep(-0.5, 0.1, sun_side)) * (1.0 - 0.5 * fr_trough);   // 3020 r3: edges in order
 		c += fleet_shade_floor * max(fr_away, fleet_shade_min);   // 3020 r5: never under the min share, zenith included
 	}
@@ -491,6 +504,9 @@ uniform float space_gain = 1.0;
 // Issue 4282: how bright the finished sky draws on screen. The reflection cubemap ignores it, so metal keeps the whole
 // sky's sheen where the shipyard bay and the campaign map dim the picture behind it.
 uniform float visible_gain = 1.0;
+// Issue 4337 (Pilot A): gentle ~17% battle-only visible sky dim so weapon fire and HDR beams pop against space.
+// Ignored in AT_CUBEMAP_PASS, Campaign Map, and Shipyard Bay (where space_gain == 1.0).
+uniform float hero_sky_dim = 0.83;
 uniform vec3 map_sun_dir = vec3(0.0, 0.0, -1.0);
 uniform float map_saturation = 1.0;
 uniform float map_heat = 0.0;
@@ -916,6 +932,9 @@ void sky() {
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
 		col = landmark_reflections(col, EYEDIR);   // issue 3062: the real sky, the planet and the disc, before the lobes
 		col += fleet_reflection_gradient(EYEDIR, normalize(reflection_sun_dir));
+	}
+	if (!AT_CUBEMAP_PASS && space_gain < 0.999) {
+		col *= hero_sky_dim;
 	}
 #ifdef SKY_LOOKDEV
 	if (!AT_CUBEMAP_PASS) {
