@@ -864,6 +864,11 @@ func _build_engines(fx) -> void:
 
 
 func _build_trails(fx) -> void:
+	var fields: Variant = _eng_rib_mat.get_shader_parameter("plume_fields") if _eng_rib_mat != null else null
+	if fields == null:
+		var thrust := SHIP_VIEW.THRUST
+		fields = ATLAS_STOCK.fetch(thrust.drive_fields(faction),
+			faction if faction in thrust.OWN_FIELDS else ATLAS_STOCK.COMMON_BUCKET)
 	for nz in hull.nozzles:
 		var mi := trail_instance(fx)
 		mi.name = "fx_trail_%s" % id
@@ -871,7 +876,7 @@ func _build_trails(fx) -> void:
 		mi.hide()
 		var mat := mi.material_override as ShaderMaterial
 		var ember: Color = fac.damage_glow if faction == "eclipse" else Color(1.0, 0.5, 0.15)
-		mat.set_shader_parameter("plume_fields", _eng_rib_mat.get_shader_parameter("plume_fields"))
+		mat.set_shader_parameter("plume_fields", fields)
 		mat.set_shader_parameter("trail_ember", Vector3(ember.r, ember.g, ember.b))
 		var eng: Color = fac["engine"]
 		mat.set_shader_parameter("eng", Vector3(eng.r, eng.g, eng.b))
