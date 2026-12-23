@@ -47,7 +47,9 @@ const plain = line => line.replace(/[_*`]|<\/?[a-z]{1,6}>/gi, ' ').replace(/\s+/
 // count. The header is the first line, the lines joined to it and the label lines. Any other commit in the header, a second
 // full SHA in the top lines, or another short one there with a word like "head" before it, makes the pin unclear: null.
 // Prose under the header may name main or an old round's commit in short, as reviewers do ("clean merge on 9fab80a49").
-const LABEL = /^\W*(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b|^\W*reviewed\W+[a-f0-9]{7,}/i;
+// Up to three words may stand before a label with a colon ("PR #4364 head:"), and one before a label without ("Live head X").
+const LABEL = new RegExp([String.raw`(?:(?:pinned|reviewed|new|old|current)\s+)?(?:head|commit)\b`, String.raw`reviewed\W+[a-f0-9]{7,}`,
+  String.raw`(?:[a-z0-9]+\W+){0,3}(?:head|commit|tip|sha)(?:\W+(?:sha|commit|is|at|reviewed))?\W*[:=]`, String.raw`(?:[a-z]+\s+)?(?:head|commit|tip|sha)\W+(?:[a-f0-9]{7,40}|(?=[a-f]*\d)[a-f0-9]{4,6})\b`].map(form => `^\\W*${form}`).join('|'), 'i');
 const MOVES = /[-=~]>|\u2192|\bmoved\b|\bfrom\b.*\bto\b|\bbase\W+(?:head|tip)\b/i;
 // Only a SHA right after the word is the base. A comma or any other word ends it, so "Base: main, Head: X" leaves X.
 const BASED = /\b(?:(?:re)?based\s+(?:on(?:to)?|at)|base)[\s:]+(?:(?:is|at|commit)[\s:]+){0,2}(?:(?:origin\/)?main[\s:@]+(?:at\s+)?)?[a-f0-9]{4,40}\b/gi;
@@ -68,6 +70,9 @@ const HEADER_PIN = new RegExp(String.raw`\b(?:at|on|to|head|commit|sha|PASS)\b[^
 const ALONE = /^\W*(?:(?:at|on|to)\b\W*)?([a-f0-9]{4,40})\W*$/i;
 // Every commit a label line could mean. "#4361", "PR 4364", "opus/issue-4361" and a date are not commits.
 const LABEL_PIN = new RegExp(String.raw`(?<![a-z0-9#]|\b(?:PR|issue|refs?)[ -])${NO_DATE}(?<id>[a-f0-9]{4,40})(?![a-z0-9])`, 'gi');
+// Another commit offered after the first: "or 5308" at the start of a line, wherever it stands, or right after a full SHA.
+const OR_PIN = new RegExp(String.raw`(?:^|(?<![a-z0-9])[a-f0-9]{40})[^a-z0-9#]*(?:(?:or|and|aka|also|alternatively|maybe|perhaps|possibly)\b[^a-z0-9#]*)(?:(?:or|also|maybe|perhaps|possibly|at|on|the|head|commit|sha)\b[^a-z0-9#]*){0,4}` +
+  String.raw`${NO_DATE}(?<id>(?=[a-f]*\d)[a-f0-9]{4,40}(?![a-z0-9])|[a-f]{4,40}(?=\W*$|\s*[(,.;|\/]))`, 'gi');
 const pinsIn = header => [...header.matchAll(HEADER_PIN)].map(m => m.groups.id.toLowerCase());
 const namedIn = line => [...line.matchAll(NAMED)].flatMap(({ index, groups: { lead, word } }) => {
   const sure = /:[^a-z0-9]*$|\b(?:at|on|to)\b/i.test(lead), label = /\b(?:head|commit|tip|sha)\b/i.test(lead);
@@ -78,7 +83,8 @@ const namedIn = line => [...line.matchAll(NAMED)].flatMap(({ index, groups: { le
 function pinnedSha(body) {
   // A label at the end of a line belongs to the SHA that starts the next line with text on it.
   const lines = [];
-  for (let i = 0; i < body.length && lines.length < 6; i++) {
+  let i = 0;
+  for (; i < body.length && lines.length < 6; i++) {
     let line = plain(body[i]);
     if (ENDS_IN_LABEL.test(line)) {
       let next = i + 1;
@@ -87,6 +93,8 @@ function pinnedSha(body) {
     }
     lines.push(line);
   }
+  // An "or 5308" under the last of them still belongs to it.
+  const under = plain(body.slice(i).find(line => plain(line).trim()) ?? '');
   const joined = lines.findIndex(line => !line.trim());
   const labels = lines.slice(1).filter(line => LABEL.test(line));
   if ([lines[0], ...labels].some(line => MOVES.test(line))) return null;
@@ -94,10 +102,11 @@ function pinnedSha(body) {
   const header = left.filter((_, i) => i === 0 || joined < 0 || i < joined || LABEL.test(lines[i]));
   const full = left.flatMap(hexIn).filter(id => id.length >= 40);
   const sha = full[0];
-  // "Head: X or Y" names no single head, also with "or Y" on the next line.
-  const labelled = left.flatMap((line, i) => i && LABEL.test(lines[i]) ?
-    [line + (/(?:\b(?:or|and)|[\/,|])\s*$/i.test(line) || /^\W*(?:or|and|aka|also)\b/i.test(left[i + 1] ?? '') ? ' ' + (left[i + 1] ?? '') : '')] : []);
-  const heads = labelled.flatMap(line => [...line.matchAll(LABEL_PIN)].map(m => m.groups.id.toLowerCase()));
+  // "Head: X or Y" names no single head, also with the "or" or the Y on a later line.
+  const below = [...left, under];
+  const labelled = left.flatMap((line, at) => at && LABEL.test(lines[at]) ?
+    [line + (/(?:\b(?:or|and|aka)|[\/,|])\s*$/i.test(line) ? ' ' + (below.slice(at + 1).find(next => next.trim()) ?? '') : '')] : []);
+  const heads = [...labelled.flatMap(line => [...line.matchAll(LABEL_PIN)]), ...below.flatMap(line => [...line.matchAll(OR_PIN)])].map(m => m.groups.id.toLowerCase());
   // The start of the same SHA is not another commit.
   if (sha?.length !== 40 || [...full, ...heads, ...left.flatMap(namedIn), ...pinsIn(header.join('\n')), ...header.flatMap(hexIn), ...header.flatMap(shortIn)].some(id => !sha.startsWith(id))) return null;
   const first = /\b(?:at|on|head|commit|pinned to|PASS|FIRST)\W{1,4}([a-f0-9]{40})\b/i;
@@ -131,9 +140,9 @@ const OPENS = new RegExp(`^\\W*(${[...FAMILIES.keys()].join('|')})\\b.*\\bCODE P
 const HOLD = new RegExp(['FIX(?:ES)?[ -]?FIRST', 'HOLD(?:S|ING)?', 'HELD', 'BLOCK(?:S|ED|ING)?', '(?<!\\b(?:no|zero|0|without) )BLOCKERS?(?! ?: ?(?:none|0))',
   'REQUEST(?:S|ED|ING)? CHANGES', 'CHANGES REQUESTED', 'WITH CHANGES', 'WITHDR(?:AW(?:ING|ALS?|N|S)?|EW)', 'RETRACT(?:ED|ING|IONS?|S)?', 'REVOK(?:E|ED|ING|ES)', 'REVOCATION',
   'RESCIND(?:S|ED|ING)?', 'VOID(?:S|ED|ING)?', 'CANCEL(?:S|L?ED|L?ING)?', 'SUPERSEDED', 'INVALID', 'NO LONGER', '(?<!\\b(?:no|zero|0|without) )VETO(?:E[SD]|ING)?', 'REJECT(?:S|ED|ING|ION)?',
-  '(?:NOT|DON.?T|CAN.?T|CANNOT|NEVER)(?: \\w+){0,2} (?:MERGED?|LAND(?:ED)?|APPROVED?)', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
-// The account belongs to the Board, so a bare veto is the Board's.
-const UNSIGNED = /^\W*(?:VETO|(?:DO NOT|DON.?T) MERGE)\b/i;
+  '(?:NOT|DON.?T|CAN.?T|CANNOT|NEVER)(?: \\w+){0,2}[ -](?:MERGED?|LAND(?:ED)?|APPROVED?)', '(?:NO|NOT|NEVER)(?: \\w+){0,2} CODE PASS'].map(word => `\\b${word}\\b`).join('|'), 'i');
+// The account belongs to the Board, so a line that opens with a veto is the Board's, whoever else it names.
+const UNSIGNED = /^\W*(?:PLEASE )?(?:VETO(?:E[SD]|ING)?|(?:DO NOT|DON.?T|NEVER)(?: \w+)?[ -]MERGE)\b/i;
 const STRUCK = /~~|<(?:del|s|strike)>/i;
 // The clauses reviewers use after CODE PASS, with the spaces around punctuation taken out: "at SHA(delta from R1 SHA,Refs#1)."
 const PASS = (() => {
@@ -147,10 +156,7 @@ function verdictsIn(raw) {
   const line = plain(raw).trimEnd(), m = HEADER.exec(line), signed = SIGNERS.get(m?.[2].toLowerCase());
   const holds = word => (signed ? [signed] : [...new Set([...line.matchAll(NAMES)].map(name => SIGNERS.get(name[1].toLowerCase())))]).map(signer => [signer, word]);
   const word = HOLD.exec(line)?.[0].toUpperCase();
-  if (word) {
-    const held = holds(word);
-    return held.length || !UNSIGNED.test(line) ? held : [['board', word]];
-  }
+  if (word) return UNSIGNED.test(line) ? [['board', word], ...holds(word).filter(([signer]) => signer !== 'board')] : holds(word);
   if (STRUCK.test(raw)) return holds('STRUCK OUT');
   const opens = OPENS.exec(line), rest = m?.[4] ?? '';
   // Only a heading, quote or list mark may stand before the name, and nothing before CODE PASS.
@@ -168,8 +174,10 @@ function verdictsAt(comments, sha) {
   for (const { user, body } of comments) {
     if (user?.login !== 'rcbailey12') continue;
     const lines = String(body || '').trimStart().split(/\r?\n/);
-    const pinned = pinnedSha(lines);
+    const clear = pinnedSha(lines);
     for (const [signer, verdict] of verdictsIn(lines[0])) {
+      // A hold stands at the commit its first line names, even when its findings quote other ones.
+      const pinned = clear ?? (verdict === 'CODE PASS' ? null : pinnedSha(lines.slice(0, 1)));
       // A pass that pins no commit proves nothing, so it cannot lift an earlier hold either.
       if (sha ? pinned === sha : pinned || verdict !== 'CODE PASS') latest.set(signer, verdict);
     }
@@ -281,10 +289,10 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   // Set once the merge is allowed: the main commit it was allowed on, and what was wrong with it for a named repair.
   let main;
   // The checks above took a while. Whatever allowed this write must still be true right before it, and again between the
-  // approval and auto-merge. An ordinary approval rechecks main and the PR. A carried one rechecks its reviews and checks too.
+  // approval and auto-merge. Every approval rechecks the Board's veto, main and the PR. A carried one rechecks its reviews and checks too.
   function recheck() {
+    if (approvalHeld(api(`${pull}/reviews`, ['--paginate', '--slurp']).flat())) throw new Error('The Board has requested changes. Nothing was posted.');
     if (carries) {
-      if (approvalHeld(api(`${pull}/reviews`, ['--paginate', '--slurp']).flat())) throw new Error('The Board has requested changes. Nothing was posted.');
       checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
       if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
     }
