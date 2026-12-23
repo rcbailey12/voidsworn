@@ -8,8 +8,10 @@
 #   - Every other texel within --pad takes the value of the nearest island texel (exact Euclidean distance), so two
 #     islands meet halfway. Base, ORM and normal maps on one atlas copy from the same source texel.
 #     Where a map repeats, its left and right (or top and bottom) edges are neighbours.
-#   - A normal map is flat past the pad, or holds the padding of an earlier run with a larger --pad. A sheet that repeats
-#     over the hull keeps its paint there: only black is made flat.
+#   - A normal map is flat past the pad, or holds the padding of an earlier run with a larger --pad. Black is never
+#     a normal, so not one black texel may stay outside the islands.
+#   - A trim sheet, where one joined piece of the UVs is longer than the map and so repeats it, holds paint that this ship
+#     does not use. Only its black gaps are filled.
 #   - An emission map is never touched: its gutters must stay black. A map that another ship beside this one also names, or
 #     that lies outside the ship folder (shared_inside), is never padded: this ship cannot know the other's islands.
 #     --fleet --out-dir copies it, and one ship alone cannot be staged with it.
@@ -62,7 +64,8 @@ CLAMP, MIRROR, REPEAT = 33071, 33648, 10497     # glTF sampler wrap modes
 FAR = 1 << 14           # further than any map is wide
 COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {'SCALAR': 1, 'VEC2': 2}
-BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, Image.DecompressionBombError)
+BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
+            Image.DecompressionBombError)
 
 
 class PadError(Exception):
@@ -135,11 +138,21 @@ def find_map(folder, uri):
     if path.is_file():
         path = path.resolve()
     want = path.name.casefold()
-    names = [p for p in path.parent.iterdir() if p.name.casefold() == want] if path.parent.is_dir() else []
+    names = [p for p in path.parent.iterdir() if p.name.casefold() == want and p.is_file()] if path.parent.is_dir() else []
     exact = [p for p in names if p.name == path.name]
     if not names:
         raise PadError(f'{uri} is named by the glb but is not there')
     return (exact or names)[0].resolve()
+
+
+def check_lists(doc, *names):
+    """a glb whose top level lists are not lists of objects is broken; say so before anything walks them"""
+    if not isinstance(doc, dict):
+        raise ValueError('no JSON chunk')
+    for name in names:
+        rows = doc.get(name, [])
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError(f'"{name}" is not a list of objects')
 
 
 def read_ship(folder):
@@ -151,8 +164,7 @@ def read_ship(folder):
     for n, path in enumerate(glbs):
         try:
             g, blob = read_glb(path)
-            if not isinstance(g, dict):
-                raise ValueError('no JSON chunk')
+            check_lists(g, 'images', 'textures', 'samplers', 'materials', 'meshes', 'accessors', 'bufferViews', 'nodes')
             docs.append((path, g, blob))
             prims = {}
             for m, mesh in enumerate(g.get('meshes', [])):
@@ -190,20 +202,22 @@ def ship_folders(root):
 
 
 def map_users(folders):
-    """{map file: the ship folders whose glbs name it}; what cannot be read is left out, as it cannot load either"""
+    """{map file: the real ship folders whose glbs name it}; what cannot be read is left out, as it cannot load either"""
     users = {}
     for folder in folders:
         try:
-            folder = folder.resolve()
+            real = folder.resolve()
+            places = {real, Path(os.path.abspath(folder))}      # "../" beside a linked folder can mean either
             for path in (p for p in folder.iterdir() if p.suffix.lower() == '.glb'):
                 try:
-                    images = read_json_chunk(path)[0].get('images', [])
+                    doc = read_json_chunk(path)[0]
+                    check_lists(doc, 'images')
                 except BAD_DATA:
                     continue
-                for image in images:
+                for image, place in ((image, place) for image in doc.get('images', []) for place in places):
                     try:
                         if image.get('uri') and not image['uri'].startswith('data:'):
-                            users.setdefault(find_map(folder, image['uri']), set()).add(folder)
+                            users.setdefault(find_map(place, image['uri']), set()).add(real)
                     except (PadError, *BAD_DATA):
                         continue
         except OSError:
@@ -233,6 +247,31 @@ def uv_triangles(docs, uses):
 
 
 # ---------- coverage ----------
+
+def repeating(tri, axis):
+    """whether one piece of the UVs, joined corner to corner, is longer than the map: only a trim sheet does that. Separate
+    islands may well lie more than one map apart, or across its edge, on an ordinary atlas"""
+    if not len(tri) or np.ptp(tri[..., axis]) <= 1 + 1e-6:
+        return False
+    if (np.ptp(tri[..., axis], axis=1) > 1 + 1e-6).any():
+        return True
+    points, corner = np.unique(tri[..., 0].ravel() + 1j * tri[..., 1].ravel(), return_inverse=True)
+    corner = corner.reshape(-1, 3)
+    a, b = np.concatenate([corner[:, :2], corner[:, 1:]]).T
+    root = np.arange(len(points))       # the lowest point number each point is joined to
+    while True:
+        x, y = root[a], root[b]
+        if (x == y).all():
+            break
+        np.minimum.at(root, np.maximum(x, y), np.minimum(x, y))
+        while (root[root] != root).any():
+            root = root[root]
+    side = points.imag if axis else points.real
+    low, high = side.copy(), side.copy()
+    np.minimum.at(low, root, side)
+    np.maximum.at(high, root, side)
+    return bool((high - low > 1 + 1e-6).any())
+
 
 def tiled(tri, axis, mirror):
     """move each triangle into the first tile, with a copy for every further tile it reaches; odd mirror tiles are flipped"""
@@ -387,7 +426,7 @@ def seeds(island, slivers, maps, loop):
     witness = next(m for role in ('orm', 'base', 'normal') for m in maps if role == m['role'])
     # Black on the rim with paint just inside it was never baked, nor was a black sliver. A solid island that is black
     # throughout is really black.
-    dark = black(witness['pixels'], witness['level'])
+    dark = black(witness['pixels'], JPEG_BLACK)     # one level for both formats: a JPEG is stored as PNG and checked again
     rim = island & grow(~island, 2, loop)
     return island & ~(slivers & (beside | dark)) & ~(dark & rim & grow(island & ~dark, 3, loop))
 
@@ -443,32 +482,48 @@ def nearest(seed, island, reach, loop):
 def stray(pixels, fmt, far, repeats):
     """texels of a normal map past the pad that should be flat and are not; far: texels neither on an island nor padded"""
     if repeats:     # the rest of a repeating sheet is paint, not background
-        return far & black(pixels, BLACK)
+        return far & black(pixels, JPEG_BLACK)
     off = peak(np.abs(colour(pixels).astype(np.int16) - np.array(FLAT, np.int16)))
     if fmt != 'JPEG':
         return far & (off > 0)
     return far & (off > np.where(grow(~far, 8), JPEG_RING, JPEG_BLACK))
 
 
-def deeper(pixels, fmt, wrong, far, seed, island, reach, loop):
-    """whether all that is not flat past the pad is island paint, put there by an earlier run with a larger pad"""
-    limit, spare = (JPEG_RING, UNPADDED_MAX / 100 * far.sum()) if fmt == 'JPEG' else (0, 0)
-    flat = colour(pixels).reshape(-1, 3)
+def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
+    """the (texels, sources) of an earlier run with a larger pad, or None: island paint in every texel out to one distance
+    from the islands, and flat beyond it. holes: black texels, judged by themselves"""
+    lossy = fmt == 'JPEG'
+    limit, spare = (JPEG_BLACK, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0)
+    texels = colour(pixels).reshape(-1, 3)
+    flat = np.array(FLAT, np.int16)
     for further in (reach + 1, 2 * max(seed.shape)):       # the first ring rules most maps out at once
-        at, source, _ = nearest(seed, island, further, loop)
-        pick = wrong.ravel()[at]
-        here = flat[at[pick]].astype(np.int16)
-        off = peak(np.abs(here - flat[source[pick]]))
-        if further > reach + 1:     # JPEG noise at the far edge of that pad is near one or the other
-            off = np.minimum(off, peak(np.abs(here - np.array(FLAT, np.int16))))
-        if (off > limit).sum() > spare:
-            return False
-    return True
+        at, source, distance = fill = nearest(seed, island, further, loop)
+        pick = (far & ~holes).ravel()[at]
+        at, source, distance = at[pick], source[pick], distance[pick]
+        want, here = texels[source].astype(np.int16), texels[at].astype(np.int16)
+        want[peak(want) <= JPEG_BLACK] = flat
+        from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
+        paint = (from_paint <= limit) & (from_flat > limit)
+        if not paint.any():
+            return None
+        edge = distance[paint].max()
+        good = np.where(distance <= edge, from_paint, from_flat) <= limit
+        if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint
+            near = np.zeros(seed.size, bool)
+            near[at[paint]] = True
+            good |= grow(near.reshape(seed.shape), 8, loop).ravel()[at] & (np.minimum(from_paint, from_flat) <= JPEG_RING)
+        if (~good).sum() > spare:
+            return None
+    inner = fill[2] <= edge
+    return fill[0][inner], fill[1][inner]
 
 
-def padded(pixels, role, level, island, at, source):
+def padded(pixels, role, level, island, at, source, repeats=False):
     """a copy with the gutter filled; an alpha channel is left as it is"""
     out = pixels.copy()
+    if repeats:     # a trim sheet: whatever is not black is paint
+        gap = black(pixels, level).ravel()[at]
+        at, source = at[gap], source[gap]
     colour(out.reshape(-1, 1, out.shape[2]))[at, 0] = colour(pixels.reshape(-1, 1, out.shape[2]))[source, 0]
     if role == 'normal':        # beside an island whose own normals are black: no tangent normal is
         colour(out)[~island & black(out, level)] = FLAT
@@ -567,7 +622,9 @@ def pad_atlas(group, docs, opt, write):
     parts, broken = uv_triangles(docs, group[0]['uses'])
     notes = [f'{broken} triangles with broken UVs left out'] if broken else []
     loop = tuple(any(wrap[axis] == REPEAT for wrap in parts) for axis in (1, 0))       # rows, columns
-    repeats = any(wrap[axis] != CLAMP and np.ptp(tri[..., axis]) > 1 + 1e-6 for wrap, tri in parts.items() for axis in (0, 1))
+    repeats = any(wrap[axis] != CLAMP and repeating(tri, axis) for wrap, tri in parts.items() for axis in (0, 1))
+    if repeats:
+        notes.append('a trim sheet that repeats: only its black gaps are filled')
     island, slivers = coverage(parts, shape)
     if not island.any():
         return [dict(map=m['name'], role=m['role'], skipped='no UV triangle uses it') for m in group], {}
@@ -582,37 +639,43 @@ def pad_atlas(group, docs, opt, write):
     rows, files = [], {}
     for m in group:
         spare = UNPADDED_MAX if m['format'] == 'JPEG' else 0
-        m['new'] = padded(m['pixels'], m['role'], m['level'], island, fill[0], fill[1])
+        m['new'] = padded(m['pixels'], m['role'], m['level'], island, fill[0], fill[1], repeats)
         m['truth'] = blocks(colour(m['pixels']) * seed[..., None]) / count
         before, after = (measure(m[k], m['role'], m['level'], seed, fill, m['truth'], reach) for k in ('pixels', 'new'))
         m['dirty'] = not is_clean(before, after)
-        if opt.asked and not repeats:
+        if opt.asked:       # exactly, unless the map is to stay a JPEG, which cannot be exact
+            lossy = m['format'] == 'JPEG' and opt.keep_format
             old, new = (colour(m[k]).reshape(island.size, -1)[fill[0]].astype(np.int16) for k in ('pixels', 'new'))
-            differs = peak(np.abs(old - new)) > (JPEG_RING if m['format'] == 'JPEG' else 0)
+            differs = peak(np.abs(old - new)) > (JPEG_RING if lossy else 0)
             before['not_as_asked_pct'] = 100 * int(differs.sum()) / max(1, len(differs))
-            m['dirty'] |= before['not_as_asked_pct'] > spare
+            m['dirty'] |= before['not_as_asked_pct'] > (UNPADDED_MAX if lossy else 0)
         m['background'] = False
         if m['role'] == 'normal':
-            wrong = stray(m['pixels'], m['format'], far, repeats)
+            wrong, m['holes'] = stray(m['pixels'], m['format'], far, repeats), ~island & black(m['pixels'], m['level'])
+            before['black_texels'] = int(m['holes'].sum())
             before['far_not_flat_pct'] = far_pct(wrong, far)
             m['background'] = before['far_not_flat_pct'] > spare
-            if m['background'] and not repeats and seed.any() and deeper(
-                    m['pixels'], m['format'], wrong, far, seed, island, reach, loop):
-                before['far_not_flat_pct'], m['background'] = 0., False
+            larger = deeper(m['pixels'], m['format'], m['holes'], far, seed, island, reach, loop) if (
+                m['background'] and not repeats and seed.any()) else None
+            if larger:
+                before['far_not_flat_pct'] = far_pct(m['holes'] & far, far)
+                there = m['holes'] & far
+                m['new'][there] = padded(m['pixels'], m['role'], m['level'], island, *larger)[there]
             elif m['background'] or m['format'] == 'JPEG':
                 m['stray'] = stray(m['pixels'], 'PNG', far, repeats)       # made flat exactly, JPEG noise included
+            m['background'] = bool(m['background'] and not larger or before['black_texels'])
         m['before'] = before
     dirty = any(m['dirty'] for m in group)
     for m in group:
-        if not dirty:       # the gutters are good: at most a normal map's background is made flat
-            m['new'] = m['pixels'].copy() if m['background'] else m['pixels']
+        if not dirty:       # the gutters are good: at most a normal map's black texels are filled and its background made flat
+            m['new'] = np.where(m['holes'][..., None], m['new'], m['pixels']) if m['background'] else m['pixels']
         if 'stray' in m and (dirty or m['background']):
             colour(m['new'])[m['stray']] = FLAT
         before = m['before']
         after = dict(before) if m['new'] is m['pixels'] else measure(
             m['new'], m['role'], m['level'], seed, fill, m['truth'], reach)
         if m['new'] is not m['pixels']:
-            after.update({k: 0. for k in ('far_not_flat_pct', 'not_as_asked_pct') if k in before})
+            after.update({k: 0. for k in ('far_not_flat_pct', 'not_as_asked_pct', 'black_texels') if k in before})
         rows.append(dict(map=m['name'], role=m['role'], format=m['format'], size=[shape[1], shape[0]],
                          island_pct=100 * float(island.mean()), islands_not_copied=int((island & ~seed).sum()), notes=notes,
                          before=before, after=after, clean=not (m['dirty'] or m['background']), island_texels_changed=0))
@@ -628,7 +691,7 @@ def pad_atlas(group, docs, opt, write):
         changed = int((peak(m['pixels'] != stored) & island).sum())
         if changed and fmt != 'JPEG':
             raise PadError(f'{m["name"]}: {changed} island texels would change; nothing written')
-        level = JPEG_BLACK if fmt == 'JPEG' else BLACK
+        level = JPEG_BLACK if fmt == 'JPEG' or m['role'] == 'normal' else BLACK
         row['island_texels_changed'] = changed
         row['after'].update(measure(stored, m['role'], level, seed, fill, m['truth'], reach))
         if 'stray' in m:
@@ -649,8 +712,11 @@ def relinked(path, renames, links):
         uri = image.get('uri')
         new = renames.get(links.get(uri))
         if new:
-            used[uri] = uri[:len(uri) - len(uri.replace('\\', '/').rsplit('/', 1)[-1])] + quote(new)
-            image['uri'] = used[uri]
+            name = '/'.join([*local(uri).split('/')[:-1], new.name])
+            place = path.parent / name
+            if str(place.parent.resolve() / place.name).casefold() != str(new).casefold():
+                raise PadError(f'{uri} is reached through a link, so the glb would not find its PNG; use --keep-format')
+            image['uri'] = used[uri] = quote(name)
             if 'mimeType' in image:
                 image['mimeType'] = 'image/png'
     if not used:
@@ -670,7 +736,7 @@ def save_ship(folder, out, found, docs, links, files):
         if target != key:
             if target.exists():
                 raise PadError(f'{target.name} already exists beside {key.name}; move it or use --keep-format')
-            renames[key] = target.name
+            renames[key] = target
         if str(target).casefold() in (str(t).casefold() for t in plan):
             raise PadError(f'two maps would both be written as {target.name}; rename one or use --keep-format')
         plan[target] = data
@@ -733,7 +799,7 @@ def pad_ship(folder, opt, users, out=None):
                 m['pixels'], m['format'], m['icc'] = load_map(m['key'], m, docs)
                 if m['role'] == 'normal' and m['pixels'].shape[2] < 3:
                     raise PadError(f'{m["name"]} is a normal map without three colours')
-                m['level'] = BLACK if m['format'] == 'PNG' else JPEG_BLACK
+                m['level'] = BLACK if m['format'] == 'PNG' and m['role'] != 'normal' else JPEG_BLACK
             rows, new = pad_atlas(group, docs, opt, out is not None)
             group.clear()
             ship['maps'] += rows
@@ -753,6 +819,8 @@ def pad_ship(folder, opt, users, out=None):
                             ('not_as_asked_pct', 'asked pad was not there yet')):
                 if m['before'].get(k) and not m['clean']:
                     ship['notes'].append(f'{m["map"]}: {m["before"][k]:.2f}% of the {text}')
+            if m['before'].get('black_texels'):
+                ship['notes'].append(f'{m["map"]}: {m["before"]["black_texels"]} black texels outside its islands')
         if out is not None:
             ship['written'], notes = save_ship(folder, Path(out).resolve(), found, docs, links, files)
             ship['notes'] += notes
@@ -807,7 +875,7 @@ def show_fleet(ships):
 
 
 def fleet(root, opt):
-    folders = ship_folders(root)
+    folders = opt.beside
     users = map_users(folders)
 
     def one(folder):
@@ -867,23 +935,31 @@ def arguments(argv):
     if not source.is_dir():
         parser.error(f'no such folder: {source}')
     try:
-        sources = [p.resolve() for p in (source, *(ship_folders(source) if opt.fleet else ()))]     # a ship can be a link
+        # Every ship that may share a map: a ship folder can be a link, so look beside the link and beside the real folder.
+        opt.beside = ship_folders(source) if opt.fleet else sorted(
+            {p for near in {Path(os.path.abspath(source)).parent, source.resolve().parent} for p in ship_folders(near)})
+        sources = [p.resolve() for p in (source, *(opt.beside if opt.fleet else ()))]
         if opt.out_dir:
             there = opt.out_dir.resolve()
             if any(there.is_relative_to(here) or here.is_relative_to(there) for here in sources):
                 parser.error('--out-dir must be outside the source folder')
             if os.path.lexists(opt.out_dir) and any(opt.out_dir.iterdir()):
                 parser.error(f'--out-dir must be new or empty, and {opt.out_dir} is not')
-    except OSError as e:
+        if opt.json:        # a map or a glb must never be replaced by the report
+            opt.json = report = opt.json.resolve()
+            if report.suffix.lower() != '.json' or report.is_dir():
+                parser.error('--json must name a .json file')
+            if any(f and report.is_relative_to(f.resolve()) for f in (*sources, opt.out_dir)):
+                parser.error('--json must be outside the ship folder and the output folder')
+            if not report.parent.is_dir():
+                parser.error(f'no such folder for --json: {report.parent}')
+            new = not report.exists()
+            with report.open('ab'):     # a name or a file that cannot be written is told now, not after the ship is written
+                pass
+            if new:
+                report.unlink()
+    except (OSError, ValueError) as e:
         parser.error(str(e))
-    if opt.json:        # a map or a glb must never be replaced by the report
-        report = opt.json.resolve()
-        if report.suffix.lower() != '.json' or report.is_dir():
-            parser.error('--json must name a .json file')
-        if any(f and report.is_relative_to(f.resolve()) for f in (*sources, opt.out_dir)):
-            parser.error('--json must be outside the ship folder and the output folder')
-        if not report.parent.is_dir():
-            parser.error(f'no such folder for --json: {report.parent}')
     return opt
 
 
@@ -893,8 +969,7 @@ def main(argv=None):
         ships = fleet(opt.fleet, opt)
         show_fleet(ships)
     else:
-        ships = [pad_ship(opt.ship_dir, opt, map_users(ship_folders(opt.ship_dir.resolve().parent)),
-                          opt.ship_dir if opt.in_place else opt.out_dir)]
+        ships = [pad_ship(opt.ship_dir, opt, map_users(opt.beside), opt.ship_dir if opt.in_place else opt.out_dir)]
         show(ships[0])
     if opt.json:
         report = dict(tool='pad_gutters', pad='all' if opt.fill_all else opt.pad,
