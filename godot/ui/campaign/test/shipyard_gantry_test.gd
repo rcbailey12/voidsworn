@@ -640,6 +640,13 @@ func _check_podium_reuse(yard: Yard, stage: Podium, escort: Dictionary, other: D
 	var old_fx := stage._fx
 	var old_view := stage._pivot.get_child(0)
 	var offer := _button("buyHull", "warden")
+	# Issue 4383: opening Broker closes the 3D bay, pauses its SubViewport and hides ActionWell; Dry Dock resumes it.
+	yard._set_tab("broker")
+	check(not yard._stage.visible and not yard._action_well.visible and stage._vp.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+		"Broker closes the 3D bay, hides ActionWell and pauses the SubViewport")
+	yard._set_tab("drydock")
+	check(yard._stage.visible and yard._action_well.visible and stage._vp.render_target_update_mode == SubViewport.UPDATE_WHEN_VISIBLE,
+		"returning to Dry Dock restores the 3D bay, ActionWell and SubViewport updates")
 	_hover(offer)
 	await create_timer(0.22).timeout
 	check(yard._preview_tpl == "warden" and yard._podium == stage and stage._vp == viewport,

@@ -63,6 +63,7 @@ func _run() -> void:
 		await _capture(args[args.find("--shots") + 1])
 	else:
 		await _check_layout()
+		await _check_six_faction_stress()
 		await _check_retarget()
 		await _check_hull_offers()
 		await _check_flagship()
@@ -201,22 +202,44 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
 	var strip: Rect2 = yard._fleet_scroll.get_global_rect()
 	var dock: Rect2 = yard._fleet_dock.get_global_rect()   # the strip and its one read-out line
-	var bay: Rect2 = yard._stage.get_global_rect()
-	var panels := {"bay": bay, "inspector": yard._inspector_panel.get_global_rect()}
-	if yard._tab_drawer.visible:
-		panels["drawer"] = yard._tab_drawer.get_global_rect()
-	check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
-	check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
+	var insp: Rect2 = yard._inspector_panel.get_global_rect()
+	var is_drydock := yard._active_tab == "drydock"
+	check(yard._stage.visible == is_drydock, "%s: 3D bay visibility matches tab (%s)" % [tag, yard._active_tab])
+	check(yard._action_well.visible == is_drydock, "%s: Dry Dock ActionWell visibility matches tab (%s)" % [tag, yard._active_tab])
+	check(yard._backdrop.visible == not is_drydock, "%s: solid Tier 3 backdrop visibility matches tab (%s)" % [tag, yard._active_tab])
+	check(yard._tab_drawer.visible == not is_drydock, "%s: tab drawer visibility matches tab (%s)" % [tag, yard._active_tab])
+	var panels := {"inspector": insp}
+	if is_drydock:
+		var bay: Rect2 = yard._stage.get_global_rect()
+		panels["bay"] = bay
+		check(yard._bottom_dock_host == null or not yard._bottom_dock_host.visible, tag + ": bottom dock host hides on drydock")
+		check(yard._fleet_scroll.is_visible_in_tree() and bay.encloses(dock) and dock.encloses(strip), "%s: the strip sits inside the bay (%s in %s)" % [tag, dock, bay])
+		check(absf(bay.end.y - dock.end.y) <= ui.px(12), tag + ": the strip runs along the bay's bottom edge")
+		check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
+	else:
+		var drawer: Rect2 = yard._tab_drawer.get_global_rect()
+		panels["drawer"] = drawer
+		panels["dock"] = dock
+		check(yard._bottom_dock_host != null and yard._bottom_dock_host.visible, tag + ": bottom dock host shows on " + yard._active_tab)
+		check(yard._podium == null or yard._podium._vp == null or yard._podium._vp.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			tag + ": 3D bay SubViewport pauses when closed")
+		check(yard._fleet_scroll.is_visible_in_tree() and dock.encloses(strip), "%s: full-width bottom dock holds the fleet strip (%s)" % [tag, dock])
+		check(dock.position.y >= drawer.end.y - 1.0 and dock.position.y >= insp.end.y - 1.0,
+			"%s: bottom dock sits cleanly below drawer and inspector (dock y=%.1f, drawer end=%.1f, insp end=%.1f)" % [tag, dock.position.y, drawer.end.y, insp.end.y])
+		check(dock.size.x >= screen.size.x * 0.85, "%s: bottom dock spans the workspace width (%.0f of %.0f)" % [tag, dock.size.x, screen.size.x])
+		if yard._active_tab == "market":
+			check(yard._market_target_head != null and yard._market_target_head.is_visible_in_tree()
+				and yard._market_target_name.text.contains(str(yard.selected["name"])),
+				tag + ": market target header names the picked ship")
 	# Issue 4299: the read-out names another ship on demand, over the cards, and the cards hold still under the pointer.
-	check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room to the gantry")
-	check(dock.size.y < bay.size.y * 0.4, "%s: the strip leaves the model most of the bay (%.0f of %.0f)" % [tag, dock.size.y, bay.size.y])
+	check(not yard._fleet_scroll.summary.is_visible_in_tree(), tag + ": at rest the read-out leaves the room clear")
 	for a in panels:
-		check(screen.encloses(panels[a]), "%s: the %s fits the window" % [tag, a])
+		check(screen.encloses(panels[a]), "%s: the %s fits the window (%s)" % [tag, a, panels[a]])
 		for b in panels:
-			check(a == b or not panels[a].intersects(panels[b]), "%s: the %s and the %s do not overlap" % [tag, a, b])
+			check(a == b or not panels[a].grow(-0.5).intersects(panels[b].grow(-0.5)), "%s: the %s and the %s do not overlap (%s vs %s)" % [tag, a, b, panels[a], panels[b]])
 	check(yard._roster.get_child_count() == C.RUN["fleet"].size(), tag + ": every ship has a card")
 	var picked: Button = yard._fleet_scroll.card_for(uid)
-	check(picked.get_meta("t3_picked") and strip.grow(1.0).encloses(picked.get_global_rect()), tag + ": the picked ship's card is lit and whole")
+	check(picked.get_meta("t3_picked", false) and strip.grow(1.0).encloses(picked.get_global_rect()), tag + ": the picked ship's card is lit and whole")
 	_check_strip(yard._fleet_scroll, tag)
 
 	for card in _offer_cards(yard):
@@ -227,8 +250,49 @@ func _check_screen(yard: Yard, uid: String, tag: String) -> void:
 			continue
 		check(c.get_theme_font_size("font_size") >= floor_px, "%s: 17 design px floor for \"%s\"" % [tag, c.text])
 		for words: String in [c.text, c.tooltip_text]:
-			check(not words.contains("\u2014"), "%s: no em dash in \"%s\"" % [tag, words])
+			check(not words.contains("\u2014") and not words.contains("\u2013"), "%s: no em or en dash in \"%s\"" % [tag, words])
 			check(not words.to_lower().contains("boarding") and not words.to_lower().contains("marines"), "%s: no boarding words in \"%s\"" % [tag, words])
+
+
+# 6-faction longest-name stress check across 1080p/1440p and 1.0x/1.3x on all 3 Shipyard pages (issue 4383).
+func _check_six_faction_stress() -> void:
+	var stress_specs := [
+		{"fac": "sunward", "adm": "vex", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "ship_name": "Sunward Martyr of the Ninth Pyre"},
+		{"fac": "chorus", "adm": "matriarch", "hulls": ["b_razor_e", "b_brood", "b_razor_s"], "ship_name": "Shrieking Coil"},
+		{"fac": "meridian", "adm": "vorn", "hulls": ["h_dominion", "h_interdictor_e", "h_picket"], "ship_name": "MDV Unflinching"},
+		{"fac": "hullbreakers", "adm": "grax", "hulls": ["c_reaver", "c_marauder", "c_raider"], "ship_name": "Chain of Teeth"},
+		{"fac": "glasswrights", "adm": "vaelen", "hulls": ["i_carrier", "i_wisp", "i_blade"], "ship_name": "Last Reflection"},
+		{"fac": "eclipse", "adm": "sekhmar", "hulls": ["d_jackal_h", "d_harvester_t", "d_harvester"], "ship_name": "Silent Procession"},
+	]
+	for spec: Dictionary in stress_specs:
+		C.seed_rng(4383)
+		C.META["admirals"][spec["adm"]] = true
+		C.newRun(spec["adm"], spec["fac"])
+		C.RUN["credits"] = 900
+		C.RUN["bio"] = 900
+		C.RUN["cpCap"] = 60
+		C.RUN["fleet"].clear()
+		for tpl: String in spec["hulls"]:
+			var sh: Dictionary = C.newShip(tpl)
+			C.RUN["fleet"].append(sh)
+		C.RUN["fleet"][0]["name"] = spec["ship_name"]
+		C.RUN["flagUid"] = C.RUN["fleet"][0]["uid"]
+		C.modal_d = null
+		var stress_stop := {"id": "SY-4383-" + spec["fac"], "type": "shipyard", "stock": {
+			"hulls": spec["hulls"].duplicate(), "cap": [], "mods": ["prow", "crystal", "magazine"], "sold": []}}
+		C.shipyardScreen(stress_stop)
+		for size: Vector2i in SIZES:
+			for scale: float in SCALES:
+				await _resize(size, scale)
+				var yard := _yard()
+				yard.state["tab"] = "drydock"
+				var uid := str(C.RUN["fleet"][0]["uid"])
+				for tab: String in TABS:
+					yard._tab_buttons[tab].pressed.emit()
+					await _frames()
+					_check_screen(yard, uid, "stress %s %s %dx%d @ %.1f" % [spec["fac"], tab, size.x, size.y, scale])
+	_start()
+	await _resize(Vector2i(1920, 1080), 1.0)
 
 
 # Two cards and the gap between them fit the strip whole, and every word fits its card.

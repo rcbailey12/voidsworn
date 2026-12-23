@@ -11,6 +11,7 @@ const Dialog = preload("res://ui/campaign/t3_dialog.gd")
 const View = preload("res://campaign/campaign_view.gd")
 const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
+const SYTheme = preload("res://ui/theme/shipyard_theme.gd")
 var ui
 var C
 var state: Dictionary
@@ -453,7 +454,8 @@ static func spec_lines(c, ship: Dictionary) -> Array:
 	for w in d["weapons"]:
 		out.append({"k": "weapon", "t": str(w["n"])})
 		var arc = "Turret" if w["arc"] == "T" else str(c.ARC_NAME.get(w["arc"], w["arc"]))
-		var damage := "%s × %s" % [c.numstr(w.shots), c.numstr(float(w.dmg) * float(d.dmg))]
+		var per_shot := snappedf(float(w.dmg) * SYTheme.weapon_dmg_mult(d, w), 0.1)
+		var damage := "%s × %s" % [c.numstr(w.shots), c.numstr(per_shot)]
 		var cells := [arc, damage, c.numstr(w.r), c.numstr(w.get("cd", 0))]
 		out.append({"k": "gun", "cells": cells, "t": "range " + cells[2],
 			"summary": "%s · %s damage · range %s · reload %s" % cells})

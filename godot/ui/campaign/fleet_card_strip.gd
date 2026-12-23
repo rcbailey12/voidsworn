@@ -29,6 +29,7 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const CARD_W := 252.0
 const CARD_W_MIN := 160.0        # four ships fit beside the open broker drawer at 1.0x (issue 4269)
 const CARD_H := 184.0            # the least a card stands; the row grows to its tallest card
+const CARD_H_DOCK := 164.0       # sleeker floor when docked full-width under Broker / Market
 const TAG_H := 22.0
 const SIDE_PAD := 12.0           # clear of the kit command art's 12 px sides
 const GAP := 12.0
@@ -36,6 +37,7 @@ const FOOT := 4.0                # clear of the sideways scroll bar
 const PEEK := 0.2                # the share of the next card that shows when the fleet is wider than the strip
 const ART_SHAPE := 80.0 / 280.0  # the card portrait's height for its width; a taller well would only add empty bars
 const ART_H := Vector2(44, 64)   # the least and the most a card's picture well stands
+const ART_H_DOCK := Vector2(34, 42)
 const NAME_SIZES := [22.0, 20.0, 18.0, 17.0]
 
 var C
@@ -59,6 +61,14 @@ var _whole := 0                  # how many whole cards the strip shows at once
 var _count: Label
 var _selected := ""
 var _shown := ""
+var _dock_compact := false
+
+
+func set_dock_compact(on: bool) -> void:
+	if _dock_compact == on:
+		return
+	_dock_compact = on
+	_fit_width()
 
 
 func setup(campaign, scale_k: float, yard_theme: SYTheme = null, art := Callable()) -> void:
@@ -184,8 +194,9 @@ func _fit_width() -> void:
 		card.custom_minimum_size.x = card_w
 	var room := card_w - Kit.px(SIDE_PAD, k) * 2.0
 	_fit_names(room)
+	var art_h := ART_H_DOCK if _dock_compact else ART_H
 	for well in _wells:
-		well.custom_minimum_size.y = clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(ART_H.x, k), Kit.px(ART_H.y, k))
+		well.custom_minimum_size.y = clampf(ceilf(room * ART_SHAPE) + Kit.px(4, k), Kit.px(art_h.x, k), Kit.px(art_h.y, k))
 	_fit_height()
 	_tell_pager()
 
@@ -222,7 +233,7 @@ func _fit_names(room: float) -> void:
 
 # One height for the row: its tallest card. The bars at a card's foot are never cut and the cards line up.
 func _fit_height() -> void:
-	var tall := float(Kit.px(CARD_H, k))
+	var tall := float(Kit.px(CARD_H_DOCK if _dock_compact else CARD_H, k))
 	for card: Button in _cards.values():
 		tall = maxf(tall, ceilf((card.get_child(0) as Control).get_combined_minimum_size().y))
 	for card: Button in _cards.values():
@@ -326,7 +337,7 @@ func _card(ship: Dictionary, active: bool, is_flag: bool) -> Control:
 	_classes.append(_header(class_line))
 	col.add_child(class_line)
 	var well := art_well(C, ship, _portrait(ship), sy_theme, k)
-	well.custom_minimum_size.y = Kit.px(ART_H.x, k)
+	well.custom_minimum_size.y = Kit.px((ART_H_DOCK if _dock_compact else ART_H).x, k)
 	well.size_flags_vertical = SIZE_EXPAND_FILL
 	_wells.append(well)
 	col.add_child(well)

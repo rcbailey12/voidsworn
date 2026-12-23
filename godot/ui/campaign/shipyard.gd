@@ -79,16 +79,25 @@ var diagram: Diagram
 var _narrow_scroll: ScrollContainer
 var _fleet_scroll: FleetCardStrip
 var _fleet_dock: VBoxContainer     # the strip with its one-line read-out under it (issue 4269)
+var _fleet_read_row: HBoxContainer
 var _roster: BoxContainer
+var _backdrop: Control
+var _mid_area: BoxContainer
+var _bay_host: Control
+var _bottom_dock_host: VBoxContainer
 var _tab_drawer: PanelContainer
 var _broker_box: VBoxContainer
 var _market_box: VBoxContainer
+var _market_target_head: VBoxContainer
+var _market_target_name: Label
+var _market_target_slots: Label
 var _refits: VBoxContainer
 var _market: VBoxContainer
 var _hull_offers: Control
 var _hull_cards: Array[ShipOfferCard] = []
 var _inspector_panel: PanelContainer
 var _inspector: VBoxContainer
+var _action_well: PanelContainer
 var _leave_slot: VBoxContainer
 var _docked_leave: Button = null
 var _stage: Control
@@ -111,6 +120,8 @@ var _preview_tpl := ""
 var _pending_model := 0
 var _compact := false
 var _narrow_specs := false
+var _available := 1888.0
+var _insp_w := 648.0
 var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
 var _hover_label: Label = null
@@ -137,6 +148,7 @@ var _preview_args: Array = []
 var _preview_buttons := {}
 var _inspected: Button = null
 var _row_by_weapon := {}
+var _row_stat_labels := {}
 
 
 func setup(owner_ui, shared_state: Dictionary) -> void:
@@ -163,17 +175,34 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 32.0
+	_available = available
 	_compact = available < 1180.0
 	_narrow_specs = available < 1320.0
-	var pad := px(12 if _compact else 16)
+	_insp_w = 648.0 if available >= 1650 else (584.0 if available >= 1320 else 524.0)
 	for side in ["top", "left", "right", "bottom"]:
-		add_theme_constant_override("margin_" + side, pad)
+		add_theme_constant_override("margin_" + side, 0)
 	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), SYTheme.SCREEN_BG))
 
+	# Dedicated Tier 3 gunmetal backdrop behind Broker & Market (visible while the 3D bay is closed).
+	_backdrop = T3.console_backdrop(k)
+	_backdrop.visible = _active_tab != "drydock"
+	add_child(_backdrop)
+
+	var content_margin := MarginContainer.new()
+	content_margin.name = "YardContentMargin"
+	content_margin.mouse_filter = MOUSE_FILTER_IGNORE
+	content_margin.size_flags_horizontal = SIZE_EXPAND_FILL
+	content_margin.size_flags_vertical = SIZE_EXPAND_FILL
+	var pad := px(12 if _compact else 16)
+	for side in ["top", "left", "right", "bottom"]:
+		content_margin.add_theme_constant_override("margin_" + side, pad)
+	add_child(content_margin)
+
 	var page := _column(10)
-	add_child(page)
+	content_margin.add_child(page)
 	_build_head(page)
 
+	var workspace_col: VBoxContainer = null
 	var layout: BoxContainer
 	if _compact:
 		_narrow_scroll = _scroll()
@@ -181,23 +210,28 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		layout = _column(14)
 		_narrow_scroll.add_child(layout)
 	else:
+		workspace_col = _column(10)
+		workspace_col.name = "YardWorkspace"
+		workspace_col.size_flags_horizontal = SIZE_EXPAND_FILL
+		workspace_col.size_flags_vertical = SIZE_EXPAND_FILL
+		page.add_child(workspace_col)
 		layout = _row(14)
 		layout.size_flags_vertical = SIZE_EXPAND_FILL
-		page.add_child(layout)
+		workspace_col.add_child(layout)
 
-	# Left/Center Workspace: Tab Console (Hull Broker / Refit Market) beside full-height 3D Gantry Bay
-	# with the bottom-left Fleet Cards overlaid cleanly along the lower bay (Shipyard R6).
-	var mid_area: BoxContainer = _column(12) if _compact else _row(12)
-	mid_area.size_flags_horizontal = SIZE_EXPAND_FILL
-	mid_area.size_flags_vertical = SIZE_EXPAND_FILL
-	layout.add_child(mid_area)
+	# Dedicated 3-Page Workspace (issue 4383): Dry Dock owns the full 3D GantryBay + docked bottom FleetDock;
+	# Hull Broker and Refit Market close the 3D bay and expand _tab_drawer + _inspector_panel over a full-width FleetDock.
+	_mid_area = _column(12) if _compact else _row(12)
+	_mid_area.size_flags_horizontal = SIZE_EXPAND_FILL
+	_mid_area.size_flags_vertical = SIZE_EXPAND_FILL
+	layout.add_child(_mid_area)
 
 	_tab_drawer = _panel(sy_theme.console_box(k, 14.0, 12.0))
 	if not _compact:
-		_tab_drawer.custom_minimum_size.x = px(574 if available >= 1500 else 390)   # 574: a hull row keeps its words on four lines beside its order
-		_tab_drawer.size_flags_horizontal = SIZE_FILL
+		_tab_drawer.custom_minimum_size.x = px(460)
+		_tab_drawer.size_flags_horizontal = SIZE_EXPAND_FILL
 	_tab_drawer.size_flags_vertical = SIZE_EXPAND_FILL
-	mid_area.add_child(_tab_drawer)
+	_mid_area.add_child(_tab_drawer)
 
 	market_scroll = _scroll()
 	if _compact:
@@ -210,26 +244,42 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	drawer_body.add_child(_broker_box)
 	_market_box = _column(8)
 	drawer_body.add_child(_market_box)
+	_market_target_head = _column(6)
+	_market_target_head.name = "MarketTargetHeader"
+	var target_row := _row(12)
+	target_row.size_flags_horizontal = SIZE_EXPAND_FILL
+	_market_target_head.add_child(target_row)
+	_market_target_name = Kit.label("", 18, k, SYTheme.TEXT, Kit.medium_font(), true, 80)
+	_market_target_name.name = "MarketTargetName"
+	_market_target_name.size_flags_horizontal = SIZE_EXPAND_FILL
+	target_row.add_child(_market_target_name)
+	_market_target_slots = Kit.label("", 17, k, SYTheme.TEXT2, Kit.mono_font(), false)
+	_market_target_slots.name = "MarketTargetSlots"
+	_market_target_slots.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_market_target_slots.size_flags_vertical = SIZE_SHRINK_CENTER
+	target_row.add_child(_market_target_slots)
+	_market_target_head.add_child(_divider())
+	_market_box.add_child(_market_target_head)
 	_refits = _column(6)
 	_market_box.add_child(_refits)
 	_market = _column(8)
 	_market_box.add_child(_market)
 	_build_broker()
 
-	var bay_host := Control.new()
-	bay_host.size_flags_horizontal = SIZE_EXPAND_FILL
-	bay_host.size_flags_vertical = SIZE_EXPAND_FILL
-	bay_host.custom_minimum_size = Vector2(px(280), px(380) if _compact else px(240))
-	mid_area.add_child(bay_host)
+	_bay_host = Control.new()
+	_bay_host.name = "BayHost"
+	_bay_host.size_flags_horizontal = SIZE_EXPAND_FILL
+	_bay_host.size_flags_vertical = SIZE_EXPAND_FILL
+	_bay_host.custom_minimum_size = Vector2(px(280), px(380) if _compact else px(240))
+	_mid_area.add_child(_bay_host)
 
 	var bay_col := _build_bay()
 	bay_col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bay_host.add_child(bay_col)
+	_bay_host.add_child(bay_col)
 
-	# The fleet strip along the bottom of the bay, on every tab (issue 4158), its read-out and pager over it (issue 4299).
+	# The fleet strip: bottom of the 3D bay on Dry Dock, full-width docked strip below the 2-column workspace on Broker / Market.
 	_fleet_scroll = FleetCardStrip.new()
 	_fleet_scroll.name = "FleetCardScroll"
-	# Over the gantry its loose words take a scrim, and the read-out shows only for a ship the bench is not showing.
 	_fleet_scroll.over_scene = not _compact
 	_fleet_scroll.hover_only = not _compact
 	_fleet_scroll.setup(C, k, sy_theme, _get_card_portrait)
@@ -248,26 +298,17 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		_fleet_dock.add_child(_fleet_scroll.summary)
 		layout.add_child(_fleet_dock)
 	else:
-		_fleet_dock.add_child(_fleet_read())
+		_fleet_read_row = _fleet_read()
+		_fleet_dock.add_child(_fleet_read_row)
 		_fleet_dock.add_child(_fleet_scroll)
-		# It stands on the bay's bottom edge and grows up with its tallest card.
-		_fleet_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
-		_fleet_dock.anchor_right = 1.0
-		_fleet_dock.anchor_top = 1.0
-		_fleet_dock.anchor_bottom = 1.0
-		_fleet_dock.offset_left = px(8)
-		_fleet_dock.offset_right = -px(8)
-		_fleet_dock.offset_top = -px(8)
-		_fleet_dock.offset_bottom = -px(8)
 		_fleet_dock.sort_children.connect(_settle_dock, CONNECT_DEFERRED)
-		bay_host.add_child(_fleet_dock)
+		_bay_host.add_child(_fleet_dock)
 
-	# Right Inspector Console (the kit's gunmetal UTILITY console, ~648 px at 1920x1080 matching R6)
+	# Right Inspector Console (the kit's gunmetal UTILITY console)
 	_inspector_panel = _panel(sy_theme.console_box(k, 14.0, 12.0))
 	_inspector_panel.name = "InspectorConsole"
 	if not _compact:
-		var insp_w := 648.0 if available >= 1650 else (584.0 if available >= 1320 else 524.0)
-		_inspector_panel.custom_minimum_size.x = px(insp_w)
+		_inspector_panel.custom_minimum_size.x = px(_insp_w)
 		_inspector_panel.size_flags_horizontal = SIZE_FILL
 	_inspector_panel.size_flags_vertical = SIZE_EXPAND_FILL
 	layout.add_child(_inspector_panel)
@@ -286,6 +327,16 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_leave_slot.size_flags_horizontal = SIZE_EXPAND_FILL
 	outer_insp.add_child(_leave_slot)
 
+	if not _compact and workspace_col != null:
+		_bottom_dock_host = _column(6)
+		_bottom_dock_host.name = "BottomFleetDockHost"
+		_bottom_dock_host.mouse_filter = MOUSE_FILTER_IGNORE
+		_bottom_dock_host.size_flags_horizontal = SIZE_EXPAND_FILL
+		_bottom_dock_host.size_flags_vertical = SIZE_SHRINK_END
+		_bottom_dock_host.add_child(_divider())
+		_bottom_dock_host.visible = false
+		workspace_col.add_child(_bottom_dock_host)
+
 	_apply_tab(_active_tab)
 	_build_hover_card()
 	set_process(false)
@@ -298,13 +349,16 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	if first != null:
 		_select(first, false)
 	else:
+		_update_market_target_head()
 		_build_offers()
 		_inspector.add_child(_word("No bio-ships in the bio-fleet." if C._is_chorus() else "No ships in the fleet.", GS.TEXT2))
 
 
-# The dock hangs from the bay's bottom edge at its least height. The engine keeps the taller size when that height rises and
-# falls back within one frame, which left the cards floating a line above the edge.
+# The dock hangs from the bay's bottom edge at its least height on Dry Dock. The engine keeps the taller size when that
+# height rises and falls back within one frame, which left the cards floating a line above the edge.
 func _settle_dock() -> void:
+	if _active_tab != "drydock" or _compact:
+		return
 	if is_instance_valid(_fleet_dock) and _fleet_dock.size.y > _fleet_dock.get_combined_minimum_size().y + 0.5:
 		_fleet_dock.set_anchor_and_offset(SIDE_TOP, 1.0, -px(8))
 
@@ -379,13 +433,23 @@ func _build_head(page: VBoxContainer) -> void:
 	var tab_strip := _row(2)
 	tab_strip.alignment = BoxContainer.ALIGNMENT_CENTER
 	tab_col.add_child(tab_strip)
-	var tab_names: Array = [["drydock", "GROWTH BAY"], ["broker", "BIO-SHIP BROKER"], ["market", "GRAFT MARKET"]] if is_ch \
-		else [["drydock", "DRY DOCK"], ["broker", "HULL BROKER"], ["market", "REFIT MARKET"]]
+	var broker_n := _broker_offer_count()
+	var market_n := _market_offer_count()
+	var tab_names: Array = [
+		["drydock", "GROWTH BAY", "GROWTH BAY"],
+		["broker", "BIO-SHIP BROKER (%d)" % broker_n if broker_n > 0 else "BIO-SHIP BROKER", "BIO-SHIP BROKER"],
+		["market", "GRAFT MARKET (%d)" % market_n if market_n > 0 else "GRAFT MARKET", "GRAFT MARKET"],
+	] if is_ch else [
+		["drydock", "DRY DOCK", "DRY DOCK"],
+		["broker", "HULL BROKER (%d)" % broker_n if broker_n > 0 else "HULL BROKER", "HULL BROKER"],
+		["market", "REFIT MARKET (%d)" % market_n if market_n > 0 else "REFIT MARKET", "REFIT MARKET"],
+	]
 	for spec in tab_names:
 		var tid: String = spec[0]
 		var tb := Button.new()
 		tb.text = spec[1]
 		tb.set_meta("yard_tab", tid)
+		tb.set_meta("link_text", spec[2])
 		sy_theme.style_tab_button(tb, k, tid == _active_tab)
 		tb.pressed.connect(_set_tab.bind(tid))
 		tab_strip.add_child(tb)
@@ -494,30 +558,129 @@ func _stat_divider() -> ColorRect:
 	return d
 
 
+func _broker_offer_count() -> int:
+	return stock["hulls"].size() + _captured().size() + C.or_(C.RUN.get("cores"), []).size()
+
+
+func _market_offer_count() -> int:
+	var count := 0
+	var mods: Array = stock.get("mods", [])
+	var sold: Array = stock.get("sold", [])
+	for i in mods.size():
+		if not C._has_num(sold, i):
+			count += 1
+	if stock.get("late") is Dictionary:
+		for o: Dictionary in C.lateShopOffers():
+			if not C.jt(o.get("done")) and not C.jt(o.get("full")):
+				count += 1
+	return count
+
+
 func _set_tab(tab_id: String) -> void:
 	_hide_weapon_hover()
 	if _active_tab == tab_id:
 		return
+	var was_drydock := _active_tab == "drydock"
+	_clear_preview(_preview_key, was_drydock)
 	_active_tab = tab_id
 	state["tab"] = tab_id
-	market_scroll.scroll_vertical = 0   # both lists share the drawer: each opens at its top
+	if tab_id != "drydock" and is_instance_valid(market_scroll):
+		market_scroll.scroll_vertical = 0   # both lists share the drawer: each opens at its top
 	_apply_tab(tab_id)
+	if tab_id == "drydock" and not selected.is_empty() and not _preview_tpl.is_empty():
+		_show_model(selected, false)
 	if not selected.is_empty():
-		_fleet_scroll.reveal(str(selected["uid"]))   # the drawer narrows the strip
+		_fleet_scroll.reveal(str(selected["uid"]))
 	if tab_id == "broker" and _narrow_scroll != null:
 		_narrow_scroll.ensure_control_visible(market_scroll)
 
 
+func _mount_fleet_dock(host: Control) -> void:
+	if not is_instance_valid(_fleet_dock) or not is_instance_valid(host):
+		return
+	var old_parent := _fleet_dock.get_parent()
+	if old_parent == host:
+		return
+	if old_parent != null:
+		old_parent.remove_child(_fleet_dock)
+	host.add_child(_fleet_dock)
+
+
+func _sync_bay_active() -> void:
+	var show_bay := _active_tab == "drydock"
+	if is_instance_valid(_bay_host):
+		_bay_host.visible = show_bay
+	if is_instance_valid(_stage):
+		_stage.visible = show_bay
+	if is_instance_valid(_backdrop):
+		_backdrop.visible = not show_bay
+	if is_instance_valid(_podium) and _podium._vp != null:
+		_podium._vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if show_bay else SubViewport.UPDATE_DISABLED
+		_podium.set_process(show_bay and (_podium.spin or _podium._fx != null))
+
+
 func _apply_tab(tab_id: String) -> void:
+	var is_drydock := tab_id == "drydock"
 	for tid in _tab_buttons.keys():
 		sy_theme.style_tab_button(_tab_buttons[tid], k, tid == tab_id)
-	var drawer_open := tab_id != "drydock"
 	if is_instance_valid(_tab_drawer):
-		_tab_drawer.visible = drawer_open
+		_tab_drawer.visible = not is_drydock
 	if is_instance_valid(_broker_box):
 		_broker_box.visible = tab_id == "broker"
 	if is_instance_valid(_market_box):
 		_market_box.visible = tab_id == "market"
+	if is_instance_valid(_action_well):
+		_action_well.visible = is_drydock
+	_sync_bay_active()
+	if not _compact:
+		if is_instance_valid(_bottom_dock_host):
+			_bottom_dock_host.visible = not is_drydock
+		if is_instance_valid(_mid_area) and is_instance_valid(_inspector_panel):
+			if is_drydock:
+				_mid_area.size_flags_stretch_ratio = 1.0
+				_inspector_panel.size_flags_horizontal = SIZE_FILL
+				_inspector_panel.size_flags_stretch_ratio = 1.0
+				_inspector_panel.custom_minimum_size.x = px(_insp_w)
+			else:
+				_mid_area.size_flags_stretch_ratio = 55.0
+				_inspector_panel.size_flags_horizontal = SIZE_EXPAND_FILL
+				_inspector_panel.size_flags_stretch_ratio = 45.0
+				_inspector_panel.custom_minimum_size.x = px(_insp_w)
+		if is_instance_valid(_fleet_dock):
+			if is_drydock:
+				_mount_fleet_dock(_bay_host)
+				_fleet_dock.size_flags_horizontal = SIZE_FILL
+				_fleet_dock.size_flags_vertical = SIZE_FILL
+				_fleet_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+				_fleet_dock.anchor_left = 0.0
+				_fleet_dock.anchor_right = 1.0
+				_fleet_dock.anchor_top = 1.0
+				_fleet_dock.anchor_bottom = 1.0
+				_fleet_dock.offset_left = px(8)
+				_fleet_dock.offset_right = -px(8)
+				_fleet_dock.offset_top = -px(8)
+				_fleet_dock.offset_bottom = -px(8)
+				if is_instance_valid(_fleet_read_row):
+					_fleet_read_row.custom_minimum_size.y = 0.0
+				_fleet_scroll.set_dock_compact(false)
+				_settle_dock.call_deferred()
+			else:
+				_mount_fleet_dock(_bottom_dock_host)
+				_fleet_dock.grow_vertical = Control.GROW_DIRECTION_END
+				_fleet_dock.anchor_left = 0.0
+				_fleet_dock.anchor_right = 0.0
+				_fleet_dock.anchor_top = 0.0
+				_fleet_dock.anchor_bottom = 0.0
+				_fleet_dock.offset_left = 0.0
+				_fleet_dock.offset_right = 0.0
+				_fleet_dock.offset_top = 0.0
+				_fleet_dock.offset_bottom = 0.0
+				_fleet_dock.size_flags_horizontal = SIZE_EXPAND_FILL
+				_fleet_dock.size_flags_vertical = SIZE_SHRINK_END
+				if is_instance_valid(_fleet_read_row):
+					var read_h := maxf(float(px(28)), ceilf(Kit.body_font().get_height(px(17))) + float(px(8)))
+					_fleet_read_row.custom_minimum_size.y = read_h
+				_fleet_scroll.set_dock_compact(true)
 
 
 const PODIUM_HOLD := &"_shipyard_podium_hold"
@@ -679,6 +842,7 @@ func _build_inspector() -> void:
 	_tracks.clear()
 	_tiles.clear()
 	_row_by_weapon.clear()
+	_row_stat_labels.clear()
 	_damage_pill = null
 	# the broker's and market's orders outlive an inspector rebuild; only the buttons being freed leave the map
 	for id in _preview_buttons.keys():
@@ -782,6 +946,8 @@ func _build_inspector() -> void:
 	action_well.name = "ActionWell"
 	action_well.size_flags_horizontal = SIZE_FILL
 	action_well.size_flags_vertical = SIZE_EXPAND_FILL
+	action_well.visible = (_active_tab == "drydock")
+	_action_well = action_well
 	lower.add_child(action_well)
 
 	var action_rail := _column(6)
@@ -1150,6 +1316,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
 		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 		detail_row.add_child(stat_lbl)
+		_row_stat_labels[i] = {"label": stat_lbl, "rest": line, "info": info}
 		# Issue 4030: the lit row's corner bracket keeps clear of the row's last figure.
 		var edge := Control.new()
 		edge.custom_minimum_size.x = px(14)
@@ -1267,8 +1434,27 @@ func _flag_tip(is_flag: bool) -> String:
 	return "%s takes the flag%s.%s" % [selected["name"], "" if aspect.is_empty() else " and its aspect", carries]
 
 
+func _update_market_target_head() -> void:
+	if not is_instance_valid(_market_target_head):
+		return
+	if selected.is_empty():
+		_market_target_head.visible = false
+		return
+	_market_target_head.visible = true
+	var is_ch: bool = bool(C._is_chorus())
+	var hull: Dictionary = C.HULLS[selected["tpl"]]
+	var total := int(C.z0(hull.get("slots")))
+	var used: int = (selected["mods"] as Array).size() if selected.get("mods") is Array else 0
+	_market_target_name.text = "%s: %s" % ["Grafting for" if is_ch else "Fitting for", str(selected["name"])]
+	if total <= 0:
+		_market_target_slots.text = "No %s slots" % ("graft" if is_ch else "refit")
+	else:
+		_market_target_slots.text = "%d/%d %s %s" % [used, total, "graft" if is_ch else "refit", "slot" if total == 1 else "slots"]
+
+
 func _build_refits() -> void:
 	_clear(_refits)
+	_update_market_target_head()
 	var is_ch: bool = bool(C._is_chorus())
 	# issue 4000: what the ship already carries sits seated in a recess with its EQUIPPED tag, apart from the hold's
 	# candidates (whose inspected one wears the bright steel brackets). Refits are hull-wide, so they keep this strip and
@@ -1416,7 +1602,7 @@ func _add_offer(list: VBoxContainer, card: ShipOfferCard, head: Control) -> void
 
 func _hull_card(ship: Dictionary, key: String, head: Control) -> ShipOfferCard:
 	var card := ShipOfferCard.new()
-	card.setup_ship(C, k, ship, sy_theme, _get_offer_portrait(ship), not _compact and _tab_drawer.custom_minimum_size.x < px(ShipOfferCard.TIGHT_UNDER))
+	card.setup_ship(C, k, ship, sy_theme, _get_offer_portrait(ship), _available < 520.0)
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 	var points: float = hull["cp"]
 	card.line.mouse_filter = MOUSE_FILTER_PASS
@@ -1559,7 +1745,8 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	if action in HULL_OFFERS and is_inside_tree():
 		if is_instance_valid(_podium):
 			_podium.preview_repair()
-		_preview_model_after(_pending_model, plan["ship"])
+		if is_instance_valid(_stage) and _stage.visible:
+			_preview_model_after(_pending_model, plan["ship"])
 	else:
 		if not _preview_tpl.is_empty():
 			_show_model(selected, false)
@@ -1629,10 +1816,53 @@ func _reset_meters() -> void:
 		_set_track(key, null, null)
 	for cap_key in _tiles:
 		_set_tile(cap_key, null, null)
+	_reset_armament_preview()
 	_reset_strip()
 	_fade_damage_pill(false)
 	if is_instance_valid(diagram):
 		diagram.clear_proposal()
+
+
+func _reset_armament_preview() -> void:
+	for idx in _row_stat_labels:
+		var entry: Dictionary = _row_stat_labels[idx]
+		var lbl: Label = entry["label"]
+		if is_instance_valid(lbl):
+			lbl.text = str(entry["rest"])
+			lbl.add_theme_color_override("font_color", SYTheme.TEXT2)
+		var row_wrap: Control = _row_by_weapon.get(idx)
+		if is_instance_valid(row_wrap) and row_wrap.has_meta("row_line_preview"):
+			row_wrap.remove_meta("row_line_preview")
+
+
+func _project_armament_preview(after_d: Dictionary) -> void:
+	var weapons: Array = after_d.get("weapons", [])
+	for idx in _row_stat_labels:
+		var wi := int(idx)
+		if wi < 0 or wi >= weapons.size():
+			continue
+		var entry: Dictionary = _row_stat_labels[idx]
+		var lbl: Label = entry["label"]
+		if not is_instance_valid(lbl):
+			continue
+		var before_info: Dictionary = entry["info"]
+		var after_info := SYTheme.weapon_summary(C, after_d, weapons[wi], sy_theme.rules())
+		var after_line := _row_line(after_info)
+		if after_line == str(entry["rest"]):
+			continue
+		lbl.text = after_line
+		var better: bool = float(after_info["volley"]) > float(before_info["volley"]) + 0.01 \
+			or int(after_info["max_range"]) > int(before_info["max_range"]) \
+			or int(after_info["best_hit"]) > int(before_info["best_hit"]) \
+			or int(after_info["reload"]) < int(before_info["reload"])
+		var worse: bool = float(after_info["volley"]) < float(before_info["volley"]) - 0.01 \
+			or int(after_info["max_range"]) < int(before_info["max_range"]) \
+			or int(after_info["best_hit"]) < int(before_info["best_hit"]) \
+			or int(after_info["reload"]) > int(before_info["reload"])
+		lbl.add_theme_color_override("font_color", GS.VERD if better and not worse else (SYTheme.HULL_LOW_BENCH if worse and not better else SYTheme.TEXT))
+		var row_wrap: Control = _row_by_weapon.get(idx)
+		if is_instance_valid(row_wrap):
+			row_wrap.set_meta("row_line_preview", after_line)
 
 
 func _show_model(ship: Dictionary, candidate: bool) -> void:
@@ -1653,6 +1883,7 @@ func _show_model(ship: Dictionary, candidate: bool) -> void:
 	_podium.show_gantry_ship(C, ship, SYTheme.TEXT2, ui._reduce_motion(), candidate)
 	_bay_code.text = _podium.code
 	_bay_status.text = ("Offer preview · " if candidate else "") + ("Drag to orbit" if _podium.installed else "Model unavailable")
+	_sync_bay_active()
 
 
 func _show_initial_model(ship: Dictionary, candidate: bool) -> void:
@@ -2369,6 +2600,8 @@ func _project(plan: Dictionary, action: String) -> void:
 				_set_fleet_cp_tile(float(tn[cap_key]))   # issue 4054 B3: a purchase reads as the fleet's total after it
 			else:
 				_set_tile(cap_key, tw[cap_key], tn[cap_key], alone)
+		if not incoming and action in ["refit", "buyFitMod", "upgradeMk"]:
+			_project_armament_preview(C.derive(after))
 		if is_instance_valid(diagram) and (incoming or action in ["refit", "buyFitMod", "upgradeMk"]):
 			var tex: Texture2D = null
 			var flat := false

@@ -70,6 +70,7 @@ func _run() -> void:
 	await _check_compare_toggle()
 	_check_links()
 	await _check_refit_arc()
+	await _check_three_page_workspace()
 	await _check_read_only_sweep()
 	check(_snapshot() == first, "every hover, toggle and wedge above left the run, the save, the RNG and the UID counter alone")
 	await _check_warnings()
@@ -339,6 +340,54 @@ func _check_refit_arc() -> void:
 	check(not yard._funds["mark"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
 	check(_snapshot() == before, "the refit preview is read-only")
 	_unhover(fit)
+
+
+# ---------------------------------------------------------------- 3-page workspace transitions & live ArmamentWell deltas (issue 4383)
+func _check_three_page_workspace() -> void:
+	await _resize(Vector2i(1920, 1080), 1.0)
+	var yard := _yard()
+	var before := _snapshot()
+	var kept_uid := str(yard.selected["uid"])
+	# Tab count badge on Hull Broker reflects stock + captured + cores (1 + 1 + 1 = 3).
+	check(str(yard._tab_buttons["broker"].text).contains("(3)"), "Hull Broker tab carries count badge (got %s)" % yard._tab_buttons["broker"].text)
+	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible and not yard._backdrop.visible,
+		"Dry Dock shows 3D bay and ActionWell, hides drawer and backdrop")
+	# Hover a drydock order then switch tabs: stale preview must clear, selected uid must stay.
+	var mk_btn := _button("upgradeMk", kept_uid)
+	check(mk_btn != null, "upgradeMk button exists on Dry Dock")
+	if mk_btn != null:
+		_hover(mk_btn)
+		check(yard._row_by_weapon.values().any(func(r): return r.has_meta("row_line_preview")),
+			"hovering Mark upgrade projects live ArmamentWell weapon damage delta")
+	yard._set_tab("broker")
+	await _frames()
+	check(yard._preview_key.is_empty() and not yard._row_by_weapon.values().any(func(r): return r.has_meta("row_line_preview")),
+		"switching tabs clears stale hover previews and restores ArmamentWell")
+	check(str(yard.selected["uid"]) == kept_uid and yard.market_scroll.scroll_vertical == 0,
+		"Broker preserves selected ship and opens at top of scroll")
+	check(not yard._stage.visible and not yard._action_well.visible and yard._tab_drawer.visible
+		and yard._backdrop.visible and yard._bottom_dock_host.visible,
+		"Broker closes 3D bay and ActionWell, opens expanded drawer and bottom FleetDock")
+	var broker_dock := yard._fleet_dock.get_global_rect()
+	check(broker_dock.position.y >= yard._tab_drawer.get_global_rect().end.y - 1.0
+		and broker_dock.position.y >= yard._inspector_panel.get_global_rect().end.y - 1.0,
+		"Broker bottom FleetDock sits cleanly below the 2-column workspace")
+	yard._set_tab("market")
+	await _frames()
+	check(not yard._stage.visible and not yard._action_well.visible and yard._market_target_head.is_visible_in_tree()
+		and yard._market_target_name.text.contains(str(yard.selected["name"])),
+		"Refit Market closes 3D bay and ActionWell and shows target header for selected ship")
+	_pick(dread_uid)
+	await _frames()
+	check(yard._market_target_name.text.contains(str(C._ship(dread_uid)["name"])),
+		"picking another ship in bottom FleetDock retargets MarketTargetHeader immediately")
+	yard._set_tab("drydock")
+	await _frames()
+	check(yard._stage.visible and yard._action_well.visible and not yard._tab_drawer.visible and not yard._bottom_dock_host.visible,
+		"returning to Dry Dock restores 3D bay, ActionWell and docked bay FleetDock")
+	_pick(flag_uid)
+	await _frames()
+	check(_snapshot() == before, "3-page workspace transitions leave run, save, RNG and UID alone")
 
 
 # ---------------------------------------------------------------- RULEBOOK 9.9: every hover on both ships

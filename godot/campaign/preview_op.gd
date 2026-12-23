@@ -209,8 +209,9 @@ static func _stats(c, ship: Dictionary) -> Dictionary:
 		if field != "hp": out[STATS[field]] = d[field]
 	for i in range(d["weapons"].size()):
 		var w: Dictionary = d["weapons"][i]
+		var mult := weapon_dmg_mult(d, w)
 		for pair in [["dmg", "damage"], ["shots", "shots"], ["r", "range"], ["opt", "optimal_range"], ["cd", "reload"]]:
-			out["weapon.%d.%s" % [i, pair[1]]] = w.get(pair[0], 0) * (float(d["dmg"]) if pair[0] == "dmg" else 1.0)
+			out["weapon.%d.%s" % [i, pair[1]]] = float(w.get(pair[0], 0)) * (mult if pair[0] == "dmg" else 1.0)
 	return out
 
 
@@ -255,13 +256,41 @@ static func compare_stats(c, ship: Dictionary) -> Dictionary:
 	return out
 
 
-# Every gun's volley summed: shots (at least one, rounded as the armament rows print them) x damage x the ship's
-# weapon multiplier (the shipyard theme's weapon_summary volley).
+# Standing weapon damage multiplier matching rules.gd (base derived["dmg"] plus standing weapon-class and arc bonuses
+# from admiral, refits, perks, Aspect, relics and protocols). Situational battle bonuses apply in combat only.
+static func weapon_dmg_mult(derived: Dictionary, w: Dictionary) -> float:
+	var m: float = float(derived.get("dmg", 1.0))
+	var fx: Variant = derived.get("fx")
+	if not (fx is Dictionary):
+		return m
+	var d: Dictionary = fx
+	var arc := str(w.get("arc", ""))
+	var kind := str(w.get("k", ""))
+	if arc == "P" or arc == "S":
+		var broad: Variant = d.get("broadPct", 0.0)
+		if broad != null:
+			m += float(broad)
+	if kind == "lance":
+		var lance: Variant = d.get("lancePct", 0.0)
+		if lance != null:
+			m += float(lance)
+	if kind == "torp":
+		var torp: Variant = d.get("torpPct", 0.0)
+		if torp != null:
+			m += float(torp)
+	if arc == "F":
+		var prow: Variant = d.get("prowPct", 0.0)
+		if prow != null and float(prow) != 0.0:
+			m += float(prow)
+	return m
+
+
+# Every gun's volley summed: shots (at least one, rounded as the armament rows print them) x damage x the gun's
+# standing weapon damage multiplier (matching rules.gd and shipyard_theme.gd weapon_summary).
 static func volley(derived: Dictionary) -> float:
 	var total := 0.0
-	var mult := float(derived.get("dmg", 1.0))
 	for w: Dictionary in derived.get("weapons", []):
-		total += float(maxi(1, int(round(float(w.get("shots", 1)))))) * float(w.get("dmg", 0.0)) * mult
+		total += float(maxi(1, int(round(float(w.get("shots", 1)))))) * float(w.get("dmg", 0.0)) * weapon_dmg_mult(derived, w)
 	return total
 
 

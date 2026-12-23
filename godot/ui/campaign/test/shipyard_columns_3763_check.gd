@@ -151,10 +151,15 @@ func _pass(ships: int) -> void:
 		if yard == null:
 			continue
 		_tip(yard, tag)
-		_column(yard.market_scroll, "market", tag)
 		_column(yard.inspector_scroll, "inspector", tag)
 		if res in WHOLE_SPECS_AT:
 			_specs_whole(yard, tag)
+		for tab_id: String in ["broker", "market"]:
+			yard._set_tab(tab_id)
+			await settle(4)
+			_column(yard.market_scroll, "market(" + tab_id + ")", tag)
+		yard._set_tab("drydock")
+		await settle(4)
 
 
 func _run() -> void:
