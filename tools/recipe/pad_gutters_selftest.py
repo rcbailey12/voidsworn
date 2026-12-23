@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -56,10 +57,10 @@ def inside(size=N):
     return mask
 
 
-def glb(path, uv, images, materials=None, extra=None, strip_uv=False):
+def glb(path, uv, images, materials=None, extra=None, strip_uv=False, wrap=None, index=None):
     """a small glb: one mesh with one primitive per material, all with the same UVs"""
     uv = np.asarray(uv, '<f4').reshape(-1, 2)
-    index = np.arange(len(uv), dtype='<u2')
+    index = np.arange(len(uv), dtype='<u2') if index is None else index
     blob = uv.tobytes() + index.tobytes()
     blob += b'\0' * (-len(blob) % 4)
     names = list(images)
@@ -72,11 +73,15 @@ def glb(path, uv, images, materials=None, extra=None, strip_uv=False):
                bufferViews=[dict(buffer=0, byteOffset=0, byteLength=uv.nbytes),
                             dict(buffer=0, byteOffset=uv.nbytes, byteLength=index.nbytes)],
                accessors=[dict(bufferView=0, componentType=5126, count=len(uv), type='VEC2'),
-                          dict(bufferView=1, componentType=5123, count=len(index), type='SCALAR')],
+                          dict(bufferView=1, componentType=5122 if index.dtype.kind == 'i' else 5123, count=len(index), type='SCALAR')],
                images=[dict(uri=u) for u in images.values()], textures=[dict(source=i) for i in range(len(names))],
                materials=materials,
                meshes=[dict(primitives=[dict(attributes={} if strip_uv else dict(TEXCOORD_0=0), indices=1, material=i)
                                         for i in range(len(materials))])])
+    if wrap:
+        doc['samplers'] = [dict(wrapS=wrap[0], wrapT=wrap[1])]
+        for texture in doc['textures']:
+            texture['sampler'] = 0
     doc.update(extra or {})
     data = json.dumps(doc).encode()
     data += b' ' * (-len(data) % 4)
@@ -312,7 +317,7 @@ def binding_cases(root):
     glb(root / 'wrapped' / 'T.glb', triangles() + [-3, 2], FILES)
     run(root / 'wrapped', '--in-place')
     check('UVs outside 0..1 wrap', snapshot(root / 'wrapped')[FILES['base']] == snapshot(root / 'inplace')[FILES['base']])
-    span = P.coverage(np.array([[(.75, .1), (1.25, .1), (1.25, .3)], [(.75, .1), (1.25, .3), (.75, .3)]]), (40, 40))[0]
+    span = P.coverage({(P.REPEAT, P.REPEAT): np.array(quad(.75, .1, 1.25, .3))}, (40, 40))[0]
     want = np.zeros((40, 40), bool)
     want[4:12, 30:] = want[4:12, :10] = True
     check('a triangle across the edge of the map covers both sides', np.array_equal(span, want))
@@ -334,6 +339,204 @@ def binding_cases(root):
     glb(root / 'yard' / 'one' / 'T.glb', triangles(), dict(FILES, base='../shared_inside/S_base.png'))
     code, text = run(root / 'yard' / 'one', '--in-place')
     check('a shared map is skipped by name', code == 0 and shared.read_bytes() == before and 'shared with other ships' in text, text)
+
+
+def wrap_cases(root):
+    # Each wrap mode against a plain model: look at every texel centre of a 5 x 5 tile plane and wrap it by hand.
+    w, h = 20, 12
+    tri = np.array([[(-1.31, .2), (.44, -.63), (.71, 1.37)], [(1.2, .1), (2.13, .3), (1.6, .93)], [(-.4, 1.1), (-.1, 1.2), (-.2, 1.9)]])
+    y, x = (np.mgrid[-2 * h:3 * h, -2 * w:3 * w] + .5)
+    by_hand = {P.REPEAT: lambda i, n: i % n, P.CLAMP: lambda i, n: np.clip(i, 0, n - 1),
+               P.MIRROR: lambda i, n: np.where(i // n % 2 == 0, i % n, n - 1 - i % n)}
+    good = {}
+    for ws in by_hand:
+        for wt in by_hand:
+            want = np.zeros((h, w), bool)
+            for t in tri * [w, h]:
+                side = [(b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) for a, b in zip(t, np.roll(t, -1, axis=0))]
+                hit = (np.min(side, axis=0) >= 0) | (np.max(side, axis=0) <= 0)
+                want[by_hand[wt](np.floor(y[hit]).astype(int), h), by_hand[ws](np.floor(x[hit]).astype(int), w)] = True
+            got = P.coverage({(ws, wt): tri}, (h, w))[0]
+            # Clamping may keep a few more texels, on the edge only: the ones whose centre the triangle just misses.
+            spare = got & ~want
+            edge = np.zeros((h, w), bool)
+            if ws == P.CLAMP:
+                edge[:, [0, -1]] = True
+            if wt == P.CLAMP:
+                edge[[0, -1]] = True
+            good[ws, wt] = not (want & ~got).any() and not (spare & ~edge).any() and spare.sum() <= 4
+    check('repeat, clamp and mirror cover the texels they read, in every pairing', all(good.values()), str(good))
+
+    # The review's case: a mirrored map with U below 0. The island lies at columns 20 to 27.
+    def flat_ship(name, box, size=(64, 32)):
+        folder = root / name
+        folder.mkdir()
+        mask = np.zeros(size[::-1], bool)
+        mask[box[1]:box[3], box[0]:box[2]] = True
+        base = np.zeros((*mask.shape, 3), np.uint8)
+        base[mask] = (np.arange(mask.sum() * 3) % 200 + 40).reshape(-1, 3)
+        Image.fromarray(base).save(folder / 'T_base.png')
+        return folder, base, mask
+
+    folder, base, mask = flat_ship('mirror', (20, 4, 28, 12))
+    glb(folder / 'T.glb', np.array(quad(-28, 4, -20, 12), float) / (64, 32), dict(base='T_base.png'), wrap=(P.MIRROR, P.MIRROR))
+    code, text = run(folder, '--in-place')
+    a = read(folder / 'T_base.png')
+    check('a mirrored island keeps every texel', code == 0 and np.array_equal(a[mask], base[mask]) and a[8, 19].any(), text)
+    folder, base, mask = flat_ship('clamp', (0, 4, 1, 12))
+    glb(folder / 'T.glb', np.array(quad(-28, 4, -20, 12), float) / (64, 32), dict(base='T_base.png'), wrap=(P.CLAMP, P.CLAMP))
+    code, text = run(folder, '--in-place')
+    a = read(folder / 'T_base.png')
+    check('a clamped island keeps the edge texels it reads', code == 0 and np.array_equal(a[mask], base[mask]), text)
+    check('and a clamped map does not pad across to the far edge', a[8, 16].any() and not a[8, 17:].any())
+    folder, base, mask = flat_ship('odd_mode', (0, 4, 8, 12))
+    glb(folder / 'T.glb', np.array(quad(0, 4, 8, 12), float) / (64, 32), dict(base='T_base.png'), wrap=(1, 2))
+    check('an unknown wrap mode is refused', run(folder, '--in-place')[0] == 2)
+
+    # Where a map repeats, the texel left of column 0 is the last column.
+    folder, base, mask = flat_ship('loop', (0, 0, 8, 8))
+    glb(folder / 'T.glb', np.array(quad(0, 0, 8, 8), float) / (64, 32), dict(base='T_base.png'))
+    code, _ = run(folder, '--check-only', '--json', root / 'loop.json')
+    run(folder, '--in-place', '--pad', 4)
+    a = read(folder / 'T_base.png')
+    check('an island on the edge pads the opposite edge', code == 1 and np.array_equal(a[2, 60:], np.repeat(base[2:3, 0], 4, axis=0))
+          and np.array_equal(a[28:, 2], np.repeat(base[0:1, 2], 4, axis=0)) and not a[2, 12:60].any() and a[31, 63].any())
+    a = a.copy()
+    a[:, 60:] = 0
+    Image.fromarray(a).save(folder / 'T_base.png')
+    check('and the check sees it missing', run(folder, '--pad', 4)[0] == 1)
+    seed = np.zeros((9, 14), bool)
+    seed[[0, 8, 3], [1, 7, 13]] = True
+    for reach in (3, 40):
+        at, source, found = P.nearest(seed, seed, reach, (True, True))
+        ys, xs = np.nonzero(seed)
+        dy, dx = np.abs(at[:, None] // 14 - ys), np.abs(at[:, None] % 14 - xs)
+        true = (np.minimum(dy, 9 - dy) ** 2 + np.minimum(dx, 14 - dx) ** 2)
+        mine = true[np.arange(len(at)), np.argmax((ys * 14 + xs) == source[:, None], axis=1)]
+        check(f'distances around the edges are exact, reach {reach}', (mine == true.min(axis=1)).all() and (mine == found).all()
+              and len(at) == ((123 if reach == 40 else len(at))))
+
+
+def review_cases(root):
+    far = distance(inside())
+    # The report must never land on a map, a glb or anything else of the ship.
+    ship(root / 'report')
+    before = snapshot(root / 'report')
+    for name, target in (('a map', root / 'report' / FILES['base']), ('the ship folder', root / 'report' / 'x.json'),
+                         ('a map elsewhere', root / 'elsewhere.png'), ('a missing folder', root / 'no' / 'x.json')):
+        code, text = run(root / 'report', '--check-only', '--json', target)
+        check(f'--json into {name} is refused', code == 2 and snapshot(root / 'report') == before and not target.is_dir()
+              and (target.exists() == (name == 'a map')), text)
+    code, _ = run(root / 'report', '--out-dir', root / 'report_out', '--json', root / 'report_out' / 'x.json')
+    check('--json into the output folder is refused before writing', code == 2 and not (root / 'report_out').exists())
+
+    # Two maps that would become the same PNG.
+    ship(root / 'twins', files=dict(FILES, base='T_a.jpg', orm='T_a.jpeg'))
+    before = snapshot(root / 'twins')
+    for flags in (('--in-place',), ('--out-dir', root / 'twins_out')):
+        code, text = run(root / 'twins', *flags)
+        check(f'two maps never share one PNG name ({flags[0]})', code == 2 and snapshot(root / 'twins') == before
+              and not (root / 'twins_out').exists() and 'both be written' in text, text)
+    check('--keep-format still pads them', run(root / 'twins', '--in-place', '--keep-format')[0] == 0)
+
+    # A 16 bit RGB PNG, written by hand: PIL would read it as 8 bit.
+    maps = ship(root / 'deep')
+    deep = np.stack([maps['base'], np.full_like(maps['base'], 77)], axis=-1).reshape(N, -1)
+    raw = b''.join(b'\0' + row.tobytes() for row in deep)
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))  # noqa: E731
+    (root / 'deep' / FILES['base']).write_bytes(
+        b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', N, N, 16, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+    with Image.open(root / 'deep' / FILES['base']) as im:
+        planted = im.mode == 'RGB'
+    before = snapshot(root / 'deep')
+    code, text = run(root / 'deep', '--in-place')
+    check('a 16 bit PNG is refused, not cut to 8 bit', planted and code == 2 and '16 bit' in text and snapshot(root / 'deep') == before, text)
+
+    # Normal maps: flat past the pad, whether or not the gutter needed padding.
+    ship(root / 'far')
+    run(root / 'far', '--in-place')
+    good = read(root / 'far' / FILES['normal'])
+    base = (root / 'far' / FILES['base']).read_bytes()
+    for name, value in (('black', 0), ('dark', 9), ('nearly flat', (128, 129, 255))):
+        a = good.copy()
+        a[far > 17] = value
+        Image.fromarray(a).save(root / 'far' / FILES['normal'])
+        code, text = run(root / 'far')
+        check(f'a {name} normal background fails the check and is named', code == 1 and 'was not flat' in text, text)
+        code, _ = run(root / 'far', '--in-place')
+        check(f'a {name} normal background is made flat, and only that', code == 0 and (root / 'far' / FILES['base']).read_bytes() == base
+              and np.array_equal(read(root / 'far' / FILES['normal']), good) and run(root / 'far')[0] == 0)
+    maps = paint()
+    maps['normal'][far > 17] = 9
+    ship(root / 'far_dirty', maps)
+    run(root / 'far_dirty', '--in-place')
+    check('and with dirty gutters too', np.array_equal(read(root / 'far_dirty' / FILES['normal']), good))
+    ship(root / 'far_jpg', maps, files=dict(FILES, normal='T_normal.jpg'))
+    code, _ = run(root / 'far_jpg', '--in-place', '--keep-format')
+    check('a kept JPEG normal map checks clean', code == 0 and run(root / 'far_jpg')[0] == 0)
+    ship(root / 'far_jpg_dark', files=dict(FILES, normal='T_normal.jpg'))
+    run(root / 'far_jpg_dark', '--in-place', '--keep-format')
+    a = read(root / 'far_jpg_dark' / 'T_normal.jpg').copy()
+    a[far > 17] = 9
+    Image.fromarray(a).save(root / 'far_jpg_dark' / 'T_normal.jpg', quality=95)
+    check('a dark JPEG normal background fails the check', run(root / 'far_jpg_dark')[0] == 1)
+    # A sheet that repeats over the hull has paint outside this ship's UVs; only black is made flat.
+    folder = root / 'sheet'
+    folder.mkdir()
+    a = np.full((N, N, 3), (140, 120, 250), np.uint8)
+    a[100:104, 60:64] = 0
+    Image.fromarray(a).save(folder / 'T_normal.png')
+    glb(folder / 'T.glb', np.array(quad(-64, 0, 192, 40), float) / N, dict(normal='T_normal.png'))
+    code, _ = run(folder, '--in-place')
+    b = read(folder / 'T_normal.png')
+    check('a repeating sheet keeps its paint', code == 0 and (b[100:104, 60:64] == P.FLAT).all()
+          and np.array_equal(np.delete(b, range(100, 104), 0), np.delete(a, range(100, 104), 0)))
+
+    # A normal map on its own with an unbaked rim: the paint inside the rim is copied, not flat.
+    maps = paint()
+    maps['normal'][16:56, 39] = 0
+    folder = root / 'lone'
+    folder.mkdir()
+    Image.fromarray(maps['normal']).save(folder / 'T_normal.png')
+    glb(folder / 'T.glb', triangles(), dict(normal='T_normal.png'))
+    run(folder, '--in-place')
+    check('a lone normal map pads from inside an unbaked rim', (read(folder / 'T_normal.png')[24:48, 40:44, 0] >= 150).all())
+
+    # A glb image no material uses may be missing: it must not stop a relink.
+    folder = root / 'spare'
+    ship(folder, files=dict(FILES, base='T_base.jpg'))
+    images = [dict(uri=u) for u in ('T_base.jpg', *list(FILES.values())[1:], 'gone.png', 'extra.png')]
+    Image.new('RGB', (4, 4), (1, 2, 3)).save(folder / 'extra.png')
+    glb(folder / 'T.glb', triangles(), dict(FILES, base='T_base.jpg'), extra=dict(images=images))
+    code, text = run(folder, '--out-dir', root / 'spare_out')
+    check('unused images do not stop a relink, and are copied when there', code == 0 and (root / 'spare_out' / 'extra.png').exists()
+          and P.read_glb(root / 'spare_out' / 'T.glb')[0]['images'][0]['uri'] == 'T_base.png', text)
+
+
+def shared_cases(root):
+    yard = root / 'dock'
+    for code in ('A_1', 'B_2'):
+        ship(yard / code)
+        glb(yard / code / 'T.glb', triangles(), dict(FILES, orm='../shared_inside/S_orm.png'))
+        (yard / code / FILES['orm']).unlink()
+    glb(yard / 'B_2' / 'T.glb', triangles(), dict(FILES, orm='../shared_inside/S_orm.png', emission='../A_1/T_base.png'))
+    (yard / 'shared_inside').mkdir()
+    Image.fromarray(paint()['orm']).save(yard / 'shared_inside' / 'S_orm.png')
+    before, out = snapshot(yard), root / 'dock_out'
+    code, text = run('--fleet', yard, '--out-dir', out, '--jobs', 2)
+    check('a staged fleet carries its shared maps', code == 0 and snapshot(yard) == before
+          and (out / 'shared_inside' / 'S_orm.png').read_bytes() == before['shared_inside/S_orm.png'], text)
+    code, text = run('--fleet', out)
+    check('and the staged fleet checks clean', code == 0, text)
+    check('a map another ship owns keeps its padding', read(out / 'A_1' / FILES['base'])[30, 41, 0] >= 200)
+    code, text = run(yard / 'A_1', '--out-dir', root / 'alone')
+    check('one ship with shared maps is refused before writing', code == 2 and '--fleet' in text and not (root / 'alone').exists(), text)
+    ship(root / 'stale')
+    (root / 'stale_out').mkdir()
+    (root / 'stale_out' / 'Old.glb').write_bytes(b'old')
+    code, text = run(root / 'stale', '--out-dir', root / 'stale_out')
+    check('an output folder with another glb in it is refused', code == 2 and len(list((root / 'stale_out').iterdir())) == 1, text)
 
 
 def broken_cases(root):
@@ -359,12 +562,13 @@ def broken_cases(root):
     case('empty folder', lambda f: f.mkdir(parents=True))
     case('not a glb', spoil(lambda f: (f / 'T.glb').write_bytes(b'hello')))
     case('cut off glb', spoil(cut))
+    case('negative vertex number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, index=np.array([0, 1, -2, 0], '<i2'))))
     case('missing map', spoil(lambda f: (f / FILES['orm']).unlink()), flags=('--in-place',))
     case('broken map', spoil(lambda f: (f / FILES['base']).write_bytes(b'\x89PNG\r\n\x1a\nnope')), flags=('--in-place',))
     case('bad texture number', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, materials=[
         dict(normalTexture=dict(index=99))])))
     case('one black sliver and nothing else', spoil(lambda f: glb(
-        f / 'T.glb', np.array([(10.45, 90), (10.55, 90), (10.5, 99)]) / N, FILES)), want=0)
+        f / 'T.glb', np.array([(10.45, 90), (10.55, 90), (10.5, 99)]) / N, FILES)), want=1)
     case('no UVs', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, strip_uv=True)), want=0)
     case('UVs over far too many tiles', spoil(lambda f: glb(f / 'T.glb', triangles() * 1e6, FILES)))
     case('UVs that are not numbers', spoil(lambda f: glb(f / 'T.glb', triangles() * np.nan, FILES)), want=0)
@@ -393,7 +597,8 @@ def fleet_cases(root):
 def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        for cases in (core_cases, rim_cases, format_cases, binding_cases, broken_cases, fleet_cases):
+        for cases in (core_cases, rim_cases, format_cases, binding_cases, wrap_cases, review_cases, shared_cases, broken_cases,
+                      fleet_cases):
             cases(root)
     check('the temporary folder is gone', not root.exists())
     print('PASS pad_gutters selftest' if not bad else f'FAIL pad_gutters selftest: {bad} cases did not behave')
