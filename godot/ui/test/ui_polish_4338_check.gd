@@ -23,7 +23,9 @@ const MapIntel := preload("res://ui/campaign/map_intel.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const Comms := preload("res://ui/battle/comms_banner.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const PauseMenu := preload("res://ui/pause_menu.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const BattleScene := preload("res://scenes/battle/battle.tscn")
 const StaticCaches := preload("res://render/static_caches.gd")
@@ -74,6 +76,7 @@ func _wait(sec: float) -> void:
 func _run() -> void:
 	root.content_scale_size = Vector2i.ZERO
 	await _check_transform_offsets()
+	await _check_press_exit_and_pause_menu()
 	await _check_campaign_route_salvage()
 	await _check_hud_comms_banner_toast()
 	await _check_battle_mouse_confirm_clears_cmd()
@@ -82,6 +85,102 @@ func _run() -> void:
 	StaticCaches.clear_all()
 	print("ui_polish_4338_check: %s (%d passed, %d failed)" % ["PASS" if fails == 0 else "FAIL", passed, fails])
 	quit(1 if fails > 0 else 0)
+
+
+# Regression for R1 Blockers (Astra #2 & Opus #2):
+#   1. Hover (NOTIFICATION_MOUSE_ENTER + mouse_entered) -> press -> immediate mouse exit mid-hold -> after 350 ms
+#      is_hovered() is false, offset_transform_position == Vector2.ZERO, and offset_transform_enabled == false.
+#   2. Real PauseMenu: hover + click Settings or How to Play (hiding PauseCard mid-hold) -> press Esc -> button rests at
+#      offset_transform_position == Vector2.ZERO and offset_transform_enabled == false.
+func _check_press_exit_and_pause_menu() -> void:
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	Kit.force_reduce_motion = false
+
+	# Part 1: immediate mouse exit during PRESS_HOLD on Kit.button, Kit.wire_press, and H5.wire_button_offset.
+	var box := VBoxContainer.new()
+	box.position = Vector2(80, 80)
+	box.custom_minimum_size = Vector2(260, 0)
+	root.add_child(box)
+	var btn_cmd := Kit.button(Button.new(), 1.0)
+	btn_cmd.text = "Kit Command"
+	var btn_well := Kit.wire_press(Button.new(), Kit.IDENTITY, 1.0)
+	btn_well.text = "Kit Well"
+	var btn_h5 := Button.new()
+	btn_h5.text = "H5 Button"
+	H5.wire_button_offset(btn_h5, 1.0)
+	for b: Button in [btn_cmd, btn_well, btn_h5]:
+		box.add_child(b)
+	await _frames(3)
+
+	for b: Button in [btn_cmd, btn_well, btn_h5]:
+		b.notification(Control.NOTIFICATION_MOUSE_ENTER)
+		b.mouse_entered.emit()
+		await _frames(2)
+		check(b.is_hovered(), "press-exit %s: hovered before press" % b.text)
+		b.pressed.emit()
+		await _frames(1)
+		b.notification(Control.NOTIFICATION_MOUSE_EXIT)
+		b.mouse_exited.emit()
+		await _wait(0.35)
+		check(not b.is_hovered() and b.offset_transform_position.is_equal_approx(Vector2.ZERO)
+			and b.offset_transform_scale.is_equal_approx(Vector2.ONE) and not b.offset_transform_enabled,
+			"press-exit %s: immediate exit mid-hold settles cleanly to zero offset and disabled" % b.text)
+
+	# Part 2: pointer exits mid-rebound (right after PRESS_HOLD) -> single tween owner settles cleanly to zero.
+	btn_cmd.notification(Control.NOTIFICATION_MOUSE_ENTER)
+	btn_cmd.mouse_entered.emit()
+	await _frames(2)
+	btn_cmd.pressed.emit()
+	await _wait(Kit.PRESS_HOLD + 0.015)
+	btn_cmd.notification(Control.NOTIFICATION_MOUSE_EXIT)
+	btn_cmd.mouse_exited.emit()
+	await _wait(0.25)
+	check(not btn_cmd.is_hovered() and btn_cmd.offset_transform_position.is_equal_approx(Vector2.ZERO)
+		and not btn_cmd.offset_transform_enabled,
+		"press-exit mid-rebound: settles cleanly to zero offset and disabled")
+	box.queue_free()
+	await _frames(2)
+
+	# Part 3: Real PauseMenu Settings & How to Play click -> Esc -> no stuck lifted buttons.
+	var stub_src := GDScript.new()
+	stub_src.source_code = """extends Node
+var settings := {"reduce_motion": false, "sound": false, "volume": 0.8, "effects_volume": 1.0, "ui_scale": 1.0, "battle_aa": "fxaa", "tips": true}
+var playtest_notes = null
+func _note_up() -> bool: return false
+func save_settings() -> void: pass
+func apply_volumes() -> void: pass
+func world_bc7_available() -> bool: return true
+"""
+	stub_src.reload()
+	var host := Node.new()
+	host.set_script(stub_src)
+	root.add_child(host)
+	var pm = PauseMenu.open(host, {"pause": false, "exits": []})
+	await _frames(5)
+	for btn_id in ["Settings", "HowToPlay"]:
+		var b: Button = pm.button(btn_id)
+		check(b != null, "PauseMenu has %s button" % btn_id)
+		if b == null:
+			continue
+		b.notification(Control.NOTIFICATION_MOUSE_ENTER)
+		b.mouse_entered.emit()
+		await _frames(2)
+		b.pressed.emit()
+		await _frames(3)
+		b.notification(Control.NOTIFICATION_MOUSE_EXIT)
+		b.mouse_exited.emit()
+		if btn_id == "Settings":
+			pm.close_settings()
+		else:
+			pm.close_help()
+		await _wait(0.35)
+		check(b.offset_transform_position.is_equal_approx(Vector2.ZERO) and not b.offset_transform_enabled,
+			"PauseMenu %s: zero offset and disabled after drawer open + close (got %s, enabled=%s)" % [btn_id, str(b.offset_transform_position), str(b.offset_transform_enabled)])
+	pm.close()
+	host.queue_free()
+	await _frames(3)
+	Kit.force_reduce_motion = null
 
 
 # ---------------------------------------------------------------- 4: Godot 4.7 offset_transform_* & zero layout shift
@@ -314,6 +413,9 @@ func _check_campaign_route_salvage() -> void:
 							"%s: all wrapped lines of salvage offer are visible (%d of %d)" % [tag, lbl.get_visible_line_count(), lbl.get_line_count()])
 						check(br.grow(1.0).encloses(lbl.get_global_rect()),
 							"%s: wrapped salvage label stays inside its route button (%s in %s)" % [tag, lbl.get_global_rect(), br])
+						var diag: String = OrdersKit.text_issue(lbl.text, str(lbl.get_meta("text_screen", "")), str(lbl.get_meta("text_role", "")),
+							lbl.get_theme_font("font"), lbl.get_theme_font_size("font_size"), lbl.size.x)
+						check(diag == "", "%s: route salvage passes B3 text_issue budget (%s)" % [tag, diag])
 			check(found_salvage, "%s: tested elite salvage route row" % tag)
 			for i in row_rects.size():
 				for j in range(i + 1, row_rects.size()):
@@ -350,6 +452,9 @@ func _feed_hud(h, ship_count: int) -> void:
 		"orders": [{"text": "Brace", "act": "brace", "on": true, "tip": ""}, {"text": "Turn left", "act": "rotl", "on": true}]})
 	h.set_card({"name": "Unyielding Oath", "buttons": [{"text": "End ship", "act": "end", "on": true, "big": true, "primary": true}]})
 	h.set_phase("player", "", -1.0, {})
+	h.set_legend("Relay", "", [["Relay (gold hex)", "#ffc759", ""], ["Ion storm", "#2e8ff5", ""], ["Debris", "#dbc48f", ""], ["Asteroids, Wreck", "#f28f3d", ""]])
+	h.add_log("Contact: Eclipse. 4 ships on the scanners.", "x")
+	h.set_log_preferences(true, false)
 
 
 func _check_hud_comms_banner_toast() -> void:
@@ -370,10 +475,15 @@ func _check_hud_comms_banner_toast() -> void:
 				h.comms.enqueue(Comms.Kind.HAIL, {"id": "adm", "name": "Admiral Roderic Vex"},
 					"The lane is clear and the guns are warm. Hold formation and stay close now.")
 				h.comms._process(0.0)
-				for case_i in 3:
-					var with_chip := case_i == 2
+				for case_i in 5:
+					var with_chip := case_i in [2, 4]
+					var with_tip := case_i in [3, 4]
 					var toast_txt := three_line if case_i >= 1 else two_line
 					var tag := "hud %dx%d@%.2f %d-ship case %d" % [size.x, size.y, scale, count, case_i]
+					if with_tip:
+						h.show_tipcard("t4338", "Tactical notice", "Click an enemy beyond weapon range to plan a burn into range before committing.")
+					else:
+						h.hide_tipcard()
 					h.set_chip("Enemy fleet moving..." if with_chip else "")
 					h.banner("Round 2", Color.WHITE, 2.0)
 					h.toast(toast_txt)
@@ -393,7 +503,27 @@ func _check_hud_comms_banner_toast() -> void:
 					check(not br.intersects(slot), "%s: Round Banner clears comms_slot (%s vs %s)" % [tag, br, slot])
 					check(vp.grow(1.0).encloses(tr) and vp.grow(1.0).encloses(br),
 						"%s: banner and toast stay on screen (%s, %s)" % [tag, br, tr])
+					# R1 regression (Astra #1 & Opus #3): verify 0.0 px overlap against EVERY ledger blocker, log_r, legend, and tipcard.
+					for blk in h.ledger.blockers:
+						var blk_r: Rect2 = blk
+						if blk_r.has_area():
+							check(not tr.intersects(blk_r), "%s: toast clears ledger blocker (%s vs %s)" % [tag, tr, blk_r])
+					if h.ledger.log_r.has_area():
+						check(not tr.intersects(h.ledger.log_r), "%s: toast clears ledger.log_r (%s vs %s)" % [tag, tr, h.ledger.log_r])
+					if h.legend != null and h.legend.visible:
+						check(not tr.intersects(h.legend.get_global_rect()), "%s: toast clears terrain legend (%s vs %s)" % [tag, tr, h.legend.get_global_rect()])
+					if with_tip and h.tipcard != null and h.tipcard.visible:
+						check(not tr.intersects(h.tipcard.get_global_rect()), "%s: toast clears teaching tipcard (%s vs %s)" % [tag, tr, h.tipcard.get_global_rect()])
+				# Verify subsequent short toast resets autowrap_mode and custom_minimum_size.x cleanly.
+				h.hide_tipcard()
 				h.set_chip("")
+				h.banner_lbl.text = ""
+				h.banner_lbl.modulate.a = 0.0
+				h.toast("Hull braced.")
+				h._layout()
+				await _frames(1)
+				check(h.toast_lbl.autowrap_mode == TextServer.AUTOWRAP_OFF and is_zero_approx(h.toast_lbl.custom_minimum_size.x),
+					"hud %dx%d@%.2f %d-ship: short toast resets wrap state cleanly" % [size.x, size.y, scale, count])
 				h.toast("")
 			h.comms.set_process(true)
 			h.queue_free()

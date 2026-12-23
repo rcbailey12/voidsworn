@@ -2341,8 +2341,9 @@ func _route_row(r: Dictionary) -> Control:
 	tv.add_child(fl_row)
 	for rw_t in [route_reward_line(r), r.get("core_hint", "")]:
 		if rw_t == "": continue
-		var rw = _plain(rw_t, "Campaign map", "danger", GS.TEXT2)
-		# Issue 4338: let elite two-piece salvage lines wrap across the full route card width instead of clipping with ellipsis.
+		# Issue 4338: use the "route detail" text role (120 chars, 3 lines, same 18 px body size) so wrapped two-piece
+		# elite salvage offers and core hints satisfy plain_screen_check without ellipsis clipping.
+		var rw = _plain(rw_t, "Campaign map", "route detail", GS.TEXT2)
 		rw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rw.clip_text = false
 		rw.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -2354,7 +2355,6 @@ func _route_row(r: Dictionary) -> Control:
 		if absf(b.custom_minimum_size.y - need) > 0.5: b.custom_minimum_size.y = need
 	sync_row_h.call()
 	tv.minimum_size_changed.connect(sync_row_h)
-	b.resized.connect(sync_row_h)
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
 		pick_route(id))

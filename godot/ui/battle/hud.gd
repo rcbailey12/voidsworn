@@ -2913,47 +2913,7 @@ func _layout() -> void:
 		var banner_y := maxf(float(s(48)), aichip.get_global_rect().end.y + float(s(8))) if aichip.visible else float(s(48))
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), banner_y).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
-		# issue 1559 item 17: no wider than the band between the two corner clusters (a long reinforcement list wraps
-		# instead of running off the edge or over the corner words)
-		var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
-		var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
-		var w := minf(natural, room)
-		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
-		toast_lbl.custom_minimum_size.x = w if natural > room else 0.0
-		_refit(toast_lbl)
-		w = toast_lbl.size.x
-		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
-		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
-		if banner_up:
-			p.y = maxf(p.y, banner_lbl.get_global_rect().end.y + s(12))
-		var comms_slot_r: Rect2 = ledger.comms_slot
-		var comms_active: bool = comms_slot_r.has_area() and (comms.visible or not comms.current.is_empty() or not comms.pending.is_empty())
-		var toast_r := Rect2(p, toast_lbl.size)
-		var hits_tip := tipcard != null and is_instance_valid(tipcard) and tipcard.visible and toast_r.intersects(tipcard.get_global_rect())
-		var hits_comms: bool = comms_active and toast_r.intersects(comms_slot_r)
-		if hits_tip or hits_comms:
-			# Issue 4338: keep multi-line toasts clear of both tipcard and beside-list comms_slot (10+ ship fleets).
-			var avoid: Array = ledger.blockers.duplicate()
-			if tipcard != null and is_instance_valid(tipcard) and tipcard.visible:
-				avoid.append(tipcard.get_global_rect())
-			if comms_active:
-				avoid.append(comms_slot_r)
-			if banner_up:
-				avoid.append(banner_lbl.get_global_rect())
-			var gap := float(s(8))
-			if hits_comms and not hits_tip:
-				var foe_rect: Rect2 = ledger.foe_r
-				var right_edge: float = (foe_rect.position.x - float(s(12))) if foe_rect.has_area() else col.y
-				var beside_left: float = comms_slot_r.end.x + float(s(12))
-				var beside_w: float = right_edge - beside_left
-				if beside_w >= float(s(240)) and beside_w < w:
-					toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-					toast_lbl.custom_minimum_size.x = beside_w
-					_refit(toast_lbl)
-					w = toast_lbl.size.x
-					p.x = beside_left
-			p = tip_spot(p, toast_lbl.size, col, p.y, vs.y - toast_lbl.size.y - s(M), gap, 0.0, avoid)
-		toast_lbl.position = p.round()
+		_place_toast(vs, col, banner_up)
 	# the menu and the end card: centred in the clear part
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):
@@ -2970,6 +2930,100 @@ func _layout() -> void:
 static func _refit(c: Control) -> void:
 	if c.size != c.get_combined_minimum_size():
 		c.reset_size()
+
+
+# Issue 4338: reset wrap state cleanly each frame, keep multi-line toasts clear of every active HUD obstacle (comms_slot,
+# banner, tipcard, terrain legend, full/folded log, pinned target card, and all ledger blockers), and narrow wrap width
+# when obstacles compete so 3-line toasts at 1.3x never overlap the log or terrain key.
+func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
+	toast_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	toast_lbl.custom_minimum_size = Vector2.ZERO
+	var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
+	var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
+	var w := minf(natural, room)
+	if natural > room:
+		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		toast_lbl.custom_minimum_size.x = w
+	_refit(toast_lbl)
+	w = toast_lbl.size.x
+	var top_y := float(s(96))
+	if banner_up:
+		top_y = maxf(top_y, banner_lbl.get_global_rect().end.y + float(s(12)))
+	var pref := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), top_y)
+
+	var avoid: Array[Rect2] = []
+	for r_var in ledger.blockers:
+		var r: Rect2 = r_var
+		if r.has_area():
+			avoid.append(r)
+	for extra_r in [ledger.log_r, ledger.turn_r, ledger.rail_r, ledger.foe_r, ledger.menu_r, ledger.ship_r, ledger.weapons_r, ledger.orders_r]:
+		var er: Rect2 = extra_r
+		if er.has_area() and not (er in avoid):
+			avoid.append(er)
+	if target_card != null and is_instance_valid(target_card):
+		var pin_r: Rect2 = target_card.pinned_rect()
+		if pin_r.has_area():
+			avoid.append(pin_r)
+	var comms_slot_r: Rect2 = ledger.comms_slot
+	var comms_active: bool = comms_slot_r.has_area() and (comms.visible or not comms.current.is_empty() or not comms.pending.is_empty())
+	if comms_active:
+		avoid.append(comms_slot_r)
+	if tipcard != null and is_instance_valid(tipcard) and tipcard.visible:
+		avoid.append(tipcard.get_global_rect())
+	if legend != null and is_instance_valid(legend) and legend.visible:
+		avoid.append(legend.get_global_rect())
+	if _full_log_visible() and log_panel != null and is_instance_valid(log_panel):
+		avoid.append(log_panel.get_global_rect())
+	if banner_up:
+		avoid.append(banner_lbl.get_global_rect())
+	if aichip != null and is_instance_valid(aichip) and aichip.visible:
+		avoid.append(aichip.get_global_rect())
+
+	var bounds := Rect2(col.x, top_y, maxf(1.0, col.y - col.x), maxf(1.0, vs.y - top_y - float(s(M))))
+	var pref_rect := Rect2(pref, toast_lbl.size)
+	var pref_ok := bounds.grow(1.0).encloses(pref_rect) and not avoid.any(func(b: Rect2) -> bool: return pref_rect.intersects(b))
+	if pref_ok:
+		toast_lbl.position = pref.round()
+		return
+
+	var gap := float(s(8))
+	var widths: Array[float] = [w]
+	# Measure the clear horizontal gap between left obstacles and right obstacles in the upper band.
+	var left_edge := col.x
+	var right_edge := col.y
+	for ob: Rect2 in avoid:
+		if ob.end.y <= top_y or ob.position.y >= vs.y * 0.62:
+			continue
+		if ob.get_center().x < vs.x * 0.5:
+			left_edge = maxf(left_edge, ob.end.x + gap)
+		else:
+			right_edge = minf(right_edge, ob.position.x - gap)
+	var mid_span := right_edge - left_edge
+	if mid_span >= float(s(220)) and mid_span < w - 1.0:
+		widths.append(mid_span)
+	for step_w in [560.0, 460.0, 380.0, 300.0, 240.0]:
+		var cw := float(s(step_w))
+		if cw < w - 1.0 and cw <= bounds.size.x:
+			widths.append(cw)
+
+	for try_gap: float in [gap, float(s(2)), 0.0]:
+		for cw: float in widths:
+			if cw < natural:
+				toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				toast_lbl.custom_minimum_size.x = cw
+			else:
+				toast_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+				toast_lbl.custom_minimum_size.x = 0.0
+			_refit(toast_lbl)
+			var want := Vector2(clampf((col.x + col.y) * 0.5 - toast_lbl.size.x * 0.5, col.x, maxf(col.x, col.y - toast_lbl.size.x)), top_y)
+			var spot := clear_tip_position(want, toast_lbl.size, bounds, avoid, try_gap)
+			if spot.is_finite():
+				toast_lbl.position = spot.round()
+				return
+
+	# Final fallback if a degenerate window leaves zero clear pixels at any width.
+	var p := tip_spot(pref, toast_lbl.size, col, top_y, maxf(top_y, vs.y - toast_lbl.size.y - float(s(M))), gap, 0.0, avoid)
+	toast_lbl.position = p.round()
 
 
 func over_ui(p: Vector2) -> bool:

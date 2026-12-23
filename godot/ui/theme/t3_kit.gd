@@ -313,8 +313,8 @@ static func art_box(name: String, k: float) -> StyleBoxTexture:
 	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
 	var pad: Array = spec["pad"]
 	sb.content_margin_left = px(float(pad[0]), k)
-	var pad_top := px(float(pad[1]), k)
-	var pad_bot := px(float(pad[3]), k)
+	var pad_top: int = px(float(pad[1]), k)
+	var pad_bot: int = px(float(pad[3]), k)
 	# Issue 4338 (Rule 1): a pressed box shifts content down inside the same total vertical padding. At fractional scales
 	# (e.g. 1440p k = 1.533), rounding top and bottom independently can add 1 px and shift sibling rows in a Container;
 	# lock pressed vertical total to its paired normal box's rounded total.
@@ -323,11 +323,11 @@ static func art_box(name: String, k: float) -> StyleBoxTexture:
 		if ART_SPECS.has(norm_name):
 			var npad: Array = ART_SPECS[norm_name]["pad"]
 			if is_equal_approx(float(pad[1]) + float(pad[3]), float(npad[1]) + float(npad[3])):
-				var norm_total := px(float(npad[1]), k) + px(float(npad[3]), k)
+				var norm_total: int = px(float(npad[1]), k) + px(float(npad[3]), k)
 				pad_bot = maxi(0, norm_total - pad_top)
-	sb.content_margin_top = pad_top
+	sb.content_margin_top = float(pad_top)
 	sb.content_margin_right = px(float(pad[2]), k)
-	sb.content_margin_bottom = pad_bot
+	sb.content_margin_bottom = float(pad_bot)
 	return sb
 
 
@@ -491,22 +491,31 @@ static func reset_offset_transform(node: Control) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	_kill(node, "t3_ot_tween")
-	_kill(node, "t3_ot_hover_tween")
+	node.set_meta("t3_ot_holding", false)
 	node.offset_transform_position = Vector2.ZERO
 	node.offset_transform_scale = Vector2.ONE
 	node.offset_transform_rotation = 0.0
 	node.offset_transform_enabled = false
 
 
+static func _live_hover_y(node: Control) -> float:
+	if node is BaseButton:
+		var b := node as BaseButton
+		if b.is_inside_tree() and b.is_visible_in_tree() and b.is_hovered() and not b.disabled and b.has_meta("t3_hover_lift"):
+			return -float(px(float(b.get_meta("t3_hover_lift", HOVER_LIFT)), float(b.get_meta("t3_k", 1.0))))
+	return 0.0
+
+
 static func _settle_offset_hover(b: BaseButton, hovered: bool, rm = null) -> void:
 	if b == null or not is_instance_valid(b):
 		return
-	if reduce_motion_for(b, rm) or b.disabled or not b.is_inside_tree():
+	if reduce_motion_for(b, rm) or b.disabled or not b.is_inside_tree() or not b.is_visible_in_tree():
 		reset_offset_transform(b)
 		return
-	if b.get_meta("t3_press_hold", false):
+	if b.get_meta("t3_press_hold", false) or b.get_meta("t3_ot_holding", false):
 		return
-	_kill(b, "t3_ot_hover_tween")
+	# Single tween owner ("t3_ot_tween"): stop any in-flight press rebound or hover tween before starting the next.
+	_kill(b, "t3_ot_tween")
 	var k := float(b.get_meta("t3_k", 1.0))
 	var lift := float(b.get_meta("t3_hover_lift", HOVER_LIFT))
 	var target := Vector2(0.0, -float(px(lift, k))) if hovered else Vector2.ZERO
@@ -515,13 +524,24 @@ static func _settle_offset_hover(b: BaseButton, hovered: bool, rm = null) -> voi
 	elif not b.offset_transform_enabled:
 		return
 	var tw := b.create_tween()
-	b.set_meta("t3_ot_hover_tween", tw)
+	b.set_meta("t3_ot_tween", tw)
+	tw.set_parallel(true)
 	tw.tween_property(b, "offset_transform_position", target, HOVER_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(b, "offset_transform_scale", Vector2.ONE, HOVER_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.set_parallel(false)
 	tw.tween_callback(func() -> void:
-		b.remove_meta("t3_ot_hover_tween")
-		if not hovered and not b.get_meta("t3_press_hold", false) and b.offset_transform_position.is_equal_approx(Vector2.ZERO) \
-				and b.offset_transform_scale.is_equal_approx(Vector2.ONE):
-			b.offset_transform_enabled = false)
+		if not is_instance_valid(b):
+			return
+		b.remove_meta("t3_ot_tween")
+		if not b.is_visible_in_tree() or b.disabled:
+			reset_offset_transform(b)
+			return
+		if not b.get_meta("t3_press_hold", false) and not b.get_meta("t3_ot_holding", false):
+			if hovered and not b.is_hovered():
+				_settle_offset_hover(b, false, rm)
+				return
+			if b.offset_transform_position.is_equal_approx(Vector2.ZERO) and b.offset_transform_scale.is_equal_approx(Vector2.ONE):
+				b.offset_transform_enabled = false)
 
 
 # Subtle visual-only hover poise and press detent on any BaseButton. Never moves Container layout rects or hitboxes.
@@ -532,37 +552,61 @@ static func wire_hover_offset(b: BaseButton, k := 1.0, lift := HOVER_LIFT) -> Ba
 		b.set_meta("t3_hover_ot_wired", true)
 		b.mouse_entered.connect(func() -> void: _settle_offset_hover(b, true))
 		b.mouse_exited.connect(func() -> void: _settle_offset_hover(b, false))
+		b.hidden.connect(func() -> void: reset_offset_transform(b))
+		b.visibility_changed.connect(func() -> void:
+			if is_instance_valid(b) and not b.is_visible_in_tree():
+				reset_offset_transform(b))
 		if not b.has_meta("t3_press_wired"):
 			b.pressed.connect(func() -> void: press_detent(b, float(b.get_meta("t3_k", 1.0))))
 	return b
 
 
 # Visual-only mechanical press detent (1.5 px downward nudge + centered micro-compression), strictly disabled under Reduce Motion.
+# Evaluates live hover state AFTER PRESS_HOLD finishes so a pointer exit or parent hide during press never leaves a button lifted.
 static func press_detent(node: Control, k := 1.0, rm = null) -> Tween:
 	if node == null or not is_instance_valid(node):
 		return null
 	_kill(node, "t3_ot_tween")
-	_kill(node, "t3_ot_hover_tween")
-	if reduce_motion_for(node, rm) or not node.is_inside_tree():
+	if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.is_visible_in_tree():
 		reset_offset_transform(node)
 		return null
 	_arm_offset_transform(node)
+	node.set_meta("t3_ot_holding", true)
 	node.offset_transform_position = Vector2(0.0, float(px(PRESS_NUDGE, k)))
 	node.offset_transform_scale = Vector2(PRESS_SCALE, PRESS_SCALE)
 	var tw := node.create_tween()
 	node.set_meta("t3_ot_tween", tw)
 	tw.tween_interval(PRESS_HOLD)
-	var end_y := 0.0
-	if node is BaseButton and (node as BaseButton).is_hovered() and not (node as BaseButton).disabled and node.has_meta("t3_hover_lift"):
-		end_y = -float(px(float(node.get_meta("t3_hover_lift", HOVER_LIFT)), k))
-	tw.set_parallel(true)
-	tw.tween_property(node, "offset_transform_position", Vector2(0.0, end_y), PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.tween_property(node, "offset_transform_scale", Vector2.ONE, PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tw.set_parallel(false)
 	tw.tween_callback(func() -> void:
+		if not is_instance_valid(node):
+			return
+		node.set_meta("t3_ot_holding", false)
 		node.remove_meta("t3_ot_tween")
-		if node.offset_transform_position.is_equal_approx(Vector2.ZERO) and node.offset_transform_scale.is_equal_approx(Vector2.ONE):
-			node.offset_transform_enabled = false)
+		if reduce_motion_for(node, rm) or not node.is_inside_tree() or not node.is_visible_in_tree():
+			reset_offset_transform(node)
+			return
+		var end_y := _live_hover_y(node)
+		var rebound := node.create_tween()
+		node.set_meta("t3_ot_tween", rebound)
+		rebound.set_parallel(true)
+		rebound.tween_property(node, "offset_transform_position", Vector2(0.0, end_y), PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		rebound.tween_property(node, "offset_transform_scale", Vector2.ONE, PRESS_RETURN).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		rebound.set_parallel(false)
+		rebound.tween_callback(func() -> void:
+			if not is_instance_valid(node):
+				return
+			node.remove_meta("t3_ot_tween")
+			if not node.is_visible_in_tree():
+				reset_offset_transform(node)
+				return
+			if end_y != 0.0 and is_zero_approx(_live_hover_y(node)):
+				if node is BaseButton:
+					_settle_offset_hover(node as BaseButton, false, rm)
+				else:
+					reset_offset_transform(node)
+				return
+			if node.offset_transform_position.is_equal_approx(Vector2.ZERO) and node.offset_transform_scale.is_equal_approx(Vector2.ONE):
+				node.offset_transform_enabled = false))
 	return tw
 
 
@@ -625,11 +669,13 @@ static func enter_offset(node: Control, k := 1.0, rm = null, with_scan := true) 
 		var stw := scan.create_tween()
 		scan.set_meta("t3_scan_tween", stw)
 		scan.position.y = 0.0
-		stw.tween_method(func(y: float) -> void:
+		var target_h := node.size.y
+		var step_scan := func(y: float) -> void:
 			if not is_instance_valid(scan):
 				return
 			scan.position.y = y
-			scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
+			scan.queue_redraw()
+		stw.tween_method(step_scan, 0.0, target_h, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
 	return tw
 
 
