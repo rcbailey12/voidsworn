@@ -668,6 +668,7 @@ func open_key_bindings() -> void:
 	var rm := bool(main.settings.get("reduce_motion", false)) if main != null and "settings" in main and main.settings is Dictionary else false
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, false, _on_key_bindings_changed, _on_key_bindings_closed)
 	if settings_panel != null and is_instance_valid(settings_panel):
+		PauseMenu.T3.enter(settings_panel, k, true)   # ends its entrance, waiting or half way: that would show it again
 		settings_panel.visible = false
 
 
@@ -722,6 +723,8 @@ func _rebuild() -> void:
 	_bg.modulate.a = bg_a
 	_shade.color.a = shade_a
 	if had_settings:
+		if _settings_focus == "":
+			_settings_focus = "sound"   # a rebuild is not a fresh opening: no entrance and no cue, as in the pause menu
 		_settings()
 	if had_key_bindings:
 		open_key_bindings()

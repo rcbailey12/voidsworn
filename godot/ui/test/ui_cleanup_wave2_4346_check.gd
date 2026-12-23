@@ -4,7 +4,8 @@ extends SceneTree
 ##      Settings hides while the drawer is up. Esc, Back, Done and a click beside it each bring Settings back with the
 ##      keyboard on its Key bindings row. Esc while a row listens only stops the listening. A new window size or UI scale
 ##      keeps Settings hidden, and the Settings that comes back is laid out like a freshly opened one. Closing Settings
-##      takes the drawer along, and the next opening shows.
+##      takes the drawer along, and the next opening shows. All of it with motion on (the player's default) and at Normal
+##      with Reduce Motion: Settings' entrance, still waiting for its frame or half way, never brings it back in sight.
 ##   2. The loss record, the debrief's loss list and timeline, and the ship stats read with no pipe or middot walls, and
 ##      the stats line up in two columns.
 ##   3. A victory where no protocol fired says nothing about it, and with no ship report has no empty report to open.
@@ -23,11 +24,12 @@ const StaticCaches := preload("res://render/static_caches.gd")
 const SIZE := Vector2i(1920, 1080)
 const OTHER_SIZE := Vector2i(1600, 900)
 const SCALES := [1.0, 1.3]
+const WATCH_MS := 300   # past the kit's whole entrance (SCAN_TIME, 0.18 s)
 
 
 class FakeMain extends Node:
 	var settings := {"sound": false, "music": false, "quality": "low", "fullscreen": false, "tips": true, "ui_scale": 1.0,
-		"reduce_motion": true}
+		"reduce_motion": false}
 	var saves := 0
 
 	func has_campaign() -> bool: return false
@@ -88,7 +90,8 @@ func _run() -> void:
 	root.size = SIZE
 	for pause: bool in [true, false]:
 		for scale: float in SCALES:
-			await _check_nested(pause, scale)
+			await _check_nested(pause, scale, false)
+		await _check_nested(pause, 1.0, true)
 	UiScale.set_player(1.0)
 	root.size = SIZE
 	C = Campaign.new()
@@ -115,12 +118,13 @@ func _run() -> void:
 
 # ---------------------------------------------------------------- 1: Key bindings over Settings
 
-func _check_nested(pause: bool, scale: float) -> void:
-	var tag := "%s at %.1f" % ["pause menu" if pause else "title", scale]
+func _check_nested(pause: bool, scale: float, calm: bool) -> void:
+	var tag := "%s at %.1f%s" % ["pause menu" if pause else "title", scale, ", Reduce Motion" if calm else ""]
 	root.size = SIZE
 	UiScale.set_player(scale)
 	var main := FakeMain.new()
 	main.settings["ui_scale"] = scale
+	main.settings["reduce_motion"] = calm
 	root.add_child(main)
 	var host := Host.new()
 	host.pause = pause
@@ -134,8 +138,24 @@ func _check_nested(pause: bool, scale: float) -> void:
 	await _frames()
 	host.open_settings()
 	await _frames(6)
+	await _settled(host)
 	check(host.settings_panel() != null and host.settings_panel().is_visible_in_tree(), tag + ": Settings opens")
 	var fresh := _layout(host.settings_panel())
+
+	# Key bindings asked for before Settings' entrance has started (the same frame), then while it is still dropping in
+	for wait: int in [0, 2]:
+		var at := "%s, Key bindings %s" % [tag, "in the same frame as Settings" if wait == 0 else "while Settings drops in"]
+		host.close_settings()
+		await _frames()
+		host.open_settings()
+		await _frames(wait)
+		_keys_row(host).grab_focus()   # as a press on Configure does
+		_keys_row(host).pressed.emit()
+		await _stays_hidden(host, at)
+		_check_covered(host, at)
+		await _leave_keys(host, "Esc")
+		_check_back(host, at)
+		check(_layout(host.settings_panel()) == fresh, at + ": Settings comes back in its place")
 
 	for way: String in ["Esc", "BackButton", "DoneButton", "a click beside it"]:
 		var at := "%s, closed by %s" % [tag, way]
@@ -151,7 +171,7 @@ func _check_nested(pause: bool, scale: float) -> void:
 
 	var old := host.drawer()
 	host.rebuild()   # what a new UI scale does
-	await _frames(6)
+	await _stays_hidden(host, tag + ", rebuilt")
 	check(not is_instance_valid(old) and host.drawer() != null, tag + ": a rebuild brings Key bindings back")
 	_check_covered(host, tag + ", rebuilt")
 	await _leave_keys(host, "Esc")
@@ -164,7 +184,7 @@ func _check_nested(pause: bool, scale: float) -> void:
 	var until := Time.get_ticks_msec() + 5000   # the title waits a moment before it follows a new window size
 	while is_instance_valid(old) and Time.get_ticks_msec() < until:
 		await process_frame
-	await _frames(6)
+	await _stays_hidden(host, tag + ", resized")
 	check(not is_instance_valid(old) and host.drawer() != null, tag + ": a new window size rebuilds with Key bindings up")
 	_check_covered(host, tag + ", resized")
 	await _leave_keys(host, "DoneButton")
@@ -186,6 +206,25 @@ func _check_nested(pause: bool, scale: float) -> void:
 	host.node.queue_free()
 	main.queue_free()
 	await _frames()
+
+
+func _settled(host: Host) -> void:
+	var until := Time.get_ticks_msec() + 3000
+	while host.settings_panel().get_meta("t3_state", &"") != &"entered" and Time.get_ticks_msec() < until:
+		await process_frame
+
+
+# Every frame until the entrance would be over, not only the last one.
+func _stays_hidden(host: Host, tag: String) -> void:
+	var shown := 0
+	var until := Time.get_ticks_msec() + WATCH_MS
+	var frames := 0
+	while frames < 6 or Time.get_ticks_msec() < until:
+		await process_frame
+		frames += 1
+		if host.settings_panel() == null or host.settings_panel().visible:
+			shown += 1
+	check(shown == 0, "%s: Settings never shows behind Key bindings (%d of %d frames)" % [tag, shown, frames])
 
 
 func _open_keys(host: Host, tag: String) -> void:

@@ -579,6 +579,7 @@ func open_key_bindings() -> void:
 		return
 	key_bindings_drawer = KeyBindingsDrawer.open(root, k, _reduce_motion(), false, _on_keys_changed, _on_keys_closed)
 	if is_instance_valid(settings_panel):
+		T3.enter(settings_panel, k, true)   # ends its entrance, waiting or half way: that would show it again
 		settings_panel.visible = false
 
 
