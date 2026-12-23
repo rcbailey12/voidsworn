@@ -1,9 +1,10 @@
 'use strict';
-// Issue 4387: the "Where Ryan Plays" job. Pure Node and Python, no GPU, no Godot, no network. Every file it writes is in a
-// scratch folder it removes, with a made-up home folder, so Ryan's gpu_go.txt, Desk and game profile are never opened.
+// Issue 4387: the "Where Ryan Plays" job. CPU only, no network. Every file it writes is in a scratch folder it removes, with
+// a made-up home folder and profile, so Ryan's gpu_go.txt, Desk and game profile are never opened. Where Godot and an
+// imported project are at hand it also runs the capture script's own headless --selftest.
 // Found by run_all_checks.js through its name.
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,6 +16,7 @@ const BAT = 'tools/pc/jobs/where_ryan_plays.bat';
 const PY = 'tools/pc/jobs/where_ryan_plays_sheets.py';
 const GD = 'godot/bench/where_ryan_plays.gd';
 const SHA = 'a'.repeat(40);
+const VERSION = '0123456789ab';   // tools_live folders are 12 characters of main's tools tree
 const GROUPS = ['ships', 'sun_stills', 'sun_clip', 'flagships', 'craft_trails', 'stopped_wake', 'one_shot_kill', 'battle_end_kill'];
 const SHIPS = ['V18_51', 'V16_37', 'I8_37', 'D20_23', 'D22_23', 'H8_23', 'C14s_23', 'B22_11'];
 const FLAGSHIPS = ['V17_37', 'H10_23', 'C16s_23', 'I16_11', 'D22_23', 'B22_11'];
@@ -81,6 +83,9 @@ check('the driver refuses a real profile and draws every group that is not the l
   for (const g of plan.groups.filter(g => g.driver !== 'look_bench')) assert(gd.includes('"' + g.id + '"'), g.id + ' is not in the driver');
   assert.match(gd, /quit\(3 if blocks else 4\)/);
   assert.match(gd, /hs_spin_offset/);
+  // both are run for real by --selftest below, where there is a Godot
+  assert.match(gd, /"3_core", func\(\) -> bool: return core_gone\(b\.gfx, victim\)/, 'the core still must wait for the real core');
+  assert.match(gd, /func core_gone[\s\S]{0,260}not ship\.death_core_pending/);
   assert.match(read(GD + '.uid'), /^uid:\/\/[a-y0-8]{10,13}\r?\n$/);
 });
 check('the bench README names the job, every group and the dry run', () => {
@@ -99,6 +104,13 @@ check('the job is CRLF, queued as staged, and has no solo step', () => {
   assert.match(steps, /^set "OJ_SLOTS=1"$/m);
   assert.match(steps, /^set "OJ_SLOT_KIND=gpu"$/m);
   assert.match(steps, /^set "JW_CAPTURE_FIRST=1"$/m);
+});
+check('the job takes its head, gate and gpu_go.txt check only from the installed version the queue prepared', () => {
+  assert.doesNotMatch(steps, /current\.txt|set "HEAD=%OPUS_JOB_HEAD%"/);
+  assert.match(steps, /^set "LIVE=%USERPROFILE%\\Downloads\\voidsworn_test\\tools_live\\%TLV%\\pc"$/m);
+  assert.match(steps, /^set "HEAD=%LIVE%\\jobs\\opus_job_head\.bat"$/m);
+  assert.match(steps, /"%LIVE%\\jobs\\where_ryan_plays_sheets\.py" gate --commit %PIN_HEAD% /);
+  assert.match(steps, /-File "%LIVE%\\capture_preflight\.ps1" -Gpu /);
 });
 check('the job never turns the real profile on and never writes to the Desk', () => {
   assert.doesNotMatch(steps, /set\s+"?PC_REAL_PROFILE/i);
@@ -125,25 +137,25 @@ check('the job draws the shot list: the same ships and cameras, and one step a g
   for (const hull of [...SHIPS, ...FLAGSHIPS]) assert(need.includes(hull), hull + ' is not required up front');
 });
 
-// ------------------------------------------------------------------ the gate and the sheets, in Python
+// ------------------------------------------------------------------ the gate, in Python with a made-up GitHub
 const py = require('./find_python').findPython(['PIL']);
-const PROBE = String.raw`
-import json, pathlib, sys
+const PROBE_HEAD = String.raw`
+import json, os, pathlib, shutil, subprocess, sys
 sys.dont_write_bytecode = True
 root, temp = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 sys.path.insert(0, str(root / 'tools/pc/jobs'))
 import where_ryan_plays_sheets as w
-from PIL import Image
-SHA, OLD = 'a' * 40, 'b' * 40
+SHA, OLD = 'a1' * 20, 'b2' * 20
 
 def refused(call, *words):
     try:
-        call()
+        got = call()
     except w.Refused as exc:
-        assert all(word in str(exc) for word in words), exc
+        assert all(word in str(exc) for word in words), (words, str(exc))
         return
-    raise AssertionError('not refused: %s' % (words,))
-
+    raise AssertionError('not refused: %s gave %s' % (words, got))
+`;
+const GATE_PROBE = PROBE_HEAD + String.raw`
 # what needs no network
 home = temp / 'home'
 go = home / 'Downloads/voidsworn_test/gpu_go.txt'
@@ -157,133 +169,359 @@ for line, clear in (('GPU cleared', True), ('GPU cleared: Board, by hand', True)
 go.write_text('GPU cleared', encoding='utf-8')
 for bad in ('', 'a' * 7, 'a' * 39, 'a' * 41, 'A' * 40, 'main', SHA + '\n'):
     assert '40-character' in w.local_refusal(bad, env), bad
-assert 'PC_REAL_PROFILE' in w.local_refusal(SHA, dict(env, PC_REAL_PROFILE='1'))
+real = dict(env)
+real['PC_REAL_PROFILE'] = 'yes'
+assert 'PC_REAL_PROFILE' in w.local_refusal(SHA, real)
 def no_network(*a):
     raise AssertionError('asked GitHub before the local checks passed')
 refused(lambda: w.gate('a' * 7, env, no_network), '40-character')
-refused(lambda: w.gate(SHA, dict(env, PC_REAL_PROFILE='1'), no_network), 'PC_REAL_PROFILE')
+refused(lambda: w.gate(SHA, real, no_network), 'PC_REAL_PROFILE')
 refused(lambda: w.gate(SHA, {'USERPROFILE': str(temp / 'nobody')}, no_network), 'gpu_go')
 
 # what GitHub says
+clock = [0]
 def note(body, who=w.OWNER):
-    return {'user': {'login': who}, 'body': body}
-def github(comments=(), reviews=(), head=SHA, base='main', conclusion='success', job='All checks', job_ends='success'):
+    clock[0] += 1
+    return {'user': {'login': who}, 'body': body, 'created_at': '2026-01-01T%02d:%02d:00Z' % divmod(clock[0], 60)}
+def review(state, body='', on=SHA):
+    said = note(body)
+    return {'user': said['user'], 'body': body, 'state': state, 'commit_id': on, 'submitted_at': said['created_at']}
+def pull(number=7, **changes):
+    base = {'number': number, 'state': 'open', 'merged_at': None, 'base': {'ref': 'main'},
+            'head': {'sha': SHA, 'ref': 'opus/issue-1', 'repo': {'full_name': w.REPO}}}
+    base['head'].update(changes.pop('head', {}))
+    return dict(base, **changes)
+def github(comments=(), reviews=(), pulls=None, conclusion='success', job='All checks', job_ends='success'):
     def api(route, pages=None):
-        if '/pulls?' in route:
-            return [{'number': 7, 'head': {'sha': head}, 'base': {'ref': base}}]
+        if route.startswith('repos/%s/commits/' % w.REPO):
+            return pulls or [pull()]
         if '/runs?' in route:
+            assert 'branch=opus%2Fissue-1' in route, route
             return {'workflow_runs': [{'id': 5, 'run_attempt': 2, 'head_sha': SHA, 'status': 'completed', 'conclusion': conclusion}]}
         if '/jobs?' in route:
             assert '/attempts/2/' in route
             return [{'name': job, 'head_sha': SHA, 'status': 'completed', 'conclusion': job_ends}]
-        return list(comments if '/comments?' in route else reviews)
+        rows = comments if '/comments?' in route else reviews
+        return list(rows if isinstance(rows, (list, tuple)) else rows[int(route.split('/')[4])])
     return lambda: w.gate(SHA, env, api)
-passed = note('Neon blind review R3: CODE PASS at ' + SHA)
-assert github([passed])()['passed_by'] == ['Neon']
-for body in ('Neon (review): PASS at ' + SHA, 'Astra blind review R2: CODE PASS at ${'`'}' + SHA + '${'`'}', '**Artoo’s review: MERGE** on PR 7 at ' + SHA):
-    assert github([note(body)])()['pr'] == 7, body
-assert github([], [{'user': {'login': w.OWNER}, 'state': 'APPROVED', 'commit_id': SHA}])()['commit'] == SHA
-refused(github(), 'no review has passed')
-refused(github([passed], head=OLD), 'pull request')
-refused(github([passed], base='other'), 'pull request')
-refused(github([passed], conclusion='failure'), 'All checks')
-refused(github([passed], job='Lint'), 'All checks')
-refused(github([passed], job_ends='skipped'), 'All checks')
-refused(github([note('Neon blind review R3: CODE PASS at ' + OLD)]), 'no review has passed')
-refused(github([note('Neon blind review R3: CODE PASS')]), 'no review has passed')
-refused(github([note(passed['body'], 'stranger')]), 'no review has passed')
-refused(github([note('I think this should PASS at ' + SHA)]), 'no review has passed')
-refused(github([passed, note('Artoo (technical review): FIX FIRST at ' + SHA)]), 'Artoo')
-refused(github([passed, note('**Artoo’s review: FIX FIRST** on PR 7')]), 'Artoo')
-refused(github([passed, note('Neon blind review R4: FIX FIRST at ' + SHA)]), 'Neon')
-refused(github([passed], [{'user': {'login': w.OWNER}, 'state': 'CHANGES_REQUESTED', 'commit_id': OLD}]), 'GitHub review')
-assert github([note('Neon blind review R2: FIX FIRST at ' + OLD), passed])()['passed_by'] == ['Neon']
+passed = 'Neon blind review R3: CODE PASS at ' + SHA
+
+# headers reviewers really post, each a plain technical pass of one commit
+for seat, body in (('Neon', passed), ('Codex', 'Codex (review): CODE PASS at ' + SHA), ('Astra', 'Codex Astra (review): CODE PASS at ' + SHA),
+                   ('Opus', 'Opus via Antigravity (review): CODE PASS at ' + SHA), ('Astra', 'Astra 5.6 blind review R2 | CODE PASS | ' + SHA),
+                   ('Astra', 'CODE PASS | Astra 5.6 blind review R2 | ' + SHA), ('Opus', '**Opus 5.6 blind review R1 (head ' + SHA + '):** CODE PASS'),
+                   ('Neon', '## Neon blind review R2\n\n**Verdict: CODE PASS** (pinned to ${'`'}' + SHA + '${'`'})'),
+                   ('Neon', '### Neon blind review R1: CODE PASS at head ${'`'}' + SHA + '${'`'} (PR #7, Issue #1, Refs #2)'),
+                   ('Artoo', '**Artoo\u2019s review: CODE PASS** at ' + SHA), ('Board', 'Board (review): MERGE at ' + SHA)):
+    assert github([note(body)])()['passed_by'] == [seat], body
+# blocker 2: one exact commit, and only a technical pass
+for body in ('Neon blind review R3: CODE PASS at ' + OLD + ' (next head ' + SHA + ')', 'Neon blind review R3: CODE PASS at ' + SHA + ' (delta from ' + OLD + ')',
+             'Neon blind review R3: CODE PASS at ' + SHA + ' (delta b2b2b2b2b..a1a1a1a1a)', 'Neon blind review R3: CODE PASS at ' + OLD,
+             'Neon blind review R3: CODE PASS', 'Neon blind review R3: CODE PASS at a1a1a1a1a1', 'Neon blind review R3: NOT CODE PASS at ' + SHA,
+             'Neon blind review R3: CODE PASS pending at ' + SHA, 'Neon blind review R3: CODE PASS withdrawn at ' + SHA,
+             'Neon (visual review): PASS at ' + SHA, 'Neon (visual review): CODE PASS at ' + SHA, 'Neon look r2: PASS at ' + SHA, 'Neon (review): PASS at ' + SHA,
+             'Neon (review): MERGE at ' + SHA, 'Merged PR #7 at ' + SHA + ' (dual blind review CODE PASS: Neon and Astra)', 'I think this should PASS at ' + SHA,
+             '> ' + passed, 'Builder note\n' + passed):
+    refused(github([note(body)]), 'no code review has passed')
+refused(github([note(passed, 'stranger')]), 'no code review has passed')
+refused(github([note('Neon blind review R3: CODE PASS at ' + SHA + ' (delta from ' + OLD + ')')]), 'exactly this one commit')
+# blocker 2: every hold word, in every header a seat uses, from a comment or the body of a review
+HOLDS = ('FIX FIRST', 'BLOCKING', 'REQUEST CHANGES', 'CHANGES REQUESTED', 'APPROVE WITH CHANGES', 'DO NOT MERGE', 'COMBINE FIRST')
+SAID = ('Astra (review): %s at ' + SHA, '## Astra blind review R4: %s at ' + SHA, '**Codex Astra (review):** %s at ${'`'}' + SHA + '${'`'}', '%s | Astra 5.6 blind review R4 | ' + SHA,
+        '### Astra blind review R4\n\n**Verdict: %s** (commit ' + SHA + ')', 'Astra (visual review): %s at ' + SHA, 'Astra look r2: %s', 'Astra blind review R4: %s',
+        'Astra (review): %s at ' + SHA + ' (was ' + OLD + ')')
+for word in HOLDS:
+    for shape in SAID:
+        body = shape % word
+        refused(github([note(passed), note(body)]), 'held at', 'Astra')
+        refused(github([note(body), note(passed)]), 'held at', 'Astra')
+        refused(github([note(passed)], [review('COMMENTED', body)]), 'held at', 'Astra')
+refused(github([note(passed), note('Opus via Antigravity (review): fix first at ' + SHA)]), 'Opus')
+refused(github([note(passed), note('**Artoo\u2019s review: R2 still FIX FIRST** at ' + SHA)]), 'Artoo')
+refused(github([note(passed), note('Blind review R4: FIX FIRST at ' + SHA)]), 'no name')
+refused(github([note(passed), note('DO NOT MERGE')]), 'no name')
+refused(github([note(passed), note('Neon blind review R4: FIX FIRST at ' + SHA)]), 'Neon')
+refused(github([note(passed), note('Neon blind review R4: CODE PASS at ' + SHA + ' withdrawn')]), 'no code review has passed')
+refused(github([note(passed)], [review('CHANGES_REQUESTED', on=OLD)]), 'GitHub review')
+# a visual pass lifts a visual hold and never a technical one
+astra = lambda body: note('Astra ' + body + ' at ' + SHA)
+refused(github([note(passed), astra('blind review R1: FIX FIRST'), astra('(visual review): PASS')]), 'Astra (code')
+assert github([note(passed), astra('(visual review): FIX FIRST'), astra('(visual review): PASS')])()['passed_by'] == ['Neon']
+# and what does not hold: an old commit's hold, a lifted one, and a comment that only talks about one
+for comments in ([note('Astra blind review R1: FIX FIRST at ' + OLD), note(passed)], [astra('blind review R1: FIX FIRST'), astra('blind review R2: CODE PASS'), note(passed)],
+                 [note(passed), note('**Artoo\u2019s review:** the immediate blocking timeout is gone at ' + SHA)], [note(passed), note('R2 pushed. All FIX FIRST items are done.')]):
+    assert 'Neon' in github(comments)()['passed_by'], comments
+assert github([], [review('APPROVED')])()['passed_by'] == ['GitHub review']
+assert github([], [review('CHANGES_REQUESTED'), review('APPROVED', 'Board (review): MERGE at ' + SHA)])()['commit'] == SHA
+for said in ([review('APPROVED', on=OLD)], [review('APPROVED', 'Neon (visual review): PASS at ' + SHA)], [review('APPROVED', 'Board (review): MERGE at ' + OLD)], [review('DISMISSED')]):
+    refused(github([], said), 'no code review has passed')
+refused(github([note(passed)], [review('CHANGES_REQUESTED'), review('DISMISSED')]), 'GitHub review')
+# blocker 2: which pull request counts
+for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
+    refused(github([note(passed)], pulls=[pull(**wrong)]), 'no open or merged pull request')
+assert github([note(passed)], pulls=[pull(state='closed', merged_at='2026-01-01T00:00:00Z')])()['pr'] == 7
+refused(github({7: [note(passed)], 8: [note('Astra blind review R1: FIX FIRST at ' + SHA)]}, pulls=[pull(), pull(8)]), 'Astra (code, PR 8)')
+# the checks
+refused(github([note(passed)], conclusion='failure'), 'All checks')
+refused(github([note(passed)], job='Lint'), 'All checks')
+refused(github([note(passed)], job_ends='skipped'), 'All checks')
 refused(lambda: w.gate(SHA, env, lambda *a: {'message': 'rate limited'}), 'does not understand')
 
-# where a packet may go
+# where a packet may go, and what a receipt may name
 for desk in ('C:/Users/x/Downloads/voidsworn_test/desk', 'C:\\Users\\x\\Downloads\\Voidsworn_Test\\DESK\\batch', '/h/voidsworn_test/x/../desk'):
     assert w.is_desk(desk), desk
     refused(lambda: w.packet_folder(desk), 'never in')
 refused(lambda: w.packet_folder(home / 'Downloads/voidsworn_test'), 'never in')
 assert not w.is_desk(home / 'Downloads/voidsworn_test/where_ryan_plays/out_1/desk')
+for bad in ('', '.', '..', '../x', '..\\x', 'a/b', 'a\\b', 'C:x', '/x', 'x.png.', 'x ', 'NUL', 'con.png', 'a..b', 'x\n', None, 7):
+    try:
+        w.leaf(bad)
+    except ValueError:
+        continue
+    raise AssertionError('%r was taken as a file name' % (bad,))
+assert w.leaf('stopped_wake_c26_D22_23_way.png')
+print('PROBE_OK')
+`;
 
-# one group drawn, seven missing: the good one is kept whole and the packet says what is not there
-plan = w.load_plan()
-row = next(g for g in plan['groups'] if g['id'] == 'flagships')
-tools = w.picture_tools()
-raw, out = temp / 'raw', temp / 'out_1'
+// ------------------------------------------------------------------ the packet, from made-up pictures
+const PACKET_PROBE = PROBE_HEAD + String.raw`
+from PIL import Image
+plan, tools = w.load_plan(), w.picture_tools()
+plan['resolution'] = [480, 270]   # small pictures: only the size check reads this
+raw, count = temp / 'raw', [0]
 def source(commit):
     one = {'source_commit': commit, 'source_dirty': False, 'source_diff_sha256': '', 'source_dirty_files': {}, 'stage': 'pre-merge capture'}
     return dict(one, picture_name='t', date='2026-01-01T00:00:00Z', image_sha256='0' * 64, sources=[one])
-def draw(commit):
-    stills = []
-    for i, ship in enumerate(row['ships']):
-        name = '%s.png' % ship['code']
-        tall = Image.new('RGB', (row['size'][0], row['size'][1] + 200))
-        tall.paste(Image.effect_noise(tuple(row['size']), 50 + i).convert('RGB'), (0, 0))
-        tools.save_picture(tall, raw / 'flagships' / name, 'pre-merge capture', sources=[source(commit)])
-        stills.append({'file': name, 'sheet': 'flagships', 'code': ship['code'], 'label': ship['tpl'], 'size': row['size']})
-    (raw / 'flagships/receipt.json').write_text(json.dumps({'schema': 1, 'group': 'flagships', 'commit': SHA, 'rehearsal': False,
-        'stills': stills, 'clips': [], 'facts': {}, 'problems': [], 'ok': True}), encoding='utf-8')
-draw(SHA)
-assert w.build(raw, out, SHA, 'no-ffmpeg') == 1
-packet = json.loads((out / 'desk/packet.json').read_text(encoding='utf-8'))
-assert packet['complete'] is False and packet['commit'] == SHA
-assert [k for k, g in packet['groups'].items() if g['ok']] == ['flagships'], packet['groups']
-sheets = [f for f in packet['files'] if f['kind'] == 'sheet']
-assert len(sheets) == 1 and sheets[0]['codes'] == sorted(s['code'] for s in row['ships'])
-assert sheets[0]['width'] == 1280 and sheets[0]['height'] <= 720
-crops = [f for f in packet['files'] if f['kind'] == 'crop']
-assert len(crops) == 6 and all((f['width'], f['height']) == tuple(row['size']) for f in crops)
-with Image.open(raw / 'flagships/V17_37.png') as a, Image.open(out / 'desk' / next(f['path'] for f in crops if f['codes'] == ['V17_37'])) as b:
-    box = (0, 0, *row['size'])
-    assert a.convert('RGB').crop(box).tobytes() == b.convert('RGB').crop(box).tobytes(), 'the crop is not the captured pixels'
-assert w.check(out) == 1
-refused(lambda: w.build(raw, out, SHA, 'no-ffmpeg'), 'own folder')
-refused(lambda: w.build(raw, temp / 'out_2', SHA[:7], 'no-ffmpeg'), '40-character')
-draw(OLD)
-assert w.build(raw, temp / 'out_3', SHA, 'no-ffmpeg') == 1
-assert not json.loads((temp / 'out_3/desk/packet.json').read_text(encoding='utf-8'))['groups']['flagships']['ok'], 'pictures of another commit passed'
+def picture(path, size, commit=SHA, flat=None, below=120):
+    count[0] += 1
+    image = Image.new('RGB', (size[0], size[1] + below), (9, 9, 9))
+    image.paste(Image.new('RGB', tuple(size), flat) if flat else Image.effect_noise(tuple(size), 40 + count[0] % 40).convert('RGB'), (0, 0))
+    tools.save_picture(image, path, 'pre-merge capture', sources=[source(commit)])
+def write(path, data):
+    path.write_text(json.dumps(data), encoding='utf-8')
+def frames(folder, n):
+    """n stamped frames. Only the few the builder opens are drawn one by one; the rest share one picture."""
+    drawn = {0, n // 3, n // 2, 2 * n // 3, n - 1}
+    for i in range(n):
+        path = folder / ('f_%04d.jpg' % i)
+        if i in drawn or i == 1:
+            picture(path, (320, 180), below=0)
+        else:
+            shutil.copyfile(folder / 'f_0001.jpg', path)
+            shutil.copyfile(tools.sidecar(folder / 'f_0001.jpg'), tools.sidecar(path))
+rows = {row['id']: row for row in plan['groups']}
+for gid, row in rows.items():
+    stills, clips, _ = w.planned(row, plan)
+    folder = raw / gid
+    if gid == 'ships':
+        listed = []
+        for code in row['codes']:
+            for cam in row['cams']:
+                name = 'fleet/world/%s_%d.png' % (code, cam)
+                picture(folder / name, (240, 144) if cam == 170 else (480, 270), below=0)
+                listed.append({'code': code, 'cam': cam, 'sky': row['sky'], 'file': name})
+        write(folder / 'bench.json', {'commit': SHA, 'stills': listed})
+        continue
+    size = row.get('size', plan['resolution'])
+    for name in stills:
+        picture(folder / name, size)
+    for name, (_, least, _) in clips.items():
+        frames(folder / name, least)
+    write(folder / 'receipt.json', {'schema': 1, 'group': gid, 'commit': SHA, 'rehearsal': False, 'facts': {}, 'problems': [], 'ok': True,
+        'stills': [{'file': f, 'sheet': sheet, 'code': code, 'label': 'x', 'size': size} for f, (code, sheet) in stills.items()],
+        'clips': [{'id': c, 'code': code, 'label': 'x', 'fps': 30, 'frames': least, 'bad': 0, 'cues': []} for c, (code, least, _) in clips.items()]})
+def ffmpeg(self, *args):   # stands in for the encoder: the "mp4" holds how many frames went in
+    if args[-1].endswith('.mp4'):
+        pathlib.Path(args[-1]).write_text(str(len(list(pathlib.Path(args[args.index('-i') + 1]).parent.glob('f_*.jpg')))))
+    return 'frame= %s' % pathlib.Path(args[-1] if args[-1].endswith('.mp4') else args[args.index('-i') + 1]).read_text()
+w.Packet.run_ffmpeg = ffmpeg
 
-# a finished packet with one sheet a pixel too tall
-for height in (720, 721):
-    desk = temp / ('tall_%d' % height) / 'desk'
-    (desk / 'sheets').mkdir(parents=True)
-    Image.new('RGB', (1280, height), (40, 60, 80)).save(desk / 'sheets/x.png')
-    (desk / 'packet.json').write_text('{"complete": true, "files": []}', encoding='utf-8')
+def job(out, groups, logs=None, steps=None):
+    """The two things the job file leaves beside the raw pictures."""
+    out.mkdir()
+    done = {g: 'LOOK_BENCH_DONE\n' if g == 'ships' else 'WHERE_RYAN_PLAYS_DONE %s\n' % g for g in groups}
+    for g, text in dict(done, **(logs or {})).items():
+        if text is not None:
+            (out / (g + '.txt')).write_text(text, encoding='utf-8')
+    (out / 'steps.txt').write_text(''.join('%s 0\n' % g for g in groups) if steps is None else steps, encoding='utf-8')
+    return out
+def packet_of(out):
+    return json.loads((out / 'desk/packet.json').read_text(encoding='utf-8'))
+
+# the positive control: everything the plan asks for, and nothing else, is a complete packet
+full = job(temp / 'full', rows)
+assert w.build(raw, full, SHA, 'x', plan) == 0, packet_of(full)['groups']
+whole = packet_of(full)
+assert whole['complete'] is True and whole['commit'] == SHA and all(g['ok'] for g in whole['groups'].values()) and len(whole['groups']) == 8
+kinds = {k: [f for f in whole['files'] if f['kind'] == k] for k in ('sheet', 'crop', 'clip')}
+assert (len(kinds['sheet']), len(kinds['crop']), len(kinds['clip'])) == (18, 24 + 4 + 6 + 12 + 12 + 4 + 5, 6), {k: len(v) for k, v in kinds.items()}
+assert all(f['width'] == 1280 and f['height'] <= 720 for f in kinds['sheet'])
+assert next(f for f in kinds['clip'] if f['shots'] == ['sun_20s'])['frames'] == 600
+with Image.open(raw / 'flagships/refit_V17_37.png') as a, Image.open(full / 'desk/crops/flagships_refit_V17_37.png') as b:
+    box = (0, 0, *rows['flagships']['size'])
+    assert a.convert('RGB').crop(box).tobytes() == b.convert('RGB').crop(box).tobytes(), 'the crop is not the captured pixels'
+assert w.check(full) == 0
+refused(lambda: w.build(raw, full, SHA, 'x', plan), 'own folder')
+refused(lambda: w.build(raw, temp / 'short', SHA[:7], 'x', plan), '40-character')
+lost = dict(whole, files=[f for f in whole['files'] if f.get('shots') != ['sun_00600s.png']])
+write(full / 'desk/packet.json', lost)
+assert w.check(full) == 1, 'a packet with one clock taken out still checked as complete'
+write(full / 'desk/packet.json', whole)
+
+# one change at a time, one group at a time: the control passes, every change is named and fails the packet
+runs = [0]
+def one(gid, *words, change=None, files=(), **kwargs):
+    """Builds one group after change(receipt) and puts everything back."""
+    runs[0] += 1
+    path = raw / gid / ('bench.json' if gid == 'ships' else 'receipt.json')
+    before = {p: p.read_bytes() for p in (path, *files, *(tools.sidecar(p) for p in files))}
+    try:
+        if change:
+            receipt = json.loads(before[path])
+            change(receipt)
+            write(path, receipt)
+        out = job(temp / ('one_%d' % runs[0]), [gid], **kwargs)
+        outside = {p for p in temp.iterdir()} | {p for p in raw.iterdir()}
+        code = w.build(raw, out, SHA, 'x', dict(plan, groups=[rows[gid]]))
+        assert outside == {p for p in temp.iterdir()} | {p for p in raw.iterdir()} and {p.name for p in out.iterdir()} <= {'desk', 'steps.txt', gid + '.txt'}, 'wrote outside the packet'
+        assert {p.name for p in (out / 'desk').iterdir()} == {'sheets', 'crops', 'clips', 'packet.json'}, 'wrote outside its folder'
+    finally:
+        for p, data in before.items():
+            p.write_bytes(data)
+    packet = packet_of(out)
+    said = '; '.join(packet['groups'][gid]['problems'])
+    assert (code, packet['complete'], packet['groups'][gid]['ok']) == ((1, False, False) if words else (0, True, True)), (gid, words, said)
+    assert all(word in said for word in words), (words, said)
+    return packet
+# blocker 4: each shot by itself, the job's own result and the log
+one('sun_stills')
+one('sun_clip')
+part = one('sun_stills', 'sun_00600s.png', change=lambda r: r['stills'].pop(1))
+assert [f['shots'] for f in part['files'] if f['kind'] == 'sheet'] == [['sun_00000s.png', 'sun_03600s.png', 'sun_07200s.png']], 'the good stills were thrown away'
+one('sun_stills', 'came twice', 'sun_00600s.png', change=lambda r: r['stills'].__setitem__(1, r['stills'][0]))
+one('sun_stills', 'not a still the plan asks for', change=lambda r: r['stills'][1].update(code='V17_37'))
+one('sun_stills', 'SCRIPT ERROR', logs={'sun_stills': 'SCRIPT ERROR: x\nWHERE_RYAN_PLAYS_DONE sun_stills\n'})
+one('sun_stills', 'SHADER ERROR', logs={'sun_stills': 'SHADER ERROR: x\nWHERE_RYAN_PLAYS_DONE sun_stills\n'})
+one('sun_stills', 'does not end in', logs={'sun_stills': 'WHERE_RYAN_PLAYS_REHEARSED sun_stills\n'})
+one('sun_stills', 'left no log', logs={'sun_stills': None})
+one('sun_stills', 'ended with: 124', steps='sun_stills 124\n')
+one('sun_stills', 'ended with: not-drawn', steps='sun_stills not-drawn-gpu-not-cleared\n')
+one('sun_stills', 'recorded no result', steps='sun_clip 0\n')
+one('sun_stills', 'does not say ok', change=lambda r: r.update(ok=False))
+one('sun_stills', 'the disc stood still', change=lambda r: r.update(ok=False, problems=['the disc stood still']))
+one('ships', 'no picture of I8_37 at camera 60', change=lambda r: r['stills'].pop(7))
+# blocker 4: the frames on disk, not the receipt's word
+last = raw / 'sun_clip/sun_20s/f_0599.jpg'
+def drop_last(receipt, say=600):
+    last.unlink()
+    receipt['clips'][0]['frames'] = say
+one('sun_clip', '599 frames on disk, 600 in the receipt', 'no clip sun_20s', change=drop_last, files=[last])
+one('sun_clip', 'the plan needs 600', change=lambda r: drop_last(r, 599), files=[last])
+one('sun_clip', '3 of them bad', change=lambda r: r['clips'][0].update(bad=3))
+one('sun_clip', 'at 25 a second', change=lambda r: r['clips'][0].update(fps=25))
+one('one_shot_kill', 'no clip one_shot_kill', change=lambda r: r['clips'].clear())
+# blocker 3: names that climb out
+for name in ('../../escaped', '..\\..\\escaped', '../crops/escaped', str(temp / 'escaped')):
+    one('sun_stills', 'not a plain file name', change=lambda r: r['stills'][0].update(sheet=name))
+    one('sun_stills', 'not a plain file name', change=lambda r: r['stills'][0].update(file=name + '.png'))
+    one('sun_clip', 'not a plain file name', change=lambda r: r['clips'][0].update(id=name))
+one('ships', 'leads out of', change=lambda r: r['stills'][0].update(file='../sun_stills/sun_00000s.png'))
+# and a folder that is really somewhere else
+odd = temp / 'odd/desk'
+odd.mkdir(parents=True)
+(temp / 'elsewhere').mkdir()
+if os.name == 'nt':
+    import _winapi
+    _winapi.CreateJunction(str(temp / 'elsewhere'), str(odd / 'sheets'))
+else:
+    os.symlink(temp / 'elsewhere', odd / 'sheets')
+try:
+    w.Packet(raw, odd, SHA, plan, 'x').place('sheets', 'x.png')
+except ValueError as exc:
+    assert 'leads out of' in str(exc)
+else:
+    raise AssertionError('a linked sheets folder was accepted')
+(os.rmdir if os.name == 'nt' else os.unlink)(odd / 'sheets')
+# blocker 5: a flat tint is not a picture. Another commit's picture is not ours.
+still = raw / 'sun_stills/sun_00600s.png'
+for flat in ((15, 26, 63), (240, 120, 10), (40, 40, 40)):
+    one('sun_stills', 'is blank', 'sun_00600s.png', change=lambda r: picture(still, plan['resolution'], flat=flat), files=[still])
+one('sun_stills', 'was drawn from ' + OLD, change=lambda r: picture(still, plan['resolution'], commit=OLD), files=[still])
+one('sun_stills')
 print('PROBE_OK')
 `;
-const python = args => {
-  const got = spawnSync(py, args, { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 120000,
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' } });
-  return { status: got.status, text: (got.stdout || '') + (got.stderr || '') + (got.error || '') };
+
+function run(exe, args, options = {}) {
+  return new Promise((done, fail) => {
+    let text = '';
+    const child = spawn(exe, args, { cwd: ROOT, windowsHide: true, timeout: 200000, stdio: ['ignore', 'pipe', 'pipe'], ...options });
+    for (const pipe of [child.stdout, child.stderr]) pipe.on('data', data => { text += data; });
+    child.on('error', fail);
+    child.on('close', status => done({ status, text }));
+  });
+}
+const python = args => run(py, args, { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' } });
+const passes = (got, words) => {
+  assert.equal(got.status, 0, got.text.slice(-3000));
+  assert.match(got.text, words);
 };
-const sheetChecks = () => inScratch(dir => {
-  check('the sheet builder passes its own selftest', () => {
-    const got = python([at(PY), 'selftest']);
-    assert.equal(got.status, 0, got.text);
-    assert.match(got.text, /SELFTEST_OK/);
+const probe = (dir, name, text) => {
+  put(path.join(dir, name), text);
+  return python([path.join(dir, name), ROOT, path.join(dir, 'work')]);
+};
+async function pythonChecks() {
+  await inScratch(async dir => {
+    fs.mkdirSync(path.join(dir, 'work'));
+    const got = await probe(dir, 'gate.py', GATE_PROBE);
+    check('the gate takes one plain code pass of one commit, and every hold word stops it', () => passes(got, /PROBE_OK/));
   });
-  check('the gate, the packet folder and a partly failed packet behave', () => {
-    put(path.join(dir, 'probe.py'), PROBE);
-    const got = python([path.join(dir, 'probe.py'), ROOT, dir]);
-    assert.equal(got.status, 0, got.text);
-    assert.match(got.text, /PROBE_OK/);
-  });
+  const own = await python([at(PY), 'selftest']);
+  check('the sheet builder passes its own selftest', () => passes(own, /SELFTEST_OK/));
+}
+const packetChecks = () => inScratch(async dir => {
+  fs.mkdirSync(path.join(dir, 'work'));
+  const got = await probe(dir, 'packet.py', PACKET_PROBE);
+  check('a packet is complete only when every planned still, clip, log and step is', () => passes(got, /PROBE_OK/));
+  if (got.status !== 0) return;
+  // the finished packet once more from the command line, with one extra sheet beside its own
+  const full = path.join(dir, 'work', 'full');
+  const sheet = height => python(['-c', 'import sys; from PIL import Image; Image.new("RGB", (1280, int(sys.argv[2])), (40, 60, 80)).save(sys.argv[1])',
+    path.join(full, 'desk', 'sheets', 'x.png'), String(height)]);
+  await sheet(720);
+  const good = await python([at(PY), 'check', '--out', full]);
+  await sheet(721);
+  const bad = await python([at(PY), 'check', '--out', full]);
   check('a 720 px sheet passes and a 721 px sheet exits 3', () => {
-    const good = python([at(PY), 'check', '--out', path.join(dir, 'tall_720')]);
-    assert.equal(good.status, 0, good.text);
-    const bad = python([at(PY), 'check', '--out', path.join(dir, 'tall_721')]);
+    passes(good, /PACKET_CHECKED \d+ files, complete=True/);
     assert.equal(bad.status, 3, bad.text);
     assert.match(bad.text, /SHEET_TOO_TALL: x\.png is 721 px tall/);
   });
 });
 
+// ------------------------------------------------------------------ the capture script's own selftest, in Godot
+// The blank check and the core cue, run by the engine that uses them. Headless, in a profile shaped like the watchdog's.
+async function godotCheck() {
+  const godot = [process.env.GODOT, path.join(process.env.USERPROFILE || '', 'Downloads/voidsworn_test/godot/Godot_v4.7.2-stable_win64_console.exe')]
+    .find(file => file && fs.existsSync(file));
+  if (!godot || !fs.existsSync(at('godot/.godot/global_script_class_cache.cfg'))) {
+    console.log('NOTE: the capture script\'s own selftest was not run here. It needs Godot and an imported project.');
+    return;
+  }
+  await inScratch(async dir => {
+    const profile = path.join(dir, 'godot-profile-selftest');
+    fs.mkdirSync(profile);
+    put(path.join(dir, '.voidsworn-run-owner'), 'where_ryan_plays_tests');
+    const got = await run(godot, ['--headless', '--path', at('godot'), '--log-file', path.join(dir, 'godot.log'), '--script', 'res://bench/where_ryan_plays.gd', '--', '--selftest'],
+      { env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile } });
+    check('in Godot, a flat tint is blank and a planned core is not a core yet', () => passes(got, /WHERE_RYAN_PLAYS_SELFTEST_OK/));
+  });
+}
+
 // ------------------------------------------------------------------ the job file, run for real with a stand-in harness
 // The head, job_wrap and the group draws are stand-ins that write down what they were asked. The gate script, the preflight
 // that reads gpu_go.txt and the job itself are the real files.
 const crlf = lines => lines.join('\r\n') + '\r\n';
-const FAKE_HEAD = crlf(['@echo off', '>> "%FAKE_TRACE%" echo %*', 'goto %1', ':init', 'set "OJ_HERE=%~dp0"', 'set "OJ_PS=%~dp0none.ps1"',
+const FAKE_HEAD = crlf(['@echo off', '>> "%FAKE_TRACE%" echo %*', 'goto %1', ':init', 'set "OJ_HERE=%~dp0"', 'if defined FAKE_HERE set "OJ_HERE=%FAKE_HERE%"', 'set "OJ_PS=%~dp0none.ps1"',
   'set "OJ_OUT=%FAKE_OUT%"', 'set "OJ_ST=%FAKE_OUT%\\status.txt"', 'set "OJ_SIDE=%FAKE_OUT%\\side"', 'set "JW=%~dp0..\\job_wrap.bat"',
   'set "JW_PIL=%FAKE_PYTHON%"', 'set "JW_GODOT=no godot"', 'set "JW_FFMPEG=no ffmpeg"', 'exit /b 0',
   ':checkout', 'set "OJ_REPO=%FAKE_REPO%"', 'exit /b 0', ':ships', 'exit /b 0', ':tail', 'if defined FAKE_FAILED exit /b 1', 'exit /b 0']);
@@ -294,12 +532,26 @@ const FAKE_WRAP = crlf(['@echo off', 'if "%~1"=="fail" goto fail', '>> "%FAKE_TR
   'if "%NOW%"=="%FAKE_ERROR%" echo SCRIPT ERROR: made up', 'exit /b 0', ':bad', 'set "FAKE_FAILED=1"', 'exit /b 4',
   ':real', '%RAW_ARGS:~8%', 'if errorlevel 1 goto bad', 'exit /b 0', ':fail', '>> "%FAKE_TRACE%" echo fail %~2', 'set "FAKE_FAILED=1"', 'set "JW_CONTINUE="', 'exit /b 1']);
 
-function runJob(args, { go = 'GPU cleared', env = {} } = {}) {
+// A throwaway profile for every run here, so nothing a job starts could reach the real one.
+function isolated(dir, extra) {
+  const profile = path.join(dir, 'godot-profile-test');
+  return { APPDATA: profile, LOCALAPPDATA: profile, XDG_DATA_HOME: profile, ...extra };
+}
+function realProfileAsked(dir) {
+  const profile = path.join(dir, 'godot-profile-test');
+  return {
+    APPDATA: profile,
+    PC_REAL_PROFILE: '1',
+  };
+}
+
+function runJob(args, { go = 'GPU cleared', env = {}, hashes = '' } = {}) {
   return inScratch(async dir => {
     const vt = path.join(dir, 'home', 'Downloads', 'voidsworn_test');
-    const pc = path.join(vt, 'tools_live', 'v1', 'pc');
+    const pc = path.join(vt, 'tools_live', VERSION, 'pc');
     const out = path.join(dir, 'job out');
-    put(path.join(vt, 'tools_live', 'current.txt'), 'v1\r\n');
+    put(path.join(vt, 'tools_live', 'current.txt'), VERSION + '\r\n');
+    put(path.join(vt, 'tools_live', VERSION, 'hashes.txt'), '0'.repeat(64) + '  tmo.bat\n' + hashes);
     put(path.join(vt, 'desk', 'keep.txt'), 'untouched');
     if (go) put(path.join(vt, 'gpu_go.txt'), go);
     put(path.join(pc, 'capture_preflight.ps1'), read('tools/pc/capture_preflight.ps1'));
@@ -309,32 +561,38 @@ function runJob(args, { go = 'GPU cleared', env = {} } = {}) {
     put(path.join(pc, 'jobs', 'none.ps1'), 'exit 0\r\n');
     put(path.join(pc, 'jobs', 'look_bench_import.bat'), crlf(['@echo off', '>> "%FAKE_TRACE%" echo import', 'exit /b 0']));
     put(path.join(pc, 'jobs', 'where_ryan_plays_sheets.py'), read(PY));
+    // another head and gate that say yes to everything, for the overrides to point at
+    put(path.join(dir, 'other', 'opus_job_head.bat'), FAKE_HEAD);
+    put(path.join(dir, 'other', 'where_ryan_plays_sheets.py'), 'print("GATE_PASSED")\n');
     put(path.join(dir, 'godot.exe'), 'not a program');
     fs.mkdirSync(out);
-    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(PC|OPUS|OJ|JW|LB|CODEX|TMO|FAKE)_/i.test(k)));
-    const got = await new Promise((done, fail) => {
-      let text = '';
-      const child = spawn('cmd.exe', ['/d', '/c', at(BAT).replace(/\//g, '\\'), ...args], { cwd: dir, windowsHide: true, timeout: 200000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...clean, USERPROFILE: path.join(dir, 'home'), GODOT_EXE: path.join(dir, 'godot.exe'), PYTHONDONTWRITEBYTECODE: '1',
-          FAKE_TRACE: path.join(dir, 'trace.txt'), FAKE_OUT: out, FAKE_REPO: ROOT, FAKE_PYTHON: py, ...env } });
-      for (const pipe of [child.stdout, child.stderr]) pipe.on('data', data => { text += data; });
-      child.on('error', fail);
-      child.on('close', status => done({ status, text }));
-    });
-    const trace = fs.existsSync(path.join(dir, 'trace.txt')) ? fs.readFileSync(path.join(dir, 'trace.txt'), 'utf8').trim().split(/\r?\n/).map(l => l.trim()) : [];
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(PC|OPUS|OJ|JW|LB|CODEX|TMO|FAKE)_|^(APPDATA|LOCALAPPDATA|XDG_DATA_HOME)$/i.test(k)));
+    const got = await run('cmd.exe', ['/d', '/c', at(BAT).replace(/\//g, '\\'), ...args], { cwd: dir,
+      env: { ...clean, ...isolated(dir), USERPROFILE: path.join(dir, 'home'), GODOT_EXE: path.join(dir, 'godot.exe'), PYTHONDONTWRITEBYTECODE: '1',
+        FAKE_TRACE: path.join(dir, 'trace.txt'), FAKE_OUT: out, FAKE_REPO: ROOT, FAKE_PYTHON: py,
+        PC_GPU_QUEUE_MODE: 'staged', PC_PREPARED_TOOLS_VERSION: VERSION, ...(typeof env === 'function' ? env(dir) : env) } });
+    const lines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split(/\r?\n/).map(l => l.trim()) : [];
     assert.deepEqual(fs.readdirSync(path.join(vt, 'desk')), ['keep.txt'], 'the job wrote to the Desk');
-    return { ...got, trace };
+    return { ...got, trace: lines(path.join(dir, 'trace.txt')), steps: lines(path.join(out, 'steps.txt')), log: lines(path.join(out, 'status.txt')).join('\n') };
   });
 }
 const drawn = trace => trace.filter(l => l.startsWith('run ')).map(l => l.split(' continue=')[0].slice(4)).filter(s => GROUPS.includes(s));
-
 const stepsOf = trace => trace.map(l => l.split(' continue=')[0]);
 const INIT = 'init "where_ryan_plays" "4387" "godot pil ffmpeg"';
+const INSTALLED = /installed tools only/;
 const REFUSALS = [['a short commit', ['abc1234'], {}, /40-character/], ['no commit', [], {}, /40-character/],
-  ['a commit in capitals', ['A'.repeat(40)], {}, /40-character/], ['PC_REAL_PROFILE=1', [SHA], { PC_REAL_PROFILE: '1' }, /PC_REAL_PROFILE is set/],
-  ['a solo queue', [SHA], { PC_GPU_QUEUE_MODE: 'solo' }, /staged/], ['a Codex slot', [SHA], { CODEX_SLOT_ATTEMPT: 'x' }, /Codex slot/],
-  ['a swapped job head', [SHA], { OPUS_JOB_HEAD: 'x' }, /pre-merge/]];
+  ['a commit in capitals', ['A'.repeat(40)], {}, /40-character/], ['the real game profile', [SHA], realProfileAsked, /PC_REAL_PROFILE is set/],
+  ['a start outside the queue', [SHA], { PC_GPU_QUEUE_MODE: '' }, /from the PC queue/], ['a solo queue', [SHA], { PC_GPU_QUEUE_MODE: 'solo' }, /staged/],
+  ['a shared queue', [SHA], { PC_GPU_QUEUE_MODE: 'shared' }, /staged/], ['a Codex slot', [SHA], { CODEX_SLOT_ATTEMPT: 'x' }, /Codex slot/],
+  ['another job head, even as a pre-merge smoke', [SHA], dir => ({ OPUS_JOB_HEAD: path.join(dir, 'other', 'opus_job_head.bat'), OPUS_JOB_HEAD_PREMERGE: '1' }), INSTALLED],
+  ['the pre-merge switch alone', [SHA], { OPUS_JOB_HEAD_PREMERGE: '1' }, INSTALLED],
+  ['the job head\'s test root', [SHA], dir => ({ PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir }), INSTALLED],
+  ['no prepared tools version', [SHA], { PC_PREPARED_TOOLS_VERSION: '' }, /tools_live version/],
+  ['a tools version that climbs out', [SHA], { PC_PREPARED_TOOLS_VERSION: '..\\..\\..\\other' }, /tools_live version/]];
+const stopsBeforeTheGate = words => got => {
+  assert.notEqual(got.status, 0);
+  assert.deepEqual(stepsOf(got.trace), [INIT, 'fail ' + words, 'tail']);
+};
 // [name, arguments, options, what must be true]
 const RUNS = [
   ...REFUSALS.map(([what, args, env, words]) => ['the job refuses ' + what + ' before anything starts', args, { env }, got => {
@@ -342,26 +600,33 @@ const RUNS = [
     assert.match(got.text, words);
     assert.deepEqual(got.trace, [], 'something ran first');
   }]),
+  ['the job stops when the head is not the installed copy', [SHA], { env: dir => ({ FAKE_GATE: 'pass', FAKE_HERE: path.join(dir, 'other') + '\\' }) },
+    stopsBeforeTheGate('the job head is not the installed copy')],
+  ['the job stops when an installed gate file differs from hashes.txt', [SHA], { env: { FAKE_GATE: 'pass' }, hashes: '1'.repeat(64) + '  jobs/where_ryan_plays_sheets.py\n' },
+    stopsBeforeTheGate('the installed gate files are missing, linked or changed')],
   ['the job stops at the gate when gpu_go.txt is missing, before any checkout or draw', [SHA], { go: '' }, got => {
     assert.notEqual(got.status, 0);
     assert.match(got.text, /REFUSED: no gpu_go\.txt/);
     assert.deepEqual(stepsOf(got.trace), [INIT, 'run gate', 'tail']);
   }],
-  ['a clean run does every group once, in order, on one pinned checkout', [SHA], { env: { FAKE_GATE: 'pass', PC_GPU_QUEUE_MODE: 'staged' } }, got => {
+  ['a clean run does every group once, in order, on one pinned checkout, and records each exit code', [SHA], { env: { FAKE_GATE: 'pass' } }, got => {
     assert.equal(got.status, 0, JSON.stringify(got));
     assert.deepEqual(stepsOf(got.trace), [INIT, 'run gate', 'checkout new ' + SHA, 'ships', 'import', ...GROUPS.map(g => 'run ' + g),
       'run packet', 'run packet check', 'tail']);
     for (const line of got.trace.filter(l => l.startsWith('run '))) {
       assert.match(line, /^run (gate|packet)/.test(line) ? /gpu=none real=$/ : /continue=1 gpu= real=$/, line);
     }
+    assert.deepEqual(got.steps, GROUPS.map(g => g + ' 0'));
+    assert.equal((got.log.match(/^installed [0-9a-f]{64} /gm) || []).length, 3, got.log);
   }],
   ['a group that fails is marked and the next ones are still drawn, until gpu_go.txt is taken away. What was drawn is packed', [SHA],
     { env: { FAKE_GATE: 'pass', FAKE_BAD: 'sun_clip', FAKE_ERROR: 'flagships', FAKE_UNCLEAR: 'craft_trails' } }, got => {
+      const cut = ['stopped_wake', 'one_shot_kill', 'battle_end_kill'];
       assert.notEqual(got.status, 0);
       assert.deepEqual(drawn(got.trace), ['ships', 'sun_stills', 'sun_clip', 'flagships', 'craft_trails']);
       assert.deepEqual(got.trace.filter(l => l.startsWith('fail ')), ['fail sun_clip did not finish, see sun_clip.txt',
-        'fail flagships logged a script or shader error, see script_errors.txt',
-        ...['stopped_wake', 'one_shot_kill', 'battle_end_kill'].map(g => 'fail ' + g + ' not drawn, the GPU is no longer cleared')]);
+        'fail flagships logged a script or shader error, see script_errors.txt', ...cut.map(g => 'fail ' + g + ' not drawn, the GPU is no longer cleared')]);
+      assert.deepEqual(got.steps, ['ships 0', 'sun_stills 0', 'sun_clip 4', 'flagships 0', 'craft_trails 0', ...cut.map(g => g + ' not-drawn-gpu-not-cleared')]);
       assert(stepsOf(got.trace).includes('run packet'));
     }],
 ];
@@ -387,9 +652,8 @@ async function jobChecks() {
     failures++;
     console.log('FAIL: Python with Pillow is required for the gate, sheet and job checks');
   } else {
-    await sheetChecks();
-    if (process.platform === 'win32') await jobChecks();
-    else console.log('NOTE: the job file itself was not run here. Those runs need Windows cmd.exe and PowerShell.');
+    if (process.platform !== 'win32') console.log('NOTE: the job file itself was not run here. Those runs need Windows cmd.exe and PowerShell.');
+    await Promise.all([pythonChecks(), packetChecks(), godotCheck(), process.platform === 'win32' ? jobChecks() : null]);
   }
   console.log(failures ? failures + ' check(s) failed' : 'All where_ryan_plays checks passed');
   process.exitCode = failures ? 1 : 0;

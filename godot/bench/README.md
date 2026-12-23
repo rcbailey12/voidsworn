@@ -111,13 +111,27 @@ where_ryan_plays.bat <40-character commit>
 
 It is a `staged` job, so each group books its own GPU slot. It never asks for the GPU alone. It stops before any drawing unless:
 
-- the commit is the head of a pull request into `main` (after a merge, give the pull request's last head, not the merge commit),
-- `All checks` is green there and a review passed there, with no reviewer still on FIX FIRST,
-- `Downloads\voidsworn_test\gpu_go.txt` says `GPU cleared` (read again before every group),
+- the queue started it, as `staged`. A double-click, another queue mode or a swapped job head is refused. The job head, the gate
+  and the `gpu_go.txt` check come only from the `tools_live` version the queue prepared.
+- the commit is the head of an open or merged pull request from this repo into `main`. After a merge, give the pull request's last
+  head. The merge commit is refused, because no review names it.
+- `All checks` is green there, a code review passed there, and no reviewer holds it.
+- `Downloads\voidsworn_test\gpu_go.txt` says `GPU cleared` (read again before every group).
 - `PC_REAL_PROFILE` is not set. Every Godot start gets the watchdog's throwaway profile, and the script refuses any other.
 
-Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture or a hang marks that group FAILED, and
-the next group still runs. The job then ends FAILED and the packet names what is missing.
+How the gate reads a review (comments and review bodies from the owner's account, newest word from each reviewer):
+
+| First line | Counts as |
+|---|---|
+| `Neon blind review R2: CODE PASS at <40 characters>` | a pass, for that one commit |
+| `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
+| `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
+| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST` | a hold on the commit it names, or on every commit when it names none, until that reviewer passes this one |
+
+A heading such as `## Neon blind review R2` may carry its verdict on a line below it.
+
+Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
+marks that group FAILED, and the next group still runs. The job then ends FAILED and the packet names what is missing.
 
 ### The packet
 
@@ -126,7 +140,9 @@ the next group still runs. The job then ends FAILED and the packet names what is
 - `sheets\` contact sheets, 1280 wide and never over 720 tall, with the code name on every picture. A taller sheet fails the job.
 - `crops\` the same pictures at full size, pixels untouched, with the label and stamp below them.
 - `clips\` one mp4 for each clip.
-- `packet.json` every file with its size and hash, and each group as ok or with its problems.
+- `packet.json` every file with its size and hash, and each group as ok or with its problems. A group is ok only when every still
+  and clip in the plan is there by name, each clip has its frames on disk (600 for the Sun), its log has no script or shader
+  error, and its step ended with exit 0 in `steps.txt`.
 
 The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
 
@@ -137,5 +153,6 @@ which the job never accepts. Start it in a throwaway profile, like every local G
 
 ```
 godot --headless --path godot --fixed-fps 60 --script res://bench/where_ryan_plays.gd -- --group one_shot_kill --out DIR --commit SHA --rehearse
+godot --headless --path godot --script res://bench/where_ryan_plays.gd -- --selftest      the blank check and the core cue
 node contrib/opus/tools/where_ryan_plays_tests.js
 ```

@@ -4,7 +4,9 @@ rem Issue 4387: Where Ryan Plays. The pictures and clips taken before a visual c
 rem player uses. The Board queues it with one reviewed pull request head:
 rem   where_ryan_plays.bat FULL_40_CHARACTER_COMMIT
 rem Before any GPU step it needs the full commit, no PC_REAL_PROFILE, a gpu_go.txt that clears the GPU, a green All checks
-rem and a review that passed at that commit. After a merge, give the pull request's last head, not the merge commit.
+rem and a code review that passed at that commit. After a merge, give the pull request's last head, not the merge commit.
+rem It runs only from the PC queue, as a staged job, and takes the job head, the gate and the gpu_go.txt check from the
+rem tools_live version the queue prepared. No setting can swap in another copy.
 rem The shots are listed in godot/bench/where_ryan_plays.json. Each group is its own step: one that fails or hangs is marked
 rem FAILED, the next still runs, and the packet names what is missing.
 rem The packet is desk\ inside this run's own output folder: sheets, crops, clips and packet.json. Nothing is written to
@@ -17,10 +19,13 @@ set "LABEL=4387"
 set "TOOLS=godot pil ffmpeg"
 set "PIN_HEAD=%~1"
 if defined PC_REAL_PROFILE (echo FAILED: PC_REAL_PROFILE is set. This job never runs on the real game profile & exit /b 2)
-powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -cnotmatch '^[0-9a-f]{40}$') { exit 2 }"
-if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
-if defined PC_GPU_QUEUE_MODE if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (echo FAILED: queue this job as PC_GPU_QUEUE=staged & exit /b 2)
+if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (echo FAILED: start this job from the PC queue, as PC_GPU_QUEUE=staged & exit /b 2)
 if defined CODEX_SLOT_ATTEMPT (echo FAILED: queue this job by itself, not inside a Codex slot & exit /b 2)
+for %%V in (OPUS_JOB_HEAD OPUS_JOB_HEAD_PREMERGE PC_TEST_HELPER PC_TEST_HELPER_VT PC_RUNNER_TEST) do if defined %%V (echo FAILED: %%V is set. This job takes its head and gate from the installed tools only & exit /b 2)
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
+powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -cnotmatch '\A[0-9a-f]{40}\z') { exit 2 }; if ($env:TLV -cnotmatch '\A[0-9a-f]{12}\z') { exit 3 }"
+if errorlevel 3 (echo FAILED: the queue did not name the tools_live version it prepared & exit /b 2)
+if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
 
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
@@ -31,16 +36,11 @@ rem The twelve hulls of the shot list, then the escorts that share a battle with
 set "OJ_NEED_HULLS=V18_51 V16_37 I8_37 D20_23 D22_23 H8_23 C14s_23 B22_11 V17_37 H10_23 C16s_23 I16_11 V15_37 V14_23 D21_23 D9_23"
 rem Refuse on gpu_go.txt in the tool preflight, before a checkout or a GPU slot.
 set "JW_CAPTURE_FIRST=1"
+set "OJ_REQUIRE_PREPARED_TOOLS=1"
 
-set "VT=%USERPROFILE%\Downloads\voidsworn_test"
-set "HEAD="
-if defined OPUS_JOB_HEAD if not "%OPUS_JOB_HEAD_PREMERGE%"=="1" (echo FAILED: OPUS_JOB_HEAD is only for a pre-merge smoke & exit /b 2)
-if "%OPUS_JOB_HEAD_PREMERGE%"=="1" set "HEAD=%OPUS_JOB_HEAD%"
-set "TLV="
-if not defined HEAD if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
-if not defined HEAD if defined TLV set "HEAD=%VT%\tools_live\%TLV%\pc\jobs\opus_job_head.bat"
-if not defined HEAD (echo FAILED: no tools_live\current.txt & exit /b 2)
-if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
+set "LIVE=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%TLV%\pc"
+set "HEAD=%LIVE%\jobs\opus_job_head.bat"
+if not exist "%HEAD%" (echo FAILED: no installed job head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 call :prepare
@@ -55,9 +55,14 @@ exit /b %ERRORLEVEL%
 
 rem ---- the gate, then one pinned checkout. A failure here stops the job: there is nothing worth drawing.
 :prepare
-rem The gate runs from the installed tools beside the head, so the commit being judged never supplies its own judge.
+rem The commit being judged never supplies its own judge: the gate, the gpu_go.txt check and the import helper come from the
+rem installed version whose head and watchdog init has just checked by hash. hashes.txt does not list these three yet, so
+rem they are held to that folder, may not be links, must match hashes.txt once it lists them, and their hashes are logged.
+if /i not "%OJ_HERE%"=="%LIVE%\jobs\" (call "%JW%" fail "the job head is not the installed copy" & exit /b 1)
+powershell.exe -NoProfile -Command "$ErrorActionPreference = 'Stop'; $listed = @{}; foreach ($line in [IO.File]::ReadAllLines((Join-Path (Split-Path -Parent $env:LIVE) 'hashes.txt'))) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }; foreach ($name in 'jobs\where_ryan_plays_sheets.py', 'capture_preflight.ps1', 'jobs\look_bench_import.bat') { $file = Get-Item -LiteralPath (Join-Path $env:LIVE $name) -Force; if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ($name + ' is a link') }; $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); if ($listed.ContainsKey($name) -and $listed[$name] -ne $hash) { throw ($name + ' differs from hashes.txt') }; Write-Output ('installed ' + $hash + ' ' + $name) }" >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "the installed gate files are missing, linked or changed" & exit /b 1)
 set "PC_GPU_MODE=none"
-set "JW_STEP=gate" & call "%JW%" run 300 "%JW_PIL%" "%OJ_HERE%where_ryan_plays_sheets.py" gate --commit %PIN_HEAD% > "%OJ_OUT%\gate.txt" 2>&1
+set "JW_STEP=gate" & call "%JW%" run 300 "%JW_PIL%" -I "%LIVE%\jobs\where_ryan_plays_sheets.py" gate --commit %PIN_HEAD% > "%OJ_OUT%\gate.txt" 2>&1
 if errorlevel 1 (type "%OJ_OUT%\gate.txt" & exit /b 1)
 call "%HEAD%" checkout new %PIN_HEAD%
 if errorlevel 1 exit /b 1
@@ -66,7 +71,7 @@ if errorlevel 1 exit /b 1
 if not exist "%OJ_REPO%\godot\bench\where_ryan_plays.gd" (call "%JW%" fail "commit %PIN_HEAD% has no godot/bench/where_ryan_plays.gd" & exit /b 1)
 set "LB_IMPORT_KEY=%PIN_HEAD%"
 set "LB_IMPORT_STATE="
-call "%OJ_HERE%look_bench_import.bat" "%OJ_REPO%\godot" "%OJ_OUT%\import.txt"
+call "%LIVE%\jobs\look_bench_import.bat" "%OJ_REPO%\godot" "%OJ_OUT%\import.txt"
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 set "PC_GPU_MODE="
@@ -78,8 +83,9 @@ exit /b 0
 
 rem ---- gpu_go.txt is read again before every group, so clearing it stops the job at the next one.
 :cleared
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\capture_preflight.ps1" -Gpu >> "%OJ_ST%" 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%LIVE%\capture_preflight.ps1" -Gpu >> "%OJ_ST%" 2>&1
 if not errorlevel 1 exit /b 0
+>> "%OJ_OUT%\steps.txt" echo %~1 not-drawn-gpu-not-cleared
 set "JW_CONTINUE=1" & call "%JW%" fail "%~1 not drawn, the GPU is no longer cleared"
 exit /b 1
 
@@ -88,7 +94,7 @@ rem ---- the eight ships at cameras 26, 60 and 170, on the look bench
 call :cleared ships
 if errorlevel 1 exit /b 0
 set "JW_STEP=ships" & set "JW_CONTINUE=1" & set "JW_EXPECT=%RAW%\ships\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RAW%\ships" --part fleet --fleet-skies world --fleet-cams 26,60,170 --fleet-codes V18_51,V16_37,I8_37,D20_23,D22_23,H8_23,C14s_23,B22_11 --commit %PIN_HEAD% > "%OJ_OUT%\ships.txt" 2>&1
-call :finished ships "LOOK_BENCH_DONE"
+call :finished ships %ERRORLEVEL% "LOOK_BENCH_DONE"
 exit /b 0
 
 rem ---- one group of where_ryan_plays.json, in its own Godot
@@ -96,12 +102,14 @@ rem ---- one group of where_ryan_plays.json, in its own Godot
 call :cleared %1
 if errorlevel 1 exit /b 0
 set "JW_STEP=%~1" & set "JW_CONTINUE=1" & set "JW_EXPECT=%RAW%\%~1\receipt.json" & call "%JW%" run 1800 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/where_ryan_plays.gd -- --group %~1 --out "%RAW%" --commit %PIN_HEAD% > "%OJ_OUT%\%~1.txt" 2>&1
-call :finished %1 "WHERE_RYAN_PLAYS_DONE %~1"
+call :finished %1 %ERRORLEVEL% "WHERE_RYAN_PLAYS_DONE %~1"
 exit /b 0
 
-rem ---- the script's own last word, and no script or shader error in its log
+rem ---- the watchdog's exit code goes to steps.txt, which the packet reads. Then the script's own last word, and no script or
+rem ---- shader error in its log
 :finished
-findstr /l /c:%2 "%OJ_OUT%\%~1.txt" > nul
+>> "%OJ_OUT%\steps.txt" echo %~1 %~2
+findstr /l /c:%3 "%OJ_OUT%\%~1.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%~1 did not finish, see %~1.txt")
 findstr /l /c:"SCRIPT ERROR" /c:"SHADER ERROR" "%OJ_OUT%\%~1.txt" >> "%OJ_OUT%\script_errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%~1 logged a script or shader error, see script_errors.txt")

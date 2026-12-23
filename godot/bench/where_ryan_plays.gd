@@ -12,7 +12,7 @@ extends "res://world/stop_sky_shots.gd"
 # or wrong. Times are for looking only: nothing here measures a frame.
 #
 # --rehearse (headless only) runs the same staging, rules and timing with no pictures and with placeholder hulls allowed.
-# It ends in WHERE_RYAN_PLAYS_REHEARSED, which the job never accepts as done.
+# It ends in WHERE_RYAN_PLAYS_REHEARSED, which the job never accepts as done. --selftest tries the blank check and the core cue.
 const PLAN := "res://bench/where_ryan_plays.json"
 const PROFILE := preload("res://tools/throwaway_profile.gd")
 const PICTURE := preload("res://tools/picture_provenance.gd")
@@ -74,6 +74,9 @@ func _run() -> void:
 			"--out": out = value
 			"--commit": commit = value
 			"--rehearse": rehearse = true
+			"--selftest":
+				_selftest()
+				return
 	for row in plan["groups"]:
 		if str(row["id"]) == id:
 			group = row
@@ -144,28 +147,34 @@ func _problem(text: String) -> void:
 # ---------------------------------------------------------------- pictures
 
 func _shot(viewport: Viewport) -> Image:
+	await _drawn()
+	return null if rehearse else viewport.get_texture().get_image()
+
+
+# One drawn frame, not read back from the GPU: a clip keeps every second one.
+func _drawn() -> void:
 	if rehearse:
 		await process_frame
-		return null
-	await RenderingServer.frame_post_draw
-	return viewport.get_texture().get_image()
+	else:
+		await RenderingServer.frame_post_draw
 
 
-# "" when the image holds a picture, else what is wrong with it.
+# "" when the image holds a picture, else what is wrong with it. Each colour channel is compared with itself across the
+# picture: one flat tint has far apart channels and still shows nothing.
 static func image_fault(img: Image) -> String:
 	if img == null or img.is_empty():
 		return "is missing"
 	var small := img.duplicate() as Image
 	small.convert(Image.FORMAT_RGB8)
 	small.resize(64, 36, Image.INTERPOLATE_BILINEAR)
-	var low := 1.0
-	var high := 0.0
+	var low := Color(1.0, 1.0, 1.0)
+	var high := Color(0.0, 0.0, 0.0)
 	for y in 36:
 		for x in 64:
 			var c := small.get_pixel(x, y)
-			low = minf(low, minf(c.r, minf(c.g, c.b)))
-			high = maxf(high, maxf(c.r, maxf(c.g, c.b)))
-	return "is blank" if high - low <= BLANK_LEVELS else ""
+			low = Color(minf(low.r, c.r), minf(low.g, c.g), minf(low.b, c.b))
+			high = Color(maxf(high.r, c.r), maxf(high.g, c.g), maxf(high.b, c.b))
+	return "is blank" if maxf(high.r - low.r, maxf(high.g - low.g, high.b - low.b)) <= BLANK_LEVELS else ""
 
 
 # sheet: the contact sheet this still belongs on. crop: the part shown at full size, or the whole still when empty.
@@ -277,7 +286,7 @@ func _sun_clip() -> void:
 	var from := float(b.gfx.now)
 	_clip_open("sun_20s", str(group["code"]), "%d s of play, live disc" % int(group["seconds"]))
 	for n in int(group["frames"]):
-		await _shot(root)
+		await _drawn()
 		_clip_frame(await _shot(root))
 	_clip_close()
 	var ran := float(b.gfx.now) - from
@@ -460,8 +469,15 @@ func _fly(unit: Dictionary, code: String, cam_r: float, hold_s: float, moments: 
 		if stopped < 0.0 and t > FLIGHT_LIMIT_S:
 			_problem("%s was still flying after %d s" % [code, int(FLIGHT_LIMIT_S)])
 			break
+		if t > FLIGHT_LIMIT_S + hold_s + 5.0:
+			_problem("%s never reached %s" % [code, due[0][2] if not due.is_empty() else "the end of its hold"])
+			break
+		var keep := clip != "" and n % 2 == 0
+		if not keep and due.is_empty():
+			await _drawn()
+			continue
 		var img := await _shot(_vp)
-		if clip != "" and n % 2 == 0:
+		if keep:
 			_clip_frame(img)
 		if due.is_empty():
 			continue
@@ -672,7 +688,7 @@ func _kill() -> void:
 	_clip_open(str(group["id"]), str(group["code"]), str(group["title"]))
 	var sheet := str(group["id"])
 	for n in clip_fps:
-		await _shot(root)
+		await _drawn()
 		var img := await _shot(root)
 		_clip_frame(img)
 		if n == 0:
@@ -692,7 +708,7 @@ func _kill() -> void:
 		return
 	# [still, is it time, label]. Each is taken a few frames after its cue, when the picture shows it.
 	var due := [["2_kill_camera", _cue_seen.bind("cut_start"), "the kill camera"],
-		["3_core", func() -> bool: return b.gfx.death_core_at(victim) >= 0.0, "the core goes"],
+		["3_core", func() -> bool: return core_gone(b.gfx, victim), "the core goes"],
 		["4_camera_back", _cue_seen.bind("cut_end"), "the camera comes back"]]
 	if bool(group["ends_battle"]):
 		due.append(["5_end_screen", func() -> bool: return is_instance_valid(b.hud.endcard), "the end screen"])
@@ -700,13 +716,15 @@ func _kill() -> void:
 	var after := -1   # clip frames since the end screen appeared, or since the battle settled
 	var since := 0
 	while after < tail and int(_clip["frames"]) < int(SETTLE_LIMIT_S * clip_fps):
-		await _shot(root)
+		await _drawn()
 		var img := await _shot(root)
 		_clip_frame(img)
 		var settled: bool = is_instance_valid(b.hud.endcard) if bool(group["ends_battle"]) else not b.busy and b.batches.is_empty()
 		if after >= 0 or settled:
 			after += 1
 		if not due.is_empty() and due[0][1].call():
+			if since == 0:
+				receipt["facts"]["%s_frame" % due[0][0]] = int(_clip["frames"]) - 1
 			since += 1
 			if since > 5:
 				var row: Array = due.pop_front()
@@ -720,6 +738,14 @@ func _kill() -> void:
 		_problem("the clip ended before %s" % row[2])
 	receipt["facts"]["clip_s"] = snappedf(float(_clip["frames"]) / clip_fps, 0.01)
 	_clip_close()
+
+
+# True once a ship's core has really gone off. fx.death() writes the planned time of the core as soon as the ship dies and
+# keeps death_core_pending set until it fires (fx.gd resolve_death_core), so a core time by itself proves nothing.
+static func core_gone(gfx, id: String) -> bool:
+	var ship = gfx.ship(id)
+	var core := float(gfx.death_core_at(id))
+	return core >= 0.0 and float(gfx.now) >= core and (ship == null or not ship.death_core_pending)
 
 
 func _on_cue(kind: String, text: String) -> void:
@@ -736,3 +762,51 @@ func _cue_seen(kind: String) -> bool:
 		if open and cue["kind"] == kind:
 			return true
 	return false
+
+
+# ---------------------------------------------------------------- selftest
+
+class FakeShip extends RefCounted:
+	var death_core_pending := false
+
+class FakeEffects extends RefCounted:
+	var now := 0.0
+	var core := -1.0
+	var dying: FakeShip = null
+	func ship(_id: String) -> FakeShip:
+		return dying
+	func death_core_at(_id: String) -> float:
+		return core
+
+
+# --selftest: the two checks a good capture cannot prove about itself. No battle, no picture, no window.
+func _selftest() -> void:
+	var wrong: Array[String] = []
+	for row in [["grey", Color8(40, 40, 40), 0, "is blank"], ["black", Color8(0, 0, 0), 0, "is blank"],
+			["one blue tint", Color8(15, 26, 63), 0, "is blank"], ["one orange tint", Color8(240, 120, 10), 0, "is blank"],
+			["a tint with 2 levels of noise", Color8(15, 26, 63), 2, "is blank"], ["a tint with a faint blue ramp", Color8(15, 26, 63), 20, ""]]:
+		var img := Image.create(256, 144, false, Image.FORMAT_RGB8)
+		img.fill(row[1])
+		for x in 256:
+			for y in 144:
+				img.set_pixel(x, y, Color8(row[1].r8, row[1].g8, row[1].b8 + int(row[2]) * x / 255))
+		if image_fault(img) != row[3]:
+			wrong.append("a picture of %s: '%s'" % [row[0], image_fault(img)])
+	if image_fault(null) != "is missing":
+		wrong.append("no picture was not missed")
+	# [what, effect clock, core time, still pending, ship still there, the core has gone]
+	for row in [["planned, not fired", 5.0, 7.0, true, true, false], ["its time has come, not fired", 7.5, 7.0, true, true, false],
+			["fired", 7.0, 7.0, false, true, true], ["fired, ship retired", 9.0, 7.0, false, false, true],
+			["planned, ship retired", 5.0, 7.0, false, false, false], ["no core", 5.0, -1.0, false, true, false]]:
+		var fx := FakeEffects.new()
+		fx.now = row[1]
+		fx.core = row[2]
+		if row[4]:
+			fx.dying = FakeShip.new()
+			fx.dying.death_core_pending = row[3]
+		if core_gone(fx, "x") != row[5]:
+			wrong.append("core %s: %s" % [row[0], not row[5]])
+	for text in wrong:
+		printerr("WHERE_RYAN_PLAYS selftest: " + text)
+	print("WHERE_RYAN_PLAYS_SELFTEST_%s" % ("OK" if wrong.is_empty() else "FAILED"))
+	quit(0 if wrong.is_empty() else 4)
