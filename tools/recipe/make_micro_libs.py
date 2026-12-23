@@ -674,7 +674,7 @@ def describe(table):
                         cavity_mean_min=CAVITY, isotropic_ratio=list(ISOTROPIC), directional_ratio=list(DIRECTIONAL)),
         directional_exception='Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, '
                               '1.6 to 2.5 along image x. Every other tile keeps issue 4169\'s isotropic rule.',
-        factions={f: dict(stem=lib['stem'], index=i, tile_units=round(units(f, table), 5), zones=zone_map(lib['zones']),
+        factions={f: dict(index=i, tile_units=round(units(f, table), 5), zones=zone_map(lib['zones']),
                           lights=zone_map(lib['lights']), materials=[]) for i, (f, lib) in enumerate(LIBRARIES.items())})
 
 

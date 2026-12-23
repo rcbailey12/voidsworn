@@ -35,7 +35,6 @@
  "directional_exception": "Issue 4385 lets only brushed_brass, brushed_alloy, pearl_glass and chitin_ridges have a direction, 1.6 to 2.5 along image x. Every other tile keeps issue 4169's isotropic rule.",
  "factions": {
   "sunward": {
-   "stem": "voidsworn",
    "index": 0,
    "tile_units": 4.5045,
    "zones": {
@@ -269,7 +268,6 @@
    ]
   },
   "meridian": {
-   "stem": "hegemony",
    "index": 1,
    "tile_units": 4.20168,
    "zones": {
@@ -500,7 +498,6 @@
    ]
   },
   "hullbreakers": {
-   "stem": "corsair",
    "index": 2,
    "tile_units": 5.0,
    "zones": {
@@ -737,7 +734,6 @@
    ]
   },
   "eclipse": {
-   "stem": "deathless",
    "index": 3,
    "tile_units": 4.34783,
    "zones": {
@@ -965,7 +961,6 @@
    ]
   },
   "glasswrights": {
-   "stem": "ithar",
    "index": 4,
    "tile_units": 4.0,
    "zones": {
@@ -1200,7 +1195,6 @@
    ]
   },
   "chorus": {
-   "stem": "chorus",
    "index": 5,
    "tile_units": 4.80769,
    "zones": {
@@ -1434,7 +1428,6 @@
    ]
   },
   "shared": {
-   "stem": "shared",
    "index": 6,
    "tile_units": 4.47695,
    "zones": {},
