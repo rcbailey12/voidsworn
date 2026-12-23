@@ -1,20 +1,25 @@
 extends SceneTree
 # Issue 4340 (Refs #4255): headless verification for the Godot 4.5+ stencil occluded ship
-# silhouettes proxy (render/ship_silhouette.gd wired into render/ship_view.gd).
+# silhouettes proxy (render/ship_silhouette.gd wired into render/ship_view.gd and battle.gd).
 # Verifies:
 #   1. exact Godot 4.7.2 stencil_mode shader compilation, single shared stencil ref,
-#      render_priority ordering, and Pass 1 -> Pass 2 next_pass wiring;
-#   2. warmup under the loading cover leaves late_shader_count == 0 and SKEEP.made empty
-#      on first selection/targeting, and warm proxy builds cleanly;
-#   3. on-demand attach/detach across selection, target, death, flee, and revive with zero
-#      proxy nodes on unselected ships and full preservation of existing selection rings;
-#   4. zero mutation of hull material_override, material_overlay, surface overrides,
-#      surface material next_pass, or cast_shadow;
-#   5. exact shared Mesh references (zero duplication), SHADOW_CASTING_SETTING_OFF,
-#      GI_MODE_DISABLED, fx_* naming, and skip of interior rooms and breach cutaways;
-#   6. auto-sync across damage mesh swaps (fx_breach style), sub-mesh visibility changes,
-#      reduce_motion (calm), and cinematic cut-in fade;
-#   7. leak-free teardown (zero orphan nodes) and clean StaticCaches.clear_all().
+#      cull_disabled Pass 1 writer, depth_test_disabled Pass 2 reader, render_priority
+#      ordering, Pass 1 -> Pass 2 next_pass, and Pass 1 writer-only interior material;
+#   2. shader bank registration in build_assets.gd collect_production_shaders() and
+#      shader_bank_manifest.txt (render:ship_silhouette_writer, render:ship_silhouette_reader);
+#   3. production battle warmup handoff: real Battle._make_views_sliced() submits shadowless
+#      silhouette warm proxies (exterior Pass 1+2 and interior writer-only) to stage.warm_meshes()
+#      with valid StageIn.warm_keys_for() entries and zero post-warmup leaks;
+#   4. production battle.gd set_targeted() caller across enemy hover, hover-out, pin, target,
+#      target switch, volley aim on/off, enemy death, and encounter reset;
+#   5. wounded ship breach interiors (interior_rooms, fx_sealed_interior, fx_damage/fx_damage_inside)
+#      stamp Pass 1 writer-only without Pass 2 reader (preventing breach self-tint), while
+#      fx_damage_marks stays skipped and damage mesh swaps / hit rebuilds auto-sync;
+#   6. zero mutation of hull material_override, material_overlay, surface overrides,
+#      surface material next_pass, or cast_shadow; exact shared Mesh identity;
+#   7. freed hull part resilience (no script errors on freed entries in sv.meshes),
+#      NOTIFICATION_PREDELETE cleanup, _exit_tree -> _enter_tree restoration, zero orphans,
+#      and clean StaticCaches.clear_all().
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const SILHOUETTE := preload("res://render/ship_silhouette.gd")
@@ -23,13 +28,75 @@ const LINE_STYLE := preload("res://render/line_style.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const BATTLE := preload("res://scenes/battle/battle.gd")
+const API := preload("res://rules/battle_api.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+
+const MANIFEST_PATH := "res://render/test/shader_bank_manifest.txt"
 
 var fails: Array[String] = []
 
 
+class ErrorSpy extends Logger:
+	var errors: Array[String] = []
+	var lock := Mutex.new()
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String,
+			_notify: bool, type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		if type == Logger.ERROR_TYPE_WARNING:
+			return
+		var msg := rationale if not rationale.is_empty() else code
+		if msg.begins_with("placeholder hull:"):
+			return
+		lock.lock()
+		errors.append(msg)
+		lock.unlock()
+
+
+class WarmSpyStage extends STAGE_IN:
+	var sil_calls := 0
+	var sil_ext_nodes := 0
+	var sil_writer_only_nodes := 0
+	var sil_keys := 0
+	var sil_unsupported := 0
+	var sil_node_refs: Array = []
+
+	func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callable(), lit := false,
+			step_frame := Callable(), key_light: DirectionalLight3D = null, root_node: Node3D = null) -> bool:
+		var sil_nodes: Array = []
+		for raw in nodes:
+			if is_instance_valid(raw) and raw is MeshInstance3D and (raw as MeshInstance3D).has_meta(SILHOUETTE.PROXY_META):
+				var mi := raw as MeshInstance3D
+				sil_nodes.append(mi)
+				sil_node_refs.append(mi)
+				var mat := mi.material_override as ShaderMaterial
+				if mat != null and mat.next_pass != null:
+					sil_ext_nodes += 1
+				elif mat != null:
+					sil_writer_only_nodes += 1
+		if not sil_nodes.is_empty():
+			sil_calls += 1
+			var info := STAGE_IN.warm_keys_for(sil_nodes, lit, root_node)
+			sil_keys += (info["keys"] as Array).size()
+			sil_unsupported += int(info["unsupported"])
+		return await super.warm_meshes(host, nodes, label, keep_going, lit, step_frame, key_light, root_node)
+
+
+class TargetBattleFixture extends BATTLE:
+	func _ready() -> void:
+		set_process(false)
+		set_process_input(false)
+		set_process_unhandled_input(false)
+
+
+var _err_spy: ErrorSpy = null
+
+
 func _init() -> void:
-	GUARD.arm(self, "ship_silhouette_4340_check")
+	GUARD.arm(self, "ship_silhouette_4340_check", 120.0)
+	_err_spy = ErrorSpy.new()
+	OS.add_logger(_err_spy)
 	_run.call_deferred()
 
 
@@ -48,7 +115,7 @@ func _make_box_mesh(size: Vector3, mat: Material) -> ArrayMesh:
 	return am
 
 
-func _build_fixture_ship(id: String) -> Dictionary:
+func _build_fixture_ship(id: String, add_to_root := true) -> Dictionary:
 	var sv := SHIP_VIEW.new()
 	sv.name = "ship_" + id
 	sv.u = {"id": id, "fac": "sunward", "cls": "Cruiser", "facing": 0}
@@ -94,33 +161,37 @@ func _build_fixture_ship(id: String) -> Dictionary:
 	pod.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	sv.hull.add_child(pod)
 
-	# Skipped nodes: interior rooms, sealed interior, and breach cutaways must never spawn proxies.
+	# Opaque interior meshes: stamp Pass 1 stencil writer-only so visible wounds never self-tint.
 	var rooms := MeshInstance3D.new()
 	rooms.name = "interior_rooms"
 	rooms.mesh = _make_box_mesh(Vector3(0.4, 0.12, 0.14), StandardMaterial3D.new())
+	rooms.visible = false
 	sv.hull.add_child(rooms)
 
 	var sealed := MeshInstance3D.new()
 	sealed.name = "sealed_deck"
 	sealed.mesh = _make_box_mesh(Vector3(0.3, 0.1, 0.1), StandardMaterial3D.new())
 	sealed.set_meta("fx_sealed_interior", true)
+	sealed.visible = false
 	sv.hull.add_child(sealed)
 
-	var cutaway := MeshInstance3D.new()
-	cutaway.name = "fx_damage_inside"
-	cutaway.mesh = _make_box_mesh(Vector3(0.2, 0.1, 0.1), StandardMaterial3D.new())
-	sv.hull.add_child(cutaway)
+	# Breach damage root under body (exact fx_ship.gd _attach layout): fx_damage_inside gets
+	# writer-only stencil stamp; fx_damage_marks stays completely skipped.
+	var dmg_root := Node3D.new()
+	dmg_root.name = "fx_damage"
+	body.add_child(dmg_root)
 
 	var marks := MeshInstance3D.new()
 	marks.name = "fx_damage_marks"
 	marks.mesh = _make_box_mesh(Vector3(0.2, 0.1, 0.1), StandardMaterial3D.new())
-	sv.hull.add_child(marks)
+	dmg_root.add_child(marks)
 
-	sv.meshes = [body, turret, pod, rooms, sealed, cutaway, marks]
+	sv.meshes = [body, turret, pod, rooms, sealed]
 	sv._ring()
 	sv.set_marker(true)
 	sv.set_process(false)
-	root.add_child(sv)
+	if add_to_root:
+		root.add_child(sv)
 	return {
 		"sv": sv,
 		"body": body,
@@ -128,7 +199,7 @@ func _build_fixture_ship(id: String) -> Dictionary:
 		"pod": pod,
 		"rooms": rooms,
 		"sealed": sealed,
-		"cutaway": cutaway,
+		"dmg_root": dmg_root,
 		"marks": marks,
 		"body_mesh": body_mesh,
 		"turret_mesh": turret_mesh,
@@ -149,7 +220,23 @@ func _count_proxy_nodes(node: Node) -> int:
 	return count
 
 
-func _check_shaders_and_warmup() -> void:
+func _check_shaders_bank_and_warmup() -> void:
+	# 1. Verify shader bank registration in build_assets.gd and shader_bank_manifest.txt.
+	var bank: Dictionary = BUILD_ASSETS.collect_production_shaders()
+	_check(str(bank.get(SILHOUETTE.WRITER_SHADER, "")) == "render:ship_silhouette_writer",
+		"collect_production_shaders registers render:ship_silhouette_writer")
+	_check(str(bank.get(SILHOUETTE.READER_SHADER, "")) == "render:ship_silhouette_reader",
+		"collect_production_shaders registers render:ship_silhouette_reader")
+
+	var manifest_labels: Array[String] = []
+	for line in FileAccess.get_file_as_string(MANIFEST_PATH).split("\n"):
+		var t := line.strip_edges()
+		if not t.is_empty() and not t.begins_with("#"):
+			manifest_labels.append(t)
+	_check("render:ship_silhouette_writer" in manifest_labels and "render:ship_silhouette_reader" in manifest_labels,
+		"shader_bank_manifest.txt lists both render:ship_silhouette_writer and render:ship_silhouette_reader")
+
+	# 2. Verify Godot 4.7.2 stencil_mode compilation and material setup.
 	HULL.reset_late()
 	SKEEP.clear_static()
 	var warmed := SHIP_VIEW.warm_silhouette_shaders()
@@ -161,6 +248,8 @@ func _check_shaders_and_warmup() -> void:
 	var ref_str := str(SILHOUETTE.STENCIL_REF)
 	_check(SILHOUETTE.STENCIL_REF > 0 and SILHOUETTE.STENCIL_REF <= 255,
 		"shared stencil ref is a valid non-zero 8-bit value (%d)" % SILHOUETTE.STENCIL_REF)
+	_check(SILHOUETTE.WRITER_SHADER.contains("cull_disabled"),
+		"Pass 1 writer uses cull_disabled so two-sided hull faces and breach interiors stamp stencil")
 	_check(SILHOUETTE.WRITER_SHADER.contains("stencil_mode write, compare_always, " + ref_str + ";"),
 		"Pass 1 writer stamps the shared stencil ref with normal depth test")
 	_check(not SILHOUETTE.WRITER_SHADER.contains("depth_test_disabled"),
@@ -177,22 +266,29 @@ func _check_shaders_and_warmup() -> void:
 		"both stencil shaders disable fog")
 
 	var mats := SILHOUETTE.make_materials(SHIP_VIEW.EMBER, false, 1.0)
-	_check(mats.size() == 2 and mats[0].shader == warmed[0] and mats[1].shader == warmed[1],
-		"make_materials reuses the exact cached writer and reader shaders")
+	_check(mats.size() == 3 and mats[0].shader == warmed[0] and mats[1].shader == warmed[1] and mats[2].shader == warmed[0],
+		"make_materials reuses exact cached shaders for pass1, pass2, and writer_only")
 	_check(mats[0].render_priority == SILHOUETTE.PASS1_PRIORITY and mats[1].render_priority == SILHOUETTE.PASS2_PRIORITY
-		and mats[0].render_priority < mats[1].render_priority,
+		and mats[2].render_priority == SILHOUETTE.PASS1_PRIORITY and mats[0].render_priority < mats[1].render_priority,
 		"Pass 1 render_priority (%d) strictly precedes Pass 2 (%d)" % [mats[0].render_priority, mats[1].render_priority])
-	_check(mats[0].next_pass == mats[1] and mats[1].next_pass == null,
-		"Pass 1 links directly to Pass 2 via next_pass on the proxy material only")
+	_check(mats[0].next_pass == mats[1] and mats[1].next_pass == null and mats[2].next_pass == null,
+		"Pass 1 exterior links to Pass 2 via next_pass; writer_only has null next_pass")
 
-	var warm_proxy := SILHOUETTE.make_warm_proxy()
+	var warm_proxy := SILHOUETTE.make_warm_proxy(null, false)
+	var warm_writer := SILHOUETTE.make_warm_proxy(null, true)
 	_check(warm_proxy.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		and warm_proxy.layers == STAGE_IN.BIT
 		and warm_proxy.has_meta(&"pipeline_warm")
 		and warm_proxy.material_override is ShaderMaterial
 		and (warm_proxy.material_override as ShaderMaterial).next_pass != null,
-		"make_warm_proxy builds a shadowless layer-20 pipeline_warm proxy carrying both passes")
+		"make_warm_proxy(false) builds a shadowless layer-20 pipeline_warm proxy carrying Pass 1+2")
+	_check(warm_writer.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		and warm_writer.layers == STAGE_IN.BIT
+		and warm_writer.material_override is ShaderMaterial
+		and (warm_writer.material_override as ShaderMaterial).next_pass == null,
+		"make_warm_proxy(true) builds a shadowless layer-20 writer-only proxy with null next_pass")
 	warm_proxy.free()
+	warm_writer.free()
 
 	# Start late-shader tracking after warmup and prove selection causes zero late shaders.
 	HULL.start_late_watch()
@@ -217,8 +313,139 @@ func _check_hull_untouched(fix: Dictionary, phase: String) -> void:
 		phase + ": live hull shadow casting stays ON")
 
 
+func _check_production_battle_warmup() -> void:
+	var api := API.new()
+	var err := api.load_rules()
+	_check(err.is_empty(), "production warmup: load_rules succeeds (%s)" % err)
+	if not err.is_empty():
+		return
+	api.new_battle_scenario("s1", 101)
+	var b := BATTLE.new()
+	b.external = true
+	b.args = {"sliced-load": true, "bot": true, "seed": 101}
+	var spy := WarmSpyStage.new()
+	b.stage = spy
+	root.add_child(b)
+	b._begin(api)
+	var deadline := Time.get_ticks_msec() + 30000
+	while b.warming and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_check(not b.warming, "production warmup: sliced battle load completed under cover")
+	_check(spy.sil_calls >= 1, "production warmup: stage.warm_meshes received silhouette warm calls (%d)" % spy.sil_calls)
+	_check(spy.sil_ext_nodes >= 1 and spy.sil_writer_only_nodes >= 1,
+		"production warmup: submitted both exterior Pass 1+2 (%d) and writer-only (%d) warm proxies" % [
+			spy.sil_ext_nodes, spy.sil_writer_only_nodes])
+	_check(spy.sil_keys >= 2 and spy.sil_unsupported == 0,
+		"production warmup: StageIn.warm_keys_for accepted all silhouette warm proxies (keys=%d, unsupported=%d)" % [
+			spy.sil_keys, spy.sil_unsupported])
+	var leaked_warm := 0
+	for raw in spy.sil_node_refs:
+		if is_instance_valid(raw):
+			leaked_warm += 1
+	_check(leaked_warm == 0, "production warmup: every temporary silhouette warm proxy was freed after warm_meshes (%d left)" % leaked_warm)
+	b.stop_build()
+	b.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _check_production_battle_targeting() -> void:
+	var b := TargetBattleFixture.new()
+	var api := API.new()
+	api.phase = "player"
+	b.api = api
+	b.warming = false
+	b.busy = false
+	b.ended = false
+	b.quitting = false
+	b.retiring = false
+	root.add_child(b)
+
+	var p_fix := _build_fixture_ship("player_0", false)
+	var e1_fix := _build_fixture_ship("enemy_1", false)
+	var e2_fix := _build_fixture_ship("enemy_2", false)
+	var sv_p: SHIP_VIEW = p_fix["sv"]
+	var sv_e1: SHIP_VIEW = e1_fix["sv"]
+	var sv_e2: SHIP_VIEW = e2_fix["sv"]
+	b.add_child(sv_p)
+	b.add_child(sv_e1)
+	b.add_child(sv_e2)
+
+	b.views = {"p0": sv_p, "e1": sv_e1, "e2": sv_e2}
+	b.VU = {
+		"p0": {"id": "p0", "side": "player", "dead": false},
+		"e1": {"id": "e1", "side": "enemy", "dead": false},
+		"e2": {"id": "e2", "side": "enemy", "dead": false},
+	}
+	b.sel = "p0"
+	sv_p.set_selected(true, SHIP_VIEW.EMBER)
+	b._sync_target_silhouette()
+	_check(sv_p.has_silhouette() and not sv_e1.is_targeted() and not sv_e2.is_targeted(),
+		"battle target wiring: starts with selected player silhouette only")
+
+	# Hovering an enemy attaches target silhouette; hovering a player does not target the player.
+	b._hover_uid = "p0"
+	b._sync_target_silhouette()
+	_check(not sv_p.is_targeted() and not sv_e1.is_targeted(),
+		"battle target wiring: hovering friendly ship does not mark it targeted")
+
+	b._hover_uid = "e1"
+	b._sync_target_silhouette()
+	_check(sv_e1.is_targeted() and sv_e1.has_silhouette() and not sv_e2.is_targeted(),
+		"battle target wiring: hovering enemy e1 attaches target silhouette")
+
+	# Explicit target takes priority over hover and switches cleanly.
+	b.target = "e2"
+	b._sync_target_silhouette()
+	_check(not sv_e1.is_targeted() and not sv_e1.has_silhouette() and sv_e2.is_targeted() and sv_e2.has_silhouette(),
+		"battle target wiring: active target e2 switches silhouette off e1 onto e2")
+
+	# Clearing target falls back to pinned/hovered enemy, then hover-out clears completely.
+	b.target = ""
+	b._pinned_uid = "e1"
+	b._sync_target_silhouette()
+	_check(sv_e1.is_targeted() and not sv_e2.is_targeted(),
+		"battle target wiring: pinned enemy e1 receives target silhouette")
+
+	b._pinned_uid = ""
+	b._clear_board_hover()
+	_check(not sv_e1.is_targeted() and not sv_e1.has_silhouette() and not sv_e2.is_targeted(),
+		"battle target wiring: _clear_board_hover detaches target silhouette cleanly")
+
+	# Volley aim on/off drives target silhouette during combat playback.
+	var land := {"id": "volley_1"}
+	b._aim_on("p0", "e2", land)
+	_check(sv_e2.is_targeted() and sv_e2.has_silhouette(),
+		"battle target wiring: _aim_on attaches target silhouette to volley target e2")
+	b._aim_off(land)
+	_check(not sv_e2.is_targeted() and not sv_e2.has_silhouette(),
+		"battle target wiring: _aim_off detaches target silhouette after volley finishes")
+
+	# Death clears target silhouette immediately.
+	b.target = "e1"
+	b._sync_target_silhouette()
+	_check(sv_e1.is_targeted() and sv_e1.has_silhouette(), "battle target wiring: e1 targeted before death")
+	sv_e1.die(true)
+	b.VU["e1"]["dead"] = true
+	b._sync_target_silhouette()
+	_check(not sv_e1.is_targeted() and not sv_e1.has_silhouette() and b._target_sil_uid == "",
+		"battle target wiring: enemy death clears target silhouette and battle tracking id")
+
+	# Encounter cleanup clears active target state.
+	b.target = "e2"
+	b._sync_target_silhouette()
+	_check(sv_e2.is_targeted(), "battle target wiring: e2 targeted before clear")
+	b._clear_target_silhouette()
+	_check(not sv_e2.is_targeted() and not sv_e2.has_silhouette() and b._target_sil_uid == "",
+		"battle target wiring: _clear_target_silhouette resets target silhouette cleanly")
+
+	b.queue_free()
+	await process_frame
+	await process_frame
+
+
 func _run() -> void:
-	_check_shaders_and_warmup()
+	_check_shaders_bank_and_warmup()
 
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var fix_a := _build_fixture_ship("a")
@@ -232,11 +459,14 @@ func _run() -> void:
 	_check(not sv_b.has_silhouette() and _count_proxy_nodes(sv_b) == 0,
 		"unselected ship B starts with zero silhouette proxies")
 
-	# 2. Selecting ship A attaches proxies only to the 3 eligible exterior hull meshes.
+	# 2. Selecting intact ship A attaches 3 exterior proxies (Pass 1+2) + 2 writer-only interior
+	#    proxies (hidden while intact) and skips fx_damage_marks.
 	var ring_mat_before := sv_a.ring.material_override
 	sv_a.set_selected(true, SHIP_VIEW.EMBER)
-	_check(sv_a.has_silhouette() and sv_a.silhouette_proxy().proxy_count() == 3 and _count_proxy_nodes(sv_a) == 3,
-		"selecting ship A attaches proxies only to 3 exterior hull meshes (skipping interior rooms and breach cutaways)")
+	var sil_a := sv_a.silhouette_proxy()
+	_check(sv_a.has_silhouette() and sil_a.exterior_proxy_count() == 3 and sil_a.interior_writer_count() == 2
+		and sil_a.proxy_count() == 5 and _count_proxy_nodes(sv_a) == 5,
+		"selecting ship A attaches 3 exterior Pass 1+2 proxies + 2 interior writer-only proxies (skipping fx_damage_marks)")
 	_check(not sv_b.has_silhouette() and _count_proxy_nodes(sv_b) == 0,
 		"unselected ship B still has zero proxies while ship A is selected")
 	_check(sv_a.ring.visible and sv_a.ring.material_override == ring_mat_before,
@@ -245,28 +475,69 @@ func _run() -> void:
 		"attaching silhouette proxy after warmup triggers zero late shaders (late=%d, made=%d)" % [
 			HULL.late_shader_count(), SKEEP.made.size()])
 
-	# Verify shared mesh identity, shadowless setting, GI off, layers, fx_* naming, and zero hull mutation.
-	var eligible: Array[MeshInstance3D] = [fix_a["body"], fix_a["turret"], fix_a["pod"]]
-	var proxies := sv_a.silhouette_proxy().proxies()
-	_check(proxies.size() == 3, "silhouette reports 3 live proxy instances")
-	for p in proxies:
+	var exterior: Array[MeshInstance3D] = [fix_a["body"], fix_a["turret"], fix_a["pod"]]
+	var interior: Array[MeshInstance3D] = [fix_a["rooms"], fix_a["sealed"]]
+	for p in sil_a.proxies():
 		var src := p.get_parent() as MeshInstance3D
-		_check(src in eligible, "proxy parent is one of the 3 eligible exterior hull meshes")
+		_check(src in exterior or src in interior, "proxy parent is an exterior hull or interior writer mesh")
 		_check(is_same(p.mesh, src.mesh) and p.mesh.get_rid() == src.mesh.get_rid(),
-			"proxy shares exact Mesh resource with hull (zero mesh duplication)")
+			"proxy shares exact Mesh resource with source (zero mesh duplication)")
 		_check(p.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			"proxy is shadowless (SHADOW_CASTING_SETTING_OFF)")
 		_check(p.gi_mode == GeometryInstance3D.GI_MODE_DISABLED,
 			"proxy disables GI contribution")
 		_check(p.layers == 1 and p.transform == Transform3D.IDENTITY,
-			"proxy uses layer 1 and identity local transform under its hull mesh")
+			"proxy uses layer 1 and identity local transform under its source mesh")
 		_check(String(p.name).begins_with("fx_"), "proxy node uses fx_ prefix so hull/fx walks ignore it")
-		_check(p.material_overlay == null and p.material_override == sv_a.silhouette_proxy().pass1_material(),
-			"proxy uses Pass 1 material_override with null material_overlay")
+		if src in exterior:
+			_check(p.material_overlay == null and p.material_override == sil_a.pass1_material()
+				and (p.material_override as ShaderMaterial).next_pass == sil_a.pass2_material(),
+				"exterior proxy uses Pass 1 writer + Pass 2 reader next_pass")
+		else:
+			_check(p.material_overlay == null and p.material_override == sil_a.writer_only_material()
+				and (p.material_override as ShaderMaterial).next_pass == null and not p.visible,
+				"intact hidden interior mesh gets hidden Pass 1 writer-only proxy (no Pass 2 reader)")
+	_check((fix_a["marks"] as MeshInstance3D).get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME)) == null,
+		"fx_damage_marks stays skipped with zero silhouette proxy")
 	_check_hull_untouched(fix_a, "selected")
 
-	# 3. Verify reduce_motion (calm) and cinematic cut-in alpha fade.
-	var p2 := sv_a.silhouette_proxy().pass2_material()
+	# 3. Wounded ship breach interior test: opening rooms + spawning fx_damage_inside attaches
+	#    visible writer-only stencil stamps so wounds never self-tint, and updates on rebuild.
+	(fix_a["rooms"] as MeshInstance3D).visible = true
+	(fix_a["sealed"] as MeshInstance3D).visible = true
+	var dmg_inside_1 := MeshInstance3D.new()
+	dmg_inside_1.name = "fx_damage_inside"
+	var inside_mesh_1 := _make_box_mesh(Vector3(0.25, 0.12, 0.14), StandardMaterial3D.new())
+	dmg_inside_1.mesh = inside_mesh_1
+	(fix_a["dmg_root"] as Node3D).add_child(dmg_inside_1)
+	sv_a._step_motion(0.016)
+	var rooms_proxy: MeshInstance3D = (fix_a["rooms"] as MeshInstance3D).get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	var sealed_proxy: MeshInstance3D = (fix_a["sealed"] as MeshInstance3D).get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	var inside_proxy_1: MeshInstance3D = dmg_inside_1.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	_check(sil_a.interior_writer_count() == 3 and sil_a.exterior_proxy_count() == 3,
+		"wounded ship stamps 3 interior writer-only meshes (rooms, sealed, fx_damage_inside) alongside 3 exterior proxies")
+	_check(rooms_proxy != null and rooms_proxy.visible and sealed_proxy != null and sealed_proxy.visible,
+		"visible wounded interior rooms activate their Pass 1 writer-only proxies")
+	_check(inside_proxy_1 != null and inside_proxy_1.visible and is_same(inside_proxy_1.mesh, inside_mesh_1)
+		and inside_proxy_1.material_override == sil_a.writer_only_material()
+		and (inside_proxy_1.material_override as ShaderMaterial).next_pass == null,
+		"fx_damage_inside receives a visible Pass 1 writer-only proxy with shared mesh and null next_pass")
+
+	# Simulate a second hit rebuilding fx_damage_inside (free old node, add fresh node).
+	dmg_inside_1.get_parent().remove_child(dmg_inside_1)
+	dmg_inside_1.free()
+	var dmg_inside_2 := MeshInstance3D.new()
+	dmg_inside_2.name = "fx_damage_inside"
+	var inside_mesh_2 := _make_box_mesh(Vector3(0.32, 0.14, 0.16), StandardMaterial3D.new())
+	dmg_inside_2.mesh = inside_mesh_2
+	(fix_a["dmg_root"] as Node3D).add_child(dmg_inside_2)
+	sv_a._step_motion(0.016)
+	var inside_proxy_2: MeshInstance3D = dmg_inside_2.get_node_or_null(NodePath(SILHOUETTE.PROXY_NAME))
+	_check(inside_proxy_2 != null and is_same(inside_proxy_2.mesh, inside_mesh_2) and sil_a.interior_writer_count() == 3,
+		"rebuilt fx_damage_inside cleanly replaces old writer-only proxy with zero stale entries")
+
+	# 4. Verify reduce_motion (calm) and cinematic cut-in alpha fade.
+	var p2 := sil_a.pass2_material()
 	_check(is_equal_approx(float(p2.get_shader_parameter("pulse_amp")), SILHOUETTE.PULSE_AMP),
 		"normal motion enables subtle restrained pulse_amp")
 	sv_a.calm = true
@@ -278,14 +549,14 @@ func _run() -> void:
 
 	sv_a.set_cut_overlay_alpha(0.0)
 	_check(is_equal_approx(float(p2.get_shader_parameter("fade")), 0.0)
-		and proxies.all(func(p: MeshInstance3D) -> bool: return not p.visible),
+		and sil_a.proxies().all(func(p: MeshInstance3D) -> bool: return not p.visible),
 		"cut_overlay_alpha=0 hides silhouette proxies cleanly")
 	sv_a.set_cut_overlay_alpha(1.0)
 	_check(is_equal_approx(float(p2.get_shader_parameter("fade")), 1.0)
-		and proxies.all(func(p: MeshInstance3D) -> bool: return p.visible),
+		and sil_a.proxies().all(func(p: MeshInstance3D) -> bool: return p.visible),
 		"restoring cut_overlay_alpha=1 shows silhouette proxies cleanly")
 
-	# 4. Damage mesh swap (fx_breach style) and visibility sync.
+	# 5. Damage mesh swap (fx_breach style) and visibility sync.
 	var damaged_body_mesh := _make_box_mesh(Vector3(0.95, 0.25, 0.34), fix_a["body_base_mat"])
 	(fix_a["body"] as MeshInstance3D).mesh = damaged_body_mesh
 	(fix_a["pod"] as MeshInstance3D).visible = false
@@ -301,7 +572,26 @@ func _run() -> void:
 	_check(pod_proxy.visible, "restoring sub-mesh visibility restores its silhouette proxy")
 	_check_hull_untouched(fix_a, "after damage swap")
 
-	# 5. Target tint priority and selection switch from A to B.
+	# 6. Freed hull part resilience (Opus P2 #5 & gemini-code-assist high): freeing a part inside
+	#    sv.meshes while selected must never emit script errors on sync/count/visible/detach.
+	var expendable := MeshInstance3D.new()
+	expendable.name = "expendable_fin"
+	expendable.mesh = _make_box_mesh(Vector3(0.15, 0.1, 0.1), StandardMaterial3D.new())
+	sv_a.hull.add_child(expendable)
+	sv_a.meshes.append(expendable)
+	sv_a.sync_silhouette()
+	_check(sil_a.exterior_proxy_count() == 4, "newly added exterior mesh receives a silhouette proxy")
+	expendable.get_parent().remove_child(expendable)
+	expendable.free()
+	sv_a._step_motion(0.016)
+	_check(sil_a.exterior_proxy_count() == 3 and sil_a.proxies().size() == 6,
+		"freed entry inside sv.meshes is pruned cleanly without errors (ext=%d, total=%d)" % [
+			sil_a.exterior_proxy_count(), sil_a.proxies().size()])
+	sv_a.set_cut_overlay_alpha(0.5)
+	sv_a.set_cut_overlay_alpha(1.0)
+	sv_a.meshes.pop_back()
+
+	# 7. Target tint priority, selection switch, and _exit_tree -> _enter_tree re-attach.
 	var target_col := LINE_STYLE.col("target")
 	sv_a.set_targeted(true, target_col)
 	var got_target_tint: Vector3 = p2.get_shader_parameter("tint")
@@ -312,23 +602,22 @@ func _run() -> void:
 	_check(got_sel_tint.is_equal_approx(Vector3(SHIP_VIEW.EMBER.r, SHIP_VIEW.EMBER.g, SHIP_VIEW.EMBER.b)),
 		"untargeting a selected ship restores selection ember tint")
 
+	# Reparenting / re-entering tree restores silhouette when selection is still active.
+	root.remove_child(sv_a)
+	_check(not sv_a.has_silhouette(), "_exit_tree detaches silhouette cleanly")
+	root.add_child(sv_a)
+	_check(sv_a.has_silhouette() and sv_a.silhouette_proxy().exterior_proxy_count() == 3,
+		"_enter_tree restores silhouette when ship re-enters tree while selected")
+
 	sv_a.set_selected(false)
 	sv_b.set_selected(true, LINE_STYLE.col("select_enemy"))
 	_check(not sv_a.has_silhouette() and _count_proxy_nodes(sv_a) == 0,
 		"deselecting ship A detaches and frees all its proxies immediately")
-	_check(sv_b.has_silhouette() and sv_b.silhouette_proxy().proxy_count() == 3 and _count_proxy_nodes(sv_b) == 3,
-		"selecting ship B attaches 3 proxies cleanly")
+	_check(sv_b.has_silhouette() and sv_b.silhouette_proxy().exterior_proxy_count() == 3,
+		"selecting ship B attaches 3 exterior proxies cleanly")
 	_check_hull_untouched(fix_a, "after deselect")
 
-	# 6. Targeted-only ship (unselected) attaches and detaches cleanly.
-	sv_a.set_targeted(true, target_col)
-	_check(sv_a.has_silhouette() and _count_proxy_nodes(sv_a) == 3,
-		"targeting an unselected ship attaches silhouette proxies")
-	sv_a.set_targeted(false)
-	_check(not sv_a.has_silhouette() and _count_proxy_nodes(sv_a) == 0,
-		"clearing target on unselected ship detaches silhouette proxies")
-
-	# 7. Death, flee, dead-select guard, and revive cycle.
+	# 8. Death, flee, dead-select guard, revive, and NOTIFICATION_PREDELETE leak guard.
 	sv_b.die(true)
 	_check(not sv_b.has_silhouette() and _count_proxy_nodes(sv_b) == 0,
 		"die(true) detaches and frees all silhouette proxies immediately")
@@ -337,41 +626,59 @@ func _run() -> void:
 		"selecting a dead ship never creates silhouette proxies")
 	sv_b.revive()
 	sv_b.set_selected(true, SHIP_VIEW.EMBER)
-	_check(sv_b.has_silhouette() and _count_proxy_nodes(sv_b) == 3,
+	_check(sv_b.has_silhouette() and sv_b.silhouette_proxy().exterior_proxy_count() == 3,
 		"reviving and re-selecting ship B attaches silhouette proxies cleanly")
 	sv_b.flee()
 	_check(not sv_b.has_silhouette() and _count_proxy_nodes(sv_b) == 0,
 		"flee() detaches and frees all silhouette proxies immediately")
 
-	# 8. Warm helper on ShipView and live-selected tree teardown.
-	var sv_warm := sv_a.prepare_silhouette_warm()
-	_check(sv_warm != null and is_same(sv_warm.mesh, damaged_body_mesh)
-		and sv_warm.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		"ShipView.prepare_silhouette_warm reuses an eligible hull mesh without shadows")
-	sv_warm.free()
+	var gc_sil := SILHOUETTE.new()
+	gc_sil.attach(sv_a.meshes, SHIP_VIEW.EMBER, true, 1.0, true, sv_a)
+	_check(_count_proxy_nodes(sv_a) > 0, "standalone silhouette attaches proxies before GC test")
+	gc_sil = null
+	_check(_count_proxy_nodes(sv_a) == 0,
+		"NOTIFICATION_PREDELETE cleans up proxies automatically when silhouette is GC'd without detach()")
+
+	# 9. ShipView warm node builder & live-selected tree teardown.
+	var sv_warm_nodes := sv_a.prepare_silhouette_warm_nodes()
+	_check(sv_warm_nodes.size() >= 2,
+		"prepare_silhouette_warm_nodes builds deduplicated exterior + writer-only warm proxies (%d)" % sv_warm_nodes.size())
+	SHIP_VIEW.release_silhouette_warm_nodes(sv_warm_nodes)
 
 	sv_a.set_selected(true, SHIP_VIEW.EMBER)
-	_check(sv_a.has_silhouette() and _count_proxy_nodes(sv_a) == 3, "ship A active before tree exit")
 	sv_a.queue_free()
 	sv_b.queue_free()
 	await process_frame
 	await process_frame
 
 	_check(HULL.late_shader_count() == 0 and SKEEP.made.is_empty(),
-		"entire lifecycle incurred zero late shaders (late=%d, made=%d)" % [
+		"silhouette lifecycle incurred zero late shaders (late=%d, made=%d)" % [
 			HULL.late_shader_count(), SKEEP.made.size()])
 
+	# Pause late_watch while instantiating a fresh Battle for warmup integration tests
+	# (Battle._ready builds FX pools before fx.warmup runs).
 	SKEEP.watch = false
+	HULL.pause_late_watch()
+
+	# 10. Production battle warmup and battle.gd set_targeted() integration checks.
+	await _check_production_battle_warmup()
+	await _check_production_battle_targeting()
+
 	HULL.reset_late()
 	StaticCaches.clear_all()
 	_check(SKEEP.kept_codes().is_empty(), "StaticCaches.clear_all releases all cached stencil shaders")
+
+	_err_spy.lock.lock()
+	var logged_errors := _err_spy.errors.duplicate()
+	_err_spy.lock.unlock()
+	_check(logged_errors.is_empty(), "zero engine/script errors during entire check (%s)" % [str(logged_errors)])
 
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	_check(orphans_after <= orphans_before,
 		"zero orphan nodes leaked (before=%d, after=%d)" % [orphans_before, orphans_after])
 
 	if fails.is_empty():
-		print("PASS: ship_silhouette_4340_check (stencil compile, warmup, attach/detach, zero hull mutation, damage sync, teardown)")
+		print("PASS: ship_silhouette_4340_check (stencil compile, bank 204, battle warmup, battle targeting, wounded breach writer-only, freed-part safe, teardown)")
 		quit(0)
 	else:
 		print("FAIL: %d failure(s) in ship_silhouette_4340_check" % fails.size())

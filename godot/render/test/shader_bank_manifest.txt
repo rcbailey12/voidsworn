@@ -154,6 +154,8 @@ map3d:planet_surface
 render:craft_skin_nebula
 render:fx_conduit
 render:rcs_jet
+render:ship_silhouette_reader
+render:ship_silhouette_writer
 world:cloud
 world:dust
 world:hs_disc

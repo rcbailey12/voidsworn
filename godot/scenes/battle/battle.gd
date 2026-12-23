@@ -188,6 +188,7 @@ var ended := false
 var fired_in_act := {}     # unit id -> weapons fired this activation (volley pace)
 var aim := {}              # issue 1211: the enemy volley playing now, {"a": attacker id, "t": target id}; its target is ringed and named
 var _fire_aim := {}        # R570 (issue 3350): player volley firing on an enemy, {"a": attacker, "t": target, "land": land}; hex highlight + corner brackets only, zero circles/rings
+var _target_sil_uid := ""  # issue 4340: active targeted/hovered enemy carrying the occluded stencil silhouette proxy
 const AIM_RING: Color = Board.LS.ROLE["aim"]   # issue 2464: the "aim" line style role (#ff4433)
 const FLOAT_LANE_SHIELD := -26.0   # a ship's shield number sits one line above its hull number (issue 1211)   # the target ring under an enemy volley (glass_shell ALERT: danger)
 var tips := {}
@@ -942,6 +943,7 @@ func _begin(a) -> void:
 	_reset_batch_callouts()
 	_cine_release()
 	_end_enemy_follow()
+	_clear_target_silhouette()
 	_click_q = {}
 	_threat_version = -1
 	_arrival_ver = -1
@@ -1632,6 +1634,17 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			load_phase = "arrival_warm"
 			arrival_warm = ArrivalWarm.new()
 			arrival_warm.prepare(self, gfx, arrivals, Vector3.ZERO)
+			var arrival_sil: Array[MeshInstance3D] = []
+			for entry in arrival_warm.views:
+				var asv: ShipView = entry.get("sv") as ShipView
+				if is_instance_valid(asv):
+					arrival_sil.append_array(asv.prepare_silhouette_warm_nodes())
+			if not arrival_sil.is_empty():
+				var ok_sil := await stage.warm_meshes(self, arrival_sil, "arrival silhouette",
+					func() -> bool: return not _left(gen), true, Callable(), key_light, self)
+				ShipView.release_silhouette_warm_nodes(arrival_sil)
+				if not ok_sil or _left(gen):
+					return
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -2599,8 +2612,14 @@ func _make_views_sliced(gen: int) -> bool:
 				warm_nodes.append(sv.drop_dot)
 			if temp_rcs != null:
 				warm_nodes.append(temp_rcs)
+			var temp_sil: Array[MeshInstance3D] = []
+			if not title_backdrop:
+				temp_sil = sv.prepare_silhouette_warm_nodes()
+				warm_nodes.append_array(temp_sil)
 			ok = await stage.warm_meshes(self, warm_nodes, label, func() -> bool: return gen == _build_gen,
 				not title_backdrop, _ls_yield.bind(gen, true), key_light, sv)
+			ShipView.release_silhouette_warm_nodes(temp_sil)
+			temp_sil.clear()
 			if temp_rcs != null:
 				temp_rcs.free()
 				temp_rcs = null
@@ -2615,6 +2634,14 @@ func _make_views_sliced(gen: int) -> bool:
 			load_ship_install += 1
 			_staged_ship = null
 			add_child(sv)
+		elif not title_backdrop:
+			var temp_sil := sv.prepare_silhouette_warm_nodes()
+			if not temp_sil.is_empty():
+				ok = await stage.warm_meshes(self, temp_sil, "battle ship silhouette " + sv.code,
+					func() -> bool: return gen == _build_gen, true, _ls_yield.bind(gen, true), key_light, sv)
+				ShipView.release_silhouette_warm_nodes(temp_sil)
+				if not ok or gen != _build_gen or not is_inside_tree():
+					return false
 		views[u["id"]] = sv
 		disp[u["id"]] = _display_snapshot(u)
 		_ls["setup"] += used
@@ -4127,6 +4154,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 					for sv in views.values():
 						sv.set_selected(false)
 					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
+					_sync_target_silhouette()
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
 		"move":
@@ -5655,6 +5683,7 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 					sv.marker.visible = false
 		if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
 			_overlay()
+		_sync_target_silhouette()
 		return
 	if a_side != "enemy":
 		return
@@ -5665,6 +5694,7 @@ func _aim_on(a_id, t_id, land: Dictionary) -> void:
 	# highlight and the angular brackets (_overlay, _ship_plates); no ring on the ship.
 	if board != null and is_instance_valid(board) and board.fills != null and board.rings != null:
 		_overlay()
+	_sync_target_silhouette()
 
 
 # Only the volley that set the marker clears it (an earlier volley's late hit on the same ship leaves it alone).
@@ -5675,6 +5705,7 @@ func _aim_off(land: Dictionary) -> void:
 			_overlay()
 		if is_instance_valid(cam):
 			_board_marks(api != null and api.phase == "player" and not busy and not ended)
+		_sync_target_silhouette()
 		return
 	if aim.is_empty() or not is_same(aim.get("land"), land):
 		return
@@ -5682,6 +5713,7 @@ func _aim_off(land: Dictionary) -> void:
 	aim = {}
 	if views.has(t_id):
 		views[t_id].set_selected(str(t_id) == sel and api != null and api.phase == "player", EMBER_3D)
+	_sync_target_silhouette()
 
 
 
@@ -7431,6 +7463,60 @@ func _overlay() -> void:
 	board.set_reach(reach)   # an outline round the area, not a fill (PC pictures, Nov 22)
 	board.set_overlay(fills, rings, styles)
 	board.set_focus(_pos(sel) if sel != "" and views.has(sel) else cam.t)
+	_sync_target_silhouette()
+
+
+func _active_target_silhouette_id() -> String:
+	if quitting or retiring or ended or warming or api == null or views.is_empty():
+		return ""
+	var candidates: Array[String] = []
+	if not _fire_aim.is_empty():
+		candidates.append(str(_fire_aim.get("t", "")))
+	if not aim.is_empty():
+		candidates.append(str(aim.get("t", "")))
+	if api.phase == "player" and not busy:
+		if target != "":
+			candidates.append(target)
+		if _pinned_uid != "":
+			candidates.append(_pinned_uid)
+		if _hover_uid != "":
+			candidates.append(_hover_uid)
+		if not aims.is_empty():
+			candidates.append(str(aims[-1].get("tid", "")))
+	for uid in candidates:
+		if uid.is_empty() or not views.has(uid) or not is_instance_valid(views[uid]):
+			continue
+		var sv: ShipView = views[uid]
+		if sv.dead:
+			continue
+		var u_info: Dictionary = VU.get(uid, {})
+		if not u_info.is_empty() and bool(u_info.get("dead", false)):
+			continue
+		var is_enemy_volley_target := (not aim.is_empty() and uid == str(aim.get("t", "")))
+		if not is_enemy_volley_target and not u_info.is_empty() and str(u_info.get("side", "")) != "enemy":
+			continue
+		return uid
+	return ""
+
+
+func _clear_target_silhouette() -> void:
+	if not _target_sil_uid.is_empty() and views.has(_target_sil_uid) and is_instance_valid(views[_target_sil_uid]):
+		views[_target_sil_uid].set_targeted(false)
+	_target_sil_uid = ""
+
+
+func _sync_target_silhouette() -> void:
+	var want := _active_target_silhouette_id()
+	if want == _target_sil_uid:
+		if not want.is_empty() and views.has(want) and is_instance_valid(views[want]):
+			var cur: ShipView = views[want]
+			if not cur.is_targeted():
+				cur.set_targeted(true, Board.LS.col("target"))
+		return
+	_clear_target_silhouette()
+	_target_sil_uid = want
+	if not want.is_empty() and views.has(want) and is_instance_valid(views[want]):
+		views[want].set_targeted(true, Board.LS.col("target"))
 
 
 const PATH_LINE_LIFT := 0.35
@@ -8302,6 +8388,7 @@ func _clear_board_hover() -> void:
 		hud.show_tip("", Vector2.ZERO)
 	if had_hover and api != null and is_instance_valid(board):
 		_overlay()
+	_sync_target_silhouette()
 
 
 func _input(e: InputEvent) -> void:
@@ -9073,6 +9160,7 @@ func _on_hover(p: Vector2) -> void:
 		if views.has(hid) and is_instance_valid(views[hid]):
 			views[hid].set_hot(true)
 		_hover_uid = hid
+		_sync_target_silhouette()
 	if uid_changed and api != null and api.phase == "player" and not busy and target == "" and sel != "":
 		if _api_free():
 			hud.set_panel(_panel_info())
@@ -10883,6 +10971,7 @@ func _refresh_ui() -> void:
 		# the ship that is up: the Hollow Sun's ember (issue 271, R191 retires lime). An enemy volley's target is marked
 		# by its hex highlight and brackets, never a ring (issue 3370 run 4; issue 1211 kept only the record).
 		sv.set_selected(id == sel, EMBER_3D)
+	_sync_target_silhouette()
 	_sync_input_state()
 	if _move_hover_locked() and hover.x != 99999 and _unit_at(hover.x, hover.y).is_empty() and is_instance_valid(board):
 		board.set_hover(99999, 99999)
@@ -12744,6 +12833,7 @@ func _hunter_info() -> Dictionary:
 func _hud_unpin_target() -> void:
 	if is_instance_valid(hud) and hud.has_method("unpin_target"):
 		hud.unpin_target()
+	_sync_target_silhouette()
 
 
 func _hud_clear_hover_ship() -> void:
@@ -12762,6 +12852,7 @@ func _hud_pinned_target_id() -> String:
 func _hud_pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 	if is_instance_valid(hud) and hud.has_method("pin_target"):
 		hud.pin_target(info, anchor, ship_box)
+	_sync_target_silhouette()
 
 
 func _hud_set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
@@ -13336,6 +13427,7 @@ func stage_encounter_nodes() -> Array:
 # After the slices (or at once, before a battle that comes sooner): refill the stage as it was at the end of _ready.
 # False when a kept part is gone: main makes a fresh scene.
 func reset_encounter() -> bool:
+	_clear_target_silhouette()
 	_close_round_writer()
 	cam_director.reset()
 	_reset_batch_callouts()

@@ -5,13 +5,14 @@ extends RefCounted
 # or next_pass (which fx_death.gd and fx_breach.gd own).
 #
 # Two-pass custom stencil_mode shaders sharing one stencil ref (MSAA 4x safe):
-#   Pass 1 (writer, priority 120): normal depth test against planets, stations, and
-#     asteroids, invisible (ALPHA = 0.0, blend_mix, depth_draw_never), stamping
-#     STENCIL_REF on every visible ship pixel.
-#   Pass 2 (reader, priority 121, linked as Pass 1 next_pass): depth_test_disabled,
-#     stencil_mode read, write, compare_not_equal, STENCIL_REF. Draws only where Pass 1
-#     failed depth (occluded behind a blocker) and stamps STENCIL_REF on pass so
-#     overlapping multi-part hull sub-meshes never double-blend.
+#   Pass 1 (writer, priority 120, cull_disabled): normal depth test against planets,
+#     stations, and asteroids, invisible (ALPHA = 0.0, blend_mix, depth_draw_never),
+#     stamping STENCIL_REF on every visible ship pixel (including two-sided hull faces
+#     and visible wounded breach interiors so wounds never self-tint).
+#   Pass 2 (reader, priority 121, linked as Pass 1 next_pass on exterior meshes only):
+#     depth_test_disabled, stencil_mode read, write, compare_not_equal, STENCIL_REF.
+#     Draws only where Pass 1 failed depth (occluded behind a blocker) and stamps
+#     STENCIL_REF on pass so overlapping multi-part hull sub-meshes never double-blend.
 #
 # Holds zero GPU statics: shaders are cached via shader_keep.gd (cleared by static_caches.gd).
 
@@ -33,7 +34,7 @@ const DEFAULT_TARGET_COLOR: Color = LINE_STYLE.ROLE["target"]
 
 const WRITER_SHADER := """
 shader_type spatial;
-render_mode unshaded, cull_back, depth_draw_never, blend_mix, shadows_disabled, fog_disabled;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_mix, shadows_disabled, fog_disabled;
 stencil_mode write, compare_always, 42;
 void vertex() {
 	// Perspective-invariant view-space depth bias eliminates 1-ULP Z-fighting against
@@ -63,10 +64,8 @@ uniform float fade = 1.0;
 uniform float pulse_amp = 0.0;
 uniform float pulse_speed = 1.6;
 void fragment() {
-	float nlen = length(NORMAL);
-	vec3 n = nlen > 0.0001 ? NORMAL / nlen : vec3(0.0, 0.0, 1.0);
-	float vlen = length(VIEW);
-	vec3 v = vlen > 0.0001 ? VIEW / vlen : vec3(0.0, 0.0, 1.0);
+	vec3 n = normalize(NORMAL);
+	vec3 v = normalize(VIEW);
 	float facing = abs(dot(n, v));
 	float one_minus = clamp(1.0 - facing, 0.0, 1.0);
 	float edge = one_minus * one_minus;
@@ -81,10 +80,25 @@ var _entries: Array[Dictionary] = []
 var _by_src := {}
 var _pass1_mat: ShaderMaterial = null
 var _pass2_mat: ShaderMaterial = null
+var _writer_only_mat: ShaderMaterial = null
 var _tint: Color = DEFAULT_SELECT_COLOR
 var _fade := 1.0
 var _reduce_motion := false
 var _visible := true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		# RefCounted refcount is already 0 during NOTIFICATION_PREDELETE, so avoid calling instance methods on self.
+		for entry in _entries:
+			_free_proxy(entry["proxy"], false)
+		_entries.clear()
+		_by_src.clear()
+		if _pass1_mat != null:
+			_pass1_mat.next_pass = null
+		_pass1_mat = null
+		_pass2_mat = null
+		_writer_only_mat = null
 
 
 static func writer_shader() -> Shader:
@@ -101,14 +115,10 @@ static func warm_shaders() -> Array[Shader]:
 
 
 static func tactical_tint(col: Color) -> Color:
-	return Color(
-		clampf(col.r, 0.0, 1.0),
-		clampf(col.g, 0.0, 1.0),
-		clampf(col.b, 0.0, 1.0),
-		clampf(col.a, 0.0, 1.0)
-	)
+	return col.clamp()
 
 
+# Returns [pass1_exterior_with_next_pass, pass2_reader, pass1_writer_only_interior].
 static func make_materials(col := DEFAULT_SELECT_COLOR, reduce_motion := false, alpha := 1.0) -> Array[ShaderMaterial]:
 	var c := tactical_tint(col)
 	var pass2 := ShaderMaterial.new()
@@ -128,16 +138,21 @@ static func make_materials(col := DEFAULT_SELECT_COLOR, reduce_motion := false, 
 	pass1.render_priority = PASS1_PRIORITY
 	pass1.next_pass = pass2
 
-	var out: Array[ShaderMaterial] = [pass1, pass2]
+	var writer_only := ShaderMaterial.new()
+	writer_only.resource_name = "ship_silhouette_writer_only"
+	writer_only.shader = writer_shader()
+	writer_only.render_priority = PASS1_PRIORITY
+
+	var out: Array[ShaderMaterial] = [pass1, pass2, writer_only]
 	return out
 
 
-static func make_warm_proxy(mesh: Mesh = null) -> MeshInstance3D:
+static func make_warm_proxy(mesh: Mesh = null, writer_only := false) -> MeshInstance3D:
 	var mats := make_materials(DEFAULT_SELECT_COLOR, true, 1.0)
 	var warm := MeshInstance3D.new()
-	warm.name = "fx_silhouette_warm"
+	warm.name = "fx_silhouette_warm_writer" if writer_only else "fx_silhouette_warm"
 	warm.mesh = mesh if mesh != null else STAGE_IN._triangle(Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL)
-	warm.material_override = mats[0]
+	warm.material_override = mats[2] if writer_only else mats[0]
 	warm.material_overlay = null
 	warm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	warm.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -147,9 +162,9 @@ static func make_warm_proxy(mesh: Mesh = null) -> MeshInstance3D:
 	return warm
 
 
-# Skip fx_* helpers, breach cutaways, damage overlays, sealed interior rooms, and invalid nodes.
-static func is_eligible_mesh(raw: Variant) -> bool:
-	if not (raw is MeshInstance3D) or not is_instance_valid(raw):
+# Exterior hull meshes run Pass 1 (writer) + Pass 2 (reader). Always validate raw before `is`.
+static func is_exterior_mesh(raw: Variant) -> bool:
+	if not is_instance_valid(raw) or not (raw is MeshInstance3D):
 		return false
 	var mi := raw as MeshInstance3D
 	if mi.is_queued_for_deletion() or mi.mesh == null:
@@ -163,22 +178,56 @@ static func is_eligible_mesh(raw: Variant) -> bool:
 	return true
 
 
-func attach(source_meshes: Array, col := DEFAULT_SELECT_COLOR, reduce_motion := false, alpha := 1.0, shown := true) -> void:
+# Backwards-compatible alias for exterior silhouette meshes.
+static func is_eligible_mesh(raw: Variant) -> bool:
+	return is_exterior_mesh(raw)
+
+
+# Opaque wounded interiors (interior_rooms, fx_sealed_interior, fx_damage_inside) stamp Pass 1
+# stencil only so visible breach openings never self-tint behind interior geometry, while never
+# emitting a Pass 2 occluded silhouette of their own.
+static func is_interior_writer_mesh(raw: Variant) -> bool:
+	if not is_instance_valid(raw) or not (raw is MeshInstance3D):
+		return false
+	var mi := raw as MeshInstance3D
+	if mi.is_queued_for_deletion() or mi.mesh == null or mi.has_meta(PROXY_META):
+		return false
+	var n := String(mi.name)
+	if n == "interior_rooms" or n == "fx_damage_inside":
+		return true
+	return mi.has_meta("fx_sealed_interior") or mi.has_meta("fx_damage_inside")
+
+
+static func _collect_damage_inside(parent: Variant, wanted: Dictionary) -> void:
+	if not is_instance_valid(parent) or not (parent is Node):
+		return
+	var dmg := (parent as Node).get_node_or_null("fx_damage")
+	if not is_instance_valid(dmg) or dmg.is_queued_for_deletion():
+		return
+	for child in dmg.get_children():
+		if is_interior_writer_mesh(child):
+			var mi := child as MeshInstance3D
+			wanted[mi.get_instance_id()] = {"src": mi, "writer_only": true}
+
+
+func attach(source_meshes: Array, col := DEFAULT_SELECT_COLOR, reduce_motion := false,
+		alpha := 1.0, shown := true, host: Node = null) -> void:
 	_tint = tactical_tint(col)
 	_reduce_motion = reduce_motion
 	_fade = clampf(alpha, 0.0, 1.0)
 	_visible = shown
-	if _pass1_mat == null or _pass2_mat == null:
+	if _pass1_mat == null or _pass2_mat == null or _writer_only_mat == null:
 		var mats := make_materials(_tint, _reduce_motion, _fade)
 		_pass1_mat = mats[0]
 		_pass2_mat = mats[1]
+		_writer_only_mat = mats[2]
 	else:
 		_apply_uniforms(true)
-	sync(source_meshes, _visible, _fade, _reduce_motion)
+	sync(source_meshes, _visible, _fade, _reduce_motion, host)
 
 
-func sync(source_meshes: Array, shown := true, alpha := 1.0, reduce_motion := false) -> void:
-	if _pass1_mat == null or _pass2_mat == null:
+func sync(source_meshes: Array, shown := true, alpha := 1.0, reduce_motion := false, host: Node = null) -> void:
+	if _pass1_mat == null or _pass2_mat == null or _writer_only_mat == null:
 		return
 	var next_fade := clampf(alpha, 0.0, 1.0)
 	var changed_uniforms := false
@@ -194,26 +243,44 @@ func sync(source_meshes: Array, shown := true, alpha := 1.0, reduce_motion := fa
 
 	var wanted := {}
 	for raw in source_meshes:
-		if not is_eligible_mesh(raw):
-			continue
-		var src := raw as MeshInstance3D
-		wanted[src.get_instance_id()] = src
+		if is_exterior_mesh(raw):
+			var src := raw as MeshInstance3D
+			wanted[src.get_instance_id()] = {"src": src, "writer_only": false}
+			_collect_damage_inside(src, wanted)
+		elif is_interior_writer_mesh(raw):
+			var src := raw as MeshInstance3D
+			wanted[src.get_instance_id()] = {"src": src, "writer_only": true}
+			_collect_damage_inside(src, wanted)
+		elif is_instance_valid(raw) and raw is Node:
+			_collect_damage_inside(raw, wanted)
+	if is_instance_valid(host):
+		_collect_damage_inside(host, wanted)
 
 	for i in range(_entries.size() - 1, -1, -1):
 		var entry: Dictionary = _entries[i]
 		var src_id := int(entry["src_id"])
-		var proxy: MeshInstance3D = entry["proxy"] as MeshInstance3D
+		var raw_proxy: Variant = entry["proxy"]
 		if not wanted.has(src_id):
+			_free_proxy(raw_proxy, false)
+			_by_src.erase(src_id)
+			_entries.remove_at(i)
+			continue
+		var spec: Dictionary = wanted[src_id]
+		var src: MeshInstance3D = spec["src"]
+		var writer_only := bool(spec["writer_only"])
+		if not is_instance_valid(raw_proxy) or not (raw_proxy is MeshInstance3D):
+			_by_src.erase(src_id)
+			_entries.remove_at(i)
+			continue
+		var proxy := raw_proxy as MeshInstance3D
+		if proxy.is_queued_for_deletion() or proxy.get_parent() != src:
 			_free_proxy(proxy, false)
 			_by_src.erase(src_id)
 			_entries.remove_at(i)
 			continue
-		var src: MeshInstance3D = wanted[src_id]
-		if not is_instance_valid(proxy) or proxy.is_queued_for_deletion() or proxy.get_parent() != src:
-			_free_proxy(proxy, false)
-			_by_src.erase(src_id)
-			_entries.remove_at(i)
-			continue
+		if bool(entry.get("writer_only", false)) != writer_only:
+			entry["writer_only"] = writer_only
+			proxy.material_override = _writer_only_mat if writer_only else _pass1_mat
 		if proxy.mesh != src.mesh:
 			proxy.mesh = src.mesh
 		var want_vis := _visible and src.visible
@@ -223,9 +290,11 @@ func sync(source_meshes: Array, shown := true, alpha := 1.0, reduce_motion := fa
 	for src_id in wanted:
 		if _by_src.has(src_id):
 			continue
-		var src: MeshInstance3D = wanted[src_id]
-		var proxy := _spawn_proxy(src)
-		var entry := {"src_id": src_id, "src": src, "proxy": proxy}
+		var spec: Dictionary = wanted[src_id]
+		var src: MeshInstance3D = spec["src"]
+		var writer_only := bool(spec["writer_only"])
+		var proxy := _spawn_proxy(src, writer_only)
+		var entry := {"src_id": src_id, "src": src, "proxy": proxy, "writer_only": writer_only}
 		_entries.append(entry)
 		_by_src[src_id] = entry
 
@@ -262,28 +331,52 @@ func set_visible(shown: bool) -> void:
 		return
 	_visible = next_vis
 	for entry in _entries:
-		var proxy: MeshInstance3D = entry["proxy"] as MeshInstance3D
-		var src: MeshInstance3D = entry["src"] as MeshInstance3D
-		if is_instance_valid(proxy) and is_instance_valid(src):
-			proxy.visible = _visible and src.visible
+		var raw_proxy: Variant = entry["proxy"]
+		var raw_src: Variant = entry["src"]
+		if is_instance_valid(raw_proxy) and raw_proxy is MeshInstance3D \
+				and is_instance_valid(raw_src) and raw_src is MeshInstance3D:
+			(raw_proxy as MeshInstance3D).visible = _visible and (raw_src as MeshInstance3D).visible
 
 
 func detach(exiting := false) -> void:
 	for entry in _entries:
-		_free_proxy(entry["proxy"] as MeshInstance3D, exiting)
+		_free_proxy(entry["proxy"], exiting)
 	_entries.clear()
 	_by_src.clear()
 	if _pass1_mat != null:
 		_pass1_mat.next_pass = null
 	_pass1_mat = null
 	_pass2_mat = null
+	_writer_only_mat = null
 
 
 func proxy_count() -> int:
 	var n := 0
 	for entry in _entries:
-		var proxy: MeshInstance3D = entry["proxy"] as MeshInstance3D
-		if is_instance_valid(proxy) and not proxy.is_queued_for_deletion():
+		var raw_proxy: Variant = entry["proxy"]
+		if is_instance_valid(raw_proxy) and raw_proxy is MeshInstance3D and not (raw_proxy as MeshInstance3D).is_queued_for_deletion():
+			n += 1
+	return n
+
+
+func exterior_proxy_count() -> int:
+	var n := 0
+	for entry in _entries:
+		if bool(entry.get("writer_only", false)):
+			continue
+		var raw_proxy: Variant = entry["proxy"]
+		if is_instance_valid(raw_proxy) and raw_proxy is MeshInstance3D and not (raw_proxy as MeshInstance3D).is_queued_for_deletion():
+			n += 1
+	return n
+
+
+func interior_writer_count() -> int:
+	var n := 0
+	for entry in _entries:
+		if not bool(entry.get("writer_only", false)):
+			continue
+		var raw_proxy: Variant = entry["proxy"]
+		if is_instance_valid(raw_proxy) and raw_proxy is MeshInstance3D and not (raw_proxy as MeshInstance3D).is_queued_for_deletion():
 			n += 1
 	return n
 
@@ -291,9 +384,9 @@ func proxy_count() -> int:
 func proxies() -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
 	for entry in _entries:
-		var proxy: MeshInstance3D = entry["proxy"] as MeshInstance3D
-		if is_instance_valid(proxy) and not proxy.is_queued_for_deletion():
-			out.append(proxy)
+		var raw_proxy: Variant = entry["proxy"]
+		if is_instance_valid(raw_proxy) and raw_proxy is MeshInstance3D and not (raw_proxy as MeshInstance3D).is_queued_for_deletion():
+			out.append(raw_proxy as MeshInstance3D)
 	return out
 
 
@@ -305,8 +398,12 @@ func pass2_material() -> ShaderMaterial:
 	return _pass2_mat
 
 
+func writer_only_material() -> ShaderMaterial:
+	return _writer_only_mat
+
+
 func is_attached() -> bool:
-	return _pass1_mat != null and _pass2_mat != null
+	return _pass1_mat != null and _pass2_mat != null and _writer_only_mat != null
 
 
 func _apply_uniforms(include_tint: bool) -> void:
@@ -318,11 +415,11 @@ func _apply_uniforms(include_tint: bool) -> void:
 	_pass2_mat.set_shader_parameter("pulse_amp", 0.0 if _reduce_motion else PULSE_AMP)
 
 
-func _spawn_proxy(src: MeshInstance3D) -> MeshInstance3D:
+func _spawn_proxy(src: MeshInstance3D, writer_only: bool) -> MeshInstance3D:
 	var proxy := MeshInstance3D.new()
 	proxy.name = PROXY_NAME
 	proxy.mesh = src.mesh
-	proxy.material_override = _pass1_mat
+	proxy.material_override = _writer_only_mat if writer_only else _pass1_mat
 	proxy.material_overlay = null
 	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	proxy.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -334,9 +431,10 @@ func _spawn_proxy(src: MeshInstance3D) -> MeshInstance3D:
 	return proxy
 
 
-static func _free_proxy(proxy: MeshInstance3D, exiting: bool) -> void:
-	if proxy == null or not is_instance_valid(proxy):
+static func _free_proxy(raw_proxy: Variant, exiting: bool) -> void:
+	if not is_instance_valid(raw_proxy) or not (raw_proxy is MeshInstance3D):
 		return
+	var proxy := raw_proxy as MeshInstance3D
 	proxy.visible = false
 	proxy.material_override = null
 	proxy.material_overlay = null

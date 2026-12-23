@@ -560,6 +560,11 @@ static func kept_shader_count() -> int:
 	return _shader_keep.size()
 
 
+func _enter_tree() -> void:
+	if _drop_sel or _targeted:
+		_update_silhouette()
+
+
 func _exit_tree() -> void:
 	_clear_silhouette(true)
 	# The dummy renderer can query instance shader parameters during hull teardown,
@@ -1864,10 +1869,70 @@ static func warm_silhouette_shaders() -> Array[Shader]:
 func prepare_silhouette_warm() -> MeshInstance3D:
 	var sample: Mesh = null
 	for raw in meshes:
-		if SILHOUETTE.is_eligible_mesh(raw):
+		if SILHOUETTE.is_exterior_mesh(raw):
 			sample = (raw as MeshInstance3D).mesh
 			break
-	return SILHOUETTE.make_warm_proxy(sample)
+	return SILHOUETTE.make_warm_proxy(sample, false)
+
+
+# Build deduplicated temporary warm proxies for every distinct (vertex_format, mirrored)
+# pair on this ship's exterior hull (Pass 1 writer + Pass 2 reader) and interior writer-only
+# meshes so StageIn.warm_meshes() compiles all stencil pipelines under the load cover.
+func prepare_silhouette_warm_nodes() -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	var seen := {}
+	var saw_exterior := false
+	var saw_writer_only := false
+	for raw in meshes:
+		var is_ext := SILHOUETTE.is_exterior_mesh(raw)
+		var is_int := not is_ext and SILHOUETTE.is_interior_writer_mesh(raw)
+		if not is_ext and not is_int:
+			continue
+		var mi := raw as MeshInstance3D
+		var mesh := mi.mesh
+		var mirrored := STAGE_IN._is_mirrored(mi, self)
+		var key_prefix := ("int:" if is_int else "ext:") + ("m:" if mirrored else "n:")
+		var added_for_mi := false
+		if mesh is ArrayMesh:
+			var am := mesh as ArrayMesh
+			for si in am.get_surface_count():
+				if am.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				var fmt := am.surface_get_format(si)
+				var k := key_prefix + str(fmt)
+				if seen.has(k):
+					continue
+				seen[k] = true
+				added_for_mi = true
+		else:
+			var k := key_prefix + str(mesh.get_instance_id())
+			if not seen.has(k):
+				seen[k] = true
+				added_for_mi = true
+		if added_for_mi:
+			var warm := SILHOUETTE.make_warm_proxy(mesh, is_int)
+			if mirrored:
+				warm.scale = Vector3(1.0, 1.0, -1.0)
+			out.append(warm)
+			if is_int:
+				saw_writer_only = true
+			else:
+				saw_exterior = true
+	if not saw_exterior:
+		out.append(SILHOUETTE.make_warm_proxy(null, false))
+	if not saw_writer_only:
+		out.append(SILHOUETTE.make_warm_proxy(null, true))
+	return out
+
+
+static func release_silhouette_warm_nodes(nodes: Array) -> void:
+	for raw in nodes:
+		if is_instance_valid(raw) and raw is Node:
+			var n := raw as Node
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			if not n.is_queued_for_deletion():
+				n.free()
 
 
 func _update_silhouette() -> void:
@@ -1880,10 +1945,10 @@ func _update_silhouette() -> void:
 	var active_vis := visible and active_fade > 0.001
 	if _silhouette == null:
 		_silhouette = SILHOUETTE.new()
-		_silhouette.attach(meshes, active_col, calm, active_fade, active_vis)
+		_silhouette.attach(meshes, active_col, calm, active_fade, active_vis, self)
 	else:
 		_silhouette.set_tint(active_col)
-		_silhouette.sync(meshes, active_vis, active_fade, calm)
+		_silhouette.sync(meshes, active_vis, active_fade, calm, self)
 
 
 func _sync_silhouette_state() -> void:
@@ -1893,7 +1958,7 @@ func _sync_silhouette_state() -> void:
 		_clear_silhouette()
 		return
 	var active_fade := clampf(_cut_overlay_alpha * fade, 0.0, 1.0)
-	_silhouette.sync(meshes, visible and active_fade > 0.001, active_fade, calm)
+	_silhouette.sync(meshes, visible and active_fade > 0.001, active_fade, calm, self)
 
 
 func _clear_silhouette(exiting := false) -> void:
@@ -2688,12 +2753,13 @@ var gl_start_rest_yaw := 0.0       # the rest pose the glide leaves from (it eas
 var gl_start_rest_shift := Vector3.ZERO
 var elev := 0.0               # issue 1581: a ramming ship's height trim toward its target (eased; world units)
 var elev_target := 0.0
-var calm := false:            # Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+# Reduce motion: no idle drift or bob, no nod, half the ignition beat (the battle sets it per
+# view; a campaign map view keeps false, its own policy, OpenAI review F6).
+var calm := false:
 	set(value):
 		calm = value
 		if _silhouette != null:
 			_silhouette.set_reduce_motion(calm)
-                              # view; a campaign map view keeps false, its own policy, OpenAI review F6)
 var _ign_t := -1.0            # issue 1581: seconds since this move's ignition beat began (-1 before it), a timed flash
 var jet_count := 0            # puffs fired by this ship (frame cost evidence)
 const MASS_MAX := 1.4         # the size scale runs past 1 for the biggest hulls (issue 505 item 5; battle.gd MOVE_SK_MAX)
