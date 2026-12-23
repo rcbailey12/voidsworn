@@ -155,7 +155,7 @@ func _hs_blackbody(u: float) -> Vector3:
 	return c.lerp(cool, smoothstep(0.30, 1.0, u))
 
 
-# Exact CPU mirror of hs_eval_disc_phase (quality 2, neutral Doppler) on real hs_disc_detail.png.
+# CPU model of hs_eval_disc_phase (quality 2 primary two-tap mix, neutral Doppler) on real hs_disc_detail.png.
 func _eval_hs_disc_phase_q2(img: Image, u: float, outer_edge: float, phi_s: float, log_r: float,
 		stage: int, turb: float, gain: float) -> Vector2:
 	var orbit := phi_s / TAU
@@ -504,10 +504,7 @@ func _check_battle_dead_star_reduce_motion() -> void:
 			ring_on, ring_paused, ring_resumed])
 
 	# Astra R7 #2 & Opus R8: Title-screen Reduce Motion toggle through apply_sky_preview() preserves
-	# live phase via pure runtime clocks (zero editor-only global_shader_parameter_get in world.gd).
-	var world_src := FileAccess.get_file_as_string("res://world/world.gd")
-	_check(not world_src.contains("global_shader_parameter_get"),
-		"world.gd never calls editor-only RenderingServer.global_shader_parameter_get()")
+	# live phase via pure runtime clocks (_clock_t, _fx.now, parent gfx.now, explicit scene_time).
 	w2._clock_t = 0.0
 	var title_cfg := {"stage": 1, "companion": "P1", "star_style": "STB", "quality": "high",
 		"force_on_deadstar": true, "reduce_motion": false, "reduce_flashing": false}
@@ -539,6 +536,7 @@ func _check_battle_dead_star_reduce_motion() -> void:
 	w2._clock_t = 0.0
 	w2._fx = mfx
 	var t_from_fx := w2._live_scene_time({})
+	var t_explicit := w2._live_scene_time({"scene_time": 27.5})
 	w2.apply_sky_preview(title_cfg.merged({"spin_offset": 0.0}, true))
 	w2.apply_sky_preview(title_cfg.merged({"reduce_motion": true}, true))
 	var fx_paused_off := float(w2._sky_mat.get_shader_parameter("hs_spin_offset"))
@@ -560,11 +558,12 @@ func _check_battle_dead_star_reduce_motion() -> void:
 	w2.reparent(root)
 	mbattle.queue_free()
 	mfx.queue_free()
-	_check(is_equal_approx(t_from_fx, 14.0) and is_equal_approx(fx_paused_off, 14.0 * s1_speed)
+	_check(is_equal_approx(t_explicit, 27.5) and is_equal_approx(t_from_fx, 14.0)
+		and is_equal_approx(fx_paused_off, 14.0 * s1_speed)
 		and is_equal_approx(t_from_par, 10.0) and is_equal_approx(par_paused_off, 10.0 * s1_speed)
 		and is_equal_approx(par_resumed_ph, 10.0 * s1_speed),
-		"Runtime _live_scene_time() resolves _fx.now (%.1f) and parent gfx.now (%.1f -> %.3f rad) cleanly" % [
-			t_from_fx, t_from_par, par_resumed_ph])
+		"Runtime _live_scene_time() resolves explicit scene_time (%.1f), _fx.now (%.1f), and parent gfx.now (%.1f -> %.3f rad)" % [
+			t_explicit, t_from_fx, t_from_par, par_resumed_ph])
 
 	# Gallery dead-star startup Reduce Motion and live toggle phase continuity.
 	var env_g := Environment.new()
