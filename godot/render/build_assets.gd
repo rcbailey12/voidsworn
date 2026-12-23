@@ -30,6 +30,10 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const GEN_VERSION := 3
 const ALBEDO_MEAN_VER := 1
 const SHADER_BANK_VER := 1
+# Issue 4372: how a ship map's smaller mip levels are made. Colour averages light, not sRGB bytes, and roughness takes up
+# the relief its normal map loses (Toksvig). It is in the pool key of both and in every ship row: a hull built before it
+# rebuilds once, because its source stamp alone would keep the old maps for good.
+const TEX_MIP_VER := 1
 # Issue 4169 (issue 3065 Layer 1): hull plate tone and soot in COLOR_0 (bake_plates). Bump the version when the method
 # changes; a number in PLATES shifts _plate_sig by itself. Per faction:
 #   span         how far the darkest plate sits under the paint (1 - span .. 1.0, linear). Most plates stay near 1, so a
@@ -71,6 +75,7 @@ var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 40
 var bake_look_v4 := OS.get_environment("VS_BAKE_LOOK_V4") != "0"   # issue 4108: offline LOOK.hull() + room bake
 var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue 4108: offline gen/shields/*.res bake
 var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
+var _stamps := {}   # code -> source stamp, hashed once a run
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
 var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
@@ -123,6 +128,7 @@ func _init() -> void:
 			manifest = old.duplicate(true)
 			manifest["ships"] = {}
 			manifest.erase("next_ship")
+			manifest.erase("next_ship_mip")
 			for k in ["hulls", "hi", "rocks"]:
 				if not (manifest.get(k) is Dictionary):
 					manifest[k] = {}
@@ -132,19 +138,11 @@ func _init() -> void:
 			if old_hi is Dictionary:
 				manifest["hi"] = old_hi
 	if ships_only:
-		_build_a4_ships()
-		var sb_res := _build_shader_bank()
-		if not bool(sb_res.get("ok", false)):
-			import_failures.append("shader_bank")
-		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
-		if not import_failures.is_empty():
-			manifest["complete"] = false
-		_save_manifest()
-		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
-		quit(0 if bool(sb_res.get("ok", false)) else 1)
+		quit(_refresh_ships())
 		return
 	# Invalidate any previous completion before saving incremental progress.
 	manifest["complete"] = false
+	manifest.erase("ships_refresh")   # this run certifies the whole build itself
 	if not _save_manifest():
 		quit(1)
 		return
@@ -191,6 +189,44 @@ func _init() -> void:
 	print("[assets] done in %.1f s: %d hulls, %d max-detail, %d rocks, sky %s" % [(Time.get_ticks_msec() - t0) / 1000.0,
 		manifest["hulls"].size(), manifest["hi"].size(), manifest["rocks"].size(), manifest["sky"] != ""])
 	quit(0)
+
+
+# --ships-only: the exit code. The export reads "complete", so a finished build loses it on disk before the first ship file
+# changes, and an interrupted run leaves a manifest no export accepts (issue 4372). "ships_refresh" remembers across slices
+# that only the ships are owed: the run that finds every ship current gives "complete" back. A build that never finished
+# has no such mark, and a ships-only run cannot certify it.
+func _refresh_ships() -> int:
+	if manifest.get("complete") == true and int(manifest.get("version", 0)) == GEN_VERSION:
+		manifest["ships_refresh"] = true
+	manifest["complete"] = false
+	if not _save_manifest():
+		return 1
+	_build_a4_ships()
+	_save_manifest()   # the resume cursor, before the shader bank takes its time
+	var bank_ok := bool(_build_shader_bank().get("ok", false))
+	if not bank_ok:
+		import_failures.append("shader_bank")
+	var owed := manifest.has("ships_refresh")
+	var done := not out_of_time and not manifest.has("next_ship") and import_failures.is_empty()
+	if done and owed:
+		manifest.erase("ships_refresh")
+		manifest["complete"] = true
+	# 2 when a finished build or a hull already in the cache is left behind, whether this slice reached that hull or not. A
+	# cache that was never finished and only waits for hulls it has never held keeps the 0 that stage 7's install check
+	# (install_refresh_check.gd) holds it to.
+	var left := 0
+	if not done and (owed or import_failures.has("ships_folder")
+			or manifest["ships"].keys().any(func(code: String) -> bool: return not _ship_verified(code))):
+		left = 2
+	if not _save_manifest():
+		return 1
+	var where := gen_root.path_join("manifest.json")
+	if done:
+		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), where])
+		return 0
+	# Every caller looks for the line above, so an unfinished run never prints it.
+	print("[assets] ships incomplete: run again to finish (progress kept in %s), next ship: %s, failed imports: %s" % [where, manifest.get("next_ship", "none"), import_failures])
+	return left if bank_ok else 1
 
 
 # Artoo (PR 2689): a plain fallback hull bakes its faction finish into its material, so a finish-only change must refresh
@@ -262,11 +298,41 @@ static func _canonical(img: Image) -> void:
 		img.clear_mipmaps()
 	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
 		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
+	_pad_to_blocks(img)
 
 
-func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+# BC7 and BC5 store blocks of four. Image.compress() widens any other size itself, repeating the last row and column, but
+# after the mips are made: each level is then a little off, and a 63 map gains a last level nobody filled (issue 4372). The
+# same widening before the mips keeps level 0 as it always drew. One and two texel sides need none.
+static func _pad_to_blocks(img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var pw := w if w < 3 else (w + 3) / 4 * 4
+	var ph := h if h < 3 else (h + 3) / 4 * 4
+	if pw == w and ph == h:
+		return
+	var out := Image.create_empty(pw, ph, false, img.get_format())
+	out.blit_rect(img, Rect2i(0, 0, w, h), Vector2i.ZERO)
+	for x in range(w, pw):
+		out.blit_rect(img, Rect2i(w - 1, 0, 1, h), Vector2i(x, 0))
+	var last := out.get_region(Rect2i(0, h - 1, pw, 1))
+	for y in range(h, ph):
+		out.blit_rect(last, Rect2i(0, 0, pw, 1), Vector2i(0, y))
+	img.copy_from(out)
+
+
+# srgb: a colour or emissive map. false is plain data (AO, roughness, metal, masks). paired_normal: the uncompressed normal
+# map of the same material, given for a roughness or ORM map only.
+func _compress(img: Image, normal := false, srgb := true, paired_normal: Image = null) -> Texture2D:
 	_canonical(img)
-	img.generate_mipmaps()
+	if normal:
+		img.generate_mipmaps()
+	elif srgb:
+		img = linear_light_mips(img)
+	elif paired_normal != null:
+		img = toksvig_mips(img, paired_normal)
+	else:
+		img.generate_mipmaps()
 	# the ship texture rule (godot/assets/ships/README.md, A4): BC7 high quality for colour, ORM and emissive; BC5 for
 	# normal maps (RGTC from the normal source); mipmaps on; nothing HDR. Falls back to S3TC where BC7 is unavailable.
 	if normal:
@@ -277,6 +343,395 @@ func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
 	elif img.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_GENERIC) != OK:
 		img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_GENERIC)
 	return ImageTexture.create_from_image(img)
+
+
+# ---------------------------------------------------------------- mip levels (issue 4372)
+
+# Image.generate_mipmaps() averages the stored bytes. For sRGB colour that is too dark: a black and white checker lands on
+# 128 where the light it stands for is 188. Image.srgb_to_linear() is no way round it, since it rounds to 8 bits and
+# crushes the darks, so the averaging runs here on 18 bits of linear light. One int carries a texel, a 20 bit field per
+# channel, so four texels add in one go; two tables replace every pow().
+const LIN_MAX := 262143          # white in one channel's 18 bits
+const LIN_ROUND := 2 | (2 << 20) | (2 << 40)
+const MIP_BANDS := 32            # worker slices per mip level
+const MIP_SERIAL_TEXELS := 16384   # a smaller level is quicker on this thread
+static var _lin_rg := PackedInt64Array()       # low two bytes of an RGBA8 texel -> its linear red and green fields
+static var _lin_b := PackedInt64Array()        # blue byte -> its linear blue field
+static var _lin_to_srgb := PackedByteArray()   # 18 bit linear -> sRGB byte
+static var _srgb_tone := PackedInt64Array()    # sRGB byte -> 18 bit linear
+static var _data_tone := PackedInt64Array()    # plain data or alpha byte -> the same 18 bits, undone by >> 10
+static var _unit_normal := PackedVector3Array()   # low two bytes of a normal map texel -> the unit normal the GPU rebuilds
+
+
+static func _mip_tables() -> void:
+	if not _unit_normal.is_empty():
+		return
+	var lin := PackedInt64Array()
+	for v in 256:
+		var c := v / 255.0
+		lin.append(roundi((c / 12.92 if c <= 0.04045 else pow((c + 0.055) / 1.055, 2.4)) * LIN_MAX))
+		var top := LIN_MAX + 1
+		if v < 255:
+			var edge := (v + 0.5) / 255.0
+			top = ceili((edge / 12.92 if edge <= 0.04045 else pow((edge + 0.055) / 1.055, 2.4)) * LIN_MAX)
+		var run := PackedByteArray()
+		run.resize(top - _lin_to_srgb.size())
+		run.fill(v)
+		_lin_to_srgb.append_array(run)
+	_srgb_tone = lin
+	for v in 256:
+		_lin_b.append(lin[v] << 40)
+		_data_tone.append(v << 10)
+	_lin_rg.resize(65536)
+	var units := PackedVector3Array()
+	units.resize(65536)
+	for g in 256:
+		var y := g / 127.5 - 1.0
+		for r in 256:
+			var x := r / 127.5 - 1.0
+			_lin_rg[r | (g << 8)] = lin[r] | (lin[g] << 20)
+			# BC5 keeps x and y only; the shader rebuilds z, so the stored blue byte (and its rounding) never counts.
+			units[r | (g << 8)] = Vector3(x, y, sqrt(maxf(0.0, 1.0 - x * x - y * y))).normalized()
+	_unit_normal = units
+
+
+# One mip level as RGBA8 texels in a PackedInt32Array, read out of an image that has its mip chain.
+static func _level_texels(rgba: Image, level: int) -> PackedInt32Array:
+	var data := rgba.get_data()
+	var from := rgba.get_mipmap_offset(level)
+	var to := rgba.get_mipmap_offset(level + 1) if level < rgba.get_mipmap_count() else data.size()
+	return data.slice(from, to).to_int32_array()
+
+
+# Runs band(out, i, y0, y1) over rows, on the worker pool when the texels to read are many, and returns out in row order.
+static func _in_bands(rows: int, reads: int, band: Callable) -> Array:
+	var n := 1 if reads < MIP_SERIAL_TEXELS else mini(rows, MIP_BANDS)
+	var out := []
+	out.resize(n)
+	var one := func(i: int) -> void:
+		band.call(out, i, rows * i / n, rows * (i + 1) / n)
+	if n == 1:
+		one.call(0)
+	else:
+		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(one, n, -1, true, "ship map mips"))
+	return out
+
+
+# Two by two halving is the exact average only while a side is even (or already one). From the first odd side on it would drop
+# the last row or column, as generate_mipmaps() does: each level is then averaged over its whole area, straight from level 0,
+# because a level above that is itself an odd split has already mixed texels across the edges the next one needs.
+static func _halves(w: int, h: int) -> bool:
+	return (w == 1 or w % 2 == 0) and (h == 1 or h % 2 == 0)
+
+
+# Which of n source texels each of the size texels along one side covers, and how much of each, in whole numbers: a texel's
+# shares add up to n. Returns [from, cell, share]: texel t reads entries from[t] to from[t + 1] - 1 of the other two. A side
+# with no more source texels than texels has nothing to average, so each takes the one under its middle.
+static func _side_cover(n: int, size: int) -> Array:
+	var from := PackedInt32Array()
+	var cell := PackedInt32Array()
+	var share := PackedInt32Array()
+	for t in size:
+		from.append(cell.size())
+		if n <= size:
+			cell.append((2 * t + 1) * n / (2 * size))
+			share.append(n)
+			continue
+		for c in range(t * n / size, ((t + 1) * n + size - 1) / size):   # t * n / size to (t + 1) * n / size
+			cell.append(c)
+			share.append(mini((c + 1) * size, (t + 1) * n) - maxi(c * size, t * n))
+	from.append(cell.size())
+	return [from, cell, share]
+
+
+# One level of an RGBA8 map averaged over the exact area of every texel, from level 0. Sums stay whole numbers, so nothing is
+# rounded before the end. tone: _srgb_tone for colour (averaged as light), _data_tone for data. Alpha is always plain data.
+static func _area_level(texels: PackedInt32Array, sw: int, sh: int, w: int, h: int, tone: PackedInt64Array) -> PackedByteArray:
+	var rg := PackedInt64Array()
+	var ba := PackedInt64Array()
+	for part: Array in _in_bands(sh, sw * sh, _area_across.bind(texels, sw, _side_cover(sw, w), tone)):
+		rg.append_array(part[0])
+		ba.append_array(part[1])
+	var bytes := PackedByteArray()
+	for part: PackedInt32Array in _in_bands(h, w * sh, _area_down.bind(rg, ba, w, _side_cover(sh, h), sw * sh, tone == _srgb_tone)):
+		bytes.append_array(part.to_byte_array())
+	return bytes
+
+
+# Every source row summed along x: two channels to an int, 32 bits each (18 bits of value, 14 of width).
+static func _area_across(out: Array, i: int, y0: int, y1: int, texels: PackedInt32Array, sw: int, across: Array, tone: PackedInt64Array) -> void:
+	var from: PackedInt32Array = across[0]
+	var cell: PackedInt32Array = across[1]
+	var share: PackedInt32Array = across[2]
+	var data := _data_tone
+	var rg := PackedInt64Array()
+	var ba := PackedInt64Array()
+	for y in range(y0, y1):
+		var row := y * sw
+		for x in from.size() - 1:
+			var a := 0
+			var b := 0
+			for k in range(from[x], from[x + 1]):
+				var p := texels[row + cell[k]]
+				a += (tone[p & 0xFF] | (tone[(p >> 8) & 0xFF] << 32)) * share[k]
+				b += (tone[(p >> 16) & 0xFF] | (data[(p >> 24) & 0xFF] << 32)) * share[k]
+			rg.append(a)
+			ba.append(b)
+	out[i] = [rg, ba]
+
+
+# Those rows summed along y, divided by the whole area and written back as RGBA8 texels.
+static func _area_down(out: Array, i: int, y0: int, y1: int, rg: PackedInt64Array, ba: PackedInt64Array, w: int, along: Array, area: int, srgb: bool) -> void:
+	var from: PackedInt32Array = along[0]
+	var cell: PackedInt32Array = along[1]
+	var share: PackedInt32Array = along[2]
+	var enc := _lin_to_srgb
+	var half := area / 2
+	var texels := PackedInt32Array()
+	for y in range(y0, y1):
+		for x in w:
+			var r := half
+			var g := half
+			var b := half
+			var a := half
+			for k in range(from[y], from[y + 1]):
+				var at := cell[k] * w + x
+				var n := share[k]
+				r += (rg[at] & 0xFFFFFFFF) * n
+				g += ((rg[at] >> 32) & 0xFFFFFFFF) * n
+				b += (ba[at] & 0xFFFFFFFF) * n
+				a += ((ba[at] >> 32) & 0xFFFFFFFF) * n
+			r /= area
+			g /= area
+			b /= area
+			if srgb:
+				texels.append(enc[r] | (enc[g] << 8) | (enc[b] << 16) | (((a / area + 512) >> 10) << 24))
+			else:
+				texels.append(((r + 512) >> 10) | (((g + 512) >> 10) << 8) | (((b + 512) >> 10) << 16) | (((a / area + 512) >> 10) << 24))
+	out[i] = texels
+
+
+# Colour while both sides halve. src is the level above: RGBA8 texels for level 1, packed linear texels after that. alpha is
+# the engine's own (linear) level, for its alpha byte.
+static func _colour_band(out: Array, i: int, y0: int, y1: int, src: Variant, sw: int, sh: int, w: int, alpha: PackedInt32Array) -> void:
+	var texels := PackedInt32Array()
+	var linear := PackedInt64Array()
+	texels.resize((y1 - y0) * w)
+	linear.resize((y1 - y0) * w)
+	var right := 1 if sw > 1 else 0
+	var down := sw if sh > 1 else 0
+	var first: PackedInt32Array = src if src is PackedInt32Array else PackedInt32Array()
+	var upper: PackedInt64Array = src if src is PackedInt64Array else PackedInt64Array()
+	var from_bytes := not first.is_empty()
+	var rg := _lin_rg
+	var bl := _lin_b
+	var enc := _lin_to_srgb
+	var k := 0
+	for y in range(y0, y1):
+		var a := y * 2 * sw
+		var at := y * w
+		for x in w:
+			var sum := LIN_ROUND
+			if from_bytes:
+				var p := first[a]
+				var q := first[a + right]
+				var r := first[a + down]
+				var s := first[a + down + right]
+				sum += rg[p & 0xFFFF] + bl[(p >> 16) & 0xFF] + rg[q & 0xFFFF] + bl[(q >> 16) & 0xFF] \
+					+ rg[r & 0xFFFF] + bl[(r >> 16) & 0xFF] + rg[s & 0xFFFF] + bl[(s >> 16) & 0xFF]
+			else:
+				sum += upper[a] + upper[a + right] + upper[a + down] + upper[a + down + right]
+			var cr := (sum >> 2) & LIN_MAX
+			var cg := (sum >> 22) & LIN_MAX
+			var cb := (sum >> 42) & LIN_MAX
+			linear[k] = cr | (cg << 20) | (cb << 40)
+			texels[k] = enc[cr] | (enc[cg] << 8) | (enc[cb] << 16) | (alpha[at] & 0xFF000000)
+			k += 1
+			at += 1
+			a += 2
+	out[i] = [texels, linear]
+
+
+# An sRGB colour map with its whole mip chain averaged as light. Level 0 keeps the source bytes; alpha stays linear.
+static func linear_light_mips(img: Image) -> Image:
+	_mip_tables()
+	var rgba := img.duplicate() as Image
+	rgba.convert(Image.FORMAT_RGBA8)
+	rgba.generate_mipmaps()
+	var levels := rgba.get_mipmap_count()
+	if levels == 0:   # one texel
+		rgba.convert(img.get_format())
+		return rgba
+	var bytes := rgba.get_data().slice(0, rgba.get_mipmap_offset(1))
+	var sw := img.get_width()
+	var sh := img.get_height()
+	var source := _level_texels(rgba, 0)
+	var src: Variant = source
+	var halving := true
+	for level in range(1, levels + 1):
+		var w := maxi(1, sw >> 1)
+		var h := maxi(1, sh >> 1)
+		halving = halving and _halves(sw, sh)
+		if not halving:
+			bytes.append_array(_area_level(source, img.get_width(), img.get_height(), w, h, _srgb_tone))
+			sw = w
+			sh = h
+			continue
+		var linear := PackedInt64Array()
+		for part: Array in _in_bands(h, w * h, _colour_band.bind(src, sw, sh, w, _level_texels(rgba, level))):
+			bytes.append_array((part[0] as PackedInt32Array).to_byte_array())
+			linear.append_array(part[1])
+		src = linear
+		sw = w
+		sh = h
+	var out := Image.create_from_data(img.get_width(), img.get_height(), true, Image.FORMAT_RGBA8, bytes)
+	out.convert(img.get_format())
+	return out
+
+
+# A normal map's next level down as plain averages of the unit normals. Where they disagree the average is short, and that
+# length is all Toksvig needs. Each side halves on its own (half_x, half_y); with neither it only unpacks the texels.
+# src: RGBA8 texels first, averages after that.
+static func _normal_band(out: Array, i: int, y0: int, y1: int, src: Variant, sw: int, w: int, half_x: bool, half_y: bool) -> void:
+	var avg := PackedVector3Array()
+	avg.resize((y1 - y0) * w)
+	var right := 1 if half_x else 0
+	var step := 2 if half_x else 1
+	var down := sw if half_y else 0
+	var first: PackedInt32Array = src if src is PackedInt32Array else PackedInt32Array()
+	var upper: PackedVector3Array = src if src is PackedVector3Array else PackedVector3Array()
+	var from_bytes := not first.is_empty()
+	var unit := _unit_normal
+	var k := 0
+	for y in range(y0, y1):
+		var a := y * (sw + down)
+		for x in w:
+			if from_bytes:
+				avg[k] = (unit[first[a] & 0xFFFF] + unit[first[a + right] & 0xFFFF]
+					+ unit[first[a + down] & 0xFFFF] + unit[first[a + down + right] & 0xFFFF]) * 0.25
+			else:
+				avg[k] = (upper[a] + upper[a + right] + upper[a + down] + upper[a + down + right]) * 0.25
+			k += 1
+			a += step
+	out[i] = avg
+
+
+# Unit normals laid onto a roughness level of w x h by the exact area each texel covers. The sums run in 64 bits (a long row
+# of 32 bit ones would come out short by itself, and short is what counts as relief).
+static func _fit_normals(normals: PackedVector3Array, nw: int, nh: int, w: int, h: int) -> PackedVector3Array:
+	var rows := _join_normals(_in_bands(nh, nw * nh, _fit_band.bind(normals, nw, _side_cover(nw, w), true)))
+	return _join_normals(_in_bands(h, w * nh, _fit_band.bind(rows, w, _side_cover(nh, h), false)))
+
+
+# One side of that: along x (every source row to w texels) or along y (those rows to h).
+static func _fit_band(out: Array, i: int, y0: int, y1: int, src: PackedVector3Array, stride: int, cover: Array, across: bool) -> void:
+	var from: PackedInt32Array = cover[0]
+	var cell: PackedInt32Array = cover[1]
+	var share: PackedInt32Array = cover[2]
+	var step := 1 if across else stride
+	var fitted := PackedVector3Array()
+	for y in range(y0, y1):
+		for x in (from.size() - 1 if across else stride):
+			var t := x if across else y
+			var base := y * stride if across else x
+			var sx := 0.0
+			var sy := 0.0
+			var sz := 0.0
+			var n := 0
+			for k in range(from[t], from[t + 1]):
+				var v := src[base + cell[k] * step]
+				sx += v.x * share[k]
+				sy += v.y * share[k]
+				sz += v.z * share[k]
+				n += share[k]
+			fitted.append(Vector3(sx / n, sy / n, sz / n))
+	out[i] = fitted
+
+
+static func _join_normals(parts: Array) -> PackedVector3Array:
+	var all := PackedVector3Array()
+	for part: PackedVector3Array in parts:
+		all.append_array(part)
+	return all
+
+
+# Toksvig's transfer for one texel: the roughness (0 to 1) that spreads a highlight as wide as the averaged normals did.
+# The same r * r + variance form as Godot's own importer (Image.generate_mipmap_roughness, which scripts cannot call).
+static func toksvig_roughness(rough: float, normal_len: float) -> float:
+	return sqrt(clampf(rough * rough + clampf((1.0 - normal_len) / maxf(normal_len, 1e-4), 0.0, 1.0), 0.0, 1.0))
+
+
+static func _rough_band(out: Array, i: int, y0: int, y1: int, texels: PackedInt32Array, w: int, avg: PackedVector3Array) -> void:
+	var mine := texels.slice(y0 * w, y1 * w)
+	var at := y0 * w
+	for k in mine.size():
+		var length := avg[at + k].length()
+		if length < 0.99999:
+			var p := mine[k]
+			var g := (p >> 8) & 0xFF
+			mine[k] = (p & ~0xFF00) | (maxi(g, roundi(toksvig_roughness(g / 255.0, length) * 255.0)) << 8)
+	out[i] = mine
+
+
+# A roughness or ORM map (roughness in green) with plain linear mips, plus the roughness its normal map's relief turns into
+# as it averages away. Level 0 keeps the source bytes and no level gets smoother. The two maps share one UV set, so each
+# texel takes the normals its own patch of the hull covers, whatever the two shapes and however they divide. A normal map
+# no bigger than a level has lost nothing there and changes nothing.
+static func toksvig_mips(img: Image, normal: Image) -> Image:
+	_mip_tables()
+	var rgba := img.duplicate() as Image
+	rgba.convert(Image.FORMAT_RGBA8)
+	rgba.generate_mipmaps()
+	var levels := rgba.get_mipmap_count()
+	if levels == 0:   # one texel
+		rgba.convert(img.get_format())
+		return rgba
+	var relief := normal.duplicate() as Image
+	_canonical(relief)
+	relief.convert(Image.FORMAT_RGBA8)
+	var normal_w := relief.get_width()
+	var normal_h := relief.get_height()
+	var normal_texels := relief.get_data().to_int32_array()
+	var units := PackedVector3Array()   # those as unit normals, made when a level first needs them
+	var avg: Variant = normal_texels    # the normals halved as far as they go, nw x nh
+	var nw := normal_w
+	var nh := normal_h
+	var source := _level_texels(rgba, 0)
+	var bytes := source.to_byte_array()
+	var w := img.get_width()
+	var h := img.get_height()
+	var halving := true
+	for level in range(1, levels + 1):
+		halving = halving and _halves(w, h)
+		w = maxi(1, w >> 1)
+		h = maxi(1, h >> 1)
+		var texels := _level_texels(rgba, level) if halving else _area_level(source, img.get_width(), img.get_height(), w, h, _data_tone).to_int32_array()
+		if normal_w <= w and normal_h <= h:
+			bytes.append_array(texels.to_byte_array())   # no relief lost yet
+			continue
+		# Halving is exact while the two grids line up, and quick: that is every map of a matching shape.
+		while (nw > w and nw % (2 * w) == 0) or (nh > h and nh % (2 * h) == 0):
+			var half_x := nw > w and nw % (2 * w) == 0
+			var half_y := nh > h and nh % (2 * h) == 0
+			var next_w := nw >> 1 if half_x else nw
+			var next_h := nh >> 1 if half_y else nh
+			avg = _join_normals(_in_bands(next_h, next_w * next_h, _normal_band.bind(avg, nw, next_w, half_x, half_y)))
+			nw = next_w
+			nh = next_h
+		var normals: PackedVector3Array
+		if nw > w or nh > h:   # any other ratio: each texel's own area of the whole map
+			if units.is_empty():
+				units = _join_normals(_in_bands(normal_h, normal_w * normal_h, _normal_band.bind(normal_texels, normal_w, normal_w, false, false)))
+			normals = _fit_normals(units, normal_w, normal_h, w, h)
+		elif nw < w or nh < h:   # a side with fewer normals than texels: spread them for this level only
+			normals = _fit_normals(avg, nw, nh, w, h)
+		else:
+			normals = avg
+		for part: PackedInt32Array in _in_bands(h, w * h, _rough_band.bind(texels, w, normals)):
+			bytes.append_array(part.to_byte_array())
+	var out := Image.create_from_data(img.get_width(), img.get_height(), true, Image.FORMAT_RGBA8, bytes)
+	out.convert(img.get_format())
+	return out
 
 
 # ---------------------------------------------------------------- the game's hull format (ships3d.js decodeAIHull)
@@ -459,11 +914,18 @@ func _build_a4_ships() -> void:
 	var base := ships_base
 	var da := DirAccess.open(base)
 	if da == null:
+		if ships_only or not manifest["ships"].is_empty():
+			import_failures.append("ships_folder")   # nothing was checked, so nothing may be called finished
+			manifest.erase("next_ship")   # and any hull may differ once the folder is back: start over then
+			manifest.erase("next_ship_mip")
 		return
 	var codes := da.get_directories()
 	codes.sort()
-	var start := codes.bsearch(str(manifest.get("next_ship", ""))) if max_s > 0.0 else 0
+	# Issue 4372: a cursor saved before a mip change skips ships whose maps it made stale, so that scan starts over.
+	var resume := max_s > 0.0 and int(manifest.get("next_ship_mip", 0)) == TEX_MIP_VER
+	var start := codes.bsearch(str(manifest.get("next_ship", ""))) if resume else 0
 	var examined := false
+	_stamps.clear()
 	for i in range(start, codes.size()):
 		var code := codes[i]
 		var src := base.path_join(code).path_join(code + ".glb")
@@ -474,36 +936,18 @@ func _build_a4_ships() -> void:
 		# Once admitted, finish the ship even if hashing it uses the remaining time.
 		if (examined or not ships_only) and max_s > 0.0 and (Time.get_ticks_msec() - t_start) / 1000.0 > max_s:
 			manifest["next_ship"] = code
+			manifest["next_ship_mip"] = TEX_MIP_VER
 			out_of_time = true
 			# Defer _check_a4_ships() until a later slice resumes at next_ship and finishes the build.
 			return
 		examined = true
-		# A4 re-exports ships under the same names. Check geometry and paint even when the generator version is current.
 		var stamp := source_stamp(base, code)
+		_stamps[code] = stamp
 		var spec := _ship_bake_spec(code)
-		if manifest["ships"].has(code):
-			var me: Dictionary = manifest["ships"][code]
-			if str(me.get("src", "")) != stamp:
-				me["v"] = 0
-			# A previously interrupted import can leave a current hull with a missing part.
-			for part in ["damage", "wreck"]:
-				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
-				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
-					me["v"] = 0
-			# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
-			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
-				me["v"] = 0
-			elif shared_tex:
-				for f in me.get("tex", []):
-					var tp := gen_root.path_join("tex").path_join(str(f))
-					recover_backup(tp)
-					if not FileAccess.file_exists(tp):
-						me["v"] = 0
-		recover_backup(out)
-		if _cached(manifest["ships"], code, out):
+		if _ship_current(code, stamp) and not force:
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "albedo_mean_v": ALBEDO_MEAN_VER}
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "tex_mip": TEX_MIP_VER, "albedo_mean_v": ALBEDO_MEAN_VER}
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
 		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
 		var bake_out := {"look_ok": false, "shield_ok": false}
@@ -538,12 +982,92 @@ func _build_a4_ships() -> void:
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
+	manifest.erase("next_ship_mip")
+	_hold_for_stale_ships()
 	_upgrade_remaining_pool_tex()
 	_prune_stale_parts()
 	_prune_stale_shields()
 	_prune_superseded_hi()
 	_prune_stale_tex()
 	_check_a4_ships()
+
+
+# Issue 4372: the scan may only call itself finished when every installed ship has a current row and every row has its ship.
+# One that does not (its import failed in an earlier slice, say) counts as a failure of this run, and the next run resumes at
+# the first of them. Ships before the resume cursor get the scan's own checks here: their files may have changed since the
+# slice that built them. A row whose source GLB is gone was never scanned, yet the game still draws it, so it holds too.
+func _hold_for_stale_ships() -> void:
+	var codes := _installed_ships()
+	for code: String in manifest["ships"]:
+		if not codes.has(code):
+			codes.append(code)
+			print("[assets] ship %s is in the cache but %s is missing: put it back, or drop the row with --ships-only --force (it rebuilds every ship)" % [code, _ship_glb(code)])
+	codes.sort()
+	for code: String in codes:
+		if _ship_verified(code):
+			continue
+		if not manifest.has("next_ship"):
+			manifest["next_ship"] = code
+			manifest["next_ship_mip"] = TEX_MIP_VER
+		if not import_failures.has(code):
+			import_failures.append(code)
+
+
+func _ship_glb(code: String) -> String:
+	return ships_base.path_join(code).path_join(code + ".glb")
+
+
+func _installed_ships() -> Array:
+	if not DirAccess.dir_exists_absolute(ships_base):
+		return []
+	var codes := Array(DirAccess.get_directories_at(ships_base))
+	codes.sort()
+	return codes.filter(func(code: String) -> bool: return FileAccess.file_exists(_ship_glb(code)))
+
+
+# Whether a ship's cached files are what its source folder would build now. A row that is not loses its version, so the next
+# scan rebuilds it.
+func _ship_current(code: String, stamp: String) -> bool:
+	var out := gen_root.path_join("ships/%s.scn" % code)
+	recover_backup(out)
+	if not manifest["ships"].has(code):
+		return false
+	var me: Dictionary = manifest["ships"][code]
+	# A4 re-exports ships under the same names. Check geometry and paint even when the generator version is current.
+	var ok := FileAccess.file_exists(out) and str(me.get("src", "")) == stamp
+	# A previously interrupted import can leave a current hull with a missing part.
+	for part in ["damage", "wreck"]:
+		var required := FileAccess.file_exists(ships_base.path_join(code).path_join(code + "_" + part + ".glb"))
+		if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
+			ok = false
+	# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
+	if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
+		ok = false
+	elif shared_tex:
+		for f in me.get("tex", []):
+			var tp := gen_root.path_join("tex").path_join(str(f))
+			recover_backup(tp)
+			if not FileAccess.file_exists(tp):
+				ok = false
+	if not ok:
+		me["v"] = 0
+	return _row_current(code)
+
+
+# The same for a ship this run's scan may not have reached. Its source is hashed only when its row looks current. Without a
+# source nothing can be verified, but the row keeps its version: the same GLB put back needs no rebuild.
+func _ship_verified(code: String) -> bool:
+	if not _row_current(code) or not FileAccess.file_exists(_ship_glb(code)):
+		return false
+	if not _stamps.has(code):
+		_stamps[code] = source_stamp(ships_base, code)
+	return _ship_current(code, _stamps[code])
+
+
+# The row alone: the builder that wrote it, and how it made the mips (issue 4372).
+func _row_current(code: String) -> bool:
+	var row: Dictionary = manifest["ships"].get(code, {})
+	return int(row.get("v", 0)) == GEN_VERSION and int(row.get("tex_mip", 0)) == TEX_MIP_VER
 
 
 func _load_ship_specs() -> void:
@@ -686,8 +1210,8 @@ func _detail_override_for(faction: String, pool_mode: bool) -> Array:
 	if g_img.load_png_from_buffer(FileAccess.get_file_as_bytes(g_path)) != OK \
 			or n_img.load_png_from_buffer(FileAccess.get_file_as_bytes(n_path)) != OK:
 		return []
-	var g_tex: Texture2D = _pooled(g_img, false) if pool_mode else _compress(g_img, false)
-	var n_tex: Texture2D = _pooled(n_img, true) if pool_mode else _compress(n_img, true)
+	var g_tex: Texture2D = _pooled(g_img, false, true) if pool_mode else _compress(g_img, false, true)
+	var n_tex: Texture2D = _pooled(n_img, true, false) if pool_mode else _compress(n_img, true, false)
 	if g_tex == null or n_tex == null:
 		return []
 	var alpha := LOOK._alpha_of(g_tex)
@@ -742,7 +1266,8 @@ func _bake_scene_v4_look(scene: Node3D, code: String, spec: Dictionary, used_tex
 					if built == null:
 						var lifted_img := lifted_tex.get_image()
 						if lifted_img != null and not lifted_img.is_empty():
-							built = _pooled(lifted_img, false) if pool_mode else _compress(lifted_img, false)
+							lifted_img = lifted_img.duplicate()   # LOOK keeps the texture this image belongs to
+							built = _pooled(lifted_img, false, true) if pool_mode else _compress(lifted_img, false, true)
 							if built == null:
 								return false
 							lifted_cache[lifted_id] = built
@@ -1492,6 +2017,10 @@ static func _glb_json(file: FileAccess) -> Dictionary:
 func _check_a4_ships() -> void:
 	var n := 0
 	for code in manifest.get("ships", {}):
+		if not _row_current(code) or import_failures.has(code):
+			print("[assets] check %s skipped: this run could not bring it up to date" % code)
+			n += 1
+			continue
 		var e: Dictionary = manifest["ships"][code]
 		var c := {"skin": 0, "heavy": 0, "hp": 0, "hole": 0, "hvy": 0, "chunks": 0, "mesh": 0}
 		var parts := [[str(e.get("res", "")), "ship"], [str(e.get("damage", "")), "damage"], [str(e.get("wreck", "")), "wreck"]]
@@ -1612,6 +2141,13 @@ class ShipSourceImages extends GLTFDocumentExtension:
 # pool and records the pool file names in it. Returns false if a pool texture could not be written or reloaded.
 func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> bool:
 	var pool := gen_root.path_join("tex") + "/"
+	# Taken before the loop swaps the maps out. glTF packs roughness in green, often in the same image as AO and metal: every
+	# slot that holds that image gets the one Toksvig result, so a hull still carries one ORM file.
+	var rough_tex: Texture2D = null
+	if bm is ORMMaterial3D or bm.roughness_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_GREEN:
+		rough_tex = bm.get("orm_texture" if bm is ORMMaterial3D else "roughness_texture") as Texture2D
+	var normal_tex: Texture2D = bm.normal_texture if bm.normal_enabled else null
+	var paired := _source_image(normal_tex, compressed) if rough_tex != null else null
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
 		if t is Texture2D and not (t is CompressedTexture2D):
@@ -1620,12 +2156,15 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 					used_tex[(t as Texture2D).resource_path.get_file()] = true
 				continue   # already a pool texture: never compress it twice
 			var normal: bool = prop == "normal_texture"
-			var key := [t.get_instance_id(), normal]
+			var srgb: bool = prop in ["albedo_texture", "emission_texture"]
+			var relief: Image = paired if t == rough_tex and not normal and not srgb else null
+			var key := [t.get_instance_id(), normal, srgb, normal_tex.get_instance_id() if relief != null else 0]
 			if not compressed.has(key):
-				var img: Image = (t as Texture2D).get_image()
-				if img == null or img.is_empty():
+				var src := _source_image(t, compressed)
+				if src == null:
 					continue
-				var built := _pooled(img, normal) if used_tex is Dictionary else _compress(img, normal)
+				var img := src.duplicate() as Image
+				var built := _pooled(img, normal, srgb, relief) if used_tex is Dictionary else _compress(img, normal, srgb, relief)
 				if built == null:
 					return false
 				compressed[key] = built
@@ -1637,6 +2176,18 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 			bm.set(prop, done)
 	_stamp_material_albedo_mean(bm)
 	return true
+
+
+# A texture's image as imported. Headless, get_image() hands out the texture's own live image, so compressing that would
+# spoil it for the next material that pairs it another way: callers copy before they change it. Kept for one glb.
+static func _source_image(t: Texture2D, cache: Dictionary) -> Image:
+	if t == null:
+		return null
+	var key := ["src", t.get_instance_id()]
+	if not cache.has(key):
+		cache[key] = t.get_image()
+	var img: Image = cache[key]
+	return null if img == null or img.is_empty() else img
 
 
 static func stamp_material_albedo_mean(bm: BaseMaterial3D, cache := {}) -> bool:
@@ -1723,13 +2274,10 @@ static func upgrade_pool_tex_uncompressed(tex_path: String) -> bool:
 # A valid existing pool file is NEVER removed or moved (even on --force), unless upgrading legacy "RSCC" -> "RSRC".
 # A miss or unreadable/corrupt file encodes via _compress(), validates the temp file before touching the destination,
 # swaps via backup-and-restore, and fails closed (returns null) on any error.
-func _pooled(img: Image, normal: bool) -> Texture2D:
+# Issue 4372: see pool_key() for what else tells two files apart.
+func _pooled(img: Image, normal: bool, srgb := true, paired_normal: Image = null) -> Texture2D:
 	_canonical(img)
-	var hc := HashingContext.new()
-	hc.start(HashingContext.HASH_SHA256)
-	hc.update(("%d|%d|%d|%d|%d|" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_utf8_buffer())
-	hc.update(img.get_data())
-	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
+	var key_file := pool_key(img, normal, srgb, paired_normal)
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
 	recover_backup(tex_path)
@@ -1743,7 +2291,7 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 			if hit_img != null and not hit_img.is_empty():
 				tex_fresh[key_file] = true
 				return hit
-	var tex := _compress(img, normal)
+	var tex := _compress(img, normal, srgb, paired_normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
 	if ResourceSaver.save(tex, tmp, 0) != OK:
 		if FileAccess.file_exists(tmp):
@@ -1756,6 +2304,33 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 		return null
 	tex_fresh[key_file] = true
 	return shared
+
+
+# The pool file name for one encoder input (img already canonical). Colour and Toksvig maps name how their mips were made, and
+# a Toksvig map the normal map it was made with. Normal and plain data maps keep the plain key: their mips are still
+# generate_mipmaps() byte averages, so a file an older build left under that key is the right one. A map that _canonical()
+# widened hashes at its new size, which no older file has.
+static func pool_key(img: Image, normal: bool, srgb: bool, paired_normal: Image = null) -> String:
+	var how := ""
+	if not normal and srgb:
+		how = "srgb%d|" % TEX_MIP_VER
+	elif not normal and paired_normal != null:
+		var relief := paired_normal.duplicate() as Image
+		_canonical(relief)
+		how = "toksvig%d|%d|%d|%d|%s|" % [TEX_MIP_VER, relief.get_width(), relief.get_height(), relief.get_format(), _sha256(relief.get_data())]
+	var head := "%d|%d|%d|%d|%d|%s" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal), how]
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(head.to_utf8_buffer())
+	hc.update(img.get_data())
+	return "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
+
+
+static func _sha256(data: PackedByteArray) -> String:
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(data)
+	return hc.finish().hex_encode()
 
 
 static func _do_rename(rename_fn: Callable, src: String, dst: String) -> int:

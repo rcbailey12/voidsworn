@@ -117,6 +117,32 @@ static func hull_asset_key(code: String, drawn_path := "") -> String:
 	return ""
 
 
+# Issue 4372: what this ship really draws, for checks and the bench. Reads only, and reads the textures back, so never call it
+# in a fight. "exterior" has one row per different map on the ship outside its built rooms:
+# {slot, path, width, height, mips, format}, mips counting the full-size level and format an Image.Format.
+func material_diagnostic() -> Dictionary:
+	var rows: Array = []
+	var seen := {}
+	for mi in meshes:
+		if not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null or SILHOUETTE.is_interior_writer_mesh(mi):
+			continue
+		for i in (mi as MeshInstance3D).mesh.get_surface_count():
+			# the paint under a surface wrapper or battle damage
+			var m := HULL_SURFACE.source_of((mi as MeshInstance3D).get_active_material(i)) as BaseMaterial3D
+			if m == null:
+				continue
+			for slot in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "ao_texture", "emission_texture"]:
+				var t := m.get(slot) as Texture2D
+				if t == null or seen.has(t):
+					continue
+				seen[t] = true
+				var img := t.get_image()
+				if img != null and not img.is_empty():
+					rows.append({"slot": slot, "path": t.resource_path, "width": img.get_width(), "height": img.get_height(),
+						"mips": img.get_mipmap_count() + 1, "format": img.get_format()})
+	return {"code": code, "source": hull_source, "scene": hull_res, "exterior": rows}
+
+
 # drop the static caches before the engine shuts down (resources held in statics outlive the RenderingServer and crash
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
@@ -596,7 +622,9 @@ static func is_kit_res(path: String) -> bool:
 	return false
 
 
-static func hull_path(unit: Dictionary, use_hi := true) -> String:
+# Issue 4372: use_hi used to skip the max-detail "hi" rows here and in setup. An export has none (every warship ships as a
+# "ships" scene and the builder prunes the rest), so the switch chose nothing. The argument stays for its callers.
+static func hull_path(unit: Dictionary, _use_hi := true) -> String:
 	var fac := str(unit.get("fac", "meridian"))
 	if not FLOOK.has(fac):
 		fac = "meridian"
@@ -607,7 +635,7 @@ static func hull_path(unit: Dictionary, use_hi := true) -> String:
 	var code := HT.template_code(fac, cls, str(unit.get("tpl", "")), man.get("ships", {}))
 	if unit.has("code"):
 		code = str(unit["code"])
-	for k in (["ships", "hi", "hulls"] if use_hi else ["ships", "hulls"]):
+	for k in ["ships", "hi", "hulls"]:
 		if man.get(k) is Dictionary and man[k].has(code) and man[k][code] is Dictionary:
 			return str(man[k][code].get("res", ""))
 	return ""
@@ -639,12 +667,12 @@ var _proc_was := true
 
 
 # unit: a ship from the rules API's view() (id, fac, cls, facing ...)
-func setup(unit: Dictionary, world_pos: Vector3, use_hi := true) -> void:
-	setup_begin(unit, world_pos, use_hi)
+func setup(unit: Dictionary, world_pos: Vector3, _use_hi := true) -> void:
+	setup_begin(unit, world_pos)
 	setup_end()
 
 
-func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_rooms := false) -> void:
+func setup_begin(unit: Dictionary, world_pos: Vector3, _use_hi := true, defer_rooms := false) -> void:
 	var t0 := Time.get_ticks_usec()
 	stage_us = {}
 	_map_scene = null
@@ -721,7 +749,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 	elif pre_inst != null and is_instance_valid(pre_inst):
 		pre_inst.free()   # not this unit's kit ship after all
 	pre_inst = null
-	if not made and use_hi and man.has("hi") and man["hi"].has(code):
+	if not made and man.has("hi") and man["hi"].has(code):
 		var ps = collect_prefetched_scene(str(man["hi"][code]["res"]))
 		if ps is PackedScene:
 			_map_scene = ps

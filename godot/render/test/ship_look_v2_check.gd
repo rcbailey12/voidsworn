@@ -263,6 +263,7 @@ func _run() -> void:
 	check(nimg.get_format() == Image.FORMAT_RGTC_RG, "ship normal maps compress to BC5 RGTC_RG (format %d)" % nimg.get_format())
 	var ba := FileAccess.get_file_as_string("res://render/build_assets.gd")
 	check(ba.contains("Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL"), "build_assets.gd compresses normals from the normal source")
+	_check_ship_map_mips()
 	# 6. zoom-tracked shadow reach: camera 26 and 170 inside the clamp, never the old fixed 600
 	check(is_equal_approx(LOOK.shadow_reach(26.0, 40.0), 96.0) and is_equal_approx(LOOK.shadow_reach(170.0, 150.0), 332.0)
 		and LOOK.shadow_reach(900.0, 150.0) >= 1050.0, "shadow reach covers camera distance plus the far board at every zoom")
@@ -356,6 +357,35 @@ func _run() -> void:
 	else:
 		print("SHIP LOOK V2 FAIL: %d" % fails.size())
 		quit(1)
+
+
+# Issue 4372: the builder's own map encoder, by the kind of map. New colour and roughness mips must not touch normal maps.
+func _check_ship_map_mips() -> void:
+	const BUILDER := preload("res://render/build_assets.gd")
+	BUILDER.library_only = true
+	var b := BUILDER.new()
+	BUILDER.library_only = false
+	var bumps := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	var stripes := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		for x in 64:
+			var n := Vector3(sin(x * 1.3) * 0.6, cos(y * 0.9) * 0.6, 1.0).normalized()
+			bumps.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
+			stripes.set_pixel(x, y, Color.WHITE if x % 2 == 0 else Color.BLACK)
+	var plain := bumps.duplicate() as Image
+	plain.generate_mipmaps()
+	plain.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
+	for srgb in [true, false]:
+		var got := b._compress(bumps.duplicate(), true, srgb).get_image()
+		check(got.get_format() == Image.FORMAT_RGTC_RG and got.get_data() == plain.get_data(), "a ship normal map is the same BC5 as before issue 4372")
+	var mid: Array = []
+	for srgb in [true, false]:
+		var tex := b._compress(stripes.duplicate(), false, srgb).get_image()
+		check(tex.get_format() == Image.FORMAT_BPTC_RGBA and tex.has_mipmaps(), "ship colour and data maps are BC7 with mips")
+		tex.decompress()
+		mid.append(tex.get_data()[tex.get_mipmap_offset(1)])
+	check(absi(mid[0] - 188) <= 2 and absi(mid[1] - 128) <= 2, "white and black stripes average to 188 as paint and 128 as data: %s" % [mid])
+	b.free()
 
 
 func _sunward_window_emission_image() -> Image:
