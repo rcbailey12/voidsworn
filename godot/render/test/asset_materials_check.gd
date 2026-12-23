@@ -23,11 +23,13 @@ func _init() -> void:
 
 func _run() -> void:
 	_colour_mips()
+	_odd_sizes()
 	_data_mips()
 	_toksvig_mips()
 	_block_sizes()
 	_pool_keys()
 	_resumed_build()
+	_interrupted_refresh()
 	await _built_ship()
 	_scan("res://world/wreckage", ["glb"])
 	shipped = raw
@@ -180,31 +182,34 @@ func _level(img: Image, level: int) -> Image:
 		all.get_format(), data.slice(all.get_mipmap_offset(level), to))
 
 
-# The slow, plain answer: average 2 x 2 in floating point light, level by level, and write the sRGB bytes at the end.
-func _light_reference(img: Image, levels: int) -> Image:
-	var w := img.get_width()
-	var h := img.get_height()
-	var rows: Array = []
-	for y in h:
+# The part of source texel c that texel t of size covers, on a side n long, over what t covers in all.
+func _cover(c: int, t: int, n: int, size: int) -> float:
+	var step := float(n) / size
+	return maxf(0.0, minf(c + 1.0, (t + 1) * step) - maxf(c, t * step)) / step
+
+
+# The slow, plain answer: every level straight from level 0, in floating point light (alpha as it is), each texel the sum of
+# all it covers by area, and sRGB bytes at the end.
+func _light_reference(img: Image, level: int) -> Image:
+	var sw := img.get_width()
+	var sh := img.get_height()
+	var w := maxi(1, sw >> level)
+	var h := maxi(1, sh >> level)
+	var rows: Array = []   # sh rows of w
+	for y in sh:
 		for x in w:
-			rows.append(img.get_pixel(x, y).srgb_to_linear())
-	for level in levels:
-		var nw := maxi(1, w >> 1)
-		var nh := maxi(1, h >> 1)
-		var next: Array = []
-		for y in nh:
-			for x in nw:
-				var x1 := mini(x * 2 + 1, w - 1)
-				var y1 := mini(y * 2 + 1, h - 1)
-				next.append((rows[y * 2 * w + x * 2] + rows[y * 2 * w + x1] + rows[y1 * w + x * 2] + rows[y1 * w + x1]) * 0.25)
-		rows = next
-		w = nw
-		h = nh
+			var sum := Color(0, 0, 0, 0)
+			for c in range(floori(x * float(sw) / w), mini(sw, ceili((x + 1) * float(sw) / w))):
+				sum += img.get_pixel(c, y).srgb_to_linear() * _cover(c, x, sw, w)
+			rows.append(sum)
 	var out := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
 	for y in h:
 		for x in w:
-			var c := (rows[y * w + x] as Color).linear_to_srgb()
-			out.set_pixel(x, y, Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0)))   # set_pixel alone rounds down
+			var sum := Color(0, 0, 0, 0)
+			for c in range(floori(y * float(sh) / h), mini(sh, ceili((y + 1) * float(sh) / h))):
+				sum += rows[c * w + x] * _cover(c, y, sh, h)
+			var c := sum.linear_to_srgb()
+			out.set_pixel(x, y, Color8(roundi(c.r * 255.0), roundi(c.g * 255.0), roundi(c.b * 255.0), roundi(c.a * 255.0)))   # set_pixel alone rounds down
 	return out
 
 
@@ -250,12 +255,57 @@ func _colour_mips() -> void:
 		_want(mips.get_data().slice(0, img.get_data().size()) == img.get_data(), label + " keeps mip 0 byte for byte")
 		for level in range(1, mips.get_mipmap_count() + 1):
 			var got := _level(mips, level)
-			err = _error(got, _light_reference(img, level))
+			var want := _light_reference(img, level)
+			err = _error(got, want)
 			_want(err.x < 0.05 and err.y <= 1.0, "%s mip %d is the average of light: mean error %.3f, worst %d" % [label, level, err.x, err.y])
 			if row[2] == Image.FORMAT_RGBA8:
-				var want_a := _level(plain, level)
-				for x in got.get_width():
-					_want(got.get_pixel(x, 0).a8 == want_a.get_pixel(x, 0).a8, "%s mip %d keeps linear alpha" % [label, level])
+				# the engine's own alpha while both sides halve, the average over the whole area after that
+				var halves := [row[0], row[1]].all(func(side: int) -> bool: return nearest_po2(side) == side or side % (1 << level) == 0)
+				var want_a := _level(plain, level) if halves else want
+				var off := 0
+				for y in got.get_height():
+					for x in got.get_width():
+						off = maxi(off, absi(got.get_pixel(x, y).a8 - want_a.get_pixel(x, y).a8))
+				_want(off <= (0 if halves else 1), "%s mip %d keeps linear alpha: worst %d" % [label, level, off])
+	b.free()
+
+
+# Real ship map sizes whose sides turn odd on the way down (Astra, PR 4375). The marked last columns are 76 of 1100, and every
+# level has to hold all of them: dropping an odd last column used to lose them for good.
+func _odd_sizes() -> void:
+	var b := _builder()
+	for row: Array in [[365, false], [190, false], [190, true]]:
+		var paint := Image.create_empty(1100, row[0], false, Image.FORMAT_RGBA8)
+		paint.fill_rect(Rect2i(1024, 0, 76, row[0]), Color.WHITE)
+		var orm := Image.create_empty(1100, row[0], false, Image.FORMAT_RGB8)
+		orm.fill(Color8(230, 51, 153))
+		orm.fill_rect(Rect2i(1024, 0, 76, row[0]), Color8(30, 251, 53))
+		if row[1]:   # the same along the other side
+			paint.rotate_90(CLOCKWISE)
+			orm.rotate_90(CLOCKWISE)
+		var label := "%d x %d" % [paint.get_width(), paint.get_height()]
+		var packed := b._compress(paint.duplicate(), false, true).get_image()
+		ASSETS._canonical(paint)
+		ASSETS._canonical(orm)
+		var colour := ASSETS.linear_light_mips(paint)
+		var data := ASSETS.toksvig_mips(orm, _flat(4))
+		for level in range(1, colour.get_mipmap_count() + 1):
+			var light := _level(colour, level)
+			var plain := _level(data, level)
+			var size := light.get_height() if row[1] else light.get_width()
+			var worst := 0
+			for t in size:
+				var part := maxf(0.0, (t + 1) * 1100.0 / size - maxf(1024.0, t * 1100.0 / size)) * size / 1100.0
+				var grey := roundi(Color(part, part, part).linear_to_srgb().r * 255.0)
+				var p := light.get_pixel(0, t) if row[1] else light.get_pixel(t, 0)
+				var q := plain.get_pixel(0, t) if row[1] else plain.get_pixel(t, 0)
+				for off: int in [p.r8 - grey, p.g8 - grey, p.b8 - grey, p.a8 - roundi(part * 255.0), q.r8 - roundi(lerpf(230, 30, part)),
+						q.g8 - roundi(lerpf(51, 251, part)), q.b8 - roundi(lerpf(153, 53, part))]:
+					worst = maxi(worst, absi(off))
+			_want(worst <= 1, "%s mip %d counts its whole width, colour, alpha and ORM: worst %d" % [label, level, worst])
+		var last := _level(packed, packed.get_mipmap_count()).get_pixel(0, 0)
+		print("asset materials %s last mip: %d %d %d %d" % [label, last.r8, last.g8, last.b8, last.a8])
+		_want(absi(last.r8 - 74) <= 1 and absi(last.g8 - 74) <= 1 and absi(last.b8 - 74) <= 1 and absi(last.a8 - 18) <= 1, "%s ends on 74, 74, 74, 18 in BC7: %s" % [label, last])
 	b.free()
 
 
@@ -384,7 +434,23 @@ func _uneven_shapes(b: ASSETS) -> void:
 		for level in 7:
 			var g := _level(got, level).get_pixel(0, 0).g8
 			_want(absi(g - (51 if level == 0 else 137)) <= 2, "64 x 64 ORM with a %d x %d striped normal: mip %d green %d" % [relief.get_width(), relief.get_height(), level, g])
-	for shape: Array in [[64, 64, 96, 96], [64, 64, 96, 24], [64, 32, 32, 128], [32, 64, 48, 16], [64, 64, 48, 96]]:
+	# Two flat halves that meet at x = 22 (Astra, PR 4375): mip 4 is two texels, one to a half, and neither has any relief.
+	var halves := Image.create_empty(44, 4, false, Image.FORMAT_RGB8)
+	halves.fill(Color8(230, 128, 204))
+	halves.fill_rect(Rect2i(22, 0, 22, 4), Color8(25, 128, 204))
+	var sheet := Image.create_empty(44, 4, false, Image.FORMAT_RGB8)
+	sheet.fill(Color8(230, 51, 153))
+	for turn in 2:
+		var plain := _level(ASSETS.toksvig_mips(sheet, halves), 4)
+		var packed := b._compress(sheet.duplicate(), false, false, halves).get_image()
+		var far := Vector2i(plain.get_width() - 1, plain.get_height() - 1)
+		_want(maxi(plain.get_width(), plain.get_height()) == 2 and plain.get_pixel(0, 0).g8 == 51 and plain.get_pixelv(far).g8 == 51,
+			"a normal map split at 22 of 44 leaves both flat halves at 51: %d and %d" % [plain.get_pixel(0, 0).g8, plain.get_pixelv(far).g8])
+		_want(absi(_level(packed, 4).get_pixel(0, 0).g8 - 51) <= 1 and absi(_level(packed, 4).get_pixelv(far).g8 - 51) <= 1, "and so does BC7")
+		_want(_level(packed, 5).get_pixel(0, 0).g8 > 180, "one texel over both halves is rough")
+		halves.rotate_90(CLOCKWISE)
+		sheet.rotate_90(CLOCKWISE)
+	for shape: Array in [[64, 64, 96, 96], [64, 64, 96, 24], [64, 32, 32, 128], [32, 64, 48, 16], [64, 64, 48, 96], [44, 4, 44, 4], [100, 36, 100, 36], [52, 28, 64, 64]]:
 		var relief := Image.create_empty(shape[2], shape[3], false, Image.FORMAT_RGB8)
 		for y in int(shape[3]):
 			for x in int(shape[2]):
@@ -393,7 +459,7 @@ func _uneven_shapes(b: ASSETS) -> void:
 		var orm := Image.create_empty(shape[0], shape[1], false, Image.FORMAT_RGB8)
 		orm.fill(Color(0.9, 0.2, 0.6))
 		var mips := ASSETS.toksvig_mips(orm, relief)
-		for level in range(1, 4):
+		for level in range(1, mips.get_mipmap_count() + 1):
 			var got := _level(mips, level)
 			var worst := 0
 			for y in got.get_height():
@@ -553,9 +619,110 @@ func _resumed_build() -> void:
 	b.t_start = Time.get_ticks_msec()
 	b._build_a4_ships()
 	_want(b.manifest.get("next_ship") == codes[0] and b.import_failures == [codes[0]], "a hull left stale holds the cursor and fails the run: %s %s" % [b.manifest.get("next_ship"), b.import_failures])
+	b.manifest["ships"][codes[1]].erase("tex_mip")
+	b.import_failures = [codes[0], codes[1] + "2_damage"]
+	b._hold_for_stale_ships()
+	_want(b.import_failures == [codes[0], codes[1] + "2_damage", codes[1]], "a stale hull is listed once, whatever a longer code did: %s" % [b.import_failures])
 	b.import_failures.clear()
 	b._build_a4_ships()
 	_want(current.call() == codes and not b.manifest.has("next_ship") and b.import_failures.is_empty(), "the next run repairs it")
+	b.free()
+	_wipe(dir)
+
+
+# What a run that died at that moment would have left on disk: before the ships, and before the shader bank.
+class Watched extends "res://render/build_assets.gd":
+	var bank_ok := true
+	var seen: Array = []
+
+	func _build_a4_ships() -> void:
+		seen.append(_read_json(gen_root.path_join("manifest.json")))
+		super()
+
+	func _build_shader_bank() -> Dictionary:
+		seen.append(_read_json(gen_root.path_join("manifest.json")))
+		return {"ok": bank_ok}
+
+
+# A finished cache from before issue 4372, refreshed in slices (Astra, PR 4375). The export takes any manifest that says
+# "complete", so it may say so only while every hull is current.
+func _interrupted_refresh() -> void:
+	var dir := _scratch("refresh")
+	var gen := dir.path_join("gen")
+	var file := gen.path_join("manifest.json")
+	var codes := ["ZZ4372A", "ZZ4372B", "ZZ4372C"]
+	for code: String in codes:
+		_write_hull(dir.path_join("ships"), code)
+	var make := func(slice: float) -> Watched:
+		ASSETS.library_only = true
+		var w := Watched.new()
+		ASSETS.library_only = false
+		w.gen_root = gen
+		w.shared_tex = true
+		w.ships_base = dir.path_join("ships")
+		w.ships_only = true
+		w.max_s = slice
+		w.t_start = Time.get_ticks_msec() - 10
+		var old = w._read_json(file)
+		if old is Dictionary:
+			w.manifest = old
+		return w
+	var b: Watched = make.call(0.0)
+	DirAccess.make_dir_recursive_absolute(gen)
+	_want(b._refresh_ships() == 0 and b.manifest["complete"] == false and not b.manifest.has("ships_refresh"), "a ships-only run never certifies a build that was not finished")
+	# stale: the hulls whose row an older builder left. Everything else says finished.
+	var seed := func(stale: Array, extra: Dictionary) -> void:
+		var m: Dictionary = b.manifest.duplicate(true)
+		m.merge({"version": ASSETS.GEN_VERSION, "complete": true}, true)
+		m.merge(extra, true)
+		for code: String in stale:
+			m["ships"][code].erase("tex_mip")
+		var f := FileAccess.open(file, FileAccess.WRITE)
+		f.store_string(JSON.stringify(m))
+		f.close()
+	var disk := func() -> Dictionary: return JSON.parse_string(FileAccess.get_file_as_string(file))
+	var fresh := func() -> Array:
+		return codes.filter(func(c: String) -> bool: return int(disk.call()["ships"][c].get("tex_mip", 0)) == ASSETS.TEX_MIP_VER)
+
+	seed.call(codes, {})
+	var w: Watched = make.call(0.000001)
+	_want(w._refresh_ships() == 2 and w.seen.size() == 2, "a slice of a finished build that leaves hulls behind exits 2")
+	_want(w.seen[0]["complete"] == false and (w.seen[0]["ships"][codes[0]] as Dictionary).get("tex_mip") == null, "complete is off on disk before the first hull is touched")
+	_want(w.seen[1]["complete"] == false and w.seen[1].get("next_ship") == codes[1] and int(w.seen[1].get("next_ship_mip", 0)) == ASSETS.TEX_MIP_VER,
+		"complete is off and the cursor saved before the shader bank: %s" % [w.seen[1].get("next_ship")])
+	w.free()
+	w = make.call(0.000001)
+	_want(w._refresh_ships() == 2 and disk.call()["complete"] == false and fresh.call() == codes.slice(0, 2), "the second slice still owes a hull and exits 2")
+	w.free()
+	# Dying there costs nothing: later runs finish the ships and hand "complete" back, but not over a failed shader bank.
+	w = make.call(600.0)
+	w.bank_ok = false
+	_want(w._refresh_ships() == 1 and disk.call()["complete"] == false and fresh.call() == codes, "a failed shader bank keeps complete off")
+	w.free()
+	w = make.call(0.0)
+	_want(w._refresh_ships() == 0 and disk.call()["complete"] == true and not disk.call().has("ships_refresh"), "the clean run after it hands complete back")
+	w.free()
+	w = make.call(0.0)
+	w.ships_base = dir.path_join("nowhere")
+	_want(w._refresh_ships() == 2 and disk.call()["complete"] == false, "a missing ship folder proves nothing")
+	w.free()
+
+	# The real command, each run its own process.
+	var run := func(slice: String, want_exit: int, what: String) -> void:
+		var out := []
+		var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script", "res://render/build_assets.gd",
+			"--", "--ships-only", "--ships", dir.path_join("ships"), "--gen", gen, "--max-seconds", slice], out, true)
+		var log := "\n".join(out)
+		_want(code == want_exit and not "SCRIPT ERROR" in log and ("[assets] ships refreshed" in log) == (want_exit == 0)
+			and ("[assets] ships incomplete" in log) == (want_exit != 0) and disk.call()["complete"] == (want_exit == 0), "%s: exit %d, complete %s\n%s" % [what, code, disk.call()["complete"], log.right(600)])
+	seed.call(codes, {})
+	run.call("0.000001", 2, "one slice of three stale hulls")
+	_want(fresh.call() == [codes[0]] and disk.call().get("next_ship") == codes[1], "which refreshes one hull: %s" % [fresh.call()])
+	seed.call([codes[0]], {"next_ship": codes[2], "next_ship_mip": ASSETS.TEX_MIP_VER})
+	run.call("600", 2, "a resume past a stale hull")
+	_want(disk.call().get("next_ship") == codes[0], "which holds the cursor on it")
+	run.call("600", 0, "the run after it")
+	_want(fresh.call() == codes and not disk.call().has("next_ship") and not disk.call().has("ships_refresh"), "leaves every hull current")
 	b.free()
 	_wipe(dir)
 
