@@ -49,30 +49,41 @@ static func _scene(code: String) -> Node3D:
 
 # PR 1561 review: the relay beacon file is large, so a Hold battle starts reading it on a worker thread as the battle
 # begins (scenes/battle/battle.gd _begin), and the board build only collects it. Paths whose threaded load was requested:
-static var _pending := {}   # not GPU: paths only (path -> true), the loaded scene stays in the ResourceLoader
+static var _pending := {}         # not GPU: paths only (path -> true), the loaded scene stays in the ResourceLoader
+static var _pending_owners := {}  # not GPU: path -> {owner_id -> true} so an exiting old battle never cancels a new one
+
+
+static func _add_pending(path: String, owner_id: int) -> void:
+	_pending[path] = true
+	var owners: Dictionary = _pending_owners.get(path, {})
+	owners[owner_id] = true
+	_pending_owners[path] = owners
 
 
 # Fable on PR 1772 (7c734f53, item 2): station_T2 is large too, so a battle with station hexes or holes starts reading it
 # (and its debris) on a worker thread as the battle begins; station() collects it.
 # Issue 4332: route station and beacon prefetches through ShipView's shared bounded queue (priority front)
-# so combined prop + terrain + wreck + hull loads stay below WorkerThreadPool capacity on 2 to 16+ threads.
-static func prefetch_station(big := true, small := true) -> void:
+# with per-owner tracking so combined scene loads stay within cap and a retiring old battle never cancels a new one.
+static func prefetch_station(big := true, small := true, owner_id := 0) -> void:
 	if old_path():
 		return
 	var paths: Array[String] = []
 	for p in station_files(big, small):
 		var ps := str(p)
-		if ps.is_empty() or _pending.has(ps) or not ResourceLoader.exists(ps) or ResourceLoader.has_cached(ps):
+		if ps.is_empty() or not ResourceLoader.exists(ps) or ResourceLoader.has_cached(ps):
+			continue
+		if _pending.has(ps):
+			_add_pending(ps, owner_id)
 			continue
 		paths.append(ps)
 	if paths.is_empty():
 		return
 	var sv = load("res://render/ship_view.gd")
 	for p in sv.prefetch_ship_scenes(paths, true):
-		_pending[p] = true
+		_add_pending(p, owner_id)
 	for p in paths:
 		if not _pending.has(p) and sv.has_prefetched_scene(p):
-			_pending[p] = true
+			_add_pending(p, owner_id)
 
 
 # The installed station files a board with these station spots draws (issue 1791): T2 and its debris for the big cluster,
@@ -149,27 +160,46 @@ static func _scene_at(p: String) -> PackedScene:
 	return (_collect(p) if _pending.has(p) else load(p)) as PackedScene
 
 
-static func prefetch_beacon() -> void:
+static func prefetch_beacon(owner_id := 0) -> void:
 	var p := _res(BEACON_CODE)
-	if p == "" or _pending.has(p) or ResourceLoader.has_cached(p):
+	if p == "" or ResourceLoader.has_cached(p):
+		return
+	if _pending.has(p):
+		_add_pending(p, owner_id)
 		return
 	var sv = load("res://render/ship_view.gd")
 	var accepted: Array[String] = sv.prefetch_ship_scenes([p], true)
 	if accepted.has(p) or sv.has_prefetched_scene(p):
-		_pending[p] = true
+		_add_pending(p, owner_id)
 
 
-static func retire_pending() -> void:
+static func retire_pending(owner_id := -1) -> void:
 	if _pending.is_empty():
+		_pending_owners.clear()
 		return
-	var targets := _pending.keys()
-	_pending.clear()
-	if ResourceLoader.has_cached("res://render/ship_view.gd"):
+	var targets: Array = []
+	if owner_id < 0:
+		targets = _pending.keys()
+		_pending.clear()
+		_pending_owners.clear()
+	else:
+		for p in _pending_owners.keys():
+			var owners: Dictionary = _pending_owners[p]
+			if not owners.has(owner_id):
+				continue
+			owners.erase(owner_id)
+			if owners.is_empty():
+				_pending_owners.erase(p)
+				if _pending.has(p):
+					_pending.erase(p)
+					targets.append(p)
+	if not targets.is_empty() and ResourceLoader.has_cached("res://render/ship_view.gd"):
 		load("res://render/ship_view.gd").retire_prefetched_scenes(targets)
 
 
 static func _collect(p: String) -> Resource:
 	_pending.erase(p)
+	_pending_owners.erase(p)
 	# Issue 4332: collect through ShipView's shared queue so queued/active ownership stays balanced
 	# and freed slots immediately feed the next queued load.
 	return load("res://render/ship_view.gd").collect_prefetched(p)

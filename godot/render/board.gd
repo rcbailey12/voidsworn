@@ -623,6 +623,9 @@ func _terrain_files_from(man: Dictionary, wreck_cells := {}, saved_wrecks := {},
 	if spots != Vector2i.ZERO:
 		# the same station files the battle prefetches: T2 for the big cluster, the outpost for small ones and holes (1791)
 		out += A4P.station_files(spots.x == 1, spots.y == 1)
+	var obj = VW.get("obj")
+	if obj is Dictionary and str(obj.get("type", "")) == "hold" and ships.has(A4P.BEACON_CODE):
+		out.append(str(ships[A4P.BEACON_CODE]["res"]))
 	if kinds.has("station") and (not fast or A4P.old_path() or not ResourceLoader.exists(A4P.T2_PATH)):
 		if ships.has("O1_37"):
 			out.append(str(ships["O1_37"]["res"]))

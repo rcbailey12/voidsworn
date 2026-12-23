@@ -20,6 +20,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const Board := preload("res://render/board.gd")
+const Main := preload("res://main/main.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
 const HT := preload("res://render/hull_table.gd")
 const StageIn := preload("res://render/stage_in.gd")
@@ -28,6 +29,11 @@ const FX := preload("res://fx/fx.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 const LIMIT_MS := 60000
+
+
+class MainHost extends Main:
+	func _ready() -> void:
+		set_process(false)
 
 
 class HeldLoader extends ResourceFormatLoader:
@@ -138,6 +144,8 @@ func _run() -> void:
 		await _test_retired_budget_and_reenter()
 		await _test_retire_drops_queued_without_starting()
 		await _test_mixed_pool_combined_cap()
+		await _test_two_battle_a4p_ownership()
+		await _test_campaign_ahead_to_battle_cap()
 		await _test_real_sliced_battle_lifecycle()
 		await _test_sliced_battle_queued_scn_hulls()
 	else:
@@ -148,7 +156,8 @@ func _run() -> void:
 	var all_clear := func() -> bool:
 		return (FX.retired_count() == 0 and SV.retired_build_count() == 0
 			and SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0
-			and A4P._pending.is_empty() and Battle._detached_thinks.is_empty())
+			and SV._external_loads.is_empty() and A4P._pending.is_empty()
+			and A4P._pending_owners.is_empty() and Battle._detached_thinks.is_empty())
 	_check(await _until(all_clear, 20000),
 		"zero retired workers or pending prefetches remain at exit")
 	ResourceLoader.remove_resource_format_loader(loader)
@@ -472,6 +481,135 @@ func _test_mixed_pool_combined_cap() -> void:
 	A4P._man = old_man
 
 
+# 5b. Two-battle transition: old battle exiting after new battle requests beacon/station must not cancel them.
+func _test_two_battle_a4p_ownership() -> void:
+	print("--- 5b. two-battle per-owner A4P prefetch isolation ---")
+	loader.reset()
+	SV.retire_prefetched_scenes()
+	SV.drain_build()
+	var old_man = A4P._man
+	var beacon_p := "res://__cap4332__/own_beacon.held4332"
+	var station_p := "res://__cap4332__/own_station.held4332"
+	A4P._man = {"ships": {A4P.BEACON_CODE: {"res": beacon_p}}}
+
+	var old_b := Battle.new()
+	old_b.external = true
+	old_b.tips_off = true
+	old_b.args = {"quiet": true, "no-tips": true}
+	root.add_child(old_b)
+	var new_b := Battle.new()
+	new_b.external = true
+	new_b.tips_off = true
+	new_b.args = {"quiet": true, "no-tips": true}
+	root.add_child(new_b)
+
+	var old_id := old_b.get_instance_id()
+	var new_id := new_b.get_instance_id()
+	# Simulate shared station path owned by both battles, plus a beacon owned only by new_b.
+	var st_acc := SV.prefetch_ship_scenes([station_p], true)
+	_check(st_acc == [station_p], "shared station path queued")
+	A4P._add_pending(station_p, old_id)
+	A4P._add_pending(station_p, new_id)
+	A4P.prefetch_beacon(new_id)
+	_check(A4P._pending.has(beacon_p) and A4P._pending.has(station_p),
+		"new battle owns beacon and co-owns station before old battle exits")
+
+	# Old battle stops and leaves the tree AFTER new_b requested its props (real quick_battle / stage drop order).
+	old_b.stop_build()
+	old_b.queue_free()
+	await process_frame
+	await process_frame
+	_check(A4P._pending.has(beacon_p) and SV.has_prefetched_scene(beacon_p) and not SV.has_retired_load(beacon_p),
+		"old battle exit left new battle's beacon prefetch intact and unretired")
+	_check(A4P._pending.has(station_p) and SV.has_prefetched_scene(station_p) and not SV.has_retired_load(station_p),
+		"old battle exit left co-owned station prefetch intact for new battle")
+
+	loader.open_all()
+	_check(await _until(func() -> bool:
+		return not SV.is_prefetch_pending(beacon_p) and not SV.is_prefetch_pending(station_p), 10000),
+		"new battle's beacon and station finished loading on workers")
+	var b_res := A4P._collect(beacon_p)
+	var s_res := A4P._collect(station_p)
+	_check(b_res != null and b_res.resource_name == "own_beacon.held4332"
+		and s_res != null and s_res.resource_name == "own_station.held4332"
+		and A4P._pending.is_empty() and A4P._pending_owners.is_empty(),
+		"new battle collected both props cleanly with zero leftover owners")
+
+	new_b.stop_build()
+	new_b.queue_free()
+	await process_frame
+	A4P._man = old_man
+
+
+# 5c. Held campaign read-ahead (Main._step_ahead) surviving battle entry stays inside the shared cap.
+func _test_campaign_ahead_to_battle_cap() -> void:
+	print("--- 5c. campaign read-ahead + battle fleet shared cap & dedup ---")
+	loader.reset()
+	SV.retire_prefetched_scenes()
+	SV.drain_build()
+	var cap := SV.prefetch_cap()
+	var wreck_p := "res://__cap4332__/ahead_wreck.held4332"
+	var hull_paths: Array[String] = [wreck_p]
+	for i in (cap + 4):
+		hull_paths.append("res://__cap4332__/ahead_hull_%02d.held4332" % i)
+
+	var m := MainHost.new()
+	root.add_child(m)
+	m.campaign = Node.new()
+	m.add_child(m.campaign)
+	m.ahead_headless = true
+	m.load_ahead([wreck_p])
+	m._ahead_from = 0
+	m._step_ahead()
+	_check(m._ahead_loading == wreck_p and SV._external_loads.has(wreck_p) and SV.prefetch_in_flight_count() == 1,
+		"Main._step_ahead tracked active wreck read in ShipView shared budget")
+
+	# Battle starts while campaign wreck read is still IN_PROGRESS; pass both shared wreck_p and distinct hulls.
+	var accepted := SV.prefetch_ship_scenes(hull_paths)
+	for _f in 5:
+		await process_frame
+	var distinct_active := {}
+	for p in hull_paths:
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			distinct_active[p] = true
+	var snap1 := loader.snapshot()
+	var expected_distinct_hulls_queued := maxi(0, (cap + 4) - (cap - 1))
+	_check(accepted.size() == hull_paths.size(), "all fleet paths accepted alongside active wreck read")
+	_check(distinct_active.size() <= cap and SV.prefetch_in_flight_count() <= cap and snap1["peak"] <= cap,
+		"campaign wreck + battle fleet combined active <= cap (%d <= %d, sv_count=%d, peak=%d)" % [
+			distinct_active.size(), cap, SV.prefetch_in_flight_count(), snap1["peak"]])
+	_check(SV.prefetch_queued_count() == expected_distinct_hulls_queued,
+		"deduped wreck_p counted once and queued %d overflow hulls (got %d)" % [
+			expected_distinct_hulls_queued, SV.prefetch_queued_count()])
+
+	# Release wreck_p and let Main collect it: slot must immediately refill with the next queued hull.
+	loader.release(wreck_p)
+	_check(await _until(func() -> bool:
+		return ResourceLoader.load_threaded_get_status(wreck_p) == ResourceLoader.THREAD_LOAD_LOADED, 10000),
+		"campaign wreck finished loading")
+	m._step_ahead()
+	_check(m._ahead_loading == "" and m._ahead_kept.has(wreck_p) and not SV._external_loads.has(wreck_p),
+		"Main collected wreck_p and untracked external load")
+	var first_overflow := hull_paths[cap]   # index 0 is wreck_p, 1..cap-1 started initially, cap is first queued
+	_check(await _until(func() -> bool: return not SV.is_prefetch_queued(first_overflow), 10000),
+		"releasing campaign wreck immediately pumped next queued hull into freed slot")
+
+	loader.open_all()
+	_check(await _until(func() -> bool:
+		return SV.prefetch_queued_count() == 0 and SV.prefetch_in_flight_count() == 0, 15000),
+		"all fleet hulls drained cleanly after campaign read-ahead")
+	var collected := 0
+	for p in hull_paths:
+		var res := SV.collect_prefetched(p)
+		if res != null and res.resource_name == p.get_file():
+			collected += 1
+	var snap2 := loader.snapshot()
+	_check(collected == hull_paths.size() and snap2["peak"] <= cap and SV._external_loads.is_empty(),
+		"all %d paths collected with peak %d <= cap %d and zero external leaks" % [collected, snap2["peak"], cap])
+	m._drop_ahead()
+	m.free()
+
+
 func _scenario(seed_val: int) -> Dictionary:
 	return {
 		"seed": seed_val, "sector": 1, "admiral": "vex",
@@ -587,6 +725,14 @@ func _test_sliced_battle_queued_scn_hulls() -> void:
 	SV._manifest = {"ships": ships}
 	SV._prefetch_cap_override = 1
 	SV._sync_queued_collects = 0
+	loader.reset()
+	# Hold the single active prefetch slot until _make_views_sliced() begins (load_phase == "ships")
+	# so ship 0's .scn hull is still in _queued_loads when the view loop checks it. Reverting
+	# is_prefetch_pending() in _make_views_sliced() will immediately increment _sync_queued_collects.
+	var blocker := "res://__cap4332__/view_step_blocker.held4332"
+	var blocker_acc := SV.prefetch_ship_scenes([blocker])
+	_check(blocker_acc == [blocker] and SV.prefetch_in_flight_count() == 1,
+		"blocker occupies cap=1 slot before battle starts")
 
 	var b := Battle.new()
 	b.stage_mode = true
@@ -598,17 +744,31 @@ func _test_sliced_battle_queued_scn_hulls() -> void:
 
 	var max_in_flight := 0
 	var saw_queued := false
+	var saw_queued_at_ships := false
+	var ships_hold_frames := 0
+	var blocker_released := false
 	var t0 := Time.get_ticks_msec()
 	while b.cover_drop_us < 0 and Time.get_ticks_msec() - t0 < LIMIT_MS:
 		max_in_flight = maxi(max_in_flight, SV.prefetch_in_flight_count())
 		if SV.prefetch_queued_count() > 0:
 			saw_queued = true
+		if b.load_phase == "ships" and not blocker_released:
+			if SV.prefetch_queued_count() > 0:
+				saw_queued_at_ships = true
+			ships_hold_frames += 1
+			if ships_hold_frames >= 3:
+				blocker_released = true
+				loader.release(blocker)
 		await process_frame
+	if not blocker_released:
+		loader.release(blocker)
+	SV.collect_prefetched(blocker)
 	var sync_fallbacks := SV._sync_queued_collects
 	_check(b.cover_drop_us > 0 and b.errors.is_empty() and created.size() >= 4,
 		"battle with %d distinct .scn hulls loaded under cap=1 (phase=%s, errors=%s)" % [
 			created.size(), b.load_phase, str(b.errors)])
-	_check(saw_queued, "real battle load witnessed overflow hulls queued under cap=1")
+	_check(saw_queued and saw_queued_at_ships,
+		"real battle load witnessed overflow hulls still queued at _make_views_sliced() entry")
 	_check(sync_fallbacks == 0,
 		"zero queued hulls fell back to synchronous main-thread load (%d)" % sync_fallbacks)
 	_check(max_in_flight <= 1, "peak in-flight hull .scn loads stayed <= 1 (%d)" % max_in_flight)

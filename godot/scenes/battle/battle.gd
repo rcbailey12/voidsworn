@@ -706,7 +706,7 @@ func stop_build() -> void:
 	_drop_warm_arc()
 	_end_ssil_warm()
 	stage.stop()
-	A4P.retire_pending()
+	A4P.retire_pending(get_instance_id())
 	# Issue 4325: a left battle stays in the tree (park_stage, and main.gd _retire_battle until its slices), so nothing
 	# else stops these before it is freed or used again.
 	if is_instance_valid(board):
@@ -972,15 +972,16 @@ func _begin(a) -> void:
 	# Issue 3212 (and PR 1698 / hold_beacon_check): Godot's headless dummy renderer uses non-thread-safe
 	# TextureStorage and MeshStorage RID owners, so threaded scene loads race main-thread textures/meshes
 	# (texture_2d_initialize: Parameter "t" is null). Keep beacon and station loads on the main thread headless.
-	A4P.retire_pending()
+	var prop_owner := get_instance_id()
+	A4P.retire_pending(prop_owner)
 	if DisplayServer.get_name() != "headless":
 		if obj0 is Dictionary and str(obj0.get("type", "")) == "hold":
-			A4P.prefetch_beacon()   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
+			A4P.prefetch_beacon(prop_owner)   # issue 1536 (PR 1561 review): the relay beacon reads on a worker while the cover shows
 		# PR 1772 (Fable, item 2): station_T2 reads on a worker too when the board has station hexes or a station hole
 		if v0 is Dictionary and _has_station(v0):
 			# the big cluster draws station_T2, smaller clusters and holes the outpost (issue 1791)
 			var spots := A4P.station_spots(v0)
-			A4P.prefetch_station(spots.x == 1, spots.y == 1)
+			A4P.prefetch_station(spots.x == 1, spots.y == 1, prop_owner)
 	if gfx != null:
 		gfx.defer_initial_cuts = sliced
 		if "passive" in gfx:
@@ -1946,10 +1947,19 @@ static func _title_materials(scene: PackedScene, path: String) -> Array:
 # Finish before any instance worker reads the scene. The same ORM map often occupies
 # three slots. Keep one replacement by instance id so nothing here retains the 4K source.
 func _load_title_kit(path: String, gen: int) -> bool:
+	if ShipView.prefetch_cap() <= 0:
+		return true   # setup_begin still has its normal load fallback
+	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
+	while ShipView.prefetch_in_flight_count() >= ShipView.prefetch_cap():
+		if Time.get_ticks_msec() >= deadline:
+			_load_worker_timeout("title hull " + path)
+			return false
+		if not await _ls_yield(gen, true):
+			return false
 	if ResourceLoader.load_threaded_request(path, "PackedScene", false, ResourceLoader.CACHE_MODE_IGNORE) != OK:
 		return true   # setup_begin still has its normal load fallback
+	ShipView.track_external_load(path)
 	_preload[path] = null
-	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
 	while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		if Time.get_ticks_msec() >= deadline:
 			_load_worker_timeout("title hull " + path)
@@ -1957,6 +1967,7 @@ func _load_title_kit(path: String, gen: int) -> bool:
 		if not await _ls_yield(gen, true):
 			return false
 	var scene := ResourceLoader.load_threaded_get(path) as PackedScene
+	ShipView.untrack_external_load(path)
 	if scene == null:
 		_preload.erase(path)
 		return true
@@ -3289,7 +3300,7 @@ func _exit_tree() -> void:
 	_end_ssil_warm()
 	var had_stage_paint := stage.paint_prime_active_count() > 0
 	stage.stop()
-	A4P.retire_pending()
+	A4P.retire_pending(get_instance_id())
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
 	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analyses.is_empty() or _room_tid >= 0 or _paint_tid >= 0 or had_stage_paint
 	_retire_room_task()

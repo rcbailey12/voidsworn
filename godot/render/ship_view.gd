@@ -116,6 +116,7 @@ static func hull_asset_key(code: String, drawn_path := "") -> String:
 # the exit on Windows: PC bot runs ended with an access violation after the summary)
 static func clear_static() -> void:
 	retire_prefetched_scenes()
+	_external_loads.clear()
 	_prefetch_cap_override = -1
 	_sync_queued_collects = 0
 	if not _retired_loads.is_empty() or not _retired_insts.is_empty():
@@ -139,6 +140,7 @@ const PREFETCH_CAP_MAX := 8   # Issue 4332: leave guaranteed WorkerThreadPool he
 static var _retired_loads: Array = []   # resource paths whose threaded load still runs
 static var _retired_insts: Array = []   # {"tid", "out": [instance]}
 static var _prefetched_loads := {}      # not GPU: res path -> true, scenes actively in ResourceLoader threaded load
+static var _external_loads := {}        # not GPU: res path -> true, active read-ahead/title loads counted in shared cap
 static var _queued_loads: Array[String] = []   # Issue 4332: bounded queue shared by hulls, beacon, stations, terrain, and wrecks
 static var _prefetch_cap_override := -1   # test hook only: -1 uses _worker_pool_threads()
 static var _sync_queued_collects := 0     # test/diagnostic counter: collect_prefetched() calls that bypassed queue to sync load()
@@ -156,9 +158,9 @@ static func _worker_pool_threads() -> int:
 	return maxi(1, OS.get_processor_count())
 
 
-# Issue 4332: cap simultaneous threaded scene loads (hulls, beacon, stations, terrain, wrecks) below
-# WorkerThreadPool capacity so shader compilation on the same pool always retains free worker threads.
-# Explicit worker_pool/max_threads == 0 returns 0 so callers bypass load_threaded_request safely.
+# Issue 4332: cap simultaneous threaded scene loads (hulls, beacon, stations, terrain, wrecks, and tracked
+# external read-ahead/title-kit loads) below WorkerThreadPool capacity so shader compilation on the same pool
+# retains free worker threads. Explicit worker_pool/max_threads == 0 returns 0 to bypass load_threaded_request.
 static func prefetch_cap(pool_threads := -1) -> int:
 	if pool_threads == 0:
 		return 0
@@ -172,18 +174,41 @@ static func prefetch_cap(pool_threads := -1) -> int:
 	return clampi(pool_threads / 2, 1, PREFETCH_CAP_MAX)
 
 
+static func track_external_load(path: String) -> void:
+	if path.is_empty():
+		return
+	if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_external_loads[path] = true
+
+
+static func untrack_external_load(path: String) -> void:
+	if path.is_empty():
+		return
+	var had := _external_loads.has(path)
+	_external_loads.erase(path)
+	if had and not _queued_loads.is_empty():
+		pump_prefetched_scenes()
+
+
 static func prefetch_in_flight_count() -> int:
-	var count := 0
+	var counted := {}
 	for p in _prefetched_loads:
-		if ResourceLoader.load_threaded_get_status(str(p)) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			count += 1
+		var ps := str(p)
+		if ResourceLoader.load_threaded_get_status(ps) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			counted[ps] = true
 	for p in _retired_loads:
 		var ps := str(p)
-		if _prefetched_loads.has(ps):
+		if counted.has(ps):
 			continue
 		if ResourceLoader.load_threaded_get_status(ps) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			count += 1
-	return count
+			counted[ps] = true
+	for p in _external_loads.keys():
+		var ps := str(p)
+		if ResourceLoader.load_threaded_get_status(ps) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			_external_loads.erase(ps)
+			continue
+		counted[ps] = true
+	return counted.size()
 
 
 static func prefetch_queued_count() -> int:
@@ -304,6 +329,12 @@ static func prefetch_ship_scenes(paths: Array, priority := false) -> Array[Strin
 		_retired_loads.erase(p)
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+			if _external_loads.has(p) and not was_retired:
+				# Share the in-flight external task with our own refcount (no extra worker thread, deduplicated in count).
+				if ResourceLoader.load_threaded_request(p, "", false) == OK:
+					_prefetched_loads[p] = true
+					accepted.append(p)
+				continue
 			_prefetched_loads[p] = true
 			accepted.append(p)
 			continue
@@ -474,6 +505,7 @@ static func _exit_build() -> void:
 	_queued_loads.clear()
 	_unhook_pump()
 	_prefetched_loads.clear()
+	_external_loads.clear()
 	_retired_loads.clear()
 	_retired_insts.clear()
 
