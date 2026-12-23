@@ -27,7 +27,7 @@ import sys
 # Asset recipes may use either the historical stem or the game id.
 FACTIONS = {'voidsworn': 'sunward', 'hegemony': 'meridian', 'corsair': 'hullbreakers',
             'deathless': 'eclipse', 'ithar': 'glasswrights'}
-# normal, albedo, roughness spread (min/max), native median grain (max).
+# normal, albedo, roughness spread (min/max), native RMS grain (max).
 BANDS = {
     'meridian':     ((.20, 3), (.035, .40), (.015, .24), .030),
     'sunward':      ((.30, 4), (.060, .45), (.025, .25), .035),
@@ -36,6 +36,9 @@ BANDS = {
     'glasswrights': ((.12, 3), (.010, .35), (.005, .18), .020),
     'chorus':       ((.50, 10), (.020, .40), (.020, .28), .030),
 }
+# At 1024 the accepted cloud controls pack entire seams into adjacent pixels.
+# Keep the larger native bake and export limits independent of this calibration.
+SMALL_GRAIN = dict(meridian=.035, sunward=.065, chorus=.080)
 KEYS = ('normal', 'albedo', 'rough')
 FLOORS = {fac: {k: pair[0] for k, pair in zip(KEYS, bands)} for fac, bands in BANDS.items()}
 FLOORS.update({stem: FLOORS[fac] for stem, fac in FACTIONS.items()})
@@ -61,7 +64,7 @@ def _load(path, native=None):
     from PIL import Image
     with Image.open(path) as im:
         if native is not None:
-            native.append(im.convert('RGB').getchannel('G'))
+            native.append(_native_roughness(im))
         return _to_ref(im)
 
 
@@ -81,25 +84,88 @@ def _blend_atlas(name, native=None):
         return None
     px = np.empty(w * h * im.channels, dtype=np.float32)
     im.pixels.foreach_get(px)
-    a = px.reshape(h, w, im.channels)[::-1, :, :3]
+    a = px.reshape(h, w, im.channels)[::-1, :, :4 if native is not None else 3]
     image = Image.fromarray(np.clip(np.round(a * 255.0), 0, 255).astype(np.uint8))
     if native is not None:
-        native.append(image.getchannel('G'))
+        native.append(_native_roughness(image))
     return _to_ref(image)
 
 
-def _grain(image, weights):
-    """Median native step. A few seams should not dominate a whole brushed panel."""
+def raster(delta, uv):
+    """Add half-open scanline spans at pixel centres, including repeating station tiles.
+
+    Difference rows avoid allocating one record per covered texel. Integrate
+    once after all triangles, so a shared diagonal never counts as overlap.
+    """
+    import numpy as np
+    h, w = delta.shape
+    # Small chunks bound temporary arrays even for long, thin islands.
+    for start in range(0, len(uv), 4096):
+        t = uv[start:start + 4096]
+        t = np.take_along_axis(t, t[:, :, 1].argsort()[:, :, None], axis=1)
+        first, last = np.ceil(t[:, (0, 2), 1] - .5).astype(np.int64).T
+        count = last - first
+        if not count.any():
+            continue
+        idx = np.repeat(np.arange(len(t)), count)
+        rows = np.arange(len(idx)) + (first + count - count.cumsum())[idx]
+        y = rows + .5
+        side = (y >= t[idx, 1, 1]).astype(int)
+
+        def crossing(i, j):
+            x0, y0 = t[idx, i].T
+            x1, y1 = t[idx, j].T
+            return np.ceil(x0 + (y - y0) * (x1 - x0) / (y1 - y0) - .5).astype(np.int64)
+
+        a, b = crossing(0, 2), crossing(side, side + 1)
+        left, right = np.minimum(a, b), np.maximum(a, b)
+        rows %= h
+        np.add.at(delta, (rows, left % w), 1)
+        np.add.at(delta, (rows, right % w), -1)
+        np.add.at(delta[:, 0], rows, right // w - left // w)
+
+
+def roughness_rms(rough, mask):
+    """Native 8-bit ORM green. Both endpoints must be inside the eroded mask."""
+    import numpy as np
+    inner = np.zeros_like(mask)
+    inner[1:-1, 1:-1] = (mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1]
+                          & mask[1:-1, :-2] & mask[1:-1, 2:])
+    total = samples = 0
+    for r, m in ((rough, inner), (rough.T, inner.T)):
+        diff = np.subtract(r[1:], r[:-1], dtype=np.int16)[m[1:] & m[:-1]].astype(np.float32)
+        total += float(np.square(diff).sum(dtype=np.float64))
+        samples += len(diff)
+    return ((total / samples) ** .5 / 255 if samples else None), samples
+
+
+def _native_roughness(image):
+    from PIL import Image
+    green = image.convert('RGB').getchannel('G')
+    if 'A' in image.getbands():
+        return Image.merge('LA', (green, image.getchannel('A')))
+    return green
+
+
+def _grain(image, weights, triangles=None):
+    """Use the visible UV triangles at bake resolution when available in Stage 5."""
     import numpy as np
     from PIL import Image
-    mask = np.asarray(Image.fromarray(weights > 0).resize(image.size, Image.NEAREST))
-    rough = np.asarray(image)
-    grain = 0.0
-    for r, m in ((rough, mask), (rough.T, mask.T)):
-        diff = np.abs(np.subtract(r[1:], r[:-1], dtype=np.int16))
-        hist = np.bincount(diff[m[1:] & m[:-1]], minlength=256)
-        grain = max(grain, float(np.searchsorted(hist.cumsum(), hist.sum() / 2)) / 255)
-    return grain
+    if triangles is None:
+        mask = np.asarray(Image.fromarray(weights > 0).resize(image.size, Image.NEAREST))
+    else:
+        width, height = image.size
+        delta = np.zeros((height, width), np.int32)
+        for uv in triangles:
+            raster(delta, uv * [width, -height] + [0, height])
+        mask = delta.cumsum(axis=1, dtype=np.int32) > 0
+    if image.mode == 'LA':
+        mask = mask & (np.asarray(image.getchannel('A')) > 0)
+        image = image.getchannel('L')
+    rms, _ = roughness_rms(np.asarray(image), mask)
+    if rms is None:
+        raise MissingMap('no interior roughness pairs on the visible skin')
+    return rms
 
 
 def _box(a, r):
@@ -132,7 +198,7 @@ COVER = 0.03
 SAMPLES = 4_000_000             # area samples over the whole visible skin, about four per texel of two 1024 atlases   # a skin point with any surface within this share of the ship's length straight out from it is covered
 
 
-def skin_texels(cell, res, info=None):
+def skin_texels(cell, res, info=None, visible_uvs=None):
     """{atlas: REF x REF float array}: how much visible outside surface (world area) each texel carries, over every outside
     object on the hull atlas and the parts atlas (Board on PR 1521: the cargo containers and other parts are what Ryan sees
     too). Each triangle gets random points in proportion to its world area (at least one), and each point carries an equal
@@ -202,6 +268,8 @@ def skin_texels(cell, res, info=None):
     rng = np.random.default_rng(1517)
     per = SAMPLES / total
     for atlas, t, area in tris:
+        if visible_uvs is not None:
+            visible_uvs.setdefault(atlas, []).append(t)
         n = np.maximum(1, np.round(area * per)).astype(np.int64)
         which = np.repeat(np.arange(len(t)), n)
         r1, r2 = rng.random(len(which)), rng.random(len(which))
@@ -227,6 +295,7 @@ def measure(job, cell, r=3, masks=None):
     must have all three maps, or MissingMap is raised naming them (Artoo on PR 1521: a detailed hull must not pass alone
     when the parts atlas lost its ORM); an atlas with no visible skin is skipped"""
     import numpy as np
+    visible_uvs = {}
     if masks is None:
         try:
             import bpy  # noqa: F401
@@ -234,12 +303,12 @@ def measure(job, cell, r=3, masks=None):
         except ImportError:
             inside = False
         cover = {}
-        texel_idx = skin_texels(cell, REF, cover) if inside else None
+        texel_idx = skin_texels(cell, REF, cover, visible_uvs) if inside else None
     else:
         inside, texel_idx, cover = 'mask', None, {}
     sums = dict(normal=[], albedo=[], lum=[], rough=[], w=[])
     texels = 0
-    grain = 0.0
+    grain_by_atlas = {}
     names = ('normal', 'albedo', 'orm')
     for atlas in ('hull', 'parts'):
         if masks is not None:   # the visible skin first: an atlas none of it lands on is skipped, maps or not
@@ -268,7 +337,8 @@ def measure(job, cell, r=3, masks=None):
             wt = texel_idx[atlas]
         else:
             wt = np.ones(nrm.shape[:2])
-        grain = max(grain, _grain(native[0], wt))
+        grain_by_atlas[atlas] = dict(rms=_grain(native[0], wt, visible_uvs.get(atlas)),
+                                     size=max(native[0].size))
         sel = np.nonzero(wt > 0)
         n = nrm * 2.0 - 1.0
         nl = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-6)
@@ -286,7 +356,8 @@ def measure(job, cell, r=3, masks=None):
     w = cat['w'] / cat['w'].sum()    # each texel weighs by the visible area it carries (Board ruling, Nov 21)
     mean = lambda x: float((w * x).sum())  # noqa: E731
     rough_mean = mean(cat['rough'])
-    return dict(grain=grain, normal=mean(cat['normal']), albedo=mean(cat['albedo']) / max(1e-4, mean(cat['lum'])),
+    return dict(grain_by_atlas=grain_by_atlas, grain=max(a["rms"] for a in grain_by_atlas.values()),
+                normal=mean(cat['normal']), albedo=mean(cat['albedo']) / max(1e-4, mean(cat['lum'])),
                 rough=float(np.sqrt(max(0.0, mean((cat['rough'] - rough_mean) ** 2)))), texels=int(texels), from_uvs=inside,
                 covered_share=round(cover['covered'] / max(1, cover['triangles']), 3) if cover else None)
 
@@ -355,10 +426,15 @@ def main(job, cell, ship_json, masks=None):
     bands = BANDS.get(faction, BANDS['meridian'])
     ceilings = {k: pair[1] for k, pair in zip(KEYS, bands)}
     ceilings['grain'] = bands[-1]
-    # O2 had strong relief and broad sheen variation yet read as unpainted.
-    # Keep this guard for that finish without forcing quiet brushed alloy to match it.
-    if m and faction == 'meridian' and m['normal'] > 1.5 and m['rough'] > .12:
-        floors['albedo'] = max(.10, floors['albedo'])
+    if m:
+        # Compare each atlas at its own resolution. Report the worst ratio.
+        for a in m['grain_by_atlas'].values():
+            a['limit'] = SMALL_GRAIN.get(faction, bands[-1]) if a['size'] <= REF else bands[-1]
+        worst = max(m['grain_by_atlas'].values(), key=lambda a: a['rms'] / a['limit'])
+        m['grain'], ceilings['grain'] = worst['rms'], worst['limit']
+        if faction == 'meridian':
+            # Broad changes of sheen need readable colour breaks, independent of bump depth.
+            floors['albedo'] = max(floors['albedo'], min(.10, .60 * m['rough']))
     rec = dict(faction=fac, floors=floors, ceilings=ceilings, opt_out=opt, problem=problem, measured=m)
     high = []
     if problem and m is None:

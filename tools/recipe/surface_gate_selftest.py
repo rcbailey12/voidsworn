@@ -1,17 +1,22 @@
 """Run the real CLI on small planted failures, plus the Stage 5 detail bands."""
+import ast
 import contextlib
 import io
 import json
+import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 import detail_check
+import surface_gate
 
 HERE = Path(__file__).resolve().parent
 SIZE = 128
@@ -65,6 +70,12 @@ def fixture(folder, defect):
     if defect == 'density':
         pos = np.array(pos) * 3
     mesh('skin', pos, uv, normals)
+    if defect == 'mirrored':
+        doc['nodes'][0]['scale'] = [1, 1, -1]
+    if defect == 'inverted':
+        doc['nodes'][0]['rotation'] = [1, 0, 0, 0]
+    if defect == 'scaled':
+        doc['materials'][0]['normalTexture']['scale'] = .1
     if defect in ('overlap', 'third'):
         mesh('flank', pos, uv, normals)
     if defect == 'third':
@@ -91,7 +102,7 @@ def fixture(folder, defect):
         orm[:, :, 1] += ((np.indices((SIZE, SIZE)).sum(0) % 2) * (32 if defect == 'noise' else 7)).astype('uint8')
     if defect == 'black':
         base[:] = 38
-    if defect == 'bump':
+    if defect in ('bump', 'mirrored', 'scaled'):
         normal[:, :, 0] = 145
     Image.fromarray(base).save(folder / 'base.png', format='JPEG' if defect == 'lossy' else 'PNG')
     Image.fromarray(orm).save(folder / 'orm.png')
@@ -118,14 +129,77 @@ def run(folder, defect, expected=(), extra=(), mode='--strict'):
     return ship['atlases'][0]
 
 
+def check_writer(tmp):
+    """Execute only the real Stage 7 image loop, with no Blender initialisation."""
+    script = HERE / 'export7.py'
+    tree = ast.parse(script.read_text(encoding='utf-8'))
+    loop, = [n for n in tree.body if isinstance(n, ast.For)
+             and any(isinstance(v, ast.Name) and v.id == 'lossless' for v in ast.walk(n))]
+    out = tmp / 'written'
+    out.mkdir()
+    roles = [('Probe_base', 'base'), ('Probe_parts_base', 'base'),
+             ('Probe_inside_steel_12345678_base', 'base'), ('Probe_normal', 'normal'),
+             ('Probe_orm', 'orm'), ('Probe_glow_emission', 'emission')]
+    images = []
+    for i, (name, slot) in enumerate(roles):
+        legacy = i == 1
+        source = tmp / (name + ('.jpg' if legacy else '.png'))
+        Image.new('RGB', (8, 8), (31, 52, 117)).save(source)
+        images.append(dict(uri=source.name, mimeType='image/jpeg' if legacy else 'image/png'))
+    env = dict(g=dict(images=images), role=dict(enumerate(roles)), tmp=tmp, OUT=out,
+               os=os, shutil=shutil, Image=Image)
+    exec(compile(ast.Module([loop], type_ignores=[]), str(script), 'exec'), env)
+    for image, (name, slot) in zip(images, roles):
+        fmt = 'JPEG' if slot == 'emission' else 'PNG'
+        assert image['uri'] == name + ('.jpg' if fmt == 'JPEG' else '.png')
+        assert image['mimeType'] == 'image/' + fmt.lower()
+        with Image.open(out / image['uri']) as written:
+            assert written.format == fmt
+            if fmt == 'PNG':
+                with Image.open(tmp / (name + ('.jpg' if name == 'Probe_parts_base' else '.png'))) as src:
+                    assert written.tobytes() == src.tobytes()
+    print('PASS Stage 7 lossless bases including JPEG input, unchanged emission format')
+
+
+def check_contrast(tmp):
+    path = tmp / 'meridian.json'
+    path.write_text(json.dumps(dict(faction='hegemony')))
+    for relief in (1.49, 1.50, 1.51, 1.60, 1.80):
+        for contrast, spread, expected in [(.095, .177, 1), (.070, .149, 1), (.093, .150, 0), (.101, .109, 0)]:
+            measured = dict(normal=relief, albedo=contrast, rough=spread, texels=4096,
+                            grain_by_atlas=dict(hull=dict(rms=.012, size=4096)))
+            with patch.object(detail_check, 'measure', return_value=measured), contextlib.redirect_stdout(io.StringIO()):
+                rc = detail_check.main(str(tmp), 'X', str(path))
+            rec = json.loads((tmp / 'detail_check.json').read_text())
+            assert rc == expected and rec['low'] == (['albedo'] if expected else []), rec
+    print('PASS O2 and O3 clay, HB1 bands and brushed alloy on both sides of 1.5 degrees')
+
+
+def check_masks():
+    # Transparent and UV border jumps must stay out of the native interior.
+    pixels = np.full((32, 32, 4), 255, dtype=np.uint8)
+    pixels[8:16, :, 1] = 0
+    pixels[8:16, :, 3] = 0
+    pixels[7, :, 1] = 5
+    image = detail_check._native_roughness(Image.fromarray(pixels))
+    assert detail_check._grain(image, np.ones((32, 32))) == 0
+    # Blender V runs upward. Place noise in the upper half and sample the lower half.
+    uv = np.array([[[0, 0], [0, .5], [1, .5]], [[0, 0], [1, .5], [1, 0]]])
+    green = Image.fromarray(pixels[:, :, 1])
+    assert detail_check._grain(green, None, [uv]) == 0
+    assert detail_check._grain(green, None, [uv + [0, .5]]) > .1
+    print('PASS alpha and visible UV borders excluded from grain')
+
+
 def detail(tmp):
     # Four native pixels per reference texel. A checkerboard disappears
     # completely in the 1024 reference but must still fail the grain ceiling.
     path = tmp / 'ship.json'
-    path.write_text(json.dumps(dict(faction='meridian')))
     y, x = np.indices((1024, 1024), dtype=np.uint16)
     plates = (x // 4) % 2
-    for defect in ('brushed', 'flat', 'grain', 'normal', 'albedo', 'rough'):
+    rng = np.random.default_rng(4373)
+    for defect in ('brushed', 'polished', 'flat', 'grain', 'partial', 'speckle', 'pits', 'normal', 'albedo', 'rough'):
+        path.write_text(json.dumps(dict(faction='eclipse' if defect == 'polished' else 'meridian')))
         alb = 20 + 210 * plates if defect == 'albedo' else 100 + 24 * plates
         normal = np.full((1024, 1024, 3), (128, 128, 255), np.uint8)
         normal[:, :, 0] += ((60 if defect == 'normal' else 5) * plates).astype(np.uint8)
@@ -139,28 +213,54 @@ def detail(tmp):
         if defect == 'grain':
             rough[::2, 1::2] += 32
             rough[1::2, ::2] += 32
+        if defect == 'partial':
+            patch = rough[:900].astype(float) + rng.normal(0, 40, rough[:900].shape)
+            rough[:900] = np.clip(patch, 0, 255)
+        if defect == 'speckle':
+            alb = 100 + 32 * plates  # keep contrast in band despite the broad spread
+            speckles = rng.choice([-50, 50], size=x.shape)
+            rough = rough + speckles.repeat(2, 0).repeat(2, 1)
+        if defect == 'pits':
+            # Smooth, eight-pixel-wide pits with flat paint between them.
+            axis = (np.arange(2048) % 14) - 7
+            radius2 = axis[:, None] ** 2 + axis[None, :] ** 2
+            rough -= (95 * np.maximum(0, 1 - radius2 / 16)).astype(np.uint16)
         for key, pixels in [('orm', rough), ('normal', normal), ('albedo', alb)]:
             Image.fromarray(pixels.astype(np.uint8)).save(tmp / f'X_hull_{key}.png')
         with contextlib.redirect_stdout(io.StringIO()):
             rc = detail_check.main(str(tmp), 'X', str(path), masks={'hull': np.ones_like(x)})
         rec = json.loads((tmp / 'detail_check.json').read_text())
-        assert rc == int(defect != 'brushed'), rec
+        clean = defect in ('brushed', 'polished')
+        assert rc == int(not clean), rec
         if defect == 'flat':
             assert set(rec['low']) == set(detail_check.KEYS), rec
             assert rec['floor_miss'] and rec['line'].startswith('detail check FAIL: a flat clay surface'), rec
-        elif defect != 'brushed':
-            assert defect in rec['high'] and not rec['floor_miss'], rec
+        elif not clean:
+            key = 'grain' if defect in ('partial', 'speckle', 'pits') else defect
+            assert key in rec['high'] and not rec['floor_miss'], rec
+            if key == 'grain':
+                assert rec['high'] == ['grain'] and not rec['low'], rec
         print('PASS stage 5', defect)
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix='surface_gate_') as temp:
         tmp = Path(temp)
+        check_writer(tmp)
+        check_masks()
+        check_contrast(tmp)
+        for code, entry in [('B23_51', {}), ('Probe', dict(cls='Squadron'))]:
+            assert np.isclose(surface_gate.drawn_length(code, entry), 1.6 * 15 / 9.5 * .9)
+        assert surface_gate.drawn_length('O1_37', dict(length_world=30)) == 46.
+        print('PASS squadron and station drawn lengths')
         folder = tmp / 'Probe'
         clean = run(folder, 'clean')
         assert clean['occupancy_pct'] == 56.25 and clean['islands'] == 1 and clean['overlap_pct'] == 0
         assert abs(clean['c26_median'] - 96 / np.sqrt(.9)) < .001
         run(folder, 'parts')
+        run(folder, 'scaled')
+        run(folder, 'mirrored', ['deck_p95_deg', 'deck_rms_deg'])
+        run(folder, 'inverted', ['deck_texels'])
         assert run(folder, 'tiny')['tiny_islands'] == 1
         assert run(folder, 'facet')['faceted_edges'] == 1
         for defect, metric in [('starved', 'occupancy_pct c26_median'), ('density', 'c26_median'),
@@ -181,8 +281,29 @@ def main():
         allowed = run(folder, 'overlap', extra=opt)
         assert allowed['occupancy_pct'] == clean['occupancy_pct'] and allowed['overlap_pct'] == 100
         run(folder, 'third', ['unapproved_overlap_pct'], opt)
+        allow.write_text(json.dumps({'Probe': {'hull': [['skin', 'skin', 'flank']]}}))
+        result = subprocess.run([sys.executable, str(HERE / 'surface_gate.py'), '--strict',
+                                 str(fixture(folder, 'overlap')), *opt], capture_output=True, text=True)
+        assert result.returncode == 2 and 'invalid overlap owners' in result.stderr
+        print('PASS duplicate overlap owner rejected')
         fleet = ['--fleet', '--root', str(tmp)]
         run(folder, 'lossy', ['base_format'], fleet, '--report-only')
+        for value in ([], None):
+            (folder / 'manifest_entry.json').write_text(json.dumps(value))
+            result = subprocess.run([sys.executable, str(HERE / 'surface_gate.py'), *fleet],
+                                    capture_output=True, text=True)
+            assert result.returncode == 2 and 'input error' in json.loads(result.stdout)['ships'][0]['failures'][0]
+        (folder / 'manifest_entry.json').write_text('{}')
+        print('PASS malformed manifest entries reported')
+        manifest = tmp / 'manifest.json'
+        manifest.write_text(json.dumps({'ships': {'Probe': {}, 'Absent': {}}}))
+        fixture(folder, 'clean')
+        for mode, rc in (('--strict', 1), ('--report-only', 0)):
+            result = subprocess.run([sys.executable, str(HERE / 'surface_gate.py'), mode, *fleet],
+                                    capture_output=True, text=True)
+            assert result.returncode == rc and 'Absent' in result.stderr
+            assert json.loads(result.stdout)['fleet'] == dict(expected=2, present=1, missing=['Absent'])
+        print('PASS fleet accounts for missing manifest GLBs')
         bad = tmp / 'Broken'
         bad.mkdir()
         (bad / 'Broken.glb').write_bytes(b'glTF')

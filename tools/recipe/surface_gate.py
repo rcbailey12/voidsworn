@@ -21,6 +21,7 @@ from PIL import Image
 import gamedata
 from check_export import accessor, world_matrices
 from glb_io import read_glb
+from detail_check import raster, roughness_rms
 
 GODOT = Path(__file__).resolve().parents[2] / 'godot'
 INSTALLED = Path.home() / 'Downloads/voidsworn_test/build/godot/assets/ships'
@@ -51,18 +52,28 @@ def drawn_length(code, entry, curve=None):
     rules = (GODOT / 'rules/rules.gd').read_text(encoding='utf-8')
 
     def constant(text, name):
-        return json.loads(re.search(r'const ' + name + r' := (\{[^}]*\}|\[\[.*?\]\]|[\d.]+)', text)[1])
+        return json.loads(re.search(r'const ' + name + r' := (\{[^}]*\}|\[.*\]|[\d.]+)', text)[1])
 
+    if code == 'O1_37':
+        props = (GODOT / 'assets/ships/a4_props.gd').read_text(encoding='utf-8')
+        return constant(props, 'LARGE_STATION_SIZE')
     cls = entry.get('cls')
+    if code in constant(table, 'CRAFT_CODES'):
+        cls = 'Squadron'
+    elif code == 'O2_37':
+        cls = 'Transport'
+    factor = constant(table, 'SQUADRON_K') if cls == 'Squadron' else 1.
     if cls in constant(rules, 'TWO_HEX_CLS'):
         return 2 * constant(table, 'HEX_ACROSS')
     length = constant(table, 'HULL_LEN').get(code, constant(table, 'CLS_LEN').get(cls, entry.get('length_world')))
+    if code == 'O3_11':
+        length = constant(table, 'BEACON_SRC_LEN')
     if length is None:
         return None  # standalone GLBs use their own units
     points = curve or constant(table, 'SIZE_CURVE')
     for (x, y), (xx, yy) in zip(points, points[1:]):
         if length <= xx or xx == points[-1][0]:
-            return y + (length - x) * (yy - y) / (xx - x)
+            return factor * (y + (length - x) * (yy - y) / (xx - x))
     raise ValueError('size curve needs at least two points')
 
 
@@ -129,39 +140,6 @@ def edge_stats(pos, normal, face):
                 faceted_edges=facets, faceted_pct=100 * facets / max(1, len(a)))
 
 
-def raster(delta, uv):
-    """Add half-open scanline spans at pixel centres, including repeating station tiles.
-
-    Difference rows avoid allocating one record per covered texel. Integrate
-    once after all triangles, so a shared diagonal never counts as overlap.
-    """
-    h, w = delta.shape
-    # Small chunks bound temporary arrays even for long, thin islands.
-    for start in range(0, len(uv), 4096):
-        t = uv[start:start + 4096]
-        t = np.take_along_axis(t, t[:, :, 1].argsort()[:, :, None], axis=1)
-        first, last = np.ceil(t[:, (0, 2), 1] - .5).astype(np.int64).T
-        count = last - first
-        if not count.any():
-            continue
-        idx = np.repeat(np.arange(len(t)), count)
-        rows = np.arange(len(idx)) + (first + count - count.cumsum())[idx]
-        y = rows + .5
-        side = (y >= t[idx, 1, 1]).astype(int)
-
-        def crossing(i, j):
-            x0, y0 = t[idx, i].T
-            x1, y1 = t[idx, j].T
-            return np.ceil(x0 + (y - y0) * (x1 - x0) / (y1 - y0) - .5).astype(np.int64)
-
-        a, b = crossing(0, 2), crossing(side, side + 1)
-        left, right = np.minimum(a, b), np.maximum(a, b)
-        rows %= h
-        np.add.at(delta, (rows, left % w), 1)
-        np.add.at(delta, (rows, right % w), -1)
-        np.add.at(delta[:, 0], rows, right // w - left // w)
-
-
 def coverage(uv, up, owners, groups, shape):
     """Count only shared pixels owned exclusively by one declared group of distinct nodes."""
     delta = np.zeros(shape, np.int32)
@@ -173,7 +151,8 @@ def coverage(uv, up, owners, groups, shape):
     bad = overlap.copy()
     seen = set()
     for group in groups:
-        if (not isinstance(group, list) or len(set(group)) < 2 or seen.intersection(group)
+        if (not isinstance(group, list) or len(group) < 2 or len(set(group)) != len(group)
+                or seen.intersection(group)
                 or not set(group).issubset(owners)):
             raise ValueError(f'invalid overlap owners {group}, available {list(owners)}')
         seen.update(group)
@@ -196,16 +175,7 @@ def paint(mask, deck, base, orm, normal, normal_scale):
     data['near_black_pct'] = 100 * int(((lum < 39) & mask).sum()) / max(1, int(mask.sum()))
     del lum
     rough = orm[:, :, 1]
-    inner = np.zeros_like(mask)
-    inner[1:-1, 1:-1] = (mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1]
-                          & mask[1:-1, :-2] & mask[1:-1, 2:])
-    total = samples = 0
-    for r, m in ((rough, inner), (rough.T, inner.T)):
-        diff = np.subtract(r[1:], r[:-1], dtype=np.int16)[m[1:] & m[:-1]].astype(np.float32)
-        total += float(np.square(diff).sum(dtype=np.float64))
-        samples += len(diff)
-    data['rough_pairs'] = samples
-    data['rough_rms'] = (total / samples) ** .5 / 255 if samples else None
+    data['rough_rms'], data['rough_pairs'] = roughness_rms(rough, mask)
     if deck.any():
         v = normal[deck].astype(np.float32) * (2 / 255) - 1
         tilt = np.degrees(np.arctan2(np.hypot(v[:, 0], v[:, 1]) * normal_scale, v[:, 2]))
@@ -289,6 +259,8 @@ def geometry(g, blob, code):
                 raise ValueError(f'{atlas} requires triangles')
             f = accessor(g, blob, p['indices']).ravel() if 'indices' in p else np.arange(len(v))
             f = f.reshape(-1, 3)
+            if np.linalg.det(matrix[:3, :3]) < 0:
+                f = f[:, ::-1]  # mirrored node, preserve outward winding
             uv = accessor(g, blob, attr['TEXCOORD_0']).astype(np.float64)
             n = accessor(g, blob, attr['NORMAL']) @ np.linalg.inv(matrix[:3, :3])
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
@@ -355,7 +327,10 @@ def audit(path, entry, material, allow, curve):
         row = score(atlas, pieces, maps(path, g, blob, mat), scale, allow.get(atlas, []),
                     mat['normalTexture'].get('scale', 1.))
         rows.append(row)
-        for key, (op, limit) in dict(LIMITS, rough_rms=('<=', NOISE[kind])).items():
+        limits = dict(LIMITS, rough_rms=('<=', NOISE[kind]))
+        if atlas == 'hull':
+            limits['deck_texels'] = ('>=', 1)
+        for key, (op, limit) in limits.items():
             if key not in row:
                 continue
             val = row[key]
@@ -393,19 +368,35 @@ def main(argv=None):
         elif p.suffix.lower() != '.glb':
             p = args.root / name / (name + '.glb')
         paths.append(p)
-    if not paths:
-        parser.error(f'no ships under {args.root}')
 
     def read(path):
         return json.loads(path.read_text(encoding='utf-8-sig'))
 
-    default = args.root / 'manifest.json'
-    if not default.exists():
-        default = GODOT / 'assets/ships/manifest.json'
-    manifest = read(args.manifest or default)
-    allow = read(args.allow_overlap) if args.allow_overlap else {}
-    curve = read(args.size_curve) if args.size_curve else None
+    local_manifest = args.root / 'manifest.json'
+    fallback = GODOT / 'assets/ships/manifest.json'
+    try:
+        manifest = read(args.manifest or (local_manifest if local_manifest.exists() else fallback))
+        allow = read(args.allow_overlap) if args.allow_overlap else {}
+        curve = read(args.size_curve) if args.size_curve else None
+    except (OSError, ValueError) as exc:
+        parser.error(f'input error: {exc}')
     reports, rc = [], 0
+    result = dict(c26_px_per_unit=C26, ships=reports)
+    if args.fleet:
+        # A custom subset directory may borrow sizing data from the repo.
+        # Only its own manifest (or one explicitly given) defines its roster.
+        roster = args.manifest or local_manifest.exists() or args.root == INSTALLED
+        present = {p.stem for p in paths}
+        expected = manifest.get('ships', {}) if roster and isinstance(manifest, dict) else {}
+        if not isinstance(expected, dict):
+            parser.error('input error: manifest ships must be an object')
+        missing = sorted(set(expected) - present)
+        result['fleet'] = dict(expected=len(expected), present=len(present), missing=missing)
+        if missing:
+            print('Missing fleet GLBs: ' + ', '.join(missing), file=sys.stderr)
+            rc = int(args.strict)
+        if not paths and not expected:
+            parser.error(f'no ships under {args.root}')
     print('Ship             Atlas                  UV%   c26 p10/median/p90   Lost%    Noise  Base', file=sys.stderr)
     for path in paths:
         code = path.stem
@@ -415,7 +406,8 @@ def main(argv=None):
             if not args.manifest and local.exists():
                 entry = read(local)
             report = audit(path, entry, args.material, allow.get(code, {}), curve)
-        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, struct.error, np.linalg.LinAlgError) as exc:
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
+                ZeroDivisionError, struct.error, np.linalg.LinAlgError) as exc:
             report = dict(code=code, atlases=[], failures=[f'input error: {exc}'])
             rc = 2
         reports.append(report)
@@ -428,7 +420,7 @@ def main(argv=None):
             print(f'  {code} {reason}', file=sys.stderr)
             if args.strict:
                 rc = max(rc, 1)
-    print(json.dumps(dict(c26_px_per_unit=C26, ships=reports), indent=2, allow_nan=False))
+    print(json.dumps(result, indent=2, allow_nan=False))
     return rc
 
 
