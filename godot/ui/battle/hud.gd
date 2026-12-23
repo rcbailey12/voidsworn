@@ -2962,9 +2962,9 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 	toast_lbl.custom_minimum_size = Vector2.ZERO
 	var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
 	var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
-	var w := minf(natural, room)
-	_fit_toast_width(w, natural)
-	w = toast_lbl.size.x
+	var base_w := minf(natural, room)
+	_fit_toast_width(base_w, natural)
+	var w := toast_lbl.size.x
 	var top_y := float(s(96))
 	if banner_up:
 		top_y = maxf(top_y, banner_lbl.get_global_rect().end.y + float(s(12)))
@@ -3006,7 +3006,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 		return
 
 	var gap := float(s(8))
-	var widths: Array[float] = [w]
+	var widths: Array[float] = [base_w]
 	# Measure the clear horizontal gap between left obstacles and right obstacles in the upper band.
 	var left_edge := col.x
 	var right_edge := col.y
@@ -3018,11 +3018,11 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 		else:
 			right_edge = minf(right_edge, ob.position.x - gap)
 	var mid_span := right_edge - left_edge
-	if mid_span >= float(s(220)) and mid_span < w - 1.0:
+	if mid_span >= float(s(220)) and mid_span < base_w - 1.0:
 		widths.append(mid_span)
 	for step_w in [560.0, 460.0, 380.0, 300.0, 240.0]:
 		var cw := float(s(step_w))
-		if cw < w - 1.0 and cw <= bounds.size.x:
+		if cw < base_w - 1.0 and cw <= bounds.size.x:
 			widths.append(cw)
 
 	for try_gap: float in [gap, float(s(2)), 0.0]:
@@ -3035,7 +3035,7 @@ func _place_toast(vs: Vector2, col: Vector2, banner_up: bool) -> void:
 				return
 
 	# Final fallback if a degenerate window leaves zero clear pixels at any width.
-	_fit_toast_width(w, natural)
+	_fit_toast_width(base_w, natural)
 	var p := tip_spot(pref, toast_lbl.size, col, top_y, maxf(top_y, vs.y - toast_lbl.size.y - float(s(M))), gap, 0.0, avoid)
 	toast_lbl.position = p.round()
 

@@ -499,7 +499,7 @@ func _check_hud_comms_banner_toast() -> void:
 				h.comms._process(0.0)
 				for case_i in 6:
 					var with_chip := case_i in [2, 4]
-					var with_tip := case_i in [3, 4]
+					var with_tip := case_i in [3, 4, 5]
 					var toast_txt := undo_line if case_i == 5 else (three_line if case_i >= 1 else two_line)
 					var tag := "hud %dx%d@%.2f %d-ship case %d" % [size.x, size.y, scale, count, case_i]
 					if with_tip:
@@ -537,16 +537,24 @@ func _check_hud_comms_banner_toast() -> void:
 						check(not tr.intersects(h.legend.get_global_rect()), "%s: toast clears terrain legend (%s vs %s)" % [tag, tr, h.legend.get_global_rect()])
 					if with_tip and h.tipcard != null and h.tipcard.visible:
 						check(not tr.intersects(h.tipcard.get_global_rect()), "%s: toast clears teaching tipcard (%s vs %s)" % [tag, tr, h.tipcard.get_global_rect()])
-				# Verify subsequent short toast resets autowrap_mode and custom_minimum_size cleanly.
+				# R3 regression (Astra blocker): verify subsequent short toast resets autowrap_mode and
+				# custom_minimum_size cleanly while comms, Round 2 banner, tipcard, legend, and ledger.log_r
+				# are all still active (before obstacle removal).
+				h.toast("Hull braced.")
+				await _frames(4)
+				var short_tr: Rect2 = h.toast_lbl.get_global_rect()
+				check(h.toast_lbl.autowrap_mode == TextServer.AUTOWRAP_OFF and h.toast_lbl.custom_minimum_size.is_equal_approx(Vector2.ZERO)
+					and h.toast_lbl.get_visible_line_count() == 1 and h.toast_lbl.get_line_count() == 1,
+					"hud %dx%d@%.2f %d-ship: short toast resets wrap state cleanly in crowded layout (mode=%d min=%s)" % [size.x, size.y, scale, count, h.toast_lbl.autowrap_mode, str(h.toast_lbl.custom_minimum_size)])
+				check(not short_tr.intersects(h.ledger.comms_slot) and not short_tr.intersects(h.banner_lbl.get_global_rect())
+					and (not h.ledger.log_r.has_area() or not short_tr.intersects(h.ledger.log_r))
+					and (h.legend == null or not h.legend.visible or not short_tr.intersects(h.legend.get_global_rect()))
+					and (h.tipcard == null or not h.tipcard.visible or not short_tr.intersects(h.tipcard.get_global_rect())),
+					"hud %dx%d@%.2f %d-ship: short toast clears comms, banner, log_r, legend, and tipcard (%s)" % [size.x, size.y, scale, count, short_tr])
 				h.hide_tipcard()
 				h.set_chip("")
 				h.banner_lbl.text = ""
 				h.banner_lbl.modulate.a = 0.0
-				h.toast("Hull braced.")
-				await _frames(2)
-				check(h.toast_lbl.autowrap_mode == TextServer.AUTOWRAP_OFF and h.toast_lbl.custom_minimum_size.is_equal_approx(Vector2.ZERO)
-					and h.toast_lbl.get_visible_line_count() == 1,
-					"hud %dx%d@%.2f %d-ship: short toast resets wrap state cleanly" % [size.x, size.y, scale, count])
 				h.toast("")
 			h.comms.set_process(true)
 			h.queue_free()
