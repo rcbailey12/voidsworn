@@ -19,6 +19,7 @@ const BN := preload("res://render/look_bent_normal.gd")
 const LOOK := preload("res://render/look.gd")
 const SV := preload("res://render/ship_view.gd")
 const BUILD_ASSETS := preload("res://render/build_assets.gd")
+const SHADER_BANK := preload("res://render/shader_bank.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -524,8 +525,13 @@ func _check_fx_hull_shader_parity_and_bank() -> void:
 	# Build a fresh temporary shader bank via BUILD_ASSETS and verify 100% bank hits (0 misses) for bent-normal shaders.
 	var bank_dir := temp_dir.path_join("shader_bank")
 	var bank_res := BUILD_ASSETS.build_shader_bank(bank_dir)
-	_check(bool(bank_res.get("ok", false)) and int(bank_res.get("count", 0)) == 240,
-		"BUILD_ASSETS.build_shader_bank builds 240 shaders including bent-normal variants (count=%d)" % int(bank_res.get("count", 0)))
+	var errors := SHADER_BANK.manifest_errors([
+		"fx_hull:exterior_bent_normal", "fx_hull:exterior_alpha_bent_normal",
+		"fx_hull:dmg_opaque_bn_nofog_live", "fx_hull:dmg_alpha_bn_nofog_live",
+		"fx_hull:dmg_opaque_bn_nofog_wreck", "fx_hull:dmg_opaque_bn_nofog_live_wreck_copy",
+		"fx_hull:dmg_opaque_bn_nofog_live_power",
+	], bank_res)
+	_check(errors.is_empty(), "built bank matches manifest including bent-normal variants " + ", ".join(errors))
 
 	SKEEP.clear_static()
 	HULL.clear_shader_cache()

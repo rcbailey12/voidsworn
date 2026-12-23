@@ -10,6 +10,8 @@ $env:USERPROFILE = Join-Path $fixture 'fake profile'
 $env:LOCALAPPDATA = Join-Path $fixture 'fake local appdata'
 $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
 $env:PC_RUNNER_TEST = '1'
+# The video fixture removes Node from PATH to isolate ffmpeg discovery.
+$env:PC_GPU_WAIT_SECONDS = '60'
 $env:PC_TEST_SPACE_FREE_MB = '200000'
 $env:PC_TEST_SETTINGS = Join-Path $pc 'work217\runner_settings.txt'
 $env:PC_TEST_TIMEOUT_LOG = Join-Path $fixture 'timeouts.log'
@@ -87,12 +89,13 @@ try {
 $project = Join-Path $fixture 'job project'
 $shared = Join-Path $fixture 'shared hulls'
 $manifest = '{"ships":{"warm":{"res":"res://gen/warm.tscn"},"att":{"res":"res://gen/att.tscn"},"target":{"res":"res://gen/target.tscn"}}}'
+Put (Join-Path $project 'rules\data\faction_ids.json') ([IO.File]::ReadAllText((Join-Path $repo 'godot\rules\data\faction_ids.json')))
 Put (Join-Path $project 'render\hull_table.gd') @'
 extends RefCounted
-const AI_HULLS := {"voidsworn|Frigate":"warm", "voidsworn|Cruiser":"att", "hegemony|Cruiser":"target", "corsair|Cruiser":"other"}
+const AI_HULLS := {"sunward|Frigate":"warm", "sunward|Cruiser":"att", "meridian|Cruiser":"target", "hullbreakers|Cruiser":"other"}
 '@
 Put (Join-Path $project 'bench\look_moments.json') @'
-{"rows":[{"id":"keep", "tgt":["hegemony","Cruiser"]}, {"id":"skip", "tgt":["corsair","Cruiser"]}]}
+{"rows":[{"id":"keep", "att":["voidsworn","Cruiser"], "tgt":["hegemony","Cruiser"]}, {"id":"skip", "tgt":["corsair","Cruiser"]}]}
 '@
 Put (Join-Path $project 'gen\manifest.json') '{"rocks":{"keep":"local"}}'
 Put (Join-Path $project 'gen\sentinel.txt') 'keep this file'
@@ -115,14 +118,19 @@ if ([IO.File]::ReadAllText((Join-Path $project 'gen\sentinel.txt')) -ne 'keep th
   throw 'repair changed unrelated checkout content'
 }
 Check 'ready bench starts with no shared copy needed' '' { & $ps5 -NoProfile -File $preflight @checks -Shared $empty }
+$env:LB_ARGS = '--part moments --only skip'
+Check 'a selected legacy faction still fails when its real hull is missing' '^Capture stopped: missing real hulls other; restore' {
+  & $ps5 -NoProfile -File $preflight @checks -Shared $empty
+}
+$env:LB_ARGS = '--part moments --only keep'
 # Codex sol on PR 2551: the hull table is found by tokens, on any layout, and a brace in a comment never ends it early.
 $layouts = @{
-  'spaced multi-line table with a brace in a comment' = "extends RefCounted`nconst AI_HULLS  :=  {`n`t`"voidsworn|Frigate`": `"warm`", # a } here`n`t`"voidsworn|Cruiser`": `"att`",`n`t`"hegemony|Cruiser`": `"target`",`n}`n"
-  'typed table with a hash and brace inside a value' = "const AI_HULLS: Dictionary = {`"voidsworn|Frigate`":`"warm`", `"voidsworn|Cruiser`":`"att`", `"hegemony|Cruiser`":`"target`", `"corsair|Cruiser`":`"a#b}`"}`n"
+  'spaced multi-line table with a brace in a comment' = "extends RefCounted`nconst AI_HULLS  :=  {`n`t`"sunward|Frigate`": `"warm`", # a } here`n`t`"sunward|Cruiser`": `"att`",`n`t`"meridian|Cruiser`": `"target`",`n}`n"
+  'typed table with a hash and brace inside a value' = "const AI_HULLS: Dictionary = {`"sunward|Frigate`":`"warm`", `"sunward|Cruiser`":`"att`", `"meridian|Cruiser`":`"target`", `"hullbreakers|Cruiser`":`"a#b}`"}`n"
 }
 foreach ($name in $layouts.Keys) {
   $alt = Join-Path $fixture ('layout ' + [Math]::Abs($name.GetHashCode()))
-  foreach ($f in 'bench\look_moments.json', 'gen\manifest.json') { Put (Join-Path $alt $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
+  foreach ($f in 'rules\data\faction_ids.json', 'bench\look_moments.json', 'gen\manifest.json') { Put (Join-Path $alt $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
   foreach ($code in 'warm', 'att', 'target') { Put (Join-Path $alt "gen\$code.tscn") $scene }
   Put (Join-Path $alt 'gen\manifest.json') $manifest
   Put (Join-Path $alt 'render\hull_table.gd') $layouts[$name]
@@ -130,7 +138,7 @@ foreach ($name in $layouts.Keys) {
 }
 # Artoo on 2394: an existing local hull with no row must match the shared bytes before it borrows the shared row.
 $stale = Join-Path $fixture 'stale project'
-foreach ($f in 'render\hull_table.gd', 'bench\look_moments.json') { Put (Join-Path $stale $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
+foreach ($f in 'rules\data\faction_ids.json', 'render\hull_table.gd', 'bench\look_moments.json') { Put (Join-Path $stale $f) ([IO.File]::ReadAllText((Join-Path $project $f))) }
 Put (Join-Path $stale 'gen\manifest.json') '{}'
 Put (Join-Path $stale 'gen\target.tscn') ($scene -replace 'SphereMesh', 'BoxMesh')
 Check 'older local hull is named and never claimed' '^Capture stopped: local hulls differ from the shared build target.*nothing was overwritten' {

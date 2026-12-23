@@ -920,7 +920,7 @@ func _run() -> void:
 		"zero orphan nodes leaked (before=%d, after=%d)" % [orphans_before, orphans_after])
 
 	if fails.is_empty():
-		print("PASS: ship_silhouette_4340_check (stencil compile, bank 204, battle warmup, battle targeting, wounded breach writer-only, freed-part safe, teardown)")
+		print("PASS: ship_silhouette_4340_check (stencil compile, bank and manifest, battle warmup, battle targeting, wounded breach writer-only, freed-part safe, teardown)")
 		quit(0)
 	else:
 		print("FAIL: %d failure(s) in ship_silhouette_4340_check" % fails.size())
