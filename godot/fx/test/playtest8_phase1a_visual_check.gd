@@ -535,15 +535,25 @@ func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_
 	var view_xf := cam.global_transform.affine_inverse()
 	var cam_pos := cam.global_position
 	var hole_z := -(view_xf * H).z
-	var rdn := ray_w.dot(Nd)
-	var t_hit := (H - cam_pos).dot(Nd) / rdn if absf(rdn) > 1e-4 else -1.0
-	var hit_w := cam_pos + ray_w * t_hit
-	var rho := (hit_w - H).length() if t_hit > 0.0 else 1e9
-	var disc_z := -(view_xf * hit_w).z if t_hit > 0.0 else 1e9
-	var on_disc := 1.0 - smoothstep(disc_r_solid, disc_reach, rho)
 	var t_c := (H - cam_pos).dot(ray_w)
 	var d_core := (cam_pos + ray_w * t_c - H).length() if t_c > 0.0 else 1e9
 	var on_core := 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core)
+	var num := (H - cam_pos).dot(Nd)
+	var rdn := ray_w.dot(Nd)
+	var t_max := maxf(t_c, 0.0) + disc_reach + 1.0
+	var same_sign := (num > 0.0 and rdn > 0.0) or (num < 0.0 and rdn < 0.0)
+	var t_hit := -1.0
+	var rho := 1e9
+	var disc_z := 1e9
+	if absf(rdn) > 1e-30 and same_sign and absf(num) <= absf(rdn) * t_max:
+		t_hit = num / rdn
+		var hit_w := cam_pos + ray_w * t_hit
+		rho = (hit_w - H).length()
+		disc_z = -(view_xf * hit_w).z
+	var on_disc := 1.0 - smoothstep(disc_r_solid, disc_reach, rho)
+	var old_t_hit := num / rdn if absf(rdn) > 1e-4 else -1.0
+	var old_rho := (cam_pos + ray_w * old_t_hit - H).length() if old_t_hit > 0.0 else 1e9
+	var old_on_disc := 1.0 - smoothstep(disc_r_solid, disc_reach, old_rho)
 	var dz_sphere := sqrt(maxf(r_sh_w * r_sh_w - d_core * d_core, 0.0))
 	var core_z := -(view_xf * (cam_pos + ray_w * (t_c - dz_sphere))).z if t_c > 0.0 else 1e9
 	var z_cut := hole_z + disc_reach
@@ -559,9 +569,9 @@ func _eval_lens_ray(cam: Camera3D, H: Vector3, Nd: Vector3, ray_w: Vector3, src_
 	var hit_disc := t_hit > 0.0 and rho <= disc_r_solid
 	return {"near_src": tap_near, "plain_w": plain_w, "z_cut": z_cut,
 		"r3_near_src": r3_near_src, "r3_plain_w": r3_plain_w,
-		"old_near_src": old_near_src, "old_plain_w": old_plain_w,
+		"old_near_src": old_near_src, "old_plain_w": old_plain_w, "old_on_disc": old_on_disc,
 		"on_disc": on_disc, "on_core": on_core, "rho": rho, "d_core": d_core, "disc_z": disc_z, "core_z": core_z,
-		"hit_core": hit_core, "hit_disc": hit_disc, "t_hit": t_hit}
+		"hit_core": hit_core, "hit_disc": hit_disc, "t_hit": t_hit, "rdn": rdn}
 
 
 func _lens_suv_for_dest(cam: Camera3D, H: Vector3, dest_px: Vector2, vp: Vector2, r_sh_w: float) -> Vector2:
@@ -601,11 +611,13 @@ func _screen_ray_world(cam: Camera3D, uv: Vector2, vp_size: Vector2) -> Vector3:
 
 func _check_lens_foreground_rejection() -> void:
 	_check(WS.LENS.contains("float lens_tap_z(")
+		and not WS.LENS.contains("abs(rdn) > 1e-4")
+		and WS.LENS.contains("abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max")
 		and WS.LENS.contains("float z_cut = hole_z + disc_reach;")
 		and WS.LENS.contains("vec3 bent = c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;")
 		and WS.LENS.contains("float plain_w = near_px ? 1.0 : max(max(on_disc, on_core), off_screen);")
 		and WS.LENS.contains("vec3 col = mix(bent, plain, plain_w);"),
-		"world_shaders LENS uses per-tap bilinear plain substitution with smooth center issue 3217 fade")
+		"world_shaders LENS uses per-tap bilinear plain substitution and continuous grazing plane guard")
 
 	# 1. Astra R1 #1 exact oblique battle ray: CameraRig c170 aimed at origin, yaw -0.78, pitch 1.18, H=(0,-10,0), point (44,0,0).
 	var bcam := Camera3D.new()
@@ -786,6 +798,58 @@ func _check_lens_foreground_rejection() -> void:
 			"Astra R5 %s grazing disc neighbor transition is C0-smooth in R6 (delta=%.4f vs R5 jump %.4f, near_share=%.4f)" % [
 				tcase["label"], r6_delta, r5_delta, maxf(float(qa["near_share"]), float(qb["near_share"]))])
 		tcam.free()
+
+	# 1f. Astra R6 exact 200-step grazing pitch sweeps at 1080p and 1440p plus exact rdn == 0.0 safety.
+	for scase in [
+		{"label": "1080p", "vp": Vector2(1920.0, 1080.0), "dest": Vector2(1540.5, 745.5), "p0": 1.2359281, "p1": 1.2359321},
+		{"label": "1440p", "vp": Vector2(2560.0, 1440.0), "dest": Vector2(2039.5, 990.5), "p0": 1.2358769, "p1": 1.2358809},
+	]:
+		var scam := Camera3D.new()
+		scam.fov = 45.0
+		root.add_child(scam)
+		var svp: Vector2 = scase["vp"]
+		var sdest: Vector2 = scase["dest"]
+		var p0: float = scase["p0"]
+		var p1: float = scase["p1"]
+		var prev_new := -1.0
+		var prev_old := -1.0
+		var max_new_jump := 0.0
+		var max_old_jump := 0.0
+		var min_rho := INF
+		var max_rho := 0.0
+		var all_finite := true
+		for si in 201:
+			var spitch := lerpf(p0, p1, float(si) / 200.0)
+			var spos := Vector3(cos(yaw) * sin(spitch), cos(spitch), -sin(yaw) * sin(spitch)) * cam_r
+			scam.look_at_from_position(spos, Vector3.ZERO)
+			var ssuv := _lens_suv_for_dest(scam, H_b, sdest, svp, r_sh_b)
+			var sray := _screen_ray_world(scam, ssuv, svp)
+			var sres := _eval_lens_ray(scam, H_b, Nd_b, sray, 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+			var new_v := maxf(float(sres["on_disc"]), float(sres["on_core"]))
+			var old_v := maxf(float(sres["old_on_disc"]), float(sres["on_core"]))
+			if is_nan(new_v) or is_inf(new_v) or is_nan(float(sres["rho"])) or is_inf(float(sres["rho"])):
+				all_finite = false
+			min_rho = minf(min_rho, float(sres["rho"]))
+			max_rho = maxf(max_rho, float(sres["rho"]))
+			if prev_new >= 0.0:
+				max_new_jump = maxf(max_new_jump, absf(new_v - prev_new))
+				max_old_jump = maxf(max_old_jump, absf(old_v - prev_old))
+			prev_new = new_v
+			prev_old = old_v
+		_check(all_finite and max_new_jump < 0.05 and max_old_jump > 0.9 and max_rho < disc_r_solid_b,
+			"Astra R6 %s 200-step grazing pitch sweep stays continuous (new jump=%.6f vs old 1e-4 cutoff jump=%.4f, rho=%.2f..%.2f)" % [
+				scase["label"], max_new_jump, max_old_jump, min_rho, max_rho])
+		scam.free()
+	var exact_par_ray := Nd_b.cross(Vector3.UP).normalized()
+	var par_nonzero := _eval_lens_ray(bcam, H_b, Nd_b, exact_par_ray, 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	var coplanar_cam := Camera3D.new()
+	root.add_child(coplanar_cam)
+	coplanar_cam.look_at_from_position(H_b + exact_par_ray * -170.0, H_b)
+	var par_zero := _eval_lens_ray(coplanar_cam, H_b, Nd_b, exact_par_ray, 5000.0, r_sh_b, disc_r_solid_b, disc_reach_b)
+	coplanar_cam.free()
+	_check(absf(float(par_nonzero["rdn"])) < 1e-6 and not is_nan(float(par_nonzero["on_disc"])) and not is_inf(float(par_nonzero["on_disc"]))
+		and is_zero_approx(float(par_nonzero["on_disc"])) and not is_nan(float(par_zero["on_disc"])) and not is_inf(float(par_zero["on_disc"])),
+		"Exact rdn == 0.0 parallel rays produce finite on_disc with zero NaN/Inf")
 
 	# 2. Plane-miss ray (t_hit <= 0, ray parallel/away from disc plane) hitting foreground ship near core ring.
 	var up_parallel := Nd_b.cross(Vector3.RIGHT).normalized()

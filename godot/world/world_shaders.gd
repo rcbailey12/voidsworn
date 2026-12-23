@@ -304,17 +304,24 @@ void fragment() {
 	// the disc's opaque part on the plane.
 	vec4 vray = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, 0.5, 1.0);
 	vec3 ray_w = normalize(mat3(INV_VIEW_MATRIX) * (vray.xyz / vray.w));
-	vec3 Nd = normalize(disc_basis[1]);
-	float rdn = dot(ray_w, Nd);
-	float t_hit = abs(rdn) > 1e-4 ? dot(H - CAMERA_POSITION_WORLD, Nd) / rdn : -1.0;
-	vec3 hit_w = CAMERA_POSITION_WORLD + ray_w * t_hit;
-	float rho = t_hit > 0.0 ? length(hit_w - H) : 1e9;
-	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
-	// 3217 r2: the black core sphere the same way, from the ray's closest pass to the hole (a depth flip at its limb drew a
+	// 3217 r2: the black core sphere from the ray's closest pass to the hole (a depth flip at its limb drew a
 	// sharp circular step and a curved fin in the sky at c170, Neon)
 	float t_c = dot(H - CAMERA_POSITION_WORLD, ray_w);
 	float d_core = t_c > 0.0 ? length(CAMERA_POSITION_WORLD + ray_w * t_c - H) : 1e9;
 	float on_core = 1.0 - smoothstep(r_sh_w, r_sh_w * 1.3, d_core);
+	// Issue 4368 (note_004): evaluate small-denominator grazing plane hits safely without a coarse cutoff
+	// (bounded by t_max so valid forward hits stay finite and C0-smooth down to exact rdn == 0).
+	vec3 Nd = normalize(disc_basis[1]);
+	float num = dot(H - CAMERA_POSITION_WORLD, Nd);
+	float rdn = dot(ray_w, Nd);
+	float t_max = max(t_c, 0.0) + disc_reach + 1.0;
+	bool same_sign = (num > 0.0 && rdn > 0.0) || (num < 0.0 && rdn < 0.0);
+	float rho = 1e9;
+	if (abs(rdn) > 1e-30 && same_sign && abs(num) <= abs(rdn) * t_max) {
+		vec3 hit_w = CAMERA_POSITION_WORLD + ray_w * (num / rdn);
+		rho = length(hit_w - H);
+	}
+	float on_disc = 1.0 - smoothstep(disc_r_solid, disc_reach, rho);
 	// Issue 4368 (note_004): substitute plain color per bilinear tap for any texel nearer than
 	// hole_z + disc_reach (foreground ships, rocks, opaque core/disc) so 0% foreground color can
 	// leak into bent sky while grazing disc/core edges stay C0-smooth by their exact bilinear share.
