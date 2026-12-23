@@ -20,6 +20,7 @@ const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355
 const WEAP := preload("res://fx/fx_weapons.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 
@@ -52,7 +53,11 @@ var flagship = false
 var death_big = false     # R73: class, not draw scale, decides kill slow motion
 var death_tier = ""       # issue 462: "cruiser" or "capital" (deaths_and_hits.md rows), "small", "destroyer" or "wing" below cruiser
 var hull: HULL
-var dead = false
+var dead = false:
+	set(value):
+		if value and not dead:
+			_shed_intact_skin()   # issue 4355: before the death reads any surface
+		dead = value
 var gone = false
 var death_fx_done := false
 var _death_draining := false
@@ -2699,6 +2704,7 @@ func ensure_damage_surfaces(fx) -> void:
 			static_meshes.append(mi)
 	BREACH._inside_overlay(fx, self, static_meshes, [], fac.get("damage_glow", Color(1.0, 0.45, 0.12)))
 	_wear_shown = -1.0
+	_push_impact_heat(fx)
 
 
 # Push the wear onto every damage surface this ship has now (a rebuild applies it to new ones in fx_breach).
@@ -2980,6 +2986,8 @@ func _apply_stages(fx, want: Array, marks_changed := false) -> void:
 			# issue 1752: a section that newly reaches stage 4 opens its real cutout (_plan), so the breach sounds once, at it
 			if up and _stages_seen and was < 4 and stage[i] == 4 and wounds_v2:
 				_breach_sound(fx, i)
+	if not _stages_seen:
+		_heat_from = fx.now
 	_stages_seen = true
 
 	# Issue 2087: snapshot the marks and all changed sections once. Submitting inside the loop built a partial wound,
@@ -3448,6 +3456,7 @@ func flush_damage(fx) -> void:
 		var t_ap := Time.get_ticks_usec()
 		if BREACH.apply(fx, self, _dmg_job):
 			_dmg_drawn_surfs = work.out["surfs"]
+		_push_impact_heat(fx)
 		fx.pend("breach_apply", t_ap)
 		mark_ms.append([(_dmg_job["ents"] as Array).size(), int(work.out.get("ms", -1)), (Time.get_ticks_usec() - t_ap) / 1000.0])
 	_cut_stale = true
@@ -3548,6 +3557,7 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 			e.sec = hull.section_of(e.c.x)
 			_place_mark(fx, e)
 		_v2_heavy_hole(fx, look, w, es)
+	_push_impact_heat(fx)
 	t_m = fx.pend("mark", t_m)
 	_dmg_request(fx)
 	fx.pend("dmg_request", t_m)
@@ -3779,7 +3789,97 @@ func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMat
 		surface.set_meta("fx_metal_wear", HULL.target_substance(faction) == "metal")
 		entry = [template, surface]
 		_damage_surfaces[key] = entry
+		_heat_key = []   # a new surface has not heard of the last hits yet
 	return entry[1]
+
+
+# ---------------------------------------------------------------- impact heat memory (issue 4355)
+
+# What each kind of mark leaves hot. An electrical, acid or repair mark is not hot metal.
+const HEAT_STYLES := {BREACH.S_ION: 0.0, BREACH.S_ACID: 0.0, BREACH.S_PATCH: 0.0, BREACH.S_DENT: 0.35, BREACH.S_RAM: 0.5, BREACH.S_FLAK: 0.7}
+var _heat_key: Array = []       # the impacts every damage surface holds now
+var _heat_from := -INF          # stage cutouts drawn as the ship arrived are old wounds, never fresh ones
+
+
+# The newest impacts still warm, at most SURFACE.HEAT_MAX: the weapon marks, then the stage cutouts a hit opened.
+func _impact_rows(now: float) -> Array:
+	var rows: Array = []
+	var fresh: Array = []
+	for e in _marks:
+		fresh.append(e)
+	for sec in _ents:
+		for e in sec:
+			if (e as BREACH.Ent).has_cut() and (e as BREACH.Ent).t0 > _heat_from:
+				fresh.append(e)
+	for raw in fresh:
+		var e: BREACH.Ent = raw
+		var weight_k := clampf(0.55 + 0.15 * e.wt, 0.55, 1.0) * clampf(e.heat, 0.0, 1.0) * float(HEAT_STYLES.get(e.style, 1.0))
+		var life := SURFACE.heat_life(e.wt)
+		if weight_k <= 0.0 or now >= e.t0 + life:
+			continue
+		var cut := e.has_cut()
+		# An open cut glows on its torn lip out past the rim; a mark that opened nothing glows where it was struck.
+		var reach := maxf(e.R * (2.1 if cut else 1.5) + e.hl, hull.L * 0.012)
+		rows.append([e.t0, Vector4(e.c.x, e.c.y, e.c.z, reach), Vector4(e.t0, life, weight_k, 1.0 if cut else 0.0)])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	return rows.slice(0, SURFACE.HEAT_MAX)
+
+
+# Runs when a hit lands and when its damage reaches the hull, never per frame: the shader cools every impact on its own
+# from the battle clock. The mark keeps its own birth time, so a wound the worker opens late is as old as its shot.
+func _push_impact_heat(fx) -> void:
+	if dead or gone or squadron or hull == null or _damage_surfaces.is_empty() or not SURFACE.enabled():
+		return
+	var rows := _impact_rows(fx.now)
+	if rows == _heat_key:
+		return
+	if rows.is_empty() and _heat_key.is_empty():
+		return
+	_heat_key = rows
+	var spots := PackedVector4Array()
+	var times := PackedVector4Array()
+	var until := 0.0
+	for row in rows:
+		spots.append(row[1])
+		times.append(row[2])
+		until = maxf(until, row[2].x + row[2].y)
+	spots.resize(SURFACE.HEAT_MAX)
+	times.resize(SURFACE.HEAT_MAX)
+	var hot := SURFACE.heat_colour(fac)
+	for key in _damage_surfaces:
+		var skin := _damage_surfaces[key][1] as ShaderMaterial
+		if not SURFACE.qualifies(SURFACE.source_of(skin)):
+			continue   # glow fittings, windows, bay trim, rooms and glass never run hot
+		skin.set_shader_parameter("fx_impact_count", rows.size())
+		skin.set_shader_parameter("fx_impact_until", until)
+		skin.set_shader_parameter("fx_impact", spots)
+		skin.set_shader_parameter("fx_impact_at", times)
+		skin.set_shader_parameter("fx_impact_col", Vector3(hot.r, hot.g, hot.b))
+
+
+# A dying ship hands every surface that never took damage from the shared intact skin to its own damage surface, the same
+# picture. The death powers a hull down by swapping the shader on a ship's own damage surface (fx_death.gd _power_surface);
+# on the shared intact skin that would lose the hull frame its bands, cuts and embers are laid in.
+func _shed_intact_skin() -> void:
+	if squadron or hull == null or not is_instance_valid(root) or not root.is_inside_tree():
+		return
+	var to_ship := root.global_transform.affine_inverse()
+	for part in meshes:
+		if not is_instance_valid(part) or not part is MeshInstance3D or (part as MeshInstance3D).mesh == null or not part.is_inside_tree():
+			continue
+		var mi: MeshInstance3D = part
+		for si in mi.mesh.get_surface_count():
+			var worn := mi.get_active_material(si)
+			if not SURFACE.is_wrapped(worn):
+				continue
+			var paint := SURFACE.source_of(worn)
+			var key := [mi.get_instance_id(), si]
+			var entry: Array = _damage_surfaces.get(key, [])
+			if entry.is_empty() or SURFACE.source_of(entry[1]) != paint:
+				entry = [null, HULL.damage_material(paint, Transform3D.IDENTITY, {}, hull.L, faction == "chorus")]
+				_damage_surfaces[key] = entry
+			HULL.set_damage_pose(entry[1], to_ship * mi.global_transform, {})
+			mi.set_surface_override_material(si, entry[1])
 
 
 # Scene readers get the drawn hull. A death cut can also use the final joined rebuild that never touched the scene.

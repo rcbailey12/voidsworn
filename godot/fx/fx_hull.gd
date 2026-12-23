@@ -5,6 +5,7 @@ const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
 const LOOK := preload("res://render/look.gd")   # issue 3020 r3: ao_floor_mask
+const SURFACE := preload("res://render/look_hull_surface.gd")   # issue 4355
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -204,6 +205,7 @@ uniform vec4 hull_back : source_color = vec4(0.0);
 varying vec4 hull_color_v;
 varying vec3 hull_tp_pos;
 varying vec3 hull_tp_w;
+""" + SURFACE.SURFACE_GLSL + """
 vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
 	return texture(s, p.xy) * w.z + texture(s, p.xz) * w.y + texture(s, p.zy * vec2(-1.0, 1.0)) * w.x;
 }
@@ -230,15 +232,22 @@ void fragment() {
 	AO_LIGHT_AFFECT = hull_ao_light;
 	RIM = hull_rim; RIM_TINT = hull_rim_tint;
 	if (hull_has_normal) { NORMAL_MAP = texture(hull_normal, UV).rgb; NORMAL_MAP_DEPTH = hull_normal_scale; }
+	float hull_dev = 0.0;
 	if (hull_detail) {
 		vec4 dt = hull_triplanar(hull_detail_albedo, hull_tp_w, hull_tp_pos);
 		vec3 dn = hull_triplanar(hull_detail_normal, hull_tp_w, hull_tp_pos).rgb;
 		ALBEDO = mix(ALBEDO, ALBEDO * dt.rgb, dt.a);
 		NORMAL_MAP = mix(hull_has_normal ? NORMAL_MAP : vec3(0.5, 0.5, 1.0), dn, dt.a);
 		NORMAL_MAP_DEPTH = hull_normal_scale;
+		hull_dev = hull_grain_dev(dt.rgb);
+	}
+	float hull_coat_here = hull_coat;
+	if (hull_pilot > 0.5) {
+		hull_coat_here *= hull_coat_mask(ROUGHNESS, AO, METALLIC, hull_dev);
+		ROUGHNESS = hull_micro_rough(ROUGHNESS, METALLIC, hull_dev);
 	}
 	if (hull_aniso > 0.0) { ANISOTROPY = hull_aniso; ANISOTROPY_FLOW = vec2(1.0, 0.0); }
-	if (hull_coat > 0.0) { CLEARCOAT = hull_coat; CLEARCOAT_ROUGHNESS = hull_coat_rough; }
+	if (hull_coat > 0.0) { CLEARCOAT = hull_coat_here; CLEARCOAT_ROUGHNESS = hull_coat_rough; }
 	BACKLIGHT = hull_back.rgb;
 	vec3 em = texture(hull_emission, UV).rgb;
 	EMISSION = (hull_emission_multiply ? hull_emission_color.rgb * em : hull_emission_color.rgb + em) * hull_emission_energy;
@@ -549,6 +558,9 @@ static func target_substance(faction: String) -> String:
 # Issue 4048: the Glasswright lip's clearcoat line, dropped where the source draws no coat (a write turns the pass on).
 const GLASS_COAT_LINE := "\tCLEARCOAT = max(CLEARCOAT, 0.5 * max(fx_frost, fx_gcraze));   // issue 4048: only where the source draws a coat\n"
 
+# Issue 4355: the impact glow goes in just above this line, so a hull's dark back faces still clear it.
+const INSIDE_BACK_FACE := "// Mirrored ship models reverse raster winding; keep their outside as the outside.\n"
+
 # Every hull's lights dim as it wears. Metal surfaces also darken and collect soot at their hits.
 const WEAR_WEATHER := 0.45   # fx_weather at full wear
 const WEAR_POWER := 0.65     # the share of the hull's light lost at full wear
@@ -746,9 +758,10 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	code = cull.sub(code, "cull_disabled", true)
 	if not code.contains("cull_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
+	var heated := not fixed_wreck and source.contains("uniform float hull_pilot")   # issue 4355: only EXTERIOR's plating can glow
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var power_uniform := "uniform bool cold_debris = false;\n" if fixed_wreck else "instance uniform float fx_flick = 1.0;\n"
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + power_uniform)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + (SURFACE.HEAT_UNIFORMS if heated else "") + PLATE_FINISH + power_uniform)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -1067,6 +1080,8 @@ if (fx_back_face) {
 		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
+	if heated:
+		inside = SHD.patch(inside, INSIDE_BACK_FACE, SURFACE.HEAT_APPLY.strip_edges() + "\n" + INSIDE_BACK_FACE)   # issue 4355
 	var LYS = FX_LAYERS.mod("scorch")
 	if LYS != null:   # issue 2419 scorch layer (off: unchanged)
 		inside = LYS.hull_inside(inside)
@@ -1095,7 +1110,18 @@ static func wreck_copy_shader(shader: Shader) -> Shader:
 	return shared_shader(_wreck_copy[code], "wreck paint copy " + str(code.hash()))
 
 
-static func _exterior(src: Material) -> ShaderMaterial:
+# Issue 4355: the intact hull drawn by the damaged hull's own shader text (render/look_hull_surface.gd wrap): the fog mode of
+# the material it stands in for, and the damage shader's correction for a hull fitted with a mirrored scale.
+static func intact_code(bent: bool) -> String:
+	var code := SHD.patch(exterior_bent_normal_code(false) if bent else EXTERIOR, "render_mode cull_disabled;", "render_mode cull_disabled, fog_disabled;")
+	return SHD.patch(code, "void fragment() {", "void fragment() {\n\tif (determinant(mat3(MODEL_MATRIX)) < 0.0) { NORMAL = -NORMAL; }")
+
+
+static func intact_material(src: BaseMaterial3D) -> ShaderMaterial:
+	return _exterior(src, true)
+
+
+static func _exterior(src: Material, intact := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var m := src as BaseMaterial3D
 	# The glTF importer gives an alphaMode BLEND material TRANSPARENCY_ALPHA_DEPTH_PRE_PASS,
@@ -1104,6 +1130,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 	var has_bent_normal := m != null and m.bent_normal_enabled and m.bent_normal_texture != null
 	var ext_code := exterior_bent_normal_code(see_through) if has_bent_normal else (exterior_alpha_code() if see_through else EXTERIOR)
 	var ext_label := ("exterior_alpha_bent_normal" if see_through else "exterior_bent_normal") if has_bent_normal else ("exterior_alpha" if see_through else "exterior")
+	if intact:
+		ext_code = intact_code(has_bent_normal)
+		ext_label = "hull_surface_intact_bent" if has_bent_normal else "hull_surface_intact"
 	mat.shader = shared_shader(ext_code, ext_label)
 	if m == null: return mat
 	for pair in [["albedo", m.albedo_color], ["uv_scale", m.uv1_scale], ["uv_offset", m.uv1_offset],
@@ -1123,6 +1152,10 @@ static func _exterior(src: Material) -> ShaderMaterial:
 	if m.clearcoat_enabled:
 		mat.set_shader_parameter("hull_coat", m.clearcoat)
 		mat.set_shader_parameter("hull_coat_rough", m.clearcoat_roughness)
+	# Issue 4355: the faction's micro-roughness and selective coat, on hull plating only (empty when the pilot is off)
+	var living := SURFACE.params(m, float(GRAIN_MEANS.get(m.detail_albedo.resource_path, -1.0)) if m.detail_albedo != null else -1.0)
+	for key in living:
+		mat.set_shader_parameter(key, living[key])
 	# subsurface scattering is not mirrored (small at 0.25, and the burnt pass sets its own); a wounded Chorus keeps its
 	# backlight and coat
 	if m.backlight_enabled: mat.set_shader_parameter("hull_back", m.backlight)
@@ -1844,7 +1877,7 @@ static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames
 					corners = indices if indices > 0 else array_mesh.surface_get_array_len(si)
 				var count: int = maxi(corners - 2, 0) if strip else corners / 3
 				if record_ranges and count > 0:
-					var paint := mi.get_active_material(si) as BaseMaterial3D
+					var paint := SURFACE.source_of(mi.get_active_material(si)) as BaseMaterial3D
 					if paint == null:
 						paint = mat as BaseMaterial3D
 					ranges.append({"mi": mi, "surface": si, "mesh": array_mesh, "start": start, "count": count,
@@ -1883,7 +1916,7 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 		e.erase("mi_index")
 		e["mi"] = mi
 		e["mesh"] = mi.mesh
-		var paint := mi.get_active_material(si) as BaseMaterial3D
+		var paint := SURFACE.source_of(mi.get_active_material(si)) as BaseMaterial3D
 		e["paint"] = paint if paint != null else mi.mesh.surface_get_material(si) as BaseMaterial3D
 		bvh_ranges.append(e)
 	sp = samples["points"]
