@@ -147,10 +147,6 @@ static func deck_box() -> StyleBoxTexture:
 	return _box("deck_frame", 12.0)
 
 
-static func well_box() -> StyleBoxTexture:
-	return _box("well_recessed", 10.0)
-
-
 static func card_box(pad_x := 0.0, pad_y := 0.0) -> StyleBoxTexture:
 	return _box("card_frame", 14.0, pad_x, pad_y)
 
@@ -177,10 +173,6 @@ static func ember_box(state := "normal") -> StyleBoxTexture:
 			return _box("btn_ember_pressed", 10.0)
 		_:
 			return _box("btn_ember", 10.0)
-
-
-static func chip_box() -> StyleBoxTexture:
-	return _box("chip_stat", 8.0)
 
 
 static func los_box() -> StyleBoxTexture:

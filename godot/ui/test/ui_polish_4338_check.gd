@@ -13,6 +13,8 @@ extends SceneTree
 ##      through offset_transform_* with offset_transform_visual_only = true, produce 0.0 px layout shift on self or
 ##      siblings across all 6 sizes/scales, settle cleanly on rapid interruption, and stay disabled under reduce_motion.
 ##   5. Safe trial audit win: Hall of the Fallen loss line uses plain prose with no pipe (" | ") separator.
+##   6. Issue 4357: the Setup desk's FLAGSHIP tag stands clear of the live hull, no hover readout sits behind an open battle
+##      menu, and the fleet rail prints a status word only for an exception.
 ## Run: godot --headless --path godot --script res://ui/test/ui_polish_4338_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -95,12 +97,33 @@ func _run() -> void:
 	await _check_press_exit_and_pause_menu()
 	await _check_campaign_route_salvage()
 	await _check_hud_comms_banner_toast()
+	await _check_menu_hides_hover()
+	await _check_fleet_rail_status()
+	await _check_setup_flagship_tag()
 	await _check_battle_mouse_confirm_clears_cmd()
 	UiScale.set_player(1.0)
 	Kit.force_reduce_motion = null
 	StaticCaches.clear_all()
 	print("ui_polish_4338_check: %s (%d passed, %d failed)" % ["PASS" if fails == 0 else "FAIL", passed, fails])
 	quit(1 if fails > 0 else 0)
+
+
+# A bare stand-in for main.gd, with what PauseMenu reads from it.
+func _pause_host() -> Node:
+	var stub_src := GDScript.new()
+	stub_src.source_code = """extends Node
+var settings := {"reduce_motion": false, "sound": false, "volume": 0.8, "effects_volume": 1.0, "ui_scale": 1.0, "battle_aa": "fxaa", "tips": true}
+var playtest_notes = null
+func _note_up() -> bool: return false
+func save_settings() -> void: pass
+func apply_volumes() -> void: pass
+func world_bc7_available() -> bool: return true
+"""
+	stub_src.reload()
+	var host := Node.new()
+	host.set_script(stub_src)
+	root.add_child(host)
+	return host
 
 
 # Regression for R1 Blockers (Astra #2 & Opus #2):
@@ -159,19 +182,7 @@ func _check_press_exit_and_pause_menu() -> void:
 	await _frames(2)
 
 	# Part 3: Real PauseMenu Settings & How to Play click -> Esc -> no stuck lifted buttons.
-	var stub_src := GDScript.new()
-	stub_src.source_code = """extends Node
-var settings := {"reduce_motion": false, "sound": false, "volume": 0.8, "effects_volume": 1.0, "ui_scale": 1.0, "battle_aa": "fxaa", "tips": true}
-var playtest_notes = null
-func _note_up() -> bool: return false
-func save_settings() -> void: pass
-func apply_volumes() -> void: pass
-func world_bc7_available() -> bool: return true
-"""
-	stub_src.reload()
-	var host := Node.new()
-	host.set_script(stub_src)
-	root.add_child(host)
+	var host := _pause_host()
 	var pm = PauseMenu.open(host, {"pause": false, "exits": []})
 	await _frames(5)
 	for btn_id in ["Settings", "HowToPlay"]:
@@ -559,6 +570,171 @@ func _check_hud_comms_banner_toast() -> void:
 			h.comms.set_process(true)
 			h.queue_free()
 			await _frames(2)
+
+
+# ---------------------------------------------------------------- 6: issue 4357
+
+func _check_menu_hides_hover() -> void:
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	var h = HUD.new()
+	root.add_child(h)
+	await _frames(3)
+	_feed_hud(h, 4)
+	var foe := {"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "hunter": false, "hp": 26.0, "maxHp": 26.0,
+		"shp": 9.0, "shMax": 9.0, "hit": 54}
+	var hover := func() -> void: h.set_hover_ship(foe, Vector2(960, 420), Rect2(910, 385, 100, 70))
+	var shown := func() -> bool: return h.target_card.hover_pill.visible and not h.target_card.hover_data.is_empty()
+	var gone := func() -> bool: return not h.target_card.hover_pill.visible and h.target_card.hover_data.is_empty()
+	hover.call()
+	check(shown.call(), "menu hover: the readout shows with no menu up")
+	h.show_menu("Menu", [["Resume", "menu_close"], ["Quit the game", "quit"]])
+	check(gone.call(), "menu hover: show_menu clears the readout at once")
+	hover.call()
+	await _frames(2)
+	check(gone.call(), "menu hover: pointer motion while the menu is up brings nothing back")
+	h.hide_menu()
+	check(gone.call(), "menu hover: closing the menu restores no stale readout")
+	hover.call()
+	check(shown.call(), "menu hover: the readout works again once the menu closes")
+
+	# The game's own pause menu stands in for the HUD's menu (hold_menu), under the same rule.
+	var host := _pause_host()
+	var pm = PauseMenu.open(host, {"pause": false, "exits": []})
+	await _frames(3)
+	h.hold_menu(pm)
+	check(gone.call(), "pause menu hover: hold_menu clears the readout at once")
+	hover.call()
+	check(gone.call(), "pause menu hover: pointer motion while it is up brings nothing back")
+	h.hide_menu()
+	await _frames(2)
+	hover.call()
+	check(shown.call(), "pause menu hover: the readout works again once it closes")
+	host.queue_free()
+	h.queue_free()
+	await _frames(2)
+
+
+# The rail's drawn words inside one ship's row, and that row's hover, found by the ship's name.
+func _rail_row(h, ship_name: String) -> Dictionary:
+	for hit in h.ledger.hits:
+		if str(hit.tip).begins_with(ship_name + "\n"):
+			var r: Rect2 = hit.r
+			var words := []
+			var name_y := -1.0
+			for it in h.ledger.items:
+				if r.has_point(Vector2(it.x, it.y)):
+					words.append(str(it.t))
+					if str(it.t) == ship_name:
+						name_y = it.y - r.position.y
+			return {"words": words, "tip": str(hit.tip), "name_y": name_y}
+	return {}
+
+
+func _check_fleet_rail_status() -> void:
+	for size: Vector2i in SIZES:
+		for scale: float in [1.0, 1.3]:
+			root.size = size
+			UiScale.set_player(scale)
+			var h = HUD.new()
+			root.add_child(h)
+			await _frames(2)
+			_feed_hud(h, 3)
+			var name_ys := {}
+			for trio: Array in [["Up", "Ready", "Done"], ["Acting", "Lost", "Escaped"]]:
+				var rows := _roster(3)
+				for i in 3:
+					rows[i].name = "Oath %d" % i
+					rows[i].status = trio[i]
+					rows[i].done = trio[i] in ["Done", "Lost", "Escaped"]
+				h.set_roster(rows)
+				await _frames(2)
+				h.ledger.ensure_layout()
+				for i in 3:
+					var st: String = trio[i]
+					var tag := "rail %dx%d@%.2f %s" % [size.x, size.y, scale, st]
+					var row := _rail_row(h, "Oath %d" % i)
+					check(not row.is_empty() and row.words.has("Oath %d" % i), "%s: the row is drawn with its name" % tag)
+					if row.is_empty():
+						continue
+					name_ys[row.name_y] = true
+					check(row.words.has(st) == (st in ["Done", "Lost", "Escaped"]),
+						"%s: a status word prints only for an exception (%s)" % [tag, row.words])
+					check(row.tip.contains("Cruiser. %s." % st), "%s: the hover still names the state (%s)" % [tag, row.tip])
+					if st != "Lost":
+						check(row.words.has("135") and row.tip.contains("Hull 135 / 135.") and row.tip.contains("Shield pool 40 / 55."),
+							"%s: the row keeps its hull figure, the hover its hull and shield (%s)" % [tag, row.words])
+			check(name_ys.size() == 1, "rail %dx%d@%.2f: names keep one line, so no row shifts when a ship is done (%s)" % [size.x, size.y, scale, name_ys.keys()])
+			h.queue_free()
+			await _frames(2)
+
+
+# The live podium is forced on headless (as desk_wave2_check.gd does), so this measures the real page layout.
+func _check_setup_flagship_tag() -> void:
+	var C := Campaign.new()
+	var err: String = C.load_tables()
+	check(err == "", "setup: campaign tables loaded (%s)" % err)
+	if err != "":
+		return
+	C.persist_on = false
+	C.fixed_clock = true
+	C.teaching_tips = false
+	C.playtest_default = true
+	C.META["stats"]["runs"] = 1
+	var host := Node.new()
+	root.add_child(host)
+	var story := Story.new()
+	story.name = "Story"
+	host.add_child(story)
+	story.attach(C, false)
+	var ui := CampaignUI.new()
+	ui.use_3d_map = false
+	ui.desk_podium_live = true
+	host.add_child(ui)
+	ui.bind(C)
+	C.act("newRunScreen")
+	await _frames(3)
+	for size: Vector2i in SIZES:
+		for scale: float in SCALES:
+			root.size = size
+			UiScale.set_player(scale)
+			ui._rescale()
+			ui._dirty = true
+			await _frames(4)
+			for fac in C.RUN_FACTIONS:
+				C.act("pickFaction", str(fac))
+				await _frames(3)
+				var tag := "setup %dx%d@%.2f %s" % [size.x, size.y, scale, fac]
+				var well: Control = ui.page_box.find_child("StartingFleet", true, false)
+				var cell: Control = well.find_child("FlagshipPreview", true, false) if well != null else null
+				var name_tag: Label = cell.find_child("FlagshipTag", true, false) if cell != null else null
+				var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
+				var rule: Control = well.find_child("FlagshipRule", true, false) if well != null else null
+				check(name_tag != null and pod != null and rule != null, "%s: the tag, live hull and hairline are there" % tag)
+				if name_tag == null or pod == null or rule == null:
+					continue
+				var tr := name_tag.get_global_rect()
+				var pr := pod.get_global_rect()
+				var cr := cell.get_global_rect()
+				check(tr.has_area() and pr.has_area() and not tr.intersects(pr), "%s: FLAGSHIP stands clear of the live hull (%s vs %s)" % [tag, tr, pr])
+				check(cr.encloses(tr) and cr.encloses(pr) and well.get_global_rect().encloses(cr),
+					"%s: neither is clipped by the preview, nor the preview by the well (%s in %s)" % [tag, cr, well.get_global_rect()])
+				check(name_tag.size.x >= name_tag.get_minimum_size().x, "%s: the tag draws its whole word" % tag)
+				var edge := rule.get_global_rect().end.x
+				var fits := cr.end.x <= rule.get_global_rect().position.x
+				var gap := INF
+				for s: TextureRect in well.find_children("Ship*", "TextureRect", true, false):
+					var sr := s.get_global_rect()
+					fits = fits and well.get_global_rect().encloses(sr)
+					gap = minf(gap, sr.position.x - edge)
+					edge = sr.end.x
+				check(fits and gap >= 4.0 * ui.k, "%s: every silhouette stands in line after the hairline with air between (%.1f px)" % [tag, gap])
+				var title: Control = well.find_child("FleetTitle", true, false)
+				check(absf(title.get_global_rect().get_center().y - tr.get_center().y) <= 1.0, "%s: FLAGSHIP and the fleet's title share one row" % tag)
+				var sc: ScrollContainer = ui.page_box.find_children("*", "ScrollContainer", true, false)[0]
+				check(sc.get_v_scroll_bar().max_value - sc.size.y <= 1.0, "%s: the desk still fits with no scroll" % tag)
+	host.queue_free()
+	await _frames(3)
 
 
 # ---------------------------------------------------------------- 2: Nit #2 (battle.gd mouse-only _confirm clears cmd_armed_t)

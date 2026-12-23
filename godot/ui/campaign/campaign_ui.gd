@@ -1403,7 +1403,6 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	well.mouse_filter = Control.MOUSE_FILTER_PASS
 	var v := vbox(2 if cmp else 8)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	well.add_child(v)
 	var head := hbox(14)
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Alternate picked: the title says ALTERNATE in place of STARTING, one word for one, so the row never grows a line
@@ -1430,29 +1429,43 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	# Every silhouette stays either way, so each hull still reads at a glance.
 	var pw := 0.0
 	if flag_hid != "" and _desk_podium_on(flag_hid):
-		var cell := Control.new()
+		# Issue 4357: two columns under one row of heads, FLAGSHIP over the live hull and the fleet's title over the
+		# silhouettes, so the tag never sits on the hull. The desk has under 5 px of height to spare at 1.0 and 1.3, and
+		# this adds none. The column's few extra px come out of the line's spacers: pw keeps every silhouette its size.
+		var cols := hbox(0)
+		cols.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		well.add_child(cols)
+		var cell := vbox(2 if cmp else 8)
 		cell.name = "FlagshipPreview"
 		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cell.clip_contents = true
-		pw = floorf(sh * 2.2)
-		cell.custom_minimum_size = Vector2(pw, sh + px(6 if cmp else 20))
-		cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		lane.add_child(cell)
-		_desk_flagship(cell, flag_hid)
+		cols.add_child(cell)
 		# Issue 4054 B7: the live hull is named for what it is, and a hairline parts it from the line of silhouettes
-		var tag := Kit.label("FLAGSHIP", 17, k, BONE3, Kit.medium_font(), false)
+		var tag := Kit.label("FLAGSHIP", 18, k, BONE3, Kit.medium_font(), false)
 		tag.name = "FlagshipTag"
-		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tag.position = Vector2(px(6), px(2))
 		cell.add_child(tag)
+		var stage := Control.new()
+		stage.name = "FlagshipStage"
+		stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage.clip_contents = true
+		stage.custom_minimum_size = Vector2(floorf(sh * 2.2), sh + px(6 if cmp else 20))
+		stage.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER
+		cell.add_child(stage)
+		_desk_flagship(stage, flag_hid)
 		var rule := ColorRect.new()
 		rule.name = "FlagshipRule"
 		rule.color = GS.SHEET_HAIR
 		rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rule.custom_minimum_size = Vector2(maxf(1.0, roundf(k)), sh * 0.8)
-		rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		lane.add_child(rule)
-		pw += rule.custom_minimum_size.x
+		rule.custom_minimum_size.x = maxf(1.0, roundf(k))
+		var parted := MarginContainer.new()
+		parted.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for side in ["margin_left", "margin_right"]: parted.add_theme_constant_override(side, px(6))
+		parted.add_child(rule)
+		cols.add_child(parted)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cols.add_child(v)
+		pw = stage.custom_minimum_size.x + rule.custom_minimum_size.x
+	else:
+		well.add_child(v)
 	var n_ships := maxi(1, names.size())
 	var inner := w - px(32) - px(18) - pw
 	var slot := inner / float(n_ships)
