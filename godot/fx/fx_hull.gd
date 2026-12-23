@@ -220,15 +220,6 @@ void vertex() {
 	hull_tp_w = pow(abs(detail_normal), vec3(hull_detail_sharpness));
 	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
 	hull_tp_pos = detail_pos * hull_detail_scale * vec3(1.0, -1.0, 1.0);
-	if (hull_pilot > 0.5) {
-		TANGENT = hull_tri_tangent(detail_normal);
-		BINORMAL = hull_tri_binormal(detail_normal);
-		if (wreck_part_space) {
-			mat3 part_to_wreck = inverse(mat3(wreck_to_part));
-			TANGENT = normalize(part_to_wreck * TANGENT);
-			BINORMAL = normalize(part_to_wreck * BINORMAL);
-		}
-	}
 }
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
@@ -767,9 +758,10 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	code = cull.sub(code, "cull_disabled", true)
 	if not code.contains("cull_disabled"):
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
+	var heated := not fixed_wreck and source.contains("uniform float hull_pilot")   # issue 4355: only EXTERIOR's plating can glow
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var power_uniform := "uniform bool cold_debris = false;\n" if fixed_wreck else "instance uniform float fx_flick = 1.0;\n"
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + ("" if fixed_wreck else SURFACE.HEAT_UNIFORMS) + PLATE_FINISH + power_uniform)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + (SURFACE.HEAT_UNIFORMS if heated else "") + PLATE_FINISH + power_uniform)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -1088,7 +1080,7 @@ if (fx_back_face) {
 		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
-	else:
+	if heated:
 		inside = SHD.patch(inside, INSIDE_BACK_FACE, SURFACE.HEAT_APPLY.strip_edges() + "\n" + INSIDE_BACK_FACE)   # issue 4355
 	var LYS = FX_LAYERS.mod("scorch")
 	if LYS != null:   # issue 2419 scorch layer (off: unchanged)

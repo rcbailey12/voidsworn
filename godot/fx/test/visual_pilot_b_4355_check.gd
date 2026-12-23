@@ -3,14 +3,17 @@ extends SceneTree
 #   wrap       ShipView.setup() puts the pilot shader on hull and parts paint only; glow, windows, open bays, rooms, joints,
 #              glass, the campaign map and strike craft keep the material they had; VS_VISUAL_PILOT_B=0 changes nothing
 #   maths      the live shaders' own functions, run on the CPU (tools/ci/vertex_probe.gd): roughness stays in 0.08 to 0.98,
-#              the six factions differ, no coat on rough, occluded or authored-zero paint, the grain's mean moves nothing
+#              the six factions differ, no coat on rough, occluded or authored-zero paint or on Meridian's raw metal, none
+#              ever on Sunward or Hullbreakers, the grain's mean moves nothing
 #   zero pop   the whole intact fragment() sits word for word in the damaged shader, every hull uniform is equal after a
-#              real first hit, and both vertex() texts give the same tangent frame
+#              real first hit, and both vertex() texts leave the mesh's own tangent frame alone (a frame that folds flat on
+#              a bevel sent the highlight to infinity: white bloom on the RTX 5080)
 #   off        with hull_pilot at 0 the same fragment gives main's plain numbers
+#   toggle     one effects node gives the living damage surface with the pilot on and main's with it off, both ways
 #   LOOK       fitted, detail_fit, is_hull_baked, ao_floor_held and hull work through the wrapper; one wrapper per source,
 #              gone with its last ship
 #   heat       a hit warms its rim, cools to nothing in 6 to 8 s, obeys Reduce flashing at spawn, in play and while paused,
-#              and is the same under VS_LOSSLESS_PERF6=0 and 1
+#              is the same under VS_LOSSLESS_PERF6=0 and 1, and never reaches damaged glow, window, bay, room or glass
 #   death      a dying ship leaves no shared intact skin behind, keeps its hull frame, and a risen one wears it again
 #   bank       240 shaders, no bank miss, no late shader, nothing left after the caches clear
 # The fixtures are small boxes in the shipped detail tiles, so it needs no built hulls. No source file is read as text.
@@ -322,12 +325,12 @@ func _check_maths() -> void:
 						var c = a.call_shader("hull_coat_mask", [rough, lerpf(floor_ao, 1.0, ao), metal, dev])
 						same = same and c == b.call_shader("hull_coat_mask", [rough, lerpf(floor_ao, 1.0, ao), metal, dev])
 						most = maxf(most, c * strength)
-						if rough >= 0.7 or ao <= 0.3: bare = bare and c * strength == 0.0
+						if rough >= 0.7 or ao <= 0.3 or (faction == "meridian" and metal == 1.0): bare = bare and c * strength == 0.0
 		prints[faction] = fingerprint
 		_check(a.trouble.is_empty() and b.trouble.is_empty() and same, "%s: the intact and the damaged shader give equal roughness and coat (%s%s)" % [faction, a.trouble, b.trouble])
 		_check(inside, "%s: roughness stays inside %.2f to %.2f" % [faction, SURF.ROUGH_MIN, SURF.ROUGH_MAX])
 		_check(bare and (strength > 0.0) == (faction in COATED) and most >= strength * 0.9,
-			"%s: the coat (%.2f) is %s" % [faction, strength, "whole on a smooth open face, none on a rough or shut-in one" if strength > 0.0 else "absent"])
+			"%s: the coat (%.2f) is %s" % [faction, strength, "whole on a smooth open face, none on a rough or shut-in one" + (", none on raw metal" if faction == "meridian" else "") if strength > 0.0 else "absent"])
 		var pivot: float = (intact.get_shader_parameter("hull_micro") as Vector4).x
 		_check(is_equal_approx(a.call_shader("hull_micro_rough", [pivot, 0.4, a.call_shader("hull_grain_dev", [Vector3.ONE * grain.x])]), pivot + grain.z),
 			"%s: grain at its mean leaves the pivot roughness where it was, so distance never shifts the finish" % faction)
@@ -347,6 +350,13 @@ func _check_authored_coat() -> void:
 		var own := SURF.wrap(LOOK.hull(_paint(CODES[faction] + "_hull", {"authored_look": 1, "coat": 0.5, "coat_rough": 0.4}), faction, true)) as ShaderMaterial
 		_check(none.get_shader_parameter("hull_coat") == 0.0 and _fragment(none)["CLEARCOAT"] == 0.0 and is_equal_approx(own.get_shader_parameter("hull_coat"), 0.5)
 			and is_equal_approx(own.get_shader_parameter("hull_coat_rough"), 0.4), "%s: an authored coat of 0 means none, another value is the strength" % faction)
+	for faction: String in CODES:
+		if faction in COATED: continue
+		var shiny := SURF.wrap(LOOK.hull(_paint(CODES[faction] + "_hull", {"authored_look": 1, "coat": 0.5}), faction, true)) as ShaderMaterial
+		_check(shiny.get_shader_parameter("hull_coat") == 0.0 and _fragment(shiny)["CLEARCOAT"] == 0.0, "%s: an authored coat of 0.5 still gives none" % faction)
+	var raw := SURF.wrap(LOOK.hull(_paint("H7_23_hull"), "meridian", true)) as ShaderMaterial
+	_check(_fragment(raw, {"hull_metal": Vector4(1, 1, 1, 1)})["CLEARCOAT"] == 0.0 and _fragment(raw)["CLEARCOAT"] > 0.1,
+		"meridian: raw metal takes no coat and enamel does, through the whole fragment")
 
 
 # The whole live fragment() on a smooth, open, painted texel. Returns what it wrote.
@@ -406,14 +416,15 @@ func _check_no_pop_text() -> void:
 		_check(body.length() > 1500 and body.contains("hull_micro_rough(ROUGHNESS") and damaged.shader.code.contains(body)
 			and body.contains("BENT_NORMAL_MAP") == bent, "the intact %sfragment sits word for word in the damaged shader" % ("bent normal " if bent else ""))
 		var frames: Array = []
+		var bevel := Vector3(0, 1, -1).normalized()   # where Godot's triplanar frame folds flat
 		for mat: ShaderMaterial in [intact, damaged]:
 			var probe := HullProbe.new(mat, {})
-			var out := probe.run({"UV": Vector2(0.25, 0.75), "COLOR": Vector4(1, 1, 1, 1), "NORMAL": Vector3(0.36, 0.48, 0.8), "VERTEX": Vector3(1, 2, 3),
-				"TANGENT": Vector3.RIGHT, "BINORMAL": Vector3.UP})
+			var out := probe.run({"UV": Vector2(0.25, 0.75), "COLOR": Vector4(1, 1, 1, 1), "NORMAL": bevel, "VERTEX": Vector3(1, 2, 3),
+				"TANGENT": Vector3.RIGHT, "BINORMAL": bevel.cross(Vector3.RIGHT)})
 			_check(probe.trouble.is_empty(), "the vertex text runs on the CPU (%s)" % probe.trouble)
 			frames.append([out["UV"], out["TANGENT"], out["BINORMAL"], out["hull_tp_w"], out["hull_tp_pos"]])
-		_check(frames[0] == frames[1] and (frames[0][1] as Vector3).is_equal_approx(Vector3(1.28, 0, -0.36).normalized()),
-			"both read the baked normal map in Godot's triplanar frame")
+		_check(frames[0] == frames[1] and frames[0][1] == Vector3.RIGHT and frames[0][2] == bevel.cross(Vector3.RIGHT)
+			and absf(Basis(frames[0][1], frames[0][2], bevel).determinant()) > 0.99, "both read the baked maps in the mesh's own tangent frame, whole on a 45 degree bevel")
 		_check(damaged.get_shader_parameter("hull_has_bent_normal") == (true if bent else null) and intact.get_shader_parameter("hull_bent_normal") == paint.bent_normal_texture,
 			"the bent normal map is %s on both" % ("bound" if bent else "absent"))
 		# the cold wreck route: a chunk cut from this hull, cooled as the board does it
@@ -441,12 +452,62 @@ func _check_first_hit(fx: FX, views: Dictionary) -> void:
 			if before.get_shader_parameter(row["name"]) != after.get_shader_parameter(row["name"]): moved.append(row["name"])
 		_check(SURF.is_wrapped(before) and not SURF.is_wrapped(after) and SURF.source_of(after) == SURF.source_of(before) and moved.is_empty(),
 			"%s: the first hit changes no hull uniform %s" % [faction, moved])
+		_check_cold_fittings(fx, sv, faction)
 		var paint_ok: bool = not fx.ships[faction].hull.bvh_ranges.is_empty()
 		for range_row in fx.ships[faction].hull.bvh_ranges: paint_ok = paint_ok and range_row["paint"] is BaseMaterial3D
 		_check(paint_ok, "%s: the contact map still names the fitted paint" % faction)
 
 
-# ---------------------------------------------------------------- LOOK, the fit and sharing
+# True when the live shader's own condition lets this surface glow with one fresh impact in its arrays.
+func _can_glow(mat: ShaderMaterial) -> bool:
+	var code := mat.shader.code
+	var end := code.find(") { EMISSION += fx_impact_glow(")
+	if end < 0: return false
+	var from := code.rfind("if (", end) + 4
+	var probe := HullProbe.new(mat, {"scene_t": 0.0, "fx_calm": 0.0})
+	probe.env.merge({"fx_impact_count": 1, "fx_impact_until": 99.0}, true)
+	var open := bool(probe._value(PROBE._tokens(code.substr(from, end - from))))
+	if not probe.trouble.is_empty(): _check(false, "the glow's gate runs on the CPU (%s)" % probe.trouble)
+	return open
+
+
+# After a real hit: the plating holds the impact and can glow, and every other paint, though damaged too, does neither.
+func _check_cold_fittings(fx: FX, sv: SV, faction: String) -> void:
+	var hot := 0
+	for si in 2:
+		var skin := _skin(sv, si) as ShaderMaterial
+		if skin.get_shader_parameter("fx_impact_count") is int and skin.get_shader_parameter("fx_impact_count") > 0 and _can_glow(skin): hot += 1
+	var worn := PackedStringArray()
+	var warm := PackedStringArray()
+	for key: String in OTHER:
+		var mi := _part(sv, key)
+		var entry: Array = fx.ships[faction]._damage_surfaces.get([mi.get_instance_id(), 0], [])
+		for mat in [mi.get_active_material(0), entry[1] if not entry.is_empty() else null]:
+			if not mat is ShaderMaterial: continue
+			if not worn.has(key): worn.append(key)
+			var count = mat.get_shader_parameter("fx_impact_count")
+			if (count != null and count != 0) or mat.get_shader_parameter("hull_pilot") != null or _can_glow(mat): warm.append(key)
+	_check(hot == 2 and worn.size() >= 5 and warm.is_empty(), "%s: the hit warms both plating surfaces and no fitting (damaged: %s, warm: %s)" % [faction, ", ".join(worn), warm])
+
+
+# ---------------------------------------------------------------- the toggle, LOOK, the fit and sharing
+
+func _check_toggle() -> void:
+	var fx := _effects()
+	var paint := LOOK.hull(_paint("I8_37_hull"), "glasswrights", true)
+	var seen: Array = []
+	for on in [true, false, true, false]:
+		_pilot(on)
+		var hurt: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false)
+		var dying: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false, true)
+		seen.append([hurt, dying, hurt.get_shader_parameter("hull_pilot") == 1.0, dying.get_shader_parameter("hull_pilot") == 1.0,
+			hurt.get_shader_parameter("hull_micro") != null, _can_glow(hurt)])
+	_pilot(true)
+	_check(seen[0].slice(2) == [true, true, true, true] and seen[1].slice(2) == [false, false, false, false], "one effects node: on, then off, gives main's damage and power-down surfaces")
+	_check(seen[2] == seen[0] and seen[3] == seen[1] and seen[0][0] != seen[1][0], "and off, then on, gives the living ones back, each kept and never shared")
+	fx.release()
+	fx.free()
+
 
 func _check_look() -> void:
 	var sv := _ship("glasswrights")
@@ -468,7 +529,13 @@ func _check_look() -> void:
 	_check(SURF.is_wrapped(_skin(sv)) and (_skin(sv) as ShaderMaterial).get_shader_parameter("hull_detail_scale") != scale and _skin(twin) is ShaderMaterial
 		and (_skin(twin) as ShaderMaterial).get_shader_parameter("hull_detail_scale") == scale, "a refit reaches this ship's wrapper and no other's")
 	LOOK.detail_fit(bigger, 5.0)
-	_check((bigger as ShaderMaterial).get_shader_parameter("hull_detail_scale") == (SURF.source_of(bigger) as BaseMaterial3D).uv2_scale, "LOOK.detail_fit() moves both")
+	_check((bigger as ShaderMaterial).get_shader_parameter("hull_detail_scale") == (SURF.source_of(bigger) as BaseMaterial3D).uv2_scale
+		and SURF.wrap(SURF.source_of(bigger)) == bigger, "LOOK.detail_fit() moves both, and the paint keeps its wrapper")
+	var lacquer := LOOK.hull(_paint("I8_37_hull", {"authored_look": 1, "coat": 0.3, "coat_rough": 0.2}), "glasswrights", true)
+	var first := SURF.wrap(lacquer)
+	lacquer.set_meta("extras", {"authored_look": 1, "coat": 0.3, "coat_rough": 0.5})
+	_check(SURF.wrap(lacquer) != first and is_equal_approx((SURF.wrap(lacquer) as ShaderMaterial).get_shader_parameter("hull_coat_rough"), 0.5),
+		"a new authored coat roughness makes a new wrapper")
 	_check(SURF.is_wrapped(LOOK.hull(worn, "glasswrights", true)), "LOOK.hull() on a wrapper dresses the paint and wraps it")
 	# the selection silhouette is a separate proxy: the hull's own materials do not move
 	var skin := _skin(twin)
@@ -630,6 +697,7 @@ func _run() -> void:
 	_check_fragment()
 	_check_no_pop_text()
 	_check_look()
+	_check_toggle()
 
 	var fx := _effects()
 	var views := {}

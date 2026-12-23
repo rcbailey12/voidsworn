@@ -3848,6 +3848,8 @@ func _push_impact_heat(fx) -> void:
 	var hot := SURFACE.heat_colour(fac)
 	for key in _damage_surfaces:
 		var skin := _damage_surfaces[key][1] as ShaderMaterial
+		if not SURFACE.qualifies(SURFACE.source_of(skin)):
+			continue   # glow fittings, windows, bay trim, rooms and glass never run hot
 		skin.set_shader_parameter("fx_impact_count", rows.size())
 		skin.set_shader_parameter("fx_impact_until", until)
 		skin.set_shader_parameter("fx_impact", spots)

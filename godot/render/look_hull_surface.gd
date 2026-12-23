@@ -8,6 +8,10 @@ extends RefCounted
 # one, so the first hit changes nothing on plating the shot did not touch. Every term is behind the uniform hull_pilot: a
 # material without it (props, stations, VS_VISUAL_PILOT_B=0) keeps main's exact numbers.
 #
+# Never write TANGENT or BINORMAL here. Godot's own material swaps them for a triplanar frame that folds flat on a 45 degree
+# bevel. It has no anisotropy, so nothing shows; EXTERIOR writes ANISOTROPY, whose highlight divides by that frame, and the
+# hulls burst into white bloom on the RTX 5080. The mesh's own UV frame is the one the normal and bent normal maps were baked in.
+#
 # wrap() turns a fitted hull BaseMaterial3D into that ShaderMaterial at run time (no rebake). The wrapper keeps its source as
 # "fx_hull_source", the same mark a damage surface uses, so every reader that unwraps a wound unwraps an intact hull too.
 # Stateless: no GPU statics. The source holds only a weak reference to its wrapper, so the pair dies with the last ship.
@@ -32,11 +36,11 @@ const PROFILES := {
 	"sunward": {"rough": [0.66, 1.10, 0.050, 0.055], "grain": [0.789, 0.160, 0.0]},   # brushed, forged iron
 	"hullbreakers": {"rough": [0.72, 1.15, 0.075, 0.020], "grain": [0.802, 0.156, 0.020]},   # oil-stained scrap, matte ash
 	"meridian": {"rough": [0.58, 1.15, 0.028, 0.015], "grain": [0.912, 0.091, 0.0],     # ceramic against enamel
-		"coat": [0.28, 0.22], "band": [0.42, 0.58, 0.55, 0.88], "cut": [0.85, 0.35]},
+		"coat": [0.28, 0.22], "band": [0.42, 0.58, 0.55, 0.88], "cut": [1.0, 0.35]},
 	"glasswrights": {"rough": [0.29, 1.35, 0.030, 0.0], "grain": [0.980, 0.039, 0.0],          # glossy facets, matte ribs
 		"coat": [0.26, 0.18], "band": [0.22, 0.32, 0.45, 0.80], "cut": [0.0, 0.40]},
 	"chorus": {"rough": [0.55, 1.05, 0.040, 0.0], "grain": [0.767, 0.089, 0.010],       # dry chitin, a sheen on open ridges
-		"coat": [0.13, 0.38], "band": [0.34, 0.54, 0.72, 0.97], "cut": [0.0, 0.70]},
+		"coat": [0.09, 0.42], "band": [0.30, 0.48, 0.78, 0.98], "cut": [0.0, 0.70]},
 	"eclipse": {"rough": [0.55, 1.22, 0.034, 0.025], "grain": [0.928, 0.078, 0.0],    # faceted obsidian
 		"coat": [0.30, 0.20], "band": [0.44, 0.60, 0.50, 0.88], "cut": [0.60, 0.40]},
 }
@@ -61,14 +65,6 @@ float hull_coat_mask(float rough, float ao, float metal, float dev) {
 	float open = clamp((ao - hull_grain.w) / max(1.0 - hull_grain.w, 0.001), 0.0, 1.0);
 	float face = (1.0 - smoothstep(hull_coat_band.x, hull_coat_band.y, rough)) * smoothstep(hull_coat_band.z, hull_coat_band.w, open);
 	return face * (1.0 - hull_coat_cut.x * smoothstep(0.35, 0.75, metal)) * (1.0 - hull_coat_cut.y * smoothstep(0.0, 1.5, -dev));
-}
-// The tangent frame Godot's own material takes once its detail layer is triplanar (scene/resources/material.cpp): the baked
-// normal map is read in it on an intact hull, so the damaged hull reads it the same way.
-vec3 hull_tri_tangent(vec3 n) {
-	return normalize(vec3(0.0, 0.0, -1.0) * abs(n.x) + vec3(1.0, 0.0, 0.0) * abs(n.y) + vec3(1.0, 0.0, 0.0) * abs(n.z));
-}
-vec3 hull_tri_binormal(vec3 n) {
-	return normalize(vec3(0.0, 1.0, 0.0) * abs(n.x) + vec3(0.0, 0.0, -1.0) * abs(n.y) + vec3(0.0, 1.0, 0.0) * abs(n.z));
 }
 """
 
@@ -118,7 +114,7 @@ vec3 fx_impact_glow(vec3 p, float lip) {
 
 const HEAT_APPLY := """
 // Issue 4355: the torn lip and the scorch collar of a fresh hit glow, then cool to the slag the soot already paints.
-if (fx_impact_count > 0 && scene_t < fx_impact_until) { EMISSION += fx_impact_glow(fx_hull_p, max(fx_soot, fx_lip)); }
+if (hull_pilot > 0.5 && fx_impact_count > 0 && scene_t < fx_impact_until) { EMISSION += fx_impact_glow(fx_hull_p, max(fx_soot, fx_lip)); }
 """
 
 
@@ -165,7 +161,8 @@ static func _extras(m: Material) -> Dictionary:
 
 
 # The hull_* uniforms fx_hull.gd _exterior() adds for this source, or {} when the pilot is off or the surface is not a hull.
-# An authored coat in the glTF extras wins over the faction's: 0 means no coat at all (issues 1423 and 3104).
+# An authored coat in the glTF extras wins over the faction's: 0 means no coat at all (issues 1423 and 3104). A faction whose
+# own coat is 0 (Sunward, Hullbreakers) is bare metal and stays so whatever the file says.
 static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 	if not enabled() or not qualifies(mat):
 		return {}
@@ -179,7 +176,7 @@ static func params(mat: Material, grain_mean := -1.0) -> Dictionary:
 	var band: Array = p.get("band", [0.0, 1.0, 0.0, 1.0])
 	var cut: Array = p.get("cut", [0.0, 0.0])
 	var extras := _extras(m)
-	var strength := clampf(float(extras.get("coat", coat_k)), 0.0, 1.0)
+	var strength := clampf(float(extras.get("coat", coat_k)), 0.0, 1.0) if coat_k > 0.0 else 0.0
 	var floor_ao := float(m.get_meta("look_ao_floor", 0.0)) if m.ao_enabled and not m is ORMMaterial3D else 0.0
 	return {
 		"hull_pilot": 1.0,
@@ -218,12 +215,18 @@ static func wrap(mat: Material) -> Material:
 	return made
 
 
+# LOOK.detail_fit() moved the source's grain: the wrapper follows, and its stamp with it, so the next wrap() reuses it.
+static func refit(worn: Material, src: BaseMaterial3D) -> void:
+	(worn as ShaderMaterial).set_shader_parameter("hull_detail_scale", src.uv2_scale)
+	worn.set_meta(META_STAMP, _stamp(src))
+
+
 # What may change on a source after it was wrapped: the fit, the bent normal map, the light and the authored coat.
 static func _stamp(m: BaseMaterial3D) -> int:
 	return hash([m.uv2_scale, m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
-		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat")])
+		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough")])
 
 
 # The glow's hot colour for a faction look (fx/faction_look.gd of()): amber leaning to its torn-edge colour in death.

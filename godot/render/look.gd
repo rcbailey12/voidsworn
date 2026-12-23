@@ -836,7 +836,7 @@ static func detail_fit(m: Material, k: float) -> void:
 		return
 	b.uv2_scale = Vector3.ONE * tiles_of(str(b.get_meta("look_detail"))) * absf(k)
 	if HULL_SURFACE.is_wrapped(m):
-		(m as ShaderMaterial).set_shader_parameter("hull_detail_scale", b.uv2_scale)   # issue 4355
+		HULL_SURFACE.refit(m, b)   # issue 4355
 
 
 static func read_of(faction: String) -> Dictionary:
