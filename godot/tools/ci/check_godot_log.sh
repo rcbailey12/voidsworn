@@ -1,9 +1,12 @@
 #!/bin/sh
 # From the repo root: sh godot/tools/ci/check_godot_log.sh SECONDS LOG PASS_REGEX SCRIPT [ARGS...]
 # Godot can print its completion line and exit 0 even after an error, so any error line fails the check: SCRIPT ERROR,
-# SHADER ERROR and the engine's own ERROR. Only "placeholder hull" is expected, on a checkout with no built ships.
+# SHADER ERROR and the engine's own ERROR. All but SCRIPT ERROR count only at the start of a line, so a printed NO_ERROR
+# is fine. Only "placeholder hull" is expected, on a checkout with no built ships.
 error_lines() {
-  awk '/SCRIPT ERROR|ERROR: / && !/^(USER )?ERROR: placeholder hull: [^ ]+$/ { print NR ":" $0 }' "$log"
+  awk '/SCRIPT ERROR/ { print NR ":" $0; next }
+    /^[[:space:]]*(USER[[:space:]]+)?ERROR:[[:space:]]+placeholder hull:[[:space:]]+[^[:space:]]+[[:space:]]*$/ { next }
+    /^[[:space:]]*((USER|SCRIPT|SHADER)[[:space:]]+)?ERROR:/ { print NR ":" $0 }' "$log"
 }
 limit=$1 log=$2 completion=$3 script=$4
 shift 4

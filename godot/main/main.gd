@@ -92,6 +92,7 @@ const AHEAD_GAP_MS := 400    # quiet before each read, so the page's own reads a
 var ahead_headless := false  # a check drives this with plain files (the dummy renderer cannot load textures on a worker)
 var _ahead_factions: Array = []
 var _ahead_todo: Array[String] = []
+var _ahead_wanted := {}      # the paths of the latest request, at most AHEAD_KEEP
 var _ahead_loading := ""
 var _ahead_kept := {}        # path -> the loaded file
 var _ahead_from := 0         # no read before this time
@@ -122,11 +123,11 @@ func hulks_ahead(factions: Array) -> void:
 # so reading the others never drops it.
 func load_ahead(paths: Array) -> void:
 	_ahead_todo.clear()
-	var wanted := {}
+	_ahead_wanted.clear()
 	for path: String in paths:
-		if wanted.size() >= AHEAD_KEEP:
+		if _ahead_wanted.size() >= AHEAD_KEEP:
 			return
-		if wanted.has(path) or not ResourceLoader.exists(path):
+		if _ahead_wanted.has(path) or not ResourceLoader.exists(path):
 			continue
 		if _ahead_kept.has(path):
 			var held: Resource = _ahead_kept[path]
@@ -134,7 +135,7 @@ func load_ahead(paths: Array) -> void:
 			_ahead_kept[path] = held
 		elif path != _ahead_loading:
 			_ahead_todo.append(path)
-		wanted[path] = true
+		_ahead_wanted[path] = true
 
 
 func _ahead_quiet() -> bool:
@@ -159,7 +160,7 @@ func _step_ahead() -> void:
 			return
 		var done_path := _ahead_loading
 		var res := _collect_prefetch(done_path, status)
-		if res != null:
+		if res != null and _ahead_wanted.has(done_path):   # a read asked for before the latest request is collected and let go
 			if _ahead_kept.size() >= AHEAD_KEEP:
 				_ahead_kept.erase(_ahead_kept.keys()[0])
 			_ahead_kept[done_path] = res
@@ -202,6 +203,7 @@ func _step_ahead() -> void:
 func _drop_ahead() -> void:
 	_ahead_factions = []
 	_ahead_todo.clear()
+	_ahead_wanted.clear()
 	_ahead_kept.clear()
 	_retire_prefetch_path(_ahead_loading)
 	_ahead_loading = ""
