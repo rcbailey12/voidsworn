@@ -707,6 +707,10 @@ func _interrupted_refresh() -> void:
 	_want(w._refresh_ships() == 2 and disk.call()["complete"] == false, "a missing ship folder proves nothing")
 	w.manifest.erase("ships_refresh")
 	_want(w._refresh_ships() == 2, "whether or not the build was finished before")
+	w.import_failures.clear()
+	w.ships_only = false
+	w._build_a4_ships()
+	_want(w.import_failures == ["ships_folder"], "and a full build does not pass its rows unchecked either")
 	w.free()
 	# It also drops the cursor: the first slice after the folder is back starts at the first hull, changed or not.
 	seed.call([], {"complete": false, "next_ship": codes[2], "next_ship_mip": ASSETS.TEX_MIP_VER})
@@ -766,7 +770,7 @@ func _interrupted_refresh() -> void:
 	_want(w._refresh_ships() == 0, "every hull is current before the short slices")
 	var whole: Dictionary = w.manifest.duplicate(true)
 	w.free()
-	for case: Array in [["nothing changed", "", 0], ["the last hull is new", "new", 0], ["an earlier GLB replaced", codes[0], 2], ["a later GLB replaced", codes[2], 2], ["an earlier scene removed", "scene", 2]]:
+	for case: Array in [["nothing changed", "", 0], ["the last hull is new", "new", 0], ["an earlier GLB replaced", codes[0], 2], ["a later GLB replaced", codes[2], 2], ["an earlier scene removed", "scene", 2], ["an earlier GLB removed", "gone", 2]]:
 		b.manifest = whole.duplicate(true)
 		if case[1] == "new":
 			b.manifest["ships"].erase(codes[2])
@@ -778,14 +782,42 @@ func _interrupted_refresh() -> void:
 			_write_hull(dir.path_join("ships"), case[1], Color(0.9, 0.9, 0.1))
 		elif case[1] == "scene":
 			DirAccess.remove_absolute(str(whole["ships"][codes[0]]["res"]))
+		elif case[1] == "gone":
+			DirAccess.rename_absolute(hull + ".glb", hull + ".away")
 		w = make.call(0.000001)
 		var exit := w._refresh_ships()
 		_want(exit == case[2] and disk.call()["complete"] == false and disk.call().get("next_ship") == codes[2], "%s: the second slice exits %d, next %s" % [case[0], exit, disk.call().get("next_ship")])
 		w.free()
+		if case[1] == "gone":
+			DirAccess.rename_absolute(hull + ".away", hull + ".glb")
 		w = make.call(0.0)   # one run from the start repairs it for the next case
 		_want(w._refresh_ships() == 0, "%s: a whole run repairs it" % case[0])
 		whole = w.manifest.duplicate(true)
 		w.free()
+
+	# The second hull's GLB goes missing between slices (Astra, PR 4375). No scan reaches it, but the game draws its old scene.
+	var second := dir.path_join("ships/%s/%s" % [codes[1], codes[1]])
+	for case: Array in [["with old mips", codes], ["already current", []]]:
+		b.manifest = whole.duplicate(true)
+		seed.call(case[1], {})
+		w = make.call(0.000001)
+		_want(w._refresh_ships() == 2 and disk.call().get("next_ship") == codes[1], "a hull %s: the first slice stops at it" % case[0])
+		w.free()
+		DirAccess.rename_absolute(second + ".glb", second + ".away")
+		for go: String in ["the resume", "another run"]:
+			w = make.call(600.0)
+			var exit := w._refresh_ships()
+			_want(exit == 2 and disk.call()["complete"] == false and disk.call().has("ships_refresh") and disk.call().get("next_ship") == codes[1] and w.import_failures == [codes[1]],
+				"a hull %s with no GLB holds %s: exit %d, complete %s, next %s, failed %s" % [case[0], go, exit, disk.call()["complete"], disk.call().get("next_ship"), w.import_failures])
+			w.free()
+		var built := FileAccess.get_file_as_bytes(whole["ships"][codes[1]]["res"])
+		DirAccess.rename_absolute(second + ".away", second + ".glb")
+		w = make.call(600.0)
+		_want(w._refresh_ships() == 0 and disk.call()["complete"] == true and fresh.call() == codes and not disk.call().has("next_ship"), "a hull %s: its GLB back, the next run finishes" % case[0])
+		_want(not (case[1] as Array).is_empty() or FileAccess.get_file_as_bytes(whole["ships"][codes[1]]["res"]) == built, "the same GLB put back needs no rebuild")
+		whole = w.manifest.duplicate(true)
+		w.free()
+	b.manifest = whole.duplicate(true)
 
 	# The real command, each run its own process.
 	var run := func(slice: String, want_exit: int, what: String) -> void:

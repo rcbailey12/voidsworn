@@ -216,7 +216,7 @@ func _refresh_ships() -> int:
 	# (install_refresh_check.gd) holds it to.
 	var left := 0
 	if not done and (owed or import_failures.has("ships_folder")
-			or _installed_ships().any(func(code: String) -> bool: return manifest["ships"].has(code) and not _ship_verified(code))):
+			or manifest["ships"].keys().any(func(code: String) -> bool: return not _ship_verified(code))):
 		left = 2
 	if not _save_manifest():
 		return 1
@@ -914,7 +914,7 @@ func _build_a4_ships() -> void:
 	var base := ships_base
 	var da := DirAccess.open(base)
 	if da == null:
-		if ships_only:
+		if ships_only or not manifest["ships"].is_empty():
 			import_failures.append("ships_folder")   # nothing was checked, so nothing may be called finished
 			manifest.erase("next_ship")   # and any hull may differ once the folder is back: start over then
 			manifest.erase("next_ship_mip")
@@ -992,11 +992,18 @@ func _build_a4_ships() -> void:
 	_check_a4_ships()
 
 
-# Issue 4372: the scan may only call itself finished when every installed ship has a current row. One that does not (its
-# import failed in an earlier slice, say) counts as a failure of this run, and the next run resumes at the first of them.
-# Ships before the resume cursor get the scan's own checks here: their files may have changed since the slice that built them.
+# Issue 4372: the scan may only call itself finished when every installed ship has a current row and every row has its ship.
+# One that does not (its import failed in an earlier slice, say) counts as a failure of this run, and the next run resumes at
+# the first of them. Ships before the resume cursor get the scan's own checks here: their files may have changed since the
+# slice that built them. A row whose source GLB is gone was never scanned, yet the game still draws it, so it holds too.
 func _hold_for_stale_ships() -> void:
-	for code: String in _installed_ships():
+	var codes := _installed_ships()
+	for code: String in manifest["ships"]:
+		if not codes.has(code):
+			codes.append(code)
+			print("[assets] ship %s is in the cache but %s is missing: put it back, or drop the row with --ships-only --force (it rebuilds every ship)" % [code, _ship_glb(code)])
+	codes.sort()
+	for code: String in codes:
 		if _ship_verified(code):
 			continue
 		if not manifest.has("next_ship"):
@@ -1006,12 +1013,16 @@ func _hold_for_stale_ships() -> void:
 			import_failures.append(code)
 
 
+func _ship_glb(code: String) -> String:
+	return ships_base.path_join(code).path_join(code + ".glb")
+
+
 func _installed_ships() -> Array:
 	if not DirAccess.dir_exists_absolute(ships_base):
 		return []
 	var codes := Array(DirAccess.get_directories_at(ships_base))
 	codes.sort()
-	return codes.filter(func(code: String) -> bool: return FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")))
+	return codes.filter(func(code: String) -> bool: return FileAccess.file_exists(_ship_glb(code)))
 
 
 # Whether a ship's cached files are what its source folder would build now. A row that is not loses its version, so the next
@@ -1043,9 +1054,10 @@ func _ship_current(code: String, stamp: String) -> bool:
 	return _row_current(code)
 
 
-# The same for a ship this run's scan may not have reached. Its source is hashed only when its row looks current.
+# The same for a ship this run's scan may not have reached. Its source is hashed only when its row looks current. Without a
+# source nothing can be verified, but the row keeps its version: the same GLB put back needs no rebuild.
 func _ship_verified(code: String) -> bool:
-	if not _row_current(code):
+	if not _row_current(code) or not FileAccess.file_exists(_ship_glb(code)):
 		return false
 	if not _stamps.has(code):
 		_stamps[code] = source_stamp(ships_base, code)
@@ -2005,8 +2017,8 @@ static func _glb_json(file: FileAccess) -> Dictionary:
 func _check_a4_ships() -> void:
 	var n := 0
 	for code in manifest.get("ships", {}):
-		if not _row_current(code):
-			print("[assets] check %s skipped: it is out of date and rebuilds on the next run" % code)
+		if not _row_current(code) or import_failures.has(code):
+			print("[assets] check %s skipped: this run could not bring it up to date" % code)
 			n += 1
 			continue
 		var e: Dictionary = manifest["ships"][code]
