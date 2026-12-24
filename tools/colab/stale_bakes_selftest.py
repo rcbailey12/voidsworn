@@ -277,6 +277,59 @@ class StaleBakes(unittest.TestCase):
                     "tools/blender/build_sheets/ships/voidsworn_S1_inv.py"):
             self.assertEqual(self.status({rel: "B = 2\n"})[0], "REBAKE", rel)
 
+    # Issue 4447: a kit with two review scripts, and a paint that carries its battle lift, as the Hullbreakers have.
+    KIT, LOOK = "tools/blender/kits/voidsworn", "godot/render/look.gd"
+    LOOK_TEXT = ('const V2_KEY_DIR := Vector3(-0.70, -0.13, -0.70)\nconst READ := {\n'
+                 '\t"voidsworn": {"rim": 0.15, "lift": 1.25},\n\t"ithar": {"rim": 0.1, "lift": 0.4},\n}\n')
+
+    def review_kit(self, edits=()):
+        return self.change({
+            self.LOOK: self.LOOK_TEXT,
+            "tools/blender/build_sheets/battle_view.py": "P = 'godot/render/look.gd'\n",
+            self.KIT + "/render_deck_close.py": "import battle_view\n",
+            self.KIT + "/review_deck.py": "RUN = ('render_deck_close.py', 'stack.py', 'check_only.py')\n",
+            self.KIT + "/stack.py": "import paint_stack\nfrom paint_colors import battle_lift\n"
+                                    "LIFT = battle_lift('voidsworn')\n",
+            "tools/blender/kits/shared/paint_colors.py":
+                (HERE.parent / "blender/kits/shared/paint_colors.py").read_text(encoding="utf-8"), **dict(edits)})
+
+    def after(self, edits, start=()):
+        """(status, hits) of voidsworn_S1 when edits land on the review kit, itself first changed by start."""
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        return stale_bakes.judge("voidsworn_S1", self.review_kit(start), self.review_kit({**dict(start), **edits}))
+
+    def test_a_kit_review_script_makes_a_key_light_edit_pictures(self):
+        key = {self.LOOK: self.LOOK_TEXT.replace("-0.13", "-0.246822")}
+        status, hits = self.after(key)
+        self.assertEqual((status, hits["pictures"]), ("PICTURES", [self.LOOK]))
+        for rel in ("render_deck_close.py", "review_deck.py"):
+            self.assertEqual(self.after({f"{self.KIT}/{rel}": "import battle_view\n# new angle\n"})[0], "PICTURES", rel)
+        # what a check step also uses stays a check
+        self.assertEqual(self.after({"tools/recipe/check_only.py": "LIMIT = 2\n"})[0], "CHECKS")
+
+    def test_real_edits_in_a_kit_with_review_scripts_still_rebake(self):
+        stack = "import paint_stack\nfrom paint_colors import battle_lift\nLIFT = battle_lift('voidsworn')\nRUST = 2\n"
+        for rel, text in (("parts.py", "A = 2\n"), ("stack.py", stack), ("closeup.py", "import battle_view\n")):
+            status, hits = self.after({f"{self.KIT}/{rel}": text})
+            self.assertEqual((status, hits["model"]), ("REBAKE", [f"{self.KIT}/{rel}"]))
+        # the paint carries its own faction's lift, so that number is the one look.gd edit that is a new paint
+        for old, new, want in (("1.25", "1.30", "REBAKE"), ('"lift": 1.25', '"gain": 1.25', "REBAKE"),
+                               ("0.4}", "0.5}", "PICTURES")):
+            self.assertEqual(self.after({self.LOOK: self.LOOK_TEXT.replace(old, new)})[0], want, new)
+        # a battle_lift that reads look.gd some new way: the number is unknown, so any look.gd edit counts
+        unknown = {"tools/blender/kits/shared/paint_colors.py": "def battle_lift(faction):\n    return 1\n"}
+        self.assertEqual(self.after({self.LOOK: self.LOOK_TEXT + "# note\n"}, unknown)[0], "REBAKE")
+
+    def test_a_review_script_that_anything_else_names_stays_a_model_input(self):
+        key = {self.LOOK: self.LOOK_TEXT.replace("-0.13", "-0.246822")}
+        parts, sheet = self.KIT + "/parts.py", "tools/blender/r209/sheet_hull.py"
+        for rel, text in ((parts, "import render_deck_close\n"), (parts, "F = 'render_deck_close.py'\n"),
+                          (parts, "load('review_deck')\n"),                       # and through it, the script it runs
+                          (sheet, FILES[sheet] + "# loads render_deck_close\n")):
+            self.assertEqual(self.after(key, {rel: text})[0], "REBAKE", text)
+        self.assertEqual(self.after(key, {self.KIT + "/deck_selftest.py": "import render_deck_close\n"})[0], "PICTURES")
+
     def test_selftests_docs_and_other_kits_never_count(self):
         status, _ = self.status({"tools/blender/kits/voidsworn/identity_selftest.py": "x = 2\n",
                                  "tools/recipe/README.md": "more\n",
