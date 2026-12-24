@@ -6883,7 +6883,7 @@ func _continue_label(outcome: String) -> String:
 
 
 func _end_flow() -> void:
-	_set_cinematic(false)   # issue 4407: the result needs its card
+	_set_cinematic(false, false)   # issue 4407: the result needs its card, and lights nothing on the board
 	ended = true
 	_clear_comms()
 	inspect = ""
@@ -7063,6 +7063,7 @@ func select(id: String, how := "pick") -> void:
 	_plan_clear()
 	_sync_input_state()
 	hover_pick.clear()
+	_turn_cut += 1
 	_update_reach()
 	sfx.play("ui_select")
 	_refresh_ui()
@@ -8240,7 +8241,7 @@ func _click_replay() -> void:
 		board.set_hover(at.x, at.y)
 	_on_click()
 	# the pointer may have moved on since the click: put the hover back where it stands now
-	if is_inside_tree() and not retiring and _ray_hex(_ptr_pos) != hover:
+	if is_inside_tree() and not retiring and (_ray_hex(_ptr_pos) != hover or hud.over_ui(_ptr_pos)):
 		_on_hover(_ptr_pos)
 
 
@@ -8544,6 +8545,8 @@ func _clear_board_hover() -> void:
 
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventMouse:
+		_ptr_pos = e.position   # before the HUD can take the event, so a pointer at rest on a panel is known to be there
 	if _deployment_api != null:
 		# Keep keys away from focused controls and board shortcuts before Godot dispatches them.
 		var skip_key: bool = e is InputEventKey and e.pressed and not e.echo and e.keycode in [KEY_ESCAPE, KEY_1, KEY_KP_1]
@@ -8801,8 +8804,8 @@ func _cancel_step(why: String) -> void:
 	_refresh_ui()
 
 
-# turn_hex is only for a Q or E that waited: the hex it was pressed on (_turn_hex).
-func _on_battle_action(action: StringName, turn_hex = null) -> void:
+# turn is only for a Q or E that waited: what it was pressed on (_turn_intent).
+func _on_battle_action(action: StringName, turn := []) -> void:
 	if _rules_halt_shown or ended or hud == null or not is_instance_valid(hud):
 		return
 	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
@@ -8834,9 +8837,11 @@ func _on_battle_action(action: StringName, turn_hex = null) -> void:
 				return
 		elif action == &"vs_confirm" and (_sync_input_state() != InputState.IDLE or _command_armed() or not _threat_inputs.is_empty()):
 			handed_t = Time.get_ticks_msec() / 1000.0   # issue 4320: a double tap on the confirm never ends the next ship
-		if turn_hex == null and action in [&"vs_turn_left", &"vs_turn_right"]:
-			turn_hex = _turn_hex()
-		if _queue_threat_input(_on_battle_action.bind(action, turn_hex)):
+		if turn.is_empty() and action in [&"vs_turn_left", &"vs_turn_right"]:
+			if _in_targeting_mode():
+				return   # as _rotate says with no wait, so Esc out of the mode cannot let it through later
+			turn = _turn_intent()
+		if _queue_threat_input(_on_battle_action.bind(action, turn)):
 			return
 	match action:
 		&"vs_cam_skip":
@@ -8885,9 +8890,9 @@ func _on_battle_action(action: StringName, turn_hex = null) -> void:
 		&"vs_undo":
 			_undo("backspace")   # issue 1450: take the last move or turn back, until the ship fires
 		&"vs_turn_left":
-			_rotate(-1, turn_hex)
+			_rotate(-1, turn)
 		&"vs_turn_right":
-			_rotate(1, turn_hex)
+			_rotate(1, turn)
 		&"vs_brace":
 			_order("brace")
 		&"vs_ability":
@@ -8985,17 +8990,44 @@ func _toggle_aim_weapon(wi: int) -> bool:
 	return true
 
 
-# What Q or E turns: the planned move, else the preview on the blue hex under the pointer, else ("") the ship in place. It is
-# read at the press. While a press waits for the threat worker the pointer can move on, and Cinematic view puts the hex out.
-func _turn_hex() -> String:
+# What Q or E turns, read at the press: ["plan", hex] the planned move, ["hover", hex] the preview on the blue hex under the
+# pointer, or ["self", ""] the ship in place. A move that a waiting click is about to plan counts as planned, as it does for
+# Space (issue 4320). While a press waits for the threat worker the pointer can move on, Cinematic view can put the hex out and
+# Esc can take the plan away, so the press keeps this and _turn_stands checks it when it plays (Astra on PR 4412).
+func _turn_intent() -> Array:
+	var clicked := _blue_hex(_click_q["hex"]) if not _click_q.is_empty() else ""
+	if clicked != "":
+		return ["plan", clicked, _turn_cut]
 	if plan != null and not plan.has("rot"):
-		return plan_k
+		return ["plan", plan_k, _turn_cut]
+	var under := _blue_hex(hover) if plan == null and not _move_hover_locked() else ""
+	return ["self", "", _turn_cut] if under == "" else ["hover", under, _turn_cut]
+
+
+func _own_hex() -> String:
 	var u := _sel_unit()
-	var k: String = board.key(hover.x, hover.y)
-	return "" if _move_hover_locked() or u.is_empty() or not reach_alt.has(k) or k == board.key(u["q"], u["r"]) else k
+	return "" if u.is_empty() else board.key(u["q"], u["r"])
 
 
-func _rotate(d: int, turn_hex = null) -> void:
+# A hex the ship that is up can move to, as a key. "" for any other, its own among them.
+func _blue_hex(at: Vector2i) -> String:
+	var k: String = board.key(at.x, at.y)
+	return k if reach_alt.has(k) and k != _own_hex() else ""
+
+
+var _turn_cut := 0   # goes up when the player cancels the plan or picks a ship: a Q or E still waiting from before is void
+
+
+func _turn_stands(turn: Array) -> bool:
+	if int(turn[2]) != _turn_cut:
+		return false
+	match str(turn[0]):
+		"plan": return plan != null and plan_k == str(turn[1])
+		"hover": return plan == null and not _aim_holds_hover() and reach_map.has(turn[1]) and _own_hex() != str(turn[1])
+	return plan == null or plan.has("rot")   # the ship's own turn goes on from an earlier one, never from a move
+
+
+func _rotate(d: int, turn := []) -> void:
 	if _in_targeting_mode():
 		return
 	var u := _sel_unit()
@@ -9006,11 +9038,12 @@ func _rotate(d: int, turn_hex = null) -> void:
 	# Issue 1589: a turn in place is planned too. The ghost turns on the ship's own hex; nothing reaches the rules until the
 	# commit, which turns the ship with the rules' own rotate (as Q/E always did: a skill's free turn and a free pivot are
 	# spent there, not here), then fires.
-	var own: String = board.key(u["q"], u["r"])
-	var hk: String = _turn_hex() if turn_hex == null else str(turn_hex)
-	if plan == null and hk != "" and (_aim_holds_hover() or not reach_map.has(hk) or hk == own):
-		return   # it was pressed on a move the ship no longer has: drop it, never turn the ship in place instead
-	if _usable(u) and atk == null and ((plan != null and plan.has("rot")) or (plan == null and hk == "")):
+	var own := _own_hex()
+	if turn.is_empty():
+		turn = _turn_intent()
+	if not _turn_stands(turn):
+		return   # what it was pressed on is gone: drop it, and turn nothing else instead
+	if turn[0] == "self" and atk == null:
 		var rot: int = (int(plan["rot"]) if plan != null else 0) + d
 		if rot > 3: rot -= 6
 		if rot < -3: rot += 6
@@ -9025,7 +9058,7 @@ func _rotate(d: int, turn_hex = null) -> void:
 		sfx.play("ui_click")
 		_refresh_ui()
 		return
-	if plan != null and reach_alt.has(plan_k):
+	if turn[0] == "plan" and reach_alt.has(plan_k):
 		# F1: turning a planned move: the next facing the planned hex can be reached in (nothing is sent to the rules)
 		var alts: Array = reach_alt[plan_k]
 		var i := maxi(0, alts.find(plan))
@@ -9034,8 +9067,9 @@ func _rotate(d: int, turn_hex = null) -> void:
 		_aims_check()
 		_refresh_ui()
 		return
-	if plan == null and hk != "":
+	if turn[0] == "hover":
 		# turning the preview on a hovered hex: pick the next facing that hex can be reached in
+		var hk: String = turn[1]
 		hover_pick[hk] = int(hover_pick.get(hk, _alt_index(hk))) + (1 if d > 0 else -1 + reach_alt[hk].size())
 		_overlay()
 		return
@@ -9766,6 +9800,8 @@ func _update_target_plan(tid: String, allow_stationary: bool) -> void:
 func _cancel(why: String) -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		plog.note("cancels")
+	if why != "click":
+		_turn_cut += 1   # a click that cancels waits its turn in the line, so a Q or E pressed after it still counts
 	if mode == "ram":
 		mode = ""
 	cmd_armed_t = -9.0
@@ -13457,7 +13493,8 @@ func _apply_overlays() -> void:
 
 # U: the battle with nothing drawn over it, and back. The switches, the plan and the aims are untouched: leaving draws them
 # again from where they stand, then plays any order that was waiting for the threat worker (its ship and round checked again).
-func _set_cinematic(on: bool) -> void:
+# A pointer at rest on the board lights its hex or ship again, unless the result is coming (relight off).
+func _set_cinematic(on: bool, relight := true) -> void:
 	if on == _cinematic_mode or not is_instance_valid(hud):
 		return
 	_cinematic_mode = on
@@ -13475,8 +13512,8 @@ func _set_cinematic(on: bool) -> void:
 	else:
 		hud.toast("")
 		_refresh_ui()
-		if _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0:
-			_on_hover(_ptr_pos)   # a pointer that has not moved lights its hex or ship again
+		if relight and _ptr_pos.x >= 0.0 and _ptr_pos.y >= 0.0 and not hud.over_ui(_ptr_pos):
+			_on_hover(_ptr_pos)
 		if not _threat_inputs.is_empty():
 			_replay_threat_inputs.call_deferred(_gen)   # deferred: a prompt or the result that ends the view comes first
 

@@ -738,6 +738,7 @@ func _check_live() -> void:
 		for scale in SCALES:
 			await _check_live_view(b, "live %dx%d at %.2f" % [size.x, size.y, scale], size, scale, str(foe["id"]))
 	await _check_relay_name(b)
+	await _check_pointer_on_panels(b)
 	check(JSON.stringify(api.view()) == position and int(api.R.rng.rng_s) == dice, "live: pinning, framing and panning changed neither the position nor the dice (RULEBOOK 9.9)")
 
 	# a won campaign battle: a compact card, then the campaign's one prize screen
@@ -797,6 +798,63 @@ func _check_relay_name(b) -> void:
 	b._on_key(KEY_U)
 	await _frames(4)
 	check(label.visible, "relay: and gives it back")
+
+
+# Issue 4407: U and back with the pointer at rest on a panel. The panel keeps the mouse from the board, so the last blue hex
+# it crossed stays out and Q or E leaves that hex alone; at rest on the hex itself, it is lit again (Astra on PR 4412).
+func _check_pointer_on_panels(b) -> void:
+	b.hud.toggle_log()
+	await _idle(b)
+	var on_hex := Vector2.ZERO
+	var hex := Vector2i(99999, 99999)
+	for k: String in b.reach_alt:
+		var st: Dictionary = b.reach_alt[k][0]
+		var at: Vector2 = b.cam.unproject_position(b.board.hex_world(st["q"], st["r"]))
+		if (b.reach_alt[k] as Array).size() > 1 and b._unit_at(st["q"], st["r"]).is_empty() and root.get_visible_rect().has_point(at) and not b.hud.over_ui(at) \
+				and b._ray_hex(at) == Vector2i(int(st["q"]), int(st["r"])):
+			on_hex = at
+			hex = Vector2i(int(st["q"]), int(st["r"]))
+			break
+	check(hex.x != 99999, "pointer: a blue hex with several facings is in view")
+	var ledger: Control = b.hud.ledger
+	var spots := {"the Ship Card": ledger.get_global_transform_with_canvas() * ledger.ship_r.get_center(), "the full log": b.hud.log_panel.get_global_rect().get_center(),
+		"the Terrain key": b.hud.legend.get_global_rect().get_center()}
+	for panel: String in spots:
+		_move_pointer(on_hex)
+		check(b.hover == hex and b.board.hover_key == b.board.key(hex.x, hex.y), "pointer: the hex under it is lit")
+		_move_pointer(spots[panel])
+		check(b.hud.over_ui(spots[panel]) and b._ptr_pos == spots[panel], "pointer: the battle knows it is on %s" % panel)
+		b._on_key(KEY_U)
+		b._on_key(KEY_U)
+		check(b.hover.x == 99999 and b.board.hover_key == "" and not b.arrow.visible, "pointer: at rest on %s, U and back lights no hex behind it (%s)" % [panel, b.hover])
+		await _idle(b)
+		var picks: Dictionary = b.hover_pick.duplicate()
+		b._on_key(KEY_E)
+		check(b.hover_pick == picks and b.hover.x == 99999, "pointer: at rest on %s, E leaves that hex's preview alone (%s)" % [panel, b.hover_pick])
+		b._cancel_step("button")
+		await _idle(b)
+	_move_pointer(on_hex)
+	b._on_key(KEY_U)
+	check(b.hover.x == 99999, "pointer: Cinematic view puts the hex out")
+	b._on_key(KEY_U)
+	check(b.hover == hex, "pointer: at rest on the hex, U and back lights it again")
+	_move_pointer(spots["the Ship Card"])
+	b.hud.toggle_log()
+
+
+# Through the window's own input, as a real mouse: a panel under it keeps the motion from the board.
+func _move_pointer(at: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	root.push_input(e, true)
+
+
+func _idle(b) -> void:
+	var by := Time.get_ticks_msec() + 5000
+	await _frames(2)
+	while not b._can_act() and Time.get_ticks_msec() < by:
+		await process_frame
 
 
 func _check_live_view(b, tag: String, size: Vector2i, scale: float, foe: String) -> void:
