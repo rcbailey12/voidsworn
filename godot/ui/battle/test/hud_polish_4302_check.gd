@@ -247,8 +247,8 @@ func _check_hud(size: Vector2i, scale: float) -> void:
 
 	# the regen tag and the section figures
 	var badge := _of(tc.items, "regen_badge")
-	check(badge.size() == 1 and str(badge[0].t) == "+3/rd · RISES" and Rect2(Vector2.ZERO, card.size).encloses(tc.regen_badge), "%s: the regen tag shows whole on the card" % tag)
-	check(badge.size() == 1 and badge[0].col == Plate.REGEN_COL and badge[0].col != Plate.FRIEND_REGEN_COL and (badge[0].col as Color).r > (badge[0].col as Color).g,
+	check("".join(_words(badge)).replace(" ", "") == "+3/rd·RISES" and Rect2(Vector2.ZERO, card.size).encloses(tc.regen_badge), "%s: the regen tag shows whole on the card" % tag)
+	check(badge.all(func(run) -> bool: return run.col == Plate.REGEN_COL) and badge[0].col != Plate.FRIEND_REGEN_COL and (badge[0].col as Color).r > (badge[0].col as Color).g,
 		"%s: an enemy's repair reads as a warning, not friendly green" % tag)
 	var names := _of(tc.items, "name")
 	check(not names.is_empty() and names.all(func(n) -> bool: return not Rect2(n.x, n.y, n.w, n.h).grow(-1.0).intersects(tc.regen_badge)), "%s: the tag keeps off the name" % tag)
