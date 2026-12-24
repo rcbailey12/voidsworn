@@ -159,8 +159,8 @@ func _no_lone_ship() -> void:
 
 
 # A volley from a wounded bio-ship beside its target, `amount` a shot. `state` is laid over the target and `short` is the bio-ship's
-# electrical short. Returns the raw damage, the hull it took and the hull the volley regrew. A kill also feeds the ship a share of
-# its own hull, so the regrowth is read from the two callouts a volley makes.
+# electrical short. Returns the raw damage, the hull it took, the hull a captain is paid for and the hull the volley regrew. A kill
+# also feeds the ship a share of its own hull, so the regrowth is read from the two callouts a volley makes.
 func _bite(target_hull: float, amount: float, frenzy: bool, shots := 1, state := {}, short := 0) -> Dictionary:
 	var R := _battle({"fac": "meridian", "obj": "rout", "enemies": [{"tpl": "h_dominion"}, {"tpl": "h_picket"}, {"tpl": "h_picket"}]}, ["b_brood", "b_razor", "b_drone"], 2)
 	var ship: Dictionary = R.caps("player")[0]
@@ -184,10 +184,11 @@ func _bite(target_hull: float, amount: float, frenzy: bool, shots := 1, state :=
 			for label in ["Bites +", "Thermal rush +"]:
 				if str(e["text"]).begins_with(label): regrew += float(str(e["text"]).trim_prefix(label))
 	var taken := 0.0
+	var paid := 0.0
 	for event in R.B["combat_events"]:
-		if event["attacker_ship_id"] == ship["id"]: taken += event["hull_applied"]
+		if event["attacker_ship_id"] == ship["id"]: taken += event["hull_applied"]; paid += event["hull_credited"] if event.has("hull_credited") else event["hull_applied"]
 	var line := "%s hull" % R.ns(ship["dealt"])
-	return {"raw": float(ship["dealt"]), "taken": taken, "regrew": regrew, "dead": R.jt(foe.get("dead")),
+	return {"raw": float(ship["dealt"]), "taken": taken, "paid": paid, "regrew": regrew, "dead": R.jt(foe.get("dead")),
 		"logged": R.B["log"].any(func(e): return str(e.get("m", "")).contains(line))}
 
 
@@ -203,18 +204,18 @@ func _overkill() -> void:
 		var plain := _bite(180.0, 60.0, frenzy)
 		check(not plain["dead"] and plain["taken"] == plain["raw"] and plain["regrew"] == grown.call(plain["raw"]), "%s without overkill regrows as before %s" % [label, plain])
 		var volley := _bite(47.0, 30.0, frenzy, 4)
-		check(volley["dead"] and volley["raw"] > 80.0 and volley["taken"] == 47.0 and volley["logged"] and volley["regrew"] == grown.call(47.0), "%s of four shots counts each shot's real hull once %s" % [label, volley])
+		check(volley["dead"] and volley["raw"] > 80.0 and volley["taken"] == 47.0 and volley["paid"] == 47.0 and volley["logged"] and volley["regrew"] == grown.call(47.0), "%s of four shots counts each shot's real hull once %s" % [label, volley])
 		# The short lands after the volley, on what the volley left.
 		var short := _bite(47.0, 30.0, frenzy, 1, {"shp": 5.0}, 40)
-		check(short["dead"] and short["raw"] > 47.0 and short["taken"] == 47.0 and short["logged"] and short["regrew"] == grown.call(47.0), "%s and a finishing short share the 47 hull %s" % [label, short])
+		check(short["dead"] and short["raw"] > 47.0 and short["taken"] == 47.0 and short["paid"] == 47.0 and short["logged"] and short["regrew"] == grown.call(47.0), "%s and a finishing short share the 47 hull %s" % [label, short])
 		var spent := _bite(47.0, 104.0, frenzy, 1, {"shp": 5.0}, 40)
-		check(spent["dead"] and spent["raw"] > 120.0 and spent["taken"] == 47.0 and spent["regrew"] == grown.call(47.0), "%s gains nothing from a short on a spent hull %s" % [label, spent])
-		# Plating and grown hull are on the hit record, but a bite has never fed on them.
+		check(spent["dead"] and spent["raw"] > 120.0 and spent["taken"] == 47.0 and spent["paid"] == 47.0 and spent["regrew"] == grown.call(47.0), "%s gains nothing from a short on a spent hull %s" % [label, spent])
+		# Plating and grown hull are on the hit record, but a bite has never fed on them and "dealt" has never paid for them.
 		for extra in ["overfeedHp", "tempHp"]:
 			var plated := _bite(47.0, 104.0, frenzy, 1, {extra: 20.0})
-			check(plated["dead"] and plated["taken"] == 67.0 and plated["regrew"] == grown.call(47.0), "%s through 20 %s feeds on the hull alone %s" % [label, extra, plated])
+			check(plated["dead"] and plated["taken"] == 67.0 and plated["paid"] == 47.0 and plated["regrew"] == grown.call(47.0), "%s through 20 %s feeds on and pays for the hull alone %s" % [label, extra, plated])
 			var stopped := _bite(47.0, 10.0, frenzy, 1, {extra: 40.0})
-			check(not stopped["dead"] and stopped["taken"] > 0.0 and stopped["regrew"] == 0.0, "%s stopped by %s feeds on nothing %s" % [label, extra, stopped])
+			check(not stopped["dead"] and stopped["taken"] > 0.0 and stopped["paid"] == 0.0 and stopped["regrew"] == 0.0, "%s stopped by %s feeds on and pays for nothing %s" % [label, extra, stopped])
 	var R: Rules = api.R
 	var foe: Dictionary = R.caps("enemy")[0]
 	foe["hp"] = 12.0; foe["shp"] = 0; R.syncShields(foe)
@@ -230,3 +231,6 @@ func _overkill() -> void:
 	wing["treePrivate"] = 1; wing["hp"] = 6.0
 	var held: Dictionary = R.applyHit(R.caps("enemy")[0], gun, wing, 50.0, 0)
 	check(wing["hp"] == 1 and held["applied"] == 5.0 and held["combat_event"]["hull_applied"] == 5.0, "a wing held at 1 hull applies only what it lost (%s)" % held)
+	wing.erase("m3Held"); wing["hp"] = 0.5
+	held = R.applyHit(R.caps("enemy")[0], gun, wing, 50.0, 0)
+	check(wing["hp"] == 1 and held["applied"] == 0.0 and held["combat_event"]["hull_applied"] == 0.0, "a wing lifted to 1 hull never applies less than nothing (%s)" % held)

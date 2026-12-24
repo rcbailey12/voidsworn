@@ -148,9 +148,10 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
 - **No fight sends a lone lead ship.** The first ship picked leaves room for the cheapest hull that is not a carrier. Boss
   fights have their own escort budget and skip this.
 - **Overkill is for show.** Damage numbers, the log, kills and `dealt` keep the raw blow. A captain's record and experience
-  count `hull_applied` from the battle's hit record, which already books a wing's hits to its launch ship. `dealt` is the
-  ceiling, so fires and blasts (in the record, never in `dealt`) still pay nothing on their own. Chorus bites and Thermal
-  rush regrow only from hull the target had left.
+  add up `hull_applied` from the battle's hit record, which already books a wing's hits to its launch ship. A hit that pays
+  less than that carries `hull_credited`. Fires, acid, blasts, ram shockwaves, recoil and reflections carry 0, so they pay
+  nothing whatever else that ship did. Plating and grown hull pay nothing, as before. Chorus bites and Thermal rush regrow
+  only from hull the target had left.
 - **A flagship's vault leans toward the fight and the fleet.** Each live piece in `RELICS` names the factions it comes from
   (`src`) and the builds it suits (`fit`). The tags are the fleet kit in `fleetKit()`, plus `wide` (four or more ships) and
   `active` (three or more ships with an ability to use). The vault offers one piece from the beaten faction, one that fits
@@ -165,9 +166,9 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
   | Hunt, new opening | 77.2% | 8.0% | 14.8% | 62.8% | 3.8 |
   | Plain battle | 73.0% | none | 27.0% | 48.9% | 4.7 |
 
-  Over 480 paired campaigns (`PAIRSEED` 0 and 1000, 40 a cell) Standard wins went from 48.3% to 42.9% and Veteran wins from
-  27.9% to 22.1%. Standard is under the R576 band below. The Standard faction spread was already 40 points and still is.
-  Sector 1 took 27.8% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
+  Over 480 paired campaigns (`PAIRSEED` 0 and 1000, 40 a cell) Standard wins went from 48.3% to 42.5% and Veteran wins from
+  27.9% to 23.3%. Standard is under the R576 band below. The Standard faction spread was already 40 points and still is.
+  Sector 1 took 27.6% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
 - Checks: `godot/rules/test/playtest8_encounter_check.gd` and `godot/campaign/test/playtest8_rewards_check.gd`.
 
 ## Modern roguelite curve (R576, Dec 12 2026)

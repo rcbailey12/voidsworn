@@ -3546,12 +3546,17 @@ func _combat_source(att, w: Dictionary, hazard := "") -> Dictionary:
 	origin["source_unit_id"] = str(att.get("id", "")) if att is Dictionary else ""
 	return origin
 
-func _combat_hull(t: Dictionary, damage: float, origin: Dictionary) -> Dictionary:
+# A captain is paid for the hull points a hit really took, and only when that hit also raised its ship's "dealt" (`credited`). A
+# record that pays less than its "hull_applied" says so in "hull_credited". Fire, acid, blasts, recoil and reflections pay 0, even
+# when the record names the ship and gun that started them.
+func _combat_hull(t: Dictionary, damage: float, origin: Dictionary, credited := false) -> Dictionary:
 	var hull := clampf(damage, 0.0, maxf(0.0, float(t["hp"])))
 	if hull > 0 and t.get("fac") == "glasswrights" and not jt(t.get("isSq")):
 		_mark_shield_strike(t, 0)
 	t["hp"] = t["hp"] - damage
-	return CombatRecords.hit(B, origin, t, 0.0, hull)
+	var hit := CombatRecords.hit(B, origin, t, 0.0, hull)
+	if hull > 0 and not credited: hit["hull_credited"] = 0.0
+	return hit
 
 func _combat_status(t: Dictionary, kind: String, origin: Dictionary) -> void:
 	if not B.has("combat_status"): B["combat_status"] = {}
@@ -3695,11 +3700,13 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	if t["hp"] <= 0 and jt(t.get("treePrivate")) and t["side"] == "player" and not jt(t.get("m3Held")) and capM3("privateWing"): t["hp"] = 1; t["m3Held"] = 1; m3Fx(t, "privateWing", "the private wing holds together"); flt(t, "Held together", "#f0b35a", -24)   # issue 1650 Welded Together Again
 	# "hull" is the raw blow the callouts, log and kill read. This is the part the target still had to lose. Plating and grown
 	# hull are already out of both, so a bite never feeds on them.
-	var applied := minf(hull, hull_before - maxf(0.0, float(t["hp"])))
+	var hull_lost := maxf(0.0, hull_before - maxf(0.0, float(t["hp"])))
+	var applied := minf(hull, hull_lost)
 	var combat_hit := {}
 	if B != null and not jt(t.get("dead")):
-		var hull_applied := maxf(0.0, hull_before - maxf(0.0, float(t["hp"]))) + grown_before - float(z0(t.get("tempHp")))
+		var hull_applied := hull_lost + grown_before - float(z0(t.get("tempHp")))
 		combat_hit = CombatRecords.hit(B, origin, t, shield_applied, hull_applied + plating_absorbed)
+		if hull_applied + plating_absorbed > hull_lost: combat_hit["hull_credited"] = applied   # plating and grown hull never pay
 	if (hull > 0 or absorbed > 0) and att != null and att.get("side") == "player" and t["side"] == "enemy" and not jt(t.get("isSq")) and B != null:   # issue 1653 marks: any landed hit, shields or hull
 		if rfx("flankmark") > 0 and rear and t.get("flankMark") != B["round"]: t["flankMark"] = B["round"]; flt(t, "Marked", "#f0b35a", -24)
 		if rfx("spotter") > 0 and jt(att.get("isSq")) and t.get("spotMark") != B["round"]: t["spotMark"] = B["round"]; flt(t, "Marked", "#f0b35a", -24)
@@ -4398,7 +4405,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 				boonFx(t, "s_chain", "chain lightning", -62)
 			var ar = ownerFx(u).get("arcShort")
 			if jt(ar) and not jt(t.get("dead")):
-				var arc_hit := _combat_hull(t, float(ar), origin)
+				var arc_hit := _combat_hull(t, float(ar), origin, true)
 				if t["hp"] <= 0 and fatal.is_empty(): fatal = arc_hit
 				# The electrical short is a hull contact after the volley, not one of its shots.
 				if float(arc_hit["hull_applied"]) > 0.0:
@@ -4432,7 +4439,7 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 	if not jt(o.get("torp")) and res.hits > 0 and jt(t.get("braced")) and not jt(t.get("dead")) and not jt(u.get("dead")) and not jt(o.get("intercept")) and t["side"] != u["side"]:
 		var rp = ownerFx(t).get("riposte")
 		if jt(rp):
-			var reply := _combat_hull(u, float(rp), _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}))
+			var reply := _combat_hull(u, float(rp), _combat_source(t, {"id": "riposte", "n": "Brace counter-fire"}), true)
 			t["dealt"] = z0(t.get("dealt")) + rp; _quietHit(t, u, rp, reply, "riposte"); boonFx(u, "i_brace", "−" + ns(rp), -40)
 			emit_structured({"t": "reflect", "unit": u["id"], "from": t["id"], "kind": "riposte", "hull": rp, "hp": u["hp"]})
 			if u["hp"] <= 0: killUnit(u, t, false, reply)

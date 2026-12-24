@@ -6082,15 +6082,16 @@ func _kinds(ws: Array) -> Array:
 		if not out.has(w.get("k")): out.append(w.get("k"))
 	return out
 # Issue 4397: a captain's record and experience count the hull really taken off the enemy, not the overkill the damage numbers
-# show. The battle's hit record already books a wing's hits to its launch ship. The raw total is the ceiling, so this only ever
-# takes overkill away: fires and blasts, which that total never counted, still pay nothing on their own. A battle without the
-# record (the campaign's stand-in fights, older saves) keeps the raw total.
+# show. The rules mark each hit that pays less than its hull as it lands ("hull_credited"), so fires, acid and blasts pay nothing,
+# whatever else their ship did. The hit record already books a wing's hits to its launch ship. A battle without the record (the
+# campaign's stand-in fights, older saves) keeps the raw total, which also caps a record saved before hits were marked.
 func _enemy_hull_taken(u: Dictionary) -> float:
 	var raw := float(z0(u.get("dealt")))
 	if not (B.get("combat_events") is Array): return raw
 	var total := 0.0
 	for event in B["combat_events"]:
-		if event["attacker_ship_id"] == u["id"] and event["target_side"] != u["side"]: total += float(event["hull_applied"])
+		if event["attacker_ship_id"] != u["id"] or event["target_side"] == u["side"]: continue
+		total += float(event["hull_credited"] if event.has("hull_credited") else event["hull_applied"])
 	return minf(raw, total)
 func finishBattle(result: String) -> void:
 	flush_async_saves()

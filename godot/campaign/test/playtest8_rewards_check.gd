@@ -1,7 +1,8 @@
 # Issue 4397, Playtest 8 notes 013 and 031. Run with
 #   godot --headless --path godot --script res://campaign/test/playtest8_rewards_check.gd
 #   1. A captain's record and experience count the hull taken off enemies. Overkill and friendly fire add nothing, and a wing's
-#      hits count once, for its launch ship. Fires still pay nothing. A fight without the hit record keeps the raw damage total.
+#      hits count once, for its launch ship. Fires, acid and reactor blasts pay nothing, even after the same captain's overkill.
+#      Shield shorts, rams and brace counter-fire pay for real hull only. A fight without the hit record keeps the raw total.
 #   2. A beaten flagship's vault offers a piece from that faction, a piece the fleet can use and an open slot. Every piece can
 #      still turn up, a short pool offers what is left, and the campaign's own dice do not move.
 extends SceneTree
@@ -32,6 +33,8 @@ func check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	_real_fight()
+	_mixed_sources()
+	_other_paid_hits()
 	_note_013()
 	_tags()
 	_vault_odds()
@@ -58,16 +61,17 @@ func _xp(taken: float, kills: float) -> float:
 
 
 # ---------------------------------------------------------------- 1. experience from real damage
-func _hit(R, from: Dictionary, target: Dictionary, amount: float) -> void:
+func _hit(R, from: Dictionary, target: Dictionary, amount: float, extra := {}) -> void:
 	var gun: Dictionary = from["weapons"][0].duplicate()
 	gun.merge({"pierce": 0.0, "ion": false, "crit": -1000, "acid": false, "ignite": false}, true)
+	gun.merge(extra, true)
 	R.landVolley(from, gun, target, {"shots": [true], "quad": 0, "called": null, "torp": false, "shBefore": target["shp"],
 		"res": {"hull": 0, "shield": 0, "hits": 0, "misses": 0, "crits": 0, "sys": null}, "per": func(_rear, _bonus): return amount})
 	R.flush_deferred()
 
 
-func _real_fight() -> void:
-	var c := _fresh()
+# A campaign battle on the real rules, against three enemies with no shields or armor.
+func _fight(c: Campaign) -> Object:
 	var api := API.new()
 	check(api.load_rules() == "", "rules load")
 	c.battle_mode = "external"
@@ -79,14 +83,27 @@ func _real_fight() -> void:
 	c.battleScreen({"node": stop["id"], "seed": 4397, "kind": "battle", "obj": "rout", "col": 1, "map": "belt", "shape": "open", "arena": "strip",
 		"fac": "meridian", "enemies": [{"tpl": "h_dominion"}, {"tpl": "h_interdictor"}, {"tpl": "h_picket"}]})
 	c.battle_setup = Callable()
-	var R = api.R
+	for foe in api.R.caps("enemy"):
+		foe["shp"] = 0; foe["armor"] = 0; api.R.syncShields(foe)
+	return api.R
+
+
+# What finishing the fight adds to one ship's record, and the experience its captain is paid.
+func _settle(c: Campaign, R, u: Dictionary) -> Dictionary:
+	var before := float(u["ship"]["car"]["dealt"]) if u["ship"].get("car") is Dictionary else 0.0
+	c.finish_battle("win", R.B)
+	var row: Array = c.RUN["reward"]["victory"]["summary"]["xp"].filter(func(r): return r["ship"] == u["name"])
+	return {"record": float(u["ship"]["car"]["dealt"]) - before, "xp": float(row[0]["xp"]) if row.size() == 1 else -1.0}
+
+
+func _real_fight() -> void:
+	var c := _fresh()
+	var R = _fight(c)
 	var carrier: Dictionary = R.caps("player").filter(func(u): return R.jt(u.get("hangar")))[0]
 	var gunship: Dictionary = R.caps("player").filter(func(u): return u["id"] != carrier["id"])[0]
 	var idle: Dictionary = R.caps("player").filter(func(u): return u["id"] not in [carrier["id"], gunship["id"]])[0]
 	var wing: Dictionary = R.B["units"].filter(func(u): return R.jt(u.get("isSq")) and u.get("parent") == carrier["id"])[0]
 	var foes: Array = R.caps("enemy")
-	for foe in foes:
-		foe["shp"] = 0; foe["armor"] = 0; R.syncShields(foe)
 	foes[0]["hp"] = 47.0; foes[1]["hp"] = 33.0; foes[2]["hp"] = 400.0
 	_hit(R, gunship, foes[0], 104.0)   # overkill
 	_hit(R, wing, foes[1], 90.0)       # overkill by a wing
@@ -109,15 +126,86 @@ func _real_fight() -> void:
 	check(idle["ship"]["car"]["dealt"] - cars[idle["id"]] == 0.0 and paid.get(idle["name"]) == _xp(0.0, 0.0), "a ship that only burned someone earns the base amount, as before")
 
 
-# Ryan's fight: 104 logged damage on a ship with 47 hull left, and one kill.
+# The hull a hit record pays for.
+func _credit(e: Dictionary) -> float:
+	return float(e["hull_credited"] if e.has("hull_credited") else e["hull_applied"])
+
+
+# One captain's overkill, then the same captain's fire, acid and reactor blasts. The overkill must not make room for them.
+func _mixed_sources() -> void:
+	for sources in [[], ["fire"], ["acid"], ["blast"], ["fire", "acid", "blast"]]:
+		var label := "overkill with " + (" and ".join(PackedStringArray(sources)) if not sources.is_empty() else "nothing else")
+		var c := _fresh()
+		var R = _fight(c)
+		var u: Dictionary = R.caps("player").filter(func(x): return not R.jt(x.get("hangar")))[0]
+		var foes: Array = R.caps("enemy")
+		foes[0]["hp"] = 47.0; foes[1]["hp"] = 200.0; foes[2]["hp"] = 400.0
+		for i in 3:
+			foes[i]["q"] = foes[0]["q"]; foes[i]["r"] = foes[0]["r"] + i
+		if sources.has("blast"): u["fx"]["chainBoom"] = 12
+		_hit(R, u, foes[0], 104.0)
+		var raw := float(u["dealt"])
+		check(R.jt(foes[0].get("dead")) and raw > 47.0 + 24.0 + 6.0 + 4.0, "%s: the first shot leaves room for every other source (%s raw)" % [label, raw])
+		_hit(R, u, foes[2], 40.0, {"ignite": sources.has("fire"), "acid": sources.has("acid")})
+		var plain := float(u["dealt"]) - raw
+		R.startSideTurn("enemy")
+		R.flush_deferred()
+		var mine: Array = R.B["combat_events"].filter(func(e): return e["attacker_ship_id"] == u["id"])
+		var gun: String = u["weapons"][0]["id"]
+		var others: Array = mine.slice(1).filter(func(e): return e["hull_applied"] != plain).map(func(e): return [e["weapon_id"], e["hull_applied"], _credit(e)])
+		var want := []
+		if sources.has("blast"): want.append_array([["chain_boom", 12.0, 0.0], ["chain_boom", 12.0, 0.0]])
+		if sources.has("acid"): want.append([gun, 4.0, 0.0])   # a tick keeps the gun that started it
+		if sources.has("fire"): want.append([gun, 6.0, 0.0])
+		check(plain > 20.0 and others == want, "%s: the battle really recorded them for this ship %s" % [label, others])
+		var paid := _settle(c, R, u)
+		check(paid["record"] == 47.0 + plain and paid["xp"] == _xp(47.0 + plain, 1.0), "%s: only the two shots are paid %s" % [label, paid])
+
+
+# The other hits that raise a ship's damage total: a shield short, a ram and brace counter-fire. Each kills with damage to spare. A
+# ram's shockwave has never counted.
+func _other_paid_hits() -> void:
+	var c := _fresh()
+	var R = _fight(c)
+	R.B["terrain"] = {}
+	var u: Dictionary = R.caps("player").filter(func(x): return not R.jt(x.get("hangar")))[0]
+	var foes: Array = R.caps("enemy")
+	for x in R.B["units"]:
+		if x["id"] != u["id"] and x["side"] == "player": x["q"] = 0; x["r"] = 0
+	u.merge({"q": 5, "r": 5, "facing": 0, "mp": 4, "hp": 900.0, "maxHp": 900.0}, true)
+	foes[0].merge({"q": 5, "r": 7, "hp": 47.0, "shp": 5.0}, true); R.syncShields(foes[0])
+	foes[1].merge({"q": 8, "r": 5, "facing": 3, "hp": 10.0}, true)
+	foes[2].merge({"q": 9, "r": 5, "facing": 3, "hp": 105.0}, true)
+	u["fx"].merge({"arcShort": 40, "ramSplash": 1.0, "riposte": 18}, true)
+	var last := func() -> Dictionary: return R.B["combat_events"].filter(func(e): return e["attacker_ship_id"] == u["id"] and e["target_side"] == "enemy")[-1]
+	_hit(R, u, foes[0], 30.0)
+	var short: Dictionary = last.call()
+	check(R.jt(foes[0].get("dead")) and short["hull_applied"] > 0.0 and short["hull_applied"] < 40.0 and _credit(short) == short["hull_applied"], "a shield short pays for the hull it finished (%s)" % _credit(short))
+	check(R.ramUnit(u), "the ship rams")
+	R.flush_deferred()
+	var splash: Dictionary = last.call()
+	check(R.jt(foes[1].get("dead")) and splash["weapon_id"] == "ram_splash" and splash["hull_applied"] > 0.0 and _credit(splash) == 0.0, "a ram's shockwave pays nothing (%s)" % splash["hull_applied"])
+	foes[2]["hp"] = 5.0; u["braced"] = true
+	_hit(R, foes[2], u, 20.0)
+	var reply: Dictionary = last.call()
+	check(R.jt(foes[2].get("dead")) and reply["weapon_id"] == "riposte" and _credit(reply) == 5.0, "brace counter-fire pays for the 5 hull that was there")
+	check(u["dealt"] > 47.0 + 10.0 + 5.0 + splash["hull_applied"], "the raw total had room for the shockwave (%s)" % u["dealt"])
+	var paid := _settle(c, R, u)
+	check(paid["record"] == 62.0 and paid["xp"] == _xp(62.0, float(u["kills"])), "a short, a ram and counter-fire pay for 47, 10 and 5 hull %s" % paid)
+
+
+# Ryan's fight: 104 logged damage on a ship with 47 hull left, and one kill. A record saved before hits were marked counts its hull.
 func _note_013() -> void:
-	for row in [["raw", 46.0, 104.0], ["recorded", 32.0, 47.0]]:
+	for row in [["raw", 46.0, 104.0], ["recorded", 32.0, 47.0], ["marked", 32.0, 47.0]]:
 		var c := _fresh()
 		c.battleScreen({"kind": "battle", "col": 1, "fac": "meridian", "seed": 5})
 		var u: Dictionary = c.B["units"][0]
 		u["dealt"] = 104; u["kills"] = 1
-		if row[0] == "recorded":
-			c.B["combat_events"] = [{"attacker_ship_id": u["id"], "attacker_side": "player", "target_side": "enemy", "target_ship_id": "x", "hull_applied": 47.0}]
+		var hit := {"attacker_ship_id": u["id"], "attacker_side": "player", "target_side": "enemy", "target_ship_id": "x", "hull_applied": 47.0}
+		if row[0] != "raw": c.B["combat_events"] = [hit]
+		if row[0] == "marked":
+			hit["hull_credited"] = 47.0
+			c.B["combat_events"].append(hit.merged({"hull_applied": 30.0, "hull_credited": 0.0}, true))
 		c.B["over"] = "win"
 		var before := float(u["ship"]["car"]["dealt"]) if u["ship"].get("car") is Dictionary else 0.0
 		c.finishBattle("win")
