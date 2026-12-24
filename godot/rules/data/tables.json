@@ -1,5 +1,5 @@
 {
-  "sha256": "efdbfe36759fe7fea0a0f3211b20b222dff2867fb498168204c82eeeeb6a7168",
+  "sha256": "aabbd01849cdfc17eb2dba5a9ad5efdd913e0689a85a8474832f4749dd95e2d7",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CORE_EAT_FX","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","HUNTER_ADAPT","HUNTER_ADAPT_FAC","HUNTER_BEAT_COUNTER","HUNTER_BEAT_WORD","HUNTER_FAC","HUNTER_LINES","HUNTER_PERSONA","HUNTER_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS","MAP_ARCHETYPES"],
   "tables": {
     "CMD_RIDERS": {
@@ -252,12 +252,12 @@
       "deflector": {"n":"Shield savant","d":"This ship restores 40% more shield power when its shields recharge.","fx":{"regenPct":"#d:3fd999999999999a"},"retired":true},
       "ironhull": {"n":"Iron hull","d":"This ship has 15% more hull at full strength.","fx":{"hpPct":"#d:3fc3333333333333"},"retired":true},
       "helm": {"n":"Born pilot","d":"This ship gains 1 movement point.","fx":{"speed":1},"retired":true},
-      "steady": {"n":"Steady hand","d":"The steep aim loss past best range starts 2 hexes later. Every hex still costs 2 aim.","fx":{"longAim":2}},
+      "steady": {"n":"Steady hand","d":"Distance starts reducing this ship's accuracy 2 hexes later.","fx":{"longAim":2}},
       "broad": {"n":"Flank gunnery","d":"This ship's guns on either side deal 15% more damage.","fx":{"broadPct":"#d:3fc3333333333333"}},
-      "lanceadept": {"n":"Lance savant","d":"This ship's lances and torpedoes deal 15% more damage. Null lances gain nothing.","fx":{"lancePct":"#d:3fc3333333333333","torpPct":"#d:3fc3333333333333"}},
+      "lanceadept": {"n":"Lance savant","d":"This ship's lances and torpedoes deal 15% more damage.","fx":{"lancePct":"#d:3fc3333333333333","torpPct":"#d:3fc3333333333333"}},
       "stubborn": {"n":"Stubborn","d":"While braced, this ship blocks 15 percentage points more damage.","fx":{"bracePlus":"#d:3fc3333333333333"},"retired":true},
       "rapid": {"n":"Rapid cycling","d":"This ship's ability is ready again 1 round sooner, with at least 1 round between uses.","fx":{"cdMod":1}},
-      "wing": {"n":"Wing commander","d":"This ship's wings deal 30% more damage.","fx":{"sqPct":"#d:3fd3333333333333"}},
+      "wing": {"n":"Wing commander","d":"This ship's squadrons deal 30% more damage.","fx":{"sqPct":"#d:3fd3333333333333"}},
       "hunter": {"n":"Hunter","d":"This ship deals 20% more damage to targets below half hull.","fx":{"huntPct":"#d:3fc999999999999a"}},
       "laststand": {"n":"Last stand","d":"Once per battle, this ship survives a killing hit with 1 hull left.","fx":{"lastStand":1}},
       "flanker": {"n":"Flanker","d":"This ship deals 20% more damage when it hits a target from behind.","fx":{"rearPct":"#d:3fc999999999999a"}}

@@ -154,7 +154,7 @@ func promotion_words_check() -> void:
 	var ship: Dictionary = C.RUN["fleet"][0]
 	ship["cap"]["pending"] = 1
 	ship["cap"]["offer"] = ["steady", "laststand"]   # issue 4049 Package 2A: two behaviour perks (helm is retired from offers)
-	var steady := "The steep aim loss past best range starts 2 hexes later. Every hex still costs 2 aim."
+	var steady := "Distance starts reducing this ship's accuracy 2 hexes later."
 	var stand := "Once per battle, this ship survives a killing hit with 1 hull left."
 	C.promotionsStep()
 	await frames()
