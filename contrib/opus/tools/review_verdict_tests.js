@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs'), os = require('os');
 const { spawnSync } = require('child_process');
 const { VERSION } = require('../../../tools/ci/rebase_equiv.js');
-const { postVerdict, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
+const { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES } = require('../../../tools/pc/review_verdict.js');
 
 const SHA = 'a'.repeat(40);
 const REPO = 'rcbailey12/voidsworn';
@@ -981,6 +981,102 @@ expectRefusal('a receipt does not unlock a red main', { ...merge, receipt }, { c
     for (const args of [carry, { ...merge, receipt }]) expectPost(`${JSON.stringify(text)} on ${args.verdict}`, args, { comments: [...passes, said(text)] }, { merge: args.verdict === 'MERGE', text: [proof] }, same);
   }
   expectRefusal('a Chair veto still stops one', carry, { comments: [...passes, said('Board Chair: VETO, split this PR')] }, /still holds this PR: board VETO/, same);
+}
+
+// Issue 4495 (R598): batch mode, against a small GitHub that really merges, moves main and starts its next checks run.
+{
+  const at = n => ' abc'[n].repeat(40), pin = n => ({ pr: String(n), sha: at(n) }), nightly = conclusion => ({ ...mainRun(conclusion, 'completed', TIP), id: 60, event: 'schedule' });
+  const world = change => {
+    const w = { tip: TIP, runs: [green, nightly('success')], prs: {}, writes: [], mainReads: 0, waits: 0, on: () => {}, preflight: () => ({ ok: true, rows: [] }) };
+    for (const n of [1, 2, 3]) {
+      w.prs[n] = { files: [{ filename: 'godot/f' + n + '.gd' }], reviews: [], checks: 'success', comments: [said('Neon blind review R1: CODE PASS at ' + at(n)), said('Astra blind review R1: CODE PASS at ' + at(n))],
+        info: { state: 'open', merged: false, draft: false, mergeable: true, auto_merge: null, additions: 5, deletions: 1, base: { ref: 'main' }, head: { sha: at(n), ref: 'opus/issue-' + n, repo: { full_name: REPO } } } };
+    }
+    change?.(w, w.prs[2]);
+    w.gh = (args, input) => {
+      const route = args.find(a => a.startsWith('repos/')).replace('repos/' + REPO + '/', ''), n = /^(?:pulls|issues)\/(\d)/.exec(route)?.[1], pr = w.prs[n], data = input && JSON.parse(input);
+      const reply = value => JSON.stringify(value);
+      if (args.includes('-X')) {
+        const kind = /(merge|reviews|dismissals)$/.exec(route)?.[1] ?? route;
+        w.writes.push(kind + ' ' + n);
+        w.on(kind + ' ' + n, w);
+        if (kind === 'reviews') { pr.reviews.push({ id: 7, user: { login: 'rcbailey12' }, state: 'APPROVED', body: data.body }); return reply({ id: 7, state: 'APPROVED', commit_id: data.commit_id }); }
+        if (kind === 'dismissals') { pr.reviews.at(-1).state = 'DISMISSED'; return reply({ state: 'DISMISSED' }); }
+        if (kind !== 'merge' || data.merge_method !== 'squash' || data.sha !== pr.info.head.sha) throw new Error('Unexpected write ' + route);
+        if (pr.refuse) throw new Error(pr.refuse);
+        Object.assign(pr.info, { state: 'closed', merged: true });
+        w.tip = n.repeat(40);
+        w.runs = [mainRun(null, 'in_progress', w.tip), ...w.runs];
+        return reply({ merged: true });
+      }
+      if (route === 'commits/main') { w.mainReads++; return reply({ sha: w.tip }); }
+      if (route.includes('main_checks.yml')) return reply({ workflow_runs: w.runs });
+      if (route.startsWith('compare/')) return reply({ status: 'ahead', files: [{ filename: 'godot/x.gd' }] });
+      const head = /head_sha=(\w+)/.exec(route)?.[1], run = /runs\/(\d)\/attempts/.exec(route)?.[1];
+      if (head) { const its = Object.keys(w.prs).find(key => at(key) === head), now = w.prs[its].checks; return reply({ workflow_runs: [{ id: Number(its), run_attempt: 1, head_sha: head, status: now ? 'completed' : 'in_progress', conclusion: now }] }); }
+      if (run) return reply([{ jobs: w.prs[run].checks ? [{ name: 'All checks', head_sha: at(run), status: 'completed', conclusion: w.prs[run].checks }] : [] }]);
+      if (route.includes('/files')) return reply([pr.files]);
+      if (/(reviews|comments)$/.test(route)) return reply([pr[/\w+$/.exec(route)[0]]]);
+      return reply({ changed_files: pr.files.length, ...pr.info });
+    };
+    return w;
+  };
+  const batch = (name, change, ids, want, { writes = [], ...options } = {}) => {
+    const w = world(change);
+    let result;
+    try { result = postBatch({ prs: ids.map(n => typeof n === 'number' ? pin(n) : n), signoff: 'no-ryan-signoff', notes: 'Batch.', ...options }, w.gh, { preflight: w.preflight, wait: () => { w.waits++; w.on('wait', w); } }); } catch (error) { result = 'threw ' + error.message; }
+    const ok = [want].flat().every(part => part.test(result)) && w.writes.join() === writes.join();
+    if (!ok) failed++;
+    console.log((ok ? 'PASS batch: ' : 'FAIL batch: ') + name + (ok ? '' : ' [' + w.writes + '] ' + result));
+    return w;
+  };
+  const check = (name, ok) => { if (!ok) failed++; console.log((ok ? 'PASS batch: ' : 'FAIL batch: ') + name); };
+  const lands = ids => ids.flatMap(n => ['reviews ' + n, 'merge ' + n]);
+  for (const ids of [[1, 2], [1, 2, 3]]) {
+    const w = batch(ids.length + ' PRs land on one green main', undefined, ids, new RegExp('^Batch merged: ' + ids.join(', ')), { writes: lands(ids) });
+    check('main is read once for ' + ids.length + ' PRs', w.mainReads === 1);
+    check('each approval names the batch and its passes', ids.every(n => w.prs[n].reviews[0].body.includes('Batch (R598) on green main ' + TIP + ': PR 1 (CODE PASS from codex and neon), PR 2')));
+    batch('check only writes nothing for ' + ids.length + ' PRs', undefined, ids, /^Batch check passed on green main d{40}: PR 1 /, { checkOnly: true });
+  }
+  // Every refusal below names the PR or path, and writes nothing at all, for the healthy PR 1 either.
+  for (const [name, ids, want, options] of [
+    ['no PR', [], /2 or 3 PRs \(R598\), not 0/], ['one PR', [1], /not 1/], ['four PRs', [1, 2, 3, { pr: '4', sha: at(1) }], /not 4/], ['a PR twice', [1, 2, 1], /PR 1 is in the batch twice/], ['a short SHA', [1, { pr: '2', sha: 'bbbbbbb' }], /full reviewed SHA/],
+    ['a hold for Ryan', [1, 2], /only takes PRs with no-ryan-signoff/, { signoff: 'hold-for-ryan' }], ['tier 0 for a PR outside it', [1, 2], /PR 3 is named tier 0 but/, { tier0: ['3'] }],
+  ]) batch('refuses ' + name, undefined, ids, want, options);
+  const user = { login: 'rcbailey12' }, info = part => (w, pr) => Object.assign(pr.info, part), says = (...texts) => (w, pr) => { pr.comments = texts.map(text => said(text)); };
+  const neon = 'Neon blind review R1: CODE PASS at ' + at(2), astra = 'Astra blind review R1: CODE PASS at ' + at(2);
+  for (const [name, change, want, options] of [
+    ['a shared file', (w, pr) => pr.files.push({ filename: 'godot/f1.gd' }), /^threw Batch refused.*\n- godot\/f1\.gd is changed by PRs 1 and 2$/],
+    ['a file one PR renames away', (w, pr) => pr.files.push({ filename: 'godot/new.gd', previous_filename: 'godot/f1.gd' }), /godot\/f1\.gd is changed by PRs 1 and 2$/],
+    ['a cut file list', info({ changed_files: 3001 }), /PR 2: GitHub listed 1 of its 3001 changed files/],
+    ['a red main', w => { w.runs = [mainRun('failure'), nightly('success')]; }, /- main: main is red \(failure/], ['a red nightly', w => { w.runs = [green, nightly('failure')]; }, /- main: main is red in its newest full sweep \(schedule, failure/],
+    ['a running main', w => { w.runs = [mainRun(null, 'in_progress'), nightly('success')]; }, /- main: .*has not finished/], ['an untested main', w => { w.tip = 'f'.repeat(40); }, /- main: main at f{40} is untested/],
+    ['red checks', (w, pr) => { pr.checks = 'failure'; }, /PR 2: All checks is red/], ['pending checks', (w, pr) => { pr.checks = null; }, /PR 2: All checks is pending/],
+    ['no review', says(), /PR 2: A batch needs CODE PASS from two.*Found: none/], ['one review', says(neon), /Found: neon\./], ['a review by the author', says(neon, 'Opus blind review R1: CODE PASS at ' + at(2)), /Found: neon\./],
+    ['a stale review', says(neon, astra.replace(at(2), at(3))), /Found: neon\./], ['a standing FIX FIRST', says(neon, astra, 'Astra blind review R2: FIX FIRST at ' + at(2)), /PR 2: A review still holds this PR: codex FIX FIRST/],
+    ['round 4 with no Chair ruling', says('Astra blind review R4: FIX FIRST at ' + at(3), neon, astra), /PR 2: round 4 ended in FIX FIRST/],
+    ['a Board request for changes', (w, pr) => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), /PR 2: the Board has requested changes/],
+    ['a moved head', info({ head: { sha: at(3), ref: 'opus/issue-2', repo: { full_name: REPO } } }), /PR 2: it is closed or its head moved: open at c{40}, pinned at b{40}/], ['a closed PR', info({ state: 'closed' }), /head moved: closed/],
+    ['a draft', info({ draft: true }), /PR 2: it is a draft/], ['another base', info({ base: { ref: 'x' } }), /not into main/], ['a fork', info({ head: { sha: at(2), ref: 'opus/issue-2', repo: { full_name: 'x/y' } } }), /from another repo/],
+    ['a conflict', info({ mergeable: false }), /PR 2: it conflicts/], ['unknown mergeability', info({ mergeable: null }), /has not worked out/], ['an auto-merge that is no squash', info({ auto_merge: { merge_method: 'rebase' } }), /not squash/],
+    ['a failed preflight', w => { w.preflight = ({ pr }) => ({ ok: pr !== '2', rows: [{ name: 'scope', ok: pr !== '2', detail: 'Outside' }] }); }, /PR 2 preflight: scope: Outside/],
+    ['a tier 0 PR of 150 lines', info({ additions: 149 }), /tier 0 is under 150/, { tier0: ['2'] }], ['an unknown author', info({ head: { sha: at(2), ref: 'work/x', repo: { full_name: REPO } } }), /Pass --author-family/],
+    ['every problem at once', (w, pr) => { pr.checks = null; w.prs[1].info.draft = true; w.runs = []; }, [/PR 1: it is a draft/, /PR 2: All checks is pending/, /main: no main checks run/]],
+  ]) for (const checkOnly of [false, true]) batch('refuses ' + name + (checkOnly ? ', check only' : ''), change, [1, 2], want, { ...options, checkOnly });
+  batch('one pass is enough for a named tier 0 PR', says(neon), [1, 2], /^Batch merged: 1, 2/, { tier0: ['2'], writes: lands([1, 2]) });
+  check('waits while GitHub works out mergeability', batch('mergeability that arrives late', (w, pr) => { pr.info.mergeable = null; w.on = () => { if (w.waits === 3) pr.info.mergeable = true; }; }, [1, 2], /^Batch merged/, { writes: lands([1, 2]) }).waits === 4);
+  // A stop halfway says what landed, takes its approval back and never touches PR 3.
+  const once = (event, change) => w => { w.on = now => { if (now === event) change(w.prs[2], w); }; };
+  const stopped = why => [new RegExp('Batch stopped at PR 2: .*' + why), /Merged: 1\. Stopped: 2\. Not tried: 3\.$/];
+  batch('a failed merge stops it', (w, pr) => { pr.refuse = 'HTTP 405'; }, [1, 2, 3], stopped('HTTP 405.*approval was dismissed'), { writes: [...lands([1, 2]), 'dismissals 2'] });
+  for (const [name, change, why] of [['a push', pr => { pr.info.head.sha = at(3); }, 'head changed'], ['a hold', pr => pr.comments.push(said('Astra blind review R2: FIX FIRST at ' + at(2))), 'still holds'], ['checks that turned red', pr => { pr.checks = 'failure'; }, 'All checks is red'], ['a veto', pr => pr.reviews.push({ user, state: 'CHANGES_REQUESTED' }), 'requested changes']]) {
+    batch(name + ' after the first merge stops it', once('merge 1', change), [1, 2, 3], stopped(why), { writes: lands([1]) });
+    if (name !== 'a push') batch(name + ' after the approval stops it', once('reviews 2', change), [1, 2, 3], stopped(why), { writes: [...lands([1]), 'reviews 2', 'dismissals 2'] });
+  }
+  batch('a merge that lands after its request timed out counts', (w, pr) => { pr.refuse = 'timed out'; once('dismissals 2', () => Object.assign(pr.info, { state: 'closed', merged: true }))(w); }, [1, 2, 3], /^Batch merged: 1, 2, 3/, { writes: [...lands([1, 2]), 'dismissals 2', ...lands([3])] });
+  const cli = (...args) => spawnSync(process.execPath, [path.join(__dirname, '../../../tools/pc/review_verdict.js'), ...args], { encoding: 'utf8', env: { ...process.env, PATH: '', Path: '' } });
+  for (const [name, args, want] of [['--check-only outside a batch is refused', ['1', SHA, 'board', 'MERGE', 'no-ryan-signoff', __filename, '--check-only'], /only go with batch/], ['--repair-main in a batch is refused', ['batch', '1@' + at(1), '2@' + at(2), 'no-ryan-signoff', __filename, '--repair-main'], /never do/],
+    ['the command line reads its pins', ['batch', '1@' + at(1), '1@' + at(1).toUpperCase(), 'no-ryan-signoff', __filename], /PR 1 is in the batch twice/]]) { const r = cli(...args); check(name, r.status === 1 && want.test(r.stderr)); }
 }
 
 if (failed) { console.log('FAIL: ' + failed + ' review_verdict case(s) failed'); process.exit(1); }

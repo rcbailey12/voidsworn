@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { parseArgs } = require('node:util');
-const { hostedChecks } = require('../ci/pr_preflight');
+const { hostedChecks, preflight: runPreflight } = require('../ci/pr_preflight');
 const equiv = require('../ci/rebase_equiv');
 
 const REPO = 'rcbailey12/voidsworn';
@@ -381,8 +381,8 @@ function checkCarry({ receipt, sha, pr, authors, api, compare }) {
     `rebase_equiv.js ran again: the new head is main at ${receipt.base} with the reviewed files unchanged.`;
 }
 
-// The families whose passes carry. Throws when anyone holds the PR or there are fewer than two.
-function checkPasses({ receipt, sha, pr, authors, api }) {
+// The families whose passes count at the receipt's old commit. Throws when anyone holds the PR or there are fewer than it needs.
+function checkPasses({ receipt, sha, pr, authors, api, need = 2, what = 'Carry-forward' }) {
   const comments = api(`repos/${REPO}/issues/${pr}/comments`, ['--paginate', '--slurp']).flat();
   const before = verdictsAt(comments, receipt.old);
   // Nobody reviews their own work: a pass from a family that built the branch does not count. Neither does the Board seat's.
@@ -392,8 +392,8 @@ function checkPasses({ receipt, sha, pr, authors, api }) {
   // Any other word is a hold, at the old commit, at this one, with no commit, or as a signer's newest word on a commit in between.
   const held = [...before, ...verdictsAt(comments, sha), ...looseAt(comments, receipt.old, sha), ...verdictsAt(comments)].filter(([, verdict]) => verdict !== 'CODE PASS');
   if (held.length) throw new Error('A review still holds this PR: ' + [...new Set(held.map(hold => hold.join(' ')))].join(', '));
-  if (passed.length < 2) {
-    throw new Error(`Carry-forward needs CODE PASS from two non-author model families on this PR at ${receipt.old}. Found: ${passed.join(', ') || 'none'}.`);
+  if (passed.length < need) {
+    throw new Error(`${what} needs CODE PASS from ${need === 1 ? 'one non-author model family' : 'two non-author model families'} on this PR at ${receipt.old}. Found: ${passed.join(', ') || 'none'}.`);
   }
   return passed;
 }
@@ -445,7 +445,18 @@ function mainChecks(api) {
   return { tip, problem: code.length ? `${untested}, and ${code.slice(0, 3).join(', ')} changed since` : '' };
 }
 
-function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [] }, run = gh, compare = equiv.compare) {
+// An approval can be the last thing GitHub waits for, so an auto-merge that is already on may land the PR before this helper asks for a squash.
+const refuseMethod = ({ auto_merge: auto }) => {
+  if (auto && String(auto.merge_method).toLowerCase() !== 'squash') {
+    throw new Error(`Not merging: auto-merge is already on with the method "${auto.merge_method}", not squash. Turn it off and run this again. Nothing was posted.`);
+  }
+};
+const eligible = info => !info.draft && info.base?.ref === 'main' && info.head?.repo?.full_name === REPO;
+
+const postVerdict = (args, run = gh, compare = equiv.compare) => decide(args, run, compare);
+
+// "batch" comes only from postBatch: the main state it proved, and the check of this PR to run again before each write.
+function decide({ pr, sha, reviewer, verdict, signoff, notes, receipt, repairMain = false, authorFamily = [] }, run, compare, batch) {
   if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/i.test(sha) || !REVIEWERS.has(reviewer) ||
       !verdict?.trim() || /[\r\n]/.test(verdict) || !['no-ryan-signoff', 'hold-for-ryan'].includes(signoff)) {
     throw new Error('Expected a PR number, full reviewed SHA, reviewer, verdict and explicit sign-off status.');
@@ -468,13 +479,6 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   const send = (method, route, data) => JSON.parse(run(['api', '--hostname', 'github.com', '-X', method, route, '--input', '-'], JSON.stringify(data)));
   const post = (route, data) => send('POST', route, data);
   const currentHead = info => info.state === 'open' && info.head?.sha === sha;
-  // An approval can be the last thing GitHub waits for, so an auto-merge that is already on may land the PR before this helper asks for a squash.
-  const refuseMethod = ({ auto_merge: auto }) => {
-    if (auto && String(auto.merge_method).toLowerCase() !== 'squash') {
-      throw new Error(`Not merging: auto-merge is already on with the method "${auto.merge_method}", not squash. Turn it off and run this again. Nothing was posted.`);
-    }
-  };
-  const eligible = info => !info.draft && info.base?.ref === 'main' && info.head?.repo?.full_name === REPO;
   const info = api(pull);
   if (!currentHead(info)) throw new Error('PR closed or head changed. Review the current commit before posting.');
 
@@ -488,7 +492,8 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
       checkPasses({ receipt, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api });
       if (hostedChecks(api, sha, info.head.ref) !== 'green') throw new Error('All checks is no longer green at the new head. Nothing was posted.');
     }
-    if (main) {
+    if (batch) batch.recheck();
+    else if (main) {
       // The tip alone is not enough: a rerun can turn main red at the same commit.
       const now = mainChecks(api);
       if (now.tip !== main.tip || now.problem !== main.problem) {
@@ -506,6 +511,7 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
     return latest;
   }
   function comment(reason) {
+    if (batch) throw new Error(`${reason.replace('Verdict posted without approval. ', '')} Nothing was posted.`);
     if (carries) recheck();
     post(`repos/${REPO}/issues/${pr}/comments`, { body });
     return reason;
@@ -538,7 +544,7 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
 
   refuseMethod(info);
   // R594: four PRs merged onto a red main while it broke five runs in a row. Only a named repair may land unless main is green.
-  main = mainChecks(api);
+  main = batch ? batch.main : mainChecks(api);
   if (carries && main.tip !== receipt.base) {
     throw new Error(`Not merging: main moved to ${main.tip} after the receipt was checked. Run rebase_equiv.js again with --base origin/main after a fetch. Nothing was posted.`);
   }
@@ -586,6 +592,12 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
   } catch (error) { stop(error.message); }
   const done = `Approved at ${sha}. ${green ? 'All checks green.' : 'All checks not green; GitHub enforces the required check.'}`;
   try {
+    // A batch needs the answer now, so it merges at the pinned head and never leaves an auto-merge behind.
+    if (batch) {
+      const landed = send('PUT', `${pull}/merge`, { sha, merge_method: 'squash' });
+      if (landed.merged !== true) throw new Error(landed.message || 'GitHub did not confirm the merge');
+      return done;
+    }
     // With no admin override, GitHub's main ruleset still applies when All checks is not green.
     const result = run(['pr', 'merge', pr, '--repo', `github.com/${REPO}`, '--auto', '--squash', '--match-head-commit', sha]);
     return `${done}${result ? `\n${result}` : ''}`;
@@ -594,17 +606,108 @@ function postVerdict({ pr, sha, reviewer, verdict, signoff, notes, receipt, repa
     // this commit, or with a squash auto-merge that was not there right before the request. Anything else takes it back.
     let now;
     try { now = api(pull); } catch { /* now stays unset, which counts as refused */ }
-    if (now?.head?.sha === sha && (now.merged || (currentHead(now) && eligible(now) && !last.auto_merge && String(now.auto_merge?.merge_method).toLowerCase() === 'squash'))) {
+    if (now?.head?.sha === sha && (now.merged || (!batch && currentHead(now) && eligible(now) && !last.auto_merge && String(now.auto_merge?.merge_method).toLowerCase() === 'squash'))) {
       return `${done}\nThe merge request ended with an error, but GitHub shows this PR ${now.merged ? 'merged' : 'with auto-merge on'}: ${error.message}`;
     }
     throw new Error(`Approval posted at ${sha}, but squash auto-merge failed: ${error.message}. ${now ? 'GitHub shows no merge and no new squash auto-merge.' : 'The PR could not be read again.'} ${takeBack()}`);
   }
 }
 
+// Everything R598 asks of one PR in a batch but its files and preflight, read fresh each time. Throws at the first thing missing.
+function batchReady({ pr, sha, tier0, authorFamily, api, wait }) {
+  const pull = `repos/${REPO}/pulls/${pr}`;
+  let info = api(pull);
+  // GitHub works out "mergeable" in the background, and starts over after every merge.
+  for (let i = 0; i < 10 && info.state === 'open' && typeof info.mergeable !== 'boolean'; i++) { wait(); info = api(pull); }
+  if (info.state !== 'open' || info.head?.sha !== sha) throw new Error(`it is closed or its head moved: ${info.state} at ${info.head?.sha}, pinned at ${sha}`);
+  if (!eligible(info)) throw new Error('it is a draft, not into main or from another repo');
+  refuseMethod(info);
+  if (info.mergeable !== true) throw new Error(info.mergeable === false ? 'it conflicts with main' : 'GitHub has not worked out if it is mergeable, so run this again');
+  const checks = hostedChecks(api, sha, info.head.ref);
+  if (checks !== 'green') throw new Error(`All checks is ${checks} at ${sha}`);
+  const all = route => api(`repos/${REPO}/${route}`, ['--paginate', '--slurp']).flat(), reviews = all(`pulls/${pr}/reviews`);
+  if (approvalHeld(reviews)) throw new Error('the Board has requested changes');
+  const { round, blocked } = round4ChairGate(all(`issues/${pr}/comments`), reviews);
+  if (blocked) throw new Error(`round ${round} ended in FIX FIRST and the Board Chair has not ruled (R597)`);
+  if (tier0 && !(info.additions + info.deletions < 150)) throw new Error('tier 0 is under 150 changed lines (RULEBOOK 2.10)');
+  const passed = checkPasses({ receipt: { old: sha }, sha, pr, authors: authorFamilies(info.head.ref, authorFamily), api, need: tier0 ? 1 : 2, what: tier0 ? 'Tier 0' : 'A batch' });
+  return { info, passed };
+}
+
+// Every path a PR touches. A rename touches two.
+function changedFiles(api, pr, count) {
+  const files = api(`repos/${REPO}/pulls/${pr}/files?per_page=100`, ['--paginate', '--slurp']).flat();
+  // GitHub stops listing at 3000 files.
+  if (!files.length || files.length !== count) throw new Error(`GitHub listed ${files.length} of its ${count} changed files, so an overlap could hide`);
+  return new Set(files.flatMap(f => f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename]));
+}
+
+// R598: 2 or 3 ready PRs that share no file land on one green main run. Nothing is written until every PR and main have passed.
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+function postBatch({ prs, signoff, notes, tier0 = [], authorFamily = [], checkOnly = false }, run = gh, { preflight = runPreflight, wait = pause } = {}) {
+  if (prs.length < 2 || prs.length > 3) throw new Error(`A batch is 2 or 3 PRs (R598), not ${prs.length}. Nothing was posted.`);
+  if (!prs.every(({ pr, sha }) => /^[1-9]\d*$/.test(pr) && /^[a-f0-9]{40}$/.test(sha))) throw new Error('Every PR in a batch needs its number and full reviewed SHA, as PR@SHA. Nothing was posted.');
+  const names = prs.map(({ pr }) => pr), twice = names.find((pr, i) => names.indexOf(pr) !== i), stray = tier0.find(pr => !names.includes(pr));
+  if (twice || stray) throw new Error(`PR ${twice ? twice + ' is in the batch twice' : stray + ' is named tier 0 but is not in the batch'}. Nothing was posted.`);
+  if (signoff !== 'no-ryan-signoff') throw new Error('A batch only takes PRs with no-ryan-signoff. Nothing was posted.');
+  const api = (route, flags = []) => JSON.parse(run(['api', '--hostname', 'github.com', route, ...flags]));
+  const ready = ({ pr, sha }) => batchReady({ pr, sha, tier0: tier0.includes(pr), authorFamily, api, wait });
+  const problems = [], touched = new Map(), passes = new Map();
+  // One run shows every problem.
+  const attempt = (name, test) => { try { test(); } catch (error) { problems.push(`${name}: ${error.message.replace(' Nothing was posted.', '')}`); } };
+  for (const { pr, sha } of prs) {
+    attempt(`PR ${pr}`, () => {
+      const { info, passed } = ready({ pr, sha });
+      passes.set(pr, passed.join(' and '));
+      for (const file of changedFiles(api, pr, info.changed_files)) touched.set(file, [...touched.get(file) ?? [], pr]);
+    });
+    attempt(`PR ${pr} preflight`, () => {
+      const { ok, rows } = preflight({ pr, sha }, { gh: run });
+      if (!ok) throw new Error(rows.filter(row => !row.ok).map(row => `${row.name}: ${row.detail}`).join('; ') || 'failed');
+    });
+  }
+  for (const [file, by] of touched) if (by.length > 1) problems.push(`${file} is changed by PRs ${by.join(' and ')}`);
+  // Last, so it is fresh at the first merge. It is not asked again: the batch's own first merge leaves main untested.
+  let main;
+  attempt('main', () => { main = mainChecks(api); if (main.problem) throw new Error(main.problem); });
+  if (problems.length) throw new Error(`Batch refused. Nothing was posted or merged.\n- ${problems.join('\n- ')}`);
+  const about = pr => `PR ${pr} (${tier0.includes(pr) ? 'tier 0, ' : ''}CODE PASS from ${passes.get(pr)})`;
+  if (checkOnly) return `Batch check passed on green main ${main.tip}: ${names.map(about).join(', ')}. No file is shared. Nothing was posted or merged.`;
+  const merged = [];
+  for (const { pr, sha } of prs) {
+    try {
+      if (merged.length) wait();
+      decide({ pr, sha, reviewer: 'board', verdict: 'MERGE', signoff, notes: `${notes.trimEnd()}\n\nBatch (R598) on green main ${main.tip}: ${names.map(about).join(', ')}.`.trim() },
+        run, equiv.compare, { main, recheck: () => ready({ pr, sha }) });
+    } catch (error) {
+      // An auto-merge that was already on can land the PR at the approval, and a request that timed out may have worked.
+      let now;
+      try { now = api(`repos/${REPO}/pulls/${pr}`); } catch { /* now stays unset, which counts as stopped */ }
+      if (!now?.merged || now.head?.sha !== sha) throw new Error(`Batch stopped at PR ${pr}: ${error.message}\nMerged: ${merged.join(', ') || 'none'}. Stopped: ${pr}. Not tried: ${names.slice(merged.length + 1).join(', ') || 'none'}.`);
+    }
+    merged.push(pr);
+  }
+  return `Batch merged: ${names.join(', ')}. The next main checks run tests them together, so wait for it before another merge.`;
+}
+
+// Exports come before the command line: the preflight loads this file again.
+module.exports = { postVerdict, postBatch, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
+
 if (require.main === module) {
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'carry-forward': { type: 'string' }, 'repair-main': { type: 'boolean' },
-      'author-family': { type: 'string', multiple: true } } });
+      'author-family': { type: 'string', multiple: true }, 'check-only': { type: 'boolean' }, tier0: { type: 'string', multiple: true } } });
+    const batch = positionals[0] === 'batch';
+    if (batch ? values['carry-forward'] !== undefined || values['repair-main'] : values['check-only'] || values.tier0) {
+      throw new Error('--check-only and --tier0 only go with batch. --carry-forward and --repair-main never do. Nothing was posted.');
+    }
+    if (batch) {
+      const [signoff, notesFile] = positionals.slice(-2);
+      if (positionals.length < 4) throw new Error('Usage: node tools/pc/review_verdict.js batch PR@SHA PR@SHA [PR@SHA] no-ryan-signoff NOTES_FILE [--check-only] [--tier0 PR]... [--author-family NAME]...');
+      const prs = positionals.slice(1, -2).map(pin => { const [pr, sha = ''] = pin.split('@'); return { pr, sha: sha.toLowerCase() }; });
+      console.log(postBatch({ prs, signoff, notes: readFileSync(notesFile, 'utf8'), tier0: values.tier0, authorFamily: values['author-family'], checkOnly: values['check-only'] }));
+      return;
+    }
     const [pr, sha, reviewer, verdict, signoff, notesFile] = positionals;
     if (positionals.length !== 6) {
       throw new Error('Usage: node tools/pc/review_verdict.js PR SHA neon|board|codex "VERDICT" no-ryan-signoff|hold-for-ryan NOTES_FILE ' +
@@ -618,5 +721,3 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-
-module.exports = { postVerdict, verdictsAt, pinnedSha, splitTag, round4ChairGate, MAIN_IGNORES };
