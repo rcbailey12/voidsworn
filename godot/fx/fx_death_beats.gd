@@ -480,6 +480,15 @@ static func pick_arch(fx, s) -> int:
 	return ARCH_TORCH if h < 25 else (ARCH_SNAP if h < 55 else (ARCH_ROLL if h < 80 else ARCH_POP))
 
 
+# Issue 4441 (Playtest 9 note 003): with the strained death on, a small hull of any faction parts the calm, weighty way, so the
+# two archetypes that fly it off (the torch and the roll) play as a snap or a pop. The id picks which, so ships numbered in a
+# row take turns: their seeded rolls sit close together and would all fall in one band. A forced one still plays as asked.
+static func calm_arch(fx, s) -> int:
+	var a := pick_arch(fx, s)
+	if a in [ARCH_SNAP, ARCH_POP] or s.has_meta("death_arch_force") or not _death().calm_split(fx, s, false): return a
+	return ARCH_SNAP if hash(str(s.id)) % 2 == 0 else ARCH_POP
+
+
 # ---------------------------------------------------------------- the death frame
 
 # Called by fx_death._death_inner on a breaking (not hulk, not Chorus) death, after its timeline is set.
@@ -492,7 +501,7 @@ static func on_death(fx, s, cause: String, T: float, cut_at: float) -> void:
 		"ram": _ram(fx, s, T)
 		"tidal": _tidal(fx, s, T, cut_at)
 	if not s.death_big and not s.squadron and s.faction != "chorus":
-		var a := pick_arch(fx, s)
+		var a := calm_arch(fx, s)
 		s.set_meta("death_arch", a)
 		note(s, "arch_" + ARCH_NAMES[a])
 		if a == ARCH_TORCH:

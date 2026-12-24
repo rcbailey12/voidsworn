@@ -7,7 +7,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   2. The kill camera stops waiting on a late core: a cruiser whose cut never arrives lets the camera go KILL_CORE_LATE
 #      past its planned core, with the core still pending, and kill_hold_until is never INF.
 #   3. The big hold follows the effects' class rule, not the drawn length (the old L >= 14 test).
-#   4. A small Chorus hull parts on the calm damped path; a big Chorus hull keeps its own rupture.
+#   4. A small Chorus hull parts on the calm damped path; a big Chorus hull keeps its own rupture. Issue 4441: a small hull of
+#      every faction takes that path and never the fly-off torch or roll, whatever archetype its id rolls. The old story keeps both.
 #   5. An Eclipse torn face drops the metal cap finish (cap_shade); other factions keep theirs.
 #   6. Prompt keys: options 4 to 9 answer, keypad too, and a rebound Weapon key answers its own option.
 #   7. The combat light scratch is 64-bit; a capital or flagship opening cut queues ahead of smaller hulls.
@@ -348,6 +349,21 @@ func _chorus_calm() -> void:
 	for nd in nodes:
 		damped = damped and is_instance_valid(nd) and nd.has_meta("story_damp")
 	_check(damped, "a small Chorus hull's %d pieces carry the strained death's damping" % nodes.size())
+	for faction: String in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
+		_ship(world, fx, faction, faction, "Frigate", 0.46)
+		var one = fx.ship(faction)
+		var calm: bool = DEATH.calm_split(fx, one, faction == "chorus")
+		var kinds := {}
+		var old := {}
+		for i in 40:
+			one.id = "%s_%d" % [faction, i]
+			kinds[BEATS.calm_arch(fx, one)] = true
+			fx.death_story = false
+			old[BEATS.calm_arch(fx, one)] = true
+			fx.death_story = true
+		one.id = faction
+		_check(calm and kinds.size() == 2 and kinds.has(BEATS.ARCH_SNAP) and kinds.has(BEATS.ARCH_POP) and old.size() == 4,
+			"a small %s hull parts calmly: snap or pop, no torch or roll (%s); the old story keeps all four" % [faction, str(kinds.keys())])
 	world.queue_free()
 	await process_frame
 
