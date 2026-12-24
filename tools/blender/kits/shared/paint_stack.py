@@ -1299,7 +1299,12 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         for o in plug: o['emissive_zone'] = 'plug'
         P = [o for o in P if o not in plug]; G = G + plug
     pad = getattr(S, 'UV_PAD_PX', 0)
-    unwrap(H, .0003, pad, res); unwrap(P, .0004, pad, parts_res)
+    atlas2 = INFO.get('atlas') == 2      # issue 4404: the ship json's "atlas": 2; every other ship takes the paths it always took
+    if atlas2:
+        import atlas_v2
+        INFO['atlas_v2'] = atlas_v2.layout(S, H, P, res, parts_res, diet=INFO.get('atlas_diet', True)); pad = atlas_v2.PAD
+    else:
+        unwrap(H, .0003, pad, res); unwrap(P, .0004, pad, parts_res)
     margin = max(8, pad)
     scene = bpy.context.scene
     if hasattr(S, 'paint_joints'):
@@ -1313,6 +1318,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         tones = part_module_tones(S, objs) if group == 'P' and not hasattr(S, 'surface_layers') else None
         plate_mesh = getattr(S, 'authored_panel_mesh', None) if group == 'H' else None
         J = bake_copy(objs, f'{cell}_{group}_bake', getattr(S, 'ZONE_BY_KIND', None), tones, plate_mesh)
+        if atlas2: atlas_v2.park_copies(J)
         hid = {o.name: o.hide_render for o in objs}
         for o in objs: o.hide_render = True
         for o in I: o.hide_render = True
@@ -1360,7 +1366,10 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
     # soft), not the full specular that flared white on them at the close cameras. glTF writes it as the material's extras.
     if getattr(S, 'SOFT_RIM', True):
         for M_ in (HM, PM): M_['rim_soft'] = 1
+    if atlas2:   # the game reads the micro material libraries on these surfaces, by the slot in each corner's micro_id
+        for M_ in (HM, PM): M_['micro_lib'] = 1
     for objs, M in ((H, HM), (P, PM)):
+        if atlas2: INFO.setdefault('micro_id', []).append(atlas_v2.write_micro_id(S, objs))
         for o in objs:
             o.data.materials.clear(); o.data.materials.append(M); o.data.polygons.foreach_set('material_index', np.zeros(len(o.data.polygons), np.int32))
     glow = {}

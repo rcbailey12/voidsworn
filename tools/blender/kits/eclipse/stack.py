@@ -482,6 +482,15 @@ HAIRLINE = dict(width=.00165, depth=.74)
 GLOW = ('corona', 'ecore', 'lens')
 GLOW_STRENGTH = dict(corona=1.05, ecore=1.35, lens=1.25)     # only for a glow surface the map does not hold (none on E11, E12)
 GLOW_HULL = ('corona',)
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'shade shade2 sglass esmoke',  # polished obsidian
+    1: 'gunv steel iron etrim',  # satin black alloy
+    2: 'violet mauve lilac',  # violet inlay
+    3: 'dark bell eobs',  # matte recess
+    None: 'corona ecore lens',  # lights
+}.items() for zone in zones.split()}
 CORONA = dict(base=1.0, arc=1.1, arc_scale=9.0, arc_band=(.48, .78), breaks_scale=26.0, breaks=(.20, .25), rest_width=.75,
               arc_width=.50, hot=1.25)
 # Gatehouse r20 holds the corona to a thin violet line instead of a bright white stripe.

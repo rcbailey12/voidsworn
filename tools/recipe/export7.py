@@ -444,9 +444,30 @@ def inside_material(srcmat, liner=False):
         destruction['interior_materials'].append(m.name)
     return inside_mats[key]
 
+MICRO = ship.get('atlas') == 2      # issue 4404: this ship's paint carries micro_id (kits/shared/atlas_v2.py); no other export changes
+
+def white_micro_id(me):
+    """plain white corners on a mesh with no micro_id (a glow, a room): the game multiplies the paint by COLOR_0, so what join()
+    puts where one of its meshes has none (white in Blender 4.5.14) must not be left to it. Alpha 255 reads no micro library"""
+    if MICRO and me.color_attributes.get('micro_id') is None:
+        me.color_attributes.new('micro_id', 'BYTE_COLOR', 'CORNER')
+        me.color_attributes['micro_id'].data.foreach_set('color', np.ones(len(me.loops) * 4, np.float32))
+
+def micro_id_on_paint(me):
+    """the thickness modifier copies the hull's corners onto its liner: only the painted atlases keep their slots"""
+    at = me.color_attributes.get('micro_id')
+    if not MICRO or at is None: return
+    paint = np.array([bool(m and m.get('micro_lib')) for m in me.materials] or [False])
+    index = np.empty(len(me.polygons), np.int32); me.polygons.foreach_get('material_index', index)
+    count = np.empty(len(me.polygons), np.int32); me.polygons.foreach_get('loop_total', count)
+    rgba = np.empty(len(me.loops) * 4, np.float32); at.data.foreach_get('color', rgba)
+    rgba.reshape(-1, 4)[np.repeat(~paint[np.minimum(index, len(paint) - 1)], count)] = 1
+    at.data.foreach_set('color', rgba)
+
 def prep(o):
     """a copy of a source mesh with its modifiers applied and its export materials set"""
     c = o.copy(); c.data = o.data.copy(); sc.collection.objects.link(c); bpy.context.view_layer.objects.active = c
+    white_micro_id(c.data)
     if SAC_SEATS and c.data.attributes.get(flank_rig.REGION):
         if SAC_SKINS:
             die('more than one flank rig source mesh')
@@ -811,11 +832,15 @@ if not WING:
 tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # the exporter's own files; kept (nothing is deleted)
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
+for c in [J, *J.children_recursive]:
+    if c.type == 'MESH': micro_id_on_paint(c.data)
+# the exporter's own default writes a colour only when a material's nodes read one, and none of a ship's do
+COLOURS = dict(export_vertex_color='NAME', export_vertex_color_name='micro_id', export_all_vertex_colors=False) if MICRO else {}
 bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True,
                           export_apply=not (SAC_SKINS or GW_FLEX or IRIS_OBJS),
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
-                          export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
+                          export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False, **COLOURS)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))

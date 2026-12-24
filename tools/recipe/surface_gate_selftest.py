@@ -32,24 +32,26 @@ def fixture(folder, defect):
                                                          metallicRoughnessTexture=dict(index=1)))])
     blob = bytearray()
 
-    def array(values):
-        data = np.array(values, dtype='<f4')
+    def array(values, dtype='<f4', kind=5126):
+        data = np.array(values, dtype=dtype)
         i = len(doc['accessors'])
         doc['bufferViews'].append(dict(buffer=0, byteOffset=len(blob), byteLength=data.nbytes))
         blob.extend(data.tobytes())
-        doc['accessors'].append(dict(bufferView=i, componentType=5126, type='VEC%d' % data.shape[1],
+        doc['accessors'].append(dict(bufferView=i, componentType=kind, type='VEC%d' % data.shape[1], normalized=kind != 5126,
                                      count=len(data), min=data.min(0).tolist(), max=data.max(0).tolist()))
         return i
 
-    def mesh(name, pos, uv, normals):
+    def mesh(name, pos, uv, normals, alpha=None):
         i = len(doc['nodes'])
         doc['scenes'][0]['nodes'].append(i)
         doc['nodes'].append(dict(name=name, mesh=i, translation=[0, i, 0]))
         attr = dict(POSITION=array(pos), NORMAL=array(normals), TEXCOORD_0=array(np.array(uv) / SIZE))
+        if alpha is not None:  # a normalized short, as Blender 4.5 writes a byte colour
+            attr['COLOR_0'] = array([[65535, 65535, 65535, alpha * 257]] * len(pos), '<u2', 5123)
         doc['meshes'].append(dict(primitives=[dict(material=0, attributes=attr)]))
 
     pos, uv, normals = [], [], []
-    strips = 24 if defect == 'sliver' else 1
+    strips = 24 if defect in ('sliver', 'hidden', 'unmarked') else 1
     for j in range(strips):
         z = j / strips
         end = z + .9 / strips
@@ -86,6 +88,19 @@ def fixture(folder, defect):
         doc['meshes'][-1]['primitives'][0]['material'] = 1
     if defect == 'tiny':
         mesh('bolt', [(0, 0, 0), (0, 0, .01), (.01, 0, 0)], [(1, 1), (1, 3), (3, 1)], [[0, 1, 0]] * 3)
+    if defect in ('studs', 'hidden', 'unmarked', 'under', 'faked'):
+        # Issue 4404: 400 rivets on one 16 px cell beside the hull. 'unmarked' leaves out their slot, 'under' slides the
+        # cell below the hull's own paint, 'faked' gives the slot to one lone sliver.
+        x, y, wide = (64, 64, 16) if defect == 'under' else (113, 2, 14)
+        tall = 1 if defect == 'faked' else wide
+        for k in range(1 if defect == 'faked' else 400):
+            at = np.array([k % 20, 0, k // 20]) / 20
+            quad = [at + np.array(q) * .001 for q in ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0))]
+            cell = [(x, y), (x, y + tall), (x + wide, y + tall), (x + wide, y)]
+            studs = studs if k else ([], [])
+            studs[0].extend(quad[i] for i in (0, 1, 2, 0, 2, 3))
+            studs[1].extend(cell[i] for i in (0, 1, 2, 0, 2, 3))
+        mesh('studs', *studs, [[0, 1, 0]] * len(studs[0]), None if defect == 'unmarked' else 144)
     doc['buffers'] = [dict(byteLength=len(blob))]
     js = json.dumps(doc).encode()
     js += b' ' * (-len(js) % 4)
@@ -272,6 +287,17 @@ def main():
         run(folder, 'inverted', ['deck_texels'])
         assert run(folder, 'tiny')['tiny_islands'] == 1
         assert run(folder, 'facet')['faceted_edges'] == 1
+        studs = run(folder, 'studs')
+        assert (studs['islands'], studs['strip_copies'], studs['overlap_pct']) == (2, 399, 0), studs
+        hidden = run(folder, 'hidden', ['sliver_area_pct', 'occupancy_pct'])
+        # The planted failure: the same atlas without the slot reads its real slivers as a tenth of their share.
+        unmarked = run(folder, 'unmarked', ['unapproved_overlap_pct', 'sliver_area_pct', 'occupancy_pct'])
+        assert hidden['slivers'] == unmarked['slivers'] == 24, (hidden, unmarked)
+        assert hidden['islands'] == 25 and hidden['strip_copies'] == 399 and unmarked['islands'] == 424
+        assert hidden['sliver_area_pct'] > 90 and unmarked['sliver_area_pct'] < 10, (hidden, unmarked)
+        assert run(folder, 'under', ['unapproved_overlap_pct'])['overlap_pct'] > 2
+        faked = run(folder, 'faked')
+        assert (faked['islands'], faked['slivers'], faked['strip_copies']) == (2, 1, 0), faked
         for defect, metric in [('starved', 'occupancy_pct c26_median'), ('density', 'c26_median'),
                                ('sliver', 'sliver_area_pct occupancy_pct'),
                                ('collapsed', 'collapsed_area_pct occupancy_pct c26_median'),

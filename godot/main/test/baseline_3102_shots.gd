@@ -186,6 +186,8 @@ func _texture() -> void:
 	var report := {"ship": SHIP}
 	for part in ["base", "parts_base"]:
 		var img := _image(base + "%s_%s.jpg" % [SHIP, part])
+		if img == null:   # issue 4404: an "atlas": 2 ship may keep its paint as png
+			img = _image(base + "%s_%s.png" % [SHIP, part])
 		if img == null:
 			report[part] = "missing"
 			continue

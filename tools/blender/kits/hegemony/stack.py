@@ -350,6 +350,15 @@ GLOW = ('hblue', 'hlens', 'hnozzle', 'hlining', 'hwin')
 # The blue line's strips and restrained hull-mounted approach markers are hull trim, not parts (issue 642, issue 2916 R2):
 # their own material, marked hull_surface, so the export check measures breach clearance from the parts and not from them.
 GLOW_HULL = ('hblue', 'hwin')
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'hgrey hgrey2 hpanel hroof',  # satin navy
+    1: 'hmetal htrim hbevel',  # brushed alloy
+    2: 'hinlay',  # pale ceramic
+    3: 'hgunmetal dark nozzle_hgrey nozzle_hgrey2 nozzle_hpanel nozzle_htrim nozzle_hmetal',  # dark mechanism
+    None: 'hblue hlens hnozzle hlining hwin',  # lights
+}.items() for zone in zones.split()}
 
 
 def faction_look():

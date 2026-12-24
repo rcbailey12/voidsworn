@@ -35,7 +35,24 @@ const FILL_SHARE := 0.25
 static func sun_direction(landmark := Vector3.ZERO) -> Vector3:
 	if not landmark.is_zero_approx():
 		return landmark.normalized()
+	var sun := _rig_sun()
+	var up := key_elevation()
+	if is_nan(up) or not ship_look_v2_enabled():
+		return sun
+	return Vector3(sun.x, 0.0, sun.z).normalized() * cos(up) + Vector3.UP * sin(up)
+
+
+static func _rig_sun() -> Vector3:
 	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+
+
+# Issue 4404: VS_KEY_ELEV, in degrees above the board plane, tips V2's key for a comparison shot and keeps its bearing.
+# In radians here; NAN when it is unset, blank or no number, and then the key stays where it is, 7.48 degrees up.
+static func key_elevation() -> float:
+	var raw := OS.get_environment("VS_KEY_ELEV").strip_edges()
+	if not raw.is_valid_float() or not is_finite(raw.to_float()):
+		return NAN
+	return deg_to_rad(clampf(raw.to_float(), 0.0, 89.0))
 
 
 # "aces" (the A3 proof's curve), "agx" (Godot 4.7's AgX). See the README for why the default is what it is.
@@ -507,6 +524,9 @@ static func key_toward(landmark := Vector3.ZERO) -> Vector3:
 # grazing elevation (about 7.5 degrees), so the light falls on the decks (Neon r1 blocker 2: the dead-star disc and the
 # sky's Hollow Sun both sit under the plane, and aimed from there they lit hulls from below).
 static func graze_up() -> float:
+	var up := key_elevation()   # issue 4404: a trial elevation lifts the low suns with the key
+	if not is_nan(up):
+		return sin(up)
 	return absf(V2_KEY_DIR.normalized().y)
 
 

@@ -1,4 +1,5 @@
 """stale_bakes.py on a small fixture repo: which changes make a saved bake stale. CPU only, no Blender."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -168,6 +170,65 @@ class StaleBakes(unittest.TestCase):
         for row in self.shared_statuses(self.base, target).values():
             self.assertEqual(row[3], "REBAKE", row)
             self.assertIn(path, row[4])
+
+    def judged(self, old, new, *rows):
+        """{ship: (status, model files)} of the three fixture ships, with REVIEWED_KIT_EDITS holding only rows."""
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        with patch.object(stale_bakes, "REVIEWED_KIT_EDITS", set(rows)):
+            got = {ship: stale_bakes.judge(ship, old, new) for ship in ("voidsworn_S1", "deathless_E11", "ithar_G1")}
+        return {ship: (status, hits["model"]) for ship, (status, hits) in got.items()}
+
+    def opted(self, more):
+        """more, plus deathless_E11 asking for atlas layout v2."""
+        recipe = "tools/recipe/ships/deathless_E11.json"
+        return {recipe: json.dumps({**json.loads(FILES[recipe]), "atlas": 2}), **more}
+
+    def test_reviewed_kit_edit_rebakes_only_the_ships_that_opt_in(self):
+        # Issue 4404: one coordinated edit of the shared paint, off for every ship json without "atlas": 2.
+        path = "tools/blender/kits/shared/paint_stack.py"
+        before, after = FILES[path], FILES[path] + "if v2:\n    X = 2\n"
+        row = (path, *(hashlib.sha256(t.encode()).hexdigest() for t in (before, after)))
+        old, new = self.change(self.opted({})), self.change(self.opted({path: after}))
+        got = self.judged(old, new, row)
+        self.assertEqual({s: v[0] for s, v in got.items()},
+                         {"voidsworn_S1": "CURRENT", "deathless_E11": "REBAKE", "ithar_G1": "CURRENT"})
+        self.assertEqual(got["deathless_E11"][1], [path])
+        # one byte more on either side, the row turned round, and no row at all
+        for start, end in ((before, after + "#"), (before + "#", after), (after, before)):
+            a, b = (self.change(self.opted({path: text})) for text in (start, end))
+            self.assertEqual({v[0] for v in self.judged(a, b, row).values()}, {"REBAKE"}, end)
+        self.assertEqual({v[0] for v in self.judged(old, new).values()}, {"REBAKE"})
+        # a second changed file is still seen beside a reviewed one
+        both = self.change(self.opted({path: after, "tools/recipe/gamedata.py": "T = 2\n"}))
+        self.assertEqual(self.judged(old, both, row)["voidsworn_S1"], ("REBAKE", ["tools/recipe/gamedata.py"]))
+
+    def test_the_atlas_layout_feeds_only_the_ships_that_opt_in(self):
+        paint, layout = "tools/blender/kits/shared/paint_stack.py", "tools/blender/kits/shared/atlas_v2.py"
+        guarded = ("def run():\n    atlas2 = INFO.get('atlas') == 2\n    if atlas2:\n        import atlas_v2\n"
+                   "    else:\n        pass\n")
+        real = (HERE.parent / "blender/kits/shared/paint_stack.py").read_text(encoding="utf-8")
+        for text, feeds_all in ((guarded, False),
+                                (real, False),          # the file itself, where another name once hid the switch
+                                (guarded + "import atlas_v2\n", True),
+                                (guarded + "from atlas_v2 import layout\n", True),
+                                (guarded.replace("== 2", ">= 0"), True),
+                                (guarded.replace("    if atlas2", "    atlas2 = True\n    if atlas2"), True),
+                                (guarded.replace("if atlas2", "if not atlas2"), True),
+                                (guarded + "F = 'atlas_v2.py'\n", True)):
+            old, new = (self.change(self.opted({paint: text, layout: f"PAD = {pad}\n"})) for pad in (8, 9))
+            got = {s: v[0] for s, v in self.judged(old, new).items()}
+            self.assertEqual(got.pop("deathless_E11"), "REBAKE", text[-200:])
+            self.assertEqual(set(got.values()), {"REBAKE" if feeds_all else "CURRENT"}, text[-200:])
+
+    def test_the_reviewed_table_holds_whole_digests(self):
+        import stale_bakes
+        paths = {path for path, _, _ in stale_bakes.REVIEWED_KIT_EDITS}
+        self.assertLessEqual({"tools/blender/kits/shared/paint_stack.py", "tools/blender/r209/bake_sheet.py",
+                              "tools/recipe/export7.py"}, paths)
+        for path, old, new in stale_bakes.REVIEWED_KIT_EDITS:
+            self.assertRegex(old + new, "^[0-9a-f]{128}$")
+            self.assertNotEqual(old, new, path)
 
     def test_faction_kit_and_pipeline_changes_need_rebake(self):
         for rel in ("tools/blender/kits/voidsworn/parts.py", "tools/recipe/gamedata.py",

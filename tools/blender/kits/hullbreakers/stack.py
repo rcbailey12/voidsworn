@@ -485,6 +485,15 @@ def _zone_of(nt):
 # glowing zones keep their own emissive surface: engine throat and bell lining in the faction's engine colour, running lights
 # in its accent (godot/fx/faction_looks.json corsair, the game's one home for them); dim, never bright (factions.md)
 GLOW = ('glow', 'ember', 'light', 'lamp', 'slit_a', 'slit_b', 'slit_c')     # lamp: the warm deck lights inside a hangar mouth (R240)
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'blood rust violet lilac',  # rolled oxide
+    1: 'steel iron iron_edge iron_bay iron_weld pale',  # bare plate
+    2: 'soot soot2 dark bell',  # scorched iron
+    3: 'brass brass_strap dish warhead slit_frame',  # salvage panel
+    None: 'glow ember light lamp slit_a slit_b slit_c',  # lights
+}.items() for zone in zones.split()}
 # slit_a to slit_c: the salvaged slits' lenses (plating.py, issue 2409; SLITS below)
 # engine throat and bell lining (R228 item 5, Board review of the PC run: the bells were filled with a flat peach disc): the throat
 # a hot red-orange deep in the bell, the lining a dimmer deep red toward the lip, so the dark rim and lip read; never blown out

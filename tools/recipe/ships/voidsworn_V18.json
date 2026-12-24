@@ -9,6 +9,7 @@
   "shape_ref_yaw": null,
   "hull": "sheet_hull",
   "bake": "stack",
+  "atlas": 2,
   "destruct_v2": true,
   "check_engine_openings": true,
   "cell": "V18",

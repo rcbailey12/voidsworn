@@ -15,6 +15,8 @@ extends SceneTree
 #   11 frame          no hull shader writes TANGENT or BINORMAL
 #   12 no bad number  a blend so sharp that no plane counts, a collapsed normal and a mesh without tangents still give a colour
 #   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
+#   14 damage template  fx.gd hull_damage_template(): plain, hybrid and coated-again paint never share one, and the same paint does
+#   15 key elevation  VS_KEY_ELEV unset, blank or no number leaves the V2 key as it was; 14 tips it to 14 degrees on its own bearing
 #   refit             a hull fitted to another size keeps its wrapper, unless anything else about it changed too
 #   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
 #                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays,
@@ -648,6 +650,71 @@ func _check_pilot_off() -> void:
 	OS.unset_environment(SURF.ENV_TOGGLE)
 	fx.release()
 	fx.free()
+
+
+# ---------------------------------------------------------------- 14, one damage template per look
+
+func _check_template() -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.setup({"quality": "max"})
+	fx.manual = true
+	for on in [true, false]:
+		_pilot(on)
+		var row := "14 damage template, pilot %s: " % ("on" if on else "off")
+		var paint := _fitted("meridian")
+		var plain: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false)
+		var plain_dying: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false, true)
+		_check(plain.get_shader_parameter("hull_hybrid") != true, row + "a hull that does not opt in keeps its grain")
+		_check(fx.hull_damage_template(paint, 9.5, false) == plain and fx.hull_damage_template(paint, 9.5, false, true) == plain_dying,
+			row + "asking again for the same paint gives the same two templates")
+		# the very same material opts in: the game reads a new file into a paint it already holds
+		paint.set_meta("extras", {"micro_lib": 1})
+		var hybrid: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false)
+		var hybrid_dying: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false, true)
+		_check(hybrid != plain and hybrid.get_shader_parameter("hull_hybrid") == true and hybrid.get_shader_parameter("micro_a") == LOOK.micro_arrays("meridian")[0],
+			row + "opted in, it gets a template with its micro-materials, not the plain one")
+		_check(hybrid_dying != plain_dying and hybrid_dying.get_shader_parameter("hull_hybrid") == true, row + "and so does its power-down template")
+		_check(fx.hull_damage_template(SURF.wrap(paint), 9.5, false) == hybrid, row + "the wrapper finds its source's template")
+		# coated again
+		paint.set_meta("extras", {"micro_lib": 1, "coat": 0.11})
+		var coated: ShaderMaterial = fx.hull_damage_template(paint, 9.5, false)
+		_check(coated != hybrid and (not on or is_equal_approx(coated.get_shader_parameter("hull_coat"), 0.11)), row + "coated again, it gets a template with the new coat")
+		paint.set_meta("extras", {})
+		_check(fx.hull_damage_template(paint, 9.5, false) == plain, row + "and opted out again it has its first one back")
+	OS.unset_environment(SURF.ENV_TOGGLE)
+	fx.release()
+	fx.free()
+
+
+# ---------------------------------------------------------------- 15, the comparison key
+
+const KEY_ELEV := "VS_KEY_ELEV"
+
+func _check_key_elevation() -> void:
+	var was := OS.get_environment(KEY_ELEV) if OS.has_environment(KEY_ELEV) else ""
+	var v2_was: int = LOOK.v2_force
+	LOOK.v2_force = 1
+	var sun := -Vector3(-0.70, -0.13, -0.70).normalized()
+	OS.unset_environment(KEY_ELEV)
+	_check(LOOK.sun_direction() == sun and LOOK.graze_up() == absf(sun.y), "15 key elevation: unset, the V2 key and its grazing angle are main's to the last bit")
+	for raw in ["", "  ", "steep", "nan", "inf", "14deg"]:
+		OS.set_environment(KEY_ELEV, raw)
+		_check(LOOK.sun_direction() == sun and LOOK.graze_up() == absf(sun.y), "15 key elevation: '%s' is no angle and changes nothing" % raw)
+	for deg in [14.0, 7.5, 30.0, 0.0]:
+		OS.set_environment(KEY_ELEV, str(deg))
+		var ray := LOOK.sun_direction()
+		var turn := Vector2(ray.x, ray.z).angle_to(Vector2(sun.x, sun.z))
+		_check(ray.is_normalized() and absf(rad_to_deg(asin(ray.y)) - deg) < 1e-3 and absf(turn) < 1e-5, "15 key elevation: %s stands the key %s degrees up on its own bearing (%s)" % [deg, deg, ray])
+		_check(absf(LOOK.graze_up() - sin(deg_to_rad(deg))) < 1e-6 and absf(LOOK.graze_dir(Vector3(0.3, -0.4, 0.8)).y - LOOK.graze_up()) < 1e-6,
+			"15 key elevation: and a sky sun under the board grazes it at %s degrees too" % deg)
+	OS.set_environment(KEY_ELEV, "14")
+	var landmark := Vector3(0.2, 0.9, -0.1)
+	_check(LOOK.sun_direction(landmark) == landmark.normalized(), "15 key elevation: a battle with its own Hollow Sun keeps that sun's ray")
+	_check(LOOK.V2_KEY_DIR == Vector3(-0.70, -0.13, -0.70), "15 key elevation: the calibrated key itself is untouched")
+	LOOK.v2_force = v2_was
+	OS.unset_environment(KEY_ELEV)
+	if not was.is_empty(): OS.set_environment(KEY_ELEV, was)
 
 
 # ---------------------------------------------------------------- 4 and 9, wreck and popped plate
@@ -1348,6 +1415,8 @@ func _run() -> void:
 	_check_binding()
 	_check_refit()
 	_check_pilot_off()
+	_check_template()
+	_check_key_elevation()
 	_check_plate_tone()
 	_check_pieces()
 	_check_shaders()

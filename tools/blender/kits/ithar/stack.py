@@ -1024,6 +1024,15 @@ GLOW = {
     'gw_light': (LIGHT, 1.4),
     'gw_beam': (BEAM, 2.6),
 }
+# Issue 4404: the micro material slot of every zone, as micro_libs.json maps it (tools/recipe/make_micro_libs.py). None is a
+# light. Only an "atlas": 2 ship reads this.
+MICRO_BY_ZONE = {zone: slot for slot, zones in {
+    0: 'gw_pearl cd5_frame cd5_clear',  # pearl glass
+    1: 'gw_silver cd5_silver',  # etched silver
+    2: 'gw_mosaic cd5_amber cd5_violet cd5_green gw_gem_amber gw_gem_violet gw_gem_green',  # stained glass
+    3: 'gw_smoke gw_lance gw_prism_lens',  # frosted crystal
+    None: 'gw_drive gw_drive_cut gw_drive_core gw_reflector gw_crystal gw_white_core gw_tip gw_light gw_beam',  # lights
+}.items() for zone in zones.split()}
 
 
 def _attr(nt, name):
