@@ -44,8 +44,9 @@ const harnessRows = ['janitor_r505_tests', 'lane_tools_refresh_selftest', 'opus_
 write(path.join(path.dirname(runner), 'janitor_r505_tests.js'), "console.log('PASS: harness fixture ran');\n");
 write(path.join(path.dirname(runner), 'opus_job_head_tests.js'), "console.log('PASS ps1 fixtures: harness fixture ran');\n");
 // Preloaded into a run, this gives either host the other one's platform branch.
+// Load os first: it reads the platform once, and a claimed win32 would break os.tmpdir() on Linux.
 const platformShim = path.join(root, 'platform-shim.js');
-write(platformShim, "Object.defineProperty(process, 'platform', { value: process.env.CHECKS962_PLATFORM });\n");
+write(platformShim, "require('os');\nObject.defineProperty(process, 'platform', { value: process.env.CHECKS962_PLATFORM });\n");
 const onPlatform = platform => ({ CHECKS962_PLATFORM: platform,
   NODE_OPTIONS: '--require ' + JSON.stringify(platformShim.replace(/\\/g, '/')) });
 // Supply tiny successful rows and a known finding for the CLI's explicitly registered checks too.
