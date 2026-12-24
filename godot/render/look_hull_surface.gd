@@ -23,7 +23,8 @@ const FactionIds := preload("res://rules/faction_ids.gd")
 const ENV_TOGGLE := "VS_VISUAL_PILOT_B"
 const META_WRAPPED := "look_surface_wrapped"   # on the wrapper
 const META_REF := "look_surface_ref"           # on the source: WeakRef to its wrapper
-const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was bound from
+const META_STAMP := "look_surface_stamp"       # on the wrapper: what it was made from, written once
+const META_FIT := "look_surface_fit"           # on the wrapper: its grain scale, the one thing a refit moves
 const MICRO_KEY := "micro_lib"                 # glTF material extra: 1 opts this surface into the faction's micro-materials (issue 4396)
 const LOOK_METAS := ["look_hull", "look_rim_soft", "look_rim_none"]   # read off the live material by render/look_rim.gd
 
@@ -234,7 +235,7 @@ static func wrap(mat: Material) -> Material:
 	var ref: WeakRef = src.get_meta(META_REF) if src.has_meta(META_REF) else null
 	var kept: ShaderMaterial = ref.get_ref() as ShaderMaterial if ref != null else null
 	# A copied material carries its original's reference along, so the wrapper must also name this very source.
-	if kept != null and source_of(kept) == src and kept.get_meta(META_STAMP, 0) == stamp:
+	if kept != null and source_of(kept) == src and kept.get_meta(META_STAMP, 0) == stamp and kept.get_meta(META_FIT, Vector3.ZERO) == src.uv2_scale:
 		return kept
 	# By path, not preload: fx_hull.gd preloads look.gd, which preloads this file.
 	var made: ShaderMaterial = load("res://fx/fx_hull.gd").intact_material(src)
@@ -243,6 +244,7 @@ static func wrap(mat: Material) -> Material:
 	made.set_meta("fx_hull_source", src)
 	made.set_meta(META_WRAPPED, true)
 	made.set_meta(META_STAMP, stamp)
+	made.set_meta(META_FIT, src.uv2_scale)
 	for meta in LOOK_METAS:
 		if src.has_meta(meta):
 			made.set_meta(meta, src.get_meta(meta))
@@ -250,19 +252,19 @@ static func wrap(mat: Material) -> Material:
 	return made
 
 
-# LOOK.detail_fit() moved the source's grain: the wrapper follows, and its stamp with it, so the next wrap() reuses it. The
-# stamp keeps the pilot the wrapper was made with, not the one that is on now.
+# LOOK.detail_fit() moved the source's grain: the wrapper follows, so the next wrap() reuses it. Its stamp stays as it was made:
+# the source may have changed in other ways since, and a refit brings none of those along.
 static func refit(worn: Material, src: BaseMaterial3D) -> void:
 	(worn as ShaderMaterial).set_shader_parameter("hull_detail_scale", src.uv2_scale)
-	worn.set_meta(META_STAMP, _stamp(src, (worn as ShaderMaterial).get_shader_parameter("hull_pilot") == 1.0))
+	worn.set_meta(META_FIT, src.uv2_scale)
 
 
-# What may change on a source after it was wrapped: the fit, the bent normal map, the light, the authored coat and the
-# micro-materials (issue 4396: the opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is wrapped
-# with it on or off, and the two are not the same material.
-static func _stamp(m: BaseMaterial3D, pilot := enabled()) -> int:
+# What may change on a source after it was wrapped, all but the fit (META_FIT): the bent normal map, the light, the authored coat
+# and the micro-materials (issue 4396: the opt-in, and which arrays it was bound to). Also the pilot itself: a hybrid hull is
+# wrapped with it on or off, and the two are not the same material.
+static func _stamp(m: BaseMaterial3D) -> int:
 	var micro := _micro(m) if _opts_in(m) else []
-	return hash([pilot, m.uv2_scale, m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
+	return hash([enabled(), m.normal_scale, m.roughness, m.metallic, m.metallic_specular, m.rim, m.ao_light_affect,
 		m.albedo_color, m.emission_enabled, m.emission_energy_multiplier, m.emission,
 		m.bent_normal_texture.get_instance_id() if m.bent_normal_enabled and m.bent_normal_texture != null else 0,
 		m.get_meta("look_ao_floor", 0.0), _extras(m).get("coat"), _extras(m).get("coat_rough"),

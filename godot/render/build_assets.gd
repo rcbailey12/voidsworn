@@ -2105,9 +2105,10 @@ static func _micro_row(key: String, outs: Dictionary) -> Dictionary:
 
 
 # A row whose three hashes are all there: a file that is missing or cannot be read has none, and never counts as unchanged.
+# Digits only: is_valid_hex_number() would take a sign for one of the 64.
 static func _micro_whole(row: Variant) -> bool:
 	return row is Dictionary and ["key", "a", "n"].all(func(k: String) -> bool:
-		return row.get(k) is String and row[k].length() == 64 and row[k].is_valid_hex_number())
+		return row.get(k) is String and row[k].length() == 64 and row[k].lstrip("0123456789abcdefABCDEF").is_empty())
 
 
 # The slot a library entry names, or -1. JSON gives whole numbers as floats, and int() would turn -0.5, "0" and true into slots.

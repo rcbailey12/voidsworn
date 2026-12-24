@@ -15,6 +15,7 @@ extends SceneTree
 #   11 frame          no hull shader writes TANGENT or BINORMAL
 #   12 no bad number  a blend so sharp that no plane counts, a collapsed normal and a mesh without tangents still give a colour
 #   13 pilot off      VS_VISUAL_PILOT_B=0: a hybrid hull is drawn by the hull shader from ShipView.setup() on, with the pilot out
+#   refit             a hull fitted to another size keeps its wrapper, unless anything else about it changed too
 #   baker             build_assets.gd bake_micro_arrays() and LOOK.micro_arrays() for all six factions, on 128 pixel cuts of the real
 #                     tiles: layer order, linear and Toksvig mips, incremental, sliced, pruned, a missing tile, missing arrays,
 #                     a damaged array, a library with a faction or a slot missing, a slot that is no whole number, a library that
@@ -538,6 +539,45 @@ func _check_binding() -> void:
 	var fresh := LOOK.micro_arrays("eclipse").map(func(t: Texture2DArray) -> Resource: return ResourceLoader.load(t.resource_path, "", ResourceLoader.CACHE_MODE_IGNORE))
 	LOOK._micro["deathless"] = fresh
 	_check(SURF.wrap(paint) != second and (SURF.wrap(paint) as ShaderMaterial).get_shader_parameter("micro_a") == fresh[0], "and when the arrays are baked and loaded again")
+
+
+# LOOK.detail_fit() moves a worn wrapper's grain and nothing else. Whatever changed under the wrapper before it, the next wrap()
+# makes a new one, and that one agrees with the damage surface the hull would get now, so the first hit switches nothing.
+func _check_refit() -> void:
+	OS.unset_environment(SURF.ENV_TOGGLE)
+	var stem := FactionIds.stem("meridian")
+	var baked := LOOK.micro_arrays("meridian")
+	var again := baked.map(func(t: Texture2DArray) -> Resource: return ResourceLoader.load(t.resource_path, "", ResourceLoader.CACHE_MODE_IGNORE))
+	var changes := {   # what changes: [the hull's extras before, the change, whether it is hybrid after]
+		"nothing changed, hybrid": [{"micro_lib": 1}, func(_p: Material) -> void: pass, true],
+		"nothing changed, plain": [{}, func(_p: Material) -> void: pass, false],
+		"it opted out": [{"micro_lib": 1}, func(p: Material) -> void: p.set_meta("extras", {"micro_lib": 0}), false],
+		"it opted in": [{}, func(p: Material) -> void: p.set_meta("extras", {"micro_lib": 1}), true],
+		"both arrays were replaced": [{"micro_lib": 1}, func(_p: Material) -> void: LOOK._micro[stem] = again, true],
+		"its coat was authored": [{"micro_lib": 1}, func(p: Material) -> void: p.set_meta("extras", {"micro_lib": 1, "coat": 0.1}), true],
+		"the pilot was turned off": [{"micro_lib": 1}, func(_p: Material) -> void: _pilot(false), true],
+	}
+	for what: String in changes:
+		for fits: Array in [[9.0], [FIT], [9.0, FIT]]:   # to a new size, to the size it had, and there and back
+			var paint := _fitted("meridian", changes[what][0])
+			var worn := SURF.wrap(paint) as ShaderMaterial
+			changes[what][1].call(paint)
+			for k: float in fits: LOOK.detail_fit(worn, k)
+			var moved: bool = worn.get_shader_parameter("hull_detail_scale") == paint.uv2_scale
+			var next := SURF.wrap(paint) as ShaderMaterial
+			var hurt := HULL.damage_material(paint, Transform3D.IDENTITY, {}, 9.5, false)
+			var differs := PackedStringArray()
+			for row in next.shader.get_shader_uniform_list():
+				if next.get_shader_parameter(row["name"]) != hurt.get_shader_parameter(row["name"]): differs.append(row["name"])
+			_check(moved and differs.is_empty() and (next == worn) == what.begins_with("nothing") and (next.get_shader_parameter("hull_hybrid") == true) == changes[what][2]
+				and SURF.wrap(paint) == next, "refit to %s after %s: the wrapper is %s, and the first hit changes no hull uniform %s" % [fits, what, "kept" if next == worn else "remade", differs])
+			LOOK._micro[stem] = baked
+			OS.unset_environment(SURF.ENV_TOGGLE)
+	var paint := _fitted("meridian")
+	var small := SURF.wrap(paint)
+	LOOK.detail_fit(paint, 9.0)
+	_check(SURF.wrap(paint) != small and (SURF.wrap(paint) as ShaderMaterial).get_shader_parameter("hull_detail_scale") == paint.uv2_scale,
+		"refit of the paint alone: its wrapper did not follow, so the next one is made at the new size")
 
 
 # ---------------------------------------------------------------- 13, pilot off
@@ -1192,6 +1232,11 @@ func _check_refresh(ships: String, lib: Dictionary) -> void:
 			_check(got[0] == 0 and got[1] == true and got[2] == 6, "exit code: and the next run repairs it %s" % [got])
 	_check([0, 4, 0.0, 4.0].map(BUILD_ASSETS._micro_slot) == [0, 4, 0, 4] and [-1, 5, -0.5, 1.5, 4.5, 5.0, NAN, INF, -INF, "0", "", true, false, null, [], {}].all(
 		func(raw: Variant) -> bool: return BUILD_ASSETS._micro_slot(raw) == -1), "exit code: a slot is a whole number from 0 to 4 and nothing else")
+	var sha := "0123456789abcdef".repeat(4)
+	var whole := {"key": sha, "a": sha.to_upper(), "n": sha}
+	_check(BUILD_ASSETS._micro_whole(whole) and ["+" + sha.left(63), "-" + sha.left(63), "0x" + sha.left(62), " " + sha.left(63), sha.left(63) + "g", sha.left(63), sha + "0", "", 5, null].all(
+		func(bad: Variant) -> bool: return whole.keys().all(func(k: String) -> bool: return not BUILD_ASSETS._micro_whole(whole.merged({k: bad}, true)))),
+		"exit code: a hash is 64 hex digits, with no sign or prefix, and nothing else")
 	_check_lost_library(ships, gen, run)
 	logger.claim("could not be baked")
 	logger.claim("is not a micro library")
@@ -1301,6 +1346,7 @@ func _run() -> void:
 	_check_finish(hybrid)
 	_check_numbers(hybrid)
 	_check_binding()
+	_check_refit()
 	_check_pilot_off()
 	_check_plate_tone()
 	_check_pieces()
