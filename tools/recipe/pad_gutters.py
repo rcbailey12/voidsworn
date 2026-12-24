@@ -64,7 +64,7 @@ FLAT = (128, 128, 255)
 CLAMP, MIRROR, REPEAT = 33071, 33648, 10497     # glTF sampler wrap modes
 FAR = 1 << 15           # further than any two texels of a map are apart; its square twice over fits 32 bits
 COMPONENT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-WIDTH = {'SCALAR': 1, 'VEC2': 2}
+INDEX = (5121, 5123, 5125)       # the component types that vertex numbers may have
 BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
             Image.DecompressionBombError)
 
@@ -76,8 +76,8 @@ class PadError(Exception):
 # ---------- the glb: which UV triangles use which map ----------
 
 def item(g, name, i):
-    """a numbered entry of the glb; Python would read -1 as the last one"""
-    if i < 0:
+    """a numbered entry of the glb; Python would read -1 as the last one and true as 1"""
+    if type(i) is not int or i < 0:
         raise IndexError(f'"{name}" has no entry {i}')
     return g[name][i]
 
@@ -89,27 +89,43 @@ def whole(n):
     return n
 
 
+def check_buffer(path, g, blob):
+    """a glb that is cut off, or whose buffer is not the size it says, is never written to"""
+    read_json_chunk(path)       # the lengths of the file and of every chunk
+    for buffer in g.get('buffers', [])[:1]:
+        if 'uri' not in buffer and not 0 <= len(blob) - whole(buffer['byteLength']) <= 3:      # padded to 4 bytes
+            raise PadError(f'the glb says its buffer has {buffer["byteLength"]} bytes, and it has {len(blob)}')
+
+
 def view_span(g, blob, i):
     """(bufferView, its first byte in the blob, its length), which must lie inside the glb's own buffer"""
     view = item(g, 'bufferViews', i)
     start, length = whole(view.get('byteOffset', 0)), whole(view['byteLength'])
     if whole(view['buffer']) != 0 or 'uri' in item(g, 'buffers', 0):
         raise PadError(f'bufferView {i} is not in the buffer that the glb holds')
-    if start + length > min(whole(g['buffers'][0]['byteLength']), len(blob)):
-        raise PadError(f'the glb is cut off: bufferView {i} runs past the end of its buffer')
+    if start + length > whole(g['buffers'][0]['byteLength']):
+        raise PadError(f'bufferView {i} runs past the end of its buffer')
     return view, start, length
 
 
-def accessor(g, blob, i):
+def accessor(g, blob, i, index=False):
+    """the numbers of an accessor: vertex numbers (index) or UVs"""
     a = item(g, 'accessors', i)
     if 'sparse' in a or 'bufferView' not in a:
         raise PadError(f'accessor {i} is sparse or compressed, which this tool does not read')
     view, start, length = view_span(g, blob, a['bufferView'])
-    dtype, n = np.dtype(COMPONENT[a['componentType']]), WIDTH[a['type']]
+    if a['type'] != ('SCALAR' if index else 'VEC2') or index and (
+            a['componentType'] not in INDEX or a.get('normalized') or 'byteStride' in view):
+        raise PadError(f'accessor {i} does not hold plain {"vertex numbers" if index else "UVs"}')
+    dtype, n = np.dtype(COMPONENT[a['componentType']]), 1 if index else 2
     offset, count, size = whole(a.get('byteOffset', 0)), whole(a['count']), dtype.itemsize * n
     stride = whole(view.get('byteStride', size))
-    if stride < size or offset + stride * (count - 1) + size > length:
-        raise PadError(f'accessor {i} runs past the end of its bufferView, or its entries overlap')
+    if 'byteStride' in view and (stride % 4 or not size <= stride <= min(252, length)):      # the glTF limits
+        raise PadError(f'accessor {i} has a stride of {stride} bytes, which is not allowed')
+    if offset % dtype.itemsize or (start + offset) % dtype.itemsize:
+        raise PadError(f'accessor {i} does not start on a whole number')
+    if offset > length or count and offset + stride * (count - 1) + size > length:
+        raise PadError(f'accessor {i} runs past the end of its bufferView')
     out = np.ndarray((count, n), dtype, blob, start + offset, (stride, dtype.itemsize))
     if a.get('normalized'):
         return np.maximum(out.astype(np.float64) / np.iinfo(dtype).max, -1)
@@ -121,7 +137,7 @@ def corners(g, blob, prim, count):
     mode = prim.get('mode', 4)
     if mode not in (4, 5, 6):
         return np.zeros((0, 3), np.int64)
-    index = accessor(g, blob, prim['indices'])[:, 0].astype(np.int64) if 'indices' in prim else np.arange(count)
+    index = accessor(g, blob, prim['indices'], index=True)[:, 0].astype(np.int64) if 'indices' in prim else np.arange(count)
     if index.size and (index.min() < 0 or index.max() >= count):
         raise PadError('a triangle names a vertex that is not there')
     if mode == 4:
@@ -192,10 +208,13 @@ def read_ship(folder):
             g, blob = read_glb(path)
             check_lists(g, 'images', 'textures', 'samplers', 'materials', 'meshes', 'accessors', 'bufferViews', 'buffers',
                         'nodes')
+            check_buffer(path, g, blob)
             docs.append((path, g, blob))
             prims = {}
             for m, mesh in enumerate(g.get('meshes', [])):
                 for p, prim in enumerate(mesh['primitives']):
+                    if 'material' in prim:
+                        item(g, 'materials', prim['material'])
                     prims.setdefault(prim.get('material'), []).append((n, m, p))
             for k, material in enumerate(g.get('materials', [])):
                 for role, ref in slots(material):
@@ -419,19 +438,22 @@ def grow(mask, steps, loop=(False, False)):
     return mask
 
 
-def thickness(tri, shape):
-    """(twice the area of every triangle in square texels, whether it is a sliver or has no area at all)"""
-    edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
-    area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
-    return area, area < SLIVER * np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)
+def split(parts, shape):
+    """the UV triangles of every wrap mode, as (solid ones, slivers); one with no area reads no texel and is left out. Before
+    clamping: that turns whatever lies past the edge of the map into a strip one texel wide"""
+    solid, slivers = {}, {}
+    for wrap, tri in parts.items():
+        edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
+        area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+        thick = area / np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)      # texels
+        solid[wrap], slivers[wrap] = tri[thick >= SLIVER], tri[(thick < SLIVER) & (thick > 1e-6)]
+    return solid, slivers
 
 
 def coverage(parts, shape):
     """(texels on an island, texels that only slivers cover)"""
-    tri = unwrap(parts, shape)
-    area, thin = thickness(tri, shape)
-    solid = raster(tri[~thin], shape)
-    slivers = raster(tri[thin & (area > 1e-9)], shape) & ~solid
+    solid, slivers = (raster(unwrap(some, shape), shape) for some in split(parts, shape))
+    slivers &= ~solid
     return solid | slivers, slivers
 
 
@@ -452,14 +474,21 @@ def black(a, level):
     return peak(colour(a)) <= level
 
 
+def spread(mask, island, steps, loop):
+    """the mask grown step by step inside the islands, so it never jumps a gap to the island beside it"""
+    for _ in range(steps):
+        mask = grow(mask, 1, loop) & island
+    return mask
+
+
 def seeds(island, slivers, pixels, loop):
     """island texels whose value may be copied outward in this map; the ones left out are still never changed"""
     beside = grow(island & ~slivers, 1, loop)     # a sliver's texel gives way to solid paint beside it
-    # Black on the rim only, with paint just inside it, was never baked, nor was a black sliver. Black that carries on into
-    # the island is really black. Another map cannot tell: each is baked by itself.
+    # Black on the rim only, with paint just inside it on the same island, was never baked, nor was a black sliver. Black
+    # that carries on into the island is really black. Another map cannot tell: each is baked by itself.
     dark = island & black(pixels, JPEG_BLACK)     # one level for both formats: a JPEG is stored as PNG and checked again
     rim = island & grow(~island, 2, loop)
-    unbaked = dark & rim & grow(island & ~dark, 3, loop) & ~grow(dark & ~rim, 2, loop)
+    unbaked = dark & rim & spread(island & ~dark, island, 3, loop) & ~grow(dark & ~rim, 2, loop)
     return island & ~(slivers & (beside | dark)) & ~unbaked
 
 
@@ -509,6 +538,26 @@ def nearest(seed, island, reach, loop):
     return tuple(np.concatenate(part) for part in zip(*found))
 
 
+def paint_for(near, seed, island, reach, loop):
+    """(gutter texels, the nearest seed of each, the squared distance to the nearest island texel): --pad counts from the
+    edge of the island, though its rim may hold no paint. near: nearest(island, island, reach, loop)"""
+    at, source, distance = near
+    if not seed.any():
+        return (at[:0],) * 3
+    if np.array_equal(seed, island):
+        return near
+    found = np.full(seed.size, -1, np.int32)
+    todo = np.zeros(seed.shape, bool)
+    todo.reshape(-1)[at] = True
+    for far in (reach + 8, 2 * max(seed.shape)):       # nearly all have paint just inside the rim; a black sliver may not
+        here, source, _ = nearest(seed, ~todo, far, loop)
+        found[here] = source
+        todo.reshape(-1)[here] = False
+        if not todo.any():
+            break
+    return at, found[at], distance
+
+
 # ---------- padding and its measures ----------
 
 def stray(pixels, fmt, far, repeats):
@@ -523,14 +572,14 @@ def stray(pixels, fmt, far, repeats):
 
 def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
     """the (texels, sources) of an earlier run with a larger pad, or None: island paint in every texel out to one distance
-    from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad: every ring of
-    texels out to that distance must hold at least as much paint as holes, or a few specks would pass for a wide pad"""
+    from the islands, and flat beyond it. holes: black texels to be filled, which are no evidence of a pad. The pad ends at
+    the first ring of texels with more black and flat texels than paint, or a few specks would pass for a wide pad"""
     lossy = fmt == 'JPEG'
     limit, spare = (JPEG_BLACK, UNPADDED_MAX / 100 * far.sum()) if lossy else (0, 0)
     texels = colour(pixels).reshape(-1, 3)
     flat = np.array(FLAT, np.int16)
     for further in (reach + 1, 2 * max(seed.shape)):       # the first ring rules most maps out at once
-        at, source, distance = fill = nearest(seed, island, further, loop)
+        at, source, distance = fill = paint_for(nearest(island, island, further, loop), seed, island, further, loop)
         pick = far.ravel()[at]
         at, source, distance = at[pick], source[pick], distance[pick]
         hole = holes.ravel()[at]
@@ -538,13 +587,15 @@ def deeper(pixels, fmt, holes, far, seed, island, reach, loop):
         want[peak(want) <= JPEG_BLACK] = flat
         from_paint, from_flat = peak(np.abs(here - want)), peak(np.abs(here - flat))
         paint = (from_paint <= limit) & (from_flat > limit) & ~hole
+        gap = (hole | (from_flat < from_paint)) & (peak(np.abs(want - flat)) > limit)
+        ring = np.ceil(np.sqrt(distance)).astype(np.int64)
+        gaps, paints = (np.bincount(ring[some], minlength=1 + ring.max(initial=0)) for some in (gap, paint))
+        lost = gaps > paints
+        if lost.any():
+            paint &= ring < lost.argmax()
         if not paint.any():
             return None
         edge = distance[paint].max()
-        ring = np.ceil(np.sqrt(distance)).astype(np.int64)
-        gap = hole & (distance <= edge) & (peak(np.abs(want - flat)) > limit)
-        if (np.bincount(ring[gap], minlength=ring.max() + 1) > np.bincount(ring[paint], minlength=ring.max() + 1)).any():
-            return None
         good = np.where(distance <= edge, from_paint, from_flat) <= limit
         if lossy:       # an edge disturbs its own 8 x 8 block, so only beside texels that are that paint
             near = np.zeros(seed.size, bool)
@@ -661,7 +712,7 @@ def pad_atlas(group, docs, opt, write):
     if any(turn for *_, (_, _, turn, _, _) in group[0]['uses']):
         notes.append('its UVs are rotated by KHR_texture_transform, which the Godot importer ignores')
     loop = tuple(any(wrap[axis] == REPEAT for wrap in parts) for axis in (1, 0))       # rows, columns
-    solid = {wrap: tri[~thickness(tri, shape)[1]] for wrap, tri in parts.items()}      # a line across the map is no sheet
+    solid = split(parts, shape)[0]
     repeats = any(wrap[axis] != CLAMP and repeating(tri, axis) for wrap, tri in solid.items() for axis in (0, 1))
     if repeats:
         notes.append('a trim sheet that repeats: only its black gaps are filled')
@@ -671,13 +722,14 @@ def pad_atlas(group, docs, opt, write):
     if island.all():
         return [dict(map=m['name'], role=m['role'], skipped='the UVs fill the whole map: it has no gutter') for m in group], {}
     reach = max(shape) * 2 if opt.fill_all else opt.pad
+    near = nearest(island, island, reach, loop)
     for n, m in enumerate(group):
         m['seed'] = seed = seeds(island, slivers, m['pixels'], loop)
         same = next((o for o in group[:n] if np.array_equal(o['seed'], seed)), None)
         if same:
             m.update((k, same[k]) for k in ('seed', 'fill', 'far', 'count'))
             continue
-        m['fill'] = fill = nearest(seed, island, reach, loop) if seed.any() else (np.zeros(0, np.int32),) * 3
+        m['fill'] = fill = paint_for(near, seed, island, reach, loop)
         m['far'] = ~island
         m['far'].reshape(-1)[fill[0]] = False
         m['count'] = np.maximum(blocks(seed[..., None]), 1)

@@ -258,6 +258,70 @@ def rim_cases(root):
             a[role][16:56, 40:45] = 0
             Image.fromarray(a[role]).save(folder / FILES[role])
             check(f'{role} {width}: a black gutter beside that rim is found', run(folder)[0] == run(folder, '--pad', 16)[0] == 1)
+    # --pad counts from the edge of the island, not from the paint inside its unbaked rim.
+    box, away = np.zeros((N, N), bool), (P.CLAMP, P.CLAMP)
+    box[24:56, 24:56] = True
+    for reach in (1, 2, 16, 40):
+        a, orm = np.zeros((N, N, 3), np.uint8), np.zeros((N, N, 3), np.uint8)
+        a[box], orm[box] = RED, (240, 120, 30)
+        a[24:56, 54:56] = 0
+        folder = root / f'reach_{reach}'
+        ship(folder, dict(base=a, orm=orm), files=dict(base='T_base.png', orm='T_orm.png'))
+        glb(folder / 'T.glb', np.array(quad(24, 24, 56, 56), float) / N, dict(base='T_base.png', orm='T_orm.png'), wrap=away)
+        code, text = run(folder, '--in-place', '--pad', reach)
+        far = distance(box)
+        b, c = read(folder / 'T_base.png'), read(folder / 'T_orm.png')
+        want = (far > 0) & (far <= reach)
+        check(f'--pad {reach} fills exactly {reach} texels beside an unbaked rim', code == 0 and all(np.array_equal(
+            x.any(axis=2) & ~box, want) for x in (b, c)) and (b[want] == RED).all() and run(folder, '--pad', reach)[0] == 0, text)
+        b = b.copy()
+        b[40, 55 + reach] = 0
+        Image.fromarray(b).save(folder / 'T_base.png')
+        check(f'--pad {reach}: its outermost texel is checked', run(folder, '--pad', reach)[0] == 1)
+    a = np.zeros((N, N, 3), np.uint8)
+    a[box] = RED
+    a[24:56, 54:56] = 0
+    a[(distance(box) > 0) & (distance(box) <= 16)] = RED
+    a[24:56, 56:58] = 0
+    folder = root / 'ring_check'
+    ship(folder, dict(base=a), files=dict(base='T_base.png'))
+    glb(folder / 'T.glb', np.array(quad(24, 24, 56, 56), float) / N, dict(base='T_base.png'), wrap=away)
+    code, text = run(folder, '--json', root / 'ring.json')
+    row = json.loads((root / 'ring.json').read_text())['ships'][0]['maps'][0]['before']
+    ring = (distance(box) > 0) & (distance(box) <= 2)
+    check('the report counts its rings from the island too', code == 1 and row['ring_1_2_texels'] == ring.sum()
+          and row['ring_1_2_unpadded_pct'] == 100 * 64 / ring.sum(), text)
+
+    # A really black island beside a painted one keeps its own black, however thin it is and however narrow the gap.
+    for name, red, dark in (('strip', (20, 24, 40, 64), quad(41, 24, 43, 64)), ('wide', (20, 24, 40, 64), quad(42, 24, 46, 64)),
+                            ('astra', (24, 24, 56, 56), quad(57, 32, 59, 48)), ('tip', (10, 24, 40, 64), [[(42, 44), (72, 29), (72, 59)]])):
+        uv = np.array([*quad(*red), *dark], float) / N
+        spot = P.coverage({away: np.array(dark, float) / N}, (N, N))[0]
+        a, orm = np.zeros((N, N, 3), np.uint8), np.zeros((N, N, 3), np.uint8)
+        a[red[1]:red[3], red[0]:red[2]] = RED
+        orm[P.coverage({away: uv}, (N, N))[0]] = (240, 120, 30)
+        folder = root / f'beside_{name}'
+        ship(folder, dict(base=a, orm=orm), files=dict(base='T_base.png', orm='T_orm.png'))
+        glb(folder / 'T.glb', uv, dict(base='T_base.png', orm='T_orm.png'), wrap=away)
+        code, text = run(folder, '--in-place', '--pad', 16)
+        b, near = read(folder / 'T_base.png'), distance(spot)
+        other = np.zeros((N, N), bool)
+        other[red[1]:red[3], red[0]:red[2]] = True
+        own = (near > 0) & (near < distance(other)) & (near <= 16)
+        check(f'a black island one gap from paint keeps its black gutter, {name}', code == 0 and own.sum() > 40 and not b[own].any()
+              and run(folder)[0] == run(folder, '--pad', 16)[0] == 0, f'{b[own].any(axis=1).sum()} of {own.sum()} {text}')
+    # A black sliver far from any paint: its gutter is part of --pad too.
+    a = np.zeros((N, N, 3), np.uint8)
+    a[box] = RED
+    folder = root / 'far_sliver'
+    ship(folder, dict(base=a), files=dict(base='T_base.png'))
+    glb(folder / 'T.glb', np.array([*quad(24, 24, 56, 56), [(110.45, 90), (110.55, 90), (110.5, 120)]], float) / N,
+        dict(base='T_base.png'), wrap=away)
+    code, text = run(folder, '--in-place', '--pad', 4)
+    b = read(folder / 'T_base.png')
+    check('beside a far black sliver the pad is filled as well', code == 0 and (b[95:105, [106, 109, 111, 114]] == RED).all()
+          and not b[95:105, [105, 110, 115]].any() and run(folder, '--pad', 4)[0] == 0, text)
+
     # Black that carries on into the island is paint, also where it meets another colour: the gutter beside it stays black.
     for width in (3, 10):
         maps = paint()
@@ -927,6 +991,33 @@ def atlas_cases(root):
         check(f'specks, {name}: flat past the pad', code == 0 and (b != P.FLAT).any(axis=2).sum() == 2012
               and np.array_equal(b, plain) and run(folder)[0] == run(folder, '--pad', 16)[0] == 0, text)
 
+    # The same on a flat JPEG background, where every speck excuses the noise around it: 7% paint is no pad.
+    folder = root / 'specks_jpg'
+    folder.mkdir()
+    a = np.full((N, N, 3), P.FLAT, np.uint8)
+    square = np.zeros((N, N), bool)
+    square[16:32, 16:32] = True
+    far = distance(square)
+    a[far <= 17] = value
+    for y in range(4, 126, 13):
+        for x in range(4, 126, 13):
+            if far[y - 1:y + 2, x - 1:x + 2].min() > 17:
+                a[y - 1:y + 2, x - 1:x + 2] = value
+    Image.fromarray(a).save(folder / 'T_normal.jpg', quality=95, subsampling=0)
+    glb(folder / 'T.glb', np.array(quad(16, 16, 32, 32), float) / N, dict(normal='T_normal.jpg'), wrap=(P.CLAMP, P.CLAMP))
+    code, text = run(folder)
+    done, _ = run(folder, '--out-dir', root / 'specks_jpg_out', '--pad', 16)
+    b = read(root / 'specks_jpg_out' / 'T_normal.png')
+    check('specks on a flat JPEG background are no larger pad', code == 1 and 'was not flat' in text and done == 0
+          and np.array_equal((b != P.FLAT).any(axis=2), far <= 16) and run(root / 'specks_jpg_out')[0] == 0, text)
+
+    # Past the edge of a clamped map: a triangle with no area reads nothing, and a sliver is still a sliver.
+    clamp = (P.CLAMP, P.CLAMP)
+    for name, tri, thin in (('no area', [(140, 10), (150, 60), (145, 35)], 0), ('a point', [(140, 10)] * 3, 0),
+                            ('sliver', [(140, 10), (140.2, 60), (140, 60)], 50)):
+        got, slivers = P.coverage({clamp: np.array([tri], float) / N}, (N, N))
+        check(f'{name} past the edge', got.sum() == slivers.sum() == thin, f'{got.sum()} {slivers.sum()}')
+
     # A strip of short joined quads is longer than the map: a trim sheet, though no triangle is.
     strip = [t for x in range(0, 192, 32) for t in quad(x, 0, x + 32, 40)]
     check('joined pieces count as one', P.repeating(np.array(strip, float) / N, 0) and not P.repeating(np.array(strip, float) / N, 1)
@@ -1151,7 +1242,13 @@ def broken_cases(root):
             ('bufferViews', 0, dict(byteLength=None)), ('bufferViews', 0, dict(byteLength=-1)),
             ('bufferViews', 0, dict(byteOffset=-8)), ('bufferViews', 0, dict(byteStride=4)), ('bufferViews', 0, dict(byteStride=-8)),
             ('bufferViews', 1, dict(byteLength=10 ** 6)), ('accessors', 0, dict(byteOffset=8)), ('accessors', 0, dict(count=-1)),
-            ('accessors', 0, dict(count=1.5)), ('accessors', 1, dict(byteOffset=-2)), ('buffers', 0, dict(byteLength=size)),
+            ('buffers', 0, dict(byteLength=size + 48)), ('buffers', 0, dict(byteLength=size + 40)), ('bufferViews', 1, dict(byteStride=2)),
+            ('bufferViews', 1, dict(byteStride=4)), ('bufferViews', 0, dict(byteStride=9)), ('bufferViews', 0, dict(byteStride=10)),
+            ('bufferViews', 0, dict(byteStride=256)), ('accessors', 0, dict(count=1, byteOffset=2)),
+            ('accessors', 0, dict(count=0, byteOffset=size + 4)), ('accessors', 1, dict(byteOffset=1, count=3)),
+            ('accessors', 1, dict(type='VEC2', count=9)), ('accessors', 1, dict(componentType=5126, count=9)),
+            ('accessors', 1, dict(componentType=5122)), ('accessors', 1, dict(normalized=True)), ('accessors', 0, dict(type='SCALAR')),
+            ('accessors', 0, dict(bufferView=False)), ('textures', 0, dict(source=False)), ('accessors', 0, dict(count=1.5)), ('accessors', 1, dict(byteOffset=-2)), ('buffers', 0, dict(byteLength=size)),
             ('buffers', 0, dict(byteLength=None)), ('buffers', 0, dict(uri='other.bin'))):
         case(f'{name} {i} with {" ".join(f"{k} {v}" for k, v in change.items())}', patched(name, i, **change), flags=('--in-place',))
     # The two offsets cancel out, so only the sign gives it away.
@@ -1159,6 +1256,37 @@ def broken_cases(root):
         bufferViews=[dict(buffer=0, byteOffset=8, byteLength=size), dict(buffer=0, byteOffset=size, byteLength=42)],
         accessors=[dict(bufferView=0, byteOffset=-8, componentType=5126, count=size // 8, type='VEC2'),
                    dict(bufferView=1, componentType=5123, count=size // 8, type='SCALAR')]))), flags=('--in-place',))
+    for name, cut_ in (('one byte', lambda b: b[:-1]), ('half its geometry', lambda b: b[:-100]), ('one byte too many', lambda b: b + b'x'),
+                       ('a chunk too long', lambda b: b.replace(struct.pack('<I4s', 212, b'BIN\0'), struct.pack(
+                           '<I4s', 216, b'BIN\0')))):
+        case(f'a glb cut by {name}', spoil(lambda f: (f / 'T.glb').write_bytes(cut_((f / 'T.glb').read_bytes()))), flags=('--in-place',))
+    for value in (True, -1, 9):
+        case(f'material number {value}', spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(meshes=[dict(primitives=[
+            dict(attributes=dict(TEXCOORD_0=0), indices=1, material=k) for k in (0, value)])]))), flags=('--in-place',))
+    # Each of these holds every vertex, so only the rule it breaks can give it away.
+    def laid(stride, start=0, view=None, index=None, uvs=None):     # noqa: E306
+        """a ship whose UVs lie start bytes into the glb, stride bytes apart"""
+        def build(folder):
+            ship(folder)
+            corners = triangles().reshape(-1, 2).astype('<f4')
+            data = b'\0' * start + b''.join(c.tobytes().ljust(stride, b'\0') for c in corners)
+            data = data.ljust(-(-len(data) // 8) * 8, b'\0')
+            numbers = np.repeat(np.arange(len(corners), dtype='<u2'), 2) if index else np.arange(len(corners), dtype='<u2')
+            glb(folder / 'T.glb', np.frombuffer(data, '<f4'), FILES, index=numbers, extra=dict(
+                bufferViews=[dict(dict(buffer=0, byteOffset=start, byteLength=len(data) - start), **(view or {})),
+                             dict(dict(buffer=0, byteOffset=len(data), byteLength=numbers.nbytes), **(index or {}))],
+                accessors=[dict(dict(bufferView=0, componentType=5126, count=len(corners), type='VEC2'), **(uvs or {})),
+                           dict(bufferView=1, componentType=5123, count=(uvs or {}).get('count', len(corners)), type='SCALAR')]))
+        return build
+
+    for name, build in (('UVs 9 bytes apart', laid(9, view=dict(byteStride=9))), ('UVs 10 bytes apart', laid(10, view=dict(byteStride=10))),
+                        ('UVs 256 bytes apart', laid(256, view=dict(byteStride=256))), ('UVs that start on byte 2', laid(8, 2)),
+                        ('vertex numbers with a stride', laid(8, index=dict(byteStride=4))),
+                        ('no UVs, past the end', laid(128, view=dict(byteStride=128, byteLength=160), uvs=dict(count=0, byteOffset=200)))):
+        case(name, build, flags=('--in-place',))
+    laid(12, 4, view=dict(byteStride=12))(root / 'spaced')
+    check('UVs 12 bytes apart are read', run(root / 'spaced', '--in-place')[0] == 0 and np.array_equal(
+        read(root / 'spaced' / 'T_base.png')[inside()], paint()['base'][inside()]) and run(root / 'spaced')[0] == 0)
     good = root / 'whole'
     patched('bufferViews', 0, byteStride=8)(good)
     check('a view with an exact stride and length is read', run(good, '--in-place')[0] == 0)
