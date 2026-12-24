@@ -1,5 +1,6 @@
 extends SceneTree
 ## Issue 1968. Evaluate the shipped shader expressions on the CPU, with no renderer.
+## Issue 4476. Vulkan Forward+ flips Y, so a shader's PROJECTION_MATRIX[1][1] is negative: every use sits directly in abs().
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx_shaders.gd")
@@ -113,7 +114,42 @@ func _world(height: float) -> void:
 	_near(offset * height, 1.5 * ratio, "well chromatic shift at %dp" % height)
 
 
+# 1-based lines that read the projection's Y scale without abs( right before it. Line comments do not count.
+func _unguarded(source: String) -> PackedInt32Array:
+	var code := RegEx.create_from_string("(?<!:)//[^\\n]*").sub(source, "", true)   # keeps the // of res://
+	var bad := PackedInt32Array()
+	for m in RegEx.create_from_string("(\\babs\\(\\s*)?\\b(?:PROJECTION_MATRIX|P)\\s*\\[\\s*1\\s*\\]\\s*\\[\\s*1\\s*\\]").search_all(code):
+		if m.get_string(1).is_empty():
+			bad.append(code.left(m.get_start()).count("\n") + 1)
+	return bad
+
+
+func _sources(dir: String, out: PackedStringArray) -> void:
+	for file in DirAccess.get_files_at(dir):
+		if file.get_extension() in ["gd", "gdshader", "gdshaderinc"]:
+			out.append(dir.path_join(file))
+	for sub in DirAccess.get_directories_at(dir):
+		if sub not in ["test", ".godot", "gen"]:
+			_sources(dir.path_join(sub), out)
+
+
+func _projection_sign() -> void:
+	# The scanner itself: bare, spaced and half-wrapped reads fail; guarded and commented ones pass.
+	for bad in ["x / PROJECTION_MATRIX[1][1];", "max(P[1][1], 1e-4)", "P [ 1 ] [ 1 ]", "abs(2.0 * P[1][1])", "abs(P[1][1]) + P[1][1]"]:
+		_check(_unguarded("// P[1][1]\n" + bad) == PackedInt32Array([2]), "the sweep must catch `%s` on line 2" % bad)
+	for good in ["max(abs(PROJECTION_MATRIX[1][1]), 0.0001)", "abs( P[1][1])", "a; // P[1][1] is negative", "INV_P[1][1]", "P[0][0]"]:
+		_check(_unguarded(good).is_empty(), "the sweep must pass `%s`" % good)
+	var files := PackedStringArray()
+	_sources("res://", files)
+	for known in ["res://fx/fx_death_beats.gd", "res://fx/layers/rupture.gd", "res://render/shaders/board_ring.gdshader"]:
+		_check(files.has(known), "the sweep reads " + known)
+	for file in files:
+		for line in _unguarded(FileAccess.get_file_as_string(file)):
+			_check(false, "%s:%d uses the projection's Y scale without abs(); it is negative under Vulkan Forward+" % [file, line])
+
+
 func _run() -> void:
+	_projection_sign()
 	var world_code := FileAccess.get_file_as_string("res://world/world.gd")
 	_check(not world_code.is_empty() and not world_code.contains('set_shader_parameter("px",'),
 		"the world builder must leave star and dust sizes to their shaders")
@@ -122,5 +158,5 @@ func _run() -> void:
 		_trail(height)
 		_world(height)
 	if _failures == 0:
-		print("PASS: beam details, trail floors, stars, dust and well use their 1080-line sizes at both 1080p and 2160p")
+		print("PASS: beam details, trail floors, stars, dust and well use their 1080-line sizes at both 1080p and 2160p, and every projection Y scale is in abs()")
 	quit(1 if _failures else 0)

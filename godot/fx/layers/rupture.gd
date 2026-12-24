@@ -234,7 +234,7 @@ void vertex() {
 		// Run 8 (Neon look r7: B21_11's strands broke into dotted 1 px hairlines at cam 26): a strand is never thinner
 		// than about 1.6 px on screen. The ring radius rides in CUSTOM0.z; the vertex moves out along its own normal.
 		float dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
-		float per_px = 2.0 * dist / max(PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y, 1.0);
+		float per_px = 2.0 * dist / max(abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y, 1.0);
 		float scale = max(length(MODEL_MATRIX[0].xyz), 1e-5);
 		// Run 9 (Neon look r8: that floor made every strand a 3+ px bar): about a 1.4 px floor, and it never adds much.
 		VERTEX += normalize(NORMAL) * clamp(0.7 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.012);

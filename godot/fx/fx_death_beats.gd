@@ -275,7 +275,7 @@ void vertex() {
 	vec2 right = length(axis.xy) > 0.0001 ? normalize(axis.xy) : vec2(1.0, 0.0);
 	p += VERTEX.x * axis;
 	p -= normalize(p) * min(lift, 0.5 * length(p));
-	float per_px = 2.0 * max(-p.z, 0.01) / (PROJECTION_MATRIX[1][1] * 1080.0);
+	float per_px = 2.0 * max(-p.z, 0.01) / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * 1080.0);
 	float width = max(mix(sizes.x, sizes.y, age), min_px * per_px);
 	p.xy += VERTEX.y * vec2(-right.y, right.x) * width;
 	POSITION = PROJECTION_MATRIX * vec4(p, 1.0);
