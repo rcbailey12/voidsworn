@@ -609,6 +609,7 @@ print('PROBE_OK')
 
 // ------------------------------------------------------------------ the packet, from made-up pictures
 const PACKET_PROBE = PROBE_HEAD + String.raw`
+import ast
 from PIL import Image
 plan, tools = w.load_plan(), w.picture_tools()
 # Noise is slow to pack and a stamp slow to draw. Pack it lightly and draw each stamp once: the pictures are the same.
@@ -644,7 +645,11 @@ def frames(folder, n):
     for i in range(n):
         frame(folder / ('f_%04d.jpg' % i))
 rows, order = {row['id']: row for row in plan['groups']}, w.fleet_order()
-assert len(order) == 37 and 'E15' in order and order.index('V18_51') == 10 and set(rows['ships']['codes']) <= set(order)
+# The table is also a plain Python dict, so it is read here without the job's own pattern. A new hull needs no edit.
+table = (root / 'godot/render/hull_table.gd').read_text(encoding='utf-8').split('const AI_HULLS := ', 1)[1].split('\n}', 1)[0]
+hulls = list(dict.fromkeys(ast.literal_eval(table + '\n}').values()))
+assert order == hulls, ('fleet_order() is not the hulls of hull_table.gd, in order', order, hulls)
+assert len(set(order)) == len(order) and {'E15', *rows['ships']['codes']} <= set(order), order
 for gid, row in rows.items():
     stills, clips, _ = w.planned(row, plan)
     folder = raw / gid
@@ -985,12 +990,14 @@ one('ships', 'the look_bench picture of V16_37 at camera 26', change=lambda r: r
 one('ships', 'the look_bench picture of V18_51 at camera 26', change=lambda r: r['stills'][0].update(file=r['stills'][1]['file']))   # another camera
 one('ships', 'the look_bench picture of V18_51 at camera 170', change=lambda r: r['stills'][2].update(file=r['stills'][1]['file']))
 one('ships', 'two pictures of V18_51 at camera 26', change=lambda r: r['stills'].append(dict(r['stills'][0])))
-near, far = (raw / 'ships/fleet/world' / name for name in ('10_V18_51__c26.png', '10_V18_51.png'))
+place = order.index('V18_51')
+near, far = (raw / 'ships/fleet/world' / (name % place) for name in ('%02d_V18_51__c26.png', '%02d_V18_51.png'))
 # R4 item 4: the number is the hull's own place in hull_table.gd
-for name in ('999_V18_51__c26.png', '11_V18_51__c26.png', '010_V18_51__c26.png'):
+for number in ('999', '%02d' % (place + 1), '0%02d' % place):
+    name = number + '_V18_51__c26.png'
     copy = near.with_name(name)
     picture(copy, (480, 270), below=0)
-    one('ships', name + ' is not the look_bench picture of V18_51 at camera 26', '10_V18_51__c26.png', change=lambda r: r['stills'][0].update(file='fleet/world/' + name))
+    one('ships', name + ' is not the look_bench picture of V18_51 at camera 26', near.name, change=lambda r: r['stills'][0].update(file='fleet/world/' + name))
     copy.unlink()
     tools.sidecar(copy).unlink()
 for path, size in ((near, (400, 240)), (near, (480, 300)), (far, (480, 270)), (far, (240, 144))):

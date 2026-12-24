@@ -4,7 +4,7 @@ extends "res://rules/sim/balance_sim.gd"
 ## Whole campaigns run through the real campaign rules with battles settled at once, so every payout and price is reached.
 
 const GUARD = preload("res://tools/ci/check_guard.gd")
-const PILOTS := ["baseline", "gambler", "shark"]   # the last two reach the rerolls and ship sales
+const PILOTS := ["baseline", "gambler", "shark"]   # the gambler reaches the rerolls. Ship sales are staged
 const TABLES := "res://rules/data/tables.json"
 
 # Sets up the real encounter, then settles it: mostly wins with losses, sometimes a retreat.
@@ -74,6 +74,8 @@ class Capture extends Logger:
 
 var failures := 0
 var refusal := ""
+# What the staged ship sale books and catches. The bots sell a ship only when the balance makes it worth it.
+var staged := {"income": {}, "slips": {}}
 
 
 func _initialize() -> void:
@@ -88,6 +90,7 @@ func _initialize() -> void:
 	else:
 		_check_chorus_route()
 		_check_chorus_market()
+		_check_ship_sale()
 		_check_ledgers()
 		_check_tampering()
 		_check_reward_steps()
@@ -134,13 +137,16 @@ func _check_chorus_route() -> void:
 	var yard := {"type": "shipyard"}
 	for case in [["chorus", "matriarch", "bio", "credits"], ["sunward", "vex", "credits", "bio"]]:
 		var run := _start(case[1], case[0], 3)
-		run[case[2]] = 0.0
-		run[case[3]] = 1000.0
-		var poor := policy._node_score(yard, 1.0)
-		run[case[2]] = 1000.0
-		run[case[3]] = 0.0
-		_check(poor == 26.0 and policy._node_score(yard, 1.0) == 74.0,
-			"%s heads for a Sector 3 yard on its own purse (%s) and ignores the other" % [case[0], case[2]])
+		var score := func(own: float, other: float) -> float:
+			run[case[2]] = own
+			run[case[3]] = other
+			return policy._node_score(yard, 1.0)
+		var poor: float = score.call(0.0, 0.0)
+		var rich: float = score.call(1000.0, 0.0)
+		_check(poor < rich and rich > 0.0, "%s heads for a Sector 3 yard on its own purse (%s): %s, then %s" % [
+			case[0], case[2], poor, rich])
+		_check(score.call(0.0, 1000.0) == poor and score.call(1000.0, 1000.0) == rich,
+			"%s ignores the other purse (%s), poor or rich" % [case[0], case[3]])
 
 
 func _check_chorus_market() -> void:
@@ -174,7 +180,7 @@ func _play(faction: String, pilot: String, seed: int) -> Dictionary:
 
 
 func _check_ledgers() -> void:
-	var seen := {"income": {}, "spend": {}}
+	var seen := {"income": staged.income.duplicate(), "spend": {}}
 	var bosses := 0
 	for faction in campaign.RUN_FACTIONS:
 		var runs := 0
@@ -214,7 +220,7 @@ func _check_ledgers() -> void:
 			_check(lines.spend.has("market"), "the Chorus buy from the late market in whole campaigns")
 		for side in lines: seen[side].merge(lines[side])
 	for side in seen:
-		var wanted: Array = SimRun.Ledger.INCOME if side == "income" else SimRun.Ledger.SPEND
+		var wanted: Array = SimRun.Ledger.INCOME + ["sales"] if side == "income" else SimRun.Ledger.SPEND
 		var missed := wanted.filter(func(line): return not seen[side].has(line))
 		_check(missed.is_empty(), "every %s line is reached (missing %s)" % [side, missed])
 	_check(bosses > 0, "%d campaigns reach the Sector 3 boss" % bosses)
@@ -314,9 +320,50 @@ func _check_refunds() -> void:
 			"%s the fleet cannot pay for books nothing" % case[0])
 
 
+# One escort sold in the yard as the pilot does it, with some stray money slipped in behind the sale.
+func _ship_sale(stray: float) -> Dictionary:
+	var honest := campaign
+	campaign = Crooked.new()
+	campaign.load_tables()
+	campaign.slipped = [] if stray != 0.0 else [["sellConfirm", 0.0]]
+	var run := _start("vex", "sunward")
+	campaign.shipyardScreen({"id": "sale_test", "type": "shipyard", "stock": {"hulls": [], "mods": [], "sold": [], "cap": []}})
+	var flag: String = run.flagUid
+	var fleet: Array = run.fleet.map(func(ship): return ship.uid)
+	var escort: Dictionary = run.fleet.filter(func(ship): return ship.uid != flag)[0]
+	var payout: float = campaign.sellValue(escort)
+	var ledger := SimRun.Ledger.new(campaign)
+	ledger.act("sellShip", escort.uid)
+	ledger.act("sellConfirm", escort.uid)
+	ledger.close()
+	fleet.erase(escort.uid)
+	var sold: bool = run.flagUid == flag and run.fleet.map(func(ship): return ship.uid) == fleet
+	campaign = honest
+	return {"book": ledger.book, "payout": payout, "sold": sold}
+
+
+# The ledger books sellConfirm under "other". The staged sale counts as "sales", so whole campaigns must still reach "other".
+func _check_ship_sale() -> void:
+	for stray in [0.0, Crooked.STRAY]:
+		var sale := _ship_sale(stray)
+		var book: Dictionary = sale.book
+		var income: Dictionary = book.sectors["1"].income
+		var found: Array = book.unexplained.map(func(entry): return [entry.action, entry.amount])
+		var ok: bool = sale.sold and sale.payout > 0.0 and book.end - book.start == sale.payout + stray \
+			and income.other == sale.payout and SimRun.Ledger._sum(income) == sale.payout \
+			and found == ([] if stray == 0.0 else [["sellConfirm", stray]]) \
+			and (SimRun.Ledger.gap(book) == 0.0 if stray == 0.0 else SimRun.Ledger.gap(book) >= stray)
+		_check(ok, "sellConfirm for %d with %d stray credits books %d and leaves %s unexplained" % [
+			sale.payout, stray, income.other, found])
+		if ok:
+			staged.income.sales = true
+			for slip in found: staged.slips[slip[0]] = true
+
+
 # Whole campaigns with money slipped in behind every kind of action. Each slip must come out by name and to the credit.
 func _check_every_action() -> void:
 	# rewardNext is staged on its own above: these battles always leave a wreck, so takeSalvage opens the offer instead.
+	# sellConfirm is staged above too, and counts here from there.
 	_check_slips(false, ["battle", "takeSalvage", "takeBoon", "takeMod", "takeRelic", "boonReroll", "eventChoice", "factionVerb",
 		"repairStop", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy", "sellConfirm"])
 	_check_slips(true, ["boonReroll", "eventChoice", "factionVerb", "repairAll", "buyHull", "restoreCore", "buyMod", "upgradeMk", "lateBuy"])
@@ -324,7 +371,7 @@ func _check_every_action() -> void:
 
 func _check_slips(refund: bool, kinds: Array) -> void:
 	var honest := campaign
-	var caught := {}
+	var caught: Dictionary = {} if refund else staged.slips.duplicate()
 	var what := "refund" if refund else "stray sum"
 	# Pin the retreat cadence independently of the earlier ledger campaigns.
 	var quick: QuickBattle = battle
