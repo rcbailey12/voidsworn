@@ -5,7 +5,7 @@ const OPTS := "user://battle_opts.json"
 const ACTION_IDS := ["select", "target", "fired", "close"]
 const CARDS := [
 	["c_map", "The sector map", "Pick a route, then jump. Point at a stop to see the way on."],
-	["c_clock", "The Hunter clock", "Each win ticks the Hunter clock. A hollow diamond marks where he meets you on the way you point at."],
+	["c_clock", "The Hunter clock", "Each win moves the Hunter clock. A filled diamond is a sure meeting. A hollow one is possible."],
 	["c_reward", "Rewards", "Winning pays credits and can offer protocols or refit modules. Choose one wreck for scrap or a refit."],
 	["c_shipyard", "Repair and refit", "Credits repair hulls, upgrade ships and buy new ones. Refits move freely between your ships and the hold."],
 	["c_loss", "The next run", "Renown, core progress and your admiral's lessons carry over. Your ships and credits do not."],
