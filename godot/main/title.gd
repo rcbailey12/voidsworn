@@ -195,7 +195,7 @@ func _build() -> void:
 	# The playtest notice (R1, Nov 1) reports whether every admiral, hull and variant is unlocked: a quiet line in the corner.
 	var pt: Variant = _playtest_on(summary) if camp else null
 	if pt != null:
-		var pl := Kit.label("Playtest: every admiral and hull variant unlocked, plus the carriers and battleships each faction fields" if pt else "Playtest unlocks are off: unlock admirals and hulls with renown", 17, k, GS.TEXT3, null, true, col_w / k)
+		var pl := Kit.label("Playtest: every admiral, hull and variant unlocked" if pt else "Playtest unlocks are off: unlock admirals and hulls with renown", 17, k, GS.TEXT3, null, true, col_w / k)
 		pl.custom_minimum_size.x = col_w
 		pl.anchor_top = 1.0
 		pl.anchor_bottom = 1.0

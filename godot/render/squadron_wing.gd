@@ -574,11 +574,12 @@ func step(dt: float) -> void:
 		if mat != null:
 			mat.set_shader_parameter(&"clock_now", clock)
 			mat.set_shader_parameter(&"head_world", stern)
-			# These two follow the newest sample, so they only move when the samples do.
+			# These follow the sample endpoints, so they only move when the samples do.
 			if changed or tr.get("told") != mat:
 				tr["told"] = mat
 				if not hist.is_empty():
 					mat.set_shader_parameter(&"newest_birth", float(hist[0][1]))
+					mat.set_shader_parameter(&"oldest_birth", float(hist[-1][1]))
 				mat.set_shader_parameter(&"anchor_ready", 0.0 if hist.is_empty() else 1.0)
 		# issue 221: the shader ages the ribbon; the mesh only changes with its samples
 		if changed or not tr.get("built", false):

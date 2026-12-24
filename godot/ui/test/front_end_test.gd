@@ -57,7 +57,8 @@ class FakeMain extends Node:
 	var settings := {"volume": 0.8, "sound": true, "reduce_flashing": false, "shake": 1.0, "speed": 1.0, "tips": true, "fullscreen": true, "quality": "max", "ai": "standard", "follow": true, "music": true, "music_volume": 0.7, "cine": "key", "brisk_camera": false, "movement": "cinematic", "taa": false, "ui_scale": 1.0, "reduce_motion": false}
 	var args := {}
 	var saves := 0
-	func has_campaign() -> bool: return false
+	var camp_on := false
+	func has_campaign() -> bool: return camp_on
 	func campaign_has_save() -> bool: return false
 	func save_settings() -> void:
 		saves += 1
@@ -66,6 +67,11 @@ class FakeMain extends Node:
 	func new_run(o := {}) -> void: runs.append(o)
 	func quick_battle() -> void: pass
 	func quit_clean(_c := 0) -> void: pass
+
+
+class TestPlaytestTitle extends Title:
+	func _save_summary() -> Dictionary:
+		return {"has_run": false, "brokenRun": false, "preview": "", "used_backup": false, "playtest": true}
 
 
 func check(ok: bool, message: String) -> void:
@@ -485,6 +491,14 @@ func title_checks(snd: FakeSound) -> void:
 	await frames()
 	var tr: Rect2 = t.toast_lbl.get_global_rect()
 	check(t.toast_lbl.grow_vertical == Control.GROW_DIRECTION_BEGIN and tr.end.y <= vs.y - 1 and t.toast_lbl.get_line_count() > 1, "a wrapped toast grows up and stays on screen (bottom %d of %d)" % [int(tr.end.y), int(vs.y)])
+	# Issue 4388 (note_016-copy): live title playtest notice uses honest unlocked copy
+	m.camp_on = true
+	var pt_title := TestPlaytestTitle.new(); pt_title.main = m; root.add_child(pt_title)
+	await frames()
+	check(pt_title.playtest_lbl != null and pt_title.playtest_lbl.text.contains("Playtest: every admiral, hull and variant unlocked")
+		and not pt_title.playtest_lbl.text.contains("carriers and battleships"),
+		"live title playtest notice uses honest unlocked copy")
+	pt_title.queue_free(); m.camp_on = false
 	t.queue_free(); m.queue_free(); UiScale.set_player(1.0)
 	await frames()
 
@@ -519,6 +533,13 @@ func campaign_checks(snd: FakeSound) -> void:
 	UiScale.set_player(1.3)
 	var ui = UI.new(); root.add_child(ui); ui.bind(C); ui.use_3d_map = false
 	await frames()
+	var prev_playtest: bool = C.playtest_default
+	C.playtest_default = true; C.titleScreen(); await frames()
+	var title_labels: Array = ui.page_box.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)
+	check(title_labels.any(func(s): return str(s).contains("Playtest: every admiral, hull and variant unlocked"))
+		and not title_labels.any(func(s): return str(s).contains("carriers and battleships")),
+		"campaign title playtest notice uses honest unlocked copy")
+	C.playtest_default = prev_playtest
 	C.act("newRunScreen"); await frames(4)
 	check(str(C.page["kind"]) == "admiral", "the setup page opens")
 	var mus := FakeMusic.new(); mus.name = "Main"; root.add_child(mus); await frames()

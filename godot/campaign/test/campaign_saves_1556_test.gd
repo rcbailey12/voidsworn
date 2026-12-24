@@ -184,10 +184,156 @@ func _case_guards() -> void:
 	if other != "": C.ACT_buyHull(other)
 	_check(_fleet_sig(C) == before, "(4) bad shop arguments and a hull this yard does not sell change nothing")
 
-func _init() -> void:
+class FakePauseMain extends Node:
+	var pause_menu: Node = null
+
+
+func _case_active_playtime() -> void:
+	var path := DIR.path_join("playtime.json")
+	var C = Campaign.new(); C.load_tables(); C.fixed_clock = false; C.persist_on = true; C.save_path = path
+	C.rng.rnd_seed(4388); C.META = C.defaultMeta()
+	C.newRun("vex", "sunward", {})
+	var keys_before: Array = C.RUN.keys().duplicate()
+	keys_before.sort()
+	# (a) Tracked 0-tick save -> rewind t0 by 4h (within 6h cap) -> Continue -> endRun never falls back to 4h wall time.
+	C.saveRun()
+	var zero_json = JSON.parse_string(C.save_text())
+	_check(zero_json is Dictionary and zero_json.has("runPlayMs") and int(zero_json["runPlayMs"]) == 0 and zero_json.has("runPlayTag"),
+		"(5a) fresh post-patch 0-tick save writes runPlayMs=0 and runPlayTag")
+	var D0 = Campaign.new(); D0.load_tables(); D0.fixed_clock = false; D0.persist_on = true; D0.save_path = path
+	D0.persist_load(); D0.titleScreen(); D0.act("continueRun")
+	D0.RUN["t0"] = D0.now_ms() - 4.0 * 3600000.0
+	D0._run_active_tag = Campaign._active_run_tag(D0.RUN)
+	D0.endRun(false, true)
+	_check(D0.page["data"].get("mins") != null and int(D0.page["data"]["mins"]) == 0,
+		"(5a) tracked 0-tick save continued and ended records 0m, never 4h t0 wall time (got %s)" % str(D0.page["data"].get("mins")))
+
+	# Normal ticking + clamp + save/Continue round-trip + zero keys in C.RUN
+	for _i in 600:
+		C.tick_active_play(1.0)
+	C.tick_active_play(99999.0)   # clamped to 1s
+	C.saveRun()
+	var keys_after: Array = C.RUN.keys().duplicate()
+	keys_after.sort()
+	_check(keys_after == keys_before and not C.RUN.has("runPlayMs") and not C.RUN.has("runPlayTag"),
+		"(5) active playtime adds zero keys to C.RUN")
+	var saved_json = JSON.parse_string(C.save_text())
+	_check(saved_json is Dictionary and saved_json.has("runPlayMs") and saved_json.has("runPlayTag") and not saved_json["run"].has("runPlayMs"),
+		"(5) save_text stores runPlayMs/runPlayTag at top level outside run/meta")
+	var D = Campaign.new(); D.load_tables(); D.fixed_clock = false; D.persist_on = true; D.save_path = path
+	D.persist_load(); D.titleScreen(); D.act("continueRun")
+	_check(is_equal_approx(D.run_active_ms, 601000.0),
+		"(5) active playtime survives save and cold Continue (got %.1f ms)" % D.run_active_ms)
+	# Tag mismatch ignores stale runPlayMs
+	saved_json["runPlayTag"] = "wrong:tag"
+	D.load_save_text(JSON.stringify(saved_json))
+	_check(is_zero_approx(D.run_active_ms), "(5) mismatched runPlayTag ignores stale runPlayMs")
+	# newRun resets active playtime
+	D.newRun("vex", "sunward", {})
+	_check(is_zero_approx(D.run_active_ms), "(5) newRun resets run_active_ms to 0")
+
+	# (b) Pre-patch 50m save (no runPlayMs) continued 2m -> 52m
+	var pre50 = JSON.parse_string(C.save_text())
+	pre50.erase("runPlayMs"); pre50.erase("runPlayTag")
+	pre50["run"]["t0"] = C.now_ms() - 50.0 * 60000.0
+	var D50 = Campaign.new(); D50.load_tables(); D50.fixed_clock = false; D50.persist_on = false
+	D50.load_save_text(JSON.stringify(pre50)); D50.act("continueRun")
+	for _i in 120:
+		D50.tick_active_play(1.0)
+	D50.endRun(false, false)
+	_check(D50.page["data"].get("mins") != null and int(D50.page["data"]["mins"]) == 52,
+		"(5b) pre-patch 50m save continued 2m reports 52m (got %s)" % str(D50.page["data"].get("mins")))
+
+	# (c) Pre-patch 2853m save (no runPlayMs, >6h cap) continued 2m (even across another save) -> unknown (null / "--")
+	var pre_old = JSON.parse_string(C.save_text())
+	pre_old.erase("runPlayMs"); pre_old.erase("runPlayTag")
+	pre_old["run"]["t0"] = C.now_ms() - 2853.0 * 60000.0
+	var Dold = Campaign.new(); Dold.load_tables(); Dold.fixed_clock = false; Dold.persist_on = false
+	Dold.load_save_text(JSON.stringify(pre_old)); Dold.act("continueRun")
+	for _i in 120:
+		Dold.tick_active_play(1.0)
+	Dold.saveRun()
+	var mid_old := Dold.save_text()
+	var Dold2 = Campaign.new(); Dold2.load_tables(); Dold2.fixed_clock = false; Dold2.persist_on = false
+	Dold2.load_save_text(mid_old); Dold2.act("continueRun")
+	for _i in 60:
+		Dold2.tick_active_play(1.0)
+	Dold2.endRun(false, false)
+	_check(Dold2.page["data"].get("mins") == null,
+		"(5c) pre-patch 2853m save continued 2m stays unknown/null (got %s)" % str(Dold2.page["data"].get("mins")))
+
+	# (d) CampaignHost Map/Shipyard Pause menu (main.pause_menu open while tree.paused == false) pauses ticking,
+	#     handles a freed pause_menu reference left in main.pause_menu across frames without script errors,
+	#     resumes after close, and survives Continue.
+	var HostScript = preload("res://main/campaign_host.gd")
+	var host: Node = HostScript.new()
+	var fmain := FakePauseMain.new()
+	var pm := Node.new()
+	root.add_child(fmain); root.add_child(host)
+	host.set_process(false)
+	var Ch = Campaign.new(); Ch.load_tables(); Ch.fixed_clock = false; Ch.persist_on = true; Ch.save_path = DIR.path_join("host_pause.json")
+	Ch.rng.rnd_seed(4389); Ch.META = Ch.defaultMeta()
+	Ch.newRun("vex", "sunward", {})
+	host.main = fmain
+	host.C = Ch
+	_check(host.is_inside_tree(), "(5d) CampaignHost test fixture is attached inside the scene tree")
+	host._process(1.0)
+	var t1: float = Ch.run_active_ms
+	fmain.add_child(pm)
+	fmain.pause_menu = pm
+	host._process(1.0)
+	host._process(1.0)
+	var t_paused: float = Ch.run_active_ms
+	# Free pause_menu without nulling fmain.pause_menu, matching real PauseMenu.close().
+	pm.queue_free()
+	await process_frame
+	await process_frame
+	_check(not is_instance_valid(fmain.pause_menu), "(5d) stale freed reference remains on fmain.pause_menu across frames")
+	paused = true
+	host._process(1.0)
+	var t_tree_paused: float = Ch.run_active_ms
+	paused = false
+	host._process(1.0)
+	host._process(1.0)
+	var t_resumed: float = Ch.run_active_ms
+	Ch.saveRun()
+	var Ch2 = Campaign.new(); Ch2.load_tables(); Ch2.fixed_clock = false; Ch2.persist_on = true; Ch2.save_path = Ch.save_path
+	Ch2.persist_load(); Ch2.titleScreen(); Ch2.act("continueRun")
+	_check(is_equal_approx(t1, 1000.0) and is_equal_approx(t_paused, 1000.0) and is_equal_approx(t_tree_paused, 1000.0) and is_equal_approx(t_resumed, 3000.0) and is_equal_approx(Ch2.run_active_ms, 3000.0),
+		"(5d) CampaignHost skips ticking while pause_menu or tree.paused is active and resumes cleanly after freed pause_menu (%.0f -> %.0f -> %.0f -> %.0f -> %.0f)" % [t1, t_paused, t_tree_paused, t_resumed, Ch2.run_active_ms])
+	host.free(); fmain.free()
+
+	# (e) Legacy save with missing or zero t0 (and no runPlayMs/runPlayTag) stays unknown (null / "--") across ticks and resaves.
+	for bad_t0 in ["missing", 0]:
+		var leg = JSON.parse_string(C.save_text())
+		leg.erase("runPlayMs"); leg.erase("runPlayTag")
+		if bad_t0 is String:
+			leg["run"].erase("t0")
+		else:
+			leg["run"]["t0"] = bad_t0
+		var Dleg = Campaign.new(); Dleg.load_tables(); Dleg.fixed_clock = false; Dleg.persist_on = false
+		Dleg.load_save_text(JSON.stringify(leg)); Dleg.act("continueRun")
+		Dleg.tick_active_play(1.0)
+		Dleg.tick_active_play(1.0)
+		Dleg.saveRun()
+		var resaved_leg := Dleg.save_text()
+		var Dleg2 = Campaign.new(); Dleg2.load_tables(); Dleg2.fixed_clock = false; Dleg2.persist_on = false
+		Dleg2.load_save_text(resaved_leg); Dleg2.act("continueRun")
+		for _i in 60:
+			Dleg2.tick_active_play(1.0)
+		Dleg2.endRun(false, false)
+		_check(Dleg2.page["data"].get("mins") == null,
+			"(5e) legacy save with t0=%s stays unknown/null across ticks and resaves (got %s)" % [str(bad_t0), str(Dleg2.page["data"].get("mins"))])
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_case_yard(); _case_map_refit(); _case_hull(); _case_event(); _case_guards()
 	_case_yard_promotion()
+	await _case_active_playtime()
 	_rmdir(DIR)
 	print("Issue 1556 campaign save tests: ", "PASS" if fails == 0 else "FAIL (%d)" % fails)
 	quit(1 if fails > 0 else 0)

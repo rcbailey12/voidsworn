@@ -159,7 +159,8 @@ func _run() -> void:
 		if not strips.is_empty():
 			var c_txt := _all_text(strips[0])
 			check(_find_meta(strips[0], "tactical_chip").is_empty(), sz[0] + ": the intel rows carry no boxed chips (issue 4269)")
-			check(c_txt.contains("GATE FLEET") and c_txt.contains(" the gate") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
+			var gate_fac_name := str(c.FACTIONS[c.RUN["map"]["fac"]]["n"])
+			check(c_txt.contains("GATE FLEET") and c_txt.contains(gate_fac_name) and not c_txt.contains("holds the gate") and not c_txt.contains("hold the gate") and c_txt.contains("Shops +20% · Repairs -25% · Pay +25%"),
 				sz[0] + ": Scarcity groups all modifiers in one line")
 		var comms := _find_meta(dlg, "comms_box")
 		check(comms.size() >= 1, sz[0] + ": Sector Intro separates commander quote into comms_box")

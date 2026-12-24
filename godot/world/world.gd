@@ -92,6 +92,9 @@ var _dawn_disc_energy := 0.0
 var _dawn_from := 0.0           # world x the sweep starts at (the Hollow Sun's side when there is one)
 var _dawn_to := 0.0
 var _disc_mats: Array = []      # [{mat, key, gain}] the Hollow Sun's disc, haze and lens, for the dawn ramp
+var _dead_star_body: Dictionary = {}   # retained dead-star body/materials for live accessibility toggles (issue 4368)
+var _reduce_flashing := false          # active Reduce Flashing state shared by finale_stage() and set_sky_accessibility()
+var _clock_t := 0.0                    # elapsed world.step(dt) clock fallback for headless scene_t reads (issue 4368)
 var _disc_light: OmniLight3D = null
 var pending_bakes := 0
 var _planet_generation := 0
@@ -241,6 +244,7 @@ static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Arra
 
 
 func step(dt: float) -> void:
+	_clock_t += maxf(dt, 0.0)
 	if _batch != null:
 		_batch.step(dt)
 	for s in _spin:
@@ -279,7 +283,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_backdrop_angle_max = 0.0
 	finale = bool(opts.get("finale", false))
 	_finale_stage = -1
+	_reduce_flashing = bool(opts.get("reduce_flashing", false))
+	_clock_t = 0.0
 	_disc_mats.clear()
+	_dead_star_body = {}
 	_disc_light = null
 	quality = String(opts.get("quality", "max"))
 	cinema = bool(opts.get("cinema", false)) and quality == "max"
@@ -361,7 +368,9 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	_fx = opts.get("fx", null)
 	if deadstar:
 		var ds: Dictionary = map["deadstar"]
-		dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
+		_dead_star_body = dead_star(hw.call(int(ds["q"]), int(ds["r"])) + Vector3(0, -10, 0), 1.0)
+		if bool(opts.get("reduce_motion", false)) or bool(opts.get("reduce_flashing", false)):
+			set_hollow_sun_accessibility(_dead_star_body, bool(opts.get("reduce_motion", false)), bool(opts.get("reduce_flashing", false)), 0.0)
 		if _fx != null:
 			_fx.well = _well
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality,
@@ -489,7 +498,8 @@ func _build_dawn(env: Environment) -> void:
 		_dawn_ambient = env.ambient_light_energy
 		_dawn_ambient_col = env.ambient_light_color
 	if _sky_mat != null:
-		_dawn_neb_gain = float(_sky_mat.get_shader_parameter("neb_gain"))
+		var raw_neb: Variant = _sky_mat.get_shader_parameter("neb_gain")
+		_dawn_neb_gain = 1.0 if raw_neb == null else float(raw_neb)
 	if _disc_light != null:
 		_dawn_disc_energy = _disc_light.light_energy
 	_dawn_from = _lo.x
@@ -546,6 +556,14 @@ func _dawn_mask(p: float) -> void:
 	_finale_sun.light_projector = _dawn_projector
 
 
+static func _dawn_gain_scale(stage: int) -> float:
+	return (1.0 + 0.7 * float(stage) / float(FINALE_STAGES - 1)) if stage > 0 else 1.0
+
+
+static func _effective_arc_gain(base_arc_gain: float, reduce_flashing: bool, dawn_k := 1.0) -> float:
+	return base_arc_gain * (0.88 if reduce_flashing else 1.0) * dawn_k
+
+
 # Stage 0 restores the actual battle baseline, rather than assuming fixed ambient or disc settings.
 func finale_stage(n: int) -> void:
 	if _finale_sun == null:
@@ -555,6 +573,7 @@ func finale_stage(n: int) -> void:
 		return
 	_finale_stage = stage
 	var p := float(stage) / float(FINALE_STAGES - 1)
+	var dawn_k := _dawn_gain_scale(stage)
 	_dawn_mask(p)
 	_finale_sun.light_energy = 6.0 * sqrt(p)
 	if _finale_env != null:
@@ -567,7 +586,12 @@ func finale_stage(n: int) -> void:
 	for d in _disc_mats:
 		var mat: ShaderMaterial = d["mat"]
 		if is_instance_valid(mat):
-			mat.set_shader_parameter(str(d["key"]), float(d["gain"]) * (1.0 + 0.7 * p))
+			var key := str(d["key"])
+			var g := float(d["gain"])
+			if key == "arc_gain":
+				mat.set_shader_parameter(key, _effective_arc_gain(g, _reduce_flashing, dawn_k))
+			else:
+				mat.set_shader_parameter(key, g * dawn_k)
 	if _disc_light != null:
 		_disc_light.light_energy = _dawn_disc_energy * (1.0 + 0.35 * p)
 
@@ -614,7 +638,11 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	disc_tilt = -24.0
-	dead_star(opts.get("deadstar", Vector3(0, -20, -150)), 1.0)
+	_reduce_flashing = bool(opts.get("reduce_flashing", false))
+	_dead_star_body = dead_star(opts.get("deadstar", Vector3(0, -20, -150)), 1.0, {
+		"reduce_motion": bool(opts.get("reduce_motion", false)),
+		"reduce_flashing": bool(opts.get("reduce_flashing", false)),
+	})
 	_look = {"board_c": _center, "haze": setting["haze"], "haze_r": Vector2(420.0, 2800.0), "haze_max": 0.62, "quality": quality, "rim_pos": _well}
 	_batch = WR.Batch.new()
 	for i in 3:
@@ -631,7 +659,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
 	setting = SKY.setting({}, "sunward", "open", true, 7)
 	_make_sky(env, false)
-	dead_star(center, scale_factor)
+	_dead_star_body = dead_star(center, scale_factor)
 
 
 # The six gantries supply their own faction light. Keep one cool, dim sky
@@ -962,6 +990,9 @@ func has_player_sky() -> bool:
 
 
 func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
+	_reduce_flashing = flashing
+	if not _dead_star_body.is_empty():
+		set_hollow_sun_accessibility(_dead_star_body, motion, flashing, scene_time, _dawn_gain_scale(_finale_stage))
 	if not has_player_sky():
 		return
 	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
@@ -977,6 +1008,19 @@ func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> v
 	if bool(_sky_player_cfg["reduce_flashing"]) != flashing:
 		_sky_player_cfg["reduce_flashing"] = flashing
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if flashing else 1.0))
+
+
+func _live_scene_time(cfg: Dictionary) -> float:
+	if cfg.has("scene_time"):
+		return float(cfg["scene_time"])
+	if _fx != null and is_instance_valid(_fx) and "now" in _fx:
+		return float(_fx.now)
+	var par := get_parent()
+	if par != null and "gfx" in par:
+		var pg: Variant = par.get("gfx")
+		if pg != null and is_instance_valid(pg) and "now" in pg:
+			return float(pg.now)
+	return _clock_t
 
 
 func _configure_sky(cfg: Dictionary) -> Dictionary:
@@ -1020,6 +1064,17 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		var hs_cone := HS_SKY.sky_support_radius(stage, size_scale)
 		var hs_extent := HS_SKY.sky_disc_extent(stage, size_scale)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
+		var spin_offset := float(cfg.get("spin_offset", 0.0))
+		if not cfg.has("spin_offset") and _sky_mat.shader.code == SKY.SKY_PREVIEW:
+			var raw_en: Variant = _sky_mat.get_shader_parameter("hs_enabled")
+			var raw_st: Variant = _sky_mat.get_shader_parameter("hs_stage")
+			if raw_en != null and float(raw_en) > 0.5 and raw_st != null and int(raw_st) == stage:
+				var raw_old_s: Variant = _sky_mat.get_shader_parameter("hs_spin_speed")
+				var raw_old_off: Variant = _sky_mat.get_shader_parameter("hs_spin_offset")
+				var old_s := 0.0 if raw_old_s == null else float(raw_old_s)
+				var old_off := 0.0 if raw_old_off == null else float(raw_old_off)
+				var scene_time := _live_scene_time(cfg)
+				spin_offset = old_off + scene_time * (old_s - spin_s)
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
 		_sky_mat.set_shader_parameter("hs_dir", lm["hs_dir"])
@@ -1035,7 +1090,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("hs_doppler", float(sp["doppler"]))
 		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if reduce_flashing else 1.0))
 		_sky_mat.set_shader_parameter("hs_spin_speed", spin_s)
-		_sky_mat.set_shader_parameter("hs_spin_offset", float(cfg.get("spin_offset", 0.0)))
+		_sky_mat.set_shader_parameter("hs_spin_offset", spin_offset)
 		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
 		_sky_mat.set_shader_parameter("hs_lensing", 1.0 if bool(cfg.get("hs_lensing", true)) else 0.0)
 		_sky_mat.set_shader_parameter("hs_fine_march", bool(cfg.get("hs_fine_march", false)))
@@ -1428,22 +1483,38 @@ static func build_hollow_sun_body(parent: Node3D, c: Vector3, core_r: float, opt
 	return body
 
 
-static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashing: bool) -> void:
+static func set_hollow_sun_accessibility(body: Dictionary, motion: bool, flashing: bool,
+		scene_time := 0.0, dawn_k := 1.0) -> void:
 	var mats: Dictionary = body.get("materials", {})
 	if mats.is_empty():
 		return
-	var spin := 0.0 if motion else float(mats.get("base_spin", 0.35))
+	var base_spin := float(mats.get("base_spin", 0.35))
+	var new_spin := 0.0 if motion else base_spin
+	var spin_mats: Array[ShaderMaterial] = []
 	for key in ["disc", "disc_soft", "lens"]:
 		var mat: Variant = mats.get(key, null)
 		if mat is ShaderMaterial and is_instance_valid(mat):
-			(mat as ShaderMaterial).set_shader_parameter("spin", spin)
+			spin_mats.append(mat as ShaderMaterial)
 	for hm in mats.get("haze", []):
 		if hm is ShaderMaterial and is_instance_valid(hm):
-			(hm as ShaderMaterial).set_shader_parameter("spin", spin)
+			spin_mats.append(hm as ShaderMaterial)
+	for m: ShaderMaterial in spin_mats:
+		var raw_old: Variant = m.get_shader_parameter("spin")
+		var old_spin := base_spin if raw_old == null else float(raw_old)
+		if not is_equal_approx(old_spin, new_spin):
+			var raw_phase: Variant = m.get_shader_parameter("spin_phase")
+			var old_phase := 0.0 if raw_phase == null else float(raw_phase)
+			var raw_use_local: Variant = m.get_shader_parameter("use_local_t")
+			var use_local := raw_use_local != null and float(raw_use_local) > 0.5
+			var raw_local: Variant = m.get_shader_parameter("local_t")
+			var t_now := float(raw_local) if (use_local and raw_local != null) else scene_time
+			m.set_shader_parameter("spin_phase", old_phase + t_now * (old_spin - new_spin))
+			m.set_shader_parameter("spin", new_spin)
 	var lm: Variant = mats.get("lens", null)
 	if lm is ShaderMaterial and is_instance_valid(lm):
 		var flash_k := 0.88 if flashing else 1.0
-		(lm as ShaderMaterial).set_shader_parameter("arc_gain", float(mats.get("base_arc_gain", 1.15)) * flash_k)
+		(lm as ShaderMaterial).set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
+		(lm as ShaderMaterial).set_shader_parameter("arc_gain", _effective_arc_gain(float(mats.get("base_arc_gain", 1.15)), flashing, dawn_k))
 		(lm as ShaderMaterial).set_shader_parameter("photon", float(mats.get("base_photon", 1.0)) * flash_k)
 	var low_lm: Variant = mats.get("low_lens", null)
 	if low_lm is ShaderMaterial and is_instance_valid(low_lm):
@@ -1522,6 +1593,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	dm.set_shader_parameter("r_in", r_in)
 	dm.set_shader_parameter("r_out", r_out)
 	dm.set_shader_parameter("spin", spin)
+	dm.set_shader_parameter("spin_phase", 0.0)
 	dm.set_shader_parameter("gain", disc_gain)
 	dm.set_shader_parameter("inner", 1.0)
 	if use_local_t:
@@ -1537,7 +1609,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 	var dm2 := ShaderMaterial.new()
 	var dsh2: Shader = SKEEP.of(HS_SKY.shared_disc_shader(WS.disc_soft()))   # issue 1434/2662: shared Hollow Sun library
 	dm2.shader = dsh2
-	for pn in ["r_in", "r_out", "spin", "gain"]:
+	for pn in ["r_in", "r_out", "spin", "spin_phase", "gain"]:
 		dm2.set_shader_parameter(pn, dm.get_shader_parameter(pn))
 	if use_local_t:
 		dm2.set_shader_parameter("use_local_t", 1.0)
@@ -1560,6 +1632,7 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 			hm.set_shader_parameter("r_in", Rsh * 1.15)
 			hm.set_shader_parameter("r_out", Rsh * reach_k)
 			hm.set_shader_parameter("spin", spin)
+			hm.set_shader_parameter("spin_phase", 0.0)
 			hm.set_shader_parameter("gain", haze_gain)
 			hm.set_shader_parameter("seed", 3.7 * float(k + 1))
 			if use_local_t:
@@ -1591,12 +1664,14 @@ func dead_star(c: Vector3, s: float, opts: Dictionary = {}) -> Dictionary:
 		lm.set_shader_parameter("disc_reach", Rsh * reach_k)
 		lm.set_shader_parameter("disc_r_solid", r_in + 0.64 * (r_out - r_in))   # issue 3217: the inner disc's opaque edge (u 0.64)
 		lm.set_shader_parameter("spin", spin)
+		lm.set_shader_parameter("spin_dir", -1.0 if base_spin < 0.0 else 1.0)
+		lm.set_shader_parameter("spin_phase", 0.0)
 		if use_local_t:
 			lm.set_shader_parameter("use_local_t", 1.0)
 			lm.set_shader_parameter("local_t", local_t)
 		# F4: the lensed far side of the disc over the shadow a little stronger (it read faint and smeared in r1)
 		var flash_k := 0.88 if reduce_flashing else 1.0
-		lm.set_shader_parameter("arc_gain", base_arc_gain * flash_k)
+		lm.set_shader_parameter("arc_gain", _effective_arc_gain(base_arc_gain, reduce_flashing, 1.0))
 		lm.set_shader_parameter("photon", base_photon * flash_k)
 		lm.render_priority = -30   # drawn first among the see-through things: it copies the opaque picture, so later effects (beams, trails in front of it) draw over it, not under it
 		lens.material_override = lm
