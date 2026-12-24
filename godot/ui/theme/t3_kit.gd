@@ -254,13 +254,18 @@ static func _kill(node: Node, key: String) -> void:
 # 3x master image and serves it through an ImageTexture whose reported size is the design size times k: corners,
 # bevels and grooves scale exactly with the UI, sampled down from the master (never up past 1.4x at k 2.2).
 static var _images := {}
-static var _scaled := {}
-static var _shared := {}
+# Issue 4478: every new scale uploads its art again, so only the last few used scales stay cached. One recency list serves
+# both caches, because a shared box holds its scale's texture. Dropped art lives on while a control still wears it.
+const MAX_SCALES := 8
+static var _scaled := {}   # scale key -> {art name: ImageTexture}
+static var _shared := {}   # scale key -> {art name: StyleBoxTexture}
+static var _scales: Array[int] = []   # scale keys, least recently used first
 
 static func clear_static() -> void:
 	_images.clear()
 	_scaled.clear()
 	_shared.clear()
+	_scales.clear()
 	force_reduce_motion = null
 
 
@@ -283,11 +288,24 @@ static func _image(name: String) -> Image:
 	return img
 
 
+# The cache key of a UI scale (hundredths). Marks that scale as just used and drops the oldest one past the limit.
+static func _use_scale(k: float) -> int:
+	var key := roundi(snappedf(maxf(k, 0.1), 0.01) * 100.0)
+	if _scales.is_empty() or _scales.back() != key:
+		_scales.erase(key)
+		_scales.append(key)
+		if _scales.size() > MAX_SCALES:
+			var old: int = _scales.pop_front()
+			_scaled.erase(old)
+			_shared.erase(old)
+	return key
+
+
 static func art_texture(name: String, k: float) -> Texture2D:
 	var kq := snappedf(maxf(k, 0.1), 0.01)
-	var key := "%s@%.2f" % [name, kq]
-	if _scaled.has(key):
-		return _scaled[key]
+	var cache: Dictionary = _scaled.get_or_add(_use_scale(k), {})
+	if cache.has(name):
+		return cache[name]
 	var img := _image(name)
 	if img == null:
 		return null
@@ -295,7 +313,7 @@ static func art_texture(name: String, k: float) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	var sz: Vector2 = spec["size"]
 	tex.set_size_override(Vector2i(maxi(1, int(round(sz.x * kq))), maxi(1, int(round(sz.y * kq)))))
-	_scaled[key] = tex
+	cache[name] = tex
 	return tex
 
 
@@ -445,10 +463,10 @@ static func keycap_box(k: float, dim := false) -> StyleBoxTexture:
 
 
 static func shared_box(name: String, k: float) -> StyleBoxTexture:
-	var key := "%s@%.2f" % [name, snappedf(maxf(k, 0.1), 0.01)]
-	if not _shared.has(key):
-		_shared[key] = art_box(name, k)
-	return _shared[key]
+	var cache: Dictionary = _shared.get_or_add(_use_scale(k), {})
+	if not cache.has(name):
+		cache[name] = art_box(name, k)
+	return cache[name]
 
 
 # An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.

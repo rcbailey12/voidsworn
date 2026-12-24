@@ -11,6 +11,7 @@ extends SceneTree
 #      slot at the right (on) or left (off); the slider takes its track, fill, thumb and tick art from the kit; a settings
 #      row has its hairline and dims its words when the control is disabled; the key hint's keycap fits and a click runs it.
 #   6. The level gauge (issue 3891 run 2): steel-rimmed recessed cells that stand off the identity face, VERD fill.
+#   7. The scale caches stay bounded through a slow window resize, and a scale still in use is never dropped (issue 4478).
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -45,6 +46,7 @@ func _run() -> void:
 	root.add_child(stage)
 	Kit.force_reduce_motion = null
 	_check_art()
+	_check_scale_caches()
 	await _check_enter()
 	await _check_leave()
 	await _check_readout()
@@ -182,6 +184,33 @@ func _check_art() -> void:
 		var on_cut := img.get_pixel(int(c * 0.5), int(c * 0.5 * Kit.CHAMFER_SLOPE + 3)).a
 		var off_cut := img.get_pixel(int(c * 0.5), int(c * 0.5 * Kit.CHAMFER_SLOPE - 3)).a
 		check(on_cut > 0.9 and off_cut < 0.1, "identity corner is cut at the hex slope (inside %.2f, outside %.2f)" % [on_cut, off_cut])
+
+
+# issue 4478: a slow window drag asks for art at every 0.01 step. Old scales must go (and free their textures), while a
+# scale that is still drawn keeps the same texture and box, so a steady screen never uploads again.
+func _check_scale_caches() -> void:
+	Kit.clear_static()
+	var art := "t3_frame_identity"
+	var sz: Vector2 = Kit.ART_SPECS[art]["size"]
+	var steady: Texture2D = Kit.art_texture(art, 2.0)
+	var steady_box := Kit.shared_box(art, 2.0)
+	var first: WeakRef = weakref(Kit.art_texture(art, 1.0))
+	var most := 0
+	var valid := true
+	var kept := true
+	for i in 51:
+		var k := snappedf(1.0 + i * 0.01, 0.01)
+		var tex: Texture2D = Kit.art_texture(art, k)
+		var box := Kit.shared_box(art, k)
+		valid = valid and tex != null and tex.get_size() == Vector2(roundi(sz.x * k), roundi(sz.y * k)) and box.texture == tex
+		kept = kept and Kit.shared_box(art, 2.0) == steady_box and Kit.art_texture(art, 2.0) == steady and Kit.shared_box(art, k) == box
+		most = maxi(most, maxi(Kit._scaled.size(), Kit._shared.size()))
+	check(most <= 8, "a resize from k 1.00 to 1.50 keeps at most 8 scales cached (most %d)" % most)
+	check(first.get_ref() == null, "a dropped scale frees its texture")
+	check(valid, "every step of the resize still gets art at its own size, and the shared box wears that same texture")
+	check(kept, "a scale still in use keeps its texture and box through the whole resize")
+	Kit.clear_static()
+	check(Kit._scaled.is_empty() and Kit._shared.is_empty() and Kit.art_texture(art, 1.0) != null, "clear_static empties the scale caches and art loads again")
 
 
 func _box(at := Vector2(200, 300)) -> Control:
