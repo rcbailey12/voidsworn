@@ -37,6 +37,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import threading
 from urllib.parse import quote, unquote
 
 import numpy as np
@@ -70,6 +71,8 @@ INDEX = {5121: False, 5123: False, 5125: False}     # the component types glTF a
 UVS = {5121: True, 5123: True, 5126: False}         # and whether each is normalized
 BAD_DATA = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error, OverflowError, RecursionError,
             Image.DecompressionBombError)
+
+WRITING = threading.Lock()      # one ship at a time, so none relies on a shared map or a folder that another takes back
 
 
 class PadError(Exception):
@@ -136,7 +139,7 @@ def accessor(g, blob, i, index=False):
         raise PadError(f'accessor {i} has a stride of {stride} bytes, which glTF does not allow')
     if offset % unit or (start + offset) % unit:
         raise PadError(f'accessor {i} does not start on a multiple of {unit} bytes')
-    if offset > length or count and offset + stride * (count - 1) + size > length:
+    if offset + stride * (count - 1) + size > length:
         raise PadError(f'accessor {i} runs past the end of its bufferView')
     out = np.ndarray((count, n), dtype, blob, start + offset, (stride, dtype.itemsize))
     if a.get('normalized'):
@@ -147,17 +150,28 @@ def accessor(g, blob, i, index=False):
 def corners(g, blob, prim, count):
     """vertex numbers of every triangle of a primitive (none for points and lines)"""
     mode = prim.get('mode', 4)
-    if mode not in (4, 5, 6):
-        return np.zeros((0, 3), np.int64)
     index = accessor(g, blob, prim['indices'], index=True)[:, 0].astype(np.int64) if 'indices' in prim else np.arange(count)
-    if index.size and (index.min() < 0 or index.max() >= count):
-        raise PadError('a triangle names a vertex that is not there')
-    if len(index) % 3 if mode == 4 else len(index) < 3:
-        raise PadError(f'a primitive has {len(index)} corners, which is no whole number of triangles')
+    if index.min() < 0 or index.max() >= count:
+        raise PadError('a primitive names a vertex that is not there')
+    if len(index) < (1, 2, 2, 2, 3, 3, 3)[mode] or len(index) % {1: 2, 4: 3}.get(mode, 1):
+        raise PadError(f'a primitive has {len(index)} corners, which is no whole number of points, lines or triangles')
+    if mode < 4:
+        return np.zeros((0, 3), np.int64)
     if mode == 4:
         return index.reshape(-1, 3)
     first = index[:-2] if mode == 5 else np.full(len(index) - 2, index[0])
     return np.stack([first, index[1:-1], index[2:]], axis=1)
+
+
+def check_geometry(g, blob, m, prim):
+    """every primitive must be sound, also one that no map is padded for: a glb with a broken part is never written to"""
+    counts = {whole(item(g, 'accessors', i)['count']) for i in prim['attributes'].values()}
+    if len(counts) != 1:
+        raise PadError(f'a primitive of mesh {m} has no attributes, or attributes of different lengths')
+    corners(g, blob, prim, *counts)
+    for name, i in prim['attributes'].items():
+        if name.startswith('TEXCOORD_') and not np.isfinite(accessor(g, blob, i)).all():
+            raise PadError(f'{name} of mesh {m} has UVs that are not finite numbers')
 
 
 def table(owner, key):
@@ -237,6 +251,9 @@ def read_ship(folder):
             check_buffer(path, g, blob)
             docs.append((path, g, blob))
             prims = {}
+            for i, row in enumerate(g.get('accessors', [])):
+                if not whole(row['count']):
+                    raise PadError(f'accessor {i} is empty')
             for image in g.get('images', []):
                 if 'uri' in image and not (isinstance(image['uri'], str) and image['uri']):
                     raise ValueError('an image has a "uri" that is no text')
@@ -249,6 +266,7 @@ def read_ship(folder):
                         item(g, 'materials', prim['material'])
                     if whole(prim.get('mode', 4)) > 6:
                         raise PadError(f'mesh {m} has an unknown primitive mode {prim["mode"]}')
+                    check_geometry(g, blob, m, prim)
                     prims.setdefault(prim.get('material'), []).append((n, m, p))
             for k, material in enumerate(g.get('materials', [])):
                 for role, ref in slots(material):
@@ -321,10 +339,9 @@ def uv_triangles(docs, uses):
         with np.errstate(invalid='ignore', over='ignore'):      # judged just below
             u, v = uv[:, 0] * scale[0], uv[:, 1] * scale[1]
             uv = np.stack([c * u - s * v + offset[0], s * u + c * v + offset[1]], axis=1)
-        tri = uv[corners(g, blob, prim, len(uv))]
-        if not np.isfinite(tri).all():      # what it covers is not known, so nothing can be said to lie outside the islands
-            raise PadError(f'{name} of mesh {m} has UVs that are not finite numbers')
-        out.setdefault(wrap, []).append(tri)
+        if not np.isfinite(uv).all():       # what they cover is not known, so nothing can be said to lie outside the islands
+            raise PadError(f'KHR_texture_transform turns {name} of mesh {m} into UVs that are not finite numbers')
+        out.setdefault(wrap, []).append(uv[corners(g, blob, prim, len(uv))])
     return {wrap: np.concatenate(parts) for wrap, parts in out.items()}
 
 
@@ -478,9 +495,12 @@ def split(parts, shape):
     clamping: that turns whatever lies past the edge of the map into a strip one texel wide"""
     solid, slivers = {}, {}
     for wrap, tri in parts.items():
-        edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
-        area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
-        thick = area / np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)      # texels
+        with np.errstate(invalid='ignore', over='ignore'):      # judged just below
+            edges = (tri - np.roll(tri, 1, axis=1)) * shape[::-1]
+            area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0])
+            thick = area / np.maximum(np.hypot(edges[..., 0], edges[..., 1]).max(axis=1), 1e-9)      # texels
+        if not np.isfinite(thick).all():
+            raise PadError('its UVs reach too far to measure')
         solid[wrap], slivers[wrap] = tri[thick >= SLIVER], tri[(thick < SLIVER) & (thick > 1e-6)]
     return solid, slivers
 
@@ -957,8 +977,9 @@ def remove(files, folders):
             pass
 
 
-def save_ship(folder, out, found, docs, links, files):
-    """write the padded maps and the relinked glbs, all of them or none; returns the names written"""
+def save_ship(folder, out, found, docs, links, files, shared):
+    """write the padded maps and the relinked glbs, all of them or none; returns the names written. shared: {map outside the
+    ship folder: its place in the staged fleet}, copied in the same step unless another ship brought it already"""
     renames, plan = {}, {}
     for key, (data, fmt) in files.items():
         target = key.with_suffix('.png') if fmt == 'PNG' and key.suffix.lower() != '.png' else key
@@ -983,7 +1004,9 @@ def save_ship(folder, out, found, docs, links, files):
         plan.update((key, None) for key in found
                     if key not in files and not isinstance(key, str) and key.is_relative_to(folder))
     plan.update((path, data) for path, data in glbs.items() if data or out != folder)
-    write_all({out / source.relative_to(folder): source if data is None else data for source, data in plan.items()})
+    copies = {out / source.relative_to(folder): source if data is None else data for source, data in plan.items()}
+    with WRITING:
+        write_all({**{target: source for source, target in shared.items() if not target.exists()}, **copies})
     return [t.relative_to(folder).as_posix() for t in plan], [f'{k.name} is no longer used' for k in renames if out == folder]
 
 
@@ -1015,7 +1038,7 @@ def pad_ship(folder, opt, users, out=None):
                 if key in outside and (os.path.normpath(Path(out).resolve() / local(uri)).casefold()
                                        != str(opt.out_dir.resolve() / key.relative_to(root)).casefold()):
                     raise PadError(f'{uri} is reached through a link, so the copy would not load; nothing written')
-            ship['shared'] = [k.relative_to(root).as_posix() for k in outside] if root else []
+            ship['shared'] = [k.relative_to(root).as_posix() for k in outside]
         atlases = {}
         for key, row in found.items():
             name = key if isinstance(key, str) else os.path.relpath(key, folder).replace(os.sep, '/')
@@ -1061,7 +1084,8 @@ def pad_ship(folder, opt, users, out=None):
             if m['before'].get('black_texels'):
                 ship['notes'].append(f'{m["map"]}: {m["before"]["black_texels"]} black texels outside its islands')
         if out is not None:
-            ship['written'], notes = save_ship(folder, Path(out).resolve(), found, docs, links, files)
+            ship['written'], notes = save_ship(folder, Path(out).resolve(), found, docs, links, files, {
+                key: opt.out_dir.resolve() / name for key, name in zip(outside, ship.get('shared', []))})
             ship['notes'] += notes
             if all(m['clean'] or m['map'] not in inside for m in measured):
                 ship['status'] = 'written' if files else 'clean'
@@ -1125,31 +1149,8 @@ def fleet(root, opt):
             return dict(ship=folder.name, status='error', error=f'{type(e).__name__}: {e}', maps=[], notes=[])
         return dict(pad_ship(folder, opt, users, opt.out_dir / folder.name if opt.out_dir else None), ship=folder.name)
 
-    new = opt.out_dir and not opt.out_dir.exists()
-    if new:     # one ship must not make or remove the folder that the others write into
-        opt.out_dir.mkdir(parents=True)
     with ThreadPoolExecutor(opt.jobs) as pool:
-        ships = list(pool.map(one, folders))
-    if opt.out_dir:
-        copy_shared(root.resolve(), opt.out_dir, [s for s in ships if s['status'] != 'error'])
-        remove([], [opt.out_dir] if new else [])        # it stays unless it is empty
-    return ships
-
-
-def copy_shared(root, out, ships):
-    """copy the maps that ships share, once each; the ship that holds one has copied it already"""
-    done = {f'{s["ship"]}/{name}'.casefold() for s in ships for name in s.get('written', [])}
-    for ship in ships:
-        for name in ship.get('shared', []):
-            if name.casefold() in done:
-                continue
-            try:
-                (out / name).parent.mkdir(parents=True, exist_ok=True)
-                with atomic_output(out / name) as f:
-                    f.write((root / name).read_bytes())
-                done.add(name.casefold())
-            except OSError as e:
-                ship.update(status='error', error=f'{name} could not be copied: {e}')
+        return list(pool.map(one, folders))
 
 
 def arguments(argv):
@@ -1190,6 +1191,15 @@ def arguments(argv):
                 parser.error('--out-dir must be outside the source folder')
             if os.path.lexists(opt.out_dir) and any(opt.out_dir.iterdir()):
                 parser.error(f'--out-dir must be new or empty, and {opt.out_dir} is not')
+            made = []       # a folder that cannot be made is told now, not after every ship is measured
+            try:
+                for path in [p for p in (there, *there.parents) if not p.exists()][::-1]:
+                    path.mkdir()
+                    made.append(path)
+            except OSError as e:
+                parser.error(f'--out-dir {opt.out_dir} cannot be made: {e}')
+            finally:
+                remove([], made)
         if opt.json:        # a map or a glb must never be replaced by the report
             opt.json = report = opt.json.resolve()
             if report.suffix.lower() != '.json' or report.is_dir():

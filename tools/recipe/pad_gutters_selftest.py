@@ -12,6 +12,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,7 +81,7 @@ def glb(path, uv, images, materials=None, extra=None, strip_uv=False, wrap=None,
                           dict(bufferView=1, componentType=5122 if index.dtype.kind == 'i' else 5123, count=len(index), type='SCALAR')],
                images=[dict(uri=u) for u in images.values()], textures=[dict(source=i) for i in range(len(names))],
                materials=materials,
-               meshes=[dict(primitives=[dict(attributes={} if strip_uv else dict(TEXCOORD_0=0), indices=1, material=i)
+               meshes=[dict(primitives=[dict(attributes=dict(POSITION=0) if strip_uv else dict(TEXCOORD_0=0), indices=1, material=i)
                                         for i in range(len(materials))])])
     if wrap:
         doc['samplers'] = [dict(wrapS=wrap[0], wrapT=wrap[1])]
@@ -1442,6 +1443,87 @@ def write_cases(root):
               and snapshot(root / 'dock') == before and (not there or run('--fleet', out)[0] == 0), f'{there} {text}')
 
 
+    # A shared map that cannot be read or put in place takes down the ships that need it, whole, and no other ship.
+    yard = root / 'harbour'
+    for code in 'ABC':
+        ship(yard / code)
+    for code in 'AB':
+        glb(yard / code / 'T.glb', triangles(), dict(FILES, orm='../shared_inside/S_orm.png'))
+        (yard / code / FILES['orm']).unlink()
+    (yard / 'shared_inside').mkdir()
+    Image.fromarray(paint()['orm']).save(yard / 'shared_inside' / 'S_orm.png')
+    before, whole_read = snapshot(yard), Path.read_bytes
+
+    def locked(path):
+        if path.name == 'S_orm.png':
+            raise PermissionError(13, 'locked', str(path))
+        return whole_read(path)
+
+    @contextlib.contextmanager
+    def locked_map():
+        Path.read_bytes = locked
+        try:
+            yield
+        finally:
+            Path.read_bytes = whole_read
+
+    for name, fault in (('read', locked_map), ('swapped in', lambda: failing(
+            'replace', lambda i, args: Path(args[1]).name == 'S_orm.png'))):
+        for jobs in (1, 3):
+            out = root / f'harbour_{name[:4]}_{jobs}' / 'deep' / 'out'
+            with fault():
+                code, text = run('--fleet', yard, '--out-dir', out, '--jobs', jobs)
+            there = sorted(p.name for p in out.iterdir()) if out.exists() else None
+            lines = {line.split()[0]: line for line in text.splitlines() if line.strip()}
+            check(f'a shared map that cannot be {name} stops only the ships that need it, --jobs {jobs}', code == 1 and there == ['C']
+                  and 'error' in lines['A'] and 'error' in lines['B'] and 'written' in lines['C'] and snapshot(yard) == before
+                  and run('--fleet', out)[0] == 0, f'{there} {text}')
+    # Ships are measured side by side but written one at a time, or one could rely on a map that another then takes back.
+    write, busy, most = P.write_all, [], []
+
+    def slow(plan):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(.3)
+        write(plan)
+        busy.pop()
+
+    P.write_all = slow
+    try:
+        code, text = run('--fleet', yard, '--out-dir', root / 'harbour_slow', '--jobs', 3)
+    finally:
+        P.write_all = write
+    check('ships are written one at a time', code == 0 and most == [1, 1, 1], f'{most} {text}')
+    # One failure is one ship: the next one brings the map itself.
+    out = root / 'harbour_once'
+    with failing('replace', lambda i, args: i == 1):
+        code, text = run('--fleet', yard, '--out-dir', out)
+    check('a shared map that fails once stops one ship', code == 1 and sorted(p.name for p in out.iterdir()) == ['B', 'C', 'shared_inside']
+          and run('--fleet', out)[0] == 0, text)
+    # A ship that fails after another has used its shared map leaves that map where the other needs it.
+    glb(yard / 'A' / 'T.glb', triangles(), dict(FILES, orm='../shared_inside/S_orm.png', emission='../B/T_base.png'))
+    out = root / 'harbour_owner'
+    with failing('replace', lambda i, args: Path(args[1]).parent.name == 'B' and Path(args[1]).name == 'T.glb'):
+        code, text = run('--fleet', yard, '--out-dir', out)
+    check('a ship that fails leaves the map another ship needs', code == 1 and [p.name for p in (out / 'B').iterdir()] == ['T_base.png']
+          and (out / 'B' / 'T_base.png').read_bytes() == before['B/T_base.png'] and run('--fleet', out)[0] == 0, text)
+    with failing('replace', lambda i, args: Path(args[1]).name == 'T.glb'):
+        run('--fleet', yard, '--out-dir', root / 'none' / 'deep' / 'out', '--jobs', 3)
+    check('a fleet of which nothing is written leaves no folder', not (root / 'none').exists())
+
+    # An output folder that cannot be made is told at once, by name.
+    (root / 'plainfile').write_bytes(b'x')
+    before = snapshot(yard)
+    for flags in (('--fleet', yard), (yard / 'C',)):
+        for tail in ('out', 'deep/out'):
+            code, text = run(*flags, '--out-dir', root / 'plainfile' / tail)
+            check(f'an output folder below a file is refused, {flags[0] if len(flags) > 1 else "one ship"} {tail}', code == 2
+                  and 'cannot be made' in text and 'plainfile' in text and (root / 'plainfile').read_bytes() == b'x'
+                  and snapshot(yard) == before, f'{code} {text}')
+    code, text = run(yard / 'C', '--out-dir', root / 'trial' / 'out', '--json', root / 'trial.txt')
+    check('and one that can be made is not left behind by a later refusal', code == 2 and not (root / 'trial').exists(), text)
+
+
 def broken_cases(root):
     def case(name, build, want=2, flags=('--check-only',)):
         folder = root / name.replace(' ', '_') / 'ship'
@@ -1699,6 +1781,64 @@ def broken_cases(root):
                        ('primitives in a word', dict(primitives='')), ('primitives that are null', dict(primitives=None)),
                        ('no primitives', {}), ('a primitive that is a number', dict(primitives=[one, 1]))):
         case(name, spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(meshes=[dict(primitives=[one]), more]))), flags=('--in-place',))
+    # Beside a sound primitive, broken ones that no map is padded for: each must still stop the ship. The first three are the
+    # cases of the R10 review.
+    def beside(prims=(), rows=(), spoilt=None, count=21, first=False):       # noqa: E306
+        """a sound ship with more primitives, and more accessors into the same bytes; count: vertex numbers of the sound one;
+        first: it has the first 18 vertices only"""
+        def build(folder):
+            ship(folder)
+            uv = triangles().reshape(-1, 2)
+            if spoilt:
+                uv[spoilt[0], 0] = spoilt[1]
+            doc = P.read_glb(folder / 'T.glb')[0]
+            doc['materials'].append(dict(emissiveTexture=dict(index=3)))
+            doc['accessors'] += rows
+            doc['accessors'][1]['count'] = count
+            if first:
+                doc['accessors'][0]['count'] = 18
+            glb(folder / 'T.glb', uv, FILES, extra=dict(materials=doc['materials'], accessors=doc['accessors'], meshes=[
+                dict(primitives=[one, *prims])]))
+        return build
+
+    numbers = dict(bufferView=1, componentType=5123, type='SCALAR')
+    uvs = dict(bufferView=0, componentType=5126, type='VEC2')
+    part = dict(attributes=dict(TEXCOORD_0=0), indices=2)
+    for name, build in (
+            ('20 corners on an emission map', beside([dict(part, material=1)], [dict(numbers, count=20)])),
+            ('no corners at all', beside([dict(part, material=0)], [dict(numbers, count=0)])),
+            ('a nan that no triangle uses', beside(spoilt=(20, np.nan), count=18)),
+            ('an inf that no triangle uses', beside(spoilt=(20, np.inf), count=18)),
+            ('a nan only an emission map reads', beside([dict(attributes=dict(TEXCOORD_0=2), material=1)], [
+                dict(uvs, byteOffset=24, count=18)], spoilt=(20, np.nan), count=18, first=True)),
+            ('20 corners and no material', beside([part], [dict(numbers, count=20)])),
+            ('20 corners without UVs', beside([dict(part, attributes=dict(POSITION=0))], [dict(numbers, count=20)])),
+            ('20 vertices without numbers', beside([dict(attributes=dict(TEXCOORD_0=2), material=1)], [dict(uvs, count=20)])),
+            ('no vertices', beside([dict(attributes=dict(TEXCOORD_0=2), material=1)], [dict(uvs, count=0)])),
+            ('an empty accessor that nothing uses', beside(rows=[dict(uvs, count=0)])),
+            ('attributes of two lengths', beside([dict(attributes=dict(POSITION=0, TEXCOORD_0=2), material=1)], [dict(uvs, count=18)])),
+            ('attributes with nothing in them', beside([dict(attributes={}, material=1)])),
+            ('a vertex that is not there on an emission map', beside([dict(attributes=dict(TEXCOORD_0=2), indices=1, material=1)], [
+                dict(uvs, count=18)])),
+            ('signed UVs in a second set', beside([dict(attributes=dict(TEXCOORD_0=0, TEXCOORD_1=2), material=1)], [
+                dict(uvs, componentType=5122, count=21)])),
+            ('21 corners of lines', beside([dict(part, mode=1)], [dict(numbers, count=21)])),
+            ('one corner of a line strip', beside([dict(part, mode=3)], [dict(numbers, count=1)]))):
+        case(name, build, flags=('--in-place',))
+    for name, build in (('points', beside([dict(part, mode=0)], [dict(numbers, count=1)])), ('lines', beside([
+            dict(part, mode=1)], [dict(numbers, count=20)])), ('a line strip', beside([dict(part, mode=3)], [dict(numbers, count=2)])),
+                        ('a second UV set', beside([dict(attributes=dict(TEXCOORD_0=0, TEXCOORD_1=2), material=1)], [dict(uvs, count=21)]))):
+        build(root / f'sound_{name}')
+        check(f'{name} beside the triangles are fine', run(root / f'sound_{name}', '--in-place')[0] == run(root / f'sound_{name}')[0] == 0)
+    # Finite UVs that a texture transform throws out of reach, in one step or only once they are measured in texels.
+    for scale in (1e308, 1e306, 1e160):
+        for turn in (0, 1):
+            case(f'a scale of {scale} turned by {turn}', bound(dict(extensions=dict(KHR_texture_transform=dict(
+                scale=[scale, scale], rotation=turn, offset=[scale, 0])))), flags=('--in-place',))
+    far = root / 'far_out'
+    bound(dict(extensions=dict(KHR_texture_transform=dict(scale=[1e308, 1e308], offset=[1.7e308, 0]))))(far)
+    code, text = run(far)
+    check('and the transform is named', code == 2 and 'KHR_texture_transform turns TEXCOORD_0' in text, text)
     for value in (False, 0, [], '', None):
         case(f'a spare image with the uri {value!r}'.replace("'", ''), spoil(lambda f: glb(f / 'T.glb', triangles(), FILES, extra=dict(
             images=[*(dict(uri=u) for u in FILES.values()), dict(uri=value)]))), flags=('--in-place',))
