@@ -28,12 +28,18 @@ const FRONT_FAR_SHARE := 0.080
 const FRONT_NEAR_SPEC_PROD := 0.058
 const FRONT_FAR_SPEC_PROD := 0.084
 const FRONT_FALLBACK_R := 170.0
+# Issue 4438 (Playtest 9 note 002): a derelict pile and loose wreck pieces took as much front fill as a live hull and glowed.
+# They leave FRONT_LAYER for a layer of their own (13), lit by a second front light at this share of the first. Not zero:
+# with no front fill the grazing key leaves them pure black (issue 3062).
+const WRECK_FRONT_LAYER := 1 << 12
+const WRECK_FRONT_SHARE := 0.5
 
 var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
 var soft := false
 var front := false   # issue 3062: the front fill (LOOK.FRONT), from just above and behind the camera
 var _soft_seen := false
+var _wreck_front: DirectionalLight3D = null   # a child of the front fill, made when the first such piece is seen
 var _last_front_radius := -1.0
 var _last_front_key_e := -1.0
 # Issue 3062 (R554 item 2): the board's landmark (LOOK.landmark_rig). A share of its colour, and a turn of the light toward
@@ -88,6 +94,30 @@ func _update_front_for_radius(radius: float) -> void:
 	visible = light_energy > 0.0
 	_last_front_radius = radius
 	_last_front_key_e = key_e
+	_sync_wreck_front()
+
+
+# The dim front light turns with its parent and copies its colour and highlight size. Nothing is added to a battle without
+# such a wreck: Godot draws eight directional lights, and a dead star board already has seven.
+func _light_wrecks() -> void:
+	if _wreck_front != null:
+		return
+	_wreck_front = DirectionalLight3D.new()
+	_wreck_front.name = "WreckFront"
+	_wreck_front.light_cull_mask = WRECK_FRONT_LAYER
+	_wreck_front.light_volumetric_fog_energy = 0.0
+	_wreck_front.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_wreck_front.shadow_enabled = false
+	add_child(_wreck_front)
+	_sync_wreck_front()
+
+
+func _sync_wreck_front() -> void:
+	if _wreck_front == null:
+		return
+	_wreck_front.light_color = light_color
+	_wreck_front.light_energy = light_energy * WRECK_FRONT_SHARE
+	_wreck_front.light_specular = light_specular
 
 
 func _configure_front() -> void:
@@ -185,21 +215,29 @@ func _mark(n) -> void:
 				sl.call("configure")
 		else:
 			STAGE_IN.add_visible_layer(g, LOOK.RIM_LAYER)
-	elif front and _board_prop(g) and not (STAGE_IN.visible_layers(g) & LOOK.FRONT_LAYER):
+	elif front:
 		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims; so do
-		# the board's derelict hulks and wreck pieces (Neon r1 blocker 1: they crushed to pure black under the grazing key)
-		STAGE_IN.add_visible_layer(g, LOOK.FRONT_LAYER)
+		# the board's derelict hulks and wreck pieces (Neon r1 blocker 1: they crushed to pure black under the grazing key).
+		# Issue 4438: a loose pile or piece takes the dim one.
+		var layer := _front_layer(g)
+		if layer == WRECK_FRONT_LAYER:
+			_light_wrecks()
+		if layer != 0 and not (STAGE_IN.visible_layers(g) & layer):
+			STAGE_IN.add_visible_layer(g, layer)
 
 
-# Issue 4136: a wreck takes the front fill and never a rim light, whatever its material was copied from. This runs before
-# the two early returns in _mark: a wreck already on a rim layer has to leave it, and Glasswright glass ("look_rim_none")
-# used to miss the front fill too. The mesh watcher covers the whole tree, so a wreck in another world (the campaign map
-# draws in its own, on its own layers) is left alone.
+# Issue 4136: a wreck takes the front fill (a derelict pile or loose piece the dim one, issue 4438) and never a rim light,
+# whatever its material was copied from. This runs before the two early returns in _mark: a wreck already on a rim layer has
+# to leave it, and Glasswright glass ("look_rim_none") used to miss the front fill too. The mesh watcher covers the whole
+# tree, so a wreck in another world (the campaign map draws in its own, on its own layers) is left alone.
 func _mark_dead(g: GeometryInstance3D) -> void:
 	if g.is_inside_tree() and is_inside_tree() and g.get_world_3d() != get_world_3d():
 		return
 	var now := STAGE_IN.visible_layers(g)
-	var want := (now & ~(LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)) | LOOK.FRONT_LAYER
+	var layer := WRECK_FRONT_LAYER if _front_layer(g) == WRECK_FRONT_LAYER else LOOK.FRONT_LAYER
+	if front and layer == WRECK_FRONT_LAYER:
+		_light_wrecks()
+	var want := (now & ~(LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER | WRECK_FRONT_LAYER)) | layer
 	if want == now:
 		return
 	if g.has_meta(STAGE_IN.META) and g.layers == STAGE_IN.BIT:
@@ -212,20 +250,26 @@ func _mark_dead(g: GeometryInstance3D) -> void:
 # prop (a4_props.gd hulk), a stand-in derelict (hulk_fallback), a hole's wreck scatter, the debris field's wreck kit, a hulk
 # hex's torn bits (board.gd _wreck_bits), a station's dock (blocker_visuals.gd station_dock) and an unwired hulk's
 # fallback (blocker_visuals.gd, wreck_fallback_faction). The last three missed the front fill in Neon's r2 look.
-const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece",
-	"wreck_bit", "station_dock", "wreck_fallback_faction"]
+const FRONT_PROP_METAS := ["station_T2", "hole_piece", "hulk_faction", "hole_debris", "wreck_bit", "station_dock",
+	"wreck_fallback_faction"]
+const WRECK_PROP_METAS := ["solid_derelict", "wreck_piece"]   # these win over the ones above, whichever parent has them
 
 
-static func _board_prop(n: Node) -> bool:
+# The front fill layer a board prop belongs on, or 0 when it is not one.
+static func _front_layer(n: Node) -> int:
+	var layer := 0
 	var p := n
 	for i in 12:
 		if p == null:
-			return false
+			break
+		for m in WRECK_PROP_METAS:
+			if p.has_meta(m):
+				return WRECK_FRONT_LAYER
 		for m in FRONT_PROP_METAS:
 			if p.has_meta(m):
-				return true
+				layer = LOOK.FRONT_LAYER
 		p = p.get_parent()
-	return false
+	return layer
 
 
 static func _hull_mat(m: Material) -> bool:

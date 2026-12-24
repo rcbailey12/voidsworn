@@ -293,7 +293,9 @@ func _scraps() -> void:
 		var paint := Vector3(r.randf() * 2.0, r.randf() * 2.0, r.randf() * 2.0)
 		var cold: Vector3 = LIVING.cold_scrap_albedo(paint)
 		worst = maxf(worst, cold[cold.max_axis_index()])
-		_check(cold.x <= paint.x + 1e-6 and cold.y <= paint.y + 1e-6 and cold.z <= paint.z + 1e-6, "the cold finish brightens paint %s" % str(paint))
+		# Issue 4438: by luminance. The saturation cap greys a colour, so its weakest channel may rise while the light it gives does not
+		var weigh := Vector3(0.2126, 0.7152, 0.0722)
+		_check(cold.dot(weigh) <= paint.dot(weigh) + 1e-6, "the cold finish brightens paint %s" % str(paint))
 	_check(worst <= 0.10 + 1e-6, "a scrap's linear albedo reaches %.3f, want 0.10 at most" % worst)
 	var pale: Vector3 = LIVING.cold_scrap_albedo(Vector3.ONE * 0.8)
 	var dark: Vector3 = LIVING.cold_scrap_albedo(Vector3.ONE * 0.2)

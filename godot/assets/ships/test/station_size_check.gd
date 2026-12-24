@@ -322,7 +322,8 @@ func _hulk_checks() -> void:
 		lo = mini(lo, per[f])
 		hi = maxi(hi, per[f])
 	_report(per.size() == 6 and lo > 6000 * 0.12 and hi < 6000 * 0.22, "an ambient draw gives each faction about a sixth: %s" % str(per))
-	# an Eclipse hulk is dark violet obsidian whatever its paint (Ryan, Nov 22: Astra's cleanup item 4), not brown
+	# an Eclipse hulk is dark obsidian whatever its paint (Ryan, Nov 22: Astra's cleanup item 4), not brown. Issue 4438
+	# (Playtest 9 note 002): a trace of violet under the wrecks' saturation cap, still over R421's 0.04 floor
 	var warm := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 	warm.fill(Color(0.55, 0.42, 0.3))
 	var ecl_src := StandardMaterial3D.new()
@@ -331,9 +332,11 @@ func _hulk_checks() -> void:
 	var ecl := PROPS.derelict(ecl_src, "eclipse")
 	var ee := PROPS.texture_mean(ecl_src) * ecl.albedo_color
 	var ey := PROPS.effective_luma(PROPS.texture_mean(ecl_src), ecl.albedo_color)
-	_report(ee.b > ee.r and ee.r > ee.g and ey <= PROPS.HULK_BAND.y + 1e-3 and ey >= PROPS.HULK_BAND.x - 1e-3
-		and _matte(ecl, "eclipse") and not ecl.emission_enabled,
-		"an Eclipse hulk over warm paint lands on dark violet obsidian %s (%.3f linear), matte" % [str(ee), ey])
+	var el := PROPS.texture_mean(ecl_src).srgb_to_linear() * ecl.albedo_color.srgb_to_linear()
+	var esat := (el.b - el.g) / el.b
+	_report(ee.b > ee.r and ee.r > ee.g and esat <= PROPS.DEAD.CHROMA_MAX + 1e-3
+		and ey <= PROPS.OBSIDIAN_BAND.y + 1e-3 and ey >= PROPS.OBSIDIAN_BAND.x - 1e-3 and _matte(ecl, "eclipse") and not ecl.emission_enabled,
+		"an Eclipse hulk over warm paint lands on smoked obsidian %s (%.3f linear, saturation %.2f), matte" % [str(ee), ey, esat])
 	# a textured pale glass hull stays in the dull band once its texture is counted (Fable on PR 1772, H9)
 	var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.95, 0.97, 1.0))
@@ -357,8 +360,8 @@ func _hulk_checks() -> void:
 	# WARNING line with the value; the floor (a wreck stays readable on the dark board) and R425 still fail
 	_warn_over(ye, PROPS.HULK_BAND.y, "a textured pale Glasswright hulk")
 	_report(ye >= PROPS.HULK_BAND.x - 1e-3, "a textured pale Glasswright hulk lands at %.3f linear, over the band floor" % ye)
-	# visible burn (Board look-tune on the PROPS_E pictures, Nov 22): metal hulks carry scorch patches, Hullbreakers the
-	# most; Chorus chitin, Glasswright glass and Eclipse obsidian carry none (the band ceiling is reported, not held)
+	# visible burn (Board look-tune on the PROPS_E pictures, Nov 22): hulks carry scorch patches, Hullbreakers the most.
+	# Issue 4438: chitin, glass and obsidian burn too, less than any metal (the band ceiling is reported, not held)
 	var plain := StandardMaterial3D.new()
 	var burnt := {}
 	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
@@ -366,8 +369,8 @@ func _hulk_checks() -> void:
 		var bt := dm.detail_albedo as NoiseTexture2D
 		burnt[fac] = bt.color_ramp.offsets[1] if dm.detail_enabled and bt != null else 0.0
 	_report(burnt["hullbreakers"] > burnt["sunward"] and burnt["sunward"] > burnt["meridian"] and burnt["meridian"] > 0.0
-		and burnt["chorus"] == 0.0 and burnt["glasswrights"] == 0.0 and burnt["eclipse"] == 0.0,
-		"burn patches by wreck_soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
+		and ["chorus", "glasswrights", "eclipse"].all(func(f: String) -> bool: return burnt[f] > 0.0 and burnt[f] < burnt["meridian"]),
+		"burn patches on all six factions by their soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
 	# issue 3062 runs 4 and 5 (Neon r3/r6b blockers, R425): scorch stays readable above pure black (SCORCH_FLOOR, or
 	# HULK_BAND.x * SCORCH_MAX_MUL when R425 pins a floor-albedo hull at 0.005), never collapses to white, and keeps the
 	# faction's scorch hue (warm soot on corsair/voidsworn, cool soot on hegemony)

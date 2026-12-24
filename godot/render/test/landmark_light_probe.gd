@@ -9,6 +9,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const LOOK := preload("res://render/look.gd")
+const RIM := preload("res://render/look_rim.gd")
 const WORLD := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
 const LIV := preload("res://world/world_living.gd")
@@ -290,7 +291,8 @@ func _run() -> void:
 		check(st_mesh.layers & LOOK.FRONT_LAYER and not (st_mesh.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)),
 			"station_T2 takes the front fill (Ryan's shot 8) and no rim")
 		st_root.queue_free()
-		# Neon r1 blocker 1: the board's hulks and wreck pieces crushed to pure black; each prop kind takes the front fill
+		# Neon r1 blocker 1: the board's hulks and wreck pieces crushed to pure black; each prop kind takes the front fill.
+		# Issue 4438: a derelict pile and loose wreck pieces take the dim one, never none and never both
 		var props_ok := true
 		for m in ["hole_piece", "hulk_faction", "solid_derelict", "hole_debris", "wreck_piece", "wreck_bit", "station_dock",
 				"wreck_fallback_faction"]:
@@ -304,16 +306,23 @@ func _run() -> void:
 			(st["parent"] as Node).add_child(pr)
 			front.call("_mark", pm)
 			rim_l.call("_mark", pm)
-			if not (pm.layers & LOOK.FRONT_LAYER) or (pm.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)):
+			var fills: int = pm.layers & (LOOK.FRONT_LAYER | RIM.WRECK_FRONT_LAYER)
+			if fills != (RIM.WRECK_FRONT_LAYER if m in ["solid_derelict", "wreck_piece"] else LOOK.FRONT_LAYER) \
+					or (pm.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)):
 				props_ok = false
-				print("  prop %s missed the front fill" % m)
+				print("  prop %s missed its front fill" % m)
 			pr.queue_free()
 		var plain_m := MeshInstance3D.new()
 		plain_m.mesh = BoxMesh.new()
 		(st["parent"] as Node).add_child(plain_m)
 		front.call("_mark", plain_m)
-		check(props_ok and not (plain_m.layers & LOOK.FRONT_LAYER),
-			"derelict hulks and wreck pieces take the front fill and no rim; a plain board mesh (rock, gas) does not")
+		check(props_ok and not (plain_m.layers & (LOOK.FRONT_LAYER | RIM.WRECK_FRONT_LAYER)),
+			"derelict hulks take the front fill, loose piles and pieces the dim one, and no rim; a plain board mesh (rock, gas) does not")
+		var dim := front.get_node_or_null("WreckFront") as DirectionalLight3D
+		check(dim != null and dim.is_visible_in_tree() and dim.light_cull_mask == RIM.WRECK_FRONT_LAYER and not dim.shadow_enabled
+			and is_equal_approx(dim.light_energy, front.light_energy * RIM.WRECK_FRONT_SHARE) and dim.light_color == front.light_color
+			and dim.global_transform.basis.is_equal_approx(front.global_transform.basis),
+			"loose wreckage is lit from the front at %.0f%% of a hull's fill" % (RIM.WRECK_FRONT_SHARE * 100.0))
 		plain_m.queue_free()
 		var fc: Color = fill.light_color
 		check(front.light_color.is_equal_approx(LOOK.FILL_COL.lerp(fc, float(LOOK.front_of()["tint"]))),

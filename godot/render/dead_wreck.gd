@@ -7,7 +7,8 @@ extends RefCounted
 #              the surface back under the matte floor.
 #   specular   at most SPECULAR_MAX, whatever the key light's own specular is
 #   no light   no emission, clearcoat, rim, anisotropy, backlight or scattering
-#   albedo     linear luminance inside the caller's band. Hue and pattern stay.
+#   albedo     linear luminance inside the caller's band, saturation at most CHROMA_MAX (issue 4438). Hue and pattern stay.
+#   soot       a drawn wreck piece with a faction and no detail layer of its own takes that faction's scorch patches.
 #   tags       the live look metas go, and META marks the material and the node. render/look_rim.gd reads it, so a wreck
 #              takes the front fill and never the rim lights.
 #
@@ -31,6 +32,19 @@ const NONMETAL := ["chorus", "glasswrights"]
 const HULK_BAND := Vector2(0.005, 0.045)
 const CHORUS_HULK_BAND := Vector2(0.005, 0.03)
 const SCRAP_BAND := Vector2(0.0, 0.10)   # small kit scraps: only the ceiling
+# Issue 4438 (Playtest 9 note 002): dimming alone scales red, green and blue together, so a dark wreck kept all of its paint's
+# saturation and the Eclipse pile lit up lavender. The most (max - min) / max a wreck's linear albedo keeps, all factions.
+const CHROMA_MAX := 0.25
+# Pulls a linear colour toward grey at its own luminance until it meets CHROMA_MAX. ash() is the same rule on the CPU.
+const ASH := """
+vec3 dead_ash(vec3 c) {
+	float hi = max(c.r, max(c.g, c.b));
+	float spread = hi - min(c.r, min(c.g, c.b));
+	if (spread <= %.2f * hi) { return c; }
+	float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	return mix(vec3(y), c, %.2f * y / max(spread - %.2f * (hi - y), 0.000001));
+}
+""" % [CHROMA_MAX, CHROMA_MAX, CHROMA_MAX]
 const DEAD_DIM := 0.6   # R425: a wreck is never lighter than this share of its live paint
 
 const LIVE_METAS := ["look_hull", "look_rim_soft", "look_rim_none", "look_raw"]
@@ -45,7 +59,7 @@ const CLAMP := """
 		METALLIC = min(METALLIC, dead_wreck_limits.z);
 		ROUGHNESS = max(ROUGHNESS, ROUGH_FLOOR);
 		SPECULAR = min(SPECULAR, SHEEN_CAP);
-		ALBEDO *= dead_wreck_limits.w;
+		ALBEDO = dead_ash(ALBEDO * dead_wreck_limits.w);
 		float dw_y = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
 		float dw_knee = dead_wreck_limits.y * 0.5;
 		float dw_want = dw_y <= dw_knee ? dw_y : dw_knee + dw_knee * (1.0 - exp((dw_knee - dw_y) / max(dw_knee, 0.0001)));
@@ -124,13 +138,21 @@ static func apply_to(g: GeometryInstance3D, faction := "", band := HULK_BAND, di
 	tag(g)
 	g.material_overlay = null
 	if g.material_override != null:
-		g.material_override = cold_shared(g.material_override, faction, band, dim)
+		g.material_override = _sooted(cold_shared(g.material_override, faction, band, dim), faction)
 		return
 	var mi := g as MeshInstance3D
 	if mi == null or mi.mesh == null:
 		return
 	for i in mi.mesh.get_surface_count():
-		mi.set_surface_override_material(i, cold_shared(mi.get_active_material(i), faction, band, dim))
+		mi.set_surface_override_material(i, _sooted(cold_shared(mi.get_active_material(i), faction, band, dim), faction))
+
+
+# The kit pieces of a derelict pile have no burn of their own (A4P.derelict gives a hulk hers), so they take the same scorch
+# layer here. Main thread only (apply_to works on nodes): the scorch textures are one shared cache.
+static func _sooted(m: Material, faction: String) -> Material:
+	if m is BaseMaterial3D and faction != "" and not (m as BaseMaterial3D).detail_enabled:
+		load("res://assets/ships/a4_props.gd").scorch(m, faction)
+	return m
 
 
 # cold(), but one copy for each source and setting while any wreck still wears it.
@@ -274,9 +296,10 @@ static func cold_code(code: String) -> String:
 	if _writes(bare, "EMISSION") and not bare.contains("uniform bool cold_debris"):
 		rule += "\t\tEMISSION = vec3(0.0);\n"
 	rule += "\t}\n"
+	var decl := UNIFORM if out.contains("vec3 dead_ash(") else UNIFORM + ASH.replace("\r\n", "\n")   # a scrap shader has it already
 	var head := RegEx.create_from_string("void\\s+fragment\\s*\\(\\s*\\)\\s*\\{").search(bare)
 	if head == null:
-		out = out + "\n" + UNIFORM + "void fragment() {" + rule + "}\n"
+		out = out + "\n" + decl + "void fragment() {" + rule + "}\n"
 	else:
 		var depth := 1
 		var end := bare.length()
@@ -285,7 +308,7 @@ static func cold_code(code: String) -> String:
 			if depth == 0:
 				end = brace.get_start()
 				break
-		out = out.substr(0, head.get_start()) + UNIFORM + out.substr(head.get_start(), end - head.get_start()) + rule + out.substr(end)
+		out = out.substr(0, head.get_start()) + decl + out.substr(head.get_start(), end - head.get_start()) + rule + out.substr(end)
 	_codes[code] = out
 	return out
 
@@ -375,15 +398,45 @@ static func effective_luma(mean: Color, tint: Color) -> float:
 	return 0.2126 * m.r * t.r + 0.7152 * m.g * t.g + 0.0722 * m.b * t.b
 
 
-# scale a tint (same hue and alpha) so the effective albedo, linear texture times linear tint, lies inside the band
+# ASH on the CPU: a linear colour at most CHROMA_MAX saturated, its luminance kept.
+static func ash(c: Vector3) -> Vector3:
+	var hi := maxf(c.x, maxf(c.y, c.z))
+	var spread := hi - minf(c.x, minf(c.y, c.z))
+	if spread <= CHROMA_MAX * hi + 1e-6:
+		return c
+	var y := c.dot(Vector3(0.2126, 0.7152, 0.0722))
+	return (Vector3.ONE * y).lerp(c, CHROMA_MAX * y / maxf(spread - CHROMA_MAX * (hi - y), 1e-6))
+
+
+# move a tint (alpha kept) so the effective albedo, linear texture times linear tint, is at most CHROMA_MAX saturated and
+# lies inside the band. A tint can only darken, so dark paint may not reach the band's floor. The tint always comes down as a
+# whole: clamping each channel to 1 would hand the texture its own colour back (D20_23, the Eclipse hulk, stayed violet).
+# Only a texture with a nearly empty channel (under a fifth of its strongest) may miss the cap: it keeps enough of its own
+# colour to stay at NOT_BLACK, or at DARK_KEEP of its light when that is less. DARK_KEEP is the least light the cap can leave
+# any other texture: a fifth, times the 1 - CHROMA_MAX between a capped colour's weakest and strongest channels.
+const NOT_BLACK := 0.0024
+const DARK_KEEP := 0.2 * (1.0 - CHROMA_MAX)
 static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color:
 	var y := effective_luma(mean, c)
 	if y <= 1e-5:
 		return c
 	var want := clampf(y, band.x, band.y)
-	if is_equal_approx(want, y):
+	var m := mean.srgb_to_linear()
+	var t := c.srgb_to_linear()
+	var tint := Vector3(t.r, t.g, t.b)
+	var tex := Vector3(m.r, m.g, m.b)
+	var grey := ash(tex * tint)
+	if grey == tex * tint and is_equal_approx(want, y):
 		return c
-	return _scaled(c, want / y)
+	var ashen := tint if grey == tex * tint else grey / tex.max(Vector3.ONE * 1e-5)
+	tint *= minf(want / y, 1.0 / tint[tint.max_axis_index()])
+	ashen *= minf(want / y, 1.0 / ashen[ashen.max_axis_index()])
+	var weigh := tex * Vector3(0.2126, 0.7152, 0.0722)
+	var least := minf(NOT_BLACK, effective_luma(mean, Color.WHITE) * DARK_KEEP)
+	tint = ashen.lerp(tint, clampf((least - ashen.dot(weigh)) / maxf((tint - ashen).dot(weigh), 1e-9), 0.0, 1.0))
+	var out := Color(minf(tint.x, 1.0), minf(tint.y, 1.0), minf(tint.z, 1.0)).linear_to_srgb()
+	out.a = c.a
+	return out
 
 
 static func _dimmed(c: Color, dim: float) -> Color:
