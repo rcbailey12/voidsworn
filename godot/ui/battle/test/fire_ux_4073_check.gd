@@ -7,14 +7,15 @@ extends SceneTree
 ##      1.3, and fits the screen clear of the deck and its ship.
 ##   2. The deck's commit names its own verb in Title Case with a small Enter keycap (issue 4269: Move Here, Turn Here,
 ##      Fire <Gun>, Fire 2 Guns, Move and Fire, Turn and Fire, Burn and Fire, Ram), never Confirm plan, on H8-1 and H8-5 at
-##      UI scales from 0.9 to 1.3.
+##      UI scales from 0.9 to 1.3. What firing costs is in its hover, never in a row beside it (issue 4407).
 ##   3. The armed-gun prompt shows over an open plan on both decks with no overlap, its All guns key arms every gun again,
 ##      and it replaces the Teaching tips how-to.
 ##   4. Live battle.tscn: an un-aimed pinned enemy unpins on its second click; a Burn and fire target's card says Burn and
 ##      Fire; the armed prompt shows over a planned move without Teaching tips; a first click aims and pins with no rules
 ##      change; the second click on the aimed ship fires; the hover verbs and the Firing card tell the truth; plus Track 1C
 ##      regressions (Space guard including busy threat worker, hover lock, Q/E hover_pick lock, RMB cancel, deck weapon toggle,
-##      FSM mode isolation, ShipPlate suppression, float dedup).
+##      FSM mode isolation, ShipPlate suppression, float dedup). A hit still says its damage once, and none at all with
+##      Floating Combat Text off (issue 4407).
 ## Run: godot --headless --path godot --script res://ui/battle/test/fire_ux_4073_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -26,6 +27,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const FIRE_COST := "Firing ends this ship's movement and can't be undone."
 
 var fails := 0
 
@@ -285,7 +287,7 @@ func _verb_card(go: String, planned: bool, armed := {}, teach := false) -> Dicti
 		"steps": [{"n": 1, "label": "Move", "detail": "1 of 4 left", "st": "now"}, {"n": 2, "label": "Fire", "detail": "2 of 2 guns ready", "st": "todo"},
 			{"n": 3, "label": "End ship", "detail": "Space", "st": "todo"}],
 		"hint": "Move 3 hexes, then fire 2 guns.", "say": "Move 3 hexes, then fire 2 guns at the Raider.",
-		"planned": planned, "cue": Battle.plan_cue(false) if planned and go.contains("ire") else "",
+		"planned": planned, "consequence": FIRE_COST if planned and go.contains("ire") else "",
 		"aim": false, "teach": teach, "armed": armed, "buttons": btns}
 
 
@@ -337,6 +339,9 @@ func _check_deck_verbs(h) -> void:
 					"%s: the commit says its own verb whole (%s, %.0f px)" % [tag, str(lab[0].t) if not lab.is_empty() else "none",
 						float(lab[0].size) if not lab.is_empty() else 0.0])
 				check(key.is_empty(), "%s: with no key on it (issue 4320)" % tag)
+				var says := str(conf[0].tip) if not conf.is_empty() else ""
+				check(says.contains(FIRE_COST) == (planned and str(cs[0]).contains("ire")) and not items.any(func(it): return str(it.t).contains("ndo fire")),
+					"%s: its hover, and only its hover, says what firing costs (%s)" % [tag, says])
 				check(not items.any(func(it): return str(it.t).to_upper() == "CONFIRM PLAN"), "%s: never CONFIRM PLAN" % tag)
 				check(h.ledger.marks.any(func(m): return m.k == "action" and bool(m.planned) == planned),
 					"%s: %s" % [tag, "the filled ember go button (a plan)" if planned else "the ember-barred primary (no plan)"])
@@ -946,3 +951,13 @@ func _check_track_1c_regressions(b, shooter: Dictionary, foe: Dictionary, _enemi
 	b._float_hit(foe_id, 0.4, 0.2, false)
 	check(b.floats.size() == floats_before,
 		"4128 #003: _rules_float and _float_hit never emit -0 / −0 floats when shields absorb splash")
+	b._batch_callout_seen.clear()
+	b._float_hit(foe_id, 12.0, 8.0, false)
+	check(b.floats.size() > floats_before, "4407: a real hit still says its damage")
+	b._set_overlay("off", "float_text_mode")
+	floats_before = b.floats.size()
+	b._batch_callout_seen.clear()
+	b._float_hit(foe_id, 12.0, 8.0, true)
+	b._rules_float(foe_id, "Engines destroyed", "#f0b35a", -36.0)
+	check(b.floats.size() == floats_before, "4407: with Floating Combat Text off no hit, critical or section loss draws")
+	b._set_overlay("compact", "float_text_mode")

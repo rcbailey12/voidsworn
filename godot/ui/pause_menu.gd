@@ -38,7 +38,9 @@ class SettingsDrawer extends RefCounted:
 	var main: Node
 	var root: Control
 	var k := 1.0
-	var layout: Array = []        # [section, column, rows]; a "switch" row is ["switch", words, key, getter, setter]
+	# [section, column, rows]; a "switch" row is ["switch", words, key, getter, setter] and a "cycle" row is
+	# ["cycle", words, key, [[value, shown words], ...], getter, setter(value)]
+	var layout: Array = []
 	var choices := {}
 	var defaults := {}            # a slider's first value when the settings file has none (the others start at 0.7)
 	var locked := {}              # key -> [shown words ("" for the saved value), why it cannot change here (the tooltip)]
@@ -81,6 +83,11 @@ class SettingsDrawer extends RefCounted:
 		for key in choices:
 			for o in choices[key]:
 				texts.append(o[1])
+		for sec: Array in layout:
+			for item: Array in sec[2]:
+				if str(item[0]) == "cycle":
+					for o in item[3]:
+						texts.append(o[1])
 		# every value box is one width: the widest value with the chevron's room kept clear at both sides (centred text)
 		var widest := 0.0
 		for t in texts:
@@ -216,6 +223,7 @@ class SettingsDrawer extends RefCounted:
 			"slider": return _slider(item[1], item[2], 0.0, 1.0, line)
 			"choice": return _choice(item[1], item[2], choices[item[2]], line)
 			"switch": return _switch(item[1], item[2], item[3], item[4], line)
+			"cycle": return _cycle(item[1], item[2], item[3], item[4], item[5], line)
 		return _keys(item[1], item[2], line)
 
 	func _words_for(key: String) -> String:
@@ -268,6 +276,23 @@ class SettingsDrawer extends RefCounted:
 		b.pressed.connect(func() -> void:
 			setter.call()
 			T3.set_switch(b, bool(getter.call())))
+		return T3.setting_row(t, b, k, _ctrl_w, null, _row_pitch, line)
+
+	# A choice the opener owns (the battle's floating combat text): the same value box as a choice row, read and set through
+	# its two callables, never the settings file. A value the list does not know reads, and steps on, as the first one.
+	func _cycle(t: String, key: String, opts: Array, getter: Callable, setter: Callable, line: bool) -> Control:
+		var at := func() -> int:
+			for j in opts.size():
+				if str(opts[j][0]) == str(getter.call()):
+					return j
+			return 0
+		var b := Button.new()
+		b.text = str(opts[at.call()][1])
+		T3.value(b, k, 18)
+		b.set_meta("setting_key", key)
+		b.pressed.connect(func() -> void:
+			setter.call(opts[(int(at.call()) + 1) % opts.size()][0])
+			b.text = str(opts[at.call()][1]))
 		return T3.setting_row(t, b, k, _ctrl_w, null, _row_pitch, line)
 
 	# A choice row (ST-4): the kit's chamfered value box; one forward step per press, including the wrap back to the first.

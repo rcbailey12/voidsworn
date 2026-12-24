@@ -47,6 +47,9 @@ const DECK_BOTTOM_PAD := 14.0
 const SEAM := 8.0              # the dark backing behind each joint, to either side: it closes the notch of the two cut corners
 const LOG_GAP := 10.0          # the floating log to whatever stands under or beside it
 const LOG_FEATHER := 16.0      # the log's veil fades out over this much, past the words
+const DOCK_GAP := 12.0         # issue 4407: clear air between the Ship Card, the pinned enemy card and the Orders deck
+const DOCK_RAISED_GAP := 6.0   # the same above the Ship Card, for a card raised over it: the strips up there sit 6 apart too
+const DOCK_SHIP_MAX_H := 224.0 # the tallest the Ship Card grows to share a taller enemy card's top edge
 const DOCK_MIN_W := 345.0      # the least width the card's stacked form reads at
 const DOCK_CARD_MAX := 1280.0  # the card fills its seat up to here; a wider window (ultrawide) keeps it centred
 const COMMS_W := 400.0         # the comms banner's slot
@@ -74,8 +77,7 @@ const ACTION_FS := 21.0       # the action's verb, Barlow Medium (matches Kit.go
 const ACTION_FS_MIN := 17.0   # 17 px floor before falling back to a concise verb
 const TOGGLE_W := 32.0        # the collapse control, in the Orders deck's top right corner
 const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
-const CUE_H := 30.0           # issue 3999: a consequence row above the commit (the warning shape and its words)
-const UNDO_H := 38.0          # issue 4269: H8-5's framed Undo button, on the consequence row or on a row of its own
+const UNDO_H := 38.0          # issue 4269: H8-5's framed Undo button, on a row of its own above the commit
 const TITLE_SMALL := ["a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"]
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
@@ -128,6 +130,7 @@ var marks: Array[Dictionary] = []
 var hits: Array[Dictionary] = []
 var sheet_r := Rect2()        # bottom-left active ship card (H8-1 or H8-5)
 var ship_r := Rect2()         # alias of bottom-left ship card rect
+var _ship_base := Rect2()     # ... at its resting height, before it grows to meet a taller enemy card (issue 4407)
 var captain_r := Rect2()      # the captain's words, standing on the ship card
 var weapons_r := Rect2()      # bottom-right upper weapons list panel
 var orders_r := Rect2()       # bottom-right lower orders panel
@@ -465,7 +468,7 @@ func _action() -> Dictionary:
 		var planned := bool(card.get("planned", false))
 		var hint: String = str(card.get("hint", ""))
 		return {"label": label, "act": "confirm", "glyph": glyph,
-			"planned": planned, "tip": "%s (%s)\n%s" % [label, KeyBindings.confirm_keys(), hint]}
+			"planned": planned, "tip": "%s (%s)\n%s" % [label, KeyBindings.confirm_keys(), "\n".join([hint, str(card.get("consequence", ""))]).strip_edges()]}
 	# While a targeting mode owns the click, do not replace Fire with End ship under the pointer.
 	var cancel := _button_data("cancel")
 	if bool(cancel.get("on", false)) and bool(cancel.get("primary", false)):
@@ -522,20 +525,13 @@ func layout() -> void:
 	_back_seams()
 
 
-# Issue 4302: a dark strip behind every joint of the dock, under all the panels (first in the paint order).
+# Issue 4302: a dark strip behind every joint of a corner's own stack (guns on orders, captain on ship), under all the
+# panels (first in the paint order). The enemy card stands clear of both corners (issue 4407), so it has no joint to back.
 func _back_seams() -> void:
 	if playing and not enemy_turn():
 		return
 	var s := px(SEAM)
 	var backs: Array[Rect2] = []
-	var card_r := docked_card()
-	if card_r.has_area():
-		if ship_r in blockers and absf(card_r.position.x - ship_r.end.x) <= 1.0:
-			var top_y := maxf(card_r.position.y, ship_r.position.y)
-			backs.append(Rect2(ship_r.end.x - s, top_y, s * 2.0, ship_r.end.y - top_y))
-		if orders_r.has_area() and absf(card_r.end.x - orders_r.position.x) <= 1.0:
-			var top_y := maxf(card_r.position.y, orders_r.position.y)
-			backs.append(Rect2(orders_r.position.x - s, top_y, s * 2.0, orders_r.end.y - top_y))
 	if weapons_r.has_area() and orders_r.has_area():
 		backs.append(Rect2(orders_r.position.x, orders_r.position.y - s, orders_r.size.x, s * 2.0))
 	if captain_r.has_area() and ship_r in blockers:
@@ -582,9 +578,15 @@ func _lay_out() -> void:
 
 	var deck_bottom := vs.y - bottom_pad
 	ship_r = Rect2(pad, deck_bottom - want_ship_h, want_ship_w, want_ship_h)
-	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
+	_ship_base = ship_r
 	var right_x := vs.x - pad - want_right_w
 	_seat_dock(right_x, usable)
+	# Issue 4407: the Ship Card grows up to the top edge of the enemy card beside it. One way only: the card's seat keeps
+	# the Ship Card's resting height, so the card never reads the height it caused.
+	if target_pinned and not dock_raised and dock_card_h > 0.0:
+		ship_r.size.y = clampf(dock_card_h, want_ship_h, px(DOCK_SHIP_MAX_H))
+		ship_r.position.y = deck_bottom - ship_r.size.y
+	sheet_r = ship_r   # kept while hidden too: tips, toasts, and camera framing stay clear of the bottom deck
 
 	var rail_w := minf(usable * 0.36, clampf(vs.x * (0.22 if compact else 0.16), px(276), px(312)))
 	if ask.get("kind") == "skill_target":
@@ -676,19 +678,21 @@ func _lay_out() -> void:
 
 
 # Issue 4269: the pinned enemy card's seat: between the two corners, on their baseline. A narrow window at a large UI scale
-# has no room there, so the seat moves up onto the Ship Card, left of the guns and orders, which stack higher. Only when
-# that is too narrow as well does it cross the window, above both corners.
+# has no room there, so the seat moves up over the Ship Card, left of the guns and orders, which stack higher. Only when
+# that is too narrow as well does it cross the window, above both corners. DOCK_GAP parts it from the decks beside it (4407).
 func _seat_dock(right_x: float, usable: float) -> void:
-	dock_slot = Rect2(ship_r.end.x, ship_r.position.y, right_x - ship_r.end.x, ship_r.size.y)
+	var gap := px(DOCK_GAP)
+	var base := _ship_base
+	dock_slot = Rect2(base.end.x + gap, base.position.y, right_x - base.end.x - gap * 2.0, base.size.y)
 	dock_raised = dock_slot.size.x < px(DOCK_MIN_W)
 	if not dock_raised:
 		return
-	var width := right_x - ship_r.position.x
-	var low := ship_r.position.y
+	var width := right_x - gap - base.position.x
+	var low := base.position.y
 	if width < px(DOCK_MIN_W):
 		width = usable
 		low = minf(low, right_deck_top_raw())
-	dock_slot = Rect2(ship_r.position.x, low - ship_r.size.y, width, ship_r.size.y)
+	dock_slot = Rect2(base.position.x, low - px(DOCK_RAISED_GAP) - base.size.y, width, base.size.y)
 
 
 # The room a card on the raised seat takes; none while it sits on the baseline. It stands in the left column, so the fleet
@@ -1600,18 +1604,15 @@ func _micro_first_w(iw: float) -> float:
 	return iw - px(TOGGLE_W) - px(BTN_GAP)
 
 
-# The commit block at the bottom: the plan's consequence rows, then the action row.
-func _commit_h(primary: Dictionary, iw: float) -> float:
-	var h := px(ACTION_H)
-	for cr: Dictionary in _cue_rows(primary, iw):
-		h += _cue_row_h(cr)
-	return h
+# The commit block at the bottom: H8-5's Undo while a plan is open, then the action row.
+func _commit_h(primary: Dictionary) -> float:
+	return px(ACTION_H) + (px(UNDO_H) + px(6) if _undo_in_commit(primary) else 0.0)
 
 
 func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[Dictionary]) -> float:
 	var pad := px(PANEL_PAD)
 	var iw := panel_w - pad * 2.0
-	var total := pad * 2.0 + _commit_h(primary, iw) + _prompt_h()
+	var total := pad * 2.0 + _commit_h(primary) + _prompt_h()
 	if not deck_collapsed:
 		total += px(HEAD_H) + px(4)
 	var rws := _order_rows(_grid_first_w(iw), orders)
@@ -1649,16 +1650,16 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		_armed_row(Rect2(ix, cur_y, iw, px(ARMED_H)), armed_p)
 		cur_y += px(ARMED_H) + px(SECTION_GAP)
 
-	var commit_y := r.end.y - pad - _commit_h(primary, iw)
+	var commit_y := r.end.y - pad - _commit_h(primary)
 	if deck_collapsed and not bare:
 		toggle_r = Rect2(ix + iw - tog_w, cur_y, tog_w, _cell_h())
 	if not orders.is_empty():
 		_paint_orders_grid(Rect2(ix, cur_y, iw, maxf(_cell_h(), commit_y - px(SECTION_GAP) - cur_y)), orders, _grid_first_w(iw))
 
 	cur_y = commit_y
-	for cr: Dictionary in _cue_rows(primary, iw):
-		_cue_row(Rect2(ix, cur_y, iw, _cue_row_h(cr)), cr)
-		cur_y += _cue_row_h(cr)
+	if _undo_in_commit(primary):
+		_undo_row(Rect2(ix, cur_y, iw, px(UNDO_H)), _button_data("undo"))
+		cur_y += px(UNDO_H) + px(6)
 
 	var act_h := px(ACTION_H)
 	if bare:
@@ -1704,56 +1705,19 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 	_text(in_x, y2, _trim(hint, f_body, 17, in_r - in_x), f_body, 17, TEXT2, "armed_hint")
 
 
-# Issue 3999: the rows above the action row while a plan is open: the plan's consequence cue (the warning shape and its
-# words from the battle's card: "Ends movement · Can't undo fire", or only "Can't undo fire" for a Glasswright, which keeps
-# its move after firing, R396). On H8-5, where the orders are icons, the plan's one Undo is a framed button here (issue
-# 4269) and leaves the icon row; H8-1 keeps it in the grid. One row when both fit, else the cue first.
-func _cue_rows(primary: Dictionary, iw: float) -> Array:
-	if str(primary.get("act", "")) != "confirm":
-		return []
-	var cue := plain(str(card.get("cue", "")))
-	var undo := _undo_in_commit(primary)
-	if cue == "" and not undo:
-		return []
-	var cue_w := (px(T3.MARK_SIZE) + px(8) + _width(cue, f_body, 17)) if cue != "" else 0.0
-	if cue != "" and undo and cue_w + px(ICON_GAP) * 2.0 + _undo_w() > iw:
-		return [{"cue": cue, "undo": false}, {"cue": "", "undo": true}]
-	return [{"cue": cue, "undo": undo}]
-
-
+# The row above the action row while a plan is open: on H8-5, where the orders are icons, the plan's one Undo is a framed
+# button here (issue 4269) and leaves the icon row; H8-1 keeps it in the grid. What firing costs ("Ends movement. Can't undo
+# fire.") left the deck for Confirm's hover (issue 4407, _action).
 func _undo_in_commit(primary: Dictionary) -> bool:
 	return deck_collapsed and str(primary.get("act", "")) == "confirm" and bool(_button_data("undo").get("on", false))
 
 
-func _cue_row_h(cr: Dictionary) -> float:
-	return px(UNDO_H) + px(6) if bool(cr.get("undo", false)) else px(CUE_H)
-
-
-func _undo_w() -> float:
-	return px(BTN_PAD) * 2.0 + _width("Undo", f_med, 17)
-
-
-func _cue_row(r: Rect2, cr: Dictionary) -> void:
-	var undo := bool(cr.get("undo", false))
-	var cy := r.position.y + (px(UNDO_H) - px(SHADOW) if undo else r.size.y) * 0.5
-	var cue := str(cr.get("cue", ""))
-	if cue != "":
-		var ws := px(T3.MARK_SIZE)
-		marks.append({"k": "warn", "c": Vector2(roundf(r.position.x + ws * 0.5), roundf(cy))})
-		var tx := r.position.x + ws + px(8)
-		var room := r.size.x - ws - px(8) - (_undo_w() + px(ICON_GAP) if undo else 0.0)
-		_text(tx, roundf(cy - _text_h(f_body, 17) * 0.5), _trim(cue, f_body, 17, room), f_body, 17, TEXT, "cue")
-		_hit(Rect2(r.position.x, r.position.y, minf(room + ws + px(8), r.size.x), r.size.y), "", null,
-			"%s\nThis plan fires: once it plays, it cannot be taken back%s." % [cue, "" if cue.begins_with("Can't")
-				else ", and the ship cannot move or turn again this activation"])
-	if undo:
-		var ub := _button_data("undo")
-		var undo_key := KeyBindings.key_label(&"vs_undo")
-		var ur := Rect2(r.end.x - _undo_w(), r.position.y, _undo_w(), px(UNDO_H))
-		var hi := _hit(ur, "undo", null, "%s\n%s" % ["Undo (%s)" % undo_key, str(ub.get("tip", "Take back the plan's last step."))])
-		_panel(ur, "btn", false, hi)
-		var ty := _centred_y(cy, f_med, 17, CAP_MED)
-		_text(ur.position.x + px(BTN_PAD), ty, "Undo", f_med, 17, TEXT, "key_word")
+func _undo_row(r: Rect2, undo: Dictionary) -> void:
+	var w := px(BTN_PAD) * 2.0 + _width("Undo", f_med, 17)
+	var ur := Rect2(r.end.x - w, r.position.y, w, r.size.y)
+	var hi := _hit(ur, "undo", null, "Undo (%s)\n%s" % [KeyBindings.key_label(&"vs_undo"), str(undo.get("tip", "Take back the plan's last step."))])
+	_panel(ur, "btn", false, hi)
+	_text(ur.position.x + px(BTN_PAD), _centred_y(r.position.y + (r.size.y - px(SHADOW)) * 0.5, f_med, 17, CAP_MED), "Undo", f_med, 17, TEXT, "key_word")
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -2339,8 +2303,6 @@ func _draw() -> void:
 				_paint_paper_doll(m)
 			"portrait":
 				draw_texture_rect(m.tex, m.r, false)
-			"warn":
-				T3.draw_warn(self, m.c, k)
 			"strength":
 				_paint_strength(m)
 

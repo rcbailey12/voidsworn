@@ -56,6 +56,25 @@ static func _read_opts() -> Dictionary:
 static func load_opts() -> Dictionary:
 	return _read_opts().duplicate(true)
 
+# Issue 4407: what the battle draws over the board, one saved switch each, and how much floating combat text it shows.
+# All on and "compact" is how the board looked before the switches existed, so an old profile sees no change.
+const OVERLAY_DEFAULTS := {"ov_ship_rings": true, "ov_zones": true, "ov_terrain": true, "ov_grid": true, "ov_plates": true, "float_text_mode": "compact"}
+const FLOAT_TEXT_MODES := ["compact", "numbers", "off"]
+
+# The six overlay choices out of a saved profile. A missing key, a wrong type or an unknown mode reads as its default.
+static func overlay_opts(saved: Dictionary) -> Dictionary:
+	var out := OVERLAY_DEFAULTS.duplicate()
+	for key in out:
+		var v = saved.get(key)
+		if key == "float_text_mode":
+			if v is String and v in FLOAT_TEXT_MODES: out[key] = v
+		elif v is bool:
+			out[key] = v
+	return out
+
+static func load_overlays() -> Dictionary:
+	return overlay_opts(_read_opts())
+
 static func save_opts(patch: Dictionary) -> void:
 	var o := load_opts()
 	for key in patch:

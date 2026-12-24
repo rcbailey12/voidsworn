@@ -13,6 +13,8 @@ extends SceneTree
 ##   8. An F9 note that is already up keeps the menu shut. Asking for the menu again leaves the one that is up alone, with
 ##      or without a note over it. Whichever of the two goes first, the game gets back the pause it had before both.
 ##   9. Save and Quit from a battle returns to the title with the run saved.
+##  10. Issue 4407: in battle, and only there, Settings lists every Battle view switch in Title Case and the three Floating
+##      Combat Text choices. Each one can be scrolled to at every size, takes at once and is saved for the next battle.
 ## Run: godot --headless --path godot --script res://ui/test/pause_menu_4302_check.gd
 
 const Guard := preload("res://tools/ci/check_guard.gd")
@@ -24,10 +26,14 @@ const PauseMenu := preload("res://ui/pause_menu.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const Tips := preload("res://ui/campaign/campaign_tips.gd")
 
 const SIZES: Array[Vector2i] = [Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const SCALES: Array[float] = [1.0, 1.15, 1.3]
 const MINOR_WORDS := ["and", "for", "of", "the", "to", "a"]
+const VIEW_ROWS := {"battle_threat": "Threat Map", "battle_danger": "Reach Hatching", "battle_arcs": "Firing Arcs", "ov_ship_rings": "Ship Rings",
+	"ov_zones": "Zone Outlines", "ov_terrain": "Terrain Borders", "ov_grid": "Tactical Grid", "ov_plates": "Ship Plates",
+	"float_text_mode": "Floating Combat Text", "battle_top": "Top-Down View", "battle_log": "Floating Battle Log"}
 const LOOK_S := 0.8   # real seconds each page of the menu stays up in the pause walk; an enemy ship acts well inside it
 
 # the real battle, noting every rules event as it plays: [type, side of the ship acting]
@@ -178,6 +184,7 @@ func _run() -> void:
 	main.battle._end_opening()
 	await _frames(3)
 	await _place("battle", c, true)
+	await _check_battle_view(main.battle)
 	await _enemy_turn(main.battle)
 	await _note_first("battle")
 	await _menu_asked_again(main.battle)
@@ -296,7 +303,10 @@ func _check_settings(m: PauseMenu, tag: String, in_battle: bool) -> void:
 			if not rows.has(str(row[2])):
 				missing.append(row[2])
 	check(missing.is_empty(), "%s: Settings holds every row the title has (missing %s)" % [tag, str(missing)])
-	check(rows.has("battle_threat") == in_battle and rows.has("battle_arcs") == in_battle, "%s: the view aids are listed in battle only" % tag)
+	for key: String in VIEW_ROWS:
+		check(rows.has(key) == in_battle, "%s: %s is listed in battle only" % [tag, VIEW_ROWS[key]])
+		if rows.has(key):
+			check(str((rows[key] as Control).get_parent().get_meta("row_label", "")) == VIEW_ROWS[key] and _title_case(VIEW_ROWS[key]), "%s: %s has its name, in Title Case" % [tag, key])
 	var ai: Button = rows["ai"]
 	check(ai.disabled == in_battle, "%s: Enemy AI is fixed in battle and free on the map" % tag)
 	check(not in_battle or ai.text in ["Veteran", "Standard"] and ai.tooltip_text != "", "%s: the fixed row still shows its value and says why" % tag)
@@ -307,6 +317,13 @@ func _check_settings(m: PauseMenu, tag: String, in_battle: bool) -> void:
 	for key: String in rows:
 		var r: Rect2 = (rows[key] as Control).get_global_rect()
 		check(r.position.x >= m.settings_panel.global_position.x and r.end.x <= m.settings_panel.get_global_rect().end.x, "%s: %s stays inside the drawer" % [tag, key])
+	if in_battle:
+		for key: String in VIEW_ROWS:
+			var frame := (rows[key] as Control).get_parent().get_parent() as Control
+			list.ensure_control_visible(frame)
+			await _frames(1)
+			check(list.get_global_rect().grow(1.0).encloses(frame.get_global_rect()), "%s: %s can be brought into view whole (%s in %s)" % [tag, VIEW_ROWS[key], str(frame.get_global_rect()), str(list.get_global_rect())])
+		list.scroll_vertical = 0
 	m.open_key_bindings()
 	await _frames(2)
 	await _esc()
@@ -376,6 +393,69 @@ func _check_scale_row(where: String) -> void:
 	await _frames(2)
 	check(_menu() == null, "%s: Resume closes the menu" % where)
 	await _window(SIZES[0], 1.0)
+
+
+func _saved_view() -> Dictionary:
+	var got = JSON.parse_string(FileAccess.get_file_as_string("user://battle_opts.json"))
+	return got if got is Dictionary else {}
+
+
+# Issue 4407: the Battle view rows through their real buttons. Each choice reaches the battle and its file at once, one row
+# never moves another, the keyboard stays where it was, and a menu opened again shows the same.
+func _check_battle_view(b: HeardBattle) -> void:
+	await _esc()
+	var m := _menu()
+	m.button("Settings").pressed.emit()
+	await _frames(4)
+	var rows := _keys(m.settings_panel)
+	for key: String in VIEW_ROWS:
+		if not key.begins_with("ov_"):
+			continue
+		var row := rows[key] as Button
+		var others: Dictionary = b._ov.duplicate()
+		others.erase(key)
+		check(b._ov[key] == true, "Battle view: %s is on until the player turns it off" % VIEW_ROWS[key])
+		row.grab_focus()
+		row.pressed.emit()
+		await _frames(1)
+		var left: Dictionary = b._ov.duplicate()
+		left.erase(key)
+		check(b._ov[key] == false and _saved_view().get(key) == false and left == others, "Battle view: %s takes at once, alone, and is saved" % VIEW_ROWS[key])
+		check(row.has_focus() and is_instance_valid(m.settings_panel), "Battle view: the keyboard stays on %s" % VIEW_ROWS[key])
+	check(not b.board.show_zones and not b.board.show_terrain and not b.board.show_grid and b.hud.plates_root.plates_off, "Battle view: the board follows the switches behind the menu")
+	var text := rows["float_text_mode"] as Button
+	var shown: Array = [text.text]
+	var kept: Array = [str(b._ov["float_text_mode"])]
+	for _i in 3:
+		text.pressed.emit()
+		await _frames(1)
+		shown.append(text.text)
+		kept.append(str(_saved_view().get("float_text_mode")))
+	check(shown == ["Compact", "Numbers", "Off", "Compact"] and kept == ["compact", "numbers", "off", "compact"], "Battle view: Floating Combat Text steps Compact, Numbers, Off and round again, saved each time (%s, %s)" % [str(shown), str(kept)])
+	await _esc()
+	m.button("Settings").pressed.emit()
+	await _frames(4)
+	rows = _keys(m.settings_panel)
+	for key: String in VIEW_ROWS:
+		if key.begins_with("ov_"):
+			check(b._ov[key] == false, "Battle view: %s is still off when Settings opens again" % VIEW_ROWS[key])
+			(rows[key] as Button).pressed.emit()
+	await _frames(1)
+	check(b.board.show_zones and b.board.show_terrain and b.board.show_grid and not b.hud.plates_root.plates_off and b._ov["ov_ship_rings"], "Battle view: every layer comes back")
+	# the next start of the game reads the file afresh; an older or spoiled one reads as the defaults, key by key
+	b._set_overlay(false, "ov_terrain")
+	b._set_overlay("numbers", "float_text_mode")
+	Tips._opts = {}
+	Tips._opts_loaded = false
+	check(Tips.load_overlays() == b._ov and not b._ov["ov_terrain"] and b._ov["float_text_mode"] == "numbers", "Battle view: the choices are there after a restart (%s)" % str(Tips.load_overlays()))
+	b._set_overlay(true, "ov_terrain")
+	b._set_overlay("compact", "float_text_mode")
+	for bad: Dictionary in [{}, {"danger": false}, {"ov_zones": "maybe", "ov_grid": null, "ov_plates": 0.0, "float_text_mode": "loud"}]:
+		check(Tips.overlay_opts(bad) == Tips.OVERLAY_DEFAULTS, "Battle view: %s reads as the defaults (%s)" % [str(bad), str(Tips.overlay_opts(bad))])
+	check(Tips.overlay_opts({"ov_zones": false, "ov_grid": "x"})["ov_zones"] == false, "Battle view: one bad key never loses a good one")
+	await _esc()
+	await _esc()
+	check(_menu() == null and b.hud.plates_root.visible, "Battle view: the game comes back with its plates")
 
 
 func _key(code: Key) -> void:

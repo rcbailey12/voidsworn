@@ -111,11 +111,11 @@ func _run_mode(split_val: String) -> void:
 	# 1. Staged hits and contact pops across factions (hull + shield + crit).
 	var att = _ship(world, fx, "att", "sunward", "Cruiser", Vector3(-60, 0, 0))
 	var expected_hit := {
-		"sunward": "lw_core_sunward_heavy_hit",
-		"meridian": "lw_core_sunward_heavy_hit",
+		"sunward": "death_sunward_core",
+		"meridian": "death_meridian_arc_blast",
 		"hullbreakers": "core_hullbreaker",
 		"eclipse": "core_eclipse",
-		"glasswrights": "lw_core_glasswright_death",
+		"glasswrights": "death_glasswright_shatter",
 	}
 	for fac in expected_hit:
 		var tgt = _ship(world, fx, "hit_" + fac, fac, "Cruiser", Vector3(0, 0, 0))
