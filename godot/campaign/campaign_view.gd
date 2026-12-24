@@ -425,6 +425,14 @@ static func stop_name(C, n) -> String:
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
+# An encounter's own words with the 35% CP rout taken out, for the fights rules.gd checkEndRules never ends that way
+# (issue 4482). Words that promise no rout come back unchanged: that objective still wins the fight.
+static func _without_rout(d: String, win: String) -> String:
+	return d.replace("Break their fleet by cutting enemy strength to 35% CP or less.", win) \
+		.replace("Break their fleet (cut enemy strength to 35% CP or less).", win) \
+		.replace("break their fleet (35% CP or less)", "destroy every enemy ship")
+
+
 # One stop in words, for a route row or the map's hover tip. Everything the old fight card and the old hover card said
 # about the stop itself is here; the screen decides what sits on the row and what waits one hover away.
 #   kind: the stop's type; kind_word: "Fight", "Elite fight", "Flagship fight", "Event", "Shipyard", ...
@@ -463,14 +471,19 @@ static func stop(C, n) -> Dictionary:
 	if t == "boss":
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
-			var d := str(C.ENCOUNTERS[n["enc"]]["d"]); row["boss_enc"] = str(C.ENCOUNTERS[n["enc"]]["n"])
-			row["objective"] = str(C.ENCOUNTERS[n["enc"]]["n"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1) + " Destroying the command ship also ends it."
+			var d := _without_rout(str(C.ENCOUNTERS[n["enc"]]["d"]), "Destroy the command ship to win. Killing escorts does not end it.")
+			row["boss_enc"] = str(C.ENCOUNTERS[n["enc"]]["n"])
+			row["objective"] = str(row["boss_enc"]) + ": " + d.substr(0, 1).to_lower() + d.substr(1)
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
 	elif not (t in ["battle", "elite"]):
 		row["objective"] = str(C.hunterSay("You fight him here, then use the stop.", hunter_read(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
+		var beh: Dictionary = C.hunterBeh(hunter_read(C)) if hunter_here else {}
+		if _jt(beh.get("noFlee")) or _jt(beh.get("revive")):   # rules.gd hunterNoRout: this Hunter's fleet never breaks
+			var d := _without_rout(row["objective"], "Destroy every enemy ship.")
+			if d != row["objective"]: row["objective"] = "This Hunter fights to the last ship. " + d
 		if n["enc"] == "break": row["objective"] += " Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5."
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
 			var a = C.effArch(n["arch"], fac)
