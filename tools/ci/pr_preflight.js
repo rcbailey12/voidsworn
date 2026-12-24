@@ -93,7 +93,7 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
   };
   const need = (ok, message) => { if (!ok) throw new Error(message); };
 
-  let info, head = '', base = '', files;
+  let info, head = '', base = '', files, linted = false;
   row('pull request', () => {
     info = api(`repos/${REPO}/pulls/${pr}`);
     need(info.state === 'open', `PR ${pr} is ${info.state}`);
@@ -154,6 +154,7 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(git(['rev-parse', 'HEAD']).text.trim() === head, `All checks is ${state}. Check out ${head} to use the local lint instead`);
     const failed = lint(base, info.body || '');
     need(!failed, `All checks is ${state}, and the local lint failed: ${failed}`);
+    linted = true;
     return `All checks is ${state}, local pre_push_lint green at the head`;
   });
   // The rows above can take minutes. A push, a retarget or a new main in between makes them about another merge.
@@ -163,7 +164,11 @@ function preflight({ pr, issue, sha: expected }, { cwd = ROOT, gh, lint } = {}) 
     need(now.head?.sha === head && now.head.ref === info.head.ref && headNow === head, `The head moved from ${head} to ${headNow === head ? now.head?.sha : headNow || 'nothing'} during this check. Run it again`);
     need(now.base?.ref === info.base.ref && baseNow === base, `The base moved from ${info.base.ref} at ${base} to ${now.base?.ref} at ${baseNow || 'nothing'} during this check. Run it again`);
     checkBody(now.body);
-    return 'head and base are the ones checked above, and the PR body still passes';
+    // Hosted checks can fail while the local lint runs, or a green run can be started again.
+    const state = hostedChecks(api, head, info.head.ref);
+    need(state !== 'red', 'All checks failed or was cancelled at the head during this check');
+    need(state === 'green' || linted, `All checks was green and is now ${state}. Run it again`);
+    return `head and base are the ones checked above, the PR body still passes and All checks is ${state}`;
   });
   return result();
 }

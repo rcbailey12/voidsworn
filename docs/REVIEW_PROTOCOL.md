@@ -66,12 +66,13 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     refuses, and the PR gets two new blind reviews.
     - A pass opens with `<Reviewer> blind review R<n>: CODE PASS at <full SHA>`, signed with the model's own name (`Neon`, `Opus`,
       `Astra`, `DeepSeek`), never `Board`. After it only a base, `delta from R1` and `Refs` may follow. The SHA may stand under
-      it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`. Neither line
-      counts when it is quoted (`> ...`), indented, a list item or code.
+      it instead, when the next line with text starts with `Head: <full SHA>` or `Reviewed commit: <full SHA>`, no other
+      label. Neither line counts when it is quoted (`> ...`), indented, a list item or code.
     - The first six lines (or the first four with text, if longer) name no other commit, full or short. Only `base <SHA>`,
       `based on <SHA>`, `merge base <SHA>` and `delta from <SHA>` are fine there, and "rebased onto" is not. A number of 7 or
       more digits, such as a job id, counts as a commit. Write "R2" or "main" for any other commit, or put its SHA further
-      down. One line such as "clean merge against 9fab80a49" near the top means the pass does not carry.
+      down. One line such as "clean merge against 9fab80a49" near the top means the pass does not carry. A base or delta is not
+      fine after a word about the head or the review with no full SHA in between ("Verified at base <SHA>").
     - A hold counts for one commit only when its first line is exactly `<Reviewer> blind review R<n>: FIX FIRST at <full SHA>` (or
       `<Reviewer> (review): ...`, as the helper writes it) with nothing after it. Every other hold is on the whole PR, whatever
       commits it names: other wording, a base or an older head on that line, `BLOCKING`, a veto, or any hold signed `Board`. Only
@@ -79,7 +80,11 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
     - A first line with `FIX FIRST`, a hold, a block, a veto, "do not merge", "do not carry forward" or a withdrawn pass always
       holds. If no reviewer signed it, it is the Board's. That includes Artoo's comments and lines about a reviewer ("Astra's
       review: veto"). Only `Board (review): CODE PASS at <full SHA>`, with nothing else on that line, lifts a Board hold.
-    - `CODE PASS` in any other shape after a reviewer's name or `Board` holds too, so post it again in this shape.
+    - `CODE PASS` in any other shape after a reviewer's name holds too, so post it again in this shape. Any other comment that
+      `Board` signs (`Board: ...`, `Board (review): ...`) is a hold, except the `PASS`, `MERGE`, `APPROVE` and `CARRY FORWARD`
+      lines the helper posts.
+  - Auto-merge that is already on with another method than squash stops `MERGE` and `APPROVE` before anything is posted. Turn it
+    off first.
   - Red main (R594): the helper refuses `MERGE` and `APPROVE` unless the newest main checks run is green and covers the
     current main commit. Running, waiting and cancelled runs block too. Board log commits on top are fine. Add
     `--repair-main` only for the PR that repairs main, with notes that name the repair.

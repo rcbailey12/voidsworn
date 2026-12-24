@@ -374,7 +374,8 @@ green checks and, for live adoption, the full new pin in the expected executable
 `node tools/ci/pr_preflight.js --pr N`. The gate checks the head against the remote branch, a clean merge, the PR body
 (marker on line 1, no em or en dashes, no closing words), the diff against the issue's "Deliver to", and green checks at the
 head. While hosted checks still run, a green `tools/ci/pre_push_lint.js` at the same head is enough. At the end it reads the
-PR again and fails if the head or base moved or the body no longer passes. A failed row goes back to the builder.
+PR and the hosted checks again. It fails if the head or base moved, the body no longer passes or the checks went red. A failed
+row goes back to the builder.
 It never uses up a review round. Passing the gate is not a review.
 
 **Pure rebases keep their reviews (R594).** Every code change still needs two blind `CODE PASS` verdicts from two

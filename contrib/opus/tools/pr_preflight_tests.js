@@ -159,6 +159,18 @@ try {
     if (/=> (?:send|git)/.test(change)) { send(main, 'main'); send(head, branch); }
   }
   assert.ok(run({ checks: { status: 'queued' }, lint: () => '', later: { body: marker + '\nRefs #42\n\nMore notes.' } }).ok);
+  // R16 on PR 4364: the hosted checks change while the local lint runs, and nothing else does.
+  for (const [conclusion, ok] of [['failure', false], ['cancelled', false], ['timed_out', false], ['success', true]]) {
+    const checks = { status: 'queued' };
+    const result = run({ checks, lint: () => { Object.assign(checks, { status: 'completed', conclusion }); return ''; } });
+    assert.deepEqual([result.ok, result.failed], [ok, ok ? [] : ['still current']], conclusion + '\n' + result.text);
+    assert.match(result.rows.at(-1).detail, ok ? /All checks is green/ : /failed or was cancelled at the head during this check/, conclusion);
+  }
+  // A green run started again leaves no green lint to fall back on.
+  let reads = 0;
+  const rerun = run({ checks: { get status() { return reads++ ? 'queued' : 'completed'; }, conclusion: 'success' } });
+  assert.deepEqual([rerun.ok, rerun.failed], [false, ['still current']], rerun.text);
+  assert.match(rerun.rows.at(-1).detail, /was green and is now pending/);
 
   // A branch with no issue number needs --issue.
   send(head, 'claude/project-thread-x');
