@@ -563,6 +563,7 @@ func release(wait := true) -> void:
 		s.remove_meta("cut_job")
 		s.remove_meta("cut_prev")
 		s.remove_meta("cut_stale_fallback")
+		s.remove_meta("cut_if_spared")
 	if not tids.is_empty():
 		_retire(tids, keep)
 		print("[fx] left with %d jobs still running: retired, not waited for (%.1f ms)" % [tids.size(), float(Time.get_ticks_usec() - t_rel) / 1000.0])
@@ -1005,7 +1006,7 @@ func _drop_encounter(deadline: int) -> void:
 		for m in ["cut_job", "cut_prev", "cut_stale_fallback"]:
 			if sh.has_meta(m):
 				keep.append(sh.get_meta(m))
-		for m in ["cut_task", "cut_work", "cut_job", "cut_prev", "cut_stale_fallback"]:
+		for m in ["cut_task", "cut_work", "cut_job", "cut_prev", "cut_stale_fallback", "cut_if_spared"]:
 			sh.remove_meta(m)
 		if sh.has_meta("pilot_scrap_paint"):
 			sh.remove_meta("pilot_scrap_paint")

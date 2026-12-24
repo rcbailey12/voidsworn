@@ -1475,14 +1475,6 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			pitch = 0.0
 			k = clampf(k * 0.35, -0.22, 0.22)   # issue 4382: torn along the beam, straighter than a blast's break
 			amp = L * 0.020
-			if added_cut:
-				# An added joint has no seam of its own to follow, so it takes the beam's line. Where a machine is close, it
-				# turns and then kinks only as far as clears it (RULEBOOK 5.17). The crease can sit 0.25 W off the middle.
-				var free: float = maxf(_machine_gap(h, float(transverse[i]["at"].x)) - amp * 1.6, 0.0)
-				var turn: float = atan(free / maxf(W * 0.5, 0.0001))
-				yaw = clampf(yaw, -turn, turn)
-				var bend: float = maxf(free - absf(tan(yaw)) * W * 0.5, 0.0) / maxf(W * 0.75, 0.0001)
-				k = clampf(k, -bend, bend)
 		# keep each break inside its two pieces: the tilt, the kink and the teeth together reach at most `room`
 		var reach: float = absf(tan(yaw)) * W * 0.5 + absf(tan(pitch)) * H * 0.5 + absf(k) * W * 0.5 + amp * 1.6
 		var fit := minf(1.0, room / maxf(reach, 0.0001))
@@ -1490,9 +1482,20 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		pitch = atan(tan(pitch) * fit)
 		k *= fit
 		amp *= maxf(fit, 0.5)
+		# An added joint has no seam of its own to follow, so a lance's takes the beam's line. Where a machine is close, it turns
+		# and then kinks only as far as clears the machine's box with every tooth at its longest (RULEBOOK 5.17).
+		var corners := PackedVector3Array()
+		if added_cut:
+			corners = _machine_corners(h, transverse[i]["at"], L)
+			for c in corners: amp = minf(amp, c.x / WAVE_PEAK)
+			var turn := _clear_turn(corners, signf(yaw), amp * WAVE_PEAK)
+			yaw = clampf(yaw, -turn, turn)
 		var n := Vector3(cos(yaw), 0.0, sin(yaw)).rotated(Vector3(-sin(yaw), 0.0, cos(yaw)), pitch).normalized()
 		var side := Vector3(-n.z, 0.0, n.x).normalized()
 		var zk := r.randf_range(-0.25, 0.25) * W
+		if added_cut:
+			var bend := _clear_bend(corners, yaw, zk, amp * WAVE_PEAK, signf(k))
+			k = clampf(k, -bend, bend)
 		# the V kink moves the break's mean line along the hull by k times the mean distance from its crease; move the
 		# break back by that much so the pieces keep their planned sizes
 		var mean_off := k * (W * 0.25 + zk * zk / W) / maxf(n.x, 0.2)
@@ -1665,7 +1668,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		var x0m := INF
 		var x1m := -INF
 		for m in mlist:
-			var bb: AABB = (m["box"] as AABB).grow(L * 0.002)
+			var bb: AABB = (m["box"] as AABB).grow(L * MACHINE_SKIN)
 			boxes.append(bb)
 			mpiece.append(PLAN._plan_main(plan, bb.get_center()))
 			x0m = minf(x0m, bb.position.x)
@@ -1773,13 +1776,41 @@ static func _joint_gap(b: Dictionary, p: Vector3) -> float:
 	return absf(PLAN._break_x(b, p.z) - p.x)
 
 
-# How far a point along the hull is from the nearest machine's box, along the length; INF on a hull with none.
-static func _machine_gap(h, x: float) -> float:
-	var gap := INF
+# What an added joint's tear has to clear: the two near corners of every machine's box, seen from above, as [how far off along
+# the hull, how far across it, the side of the joint it is on (1 or -1)]. The first two are turned so the far side reads as
+# the near one. The boxes are the plan's own (fracture_plan step 6). A tear that clears the near corners clears the box: the
+# plane falls away behind them faster than the teeth and any kink (at most 0.22) can follow.
+static func _machine_corners(h, at: Vector3, L: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
 	for m in h.machines:
-		var bb: AABB = m["box"]
-		gap = minf(gap, maxf(maxf(bb.position.x - x, x - bb.end.x), 0.0))
-	return gap
+		var bb: AABB = (m["box"] as AABB).grow(L * MACHINE_SKIN)
+		var way := 1.0 if bb.get_center().x > at.x else -1.0
+		var gap: float = maxf(bb.position.x - at.x if way > 0.0 else at.x - bb.end.x, 0.0)
+		for z: float in [bb.position.z, bb.end.z]:
+			out.append(Vector3(gap, (z - at.z) * way, way))
+	return out
+
+
+# The most a joint can turn, in radians toward `toward` (1 or -1), and keep every corner `teeth` off its plane. A corner is
+# gap * cos(turn) + across * sin(turn) from the plane, which is its own distance times the cosine of an angle.
+static func _clear_turn(corners: PackedVector3Array, toward: float, teeth: float) -> float:
+	var most := PI * 0.5
+	for c in corners:
+		var off := maxf(Vector2(c.x, c.y).length(), 0.0001)
+		most = minf(most, atan2(c.y * toward, c.x) + acos(clampf(teeth / off, 0.0, 1.0)))
+	return maxf(most, 0.0)
+
+
+# The most a joint turned `yaw` can kink `toward` a side (1 or -1) round its crease `zk` and still clear them. The kink takes
+# the tear to that side only, so the machines on the other side do not count.
+static func _clear_bend(corners: PackedVector3Array, yaw: float, zk: float, teeth: float, toward: float) -> float:
+	var most := INF
+	for c in corners:
+		if c.z != toward: continue
+		var room := maxf(c.x * cos(yaw) + c.y * sin(yaw) - teeth, 0.0)
+		var arm := absf((c.y * cos(yaw) - c.x * sin(yaw)) * c.z - zk)
+		most = minf(most, room / maxf(arm, 0.0001))
+	return most
 
 
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on
@@ -1849,6 +1880,9 @@ static func prestart_lethal_cut(fx, s, cause: String, contact: Variant, dir_loca
 		s.remove_meta("lance_line")
 		s.remove_meta("lethal_lance_prestarted")
 	var spare := _spare_cut(s)
+	var own := _finished_cut(s, false)
+	if not own.is_empty():
+		s.set_meta("cut_if_spared", own)   # for _expire_lethal alone: no death breaks on it (issue 4103)
 	if s.damage_pending():
 		# No cut can read the hull until its rebuild lands. The cut made after it is urgent (precompute reads lethal_precut),
 		# and pushes the one before it into cut_prev, so the finished cut that may be there is set aside now.
@@ -1878,13 +1912,18 @@ static func _set_aside(s, spare: Dictionary) -> void:
 
 # The newest cut of this ship that is built and could break it now. A small open-bay escort keeps none (issue 4103).
 static func _spare_cut(s) -> Dictionary:
-	if _small_open_bay(s):
-		return {}
-	for key in ["cut_job", "cut_prev", "cut_stale_fallback"]:
-		if s.has_meta(key):
-			var cand: Variant = s.get_meta(key)
-			if cand is Dictionary and _usable_cut_fallback(cand as Dictionary):
-				return cand
+	return {} if _small_open_bay(s) else _finished_cut(s, true)
+
+
+# The newest built cut of this ship, whatever its class, with or without the ones a lance tore.
+static func _finished_cut(s, lance_too: bool) -> Dictionary:
+	var keys := ["cut_job", "cut_prev", "cut_stale_fallback"]
+	if not lance_too:
+		keys.append("cut_if_spared")
+	for key in keys:
+		var cand: Dictionary = s.get_meta(key, {})
+		if _usable_cut_fallback(cand) and (lance_too or not bool(cand.get("lance_cut", false))):
+			return cand
 	return {}
 
 
@@ -1916,7 +1955,7 @@ static func kill_cut_ready(_fx, s) -> bool:
 
 
 static func _forget_lethal(s) -> void:
-	for key in ["lethal_precut", "lethal_precut_at", "lethal_lance_prestarted"]:
+	for key in ["lethal_precut", "lethal_precut_at", "lethal_lance_prestarted", "cut_if_spared"]:
 		s.remove_meta(key)
 
 
@@ -1938,14 +1977,9 @@ static func _update_lethal(fx) -> void:
 # It keeps its newest finished cut that no beam tore. Everything unfinished goes, worker and uploads alike: the shot made
 # them urgent, a worker cannot be made ordinary again, and a ship that really is dying must not wait behind them.
 static func _expire_lethal(fx, s) -> void:
+	var keep := _finished_cut(s, false)
 	_forget_lethal(s)
 	s.remove_meta("lance_line")
-	var keep: Dictionary = {}
-	for key in ["cut_job", "cut_prev", "cut_stale_fallback"]:
-		var cand: Dictionary = s.get_meta(key, {})
-		if _usable_cut_fallback(cand) and not bool(cand.get("lance_cut", false)):
-			keep = cand
-			break
 	fx.discard_ship_cut(s)
 	if keep.is_empty():
 		precompute(fx, s)
@@ -8657,6 +8691,8 @@ const BREAKUP_MIN_PART := 0.6   # the least share of its parting a planned piece
 const BREAKUP_HEX_REACH := 1.75  # rest radii: the farthest a planned piece's middle rests from its anchored hex
 const HULK_OVERHANG := 0.15      # issue 4135: share of the hex radius a permanent wreck's pieces may spill over it
 const HEX_REST_SHARE := 0.8      # the rest radius as a share of the hex's (battle.gd WRECK_LEASH_K)
+const MACHINE_SKIN := 0.002      # of the length: how far the plan grows a machine's box
+const WAVE_PEAK := 1.0 + 0.55 + 0.55 * 0.55   # a tear's three waves at their longest, in first waves (PLAN._waves)
 const SYNTH_YAW := 12.0         # degrees: how far an added breakup joint is turned off square
 const BREAKUP_MIN := 0.15       # of the length: the smallest piece a breakup may leave (0.2 left most real hulls in two)
 const BREAKUP_SNAP_S := 0.95    # seconds after the split: a late snap

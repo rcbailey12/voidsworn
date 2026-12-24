@@ -651,7 +651,7 @@ between 0.3 and 0.7 of the length so neither half is a sliver; with no recent hi
 off the middle (an even split reads as sliced). A small hull with a real inside is re-cut the same way; other small
 hulls and the Chorus keep their own cuts. Lifting either limit is a look call, not a rule.
 Where a big metal hull breaks on an added plain joint, that joint takes the beam's line, kink and teeth. Beside a machine
-it turns and kinks only as far as clears the machine.
+it turns and kinks only as far as clears the machine's box with every tooth at its longest.
 On an authored joint the break stays on the joint (RULEBOOK 5.17): the beam picks the authored joint nearest it (with
 the strained death's one crack, that joint instead of the one nearest the core), the tear there follows the seam's own
 plane and path with teeth 0.016 of the length deep, and the pieces keep the joints' sizes (issue 1385). Only a big metal
