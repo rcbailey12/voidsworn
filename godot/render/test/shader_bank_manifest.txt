@@ -208,8 +208,6 @@ world:wisp
 world_ion:corona
 world_ion:filament
 world_ion:motes
-world_living:bolt
-world_living:bolt_flip
 world_living:dust
 world_living:fog_nebula
 world_living:fog_nebula_wake_12

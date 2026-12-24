@@ -452,7 +452,6 @@ station_look_3986_check 7
 station_size_check 6
 status_fx_check 8
 stop_sky_check 7
-storm_bolt_check 19
 storm_drain_check 21
 story_beat3_test 18
 story_buff_resume_test 2

@@ -30,9 +30,9 @@ check(has(liv, 'float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 
 check(has(liv, 'sin(gas_time * 0.785398 + phase) * 0.025'), 'body breathing: period 8 s, amplitude 0.025 (section 3)');
 check(has(liv, 'uniform float flat_rates = 0.0;'), 'the flattened-rate capture variant defaults off (section 2)');
 // 2. NB11: the storm flash radius, in hexes (section 4)
-check(has(liv, 'rng.randf_range(2.2, 6.5)') && /const STORM_TICK_LIFE := 0\.45\b/.test(liv) && has(liv, 'clock - float(flares.front().start) >= STORM_TICK_LIFE'), 'bolt cadence 2.2 to 6.5 s and tick flare 0.45 s (section 4)');
+check(/const STORM_TICK_LIFE := 0\.45\b/.test(liv) && has(liv, 'clock - float(flares.front().start) >= STORM_TICK_LIFE'), 'shield-tick flare is 0.45 s (section 4)');
 // R289 / RULEBOOK 12.1: check active shaders and the new ruling, never dead storm code in calm gas.
-const calm = liv.split('const GAS_SHADER :=')[1].split('const BOLT_SHADER :=')[0];
+const calm = liv.split('const GAS_SHADER :=')[1].split('const DUST_SHADER :=')[0];
 check(has(liv, 'ION.CARDS if storm else GAS_SHADER') && has(liv, 'ION.FOG if storm else FOG_SHADER'), 'both storm tiers use the separate ion module');
 check(!/float (?:fine|vein)\b/.test(calm) && !has(calm, 'flashes['), 'calm gas has no fine electrical contours or lightning response');
 function driftRate(source, position) {
@@ -72,7 +72,12 @@ for (const row of [
 check(has(spec, 'sampled at 0.075 cycles per unit'), 'nebula_motion_spec.md section 0 states the 0.075 sample rate');
 check(has(spec, 'plus or minus 0.025') && has(spec, '`sin(gas_time * 0.785398 + phase)`'), 'nebula_motion_spec.md section 3 states the body breathing');
 check(has(spec, 'Shipped play never sets it.'), 'nebula_motion_spec.md section 2 states the flat-rate variant is off in play');
-check(has(spec, 'a patch burst waits 2.2 to 6.5 s') && has(liv, 'burst.next = now + rng.randf_range(2.2, 6.5)'), 'nebula_motion_spec.md section 4 states the patch burst cadence');
+const gap = /const STRIKE_GAP := \[([\d.]+), ([\d.]+)\]/.exec(liv);
+const spacing = /var spacing := _strike_rng\.randf_range\(([\d.]+), ([\d.]+)\)/.exec(liv);
+const strike = /var dur := _strike_rng\.randf_range\(([\d.]+), ([\d.]+)\)/.exec(liv);
+check(gap && has(liv, 'fp.next = now + lerpf(STRIKE_GAP[0], STRIKE_GAP[1], ') && has(spec, `a storm patch waits ${gap[1]} to ${gap[2]} s between cascades`), 'nebula_motion_spec.md section 4 states the live gap between strike cascades');
+check(spacing && has(spec, `its strikes start ${spacing[1]} to ${spacing[2]} s apart`), 'nebula_motion_spec.md section 4 states the live spacing inside a cascade');
+check(strike && has(spec, `each strike lasts ${strike[1]} to ${strike[2]} s`), 'nebula_motion_spec.md section 4 states the live strike length');
 check(has(spec, 'fades linearly over 0.45 s (`tick` decays by dt / 0.45)'), 'nebula_motion_spec.md section 4 states the shield-tick flare');
 check(has(rec, 'wreck bits 2.8 (issue 2459') && has(rec, 'wrecks 7.6, plain path 3.9'), 'environment_reconciliation.md section 2 states the AS18 piece sizes');
 check(has(rec, 'VS_TUMBLE=periods'), 'environment_reconciliation.md states the periods capture variant');

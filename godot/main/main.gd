@@ -834,8 +834,6 @@ static func check_runtime_assets() -> Array:
 	for path in [world.NEBULA_BILLOW_A_PATH, world.NEBULA_BILLOW_B_PATH, world.NEBULA_BILLOW_C_PATH,
 			world.ION_FILAMENT_FLOW_PATH, world.ION_ARC_PATH]:
 		_require_asset(path, "Texture2D", bad)
-	for variant in world.BOLT_VARIANTS:
-		_require_asset(world.BOLT_ATLAS_DIR + "bolt_%s.png" % variant, "Texture2D", bad)
 	const NOISE := "res://world/nebula_noise.res"
 	var noise := ResourceLoader.load(NOISE) if ResourceLoader.exists(NOISE) else null
 	if noise == null or noise.get_script() != preload("res://world/nebula_noise_data.gd") or noise.slices.is_empty() or noise.slices.size() != noise.side:

@@ -102,15 +102,15 @@ only the brightest eight active flashes. At rest they skip the discharge loop.
 | Glow around a bolt | `exp(-d^2 / 64)` in cards and volume, 1/e at 0.46 hex (8.0 u), one tenth at 0.70 hex (12.1 u) | SHIPPED, DERIVED |
 | Shader response | Both paths use the strongest local discharge, capped at 1. Cards take the stronger of the wisp and vein masks. The volume weights it by density. | SHIPPED, S2 |
 | Flashes the gas can see at once | Up to 8 (`flashes[8]`) in each storm shader, none in calm gas | SHIPPED |
-| Bolt count | 2 to 4 channels per storm patch, each with 2 to 4 tapered branches | SHIPPED, run 6 |
-| Bolt cadence | a patch burst waits 2.2 to 6.5 s; its strikes start 0.075 s apart | SHIPPED, run 6 |
-| Bolt envelope | one 0.018 s rise and a cooling tail to 0.52 s; no second peak. Refused or reduced flashes ease up over 0.20 s and fade by 0.9 s at a 0.22 peak | SHIPPED |
+| Bolt count | 6 to 20 filaments per storm patch (4 to 12 on Low), dark between strikes; each cascade lights 2 or 3 of them | SHIPPED, S2 and issue 4137 |
+| Bolt cadence | a storm patch waits 1.35 to 4.8 s between cascades, mostly short; its strikes start 0.08 to 0.11 s apart | SHIPPED, issue 4137 |
+| Bolt envelope | each strike lasts 0.60 to 0.75 s: it rises over the first 16 percent, then cools to nothing by the end; no second peak. Refused or reduced flashes rise over 28 percent to a 0.22 peak | SHIPPED, S2 |
 | Bolt radiance | HDR near-white cores with separately colored cyan/violet skirts, through the existing battle glow; no scene-wide bloom change | SHIPPED, R300 |
 | Bolt comfort | each strike books a conservative 48-unit lit disc through the battle's area counter; Reduce flashing also softens strikes already active | SHIPPED |
-| Bolt light | energy up to 1.2 on hulls; first two lights scatter into Max fog at weight 1.4 | SHIPPED, R300 |
+| Bolt light | one light on each of the first four patches, at 1.15 to 1.85 times the strike's envelope; the first two scatter into Max fog at weight 1.4 | SHIPPED, S2 |
 | Shield-tick flare | real positioned tick adds 0.12 to card flash or 0.10 to volume flash; fades linearly over 0.45 s (`tick` decays by dt / 0.45) | SHIPPED |
 
-Run 6 lightning uses 2 to 4 channels per storm patch and 2 to 4 direct branches per channel.
+Issue 4509 removed the run 6 bolts (2 to 4 channels per patch) and the baked flipbooks that followed them.
 Branch tubes and skirts taper to six percent at the tip. Their pulse runs 1.6 times faster than
 its trunk, so they vanish sooner. Cyan inner skirts and violet outer skirts retain color before
 the existing weapon bloom. These are tuning values judged on the run 6 strips.
