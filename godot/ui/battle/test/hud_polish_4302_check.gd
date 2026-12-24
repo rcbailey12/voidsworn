@@ -737,6 +737,7 @@ func _check_live() -> void:
 	for size in SIZES:
 		for scale in SCALES:
 			await _check_live_view(b, "live %dx%d at %.2f" % [size.x, size.y, scale], size, scale, str(foe["id"]))
+	await _check_relay_name(b)
 	check(JSON.stringify(api.view()) == position and int(api.R.rng.rng_s) == dice, "live: pinning, framing and panning changed neither the position nor the dice (RULEBOOK 9.9)")
 
 	# a won campaign battle: a compact card, then the campaign's one prize screen
@@ -754,6 +755,48 @@ func _check_live() -> void:
 	check(b.hud.endcard.get_global_rect().has_point(Vector2(root.size) * 0.5) and not b.hud.endcard.has_meta("brief"), "live: every other result keeps its full card, in the middle")
 	b.queue_free()
 	await _frames(3)
+
+
+# Issue 4407: the RELAY name goes with the Zone Outlines switch and with Cinematic view, and is back as soon as they are,
+# with the camera and the panels standing still (Neon on PR 4412).
+func _check_relay_name(b) -> void:
+	root.size = SIZES[0]
+	UiScale.set_player(1.0)
+	b.hud._rebuild()
+	b.cam.t = b._fixed_objective
+	b.cam.snap()
+	var still := [-1, -1]
+	var by := Time.get_ticks_msec() + 5000
+	while still != [b._plate_cam_gen, b._guide_rev] and Time.get_ticks_msec() < by:
+		still = [b._plate_cam_gen, b._guide_rev]
+		await _frames(4)
+	var label: Label3D = b.board.relay_label
+	check(label.visible and still == [b._plate_cam_gen, b._guide_rev], "relay: its name shows, with the camera and the panels at rest (%s, camera %s then %s)" % [label.visible, still, [b._plate_cam_gen, b._guide_rev]])
+	b._set_overlay(false, "ov_zones")
+	await _frames(4)
+	check(not label.visible, "relay: Zone Outlines off hides its name")
+	b._set_overlay(true, "ov_zones")
+	await _frames(4)
+	check(label.visible and still == [b._plate_cam_gen, b._guide_rev], "relay: Zone Outlines on again brings it back, and nothing had to move")
+	# both presses in one visit to Settings: the battle's framing waits behind the menu
+	b.hud.show_menu("Settings", [["Back", "menu_close"]])
+	b._set_overlay(false, "ov_zones")
+	await _frames(4)
+	b._set_overlay(true, "ov_zones")
+	await _frames(4)
+	b.hud.hide_menu()
+	await _frames(4)
+	check(label.visible, "relay: off and on in one visit to Settings brings it back")
+	b._on_key(KEY_U)
+	b._on_key(KEY_U)
+	await _frames(4)
+	check(label.visible, "relay: Cinematic view on and off in one frame leaves it up")
+	b._on_key(KEY_U)
+	await _frames(4)
+	check(not label.visible, "relay: Cinematic view hides it")
+	b._on_key(KEY_U)
+	await _frames(4)
+	check(label.visible, "relay: and gives it back")
 
 
 func _check_live_view(b, tag: String, size: Vector2i, scale: float, foe: String) -> void:

@@ -1338,7 +1338,7 @@ func _check_after_the_fight(b, foe_id: String) -> void:
 	b.hud.end_brief = false
 	check(b.hud.log_panel.visible, "result: and is open again without it")
 	b.hud.toggle_log()
-	await _check_resting_pointer(b)
+	await _check_result_lights(b)
 	# The last kill lands in Cinematic view: the battle's own ending brings its card, and a real click on it moves on.
 	b.ended = false
 	b._refresh_ui()
@@ -1376,36 +1376,49 @@ func _check_after_the_fight(b, foe_id: String) -> void:
 	check(not b._cinematic_mode and not b.hud.cinematic and b.hud.ledger.modulate.a == 1.0 and b.board.show_terrain, "result: the next battle never begins in Cinematic view")
 
 
-# The fight ends in the normal view with the pointer resting on a ship, so no mouse move clears it (Astra on PR 4412).
-func _check_resting_pointer(b) -> void:
-	for over: String in ["loss", "win"]:
+# The fight ends in the normal view: the last volley's rings go out, the enemy's on a loss and yours on a win, and so do the
+# hex and the ship under a pointer that rests there with no mouse move to clear them (Astra and Neon on PR 4412).
+func _check_result_lights(b) -> void:
+	var foe: String = b.api.R.caps("enemy")[0]["id"]
+	for fight: Array in [["loss", "aim", foe, b.sel, true], ["loss", "aim", foe, b.sel, false], ["win", "_fire_aim", b.sel, foe, true], ["win", "_fire_aim", b.sel, foe, false]]:
+		var over: String = fight[0]
+		var resting: bool = fight[4]
+		var tag := "%s, %s" % [over, "the pointer on a ship" if resting else "no pointer on the board"]
 		b.ended = false
 		b.in_campaign = true
 		b._refresh_ui()
+		b._clear_board_hover()
 		var uid := ""
-		for id in b.views:
-			b._on_hover(b._ship_screen_pos(id))
-			if b._hover_uid == str(id) and b.board.hover_key != "" and (b.board.ring_state(b.board.hover_key)["color"] as Color).is_equal_approx(b.board.HOVER_RING):
-				uid = str(id)
-				break
-		check(uid != "" and not b._cinematic_mode and b.views[uid]._drop_hover, "%s: the pointer rests on a lit ship in the normal view" % over)
-		if uid == "":
-			return
+		if resting:
+			for id in b.views:
+				b._on_hover(b._ship_screen_pos(id))
+				if b._hover_uid == str(id) and b.board.hover_key != "" and (b.board.ring_state(b.board.hover_key)["color"] as Color).is_equal_approx(b.board.HOVER_RING):
+					uid = str(id)
+					break
+			check(uid != "" and not b._cinematic_mode and b.views[uid]._drop_hover, tag + ": it lights its ship in the normal view")
+			if uid == "":
+				return
 		var under: String = b.board.hover_key
 		b.api.R.B["over"] = over
 		b.api.version += 1
 		b._sync(b.api.view())
 		b._refresh_ui()
-		check(b.board.hover_key == under, "%s: it is still lit when the result comes" % over)
-		b._fire_aim = {"a": b.sel, "t": uid}   # the last shot's own rings are up too, as after a real last kill
+		# the last volley as it plays, up to the moment the runner lets go and calls the result
+		b.busy = true
+		b.set(fight[1], {"a": fight[2], "t": fight[3], "land": {}})
+		b._overlay()
+		var u: Dictionary = b.VU[fight[2]]
+		check(b.board.ring_over.has(b.board.key(int(u["q"]), int(u["r"]))) and b.board.hover_key == under, tag + ": the shooter's hex is lit when the result comes")
+		b.busy = false
 		b._end_flow()   # what it does at once, before its first wait
-		var dark := func() -> bool: return b.hover.x == 99999 and b._hover_uid == "" and b.board.hover_key == "" and not b.board.ring_over.has(under) \
-			and not (b.board.ring_state(under)["color"] as Color).is_equal_approx(b.board.HOVER_RING) and not b.views[uid]._drop_hover and not b.hud.tip.visible
-		check(dark.call(), "%s: the result puts out the hex and the ship under a resting pointer" % over)
+		var dark := func() -> bool: return b.hover.x == 99999 and b._hover_uid == "" and b.board.hover_key == "" and b.board.ring_over.is_empty() \
+			and b.aim.is_empty() and b._fire_aim.is_empty() and not b.hud.tip.visible and not b.views.values().any(func(sv) -> bool: return sv._drop_hover or sv.is_targeted())
+		check(dark.call(), "%s: the result puts out every ring, hex and ship (%s)" % [tag, str(b.board.ring_over.keys())])
 		var card_by := Time.get_ticks_msec() + 15000
 		while not is_instance_valid(b.hud.endcard) and Time.get_ticks_msec() < card_by:
 			await process_frame
-		check(is_instance_valid(b.hud.endcard) and dark.call(), "%s: and they stay out behind the card" % over)
+		b._refresh_ui()   # as the runner does once the card is up
+		check(is_instance_valid(b.hud.endcard) and dark.call(), tag + ": and they stay out behind the card")
 		b.hud.hide_end()
 		b.hud.end_brief = false
 	b.in_campaign = false

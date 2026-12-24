@@ -6890,9 +6890,15 @@ func _end_flow() -> void:
 	hud.set_panel({})
 	hud.set_target({})
 	_pinned_uid = ""
+	# Issue 4407: nothing the fight lit stays lit behind the result: the last volley's rings, yours or the enemy's, and the
+	# hex and the ship under a pointer that rests there.
+	var volley := not _fire_aim.is_empty() or not aim.is_empty()
 	_fire_aim = {}
+	aim = {}
 	_hud_unpin_target()
-	_clear_board_hover()   # issue 4407: the pointer may be resting on a ship, and nothing under it stays lit behind the result
+	_clear_board_hover()
+	if volley and is_instance_valid(board) and board.fills != null and board.rings != null:
+		_overlay()   # the hover's own redraw runs only when the pointer was on the board
 	if board != null:
 		board.set_process_unhandled_input(false)
 		# Neon 6.9a sweep (Dec 8 2026): the fall lives on the G4 fx (fx.gd station_fall), never on the fx_stub, which has none.
@@ -12334,7 +12340,7 @@ func _step_battle_framing() -> void:
 		_guide_new = false
 	_mark_camera(_plate_cam_vs)
 	if not showcase and is_instance_valid(board.relay_label):
-		var seat := [board.relay_label, _plate_cam_gen, _guide_rev]
+		var seat := [board.relay_label, _plate_cam_gen, _guide_rev, board.show_zones]
 		if seat != _relay_seat:
 			_relay_seat = seat
 			board.place_relay_label(cam, visible.covers)
@@ -13425,6 +13431,7 @@ func _set_overlay(value, key: String) -> void:
 # callouts read the switches where they are drawn (_board_marks, float_words).
 func _apply_overlays() -> void:
 	var on := not _cinematic_mode
+	_relay_seat.clear()   # the RELAY name goes and comes back with its layer, so it finds its place again next frame
 	if is_instance_valid(board) and board.has_method("set_overlay_layers"):
 		board.set_overlay_layers(on and _ov.ov_zones, on and _ov.ov_terrain, on and _ov.ov_grid, on)
 	if is_instance_valid(hud) and hud.has_method("show_ship_plates"):
