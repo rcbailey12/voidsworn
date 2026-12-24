@@ -320,7 +320,7 @@ for body in ('Lint: PASS\nVerdict: fix first at ' + SHA, 'Head: ' + SHA + '\nVer
     refused(github([note(passed), note('## Astra blind review R3\n\n' + body)]), 'held at', 'Astra (code')
 # and what is only history, or says there is none, does not hold
 for more in ('This supersedes my earlier FIX FIRST verdict.', 'The R1 FIX FIRST items are gone.', 'BLOCKING: none.', 'Blocking findings: none', 'R1: FIX FIRST at ' + OLD, 'R1: FIX FIRST at b2b2b2b2b',
-             'Tested on ' + OLD + '.', '- rules check reads ${'`'}r.TB.BLOCKING[kind]${'`'}', 'Nit: a line like ${'`'}Astra (Codex) blind review R2: FIX FIRST at${'`'} goes unread by that tool.', 'Not checked visually. Only the tests ran.'):
+             'Tested on ' + OLD + '.', '- rules check reads ${'`'}r.TB.BLOCKING[kind]${'`'}', 'Not checked visually. Only the tests ran.'):
     for top in (passed, '## Neon blind review R3\n\n**Verdict: CODE PASS** (pinned to ' + SHA + ')'):
         assert github([note(top + '\n\n' + more)])()['passed_by'] == ['Neon'], more
 # R4 item 1: a comment limited to the pictures stays a picture verdict, whatever line says so
@@ -335,6 +335,65 @@ refused(github([note('Neon blind review R3: CODE PASS at ' + SHA + ' 1234567')])
 refused(github([note('Neon blind review R3: CODE PASS at ' + SHA + ' (5308)')]), 'no code review has passed')
 assert github([note(passed), note('Board Chair (T3 Neon) merge authorization after review on head ' + SHA + '\n\n- Blind review (Neon): CODE PASS on ' + OLD)])()['passed_by'] == ['Neon']
 refused(github([note(passed), note('## Blind review R2\n\nFIX FIRST at ' + SHA)]), 'no name')
+# R5 item 1: only a commit the hold is pinned to makes it another commit's. A run, a comment, a date, a link or a file hash does not.
+def hold_on(who, body):
+    said = w.read_verdict(body)
+    assert said and said[2] == 'hold', (body, said)
+    refused(github([note(passed), note(body)]), 'held at', who)
+RUNS = 'https://github.com/rcbailey12/voidsworn/actions/runs/20456789012'
+for tail in ('(see ' + RUNS + ')', '(captured 20261223)', '(run 51466514497 failed)', 'at 20456789012', 'at 1234567', 'on 20261223', RUNS, '(job 159046527021)', 'see https://github.com/rcbailey12/voidsworn/pull/7#issuecomment-8014160244',
+             'https://github.com/rcbailey12/voidsworn/commit/' + OLD, 'at https://github.com/rcbailey12/voidsworn/blob/' + OLD + '/x.py', '(thread t3-c59f5662-b68e8cd355cd5729)', ': the glb hash is 24bd12a00b5f',
+             ': commit ' + OLD + ' broke the wake', ': ' + OLD + ', where the wake broke', '[1], see ' + OLD, '(R2 head ' + OLD + ')', '(R4). Head ' + OLD + ', now gone', '(R4): commit ' + OLD + ', where it broke', '(was ' + OLD + ')', 'since b2b2b2b2b', '. ' + OLD + ' was fine', ', ' + OLD + ' had it right'):
+    hold_on('Astra (code', 'Astra blind review R4: FIX FIRST ' + tail)
+    hold_on('Astra (code', '## Astra blind review R4\n\nLint: PASS\n\nVerdict: FIX FIRST ' + tail)
+    hold_on('Neon (code', passed + '\n\nVerdict: FIX FIRST ' + tail)
+    assert w.read_verdict('Astra blind review R4: FIX FIRST ' + tail)[2:] == ('hold', set()), tail
+for before in ('Astra blind review R4 (delta from ' + OLD + ')', 'Astra blind review R4, not fixed since ' + OLD, 'Astra blind review R4 (' + OLD + ' was fine)', 'Astra blind review R4 (R3 head ' + OLD + ')', 'Astra blind review, R3 at ' + OLD + '. R4'):
+    hold_on('Astra (code', before + ': FIX FIRST')
+hold_on('Astra (code', '## Astra blind review R4 (R3 head ' + OLD + ')\n\nVerdict: FIX FIRST')
+for more in ('R1: FIX FIRST at ' + OLD + '. BLOCKING: the wake', 'FIX FIRST at ' + OLD + ', DO NOT MERGE', 'Refs ' + OLD + '. Verdict: FIX FIRST'):
+    hold_on('Neon (code', passed + '\n\n' + more)
+for old in (OLD, OLD[:9]):   # and these are pinned to an old round, so they hold only that
+    for body in ('Astra blind review R1: FIX FIRST at ' + old, 'Astra blind review R1: FIX FIRST (head ' + old + ')', 'Astra blind review R1 | FIX FIRST | ' + old, 'Astra (review): FIX FIRST on ${'`'}opus/issue-1${'`'} at ' + old,
+                 'Astra (review): FIX FIRST (2 small items) at ' + old + ' (relay 1145ee25)', 'Astra blind review R1 (head ' + old + '): FIX FIRST', 'Astra review on ${'`'}opus/issue-1 @ ' + old + '${'`'}: **FIX FIRST**. The wake is gone.',
+                 'Board Chair: DO NOT MERGE at ' + old, 'Neon (Board PC hardware gate): HOLD / DO NOT MERGE at ' + old):
+        assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+        hold_on('at ' + SHA, body.replace(old, SHA[:len(old)]))
+# R5 item 2: the Board's hold is read however its comment opens, and a seat's own pass does not lift it
+CHAIR = ('Board', 'Board Chair', 'The Board', 'Board (T3 Neon)', 'Board Chair (T3 Neon)', 'Board Chair (T3 Opus)', 'Board, Dec 14 00:40 UTC', '**Board Chair (T3 Neon)**')
+for word in HOLDS + ('VETO', 'HOLD'):
+    for chair in CHAIR:
+        for body in (chair + ': ' + word + ' at ' + SHA, chair + ': ' + word, '## ' + chair + '\n\nVerdict: ' + word + ' at ' + SHA, '## ' + chair + '\nVerdict: ' + word, chair + ':\n\nThe wake is gone.\n\n1. ' + word + ': the wake'):
+            hold_on('Board (code', body)
+            refused(github([note(body), note(passed)]), 'held at', 'Board (code')
+for body in ('## Board\n\nI say DO NOT MERGE.', 'Board hold (Dec 13, main b2b2b2b2): do not merge this before the playtest.', 'Board hold at ' + SHA + ': the wake is gone', 'Board review at a1a1a1a1a: HOLD. Artoo is right.', 'Board Chair (T3 Neon): on reflection, FIX FIRST', 'Board Chair: on hold', 'Board: hold this until the playtest',
+             'Chair (T3 Neon): DO NOT MERGE at ' + SHA, 'Board Chair (T3 Neon) at ' + SHA + '\n\nThis pull request is on HOLD.'):
+    hold_on('Board (code', body)
+for body in ('T3 Neon, Board Chair\n\nI say DO NOT MERGE', 'Neon (T3): FIX FIRST at ' + SHA, '## Neon\n\nVerdict: FIX FIRST at ' + SHA, '## Neon\n\nI say FIX FIRST', 'Neon FIX FIRST at ' + SHA, 'Neon (Board PC hardware gate): HOLD / FIX NEEDED at ' + SHA):
+    hold_on('Neon (code', body)
+hold_on('no name', 'Summary\n\nCode verdict (R4): FIX FIRST at ' + SHA)
+for body in ('Board Chair (T3 Neon): MERGE at ' + SHA, 'Board: queued in lane C at ' + SHA, 'Board: BLOCKING: none.', 'Board hold lifted at ' + SHA, 'Board hold is lifted.', 'Board: all FIX FIRST items are done.', 'Board: merging now, #3077 stays open on HOLD for Stage 2.', 'Board: nothing publishes tonight (#3804 on hold).', 'R2 pushed. It answers every FIX FIRST item of R1.'):
+    assert github([note(passed), note(body)])()['passed_by'] == ['Neon'], body
+# R5 item 3: below a plain pass any hold word counts, unless its own sentence says there is none or that it is over
+for more in ('Verdict: I say FIX FIRST.', 'Verdict (code): FIX FIRST', 'Verdict (code, R5): FIX FIRST', '1. FIX FIRST: broken wake', '2) FIX FIRST: broken wake', '- P0 BLOCKING: broken wake', '- [ ] FIX FIRST: broken wake', 'On reflection this is FIX FIRST.', 'I say fix first.',
+             'Please do not merge this.', '_FIX FIRST_', '__Verdict:__ _FIX FIRST_', 'FIX\u2011FIRST: broken wake', 'My earlier FIX FIRST still stands.', 'This does not lift my FIX FIRST.', 'Nothing here clears my FIX FIRST.', 'The R1 FIX FIRST items are not fixed.', 'The R1 FIX FIRST items are fixed, all but the wake.',
+             'The R1 FIX FIRST items are gone. Verdict: FIX FIRST', 'This supersedes my earlier PASS: FIX FIRST', 'BLOCKING: no validation on gpu_go', 'BLOCKING: none of the tests ran', 'BLOCKING: nothing is drawn at camera 60', 'BLOCKING: 0 frames in the clip', 'BLOCKING: none, except the wake', 'BLOCKING: none? No, the wake.', 'The R1 FIX FIRST items are fixed? Not all.', 'Hold: the wake', 'This is on hold.', '<b>FIX FIRST</b>', 'FIX FIRST[1]', '- Blocking: the wake', 'Verdict: HOLD', '| Captures | HOLD |', 'CODE FAIL: the wake', 'BLOCKING[1]: the wake', 'Fine so far...BLOCKING: the wake'):
+    for top in (passed, '## Neon blind review R3\n\nCODE PASS at ' + SHA, '## Neon blind review R3\n\n**Verdict: CODE PASS** (pinned to ' + SHA + ')'):
+        body = top + '\n\n' + more
+        refused(github([note(body)]), 'held at', 'Neon (code')
+        assert github([note(body), note(passed)])()['passed_by'] == ['Neon']   # a plain line lifts it
+for more in ('BLOCKING: no', 'BLOCKING: no.', 'BLOCKING: none', 'BLOCKING: 0', 'BLOCKING: n/a', '| BLOCKING | none |', '- BLOCKING: none found.', 'No BLOCKING findings.', '0 BLOCKING items', 'BLOCKING: none. The two nits are below.', 'This supersedes my FIX FIRST.', 'All FIX FIRST items are fixed.', 'The 2 R1 FIX FIRST blockers are now closed.',
+             'My R1 FIX FIRST is lifted.', 'R1: FIX FIRST at ' + OLD + ', since fixed'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
+# R5 item 3: visual only, however it is spelled
+for scope in ('Scope: visual-only', 'Scope: visual_only', 'Scope: visual only', 'Scope: visual\u2011only', 'Scope: visual \u2013 only', 'Scope: Visual', 'Scope: pictures', 'Visual-only review.', 'visual-review only', 'Pictures-only.', 'Look-only', 'Screenshots_only', 'Only-visual', 'I looked at only the pictures', 'Only looked at the clips.', 'Only visually checked.', 'Visually reviewed only.', 'Just the pictures.', 'Purely visual.', 'Scope: visual (cameras 26 and 60)',
+              'Kind: visual', 'Scope: images only', 'Not a code review.', 'No code review was done.', 'Code not read.'):
+    for body in ('## Astra review R3\n\nCODE PASS at ' + SHA + '\n\n' + scope, '## Astra review R3\n\n' + scope + '\n\nCODE PASS at ' + SHA, 'Astra review R3: CODE PASS at ' + SHA + '\n' + scope):
+        refused(github([note(body)]), 'no code review has passed')
+        refused(github([], [review('APPROVED', body)]), 'no code review has passed')
+        refused(github([note('Astra blind review R1: FIX FIRST at ' + SHA), note(body)]), 'held at', 'Astra (code')
+for more in ('Ran look_bench only as a rehearsal.', 'A read-only look at the installed tools.', 'Scope: code and pictures', 'Not checked visually. Only the tests ran.', 'No visual changes.', 'The HOLD button is gunmetal.', 'It holds the camera for 2 seconds.', 'This can only be judged by eye on the PC.'):
+    assert github([note(passed + '\n\n' + more)])()['passed_by'] == ['Neon'], more
 # blocker 2: which pull request counts
 for wrong in (dict(head={'sha': OLD}), dict(base={'ref': 'other'}), dict(head={'repo': {'full_name': 'fork/voidsworn'}}), dict(head={'repo': None}), dict(state='closed')):
     refused(github([note(passed)], pulls=[pull(**wrong)]), 'no open or merged pull request')
@@ -746,7 +805,8 @@ async function godotCheck() {
   const PLANTS = [['a linked group folder', /is a link/, (dir, raw) => link(path.join(dir, 'away'), path.join(raw, 'flagships'))],
     ['a linked raw folder', /is a link/, (dir, raw) => link(path.join(dir, 'away'), raw)],
     ['a folder that leads to the Desk', /leads to the shared Desk/, (dir, raw) => link(path.join(dir, 'voidsworn_test', 'desk'), path.dirname(raw))],
-    ['a group folder with something in it', /already holds something/, (dir, raw) => put(path.join(raw, 'flagships', 'receipt.json'), 'old')]];
+    ['a group folder with something in it', /is already there/, (dir, raw) => put(path.join(raw, 'flagships', 'receipt.json'), 'old')],
+    ['a group folder that is there and empty', /is already there/, (dir, raw) => fs.mkdirSync(path.join(raw, 'flagships'), { recursive: true })]];
   const files = dir => fs.readdirSync(dir, { recursive: true }).map(String).filter(name => !/godot-profile|^godot|^\.voidsworn|logs/.test(name)).sort();
   const planted = PLANTS.map(([, , plant]) => inScratch(async dir => {
     const raw = path.join(dir, 'job', 'raw');

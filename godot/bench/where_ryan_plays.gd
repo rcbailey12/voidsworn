@@ -136,11 +136,15 @@ func _take_folder(id: String) -> String:
 			return "%s is a link: pictures go only to a real folder of the job" % folder
 	if _is_desk(_real(home)):
 		return "%s leads to the shared Desk" % home
-	if DirAccess.make_dir_recursive_absolute(mine) != OK:
-		return "%s cannot be made" % mine
+	# This call only ever makes a folder, so one that is there, even an empty one, is refused in the same step.
+	var made := DirAccess.make_dir_recursive_absolute(home)
+	if made == OK:
+		made = DirAccess.make_dir_absolute(mine)
+	if made == ERR_ALREADY_EXISTS:
+		return "%s is already there: every run gets its own folder" % mine
 	_folder = DirAccess.open(mine)
-	if _folder == null or not _folder.get_files().is_empty() or not _folder.get_directories().is_empty():
-		return "%s already holds something: every run gets its own folder" % mine
+	if made != OK or _folder == null:
+		return "%s cannot be made" % mine
 	out = mine
 	return ""
 
@@ -876,6 +880,10 @@ func _selftest() -> void:
 	out = home
 	if _take_folder("a") == "":
 		wrong.append("a folder with files in it was taken again")
+	out = home
+	DirAccess.make_dir_absolute(home.path_join("empty"))
+	if _take_folder("empty") == "":
+		wrong.append("an empty folder that was already there was taken")
 	if _real(home.path_join("a")) != home.path_join("a"):
 		wrong.append("a plain folder leads to " + _real(home.path_join("a")))
 	for text in wrong:

@@ -128,14 +128,17 @@ How the gate reads a review (comments and review bodies from the owner's account
 | `CODE PASS` naming two commits, a delta, or none | nothing. Post a plain line for the exact head |
 | `PASS`, or any `visual review` or `look r2` | a picture verdict, never a code review |
 | `MERGE`, `APPROVE`, or GitHub's own approval | nothing. Permission to merge is not a code review |
-| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST`, `VETO` | a hold on the commit it names, or on every commit when it names none, until that reviewer passes this one |
+| `FIX FIRST`, `BLOCKING`, `REQUEST CHANGES`, `APPROVE WITH CHANGES`, `DO NOT MERGE`, `COMBINE FIRST`, `VETO`, `CODE FAIL`, `HOLD` | a hold on the commit right beside it (`FIX FIRST at <commit>`), or on every commit when there is none, until that reviewer passes this one. A run number, a date or a link is not a commit |
+| `Board`, `Board Chair (T3 Neon)` and the like | the Board's own word: its holds count anywhere in the comment, and only the Board lifts them |
 
 The whole comment is read, and a hold on any line beats a pass on any other:
 
 - A heading such as `## Neon blind review R2` may carry its verdict further down. A pass counts only when every line from the heading
   to the verdict is plain too, so `Lint: PASS` or `Visual review only` in between means no code pass.
-- Below a plain pass, a hold counts when a line gives it as the verdict (`Verdict: FIX FIRST`). Talk about an old one does not.
-- `Visual review only` on any line makes the whole comment a picture verdict.
+- Below a plain pass, any hold word counts, even a quoted one. The exceptions are whole sentences that say there is none or that it is
+  over (`BLOCKING: none.`, `This supersedes my FIX FIRST.`, `The R1 FIX FIRST items are fixed.`) and a hold pinned to an older commit.
+  If a pass is read as a hold by mistake, post the plain first line again by itself.
+- `Visual review only`, `Scope: visual-only` and the like on any line make the whole comment a picture verdict.
 - GitHub's `Request changes` holds until an approval whose text is that plain `CODE PASS` line.
 
 Each group is its own Godot start. A placeholder hull, a missing frame, a blank picture (one flat tint counts as blank) or a hang
@@ -154,7 +157,7 @@ marks that group FAILED, and the next group still runs. The job then ends FAILED
   that ship and camera, at that camera's size, and each picture in the packet has one right path. Every frame of a clip is looked
   at before it is encoded: one blank frame fails the clip.
 
-Nothing is written over or through a link. The capture script takes a new, empty group folder and refuses one that is there. The
+Nothing is written over or through a link. The capture script makes its own group folder and refuses one that is there, even an empty one. The
 packet's files are made in a folder of their own and then created in the packet, where nothing may be yet.
 
 The job never writes to `Downloads\voidsworn_test\desk`. The Desk thread links to a packet when it picks one.
