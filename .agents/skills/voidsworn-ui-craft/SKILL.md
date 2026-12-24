@@ -64,7 +64,7 @@ update their decision, or is it just there for the sake of being there?" Name th
   gunmetal. In battle, faction colour stays off names, plates, bars and panels (9.6).
 - **Edges line up at every scale.** Equal outer margins, one left edge per column, figures right-aligned in the figure
   face (`GS.num()`, Azeret Mono), sizes from the screen's one type scale, nothing read under 17 px or 4.5 to 1 (9.4). At
-  Normal (1.0) and Larger (1.3) UI scale on 1920x1080 nothing clips, overflows the window, overlaps or ends in dots: a
+  every size in the step 5 matrix nothing clips, overflows the window, overlaps or ends in dots: a
   label uses its container's full width before it wraps and never widens it (`orders_kit.gd` `wrap_safe`, whose cap limits
   the minimum width, not the maximum), a name in a narrow tile steps down a size before it breaks mid-word (`fit_words`),
   and a layout fits 831 design px tall (9.15). Prose-heavy story modals alone keep a 65 to 75 character measure.
@@ -92,12 +92,12 @@ update their decision, or is it just there for the sake of being there?" Name th
 
 ## Pre-PR audit and polish
 
-Run these steps on every UI change, in order. Done when every touched state is graded at both scales, no in-scope P0
+Run these steps on every UI change, in order. Done when every touched state is graded at every matrix size, no in-scope P0
 or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you graded are linked in the PR.
 
 1. **Decision.** Write the screen's decision in one sentence and rank every finding against it.
 2. **Walk.** Grade every state the change touches (plain, busy, hover, pinned, disabled, damaged, the longest name, the
-   largest fleet) at Normal and Larger:
+   largest fleet, an overlay turned off then on with the camera still, a menu closed and reopened) at every matrix size:
    - **P0, blocking**: the next action hidden, unlabelled or unreachable; an order whose key and click differ; clipping,
      overflow, dots, or an overlap of panels, tips or the picked target; text under 17 px or 4.5 to 1; a readout that
      looks pressable or a control that looks inert; motion that runs under Reduce Motion or holds input.
@@ -113,16 +113,19 @@ or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you grad
 4. **Fix** inside your job's Deliver to only; a read-only brief fixes nothing (RULEBOOK 2.12). Fix every in-scope P0 and
    P1 in this PR, fix the in-scope P2 and P3 items, and list the rest in the PR body. Give every sibling screen with the
    same fault the same fix. A P0 or P1 outside your scope goes to the Board as a blocker, not into your diff.
-5. **Checks.** Run the screen's headless check and confirm it covers Normal (1.0) and Larger (1.3) at 1920x1080; add the
-   Larger case where it is missing and the check file is inside your Deliver to, or report the gap to the Board. Run
-   Godot on a private profile, never Ryan's own (`docs/playbooks/pc.md`; `tools/pc/tmo.bat` for an ad hoc launch), and
-   read the log for `SCRIPT ERROR`: exit code 0 proves nothing (godot-verify). Also run
+5. **Checks.** Run the screen's rows below and `ui/test/ui_redesign_4269_check.gd` (briefing, salvage, Lineage, refit
+   bench, battle card). The matrix is 1920x1080 and 2560x1440 at 1.0, 1.15 and 1.3 UI scale. The battle HUD adds that
+   check's `NARROW` windows. Add a missing size when the check file is inside your Deliver to, or report the gap to the
+   Board. Measure everything drawn (pins, halos, overhang), not the layout box. On the PC run each check with
+   `tools/ci/run_local_godot_check.ps1 -Worktree . -Checks res://<path>`, never on Ryan's own profile, and read the log
+   for `SCRIPT ERROR`: exit code 0 proves nothing (godot-verify). Also run
    `contrib/opus/tools/ui_spec_tests.js` (the 17 px floor on every size literal).
 
    | Screen | Check: `godot --headless --path godot --script res://<path>` |
    | --- | --- |
    | Title, Settings, start pages | `ui/test/front_end_test.gd` |
-   | Battle HUD | `ui/battle/test/h5_h6b_hud_check.gd`, `wave2a_hud_check.gd`, `ledger_readability_test.gd` |
+   | Battle HUD | `ui/battle/test/h5_h6b_hud_check.gd`, `wave2a_hud_check.gd`, `ledger_readability_test.gd`, `hud_polish_4302_check.gd`, `fire_ux_4073_check.gd` |
+   | Battle keys, clicks and queued orders | `scenes/battle/test/threat_input_2170_check.gd` |
    | Admiral desk | `ui/campaign/test/desk_ad4_3891_check.gd`, `desk_wave2_check.gd` |
    | Campaign map | `ui/campaign/test/map_wave2_check.gd`, `campaign_map_d2_3809_check.gd` |
    | Shipyard | `ui/campaign/test/shipyard_wave2_check.gd` |
