@@ -230,6 +230,48 @@ class StaleBakes(unittest.TestCase):
             self.assertRegex(old + new, "^[0-9a-f]{128}$")
             self.assertNotEqual(old, new, path)
 
+    def test_a_second_reviewed_edit_needs_a_row_from_every_earlier_text(self):
+        # Issue 4416: bakes stand pinned both before and after the first reviewed edit, and rows never chain.
+        import stale_bakes
+        path = "tools/blender/kits/shared/paint_stack.py"
+        texts = [FILES[path] + more for more in ("", "if v2:\n    X = 2\n", "if v2:\n    X = 3\n")]
+        first, second, third = (self.change(self.opted({path: text})) for text in texts)
+        a, b, c = (hashlib.sha256(text.encode()).hexdigest() for text in texts)
+        want = {"voidsworn_S1": "CURRENT", "deathless_E11": "REBAKE", "ithar_G1": "CURRENT"}
+        rows = ((path, a, b), (path, b, c), (path, a, c))
+        for pin in (first, second):
+            self.assertEqual({s: v[0] for s, v in self.judged(pin, third, *rows).items()}, want)
+        self.assertEqual({v[0] for v in self.judged(first, third, *rows[:2]).values()}, {"REBAKE"})
+        # so the real table holds the direct row wherever two of its rows meet
+        table = stale_bakes.REVIEWED_KIT_EDITS
+        gaps = {(p, old, end) for p, old, new in table for q, start, end in table if (p, new) == (q, start)} - table
+        self.assertEqual(gaps, set())
+
+    def test_the_paint_drops_a_light_the_diet_emptied_only_behind_the_switch(self):
+        # Issue 4416: hegemony_H8 and hegemony_IM5 each hold a light the diet leaves with no face, and the glow bake
+        # stopped on it. Runs the real layout branch of paint_stack.py on stand-ins, since CI has no Blender.
+        import ast
+        from types import SimpleNamespace as Obj
+        real = (HERE.parent / "blender/kits/shared/paint_stack.py").read_text(encoding="utf-8")
+        run = next(n for n in ast.parse(real).body if getattr(n, "name", "") == "_run_impl")
+        branch, = (n for n in run.body if isinstance(n, ast.If) and "atlas_v2.layout(" in ast.unparse(n))
+        code = compile(ast.Module([branch], []), "paint_stack.py", "exec")
+
+        def lights(atlas2, *faces):
+            made = [Obj(name=f"g{i}", data=Obj(polygons=[0] * n)) for i, n in enumerate(faces)]
+
+            def layout(*_, **__):       # the diet runs inside the layout, so a light is still whole before it
+                made[1].data.polygons.clear()
+                return {}
+            names = dict(atlas2=atlas2, INFO={}, S=None, H=[], P=[], G=list(made), res=512, parts_res=512, pad=0,
+                         unwrap=lambda *_: made[1].data.polygons.clear())
+            with patch.dict(sys.modules, atlas_v2=Obj(layout=layout, PAD=8)):
+                exec(code, names)
+            return [o.name for o in names["G"]], names["INFO"]
+        self.assertEqual(lights(True, 4, 4, 1), (["g0", "g2"], {"atlas_v2": {"glow_emptied": ["g1"]}}))
+        self.assertEqual(lights(True, 0, 4), ([], {"atlas_v2": {"glow_emptied": ["g0", "g1"]}}))
+        self.assertEqual(lights(False, 4, 4, 1), (["g0", "g1", "g2"], {}))     # every other ship keeps its list
+
     def test_faction_kit_and_pipeline_changes_need_rebake(self):
         for rel in ("tools/blender/kits/voidsworn/parts.py", "tools/recipe/gamedata.py",
                     "tools/blender/build_sheets/ships/voidsworn_S1_inv.py"):

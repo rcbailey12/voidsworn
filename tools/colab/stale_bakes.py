@@ -79,10 +79,19 @@ REVIEWED_DEFAULT_EDITS = {
 # "atlas": 2, because every new line there sits behind that switch or is a table only it reads. look.gd only gains lines
 # for VS_KEY_ELEV, and the lifts and lights the kits read out of it stand as they were. An opted ship is baked again, and
 # so is every ship once a file differs from its reviewed text by one byte.
+# A row is one whole step from bake pin to target and rows never chain, so a file edited again needs a row from every
+# earlier text to its newest one. Issue 4416 is the second edit of paint_stack.py: it only drops the lights that the
+# layout's own diet emptied, inside the same switch.
 REVIEWED_KIT_EDITS = {
     ("tools/blender/kits/shared/paint_stack.py",
      "d757e6fa10ab03b1ea4ca46bbf1d5cdde5b8fa17f2efa6868170c4357301f80a",
      "1241190a9809c65aa1aeabdf7cb1708dff517c5fd0889ad187dfdd743cd11a2b"),
+    ("tools/blender/kits/shared/paint_stack.py",
+     "d757e6fa10ab03b1ea4ca46bbf1d5cdde5b8fa17f2efa6868170c4357301f80a",
+     "91ed438830de622d104356781380171f2d05545f216ec4325958edb2a06a2ec5"),
+    ("tools/blender/kits/shared/paint_stack.py",
+     "1241190a9809c65aa1aeabdf7cb1708dff517c5fd0889ad187dfdd743cd11a2b",
+     "91ed438830de622d104356781380171f2d05545f216ec4325958edb2a06a2ec5"),
     ("tools/blender/r209/bake_sheet.py",
      "1e8a35027abc3c63fe2d2e86e52752aacd2799b9802548e7de0b9018665452db",
      "31aa81e3fca43968c43d00e22402c94e6123d179effb22c79e04739e631376f3"),
