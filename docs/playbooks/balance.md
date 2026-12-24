@@ -167,8 +167,8 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
   | Plain battle | 73.0% | none | 27.0% | 48.9% | 4.7 |
 
   Over 480 paired campaigns (`PAIRSEED` 0 and 1000, 40 a cell) Standard wins went from 48.3% to 42.5% and Veteran wins from
-  27.9% to 23.3%. Standard is under the R576 band below. The Standard faction spread was already 40 points and still is.
-  Sector 1 took 27.6% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
+  27.9% to 23.3%. Standard fell under the R576 band; the Standard retune below put it back. The Standard faction spread
+  was already 40 points and still was. Sector 1 took 27.6% of losses. The band was last met with near-free Hunts in it. No difficulty number moved here.
 - Checks: `godot/rules/test/playtest8_encounter_check.gd` and `godot/campaign/test/playtest8_rewards_check.gd`.
 
 ## Eclipse battleship release (issue 4405, Playtest 8)
@@ -182,8 +182,45 @@ Balance changes to these numbers apply to every faction at once. Rerun the parit
   Heavy 93.8%, carrier 100%, mixed 34.0%, swarm 0%. Fresh profiles, `balance_sim run 10`, `PAIRSEED=0`.
 - **What it did to wins:** 120 paired campaigns, old table against new. Standard went from 28 to 25 of 60 (46.7% to 41.7%)
   and Veteran from 17 to 16 of 60 (28.3% to 26.7%). Three runs turned into wins and seven into losses, so this is too small
-  a sample to call. No difficulty number moved here. The Standard retune against the R576 band below is its own change.
+  a sample to call. No difficulty number moved here. The Standard retune is its own change, next section.
 - Check: `godot/rules/test/totality_1423_check.gd`.
+
+## Standard retune (issue 4413, Playtest 8)
+
+`RAMP.std` in `tables.json` drops from 0.97 to **0.86**, so Standard enemy fleets get about 11% fewer command points in
+every sector. `RAMP.late.standard` stays 1.15, `RAMP.vet` 1.27 and `RAMP.late.veteran` 0.88. Nothing else moved.
+
+Measured with `balance_sim run`, fresh profiles, `main` `bde690eed` against the retune on the same seeds. Standard is 80
+campaigns a fleet (`PAIRSEED` 0, 1000, 2000 and 3000, 20 each), Veteran 40 (`PAIRSEED` 0 and 1000).
+
+| Measure | Target | Before | After |
+| --- | --- | --- | --- |
+| Standard wins | 48 to 58% | 41.0% (197 of 480) | 50.0% (240 of 480) |
+| Standard share of losses in Sector 1 | 45% or less | 11.7% | 13.3% |
+| Standard losses by sector 1, 2, 3 | rising | 33, 98, 152 | 32, 68, 140 |
+| Veteran wins | 22 to 32% | 22.9% (55 of 240) | 22.9% (55 of 240) |
+| Veteran share of losses in Sector 1 | 45% or less | 35.7% | 35.7% |
+
+| Fleet | Standard before | Standard after | Losses S1, S2, S3 before | After | Veteran, both |
+| --- | --- | --- | --- | --- | --- |
+| Sunward Crusade | 45.0% | 56.3% | 3, 5, 36 | 5, 8, 22 | 17.5% |
+| Ashfall Hullbreakers | 30.0% | 36.3% | 8, 23, 25 | 7, 10, 34 | 22.5% |
+| Glasswrights | 23.8% | 26.3% | 8, 27, 26 | 5, 29, 25 | 10.0% |
+| Eclipse | 47.5% | 65.0% | 5, 13, 24 | 2, 7, 19 | 27.5% |
+| Chorus | 42.5% | 52.5% | 5, 15, 26 | 9, 6, 23 | 30.0% |
+| Meridian Directorate | 57.5% | 63.8% | 4, 15, 15 | 4, 8, 17 | 30.0% |
+
+- **The gain is real:** 89 paired losses became wins and 46 wins became losses. All 240 Veteran campaigns match `main`
+  record for record. Losses here count concessions and timeouts.
+- **It sits in the lower half of the band.** The first 240 seeds, used to pick the value, gave 52.1%. The 240 fresh ones gave
+  47.9%. Score a tuned value on seeds that did not pick it.
+- **0.82 is the next step if Standard still feels hard.** It gave 54.0% (259 of 480), with losses 31, 50, 140. It was not used
+  because `economy_ledger_4167_check` needs one of its fixed Standard runs to sell a ship. None does at any value tried
+  from 0.79 to 0.85. That check needs a sturdier case first.
+- **`RAMP.late.standard` barely moves the win rate.** Cutting it to 1.05 at the same `RAMP.std` gave 49.8% (239 of 480),
+  because most Sector 3 losses are to the boss and this number only sizes his escorts. Use the boss tables there.
+- **The faction spread is still too wide:** 33.8 points before, 38.8 after on Standard, with Glasswrights and Hullbreakers at
+  the bottom. It was not part of this change.
 
 ## Modern roguelite curve (R576, Dec 12 2026)
 

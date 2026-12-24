@@ -1,18 +1,10 @@
-Saved manifest before: 70ce08776c166468a9f253efdcc084c3f9354da551c4df9cea70feceff18ae23
-Saved manifest after: e14053010a25796da6c4b0a983f9897a686a5ca35a6dbd2373ce23952e310283
+Saved manifest before: e14053010a25796da6c4b0a983f9897a686a5ca35a6dbd2373ce23952e310283
+Saved manifest after: 1a4bf655c5d332af42b21c3cfb075dc8dceb53965424b712836a9e2cf1c73734
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
 FAIL battle s9
-  turn 0, round 1, after tick player; unit x09 (enemy d_totality)
-  state.units[4].armor: 0.3 [d:3fd3333333333333] -> 0.35 [d:3fd6666666666666]
-  later changed records: 435; total records: 436 -> 247
-FAIL battle s39
-  turn 0, round 1, after tick player; unit x013 (enemy d_totality)
-  state.units[6].armor: 0.4 [d:3fd999999999999a] -> 0.44999999999999996 [d:3fdccccccccccccc]
-  later changed records: 504; total records: 505 -> 384
-FAIL battle s1480
-  turn 0, round 1, after tick player; unit x023 (enemy h_dominion)
-  state.units[17].facing: 2 -> 3
-  later changed records: 209; total records: 210 -> 208
-FAIL: saved Godot results; 380 battles checked, 3 changed, 0 other files changed, 3 failures; 18.266 s
+  turn 0, round 1, after tick player; unit x014 (enemy d_scythe)
+  state.units[9].armor: 0.25 [d:3fd0000000000000] -> 0.2 [d:3fc999999999999a]
+  later changed records: 263; total records: 247 -> 264
+FAIL: saved Godot results; 380 battles checked, 1 changed, 0 other files changed, 1 failures; 11.925 s

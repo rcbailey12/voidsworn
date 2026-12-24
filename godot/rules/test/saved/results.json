@@ -59,10 +59,10 @@
       "scenario_sha256": "506a298c4db2cc47a6933da46f22c13eb7824d711c512f7791385577b7808b52"
     },
     "s9": {
-      "sha256": "5955ef2a556f13aee46bcecab91f75194588cbb2dda47ce2d1822df8aae21126",
-      "bytes": 18322418,
+      "sha256": "ef2ab0afa37d654ca4927b3119d5c685ac705f2de23b11fbb8f5ca36da7a3b70",
+      "bytes": 20040143,
       "archive": "s9.jsonl.br",
-      "records": 247,
+      "records": 264,
       "scenario_sha256": "ae9f5686d016f63728e534dc64a53f2e6d166c0a4093ef0d8d111caceac20c76"
     },
     "s10": {
