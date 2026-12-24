@@ -48,6 +48,24 @@ if not exist "%PROJ%\gen\manifest.json" goto failed
 call :generation_ready
 if not "%ERRORLEVEL%"=="0" goto failed
 :skip_rebuild
+rem Issue 4458 (playtest 9 note_016): an old grain map drawn at today's tile size reads as blotches on the plating, so every
+rem assets\ships\detail png must match the committed one byte for byte. The exported checkout's own commit decides: a synced
+rem build\godot can be older, and a paired control side may differ on purpose. A project outside git (build\godot itself)
+rem is checked against the repo beside this file or the current folder, then the PC's shared mirror. No repo is a failure.
+set "G2_DETAIL_HELPER=%~dp0exe3055_ships_snapshot.ps1"
+set "G2_DETAIL_REPO="
+for %%R in ("%PROJ%\.." "%~dp0..\..\.." "%ROOT%.") do if not defined G2_DETAIL_REPO if exist "%%~fR\.git" set "G2_DETAIL_REPO=%%~fR"
+if not defined G2_DETAIL_REPO if exist "%ROOT%..\repo-mirror.git\HEAD" set "G2_DETAIL_REPO=%ROOT%..\repo-mirror.git"
+if not defined G2_DETAIL_REPO (echo FAIL: no repo found to check the ship detail maps against >> "%LOG%" & goto failed)
+echo checking ship detail maps against "%G2_DETAIL_REPO%" >> "%LOG%"
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
+  "$ErrorActionPreference='Stop'; $t = Join-Path ([IO.Path]::GetTempPath()) ('voidsworn-detail-' + [guid]::NewGuid()); $null = [IO.Directory]::CreateDirectory($t);" ^
+  "try { git -C $env:G2_DETAIL_REPO archive --format=zip -o (Join-Path $t 'maps.zip') 'HEAD:godot/assets/ships/detail';" ^
+  "  if ($LASTEXITCODE -ne 0) { throw 'git could not read the committed ship detail maps' };" ^
+  "  Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $t 'maps.zip'), (Join-Path $t 'maps'));" ^
+  "  & $env:G2_DETAIL_HELPER -Action detail -Destination $env:PROJ -RepoDetail (Join-Path $t 'maps')" ^
+  "} finally { Remove-Item -LiteralPath $t -Recurse -Force }" >> "%LOG%" 2>&1
+if not "%ERRORLEVEL%"=="0" (echo FAIL: ship detail maps are stale, missing or could not be checked, see above; nothing was exported >> "%LOG%" & goto failed)
 rem Issue 3398 / 4101: seed eligible cold export checkouts read-only from slots\shared_godot before --import,
 rem falling back cleanly to cold --import if the shared seed is missing, stale or corrupt.
 if "%G2_SHARED_IMPORT%"=="0" goto skip_shared_seed

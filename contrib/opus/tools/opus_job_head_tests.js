@@ -30,7 +30,7 @@ assert(/if exist "%OJ_OUT%" \([^\n]*exit \/b 2\)/.test(init), 'an attempt folder
 assert(read(path.join(root, 'tools/pc/tmo.bat')).includes('if "%TMO_OWN_COPY%"=="1" goto run'), 'tmo.bat honours TMO_OWN_COPY, which keeps a job on the verified watchdog');
 assert(init.includes('set "JW=%~dp0..\\job_wrap.bat"'), 'steps run through the job_wrap beside the head');
 const ships = headCode.slice(headCode.indexOf(':oj_ships'), headCode.indexOf(':oj_tail'));
-const flags = '/E /XC /XN /XO /XF manifest.json README.md a4_props.gd *.uid /XD test previews';
+const flags = '/E /XC /XN /XO /XF manifest.json README.md a4_props.gd *.uid /XD test previews detail';
 assert.equal((ships.match(/robocopy /g) || []).length, 2, 'two copies: gen and assets\\ships');
 const copies = ships.split('\n').filter(l => l.includes('robocopy '));
 const genCopy = copies.find(l => l.includes('"%LB_SHIPS%\\gen"'));
@@ -40,6 +40,25 @@ assert(shipCopy && shipCopy.includes(flags), 'assets\\ships copy uses the safe f
 assert(/if not exist "%OJ_REPO%\\godot\\gen\\manifest\.json" \(call "%JW%" fail/.test(ships), 'a missing gen manifest fails the job');
 assert.equal((ships.match(/if errorlevel 8 \(call "%JW%" fail/g) || []).length, 2, 'robocopy 8 or more fails the job');
 assert(ships.indexOf('tracked "%OJ_REPO%"') > ships.lastIndexOf('robocopy '), 'the tracked check runs after the copies');
+assert(/ tracked "%OJ_REPO%"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(ships), 'a changed or missing tracked file, detail maps included, fails the job');
+if (process.platform === 'win32') {
+  // Issue 4458: the head's own copy line, run for real, leaves a pinned checkout's tracked detail maps alone.
+  const box = fs.mkdtempSync(path.join(os.tmpdir(), 'head detail 4458 '));
+  try {
+    const put = (rel, text) => { const p = path.join(box, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+    for (const [rel, text] of [['S1/S1.glb', 'ship'], ['detail/a_n.png', 'stale map'], ['detail/extra.png', 'old'], ['detail/mm_trial/b.png', 'old']]) put('fleet/assets/ships/' + rel, text);
+    put('repo/godot/assets/ships/detail/a_n.png', 'pinned');
+    put('ships_line.bat', '@echo off\r\n' + shipCopy + '\r\nexit /b %ERRORLEVEL%\r\n');
+    const r = spawnSync('cmd.exe', ['/d', '/s', '/c', `call "${path.join(box, 'ships_line.bat')}"`], { windowsVerbatimArguments: true, windowsHide: true, encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, LB_SHIPS: path.join(box, 'fleet'), OJ_REPO: path.join(box, 'repo'), OJ_SIDE: path.join(box, 'side') } });
+    const to = path.join(box, 'repo/godot/assets/ships');
+    assert(r.status >= 1 && r.status < 8 && !r.stderr, 'robocopy ran and copied: ' + r.status + r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(path.join(to, 'S1/S1.glb'), 'utf8'), 'ship', 'a built hull still copies');
+    assert.deepEqual(fs.readdirSync(path.join(to, 'detail')), ['a_n.png'], 'no extra detail map leaks into the checkout');
+    assert.equal(fs.readFileSync(path.join(to, 'detail/a_n.png'), 'utf8'), 'pinned', 'the pinned detail map stays');
+  } finally { fs.rmSync(box, { recursive: true, force: true }); }
+  console.log('PASS head: the ships copy leaves tracked detail maps alone (real robocopy)');
+}
 assert(ships.includes('> "%OJ_OUT%\\ships_source.txt" echo %LB_SHIPS%'), 'the ships step records its source for the tail\'s unchanged-copy proof');
 assert(ships.indexOf('shipcheck "%OJ_REPO%" "%OJ_SIDE%_ships_identity.txt" "%OJ_NEED_HULLS%"') > ships.lastIndexOf('robocopy '), 'every copied ship is checked against its cache stamp after both copies');
 assert(/fc \/b "%OJ_OUT%\\ships_identity_first\.txt" "%OJ_SIDE%_ships_identity\.txt"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(ships), 'every checkout must measure the same hulls as the first');
