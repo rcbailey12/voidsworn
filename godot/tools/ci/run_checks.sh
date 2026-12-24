@@ -21,8 +21,20 @@ run_godot() {
   godot_limit=$1 godot_engine=$2
   shift 2
   # Give the engine an absolute log path as well as a private user directory.
-  XDG_DATA_HOME="$xdg" APPDATA="$xdg" LOCALAPPDATA="$xdg" timeout -k 10 "$godot_limit" "$godot_engine" \
-    --log-file "$xdg/godot.log" "$@"
+  set -- timeout -k 10 "$godot_limit" "$godot_engine" --log-file "$xdg/godot.log" "$@"
+  if [ "$PTY" != 1 ]; then
+    XDG_DATA_HOME="$xdg" APPDATA="$xdg" LOCALAPPDATA="$xdg" "$@"
+    return
+  fi
+  # script takes one command string, so single-quote every word. The time limit stays inside, next to the engine.
+  godot_cmd=exec
+  for word in "$@"; do godot_cmd="$godot_cmd '$(printf '%s' "$word" | sed "s/'/'\\\\''/g")'"; done
+  XDG_DATA_HOME="$xdg" APPDATA="$xdg" LOCALAPPDATA="$xdg" SHELL=/bin/sh \
+    script -qec "$godot_cmd < /dev/null" /dev/null > "$T/logs/$name.tty" 2>&1
+  godot_code=$?
+  # On a terminal, lines end in CR LF and Godot colours its errors.
+  LC_ALL=C sed 's/\r//g; s/\x1b\[[0-9;]*m//g' "$T/logs/$name.tty" && rm -f "$T/logs/$name.tty"
+  return "$godot_code"
 }
 
 scratch() {
@@ -297,7 +309,14 @@ done < "$T/headless.txt" > "$T/selected.txt" || exit 1
 # longest-first order. The report below still reads selected.txt, so a check lost here is a FAIL there.
 awk -F'|' 'NR == FNR { rank[$3] = FNR; next } { print rank[$1] "|" $0 }' "$T/ranked.txt" "$T/selected.txt" |
   sort -t'|' -k1,1n | cut -d'|' -f2- > "$T/run_order.txt" || exit 1
-export P ROOT G T BUDGET deadline
+# Issue 4490: a crash in engine shutdown calls abort(), which loses any text the C library still buffers for a file.
+# On Linux a pseudo terminal makes it write each line at once. Use it only where script proves it passes on exit codes.
+PTY=0
+if [ "$(uname -s)" = Linux ]; then
+  SHELL=/bin/sh script -qec 'exit 7' /dev/null > /dev/null 2>&1 < /dev/null
+  [ "$?" -ne 7 ] || PTY=1
+fi
+export P ROOT G T BUDGET deadline PTY
 while IFS='|' read -r name script setup args; do
   case "$setup" in step:*) continue ;; esac
   printf '%s\000' "$name" "$script" "$setup" "$args"

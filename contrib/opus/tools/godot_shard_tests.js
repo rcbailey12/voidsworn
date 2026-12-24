@@ -416,6 +416,52 @@ for (const code of [134, 139]) {
 }
 console.log('PASS godot_shard_tests: signal exits print an 80-line crash tail in the shard and summary and keep the full log');
 
+// Issue 4490: a terminal wrapper keeps the text an aborting engine still holds in its C output buffer.
+{
+  const runEngine = (label, engineBody, tools) => {
+    const bin = fs.mkdtempSync(path.join(tmp, 'pty-bin-'));
+    for (const [name, body] of Object.entries(tools)) fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n' + body, { mode: 0o755 });
+    const engine = path.join(tmp, `${label} 'quoted' $(exit 9) godot`);
+    fs.writeFileSync(engine, '#!/bin/sh\n' + engineBody, { mode: 0o755 });
+    const r = shell(['-c', 'PATH="$(cd "$PROOF_BIN" && pwd):$PATH" exec sh "$@"', 'sh', shellPath(SCRIPT), 'title_settings_test'], {
+      ...process.env, GODOT: shellPath(engine), SHARD: '1/1', GODOT_CHECKS_PLAN: '0', RUNNER_TEMP: tmp, PROOF_BIN: shellPath(bin),
+    });
+    assert.equal(r.status, 1, r.out);
+    const logs = path.join(scratchRoot(r, 'scratch kept'), 'godot_checks/logs');
+    assert.ok(!fs.existsSync(path.join(logs, 'title_settings_test.tty')), 'the raw terminal copy must be removed');
+    return { out: r.out, log: fs.readFileSync(path.join(logs, 'title_settings_test.log'), 'utf8') };
+  };
+  // Stand-ins prove the quoting, clean text and exit code on every system.
+  const wrapped = runEngine('wrapped', `printf 'wrapper:%s\\n\\033[0;91mERROR:\\033[0m %s\\n' "$PROOF_PTY" "$*"\nexit 134\n`, {
+    uname: 'echo Linux\n',
+    script: `[ "$1 $3" = '-qec /dev/null' ] || exit 2
+PROOF_PTY=used sh -c "$2" > "$0.out" 2>&1; code=$?
+sed 's/$/\\r/' "$0.out"; exit "$code"
+`,
+  });
+  assert.match(wrapped.out, /title_settings_test: FAIL \(exit code 134\)/);
+  assert.match(wrapped.log, /^wrapper:used\nERROR: --log-file .* --script res:\/\/main\/test\/title_settings_test\.gd\n$/);
+
+  // The real thing: C printf, then abort(). Without a working script the same text is lost, so this proves the wrapper matters.
+  if (process.platform === 'linux') {
+    const works = spawnSync('script', ['-qec', 'exit 7', '/dev/null'], { stdio: 'ignore' }).status === 7;
+    assert.ok(works || !process.env.GITHUB_ACTIONS, 'hosted Linux must have a working script command');
+    const abort = `exec python3 -E -c 'import ctypes, os; ctypes.CDLL(None).printf(b"CRASH_MARK\\n"); os.abort()'\n`;
+    const bare = runEngine('bare', abort, { script: 'exit 1\n' });
+    assert.match(bare.out, /FAIL \(exit code 134\)/);
+    assert.doesNotMatch(bare.log, /CRASH_MARK/);
+    if (works) {
+      const kept = runEngine('kept', abort, {});
+      assert.match(kept.out, /FAIL \(exit code 134\)\n    crash tail \(last 80 log lines\):\n    CRASH_MARK\n/);
+      // SIGALRM is how timeout reaches its own limit.
+      const late = runEngine('late', 'echo last line\nkill -ALRM "$PPID"\nsleep 20\n', {});
+      assert.match(late.out, /FAIL \(time limit \(\d+ s\)\)\n    last line\n/);
+      console.log('PASS godot_shard_tests: a real Linux terminal keeps text printed before abort(), exit 134 and the time limit');
+    }
+  }
+  console.log('PASS godot_shard_tests: the terminal wrapper keeps quoting, clean output and exit codes, with a fallback');
+}
+
 // The standing checks do not install Godot. With GODOT set, --onboarding also runs the real engine against a custom temp.
 if (process.argv.includes('--onboarding')) {
   assert.ok(process.env.GODOT, 'set GODOT to the Godot console executable for --onboarding');
